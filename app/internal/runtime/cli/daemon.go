@@ -18,6 +18,7 @@ import (
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/ports"
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/runner"
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/statustext"
+	"github.com/hazemdawahi/lunafold/app/internal/runtime/values"
 )
 
 // stopWait bounds `lunafold daemon stop`: the flush budget plus the exit.
@@ -54,7 +55,7 @@ func runDaemon(ctx context.Context, e *Env, args []string) error {
 		return err
 	}
 	return e.daemonStatus(daemon.Run(ctx, daemon.Options{Ready: ready, Paths: e.paths(), Home: e.Home, UID: os.Getuid(), Version: e.Version, Executable: e.Executable, Components: e.Components,
-		BackgroundOnly: e.backgroundOnly(), Secrets: e.Secrets, HTTPClient: e.HTTPClient, StartPower: e.StartPower, TestHooks: e.getenv(control.TestHooksEnv) == "1",
+		BackgroundOnly: e.backgroundOnly(), Secrets: e.Secrets, HTTPClient: e.HTTPClient, StartPower: e.StartPower, Apart: e.apart(), TestHooks: e.getenv(control.TestHooksEnv) == "1",
 		Review: e.Review, Env: e.Environ, Doctor: daemon.DoctorProbes{Command: e.Command}}))
 }
 
@@ -65,6 +66,17 @@ func (e *Env) daemonStatus(err error) error {
 		return exitStatus(exitDaemonRunning)
 	}
 	return err
+}
+
+// apart finds out whether others can read what the owner's other computers send here. Under test hooks a variable says it,
+// since a test cannot change who has admin rights on the computer it runs on.
+func (e *Env) apart() func(context.Context) contract.ValuesApart {
+	if e.getenv(control.TestHooksEnv) == "1" {
+		return func(context.Context) contract.ValuesApart {
+			return contract.ValuesApart(e.getenv("LUNAFOLD_TEST_VALUES_APART"))
+		}
+	}
+	return values.Apart
 }
 
 // startDaemon is `lunafold daemon start [--quiet]` (D-187): a daemon that answers is enough; else

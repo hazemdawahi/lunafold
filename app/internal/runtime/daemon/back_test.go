@@ -35,7 +35,9 @@ type backWorld struct {
 	sessions []contract.SessionSummary
 	devices  []contract.Device
 	envFiles []contract.ValuesFile
-	hangs    chan struct{} // not nil: the router answers no question about its lists until it is closed
+	// computers is what a hub says that brings values to computers.
+	computers []contract.ValuesComputer
+	hangs     chan struct{} // not nil: the router answers no question about its lists until it is closed
 }
 
 type countingSyncer struct {
@@ -79,7 +81,7 @@ func newBackWorld(t *testing.T) *backWorld {
 	w.router.Handle("GET /v1/values", func(rw http.ResponseWriter, _ *http.Request) {
 		w.mu.Lock()
 		defer w.mu.Unlock()
-		_ = json.NewEncoder(rw).Encode(contract.ValuesView{Files: w.envFiles, Yeses: []contract.ValuesYes{}})
+		_ = json.NewEncoder(rw).Encode(contract.ValuesView{Files: w.envFiles, Yeses: []contract.ValuesYes{}, Computers: w.computers})
 	})
 	w.router.Handle("GET /v1/sessions", func(rw http.ResponseWriter, _ *http.Request) {
 		w.mu.Lock()
@@ -444,6 +446,41 @@ func TestTheEnvironmentFilesThatStay(t *testing.T) {
 		t.Fatal(err)
 	}
 	w.until(c, cannot())
+}
+
+// values.md §10.6: how far the values are stands under the counts, and is asked for anew once everything else is back, also
+// after a restart. An owner with one computer reads nothing of it.
+func TestBackSaysHowFarTheValuesAre(t *testing.T) {
+	w := newBackWorld(t)
+	w.projects = []contract.ProjectRestore{{SpaceID: w.spaceID, Path: "shop", Files: 1, Here: 1}}
+	if err := os.MkdirAll(w.folder("shop"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	w.envFiles = []contract.ValuesFile{{ValuesFileRef: contract.ValuesFileRef{SpaceID: w.spaceID, Root: "shop", Name: ".env"}, Names: []string{"KEY"}, By: oldLaptop}}
+	old := contract.ValuesComputer{DeviceID: oldLaptop}
+	me := contract.ValuesComputer{DeviceID: "dev_01test", Yes: &contract.ComputerYes{ValuesYes: contract.ValuesYes{YesID: "yes_1"}}, Projects: 2, Here: 1,
+		Waits: []contract.ComputerWait{{Why: contract.ValuesOff, By: oldLaptop, Projects: 1}}}
+	w.computers = []contract.ValuesComputer{old, me}
+	_, c, stop := w.run(nil)
+	says := func(list []string, want string) bool { return strings.Join(list, "|") == want }
+	const waits = "1 of 2 projects have their values.|1 waits for MacBook-Pro to be on"
+	b := w.until(c, func(b control.Back) bool {
+		return b.Facts != nil && says(b.Facts.Values, waits) && in(contract.RestoreEverything)(b)
+	})
+	if !b.Facts.ValuesOff || !b.Restore.Cannot || slices.ContainsFunc(b.Facts.Cannot, func(c restore.Cannot) bool { return strings.Contains(c.What, ".env") }) {
+		t.Errorf("%+v", b.Facts)
+	}
+	w.change(func() { me.Here, me.Waits = 2, nil; w.computers = []contract.ValuesComputer{old, me} })
+	w.until(c, func(b control.Back) bool {
+		return b.Facts != nil && says(b.Facts.Values, "2 of 2 projects have their values") && !b.Facts.ValuesOff
+	})
+	stop()
+	_, c, _ = w.run(nil)
+	w.until(c, func(b control.Back) bool {
+		return b.Facts == nil && says(b.Values, "2 of 2 projects have their values")
+	})
+	w.change(func() { w.computers = []contract.ValuesComputer{me} })
+	w.until(c, func(b control.Back) bool { return b.Facts == nil && len(b.Values) == 0 })
 }
 
 func TestTheEnvironmentFilesThatStayAreCounted(t *testing.T) {

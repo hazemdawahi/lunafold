@@ -19,6 +19,7 @@ import type {
   Space,
   TimestampMs,
 } from "./index.ts";
+import { SEAL_KEY, type SealKey } from "./values.ts";
 
 /** `jrq_<ulid>`: whoever has it may read how the request stands, and nothing else. */
 export type JoinRequestId = string;
@@ -55,6 +56,8 @@ export interface CreateJoinRequest {
   numberSha256: Sha256;
   /** What the disk can take, less what stays free (`joinDiskFreePercent`, `diskReserveMaxBytes`); absent when the computer cannot tell. */
   roomBytes?: Bytes;
+  /** The public half of the key that the computer made for this request (values.md §10.1); absent from an older one. */
+  sealKey?: SealKey;
   door?: JoinDoorCode;
   accountProof?: JoinProof;
 }
@@ -109,6 +112,8 @@ export interface JoinDeviceResponse {
 export interface JoinYesOptionsRequest {
   /** As the owner typed it. */
   number: JoinNumber;
+  /** The public half of a key that the page has just made for the asked passkey (values.md §11.2). */
+  ownerKey?: SealKey;
 }
 
 /**
@@ -129,6 +134,8 @@ export interface JoinRequest {
   wrongNumbers?: Count;
   /** Another computer showed the line that let this one ask: one of the two is not the owner's, or he typed it twice. */
   lineUsedTwice?: true;
+  /** The yes gives it the values of the owner's projects too: it sent a seal key, and the router knows values. */
+  values?: true;
   /** There while the state is `joined`. */
   deviceId?: DeviceId;
   createdAt: TimestampMs;
@@ -140,18 +147,23 @@ export interface JoinRequest {
 /** What the owner's passkey signs, parsed; `joinText` writes its one form. */
 export interface JoinStatement {
   lunafold: "join";
-  v: 1;
+  /** 2 with `numberSha256` and `sealKey`, 1 without: for a computer that sent no key. */
+  v: 1 | 2;
   deploymentId: DeploymentId;
   /** The router's host. */
   host: string;
   requestId: JoinRequestId;
   claimSha256: Sha256;
+  /** That of the request. With the claim it says that `number` was the one on the new computer's screen (values.md §10.2). */
+  numberSha256?: Sha256;
+  /** The new computer's seal key: the owner's other computers seal their values for it on this word (values.md §10.2). */
+  sealKey?: SealKey;
   name: DeviceName;
   number: JoinNumber;
   /** The passkey that signs. */
   passkeyId: PasskeyId;
   at: TimestampMs;
-  /** 32 random bytes, base64url. */
+  /** 32 random bytes, or the hash of `ownerKeyText` when it names an owner's key (values.md §11.2); base64url. */
   nonce: string;
 }
 /** The statement as it was signed, and the parts of the WebAuthn assertion over its hash (base64url). */
@@ -162,20 +174,30 @@ export interface JoinYes {
   signature: string;
 }
 
+const SHA256 = /^[0-9a-f]{64}$/;
+
+/** The id of the device that comes of a request (auth.md §4.7). */
+export const joinedDeviceId = (requestId: JoinRequestId): DeviceId => `dev_${requestId.replace(/^jrq_/, "")}`;
+
 /** The text whose SHA-256 is `numberSha256`. A claim has no colon. */
 export const joinNumberText = (claim: JoinClaim, number: JoinNumber): string => `${claim}:${number}`;
 
 /** The one written form of a statement: compact JSON in this order of keys. The challenge is the SHA-256 of its bytes. */
 export function joinText(s: Omit<JoinStatement, "lunafold" | "v">): string {
-  const { deploymentId, host, requestId, claimSha256, name, number, passkeyId, at, nonce } = s;
-  return JSON.stringify({ lunafold: "join", v: 1, deploymentId, host, requestId, claimSha256, name, number, passkeyId, at, nonce });
+  const { deploymentId, host, requestId, claimSha256, sealKey, name, number, passkeyId, at, nonce } = s;
+  const v = sealKey === undefined ? 1 : 2;
+  // JSON leaves out a key that is undefined: then it is the text of version 1.
+  const numberSha256 = v === 1 ? undefined : s.numberSha256;
+  return JSON.stringify({ lunafold: "join", v, deploymentId, host, requestId, claimSha256, numberSha256, sealKey, name, number, passkeyId, at, nonce });
 }
 
 /** Reads a statement; null for a text that `joinText` does not write again exactly, or with a field of another type. */
 export function parseJoin(text: string): JoinStatement | null {
   try {
     const s = JSON.parse(text) as JoinStatement;
-    if (s.lunafold !== "join" || s.v !== 1 || !Number.isSafeInteger(s.at) || joinText(s) !== text) return null;
+    // `joinText` writes the version that fits the key, so a version 1 with one, or a 2 without, is another text.
+    if (s.lunafold !== "join" || !Number.isSafeInteger(s.at) || joinText(s) !== text) return null;
+    if (s.sealKey !== undefined && !(typeof s.sealKey === "string" && SEAL_KEY.test(s.sealKey) && typeof s.numberSha256 === "string" && SHA256.test(s.numberSha256))) return null;
     const texts = [s.deploymentId, s.host, s.requestId, s.claimSha256, s.name, s.number, s.passkeyId, s.nonce];
     return texts.every((t) => typeof t === "string") ? s : null;
   } catch {

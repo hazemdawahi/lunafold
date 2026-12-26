@@ -68,6 +68,20 @@ func (c *counted) Values(ctx context.Context) (contract.ValuesView, error) {
 	return c.from.Values(ctx)
 }
 
+func (c *counted) MyValuesCopy(ctx context.Context, ref contract.ValuesFileRef) (contract.MyValuesCopy, error) {
+	if err := c.call("copy"); err != nil {
+		return contract.MyValuesCopy{}, err
+	}
+	return c.from.MyValuesCopy(ctx, ref)
+}
+
+func (c *counted) HaveValues(ctx context.Context, req contract.ValuesHaveRequest) error {
+	if err := c.call("have"); err != nil {
+		return err
+	}
+	return c.from.HaveValues(ctx, req)
+}
+
 func (c *counted) PutValuesFile(ctx context.Context, req contract.PutValuesFileRequest) (contract.PutValuesFileResponse, error) {
 	if err := c.call("put " + req.Root + "/" + req.Name); err != nil {
 		return contract.PutValuesFileResponse{}, err
@@ -142,7 +156,7 @@ func newDesk(t *testing.T, h *hub, id string, trusts ...*server) *desk {
 
 // restart is a new process on the same disk.
 func (d *desk) restart() {
-	d.Computer = &Computer{API: d.API, Dir: d.Dir, DeploymentID: d.DeploymentID, DeviceID: d.DeviceID, Now: d.Now, Check: d.Check, Secrets: d.Secrets}
+	d.Computer = &Computer{API: d.API, Dir: d.Dir, DeploymentID: d.DeploymentID, DeviceID: d.DeviceID, Now: d.Now, Check: d.Check, Signed: d.Signed, Secrets: d.Secrets}
 	d.w = NewWatch(d.Computer, func() []contract.LocalSpace { return []contract.LocalSpace{{SpaceID: spc, Path: d.space, Name: "dev"}} },
 		d.clock, slog.New(slog.NewTextHandler(&d.logs, &slog.HandlerOptions{Level: slog.LevelDebug})))
 	d.w.Projects = func(context.Context) ([]contract.Project, error) {
@@ -188,7 +202,7 @@ func symlink(t *testing.T, target, link string) bool {
 func (d *desk) welcome(t *testing.T) {
 	d.w.Changed()
 	<-d.w.wake
-	d.w.failed, d.w.rest = 0, 0
+	d.w.failed, d.w.rest, d.w.take = 0, 0, true
 	d.w.look(t.Context())
 }
 

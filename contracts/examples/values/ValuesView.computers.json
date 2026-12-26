@@ -1,0 +1,161 @@
+{
+  "files": [
+    {
+      "spaceId": "spc_01m4ct3ve8hmpcbsmmqz5y9jyz",
+      "root": "shop",
+      "name": ".env",
+      "names": [
+        "CACHE_PREFIX",
+        "DATABASE_URL",
+        "MAIL_FROM"
+      ],
+      "by": "dev_01m2h6rpe8nq3q1hhw4qwhkr9d",
+      "at": 1797431405000,
+      "edited": 1797431400000,
+      "copies": [
+        {
+          "to": "dev_01m9zn3d1cr8v5w2x6y4z0k7mb",
+          "version": 1,
+          "sealKey": null,
+          "by": "dev_01m2h6rpe8nq3q1hhw4qwhkr9d",
+          "at": 1797431436000,
+          "edited": 1797431400000
+        },
+        {
+          "to": "psk_01m9zn2h4k6m8p0r2t4v6x8z0b",
+          "version": 3,
+          "sealKey": "BNY8XiJRLVmzJdO7RWp0ztNc8ZXAJcNJSpC7DmeqjDbcLVWNGHoKA1BSqsBnFag6lYrjkM0kTJLjTlXA5Uz2f5A",
+          "by": "dev_01m2h6rpe8nq3q1hhw4qwhkr9d",
+          "at": 1797431436000,
+          "edited": 1797431400000
+        }
+      ],
+      "on": [
+        {
+          "deviceId": "dev_01m2h6rpe8nq3q1hhw4qwhkr9d",
+          "at": 1797431405000,
+          "edited": 1797431400000
+        },
+        {
+          "deviceId": "dev_01m5b7d9f1h3k5m7p9r1t3v5x7",
+          "at": 1797431420000,
+          "lacks": [
+            "MAIL_FROM"
+          ]
+        },
+        {
+          "deviceId": "dev_01m9zn3d1cr8v5w2x6y4z0k7mb",
+          "at": 1797431438000,
+          "edited": 1797431400000
+        }
+      ]
+    },
+    {
+      "spaceId": "spc_01m4ct3ve8hmpcbsmmqz5y9jyz",
+      "root": "shop",
+      "name": "apps/web/.env.local",
+      "names": [
+        "PUBLIC_URL"
+      ],
+      "by": "dev_01m2h6rpe8nq3q1hhw4qwhkr9d",
+      "at": 1797431405000,
+      "edited": 1797431400000,
+      "copies": [
+        {
+          "to": "psk_01m9zn2h4k6m8p0r2t4v6x8z0b",
+          "version": 1,
+          "sealKey": "BNY8XiJRLVmzJdO7RWp0ztNc8ZXAJcNJSpC7DmeqjDbcLVWNGHoKA1BSqsBnFag6lYrjkM0kTJLjTlXA5Uz2f5A",
+          "by": "dev_01m2h6rpe8nq3q1hhw4qwhkr9d",
+          "at": 1797431436000,
+          "edited": 1797431400000
+        }
+      ],
+      "on": [
+        {
+          "deviceId": "dev_01m2h6rpe8nq3q1hhw4qwhkr9d",
+          "at": 1797431405000,
+          "edited": 1797431400000
+        }
+      ]
+    },
+    {
+      "spaceId": "spc_01m4ct3ve8hmpcbsmmqz5y9jyz",
+      "root": "site",
+      "name": ".env",
+      "names": [],
+      "by": "dev_01m2h6rpe8nq3q1hhw4qwhkr9d",
+      "at": 1797431405000,
+      "left": "tracked",
+      "copies": []
+    }
+  ],
+  "yeses": [],
+  "now": 1797431440000,
+  "computers": [
+    {
+      "deviceId": "dev_01m2h6rpe8nq3q1hhw4qwhkr9d",
+      "sealKey": "BIPkkk-spX_QXX9xxnVqsemEaCpA2EUGMsb7XbpY-PQQK0P6oFgUXWDmP5vHsBO4rlRb_-q3bvK065e9LKOZkK0",
+      "projects": 2,
+      "here": 2,
+      "waits": []
+    },
+    {
+      "deviceId": "dev_01m9zn3d1cr8v5w2x6y4z0k7mb",
+      "sealKey": "BBqpUDHhwDLY0Y81XBRducSu2JM62v0lnjY4He73f3yvrN9lBHnfLvzab0UV28R6Xo5XTqXzjBO2rEjgDZGu45w",
+      "yes": {
+        "yesId": "yes_01m9zn3e5g7j9m1p3r5t7v9x1z",
+        "claim": "UJLejh5jA7bOjVOs05dhpSTXJL7pue6mZrs5yqCJhQA",
+        "statement": "{\"lunafold\":\"join\",\"v\":2,\"deploymentId\":\"dep_01m1kd33y8hkhye7qrcdejqwks\",\"host\":\"lunafold.example.com\",\"requestId\":\"jrq_01m9zn3d1cr8v5w2x6y4z0k7mb\",\"claimSha256\":\"289dcc3a85a5b409d8bd7fe64914c1cabe174353407a4b8551efb36088f5bfd6\",\"numberSha256\":\"dc7b65416ca78bc71ecdb4f6317a53bc0e1db916912ed309df04f8d184e62f57\",\"sealKey\":\"BBqpUDHhwDLY0Y81XBRducSu2JM62v0lnjY4He73f3yvrN9lBHnfLvzab0UV28R6Xo5XTqXzjBO2rEjgDZGu45w\",\"name\":\"MacBook-Air\",\"number\":\"482\",\"passkeyId\":\"psk_01m9zn2h4k6m8p0r2t4v6x8z0b\",\"at\":1797431435000,\"nonce\":\"0BkvchrX5bWCW7VVDJduH7-qG-uGp8auP3iBffM5FIA\"}",
+        "clientDataJSON": "eyJ0eXBlIjoid2ViYXV0aG4uZ2V0IiwiY2hhbGxlbmdlIjoieldtOXRHbjFoVUp3TXg2aWZEaVI0a2lzOGdfZC1JTV95aS1wQ0pVWjdmRSIsIm9yaWdpbiI6Imh0dHBzOi8vbHVuYWZvbGQuZXhhbXBsZS5jb20iLCJjcm9zc09yaWdpbiI6ZmFsc2V9",
+        "authenticatorData": "uklS68ZeP3emmjlay-KRdYgEORO36r0HEW5FO0ITTUMdAAAAAA",
+        "signature": "MEQCIAe0GX-HUyJ2bkzCCVDYblu-2KEI19FBiKbbiyLPSNDLAiBfsi6cQ6X2RHH46-uaByKpDCNYnZ6jc9RXJc_joo7pdA"
+      },
+      "heldUntil": 1797435035000,
+      "projects": 2,
+      "here": 0,
+      "waits": [
+        {
+          "why": "off",
+          "by": "dev_01m2h6rpe8nq3q1hhw4qwhkr9d",
+          "projects": 1
+        },
+        {
+          "why": "left",
+          "by": "dev_01m2h6rpe8nq3q1hhw4qwhkr9d",
+          "projects": 1
+        }
+      ],
+      "openable": 1
+    },
+    {
+      "deviceId": "dev_01m5b7d9f1h3k5m7p9r1t3v5x7",
+      "sealKey": null,
+      "apart": "managed",
+      "projects": 2,
+      "here": 0,
+      "waits": [
+        {
+          "why": "off",
+          "by": "dev_01m2h6rpe8nq3q1hhw4qwhkr9d",
+          "projects": 1
+        },
+        {
+          "why": "left",
+          "by": "dev_01m2h6rpe8nq3q1hhw4qwhkr9d",
+          "projects": 1
+        }
+      ]
+    }
+  ],
+  "ownerKeys": [
+    {
+      "passkeyId": "psk_01m9zn2h4k6m8p0r2t4v6x8z0b",
+      "sealKey": "BNY8XiJRLVmzJdO7RWp0ztNc8ZXAJcNJSpC7DmeqjDbcLVWNGHoKA1BSqsBnFag6lYrjkM0kTJLjTlXA5Uz2f5A",
+      "mix": "mrr-uZjrQdY99bNHE83cxSmbPVw8t2_wJX0KsTkXxiY",
+      "statement": "{\"lunafold\":\"join\",\"v\":2,\"deploymentId\":\"dep_01m1kd33y8hkhye7qrcdejqwks\",\"host\":\"lunafold.example.com\",\"requestId\":\"jrq_01m9zn3d1cr8v5w2x6y4z0k7mb\",\"claimSha256\":\"289dcc3a85a5b409d8bd7fe64914c1cabe174353407a4b8551efb36088f5bfd6\",\"numberSha256\":\"dc7b65416ca78bc71ecdb4f6317a53bc0e1db916912ed309df04f8d184e62f57\",\"sealKey\":\"BBqpUDHhwDLY0Y81XBRducSu2JM62v0lnjY4He73f3yvrN9lBHnfLvzab0UV28R6Xo5XTqXzjBO2rEjgDZGu45w\",\"name\":\"MacBook-Air\",\"number\":\"482\",\"passkeyId\":\"psk_01m9zn2h4k6m8p0r2t4v6x8z0b\",\"at\":1797431435000,\"nonce\":\"0BkvchrX5bWCW7VVDJduH7-qG-uGp8auP3iBffM5FIA\"}",
+      "clientDataJSON": "eyJ0eXBlIjoid2ViYXV0aG4uZ2V0IiwiY2hhbGxlbmdlIjoieldtOXRHbjFoVUp3TXg2aWZEaVI0a2lzOGdfZC1JTV95aS1wQ0pVWjdmRSIsIm9yaWdpbiI6Imh0dHBzOi8vbHVuYWZvbGQuZXhhbXBsZS5jb20iLCJjcm9zc09yaWdpbiI6ZmFsc2V9",
+      "authenticatorData": "uklS68ZeP3emmjlay-KRdYgEORO36r0HEW5FO0ITTUMdAAAAAA",
+      "signature": "MEQCIAe0GX-HUyJ2bkzCCVDYblu-2KEI19FBiKbbiyLPSNDLAiBfsi6cQ6X2RHH46-uaByKpDCNYnZ6jc9RXJc_joo7pdA"
+    }
+  ]
+}

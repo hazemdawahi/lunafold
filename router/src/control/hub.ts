@@ -24,6 +24,8 @@ export interface SocketInfo {
   savedAt: number;
   /** What the hub needs of that report after a sleep; absent when it has no room here. */
   sync?: NsReport[];
+  /** Laptops: where it connected from (`networkOf`). */
+  network?: string;
   /** Viewers: the web session's expiry as last read (it slides with HTTP use); unset = read it before the next push. */
   expiresAt?: number;
   /** Viewers: what the page shows while it is visible (`viewer.screen`, push.md §4). */

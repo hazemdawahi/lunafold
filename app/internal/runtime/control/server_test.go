@@ -124,6 +124,10 @@ func (b *fakeBackend) Hook(_ context.Context, event string, input json.RawMessag
 	return contract.HookReply{ExitCode: 2, Stdout: &out}, nil
 }
 
+func (b *fakeBackend) BringValues(context.Context) (Brought, error) {
+	return Brought{Files: []contract.ValuesFileRef{{ValuesProject: contract.ValuesProject{SpaceID: "spc_A", Root: "shop"}, Name: ".env"}}}, nil
+}
+
 func (b *fakeBackend) Wrappers() WrapperRegistry { return b.wr }
 
 func (b *fakeBackend) Flush(_ context.Context, ns *string) (map[string]int64, error) {
@@ -564,6 +568,9 @@ func TestRoutes(t *testing.T) {
 	e.b.mu.Unlock()
 	if scopes != "pause:all,resume:all,rescan:all" {
 		t.Fatalf("scopes %s", scopes)
+	}
+	if came, err := e.client.BringValues(ctx); err != nil || len(came.Files) != 1 || came.Files[0].Root != "shop" || came.Files[0].Name != ".env" {
+		t.Fatalf("the values that came: %+v %v", came, err)
 	}
 	if at, err := e.client.Whose(ctx, "dev_mine"); err != nil || at != (Whose{}) {
 		t.Fatalf("whose dev_mine: %+v %v", at, err)

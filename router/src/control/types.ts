@@ -18,6 +18,8 @@ export interface AuthInput {
   csrf: string | null;
   /** `CF-Connecting-IP`. */
   ip: string | null;
+  /** The network's operator and the country (`networkOf`); absent where the platform names none. */
+  network?: string;
   userAgent: string | null;
 }
 

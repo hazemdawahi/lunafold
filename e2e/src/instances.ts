@@ -129,6 +129,12 @@ export class Laptop {
     return runOnce(this.o.binaries.lunafold, args, this.env(), "", this.o.dir);
   }
 
+  /** The same as a person types it, in a terminal, which the system's `script` has. All that it prints comes on stdout. */
+  async typed(...args: string[]): Promise<{ code: number | null; stdout: string; stderr: string }> {
+    const inTerminal = process.platform === "darwin" ? 'script -q /dev/null "$@"' : 'script -qec "$*" /dev/null';
+    return runOnce("/bin/sh", ["-c", `exec ${inTerminal} < /dev/null`, "sh", this.program, ...args], this.env(), "", this.home);
+  }
+
   /** The same for a command that must work: what it prints on stdout. Any exit code but 0 throws. */
   async cliOk(...args: string[]): Promise<string> {
     const r = await this.cli(...args);

@@ -24,7 +24,7 @@
   <link rel="preload" href="/fonts/InstrumentSans-Variable.woff2" as="font" type="font/woff2" crossorigin>
   <script>document.documentElement.className = 'js';</script>
   <link rel="stylesheet" href="/docs/docs.css?v=d578742273">
-  <script src="/docs/docs.js?v=54394141d2" defer></script>
+  <script src="/docs/docs.js?v=839d40ca4d" defer></script>
   <!-- Chrome makes a page ready when the pointer rests on its link or a finger touches it. Elsewhere docs.js fetches it. -->
   <script type="speculationrules">{"prerender":[{"where":{"and":[{"href_matches":"/docs*"},{"not":{"href_matches":"/*.md"}}]},"eagerness":"moderate"}]}</script>
 </head>
@@ -123,8 +123,8 @@ you&#39;re back online.</p>
 <h2 id="what-stays-where-it-is">What stays where it is <a class="docs-anchor" href="#what-stays-where-it-is" aria-label="Link to this heading">#</a></h2>
 <ul>
 <li><strong>Logins</strong> to your agents, Cloudflare and SSH. You sign in once on each machine.</li>
-<li><strong>Secret files,</strong> such as <code>.env</code> and <code>*.pem</code>. A machine gets a project&#39;s <code>.env</code> values <a href="/docs/environments">only after your
-yes</a>.</li>
+<li><strong>Secret files,</strong> such as <code>.env</code> and <code>*.pem</code>. Your projects&#39; <code>.env</code> values travel on their own, locked. A server gets
+them after your yes, and a computer <a href="/docs/environments">with the yes that lets it in</a>.</li>
 <li><strong>A skill or script with a key in it.</strong> Take the key out, and it syncs. On a new computer, <code>lunafold back</code> names it.</li>
 <li><strong>What <code>.gitignore</code> skips,</strong> and what each machine makes itself, such as <code>node_modules/</code>. Data folders, such as
 <code>data/</code> and <code>checkpoints/</code>, still go where you work on their project.</li>

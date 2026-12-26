@@ -125,8 +125,11 @@
     },
     "LoginOptionsRequest": {
       "type": "object",
-      "properties": { "stepUp": { "const": true }, "ownerYes": { "const": true, "description": "the assertion is the owner's yes to OWNER_YES_MODES (auth.md §4.5)" } },
-      "dependentRequired": { "ownerYes": ["stepUp"] },
+      "properties": { "stepUp": { "const": true }, "ownerYes": { "const": true, "description": "the assertion is the owner's yes to OWNER_YES_MODES (auth.md §4.5)" },
+        "ownerKey": { "$ref": "values.json#/$defs/SealKey", "description": "the public half of a key that the page has just made (values.md §11.2)" },
+        "openOwnerKey": { "const": true, "description": "ask a passkey that has an owner's key, to open it (values.md §11.4)" } },
+      "dependentRequired": { "ownerYes": ["stepUp"], "ownerKey": ["stepUp"], "openOwnerKey": ["stepUp"] },
+      "not": { "required": ["openOwnerKey"], "anyOf": [{ "required": ["ownerYes"] }, { "required": ["ownerKey"] }] },
       "unevaluatedProperties": false
     },
     "AdminTokenRequestCreateRequest": {
@@ -687,6 +690,7 @@
         "claimSha256": { "$ref": "common.json#/$defs/Sha256", "description": "SHA-256 of the claim" },
         "numberSha256": { "$ref": "common.json#/$defs/Sha256", "description": "SHA-256 of `<claim>:<number>`" },
         "roomBytes": { "$ref": "common.json#/$defs/Bytes", "description": "what the disk can take, less what stays free; absent when the computer cannot tell" },
+        "sealKey": { "$ref": "values.json#/$defs/SealKey", "description": "the public half of the key that the computer made for this request (values.md §10.1)" },
         "door": { "$ref": "auth.json#/$defs/JoinDoorCode" },
         "accountProof": { "$ref": "auth.json#/$defs/JoinProof" }
       },
@@ -756,7 +760,12 @@
     },
     "JoinYesOptionsRequest": {
       "description": "the number as the owner typed it (auth.md §4.7)",
-      "type": "object", "required": ["number"], "properties": { "number": { "$ref": "auth.json#/$defs/JoinNumber" } }, "unevaluatedProperties": false
+      "type": "object", "required": ["number"],
+      "properties": {
+        "number": { "$ref": "auth.json#/$defs/JoinNumber" },
+        "ownerKey": { "$ref": "values.json#/$defs/SealKey", "description": "the public half of a key that the page has just made (values.md §11.2)" }
+      },
+      "unevaluatedProperties": false
     },
     "JoinRequest": {
       "description": "a computer that asks to join (auth.md §4.7); it never holds a number, a claim, a code or a proof",
@@ -770,6 +779,7 @@
         "arch": { "$ref": "common.json#/$defs/Arch" },
         "wrongNumbers": { "type": "integer", "minimum": 1, "description": "numbers that were typed and not the computer's; absent for none" },
         "lineUsedTwice": { "const": true, "description": "another computer showed the line that let this one ask" },
+        "values": { "const": true, "description": "the yes gives it the values of the owner's projects too (auth.md §4.7)" },
         "deviceId": { "$ref": "common.json#/$defs/DeviceId", "description": "there while the state is joined" },
         "createdAt": { "$ref": "common.json#/$defs/TimestampMs" },
         "expiresAt": { "$ref": "common.json#/$defs/TimestampMs" }
@@ -1136,13 +1146,21 @@
       "properties": {
         "ceremonyId": { "$ref": "common.json#/$defs/CeremonyId" },
         "optionsJSON": { "$ref": "auth.json#/$defs/PublicKeyCredentialRequestOptionsJSON" },
-        "statement": { "type": "string", "description": "with ownerYes: the text whose SHA-256 is the challenge (auth.md §4.5); absent, the assertion is no yes" }
+        "statement": { "type": "string", "description": "with ownerYes, or when ownerKey was taken: the text whose SHA-256 is the challenge (auth.md §4.6); absent, the assertion is no yes" },
+        "ownerKey": { "$ref": "values.json#/$defs/OwnerKeyAsk", "description": "at a step-up and a yes; absent while owner's keys are switched off, and from an older router" }
       },
       "unevaluatedProperties": false
     },
     "LoginVerifyRequest": {
       "type": "object", "required": ["ceremonyId", "response"],
-      "properties": { "ceremonyId": { "$ref": "common.json#/$defs/CeremonyId" }, "response": { "$ref": "auth.json#/$defs/AuthenticationResponseJSON" } },
+      "properties": {
+        "ceremonyId": { "$ref": "common.json#/$defs/CeremonyId" },
+        "response": { "$ref": "auth.json#/$defs/AuthenticationResponseJSON", "description": "never with what an extension answered (values.md §11.2)" },
+        "ownerKey": {
+          "type": "object", "required": ["wrapped"], "properties": { "wrapped": { "$ref": "values.json#/$defs/WrappedKey" } }, "unevaluatedProperties": false,
+          "description": "after `keep`; without it the router keeps no owner's key"
+        }
+      },
       "unevaluatedProperties": false
     },
     "WebSessionResponse": { "type": "object", "required": ["webSession"], "properties": { "webSession": { "$ref": "auth.json#/$defs/WebSession" } }, "unevaluatedProperties": false },

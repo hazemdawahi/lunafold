@@ -999,17 +999,22 @@ type RegisterVerifyResponse struct {
 type LoginOptionsResponse struct {
 	CeremonyID  string                                `json:"ceremonyId"`
 	OptionsJSON PublicKeyCredentialRequestOptionsJSON `json:"optionsJSON"`
-	// Statement, with OwnerYes, is the text whose SHA-256 is the challenge (auth.md §4.5); without it the assertion is
-	// no yes.
+	// Statement, with OwnerYes or when OwnerKey was taken, is the text whose SHA-256 is the challenge (auth.md §4.6);
+	// without it the assertion is no yes.
 	Statement string `json:"statement,omitempty"`
+	// OwnerKey is there at a step-up and a yes, unless owner's keys are switched off (values.md §11.2).
+	OwnerKey *OwnerKeyAsk `json:"ownerKey,omitempty"`
 }
 
 // LoginOptionsRequest is the body of POST /v1/auth/login/options; StepUp re-verifies inside the
 // current web session (auth.md §4.4). OwnerYes, only with it: the assertion is the owner's yes to
-// OwnerYesModes too (auth.md §4.5).
+// OwnerYesModes too (auth.md §4.5). OwnerKey, only with it, is the public half of a key that the page has just made;
+// OpenOwnerKey, only with it and alone, asks a passkey that has a key, to open it (values.md §11).
 type LoginOptionsRequest struct {
-	StepUp   bool `json:"stepUp,omitempty"`
-	OwnerYes bool `json:"ownerYes,omitempty"`
+	StepUp       bool   `json:"stepUp,omitempty"`
+	OwnerYes     bool   `json:"ownerYes,omitempty"`
+	OwnerKey     string `json:"ownerKey,omitempty"`
+	OpenOwnerKey bool   `json:"openOwnerKey,omitempty"`
 }
 
 // AdminTokenRequestCreateRequest is POST /v1/admin-token-requests (laptop device token).
@@ -1039,8 +1044,16 @@ type AdminTokenRequest struct {
 
 // LoginVerifyRequest is POST /v1/auth/login/verify.
 type LoginVerifyRequest struct {
-	CeremonyID string                     `json:"ceremonyId"`
-	Response   AuthenticationResponseJSON `json:"response"`
+	CeremonyID string `json:"ceremonyId"`
+	// Response never has what an extension answered: prf opens the owner's key (values.md §11.2).
+	Response AuthenticationResponseJSON `json:"response"`
+	// OwnerKey comes after "keep"; without it the router keeps no owner's key.
+	OwnerKey *OwnerKeyWrap `json:"ownerKey,omitempty"`
+}
+
+// OwnerKeyWrap is the private half of an owner's key, wrapped with what the passkey's prf answered (values.md §11.2).
+type OwnerKeyWrap struct {
+	Wrapped string `json:"wrapped"`
 }
 
 // WebSessionResponse answers LoginVerifyRequest.

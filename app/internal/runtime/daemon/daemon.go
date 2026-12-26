@@ -53,6 +53,8 @@ type Options struct {
 	HTTPClient *http.Client
 	// StartPower starts the OS power source (power.Start) with sleepFlushBudgetMs; nil starts none.
 	StartPower func(h *power.Hub, budget time.Duration, log *slog.Logger) (power.Source, error)
+	// Apart finds out whether others can read what the owner's other computers send here (values.Apart); nil: nobody.
+	Apart func(ctx context.Context) contract.ValuesApart
 	// TestHooks enables the control routes that simulate sleep, wake and network loss
 	// (LUNAFOLD_TEST_HOOKS=1, test-only).
 	TestHooks bool
@@ -206,7 +208,7 @@ func (d *Daemon) build() error {
 	if announces {
 		caps = append(caps, contract.CapabilitySleepEvents)
 	}
-	caps = append(caps, contract.CapabilityAgentMode, contract.CapabilityOwnerYes, contract.CapabilityAgents)
+	caps = append(caps, contract.CapabilityAgentMode, contract.CapabilityOwnerYes, contract.CapabilityAgents, contract.CapabilityValues)
 	if contract.HostOS() != contract.OSWindows { // D-762, D-529
 		caps = append(caps, contract.CapabilityPower, contract.CapabilityForwards)
 	}
@@ -221,6 +223,7 @@ func (d *Daemon) build() error {
 		RemoteModes: func() []string { return config.RemoteModes(d.modes()) },
 		OwnerModes:  func() []string { return config.OwnerModes(d.modes()) },
 		Overrides:   overrides(c), OnSettings: d.onSettings, Clock: clock, Logger: d.log, Warnings: d.warnings,
+		SealKey: d.sealKey, ValuesApart: d.values.Apart,
 		OnValuesChanged: d.values.Changed, Values: engine.Values{Send: d.values.Flush}, KeepOut: d.keepOut,
 		Powers:  func() []contract.PowerAdopted { return d.servers.powers() },
 		Restore: d.back.forRouter, Spawn: d.ready.spawn,

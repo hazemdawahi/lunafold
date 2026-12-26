@@ -2,13 +2,15 @@
 // real hub, the owner's phone with its passkey, and the program that setup installs. The first computer has a folder with
 // a repository, uncommitted work, an .env file, Claude's setup and a conversation. A second one joins by the page's line
 // and is cut off in its first download; both work, and a session goes there and back; the second is removed and joins
-// again. A third one joins by the Cloudflare account while the first is off.
+// again. A third one joins by the Cloudflare account while the first is off. The .env file comes to each of them sealed, by
+// the yes of the join (values.md §10; more of that in new-computer-values.test.ts).
 import { execFile } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { promisify } from "node:util";
 import { describe, expect, it } from "vitest";
+import type { ValuesComputer } from "../../contracts/ts/src/values.ts";
 import type { NewComputer } from "../src/new-computer.ts";
 import { harnessEnv } from "../src/paths.ts";
 import type { Device, Entry, SessionSummary } from "../src/phone.ts";
@@ -54,6 +56,9 @@ function tree(root: string): Map<string, string> {
   if (existsSync(root)) walk(root, "");
   return out;
 }
+
+/** The environment file, which no file sync brings: a computer that is on seals it for the one that joined. */
+const VALUES = "app/.env";
 
 /** The same without what stays: what another computer must have. */
 const synced = (root: string): Map<string, string> => new Map([...tree(root)].filter(([path]) => !STAYS.test(path)));
@@ -232,9 +237,13 @@ describe.skipIf(gate.binaries === null)("another computer joins", () => {
       await same(place, root);
     });
 
-    await step("the second computer has the same folder, byte for byte, and none of what stays", "state.md §10.2, §10.3", async () => {
-      expect([...tree(place).keys()].filter((p) => STAYS.test(p))).toEqual([]);
-      expect(JSON.stringify(await phone.values()), "and nothing says that it has the environment values").not.toContain(second.deviceId);
+    await step("the second computer has the same folder, byte for byte, the environment values, and nothing else of what stays", "state.md §10.2, §10.3; values.md §10", async () => {
+      await waitFor("the environment values", () => (tree(place).get(VALUES) === tree(root).get(VALUES) ? true : undefined), { timeoutMs: SYNC_MS });
+      expect([...tree(place).keys()].filter((p) => STAYS.test(p))).toEqual([VALUES]);
+      await waitFor("the page counts them", async (seen) => {
+        const mine = (seen.value = (await phone.values()).computers?.find((c) => c.deviceId === second.deviceId)) as ValuesComputer | undefined;
+        return mine?.projects === 1 && mine.here === 1 && mine.waits.length === 0 ? true : undefined;
+      }, { timeoutMs: SYNC_MS });
       expect(await git(join(place, "app"), "status", "--porcelain")).toBe(await git(join(root, "app"), "status", "--porcelain"));
       expect((await git(join(place, "app"), "status", "--porcelain")).split("\n").sort().filter((l) => l !== "")).toEqual([" D src/part-3/file-3.ts", " M src/part-2/file-2.ts", "?? src/new.ts", "M  src/part-1/file-1.ts"]);
       expect(await git(join(place, "app"), "log", "--format=%H %s")).toBe(await git(join(root, "app"), "log", "--format=%H %s"));
@@ -370,7 +379,8 @@ describe.skipIf(gate.binaries === null)("another computer joins", () => {
       await third.waitConnected();
       await same(second.spacePath, third.spacePath, DOWNLOAD_MS);
       expect(differences(synced(root), synced(third.spacePath)), "as the first one left it").toEqual([]);
-      expect([...tree(third.spacePath).keys()].filter((p) => STAYS.test(p))).toEqual([]);
+      await waitFor("the environment values, from the second computer", () => (tree(third.spacePath).get(VALUES) === tree(root).get(VALUES) ? true : undefined), { timeoutMs: SYNC_MS });
+      expect([...tree(third.spacePath).keys()].filter((p) => STAYS.test(p))).toEqual([VALUES]);
       expect(written(join(third.home, "dev")), "what was there stays as it was").toEqual(mine);
       await waitFor("the conversation is there too", () => findTranscript(third.claudeConfigDir, conversation) ?? undefined, { timeoutMs: SYNC_MS });
       expect((await deviceOf(third))?.name).toBe("MacBook-Air 2");

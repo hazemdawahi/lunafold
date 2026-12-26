@@ -23,7 +23,9 @@ export async function newSealKey(): Promise<{ keys: SealKeyPair; sealKey: SealKe
 /** Seals a value for whoever holds the private half of `to`; it opens only with this context (`sealInfo`). */
 export async function seal(to: SealKey, context: SealContext, value: Uint8Array): Promise<Sealed> {
   const key = await suite.DeserializePublicKey(bytes(to));
-  const { encapsulatedSecret, ciphertext } = await suite.Seal(key, pad(value), { info: sealInfo(context) });
+  const padded = pad(value);
+  const { encapsulatedSecret, ciphertext } = await suite.Seal(key, padded, { info: sealInfo(context) });
+  padded.fill(0);
   const sealed = new Uint8Array(ENC_BYTES + ciphertext.length);
   sealed.set(encapsulatedSecret);
   sealed.set(ciphertext, ENC_BYTES);
@@ -36,7 +38,10 @@ export async function seal(to: SealKey, context: SealContext, value: Uint8Array)
  */
 export async function open(keys: SealKeyPair, context: SealContext, sealed: Sealed): Promise<Uint8Array> {
   const b = bytes(sealed);
-  return unpad(await suite.Open(keys, b.subarray(0, ENC_BYTES), b.subarray(ENC_BYTES), { info: sealInfo(context) }));
+  const padded = await suite.Open(keys, b.subarray(0, ENC_BYTES), b.subarray(ENC_BYTES), { info: sealInfo(context) });
+  const value = unpad(padded);
+  padded.fill(0);
+  return value;
 }
 
 /** One byte 0x80, then zero bytes up to a multiple of `sealPadBytes`: a ciphertext is as long as what it holds. */

@@ -344,6 +344,12 @@ var registry = map[string]func() any{
 	"values/ValuesYes":                ctor[ValuesYes](),
 	"values/ValuesYesStatement":       ctor[ValuesYesStatement](),
 	"values/ValuesAgainRequest":       ctor[ValuesAgainRequest](),
+	"values/ValuesHaveRequest":        ctor[ValuesHaveRequest](),
+	"values/ValuesRefusedRequest":     ctor[ValuesRefusedRequest](),
+	"values/ValuesHoldEndRequest":     ctor[ValuesHoldEndRequest](),
+	"values/OwnerKeyStatement":        ctor[OwnerKeyStatement](),
+	"values/OwnerCopiesResponse":      ctor[OwnerCopiesResponse](),
+	"values/PutOwnerCopiesRequest":    ctor[PutOwnerCopiesRequest](),
 	"values/SealVectors":              ctor[SealVectors](),
 }
 

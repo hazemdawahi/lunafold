@@ -297,7 +297,7 @@ describe("a machine's key (§3.2)", () => {
   const events = async (m: Machine): Promise<number> =>
     (await ok(call("GET", "/v1/status", { token: m.token }))).warnings.filter((w: Json) => w.code === "security_event" && w.details.event === "seal_key_changed" && w.details.deviceId === m.id).length;
 
-  it("keeps a first one without an event and tells the computers; takes it from a machine only, in its one form", async () => {
+  it("keeps a first one without an event and tells the computers; takes it in its one form, also from a computer (§10.1)", async () => {
     const m = await machine({});
     await told(laptop);
     for (const sealKey of [newKey().slice(1), `${newKey()}A`, `C${newKey().slice(1)}`, newKey().replace("k", "="), 7, null]) await again(m, { sealKey });
@@ -309,8 +309,9 @@ describe("a machine's key (§3.2)", () => {
     expect(await told(laptop)).toBe(1);
     expect(await events(m)).toBe(0);
 
-    laptop = (await device(dep.laptop.token, "laptop", { sealKey: newKey() })).peer;
-    expect(await deviceView(dep.laptop.device.deviceId)).not.toHaveProperty("sealKey");
+    const own = newKey();
+    laptop = (await device(dep.laptop.token, "laptop", { sealKey: own })).peer;
+    expect(await deviceView(dep.laptop.device.deviceId)).toMatchObject({ sealKey: own });
   });
 
   it("is never one that another machine has: then this one counts as without a key", async () => {
@@ -447,7 +448,7 @@ describe("giving it (§5.1, §5.2)", () => {
     const [one, two] = [await ok(ask(null, null)), await ok(ask(null, null))];
     const every = parseValuesYes(one.statement)!;
     expect([every.project, every.deviceId]).toEqual([null, null]);
-    const withKey = (await ok(call("GET", "/v1/devices", { token: dep.laptop.token }))).devices.filter((d: Json) => d.sealKey !== undefined);
+    const withKey = (await ok(call("GET", "/v1/devices", { token: dep.laptop.token }))).devices.filter((d: Json) => d.kind === "machine" && d.sealKey !== undefined);
     expect(every.keys, "of every machine that has one").toEqual(withKey.map((d: Json) => ({ deviceId: d.deviceId, sealKey: d.sealKey })).sort((a: Json, b: Json) => (a.deviceId < b.deviceId ? -1 : 1)));
     expect(two.optionsJSON.challenge).not.toBe(one.optionsJSON.challenge);
   });
@@ -545,7 +546,8 @@ describe("giving it (§5.1, §5.2)", () => {
     const [m, keyless] = [await machine(), await machine({})];
     const project = { spaceId, root: "asked" };
     for (const space of ["spc_01m4ct3ve8hmpcbsmmqz5y9jyz", "agt_claude"]) await fails(ask({ spaceId: space, root: "" }, m.id), 404, "not_found");
-    for (const id of [NOBODY, dep.laptop.device.deviceId]) await fails(ask(project, id), 404, "not_found");
+    await fails(ask(project, NOBODY), 404, "not_found");
+    await fails(ask(project, dep.laptop.device.deviceId), 422, "invalid_request"); // a yes for a computer is for every project (§10.2)
     for (const root of ["../up", "/abs", "a//b", "a\0b"]) await fails(ask({ spaceId, root }, m.id), 400, "invalid_path");
     expect((await fails(ask(project, keyless.id), 409, "invalid_state")).details).toEqual({ state: "no_seal_key" });
     for (const p of [undefined, "asked", [], {}, { root: "asked" }, { spaceId }]) await fails(ask(p, m.id), 422, "invalid_request");
@@ -995,8 +997,8 @@ describe("who may ask (auth.md §12)", () => {
       ["PUT", "/v1/values/files", ["laptop"]],
       ["DELETE", "/v1/values/files", ["laptop", "web", "admin"]],
       ["POST", "/v1/values/again", ["web", "admin"]],
-      ["GET", "/v1/values/mine", ["machine"]],
-      ["GET", "/v1/values/mine/copy", ["machine"]],
+      ["GET", "/v1/values/mine", ["laptop", "machine"]],
+      ["GET", "/v1/values/mine/copy", ["laptop", "machine"]],
       ["POST", "/v1/values/yes/options", ["web"]],
       ["POST", "/v1/values/yes", ["web"]],
       ["DELETE", "/v1/values/yes/yes_x", ["web", "admin"]],

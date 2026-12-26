@@ -75,6 +75,8 @@ import { StartKeys } from "./startkey/startkeys.ts";
 import { syncView } from "./syncview.ts";
 import { Tunnels } from "./tunnel.ts";
 import type { ApiCall, ApiReply, BlobWrite, FromWorker, Principal, Result, Uploader } from "./types.ts";
+import { OwnerKeys, ownerKeyRoutes } from "./owner-key.ts";
+import { computerValuesRoutes, ValuesComputers } from "./values-computers.ts";
 import { foldersChanged, tellValuesChanged, Values, valuesRoutes } from "./values.ts";
 import { Warnings } from "./warnings.ts";
 import * as ws from "./ws.ts";
@@ -114,6 +116,8 @@ export class App implements SessionsHost, MachineHost, NotifyHost {
   readonly machine: Machine;
   readonly sessions: Sessions;
   readonly values: Values;
+  readonly computers: ValuesComputers;
+  readonly ownerKeys: OwnerKeys;
   readonly quota: RowQuota;
   readonly maintenance: Maintenance;
   readonly notify: Notify;
@@ -172,6 +176,8 @@ export class App implements SessionsHost, MachineHost, NotifyHost {
     this.machine = new Machine(this);
     this.sessions = new Sessions(this);
     this.values = new Values(this.db);
+    this.computers = new ValuesComputers(this);
+    this.ownerKeys = new OwnerKeys(this.db);
     const free = this.plan === "free";
     this.quota = new RowQuota(this.db, free ? FREE_PLAN_DEFAULTS.doRowsWrittenPerDay : null, undefined, (at) => this.day.forwarded(at));
     const share = Math.floor((FREE_PLAN_DEFAULTS.doRequestsPerDay * DEFAULTS.forwardDaySharePercent) / 100);
@@ -195,6 +201,7 @@ export class App implements SessionsHost, MachineHost, NotifyHost {
     });
     this.routes = [
       ...miscRoutes(), ...authRoutes(), ...filesRoutes(), ...sessionRoutes(), ...agentRoutes(), ...pushRoutes(), ...startKeyRoutes(), ...valuesRoutes(),
+      ...computerValuesRoutes(), ...ownerKeyRoutes(),
       ...joinRoutes(), ...powerRoutes(this.orders, machineStatusOf), ...portRoutes(),
     ];
     this.commitEnv = {
@@ -1083,6 +1090,7 @@ export class App implements SessionsHost, MachineHost, NotifyHost {
       this.machine.tick(at);
       this.doStorageWarning(at);
       this.joins.tick(at);
+      this.computers.tick(at);
       if (this.machine.state(at) !== before) this.statusChanged();
       this.lookAround(at);
     });
@@ -1211,7 +1219,7 @@ export class App implements SessionsHost, MachineHost, NotifyHost {
       this.resetCaches();
     }
     for (const ns of this.projects.takeWaiting()) this.waitUntil(this.readGitFiles(ns));
-    const deadlines = [this.sessions.nextDeadline(at), this.machine.nextDeadline(at), this.maintenance.nextDeadline(at, this.cleaning), this.notify.nextDeadline(), this.startKeys.nextDeadline(), this.orders.nextDeadline(), this.joins.nextDeadline(), this.adds.nextChangeAt(at), this.forwards.nextDeadline(at), this.nextOld(at)];
+    const deadlines = [this.sessions.nextDeadline(at), this.machine.nextDeadline(at), this.maintenance.nextDeadline(at, this.cleaning), this.notify.nextDeadline(), this.startKeys.nextDeadline(), this.orders.nextDeadline(), this.joins.nextDeadline(), this.computers.nextDeadline(), this.adds.nextChangeAt(at), this.forwards.nextDeadline(at), this.nextOld(at)];
     const times = deadlines.filter((t): t is number => t !== null);
     if (times.length === 0) return;
     const next = Math.max(Math.min(...times), at + 100);

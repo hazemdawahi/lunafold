@@ -6,15 +6,20 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { DEFAULTS, isNeverSynced } from "../src/index.ts";
+import { joinNumberText, joinText, parseJoin, type JoinStatement } from "../src/join.ts";
 import {
   isValueName,
   isValuesFile,
+  ownerKeyStatement,
+  ownerKeyText,
   parseValuesYes,
   SEAL_KEY,
   sealInfo,
   valuesYesCovers,
   valuesYesText,
+  type OwnerKeyStatement,
   type SealContext,
+  type ValuesView,
   type ValuesYes,
   type ValuesYesStatement,
 } from "../src/values.ts";
@@ -115,6 +120,57 @@ describe("the owner's yes", () => {
   ] as const)("covers %s", (_name, project, deviceId, ask, to, key, want) =>
     expect(valuesYesCovers({ ...statement, project, deviceId, keys: [{ deviceId: "dev_1", sealKey: "k1" }, { deviceId: "dev_2", sealKey: "k2" }] }, ask, to, key)).toBe(want),
   );
+});
+
+// values.md §10.2 and §11.2; app/internal/contract TestTheYesForAComputerAndTheOwnersKey reads the same files in Go.
+describe("the owner's computers and his key", () => {
+  const view: ValuesView = example("ValuesView.computers");
+  const join: JoinStatement = readJson("examples", "auth", "JoinStatement.with-key.json");
+  const { yes, deviceId, sealKey } = view.computers![1]!;
+  const text = yes!.statement;
+  const key = `"sealKey":"${join.sealKey}",`;
+  const number = `"numberSha256":"${join.numberSha256}",`;
+
+  it("a join with a key has one written form, version 2", () => {
+    expect(parseJoin(text)).toEqual(join);
+    expect(joinText(join)).toBe(text);
+    expect(join).toMatchObject({ v: 2, sealKey });
+  });
+  it("its claim says that the number was this computer's, and its request which device that is", () => {
+    expect(sha256(yes!.claim!).toString("hex")).toBe(join.claimSha256);
+    expect(sha256(joinNumberText(yes!.claim!, join.number)).toString("hex")).toBe(join.numberSha256);
+    expect(deviceId).toBe(`dev_${join.requestId.slice("jrq_".length)}`);
+  });
+  it.each([
+    ["a key in version 1", text.replace('"v":2', '"v":1')],
+    ["no key in version 2", text.replace(key, "")],
+    ["no hash of the number", text.replace(number, "")],
+    ["half a hash", text.replace(join.numberSha256!, join.numberSha256!.slice(0, 32))],
+    ["the hash in version 1", text.replace(key, "").replace('"v":2', '"v":1')],
+    ["an empty key", text.replace(key, '"sealKey":"",')],
+    ["a key that is none", text.replace(join.sealKey!, join.sealKey!.slice(0, 86))],
+    ["the key somewhere else", text.replace(key, "").replace('"at":', `${key}"at":`)],
+    ["version 3", text.replace('"v":2', '"v":3')],
+  ])("refuses %s", (_name, bad) => {
+    expect(bad).not.toBe(text);
+    expect(parseJoin(bad)).toBeNull();
+  });
+
+  it("the nonce of a yes and of a step-up names the owner's key", () => {
+    const owner = view.ownerKeys![0]!;
+    const nonce = sha256(ownerKeyText(owner.sealKey, owner.mix)).toString("base64url");
+    expect(parseJoin(owner.statement)!.nonce).toBe(nonce);
+    const stepUp: OwnerKeyStatement = example("OwnerKeyStatement");
+    const options = readJson("examples", "files-api", "LoginOptionsResponse.owner-key.json");
+    expect(stepUp.nonce).toBe(nonce);
+    expect(ownerKeyStatement(stepUp)).toBe(options.statement);
+    expect(options.optionsJSON.challenge).toBe(sha256(options.statement).toString("base64url"));
+    expect(options.ownerKey).toEqual({ do: "keep", mix: owner.mix });
+  });
+
+  it("the projects of a computer add up", () => {
+    for (const c of view.computers!) expect(c.here + c.waits.reduce((n, w) => n + w.projects, 0), c.deviceId).toBe(c.projects);
+  });
 });
 
 describe("names", () => {

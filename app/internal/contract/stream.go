@@ -289,6 +289,8 @@ const (
 	// a laptop that listens for forwards (stream.md §12).
 	CapabilityPorts    Capability = "ports"
 	CapabilityForwards Capability = "forwards"
+	// CapabilityValues: a computer that seals environment files for the owner's other computers (values.md §10).
+	CapabilityValues Capability = "values"
 )
 
 // SetupState is hello.setup of a machine: running until the runner's start-up set-up (machine.md §1.5 step 2) has

@@ -1298,8 +1298,8 @@ folder, those of its submodules and worktrees too) are scanned for §14.3, plus 
 puts in a variable or a file (`{env:NAME}`, `{file:path}`, `$NAME`, `${NAME}`) is no secret. In all these files a JWT
 counts like the other value prefixes of §14.3, so also in the middle of a command.
 
-Environment files (`.env`, `.env.*` but the three exceptions, `.dev.vars`) stay on this list. They reach a machine only
-sealed for it, outside the file sync, after a yes of the owner (values.md).
+Environment files (`.env`, `.env.*` but the three exceptions, `.dev.vars`) stay on this list. They reach a machine or
+another computer of the owner only sealed for it, outside the file sync, after a yes of the owner (values.md).
 
 ### 10.4 Protected paths (SEC-1)
 
@@ -2126,8 +2126,8 @@ project, a session or a setup, and until everything was back once. The first lap
 - **A session that its agent would delete here,** or that was deleted here before (§13.3), is no part of a count: the
   page has it, and it comes when it is opened.
 - **What cannot come** is no part of a count: it is one line of its own with its reason. Told this way are a session
-  whose folder is not in the linked one any more; the environment files of the owner's other laptops, by their names
-  alone (values.md §4); a key of the setup and a file with a key in it that stay on another laptop, from its
+  whose folder is not in the linked one any more; the projects whose environment files wait for another laptop, with
+  what they wait for (values.md §10.6); a key of the setup and a file with a key in it that stay on another laptop, from its
   `redactions.json` and `skipped.json` (§13.7), unless this laptop has something at the same place; and npm tools
   (agents.md §5.1). Of more than two of one kind on one laptop only their number is told. What failed has one line with
   its one fix.

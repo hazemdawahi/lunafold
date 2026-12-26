@@ -4,7 +4,7 @@ import { DEFAULTS, UPLOAD_HEADER, UPLOAD_HEADER_WAIT, type ErrorBody } from "../
 import { FilesError } from "../../../contracts/ts/src/files-service.ts";
 import type { ApiCall, ApiReply, AuthInput, BytesPlan } from "../control/types.ts";
 import type { Env } from "../env.ts";
-import { applySecurityHeaders, errorResponse, toFilesError } from "../lib/http.ts";
+import { applySecurityHeaders, errorResponse, networkOf, toFilesError } from "../lib/http.ts";
 import { blobStore } from "../lib/store.ts";
 import { blobBatch, blobBatchGet, blobPut, blobsMissing } from "./blobs.ts";
 import { readLimited } from "./bytes.ts";
@@ -53,6 +53,7 @@ export function authInput(request: Request): AuthInput {
     origin: h.get("Origin"),
     csrf: h.get("Lunafold-Request"),
     ip: h.get("CF-Connecting-IP"),
+    ...networkOf(request),
     userAgent: h.get("User-Agent"),
   };
 }

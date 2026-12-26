@@ -86,6 +86,7 @@ const EVENTS: Record<string, string> = {
   start_key_added: "A key that starts a server was added",
   start_key_removed: "A key that starts a server was removed",
   seal_key_changed: "A server has a new key for your .env files",
+  values_allowed: "A computer gets your .env files",
   join_door_created: "A line for a new computer was made",
   join_wrong_number: "A wrong number was typed for a new computer",
   join_device_created: "A computer joined",
@@ -94,6 +95,7 @@ const EVENTS: Record<string, string> = {
 const NAMED: Record<string, (name: string) => string> = {
   join_wrong_number: (name) => `A wrong number was typed for ${name}`,
   join_device_created: (name) => `${name} joined`,
+  values_allowed: (name) => `You let ${name} have your .env files`,
 };
 
 export const WARNING_WORDS: Record<WarningCode, Say> = {

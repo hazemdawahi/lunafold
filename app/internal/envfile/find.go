@@ -47,26 +47,27 @@ var ErrLeftOut = errors.New("the file sync leaves this folder out (.gitignore or
 
 // Find looks through the project at root, a folder of the space, for its environment files (values.md §4.1): upper
 // folders first, at most ValueScanEntriesMax files and folders; cut says that there were more. It enters no folder that
-// the file sync leaves out, no symlink and no project inside this one. Names are spelled as the disk spells them, in NFC.
-func Find(ctx context.Context, space *os.Root, root string) (found []Found, left []Left, cut bool, err error) {
+// the file sync leaves out, no symlink and no project inside this one: inner are those, as folders of the space. Names are
+// spelled as the disk spells them, in NFC.
+func Find(ctx context.Context, space *os.Root, root string) (found []Found, left []Left, inner []string, cut bool, err error) {
 	disk, err := onDisk(space, root)
 	if err != nil {
-		return nil, nil, false, err
+		return nil, nil, nil, false, err
 	}
 	rules := lfsync.NewFolderRules()
 	for at := ""; at != disk; { // the rules of the folders above the project
 		dir, err := openPath(space, at)
 		if err != nil {
-			return nil, nil, false, err
+			return nil, nil, nil, false, err
 		}
 		rules, err = rulesIn(rules, dir, nfc(at))
 		dir.Close()
 		if err != nil {
-			return nil, nil, false, err
+			return nil, nil, nil, false, err
 		}
 		next, _, _ := strings.Cut(strings.TrimPrefix(disk[len(at):], "/"), "/")
 		if at = join(at, next); rules.LeavesOut(nfc(at)) {
-			return nil, nil, false, ErrLeftOut
+			return nil, nil, nil, false, ErrLeftOut
 		}
 	}
 	type folder struct {
@@ -76,19 +77,22 @@ func Find(ctx context.Context, space *os.Root, root string) (found []Found, left
 	room := scanMax
 	for queue := []folder{{disk, rules}}; len(queue) > 0 && !cut; queue = queue[1:] {
 		if err := ctx.Err(); err != nil {
-			return nil, nil, false, err
+			return nil, nil, nil, false, err
 		}
 		f := queue[0]
 		dir, err := openPath(space, f.disk)
 		if err != nil {
 			if f.disk == disk {
-				return nil, nil, false, err
+				return nil, nil, nil, false, err
 			}
 			continue // gone, or a link by now
 		}
 		// Asked by its name: a list that is cut short may lack it, and then another project's files would be this one's.
 		if _, err := dir.Lstat(".git"); f.disk != disk && !errors.Is(err, fs.ErrNotExist) {
 			dir.Close()
+			if err == nil {
+				inner = append(inner, nfc(f.disk))
+			}
 			continue
 		}
 		entries, more := list(dir, room)
@@ -96,7 +100,7 @@ func Find(ctx context.Context, space *os.Root, root string) (found []Found, left
 		in, err := rulesIn(f.rules, dir, nfc(f.disk))
 		if err != nil {
 			dir.Close()
-			return nil, nil, false, err
+			return nil, nil, nil, false, err
 		}
 		for _, e := range entries {
 			at := join(f.disk, e.Name())
@@ -112,13 +116,8 @@ func Find(ctx context.Context, space *os.Root, root string) (found []Found, left
 			}
 			name := strings.TrimPrefix(strings.TrimPrefix(p, nfc(disk)), "/")
 			text, st, why := readText(dir, e)
-			switch {
-			case why == "" && !lfsync.ValidPath(p):
-				why = WhyUnreadable
-			case why == "" && tracked(space, f.disk, e.Name()):
-				why = WhyTracked
-			case why == "" && len(found) == contract.ValueFilesPerProjectMax:
-				why = WhyTooMany
+			if why == "" {
+				why = whyNot(space, f.disk, e.Name(), len(found))
 			}
 			if why != "" {
 				left = append(left, Left{name, why})
@@ -128,7 +127,21 @@ func Find(ctx context.Context, space *os.Root, root string) (found []Found, left
 		}
 		dir.Close()
 	}
-	return found, left, cut, nil
+	return found, left, inner, cut, nil
+}
+
+// whyNot says why a file that can be read is left out all the same, "" when it is not. found is how many there are by now.
+func whyNot(space *os.Root, dir, name string, found int) string {
+	is, err := tracked(space, dir, name)
+	switch {
+	case err != nil || !lfsync.ValidPath(nfc(join(dir, name))):
+		return WhyUnreadable
+	case is:
+		return WhyTracked
+	case found == contract.ValueFilesPerProjectMax:
+		return WhyTooMany
+	}
+	return ""
 }
 
 // ProjectRoot is the project of a folder (values.md §1): the closest folder at or above it, inside the space, with a .git,

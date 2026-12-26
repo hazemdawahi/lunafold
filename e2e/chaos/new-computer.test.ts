@@ -2,10 +2,12 @@
 // daemon is killed at twenty random moments of the first copy, its line is cut for a minute, and the hub starts again in
 // the middle. Each time it goes on where it was. The end is as if nothing had happened: the same files, sessions, setup
 // and tools, nothing sent to the hub, no half file and no half tool, and `lunafold back` said nothing that was not true.
+// Then the values of forty projects (values.md §10), while the computer that gets them, the one that seals them and the hub
+// are killed: each file is there once and whole, or not yet.
 //
 //   LUNAFOLD_CHAOS_SEED      the moments of the kills (random by default, and printed)
 import { randomBytes } from "node:crypto";
-import { mkdirSync, readdirSync } from "node:fs";
+import { mkdirSync, readdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 import { here, type Wanted } from "../src/coming-back.ts";
@@ -17,6 +19,7 @@ import { harnessEnv } from "../src/paths.ts";
 import { step } from "../src/scenario.ts";
 import { startStack } from "../src/stack.ts";
 import { scenarioGate, useStack } from "../src/use-stack.ts";
+import { allRight, arrive, computerView, countIn, halfFiles, joinPlain, leaks, makeValueProjects, NAME_MARK, namesAtHub, textOf, VALUE_MARK, written } from "../src/values-world.ts";
 import { sleep, waitFor } from "../src/wait.ts";
 import { PROXY_SLOTS } from "./lib/network-stack.ts";
 import { startProxy, type FaultProxy } from "./lib/proxy.ts";
@@ -132,5 +135,82 @@ describe.skipIf(gate.binaries === null)("a new computer under faults", () => {
       expect(await tools(next), "the tools of all are as they were").toEqual(toolsBefore);
       expect(holding(dir, Object.values(SECRETS))).toEqual([]);
     });
+  }, 900_000);
+});
+
+const PROJECT_COUNT = 40;
+const ROUNDS = 16;
+
+describe.skipIf(gate.binaries === null)("the values of forty projects under faults", () => {
+  const stack = useStack(() => startStack({ env, binaries: gate.binaries, laptopFolder: "dev", routerVars: { LUNAFOLD_ORIGIN: "https://localhost" } }));
+
+  it("whoever is killed: each file comes once and whole, and the count is true", async () => {
+    console.info(`[e2e] LUNAFOLD_CHAOS_SEED=${SEED}`);
+    const s = stack();
+    const old = s.laptop;
+    if (old === null) throw new Error("the stack has no laptop");
+    const files: Record<string, string> = {};
+    for (let i = 0; i < PROJECT_COUNT; i++) {
+      for (const [n, file] of [".env", "server/.env.local"].entries()) files[`p${i}/${file}`] = `${NAME_MARK}_P${i}_${n}_TOKEN=${VALUE_MARK}${i}x${n}\n`.repeat(1 + (i % 5) * 40);
+    }
+    makeValueProjects(old, files);
+    await namesAtHub(s, files);
+    const mine = written(old, files);
+    const next = s.newComputer("MacBook-Air.local");
+    const { run } = await joinPlain(s, next);
+    await waitFor("the join made the folder", () => (next.spacePath === "" || next.daemon === null ? undefined : true), { timeoutMs: SYNC_MS });
+
+    const broken: string[] = [];
+    let early = 0;
+    await step(`${ROUNDS} rounds of kills`, "values.md §10.2, §10.5", async () => {
+      for (let n = 1; n <= ROUNDS; n++) {
+        await sleep(100 + random() * 1_900);
+        next.daemon?.signal("SIGKILL");
+        await next.daemon?.wait();
+        const here = Object.keys(files).filter((p) => textOf(join(next.spacePath, p)) !== null);
+        broken.push(...here.filter((p) => textOf(join(next.spacePath, p)) !== files[p]));
+        if (here.length < Object.keys(files).length) early++;
+        next.launch();
+        if (n % 4 === 2) {
+          old.daemon?.signal("SIGKILL");
+          await old.daemon?.wait();
+          old.launch();
+        }
+        if (n === 7) {
+          await s.router.kill();
+          await sleep(3_000); // longer than anybody's first try again
+          await s.router.start();
+        }
+      }
+    });
+    expect(broken, "a file that was there and not whole").toEqual([]);
+    expect(early, "kills that came before everything was there").toBeGreaterThan(0);
+
+    await step("everything is there once", "values.md §10.5, §10.6", async () => {
+      await arrive(next, files, SYNC_MS * 2);
+      // Not about values: a kill in the instant in which the file sync writes a branch leaves git's lock on it, and only the
+      // owner can take that away. He does so here, and the branch comes.
+      const locks = readdirSync(next.spacePath, { recursive: true }).map(String).filter((p) => /\.git\/.*\.lock$/.test(p));
+      if (locks.length > 0) console.info(`[e2e]   ${locks.length} files of git had a lock of a killed daemon`);
+      for (const p of locks) rmSync(join(next.spacePath, p), { force: true });
+      await waitFor("no write is under way", () => (halfFiles(next).length === 0 ? true : undefined), { timeoutMs: SYNC_MS });
+      await allRight(next, files);
+      const count = await waitFor("the terminal counts them all", async (seen) => {
+        const text = (seen.value = (await next.cli("back")).stdout) as string;
+        return countIn(text)?.here === PROJECT_COUNT ? countIn(text) : undefined;
+      }, { timeoutMs: SYNC_MS, intervalMs: 500 });
+      expect(count).toEqual({ here: PROJECT_COUNT, of: PROJECT_COUNT });
+      expect(await computerView(s, next.deviceId)).toMatchObject({ projects: PROJECT_COUNT, here: PROJECT_COUNT, waits: [] });
+      const once = written(next, files);
+      for (const c of [next, old]) {
+        await c.stop();
+        await c.start();
+      }
+      await sleep(10_000);
+      expect(written(next, files), "and nothing writes them again").toEqual(once);
+      expect(written(old, files), "nor on the computer that had them").toEqual(mine);
+    });
+    await run.process.stop();
+    expect(leaks(s, [old, next])).toEqual([]);
   }, 900_000);
 });

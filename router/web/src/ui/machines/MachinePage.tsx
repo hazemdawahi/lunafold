@@ -45,7 +45,8 @@ import { UnlockQuestion, useQuestions } from "./questions.ts";
 import { backWords, removedWords } from "./restore.ts";
 import { startErrorWords } from "./startErrors.ts";
 import { StopSheet } from "./StopSheet.tsx";
-import { useServerValues, ValuesRow } from "./ValuesRow.tsx";
+import { ComputerValues } from "../values/ComputerValues.tsx";
+import { useValuesView, ValuesRow } from "./ValuesRow.tsx";
 import { MachineComing, PARTS, SLOW, useMachinesThere } from "./waiting.tsx";
 import { cn } from "@/lib/utils";
 
@@ -305,7 +306,7 @@ function Whole({ m, status, onRemoving }: { m: Machine; status: DeploymentStatus
   const under = useSlide<HTMLDivElement>();
   const warnings = usePlacedWarnings(now);
   const [open, setOpen] = useState<"rename" | "remove" | null>(null);
-  const values = useServerValues(m);
+  const values = useValuesView(m);
   const control = usePower(m, now);
   const keep = useSteady();
   const all = useMemo(() => sortedSessions(sessions), [sessions]);
@@ -383,6 +384,7 @@ function Whole({ m, status, onRemoving }: { m: Machine; status: DeploymentStatus
               </Section>
             ) : null}
             <ValuesRow m={m} sessions={all} view={values.view} reload={values.reload} />
+            <ComputerValues m={m} view={values.view} reload={values.reload} />
             {/* Not over the copy of last time: what is above it (its agents, its values) comes with the hub's answer, and would push it down. */}
             {d ? (
               <Loaded loading={stale || values.coming} skeleton={null}>

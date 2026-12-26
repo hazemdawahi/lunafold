@@ -157,3 +157,14 @@ export function contentDisposition(kind: "attachment" | "inline", name: string):
 export function encodeRfc5987(name: string): string {
   return encodeURIComponent(name).replace(/['()*]/g, (c) => "%" + c.charCodeAt(0).toString(16).toUpperCase());
 }
+
+/**
+ * The operator and the country of the network that a request comes from, as Cloudflare names them (values.md §10.3).
+ * `request.cf` is the platform's own: no client can set it, and one that it does not know in full is a place too. A hub on
+ * the owner's own machine has none.
+ */
+export function networkOf(request: Request): { network?: string } {
+  if (request.cf === undefined) return {};
+  const { asn, country } = request.cf as { asn?: unknown; country?: unknown };
+  return { network: `${typeof asn === "number" ? asn : ""} ${typeof country === "string" ? country : ""}` };
+}

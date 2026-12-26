@@ -1,6 +1,7 @@
 import { createHash, randomBytes } from "node:crypto";
 import type { IncomingMessage } from "node:http";
 import { OWNER_YES_MODES, ownerYesStatement, type OwnerYesStatement } from "../../src/contract.ts";
+import { ownerKeyStatement, ownerKeyText, type OwnerKeyAsk } from "../../../../contracts/ts/src/values.ts";
 import { b64url, fail, noContent, ok, parseCookies, ulid, type ApiReq, type Out } from "./util.ts";
 import { TEST_USER_HANDLE, type Ceremony, type PasskeyRec, type State, type WebSessionRec } from "./state.ts";
 import type { Viewers } from "./viewer.ts";
@@ -64,9 +65,38 @@ export function requireStepUp(ws: WebSessionRec | null, maxAgeMs = STEP_UP_MAX_A
 
 export const requireApproveStepUp = (ws: WebSessionRec | null) => requireStepUp(ws, APPROVE_MAX_AGE_MS);
 
+const hashed = (text: string): string => b64url(createHash("sha256").update(text).digest());
+
+/**
+ * What the hub does about the asked passkey's own key (values.md §11.2): it offers one, takes the one that the page made,
+ * whose name is the nonce, or has the page open it where that is of use (`opens`).
+ */
+export function aboutKey(st: State, passkey: PasskeyRec, offered: unknown, opens = false): { ownerKey?: OwnerKeyAsk; nonce: string; keep?: Ceremony["keep"] } {
+  const nonce = b64url(randomBytes(32));
+  if (!st.ownerKeys) return { nonce };
+  if (passkey.ownerKey) {
+    const { mix, sealKey, wrapped } = passkey.ownerKey;
+    return opens ? { nonce, ownerKey: { do: "open", mix, sealKey, wrapped } } : { nonce };
+  }
+  if (typeof offered !== "string") return { nonce, ownerKey: { do: "offer" } };
+  const mix = b64url(randomBytes(32));
+  return { nonce: hashed(ownerKeyText(offered, mix)), ownerKey: { do: "keep", mix }, keep: { passkeyId: passkey.passkeyId, sealKey: offered, mix } };
+}
+
+/** Keeps the key that the answer brought. What an extension gave belongs to the page alone, so an answer that has it is refused. */
+export function keepKey(st: State, c: Ceremony, body: Record<string, unknown>): void {
+  const response = (body.response ?? {}) as { clientExtensionResults?: object; response?: { clientDataJSON: string; authenticatorData: string; signature: string } };
+  if (Object.keys(response.clientExtensionResults ?? {}).length > 0) fail(422, "invalid_request", { field: "clientExtensionResults" });
+  const wrapped = (body.ownerKey as { wrapped?: string } | undefined)?.wrapped;
+  if (!c.keep || !wrapped) return;
+  const { passkeyId, sealKey, mix } = c.keep;
+  const { clientDataJSON, authenticatorData, signature } = response.response!;
+  st.passkeys.find((p) => p.passkeyId === passkeyId)!.ownerKey = { sealKey, mix, wrapped, statement: c.statement!, clientDataJSON, authenticatorData, signature };
+}
+
 export function ceremony(st: State, c: Omit<Ceremony, "challenge" | "expiresAt">): { id: string; challenge: string } {
   const id = `cer_${ulid()}`;
-  const challenge = c.statement ? b64url(createHash("sha256").update(c.statement).digest()) : b64url(randomBytes(32));
+  const challenge = c.statement ? hashed(c.statement) : b64url(randomBytes(32));
   st.ceremonies.set(id, { ...c, challenge, expiresAt: Date.now() + 300_000 });
   return { id, challenge };
 }
@@ -121,6 +151,8 @@ export function authRoutes(st: State, r: ApiReq, ws: WebSessionRec | null, viewe
           excludeCredentials: st.passkeys.map((p) => ({ id: p.credentialId, type: "public-key" })),
           authenticatorSelection: { residentKey: "required", userVerification: "required" },
           attestation: "none",
+          // Some passkeys give `prf` only when they were made with it (values.md §11.2).
+          ...(st.ownerKeys ? { extensions: { prf: {} } } : {}),
         },
       });
     }
@@ -140,13 +172,16 @@ export function authRoutes(st: State, r: ApiReq, ws: WebSessionRec | null, viewe
       if (stepUp && !ws) fail(401, "unauthorized");
       if (body.ownerYes === true && !stepUp) fail(422, "invalid_request", { field: "ownerYes" });
       // auth.md §4.5: the oldest passkey signs a text that names both modes; it alone may answer.
-      const asked = body.ownerYes === true ? st.passkeys[0]! : null;
-      const statement = asked
-        ? ownerYesStatement({ deploymentId: st.status.deploymentId, passkeyId: asked.passkeyId, modes: { claude: [...OWNER_YES_MODES] }, at: Date.now(), nonce: b64url(randomBytes(32)) })
-        : undefined;
-      const c = ceremony(st, { kind: "login", stepUp, statement, setup: false, webSessionId: ws?.webSessionId ?? null });
+      const yes = body.ownerYes === true;
+      const opens = body.openOwnerKey === true;
+      const about = yes ? st.passkeys[0]! : opens ? st.passkeys.find((p) => p.ownerKey) : st.passkeys.find((p) => p.passkeyId === ws?.passkeyId);
+      const { nonce, ownerKey, keep } = stepUp && about ? aboutKey(st, about, body.ownerKey, opens) : { nonce: "" };
+      const asked = yes || keep || (opens && ownerKey) ? about! : null;
+      const says = { deploymentId: st.status.deploymentId, passkeyId: asked?.passkeyId ?? "", at: Date.now(), nonce };
+      const statement = yes ? ownerYesStatement({ ...says, modes: { claude: [...OWNER_YES_MODES] } }) : keep ? ownerKeyStatement(says) : undefined;
+      const c = ceremony(st, { kind: "login", stepUp, statement, keep, setup: false, webSessionId: ws?.webSessionId ?? null });
       const allowCredentials = asked ? [{ id: asked.credentialId, type: "public-key", transports: ["internal", "hybrid"] }] : [];
-      return ok({ ceremonyId: c.id, optionsJSON: { challenge: c.challenge, timeout: 120000, rpId: host, allowCredentials, userVerification: "required" }, statement });
+      return ok({ ceremonyId: c.id, optionsJSON: { challenge: c.challenge, timeout: 120000, rpId: host, allowCredentials, userVerification: "required" }, statement, ownerKey });
     }
     case "POST /v1/auth/login/verify": {
       const c = takeCeremony(st, body.ceremonyId, "login");
@@ -158,11 +193,14 @@ export function authRoutes(st: State, r: ApiReq, ws: WebSessionRec | null, viewe
       if (c.stepUp) {
         if (!ws || ws.webSessionId !== c.webSessionId) fail(401, "unauthorized");
         if (c.statement) {
-          const { passkeyId, at, modes } = JSON.parse(c.statement) as OwnerYesStatement;
+          const { lunafold, passkeyId, at, modes } = JSON.parse(c.statement) as OwnerYesStatement;
           if (p!.passkeyId !== passkeyId) fail(401, "unauthorized", {}, "another passkey");
-          st.status.ownerYes = { at, modes };
-          viewers.statusChanged(st.status);
+          if (lunafold === "owner-yes") {
+            st.status.ownerYes = { at, modes };
+            viewers.statusChanged(st.status);
+          }
         }
+        keepKey(st, c, body);
         ws!.stepUpAt = Date.now();
         return ok({ webSession: publicSession(ws!, true) });
       }

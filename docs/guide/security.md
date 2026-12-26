@@ -13,8 +13,8 @@ your Cloudflare account, or one of your machines, can read your files.
 | A server | Its own token, which only root can read | You revoke it |
 | A file app | Its own app password | You delete that password |
 
-A new computer joins only once you approve it on your phone. Lost a machine or your phone? [Get your work
-back](recovery.md) says how to end its access.
+A new computer joins, and gets your `.env` values, only once you approve it on your phone. Lost a machine or your phone?
+[Get your work back](recovery.md) says how to end its access.
 
 ## On a server
 
@@ -28,8 +28,7 @@ back](recovery.md) says how to end its access.
 - The programs an agent runs there can read that login or key, and the `.env` values of the projects you approved for
   that server. So can a project's packages and its `.lunafold/setup.sh`, which run first, and the server's first user.
   So can anyone who can run Docker there: connect only a server you trust. Your claude.ai connectors stay off on it.
-- You can take a project's `.env` values back on the server's page in the web app. What a program there read before is
-  out of reach: change that key where you got it.
+- You can take a project's `.env` values back on the server's page. If a program there read a key, change it at its maker.
 - On AWS or Azure you can allow a start key, so your phone starts a server with every computer off. It can only start and
   stop that one server, and your hub keeps it encrypted. **Don't allow**, on the server's page, takes it back.
 - Some files run code or steer the agent, such as `.mcp.json`. An agent's change there waits for your `lunafold review`.
@@ -41,15 +40,16 @@ back](recovery.md) says how to end its access.
   screen lock, and every machine checks that itself.
 - Whoever gets into your hub or your unlocked phone can then use it on all your machines. Turn it off in the settings.
 - Your phone asks before a folder's hooks, MCP servers or packages run, unless Claude Code trusts that folder on your
-  computer. It asks again when the command of a hook or MCP server is new or changed, but not for its script. For
-  packages and `.lunafold/setup.sh` it asks only once per project. A new computer asks only about packages that none of
-  your computers installed, or that a server changed.
+  computer. It asks again when a hook's or MCP server's command changes, but not for its script. For packages and
+  `.lunafold/setup.sh` it asks once per project. A new computer asks only about packages that are new to all of yours.
 - Text in a `CLAUDE.md` file or in Claude's memory can steer later replies, and every machine can change both. In Auto
   mode it can even allow a command, so your phone first asks you to trust the project.
 - A notification shows the project and the machine on your lock screen, but no command, file or reply. Your browser's
-  maker delivers it and can't read it. A browser rings on after its sign-in ends: remove it in the web app's settings.
-- Your hub can't open your `.env` values. But whoever takes it over runs your sessions, and an agent on any of your
-  machines can read them there. Your next sign-in could also hand over the values of one project.
+  maker delivers it and can't read it. A browser that's signed out rings until you remove it in the web app's settings.
+- Your hub can't open your `.env` values: each file is locked for one machine, with a key that never leaves it. But
+  whoever takes your hub over, or has your phone and its code, can have an agent on your machines read them. Your next
+  sign-in on a hub in the wrong hands could also hand over the values of all your projects.
+- Somebody with your phone can let in a computer, too. On a network new to yours, its `.env` values wait an hour.
 - Keep `.env` files out of git. Its own copy in `.git/` syncs as it is, so your hub could read that one.
 - Any program that runs as you, such as a package's install script, can read your files and your computer's token.
 - Erase a file in the web app, and Cloudflare can still bring it back for 30 days. So change a leaked key at its maker.

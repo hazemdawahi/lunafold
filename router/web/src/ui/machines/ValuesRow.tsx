@@ -20,10 +20,10 @@ import { cn } from "@/lib/utils";
 // The values of the projects on a server (values.md §5.4, §5.6, §6.6): the owner takes them back, gives them to a project
 // that was started without them, or has the computer's written once more. Nothing stands here where no project has any.
 
-/** What a server's page needs to know of the values. `coming` while the hub has not said it. */
-export function useServerValues(m: Machine) {
-  const sealKey = (m.kind === "server" && m.device?.sealKey) || null;
+/** What a machine's page needs to know of the values. `coming` while the hub has not said it. */
+export function useValuesView(m: Machine) {
   const machines = useMachines();
+  const sealKey = m.device?.sealKey || (m.kind === "computer" && machines.filter((x) => x.kind === "computer").length > 1 ? "none" : null);
   // Another key, or a computer that woke up or left, changes what is there.
   const awake = machines.filter((x) => x.kind === "computer" && x.state === "online").map((x) => x.id);
   const view = useAsync<ValuesView | null>(() => (sealKey ? valuesApi.view() : Promise.resolve(null)), [m.id, sealKey, awake.join()]);
@@ -34,7 +34,7 @@ export function ValuesRow({ m, sessions, view, reload }: { m: Machine; sessions:
   const projects = useProjects();
   const machines = useMachines();
   const [open, setOpen] = useState<{ what: "names" | "give" | "back"; of: ServerValues } | null>(null);
-  const sealKey = m.device?.sealKey;
+  const sealKey = m.kind === "server" && m.device?.sealKey;
   const all = useMemo(() => {
     if (!view || !sealKey) return [];
     const worked = sessions.filter((s) => machineOf(s, machines)?.id === m.id).flatMap((s) => projectOf(s, projects) ?? []);

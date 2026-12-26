@@ -4,7 +4,7 @@ import { DEFAULTS, parseJoin } from "../../src/contract.ts";
 import { BIN, LinuxPc, UNIT } from "../helpers/linux-pc.ts";
 import { HOME } from "../helpers/world.ts";
 import { laptopConfigValidator } from "../helpers/schema.ts";
-import { type Answer, HOST, JoinWorld, LINE } from "./world.ts";
+import { type Answer, HOST, JoinWorld, LINE, publicOf } from "./world.ts";
 
 const DEV = `${HOME}/dev`;
 /** `npx lunafold uninstall`, and the page's next line. */
@@ -223,8 +223,41 @@ describe("the number", () => {
   });
 });
 
+describe("this computer's seal key", () => {
+  it("is in what the owner signs, and its private half reaches the program alone", async () => {
+    const w = new JoinWorld();
+    w.hub1.answers = ["wrong"];
+    expect(await w.join([LINE])).toBe(0);
+    const asked = w.hub1.requests[0]!;
+    const secret = w.checks[0]!.sealPrivate;
+    expect(secret).toMatch(/^[\w-]{43}$/);
+    // Another number, and the check after the token is kept: it is the same key.
+    expect(new Set(w.checks.map((c) => c.sealPrivate))).toEqual(new Set([secret]));
+    expect(w.checks).toHaveLength(3);
+    expect([asked.sealKey, parseJoin(asked.yes!.statement)?.sealKey]).toEqual([publicOf(secret), publicOf(secret)]);
+    const left = [w.text, JSON.stringify(w.hub1.calls), JSON.stringify(w.outs), [...w.fs.files.keys()].map((f) => w.fs.text(f)).join("\n")];
+    for (const text of left) expect(text).not.toContain(secret);
+  });
+
+  it("is another one for each request", async () => {
+    const keys = await Promise.all([0, 1].map(async () => {
+      const w = new JoinWorld();
+      expect(await w.join([LINE])).toBe(0);
+      return w.hub1.requests[0]!.sealKey;
+    }));
+    expect(new Set(keys).size).toBe(2);
+  });
+
+  it("is kept too where the hub signs without it", async () => {
+    const w = new JoinWorld();
+    w.hub1.noSealKeys = true;
+    expect(await w.join([LINE])).toBe(0);
+    expect(w.checks.at(-1)?.sealPrivate).toBe(w.checks[0]!.sealPrivate);
+  });
+});
+
 describe("a hub that lies", () => {
-  const FIELDS = { deploymentId: "dep_x", host: "evil.example.com", requestId: "jrq_x", claimSha256: "0".repeat(64), name: "Other", at: 5, passkeyId: "psk_x" };
+  const FIELDS = { deploymentId: "dep_x", host: "evil.example.com", requestId: "jrq_x", claimSha256: "0".repeat(64), numberSha256: "0".repeat(64), name: "Other", at: 5, passkeyId: "psk_x", sealKey: publicOf(Buffer.alloc(32, 7).toString("base64url")) };
   for (const [field, value] of Object.entries(FIELDS)) {
     if (field === "deploymentId") continue; // it is checked against the answer that brings the key (below)
     it(`with a yes for another ${field}: nothing is written, and no claim is sent`, async () => {

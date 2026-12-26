@@ -20,16 +20,51 @@ import (
 // Tracked reports whether git tracks the file at this path of the space: whether the index of the closest repository at or
 // above it, inside the space, holds it (values.md §4.1). What cannot be told counts as tracked.
 func Tracked(space *os.Root, file string) bool {
-	dir, err := onDisk(space, parent(file))
-	return err != nil || tracked(space, dir, path.Base(file))
+	is, err := TrackedNow(space, file)
+	return is || err != nil
 }
 
-// tracked is Tracked for the file name in a folder spelled as the disk spells it.
-func tracked(space *os.Root, dir, name string) bool {
+// TrackedNow is Tracked with an error for what cannot be told now and may be later: a repository's folder or index that
+// cannot be read, or the folder that a .git file names and that is not there.
+func TrackedNow(space *os.Root, file string) (bool, error) {
+	dir, err := onDisk(space, parent(file))
+	if err != nil {
+		return false, err
+	}
+	return tracked(space, dir, path.Base(file))
+}
+
+// Placed reports whether the file sync has brought what a file of the project at root needs before it is written: its folder,
+// spelled as in the space (a disk that folds names shows another project's `Blog` for `blog`), and the git folder that a .git
+// file names. repository: there is a .git for sure, so its place is not there without one.
+func Placed(space *os.Root, root, file string, repository bool) bool {
+	folder := parent(join(root, file))
+	disk, err := onDisk(space, folder)
+	if err != nil || nfc(disk) != nfc(folder) {
+		return false
+	}
+	at, err := onDisk(space, root)
+	if err != nil {
+		return false
+	}
+	top, err := openPath(space, at)
+	if err != nil {
+		return false
+	}
+	defer top.Close()
+	git, err := gitDir(space, top, at)
+	if err == nil {
+		git.Close()
+	}
+	return err == nil || errors.Is(err, errOutside) || errors.Is(err, errNoRepository) && !repository
+}
+
+// tracked is TrackedNow for the file name in a folder spelled as the disk spells it.
+func tracked(space *os.Root, dir, name string) (bool, error) {
 	for repo := dir; ; repo = parent(repo) {
 		top, err := openPath(space, repo)
 		if err != nil {
-			return true
+			return false, err
 		}
 		git, err := gitDir(space, top, repo)
 		top.Close()
@@ -37,15 +72,20 @@ func tracked(space *os.Root, dir, name string) bool {
 		case err == nil:
 			defer git.Close()
 			return indexHolds(git, nfc(strings.TrimPrefix(join(dir, name)[len(repo):], "/")))
+		case errors.Is(err, errOutside):
+			return true, nil // nobody can ever tell
 		case !errors.Is(err, errNoRepository):
-			return true
+			return false, err
 		case repo == "":
-			return false
+			return false, nil
 		}
 	}
 }
 
-var errNoRepository = errors.New("no .git here")
+var (
+	errNoRepository = errors.New("no .git here")
+	errOutside      = errors.New("the repository's folder is outside the space")
+)
 
 // gitDir opens the git folder of the repository whose top folder is open as top, at the path repo of the space. A
 // worktree and a submodule have a file .git that names it.
@@ -76,36 +116,40 @@ func gitDir(space, top *os.Root, repo string) (*os.Root, error) {
 			return nil, err
 		}
 		if to, err = filepath.Rel(real, to); err != nil {
-			return nil, err
+			return nil, errOutside // on another drive
 		}
 		to = filepath.ToSlash(to)
 	}
-	return openPath(space, to) // which leads nowhere outside the space
+	if to == ".." || strings.HasPrefix(to, "../") {
+		return nil, errOutside
+	}
+	return openPath(space, to)
 }
 
-// indexHolds reports whether a repository's index holds the file. Without an index nothing was ever added.
-func indexHolds(git *os.Root, file string) bool {
+// indexHolds reports whether a repository's index holds the file. Without an index nothing was ever added, and one of an
+// unknown form holds every file.
+func indexHolds(git *os.Root, file string) (bool, error) {
 	f, err := openFile(git, "index")
 	if errors.Is(err, fs.ErrNotExist) {
-		return false
+		return false, nil
 	}
 	if err != nil {
-		return true
+		return false, err
 	}
 	defer f.Close()
 	st, err := f.Stat()
 	if err != nil {
-		return true
+		return false, err
 	}
 	for _, idLen := range []int64{20, 32} { // SHA-1 and SHA-256
 		if _, err := f.Seek(0, io.SeekStart); err != nil {
-			return true
+			return false, err
 		}
 		if holds, ok := scanIndex(bufio.NewReader(f), st.Size()-idLen, int(idLen), []byte(file)); ok {
-			return holds
+			return holds, nil
 		}
 	}
-	return true
+	return true, nil
 }
 
 // scanIndex looks for the file in a git index of version 2, 3 or 4 whose object ids have idLen bytes (git's

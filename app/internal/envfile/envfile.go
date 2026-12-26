@@ -36,7 +36,11 @@ func (p piece) filler() bool {
 }
 
 // File is an environment file, cut into pieces that keep every byte.
-type File struct{ pieces []piece }
+type File struct {
+	pieces []piece
+	// open: a quote or a key starts somewhere that never ends.
+	open bool
+}
 
 const (
 	bom   = "\ufeff"
@@ -73,6 +77,7 @@ func Parse(text []byte) File {
 		p.mark, p.hidden, mark = mark, p.hidden || hidden, ""
 		f.pieces = append(f.pieces, p)
 		hidden = hidden || open
+		f.open = hidden
 	}
 	if mark != "" {
 		f.pieces = append(f.pieces, piece{text: mark})

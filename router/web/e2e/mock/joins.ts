@@ -1,9 +1,10 @@
-import { randomBytes, randomInt } from "node:crypto";
-import { D, joinText, type Device, type JoinRequest, type JoinState } from "../../src/contract.ts";
-import { ceremony, checkClientData, requireStepUp, takeCeremony } from "./auth.ts";
+import { randomInt } from "node:crypto";
+import { D, joinedDeviceId, joinNumberText, joinText, type Device, type JoinRequest, type JoinState } from "../../src/contract.ts";
+import { aboutKey, ceremony, checkClientData, keepKey, requireStepUp, takeCeremony } from "./auth.ts";
 import type { State, WebSessionRec } from "./state.ts";
 import { currentStatus } from "./status.ts";
-import { b64url, fail, noContent, ok, sha256Hex, ulid, type ApiReq, type Out } from "./util.ts";
+import { fail, noContent, ok, sha256Hex, ulid, type ApiReq, type Out } from "./util.ts";
+import { computerIn } from "./values.ts";
 import type { Viewers } from "./viewer.ts";
 
 // A new computer that asks to join (auth.md §4.7): the page's routes, and what the computer does, which a test plays with
@@ -13,6 +14,9 @@ interface Asking extends JoinRequest {
   /** What the computer shows, and what the owner typed: neither is ever in the status. */
   number: string;
   typed: string | null;
+  /** The key that it sent for the values of the owner's projects, and the statement that names it. */
+  sealKey?: string;
+  statement?: string;
 }
 
 const ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
@@ -22,7 +26,7 @@ const of = (st: State): Asking[] => all.get(st) ?? all.set(st, []).get(st)!;
 function push(st: State, viewers: Viewers): void {
   const now = Date.now();
   const list = of(st).filter((j) => j.expiresAt > now);
-  st.status.joins = list.length > 0 ? list.map(({ number: _number, typed: _typed, ...j }) => j).sort((a, b) => b.createdAt - a.createdAt) : undefined;
+  st.status.joins = list.length > 0 ? list.map(({ number: _number, typed: _typed, sealKey: _sealKey, statement: _statement, ...j }) => j).sort((a, b) => b.createdAt - a.createdAt) : undefined;
   viewers.statusChanged(currentStatus(st));
 }
 
@@ -59,16 +63,20 @@ export function joinsRoutes(st: State, r: ApiReq, ws: WebSessionRec | null, view
     if (typeof body.number !== "string" || !/^\d{3}$/.test(body.number)) fail(422, "invalid_request", { field: "number" });
     // The passkey of the web session that asks, which is in the owner's hand.
     const passkey = st.passkeys.find((p) => p.passkeyId === ws!.passkeyId)!;
-    const statement = joinText({ deploymentId: st.status.deploymentId, host: rpId, requestId: j.requestId, claimSha256: sha256Hex(j.requestId), name: j.name, number: String(body.number), passkeyId: passkey.passkeyId, at: Date.now(), nonce: b64url(randomBytes(32)) });
-    const c = ceremony(st, { kind: "join", stepUp: true, statement, setup: false, webSessionId: ws!.webSessionId });
-    return ok({ ceremonyId: c.id, optionsJSON: { challenge: c.challenge, timeout: 120000, rpId, allowCredentials: [{ id: passkey.credentialId, type: "public-key", transports: ["internal", "hybrid"] }], userVerification: "required" }, statement });
+    const { nonce, ownerKey, keep } = aboutKey(st, passkey, body.ownerKey, j.sealKey !== undefined);
+    // Here the claim is the id of the request.
+    const [claimSha256, numberSha256] = [sha256Hex(j.requestId), sha256Hex(joinNumberText(j.requestId, j.number))];
+    const statement = joinText({ deploymentId: st.status.deploymentId, host: rpId, requestId: j.requestId, claimSha256, numberSha256, name: j.name, number: String(body.number), sealKey: j.sealKey, passkeyId: passkey.passkeyId, at: Date.now(), nonce });
+    const c = ceremony(st, { kind: "join", stepUp: true, statement, keep, setup: false, webSessionId: ws!.webSessionId });
+    return ok({ ceremonyId: c.id, optionsJSON: { challenge: c.challenge, timeout: 120000, rpId, allowCredentials: [{ id: passkey.credentialId, type: "public-key", transports: ["internal", "hybrid"] }], userVerification: "required" }, statement, ownerKey });
   }
   const c = takeCeremony(st, body.ceremonyId, "join");
   const said = JSON.parse(c.statement!) as { requestId: string; number: string };
   if (said.requestId !== j.requestId || c.webSessionId !== ws!.webSessionId) fail(401, "unauthorized");
   checkClientData(r, (body.response as { response?: { clientDataJSON?: string } } | undefined)?.response?.clientDataJSON, "webauthn.get", c.challenge);
+  keepKey(st, c, body);
   ws!.stepUpAt = Date.now();
-  Object.assign(j, { state: "approved" satisfies JoinState, typed: said.number });
+  Object.assign(j, { state: "approved" satisfies JoinState, typed: said.number, statement: c.statement });
   push(st, viewers);
   return ok(st.status.joins!.find((x) => x.requestId === j.requestId));
 }
@@ -86,6 +94,7 @@ export function joinControl(st: State, viewers: Viewers, what: string, body: Rec
       os: (body.os ?? "darwin") as JoinRequest["os"],
       arch: "arm64",
       ...(body.lineUsedTwice ? { lineUsedTwice: true as const } : {}),
+      ...(typeof body.sealKey === "string" ? { sealKey: body.sealKey, values: true as const } : {}),
       createdAt,
       expiresAt: createdAt + Number(body.ttlMs ?? D.joinRequestTtlMs),
       number: String(body.number ?? "482"),
@@ -104,7 +113,7 @@ export function joinControl(st: State, viewers: Viewers, what: string, body: Rec
       let name = j.name;
       for (let n = 2; names.has(name); n++) name = `${j.name} ${n}`;
       const like = st.devices.find((d) => d.kind === "laptop")!;
-      const device: Device = { ...structuredClone(like), deviceId: `dev_${ulid(now)}`, name, primary: false, createdAt: now, lastSeenAt: now, presence: "online" };
+      const device: Device = { ...structuredClone(like), deviceId: joinedDeviceId(j.requestId), name, primary: false, createdAt: now, lastSeenAt: now, presence: "online", sealKey: j.sealKey };
       st.devices.push(device);
       Object.assign(j, { state: "joined" satisfies JoinState, deviceId: device.deviceId });
     } else {
@@ -112,8 +121,10 @@ export function joinControl(st: State, viewers: Viewers, what: string, body: Rec
       if (j.wrongNumbers >= D.joinNumbersMax) j.state = "wrong_number";
       else Object.assign(j, { state: "asks" satisfies JoinState, typed: null, number: String(body.number ?? "739"), expiresAt: now + D.joinRequestTtlMs });
     }
-  } else if (what === "join-hello") of(st).splice(of(st).indexOf(j), 1);
-  else return null;
+  } else if (what === "join-hello") {
+    of(st).splice(of(st).indexOf(j), 1);
+    if (j.sealKey) computerIn(st, j.deviceId!, j.sealKey, j.statement!, j.requestId);
+  } else return null;
   push(st, viewers);
   return { state: j.state, typed: j.typed, deviceId: j.deviceId ?? null };
 }

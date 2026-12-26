@@ -1,8 +1,11 @@
 package contract
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"strings"
 )
 
 // A new computer joins (auth.md §4.7): the bodies of its routes, and the text that the owner's passkey signs for it.
@@ -34,7 +37,9 @@ type CreateJoinRequest struct {
 	// NumberSha256 is the SHA-256 of JoinNumberText(claim, number).
 	NumberSha256 string `json:"numberSha256"`
 	// RoomBytes is what the disk can take, less what stays free; nil when the computer cannot tell.
-	RoomBytes    *int64 `json:"roomBytes,omitempty"`
+	RoomBytes *int64 `json:"roomBytes,omitempty"`
+	// SealKey is the public half of the key that the computer made for this request (values.md §10.1).
+	SealKey      string `json:"sealKey,omitempty"`
 	Door         string `json:"door,omitempty"`
 	AccountProof string `json:"accountProof,omitempty"`
 }
@@ -104,6 +109,8 @@ type JoinDeviceResponse struct {
 // JoinYesOptionsRequest is the body of POST /v1/join-requests/{id}/yes/options: the number as the owner typed it.
 type JoinYesOptionsRequest struct {
 	Number string `json:"number"`
+	// OwnerKey is the public half of a key that the page has just made for the asked passkey (values.md §11.2).
+	OwnerKey string `json:"ownerKey,omitempty"`
 }
 
 // JoinState is how a request stands for the owner.
@@ -131,6 +138,8 @@ type JoinRequest struct {
 	WrongNumbers *int `json:"wrongNumbers,omitempty"`
 	// LineUsedTwice: another computer showed the line that let this one ask.
 	LineUsedTwice bool `json:"lineUsedTwice,omitempty"`
+	// Values: the yes gives it the values of the owner's projects too.
+	Values bool `json:"values,omitempty"`
 	// DeviceID is there while State is JoinJoined.
 	DeviceID  string `json:"deviceId,omitempty"`
 	CreatedAt int64  `json:"createdAt"`
@@ -139,17 +148,23 @@ type JoinRequest struct {
 
 // JoinStatement is what the owner's passkey signs, parsed. Text writes its one form.
 type JoinStatement struct {
-	Lunafold     string `json:"lunafold"`
+	Lunafold string `json:"lunafold"`
+	// V is 2 with NumberSha256 and SealKey and 1 without: for a computer that sent no key.
 	V            int    `json:"v"`
 	DeploymentID string `json:"deploymentId"`
 	Host         string `json:"host"`
 	RequestID    string `json:"requestId"`
 	ClaimSha256  string `json:"claimSha256"`
-	Name         string `json:"name"`
-	Number       string `json:"number"`
-	PasskeyID    string `json:"passkeyId"`
-	At           int64  `json:"at"`
-	Nonce        string `json:"nonce"`
+	// NumberSha256 is that of the request. With the claim it says that Number was the one on the new computer's screen
+	// (values.md §10.2).
+	NumberSha256 string `json:"numberSha256,omitempty"`
+	// SealKey is the new computer's: the owner's other computers seal their values for it on this word (values.md §10.2).
+	SealKey   string `json:"sealKey,omitempty"`
+	Name      string `json:"name"`
+	Number    string `json:"number"`
+	PasskeyID string `json:"passkeyId"`
+	At        int64  `json:"at"`
+	Nonce     string `json:"nonce"`
 }
 
 // JoinYes is the statement as it was signed, and the parts of the WebAuthn assertion over its hash (base64url).
@@ -162,6 +177,15 @@ type JoinYes struct {
 
 // JoinNumberText is the text whose SHA-256 is NumberSha256. A claim has no colon.
 func JoinNumberText(claim, number string) string { return claim + ":" + number }
+
+// JoinedDeviceID is the id of the device that comes of a request (auth.md §4.7).
+func JoinedDeviceID(requestID string) string { return "dev_" + strings.TrimPrefix(requestID, "jrq_") }
+
+// hashText is the SHA-256 of a text in hex, as ClaimSha256 and NumberSha256 have it.
+func hashText(s string) string {
+	sum := sha256.Sum256([]byte(s))
+	return hex.EncodeToString(sum[:])
+}
 
 // Text is the statement's one written form: compact JSON in the order of the fields. The WebAuthn challenge is the
 // SHA-256 of its bytes.
@@ -176,7 +200,8 @@ func ParseJoinStatement(text string) (JoinStatement, error) {
 	if err := json.Unmarshal([]byte(text), &s); err != nil {
 		return JoinStatement{}, err
 	}
-	if s.Lunafold != "join" || s.V != 1 || s.Text() != text {
+	version := s.V == 1 && s.SealKey+s.NumberSha256 == "" || s.V == 2 && IsSealKey(s.SealKey) && len(s.NumberSha256) == 2*sha256.Size
+	if s.Lunafold != "join" || !version || s.Text() != text {
 		return JoinStatement{}, errors.New("not a yes for a new computer in its one form")
 	}
 	return s, nil

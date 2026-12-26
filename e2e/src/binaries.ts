@@ -2,7 +2,7 @@
 // state directory (or taken from LUNAFOLD_E2E_BIN_DIR), and the feature probe that says whether they have the
 // test switches the scenarios need (docs/integration/harness.md, "Needs from components").
 import { execFile } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
@@ -63,17 +63,22 @@ export async function releaseBinaries(env: HarnessEnv, tag: string): Promise<Bin
   return b;
 }
 
-/** The hub of an earlier release, taken from its tag as its source; null without the tag. */
+/**
+ * The hub and the setup of an earlier release, taken from its tag as their source; null without the tag. A computer joins
+ * with that setup when it is NewComputer's `setupFrom`.
+ */
 export async function releaseSource(env: HarnessEnv, tag: string): Promise<string | null> {
   const dir = join(env.stateDir, `release-${tag}`, "hub");
   mkdirSync(dir, { recursive: true });
   const tar = join(dir, "hub.tar");
   try {
-    await run("git", ["archive", "--output", tar, tag, "router/src", "router/tsconfig.json", "contracts", "providers"], { cwd: REPO_ROOT });
+    await run("git", ["archive", "--output", tar, tag, "router/src", "router/tsconfig.json", "contracts", "providers", "setup", "machine", "e2e/src"], { cwd: REPO_ROOT });
   } catch {
     return null;
   }
   await run("tar", ["-xf", tar, "-C", dir]);
+  const installed = join(dir, "setup", "node_modules");
+  if (!existsSync(installed)) symlinkSync(join(REPO_ROOT, "setup", "node_modules"), installed, "dir");
   return dir;
 }
 

@@ -24,7 +24,7 @@ Go/TypeScript types. Scope comes from the owner's plan, which is private; decisi
 | power.md | stopping and starting an own machine: where its host runs, each provider's commands, the helper on the host, Wake-on-LAN, the start key, a stop and a start step by step | A3, B1 |
 | data.md | big files: which files are data, manifests, versions and deletes, the bytes on a disk, room and trash, the data pipe between a laptop and an own machine; not switched on | A1, A3 |
 | data-moves.md | big files between devices: the router's records and who holds what, the messages, who gets what and what waits, the view for the page, a device's loop, the key on a server; not switched on | B1, A3, B2 |
-| values.md | environment files: the seal, a machine's key, names and copies at the router, the owner's yes, writing them on a machine, what it stops | A3, B1, B2 |
+| values.md | environment files: the seal, a machine's and a computer's key, names and copies at the router, the owner's yes, writing them on a machine and on a new computer, the owner's key, what it stops | A3, B1, B2, C2 |
 | environment.md | a project's environment on a machine: what it needs, its tools, packages and databases, when they are made ready, what the chat, the card and the agent are told; the same on a person's computer, with his Homebrew tools | A3, A2, C1 |
 | agents.md | `AgentAdapter`, the Claude adapter, TUI hooks and wrapper, tool setup, fake ACP agent, the Codex adapter | A2, A3 |
 | config.md | laptop config, Keychain, control socket, Worker config, machine env, settings, setup outputs, caps, **all defaults** | all |
@@ -249,7 +249,7 @@ COULD = only if time remains. Every item names the section that defines it; test
 - MUST `presence.owner` while a session is open in a terminal: how long the computer and that terminal were idle (push.md
   §4).
 - MUST environment values: a machine's key, finding, sealing, asking, writing, making and taking out (values.md §2 to
-  §7).
+  §7); a computer's key, sealing for the owner's other computers and writing here (§10), the owner's key (§11.3).
 - SHOULD forwarded ports: the runner's list of listening ports and its end of the tunnel (machine.md §1.9, stream.md
   §12.2–§12.3); the laptop's listeners, their request check and `lunafold ports` (stream.md §12.4, files-api.md §13.1).
 - SHOULD `lunafold claude` PTY wrapper (agents.md §4.5); tray (build-tagged) with status; token rotation.
@@ -290,7 +290,7 @@ COULD = only if time remains. Every item names the section that defines it; test
 - MUST push notifications: the rules, the key and addresses, sending with retries on the one alarm, the routes, and a
   test that decrypts every byte that goes out (push.md §1–§3, §5–§7, §9).
 - MUST environment values: names, sealed copies with their versions, key changes, the owner's yes (values.md §3.2,
-  §4.2, §4.3, §5).
+  §4.2, §4.3, §5), the owner's computers with the hour (§10), the owner's keys (§11).
 - SHOULD `lock.changed`, `POST /v1/admin/rotate-token`, share target route, checkpoints to the bucket, DO storage
   warnings (files-api.md §3.2).
 - MUST the order of a stop, a start and a restart, their routes, and what a session does meanwhile (power.md §10 to
@@ -322,7 +322,8 @@ COULD = only if time remains. Every item names the section that defines it; test
   permission and elicitation display; SheetJS 0.20.3 from the CDN tarball, not npm (SEC-19).
 - MUST push notifications: turning them on, the switches, "Send a test", the Home Screen step on an iPhone, the service
   worker, `viewer.screen`, and showing what rang on opening (push.md §4, §8).
-- MUST the browser's half of the seal, loaded only where it is used, tested in Chromium and WebKit (values.md §2).
+- MUST the browser's half of the seal, loaded only where it is used, tested in Chromium and WebKit (values.md §2);
+  the lines of a computer's page (§10.6) and the owner's key (§11), in a part of their own.
 - SHOULD share target with caps, hold and an explicit confirm (files-api.md §11.4); history, restore, recently
   deleted, purge; devices, passkeys, web sessions and WebDAV lock screens.
 - COULD offline shell, image prompts.

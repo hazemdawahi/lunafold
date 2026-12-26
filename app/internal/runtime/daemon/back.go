@@ -75,7 +75,7 @@ type heard struct {
 	at       time.Time // zero: nothing yet
 	devices  []contract.Device
 	sessions map[string]contract.SessionSummary
-	env      []contract.ValuesFile // the environment files of all computers, by their names
+	env      contract.ValuesView // the environment files of all computers, by their names, and which of them are here
 }
 
 // openBack reads how far this computer is. It runs before the stack makes its state, whose absence is what a computer that
@@ -194,19 +194,39 @@ func (b *comeback) answer(ctx context.Context) control.Back {
 	b.look(ctx, lookFresh)
 	b.d.ready.glance()
 	state, v, _ := b.now()
-	if state == backDone { // nobody looks any more, and what gets ready here goes on
+	if state == backDone {
+		// Nobody looks any more. What gets ready here goes on, and values can still come: a computer that was off for a week
+		// seals them at its next start.
 		f := &v.Facts
 		f.Ready, f.Coming, f.Notes, f.Terminal = restore.Count{}, false, nil, nil
 		f.Tools, _ = b.d.tools.count()
 		b.d.ready.fill(f)
+		f.Values, f.ValuesOff = b.values(ctx, *f)
 	}
 	out := control.Back{Tools: b.d.tools.line(), Notes: v.Facts.Notes, Terminal: v.Facts.Terminal, Terminals: b.d.ready.terminals(),
 		Now: b.d.ready.working()}
 	if state == backDone && !v.Facts.Listed {
+		out.Values = v.Facts.Values
 		return out
 	}
 	out.Restore, out.Facts = report(v), &v.Facts
 	return out
+}
+
+// values asks the router how far the values are. Without its answer the last one stays.
+func (b *comeback) values(ctx context.Context, last restore.Facts) (lines []string, off bool) {
+	n := b.d.Node
+	if n == nil || n.WS.State() != contract.ConnReady {
+		return last.Values, last.ValuesOff
+	}
+	ctx, cancel := context.WithTimeout(ctx, askWait)
+	defer cancel()
+	view, err := n.API.Values(ctx)
+	if err != nil {
+		return last.Values, last.ValuesOff
+	}
+	lines, all := restore.ValuesLines(view, n.DeviceID(), n.Devices(ctx), b.clock.Now().Local())
+	return lines, !all
 }
 
 func report(v restore.View) *contract.RestoreReport {
@@ -224,7 +244,7 @@ func report(v restore.View) *contract.RestoreReport {
 	if f.Ready.All > 0 {
 		r.Ready = count(f.Ready)
 	}
-	r.RestBytes, r.Cannot = &f.Rest, len(f.Cannot)+len(f.Notes) > 0
+	r.RestBytes, r.Cannot = &f.Rest, len(f.Cannot)+len(f.Notes) > 0 || f.ValuesOff
 	if ms := v.Left.Milliseconds(); ms > 0 {
 		r.LeftMs = &ms
 	}
@@ -291,7 +311,11 @@ func (b *comeback) facts(ctx context.Context, now time.Time, before restore.View
 	for _, s := range b.d.spaces() {
 		roots[s.SpaceID] = s.Path
 	}
-	f.Cannot = append(f.Cannot, envElsewhere(b.heard.env, projects, roots, me, byID)...)
+	if len(b.heard.env.Computers) == 0 { // an older hub, which brings no values to a computer
+		f.Cannot = append(f.Cannot, envElsewhere(b.heard.env.Files, projects, roots, me, byID)...)
+	}
+	lines, all := restore.ValuesLines(b.heard.env, me, devices, f.Now)
+	f.Values, f.ValuesOff = lines, !all
 	var newest, newestAway restore.Session
 	noFolder := 0
 	coming := map[string]bool{}
@@ -414,13 +438,13 @@ func (b *comeback) answers(ctx context.Context, now time.Time, last heard) heard
 		h.sessions[s.SessionID] = s
 	}
 	if view, err := n.API.Values(ctx); err == nil {
-		h.env = view.Files
+		h.env = view
 	}
 	return h
 }
 
-// envElsewhere are the environment files that stay on the other computers and are not here: no value of them ever leaves a
-// computer for another one.
+// envElsewhere are the environment files that stay on the other computers and are not here, with a hub that brings values
+// to servers alone.
 func envElsewhere(files []contract.ValuesFile, projects []contract.ProjectRestore, roots map[string]string, me string, byID map[string]contract.Device) []restore.Cannot {
 	on := map[string][]string{} // by the computer that has them
 	for _, f := range files {

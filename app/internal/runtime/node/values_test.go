@@ -1,6 +1,7 @@
 package node
 
 import (
+	"context"
 	"encoding/json"
 	"strings"
 	"sync/atomic"
@@ -33,6 +34,28 @@ func TestHelloCarriesTheSealKey(t *testing.T) {
 	}
 	if got := p.router.Hellos()[1].SealKey; got != "BCkp" {
 		t.Errorf("the next hello has the key %q", got)
+	}
+}
+
+// values.md §10.4: a computer's hello says why no values may come, asked for anew at every connect, and says nothing else.
+func TestHelloSaysThatValuesStayAway(t *testing.T) {
+	var why atomic.Value
+	why.Store(contract.ValuesManaged)
+	n, p := newNode(t, func(c *Config) {
+		c.ValuesApart = func(context.Context) contract.ValuesApart { return why.Load().(contract.ValuesApart) }
+	})
+	run(t, n)
+	waitWelcomed(t, n)
+	why.Store(contract.ValuesApart(""))
+	n.WS.Reconnect()
+	if !p.router.WaitFor(5*time.Second, func([]contract.Message) bool { return len(p.router.Hellos()) > 1 }) {
+		t.Fatal("no second hello")
+	}
+	if got := p.router.Hellos()[0].ValuesApart; got != contract.ValuesManaged {
+		t.Errorf("the hello says %q", got)
+	}
+	if raw, err := json.Marshal(p.router.Hellos()[1]); err != nil || strings.Contains(string(raw), "valuesApart") {
+		t.Errorf("the next hello says %s %v", raw, err)
 	}
 }
 

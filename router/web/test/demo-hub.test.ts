@@ -113,6 +113,8 @@ async function everyRoute(hub: Hub): Promise<Record<string, string>> {
   await call("values.view", valuesApi.view);
   await call("values.yesOptions", () => valuesApi.yesOptions({ project, deviceId: box }));
   await call("values.giveYes", () => valuesApi.giveYes("none", {} as never));
+  await call("values.ownerCopies", () => valuesApi.ownerCopies(mac, "none"));
+  await call("values.sendCopies", () => valuesApi.sendCopies({ deviceId: mac, passkeyId: "none", sealKey: "none", copies: [] }));
   await call("values.takeBack", () => valuesApi.takeBack("none"));
   await call("values.again", () => valuesApi.again({ deviceId: box, ...project }));
 
@@ -198,7 +200,7 @@ describe("the hub in the page", () => {
     const all = Object.entries(apis).flatMap(([api, calls]) => Object.keys(calls).map((fn) => `${api}.${fn}`));
     expect(all.filter((fn) => !urls.includes(fn) && !(fn in ours))).toEqual([]);
     // Most of them have to work, or the two would only agree on their refusals.
-    const refused = ["auth.approveAdminToken 401", "joins.yesOptions 404", "joins.yes 404", "joins.deny 404", "adds.line 409", "adds.answer 404", "adds.remove 404", "values.giveYes 400", "values.takeBack 404", "status.stopMachine 409", "status.startMachine 409", "status.confirmGuard 404", "status.rejectGuard 404", "sessions.answerElicitation 409", "sessions.retry 409", "sessions.trustRequest 409", "sessions.trustSession 409", "sessions.cancelRequest 409", "auth.deleteWebSession 404"];
+    const refused = ["auth.approveAdminToken 401", "joins.yesOptions 404", "joins.yes 404", "joins.deny 404", "adds.line 409", "adds.answer 404", "adds.remove 404", "values.giveYes 400", "values.ownerCopies 404", "values.sendCopies 409", "values.takeBack 404", "status.stopMachine 409", "status.startMachine 409", "status.confirmGuard 404", "status.rejectGuard 404", "sessions.answerElicitation 409", "sessions.retry 409", "sessions.trustRequest 409", "sessions.trustSession 409", "sessions.cancelRequest 409", "auth.deleteWebSession 404"];
     expect(Object.entries(ours).flatMap(([fn, text]) => (/^\w+ \S+ [^2]/.test(text) ? [`${fn} ${text.split(" ")[2]}`] : []))).toEqual(refused);
     expect(ours.zip).toMatch(/^200 504b0304/);
     // Its own address is that of a hub with a certificate.

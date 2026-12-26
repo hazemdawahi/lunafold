@@ -7,13 +7,20 @@ import common from "../../../contracts/schema/common.json";
 import filesApi from "../../../contracts/schema/files-api.json";
 import push from "../../../contracts/schema/push.json";
 import stream from "../../../contracts/schema/stream.json";
+import values from "../../../contracts/schema/values.json";
 import type { Json } from "./client.ts";
 
-const FILES: Record<string, Json> = { "agents.json": agents.$defs, "auth.json": auth.$defs, "common.json": common.$defs, "files-api.json": filesApi.$defs, "push.json": push.$defs, "stream.json": stream.$defs };
+const FILES: Record<string, Json> = { "agents.json": agents.$defs, "auth.json": auth.$defs, "common.json": common.$defs, "files-api.json": filesApi.$defs, "push.json": push.$defs, "stream.json": stream.$defs, "values.json": values.$defs };
 const KNOWN = new Set([
-  "$ref", "description", "const", "enum", "anyOf", "allOf", "if", "then", "else", "type", "pattern", "minLength", "maxLength", "minimum", "maximum", "items", "minItems", "maxItems",
-  "uniqueItems", "required", "dependentRequired", "properties", "propertyNames", "minProperties", "additionalProperties", "unevaluatedProperties",
+  "$ref", "description", "const", "enum", "anyOf", "oneOf", "allOf", "dependentRequired", "if", "then", "else", "type", "pattern", "minLength", "maxLength", "minimum", "maximum", "items", "minItems", "maxItems",
+  "uniqueItems", "required", "properties", "propertyNames", "minProperties", "additionalProperties", "unevaluatedProperties",
 ]);
+
+/** The fields that a schema with a `$ref` beside its own `properties` knows, for `unevaluatedProperties`. */
+function evaluated(s: Json, file: string): Set<string> {
+  const [other, name] = (s.$ref ?? "").split("#/$defs/");
+  return new Set([...Object.keys(s.properties ?? {}), ...(name === undefined ? [] : evaluated(FILES[other || file][name], other || file))]);
+}
 
 /** What of `v` does not fit; a `$ref` without a file is in `file`. */
 function problems(v: Json, s: Json, at: string, file: string): string[] {
@@ -31,6 +38,7 @@ function problems(v: Json, s: Json, at: string, file: string): string[] {
   if (s.const !== undefined && v !== s.const) bad(`is not ${s.const}`);
   if (s.enum !== undefined && !s.enum.includes(v)) bad("is not in the list");
   if (s.anyOf !== undefined && !s.anyOf.some((one: Json) => problems(v, one, at, file).length === 0)) bad("fits none of the forms");
+  if (s.oneOf !== undefined && s.oneOf.filter((one: Json) => problems(v, one, at, file).length === 0).length !== 1) bad("does not fit exactly one of the forms");
   for (const one of s.allOf ?? []) out.push(...problems(v, one, at, file));
   if (s.if !== undefined) out.push(...problems(v, (problems(v, s.if, at, file).length === 0 ? s.then : s.else) ?? true, at, file));
   if (typeof v === "string") {
@@ -47,10 +55,11 @@ function problems(v: Json, s: Json, at: string, file: string): string[] {
     for (const k of s.required ?? []) if (!(k in v)) bad(`has no ${k}`);
     for (const [k, with_] of Object.entries<string[]>(s.dependentRequired ?? {})) if (k in v) for (const other of with_) if (!(other in v)) bad(`has ${k} without ${other}`);
     if (Object.keys(v).length < (s.minProperties ?? 0)) bad("is empty");
+    const known = s.unevaluatedProperties === false ? evaluated(s, file) : new Set<string>();
     for (const [k, x] of Object.entries(v)) {
       if (s.propertyNames !== undefined) out.push(...problems(k as unknown as Json, s.propertyNames, `${at} "${k}"`, file));
       if (s.properties?.[k] !== undefined) out.push(...problems(x, s.properties[k], `${at}.${k}`, file));
-      else if (s.unevaluatedProperties === false || s.additionalProperties === false) bad(`has ${k}`);
+      else if ((s.unevaluatedProperties === false && !known.has(k)) || s.additionalProperties === false) bad(`has ${k}`);
       else if (typeof s.additionalProperties === "object") out.push(...problems(x, s.additionalProperties, `${at}.${k}`, file));
     }
   }

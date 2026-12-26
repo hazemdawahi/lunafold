@@ -32,6 +32,7 @@ function JoinWords({ join }: { join: JoinRequest }) {
       {asking > 1 ? `${asking === 2 ? "Two" : asking} computers ask. ` : null}
       {systemWords(join)}
       {asking > 1 ? `, asked ${relativeTime(join.createdAt, Math.max(now, join.createdAt))}` : null}. Type the number it shows.
+      {join.values ? " It also gets the values of your projects." : null}
       {join.lineUsedTwice ? " Another computer used the same line: if yours shows no number, tap Not mine." : null}
     </>
   );

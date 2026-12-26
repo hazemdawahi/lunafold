@@ -10,18 +10,20 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"golang.org/x/text/unicode/norm"
 
 	"github.com/hazemdawahi/lunafold/app/internal/contract"
 	"github.com/hazemdawahi/lunafold/app/internal/envfile"
+	"github.com/hazemdawahi/lunafold/app/internal/runtime/restore"
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/runner"
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/values"
 	lfsync "github.com/hazemdawahi/lunafold/app/internal/sync"
 )
 
-// runValues is `lunafold values send|trust|forget|make` (values.md §7). None of them prints a value, and none is in the help:
+// runValues is `lunafold values send|trust|forget|bring|allow|make` (values.md §7). None of them prints a value, and none is in the help:
 // the daemon and setup do by themselves what an owner needs.
 func runValues(ctx context.Context, e *Env, args []string) error {
 	if len(args) > 0 {
@@ -32,28 +34,36 @@ func runValues(ctx context.Context, e *Env, args []string) error {
 			return runValuesTrust(ctx, e, args[1:])
 		case "forget":
 			return runValuesForget(ctx, e, args[1:])
+		case "bring":
+			return runValuesBring(ctx, e, args[1:])
+		case "allow":
+			return runValuesAllow(ctx, e, args[1:])
 		case "make":
 			return runValuesMake(e, args[1:])
 		}
 	}
-	return usageError{"expected send, trust, forget or make"}
+	return usageError{"expected send, trust, forget, bring, allow or make"}
 }
 
-// leftOut says why an environment file is not sent.
+// leftOut says why an environment file is not sent, or stays as it is when values came for it, beside restore.Stays.
 var leftOut = map[string]string{
-	envfile.WhyTracked:    "git tracks it (or its index cannot be read), and git takes it along, readable at your hub",
-	envfile.WhyTooLarge:   fmt.Sprintf("larger than %d KiB", contract.ValueFileMaxBytes>>10),
-	envfile.WhyNotText:    "not a text file",
-	envfile.WhyLink:       "a link",
-	envfile.WhyUnreadable: "it cannot be read",
-	envfile.WhyTooMany:    fmt.Sprintf("a project can have %d of them", contract.ValueFilesPerProjectMax),
-	values.WhyInner:       "it belongs to a project inside this one: send it from there",
+	values.WhyInner:    "it belongs to a project inside this one: send it from there",
+	values.WhyPast:     "it is from the project that was there before",
+	values.WhyOpen:     "a quote in it never ends",
+	values.WhyOpenText: "a quote in the file on the other computer never ends",
+	values.WhyInTheWay: "something that is no file stands there",
+	values.WhyReadOnly: "you may not change it",
+}
+
+func whyLeft(why string) string {
+	return cmp.Or(leftOut[why], restore.Stays[why], "it cannot be written")
 }
 
 var outcomes = map[values.Outcome]string{
 	values.Sent:    "sealed and sent",
 	values.Same:    "sealed for it already",
 	values.Other:   "it has the file of another computer; change the one here to send it",
+	values.There:   "it has this file",
 	values.Refused: "not taken, since something changed just now: run this again",
 }
 
@@ -102,7 +112,7 @@ func runValuesSend(ctx context.Context, e *Env, args []string) error {
 	sealed := false
 	for _, f := range rep.Files {
 		e.printf("  %s: %s\n", f.Name, count(f.Values, "value"))
-		for _, m := range rep.Machines {
+		for _, m := range slices.Concat(rep.Machines, rep.Computers) {
 			if o, ok := f.Outcomes[m.DeviceID]; ok {
 				e.printf("    %s: %s\n", m.Name, outcomes[o])
 				sealed = true
@@ -113,7 +123,7 @@ func runValuesSend(ctx context.Context, e *Env, args []string) error {
 		}
 	}
 	for _, l := range rep.Left {
-		e.printf("  %s is not sent: %s\n", l.Name, leftOut[l.Why])
+		e.printf("  %s is not sent: %s\n", l.Name, whyLeft(l.Why))
 	}
 	if rep.Cut {
 		e.printf("  the project has more than %d files and folders; an environment file further down may be missing here\n", contract.ValueScanEntriesMax)

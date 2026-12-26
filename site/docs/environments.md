@@ -8,8 +8,14 @@ server gets its databases too, and they start empty. You say yes once.
 ## On another computer
 
 [Add the computer](https://lunafold-snowy.vercel.app/docs/machines.md), and approve it on your phone. That one yes covers the rest: your projects come first,
-then your tools, each project's packages and its `.env` values. The project you used last is ready first.
+then your tools, each project's packages and its `.env` values. The project you used last is ready first. The
+values come from another computer that's on. All off? They wait, and `lunafold back` says for which one.
 
+- **A file that's already there** stays as it is, and gets only the names it lacks.
+- **On a network new to your computers,** the values wait an hour, in case somebody else has your phone. To get them now,
+  run `lunafold values allow MacBook-Air` on another computer, with the new one's name.
+- **A company's computer,** or one with another administrator, gets none by itself. Run `lunafold values bring` there.
+- **Changed a value later?** Change it on each computer. Your servers get it by themselves.
 - **By itself:** the Node, Python or Go and the packages of each project you used in the last two weeks. On a Mac, also
   your Homebrew tools. What the computer has already stays as it is. Rather not? Run `lunafold back --off`.
 - **One command:** `lunafold back` names what is left with its fix, such as Homebrew itself. Add `--look` to see what
@@ -22,8 +28,7 @@ then your tools, each project's packages and its `.env` values. The project you 
 2. The first time, your phone asks once: may this project get the values from your `.env` files there? It asks about
    the packages too, unless your agent is Claude and already trusts that folder on your computer. Confirm with your
    face, fingerprint or screen lock.
-3. Lunafold installs the tools and packages and starts the databases. The session shows it in one line. Then your
-   message goes to your agent.
+3. Lunafold installs the tools and packages, starts the databases, and then your message goes to your agent.
 
 Your agent knows what's there and what's missing, and does the rest, such as the database's tables. What it installs by
 hand goes into the project's `.lunafold/setup.sh`, and your next server runs that by itself.
@@ -34,23 +39,18 @@ hand goes into the project's `.lunafold/setup.sh`, and your next server runs tha
 | --- | --- |
 | Tools | Global npm packages, and the project's Node, Python or Go. Between two Macs, also Homebrew tools |
 | Packages | Installed from the project's lock file, such as `package-lock.json` |
-| `.env` values | Sealed on your computer for that one machine. Your hub can't read them |
-| Databases | On a server, Postgres and Redis start by themselves. Your agent sets up any other. On a computer, you start them |
-| Logins | They stay where they are. You sign in once on each machine |
+| `.env` values | Locked on your computer with a key that only the new machine can open. Your hub can't read them |
 
 ## Something is missing?
 
-- **An `.env` value.** Your phone names it. Add it to the project's `.env` file on your computer: it goes where you
-  said yes.
-- **A sign-in,** such as GitHub. Your phone shows the page to open and the code to type.
+- **An `.env` value.** Add it to the project's `.env` file on your computer: it goes where you said yes.
 - **A step that failed,** such as a package. The session names it with the reason, and your agent goes on from there.
 - **Anything else.** Ask your agent: "Make this project run here." It writes the fix down for the next machine.
 
 ## Details
 
 - An `.env` value can differ per machine. The password of a server's own database stays on that server.
-- Docker Compose files don't run on a server. Their Postgres and Redis start there without Docker, and your agent
-  sets up the rest.
+- Docker Compose files don't run on a server. Postgres and Redis start without Docker, and your agent sets up the rest.
 - Commits made on a server carry your name and sync to your computer. Push them from there.
 - For a tool of your own, write `~/.lunafold/machine-setup.sh` on your computer. Each server runs it at every start.
 

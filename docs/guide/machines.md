@@ -17,8 +17,8 @@ Add a computer or a server with one command, then pick it for any session.
 2. Sign in to Cloudflare. To skip this step, tap **Use this line** on your phone, and run the line that it shows.
 3. On your phone, type the number that the computer shows, and confirm with your face, fingerprint or screen lock.
 
-Then it gets everything, also when your old one is off: `lunafold back` counts it, and names what waits for you. [Your
-projects get ready](environments.md) by themselves, the last one first. An agent uses the graphics card that is there.
+Then it gets everything, also when your old one is off. `lunafold back` names what waits, such as `.env` values that
+need one that's on. [Your projects get ready](environments.md) by themselves. Agents use its graphics card as it is.
 
 ## A server
 

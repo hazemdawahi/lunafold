@@ -170,6 +170,11 @@ func (n *Node) hello(ctx context.Context) (*contract.DeviceHelloMsg, error) {
 	if n.cfg.SealKey != nil {
 		h.SealKey = n.cfg.SealKey()
 	}
+	if n.cfg.ValuesApart != nil {
+		actx, cancel := context.WithTimeout(ctx, helloAuthTimeout)
+		h.ValuesApart = n.cfg.ValuesApart(actx)
+		cancel()
+	}
 	n.mu.Lock()
 	n.helloAt = n.clockNow().Round(0)
 	n.mu.Unlock()

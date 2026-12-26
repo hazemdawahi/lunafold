@@ -352,6 +352,8 @@ export interface JoinCheck {
   claim: string;
   name: string;
   number: string;
+  /** The private half of the seal key that the request named. With "ok" the program keeps it for this computer (values.md §10.1). */
+  sealPrivate: string;
   /** The hub's time in ms: a new computer's clock can be wrong. */
   now: number;
 }

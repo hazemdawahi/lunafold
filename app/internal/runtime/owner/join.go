@@ -29,6 +29,8 @@ type Join struct {
 	// Name is the one that the request had, Number the one on the screen.
 	Name   string `json:"name"`
 	Number string `json:"number"`
+	// SealPrivate is the private half of the seal key that setup made for this request (values.md §10.1); "" from an older one.
+	SealPrivate string `json:"sealPrivate,omitempty"`
 	// Now is the router's time in ms, since a new computer's clock can be wrong; 0: this computer's counts.
 	Now int64 `json:"now"`
 }
@@ -46,7 +48,7 @@ func (j Join) Check(now time.Time) (contract.JoinStatement, error) {
 	if at == 0 {
 		at = now.UnixMilli()
 	}
-	claim := sha256.Sum256([]byte(j.Claim))
+	claim, number := sha256.Sum256([]byte(j.Claim)), sha256.Sum256([]byte(contract.JoinNumberText(j.Claim, j.Number)))
 	switch {
 	case s.DeploymentID == "":
 		return s, errors.New("it names no deployment")
@@ -56,10 +58,22 @@ func (j Join) Check(now time.Time) (contract.JoinStatement, error) {
 		return s, errors.New("it is for another request")
 	case s.ClaimSha256 != hex.EncodeToString(claim[:]):
 		return s, errors.New("it is for another claim")
+	case s.V == 2 && s.NumberSha256 != hex.EncodeToString(number[:]): // the owner's other computers go by it
+		return s, errors.New("it is for a computer with another number")
 	case s.Name != j.Name:
 		return s, errors.New("it is for a computer with another name")
 	case s.At < at-contract.JoinRequestTtlMs || s.At > at+contract.JoinRequestTtlMs:
 		return s, errors.New("it was not given in these ten minutes")
+	}
+	// The owner's other computers will seal for the key that the statement names. Version 1 names none.
+	own := ""
+	if j.SealPrivate != "" {
+		if own, err = contract.SealPublicKey(j.SealPrivate); err != nil {
+			return s, errors.New("this computer's own seal key is none")
+		}
+	}
+	if s.SealKey != "" && s.SealKey != own {
+		return s, errors.New("it names another seal key than this computer's")
 	}
 	if err := signed(contract.OwnerYes(j.Yes), s.PasskeyID, j.Passkeys, j.Host); err != nil {
 		return s, err

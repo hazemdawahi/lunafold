@@ -126,7 +126,8 @@ No. Your workspace is a normal folder on your disk. Open it in the editor you us
 
 [Your files](https://lunafold-snowy.vercel.app/docs/what-syncs), uncommitted changes, settings such as `CLAUDE.md`, and
 sessions come along. You don't have to commit or push first. Logins stay on each machine. The values in `.env` go only
-where you said yes. Older versions of a file stay for 30 days, up to the newest 500, as long as your hub has room.
+where you said yes: to a server you approve, and to a computer you let in. Older versions of a file stay for 30 days, up
+to the newest 500, as long as your hub has room.
 </details>
 <details><summary><b>What happens to a running job when I switch the agent or close the laptop?</b></summary>
 
@@ -136,7 +137,8 @@ waits while the laptop sleeps. After a restart of its machine, Lunafold asks the
 <details><summary><b>What happens on a new computer?</b></summary>
 
 You run one command and say yes on your phone. Your workspace comes back from your own Cloudflare account, even with the
-old computer off. Then each project gets its tools, packages and `.env` values by itself.
+old computer off. Then each project gets its tools and packages by itself. Its `.env` values come
+from a computer that's on.
 </details>
 <details><summary><b>How is this different from SSH or tmux?</b></summary>
 

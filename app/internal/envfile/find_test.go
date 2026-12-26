@@ -64,7 +64,7 @@ func git(t *testing.T, dir string, args ...string) {
 
 func find(t *testing.T, space *os.Root, root string) (names []string, left map[string]string, cut bool) {
 	t.Helper()
-	found, out, cut, err := Find(context.Background(), space, root)
+	found, out, _, cut, err := Find(context.Background(), space, root)
 	if err != nil {
 		t.Fatalf("find %q: %v", root, err)
 	}
@@ -140,20 +140,23 @@ func TestFind(t *testing.T) {
 	if !maps.Equal(left, why) {
 		t.Errorf("left out %q, want %q", left, why)
 	}
+	if _, _, inner, _, _ := Find(context.Background(), space, "shop"); !slices.Equal(inner, []string{"shop/inner", "shop/worktree"}) {
+		t.Errorf("projects of their own in there: %q", inner)
+	}
 
 	// A project's folder that never syncs: no machine has it, and the owner hears it.
-	if _, _, _, err := Find(context.Background(), space, "shop/dist"); !errors.Is(err, ErrLeftOut) {
+	if _, _, _, _, err := Find(context.Background(), space, "shop/dist"); !errors.Is(err, ErrLeftOut) {
 		t.Errorf("a folder that is left out: %v", err)
 	}
-	if _, _, _, err := Find(context.Background(), space, "gone"); !errors.Is(err, os.ErrNotExist) {
+	if _, _, _, _, err := Find(context.Background(), space, "gone"); !errors.Is(err, os.ErrNotExist) {
 		t.Errorf("no such folder: %v", err)
 	}
-	if _, _, _, err := Find(context.Background(), space, "shop/linked"); err == nil {
+	if _, _, _, _, err := Find(context.Background(), space, "shop/linked"); err == nil {
 		t.Error("a link was taken for a project's folder")
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	if _, _, _, err := Find(ctx, space, "shop"); !errors.Is(err, context.Canceled) {
+	if _, _, _, _, err := Find(ctx, space, "shop"); !errors.Is(err, context.Canceled) {
 		t.Errorf("after a cancel: %v", err)
 	}
 }
@@ -393,6 +396,65 @@ func TestTrackedElsewhere(t *testing.T) {
 	}
 }
 
+// What cannot be told now is an error, so that somebody asks again; what nobody can ever tell is none.
+func TestTrackedNow(t *testing.T) {
+	space, dir := tree(t, map[string]string{"repo/.env": "A=1\n", "tree/.env": "A=1\n", "tree/.git": "gitdir: ../main/.git/worktrees/tree\n",
+		"far/.env": "A=1\n", "far/.git": "gitdir: ../../main/.git/worktrees/far\n"})
+	repo := filepath.Join(dir, "repo")
+	git(t, repo, "init", "-q")
+	git(t, repo, "add", "-f", ".env")
+	says := func(what, file string, want, sure bool) {
+		t.Helper()
+		if is, err := TrackedNow(space, file); is != want || (err == nil) != sure {
+			t.Errorf("%s: tracked %v %v, want %v", what, is, err, want)
+		}
+	}
+	says("a worktree whose repository is outside", "far/.env", true, true)
+	says("a worktree whose repository is not there yet", "tree/.env", false, false)
+	if _, left, _ := find(t, space, "tree"); left[".env"] != WhyUnreadable {
+		t.Errorf("meanwhile it is left out as %q", left)
+	}
+	index, err := os.ReadFile(filepath.Join(repo, ".git/index"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	put(t, dir, "main/.git/worktrees/tree/index", string(index))
+	says("after it came", "tree/.env", true, true)
+	if os.Getuid() == 0 {
+		return // root reads everything
+	}
+	at := filepath.Join(repo, ".git/index")
+	for mode, sure := range map[os.FileMode]bool{0: false, 0o600: true} {
+		if err := os.Chmod(at, mode); err != nil {
+			t.Fatal(err)
+		}
+		says(fmt.Sprintf("an index of mode %v", mode), "repo/.env", sure, sure)
+	}
+}
+
+func TestPlaced(t *testing.T) {
+	space, dir := tree(t, map[string]string{"plain/web/": "", "Blog/": "", "repo/.git/HEAD": "x", "tree/.git": "gitdir: ../main/.git/worktrees/tree\n",
+		"far/.git": "gitdir: ../../main/.git/worktrees/far\n"})
+	says := func(root, file string, repository, want bool) {
+		t.Helper()
+		if is := Placed(space, root, file, repository); is != want {
+			t.Errorf("%s of %q, a repository %v: placed %v", file, root, repository, is)
+		}
+	}
+	says("", ".env", false, true)
+	says("plain", "web/.env", false, true)
+	says("plain", "api/.env", false, false)
+	says("none", ".env", false, false)
+	says("plain", ".env", true, false) // its .git is still to come
+	says("repo", ".env", true, true)
+	says("far", ".env", true, true) // nobody waits for what never comes
+	says("blog", ".env", false, false)
+	says("Blog", ".env", false, true)
+	says("tree", ".env", true, false)
+	put(t, dir, "main/.git/worktrees/tree/HEAD", "x")
+	says("tree", ".env", true, true)
+}
+
 // A link that takes a folder's place after the look at it is not followed (values.md §8).
 func TestALinkIsNeverFollowed(t *testing.T) {
 	space, dir := tree(t, map[string]string{"shop/.env": "SHOP=1\n", "bank/.env": "BANK=1\n"})
@@ -456,7 +518,7 @@ func TestAnIgnoreFileThatCannotBeRead(t *testing.T) {
 		if err := os.Chmod(filepath.Join(dir, at), 0); err != nil {
 			t.Fatal(err)
 		}
-		if found, _, _, err := Find(context.Background(), space, "shop"); err == nil || found != nil {
+		if found, _, _, _, err := Find(context.Background(), space, "shop"); err == nil || found != nil {
 			t.Errorf("%s: found %d files, %v", at, len(found), err)
 		}
 		for what, put := range map[string]func(name string) error{

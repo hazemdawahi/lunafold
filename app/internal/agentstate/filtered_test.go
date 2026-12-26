@@ -38,6 +38,22 @@ func TestKeepSent(t *testing.T) {
 	}
 }
 
+// Between two values there can be any number of other letters, whichever of the two is a placeholder on which side.
+func TestKeepSentOfTwoValues(t *testing.T) {
+	const a, b = "first-value-0123456789", "other-value-9876543210"
+	ta, tb := SecretToken(a), SecretToken(b)
+	for n := range 40 {
+		between := strings.Repeat("x", n)
+		for _, p := range [][2]string{{a + between + b, ta + between + tb}, {a + between + tb, ta + between + b}} {
+			for _, p := range [][2]string{p, {p[1], p[0]}} {
+				if got := string(keepSent([]byte(p[0]), []byte(p[1]))); got != p[1] {
+					t.Errorf("%d letters: keepSent = %q\nwant %q", n, got, p[1])
+				}
+			}
+		}
+	}
+}
+
 // A line without its thoughts is the same line but for them, also when nothing is left of its list.
 func TestWithoutThinking(t *testing.T) {
 	for in, want := range map[string]string{

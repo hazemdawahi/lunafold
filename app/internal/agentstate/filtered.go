@@ -356,16 +356,17 @@ func valueOf(token, after, b string) int {
 		}
 		return -1
 	}
-	next, longest := after[:min(len(after), 32)], 16<<10
-	if i := strings.Index(next, tokenPrefix); i >= 0 {
+	const window, more = 32, len(tokenPrefix) - 1 // that many further, a placeholder that begins in the window is seen whole
+	next, longest := after[:min(len(after), window)], 16<<10
+	if i := strings.Index(after[:min(len(after), window+more)], tokenPrefix); i >= 0 && i < len(next) {
 		next, longest = next[:i], 1<<10
 	}
 	for end := 1; end <= min(len(b), longest); end++ {
-		rest, same := b[end:min(len(b), end+len(next))], next
-		if i := strings.Index(rest, tokenPrefix); i >= 0 {
-			rest, same = rest[:i], next[:i] // there the other line can have a value
+		rest, same := b[end:min(len(b), end+len(next)+more)], next
+		if i := strings.Index(rest, tokenPrefix); i >= 0 && i < len(next) {
+			same = next[:i] // there the other line can have a value
 		}
-		if rest == same && SecretToken(b[:end]) == token {
+		if strings.HasPrefix(rest, same) && SecretToken(b[:end]) == token {
 			return end
 		}
 	}

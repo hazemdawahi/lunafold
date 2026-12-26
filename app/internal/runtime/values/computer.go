@@ -31,10 +31,17 @@ type API interface {
 	// ForgetValues deletes what the router knows of a project's files, or with a name of that one (values.md §4.6).
 	ForgetValues(ctx context.Context, spaceID, root, name string) error
 	Devices(ctx context.Context) ([]contract.Device, error)
+	// MyValues and MyValuesCopy are what the owner's other computers sealed for this one, HaveValues says which files are on
+	// its disk, and RefuseValues that it cannot check the yes for a computer with this key (values.md §10).
+	MyValues(ctx context.Context) (contract.MyValuesResponse, error)
+	MyValuesCopy(ctx context.Context, f contract.ValuesFileRef) (contract.MyValuesCopy, error)
+	HaveValues(ctx context.Context, req contract.ValuesHaveRequest) error
+	RefuseValues(ctx context.Context, deviceID, sealKey string) error
 }
 
-// Computer seals the environment files of this computer's projects for the machines whose keys it knows
-// (values.md §3.3, §4). One goroutine at a time uses it, but for Learn; other processes on the same Dir are kept out by locks.
+// Computer seals the environment files of this computer's projects for the machines whose keys it knows (values.md §3.3,
+// §4), for the owner's other computers and for his own keys, and takes what those computers sealed for it (§10, §11.3). One
+// goroutine at a time uses it, but for Learn; other processes on the same Dir are kept out by locks.
 type Computer struct {
 	API API
 	// Dir is ~/.lunafold: seal-keys.json holds the pinned keys, state/values.json what was sent or seen.
@@ -45,6 +52,8 @@ type Computer struct {
 	Now          func() time.Time
 	// Check checks the owner's signature on a yes. Without it no yes vouches for a key.
 	Check OwnerCheck
+	// Signed checks any statement of the owner. Without it nothing is sealed for a computer or an owner's key.
+	Signed SignedCheck
 	// Secrets takes the values that stay out of chats (values.md §6.7), all of them each time there is a new one.
 	Secrets func([]string)
 
@@ -53,6 +62,12 @@ type Computer struct {
 	ready func(file string, read *envfile.Found) bool
 	// refused are the machines that the last look sealed nothing for, whatever the owner said.
 	refused []MachineReport
+	// told are the yeses for computers of which the router heard that this one cannot check them.
+	told map[string]bool
+	// waits say whether Take can go on with a file: the file sync had not brought its place yet.
+	waits []func() bool
+	// again: something failed in Take that may work the next time.
+	again bool
 	// due is when a look has to come by itself, 0 for never: a project that is gone is forgotten a day later.
 	due int64
 	// secrets are the values that stay out of chats. NewWatch makes it, for the goroutines that call Learn beside a look.
@@ -78,8 +93,10 @@ type Report struct {
 	Project contract.ValuesProject
 	// Machines are all of the deployment's, with what this computer knows of their keys. It seals for the known ones.
 	Machines []MachineReport
-	Files    []FileReport
-	Left     []envfile.Left
+	// Computers are the owner's other ones that it seals for.
+	Computers []MachineReport
+	Files     []FileReport
+	Left      []envfile.Left
 	// Names are the environment files that were found to be sent, also those that wait or that the router did not take.
 	Names []string
 	// Cut: the project has more files and folders than were looked at.
@@ -113,6 +130,8 @@ const (
 	Other Outcome = "other"
 	// Refused: another copy came first twice, or the machine's key changed just now.
 	Refused Outcome = "refused"
+	// There: that computer has the file already (values.md §10.2).
+	There Outcome = "there"
 )
 
 const (
@@ -121,6 +140,8 @@ const (
 	WhyInner = "inner"
 	// WhyWriting: the file is empty, or changed just now (values.md §4.5). Only SendAll says it.
 	WhyWriting = "writing"
+	// WhyPast: the file is of the project that was at this place before (values.md §10.5).
+	WhyPast = "past"
 )
 
 // ErrOldHub: the router is from before environment values.
@@ -143,7 +164,7 @@ func (c *Computer) Send(ctx context.Context, space contract.LocalSpace, folder s
 		return p.Report, errors.Join(err, l.save())
 	}
 	err = l.send(ctx, space, &p, nil)
-	return p.Report, errors.Join(err, l.save())
+	return p.Report, errors.Join(err, l.have(ctx, []project{p}), l.save())
 }
 
 // SendAll does the same for the projects that the router lists, as far as they are on this computer, with one question to the
@@ -167,7 +188,7 @@ func (c *Computer) SendAll(ctx context.Context, projects []contract.Project, spa
 		}
 		return out
 	}
-	if len(l.seen.Files) == 0 && len(l.seen.Projects) == 0 {
+	if len(l.seen.Files) == 0 && len(l.seen.Projects) == 0 && !slices.ContainsFunc(found, func(p project) bool { return len(p.Left) > 0 }) {
 		return reports(), l.save() // nobody has to hear of a computer without environment files
 	}
 	if err := l.ask(ctx); err != nil {
@@ -186,6 +207,9 @@ func (c *Computer) SendAll(ctx context.Context, projects []contract.Project, spa
 			failed, stop = errors.Join(failed, stop), nil
 		}
 	}
+	if stop == nil {
+		failed = errors.Join(failed, l.have(ctx, found))
+	}
 	return reports(), errors.Join(stop, failed, l.save())
 }
 
@@ -198,10 +222,11 @@ func only(err error) bool {
 	return false
 }
 
-// project is a project on this computer's disk, with the texts of its files.
+// project is a project on this computer's disk, with the texts of its files. inner are the repositories inside it.
 type project struct {
 	Report
 	found []envfile.Found
+	inner []string
 }
 
 // find looks through the project of a folder; want false: only for which one that is.
@@ -216,11 +241,18 @@ func (c *Computer) find(ctx context.Context, space contract.LocalSpace, folder s
 	if err != nil || !want {
 		return p, err
 	}
-	p.found, p.Left, p.Cut, err = envfile.Find(ctx, dir, root)
-	for _, f := range p.found {
+	p.found, p.Left, p.inner, p.Cut, err = envfile.Find(ctx, dir, root)
+	past := c.cameHere()
+	p.found = slices.DeleteFunc(p.found, func(f envfile.Found) bool {
+		ref := contract.ValuesFileRef{ValuesProject: p.Project, Name: f.Name}
+		c.keep(onDisk(space, ref), f.Text)
+		if past.of(ref).Past == sumOf(f.Text) {
+			p.Left = append(p.Left, envfile.Left{Name: f.Name, Why: WhyPast})
+			return true
+		}
 		p.Names = append(p.Names, f.Name)
-		c.keep(onDisk(space, contract.ValuesFileRef{ValuesProject: p.Project, Name: f.Name}), f.Text)
-	}
+		return false
+	})
 	if own := c.readHere(); err == nil {
 		own.mu.Lock()
 		own.projects[p.Project] = true
@@ -252,10 +284,12 @@ func onDisk(space contract.LocalSpace, f contract.ValuesFileRef) string {
 }
 
 // findAll looks through the projects of the router's list, however long ago one was used: its next session can start on a
-// server. roots are those that are on this disk: none of them gives its files to the one around it.
+// server. A repository inside one of them is a project too, however deep and also when the router does not list it, as a
+// submodule. roots are those that are on this disk: none of them gives its files to the one around it.
 func (c *Computer) findAll(ctx context.Context, projects []contract.Project, spaces []contract.LocalSpace) (all []project, roots []contract.ValuesProject) {
 	done := map[contract.ValuesProject]bool{}
-	for _, p := range projects {
+	for projects = slices.Clone(projects); len(projects) > 0; projects = projects[1:] {
+		p := projects[0]
 		i := slices.IndexFunc(spaces, func(s contract.LocalSpace) bool { return s.SpaceID == p.SpaceID })
 		if i < 0 || p.State != contract.ProjectPresent {
 			continue
@@ -278,6 +312,9 @@ func (c *Computer) findAll(ctx context.Context, projects []contract.Project, spa
 			got.Project = contract.ValuesProject{SpaceID: p.SpaceID, Root: p.Root}
 		}
 		done[got.Project] = true
+		for _, root := range got.inner {
+			projects = append(projects, contract.Project{SpaceID: p.SpaceID, Root: root, Kind: contract.ProjectRepository, State: contract.ProjectPresent})
+		}
 		got.found = slices.DeleteFunc(got.found, func(f envfile.Found) bool {
 			if c.ready == nil || c.ready(onDisk(spaces[i], contract.ValuesFileRef{ValuesProject: got.Project, Name: f.Name}), &f) {
 				return false
@@ -301,6 +338,8 @@ type look struct {
 	heard   int64 // when view came, by this computer's clock
 	devices []contract.Device
 	pins    pins
+	// others are the owner's other computers that it seals for, and keys his own keys, by the ids of their passkeys.
+	others, keys []contract.Device
 }
 
 func (c *Computer) look(ctx context.Context) (*look, error) {
@@ -322,18 +361,25 @@ func (l *look) note(found ...project) {
 			l.seen.file(contract.ValuesFileRef{ValuesProject: p.Project, Name: name})
 		}
 		for _, f := range p.found {
-			at, sum := min(f.Stat.ModTime().UnixMilli(), now), sumOf(f.Text)
-			switch s := l.seen.file(contract.ValuesFileRef{ValuesProject: p.Project, Name: f.Name}); {
-			case s.Text == "":
-				s.Text, s.Edited, s.New = sum, at, true
-			case s.Text != sum && at <= s.Edited: // moved here with its old time, or put back: it is the text since now
-				s.Text, s.Edited = sum, now
-			case s.Text != sum:
-				s.Text, s.Edited = sum, at
-			}
+			l.seen.file(contract.ValuesFileRef{ValuesProject: p.Project, Name: f.Name}).has(sumOf(f.Text), min(f.Stat.ModTime().UnixMilli(), now), now)
 		}
 	}
 	l.c.tell()
+}
+
+// has remembers the text that the file has now, by its SHA-256, and the time at that the file has itself.
+func (s *seenFile) has(sum string, at, now int64) {
+	switch {
+	case s.Text == sum:
+	case s.Comes != nil && s.Comes.Text == sum: // this computer wrote it itself, and that is no edit (values.md §10.5)
+		s.Text, s.Edited, s.Came, s.New, s.Comes = sum, s.Comes.Edited, s.Comes.Came, false, nil
+	case s.Text == "":
+		s.Text, s.Edited, s.New = sum, at, true
+	case at <= s.Edited: // moved here with its old time, or put back: it is the text since now
+		s.Text, s.Edited, s.Came = sum, now, 0
+	default:
+		s.Text, s.Edited, s.Came = sum, at, 0
+	}
 }
 
 // now is the router's clock at its last answer, or this computer's when an older router did not say it.
@@ -349,6 +395,9 @@ func (l *look) now() int64 {
 // .env.example.
 func (l *look) edited(ref contract.ValuesFileRef) int64 {
 	s := l.seen.file(ref)
+	if s.Came != 0 {
+		return s.Came
+	}
 	s.Edited = min(s.Edited, l.c.Now().UnixMilli()) // the clock was put back since
 	at := s.Edited
 	if l.view.Now != nil {
@@ -395,6 +444,7 @@ func (l *look) ask(ctx context.Context) (err error) {
 	if err := c.forget(ctx, &l.pins, l.devices); err != nil {
 		return err
 	}
+	l.others, l.keys = l.computers(ctx), l.ownerKeys(ctx)
 	l.devices = slices.DeleteFunc(l.devices, func(d contract.Device) bool { return d.Kind != contract.DeviceMachine || d.RevokedAt != nil })
 	c.refused = l.pins.refused(l.devices)
 	return nil
@@ -413,6 +463,10 @@ func (l *look) send(ctx context.Context, space contract.LocalSpace, p *project, 
 			known = append(known, d)
 		}
 	}
+	for _, d := range l.others {
+		p.Computers = append(p.Computers, MachineReport{d.DeviceID, d.Name, KeySigned})
+	}
+	known = slices.Concat(known, l.others, l.keys)
 	failed := l.gone(ctx, space, p)
 	if failed != nil && !only(failed) {
 		return failed
@@ -439,12 +493,26 @@ func (l *look) send(ctx context.Context, space contract.LocalSpace, p *project, 
 }
 
 // gone takes back the names of the files that this computer sent, and that are gone from the project or left out by now
-// (values.md §4.4): nobody is asked for them any more, and no start waits for them. What a machine has stays there.
-func (l *look) gone(ctx context.Context, space contract.LocalSpace, p *project) error {
+// (values.md §4.4): nobody is asked for them any more, and no start waits for them. What a machine has stays there. It also
+// says which files are here and are not sent, so that nobody counts them as brought (§10.6).
+func (l *look) gone(ctx context.Context, space contract.LocalSpace, p *project) (failed error) {
 	if p.Err != nil || p.Cut {
 		return nil // not looked through
 	}
-	var failed error
+	say := func(name, left string) error {
+		now := l.now()
+		_, err := l.c.API.PutValuesFile(ctx, contract.PutValuesFileRequest{ValuesFileRef: contract.ValuesFileRef{ValuesProject: p.Project, Name: name},
+			Names: []string{}, Copies: []contract.SealedCopy{}, Edited: &now, Left: left})
+		failed = errors.Join(failed, err)
+		return err
+	}
+	stays := func(name string) string {
+		i := slices.IndexFunc(p.Left, func(f envfile.Left) bool { return f.Name == name })
+		if i < 0 || !l.counted() || p.Left[i].Why == WhyWriting || p.Left[i].Why == WhyPast {
+			return ""
+		}
+		return p.Left[i].Why
+	}
 	l.seen.Files = slices.DeleteFunc(l.seen.Files, func(s seenFile) bool {
 		if s.ValuesProject != p.Project || slices.Contains(p.Names, s.Name) {
 			return false
@@ -457,17 +525,46 @@ func (l *look) gone(ctx context.Context, space contract.LocalSpace, p *project) 
 		if i >= 0 && p.Left[i].Why == envfile.WhyUnreadable {
 			return false
 		}
-		if slices.ContainsFunc(l.view.Files, func(f contract.ValuesFile) bool {
-			return f.ValuesFileRef == s.ValuesFileRef && f.By == l.c.DeviceID && len(f.Names) > 0
-		}) {
-			now := l.now()
-			_, err := l.c.API.PutValuesFile(ctx, contract.PutValuesFileRequest{ValuesFileRef: s.ValuesFileRef, Names: []string{}, Copies: []contract.SealedCopy{}, Edited: &now})
-			failed = errors.Join(failed, err)
-			return err == nil
+		if f := fileOf(l.view, s.ValuesFileRef); f.By == l.c.DeviceID && len(f.Names) > 0 || onOf(f, l.c.DeviceID) != nil {
+			return say(s.Name, stays(s.Name)) == nil
 		}
 		return true
 	})
+	for _, f := range p.Left {
+		ref := contract.ValuesFileRef{ValuesProject: p.Project, Name: f.Name}
+		_, ok := placeIn([]contract.LocalSpace{space}, ref) // no other computer can have a file of such a name
+		if v, why := fileOf(l.view, ref), stays(f.Name); ok && why != "" && len(v.Names) == 0 && v.Left == "" {
+			_ = say(f.Name, why)
+		}
+	}
+	for _, v := range l.view.Files {
+		if v.ValuesProject == p.Project && v.By == l.c.DeviceID && v.Left != "" && stays(v.Name) == "" && !slices.Contains(p.Names, v.Name) {
+			_ = say(v.Name, "")
+		}
+	}
 	return failed
+}
+
+// counted reports whether the router says what each of the owner's computers has (values.md §10.6), which an older one does
+// not.
+func (l *look) counted() bool {
+	return slices.ContainsFunc(l.view.Computers, func(v contract.ValuesComputer) bool { return v.DeviceID == l.c.DeviceID })
+}
+
+// fileOf is what the router has of a file; nothing: no names.
+func fileOf(view contract.ValuesView, ref contract.ValuesFileRef) contract.ValuesFile {
+	if i := slices.IndexFunc(view.Files, func(v contract.ValuesFile) bool { return v.ValuesFileRef == ref }); i >= 0 {
+		return view.Files[i]
+	}
+	return contract.ValuesFile{ValuesFileRef: ref}
+}
+
+// onOf is what a computer said of a file that it has; nil: nothing.
+func onOf(f contract.ValuesFile, id string) *contract.ValuesOn {
+	if i := slices.IndexFunc(f.On, func(o contract.ValuesOn) bool { return o.DeviceID == id }); i >= 0 {
+		return &f.On[i]
+	}
+	return nil
 }
 
 // forgetGone lets the router forget the files that this computer sent of a project that is gone for a day (values.md §4.6):
@@ -551,15 +648,23 @@ func (c *Computer) Known(spaces []contract.LocalSpace) {
 
 // read keeps the values of one file out of chats. sum is that of its text, "" without one.
 func (c *Computer) read(file string) (sum string) {
-	if st, err := os.Lstat(file); err != nil || !st.Mode().IsRegular() || st.Size() > contract.ValueFileMaxBytes {
-		return ""
+	if text, st := c.text(file); st != nil {
+		return sumOf(text)
 	}
-	text, err := ownfile.Read(file) // an editor may save it meanwhile
-	if err != nil {
-		return ""
+	return ""
+}
+
+// text is what an environment file has now, whose values stay out of chats. st is nil without one, or when it is too large.
+func (c *Computer) text(file string) (text []byte, st fs.FileInfo) {
+	st, err := os.Lstat(file)
+	if err != nil || !st.Mode().IsRegular() || st.Size() > contract.ValueFileMaxBytes {
+		return nil, nil
+	}
+	if text, err = ownfile.Read(file); err != nil { // an editor may save it meanwhile
+		return nil, nil
 	}
 	c.keep(file, text)
-	return sumOf(text)
+	return text, st
 }
 
 func sumOf(text []byte) string {
@@ -567,11 +672,14 @@ func sumOf(text []byte) string {
 	return hex.EncodeToString(sum[:])
 }
 
-func (c *Computer) keep(file string, text []byte) {
+func (c *Computer) keep(file string, text []byte) { c.keepOut(envfile.SecretValues(file, text)...) }
+
+// keepOut takes values into the list that stays out of chats, and tell says it when it is another one.
+func (c *Computer) keepOut(values ...string) {
 	own := c.readHere()
 	own.mu.Lock()
 	defer own.mu.Unlock()
-	for _, v := range envfile.SecretValues(file, text) {
+	for _, v := range values {
 		if _, known := own.values[v]; !known {
 			own.values[v] = false // not told yet
 		}
@@ -624,11 +732,15 @@ func (c *Computer) sendFile(ctx context.Context, s *seen, view contract.ValuesVi
 	text, names, out := sumOf(f.Text), envfile.Listed(f.Names), map[string]Outcome{}
 	hidden := map[string]int64{} // versions that only a stale answer tells: of a file that was forgotten (values.md §4.6)
 	for again := false; ; again = true {
-		var file contract.ValuesFile // what the router has of it
-		i := slices.IndexFunc(view.Files, func(v contract.ValuesFile) bool { return v.ValuesFileRef == ref })
-		if i >= 0 {
-			file = view.Files[i]
+		file := fileOf(view, ref) // what the router has of it
+		// The router counts what each of the owner's computers has (values.md §10.6). So it hears of a later edit, and of names in
+		// the file here that it does not know, also when nothing is sealed.
+		later := file.Edited != nil && edited > *file.Edited+contract.ValuesLookIntervalMs
+		fresh := !within(names, file.Names)
+		if onOf(file, c.DeviceID) != nil {
+			fresh = s.file(ref).Told != told(names)
 		}
+		news := (later || fresh) && len(names) > 0 && len(view.Computers) > 1
 		var copies []contract.SealedCopy
 		for _, d := range machines {
 			var held contract.ValuesCopy
@@ -637,7 +749,12 @@ func (c *Computer) sendFile(ctx context.Context, s *seen, view contract.ValuesVi
 			} else {
 				held.Version = hidden[d.DeviceID]
 			}
-			if held.SealKey != nil && *held.SealKey == d.SealKey {
+			waits := held.SealKey != nil && *held.SealKey == d.SealKey
+			if !(waits && held.By == c.DeviceID) && there(file, d.DeviceID, names, edited) { // what still waits is as the file here
+				out[d.DeviceID] = There
+				continue
+			}
+			if waits {
 				last := s.copy(ref, d)
 				own := held.By == c.DeviceID && last.Text != ""
 				if own && last.Text == text && held.Version >= last.Version {
@@ -667,7 +784,7 @@ func (c *Computer) sendFile(ctx context.Context, s *seen, view contract.ValuesVi
 			out[d.DeviceID] = Refused // until the router says otherwise
 		}
 		requests := slices.Collect(slices.Chunk(copies, contract.ValueCopiesPerRequestMax))
-		if len(copies) == 0 && !slices.Equal(file.Names, names) && (file.By == c.DeviceID || len(file.Names) == 0) {
+		if len(copies) == 0 && (!slices.Equal(file.Names, names) && (file.By == c.DeviceID || len(file.Names) == 0) || news) {
 			requests = [][]contract.SealedCopy{{}} // the names alone
 		}
 		stale := map[string]bool{}
@@ -675,6 +792,9 @@ func (c *Computer) sendFile(ctx context.Context, s *seen, view contract.ValuesVi
 			res, err := c.API.PutValuesFile(ctx, contract.PutValuesFileRequest{ValuesFileRef: ref, Names: names, Copies: part, Edited: &edited})
 			if err != nil {
 				return nil, err
+			}
+			if len(part) == 0 || slices.ContainsFunc(res.Copies, func(r contract.CopyResult) bool { return r.Status == contract.CopyStored }) {
+				s.file(ref).Told = told(names)
 			}
 			for _, r := range res.Copies {
 				i := slices.IndexFunc(machines, func(d contract.Device) bool { return d.DeviceID == r.To })
@@ -687,7 +807,10 @@ func (c *Computer) sendFile(ctx context.Context, s *seen, view contract.ValuesVi
 				}
 			}
 		}
-		machines = slices.DeleteFunc(slices.Clone(machines), func(d contract.Device) bool { return !stale[d.DeviceID] })
+		// Of names out of an older file the router says now who lacks them.
+		machines = slices.DeleteFunc(slices.Clone(machines), func(d contract.Device) bool {
+			return !stale[d.DeviceID] && !(news && !later && out[d.DeviceID] == There)
+		})
 		if len(machines) == 0 || again {
 			return out, nil
 		}
@@ -697,6 +820,33 @@ func (c *Computer) sendFile(ctx context.Context, s *seen, view contract.ValuesVi
 		}
 	}
 }
+
+// there reports whether one of the owner's computers has the file and this text brings it nothing, so that none is sealed for
+// it (values.md §10.2): it took one that is no older and lacks none of these names, or this one is an edit from after it had
+// the file. When its own file was never compared with another one, it gets a copy for that.
+func there(file contract.ValuesFile, id string, names []string, edited int64) bool {
+	on := onOf(file, id)
+	if on == nil {
+		if file.By != id || len(file.Names) == 0 && file.Left == "" {
+			return false // as every machine
+		}
+		// The router lists only the names of a file that no other computer has.
+		on = &contract.ValuesOn{At: file.At, Edited: cmp.Or(file.Edited, &file.At)}
+		if file.Left == "" && len(file.Names) < contract.ValueNamesMax {
+			on.Lacks = slices.DeleteFunc(slices.Clone(names), func(n string) bool { return slices.Contains(file.Names, n) })
+		}
+	}
+	lacks := slices.ContainsFunc(names, func(n string) bool { return slices.Contains(on.Lacks, n) })
+	return on.Edited != nil && (edited > on.At || !lacks && edited <= *on.Edited+contract.ValuesLookIntervalMs)
+}
+
+// within reports whether every name of a is in b.
+func within(a, b []string) bool {
+	return !slices.ContainsFunc(a, func(n string) bool { return !slices.Contains(b, n) })
+}
+
+// told is how seenFile.Told holds the names of a file.
+func told(names []string) string { return sumOf([]byte(strings.Join(names, "\n"))) }
 
 // seen is state/values.json: what this computer last sent or saw. It holds places, versions and hashes, and losing it only
 // makes the computer look again.
@@ -718,6 +868,21 @@ type seenFile struct {
 	Edited int64  `json:"edited"`
 	// New: the router was not asked about it yet.
 	New bool `json:"new,omitempty"`
+	// Came is when another computer's text that this one wrote here was edited there, by the router's clock; 0: it is this
+	// computer's own (values.md §10.5).
+	Came int64 `json:"came,omitempty"`
+	// Comes is a text that is about to be written here, known before the file has it: a stop in between makes it no edit.
+	Comes *comes `json:"comes,omitempty"`
+	// Told is the SHA-256 of the names in it that the router heard last (values.md §4.4).
+	Told string `json:"told,omitempty"`
+}
+
+// comes is what a seenFile becomes once the file has that text, and the mode that the file had.
+type comes struct {
+	Text   string      `json:"sha256"`
+	Edited int64       `json:"edited"`
+	Came   int64       `json:"came,omitempty"`
+	Mode   fs.FileMode `json:"mode,omitempty"`
 }
 
 // goneProject is a project whose folder is gone, and since when.

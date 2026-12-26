@@ -118,7 +118,7 @@ func commands() map[string]command {
 		"tray":       {"tray", runTray},
 		"sync":       {"sync flush|pause|resume|rescan [id] | sync confirm|reject <confirmationId> | sync pause --for 30m", runSync},
 		"devices":    {"devices [revoke <deviceId>]", runDevices},
-		"values":     {"values send [folder] | values trust --ssh [user@]host [--name <container>] | values forget [folder] | values make NAME... [--file <path>]", runValues},
+		"values":     {"values send [folder] | values trust --ssh [user@]host [--name <container>] | values forget [folder] | values bring | values allow <computer> | values make NAME... [--file <path>]", runValues},
 		"setup":      {"setup [setup options]", runSetup},
 		"startup":    {"startup add [--no-modify-path] | startup remove", runStartup},
 		"add":        {"add <[user@]host> [add options]", runAdd},
@@ -128,7 +128,7 @@ func commands() map[string]command {
 
 // testHookSwitches are the harness switches this binary honours under LUNAFOLD_TEST_HOOKS=1
 // (docs/integration/harness.md N1-N5).
-var testHookSwitches = []string{"power", "network", "secrets_dir", "ca_file", "no_power_source", "local_runner", "boot_id", "idle_pull", "project_url"}
+var testHookSwitches = []string{"power", "network", "secrets_dir", "ca_file", "no_power_source", "local_runner", "boot_id", "idle_pull", "project_url", "values_apart"}
 
 // runVersion is `lunafold version [--json]`; it reads no config, secret or network.
 func runVersion(_ context.Context, e *Env, args []string) error {

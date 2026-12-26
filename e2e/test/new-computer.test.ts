@@ -177,9 +177,9 @@ describe.skipIf(gate.binaries === null)("a new laptop, and the old one is gone",
     });
   }, 900_000);
 
-  it("lunafold back names what does not come: the .env files, and the server with a key of its own", async () => {
+  it("lunafold back names what does not come: the values of the .env files, and the server with a key of its own", async () => {
     const now = await next.cliOk("back");
-    expect(now).toMatch(/\.env/);
+    expect(now, "the values wait for a computer that has them (values.md §10.6)").toMatch(/0 of 1 project has its values\.\s+1 waits for \S+ to be on/);
     expect(now).toMatch(/issues/);
   }, 60_000);
 
@@ -303,7 +303,7 @@ describe.skipIf(gate.binaries === null)("another laptop, and the old one stays",
       expect(readFileSync(join(next.spacePath, "site/on the train.md"), "utf8")).toBe("written offline\n");
       expect(readFileSync(join(old.spacePath, "lab/src/part-0/file-0.ts"), "utf8")).toBe("export const fresh = true;\n");
       expect(JSON.stringify(setupOf(old)), "its key is still its own").toContain(SECRETS.server);
-      expect(holding(dir, Object.values(SECRETS)), "and nobody else's").toEqual([]);
+      expect(holding(dir, Object.values(SECRETS)), "and nobody else's: only the project's own value came, sealed (values.md §10)").toEqual([join(next.spacePath, "shop", ".env")]);
       const kept = readdirSync(join(old.home, ".lunafold", "kept"), { recursive: true }).map(String);
       expect(kept.some((p) => p.endsWith("commands/tidy.md")), `what went is kept: ${kept.join(", ")}`).toBe(true);
     });

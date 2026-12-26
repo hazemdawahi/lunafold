@@ -284,8 +284,12 @@ Letting a machine have a project's environment values (values.md §5) is more th
 that names the project and the machine, and the router keeps it with the signature (§4.6). It asks at every yes,
 whatever `stepUpAt` says, and sets `stepUpAt` as a step-up does, so the folder's trust needs no second prompt after it.
 Every device checks the yes with the public keys it kept (§4.5), by the same check. It raises no `security_event`; `GET
-/v1/values` lists it. So does letting a new computer in (§4.7): the passkey signs a text with the number that the computer
-shows.
+/v1/values` lists it. One for a computer stands for every project and does raise one (`values_allowed`, values.md §5.2).
+Letting a new computer in (§4.7) is such a text too: with the number that the computer shows, and with the computer's seal
+key, so that the owner's other computers send it their environment values (values.md §10).
+
+A step-up can also open the owner's copies of the environment values (values.md §11.4). It is then one that asked for
+that (`openOwnerKey`), and only the web session that made it reads those copies, while it is fresh.
 
 ### 4.5 The owner's yes (D-370 to D-379)
 
@@ -362,11 +366,15 @@ router keeps the text with the assertion. The text's first field, `lunafold`, sa
 |---|---|---|---|
 | `owner-yes` (§4.5) | every device run the modes that do not ask | `POST /v1/auth/login/options`, `/v1/auth/login/verify` | `DELETE /v1/owner-yes`, a recovery (§6) |
 | `values-yes` (values.md §5) | a machine have a project's environment values | `POST /v1/values/yes/options`, `/v1/values/yes` | `DELETE /v1/values/yes/{yesId}`, the project moved, the machine was removed, its passkey was deleted, a recovery (§6) |
-| `join` (§4.7) | one new computer in | `POST /v1/join-requests/{id}/yes/options`, `/v1/join-requests/{id}/yes` | the computer came in or took its request back, another number, a no, `joinRequestTtlMs`, a recovery (§6) |
+| `join` (§4.7) | one new computer in; in version 2 also that computer have the environment values of every project (values.md §10.2) | `POST /v1/join-requests/{id}/yes/options`, `/v1/join-requests/{id}/yes` | the computer came in or took its request back, another number, a no, `joinRequestTtlMs`, a recovery (§6). As a yes for values: `DELETE /v1/values/yes/{yesId}`, the computer got another key or was removed, its passkey was deleted, a recovery |
+| `owner-key` (values.md §11.2) | nothing: it names the key that this passkey opens | `POST /v1/auth/login/options`, `/v1/auth/login/verify` | its passkey was deleted, a recovery (§6) |
+
+Each of the four can name an owner's key in its `nonce` (values.md §11.2). A reader that does not look for one reads the
+nonce as 32 bytes that mean nothing, as before.
 
 **One function of the router asks for every yes, and one checks it** (router/src/control/routes-auth.ts). Asked is one
-passkey, the oldest of the deployment; for `join` the one of the web session that asks, which is in the owner's hand,
-and which the statement names. The answer counts once, in the web session that asked and while its ceremony is open, at
+passkey, the oldest of the deployment; for `join` and `owner-key` the one of the web session that asks, which is in the
+owner's hand, and which the statement names. The answer counts once, in the web session that asked and while its ceremony is open, at
 the route of its own kind only, and is verified as a sign-in is (§2). It sets `stepUpAt` too; a sign-in or a step-up is
 never a yes. The assertion's three parts are kept in base64url without padding, the one form that a device reads
 (`OwnerYes`, `ValuesYes`, `JoinYes`), whatever padding a browser sent. When a yes of one kind ends, the ceremonies that
@@ -418,11 +426,12 @@ the computer sent.
    options with it, and his passkey signs the statement (§4.6). The page does not know yet whether the number is right.
 3. The computer reads the yes and checks it **itself, before it keeps or sends anything**: the statement has its one
    form, the passkey that it names is on the list and signed its SHA-256, for the host that the request's answer named,
-   with user presence and user verification; `requestId`, `claimSha256` and `name` are its own; `at` is within
-   `joinRequestTtlMs` of the router's time; and the number is the one on its screen.
+   with user presence and user verification; `requestId`, `claimSha256`, `name` and, in version 2, `numberSha256` and
+   `sealKey` are its own; `at` is within `joinRequestTtlMs` of the router's time; and the number is the one on its screen.
 4. Only then it shows its claim (`POST /v1/join-requests/{id}/device`). The router checks that the claim is the
    request's, that the typed number opens `numberSha256`, and that the computer made it before the owner first typed it.
-   It makes the device in that same transaction, with a token, and answers with the space and its place.
+   It makes the device in that same transaction, with a token, and answers with the space and its place. The device's id
+   is `dev_` and the ULID of the request (`joinedDeviceId`), so the signed text says which device it let in.
 
 **A number is good only on the computer that made it.** Whoever asked reads what the owner typed into his card, so two
 rules keep a stranger from showing it as his own (D-722):
@@ -469,6 +478,24 @@ contracts/ts/src/join.ts; `JoinStatement` in Go):
   grants nothing. It also takes back a yes that the computer has not used.
 - **What it cannot stop.** A router that lies from the first contact on, lists a passkey of its own and gets the number
   typed on its page is believed (§4.5). Without a page it can only guess: `joinNumbersMax` of 1000 numbers for each run.
+  Nor does the number stop somebody who holds the owner's phone and its code: he lets in a computer of his own. Its
+  values wait an hour when it is at a new place (values.md §10.3); its files do not.
+
+**The new computer's seal key** (values.md §10.1). A request with `sealKey`, the public half of a key that the computer
+made for it, gets a statement of **version 2**: `"v":2`, and right after `claimSha256` the request's `numberSha256` and
+`sealKey`. Everything else is the same. So one signature says that this computer comes in and which key is its own, and the
+owner's other computers check that signature themselves before they seal anything for it.
+
+- A request without `sealKey` gets version 1. A reader refuses a version 1 with one of the two and a version 2 without both.
+- **Version 1 stays readable.** A computer whose router knows no version 2 gets version 1 and comes in as before. It has
+  no yes for its key then: values come after the owner's next yes for it on the phone (values.md §10.2).
+- `sealKey` stays the same when the computer takes another number (`again`): it belongs to the request.
+- The router keeps the statement with its assertion and the claim once the device is made, as that device's yes, and sets
+  `Device.sealKey` in the same transaction. Before that it is only a part of the request and goes with it. With the claim
+  every computer checks that the number which the owner typed was that computer's: the number in a stranger's card, which
+  let nobody in, gives him no values either.
+- The card of the request says it in one line, `It also gets the values of your projects.`, when the request has `values`:
+  the statement will have the key, and the router knows a value of a project.
 
 `DeploymentStatus.joins` lists each request, without a number, a claim, a code or a proof:
 
@@ -520,8 +547,8 @@ lunafold init` on the computer that made the deployment updates it.
   device's tokens stay: they open nothing and go on answering `revoked`, D-546), forgets every start key, which whoever
   had the router may have had (power.md §8.2), deletes every outstanding enrollment code with its add (§3.1), door and
   join request (§4.7), setup code and open WebAuthn ceremony (sec-router F6), the push key and every push address
-  (push.md §6), every forward (stream.md §12) and every yes for environment values (values.md §5.3), closes every
-  socket, mints a new admin token (in memory) and a new
+  (push.md §6), every forward (stream.md §12), every yes for environment values (values.md §5.3, §10.2) and every owner's
+  key with its copies (values.md §11.5), closes every socket, mints a new admin token (in memory) and a new
   laptop token, and returns them. Setup re-tokens the machine: Fly: `GET /v1/devices`, the unrevoked `machine` device, `POST /v1/devices/{id}/rotate-token` with the admin token, the result as the Fly secret
   `LUNAFOLD_MACHINE_TOKEN` (`POST /v1/devices {kind: "machine"}` only when no machine device exists; while one exists
   it answers `409 already_exists`); own machine: a new enrollment code and one-liner, but only for a server that the
@@ -660,13 +687,15 @@ lunafold init` on the computer that made the deployment updates it.
 | Admin token | `POST /v1/admin/rotate-token` (SHOULD; same expiry) | expiry (`adminTokenTtlMs`), revoking its laptop device, recovery (§6) | immediate |
 | Web session | idle and absolute expiry (§5) | logout, `DELETE /v1/web-sessions/{id}` (step-up for other sessions), passkey deletion | immediate |
 | Door and proof of a new computer (§4.7) | a newer one | used once, `joinDoorTtlMs`; a door also after `joinDoorMaxTries` wrong codes; recovery (§6) | immediate |
-| Passkey | — | `DELETE /v1/passkeys/{id}` (step-up, or a recovery admin token, §6; last one needs `force=1`), a recovery with `passkeys: "delete"` (§6) | its web sessions revoked; its open setup codes end, and so does its yes to a line whose server has no device yet (§3); it can give no new yes; the owner's yes it gave stands, but not when a recovery deletes the passkey (§4.5); its yeses for environment values go with it (values.md §5.3) |
+| Passkey | — | `DELETE /v1/passkeys/{id}` (step-up, or a recovery admin token, §6; last one needs `force=1`), a recovery with `passkeys: "delete"` (§6) | its web sessions revoked; its open setup codes end, and so does its yes to a line whose server has no device yet (§3); it can give no new yes; the owner's yes it gave stands, but not when a recovery deletes the passkey (§4.5); its yeses for environment values and its owner's key go with it (values.md §5.3, §11.5) |
 | The owner's yes (§4.5) | giving it again | `DELETE /v1/owner-yes` (no step-up), recovery (§6) | at once on every connected device, on the others at their next `welcome` |
 | App password | create a new one | `DELETE /v1/app-passwords/{id}` (its locks, lock-null and seen records go too); exposure over `http:` (§7) | immediate |
 | Agent API key (DESIGN §16.12) | `lunafold agent auth set` on the laptop writes the provider secret directly (Fly API with a short-lived token the owner pastes or the CLI mints with `fly tokens create deploy -a <app> --expiry 1h`, never stored; or SSH to the own machine's env file) and updates the machine with `min_secrets_version` at a safe point | same, and the owner deletes the old key in Anthropic's Console | never passes through the router or storage; the phone cannot change it |
 | Agent's own login on a machine (D-355) | the agent renews it; `lunafold agent login claude --on <server>` signs in again (agents.md §3.10) | `lunafold agent logout claude` in the container, or Claude's own account settings | made and kept on that machine by the agent's own program: never in Lunafold's memory, its settings, the router or a sync |
 | Push key pair and push addresses (push.md §6) | never by itself | the key: recovery (§6); an address: `DELETE /v1/push/addresses/{pushId}`, logout or revocation of its web session, deletion of its passkey, recovery | every browser subscribes again at its next opening; until then it gets nothing |
 | Machine's seal key (values.md §3) | the machine makes a new one when its own is gone; the private half never leaves it | `DELETE /v1/devices/{id}` deletes its sealed copies and the yeses that name only it; the machine takes the values out when it is told `revoked` (values.md §6.4) | new key: its copies are dropped, a yes for it covers it no more, `security_event`; a computer that pinned the old key seals for the new one only after it read that over SSH, one without a pin only once a new yes names it |
+| Computer's seal key (values.md §10.1) | a new one at each join, and when its own is gone; the private half never leaves it | `DELETE /v1/devices/{id}` deletes its sealed copies and its yes; what is in its files stays | new key: its copies are dropped, its yes ends, `security_event`; the other computers seal again after a new yes |
+| Owner's key (values.md §11), off for now | never | its passkey's deletion, recovery | its copies are deleted with it; the next Face ID makes a new one for a passkey that is there |
 | Fly deploy token (`FLY_API_TOKEN`, Worker secret) | setup re-mints it with expiry `flyTokenExpiryHours` (machine.md §3, SEC-12) and re-sets the Worker secret | `fly tokens revoke <id>` or the Fly dashboard | — |
 | Start key of a server at AWS or Azure (power.md §8) | a laptop makes a new one with the owner's own sign-in, and deletes the old one there once the router has the new one | `DELETE /v1/devices/{id}/start-key`, `DELETE /v1/devices/{id}`, the machine's next enrollment and a recovery (§6): the router forgets it. At the provider a laptop with the owner's sign-in deletes the IAM user or the app and its role `lunafold-<device id>` | in the router immediate, `security_event`; at the provider when that laptop has done it |
 
@@ -720,7 +749,8 @@ lunafold init` on the computer that made the deployment updates it.
 | Guard: reject | the writing device | the writing device | yes | yes | no |
 | Environment values: names, sealed copies' versions, yeses (values.md §4.3) | yes | no | yes | yes | no |
 | Environment values: store names and sealed copies | yes | no | no | no | no |
-| Environment values: sealed bytes | no | its own copies, with a yes | no | no | no |
+| Environment values: sealed bytes | its own copies, with a yes (values.md §10.5) | its own copies, with a yes | the owner's copies, after a step-up with a passkey that has a key (values.md §11.4) | no | no |
+| Environment values: end the hour of a new computer (values.md §10.3) | yes, of another one | no | no | no | no |
 | Environment values: give a yes | no | no | yes (the passkey signs it) | no | no |
 | Environment values: take a yes back; ask for the computer's values again (values.md §6.6) | no | no | yes | yes | no |
 | Environment values: forget a project's files (values.md §4.6) | yes | no | yes | yes | no |

@@ -7325,6 +7325,81 @@ that they had, so nobody is asked again for one of them.
   itself and came in that moment has run before the second look. Source: `create.go` and `handoff.go` of
   app/internal/runtime/engine and their tests.
 
+## 89. Environment values on the owner's other computers (2026-12-25)
+
+Inputs: values.md, auth.md §4.7 and the code of the seal, the watch and the join as they stood; the WebAuthn Level 3
+text on `prf`; Cloudflare's page on `request.cf`; what developers report to Apple about `prf` on two devices. No real
+passkey was tried: that is why D-895 stays switched off.
+
+- **D-890 The join's statement names the new computer's seal key.** Extends D-720 to D-727 and D-535. A computer makes a
+  key pair for each request, and version 2 of the statement has the public half and the hash of the number. The computer
+  checks that both are its own before it keeps anything. The router keeps the claim with the statement, and the device's
+  id comes from the request's. So the owner's other computers check by themselves that he let in exactly this computer,
+  with the number on its screen, before they seal for it. Version 1 is still written for a request without a key, and
+  still read. A computer that joined with it, or that made the deployment, gets a yes later as a `values-yes` for that
+  computer and every project. Why: the owner gives one Face ID for a new computer, and a key that only the router names
+  could be the router's own. Without the hash and the claim, the owner's number in a stranger's card would have been a
+  good signature for the stranger's key. Cost: one signature now gives two things, the join and the values of all
+  projects; a computer with version 1 needs one more Face ID. Source: auth.md §4.7, contracts/ts/src/join.ts, RFC 9180
+  §9.1.
+- **D-891 Every computer that is on seals, after it checked the yes itself.** Each goes through the list of computers and
+  sends each file once, with the records and the rule of D-540 and D-547 for two that send the same one: the later edit
+  stays, the same text writes nothing. It trusts no word of the router but the list of places: the signature, the key in
+  it and its own list of removed computers decide. A computer that cannot check a yes says so, and the page asks the
+  oldest passkey. A later change of a value does not follow to the other computers yet. Why: no computer is the main one,
+  and the owner need not know which has the files. Cost: two computers can seal the same file and one of the two is
+  refused; a passkey that an old computer never met costs one more Face ID. Source: values.md §4.4, §5.5.
+- **D-892 A computer adds and never replaces.** A file that is not there is written whole with mode 0600. In one that is
+  there only missing names are added at the end; a differing value stays and only the terminal names it. A file that git
+  tracks, a link, a hard link, a large file and an open quote are left. One text is replaced: one that came whole from
+  another computer and that nobody changed since, by the file of the next project there or by a later edit, which gets the
+  names that only the replaced text had. Its own write is no edit, so it wins over no other computer. A file comes once:
+  one that the owner deletes stays deleted, and so does a name that he takes out. Why: on a computer the file belongs to
+  the owner, unlike on a server, where the values follow; and a value is never lost with the computer that it came from.
+  Cost: a stale value stays until he changes it by hand. Source: values.md §6.2, §10.5, `app/internal/envfile`.
+- **D-893 The values of a new computer wait an hour at a new place.** A place is the network's operator and the country
+  (`request.cf.asn`, `request.cf.country`), where another of the owner's computers was in the last 90 days: the one that
+  made the deployment, or one with a yes that is in for an hour and does not wait itself. The hour runs from the yes, and
+  Stop ends it, so the next yes starts a whole one. Only the values wait; the router holds the sealed copies, so the other
+  computers can go off. Another computer ends the wait with a command in a terminal, and no page can. Each yes for a
+  computer is an event on every screen. Why: a phone with its code lets a stranger in, and an hour is enough to press Stop
+  on another screen. An address would hold nearly every computer, since home lines and cafés change it. Cost: a stranger
+  on a network of the same operator in the same country does not wait, nor does a server that he adds; an owner who sets
+  up a computer on a trip waits an hour; a router that somebody took over can leave the hour out. Source:
+  <https://developers.cloudflare.com/workers/runtime-apis/request/>.
+- **D-894 A managed or shared computer takes nothing by itself.** The computer finds out whether a company manages it or
+  another person is an administrator there, and says it in `hello`. The others seal nothing for it until `lunafold
+  values bring` ran on it once. Its own files go out as before. Why: whoever administers a computer reads its files, and
+  the owner may not think of that when he joins it. Cost: Linux cannot say that a company manages it; what cannot be
+  found out counts as neither; the computer's own word is believed, since it opens the bytes anyway. Source: profiles(1),
+  `dsregcmd /status` (<https://learn.microsoft.com/entra/identity/devices/troubleshoot-device-dsregcmd>).
+- **D-895 An owner's key for each passkey, complete and switched off.** For the day when no computer is on, a passkey's
+  `prf` wraps the private half of a key of its own, made at a Face ID that he gives anyway. `ownerKeysMax` is 0 until a
+  passkey was tried on real devices, with a page of the app for that. One key for each passkey, so none is ever wrapped
+  again for another one, and deleting a passkey ends exactly its key. When it does not open, the page goes back to
+  waiting for a computer. Why: the text of `prf` allows its output as a key, but developers report that one synced
+  passkey gave different outputs on two devices, and then a key made on the phone is lost on the Mac. Cost: a second
+  passkey means a second copy of each file; the part is code that nobody uses yet. Source:
+  <https://www.w3.org/TR/webauthn-3/#prf-extension>, <https://developer.apple.com/forums/thread/822523>,
+  <https://developer.apple.com/forums/thread/764730>.
+- **D-896 An owner's key is named by the nonce of the statement.** The nonce of a yes or a step-up is the SHA-256 of the
+  key and 32 bytes of the router, so the passkey signs the key without a new field, and each older reader still takes
+  the statement. Each computer checks that and keeps the first key that it saw for a passkey, for good. Why: every
+  reader refuses a statement with a field that it does not know (D-542), so a new version for four kinds would lock out
+  older computers and servers. Cost: a router that somebody took over needs one touch on a page of its own to name its
+  own key for a passkey that has none yet, or to read the output of `prf`, and then has every value; without a touch it
+  has none. Source: values.md §11.6.
+- **D-897 A computer's page counts projects and names what waits.** Each computer says which names its own files have, and
+  the router works out from that what each one lacks. So a name that only one of three computers has comes to the others,
+  and one that the owner took out does not come back. Each project that lacks something has one reason: the computer that
+  has it is off, older or gone, or a name came there later, or a file stays there. The words are in values.md §10.6, and
+  they show only where the owner has more than one computer. Why: "some values are missing" helps nobody; "3 wait for
+  MacBook-Pro to be on" says what to do; and with only the names of the latest edit a name was lost without a word when
+  three computers had made their files apart. Cost: the router keeps the names for each computer, as it kept those of the
+  latest edit before (D-540), never a value; one row for each file and computer, some 240 rows for a computer that joins
+  40 projects with two files each, of 100,000 a day on a free account. Source: values.md §10.5, §10.7,
+  <https://developers.cloudflare.com/durable-objects/platform/pricing/>.
+
 ## 90. Projects that a new computer gets ready (2026-12-25)
 
 The rules are in environment.md §11, and the Go constant `ComputerReady` takes all of it away.

@@ -33,9 +33,20 @@ export interface RouterOptions {
    * Worker gets the secret that seals the keys. Without it the hub takes no start key.
    */
   cloudUrl?: string;
+  /**
+   * Where a caller is (`request.cf`, which Cloudflare sets), by the host name that it calls the hub by. Without it, all of
+   * them are at one place, as wrangler dev has it.
+   */
+  places?: Record<string, Place>;
   /** The hub of an earlier release (`releaseSource`), in the place of this checkout's. */
   source?: string;
   startTimeoutMs?: number;
+}
+
+/** A network's operator and a country. */
+export interface Place {
+  asn: number;
+  country: string;
 }
 
 export interface RouterInstance {
@@ -148,6 +159,21 @@ export { default } from "./index.ts";
 `;
 }
 
+/** The same for `places`: only the platform can say where a caller is, so the Worker has no switch for it. */
+export function placesEntry(places: Record<string, Place>): string {
+  return `import worker from "./index.ts";
+const places = ${JSON.stringify(places)};
+export * from "./index.ts";
+export default {
+  ...worker,
+  fetch(request, env, ctx) {
+    const at = places[new URL(request.url).hostname];
+    return worker.fetch(at === undefined ? request : new Request(request, { cf: { ...request.cf, ...at } }), env, ctx);
+  },
+};
+`;
+}
+
 export async function startRouter(o: RouterOptions): Promise<RouterInstance> {
   const url = `https://${o.host}:${o.port}`;
   const origin = o.vars.LUNAFOLD_ORIGIN ?? url;
@@ -158,6 +184,8 @@ export async function startRouter(o: RouterOptions): Promise<RouterInstance> {
   // Local secrets for wrangler dev; the values are hashes, but they are Worker secrets, so they stay out of argv.
   const secrets: Record<string, string> = { LUNAFOLD_BOOTSTRAP_SHA256: o.bootstrapSha256 };
   const entry = join(routerRoot, "src", "e2e-entry.ts");
+  if (o.cloudUrl !== undefined && o.places !== undefined) throw new Error("a hub has one entry of the harness: cloudUrl or places");
+  if (o.places !== undefined) writeFileSync(entry, placesEntry(o.places));
   if (o.cloudUrl !== undefined) {
     writeFileSync(entry, cloudEntry(o.cloudUrl));
     secrets.LUNAFOLD_START_KEY_SECRET = randomBytes(32).toString("base64url");
@@ -167,7 +195,7 @@ export async function startRouter(o: RouterOptions): Promise<RouterInstance> {
     // After the secrets: a change of this file makes wrangler dev start the Worker anew, one of the secrets does not.
     // wrangler dev gives the Worker only the secrets that the config names; Cloudflare gives it all that it has.
     const config = { ...deriveWranglerConfig(origin, o.host, o.vars, routerRoot, assetsDir, o.hadOwnStorage), secrets: { required: Object.keys(secrets) } };
-    writeFileSync(configPath, JSON.stringify({ ...config, ...(o.cloudUrl !== undefined && { main: entry }) }, null, 2));
+    writeFileSync(configPath, JSON.stringify({ ...config, ...((o.cloudUrl !== undefined || o.places !== undefined) && { main: entry }) }, null, 2));
   };
   writeSetUp();
   const wranglerLogs = join(o.dir, "wrangler-logs");

@@ -186,6 +186,50 @@ func TestEveryCheckOfAJoin(t *testing.T) {
 	}
 }
 
+// A statement of version 2 names the key that the owner's other computers seal for: it counts only for the computer that has
+// the private half, and no reason shows that. One of version 1 names none and stays good.
+func TestAJoinThatNamesASealKey(t *testing.T) {
+	k := ownertest.New(t, "psk_owner")
+	private, public, err := contract.NewSealKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	otherPrivate, _, err := contract.NewSealKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	shown := func(number string) string { // as the request had it
+		sum := sha256.Sum256([]byte(contract.JoinNumberText("a-claim", number)))
+		return hex.EncodeToString(sum[:])
+	}
+	named := func(s *contract.JoinStatement) { s.V, s.SealKey, s.NumberSha256 = 2, public, shown("482") }
+	for name, tc := range map[string]struct {
+		edit    func(*contract.JoinStatement)
+		private string
+		want    string
+	}{
+		"its own":                     {named, private, ""},
+		"another computer's":          {named, otherPrivate, "another seal key"},
+		"without one here":            {named, "", "another seal key"},
+		"no key at all":               {named, "x", "is none"},
+		"version 1":                   {nil, "", ""},
+		"version 1 from an older hub": {nil, private, ""},
+		"with another number":         {func(s *contract.JoinStatement) { named(s); s.Number = "483" }, private, ErrWrongNumber.Error()},
+		"both wrong":                  {func(s *contract.JoinStatement) { named(s); s.Number = "483" }, otherPrivate, "another seal key"},
+		"another computer's number":   {func(s *contract.JoinStatement) { named(s); s.NumberSha256 = shown("483") }, private, "another number"},
+	} {
+		j := joined(t, k, tc.edit)
+		j.SealPrivate = tc.private
+		_, err := j.Check(joinNow)
+		if tc.want == "" && err != nil || tc.want != "" && (err == nil || !strings.Contains(err.Error(), tc.want)) {
+			t.Errorf("%s: %v, want %q", name, err, tc.want)
+		}
+		if err != nil && (strings.Contains(err.Error(), private) || strings.Contains(err.Error(), otherPrivate)) {
+			t.Errorf("%s: the reason shows a private key", name)
+		}
+	}
+}
+
 // The three kinds of key that a passkey can have (auth.md §2). A key of another curve is none of them.
 func TestAJoinWithEachKindOfKey(t *testing.T) {
 	es, err1 := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)

@@ -74,6 +74,7 @@ const AppPasswordsScreen = part(more, (m) => m.AppPasswordsScreen, () => <Settin
 const PasskeysScreen = part(more, (m) => m.PasskeysScreen, () => <SettingsListWaiting title="Passkeys" />);
 const WebSessionsScreen = part(more, (m) => m.WebSessionsScreen, () => <SettingsListWaiting title="Signed-in browsers" />);
 const AgentsScreen = part(agents, (m) => m.AgentsScreen, () => <SettingsListWaiting title="Agents" />);
+const PasskeyCheck = part(() => import("./parts/passkeyCheck.ts"), (m) => m.PasskeyCheck, Nothing);
 const AgentPage = part(agents, (m) => m.AgentPage, ({ kind }) => <SettingsListWaiting title={agentName(kind)} back={AGENTS_HREF} />);
 
 export interface Screen {
@@ -112,6 +113,8 @@ export function screenFor(r: Route): Screen {
     case "machines":
       if (!b) return { tab: "machines", node: <MachinesScreen /> };
       return { tab: null, node: b === "hub" ? <HubPage /> : <MachinePage key={b} id={b} /> };
+    case "passkey-check":
+      return { tab: null, node: <PasskeyCheck /> };
     case "settings":
       switch (b) {
         case "passkeys":
@@ -141,6 +144,7 @@ export function placeOf(r: Route, screen: Screen): NavTab["id"] | "settings" | n
     case "machines":
       return "machines";
     case "settings":
+    case "passkey-check":
       return "settings";
     case "s":
     case "share":

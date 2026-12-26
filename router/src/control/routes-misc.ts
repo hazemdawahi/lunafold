@@ -50,6 +50,8 @@ function renameDevice(req: Req) {
   const d = deviceOf(req);
   const name = optStr(bodyOf(req), "name", DEVICE_NAME);
   if (name !== undefined) {
+    // The owner says yes to a device by its name (values.md §10.3), so no two have the same.
+    if (req.app.devices.active().some((o) => o !== d && o.name.toLowerCase() === name.toLowerCase())) throw new FilesError("already_exists", "another device has this name");
     d.name = name;
     req.app.devices.save(d);
     if (d.kind === "machine") sendPlans(req.app);
@@ -73,6 +75,7 @@ export function removeDevice(app: App, d: StoredDevice, at: number): void {
     app.adds.endCodesOf(d.deviceId, at);
     endCodesOf(app, d.deviceId);
     app.values.deviceRemoved(d.deviceId);
+    app.computers.removed(d.deviceId);
     tellValuesChanged(app, (o) => o.kind === "laptop"); // values.md §4.3
     app.hub.closeDevice(d.deviceId, 4401, "unauthorized");
     app.tunnels.closeDevice(d.deviceId, 4401, "unauthorized");

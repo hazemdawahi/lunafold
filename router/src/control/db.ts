@@ -12,6 +12,7 @@ const LATER_COLUMNS = [
   ["ns", "proj_seq", "INTEGER NOT NULL DEFAULT 0"],
   ["ns", "changes", "INTEGER NOT NULL DEFAULT 0"],
   ["value_file", "edited", "INTEGER"],
+  ["value_file", "stays", "TEXT"],
   ["value_copy", "edited", "INTEGER"],
 ] as const;
 

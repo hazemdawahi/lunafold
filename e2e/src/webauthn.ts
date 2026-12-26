@@ -1,6 +1,6 @@
 // A software WebAuthn platform authenticator (ES256, discoverable credentials, user verification always performed,
 // attestation "none"): what a phone's passkey does, for the owner flows of auth.md §2 without a browser.
-import { createHash, generateKeyPairSync, randomBytes, sign, type KeyObject } from "node:crypto";
+import { createHash, createHmac, generateKeyPairSync, randomBytes, sign, type KeyObject } from "node:crypto";
 import { encode, type CborValue } from "./cbor.ts";
 
 export interface CredentialDescriptorJSON {
@@ -56,6 +56,8 @@ interface StoredCredential {
   userHandle: string;
   privateKey: KeyObject;
   counter: number;
+  /** What its `prf` answers with (CTAP's hmac-secret). */
+  prfSecret: Buffer;
 }
 
 const ES256 = -7;
@@ -89,7 +91,7 @@ export class SoftAuthenticator {
     const jwk = publicKey.export({ format: "jwk" });
     if (jwk.x === undefined || jwk.y === undefined) throw new Error("EC key export failed");
     const id = randomBytes(32);
-    const cred: StoredCredential = { id, rpId, userHandle: options.user.id, privateKey, counter: 0 };
+    const cred: StoredCredential = { id, rpId, userHandle: options.user.id, privateKey, counter: 0, prfSecret: randomBytes(32) };
     const cose = encode(
       new Map<number, number | Uint8Array>([
         [1, 2],
@@ -154,6 +156,16 @@ export class SoftAuthenticator {
       clientExtensionResults: {},
       authenticatorAttachment: "platform",
     };
+  }
+
+  /**
+   * What the `prf` extension gives the page with an assertion of this credential, for `eval.first`: the same bytes for the
+   * same input (https://www.w3.org/TR/webauthn-3/#prf-extension). It is not in `get`'s answer, which goes to the hub.
+   */
+  prf(credentialId: string, first: Uint8Array): Buffer {
+    const cred = this.creds.find((c) => b64u(c.id) === credentialId);
+    if (cred === undefined) throw new Error("NotAllowedError: no such credential");
+    return createHmac("sha256", cred.prfSecret).update(sha256(Buffer.concat([Buffer.from("WebAuthn PRF\0"), first]))).digest();
   }
 }
 

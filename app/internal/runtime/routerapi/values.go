@@ -36,17 +36,36 @@ func (c *Client) ForgetValues(ctx context.Context, spaceID, root, name string) e
 	return err
 }
 
-// MyValues is GET /v1/values/mine (machine): the files this machine may have, and those whose yes ended.
+// MyValues is GET /v1/values/mine: the files that this device may have, and on a machine those whose yes ended.
 func (c *Client) MyValues(ctx context.Context) (contract.MyValuesResponse, error) {
 	var out contract.MyValuesResponse
 	_, err := c.Do(ctx, Request{Method: http.MethodGet, Path: "/v1/values/mine", Retry: true}, &out)
 	return out, err
 }
 
-// MyValuesCopy is GET /v1/values/mine/copy (machine): the sealed bytes of one file.
+// MyValuesCopy is GET /v1/values/mine/copy: the sealed bytes of one file.
 func (c *Client) MyValuesCopy(ctx context.Context, f contract.ValuesFileRef) (contract.MyValuesCopy, error) {
 	var out contract.MyValuesCopy
 	q := url.Values{"spaceId": {f.SpaceID}, "root": {f.Root}, "name": {f.Name}}
 	_, err := c.Do(ctx, Request{Method: http.MethodGet, Path: "/v1/values/mine/copy?" + q.Encode(), Retry: true}, &out)
 	return out, err
+}
+
+// HaveValues is POST /v1/values/mine/have: these files are on this computer's disk, and it is done with those that ended
+// (values.md §10.5).
+func (c *Client) HaveValues(ctx context.Context, req contract.ValuesHaveRequest) error {
+	_, err := c.Do(ctx, Request{Method: http.MethodPost, Path: "/v1/values/mine/have", Body: req, Retry: true}, nil)
+	return err
+}
+
+// RefuseValues is POST /v1/values/refused: this computer cannot check the yes that names a computer's key (values.md §10.2).
+func (c *Client) RefuseValues(ctx context.Context, deviceID, sealKey string) error {
+	_, err := c.Do(ctx, Request{Method: http.MethodPost, Path: "/v1/values/refused", Body: contract.ValuesRefusedRequest{DeviceID: deviceID, SealKey: sealKey}, Retry: true}, nil)
+	return err
+}
+
+// AllowValues is POST /v1/values/hold/end: the values of another computer wait no longer (values.md §10.3).
+func (c *Client) AllowValues(ctx context.Context, deviceID string) error {
+	_, err := c.Do(ctx, Request{Method: http.MethodPost, Path: "/v1/values/hold/end", Body: contract.ValuesHoldEndRequest{DeviceID: deviceID}, Retry: true}, nil)
+	return err
 }

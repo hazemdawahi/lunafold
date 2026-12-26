@@ -45,7 +45,7 @@ type MachineDeps struct {
 	// Check is asked for each yes that would hand over a file; nil: no yes counts.
 	Check OwnerCheck
 	// Secrets is told which of the values given here stay out of chats, events and logs (values.md §6.7), whenever that list
-	// is another one, and before a file holds a new value; nil: nobody is.
+	// is another one, and before a file holds a new value, and once the machine's private key, which opens them; nil: nobody is.
 	Secrets func(values []string)
 	Clock   contract.Clock
 	// Logger must take file paths out of the lines at info and above (logsafe.Handler).
@@ -107,14 +107,19 @@ func NewMachine(d MachineDeps) *Machine {
 // no key for now and asks for nothing.
 func (m *Machine) PublicKey() string {
 	m.mu.Lock()
-	defer m.mu.Unlock()
-	if m.public == "" {
+	first := m.public == ""
+	if first {
 		var err error
 		if m.private, m.public, err = openKey(m.d.Dir); err != nil {
 			m.d.Logger.Error("the machine's seal key cannot be read", "err", err)
 		}
 	}
-	return m.public
+	private, public := m.private, m.public
+	m.mu.Unlock()
+	if first && private != "" && m.d.Secrets != nil {
+		m.d.Secrets([]string{private})
+	}
+	return public
 }
 
 // key is the pair that the last hello had.
@@ -427,20 +432,23 @@ func (m *Machine) look(store records) error {
 	return nil
 }
 
-// Given are the values that this machine was given and that stay out of chats, for a process that starts.
-func (m *Machine) Given() []string {
+// Given are the values that this machine was given and that stay out of chats, and its private key, for a process that starts.
+func (m *Machine) Given() (list []string) {
+	if private, _, err := readKey(m.d.Dir); err == nil {
+		list = append(list, private)
+	}
 	store, _, ok := m.records()
 	if !ok {
-		return nil
+		return list
 	}
 	m.work.Lock()
 	defer m.work.Unlock()
 	recs, err := store.load()
 	if err != nil {
 		m.d.Logger.Error("the values given to this machine cannot be read", "err", err)
-		return nil
+		return list
 	}
-	return secretsOf(recs)
+	return append(list, secretsOf(recs)...)
 }
 
 // secretsOf are the values in the texts of the records that stay out of chats.

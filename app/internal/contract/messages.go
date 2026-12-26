@@ -286,8 +286,10 @@ type DeviceHelloMsg struct {
 	Heads SeqMap      `json:"heads"`
 	// Setup is sent by machines only (laptops leave it empty).
 	Setup SetupState `json:"setup,omitempty"`
-	// SealKey is the public half of this device's seal key; empty when it has none (values.md §3.1).
+	// SealKey is the public half of this device's seal key; empty when it has none (values.md §3.1, §10.1).
 	SealKey string `json:"sealKey,omitempty"`
+	// ValuesApart, from laptops, says why this one takes no values by itself (values.md §10.4); empty when it does.
+	ValuesApart ValuesApart `json:"valuesApart,omitempty"`
 }
 
 // DeviceWelcomeMsg answers DeviceHelloMsg.

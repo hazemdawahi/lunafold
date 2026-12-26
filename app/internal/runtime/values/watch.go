@@ -9,6 +9,7 @@ import (
 	"path"
 	"path/filepath"
 	"slices"
+	"sync/atomic"
 	"time"
 
 	"golang.org/x/text/unicode/norm"
@@ -25,11 +26,14 @@ type Watch struct {
 	Projects func(ctx context.Context) ([]contract.Project, error)
 	Spaces   func() []contract.LocalSpace
 	Clock    contract.Clock
+	// System finds out whether others can read what comes here (Apart); nil: nobody. Reconnect says hello again.
+	System    func(ctx context.Context) contract.ValuesApart
+	Reconnect func()
 	// Logger must take file paths out of the lines at info and above (logsafe.Handler).
 	Logger *slog.Logger
 
-	wake  chan struct{}
-	flush chan chan struct{}
+	wake chan struct{}
+	do   chan func(ctx context.Context)
 	// wait is how long a file has to stand unchanged before it goes out.
 	wait time.Duration
 	// files are the environment files of the projects, roots the projects' folders, by path on this disk.
@@ -38,6 +42,9 @@ type Watch struct {
 	// the projects' own and those around them.
 	folders map[string]*folder
 	pins    stamp
+	// take: the router may have something for this computer. apart: the last hello said that nothing may come.
+	take  bool
+	apart atomic.Bool
 	// said is what a log line told of already: machines, and files by their place.
 	said map[any]bool
 	// failed looks came one after the other; the next one waits for rest more ticks.
@@ -46,7 +53,7 @@ type Watch struct {
 
 // NewWatch is a Watch for c, whose fields may still be set until Run.
 func NewWatch(c *Computer, spaces func() []contract.LocalSpace, clock contract.Clock, log *slog.Logger) *Watch {
-	w := &Watch{Computer: c, Spaces: spaces, Clock: clock, Logger: log, wake: make(chan struct{}, 1), flush: make(chan chan struct{}),
+	w := &Watch{Computer: c, Spaces: spaces, Clock: clock, Logger: log, wake: make(chan struct{}, 1), do: make(chan func(context.Context)),
 		wait: lookInterval, said: map[any]bool{}, files: map[string]*watched{}, roots: map[string]*watched{}, folders: map[string]*folder{}}
 	c.ready = w.ready
 	c.readHere()
@@ -68,16 +75,53 @@ func (w *Watch) Changed() {
 func (w *Watch) Flush(ctx context.Context) {
 	ctx, cancel := context.WithTimeout(ctx, time.Duration(contract.ValuesReadyWaitMs)*time.Millisecond)
 	defer cancel()
+	_ = w.now(ctx, func(ctx context.Context) {
+		if w.wait = 0; w.changed() || w.rest > 0 {
+			w.look(ctx)
+		}
+		w.wait = lookInterval
+	})
+}
+
+// Bring takes at once what waits for this computer, for `lunafold values bring`, and returns the files that it wrote or left
+// as they were. A value that comes this way is known before a session can read it (values.md §6.7).
+func (w *Watch) Bring(ctx context.Context) ([]Came, error) {
+	var came []Came
+	var failed error
+	if err := w.now(ctx, func(ctx context.Context) {
+		w.changed() // the owner's word is a file too
+		w.take = true
+		came, failed = w.look(ctx)
+	}); err != nil {
+		return nil, err
+	}
+	return came, unlessBusy(failed)
+}
+
+// now has Run do f between two looks, and waits for that until ctx ends.
+func (w *Watch) now(ctx context.Context, f func(ctx context.Context)) error {
 	done := make(chan struct{})
 	select {
-	case w.flush <- done:
+	case w.do <- func(ctx context.Context) { f(ctx); close(done) }:
 	case <-ctx.Done():
-		return
+		return ctx.Err()
 	}
 	select {
 	case <-done:
+		return nil
 	case <-ctx.Done():
+		return ctx.Err()
 	}
+}
+
+// Apart is for the hello: why no values come here by themselves, "" when they may (values.md §10.4). The owner's word on this
+// computer ends it.
+func (w *Watch) Apart(ctx context.Context) (why contract.ValuesApart) {
+	if w.System != nil && !w.Computer.Wanted() {
+		why = w.System(ctx)
+	}
+	w.apart.Store(why != "")
+	return why
 }
 
 // Run looks until ctx ends. One look runs at a time, and what changes meanwhile goes out with the next one.
@@ -90,14 +134,10 @@ func (w *Watch) Run(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case <-w.wake:
-			w.failed, w.rest = 0, 0
+			w.failed, w.rest, w.take = 0, 0, true
 			w.look(ctx)
-		case done := <-w.flush:
-			if w.wait = 0; w.changed() || w.rest > 0 {
-				w.look(ctx)
-			}
-			w.wait = lookInterval
-			close(done)
+		case f := <-w.do:
+			f(ctx)
 		case <-t.C():
 			w.tick(ctx)
 		}
@@ -114,16 +154,25 @@ func (w *Watch) tick(ctx context.Context) {
 }
 
 // look sends what the router does not have yet. What failed and may work later is tried again after a pause that doubles
-// each time.
-func (w *Watch) look(ctx context.Context) {
-	err := w.send(ctx)
+// each time. It returns what bring does.
+func (w *Watch) look(ctx context.Context) (came []Came, failed error) {
+	again := false // for what did not come
+	projects, err := w.Projects(ctx)
+	if failed = err; err == nil {
+		came, failed = w.bring(ctx, projects)
+		again = w.take
+		err = errors.Join(failed, w.send(ctx, projects))
+	}
 	if ctx.Err() != nil {
-		return
+		return came, ctx.Err()
 	}
 	w.failed, w.rest = w.failed+1, 0
 	switch {
 	case err == nil:
 		w.failed = 0
+	case again:
+		w.rest = 1 << min(w.failed-1, 30)
+		w.Logger.Info("values of other computers did not all come; trying again later", "err", err)
 	case errors.Is(err, ErrOldHub), contract.IsCode(err, contract.CodeNotFound):
 		w.Logger.Debug("environment files were not sent", "err", err)
 	case passing(err):
@@ -132,15 +181,26 @@ func (w *Watch) look(ctx context.Context) {
 	default:
 		w.Logger.Warn("environment files were not all sent", "err", err)
 	}
+	return came, failed
 }
 
-func (w *Watch) send(ctx context.Context) error {
+// bring writes what the owner's other computers sealed for this one, when there may be something new. It comes before send: a
+// file of a project that went from its place is not sent as the next one's.
+func (w *Watch) bring(ctx context.Context, projects []contract.Project) ([]Came, error) {
+	if !w.take {
+		return nil, nil
+	}
+	came, err := w.Computer.take(ctx, projects, w.Spaces(), w.apart.Load())
+	w.take = err != nil && (w.Computer.again || passing(err))
+	for _, f := range came {
+		w.Logger.Info("an environment file came from another computer", "spaceId", f.SpaceID, "path", path.Join(f.Root, f.Name), "left", f.Why)
+	}
+	return came, err
+}
+
+func (w *Watch) send(ctx context.Context, projects []contract.Project) error {
 	start, spaces := w.Clock.Now(), w.Spaces()
 	w.pins = stampOf(filepath.Join(w.Computer.Dir, pinsFile))
-	projects, err := w.Projects(ctx)
-	if err != nil {
-		return err
-	}
 	// A repository that was just cloned is a project before the router lists it, and its folder is looked at already.
 	near := around(projects, spaces)
 	for dir, space := range near {
@@ -310,6 +370,13 @@ func (w *Watch) changed() (reason bool) {
 		}
 	}
 	w.Computer.tell()
+	if w.Computer.arrived() {
+		w.take, reason = true, true
+	}
+	if w.apart.Load() && w.Reconnect != nil && w.Computer.Wanted() { // `lunafold values bring` ran
+		w.apart.Store(false)
+		w.Reconnect()
+	}
 	if at := stampOf(filepath.Join(w.Computer.Dir, pinsFile)); at != w.pins {
 		w.pins, reason = at, true
 	}

@@ -52,6 +52,8 @@ type Backend interface {
 	SayMine(ctx context.Context, machineID string, saw Whose) error
 	// Back is what is back on a computer that joined (state.md §13.8).
 	Back(ctx context.Context) Back
+	// BringValues takes now what the owner's other computers sealed for this one (values.md §10.5).
+	BringValues(ctx context.Context) (Brought, error)
 	// BackLook is what waits for the owner's look or failed: an item for each project and for each tool of Homebrew
 	// (environment.md §11.6). BackLookYes is his yes to one: it runs now, and is a conflict when something of it changed since.
 	// BackLookNot is his no: it is not said again until something of it changes.
@@ -74,6 +76,9 @@ type Back struct {
 	Restore *contract.RestoreReport `json:"restore"`
 	Facts   *restore.Facts          `json:"facts,omitempty"`
 	Tools   string                  `json:"tools,omitempty"` // one line on the npm tools that are not here
+	// Values says how many projects have their environment values here (restore.ValuesLines), for a computer whose work is
+	// back, and which so has no Facts.
+	Values []string `json:"values,omitempty"`
 	// Notes are what the owner can do for his projects' and Homebrew's tools, and Terminal the line for his own terminal
 	// (environment.md §11.6). Facts have them too; here they stand also once everything was back. Terminals are the lines of
 	// all projects that have one, and Now is what installs.
@@ -81,6 +86,11 @@ type Back struct {
 	Terminal  *restore.Terminal  `json:"terminal,omitempty"`
 	Terminals []restore.Terminal `json:"terminals,omitempty"`
 	Now       []restore.Work     `json:"now,omitempty"`
+}
+
+// Brought is POST /v1/values/bring: the environment files that were written.
+type Brought struct {
+	Files []contract.ValuesFileRef `json:"files"`
 }
 
 // LookItem is what of one project waits for the owner, or failed; or a tool of Homebrew that does not come by itself.
@@ -387,6 +397,10 @@ func (s *Server) Handler() http.Handler {
 		if readJSON(w, r, &req) {
 			noContent(w, b.SayMine(r.Context(), r.PathValue("id"), req))
 		}
+	})
+	mux.HandleFunc("POST /v1/values/bring", func(w http.ResponseWriter, r *http.Request) {
+		came, err := b.BringValues(r.Context())
+		reply(w, http.StatusOK, came, err)
 	})
 	mux.HandleFunc("GET /v1/ports", func(w http.ResponseWriter, r *http.Request) {
 		st, err := b.Ports(r.Context())

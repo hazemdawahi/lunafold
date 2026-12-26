@@ -46,7 +46,11 @@ export class NewComputer {
   async pick(number = nextNumber()): Promise<{ claimSha256: string; numberSha256: string }> {
     this.claim = base64url(randomBytes(32));
     this.number = number;
-    return { claimSha256: await sha256Hex(this.claim), numberSha256: await sha256Hex(joinNumberText(this.claim, number)) };
+    return this.hashes();
+  }
+
+  async hashes(): Promise<{ claimSha256: string; numberSha256: string }> {
+    return { claimSha256: await sha256Hex(this.claim), numberSha256: await sha256Hex(joinNumberText(this.claim, this.number)) };
   }
 
   body(hashes: { claimSha256: string; numberSha256: string }, by: { door: string } | { accountProof: string }): CreateJoinRequest {
@@ -96,7 +100,10 @@ export class NewComputer {
     expect(client).toMatchObject({ type: "webauthn.get", challenge: base64url(digest) });
     expect(new URL(client.origin).hostname).toBe(this.host);
     expect(passkeys.map((p: Json) => p.passkeyId)).toContain(s.passkeyId);
-    expect(s).toMatchObject({ host: this.host, requestId: this.id, claimSha256: await sha256Hex(this.claim), name: this.name });
+    const { claimSha256, numberSha256 } = await this.hashes();
+    expect(s).toMatchObject({ host: this.host, requestId: this.id, claimSha256, name: this.name });
+    const { sealKey } = this.more;
+    expect([s.sealKey, s.numberSha256]).toEqual([sealKey, sealKey && numberSha256]);
     return s.number === this.number;
   }
 

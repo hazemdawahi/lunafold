@@ -45,7 +45,7 @@ func (e *Env) valuesComputer(ctx context.Context) (*values.Computer, error) {
 		}
 		return rec.Check(y.Statement, s.PasskeyID, y.ClientDataJSON, y.AuthenticatorData, y.Signature)
 	}
-	return &values.Computer{API: api, Dir: e.paths().Root, DeploymentID: cfg.DeploymentID, DeviceID: cfg.DeviceID, Now: e.Now, Check: check}, nil
+	return &values.Computer{API: api, Dir: e.paths().Root, DeploymentID: cfg.DeploymentID, DeviceID: cfg.DeviceID, Now: e.Now, Check: check, Signed: rec.Check}, nil
 }
 
 // runValuesTrust is `lunafold values trust --ssh [user@]host [--name container]` (values.md §3.3): the server says over the

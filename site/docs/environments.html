@@ -24,7 +24,7 @@
   <link rel="preload" href="/fonts/InstrumentSans-Variable.woff2" as="font" type="font/woff2" crossorigin>
   <script>document.documentElement.className = 'js';</script>
   <link rel="stylesheet" href="/docs/docs.css?v=d578742273">
-  <script src="/docs/docs.js?v=54394141d2" defer></script>
+  <script src="/docs/docs.js?v=839d40ca4d" defer></script>
   <!-- Chrome makes a page ready when the pointer rests on its link or a finger touches it. Elsewhere docs.js fetches it. -->
   <script type="speculationrules">{"prerender":[{"where":{"and":[{"href_matches":"/docs*"},{"not":{"href_matches":"/*.md"}}]},"eagerness":"moderate"}]}</script>
 </head>
@@ -106,8 +106,14 @@ server gets its databases too, and they start empty. You say yes once.</p>
 <figure class="docs-picture"><picture><source media="(max-width: 663px)" srcset="/docs/img/environments-narrow.webp" width="780" height="800"><img src="/docs/img/environments.webp" alt="A session on a new server. demo is ready: Node 22, packages (npm), Postgres. All 24 tests pass there." width="1468" height="959" decoding="async"></picture><figcaption>The project demo, on a server that never had it.</figcaption></figure>
 <h2 id="on-another-computer">On another computer <a class="docs-anchor" href="#on-another-computer" aria-label="Link to this heading">#</a></h2>
 <p><a href="/docs/machines">Add the computer</a>, and approve it on your phone. That one yes covers the rest: your projects come first,
-then your tools, each project&#39;s packages and its <code>.env</code> values. The project you used last is ready first.</p>
+then your tools, each project&#39;s packages and its <code>.env</code> values. The project you used last is ready first. The
+values come from another computer that&#39;s on. All off? They wait, and <code>lunafold back</code> says for which one.</p>
 <ul>
+<li><strong>A file that&#39;s already there</strong> stays as it is, and gets only the names it lacks.</li>
+<li><strong>On a network new to your computers,</strong> the values wait an hour, in case somebody else has your phone. To get them now,
+run <code class="docs-wrap">lunafold values allow MacBook-Air</code> on another computer, with the new one&#39;s name.</li>
+<li><strong>A company&#39;s computer,</strong> or one with another administrator, gets none by itself. Run <code>lunafold values bring</code> there.</li>
+<li><strong>Changed a value later?</strong> Change it on each computer. Your servers get it by themselves.</li>
 <li><strong>By itself:</strong> the Node, Python or Go and the packages of each project you used in the last two weeks. On a Mac, also
 your Homebrew tools. What the computer has already stays as it is. Rather not? Run <code>lunafold back --off</code>.</li>
 <li><strong>One command:</strong> <code>lunafold back</code> names what is left with its fix, such as Homebrew itself. Add <code>--look</code> to see what
@@ -120,8 +126,7 @@ waits for your Enter, such as an install script that a server changed.</li>
 <li>The first time, your phone asks once: may this project get the values from your <code>.env</code> files there? It asks about
 the packages too, unless your agent is Claude and already trusts that folder on your computer. Confirm with your
 face, fingerprint or screen lock.</li>
-<li>Lunafold installs the tools and packages and starts the databases. The session shows it in one line. Then your
-message goes to your agent.</li>
+<li>Lunafold installs the tools and packages, starts the databases, and then your message goes to your agent.</li>
 </ol>
 <p>Your agent knows what&#39;s there and what&#39;s missing, and does the rest, such as the database&#39;s tables. What it installs by
 hand goes into the project&#39;s <code>.lunafold/setup.sh</code>, and your next server runs that by itself.</p>
@@ -134,25 +139,20 @@ hand goes into the project&#39;s <code>.lunafold/setup.sh</code>, and your next 
 <tbody>
 <tr><td>Tools</td><td>Global npm packages, and the project&#39;s Node, Python or Go. Between two Macs, also Homebrew tools</td></tr>
 <tr><td>Packages</td><td>Installed from the project&#39;s lock file, such as <code>package-lock.json</code></td></tr>
-<tr><td><code>.env</code> values</td><td>Sealed on your computer for that one machine. Your hub can&#39;t read them</td></tr>
-<tr><td>Databases</td><td>On a server, Postgres and Redis start by themselves. Your agent sets up any other. On a computer, you start them</td></tr>
-<tr><td>Logins</td><td>They stay where they are. You sign in once on each machine</td></tr>
+<tr><td><code>.env</code> values</td><td>Locked on your computer with a key that only the new machine can open. Your hub can&#39;t read them</td></tr>
 </tbody>
 </table>
 </div>
 <h2 id="something-is-missing">Something is missing? <a class="docs-anchor" href="#something-is-missing" aria-label="Link to this heading">#</a></h2>
 <ul>
-<li><strong>An <code>.env</code> value.</strong> Your phone names it. Add it to the project&#39;s <code>.env</code> file on your computer: it goes where you
-said yes.</li>
-<li><strong>A sign-in,</strong> such as GitHub. Your phone shows the page to open and the code to type.</li>
+<li><strong>An <code>.env</code> value.</strong> Add it to the project&#39;s <code>.env</code> file on your computer: it goes where you said yes.</li>
 <li><strong>A step that failed,</strong> such as a package. The session names it with the reason, and your agent goes on from there.</li>
 <li><strong>Anything else.</strong> Ask your agent: &quot;Make this project run here.&quot; It writes the fix down for the next machine.</li>
 </ul>
 <h2 id="details">Details <a class="docs-anchor" href="#details" aria-label="Link to this heading">#</a></h2>
 <ul>
 <li>An <code>.env</code> value can differ per machine. The password of a server&#39;s own database stays on that server.</li>
-<li>Docker Compose files don&#39;t run on a server. Their Postgres and Redis start there without Docker, and your agent
-sets up the rest.</li>
+<li>Docker Compose files don&#39;t run on a server. Postgres and Redis start without Docker, and your agent sets up the rest.</li>
 <li>Commits made on a server carry your name and sync to your computer. Push them from there.</li>
 <li>For a tool of your own, write <code>~/.lunafold/machine-setup.sh</code> on your computer. Each server runs it at every start.</li>
 </ul>

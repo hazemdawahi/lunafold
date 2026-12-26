@@ -92,7 +92,9 @@ config.md §9 names. WebDAV (`/dav/…`) is in webdav.md.
 | `PUT /v1/devices/{id}/start-key`, `GET /v1/devices/{id}/start-key`, `DELETE /v1/devices/{id}/start-key` | PUT admin, or a laptop with a permit; GET owner, laptop; DELETE owner (web: step-up) | power.md §8.5 |
 | `GET /v1/values`, `PUT /v1/values/files`, `DELETE /v1/values/files` | GET and DELETE owner, laptop; PUT laptop | values.md §4.3, §4.6 |
 | `POST /v1/values/again` | owner | values.md §6.6 |
-| `GET /v1/values/mine`, `GET /v1/values/mine/copy` | machine | values.md §6.1 |
+| `GET /v1/values/mine`, `GET /v1/values/mine/copy` | machine, laptop | values.md §6.1, §10.5 |
+| `POST /v1/values/mine/have`, `POST /v1/values/refused`, `POST /v1/values/hold/end` | laptop | values.md §10.5, §10.2, §10.3 |
+| `GET /v1/values/owner/copies`, `POST /v1/values/owner/copies` | web (fresh step-up with a passkey that has a key) | values.md §11.4 |
 | `POST /v1/values/yes/options`, `POST /v1/values/yes`, `DELETE /v1/values/yes/{yesId}` | POST web (the passkey signs it); DELETE owner | values.md §5 |
 | `GET /v1/machine`, `GET /v1/machine/sizes`, `POST /v1/machine/start`, `/stop`, `/resize` | GET owner, device; POST owner (start of an own machine: web step-up) | 13 |
 | `POST /v1/machines/{id}/stop`, `/start` | owner, or a laptop that has adopted the server (start: web step-up) | 13, power.md §14 |
@@ -260,8 +262,9 @@ created, approved or rotated, or a start key added or removed, auth.md §11; a c
 answered, or the server came in, auth.md §3.1; a browser got a push address, details `{event: "push_address_added",
 pushId}`, push.md §6; or details `{event: "machine_image_mismatch", expected, actual}`: a runner `hello` reported a
 `ProviderStatus.image` other than `LUNAFOLD_MACHINE_IMAGE`, config.md §4; or `{event: "seal_key_changed", deviceId}`: a
-machine came with another seal key, values.md §3.2), `values_not_written` (a machine cannot write an environment file
-that the owner allowed, values.md §6.2; details `{spaceId, path, reason}`), `setup_held` (a computer does not take the
+machine or a computer came with another seal key, values.md §3.2; or `{event: "values_allowed", deviceId, name}`: the
+owner let a computer have the values of every project, values.md §5.2), `values_not_written` (a machine cannot write an
+environment file that the owner allowed, values.md §6.2; details `{spaceId, path, reason}`), `setup_held` (a computer does not take the
 setup of the others now, because one with an older version of Lunafold is at work, state.md §13.7; details `{reason:
 "old_computer", deviceId, deviceName}`: that one needs the update, and the rest comes by itself), `setup_conflict` (this
 computer and another one had changed the same part of the setup before they met: the version that was stored stands, and
@@ -907,8 +910,8 @@ Worker answers `303` to `/#/share?error=no_service_worker` without reading the b
 "presence": "online"|"sleeping"|"offline", "appVersion": string|null, "os": string|null, "arch": string|null,
 "agents": [AgentAuthStatus], "claudeCodeVersion": string|null, "revokedAt": int|null, "sealKey"?: string, "hardware"?:
 Hardware, "diskFreeBytes"?: int, "gpu"?: GpuReport, "addedBy"?: deviceId, "addedVia"?: "ssh"|"line", "capabilities"?: [string], "restore"?:
-RestoreReport, "fileSync"?: DeviceSync }`; `sealKey` is the public half of a
-machine's seal key (values.md §3), absent for a device that has none. `addedVia` is how a new server came in (auth.md
+RestoreReport, "fileSync"?: DeviceSync }`; `sealKey` is the public half of the
+device's seal key (values.md §3, §10.1), absent for one that has none. `addedVia` is how a new server came in (auth.md
 §3.1), and `addedBy` the computer that let it in over SSH, also after that computer was removed; one that joins again is
 there with its new id (auth.md §4.7). A server that came by a line has no computer that reaches it: its sign-in opens on
 its own console.
@@ -989,7 +992,7 @@ when it opens.
 |---|---|---|
 | `GET /v1/devices` | — | `{ "devices": [Device] }`, revoked devices included (`revokedAt` set) |
 | `POST /v1/devices` | `{ "kind", "name" }` | `201 { "device": Device, "token": "lfd_…" }` (token shown once); `409 already_exists` for `kind: "machine"` while an unrevoked machine device exists (re-token it with `rotate-token` instead) |
-| `PATCH /v1/devices/{id}` | `{ "name"? }` | `200 Device` |
+| `PATCH /v1/devices/{id}` | `{ "name"? }` | `200 Device`; `409 already_exists` when another device has this name, in upper or lower case: a command such as `lunafold values allow` goes by it |
 | `DELETE /v1/devices/{id}` | — | `204`; tokens revoked (from then on they answer `401 unauthorized {reason: "revoked"}`), socket closed `4401`, its leases cleared (`lease.lost {device_revoked}` is not deliverable; the next grant fences it, and waits until the lease's time ran out, modes.md §5.6), its start key forgotten (power.md §8.2), a stop or start that runs for it ended without another order (power.md §11.1), its sealed copies and the yeses that name only it deleted (values.md §3.4), the codes for a new server that it made ended, and the add that it came with too (auth.md §3.1) |
 | `POST /v1/devices/{id}/rotate-token` | — | `200 { "token" }`: a pending new token. The old token stays valid until the new one is first used, at most `tokenRotationOverlapMs`; a second rotation before that replaces the pending token. Callers: the device itself (the runner rotates its own token, auth.md §11), or an admin token for a machine device (setup's recovery, which then writes the Fly secret `LUNAFOLD_MACHINE_TOKEN`, auth.md §6); never a web session (SEC-3). Router adds status warning `security_event`. |
 | `POST /v1/enrollment-codes` | `{ "kind": "machine", "name" }`. For a new server (auth.md §3.1) `{ "kind": "machine", "for": "new", "via": "ssh", "name", "address" }` from a computer, or `{ "kind": "machine", "for": "new", "via": "line", "name"? }` from the web app | `201 { "code": "lfe_…", "expiresAt" }`. For a new server also `"addId"`, and for a line `"command"`: the whole line to paste (machine.md §6.6), shown this once. `409 already_exists {name}` while the router has a server; `409 invalid_state {state: "other_provider"}` where a provider runs its machine; `409 invalid_state {state: "no_line"}` for a line while §14.1's `connects` has no `line` |
@@ -999,12 +1002,12 @@ when it opens.
 | `POST /v1/adds/{id}/stopped` | — (the computer that adds the server) | `204`: the add is `stopped` until its server asks again; `404 not_found`, also for an add of another computer |
 | `DELETE /v1/adds/{id}` | — | `204`: the add leaves the list and its code ends; a server that was let in stays among the devices; `404 not_found` |
 | `POST /v1/join-doors` | `{}` (web with step-up; auth.md §4.7) | `201 { "code": "ABCD-EFGH", "command": "npx lunafold join <host>/ABCD-EFGH", "expiresAt" }`; an open door before it ends; `409 invalid_state {state: "no_passkey"}` |
-| `POST /v1/join-requests` | `{ "name", "os", "arch", "appVersion", "claimSha256", "numberSha256", "roomBytes"?: int }` and one of `"door"` and `"accountProof"`; `name` in letters, digits, `-` and `_`; `os` `windows` too, which a router from before D-863 refuses (`422 invalid_request {field: "os"}`) | `201 { "requestId": "jrq_…", "host", "expiresAt" }`, again for the same body while the request asks; `401 code_invalid` for every door and proof that is not good; then `429 rate_limited` while `joinRequestsOpenMax` are open, `409 invalid_state` with `{state: "no_passkey"}` or `{state: "disk_too_small"}` |
+| `POST /v1/join-requests` | `{ "name", "os", "arch", "appVersion", "claimSha256", "numberSha256", "sealKey"?: string, "roomBytes"?: int }` and one of `"door"` and `"accountProof"`; `name` in letters, digits, `-` and `_`; `os` `windows` too, which a router from before D-863 refuses (`422 invalid_request {field: "os"}`) | `201 { "requestId": "jrq_…", "host", "expiresAt" }`, again for the same body while the request asks; `401 code_invalid` for every door and proof that is not good; then `429 rate_limited` while `joinRequestsOpenMax` are open, `409 invalid_state` with `{state: "no_passkey"}` or `{state: "disk_too_small"}` |
 | `GET /v1/join-requests/{id}` | — (no credential: the id) | `200 { "state": "asks"\|"approved"\|"denied"\|"ended", "expiresAt", "yes"?, "passkeys"? }`, the last two while `approved`, which it stays until the first `hello` of the device: `yes` = `{ "statement", "clientDataJSON", "authenticatorData", "signature" }`, `passkeys` = `[{ "passkeyId", "publicKey" }]` as in `OwnerProof`; `404 not_found` |
 | `POST /v1/join-requests/{id}/again` | `{ "claim", "claimSha256", "numberSha256" }`: the claim before, the hashes of the new number | `200` as for a new request, again for the same body while it asks; `401 code_invalid` for another claim; `409 invalid_state {state}` while the number that it has still counts (`asks`), and when the right number was typed (`approved`), the owner said no (`denied`) or the device is made (`joined`); `410 expired` when the numbers are used up or it is too late; `429 rate_limited` as for a new request, when its time was over |
 | `POST /v1/join-requests/{id}/device` | `{ "claim", "oldTokenSha256"? }`, the second of a device token that this computer still has from before | `201 { "deploymentId", "device": Device, "token": "lfd_…", "space": Space, "place": string\|null, "plan": "free"\|"paid", "madeOn": string, "madeAt": int }`, again for the same claim until the first `hello`; `401 code_invalid`; `409 invalid_state` with `{state: "asks"}`, `{state: "denied"}` or `{state: "wrong_number"}`; `410 expired` |
 | `POST /v1/join-requests/{id}/withdraw` | `{ "claim" }`: the computer stops before it is in | `204`; `401 code_invalid`; `409 invalid_state {state: "joined"}` once the device is made |
-| `POST /v1/join-requests/{id}/yes/options` | `{ "number": "482" }` (web) | `200` as `/v1/auth/login/options`, with `statement`; `409 invalid_state {state}` unless it asks; `410 expired`; `404 not_found` |
+| `POST /v1/join-requests/{id}/yes/options` | `{ "number": "482", "ownerKey"?: string }` (web) | `200` as `/v1/auth/login/options`, with `statement`, which is of version 2 when the request has a `sealKey` (auth.md §4.7); `409 invalid_state {state}` unless it asks; `410 expired`; `404 not_found` |
 | `POST /v1/join-requests/{id}/yes` | `{ "ceremonyId", "response": AuthenticationResponseJSON }` (web) | `200 JoinRequest` (`approved`); errors as `/v1/auth/login/verify`, and those of its options; `409 invalid_state {state: "asks"}`, and not `401`, when the question is over or the computer shows a new number since |
 | `POST /v1/join-requests/{id}/deny` | `{}` (web; no step-up) | `204`; `409 already_resolved` once the device is made; `404 not_found` |
 
@@ -1189,7 +1192,7 @@ What a person can connect next (all are absent from a router older than D-633):
   let in until its first `hello`.
 - `joins`, the newest first, are the computers that ask to join: `JoinRequest` = `{ "requestId": "jrq_…", "via":
   "account"|"line", "state": "asks"|"approved"|"joined"|"wrong_number", "name", "os", "arch", "wrongNumbers"?: int,
-  "lineUsedTwice"?: true, "deviceId"?, "createdAt", "expiresAt" }` (auth.md §4.7). Absent when there is none.
+  "lineUsedTwice"?: true, "values"?: true, "deviceId"?, "createdAt", "expiresAt" }` (auth.md §4.7). Absent when there is none.
 
 ### 14.2 Health
 
@@ -1210,8 +1213,8 @@ a valid device, admin or web credential; `503` with the error body when the DO i
 | `GET /v1/admin-token-requests/{id}` | — (the requesting device; or a web session, SHOULD) | `200 AdminTokenRequest`; for the requesting device, once `approved`, the first read carries `token` (`lfa_…`) and `tokenExpiresAt` (`adminTokenTtlMs`) and moves the request to `delivered`; later reads never show the token. A web read (the approve screen shows purpose, device and expiry) never carries `userCode` or the token and never delivers; another device → `404 not_found` |
 | `POST /v1/admin-token-requests/{id}/approve` | `AdminTokenRequestApproveRequest { "userCode" }` (web session with fresh step-up) | `200 AdminTokenRequest` (no token, no `userCode`); wrong code → `401 code_invalid` (counts towards `codeFailuresMax`); `410 expired` after `setupCodeTtlMs` |
 | `POST /v1/admin-token-requests/{id}/deny` | `{}` (web session; no step-up: denying grants nothing) | `200 AdminTokenRequest` (`denied`; no `userCode`) |
-| `POST /v1/auth/login/options` | `LoginOptionsRequest { "stepUp"?: true, "ownerYes"?: true }` | `200 { "ceremonyId", "optionsJSON": PublicKeyCredentialRequestOptionsJSON, "statement"?: string }`; with `stepUp` the caller must already have a web session and verification sets its `stepUpAt` (auth.md §4.4) instead of creating a new session; with `ownerYes`, only beside `stepUp` (else `422 {field: "ownerYes"}`), `statement` is what the passkey signs and verification records the owner's yes too (auth.md §4.5) |
-| `POST /v1/auth/login/verify` | `{ "ceremonyId", "response": AuthenticationResponseJSON }` | `200 { "webSession": WebSession }` + `Set-Cookie` |
+| `POST /v1/auth/login/options` | `LoginOptionsRequest { "stepUp"?: true, "ownerYes"?: true, "ownerKey"?: string, "openOwnerKey"?: true }` | `200 { "ceremonyId", "optionsJSON": PublicKeyCredentialRequestOptionsJSON, "statement"?: string, "ownerKey"?: OwnerKeyAsk }`; with `stepUp` the caller must already have a web session and verification sets its `stepUpAt` (auth.md §4.4) instead of creating a new session; with `ownerYes`, only beside `stepUp` (else `422 {field: "ownerYes"}`), `statement` is what the passkey signs and verification records the owner's yes too (auth.md §4.5); `ownerKey` (a public key that the page made) and `openOwnerKey` count only beside `stepUp`, and never both (else `422`): values.md §11. While `ownerKeysMax` is 0 the router ignores them and answers no `ownerKey` |
+| `POST /v1/auth/login/verify` | `{ "ceremonyId", "response": AuthenticationResponseJSON, "ownerKey"?: { "wrapped" } }`; `clientExtensionResults` is always `{}`: what `prf` gave never leaves the page (values.md §11.2) | `200 { "webSession": WebSession }` + `Set-Cookie` |
 | `DELETE /v1/owner-yes` | no body (web or admin; no step-up, since it grants nothing) | `204`, also when none stands; the owner's yes ends on every device (auth.md §4.5) |
 | `POST /v1/auth/logout` | `{}` | `204` + cookie cleared, with `Clear-Site-Data: "cache"` (auth.md §5) |
 | `GET /v1/auth/me` | — | `200 { "webSession": WebSession, "passkeyId" }` |

@@ -25,8 +25,8 @@ you're back online.
 ## What stays where it is
 
 - **Logins** to your agents, Cloudflare and SSH. You sign in once on each machine.
-- **Secret files,** such as `.env` and `*.pem`. A machine gets a project's `.env` values [only after your
-  yes](environments.md).
+- **Secret files,** such as `.env` and `*.pem`. Your projects' `.env` values travel on their own, locked. A server gets
+  them after your yes, and a computer [with the yes that lets it in](environments.md).
 - **A skill or script with a key in it.** Take the key out, and it syncs. On a new computer, `lunafold back` names it.
 - **What `.gitignore` skips,** and what each machine makes itself, such as `node_modules/`. Data folders, such as
   `data/` and `checkpoints/`, still go where you work on their project.

@@ -9,6 +9,7 @@ import {
 import { isoBase64URL } from "@simplewebauthn/server/helpers";
 import { DEFAULTS, OWNER_YES_MODES, ownerYesStatement, type AdminTokenRequest, type AppPassword, type OwnerYes, type Passkey } from "../../../contracts/ts/src/index.ts";
 import { FilesError } from "../../../contracts/ts/src/files-service.ts";
+import { ownerKeyStatement, ownerKeyText } from "../../../contracts/ts/src/values.ts";
 import { base64url, fromBase64url, newAppPassword, newSecret, newUserCode, normalizeAppPassword, randomBytes, sha256Hex, timingSafeEqualString } from "../lib/crypto.ts";
 import { newId } from "../lib/ids.ts";
 import { clearSessionCookieHeader } from "../lib/http.ts";
@@ -39,6 +40,7 @@ import { endYes, giveYes, standingYes } from "./owner-yes.ts";
 import { forgetServer } from "./power/host.ts";
 import { removeDevice } from "./routes-misc.ts";
 import { endOrders } from "./sessions/device.ts";
+import { tellValuesChanged } from "./values.ts";
 
 export interface StoredPasskey extends Passkey {
   credentialId: string;
@@ -54,14 +56,20 @@ interface Ceremony {
   sessionHash?: string;
   /** The text whose hash is the challenge, and the one passkey that is asked: its answer is a yes too (auth.md §4.6). */
   yes?: { statement: string; passkeyId: string };
+  /** The owner's key that the text's nonce names (values.md §11.2). */
+  names?: { sealKey: string; mix: string };
+  /** The page got the wrapped key of this passkey, the one that is asked, to open it (values.md §11.4). */
+  opens?: string;
 }
 
 /**
  * What a passkey signs a text about, by the text's `lunafold` field, and the ceremony that asks for it (auth.md §4.6).
  * askForYes and verifyAssertion serve every row, and the answer to one row never counts as the answer to another.
  */
-const YES_CEREMONIES = { "owner-yes": "login", "values-yes": "values-yes", join: "join-yes" } as const;
+const YES_CEREMONIES = { "owner-yes": "login", "values-yes": "values-yes", join: "join-yes", "owner-key": "login" } as const;
 export type YesAbout = keyof typeof YES_CEREMONIES;
+const aboutOf = (statement: string) => (JSON.parse(statement) as { lunafold: YesAbout }).lunafold;
+const sha256 = async (text: string) => new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text)));
 
 interface StoredAppPassword extends AppPassword {}
 
@@ -138,7 +146,7 @@ export function storeCeremony(app: App, c: Ceremony): string {
 export function dropYesCeremonies(app: App, about: YesAbout, which: (statement: string) => boolean = () => true): void {
   for (const { id, data } of app.db.all<{ id: string; data: string }>("SELECT id, data FROM ceremony")) {
     const { yes } = JSON.parse(data) as Ceremony;
-    if (yes === undefined || (JSON.parse(yes.statement) as { lunafold: string }).lunafold !== about || !which(yes.statement)) continue;
+    if (yes === undefined || aboutOf(yes.statement) !== about || !which(yes.statement)) continue;
     app.db.run("DELETE FROM ceremony WHERE id = ?", id);
   }
 }
@@ -256,12 +264,19 @@ async function recoverDeployment(req: Req, hash: string, used: string[], laptopI
     app.db.run("DELETE FROM ceremony");
     app.notify.wipe();
     app.values.dropYeses(null);
+    app.computers.dropYeses(null);
+    app.ownerKeys.drop(null);
     app.joins.wipe(at);
     app.forwards.clear();
     if (laptop === null) laptop = app.devices.create("laptop", laptopInfo.name, at, { ...laptopInfo, primary: true });
     // The new computer gets the old one's identity, whose process may still run a reply: a `bootId` that is no one's
     // makes its sessions wait for that, also when the old one never named its system (modes.md §2).
-    else app.devices.save({ ...laptop, ...laptopInfo, primary: true, bootId: laptop.bootId ?? "" });
+    // Nothing that the old one had of the values is on it (values.md §10.2).
+    else {
+      app.computers.startsOver(laptop.deviceId);
+      const { sealKey: _key, valuesHeldUntil: _until, valuesApart: _apart, network: _network, ...rest } = laptop;
+      app.devices.save({ ...rest, ...laptopInfo, primary: true, bootId: laptop.bootId ?? "", valuesSince: at });
+    }
     if (takeBack) {
       app.db.run("DELETE FROM passkey");
       endOrders(app.sessions, at);
@@ -352,6 +367,8 @@ async function registerOptions(req: Req) {
     supportedAlgorithmIDs: SUPPORTED_ALGS,
     excludeCredentials: passkeys(app).map((p) => ({ id: p.credentialId, transports: p.transports as never })),
     timeout: DEFAULTS.webauthnTimeoutMs,
+    // Some passkeys have a `prf` only when it was asked for as they were made (values.md §11.2).
+    ...(app.ownerKeys.max === 0 ? {} : { extensions: { prf: {} } }),
   });
   ceremony.challenge = options.challenge;
   return reply(200, { ceremonyId: storeCeremony(app, ceremony), optionsJSON: options });
@@ -423,37 +440,63 @@ async function loginOptions(req: Req) {
   const { app, at } = req;
   const b = bodyOf(req);
   const stepUp = b["stepUp"] === true;
+  const { ownerKeys } = app;
+  const offered = ownerKeys.offered(b);
+  const opens = ownerKeys.max > 0 && b["openOwnerKey"] === true;
+  if (offered !== undefined && !stepUp) throw invalid("ownerKey", "needs_step_up");
+  if (opens && (!stepUp || offered !== undefined || b["ownerYes"] === true)) throw invalid("openOwnerKey", stepUp ? "alone" : "needs_step_up");
   if (b["ownerYes"] === true) {
     if (!stepUp) throw invalid("ownerYes", "needs_step_up");
     return reply(200, await askForYes(req, "owner-yes", (by) => ownerYesStatement({ ...by, modes: { claude: [...OWNER_YES_MODES] } })));
   }
   const ceremony: Ceremony = { type: "login", challenge: "", createdAt: at };
-  if (stepUp) ceremony.sessionHash = currentSession(req).hash;
-  const options = await generateAuthenticationOptions({ rpID: app.rpId, userVerification: "required", timeout: DEFAULTS.webauthnTimeoutMs });
+  const session = stepUp ? currentSession(req) : null;
+  if (session !== null && offered !== undefined && ownerKeys.room(session.session.passkeyId)) return reply(200, await askForYes(req, "owner-key", ownerKeyStatement));
+  if (session !== null) ceremony.sessionHash = session.hash;
+  const toOpen = opens ? ownerKeys.first() : null;
+  if (toOpen !== null) ceremony.opens = toOpen.passkeyId;
+  const signer = passkeys(app).find((p) => p.passkeyId === toOpen?.passkeyId);
+  const options = await generateAuthenticationOptions({
+    rpID: app.rpId,
+    ...(signer === undefined ? {} : { allowCredentials: [allowed(signer)] }),
+    userVerification: "required",
+    timeout: DEFAULTS.webauthnTimeoutMs,
+  });
   ceremony.challenge = options.challenge;
-  return reply(200, { ceremonyId: storeCeremony(app, ceremony), optionsJSON: options });
+  // At any other step-up the page may offer a key for the passkey of this session.
+  const asked = toOpen?.passkeyId ?? (opens ? undefined : session?.session.passkeyId);
+  const ask = asked === undefined ? undefined : ownerKeys.ask(asked, undefined, opens);
+  return reply(200, { ceremonyId: storeCeremony(app, ceremony), optionsJSON: options, ...(ask === undefined ? {} : { ownerKey: ask }) });
 }
+
+const allowed = (p: StoredPasskey) => ({ id: p.credentialId, transports: p.transports as never });
 
 /**
  * Asks for a yes of the owner (auth.md §4.6): this web session's next touch of the deployment's oldest passkey, which the
  * most devices know, signs the hash of the text that `write` makes. A new computer knows none of them, so for `join` it is
- * the one of the web session, which is in the owner's hand.
+ * the one of the web session, which is in the owner's hand; so it is for `owner-key`. The text can name an owner's key that
+ * the page offers (values.md §11.2). `opens`: the yes is for a computer's values, so the page may open that key with it.
  */
-export async function askForYes(req: Req, about: YesAbout, write: (by: { deploymentId: string; passkeyId: string; at: number; nonce: string }) => string) {
+export async function askForYes(req: Req, about: YesAbout, write: (by: { deploymentId: string; passkeyId: string; at: number; nonce: string }) => string, opens = false) {
   const { app, at } = req;
   const { hash: sessionHash, session } = currentSession(req);
-  const signer = passkeys(app).find((p) => about !== "join" || p.passkeyId === session.passkeyId) ?? notFound("no passkey");
+  const signer = passkeys(app).find((p) => (about !== "join" && about !== "owner-key") || p.passkeyId === session.passkeyId) ?? notFound("no passkey");
   const { passkeyId } = signer;
-  const statement = write({ deploymentId: app.deployment()!.deploymentId, passkeyId, at, nonce: base64url(randomBytes(32)) });
+  const offered = app.ownerKeys.offered(bodyOf(req));
+  const ask = app.ownerKeys.ask(passkeyId, offered, opens);
+  const names = ask?.do === "keep" ? { sealKey: offered!, mix: ask.mix } : undefined;
+  const nonce = base64url(names === undefined ? randomBytes(32) : await sha256(ownerKeyText(names.sealKey, names.mix)));
+  const statement = write({ deploymentId: app.deployment()!.deploymentId, passkeyId, at, nonce });
   const optionsJSON = await generateAuthenticationOptions({
     rpID: app.rpId,
-    challenge: new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(statement))),
-    allowCredentials: [{ id: signer.credentialId, transports: signer.transports as never }],
+    challenge: await sha256(statement),
+    allowCredentials: [allowed(signer)],
     userVerification: "required",
     timeout: DEFAULTS.webauthnTimeoutMs,
   });
-  const ceremonyId = storeCeremony(app, { type: YES_CEREMONIES[about], challenge: optionsJSON.challenge, createdAt: at, sessionHash, yes: { statement, passkeyId } });
-  return { ceremonyId, optionsJSON, statement };
+  const more = { ...(names === undefined ? {} : { names }), ...(ask?.do === "open" ? { opens: passkeyId } : {}) };
+  const ceremonyId = storeCeremony(app, { type: YES_CEREMONIES[about], challenge: optionsJSON.challenge, createdAt: at, sessionHash, yes: { statement, passkeyId }, ...more });
+  return { ceremonyId, optionsJSON, statement, ...(ask === undefined ? {} : { ownerKey: ask }) };
 }
 
 /**
@@ -469,6 +512,7 @@ export async function verifyAssertion(req: Req, type: "login" | "values-yes" | "
   const ceremonyId = str(b, "ceremonyId", { max: 64 });
   const response = b["response"];
   if (!isRecord(response) || typeof response["id"] !== "string") throw invalid("response", "required");
+  const wrapped = app.ownerKeys.wrapped(b);
   const failed = () => app.rate.fail("login", ip, at, new FilesError("unauthorized", "passkey sign-in failed"));
   const c = takeCeremony(app, ceremonyId, type, at);
   // The computer took a new number while the face was asked: the page asks for that one, and stays signed in.
@@ -477,7 +521,7 @@ export async function verifyAssertion(req: Req, type: "login" | "values-yes" | "
   const row = app.db.one<{ data: string }>("SELECT data FROM passkey WHERE cred_id = ?", response["id"]);
   if (row === null) throw failed();
   const passkey = JSON.parse(row.data) as StoredPasskey;
-  if (c.yes !== undefined && c.yes.passkeyId !== passkey.passkeyId) throw failed();
+  if ((c.yes?.passkeyId ?? c.opens ?? passkey.passkeyId) !== passkey.passkeyId) throw failed();
   let result;
   try {
     result = await verifyAuthenticationResponse({
@@ -506,19 +550,24 @@ export async function verifyAssertion(req: Req, type: "login" | "values-yes" | "
     if (s.hash !== c.sessionHash) forbid("the ceremony belongs to another web session");
     session = s.session;
     session.stepUpAt = at;
+    if (c.opens !== undefined) session.opened = { passkeyId: c.opens, at };
     app.auth.saveWebSession(s.hash, session);
   }
   if (c.yes === undefined) return { passkey, session, yes: null };
   const signed = response["response"] as Record<string, string>;
   const part = (name: string) => isoBase64URL.fromBuffer(isoBase64URL.toBuffer(signed[name]!));
   const yes = { statement: c.yes.statement, clientDataJSON: part("clientDataJSON"), authenticatorData: part("authenticatorData"), signature: part("signature") };
+  // Without the wrapped half, as when the passkey gave no `prf`, there is no key, and the yes counts all the same.
+  if (c.names !== undefined && wrapped !== undefined && app.run(() => app.ownerKeys.keep({ passkeyId: passkey.passkeyId, ...c.names!, wrapped }, yes))) {
+    tellValuesChanged(app, (d) => d.kind === "laptop"); // values.md §4.3
+  }
   return { passkey, session, yes };
 }
 
 async function loginVerify(req: Req) {
   const { app, at } = req;
   const { passkey, session, yes } = await verifyAssertion(req, "login");
-  if (yes !== null) giveYes(app, yes, passkey);
+  if (yes !== null && aboutOf(yes.statement) === "owner-yes") giveYes(app, yes, passkey);
   if (session !== null) return reply(200, { webSession: webSessionView(session, session.webSessionId) });
   const created = await app.auth.createWebSession(passkey.passkeyId, req.call.auth.userAgent, at);
   req.cookies.push(created.cookie);
@@ -573,6 +622,8 @@ function deletePasskey(req: Req) {
     if (isAdmin(req.principal) && standingYes(app)?.passkey.passkeyId === p.passkeyId) endYes(app, at);
     else app.settingsChanged();
     app.values.dropYeses(p.passkeyId); // values.md §5.3
+    app.computers.dropYeses(p.passkeyId);
+    app.ownerKeys.drop(p.passkeyId); // values.md §11.5
     app.joins.passkeyGone(p.passkeyId, at);
     app.adds.passkeyGone(p.passkeyId, at);
     endCodesOf(app, p.passkeyId);

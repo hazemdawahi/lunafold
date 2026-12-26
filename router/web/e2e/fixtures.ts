@@ -5,6 +5,7 @@ import type { Scene } from "./mock/home.ts";
 import { TEST_CREDENTIAL_ID, TEST_USER_HANDLE } from "./mock/ids.ts";
 import type { Moment } from "./mock/picture.ts";
 import type { PushState } from "./mock/push.ts";
+import type { GivenValues, valuesSaid } from "./mock/values.ts";
 import type { MachinePower } from "../src/contract.ts";
 
 // Shared fixtures: a mock-router client, a signed-in page and a WebAuthn authenticator.
@@ -32,7 +33,7 @@ export interface MockClient {
   /** What a newer hub says that it can take on: `["computer"]`. */
   connects(kinds: string[]): Promise<void>;
   /** A new computer asks to join and shows a number, 482 where none is given (mock/joins.ts); gives the request's id. */
-  join(asks?: { name?: string; os?: string; via?: "account" | "line"; number?: string; ttlMs?: number; agoMs?: number; lineUsedTwice?: boolean }): Promise<string>;
+  join(asks?: { name?: string; os?: string; via?: "account" | "line"; number?: string; ttlMs?: number; agoMs?: number; lineUsedTwice?: boolean; sealKey?: string }): Promise<string>;
   /** That computer goes on: it checks the number (after a wrong one it shows `number`), or says hello. */
   joinStep(step: "check" | "hello", requestId: string, number?: string): Promise<{ state: string; typed: string | null; deviceId: string | null }>;
   /** What a new server and the computer that adds it do, away from the page (mock/adds.ts `newServer`): "none" is a hub without one. */
@@ -52,10 +53,14 @@ export interface MockClient {
   ownerYes(refusedBy?: "laptop" | "machine"): Promise<void>;
   /** A passkey of this name is older than the one this browser signs in with: the router asks it for the yes. */
   olderPasskey(name: string): Promise<void>;
+  /** The hub knows this credential of the browser as the owner's passkey. */
+  passkey(id: string): Promise<void>;
   /** D-344: a folder of the first space whose own files can run commands: a new session there waits for trust. */
   folderCommands(cwd: string, card: { groups: unknown[]; changes: unknown[]; values?: unknown } | null): Promise<void>;
-  /** The files with values that the hub knows from now on, and the yeses that were given before this test (mock/values.ts). */
-  values(given: { files?: unknown[]; yeses?: Array<{ project: { spaceId: string; root: string } | null; deviceId: string | null }> }): Promise<void>;
+  /** The files with values that the hub knows from now on, the yeses that were given before this test, and the owner's computers (mock/values.ts). */
+  values(given: Omit<GivenValues, "files"> & { files?: unknown[] }): Promise<void>;
+  /** The owner's keys that the hub has, and what the page sealed for a computer. */
+  valuesSaid(): Promise<ReturnType<typeof valuesSaid>>;
   /**
    * A whole workspace in place of the seed (mock/home.ts, ids `SCENE`): "busy" has something of every kind that needs
    * the owner, three projects, two computers and two servers; in "quiet" nothing needs him; "first" has no session. "setup" is
@@ -143,8 +148,10 @@ function mockClient(request: APIRequestContext, baseURL: string): MockClient {
     staleStepUp: async () => void (await post("stale-step-up")),
     ownerYes: async (refusedBy) => void (await post("owner-yes", { refusedBy })),
     olderPasskey: async (name) => void (await post("older-passkey", { name })),
+    passkey: async (id) => void (await post("passkey", { id })),
     folderCommands: async (cwd, card) => void (await post("folder-commands", { cwd, card })),
     values: async (given) => void (await post("values", given)),
+    valuesSaid: () => get("values") as ReturnType<MockClient["valuesSaid"]>,
     home: async (scene = "busy") => void (await post("home", { scene })),
     useCode: async () => void (await post("use-code")),
     status: async (patch) => void (await post("status", patch)),
@@ -177,11 +184,11 @@ export interface Authenticator {
 
 const b64 = (s: string) => Buffer.from(s, "base64url").toString("base64");
 
-async function chromiumAuthenticator(context: BrowserContext, page: Page, withCredential: boolean): Promise<Authenticator> {
+async function chromiumAuthenticator(context: BrowserContext, page: Page, withCredential: boolean, prf: boolean): Promise<Authenticator> {
   const cdp = await context.newCDPSession(page);
   await cdp.send("WebAuthn.enable", { enableUI: false });
   const { authenticatorId } = await cdp.send("WebAuthn.addVirtualAuthenticator", {
-    options: { protocol: "ctap2", transport: "internal", hasResidentKey: true, hasUserVerification: true, isUserVerified: true, automaticPresenceSimulation: true },
+    options: { protocol: "ctap2", transport: "internal", hasResidentKey: true, hasUserVerification: true, isUserVerified: true, automaticPresenceSimulation: true, ...(prf ? { ctap2Version: "ctap2_1", hasPrf: true } : {}) },
   });
   if (withCredential) {
     const { privateKey } = generateKeyPairSync("ec", { namedCurve: "P-256" });
@@ -205,7 +212,7 @@ async function chromiumAuthenticator(context: BrowserContext, page: Page, withCr
 }
 
 /** Runs in the page before its scripts: a scripted authenticator holding one credential. */
-function scriptedCredentials({ credentialId, userHandle }: { credentialId: string; userHandle: string | null }): void {
+function scriptedCredentials({ credentialId, userHandle, prf }: { credentialId: string; userHandle: string | null; prf: boolean }): void {
   const enc = new TextEncoder();
   const fromB64url = (s: string) => {
     const bin = atob(s.replace(/-/g, "+").replace(/_/g, "/"));
@@ -227,13 +234,22 @@ function scriptedCredentials({ credentialId, userHandle }: { credentialId: strin
     static isConditionalMediationAvailable = async () => false;
     static isUserVerifyingPlatformAuthenticatorAvailable = async () => true;
   }
-  const credential = (response: Record<string, unknown>) => ({
+  /** What a passkey with `prf` gives: the same for the same question, as long as this browser context has the storage. */
+  const prfResults = async (opts: CredentialRequestOptions): Promise<object> => {
+    const first = (opts.publicKey as { extensions?: { prf?: { eval?: { first?: BufferSource } } } }).extensions?.prf?.eval?.first;
+    if (!prf || !first) return {};
+    const secret = sessionStorage.getItem("__e2e_prf") ?? toB64url(crypto.getRandomValues(new Uint8Array(32)));
+    sessionStorage.setItem("__e2e_prf", secret);
+    const key = await crypto.subtle.importKey("raw", fromB64url(secret), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+    return { prf: { results: { first: await crypto.subtle.sign("HMAC", key, first) } } };
+  };
+  const credential = (response: Record<string, unknown>, extensions: object = {}) => ({
     id: current,
     rawId: fromB64url(current),
     type: "public-key",
     authenticatorAttachment: "platform",
     response,
-    getClientExtensionResults: () => ({}),
+    getClientExtensionResults: () => extensions,
   });
   const container = {
     create: async (opts: CredentialCreationOptions) => {
@@ -257,7 +273,7 @@ function scriptedCredentials({ credentialId, userHandle }: { credentialId: strin
         authenticatorData: new Uint8Array(37).buffer,
         signature: new Uint8Array(64).buffer,
         userHandle: userHandle ? fromB64url(userHandle) : null,
-      });
+      }, await prfResults(opts));
     },
   };
   Object.defineProperty(window, "PublicKeyCredential", { value: FakePublicKeyCredential, configurable: true });
@@ -266,12 +282,12 @@ function scriptedCredentials({ credentialId, userHandle }: { credentialId: strin
 }
 
 /** For a page of a test's own context: it answers a passkey's question at once. Call it before the page opens. */
-export async function scriptedAuthenticator(page: Page, withCredential = true): Promise<Authenticator> {
-  await page.addInitScript(scriptedCredentials, { credentialId: withCredential ? TEST_CREDENTIAL_ID : "", userHandle: withCredential ? TEST_USER_HANDLE : null });
+export async function scriptedAuthenticator(page: Page, withCredential = true, prf = false): Promise<Authenticator> {
+  await page.addInitScript(scriptedCredentials, { credentialId: withCredential ? TEST_CREDENTIAL_ID : "", userHandle: withCredential ? TEST_USER_HANDLE : null, prf });
   return { calls: () => page.evaluate(() => (window as unknown as { __webauthnCalls: { create: number; get: number } }).__webauthnCalls) };
 }
 
-export const test = base.extend<{ mock: MockClient; withCredential: boolean; authenticator: Authenticator; signedIn: boolean }>({
+export const test = base.extend<{ mock: MockClient; withCredential: boolean; prf: boolean; authenticator: Authenticator; signedIn: boolean }>({
   // WebKit sometimes cancels the first load of a page, the one that leaves about:blank (leaveApp below), and nothing is ever
   // asked for. That load is begun once more. One that anything answered is the test's own matter.
   page: async ({ page, browserName }, use) => {
@@ -300,9 +316,11 @@ export const test = base.extend<{ mock: MockClient; withCredential: boolean; aut
     { auto: true },
   ],
   withCredential: [true, { option: true }],
+  /** The passkey gives `prf` (contracts/values.md §11). */
+  prf: [false, { option: true }],
   authenticator: [
-    async ({ context, page, browserName, withCredential }, use) => {
-      await use(browserName === "chromium" ? await chromiumAuthenticator(context, page, withCredential) : await scriptedAuthenticator(page, withCredential));
+    async ({ context, page, browserName, withCredential, prf }, use) => {
+      await use(browserName === "chromium" ? await chromiumAuthenticator(context, page, withCredential, prf) : await scriptedAuthenticator(page, withCredential, prf));
     },
     { auto: true },
   ],

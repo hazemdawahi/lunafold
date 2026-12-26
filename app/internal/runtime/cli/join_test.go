@@ -12,6 +12,7 @@ import (
 
 	"github.com/hazemdawahi/lunafold/app/internal/contract"
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/owner"
+	"github.com/hazemdawahi/lunafold/app/internal/runtime/values"
 )
 
 // `lunafold join-check` with the example that every part shares: what it prints, how it ends, and what it keeps.
@@ -88,6 +89,17 @@ func TestJoinCheck(t *testing.T) {
 	}
 	if code, a := check(input(same), false); code != exitOK || a != (joinAnswer{Result: "ok"}) {
 		t.Fatalf("exit %d %+v", code, a)
+	}
+	// The key that setup made for the join is this computer's from now on: its hello has the public half.
+	private, public, err := contract.NewSealKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if code, a := check(input(func(j *owner.Join) { j.SealPrivate = private }), false); code != exitOK || a.Result != "ok" {
+		t.Fatalf("with a seal key: exit %d %+v", code, a)
+	}
+	if got, err := (&values.Computer{Dir: filepath.Join(r.home, ".lunafold")}).PublicKey(); err != nil || got != public {
+		t.Fatalf("the key here is %q %v, want %q", got, err, public)
 	}
 	first, err := os.ReadFile(record)
 	if err != nil || !strings.Contains(string(first), wait.Passkeys[0].PublicKey) || !strings.Contains(string(first), s.DeploymentID) {

@@ -1,5 +1,6 @@
 // Device registry (files-api.md §12, stream.md §3, §7.6).
 import { DEFAULTS, type AgentAuthStatus, type Device, type PathProfile, type Presence, type StorageWaiting } from "../../../contracts/ts/src/index.ts";
+import type { ValuesApart } from "../../../contracts/ts/src/values.ts";
 import { newId } from "../lib/ids.ts";
 import type { Db } from "./db.ts";
 import type { SocketInfo } from "./hub.ts";
@@ -58,8 +59,15 @@ export interface StoredDevice {
   ownerUsedAt?: number;
   /** Laptop: the name that it asked to join with (auth.md §4.7); absent for the one that made the deployment. */
   joinedAs?: string;
-  /** Machine: the public half of its seal key, from its `hello` (values.md §3.2); absent until it sent one. */
+  /** The public half of its seal key, from its join or its `hello` (values.md §3.2, §10.1); absent until it sent one. */
   sealKey?: string;
+  /** Laptop (values.md §10.3): the network of its join or its last `hello`, and until when its values wait. */
+  network?: string;
+  valuesHeldUntil?: number;
+  /** Laptop: why it takes no values by itself (values.md §10.4), from its `hello`. */
+  valuesApart?: ValuesApart;
+  /** Laptop: when another computer got this id by a recovery; what was sent under it before says nothing of its disk. */
+  valuesSince?: number;
   /** Machine: how it came in, the computer that added it, and the address it has there for SSH (auth.md §3.1). */
   addedVia?: "ssh" | "line";
   addedBy?: string;

@@ -11,13 +11,17 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/coder/websocket"
 
 	"github.com/hazemdawahi/lunafold/app/internal/contract"
 	"github.com/hazemdawahi/lunafold/app/internal/contract/fakes"
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/config"
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/internal/ownertest"
+	"github.com/hazemdawahi/lunafold/app/internal/runtime/values"
 )
 
 // lockedBuffer is a log that a test reads while the daemon writes.
@@ -186,6 +190,118 @@ func TestTheDaemonSendsEnvironmentFiles(t *testing.T) {
 	if !slices.Contains(secrets, "s3cret-value") {
 		t.Errorf("at the next start, before the router answered, the list is %q", secrets)
 	}
+	if strings.Contains(logs.String(), "s3cret") {
+		t.Errorf("a value stands in the log:\n%s", logs)
+	}
+}
+
+// values.md §10: the daemon's hello has this computer's key and says that a company manages it, and nothing comes. After the
+// owner's word it says that no more, and what the owner's other computer sealed is written. `lunafold values bring` has the
+// daemon take the rest at once. Its key and what came are kept out of chats by then.
+func TestTheDaemonTakesValuesAfterTheOwnersWord(t *testing.T) {
+	e := newEnv(t)
+	cfg, _, err := config.Load(e.paths.ConfigFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.opts.Apart = func(context.Context) contract.ValuesApart { return contract.ValuesManaged }
+	logs := &lockedBuffer{}
+	e.opts.Logger = slog.New(slog.NewTextHandler(logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
+	file := func(name string) contract.ValuesFileRef {
+		return contract.ValuesFileRef{ValuesProject: contract.ValuesProject{SpaceID: e.spaceID, Root: "shop"}, Name: name}
+	}
+	computer := func() *values.Computer {
+		return &values.Computer{Dir: e.paths.Root, DeploymentID: cfg.DeploymentID, DeviceID: cfg.DeviceID, Now: time.Now}
+	}
+	key, err := computer().PublicKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	private, err := os.ReadFile(filepath.Join(e.paths.StateDir, "values", "key"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var mu sync.Mutex
+	var secrets []string
+	kept := func(value string) bool { mu.Lock(); defer mu.Unlock(); return slices.Contains(secrets, value) }
+	value := func(name string) string { return "s3cret-value" + strings.ReplaceAll(name, ".", "-") }
+	e.opts.Components.Tokenizer = func(p contract.PathProfile, list ...string) (contract.Tokenizer, error) {
+		mu.Lock()
+		defer mu.Unlock()
+		secrets = slices.Clone(list)
+		return fakes.NewTokenizer(p), nil
+	}
+	answer := func(w http.ResponseWriter, v any) { _ = json.NewEncoder(w).Encode(v) }
+	e.router.Handle("GET /v1/projects", func(w http.ResponseWriter, _ *http.Request) { answer(w, contract.ProjectsResponse{}) })
+	e.router.Handle("GET /v1/devices", func(w http.ResponseWriter, _ *http.Request) { answer(w, contract.DevicesResponse{}) })
+	e.router.Handle("GET /v1/values", func(w http.ResponseWriter, _ *http.Request) { answer(w, contract.ValuesView{}) })
+	var waits atomic.Pointer[contract.ValuesFileRef]
+	first, second := file(".env"), file(".env.local")
+	waits.Store(&first)
+	var fetched atomic.Int32
+	e.router.Handle("GET /v1/values/mine", func(w http.ResponseWriter, _ *http.Request) {
+		answer(w, contract.MyValuesResponse{Files: []contract.MyValuesFile{{ValuesFileRef: *waits.Load(), Version: 1}}})
+	})
+	e.router.Handle("GET /v1/values/mine/copy", func(w http.ResponseWriter, r *http.Request) {
+		fetched.Add(1)
+		ref := file(r.URL.Query().Get("name"))
+		sealed, err := contract.Seal(key, contract.EnvSealContext(cfg.DeploymentID, cfg.DeviceID, ref, 1), []byte("KEY="+value(ref.Name)+"\n"))
+		if err != nil {
+			t.Error(err)
+		}
+		answer(w, contract.MyValuesCopy{Version: 1, Sealed: sealed})
+	})
+	have := make(chan contract.ValuesHaveRequest, 10)
+	e.router.Handle("POST /v1/values/mine/have", func(w http.ResponseWriter, r *http.Request) {
+		var req contract.ValuesHaveRequest
+		_ = json.NewDecoder(r.Body).Decode(&req)
+		w.WriteHeader(http.StatusNoContent)
+		have <- req
+	})
+	shop := filepath.Join(cfg.Spaces[0].Path, "shop")
+	if err := os.MkdirAll(shop, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	c, _ := e.start(t)
+	waitFor(t, func() bool { st, err := c.Status(context.Background()); return err == nil && st.Router.Connected })
+	hello := e.router.Hellos()[0]
+	if hello.SealKey != key || hello.ValuesApart != contract.ValuesManaged || !slices.Contains(hello.Capabilities, contract.CapabilityValues) {
+		t.Fatalf("the hello has the key %q, %q and %q", hello.SealKey, hello.ValuesApart, hello.Capabilities)
+	}
+	if !kept(string(private)) {
+		t.Error("the private key of this computer can go up in a chat")
+	}
+	if came, err := c.BringValues(context.Background()); err != nil || len(came.Files) != 0 || fetched.Load() != 0 {
+		t.Errorf("values came before the owner's word: %+v %v", came, err)
+	}
+	word := computer()
+	if err := word.Want(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	e.router.Drop(websocket.StatusGoingAway)
+	has := func(ref contract.ValuesFileRef) {
+		t.Helper()
+		select {
+		case req := <-have:
+			if len(req.Files) != 1 || req.Files[0].ValuesFileRef != ref || req.Files[0].Version == nil || *req.Files[0].Version != 1 {
+				t.Errorf("the hub hears of %+v", req)
+			}
+		case <-time.After(30 * time.Second):
+			t.Fatalf("%s did not come after the owner's word:\n%s", ref.Name, logs)
+		}
+		if data, err := os.ReadFile(filepath.Join(shop, ref.Name)); err != nil || string(data) != "KEY="+value(ref.Name)+"\n" || !kept(value(ref.Name)) {
+			t.Errorf("%s is %q %v, out of chats: %v", ref.Name, data, err, kept(value(ref.Name)))
+		}
+	}
+	has(first)
+	if h := e.router.Hellos(); len(h) < 2 || h[len(h)-1].ValuesApart != "" {
+		t.Errorf("%d hellos, and the last one keeps the values away", len(h))
+	}
+	waits.Store(&second)
+	if came, err := c.BringValues(context.Background()); err != nil || !slices.Equal(came.Files, []contract.ValuesFileRef{second}) {
+		t.Errorf("the command brought %+v %v", came, err)
+	}
+	has(second)
 	if strings.Contains(logs.String(), "s3cret") {
 		t.Errorf("a value stands in the log:\n%s", logs)
 	}

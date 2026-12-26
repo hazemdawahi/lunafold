@@ -1,0 +1,15 @@
+{
+  "lunafold": "join",
+  "v": 2,
+  "deploymentId": "dep_01m1kd33y8hkhye7qrcdejqwks",
+  "host": "lunafold.example.com",
+  "requestId": "jrq_01m9zn3d1cr8v5w2x6y4z0k7mb",
+  "claimSha256": "289dcc3a85a5b409d8bd7fe64914c1cabe174353407a4b8551efb36088f5bfd6",
+  "numberSha256": "dc7b65416ca78bc71ecdb4f6317a53bc0e1db916912ed309df04f8d184e62f57",
+  "sealKey": "BBqpUDHhwDLY0Y81XBRducSu2JM62v0lnjY4He73f3yvrN9lBHnfLvzab0UV28R6Xo5XTqXzjBO2rEjgDZGu45w",
+  "name": "MacBook-Air",
+  "number": "482",
+  "passkeyId": "psk_01m9zn2h4k6m8p0r2t4v6x8z0b",
+  "at": 1797431435000,
+  "nonce": "0BkvchrX5bWCW7VVDJduH7-qG-uGp8auP3iBffM5FIA"
+}

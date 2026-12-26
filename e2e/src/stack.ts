@@ -13,7 +13,7 @@ import { liveProcesses, type SpawnSpec } from "./proc.ts";
 import { NewComputer } from "./new-computer.ts";
 import { LocalProviderServer } from "./provider-server.ts";
 import { buildFakeCloud, StandInServer, type OwnServerOptions } from "./provider-tools.ts";
-import { startRouter, type RouterInstance } from "./router.ts";
+import { startRouter, type Place, type RouterInstance } from "./router.ts";
 import { writeStubs, type Stubs } from "./stubs.ts";
 import { makeCertificates, trustCa, type Certificates } from "./tls.ts";
 import { Viewer } from "./viewer.ts";
@@ -61,6 +61,8 @@ export interface StackOptions {
   laptopFolder?: string;
   /** Extra router vars, e.g. the documented LUNAFOLD_WEBDAV_PUT_MAX_BYTES override (config.md §4). */
   routerVars?: Record<string, string>;
+  /** RouterOptions.places: where a computer is, by the host name of its `routerUrl`. */
+  places?: Record<string, Place>;
   /** RouterOptions.numbers: small limits for a scenario that fills the hub. */
   routerNumbers?: Record<string, number>;
 }
@@ -151,15 +153,16 @@ export class Stack {
    * A computer that Lunafold has never seen: a home folder with a signed-in stand-in `claude`, and no config, key or
    * linked folder. `npx lunafold join` runs on it (NewComputer.join). `hostname` is what it calls itself. `more` is what
    * else differs from the first laptop, such as its `dir`: a folder that is there already, on a disk of its own.
+   * `setupFrom` is the setup of an earlier release (`releaseSource`), whose program is then in `more.binaries`.
    */
-  newComputer(hostname: string, more: Partial<LaptopOptions> = {}): NewComputer {
+  newComputer(hostname: string, more: Partial<LaptopOptions> = {}, setupFrom?: string): NewComputer {
     const first = this.laptop;
     if (first === null) throw new Error("the stack has no laptop that made the hub");
     const n = this.moreLaptops.length + 2;
     const dir = join(this.runDir, `l${n}`);
     if (more.dir === undefined) roomFor(this, dir);
     const o = { ...first.o, dir, logFile: join(this.logsDir, `daemon-${n}.log`), deviceName: hostname, folder: null, ...more };
-    const c = new NewComputer(o, { router: this.router, workspace: this.space.name, madeOn: LAPTOP_NAME, logFile: join(this.logsDir, `join-${n}.log`) });
+    const c = new NewComputer(o, { router: this.router, workspace: this.space.name, madeOn: LAPTOP_NAME, logFile: join(this.logsDir, `join-${n}.log`), ...(setupFrom === undefined ? {} : { setupFrom }) });
     this.moreLaptops.push(c);
     return c;
   }
@@ -237,6 +240,7 @@ export async function startStack(o: StackOptions = {}): Promise<Stack> {
         ...o.routerVars,
       },
       ...(o.routerNumbers === undefined ? {} : { numbers: o.routerNumbers }),
+      ...(o.places === undefined ? {} : { places: o.places }),
       ...(o.hubSource ? { source: o.hubSource } : o.ownServer === undefined ? {} : { cloudUrl: `http://127.0.0.1:${cloudPort}` }),
     });
     if (s.router.url !== routerUrl) throw new Error(`router URL ${s.router.url} differs from ${routerUrl}`);

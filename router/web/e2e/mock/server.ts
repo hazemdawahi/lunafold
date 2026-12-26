@@ -22,7 +22,7 @@ import { createState, TEST_CREDENTIAL_ID, type Failure, type State } from "./sta
 import { currentStatus, statusRoutes } from "./status.ts";
 import { devicesOf } from "./story.ts";
 import { errorBody, HttpError, readBody, send, ulid, type ApiReq, type Out } from "./util.ts";
-import { setValues, valuesRoutes } from "./values.ts";
+import { setValues, valuesRoutes, valuesSaid } from "./values.ts";
 import { Viewers } from "./viewer.ts";
 import { warningSamples } from "./warnings.ts";
 
@@ -205,6 +205,10 @@ async function control(req: IncomingMessage, res: ServerResponse, url: URL): Pro
       // A passkey made before the one this browser signs in with: the router asks it for the yes.
       state.passkeys.unshift({ ...state.passkeys[0]!, passkeyId: `psk_${ulid(1)}`, credentialId: "b2xkZXI", name: String(body.name), createdAt: state.passkeys[0]!.createdAt - 86_400_000 });
       return reply(null);
+    case "/__mock/passkey":
+      // The passkey that a test made in its browser stands in the place of the one that the browser was given.
+      state.passkeys[0]!.credentialId = String(body.id);
+      return reply(null);
     case "/__mock/stale-step-up":
       for (const ws of state.webSessions.values()) ws.stepUpAt = null;
       return reply(null);
@@ -285,8 +289,9 @@ async function control(req: IncomingMessage, res: ServerResponse, url: URL): Pro
       return reply(null);
     }
     case "/__mock/values":
-      setValues(state, body as never);
-      return reply(null);
+      // Without a body it only says what is there.
+      if (raw.length > 0) setValues(state, body as never);
+      return reply(valuesSaid(state));
     case "/__mock/forget-session":
       if (!forgetSession(state, String(body.sessionId))) return send(res, { status: 404, body: { error: "no session" } }, {});
       return reply(null);

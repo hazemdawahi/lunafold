@@ -11,7 +11,7 @@ import (
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/config"
 )
 
-// keyFile is a machine's private seal key in its values folder, as contract.NewSealKey writes it (values.md §3.1).
+// keyFile is a machine's or a computer's private seal key in its values folder, as contract.NewSealKey writes it (values.md §3.1).
 const keyFile = "key"
 
 // ErrNoKey: the folder holds no key.
@@ -47,6 +47,29 @@ func openKey(dir string) (private, public string, err error) {
 		return "", "", err
 	}
 	return private, public, nil
+}
+
+// computerKeys is the folder of a computer's own key (values.md §10.1) in its state folder.
+const computerKeys = "values"
+
+func (c *Computer) keys() string { return filepath.Join(c.Dir, "state", computerKeys) }
+
+// PublicKey is the public half of this computer's key, for its hello. It makes the key where there is none. The private half
+// goes with what stays out of chats: it opens all that is sealed for this computer.
+func (c *Computer) PublicKey() (string, error) {
+	private, public, err := openKey(c.keys())
+	if err == nil {
+		c.keepOut(private)
+	}
+	return public, err
+}
+
+// KeepKey makes private, which setup made for a join, the key of the computer with that state folder.
+func KeepKey(stateDir, private string) error {
+	if _, err := contract.SealPublicKey(private); err != nil {
+		return errors.New("not a seal key")
+	}
+	return config.WriteFileAtomic(filepath.Join(stateDir, computerKeys, keyFile), []byte(private), 0o600)
 }
 
 // PublicKey is the public half of the machine's key in dir, for `lunafold runner seal-key`. It makes none.

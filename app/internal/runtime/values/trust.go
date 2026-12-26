@@ -36,9 +36,11 @@ type pins struct {
 	Version      int    `json:"version"` // 1
 	DeploymentID string `json:"deploymentId"`
 	Keys         []pin  `json:"keys"`
-	// Removed are the ids of the machines that the router called removed. They stay: an honest router never takes that back,
-	// and one in foreign hands would get rid of a pin that way.
+	// Removed are the ids of the machines and computers that the router called removed. They stay: an honest router never takes
+	// that back, and one in foreign hands would get rid of a pin that way.
 	Removed []string `json:"removed,omitempty"`
+	// OwnerKeys are the owner's keys that this computer checked, the first one of each passkey (values.md §11.3).
+	OwnerKeys []ownerPin `json:"ownerKeys,omitempty"`
 }
 
 // readPins are the pins of this deployment. A damaged file is an error: read as "no pins", a machine whose key changed
@@ -123,11 +125,11 @@ func (c *Computer) changePins(ctx context.Context, change func(*pins)) (pins, er
 	return p, c.savePins(p)
 }
 
-// forget drops the pins of machines that the owner removed, and remembers their ids. Whoever has such a machine could
-// otherwise have it listed again and read what is sealed for it.
+// forget drops the pins of machines that the owner removed, and remembers the ids of these and of his computers. Whoever has
+// one could otherwise have it listed again and read what is sealed for it.
 func (c *Computer) forget(ctx context.Context, p *pins, devices []contract.Device) (err error) {
 	gone := func(p *pins, d contract.Device) bool {
-		return d.Kind == contract.DeviceMachine && d.RevokedAt != nil && !slices.Contains(p.Removed, d.DeviceID)
+		return (d.Kind == contract.DeviceMachine || d.Kind == contract.DeviceLaptop) && d.RevokedAt != nil && !slices.Contains(p.Removed, d.DeviceID)
 	}
 	if !slices.ContainsFunc(devices, func(d contract.Device) bool { return gone(p, d) }) {
 		return nil

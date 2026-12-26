@@ -147,8 +147,10 @@ type Config struct {
 	// Setup is the machine's hello.setup (stream.md §5): running until the runner's start-up set-up has ended. nil on
 	// laptops, whose hello leaves the field out.
 	Setup func() contract.SetupState
-	// SealKey is the public half of the machine's seal key for hello (values.md §3.1), "" while it has none; nil on laptops.
+	// SealKey is the public half of this device's seal key for hello (values.md §3.1, §10.1), "" while it has none. ValuesApart
+	// says why a computer takes no values by itself (§10.4), "" when it does; nil on machines.
 	SealKey      func() string
+	ValuesApart  func(ctx context.Context) contract.ValuesApart
 	Capabilities []contract.Capability
 	// BackgroundOnly: no sessions of our own (config.md §3); the zero value is with them.
 	BackgroundOnly bool
@@ -491,6 +493,11 @@ func (n *Node) CheckValuesYes(y contract.ValuesYes) error {
 		return err
 	}
 	return n.owner.Check(y.Statement, s.PasskeyID, y.ClientDataJSON, y.AuthenticatorData, y.Signature)
+}
+
+// CheckSigned does so for a statement of any kind, whose form the caller checked (owner.Record.Check).
+func (n *Node) CheckSigned(statement, passkeyID, clientDataJSON, authenticatorData, signature string) error {
+	return n.owner.Check(statement, passkeyID, clientDataJSON, authenticatorData, signature)
 }
 
 // laptopSpaces feeds SyncDeps.Spaces: the laptop's spaces; nil on the machine (contract).

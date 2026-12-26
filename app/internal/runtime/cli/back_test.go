@@ -25,16 +25,24 @@ type backDaemon struct {
 	mu    sync.Mutex
 	facts *restore.Facts
 	tools string
-	asked int
-	notes []restore.Note
-	term  *restore.Terminal
-	terms []restore.Terminal
-	now   []restore.Work
-	look  []control.LookItem
-	yes   []string // ids
-	nots  []string
+	// values are the lines of a computer whose work is back.
+	values []string
+	asked  int
+	notes  []restore.Note
+	term   *restore.Terminal
+	terms  []restore.Terminal
+	now    []restore.Work
+	look   []control.LookItem
+	yes    []string // ids
+	nots   []string
 	// changed, when set, is what the first yes meets.
 	changed []control.LookItem
+}
+
+func (d *backDaemon) say(values ...string) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.values = values
 }
 
 func (d *backDaemon) set(f restore.Facts) {
@@ -58,7 +66,7 @@ func (r *rig) backDaemon(t *testing.T, f *restore.Facts) *backDaemon {
 		d.mu.Lock()
 		defer d.mu.Unlock()
 		d.asked++
-		b := control.Back{Tools: d.tools, Facts: d.facts, Notes: d.notes, Terminal: d.term, Terminals: d.terms, Now: d.now}
+		b := control.Back{Tools: d.tools, Facts: d.facts, Values: d.values, Notes: d.notes, Terminal: d.term, Terminals: d.terms, Now: d.now}
 		if d.facts != nil {
 			b.Restore = &contract.RestoreReport{State: contract.RestoreComing}
 		}

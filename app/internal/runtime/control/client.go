@@ -261,6 +261,13 @@ func (c *Client) SayMine(ctx context.Context, machineID string, saw Whose) error
 	return c.Do(ctx, http.MethodPost, "/v1/servers/"+url.PathEscape(machineID)+"/whose", saw, nil)
 }
 
+// BringValues is POST /v1/values/bring.
+func (c *Client) BringValues(ctx context.Context) (Brought, error) {
+	var came Brought
+	err := c.Do(ctx, http.MethodPost, "/v1/values/bring", nil, &came)
+	return came, err
+}
+
 // Shutdown is POST /v1/shutdown.
 func (c *Client) Shutdown(ctx context.Context) error {
 	return c.Do(ctx, http.MethodPost, "/v1/shutdown", nil, nil)

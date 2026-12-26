@@ -16,6 +16,8 @@ export interface StoredWebSession {
   passkeyId: string;
   userAgent: string;
   stepUpAt?: number;
+  /** The passkey whose owner's key the page opened at a touch, and when (values.md §11.4). No view shows it. */
+  opened?: { passkeyId: string; at: number };
 }
 
 export interface Resolved {

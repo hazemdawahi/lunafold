@@ -17,6 +17,7 @@ import appPasswordsExample from "../../../../contracts/examples/files-api/AppPas
 import adminRequestExample from "../../../../contracts/examples/files-api/AdminTokenRequest.json" with { type: "json" };
 import deletedExample from "../../../../contracts/examples/state/DeletedPage.json" with { type: "json" };
 import lockExample from "../../../../contracts/examples/state/Lock.listed-for-others.json" with { type: "json" };
+import type { OwnerKey } from "../../../../contracts/ts/src/values.ts";
 import {
   D,
   type AppPassword,
@@ -46,6 +47,8 @@ export interface PasskeyRec {
   name: string;
   createdAt: number;
   lastUsedAt: number | null;
+  /** The owner's key that this passkey opens (values.md §11), and what it signed for it. */
+  ownerKey?: Omit<OwnerKey, "passkeyId"> & { wrapped: string };
 }
 
 export interface WebSessionRec {
@@ -65,6 +68,8 @@ export interface Ceremony {
   stepUp: boolean;
   /** The text the passkey signs for the owner's yes: to the two modes (auth.md §4.5) or to a project's values (values.md §5.2). */
   statement?: string;
+  /** The owner's key that the statement names: kept when the answer brings its private half, wrapped. */
+  keep?: { passkeyId: string; sealKey: string; mix: string };
   setup: boolean;
   webSessionId: string | null;
   expiresAt: number;
@@ -99,6 +104,8 @@ export interface Failure {
 export interface State {
   setupCode: string;
   passkeys: PasskeyRec[];
+  /** Owner's keys are switched on (`ownerKeysMax` above 0); absent as a hub is today. */
+  ownerKeys?: boolean;
   webSessions: Map<string, WebSessionRec>;
   ceremonies: Map<string, Ceremony>;
   status: DeploymentStatus;

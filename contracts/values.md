@@ -1,9 +1,9 @@
-# Environment values: a project's `.env` files, sealed for the machines the owner allows
+# Environment values: a project's `.env` files, sealed for the devices the owner allows
 
-Implemented by: A3 (finding, sealing, opening, writing), B1 (router: §4, §5), B2 (the browser's half of the seal:
-§2). Shapes: `contracts/schema/values.json`; TypeScript `contracts/ts/src/values.ts`; Go
-`app/internal/contract/seal.go` and `values.go`. Sources: RFC 9180 (HPKE), WebAuthn Level 3, DECISIONS.md D-535 to
-D-549 and D-780 to D-787.
+Implemented by: A3 (finding, sealing, opening, writing), B1 (router: §4, §5, §10, §11), B2 (the browser's half of the
+seal: §2, §11), C2 (the key of a computer that joins: §10.1). Shapes: `contracts/schema/values.json`; TypeScript
+`contracts/ts/src/values.ts`; Go `app/internal/contract/seal.go` and `values.go`. Sources: RFC 9180 (HPKE), WebAuthn
+Level 3, DECISIONS.md D-535 to D-549, D-780 to D-787 and D-890 to D-897.
 
 No environment file reaches a machine through the file sync (state.md §10.3). This file defines the one way that it
 does: a computer seals each file for that machine's key, the router keeps bytes it cannot read, one yes of the owner
@@ -13,6 +13,10 @@ hands them over, and only that machine opens them.
 machine, the card that asks for the trust of the folder names the project's values too (§5.6). One tap with his passkey
 gives both, and the values are in the project's own files before the agent starts (§6.5). The machine's page lists what
 it may have and takes it back. A project without environment files asks nothing.
+
+A computer that joins gets the values of all his projects with the one Face ID of its join, from the computers that are
+on (§10). Sections 3 to 9 speak of machines; §10 says what is different for a computer, and §11 what a passkey can open
+when none of his computers is on.
 
 ## 1. Words
 
@@ -26,14 +30,18 @@ it may have and takes it back. A project without environment files asks nothing.
   space could move an id to another folder. It cannot move the file: a device applies a move from elsewhere as a delete
   and a create (state.md §6), and what never syncs stays in its folder. A change to that rule would break this one. So a
   project that moves leaves its values behind, and they end there (§5.4); at its new place they are sent again.
-- **Copy**: one environment file, whole, sealed for one machine, with a version.
-- **Yes**: a statement that the owner's passkey signed (§5). It lets a machine have the copies of a project.
+- **Copy**: one environment file, whole, sealed for one holder of a key, with a version: a machine, a computer (§10) or
+  an owner's key (§11).
+- **Yes**: a statement that the owner's passkey signed (§5). It lets a machine have the copies of a project. For a
+  computer it is the statement of its join, or one for every project (§10.2).
 
 | | Names of values, paths, times | The values |
 |---|---|---|
 | A computer that has the file | yes | yes |
-| The router, its storage, its logs, its operator | yes | no; only the length, in steps of `sealPadBytes` |
-| The web page | yes | no |
+| Another computer of the owner, with a yes (§10.2) | yes | yes |
+| Another computer of the owner, without one | yes | no |
+| The router, its storage, its logs, its operator | yes, and which of the owner's computers has which name (§10.5) | no; only the length, in steps of `sealPadBytes` |
+| The web page | yes | no; only while it opens the owner's copies, after a Face ID for that (§11.4) |
 | A machine with a yes | of its files | of its files; everything that runs there can read them |
 | A machine without a yes | no | no |
 
@@ -64,7 +72,7 @@ HPKE (RFC 9180) in base mode, one message per encapsulation: DHKEM(P-256, HKDF-S
 | 1 | format | `lunafold/seal/v1` |
 | 2 | `kind` | `env`, the only kind so far; another kind of secret gets a word of its own |
 | 3 | `deploymentId` | the hub |
-| 4 | `to` | the device id of the machine |
+| 4 | `to` | the device id of the machine or the computer, or the id of the passkey whose owner's key it is (§11) |
 | 5 | `spaceId` | the space |
 | 6 | `root` | the project's folder |
 | 7 | `name` | the file's path in the project |
@@ -88,7 +96,7 @@ The runner makes a key pair before its first `hello` when `/data/state/values/ke
 writes the file whole or not at all (0600 in a folder 0700, root's) and sends the public half as `hello.sealKey` at
 every connect; the router keeps it as `Device.sealKey`. The private half never leaves the machine, and no agent there
 can read it. A file that cannot be read gives no key for this run: the `hello` has none and the runner asks for
-nothing. A `hello` without a key changes nothing at the router. A laptop has no seal key in this version.
+nothing. A `hello` without a key changes nothing at the router. A computer has a key too (§10.1).
 
 ### 3.2 Another key
 
@@ -96,12 +104,13 @@ A machine whose disk is new makes a new key at its next start. When a `hello` br
 the router stores it, drops the bytes of that machine's copies (`sealKey: null`, the version stays), raises
 `security_event {event: "seal_key_changed", deviceId}` and sends `values.changed` to the laptops. A machine's first
 key is only stored and sent on. A yes for that one machine no longer covers it (§5.3). A key that somebody swapped
-looks the same as a new disk, so nothing follows it silently (§3.3). Two machines never share a key: a `hello` with the
-key of another machine that is not removed counts as one without a key.
+looks the same as a new disk, so nothing follows it silently (§3.3). Two devices never share a key: a `hello` with the
+key of another device that is not removed counts as one without a key. For a computer the same holds.
 
 ### 3.3 The keys a computer seals for
 
-The router names a key for each machine, and a router that somebody took over could name its own. A computer seals only
+This section is about machines; §10.2 has the rule for the owner's computers and §11.3 the one for his own keys. The
+router names a key for each machine, and a router that somebody took over could name its own. A computer seals only
 for a key that is known in one of two ways, and the first one wins:
 
 1. **Read over SSH.** `lunafold values trust --ssh [user@]host` runs `lunafold runner seal-key` in the server's
@@ -129,8 +138,9 @@ a yes, also when the router lists it as not removed later. A router never takes 
 again gets a new id.
 
 The pins are in `~/.lunafold/seal-keys.json` (0600): `{ "version": 1, "deploymentId", "keys": [{ "sealKey",
-"deviceId", "name", "at" }], "removed"?: [deviceId] }`, one key per device and one device per key; a new pin replaces the
-old ones, and pins of another deployment do not count.
+"deviceId", "name", "at" }], "removed"?: [deviceId], "ownerKeys"?: [{ "passkeyId", "sealKey", "at" }] }`, one key per
+device and one device per key; a new pin replaces the old ones, and pins of another deployment do not count. `ownerKeys`
+are the pins of §11.3.
 
 ### 3.4 When a key is lost or leaks, or its machine goes
 
@@ -140,7 +150,7 @@ old ones, and pins of another deployment do not count.
 | A server runs on a copy of another one's disk | It starts with that one's key and values. Before it joins as a server of its own (machine.md §1.4), both go (§6.4), and it makes its own key: a computer and a yes take it for a new machine. |
 | A machine's private key leaked | Whoever has it opens every copy for that machine that he recorded, old ones too (RFC 9180 §9.7.4). A new key helps from then on; the secrets themselves must be changed where they were made. |
 | A machine was removed | §6.4. Its copies and the yeses that name only it are deleted. |
-| The computer with the files is gone | The copies stay, and the machines keep their files. Another computer that has the files goes on (§4.4). No computer gets values back in this version. The names that it was the last to send stay after its removal: they are all that is left of a file that only it had, and a session goes on saying that values are missing (§6.5). A computer that has the file takes them over, also the same one after it joined again as a new device (auth.md §4.7). |
+| The computer with the files is gone | The copies stay, and the machines keep their files. Another computer that has the files goes on (§4.4), and a new computer gets them from that one (§10). A file that only this computer had comes back only from an owner's key (§11). The names that it was the last to send stay after its removal: they are all that is left of a file that only it had, and a session goes on saying that values are missing (§6.5). A computer that has the file takes them over, also the same one after it joined again as a new device (auth.md §4.7). |
 
 ## 4. Names and copies
 
@@ -157,7 +167,8 @@ says so.
   `.gitignore` does not: it names these files in nearly every project.
 - It leaves out, and names with the reason: a file that git tracks (`tracked`), one above `valueFileMaxBytes`
   (`too_large`), one with a NUL byte (`not_text`), a symlink (`link`), one that cannot be read (`unreadable`), and
-  those past `valueFilesPerProjectMax` (`too_many`).
+  those past `valueFilesPerProjectMax` (`too_many`). Of such a file the router has no names. Where it has them of nobody
+  else, the computer tells it the reason once (`left`, §4.2), so that no page says that another computer has it all (§10.6).
 - Git tracks a file when the index of the closest repository at or above it, inside the space, holds it. An index that
   cannot be read counts as holding it. Git carries such a file, and a machine's own value in it would be committed.
 
@@ -173,20 +184,24 @@ whole, whatever its names.
 ### 4.2 Sending (`PUT /v1/values/files`)
 
 `PutValuesFileRequest` carries a file's place, its names and at most `valueCopiesPerRequestMax` copies, each for
-another machine. The router, in one transaction:
+another holder of a key; or, for a file that stays on its computer, only the reason (`left`, §4.1). The router, in one
+transaction:
 
 1. checks the shapes: the space exists (`404 not_found`); `root` and `name` are paths (`400 invalid_path`); `name` is
    an environment file, the names are names and at most `valueNamesMax`, the copies are at most
    `valueCopiesPerRequestMax`, `sealed` has the form of §2.1 and is no longer than `valueFileMaxBytes` makes it, and no
-   machine is named twice (`422 invalid_request`). An `edited` (§4.4) that is ahead of the router's clock counts as now;
+   `to` is named twice (`422 invalid_request`). An `edited` (§4.4) that is ahead of the router's clock counts as now;
 2. answers `413 too_large {limitName: "valueFilesMax"}` for a new file past that limit, and stores nothing;
-3. for each copy, in order: `no_key` when `to` is unknown, removed or no machine, or `sealKey` is not its
-   `Device.sealKey`; `stored` when `replaces` is the version held (0: none) and `version` is above it; `stored` too,
-   with nothing changed, when it is the copy held already (a repeated request); else `stale`. The answer's `version`
-   is what the router holds now;
-4. takes the names, with `by` and `at`, when the request has no copies or one was stored that was not held already,
-   unless it holds names of another computer, that was not removed, from a later edit. It keeps them sorted, each once,
-   and `edited` with the names and with each stored copy.
+3. for each copy, in order: `no_key` when `to` is unknown, removed or the sender itself, when it is a computer without a
+   yes or with `apart` (§10.2, §10.4), or when `sealKey` is not its `Device.sealKey` (for a passkey: the key that
+   `ownerKeys` lists for it); `stored`, with nothing changed, when it is the copy held already (a repeated request);
+   `stale` when `replaces` is not the version held (0: none), when `version` is not above it, or when it brings nothing
+   to a computer that has the file (§10.5); else `stored`. The answer's `version` is what the router holds now;
+4. takes the names, or `left`, with `by` and `at`, when the request has no copies or one was stored that was not held
+   already, unless it holds those of another computer, that was not removed, from a later edit. The names of a file that is
+   gone from its computer, or that stays there, never take the place of another computer's. It keeps them sorted, each
+   once, and `edited` with the names and with each stored copy. When all of that is what it holds already, it writes no
+   row. In the same cases it notes what the sender itself has (§10.5), also when another computer's names stand.
 
 The version is a counter, not a time, and never goes back, also not when the bytes were dropped (§3.2, §5.4). It can
 skip numbers (§4.4).
@@ -197,8 +212,13 @@ skip numbers (§4.4).
 |---|---|---|---|
 | `GET /v1/values` | owner, laptop | | `ValuesView`: every file with its names and copies, never bytes, and the yeses |
 | `PUT /v1/values/files` | laptop | `PutValuesFileRequest` | `PutValuesFileResponse` (§4.2) |
-| `GET /v1/values/mine` | machine | | `MyValuesResponse` (§6.1) |
-| `GET /v1/values/mine/copy?spaceId&root&name` | machine | | `MyValuesCopy`; `404 not_found` when `mine` does not list the file |
+| `GET /v1/values/mine` | machine, laptop | | `MyValuesResponse` (§6.1, §10.5) |
+| `GET /v1/values/mine/copy?spaceId&root&name` | machine, laptop | | `MyValuesCopy`; `404 not_found` when `mine` does not list the file |
+| `POST /v1/values/mine/have` | laptop | `ValuesHaveRequest` | `204` (§10.5) |
+| `POST /v1/values/refused` | laptop | `ValuesRefusedRequest` | `204` (§10.2); `404 not_found` when the computer is not known or has another key |
+| `POST /v1/values/hold/end` | laptop | `ValuesHoldEndRequest` | `204`, also when nothing waits; `403 forbidden` from a computer that cannot end it (§10.3) |
+| `GET /v1/values/owner/copies?deviceId&passkeyId` | web, step-up | | `OwnerCopiesResponse` (§11.4) |
+| `POST /v1/values/owner/copies` | web, step-up | `PutOwnerCopiesRequest` | `PutValuesFileResponse` (§11.4) |
 | `POST /v1/values/yes/options` | web | `ValuesYesOptionsRequest` | `ValuesYesOptionsResponse` (§5.2) |
 | `POST /v1/values/yes` | web | `LoginVerifyRequest` | `201 ValuesYes` (§5.2) |
 | `DELETE /v1/values/yes/{yesId}` | owner | | `204` (§5.4) |
@@ -209,7 +229,10 @@ skip numbers (§4.4).
 for it was stored, a yes that covers it was given or taken back, or a project moved whose files it was given (§5.4),
 its files were forgotten (§4.6) or the owner asked for the computer's values again (§6.6), and to every laptop when a
 machine has a first or another key, a yes was given, a device was removed (§4.4) or a folder became a project (state.md
-§17.1), since a computer looks only at projects. A lost one costs nothing: a machine asks after every `welcome` too.
+§17.1), since a computer looks only at projects. It goes to every computer too when one joined with a key or got another
+one, when an owner's key was kept (§11.2), and when one said what it has and still lacks something (§10.5); and to one
+computer when a copy for it was stored or its hour ended (§10.3). A lost one costs nothing: a machine asks after every
+`welcome` too.
 
 ### 4.4 When a computer seals again
 
@@ -245,10 +268,13 @@ through versions that the machine has taken already, and the machine ignores tho
 router's version, so a copy that this computer has not seen still answers `stale`.
 
 After `stale` it asks again and decides again, once. Names go alone (`copies: []`) when the router has no name of the
-file, has older names from this computer, or has those of a computer that was removed. A file that this computer sent,
-and that is gone or left out (§4.1) in a project that it looked through, goes once with `names: []`: it counts for no
-question and no wait any more (§6.1). It deletes nothing on a machine: only the owner takes values back, and of a
-folder that moved the router hears from the file sync (§5.4).
+file, has older names from this computer, or has those of a computer that was removed. Where the owner has more than one
+computer they also go alone when nothing is sealed and the router has yet to hear of a later edit, or of names that came
+into the file here or went out of it: it works out from them what each computer lacks (§10.5). A file that this computer
+sent, and that is gone or left out (§4.1) in a project that it looked through, goes once with `names: []`, and with
+`left` where it is still there: it counts for no question and no wait any more (§6.1), and what no computer fetched yet of
+one that is gone, or that git tracks now, is not brought any more. It deletes nothing on a machine: only the owner takes
+values back, and of a folder that moved the router hears from the file sync (§5.4).
 
 A file that was once sent under a project inside another one is never sent under the project around it: a machine that
 writes in the space could delete the inner `.git` and so make its values part of the outer project. Once sent means:
@@ -304,7 +330,7 @@ these fields in this order (`ValuesYesStatement`):
 | `lunafold`, `v` | `"values-yes"`, `1`: no other signature of the owner reads as a yes for values |
 | `deploymentId`, `passkeyId` | the hub, and the passkey that is asked |
 | `project` | `{spaceId, root}`, or null for every project |
-| `deviceId` | the machine, or null for every machine, also one that is added later |
+| `deviceId` | the machine, or null for every machine, also one that is added later; or a computer, then with `project` null (§10.2) |
 | `keys` | `[{deviceId, sealKey}]`, sorted by `deviceId`: the named machine's key, or those of every machine that has one |
 | `at`, `nonce` | the time, and 32 random bytes in base64url |
 
@@ -325,7 +351,8 @@ text, writes it again and refuses it when a byte differs, so a repeated or unkno
    answers for a failure); the passkey must be the one that was asked, and `404 not_found` answers when the machine
    was removed since step 1. The router stores the statement and the assertion, whose parts it writes in base64url
    without padding, drops an older yes for the same `project` and `deviceId`, records `stepUpAt`, sends
-   `values.changed` (§4.3) and answers with the `ValuesYes`. No `security_event`: `GET /v1/values` lists it.
+   `values.changed` (§4.3) and answers with the `ValuesYes`. No `security_event` for a machine's: `GET /v1/values` lists
+   it. One for a computer gives every project, so it is one: `values_allowed {deviceId, name}`.
 
 ### 5.3 What it covers
 
@@ -335,6 +362,7 @@ A yes covers project P on machine M with seal key K when `project` is null or is
 
 - it covers files and values that are added to the project later: the owner allowed the project, not a list;
 - a yes for one machine ends by itself when the machine has another key;
+- it covers no computer, also not when it is for every machine: a computer has a yes of its own (§10.2);
 - a yes for every machine hands over what is sealed, and a computer still seals only for keys it knows (§3.3). For a
   machine that came later and has no pin, the owner is asked once more (`asks`, §6.1).
 
@@ -357,7 +385,9 @@ count, and what one takes along) the router does this for the folder's place and
 - it drops the bytes of the copies (`sealKey: null`, the versions stay), the names, the yeses for exactly this place and
   their open ceremonies, and it forgets the recorded answers for this place (§5.6);
 - it lists what a machine was given there under `ended`, also under a yes for every project, until a new copy for this
-  place is stored, and sends that machine `values.changed`.
+  place is stored, and sends that machine `values.changed`;
+- it lists the files that it knew there under `ended` for each of the owner's computers but the one whose move it is, whose
+  files went along, until that computer says that it knows (§10.5).
 
 So what comes to that place later starts with nothing. A yes for every project goes on, and covers the project where it
 is now as soon as a computer sent its files from there; without one the owner says yes to the new place.
@@ -538,7 +568,9 @@ runner takes this time as done for it.
 A device replaces its own secrets in what it uploads of a conversation, in the conversation's title, in the agent's
 memory, plans and tasks, and in every event (state.md §15.1, stream.md §8.7). Its list has the values of its environment
 files too: on a machine those it was given and has in its records, on a computer those of the environment files it found
-in its projects. Each counts as the tools read it and as it stands in the file. Which count (`secretValues`):
+in its projects and of the copies that came to it, each before it is written. The private half of the device's own key
+(§3.1, §10.1) is in the list as well, on both. Each value counts as the tools read it and as it stands in the file. Which
+count (`secretValues`):
 
 - **A value whose name says that it is a secret**, from `valueSecretMinBytes` on: the name has `key`, `token`, `secret`,
   `pass`, `pw`, `cred`, `private`, `salt`, `jwt`, `bearer` or `dsn` in it, in any case, or ends with `auth`. A word of
@@ -581,6 +613,8 @@ None of them prints a value.
 | `lunafold values send [folder]` | computer | finds the files of the folder's project, seals and sends them (§4); prints per file how many values, and per machine what happened. Without a folder: the current one. A file that the owner lets sync (`lunafold spaces allow-secret`, config.md §1) is readable at the hub all the same, unless a `.gitignore` leaves it out (state.md §10.1); the command says so |
 | `lunafold values trust --ssh [user@]host [--name container]` | computer | pins a machine's key (§3.3) |
 | `lunafold values forget [folder]` | computer | §4.6; without a folder: the current one |
+| `lunafold values bring` | computer | has the daemon take the values that wait for this computer now, also where it is managed or shared (§10.4), and names what it left as it was (§10.5). Where no daemon runs, or an older one, the command takes them itself |
+| `lunafold values allow <computer>` | computer | ends the hour of another computer (§10.3); only in a terminal, since a session's agent runs commands too |
 | `lunafold values make NAME... [--file path]` | both | §6.3; without `--file`: `.env` in the current folder |
 | `lunafold runner seal-key` | machine | prints the public half of the machine's key; without a key it says so and exits 1 |
 
@@ -607,9 +641,11 @@ None of them prints a value.
 
 | Attack | Why, and what helps |
 |---|---|
-| Somebody took over the router | He cannot open the sealed bytes, but he runs the sessions: one on a server can print a file that the server has, and one on a computer that is awake every environment file there (auth.md §4.5). He cannot make a yes: every device checks the signature (§5.5). But he can have the next touch of the passkey, a sign-in for example, sign a text of his own, since a passkey prompt does not show it. With that he gets a yes that the owner did not mean and **a key of his own that computers seal for**, under the name of a machine without a pin or of one that he invents: then he reads the values of the one project that the text names. Each further project costs one more touch, and `lunafold doctor` names that machine (§3.3). A pin keeps his key out of the place of that one server; it does not stop an invented one. After the owner took a yes back, he can hand out that copy again and every later one, since computers go on sealing for a pinned machine without any yes (§4.5). He can put values of his own into a server's file, since the seal does not say who made it; he can already change the files that a session runs. He can hold copies back, or call a machine removed, which takes the given values out there. |
+| Somebody took over the router | He cannot open the sealed bytes, but he runs the sessions: one on a server can print a file that the server has, and one on a computer that is awake every environment file there (auth.md §4.5). He cannot make a yes: every device checks the signature (§5.5). But he can have the next touch of the passkey, a sign-in for example, sign a text of his own, since a passkey prompt does not show it. With that he gets a yes that the owner did not mean and **a key of his own that computers seal for**, under the name of a machine without a pin or of one that he invents: then he reads the values of the one project that the text names. Each further project costs one more touch, and `lunafold doctor` names that machine (§3.3). **A yes for a computer is more: one touch gives every project (§11.6).** A pin keeps his key out of the place of that one server; it does not stop an invented one. After the owner took a yes back, he can hand out that copy again and every later one, since computers go on sealing for a pinned machine without any yes (§4.5). He can put values of his own into a server's file, since the seal does not say who made it; he can already change the files that a session runs. He can hold copies back, or call a machine removed, which takes the given values out there. |
 | A server is enrolled in an old one's place | The old one gets a plain `401`, so it keeps the values it has, and no removal reaches it any more. Remove the old server first: then it takes them out. |
-| Whoever serves the page reads what is sealed for a browser | The page comes from the router, so one that somebody took over reads whatever a browser opens. Nothing is sealed for a browser in this version. |
+| Whoever serves the page reads what is sealed for a browser | The page comes from the router, so one that somebody took over reads whatever a browser opens. Only the owner's copies are opened there (§11), and they are switched off. |
+| Somebody has the owner's phone and its code | He lets in a computer of his own, and nobody else is asked. At a new place its values wait an hour, and that computer's page shows them with `Stop` and `Remove this computer` (§10.3). At the owner's own place, or on a network with the same operator in the same country, they come at once. Its files and conversations come at once everywhere. He gets around the hour, too: a server that he adds with a line of the page (auth.md §3.1) has none, and a session that he starts on a computer that is awake prints what is there. Each device that joins and each yes for a computer is a `security_event` on every screen of the owner. |
+| A new computer stays with somebody else after it was removed | What came into its files stays there. Change the secrets. |
 | Something on a machine with a yes reads the values | The yes allows exactly that. Every session on a machine runs as the same user, so it reads the values of every project there. |
 | An agent prints a value in another form, or takes the file into git by force | What it prints as it stands is replaced before it leaves the device, on a computer too (§6.7). The rest goes to the router in the clear: base64, a value that is cut or typed backwards; a line of less than `valueSecretLineMinBytes` of a value on several lines; one that the list leaves out (short, a word, a number, what looks like a path or like no secret); one that was given after the text went up; a line of a transcript that is no JSON; the scratchpad; and any ordinary file that it writes, such as a copy of `.env` under another name. On a machine git leaves the files alone but for the ways that §6.8 names, and those bytes are readable at the router. |
 | Git on a computer took an environment file (committed, staged once, `git stash -a`) | Git's copy lies in `.git/`, which the file sync uploads as it is (state.md §12): readable at the router and on every machine, without a yes, also after `git rm --cached`. Change the secret. |
@@ -640,3 +676,320 @@ None of them prints a value.
   they are.
 - A computer or a router that does not know `edited` leaves it out: then the copy counts from when the router stored it.
 - A reader that does not know a `kind` never opens it, since the kind is part of the seal.
+- A router from before §10 lets a computer in with version 1 of its statement, takes no key from a computer and answers
+  `403` or `404` on the new routes: that computer has no values, and the terminal says that the hub is older.
+- A computer from before §10 has no key and does not name the capability `values`: it gets nothing, seals nothing for
+  the others, and what only it has waits for its update (§10.6). It sees no computer in `GET /v1/values`, since it does
+  not read `computers`, and a yes for a computer is not in `yeses`.
+- A computer that joined with version 1, or before §10, makes its key at the first start after the update. It has no yes
+  for that key, so nothing comes before the owner's next one (§10.2).
+- A page from before §11 sends no `ownerKey`, so no owner's key is made. A page from before §10 shows nothing of it.
+
+## 10. The owner's computers
+
+A computer that joins (auth.md §4.7) gets the environment files of the projects in the linked folder, from the owner's
+computers that are on. The Face ID of the join is the yes, and nothing else is asked. Whoever has one computer sees
+nothing of this section.
+
+### 10.1 A computer's key
+
+A key of the form of §2.1, whose private half is in `~/.lunafold/state/values/key` (0600 in a folder 0700) and never
+leaves the computer.
+
+- **At a join** the setup program makes a new pair for each request, holds it in memory, and sends the public half as
+  `CreateJoinRequest.sealKey`. The router writes it into the statement (auth.md §4.7). `lunafold join-check` gets the
+  private half on its standard input, refuses a statement of version 2 that names another key than this one, and writes
+  the file only after every other check of the statement passed. When the router answered with version 1, the key is
+  written too, and has no yes. The router sets `Device.sealKey` when it lets the computer in.
+- **A computer that is in already** makes its key at the first start of its daemon without one, as a runner does (§3.1).
+- Every computer sends the public half as `hello.sealKey` at each connect, and names the capability `values`. Another key
+  than the stored one is handled as in §3.2: its copies lose their bytes and its yes ends.
+
+### 10.2 The yes, and who seals
+
+The yes for a computer names its key and stands for every project. It is one of two statements:
+
+1. the `JoinStatement` of version 2 with which it came in (auth.md §4.7), and beside it the claim that this computer showed
+   for it. The two say that the owner typed the number on its screen: a number typed into a stranger's card is no yes;
+2. a `ValuesYesStatement` with `project: null`, `deviceId` this computer and `keys` with its one key. The page asks for
+   it on the computer's page, for a computer without a yes: the first one, one that joined with version 1, one that got
+   another key, and one after Stop. The router refuses a yes for a computer with a project (`422 invalid_request`).
+
+The router keeps the last one and lists it as `ValuesComputer.yes` while it names the present key. It is not in `yeses`. A
+deleted passkey and a recovery end it as they end a machine's (§5.3).
+
+**Every computer that is on seals.** At each look (§4.5) a computer with the capability `values` goes through
+`ValuesView.computers`, without itself, those with `apart` (§10.4) and those without `yes`. It seals for one only when all
+of this holds:
+
+- the yes passes the check of §5.5 with the passkeys that this computer keeps, whatever the router says about it;
+- the statement is about that computer and names the `sealKey` that the router lists for it (`ComputerYesKey`): a
+  `JoinStatement` of version 2 whose `requestId` gave the computer its id (auth.md §4.7) and whose two hashes the claim
+  opens, or a `ValuesYesStatement` with its id, its one key and every project. Any other names no key;
+- the computer's id was never removed, and is that of no pinned machine. Both are kept in `seal-keys.json` (§3.3), so a yes
+  of a computer that went cannot come back.
+
+It then sends the copies of every file that it finds in the projects of the linked folder (§4.1, §4.5), once for each file:
+
+| The router holds for the computer | The sealing computer |
+|---|---|
+| no copy for its present key, and no word that it has the file (§10.5) | seals and sends |
+| a copy, and no such word yet | does what §4.4 says for a machine: a later edit replaces the copy, the same text sends nothing |
+| the word that it has the file | seals and sends only what still brings it something (§10.5). A later change of a value is that only while its own copy from before the change still waits there |
+
+Two computers that seal one file at the same time make one record: the second gets `stale` (§4.2), asks again and decides
+by the same table, so the later edit stays.
+
+A computer that cannot check the yes, for example because it does not know that passkey, seals nothing and says so once
+for that key with `POST /v1/values/refused`. The router lists it in `refusedBy` until another yes comes, and the page
+offers a yes by the deployment's oldest passkey, the one that every computer knows (§5.2).
+
+**Stop** is `DELETE /v1/values/yes/{yesId}`: the yes goes, and with it the copies that the computer has not fetched, its hour
+and its places (§10.3). The values that are in its files stay there. **Remove** is `DELETE /v1/devices/{deviceId}`: its
+copies, its yes, its places and what the router knew of its files are deleted with the computer. The names that it was the
+last to send stay (§3.4).
+
+### 10.3 The hour
+
+Somebody who has the owner's phone and its code can let in a computer of his own. So the values of a new computer wait
+when it is at a place where the owner's computers never were.
+
+- **A place** is the network's operator and the country of a connection, `request.cf.asn` and `request.cf.country`, and
+  never an address: a home line gets another address often, and a café around the corner is a new place only when it has
+  another operator. The router keeps at most `ownerPlacesMax` of them for each computer, each until `ownerPlacesDays` after
+  that computer was last there, and writes a known one again at most every `ownerPlaceNoteMs`.
+- **Whose word counts:** that of the computer that made the deployment, from the start; of any other one while it has a yes,
+  is in for `valuesNewPlaceWaitMs` and its own values do not wait. The places of their `hello` are known, also the one of
+  the last `hello` of a computer that stays connected since. A computer never makes its own place known to itself. The
+  place of a server does not count, nor that of a phone.
+- **When it is decided:** at each yes for a computer. When the router lets it in, that is by the place of its request; at a
+  later yes (§10.2), by the place of its last `hello`. A place that is not known sets `heldUntil` to `valuesNewPlaceWaitMs`
+  later. A yes in a running hour leaves that hour as it is, and the first yes after Stop starts a whole one. The computer
+  that made the deployment never waits, and a request without `request.cf` has no place and sets no hour: that is a router
+  on the owner's own machine.
+- **What waits:** only the values. The computer is in, and its settings, files and conversations come at once. The other
+  computers seal at once too, so they need not stay on: the router keeps the copies, and `mine` does not list them before
+  `heldUntil`. Then it sends `values.changed`.
+- **What ends it sooner:** `lunafold values allow <computer>` on another of his computers whose word counts (`POST
+  /v1/values/hold/end`); any other gets `403 forbidden`. The web page cannot: whoever has the phone has the page. The command
+  runs only in a terminal, since a session that the phone started runs commands on a computer too. An agent that makes a
+  terminal for itself gets past that.
+- **What forgets places:** Stop, the removal of the computer that was there, and a recovery (auth.md §6), which forgets all.
+
+### 10.4 A computer that somebody else manages
+
+A computer that a company manages, or on which another person has admin rights, takes no values by itself: others can
+read there what the owner sends. The computer finds that out before each `hello` and says it as `valuesApart`:
+
+| | `managed` | `shared` |
+|---|---|---|
+| macOS | `profiles status -type enrollment` says that it is enrolled | another person's account is in the group `admin` |
+| Linux | not told | another person's account is in the group `sudo`, `wheel` or `admin` |
+| Windows | `dsregcmd /status` says that it is joined to a company | another person's enabled account is in the group of administrators |
+
+`managed` wins where both hold. What cannot be found out counts as neither: the owner let this computer in with his
+passkey. While `apart` is set, the router lists no file in `mine`, and the other computers seal nothing for it. `lunafold
+values bring` on that computer ends it for good: it writes the owner's word into `state/values-here.json`, the daemon
+connects again without `valuesApart`, and the values come as to any other computer, after a yes and the hour.
+
+Such a computer still sends its own files (§4.5), as it did before.
+
+### 10.5 Writing on a computer
+
+A computer asks `GET /v1/values/mine` as a machine does (§6.1): after each `welcome` and `values.changed`. The answer has
+the files whose copy is sealed for its key, while it has a yes and nothing waits; `yeses`, `ended`, `asks` and `waiting` are
+empty. It checks the place, the version and the seal as §6.1 says. The yes it need not check: the bytes open with its own
+key, and it is the owner's computer.
+
+The owner's file is his. So a computer adds and never replaces:
+
+- **No file there:** it writes the text whole, with mode 0600. It creates no folder.
+- **A file there:** it adds only the names that the file lacks (below), at its end and in their order, each as the text has
+  it, under one comment line that says where they are from (`# From MacBook-Pro (Lunafold)`), and keeps the file's mode. A
+  name that stands there empty is there. A value that differs stays as it is: the terminal names it (`lunafold back`,
+  `lunafold values bring`), and the page, the log and the events never do.
+- **Never written:** a file that git tracks (§4.1), a link, a file with another hard link, one larger than twice
+  `valueFileMaxBytes`, and one that ends inside a quote, where a line at the end would become part of a value. The terminal
+  names it with the reason. A copy that itself ends inside a quote is added to no file and replaces none, and the next one is
+  tried again.
+- **All of it came from other computers, and nobody changed it here:** then nothing in it is the owner's of this computer. It
+  is the one text that is replaced: by the file of the next project at that place, and by a copy of a later edit. That edit
+  gets the names at its end that only the replaced text had, but for those that were taken out where the edit was made. So no
+  value is lost with the computer that it came from.
+- **It waits** until the file sync has brought the project's folder, and of a repository its `.git`, which says whether git
+  tracks the file. It does not wait for the `.git` of a worktree, which can name a path of another computer and then never
+  comes (state.md §12). A file that changed within `valuesLookIntervalMs` waits for a later look, unless all of it came from
+  other computers. That is no error: `lunafold values bring` ends well, and says that this project is on the way.
+- It writes to a temp file beside it and renames that, through a folder that follows no link on the way, and only when the
+  file is still the one that it read. Where two projects name one path, the longer `root` counts.
+
+**Its own write is no edit.** The computer remembers a text that it wrote whole with the `edited` of the copy. One that it
+added to has a time before the copy's, or that of its own file when that is later (§4.4). So what was merged here never wins
+over the file that it came from, and an edit of the owner does.
+
+**What it says when a file is done** (`POST /v1/values/mine/have`), also of one that it left as it was: the version, the names
+in the file now with those of the copy that were to come (one that stands there empty is there), and when it got that text
+(`edited`). A text with the `edited` of the copy is exactly that copy's. Without names the file stays as it is there, or is
+gone, and nothing more comes for it. The router notes it and deletes the copy.
+The computer also names there, without a version, each environment file of its own of which another one sent the names. When
+the router sees by such a word that another computer still has something for this one, it tells the others (§4.3).
+
+**What a file lacks.** The router notes of each computer that has a file: since when (`at`), the latest `edited` of the
+copies that it took or compared its own file with, the names in the file, and the names that were in it before. The last
+ones were taken out there, and do not come back there. The names that a text replaced whole had, and that the new text has
+not, were taken out by nobody. A computer lacks each name that another computer's file has now and that its own never had, but
+for those that were taken out on the computer of the latest edit (`ValuesOn.lacks`; of a file with `valueNamesMax` names
+nobody knows it). A copy brings something to a computer that has the file
+
+- when that computer compared its own file with none yet; or
+- when the text is from before it got the file (`edited` of the copy is not after `at`), and has a name that the computer
+  lacks or is more than `valuesLookIntervalMs` later than what it took last; or
+- when it takes the place of a copy from the same sender that still waits. What waits is as the file that it is of.
+
+So what the owner changes or adds on one computer after another one got the file stays there in this version, and the page
+says so (`later`, §10.6). Four things follow from what the router can know:
+
+- When a file is merged before the router has heard of the one that is here, all names of the copy come.
+- Of a name that only older files have, the value of the one that is sent first comes.
+- A file that is deleted stays deleted: it is never brought twice. When the owner makes a new one there, the names of the
+  former one count as taken out.
+- The router keeps the names in a file for each computer, not only those of the latest edit (§1).
+
+**A project that went elsewhere.** No environment file moves along (§1), so one can still lie at the old place. `mine` lists
+it under `ended`. The computer remembers the SHA-256 of what lies there, says that it knows (`ended` of the same request),
+and never sends that text as a file of the project that comes there next. It deletes nothing: the terminal names the file.
+
+`~/.lunafold/state/values-here.json` (0600) has the versions taken, the names left as they were by file, hashes of the texts
+that came, and the owner's word of §10.4. It holds names, never a value, and nothing of it leaves the computer.
+
+### 10.6 What the owner sees
+
+`ValuesView.computers` lists each of the owner's computers that said `hello`. `ValuesComputer` counts projects, not files. A
+project counts when the router knows at least one name of a value in it, or a file that stays on its computer (`left`,
+§4.1). It is `here` when this computer has each of its files and lacks nothing of them (§10.5). Each other project is in
+`waits` once, with the first of these reasons that fits one of its files, and `by`, a computer that has what is missing: the
+one with the latest edit where it is one of them. `name` is there for one that was removed, since no list of devices has it.
+
+- `gone`: all computers that had the file were removed;
+- `old`: no computer that has it knows this section (no capability `values`);
+- `off`: no computer that has it is on now;
+- `coming`: one of them is on, or a copy for this computer is there already;
+- `later`: a name came into a file there after this computer got its own (§10.5);
+- `left`: a file stays on the computer `by`, for example since git tracks it.
+
+No copy ends the last two in this version.
+
+The page and the terminal say it with these words, and only when the owner has more than one computer:
+
+| When | Words | What he can press |
+|---|---|---|
+| all are here | `12 of 12 projects have their values` | |
+| some are on the way | `9 of 12 projects have their values. 3 are on the way.` | |
+| `off` | `3 wait for MacBook-Pro to be on` | |
+| `old` | `3 wait for MacBook-Pro to update` | |
+| `gone` | `Only MacBook-Pro had the values of 1 project.` | |
+| `later` | `1 has a newer value on MacBook-Pro` | |
+| `left` | `1 has a file that stays on MacBook-Pro`. The terminal names the files and why, and for one that git has the command: `git checkout -- .env` | |
+| `heldUntil` | `Values come at 11:02. This place is new to your computers.` and `To bring them now, run on another of your computers:` `lunafold values allow MacBook-Air` | `Stop`, `Remove this computer` |
+| no yes, or `refusedBy` | `3 projects have values on your other computers.` | `Bring them` |
+| `managed` | `Managed by a company, so values stay away. To bring them, run there:` `lunafold values bring` | |
+| `shared` | `Another person has admin rights here, so values stay away. To bring them, run there:` `lunafold values bring` | |
+| `openable` | `3 can come with Face ID` | `Bring them` |
+
+One project reads `1 of 1 project has its values`, `1 is on the way` and `1 waits for MacBook-Pro to be on`. The lines about the
+hour, a yes, a company or another person's rights stand only while something can still come: for `coming`, `off`, `old` or
+`openable`.
+
+### 10.7 What it costs the hub
+
+A computer that joins 40 projects with two environment files each writes about 80 rows for the copies and 80 for what it has,
+and deletes the copies again: some 240 of the 100,000 rows that a free account may write in a day. It makes about 170
+requests. Where several computers have a file, an edit of it costs one row more, and a day without an edit costs none. An
+owner's key costs 80 rows once, and then one for each change of a file. A computer writes one row a day for each place that
+it is at.
+
+## 11. The owner's key
+
+A passkey can open copies of the values when none of the owner's computers is on, or none is left. Each computer seals a
+copy of each file for a key that only that passkey opens.
+
+### 11.1 The switch
+
+`ownerKeysMax` is 0: the router then answers no `ownerKey`, lists no `ownerKeys`, and nothing of this section happens
+anywhere. No other part reads the number. It becomes 4 only after a passkey was tried on the owner's own devices: the same
+passkey can give another `prf` output on another device (D-895), and then a key that was made on one does not open on the
+other. The app has a page for that trial, `#/passkey-check`, which nothing links to: it asks the passkey twice, compares
+what came, wraps and opens a sample, shows 8 characters of a hash to compare on a
+second device, and sends nothing.
+
+### 11.2 Making one
+
+Each passkey has a key of its own, a pair of the form of §2.1. It is made at a Face ID that the owner gives anyway: a
+step-up, a yes to modes (auth.md §4.5), a yes to values (§5.2) or a join (auth.md §4.7). It is never a question of its own.
+
+1. The page asks for the options. When the asked passkey has no key and there is room, the answer has
+   `ownerKey: {do: "offer"}`.
+2. The page makes a pair and asks for the options once more, with its public half as `ownerKey`. The router makes `mix`, 32
+   random bytes, and answers `{do: "keep", mix}`. The statement's `nonce` is now the SHA-256 of `ownerKeyText(sealKey,
+   mix)`: `lunafold/owner-key/v1`, the key and the mix, joined by NUL bytes. So the signature names the key, and every older
+   reader still reads the statement. A step-up has no statement otherwise; here it gets an `OwnerKeyStatement`, a kind of
+   its own, which says yes to nothing.
+3. The page checks that the nonce is that hash and that the challenge is the hash of the statement. Then it asks the
+   passkey, with the bytes of `mix` as `prf.eval.first`. HKDF-SHA256 of the output (no salt, `info` =
+   `lunafold/owner-key/v1`) gives an AES-256-GCM key, and with it the page wraps the private half (PKCS #8): 12 random bytes,
+   then the ciphertext with its tag. It opens the result once to see that it works.
+4. `LoginVerifyRequest.ownerKey.wrapped` takes it to the router, which keeps the public half, `mix`, the wrapped half and the
+   signed statement. Without it, for example since the passkey gave no `prf`, the router keeps no key and the yes counts all
+   the same. The page then offers none again in this session.
+
+The output of `prf`, `clientExtensionResults` and the open private half never leave the page and are never stored. While the
+switch is on, a new passkey is asked for `prf` at its registration too: some give it later only when they were asked then.
+
+### 11.3 What a computer seals for it
+
+`ValuesView.ownerKeys` lists each key with its proof. A computer seals for one when the statement passes the check of §5.5,
+as one of the four kinds, with a passkey that this computer keeps, and its nonce is the hash of `ownerKeyText`
+(`OwnerKey.Named`). It then pins the key in `seal-keys.json`: the first one that it checked for a passkey counts for good,
+and another one for the same passkey gets nothing. For a passkey that it does not know it seals nothing.
+
+The copies have `to` = the passkey's id. They follow every change of a file, as those of a machine do (§4.4).
+
+### 11.4 Opening it
+
+Only for a computer that is in, has a yes, does not wait (§10.3) and is not `apart` (§10.4). The computers that are on come
+first: while one that has the files is on, the page waits `ownerKeyAfterMs`, and it offers `Bring them` only for what is then
+missing (`openable`).
+
+1. The page asks for a step-up with `openOwnerKey: true`. The router asks the oldest passkey that has a key, and answers
+   `{do: "open", mix, sealKey, wrapped}`. A join and a yes for a computer answer the same when the asked passkey has a key,
+   so its one Face ID is enough.
+2. The page opens the private half with the `prf` output. When that fails, it says `This passkey can't open them here. They
+   come when MacBook-Pro is on.` and keeps nothing.
+3. `GET /v1/values/owner/copies` lists the owner's copies of files that the computer does not have, at most
+   `valueCopiesPerRequestMax`. It needs a step-up that is fresh and was made with that passkey. The page checks the
+   computer's yes: the key that it names must be `sealKey` of the answer. It opens each copy, seals it for the computer
+   with the version `next`, and sends it with `POST /v1/values/owner/copies`. It asks again until none is left.
+4. The computer takes them as it takes any copy (§10.5).
+
+### 11.5 Passkeys that come and go
+
+- **A second passkey** gets its own key at its own first Face ID. A computer that joined before that passkey came does not
+  know it and seals nothing for it.
+- **A deleted passkey** takes its key and its copies along. A key that does not open any more ends in this way too: delete
+  the passkey and make a new one.
+- **A recovery** (auth.md §6) deletes all owner's keys and their copies, since the passkeys are gone. The values are still
+  on the computers. A new key comes with the next Face ID, and computers seal for it once they know the new passkey.
+- **When every passkey and every computer is lost**, the values are lost. Nobody can open the copies, the hub neither.
+
+### 11.6 What a hub that somebody took over could do
+
+It serves the page, so it can serve another one. With **one touch** of the owner's passkey on such a page it gets a yes for a
+computer of its own, or the `prf` output of that passkey, and with either one every value of every project. It never gets
+one without a touch: computers check each signature with passkeys and keys that they keep. It can also leave out the hour
+(§10.3), say that a computer is not `apart`, bring back a yes after Stop, and put values of its own into a computer's
+missing files; the files that sync it can change already (auth.md §4.5). Without §10 one touch gave it one project at a
+time (§8). That is the price of one Face ID for all of them.
+
+**Somebody with the owner's phone and its code** needs no other hub. One touch opens the owner's copies of every file that
+one of the owner's computers does not have, in his own browser and without an hour. Nothing here stops that yet, so it has
+to be settled before the switch goes on (§11.1).

@@ -5,6 +5,7 @@
 // for a while (`Typed`), because whoever asked has read it there.
 import {
   DEFAULTS,
+  joinedDeviceId,
   joinNumberText,
   parseJoin,
   type CreateJoinRequest,
@@ -29,9 +30,10 @@ import { notFound } from "./http.ts";
 import { ownerProof } from "./owner-yes.ts";
 import { dropYesCeremonies, passkeys } from "./routes-auth.ts";
 import { removeDevice } from "./routes-misc.ts";
+import type { AuthInput } from "./types.ts";
 
 /** A request in the table. */
-interface StoredJoin extends Pick<CreateJoinRequest, "name" | "os" | "arch" | "appVersion" | "claimSha256" | "numberSha256"> {
+interface StoredJoin extends Pick<CreateJoinRequest, "name" | "os" | "arch" | "appVersion" | "claimSha256" | "numberSha256" | "sealKey"> {
   requestId: string;
   via: JoinRequest["via"];
   /** SHA-256 of the door or the proof that it came with. */
@@ -105,7 +107,7 @@ export class Joins {
 
   /** `POST /v1/join-requests`. Whatever is wrong with a door or a proof has one answer. */
   ask(b: CreateJoinRequest, ip: string | null, at: number): JoinOpenResponse {
-    const { door, accountProof, name, os, arch, appVersion, claimSha256, numberSha256, roomBytes } = b;
+    const { door, accountProof, name, os, arch, appVersion, claimSha256, numberSha256, sealKey, roomBytes } = b;
     const key = door === undefined ? sha256HexSync(accountProof!) : codeHash(door);
     const out = this.app.run(() => {
       const rows = this.rows();
@@ -127,7 +129,7 @@ export class Joins {
       if (door !== undefined) this.app.db.deleteMeta(DOOR);
       else this.use(key, Number(PROOF.exec(accountProof!)![1]) + DEFAULTS.joinDoorTtlMs, at);
       const via = door === undefined ? "account" : "line";
-      const j: StoredJoin = { requestId: newId("jrq_", at), via, name, os, arch, appVersion, claimSha256, numberSha256, key, numbers: 1, wrong: 0, createdAt: at, after: this.typed().count, expiresAt: at + TTL };
+      const j: StoredJoin = { requestId: newId("jrq_", at), via, name, os, arch, appVersion, claimSha256, numberSha256, ...(sealKey === undefined ? {} : { sealKey }), key, numbers: 1, wrong: 0, createdAt: at, after: this.typed().count, expiresAt: at + TTL };
       this.save(j);
       this.rings(j, at);
       return this.opened(j);
@@ -236,7 +238,7 @@ export class Joins {
    * the computer had: the device that it was goes in the same step, so its name is free, and the servers that it added are
    * the new one's.
    */
-  letIn(id: string, { claim, oldTokenSha256 }: JoinDeviceRequest, ip: string | null, at: number): JoinDeviceResponse {
+  letIn(id: string, { claim, oldTokenSha256 }: JoinDeviceRequest, { ip, network }: Pick<AuthInput, "ip" | "network">, at: number): JoinDeviceResponse {
     const out = this.app.run(() => {
       const j = this.find(id);
       if (j === null || sha256HexSync(claim) !== j.claimSha256) return null;
@@ -252,7 +254,7 @@ export class Joins {
       const was = app.db.one<{ subject: string }>("SELECT subject FROM cred WHERE kind = 'device' AND hash = ?", oldTokenSha256 ?? "");
       const old = app.devices.active().find((d) => d.kind === "laptop" && d.deviceId === was?.subject && d.deviceId !== j.deviceId);
       if (old !== undefined) removeDevice(app, old, at);
-      const d = j.deviceId === undefined ? this.newDevice(j, at) : app.devices.get(j.deviceId)!;
+      const d = j.deviceId === undefined ? this.newDevice(j, claim, network, at) : app.devices.get(j.deviceId)!;
       if (was !== null) for (const s of app.devices.active()) if (s.addedBy === was.subject) app.devices.save(Object.assign(s, { addedBy: d.deviceId }));
       const token = newSecret("lfd_");
       app.db.run("DELETE FROM cred WHERE kind = 'device' AND subject = ?", d.deviceId);
@@ -280,7 +282,8 @@ export class Joins {
     if (!done) this.fail(ip, at);
   }
 
-  private newDevice(j: StoredJoin, at: number): StoredDevice {
+  /** Its id has the ULID of the request that the owner signed, so his yes is for this device alone (values.md §10.2). */
+  private newDevice(j: StoredJoin, claim: string, network: string | undefined, at: number): StoredDevice {
     const { app } = this;
     const { name, os, arch, appVersion } = j;
     // Two that nobody can be any more: one whose run was killed before it kept its token, and one that lost it to a recovery (auth.md §6).
@@ -289,8 +292,9 @@ export class Joins {
       const token = app.db.one<{ at: number | null }>("SELECT max(created_at) AS at FROM cred WHERE kind = 'device' AND subject = ?", d.deviceId)?.at ?? null;
       if (token === null || (d.joinedAs !== undefined && d.lastSeenAt === null && at >= token + TTL)) removeDevice(app, d, at);
     }
-    const d = app.devices.create("laptop", app.devices.freeName(name), at, { os, arch, appVersion, joinedAs: name });
+    const d = app.devices.create("laptop", app.devices.freeName(name), at, { deviceId: joinedDeviceId(j.requestId), os, arch, appVersion, joinedAs: name });
     this.save({ ...j, deviceId: d.deviceId });
+    app.computers.joined(d, j.sealKey, { ...j.yes!, claim }, network, at);
     app.warnings.security("join_device_created", { deviceId: d.deviceId, name: d.name, via: j.via }, at);
     return d;
   }
@@ -426,7 +430,7 @@ export class Joins {
 
   private view(j: StoredJoin): JoinRequest {
     const { requestId, via, name, os, arch, wrong, lineUsedTwice, deviceId, createdAt, expiresAt } = j;
-    const said = { ...(wrong === 0 ? {} : { wrongNumbers: wrong }), ...(lineUsedTwice === undefined ? {} : { lineUsedTwice }), ...(deviceId === undefined ? {} : { deviceId }) };
+    const said = { ...(wrong === 0 ? {} : { wrongNumbers: wrong }), ...(lineUsedTwice === undefined ? {} : { lineUsedTwice }), ...(j.sealKey !== undefined && this.app.values.any() ? { values: true as const } : {}), ...(deviceId === undefined ? {} : { deviceId }) };
     return { requestId, via, state: this.stands(j) as JoinState, name, os, arch, ...said, createdAt, expiresAt };
   }
 

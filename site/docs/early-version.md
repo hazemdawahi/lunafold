@@ -32,7 +32,7 @@ node setup/dist/cli.js init --dev "$PWD" --folder ~/dev/my-app
 - No SSH to it? Add `--own-one-liner --image <ref>` to the first command, and follow the steps it prints.
 - Scan the QR code with your phone. If setup stops, run its command again. It goes on from there.
 - Another computer? Build Lunafold there too, then run `node setup/dist/cli.js join --dev "$PWD"`. Your files,
-  conversations, Claude setup, tools and packages come. Sign-ins and `.env` values don't. Untried on real computers.
+  conversations, Claude setup, tools, packages and `.env` values come. Sign-ins don't. Untried on real computers.
 
 ## How it works today
 

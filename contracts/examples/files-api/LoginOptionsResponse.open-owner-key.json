@@ -1,0 +1,25 @@
+{
+  "ceremonyId": "cer_01m9zm50nr1avr1fbabceqxvvg",
+  "optionsJSON": {
+    "challenge": "bCuLCNlCO-afalJYSmalZTNa6xInhBzuQHv3kZwRvkw",
+    "timeout": 120000,
+    "rpId": "lunafold.example.com",
+    "allowCredentials": [
+      {
+        "id": "Y3JlZGVudGlhbEVYQU1QTEU",
+        "type": "public-key",
+        "transports": [
+          "internal",
+          "hybrid"
+        ]
+      }
+    ],
+    "userVerification": "required"
+  },
+  "ownerKey": {
+    "do": "open",
+    "mix": "mrr-uZjrQdY99bNHE83cxSmbPVw8t2_wJX0KsTkXxiY",
+    "sealKey": "BNY8XiJRLVmzJdO7RWp0ztNc8ZXAJcNJSpC7DmeqjDbcLVWNGHoKA1BSqsBnFag6lYrjkM0kTJLjTlXA5Uz2f5A",
+    "wrapped": "WIKOupceECLMkALVIeA2D5WOdS0aivEJ8SoVLZv2Sux6ex8XJA1sES9Yp4L2GHqijpcAfH3OJwByE5zoaXL_Be0ZbjZP2hqZKP09q5KOml1o7J6NLUhRzSQntgZz9FtI9wMgSf-lGEscCyZLnb-3wS8bRh3b9Zc3Zh4AHHS_hph6VCXUgsunFjZ277J-Dfv4KQk9hTo-HQuLmpCtHurJXRuMbcqZxw"
+  }
+}

@@ -136,6 +136,9 @@ type Facts struct {
 	Speed    int64     // bytes a second, measured by the caller; 0: not steady, so no time is shown
 	Cannot   []Cannot  // also a part of the setup that stays on another computer, such as an MCP server with a key of its own
 	Failed   []Failed
+	// Values is what ValuesLines says. ValuesOff: values of a project are still to come, so not everything is back.
+	Values    []string
+	ValuesOff bool
 }
 
 // State is how far it is (state.md §13.8).

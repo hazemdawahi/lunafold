@@ -7,6 +7,7 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"regexp"
 	"strconv"
 	"strings"
 )
@@ -26,7 +27,7 @@ const (
 type SealContext struct {
 	Kind         string `json:"kind"`
 	DeploymentID string `json:"deploymentId"`
-	// To is the id of whoever holds the private key.
+	// To is the id of whoever holds the private key: a device, or for an owner's key the passkey that opens it.
 	To      string `json:"to"`
 	SpaceID string `json:"spaceId"`
 	// Root is the project's folder in the space ("" for the space's own folder), Name the file's path in the project.
@@ -59,6 +60,12 @@ func sealBytes(s string) ([]byte, error) {
 	}
 	return sealText.DecodeString(s)
 }
+
+var sealKeyForm = regexp.MustCompile(`^B[A-P][A-Za-z0-9_-]{85}$`)
+
+// IsSealKey reports whether a text has the form of a public key: 65 bytes that start with 0x04, base64url. Whether it is a
+// point of the curve only Seal says.
+func IsSealKey(s string) bool { return sealKeyForm.MatchString(s) }
 
 func sealKEM() hpke.KEM { return hpke.DHKEM(ecdh.P256()) }
 

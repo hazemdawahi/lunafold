@@ -40,6 +40,9 @@ func (v View) Lines(width int, color bool) []string {
 	add(v.session(width))
 	lines = append(lines, v.counts(width, color)...)
 	add(v.elsewhere())
+	for _, l := range v.Facts.Values {
+		add(l)
+	}
 	for _, notes := range [][]string{
 		v.cannot(func(Cannot) bool { return true }),
 		v.failed(func(Failed) bool { return true }),
@@ -113,6 +116,9 @@ func (v View) Change(before View) string {
 	}
 	news = append(news, cannot...)
 	news = append(news, v.failed(func(x Failed) bool { return !slices.Contains(b.Failed, x) })...)
+	if !slices.Equal(f.Values, b.Values) && len(f.Values) > 0 {
+		news = append(news, inOne(f.Values))
+	}
 	var lines []string
 	if len(news) > 0 {
 		lines = append(lines, strings.Join(news, " "))
@@ -163,7 +169,7 @@ func (v View) headline(keys bool) []string {
 		}
 	default:
 		what := "Everything is back"
-		if len(f.Cannot)+len(f.Notes) > 0 {
+		if len(f.Cannot)+len(f.Notes) > 0 || f.ValuesOff {
 			what = "Everything that can come is back"
 		}
 		s = append(s, what+" on "+name(f.Computer, "this computer", 40)+".")

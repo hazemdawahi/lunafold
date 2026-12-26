@@ -18,16 +18,17 @@ const CHECK: JoinCheck = {
   claim: "claim-that-nobody-sees",
   name: "MacBook-Air",
   number: "482",
+  sealPrivate: "a-key-that-nobody-sees",
   now: 1,
 };
 const hubThat = (answer: () => Response) => routerClient(async () => answer(), "https://hub.example.com", "test");
 const json = (status: number, body: unknown, headers: Record<string, string> = {}) => new Response(JSON.stringify(body), { status, headers });
 
-it("the check of the yes: the claim goes over stdin alone, and only exit 0 with ok is a yes", async () => {
+it("the check of the yes: the claim and the seal key go over stdin alone, and only exit 0 with ok is a yes", async () => {
   const { exec, ran } = fakeExec(() => ({ stdout: '{"result":"ok"}\n' }));
   expect(await lunafoldCli(exec).joinCheck("/b/lunafold", CHECK)).toEqual({ result: "ok" });
   expect(ran).toMatchObject([{ cmd: "/b/lunafold", args: ["join-check"], opts: { stdin: JSON.stringify(CHECK), timeoutMs: DEFAULTS.setupHttpTimeoutMs } }]);
-  expect(JSON.stringify([ran[0]?.args, ran[0]?.opts?.env])).not.toContain(CHECK.claim);
+  for (const secret of [CHECK.claim, CHECK.sealPrivate]) expect(JSON.stringify([ran[0]?.args, ran[0]?.opts?.env])).not.toContain(secret);
   const says = (code: number, stdout: string) => lunafoldCli(fakeExec(() => ({ code, stdout, stderr: "it broke" })).exec).joinCheck("/b", CHECK);
   expect(await says(0, '{"result":"ok","oldTokenSha256":"0e7e"}')).toEqual({ result: "ok", oldTokenSha256: "0e7e" });
   expect(await says(1, '{"result":"false","reason":"host"}')).toEqual({ result: "false" });

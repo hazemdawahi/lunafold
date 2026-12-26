@@ -74,7 +74,7 @@ func runBack(ctx context.Context, e *Env, args []string) error {
 	switch {
 	case b.Facts != nil:
 		e.printBack(b)
-	case b.Terminal != nil || len(b.Notes)+len(b.Now) > 0:
+	case b.Terminal != nil || len(b.Values)+len(b.Notes)+len(b.Now) > 0:
 		e.printNotes(b)
 	case !off:
 		e.printf("%s\n", nothingBack)
@@ -85,6 +85,7 @@ func runBack(ctx context.Context, e *Env, args []string) error {
 	if off {
 		e.printf("%s\n", readyIsOff)
 	}
+	e.keptHere()
 	return nil
 }
 
@@ -111,6 +112,14 @@ func (e *Env) getReady(on bool) error {
 func (e *Env) readyOff() bool {
 	c, err := e.loadConfig()
 	return err == nil && c.GetReady != nil && !*c.GetReady
+}
+
+// printNothingBack is for a computer whose work is back: its values may still be on the way.
+func (e *Env) printNothingBack(values []string) {
+	if len(values) == 0 {
+		values = []string{nothingBack}
+	}
+	e.printf("%s\n", strings.Join(values, "\n"))
 }
 
 func (e *Env) askBack(ctx context.Context) (control.Back, error) {
@@ -156,6 +165,7 @@ func (e *Env) printNotes(b control.Back) {
 	if t := terminalHere(b); t != nil {
 		lines = t.Lines(width)
 	}
+	lines = append(lines, b.Values...)
 	for _, n := range b.Notes {
 		lines = append(lines, n.Lines(width)...)
 	}
@@ -240,7 +250,7 @@ func watchBack(ctx context.Context, e *Env) error {
 			return err // a daemon that starts again, as after an update, is waited for
 		case err != nil:
 		case b.Facts == nil && heard.IsZero():
-			e.printf("%s\n", nothingBack)
+			e.printNothingBack(b.Values)
 			return nil
 		default:
 			heard = e.Now()

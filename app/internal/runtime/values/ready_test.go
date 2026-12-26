@@ -417,9 +417,13 @@ func TestGivenValuesAreKnownFirst(t *testing.T) {
 	if got := s.secrets.Load(); told != 1 || got == nil || !slices.Equal(*got, want) {
 		t.Errorf("told %d times, last %v", told, got)
 	}
+	key, _ := s.key()
 	s.restart(s.d.Dir)
-	if got := s.Given(); !slices.Equal(got, want) {
+	if got := s.Given(); !slices.Equal(got, append([]string{key}, want...)) {
 		t.Errorf("at the next start %v", got)
+	}
+	if s.PublicKey(); !slices.Equal(*s.secrets.Load(), []string{key}) {
+		t.Errorf("the key that opens them is not kept out: %v", s.secrets.Load())
 	}
 }
 

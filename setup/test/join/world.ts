@@ -1,6 +1,6 @@
 // A new computer that joins: the fake world of setup with a hub that keeps the rules of auth.md §4.7, a person who reads
 // the number and answers on a phone, and a way to kill the run at any call that leaves it.
-import { createHash } from "node:crypto";
+import { createECDH, createHash } from "node:crypto";
 import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path/posix";
@@ -23,6 +23,12 @@ export const TODAY = Date.UTC(2026, 11, 23, 20);
 export const MADE_AT = Date.UTC(2026, 11, 12, 12);
 const TTL = DEFAULTS.joinRequestTtlMs;
 
+/** The public half of a seal key, as the program works it out. */
+export const publicOf = (sealPrivate: string): string => {
+  const pair = createECDH("prime256v1");
+  pair.setPrivateKey(Buffer.from(sealPrivate, "base64url"));
+  return pair.getPublicKey("base64url");
+};
 const sha = (text: string): string => createHash("sha256").update(text).digest("hex");
 const id = (kind: string, n: number): string => `${kind}_01m9zn3d1c${String(n).padStart(16, "0")}`;
 const no = (status: number, code: string, state?: string): ApiError =>
@@ -68,6 +74,8 @@ export class Hub {
   passkeys = true;
   /** `old`: from before joining. `silent`: it does not answer. `page`: some other page on the web. */
   is: "new" | "old" | "silent" | "page" = "new";
+  /** It is from before seal keys of computers: it signs statements of version 1. */
+  noSealKeys = false;
   /** Its clock, before or behind this computer's. */
   ahead = 0;
   space = { name: "my-workspace", totalBytes: 1.3e9 };
@@ -102,6 +110,7 @@ export class Hub {
   sign(asked: Asked, number: string, over: Record<string, unknown> = {}): void {
     const statement = joinText({
       deploymentId: id("dep", 1), host: HOST, requestId: asked.id, claimSha256: asked.claimSha256, name: asked.name, number,
+      ...(asked.sealKey === undefined || this.noSealKeys ? {} : { numberSha256: asked.numberSha256, sealKey: asked.sealKey }),
       passkeyId: id("psk", 1), at: this.now, nonce: "n".repeat(43), ...over,
     });
     asked.yes = { statement, clientDataJSON: "Y2xpZW50", authenticatorData: "ZGF0YQ", signature: sha(statement) };
@@ -199,7 +208,7 @@ export class Hub {
       const taken = (name: string) => this.computers.some((one) => !one.revoked && one.name === name);
       let name = r.name;
       for (let i = 2; taken(name); i++) name = `${r.name} ${i}`;
-      c = { id: id("dev", ++this.n), asked: r.name, name, token: "", tokenAt: 0, hello: false, revoked: false };
+      c = { id: r.id.replace("jrq_", "dev_"), asked: r.name, name, token: "", tokenAt: 0, hello: false, revoked: false };
       this.computers.push(c);
       r.device = c.id;
     }
@@ -346,6 +355,7 @@ export class JoinWorld extends World {
           const s = parseJoin(j.yes.statement);
           const good =
             s !== null && s.host === j.host && s.requestId === j.requestId && s.claimSha256 === sha(j.claim) && s.name === j.name &&
+            (s.sealKey === undefined || (s.sealKey === publicOf(j.sealPrivate) && s.numberSha256 === sha(joinNumberText(j.claim, j.number)))) &&
             Math.abs(s.at - j.now) <= TTL && j.passkeys.some((p) => p.passkeyId === s.passkeyId) && j.yes.signature === sha(j.yes.statement);
           if (!good) return { result: "false" };
           if (s.number !== j.number) return { result: "wrong_number" };

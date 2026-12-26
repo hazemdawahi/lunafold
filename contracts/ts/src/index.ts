@@ -557,6 +557,13 @@ export const DEFAULTS = {
   valueSecretMinBytes: 8,
   valueSecretPlainMinBytes: 16,
   valueSecretLineMinBytes: 24,
+  valueHaveFilesMax: 500,
+  valuesNewPlaceWaitMs: 3600000,
+  ownerPlacesDays: 90,
+  ownerPlacesMax: 32,
+  ownerPlaceNoteMs: 86400000,
+  ownerKeysMax: 0,
+  ownerKeyAfterMs: 10000,
   copyChangesMaxBytes: 1048576,
   copyChangesFileMaxBytes: 131072,
   copyChangesFilesMax: 500,
@@ -1680,6 +1687,7 @@ export * from "./power.ts";
 // ---------------------------------------------------------------------------------------------
 
 import type { JoinRequest } from "./join.ts";
+import type { OwnerKeyAsk, SealKey, ValuesApart, WrappedKey } from "./values.ts";
 export * from "./join.ts";
 
 // ---------------------------------------------------------------------------------------------
@@ -2498,7 +2506,7 @@ export type TurnEndReason =
  * knows the messages of a stop and a start (power.md §10); the router sends them to no other device. `setup_sync`: a
  * computer merges the setup of the others, and any device reads the lists of each computer (state.md §13.7, D-875).
  * `ports`: a machine reports its listening ports and answers forwarded connections; `forwards`: a laptop opens them
- * (stream.md §12).
+ * (stream.md §12). `values`: a computer that seals environment files for the owner's other computers (values.md §10).
  */
 export type Capability =
   | "acp"
@@ -2512,7 +2520,8 @@ export type Capability =
   | "agents"
   | "setup_sync"
   | "ports"
-  | "forwards";
+  | "forwards"
+  | "values";
 /** `hello.setup` of a machine: `running` until the runner's start-up set-up has ended (machine.md §1.5, D-133). */
 export type SetupState = "running" | "done";
 /** `sessions`, `status` or `files:<namespace>`. */
@@ -2941,8 +2950,10 @@ export type DeviceHelloMsg = Acked<"hello"> & {
   heads: SeqMap;
   /** From machines; absent means `done`. */
   setup?: SetupState;
-  /** The public half of this device's seal key (values.md §3.1); absent when it has none. */
+  /** The public half of this device's seal key (values.md §3.1, §10.1); absent when it has none. */
   sealKey?: string;
+  /** From laptops: why this one takes no values by itself (values.md §10.4); absent when it does. */
+  valuesApart?: ValuesApart;
 };
 /**
  * In place of `welcome`, then close 4403: another computer is connected with this identity and keeps it (D-403). A
@@ -4296,16 +4307,24 @@ export interface RegisterVerifyResponse {
 export interface LoginOptionsResponse {
   ceremonyId: CeremonyId;
   optionsJSON: PublicKeyCredentialRequestOptionsJSON;
-  /** With `ownerYes`: the text whose SHA-256 is the challenge (auth.md §4.5). Absent, the assertion is no yes. */
+  /**
+   * With `ownerYes`, or when `ownerKey` was taken: the text whose SHA-256 is the challenge (auth.md §4.6). Absent, the
+   * assertion is no yes.
+   */
   statement?: string;
+  /** At a step-up and a yes (values.md §11.2); absent while owner's keys are switched off, and from an older router. */
+  ownerKey?: OwnerKeyAsk;
 }
 /**
  * `stepUp`: re-verify within the current web session (auth.md §4.4). `ownerYes`, only with it: the assertion is the owner's
- * yes to OWNER_YES_MODES too (auth.md §4.5).
+ * yes to OWNER_YES_MODES too (auth.md §4.5). `ownerKey`, only with it: the public half of a key that the page has just
+ * made. `openOwnerKey`, only with it and alone: ask a passkey that has a key, to open it (values.md §11).
  */
 export interface LoginOptionsRequest {
   stepUp?: true;
   ownerYes?: true;
+  ownerKey?: SealKey;
+  openOwnerKey?: true;
 }
 export interface AdminTokenRequestCreateRequest {
   purpose: string;
@@ -4330,7 +4349,10 @@ export interface AdminTokenRequest {
 }
 export interface LoginVerifyRequest {
   ceremonyId: CeremonyId;
+  /** Never with what an extension answered: `prf` opens the owner's key (values.md §11.2). */
   response: AuthenticationResponseJSON;
+  /** After `keep`: the private half, wrapped. Without it the router keeps no owner's key. */
+  ownerKey?: { wrapped: WrappedKey };
 }
 export interface WebSessionResponse {
   webSession: WebSession;

@@ -1,5 +1,6 @@
 // The routes of a computer that joins (files-api.md §12, auth.md §4.7); joins.ts has the rules.
 import { DEFAULTS, joinText, type CreateJoinRequest, type JoinClaim } from "../../../contracts/ts/src/index.ts";
+import { SEAL_KEY } from "../../../contracts/ts/src/values.ts";
 import { bodyOf, int, invalid, optStr, reply, requireStepUp, route, str, type Req, type Route } from "./http.ts";
 import { askForYes, verifyAssertion } from "./routes-auth.ts";
 
@@ -30,6 +31,7 @@ function ask(req: Req) {
     arch: str(b, "arch", { pattern: /^(arm64|amd64)$/ }) as CreateJoinRequest["arch"],
     appVersion: str(b, "appVersion", SEMVER),
     ...hashes(b),
+    ...(b["sealKey"] === undefined ? {} : { sealKey: str(b, "sealKey", { pattern: SEAL_KEY }) }),
     ...(b["roomBytes"] === undefined ? {} : { roomBytes: int(b, "roomBytes", { min: 0 }) }),
     ...(door === undefined ? {} : { door }),
     ...(accountProof === undefined ? {} : { accountProof }),
@@ -49,7 +51,7 @@ function again(req: Req) {
 function device(req: Req) {
   const b = bodyOf(req);
   const oldTokenSha256 = optStr(b, "oldTokenSha256", HASH);
-  return reply(201, req.app.joins.letIn(id(req), { claim: claimOf(b), ...(oldTokenSha256 === undefined ? {} : { oldTokenSha256 }) }, req.call.auth.ip, req.at));
+  return reply(201, req.app.joins.letIn(id(req), { claim: claimOf(b), ...(oldTokenSha256 === undefined ? {} : { oldTokenSha256 }) }, req.call.auth, req.at));
 }
 
 function withdraw(req: Req) {
@@ -60,8 +62,9 @@ function withdraw(req: Req) {
 async function yesOptions(req: Req) {
   const { app, at } = req;
   const number = str(bodyOf(req), "number", NUMBER);
-  const { requestId, claimSha256, name } = app.joins.asking(id(req), at);
-  return reply(200, await askForYes(req, "join", (by) => joinText({ ...by, host: app.rpId, requestId, claimSha256, name, number })));
+  const { requestId, claimSha256, numberSha256, sealKey, name } = app.joins.asking(id(req), at);
+  const key = sealKey === undefined ? {} : { numberSha256, sealKey };
+  return reply(200, await askForYes(req, "join", (by) => joinText({ ...by, host: app.rpId, requestId, claimSha256, ...key, name, number }), sealKey !== undefined));
 }
 
 async function giveYes(req: Req) {

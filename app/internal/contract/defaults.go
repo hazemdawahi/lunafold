@@ -605,6 +605,14 @@ const (
 	ValueSecretMinBytes      = 8 // D-786
 	ValueSecretPlainMinBytes = 16
 	ValueSecretLineMinBytes  = 24
+	// Added by values on the owner's computers (DECISIONS.md §89).
+	ValueHaveFilesMax    = 500
+	ValuesNewPlaceWaitMs = 3600000
+	OwnerPlacesDays      = 90
+	OwnerPlacesMax       = 32
+	OwnerPlaceNoteMs     = 86400000
+	OwnerKeysMax         = 0
+	OwnerKeyAfterMs      = 10000
 
 	// Added by a project's environment (DECISIONS.md §80, D-788 to D-801; environment.md).
 	ProjectReadyWaitMs          = 300000
@@ -1408,6 +1416,13 @@ var Defaults = map[string]any{
 	"valueSecretMinBytes":      int64(ValueSecretMinBytes),
 	"valueSecretPlainMinBytes": int64(ValueSecretPlainMinBytes),
 	"valueSecretLineMinBytes":  int64(ValueSecretLineMinBytes),
+	"valueHaveFilesMax":        int64(ValueHaveFilesMax),
+	"valuesNewPlaceWaitMs":     int64(ValuesNewPlaceWaitMs),
+	"ownerPlacesDays":          int64(OwnerPlacesDays),
+	"ownerPlacesMax":           int64(OwnerPlacesMax),
+	"ownerPlaceNoteMs":         int64(OwnerPlaceNoteMs),
+	"ownerKeysMax":             int64(OwnerKeysMax),
+	"ownerKeyAfterMs":          int64(OwnerKeyAfterMs),
 
 	"projectReadyWaitMs":          int64(ProjectReadyWaitMs),
 	"projectReadyShowMs":          int64(ProjectReadyShowMs),

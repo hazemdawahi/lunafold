@@ -31,10 +31,12 @@ export interface ValuesYes {
 }
 
 /**
- * The yes for one server, or for `everywhere`. What the passkey signs is fetched before the tap, because Safari runs a
- * passkey only close to one, and again when the server has another key: a yes holds for the key it names.
+ * The yes for one server, or for `everywhere`; without a project the one for a computer of the owner's (values.md §10.2).
+ * What the passkey signs is fetched before the tap, because Safari runs a passkey only close to one, and again when the
+ * server has another key: a yes holds for the key it names.
  */
-export function useValuesYes({ spaceId, root }: ValuesProject, deviceId: string, everywhere = false): ValuesYes {
+export function useValuesYes(project: ValuesProject | null, deviceId: string, everywhere = false): ValuesYes {
+  const { spaceId, root } = project ?? {};
   const sealKey = useStore(app, (s) => s.status?.devices.find((d) => d.deviceId === deviceId)?.sealKey ?? null);
   const name = useStore(app, (s) => s.status?.devices.find((d) => d.deviceId === deviceId)?.name ?? "This server");
   const aboutKey = (key: string | null) => JSON.stringify([spaceId, root, deviceId, everywhere, key]);
@@ -50,7 +52,7 @@ export function useValuesYes({ spaceId, root }: ValuesProject, deviceId: string,
   const prepare = useCallback(async () => {
     passkey.current = null;
     const { createValuesYes } = await import("../../auth/passkeys.ts");
-    const ceremony = createValuesYes({ spaceId, root }, everywhere ? null : deviceId);
+    const ceremony = createValuesYes(spaceId === undefined || root === undefined ? null : { spaceId, root }, everywhere ? null : deviceId);
     passkey.current = ceremony;
     return ceremony;
   }, [spaceId, root, deviceId, everywhere]);

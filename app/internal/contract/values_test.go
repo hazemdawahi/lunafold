@@ -298,3 +298,133 @@ func TestValuesNames(t *testing.T) {
 		}
 	}
 }
+
+// values.md §10.2, §11.2, §11.3: the example files are one story, signed by one passkey. The same files are read in
+// contracts/ts/test/values.test.ts.
+func TestTheYesForAComputerAndTheOwnersKey(t *testing.T) {
+	example := func(name string, v any) { readJSON(t, filepath.Join(contractsDir, "examples", name), v) }
+	var view ValuesView
+	var join JoinStatement
+	var wait JoinWaitResponse
+	var ofComputer ValuesYesStatement
+	example("values/ValuesView.computers.json", &view)
+	example("auth/JoinStatement.with-key.json", &join)
+	example("files-api/JoinWaitResponse.with-key.json", &wait)
+	example("values/ValuesYesStatement.computer.json", &ofComputer)
+	fresh, owner := view.Computers[1], view.OwnerKeys[0]
+
+	// The join, version 2: one written form, and never a key in version 1 or none in version 2.
+	text := fresh.Yes.Statement
+	if got, err := ParseJoinStatement(text); err != nil || got != join || got.Text() != text || got.V != 2 || got.SealKey != *fresh.SealKey {
+		t.Fatalf("parsed %+v %v", got, err)
+	}
+	keyPart, numberPart := `"sealKey":"`+join.SealKey+`",`, `"numberSha256":"`+join.NumberSha256+`",`
+	for name, bad := range map[string]string{
+		"a key in version 1":     strings.Replace(text, `"v":2`, `"v":1`, 1),
+		"no key in version 2":    strings.Replace(text, keyPart, "", 1),
+		"no hash of the number":  strings.Replace(text, numberPart, "", 1),
+		"half a hash":            strings.Replace(text, join.NumberSha256, join.NumberSha256[:32], 1),
+		"the hash in version 1":  strings.Replace(strings.Replace(text, keyPart, "", 1), `"v":2`, `"v":1`, 1),
+		"an empty key":           strings.Replace(text, keyPart, `"sealKey":"",`, 1),
+		"a key that is none":     strings.Replace(text, join.SealKey, join.SealKey[:86], 1),
+		"the key somewhere else": strings.Replace(strings.Replace(text, keyPart, "", 1), `"at":`, keyPart+`"at":`, 1),
+		"version 3":              strings.Replace(text, `"v":2`, `"v":3`, 1),
+	} {
+		if bad == text {
+			t.Fatalf("%s: the case changes nothing", name)
+		}
+		if s, err := ParseJoinStatement(bad); err == nil {
+			t.Errorf("%s: taken as %+v", name, s)
+		}
+	}
+
+	// Whose key a yes names.
+	var v1 JoinStatement
+	example("auth/JoinStatement.json", &v1)
+	change := func(f func(*ValuesYesStatement)) string {
+		s := ofComputer
+		f(&s)
+		return s.Text()
+	}
+	one, machine := *ofComputer.DeviceID, "dev_01m3f0e8y8fyaaajtar921sh8d"
+	other := join
+	other.Number = "483"
+	for _, c := range []struct{ name, statement, to, want string }{
+		{"the join", text, fresh.DeviceID, join.SealKey},
+		{"the join, for a device that did not come of it", text, one, ""},
+		{"a join where he typed the number of another computer", other.Text(), fresh.DeviceID, ""},
+		{"a yes for this computer", ofComputer.Text(), one, ofComputer.Keys[0].SealKey},
+		{"a join of version 1", v1.Text(), JoinedDeviceID(v1.RequestID), ""},
+		{"a yes for another computer", ofComputer.Text(), fresh.DeviceID, ""},
+		{"a yes for one project", change(func(s *ValuesYesStatement) { s.Project = &ValuesProject{"spc_1", "shop"} }), one, ""},
+		{"a yes for every machine", change(func(s *ValuesYesStatement) { s.DeviceID = nil }), one, ""},
+		{"a yes with a second key", change(func(s *ValuesYesStatement) { s.Keys = append(s.Keys[:1:1], YesKey{machine, join.SealKey}) }), one, ""},
+		{"a yes with another device's key", change(func(s *ValuesYesStatement) { s.Keys = []YesKey{{machine, join.SealKey}} }), one, ""},
+		{"a yes without a key", change(func(s *ValuesYesStatement) { s.Keys = []YesKey{} }), one, ""},
+		{"the statement of an owner's key", OwnerKeyStatement{"owner-key", 1, "d", "p", 5, "n"}.Text(), one, ""},
+		{"nothing", "", one, ""},
+	} {
+		got, passkey, err := ComputerYesKey(ComputerYes{ValuesYes{Statement: c.statement}, fresh.Yes.Claim}, c.to)
+		if got != c.want || (err == nil) != (c.want != "") || (err == nil && passkey != join.PasskeyID) {
+			t.Errorf("%s: %q by %q, %v", c.name, got, passkey, err)
+		}
+	}
+	for name, claim := range map[string]string{"no claim": "", "the claim of another request": strings.Repeat("A", len(fresh.Yes.Claim))} {
+		if key, _, err := ComputerYesKey(ComputerYes{ValuesYes{Statement: text}, claim}, fresh.DeviceID); err == nil {
+			t.Errorf("a join with %s names %s", name, key)
+		}
+	}
+
+	// The owner's key: named by the nonce of any statement that this passkey signed.
+	if !owner.Named() {
+		t.Error("the nonce of the example does not name its key")
+	}
+	for name, f := range map[string]func(*OwnerKey){
+		"another key":     func(k *OwnerKey) { k.SealKey = join.SealKey },
+		"another mix":     func(k *OwnerKey) { k.Mix = strings.Repeat("A", 43) },
+		"another passkey": func(k *OwnerKey) { k.PasskeyID = "psk_01m7674jy84czdz9ccgj27e4q9" },
+		"no statement":    func(k *OwnerKey) { k.Statement = "" },
+		"a random nonce":  func(k *OwnerKey) { k.Statement = v1.Text() },
+	} {
+		k := owner
+		if f(&k); k.Named() {
+			t.Errorf("%s: named", name)
+		}
+	}
+	var stepUp OwnerKeyStatement
+	var options LoginOptionsResponse
+	example("values/OwnerKeyStatement.json", &stepUp)
+	example("files-api/LoginOptionsResponse.owner-key.json", &options)
+	k := OwnerKey{PasskeyID: stepUp.PasskeyID, SealKey: owner.SealKey, Mix: options.OwnerKey.Mix, Statement: stepUp.Text()}
+	if options.Statement != k.Statement || !k.Named() {
+		t.Errorf("a step-up does not name the key: %+v", options)
+	}
+	for name, bad := range map[string]string{
+		"another kind":    strings.Replace(k.Statement, "owner-key", "owner-yes", 1),
+		"another version": strings.Replace(k.Statement, `"v":1`, `"v":2`, 1),
+		"an unknown key":  strings.Replace(k.Statement, `"at":`, `"x":1,"at":`, 1),
+		"text after":      k.Statement + " ",
+	} {
+		if s, err := ParseOwnerKeyStatement(bad); err == nil {
+			t.Errorf("%s: taken as %+v", name, s)
+		}
+	}
+
+	// The signature under both is the passkey's.
+	unb64 := func(s string) []byte {
+		b, err := sealText.DecodeString(s)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return b
+	}
+	public, err := x509.ParsePKIXPublicKey(unb64(wait.Passkeys[0].PublicKey))
+	if err != nil {
+		t.Fatal(err)
+	}
+	clientHash := sha256.Sum256(unb64(fresh.Yes.ClientDataJSON))
+	signed := sha256.Sum256(append(unb64(fresh.Yes.AuthenticatorData), clientHash[:]...))
+	if !ecdsa.VerifyASN1(public.(*ecdsa.PublicKey), signed[:], unb64(fresh.Yes.Signature)) || owner.Signature != fresh.Yes.Signature || wait.Yes.Signature != fresh.Yes.Signature {
+		t.Error("the signature does not verify")
+	}
+}

@@ -3,8 +3,10 @@ package routerapi
 import (
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/hazemdawahi/lunafold/app/internal/contract"
@@ -50,7 +52,25 @@ func TestValuesRoutes(t *testing.T) {
 		}
 		w.WriteHeader(http.StatusNoContent)
 	})
-	c, ctx := newClient(t, mux), t.Context()
+	var said []string
+	for _, route := range []string{"/v1/values/mine/have", "/v1/values/refused", "/v1/values/hold/end"} {
+		mux.HandleFunc("POST "+route, func(w http.ResponseWriter, r *http.Request) {
+			body, _ := io.ReadAll(r.Body)
+			said = append(said, route+" "+string(body))
+			w.WriteHeader(http.StatusNoContent)
+		})
+	}
+	c, ctx, version := newClient(t, mux), t.Context(), int64(2)
+	have := contract.ValuesHaveRequest{Files: []contract.ValuesHere{{ValuesFileRef: ref, Version: &version}}, Ended: []contract.ValuesFileRef{ref}}
+	if err := errors.Join(c.HaveValues(ctx, have), c.RefuseValues(ctx, "dev_1", "BKEY"), c.AllowValues(ctx, "dev_1")); err != nil {
+		t.Error(err)
+	}
+	for i, want := range []any{have, contract.ValuesRefusedRequest{DeviceID: "dev_1", SealKey: "BKEY"},
+		contract.ValuesHoldEndRequest{DeviceID: "dev_1"}} {
+		if raw, _ := contract.Marshal(want); i >= len(said) || !strings.HasSuffix(strings.TrimSpace(said[i]), " "+string(raw)) {
+			t.Errorf("said %q, want %s", said, raw)
+		}
+	}
 	if v, err := c.Values(ctx); err != nil || len(v.Files) != 1 || v.Files[0].ValuesFileRef != ref {
 		t.Errorf("values %+v %v", v, err)
 	}

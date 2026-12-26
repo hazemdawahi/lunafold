@@ -310,7 +310,7 @@ node setup/dist/cli.js init --dev "$PWD" --folder ~/dev/my-app
 - No SSH to it? Add `--own-one-liner --image <ref>` to the first command, and follow the steps it prints.
 - Scan the QR code with your phone. If setup stops, run its command again. It goes on from there.
 - Another computer? Build Lunafold there too, then run `node setup/dist/cli.js join --dev "$PWD"`. Your files,
-  conversations, Claude setup, tools and packages come. Sign-ins and `.env` values don't. Untried on real computers.
+  conversations, Claude setup, tools, packages and `.env` values come. Sign-ins don't. Untried on real computers.
 
 ## How it works today
 
@@ -474,8 +474,8 @@ Add a computer or a server with one command, then pick it for any session.
 2. Sign in to Cloudflare. To skip this step, tap **Use this line** on your phone, and run the line that it shows.
 3. On your phone, type the number that the computer shows, and confirm with your face, fingerprint or screen lock.
 
-Then it gets everything, also when your old one is off: `lunafold back` counts it, and names what waits for you. [Your
-projects get ready](https://lunafold-snowy.vercel.app/docs/environments.md) by themselves, the last one first. An agent uses the graphics card that is there.
+Then it gets everything, also when your old one is off. `lunafold back` names what waits, such as `.env` values that
+need one that's on. [Your projects get ready](https://lunafold-snowy.vercel.app/docs/environments.md) by themselves. Agents use its graphics card as it is.
 
 ## A server
 
@@ -656,8 +656,8 @@ you're back online.
 ## What stays where it is
 
 - **Logins** to your agents, Cloudflare and SSH. You sign in once on each machine.
-- **Secret files,** such as `.env` and `*.pem`. A machine gets a project's `.env` values [only after your
-  yes](https://lunafold-snowy.vercel.app/docs/environments.md).
+- **Secret files,** such as `.env` and `*.pem`. Your projects' `.env` values travel on their own, locked. A server gets
+  them after your yes, and a computer [with the yes that lets it in](https://lunafold-snowy.vercel.app/docs/environments.md).
 - **A skill or script with a key in it.** Take the key out, and it syncs. On a new computer, `lunafold back` names it.
 - **What `.gitignore` skips,** and what each machine makes itself, such as `node_modules/`. Data folders, such as
   `data/` and `checkpoints/`, still go where you work on their project.
@@ -696,8 +696,14 @@ server gets its databases too, and they start empty. You say yes once.
 ## On another computer
 
 [Add the computer](https://lunafold-snowy.vercel.app/docs/machines.md), and approve it on your phone. That one yes covers the rest: your projects come first,
-then your tools, each project's packages and its `.env` values. The project you used last is ready first.
+then your tools, each project's packages and its `.env` values. The project you used last is ready first. The
+values come from another computer that's on. All off? They wait, and `lunafold back` says for which one.
 
+- **A file that's already there** stays as it is, and gets only the names it lacks.
+- **On a network new to your computers,** the values wait an hour, in case somebody else has your phone. To get them now,
+  run `lunafold values allow MacBook-Air` on another computer, with the new one's name.
+- **A company's computer,** or one with another administrator, gets none by itself. Run `lunafold values bring` there.
+- **Changed a value later?** Change it on each computer. Your servers get it by themselves.
 - **By itself:** the Node, Python or Go and the packages of each project you used in the last two weeks. On a Mac, also
   your Homebrew tools. What the computer has already stays as it is. Rather not? Run `lunafold back --off`.
 - **One command:** `lunafold back` names what is left with its fix, such as Homebrew itself. Add `--look` to see what
@@ -710,8 +716,7 @@ then your tools, each project's packages and its `.env` values. The project you 
 2. The first time, your phone asks once: may this project get the values from your `.env` files there? It asks about
    the packages too, unless your agent is Claude and already trusts that folder on your computer. Confirm with your
    face, fingerprint or screen lock.
-3. Lunafold installs the tools and packages and starts the databases. The session shows it in one line. Then your
-   message goes to your agent.
+3. Lunafold installs the tools and packages, starts the databases, and then your message goes to your agent.
 
 Your agent knows what's there and what's missing, and does the rest, such as the database's tables. What it installs by
 hand goes into the project's `.lunafold/setup.sh`, and your next server runs that by itself.
@@ -722,23 +727,18 @@ hand goes into the project's `.lunafold/setup.sh`, and your next server runs tha
 | --- | --- |
 | Tools | Global npm packages, and the project's Node, Python or Go. Between two Macs, also Homebrew tools |
 | Packages | Installed from the project's lock file, such as `package-lock.json` |
-| `.env` values | Sealed on your computer for that one machine. Your hub can't read them |
-| Databases | On a server, Postgres and Redis start by themselves. Your agent sets up any other. On a computer, you start them |
-| Logins | They stay where they are. You sign in once on each machine |
+| `.env` values | Locked on your computer with a key that only the new machine can open. Your hub can't read them |
 
 ## Something is missing?
 
-- **An `.env` value.** Your phone names it. Add it to the project's `.env` file on your computer: it goes where you
-  said yes.
-- **A sign-in,** such as GitHub. Your phone shows the page to open and the code to type.
+- **An `.env` value.** Add it to the project's `.env` file on your computer: it goes where you said yes.
 - **A step that failed,** such as a package. The session names it with the reason, and your agent goes on from there.
 - **Anything else.** Ask your agent: "Make this project run here." It writes the fix down for the next machine.
 
 ## Details
 
 - An `.env` value can differ per machine. The password of a server's own database stays on that server.
-- Docker Compose files don't run on a server. Their Postgres and Redis start there without Docker, and your agent
-  sets up the rest.
+- Docker Compose files don't run on a server. Postgres and Redis start without Docker, and your agent sets up the rest.
 - Commits made on a server carry your name and sync to your computer. Push them from there.
 - For a tool of your own, write `~/.lunafold/machine-setup.sh` on your computer. Each server runs it at every start.
 
@@ -864,8 +864,8 @@ your Cloudflare account, or one of your machines, can read your files.
 | A server | Its own token, which only root can read | You revoke it |
 | A file app | Its own app password | You delete that password |
 
-A new computer joins only once you approve it on your phone. Lost a machine or your phone? [Get your work
-back](https://lunafold-snowy.vercel.app/docs/recovery.md) says how to end its access.
+A new computer joins, and gets your `.env` values, only once you approve it on your phone. Lost a machine or your phone?
+[Get your work back](https://lunafold-snowy.vercel.app/docs/recovery.md) says how to end its access.
 
 ## On a server
 
@@ -879,8 +879,7 @@ back](https://lunafold-snowy.vercel.app/docs/recovery.md) says how to end its ac
 - The programs an agent runs there can read that login or key, and the `.env` values of the projects you approved for
   that server. So can a project's packages and its `.lunafold/setup.sh`, which run first, and the server's first user.
   So can anyone who can run Docker there: connect only a server you trust. Your claude.ai connectors stay off on it.
-- You can take a project's `.env` values back on the server's page in the web app. What a program there read before is
-  out of reach: change that key where you got it.
+- You can take a project's `.env` values back on the server's page. If a program there read a key, change it at its maker.
 - On AWS or Azure you can allow a start key, so your phone starts a server with every computer off. It can only start and
   stop that one server, and your hub keeps it encrypted. **Don't allow**, on the server's page, takes it back.
 - Some files run code or steer the agent, such as `.mcp.json`. An agent's change there waits for your `lunafold review`.
@@ -892,15 +891,16 @@ back](https://lunafold-snowy.vercel.app/docs/recovery.md) says how to end its ac
   screen lock, and every machine checks that itself.
 - Whoever gets into your hub or your unlocked phone can then use it on all your machines. Turn it off in the settings.
 - Your phone asks before a folder's hooks, MCP servers or packages run, unless Claude Code trusts that folder on your
-  computer. It asks again when the command of a hook or MCP server is new or changed, but not for its script. For
-  packages and `.lunafold/setup.sh` it asks only once per project. A new computer asks only about packages that none of
-  your computers installed, or that a server changed.
+  computer. It asks again when a hook's or MCP server's command changes, but not for its script. For packages and
+  `.lunafold/setup.sh` it asks once per project. A new computer asks only about packages that are new to all of yours.
 - Text in a `CLAUDE.md` file or in Claude's memory can steer later replies, and every machine can change both. In Auto
   mode it can even allow a command, so your phone first asks you to trust the project.
 - A notification shows the project and the machine on your lock screen, but no command, file or reply. Your browser's
-  maker delivers it and can't read it. A browser rings on after its sign-in ends: remove it in the web app's settings.
-- Your hub can't open your `.env` values. But whoever takes it over runs your sessions, and an agent on any of your
-  machines can read them there. Your next sign-in could also hand over the values of one project.
+  maker delivers it and can't read it. A browser that's signed out rings until you remove it in the web app's settings.
+- Your hub can't open your `.env` values: each file is locked for one machine, with a key that never leaves it. But
+  whoever takes your hub over, or has your phone and its code, can have an agent on your machines read them. Your next
+  sign-in on a hub in the wrong hands could also hand over the values of all your projects.
+- Somebody with your phone can let in a computer, too. On a network new to yours, its `.env` values wait an hour.
 - Keep `.env` files out of git. Its own copy in `.git/` syncs as it is, so your hub could read that one.
 - Any program that runs as you, such as a package's install script, can read your files and your computer's token.
 - Erase a file in the web app, and Cloudflare can still bring it back for 30 days. So change a leaked key at its maker.

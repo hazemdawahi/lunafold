@@ -17,6 +17,8 @@ export interface Who {
   /** Origin header; default ORIGIN for cookie requests, none otherwise; null = none. */
   origin?: string | null;
   ip?: string;
+  /** What Cloudflare says of the connection: the network's operator and the country (`request.cf`); default nothing. */
+  cf?: { asn?: number; country?: string };
   basic?: string;
 }
 
@@ -41,7 +43,7 @@ export async function call(method: string, path: string, who: Who = {}, body?: u
     if (!h.has("Content-Type")) h.set("Content-Type", "application/json");
     h.set("Content-Length", String(new TextEncoder().encode(text).byteLength));
   }
-  return exports.default.fetch(new Request(ORIGIN + path, { method, headers: h, ...(b !== undefined ? { body: b } : {}) }));
+  return exports.default.fetch(new Request(ORIGIN + path, { method, headers: h, ...(b !== undefined ? { body: b } : {}), ...(who.cf === undefined ? {} : { cf: who.cf }) }));
 }
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -213,7 +215,7 @@ export async function upgrade(path: string, who: Who, protocol = "lunafold.v1"):
   if (who.cookie !== undefined) h.set("Cookie", who.cookie);
   const origin = who.origin === undefined ? (who.cookie !== undefined ? ORIGIN : null) : who.origin;
   if (origin !== null) h.set("Origin", origin);
-  return exports.default.fetch(new Request(ORIGIN + path, { headers: h }));
+  return exports.default.fetch(new Request(ORIGIN + path, { headers: h, ...(who.cf === undefined ? {} : { cf: who.cf }) }));
 }
 
 export async function connect(path: "/v1/ws/device" | "/v1/ws/view" | `/v1/ws/tunnel?peer=${string}`, who: Who, protocol?: string): Promise<Peer> {
@@ -242,8 +244,8 @@ export async function received(peer: Peer, type: string): Promise<Json[]> {
 }
 
 /** A device socket after hello/welcome. */
-export async function device(token: string, role: "laptop" | "machine", extra: Record<string, unknown> = {}): Promise<{ peer: Peer; welcome: Json; instanceId: string }> {
-  const peer = await connect("/v1/ws/device", { token });
+export async function device(token: string, role: "laptop" | "machine", extra: Record<string, unknown> = {}, cf?: Who["cf"]): Promise<{ peer: Peer; welcome: Json; instanceId: string }> {
+  const peer = await connect("/v1/ws/device", { token, ...(cf === undefined ? {} : { cf }) });
   const id = instanceId();
   const welcome = await peer.request({ type: "hello", role, instanceId: id, appVersion: "0.1.0", os: "darwin", arch: "arm64", agents: [{ agent: "claude", auth: "subscription", version: "2.1.0" }], ...extra });
   expect(welcome.type).toBe("welcome");

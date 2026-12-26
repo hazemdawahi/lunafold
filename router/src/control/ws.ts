@@ -1,7 +1,7 @@
 // Device and viewer WebSockets on the DO (stream.md §1–§6, §11), with the hibernation API.
 import { DEFAULTS, PROTOCOL_VERSION, TUNNEL_SUBPROTOCOL, WS_SUBPROTOCOL, type Continuation } from "../../../contracts/ts/src/index.ts";
 import { FilesError } from "../../../contracts/ts/src/files-service.ts";
-import { errorBodyOf, errorResponse, toFilesError } from "../lib/http.ts";
+import { errorBodyOf, errorResponse, networkOf, toFilesError } from "../lib/http.ts";
 import { canonicalJson, isRecord, utf8Bytes } from "../lib/json.ts";
 import type { App } from "./app.ts";
 import { sessionExpiresAt } from "./auth.ts";
@@ -86,7 +86,7 @@ export async function upgrade(app: App, request: Request, at: number): Promise<R
       info = { ...base, kind: "view", deviceId: null, wssId: principal.id };
     } else {
       if (principal.kind !== "device") throw new FilesError("forbidden", "a device token is required", { required: ["laptop", "machine"] });
-      info = { ...base, kind: principal.deviceKind, deviceId: principal.id, wssId: null }; // its hello replaces an older connection
+      info = { ...base, kind: principal.deviceKind, deviceId: principal.id, wssId: null, ...(principal.deviceKind === "laptop" ? networkOf(request) : {}) }; // its hello replaces an older connection
     }
     const pair = new WebSocketPair();
     const [client, server] = [pair[0], pair[1]];
@@ -338,6 +338,7 @@ function deviceHello(app: App, ws: WebSocket, info: SocketInfo, m: Record<string
   for (const o of older) app.hub.close(o, 4409, "replaced");
   app.tunnels.closeDevice(d.deviceId, 1001, "going_away");
   const { sealKey } = d;
+  const wanted = app.computers.wants(d);
   const welcome = app.run(() => {
     d.appVersion = typeof m["appVersion"] === "string" ? m["appVersion"].slice(0, 64) : d.appVersion;
     d.os = typeof m["os"] === "string" ? m["os"].slice(0, 16) : d.os;
@@ -355,6 +356,7 @@ function deviceHello(app: App, ws: WebSocket, info: SocketInfo, m: Record<string
       }
     }
     takeSealKey(app, d, m["sealKey"], at);
+    if (d.kind === "laptop") app.computers.hello(d, info.network, m["valuesApart"], at);
     d.instanceId = instanceId;
     d.awake = true;
     d.ownerActive = false;
@@ -400,7 +402,8 @@ function deviceHello(app: App, ws: WebSocket, info: SocketInfo, m: Record<string
   app.hub.send(ws, welcome);
   app.forwards.welcomed(d.deviceId);
   for (const msg of app.hub.pending(d.deviceId)) app.hub.send(ws, msg);
-  if (d.sealKey !== sealKey) tellValuesChanged(app, (o) => o.kind === "laptop"); // values.md §4.3
+  // values.md §4.3: the other computers seal for this one now, for a computer that joined from its first hello on.
+  if (d.sealKey !== sealKey || (!wanted && app.computers.wants(d))) tellValuesChanged(app, (o) => o.kind === "laptop");
   // Before the sessions: a server that is there again is on.
   if (isOwnServer(app, d.deviceId)) app.orders.hello(d.deviceId);
   else if (d.kind === "laptop") {

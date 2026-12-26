@@ -34,6 +34,7 @@ import type {
   Lock,
   LocksResponse,
   LoginOptionsRequest,
+  LoginVerifyRequest,
   LoginOptionsResponse,
   MachineStatus,
   MeResponse,
@@ -85,8 +86,8 @@ export const authApi = {
     http.post<RegisterOptionsResponse>("/v1/auth/register/options", setupCode ? { setupCode } : {}),
   registerVerify: (req: RegisterVerifyRequest) => http.post<RegisterVerifyResponse>("/v1/auth/register/verify", req),
   loginOptions: (req: LoginOptionsRequest) => http.post<LoginOptionsResponse>("/v1/auth/login/options", req),
-  loginVerify: (ceremonyId: string, response: AuthenticationResponseJSON) =>
-    http.post<WebSessionResponse>("/v1/auth/login/verify", { ceremonyId, response }, { passkey: true }),
+  loginVerify: (ceremonyId: string, response: AuthenticationResponseJSON, ownerKey?: LoginVerifyRequest["ownerKey"]) =>
+    http.post<WebSessionResponse>("/v1/auth/login/verify", { ceremonyId, response, ownerKey }, { passkey: true }),
   /** Takes the owner's yes back on every device; no step-up, since it grants nothing (auth.md §4.5). */
   endOwnerYes: () => http.del<void>("/v1/owner-yes"),
   /** Goes through when the page is closed right after it too. */

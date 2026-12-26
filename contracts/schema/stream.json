@@ -93,7 +93,7 @@
     "TurnState": { "enum": ["idle", "mid_turn", "awaiting_permission", "unknown"] },
     "ContinuationReason": { "enum": ["sleep", "lease_expired", "mode_change", "bring_back", "return_to_laptop", "self_fence", "resize", "shutdown", "owner", "agent_restarted", "input_timeout", "none"] },
     "TurnEndReason": { "enum": ["end_turn", "max_tokens", "max_turn_requests", "refusal", "cancelled", "error", "interrupted", "handoff", "lease_lost", "unknown"] },
-    "Capability": { "enum": ["acp", "tui_hooks", "wrapper", "prompt_injection", "sleep_events", "agent_mode", "owner_yes", "power", "agents", "setup_sync", "ports", "forwards"] },
+    "Capability": { "enum": ["acp", "tui_hooks", "wrapper", "prompt_injection", "sleep_events", "agent_mode", "owner_yes", "power", "agents", "setup_sync", "ports", "forwards", "values"] },
     "Topic": { "type": "string", "pattern": "^(sessions|status|files:(spc_[0-7][0-9a-hjkmnp-tv-z]{25}|agt_[a-z][a-z0-9]{1,31}))$" },
     "SeqMap": {
       "type": "object",
@@ -590,7 +590,8 @@
         "held": { "type": "array", "items": { "$ref": "#/$defs/HeldLease" } },
         "heads": { "$ref": "#/$defs/SeqMap" },
         "setup": { "enum": ["running", "done"], "description": "from machines: running until the runner's start-up set-up has ended; absent means done (machine.md §1.5)" },
-        "sealKey": { "$ref": "values.json#/$defs/SealKey", "description": "this device's seal key; absent when it has none (values.md §3.1)" }
+        "sealKey": { "$ref": "values.json#/$defs/SealKey", "description": "this device's seal key; absent when it has none (values.md §3.1, §10.1)" },
+        "valuesApart": { "$ref": "values.json#/$defs/ValuesApart", "description": "from laptops; absent when this one takes values by itself (values.md §10.4)" }
       },
       "allOf": [
         {

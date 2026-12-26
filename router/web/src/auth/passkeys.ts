@@ -5,7 +5,7 @@ import {
   type PublicKeyCredentialRequestOptionsJSON as SwaRequest,
 } from "@simplewebauthn/browser";
 import { D, type AuthenticationResponseJSON, type JoinRequest, type LoginOptionsResponse, type MeResponse, type OwnerYesStatement, type PublicKeyCredentialRequestOptionsJSON, type RegisterOptionsResponse, type RegisterVerifyResponse, type RegistrationResponseJSON } from "../contract.ts";
-import { parseValuesYes, type ValuesProject, type ValuesYesStatement } from "../../../../contracts/ts/src/values.ts";
+import { parseValuesYes, type SealKey, type ValuesProject, type ValuesYesOptionsResponse, type ValuesYesStatement } from "../../../../contracts/ts/src/values.ts";
 import { isApiError } from "../api/errors.ts";
 import { authApi } from "../api/routes.ts";
 import { valuesApi } from "../api/values.ts";
@@ -13,6 +13,7 @@ import { joinsApi } from "../api/joins.ts";
 import { app } from "../state/app.ts";
 import { sendTap } from "../state/sending.ts";
 import { oldSignInEnded } from "../state/signOut.ts";
+import type { Asks, KeyPart, OpenedKey, Ready } from "./keyAsk.ts";
 
 export { unlockName } from "./unlock.ts";
 
@@ -89,11 +90,31 @@ export function guessPasskeyName(ua: string = navigator.userAgent, touch: boolea
   return "Passkey";
 }
 
-/** Opens the device's prompt; what its passkey signed. */
-async function answerOf(optionsJSON: PublicKeyCredentialRequestOptionsJSON): Promise<AuthenticationResponseJSON> {
+/**
+ * What a prompt needs: the hub's answer, and what to do about the passkey's own key where that answer speaks of one
+ * (values.md §11.2). Without that code the prompt is one as ever.
+ */
+async function ready<T extends Asks>(ask: (sealKey?: SealKey) => Promise<T>): Promise<Ready<T>> {
+  const opts = await ask();
+  const plain = { opts, key: null };
+  if (!opts.ownerKey) return plain;
+  const more = await import("./keyAsk.ts").catch(() => null);
+  return more ? more.withKey(opts, ask) : plain;
+}
+
+/** What the page sends of an answer, and the key that it opened: that one stays here. */
+interface Answer {
+  response: AuthenticationResponseJSON;
+  ownerKey?: { wrapped: string };
+  opened?: OpenedKey | null;
+}
+
+/** Opens the device's prompt; what its passkey signed. What an extension gave never leaves this function. */
+export async function answerOf(optionsJSON: PublicKeyCredentialRequestOptionsJSON, key: KeyPart | null = null): Promise<Answer> {
   const asked = performance.now();
   try {
-    return (await startAuthentication({ optionsJSON: optionsJSON as unknown as SwaRequest })) as unknown as AuthenticationResponseJSON;
+    const response = (await startAuthentication({ optionsJSON: (key ? { ...optionsJSON, extensions: key.extensions } : optionsJSON) as unknown as SwaRequest })) as unknown as AuthenticationResponseJSON;
+    return key ? { response: { ...response, clientExtensionResults: {} }, ...(await key.done(response.clientExtensionResults)) } : { response };
   } catch (e) {
     const error = passkeyError(e);
     if (error instanceof PasskeyCancelled) error.refused = performance.now() - asked < REFUSED_WITHIN_MS;
@@ -104,10 +125,10 @@ async function answerOf(optionsJSON: PublicKeyCredentialRequestOptionsJSON): Pro
 const stepUpOf = ({ webSession }: Pick<MeResponse, "webSession">): number | null => webSession.stepUpAt ?? null;
 
 /** Runs the assertion and has the router check it; returns when the web session last stepped up. */
-async function assertion(opts: LoginOptionsResponse): Promise<number | null> {
-  const response = await answerOf(opts.optionsJSON);
+async function assertion({ opts, key }: Ready<LoginOptionsResponse>): Promise<{ stepUpAt: number | null; opened: OpenedKey | null }> {
+  const { response, ownerKey, opened } = await answerOf(opts.optionsJSON, key);
   await oldSignInEnded();
-  return stepUpOf(await authApi.loginVerify(opts.ceremonyId, response));
+  return { stepUpAt: stepUpOf(await authApi.loginVerify(opts.ceremonyId, response, ownerKey)), opened: opened ?? null };
 }
 
 /**
@@ -115,13 +136,13 @@ async function assertion(opts: LoginOptionsResponse): Promise<number | null> {
  * again while the page is open, as a tap is (state/sending.ts). It counts once, and one that is over gets a `401`: the web
  * session itself says then whether it was the one before that counted.
  */
-async function unlocked({ ceremonyId, optionsJSON }: LoginOptionsResponse): Promise<number | null> {
+async function unlocked({ opts: { ceremonyId, optionsJSON }, key }: Ready<LoginOptionsResponse>): Promise<{ stepUpAt: number | null; opened: OpenedKey | null }> {
   const before = app.get().stepUpAt ?? 0;
-  const response = await answerOf(optionsJSON);
+  const { response, ownerKey, opened } = await answerOf(optionsJSON, key);
   await oldSignInEnded();
   const call = async () => {
     try {
-      return stepUpOf(await authApi.loginVerify(ceremonyId, response));
+      return stepUpOf(await authApi.loginVerify(ceremonyId, response, ownerKey));
     } catch (e) {
       if (!isApiError(e, "unauthorized")) throw e;
       const at = stepUpOf(await authApi.me());
@@ -129,16 +150,23 @@ async function unlocked({ ceremonyId, optionsJSON }: LoginOptionsResponse): Prom
       throw new Error("Your hub did not accept the unlock. Try again.", { cause: e });
     }
   };
-  return sendTap({ id: ceremonyId, sessionId: "", at: Date.now() }, { life: D.webauthnChallengeTtlMs, kept: false, call });
+  const stepUpAt = await sendTap({ id: ceremonyId, sessionId: "", at: Date.now() }, { life: D.webauthnChallengeTtlMs, kept: false, call });
+  return { stepUpAt, opened: opened ?? null };
 }
 
 export function createSignIn(stepUp: boolean) {
-  const pre = new Prefetch<LoginOptionsResponse>(() => authApi.loginOptions(stepUp ? { stepUp: true } : {}));
+  const pre = new Prefetch(() => ready((ownerKey) => authApi.loginOptions(stepUp ? { stepUp: true, ownerKey } : {})));
   return {
     warm: () => void pre.warm(),
     /** Runs the assertion; returns the verified web session. */
-    run: async (): Promise<{ stepUpAt: number | null }> => ({ stepUpAt: await (stepUp ? unlocked : assertion)(await pre.take()) }),
+    run: async (): Promise<{ stepUpAt: number | null }> => ({ stepUpAt: (await (stepUp ? unlocked : assertion)(await pre.take())).stepUpAt }),
   };
+}
+
+/** A step-up that opens the owner's key (values.md §11.4); `opened` is null when this passkey cannot do it here. */
+export function createKeyOpening() {
+  const pre = new Prefetch(() => ready(() => authApi.loginOptions({ stepUp: true, openOwnerKey: true })));
+  return { warm: () => void pre.warm(), run: async () => unlocked(await pre.take()) };
 }
 
 /**
@@ -147,15 +175,15 @@ export function createSignIn(stepUp: boolean) {
  */
 export function createOwnerYes() {
   const pre = new Prefetch(async () => {
-    const opts = await authApi.loginOptions({ stepUp: true, ownerYes: true });
-    if (!opts.statement) throw new Error("Your hub is older than this page. Update Lunafold, then try again.");
-    return { opts, statement: JSON.parse(opts.statement) as OwnerYesStatement };
+    const asks = await ready((ownerKey) => authApi.loginOptions({ stepUp: true, ownerYes: true, ownerKey }));
+    if (!asks.opts.statement) throw new Error("Your hub is older than this page. Update Lunafold, then try again.");
+    return { asks, statement: JSON.parse(asks.opts.statement) as OwnerYesStatement };
   });
   return {
     warm: () => pre.warm(),
     async run(): Promise<{ stepUpAt: number | null; statement: OwnerYesStatement }> {
-      const { opts, statement } = await pre.take();
-      return { stepUpAt: await assertion(opts), statement };
+      const { asks, statement } = await pre.take();
+      return { stepUpAt: (await assertion(asks)).stepUpAt, statement };
     },
   };
 }
@@ -165,37 +193,44 @@ export function createOwnerYes() {
  * writes. So the options are for one number, and are there before the tap once the number is whole.
  */
 export function createJoinYes(requestId: string) {
-  let asked: { number: string; pre: Prefetch<LoginOptionsResponse> } | null = null;
+  let asked: { number: string; pre: Prefetch<Ready<LoginOptionsResponse>> } | null = null;
   const of = (number: string) => {
-    if (asked?.number !== number) asked = { number, pre: new Prefetch(() => joinsApi.yesOptions(requestId, number)) };
+    if (asked?.number !== number) asked = { number, pre: new Prefetch(() => ready((ownerKey) => joinsApi.yesOptions(requestId, number, ownerKey))) };
     return asked.pre;
   };
   return {
     warm: (number: string) => void of(number).warm(),
     async run(number: string): Promise<JoinRequest> {
-      const opts = await of(number).take();
+      const { opts, key } = await of(number).take();
       if (!opts.statement) throw new Error("Your hub is older than this page. Update Lunafold, then try again.");
-      return joinsApi.yes(requestId, opts.ceremonyId, await answerOf(opts.optionsJSON));
+      const { response, ownerKey, opened } = await answerOf(opts.optionsJSON, key);
+      const answered = await joinsApi.yes(requestId, opts.ceremonyId, response, ownerKey);
+      // The same touch opened the owner's copies: they follow once the computer is in.
+      if (opened) void import("../state/bringValues.ts").then((m) => m.bringAfterJoin(requestId, opened)).catch(() => undefined);
+      return answered;
     },
   };
 }
 
 /**
- * The owner's yes to a project's values, on one machine or on every one (values.md §5.2). It is a step-up too. A text that
+ * The owner's yes to a project's values, on one machine or on every one (values.md §5.2), or with no project to those of
+ * every project on one of his computers (§10.2). It is a step-up too. A text that
  * is no such yes, or one to something else than the page asked for, is never put before the passkey.
  */
-export function createValuesYes(project: ValuesProject, deviceId: string | null) {
+export function createValuesYes(project: ValuesProject | null, deviceId: string | null) {
   const pre = new Prefetch(async () => {
-    const opts = await valuesApi.yesOptions({ project, deviceId });
-    const says = parseValuesYes(opts.statement);
-    if (says?.project?.spaceId !== project.spaceId || says.project.root !== project.root || says.deviceId !== deviceId) throw new Error("Your hub asked for something else. Update Lunafold, then try again.");
-    return { opts, says };
+    const asks = await ready<ValuesYesOptionsResponse>((ownerKey) => valuesApi.yesOptions({ project, deviceId, ownerKey }));
+    const says = parseValuesYes(asks.opts.statement);
+    if (!says || says.project?.spaceId !== project?.spaceId || says.project?.root !== project?.root || says.deviceId !== deviceId) throw new Error("Your hub asked for something else. Update Lunafold, then try again.");
+    return { asks, says };
   });
   return {
     warm: async () => (await pre.warm())?.says ?? null,
     async run(): Promise<ValuesYesStatement> {
-      const { opts, says } = await pre.take();
-      await valuesApi.giveYes(opts.ceremonyId, await answerOf(opts.optionsJSON));
+      const { asks: { opts, key }, says } = await pre.take();
+      const { response, ownerKey, opened } = await answerOf(opts.optionsJSON, key);
+      await valuesApi.giveYes(opts.ceremonyId, response, ownerKey);
+      if (opened && project === null && deviceId) void import("../state/bringValues.ts").then((m) => m.bringSoon(deviceId, opened)).catch(() => undefined);
       return says;
     },
   };

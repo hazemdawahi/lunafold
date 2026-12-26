@@ -1,5 +1,6 @@
 // The owner's yes for a computer that joins (auth.md §4.7): the request, the number on this screen, the answer, and the
 // check that it is for this computer and this number. Only then the hub gets the claim, and this computer its key.
+import { generateKeyPairSync } from "node:crypto";
 import type { Ctx } from "../context.ts";
 import {
   DEFAULTS,
@@ -88,6 +89,22 @@ function draw(bytes: (n: number) => Uint8Array): Drawn {
   return { claim, number, hashes: { claimSha256: sha256Hex(claim), numberSha256: sha256Hex(joinNumberText(claim, number)) } };
 }
 
+// ---- this computer's seal key -----------------------------------------------------------------------------------------
+
+/** The key that the values of the owner's projects are sealed for (values.md §10.1), new for each request and in memory alone. */
+interface SealPair {
+  /** For the hub, which puts it into what the owner signs. */
+  sealKey: string;
+  /** For `lunafold join-check` alone, which keeps it here after a good yes. */
+  sealPrivate: string;
+}
+
+function newSealPair(): SealPair {
+  const { d, x, y } = generateKeyPairSync("ec", { namedCurve: "P-256" }).privateKey.export({ format: "jwk" }) as { d: string; x: string; y: string };
+  const point = Buffer.concat([Buffer.of(4), Buffer.from(x, "base64url"), Buffer.from(y, "base64url")]);
+  return { sealKey: point.toString("base64url"), sealPrivate: d };
+}
+
 // ---- the hub's answers ------------------------------------------------------------------------------------------------
 // They are read as a stranger's: whoever stands at the address wrote them.
 
@@ -166,7 +183,8 @@ async function approved(ctx: Ctx, at: Approval): Promise<Approved> {
   const { hub } = at;
   const byLine = "door" in at.pass;
   let now = draw(io.random.bytes);
-  const { requestId, host } = await ask(ctx, at, now);
+  const { sealKey, sealPrivate } = newSealPair();
+  const { requestId, host } = await ask(ctx, at, now, sealKey);
   const route = `/v1/join-requests/${requestId}`;
   // From here on every way out takes the request back, so that no phone asks for a computer that is gone.
   let stands = true;
@@ -237,7 +255,7 @@ async function approved(ctx: Ctx, at: Approval): Promise<Approved> {
       await at.program();
       const { yes, passkeys } = answer;
       if (yes === undefined || passkeys === undefined) throw badAnswer();
-      const check = { yes, passkeys, host, requestId, claim: now.claim, name: at.name, number: now.number, now: Math.round(at.now()) };
+      const check = { yes, passkeys, host, requestId, claim: now.claim, name: at.name, number: now.number, sealPrivate, now: Math.round(at.now()) };
       const { result, oldTokenSha256 } = await io.lunafold.joinCheck(ctx.paths.bin, check);
       if (result === "false") throw notForUs();
       if (result === "wrong_number") {
@@ -277,9 +295,9 @@ const notForUs = (): SetupError =>
   );
 
 /** Makes the request. What the hub says no to is a stop of its own, and none of them uses up the line or the proof. */
-async function ask(ctx: Ctx, at: Approval, now: Drawn): Promise<JoinOpenResponse> {
+async function ask(ctx: Ctx, at: Approval, now: Drawn, sealKey: string): Promise<JoinOpenResponse> {
   const { io } = ctx;
-  const me = { name: at.name, os: platformOf(io).os, arch: laptopArch(ctx), appVersion: ctx.pkg.version, ...now.hashes };
+  const me = { name: at.name, os: platformOf(io).os, arch: laptopArch(ctx), appVersion: ctx.pkg.version, ...now.hashes, sealKey };
   const room = at.roomBytes === undefined ? {} : { roomBytes: at.roomBytes };
   const unknown = (e: unknown) => e instanceof ApiError && e.code === "code_invalid";
   const send = async (key: { door: string } | { accountProof: string }) => {
