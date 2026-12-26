@@ -16,11 +16,16 @@ if ($What -notin 'round', 'day-round' -and -not $env:GITHUB_ACTIONS) { throw 'th
 $work = 'C:\lunafold-tests'
 $packages = 'sync', 'proc', 'ownfile', 'envfile', 'agents/claude', 'agents/basic', 'runtime/power', 'runtime/daemon', 'runtime/control', 'runtime/config', 'runtime/secrets', 'runtime/values',
     'agentstate', 'runtime/engine', 'runtime/cli', 'runtime/wrapper', 'runtime/node', 'runtime/tray', 'runtime/winstart', 'firstlook'
-# The tests of sync take as long as all others together, so windows.yml gives them a machine of their own.
+# The tests of sync take longer than all others together, so windows.yml gives them two machines: sync-1 runs the tests with a
+# name like $half, about half of the time, and sync-2 all others. A new test is in one of them by itself.
 $part = $env:LUNAFOLD_TEST_PART
-if ($part) { $packages = @($packages | Where-Object { ($_ -eq 'sync') -eq ($part -eq 'sync') }) }
-# The other tests of these are about Unix paths, and Windows runs only those with a name like this.
-$only = @{ 'firstlook' = 'TestWindows' }
+$half = 'Test[SW]'
+if ($part -and $part -notin 'sync-1', 'sync-2', 'rest') { throw "no part of the tests is called $part" }
+if ($part) { $packages = @($packages | Where-Object { ($_ -eq 'sync') -eq ($part -ne 'rest') }) }
+# The other tests of firstlook are about Unix paths.
+$which = @{ 'firstlook' = '-test.run=TestWindows' }
+if ($part -eq 'sync-1') { $which['sync'] = "-test.run=$half" }
+if ($part -eq 'sync-2') { $which['sync'] = "-test.skip=$half" }
 $testMinutes = 20   # one test program
 $roundMinutes = 22  # all of them, side by side
 # What the other round skips has to pass in this one.
@@ -75,9 +80,8 @@ function Round([string]$name) {
         $file = $_ -replace '/', '-'
         $exe = "$using:work\bin\$file.exe"
         Set-Location "$using:work\app\internal\$_"
-        $run = ($using:only)[$_]
-        $which = if ($run) { "-test.run=$run" }
-        cmd /c "$exe -test.v=test2json $which -test.timeout=$($using:testMinutes)m > $using:out\$file.txt 2>&1"
+        $tests = ($using:which)[$_]
+        cmd /c "$exe -test.v=test2json $tests -test.timeout=$($using:testMinutes)m > $using:out\$file.txt 2>&1"
         Set-Content "$using:out\$file.exit" $LASTEXITCODE
     }
     Set-Content "$out\done" done
@@ -122,7 +126,10 @@ function Report([string]$name) {
         # Its last line: a program can also end with 0 between two tests.
         if ($exit -eq '0' -and -not (Select-String "$out\$file.txt" -Pattern '^\x16?PASS\s*$' -Quiet)) { $bad += "$p ended before its last test" }
     }
-    $must[$name] + $always | Where-Object { $_.Split(' ')[0] -in $packages -and -not $good.Contains($_) } | ForEach-Object { $bad += "$_ has to pass here" }
+    $must[$name] + $always | Where-Object {
+        $p, $test = $_.Split(' ')
+        $p -in $packages -and ($p -ne 'sync' -or -not $part -or ($test -cmatch $half) -eq ($part -eq 'sync-1')) -and -not $good.Contains($_)
+    } | ForEach-Object { $bad += "$_ has to pass here" }
     $text = @("$name`: $passed passed, $($bad.Count) failed, $($skipped.Count) skipped") + ($bad | ForEach-Object { "FAIL $_" }) +
         ($skipped | ForEach-Object { "SKIP $_" }) + ($measured | ForEach-Object { "MEASURED $_" }) +
         @(Get-WinEvent -ErrorAction SilentlyContinue -FilterHashtable @{
