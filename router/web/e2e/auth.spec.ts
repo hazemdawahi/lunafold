@@ -57,6 +57,19 @@ test.describe("setup link", () => {
     await expect(page.getByRole("heading", { level: 1 })).toHaveText("No sessions yet.");
   });
 
+  test("a new link in the tab of a used one works", async ({ page, mock }) => {
+    await mock.reset({ fresh: true });
+    await mock.home("setup");
+    await page.goto(`/setup#code=lfs_${"A".repeat(43)}`);
+    await setupButton(page).click();
+    await expect(page.getByRole("alert")).toContainText("This code was used already, or it ran out.");
+    // The same page with another fragment: the browser loads nothing by itself.
+    await page.evaluate((code) => void (location.href = `/setup#code=${code}`), SETUP_CODE);
+    await setupButton(page).click();
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText("No sessions yet.");
+    expect((await mock.state()).passkeys).toBe(1);
+  });
+
   test("a damaged setup link is refused before any request", async ({ page, mock }) => {
     await page.goto("/setup#code=not-a-code");
     await expect(page.getByRole("alert")).toContainText("This setup link is damaged.");

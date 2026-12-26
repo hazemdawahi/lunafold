@@ -114,6 +114,14 @@ describe("ChatBlock for a move", () => {
     expect(show({ kind: "permission", key: "perm:per_1", ts: 1, requested, resolved }).textContent).toMatch(/Answer: Cancelled$/);
   });
 
+  it("does not call an answer cancelled that was given in the terminal: nobody tells whether it was a yes or a no", () => {
+    const requested = { requestId: "per_1", toolCall: { toolCallId: "tc1", title: "Write moon.md", kind: "edit" }, options: [], source: "hook" } as unknown as PermissionRequestedData;
+    const resolved = { requestId: "per_1", outcome: { outcome: "cancelled" }, by: "terminal", principal: null } as unknown as PermissionResolvedData;
+    const el = show({ kind: "permission", key: "perm:per_1", ts: 1, requested, resolved });
+    expect(el.textContent).toMatch(/Answer: Given in the terminal$/);
+    expect(el.querySelector(".lucide-shield-x")).toBeNull();
+  });
+
   it("says where the session went, once, by the machine's own name", () => {
     expect(show(moved(handoff(7, 5, "laptop", "cloud", true))).textContent).toBe("Now on build-box");
     expect(show(moved(handoff(9, 6, "cloud", "laptop", false))).textContent).toBe("Now on Studio MacBook");

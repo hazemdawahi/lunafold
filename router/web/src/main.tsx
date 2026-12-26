@@ -1,5 +1,5 @@
 import { createRoot } from "react-dom/client";
-import { captureSetupLink } from "./auth/links.ts";
+import { captureSetupLink, watchSetupLink } from "./auth/links.ts";
 import { app, bootAuth, installGlobalHandlers, showLastLook } from "./state/app.ts";
 import { models } from "./state/models.ts";
 import { keepLastLook, recall } from "./state/remember.ts";
@@ -14,6 +14,7 @@ import "./styles.css";
 
 // The setup code leaves the address bar before the page sends any request (auth.md §3).
 const setup = captureSetupLink(location, history);
+if (setup) watchSetupLink(window);
 
 applyTheme(app.get().theme);
 // What the page knew last time is in its first render; the hub is asked behind it (state/remember.ts). Not for a setup

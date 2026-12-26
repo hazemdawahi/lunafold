@@ -57,6 +57,7 @@ export function SignInScreen({ offline }: { offline: boolean }) {
       <AuthNote>
         First time here? Run <code>npx lunafold init</code> on your computer and scan the code it shows.
       </AuthNote>
+      <AuthNote>Signed in on another device? Open Settings, Passkeys there, and choose Get a setup link.</AuthNote>
     </AuthLayout>
   );
 }

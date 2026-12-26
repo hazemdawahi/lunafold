@@ -1,5 +1,5 @@
 import { useMemo } from "react";
-import { ShieldCheck, ShieldX } from "lucide-react";
+import { Shield, ShieldCheck, ShieldX } from "lucide-react";
 import { D, type AcpPermissionOption, type PermissionRequestedData, type PermissionResolvedData } from "../../contract.ts";
 import { stepUpFresh } from "../../auth/stepUp.ts";
 import { unlockName } from "../../auth/unlock.ts";
@@ -126,7 +126,8 @@ export function PermissionCard({ requested, resolved }: { requested: PermissionR
   const said = resolved ?? given;
   const options = Array.isArray(requested.options) ? requested.options : [];
   const chosen = said?.outcome.outcome === "selected" ? options.find((o) => said.outcome.outcome === "selected" && o.optionId === said.outcome.optionId) : undefined;
-  const Icon = chosen?.kind.startsWith("allow") ? ShieldCheck : ShieldX;
+  // Neither a yes nor a no for an answer in the terminal: nobody tells which it was.
+  const Icon = chosen?.kind.startsWith("allow") ? ShieldCheck : said?.by === "terminal" && !chosen ? Shield : ShieldX;
   return (
     <section ref={card} tabIndex={-1} data-slot="permission-card" aria-label="Permission request" className="min-w-0 outline-hidden">
       {said ? (

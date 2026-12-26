@@ -24,6 +24,16 @@ export function captureSetupLink(loc: Pick<Location, "pathname" | "hash">, hist:
   return SETUP_CODE.test(raw) ? { code: raw, malformed: false } : { code: null, malformed: true };
 }
 
+/**
+ * A setup link that opens in a tab where `/setup` stands already changes only the fragment, and no page loads for it. The
+ * page starts again then: else it would go on to say of the new code that it was used, or damaged.
+ */
+export function watchSetupLink(win: Pick<Window, "addEventListener"> & { location: Pick<Location, "pathname" | "hash" | "reload"> }): void {
+  win.addEventListener("hashchange", () => {
+    if (win.location.pathname === "/setup" && win.location.hash !== "") win.location.reload();
+  });
+}
+
 /** `/approve#atr_…` → the request id, or null when the fragment is not one. */
 export function parseApproveId(hash: string): string | null {
   const id = hash.startsWith("#") ? hash.slice(1) : hash;

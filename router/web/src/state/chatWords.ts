@@ -42,9 +42,10 @@ export function moveWords(data: Pick<HandoffData, "from" | "to">, machines: read
 
 const BY: Record<ResolvedBy, string> = { viewer: "", terminal: " in the terminal", router: " by Lunafold", runner: "" };
 
-/** What was chosen, in the agent's own word for it. */
+/** What was chosen, in the agent's own word for it. The terminal does not tell it: every answer there comes as `cancelled` (stream.md §8.3). */
 export function answerWords(resolved: PermissionResolvedData, options: readonly AcpPermissionOption[]): string {
   const by = BY[resolved.by] ?? "";
+  if (resolved.by === "terminal" && resolved.outcome.outcome === "cancelled") return "Given in the terminal";
   if (resolved.outcome.outcome === "cancelled") return `Cancelled${by}`;
   const { optionId } = resolved.outcome;
   return `${options.find((o) => o.optionId === optionId)?.name ?? optionId}${by}`;
