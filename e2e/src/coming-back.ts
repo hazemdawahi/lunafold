@@ -4,7 +4,6 @@
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import type { Laptop } from "./instances.ts";
-import type { Npm } from "./npm-stand-in.ts";
 import { PROJECT_FOLDERS, SETUP_ENTRIES, transcriptAt, work, type OldSession } from "./old-laptop.ts";
 import { ManagedProcess } from "./proc.ts";
 import { waitFor } from "./wait.ts";
@@ -21,6 +20,15 @@ export interface Wanted {
   /** Every session, the newest first. */
   sessions: Pick<OldSession, "id" | "project" | "more">[];
   tools: string[];
+  /** How many more count as tools that come, until Homebrew was asked what kind of app they are. */
+  unasked?: number;
+  /** Projects that get ready there (environment.md §11): their folders, and whether one is ready on the disk. */
+  ready?: { projects: string[]; is: (project: string) => boolean };
+}
+
+/** Whose tools count: an npm's or Homebrew's. */
+export interface HasTools {
+  tools(): Record<string, string>;
 }
 
 export interface Here {
@@ -30,10 +38,11 @@ export interface Here {
   tools: string[];
   /** Files of subagents that are not here yet. */
   rest: string[];
+  ready: string[];
 }
 
 /** What of `want` is on this computer's disk now. */
-export function here(c: Laptop, npm: Npm | null, want: Wanted): Here {
+export function here(c: Laptop, npm: HasTools | null, want: Wanted): Here {
   const has = c.spacePath === "" ? new Map<string, string>() : work(c.spacePath);
   const missing = new Set([...want.files].filter(([path, bytes]) => has.get(path) !== bytes).map(([path]) => path.split("/")[0] as string));
   const at = (s: Wanted["sessions"][number], path: string): boolean => existsSync(join((transcriptAt(c.claudeConfigDir, c.spacePath, s) ?? "/none.jsonl").replace(/\.jsonl$/, ""), path));
@@ -44,6 +53,7 @@ export function here(c: Laptop, npm: Npm | null, want: Wanted): Here {
     setup,
     tools: npm === null ? [] : want.tools.filter((t) => npm.tools()[t] !== undefined),
     rest: want.sessions.flatMap((s) => s.more.filter((p) => p.startsWith("subagents/") && !at(s, p)).map((p) => `${s.id}/${p}`)),
+    ready: want.ready?.projects.filter(want.ready.is) ?? [],
   };
 }
 
@@ -60,7 +70,8 @@ export function untrue(text: string, now: Here, want: Wanted): string[] {
   count("Projects", now.projects.length + 1, PROJECT_FOLDERS.length + 1);
   count("Sessions", now.sessions.length, want.sessions.length);
   count("setup", now.setup.length, null);
-  count("Tools", now.tools.length, want.tools.length);
+  count("Tools", now.tools.length, want.tools.length + (want.unasked ?? 0));
+  count("Projects ready", now.ready.length, want.ready?.projects.length ?? 0);
   const claims = (says: RegExp, what: string, ok: boolean): void => {
     if (says.test(text) && !ok) wrong.push(`${what}: ${JSON.stringify(now)}`);
   };
@@ -69,7 +80,10 @@ export function untrue(text: string, now: Here, want: Wanted): string[] {
   const all = now.projects.length === PROJECT_FOLDERS.length && now.sessions.length === want.sessions.length && now.setup.length === SETUP_ENTRIES.length;
   claims(GO_ON, "said too early that you can go on", goOn);
   claims(WORK_HERE, "said too early that the work is here", all);
-  claims(EVERYTHING, "said too early that everything is back", all && now.tools.length === want.tools.length && now.rest.length === 0);
+  const tools = now.tools.length === want.tools.length && now.ready.length === (want.ready?.projects.length ?? 0);
+  // What does not get ready by itself has a line of its own, and is no part of "that can come".
+  const said = want.ready !== undefined && /Everything that can come is back/.test(text);
+  claims(EVERYTHING, "said too early that everything is back", all && now.rest.length === 0 && (tools || said));
   return wrong;
 }
 
@@ -84,7 +98,7 @@ export class BackWatch {
   private readonly look: (text: string) => void;
   private readonly ask: () => Promise<string>;
 
-  constructor(c: Laptop, npm: Npm | null, want: Wanted, o: { program: string; logFile: string }) {
+  constructor(c: Laptop, npm: HasTools | null, want: Wanted, o: { program: string; logFile: string }) {
     let rest = "";
     this.look = (said) => {
       const at = Date.now();

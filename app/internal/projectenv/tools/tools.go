@@ -19,7 +19,7 @@ import (
 
 // Tool is one that stands ready.
 type Tool struct {
-	Name    string // "node", "python", "go", "pnpm", "yarn", "bun", "poetry", "pipenv"
+	Name    string // "node", "python", "go", "pnpm", "yarn", "bun", "poetry", "pipenv"; "uv" on a computer
 	Version string // exact
 	// Bin is the folder to put on the PATH, "" when the PATH has the tool already.
 	Bin string
@@ -31,7 +31,7 @@ type Tool struct {
 }
 
 // For returns the tools of a unit of the project at root in the order of the PATH, the language's own last: Node; Python;
-// Go; or a manager and Node. What the project's scripts could change is not trusted: a tool's sum is checked when it is
+// Go; or a manager and Node; on a computer uv before a Python. What the project's scripts could change is not trusted: a tool's sum is checked when it is
 // fetched, and only then. An error names the tool that is missing and leaves nothing half made.
 func For(ctx context.Context, m machine.Machine, root string, u needs.Unit) ([]Tool, error) {
 	ctx, stop := context.WithTimeoutCause(ctx, machine.ProjectToolLimitMs*time.Millisecond, errSlow)
@@ -44,6 +44,14 @@ func For(ctx context.Context, m machine.Machine, root string, u needs.Unit) ([]T
 		return nil, err
 	}
 	var t Tool
+	var before []Tool
+	if m.Computer != nil && u.Language == needs.Python { // a server has the image's uv
+		uv, err := uv(ctx, m)
+		if err != nil {
+			return nil, fmt.Errorf("uv: %w", err)
+		}
+		before, m = []Tool{uv}, m.With(uv.Bin)
+	}
 	switch u.Language {
 	case needs.Node:
 		t, err = node(ctx, m, u.Asked)
@@ -64,12 +72,12 @@ func For(ctx context.Context, m machine.Machine, root string, u needs.Unit) ([]T
 	case needs.Poetry, needs.Pipenv:
 		with, err = fromPyPI(ctx, m, root, u)
 	default:
-		return []Tool{t}, nil
+		return append(before, t), nil
 	}
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", u.Manager, err)
 	}
-	return []Tool{with, t}, nil
+	return append(before, with, t), nil
 }
 
 var errSlow = fmt.Errorf("it did not come in %d minutes", machine.ProjectToolLimitMs/60_000)
@@ -84,6 +92,14 @@ func toolPath(m machine.Machine, parts ...string) string {
 
 // cache is the place of a manager's store.
 func cache(m machine.Machine, manager string) string { return toolPath(m, "cache", manager) }
+
+// own is a variable that moves a manager's store there: none on a person's computer, whose own installs go on with the same one.
+func own(m machine.Machine, kv string) []string {
+	if m.Computer != nil {
+		return nil
+	}
+	return []string{kv}
+}
 
 // exact is a version that may stand in an address and in a path.
 var exact = regexp.MustCompile(`^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$`)

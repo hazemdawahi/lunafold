@@ -99,6 +99,7 @@ type deviceKinds struct {
 	mu      gosync.Mutex
 	kinds   map[string]contract.DeviceKind
 	fetched time.Time
+	listed  bool // the router answered the last time
 }
 
 func newDeviceKinds(st contract.Storage, clock contract.Clock, interval time.Duration) *deviceKinds {
@@ -111,6 +112,18 @@ func newDeviceKinds(st contract.Storage, clock contract.Clock, interval time.Dur
 
 // deviceListMinInterval bounds how often an unknown writer makes the syncer list devices again.
 const deviceListMinInterval = time.Minute
+
+// computer reports whether writer is one of the owner's computers; self is this device's id. known is false while the
+// router was not heard about it.
+func (d *deviceKinds) computer(ctx context.Context, writer, self string) (yes, known bool) {
+	if !strings.HasPrefix(writer, contract.IDPrefixDevice) {
+		return false, true
+	}
+	yes = !d.machine(ctx, writer, self)
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return yes, yes || d.listed
+}
 
 // machine reports whether writer is a machine device; self is this device's id.
 func (d *deviceKinds) machine(ctx context.Context, writer, self string) bool {
@@ -126,7 +139,7 @@ func (d *deviceKinds) machine(ctx context.Context, writer, self string) bool {
 		devices, err := d.lister.Devices(cctx)
 		cancel()
 		d.mu.Lock()
-		d.fetched = d.clock.Now()
+		d.fetched, d.listed = d.clock.Now(), err == nil
 		if err == nil {
 			for _, dev := range devices {
 				d.kinds[dev.DeviceID] = dev.Kind

@@ -62,6 +62,7 @@ type Options struct {
 	Review func(contract.Syncer) control.ReviewBackend
 	// Env is the process environment (CLAUDE_CODE_TMPDIR); nil uses os.Environ.
 	Env    []string
+	Ready  *ReadyOptions // nil: contract.ComputerReady decides
 	Timing engine.Timing
 	TuneWS func(*wsclient.Config)
 	// SpaceFS tells why a linked folder is not synced, "" when it is (D-190); nil: this system's
@@ -81,6 +82,8 @@ type Daemon struct {
 	servers *servers  // the owner's servers that this computer can stop and start
 	back    *comeback // what is back, on a computer that joined
 	tools   *tools
+	list    *computerList // what the owner's next computer gets ready with
+	ready   *ready        // the projects and Homebrew's tools, on a computer that joined
 
 	ports *portproc.Ports // the forwarded ports
 	logs  io.Writer       // the file of log, nil: a test's
@@ -209,6 +212,7 @@ func (d *Daemon) build() error {
 	}
 	d.makeValues(clock)
 	d.back, d.tools = openBack(d, clock), newTools(d, clock)
+	d.list, d.ready = newComputerList(d, clock), newReady(d, clock)
 	n, err := node.New(node.Config{Role: contract.DeviceLaptop, Version: o.Version, RouterURL: c.RouterURL, Components: o.Components,
 		DeviceID: c.DeviceID, Token: d.currentToken, OnUnauthorized: d.reloadToken, Secrets: []string{d.token},
 		StateDir: o.Paths.StateDir, AgentLogDir: filepath.Join(o.Paths.LogDir, "agents"), Executable: exe, ConfigDir: cfgDir,
@@ -218,8 +222,8 @@ func (d *Daemon) build() error {
 		OwnerModes:  func() []string { return config.OwnerModes(d.modes()) },
 		Overrides:   overrides(c), OnSettings: d.onSettings, Clock: clock, Logger: d.log, Warnings: d.warnings,
 		OnValuesChanged: d.values.Changed, Values: engine.Values{Send: d.values.Flush}, KeepOut: d.keepOut,
-		Powers:     func() []contract.PowerAdopted { return d.servers.powers() },
-		Restore:    d.back.forRouter,
+		Powers:  func() []contract.PowerAdopted { return d.servers.powers() },
+		Restore: d.back.forRouter, Spawn: d.ready.spawn,
 		HTTPClient: httpClient, OwnerIdle: ownerIdle, Timing: timing, TuneWS: o.TuneWS})
 	if err != nil {
 		return err
@@ -322,6 +326,22 @@ func (d *Daemon) serve(ctx context.Context, ln net.Listener) error {
 	backDone, toolsDone := make(chan struct{}), make(chan struct{})
 	go func() { defer close(backDone); d.back.run(runCtx) }()
 	go func() { defer close(toolsDone); d.tools.run(toolsCtx) }()
+	listDone := make(chan struct{})
+	go func() {
+		defer close(listDone)
+		if d.getsReady() {
+			d.list.run(toolsCtx)
+		}
+	}()
+	readyCtx, stopReady := context.WithCancel(runCtx) // so does an install
+	defer stopReady()
+	readyDone := make(chan struct{})
+	go func() {
+		defer close(readyDone)
+		if d.getsReady() {
+			d.ready.run(readyCtx)
+		}
+	}()
 	nodeDone := make(chan error, 1)
 	go func() { nodeDone <- d.Node.Run(runCtx) }()
 	var ports sync.WaitGroup
@@ -347,6 +367,7 @@ func (d *Daemon) serve(ctx context.Context, ln net.Listener) error {
 	}
 	d.log.Info("daemon stopping", "reason", reason)
 	stopTools()
+	stopReady()
 	go d.servers.endAll() // beside the last sync, which it must not hold up
 	d.Node.Engine.Sleep(contract.ContinuationShutdown, reason, d.sleepBudget())
 	cancel()
@@ -359,6 +380,8 @@ func (d *Daemon) serve(ctx context.Context, ln net.Listener) error {
 	<-serversDone
 	<-backDone
 	<-toolsDone
+	<-listDone
+	<-readyDone
 	d.agents.Close()
 	return nil
 }

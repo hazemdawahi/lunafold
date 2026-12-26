@@ -45,7 +45,7 @@ return best;
 }
 let docs;
 async function load() {
-const answer = await fetch('/docs/search.json?v=5234f61dfb');
+const answer = await fetch('/docs/search.json?v=3eaf7491a3');
 if (!answer.ok) throw new Error(String(answer.status));
 docs = (await answer.json()).map((page) => {
 const names = `${page.title} ${ALSO[page.url] ?? ''}`.toLowerCase();

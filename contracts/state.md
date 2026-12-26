@@ -291,6 +291,7 @@ makes a first copy wait.
 | `target` | string | symlink | raw link target as read by `readlink` (never followed, never tokenized) |
 | `deviceId` | string | yes | writer (`dev_…`, or `apw_…` for WebDAV, `wss_…` for the web page, `router`) |
 | `deviceName` | string | yes | writer display name |
+| `bytesFrom` | string | no | whose bytes these are, when the writer only renamed, copied or touched the file (§4.1); a writer as in `deviceId` |
 | `committedAt` | integer | yes | |
 | `conflictOf` | {`path`, `deviceName`, `at`}\|null | yes | set when this entry is a conflict copy (§8) |
 
@@ -326,7 +327,7 @@ Change (discriminated by `op`):
 
 | `op` | Fields | Semantics |
 |---|---|---|
-| `put` | `path`, `base`, `kind` (`file`\|`symlink`), `size`, `chunks` (file), `crc32` (file), `contentId`, `exec` (default false), `mtimeMs`, `target` (symlink), `conflictOf` (optional), `neverSyncOverride` (optional `true`, laptops only, §10.3) | create or replace a file or symlink; replacing a `dir` → `409 conflict` |
+| `put` | `path`, `base`, `kind` (`file`\|`symlink`), `size`, `chunks` (file), `crc32` (file), `contentId`, `exec` (default false), `mtimeMs`, `target` (symlink), `conflictOf` (optional), `neverSyncOverride` (optional `true`, laptops only, §10.3), `bytesFrom` (optional, see "Whose bytes a version has" below) | create or replace a file or symlink; replacing a `dir` → `409 conflict` |
 | `mkdir` | `path`, `base`, `mtimeMs`, `movedFrom` (optional path), `movedFromVersion` and `seenSeq` (optional, only with `movedFrom`) | create a directory, or with the `version` of a directory that is there write its entry again. `movedFrom`: where this folder was before it was renamed or moved, `movedFromVersion`: the version of its entry there, and `seenSeq`: the namespace seq the writer had applied (see "Folders that moved" below) |
 | `delete` | `path`, `base`, `recursive` (default false), `seenSeq` (optional integer ≥ 0, read with `recursive: true` only) | delete; a non-empty directory needs `recursive: true` → else `409 dir_not_empty`. With `seenSeq` a recursive delete leaves what was written after that seq (see "Folder deletes" below) |
 | `move` | `from`, `to`, `base` (on `from`), `toBase` (on `to`, default `{absent: true}`), `mtimeMs` (optional) | atomic rename of a file, symlink or whole directory subtree; dead properties move with entries; locks on the old paths are dropped. If `to` exists and `toBase` is not `absent`, the destination (with its whole subtree) is replaced in the same commit |
@@ -336,6 +337,14 @@ Change (discriminated by `op`):
 equal) \| `{ "absent": true }` (path must not exist) \| `{ "any": true }` (no precondition). Devices use `version` or
 `absent`; `any` only for restores, the config-class writes of a laptop from before D-390 (§13.7) and, with a router
 from before D-400, the `.git` authority overwrite (§12); every use is recorded.
+
+**Whose bytes a version has** (D-901). The writer of a version is who sent it, and that is not always who made it: a
+laptop that renames a file of a server, copies it or gives it another time writes a new version with the same bytes. So
+a laptop sends `bytesFrom` with a `put` when it knows a version with the same `contentId` that is not its own: that
+version's `bytesFrom`, else its `deviceId`. Of several the oldest counts, and a version that the laptop made itself
+before all others. The router keeps the field in the entry unless it names the writer, and a restore (§7) sets it from
+the version that it brings back. It proves nothing in favour of a writer: a reader trusts a version less for it, and
+never more. A device from before sends none, and a router from before leaves it out. Environment.md §11.3 reads it.
 
 **Folder deletes: a delete removes what its writer saw** (D-327, D-328). The `base` of a delete covers the deleted
 path only, and a directory's `version` does not change when its children change (§3). A writer that deletes a
@@ -1937,6 +1946,8 @@ ends.
   - A router from before D-880 answers `422 invalid_agent_path`. The laptop then uses the three old paths, as before.
   - A field of which the laptop can say nothing, since the program it comes from is not there or names nobody (agents.md
     §5), keeps the value of the list that it committed last.
+  - The tool list also has the computer's Homebrew tools, its runtimes and the lock files that it installed
+    (environment.md §11.1, §11.2, D-899). A reader leaves out an entry whose form it does not know.
 
 - **Before it sends anything** the laptop has read the stored index and knows its own `deviceId` (its first welcome).
   Until a device, laptop or machine, has read the index, it takes nothing of the shared and config classes for deleted.
@@ -2120,6 +2131,11 @@ project, a session or a setup, and until everything was back once. The first lap
   `redactions.json` and `skipped.json` (§13.7), unless this laptop has something at the same place; and npm tools
   (agents.md §5.1). Of more than two of one kind on one laptop only their number is told. What failed has one line with
   its one fix.
+- **Projects made ready, and Homebrew's tools** (environment.md §11, D-905). They count for
+  the third state alone: "your work is here" never waits for an install. `Tools` then has Homebrew's tools too, and
+  `Projects ready` stands under it. A project whose install failed or waits for the owner's Enter stays in "all" and has
+  its line, and so does not hold back "everything that can come". The time that is left is that of the downloads: with
+  only installs to come there is none, and a line says what installs now.
 - **The hub is asked beside the screen.** The names of sessions, the other devices and their environment files come from
   it at most every `restoreAskMs`. A view waits `restoreAskWaitMs` for that and then shows what it knows. `--watch` asks
   the daemon every `restoreScreenMs`. It waits `daemonStartingMs` for one that just started, and `daemonGoneMs` for one

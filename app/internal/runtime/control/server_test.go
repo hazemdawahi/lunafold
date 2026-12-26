@@ -10,7 +10,9 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"reflect"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -41,6 +43,8 @@ type fakeBackend struct {
 	power     []contract.PowerEventKind
 	online    []bool
 	pausedTo  time.Time
+	look      []LookItem
+	nots      []string // ids
 }
 
 func (b *fakeBackend) Status(context.Context) contract.DaemonStatus {
@@ -86,6 +90,29 @@ func (b *fakeBackend) SetMode(_ context.Context, m contract.Mode) (contract.Mode
 }
 
 func (b *fakeBackend) Back(context.Context) Back { return Back{Tools: "none"} }
+
+func (b *fakeBackend) BackLook(context.Context) []LookItem {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.look
+}
+
+func (b *fakeBackend) BackLookNot(_ context.Context, id string) error {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.nots = append(b.nots, id)
+	return nil
+}
+
+func (b *fakeBackend) BackLookYes(_ context.Context, id string) error {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if len(b.look) == 0 || b.look[0].ID != id {
+		return contract.NewError(contract.CodeConflict, "something of it changed")
+	}
+	b.look = b.look[1:]
+	return nil
+}
 
 func (b *fakeBackend) Sessions(context.Context) ([]contract.SessionSummary, error) { return nil, nil }
 
@@ -219,6 +246,44 @@ func TestPortsRoutes(t *testing.T) {
 		if err := c.ClosePort(ctx, port); !contract.IsCode(err, contract.CodeBadRequest) {
 			t.Errorf("close %d: %v", port, err)
 		}
+	}
+}
+
+// config.md §3: what waits for the owner's look, and his yes to one item.
+func TestBackLookRoutes(t *testing.T) {
+	h := (&Server{Backend: &fakeBackend{watchers: map[int]func(){}, wr: newRegistry()}}).Handler()
+	do := func(method, body string) *httptest.ResponseRecorder {
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, httptest.NewRequest(method, "/v1/back/look", strings.NewReader(body)))
+		return rec
+	}
+	if rec := do(http.MethodGet, ""); rec.Code != 200 || strings.TrimSpace(rec.Body.String()) != `{"items":[]}` {
+		t.Fatalf("nothing waits: %d %s", rec.Code, rec.Body)
+	}
+	if rec := do(http.MethodPost, `{}`); rec.Code != http.StatusBadRequest {
+		t.Fatalf("no id: %d", rec.Code)
+	}
+
+	e, ctx := start(t, false), context.Background()
+	item := LookItem{ID: "a1", Project: "shop", Why: "it waits.", Command: "npm ci", Scripts: []LookScript{{Name: "postinstall", Line: "node make.js"}},
+		Hosts: []string{"npm.example.com"}, Files: []string{"package.json"}, More: 2}
+	e.b.mu.Lock()
+	e.b.look = []LookItem{item}
+	e.b.mu.Unlock()
+	if items, err := e.client.BackLook(ctx); err != nil || !reflect.DeepEqual(items, []LookItem{item}) {
+		t.Fatalf("%+v %v", items, err)
+	}
+	if err := e.client.BackLookYes(ctx, "a0"); !contract.IsCode(err, contract.CodeConflict) || err.(*contract.Error).Status != http.StatusConflict {
+		t.Fatalf("a yes to what changed: %v", err)
+	}
+	if err := e.client.BackLookNot(ctx, "a1"); err != nil || !slices.Equal(e.b.nots, []string{"a1"}) {
+		t.Fatalf("a no: %v, %q", err, e.b.nots)
+	}
+	if err := e.client.BackLookYes(ctx, "a1"); err != nil {
+		t.Fatal(err)
+	}
+	if items, err := e.client.BackLook(ctx); err != nil || len(items) != 0 {
+		t.Fatalf("%+v %v", items, err)
 	}
 }
 

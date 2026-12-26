@@ -33,6 +33,43 @@ type Machine struct {
 	// Busy says whether something of this project runs here, an agent or a program that one left: then nothing that is there
 	// is made again. nil means yes.
 	Busy func() bool
+	// Computer makes the machine a person's own computer (§11.4); nil is a server.
+	Computer *Computer
+}
+
+// Computer is what is different on a person's own computer. The managers keep their own caches there, no database starts and
+// no .lunafold/setup.sh runs, and an install never works in the project's own folder.
+type Computer struct {
+	// Packages says what may be done for a unit now, by its folder and its manager, and makes the copy that the install works
+	// in. It is asked once for each unit, before the unit's tools come.
+	Packages func(ctx context.Context, folder, manager string) (Allowed, error)
+}
+
+// Allowed is what may be done for a unit on a computer.
+type Allowed struct {
+	// Copy is a folder with the project's files as an install may read them. Nothing but the install writes to it, and to the
+	// folder that it lies in. "" when no packages come now.
+	Copy  string
+	There bool // the packages are here already: only the tools come
+	// Whole: the copy has all files of the project, and the project's own part of the install runs. Else it has only what
+	// names the packages.
+	Whole bool
+	// Replace is asked at the end, when the new packages stand ready: whether those that are there make way for them. nil: no.
+	Replace func() bool
+	// NoScripts: the computer that has the packages runs no install scripts.
+	NoScripts bool
+	Bytes     int64     // the size of the packages on a computer that has them; 0: not known
+	At        time.Time // when that computer installed them; zero: the owner asked for them now
+}
+
+// With is m with dir first on the PATH of every program.
+func (m Machine) With(dir string) Machine {
+	run := m.Run
+	m.Run = func(ctx context.Context, c Command) error {
+		c.Path = append(append([]string{}, c.Path...), dir)
+		return run(ctx, c)
+	}
+	return m
 }
 
 // Command is one program. No secret goes into Args or Env, which every program of the same user can read: Stdin takes it.
@@ -75,6 +112,8 @@ type Step struct {
 	State  State
 	Why    string // of a failure: one line, at most ProjectWordsMax characters
 	Took   time.Duration
+	// Err is the failure itself, on a computer only: who asks tells a full disk from a program that failed.
+	Err error
 }
 
 // NoRoom is the refusal of a step that would leave less than the reserve free.

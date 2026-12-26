@@ -3,7 +3,7 @@
 // npm packages whose addresses stand in the lock files that this writes. Its Node is the one that runs the test, behind a
 // one-line script, and its npm is that Node's. Nothing leaves this machine.
 import { execFileSync } from "node:child_process";
-import { createHash } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
@@ -11,7 +11,8 @@ import { dirname, join } from "node:path";
 
 const VERSION = process.versions.node;
 const SYSTEM = `${process.platform}-${process.arch}`;
-const NPM = join(dirname(process.execPath), "..", "lib", "node_modules", "npm", "bin", "npm-cli.js");
+/** The npm of the Node that runs the test. */
+export const NPM = join(dirname(process.execPath), "..", "lib", "node_modules", "npm", "bin", "npm-cli.js");
 
 export class Downloads {
   /** Every address that was asked for, in order. */
@@ -19,6 +20,7 @@ export class Downloads {
   /** The packages that it answers for. */
   private readonly files = new Map<string, Buffer>();
   private held: Array<() => void> | null = null;
+  private holds = /./;
   private gone = false;
   private readonly server = createServer((req, res) => this.answer(req.url ?? "", res));
 
@@ -42,22 +44,30 @@ export class Downloads {
     return `http://127.0.0.1:${(this.server.address() as AddressInfo).port}`;
   }
 
-  /** package.json and package-lock.json of a project that needs one package, `name`, which says `word`. */
-  project(name: string, word: string): Record<string, string> {
-    const tgz = this.packed(name, "package", { "package.json": JSON.stringify({ name, version: "1.0.0", main: "index.js" }), "index.js": `module.exports = ${JSON.stringify(word)};\n` });
+  /**
+   * package.json and package-lock.json of a project that needs one package, `name`, which says `word`. `scripts` are the
+   * project's own, and `bytes` is how much more the package has, which does not pack.
+   */
+  project(name: string, word: string, more: { scripts?: Record<string, string>; bytes?: number | undefined } = {}): Record<string, string> {
+    const tgz = this.packed(name, "package", {
+      "package.json": JSON.stringify({ name, version: "1.0.0", main: "index.js" }),
+      "index.js": `module.exports = ${JSON.stringify(word)};\n`,
+      ...(more.bytes !== undefined && { "big.bin": randomBytes(more.bytes) }),
+    });
     const path = `/${name}/-/${name}-1.0.0.tgz`;
     this.files.set(path, tgz);
     const own = { name: "shop", version: "1.0.0", dependencies: { [name]: "1.0.0" }, engines: { node: `>=${VERSION}` } };
     const got = { version: "1.0.0", resolved: `${this.url}${path}`, integrity: `sha512-${createHash("sha512").update(tgz).digest("base64")}` };
     return {
-      "package.json": `${JSON.stringify(own, null, 2)}\n`,
+      "package.json": `${JSON.stringify({ ...own, scripts: more.scripts }, null, 2)}\n`,
       "package-lock.json": `${JSON.stringify({ name: own.name, version: own.version, lockfileVersion: 3, requires: true, packages: { "": own, [`node_modules/${name}`]: got } }, null, 2)}\n`,
     };
   }
 
-  /** From now on nobody gets an answer until `letGo`. */
-  hold(): void {
+  /** From now on nobody gets an answer until `letGo`, or nobody who asks for one of these addresses. */
+  hold(only = /./): void {
     this.held ??= [];
+    this.holds = only;
   }
 
   letGo(): void {
@@ -89,7 +99,7 @@ export class Downloads {
       res.destroy();
       return;
     }
-    if (this.held !== null) {
+    if (this.held !== null && this.holds.test(path)) {
       this.held.push(() => this.answer(path, res));
       return;
     }
@@ -98,7 +108,7 @@ export class Downloads {
   }
 
   /** A .tar.gz with these programs and files below the folder `top`. */
-  private packed(name: string, top: string, files: Record<string, string>): Buffer {
+  private packed(name: string, top: string, files: Record<string, string | Buffer>): Buffer {
     const dir = join(this.dir, name);
     for (const [path, text] of Object.entries(files)) {
       mkdirSync(dirname(join(dir, top, path)), { recursive: true });

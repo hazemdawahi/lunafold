@@ -310,7 +310,7 @@ node setup/dist/cli.js init --dev "$PWD" --folder ~/dev/my-app
 - No SSH to it? Add `--own-one-liner --image <ref>` to the first command, and follow the steps it prints.
 - Scan the QR code with your phone. If setup stops, run its command again. It goes on from there.
 - Another computer? Build Lunafold there too, then run `node setup/dist/cli.js join --dev "$PWD"`. Your files,
-  conversations, Claude setup and npm tools come. Sign-ins, `.env` values and Homebrew don't. Untried on real computers.
+  conversations, Claude setup, tools and packages come. Sign-ins and `.env` values don't. Untried on real computers.
 
 ## How it works today
 
@@ -474,8 +474,8 @@ Add a computer or a server with one command, then pick it for any session.
 2. Sign in to Cloudflare. To skip this step, tap **Use this line** on your phone, and run the line that it shows.
 3. On your phone, type the number that the computer shows, and confirm with your face, fingerprint or screen lock.
 
-Then it gets everything, also when your old one is off: `lunafold back` counts what is there. [Your projects get
-ready](https://lunafold-snowy.vercel.app/docs/environments.md) by themselves, the last one first. An agent uses the computer's own graphics card as it is.
+Then it gets everything, also when your old one is off: `lunafold back` counts it, and names what waits for you. [Your
+projects get ready](https://lunafold-snowy.vercel.app/docs/environments.md) by themselves, the last one first. An agent uses the graphics card that is there.
 
 ## A server
 
@@ -644,6 +644,8 @@ commit or push first.
   two weeks old when you set up Lunafold, everything that looks like a key is taken out.
 - **Your settings:** `CLAUDE.md` files, skills, plugins and the rest of your Claude Code setup, without secrets. A
   change on one computer reaches all your machines.
+- **A list of your tools:** the names, versions and sizes of your npm and Homebrew tools. Your next computer installs
+  them from it.
 
 Two computers changed different settings? Both changes stay. What one replaces on the other is kept there for 30 days, and
 `lunafold back --undo` puts it back.
@@ -696,6 +698,12 @@ server gets its databases too, and they start empty. You say yes once.
 [Add the computer](https://lunafold-snowy.vercel.app/docs/machines.md), and approve it on your phone. That one yes covers the rest: your projects come first,
 then your tools, each project's packages and its `.env` values. The project you used last is ready first.
 
+- **By itself:** the Node, Python or Go and the packages of each project you used in the last two weeks. On a Mac, also
+  your Homebrew tools. What the computer has already stays as it is. Rather not? Run `lunafold back --off`.
+- **One command:** `lunafold back` names what is left with its fix, such as Homebrew itself. Add `--look` to see what
+  waits for your Enter, such as an install script that a server changed.
+- **Yours to do:** sign-ins, databases, Docker, and apt packages on Linux.
+
 ## On a server
 
 1. Start a session there, or [move one there](https://lunafold-snowy.vercel.app/docs/sessions.md#change-the-machine), and ask for what you want.
@@ -712,7 +720,7 @@ hand goes into the project's `.lunafold/setup.sh`, and your next server runs tha
 
 | What | How it gets there |
 | --- | --- |
-| Tools | Global npm packages. Between two Macs or two Linux computers, also Homebrew or apt packages and languages. On servers, the project's Node, Python or Go |
+| Tools | Global npm packages, and the project's Node, Python or Go. Between two Macs, also Homebrew tools |
 | Packages | Installed from the project's lock file, such as `package-lock.json` |
 | `.env` values | Sealed on your computer for that one machine. Your hub can't read them |
 | Databases | On a server, Postgres and Redis start by themselves. Your agent sets up any other. On a computer, you start them |
@@ -885,16 +893,16 @@ back](https://lunafold-snowy.vercel.app/docs/recovery.md) says how to end its ac
 - Whoever gets into your hub or your unlocked phone can then use it on all your machines. Turn it off in the settings.
 - Your phone asks before a folder's hooks, MCP servers or packages run, unless Claude Code trusts that folder on your
   computer. It asks again when the command of a hook or MCP server is new or changed, but not for its script. For
-  packages and `.lunafold/setup.sh` it asks only once per project.
+  packages and `.lunafold/setup.sh` it asks only once per project. A new computer asks only about packages that none of
+  your computers installed, or that a server changed.
 - Text in a `CLAUDE.md` file or in Claude's memory can steer later replies, and every machine can change both. In Auto
   mode it can even allow a command, so your phone first asks you to trust the project.
 - A notification shows the project and the machine on your lock screen, but no command, file or reply. Your browser's
-  maker, such as Apple or Google, delivers it and can't read it. A browser keeps ringing after its sign-in ends. To stop
-  it, remove it in the web app's settings.
+  maker delivers it and can't read it. A browser rings on after its sign-in ends: remove it in the web app's settings.
 - Your hub can't open your `.env` values. But whoever takes it over runs your sessions, and an agent on any of your
   machines can read them there. Your next sign-in could also hand over the values of one project.
 - Keep `.env` files out of git. Its own copy in `.git/` syncs as it is, so your hub could read that one.
-- Any program that runs as you can read your computer's token.
+- Any program that runs as you, such as a package's install script, can read your files and your computer's token.
 - Erase a file in the web app, and Cloudflare can still bring it back for 30 days. So change a leaked key at its maker.
 - There's no outside audit yet. The rules are in [`contracts/auth.md`](https://github.com/hazemdawahi/lunafold/blob/main/contracts/auth.md).
 
@@ -1022,7 +1030,8 @@ itself full? [What it costs](https://lunafold-snowy.vercel.app/docs/costs.md) ha
 Address: https://lunafold-snowy.vercel.app/docs/troubleshooting.md
 
 Run `lunafold doctor` first: it checks your computer and prints a fix under each failed check. Shell can't find it?
-Open a new terminal, or use `~/.lunafold/bin/lunafold`.
+Open a new terminal, or use `~/.lunafold/bin/lunafold`. On a new computer, `lunafold back` names what waits, and its
+fix. No room? Finder also counts what macOS can delete.
 
 ```sh
 lunafold doctor
@@ -1046,8 +1055,7 @@ The web app says why, with the names of your machine and your folder. Fix the ca
 
 No SSH to your server? Sign Claude in on the server itself: `docker exec -it lunafold-machine lunafold agent login claude`.
 
-To check your server, run `lunafold machine` on your computer. If it's offline, look on the server, with `sudo` if
-needed:
+To check your server, run `lunafold machine` on your computer. Offline? Look on the server, with `sudo` if needed:
 
 ```sh
 docker ps --filter name=lunafold-machine
@@ -1106,7 +1114,7 @@ Most days you need two commands: `lunafold claude` to start Claude, and `lunafol
 | Command | What it does |
 | --- | --- |
 | `npx lunafold join my-workspace` | Adds another computer, by your workspace's name. Your phone shows the whole line |
-| `lunafold back` | On a new computer, counts what is back. `--watch` stays, and Enter opens your last session. `--undo` puts setup files back that another computer replaced |
+| `lunafold back` | Counts what is back on a new computer. `--watch` stays on, `--look` shows what waits for your Enter, `--undo` undoes another computer's setup change |
 | `npx lunafold add user@server` | Adds a server over SSH. Did it stop half way? Run it again, and it goes on |
 | `lunafold machines` | Lists your machines with their CPU, memory, disk, GPU and state |
 | `lunafold machine` | Your server's state, its Claude Code version and today's API cost |

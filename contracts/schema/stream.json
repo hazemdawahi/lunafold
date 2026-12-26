@@ -483,6 +483,7 @@
         "sessions": { "$ref": "#/$defs/RestoreCount", "description": "without those that run on another machine" },
         "setup": { "$ref": "#/$defs/RestoreCount" },
         "tools": { "$ref": "#/$defs/RestoreCount" },
+        "ready": { "$ref": "#/$defs/RestoreCount", "description": "the projects in use whose tools and packages are here (environment.md §11.6)" },
         "restBytes": { "type": "integer", "minimum": 0, "description": "subagent files still to come" },
         "leftMs": { "type": "integer", "minimum": 0, "description": "until everything is back; absent without a steady speed" },
         "last": {

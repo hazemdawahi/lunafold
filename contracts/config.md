@@ -37,6 +37,7 @@ limit used anywhere in Lunafold is defined in **§9 Defaults** and nowhere else;
 | `remoteSessionModes` | array of string | no | agent mode ids; default `DEFAULT_REMOTE_SESSION_MODES` = `["default", "acceptEdits", "plan"]` | Modes this laptop takes for sessions created or switched from the web (`session.create`, `session.set_mode`); other modes are refused with `mode_not_allowed` (modes.md §6, SEC-6). `DEFAULT_SESSION_MODE` (`default`) is always taken; a mode of `NEVER_REMOTE_SESSION_MODES` (`auto`, `bypassPermissions`, `dontAsk`) is left out, with no warning (D-342). `auto` and `bypassPermissions` need the owner's yes (auth.md §4.5): with this field absent the laptop then takes both, with a list of its own only the ones the list names, so a list without them, an empty one too, keeps them off this laptop (D-374). The daemon reads the list again at every `session.create`, `session.set_mode`, grant and prompt: one that is written while it runs counts from the next of these on and ends the picks it no longer names (modes.md §6.1). A machine takes `DEFAULT_REMOTE_SESSION_MODES`, and both with the yes. Changed only on the laptop. |
 | `overrides` | object | no | keys = defaults names from §9 marked "laptop-overridable" | Local overrides; unknown keys ignored with a warning. |
 | `npmTools` | boolean | no | default `true` | `false`: this laptop installs no npm tool of the owner's other laptops (agents.md §5.1). It is read again before each look, so a change needs no restart. |
+| `getReady` | boolean | no | default `true` | `false`: this laptop installs neither Homebrew's tools nor projects' tools and packages (environment.md §11). It is read every `computerLookMs`, and a change to `false` ends what runs. `lunafold back --off` writes it, and `lunafold back --on` takes it away. |
 
 Other files in `~/.lunafold/` (all 0600 unless noted):
 
@@ -54,6 +55,11 @@ Other files in `~/.lunafold/` (all 0600 unless noted):
 | `state/keep-sessions.json` | A2 | That Lunafold told the agent to keep old conversations, and the number that stood there before (agents.md §4.7). |
 | `state/back.json` | A3 | How far this laptop is with getting everything back: `new`, `coming` or `done` (state.md §13.8). A laptop that had a state before this file came is `done`. |
 | `state/tools.json` | A3 | The npm tools that were on this laptop, so that one its owner removes does not come back, and the tries of those that are not here yet (agents.md §5.1). |
+| `state/ready.json` | A3 | On a laptop that joined: its projects and Homebrew's tools, how far each is, the tries, and the owner's yes or no to what waited, by its digest (environment.md §11). Without this file nothing is installed. |
+| `state/installed.json` | A3 | The proofs of installs on this laptop, with the size and time of what was read, so that only a change is read again (environment.md §11.2). Losing it costs one more look. |
+| `state/project/` (0700), `logs/project/` (0700) | A3 | Records, locks and logs of the projects that this laptop got ready (environment.md §3.1, §11.4). |
+| `ready/<random>/<project>` (0700) | A3 | The copy of a project that an install works in, deleted after it (environment.md §11.3). The folder is emptied at each start. |
+| `tools/<name>/<version>/`, `tools/path/<project>/<tool>` | A3 | Node, Python, Go, uv and the managers for those projects, and the links that a `PATH` names (environment.md §11.4). |
 | `kept/<agent>/` (0700) | A2 | The files of the setup that another laptop's version replaced or removed here, for `setupKeptDays`: a folder for each time, and an index (state.md §13.7). Never synced. |
 | `tooling/devices/<deviceId>.json` | A2 | The tool lists of the owner's other laptops (state.md §13.7). |
 | `state/power.json` | A3 | The servers this laptop may stop and start with a provider's own tool: ids, the tool's path, the name of its sign-in; never a credential (power.md §5.2). |
@@ -126,7 +132,9 @@ as with the Keychain. Who signs in to the PC over SSH has no credentials there: 
 | `GET /v1/status` | CLI, tray | — | `DaemonStatus` (below) | Snapshot. |
 | `GET /v1/events` | tray, CLI `status --watch` | — | `text/event-stream`; events `status` (data = DaemonStatus) | Pushed on change, at most every `deviceStatusMinIntervalMs`. |
 | `PUT /v1/mode` | CLI | `{ "mode": "auto"\|"laptop"\|"cloud" }` | `ModeResponse` `{ "mode", "changedAt" }` (the router's answer, files-api.md §14) | Forwards `PUT /v1/mode` to the router with the device token. It moves no session (modes.md §1); `lunafold mode` says so in one line. |
-| `GET /v1/back` | CLI `lunafold back`, `lunafold status` | — | `{ "restore": RestoreReport\|null, "facts"?, "tools"?: string }` | What is back on a laptop that joined (state.md §13.8): the report of stream.md §7.6, the facts that `lunafold back` draws from (`app/internal/runtime/restore`, private to the binary), and one line on the npm tools that are not here. `restore` is null, without `facts`, when everything was back before this daemon started, and on a laptop that did not join. It answers within `restoreAskWaitMs` and a moment, also with the router away. |
+| `GET /v1/back` | CLI `lunafold back`, `lunafold status` | — | `{ "restore": RestoreReport\|null, "facts"?, "tools"?: string, "notes"?: [{ "text", "fix"?, "extra"? }], "terminal"?: Terminal, "terminals"?: [Terminal], "now"?: [{ "what", "since": ms }] }` | What is back on a laptop that joined (state.md §13.8): the report of stream.md §7.6, the facts that `lunafold back` draws from (`app/internal/runtime/restore`, private to the binary), and one line on the npm tools that are not here. `restore` is null, without `facts`, when everything was back before this daemon started, and on a laptop that did not join. `notes` are the lines of environment.md §11.6, `terminal` = `{ "project", "tool", "line", "dir" }` the line for a terminal, `terminals` those of all projects, and `now` what installs; all of them also then. It answers within `restoreAskWaitMs` and a moment, also with the router away. |
+| `GET /v1/back/look` | CLI `lunafold back --look` | — | `{ "items": [{ "id", "project", "why", "command"?, "yours"?: bool, "scripts"?: [{ "name", "line" }], "hosts"?: [string], "files"?: [string], "more"?: int }] }` | What waits for the owner's Enter or failed, one item for each project or tool (environment.md §11.6). `id` is the digest of all that the item shows and of the bytes that would run. `yours`: a yes runs nothing here, the command is for his own terminal. `hosts`: where packages come from beside the usual registries. |
+| `POST /v1/back/look` | CLI `lunafold back --look` | `{ "id", "not"?: bool }` | `{ "ok": true }` | His yes to that item: it runs now. With `not` his no: it is not said again until something of it changes. `409 conflict` when something of it changed since, and nothing runs. |
 | `GET /v1/sessions` | CLI | — | `{ "sessions": [SessionSummary] }` (stream.md §7.1) | Router view merged with local attachment info. |
 | `POST /v1/hooks/{Event}` | `lunafold hook <Event>` | the raw hook input JSON Claude Code wrote to the hook's stdin | `HookReply` (below) | `Event` is the Claude hook event name (agents.md §4). |
 | `POST /v1/wrapper` | `lunafold claude` | `WrapperHello` (below) | `{ "wrapperId": "wrp_<ulid>" }` | Registers a PTY wrapper. With a `sessionId` (`--resume`), the daemon first asks the router for the lease (`lease.request {local_resume}`): `409 lease_held` (and `409 mode_forbids` from an older router) come back as the error body (the wrapper then offers "Switch to laptop", agents.md §4.5); `404 session_not_found` registers the wrapper anyway (a session the router does not know yet). With `stopped` (a wrapper registering again) it asks no lease. |
@@ -155,11 +163,13 @@ store and may run without it; its store then refuses every access), trusts the P
 `LUNAFOLD_TEST_CA_FILE` besides the system roots, serves the test routes above, starts no power source (IOKit, logind,
 the freeze watch) and claims `sleep_events` as a Mac does, and lets `POST /v1/test/network {online: false}` fail every
 router HTTP call; `lunafold version --json` lists `testHooks` only then. Without `LUNAFOLD_TEST_HOOKS=1` the other two
-variables are ignored with a warning. Four more count only with it: `LUNAFOLD_TEST_BOOT_ID` (stream.md §4.1),
+variables are ignored with a warning. Six more count only with it: `LUNAFOLD_TEST_BOOT_ID` (stream.md §4.1),
 `LUNAFOLD_TEST_SLOW_INSTALL_MS`, how long a runner's install of agent software takes where it installs none (a slow
 install, machine.md §1.7), `LUNAFOLD_TEST_IDLE_PULL_MS`, which replaces both gaps between the pulls of a machine without
-work (stream.md §7.6) by its milliseconds, and `LUNAFOLD_TEST_PROJECT_URL`, with which a runner that is no server makes
-projects ready (environment.md §10) and gets each `https://<host>/<path>` from `<url>/<host>/<path>`.
+work (stream.md §7.6) by its milliseconds, `LUNAFOLD_TEST_PROJECT_URL`, with which a runner that is no server makes
+projects ready (environment.md §10) and gets each `https://<host>/<path>` from `<url>/<host>/<path>`, and which does the
+same for a laptop's daemon and environment.md §11, and two for that daemon: `LUNAFOLD_TEST_HOMEBREW`, the folder of a
+Homebrew (without it there is none), and `LUNAFOLD_TEST_PROJECT_DISK`, as how many bytes each one of the disk counts.
 
 **Sessions of our own.** A session of our own is one that Lunafold starts and shows itself: its agent runs under the
 daemon or the runner, and a page writes to it. One variable says whether there are any: `LUNAFOLD_SESSIONS`. Exactly
@@ -1308,6 +1318,20 @@ the value is the same on both plans.
 | project | `projectSetuptools` | 82.0.0 | | P | A3 | the setuptools in a `.venv` up to Python 3.11 is older than this (environment.md §5) |
 | project | `projectPipenv` | 2024.4.1 | | P | A3 | pipenv (environment.md §4) |
 | project | `gitAuthorMaxBytes` | 256 | | L | A2, A3 | a longer name or address of git's author is left out (agents.md §5) |
+| project | `projectUv` | 0.14.0 | | P | A3 | the uv that a computer fetches (environment.md §11.4); the image has the same one |
+| project | `computerProjectDays` | 14 | | L | A3 | a new computer gets the projects ready that had a session or a change within this many days (environment.md §11.5) |
+| project | `computerListMs` | 300000 | | L | A3 | how often a computer looks at the times of Homebrew's folders, of the runtimes and of what its managers wrote last (environment.md §11.1) |
+| project | `computerLookMs` | 10000 | | L | A3 | how often a new computer looks while files or lists are on their way, and whether something changed that it reads, such as `getReady` (environment.md §11.5) |
+| project | `computerInstallQuietMs` | 60000 | | L | A3 | a computer looks at the packages of a project once nothing changed them for so long (environment.md §11.2), and says of a half install that it did not end no sooner (§11.3) |
+| project | `computerListNamesMax` | 500 | | L | A3 | formulae, casks, taps and runtimes in a computer's list, of each (environment.md §11.1) |
+| project | `computerRecordsMax` | 200 | | L | A3 | installed lock files in it, the newest installs first (environment.md §11.2) |
+| project | `computerInstallRoomPercent` | 150 | | L | A3 | the room that an install needs, as a share of its size on the computer that has it (environment.md §11.5) |
+| project | `computerInstallsMax` | 2 | | L | A3 | installs at the same time on a computer with at least `computerInstallsCpus` processors and `computerInstallsMemory` of memory; else one (environment.md §11.5) |
+| project | `computerInstallsCpus` | 8 | | L | A3 | see `computerInstallsMax` |
+| project | `computerInstallsMemory` | 16000000000 | | L | A3 | bytes; see `computerInstallsMax` |
+| project | `computerCopyFileMaxBytes` | 52428800 | | L | A3 | a larger file of a project is left out of the copy that an install works in (environment.md §11.4) |
+| project | `homebrewInstallTimeoutMs` | 1800000 | | L | A3 | the longest that one call of `brew install` may take (environment.md §11.5) |
+| project | `homebrewIdleMs` | 600000 | | L | A3 | a call of `brew` that writes nothing and hardly uses a processor for so long is ended (environment.md §11.5) |
 | copies | `copyGitMinVersion` | 2.38.0 | | L | A3 | the git that own copies need: `git merge-tree --write-tree` came with it (copies.md §4) |
 | copies | `copyNameMaxChars` | 40 | | L | A3 | a copy's name, in its folder and its branch (copies.md §2) |
 | copies | `copyIncludeFileMaxBytes` | 1048576 | | L | A3 | the largest value file, such as `.env`, that a new copy gets without a `.worktreeinclude` (copies.md §3) |

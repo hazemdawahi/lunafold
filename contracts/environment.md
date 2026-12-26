@@ -1,12 +1,14 @@
 # A project's environment: what it needs, and how a machine gets it
 
 Implemented by: A3 (`app/internal/projectenv/`, `app/internal/runtime/engine/ready.go`,
-`app/internal/runtime/runner/project.go`), C1 (the image). Decisions: DECISIONS.md §80 and §99. What of it is on the wire
-stands elsewhere: the group `setup` of a `TrustItem` and the key of its lines (stream.md §7.5, §8.4), and `git` of the
-tool manifest (agents.md §5).
+`app/internal/runtime/runner/project.go`; for a computer `app/internal/runtime/homebrew/` and
+`app/internal/runtime/daemon/ready.go`), C1 (the image). Decisions: DECISIONS.md §80, §90 and §99. What of it is on the
+wire stands elsewhere: the group `setup` of a `TrustItem` and the key of its lines (stream.md §7.5, §8.4), `git` of the
+tool manifest (agents.md §5), and `ready` of a `RestoreReport` (stream.md §7.6).
 
-§2 to §7 are what a machine can do for a project, §10 is when it does it. The Go constant `contract.ProjectReady` switches
-all of §10 on or off, and it is on. Tool setup (agents.md §5) stays as it is.
+§2 to §7 are what a machine can do for a project, §10 is when it does it, and §11 is what a person's own computer does of
+it. The Go constant `contract.ProjectReady` switches all of §10 on or off, and `contract.ComputerReady` does the same for
+§11. Both are on. Tool setup (agents.md §5) stays as it is.
 
 ## 1. Goal and promises
 
@@ -206,8 +208,10 @@ same step, down to `projectPythonOldest`. The step's name then has it: "Packages
 
 An archive is fetched, checked, and its names and links are looked at (no `..`, no absolute path, no link out of the
 folder, at most `projectArchiveUnpackedBytes`) before the agents' user unpacks it to a name beside the place and renames
-it. A download that is cut, or brings nothing for `projectFetchIdleMs`, goes on where it stopped, until
-`projectFetchTries` tries in a row brought nothing. A failure leaves nothing.
+it. Before the rename its files are on their disk. No other volume is flushed for that: on a Mac, whose `sync` takes all
+of them and waits for one that does not answer, each file is flushed by itself. A download that is cut, or brings nothing
+for `projectFetchIdleMs`, goes on where it stopped, until `projectFetchTries` tries in a row brought nothing. A failure
+leaves nothing.
 
 ## 5. Packages
 
@@ -340,8 +344,8 @@ They stand in config.md §9, in the rows of `project`. The code reads them in `a
 
 ## 10. When a machine does it (`contract.ProjectReady`)
 
-Only a machine does any of this, and only one whose runner is root and whose provider is not `local`. On a computer
-nothing is looked at, installed or started, and the agent's `PATH` stays the owner's.
+Only a machine does any of this, and only one whose runner is root and whose provider is not `local`. A computer has rules
+of its own (§11): there no message waits, no database starts, and no `.lunafold/setup.sh` runs.
 
 **The project of a session** is the git repository that holds its folder (values.md §1), else the folder itself. The
 space's own folder is a project only when it is a repository. A project for which `Look` finds no unit, no service and no
@@ -519,3 +523,321 @@ It syncs like any file of the project, so a server can change it. **Only a machi
 device change it, a web session only after a fresh step-up, and an app password never (state.md §10.4). No program of
 Lunafold's runs it on a computer, and none may before a computer holds a server's change to it for the owner's review: a
 file that an agent wrote on a server must not run where the owner's keys are.
+
+## 11. On a person's own computer (`contract.ComputerReady`)
+
+A computer that joins (state.md §13.8) gets the owner's tools and makes his projects ready, by itself: the Node, Python
+or Go that a project asks for, the packages of exactly the lock file that another computer of his installed, and on a
+Mac his Homebrew tools. Every computer writes down what the next one needs (§11.1, §11.2). Six promises hold for all of
+it:
+
+1. **Never as an administrator.** No `sudo`, no password. Lunafold does not install Homebrew either.
+2. **No lock file that none of his computers installed,** before he looked at it.
+3. **Nothing that a server wrote decides what comes, or runs,** before he looked at it. An install reads a copy that
+   nothing else can change, and each file in it that a package manager or a package reads has, byte for byte, what a
+   computer of his wrote (§11.3).
+4. **What is there stays,** until he says otherwise. Nothing is upgraded or removed, and no shell profile is changed.
+5. **The disk's reserve stays free** (data.md §5.5), also while an install runs.
+6. **It can be stopped at any moment,** and a stop leaves no half folder.
+
+A Linux computer gets projects ready and has no list of system packages. A Windows PC does neither yet: the parts of §3
+to §6 are not built for it. No database, no Docker and no `.lunafold/setup.sh` on any computer.
+
+**What no rule here can promise:** the install script of a package runs as the person, as it did on the computer that
+has the package. It can read what he can read.
+
+### 11.1 The list of a computer
+
+Three optional fields of its tool list, `config/devices/<deviceId>/manifest.json` (agents.md §5, state.md §13.7):
+
+| Field | What it has | Read from |
+|---|---|---|
+| `homebrew` | `formulae` and `casks` that the owner asked for, and `taps`, without Homebrew's own | Homebrew's folder on a Mac |
+| `runtimes` | the Node, Python, Bun and Rust in the home folder, each with its version and its manager | the managers' folders |
+| `installed` | the lock files that this computer installed | §11.2 |
+
+- **Names, versions and sizes, never a command,** a path of the home folder or a setting. The forms are in `agents.json`
+  and `contract.ToolingManifest.Clean`. The writer and the reader both leave out what has another form and what is past
+  `computerListNamesMax` or `computerRecordsMax`. A name begins with a letter or a digit and has no slash, so it cannot
+  be an option or another tap. The reader builds each command itself.
+- **Where Homebrew is:** `/opt/homebrew`, on an Intel Mac `/usr/local`, when `bin/brew` is there. No login shell and no
+  `PATH` is asked. A computer without Homebrew has no `homebrew`, and neither has any Linux computer or Windows PC.
+- **It is read from files alone,** so no list starts `brew`. A formula is a folder in `Cellar` whose newest version has
+  an `INSTALL_RECEIPT.json` with `installed_on_request`, which also names its tap. A cask is a folder in `Caskroom` with
+  the same in `.metadata/INSTALL_RECEIPT.json`; a receipt that does not say it counts as asked for. A tap is a folder
+  `Library/Taps/<user>/homebrew-<name>`, on an Intel Mac below `/usr/local/Homebrew`. What cannot be read is left out.
+- **The runtimes:** `versions/node/` of nvm (`NVM_DIR`, else `~/.nvm`); `node-versions/` of fnm (`FNM_DIR`, else its
+  folder in `~/.local/share` or `~/Library/Application Support`); `~/.volta/tools/image/node/`; uv's Pythons;
+  `~/.bun/bin/bun` and each `~/.rustup/toolchains/*/bin/rustc`, which are asked with `--version` when their file
+  changed.
+- **When:** at the start, and every `computerListMs` when the time of one of these folders changed. Only what changed is
+  read again. `bytes` are the sizes of the files, rounded up to a whole megabyte (1,000,000), so a small change is no
+  news. The list goes up with the class's other changes (state.md §13.7).
+- **The runtimes are not installed on the next computer:** a project gets its own (§11.4). They are there to be read.
+
+### 11.2 The proof of an install
+
+`installed` has one entry for each lock file whose packages lie on this computer's disk, as the manager's own record
+shows. **Without a proof there is no entry.** The computer looks at each unit (§2) of the projects in its spaces,
+whoever installed it, when the file that the manager writes last has changed, and neither it nor the lock file was
+written in the last `computerInstallQuietMs`, so no install runs. It reads only, but for uv.
+
+| Manager | What it keeps | It proves the lock file when |
+|---|---|---|
+| npm | `node_modules/.package-lock.json` | each package in it is in the lock file with the same `version`, `resolved` and `integrity`. One that is missing is `optional`, and it is for another system, or no package that is there names it, or its own install failed: npm takes it away again then and says nothing. That is so when it has an install script and npm wrote the lock file in the same install, at most `computerInstallQuietMs` before its record |
+| pnpm | `node_modules/.pnpm/lock.yaml`, a copy of the lock file | both have the same bytes, and `node_modules/.modules.yaml` names all three kinds of packages as included |
+| yarn 1 | `node_modules/.yarn-integrity` | its `lockfileEntries` are the patterns of `yarn.lock` with the same addresses and sums, and its `flags` are empty |
+| uv | nothing about the lock file | `uv.lock` did not change on this disk after the newest package came, and uv says two things offline: `uv sync --check --frozen --inexact` ends with 0, and an install into an empty folder (`--dry-run`) would download nothing. So its own store has each archive by the sum of the lock file. The uv is Lunafold's or the owner's own; without one there is no proof |
+| yarn 2 and later | `.yarn-state.yml`, without sums; its settings are in `.yarnrc.yml`, which never syncs (state.md §10.3) | never: no other computer could install it the same way |
+| Bun | nothing; its dry run says the same for a whole folder and a broken one | never |
+| pip, Poetry, Pipenv | no lock file, or nothing about it | never |
+| Go | the packages are not in the project, and Go checks each against `go.sum` | none is needed: a build fetches them |
+
+Both questions to uv have `--no-install-local --no-python-downloads --no-config`, and `--index=` for each registry that
+the lock file names, since uv finds an archive in its store only by a registry that it was told.
+
+**No proof either:**
+
+- an install without the development packages, of one part of a workspace, or from another lock file;
+- a `node_modules` in which another manager wrote later;
+- packages that came with the files: the index has a file in their folder;
+- a server wrote a file that an install reads (`Unit.Reads`, §6), and it came to this disk after the install;
+- packages that Lunafold installed here without the project's own part (§11.3). Those of a whole install of its own
+  count as the owner's.
+
+The fields: `lock` is the path in the space, `sha256` that of its bytes, `at` the time of the file that the manager
+wrote last. `reads` is the SHA-256 of one line for each other file of `Unit.Reads`, by name: the name below the unit's
+folder, a blank, the SHA-256 of what an install reads of it (§6) or `-` when it is not there, a line feed. `runtime` is
+the Python of the `.venv`, for the others this computer's Node. `system` is this computer's, such as `darwin/arm64`.
+`noScripts` is there and true when the owner switched the install scripts of packages off: with `ignore-scripts` in an
+`.npmrc`, or when pnpm notes that it did not build some. `bytes` is the size of the `node_modules` folders or the
+`.venv`.
+
+**`seq`** is a commit after which no file that a server wrote was here at the install: the newest commit that this
+computer had applied, or, when files of a server came to this disk after `at`, one less than the oldest of these. After
+a whole install by Lunafold it is at most the commit whose files that install had.
+
+**An entry stays** while its lock file is there, also when that has other bytes now, as after a switch of the branch,
+until the next proof at the same path. Past `computerRecordsMax` the oldest installs go.
+
+### 11.3 What may be installed by itself
+
+A lock file pins packages and nothing else. What an install does is also decided by the project's other files: the
+settings of its manager, patches, its own `preinstall`, `install`, `postinstall` and `prepare`, a `.pnpmfile.cjs`, and
+each file that one of these calls. No list of names can have them all. So an install never works in the project's
+folder. It works in a copy, and the daemon decides by the bytes of that copy.
+
+**Whose bytes a file has.** The index has the writer of each entry (`deviceId`) and its commit (`version`), and for
+bytes that the writer only moved, copied or touched also the device that made them (`bytesFrom`, state.md §3). A file is
+**a server's** when one of the two is no computer of the owner: a server, an app password, the web app, or a device that
+nobody knows. A change that he pulled with git on a computer is that computer's. No clock is compared. A version that
+waits for his review is not on the disk and does not count. Names are compared as a disk does it: most Macs open a
+server's `PNPM-WORKSPACE.YAML` as `pnpm-workspace.yaml`.
+
+**The copy** is `~/.lunafold/ready/<random>/<name of the project's folder>`, for the person alone. The daemon makes it
+of the index's entries: each file gets the entry's name as this disk has it, and must have the entry's bytes, or the
+install waits for the next look. A file that never syncs, such as `.npmrc`, is this computer's own and comes from the
+project's folder. The copy has an empty `.git`, so that a program in it finds no repository above it. There are two
+kinds:
+
+| | What it has | What runs |
+|---|---|---|
+| **The packages alone** | the files that the install reads, and no other. Each `package.json` keeps the fields that name packages and loses all scripts. What a package of the workspace gives as a program is an empty file, for its link | the packages' own install scripts |
+| **The whole install** | every file of the project that the index has, but for `node_modules`, `.venv` and files over `computerCopyFileMaxBytes` | the manager's own command, with the project's own scripts |
+
+**The packages come by themselves** when all of these are true:
+
+1. An entry (§11.2) of another computer has the path, the `sha256` and the manager of the lock file, and the index was
+   read up to its `seq` at least. Of several computers one is enough.
+2. No file that the install reads is a link. A project whose folder is a link, or lies behind one, is left out here and
+   in §11.1: the index has its files under other names.
+3. No server changed one of them after `seq`. In a Node unit a server may have changed fields that no install reads:
+   then the files still have the entry's `reads`. That is not enough for a version in `volta`, which `reads` leaves out,
+   or for a file that never syncs.
+4. A lock file that a server wrote before that install counts only on the entry's `system`: on another one the install
+   takes packages that no computer of the owner had.
+5. Each package has its checksum in the lock file, and for uv an archive that is ready (a wheel). A git address has
+   none, and what must be built takes its tools from the registry as it is today.
+6. For the packages alone: none of them is a folder, an archive or a patch of the project. uv leaves those out.
+
+**The whole install runs by itself** when 1 to 5 are true and no file of the project was changed by a server after
+`seq`. **Else the project waits,** and one line says for what (§11.6). While the index or the lists of the other
+computers are still on their way, nothing is said.
+
+**The owner's yes** (§11.6) is for the bytes that he was shown: the SHA-256 of what each install of the project reads,
+its own scripts as they stand, and the name, bytes and mode of each file that a server wrote. It allows the whole
+install of exactly these, also in place of packages that are there, and the copy is asked again before anything runs. It
+is forgotten once the project is ready.
+
+**A folder that is there** is one of these, by the manager's own record:
+
+| It is | What happens |
+|---|---|
+| good, or nobody can say (Bun, pip) | nothing: it is ready |
+| the same, and Lunafold left the project's own part out | the whole install runs in its place once it may, else that part waits |
+| older than the lock file, or an install that did not end | it waits. While its owner's own install runs, nothing is said: so long as something was put into the folder in the last `computerInstallQuietMs` |
+| gone, and was here once | it waits: the owner deleted it |
+| with a file in it that a server wrote, or a link that a server made | it waits |
+| a link of the owner's own | nothing: it is ready |
+
+### 11.4 The same code as on a server
+
+`projectenv.Make` does the work here too, by §2 to §6. `Machine.Computer` is the one option that makes the difference;
+it is nil on a server.
+
+| | On a server | With `Machine.Computer` |
+|---|---|---|
+| programs run | as the agents' user | as the person, each in a session of its own, so that none can ask at a terminal. The first `sudo` on their `PATH` only fails, since Touch ID asks without a terminal |
+| what they see | §3 | `HOME`, `LANG`, the proxies, and the person's `PATH` without the folders that sync and without relative ones, with Homebrew's programs at its end; no `LUNAFOLD_*` and no key of an agent |
+| `<LUNAFOLD_DATA>` | the volume | `~/.lunafold`; `node_modules/` and `.venv/` are in the project |
+| stores and caches | in `tools/cache/`, emptied when room lacks | the managers' own, so that the person's own `pnpm install` goes on with the same folder; never emptied |
+| uv | the image's | `projectUv`, fetched from its maker's release and checked with the SHA-256 in the code |
+| services, `setup.sh` | yes | never |
+| which packages | every unit's | `Computer.Packages` says it once for each unit, and makes the copy: the packages alone or the whole install, and their size |
+| where an install works | in the project | in the copy, and nothing of Lunafold asks git about the project |
+| the command | §5, without the scripts of the project | what the owner would type: `npm ci`, `pnpm install --frozen-lockfile`, `yarn install --frozen-lockfile`, `uv sync --frozen`, and after his yes those of the other managers |
+| Go | `go mod download` | the tool alone |
+| a folder that is there | §6 | makes way only after the owner's yes, and only when it is still the one that he was asked about. The yes is for the folders in a workspace's packages too |
+
+- **Into the project** come whole folders, each with one rename: first those of a workspace's packages, the unit's own
+  last. When one cannot move, those before it go back. When the project is on another disk, the folder is copied beside
+  its place first, under a name that never syncs (`.lunafold-tmp-…`, state.md §10.2). What the project's own scripts
+  made elsewhere in the copy, such as a client from a schema, comes along where the project has nothing of that name.
+  What they changed in its files stays behind.
+- **A project's manager** (pnpm, Yarn, Bun, Poetry, Pipenv) comes only when its packages may come, or are there and no
+  server wrote a file that their install reads.
+- **`noScripts` of the entry** switches the packages' install scripts off here too.
+- **uv** makes the `.venv` with `--relocatable`. What lies in the project itself comes with the whole install alone; the
+  tools to build it are none that is newer than the entry's `at` (`UV_EXCLUDE_NEWER`).
+- **When the project's own part fails,** the packages come without it, and a line says so. It is tried again when a file
+  that the install reads changed, or after the owner's yes.
+- **A version that no file names** is the newest release of the entry's `runtime`: its major version of Node, its minor
+  version of Python.
+- **A Mac without Apple's command line tools** has a `git`, a `python3` and a `cc` that only open a window. So while
+  `xcode-select -p` finds none, programs get `DEVELOPER_DIR=/var/empty/lunafold`: those three then fail at once, in
+  words. A package that has to be built fails with the line of §11.6, and is tried again once the tools are there.
+- **The `PATH` of an agent that Lunafold starts here** gets the places of §10.5 in front, below
+  `~/.lunafold/tools/path/`, for a project that this section makes ready, and Homebrew's programs at its end. A `.venv`
+  is one of these places only when it is a folder and no file in it came with the project's files. No message waits.
+  Relative entries of the person's own `PATH` stay in the agent's, as he has them. His terminals stay as they are:
+  `lunafold back` shows the line for them.
+
+### 11.5 On a computer that joined
+
+- **Which computer.** One whose state was made at a router that had work already (`back.json` went from `new` to
+  `coming`, state.md §13.8). Then `state/ready.json` begins. A computer without that file, as each one from before, only
+  writes its list. `getReady: false` in config.json switches the installs off: `lunafold back --off` writes it and
+  `lunafold back --on` takes it away.
+- **Which projects.** Those with a session or a change of a file within `computerProjectDays` (git writes the files in
+  `.git` at any time, so they do not count), the one used last first, as soon as all their files are here.
+- **What for.** The lists of all other computers are read together, those of removed ones too. Of two entries that allow
+  the same, the one with `runtime` counts, then the newer one.
+- **The environment files stay on the other computer** (values.md §4), and no copy has any. An install that wants a
+  value of one fails, with its line.
+- **What the project needs beside its packages** is said, when it is not here: Rust, Ruby, PHP, Java, Postgres or Redis.
+  When one of the lists of Homebrew brings it, it comes from there. Who has Docker is told nothing of a database.
+
+**The order.** Homebrew's `git` when git is not here; the project used last; its tools of Homebrew (`rust` and `rustup`
+for Rust, `ruby`, `php` and `composer`, `openjdk`, `maven` and `gradle`, `postgresql`, `redis`, each also with an
+`@version`); the other projects; the other formulae; the casks. One install at a time, on a computer with
+`computerInstallsCpus` processors or more and `computerInstallsMemory` or more `computerInstallsMax`: then one of them
+is a project's and one is Homebrew's. npm tools (agents.md §5.1) take their turn in the same line. All but the project
+used last run behind what the person does: `taskpolicy -b` on a Mac, `nice` on Linux.
+
+**A look** finds what is left. It comes every `computerLookMs` while files or lists are on their way, after each
+install, when somebody asks with `lunafold back` (at most one in `computerLookMs`), after a change of the index, of a
+list, of Homebrew's folder, of Apple's tools or of the room that something waits for (at most one in
+`computerInstallQuietMs`), and else every `deviceStatusIdleIntervalMs`.
+
+**Room.** An install needs its size on the other computer times `computerInstallRoomPercent`, or
+`projectPackagesRoomBytes` when nobody knows it, beside the reserve. The free room is looked at every
+`projectRoomCheckMs` while it runs. At the reserve it is ended and taken away. It waits, and goes on by itself once
+there is room to begin. One that the room ended again in the middle waits for twice as much.
+
+**A stop** (the daemon's end, `getReady: false`, the room) ends the program's process group: SIGTERM, then SIGKILL after
+`projectKillGraceMs`. The project has nothing of it, since an install works in its copy. The copy is deleted, and
+`~/.lunafold/ready/` is emptied at each start.
+
+**A failure** is tried again after the hours of `npmRetryHours`, when a file that the install reads changed, and at once
+after the owner's Enter. A program that sat still for `projectIdleMs` is ended, and the other projects of its manager
+wait for the first of those hours too: it may have waited for the network, or for a question that nobody sees.
+
+**Homebrew.** Once `bin/brew` is there, and Apple's tools are, Lunafold installs what is missing, one name at a time:
+
+- `<brew> install --formula <name>`, `<brew> install --cask <name>`. With `HOMEBREW_NO_AUTO_UPDATE`,
+  `HOMEBREW_NO_INSTALL_UPGRADE`, `HOMEBREW_NO_INSTALLED_DEPENDENTS_CHECK`, `HOMEBREW_NO_INSTALL_CLEANUP`,
+  `HOMEBREW_NO_AUTOREMOVE`, `HOMEBREW_NO_ASK`, `HOMEBREW_NO_ENV_HINTS` and `HOMEBREW_NO_ANALYTICS` set to 1, no standard
+  input, at most `homebrewInstallTimeoutMs`, and ended after `homebrewIdleMs` without a sign of work. The version is the
+  one that Homebrew has today, and a version that is here stays.
+- **Before each,** `<brew> install --dry-run` with the same words. When it says `Would upgrade`, nothing is installed:
+  `HOMEBREW_NO_INSTALL_UPGRADE` holds for the tool alone and not for what it needs. When it says that something would be
+  built from source, there is no finished build for this Mac, and the build can take hours. Both get a line.
+- **Before a cask** it asks `<brew> info --json=v2 --cask`: only one that has an `app`, a `binary` or a `font`, and
+  nothing beside that but `zap`, `uninstall`, manual pages and completions, is a plain app. One with a `pkg`, an
+  installer or a script of its own wants the Mac's password, so it gets a line. So does one that needs another cask, and
+  one that goes to a folder which is not the person's to write to. An app that is there already without Homebrew counts
+  as here.
+- **From another tap** nothing is installed: its formulae are code that nobody at Homebrew looked at. It gets a line.
+- An agent that its maker installs is left out, by the commands and packages of its profile. A tool that was here and
+  that the owner removed does not come back. A formula whose program he has from elsewhere on his `PATH`, such as a
+  `node` of nvm, counts as here: Homebrew's could take its place in his terminal. One of macOS itself does not count.
+- While Homebrew says that another of its programs is at work, Lunafold asks again after `computerInstallQuietMs`. When
+  two tools in a row fail with the same words, the others wait for the first hour of `npmRetryHours`.
+
+**Without Homebrew** there is one line with the command of Homebrew's own page, as it stands there. Once `bin/brew` is
+there, the rest goes on by itself at the next look.
+
+### 11.6 What the screens say
+
+`Tools` counts Homebrew's tools beside the npm ones: those that are here, of those that come. An app that Homebrew was
+not asked about yet counts among them until it is known to want the password. `Projects ready` counts the projects of
+§11.5 that have at least one unit: here is one whose every unit has its tools, its packages and its own part, and that
+lacks nothing else. `RestoreReport.ready` has the same count, and `cannot` is true while there is a line of the table
+below. Everything is back once nothing of this comes by itself any more; with such a line it is "everything that can
+come". In the page the counts are "4 of 6 projects ready" once all projects are here.
+
+Each line has one fix, and names the log where there is one. Nothing of it is a question, a warning or a push. The words
+are in `app/internal/runtime/restore/notes.go`.
+
+| When | Line | Its fix |
+|---|---|---|
+| no computer proved the lock file | `shop: its packages wait for your look. None of your computers is known to have installed exactly these.` | `lunafold back --look` |
+| a server changed a file that decides | `shop: its packages wait for your look. package.json decides what an install does, and a server changed it.` | `lunafold back --look` |
+| a package has no checksum | `shop: its packages wait for your look. yarn.lock has one without a checksum, so nobody can say that it is still the same.` | `lunafold back --look` |
+| the packages are here, the own part waits | `shop: almost ready. The last step of its install runs code that an agent may have changed on a server, so it waits for your Enter.` | `lunafold back --look` |
+| they were deleted | `shop: its packages were here and are gone. They come back when you say so.` | `lunafold back --look` |
+| older than the lock file, or half | `shop: its packages are older than its files.` | `lunafold back --look` |
+| an install failed | `shop: npm could not install its packages (it said "..."). The log: ~/.lunafold/logs/project/packages.log` | `lunafold back --look` |
+| its own scripts failed | `shop: its packages are here, but its own install scripts failed (it said "..."). The log: ...` | `lunafold back --look` |
+| the registry wants a sign-in (401, 403) | `shop: some of its packages are private. Sign in where they come from.` | `npm login --registry=https://<host>/`, when that host is in the lock file |
+| a tool did not come | `shop: Node 22 did not come (...). It is tried again by itself.` | |
+| no room | `shop: not enough room (...). It goes on when there is room.` | |
+| a package has to be built, without Apple's tools | `shop: a package needs Apple's command line tools.` | `xcode-select --install` |
+| it needs more | `shop: it also needs Ruby, which Lunafold does not bring to a computer.` | |
+| no Homebrew | `38 of your tools come from Homebrew, which is not here.` | `/bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)"` |
+| formulae or casks failed | `2 tools did not install. The log: ~/.lunafold/logs/project/homebrew.log` | `brew install jq ripgrep` |
+| no finished build | `2 tools are not built for this Mac. Homebrew would build them here, which can take hours.` | `brew install jq ripgrep` |
+| casks want the password | `2 apps want your Mac's password.` | `brew install --cask temurin zoom` |
+| from another tap | `terraform comes from its maker, not from Homebrew.` | `brew install hashicorp/tap/terraform` |
+
+- **Homebrew has at most one line of each kind,** with all its names in one command. Of more than two projects with the
+  same line only their number is told, with the fix that they share, else `lunafold back --look`. The live screen of
+  `lunafold back --watch` has at most three of these lines.
+- **A fix is a command that can be copied:** `To see it: `, `To fix it: ` or, for one more tool, `To have it here too: `
+  stands before it on its own line, nothing behind it, and it is never cut. Words of a program stand in quotation marks,
+  at most `projectWordsMax` characters. A letter that no screen shows is written out (`<U+200B>`).
+- **What runs now** has a line too: `Now: npm installs shop, 12 minutes.` Below it stands `To stop it: lunafold back
+  --off`.
+- **The line for a terminal** stands under the last project once its tools are here and the person's `PATH` finds none
+  that fits: `For Node 22 of shop in this window, paste:` and `export PATH='...':"$PATH"`. In the folder of another
+  project it is that one's.
+- **After everything was back** `lunafold back` still says the lines that are left. `lunafold status` says how many: `1
+  thing waits for you: lunafold back`.
+
+**`lunafold back --look`** shows one thing after the other: why it waits or failed, the command, the own scripts as they
+stand, where the packages come from when that is not the usual registry, and the names of the files that a server
+changed, at most `projectNamesShownMax` and how many more, those that the install reads first. Enter runs it, `s` and
+Enter goes on to the next one, `n` and Enter means "not on this computer", and Ctrl+C ends. What he does not want here
+is not said again until something of it changes. When one of the project's files changed since it was shown, nothing
+runs, and it is shown again. A command that wants a password, or that Lunafold does not run, is only shown (`Run it
+yourself:`). In `lunafold back --watch` Enter opens the last session, as before. Without a terminal `--look` only lists.

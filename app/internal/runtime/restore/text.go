@@ -1,6 +1,7 @@
 package restore
 
 import (
+	"fmt"
 	"strings"
 	"unicode"
 
@@ -52,6 +53,19 @@ func visible(s string) string {
 		return r
 	}, norm.NFC.String(strings.ToValidUTF8(s, "\uFFFD")))
 	return strings.Join(strings.Fields(s), " ")
+}
+
+// Shown is text of others as one line that hides nothing: what nobody would see stands there by its number, "<U+200B>".
+func Shown(s string) string {
+	var b strings.Builder
+	for _, r := range s {
+		if r == '\t' || unicode.IsPrint(r) && !unicode.In(r, unicode.Variation_Selector, unicode.Other_Default_Ignorable_Code_Point) {
+			b.WriteRune(r)
+		} else {
+			fmt.Fprintf(&b, "<U+%04X>", r)
+		}
+	}
+	return visible(b.String())
 }
 
 // name is a visible name of at most limit cells (0: any), or other when nothing of it can be seen.

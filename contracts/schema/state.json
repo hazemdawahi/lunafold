@@ -59,7 +59,8 @@
         "deviceName": { "type": "string" },
         "committedAt": { "$ref": "common.json#/$defs/TimestampMs" },
         "conflictOf": { "anyOf": [ { "$ref": "#/$defs/ConflictOf" }, { "type": "null" } ] },
-        "neverSyncOverride": { "const": true, "description": "a laptop committed this never-synced-list path under its per-space override (state.md §10.3)" }
+        "neverSyncOverride": { "const": true, "description": "a laptop committed this never-synced-list path under its per-space override (state.md §10.3)" },
+        "bytesFrom": { "$ref": "common.json#/$defs/WriterId", "description": "whose bytes these are, when the writer only renamed, copied or touched the file (state.md §4.1)" }
       },
       "allOf": [
         { "if": { "properties": { "kind": { "const": "file" } }, "required": ["kind"] },
@@ -121,7 +122,8 @@
         "mtimeMs": { "type": "integer" },
         "target": { "type": "string", "minLength": 1 },
         "conflictOf": { "$ref": "#/$defs/ConflictOf" },
-        "neverSyncOverride": { "const": true, "description": "laptops only: the path is on the never-synced list and allowed by this laptop's per-space override (state.md §10.3)" }
+        "neverSyncOverride": { "const": true, "description": "laptops only: the path is on the never-synced list and allowed by this laptop's per-space override (state.md §10.3)" },
+        "bytesFrom": { "$ref": "common.json#/$defs/WriterId", "description": "the other writer whose bytes these are, when this device only renamed, copied or touched the file (state.md §4.1)" }
       },
       "allOf": [
         { "if": { "properties": { "kind": { "const": "file" } }, "required": ["kind"] },

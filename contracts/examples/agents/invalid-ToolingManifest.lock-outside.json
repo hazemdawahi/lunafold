@@ -1,0 +1,18 @@
+{
+  "generatedAt": 1797431405000,
+  "claudeCodeVersion": null,
+  "node": { "version": "22.22.1" },
+  "npmGlobals": [],
+  "installed": [
+    {
+      "spaceId": "spc_01m4ct3ve8hmpcbsmmqz5y9jyz",
+      "lock": "../shop/package-lock.json",
+      "sha256": "9f29a3f22aff771cb5695eb5e3f77e359177e6d09ea0278b0aa3928ec6b63fb1",
+      "reads": "07fdb9ee2c47f75a690aa112499a47795d16f4d4c6003e1fb039d129a7f75f45",
+      "manager": "npm",
+      "bytes": 1000000,
+      "seq": 1,
+      "at": 1797431100000
+    }
+  ]
+}

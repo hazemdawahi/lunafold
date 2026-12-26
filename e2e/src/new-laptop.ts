@@ -3,7 +3,7 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, onTestFinished } from "vitest";
-import { BackWatch, type Wanted } from "./coming-back.ts";
+import { BackWatch, type HasTools, type Wanted } from "./coming-back.ts";
 import type { Laptop } from "./instances.ts";
 import type { NewComputer } from "./new-computer.ts";
 import { PublicRegistry, type Npm } from "./npm-stand-in.ts";
@@ -106,7 +106,7 @@ export class Hub {
   }
 
   /** `npx lunafold join` on that computer with the phone's one yes. `lunafold back` watches from the first moment. */
-  async join(c: NewComputer, npm: Npm | null, want: Wanted): Promise<{ screen: Promise<string>; back: BackWatch }> {
+  async join(c: NewComputer, npm: HasTools | null, want: Wanted): Promise<{ screen: Promise<string>; back: BackWatch }> {
     const { phone, logsDir } = this.s;
     const line = await phone.addComputer();
     const run = c.join(line.command.replace("npx lunafold join ", ""));

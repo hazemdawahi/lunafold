@@ -851,6 +851,21 @@ export const PROJECT_DEFAULTS = {
   projectSetuptools: "82.0.0",
   projectPipenv: "2024.4.1",
   gitAuthorMaxBytes: 256,
+  // Projects that a new computer gets ready (DECISIONS.md §90; environment.md §11).
+  projectUv: "0.14.0",
+  computerProjectDays: 14,
+  computerListMs: 300_000,
+  computerLookMs: 10_000,
+  computerInstallQuietMs: 60_000,
+  computerListNamesMax: 500,
+  computerRecordsMax: 200,
+  computerInstallRoomPercent: 150,
+  computerInstallsMax: 2,
+  computerInstallsCpus: 8,
+  computerInstallsMemory: 16_000_000_000,
+  computerCopyFileMaxBytes: 52_428_800,
+  homebrewInstallTimeoutMs: 1_800_000,
+  homebrewIdleMs: 600_000,
 } as const;
 
 export const FREE_PLAN_DEFAULTS = {
@@ -1279,6 +1294,8 @@ export interface Entry {
   conflictOf: ConflictOf | null;
   /** A laptop committed this never-synced-list path under its per-space override (state.md §10.3). */
   neverSyncOverride?: true;
+  /** Whose bytes these are, when the writer only renamed, copied or touched the file (state.md §4.1). */
+  bytesFrom?: WriterId;
 }
 /** Entry whose `chunks` is always present for files. */
 export type EntryWithChunks = Entry;
@@ -1311,6 +1328,8 @@ export interface PutChange {
   conflictOf?: ConflictOf;
   /** Laptops only (state.md §10.3). */
   neverSyncOverride?: true;
+  /** The other writer whose bytes these are, when this device only renamed, copied or touched the file (state.md §4.1). */
+  bytesFrom?: WriterId;
 }
 export interface MkdirChange {
   op: "mkdir";
@@ -1836,6 +1855,57 @@ export interface ToolingManifest {
   npmGlobals: NpmPackage[];
   /** git's author on this computer (agents.md §5); absent when its name or its address is not set. */
   git?: { name: string; email: string };
+  /** What Homebrew has on this Mac (environment.md §11.1); absent without Homebrew. */
+  homebrew?: HomebrewList;
+  /** The runtimes in the home folder (environment.md §11.1); at most computerListNamesMax. */
+  runtimes?: Runtime[];
+  /** The lock files that this computer installed (environment.md §11.2); at most computerRecordsMax. */
+  installed?: InstalledLock[];
+}
+/** What the owner asked Homebrew for; each list has at most computerListNamesMax entries. `taps` are not Homebrew's own. */
+export interface HomebrewList {
+  formulae: HomebrewPackage[];
+  casks: HomebrewPackage[];
+  taps: string[];
+}
+export interface HomebrewPackage {
+  name: string;
+  version: string;
+  /** Absent for Homebrew's own. */
+  tap?: string;
+  /** On the disk, in whole megabytes; absent: not known. */
+  bytes?: Bytes;
+}
+/** One runtime in the home folder, and the program that keeps it there. Readers leave out names they do not know. */
+export interface Runtime {
+  name: "node" | "python" | "bun" | "rust";
+  version: string;
+  manager: "nvm" | "fnm" | "volta" | "uv" | "bun" | "rustup";
+  bytes?: Bytes;
+}
+/** That a computer installed the packages of one lock file (environment.md §11.2). */
+export interface InstalledLock {
+  spaceId: SpaceId;
+  /** The lock file's path in the space. */
+  lock: RelPath;
+  /** Of the lock file's bytes. */
+  sha256: Sha256;
+  /** Digest of the other files that decide what the install makes. */
+  reads: Sha256;
+  /** `yarn` is yarn 1. */
+  manager: "npm" | "pnpm" | "yarn" | "uv";
+  /** The Node or Python that it was installed with, as far as it is known. */
+  runtime?: string;
+  /** The computer's system and processor in Go's names, such as "darwin/arm64": an install leaves out packages by it. */
+  system?: string;
+  /** The owner switched the install scripts of packages off there. */
+  noScripts?: true;
+  /** Of what the install made, in whole megabytes. */
+  bytes: Bytes;
+  /** No file of the project that a server wrote after this commit was here at the install. */
+  seq: Seq;
+  /** When the install ended. */
+  at: TimestampMs;
 }
 /** The client capabilities Lunafold announces in ACP `initialize` (agents.md §2). */
 export const ACP_CLIENT_CAPABILITIES = {
@@ -2086,6 +2156,8 @@ export interface LaptopConfig {
   overrides?: Overrides;
   /** False: this laptop installs no npm tool of the owner's other laptops (agents.md §5.1); default true. */
   npmTools?: boolean;
+  /** False: this laptop installs neither Homebrew's tools nor projects' tools and packages (environment.md §11); default true. */
+  getReady?: boolean;
   /**
    * Agent modes remotely started or switched sessions may use here (config.md §1); default DEFAULT_REMOTE_SESSION_MODES.
    * DEFAULT_SESSION_MODE is always taken, and a mode of NEVER_REMOTE_SESSION_MODES never (D-342), but for OWNER_YES_MODES
@@ -2789,6 +2861,8 @@ export interface RestoreReport {
   sessions?: RestoreCount;
   setup?: RestoreCount;
   tools?: RestoreCount;
+  /** The projects in use whose tools and packages are here (environment.md §11.6). */
+  ready?: RestoreCount;
   /** Subagent files still to come. */
   restBytes?: Bytes;
   /** Until everything is back; absent without a steady speed. */

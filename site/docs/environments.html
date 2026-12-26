@@ -24,7 +24,7 @@
   <link rel="preload" href="/fonts/InstrumentSans-Variable.woff2" as="font" type="font/woff2" crossorigin>
   <script>document.documentElement.className = 'js';</script>
   <link rel="stylesheet" href="/docs/docs.css?v=d578742273">
-  <script src="/docs/docs.js?v=c6bd46a636" defer></script>
+  <script src="/docs/docs.js?v=54394141d2" defer></script>
   <!-- Chrome makes a page ready when the pointer rests on its link or a finger touches it. Elsewhere docs.js fetches it. -->
   <script type="speculationrules">{"prerender":[{"where":{"and":[{"href_matches":"/docs*"},{"not":{"href_matches":"/*.md"}}]},"eagerness":"moderate"}]}</script>
 </head>
@@ -107,6 +107,13 @@ server gets its databases too, and they start empty. You say yes once.</p>
 <h2 id="on-another-computer">On another computer <a class="docs-anchor" href="#on-another-computer" aria-label="Link to this heading">#</a></h2>
 <p><a href="/docs/machines">Add the computer</a>, and approve it on your phone. That one yes covers the rest: your projects come first,
 then your tools, each project&#39;s packages and its <code>.env</code> values. The project you used last is ready first.</p>
+<ul>
+<li><strong>By itself:</strong> the Node, Python or Go and the packages of each project you used in the last two weeks. On a Mac, also
+your Homebrew tools. What the computer has already stays as it is. Rather not? Run <code>lunafold back --off</code>.</li>
+<li><strong>One command:</strong> <code>lunafold back</code> names what is left with its fix, such as Homebrew itself. Add <code>--look</code> to see what
+waits for your Enter, such as an install script that a server changed.</li>
+<li><strong>Yours to do:</strong> sign-ins, databases, Docker, and apt packages on Linux.</li>
+</ul>
 <h2 id="on-a-server">On a server <a class="docs-anchor" href="#on-a-server" aria-label="Link to this heading">#</a></h2>
 <ol>
 <li>Start a session there, or <a href="/docs/sessions#change-the-machine">move one there</a>, and ask for what you want.</li>
@@ -125,7 +132,7 @@ hand goes into the project&#39;s <code>.lunafold/setup.sh</code>, and your next 
 <tr><th>What</th><th>How it gets there</th></tr>
 </thead>
 <tbody>
-<tr><td>Tools</td><td>Global npm packages. Between two Macs or two Linux computers, also Homebrew or apt packages and languages. On servers, the project&#39;s Node, Python or Go</td></tr>
+<tr><td>Tools</td><td>Global npm packages, and the project&#39;s Node, Python or Go. Between two Macs, also Homebrew tools</td></tr>
 <tr><td>Packages</td><td>Installed from the project&#39;s lock file, such as <code>package-lock.json</code></td></tr>
 <tr><td><code>.env</code> values</td><td>Sealed on your computer for that one machine. Your hub can&#39;t read them</td></tr>
 <tr><td>Databases</td><td>On a server, Postgres and Redis start by themselves. Your agent sets up any other. On a computer, you start them</td></tr>

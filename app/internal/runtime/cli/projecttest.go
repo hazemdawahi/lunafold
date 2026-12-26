@@ -4,9 +4,12 @@ import (
 	"net/http"
 	"net/url"
 	"path/filepath"
+	"strconv"
 
 	"github.com/hazemdawahi/lunafold/app/internal/projectenv"
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/control"
+	"github.com/hazemdawahi/lunafold/app/internal/runtime/daemon"
+	"github.com/hazemdawahi/lunafold/app/internal/runtime/homebrew"
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/runner"
 )
 
@@ -27,6 +30,47 @@ func testProject(e *Env, data string) (*runner.ProjectOptions, error) {
 	return &runner.ProjectOptions{Run: filepath.Join(data, "run"), Memory: 8 << 30, Machine: func(m *projectenv.Machine) {
 		m.HTTP = &http.Client{Transport: standIn{base}}
 		m.Free = func(string) (free, total int64, err error) { return 100e9, 200e9, nil }
+	}}, nil
+}
+
+// Beside envTestProjectURL, for a person's own computer: the one place where Homebrew is, and how many bytes each byte of the
+// disk counts for, since a disk that a test fills is smaller than the room that a tool needs.
+const (
+	envTestHomebrew    = "LUNAFOLD_TEST_HOMEBREW"
+	envTestProjectDisk = "LUNAFOLD_TEST_PROJECT_DISK"
+)
+
+// testComputer lets a daemon get this computer ready (environment.md §11) with the stand-ins of envTestProjectURL alone. With
+// the test hooks and without them it fetches nothing, and it never meets the Homebrew of the computer that runs the test.
+func testComputer(e *Env) (*daemon.ReadyOptions, error) {
+	if e.getenv(control.TestHooksEnv) != "1" {
+		return nil, nil
+	}
+	homebrew.Places = nil
+	at := e.getenv(envTestProjectURL)
+	if at == "" {
+		return &daemon.ReadyOptions{Off: true}, nil
+	}
+	base, err := url.Parse(at)
+	if err != nil {
+		return nil, err
+	}
+	counts := int64(1)
+	if n := e.getenv(envTestProjectDisk); n != "" {
+		if counts, err = strconv.ParseInt(n, 10, 32); err != nil {
+			return nil, err
+		}
+	}
+	if brew := e.getenv(envTestHomebrew); brew != "" {
+		homebrew.Places = []string{brew}
+	}
+	return &daemon.ReadyOptions{Machine: func(m *projectenv.Machine) {
+		m.HTTP = &http.Client{Transport: standIn{base}}
+		disk := m.Free
+		m.Free = func(dir string) (free, total int64, err error) {
+			free, total, err = disk(dir)
+			return free * counts, total * counts, err
+		}
 	}}, nil
 }
 

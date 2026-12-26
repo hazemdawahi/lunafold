@@ -92,3 +92,26 @@ func Link(run string, n Needs, r Result) error {
 	}
 	return failed
 }
+
+// Linked are the folders of the tools that Link gave the project at root, for a PATH: its managers', then its languages'.
+// whole is false when nothing was linked for it yet, or when one leads nowhere any more.
+func Linked(run, root string) (dirs []string, whole bool) {
+	entries, err := os.ReadDir(links(run, root))
+	whole = err == nil
+	var languages []string
+	for _, e := range entries {
+		at, bin, to := filepath.Join(links(run, root), e.Name()), "bin", &dirs
+		switch e.Name() {
+		case string(needs.Node), string(needs.Python), string(needs.Go):
+			to = &languages
+		case string(needs.Pnpm), string(needs.Yarn), string(needs.Bun), "uv":
+			bin = ".bin"
+		}
+		if _, err := os.Stat(filepath.Join(at, bin)); err != nil {
+			whole = false
+			continue
+		}
+		*to = append(*to, filepath.Join(at, bin))
+	}
+	return append(dirs, languages...), whole
+}

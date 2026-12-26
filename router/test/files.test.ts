@@ -322,6 +322,32 @@ describe("feed, history, restore, purge (files-api.md §8)", () => {
     expect(await file.text()).toBe("one");
   });
 
+  // state.md §4.1: a laptop that renames a file of a server says so, and a version that is brought back says it too.
+  it("keeps whose bytes a version has", async () => {
+    const entry = async (path: string) => {
+      const e = await ok(call("GET", `/v1/ns/${ns}/entry?path=${path}`, laptop));
+      return e.entry ?? e;
+    };
+    await ok(commit(machine, [await fileChange(machine, "made.js", "by a server")]));
+    const made = await entry("made.js");
+    expect(made).toMatchObject({ deviceId: dep.machine.device.deviceId });
+    expect(made.bytesFrom).toBeUndefined();
+    await ok(commit(laptop, [await fileChange(laptop, "renamed.js", "by a server", { absent: true }, { bytesFrom: dep.machine.device.deviceId })]));
+    expect(await entry("renamed.js")).toMatchObject({ deviceId: dep.laptop.device.deviceId, bytesFrom: dep.machine.device.deviceId });
+    // The writer itself is not named, and the next version is of who writes it.
+    await ok(commit(laptop, [await fileChange(laptop, "own.js", "x", { absent: true }, { bytesFrom: dep.laptop.device.deviceId })]));
+    expect((await entry("own.js")).bytesFrom).toBeUndefined();
+    const renamed = await entry("renamed.js");
+    await ok(commit(laptop, [await fileChange(laptop, "renamed.js", "by a laptop", { version: renamed.version })]));
+    expect((await entry("renamed.js")).bytesFrom).toBeUndefined();
+    for (const [path, seq] of [["renamed.js", renamed.version], ["made.js", made.version]] as const) {
+      if (path === "made.js") await ok(commit(laptop, [await fileChange(laptop, path, "changed", { version: seq })]));
+      await ok(call("POST", `/v1/ns/${ns}/restore`, { cookie: web.cookie }, { idempotencyKey: nextKey(), path, seq }));
+      expect((await entry(path)).bytesFrom).toBe(dep.machine.device.deviceId);
+    }
+    await fails(commit(laptop, [await fileChange(laptop, "bad.js", "x", { absent: true }, { bytesFrom: "somebody" })]), 422, "invalid_request");
+  });
+
   it("purges paths with their history (step-up web only)", async () => {
     await ok(commit(laptop, [await fileChange(laptop, "secret/leak.txt", "oops")], { options: { autoParents: true } }));
     await fails(call("POST", `/v1/ns/${ns}/purge`, laptop, { idempotencyKey: nextKey(), paths: ["secret"] }), 403, "forbidden");

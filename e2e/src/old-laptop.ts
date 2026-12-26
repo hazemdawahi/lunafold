@@ -21,7 +21,7 @@ export const SECRETS = {
 };
 
 /** What stays on its computer, of the files that this world has, and what a daemon has not finished (state.md §10.2). */
-const STAYS = /(^|\/)(\.lunafold-tmp-.*|\.env|node_modules|\.DS_Store)(\/|$)|(^|\/)\.git\/hooks(\/|$)|(^|\/)\.git\/(.+\.lock|gc\.pid)$/;
+const STAYS = /(^|\/)(\.lunafold-tmp-.*|\.env|node_modules|\.venv|\.DS_Store)(\/|$)|(^|\/)\.git\/hooks(\/|$)|(^|\/)\.git\/(.+\.lock|gc\.pid)$/;
 
 export function put(root: string, path: string, data: string | Buffer, mode = 0o644): void {
   mkdirSync(dirname(join(root, path)), { recursive: true });

@@ -25,6 +25,7 @@ type record struct {
 	Exec      bool               `json:"x,omitempty"`
 	Target    string             `json:"t,omitempty"`
 	Writer    string             `json:"w,omitempty"`
+	BytesFrom string             `json:"b,omitempty"`
 	NSO       bool               `json:"o,omitempty"`
 	Local     localStat          `json:"l"`
 	// LocalName is the local spelling when it differs from the NFC path (state.md §5.2).
@@ -62,7 +63,7 @@ func (r *record) left() bool { return r.observed() && !r.remote() }
 // setRemote copies an entry into the remote side of the record.
 func (r *record) setRemote(e *contract.Entry) {
 	r.Kind, r.Version, r.ContentID, r.Size, r.Exec, r.Target = e.Kind, e.Version, e.ContentID, e.Size, e.Exec, e.Target
-	r.Writer, r.NSO = e.DeviceID, e.NeverSyncOverride
+	r.Writer, r.NSO, r.BytesFrom = e.DeviceID, e.NeverSyncOverride, e.BytesFrom
 }
 
 // heldGuard is a commit the router holds for confirmation (state.md §9).

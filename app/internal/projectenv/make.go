@@ -42,6 +42,9 @@ type Result struct {
 // its begin: steps never overlap.
 func Make(ctx context.Context, m Machine, n Needs, say func(Step)) (Result, error) {
 	k := &making{m: m, say: say, silent: map[needs.Manager]error{}}
+	if m.Computer != nil {
+		n.Services, n.Setup = nil, false
+	}
 	if len(n.Units) == 0 && len(n.Services) == 0 && !n.Setup {
 		return k.r, nil
 	}
@@ -111,6 +114,9 @@ func (k *making) step(what, folder string, do func() (better string, state machi
 	s.State, s.Took = state, k.m.Now().Sub(begin)
 	if err != nil {
 		s.State, s.Why = machine.Failed, machine.Why(err)
+		if k.m.Computer != nil {
+			s.Err = err
+		}
 		k.r.NotDone = append(k.r.NotDone, fmt.Sprintf("%s%s: this could not be made ready (%s).", s.What, in(folder), s.Why))
 	}
 	k.r.Steps = append(k.r.Steps, s)
@@ -132,7 +138,21 @@ func in(folder string) string {
 }
 
 func (k *making) unit(ctx context.Context, root string, u needs.Unit) unit {
-	out := unit{Unit: u}
+	out, may, project := unit{Unit: u}, machine.Allowed{}, root
+	packages := "Packages (" + string(u.Manager) + ")"
+	// A build of Go fetches its packages, and checks them.
+	here := k.m.Computer != nil && u.Language != needs.Go
+	if here {
+		var err error
+		if may, err = k.m.Computer.Packages(ctx, u.Folder, string(u.Manager)); err != nil {
+			k.step(packages, u.Folder, func() (string, machine.State, error) { return "", "", err })
+		}
+		if may.Copy != "" {
+			root = may.Copy // what is installed there names the tools for it
+		} else if !may.There {
+			u.Manager = "" // it would be a program that this project named, for packages that may not come
+		}
+	}
 	ok := k.step(toolName(u.Language, u.Asked), u.Folder, func() (string, machine.State, error) {
 		with, err := tools.For(ctx, k.m, root, u)
 		if err != nil {
@@ -150,19 +170,25 @@ func (k *making) unit(ctx context.Context, root string, u needs.Unit) unit {
 		}
 		return toolName(u.Language, with[len(with)-1].Version), state, nil
 	})
-	if !ok {
+	if !ok || k.m.Computer != nil && may.Copy == "" {
 		return out
 	}
-	k.step("Packages ("+string(u.Manager)+")", u.Folder, func() (better string, state machine.State, err error) {
+	install := func(with []tools.Tool) (deps.Done, error) {
+		if here {
+			return deps.Here(ctx, k.m, project, u, with, may)
+		}
+		return deps.Install(ctx, k.m, root, u, with)
+	}
+	k.step(packages, u.Folder, func() (better string, state machine.State, err error) {
 		if err := k.silent[u.Manager]; err != nil {
 			return "", "", err
 		}
-		done, err := deps.Install(ctx, k.m, root, u, out.tools)
+		done, err := install(out.tools)
 		if errors.Is(err, machine.ErrIdle) {
 			k.silent[u.Manager] = err
 		}
 		if u.Language == needs.Python && deps.TooNew(err) {
-			if older, with, tried := k.older(ctx, root, u, out.tools); with != nil {
+			if older, with, tried := k.older(ctx, u, out.tools, install); with != nil {
 				done, out.tools, err = older, with, nil
 				better = fmt.Sprintf("Packages (%s, %s)", u.Manager, tried[len(tried)-1])
 			} else if len(tried) > 0 {
@@ -178,13 +204,13 @@ func (k *making) unit(ctx context.Context, root string, u needs.Unit) unit {
 
 // older installs a unit's packages with the next older Pythons that the project allows, until one can. with are its tools
 // then, nil when none could. An old project often has packages that nobody built for the newest Python.
-func (k *making) older(ctx context.Context, root string, u needs.Unit, now []tools.Tool) (done deps.Done, with []tools.Tool, tried []string) {
+func (k *making) older(ctx context.Context, u needs.Unit, now []tools.Tool, install func([]tools.Tool) (deps.Done, error)) (done deps.Done, with []tools.Tool, tried []string) {
 	for {
 		if now = tools.Older(ctx, k.m, u, now); now == nil {
 			return deps.Done{}, nil, tried
 		}
 		tried = append(tried, toolName(needs.Python, now[len(now)-1].Version))
-		if done, err := deps.Install(ctx, k.m, root, u, now); err == nil {
+		if done, err := install(now); err == nil {
 			return done, now, tried
 		} else if !deps.TooNew(err) {
 			return deps.Done{}, nil, tried

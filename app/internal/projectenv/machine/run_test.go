@@ -15,6 +15,8 @@ import (
 	"testing"
 	"time"
 
+	"golang.org/x/sys/unix"
+
 	"github.com/hazemdawahi/lunafold/app/internal/contract"
 )
 
@@ -70,6 +72,42 @@ func TestRunEndsTheWholeGroup(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// A program on a person's computer has a session of its own, so it cannot ask at a terminal, and it ends as every other one.
+func TestAProgramHereHasNoTerminal(t *testing.T) {
+	for _, gently := range []bool{false, true} {
+		t.Run(fmt.Sprint(gently), func(t *testing.T) { hereWithoutTerminal(t, gently) })
+	}
+}
+
+func hereWithoutTerminal(t *testing.T, gently bool) {
+	m, logs := testMachine(t, 90_000)
+	m.Run = ExecHere([]string{"PATH=/usr/bin:/bin"}, logs, gently)
+	c := sh(m.Data, `echo $$ > pid.new; mv pid.new pid; (echo ask > /dev/tty) 2>/dev/null && echo a terminal; sleep 60 & wait`)
+	ctx, end := context.WithCancel(context.Background())
+	defer end()
+	var out bytes.Buffer
+	c.Stdout = &out
+	done := make(chan error, 1)
+	go func() { done <- m.Do(ctx, c) }()
+	pid := 0
+	for until := time.Now().Add(time.Minute); pid == 0; time.Sleep(10 * time.Millisecond) { // behind all else, so a busy computer takes its time
+		b, _ := os.ReadFile(filepath.Join(m.Data, "pid"))
+		if pid, _ = strconv.Atoi(strings.TrimSpace(string(b))); time.Now().After(until) {
+			t.Fatal("it did not begin")
+		}
+	}
+	if session, err := unix.Getsid(pid); err != nil || session != pid {
+		t.Errorf("the session of %d is %d, %v", pid, session, err)
+	}
+	end()
+	if err := <-done; !errors.Is(err, context.Canceled) || out.Len() > 0 {
+		t.Errorf("%v, said %q", err, out.String())
+	}
+	if syscall.Kill(pid, 0) == nil {
+		t.Error("it still runs")
 	}
 }
 

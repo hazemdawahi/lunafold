@@ -20,7 +20,7 @@ Most days you need two commands: `lunafold claude` to start Claude, and `lunafol
 | Command | What it does |
 | --- | --- |
 | `npx lunafold join my-workspace` | Adds another computer, by your workspace's name. Your phone shows the whole line |
-| `lunafold back` | On a new computer, counts what is back. `--watch` stays, and Enter opens your last session. `--undo` puts setup files back that another computer replaced |
+| `lunafold back` | Counts what is back on a new computer. `--watch` stays on, `--look` shows what waits for your Enter, `--undo` undoes another computer's setup change |
 | `npx lunafold add user@server` | Adds a server over SSH. Did it stop half way? Run it again, and it goes on |
 | `lunafold machines` | Lists your machines with their CPU, memory, disk, GPU and state |
 | `lunafold machine` | Your server's state, its Claude Code version and today's API cost |

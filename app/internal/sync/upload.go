@@ -126,7 +126,7 @@ func (c change) contract() contract.Change {
 		} else {
 			ch = contract.PutFile(c.path, c.base, c.digest.Chunks, c.digest.CRC32, mtime, c.st.exec())
 		}
-		ch.ConflictOf, ch.NeverSyncOverride = c.conflictOf, c.override
+		ch.ConflictOf, ch.NeverSyncOverride, ch.BytesFrom = c.conflictOf, c.override, c.bytesFrom
 		return ch
 	case contract.OpMkdir:
 		ch := contract.Mkdir(c.path, c.base, mtime)
@@ -708,6 +708,7 @@ func (e *engine) stillIncluded(batch []change) []change {
 }
 
 func (e *engine) commit(ctx context.Context, batch []change, guard bool) (contract.CommitResult, error) {
+	e.nameWriters(batch)
 	changes := make([]contract.Change, len(batch))
 	for i, c := range batch {
 		changes[i] = c.contract()
@@ -831,7 +832,7 @@ func (e *engine) committed(batch []change, res contract.CommitResult) {
 				r.NSO = r.NSO || c.override
 			} else {
 				r.Kind, r.Version, r.ContentID, r.Exec, r.Target, r.Writer = c.kind, res.Seq, c.contentID(), c.st.exec(), c.target, self
-				r.Size, r.NSO = c.digest.Size, c.override
+				r.Size, r.NSO, r.BytesFrom = c.digest.Size, c.override, c.bytesFrom
 				if c.kind == contract.EntryDir {
 					r.ContentID, r.Size, r.Exec = "", 0, false
 				}

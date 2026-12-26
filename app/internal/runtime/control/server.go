@@ -52,6 +52,12 @@ type Backend interface {
 	SayMine(ctx context.Context, machineID string, saw Whose) error
 	// Back is what is back on a computer that joined (state.md §13.8).
 	Back(ctx context.Context) Back
+	// BackLook is what waits for the owner's look or failed: an item for each project and for each tool of Homebrew
+	// (environment.md §11.6). BackLookYes is his yes to one: it runs now, and is a conflict when something of it changed since.
+	// BackLookNot is his no: it is not said again until something of it changes.
+	BackLook(ctx context.Context) []LookItem
+	BackLookYes(ctx context.Context, id string) error
+	BackLookNot(ctx context.Context, id string) error
 	// Shutdown starts the graceful stop (flush, release, exit 0) and returns at once.
 	Shutdown()
 }
@@ -68,6 +74,43 @@ type Back struct {
 	Restore *contract.RestoreReport `json:"restore"`
 	Facts   *restore.Facts          `json:"facts,omitempty"`
 	Tools   string                  `json:"tools,omitempty"` // one line on the npm tools that are not here
+	// Notes are what the owner can do for his projects' and Homebrew's tools, and Terminal the line for his own terminal
+	// (environment.md §11.6). Facts have them too; here they stand also once everything was back. Terminals are the lines of
+	// all projects that have one, and Now is what installs.
+	Notes     []restore.Note     `json:"notes,omitempty"`
+	Terminal  *restore.Terminal  `json:"terminal,omitempty"`
+	Terminals []restore.Terminal `json:"terminals,omitempty"`
+	Now       []restore.Work     `json:"now,omitempty"`
+}
+
+// LookItem is what of one project waits for the owner, or failed; or a tool of Homebrew that does not come by itself.
+type LookItem struct {
+	ID      string       `json:"id"`                // the digest of all that it shows, and of the bytes that would run
+	Project string       `json:"project"`           // or the tool
+	Why     string       `json:"why"`               // restore.Trouble.Why, or the tool's note
+	Command string       `json:"command,omitempty"` // what his yes runs; "": it only tries again
+	Yours   bool         `json:"yours,omitempty"`   // his yes runs nothing here: the command, if any, is for his own terminal
+	Scripts []LookScript `json:"scripts,omitempty"`
+	Hosts   []string     `json:"hosts,omitempty"` // where packages come from, beside the registries that everybody uses
+	Files   []string     `json:"files,omitempty"` // that a server changed, at most projectNamesShownMax
+	More    int          `json:"more,omitempty"`  // and how many more
+}
+
+// LookScript is one of a project's own scripts as it stands.
+type LookScript struct {
+	Name string `json:"name"`
+	Line string `json:"line"`
+}
+
+// LookList is GET /v1/back/look.
+type LookList struct {
+	Items []LookItem `json:"items"`
+}
+
+// LookAnswer is POST /v1/back/look: his yes, or with Not his no.
+type LookAnswer struct {
+	ID  string `json:"id"`
+	Not bool   `json:"not,omitempty"`
 }
 
 // WrapperRegistry is the PTY wrapper registry (engine.Wrappers).
@@ -209,6 +252,28 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /v1/status", func(w http.ResponseWriter, r *http.Request) { writeJSON(w, http.StatusOK, b.Status(r.Context())) })
 	mux.HandleFunc("GET /v1/events", s.statusEvents)
 	mux.HandleFunc("GET /v1/back", func(w http.ResponseWriter, r *http.Request) { writeJSON(w, http.StatusOK, b.Back(r.Context())) })
+	mux.HandleFunc("GET /v1/back/look", func(w http.ResponseWriter, r *http.Request) {
+		items := b.BackLook(r.Context())
+		if items == nil {
+			items = []LookItem{}
+		}
+		writeJSON(w, http.StatusOK, LookList{Items: items})
+	})
+	mux.HandleFunc("POST /v1/back/look", func(w http.ResponseWriter, r *http.Request) {
+		var req LookAnswer
+		if !readJSON(w, r, &req) {
+			return
+		}
+		if req.ID == "" {
+			writeError(w, contract.NewError(contract.CodeBadRequest, "id is required"))
+			return
+		}
+		say := b.BackLookYes
+		if req.Not {
+			say = b.BackLookNot
+		}
+		reply(w, http.StatusOK, map[string]bool{"ok": true}, say(r.Context(), req.ID))
+	})
 	mux.HandleFunc("PUT /v1/mode", func(w http.ResponseWriter, r *http.Request) {
 		var req contract.SetModeRequest
 		if !readJSON(w, r, &req) {

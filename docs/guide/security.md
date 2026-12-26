@@ -42,16 +42,16 @@ back](recovery.md) says how to end its access.
 - Whoever gets into your hub or your unlocked phone can then use it on all your machines. Turn it off in the settings.
 - Your phone asks before a folder's hooks, MCP servers or packages run, unless Claude Code trusts that folder on your
   computer. It asks again when the command of a hook or MCP server is new or changed, but not for its script. For
-  packages and `.lunafold/setup.sh` it asks only once per project.
+  packages and `.lunafold/setup.sh` it asks only once per project. A new computer asks only about packages that none of
+  your computers installed, or that a server changed.
 - Text in a `CLAUDE.md` file or in Claude's memory can steer later replies, and every machine can change both. In Auto
   mode it can even allow a command, so your phone first asks you to trust the project.
 - A notification shows the project and the machine on your lock screen, but no command, file or reply. Your browser's
-  maker, such as Apple or Google, delivers it and can't read it. A browser keeps ringing after its sign-in ends. To stop
-  it, remove it in the web app's settings.
+  maker delivers it and can't read it. A browser rings on after its sign-in ends: remove it in the web app's settings.
 - Your hub can't open your `.env` values. But whoever takes it over runs your sessions, and an agent on any of your
   machines can read them there. Your next sign-in could also hand over the values of one project.
 - Keep `.env` files out of git. Its own copy in `.git/` syncs as it is, so your hub could read that one.
-- Any program that runs as you can read your computer's token.
+- Any program that runs as you, such as a package's install script, can read your files and your computer's token.
 - Erase a file in the web app, and Cloudflare can still bring it back for 30 days. So change a leaked key at its maker.
 - There's no outside audit yet. The rules are in [`contracts/auth.md`](../../contracts/auth.md).
 

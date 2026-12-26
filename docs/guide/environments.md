@@ -10,6 +10,12 @@ server gets its databases too, and they start empty. You say yes once.
 [Add the computer](machines.md), and approve it on your phone. That one yes covers the rest: your projects come first,
 then your tools, each project's packages and its `.env` values. The project you used last is ready first.
 
+- **By itself:** the Node, Python or Go and the packages of each project you used in the last two weeks. On a Mac, also
+  your Homebrew tools. What the computer has already stays as it is. Rather not? Run `lunafold back --off`.
+- **One command:** `lunafold back` names what is left with its fix, such as Homebrew itself. Add `--look` to see what
+  waits for your Enter, such as an install script that a server changed.
+- **Yours to do:** sign-ins, databases, Docker, and apt packages on Linux.
+
 ## On a server
 
 1. Start a session there, or [move one there](sessions.md#change-the-machine), and ask for what you want.
@@ -26,7 +32,7 @@ hand goes into the project's `.lunafold/setup.sh`, and your next server runs tha
 
 | What | How it gets there |
 | --- | --- |
-| Tools | Global npm packages. Between two Macs or two Linux computers, also Homebrew or apt packages and languages. On servers, the project's Node, Python or Go |
+| Tools | Global npm packages, and the project's Node, Python or Go. Between two Macs, also Homebrew tools |
 | Packages | Installed from the project's lock file, such as `package-lock.json` |
 | `.env` values | Sealed on your computer for that one machine. Your hub can't read them |
 | Databases | On a server, Postgres and Redis start by themselves. Your agent sets up any other. On a computer, you start them |

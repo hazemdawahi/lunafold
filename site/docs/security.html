@@ -24,7 +24,7 @@
   <link rel="preload" href="/fonts/InstrumentSans-Variable.woff2" as="font" type="font/woff2" crossorigin>
   <script>document.documentElement.className = 'js';</script>
   <link rel="stylesheet" href="/docs/docs.css?v=d578742273">
-  <script src="/docs/docs.js?v=c6bd46a636" defer></script>
+  <script src="/docs/docs.js?v=54394141d2" defer></script>
   <!-- Chrome makes a page ready when the pointer rests on its link or a finger touches it. Elsewhere docs.js fetches it. -->
   <script type="speculationrules">{"prerender":[{"where":{"and":[{"href_matches":"/docs*"},{"not":{"href_matches":"/*.md"}}]},"eagerness":"moderate"}]}</script>
 </head>
@@ -146,16 +146,16 @@ screen lock, and every machine checks that itself.</li>
 <li>Whoever gets into your hub or your unlocked phone can then use it on all your machines. Turn it off in the settings.</li>
 <li>Your phone asks before a folder&#39;s hooks, MCP servers or packages run, unless Claude Code trusts that folder on your
 computer. It asks again when the command of a hook or MCP server is new or changed, but not for its script. For
-packages and <code>.lunafold/setup.sh</code> it asks only once per project.</li>
+packages and <code>.lunafold/setup.sh</code> it asks only once per project. A new computer asks only about packages that none of
+your computers installed, or that a server changed.</li>
 <li>Text in a <code>CLAUDE.md</code> file or in Claude&#39;s memory can steer later replies, and every machine can change both. In Auto
 mode it can even allow a command, so your phone first asks you to trust the project.</li>
 <li>A notification shows the project and the machine on your lock screen, but no command, file or reply. Your browser&#39;s
-maker, such as Apple or Google, delivers it and can&#39;t read it. A browser keeps ringing after its sign-in ends. To stop
-it, remove it in the web app&#39;s settings.</li>
+maker delivers it and can&#39;t read it. A browser rings on after its sign-in ends: remove it in the web app&#39;s settings.</li>
 <li>Your hub can&#39;t open your <code>.env</code> values. But whoever takes it over runs your sessions, and an agent on any of your
 machines can read them there. Your next sign-in could also hand over the values of one project.</li>
 <li>Keep <code>.env</code> files out of git. Its own copy in <code>.git/</code> syncs as it is, so your hub could read that one.</li>
-<li>Any program that runs as you can read your computer&#39;s token.</li>
+<li>Any program that runs as you, such as a package&#39;s install script, can read your files and your computer&#39;s token.</li>
 <li>Erase a file in the web app, and Cloudflare can still bring it back for 30 days. So change a leaked key at its maker.</li>
 <li>There&#39;s no outside audit yet. The rules are in <a href="https://github.com/hazemdawahi/lunafold/blob/main/contracts/auth.md"><code>contracts/auth.md</code></a>.</li>
 </ul>

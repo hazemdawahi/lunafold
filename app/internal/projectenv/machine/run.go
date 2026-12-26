@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -131,6 +132,25 @@ func usefulLine(text string) string {
 // ctx: SIGTERM, then SIGKILL after ProjectKillGraceMs. A program that must live on leaves the group (setsid). The output
 // goes to <logs>/<name>.log, at most contract.LogMaxBytes of it.
 func Exec(uid, gid int, env []string, logs string) func(context.Context, Command) error {
+	return run(func(cmd *exec.Cmd) { inOwnGroup(cmd, uid, gid) }, env, logs)
+}
+
+// ExecHere is Exec on a person's own computer: a program runs as this process does, in a session of its own, so that none can
+// ask at a terminal. Gently is behind all that the person does there.
+func ExecHere(env []string, logs string, gently bool) func(context.Context, Command) error {
+	return run(func(cmd *exec.Cmd) {
+		inOwnSession(cmd)
+		first := []string{"/usr/bin/nice", "-n", "10"}
+		if runtime.GOOS == "darwin" {
+			first = []string{"/usr/sbin/taskpolicy", "-b"}
+		}
+		if _, err := os.Stat(first[0]); gently && err == nil {
+			cmd.Path, cmd.Args = first[0], append(append(first, cmd.Path), cmd.Args[1:]...)
+		}
+	}, env, logs)
+}
+
+func run(apart func(*exec.Cmd), env []string, logs string) func(context.Context, Command) error {
 	return func(ctx context.Context, c Command) error {
 		if !nameRe.MatchString(c.Name) || len(c.Args) == 0 || !filepath.IsAbs(c.Dir) || c.Limit <= 0 {
 			return fmt.Errorf("projectenv: incomplete command %q", c.Name)
@@ -172,7 +192,7 @@ func Exec(uid, gid int, env []string, logs string) func(context.Context, Command
 		if c.Stdout != nil {
 			cmd.Stdout = c.Stdout
 		}
-		inOwnGroup(cmd, uid, gid)
+		apart(cmd)
 		grace := ProjectKillGraceMs * time.Millisecond
 		stopped := false // set while the program still ran; Run returns after it
 		cmd.Cancel = func() error { stopped = true; return signalGroup(cmd.Process.Pid, syscall.SIGTERM) }
@@ -224,8 +244,11 @@ func watchIdle(ctx context.Context, end context.CancelCauseFunc, group int, out 
 }
 
 // processorTime is what the programs of a group and their ended children had of the processors; known is false on a system
-// that does not say it in /proc.
+// that does not say it.
 func processorTime(group int) (sum time.Duration, known bool) {
+	if runtime.GOOS == "darwin" {
+		return askPs(group)
+	}
 	all, _ := filepath.Glob("/proc/[0-9]*/stat")
 	for _, p := range all {
 		b, _ := os.ReadFile(p)
@@ -241,6 +264,24 @@ func processorTime(group int) (sum time.Duration, known bool) {
 		}
 	}
 	return sum, len(all) > 0
+}
+
+// askPs is processorTime on a Mac, which has no /proc: without the children that ended.
+func askPs(group int) (sum time.Duration, known bool) {
+	ctx, cancel := context.WithTimeout(context.Background(), ProjectAskLimitMs*time.Millisecond)
+	defer cancel()
+	out, err := exec.CommandContext(ctx, "/bin/ps", "-A", "-o", "pgid=,time=").Output()
+	for line := range strings.Lines(string(out)) {
+		f := strings.Fields(line) // "4711 12:34.56"
+		if len(f) != 2 || f[0] != strconv.Itoa(group) {
+			continue
+		}
+		minutes, seconds, _ := strings.Cut(f[1], ":")
+		if d, err := time.ParseDuration(minutes + "m" + seconds + "s"); err == nil {
+			sum += d
+		}
+	}
+	return sum, err == nil
 }
 
 // endGroup ends what is left of a program's process group.

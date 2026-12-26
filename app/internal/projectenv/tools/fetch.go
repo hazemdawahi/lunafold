@@ -14,11 +14,13 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"net/http"
 	"net/url"
 	"os"
 	"path"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"time"
 
@@ -361,10 +363,38 @@ while [ $# -gt 0 ]; do
   chmod +x "$new/$1"
   ln -s "../$1" "$new/.bin/$2"
   shift 2
-done
+done`
+
+// settle puts the new folder on its disk, then it gets its name.
+const settle = `
 sync -f "$new" 2>/dev/null || sync
 rm -rf "$place"
 mv "$new" "$place"`
+
+// settleOnAMac does the same there, where sync(8) has no -f: it flushes every volume, and nothing can end it while one of them, such as a
+// network drive, does not answer.
+func settleOnAMac(ctx context.Context, tmp, at string) error {
+	err := filepath.WalkDir(tmp, func(path string, d fs.DirEntry, err error) error {
+		if err == nil {
+			err = context.Cause(ctx)
+		}
+		if err != nil || !d.IsDir() && !d.Type().IsRegular() {
+			return err
+		}
+		f, err := os.Open(path)
+		if err != nil {
+			return err
+		}
+		return errors.Join(machine.Flush(f), f.Close())
+	})
+	if err == nil {
+		err = os.RemoveAll(at)
+	}
+	if err == nil {
+		err = os.Rename(tmp, at)
+	}
+	return err
+}
 
 // place unpacks a checked archive to <Data>/tools/<name>/<version> as the agents' user: to a name beside it, which is then
 // renamed. bins are the archive's programs, as pairs of the file and the name to call it by, for the folder .bin.
@@ -374,9 +404,17 @@ func place(ctx context.Context, m machine.Machine, f *os.File, name, version str
 		return err
 	}
 	at, tmp := filepath.Join(dir, name, version), filepath.Join(dir, name, ".new-"+version)
-	c := machine.Command{Name: "tools", Dir: dir, Args: append([]string{"sh", "-c", unpack, "sh", at, tmp}, bins...),
+	script, mac := unpack, runtime.GOOS == "darwin"
+	if !mac {
+		script += settle
+	}
+	c := machine.Command{Name: "tools", Dir: dir, Args: append([]string{"sh", "-c", script, "sh", at, tmp}, bins...),
 		Input: f, Limit: machine.ProjectToolLimitMs * time.Millisecond, Room: machine.ProjectToolRoomBytes}
-	if err := m.Do(ctx, c); err != nil {
+	err = m.Do(ctx, c)
+	if err == nil && mac {
+		err = settleOnAMac(ctx, tmp, at)
+	}
+	if err != nil {
 		c.Args, c.Input, c.Room = []string{"rm", "-rf", tmp}, nil, 0
 		return errors.Join(err, m.Clean(ctx, c))
 	}

@@ -1,0 +1,7 @@
+{
+  "generatedAt": 1797431405000,
+  "claudeCodeVersion": null,
+  "node": { "version": "22.22.1" },
+  "npmGlobals": [],
+  "homebrew": { "formulae": [{ "name": "--build-from-source", "version": "1.0" }], "casks": [], "taps": [] }
+}

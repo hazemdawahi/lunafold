@@ -50,6 +50,8 @@ type Entry struct {
 	// NeverSyncOverride: a laptop committed this never-synced-list path under its per-space
 	// override (state.md §10.3).
 	NeverSyncOverride bool `json:"neverSyncOverride,omitempty"`
+	// BytesFrom is whose bytes these are, when the writer only renamed, copied or touched the file (state.md §4.1).
+	BytesFrom string `json:"bytesFrom,omitempty"`
 }
 
 // EntryWithChunks is an Entry whose Chunks are present (index and change feed).
@@ -139,6 +141,9 @@ type Change struct {
 	SeenSeq *int64 `json:"seenSeq,omitzero"`
 	// NeverSyncOverride (put, laptops only): state.md §10.3.
 	NeverSyncOverride bool `json:"neverSyncOverride,omitempty"`
+	// BytesFrom (put): the other writer whose bytes these are, when this device only renamed, copied or touched the
+	// file (state.md §4.1).
+	BytesFrom string `json:"bytesFrom,omitempty"`
 	// MovedFrom (mkdir): the path this folder had on the device's disk before it was renamed or
 	// moved, and MovedFromVersion the version of its entry there as the device knew it; the projects
 	// in it keep their ids (state.md §4.1).

@@ -7325,6 +7325,90 @@ that they had, so nobody is asked again for one of them.
   itself and came in that moment has run before the second look. Source: `create.go` and `handoff.go` of
   app/internal/runtime/engine and their tests.
 
+## 90. Projects that a new computer gets ready (2026-12-25)
+
+The rules are in environment.md §11, and the Go constant `ComputerReady` takes all of it away.
+
+- **D-898 A new computer gets the owner's projects ready by itself.** Extends D-880 and D-881. A computer that joins
+  installs the Node, Python or Go of each project used in the last `computerProjectDays`, the packages of its lock file
+  and, on a Mac, the owner's Homebrew tools, with no question. Never with `sudo` or a password, never a change of a
+  shell profile, never an upgrade or a removal of what is there. A computer from before gets nothing installed: it only
+  writes its list. `lunafold back --off` ends it, by `getReady: false`. Why: files and conversations alone do not let a
+  person go on; the hour of installs after them is what a new computer costs today. Cost: gigabytes and minutes in the
+  background of the first day; projects older than that wait for the person's own install; uninstalling Lunafold takes
+  the tools it fetched along. Windows waits for its own parts of §3 to §6. Source: environment.md §2 to §6, which do the
+  same on a server.
+- **D-899 Each computer lists its tools, by name.** The list that each computer keeps in the hub gets three optional
+  fields: Homebrew's tools that the owner asked for, the runtimes in his home folder, and the lock files installed. They
+  have names, versions and sizes, never a command, and both sides check each form. Homebrew is read from its files at
+  its two fixed places. Why: a command in a synced file would be a way for a server to run code on a computer, and a
+  name with a fixed form is not. `brew` itself takes seconds and may update itself. Cost: the list depends on where
+  Homebrew keeps its receipts, so a change there leaves tools out until Lunafold follows. An older hub and an older
+  computer take the longer list as it is. Source: https://docs.brew.sh/Installation, https://docs.brew.sh/Manpage and the
+  files of an installed Homebrew.
+- **D-900 A lock file counts as installed only when the manager's own record proves it.** npm, pnpm and yarn 1 leave a
+  record that can be compared with the lock file. uv leaves none, but says without the network whether its own store has
+  each archive by the lock file's sum. environment.md §11.2 has the table. yarn 2 and later, Bun, pip, Poetry and Pipenv
+  have nothing that is enough: no proof, no entry, and on the next computer such packages wait for one Enter. Nothing is
+  proven by packages that came with the files, or by an install that read a file of a server. Why: a lock file can name
+  any address and any script, and one that an agent changed on a server looks like any other. That the owner's computer
+  installed exactly these bytes is the one sign that it is not new to him. Cost: an install without the development
+  packages, or of one part, gives no entry; Bun's users press Enter once a project; `npm ci --ignore-scripts`, typed
+  once, leaves no trace, so those scripts run on the next computer. npm takes an optional package whose script fails
+  away again without a word, as npm 10.9.4 does with fsevents when a project has no lock file yet, so one that is
+  missing is no reason against the install that wrote the lock file. Source: each manager run in a container of the image
+  `node:22.22.1-bookworm`: npm, pnpm 10.34.10, yarn 1.22.22, yarn 4.19, Bun 1.5.0 and uv 0.14.0, with a whole install, a
+  partial one and a changed lock file; npm 10.8.2, 10.9.4 and 11.7.0 on a Mac with fsevents 2.3.3.
+- **D-901 Nothing that a server wrote decides what comes, or runs, before the owner looked at it.** An install works in a
+  copy of the project that nothing but the install writes to, and Lunafold decides by the bytes of that copy
+  (environment.md §11.3). They must be those that one of his computers wrote, by the index: it has the writer of each
+  version and, new and optional, whose bytes it only passed on (`bytesFrom`, state.md §4.1). The packages alone come
+  when that holds for the files that an install reads, without the project's own scripts. The whole install runs when no
+  file of the project was changed by a server since. Everything else waits for one Enter, which counts for the bytes
+  that were shown. Why: a lock file pins packages and nothing else. A setting of a manager can name a program or another
+  registry, a script can call any file, and no list of such names is ever whole; a rule on bytes needs no list. In the
+  project's own folder a file could change between the look and the install. Commits have one order, and clocks do not.
+  Cost: a project whose own scripts matter and that an agent worked on at a server mostly needs that Enter. An install
+  takes a copy of the project's files, without those over `computerCopyFileMaxBytes` and without `.env` values; what its
+  scripts change in files that exist stays in the copy; hooks that they put into `.git` come with the owner's next own
+  install. A hub or a laptop from before knows no `bytesFrom`, so there a file of a server that the owner renamed counts
+  as his. What a package's own script may read on a computer is not limited: it runs as the person, as on his other
+  computer. Source: state.md §3 and §10.4, https://docs.npmjs.com/cli/v11/using-npm/config,
+  https://pnpm.io/pnpmfile, https://docs.astral.sh/uv/reference/settings/.
+- **D-902 One option makes projectenv work on a computer.** `Machine.Computer` says that this is a person's computer,
+  which packages may come and in which copy. No second copy of the code. With it no service starts, no
+  `.lunafold/setup.sh` runs, each program has a session of its own, the managers keep their own caches, and the command is
+  the one that the owner would type. Whole folders then move into the project, each with one rename, so no stop leaves a
+  half one, and one that is there makes way only after his Enter. uv comes from its maker's release, with its SHA-256 in
+  the code, since only the server image has it. On a Mac the files of a new tool are flushed one by one: `sync` there
+  flushes every volume, and nothing can end it while one of them, such as a network drive, does not answer. Why: two
+  copies of code that decides what runs would drift apart. Cost: one more branch in five places of that package. A
+  project on another disk is copied once more, and there pnpm may ask to make the folder again. uv builds a package that
+  lies in the project once more at the next `uv run`. Source: app/internal/projectenv, `man 8 sync` on macOS 27,
+  https://github.com/astral-sh/uv/releases/tag/0.14.0.
+- **D-903 The last project first, one install at a time, and always room.** The order, the room and the stop are in
+  environment.md §11.5. An install needs one and a half times the size it had on the other computer, beside the disk's
+  reserve, and is ended when the reserve is reached. All but the project used last run behind what the person does. Why:
+  the person goes on with the last project, and a full disk or a busy computer on the first day is worse than a project
+  that comes later. Cost: a project that would just fit waits. Source: data.md §5.5.
+- **D-904 Lunafold uses Homebrew and never installs it.** Without it there is one line with the command of Homebrew's
+  own page; once it is there the rest goes on by itself. Only names of Homebrew's own taps and only apps that are
+  copied to `/Applications` come. A cask with a package, one with a script and a tool of another tap get one line with
+  their command. So does a tool that would upgrade another one, or that Homebrew would have to build here: a dry run
+  before each install says it. A formula whose program he has from elsewhere counts as here, when the program is called
+  as the formula is. Why: Homebrew's installer and those casks ask for the Mac's password, which Lunafold never does,
+  and another tap is code that nobody at Homebrew read. Cost: some tools need one paste. The versions are today's and
+  not those of the other Mac, since Homebrew keeps no old ones. On a Mac whose Homebrew is not updated, more and more
+  tools would upgrade another one. Source: https://brew.sh, https://docs.brew.sh/Taps,
+  https://docs.brew.sh/Cask-Cookbook, https://docs.brew.sh/Manpage.
+- **D-905 The view counts what is made ready, and what waits has one line with one fix.** `lunafold back`, the page and
+  `lunafold status` show the tools and "Projects ready 4 of 6". They count for "everything is back" alone. What needs the
+  owner is looked at with `lunafold back --look`: it shows what would run, and Enter runs those bytes and no others. "Not
+  on this computer" ends the line for good. `RestoreReport.ready` is new and optional; an older hub drops it alone and
+  keeps the rest. Why: Enter in `--watch` already opens the last session, and a yes must be for what was seen. Cost: one
+  more command to know, named in each line that needs it. A project whose files change all the time is shown again after
+  each Enter. Source: state.md §13.8, router/src/control/reports.ts.
+
 ## 91. A permission that is removed on a computer goes on the servers (2026-12-23)
 
 Inputs: the agent state sync and the file sync, each with a laptop and a machine on one contract fake. The laptop

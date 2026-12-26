@@ -167,6 +167,10 @@ type ToolingManifest struct {
 	Node              ToolingNode  `json:"node"`
 	NpmGlobals        []NpmPackage `json:"npmGlobals"`
 	Git               *GitAuthor   `json:"git,omitempty"`
+	// What a new computer gets ready with (environment.md §11.1, §11.2). Homebrew is nil on a computer without it.
+	Homebrew  *HomebrewList   `json:"homebrew,omitempty"`
+	Runtimes  []Runtime       `json:"runtimes,omitempty"`
+	Installed []InstalledLock `json:"installed,omitempty"`
 }
 
 // AcpClientInfo is ACP clientInfo.

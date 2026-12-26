@@ -6,6 +6,7 @@ import { isAncestor } from "./tree.ts";
 
 const HEX64 = /^[0-9a-f]{64}$/;
 const HEX8 = /^[0-9a-f]{8}$/;
+const WRITER_ID = /^((dev|apw|wss)_[0-7][0-9a-hjkmnp-tv-z]{25}|router)$/;
 const bad = (field: string, reason: string) => new FilesError("invalid_request", `invalid commit: ${field} ${reason}`, { field, reason });
 
 function base(v: unknown, field: string, optional: boolean): Base | undefined {
@@ -71,6 +72,10 @@ export async function parseCommitRequest(body: unknown): Promise<CommitRequest> 
         if (c["neverSyncOverride"] !== undefined) {
           if (c["neverSyncOverride"] !== true) throw bad(`${f}.neverSyncOverride`, "only_true");
           change["neverSyncOverride"] = true;
+        }
+        if (c["bytesFrom"] !== undefined) {
+          if (typeof c["bytesFrom"] !== "string" || !WRITER_ID.test(c["bytesFrom"])) throw bad(`${f}.bytesFrom`, "format");
+          change["bytesFrom"] = c["bytesFrom"];
         }
         if (kind === "file") {
           const size = int(c["size"], `${f}.size`, 0, DEFAULTS.maxFileBytes);

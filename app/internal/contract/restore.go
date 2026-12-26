@@ -37,6 +37,8 @@ type RestoreReport struct {
 	Sessions *RestoreCount `json:"sessions,omitempty"`
 	Setup    *RestoreCount `json:"setup,omitempty"`
 	Tools    *RestoreCount `json:"tools,omitempty"`
+	// Ready are the projects in use whose tools and packages are here (environment.md §11.6).
+	Ready *RestoreCount `json:"ready,omitempty"`
 	// RestBytes are subagent files still to come. LeftMs is the time until everything is back, nil without a steady speed.
 	RestBytes *int64       `json:"restBytes,omitempty"`
 	LeftMs    *int64       `json:"leftMs,omitempty"`

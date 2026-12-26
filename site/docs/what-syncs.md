@@ -13,6 +13,8 @@ commit or push first.
   two weeks old when you set up Lunafold, everything that looks like a key is taken out.
 - **Your settings:** `CLAUDE.md` files, skills, plugins and the rest of your Claude Code setup, without secrets. A
   change on one computer reaches all your machines.
+- **A list of your tools:** the names, versions and sizes of your npm and Homebrew tools. Your next computer installs
+  them from it.
 
 Two computers changed different settings? Both changes stay. What one replaces on the other is kept there for 30 days, and
 `lunafold back --undo` puts it back.

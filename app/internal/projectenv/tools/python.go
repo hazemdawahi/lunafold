@@ -22,7 +22,7 @@ func uvEnv(m machine.Machine) []string {
 }
 
 func pythonEnv(m machine.Machine) []string {
-	return []string{"UV_PYTHON_INSTALL_DIR=" + toolPath(m, "python"), "UV_CACHE_DIR=" + cache(m, "uv")}
+	return append([]string{"UV_PYTHON_INSTALL_DIR=" + toolPath(m, "python")}, own(m, "UV_CACHE_DIR="+cache(m, "uv"))...)
 }
 
 var released = regexp.MustCompile(`^\d+\.\d+\.\d+$`)
@@ -75,6 +75,9 @@ func python(ctx context.Context, m machine.Machine, asked string, prefer ...stri
 // build with the one that it has. nil says that there is none.
 func Older(ctx context.Context, m machine.Machine, u needs.Unit, with []Tool) []Tool {
 	last, minor, oldest := len(with)-1, 0, 0
+	if m.Computer != nil {
+		m = m.With(with[0].Bin) // uv (For)
+	}
 	_, _ = fmt.Sscanf(with[last].Version, "3.%d", &minor)
 	_, _ = fmt.Sscanf(machine.ProjectPythonOldest, "3.%d", &oldest)
 	if _, read := needs.Fits(needs.Python, u.Asked, ""); !read {

@@ -14,6 +14,7 @@ import (
 	"github.com/hazemdawahi/lunafold/app/internal/contract"
 	"github.com/hazemdawahi/lunafold/app/internal/proc"
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/config"
+	"github.com/hazemdawahi/lunafold/app/internal/runtime/homebrew"
 )
 
 // programEnv makes the test binary a program that a test starts: its value is a folder of the test.
@@ -29,6 +30,7 @@ func TestMain(m *testing.M) {
 		}
 		supervised(dir, os.Args[1])
 	}
+	homebrew.Places = nil // no test meets the Homebrew of the computer that it runs on
 	os.Exit(m.Run())
 }
 

@@ -43,6 +43,8 @@ export interface LaptopOptions {
   folder?: string | null;
   /** An npm of its own, before the stand-ins on its PATH. Its downloads go through the proxy of that npm's registry. */
   npm?: Npm;
+  /** More of the daemon's environment, such as a test switch. */
+  env?: Record<string, string>;
 }
 
 export class Laptop {
@@ -96,6 +98,7 @@ export class Laptop {
       LUNAFOLD_TEST_CA_FILE: this.o.caFile,
       LUNAFOLD_ACP_AGENT_COMMAND: JSON.stringify([this.o.binaries.fakeAgent]),
       LUNAFOLD_SESSIONS: "on",
+      ...this.o.env,
     };
   }
 

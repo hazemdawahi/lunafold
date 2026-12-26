@@ -149,6 +149,10 @@ func (b *comeback) look(ctx context.Context, fresh time.Duration) {
 	if state == backNew && facts.Listed {
 		if state = backComing; !others || nothing(facts) {
 			state, v = backDone, restore.View{}
+		} else {
+			b.d.ready.begin()      // before the state is kept, so that no stop comes between
+			b.d.ready.fill(&facts) // and the first answer knows that projects get ready
+			v = restore.Look(facts, before)
 		}
 	} else if state == backComing && facts.Listed && v.State == restore.Everything {
 		state = backDone
@@ -188,8 +192,16 @@ func (b *comeback) forRouter() *contract.RestoreReport {
 // answer is GET /v1/back.
 func (b *comeback) answer(ctx context.Context) control.Back {
 	b.look(ctx, lookFresh)
+	b.d.ready.glance()
 	state, v, _ := b.now()
-	out := control.Back{Tools: b.d.tools.line()}
+	if state == backDone { // nobody looks any more, and what gets ready here goes on
+		f := &v.Facts
+		f.Ready, f.Coming, f.Notes, f.Terminal = restore.Count{}, false, nil, nil
+		f.Tools, _ = b.d.tools.count()
+		b.d.ready.fill(f)
+	}
+	out := control.Back{Tools: b.d.tools.line(), Notes: v.Facts.Notes, Terminal: v.Facts.Terminal, Terminals: b.d.ready.terminals(),
+		Now: b.d.ready.working()}
 	if state == backDone && !v.Facts.Listed {
 		return out
 	}
@@ -209,7 +221,10 @@ func report(v restore.View) *contract.RestoreReport {
 		return &contract.RestoreCount{Here: int64(c.Here), All: int64(c.All), Bytes: c.Left}
 	}
 	r.Projects, r.Sessions, r.Setup, r.Tools = count(f.Projects), count(f.Sessions), count(f.Setup), count(f.Tools)
-	r.RestBytes, r.Cannot = &f.Rest, len(f.Cannot) > 0
+	if f.Ready.All > 0 {
+		r.Ready = count(f.Ready)
+	}
+	r.RestBytes, r.Cannot = &f.Rest, len(f.Cannot)+len(f.Notes) > 0
 	if ms := v.Left.Milliseconds(); ms > 0 {
 		r.LeftMs = &ms
 	}
@@ -221,7 +236,7 @@ func report(v restore.View) *contract.RestoreReport {
 
 // nothing says that the router had nothing for a computer that joined.
 func nothing(f restore.Facts) bool {
-	return f.Projects.All+f.Sessions.All+f.Setup.All+f.Tools.All+len(f.Elsewhere)+len(f.Cannot)+len(f.Failed) == 0 && f.Projects.Left == 0
+	return f.Projects.All+f.Sessions.All+f.Setup.All+f.Tools.All+f.Ready.All+len(f.Elsewhere)+len(f.Cannot)+len(f.Failed)+len(f.Notes) == 0 && f.Projects.Left == 0
 }
 
 // facts puts together what the file sync and the agent state count here, and what only the router knows: what a session is
@@ -354,6 +369,7 @@ func (b *comeback) facts(ctx context.Context, now time.Time, before restore.View
 	if f.Tools, missing = b.d.tools.count(); missing != nil {
 		f.Cannot = append(f.Cannot, *missing)
 	}
+	b.d.ready.fill(&f)
 	f.Speed = b.speed.of(now, f.Projects.Left+f.Sessions.Left+f.Setup.Left+f.Rest)
 	return f, others
 }

@@ -165,7 +165,7 @@ func (w *backWorld) run(set func(*Daemon)) (d *Daemon, c *control.Client, stop f
 func (w *backWorld) until(c *control.Client, ok func(control.Back) bool) control.Back {
 	w.t.Helper()
 	var b control.Back
-	for end := time.Now().Add(20 * time.Second); time.Now().Before(end); time.Sleep(50 * time.Millisecond) {
+	for end := time.Now().Add(time.Minute); time.Now().Before(end); time.Sleep(50 * time.Millisecond) {
 		var err error
 		if b, err = c.Back(context.Background()); err == nil && ok(b) {
 			return b

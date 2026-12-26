@@ -111,7 +111,7 @@ func node(ctx context.Context, m machine.Machine, asked string) (Tool, error) {
 	return t, place(ctx, m, f, "node", t.Version)
 }
 
-func nodeEnv(m machine.Machine) []string { return []string{"npm_config_cache=" + cache(m, "npm")} }
+func nodeEnv(m machine.Machine) []string { return own(m, "npm_config_cache="+cache(m, "npm")) }
 
 // askNode asks a Node for its version and the name of its long term support; "" when there is none.
 func askNode(ctx context.Context, m machine.Machine, node string) (version, lts string) {

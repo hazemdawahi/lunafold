@@ -23,6 +23,9 @@ func inOwnGroup(cmd *exec.Cmd, uid, gid int) {
 	}
 }
 
+// inOwnSession gives cmd a session of its own, which has a process group and no terminal.
+func inOwnSession(cmd *exec.Cmd) { cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true} }
+
 // Changed is when the entry at path changed last (its ctime), 0 when nobody can tell.
 func Changed(path string) (ns int64) {
 	var st unix.Stat_t
@@ -31,5 +34,8 @@ func Changed(path string) (ns int64) {
 	}
 	return ns
 }
+
+// Flush puts what an open file or folder holds on its disk, and nothing else.
+func Flush(f *os.File) error { return syscall.Fsync(int(f.Fd())) }
 
 func signalGroup(pgid int, s syscall.Signal) error { return syscall.Kill(-pgid, s) }

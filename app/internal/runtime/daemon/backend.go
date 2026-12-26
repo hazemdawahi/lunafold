@@ -175,6 +175,17 @@ func (b *backend) SayMine(ctx context.Context, id string, saw control.Whose) err
 
 func (b *backend) Back(ctx context.Context) control.Back { return b.d.back.answer(ctx) }
 
+func (b *backend) BackLook(ctx context.Context) (items []control.LookItem) {
+	for _, w := range b.d.ready.lookAt(ctx) {
+		items = append(items, w.LookItem)
+	}
+	return items
+}
+
+func (b *backend) BackLookYes(ctx context.Context, id string) error { return b.d.ready.yes(ctx, id) }
+
+func (b *backend) BackLookNot(ctx context.Context, id string) error { return b.d.ready.refuse(ctx, id) }
+
 func (b *backend) Shutdown() { b.d.Shutdown() }
 
 // testHooks simulate sleep, wake and network loss on a running daemon (LUNAFOLD_TEST_HOOKS=1).

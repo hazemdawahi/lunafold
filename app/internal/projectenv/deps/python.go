@@ -41,7 +41,7 @@ func (j *job) venv(ctx context.Context) (notes []string, err error) {
 	}
 	itself, others := true, true // whether they build without a trace
 	for _, folder := range j.locals() {
-		if j.clean(ctx, folder) {
+		if j.project != "" || j.clean(ctx, folder) {
 			continue
 		} else if folder == "." {
 			itself = false
@@ -56,15 +56,13 @@ func (j *job) venv(ctx context.Context) (notes []string, err error) {
 		notes = []string{"The packages that lie in the project itself are not installed, because their build runs code of the project or writes files that git " +
 			"does not ignore. When it needs them: uv pip install -e ."}
 	}
-	var exe string
-	for _, t := range j.with {
-		if t.Name == "python" {
-			exe = filepath.Join(t.Bin, "python3")
-		}
+	exe, env := j.exe()
+	args := []string{"uv", "venv", "--no-project", "--allow-existing", "--seed", "--python", exe, ".venv"}
+	if j.project != "" {
+		args = append(args, "--relocatable")
 	}
-	env := []string{"UV_PYTHON=" + exe, "UV_PYTHON_PREFERENCE=only-managed", "UV_NO_PROGRESS=1"}
 	// With pip in it, a pip install in a README works here too.
-	if err := j.run(ctx, env, "uv", "venv", "--no-project", "--allow-existing", "--seed", "--python", exe, ".venv"); err != nil {
+	if err := j.run(ctx, env, args...); err != nil {
 		return nil, err
 	}
 	// Up to Python 3.11, python -m venv gives a setuptools as well, and packages of that time use its pkg_resources without a word.
@@ -121,6 +119,16 @@ func (j *job) venv(ctx context.Context) (notes []string, err error) {
 		return nil, j.run(ctx, env, "pipenv", "sync", "--dev")
 	}
 	return nil, errors.New("projectenv: unknown manager " + string(j.u.Manager))
+}
+
+// exe is the unit's Python, and what every call of uv gets that works with a .venv of it.
+func (j *job) exe() (exe string, env []string) {
+	for _, t := range j.with {
+		if t.Name == "python" {
+			exe = filepath.Join(t.Bin, "python3")
+		}
+	}
+	return exe, []string{"UV_PYTHON=" + exe, "UV_PYTHON_PREFERENCE=only-managed", "UV_NO_PROGRESS=1"}
 }
 
 var (

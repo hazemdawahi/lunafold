@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -16,18 +17,20 @@ import (
 	"github.com/hazemdawahi/lunafold/app/internal/agents/profiles"
 	"github.com/hazemdawahi/lunafold/app/internal/contract"
 	"github.com/hazemdawahi/lunafold/app/internal/kept"
+	"github.com/hazemdawahi/lunafold/app/internal/runtime/config"
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/control"
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/restore"
 )
 
 const (
-	backUsage = "back [--watch | --json | --undo]"
+	backUsage = "back [--watch | --look | --off | --on | --json | --undo]"
 	// backEvery is how often the screen asks the daemon, backStarts how long it waits for one that was just started (the
 	// end of a join), and backLost for one that is gone.
 	backEvery   = contract.RestoreScreenMs * time.Millisecond
 	backStarts  = contract.DaemonStartingMs * time.Millisecond
 	backLost    = contract.DaemonGoneMs * time.Millisecond
 	nothingBack = "There is nothing to bring back."
+	readyIsOff  = "Your projects and tools don't get ready here by themselves. On again: lunafold back --on"
 )
 
 // runBack is `lunafold back`: what is back on a computer that joined, once, or with --watch until the owner's work is here
@@ -37,17 +40,26 @@ func runBack(ctx context.Context, e *Env, args []string) error {
 	if err != nil {
 		return err
 	}
-	if err := onlyFlags(f, "watch", "json", "undo"); err != nil {
+	if err := onlyFlags(f, "watch", "look", "off", "on", "json", "undo"); err != nil {
 		return err
 	}
 	if len(pos) != 0 || len(f) > 1 {
-		return usageError{"one of --watch, --json and --undo, or none"}
+		return usageError{"one of --watch, --look, --off, --on, --json and --undo, or none"}
+	}
+	if _, ok := f["off"]; ok {
+		return e.getReady(false)
+	}
+	if _, ok := f["on"]; ok {
+		return e.getReady(true)
 	}
 	if _, ok := f["undo"]; ok {
 		return undoBack(e)
 	}
 	if _, ok := f["watch"]; ok {
 		return watchBack(ctx, e)
+	}
+	if _, ok := f["look"]; ok {
+		return lookBack(ctx, e)
 	}
 	b, err := e.askBack(ctx)
 	if err != nil {
@@ -58,12 +70,47 @@ func runBack(ctx context.Context, e *Env, args []string) error {
 			Restore *contract.RestoreReport `json:"restore"`
 		}{b.Restore})
 	}
-	if b.Facts == nil {
+	off := e.readyOff()
+	switch {
+	case b.Facts != nil:
+		e.printBack(b)
+	case b.Terminal != nil || len(b.Notes)+len(b.Now) > 0:
+		e.printNotes(b)
+	case !off:
 		e.printf("%s\n", nothingBack)
-		return nil
 	}
-	e.printBack(*b.Facts)
+	if len(b.Now) > 0 {
+		e.printf("To stop it: lunafold back --off\n")
+	}
+	if off {
+		e.printf("%s\n", readyIsOff)
+	}
 	return nil
+}
+
+// getReady switches off and on what a computer that joined does for the owner's projects and tools (environment.md §11.5).
+// The daemon reads it within seconds.
+func (e *Env) getReady(on bool) error {
+	err := config.Update(e.paths().ConfigFile, func(c *contract.LaptopConfig) error {
+		if c.GetReady = nil; !on {
+			c.GetReady = &on
+		}
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	if on {
+		e.printf("On: a computer that joined gets your projects and tools ready by itself.\n")
+	} else {
+		e.printf("Off: nothing more is installed here by itself, and what is here stays. On again: lunafold back --on\n")
+	}
+	return nil
+}
+
+func (e *Env) readyOff() bool {
+	c, err := e.loadConfig()
+	return err == nil && c.GetReady != nil && !*c.GetReady
 }
 
 func (e *Env) askBack(ctx context.Context) (control.Back, error) {
@@ -73,10 +120,46 @@ func (e *Env) askBack(ctx context.Context) (control.Back, error) {
 }
 
 // printBack prints the view once, for a command that ends after it.
-func (e *Env) printBack(f restore.Facts) {
-	v := restore.Look(f, restore.View{})
+func (e *Env) printBack(b control.Back) {
+	b.Facts.Terminal = terminalHere(b)
+	v := restore.Look(*b.Facts, restore.View{})
 	v.Still = true
-	for _, l := range v.Lines(e.width(), e.color()) {
+	for _, l := range append(v.Lines(e.width(), e.color()), e.working(b)...) {
+		e.printf("%s\n", l)
+	}
+}
+
+// terminalHere is the line for the project that this command was started in, else for the one used last.
+func terminalHere(b control.Back) *restore.Terminal {
+	if dir, err := os.Getwd(); err == nil {
+		for i, t := range b.Terminals {
+			if rel, err := filepath.Rel(t.Dir, dir); err == nil && filepath.IsLocal(rel) {
+				return &b.Terminals[i]
+			}
+		}
+	}
+	return b.Terminal
+}
+
+// working are the lines on what installs now.
+func (e *Env) working(b control.Back) (lines []string) {
+	for _, w := range b.Now {
+		lines = append(lines, w.Lines(e.Now().UnixMilli(), cmp.Or(e.width(), restore.DefaultWidth))...)
+	}
+	return lines
+}
+
+// printNotes prints what is left to say once everything that can come is back.
+func (e *Env) printNotes(b control.Back) {
+	width := cmp.Or(e.width(), restore.DefaultWidth)
+	var lines []string
+	if t := terminalHere(b); t != nil {
+		lines = t.Lines(width)
+	}
+	for _, n := range b.Notes {
+		lines = append(lines, n.Lines(width)...)
+	}
+	for _, l := range append(lines, e.working(b)...) {
 		e.printf("%s\n", l)
 	}
 }
@@ -133,15 +216,16 @@ func watchBack(ctx context.Context, e *Env) error {
 	}
 	var v restore.View
 	var note string
+	var now []string
 	draw := func() {
 		if !keys {
 			return
 		}
-		plain, colored := v.Lines(e.width(), false), v.Lines(e.width(), e.color())
+		more := now
 		if note != "" {
-			plain, colored = append(plain, note), append(colored, note)
+			more = append(slices.Clone(now), note)
 		}
-		scr.show(plain, colored)
+		scr.show(append(v.Lines(e.width(), false), more...), append(v.Lines(e.width(), e.color()), more...))
 	}
 	tick := time.NewTicker(backEvery)
 	defer tick.Stop()
@@ -167,7 +251,7 @@ func watchBack(ctx context.Context, e *Env) error {
 			if line := next.Change(v); !keys && line != "" {
 				e.printf("%s\n", line)
 			}
-			v = next
+			v, now = next, e.working(b)
 			draw()
 			if v.State >= restore.WorkHere && !(keys && opens(v)) {
 				return nil

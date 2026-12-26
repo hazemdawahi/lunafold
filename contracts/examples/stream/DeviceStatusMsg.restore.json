@@ -45,6 +45,11 @@
         "all": 4,
         "bytes": 0
       },
+      "ready": {
+        "here": 4,
+        "all": 6,
+        "bytes": 0
+      },
       "restBytes": 5100000000,
       "leftMs": 420000,
       "last": {

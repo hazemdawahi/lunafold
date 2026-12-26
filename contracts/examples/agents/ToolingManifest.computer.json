@@ -1,0 +1,45 @@
+{
+  "generatedAt": 1797431405000,
+  "claudeCodeVersion": null,
+  "node": { "version": "22.22.1" },
+  "npmGlobals": [],
+  "homebrew": {
+    "formulae": [
+      { "name": "git", "version": "2.54.0", "bytes": 61000000 },
+      { "name": "python@3.13", "version": "3.13.9_1", "bytes": 70000000 },
+      { "name": "terraform", "version": "1.16.2", "tap": "hashicorp/tap" }
+    ],
+    "casks": [{ "name": "rectangle", "version": "0.95,102", "bytes": 12000000 }],
+    "taps": ["hashicorp/tap"]
+  },
+  "runtimes": [
+    { "name": "node", "version": "22.22.1", "manager": "nvm", "bytes": 190000000 },
+    { "name": "rust", "version": "1.96.0-nightly", "manager": "rustup" }
+  ],
+  "installed": [
+    {
+      "spaceId": "spc_01m4ct3ve8hmpcbsmmqz5y9jyz",
+      "lock": "shop/web/package-lock.json",
+      "sha256": "9f29a3f22aff771cb5695eb5e3f77e359177e6d09ea0278b0aa3928ec6b63fb1",
+      "reads": "07fdb9ee2c47f75a690aa112499a47795d16f4d4c6003e1fb039d129a7f75f45",
+      "manager": "npm",
+      "runtime": "22.22.1",
+      "system": "darwin/arm64",
+      "bytes": 412000000,
+      "seq": 18231,
+      "at": 1797431100000
+    },
+    {
+      "spaceId": "spc_01m4ct3ve8hmpcbsmmqz5y9jyz",
+      "lock": "notes/pnpm-lock.yaml",
+      "sha256": "3a7bd3e2360a3d29eea436fcfb7e44c735d117c42d1c1835420b6b9942dd4f1b",
+      "reads": "4e07408562bedb8b60ce05c1decfe3ad16b72230967de01f640b7e4729b49fce",
+      "manager": "pnpm",
+      "system": "darwin/arm64",
+      "noScripts": true,
+      "bytes": 96000000,
+      "seq": 18102,
+      "at": 1797420000000
+    }
+  ]
+}

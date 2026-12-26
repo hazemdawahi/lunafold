@@ -197,6 +197,7 @@ func (l *look) nodeManager(u *Unit, pkg object, p string) bool {
 	}
 	for _, name := range []string{"pnpm", "yarn", "npm"} {
 		if v := pkg.at("volta").text(name); v != "" && take(name, v, "") {
+			u.Volta = true
 			return true
 		}
 	}

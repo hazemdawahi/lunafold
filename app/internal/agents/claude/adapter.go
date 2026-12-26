@@ -81,7 +81,8 @@ type Adapter struct {
 	repoScan    map[string]repoScan
 	manifest    []byte // last generated tooling/manifest.json
 	manifestAt  time.Time
-	unsaid      []string // the fields of it that say nothing of this computer (Unsaid)
+	unsaid      []string                  // the fields of it that say nothing of this computer (Unsaid)
+	computer    *contract.ToolingManifest // what SetComputer gave; nil: nothing
 	// projects are the folders Claude trusts here, of the global config whose size and time are projectsStamp.
 	projects      map[string]bool
 	projectsStamp string

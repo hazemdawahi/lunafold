@@ -103,6 +103,47 @@ func TestMakeAProject(t *testing.T) {
 	}
 }
 
+// On a person's computer the same project gets its tools and what is allowed of its packages: no database, no setup script,
+// and no manager for packages that may not come.
+func TestMakeOnAComputer(t *testing.T) {
+	w, n := mixed(t, t.TempDir())
+	write(w)
+	w.UvHere()
+	n.Services = []needs.Service{{Kind: needs.Postgres, Port: 1, Database: "x"}}
+	may := map[string]machine.Allowed{}
+	broken := errors.New("the disk says no")
+	w.Machine.Computer = &machine.Computer{Packages: func(_ context.Context, folder, manager string) (machine.Allowed, error) {
+		if folder == "api" {
+			return machine.Allowed{}, broken
+		}
+		one := may[folder]
+		if one.Copy != "" { // the files of the project, for this install alone
+			one.Copy = filepath.Join(t.TempDir(), "project")
+			if err := os.CopyFS(one.Copy, os.DirFS(w.Root)); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return one, nil
+	}}
+	make := func(want ...string) {
+		t.Helper()
+		r, err := Make(context.Background(), w.Machine, n, nil)
+		if got := names(r.Steps); err != nil || !slices.Equal(got, want) {
+			t.Errorf("%v, steps\n%s", err, strings.Join(got, "\n"))
+		}
+	}
+	const api = "Packages (pip) api: failed the disk says no"
+	make("Node 22 : made", api, "Python 3.15 api: made", "Go 1.27 cli: made", "Node 24 web: there")
+	if w.Has("data/tools/pnpm") || w.Has("setup") || w.Has("project/node_modules") {
+		t.Error("something came that waits")
+	}
+	may[""], may["web"] = machine.Allowed{Copy: "yes", Whole: true}, machine.Allowed{There: true}
+	make("Node 22 : there", "Packages (npm) : made", api, "Python 3.15 api: there", "Go 1.27 cli: there", "Node 24 web: made")
+	if !w.Has("project/node_modules/odd") || !w.Has("data/tools/pnpm") || w.Has("project/web/node_modules") {
+		t.Error("the packages that may come, or the manager of those that are there, did not come")
+	}
+}
+
 func TestMakeNothing(t *testing.T) {
 	w := machinetest.New(t, t.TempDir())
 	if r, err := Make(context.Background(), w.Machine, Needs{Root: w.Root}, nil); err != nil || len(r.Steps) > 0 {

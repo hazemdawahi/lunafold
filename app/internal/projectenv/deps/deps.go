@@ -39,6 +39,10 @@ type job struct {
 	dir  string // of the unit
 	path []string
 	env  []string
+	room int64 // that its packages may need
+	// An install on a person's computer works in a copy (Here): the project's own folder, the unit's in it, and what is allowed.
+	project, to string
+	may         machine.Allowed
 }
 
 // Install installs the packages of a unit of the project at root with its tools.
@@ -52,13 +56,7 @@ func Install(ctx context.Context, m machine.Machine, root string, u needs.Unit, 
 		return Done{}, err
 	}
 	defer unlock()
-	j := &job{m: m, root: root, u: u, with: with, dir: dir}
-	for _, t := range with {
-		if t.Bin != "" {
-			j.path = append(j.path, t.Bin)
-		}
-		j.env = append(j.env, t.Env...)
-	}
+	j := newJob(m, root, u, with, dir)
 	switch u.Language {
 	case needs.Node:
 		return j.node(ctx)
@@ -68,6 +66,17 @@ func Install(ctx context.Context, m machine.Machine, root string, u needs.Unit, 
 		return j.golang(ctx)
 	}
 	return Done{}, fmt.Errorf("projectenv: unknown language %q", u.Language)
+}
+
+func newJob(m machine.Machine, root string, u needs.Unit, with []tools.Tool, dir string) *job {
+	j := &job{m: m, root: root, u: u, with: with, dir: dir, room: machine.ProjectPackagesRoomBytes}
+	for _, t := range with {
+		if t.Bin != "" {
+			j.path = append(j.path, t.Bin)
+		}
+		j.env = append(j.env, t.Env...)
+	}
+	return j
 }
 
 // version is the one of a tool of the unit.
@@ -82,7 +91,7 @@ func (j *job) version(name string) string {
 
 func (j *job) command(env []string, args ...string) machine.Command {
 	return machine.Command{Name: "packages", Dir: j.dir, Args: args, Path: j.path, Env: append(slices.Clone(j.env), env...),
-		Limit: machine.ProjectPackagesLimitMs * time.Millisecond, Idle: machine.ProjectIdleMs * time.Millisecond, Room: machine.ProjectPackagesRoomBytes}
+		Limit: machine.ProjectPackagesLimitMs * time.Millisecond, Idle: machine.ProjectIdleMs * time.Millisecond, Room: j.room}
 }
 
 // broken is a connection that ended in the middle: npm and yarn 1 give up at the first one of a thousand downloads.

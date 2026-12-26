@@ -139,6 +139,8 @@ func TestSyncCountsWhatIsBack(t *testing.T) {
 	for p, s := range files {
 		l.write(p, s)
 	}
+	long := time.Now().AddDate(0, 0, -40)
+	l.setMtime("shop/a.txt", long) // git writes in its own folder all the time, also right after a first copy
 	l.flush()
 	n := c.device("New", contract.DeviceLaptop)
 	var got []contract.ProjectRestore
@@ -151,6 +153,9 @@ func TestSyncCountsWhatIsBack(t *testing.T) {
 	for _, p := range got {
 		if p.SpaceID != testNS || p.Files != want[p.Path] || p.Left != 0 || p.Used == 0 {
 			t.Errorf("%+v of %q", p, c.remotePaths(""))
+		}
+		if p.Path == "shop" && p.Used != long.UnixMilli() {
+			t.Errorf("shop was used %v, not %v", time.UnixMilli(p.Used), long)
 		}
 	}
 }

@@ -589,6 +589,7 @@ function stage(
             ? { path: c.path, kind: "file", size: c.size, mtimeMs, exec: c.exec ?? false, chunks: c.chunks ?? [], crc32: c.crc32!, contentId: c.contentId, etag: etagOf(c.contentId), conflictOf: c.conflictOf ?? null }
             : { path: c.path, kind: "symlink", size: c.size, mtimeMs, exec: false, contentId: c.contentId, etag: etagOf(c.contentId), target: c.target!, conflictOf: c.conflictOf ?? null };
         if (keepOverride) body.neverSyncOverride = true;
+        if (c.bytesFrom !== undefined && c.bytesFrom !== ctx.p.id) body.bytesFrom = c.bytesFrom;
         entry = stamp(body);
         if (!gitPath(c.path)) plan.puts.push(c.contentId);
         if (previous !== null && previous.contentId !== c.contentId) plan.changeCount += 1;

@@ -284,16 +284,16 @@ func storeEnv(m machine.Machine, manager needs.Manager, version string) []string
 	switch manager {
 	case needs.Pnpm:
 		if compare(version, "11.0.0") >= 0 {
-			return []string{"pnpm_config_store_dir=" + at}
+			return own(m, "pnpm_config_store_dir="+at)
 		}
-		return []string{"npm_config_store_dir=" + at}
+		return own(m, "npm_config_store_dir="+at)
 	case needs.Yarn:
 		if compare(version, "2.0.0") >= 0 {
-			return []string{"YARN_GLOBAL_FOLDER=" + at}
+			return own(m, "YARN_GLOBAL_FOLDER="+at)
 		}
-		return []string{"YARN_CACHE_FOLDER=" + at}
+		return own(m, "YARN_CACHE_FOLDER="+at)
 	}
-	return []string{"BUN_INSTALL_CACHE_DIR=" + at}
+	return own(m, "BUN_INSTALL_CACHE_DIR="+at)
 }
 
 // Env are the variables that the agent needs for a unit's tools before they are there: those that For gives with them. Which
@@ -322,7 +322,7 @@ func Env(m machine.Machine, root string, u needs.Unit) []string {
 }
 
 func pypiEnv(m machine.Machine, manager needs.Manager) []string {
-	return []string{strings.ToUpper(string(manager)) + "_CACHE_DIR=" + cache(m, string(manager))}
+	return own(m, strings.ToUpper(string(manager))+"_CACHE_DIR="+cache(m, string(manager)))
 }
 
 // The folder has no mark while uv works in it: poetry and pipenv cannot be moved once they are there. poetry reads its own

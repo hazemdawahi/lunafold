@@ -139,6 +139,7 @@ describe("what is back on a computer (stream.md §7.6)", () => {
       { ...restore, state: "nearly" },
       { ...restore, projects: { here: 1, all: 2 } },
       { ...restore, sessions: { here: -1, all: 2, bytes: 0 } },
+      { ...restore, ready: { here: 4, all: 6 } },
       { ...restore, leftMs: "soon" },
       { ...restore, last: { sessionId: "<b>" } },
       { ...restore, last: { ...restore.last, here: false } },

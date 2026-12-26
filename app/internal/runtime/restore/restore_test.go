@@ -151,6 +151,13 @@ func TestState(t *testing.T) {
 		{"nobody knows the last project", Facts{Listed: true, Projects: Count{Here: 1, All: 2}}, Coming},
 		{"nobody knows the last session", Facts{Listed: true, Sessions: Count{Here: 1, All: 2}}, Coming},
 		{"a setup alone is no work", Facts{Listed: true, Setup: Count{Here: 1, All: 2}}, Coming},
+		{"a project gets ready", with(func(f *Facts) { allHere(f); f.Ready, f.Coming = Count{Here: 1, All: 2}, true }), WorkHere},
+		{"a project is not ready, and nobody said why", with(func(f *Facts) { allHere(f); f.Ready = Count{Here: 1, All: 2} }), WorkHere},
+		{"what does not come by itself has a line", with(func(f *Facts) {
+			allHere(f)
+			f.Tools, f.Ready, f.Notes = Count{Here: 2, All: 3}, Count{Here: 1, All: 2}, []Note{{Text: "x"}}
+		}), Everything},
+		{"one has a line, another one still comes", with(func(f *Facts) { allHere(f); f.Notes, f.Coming = []Note{{Text: "x"}}, true }), WorkHere},
 		{"tools alone are no work", Facts{Listed: true, Tools: Count{Here: 1, All: 2}}, Coming},
 	} {
 		if got := Look(c.f, View{}).State; got != c.want {
@@ -304,6 +311,44 @@ Tools          2 of 3
 2 sessions are open on gpu-box and stay there.
 eslint is not here yet. To fix it: npm login
 `},
+		{"projects get ready", with(func(f *Facts) {
+			allHere(f)
+			f.Tools, f.Ready, f.Coming = Count{Here: 31, All: 43}, Count{Here: 4, All: 6}, true
+			f.Terminal = &Terminal{Project: "shop", Tool: "Node 22", Line: `export PATH='/Users/me/.lunafold/tools/path/shop-1/node/bin':"$PATH"`}
+		}), 80, `
+Your work is here. The rest comes by itself. Enter opens your last session.
+shop is here: 4 branches, 12 changes not committed
+For Node 22 of shop in this window, paste:
+export PATH='/Users/me/.lunafold/tools/path/shop-1/node/bin':"$PATH"
+Your last session: Fix the cart total, yesterday at 18:40
+Projects        6 of 6
+Sessions        18 of 18
+Claude's setup  230 of 230
+Tools           31 of 43
+Projects ready  4 of 6
+`},
+		{"no Homebrew, 35", with(func(f *Facts) {
+			allHere(f)
+			f.Session = nil
+			f.Ready, f.Notes = Count{Here: 6, All: 6}, Notes(nil, Homebrew{Missing: 38})
+			f.Terminal = &Terminal{Project: "api", Tool: "Go 1.27", Line: "export PATH=x"} // of the project that the command was started in
+		}), 35, `
+Everything that can come is back on
+MacBook-Air.
+shop is here: 4 branches, 12
+changes not committed
+For Go 1.27 of api in this window,
+paste:
+export PATH=x
+Projects        6 of 6
+Sessions        18 of 18
+Claude's setup  230 of 230
+Tools           3 of 3
+Projects ready  6 of 6
+38 of your tools come from
+Homebrew, which is not here.
+To fix it: /bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)"
+`},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			if got := text(Look(c.f, View{}), c.width); got != c.want {
@@ -368,6 +413,9 @@ func TestNamesOfOthersAreSafe(t *testing.T) {
 			f.Elsewhere = []string{n}
 			f.Cannot = []Cannot{{What: n, Computer: n, OffSince: now}, {What: n, Why: n}, {What: n}}
 			f.Failed = []Failed{{What: n, Fix: n}}
+			// Two without a command, which is never cut: TestACommandIsShownAsItIsOrNotAtAll.
+			f.Notes = Notes([]Trouble{{Project: n, Kind: NoTool, Name: n, Said: n}, {Project: n, Kind: NoRoom, Said: n}}, Homebrew{})
+			f.Ready = Count{Here: 1, All: 2}
 		})
 		for _, change := range []func(*Facts){func(*Facts) {}, allHere, func(f *Facts) { f.Failed = nil; allHere(f) }, func(f *Facts) { f.Last = &Project{Name: n} }, func(f *Facts) { f.Session, f.Newer = &Session{Title: n}, true }} {
 			g := f
@@ -378,7 +426,11 @@ func TestNamesOfOthersAreSafe(t *testing.T) {
 			}
 			check(t, v.Lines(0, false), 80)
 			line := v.Change(View{})
-			check(t, []string{line}, 2000)
+			news := strings.Split(line, "\n") // each note stands on a line of its own, and no name breaks one
+			if len(news) != 3 {
+				t.Errorf("%d lines: %q", len(news), line)
+			}
+			check(t, news, 2000)
 		}
 	}
 	if got := visible("a\x1b[31m\u202eb\tc\u200d\n"); got != "a�[31m�b c" {
@@ -554,6 +606,7 @@ func TestAnyFacts(t *testing.T) {
 	for range 20000 {
 		f := Facts{
 			Listed: r.IntN(5) > 0, Now: now.Add(time.Duration(r.IntN(400)-200) * time.Hour), Projects: count(), Sessions: count(), Setup: count(), Tools: count(),
+			Ready: count(), Coming: r.IntN(4) == 0,
 			Rest: int64(r.IntN(2)), Speed: int64(r.IntN(4)-1) * mb,
 		}
 		if r.IntN(2) == 0 {
@@ -566,7 +619,7 @@ func TestAnyFacts(t *testing.T) {
 		full := true
 		for _, c := range []struct{ was, is, given Count }{
 			{v.Facts.Projects, next.Facts.Projects, f.Projects}, {v.Facts.Sessions, next.Facts.Sessions, f.Sessions},
-			{v.Facts.Setup, next.Facts.Setup, f.Setup}, {v.Facts.Tools, next.Facts.Tools, f.Tools},
+			{v.Facts.Setup, next.Facts.Setup, f.Setup}, {v.Facts.Tools, next.Facts.Tools, f.Tools}, {v.Facts.Ready, next.Facts.Ready, f.Ready},
 		} {
 			if c.is.Here < c.was.Here || c.is.Here > c.is.All {
 				t.Fatalf("%+v after %+v", c.is, c.was)
@@ -579,7 +632,7 @@ func TestAnyFacts(t *testing.T) {
 		if f.Listed && next.State == WorkHere && !(f.Projects.done() && f.Sessions.done() && f.Setup.done()) {
 			t.Fatalf("your work is here, with %+v", f)
 		}
-		if f.Listed && next.State == Everything && !(full && f.Rest == 0) {
+		if f.Listed && next.State == Everything && !(full && f.Rest == 0 && !f.Coming) {
 			t.Fatalf("everything is back, with %+v", f)
 		}
 		if next.State >= GoOn && v.State == Coming && (f.Last != nil && !f.Last.Here || f.Session != nil && !f.Session.Here) {

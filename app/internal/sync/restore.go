@@ -67,7 +67,9 @@ func (e *engine) countBack() {
 		}
 		c := &b.projects[i]
 		c.Files++
-		c.Used = max(c.Used, used)
+		if _, inner, _ := gitDirOf(p); inner == "" { // git writes files of its own at any time, also on a computer that just got them
+			c.Used = max(c.Used, used)
+		}
 		if here || e.reviewHeld(p) {
 			c.Here++
 		} else {

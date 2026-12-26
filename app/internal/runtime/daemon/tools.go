@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -103,8 +104,9 @@ func (t *tools) may() bool {
 		f.Last == nil && f.Session == nil && f.Projects.Here >= f.Projects.All && f.Sessions.Here >= f.Sessions.All)
 }
 
-// others are the tools of the owner's other computers.
-func (t *tools) others() (out []localtools.List) {
+// manifests are the lists of the owner's other computers, by the computer.
+func (t *tools) manifests() map[string]contract.ToolingManifest {
+	out := map[string]contract.ToolingManifest{}
 	files, _ := filepath.Glob(filepath.Join(t.lists, "*.json"))
 	for _, file := range files {
 		id := strings.TrimSuffix(filepath.Base(file), ".json")
@@ -113,6 +115,17 @@ func (t *tools) others() (out []localtools.List) {
 		if err != nil || id == t.d.Node.DeviceID() || len(data) > contract.JsonBodyMaxBytes || json.Unmarshal(data, &m) != nil {
 			continue
 		}
+		m.Clean()
+		out[id] = m
+	}
+	return out
+}
+
+// others are the tools of the owner's other computers.
+func (t *tools) others() (out []localtools.List) {
+	all := t.manifests()
+	for _, id := range slices.Sorted(maps.Keys(all)) {
+		m := all[id]
 		l := localtools.List{Computer: id}
 		for _, p := range m.NpmGlobals {
 			l.Tools = append(l.Tools, localtools.Tool{Name: p.Name, Version: p.Version, Source: string(p.Source)})
@@ -174,10 +187,15 @@ func (t *tools) pass(ctx context.Context) {
 		if ctx.Err() != nil || !t.may() {
 			return // the next pass goes on
 		}
+		done, ok := t.d.ready.turn(ctx)
+		if !ok {
+			return
+		}
 		r := localtools.Result{Step: npm.Check(ctx, s)}
 		if installs(r.Step) {
 			r = npm.Run(ctx, r.Step, log)
 		}
+		done()
 		t.mu.Lock()
 		t.mem.Note(r.Step, t.clock.Now())
 		if r.Step.Kind == localtools.Done {
@@ -204,14 +222,14 @@ func (t *tools) save() {
 	}
 }
 
-// env is the owner's environment without the folders of his PATH that Lunafold syncs: another device could put a program
-// there.
+// env is the owner's environment without the folders of his PATH that Lunafold syncs, since another device could put a
+// program there, and without those that no path from the root names: they lead into any project that a program works in.
 func (t *tools) env() []string {
 	env := slices.Clone(t.d.env())
 	for i, kv := range env {
 		if list, ok := strings.CutPrefix(kv, "PATH="); ok {
 			dirs := slices.DeleteFunc(filepath.SplitList(list), func(dir string) bool {
-				return slices.ContainsFunc(t.d.spaces(), func(s contract.LocalSpace) bool { return within(dir, s.Path) })
+				return !filepath.IsAbs(dir) || slices.ContainsFunc(t.d.spaces(), func(s contract.LocalSpace) bool { return within(dir, s.Path) })
 			})
 			env[i] = "PATH=" + strings.Join(dirs, string(filepath.ListSeparator))
 		}

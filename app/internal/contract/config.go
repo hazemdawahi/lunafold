@@ -212,6 +212,9 @@ type LaptopConfig struct {
 	Overrides    *Overrides   `json:"overrides,omitzero"`
 	// NpmTools false: this laptop installs no npm tool of the owner's other laptops (agents.md §5.1); nil is true.
 	NpmTools *bool `json:"npmTools,omitempty"`
+	// GetReady false: this laptop installs neither Homebrew's tools nor projects' tools and packages (environment.md §11);
+	// nil is true.
+	GetReady *bool `json:"getReady,omitempty"`
 	// RemoteSessionModes are the agent modes remotely started or switched sessions may use on
 	// this laptop; nil means DefaultRemoteSessionModes. DefaultSessionMode is always taken, and a
 	// mode of NeverRemoteSessionModes never (D-342), but for OwnerYesModes once the owner's yes

@@ -9,10 +9,12 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
 
+	"github.com/hazemdawahi/lunafold/app/internal/contract"
 	"github.com/hazemdawahi/lunafold/app/internal/projectenv/machine"
 	"github.com/hazemdawahi/lunafold/app/internal/projectenv/machine/machinetest"
 	"github.com/hazemdawahi/lunafold/app/internal/projectenv/needs"
@@ -425,5 +427,69 @@ func TestGo(t *testing.T) {
 	u.Asked = "1.28"
 	if all, err = get(w, u); err != nil || all[0].Version != "1.28.1" || all[0].State != machine.There {
 		t.Fatalf("%+v %v", all, err)
+	}
+}
+
+// Only the new tool's disk is flushed: a Mac's sync flushes every volume there is, and nothing can end it while one does not answer.
+func TestNoOtherDiskIsFlushed(t *testing.T) {
+	w := world(t)
+	w.Program("sync", "")
+	w.File(filepath.Join(w.Data, "tools", "node", "22.22.1", "half"), 0o644, "x")
+	if all, err := get(w, needs.Unit{Language: needs.Node, Manager: needs.Npm, Asked: "22"}); err != nil || all[0].State != machine.Made || w.Has("data/tools/node/22.22.1/half") {
+		t.Fatalf("%+v %v", all, err)
+	}
+	var want []string
+	if runtime.GOOS != "darwin" {
+		want = []string{"sync -f " + filepath.Join(w.Data, "tools", "node", ".new-22.22.1")}
+	}
+	if got := slices.DeleteFunc(w.Calls(), func(call string) bool { return !strings.HasPrefix(call, "sync") }); !slices.Equal(got, want) {
+		t.Errorf("flushed with %q, want %q", got, want)
+	}
+}
+
+// A computer gets its own uv from the maker's release, and only with the sum that this program knows.
+func TestUvOfAComputer(t *testing.T) {
+	system := runtime.GOOS + "/" + runtime.GOARCH
+	from := uvArchives[system]
+	defer func() { uvArchives[system] = from }()
+	w := machinetest.New(t, t.TempDir())
+	w.Machine.Computer = &machine.Computer{}
+	archive, sum := machinetest.Tar(machinetest.Entry{Name: "uv-x/uv", Content: w.Script("uv", "")}, machinetest.Entry{Name: "uv-x/uvx", Content: w.Script("uvx", "")})
+	at := uvReleases + contract.ProjectUv + "/uv-" + from.target + ".tar.gz"
+	w.Web.Page(at, archive)
+	if _, err := Uv(context.Background(), w.Machine); !errors.Is(err, errWrongSum) || w.Has("data/tools/uv") {
+		t.Fatalf("a wrong sum: %v", err)
+	}
+	uvArchives[system] = struct{ target, sum string }{from.target, sum}
+	for range 2 {
+		program, err := Uv(context.Background(), w.Machine)
+		if err != nil || program != filepath.Join(UvFolder(w.Data), "uv") || !ready(program) {
+			t.Fatalf("%q %v", program, err)
+		}
+	}
+	if asked := w.Web.Asked(); len(asked) != 2 {
+		t.Errorf("asked %q", asked)
+	}
+}
+
+// A computer's managers keep their own stores.
+func TestNoStoresOnAComputer(t *testing.T) {
+	w := machinetest.New(t, t.TempDir())
+	w.Managers()
+	w.UvHere()
+	w.Package("pnpm", machine.ProjectPnpm)
+	w.Machine.Computer = &machine.Computer{}
+	for _, u := range []needs.Unit{{Language: needs.Node, Manager: needs.Pnpm}, {Language: needs.Python, Manager: needs.Pip}, {Language: needs.Go, Manager: needs.GoMod}} {
+		with, err := For(context.Background(), w.Machine, w.Root, u)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, tool := range with {
+			for _, kv := range tool.Env {
+				if strings.Contains(kv, "/cache") {
+					t.Errorf("%s gets %s", tool.Name, kv)
+				}
+			}
+		}
 	}
 }

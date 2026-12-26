@@ -395,15 +395,17 @@ of `powers` only that entry. A `device.status` without `power` keeps the last re
 started has not read its host yet, and so does one without `powers`: an empty list says that there is none.
 
 `"restore"?: RestoreReport` is what is back on a computer that joined (state.md §13.8, D-881): `{ "state":
-"coming"|"go_on"|"work_here"|"everything", "projects"?, "sessions"?, "setup"?, "tools"?: RestoreCount, "restBytes"?:
-int, "leftMs"?: int, "last"?: { "sessionId", "here"?: true }, "cannot"?: true }` with `RestoreCount` = `{ "here": int,
-"all": int, "bytes": int }`, `bytes` those still to come. The counts are absent until the computer read the router's
-lists, `leftMs` while the speed is not steady. `restBytes` are the subagent files, and `last` is the newest session that
-can come, `here` when what it needs to go on is on the disk. `cannot` says that something stays away, which `lunafold
-back` names on that computer: `everything` is then everything that can come. A computer sends the report with every
-`device.status` until everything was back once, that one included, and never again; the first computer of a router never
-does. A router keeps the last one, and one that says `everything` for `restoredShownMs`, drops a report with a wrong
-field whole, and shows it on the device (files-api.md §12). It tells pages at most every `powerProgressMinMs` when only
+"coming"|"go_on"|"work_here"|"everything", "projects"?, "sessions"?, "setup"?, "tools"?, "ready"?: RestoreCount,
+"restBytes"?: int, "leftMs"?: int, "last"?: { "sessionId", "here"?: true }, "cannot"?: true }` with `RestoreCount` = `{
+"here": int, "all": int, "bytes": int }`, `bytes` those still to come. The counts are absent until the computer read the
+router's lists, `leftMs` (the time of the downloads) while the speed is not steady and once only installs are left.
+`ready` counts the projects whose tools and packages are here (D-905), and is absent where nothing is made ready.
+`restBytes` are the subagent files, and `last` is the newest session that can come, `here` when what it needs to go on
+is on the disk. `cannot` says that something stays away, which `lunafold back` names on that computer: `everything` is
+then everything that can come. A computer sends the report with every `device.status` until everything was back once,
+that one included, and never again; the first computer of a router never does. A router keeps the last one, and one that
+says `everything` for `restoredShownMs`, drops a report with a wrong field
+whole, and shows it on the device (files-api.md §12). It tells pages at most every `powerProgressMinMs` when only
 a count moved, and at once when the state changed. An older router ignores the field.
 
 `Hardware` = `{ "cpus"?: int, "cpuModel"?: string, "memoryBytes"?: int, "diskBytes"?: int, "gpus"?: [ { "model": string,

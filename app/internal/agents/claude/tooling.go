@@ -50,6 +50,10 @@ type ToolManifest struct {
 	NpmGlobals        []NpmGlobal `json:"npmGlobals"`
 	// Git is the author of commits on this computer, nil when its name or its address is not set.
 	Git *contract.GitAuthor `json:"git,omitempty"`
+	// What a new computer gets ready with (SetComputer).
+	Homebrew  *contract.HomebrewList   `json:"homebrew,omitempty"`
+	Runtimes  []contract.Runtime       `json:"runtimes,omitempty"`
+	Installed []contract.InstalledLock `json:"installed,omitempty"`
 }
 
 // noNode is the version of a computer without Node.
@@ -155,7 +159,7 @@ func (a *Adapter) Generate(ctx context.Context, logicalPath string) ([]byte, boo
 		if cached == nil {
 			return nil, false, contract.NewError(contract.CodeUnavailable, "npm gave no list of its global packages")
 		}
-		return cached, true, nil
+		return a.withComputer(cached)
 	}
 	m, _, err := a.BuildManifest(ctx)
 	if cerr := ctxErr(ctx); err != nil && cerr != nil {
@@ -163,6 +167,9 @@ func (a *Adapter) Generate(ctx context.Context, logicalPath string) ([]byte, boo
 	}
 	a.mu.Lock()
 	a.manifestAt = a.opts.Clock.Now()
+	if err != nil && cached == nil && a.computer != nil {
+		m.NpmGlobals, err = nil, nil // without npm, the rest of the list still goes up
+	}
 	a.mu.Unlock()
 	if err != nil {
 		return nil, false, err
@@ -183,7 +190,7 @@ func (a *Adapter) Generate(ctx context.Context, logicalPath string) ([]byte, boo
 	var old ToolManifest
 	if cached != nil && json.Unmarshal(cached, &old) == nil {
 		if old.GeneratedAt = m.GeneratedAt; sameManifest(old, m) {
-			return cached, true, nil
+			return a.withComputer(cached)
 		}
 	}
 	data, err := contract.Marshal(m)
@@ -193,6 +200,33 @@ func (a *Adapter) Generate(ctx context.Context, logicalPath string) ([]byte, boo
 	a.mu.Lock()
 	a.manifest = data
 	a.mu.Unlock()
+	return a.withComputer(data)
+}
+
+// SetComputer gives the list what the owner's next computer gets ready with, beside the npm tools (environment.md §11.1).
+func (a *Adapter) SetComputer(m contract.ToolingManifest) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.computer = &m
+}
+
+// withComputer is the list with what SetComputer gave last.
+func (a *Adapter) withComputer(list []byte) ([]byte, bool, error) {
+	a.mu.Lock()
+	c := a.computer
+	a.mu.Unlock()
+	if c == nil {
+		return list, true, nil
+	}
+	var m ToolManifest
+	if err := json.Unmarshal(list, &m); err != nil {
+		return nil, false, contract.Errorf(contract.CodeInternal, "manifest: %v", err)
+	}
+	m.Homebrew, m.Runtimes, m.Installed = c.Homebrew, c.Runtimes, c.Installed
+	data, err := contract.Marshal(m)
+	if err != nil {
+		return nil, false, contract.Errorf(contract.CodeInternal, "manifest: %v", err)
+	}
 	return data, true, nil
 }
 

@@ -29,6 +29,8 @@ type Needs struct {
 	Missing []Missing
 	// Other is what Lunafold does not do, in words for the agent.
 	Other []Found
+	// Also are the languages of its parts that Lunafold does not prepare: "Ruby".
+	Also []string
 	// Setup says that the project has a .lunafold/setup.sh.
 	Setup bool
 }
@@ -75,6 +77,8 @@ type Unit struct {
 	// ManagerVersion is exact, "" when the project names none; ManagerHash is what packageManager has after its "+", and
 	// ManagerAsked a range of versions, when only that is named.
 	ManagerVersion, ManagerHash, ManagerAsked string
+	// Volta says that package.json names that version in its "volta", which Installs leaves out.
+	Volta bool
 	// Members are the patterns of the folders that belong to the unit, when it is a workspace of packages.
 	Members []string
 	// Lock is the lock file, below Root; "" when there is none.
@@ -517,15 +521,15 @@ func firstLine(b []byte) string {
 // others finds what Lunafold does not do.
 func (l *look) others() {
 	for _, o := range []struct {
-		what  string
-		names []string
+		what, language string
+		names          []string
 	}{
-		{"a part in Rust", []string{"Cargo.toml"}},
-		{"a part in Ruby", []string{"Gemfile"}},
-		{"a part in PHP", []string{"composer.json"}},
-		{"a part in Java", []string{"pom.xml", "build.gradle", "build.gradle.kts"}},
-		{"packages locked by PDM", []string{"pdm.lock"}},
-		{"an environment of conda", []string{"environment.yml", "environment.yaml", "conda-lock.yml"}},
+		{"a part in Rust", "Rust", []string{"Cargo.toml"}},
+		{"a part in Ruby", "Ruby", []string{"Gemfile"}},
+		{"a part in PHP", "PHP", []string{"composer.json"}},
+		{"a part in Java", "Java", []string{"pom.xml", "build.gradle", "build.gradle.kts"}},
+		{"packages locked by PDM", "", []string{"pdm.lock"}},
+		{"an environment of conda", "", []string{"environment.yml", "environment.yaml", "conda-lock.yml"}},
 	} {
 		for _, f := range l.order {
 			p := l.first(f, o.names...)
@@ -533,6 +537,9 @@ func (l *look) others() {
 				continue
 			}
 			l.say(p, "The project has "+o.what+". Lunafold does not prepare that.")
+			if o.language != "" {
+				l.n.Also = append(l.n.Also, o.language)
+			}
 			break
 		}
 	}

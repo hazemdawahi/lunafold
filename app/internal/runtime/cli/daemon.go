@@ -49,7 +49,11 @@ func runDaemon(ctx context.Context, e *Env, args []string) error {
 	case len(args) != 0:
 		return usageError{"unexpected arguments"}
 	}
-	return e.daemonStatus(daemon.Run(ctx, daemon.Options{Paths: e.paths(), Home: e.Home, UID: os.Getuid(), Version: e.Version, Executable: e.Executable, Components: e.Components,
+	ready, err := testComputer(e)
+	if err != nil {
+		return err
+	}
+	return e.daemonStatus(daemon.Run(ctx, daemon.Options{Ready: ready, Paths: e.paths(), Home: e.Home, UID: os.Getuid(), Version: e.Version, Executable: e.Executable, Components: e.Components,
 		BackgroundOnly: e.backgroundOnly(), Secrets: e.Secrets, HTTPClient: e.HTTPClient, StartPower: e.StartPower, TestHooks: e.getenv(control.TestHooksEnv) == "1",
 		Review: e.Review, Env: e.Environ, Doctor: daemon.DoctorProbes{Command: e.Command}}))
 }

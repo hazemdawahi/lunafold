@@ -2,6 +2,7 @@ package fakes
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/rand"
 	"encoding/json"
@@ -863,6 +864,9 @@ func (s *Storage) apply(work map[string]contract.Entry, c contract.Change, seq, 
 		if !isDir {
 			e.Kind, e.Chunks, e.CRC32, e.ContentID, e.Target, e.ConflictOf = c.Kind, c.Chunks, c.CRC32, c.ContentID, c.Target, c.ConflictOf
 			e.NeverSyncOverride = c.NeverSyncOverride
+			if c.BytesFrom != s.holder.ID {
+				e.BytesFrom = c.BytesFrom
+			}
 			if c.Size != nil {
 				e.Size = *c.Size
 			}
@@ -1207,7 +1211,8 @@ func (s *Storage) Restore(ctx context.Context, ns string, req contract.RestoreRe
 	}
 	size, exec := found.Size, found.Exec
 	put := contract.Change{Op: contract.OpPut, Path: to, Base: base, Kind: found.Kind, Size: &size, Chunks: found.Chunks,
-		CRC32: found.CRC32, ContentID: found.ContentID, Exec: &exec, MtimeMs: &found.MtimeMs, Target: found.Target}
+		CRC32: found.CRC32, ContentID: found.ContentID, Exec: &exec, MtimeMs: &found.MtimeMs, Target: found.Target,
+		BytesFrom: cmp.Or(found.BytesFrom, found.DeviceID)}
 	auto := true
 	return s.Commit(ctx, ns, contract.CommitRequest{IdempotencyKey: req.IdempotencyKey, Changes: []contract.Change{put},
 		Options: &contract.CommitOptions{AutoParents: &auto}})

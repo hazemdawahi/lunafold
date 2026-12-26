@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+
+	"github.com/hazemdawahi/lunafold/app/internal/contract"
 )
 
 // Each install makes two packages: @s/esb has an install script, odd has none. What $W/hook holds runs in the middle of it.
@@ -29,10 +31,12 @@ empty() { rm -rf node_modules/* node_modules/.[!.]*; }
 # Every install script runs in the script shell that npm or pnpm was given, those of the project itself too. Those of the
 # packages opt and bad fail, and only bad is needed.
 scripts() {
+  case "$*" in *--ignore-scripts*|*skip-build*) return ;; esac
   shell=/bin/sh; failed=
   for a; do case $a in --script-shell=*|--config.script-shell=*) shell=${a#*=} ;; esac; done
   for p in . packages/* node_modules/* node_modules/@*/* packages/*/node_modules/* node_modules/.pnpm/*/node_modules/* node_modules/.pnpm/*/node_modules/@*/*; do
     if [ -L "$p" ] || ! grep -qs 'install"' "$p/package.json"; then continue; fi
+    if [ "$p" = . ] && [ -f "$W/own-fails" ]; then echo 'npm error the own script is broken'; exit 1; fi
     name=$(sed 's/.*"name":"\([^"]*\)".*/\1/' "$p/package.json")
     (cd "$p" && INIT_CWD=$W/project npm_package_name=$name npm_package_version=1.0.0 "$shell" -c \
       'case $npm_package_name in opt|bad) exit 1 ;; esac; echo "$INIT_CWD" > built') || failed="$failed $p"
@@ -68,13 +72,13 @@ esac`
 const yarnScript = fill + `
 case $1 in
 config) if [ -f "$W/yarn-$3" ]; then cat "$W/yarn-$3"; elif [ "$3" = nodeLinker ]; then echo node-modules; else echo true; fi ;;
-install) empty; case "$*" in *immutable*) mkdir -p .yarn; echo x > .yarn/install-state.gz; flat .yarn-state.yml ;; *) flat .yarn-integrity ;; esac ;;
+install) empty; case "$*" in *immutable*) mkdir -p .yarn; echo x > .yarn/install-state.gz; flat .yarn-state.yml ;; *) flat .yarn-integrity ;; esac; scripts "$@" ;;
 esac`
 
 const bunScript = fill + `
 case $1 in
 pm) printf 'Default trusted dependencies (1):\n - @s/esb\n' ;;
-install) flat '' ;;
+install) flat ''; scripts "$@" ;;
 esac`
 
 const uvScript = fill + `
@@ -154,6 +158,11 @@ func (w *World) Managers() {
 	b, _ = json.Marshal([]map[string]any{{"version": "go1.28rc1", "stable": false}, {"version": "go1.27.5", "stable": true,
 		"files": []map[string]string{{"filename": file, "os": runtime.GOOS, "arch": runtime.GOARCH, "kind": "archive", "sha256": sum}}}})
 	w.Web.Page("https://go.dev/dl/?mode=json", b)
+}
+
+// UvHere puts the stand-in of uv where a computer has its own one, so that it is not fetched.
+func (w *World) UvHere() {
+	w.File(filepath.Join(w.Data, "tools", "uv", contract.ProjectUv, ".bin", "uv"), 0o755, w.Script("uv", uvScript))
 }
 
 // Package puts a manager into the registry of the web and returns the archive of it.

@@ -2,6 +2,7 @@ package restore
 
 import (
 	"fmt"
+	"math"
 	"slices"
 	"strconv"
 	"strings"
@@ -9,16 +10,17 @@ import (
 )
 
 const (
-	defaultWidth = 80 // of a terminal that does not say its width
+	DefaultWidth = 80 // of a terminal that does not say its width
 	pipeName     = 60 // cells of a name in a pipe, which has no width
 	maxNotes     = 3  // lines of what cannot come, and of what failed; the others are counted
 )
 
 // Lines are the view's lines for a terminal of that width: the headline, the last project and session once they are here,
-// at most four counts, then what stays elsewhere, what cannot come and what failed. No line is wider.
+// at most five counts, then what stays elsewhere, what cannot come, what failed and what the owner can do for his tools. No
+// line is wider, but for a command to copy.
 func (v View) Lines(width int, color bool) []string {
 	if width < 1 {
-		width = defaultWidth
+		width = DefaultWidth
 	}
 	var lines []string
 	for _, l := range flow(v.headline(!v.Still), width) {
@@ -29,7 +31,12 @@ func (v View) Lines(width int, color bool) []string {
 			lines = append(lines, flow([]string{s}, width)...)
 		}
 	}
-	add(v.project(width))
+	if p := v.project(width); p != "" {
+		add(p)
+		if t := v.Facts.Terminal; t != nil {
+			lines = append(lines, t.Lines(width)...)
+		}
+	}
 	add(v.session(width))
 	lines = append(lines, v.counts(width, color)...)
 	add(v.elsewhere())
@@ -44,10 +51,21 @@ func (v View) Lines(width int, color bool) []string {
 			add(fmt.Sprintf("And %d more.", more))
 		}
 	}
+	notes := v.Facts.Notes
+	if !v.Still { // a screen that is written again and again has to fit
+		notes = notes[:min(len(notes), maxNotes)]
+	}
+	for _, n := range notes {
+		lines = append(lines, n.Lines(width)...)
+	}
+	if more := len(v.Facts.Notes) - len(notes); more > 0 {
+		add(fmt.Sprintf("And %d more. See them: lunafold back", more))
+	}
 	return lines
 }
 
-// Change is one line for a pipe with what is new since before, or "". A count is news when it is complete or a tenth
+// Change is one line for a pipe with what is new since before, or "". Notes with a command to copy stand on lines of their
+// own below it. A count is news when it is complete or a tenth
 // further, so 2,000 sessions make about ten lines.
 func (v View) Change(before View) string {
 	if !v.Facts.Listed {
@@ -83,7 +101,7 @@ func (v View) Change(before View) string {
 		for _, r := range v.rows() {
 			parts = append(parts, r.label+" "+r.count())
 		}
-		if t := about(v.Left); t != "" {
+		if t := about(v.Left); t != "" && !f.Coming {
 			parts = append(parts, t)
 		}
 		if len(parts) > 0 {
@@ -95,7 +113,16 @@ func (v View) Change(before View) string {
 	}
 	news = append(news, cannot...)
 	news = append(news, v.failed(func(x Failed) bool { return !slices.Contains(b.Failed, x) })...)
-	return strings.Join(news, " ")
+	var lines []string
+	if len(news) > 0 {
+		lines = append(lines, strings.Join(news, " "))
+	}
+	for _, n := range f.Notes {
+		if !slices.Contains(b.Notes, n) {
+			lines = append(lines, n.Lines(math.MaxInt)...)
+		}
+	}
+	return strings.Join(lines, "\n")
 }
 
 // headline is the first line in sentences. keys: with what a key does.
@@ -105,7 +132,7 @@ func (v View) headline(keys bool) []string {
 	switch {
 	case !f.Listed:
 		return []string{"Looking for your projects."}
-	case v.nothing() && len(f.Cannot)+len(f.Failed) > 0:
+	case v.nothing() && len(f.Cannot)+len(f.Failed)+len(f.Notes) > 0:
 		return []string{"Nothing can come right now."}
 	case v.nothing():
 		return []string{"There is nothing to bring back yet."}
@@ -127,7 +154,7 @@ func (v View) headline(keys bool) []string {
 		} else {
 			s = append(s, "Your work is here.")
 		}
-		if len(f.Failed) == 0 && (f.Rest > 0 || !f.Tools.done()) {
+		if len(f.Failed) == 0 && (f.Rest > 0 || f.toolsCome()) {
 			rest := "The rest comes by itself"
 			if t := about(v.Left); t != "" {
 				rest += ", " + t
@@ -136,7 +163,7 @@ func (v View) headline(keys bool) []string {
 		}
 	default:
 		what := "Everything is back"
-		if len(f.Cannot) > 0 {
+		if len(f.Cannot)+len(f.Notes) > 0 {
 			what = "Everything that can come is back"
 		}
 		s = append(s, what+" on "+name(f.Computer, "this computer", 40)+".")
@@ -283,6 +310,7 @@ func (v View) rows() []row {
 		{Count: f.Sessions, label: "Sessions"},
 		{Count: f.Setup, label: setup},
 		{Count: f.Tools, label: "Tools"},
+		{Count: f.Ready, label: "Projects ready"},
 	} {
 		if r.All == 0 {
 			continue

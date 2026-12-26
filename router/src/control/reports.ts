@@ -249,6 +249,7 @@ const RESTORE: Checks<RestoreReport> = {
   sessions: counted,
   setup: counted,
   tools: counted,
+  ready: counted,
   restBytes: count,
   leftMs: count,
   last: (v) => exact(v, LAST, ["sessionId"]),

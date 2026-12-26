@@ -1091,6 +1091,7 @@ export class InMemoryFilesService implements FilesService {
                   target: c.target!,
                   conflictOf: c.conflictOf ?? null,
                 });
+        if (c.op === "put" && c.bytesFrom !== undefined && c.bytesFrom !== writer.deviceId) entry.bytesFrom = c.bytesFrom;
         w.set(c.path, entry);
         items.push({ path: c.path, op: c.op, entry, movedFrom: null });
         results.push({ op: c.op, path: c.path, entry: withoutChunks(entry), previous: previous && withoutChunks(previous), affected: 1 });

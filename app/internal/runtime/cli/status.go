@@ -42,7 +42,11 @@ func runStatus(ctx context.Context, e *Env, args []string) error {
 		text.printStatus(st)
 		if back, err := e.askBack(ctx); err == nil { // an older daemon does not know
 			if back.Facts != nil && back.Restore != nil && back.Restore.State != contract.RestoreEverything {
-				text.printBack(*back.Facts)
+				text.printBack(back)
+			} else if n := len(back.Notes); n == 1 {
+				text.printf("1 thing waits for you: lunafold back\n")
+			} else if n > 1 {
+				text.printf("%d things wait for you: lunafold back\n", n)
 			}
 			if back.Tools != "" {
 				text.printf("%s\n", back.Tools)

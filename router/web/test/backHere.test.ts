@@ -29,6 +29,15 @@ describe("what is back on a computer", () => {
     expect(said({ state: "coming", projects: count(124, 300), sessions: count(812, 1840), leftMs: 125 * MIN })).toBe("124 of 300 projects · 812 of 1,840 sessions · about 2 h");
   });
 
+  it("counts the projects that are ready once all of them are there", () => {
+    const work = { sessions: count(18, 18) };
+    expect(said({ state: "go_on", projects: count(5, 6), ready: count(2, 6), ...work })).toBe("5 of 6 projects · 18 of 18 sessions");
+    expect(said({ state: "work_here", projects: count(6, 6), ready: count(4, 6), ...work })).toBe("4 of 6 projects ready · 18 of 18 sessions");
+    expect(said({ state: "work_here", projects: count(1, 1), ready: count(0, 1), ...work })).toBe("0 of 1 project ready · 18 of 18 sessions");
+    expect(said({ state: "work_here", projects: count(6, 6), ready: count(0, 0), ...work })).toBe("6 of 6 projects · 18 of 18 sessions");
+    expect(said({ state: "everything", projects: count(6, 6), ready: count(4, 6), cannot: true })).toBe("Everything that can come is here");
+  });
+
   it("leaves out what there is nothing of", () => {
     expect(said({ state: "coming", projects: count(0, 0), sessions: count(3, 5) })).toBe("3 of 5 sessions");
     expect(said({ state: "coming", projects: count(0, 0), sessions: count(0, 0), setup: count(3, 90), leftMs: MIN })).toBe("Getting everything back");

@@ -84,6 +84,43 @@ func TestBuildManifestAndGenerate(t *testing.T) {
 	}
 }
 
+// What a new computer gets ready with stands in the list as soon as it is known, also between two lists of npm and on a
+// computer whose npm gives none.
+func TestTheManifestHasTheComputersTools(t *testing.T) {
+	e := newEnv(t, contract.DeviceLaptop, []string{"PATH=" + t.TempDir()})
+	e.a.opts.GenerateManifest = true
+	t.Setenv("PATH", t.TempDir())
+	if _, ok, err := e.a.Generate(context.Background(), ManifestPath); ok || err == nil {
+		t.Fatalf("a computer without npm and git has a list: %v, %v", ok, err)
+	}
+	e.clock.Advance(contract.FullRescanIntervalS * time.Second)
+	read := func() (m contract.ToolingManifest, text string) {
+		t.Helper()
+		data, ok, err := e.a.Generate(context.Background(), ManifestPath)
+		if err != nil || !ok {
+			t.Fatalf("Generate = %v, %v", ok, err)
+		}
+		if err := json.Unmarshal(data, &m); err != nil {
+			t.Fatal(err)
+		}
+		return m, string(data)
+	}
+	jq := contract.HomebrewPackage{Name: "jq", Version: "1.8.1"}
+	brew := &contract.HomebrewList{Formulae: []contract.HomebrewPackage{jq}, Casks: []contract.HomebrewPackage{}, Taps: []string{}}
+	e.a.SetComputer(contract.ToolingManifest{Homebrew: brew})
+	m, first := read()
+	if m.Homebrew == nil || !slices.Equal(m.Homebrew.Formulae, brew.Formulae) || m.Installed != nil || !slices.Contains(e.a.Unsaid(ManifestPath), "npmGlobals") {
+		t.Errorf("list %s, unsaid %v", first, e.a.Unsaid(ManifestPath))
+	}
+	if _, again := read(); again != first {
+		t.Error("nothing changed, and the list has other bytes")
+	}
+	e.a.SetComputer(contract.ToolingManifest{Installed: []contract.InstalledLock{{Lock: "shop/uv.lock", Manager: contract.LockUv}}})
+	if m, text := read(); m.Homebrew != nil || len(m.Installed) != 1 {
+		t.Errorf("after an install and without Homebrew: %s", text)
+	}
+}
+
 // git's own words for the name and the address come through as they are, also on a computer without npm; half an author is none.
 func TestTheManifestNamesGitsAuthor(t *testing.T) {
 	git, err := exec.LookPath("git")

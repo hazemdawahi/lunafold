@@ -64,7 +64,7 @@ func golang(ctx context.Context, m machine.Machine, dir, asked string) (Tool, er
 	return t, nil
 }
 
-func goEnv(m machine.Machine) []string { return []string{"GOMODCACHE=" + cache(m, "go")} }
+func goEnv(m machine.Machine) []string { return own(m, "GOMODCACHE="+cache(m, "go")) }
 
 func newGo(ctx context.Context, m machine.Machine, t *Tool) error {
 	var list []struct {

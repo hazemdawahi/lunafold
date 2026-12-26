@@ -9,9 +9,9 @@ const HOUR = 60;
 /** Its own words stay together: the line breaks between them. */
 const unbroken = (text: string) => text.replaceAll(" ", "\u00a0");
 
-function counted(c: RestoreCount | undefined, one: string): string[] {
+function counted(c: RestoreCount | undefined, one: string, more = ""): string[] {
   if (!c || c.all === 0) return [];
-  return [`${Math.min(c.here, c.all).toLocaleString()} of ${c.all.toLocaleString()} ${c.all === 1 ? one : `${one}s`}`];
+  return [`${Math.min(c.here, c.all).toLocaleString()} of ${c.all.toLocaleString()} ${c.all === 1 ? one : `${one}s`}${more}`];
 }
 
 function left(ms: number | undefined): string[] {
@@ -25,7 +25,9 @@ export function backWords(d: Pick<Device, "restore"> | null): string | null {
   const r = d?.restore;
   if (!r) return null;
   if (r.state === "everything") return r.cannot ? "Everything that can come is here" : "Everything is here";
-  const counts = [...counted(r.projects, "project"), ...counted(r.sessions, "session")];
+  // Once all projects are there, those that got their tools and packages are counted in their place.
+  const ready = r.projects && r.projects.here >= r.projects.all ? counted(r.ready, "project", " ready") : [];
+  const counts = [...(ready.length > 0 ? ready : counted(r.projects, "project")), ...counted(r.sessions, "session")];
   return counts.length === 0 ? "Getting everything back" : [...counts, ...left(r.leftMs)].map(unbroken).join(DOT);
 }
 

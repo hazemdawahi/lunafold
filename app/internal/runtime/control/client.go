@@ -161,6 +161,22 @@ func (c *Client) Back(ctx context.Context) (Back, error) {
 	return b, err
 }
 
+// BackLook is GET /v1/back/look.
+func (c *Client) BackLook(ctx context.Context) ([]LookItem, error) {
+	var out LookList
+	err := c.Do(ctx, http.MethodGet, "/v1/back/look", nil, &out)
+	return out.Items, err
+}
+
+// BackLookYes and BackLookNot are POST /v1/back/look.
+func (c *Client) BackLookYes(ctx context.Context, id string) error {
+	return c.Do(ctx, http.MethodPost, "/v1/back/look", LookAnswer{ID: id}, nil)
+}
+
+func (c *Client) BackLookNot(ctx context.Context, id string) error {
+	return c.Do(ctx, http.MethodPost, "/v1/back/look", LookAnswer{ID: id, Not: true}, nil)
+}
+
 // SetMode is PUT /v1/mode.
 func (c *Client) SetMode(ctx context.Context, mode contract.Mode) (contract.ModeResponse, error) {
 	var res contract.ModeResponse

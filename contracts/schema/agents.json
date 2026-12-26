@@ -140,7 +140,65 @@
             "email": { "type": "string", "minLength": 1, "maxLength": 256, "description": "the same" }
           },
           "unevaluatedProperties": false
-        }
+        },
+        "homebrew": { "$ref": "#/$defs/HomebrewList", "description": "absent on a computer without Homebrew" },
+        "runtimes": { "type": "array", "maxItems": 500, "items": { "$ref": "#/$defs/Runtime" }, "description": "the runtimes in the home folder; at most computerListNamesMax" },
+        "installed": { "type": "array", "maxItems": 200, "items": { "$ref": "#/$defs/InstalledLock" }, "description": "the lock files that this computer installed; at most computerRecordsMax" }
+      },
+      "unevaluatedProperties": false
+    },
+    "HomebrewList": {
+      "description": "what the owner asked Homebrew for on this Mac (environment.md §11.1); each list has at most computerListNamesMax entries",
+      "type": "object",
+      "required": ["formulae", "casks", "taps"],
+      "properties": {
+        "formulae": { "type": "array", "maxItems": 500, "items": { "$ref": "#/$defs/HomebrewPackage" } },
+        "casks": { "type": "array", "maxItems": 500, "items": { "$ref": "#/$defs/HomebrewPackage" } },
+        "taps": { "type": "array", "maxItems": 500, "items": { "$ref": "#/$defs/HomebrewTap" }, "description": "without Homebrew's own" }
+      },
+      "unevaluatedProperties": false
+    },
+    "HomebrewTap": { "type": "string", "pattern": "^[a-z0-9][a-z0-9_-]{0,99}/[a-z0-9][a-z0-9._-]{0,99}$" },
+    "HomebrewPackage": {
+      "type": "object",
+      "required": ["name", "version"],
+      "properties": {
+        "name": { "type": "string", "pattern": "^[a-z0-9][a-z0-9@+._-]{0,99}$" },
+        "version": { "type": "string", "pattern": "^[0-9A-Za-z][0-9A-Za-z.+_,:~-]{0,99}$" },
+        "tap": { "$ref": "#/$defs/HomebrewTap", "description": "absent for Homebrew's own" },
+        "bytes": { "$ref": "common.json#/$defs/Bytes", "description": "on the disk, in whole megabytes; absent: not known" }
+      },
+      "unevaluatedProperties": false
+    },
+    "RuntimeVersion": { "type": "string", "pattern": "^[0-9]+(\\.[0-9]+){0,2}([.+-][0-9A-Za-z.+-]{1,40})?$" },
+    "Runtime": {
+      "description": "one runtime in the home folder and the program that keeps it there (environment.md §11.1)",
+      "type": "object",
+      "required": ["name", "version", "manager"],
+      "properties": {
+        "name": { "enum": ["node", "python", "bun", "rust"] },
+        "version": { "$ref": "#/$defs/RuntimeVersion" },
+        "manager": { "enum": ["nvm", "fnm", "volta", "uv", "bun", "rustup"] },
+        "bytes": { "$ref": "common.json#/$defs/Bytes", "description": "as in HomebrewPackage" }
+      },
+      "unevaluatedProperties": false
+    },
+    "InstalledLock": {
+      "description": "this computer installed the packages of one lock file (environment.md §11.2)",
+      "type": "object",
+      "required": ["spaceId", "lock", "sha256", "reads", "manager", "bytes", "seq", "at"],
+      "properties": {
+        "spaceId": { "$ref": "common.json#/$defs/SpaceId" },
+        "lock": { "$ref": "common.json#/$defs/RelPath", "description": "the lock file's path in the space" },
+        "sha256": { "$ref": "common.json#/$defs/Sha256", "description": "of the lock file's bytes" },
+        "reads": { "$ref": "common.json#/$defs/Sha256", "description": "digest of the other files that decide what the install makes" },
+        "manager": { "enum": ["npm", "pnpm", "yarn", "uv"], "description": "yarn is yarn 1" },
+        "runtime": { "$ref": "#/$defs/RuntimeVersion", "description": "the Node or Python that it was installed with, as far as it is known" },
+        "system": { "type": "string", "pattern": "^[a-z0-9]{1,20}/[a-z0-9]{1,20}$", "description": "the computer's system and processor in Go's names, such as darwin/arm64: which packages an install leaves out depends on it" },
+        "noScripts": { "const": true, "description": "the owner switched the install scripts of packages off there" },
+        "bytes": { "$ref": "common.json#/$defs/Bytes", "description": "of what the install made, in whole megabytes" },
+        "seq": { "$ref": "common.json#/$defs/Seq", "description": "no file of the project that a server wrote after this commit was here at the install" },
+        "at": { "$ref": "common.json#/$defs/TimestampMs", "description": "when the install ended" }
       },
       "unevaluatedProperties": false
     },

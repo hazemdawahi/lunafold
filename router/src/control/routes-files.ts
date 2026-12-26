@@ -214,8 +214,9 @@ async function restore(req: Req) {
 
 function restoreChange(e: Entry, path: string, base: Base): Change {
   if (e.kind === "dir") return { op: "mkdir", path, base, mtimeMs: e.mtimeMs };
-  if (e.kind === "symlink") return { op: "put", path, base, kind: "symlink", size: e.size, mtimeMs: e.mtimeMs, contentId: e.contentId!, target: e.target! } as Change;
-  return { op: "put", path, base, kind: "file", size: e.size, mtimeMs: e.mtimeMs, exec: e.exec, chunks: e.chunks ?? [], crc32: e.crc32!, contentId: e.contentId! } as Change;
+  const bytesFrom = e.bytesFrom ?? e.deviceId;
+  if (e.kind === "symlink") return { op: "put", path, base, kind: "symlink", size: e.size, mtimeMs: e.mtimeMs, contentId: e.contentId!, target: e.target!, bytesFrom } as Change;
+  return { op: "put", path, base, kind: "file", size: e.size, mtimeMs: e.mtimeMs, exec: e.exec, chunks: e.chunks ?? [], crc32: e.crc32!, contentId: e.contentId!, bytesFrom } as Change;
 }
 
 function deleted(req: Req) {

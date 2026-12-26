@@ -1,7 +1,8 @@
 # Fix a problem
 
 Run `lunafold doctor` first: it checks your computer and prints a fix under each failed check. Shell can't find it?
-Open a new terminal, or use `~/.lunafold/bin/lunafold`.
+Open a new terminal, or use `~/.lunafold/bin/lunafold`. On a new computer, `lunafold back` names what waits, and its
+fix. No room? Finder also counts what macOS can delete.
 
 ```sh
 lunafold doctor
@@ -25,8 +26,7 @@ The web app says why, with the names of your machine and your folder. Fix the ca
 
 No SSH to your server? Sign Claude in on the server itself: `docker exec -it lunafold-machine lunafold agent login claude`.
 
-To check your server, run `lunafold machine` on your computer. If it's offline, look on the server, with `sudo` if
-needed:
+To check your server, run `lunafold machine` on your computer. Offline? Look on the server, with `sudo` if needed:
 
 ```sh
 docker ps --filter name=lunafold-machine

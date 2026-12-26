@@ -24,7 +24,7 @@
   <link rel="preload" href="/fonts/InstrumentSans-Variable.woff2" as="font" type="font/woff2" crossorigin>
   <script>document.documentElement.className = 'js';</script>
   <link rel="stylesheet" href="/docs/docs.css?v=d578742273">
-  <script src="/docs/docs.js?v=c6bd46a636" defer></script>
+  <script src="/docs/docs.js?v=54394141d2" defer></script>
   <!-- Chrome makes a page ready when the pointer rests on its link or a finger touches it. Elsewhere docs.js fetches it. -->
   <script type="speculationrules">{"prerender":[{"where":{"and":[{"href_matches":"/docs*"},{"not":{"href_matches":"/*.md"}}]},"eagerness":"moderate"}]}</script>
 </head>
@@ -113,6 +113,8 @@ values in your <code>.env</code> files are taken out first, but not short or sim
 two weeks old when you set up Lunafold, everything that looks like a key is taken out.</li>
 <li><strong>Your settings:</strong> <code>CLAUDE.md</code> files, skills, plugins and the rest of your Claude Code setup, without secrets. A
 change on one computer reaches all your machines.</li>
+<li><strong>A list of your tools:</strong> the names, versions and sizes of your npm and Homebrew tools. Your next computer installs
+them from it.</li>
 </ul>
 <p>Two computers changed different settings? Both changes stay. What one replaces on the other is kept there for 30 days, and
 <code>lunafold back --undo</code> puts it back.</p>

@@ -54,6 +54,8 @@ type change struct {
 	keeps string
 	// message is the message of the commit, for a change that is committed alone (commitExact).
 	message string
+	// bytesFrom is the other writer whose bytes this file has (nameWriters).
+	bytesFrom string
 }
 
 // since is the version of the path that the change was made on, 0 when there was none.

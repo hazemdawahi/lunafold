@@ -674,6 +674,22 @@ const (
 	ProjectPipenv               = "2024.4.1"
 	GitAuthorMaxBytes           = 256
 
+	// Added by projects that a new computer gets ready (DECISIONS.md §90, D-898 to D-905; environment.md §11).
+	ProjectUv                  = "0.14.0"
+	ComputerProjectDays        = 14
+	ComputerListMs             = 300000
+	ComputerLookMs             = 10000
+	ComputerInstallQuietMs     = 60000
+	ComputerListNamesMax       = 500
+	ComputerRecordsMax         = 200
+	ComputerInstallRoomPercent = 150
+	ComputerInstallsMax        = 2
+	ComputerInstallsCpus       = 8
+	ComputerInstallsMemory     = 16000000000
+	ComputerCopyFileMaxBytes   = 52428800
+	HomebrewInstallTimeoutMs   = 1800000
+	HomebrewIdleMs             = 600000
+
 	// Added by what a machine says about itself (DECISIONS.md §62, D-610 to D-612).
 	DeviceStatusIdleIntervalMs     = 300000
 	DeviceCountsIntervalMs         = 15000
@@ -1459,6 +1475,21 @@ var Defaults = map[string]any{
 	"projectSetuptools":           ProjectSetuptools,
 	"projectPipenv":               ProjectPipenv,
 	"gitAuthorMaxBytes":           int64(GitAuthorMaxBytes),
+
+	"projectUv":                  ProjectUv,
+	"computerProjectDays":        int64(ComputerProjectDays),
+	"computerListMs":             int64(ComputerListMs),
+	"computerLookMs":             int64(ComputerLookMs),
+	"computerInstallQuietMs":     int64(ComputerInstallQuietMs),
+	"computerListNamesMax":       int64(ComputerListNamesMax),
+	"computerRecordsMax":         int64(ComputerRecordsMax),
+	"computerInstallRoomPercent": int64(ComputerInstallRoomPercent),
+	"computerInstallsMax":        int64(ComputerInstallsMax),
+	"computerInstallsCpus":       int64(ComputerInstallsCpus),
+	"computerInstallsMemory":     int64(ComputerInstallsMemory),
+	"computerCopyFileMaxBytes":   int64(ComputerCopyFileMaxBytes),
+	"homebrewInstallTimeoutMs":   int64(HomebrewInstallTimeoutMs),
+	"homebrewIdleMs":             int64(HomebrewIdleMs),
 
 	"deviceStatusIdleIntervalMs":     int64(DeviceStatusIdleIntervalMs),
 	"deviceCountsIntervalMs":         int64(DeviceCountsIntervalMs),

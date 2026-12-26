@@ -26,6 +26,15 @@ type backDaemon struct {
 	facts *restore.Facts
 	tools string
 	asked int
+	notes []restore.Note
+	term  *restore.Terminal
+	terms []restore.Terminal
+	now   []restore.Work
+	look  []control.LookItem
+	yes   []string // ids
+	nots  []string
+	// changed, when set, is what the first yes meets.
+	changed []control.LookItem
 }
 
 func (d *backDaemon) set(f restore.Facts) {
@@ -49,11 +58,39 @@ func (r *rig) backDaemon(t *testing.T, f *restore.Facts) *backDaemon {
 		d.mu.Lock()
 		defer d.mu.Unlock()
 		d.asked++
-		b := control.Back{Tools: d.tools, Facts: d.facts}
+		b := control.Back{Tools: d.tools, Facts: d.facts, Notes: d.notes, Terminal: d.term, Terminals: d.terms, Now: d.now}
 		if d.facts != nil {
 			b.Restore = &contract.RestoreReport{State: contract.RestoreComing}
 		}
 		_ = json.NewEncoder(w).Encode(b)
+	})
+	mux.HandleFunc("GET /v1/back/look", func(w http.ResponseWriter, _ *http.Request) {
+		d.mu.Lock()
+		defer d.mu.Unlock()
+		_ = json.NewEncoder(w).Encode(control.LookList{Items: d.look})
+	})
+	mux.HandleFunc("POST /v1/back/look", func(w http.ResponseWriter, r *http.Request) {
+		d.mu.Lock()
+		defer d.mu.Unlock()
+		var says control.LookAnswer
+		_ = json.NewDecoder(r.Body).Decode(&says)
+		if d.changed != nil {
+			d.look, d.changed = d.changed, nil
+		}
+		for i, it := range d.look {
+			if it.ID == says.ID {
+				if says.Not {
+					d.nots = append(d.nots, says.ID)
+				} else {
+					d.yes = append(d.yes, says.ID)
+				}
+				d.look = append(d.look[:i:i], d.look[i+1:]...)
+				_, _ = io.WriteString(w, `{"ok":true}`)
+				return
+			}
+		}
+		w.WriteHeader(http.StatusConflict)
+		_ = json.NewEncoder(w).Encode(contract.ErrorResponse{Error: contract.NewError(contract.CodeConflict, "it changed").Body()})
 	})
 	srv := &http.Server{Handler: mux}
 	go func() { _ = srv.Serve(l) }()

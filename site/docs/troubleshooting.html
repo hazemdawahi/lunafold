@@ -24,7 +24,7 @@
   <link rel="preload" href="/fonts/InstrumentSans-Variable.woff2" as="font" type="font/woff2" crossorigin>
   <script>document.documentElement.className = 'js';</script>
   <link rel="stylesheet" href="/docs/docs.css?v=d578742273">
-  <script src="/docs/docs.js?v=c6bd46a636" defer></script>
+  <script src="/docs/docs.js?v=54394141d2" defer></script>
   <!-- Chrome makes a page ready when the pointer rests on its link or a finger touches it. Elsewhere docs.js fetches it. -->
   <script type="speculationrules">{"prerender":[{"where":{"and":[{"href_matches":"/docs*"},{"not":{"href_matches":"/*.md"}}]},"eagerness":"moderate"}]}</script>
 </head>
@@ -102,7 +102,8 @@
       <div>
         <article class="docs-article">
 <p>Run <code>lunafold doctor</code> first: it checks your computer and prints a fix under each failed check. Shell can&#39;t find it?
-Open a new terminal, or use <code>~/.lunafold/bin/lunafold</code>.</p>
+Open a new terminal, or use <code>~/.lunafold/bin/lunafold</code>. On a new computer, <code>lunafold back</code> names what waits, and its
+fix. No room? Finder also counts what macOS can delete.</p>
 <div class="docs-code docs-one"><pre tabindex="0"><code class="language-sh">lunafold doctor
 </code></pre><button class="docs-copy" type="button">Copy</button></div>
 <h2 id="a-session-is-paused">A session is paused <a class="docs-anchor" href="#a-session-is-paused" aria-label="Link to this heading">#</a></h2>
@@ -126,8 +127,7 @@ Open a new terminal, or use <code>~/.lunafold/bin/lunafold</code>.</p>
 </table>
 </div>
 <p>No SSH to your server? Sign Claude in on the server itself: <code class="docs-wrap">docker exec <span>-it</span> lunafold-machine lunafold agent login claude</code>.</p>
-<p>To check your server, run <code>lunafold machine</code> on your computer. If it&#39;s offline, look on the server, with <code>sudo</code> if
-needed:</p>
+<p>To check your server, run <code>lunafold machine</code> on your computer. Offline? Look on the server, with <code>sudo</code> if needed:</p>
 <div class="docs-code"><pre tabindex="0"><code class="language-sh">docker ps --filter name=lunafold-machine
 docker logs --tail 100 lunafold-machine
 docker exec lunafold-machine lunafold runner health

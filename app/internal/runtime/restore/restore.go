@@ -124,10 +124,18 @@ type Facts struct {
 	Setup     Count
 	Agents    []string // whose setup it is, by the names the app shows: "Claude"
 	Tools     Count
-	Rest      int64    // bytes of subagent files still to come
-	Speed     int64    // bytes a second, measured by the caller; 0: not steady, so no time is shown
-	Cannot    []Cannot // also a part of the setup that stays on another computer, such as an MCP server with a key of its own
-	Failed    []Failed
+	// Ready are the projects in use whose tools and packages are here (contracts/environment.md §11.6). Its bytes are not
+	// asked for: nobody knows how long an install takes.
+	Ready Count
+	// Coming says that tools or projects still get ready by themselves. With Notes it alone says so: a count that stays
+	// below its end then has its reason in a line.
+	Coming   bool
+	Notes    []Note
+	Terminal *Terminal // for a project, once Lunafold brought its tools
+	Rest     int64     // bytes of subagent files still to come
+	Speed    int64     // bytes a second, measured by the caller; 0: not steady, so no time is shown
+	Cannot   []Cannot  // also a part of the setup that stays on another computer, such as an MCP server with a key of its own
+	Failed   []Failed
 }
 
 // State is how far it is (state.md §13.8).
@@ -144,7 +152,7 @@ const (
 type View struct {
 	State State
 	Facts Facts
-	Left  time.Duration // until everything is back; 0: not known
+	Left  time.Duration // until all files are here; 0: not known, or only installs may be left
 	Still bool          // the screen ends with these lines, so they name no key
 
 	said State // the furthest state so far, so that a pipe says each one once
@@ -176,6 +184,7 @@ func Look(f Facts, before View) View {
 	f.Sessions = f.Sessions.after(before.Facts.Sessions)
 	f.Setup = f.Setup.after(before.Facts.Setup)
 	f.Tools = f.Tools.after(before.Facts.Tools)
+	f.Ready = f.Ready.after(before.Facts.Ready)
 	f.Rest = max(f.Rest, 0)
 	if last := before.Facts; v.State == Coming && before.State >= GoOn && (last.Last != nil || last.Session != nil) {
 		v.State = GoOn
@@ -186,14 +195,16 @@ func Look(f Facts, before View) View {
 	if !v.nothing() {
 		v.said = max(v.said, v.State)
 	}
-	v.Left = f.time(f.Projects.Left, f.Sessions.Left, f.Setup.Left, f.Tools.Left, f.Rest)
+	if v.State < WorkHere || !f.Coming { // then only installs may be left, and nobody knows how long they take
+		v.Left = f.time(f.Projects.Left, f.Sessions.Left, f.Setup.Left, f.Tools.Left, f.Rest)
+	}
 	return v
 }
 
 // state is how far f is, by itself. Each state holds the one below it. A setup and tools alone are not "your work".
 func (f Facts) state() State {
 	work := f.Last != nil || f.Session != nil || f.Projects.All+f.Sessions.All+len(f.Elsewhere) > 0
-	rest := !f.Setup.done() || !f.Tools.done() || f.Rest > 0 || len(f.Failed) > 0
+	rest := !f.Setup.done() || f.toolsCome() || f.Rest > 0 || len(f.Failed) > 0
 	switch {
 	case f.Last != nil && !f.Last.Here,
 		f.Session != nil && !f.Session.Here,
@@ -206,6 +217,11 @@ func (f Facts) state() State {
 		return WorkHere
 	}
 	return Everything
+}
+
+// toolsCome says that tools or projects still get ready by themselves.
+func (f Facts) toolsCome() bool {
+	return f.Coming || len(f.Notes) == 0 && !(f.Tools.done() && f.Ready.done())
 }
 
 // time is how long that many bytes take, or 0 when nobody can say.

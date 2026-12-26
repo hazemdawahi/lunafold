@@ -328,6 +328,14 @@ Test: CLI test for both cases. The harness side is `test/unit/binaries.test.ts`.
 
 **A project that gets ready (app-runtime).** With `LUNAFOLD_TEST_HOOKS=1`, `LUNAFOLD_TEST_PROJECT_URL=<url>` makes a runner get projects ready (environment.md §10) though it is no server and not root. Every download `https://<host>/<path>` comes from `<url>/<host>/<path>`, and the runner never looks at this computer's disk. `e2e/src/downloads.ts` is that stand-in, `e2e/test/project-ready.test.ts` uses it. `testHooks` reports `project_url`.
 
+**A new computer that gets ready (app-runtime).** With `LUNAFOLD_TEST_HOOKS=1` the same variable switches environment.md §11 on for a laptop's daemon, with the same stand-in for every download of a tool. With the hooks alone it is off, so that no test fetches a tool or a package from the internet. Two more variables count only beside it:
+
+- `LUNAFOLD_TEST_HOMEBREW=<folder>` is the one place where the daemon looks for Homebrew (`e2e/src/homebrew-stand-in.ts`). With the hooks and without this variable there is no Homebrew at all, so that no test meets the real one of the computer that it runs on.
+- `LUNAFOLD_TEST_PROJECT_DISK=<n>` makes each byte of the disk count as `n`, for the room that an install needs and leaves. A tool wants 1 GB of room, and a disk that a test fills has at most 100 MB.
+
+uv needs no variable: `e2e/src/uv-stand-in.ts` lies where a computer keeps the uv that Lunafold brought, so none is fetched.
+`e2e/test/new-computer-ready.test.ts` uses all of them.
+
 **N6 (app-runtime, not blocking E2E): release wiring.** Release binaries need A1/A2 wired. Remove `cmd/lunafold/wire_stub.go` and the `lunafold_wire` tag once they build, or build releases with the tag. The harness passes the tag by default (`LUNAFOLD_E2E_GO_TAGS`).
 
 **N7 (app-runtime, SHOULD): full network loss.**
