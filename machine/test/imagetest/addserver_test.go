@@ -581,7 +581,7 @@ func (w *addWorld) serveProxy(t *testing.T) string {
 }
 
 // newMac is a computer that `init` connected to the hub at url: the program, its config.json and its token.
-func (w *addWorld) newMac(t *testing.T, url string) computer {
+func (w *serverWorld) newMac(t *testing.T, url string) computer {
 	t.Helper()
 	mac := w.newComputer(t)
 	var c struct{ DeploymentID, DeviceID, Token string }

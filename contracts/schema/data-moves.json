@@ -16,6 +16,8 @@
     { "$ref": "#/$defs/DataView" },
     { "$ref": "#/$defs/DataLine" },
     { "$ref": "#/$defs/DataBringRequest" },
+    { "$ref": "#/$defs/DataOnly" },
+    { "$ref": "#/$defs/DataForgetRequest" },
     { "$ref": "#/$defs/DataViewChanged" },
     { "$ref": "#/$defs/DataStories" }
   ],
@@ -37,16 +39,20 @@
         "set": { "$ref": "data.json#/$defs/DataSet", "description": "the record after the change, also with an error; absent when there is none" },
         "held": { "type": "string", "minLength": 1, "maxLength": 128, "description": "it waits for the owner under this id (data-moves.md §4.3)" },
         "rejected": { "const": true, "description": "the owner said no" },
+        "older": { "const": true, "description": "with the error conflict: the file here is an older version of the same file, so the current one takes its place and no conflict copy is made (data-moves.md §4.5)" },
         "error": {
           "type": "object",
           "required": ["code", "message"],
           "properties": { "code": { "$ref": "common.json#/$defs/ErrorCode" }, "message": { "type": "string" } },
           "unevaluatedProperties": false
-        }
+        },
+        "waits": { "const": "no_path", "description": "nothing was done: no device that has the file or wants it could fetch this version, so the file stays where it is, and the device says it again later (data-moves.md §4.4)" }
       },
       "allOf": [
+        { "if": { "required": ["waits"] }, "then": { "required": ["set"], "properties": { "held": false, "rejected": false, "older": false, "error": false } } },
         { "if": { "anyOf": [{ "required": ["held"] }, { "required": ["rejected"] }] }, "then": { "required": ["set"], "properties": { "error": false } } },
-        { "if": { "required": ["held"] }, "then": { "properties": { "rejected": false } } }
+        { "if": { "required": ["held"] }, "then": { "properties": { "rejected": false } } },
+        { "if": { "required": ["older"] }, "then": { "required": ["set", "error"], "properties": { "error": { "properties": { "code": { "const": "conflict" } } } } } }
       ],
       "unevaluatedProperties": false
     },
@@ -133,6 +139,7 @@
         "reach": { "type": "array", "items": { "$ref": "#/$defs/DataReach" }, "description": "empty from a machine" },
         "busy": { "type": "array", "items": { "$ref": "#/$defs/DataProject" }, "description": "where something works now" },
         "costly": { "type": "boolean" },
+        "paused": { "type": "array", "uniqueItems": true, "items": { "$ref": "common.json#/$defs/SpaceId" }, "description": "the workspaces that its owner paused on it" },
         "transfers": { "type": "array", "uniqueItems": true, "items": { "$ref": "#/$defs/DataTransferId" }, "description": "all that this process knows" }
       },
       "unevaluatedProperties": false
@@ -207,7 +214,7 @@
       "properties": { "transferId": { "$ref": "#/$defs/DataTransferId" } },
       "unevaluatedProperties": false
     },
-    "DataWhy": { "enum": ["asleep", "no_path", "no_room", "in_use", "costly", "paced", "month_limit"] },
+    "DataWhy": { "enum": ["asleep", "no_path", "no_room", "in_use", "costly", "paced", "month_limit", "paused"] },
     "DataComing": {
       "description": "a device that wants a file and does not have its current version (data-moves.md §7)",
       "type": "object",
@@ -234,8 +241,11 @@
         "size": { "$ref": "common.json#/$defs/Bytes" },
         "on": { "type": "array", "uniqueItems": true, "items": { "$ref": "common.json#/$defs/DeviceId" } },
         "coming": { "type": "array", "items": { "$ref": "#/$defs/DataComing" } },
-        "conflictOf": { "$ref": "state.json#/$defs/ConflictOf" }
+        "conflictOf": { "$ref": "state.json#/$defs/ConflictOf" },
+        "wasOn": { "type": "string", "description": "the name of the device that had the only copy, and was removed" }
       },
+      "if": { "required": ["wasOn"] },
+      "then": { "properties": { "on": { "maxItems": 0 } } },
       "unevaluatedProperties": false
     },
     "DataView": {
@@ -245,8 +255,42 @@
       "properties": {
         "spaceId": { "$ref": "common.json#/$defs/SpaceId" },
         "lines": { "type": "array", "items": { "$ref": "#/$defs/DataLine" } },
+        "more": { "const": true, "description": "there are more than dataViewMax" },
+        "ways": { "type": "array", "uniqueItems": true, "items": { "$ref": "common.json#/$defs/DeviceId" }, "description": "the machines to which some laptop has a straight path, also one that sleeps" }
+      },
+      "unevaluatedProperties": false
+    },
+    "DataOnlyFile": {
+      "description": "a file whose current version no other device has",
+      "type": "object",
+      "required": ["spaceId", "path", "size"],
+      "properties": {
+        "spaceId": { "$ref": "common.json#/$defs/SpaceId" },
+        "path": { "$ref": "common.json#/$defs/RelPath" },
+        "size": { "$ref": "common.json#/$defs/Bytes" },
+        "coming": { "const": true, "description": "it is on its way to another device, or starts at once" },
+        "why": { "$ref": "#/$defs/DataWhy", "description": "what it waits for; absent when nobody asked for it" },
+        "device": { "$ref": "common.json#/$defs/DeviceId", "description": "the one that it waits for" }
+      },
+      "if": { "required": ["coming"] },
+      "then": { "properties": { "why": false, "device": false } },
+      "unevaluatedProperties": false
+    },
+    "DataOnly": {
+      "description": "the ack of data.only, and GET /v1/data/only (data-moves.md §7)",
+      "type": "object",
+      "required": ["files"],
+      "properties": {
+        "files": { "type": "array", "items": { "$ref": "#/$defs/DataOnlyFile" } },
         "more": { "const": true, "description": "there are more than dataViewMax" }
       },
+      "unevaluatedProperties": false
+    },
+    "DataForgetRequest": {
+      "description": "POST /v1/data/forget (data-moves.md §8)",
+      "type": "object",
+      "required": ["spaceId", "path"],
+      "properties": { "spaceId": { "$ref": "common.json#/$defs/SpaceId" }, "path": { "$ref": "common.json#/$defs/RelPath" } },
       "unevaluatedProperties": false
     },
     "DataBringRequest": {
@@ -287,12 +331,13 @@
         "goneIn": { "type": "integer", "minimum": 1 },
         "deleted": { "const": true },
         "conflictOf": { "$ref": "common.json#/$defs/RelPath" },
+        "entry": { "type": "integer", "minimum": 1, "description": "with deleted: an ordinary file again since this version of its index entry" },
         "held": { "$ref": "#/$defs/StoryHolders" }
       },
       "unevaluatedProperties": false
     },
     "StoryStep": {
-      "description": "one thing that happens: a device says a change, a device placed the current version of `placed`, or the owner answers what is held",
+      "description": "one thing that happens: a device says a change, a device placed the current version of `placed`, the owner answers what is held, a device that knows no big files commits a file to the index, or one that does commits `back`, a big file that is an ordinary one again",
       "type": "object",
       "required": ["records"],
       "properties": {
@@ -307,13 +352,18 @@
         "conflictOf": { "$ref": "common.json#/$defs/RelPath" },
         "placed": { "$ref": "common.json#/$defs/RelPath" },
         "owner": { "enum": ["confirms", "rejects"] },
+        "entry": { "type": "integer", "minimum": 1, "description": "of a put: the version of the index entry that the device knows; of `index` and `back`: the one that the commit makes" },
+        "same": { "const": true, "description": "of a put: the file has the bytes of that entry" },
+        "index": { "$ref": "common.json#/$defs/RelPath" },
+        "back": { "$ref": "common.json#/$defs/RelPath" },
+        "marked": { "type": "array", "items": { "$ref": "common.json#/$defs/RelPath" }, "description": "every entry of the index that says `data` after the step; absent: as before" },
         "answer": {
           "description": "what the device is told: the path and the version of `set`, and one word when it was not simply done",
           "type": "object",
           "properties": {
             "path": { "$ref": "common.json#/$defs/RelPath" },
             "version": { "type": "integer", "minimum": 1 },
-            "says": { "enum": ["conflict", "not_found", "held", "rejected"] }
+            "says": { "enum": ["conflict", "not_found", "held", "rejected", "older", "invalid_state"] }
           },
           "unevaluatedProperties": false
         },
@@ -327,7 +377,9 @@
       "oneOf": [
         { "required": ["by", "op", "path", "base", "answer"] },
         { "required": ["by", "placed"] },
-        { "required": ["owner"] }
+        { "required": ["owner"] },
+        { "required": ["index", "entry"] },
+        { "required": ["by", "back", "entry"] }
       ],
       "unevaluatedProperties": false
     },

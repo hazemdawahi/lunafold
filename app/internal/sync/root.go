@@ -187,7 +187,9 @@ func (e *engine) resetTree() {
 	e.mu.Lock()
 	e.applied, e.known = 0, 0
 	e.mu.Unlock()
-	e.recs, e.former = map[string]*record{}, map[string]formerRecord{}
+	e.recMu.Lock()
+	e.recs, e.former, e.ready = map[string]*record{}, map[string]formerRecord{}, false
+	e.recMu.Unlock()
 	clear(e.dirtyRecs)
 	clear(e.dirtyFormer)
 	clear(e.unreadRules)

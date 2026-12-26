@@ -564,6 +564,9 @@ func (r *powerRun) after(p *contract.MachinePower) {
 		some := countLeft(p.Left)
 		if some == "1 file" {
 			wait += "s"
+			if len(p.Left.Names) == 1 {
+				some = shownText(p.Left.Names[0])
+			}
 		}
 		r.say("%s %s on it %s.", some, wait, until)
 	}

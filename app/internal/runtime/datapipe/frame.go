@@ -1,5 +1,5 @@
 // Package datapipe is the straight path of big files between a laptop and an own machine (data.md §6): ssh with a key that
-// can do nothing else, frames on its input and output, and both ends of a transfer. Not switched on: only tests call it.
+// can do nothing else, frames on its input and output, and both ends of a transfer.
 package datapipe
 
 import (

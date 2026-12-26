@@ -3,9 +3,11 @@
 // Every scenario waits for a proven point, injects the fault, checks from the router's state that it landed there, and
 // after recovery checks that no version was lost, no partial file appeared, and all sides converged.
 import { existsSync, readdirSync, renameSync } from "node:fs";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { conflictCopyPath } from "../../contracts/ts/src/files-service.ts";
 import { DEFAULTS, FREE_PLAN_DEFAULTS } from "../../contracts/ts/src/index.ts";
+import { DataWay, GIB, SaidDisk, wrongWith, writeBig } from "../src/big-files.ts";
 import { harnessEnv } from "../src/paths.ts";
 import { CONFLICT_COPY, sha256, step } from "../src/scenario.ts";
 import { startStack, type Stack } from "../src/stack.ts";
@@ -46,7 +48,7 @@ import {
   writeAt,
   type World,
 } from "./lib/files-world.ts";
-import { MiB, downloadInFlight, machineAgain, sparseFile, stalledBody, uploadInFlight } from "./lib/files-big.ts";
+import { MiB, downloadInFlight, machineAgain, stalledBody, uploadInFlight } from "./lib/files-big.ts";
 import {
   allGuardIds,
   confirmGuard,
@@ -560,7 +562,14 @@ describe.skipIf(gate.binaries === null)("big files around the size caps (config.
   // The Free plan's webdavPutMaxBytes through the documented LUNAFOLD_WEBDAV_PUT_MAX_BYTES override (config.md §4), so
   // crossing the WebDAV cap costs 8 MiB, not 100 MB.
   const PUT_MAX = FREE_PLAN_DEFAULTS.webdavPutMaxBytes;
-  const stack = useStack(() => startStack({ env, binaries: gate.binaries, routerVars: { LUNAFOLD_WEBDAV_PUT_MAX_BYTES: String(PUT_MAX) } }));
+  // The big files of this test have holes and take little room, so each device believes in a large disk. A file that nobody
+  // changed for 3 seconds is said at once.
+  const quick = { LUNAFOLD_TEST_DATA_QUIET_MS: "3000" };
+  const disks = { laptop: new SaidDisk(join(env.stateDir, `disk-files-l-${process.pid}`)), machine: new SaidDisk(join(env.stateDir, `disk-files-m-${process.pid}`)) };
+  const stack = useStack(() => {
+    for (const d of Object.values(disks)) d.has(2_000 * GIB);
+    return startStack({ env, binaries: gate.binaries, laptopEnv: { ...quick, ...disks.laptop.env }, runnerEnv: { ...quick, ...disks.machine.env }, routerVars: { LUNAFOLD_WEBDAV_PUT_MAX_BYTES: String(PUT_MAX) } });
+  });
   recoverAfterFailure(stack, { then: settledAfterFailure });
   let w: World;
   const idsOf = (files: Map<string, Buffer>): Map<string, string> => new Map([...files].map(([p, b]) => [p, idOf(b)]));
@@ -617,24 +626,29 @@ describe.skipIf(gate.binaries === null)("big files around the size caps (config.
     await sameEverywhere(new Map([["b2/at.bin", at]]));
   });
 
-  it("B3 a file of maxFileBytes + 1 on the laptop is skipped with invalid_name {rule: maxFileBytes}; nothing is uploaded", async () => {
-    sparseFile(w.laptopRoot, "b3/huge.bin", DEFAULTS.maxFileBytes + 1);
-    writeAt(w.laptopRoot, "b3/after.txt", "written after the huge file");
+  it("B3 a file of maxFileBytes + 1 in the project of a session reaches the machine whole, past the router; nobody is warned", async () => {
+    const f = { size: DEFAULTS.maxFileBytes + 1, seed: "b3" };
+    const there = local(w.machineRoot, "b3/huge.bin");
+    const { laptop, runner, phone, space } = stack();
+    if (laptop === null || runner === null) throw new Error("the stack has no devices");
+    new DataWay(laptop, w.machineId, runner);
+    writeAt(w.laptopRoot, "b3/before.txt", "the project");
+    await waitFor("the project reaches the machine", async () => (existsSync(local(w.machineRoot, "b3/before.txt")) ? true : undefined), { timeoutMs: SYNC_MS });
+    await phone.createSession(space.spaceId, "fake:echo ready", "b3", undefined, w.machineId); // a server wants the big files of its sessions' projects
     try {
-      const warn = await waitFor(
-        "the laptop reports b3/huge.bin as invalid_name maxFileBytes",
-        async () => (await warnings(w)).find((x) => x.code === "invalid_name" && x.details?.["path"] === "b3/huge.bin" && x.details?.["rule"] === "maxFileBytes"),
-        { timeoutMs: SYNC_MS, intervalMs: 500 },
-      );
-      expect(warn.deviceId).toBe(w.laptopId);
+      writeBig(local(w.laptopRoot, "b3/huge.bin"), f);
+      writeAt(w.laptopRoot, "b3/after.txt", "written after the huge file");
       await waitFor("b3/after.txt reaches the machine", async () => (readAt(w.machineRoot, "b3/after.txt")?.toString() === "written after the huge file" ? true : undefined), { timeoutMs: SYNC_MS });
-      expect(await entryAt(w, "b3/huge.bin")).toBeNull();
-      expect(existsSync(local(w.machineRoot, "b3/huge.bin"))).toBe(false);
+      await waitFor("b3/huge.bin reaches the machine", async () => (existsSync(there) ? true : undefined), { timeoutMs: 10 * SYNC_MS, intervalMs: 500 });
+      expect(wrongWith(there, f), "it appears whole").toBeNull();
+      expect(await entryAt(w, "b3/huge.bin"), "no entry of the index").toBeNull();
+      expect((await warnings(w)).filter((x) => x.details?.["path"] === "b3/huge.bin")).toEqual([]);
     } finally {
-      removeAt(w.laptopRoot, "b3/huge.bin"); // the other checks hash every file; 5 GiB of zeros is not one of them
+      removeAt(w.laptopRoot, "b3/huge.bin"); // the other checks hash every file; 5 GiB of holes is not one of them
     }
-    await converged(w, "B3", (t) => holdsExactly(t, "b3", new Map([["b3/after.txt", idOf("written after the huge file")]])));
-  });
+    await waitFor("the delete reaches the machine", async () => (existsSync(there) ? undefined : true), { timeoutMs: 10 * SYNC_MS, intervalMs: 1000 });
+    await converged(w, "B3", (t) => t.has("b3/after.txt") && !t.has("b3/huge.bin"));
+  }, 15 * 60_000);
 
   it("B4 a big file rewritten in place while it uploads (daemon frozen mid-upload): never a mix, the new bytes everywhere", async () => {
     const v1 = bytesOf("b4 v1", 160 * MiB + 3);

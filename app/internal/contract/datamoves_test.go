@@ -92,7 +92,22 @@ func TestIsDatabaseFolder(t *testing.T) {
 			t.Errorf("%s: IsDatabaseFolder = %v", tt.what, got)
 		}
 	}
-	if !DataStoppedDatabasesTravel {
-		t.Error("the folder of a stopped database no longer travels: data-moves.md §11 and config.md say that it does")
+	if DataStoppedDatabasesTravel {
+		t.Error("the folder of a stopped database travels: data-moves.md §11 and config.md say that it does not")
+	}
+}
+
+func TestDatabasePart(t *testing.T) {
+	for p, want := range map[string]string{"data/dev.db-wal": "data/dev.db", "data/dev.db-shm": "data/dev.db", "a-journal": "a",
+		"data/-wal": "", "-wal": "", "data/dev.db": "", "data/dev.db-wal2": "", "data/journal": "", "data-wal/x": ""} {
+		if db, ok := DatabasePart(p); db != want || ok != (want != "") {
+			t.Errorf("DatabasePart(%q) = %q, %v", p, db, ok)
+		}
+	}
+	changes, rest := DatabaseParts("d/x")
+	for _, p := range append(changes, rest) {
+		if db, _ := DatabasePart(p); db != "d/x" {
+			t.Errorf("%q is no part of d/x", p)
+		}
 	}
 }

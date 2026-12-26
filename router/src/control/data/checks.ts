@@ -6,6 +6,8 @@ import {
   type ConflictOf,
   type DataBringRequest,
   type DataChange,
+  type DataEntryRef,
+  type DataForgetRequest,
   type DataHeldVersion,
   type DataHold,
   type DataKind,
@@ -137,11 +139,18 @@ export function takeChange(v: unknown): DataChange {
   const version = { manifestId, size: whole(c["size"], "size"), files: whole(c["files"], "files", 1) };
   if (kind === "file" && version.files !== 1) throw invalid("files", "one file");
   checkPath(path, kind);
+  const made = c["changedAt"] !== undefined && { changedAt: whole(c["changedAt"], "changedAt") };
   if (op === "move") {
     if (typeof from !== "string" || from === path) throw invalid("from", "path");
-    return { ...base, ...version, op, from };
+    return { ...base, ...version, ...made, op, from };
   }
-  return { ...base, ...version, op, ...(conflictOf !== undefined && { conflictOf: takeConflict(conflictOf) }) };
+  return { ...base, ...version, ...made, op, ...(conflictOf !== undefined && { conflictOf: takeConflict(conflictOf) }), ...(c["entry"] !== undefined && { entry: takeEntry(c["entry"]) }) };
+}
+
+function takeEntry(v: unknown): DataEntryRef {
+  const { version, same } = fields(v, "entry");
+  if (same !== undefined && same !== true) throw invalid("same", "value");
+  return { version: whole(version, "version", 1), ...(same && { same }) };
 }
 
 function takeConflict(v: unknown): ConflictOf {
@@ -191,6 +200,7 @@ export function takeReport(body: unknown): DataReport {
       return { spaceId: id(p["spaceId"], "spaceId"), root: p["root"] };
     }),
     costly: yesNo(b["costly"], "costly"),
+    ...(b["paused"] !== undefined && { paused: list(b["paused"], "paused").map((s) => id(s, "paused")) }),
     transfers: list(b["transfers"], "transfers").map((t) => id(t, "transfers")),
   };
 }
@@ -206,6 +216,12 @@ export function takeMoved(body: unknown): DataMoved {
   if (state !== "failed" && state !== "later") return { ...moved, state };
   if (typeof code !== "string" || !/^[a-z_]{1,64}$/.test(code)) throw invalid("code", "format");
   return { ...moved, state, code: code as ErrorCode };
+}
+
+export function takeForget(body: unknown): DataForgetRequest {
+  const { spaceId, path } = fields(body, "body");
+  if (!isPath(path)) throw invalid("path", "path");
+  return { spaceId: id(spaceId, "spaceId"), path };
 }
 
 export function takeBring(body: unknown): DataBringRequest {

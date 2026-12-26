@@ -1,7 +1,8 @@
 // Stand-ins on the instances' PATH. `claude` answers only `--version` and `auth` (fake-claude-auth.sh: the binaries ask
 // for its status, and `lunafold agent login` runs its sign-in; sessions run the fake ACP agent), so the real Claude Code
 // never runs. `npm` always fails: E2E never installs agent tools or Claude Code versions (machine.md §1.7, agents.md
-// §5). `ssh` and `docker` reach no other machine: they stand for the server of a runner on this one (values.md §3.3).
+// §5). `ssh` and `docker` reach no other machine: they stand for the server of a runner on this one (values.md §3.3, and
+// data.md §6.2 for big files).
 // Every call is logged, so tests can prove it.
 import { execFileSync } from "node:child_process";
 import { chmodSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -107,7 +108,20 @@ export function writeStubs(dir: string): Stubs {
     npm,
     ["#!/bin/sh", "# Lunafold E2E: npm must not run in E2E.", log("npm"), 'echo "lunafold e2e: npm is disabled" >&2', "exit 1", ""].join("\n"),
   );
-  const ssh = ["#!/bin/sh", "# Lunafold E2E stand-in for ssh.", log("ssh"), `[ "$*" = "${sshArgs("${10}")}" ] && exec /bin/sh -s`];
+  const ssh = [
+    "#!/bin/sh",
+    "# Lunafold E2E stand-in for ssh.",
+    log("ssh"),
+    `[ "$*" = "${sshArgs("${10}")}" ] && exec /bin/sh -s`,
+    "# The way for big files (DataWay in big-files.ts): the runner's end of the pipe, which is all that Lunafold's key opens.",
+    'if [ "$# $1 $3" = "3 -F data" ]; then',
+    "  at=${2%/*}",
+    '  echo $$ >> "$at/pids" || exit 255', // before the look at `cut`: whoever cuts then finds it
+    '  [ -e "$at/cut" ] && exit 255',
+    '  { read -r bin && read -r data; } < "$at/server" || exit 255',
+    '  LUNAFOLD_DATA="$data" exec "$bin" runner data-pipe',
+    "fi",
+  ];
   writeFileSync(join(binDir, "ssh"), [...ssh, 'echo "lunafold e2e: the ssh stand-in refuses: $*" >&2', "exit 255", ""].join("\n"));
   const docker = [
     "#!/bin/sh",

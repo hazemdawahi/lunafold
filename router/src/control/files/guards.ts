@@ -20,6 +20,27 @@ export interface GuardDraft {
   changeCount?: number | undefined;
   samplePaths: string[];
   at: number;
+  /** Deletes of big files wait under this id already, and these are the same question (data-moves.md §4.3). */
+  id?: string | undefined;
+}
+
+/** What one writer committed at a time: the contents that it deleted and put, and how many files it changed. */
+export interface WindowRecord {
+  d: string[];
+  p: string[];
+  c: number;
+}
+
+/** The files that these commits deleted: a content that they also put was moved (state.md §9, CR-35). */
+export function deletesIn(window: readonly Pick<WindowRecord, "d" | "p">[]): number {
+  const net = new Map<string, number>();
+  for (const { d, p } of window) {
+    for (const x of d) net.set(x, (net.get(x) ?? 0) + 1);
+    for (const x of p) net.set(x, (net.get(x) ?? 0) - 1);
+  }
+  let count = 0;
+  for (const n of net.values()) count += Math.max(0, n);
+  return count;
 }
 
 interface GuardRow {
@@ -70,10 +91,21 @@ export class Guards {
     return g.expiresAt > at ? g : null;
   }
 
+  has(id: string): boolean {
+    return this.load(id) !== null;
+  }
+
+  /** The newest confirmation of a device's deletes since then that waits for the owner. */
+  waiting(ns: string, deviceId: string, since: number): string | null {
+    const rows = this.db.all<{ data: string }>("SELECT data FROM guard WHERE ns = ? AND state = 'pending'", ns).map((r) => (JSON.parse(r.data) as GuardRow).guard);
+    const mine = rows.filter((g) => g.principal.id === deviceId && g.createdAt > since && (g.reason === "server_threshold" || g.reason === "client_batch_threshold"));
+    return mine.sort((a, b) => b.createdAt - a.createdAt)[0]?.confirmationId ?? null;
+  }
+
   async hold(d: GuardDraft): Promise<GuardConfirmation> {
     if (d.existing !== null) return d.existing as unknown as GuardConfirmation;
     const guard: GuardConfirmation = {
-      confirmationId: newId("cnf_", d.at),
+      confirmationId: d.id !== undefined && !this.has(d.id) ? d.id : newId("cnf_", d.at),
       namespace: d.ns,
       principal: { kind: d.principal.kind, id: d.principal.id, name: d.principal.name },
       reason: d.reason,
@@ -159,10 +191,10 @@ export class Guards {
   }
 
   /** Window records of (ns, principal) since `since` (state.md §9, CR-11). */
-  window(ns: string, principal: string, since: number): { d: string[]; p: string[]; c: number }[] {
+  window(ns: string, principal: string, since: number): WindowRecord[] {
     return this.db
       .all<{ data: string }>("SELECT data FROM gwin WHERE ns = ? AND principal = ? AND at > ?", ns, principal, since)
-      .map((r) => JSON.parse(r.data) as { d: string[]; p: string[]; c: number });
+      .map((r) => JSON.parse(r.data) as WindowRecord);
   }
 
   pruneWindows(at: number): void {

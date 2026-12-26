@@ -1,7 +1,6 @@
 package datalink
 
 import (
-	"context"
 	"net/netip"
 	"os"
 	"os/exec"
@@ -81,6 +80,10 @@ func TestLinks(t *testing.T) {
 	if links, err := Links(dir); err != nil || !slices.Equal(links, want) {
 		t.Errorf("%v, %v", links, err)
 	}
+	os.WriteFile(filepath.Join(dir, a, "refused"), nil, 0o600) // as the data pipe leaves it
+	if links, err := Links(dir); err != nil || !slices.Equal(links, want[1:]) {
+		t.Errorf("with a key that is refused: %v, %v", links, err)
+	}
 }
 
 // ssh's own answer, from a configuration of the test: -F keeps the owner's out.
@@ -115,12 +118,9 @@ Host *
 		"none":            {"none", 22, "luna", true},
 		"ssh://a@box:922": {"gpu.example.com", 922, "a", true},
 	} {
-		got, err := SSHAddress(context.Background(), target, "-F", config)
-		if err != nil || got != want {
+		out, err := exec.Command("ssh", "-G", "-F", config, "--", target).Output()
+		if got := SSHAddress(string(out)); err != nil || got != want {
 			t.Errorf("%s: %+v, %v, want %+v", target, got, err, want)
 		}
-	}
-	if a, err := SSHAddress(context.Background(), "-oProxyCommand=id", "-F", config); err == nil {
-		t.Errorf("an option in place of a host: %+v", a)
 	}
 }

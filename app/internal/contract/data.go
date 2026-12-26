@@ -20,7 +20,7 @@ import (
 )
 
 // Big files (data.md, contracts/schema/data.json): which files are data, the manifest, the records and what both ends of
-// a transfer say. Not switched on: only tests call this until the router keeps records of data sets.
+// a transfer say. The capability data switches them on (data-moves.md §2).
 
 // ---------------------------------------------------------------------------------------------
 // Which files are data (data.md §2)
@@ -87,6 +87,8 @@ type DataFacts struct {
 	Git          DataGit
 	// Known: the file is data already.
 	Known bool
+	// NoRoom: the router has no room for the file (bigFilesPercent), so it cannot carry it (SyncerData.Leaves).
+	NoRoom bool
 }
 
 // DataClass is what a file is.
@@ -112,19 +114,21 @@ func DataRule(f DataFacts) (row int, class DataClass) {
 		return 3, DataNeeded
 	case steers(key) || IsProtectedFold(f.Path, FoldWide):
 		return 3, DataOrdinary
-	case f.Git == DataGitLFS:
+	case f.Git == DataGitLFS && (over || f.Known || f.NoRoom):
 		return 4, DataYes
+	case f.Git == DataGitLFS:
+		return 4, DataOrdinary
 	case over && f.Git == DataGitTracked:
 		return 5, DataNeeded
 	case f.Git != DataGitUntracked:
 		return 6, DataOrdinary
 	}
 	switch weights := IsWeightsFile(f.Path, f.Size); {
-	case f.Ignored && (f.InDataFolder || weights):
+	case f.Ignored && (f.InDataFolder || weights) && !IsPrivateData(f.Path):
 		return 7, DataYes
 	case f.Ignored:
 		return 8, DataStays
-	case f.Size >= DataMinBytes || weights || f.Known:
+	case f.Known || f.Size > MaxFileBytes || f.NoRoom && (f.Size >= DataMinBytes || weights):
 		return 9, DataYes
 	}
 	return 10, DataOrdinary
@@ -212,6 +216,8 @@ type DataSet struct {
 	GoneIn int64 `json:"goneIn"`
 	// DeletedAt: deleted everywhere.
 	DeletedAt *int64 `json:"deletedAt,omitzero"`
+	// Entry, with DeletedAt: not deleted, but an ordinary file again since this version of its index entry (data-moves.md §4.5).
+	Entry *int64 `json:"entry,omitempty"`
 	// ConflictOf: a conflict copy, which stays on its device until somebody asks for it.
 	ConflictOf *ConflictOf `json:"conflictOf,omitzero"`
 }
@@ -290,6 +296,16 @@ type DataChange struct {
 	// From is the path before a move.
 	From       string      `json:"from,omitempty"`
 	ConflictOf *ConflictOf `json:"conflictOf,omitzero"` // put
+	// ChangedAt is the time of the file itself, of a pack the youngest one's: put and move. The newest result comes home first.
+	ChangedAt *int64 `json:"changedAt,omitzero"`
+	// Entry is the index entry at the path of a put, as this device knows it (data-moves.md §4.5); nil: it knows none.
+	Entry *DataEntryRef `json:"entry,omitzero"`
+}
+
+// DataEntryRef names a version of an index entry. Same: the file still has its bytes, as the file sync wrote or sent them.
+type DataEntryRef struct {
+	Version int64 `json:"version"`
+	Same    bool  `json:"same,omitempty"`
 }
 
 // DataTransfer is what both ends of a transfer know beforehand. Never log Secret or write it to disk.

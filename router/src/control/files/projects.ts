@@ -203,6 +203,17 @@ export class ProjectList {
     return p.kind === "folder" ? (this.repositoryAbove(p.root) ?? p) : p;
   }
 
+  /** Where a project is now; null when its folder is gone. A folder in a repository is no project of its own. */
+  rootOf(id: string): string | null {
+    const p = this.byId.get(id);
+    return p === undefined || p.gone !== undefined ? null : ((p.kind === "folder" ? this.repositoryAbove(p.root) : undefined) ?? p).root;
+  }
+
+  /** Where the projects are whose folder is there. */
+  roots(): string[] {
+    return [...new Set([...this.byId.keys()].map((id) => this.rootOf(id)).filter((root) => root !== null))];
+  }
+
   /** The repository of a worktree. */
   mainOf(p: ProjectRec): ProjectRec | undefined {
     return p.main === undefined ? undefined : this.byId.get(p.main);
@@ -644,6 +655,25 @@ export class Projects {
     const list = this.stored(s.spaceId, at);
     const p = list?.of(homeOf(s));
     return p && { root: p.root, kind: p.kind, name: p.name, main: list!.mainOf(p) };
+  }
+
+  /**
+   * What the big files of a session's project are known by (data-moves.md §4.1): the id of the project and its folder, or the
+   * session's own folder where the project is the whole workspace.
+   */
+  folderOf(s: Placed, at: number): { projectId: string; root: string } {
+    const { cwd } = homeOf(s);
+    const p = this.stored(s.spaceId, at)?.of(homeOf(s));
+    return p === undefined || p.root === "" ? { projectId: "", root: cwd } : { projectId: p.id, root: p.root };
+  }
+
+  /** The folder of a project now; null: it is gone, or is no project of the workspace. */
+  rootOf(ns: string, projectId: string, at: number): string | null {
+    return this.stored(ns, at)?.rootOf(projectId) ?? null;
+  }
+
+  roots(ns: string, at: number): string[] {
+    return this.stored(ns, at)?.roots() ?? [];
   }
 
   /** `s` comes, goes, or is archived or not: a project whose folder is gone is in the list by its sessions. */

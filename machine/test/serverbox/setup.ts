@@ -9,7 +9,8 @@
 // agentCredential, ownMachine and serverSignIn (or all of uninstall), the prompts (answers come from stdin, as typed at
 // a terminal), the output, the file system, ssh, found on the request's PATH, setup's router client with the admin token
 // of the router's bootstrap, which mints enrollment codes and asks whether the machine is online (GET /v1/machine), and
-// this computer's lunafold (the request's `lunafold`) for one command, `lunafold agent login claude --on <host>`.
+// this computer's lunafold (the request's `lunafold`) for `lunafold agent login claude --on <host>` and `lunafold
+// data-link`, which gives a computer that is connected to the hub its way for big files.
 // Stood in for: what init does before and around those steps. The request gives the router's host (init records it
 // when it deploys the router), the admin token and the first enrollment code (both come with the router's bootstrap
 // answer). The router's host is a name only the boxes resolve: the router client reaches the same router at the
@@ -79,6 +80,8 @@ function makeIo(req: Request, calls: string[]): Io {
   };
   const speed = req.clockSpeed ?? 1;
   const began = Date.now();
+  // Its secrets are in the test's home, never in a Keychain.
+  const cli = lunafoldCli(nodeExec({ ...req.env, LUNAFOLD_TEST_HOOKS: "1", LUNAFOLD_TEST_SECRETS_DIR: join(req.home, "secrets"), LUNAFOLD_TEST_CA_FILE: process.env.NODE_EXTRA_CA_CERTS ?? "" }));
   // From a terminal node reads only while a question waits, but from a pipe it reads ahead, and would now and then take
   // the code that is typed for Claude's sign-in, the program that setup has started. So nothing ahead here either.
   (process.stdin as unknown as { _readableState: { highWaterMark: number } })._readableState.highWaterMark = 0;
@@ -103,9 +106,9 @@ function makeIo(req: Request, calls: string[]): Io {
       hooksUninstall: never("lunafold hooks uninstall"),
       machineStatus: never("lunafold machine status"),
       atHome: async () => false, // no server of this test is on the network of the person who runs it
-      // Its secrets, which this command does not read, would be in the test's home, never in a Keychain.
-      agentLogin: (_bin, host, ifNeeded) =>
-        lunafoldCli(nodeExec({ ...req.env, LUNAFOLD_TEST_HOOKS: "1", LUNAFOLD_TEST_SECRETS_DIR: join(req.home, "secrets") })).agentLogin(req.lunafold, host, ifNeeded),
+      agentLogin: (_bin, host, ifNeeded) => cli.agentLogin(req.lunafold, host, ifNeeded),
+      openDataWay: (_bin, script, server) => cli.openDataWay(req.lunafold, script, server),
+      closeDataWays: (_bin, script, server) => cli.closeDataWays(req.lunafold, script, server),
     },
     // No device token is in this test's home, so uninstall cannot ask the hub what its server has at a provider.
     look: { first: never("lunafold first-look"), size: never("lunafold first-look --size"), hub: async () => "no_key" },

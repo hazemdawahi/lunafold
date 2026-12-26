@@ -1,10 +1,12 @@
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { D, type DeploymentStatus, type Device, type SessionSummary } from "../../contract.ts";
+import { bigFilesApi } from "../../api/bigFiles.ts";
 import { statusApi } from "../../api/routes.ts";
 import { escapeRemote, RemoteText } from "../../render/remoteText.tsx";
 import { useAdds } from "../../state/adds.ts";
 import { agentHref, FIRST_AGENT } from "../../state/agents.ts";
 import { app, refreshStatus, toast } from "../../state/app.ts";
+import { onlyThere, type Said } from "../../state/bigFileWords.ts";
 import { machineOf, SERVER_ID, useMachines, type Machine } from "../../state/machines.ts";
 import { optimistic } from "../../state/optimistic.ts";
 import { projectName, projectOf, useProjects, type ProjectView } from "../../state/projects.ts";
@@ -23,6 +25,7 @@ import { Button, buttonClass, Field, Input, Modal, ModalActions, useModalClose }
 import { inOrder } from "../projects/nowWords.ts";
 import { useSteady } from "../projects/steady.ts";
 import { href, navigate } from "../router.ts";
+import { BigWords } from "../shared/BigWords.tsx";
 import { EmptyState } from "../shared/EmptyState.tsx";
 import { Sentence, SlowLine } from "../shared/Lines.tsx";
 import { Loaded } from "../shared/Loaded.tsx";
@@ -102,12 +105,36 @@ function RenameForm({ d }: { d: Device }) {
   );
 }
 
+/** The question waits this long at most for what the hub says of the files that only this machine has. */
+const ASKS_MS = 3000;
+
+/** What nobody has once this machine is gone; undefined until the hub has answered, null when there is nothing. */
+function useOnlyThere(d: Device): Said | null | undefined {
+  const [said, setSaid] = useState<Said | null | undefined>(d.capabilities?.includes("data") ? undefined : null);
+  useEffect(() => {
+    if (!d.capabilities?.includes("data")) return;
+    let open = true;
+    const answer = (words: Said | null) => open && setSaid((before) => (before === undefined ? words : before));
+    const late = setTimeout(answer, ASKS_MS, null);
+    bigFilesApi.only(d.deviceId).then((only) => answer(onlyThere(only)), () => answer(null));
+    return () => {
+      open = false;
+      clearTimeout(late);
+    };
+    // As it was when the question was asked.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  return said;
+}
+
 function RemoveQuestion({ m, d, machines, sessions, onRemoving, onClose }: { m: Machine; d: Device; machines: readonly Machine[]; sessions: readonly SessionSummary[]; onRemoving(): void; onClose(): void }) {
   const server = d.kind === "machine";
   // As it was asked: the hub says that the sessions have gone on before this goes.
   const [goesOnElsewhere] = useState(() => (server ? null : removedWords(m, machines, sessions)));
   // They came in through this computer, and their own sign-ins go on without it (auth.md §3.1).
   const added = machines.filter((m) => m.device?.addedBy === d.deviceId);
+  const only = useOnlyThere(d);
+  if (only === undefined) return null;
   return (
     <UnlockQuestion
       title={`Remove ${escapeRemote(d.name)}?`}
@@ -124,6 +151,11 @@ function RemoveQuestion({ m, d, machines, sessions, onRemoving, onClose }: { m: 
       }}
     >
       <p>{server ? "It is signed out at once. Its files and the sign-ins of its agents stay on it. To use it again, add it again." : "It is signed out at once. Its files stay on it, and stop syncing until you set Lunafold up on it again."}</p>
+      {only ? (
+        <p data-slot="only-there">
+          <BigWords of={only} />
+        </p>
+      ) : null}
       {goesOnElsewhere ? (
         <p data-slot="its-sessions">
           <Sentence text={goesOnElsewhere} />

@@ -238,7 +238,7 @@ func TestPowerStates(t *testing.T) {
 		{"stop, off with files", runStop, []*contract.MachinePower{serverPower(on), serverPower(off, at(contract.HostHome), left(contract.PowerLeft{Files: 3}))}, false, 0,
 			"build-box is off.\n3 files wait on it for its next start.\n", "", 1},
 		{"stop, off with a file", runStop, []*contract.MachinePower{serverPower(on), serverPower(off, at(contract.HostHome), left(contract.PowerLeft{Files: 1, Names: []string{"demo/a"}}))}, false, 0,
-			"build-box is off.\n1 file waits on it for its next start.\n", "", 1},
+			"build-box is off.\ndemo/a waits on it for its next start.\n", "", 1},
 		{"stop, off with a folder", runStop, []*contract.MachinePower{serverPower(on), serverPower(off, at(contract.HostHome), left(contract.PowerLeft{Files: 1, Names: []string{"demo/"}}))}, false, 0,
 			"build-box is off.\nSome files wait on it for its next start.\n", "", 1},
 		{"start", runStart, []*contract.MachinePower{serverPower(off), serverPower(starting), serverPower(on)}, true, 0, "Starting build-box: waiting until it is online\nbuild-box is on.\n", "", 1},

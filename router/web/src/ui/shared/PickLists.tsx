@@ -10,11 +10,13 @@ import { optimistic } from "../../state/optimistic.ts";
 import { standingNote } from "../../state/agentStates.ts";
 import { behindWords } from "../../state/syncAlert.ts";
 import { usePlacedWarnings } from "../../state/warnings.ts";
+import type { Said } from "../../state/bigFileWords.ts";
 import { warningLine, warningWords } from "../../state/warningWords.ts";
 import { machineChip } from "../../state/words.ts";
 import { escapeRemote, RemoteText } from "../../render/remoteText.tsx";
 import { useNow } from "../hooks.ts";
 import { CONNECT_HREF, connectWords, useConnects } from "../machines/connects.ts";
+import { BigWords, usePickHint } from "./BigWords.tsx";
 import { Sentence } from "./Lines.tsx";
 import { machineIcon } from "./machineIcon.ts";
 import { PickRow } from "./PickRow.tsx";
@@ -47,6 +49,8 @@ export interface MachineOption {
   /** One tap on the row; null where this machine cannot be chosen: its state says why, or `line` does. */
   pick: (() => void) | null;
   line?: string | null;
+  /** What a pick brings along (state/bigFileWords.ts), where `line` has nothing to say. */
+  hint?: Said | null;
 }
 
 /** The machines, in the order of every list (state/machines.ts). Each says what it is good at, and its state if it is away, with what it missed. */
@@ -54,14 +58,14 @@ export function MachineOptions({ options }: { options: readonly MachineOption[] 
   const connects = useConnects();
   return (
     <>
-      {options.map(({ m, current, pick, line }) => (
+      {options.map(({ m, current, pick, line, hint }) => (
         <PickRow
           key={m.id}
           slot="machine-option"
           icon={machineIcon(m)}
           title={<RemoteText text={m.name} />}
           note={m.fact === null ? null : <RemoteText text={m.fact} />}
-          line={line || behindWords(m) ? <Sentence text={line || behindWords(m)!} /> : null}
+          line={line || behindWords(m) ? <Sentence text={line || behindWords(m)!} /> : hint && pick ? <BigWords of={hint} /> : null}
           aside={m.state === "online" ? null : <MachineState m={m} />}
           current={current}
           onPick={pick ?? undefined}
@@ -158,6 +162,7 @@ export function MachineList({ s, machines }: { s: SessionSummary; machines: read
   const large = usePlacedWarnings(now).find((w) => w.place.at === "session" && w.place.id === s.sessionId && w.place.part === "machine_sheet");
   const chosen = chosenMachine(s, machines);
   const offers = offersFor(s, machines);
+  const hint = usePickHint(s.spaceId, s.cwd, machines);
   // A pick of a server that is off starts it.
   const off = offers.find((o) => startsFor(o.to))?.to;
   const { confirm } = useUnlock(`Start ${escapeRemote(off?.name ?? "")}`, off !== undefined);
@@ -169,7 +174,7 @@ export function MachineList({ s, machines }: { s: SessionSummary; machines: read
           const can = current || o.when.length > 0;
           // The one it is on says until when; for one that is away the state says it already.
           const why = o.current || (!can && (o.to.state === "online" || o.to.state === "starting")) ? o.why : null;
-          return { m: o.to, current, pick: current ? nothing : can ? () => void takeOffer(s, o, confirm) : null, line: why };
+          return { m: o.to, current, pick: current ? nothing : can ? () => void takeOffer(s, o, confirm) : null, line: why, hint: current ? null : hint(o.to) };
         })}
       />
       {large ? (

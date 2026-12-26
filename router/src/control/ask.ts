@@ -1,5 +1,6 @@
 // A question to a device while somebody waits for the answer (D-853). It goes out once, on the connection that is open
-// now, and never into the outbox: what nobody waits for any more must not happen later. Not switched on: nothing asks yet.
+// now, and never into the outbox: what nobody waits for any more must not happen later.
+import type { ErrorCode } from "../../../contracts/ts/src/index.ts";
 import { FilesError } from "../../../contracts/ts/src/files-service.ts";
 import { now } from "../lib/clock.ts";
 import { ulid } from "../lib/ids.ts";
@@ -14,6 +15,9 @@ interface Question {
   answer(result: Record<string, unknown>): void;
   fail(err: FilesError): void;
 }
+
+/** The refusals that say something to whoever asked. Any other one is a device that did not answer. */
+const REFUSALS: readonly unknown[] = ["forbidden", "not_found", "insufficient_storage", "invalid_request", "invalid_path", "never_synced_path", "protected_path"] satisfies ErrorCode[];
 
 const unavailable = (): FilesError => new FilesError("unavailable", "the device does not answer");
 
@@ -62,7 +66,7 @@ export class Ask {
   refused(deviceId: string, replyTo: unknown, error: { code?: unknown }): boolean {
     const q = this.of(deviceId, replyTo);
     const { code } = error;
-    q?.fail(code === "forbidden" || code === "not_found" ? new FilesError(code, "the device refused this") : unavailable());
+    q?.fail(REFUSALS.includes(code) ? new FilesError(code as ErrorCode, "the device refused this") : unavailable());
     return q !== null;
   }
 

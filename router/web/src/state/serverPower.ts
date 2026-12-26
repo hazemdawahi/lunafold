@@ -265,7 +265,7 @@ export function powerCard(m: PowerMachine, sessions: readonly PowerSession[], no
     // The page's clock ticks every 30 s, and a phone's can be behind: it went off just now, not "in a moment".
     card.line = `Off${DOT}${relativeTime(p.since, Math.max(now, p.since))}`;
     if (p.left?.files) {
-      const [some, s] = p.left.names?.some(isFolder) ? ["Some files", ""] : [files(p.left.files), p.left.files === 1 ? "s" : ""];
+      const [some, s] = p.left.names?.some(isFolder) ? ["Some files", ""] : [(p.left.files === 1 && p.left.names?.[0]) || files(p.left.files), p.left.files === 1 ? "s" : ""];
       notes.push(m.noRoom ? `${some} stay${s} on it until your hub has room.` : `${some} wait${s} on it for its next start.`);
     }
     const bill = rowOf(p)?.stopped;

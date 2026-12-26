@@ -1,12 +1,12 @@
 // The seams of the router's part of big files (contracts/data-moves.md §4 to §8): what its records need of the rest of the
 // router (DataHost), what the rest of the router calls (DataDesk), and what goes into the planner and comes out of it.
-// Not switched on: nothing calls any of it yet.
 import type {
   Bytes,
   DataBringRequest,
   DataHoldResult,
   DataLine,
   DataMoveState,
+  DataOnly,
   DataProject,
   DataReport,
   DataSaid,
@@ -32,41 +32,55 @@ export interface DataDevice {
   /** Else a server. */
   laptop: boolean;
   online: boolean;
+  /** When its connection was opened. */
+  since?: TimestampMs;
   /** It has the capability `data`. The others get nothing, and what they wait for is no line of the page. */
   capable: boolean;
   /** The workspaces that it has. */
   spaces: SpaceId[];
 }
-/** A project folder and the servers in which a session was started, or to which one was moved by the owner's pick. */
+/** A project folder and the servers that the owner picked for it (§5.1). */
 export interface DataProjectUse extends DataProject {
   on: { deviceId: DeviceId; /** A session of it runs there now. */ running: boolean }[];
 }
 
 /** What the records need of the router. */
-export interface DataHost {
+export interface DataHost extends DataIndexHost {
   /** `db.tx` runs a transaction. No answer of a device is waited for inside one. */
   readonly db: Db;
   now(): TimestampMs;
   devices(): DataDevice[];
   projects(spaceId: SpaceId): DataProjectUse[];
+  /** The owner brought a file of this project to the server: it is picked for the project from now on (§5.1). */
+  pick(deviceId: DeviceId, spaceId: SpaceId, root: RelPathOrRoot): void;
   /** Files of the workspace that are no big files, for the guard (§4.3). */
   ordinaryFiles(spaceId: SpaceId): number;
+  /** Those of them that the device deleted since then, and the id under which more of its deletes wait for the owner (§4.3). */
+  ordinaryDeletes(spaceId: SpaceId, deviceId: DeviceId, since: TimestampMs): { count: number; held: string | null };
   /** Throws `platform_quota_exceeded`, with `resetAt`, once the rest of the day's rows is for sessions and files (§4.2). */
   checkReserve(): void;
   /** The device's `ack`, or a FilesError: what it refused, or `unavailable` after `ms`. Goes out once, on an open connection. */
   ask(deviceId: DeviceId, msg: OutMsg, ms: number): Promise<Record<string, unknown>>;
   /** Without an answer. False: it is not connected, and it gets nothing later. */
   tell(deviceId: DeviceId, msg: OutMsg): boolean;
-  viewChanged(spaceId: SpaceId): void;
+  /** False: no page shows the workspace now. */
+  viewChanged(spaceId: SpaceId): boolean;
+  /** The name of a device that the owner removed; null for any other. */
+  removed(deviceId: DeviceId): string | null;
   /** Calls `DataDesk.tick` at that time or earlier. Only the last one counts; null: no more. */
   wakeAt(at: TimestampMs | null): void;
+  /**
+   * Calls `plan` once, now or soon: a fact changed, and many of them come together. `next`: a transfer has just ended, and the
+   * one after it need not wait, so a thousand small files are there in a minute or two.
+   */
+  planSoon(plan: () => void, next: boolean): void;
 }
 
 /**
  * What the router calls. `body` is what a device or the page sent and nobody has checked. Each throws a FilesError for what
  * it refuses.
  */
-export interface DataDesk {
+export interface DataDesk extends DataHandOver {
   say(deviceId: DeviceId, body: unknown): DataSaid;
   hold(deviceId: DeviceId, body: unknown): DataHoldResult;
   report(deviceId: DeviceId, body: unknown): void;
@@ -74,15 +88,65 @@ export interface DataDesk {
   /** A device's connection opened or ended, or a fact of `devices()` or `projects()` changed. */
   changed(): void;
   view(spaceId: SpaceId): DataView;
+  /** What only this device has, and whether it is on its way to another one (§7). */
+  only(deviceId: DeviceId): DataOnly;
+  /** The owner takes a line off the list whose last copy went with a device (§8). */
+  forget(at: DataPlace): void;
   /** `by`: the machine that asks, or null for the owner and a laptop. */
   bring(by: DeviceId | null, request: DataBringRequest): DataLine;
-  /** Many deletes that wait for the owner (§4.3), in the shape that the page has for those of ordinary files. */
-  guards(): GuardConfirmation[];
+  /** Those of ordinary files, with the many deletes of big ones that wait for the owner (§4.3). */
+  guards(ordinary: readonly GuardConfirmation[]): GuardConfirmation[];
+  /** Whether deletes of big files wait under this id. */
+  waits(confirmationId: string): boolean;
   resolve(confirmationId: string, confirmed: boolean): GuardConfirmation;
+  /** For the guard of ordinary deletes: what the device deleted of big files, what of it waits, and how many files there are. */
+  losses(spaceId: SpaceId, deviceId: DeviceId, since: TimestampMs): { count: number; held: string | null; files: number };
   tick(): void;
   /** The device was removed: its copies, transfers and wishes go, the records stay. */
   forgetDevice(deviceId: DeviceId): void;
   forgetSpace(spaceId: SpaceId): void;
+}
+
+/**
+ * What the records need of the index of ordinary files, which is in the same database: with this and `DataHandOver` a path
+ * changes hands in one transaction (§4.5).
+ */
+export interface DataIndexHost {
+  /** The version of the index entry of a file at a path; null: there is none. */
+  entryVersion(spaceId: SpaceId, path: RelPath): number | null;
+}
+/** A path that a commit writes, or moves away from. `fromData` is what a put said. */
+export interface DataPut {
+  path: RelPath;
+  fromData?: number;
+}
+/** What a page or a network drive does to a file or a folder of the index, with all that is in it. */
+export type DataTreeOp = { op: "move" | "copy"; from: RelPath; to: RelPath } | { op: "delete"; path: RelPath };
+/** A change of a commit, as the records hear it. */
+export interface DataCommitted {
+  path: RelPath;
+  /** The version of the entry after the commit; null: it was deleted or moved away. */
+  entry: number | null;
+  /** What the put said. */
+  fromData?: number;
+}
+/** What the files' part of the router asks the records. */
+export interface DataHandOver {
+  /** Of these paths, those whose index entry says `data` (§4.5 rule 6). Asked for each page of the index and of the feed. */
+  marked(spaceId: SpaceId, paths: readonly RelPath[]): ReadonlySet<RelPath>;
+  /**
+   * Before a commit is applied: the big files in its way, which this writer may not replace, copy or delete. A device without
+   * the capability may, a page and WebDAV may not. `tree` is what those two do to whole folders.
+   */
+  refused(by: DeviceId | null, spaceId: SpaceId, puts: readonly DataPut[], tree?: readonly DataTreeOp[]): RelPath[];
+  /** Inside the transaction of a commit, before the index is written. `by`: the device, or null for a page and WebDAV. */
+  committed(by: DeviceId | null, spaceId: SpaceId, changes: readonly DataCommitted[], tree?: readonly DataTreeOp[]): void;
+  /** After a commit: those whose copy is an ordinary file now, or has another path, hear of it. */
+  handedBack(): void;
+  /** A transaction of the router failed that may have had `committed` in it. */
+  undone(): void;
+  /** The current versions that no other device has: they are gone when this one goes. */
+  onlyOn(deviceId: DeviceId): DataSet[];
 }
 
 /** What names a data set. */
@@ -90,6 +154,7 @@ export interface DataPlace {
   spaceId: SpaceId;
   path: RelPath;
 }
+export const keyOf = (at: DataPlace): string => `${at.spaceId}\n${at.path}`;
 
 /** A device's copy of a data set. */
 export interface PlanCopy extends DataPlace {
@@ -137,10 +202,15 @@ export interface PlanFailed extends DataPlace {
   /** Absent: only a new version is tried. */
   againAt?: TimestampMs;
 }
-/** When the last paced result of a folder was whole on a computer (§5.6). */
-export interface PlanPace extends DataPlace {
+/**
+ * When the last paced result of a folder was whole on a computer (§5.6). `small`: `path` is a project, and `at` is when the
+ * share of a day of its small results is whole again.
+ */
+export interface PlanPace {
+  spaceId: SpaceId;
+  path: RelPathOrRoot;
   to: DeviceId;
-  kind: DataSet["kind"];
+  kind: DataSet["kind"] | "small";
   at: TimestampMs;
 }
 
@@ -152,6 +222,8 @@ export interface PlanInput {
   projects: DataProjectUse[];
   /** The records that are not deleted. */
   sets: DataSet[];
+  /** The files' own times, where a device said them, by `keyOf`: the clock of the router says only when it heard of them. */
+  made?: ReadonlyMap<string, TimestampMs>;
   /** `version` 0: no copy, but a file of its own there that met a `conflict` (§4.4). */
   copies: PlanCopy[];
   asks: PlanAsk[];
@@ -159,7 +231,6 @@ export interface PlanInput {
   /** What is not known here comes as a whole. */
   left: PlanLeft[];
   failed: PlanFailed[];
-  /** `path` is the results folder. */
   paces: PlanPace[];
   limits: PlanLimits;
 }
@@ -168,7 +239,9 @@ export interface PlanLimits {
   dataMinBytes: Bytes;
   machineSpaceMaxPercent: number;
   dataResendMinMs: number;
+  dataResultsDayBytes: Bytes;
   dataAutoOutboundMonthlyBytes: Bytes;
+  dataOutboundKeptPercent: number;
 }
 
 export interface PlanStart {
@@ -179,8 +252,8 @@ export interface PlanStart {
   /** By the owner. */
   asked?: true;
   together?: DataTogether;
-  /** The results folder whose pace this one takes: it becomes a `PlanPace` once it is whole. */
-  pace?: RelPath;
+  /** The results folder whose pace this one takes, of a small one its project: it becomes a `PlanPace` once it is whole. */
+  pace?: RelPathOrRoot;
 }
 /** Something that a device wants and does not have, and that does not move now. */
 export interface PlanWait extends DataPlace {

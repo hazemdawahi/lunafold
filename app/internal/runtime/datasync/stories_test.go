@@ -24,7 +24,7 @@ import (
 var (
 	stories = flag.Int("stories", 60, "how many random stories")
 	first   = flag.Int("first", 0, "the number of the first one")
-	packs   = flag.Bool("packs", false, "with packs in half of them: some fail, since the layer lets a pack and a file in it be two data sets")
+	packs   = flag.Bool("packs", false, "with packs in half of them")
 	story   = flag.Int("story", -1, "tell only this one")
 )
 
@@ -113,8 +113,15 @@ func tellStory(t *testing.T, seed uint64, dirs []string) {
 		step     int
 	}
 	texts, step := map[string]*fate{}, 0
-	last := map[string]int{}             // the step in which a device made its last version of a path
+	last := map[string]int{} // the step in which a device made its last version of a data set
+	setOf := func(p string) string {
+		if w.pack == 2 {
+			return strings.Split(p, "/")[0] // as far as anybody knows here, it is the folder's pack
+		}
+		return p
+	}
 	touch := func(d *device, p string) { // what is at p is about to go, by hand
+		d.gone[p] = true
 		old := texts[d.read(p)]
 		if old == nil {
 			return
@@ -154,7 +161,7 @@ func tellStory(t *testing.T, seed uint64, dirs []string) {
 		case 0, 1, 2, 3, 4, 5:
 			p, s := anyPath(), fmt.Sprintf("text %d of %s\n", i, d.name())
 			touch(d, p)
-			texts[s], last[d.name()+p] = &fate{by: d}, i
+			texts[s], last[d.name()+setOf(p)] = &fate{by: d}, i
 			do("%s writes %s: %q", d.name(), p, s)
 			d.writeAt(p, s, time.Now().Add(-time.Duration(draw(300))*time.Second-time.Duration(i)))
 		case 6, 7:
@@ -170,8 +177,9 @@ func tellStory(t *testing.T, seed uint64, dirs []string) {
 				if d.read(p) == "" {
 					break // it went meanwhile
 				}
+				d.gone[p] = true
 				touch(d, to)
-				last[d.name()+to] = i
+				last[d.name()+setOf(to)] = i
 				do("%s renames %s to %s: %q", d.name(), p, to, d.read(p))
 				if err := os.MkdirAll(filepath.Dir(d.path(to)), 0o755); err != nil {
 					t.Fatal(err)
@@ -247,7 +255,7 @@ func tellStory(t *testing.T, seed uint64, dirs []string) {
 			d.mu.Unlock()
 		}
 		if draw(3) > 0 {
-			d.loop.Event(spaceID)
+			d.loop.Changed(spaceID, nil)
 		}
 		time.Sleep([]time.Duration{0, time.Second, 40 * time.Second, 3 * time.Minute, 10 * time.Minute}[draw(5)])
 	}
@@ -299,7 +307,7 @@ func tellStory(t *testing.T, seed uint64, dirs []string) {
 			t.Errorf("gone, and nobody replaced it: %q", s)
 		case !f.byServer:
 			t.Errorf("only in a trash, and nobody replaced it: %q", s)
-		case last[f.by.name()+f.path] > f.step: // of the versions of a day that one device made, only the newest waits in a trash
+		case last[f.by.name()+setOf(f.path)] > f.step: // of the versions of a day that one device made, only the newest waits in a trash
 		case f.by.kind == contract.DeviceLaptop && !fills && !trash[s]:
 			t.Errorf("the server replaced it, and no trash has it: %q", s)
 		}

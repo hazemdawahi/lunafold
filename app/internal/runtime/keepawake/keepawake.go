@@ -1,7 +1,5 @@
 // Package keepawake keeps this computer from going to sleep by itself while a server waits for its bytes
 // (contracts/data-moves.md §9). A lid that is closed and "Sleep" in a menu still work.
-//
-// Not switched on: nothing calls it yet.
 package keepawake
 
 import (

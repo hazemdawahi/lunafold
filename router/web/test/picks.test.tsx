@@ -333,7 +333,8 @@ describe("what the next session starts with", () => {
     render(<Choices at={{ ...at }} />, root);
     expect(field()).toBe("ModelSonnet 5.6");
     await settle();
-    expect(asked).toEqual(["/v1/sessions/a"]);
+    // What the page asks beside it, such as where the big files are, has its own time.
+    expect(asked.filter((url) => url.startsWith("/v1/sessions"))).toEqual(["/v1/sessions/a"]);
   });
 
   it("has a list where there is something to pick: a tap picks for the next session, and nothing is sent", async () => {

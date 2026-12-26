@@ -263,6 +263,10 @@ jobs:
               done
             done
       - run: ${{ matrix.run }}
+      - name: Big files in containers
+        # The way to a server through a real SSH server and Docker, and who has a file open, seen by root in a container.
+        if: matrix.part == 'image'
+        run: cd app && LUNAFOLD_TEST_DOCKER=1 go test -count=1 -run InAContainer ./internal/runtime/datapipe/ ./internal/data/inuse/
 
   setup:
     name: setup
@@ -309,9 +313,12 @@ jobs:
             tests: test/tui-return.test.ts test/two-computers.test.ts
           - part: server
             tests: test/power.test.ts test/project-ready.test.ts test/values-first-start.test.ts test/values.test.ts
+          - part: big files
+            tests: test/big-files.test.ts test/big-files-room.test.ts test/big-files-stop.test.ts
           - part: rest
             tests: >-
               --exclude test/tui-return.test.ts --exclude test/two-computers.test.ts
+              --exclude test/big-files.test.ts --exclude test/big-files-room.test.ts --exclude test/big-files-stop.test.ts
               --exclude test/power.test.ts --exclude test/project-ready.test.ts --exclude test/values-first-start.test.ts --exclude test/values.test.ts
     env:
       # The demo loop scenarios fail instead of skipping when the binaries miss a need (e2e/src/paths.ts).
@@ -389,8 +396,11 @@ jobs:
             tests: chaos/server-power.test.ts -t 'goes in the step'
           - part: server 2
             tests: chaos/server-power.test.ts -t '^(?!.*goes in the step)'
+          - part: big files
+            tests: chaos/big-files.test.ts
           - part: rest
             tests: >-
+              --exclude chaos/big-files.test.ts
               --exclude chaos/network.test.ts --exclude chaos/power.test.ts --exclude chaos/terminal.test.ts
               --exclude chaos/sessions.test.ts --exclude chaos/sign-in.test.ts --exclude chaos/modes.test.ts
               --exclude chaos/cut-reply.test.ts --exclude chaos/old-terminal.test.ts --exclude chaos/last-flush.test.ts

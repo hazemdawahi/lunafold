@@ -1,10 +1,10 @@
 // Who gets which big file, from where and in which order, and what the rest waits for (contracts/data-moves.md §5, §6). One
-// function of its input: no table, no clock, no memory. The order of the input's lists changes nothing. Not switched on.
-import type { Bytes, DataDisk, DataSet, DataTogether, DataWhy, DeviceId, RelPath, SpaceId, TimestampMs } from "../../../contracts/ts/src/index.ts";
+// function of its input: no table, no clock, no memory. The order of the input's lists changes nothing.
+import type { Bytes, DataDisk, DataSet, DataTogether, DataWhy, DeviceId, RelPath, RelPathOrRoot, SpaceId, TimestampMs } from "../../../contracts/ts/src/index.ts";
 import { dataFolderIn, dataTogetherText } from "../../../contracts/ts/src/index.ts";
 import { sha256HexSync } from "../lib/sha256.ts";
 import type { DataPlace, PlanCopy, PlanInput, PlanOutput, PlanStart, PlanTransfer, PlanWait } from "./data-seams.ts";
-import { projectRoot } from "./data-seams.ts";
+import { keyOf, projectRoot } from "./data-seams.ts";
 import { cmpCodePoints } from "./files/tree.ts";
 
 /** A disk, with what the plan puts on it. */
@@ -26,6 +26,8 @@ interface Device {
   online: boolean;
   costly: boolean;
   spaces: Set<SpaceId>;
+  /** Those of them that the owner paused there. */
+  paused: Set<SpaceId>;
   /** To `ownNetwork`. */
   reach: Map<DeviceId, boolean>;
   busy: Set<string>;
@@ -38,6 +40,8 @@ interface Device {
 interface Fact {
   set: DataSet;
   key: string;
+  /** The file's own time, else when the router heard of this version. */
+  at: TimestampMs;
   /** Those that have the current version, its maker first. */
   having: Device[];
   /** The copy and the want of each device, by `Device.n`. */
@@ -47,8 +51,11 @@ interface Fact {
   uses: Map<DeviceId, boolean>;
   /** The input folder that it appears with. */
   input?: string;
-  /** While its project works on the server that made it: its results folder, and whether it is the newest there. */
-  paced?: { folder?: RelPath; key: string; newest: boolean };
+  /**
+   * While its project works on the server that made it: its results folder, and whether it is the newest there. `small`: it
+   * goes on the share that the project's small results have of a day, and `folder` is the project.
+   */
+  paced?: { folder?: RelPathOrRoot; key: string; newest: boolean; small?: true };
 }
 /** Something that a device wants and does not have. */
 interface Want {
@@ -78,11 +85,10 @@ interface Unit {
   begun: boolean;
 }
 
-const keyOf = (at: DataPlace): string => `${at.spaceId}\n${at.path}`;
 const keyTo = (to: DeviceId, at: DataPlace): string => `${to}\n${at.spaceId}\n${at.path}`;
 const cmp = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
 /** Newest first, then by name, so that two of the same time have one order. */
-const byAge = (a: Fact, b: Fact): number => b.set.changedAt - a.set.changedAt || cmp(a.key, b.key);
+const byAge = (a: Fact, b: Fact): number => b.at - a.at || cmp(a.key, b.key);
 /** The transfer uses its connection. */
 const moves = (row: PlanTransfer): boolean => row.state === undefined || row.state === "moving";
 const waited = (w: Want): boolean => w.wished || w.running;
@@ -109,6 +115,7 @@ export function plan(input: PlanInput): PlanOutput {
       online: d.online,
       costly: d.laptop && d.report?.costly === true,
       spaces: new Set(d.spaces),
+      paused: new Set(d.report?.paused),
       reach: new Map(d.laptop ? d.report?.reach.map((r) => [r.deviceId, r.ownNetwork]) : []),
       busy: new Set(d.report?.busy.map((b) => `${b.spaceId}\n${b.root}`)),
       rooms,
@@ -127,6 +134,13 @@ export function plan(input: PlanInput): PlanOutput {
   let next: TimestampMs | null = null;
   const again = (at: TimestampMs): void => {
     if (at > now && (next === null || at < next)) next = at;
+  };
+
+  const today = new Date(now);
+  const nextMonth = Date.UTC(today.getUTCFullYear(), today.getUTCMonth() + 1, 1);
+  const block = (w: Want, why: DataWhy | undefined, from: Device): void => {
+    w.blocked = { why, device: from.id };
+    if (why === "month_limit") again(nextMonth);
   };
 
   // -- what each device wants (§5.1) --------------------------------------------------------------------------------
@@ -158,6 +172,11 @@ export function plan(input: PlanInput): PlanOutput {
     end.add(row.transferId);
     w.row = undefined;
   };
+  /** What passes the month's limit, or, while its project works, the part that is kept for what it has at the end (§5.7). */
+  const overMonth = (fact: Fact, bytes: Bytes): "month_limit" | "paced" | undefined => {
+    const most = limits.dataAutoOutboundMonthlyBytes;
+    return bytes > most ? "month_limit" : fact.paced && bytes > (most / 100) * (100 - limits.dataOutboundKeptPercent) ? "paced" : undefined;
+  };
   const live: { w: Want; row: PlanTransfer; from: Device; left: Bytes }[] = [];
   for (const row of transfers) {
     const from = devices.get(row.from);
@@ -169,8 +188,13 @@ export function plan(input: PlanInput): PlanOutput {
     }
     const known = lefts.get(w.fact.key)?.find((l) => l.to === row.to && l.version === row.version)?.left;
     const left = moves(row) ? Math.min(w.fact.set.size, known ?? w.fact.set.size) : 0;
+    if (from.paused.has(row.spaceId) || w.to.paused.has(row.spaceId)) {
+      drop(w, row);
+      continue;
+    }
     if (moves(row) && !w.asked) {
-      const spent = billed(from, w.to) && (known === undefined ? from.sent >= limits.dataAutoOutboundMonthlyBytes : from.sent + left > limits.dataAutoOutboundMonthlyBytes);
+      // Of one that nobody has said anything of yet, a byte is to come.
+      const spent = billed(from, w.to) && overMonth(w.fact, from.sent + (known === undefined ? 1 : left)) !== undefined;
       if (spent || from.costly || w.to.costly) {
         drop(w, row);
         continue;
@@ -195,7 +219,7 @@ export function plan(input: PlanInput): PlanOutput {
       room.brought += w.fact.set.size - left;
       if (row.state === "moving") room.promised += left;
     }
-    if (w.fact.paced?.folder && !w.asked) pacing.add(`${w.to.id}\n${w.fact.paced.key}`);
+    if (w.fact.paced?.folder && !w.fact.paced.small && !w.asked) pacing.add(`${w.to.id}\n${w.fact.paced.key}`);
     if (row.state === "later") waits.push({ spaceId: row.spaceId, path: row.path, to: row.to, why: "in_use", device: row.from });
   }
   for (const fact of facts.values()) {
@@ -211,19 +235,24 @@ export function plan(input: PlanInput): PlanOutput {
   function look(w: Want): void {
     const { set, having } = w.fact;
     let path: Device | undefined;
+    let paused = w.to.paused.has(set.spaceId) ? w.to : undefined;
+    let sleeps: Device | undefined;
     for (const d of having) {
       if (own(d, w.to) === undefined) continue;
       path ??= d;
-      if (d.online) w.sources.push(d);
+      if (d.paused.has(set.spaceId)) paused ??= d;
+      else if (d.online) w.sources.push(d);
+      else sleeps ??= d;
     }
     const awake = w.sources[0];
     if (w.sources.length > 1) w.sources.sort((a, b) => Number(own(b, w.to)) - Number(own(a, w.to)) || a.n - b.n);
     const fail = failed.get(w.fact.key)?.find((f) => f.to === w.to.id && f.version === set.version);
     if (!path) w.blocked = { why: "no_path", device: having[0]?.id, never: true };
     else if (fail && fail.againAt === undefined) w.blocked = { why: fail.why, device: path.id, never: true };
-    else if (!awake || !w.to.online) w.blocked = { why: "asleep", device: awake ? w.to.id : path.id };
+    else if (paused && (paused === w.to || (!awake && !sleeps))) block(w, "paused", paused);
+    else if (!awake || !w.to.online) block(w, "asleep", awake ? w.to : (sleeps ?? path));
     else if (fail && fail.againAt! > now) {
-      w.blocked = { why: fail.why, device: awake.id };
+      block(w, fail.why, awake);
       again(fail.againAt!);
     }
   }
@@ -231,14 +260,7 @@ export function plan(input: PlanInput): PlanOutput {
   const stops = (w: Want, from: Device): DataWhy | undefined => {
     if (w.asked) return undefined;
     if (from.costly || w.to.costly) return "costly";
-    if (billed(from, w.to) && from.sent + from.leaving + w.need > limits.dataAutoOutboundMonthlyBytes) return "month_limit";
-    return undefined;
-  };
-  const month = new Date(now);
-  const nextMonth = Date.UTC(month.getUTCFullYear(), month.getUTCMonth() + 1, 1);
-  const block = (w: Want, why: DataWhy | undefined, from: Device): void => {
-    w.blocked = { why, device: from.id };
-    if (why === "month_limit") again(nextMonth);
+    return billed(from, w.to) ? overMonth(w.fact, from.sent + from.leaving + w.need) : undefined;
   };
   /** The best source from which it can come now; with none, what it waits for is set. `line`: its connection has to be free. */
   const choose = (w: Want, line: boolean): Device | undefined => {
@@ -251,6 +273,7 @@ export function plan(input: PlanInput): PlanOutput {
       else turn ??= from;
     }
     block(w, turn ? undefined : stopped!.why, turn ?? stopped!.from);
+    if (!turn && stopped!.why === "paced") again(nextMonth);
     return undefined;
   };
   for (const w of wants) {
@@ -258,7 +281,10 @@ export function plan(input: PlanInput): PlanOutput {
     const { paced } = w.fact;
     if (paced && w.to.laptop && !w.asked) {
       const key = `${w.to.id}\n${paced.key}`;
-      const due = paced.newest ? (paces.get(key) ?? -Infinity) + limits.dataResendMinMs : Infinity;
+      const at = paces.get(key) ?? -Infinity;
+      // The share fills up again as the day goes by, and is whole at `at`. It takes as long until there is enough of it.
+      const small = (w.fact.set.size / limits.dataResultsDayBytes - 1) * limits.dataResendMinMs;
+      const due = paced.newest ? at + (paced.small ? Math.min(0, small) : limits.dataResendMinMs) : Infinity;
       if (due > now || pacing.has(key)) {
         block(w, "paced", w.sources[0]!);
         if (due !== Infinity) again(due);
@@ -295,7 +321,7 @@ export function plan(input: PlanInput): PlanOutput {
       background: !waited(w),
       ...(w.asked && { asked: true }),
       ...(w.together && { together: w.together }),
-      ...(paced?.folder && w.to.laptop && !w.asked && { pace: paced.folder }),
+      ...(paced?.folder !== undefined && w.to.laptop && !w.asked && { pace: paced.folder }),
     });
   };
   for (const unit of units) {
@@ -314,7 +340,7 @@ export function plan(input: PlanInput): PlanOutput {
         continue;
       }
       const { paced } = w.fact;
-      const pace = paced?.folder && w.to.laptop && !w.asked ? `${w.to.id}\n${paced.key}` : undefined;
+      const pace = paced?.folder && !paced.small && w.to.laptop && !w.asked ? `${w.to.id}\n${paced.key}` : undefined;
       // The same folder on another server: this plan has started one of it.
       if (!w.blocked && pace && pacing.has(pace)) block(w, "paced", w.sources[0]!);
       if (!w.blocked) {
@@ -348,12 +374,17 @@ function factsOf(input: PlanInput, devices: Map<DeviceId, Device>): Map<string, 
     let root = roots.get(above);
     if (root === undefined) roots.set(above, (root = projectRoot(input.projects, set)));
     const project = `${set.spaceId}\n${root}`;
-    const fact: Fact = { set, key: keyOf(set), having: [], copies: new Array(devices.size), wants: new Array(devices.size), uses: projects.get(project) ?? none };
+    const place = keyOf(set);
+    const fact: Fact = { set, key: place, at: input.made?.get(place) ?? set.changedAt, having: [], copies: new Array(devices.size), wants: new Array(devices.size), uses: projects.get(project) ?? none };
     facts.set(fact.key, fact);
     const folder = dataFolderIn(root, set);
     if (folder?.is === "inputs") fact.input = `${set.spaceId}\n${folder.path}`;
     const home = devices.get(set.home);
-    if (!home || home.laptop || !home.busy.has(project) || set.size < input.limits.dataMinBytes) continue;
+    if (!home || home.laptop || !home.busy.has(project)) continue;
+    if (set.size < input.limits.dataMinBytes) {
+      fact.paced = { folder: root, key: `${project}\nsmall`, newest: true, small: true };
+      continue;
+    }
     fact.paced = { key: "", newest: false };
     if (folder?.is !== "results" || set.conflictOf) continue;
     const key = `${set.spaceId}\n${folder.path}\n${set.kind}`;
@@ -397,7 +428,7 @@ function unitsOf(facts: Map<string, Fact>, wants: Want[], devices: Map<DeviceId,
   const units: Unit[] = [];
   const unit = (list: Want[], begun: boolean): void => {
     list.sort((a, b) => a.rank - b.rank || byAge(a.fact, b.fact));
-    units.push({ wants: list, rank: list[0]!.rank, at: list.reduce((at, w) => Math.max(at, w.fact.set.changedAt), 0), begun: begun || list.some((w) => w.need < w.fact.set.size) });
+    units.push({ wants: list, rank: list[0]!.rank, at: list.reduce((at, w) => Math.max(at, w.fact.at), 0), begun: begun || list.some((w) => w.need < w.fact.set.size) });
   };
   const folders = new Map<string, Fact[]>();
   for (const fact of facts.values()) {

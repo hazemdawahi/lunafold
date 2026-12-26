@@ -36,7 +36,10 @@ import { canonicalJson } from "../lib/json.ts";
 import { blobKey, blobStore, type BlobStore } from "../lib/store.ts";
 import { Adds } from "./adds.ts";
 import { agentRoutes } from "./agents.ts";
+import { Ask } from "./ask.ts";
 import { Auth } from "./auth.ts";
+import { Data } from "./data/host.ts";
+import { dataRoutes } from "./data/messages.ts";
 import { DayCount } from "./daycount.ts";
 import { Db, RowQuota } from "./db.ts";
 import { Devices, type StoredDevice } from "./devices.ts";
@@ -109,6 +112,8 @@ export class App implements SessionsHost, MachineHost, NotifyHost {
   readonly projects: Projects;
   readonly guards: Guards;
   readonly hub: Hub;
+  readonly ask: Ask;
+  readonly data: Data;
   readonly tunnels: Tunnels;
   readonly forwards: Forwards;
   /** The requests of the free day (stream.md §12.5). */
@@ -171,6 +176,8 @@ export class App implements SessionsHost, MachineHost, NotifyHost {
       (p) => this.waitUntil(p),
     );
     this.hub = new Hub(ctx, this.db, now);
+    this.ask = new Ask(this.hub, 0); // so far only big files ask, and that is urgent
+    this.data = new Data(this);
     this.tunnels = new Tunnels(ctx, this);
     this.forwards = new Forwards(this);
     this.machine = new Machine(this);
@@ -201,8 +208,8 @@ export class App implements SessionsHost, MachineHost, NotifyHost {
     });
     this.routes = [
       ...miscRoutes(), ...authRoutes(), ...filesRoutes(), ...sessionRoutes(), ...agentRoutes(), ...pushRoutes(), ...startKeyRoutes(), ...valuesRoutes(),
+      ...joinRoutes(), ...powerRoutes(this.orders, machineStatusOf), ...portRoutes(), ...dataRoutes(this.data.desk, (id) => this.files.nsRow(id)?.kind === "space"),
       ...computerValuesRoutes(), ...ownerKeyRoutes(),
-      ...joinRoutes(), ...powerRoutes(this.orders, machineStatusOf), ...portRoutes(),
     ];
     this.commitEnv = {
       engine: this.files,
@@ -225,6 +232,11 @@ export class App implements SessionsHost, MachineHost, NotifyHost {
       blobGone: (sha256) => this.maintenance.isGone(sha256),
       pendingGuard: (ns, hash, at) => this.guards.pendingFor(ns, hash, at) as unknown as JsonObject | null,
       guardWindow: (ns, principal, since) => this.guards.window(ns, principal, since),
+      big: this.data.desk,
+      losses: (ns, deviceId, since) => {
+        const l = this.data.desk.losses(ns, deviceId, since);
+        return l.held !== null && this.guards.has(l.held) ? { ...l, held: null } : l;
+      },
       run: (fn) => this.run(fn),
       projects: (ns, items, moves, get, at) => {
         foldersChanged(this, ns, items, moves, at);
@@ -236,6 +248,7 @@ export class App implements SessionsHost, MachineHost, NotifyHost {
 
   async init(): Promise<void> {
     this.db.migrate();
+    this.data.init();
     // Until the hub is set up its files are where its deploy says.
     if (this.deployment() === null) this.setHome(this.ownStorage ? "own" : "bucket");
     this.db.note(() => {
@@ -328,6 +341,7 @@ export class App implements SessionsHost, MachineHost, NotifyHost {
       return this.db.tx(fn);
     } catch (err) {
       this.resetCaches();
+      this.data.undone(); // not in resetCaches, which each refused request calls: a transfer that began just now is in memory alone
       throw err;
     }
   }
@@ -546,6 +560,13 @@ export class App implements SessionsHost, MachineHost, NotifyHost {
   /** files-api.md §8.8: applies the held commit; failures (except `locked`) mark the guard failed. */
   async confirmGuard(id: string, at: number): Promise<{ guard: GuardConfirmation; result: CommitResult }> {
     const row = this.guards.get(id, at);
+    const { desk } = this.data;
+    const waits = desk.waits(id); // deletes of big files, alone or beside ordinary ones (data-moves.md §4.3)
+    if (waits && row?.guard.state !== "pending") {
+      const guard = desk.resolve(id, true);
+      this.statusChanged();
+      return { guard, result: { seq: this.files.nsRow(guard.namespace)?.head_seq ?? 0, committedAt: at, results: [], conflictCopy: null } };
+    }
     if (row === null) throw new FilesError("not_found", "no such guard confirmation");
     if (row.guard.state === "expired") throw new FilesError("expired", "the confirmation expired");
     if (row.guard.state !== "pending") throw new FilesError("already_resolved", "the guard was already resolved", { resolvedBy: row.guard.state });
@@ -564,8 +585,25 @@ export class App implements SessionsHost, MachineHost, NotifyHost {
       throw e;
     }
     const guard = await this.guards.resolve(id, "confirmed", result.seq);
+    if (desk.waits(id)) desk.resolve(id, true);
     this.statusChanged();
     return { guard, result };
+  }
+
+  /** The owner, or the device that deleted, says no. */
+  async rejectGuard(id: string, at: number, by: string | null): Promise<GuardConfirmation> {
+    const row = this.guards.get(id, at);
+    const { desk } = this.data;
+    const big = desk.waits(id) ? (desk.guards([]).find((g) => g.confirmationId === id) ?? null) : null;
+    const guard = big !== null && row?.guard.state !== "pending" ? big : row?.guard;
+    if (guard === undefined) throw new FilesError("not_found", "no such guard confirmation");
+    if (by !== null && !(guard.principal.kind === "device" && guard.principal.id === by)) throw new FilesError("forbidden", "only the writing device rejects its guard");
+    if (guard.state === "expired") throw new FilesError("expired", "the confirmation expired");
+    if (guard.state !== "pending") throw new FilesError("already_resolved", "the guard was already resolved", { resolvedBy: guard.state });
+    const said = big === null ? null : desk.resolve(id, false);
+    const out = guard === big ? said! : await this.guards.resolve(id, "rejected", null);
+    this.statusChanged();
+    return out;
   }
 
   private guardResolved(guard: GuardConfirmation, principal: FilesPrincipal): void {
@@ -712,6 +750,11 @@ export class App implements SessionsHost, MachineHost, NotifyHost {
   /** What a device may still store: what can wait, or what cannot (`now`). */
   room(now: boolean): number {
     return Math.max(0, this.deviceLimit(now) - this.storageBytes());
+  }
+
+  /** What big files of a device may still take: the rest of the budget stays for code, settings and conversations. */
+  roomBig(): number {
+    return Math.max(0, Math.floor((this.budget() * DEFAULTS.bigFilesPercent) / 100) - this.storageBytes());
   }
 
   /** Throws what a device's next upload would be refused with, for the day or for the room. */
@@ -912,7 +955,7 @@ export class App implements SessionsHost, MachineHost, NotifyHost {
       machine: this.machine.view(at),
       spaces: this.files.spaces(),
       sync: { namespaces: this.files.namespaces().map((n) => ({ namespace: n.id, headSeq: n.head_seq, trackedFiles: n.tracked_files, totalBytes: n.total_bytes })) },
-      guards: this.guards.list("pending", at),
+      guards: this.data.desk.guards(this.guards.list("pending", at)),
       sessions: counts,
       warnings,
       ...(ownerYes === null ? {} : { ownerYes }),
@@ -1105,6 +1148,11 @@ export class App implements SessionsHost, MachineHost, NotifyHost {
     } catch (err) {
       console.error("the adds failed", err);
     }
+    try {
+      this.data.tick(at);
+    } catch (err) {
+      console.error("the big files failed", err);
+    }
   }
 
   /**
@@ -1205,6 +1253,7 @@ export class App implements SessionsHost, MachineHost, NotifyHost {
         this.hub.toViewers("status", { type: "status.changed", status });
       }
     }
+    this.data.settle();
     this.day.save(at);
     const [requests, messages] = [this.requests + takeCalls(), this.messages];
     this.requests = this.messages = 0;
@@ -1219,7 +1268,7 @@ export class App implements SessionsHost, MachineHost, NotifyHost {
       this.resetCaches();
     }
     for (const ns of this.projects.takeWaiting()) this.waitUntil(this.readGitFiles(ns));
-    const deadlines = [this.sessions.nextDeadline(at), this.machine.nextDeadline(at), this.maintenance.nextDeadline(at, this.cleaning), this.notify.nextDeadline(), this.startKeys.nextDeadline(), this.orders.nextDeadline(), this.joins.nextDeadline(), this.computers.nextDeadline(), this.adds.nextChangeAt(at), this.forwards.nextDeadline(at), this.nextOld(at)];
+    const deadlines = [this.sessions.nextDeadline(at), this.machine.nextDeadline(at), this.maintenance.nextDeadline(at, this.cleaning), this.notify.nextDeadline(), this.startKeys.nextDeadline(), this.orders.nextDeadline(), this.joins.nextDeadline(), this.computers.nextDeadline(), this.adds.nextChangeAt(at), this.forwards.nextDeadline(at), this.data.nextDeadline(), this.nextOld(at)];
     const times = deadlines.filter((t): t is number => t !== null);
     if (times.length === 0) return;
     const next = Math.max(Math.min(...times), at + 100);

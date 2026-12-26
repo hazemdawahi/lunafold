@@ -8,6 +8,7 @@ import { DEFAULTS, type FirstLook, type FolderSize } from "../../src/contract.ts
 import type { ApiError } from "../../src/errors.ts";
 import { dryRunIo } from "../../src/io/dry-run.ts";
 import type { Choice, ExecResult, Io, Key, Prompter, SystemInfo, TextOptions } from "../../src/io/types.ts";
+import type { LineLeft } from "../../src/lib/data-key.ts";
 import { archiveName, archiveUrl, imageReference, type ReleaseDigests } from "../../src/lib/release.ts";
 import { loadState } from "../../src/state.ts";
 import { background } from "../../src/run/background.ts";
@@ -27,6 +28,7 @@ export const FOLDER = `${HOME}/notes`;
 export const FLY_TOKEN = "FlyV1 fm2_orgtoken_for_tests";
 /** The repository's deploy/install.sh: the packaged copy in the fake package. */
 export const INSTALL_SH = readFileSync(new URL("../../../deploy/install.sh", import.meta.url), "utf8");
+export const DATA_KEY_SH = readFileSync(new URL("../../../deploy/data-key.sh", import.meta.url), "utf8");
 /** The repository's machine/acp/ (the ACP adapter's package.json and lockfile): packaged as assets/acp/. */
 export const ACP_MANIFEST = readFileSync(new URL("../../../machine/acp/package.json", import.meta.url), "utf8");
 export const ACP_LOCK = readFileSync(new URL("../../../machine/acp/package-lock.json", import.meta.url), "utf8");
@@ -237,6 +239,11 @@ export class World {
   /** The servers whose key `lunafold values trust --ssh` read, and whether it exits 0. */
   valuesTrusted: string[] = [];
   valuesTrust = true;
+  /** Whom the program was told to open a way for big files to, what comes of it, and the same for its end. */
+  dataWays: string[] = [];
+  dataWay = "";
+  dataWaysClosed: string[] = [];
+  dataWaysLeft: LineLeft[] | null = [];
   ghAvailable = true;
   ghAuthenticated = true;
   ghVerifyOk = true;
@@ -325,6 +332,7 @@ export class World {
     this.fs.writeSync(`${PKG}/assets/router/web/index.html`, "<!doctype html>");
     this.fs.writeSync(`${PKG}/assets/router/web/_headers`, "/*\n  X-Frame-Options: DENY\n");
     this.fs.writeSync(`${PKG}/assets/deploy/install.sh`, INSTALL_SH);
+    this.fs.writeSync(`${PKG}/assets/deploy/data-key.sh`, DATA_KEY_SH);
     this.fs.writeSync(`${PKG}/assets/acp/package.json`, ACP_MANIFEST);
     this.fs.writeSync(`${PKG}/assets/acp/package-lock.json`, ACP_LOCK);
     this.packTool(`${PKG}/assets/wrangler`);
@@ -492,6 +500,19 @@ export class World {
           if (w.fs.files.get(bin) === undefined) throw new Error("binary missing");
           w.valuesTrusted.push(host);
           return w.valuesTrust;
+        },
+        openDataWay: async (bin, script, { host, deviceId }) => {
+          if (w.fs.files.get(bin) === undefined) throw new Error("binary missing");
+          if (script !== DATA_KEY_SH) throw new Error("not data-key.sh");
+          w.dataWays.push(`${host} ${deviceId}`);
+          if (w.dataWay === "") w.fs.writeSync(`${HOME}/.lunafold/secrets/data/${deviceId}/config`, "Host data\n");
+          return w.dataWay;
+        },
+        closeDataWays: async (bin, script, server) => {
+          if (w.fs.files.get(bin) === undefined) throw new Error("binary missing");
+          if (script !== DATA_KEY_SH) throw new Error("not data-key.sh");
+          w.dataWaysClosed.push(server?.host ?? "");
+          return w.dataWaysLeft;
         },
       },
       launchd: {

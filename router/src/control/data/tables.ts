@@ -1,5 +1,4 @@
-// The tables of big files (data-moves.md §4.1). No table has the secret of a transfer. Not switched on: schema.ts does not
-// have these yet, and nothing calls migrateData.
+// The tables of big files (data-moves.md §4.1). No table has the secret of a transfer.
 import type { Db } from "../db.ts";
 
 /**
@@ -8,7 +7,8 @@ import type { Db } from "../db.ts";
  * by the owner or by that server. `data_move`: a transfer that runs for a while. `data_out`: the bytes that left a server in a
  * month, without those of transfers that still run. `data_held`: many deletes that wait for the owner, or that he refused.
  * `data_lost`: what a laptop's changes took from others lately. `data_device`: the last report of a device. `data_pace`: when
- * the last result of a folder came home.
+ * the last result of a folder came home. `data_use`: the servers that the owner picked for a project: `project` is its id, and
+ * `root` where it was then, which counts when it is no project.
  */
 export const DATA_SQL = `
 CREATE TABLE IF NOT EXISTS data_page (space TEXT NOT NULL, n INTEGER NOT NULL, upto INTEGER NOT NULL, data TEXT NOT NULL, PRIMARY KEY (space, n)) WITHOUT ROWID;
@@ -20,6 +20,7 @@ CREATE TABLE IF NOT EXISTS data_held (space TEXT NOT NULL, path TEXT NOT NULL, d
 CREATE TABLE IF NOT EXISTS data_lost (space TEXT NOT NULL, device TEXT NOT NULL, data TEXT NOT NULL, PRIMARY KEY (space, device)) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS data_device (device TEXT PRIMARY KEY, data TEXT NOT NULL) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS data_pace (space TEXT NOT NULL, path TEXT NOT NULL, device TEXT NOT NULL, kind TEXT NOT NULL, at INTEGER NOT NULL, PRIMARY KEY (space, path, device, kind)) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS data_use (space TEXT NOT NULL, project TEXT NOT NULL, root TEXT NOT NULL, device TEXT NOT NULL, PRIMARY KEY (space, project, root, device)) WITHOUT ROWID;
 `;
 
 /** Makes only what is missing: on a day whose free rows are used up, also a CREATE for a table that is there is refused (D-504). */

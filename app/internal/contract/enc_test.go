@@ -76,7 +76,7 @@ func TestEncVectors(t *testing.T) {
 func TestPathRules(t *testing.T) {
 	var r PathRules
 	readJSON(t, filepath.Join(contractsDir, "examples", "state", "PathRules.json"), &r)
-	got := PathRules{NeverSyncedPatterns, NeverSyncedExceptions, CopyEnding, ProtectedPatterns, ProtectedExceptions}
+	got := PathRules{NeverSyncedPatterns, NeverSyncedExceptions, CopyEnding, ProtectedPatterns, ProtectedExceptions, PrivatePatterns, PrivateExceptions}
 	if !reflect.DeepEqual(got, r) {
 		t.Errorf("constants differ from PathRules.json:\n%v\n%v", got, r)
 	}
@@ -87,6 +87,7 @@ func TestPathRules(t *testing.T) {
 		{".env", true, false}, {"app/.env.local", true, false}, {".env.example", false, false},
 		{"sub/.aws/config", true, false}, {"x/.git/hooks/pre-commit", true, true}, {"notes/task-sk.md", false, false},
 		{".git/config", false, true}, {"lib/.git/objects/ab/cdef", false, false}, {".git/HEAD", false, false},
+		{"lib/.git/lfs/objects/ab/cd/ef", false, false}, {".git/lfs/config", false, true},
 		{".git/COMMIT_EDITMSG", false, false}, {"app/.git/MERGE_MSG", false, false}, {".git/CHERRY_PICK_HEAD", false, false},
 		{".git/info/attributes", false, true}, {".git/rebase-merge/git-rebase-todo", false, true},
 		{".claude/settings.json", false, true}, {".claude/memory/notes.md", false, true},

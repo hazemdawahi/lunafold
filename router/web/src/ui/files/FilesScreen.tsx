@@ -1,18 +1,21 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Download, Eye, EyeOff, FolderPlus, FolderUp, Lock as LockIcon, Upload } from "lucide-react";
 import { downloadZip } from "../../files/download.ts";
 import { commitOne } from "../../files/fileOps.ts";
+import { bigIn, lineOf, withBigFiles } from "../../files/bigRows.ts";
 import { folderRows, holds } from "../../files/folder.ts";
 import { caseInsensitiveIn } from "../../files/pathRules.ts";
 import { baseName, crumbs, joinPath, nameProblem, parentOf } from "../../files/paths.ts";
 import { ruleText } from "../../files/ruleText.ts";
+import { formatStored } from "../../lib/format.ts";
+import { useBigFiles } from "../../state/bigFiles.ts";
 import { projectAt, projectName, useProjects } from "../../state/projects.ts";
 import { parseDocParam } from "../../state/docLinks.ts";
 import { usePlacedWarnings } from "../../state/warnings.ts";
 import { EMPTY } from "../../state/words.ts";
 import { escapeRemote, RemoteText } from "../../render/remoteText.tsx";
 import { useSlide } from "../home/motion.tsx";
-import { useNow, useSpaces } from "../hooks.ts";
+import { useNow, useSlow, useSpaces } from "../hooks.ts";
 import { ActionButton, Button, buttonClass, Field, Input, Modal, ModalActions, reportError, useModalClose } from "../kit.tsx";
 import { QUIET, ROWS } from "../projects/look.ts";
 import { ProjectTabs } from "../projects/ProjectTabs.tsx";
@@ -27,6 +30,7 @@ import { Failed, Page } from "../shared/Page.tsx";
 import { SkeletonSub } from "../shared/Skeletons.tsx";
 import { useLayout } from "../shell/layout.ts";
 import { HEADER_ICON } from "../shell/ScreenHeader.tsx";
+import { BigPlace } from "./BigFile.tsx";
 import { DeletedHere } from "./DeletedHere.tsx";
 import { FolderRows } from "./FolderRows.tsx";
 import { InUse, LockLine, useMe } from "./InUse.tsx";
@@ -80,6 +84,11 @@ function DropHere({ name }: { name: ReactNode }) {
   );
 }
 
+/** So long at the most the rows wait for the big files that stand among them. */
+const BIG_WAIT_MS = 600;
+/** So many of a folder's big files show at once, and so many more with each "Show more". */
+const BIG_ROWS = 200;
+
 /** `show` is a list of the folder that opens with it, by its address: the files in use, or what was deleted here. */
 export function FilesScreen({ ns, dir, show = null }: { ns: string; dir: string; show?: "locks" | "deleted" | null }) {
   const spaces = useSpaces();
@@ -108,9 +117,22 @@ export function FilesScreen({ ns, dir, show = null }: { ns: string; dir: string;
   /** What the folder around this one is called: a project goes by its name. */
   const around = project && project.root !== "" && project.root === parentOf(dir) ? projectName(project) : baseName(parentOf(dir)) || (space?.name ?? "the folder around it");
 
-  const { page, gone } = folder;
+  const view = useBigFiles(ns);
+  const bigKnown = !useSlow(view === undefined, BIG_WAIT_MS) ? view !== undefined : true;
+  const big = useMemo(() => bigIn(view, dir), [view, dir]);
+  const ownLine = lineOf(view, dir);
+  const [bigMax, setBigMax] = useState(BIG_ROWS);
+  // The hub has no entry for a folder that nothing but big files is in.
+  const onlyBig = folder.gone && (big.size > 0 || ownLine !== null);
+  const gone = folder.gone && bigKnown && !onlyBig;
+  const { page } = folder;
   const locks = (page?.locks ?? []).filter((l) => holds(l, now, me));
-  const rows = page ? folderRows(page.entries, locks.filter((l) => l.path !== dir), all) : null;
+  const listed =
+    bigKnown && (page || onlyBig)
+      ? withBigFiles(folderRows(page?.entries ?? [], locks.filter((l) => l.path !== dir), all), big, { whole: !!view && !view.more, upTo: page?.nextCursor ? (page.entries.at(-1)?.path ?? null) : null, max: bigMax })
+      : null;
+  const rows = listed?.rows ?? null;
+  const more = listed?.more ? () => setBigMax((n) => n + BIG_ROWS) : page?.nextCursor ? folder.more : null;
   const onFolder = locks.find((l) => l.path === dir) ?? null;
   const warnings = usePlacedWarnings(now).filter((w) => w.place.at === "folder" && w.place.ns === ns && (w.place.path === dir || parentOf(w.place.path) === dir));
 
@@ -148,9 +170,11 @@ export function FilesScreen({ ns, dir, show = null }: { ns: string; dir: string;
       <MenuRow icon={FolderPlus} opens onClick={() => setNewFolder(true)}>
         New folder
       </MenuRow>
-      <MenuRow icon={Download} waits onClick={() => downloadZip(ns, dir, dir ? baseName(dir) : (space?.davName ?? "files"))}>
-        Download as zip
-      </MenuRow>
+      {onlyBig ? null : (
+        <MenuRow icon={Download} waits onClick={() => downloadZip(ns, dir, dir ? baseName(dir) : (space?.davName ?? "files"))}>
+          Download as zip
+        </MenuRow>
+      )}
       <MenuRule />
       <MenuRow icon={LockIcon} onClick={() => setInUse(true)}>
         Files in use
@@ -186,8 +210,9 @@ export function FilesScreen({ ns, dir, show = null }: { ns: string; dir: string;
     <Page
       slot="files-screen"
       title={own}
-      // Nothing stands in for a number that is not on its way: a folder that is gone or could not be read has none.
-      sub={rows ? `${n.toLocaleString()}${page?.nextCursor ? "+" : ""} ${n === 1 && !page?.nextCursor ? "item" : "items"}` : gone || folder.error ? null : <SkeletonSub />}
+      // Nothing stands in for a number that is not on its way: a folder that is gone or could not be read has none. In a
+      // folder that is one line the page has not got all the files, so it says its size and counts none.
+      sub={rows && ownLine ? formatStored(ownLine.size) : rows ? `${n.toLocaleString()}${more ? "+" : ""} ${n === 1 && !more ? "item" : "items"}` : gone || folder.error ? null : <SkeletonSub />}
       backHref={up}
       actions={
         <>
@@ -233,7 +258,8 @@ export function FilesScreen({ ns, dir, show = null }: { ns: string; dir: string;
         ) : (
           <Arriving waiting={!rows && !folder.error} shape={<SkeletonFiles />} onAgain={folder.reload} className="gap-4 md:gap-5">
             {folder.error ? <Failed error={folder.error} onRetry={folder.reload} /> : null}
-            {!rows ? null : n === 0 ? (
+            {rows && ownLine ? <BigPlace ns={ns} line={ownLine} /> : null}
+            {!rows || (n === 0 && ownLine) ? null : n === 0 ? (
               <EmptyState
                 title={EMPTY.folder}
                 action={
@@ -248,8 +274,8 @@ export function FilesScreen({ ns, dir, show = null }: { ns: string; dir: string;
                 <FolderRows ns={ns} rows={rows} now={now} caseInsensitive={caseInsensitiveIn(spaces, ns)} openPath={openPath} />
               </div>
             )}
-            {page?.nextCursor ? (
-              <ActionButton variant="outline" block onClick={folder.more}>
+            {more ? (
+              <ActionButton variant="outline" block onClick={more}>
                 Show more
               </ActionButton>
             ) : null}

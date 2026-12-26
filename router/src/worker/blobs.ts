@@ -120,7 +120,7 @@ export async function blobBatch(request: Request, length: number, up: Uploader, 
   return jsonResponse({ results });
 }
 
-export async function blobsMissing({ sha256s, probe, room, roomNow }: Extract<BytesPlan, { kind: "blob_missing" }>, store: BlobStore, env: Env): Promise<Response> {
+export async function blobsMissing({ sha256s, probe, room, roomNow, roomBig }: Extract<BytesPlan, { kind: "blob_missing" }>, store: BlobStore, env: Env): Promise<Response> {
   if (!probe) return jsonResponse({ missing: sha256s });
   const heads = store.heads !== undefined ? await store.heads(sha256s.map(blobKey)) : await pooled(sha256s, 8, (s) => store.head(blobKey(s)));
   const present: BlobWrite[] = [];
@@ -130,7 +130,7 @@ export async function blobsMissing({ sha256s, probe, room, roomNow }: Extract<By
     else present.push({ sha256: sha256s[i]!, size: h.size, existed: true });
   }
   for (const sha of await reportBlobs(env, null, present)) missing.add(sha);
-  return jsonResponse({ missing: sha256s.filter((s) => missing.has(s)), room, roomNow });
+  return jsonResponse({ missing: sha256s.filter((s) => missing.has(s)), room, roomNow, roomBig });
 }
 
 const shaOf = (o: StoredObject) => o.key.slice(blobKey("").length);

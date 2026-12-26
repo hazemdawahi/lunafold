@@ -1,4 +1,4 @@
-import type { DeploymentStatus, MeResponse, OwnerYesStatus, RouterToViewerMsg, SessionRequest, SessionSummary, Topic } from "../contract.ts";
+import type { DataViewChangedMsg, DeploymentStatus, MeResponse, OwnerYesStatus, RouterToViewerMsg, SessionRequest, SessionSummary, Topic } from "../contract.ts";
 import { isApiError } from "../api/errors.ts";
 import { onReached, onUnauthorized } from "../api/http.ts";
 import { authApi, sessionsApi, statusApi } from "../api/routes.ts";
@@ -116,6 +116,8 @@ export function hubAway(): boolean {
 export const filesChanged = new Emitter<{ namespace: string; seq: number }>();
 /** `session.changed`, `session.events`, `session.ephemeral` for open sessions. */
 export const sessionMessages = new Emitter<RouterToViewerMsg>();
+/** `data.view_changed`: the linked folder whose big files have news (state/bigFiles.ts). */
+export const bigFilesChanged = new Emitter<string>();
 
 /** A short message stays so long: what went wrong longer than the rest, and one with a way back longest (state/optimistic.ts). */
 const STAYS_MS: Record<Toast["kind"], number> = { info: 4500, success: 4500, error: 7000 };
@@ -242,7 +244,7 @@ function requestsChanged(requests: SessionRequest[]): void {
 /** Copies this page puts back itself, as `<space>:<path>` (files/twoVersions.ts): no toast tells the owner of his own Undo. */
 export const ownCopies = new Set<string>();
 
-export function onViewerMessage(msg: RouterToViewerMsg): void {
+export function onViewerMessage(msg: RouterToViewerMsg | DataViewChangedMsg): void {
   heardAt = Date.now();
   switch (msg.type) {
     case "projects.changed":
@@ -275,6 +277,9 @@ export function onViewerMessage(msg: RouterToViewerMsg): void {
     case "session.events":
     case "session.ephemeral":
       sessionMessages.emit(msg);
+      return;
+    case "data.view_changed":
+      bigFilesChanged.emit(msg.spaceId);
       return;
     default:
       return; // unknown types are ignored (README.md §2)

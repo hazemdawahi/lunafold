@@ -47,11 +47,26 @@ func (r *OwnRules) Close() error { return r.w.t.Close() }
 // not the data layer's. What is there stays there, and a new name for it would take it out of its rule (state.md §8.1). An
 // index that cannot be read for certain keeps nothing away: it is often one that is still on its way here.
 func (r *OwnRules) Takes(p string, size int64) (bool, error) {
-	if err := r.w.ctx.Err(); err != nil {
-		return false, err
+	f, ok, err := r.facts(p, size, true)
+	if f.Git == contract.DataGitUnsure {
+		f.Git = contract.DataGitUntracked
 	}
-	if err := validRel(p); err != nil || p == "" {
-		return false, err
+	return ok && isData(f), err
+}
+
+func isData(f contract.DataFacts) bool {
+	_, class := contract.DataRule(f)
+	return class == contract.DataYes || class == contract.DataNeeded
+}
+
+// facts are what the rule asks about a file of size bytes at a space path; ok is false where a walk does not look. known: it is
+// data already.
+func (r *OwnRules) facts(p string, size int64, known bool) (f contract.DataFacts, ok bool, err error) {
+	if err := r.w.ctx.Err(); err != nil {
+		return f, false, err
+	}
+	if err := validRel(p); err != nil || p == "" || windowsGit(p) {
+		return f, false, err
 	}
 	segs := strings.Split(p, "/")
 	folders, store := segs[:len(segs)-1], slices.Index(segs, ".git")
@@ -60,21 +75,14 @@ func (r *OwnRules) Takes(p string, size int64) (bool, error) {
 	}
 	d, err := r.folder(folders)
 	if err != nil || !d.in {
-		return false, err
+		return f, false, err
 	}
-	f := contract.DataFacts{Path: p, Size: size}
 	if store >= 0 {
-		if _, ok := r.w.into(d.dataDir, d.below(".git"), ".git"); !ok {
-			return false, nil
-		}
-	} else {
-		c := d.below(segs[len(segs)-1])
-		if f = r.w.judge(d.dataDir, c, size, r.w.isLFS(d.dataDir, c), true); f.Git == contract.DataGitUnsure {
-			f.Git = contract.DataGitUntracked
-		}
+		_, ok := r.w.into(d.dataDir, d.below(".git"), ".git")
+		return contract.DataFacts{Path: p, Size: size}, ok, nil
 	}
-	_, class := contract.DataRule(f)
-	return class == contract.DataYes || class == contract.DataNeeded, nil
+	c := d.below(segs[len(segs)-1])
+	return r.w.judge(d.dataDir, c, size, r.w.isLFS(d.dataDir, c), known), true, nil
 }
 
 // folder is the folder with these names as a walk comes to it.

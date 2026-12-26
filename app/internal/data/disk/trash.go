@@ -176,7 +176,7 @@ type bin struct {
 	waits     map[string]map[uint64]struct{}
 	manifests map[string]struct{}
 	held      []contract.DataSet
-	biggest   int64 // file of held
+	heldBytes int64 // of held, the same bytes once
 	givers    []giver
 	over      []string // rows of the trash whose time is over
 }
@@ -223,7 +223,12 @@ func (s *Store) look(ctx context.Context) (*bin, error) {
 	}
 	b.held = slices.Collect(s.o.Records.Held())
 	for _, set := range b.held {
-		if err := b.each(ctx, set, func(m uint64, f contract.DataFile) { b.names[m] |= isHere; b.biggest = max(b.biggest, f.Size) }); err != nil {
+		if err := b.each(ctx, set, func(m uint64, f contract.DataFile) {
+			if b.names[m]&isHere == 0 {
+				b.heldBytes += f.Size
+			}
+			b.names[m] |= isHere
+		}); err != nil {
 			return nil, err
 		}
 	}
@@ -422,22 +427,62 @@ func (s *Store) cleanFolder(ctx context.Context, f *folder, b *bin, w *want) err
 	return errors.Join(append(errs, s.unkeep(ctx, f, b))...)
 }
 
-// unkeep gives up the clones of files that are in place where the disk has no room for all of their bytes any more (affords):
-// a program that writes over such a file would fill it.
+// unkeep gives up clones of files that are in place, the biggest first, until the disk has the room for the bytes of all that stay
+// (affords): programs that write over those files would fill it. The clone of a file that a program wrote over already has taken
+// its room, and is often the only copy of what was there: it stays.
 func (s *Store) unkeep(ctx context.Context, f *folder, b *bin) error {
+	if f.by != byClone {
+		return nil
+	}
 	free, total, err := s.disk(f.path)
-	room := free - contract.DiskReserve(total)
-	if err != nil || f.by != byClone || b.biggest <= room {
+	if err != nil {
 		return err
 	}
+	room, twice := free-contract.DiskReserve(total), b.heldBytes
 	var errs []error
-	for _, set := range b.held {
-		errs = append(errs, b.each(ctx, set, func(m uint64, file contract.DataFile) {
-			if p := f.kept(file.ContentID()); file.Size > room && b.names[m] == isHere && exists(p) {
-				errs = append(errs, s.do("remove", p, func() error { return os.Remove(p) }))
+	if twice > room { // else nobody has to look at each file
+		type clone struct {
+			size int64
+			path string
+		}
+		var clones []clone
+		twice = 0
+		seen := map[uint64]bool{}
+		for _, set := range b.held {
+			sp, err := s.lookSpace(set.SpaceID)
+			if err != nil {
+				continue // its folder is away, and nobody writes to it
 			}
-		}))
+			errs = append(errs, b.each(ctx, set, func(m uint64, file contract.DataFile) {
+				p := f.kept(file.ContentID())
+				if file.Size == 0 || seen[m] || !exists(p) {
+					return
+				}
+				if st, err := sp.dir.Stat(set.FilePath(file.Path)); err == nil && (st.Size != file.Size || msOf(st.MtimeNs) != file.MtimeMs) {
+					return
+				}
+				seen[m] = true
+				if twice += file.Size; b.names[m] == isHere {
+					clones = append(clones, clone{file.Size, p})
+				}
+			}))
+			sp.Close()
+		}
+		slices.SortFunc(clones, func(a, b clone) int { return cmp.Compare(b.size, a.size) })
+		for _, c := range clones {
+			if twice <= room {
+				break
+			}
+			if err := s.do("remove", c.path, func() error { return os.Remove(c.path) }); err != nil {
+				errs = append(errs, err)
+				continue
+			}
+			twice -= c.size
+		}
 	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.twice[f.path] = twice
 	return errors.Join(errs...)
 }
 
@@ -585,8 +630,14 @@ func (s *Store) Restore(ctx context.Context, id string) (path string, err error)
 		path = cmp.Or(path, p)
 		r.jobs = append(r.jobs, job{path: p, id: f.ContentID(), size: f.Size, mtimeMs: f.MtimeMs, exec: f.Exec})
 	}
+	if r.databases(ctx) {
+		return "", errLocked()
+	}
 	if err := r.stage(ctx); err != nil {
 		return "", errors.Join(err, s.unstage(sp.f, sp.id))
+	}
+	if err := r.takeOut(); err != nil {
+		return "", err
 	}
 	if err := r.putIn(); err != nil {
 		return "", err

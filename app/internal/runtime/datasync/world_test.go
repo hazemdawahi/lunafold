@@ -16,6 +16,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 	"unsafe"
@@ -85,7 +86,9 @@ type device struct {
 	open  []contract.DataOpen // what programs hold
 	busy  []contract.DataProject
 	reads map[string]int // how often it read each file, over every restart
-	free  int64          // of the disk; total is 1 TB
+	// gone are the files that a program here took away, or wrote over.
+	gone  map[string]bool
+	free  int64 // of the disk; total is 1 TB
 	crash func(op, what string) error
 
 	layer *data.Layer
@@ -114,7 +117,7 @@ func (w *world) device(id string, kind contract.DeviceKind, dir string, reach ..
 	if err != nil {
 		w.t.Fatal(err)
 	}
-	d := &device{w: w, id: id, kind: kind, dir: dir, reach: reach, free: 900 * gib, reads: map[string]int{}, member: w.hub.Member(id, kind, spaceID)}
+	d := &device{w: w, id: id, kind: kind, dir: dir, reach: reach, free: 900 * gib, reads: map[string]int{}, gone: map[string]bool{}, member: w.hub.Member(id, kind, spaceID)}
 	if err := os.MkdirAll(d.path(""), 0o755); err != nil {
 		w.t.Fatal(err)
 	}
@@ -364,9 +367,15 @@ func (d *device) write(rel, text string) {
 func (d *device) writeAt(rel, text string, at time.Time) {
 	d.w.t.Helper()
 	p, tmp := d.path(rel), filepath.Join(d.dir, "new")
-	if err := errors.Join(os.MkdirAll(filepath.Dir(p), 0o755), os.WriteFile(tmp, []byte(text), 0o644), os.Chtimes(tmp, at, at), os.Rename(tmp, p)); err != nil {
-		d.w.t.Fatal(err)
+	err := errors.Join(os.WriteFile(tmp, []byte(text), 0o644), os.Chtimes(tmp, at, at))
+	for n := 0; err == nil && n < 100; n++ {
+		if err = errors.Join(os.MkdirAll(filepath.Dir(p), 0o755), os.Rename(tmp, p)); err == nil {
+			return
+		} else if errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.EINVAL) {
+			err = nil // the device just took the folder away, with the last file in it: macOS says either
+		}
 	}
+	d.w.t.Fatal("cannot write ", rel, ": ", err)
 }
 
 // read is the text of a file, "" for none.
@@ -388,9 +397,12 @@ func (d *device) texts() map[string]string {
 				return nil
 			}
 			if err == nil && e.Type().IsRegular() {
-				var b []byte
-				b, err = os.ReadFile(p)
+				b, err := os.ReadFile(p)
+				if errors.Is(err, fs.ErrNotExist) {
+					return nil // the device took it away meanwhile
+				}
 				out[strings.TrimPrefix(p, d.path("")+"/")] = string(b)
+				return err
 			}
 			return err
 		})
@@ -550,7 +562,7 @@ func (w *world) settled(devices ...*device) string {
 			}
 		}
 		for p := range want[d] {
-			if _, ok := texts[p]; !ok {
+			if _, ok := texts[p]; !ok && !(d.kind == contract.DeviceMachine && d.gone[p]) { // of a pack: a delete there is its own (data.md §4.3)
 				bad = append(bad, fmt.Sprintf("%s lacks %s", d.name(), p))
 			}
 		}

@@ -169,7 +169,8 @@
       "properties": {
         "missing": { "type": "array", "items": { "$ref": "common.json#/$defs/Sha256" } },
         "room": { "$ref": "common.json#/$defs/Bytes", "description": "what uploads that can wait may still store; absent from an older router (files-api.md §5)" },
-        "roomNow": { "$ref": "common.json#/$defs/Bytes", "description": "the same for uploads that cannot wait" }
+        "roomNow": { "$ref": "common.json#/$defs/Bytes", "description": "the same for uploads that cannot wait" },
+        "roomBig": { "$ref": "common.json#/$defs/Bytes", "description": "what the contents of big files may still take: bigFilesPercent of the budget, less all that is stored" }
       },
       "unevaluatedProperties": false
     },

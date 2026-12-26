@@ -16,6 +16,7 @@ import (
 type Storage interface {
 	contract.Storage
 	contract.RoomTeller
+	contract.BigRoomTeller
 	sync.BlobBatchGetter
 	// Hold is the device's one hold of uploads that can wait (sync.HoldOf).
 	Hold() *pace.Hold
@@ -30,6 +31,9 @@ type Storage interface {
 type Meter struct {
 	Storage
 	bytes atomic.Int64 // of everybody who works through it
+	// Big, if any, are the bytes of big files that moved or that a look at them read, since the start: they go past the router
+	// (data-moves.md §1). Set before the first use.
+	Big func() int64
 
 	mu gosync.Mutex
 	// sent is how far the blobs of uploads that failed got: the same bytes sent again are no progress.
@@ -38,6 +42,16 @@ type Meter struct {
 
 // NewMeter wraps s.
 func NewMeter(s Storage) *Meter { return &Meter{Storage: s, sent: map[string]int64{}} }
+
+func (m *Meter) big() int64 {
+	if m.Big == nil {
+		return 0
+	}
+	return m.Big()
+}
+
+// all are the bytes that tell whether something still gets through.
+func (m *Meter) all() int64 { return m.bytes.Load() + m.big() }
 
 // count is what one Flush did: its context carries it.
 type count struct {

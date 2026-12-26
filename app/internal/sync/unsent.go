@@ -31,6 +31,9 @@ func (e *engine) noteUnsent(out *scanOut, changes []change) {
 			e.unsent[p] = contract.UnsentFile{Path: p, Bytes: it.st.Size, Moving: true}
 		}
 	}
+	for p, it := range out.big {
+		e.unsent[p] = contract.UnsentFile{Path: p, Bytes: it.st.Size}
+	}
 	for _, f := range out.never {
 		e.unsent[f.Path] = f
 	}
@@ -78,6 +81,13 @@ func (s *Syncer) Unsent(ns string) ([]contract.UnsentFile, bool) {
 		return nil, false
 	}
 	e.mu.Lock()
-	defer e.mu.Unlock()
-	return slices.Collect(maps.Values(e.unsent)), e.st.whole
+	files, whole := slices.Collect(maps.Values(e.unsent)), e.st.whole
+	e.mu.Unlock()
+	if d := s.deps.Data; d != nil {
+		files = slices.DeleteFunc(files, func(f contract.UnsentFile) bool {
+			_, big := d.Has(ns, f.Path) // the router has heard of it since
+			return big && !f.Held
+		})
+	}
+	return files, whole
 }

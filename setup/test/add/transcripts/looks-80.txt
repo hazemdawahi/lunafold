@@ -159,6 +159,7 @@
     Starting Lunafold on build-box, a few seconds
     Waiting for build-box in your hub. This takes about 1 min
   ✓ build-box is connected to your hub.
+    Getting build-box ready for big files, a few seconds
 
   Sign in to Claude on build-box
     (the agent's own sign-in)
@@ -183,6 +184,7 @@
     Starting Lunafold on build-box, a few seconds
     Waiting for build-box in your hub. This takes about 1 min
   ✓ build-box is connected to your hub.
+    Getting build-box ready for big files, a few seconds
 
   Sign in to Claude on build-box
     (the agent's own sign-in)
@@ -208,6 +210,7 @@
     Starting Lunafold on build-box, a few seconds
     Waiting for build-box in your hub. This takes about 1 min
   ✓ build-box is connected to your hub.
+    Getting build-box ready for big files, a few seconds
 
   Sign in to Claude on build-box
     (the agent's own sign-in)
@@ -232,6 +235,8 @@
   Sign in to Claude on build-box
     (the agent's own sign-in)
     Waiting for your hub to see the sign-in, a few seconds
+    Getting build-box ready for big files, a few seconds
+    Waiting for your hub to see the sign-in, a few seconds
 
   ○ ●  Full moon: build-box is connected, in 48 s.
   Next: start a session on your phone and pick build-box.
@@ -248,6 +253,7 @@
     Starting Lunafold on build-box, a few seconds
     Waiting for build-box in your hub. This takes about 1 min
   ✓ build-box is connected to your hub.
+    Getting build-box ready for big files, a few seconds
 
   Sign in to Claude on build-box
     (the agent's own sign-in)
@@ -268,6 +274,7 @@
     Starting Lunafold on build-box, a few seconds
     Waiting for build-box in your hub. This takes about 1 min
   ✓ build-box is connected to your hub.
+    Getting build-box ready for big files, a few seconds
 
   Sign in to Claude on build-box
     (the agent's own sign-in)
@@ -288,6 +295,7 @@
     Starting Lunafold on build-box, a few seconds
     Waiting for build-box in your hub. This takes about 1 min
   ✓ build-box is connected to your hub.
+    Getting build-box ready for big files, a few seconds
 
   Sign in to Claude on build-box
     (the agent's own sign-in)
@@ -311,6 +319,7 @@
     Starting Lunafold on build-box, a few seconds
     Waiting for build-box in your hub. This takes about 1 min
   ✓ build-box is connected to your hub.
+    Getting build-box ready for big files, a few seconds
 
   Sign in to Claude on build-box
     (the agent's own sign-in)

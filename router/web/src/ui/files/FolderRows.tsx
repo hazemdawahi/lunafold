@@ -2,15 +2,18 @@ import { useRef, type ComponentProps } from "react";
 import { Lock as LockIcon, ShieldCheck } from "lucide-react";
 import { isProtectedIn } from "../../contract.ts";
 import { changedTwice, lockWords } from "../../files/fileWords.ts";
+import { pathOf, type ListRow } from "../../files/bigRows.ts";
 import type { FolderRow } from "../../files/folder.ts";
 import { baseName } from "../../files/paths.ts";
 import { DOT, formatBytes, relativeTime } from "../../lib/format.ts";
 import { RemoteText } from "../../render/remoteText.tsx";
+import { useMachines } from "../../state/machines.ts";
 import { SOON, useGlide } from "../home/motion.tsx";
 import { BY, CHANGED, ColumnNames, SIZE } from "../projects/columns.tsx";
 import { PRESS_ROW, QUIET, ROW_SIDES, ROW_TEXT, ROWS } from "../projects/look.ts";
 import { href } from "../router.ts";
 import { Sentence } from "../shared/Lines.tsx";
+import { bigHref, BigRowInside } from "./BigFile.tsx";
 import { entryIcon } from "./parts.tsx";
 import { cn } from "@/lib/utils";
 
@@ -21,6 +24,13 @@ import { cn } from "@/lib/utils";
 function Cell({ className, ...props }: ComponentProps<"span">) {
   return <span className={cn(QUIET, "truncate group-aria-[current=true]:text-foreground/75", className)} {...props} />;
 }
+
+/** What every row is: one link, as high as its lines or its columns need. */
+const ROW = cn(
+  PRESS_ROW,
+  ROW_SIDES,
+  "group flex min-h-[58px] items-center gap-3 py-2 aria-[current=true]:bg-accent @2xl/page:min-h-11 @2xl/page:flex-wrap @2xl/page:content-center @2xl/page:items-baseline",
+);
 
 /**
  * The rows of a longer folder that are out of sight are drawn when they come near: a way in or back is one short frame
@@ -42,13 +52,7 @@ function Row({ ns, row: { entry: e, copies, lock }, now, caseInsensitive, open, 
       data-part={glides ? e.path : undefined}
       href={isDir ? href(["files", ns], { path: e.path }) : href(["file", ns], { path: e.path })}
       aria-current={open ? "true" : undefined}
-      className={cn(
-        PRESS_ROW,
-        ROW_SIDES,
-        "group flex min-h-[58px] items-center gap-3 py-2 aria-[current=true]:bg-accent @2xl/page:min-h-11 @2xl/page:flex-wrap @2xl/page:content-center @2xl/page:items-baseline",
-        fresh && SOON,
-        !glides && (isDir ? UNSEEN : UNSEEN_FILE),
-      )}
+      className={cn(ROW, fresh && SOON, !glides && (isDir ? UNSEEN : UNSEEN_FILE))}
     >
       <Icon aria-hidden="true" strokeWidth={1.8} className={cn("size-5 shrink-0 self-center", isDir ? "fill-accent text-foreground/85" : "text-muted-foreground")} />
       <span className="min-w-0 flex-1">
@@ -122,26 +126,42 @@ function useFresh(keys: readonly string[]): ReadonlySet<string> {
 /** The rows of a longer folder stand at their new places at once: so many at the same time are no smooth motion. */
 const GLIDE_MAX = 80;
 
-export function FolderRows({ ns, rows, now, caseInsensitive, openPath }: { ns: string; rows: readonly FolderRow[]; now: number; caseInsensitive: boolean; openPath: string | null }) {
-  const fresh = useFresh(rows.map((r) => r.entry.path));
+export function FolderRows({ ns, rows, now, caseInsensitive, openPath }: { ns: string; rows: readonly ListRow[]; now: number; caseInsensitive: boolean; openPath: string | null }) {
+  const fresh = useFresh(rows.map(pathOf));
   // A file that comes or goes while one looks: the others make room for it, or close up.
   const { list } = useGlide<HTMLDivElement>();
+  const machines = useMachines();
+  const glides = rows.length <= GLIDE_MAX;
   return (
     <div data-slot="file-list" className={ROWS}>
       <ColumnNames />
       <div ref={list} data-slot="file-rows" className="relative flex flex-col">
-        {rows.map((row) => (
-          <Row
-            key={row.entry.path}
-            ns={ns}
-            row={row}
-            now={now}
-            caseInsensitive={caseInsensitive}
-            open={row.entry.path === openPath || row.copies.some((c) => c.path === openPath)}
-            fresh={fresh.has(row.entry.path)}
-            glides={rows.length <= GLIDE_MAX}
-          />
-        ))}
+        {rows.map((row) =>
+          "entry" in row ? (
+            <Row
+              key={row.entry.path}
+              ns={ns}
+              row={row}
+              now={now}
+              caseInsensitive={caseInsensitive}
+              open={row.entry.path === openPath || row.copies.some((c) => c.path === openPath)}
+              fresh={fresh.has(row.entry.path)}
+              glides={glides}
+            />
+          ) : (
+            <a
+              key={row.path}
+              data-slot="file-row"
+              data-kind={row.folder ? "dir" : "file"}
+              data-part={glides ? row.path : undefined}
+              href={bigHref(ns, row)}
+              aria-current={row.path === openPath ? "true" : undefined}
+              className={cn(ROW, fresh.has(row.path) && SOON, !glides && (row.line ? UNSEEN_FILE : UNSEEN))}
+            >
+              <BigRowInside row={row} machines={machines} />
+            </a>
+          ),
+        )}
       </div>
     </div>
   );

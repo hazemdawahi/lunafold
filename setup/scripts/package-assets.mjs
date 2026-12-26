@@ -5,6 +5,7 @@
 //   assets/router/web/         the web page build (Worker static assets)
 //   assets/deploy/install.sh   deploy/install.sh, streamed over SSH and hashed into the one-liner (machine.md §6)
 //   assets/deploy/gpu.sh       deploy/gpu.sh, with which `add` looks for a GPU over SSH (machine.md §6.7)
+//   assets/deploy/data-key.sh  deploy/data-key.sh, with which a server gets Lunafold's key for big files (data-moves.md §10)
 //   assets/acp/                machine/acp/package.json and package-lock.json, which setup installs the adapter from
 //                              on the Mac as the machine does (agents.md §2.1)
 //   assets/wrangler/           setup/wrangler/, which setup installs Cloudflare's tool from (config.md §7)
@@ -31,6 +32,7 @@ const { values } = parseArgs({
     entry: { type: "string", default: "index.js" },
     "install-sh": { type: "string", default: resolve(repoRoot, "deploy", "install.sh") },
     "gpu-sh": { type: "string", default: resolve(repoRoot, "deploy", "gpu.sh") },
+    "data-key-sh": { type: "string", default: resolve(repoRoot, "deploy", "data-key.sh") },
     acp: { type: "string", default: resolve(repoRoot, "machine", "acp") },
     wrangler: { type: "string", default: resolve(setupRoot, "wrangler") },
     out: { type: "string", default: resolve(setupRoot, "assets") },
@@ -41,6 +43,7 @@ const routerDist = resolve(values["router-dist"]);
 const webDist = resolve(values["web-dist"]);
 const installSh = resolve(values["install-sh"]);
 const gpuSh = resolve(values["gpu-sh"]);
+const dataKeySh = resolve(values["data-key-sh"]);
 const acp = resolve(values.acp);
 const wrangler = resolve(values.wrangler);
 const out = resolve(values.out);
@@ -57,6 +60,7 @@ for (const required of ["index.html", "_headers"]) {
 }
 if (!existsSync(installSh) || !readFileSync(installSh, "utf8").startsWith("#!/bin/sh")) fail(`${installSh} is not install.sh`);
 if (!existsSync(gpuSh) || !readFileSync(gpuSh, "utf8").startsWith("#!/bin/sh")) fail(`${gpuSh} is not gpu.sh`);
+if (!existsSync(dataKeySh) || !readFileSync(dataKeySh, "utf8").startsWith("#!/bin/sh")) fail(`${dataKeySh} is not data-key.sh`);
 const json = (path) => {
   try {
     return JSON.parse(readFileSync(path, "utf8"));
@@ -82,6 +86,7 @@ cpSync(join(routerDist, entry), join(out, "router", "worker.js"));
 cpSync(webDist, join(out, "router", "web"), { recursive: true });
 cpSync(installSh, join(out, "deploy", "install.sh"));
 cpSync(gpuSh, join(out, "deploy", "gpu.sh"));
+cpSync(dataKeySh, join(out, "deploy", "data-key.sh"));
 for (const f of ["package.json", "package-lock.json"]) cpSync(join(acp, f), join(out, "acp", f));
 for (const f of ["package.json", "package-lock.json", "workerd/package.json", "workerd/index.js", "sharp/package.json"]) {
   cpSync(join(wrangler, f), join(out, "wrangler", f));

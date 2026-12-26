@@ -59,6 +59,7 @@
         "deviceName": { "type": "string" },
         "committedAt": { "$ref": "common.json#/$defs/TimestampMs" },
         "conflictOf": { "anyOf": [ { "$ref": "#/$defs/ConflictOf" }, { "type": "null" } ] },
+        "data": { "const": true, "description": "the router's answers only: the file is a big file by now (data-moves.md §4.5), and this entry stays as it was for devices that do not know those. A device with the capability data leaves it alone" },
         "neverSyncOverride": { "const": true, "description": "a laptop committed this never-synced-list path under its per-space override (state.md §10.3)" },
         "bytesFrom": { "$ref": "common.json#/$defs/WriterId", "description": "whose bytes these are, when the writer only renamed, copied or touched the file (state.md §4.1)" }
       },
@@ -122,6 +123,7 @@
         "mtimeMs": { "type": "integer" },
         "target": { "type": "string", "minLength": 1 },
         "conflictOf": { "$ref": "#/$defs/ConflictOf" },
+        "fromData": { "type": "integer", "minimum": 1, "description": "the file was a big file until now, at this version (data.md §4.1): with this commit it is an ordinary one again (data-moves.md §4.5)" },
         "neverSyncOverride": { "const": true, "description": "laptops only: the path is on the never-synced list and allowed by this laptop's per-space override (state.md §10.3)" },
         "bytesFrom": { "$ref": "common.json#/$defs/WriterId", "description": "the other writer whose bytes these are, when this device only renamed, copied or touched the file (state.md §4.1)" }
       },
@@ -141,6 +143,7 @@
         "path": { "$ref": "common.json#/$defs/RelPath" },
         "base": { "$ref": "#/$defs/Base" },
         "mtimeMs": { "type": "integer" },
+        "fromData": { "type": "integer", "minimum": 1, "description": "a big file was at this path until now, at this version (data.md §4.1): with this commit the folder takes its place (data-moves.md §4.5)" },
         "movedFrom": { "$ref": "common.json#/$defs/RelPath", "description": "the path this folder had before it was renamed or moved, on the device's disk or by a WebDAV MOVE in parts; the projects in it keep their ids by this (state.md §4.1, §17.2)" },
         "movedFromVersion": { "type": "integer", "minimum": 1, "description": "the version of this folder's entry at movedFrom, as the device knew it: when another entry is there by now, movedFrom does not count; absent: the folder that is there now" },
         "seenSeq": { "$ref": "common.json#/$defs/Seq", "description": "with movedFrom: the namespace seq the device had applied; a folder in this one that another writer wrote after it did not move with it" }
@@ -448,7 +451,9 @@
         "neverSyncedExceptions": { "$ref": "#/$defs/PathPatternList" },
         "copyEnding": { "type": "string", "format": "regex", "description": "what a conflict copy (§8), a file manager, a browser, an editor or a person adds to the name of a copy, matched without regard to case; groups 1 and 2 are the name it is a copy of (§10.3)" },
         "protected": { "$ref": "#/$defs/PathPatternList" },
-        "protectedExceptions": { "$ref": "#/$defs/PathPatternList" }
+        "protectedExceptions": { "$ref": "#/$defs/PathPatternList" },
+        "private": { "$ref": "#/$defs/PathPatternList", "description": "below a data folder that git ignores, these stay on their device (data.md §2.1, row 7); only devices use it" },
+        "privateExceptions": { "$ref": "#/$defs/PathPatternList" }
       },
       "unevaluatedProperties": false
     },

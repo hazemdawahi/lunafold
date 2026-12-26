@@ -3,6 +3,7 @@ package fakes
 import (
 	"cmp"
 	"context"
+	"errors"
 	"maps"
 	"slices"
 	"strings"
@@ -273,6 +274,8 @@ func (d *DataMember) say(c contract.DataChange) contract.DataAnswer {
 	}
 	if err != nil {
 		a.Error = &contract.DataAnswerError{Code: contract.CodeOf(err), Message: err.Error()}
+		var e *contract.Error
+		a.Older = errors.As(err, &e) && e.Details["older"] == true
 	}
 	return a
 }
@@ -307,7 +310,7 @@ func (d *DataMember) Hold(_ context.Context, h contract.DataHold) (r contract.Da
 			held := d.m.Hub.Holders(h.SpaceID, v.Path)[d.id]
 			switch made := d.m.made[dataMade{k, v.Version}]; {
 			case v.Version > set.Version, made != v.ManifestID, // its storage went back
-				v.Version < set.Version && (d.m.lost(set) || set.ManifestID == v.ManifestID),
+				d.m.Hub.deletedAlone(k), v.Version < set.Version && set.DeletedAt == nil && (d.m.lost(set) || set.ManifestID == v.ManifestID),
 				v.Version < held && held == set.Version && set.Home == d.id: // it made that version and did not hear so
 				r.Unknown = append(r.Unknown, v.Path)
 				d.unknown[k] = v
@@ -383,7 +386,7 @@ func (h *DataHub) ended(spaceID string) {
 		if k.spaceID == spaceID && len(rec.held) == 0 && rec.set.DeletedAt == nil {
 			at := h.clock.Now().UnixMilli()
 			rec.set.Version++
-			rec.set.ChangedAt, rec.set.DeletedAt = at, &at
+			rec.set.ChangedAt, rec.set.DeletedAt, rec.alone = at, &at, true
 		}
 	}
 }

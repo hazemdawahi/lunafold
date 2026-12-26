@@ -7,7 +7,6 @@ import (
 	"net"
 	"net/netip"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -15,6 +14,7 @@ import (
 	"time"
 
 	"github.com/hazemdawahi/lunafold/app/internal/contract"
+	"github.com/hazemdawahi/lunafold/app/internal/runtime/datapipe"
 )
 
 // The files of a machine's folder that this package reads (data.md §6.2).
@@ -73,17 +73,10 @@ func (e *NoPath) Error() string {
 
 func (e *NoPath) Unwrap() error { return e.Err }
 
-// SSHAddress is where the owner's ssh goes for target, by its own configuration. It connects to nothing. args are the
-// options that the owner's session has too.
-func SSHAddress(ctx context.Context, target string, args ...string) (Address, error) {
-	cmd := exec.CommandContext(ctx, "ssh", append(append([]string{"-G"}, args...), "--", target)...)
-	cmd.WaitDelay = time.Second
-	out, err := cmd.Output()
-	if err != nil {
-		return Address{}, err
-	}
+// SSHAddress reads what `ssh -G` said of the owner's server: where his ssh goes, by his own configuration.
+func SSHAddress(said string) Address {
 	a := Address{Straight: true}
-	for line := range strings.Lines(string(out)) {
+	for line := range strings.Lines(said) {
 		key, value, _ := strings.Cut(strings.TrimSpace(line), " ")
 		switch key {
 		case "hostname":
@@ -96,7 +89,7 @@ func SSHAddress(ctx context.Context, target string, args ...string) (Address, er
 			a.Straight = a.Straight && value == "none"
 		}
 	}
-	return a, nil
+	return a
 }
 
 // OwnNetwork reports whether host is in the network that this computer is in now, so that no provider counts the bytes: its
@@ -134,7 +127,8 @@ func isTunnel(name string) bool {
 		func(kind string) bool { return strings.HasPrefix(name, kind) })
 }
 
-// Links are the machines that this computer has a key for that worked, for its report (data-moves.md §3.4).
+// Links are the machines that this computer has a key for that worked, for its report (data-moves.md §3.4). One that refused it
+// lately is not among them, so its files take another way.
 func Links(dir string) ([]contract.DataReach, error) {
 	entries, err := os.ReadDir(dir)
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
@@ -145,7 +139,8 @@ func Links(dir string) ([]contract.DataReach, error) {
 		if !contract.IsDeviceID(e.Name()) {
 			continue
 		}
-		if where, ok := address(filepath.Join(dir, e.Name())); ok {
+		folder := filepath.Join(dir, e.Name())
+		if where, ok := address(folder); ok && !(datapipe.Host{Dir: folder}).Refused(time.Now()) {
 			host, _, _ := strings.Cut(where, "\n")
 			links = append(links, contract.DataReach{DeviceID: e.Name(), OwnNetwork: OwnNetwork(host)})
 		}
@@ -162,6 +157,26 @@ func address(folder string) (string, bool) {
 	_, rest, ok := strings.Cut(string(config), "HostName ")
 	where, _, ends := strings.Cut(rest, "  HostKeyAlias ")
 	return where, ok && ends
+}
+
+// Folders are the machines that this computer has a folder for, also one that leads nowhere any more. Each has the address in
+// its config as the owner's ssh takes it, "" where there is none.
+func Folders(dir string) (map[string]string, error) {
+	entries, err := os.ReadDir(dir)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	all := map[string]string{}
+	for _, e := range entries {
+		if contract.IsDeviceID(e.Name()) {
+			where, _ := address(filepath.Join(dir, e.Name()))
+			all[e.Name()] = ""
+			if f := strings.Fields(where); len(f) == 5 && f[1] == "Port" && f[3] == "User" {
+				all[e.Name()] = "ssh://" + f[4] + "@" + net.JoinHostPort(f[0], f[2])
+			}
+		}
+	}
+	return all, err
 }
 
 // Disconnect takes the line off the host and this computer's folder away. The folder goes in any case, and then the line of a

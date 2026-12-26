@@ -136,6 +136,8 @@ export function mapFilesError(err: FilesError, m: MapContext): DavError {
     case "dir_not_empty":
       return new DavError(409, readable(err));
     case "conflict":
+      // Reading the file again would not help here (data-moves.md §4.5).
+      if (JSON.stringify(err.details ?? null).includes('"data":true')) return new DavError(409, "This is a big file now. Lunafold keeps it on your machines, and it changes there.");
       return m.explicitBase ? preconditionFailed("The resource changed since the version the request names.") : new DavError(409, readable(err));
     case "precondition_failed":
       return preconditionFailed();

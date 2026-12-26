@@ -119,11 +119,13 @@ describe.each(STORES)("with its files in: %s", (store) => {
     await becomes(store);
     const absent = "f".repeat(64);
     const ask = (who: Who, headers = {}) => ok(call("POST", "/v1/blobs/missing", who, { sha256s: [absent] }, headers));
-    const { wait, now } = LIMITS[store];
-    for (const [stored, room, roomNow] of [[0, wait, now], [wait - 1, 1, KEPT + 1], [wait, 0, KEPT], [now - 1, 0, 1], [now, 0, 0], [now + 5, 0, 0]] as const) {
+    const { wait, now, page } = LIMITS[store];
+    // Big files stay under half of the budget, whoever stored the rest.
+    const big = (stored: number) => Math.max(0, page / 2 - stored);
+    for (const [stored, room, roomNow] of [[0, wait, now], [page / 2 - 1, wait - page / 2 + 1, now - page / 2 + 1], [wait - 1, 1, KEPT + 1], [wait, 0, KEPT], [now - 1, 0, 1], [now, 0, 0], [now + 5, 0, 0]] as const) {
       await fill(stored);
-      expect(await ask(laptop())).toEqual({ missing: [absent], room, roomNow });
-      expect(await ask(laptop(), WAIT)).toEqual({ missing: [absent], room, roomNow });
+      expect(await ask(laptop())).toEqual({ missing: [absent], room, roomNow, roomBig: big(stored) });
+      expect(await ask(laptop(), WAIT)).toEqual({ missing: [absent], room, roomNow, roomBig: big(stored) });
       // Full is a hub that takes nothing more from a device.
       expect((await status()).storage.full).toBe(roomNow === 0 ? true : undefined);
     }

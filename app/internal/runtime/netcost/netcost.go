@@ -1,7 +1,5 @@
 // Package netcost knows whether the network of this computer costs money, as its system says it (contracts/data-moves.md
 // §10). Where the system cannot say, it costs nothing.
-//
-// Not switched on: nothing calls it yet.
 package netcost
 
 import (

@@ -183,6 +183,21 @@ func sentAgain(content []contract.PromptContentBlock, old []string) []contract.P
 	return append(slices.Clone(content), contract.TextBlock(contract.SentAgainText+contract.OldFilesText(old)))
 }
 
+// withComing is the message content with the sentence about big files that are on their way, where sentAgain has its own.
+func withComing(content []contract.PromptContentBlock, coming string) []contract.PromptContentBlock {
+	n := len(content)
+	switch {
+	case coming == "":
+		return content
+	case n > 0 && isCommand(promptText(content[n-1:])):
+		return append(slices.Clone(content[:n-1]), contract.TextBlock(promptText(content[n-1:])+coming))
+	}
+	return append(slices.Clone(content), contract.TextBlock(strings.TrimSpace(coming)))
+}
+
+// comingStart is how the sentence of withComing begins, whatever files it names.
+var comingStart, _, _ = strings.Cut(strings.TrimSpace(contract.ComingFilesText([]contract.ComingFile{{}})), ":")
+
 // terminalText is sentAgain for a terminal, whose claude takes one text.
 func terminalText(content []contract.PromptContentBlock, old []string) string {
 	text, gap := promptText(content), "\n\n"
@@ -204,12 +219,15 @@ type userRecord struct {
 }
 
 // holds reports whether the record is the message content: as the owner sent it, with the sentence of a message that is
-// sent again, whatever files that one named, or as an agent notes a command ("/review ..."), in a form of its own that
+// sent again or that comes after a move, whatever files that one named, or as an agent notes a command ("/review ..."), in a form of its own that
 // names it.
 func (u userRecord) holds(content []contract.PromptContentBlock) bool {
 	text, got := strings.TrimSpace(promptText(content)), strings.TrimSpace(u.text)
 	if got == text || strings.HasPrefix(got, strings.TrimSpace(promptText(sentAgain(content, nil)))) ||
 		strings.HasPrefix(got, strings.TrimSpace(terminalText(content, nil))) {
+		return true
+	}
+	if rest, ok := strings.CutPrefix(got, text); ok && strings.HasPrefix(strings.TrimSpace(rest), comingStart) {
 		return true
 	}
 	return isCommand(text) && strings.Contains(got, strings.Fields(text)[0])

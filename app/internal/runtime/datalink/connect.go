@@ -89,6 +89,13 @@ func Connect(ctx context.Context, o Options) (contract.DataReach, error) {
 	return contract.DataReach{}, no
 }
 
+// Works reports whether the way that this computer has to a machine still leads to its runner.
+func Works(ctx context.Context, o Options) bool {
+	folder := filepath.Join(o.Dir, o.MachineID)
+	_, there := address(folder)
+	return there && contract.IsDeviceID(o.MachineID) && tryOnce(ctx, datapipe.Host{Dir: folder}, o.LaptopID, o.MachineID) == nil
+}
+
 // noPath gives an error that has no word yet its word: what cannot stand in ssh's config is the address, and the rest are
 // files of this computer.
 func noPath(err error) *NoPath {

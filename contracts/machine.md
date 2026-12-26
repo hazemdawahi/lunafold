@@ -746,8 +746,11 @@ volume and machine elsewhere is not done in v1 (CR-38, DECISIONS.md).
   container's removal and its three volumes. So it does on a computer that joined and added one (§6.7), where it names
   nothing else to delete. On the one that set the hub up it also names, for a server at AWS or Azure, what its start key
   left there (power.md §8.1). The key can be another computer's work: then the hub's word counts, while it answers.
-- Big files (data.md §6, not switched on): a laptop's data pipe is `ssh` to this host with a key that may only run
-  `docker exec -i <container> lunafold runner data-pipe`. install.sh does not write that key's line yet.
+- Big files (data.md §6): a laptop's data pipe is `ssh` to this host with a key that may only run
+  `docker exec -i <container> lunafold runner data-pipe`. The laptop that adds the server writes that key's line over the
+  owner's own SSH session, once install.sh is done (data-moves.md §10). `uninstall` on that laptop takes it away. When
+  the owner removes the server on the page, the laptop deletes its half of the key, and the line stays and opens nothing.
+  A server added with the pasted line has none, and what the hub cannot carry stays where it is.
 - Router view: the owner stops and starts it (power.md §11, §12, §14, modes.md §8.1), where there is a way for both.
   Without one it is always on: `409 machine_always_on`. Resize → `501 not_supported`; `machine.state` follows its power,
   and while that is `on` it is `starting` while the connected runner is setting up, `ready` after, else `offline`

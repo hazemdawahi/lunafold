@@ -1,7 +1,6 @@
 package engine
 
 import (
-	"cmp"
 	"context"
 	"encoding/json"
 	"maps"
@@ -811,7 +810,8 @@ func (e *Engine) syncStatus() contract.DeviceSyncStatus {
 	first := len(syncOrder) - 1
 	for i := range out.Namespaces {
 		ns := &out.Namespaces[i]
-		ns.State = cmp.Or(ns.State, contract.SyncSyncing) // nobody said that it is level
+		up, down := e.movingBig(ns.Namespace)
+		ns.State = withBig(ns.State, up+down) // its counts are the file sync's alone: the router compares them with appliedSeq
 		if n := slices.Index(syncOrder, ns.State); n >= 0 {
 			first = min(first, n)
 		}
@@ -832,6 +832,21 @@ func (e *Engine) AgentFiles() []contract.NamespaceSyncStatus {
 	return out
 }
 
+func (e *Engine) movingBig(spaceID string) (up, down int) {
+	if e.d.MovingBig == nil {
+		return 0, 0
+	}
+	return e.d.MovingBig(spaceID)
+}
+
+// withBig is the state of a folder of which so many big files are on their way: it is not level. Nor is one of which nobody said so.
+func withBig(st contract.SyncState, moving int) contract.SyncState {
+	if st == "" || st == contract.SyncIdle && moving > 0 {
+		return contract.SyncSyncing
+	}
+	return st
+}
+
 // Awake reports the laptop's presence claim.
 func (e *Engine) Awake() bool {
 	e.mu.Lock()
@@ -839,7 +854,8 @@ func (e *Engine) Awake() bool {
 	return e.awake
 }
 
-// SpaceStatus maps sync status to DaemonStatus spaces. One that the file sync does not know yet is being looked through.
+// SpaceStatus maps sync status to DaemonStatus spaces. One that the file sync does not know yet is being looked through. Big files
+// on their way count with the others.
 func (e *Engine) SpaceStatus() []contract.DaemonSpaceStatus {
 	byNS := map[string]contract.NamespaceSyncStatus{}
 	if e.d.Syncer != nil {
@@ -850,8 +866,9 @@ func (e *Engine) SpaceStatus() []contract.DaemonSpaceStatus {
 	out := []contract.DaemonSpaceStatus{}
 	for _, sp := range e.spaces() {
 		ns := byNS[sp.SpaceID]
-		out = append(out, contract.DaemonSpaceStatus{SpaceID: sp.SpaceID, Path: sp.Path, State: cmp.Or(ns.State, contract.SyncSyncing),
-			PendingUploads: ns.PendingUploads, PendingDownloads: ns.PendingDownloads, LastSyncAt: ns.LastSyncAt, Waiting: ns.Waiting,
+		up, down := e.movingBig(sp.SpaceID)
+		out = append(out, contract.DaemonSpaceStatus{SpaceID: sp.SpaceID, Path: sp.Path, State: withBig(ns.State, up+down),
+			PendingUploads: ns.PendingUploads + int64(up), PendingDownloads: ns.PendingDownloads + int64(down), LastSyncAt: ns.LastSyncAt, Waiting: ns.Waiting,
 			LastError: ns.LastError, SyncDetails: ns.SyncDetails})
 	}
 	return out

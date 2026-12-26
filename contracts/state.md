@@ -255,7 +255,8 @@ the first copy, or `uploadConcurrency` × `blobBatchMaxCount` contents of it.
 **A project goes whole or waits whole.** Before the first byte the device asks which of its contents the router lacks
 (§2.2), and compares their size, with `blobOverheadBytes` for each, to `room`; for one that cannot wait, to `roomNow`.
 One that is larger waits, and a smaller, older one passes it. One whose contents the router has already goes in any
-case. All contents go up before the first commit, each small file as it is right before its request; a larger one that
+case. **Its big files do not hold it:** those that only the router's room makes ordinary ones (data.md §2.1) are left out of a
+project that does not fit with them, and the data layer has them. All contents go up before the first commit, each small file as it is right before its request; a larger one that
 changed meanwhile comes right after the project (§4.1). So the other machines see a project once all of it is there, and
 none of it when the room or the day ends in the middle. A delete whose content goes up in a project that waits (a file
 moved there) waits with it. The first copy of the setup goes the same way.
@@ -268,6 +269,9 @@ that heard a `room` before asks for one content first: every answer tells the ro
 error, and it is asked again after the same times, not at every pass. What was refused stays pending in both cases, and
 a delete keeps its place behind it: else a file that moved would be gone on the other machines. After a wait the check
 of §2.2 runs again before the commit (`blobRecheckAfterMs`).
+
+**A `507` for a file that is data without room** (data.md §2.1) is its answer: that file goes to the data layer, and the other
+changes of its commit go on.
 
 **What waits** is in the device's status (stream.md §7.6, `waiting`), and what of a session is on this device alone in
 its registration (stream.md §7.5, `behind`). On a server it is in the `pendingPaths` of a release too (handoff.md §2.1), a
@@ -294,6 +298,7 @@ makes a first copy wait.
 | `bytesFrom` | string | no | whose bytes these are, when the writer only renamed, copied or touched the file (§4.1); a writer as in `deviceId` |
 | `committedAt` | integer | yes | |
 | `conflictOf` | {`path`, `deviceName`, `at`}\|null | yes | set when this entry is a conflict copy (§8) |
+| `data` | `true` | no | the file is a big one now, and this entry is what it was before: a device that knows big files leaves the path alone (data-moves.md §4.5). The router says it as it is at the time of the answer, and stores it nowhere |
 
 - **Directories are explicit entries** (empty folders and MKCOL exist). The root `""` is implicit: never stored, never
   changed; `stat("")` returns a synthetic `dir` entry with `version` = `headSeq`.
@@ -327,8 +332,8 @@ Change (discriminated by `op`):
 
 | `op` | Fields | Semantics |
 |---|---|---|
-| `put` | `path`, `base`, `kind` (`file`\|`symlink`), `size`, `chunks` (file), `crc32` (file), `contentId`, `exec` (default false), `mtimeMs`, `target` (symlink), `conflictOf` (optional), `neverSyncOverride` (optional `true`, laptops only, §10.3), `bytesFrom` (optional, see "Whose bytes a version has" below) | create or replace a file or symlink; replacing a `dir` → `409 conflict` |
-| `mkdir` | `path`, `base`, `mtimeMs`, `movedFrom` (optional path), `movedFromVersion` and `seenSeq` (optional, only with `movedFrom`) | create a directory, or with the `version` of a directory that is there write its entry again. `movedFrom`: where this folder was before it was renamed or moved, `movedFromVersion`: the version of its entry there, and `seenSeq`: the namespace seq the writer had applied (see "Folders that moved" below) |
+| `put` | `path`, `base`, `kind` (`file`\|`symlink`), `size`, `chunks` (file), `crc32` (file), `contentId`, `exec` (default false), `mtimeMs`, `target` (symlink), `conflictOf` (optional), `neverSyncOverride` (optional `true`, laptops only, §10.3), `fromData` (optional integer ≥ 1, devices only: the file was a big one until now, at this version, data-moves.md §4.5), `bytesFrom` (optional, see "Whose bytes a version has" below) | create or replace a file or symlink; replacing a `dir` → `409 conflict` |
+| `mkdir` | `path`, `base`, `mtimeMs`, `fromData` (as for `put`: a big file was at this path until now), `movedFrom` (optional path), `movedFromVersion` and `seenSeq` (optional, only with `movedFrom`) | create a directory, or with the `version` of a directory that is there write its entry again. `movedFrom`: where this folder was before it was renamed or moved, `movedFromVersion`: the version of its entry there, and `seenSeq`: the namespace seq the writer had applied (see "Folders that moved" below) |
 | `delete` | `path`, `base`, `recursive` (default false), `seenSeq` (optional integer ≥ 0, read with `recursive: true` only) | delete; a non-empty directory needs `recursive: true` → else `409 dir_not_empty`. With `seenSeq` a recursive delete leaves what was written after that seq (see "Folder deletes" below) |
 | `move` | `from`, `to`, `base` (on `from`), `toBase` (on `to`, default `{absent: true}`), `mtimeMs` (optional) | atomic rename of a file, symlink or whole directory subtree; dead properties move with entries; locks on the old paths are dropped. If `to` exists and `toBase` is not `absent`, the destination (with its whole subtree) is replaced in the same commit |
 | `copy` | `from`, `to`, `base` (on `from`, default `{any: true}`), `toBase` (default `{absent: true}`) | atomic copy of a file, symlink or subtree (chunks shared, dead properties copied, locks not copied); destination replacement as for `move` |
@@ -498,7 +503,8 @@ or not at all. Order of checks and their errors:
 6. Base preconditions: every failing change is collected → `409 conflict` with `details.conflicts: [{path, expected:
    Base, current: Entry|null}]` (all of them, not only the first; `current` has no `chunks`). For a device's change
    inside `.git`, objects apart, an item also has `authorityDeviceId`, the repository's git authority (§12), or the
-   device that asks when the repository has none. A `.git/**` change with `base: {any: true}` from a device that is not
+   device that asks when the repository has none. An item has `data: true` when the file at the path is a big one and the
+   change does not say `fromData` with its version (data-moves.md §4.5): then it is one whatever its base. A `.git/**` change with `base: {any: true}` from a device that is not
    the git authority → `409 not_git_authority` (§12).
 7. Structure, with the changes applied in request order: parent missing without `autoParents` → `409 parent_missing`;
    an ancestor that is a file or symlink → `409 parent_not_dir` (§5.4); delete of a non-empty dir without `recursive`
@@ -1170,8 +1176,10 @@ key matches a pattern's key, because the disk opens it as a path the pattern exc
 `ſecrets/`, are excluded by `secrets/`). A `!` pattern re-includes only what it matches as spelled; step 3 re-includes
 a path that only its key excludes when the key is a force-included name (D-114).
 
-Big files have rules of their own on top of these (data.md §2), which are not switched on: today a file over
-`maxFileBytes` is skipped, and a file these rules exclude stays on its device.
+Big files have rules of their own on top of these (data.md §2). On a device with the capability `data`, at a router that has
+it too, a file that is data by them is not the Syncer's: it makes no put and no delete of it (data-moves.md §4.5), and
+`maxFileBytes` is a limit for no untracked file. On any other device a file over `maxFileBytes` is skipped, and a file these
+rules exclude stays there.
 
 ### 10.2 Built-in defaults
 
@@ -1224,7 +1232,7 @@ folder with dotfiles, with an agent's home folder inside a project, or with a co
 The files that an agent's profile names as `home.credentialFiles` are on the list by that, also of one that is not shown yet.
 The lists of this section and of §10.4 are `examples/state/PathRules.json`: the router reads that file, and Go builds them
 from the profiles. An older router or device keeps the list of its own release, and takes a refusal by the other's as the
-`never_synced_path` below.
+`never_synced_path` below. The file's lists `private` and `privateExceptions` are for ignored data folders alone (data.md §2.1).
 
 A login joins the list when public pages, its tool's source or the published program name the file, and only under a name
 that no project uses for anything else: not `auth.json` alone, and not a whole `.azure/`. With it goes what its tool
@@ -1304,7 +1312,7 @@ another computer of the owner only sealed for it, outside the file sync, after a
 ### 10.4 Protected paths (SEC-1)
 
 **Protected** (gitignore syntax, any depth) = files that make tools run code or change agent behaviour with no owner
-action: `.git/**` except `objects/**`, `refs/**`, `packed-refs`, `HEAD`, `index`, `logs/**`, `ORIG_HEAD`, `FETCH_HEAD`,
+action: `.git/**` except `objects/**`, `lfs/objects/**`, `refs/**`, `packed-refs`, `HEAD`, `index`, `logs/**`, `ORIG_HEAD`, `FETCH_HEAD`,
 `MERGE_HEAD`, and the names, ids and texts that git writes while it commits, merges, picks, reverts or rebases, and never
 runs: `CHERRY_PICK_HEAD`, `REVERT_HEAD`, `REBASE_HEAD`, `AUTO_MERGE`, `MERGE_MODE`, `MERGE_MSG`, `SQUASH_MSG` and
 `COMMIT_EDITMSG` (so `.git/config`, `.git/info/**` and the to-do list of a rebase, which can name programs, are protected;

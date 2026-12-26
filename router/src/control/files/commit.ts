@@ -26,7 +26,8 @@ import type { Db, RowQuota } from "../db.ts";
 import { idemLookup, idemStore, type IdemScope } from "../idem.ts";
 import { classifyAgentPath } from "./agent-layout.ts";
 import { withoutChunks, type FilesEngine, type NsRow } from "./engine.ts";
-import type { GuardDraft } from "./guards.ts";
+import type { DataHandOver, DataPut, DataTreeOp } from "../data-seams.ts";
+import { deletesIn, type GuardDraft, type WindowRecord } from "./guards.ts";
 import type { HistoryOp, LogItem } from "./log.ts";
 import type { LockTarget } from "./locks.ts";
 import type { Move } from "./projects.ts";
@@ -53,7 +54,11 @@ export interface CommitEnv {
   /** Pending guard of the same (namespace, request hash), if any. */
   pendingGuard(ns: string, hash: string, at: number): JsonObject | null;
   /** Guard window records of (ns, principal) since `since`. */
-  guardWindow(ns: string, principal: string, since: number): { d: string[]; p: string[]; c: number }[];
+  guardWindow(ns: string, principal: string, since: number): WindowRecord[];
+  /** The records of big files, which are in the same database (data-moves.md §4.5). */
+  big: Pick<DataHandOver, "refused" | "committed" | "handedBack">;
+  /** What a device deleted of big files, the id under which more of it waits alone, and how many files those have. */
+  losses(ns: string, deviceId: string, since: number): { count: number; held: string | null; files: number };
   /** One SQLite transaction; what the router holds in memory is dropped when it fails. */
   run<T>(fn: () => T): T;
   /** The projects of a space (state.md §17.3), before the index is written; `get` reads it as it is after the commit. */
@@ -225,6 +230,7 @@ function checkSpaceRules(call: CommitCall, w: Working, tree: Tree, ci: boolean):
       throw new FilesError("forbidden", "only laptops set neverSyncOverride", { required: ["laptop"] });
     }
     if (p.kind === "device") continue;
+    if ((c.op === "put" || c.op === "mkdir") && c.fromData !== undefined) throw new FilesError("forbidden", "only devices send fromData", { required: ["laptop", "machine"] });
     // Checked in the contract fake's order (InMemoryFilesService.checkPathRules): the change's own paths, then the
     // source members, their copies, and the replaced destination's members, each in code point order.
     let touched: string[];
@@ -350,10 +356,16 @@ export function evaluateCommit(env: CommitEnv, call: CommitCall): Outcome {
     if (isSpace && p.kind === "device" && /(^|\/)\.git\/(?!objects(\/|$))/.test(path)) item["authorityDeviceId"] = authorityOf(repoRootOf(path)!) ?? p.id;
     return item;
   };
+  // A path whose file is a big one by now: this commit would replace, or move, what the index has of it from before.
+  const by = p.kind === "device" ? p.id : null;
+  const big = new Set(isSpace ? env.big.refused(by, ns, putsOf(changes, by), treeOf(changes)) : []);
+  const named = new Set<string>();
   const check = (path: string, base: Base | undefined) => {
-    if (base === undefined) return;
+    if (base === undefined && !big.has(path)) return;
     const current = w.get(path);
-    if (!baseHolds(base, current)) conflicts.push(conflict(path, base, current));
+    named.add(path);
+    if (big.has(path)) conflicts.push({ ...conflict(path, base, current), data: true });
+    else if (!baseHolds(base!, current)) conflicts.push(conflict(path, base, current));
   };
   for (const c of changes) {
     if (c.op === "move") {
@@ -366,6 +378,8 @@ export function evaluateCommit(env: CommitEnv, call: CommitCall): Outcome {
       check(c.path, c.base);
     }
   }
+  // Those inside a folder that the page or a drive moves, copies or deletes.
+  for (const path of [...big].filter((x) => !named.has(x)).slice(0, BIG_NAMES_MAX)) conflicts.push({ ...conflict(path, { any: true }, w.get(path)), data: true });
   if (isSpace && p.kind === "device") {
     for (const c of changes) {
       const path = c.op === "move" || c.op === "copy" ? c.to : c.path;
@@ -381,7 +395,7 @@ export function evaluateCommit(env: CommitEnv, call: CommitCall): Outcome {
   }
   if (conflicts.length > 0) {
     const only = changes[0]!;
-    if (options.onConflict === "conflict_copy" && changes.length === 1 && only.op === "put") {
+    if (options.onConflict === "conflict_copy" && changes.length === 1 && only.op === "put" && big.size === 0) {
       const path = conflictCopyPath(only.path, p.name, at, (c) => w.get(c) !== null || w.foldClash(c) !== null);
       changes = [{ ...only, path, base: { absent: true }, conflictOf: { path: only.path, deviceName: p.name, at } }];
       conflictCopy = { requestedPath: only.path, path };
@@ -414,6 +428,11 @@ export function evaluateCommit(env: CommitEnv, call: CommitCall): Outcome {
   const result: CommitResult = { seq, committedAt: at, results: plan.results, conflictCopy };
   const hook = env.run(() => {
     if (isSpace) env.projects(ns, plan.items, movesOf(changes, p.id, (path) => engine.tree.get(ns, path), ci), (path) => w.get(path), at);
+    if (isSpace) {
+      const from = new Map(putsOf(changes).map((c) => [c.path, c.fromData]));
+      const written = [...w.staged].map(([path, e]) => ({ path, entry: e?.version ?? null, ...(from.get(path) !== undefined && { fromData: from.get(path)! }) }));
+      env.big.committed(by, ns, written, treeOf(changes));
+    }
     const cacheHook = engine.tree.write(ns, w.staged);
     engine.log.append(ns, { seq, at, writer: p.id, writerName: p.name, message: req.message ?? null, items: plan.items });
     env.db.run(
@@ -445,9 +464,25 @@ export function evaluateCommit(env: CommitEnv, call: CommitCall): Outcome {
   });
   hook();
   env.quota.record(at);
+  env.big.handedBack();
   env.committed({ ns, seq, at, items: plan.items.length, principal: p, result, conflicts: plan.conflictEntries });
   return { kind: "done", result };
 }
+
+/** Big files that a refused folder names. */
+const BIG_NAMES_MAX = 20;
+
+/** The paths that changes write or move away from. `by` null: the big files that a page or a drive moves go along (treeOf). */
+const putsOf = (changes: readonly Change[], by: string | null = null): DataPut[] =>
+  changes.flatMap((c): DataPut[] => {
+    if (c.op === "put" || c.op === "mkdir") return [{ path: c.path, ...(c.fromData !== undefined && { fromData: c.fromData }) }];
+    if (c.op === "copy") return [{ path: c.to }];
+    return c.op === "move" ? [...(by === null ? [] : [{ path: c.from }]), { path: c.to }] : [];
+  });
+
+/** What is done to whole folders. */
+const treeOf = (changes: readonly Change[]): DataTreeOp[] =>
+  changes.flatMap((c): DataTreeOp[] => (c.op === "move" || c.op === "copy" ? [{ op: c.op, from: c.from, to: c.to }] : c.op === "delete" ? [{ op: c.op, path: c.path }] : []));
 
 /**
  * The folders that moved, as a `move` or as the `mkdir` of a writer that knows where the folder was (state.md §17.2);
@@ -666,7 +701,10 @@ function stage(
 function guardCheck(env: CommitEnv, call: CommitCall, n: NsRow, plan: Plan, client: boolean): GuardDraft | null {
   const { p, at } = call;
   const s = env.settings();
-  const tracked = n.tracked_files;
+  // The deletes of big files by the same device add up with these, and are one question with them (data-moves.md §4.3).
+  const none = { count: 0, held: null, files: 0 };
+  const big = p.kind === "device" && plan.deleted.length > 0 ? env.losses(n.id, p.id, at - DEFAULTS.massDeleteWindowMs) : none;
+  const tracked = n.tracked_files + big.files;
   const threshold = Math.max(s.massDeleteMinFiles, Math.ceil((s.massDeletePercent / 100) * tracked));
   const key = principalKey(p);
   const draft = (reason: GuardDraft["reason"], deleteCount: number, changeCount?: number): GuardDraft => {
@@ -685,23 +723,14 @@ function guardCheck(env: CommitEnv, call: CommitCall, n: NsRow, plan: Plan, clie
       changeCount,
       samplePaths: (plan.deleted.length > 0 ? plan.deleted.map((d) => d.path) : plan.results.map((r) => r.path)).slice(0, 20),
       at,
+      id: big.held ?? undefined,
     };
   };
   if (client) return draft("client_batch_threshold", plan.deleted.length);
   if (plan.deleted.length > 0) {
     const window = env.guardWindow(n.id, key, at - DEFAULTS.massDeleteWindowMs);
-    const d = new Map<string, number>();
-    const put = new Map<string, number>();
-    const add = (m: Map<string, number>, k: string) => m.set(k, (m.get(k) ?? 0) + 1);
-    for (const r of window) {
-      r.d.forEach((x) => add(d, x));
-      r.p.forEach((x) => add(put, x));
-    }
-    plan.deleted.forEach((x) => add(d, x.contentId));
-    plan.puts.forEach((x) => add(put, x));
-    let count = 0;
-    for (const [cid, k] of d) count += Math.max(0, k - (put.get(cid) ?? 0));
-    if (count > threshold) return draft("server_threshold", count);
+    const count = deletesIn([...window, { d: plan.deleted.map((x) => x.contentId), p: plan.puts }]) + big.count;
+    if (count > threshold || big.held !== null) return draft("server_threshold", count);
   }
   const changer = p.kind === "web_session" || p.kind === "app_password" || (p.kind === "device" && (p as { deviceKind?: string }).deviceKind === "machine");
   if (changer && plan.changeCount > 0) {

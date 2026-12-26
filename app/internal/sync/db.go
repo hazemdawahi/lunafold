@@ -42,6 +42,13 @@ type record struct {
 	// Refs are the refs this version of a packed-refs file names, remote-tracking branches left out
 	// (gitkeep.go). nil: a record from before it, or not known.
 	Refs map[string]string `json:"r,omitzero"`
+	// Data: the file is the data layer's (datahand.go). The version stays the last one that this device had, and Local follows the
+	// file. Edited: the file has other bytes than that version. Never: this device never had it. Was is Local of a file that a
+	// rule took out of the sync.
+	Data   bool       `json:"d,omitempty"`
+	Edited bool       `json:"e,omitempty"`
+	Never  bool       `json:"nv,omitempty"`
+	Was    *localStat `json:"z,omitempty"`
 	// GitOwn is what the stored version of a repository's config says of git's three keys of one disk (D-868), kept by a
 	// Windows PC. nil: that version is not known, or not understood.
 	GitOwn *gitOwn `json:"g,omitempty"`
@@ -127,6 +134,8 @@ type spaceMeta struct {
 	// Refetch are the paths of engine.refetch and those of them that wait (deferred): a restart in
 	// between would leave them without a file here.
 	Refetch map[string]bool `json:"refetch,omitempty"`
+	// Frees are the paths of engine.frees: after a restart in between, the data layer lets go of them before anything looks at them.
+	Frees map[string]bool `json:"frees,omitempty"`
 	// First are the projects whose first copy is not whole in the router (state.md §2.5); true: it has begun. nil: a
 	// version from before D-806 wrote this. Fresh: no full scan was sent since the index came, so what this disk has beside
 	// it belongs to first copies, whatever the router has of those projects.
@@ -135,6 +144,8 @@ type spaceMeta struct {
 	// Inside are the projects that the router has in the folder of one of First: they moved there or went up before it, and
 	// nothing of them waits (D-994).
 	Inside map[string]bool `json:"inside,omitempty"`
+	// Marks: the records know which entries are big files (dataRound). An older program drops it.
+	Marks bool `json:"marks,omitempty"`
 	// Pause is the owner's pause of this folder, nil without one, and LastSync the lastSyncAt of the status when this was saved.
 	Pause    *ownerPause `json:"pause,omitempty"`
 	LastSync int64       `json:"lastSync,omitempty"`

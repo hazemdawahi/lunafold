@@ -306,6 +306,8 @@ describe("package-assets.mjs (placeholder builds)", () => {
     expect(readFileSync(join(t, "out/licenses/uqr.txt"), "utf8")).toMatch(/^MIT License\n[^]*Anthony Fu/);
     // With it `add` looks for a GPU; without it every server would come without one.
     expect(readFileSync(join(t, "out/deploy/gpu.sh"), "utf8")).toBe(readFileSync(resolve(setupRoot, "../deploy/gpu.sh"), "utf8"));
+    // Without it big files would go to no server.
+    expect(readFileSync(join(t, "out/deploy/data-key.sh"), "utf8")).toBe(readFileSync(resolve(setupRoot, "../deploy/data-key.sh"), "utf8"));
   });
 
   it("by default takes deploy/install.sh of the repository", () => {

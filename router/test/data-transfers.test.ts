@@ -1,10 +1,11 @@
 // The transfers of big files (data-moves.md §3.4 to §3.6, §5, §7, §8), with the hub's own planner on the real database of an
 // object of its own: who is told and in which order, words that are lost, a hub that starts anew, what a server sent out, the
-// rows that it costs, and what the page gets. The devices are the test's. Nothing calls this part of the hub yet.
+// rows that it costs, and what the page gets. The devices are the test's.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { DEFAULTS, dataHoldText, type DataReport, type DataSet } from "../../contracts/ts/src/index.ts";
+import { DEFAULTS, dataHoldText, type DataReport, type DataSaid, type DataSet } from "../../contracts/ts/src/index.ts";
 import { FilesError } from "../../contracts/ts/src/files-service.ts";
 import { dataRoutes, Desk, onDataMessage } from "../src/control/data/messages.ts";
+import { plan as planner } from "../src/control/data-plan.ts";
 import { matchRoute, checkAllowed, type Req } from "../src/control/http.ts";
 import type { Principal } from "../src/control/types.ts";
 import { sha256HexSync } from "../src/lib/sha256.ts";
@@ -348,6 +349,28 @@ describe("words that are lost", () => {
       expect(ids(d)).toEqual([]);
     }));
 
+  it("a hub that is new at each alarm ends it as well, and not one whose receiver has just connected", () =>
+    inWorld(async (w) => {
+      const { id: first } = await up(w);
+      const began = w.t;
+      for (const at of [1, 2, 3]) {
+        w.t = began + (at * DEFAULTS.dataStandstillMs) / 2;
+        const d = new Desk(w);
+        d.tick();
+        expect(ids(d)).toEqual([first]);
+      }
+      w.t = began + 2 * DEFAULTS.dataStandstillMs;
+      w.device("gpu").since = w.t - 1;
+      const fresh = new Desk(w);
+      fresh.tick();
+      expect([ids(fresh), w.wake]).toEqual([[first], w.t - 1 + DEFAULTS.dataStandstillMs]);
+      delete w.device("gpu").since;
+      const d = new Desk(w);
+      d.tick();
+      expect(w.take("data.cancel").map((s) => s.to).sort()).toEqual(["gpu", "mac"]);
+      expect(ids(d)).not.toContain(first);
+    }));
+
   it("a delete and a move reach the others at once, and those who were away when they are back", () =>
     inWorld(async (w) => {
       const { d, id: first } = await up(w);
@@ -364,6 +387,60 @@ describe("words that are lost", () => {
       w.device("gpu").online = true;
       holds(d, "gpu", [{ path: "train/corpus.bin", version: 1, word: "m1" }]);
       expect(news()).toEqual([["gpu", [["train/corpus.bin", undefined, true]]]]);
+    }));
+});
+
+describe("a version that nobody could fetch", () => {
+  /** The Mac reaches gpu, the Air reaches nobody. All three have the first version. */
+  async function three(w: World): Promise<Desk> {
+    const d = await start(w);
+    Object.assign(w.device("air"), { capable: true, online: true });
+    tellRoom(d, "air");
+    say(d, "mac", put("train/model.pt", 0, "m1", {}));
+    for (const by of ["air", "gpu"] as const) say(d, by, put("train/model.pt", 0, "m1"));
+    return d;
+  }
+  const at = (d: Desk) => d.records.get(SPACE, "train/model.pt")!.set.version;
+
+  it("does not become the one that the others wait for, and a guard asks nobody about it", () =>
+    inWorld(async (w) => {
+      const d = await three(w);
+      say(d, "air", put("train/set", 0, "p1", { kind: "pack", files: 500 }));
+      say(d, "mac", put("train/set", 0, "p1", { kind: "pack", files: 500 }));
+      const edit = put("train/model.pt", 1, "air");
+      const less = put("train/set", 1, "p2", { kind: "pack", files: 1 });
+      for (let i = 0; i < 2; i++) expect(say(d, "air", edit, less)).toMatchObject({ answers: [{ set: { version: 1, manifestId: manifest("m1") }, waits: "no_path" }, { set: { version: 1 }, waits: "no_path" }] });
+      expect(d.records.guards()).toEqual([]);
+      // What the other two make goes on between them.
+      await settle();
+      w.take("data.transfer");
+      expect(say(d, "gpu", put("train/model.pt", 1, "gpu"))).toMatchObject({ answers: [{ set: { version: 2 } }] });
+      await settle();
+      expect(w.take("data.transfer").map((s) => s.to)).toEqual(["gpu", "mac"]);
+      // Its delete and its new name need no byte.
+      expect(say(d, "air", move("train/set", "train/other", 1, "p1", { kind: "pack", files: 500 }))).toMatchObject({ answers: [{ set: { path: "train/other", version: 2 } }] });
+    }));
+
+  it("is taken once there is a way, also when the other side sleeps, and at once where nobody else has the file", () =>
+    inWorld(async (w) => {
+      const d = await three(w);
+      expect(say(d, "air", put("train/mine.pt", 0, "a1"), put("train/mine.pt", 1, "a2"))).toMatchObject({ answers: [{ set: { version: 1 } }, { set: { version: 2 } }] });
+      const edit = put("train/model.pt", 1, "air");
+      expect(say(d, "air", edit)).toMatchObject({ answers: [{ waits: "no_path" }] });
+      tellRoom(d, "air", REACH);
+      w.device("gpu").online = false;
+      expect(say(d, "air", edit)).toMatchObject({ answers: [{ set: { version: 2, manifestId: manifest("air") } }] });
+      expect(at(d)).toBe(2);
+    }));
+
+  it("nor does an ordinary file that grew on both sides", () =>
+    inWorld(async (w) => {
+      const d = await start(w);
+      Object.assign(w.device("air"), { capable: true, online: true });
+      tellRoom(d, "air");
+      w.entries.set("train/log.csv", 3);
+      say(d, "mac", put("train/log.csv", 0, "small", { entry: { version: 3, same: true } }));
+      expect(say(d, "air", put("train/log.csv", 0, "air", { entry: { version: 3 } }))).toMatchObject({ answers: [{ set: { version: 1 }, waits: "no_path" }] });
     }));
 });
 
@@ -435,6 +512,9 @@ describe("what a server sends out", () => {
     inWorld(async (w) => {
       let { d, id: first } = await down(w);
       for (let came = 4 * GB; came < SIZE; came += 4 * GB) {
+        moved(d, "mac", first, "moving", 1 * GB, { left: SIZE - came + 3 * GB });
+        expect(out(d, w)).toBe(came - 3 * GB); // with all of the evening before
+        w.t += DEFAULTS.dataProgressMs;
         moved(d, "mac", first, "moving", 4 * GB, { left: SIZE - came }); // less than what is worth a row of its own
         d = new Desk(w);
         tellRoom(d, "gpu", { transfers: [first] });
@@ -442,7 +522,6 @@ describe("what a server sends out", () => {
         tellRoom(d, "mac", REACH);
         await settle();
         later(w);
-        expect(out(d, w)).toBe(came);
         [first] = ids(d) as [string];
       }
     }));
@@ -527,6 +606,59 @@ describe("what it costs", () => {
       console.log(`rows of 40 GB: to a server ${JSON.stringify(there)}, home ${JSON.stringify(back)}`);
       expect(there.rows).toBeLessThan(20);
       expect(back.rows).toBeLessThan(20);
+    }));
+
+  it("a job that writes and writes makes no plan by the room that it takes, unless something waits for room", () =>
+    inWorld(async (w) => {
+      await start(w);
+      let plans = 0;
+      const desk = () => new Desk(w, { plan: (input) => (plans++, planner(input)) });
+      let d = desk();
+      d.changed();
+      const room = (free: number) => ({ busy: [{ spaceId: SPACE, root: "train" }], disks: [{ spaceIds: [SPACE], free: free * GB, total: 1000 * GB, reserve: 50 * GB, promised: 0, trash: 0, yields: 0 }] });
+      tellRoom(d, "gpu", room(900));
+      plans = 0;
+      for (let free = 899; free > 80; free -= 100) {
+        d = desk(); // it slept meanwhile
+        tellRoom(d, "gpu", room(free));
+      }
+      expect(plans).toBe(0);
+      tellRoom(d, "gpu", room(60));
+      say(d, "mac", big("train/corpus.bin", 0, "m1"));
+      await settle();
+      expect(ids(d)).toEqual([]);
+      d = desk();
+      plans = 0;
+      tellRoom(d, "gpu", room(500));
+      await settle();
+      expect([plans > 0, ids(d).length]).toEqual([true, 1]);
+      plans = 0;
+      tellRoom(desk(), "gpu", { ...room(490), transfers: [] });
+      expect(plans).toBe(0);
+    }));
+
+  it("small results of a project that works take their part of its day", () =>
+    inWorld(async (w) => {
+      const d = await start(w);
+      tellRoom(d, "gpu", { busy: [{ spaceId: SPACE, root: "train" }] });
+      const size = 60e6;
+      let home = 0;
+      for (let n = 0; n < 144; n++) {
+        say(d, "gpu", put("train/runs/last.pt", n, `v${n}`, { size }));
+        await settle();
+        for (const t of ids(d)) {
+          moved(d, "mac", t, "placed", size, { left: 0 });
+          home += size;
+        }
+        w.t += 5 * MIN;
+      }
+      // Half a day with a version every five minutes: the share, and what of it grew again.
+      expect(home / DEFAULTS.dataResultsDayBytes).toBeGreaterThan(1.3);
+      expect(home / DEFAULTS.dataResultsDayBytes).toBeLessThan(1.5);
+      expect(d.view(SPACE).lines[0]!.coming).toEqual([expect.objectContaining({ why: "paced" })]);
+      tellRoom(d, "gpu");
+      await settle();
+      expect(ids(d)).toHaveLength(1);
     }));
 
   it("a file that comes within seconds costs one row, and many of them one more for the month", () =>
@@ -690,10 +822,10 @@ describe("what is there no more", () => {
 });
 
 describe("the page", () => {
-  it("says what moves and how long it takes, and hears of it at most every 30 seconds", () =>
+  it("says what moves and how long it takes, and hears of its progress at most every 30 seconds, and of its end at once", () =>
     inWorld(async (w) => {
       const { d, id: first } = await up(w);
-      expect(d.view(SPACE)).toEqual({ spaceId: SPACE, lines: [{ path: "train/corpus.bin", size: SIZE, on: [DEVICES.mac], coming: [{ to: DEVICES.gpu, state: "moving", left: SIZE, device: DEVICES.mac }] }] });
+      expect(d.view(SPACE)).toEqual({ spaceId: SPACE, lines: [{ path: "train/corpus.bin", size: SIZE, on: [DEVICES.mac], coming: [{ to: DEVICES.gpu, state: "moving", left: SIZE, device: DEVICES.mac }] }], ways: [DEVICES.gpu] });
       moved(d, "gpu", first, "moving", 1 * GB);
       const seen = w.views.length;
       for (let i = 0; i < 9; i++) {
@@ -702,8 +834,135 @@ describe("the page", () => {
       }
       expect(w.views.length - seen).toBe(3);
       expect(d.view(SPACE).lines[0]!.coming).toEqual([{ to: DEVICES.gpu, state: "moving", left: 30 * GB, secondsLeft: 300, device: DEVICES.mac }]);
+      w.t += DEFAULTS.dataPlanEveryMs;
+      const before = w.views.length;
       moved(d, "gpu", first, "placed", SIZE);
+      expect(w.views.length - before).toBe(1);
       expect(d.view(SPACE).lines).toEqual([{ path: "train/corpus.bin", size: SIZE, on: [DEVICES.gpu, DEVICES.mac].sort(), coming: [] }]);
+    }));
+
+  it("says at once that a laptop sleeps, and goes on with its speed from the wake", () =>
+    inWorld(async (w) => {
+      const { d, id: first } = await up(w);
+      const word = (bytes: number) => {
+        w.t += 10_000;
+        moved(d, "gpu", first, "moving", bytes);
+      };
+      for (let i = 1; i <= 6; i++) word(i * GB); // 100 MB/s
+      const seen = w.views.length;
+      w.t += DEFAULTS.dataPlanEveryMs;
+      w.device("mac").online = false;
+      d.changed();
+      expect(w.views.length - seen).toBe(1);
+      expect(d.view(SPACE).lines[0]!.coming).toEqual([{ to: DEVICES.gpu, state: "waits", left: 34 * GB, why: "asleep", device: DEVICES.mac }]);
+      w.t += 4 * MIN;
+      Object.assign(w.device("mac"), { online: true, since: w.t });
+      d.changed();
+      expect(d.view(SPACE).lines[0]!.coming).toEqual([{ to: DEVICES.gpu, state: "moving", left: 34 * GB, device: DEVICES.mac }]);
+      word(7 * GB);
+      word(8 * GB);
+      expect(d.view(SPACE).lines[0]!.coming).toEqual([{ to: DEVICES.gpu, state: "moving", left: 32 * GB, secondsLeft: 320, device: DEVICES.mac }]);
+    }));
+
+  it("hears of a transfer that ended because its receiver says nothing", () =>
+    inWorld(async (w) => {
+      const { d } = await up(w);
+      const seen = w.views.length;
+      w.t += DEFAULTS.dataStandstillMs;
+      d.tick();
+      expect(ids(d)).toEqual([]);
+      expect(w.views.length - seen).toBe(1);
+    }));
+
+  it("names the last device that had a file, once that one is removed, and takes the line away when the owner says so", () =>
+    inWorld(async (w) => {
+      const { d, id: first } = await down(w);
+      const at = { spaceId: SPACE, path: "train/model.pt" };
+      expect(() => d.forget(at)).toThrowError(expect.objectContaining({ code: "conflict" }));
+      expect(w.t).toBeGreaterThan(0);
+      w.list.splice(w.list.findIndex((x) => x.name === "gpu"), 1);
+      d.forgetDevice(DEVICES.gpu);
+      expect(ids(d)).not.toContain(first);
+      expect(d.view(SPACE).lines).toEqual([{ path: "train/model.pt", size: SIZE, on: [], coming: [], wasOn: "gpu" }]);
+      expect(() => d.forget({ spaceId: SPACE, path: "train/other.pt" })).toThrowError(expect.objectContaining({ code: "not_found" }));
+      w.take("data.changed");
+      d.forget(at);
+      expect(d.view(SPACE).lines).toEqual([]);
+      expect(w.take("data.changed")).toEqual([]);
+      // Who finds it again on a disk says it, and it is there as before.
+      expect((say(d, "mac", big("train/model.pt", 0, "m1")) as DataSaid).answers[0]!.set).toMatchObject({ version: 3, home: DEVICES.mac });
+    }));
+
+  it("a line that is taken away leaves the small file from before it an ordinary one", () =>
+    inWorld(async (w) => {
+      const d = await start(w);
+      w.entries.set("train/model.pt", 4);
+      say(d, "gpu", put("train/model.pt", 0, "m1", { size: SIZE, entry: { version: 4, same: true } }));
+      await settle();
+      w.list.splice(w.list.findIndex((x) => x.name === "gpu"), 1);
+      d.forgetDevice(DEVICES.gpu);
+      expect(d.marked(SPACE, ["train/model.pt"]).size).toBe(1);
+      w.take("data.changed");
+      d.forget({ spaceId: SPACE, path: "train/model.pt" });
+      expect(d.marked(SPACE, ["train/model.pt"]).size).toBe(0);
+      expect(w.take("data.changed").map((s) => [s.to, s.msg["sets"][0].set.entry])).toEqual([["mac", 4]]);
+    }));
+});
+
+describe("what only one device has", () => {
+  const of = (d: Desk, by: Name = "gpu") => onDataMessage(d, DEVICES[by], { type: "data.only" });
+  const file = (path: string, size: number, more: object = {}) => ({ spaceId: SPACE, path, size, ...more });
+
+  it("comes, or says why not, or that nobody asked for it", () =>
+    inWorld(async (w) => {
+      const { d, id: first } = await down(w);
+      say(d, "gpu", put("train/data/made.bin", 0, "d", { size: 5 * GB }), put("train/next.pt", 0, "n", { size: 6 * GB }));
+      expect(of(d)).toEqual({ files: [file("train/model.pt", SIZE, { coming: true }), file("train/next.pt", 6 * GB, { coming: true }), file("train/data/made.bin", 5 * GB)] });
+      w.device("mac").online = false;
+      d.changed();
+      const sleeps = { why: "asleep", device: DEVICES.mac };
+      expect(of(d)).toEqual({ files: [file("train/model.pt", SIZE, sleeps), file("train/next.pt", 6 * GB, sleeps), file("train/data/made.bin", 5 * GB)] });
+      w.device("mac").online = true;
+      d.changed();
+      moved(d, "mac", first, "placed", SIZE);
+      await settle();
+      expect(of(d)).toMatchObject({ files: [{ path: "train/next.pt", coming: true }, { path: "train/data/made.bin" }] });
+      expect(of(d, "mac")).toEqual({ files: [] });
+    }));
+
+  it("is worked out anew for what was said a moment ago", () =>
+    inWorld(async (w) => {
+      const d = await start(w);
+      w.planSoon = () => {}; // the second between two plans
+      say(d, "gpu", big("train/model.pt", 0, "m1"));
+      expect(of(d)).toEqual({ files: [file("train/model.pt", SIZE, { coming: true })] });
+    }));
+
+  it("is not paced on a server that stops: its sessions have ended, so nothing works there", () =>
+    inWorld(async (w) => {
+      const d = await start(w);
+      tellRoom(d, "gpu", { busy: [{ spaceId: SPACE, root: "train" }] });
+      say(d, "gpu", put("train/runs/a.pt", 0, "a", { size: 6 * GB }), put("train/runs/b.pt", 0, "b", { size: 5 * GB }));
+      await settle();
+      expect(of(d)).toEqual({ files: [file("train/runs/a.pt", 6 * GB, { coming: true }), file("train/runs/b.pt", 5 * GB, { why: "paced", device: DEVICES.gpu })] });
+      tellRoom(d, "gpu", { transfers: ids(d) });
+      expect(of(d)).toMatchObject({ files: [{ coming: true }, { coming: true }] });
+    }));
+});
+
+describe("a workspace that is paused on a device", () => {
+  it("ends what runs there, says so, and goes on when it is resumed", () =>
+    inWorld(async (w) => {
+      const { d, id: first } = await up(w);
+      tellRoom(d, "mac", { ...REACH, transfers: [first], paused: [SPACE, id("spc_", 9)] });
+      await settle();
+      expect(ids(d)).toEqual([]);
+      expect(w.take("data.cancel").map((s) => s.to).sort()).toEqual(["gpu", "mac"]);
+      expect(d.view(SPACE).lines[0]!.coming).toEqual([{ to: DEVICES.gpu, state: "waits", left: SIZE, why: "paused", device: DEVICES.mac }]);
+      const anew = new Desk(w); // it slept
+      tellRoom(anew, "mac", REACH);
+      await settle();
+      expect(ids(anew)).toHaveLength(1);
     }));
 
   it("the time that is left is known also when the hub sleeps between two words, and not by the hours that a laptop slept", () =>
@@ -752,7 +1011,7 @@ describe("the page", () => {
   it("the two routes: who may ask for what", () =>
     inWorld(async (w) => {
       const d = await start(w);
-      say(d, "mac", big("train/corpus.bin", 0, "m1"), put("other/a.bin", 0, "a"), put("other/b.bin", 0, "b"));
+      say(d, "mac", big("train/corpus.bin", 0, "m1"), put("other/a.bin", 0, "a"), put("other/b.bin", 0, "b"), put("taxes/c.bin", 0, "c"));
       await settle();
       const bring = (path: string, deviceId: string, spaceId = SPACE) => ({ spaceId, path, deviceId });
       expect((await ask(d, "web", "GET", `/v1/data?spaceId=${SPACE}`)).body).toEqual(d.view(SPACE));
@@ -766,7 +1025,7 @@ describe("the page", () => {
       expect(await post("web", bring("other", DEVICES.gpu))).toEqual({ status: 200, body: { path: "other", size: 20, on: [DEVICES.mac], coming: [{ to: DEVICES.gpu, state: "waits", left: 20, device: DEVICES.mac }] } });
       expect((await post("server", bring("train/corpus.bin", DEVICES.gpu))).status).toBe(200);
       expect((await post("server", bring("train/none.bin", DEVICES.gpu))).status).toBe("not_found");
-      expect((await post("server", bring("other/a.bin", DEVICES.gpu))).status).toBe("forbidden");
+      expect((await post("server", bring("taxes/c.bin", DEVICES.gpu))).status).toBe("forbidden");
       expect((await post("server", bring("train/corpus.bin", DEVICES.mac))).status).toBe("forbidden");
       expect((await post("web", bring("nothing", DEVICES.gpu))).status).toBe("not_found");
       expect((await post("web", bring("other", id("dev_", 9)))).status).toBe("not_found");
@@ -776,22 +1035,42 @@ describe("the page", () => {
       expect((await post("web", bring("other", DEVICES.box))).status).toBe("not_supported");
     }));
 
-  it("what the owner asks for goes to the device until it has it, and is then as any other copy", () =>
+  it("what the owner asks for goes to a computer until it has it, and is then as any other copy", () =>
     inWorld(async (w) => {
       const d = await start(w);
-      say(d, "mac", put("other/a.bin", 0, "a"));
+      say(d, "gpu", put("train/data/a.bin", 0, "a"));
       await settle();
-      expect(ids(d)).toEqual([]); // no session of `other` was ever on the server
-      d.bring(null, { spaceId: SPACE, path: "other", deviceId: DEVICES.gpu });
+      expect(ids(d)).toEqual([]); // a server made it in an input folder
+      d.bring(null, { spaceId: SPACE, path: "train/data", deviceId: DEVICES.mac });
       await settle();
       expect(ids(d)).toHaveLength(1);
       w.t += 1000;
-      moved(d, "gpu", ids(d)[0]!, "placed", 10);
+      moved(d, "mac", ids(d)[0]!, "placed", 10);
       d.changed();
       expect(w.db.all("SELECT * FROM data_want")).toEqual([]);
-      say(d, "mac", put("other/a.bin", 1, "a2"), put("other/b.bin", 0, "b"));
+      say(d, "gpu", put("train/data/b.bin", 0, "b"));
       await settle();
       expect(ids(d)).toEqual([]);
+    }));
+
+  it("what he brings to a server picks it for the project, and for no other", () =>
+    inWorld(async (w) => {
+      const d = await start(w);
+      say(d, "mac", put("notes/taxes/data/a.bin", 0, "a"), put("notes/taxes/b.bin", 0, "b"), put("notes/c.bin", 0, "c"), put("top.bin", 0, "t"));
+      await settle();
+      expect(ids(d)).toEqual([]);
+      for (const path of ["notes/taxes/data/a.bin", "top.bin"]) d.bring(null, { spaceId: SPACE, path, deviceId: DEVICES.gpu });
+      expect(w.use.map((p) => p.root)).toEqual(["train", "notes/taxes"]);
+      for (let i = 0; i < 3; i++) {
+        await settle();
+        w.t += 1000;
+        moved(d, "gpu", ids(d)[0]!, "placed", 10);
+      }
+      await settle();
+      expect(ids(d)).toEqual([]);
+      expect(w.take("data.transfer").filter((s) => s.to === "gpu").map((s) => s.msg["transfer"].set.path).sort()).toEqual(["notes/taxes/b.bin", "notes/taxes/data/a.bin", "top.bin"]);
+      // What came to it, it may change; beside it, it makes nothing.
+      expect(say(d, "gpu", put("top.bin", 1, "t2"), put("other.bin", 0, "o"))).toMatchObject({ answers: [{ set: { version: 2 } }, { error: { code: "forbidden" } }] });
     }));
 
   it("a server that asks gets no more than its own projects, in front, and lifts nothing", () =>
@@ -855,10 +1134,10 @@ describe("the page", () => {
       moved(d, "gpu", ids(d)[0]!, "placed", 10);
       say(d, "mac", gone("delete", "train/photos", 1, pack({})));
       expect(w.take("data.changed")).toEqual([]);
-      const [guard] = d.guards();
+      const [guard] = d.guards([]);
       expect(d.resolve(guard!.confirmationId, true).state).toBe("confirmed");
       expect(w.take("data.changed").map((s) => [s.to, s.msg["sets"][0].set.path])).toEqual([["gpu", "train/photos"]]);
-      expect(d.guards()).toEqual([]);
+      expect(d.guards([])).toEqual([]);
       expect(manifest("p")).toMatch(/^[0-9a-f]{64}$/);
     }));
 

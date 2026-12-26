@@ -529,7 +529,11 @@ func (e *Engine) onTUIGrant(m *contract.LeaseGrantedMsg, lastHolder bool) {
 			return
 		}
 		ag := e.agentOf(l.SessionID)
-		if err := e.syncTo(ctx, ag, from); err != nil {
+		err := e.syncTo(ctx, ag, from)
+		if err == nil {
+			err = e.gitWhole(ctx, m.Session.SpaceID, m.Session.Cwd)
+		}
+		if err != nil {
 			fail(err)
 			return
 		}
@@ -556,6 +560,9 @@ func (e *Engine) onTUIGrant(m *contract.LeaseGrantedMsg, lastHolder bool) {
 		if err != nil {
 			e.wrappers.stale(l.SessionID, holder) // what ended the lease meanwhile handed the cut reply on
 			return
+		}
+		if prompt != nil {
+			*prompt += e.comingText(m.Session.SpaceID, m.Session.Cwd)
 		}
 		if !e.confirmed(ctx, l.SessionID, l.Epoch) {
 			e.wrappers.stale(l.SessionID, holder) // the lease is gone: no restart follows (D-404)

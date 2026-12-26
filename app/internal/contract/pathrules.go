@@ -51,11 +51,27 @@ var (
 		".git/**", ".envrc", ".vscode/**", ".idea/**", ".devcontainer/**", ".husky/**",
 	}, ofAgents(func(p AgentProfile) []string { return p.ProjectFiles.Protect })...)
 	ProtectedExceptions = []string{
-		".git/objects/**", ".git/refs/**", ".git/packed-refs", ".git/HEAD", ".git/index", ".git/logs/**",
+		".git/objects/**", ".git/lfs/objects/**", ".git/refs/**", ".git/packed-refs", ".git/HEAD", ".git/index", ".git/logs/**",
 		".git/ORIG_HEAD", ".git/FETCH_HEAD", ".git/MERGE_HEAD", ".git/CHERRY_PICK_HEAD", ".git/REVERT_HEAD",
 		".git/REBASE_HEAD", ".git/AUTO_MERGE", ".git/MERGE_MODE", ".git/MERGE_MSG", ".git/SQUASH_MSG", ".git/COMMIT_EDITMSG",
 		".claude/agent-memory/**",
 	}
+	// PrivatePatterns are names of secrets that other rules do not know. A file of a data folder that git ignores, with such a
+	// name or in such a folder, stays on its device (data.md §2.1, row 7): git's line may be there to keep it private. Names that
+	// are data as often are not among them, such as *.asc (maps), id.json and tokens.json. A folder named here is one that
+	// holds nothing else; "Cookies" alone could be a dataset.
+	PrivatePatterns = []string{
+		"*.env", "*.env.*", "env.local", "env.development", "env.dev", "env.staging", "env.production", "env.prod",
+		"token.json", "token.txt", ".token", "*_token", "*-token", "secret.json", "secret.yml", "secret.yaml", "secret.toml", "secret.txt",
+		"secrets.*", "secrets/", ".secrets/", "creds.*", "credentials", "credentials.*", "*credentials.json", "auth.json",
+		"client_secret*.json", "storagestate.json", "storage_state.json", "*.session", "*.session-journal",
+		"cookies.txt", "cookies.json", "cookies.sqlite*", "cookies.db", "default/cookies*", "profile?*/cookies*", "network/cookies*",
+		"default/login?data*", "profile?*/login?data*", "key3.db", "key4.db", "logins.json",
+		"acme.json", "private_key*", "privkey*", "deploy_key*", "*_rsa", "*_ed25519", "*_ecdsa", "utc--*", "wallet.dat", "wallet.json",
+		"*.kdbx", "*.gpg", "*.pgp", "wg[0-9]*.conf", "*.ovpn", "tailscaled.state*", "rclone.conf", ".s3cfg", ".boto",
+		".huggingface/", ".kaggle/", "kaggle.json", ".storage/auth*", "gitea/conf/app.ini",
+	}
+	PrivateExceptions = []string{"*.env.example", "*.env.sample", "*.env.template"}
 	// forceIncludedPatterns are the agents' own files in a project, which sync even when git ignores them (state.md §10.1
 	// step 3), of every profile. Only devices need them, so PathRules.json does not have them.
 	forceIncludedPatterns = ofAgents(func(p AgentProfile) []string { return p.ProjectFiles.ForceInclude })
@@ -85,6 +101,8 @@ type PathRules struct {
 	CopyEnding            string   `json:"copyEnding"`
 	Protected             []string `json:"protected"`
 	ProtectedExceptions   []string `json:"protectedExceptions"`
+	Private               []string `json:"private,omitempty"`
+	PrivateExceptions     []string `json:"privateExceptions,omitempty"`
 }
 
 var (
@@ -93,6 +111,7 @@ var (
 	copyEnding        = regexp.MustCompile("(?i)" + CopyEnding)
 	protected         = compileRules(ProtectedPatterns, ProtectedExceptions, false)
 	protectedFolded   = compileRules(ProtectedPatterns, ProtectedExceptions, true)
+	private           = compileRules(PrivatePatterns, PrivateExceptions, true)
 	forced            = compileRules(forceIncludedPatterns, nil, false)
 	forcedFolded      = compileRules(forceIncludedPatterns, nil, true)
 )
@@ -151,6 +170,25 @@ func IsNeverSynced(p string) bool { return IsNeverSyncedFold(p, FoldNone) }
 
 // IsProtected reports whether a space path is protected (state.md §10.4), as spelled.
 func IsProtected(p string) bool { return protected.match(p) }
+
+// IsPrivateData reports whether a space path has a name of PrivatePatterns, whatever its case and the disk, or is a backup of such
+// a file (token.json.bak).
+func IsPrivateData(p string) bool {
+	for {
+		if matchFold(private, private, p, FoldWide) {
+			return true
+		}
+		was := p
+		p = strings.TrimRight(p, "~")
+		switch end := path.Ext(p); strings.ToLower(end) {
+		case ".bak", ".backup", ".old", ".orig", ".save", ".tmp", ".0", ".1", ".2", ".3", ".4", ".5", ".6", ".7", ".8", ".9":
+			p = p[:len(p)-len(end)]
+		}
+		if p == was {
+			return false
+		}
+	}
+}
 
 // IsNeverSyncedIn is IsNeverSynced in a namespace with the given caseInsensitive flag: a case-insensitive
 // space compares fold(p) (state.md §5.3) with the folded list, so ".ENV" is ".env" (webdav.md §1).

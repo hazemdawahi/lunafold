@@ -22,14 +22,22 @@ Two computers changed different settings? Both changes stay. What one replaces o
 A computer keeps the whole folder. A server gets only the projects you use there. Changes you make offline sync when
 you're back online.
 
+## Big files
+
+- **Up to 5 GB** they sync like any other file, as long as your hub has room.
+- **Larger ones** go straight between your computer and a server that you added from it. So do data folders that git
+  ignores, such as `data/` and `checkpoints/`. Both machines need to be on.
+- **You can always see where a file is.** If one can't come yet, the app says which machine has it and what it waits for.
+- **Files with a private name** in a data folder, such as `credentials.json`, stay where they are.
+
 ## What stays where it is
 
 - **Logins** to your agents, Cloudflare and SSH. You sign in once on each machine.
 - **Secret files,** such as `.env` and `*.pem`. Your projects' `.env` values travel on their own, locked. A server gets
   them after your yes, and a computer [with the yes that lets it in](environments.md).
 - **A skill or script with a key in it.** Take the key out, and it syncs. On a new computer, `lunafold back` names it.
-- **What `.gitignore` skips,** and what each machine makes itself, such as `node_modules/`. Data folders, such as
-  `data/` and `checkpoints/`, still go where you work on their project.
+- **What `.gitignore` skips,** and what each machine makes itself, such as `node_modules/`. Data folders are the
+  exception (above).
 - **Other changes to your settings on a server.** Text such as `CLAUDE.md` files comes back to you. Commands you allowed
   there stay there. The rest lasts until you change the same file on a computer.
 

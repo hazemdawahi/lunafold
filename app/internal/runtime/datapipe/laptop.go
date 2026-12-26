@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/hazemdawahi/lunafold/app/internal/contract"
@@ -114,6 +115,9 @@ func (p *Pipe) open(ctx context.Context, t contract.DataTransfer) (*conn, error)
 			return c, err
 		}
 	}
+	if p.o.Host.Refused(p.o.Clock.Now()) {
+		return nil, errRefused
+	}
 	name, args := "ssh", []string{"-F", filepath.Join(p.o.Host.Dir, configFile), "data"}
 	if p.o.Background && runtime.GOOS == "darwin" {
 		// Only a socket that is opened in this state gives way to others (setpriority(2)), so ssh starts in it.
@@ -136,8 +140,19 @@ func (p *Pipe) open(ctx context.Context, t contract.DataTransfer) (*conn, error)
 			p.conn = nil // with its buffers
 		}
 	}()
-	return c, p.prove(ctx, c, t, until.Sub(p.o.Clock.Now()))
+	err = p.prove(ctx, c, t, until.Sub(p.o.Clock.Now()))
+	if ssh, ok := rwc.(*process); ok && isLost(err) {
+		c.end(err)
+		if <-ssh.over; ssh.said.refused.Load() {
+			p.o.Host.refuse(p.o.Clock.Now())
+			return nil, errRefused
+		}
+	}
+	return c, err
 }
+
+// errRefused does not open a connection again, as one that is lost would.
+var errRefused = contract.NewError(contract.CodeUnavailable, "data pipe: the server refuses the key")
 
 // kept is the connection of the transfer before, if it is still open.
 func (p *Pipe) kept() *conn {
@@ -195,6 +210,8 @@ type process struct {
 	io.WriteCloser // its input
 	io.Reader      // its output
 	cmd            *exec.Cmd
+	said           *said
+	over           chan struct{} // closed after Close
 }
 
 // child starts programs that can ask nobody anything: each has a session of its own, so no terminal, and knows nothing of the
@@ -208,7 +225,8 @@ func child(log *slog.Logger) func(name string, args ...string) (io.ReadWriteClos
 			k, _, _ := strings.Cut(kv, "=")
 			return strings.HasPrefix(k, "SSH_") || strings.HasSuffix(k, "DISPLAY")
 		})
-		cmd.Stderr = said{log}
+		words := &said{log: log}
+		cmd.Stderr = words
 		cmd.WaitDelay = time.Second
 		in, err := cmd.StdinPipe()
 		if err != nil {
@@ -221,21 +239,28 @@ func child(log *slog.Logger) func(name string, args ...string) (io.ReadWriteClos
 		if err := cmd.Start(); err != nil {
 			return nil, err
 		}
-		return process{in, out, cmd}, nil
+		return &process{in, out, cmd, words, make(chan struct{})}, nil
 	}
 }
 
 // Close kills the program with everything it started, and waits for it.
-func (p process) Close() error {
+func (p *process) Close() error {
 	endAll(p.cmd)
 	_ = p.cmd.Wait()
+	close(p.over)
 	return nil
 }
 
 // said logs what a program writes to its error output.
-type said struct{ log *slog.Logger }
+type said struct {
+	log     *slog.Logger
+	refused atomic.Bool // ssh said that the machine does not take the key
+}
 
-func (s said) Write(p []byte) (int, error) {
+func (s *said) Write(p []byte) (int, error) {
+	if strings.Contains(string(p), "Permission denied (") { // "user@host: Permission denied (publickey)."
+		s.refused.Store(true)
+	}
 	s.log.Debug("data pipe: ssh", "said", strings.TrimSpace(string(p)))
 	return len(p), nil
 }

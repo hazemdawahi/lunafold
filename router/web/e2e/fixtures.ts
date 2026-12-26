@@ -1,6 +1,7 @@
 import { generateKeyPairSync } from "node:crypto";
 import { test as base, expect, type APIRequestContext, type BrowserContext, type Locator, type Page } from "@playwright/test";
 import type { Ending } from "./mock/agents.ts";
+import type { BigFilesSaid } from "./mock/bigFiles.ts";
 import type { Scene } from "./mock/home.ts";
 import { TEST_CREDENTIAL_ID, TEST_USER_HANDLE } from "./mock/ids.ts";
 import type { Moment } from "./mock/picture.ts";
@@ -42,6 +43,8 @@ export interface MockClient {
   storage(storage: Record<string, unknown> | null, settings?: Record<string, unknown>): Promise<void>;
   /** The server is one that the owner stops and starts (mock/power.ts), and goes on to this step; `null` for an older hub. */
   power(patch: Partial<MachinePower> | null): Promise<void>;
+  /** Where the big files are and what comes, from now on (mock/bigFiles.ts); `{older: true}` for a hub that knows none. */
+  bigFiles(said: BigFilesSaid): Promise<void>;
   /** Changes what the router knows about notifications (mock/push.ts), and says what it knows now. */
   push(patch?: Partial<PushState>): Promise<PushState>;
   /** Adds the demo session and its document (mock/demo.ts, ids `S_DEMO` and `DEMO_DOC`). */
@@ -142,6 +145,7 @@ function mockClient(request: APIRequestContext, baseURL: string): MockClient {
     server: async (does, more = {}) => void (await post("server", { does, ...more })),
     storage: async (storage, settings = {}) => void (await post("storage", { storage, settings })),
     power: async (power) => void (await post("power", { power })),
+    bigFiles: async (said) => void (await post("big-files", said)),
     push: (patch = {}) => post("push", patch) as Promise<PushState>,
     demo: async () => void (await post("demo")),
     forgetSession: async (sessionId) => void (await post("forget-session", { sessionId })),

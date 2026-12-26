@@ -68,6 +68,7 @@ config.md §9 names. WebDAV (`/dav/…`) is in webdav.md.
 | `GET /v1/ns/{ns}/conflicts` | device, web | 8.7 |
 | `GET /v1/guards`, `POST /v1/guards/{id}/confirm`, `POST /v1/guards/{id}/reject` | GET owner, device; confirm owner (web: step-up); reject owner, writing device | 8.8 |
 | `GET /v1/ns/{ns}/file`, `GET /v1/ns/{ns}/zip` | device, web | 9 |
+| `GET /v1/data?spaceId=`, `GET /v1/data/only?deviceId=`, `POST /v1/data/bring`, `POST /v1/data/forget` | GET owner, laptop; bring owner, laptop, or a machine for itself; forget owner, laptop | data-moves.md §7, §8 |
 | `GET /v1/sessions`, `GET /v1/sessions/{id}`, `PATCH /v1/sessions/{id}` | GET owner, device; PATCH owner | 10.1, 10.2 |
 | `POST /v1/sessions`, `GET /v1/session-requests/{requestId}`, `DELETE /v1/session-requests/{requestId}` | owner (POST in a mode that approves by itself, for a session whose place is a laptop: web step-up within `stepUpApproveMaxAgeMs`, or the owner's yes) | 10.3 |
 | `POST /v1/session-requests/{requestId}/trust`, `POST /v1/sessions/{id}/trust` | web (step-up) | 10.3 |
@@ -314,6 +315,8 @@ agent-state `unsafe_path` carries `details.path`, the device path in tokenized f
   A limit is the number of stored bytes at which the next upload is refused, whatever its size. A device's commit of
   blobs that are stored is never refused for the room; one that adds bytes from a web session or an app password is, at
   the budget. A device that was refused keeps what it has and sends it later (state.md §2.5).
+- **Big files have a part of the budget,** `bigFilesPercent`, so the rest is for code, settings and conversations. `roomBig`
+  tells what is left of it (§5).
 - **A budget that comes to a full router.** The first start of a version with D-807 can find more stored than the budget
   that then holds, the default or one that the owner chose. Nothing is lost: earlier versions give way, and what can wait
   waits.
@@ -365,7 +368,7 @@ agent-state `unsafe_path` carries `details.path`, the device path in tokenized f
 
 | Route | Request | Response |
 |---|---|---|
-| `POST /v1/blobs/missing` | `{ "sha256s": [hex] }` (1..`blobMissingQueryMax`) | `200 { "missing": [hex], "room"?: int, "roomNow"?: int }` (subset, request order; the two numbers below). One R2 `head` per hash, and a second one for a stored blob that GC deleted before (state.md §2.2). |
+| `POST /v1/blobs/missing` | `{ "sha256s": [hex] }` (1..`blobMissingQueryMax`) | `200 { "missing": [hex], "room"?: int, "roomNow"?: int, "roomBig"?: int }` (subset, request order; the three numbers below). One R2 `head` per hash, and a second one for a stored blob that GC deleted before (state.md §2.2). |
 | `PUT /v1/blobs/{sha256}` | raw bytes, `Content-Type: application/octet-stream`, `Content-Length` required (1..`chunkMaxBytes`) | `201 { "sha256", "size", "existed": false }` or `200 {…, "existed": true}`. Stored with R2 `sha256` verification and create-only `If-None-Match: *` (state.md §2.2). Errors: `400 bad_request` (no length), `413 too_large`, `422 digest_mismatch`. |
 | `POST /v1/blobs/batch` | `Content-Type: application/vnd.lunafold.blob-batch`; body = 4-byte big-endian manifest length *N*, *N* bytes of JSON `{ "items": [ { "sha256", "size" } ] }`, then the item bytes concatenated in manifest order | `200 { "results": [ { "sha256", "status": "stored"\|"existed"\|"digest_mismatch" } ] }`. Limits: ≤ `blobBatchMaxCount` items, each ≤ `blobBatchItemMaxBytes`, body ≤ `blobBatchMaxBytes` (`413 too_large`). Not atomic: each item stands alone. |
 | `GET /v1/blobs/{sha256}` | optional `Range` (one range); web sessions must add `?sessionId=<id>` | `200`/`206` bytes, `Content-Type: application/octet-stream`, `ETag: "<sha256>"`, `Cache-Control: private, max-age=31536000, immutable`, `Content-Security-Policy: sandbox`, `X-Content-Type-Options: nosniff`. `404 not_found`. Used for event offloads and images (stream.md §8.7). Web sessions get only blobs referenced by that session's events or queue (else `404`); file bytes are read through `/v1/ns/{ns}/file`. |
@@ -382,6 +385,9 @@ Rules:
   fits can still be refused. A router from before them sends none. A device that was refused, or that knows more to be
   missing than there is room for, asks again with one hash: that tells the room as well, and on a bucket each hash is a
   read that counts.
+- **`roomBig`**, for devices only, is how many bytes the contents of big files may still take: `bigFilesPercent` of the
+  budget less all that is stored, never below 0. Every upload counts against it, also of small files. The router refuses nothing by
+  it: a device keeps to it and gives what does not fit to its data layer (data.md §2.1). A router from before it sends none.
 - **Web sessions and `blobs/missing`**: for web sessions the router answers every hash as missing without touching R2
   (no probing whether content exists); uploads of existing content then return `200 {existed: true}`.
 - **Touch** (D-351): `blobs/missing` (devices), `PUT` and `batch` record `touchedAt = now` for the blobs they find already
@@ -472,7 +478,10 @@ listing's `asOfSeq` as the delete's `seenSeq`, so whatever was written into the 
 ### 7.3 One entry
 
 `GET /v1/ns/{ns}/entry?path=&chunks=0|1&atSeq=` → `Entry` (with `chunks` when `chunks=1`; with `atSeq`, the entry as it
-was right after that commit, from retained history). `404 not_found`.
+was right after that commit, from retained history, and never with `data`). `404 not_found`.
+
+In every answer with entries of now, here and in §7.1, §7.2 and §8.2, `data: true` marks an entry whose file is a big one
+(state.md §3). A page shows such a file by its line of `GET /v1/data`, and its entry only where there is none.
 
 ## 8. Commits, feed, history, locks, guards
 
@@ -535,6 +544,9 @@ is an ordinary commit (delete the copy, or move it over the original with a `bas
 | `GET /v1/guards?state=pending\|all` | — | `{ "guards": [GuardConfirmation] }` |
 | `POST /v1/guards/{id}/confirm` | `{}` | `200 { "guard": GuardConfirmation, "result": CommitResult }` (`result.results[].kept` names what a held folder delete left because it was written while the delete waited, state.md §4.1, §9); `409 already_resolved`; `410 expired`; bases no longer hold → guard `failed` and `409 conflict` |
 | `POST /v1/guards/{id}/reject` | `{}` | `200 { "guard" }` |
+
+Deletes of big files that wait for the owner are in the same list and take the same answers. When one device deletes both
+kinds in one workspace, they are one confirmation (data-moves.md §4.3).
 
 `reject` by the writing device is used by `lunafold sync reject <confirmationId>` on that laptop (the CLI path for a
 mistaken local mass delete); the device then re-downloads the affected paths. `confirm` from a laptop is
@@ -1233,7 +1245,8 @@ a valid device, admin or web credential; `503` with the error body when the DO i
 Every JSON body in this file is a def in `contracts/schema/files-api.json` unless another file is named (`state.json`,
 `stream.json`, `config.json`, `auth.json`, `power.json`, `push.json`; `$id` base `https://schema.lunafold.invalid/v1/`, D-65). TypeScript
 (`contracts/ts/src/index.ts`) and Go (`app/internal/contract`) use the same names (Go spells initialisms `ID`, `URL`).
-The bodies of `/v1/values…` are defs in `values.json` (values.md §4.3) and types in `contracts/ts/src/values.ts`.
+The bodies of `/v1/data…` are defs in `data-moves.json`: `DataView`, `DataOnly`, `DataForgetRequest`, and `DataBringRequest` with a `DataLine`
+as the answer. The bodies of `/v1/values…` are defs in `values.json` (values.md §4.3) and types in `contracts/ts/src/values.ts`.
 Error bodies are `common.json` `ErrorResponse`; `{}` bodies are `common.json` `EmptyObject`; routes that answer only
 `204` or bytes are not listed.
 

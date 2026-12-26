@@ -63,7 +63,7 @@ export interface Uploader {
 export type BytesPlan =
   | { kind: "blob_put"; sha256: string; uploader: Uploader }
   | { kind: "blob_batch"; uploader: Uploader }
-  | { kind: "blob_missing"; sha256s: string[]; probe: boolean; room?: number; roomNow?: number }
+  | { kind: "blob_missing"; sha256s: string[]; probe: boolean; room?: number; roomNow?: number; roomBig?: number }
   | { kind: "blob_get"; sha256: string }
   | { kind: "blob_batch_get"; sha256s: string[] }
   | { kind: "file"; entry: Entry; disposition: "attachment" | "inline" }

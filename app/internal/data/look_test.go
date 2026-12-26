@@ -113,9 +113,11 @@ func TestLookWaitsUntilAFileSettled(t *testing.T) {
 		"open to read":        {size: 2 * mib, age: time.Hour, before: open("data/m.bin", false)},
 		"open to write":       {size: 2 * mib, age: time.Hour, before: open("data/m.bin", true), waits: true, after: free},
 		"another one open":    {size: 2 * mib, age: time.Hour, before: open("data/m.bin.tmp", true)},
-		"nobody can say":      {size: 2 * mib, age: time.Hour, before: denied, waits: true, after: free},
+		"nobody can say":      {size: 2 * mib, age: time.Hour, before: denied},
+		"nor, just written":   {size: 2 * mib, age: settle - time.Second, before: denied, waits: true, advance: time.Second},
 		"small, first look":   {size: 10, age: time.Hour, waits: true, advance: settle},
 		"small, just written": {size: 10, age: settle, before: looked},
+		"small, a second ago": {size: 10, age: time.Second, before: looked, waits: true, advance: settle - time.Second},
 		// The first file of an archive that is being unpacked looks like this.
 		"small, new with an old time": {size: 10, age: time.Hour, before: looked, waits: true, advance: settle},
 	} {
@@ -135,6 +137,9 @@ func TestLookWaitsUntilAFileSettled(t *testing.T) {
 				d.read("too early")
 				if l.Waiting != 1 {
 					t.Errorf("%d files wait, want 1", l.Waiting)
+				}
+				if next := l.Next.Sub(d.clock.Now()); c.advance > 0 && next != c.advance {
+					t.Errorf("the next look is in %v, want %v", next, c.advance)
 				}
 				if c.after != nil {
 					c.after(d)
@@ -181,7 +186,7 @@ func TestLookPackLimit(t *testing.T) {
 			}
 			continue
 		}
-		d.said("one more", l, "put data 0 1001")
+		d.said("one more", l, fmt.Sprint("put data 0 ", n))
 		d.restart()
 		d.layer.packMin = contract.DataPackMinFiles
 		d.sync()
@@ -417,6 +422,17 @@ func BenchmarkLook(b *testing.B) {
 			}
 		})
 	})
+	for _, p := range []string{"src/main.go", "data/0050/0500.jpg"} {
+		b.Run("an event of "+p, func(b *testing.B) {
+			peak(b, func() {
+				for b.Loop() {
+					if l, err := d.layer.LookAs(context.Background(), testSpace, d.tree, d.keep, How{Paths: []string{p}}); err != nil || len(l.Changes) > 0 {
+						b.Fatal(l, err)
+					}
+				}
+			})
+		})
+	}
 	b.Run("one changed", func(b *testing.B) {
 		peak(b, func() {
 			for b.Loop() {
@@ -602,9 +618,9 @@ func TestLookMissingButNotDeleted(t *testing.T) {
 		if err := d.layer.db.Update(func(tx *bolt.Tx) error {
 			b := tx.Bucket([]byte(testSpace)).Bucket([]byte("files"))
 			return b.ForEach(func(k, v []byte) error {
-				set, st, _ := unpackFile(string(k), v)
+				set, st, ctime, _ := unpackFile(string(k), v)
 				st.Mounted = yes
-				return b.Put(k, packFile(set, &st))
+				return b.Put(k, packFile(set, &st, ctime))
 			})
 		}); err != nil {
 			d.t.Fatal(err)
@@ -1141,6 +1157,89 @@ func TestLookMeetsAStep(t *testing.T) {
 	e.quiet("a pack came")
 }
 
+// data-moves.md §3.2: a change has the time of the file itself, a pack's the youngest one's, and never one that is still to come.
+func TestLookSaysWhenAFileChanged(t *testing.T) {
+	d := newLaptop(t)
+	at := func(h int) time.Time { return d.clock.Now().Add(time.Duration(h) * time.Hour) }
+	now := at(0)
+	for h, p := range map[int]string{-3: "runs/three.pt", -2: "runs/two.pt", 5: "runs/later.pt"} {
+		d.big(p, 2*mib)
+		if err := os.Chtimes(d.path(p), at(h), at(h)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for i, p := range names("data/", ".txt", 11) {
+		d.writeAt(p, p, at(-10-i))
+	}
+	got := map[string]time.Duration{}
+	l := d.settled()
+	for l.Waiting > 0 { // the one from the future
+		d.clock.Advance(time.Hour)
+		l = d.look()
+	}
+	for _, c := range l.Changes {
+		got[c.Path] = time.UnixMilli(*c.ChangedAt).Sub(now)
+	}
+	want := map[string]time.Duration{"runs/three.pt": -3 * time.Hour, "runs/two.pt": -2 * time.Hour, "data": -10 * time.Hour}
+	if later := got["runs/later.pt"]; later > d.clock.Now().Sub(now) || later <= 0 {
+		t.Errorf("a file from the future: %v", later)
+	}
+	delete(got, "runs/later.pt")
+	if !maps.Equal(got, want) {
+		t.Errorf("got %v, want %v", got, want)
+	}
+	d.sync()
+	d.write("data/old.txt", "old")
+	if err := os.Chtimes(d.path("data/old.txt"), now.Add(-99*time.Hour), now.Add(-99*time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if l := d.settled(); len(l.Changes) != 1 || *l.Changes[0].ChangedAt < now.Add(-10*time.Hour).UnixMilli() {
+		t.Errorf("an old file came to a pack: %+v", l.Changes)
+	}
+}
+
+// data.md §2.1: a line of .lunafoldignore for a file of a pack takes it out of the next version at once. It was not deleted here.
+func TestLookLeavesOutOfAPack(t *testing.T) {
+	d := newLaptop(t)
+	files := append(names("data/", ".txt", 11), "data/private/a.txt", "data/plan.txt")
+	for _, p := range files {
+		d.write(p, p)
+	}
+	d.sync()
+	server := d.beside("dev_server", contract.DeviceMachine)
+	for _, p := range files {
+		server.write(p, p)
+	}
+	set := d.record("before", "data", 1, d.id)
+	server.takeManifest(d, set)
+	texts := map[string]string{}
+	for _, p := range files {
+		texts[p[len("data/"):]] = p
+	}
+	server.place(set, texts, nil)
+	for _, one := range []*device{d, server} {
+		one.write(".lunafoldignore", "plan.txt\nprivate/\n")
+	}
+	d.said("on the computer", d.look(), "put data 1 11")
+	d.read("on the computer")
+	d.sync()
+	if got := d.lines(d.record("on the computer", "data", 2, d.id)); slices.Contains(got, "plan.txt") || slices.Contains(got, "private/a.txt") {
+		t.Errorf("%q", got)
+	}
+	for _, p := range files {
+		if _, err := os.Lstat(d.path(p)); err != nil {
+			t.Error(err)
+		}
+	}
+	server.said("a server takes nothing out of a computer's pack", server.settled())
+	d.write(".lunafoldignore", "data/\n")
+	l := d.settled()
+	d.said("all of the folder", l)
+	if len(l.Ordinary) != 11 {
+		t.Errorf("ordinary %q", l.Ordinary)
+	}
+}
+
 // data.md §2.1, §4.3: a data file that git tracks now, that the owner leaves out, or that is a link now was not deleted. It
 // is named, and nothing is said until a drop ends its record.
 func TestLookHandsOver(t *testing.T) {
@@ -1153,7 +1252,7 @@ func TestLookHandsOver(t *testing.T) {
 	}
 	d.sync()
 	d.write(".gitignore", "data/\nb.mp4\n")
-	d.write(".lunafoldignore", "a.mp4\n0001.txt\n")
+	d.write(".lunafoldignore", "a.mp4\n")
 	d.rename("data/c.bin", "../c.bin")
 	if err := os.Symlink("../../c.bin", d.path("data/c.bin")); err != nil {
 		t.Fatal(err)
@@ -1162,7 +1261,7 @@ func TestLookHandsOver(t *testing.T) {
 	d.said("handed over", l)
 	d.read("handed over")
 	d.trash("handed over")
-	if want := []string{"a.mp4", "b.mp4", "data/0001.txt", "data/c.bin"}; !slices.Equal(l.Ordinary, want) {
+	if want := []string{"a.mp4", "b.mp4", "data/c.bin"}; !slices.Equal(l.Ordinary, want) {
 		t.Fatalf("ordinary %q, want %q", l.Ordinary, want)
 	}
 	// The line stays in the pack when something else changes in it.
@@ -1235,16 +1334,16 @@ func TestLookGoesOn(t *testing.T) {
 	d.trash("nothing was replaced")
 
 	// A file nobody may read does not hold the others back. It is named.
-	d.keep.fail["data/secret.txt"] = fs.ErrPermission
-	d.write("data/secret.txt", "x")
+	d.keep.fail["data/locked.txt"] = fs.ErrPermission
+	d.write("data/locked.txt", "x")
 	d.write("data/open.txt", "x")
 	l = d.settled()
 	d.said("one cannot be read", l, "put data 1 31")
-	if l.Left["data/secret.txt"] != "unreadable" || l.Waiting != 0 {
+	if l.Left["data/locked.txt"] != "unreadable" || l.Waiting != 0 {
 		t.Errorf("%+v", l)
 	}
 	// Another trouble does: the next look tries again.
-	d.keep.fail["data/secret.txt"] = contract.NewError(contract.CodeInsufficientStorage, "")
+	d.keep.fail["data/locked.txt"] = contract.NewError(contract.CodeInsufficientStorage, "")
 	d.write("data/also.txt", "x")
 	if l = d.settled(); l.Waiting == 0 {
 		t.Errorf("%+v", l)
@@ -1363,5 +1462,53 @@ func TestLookSameDatasetTwice(t *testing.T) {
 	server.record("one version", "data", 1, laptop.id)
 	if held := laptop.hub.Holders(testSpace, "data"); held[laptop.id] != 1 || held[server.id] != 1 {
 		t.Errorf("held by %v", held)
+	}
+}
+
+// A database and the files that SQLite keeps beside it are one thing (data-moves.md §11): the database goes only while it is whole by
+// itself, and the others never.
+func TestLookDatabase(t *testing.T) {
+	d := newLaptop(t)
+	d.write("data/dev.db", "pages")
+	d.write("data/dev.db-wal", "changes")
+	d.write("data/dev.db-shm", "index")
+	d.write("data/notes-journal", "a journal of nobody")
+	l := d.settled()
+	d.said("changes are in the -wal", l, "put data/notes-journal 0 1")
+	if l.Waiting != 0 || l.Left["data/dev.db"] != contract.DataLeftDatabaseOpen {
+		t.Errorf("waiting %d, left %v", l.Waiting, l.Left)
+	}
+	d.say(l)
+	d.write("data/dev.db-wal", "")
+	d.write("data/dev.db", "all pages")
+	d.sync()
+	set := d.record("the program closed it", "data/dev.db", 1, d.id)
+
+	// It is written again, and the new version waits in the same way.
+	d.write("data/dev.db-journal", "the old pages")
+	d.write("data/dev.db", "half")
+	d.said("a transaction that has not ended", d.settled())
+	d.remove("data/dev.db-journal")
+	d.sync()
+	if now := d.record("it has ended", "data/dev.db", 2, d.id); now.ManifestID == set.ManifestID {
+		t.Error("the change is missing")
+	}
+
+	// In a pack it holds back no other file.
+	for _, name := range names("data/s", ".txt", fewMin+1) {
+		d.write(name, name)
+	}
+	d.write("data/new.db", "pages")
+	d.write("data/new.db-wal", "changes")
+	l = d.settled()
+	if len(l.Changes) != 1 {
+		t.Fatalf("said %q", changes(l))
+	}
+	set2 := l.Changes[0]
+	d.say(l)
+	for _, line := range d.lines(contract.DataSet{SpaceID: testSpace, Path: "data", Kind: contract.DataPack, ManifestID: set2.ManifestID, Size: *set2.Size, Files: *set2.Files, Version: 1}) {
+		if strings.HasPrefix(line, "new.db") {
+			t.Errorf("%s is in the pack", line)
+		}
 	}
 }

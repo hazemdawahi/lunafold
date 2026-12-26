@@ -1,8 +1,6 @@
 // Package datalink opens the straight way between this laptop and a machine (contracts/data-moves.md §10): Lunafold's key on
 // the server's host, put there while its owner adds the server and taken away with it. Beside it are two facts of this
 // computer that decide when bytes move: whether the network costs money, and staying awake while a server waits.
-//
-// Not switched on: nothing calls it yet.
 package datalink
 
 import "context"

@@ -5,6 +5,7 @@ import type { DataDisk, DataReport, DataSet } from "../../contracts/ts/src/index
 import { DEFAULTS, dataTogetherText } from "../../contracts/ts/src/index.ts";
 import { plan } from "../src/control/data-plan.ts";
 import type { PlanInput, PlanOutput, PlanTransfer } from "../src/control/data-seams.ts";
+import { keyOf } from "../src/control/data-seams.ts";
 import { sha256HexSync } from "../src/lib/sha256.ts";
 
 const MIN = 60_000;
@@ -17,9 +18,11 @@ type Copies = Record<string, number | { v: number; came?: true; gone?: true; mov
 interface SetUp extends Partial<Omit<DataSet, "path">> {
   /** Who has it. Absent: `home` has the current version. */
   on?: Copies;
+  /** The file's own time, where its device said it. */
+  made?: number;
 }
 type DeviceUp = Partial<Omit<PlanInput["devices"][number], "report">> & { report?: Partial<Omit<DataReport, "disks">> & { disks?: DataDisk[] } };
-interface World extends Partial<Omit<PlanInput, "devices" | "sets" | "copies" | "transfers" | "limits" | "projects" | "asks" | "failed" | "paces" | "left">> {
+interface World extends Partial<Omit<PlanInput, "devices" | "sets" | "made" | "copies" | "transfers" | "limits" | "projects" | "asks" | "failed" | "paces" | "left">> {
   devices?: Record<string, DeviceUp | null>;
   sets: Record<string, SetUp>;
   /** Root to the servers that want it; `!` behind one: a session runs there now. */
@@ -45,7 +48,7 @@ function facts(w: World): PlanInput {
     const report = { disks: [disk()], reach, busy: [], costly: false, transfers: [], ...up?.report };
     return [{ deviceId, laptop: laptops.includes(deviceId), online: true, capable: true, spaces: [S], sent: 0, ...up, report }];
   });
-  const sets: DataSet[] = Object.entries(w.sets).map(([path, { on: _, ...s }]) => ({
+  const sets: DataSet[] = Object.entries(w.sets).map(([path, { on: _, made: _m, ...s }]) => ({
     spaceId: S, path, kind: "file", version: 1, manifestId: sha256HexSync(`${path} ${s.version ?? 1}`), size: 10, files: 1,
     origin: s.home ?? "mac", home: "mac", changedAt: NOW - DAY, goneIn: 1, ...s,
   }));
@@ -61,6 +64,7 @@ function facts(w: World): PlanInput {
     devices,
     projects: Object.entries(w.projects ?? { "": ["gpu"] }).map(([root, on]) => ({ spaceId: S, root, on: on.map((d) => ({ deviceId: d.replace("!", ""), running: d.endsWith("!") })) })),
     sets,
+    made: new Map(Object.entries(w.sets).flatMap(([path, s]) => (s.made === undefined ? [] : [[keyOf({ spaceId: S, path }), s.made] as const]))),
     copies,
     asks: (w.asks ?? []).map((a) => {
       const [path, to, by] = a.split(/ > | by /);
@@ -70,7 +74,7 @@ function facts(w: World): PlanInput {
     failed: (w.failed ?? []).map((f) => ({ spaceId: S, version: version(f.path), ...f })),
     paces: (w.paces ?? []).map((p) => ({ spaceId: S, kind: "file", at: NOW - HOUR, ...p })),
     left: (w.left ?? []).map((l) => ({ spaceId: S, version: version(l.path), ...l })),
-    limits: { dataMinBytes: 5, machineSpaceMaxPercent: 40, dataResendMinMs: DAY, dataAutoOutboundMonthlyBytes: 1000, ...w.limits },
+    limits: { dataMinBytes: 5, machineSpaceMaxPercent: 40, dataResendMinMs: DAY, dataResultsDayBytes: 20, dataAutoOutboundMonthlyBytes: 1000, dataOutboundKeptPercent: 0, ...w.limits },
   };
 }
 
@@ -131,10 +135,18 @@ const table: Record<string, Line[]> = {
     { rule: "an old version is no source", devices: noAir, projects: { "": ["box"] }, sets: { "x.pt": { version: 2, home: "gpu", on: { mac: 1, gpu: 2 } } }, start: ["x.pt gpu>mac"], waits: ["x.pt >box no_path gpu"] },
     { rule: "a copy that only has to be renamed needs nothing and gives nothing", devices: noAir, projects: { "": ["gpu", "box"] }, sets: { "new.pt": { version: 2, home: "gpu", on: { gpu: 2, mac: { v: 1, moves: true } } } }, start: [], waits: ["new.pt >box no_path gpu"] },
   ],
+  "a workspace that is paused on a device": [
+    { rule: "takes nothing there", devices: { ...noBox, gpu: { report: { paused: [S] } } }, sets: { "x.pt": {} }, start: [], waits: ["x.pt >gpu paused gpu"], next: null },
+    { rule: "and gives nothing", devices: { ...noBox, mac: { report: { reach: [{ deviceId: "gpu", ownNetwork: false }], paused: [S] } } }, sets: { "x.pt": {} }, asks: ["x.pt > gpu"], start: [], waits: ["x.pt >gpu paused mac"] },
+    { rule: "also when the other one sleeps", devices: { ...noBox, gpu: { online: false, report: { paused: [S] } }, mac: { online: false } }, sets: { "x.pt": {} }, start: [], waits: ["x.pt >gpu paused gpu"] },
+    { rule: "another device that has it gives it", devices: { box: null, mac: { report: { reach: [{ deviceId: "gpu", ownNetwork: false }], paused: [S] } }, air: { report: { reach: [{ deviceId: "gpu", ownNetwork: false }] } } }, sets: { "x.pt": { on: { mac: 1, air: 1 } } }, start: ["x.pt air>gpu"], waits: [] },
+    { rule: "what runs ends, also what the owner asked for", devices: { ...noBox, gpu: { report: { paused: [S] } } }, sets: { "x.pt": {} }, asks: ["x.pt > gpu"], transfers: [{ path: "x.pt", from: "mac", to: "gpu", background: false, asked: true }], end: ["dtr_0"], start: [], waits: ["x.pt >gpu paused gpu"] },
+  ],
   "in which order": [
     { rule: "git's own, then what was asked for, then the project of a session, then the newest", devices: { ...noBox, gpu: { report: { disks: [disk({ free: 9000 })] } } }, projects: { a: ["gpu!"], "": ["gpu"] },
       sets: { "new.pt": { changedAt: 9 }, "old.pt": { changedAt: 1 }, "a/run.pt": { changedAt: 2 }, "ask.pt": { changedAt: 3 }, "a/.git/lfs/objects/aa/bb/o": { changedAt: 0 } }, asks: ["ask.pt > gpu"],
       start: ["a/.git/lfs/objects/aa/bb/o mac>gpu front", "new.pt mac>gpu"], waits: ["a/run.pt >gpu turn mac", "ask.pt >gpu turn mac", "old.pt >gpu turn mac"] },
+    { rule: "the newest by the file's own time, where one look found many", devices: noBox, sets: { "e1.pt": { changedAt: 7, made: 1 }, "e2.pt": { changedAt: 7, made: 3 }, "e3.pt": { changedAt: 8, made: 2 } }, start: ["e2.pt mac>gpu"], waits: ["e1.pt >gpu turn mac", "e3.pt >gpu turn mac"] },
     { rule: "what was asked for before a session's", devices: noBox, projects: { a: ["gpu!"] }, sets: { "a/x.pt": { changedAt: 9 }, "b.pt": { changedAt: 1 } }, asks: ["b.pt > gpu"], start: ["b.pt mac>gpu front"], waits: ["a/x.pt >gpu turn mac"] },
     { rule: "and what a server asked for itself", devices: noBox, projects: { a: ["gpu!"], b: ["gpu"] }, sets: { "a/x.pt": { changedAt: 9 }, "b/y.pt": { changedAt: 1 } }, asks: ["b/y.pt > gpu by itself"], start: ["b/y.pt mac>gpu front"], waits: ["a/x.pt >gpu turn mac"] },
     { rule: "what the owner asks for while it runs is told again", devices: noBox, projects: running, sets: { "x.pt": {}, "y.pt": {} }, asks: ["x.pt > gpu"], transfers: [{ path: "x.pt", from: "mac", to: "gpu", background: false }], end: ["dtr_0"], start: ["x.pt mac>gpu front"], waits: ["y.pt >gpu turn mac"] },
@@ -184,6 +196,10 @@ const table: Record<string, Line[]> = {
     { rule: "and what somebody asked for", devices: { ...noBox, gpu: busy() }, sets: { "runs/a.pt": { home: "gpu" } }, paces: [{ path: "runs", to: "mac" }], asks: ["runs/a.pt > mac"], start: ["runs/a.pt gpu>mac front"] },
     { rule: "work in another project holds nothing back", devices: { ...noBox, gpu: { report: { busy: [{ spaceId: S, root: "b" }] } } }, projects: { a: ["gpu"], b: ["gpu"] }, sets: { "a/runs/a.pt": { home: "gpu" } }, paces: [{ path: "a/runs", to: "mac" }], start: ["a/runs/a.pt gpu>mac"] },
     { rule: "when it ends, everything", devices: noBox, sets: { "runs/a.pt": { home: "gpu", changedAt: 1 }, "runs/b.pt": { home: "gpu", changedAt: 2 }, "loose.pt": { home: "gpu", changedAt: 3 } }, paces: [{ path: "runs", to: "mac" }], start: ["loose.pt gpu>mac"], waits: ["runs/a.pt >mac turn gpu", "runs/b.pt >mac turn gpu"] },
+    { rule: "small ones all come, also outside of a results folder", devices: { ...noBox, gpu: busy() }, sets: { "runs/log.txt": { home: "gpu", size: 4, changedAt: 2 }, "out.csv": { home: "gpu", size: 4, changedAt: 1 } }, start: ["runs/log.txt gpu>mac"], waits: ["out.csv >mac turn gpu"] },
+    { rule: "as long as the share of the day has room", devices: { ...noBox, gpu: busy() }, sets: { "out.csv": { home: "gpu", size: 4 } }, paces: [{ path: "", to: "mac", kind: "small", at: NOW + (DAY * 16) / 20 }], start: ["out.csv gpu>mac"], waits: [] },
+    { rule: "then they wait until there is enough of it again", devices: { ...noBox, gpu: busy() }, sets: { "out.csv": { home: "gpu", size: 4 } }, paces: [{ path: "", to: "mac", kind: "small", at: NOW + (DAY * 17) / 20 }], start: [], waits: ["out.csv >mac paced gpu"], next: NOW + DAY / 20 },
+    { rule: "not when the work has ended", devices: noBox, sets: { "out.csv": { home: "gpu", size: 4 } }, paces: [{ path: "", to: "mac", kind: "small", at: NOW + DAY }], start: ["out.csv gpu>mac"], waits: [] },
     { rule: "two servers that work in one folder share its day", devices: { air: null, gpu: busy(), box: busy() }, sets: { "runs/a.pt": { home: "gpu", changedAt: 1 }, "runs/b.pt": { home: "box", changedAt: 2 } }, projects: { "": [] }, start: ["runs/b.pt box>mac pace runs"], waits: ["runs/a.pt >mac paced gpu"] },
   ],
   money: [
@@ -195,6 +211,9 @@ const table: Record<string, Line[]> = {
     { rule: "no limit in its own network", devices: { ...noBox, gpu: { sent: 5000 }, mac: { report: { reach: [{ deviceId: "gpu", ownNetwork: true }] } } }, sets: { "x.pt": { home: "gpu" } }, start: ["x.pt gpu>mac"] },
     { rule: "nor for what somebody asked for", devices: { ...noBox, gpu: { sent: 5000 } }, sets: { "x.pt": { home: "gpu" } }, asks: ["x.pt > mac"], start: ["x.pt gpu>mac front"] },
     { rule: "nor for what goes to a server", devices: { ...noBox, gpu: { sent: 5000 } }, sets: { "x.pt": {} }, start: ["x.pt mac>gpu"] },
+    { rule: "a part of the month is kept while a project works", devices: { ...noBox, gpu: { ...busy(), sent: 795 } }, limits: { dataOutboundKeptPercent: 20 }, sets: { "runs/a.pt": { home: "gpu" } }, start: [], waits: ["runs/a.pt >mac paced gpu"], next: JANUARY },
+    { rule: "also of one that runs", devices: { ...noBox, gpu: { ...busy(), sent: 795 } }, limits: { dataOutboundKeptPercent: 20 }, sets: { "runs/a.pt": { home: "gpu" } }, transfers: [{ path: "runs/a.pt", from: "gpu", to: "mac" }], left: [{ path: "runs/a.pt", to: "mac", left: 6 }], end: ["dtr_0"], start: [], waits: ["runs/a.pt >mac paced gpu"] },
+    { rule: "for what it has at the end", devices: { ...noBox, gpu: { sent: 795 } }, limits: { dataOutboundKeptPercent: 20 }, sets: { "runs/a.pt": { home: "gpu" } }, start: ["runs/a.pt gpu>mac"], waits: [] },
     { rule: "one that runs ends at the limit", devices: { ...noBox, gpu: { sent: 1000 } }, sets: { "x.pt": { home: "gpu" } }, transfers: [{ path: "x.pt", from: "gpu", to: "mac" }], end: ["dtr_0"], start: [], waits: ["x.pt >mac month_limit gpu"] },
     { rule: "a network that costs money", devices: { ...noBox, mac: { report: { costly: true, reach: [{ deviceId: "gpu", ownNetwork: false }] } } }, sets: { "x.pt": {}, "y.pt": { home: "gpu" }, "z.pt": {} }, asks: ["z.pt > gpu"], start: ["z.pt mac>gpu front"], waits: ["x.pt >gpu costly mac", "y.pt >mac costly gpu"] },
     { rule: "ends what runs, but for what somebody asked for", devices: { ...noBox, mac: { report: { costly: true, reach: [{ deviceId: "gpu", ownNetwork: false }] } } }, sets: { "x.pt": {}, "z.pt": {} }, asks: ["z.pt > gpu"], transfers: [{ path: "x.pt", from: "mac", to: "gpu" }, { path: "z.pt", from: "mac", to: "gpu", background: false, asked: true }], end: ["dtr_0"], start: [], waits: ["x.pt >gpu costly mac"] },
@@ -336,8 +355,8 @@ class Sim {
     this.seed = seed;
     this.r = random(seed);
     this.speed = 500 * 2 ** this.r.below(6);
-    const { dataMinBytes, machineSpaceMaxPercent, dataResendMinMs, dataAutoOutboundMonthlyBytes } = DEFAULTS;
-    this.limits = { dataMinBytes, machineSpaceMaxPercent, dataResendMinMs, dataAutoOutboundMonthlyBytes: seed % 2 ? dataAutoOutboundMonthlyBytes : 12 * GB };
+    const { dataMinBytes, machineSpaceMaxPercent, dataResendMinMs, dataResultsDayBytes, dataAutoOutboundMonthlyBytes, dataOutboundKeptPercent } = DEFAULTS;
+    this.limits = { dataMinBytes, machineSpaceMaxPercent, dataResendMinMs, dataResultsDayBytes, dataOutboundKeptPercent, dataAutoOutboundMonthlyBytes: seed % 2 ? dataAutoOutboundMonthlyBytes : 12 * GB };
     const device = (id: string, laptop: boolean): SimDevice => ({ id, laptop, online: true, costly: false, free: (100 + this.r.below(900)) * GB, trash: 0, sent: 0 });
     this.devices = { mac: device("mac", true), air: device("air", true), gpu: device("gpu", false), box: device("box", false) };
     for (let i = 0; i < 3; i++) this.make("mac", `train/data/part-${i}.npy`, (1 + this.r.below(12)) * GB);
@@ -368,6 +387,8 @@ class Sim {
   }
   brought = (id: string): number => [...this.copies.values()].reduce((n, c) => n + (c.deviceId === id && c.came && !c.gone ? (this.sets.get(c.path)?.size ?? 0) : 0), 0);
   leftOf = (t: { to: string; path: string; version: number }): number => this.left.get(`${t.to} ${t.path} ${t.version}`) ?? this.sets.get(t.path)?.size ?? 0;
+  /** When the share that small results have of a day is whole again. */
+  shareAt = (to: string, project: string): number => Math.max(this.now, this.paces.get(`${to} ${project} small`)?.at ?? 0);
   reserve = 60 * GB;
 
   facts(): PlanInput {
@@ -418,8 +439,10 @@ class Sim {
       if (s.to === "gpu" && !path.startsWith("train/")) throw wrong("of no project of the server");
       const more = asked || (s.to === "gpu" && this.running);
       if (s.background === (more || this.wishes.has(`${s.to} ${path}`))) throw wrong("on the wrong connection");
-      if (s.pace && (this.paces.get(`${s.to} ${s.pace}`)?.at ?? -Infinity) + DAY > this.now) throw wrong("not a day later");
-      if (s.pace && [...this.rows.values()].some((t) => t.pace === s.pace && t.to === s.to)) throw wrong("a second one of the folder");
+      const small = size < this.limits.dataMinBytes;
+      if (s.pace && !small && (this.paces.get(`${s.to} ${s.pace}`)?.at ?? -Infinity) + DAY > this.now) throw wrong("not a day later");
+      if (s.pace && small && ((this.shareAt(s.to, s.pace) - this.now) / DAY) * this.limits.dataResultsDayBytes + size > this.limits.dataResultsDayBytes) throw wrong("more than its share of a day");
+      if (s.pace && !small && [...this.rows.values()].some((t) => t.pace === s.pace && t.to === s.to)) throw wrong("a second one of the folder");
       const need = this.leftOf({ to: s.to, path, version });
       const coming = [...this.rows.values()].reduce((n, t) => n + (t.to === s.to ? this.leftOf(t) : 0), 0);
       if (need > 0 && to.free + to.trash - this.reserve - coming < need) throw wrong("below the reserve");
@@ -466,7 +489,10 @@ class Sim {
       this.moved.set(key, (this.moved.get(key) ?? 0) + n);
       this.left.set(key, left - n);
       if (left - n > 0) continue;
-      if (t.pace) this.paces.set(`${t.to} ${t.pace}`, { spaceId: S, path: t.pace, to: t.to, kind: this.sets.get(t.path)!.kind, at: this.now });
+      const { kind, size } = this.sets.get(t.path)!;
+      if (t.pace && size < this.limits.dataMinBytes) {
+        this.paces.set(`${t.to} ${t.pace} small`, { spaceId: S, path: t.pace, to: t.to, kind: "small", at: this.shareAt(t.to, t.pace) + (DAY * size) / this.limits.dataResultsDayBytes });
+      } else if (t.pace) this.paces.set(`${t.to} ${t.pace}`, { spaceId: S, path: t.pace, to: t.to, kind, at: this.now });
       t.state = "whole";
       const folder = [...this.rows.values()].filter((o) => t.together !== undefined && o.to === t.to && o.together === t.together);
       // The members of a folder wait for each other.

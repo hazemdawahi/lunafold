@@ -5,7 +5,9 @@ import (
 	"cmp"
 	"encoding/binary"
 	"encoding/json"
+	"errors"
 	"iter"
+	"maps"
 	"slices"
 	"strings"
 
@@ -25,8 +27,9 @@ type set struct {
 	Next *contract.DataSet `json:"next,omitempty"`
 	// Part: Next lacks files that could not be read yet, so nobody hears of it.
 	Part bool `json:"part,omitempty"`
-	// Behind: the record keeper has a version that nothing here comes from. It has to be placed before Next is said.
-	Behind bool `json:"behind,omitempty"`
+	// Behind: the record keeper has a version that nothing here comes from. It has to be placed before Next is said. A program that
+	// starts again says Next once more: that version can be gone, and an answer is all that tells.
+	Behind bool `json:"-"`
 	// Op is said before Next: a delete, a drop, or a move from From.
 	Op   contract.DataOp `json:"op,omitempty"`
 	From string          `json:"from,omitempty"`
@@ -38,6 +41,10 @@ type set struct {
 	Said []string `json:"said,omitempty"`
 	// Old is the manifest id of the version that went to the trash last, so that none goes twice.
 	Old string `json:"old,omitempty"`
+	// Bare: each file of this pack is a data set of its own here, so none is recorded for the pack. It stays as it is.
+	Bare bool `json:"bare,omitempty"`
+	// Out are files that this device made for the pack and that are data sets of their own now: its next version is without them.
+	Out []string `json:"out,omitempty"`
 }
 
 // empty reports a record of a data set that is not here: only Was is known.
@@ -74,6 +81,15 @@ func (s *set) whole() *contract.DataSet {
 }
 
 func (s *set) gone() bool { return s.Op == contract.DataDelete || s.Op == contract.DataDrop }
+
+// counts reports whether a file that goes from the pack s here goes for everyone (data.md §4.3).
+func (l *Layer) counts(s *set) bool {
+	last := s.from()
+	return l.o.Role == contract.DeviceLaptop || last != nil && last.Origin == l.o.Self()
+}
+
+// isPack reports a pack that is here, or was when a program deleted it and the others kept it.
+func (s *set) isPack() bool { return s != nil && s.Kind == contract.DataPack && s.from() != nil }
 
 // heard is Said, and Next when that can have been said too.
 func (s *set) heard() []string {
@@ -113,7 +129,7 @@ func (s *set) change(spaceID, path string) (c contract.DataChange, ok bool) {
 	default:
 		c.Op, c.ConflictOf = contract.DataPut, v.ConflictOf
 	}
-	c.ManifestID, c.Size, c.Files = v.ManifestID, &v.Size, &v.Files
+	c.ManifestID, c.Size, c.Files, c.ChangedAt = v.ManifestID, &v.Size, &v.Files, &v.ChangedAt
 	return c, true
 }
 
@@ -122,20 +138,39 @@ type records struct {
 	space *bolt.Bucket
 	// files has how each file was when its version settled or was placed, by its space path. before has how the version Here of
 	// the same data set left those that changed since.
-	sets, files, before, copies, steps *bolt.Bucket
-	changed                            map[string]*set
+	sets, files, before, copies, steps, let *bolt.Bucket
+	changed                                 map[string]*set
+	letGoes                                 map[string]*letGo
 }
 
-var keyTree = []byte("tree")
+// keyTree has the identity of the space's folder, keyDevice the id that this device had there: with another one, it was removed
+// and added again, and the record keeper knows nothing of its copies (data.md §4.3).
+var keyTree, keyDevice = []byte("tree"), []byte("device")
+
+// sameTree reports whether the records in b are about the folder with this identity, and are this device's.
+func (l *Layer) sameTree(b *bolt.Bucket, identity string) bool {
+	device, self := b.Get(keyDevice), l.o.Self()
+	return lfsync.SameTree(string(b.Get(keyTree)), identity, l.db.Path()) && (device == nil || self == "" || string(device) == self)
+}
+
+func (l *Layer) keepTree(r *records, identity string) error {
+	if self := l.o.Self(); self != "" {
+		if err := r.space.Put(keyDevice, []byte(self)); err != nil {
+			return err
+		}
+	}
+	return r.space.Put(keyTree, []byte(identity))
+}
 
 // change runs fn in one transaction on the records of a space; the data sets in memory follow. l.mu is held.
 func (l *Layer) change(spaceID string, fn func(r *records) error) error {
-	r := &records{changed: map[string]*set{}}
+	r := &records{changed: map[string]*set{}, letGoes: map[string]*letGo{}}
 	err := l.db.Update(func(tx *bolt.Tx) (err error) {
 		if r.space, err = tx.CreateBucketIfNotExists([]byte(spaceID)); err != nil {
 			return err
 		}
-		for name, b := range map[string]**bolt.Bucket{"sets": &r.sets, "files": &r.files, "before": &r.before, "copies": &r.copies, "steps": &r.steps} {
+		for name, b := range map[string]**bolt.Bucket{"sets": &r.sets, "files": &r.files, "before": &r.before, "copies": &r.copies, "steps": &r.steps,
+			"let": &r.let} {
 			if *b, err = r.space.CreateBucketIfNotExists([]byte(name)); err != nil {
 				return err
 			}
@@ -146,14 +181,30 @@ func (l *Layer) change(spaceID string, fn func(r *records) error) error {
 		return err
 	}
 	if l.sets[spaceID] == nil {
-		l.sets[spaceID] = map[string]*set{}
+		l.sets[spaceID], l.let[spaceID] = map[string]*set{}, map[string]letGo{}
 	}
 	for path, s := range r.changed {
 		if l.sets[spaceID][path] = s; s == nil {
 			delete(l.sets[spaceID], path)
 		}
 	}
+	for path, let := range r.letGoes {
+		if let == nil {
+			delete(l.let[spaceID], path)
+		} else {
+			l.let[spaceID][path] = *let
+		}
+	}
 	return nil
+}
+
+// letGo notes a file that was let go; nil: a data set has its path again.
+func (r *records) letGo(path string, let *letGo) error {
+	r.letGoes[path] = let
+	if let == nil {
+		return r.let.Delete([]byte(path))
+	}
+	return putJSON(r.let, path, let)
 }
 
 // save replaces the data set at a path; nil: there is none.
@@ -175,12 +226,12 @@ func putJSON(b *bolt.Bucket, key string, v any) error {
 
 // packFile is the record of a file: how long the path of its data set is, which is the front of its own, and its stat. nil
 // for the stat: the version Here has no such file.
-func packFile(set string, st *contract.DataStat) []byte {
-	b := binary.BigEndian.AppendUint16(make([]byte, 0, 35), uint16(len(set)))
+func packFile(set string, st *contract.DataStat, ctime int64) []byte {
+	b := binary.BigEndian.AppendUint16(make([]byte, 0, fileRecordBytes), uint16(len(set)))
 	if st == nil {
 		return b
 	}
-	for _, n := range [...]uint64{uint64(st.Size), uint64(st.MtimeNs), st.Ino, uint64(st.BirthNs)} {
+	for _, n := range [...]uint64{uint64(st.Size), uint64(st.MtimeNs), st.Ino, uint64(st.BirthNs), uint64(ctime)} {
 		b = binary.BigEndian.AppendUint64(b, n)
 	}
 	flags := byte(0)
@@ -196,20 +247,24 @@ func packFile(set string, st *contract.DataStat) []byte {
 const (
 	isExec    = 1
 	isMounted = 2
+	isMade    = 4 // it settled here, and did not come with a version (Made)
+
+	fileRecordBytes = 2 + 5*8 + 1
 )
 
 // unpackFile reads the record of the file at path; ok is false when it has no stat.
-func unpackFile(path string, b []byte) (set string, st contract.DataStat, ok bool) {
+func unpackFile(path string, b []byte) (set string, st contract.DataStat, ctime int64, ok bool) {
 	if len(b) < 2 || int(binary.BigEndian.Uint16(b)) > len(path) {
-		return "", st, false
+		return "", st, 0, false
 	}
 	set = path[:binary.BigEndian.Uint16(b)]
-	if len(b) != 35 {
-		return set, st, false
+	if len(b) != fileRecordBytes {
+		return set, st, 0, false
 	}
+	flags := b[fileRecordBytes-1]
 	n := func(i int) uint64 { return binary.BigEndian.Uint64(b[2+8*i:]) }
-	return set, contract.DataStat{Size: int64(n(0)), MtimeNs: int64(n(1)), Ino: n(2), BirthNs: int64(n(3)), Exec: b[34]&isExec != 0,
-		Mounted: b[34]&isMounted != 0}, true
+	return set, contract.DataStat{Size: int64(n(0)), MtimeNs: int64(n(1)), Ino: n(2), BirthNs: int64(n(3)), Exec: flags&isExec != 0,
+		Mounted: flags&isMounted != 0}, int64(n(4)), true
 }
 
 type fileRecord struct {
@@ -234,20 +289,42 @@ func (r *records) of(b *bolt.Bucket, set string) []fileRecord {
 	return out
 }
 
+// any reports whether a file is recorded for the pack set.
+func (r *records) any(set string) bool {
+	prefix := []byte(set + "/")
+	c := r.files.Cursor()
+	for k, v := c.Seek(prefix); bytes.HasPrefix(k, prefix); k, v = c.Next() {
+		if isOf(set, string(k), v) {
+			return true
+		}
+	}
+	return false
+}
+
 // isOf reports whether v, the record of the file at path, is one of a data set.
 func isOf(set, path string, v []byte) bool {
-	at, _, _ := unpackFile(path, v)
+	at, _, _, _ := unpackFile(path, v)
 	return v != nil && at == set
+}
+
+// settle is put for a file that a program of this device wrote.
+func (r *records) settle(set, path string, st *contract.DataStat, ctime int64, here bool) error {
+	if err := r.put(set, path, st, ctime, here); err != nil {
+		return err
+	}
+	v := packFile(set, st, ctime)
+	v[fileRecordBytes-1] |= isMade
+	return r.files.Put([]byte(path), v)
 }
 
 // put notes how a file of a data set is now, nil when it is gone. The first time after the version Here, that one's stat goes to
 // before.
-func (r *records) put(set, path string, st *contract.DataStat, here bool) error {
+func (r *records) put(set, path string, st *contract.DataStat, ctime int64, here bool) error {
 	key := []byte(path)
 	if here && !isOf(set, path, r.before.Get(key)) {
 		old := bytes.Clone(r.files.Get(key))
 		if !isOf(set, path, old) {
-			old = packFile(set, nil)
+			old = packFile(set, nil, 0)
 		}
 		if err := r.before.Put(key, old); err != nil {
 			return err
@@ -256,7 +333,7 @@ func (r *records) put(set, path string, st *contract.DataStat, here bool) error 
 	if st == nil {
 		return r.files.Delete(key)
 	}
-	return r.files.Put(key, packFile(set, st))
+	return r.files.Put(key, packFile(set, st, ctime))
 }
 
 // settled drops what a data set was before: the files are as its version Here has them.
@@ -321,20 +398,42 @@ var _ contract.DataRecords = (*Layer)(nil)
 func (l *Layer) InTree(spaceID, identity string) (bool, error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	var was []byte
+	same, seen := false, false
 	_ = l.db.View(func(tx *bolt.Tx) error {
 		if b := tx.Bucket([]byte(spaceID)); b != nil {
-			was = bytes.Clone(b.Get(keyTree))
+			same, seen = l.sameTree(b, identity), b.Get(keyTree) != nil
 		}
 		return nil
 	})
 	switch {
-	case lfsync.SameTree(string(was), identity, l.db.Path()):
+	case same:
 		return true, nil
-	case was != nil && len(l.sets[spaceID]) > 0:
+	case seen && len(l.sets[spaceID]) > 0:
 		return false, nil
 	}
-	return true, l.change(spaceID, func(r *records) error { return r.space.Put(keyTree, []byte(identity)) })
+	return true, l.change(spaceID, func(r *records) error { return l.keepTree(r, identity) })
+}
+
+// Forget drops all records of a space that was unlinked (data.md §4.3): its files stay where they are, and what was kept of
+// them goes with the next clean-up. It waits for a look that runs.
+func (l *Layer) Forget(spaceID string) error {
+	l.looking.Lock()
+	defer l.looking.Unlock()
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if err := l.db.Update(func(tx *bolt.Tx) error {
+		if err := tx.DeleteBucket([]byte(spaceID)); err != nil && !errors.Is(err, bolt.ErrBucketNotFound) {
+			return err
+		}
+		return nil
+	}); err != nil {
+		return err
+	}
+	delete(l.sets, spaceID)
+	delete(l.steps, spaceID)
+	delete(l.let, spaceID)
+	delete(l.seen, spaceID)
+	return nil
 }
 
 // Here returns the version this device holds at a path, as the record keeper knows it.
@@ -370,6 +469,13 @@ func (l *Layer) Held() iter.Seq[contract.DataSet] {
 			}
 		}
 	}
+	for _, files := range l.let {
+		for _, let := range files {
+			if let.Set != nil {
+				all = append(all, *let.Set)
+			}
+		}
+	}
 	return slices.Values(all)
 }
 
@@ -379,15 +485,7 @@ func (l *Layer) Stat(spaceID, file string) (st contract.DataStat, set string, ok
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	_ = l.db.View(func(tx *bolt.Tx) error {
-		b := tx.Bucket([]byte(spaceID))
-		if b == nil {
-			return nil
-		}
-		v := b.Bucket([]byte("files")).Get([]byte(file))
-		set, st, ok = unpackFile(file, v)
-		if was := b.Bucket([]byte("before")).Get([]byte(file)); v == nil && was != nil || isOf(set, file, was) {
-			set, st, ok = unpackFile(file, was)
-		}
+		set, st, _, ok = unpackFile(file, leftBy(tx, spaceID, file))
 		return nil
 	})
 	if s := l.sets[spaceID][set]; !ok || s == nil || s.Here == nil || s.Op != "" {
@@ -396,12 +494,42 @@ func (l *Layer) Stat(spaceID, file string) (st contract.DataStat, set string, ok
 	return st, set, true
 }
 
-// Begin saves steps of one space before the disk changes, all in one transaction.
+// leftBy is the record of a file as the version Here left it.
+func leftBy(tx *bolt.Tx, spaceID, file string) []byte {
+	b := tx.Bucket([]byte(spaceID))
+	if b == nil {
+		return nil
+	}
+	v := b.Bucket([]byte("files")).Get([]byte(file))
+	set, _, _, _ := unpackFile(file, v)
+	if was := b.Bucket([]byte("before")).Get([]byte(file)); v == nil && was != nil || isOf(set, file, was) {
+		return was
+	}
+	return v
+}
+
+// Made reports whether that file settled here, and did not come with a version of another device.
+func (l *Layer) Made(spaceID, file string) (made bool) {
+	_ = l.db.View(func(tx *bolt.Tx) error {
+		v := leftBy(tx, spaceID, file)
+		made = len(v) == fileRecordBytes && v[fileRecordBytes-1]&isMade != 0
+		return nil
+	})
+	return made
+}
+
+// Begin saves steps of one space before the disk changes, all in one transaction. conflict for a version that is deleted here
+// while the router has not heard of it: a program that starts again gets it ordered once more, and the delete would be undone.
 func (l *Layer) Begin(steps ...contract.DataStep) error {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if len(steps) == 0 {
 		return nil
+	}
+	for _, s := range steps {
+		if n := l.sets[s.Set.SpaceID][s.Set.Path]; s.Op == contract.DataStepPlace && n != nil && n.gone() && n.Here != nil && n.Here.Version >= s.Set.Version {
+			return contract.NewError(contract.CodeConflict, "this version is deleted here, and that is still to be said")
+		}
 	}
 	if err := l.change(steps[0].Set.SpaceID, func(r *records) error {
 		for _, s := range steps {
@@ -435,8 +563,26 @@ func (l *Layer) End(s contract.DataStep, here *contract.DataSet, files iter.Seq2
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	at := s.Set.Path
+	was := l.sets[s.Set.SpaceID][at]
 	err := l.change(s.Set.SpaceID, func(r *records) error {
+		if was != nil && was.Here == nil { // what is here comes from no version: the next look finds it as new
+			if err := r.forget(at); err != nil {
+				return err
+			}
+		}
+		packs := map[string][]string{} // those whose files these were, with the ones that were made here
+		takes := func(path string) {
+			was := r.files.Get([]byte(path))
+			if set, _, _, ok := unpackFile(path, was); ok && set != at && set != path {
+				made := packs[set]
+				if was[fileRecordBytes-1]&isMade != 0 {
+					made = append(made, path)
+				}
+				packs[set] = made
+			}
+		}
 		if s.From != "" {
+			takes(at)
 			if err := r.move(s.From, at); err != nil {
 				return err
 			}
@@ -449,6 +595,7 @@ func (l *Layer) End(s contract.DataStep, here *contract.DataSet, files iter.Seq2
 		}
 		if files != nil {
 			for path, st := range files {
+				takes(path)
 				if err := r.before.Delete([]byte(path)); err != nil {
 					return err
 				}
@@ -456,7 +603,7 @@ func (l *Layer) End(s contract.DataStep, here *contract.DataSet, files iter.Seq2
 				if st != (contract.DataStat{}) {
 					now = &st
 				}
-				if err := r.put(at, path, now, false); err != nil {
+				if err := r.put(at, path, now, 0, false); err != nil {
 					return err
 				}
 			}
@@ -476,10 +623,25 @@ func (l *Layer) End(s contract.DataStep, here *contract.DataSet, files iter.Seq2
 			return r.save(at, nil)
 		}
 		now := *here
-		return r.save(at, &set{Kind: now.Kind, Here: &now})
+		n := &set{Kind: now.Kind, Here: &now}
+		n.Bare = n.Kind == contract.DataPack && !r.any(at)
+		for path, made := range packs {
+			if s := l.sets[s.Set.SpaceID][path]; s != nil && !s.gone() {
+				n := *s
+				if n.Bare = !r.any(path); l.counts(s) {
+					n.Out = slices.Concat(s.Out, made)
+				}
+				if err := r.save(path, &n); err != nil {
+					return err
+				}
+			}
+		}
+		return r.save(at, n)
 	})
 	if err == nil {
 		l.step(s, false)
+		l.touch(s.Set.SpaceID, at, s.From)
+		l.touch(s.Set.SpaceID, slices.Collect(maps.Keys(copies))...)
 	}
 	return err
 }
@@ -518,12 +680,20 @@ func isUnder(p, dir string) bool { return dir == "" || p == dir || strings.HasPr
 func (l *Layer) load() error {
 	return l.db.View(func(tx *bolt.Tx) error {
 		return tx.ForEach(func(name []byte, b *bolt.Bucket) error {
-			sets := map[string]*set{}
-			l.sets[string(name)] = sets
+			sets, let := map[string]*set{}, map[string]letGo{}
+			l.sets[string(name)], l.let[string(name)] = sets, let
 			if err := b.Bucket([]byte("sets")).ForEach(func(k, v []byte) error {
 				s := &set{}
 				sets[string(k)] = s
 				return json.Unmarshal(v, s)
+			}); err != nil {
+				return err
+			}
+			if err := b.Bucket([]byte("let")).ForEach(func(k, v []byte) error {
+				var g letGo
+				err := json.Unmarshal(v, &g)
+				let[string(k)] = g
+				return err
 			}); err != nil {
 				return err
 			}

@@ -189,6 +189,9 @@ type Syncer interface {
 	// changes are found and counted, and stay queued. The pause ends by itself at until, unless that is zero. One for
 	// "user" outlives a restart (config.md §3, D-681). Resume undoes it. Neither blocks.
 	Pause(ns, reason string, until time.Time)
+	// Paused is the reason of the pause that ns is in now, "" for none: right after Pause and Resume, once a pause has ended by
+	// itself, and from the return of Start on for one that an earlier process kept. Never blocks.
+	Paused(ns string) string
 	Resume(ns string)
 	// SettingsChanged says that SyncDeps.Settings gives other values now, a raised limit perhaps: refused uploads are
 	// tried again at once (config.md §3). It never blocks.

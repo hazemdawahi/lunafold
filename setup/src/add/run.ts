@@ -233,6 +233,7 @@ class Add {
         await this.#readKey();
         await this.#signedIn();
       }
+      await this.#bigFiles();
       this.#say("full", SAYS.nothing);
       return this.#follow();
     }
@@ -247,6 +248,7 @@ class Add {
     const took = (this.#opened?.at ?? io.clock.now()) - this.#started - this.#asked;
     await this.#remember({ onlineAt: io.clock.now(), deviceId: this.#hub?.server?.deviceId });
     await this.#readKey();
+    await this.#bigFiles();
 
     const agents = this.#toSignIn();
     const left: string[] = [];
@@ -775,6 +777,17 @@ class Add {
     const { address } = this.#options;
     if (await this.#or(this.#io.trust(address, this.#ssh.socket()))) return;
     this.#show("note", { line: fill(SAYS.no_key, { name: this.#name }), command: `lunafold values trust --ssh ${address}` });
+  }
+
+  /** Big files go straight there from now on (contracts/data-moves.md §10). It waits for two looks at most, and one line says where they cannot. */
+  async #bigFiles(): Promise<void> {
+    const id = this.#hub?.server?.deviceId;
+    if (id === undefined) return;
+    this.#waiting(WAITS.big_files);
+    const why = await this.#or(this.#io.bigFiles(this.#options.address, id, this.#ssh.socket()));
+    if (why === "jump") return this.#say("note", SAYS.big_files_stay);
+    this.#quiet();
+    if (why !== "") this.#verbose(`no way for big files: ${why}`);
   }
 
   /** The hub shows the server, and its agents can work there. On a key that setup gave it there is no sign-in to note. */

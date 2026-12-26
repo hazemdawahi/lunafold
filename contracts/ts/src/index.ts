@@ -280,6 +280,7 @@ export const DEFAULTS = {
   deviceCapabilitiesMax: 64,
   displayNameMaxChars: 64,
   storageBudgetBytes: 9000000000,
+  bigFilesPercent: 50,
   storageBudgetOldBytes: 107374182400,
   storageWarnPercent: 80,
   appPasswordDailyUploadBytes: 5368709120,
@@ -288,7 +289,7 @@ export const DEFAULTS = {
   historyMaxVersionsPerPath: 500,
   sessionEventsMaxBytes: 268435456,
   dataMinBytes: 67108864,
-  dataPackMinFiles: 1000,
+  dataPackMinFiles: 20,
   dataSettleMs: 120000,
   dataBatchBytes: 67108864,
   dataBatchPieces: 4096,
@@ -302,13 +303,17 @@ export const DEFAULTS = {
   dataSayMax: 100,
   dataAnswerMs: 10000,
   dataProgressMs: 30000,
+  dataPlanEveryMs: 1000,
   dataStandstillMs: 600000,
   dataLookAfterEventMs: 120000,
   dataLookEveryMs: 3600000,
   dataRetryMs: 60000,
   dataRetryMaxMs: 3600000,
   dataResendMinMs: 86400000,
+  dataRefusedKeyMs: 86400000,
+  dataResultsDayBytes: 1073741824,
   dataAutoOutboundMonthlyBytes: 107374182400,
+  dataOutboundKeptPercent: 20,
   dataSpeedWindowMs: 300000,
   dataViewMax: 1000,
   dataVersionMax: 1000000000,
@@ -316,6 +321,8 @@ export const DEFAULTS = {
   dataLogMaxRows: 100,
   dataDeletedMax: 10000,
   dataMovedToMax: 10,
+  dataLeftMax: 20,
+  dataUseMaxMs: 10000,
   dataSaveAfterMs: 5000,
   dataOutSaveBytes: 4294967296,
   dataEndedMax: 200,
@@ -1299,6 +1306,11 @@ export interface Entry {
   deviceName: string;
   committedAt: TimestampMs;
   conflictOf: ConflictOf | null;
+  /**
+   * Only in the router's answers: the file is a big file by now (data-moves.md §4.5), and this entry stays as it was for
+   * devices that do not know those. A device with the capability `data` leaves it alone.
+   */
+  data?: true;
   /** A laptop committed this never-synced-list path under its per-space override (state.md §10.3). */
   neverSyncOverride?: true;
   /** Whose bytes these are, when the writer only renamed, copied or touched the file (state.md §4.1). */
@@ -1333,6 +1345,8 @@ export interface PutChange {
   mtimeMs: number;
   target?: string;
   conflictOf?: ConflictOf;
+  /** It was a big file until now, at this version, and is an ordinary one with this commit (data-moves.md §4.5). */
+  fromData?: number;
   /** Laptops only (state.md §10.3). */
   neverSyncOverride?: true;
   /** The other writer whose bytes these are, when this device only renamed, copied or touched the file (state.md §4.1). */
@@ -1343,6 +1357,8 @@ export interface MkdirChange {
   path: RelPath;
   base: Base;
   mtimeMs: number;
+  /** A big file was here until now, at this version, and the folder takes its place (data-moves.md §4.5). */
+  fromData?: number;
   /** The path this folder had before it was renamed or moved: devices, and a WebDAV MOVE in parts (state.md §4.1). */
   movedFrom?: RelPath;
   /** The version of its entry there, as the device knew it: when another one is there by now, `movedFrom` does not count. */
@@ -1545,6 +1561,9 @@ export interface PathRules {
   copyEnding: string;
   protected: string[];
   protectedExceptions: string[];
+  /** Below a data folder that git ignores these stay on their device (data.md §2.1, row 7). The router does nothing with them. */
+  private?: string[];
+  privateExceptions?: string[];
 }
 export const PATH_RULES: PathRules = pathRules;
 
@@ -1691,7 +1710,7 @@ import type { OwnerKeyAsk, SealKey, ValuesApart, WrappedKey } from "./values.ts"
 export * from "./join.ts";
 
 // ---------------------------------------------------------------------------------------------
-// data.json: big files (data.md). Not switched on: no component uses these yet.
+// data.json: big files (data.md). The capability `data` switches them on (data-moves.md §2).
 // ---------------------------------------------------------------------------------------------
 
 /** The names of data.md §2.2, compared folded; examples/data/DataNames.json is normative. */
@@ -1722,6 +1741,8 @@ export interface DataSet {
   goneIn: number;
   /** Deleted everywhere. */
   deletedAt?: TimestampMs;
+  /** With `deletedAt`: not deleted, but an ordinary file again since this version of its index entry (data-moves.md §4.5). */
+  entry?: Seq;
   /** A conflict copy, which stays on its device until somebody asks for it. */
   conflictOf?: ConflictOf;
 }
@@ -1738,9 +1759,15 @@ interface DataVersion {
   files: number;
 }
 /** What a device says about its copy (data.md §4.2). */
+/** The index entry at the path of a big file, as the device knows it (data-moves.md §4.5). */
+export interface DataEntryRef {
+  version: Seq;
+  /** The file still has the bytes of that version, as the file sync wrote or sent them. */
+  same?: true;
+}
 export type DataChange =
-  | (DataChangeBase & DataVersion & { op: "put"; conflictOf?: ConflictOf })
-  | (DataChangeBase & DataVersion & { op: "move"; from: RelPath })
+  | (DataChangeBase & DataVersion & { op: "put"; conflictOf?: ConflictOf; entry?: DataEntryRef; /** The file's own time, of a pack its youngest one's: what is newest comes first. */ changedAt?: TimestampMs })
+  | (DataChangeBase & DataVersion & { op: "move"; from: RelPath; changedAt?: TimestampMs })
   | (DataChangeBase & { op: "delete" | "drop" });
 /** `dtr_<ulid>` */
 export type DataTransferId = string;
@@ -1775,6 +1802,7 @@ export interface DataVectors {
 }
 
 export * from "./data-moves.ts";
+import type { DataCancel, DataChanged, DataHold, DataMoved, DataReport, DataSay, DataTransferOrder, DataViewChanged } from "./data-moves.ts";
 
 // ---------------------------------------------------------------------------------------------
 // agents.json
@@ -2506,7 +2534,8 @@ export type TurnEndReason =
  * knows the messages of a stop and a start (power.md §10); the router sends them to no other device. `setup_sync`: a
  * computer merges the setup of the others, and any device reads the lists of each computer (state.md §13.7, D-875).
  * `ports`: a machine reports its listening ports and answers forwarded connections; `forwards`: a laptop opens them
- * (stream.md §12). `values`: a computer that seals environment files for the owner's other computers (values.md §10).
+ * (stream.md §12). `data`: it has big files (data-moves.md §2); the router tells no other device of them. `values`: a
+ * computer that seals environment files for the owner's other computers (values.md §10).
  */
 export type Capability =
   | "acp"
@@ -2521,6 +2550,7 @@ export type Capability =
   | "setup_sync"
   | "ports"
   | "forwards"
+  | "data"
   | "values";
 /** `hello.setup` of a machine: `running` until the runner's start-up set-up has ended (machine.md §1.5, D-133). */
 export type SetupState = "running" | "done";
@@ -2982,6 +3012,8 @@ export type DeviceWelcomeMsg = Unacked<"welcome"> & {
   leases: Lease[];
   heads: SeqMap;
   laptopPaths: PathProfile | null;
+  /** This router keeps the records of big files (data-moves.md §2). Absent: every file is an ordinary one. */
+  data?: true;
   /** Absent from an older router: the device keeps what it holds (auth.md §4.5). */
   owner?: OwnerProof;
 };
@@ -3157,6 +3189,17 @@ export type DevicePoweroffStateMsg = Acked<"device.poweroff_state"> & { state: O
 export type ForwardsChangedMsg = Unacked<"forwards.changed"> & { forwards: Forward[]; pausedUntil: TimestampMs | null };
 /** The forward's laptop listens on `localPort` for it (stream.md §12.4). */
 export type ForwardListeningMsg = Acked<"forward.listening"> & { forwardId: ForwardId; localPort: Port };
+// Big files (data-moves.md §3): the fields of each are in data-moves.ts. The answers are DataSaid, DataHoldResult and DataTransferResult.
+export type DataSayMsg = Acked<"data.say"> & DataSay;
+export type DataHoldMsg = Acked<"data.hold"> & DataHold;
+export type DataReportMsg = Acked<"data.report"> & DataReport;
+export type DataMovedMsg = Acked<"data.moved"> & DataMoved;
+export type DataChangedMsg = Acked<"data.changed"> & DataChanged;
+export type DataTransferMsg = Acked<"data.transfer"> & DataTransferOrder;
+export type DataCancelMsg = Acked<"data.cancel"> & DataCancel;
+export type DataOnlyMsg = Acked<"data.only">;
+/** Where the big files of a space are has changed: the page asks for the view again. */
+export type DataViewChangedMsg = Unacked<"data.view_changed"> & DataViewChanged;
 
 export type ViewerHelloMsg = Acked<"hello"> & { appVersion: Semver; topics?: Topic[] };
 export type ViewerWelcomeMsg = Unacked<"welcome"> & {
@@ -3297,6 +3340,14 @@ export const MESSAGE_TYPES = {
   DevicePoweroffStateMsg: "device.poweroff_state",
   ForwardsChangedMsg: "forwards.changed",
   ForwardListeningMsg: "forward.listening",
+  DataSayMsg: "data.say",
+  DataHoldMsg: "data.hold",
+  DataReportMsg: "data.report",
+  DataMovedMsg: "data.moved",
+  DataChangedMsg: "data.changed",
+  DataTransferMsg: "data.transfer",
+  DataCancelMsg: "data.cancel",
+  DataOnlyMsg: "data.only",
   ViewerHelloMsg: "hello",
   ViewerWelcomeMsg: "welcome",
   SubscribeMsg: "subscribe",
@@ -3309,6 +3360,7 @@ export const MESSAGE_TYPES = {
   StatusChangedMsg: "status.changed",
   FilesChangedMsg: "files.changed",
   FilesConflictMsg: "files.conflict",
+  DataViewChangedMsg: "data.view_changed",
   SessionChangedMsg: "session.changed",
   SessionEventsViewerMsg: "session.events",
   SessionEphemeralViewerMsg: "session.ephemeral",
@@ -3338,7 +3390,12 @@ export type DeviceToRouterMsg =
   | MachinePowerResultMsg
   | MachineKeyResultMsg
   | DevicePoweroffStateMsg
-  | ForwardListeningMsg;
+  | ForwardListeningMsg
+  | DataSayMsg
+  | DataHoldMsg
+  | DataReportMsg
+  | DataOnlyMsg
+  | DataMovedMsg;
 /** Router → device frames on `/v1/ws/device`. */
 export type RouterToDeviceMsg =
   | PongMsg
@@ -3369,7 +3426,10 @@ export type RouterToDeviceMsg =
   | MachinePowerMsg
   | MachineKeyMsg
   | DevicePoweroffMsg
-  | ForwardsChangedMsg;
+  | ForwardsChangedMsg
+  | DataChangedMsg
+  | DataTransferMsg
+  | DataCancelMsg;
 /** Viewer → router frames on `/v1/ws/view`. */
 export type ViewerToRouterMsg = PingMsg | ViewerHelloMsg | SubscribeMsg | UnsubscribeMsg | SessionSubscribeMsg | SessionUnsubscribeMsg | ViewerScreenMsg;
 /** Router → viewer frames on `/v1/ws/view`. */
@@ -3633,6 +3693,8 @@ export interface BlobsMissingResponse {
   room?: Bytes;
   /** The same for uploads that cannot wait. */
   roomNow?: Bytes;
+  /** What the contents of big files may still take: `bigFilesPercent` of the budget, less all that is stored. */
+  roomBig?: Bytes;
 }
 export interface BlobPutResponse {
   sha256: Sha256;

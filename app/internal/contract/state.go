@@ -47,6 +47,9 @@ type Entry struct {
 	DeviceName  string      `json:"deviceName"`
 	CommittedAt int64       `json:"committedAt"`
 	ConflictOf  *ConflictOf `json:"conflictOf"`
+	// Data (only in the router's answers): the file is a big file by now, and this entry stays as it was for devices that do
+	// not know those (data-moves.md §4.5). A device with the capability data leaves it alone.
+	Data bool `json:"data,omitempty"`
 	// NeverSyncOverride: a laptop committed this never-synced-list path under its per-space
 	// override (state.md §10.3).
 	NeverSyncOverride bool `json:"neverSyncOverride,omitempty"`
@@ -139,6 +142,9 @@ type Change struct {
 	// SeenSeq (recursive delete, and mkdir with MovedFrom): the namespace seq the writer had applied;
 	// entries written after it stay (state.md §4.1).
 	SeenSeq *int64 `json:"seenSeq,omitzero"`
+	// FromData (put): the file was a big file until now, at this version, and is an ordinary one with this commit
+	// (data-moves.md §4.5).
+	FromData *int64 `json:"fromData,omitzero"`
 	// NeverSyncOverride (put, laptops only): state.md §10.3.
 	NeverSyncOverride bool `json:"neverSyncOverride,omitempty"`
 	// BytesFrom (put): the other writer whose bytes these are, when this device only renamed, copied or touched the

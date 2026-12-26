@@ -9,6 +9,7 @@ import { MACHINE_IMAGE_REF } from "../../../contracts/ts/src/machine-provider.ts
 import { childEnv, endOnWindows, nodeExec, programOnWindows } from "../io/exec.ts";
 import { nodeFs } from "../io/fs.ts";
 import { atHome } from "../lib/at-home.ts";
+import { openDataWay } from "../lib/data-key.ts";
 import { onWindows, WINDOWS_PROGRAMS } from "../lib/windows.ts";
 import type { AddOptions } from "./args.ts";
 
@@ -86,6 +87,11 @@ export interface AddIo {
    * SSH, to seal environment values for it. Whether it did; without it the owner's own yes vouches for the key.
    */
   trust(address: string, socket: string | null): Promise<boolean>;
+  /**
+   * `lunafold data-link connect`, through the connection of `socket` (lib/data-key.ts): Lunafold's own key on the server, for
+   * big files. "" once they go straight there, else one word on why not.
+   */
+  bigFiles(address: string, deviceId: string, socket: string | null): Promise<string>;
   /** `lunafold at-home`: this computer is on the server's own network for sure (lib/at-home.ts). */
   atHome(ip: string, gateway: string): Promise<boolean>;
   record: { read(): Promise<ServerRecord>; write(record: ServerRecord): Promise<void> };
@@ -123,6 +129,7 @@ export function nodeAddIo(setup: AddSetup, screen: AddScreen): AddIo {
   const program = join(dir, "bin", onWindows() ? WINDOWS_PROGRAMS[0] : "lunafold");
   const state = join(dir, "setup-state.json");
   const lock = join(dir, "setup.lock");
+  const deploy = join(options.dev ?? join(root, "assets"), "deploy");
   const fs = nodeFs();
   const exec = nodeExec(env);
 
@@ -166,7 +173,6 @@ export function nodeAddIo(setup: AddSetup, screen: AddScreen): AddIo {
       sleep: (ms) => sleep(ms, undefined, { signal: interrupted }).catch(() => undefined),
     },
     async release() {
-      const deploy = join(options.dev ?? join(root, "assets"), "deploy");
       const script = await fs.readText(join(deploy, "install.sh"));
       if (script === null) throw new Error("this copy of setup has no install.sh");
       const digests = options.dev === undefined ? await fs.readText(join(root, "release-digests.json")) : null;
@@ -189,6 +195,10 @@ export function nodeAddIo(setup: AddSetup, screen: AddScreen): AddIo {
       ({ code }) => code === 0,
       () => false,
     ),
+    async bigFiles(address, deviceId, socket) {
+      const script = await fs.readText(join(deploy, "data-key.sh"));
+      return script === null ? "failed" : openDataWay(exec.run, program, script, { host: address, deviceId }, { env: sharing(socket) });
+    },
     atHome: (ip, gateway) => atHome(exec.run, program, ip, gateway),
     record: {
       async read() {

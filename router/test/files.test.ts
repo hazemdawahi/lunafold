@@ -80,7 +80,7 @@ describe("blobs (files-api.md §5)", () => {
   it("answers missing by probing for devices and without probing for web sessions", async () => {
     const present = await upload(laptop, enc.encode("present"));
     const absent = "b".repeat(64);
-    expect(await ok(call("POST", "/v1/blobs/missing", laptop, { sha256s: [absent, present] }))).toEqual({ missing: [absent], room: expect.any(Number), roomNow: expect.any(Number) });
+    expect(await ok(call("POST", "/v1/blobs/missing", laptop, { sha256s: [absent, present] }))).toEqual({ missing: [absent], room: expect.any(Number), roomNow: expect.any(Number), roomBig: expect.any(Number) });
     expect(await ok(call("POST", "/v1/blobs/missing", { cookie: web.cookie }, { sha256s: [absent, present] }))).toEqual({ missing: [absent, present] });
     await fails(call("POST", "/v1/blobs/missing", laptop, { sha256s: [] }), 422, "invalid_request");
   });

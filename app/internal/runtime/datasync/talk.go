@@ -85,6 +85,12 @@ func (l *Loop) notice() {
 	if slices.ContainsFunc(l.facts.busy, func(p contract.DataProject) bool { return !slices.Contains(busy, p) }) {
 		l.freed()
 	}
+	if len(l.waits) > 0 && !slices.Equal(l.facts.reach, reach) { // one of them may be the way that a file waits for
+		for k := range l.waits {
+			l.lookBy(k.spaceID, 0, k.path)
+		}
+		clear(l.waits)
+	}
 	l.facts.reach, l.facts.busy, l.facts.costly = reach, busy, costly
 	now := l.o.Clock.Now()
 	for id, m := range l.moves {
@@ -151,8 +157,8 @@ func (l *Loop) speak(ctx context.Context) error {
 		l.mu.Lock()
 		l.greeted = hello
 		more := len(l.drops)+len(l.holds) > 0
-		for _, c := range l.pending {
-			more = more || len(c) > 0
+		for id, c := range l.pending {
+			more = more || len(c) > 0 && !l.paused[id]
 		}
 		l.mu.Unlock()
 		if !more {
@@ -204,11 +210,39 @@ func (l *Loop) hold(ctx context.Context, spaceID string) error {
 		}
 	}
 	for part := range slices.Chunk(unknown, contract.DataSayMax) {
-		if err := l.changes(ctx, part, true); err != nil {
+		if err := l.sayAgain(ctx, part); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+// sayAgain says copies that the router wants to hear again. For one that is being replaced now it hears what is here after that.
+func (l *Loop) sayAgain(ctx context.Context, copies []contract.DataChange) error {
+	l.mu.Lock()
+	copies = slices.DeleteFunc(copies, func(c contract.DataChange) bool {
+		k := key{c.SpaceID, c.Path}
+		switch {
+		case l.stands(c):
+			l.saying[k] = true
+			return false
+		case l.putting[k]:
+			l.asked[k] = true
+		default: // it was replaced since
+			l.holds[c.SpaceID] = true
+		}
+		return true
+	})
+	l.mu.Unlock()
+	if len(copies) == 0 {
+		return nil
+	}
+	err := l.changes(ctx, copies, true)
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	clear(l.saying)
+	l.tell()
+	return err
 }
 
 // stays reports a copy that could not follow its move. The router takes it for gone until the version is at its new path, so it
@@ -232,7 +266,7 @@ func (l *Loop) stays(s contract.DataSet) bool {
 // putOf says that this device has a version of the router's, after base.
 func putOf(set contract.DataSet, base int64) contract.DataChange {
 	return contract.DataChange{SpaceID: set.SpaceID, Path: set.Path, Kind: set.Kind, Op: contract.DataPut, Base: base,
-		ManifestID: set.ManifestID, Size: &set.Size, Files: &set.Files, ConflictOf: set.ConflictOf}
+		ManifestID: set.ManifestID, Size: &set.Size, Files: &set.Files, ConflictOf: set.ConflictOf, ChangedAt: &set.ChangedAt}
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -256,7 +290,7 @@ func (l *Loop) say(ctx context.Context) error {
 	l.mu.Lock()
 	var space string
 	for _, id := range slices.Sorted(maps.Keys(l.pending)) {
-		if len(l.pending[id]) > 0 {
+		if len(l.pending[id]) > 0 && !l.paused[id] {
 			space = id
 			break
 		}
@@ -279,7 +313,8 @@ func (l *Loop) say(ctx context.Context) error {
 			said = append(said, c)
 			l.saying[key{c.SpaceID, c.Path}], l.saying[key{c.SpaceID, c.From}] = true, true
 		} else {
-			l.lookBy(space, contract.DataLookAfterEventMs*time.Millisecond)
+			l.lookBy(space, l.o.quiet(contract.DataLookAfterEventMs), c.Path)
+			l.spot(space).failed = contract.NewError(contract.CodeLocked, "a big file is being replaced") // for LookNow
 		}
 	}
 	l.mu.Unlock()
@@ -325,21 +360,24 @@ func (l *Loop) changes(ctx context.Context, said []contract.DataChange, ours boo
 	if !ours {
 		return nil
 	}
-	more := map[string]bool{}
+	more := map[string][]string{}
 	for i, c := range said {
 		again, err := l.answer(ctx, c, answers[i])
 		if err != nil {
 			l.o.Logger.Debug("an answer of the router was not taken", "path", c.Path, "op", c.Op, "err", err)
 		}
-		more[c.SpaceID] = more[c.SpaceID] || again
+		if more[c.SpaceID] = append(more[c.SpaceID], ""); again {
+			more[c.SpaceID] = append(more[c.SpaceID], c.Path)
+		}
 	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	for id, again := range more {
-		if s := l.spot(id); !again {
+	for id, paths := range more {
+		paths = slices.DeleteFunc(paths, func(p string) bool { return p == "" })
+		if s := l.spot(id); len(paths) == 0 {
 			s.repeat = 0
 		} else if s.repeat++; s.repeat <= 3 { // what comes of this answer is said soon, but it never goes round and round
-			l.lookBy(id, 0)
+			l.lookBy(id, 0, paths...)
 		}
 	}
 	return nil
@@ -359,6 +397,11 @@ func (l *Loop) answer(ctx context.Context, c contract.DataChange, a contract.Dat
 	switch {
 	case a.Held != "":
 		return false, nil // it is said again after each look, until the owner decided
+	case a.Waits != "": // nobody could fetch it from here, so nothing was done and the file stays as it was
+		l.mu.Lock()
+		l.waits[k] = l.o.Clock.Now().Add(contract.DataLookEveryMs * time.Millisecond)
+		l.mu.Unlock()
+		return false, nil
 	case a.Rejected:
 		if err := l.o.Layer.Answer(c, now); err != nil || a.Set == nil {
 			return false, err
@@ -369,13 +412,33 @@ func (l *Loop) answer(ctx context.Context, c contract.DataChange, a contract.Dat
 		l.mu.Unlock()
 		return false, nil
 	case code == contract.CodeConflict && a.Set != nil: // the version of the answer comes and is placed first
-		if c.Op == contract.DataMove { // what is here is a new one at the new path, so the old one is gone. Else nobody would have it, and nobody say so
-			gone := contract.DataChange{SpaceID: c.SpaceID, Path: c.From, Kind: c.Kind, Op: contract.DataDelete, Base: c.Base}
-			if err := l.changes(ctx, []contract.DataChange{gone}, false); err != nil {
-				return false, err
+		if err := l.leaves(ctx, c); err != nil {
+			return false, err
+		}
+		switch {
+		case now.Entry != nil:
+			l.ordinary(now)
+			if c.Op != contract.DataMove {
+				return false, nil // the file sync asks for it (Release). Until then it is said again after each look
 			}
+		case a.Older:
+			err := l.o.Layer.Older(c, now)
+			if err == nil && now.DeletedAt != nil { // else a transfer brings the version that takes its place
+				l.mu.Lock()
+				l.put(&job{set: now})
+				l.mu.Unlock()
+			}
+			return false, err
 		}
 		return true, l.o.Layer.Answer(c, now)
+	case code == contract.CodeInvalidState: // the file sync takes the newer entry first, and the file is said again after the next look
+		if c.Op != contract.DataMove {
+			return false, nil
+		}
+		if err := l.leaves(ctx, c); err != nil {
+			return false, err
+		}
+		return false, l.o.Layer.Answer(c, now)
 	case code == contract.CodeNotFound:
 		err := l.o.Layer.Answer(c, contract.DataSet{})
 		if err == nil && c.Op == contract.DataMove { // the router lost the record: what is here is a new one there
@@ -389,6 +452,16 @@ func (l *Loop) answer(ctx context.Context, c contract.DataChange, a contract.Dat
 	again = c.Op == contract.DataDelete && now.DeletedAt == nil && now.Version != c.Base ||
 		(c.Op == contract.DataPut || c.Op == contract.DataMove) && now.ManifestID != c.ManifestID
 	return again, l.o.Layer.Answer(c, now)
+}
+
+// leaves says of a move that was none that the old one is gone: what is here is a new one at the new path. Else nobody would have
+// it, and nobody say so.
+func (l *Loop) leaves(ctx context.Context, c contract.DataChange) error {
+	if c.Op != contract.DataMove {
+		return nil
+	}
+	gone := contract.DataChange{SpaceID: c.SpaceID, Path: c.From, Kind: c.Kind, Op: contract.DataDelete, Base: c.Base}
+	return l.changes(ctx, []contract.DataChange{gone}, false)
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -428,18 +501,28 @@ func (l *Loop) report(ctx context.Context, first bool) error {
 	defer l.reporting.Unlock()
 	l.mu.Lock()
 	r := contract.DataReport{Disks: append([]contract.DataDisk{}, l.facts.room...), Reach: append([]contract.DataReach{}, l.facts.reach...),
-		Busy: append([]contract.DataProject{}, l.facts.busy...), Costly: l.facts.costly, Transfers: slices.Sorted(maps.Keys(l.moves))}
+		Busy: append([]contract.DataProject{}, l.facts.busy...), Costly: l.facts.costly, Paused: slices.Sorted(maps.Keys(l.paused)),
+		Transfers: slices.Sorted(maps.Keys(l.moves))}
 	if r.Transfers == nil {
 		r.Transfers = []string{}
 	}
-	told, epoch, now := l.told, l.hello, l.o.Clock.Now()
+	told, epoch, now, short := l.told, l.hello, l.o.Clock.Now(), l.short
+	l.short = false
 	due := first || told == nil || !slices.Equal(r.Reach, told.Reach) || !slices.Equal(r.Busy, told.Busy) || r.Costly != told.Costly ||
-		!slices.Equal(r.Transfers, told.Transfers) || now.Sub(l.toldAt) >= progress && moreRoom(told.Disks, r.Disks)
+		!slices.Equal(r.Paused, told.Paused) || !slices.Equal(r.Transfers, told.Transfers)
+	if since := now.Sub(l.toldAt); !due { // nothing waits for less room, and a job can write for a week
+		least := int64(contract.DataBatchBytes)
+		due = short && otherRoom(told.Disks, r.Disks, 1, true) || since >= progress && otherRoom(told.Disks, r.Disks, least, false) ||
+			since >= contract.DataLookEveryMs*time.Millisecond && otherRoom(told.Disks, r.Disks, least, true)
+	}
 	l.mu.Unlock()
 	if !due {
 		return nil
 	}
 	if err := l.ask(ctx, func(ctx context.Context) error { return l.o.Hub.Report(ctx, r) }); err != nil {
+		l.mu.Lock()
+		defer l.mu.Unlock()
+		l.short = l.short || short
 		return err
 	}
 	l.mu.Lock()
@@ -450,10 +533,11 @@ func (l *Loop) report(ctx context.Context, first bool) error {
 	return nil
 }
 
-// moreRoom reports whether the disks are others, or their room, or the trash that stays, changed by dataBatchBytes.
-func moreRoom(was, is []contract.DataDisk) bool {
+// otherRoom reports whether the disks are others, or have at least so many bytes more room for a version; with less, also when it
+// is so much less, or the trash that stays is another.
+func otherRoom(was, is []contract.DataDisk, bytes int64, less bool) bool {
 	return !slices.EqualFunc(was, is, func(a, b contract.DataDisk) bool {
-		d, stays := (a.Free-a.Promised)-(b.Free-b.Promised), (a.Trash-a.Yields)-(b.Trash-b.Yields)
-		return slices.Equal(a.SpaceIDs, b.SpaceIDs) && a.Total == b.Total && max(d, -d, stays, -stays) < contract.DataBatchBytes
+		more, stays := (b.Free-b.Promised+b.Yields)-(a.Free-a.Promised+a.Yields), (a.Trash-a.Yields)-(b.Trash-b.Yields)
+		return slices.Equal(a.SpaceIDs, b.SpaceIDs) && a.Total == b.Total && more < bytes && (!less || max(-more, stays, -stays) < bytes)
 	})
 }

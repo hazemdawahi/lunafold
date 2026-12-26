@@ -233,11 +233,11 @@ func TestACheckpointComesHome(t *testing.T) {
 	s.start()
 	first, second := noise(1, 5*mib), noise(2, 5*mib)
 	s.gpu.write("runs/last.pt", first)
-	s.gpu.loop.Event(spaceID)
+	s.gpu.loop.Changed(spaceID, nil)
 	s.until("the first comes home", func() bool { return s.mac.read("runs/last.pt") == first })
 	s.pass(24 * time.Hour)
 	s.gpu.write("runs/last.pt", second)
-	s.gpu.loop.Event(spaceID)
+	s.gpu.loop.Changed(spaceID, nil)
 	s.until("the second comes home", s.holds(s.mac, "runs/last.pt", 2))
 	if s.mac.read("runs/last.pt") != second {
 		t.Error("another one is in place")
@@ -262,11 +262,11 @@ func TestACheckpointComesHome(t *testing.T) {
 		t.Errorf("%d of %d bytes give way", gives, trash)
 	}
 	s.mac.write("runs/own.bin", "his own\n"+first)
-	s.mac.loop.Event(spaceID)
+	s.mac.loop.Changed(spaceID, nil)
 	s.until("the router has it", s.holds(s.mac, "runs/own.bin", 1))
 	s.pass(24 * time.Hour)
 	s.mac.write("runs/own.bin", "his next\n"+first)
-	s.mac.loop.Event(spaceID)
+	s.mac.loop.Changed(spaceID, nil)
 	s.until("the router has the next", s.holds(s.mac, "runs/own.bin", 2))
 	if trash, gives := yields(); trash < 10*mib || gives > 6*mib {
 		t.Errorf("%d of %d bytes give way", gives, trash)
@@ -280,7 +280,7 @@ func TestAnOlderStateOfTheRouter(t *testing.T) {
 	settled := func() bool { return s.settled(s.mac, s.gpu) == "" }
 	change := func(d *device, rel, text string) {
 		d.write(rel, text)
-		d.loop.Event(spaceID)
+		d.loop.Changed(spaceID, nil)
 	}
 	s.mac.write("data/a.bin", "the first\n")
 	s.start()
@@ -334,7 +334,7 @@ func TestAServerIsMadeAnew(t *testing.T) {
 	s.gpu.up() // the router is away
 	s.pass(time.Minute)
 	s.gpu.write("data/a.bin", "of a program\n")
-	s.gpu.loop.Event(spaceID)
+	s.gpu.loop.Changed(spaceID, nil)
 	s.pass(5 * time.Minute)
 	s.gpu.online()
 	s.until("the server has it again", func() bool { return s.holds(s.gpu, "data/a.bin", 1)() && settled() })
@@ -418,7 +418,7 @@ func TestAProgramKeepsItsFile(t *testing.T) {
 
 	s.time.Advance(24 * time.Hour)
 	s.mac.write("data/model.bin", second)
-	s.mac.loop.Event(spaceID)
+	s.mac.loop.Changed(spaceID, nil)
 	s.until("the second waits on the server", func() bool {
 		s.gpu.loop.mu.Lock()
 		defer s.gpu.loop.mu.Unlock()
@@ -501,8 +501,8 @@ func TestADayWithoutTheRouter(t *testing.T) {
 	}
 	s.mac.write("data/new.bin", "new on the laptop\n")
 	s.gpu.write("runs/last.pt", "from the training\n")
-	s.mac.loop.Event(spaceID)
-	s.gpu.loop.Event(spaceID)
+	s.mac.loop.Changed(spaceID, nil)
+	s.gpu.loop.Changed(spaceID, nil)
 	reads := func() string {
 		out := ""
 		for _, d := range []*device{s.mac, s.gpu} {

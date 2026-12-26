@@ -149,6 +149,7 @@ func (e *Engine) onGranted(_ context.Context, m *contract.LeaseGrantedMsg) (any,
 	}
 	s := e.newSession(ag, l.SessionID, l.Epoch, m.Session.SpaceID, m.Session.Cwd, cwdAbs(root, m.Session.Cwd))
 	s.lastHolder = wasLast && lastEpoch > 0
+	s.moved.Store(!s.lastHolder)
 	if m.ResumeFrom != nil {
 		s.resumeFrom = *m.ResumeFrom
 	}

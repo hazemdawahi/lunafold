@@ -55,8 +55,8 @@ type HTTPStorage struct {
 	// sleep waits between retries; tests replace it.
 	sleep func(ctx context.Context, d time.Duration) error
 	// room and roomNow are what the router told last (Room; nil: nothing), hold what HoldOf hands out.
-	room, roomNow atomic.Pointer[int64]
-	hold          *pace.Hold
+	room, roomNow, roomBig atomic.Pointer[int64]
+	hold                   *pace.Hold
 }
 
 var (

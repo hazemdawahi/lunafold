@@ -73,7 +73,7 @@ function OpenedFile({ doc, closeHref, linkTo, variant }: DocViewProps) {
               <RemoteText text={name} />
             </h2>
             <div className={cn("flex min-w-0 items-center text-muted-foreground", screen ? "min-h-4 justify-center type-label" : "min-h-5 type-quiet")}>
-              {file.waiting ? <SkeletonSub /> : <FileLine ns={doc.ns} path={path} entry={there} />}
+              {file.waiting ? <SkeletonSub /> : <FileLine ns={doc.ns} path={path} entry={there} big={file.big} />}
             </div>
           </div>
           <div className="flex shrink-0 items-center justify-end">

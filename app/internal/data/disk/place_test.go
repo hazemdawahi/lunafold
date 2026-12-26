@@ -165,6 +165,45 @@ func TestADatasetAppearsWhole(t *testing.T) {
 	diff(t, "the space", d.tree(), src.tree())
 }
 
+// One path can be in a pack and a data set of its own (data.md §2.3). The file's own one counts. The device that made the pack's
+// file keeps it beside the other; every other device only has a copy of it.
+func TestAFileInAPackAndAlone(t *testing.T) {
+	src, other := newDevice(t, "lap-a", laptop, 0), newDevice(t, "lap-c", laptop, 0)
+	src.write("data/x.txt", []byte("of a"))
+	src.write("data/y.txt", []byte("y"))
+	other.write("data/x.txt", []byte("of c"))
+	pack, alone := src.settle("data", 1, "data/x.txt", "data/y.txt"), other.settle("data/x.txt", 1)
+
+	other.get(src, pack)
+	if x, y := other.read("data/x.txt"), other.read("data/y.txt"); x != "of c" || y != "y" {
+		t.Errorf("beside the pack: x is %q, y is %q", x, y)
+	}
+	later := newDevice(t, "mac-b", machine, 0)
+	later.get(src, pack)
+	for _, d := range []*device{later, src} {
+		d.get(other, alone)
+		copies := map[*device]int{src: 1}[d]
+		if x := d.read("data/x.txt"); x != "of c" || len(d.tree()) != 4+copies || len(d.rec.copies) != copies { // with README and data/
+			t.Errorf("%s: x is %q among %v, copies %v", d.id, x, d.tree(), d.rec.copies)
+		}
+	}
+	if x := src.read("data/x (conflict from lap-a 2026-06-01 120000).txt"); x != "of a" {
+		t.Errorf("beside it is %q", x)
+	}
+
+	// Both come to a device at once, as for a folder that appears whole.
+	last := newDevice(t, "mac-b", machine, 0)
+	for from, set := range map[*device]contract.DataSet{src: pack, other: alone} {
+		if _, err := last.pull(from, set, -1); err != nil {
+			t.Fatal(err)
+		}
+	}
+	must(t, last.s.Place(ctx, pack, alone))
+	if x := last.read("data/x.txt"); x != "of c" || len(last.tree()) != 4 || last.rec.files["data/x.txt"].set != "data/x.txt" {
+		t.Errorf("at once: x is %q among %v", x, last.tree())
+	}
+}
+
 // update is a step with something of everything: files that come, go, change, are in the way and leave the pack for a data set of
 // their own. It returns the version before, and the versions to place.
 func update(src *device) (before contract.DataSet, sets []contract.DataSet) {
@@ -805,6 +844,41 @@ func TestARenameTakesNoRoom(t *testing.T) {
 	}
 }
 
+// A move stopped halfway, and the router gave the copy at the old path a version of its own meanwhile. It stays: the step that is still
+// open took it away, and the device said that it has it.
+func TestAMoveWhoseCopyIsANewerOne(t *testing.T) {
+	src := newDevice(t, "lap-a", laptop, 0)
+	src.write("runs/a.pt", noise(1, 2*mib))
+	src.write("runs/c.pt", noise(2, 2*mib))
+	v1 := src.settle("runs/a.pt", 1)
+	d := newDevice(t, "lap-c", laptop, 0)
+	d.get(src, v1)
+	moved := v1
+	moved.Path, moved.Version = "runs/b.pt", 2
+	d.s.before = func(op, _ string) error {
+		if op == "out" {
+			return errKilled
+		}
+		return nil
+	}
+	if err := d.s.Move(ctx, moved, v1.Path); !errors.Is(err, errKilled) || len(d.rec.open) != 1 {
+		t.Fatalf("%v, steps %v", err, d.rec.open)
+	}
+	d.s.before = nil
+	v3 := v1
+	v3.Version = 3
+	d.rec.sets[v1.Path] = v3
+	want := d.read(v1.Path)
+	d.get(src, src.settle("runs/c.pt", 1))
+	if got := d.read(v1.Path); got != want || len(d.rec.open) != 0 || d.rec.sets[v1.Path] != v3 || d.rec.files[v1.Path].set != v1.Path {
+		t.Errorf("%d bytes are there, steps %v, records %v", len(got), d.rec.open, d.known())
+	}
+	d.get(src, func() contract.DataSet { src.write(moved.Path, noise(1, 2*mib)); return src.settle(moved.Path, 4) }())
+	if d.read(moved.Path) != want || d.read(v1.Path) != want {
+		t.Errorf("both are data sets of their own: %v", d.tree())
+	}
+}
+
 // The router repeats a move until this device says that it followed. The last of these words can come after a newer version has
 // come to the old path, with the same bytes: that one stays (D-988).
 func TestAMoveIsFollowedOnce(t *testing.T) {
@@ -911,6 +985,113 @@ func TestTwoFilesNeverChangeTogether(t *testing.T) {
 		must(t, d.s.Place(ctx, third))
 		if d.read("third.pt") != string(noise(1, 5*mib)) {
 			t.Error("the third file has bytes that a program wrote into the first")
+		}
+	})
+}
+
+// A copy that was not kept, since the disk had no room when it was read, still follows a move: its bytes are at the old path.
+func TestMoveOfACopyThatWasNotKept(t *testing.T) {
+	d := newDevice(t, "lap-a", laptop, 0)
+	d.s.o.Disk = func(string) (int64, int64, error) { return 1 << 30, 1 << 40, nil } // below the reserve
+	d.write("data/a", []byte("text"))
+	v := d.settle("data/a", 1, "data/a")
+	if d.folder().by != byClone {
+		t.Skip("only a clone needs room")
+	}
+	if exists(d.folder().kept(d.content(v))) {
+		t.Fatal("it was kept")
+	}
+	d.s.o.Disk = d.o.Disk
+	v.Path, v.Version = "data/b", 2
+	must(t, d.s.Move(ctx, v, "data/a"))
+	if got := d.read("data/b"); got != "text" || exists(d.abs("data/a")) {
+		t.Errorf("data/b has %q, and data/a is there: %v", got, exists(d.abs("data/a")))
+	}
+	if h, _ := d.rec.Here(spaceID, "data/b"); h.Version != 2 || len(d.rec.open) > 0 {
+		t.Errorf("here: %+v, open steps: %v", h, d.rec.open)
+	}
+}
+
+// Two devices made the same file, and only one of them had enough others for a pack. The file that is a data set of its own here
+// stays as it is under the pack.
+func TestPlaceAPackAroundAFileOfItsOwn(t *testing.T) {
+	src := newDevice(t, "mac-a", machine, 0)
+	src.write("data/a", []byte("of the server"))
+	src.write("data/b", []byte("b"))
+	pack := src.settle("data", 1, "data/a", "data/b")
+	d := newDevice(t, "lap-b", laptop, 0)
+	d.write("data/a", []byte("of the laptop"))
+	own := d.settle("data/a", 1, "data/a")
+	d.get(src, pack)
+	if got := d.read("data/a") + ", " + d.read("data/b"); got != "of the laptop, b" {
+		t.Errorf("the files: %s", got)
+	}
+	if h, _ := d.rec.Here(spaceID, "data/a"); h != own || len(d.rec.copies) > 0 {
+		t.Errorf("here: %+v, conflict copies: %v", h, d.rec.copies)
+	}
+	if f := d.rec.files["data/a"]; f.set != "data/a" {
+		t.Errorf("the file is in %q now", f.set)
+	}
+}
+
+// The file sync has a file of a pack from Release on. A version of the pack without it takes nothing away, however small the file.
+func TestPlaceAPackWithoutAFileThatWasLetGo(t *testing.T) {
+	src := newDevice(t, "lap-a", laptop, 0)
+	files := []string{"data/a", "data/empty", "data/goes", "data/stays"}
+	for _, p := range files {
+		src.write(p, []byte(p))
+	}
+	src.write("data/empty", nil)
+	v1 := src.settle("data", 1, files...)
+	d := newDevice(t, "mac-b", machine, 0)
+	d.get(src, v1)
+	delete(d.rec.files, "data/a")
+	delete(d.rec.files, "data/empty")
+	v2 := src.settle("data", 2, "data/stays")
+	d.get(src, v2)
+	for p, want := range map[string]bool{"data/a": true, "data/empty": true, "data/goes": false, "data/stays": true} {
+		if got := exists(d.abs(p)); got != want {
+			t.Errorf("%s is there: %v, want %v", p, got, want)
+		}
+	}
+}
+
+// What a program made up on a server before the data came: the computer's file has the name, and the server's another one. A later
+// version of the same file replaces it as any other does.
+func TestTheComputersFileHasTheName(t *testing.T) {
+	eachMode(t, func(t *testing.T, by keeping) {
+		mac, d := newDevice(t, "lap-a", laptop, 0), newDevice(t, "mac-b", machine, by)
+		for _, dev := range []*device{mac, d} {
+			for i, p := range []string{"data/train.bin", "data/images/1", "data/images/2"} {
+				dev.write(p, []byte(fmt.Sprint(dev.id, i)))
+			}
+		}
+		must(t, os.Remove(d.abs("data/images/2")))
+		d.write("data/images/3", []byte("only here"))
+		d.settle("data/train.bin", 1)
+		d.settle("data/images", 1, "data/images/1", "data/images/3")
+		d.get(mac, mac.settle("data/train.bin", 2))
+		pack := mac.settle("data/images", 2, "data/images/1", "data/images/2")
+		pack.GoneIn = 2
+		d.get(mac, pack)
+		for p, want := range map[string]string{"data/train.bin": "lap-a0", "data/train" + aside + ".bin": "mac-b0",
+			"data/images/1": "lap-a1", "data/images/1" + aside: "mac-b1", "data/images/2": "lap-a2"} {
+			if got := d.read(p); got != want {
+				t.Errorf("%s: %q, want %q", p, got, want)
+			}
+		}
+
+		mac.write("data/train.bin", []byte("the next one"))
+		d.get(mac, mac.settle("data/train.bin", 3))
+		d.write("runs/log.bin", []byte("made on the server"))
+		own := d.settle("runs/log.bin", 1)
+		mac.get(d, own)
+		mac.write("runs/log.bin", []byte("changed on the computer"))
+		next := mac.settle("runs/log.bin", 2)
+		next.Origin = own.Origin
+		d.get(mac, next)
+		if a, b := d.read("data/train.bin"), d.read("runs/log.bin"); a != "the next one" || b != "changed on the computer" || len(d.rec.copies) != 2 {
+			t.Errorf("%q, %q, copies %v", a, b, d.rec.copies)
 		}
 	})
 }

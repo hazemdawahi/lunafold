@@ -657,7 +657,7 @@ func (e *engine) check(ctx context.Context, u *firstUnit, again bool) error {
 		}
 		open, some = open[len(part):], len(u.cost) < lacks
 	}
-	if !e.fits(u) {
+	if !e.fits(u) && !(e.slim(u) && e.fits(u)) {
 		return routerFull()
 	}
 	return nil
@@ -778,6 +778,9 @@ func (e *engine) sendFirst(ctx context.Context, kind stepKind) (err error) {
 	var day *contract.Error
 	for i, o := range order {
 		u := units[o.Key]
+		if !e.fits(u) {
+			e.slim(u)
+		}
 		told, fresh := e.told[u.key], grew || e.heard > before
 		// Nobody asked yet what the router has of a project that is new here, or whose copy was cut.
 		ask := (!told || e.meta.First[u.key]) && len(e.unasked(slices.Collect(maps.Keys(u.cost)))) > 0
@@ -959,11 +962,18 @@ func (e *engine) sendUnit(ctx context.Context, u *firstUnit, kind stepKind, agai
 		return err
 	}
 	for i := range groups {
-		var err error
-		groups[i].changes, err = e.uploadBlobs(ctx, e.stillIncluded(groups[i].changes)) // before its first byte, as commitBatch does
-		if err != nil {
-			e.refuse(err, groups[i].changes)
-			return back(nil, groups, err)
+		for {
+			var err error
+			groups[i].changes, err = e.uploadBlobs(ctx, e.stillIncluded(groups[i].changes)) // before its first byte, as commitBatch does
+			if err == nil {
+				break
+			}
+			rest := e.withoutBig(groups[i].changes, err)
+			if len(rest) == len(groups[i].changes) {
+				e.refuse(err, groups[i].changes)
+				return back(nil, groups, err)
+			}
+			groups[i].changes = rest
 		}
 	}
 	told := 0 // a move is told with all its folders: half of it would look like another one to the next round

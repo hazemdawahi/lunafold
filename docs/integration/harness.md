@@ -316,7 +316,7 @@ Test: runner tests with an `InstallClaude` fake that fails when called while the
 
 **N5 (app-runtime): `lunafold version --json`.**
 - It prints one line `{"version": "<semver>", "testHooks": [...]}`.
-- With `LUNAFOLD_TEST_HOOKS=1` in its environment, `testHooks` lists the switches this binary honours, out of `power`, `network`, `secrets_dir`, `ca_file`, `no_power_source`, `local_runner`, `boot_id`, `idle_pull`, `project_url`. Without the hooks it lists none.
+- With `LUNAFOLD_TEST_HOOKS=1` in its environment, `testHooks` lists the switches this binary honours, out of `power`, `network`, `secrets_dir`, `ca_file`, `no_power_source`, `local_runner`, `boot_id`, `idle_pull`, `project_url`, `data`. Without the hooks it lists none.
 - It reads no config, Keychain or network.
 - `lunafold version` without the flag is unchanged.
 
@@ -327,6 +327,8 @@ Test: CLI test for both cases. The harness side is `test/unit/binaries.test.ts`.
 **Idle pull (app-runtime): a test server without work.** With `LUNAFOLD_TEST_HOOKS=1`, `LUNAFOLD_TEST_IDLE_PULL_MS=<n>` replaces the minute and the 5 minutes between two pulls of a machine without a lease (stream.md §7.6, D-612). The scenarios set 1000, since they look many times whether an idle server has the newest files; the real gaps are tested in `app/internal/runtime/runner/quiet_test.go`. `testHooks` reports `idle_pull`.
 
 **A project that gets ready (app-runtime).** With `LUNAFOLD_TEST_HOOKS=1`, `LUNAFOLD_TEST_PROJECT_URL=<url>` makes a runner get projects ready (environment.md §10) though it is no server and not root. Every download `https://<host>/<path>` comes from `<url>/<host>/<path>`, and the runner never looks at this computer's disk. `e2e/src/downloads.ts` is that stand-in, `e2e/test/project-ready.test.ts` uses it. `testHooks` reports `project_url`.
+
+**Big files (app-runtime): a disk and a pace of the test's own.** With `LUNAFOLD_TEST_HOOKS=1`, `LUNAFOLD_TEST_DATA_DISK=<file>` names a file with `<free> <total>` in bytes: what the daemon or the runner believes of its disk each time it asks. So a disk is full, or takes 40 GB, and no real one fills up. `LUNAFOLD_TEST_DATA_QUIET_MS=<n>` replaces `dataLookAfterEventMs` and `dataSettleMs`. `e2e/src/big-files.ts` has the helpers, and the way to a server through the stand-in ssh. `testHooks` reports `data`.
 
 **A new computer that gets ready (app-runtime).** With `LUNAFOLD_TEST_HOOKS=1` the same variable switches environment.md §11 on for a laptop's daemon, with the same stand-in for every download of a tool. With the hooks alone it is off, so that no test fetches a tool or a package from the internet. Two more variables count only beside it:
 

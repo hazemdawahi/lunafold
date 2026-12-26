@@ -80,6 +80,8 @@ export function removeDevice(app: App, d: StoredDevice, at: number): void {
     app.hub.closeDevice(d.deviceId, 4401, "unauthorized");
     app.tunnels.closeDevice(d.deviceId, 4401, "unauthorized");
     app.forwards.dropDevice(d.deviceId);
+    app.ask.gone(d.deviceId);
+    app.data.forgetDevice(d.deviceId);
     app.hub.clearOutbox(d.deviceId);
     onDeviceRevoked(app.sessions, d, at);
     app.files.dropPrincipalState("device", d.deviceId);

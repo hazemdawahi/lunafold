@@ -1,8 +1,8 @@
 import type { ReactNode } from "react";
-import type { Entry } from "../../contract.ts";
+import type { DataLine, Entry } from "../../contract.ts";
 import { placeOf } from "../../files/fileWords.ts";
 import { parentOf } from "../../files/paths.ts";
-import { DOT, formatBytes } from "../../lib/format.ts";
+import { DOT, formatBytes, formatStored } from "../../lib/format.ts";
 import { projectAt, projectName, useProjects } from "../../state/projects.ts";
 import { RemoteText } from "../../render/remoteText.tsx";
 import { useSpaces } from "../hooks.ts";
@@ -19,14 +19,15 @@ export function WhereIs({ ns, path }: { ns: string; path: string }) {
   return <RemoteText className="truncate" text={placeOf(top, below.split("/"))} />;
 }
 
-/** The line under a file's name: how large it is, and where. `before` stands in front of both. */
-export function FileLine({ ns, path, entry, before }: { ns: string; path: string; entry: Entry | null; before?: ReactNode }) {
+/** The line under a file's name: how large it is, and where. `big` is its line where it is a big one, `before` stands in front. */
+export function FileLine({ ns, path, entry, big = null, before }: { ns: string; path: string; entry: Entry | null; big?: DataLine | null; before?: ReactNode }) {
+  const size = big?.path === path ? formatStored(big.size) : entry?.kind === "file" ? formatBytes(entry.size) : null;
   return (
     <span className="flex min-w-0 items-center">
-      {before || entry?.kind === "file" ? (
+      {before || size ? (
         <span className="flex shrink-0 items-center whitespace-pre">
           {before}
-          {entry?.kind === "file" ? formatBytes(entry.size) : null}
+          {size}
           {DOT}
         </span>
       ) : null}

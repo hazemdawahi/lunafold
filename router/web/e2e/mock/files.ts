@@ -1,5 +1,6 @@
 import { isNeverSyncedIn, isProtectedIn, type Base, type Entry } from "../../src/contract.ts";
 import { requireStepUp } from "./auth.ts";
+import { isBig } from "./bigFiles.ts";
 import type { FileRec, Namespace, State, WebSessionRec } from "./state.ts";
 import { devicesOf } from "./story.ts";
 import { crc32, fail, hashContent, noContent, ok, sha256Hex, ulid, type ApiReq, type Out } from "./util.ts";
@@ -202,7 +203,8 @@ export function applyCommit(st: State, nsId: string, body: Record<string, unknow
     if (c.op === "put") {
       for (const ch of (c.chunks as Array<{ sha256: string }>) ?? []) if (!st.blobs.has(ch.sha256)) fail(409, "blob_missing", { sha256: ch.sha256 });
       const cur = ns.files.get(c.path as string);
-      if (!matches(c.base as Base, cur)) conflicts.push({ path: c.path as string, expected: c.base as Base, current: cur?.entry ?? null });
+      const big = isBig(st, nsId, c.path as string);
+      if (big || !matches(c.base as Base, cur)) conflicts.push({ path: c.path as string, expected: c.base as Base, current: cur?.entry ?? null, ...(big && { data: true }) });
     } else if (c.op === "delete" || c.op === "mkdir") {
       const cur = ns.files.get(c.path as string);
       if (!matches(c.base as Base, cur)) conflicts.push({ path: c.path as string, expected: c.base as Base, current: cur?.entry ?? null });
@@ -374,7 +376,8 @@ export function filesRoutes(st: State, r: ApiReq, ws: WebSessionRec | null, view
       const dir = ns.files.get(path);
       if (path && (!dir || dir.entry.kind !== "dir")) fail(404, "not_found");
       const entries = [...ns.files.values()].filter((f) => parentOf(f.entry.path) === path && f.entry.path !== path).map((f) => f.entry);
-      entries.sort((a, b) => a.path.localeCompare(b.path));
+      // The hub's order is by code point, not by any language's rules.
+      entries.sort((a, b) => (a.path < b.path ? -1 : 1));
       const locks = ns.locks.filter((l) => parentOf(l.path) === path || l.path === path);
       return ok({ dir: dir?.entry ?? makeEntry("", "dir", 0, { id: "router", name: "Lunafold" }), entries, locks, nextCursor: null });
     }

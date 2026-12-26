@@ -1,10 +1,11 @@
 // Who has which version of a big file (data.md §4.2, data-moves.md §3.2, §3.3, §4), on the real database of an object of its
 // own: every story of the contract, what the table leaves open, what a device may not say, a list that is mended page by page,
 // many deletes that wait for the owner, and random stories of three devices whose disks are the truth, also with a hub whose
-// storage went back. Nothing calls this part of the hub yet.
+// storage went back.
 import { describe, expect, it, vi } from "vitest";
 import stories from "../../contracts/examples/data-moves/DataStories.json";
 import held from "../../contracts/examples/data-moves/DataStories.held.json";
+import index from "../../contracts/examples/data-moves/DataStories.index.json";
 import { DEFAULTS, dataHoldText, type DataAnswer, type DataChange, type DataHeldVersion, type DataSet, type DataStories, type StoryRecord, type StoryStep } from "../../contracts/ts/src/index.ts";
 import { cmpCodePoints } from "../src/control/files/tree.ts";
 import { FilesError } from "../../contracts/ts/src/files-service.ts";
@@ -17,7 +18,7 @@ vi.setConfig({ testTimeout: 180_000 });
 
 const say = (r: DataRecords, by: Name, ...changes: unknown[]): DataAnswer[] => r.say(DEVICES[by], { type: "data.say", id: "m1", changes });
 const one = (r: DataRecords, by: Name, change: unknown): DataAnswer => say(r, by, change)[0]!;
-const code = (a: DataAnswer) => a.error?.code ?? (a.held !== undefined ? "held" : a.rejected ? "rejected" : "ok");
+const code = (a: DataAnswer) => a.older ? "older" : (a.error?.code ?? (a.held !== undefined ? "held" : a.rejected ? "rejected" : "ok"));
 const holders = (r: DataRecords, path: string) => Object.fromEntries(Object.entries(r.holders(SPACE, path)).map(([d, v]) => [nameOf(d), v]));
 const place = (path: string) => ({ spaceId: SPACE, path });
 /** A transfer that began just now ended with the current version, or with that one. */
@@ -46,22 +47,27 @@ function hold(r: DataRecords, by: Name, copies: Copy[], size: number = DEFAULTS.
 }
 
 describe("the stories of the contract", () => {
-  const all = [...(stories as unknown as DataStories).stories, ...(held as unknown as DataStories).stories];
+  const all = [stories, held, index].flatMap((f) => (f as unknown as DataStories).stories);
 
   function change(s: Extract<StoryStep, { op: string }>): DataChange {
     const { op, path, base, kind = "file" } = s;
     if (op === "delete" || op === "drop") return gone(op, path, base, { kind });
-    const over = { kind, files: s.files ?? 1, ...(s.conflictOf !== undefined && { conflictOf: { path: s.conflictOf, deviceName: s.by, at: 1 } }) };
+    const over = {
+      ...{ kind, files: s.files ?? 1 },
+      ...(s.conflictOf !== undefined && { conflictOf: { path: s.conflictOf, deviceName: s.by, at: 1 } }),
+      ...(s.entry !== undefined && { entry: { version: s.entry, ...(s.same && { same: true }) } }),
+    };
     return op === "move" ? move(s.from!, path, base, s.manifest!, over) : put(path, base, s.manifest!, over);
   }
   const recordOf = (r: DataRecords, { set }: { set: DataSet }) => ({
     ...{ version: set.version, origin: nameOf(set.origin), home: nameOf(set.home), goneIn: set.goneIn, held: holders(r, set.path) },
     ...(set.conflictOf && { conflictOf: set.conflictOf.path }),
+    ...(set.entry !== undefined && { entry: set.entry }),
     ...(set.deletedAt !== undefined ? { deleted: true } : { manifest: set.manifestId, ...(set.files !== 1 && { files: set.files }) }),
   });
 
   it("has all of them", () => {
-    expect(all.length).toBeGreaterThanOrEqual(37);
+    expect(all.length).toBeGreaterThanOrEqual(47);
   });
 
   it.each(all.map((s) => [s.name, s] as const))("%s", (_name, story) =>
@@ -69,6 +75,7 @@ describe("the stories of the contract", () => {
       w.ordinary = story.ordinaryFiles ?? 0;
       let r = new DataRecords(w);
       const want: Record<string, StoryRecord> = {};
+      let marked: string[] = [];
       for (const [i, step] of story.steps.entries()) {
         w.t += 1000;
         if (i % 2 === 1) r = new DataRecords(w); // a hub that starts anew knows the same
@@ -76,11 +83,22 @@ describe("the stories of the contract", () => {
           const guard = r.guards()[0];
           if (guard !== undefined) expect(step.owner === "confirms" ? r.confirmHeld(guard.confirmationId).state : r.rejectHeld(guard.confirmationId).state).toBe(step.owner === "confirms" ? "confirmed" : "rejected");
         } else if ("placed" in step) placed(r, step.by, step.placed);
-        else {
+        else if (!("op" in step)) {
+          // A commit to the index, from a device that knows no big files or from one that does.
+          const [by, path] = "back" in step ? [DEVICES[step.by], step.back] : [DEVICES.box, step.index];
+          w.device("box").capable = "back" in step;
+          const set = r.get(SPACE, path)?.set;
+          const fromData = "back" in step && set?.deletedAt === undefined ? set?.version : undefined;
+          expect(r.refused(by, SPACE, [{ path, ...(fromData && { fromData }) }])).toEqual([]);
+          r.committed(by, SPACE, [{ path, entry: step.entry, ...(fromData && { fromData }) }]);
+          w.entries.set(path, step.entry);
+        } else {
           const a = one(r, step.by, change(step));
           expect({ path: a.set?.path, version: a.set?.version, says: code(a) }).toEqual({ path: step.answer.path, version: step.answer.version, says: step.answer.says ?? "ok" });
         }
         Object.assign(want, step.records);
+        marked = step.marked ?? marked;
+        expect([...r.marked(SPACE, [...w.entries.keys()])]).toEqual(marked);
         expect(Object.fromEntries([...r.all(SPACE)].map((rec) => [rec.set.path, recordOf(r, rec)]))).toEqual(
           Object.fromEntries(Object.entries(want).map(([p, x]) => [p, { ...x, ...(x.manifest !== undefined && { manifest: manifest(x.manifest) }) }])),
         );
@@ -195,6 +213,25 @@ describe("a move that a device has not followed", () => {
       one(r, "gpu", gone("drop", "a", 2));
       expect(holders(r, "b")).toEqual({ mac: 3 });
       expect(hold(r, "gpu", [])).toBeNull();
+    }));
+
+  it("a server that has an older copy at the new path: the hub knows both", () =>
+    inWorld((w) => {
+      const r = new DataRecords(w);
+      for (const path of ["a", "b"]) {
+        one(r, "mac", put(path, 0, path));
+        placed(r, "gpu", path);
+      }
+      one(r, "mac", gone("delete", "b", 1));
+      one(r, "mac", move("a", "b", 1, "a"));
+      expect(news(r, "b")).toEqual({ path: "b", from: "a", deleted: false });
+      expect(hold(r, "gpu", [{ path: "a", version: 1 }, { path: "b", version: 1 }])).toEqual([]);
+      // Both of its copies are known, so none is taken for the other: the one of the old path goes, and the version comes.
+      expect([holders(r, "a"), holders(r, "b")]).toEqual([{ gpu: 1 }, { mac: 3, gpu: 1 }]);
+      expect([news(r, "a"), news(r, "b")]).toEqual([{ path: "a", from: undefined, deleted: true }, null]);
+      one(r, "gpu", gone("drop", "a", 1));
+      placed(r, "gpu", "b");
+      expect([holders(r, "a"), holders(r, "b")]).toEqual([{}, { mac: 3, gpu: 3 }]);
     }));
 
   it("a server that deleted its copy does not get that version again by itself, a new one it does", () =>
@@ -383,6 +420,93 @@ describe("where the table is not enough", () => {
   });
 });
 
+describe("where the index has a file of that path", () => {
+  const entry = (version: number, same = false) => ({ entry: { version, ...(same && { same: true }) } });
+
+  it("a new file on top of a deleted one is the next version, though its device never had the marked entry", () =>
+    inWorld((w) => {
+      const r = new DataRecords(w);
+      w.entries.set("n/last.pt", 3);
+      say(r, "mac", put("n/last.pt", 0, "m1", entry(3, true)), gone("delete", "n/last.pt", 1));
+      expect(one(r, "gpu", put("n/last.pt", 0, "new"))).toMatchObject({ set: { version: 3, home: DEVICES.gpu } });
+      expect([...r.marked(SPACE, ["n/last.pt"])]).toEqual(["n/last.pt"]);
+      // An ordinary entry comes first, as before.
+      w.entries.set("n/other.pt", 4);
+      expect(code(one(r, "gpu", put("n/other.pt", 0, "new")))).toBe("invalid_state");
+    }));
+
+  it("two edits of one entry at the same time are a conflict, and a file that only grew is none", () =>
+    inWorld((w) => {
+      const r = new DataRecords(w);
+      for (const path of ["edited", "same"]) w.entries.set(path, 3);
+      say(r, "mac", put("edited", 0, "a", entry(3)), put("same", 0, "a", entry(3, true)));
+      expect(say(r, "gpu", put("edited", 0, "b", entry(3)), put("same", 0, "b", entry(3))).map((a) => [code(a), a.set?.version])).toEqual([["conflict", 1], ["ok", 2]]);
+    }));
+
+  it("an entry that an older program wrote since then is on top of a file that only grew, and of one that was edited", () =>
+    inWorld((w) => {
+      const r = new DataRecords(w);
+      for (const path of ["edited", "same", "as it was"]) w.entries.set(path, 3);
+      say(r, "mac", put("edited", 0, "a", entry(3)), put("same", 0, "a", entry(3, true)), put("as it was", 0, "a", entry(3)));
+      for (const path of ["edited", "same"]) w.entries.set(path, 7);
+      expect(say(r, "gpu", put("edited", 0, "b", entry(7, true)), put("same", 0, "b", entry(7, true)), put("as it was", 0, "b", entry(3))).map((a) => [code(a), a.set?.version])).toEqual([["ok", 2], ["ok", 2], ["conflict", 1]]);
+      // Once there is a second version, it is another file.
+      expect(code(one(r, "air", put("edited", 0, "c", entry(7))))).toBe("conflict");
+    }));
+
+  it("a file that was deleted as an ordinary one: an edit from before it is a new file, an unchanged copy is not", () =>
+    inWorld((w) => {
+      const r = new DataRecords(w);
+      say(r, "mac", put("x", 0, "m1"));
+      r.committed(DEVICES.mac, SPACE, [{ path: "x", entry: 5, fromData: 1 }]);
+      w.entries.set("x", 5);
+      expect(code(one(r, "gpu", put("x", 0, "edit", entry(4))))).toBe("conflict");
+      w.entries.delete("x");
+      expect(code(one(r, "gpu", put("x", 0, "m1", entry(4, true))))).toBe("conflict");
+      expect(one(r, "gpu", put("x", 0, "edit", entry(4)))).toMatchObject({ set: { version: 3 } });
+    }));
+});
+
+describe("who hears of a delete", () => {
+  it("who waits for the version that is gone, and who can still have the small file of its entry", () =>
+    inWorld((w) => {
+      const r = new DataRecords(w);
+      const told = (path: string) => (["mac", "air", "gpu", "box"] as const).filter((n) => r.newsFor(DEVICES[n], r.get(SPACE, path)!)?.set.deletedAt !== undefined);
+      say(r, "mac", put("a", 0, "m1"), put("b", 0, "m1"));
+      expect(say(r, "gpu", put("a", 0, "own"), put("b", 0, "own")).map(code)).toEqual(["conflict", "conflict"]);
+      say(r, "mac", gone("delete", "a", 1), move("b", "c", 1, "m1"));
+      expect([told("a"), told("b")]).toEqual([["gpu"], ["gpu"]]);
+      say(r, "gpu", gone("drop", "a", 0), gone("drop", "b", 0));
+      expect([told("a"), told("b")]).toEqual([[], []]);
+      w.entries.set("grew", 4);
+      say(r, "mac", put("grew", 0, "m1", { entry: { version: 4, same: true } }), gone("delete", "grew", 1));
+      expect(told("grew")).toEqual(["air", "gpu", "box"]);
+      w.t += 31 * 86_400_000;
+      expect(told("grew")).toEqual([]);
+    }));
+});
+
+describe("the first time that a computer and a server meet in an input folder", () => {
+  it("the computer's file has the name, and the server's is an older one", () =>
+    inWorld((w) => {
+      const r = new DataRecords(w);
+      const at = "data/train.bin";
+      say(r, "gpu", put(at, 0, "made up"));
+      expect(one(r, "mac", put(at, 0, "real"))).toMatchObject({ set: { version: 2, manifestId: manifest("real"), origin: DEVICES.mac, home: DEVICES.mac, goneIn: 2 } });
+      expect(holders(r, at)).toEqual({ gpu: 1, mac: 2 });
+      // The second computer meets a file of the first one: both keep theirs, as ever.
+      expect(code(one(r, "air", put(at, 0, "third")))).toBe("conflict");
+    }));
+
+  it("not for a result, and not when a computer had it", () =>
+    inWorld((w) => {
+      const r = new DataRecords(w);
+      say(r, "gpu", put("runs/m.pt", 0, "a"), put("data/b", 0, "b"));
+      placed(r, "air", "data/b");
+      expect(say(r, "mac", put("runs/m.pt", 0, "x"), put("data/b", 0, "x")).map(code)).toEqual(["conflict", "conflict"]);
+    }));
+});
+
 describe("what a device holds", () => {
   it("mends a list in both directions, page by page", () =>
     inWorld((w) => {
@@ -484,6 +608,29 @@ describe("many deletes at once", () => {
       expect(code(one(r, "mac", gone("delete", "a", 1, { kind: "pack" })))).toBe("rejected");
     }));
 
+  it("ordinary files that went in the same ten minutes count, and what waits of them takes these along", () =>
+    inWorld((w) => {
+      const r = start(w);
+      w.deletes = { count: 30, held: null };
+      const { held } = one(r, "mac", gone("delete", "a", 1, { kind: "pack" }));
+      expect(r.guards()).toEqual([expect.objectContaining({ confirmationId: held, deleteCount: 70 })]);
+      // More of them joins the same question, however few they are. Another device has one of its own.
+      expect(one(r, "mac", gone("delete", "b", 1, { kind: "pack" })).held).toBe(held);
+      expect(r.waiting(SPACE, DEVICES.mac, w.t - 1)).toBe(held);
+      expect(r.waiting(SPACE, DEVICES.air, w.t - 1)).toBeNull();
+      expect(r.guards()).toEqual([expect.objectContaining({ confirmationId: held, deleteCount: 110, samplePaths: ["a", "b"] })]);
+      const ordinary = { ...r.guards()[0]!, deleteCount: 200, samplePaths: ["x"] };
+      expect(r.guards([ordinary])).toEqual([expect.objectContaining({ confirmationId: held, deleteCount: 280, samplePaths: ["a", "b", "x"] })]);
+      expect(r.confirmHeld(held!)).toMatchObject({ state: "confirmed", deleteCount: 110 });
+      expect([..."ab"].map((p) => r.get(SPACE, p)!.set.deletedAt)).toEqual([w.t, w.t]);
+
+      w.deletes = { count: 0, held: "cnf_ordinary" };
+      expect(one(r, "mac", gone("delete", "c", 1, { kind: "pack" })).held).toBe("cnf_ordinary");
+      expect(r.rejectHeld("cnf_ordinary").state).toBe("rejected");
+      expect(r.guards()).toEqual([]);
+      expect(one(r, "mac", gone("delete", "c", 1, { kind: "pack" })).rejected).toBe(true);
+    }));
+
   it("the owner's own numbers count", () =>
     inWorld((w) => {
       start(w, 100);
@@ -507,6 +654,17 @@ describe("what is there no more", () => {
       expect(r.get(SPACE, "only")!.set).toMatchObject({ home: DEVICES.gpu, version: 1 });
       expect(holders(r, "both")).toEqual({ mac: 1, box: 1 });
       expect(() => say(r, "gpu", put("x", 0, "m"))).toThrowError(expect.objectContaining({ code: "not_found" }));
+    }));
+
+  it("a commit of a removed device, to which the owner said yes only now, is one of a device that knows no big files", () =>
+    inWorld((w) => {
+      const r = new DataRecords(w);
+      one(r, "mac", put("a", 0, "m1"));
+      w.list.splice(w.list.findIndex((d) => d.deviceId === DEVICES.gpu), 1);
+      expect(r.refused(DEVICES.gpu, SPACE, [{ path: "a", fromData: 1 }])).toEqual([]);
+      r.committed(DEVICES.gpu, SPACE, [{ path: "a", entry: 5, fromData: 1 }]);
+      expect(r.get(SPACE, "a")!.set).toMatchObject({ version: 1, manifestId: manifest("m1") });
+      expect(r.get(SPACE, "a")!.set.deletedAt).toBeUndefined();
     }));
 
   it("of a workspace that was removed nothing is left", () =>

@@ -21,12 +21,14 @@
     { "$ref": "#/$defs/MachineKeyMsg" }, { "$ref": "#/$defs/MachineKeyResultMsg" },
     { "$ref": "#/$defs/DevicePoweroffMsg" }, { "$ref": "#/$defs/DevicePoweroffStateMsg" },
     { "$ref": "#/$defs/ForwardsChangedMsg" }, { "$ref": "#/$defs/ForwardListeningMsg" },
+    { "$ref": "#/$defs/DataSayMsg" }, { "$ref": "#/$defs/DataHoldMsg" }, { "$ref": "#/$defs/DataReportMsg" }, { "$ref": "#/$defs/DataMovedMsg" },
+    { "$ref": "#/$defs/DataChangedMsg" }, { "$ref": "#/$defs/DataTransferMsg" }, { "$ref": "#/$defs/DataCancelMsg" }, { "$ref": "#/$defs/DataOnlyMsg" },
     { "$ref": "#/$defs/ViewerHelloMsg" }, { "$ref": "#/$defs/ViewerWelcomeMsg" }, { "$ref": "#/$defs/SubscribeMsg" },
     { "$ref": "#/$defs/UnsubscribeMsg" }, { "$ref": "#/$defs/SessionSubscribeMsg" }, { "$ref": "#/$defs/SessionUnsubscribeMsg" },
     { "$ref": "#/$defs/ViewerScreenMsg" },
     { "$ref": "#/$defs/SessionsChangedMsg" }, { "$ref": "#/$defs/StatusChangedMsg" }, { "$ref": "#/$defs/FilesChangedMsg" },
     { "$ref": "#/$defs/FilesConflictMsg" }, { "$ref": "#/$defs/SessionChangedMsg" }, { "$ref": "#/$defs/SessionEventsViewerMsg" },
-    { "$ref": "#/$defs/SessionEphemeralViewerMsg" }, { "$ref": "#/$defs/ProjectsChangedMsg" },
+    { "$ref": "#/$defs/SessionEphemeralViewerMsg" }, { "$ref": "#/$defs/ProjectsChangedMsg" }, { "$ref": "#/$defs/DataViewChangedMsg" },
     { "$ref": "#/$defs/LeaseRequestResult" }, { "$ref": "#/$defs/LeaseRenewResult" }, { "$ref": "#/$defs/LeaseReleaseResult" },
     { "$ref": "#/$defs/SessionRegisterResult" }, { "$ref": "#/$defs/SessionEventsResult" }, { "$ref": "#/$defs/SessionSubscribeResult" },
     { "$ref": "#/$defs/SessionSummary" }, { "$ref": "#/$defs/SessionDetail" }, { "$ref": "#/$defs/CanonicalEvent" },
@@ -93,7 +95,7 @@
     "TurnState": { "enum": ["idle", "mid_turn", "awaiting_permission", "unknown"] },
     "ContinuationReason": { "enum": ["sleep", "lease_expired", "mode_change", "bring_back", "return_to_laptop", "self_fence", "resize", "shutdown", "owner", "agent_restarted", "input_timeout", "none"] },
     "TurnEndReason": { "enum": ["end_turn", "max_tokens", "max_turn_requests", "refusal", "cancelled", "error", "interrupted", "handoff", "lease_lost", "unknown"] },
-    "Capability": { "enum": ["acp", "tui_hooks", "wrapper", "prompt_injection", "sleep_events", "agent_mode", "owner_yes", "power", "agents", "setup_sync", "ports", "forwards", "values"] },
+    "Capability": { "enum": ["acp", "tui_hooks", "wrapper", "prompt_injection", "sleep_events", "agent_mode", "owner_yes", "power", "agents", "setup_sync", "ports", "forwards", "data", "values"] },
     "Topic": { "type": "string", "pattern": "^(sessions|status|files:(spc_[0-7][0-9a-hjkmnp-tv-z]{25}|agt_[a-z][a-z0-9]{1,31}))$" },
     "SeqMap": {
       "type": "object",
@@ -641,6 +643,7 @@
         "leases": { "type": "array", "items": { "$ref": "#/$defs/Lease" } },
         "heads": { "$ref": "#/$defs/SeqMap" },
         "laptopPaths": { "anyOf": [ { "$ref": "#/$defs/PathProfile" }, { "type": "null" } ] },
+        "data": { "const": true, "description": "this router keeps the records of big files (data-moves.md §2); absent: every file is an ordinary one" },
         "owner": { "$ref": "auth.json#/$defs/OwnerProof", "description": "absent from an older router: the device keeps what it holds (auth.md §4.5)" }
       },
       "unevaluatedProperties": false
@@ -1045,6 +1048,107 @@
         "type": { "const": "forward.listening" },
         "forwardId": { "$ref": "common.json#/$defs/ForwardId" },
         "localPort": { "$ref": "common.json#/$defs/Port" }
+      },
+      "unevaluatedProperties": false
+    },
+
+    "DataSayMsg": {
+      "description": "device -> router: what changed in its copies of big files; its ack has a DataSaid (data-moves.md §3.2)",
+      "$ref": "#/$defs/Envelope", "required": ["id", "changes"],
+      "properties": {
+        "type": { "const": "data.say" },
+        "changes": { "$ref": "data-moves.json#/$defs/DataSay/properties/changes" }
+      },
+      "unevaluatedProperties": false
+    },
+    "DataHoldMsg": {
+      "description": "device -> router: what it holds in a space, or a page of it; its ack has a DataHoldResult (data-moves.md §3.3)",
+      "$ref": "#/$defs/Envelope", "required": ["id", "spaceId", "count", "digest"],
+      "properties": {
+        "type": { "const": "data.hold" },
+        "spaceId": { "$ref": "data-moves.json#/$defs/DataHold/properties/spaceId" },
+        "count": { "$ref": "data-moves.json#/$defs/DataHold/properties/count" },
+        "digest": { "$ref": "data-moves.json#/$defs/DataHold/properties/digest" },
+        "held": { "$ref": "data-moves.json#/$defs/DataHold/properties/held" },
+        "after": { "$ref": "data-moves.json#/$defs/DataHold/properties/after" },
+        "last": { "const": true }
+      },
+      "dependentRequired": { "after": ["held"], "last": ["held"] },
+      "unevaluatedProperties": false
+    },
+    "DataReportMsg": {
+      "description": "device -> router: its disks, its paths, and where something works (data-moves.md §3.4)",
+      "$ref": "#/$defs/Envelope", "required": ["id", "disks", "reach", "busy", "costly", "transfers"],
+      "properties": {
+        "type": { "const": "data.report" },
+        "disks": { "$ref": "data-moves.json#/$defs/DataReport/properties/disks" },
+        "reach": { "$ref": "data-moves.json#/$defs/DataReport/properties/reach" },
+        "busy": { "$ref": "data-moves.json#/$defs/DataReport/properties/busy" },
+        "costly": { "$ref": "data-moves.json#/$defs/DataReport/properties/costly" },
+        "paused": { "$ref": "data-moves.json#/$defs/DataReport/properties/paused" },
+        "transfers": { "$ref": "data-moves.json#/$defs/DataReport/properties/transfers" }
+      },
+      "unevaluatedProperties": false
+    },
+    "DataMovedMsg": {
+      "description": "device -> router: how a transfer goes (data-moves.md §3.5)",
+      "$ref": "#/$defs/Envelope", "required": ["id", "transferId", "state", "pieces", "bytes", "left"],
+      "properties": {
+        "type": { "const": "data.moved" },
+        "transferId": { "$ref": "data-moves.json#/$defs/DataMoved/properties/transferId" },
+        "state": { "$ref": "data-moves.json#/$defs/DataMoved/properties/state" },
+        "pieces": { "$ref": "data-moves.json#/$defs/DataMoved/properties/pieces" },
+        "bytes": { "$ref": "data-moves.json#/$defs/DataMoved/properties/bytes" },
+        "left": { "$ref": "data-moves.json#/$defs/DataMoved/properties/left" },
+        "code": { "$ref": "data-moves.json#/$defs/DataMoved/properties/code" }
+      },
+      "allOf": [
+        { "if": { "properties": { "state": { "enum": ["failed", "later"] } }, "required": ["state"] }, "then": { "required": ["code"] }, "else": { "properties": { "code": false } } }
+      ],
+      "unevaluatedProperties": false
+    },
+    "DataChangedMsg": {
+      "description": "router -> device: deletes and moves that its copies have not followed (data-moves.md §3.6)",
+      "$ref": "#/$defs/Envelope", "required": ["id", "sets"],
+      "properties": {
+        "type": { "const": "data.changed" },
+        "sets": { "$ref": "data-moves.json#/$defs/DataChanged/properties/sets" }
+      },
+      "unevaluatedProperties": false
+    },
+    "DataTransferMsg": {
+      "description": "router -> device: a transfer that it gives or takes; its ack has a DataTransferResult. Never log it: it has a secret (data-moves.md §3.5)",
+      "$ref": "#/$defs/Envelope", "required": ["id", "transfer", "background"],
+      "properties": {
+        "type": { "const": "data.transfer" },
+        "transfer": { "$ref": "data-moves.json#/$defs/DataTransferOrder/properties/transfer" },
+        "background": { "$ref": "data-moves.json#/$defs/DataTransferOrder/properties/background" },
+        "asked": { "const": true },
+        "together": { "$ref": "data-moves.json#/$defs/DataTransferOrder/properties/together" }
+      },
+      "unevaluatedProperties": false
+    },
+    "DataOnlyMsg": {
+      "description": "device -> router: which files only this device has; the ack has a DataOnly (data-moves.md §7)",
+      "$ref": "#/$defs/Envelope", "required": ["id"],
+      "properties": { "type": { "const": "data.only" } },
+      "unevaluatedProperties": false
+    },
+    "DataCancelMsg": {
+      "description": "router -> device: nobody wants this transfer any more (data-moves.md §3.5)",
+      "$ref": "#/$defs/Envelope", "required": ["id", "transferId"],
+      "properties": {
+        "type": { "const": "data.cancel" },
+        "transferId": { "$ref": "data-moves.json#/$defs/DataCancel/properties/transferId" }
+      },
+      "unevaluatedProperties": false
+    },
+    "DataViewChangedMsg": {
+      "description": "router -> viewer: where the big files of a space are has changed; the page asks for the view again (data-moves.md §7)",
+      "$ref": "#/$defs/Envelope", "required": ["spaceId"],
+      "properties": {
+        "type": { "const": "data.view_changed" }, "id": false,
+        "spaceId": { "$ref": "data-moves.json#/$defs/DataViewChanged/properties/spaceId" }
       },
       "unevaluatedProperties": false
     },

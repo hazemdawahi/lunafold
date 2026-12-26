@@ -8,9 +8,9 @@ import (
 )
 
 // Big files between devices (data-moves.md, contracts/schema/data-moves.json): what a device and the router tell each other,
-// and what the page gets. Not switched on: no program sends or takes any of it.
+// and what the page gets.
 
-// The messages of data-moves.md §3 and §7. They join MessageTypes when they are switched on.
+// The messages of data-moves.md §3 and §7.
 const (
 	DataMsgSay         = "data.say"
 	DataMsgHold        = "data.hold"
@@ -19,12 +19,39 @@ const (
 	DataMsgChanged     = "data.changed"
 	DataMsgTransfer    = "data.transfer"
 	DataMsgCancel      = "data.cancel"
+	DataMsgOnly        = "data.only"
 	DataMsgViewChanged = "data.view_changed"
 )
 
-// DataStoppedDatabasesTravel: the folder of a stopped database below an ignored data folder is data as any other, and travels
-// (data-moves.md §11). The one switch for it; nothing asks yet.
-const DataStoppedDatabasesTravel = true
+// DataStoppedDatabasesTravel: whether the folder of a stopped database below an ignored data folder is data as any other, and
+// travels (data-moves.md §11). The one switch for it.
+const DataStoppedDatabasesTravel = false
+
+// Why a file of a data folder stays on its device, as the warning invalid_name says it, beside the rules for names.
+const (
+	DataLeftDatabase     = "database"      // the folder of a stopped database
+	DataLeftDatabaseOpen = "database_open" // changes of it are still in a file beside it (DatabasePart)
+	DataLeftUnreadable   = "unreadable"
+)
+
+// databaseParts are what SQLite adds to the name of a database for the files that are a part of it (https://sqlite.org/tempfiles.html).
+var databaseParts = []string{"-wal", "-journal", "-shm"}
+
+// DatabasePart returns the database that the file at p is a part of, by its name. It is one only while a file db is beside it.
+func DatabasePart(p string) (db string, ok bool) {
+	for _, end := range databaseParts {
+		if db, ok = strings.CutSuffix(p, end); ok && db != "" && !strings.HasSuffix(db, "/") {
+			return db, true
+		}
+	}
+	return "", false
+}
+
+// DatabaseParts are the files that can be a part of a database at p. The first two hold changes that the database itself lacks
+// while they are not empty; the last one can always be made again.
+func DatabaseParts(p string) (changes []string, rest string) {
+	return []string{p + databaseParts[0], p + databaseParts[1]}, p + databaseParts[2]
+}
 
 // IsDatabaseFolder reports whether a folder with these names in it is the data folder of a database: PostgreSQL, MySQL or
 // MariaDB, MongoDB, Redis. A dump.rdb alone is none: Redis renames it into place whole.
@@ -54,8 +81,14 @@ type DataAnswer struct {
 	// Held: the change waits for the owner under this id. It is not done, and the device says it again after each look.
 	Held string `json:"held,omitempty"`
 	// Rejected: the owner said no. The device brings its copy of Set back.
-	Rejected bool             `json:"rejected,omitempty"`
-	Error    *DataAnswerError `json:"error,omitzero"`
+	Rejected bool `json:"rejected,omitempty"`
+	// Older, with conflict: the file here is an older version of the same file. The current one takes its place, and no
+	// conflict copy is made (data-moves.md §4.5).
+	Older bool             `json:"older,omitempty"`
+	Error *DataAnswerError `json:"error,omitzero"`
+	// Waits is DataWhyNoPath or "": nothing was done, and the file stays where it is, since no device that has it or wants it
+	// could fetch this version. The device says it again later (data-moves.md §4.4).
+	Waits DataWhy `json:"waits,omitempty"`
 }
 
 // DataAnswerError says why a change was refused.
@@ -134,6 +167,8 @@ type DataReport struct {
 	Costly bool          `json:"costly"`
 	// Transfers are all that this process knows: one that it took and that is not here has ended.
 	Transfers []string `json:"transfers"`
+	// Paused are the workspaces that the owner paused on this device: it takes no order there, and sorted.
+	Paused []string `json:"paused,omitempty"`
 }
 
 // DataMoveState is how a transfer goes.
@@ -252,6 +287,7 @@ const (
 	DataWhyCostly     DataWhy = "costly"
 	DataWhyPaced      DataWhy = "paced"
 	DataWhyMonthLimit DataWhy = "month_limit"
+	DataWhyPaused     DataWhy = "paused"
 )
 
 // DataComingState is moving or waits.
@@ -281,6 +317,8 @@ type DataLine struct {
 	On         []string     `json:"on"` // the devices with the current version
 	Coming     []DataComing `json:"coming"`
 	ConflictOf *ConflictOf  `json:"conflictOf,omitzero"`
+	// WasOn is the name of the device that had the only copy, and was removed.
+	WasOn string `json:"wasOn,omitempty"`
 }
 
 // DataView is the answer of GET /v1/data: at most dataViewMax lines, and More when there are others.
@@ -288,6 +326,33 @@ type DataView struct {
 	SpaceID string     `json:"spaceId"`
 	Lines   []DataLine `json:"lines"`
 	More    bool       `json:"more,omitempty"`
+	// Ways are the machines to which some laptop has a straight path, also one that sleeps.
+	Ways []string `json:"ways,omitempty"`
+}
+
+// DataForgetRequest is the body of POST /v1/data/forget: it takes away the line of a file that no device has any more.
+type DataForgetRequest struct {
+	SpaceID string `json:"spaceId"`
+	Path    string `json:"path"`
+}
+
+// DataOnly is the ack of data.only, and the answer of GET /v1/data/only: the files whose current version no other device has, the
+// largest first, at most dataViewMax, and More when there are others (data-moves.md §7).
+type DataOnly struct {
+	Files []DataOnlyFile `json:"files"`
+	More  bool           `json:"more,omitempty"`
+}
+
+// DataOnlyFile is one of them. Coming: it is on its way to another device, or starts at once. Else Why says what it waits for;
+// without one nobody asked for it.
+type DataOnlyFile struct {
+	SpaceID string  `json:"spaceId"`
+	Path    string  `json:"path"`
+	Size    int64   `json:"size"`
+	Coming  bool    `json:"coming,omitempty"`
+	Why     DataWhy `json:"why,omitempty"`
+	// Device is the one that it waits for.
+	Device string `json:"device,omitempty"`
 }
 
 // DataBringRequest is the body of POST /v1/data/bring; the answer is the DataLine of the path.
@@ -321,23 +386,32 @@ type DataStory struct {
 
 // DataStoryStep is a change that By says (Op), a version that By placed (Placed), or the Owner's answer to what is held.
 type DataStoryStep struct {
-	By         string           `json:"by,omitempty"`
-	Op         DataOp           `json:"op,omitempty"`
-	Path       string           `json:"path,omitempty"`
-	From       string           `json:"from,omitempty"`
-	Kind       DataKind         `json:"kind,omitempty"` // "": file
-	Base       *int64           `json:"base,omitzero"`
-	Manifest   string           `json:"manifest,omitempty"`
-	Files      *int64           `json:"files,omitzero"` // nil: 1
-	ConflictOf string           `json:"conflictOf,omitempty"`
-	Placed     string           `json:"placed,omitempty"`
-	Owner      string           `json:"owner,omitempty"` // confirms or rejects
-	Answer     *DataStoryAnswer `json:"answer,omitzero"`
+	By         string   `json:"by,omitempty"`
+	Op         DataOp   `json:"op,omitempty"`
+	Path       string   `json:"path,omitempty"`
+	From       string   `json:"from,omitempty"`
+	Kind       DataKind `json:"kind,omitempty"` // "": file
+	Base       *int64   `json:"base,omitzero"`
+	Manifest   string   `json:"manifest,omitempty"`
+	Files      *int64   `json:"files,omitzero"` // nil: 1
+	ConflictOf string   `json:"conflictOf,omitempty"`
+	Placed     string   `json:"placed,omitempty"`
+	Owner      string   `json:"owner,omitempty"` // confirms or rejects
+	// Entry is, of a put, the version of the index entry that the device knows, and Same that the file has its bytes. Of Index,
+	// a commit of a device that knows no big files, and Back, one with fromData or of a new file, it is the version it makes.
+	Entry  *int64           `json:"entry,omitempty"`
+	Same   bool             `json:"same,omitempty"`
+	Index  string           `json:"index,omitempty"`
+	Back   string           `json:"back,omitempty"`
+	Answer *DataStoryAnswer `json:"answer,omitzero"`
 	// Records are those that the step changed, by path.
 	Records map[string]DataStoryRecord `json:"records"`
+	// Marked are all index entries that say data after the step; nil: as before.
+	Marked []string `json:"marked,omitzero"`
 }
 
-// DataStoryAnswer is what the device is told. Says is conflict, not_found, held or rejected; "": it was done.
+// DataStoryAnswer is what the device is told. Says is conflict, not_found, held, rejected, older or
+// invalid_state; "": it was done.
 type DataStoryAnswer struct {
 	Path    string `json:"path,omitempty"`
 	Version *int64 `json:"version,omitzero"`
@@ -354,5 +428,6 @@ type DataStoryRecord struct {
 	GoneIn     int64            `json:"goneIn"`
 	Deleted    bool             `json:"deleted,omitempty"`
 	ConflictOf string           `json:"conflictOf,omitempty"`
+	Entry      *int64           `json:"entry,omitempty"`
 	Held       map[string]int64 `json:"held"`
 }

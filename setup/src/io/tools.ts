@@ -4,6 +4,7 @@ import { basename, dirname, isAbsolute, join } from "node:path";
 import { DEFAULTS, type Os } from "../contract.ts";
 import { ApiError, SetupError } from "../errors.ts";
 import { atHome } from "../lib/at-home.ts";
+import { closeDataWays, openDataWay } from "../lib/data-key.ts";
 import { fromRegistry } from "../lib/adapter.ts";
 import { backoffMs } from "../lib/retry.ts";
 import { npmByNode, onWindows, started, WINDOWS_PROGRAMS } from "../lib/windows.ts";
@@ -82,6 +83,8 @@ export function lunafoldCli(exec: Exec): LunafoldCli {
       return r.code === 0 && r.timedOut !== true;
     },
     atHome: (bin, ip, gateway) => atHome(exec.run, bin, ip, gateway),
+    openDataWay: (bin, script, server) => openDataWay(exec.run, bin, script, server),
+    closeDataWays: (bin, script, server) => closeDataWays(exec.run, bin, script, server),
   };
 }
 

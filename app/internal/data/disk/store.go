@@ -4,8 +4,6 @@
 // a version on its way goes on after any cut, a version is placed whole or not at all, no disk is filled, and what was
 // replaced or deleted waits in the trash. It knows no network and no router: pieces come and go through
 // contract.DataSink and contract.DataSource, and what the device holds is in contract.DataRecords.
-//
-// Not switched on: only tests call it (data.md).
 package disk
 
 import (
@@ -48,10 +46,15 @@ type Options struct {
 	// Retention is how long the trash keeps a version: historyRetentionDays.
 	Retention func() time.Duration
 	Records   contract.DataRecords
-	Use       contract.DataUse
-	Clock     contract.Clock
+	// Entry is what the file sync has of an ordinary file (contract.SyncerData). A version takes the place of a file that is still
+	// the one of its index entry: the router keeps that one, so there is no conflict copy. nil: nobody knows.
+	Entry func(spaceID, path string, now contract.DataStat) *contract.DataEntryRef
+	Use   contract.DataUse
+	Clock contract.Clock
 	// Logger gets paths at debug only; nil discards.
 	Logger *slog.Logger
+	// Read hears of the bytes of each piece of a new version that is read, which can take minutes. nil: nobody wants to know.
+	Read func(bytes int64)
 	// Disk is the free and the whole space of the disk that a folder is on; nil: what the system says.
 	Disk func(dir string) (free, total int64, err error)
 }
@@ -72,7 +75,10 @@ type Store struct {
 	folders map[string]*folder // by path, as this process found them
 	sinks   map[string]*sink   // open, by the key of what is on its way
 	fresh   map[uint64]int64   // bytes that Keep kept and no version names yet, and since when
-	texts   map[string]int64   // and the manifests that were saved
+	// twice are the bytes, by data folder, of the clones that share theirs with a file in place: what they take at most once
+	// programs write over all of those files (affords). A little more than that until the next clean-up counts them.
+	twice map[string]int64
+	texts map[string]int64 // and the manifests that were saved
 
 	// before, when set, runs before each change of the disk and the records, with what changes. An error stops the store
 	// there, as a crash would. Only tests set it.
@@ -114,7 +120,7 @@ func openWith(ctx context.Context, o Options, set func(*Store)) (*Store, error) 
 		return nil, contract.NewError(contract.CodeInternal, "a laptop's store of big files needs the laptop's own rule files")
 	}
 	s := &Store{o: o, log: o.Logger, manifests: filepath.Join(o.StateDir, "data", "manifests"),
-		folders: map[string]*folder{}, sinks: map[string]*sink{}, fresh: map[uint64]int64{}, texts: map[string]int64{},
+		folders: map[string]*folder{}, sinks: map[string]*sink{}, fresh: map[uint64]int64{}, twice: map[string]int64{}, texts: map[string]int64{},
 		batchBytes: contract.DataBatchBytes, batchPieces: contract.DataBatchPieces}
 	if s.log == nil {
 		s.log = slog.New(slog.DiscardHandler)

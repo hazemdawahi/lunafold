@@ -61,8 +61,9 @@ type records struct {
 }
 
 type owned struct {
-	st  contract.DataStat
-	set string
+	st   contract.DataStat
+	set  string
+	made bool // by a program here
 }
 
 func (r *records) Here(space, path string) (contract.DataSet, bool) {
@@ -83,6 +84,12 @@ func (r *records) Stat(_, file string) (contract.DataStat, string, bool) {
 	defer r.mu.Unlock()
 	f, ok := r.files[file]
 	return f.st, f.set, ok
+}
+
+func (r *records) Made(_, file string) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.files[file].made
 }
 
 func (r *records) InTree(_, identity string) (bool, error) {
@@ -117,7 +124,7 @@ func (r *records) End(s contract.DataStep, here *contract.DataSet, files iter.Se
 		if st == none {
 			delete(r.files, p)
 		} else {
-			r.files[p] = owned{st, s.Set.Path}
+			r.files[p] = owned{st: st, set: s.Set.Path}
 		}
 	}
 	maps.Copy(r.copies, copies)
@@ -286,7 +293,7 @@ func (d *device) settle(path string, version int64, files ...string) contract.Da
 	maps.DeleteFunc(d.rec.files, func(_ string, f owned) bool { return f.set == path })
 	d.rec.sets[path] = set
 	for p, st := range stats {
-		d.rec.files[p] = owned{st, path}
+		d.rec.files[p] = owned{st: st, set: path, made: true}
 	}
 	return set
 }

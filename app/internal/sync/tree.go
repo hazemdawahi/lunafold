@@ -87,10 +87,12 @@ func (e *engine) away(p string, was localStat) bool {
 
 // Lost reports the same of one file that is gone from d and that the disk last changed at ctime (Ctime): nothing was done in the
 // folder it lay in since, so the disk forgot the file and nobody deleted it. A ctime of 0 says nothing.
-func (d *ConfinedDir) Lost(rel string, ctime int64) bool {
+func (d *ConfinedDir) Lost(rel string, ctime int64) bool { return d.l.lost(rel, ctime) }
+
+func (l *localFS) lost(rel string, ctime int64) bool {
 	for rel != "" && ctime != 0 {
 		rel = parentOf(rel)
-		if st, err := d.l.lstat(rel); err != nil || st.Kind != kindNone {
+		if st, err := l.lstat(rel); err != nil || st.Kind != kindNone {
 			return err == nil && st.CtimeNs <= ctime
 		}
 	}

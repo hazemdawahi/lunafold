@@ -48,8 +48,8 @@ Other files in `~/.lunafold/` (all 0600 unless noted):
 | `run/supervisor.lock` | A3 | Windows: the same lock, held by the one supervisor that runs (`lunafold daemon --supervise`, D-427); a second one exits with status 3. |
 | `run/supervisor.stop` | A3, C2 | Windows: empty, and there only while the supervisor is told to end: by `lunafold daemon stop`, or by an uninstall whose program is gone. A supervisor that waits to start its daemon again looks for it every `supervisorRestartMinMs` and ends. The next one deletes a mark that was left (D-869). |
 | `secrets/device-token` (dir `secrets/` 0700) | A3 | Linux: the device token (§2, D-189). |
-| `secrets/data/<machine's deviceId>/` (0700) | A3 | The data pipe to that machine: its key, host key and ssh config (data.md §6.2). Not switched on: nothing makes it yet. |
-| `data/` (0700) | A1 | Big files that are not in place: kept copies, versions on their way, the trash (data.md §5.1). Not switched on. |
+| `secrets/data/<machine's deviceId>/` (0700) | A3 | The data pipe to that machine: its key, host key and ssh config (data.md §6.2). |
+| `data/` (0700) | A1 | Big files that are not in place: kept copies, versions on their way, the trash (data.md §5.1). |
 | `logs/daemon.out.log` | A3 | Output of a daemon that `lunafold daemon start` started itself (§7); on Windows, of what the supervisor started. |
 | `state/` (0700) | A1/A2 | Local sync databases (index mirror, upload queues, tailer checkpoints). Format private to A1/A2. |
 | `state/keep-sessions.json` | A2 | That Lunafold told the agent to keep old conversations, and the number that stood there before (agents.md §4.7). |
@@ -204,7 +204,7 @@ This answer, which `lunafold status --json` prints, names a file only where it s
 namespace follows the same one, and everybody else passes the answer on.
 
 - `idle` holds only when all of this does: not paused, the folder is there, no delete is held, there is no last error,
-  nothing is left to send or to fetch, the applied position is the newest one heard of, this device's own commits aside,
+  nothing is left to send or to fetch, no big file goes out or comes in (data-moves.md), the applied position is the newest one heard of, this device's own commits aside,
   and the first full look since the start has ended. Until that look has ended the state is `syncing`. First copies that
   wait for room or for the day (`waiting`) are the one thing beside `idle`: they can wait for days, and `waiting` says so.
 - Of several reasons the first counts: `paused_root_missing`, `paused`, `guard_pending`, `error`, `syncing`. When the disk
@@ -938,17 +938,18 @@ the value is the same on both plans.
 | storage | `deviceCapabilitiesMax` | 64 | | L | B1 | capabilities of a `hello` that the router keeps, the first ones; it was 16 before D-995, so a device names `setup_sync` first |
 | storage | `displayNameMaxChars` | 64 | | L | A3, B1, C2 | the name of a workspace, a passkey or an app password; also an agent's, and those of its modes and its ways to sign in (agents.md §3.12) |
 | storage | `storageBudgetBytes` | 9000000000 | | S | B1 | the most that stored files may take, by the estimate of files-api.md §3.3; above → `507 insufficient_storage`. R2 is free up to 10 GB, so this leaves a margin (D-807) |
+| storage | `bigFilesPercent` | 50 | | L | B1 | contents of big files go up while everything stored stays under this share of `storageBudgetBytes`, so the rest is for code, settings and conversations (`roomBig`, files-api.md §5) |
 | storage | `storageBudgetOldBytes` | 107374182400 | | L | B1 | that default until D-807: a stored one that no owner is known to have set counts as not chosen |
 | storage | `storageWarnPercent` | 80 | | L | B1 | status warning `storage_over_budget` at this share of `storageBudgetBytes` |
 | storage | `appPasswordDailyUploadBytes` | 5368709120 | | L | B1, B3 | new blob bytes per app password per UTC day → `429 upload_budget_exceeded` |
 | storage | `webDailyUploadBytes` | 10737418240 | | L | B1, B2 | new blob bytes from web sessions per UTC day → `429 upload_budget_exceeded` |
 | storage | `historyMaxVersionsPerPath` | 500 | | L | B1 | versions of one path beyond the newest this many are not listed or restorable and do not keep blobs alive, before `historyRetentionDays` (files-api.md §3.3) |
 | storage | `sessionEventsMaxBytes` | 268435456 | | L | B1 | stored canonical event bytes per session; above → oldest events purged first (`events_purged`) |
-| data | `dataMinBytes` | 67108864 | | L | A1 | a file of this size or more that git neither tracks nor ignores is data (data.md §2.1) |
-| data | `dataPackMinFiles` | 1000 | | L | A1 | a data folder with more small files than this keeps them as one data set, a pack (data.md §2.3) |
+| data | `dataMinBytes` | 67108864 | | L | A1 | a file of this size or more that git neither tracks nor ignores is data when the router has no room for it (data.md §2.1) |
+| data | `dataPackMinFiles` | 20 | | L | A1 | a data folder with more small files than this keeps them as one data set, a pack (data.md §2.3) |
 | data | `dataSettleMs` | 120000 | | L | A1 | a change of a data file counts once its size and time stayed the same this long (data.md §2.4) |
 | data | `dataBatchBytes` | 67108864 | | L | A1, A3 | pieces of a data set asked for in one go, and forced to disk before they count; two file systems of one size whose free bytes differ by less are one disk (data.md §5.3, §5.5, §6.6) |
-| data | `dataBatchPieces` | 4096 | | L | A1, A3 | and at most this many pieces in one go: small files (data.md §6.6) |
+| data | `dataBatchPieces` | 4096 | | L | A1, A3 | and at most this many pieces in one go: small files (data.md §6.6); after changes at more paths than this a look goes through the whole workspace (data-moves.md §9) |
 | data | `dataShortLivedMs` | 86400000 | | L | A1 | a day, for what is short-lived: of the versions of a path that lived less than this, only the newest waits in the trash, and one look at the clock ages the trash by no more (data.md §5.6); a file that never settles holds a dataset back this long (§2.4); a version that brought nothing for this long loses the room promised to it (§5.5) |
 | data | `diskReservePercent` | 15 | | L | A1 | writing data never leaves less than this share of a disk free, but for `diskReserveMaxBytes`, nor of the files it can have where their number is fixed; the trash gives way below it (data.md §5.5, §5.6) |
 | data | `diskReserveMaxBytes` | 10737418240 | | L | A1, A2, A3, C2 | the most that Lunafold ever leaves free of a disk, however big that is: 15 % of 1 TB would be 150 GB (data.md §5.5, D-944) |
@@ -958,14 +959,18 @@ the value is the same on both plans.
 | data | `dataPipeUnprovenMax` | 4 | | L | A3 | connections to a machine's data pipe that have proven nothing yet; one more is closed at once (data.md §6.5) |
 | data | `dataSayMax` | 100 | | L | A3, B1 | changes, copies or records in one message about big files (data-moves.md §3) |
 | data | `dataAnswerMs` | 10000 | | L | B1 | a device answers the router's word about a transfer within this long, or there is none (data-moves.md §3.5) |
-| data | `dataProgressMs` | 30000 | | L | A3, B1 | a receiver says how a transfer goes this often, and that it still works; a page hears of changes at most this often; a computer that stays awake looks at its power this often (data-moves.md §3, §3.5, §9) |
+| data | `dataProgressMs` | 30000 | | L | A3, B1 | a receiver says how a transfer goes this often, and that it still works; a page hears of progress at most this often; a computer that stays awake looks at its power this often (data-moves.md §3, §3.5, §9) |
+| data | `dataPlanEveryMs` | 1000 | | L | B1 | the router plans at most this often, but for the plan after a transfer that ended, and a page hears of what is new at most this often (data-moves.md §3, §5) |
 | data | `dataStandstillMs` | 600000 | | L | B1 | a transfer whose receiver is connected and says nothing for this long has ended; it speaks every `dataProgressMs`, also while it only reads its own disk (data-moves.md §3.5) |
-| data | `dataLookAfterEventMs` | 120000 | | L | A3 | a device looks for changes of big files this long after a change in the workspace (data-moves.md §9) |
+| data | `dataLookAfterEventMs` | 120000 | | L | A3 | a device looks for changes of big files this long after the first change that no look saw yet (data-moves.md §9) |
 | data | `dataLookEveryMs` | 3600000 | | L | A3 | and at least this often (data-moves.md §9) |
 | data | `dataRetryMs` | 60000 | | L | A3, B1 | first wait after a transfer that failed or a version that could not be placed; it doubles (data-moves.md §5.4, §9) |
 | data | `dataRetryMaxMs` | 3600000 | | L | A3, B1 | and is never longer than this |
 | data | `dataResendMinMs` | 86400000 | | L | B1 | while something works in a project on a server, its big results come home at most this often (data-moves.md §5.6) |
+| data | `dataRefusedKeyMs` | 86400000 | | L | B1 | a computer whose key a server refused tries it again after this long, or after the next `lunafold add`: a server that counts failed sign-ins would lock its owner out (data-moves.md §10) |
+| data | `dataResultsDayBytes` | 1073741824 | | L | B1 | and its small results come home with at most this many bytes a day, to each computer (data-moves.md §5.6) |
 | data | `dataAutoOutboundMonthlyBytes` | 107374182400 | | L | B1 | bytes out of one server in a month (UTC) after which nothing leaves it that nobody asked for, where its provider may bill them (data-moves.md §5.7) |
+| data | `dataOutboundKeptPercent` | 20 | | L | B1 | the part of it that is kept for what a project has when its work ends: while something works there, its results stop before it (data-moves.md §5.7) |
 | data | `dataSpeedWindowMs` | 300000 | | L | B1 | the time left of a transfer comes from the bytes of this last while (data-moves.md §7) |
 | data | `dataViewMax` | 1000 | | L | B1, B2 | lines of big files in one answer to the page (data-moves.md §7) |
 | data | `dataVersionMax` | 1000000000 | | L | B1 | a version number of the router's that only a device knows counts up to this, so no device can use the numbers up (data-moves.md §4.4) |
@@ -973,6 +978,8 @@ the value is the same on both plans.
 | data | `dataLogMaxRows` | 100 | | L | B1 | messages that changed records since the pages were written; then they are written anew (data-moves.md §4.1) |
 | data | `dataDeletedMax` | 10000 | | L | B1 | deleted data sets without any copy that the router keeps in a workspace (data-moves.md §4.1) |
 | data | `dataMovedToMax` | 10 | | L | B1 | new paths of data sets that were moved away from one path, the last ones: a training can name each checkpoint `last.pt` first (data-moves.md §4.1) |
+| data | `dataLeftMax` | 20 | | L | A3 | files and folders of a workspace that a device names because they stay there (data.md §3) |
+| data | `dataUseMaxMs` | 10000 | | L | A3 | how long a device waits for the system to say who uses the files of a folder. After that they count as in use where a version would take the place of a file (data.md §5.7) |
 | data | `dataSaveAfterMs` | 5000 | | L | B1 | a transfer that runs this long gets a row, before the router can sleep and forget it (data-moves.md §3.5) |
 | data | `dataOutSaveBytes` | 4294967296 | | L | B1 | bytes out of a server that only the memory of the router counts (data-moves.md §5.7) |
 | data | `dataEndedMax` | 200 | | L | B1 | transfers that ended and whose last word still counts when it comes late (data-moves.md §3.5) |

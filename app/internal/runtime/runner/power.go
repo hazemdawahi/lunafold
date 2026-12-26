@@ -35,7 +35,7 @@ func (r *runner) newPowerStop(n *node.Node) *powerStop {
 	if n.Meter == nil {
 		return nil
 	}
-	p := &powerStop{folders: &synced{n: n, spaces: r.spaces, agents: n.Engine.Agents}, tell: make(chan contract.OffState, 16)}
+	p := &powerStop{folders: &synced{n: n, big: newLastFiles(n), spaces: r.spaces, agents: n.Engine.Agents}, tell: make(chan contract.OffState, 16)}
 	p.Stopper = hoststop.New(hoststop.Options{Folders: p.folders, Meter: n.Meter, ControlDir: r.controlDir(), Offset: n.Offset,
 		Tell: p.queue,
 		Drain: func(ctx context.Context) {
@@ -180,7 +180,7 @@ func (r *runner) resting() bool {
 }
 
 // saveRest is for a stop signal in the middle of a stop: what is not with the router yet goes up for as long as the end of
-// a container leaves. A server that is not being stopped keeps its files on its disk, as always.
+// a container leaves. A server that is not being stopped keeps its files on its disk, as always. The big files have stopped by now.
 func (r *runner) saveRest(budget time.Duration) {
 	p := r.powerStop()
 	if p == nil || !r.resting() {
@@ -188,7 +188,8 @@ func (r *runner) saveRest(budget time.Duration) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), budget)
 	defer cancel()
-	word, left, err := hoststop.Save(ctx, p.folders, r.node().Meter, nil)
+	rest := &synced{n: r.node(), big: &lastFiles{}, spaces: r.spaces, agents: r.node().Engine.Agents}
+	word, left, err := hoststop.Save(ctx, rest, r.node().Meter, nil)
 	if err != nil {
 		word = contract.OffStalled // the time ended
 	}
@@ -199,6 +200,7 @@ func (r *runner) saveRest(budget time.Duration) {
 // whose settings sync.
 type synced struct {
 	n      *node.Node
+	big    *lastFiles
 	spaces func() []contract.LocalSpace
 	agents func() []engine.Agent
 
@@ -239,8 +241,10 @@ func hasFiles(dir string) bool {
 func (s *synced) Flush(ctx context.Context, ns string) error {
 	kind, ofAgent := strings.CutPrefix(ns, contract.IDPrefixAgentNamespace)
 	if !ofAgent {
-		_, err := s.n.Syncer.Flush(ctx, ns)
-		return err
+		if _, err := s.n.Syncer.Flush(ctx, ns); err != nil {
+			return err
+		}
+		return s.big.save(ctx, ns)
 	}
 	agents := s.agents()
 	i := slices.IndexFunc(agents, func(a engine.Agent) bool { return a.Kind() == kind })
@@ -274,5 +278,6 @@ func (s *synced) Pending(ns string) ([]hoststop.File, bool) {
 		defer s.mu.Unlock()
 		return nil, !s.off[ns] // it names no files
 	}
-	return s.n.Syncer.Unsent(ns)
+	files, whole := s.n.Syncer.Unsent(ns)
+	return s.big.join(ns, files, whole)
 }

@@ -22,8 +22,12 @@ export const PermissionCard = part<typeof import("./openCards.ts"), Permission>(
 export const ElicitationCard = part<typeof import("./openCards.ts"), Question>(load, (m) => m.ElicitationCard, coming("h-[446px] @2xl/page:h-[289px]"));
 export const TrustQuestion = part<typeof import("./openCards.ts"), Trust>(load, (m) => m.TrustQuestion, coming("h-[200px] @2xl/page:h-[176px]"));
 
+/** The line under the head while the server waits for big files. It asks nothing, and most sessions never have one. */
+export const BigFilesLine = part(() => import("./BigFilesLine.tsx"), (m) => m.BigFilesLine, () => null);
+
 export function preloadCards(): void {
   PermissionCard.preload();
   ElicitationCard.preload();
   TrustQuestion.preload();
+  BigFilesLine.preload();
 }

@@ -32,6 +32,9 @@ type SyncDeps struct {
 	Owner *FileOwner
 	// Rules knows the agent's files of rules in a project; nil: there are none.
 	Rules RuleFiles
+	// Data is the data layer of this device, and the Syncer is a SyncerData then. nil: big files are ordinary files, as they
+	// were before there was one.
+	Data SyncData
 	// Logger receives the Syncer's log lines (paths and codes, never file contents or tokens): the
 	// daemon's or the runner's log, with the component set (D-324). nil discards them.
 	Logger *slog.Logger

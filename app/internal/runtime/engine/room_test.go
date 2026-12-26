@@ -284,6 +284,49 @@ func TestWaitingIsNotSyncing(t *testing.T) {
 	}
 }
 
+// Big files on their way: the space is syncing, not level, and this device counts them with the others. The router hears the
+// counts of the file sync alone. What the file sync says of itself stands: a pause, an error.
+func TestBigFilesOnTheirWayAreSaid(t *testing.T) {
+	var up, down int
+	sy := &roomSyncer{}
+	h := newHarness(t, func(d *Deps) {
+		sy.Syncer = d.Syncer.(*fakes.Syncer)
+		d.Syncer = sy
+		d.MovingBig = func(id string) (int, int) {
+			if id != spaceID { // the folder of an agent
+				return 0, 0
+			}
+			return up, down
+		}
+	})
+	says := func(st contract.SyncState, waits int64) {
+		sy.status.Store(&contract.NamespaceSyncStatus{Namespace: spaceID, State: st, PendingUploads: waits})
+	}
+	of := func() (here contract.DaemonSpaceStatus, there contract.NamespaceSyncStatus) {
+		for _, ns := range h.e.syncStatus().Namespaces {
+			if ns.Namespace == spaceID {
+				there = ns
+			}
+		}
+		return h.e.SpaceStatus()[0], there
+	}
+	says(contract.SyncIdle, 0)
+	if here, there := of(); here.State != contract.SyncIdle || there.State != contract.SyncIdle {
+		t.Errorf("level: %+v, %+v", here, there)
+	}
+	up, down = 1, 3
+	if here, there := of(); here.State != contract.SyncSyncing || here.PendingUploads != 1 || here.PendingDownloads != 3 ||
+		there.State != contract.SyncSyncing || there.PendingUploads != 0 || there.PendingDownloads != 0 {
+		t.Errorf("big files move: %+v, %+v", here, there)
+	}
+	for _, st := range []contract.SyncState{contract.SyncPaused, contract.SyncError, contract.SyncGuardPending, contract.SyncPausedRootMissing} {
+		says(st, 2)
+		if here, there := of(); here.State != st || there.State != st || here.PendingUploads != 3 || there.PendingUploads != 2 {
+			t.Errorf("%s: %+v, %+v", st, here, there)
+		}
+	}
+}
+
 // A conversation that only this computer has takes its project along when a machine is to run it (modes.md §4).
 func TestAnOldConversationTakesItsFolder(t *testing.T) {
 	sy := &roomSyncer{}

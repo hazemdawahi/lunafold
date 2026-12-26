@@ -1,6 +1,6 @@
 // The lines of big files for the page (contracts/data-moves.md §7), from the records, the copies, what moves and what the
-// plan says of the rest. One function of its input. Not switched on.
-import type { Bytes, DataComing, DataLine, DataSet, DataTransferId, DataView, DataWhy, DeviceId, SpaceId, TimestampMs } from "../../../contracts/ts/src/index.ts";
+// plan says of the rest. One function of its input.
+import type { Bytes, DataComing, DataLine, DataSet, DataTransferId, DataView, DataWhy, DeviceId, RelPath, SpaceId, TimestampMs } from "../../../contracts/ts/src/index.ts";
 import { DEFAULTS, dataFolderIn } from "../../../contracts/ts/src/index.ts";
 import type { DataPlace, DataProjectUse, PlanCopy, PlanLeft, PlanTransfer, PlanWait } from "./data-seams.ts";
 import { projectRoot } from "./data-seams.ts";
@@ -8,6 +8,7 @@ import { projectRoot } from "./data-seams.ts";
 export interface LinesInput {
   now: TimestampMs;
   spaceId: SpaceId;
+  devices: { deviceId: DeviceId; online: boolean; since?: TimestampMs }[];
   projects: DataProjectUse[];
   /** The records that are not deleted; those of other workspaces count for nothing, as everywhere below. */
   sets: DataSet[];
@@ -19,10 +20,12 @@ export interface LinesInput {
   left: PlanLeft[];
   /** What the receivers said came over the line, one entry for each `data.moved`: `bytes` is the sum of the transfer. */
   came: { transferId: DataTransferId; at: TimestampMs; bytes: Bytes }[];
+  /** By path, those of which no device has a copy any more: the name of the last one, which was removed. */
+  wasOn?: ReadonlyMap<RelPath, string>;
 }
 
 /** The first of these that a member of a folder waits for is the word for the folder. */
-const WHY: readonly DataWhy[] = ["no_room", "asleep", "costly", "month_limit", "paced", "in_use", "no_path"];
+export const WHY: readonly DataWhy[] = ["no_room", "paused", "asleep", "costly", "month_limit", "paced", "in_use", "no_path"];
 
 const keyOf = (at: DataPlace): string => at.path;
 const cmp = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
@@ -35,6 +38,7 @@ export function dataLines(input: LinesInput, max: number = DEFAULTS.dataViewMax)
   const waits = by(input.waits);
   const lefts = new Map(here(input.left).map((l) => [`${l.path}\n${l.version}\n${l.to}`, l.left]));
   const speeds = speedsOf(input);
+  const off = new Set(input.devices.filter((d) => !d.online).map((d) => d.deviceId));
 
   const lines = new Map<string, DataSet[]>();
   for (const set of here(input.sets)) {
@@ -59,8 +63,14 @@ export function dataLines(input: LinesInput, max: number = DEFAULTS.dataViewMax)
       }
       for (const t of transfers.get(set.path) ?? []) {
         const c = to(t.to);
-        c.moving = true;
         c.left += t.state === "whole" ? 0 : (lefts.get(`${set.path}\n${t.version}\n${t.to}`) ?? set.size);
+        // It goes on when the device is back, and until then nothing moves. Who has given all of it is needed no more.
+        const device = off.has(t.to) ? t.to : t.state !== "whole" && off.has(t.from) ? t.from : undefined;
+        if (device !== undefined) {
+          c.waits.push({ spaceId: set.spaceId, path: set.path, to: t.to, why: "asleep", device });
+          continue;
+        }
+        c.moving = true;
         c.speed += speeds.get(t.transferId) ?? 0;
         if (c.from === undefined || t.from < c.from) c.from = t.from;
       }
@@ -72,11 +82,13 @@ export function dataLines(input: LinesInput, max: number = DEFAULTS.dataViewMax)
       }
     }
     const conflictOf = sets[0]!.conflictOf;
+    const wasOn = sets.every((s) => input.wasOn?.has(s.path)) ? input.wasOn!.get(sets[0]!.path) : undefined;
     return {
       path,
       size: sets.reduce((n, s) => n + s.size, 0),
       on: [...holders].filter(([, n]) => n === sets.length).map(([id]) => id).sort(cmp),
-      coming: [...coming].sort(([a], [b]) => cmp(a, b)).map(([id, c]): DataComing => {
+      // What nobody has comes from nowhere.
+      coming: (wasOn !== undefined ? [] : [...coming]).sort(([a], [b]) => cmp(a, b)).map(([id, c]): DataComing => {
         if (c.moving) {
           return { to: id, state: "moving", left: c.left, ...(c.speed > 0 && { secondsLeft: Math.ceil(c.left / c.speed / 1000) }), ...(c.from && { device: c.from }) };
         }
@@ -86,6 +98,7 @@ export function dataLines(input: LinesInput, max: number = DEFAULTS.dataViewMax)
         return { to: id, state: "waits", left: c.left, ...(word && { why: word }), ...(device && { device }) };
       }),
       ...(conflictOf && { conflictOf }),
+      ...(wasOn !== undefined && { wasOn }),
     };
   });
   const moving = (l: DataLine): number => Number(l.coming.some((c) => c.state === "moving"));
@@ -93,12 +106,14 @@ export function dataLines(input: LinesInput, max: number = DEFAULTS.dataViewMax)
   return { spaceId: input.spaceId, lines: all.slice(0, max), ...(all.length > max && { more: true }) };
 }
 
-/** Bytes for each millisecond of the last `dataSpeedWindowMs`, up to now: a line that stands still gets slower. */
+/** Bytes for each millisecond of the last `dataSpeedWindowMs`, up to now: a line that stands still gets slower. The time that a device slept does not count. */
 function speedsOf(input: LinesInput): Map<DataTransferId, number> {
   const speeds = new Map<DataTransferId, number>();
+  const back = new Map(input.devices.map((d) => [d.deviceId, d.since ?? 0]));
+  const awake = new Map(input.transfers.map((t) => [t.transferId, Math.max(back.get(t.from) ?? 0, back.get(t.to) ?? 0)]));
   for (const [id, said] of Map.groupBy(input.came, (c) => c.transferId)) {
     const since = input.now - DEFAULTS.dataSpeedWindowMs;
-    const inOrder = said.filter((s) => s.at <= input.now).sort((a, b) => a.at - b.at);
+    const inOrder = said.filter((s) => s.at <= input.now && s.at >= (awake.get(id) ?? 0)).sort((a, b) => a.at - b.at);
     // The last word before the window is where it begins.
     const first = inOrder.findLast((s) => s.at <= since) ?? inOrder[0];
     const last = inOrder.at(-1);

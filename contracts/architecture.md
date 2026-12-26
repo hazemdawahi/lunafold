@@ -90,7 +90,7 @@ flowchart LR
 | Computer → another computer, through the router | that computer's own seal key, named in the statement that the owner's passkey signed at its join | each computer that is on checks the signature itself and seals the environment files of the linked folder; the router can hold them back, never read them (values.md §10) |
 | Agent ↔ files | the OS user | Claude runs as the device user (on the machine the runner runs as root and agents as `luna`, machine.md §1.2); Lunafold adds no sandbox beyond Claude's permission modes. Protected paths (state.md §10.4) keep web and app-password writers away from hooks, settings and git config; `CLAUDE.md` and memory stay writable, a residual prompt-injection risk |
 | CLI, hooks, wrapper ↔ daemon | Unix socket, mode 0600 in a 0700 directory; on Windows in a folder only its user and the system may open | same OS user only (config.md §3) |
-| Laptop → own machine's runner (the data pipe, data.md §6; not switched on) | an SSH key of the laptop's own, one for each machine, which the host allows to run `lunafold runner data-pipe` and nothing else; then a proof of the transfer's secret, the machine first | big files only; `ssh` reads one config file of Lunafold's and nothing of the owner's; a machine never holds a key; each side checks every path and every piece it receives |
+| Laptop → own machine's runner (the data pipe, data.md §6) | an SSH key of the laptop's own, one for each machine, which the host allows to run `lunafold runner data-pipe` and nothing else; then a proof of the transfer's secret, the machine first | big files only; `ssh` reads one config file of Lunafold's and nothing of the owner's; a machine never holds a key; each side checks every path and every piece it receives |
 
 Never stored outside its home: agent credentials and logins, Lunafold tokens (only SHA-256 hashes in the DO), passkey
 private keys, app passwords (only hashes), start keys (only sealed, in the DO), the private half of a machine's seal key.
@@ -508,7 +508,8 @@ types; D-74) and these, each with semantics, concurrency and errors in doc comme
 | `SecretStore` (Keychain accounts, config.md §2) | A3 | A1, A3 |
 | `Clock` (`Now`, timers, tickers; `contract.SystemClock` is the real one) | — | all |
 
-`app/internal/contract/dataseams.go` holds those of the data layer (data.md; not switched on):
+`app/internal/contract/dataseams.go` holds those of the data layer (data.md), and the two by which
+it and the Syncer hand a file over (data-moves.md §4.5), `SyncData` and `SyncerData`:
 
 | Interface | Implements | Uses |
 |---|---|---|

@@ -64,6 +64,10 @@ func (s *session) acquire(from contract.ResumeFrom, cont *contract.Continuation)
 		return
 	}
 	e.catchUp(ctx, s.ag, s.spaceID, nil)
+	if err := e.gitWhole(ctx, s.spaceID, s.cwdRel); err != nil {
+		fail(err)
+		return
+	}
 	// One local writer (CR-5): a wrapped terminal with the session open ends its child first, and an agent
 	// that an earlier epoch left stopping here is gone before the session's files are touched (D-402).
 	e.wrappers.stopChildren(s.id, "kind_switch", nil)
@@ -196,6 +200,23 @@ func (e *Engine) syncTo(ctx context.Context, ag Agent, from contract.ResumeFrom)
 		}
 	}
 	return nil
+}
+
+// gitWhole is the part of A2 for big files: it waits for those without which git is not whole in the project of cwd, and for no
+// other.
+func (e *Engine) gitWhole(ctx context.Context, spaceID, cwd string) error {
+	if e.d.BigFiles == nil || spaceID == "" {
+		return nil
+	}
+	return e.d.BigFiles.Needed(ctx, spaceID, cwd)
+}
+
+// comingText is the sentence that names the big files which are on their way to the project of cwd (handoff.md §11 rule 8).
+func (e *Engine) comingText(spaceID, cwd string) string {
+	if e.d.BigFiles == nil || spaceID == "" {
+		return ""
+	}
+	return contract.ComingFilesText(e.d.BigFiles.Coming(spaceID, cwd))
 }
 
 // catchUp lets go what the gate holds back of the space ns and of the state of ag, and waits until both are as new as the

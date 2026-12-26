@@ -1,6 +1,5 @@
 // Big files between devices (contracts/data-moves.md, contracts/schema/data-moves.json): what a device and the router tell
-// each other, and what the page gets. app/internal/contract/datamoves.go holds the same shapes and rules. Not switched on: no
-// part of the router or the page uses them yet.
+// each other, and what the page gets. app/internal/contract/datamoves.go holds the same shapes and rules.
 import type {
   Bytes,
   ConflictOf,
@@ -32,7 +31,14 @@ export interface DataAnswer {
   held?: string;
   /** The owner said no. The device brings its copy of `set` back. */
   rejected?: true;
+  /** With `conflict`: the file here is an older version of the same file. The current one takes its place, without a conflict copy. */
+  older?: true;
   error?: { code: ErrorCode; message: string };
+  /**
+   * Nothing was done, and the file stays where it is: no device that has it or wants it could fetch this version (§4.4). The
+   * device says it again later. A reader takes a word that it does not know for this one.
+   */
+  waits?: "no_path";
 }
 /** The `ack` of `data.say`: one answer for each change, in the same order. */
 export interface DataSaid {
@@ -96,6 +102,8 @@ export interface DataReport {
   /** The projects where something works now. */
   busy: DataProject[];
   costly: boolean;
+  /** The workspaces that its owner paused on it: nothing of them comes or goes there. */
+  paused?: SpaceId[];
   /** All that this process knows: one that it took and that is not here has ended. */
   transfers: DataTransferId[];
 }
@@ -181,7 +189,7 @@ export function dataFolderIn(root: RelPathOrRoot, set: { path: RelPath; kind: Da
 // -- for the page (data-moves.md §7, §8) ----------------------------------------------------------------------------
 
 /** What a file that somebody wants waits for (data-moves.md §5.4). */
-export type DataWhy = "asleep" | "no_path" | "no_room" | "in_use" | "costly" | "paced" | "month_limit";
+export type DataWhy = "asleep" | "no_path" | "no_room" | "in_use" | "costly" | "paced" | "month_limit" | "paused";
 /** A device that wants a file and does not have its current version. */
 export type DataComing = {
   to: DeviceId;
@@ -200,6 +208,8 @@ export interface DataLine {
   on: DeviceId[];
   coming: DataComing[];
   conflictOf?: ConflictOf;
+  /** The name of the device that had the only copy, and was removed; `on` is empty. */
+  wasOn?: string;
 }
 /** `GET /v1/data?spaceId=` */
 export interface DataView {
@@ -208,6 +218,28 @@ export interface DataView {
   lines: DataLine[];
   /** There are more than `dataViewMax`. */
   more?: true;
+  /** The machines to which some laptop has a straight path, also one that sleeps. */
+  ways?: DeviceId[];
+}
+/** The answer to `data.only`, and `GET /v1/data/only?deviceId=`: the files whose current version no other device has. */
+export interface DataOnly {
+  /** The largest first. */
+  files: DataOnlyFile[];
+  /** There are more than `dataViewMax`. */
+  more?: true;
+}
+export type DataOnlyFile = {
+  spaceId: SpaceId;
+  path: RelPath;
+  size: Bytes;
+} & (
+  | { /** It is on its way to another device, or starts at once. */ coming: true }
+  | { coming?: undefined; /** Absent when nobody asked for it. */ why?: DataWhy; /** The one that it waits for. */ device?: DeviceId }
+);
+/** `POST /v1/data/forget`: takes away the line of a file that no device has any more. */
+export interface DataForgetRequest {
+  spaceId: SpaceId;
+  path: RelPath;
 }
 /** `POST /v1/data/bring`; the answer is the `DataLine` of the path. */
 export interface DataBringRequest {
@@ -237,18 +269,22 @@ export interface StoryRecord {
   goneIn: number;
   deleted?: true;
   conflictOf?: RelPath;
+  /** It is deleted only as a big file: an ordinary one since this version of its index entry. */
+  entry?: number;
   held: Partial<Record<StoryDevice, number>>;
 }
 export interface StoryAnswer {
   path?: RelPath;
   version?: number;
   /** Absent: it was done. */
-  says?: "conflict" | "not_found" | "held" | "rejected";
+  says?: "conflict" | "not_found" | "held" | "rejected" | "older" | "invalid_state";
 }
-/** A change that a device says, a version that it placed, or the owner's answer to what is held. */
+/** A change that a device says, a version that it placed, the owner's answer to what is held, or a commit to the index. */
 export type StoryStep = {
   /** Those that the step changed; a path that is not named is as before. */
   records: Record<RelPath, StoryRecord>;
+  /** Every index entry that says `data` after the step; absent: as before. */
+  marked?: RelPath[];
 } & (
   | {
       by: StoryDevice;
@@ -262,10 +298,17 @@ export type StoryStep = {
       /** Absent: 1. */
       files?: number;
       conflictOf?: RelPath;
+      /** The version of the index entry that the device knows, and whether the file has its bytes. */
+      entry?: number;
+      same?: true;
       answer: StoryAnswer;
     }
   | { by: StoryDevice; placed: RelPath }
   | { owner: "confirms" | "rejects" }
+  /** A device that knows no big files commits this file, which makes this version of its entry. */
+  | { index: RelPath; entry: number }
+  /** One that knows them commits it with `fromData`, or as a new file. */
+  | { by: StoryDevice; back: RelPath; entry: number }
 );
 /** Normative: the router and the fakes in Go both run them. */
 export interface DataStories {

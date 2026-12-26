@@ -228,6 +228,11 @@ export class Viewers {
     this.topic(`files:${namespace}`, { type: "files.changed", namespace, seq });
   }
 
+  /** `data.view_changed`: the same topic. */
+  bigFilesChanged(spaceId: string): void {
+    this.topic(`files:${spaceId}`, { type: "data.view_changed", spaceId });
+  }
+
   filesConflict(msg: Record<string, unknown>): void {
     this.topic("status", { type: "files.conflict", ...msg });
   }

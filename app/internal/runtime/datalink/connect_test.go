@@ -94,7 +94,8 @@ func (s *server) Run(ctx context.Context, script string, args []string, stdin []
 }
 
 func (s *server) Address(ctx context.Context) (Address, error) {
-	return SSHAddress(ctx, "box", "-F", s.dir+"/config")
+	out, err := exec.CommandContext(ctx, "ssh", "-G", "-F", s.dir+"/config", "box").Output()
+	return SSHAddress(string(out)), err
 }
 
 func (s *server) options(t *testing.T) Options {

@@ -181,6 +181,9 @@ export const WARNING_WORDS: Record<WarningCode, Say> = {
     if (d.rule === "maxFileBytes") return { title: `${path ?? "A file"} is too big to sync`, text: `A file can have up to ${D.maxFileBytes / 1024 ** 3} GB.` };
     if (d.rule === "unreadable") return { title: `Lunafold may not read ${path ?? "a file"} on ${on}, so it does not sync` };
     if (d.rule === "invalid_json") return { title: `${path ?? "A Claude Code settings file"} is not valid JSON`, text: `The file does not sync until you repair it on ${on}.` };
+    // Big files (contracts/data.md §3): what stays on this machine, and why.
+    if (d.rule === "database") return { title: `The database in ${path ?? "a folder"} stays on ${on}`, text: "Copy a dump of it to have it on your other machines." };
+    if (d.rule === "database_open") return { title: `${path ?? "A database"} waits on ${on}`, text: "It syncs once the program that wrote it has closed it." };
     return { title: path ? `The name ${path} cannot sync` : "A file has a name that cannot sync", text: "Give it another name, and it syncs." };
   },
   trees_not_persistent: () => ({ title: "The server could not keep its files on its own disk", text: "Its next start copies them again." }),

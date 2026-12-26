@@ -264,6 +264,7 @@ func (r *runner) stop(cancel context.CancelFunc, nodeDone chan error, reason str
 	r.log.Info("runner stopping", "reason", reason)
 	r.health.set(StateDraining)
 	began := time.Now()
+	go r.n.StopData(context.Background())      // nor a big file
 	r.projects.rest(context.Background())      // no install takes time from the sessions
 	budget := r.projects.leave(r.stopBudget()) // the databases end last, once no agent is left
 	r.n.Engine.Sleep(contract.ContinuationShutdown, "shutdown", budget)

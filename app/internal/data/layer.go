@@ -1,13 +1,14 @@
 // Package data finds the big files of a space (contracts/data.md) and keeps what this device knows of its copies: which
 // version each one is, what changed since, and what the record keeper has not heard yet. Package disk has their bytes.
-// Not switched on: only tests call it.
 package data
 
 import (
+	"context"
 	"errors"
 	"log/slog"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 
@@ -20,10 +21,14 @@ import (
 type Options struct {
 	// StateDir holds the records, in data.db.
 	StateDir string
-	// Self is this device's id.
+	// Self is this device's id, "" until it is known. Another id than the records have means another tree (data.md §4.3).
 	Self func() string
-	Role contract.DeviceKind
-	Use  contract.DataUse
+	// Known reports a path whose index entry says data (contract.SyncerData): once data, always data. nil: none.
+	Known func(spaceID, path string) bool
+	Role  contract.DeviceKind
+	Use   contract.DataUse
+	// Settle takes the place of dataSettleMs in an end to end test. 0: that counts.
+	Settle time.Duration
 	// Clock is the real one when nil.
 	Clock  contract.Clock
 	Logger *slog.Logger
@@ -41,14 +46,29 @@ type Layer struct {
 	looking sync.Mutex
 	seen    map[string]*sight
 
-	// sets and steps are what the database has, by space and path.
+	// sets, steps and let are what the database has, by space and path.
 	mu    sync.Mutex
 	sets  map[string]map[string]*set
 	steps map[string]map[string]contract.DataStep
+	let   map[string]map[string]letGo
+	// touched are the paths, by space, whose records something else than a look changed: the next look goes there, wherever else.
+	touched map[string][]string
+}
+
+// touch notes such paths. l.mu is held.
+func (l *Layer) touch(spaceID string, paths ...string) {
+	for _, p := range paths {
+		if p != "" {
+			l.touched[spaceID] = append(l.touched[spaceID], p)
+		}
+	}
 }
 
 // Open opens the records, which one process at a time may have.
 func Open(o Options) (*Layer, error) {
+	if o.Settle == 0 {
+		o.Settle = contract.DataSettleMs * time.Millisecond
+	}
 	if o.Clock == nil {
 		o.Clock = contract.SystemClock
 	}
@@ -66,7 +86,7 @@ func Open(o Options) (*Layer, error) {
 		return nil, err
 	}
 	l := &Layer{o: o, db: db, packMin: contract.DataPackMinFiles, seen: map[string]*sight{}, sets: map[string]map[string]*set{},
-		steps: map[string]map[string]contract.DataStep{}}
+		steps: map[string]map[string]contract.DataStep{}, let: map[string]map[string]letGo{}, touched: map[string][]string{}}
 	if err := l.load(); err != nil {
 		db.Close()
 		return nil, err
@@ -89,6 +109,9 @@ func (l *Layer) Answer(c contract.DataChange, now contract.DataSet) error {
 	}
 	n := *s
 	took := now.ManifestID == c.ManifestID && now.DeletedAt == nil
+	if !took {
+		l.touch(c.SpaceID, c.Path, c.From)
+	}
 	return l.change(c.SpaceID, func(r *records) error {
 		switch {
 		case c.Op == contract.DataPut && !took && !n.cameFrom(now):
@@ -106,9 +129,10 @@ func (l *Layer) Answer(c contract.DataChange, now contract.DataSet) error {
 		case c.Op == contract.DataMove && took:
 			n.Here, n.Op, n.From = &now, "", ""
 		case c.Op == contract.DataMove:
-			// Another data set is at the new path. What is here is new there, and waits until that one is placed.
+			// What is here is new at the new path. It waits until the data set there is placed, and for none when that is an
+			// ordinary file (data-moves.md §4.5).
 			n.anew(c.Path, l.o.Self())
-			n.Behind = true
+			n.Behind = now.Version > 0 && now.Entry == nil
 			if err := r.settled(c.Path); err != nil {
 				return err
 			}
@@ -128,4 +152,84 @@ func (l *Layer) Answer(c contract.DataChange, now contract.DataSet) error {
 		}
 		return r.save(c.Path, &n)
 	})
+}
+
+// Older closes a put that the record keeper answered with "older" (contracts/data-moves.md §3.2): the file here is an older one of
+// the same file. It counts as the version here from now on, without a number, so what comes takes its place without a conflict copy.
+func (l *Layer) Older(c contract.DataChange, now contract.DataSet) error {
+	l.mu.Lock()
+	s := l.sets[c.SpaceID][c.Path]
+	if s == nil || s.Here != nil || s.Next == nil || s.Part || s.Next.ManifestID != c.ManifestID {
+		l.mu.Unlock()
+		return l.Answer(c, now) // it is another one by now
+	}
+	defer l.mu.Unlock()
+	l.touch(c.SpaceID, c.Path)
+	return l.change(c.SpaceID, func(r *records) error {
+		return errors.Join(r.settled(c.Path), r.save(c.Path, &set{Kind: s.Kind, Here: s.Next}))
+	})
+}
+
+// letGo is a file that the file sync took back, until another data set is at its path.
+type letGo struct {
+	// Stat is the file as the version here left it, the zero value when none was here.
+	Stat contract.DataStat `json:"stat"`
+	// Set is the version that was here, until the next look put it into the trash.
+	Set *contract.DataSet `json:"set,omitempty"`
+	// Pack is the pack in which the file was, or the one of its folder, until a version of that one is without it.
+	Pack string `json:"pack,omitempty"`
+}
+
+// Release ends what the records have of the file at a space path, which the file sync has from now on (data-moves.md §4.5). was is
+// the file as the version here left it, the zero value when there was none. It can be asked again, also after a crash. The line
+// of a file in a pack goes with the pack's next version, where a file that is gone counts. locked while a step has the path.
+func (l *Layer) Release(_ context.Context, spaceID, path string) (was contract.DataStat, err error) {
+	st, at, ok := l.Stat(spaceID, path)
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if stepAt(l.steps[spaceID], path) {
+		return was, contract.NewError(contract.CodeLocked, "the file is being placed")
+	}
+	s := l.sets[spaceID][path]
+	if s != nil && s.Kind != contract.DataFileSet {
+		s = nil
+	}
+	if s == nil && l.packOf(spaceID, path) == "" {
+		return l.let[spaceID][path].Stat, nil
+	}
+	let := letGo{Pack: l.packOf(spaceID, path)}
+	if ok && (at == path || at == let.Pack) {
+		let.Stat = st
+	}
+	for dir := path; let.Pack == "" && dir != ""; { // the pack of its folder can have a line of it as well
+		if dir = dir[:max(0, strings.LastIndexByte(dir, '/'))]; l.sets[spaceID][dir].isPack() {
+			let.Pack = dir
+		}
+	}
+	if s != nil && s.Here != nil && !s.gone() {
+		here := *s.Here
+		here.Path, let.Set = path, &here
+	}
+	l.touch(spaceID, path, let.Pack)
+	return let.Stat, l.change(spaceID, func(r *records) error {
+		if s != nil {
+			if err := errors.Join(r.forget(path), r.save(path, nil)); err != nil {
+				return err
+			}
+		}
+		return errors.Join(r.files.Delete([]byte(path)), r.before.Delete([]byte(path)), r.letGo(path, &let))
+	})
+}
+
+// packOf is the pack that the records have the file at a path in, "" for none. l.mu is held.
+func (l *Layer) packOf(spaceID, path string) (pack string) {
+	_ = l.db.View(func(tx *bolt.Tx) error {
+		if b := tx.Bucket([]byte(spaceID)); b != nil {
+			if set, _, _, ok := unpackFile(path, b.Bucket([]byte("files")).Get([]byte(path))); ok && set != path {
+				pack = set
+			}
+		}
+		return nil
+	})
+	return pack
 }

@@ -175,8 +175,15 @@ func (f flushRecorder) FlushSession(ctx context.Context, sid string, epoch int64
 
 func newMoveRig(t *testing.T, wrap func(contract.Syncer) contract.Syncer) *moveRig {
 	t.Helper()
+	return newMoveRigWith(t, wrap, func(*rig) {}, func(*contract.DeviceWelcomeMsg) {})
+}
+
+// newMoveRigWith changes the rig before it runs, and each welcome.
+func newMoveRigWith(t *testing.T, wrap func(contract.Syncer) contract.Syncer, edit func(*rig), welcome func(*contract.DeviceWelcomeMsg)) *moveRig {
+	t.Helper()
 	m := &moveRig{t: t, g: newRig(t, nil), store: fakes.NewStorage("dev_01test", "m", nil), agents: &agentSpawns{}, dav: "proj"}
 	g := m.g
+	edit(g)
 	// The real Syncer syncs the folders at their own paths (all in the test's directory): the runner makes them there.
 	g.opts.PathRoot = string(filepath.Separator)
 	g.opts.Components.Storage = func(node.StorageOptions) (contract.Storage, error) { return m.store, nil }
@@ -205,6 +212,7 @@ func newMoveRig(t *testing.T, wrap func(contract.Syncer) contract.Syncer) *moveR
 		defer m.mu.Unlock()
 		w.Spaces = []contract.Space{{SpaceID: "spc_1", Name: "proj", DavName: m.dav}}
 		w.Leases = slices.Clone(m.held)
+		welcome(w)
 	})
 	commitFile(t, m.store, "spc_1", "before.md", "made before the move")
 	_, m.done = g.run(t)

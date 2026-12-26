@@ -87,9 +87,10 @@ describe("a question to a device", () => {
     }
   });
 
-  it("passes on forbidden and not_found, makes anything else unavailable, and repeats no word of the device", async () => {
+  it("passes on forbidden, not_found and what is wrong with a file, makes anything else unavailable, and repeats no word of the device", async () => {
     const { ask, id } = setup();
-    const cases: [unknown, string][] = [["forbidden", "forbidden"], ["not_found", "not_found"], ["unauthorized", "unavailable"], ["constructor", "unavailable"], [undefined, "unavailable"]];
+    const refusals = ["forbidden", "not_found", "insufficient_storage", "invalid_request", "invalid_path", "never_synced_path", "protected_path"];
+    const cases: [unknown, string][] = [...refusals.map((c): [string, string] => [c, c]), ["unauthorized", "unavailable"], ["constructor", "unavailable"], [undefined, "unavailable"]];
     for (const [n, [said, heard]] of cases.entries()) {
       const p = ask.ask(LAPTOP, { type: "a" }, LONG);
       expect(ask.refused(LAPTOP, id(n), { code: said, message: "MARKED" } as { code?: unknown })).toBe(true);

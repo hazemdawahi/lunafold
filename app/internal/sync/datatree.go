@@ -25,6 +25,8 @@ type DataTree struct {
 	indexes map[string]readIndex
 	// empty: the last walk found nothing at all in the root.
 	empty bool
+	// over are the folders that the last walk found at the path of a data file, where the file sync has them.
+	over map[string]bool
 }
 
 // DataTreeOptions say where a space's folder is and how its paths compare.
@@ -38,6 +40,8 @@ type DataTreeOptions struct {
 	// data nil when the laptop had no such file. nil: the files on the disk count, as on a machine. A laptop cannot do without:
 	// a rule file that a machine changed would say what leaves it.
 	OwnRule func(path string) (data []byte, ok bool)
+	// Leaves says which files are data only since the router has no room for them (contract.SyncerData.Leaves). nil: none.
+	Leaves func(path string, size int64) bool
 }
 
 // DataEntry is a data file that a walk found.
@@ -50,6 +54,8 @@ type DataEntry struct {
 	Folder string
 	Class  contract.DataClass // DataYes or DataNeeded
 	Stat   contract.DataStat
+	// CtimeNs is when the disk last changed the file (DataTree.WentBack).
+	CtimeNs int64
 	// Rule is the rule of state.md §5.1 that its name breaks, so that no manifest can hold it.
 	Rule string
 	// Unknown is set for an entry that is no file to take: nobody can say what is data at or below Path (a folder that cannot be
@@ -101,15 +107,16 @@ func (t *DataTree) Key(p string) string {
 func (t *DataTree) Empty() bool { return t.empty }
 
 // Gone reports whether a program removed the file at a space path that was there with the stat was: nothing is there now, or a
-// folder. An error means that nobody can say: the path leads through a link, or the folder is on another file system than
-// the file was, so a disk that is no longer mounted takes nothing with it (data.md §4.3).
+// folder that the file sync does not have (it says itself what it puts at a big file's path). An error means that nobody can
+// say: the path leads through a link, or the folder is on another file system than the file was, so a disk that is no longer
+// mounted takes nothing with it (data.md §4.3).
 func (t *DataTree) Gone(p string, was contract.DataStat) (bool, error) {
 	st, err := t.fs.lstat(p)
 	var nd *notDirError
 	if err != nil && !errors.As(err, &nd) {
 		return false, err
 	}
-	if st.Kind != kindNone && st.Kind != kindDir {
+	if st.Kind != kindNone && (st.Kind != kindDir || t.over[p]) {
 		return false, nil
 	}
 	for dir := parentOf(p); ; dir = parentOf(dir) {
@@ -126,12 +133,30 @@ func (t *DataTree) Gone(p string, was contract.DataStat) (bool, error) {
 	}
 }
 
+// WentBack reports whether the file at p, which is not as it was, says that the disk went back to an older state (state.md §9,
+// D-712): ctime is when the disk had last changed the file (0: not known), and nobody did anything to it, or in the folder it lay
+// in, since then. An older folder that somebody moved into place can look the same: then this device only has no copy.
+func (t *DataTree) WentBack(p string, was contract.DataStat, ctime int64) bool {
+	if _, err := t.Gone(p, was); err != nil || ctime == 0 {
+		return false
+	}
+	st, err := t.fs.lstat(p)
+	switch {
+	case err == nil && st.Kind == kindFile && st.Ino == was.Ino:
+		return st.CtimeNs < ctime || st.CtimeNs == ctime && st.Size < was.Size // the rest of its text did not reach the disk
+	case err == nil && st.Kind != kindNone && st.CtimeNs >= ctime:
+		return false
+	}
+	return t.fs.lost(p, ctime)
+}
+
 // Walk calls fn with every data file, in the order of the space's folders. known tells which files are data already.
 func (t *DataTree) Walk(ctx context.Context, known func(path string) bool, fn func(DataEntry) error) error {
 	if t.fs.stale() {
 		return errRootMissing
 	}
 	w := t.walk(ctx, known, fn)
+	t.over = map[string]bool{}
 	err := w.dir(dataDir{opens: true, frame: &frame{fold: t.fold}})
 	t.indexes = w.indexes
 	return err
@@ -184,6 +209,8 @@ type dataDir struct {
 	lost   bool
 	repo   *dataRepo
 	lfs    []lfsLine // of its repository, from the top folder down
+	// stays: it is, or is in, the folder of a database that does not travel.
+	stays bool
 }
 
 // dataRepo is a git repository.
@@ -228,6 +255,10 @@ func (d dataDir) path() string {
 	return d.folder + d.name[d.cut:]
 }
 
+// databasesTravel is the one switch for the files of a stopped database below an ignored data folder (data-moves.md §11); tests
+// have it the other way.
+var databasesTravel = contract.DataStoppedDatabasesTravel
+
 const gitattributesName = ".gitattributes"
 
 // dir looks into a folder.
@@ -253,6 +284,12 @@ func (w *dataWalk) dir(d dataDir) error {
 		w.t.empty = len(names) == 0
 	}
 	d = w.ruled(d, names)
+	if d.stays {
+		return w.fn(DataEntry{Path: d.path(), Rule: contract.DataLeftDatabase}) // the page names it
+	}
+	if !d.ignored && d.name != "" && w.known != nil && w.known(d.nfc) {
+		w.t.over[d.nfc] = true
+	}
 
 	type kid struct {
 		name, order string
@@ -289,6 +326,9 @@ func (w *dataWalk) dir(d dataDir) error {
 
 // ruled is folder d, which has these names in it, with what its own files say about them: the rule files and .gitattributes.
 func (w *dataWalk) ruled(d dataDir, names []string) dataDir {
+	if !databasesTravel && d.ignored && contract.IsDatabaseFolder(names) {
+		d.stays = true
+	}
 	held := map[string]bool{}
 	for _, n := range names {
 		switch n {
@@ -422,7 +462,7 @@ func (w *dataWalk) file(fd dirHandle, d, c dataDir, name string, st localStat) e
 	if err != nil || at.kind != kindFile {
 		return nil // removed or replaced a moment ago
 	}
-	e.Stat, e.Class, e.Rule = at.stat, class, dataPathRule(e.Path)
+	e.Stat, e.CtimeNs, e.Class, e.Rule = at.stat, st.CtimeNs, class, dataPathRule(e.Path)
 	if e.Rule == "" && (d.lost || d.folder == "" && !c.opens) {
 		e.Rule = "nfc"
 	}
@@ -446,14 +486,27 @@ func (w *dataWalk) isLFS(d, c dataDir) bool {
 func (w *dataWalk) judge(d, c dataDir, size int64, lfs, known bool) contract.DataFacts {
 	dec := w.rules.decide(d.frame, c.nfc, false)
 	ignored := d.ignored || dec.reason == "gitignore"
-	f := contract.DataFacts{Path: c.path(), Size: size, Excluded: dec.excluded && dec.reason != "gitignore", Ignored: ignored,
-		InDataFolder: d.folder != "", Known: known}
+	f := contract.DataFacts{Path: c.path(), Size: size, Excluded: dec.excluded && dec.reason != "gitignore" || windowsGit(c.nfc) || d.stays, Ignored: ignored,
+		InDataFolder: d.folder != "", Known: known, NoRoom: w.t.o.Leaves != nil && w.t.o.Leaves(c.nfc, size)}
 	// What git tracks can take a file out of the data, and make data of one that git does not ignore. It never makes data of
 	// an ignored file that would stay here: every writer can change the index and .gitattributes (state.md §10.1).
 	if row, class := contract.DataRule(f); row > 3 && (class == contract.DataYes || lfs && !ignored) {
 		f.Git = w.git(d.repo, w.t.Key(c.nfc), lfs)
 	}
 	return f
+}
+
+// windowsGit reports a path with a folder that Windows opens as .git and no other system does, such as ".git." or "git~1"
+// (is_ntfs_dotgit of git's path.c). Nothing there is ever a big file: a device would steer git with it on another one.
+func windowsGit(p string) bool {
+	for seg := range strings.SplitSeq(p, "/") {
+		name, _, stream := strings.Cut(seg, ":")
+		trimmed := strings.TrimRight(name, ". ")
+		if key := strings.ToLower(trimmed); key == "git~1" || key == ".git" && (stream || trimmed != name) {
+			return true
+		}
+	}
+	return false
 }
 
 // dataPathRule is pathRule for a path that need not be NFC.

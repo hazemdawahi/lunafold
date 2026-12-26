@@ -497,7 +497,7 @@ func (w *serverWorld) publish(t *testing.T, version, runner string) string {
 }
 
 // pack writes the npm package of a release as setup reads it (setup/scripts/package-assets.mjs and
-// write-release-digests.mjs): package.json, the installer and release-digests.json with the image. The release's
+// write-release-digests.mjs): package.json, the two scripts and release-digests.json with the image. The release's
 // install.sh is also what raw.githubusercontent.com serves for its tag.
 func (w *serverWorld) pack(t *testing.T, version, image string) release {
 	t.Helper()
@@ -506,6 +506,10 @@ func (w *serverWorld) pack(t *testing.T, version, image string) release {
 		t.Fatal(err)
 	}
 	installer, err := os.ReadFile(filepath.Join(w.repo, "deploy", "install.sh"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	dataKey, err := os.ReadFile(filepath.Join(w.repo, "deploy", "data-key.sh"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -520,7 +524,7 @@ func (w *serverWorld) pack(t *testing.T, version, image string) release {
 		t.Fatal(err)
 	}
 	for name, data := range map[string][]byte{"package.json": []byte(`{"name":"lunafold","version":"` + version + `"}`),
-		"release-digests.json": digests, filepath.Join("assets", "deploy", "install.sh"): installer} {
+		"release-digests.json": digests, filepath.Join("assets", "deploy", "install.sh"): installer, filepath.Join("assets", "deploy", "data-key.sh"): dataKey} {
 		if err := os.WriteFile(filepath.Join(root, name), data, 0o600); err != nil {
 			t.Fatal(err)
 		}
@@ -625,10 +629,15 @@ func (c computer) pastedToken(t *testing.T) {
 // a Keychain, and this one's home is the test's.
 func (w *serverWorld) lunafold(mac computer, stdin string, args ...string) (string, error) {
 	cmd := exec.Command(w.lunafoldBin, args...)
-	cmd.Env = []string{"PATH=" + w.binDir + ":/usr/bin:/bin", "HOME=" + mac.home, "LUNAFOLD_TEST_HOOKS=1", "LUNAFOLD_SESSIONS=on", "LUNAFOLD_TEST_SECRETS_DIR=" + filepath.Join(mac.home, "secrets")}
+	cmd.Env = w.computerEnv(mac)
 	cmd.Stdin = strings.NewReader(stdin)
 	out, err := cmd.CombinedOutput()
 	return string(out), err
+}
+
+func (w *serverWorld) computerEnv(mac computer) []string {
+	return []string{"PATH=" + w.binDir + ":/usr/bin:/bin:/usr/sbin", "HOME=" + mac.home, "LUNAFOLD_TEST_HOOKS=1", "LUNAFOLD_SESSIONS=on", "LUNAFOLD_TEST_SECRETS_DIR=" + filepath.Join(mac.home, "secrets"),
+		"LUNAFOLD_TEST_CA_FILE=" + w.r.CAFile}
 }
 
 type enrollment struct {

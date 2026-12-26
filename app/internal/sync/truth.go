@@ -421,15 +421,15 @@ func (e *engine) tell() {
 		return
 	}
 	e.mu.Lock()
-	news := e.telling && e.news()
+	news := e.telling && e.toTell()
 	e.mu.Unlock()
 	if news {
 		fn(e.ns)
 	}
 }
 
-// news reports whether there is something to tell now, and notes it as told; e.mu is held.
-func (e *engine) news() bool {
+// toTell reports whether there is something to tell now, and notes it as told; e.mu is held.
+func (e *engine) toTell() bool {
 	const tellEvery = contract.SyncTellIntervalMs * time.Millisecond
 	now := e.clock().Now()
 	v := toldView{state: e.view(), guards: e.st.guards, warns: e.lastTold.warns, gen: e.warnGen, at: now}

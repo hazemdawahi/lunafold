@@ -151,11 +151,11 @@ func TestControlSocketRoutes(t *testing.T) {
 	if err != nil || st.Version != "0.1.0" || st.DeviceID != "dev_01test" || len(st.Spaces) != 1 || !st.Awake {
 		t.Fatalf("status %+v %v", st, err)
 	}
-	h, caps, tmp := e.router.Hellos()[0], 11, "claude-"+strconv.Itoa(os.Getuid())
+	h, caps, tmp := e.router.Hellos()[0], 12, "claude-"+strconv.Itoa(os.Getuid())
 	if contract.HostOS() == contract.OSWindows {
-		caps, tmp = 9, "claude" // without `power` and `forwards` (D-762, D-529), and there is no uid
+		caps, tmp = 9, "claude" // without `power`, `forwards` and `data` (D-762, D-529, D-776), and there is no uid
 	}
-	if h.Paths.Spaces[e.spaceID] == "" || filepath.Base(h.Paths.TmpRoot) != tmp || len(h.Capabilities) != caps || slices.Contains(h.Capabilities, contract.CapabilityPower) != (caps == 11) || slices.Contains(h.Capabilities, contract.CapabilityForwards) != (caps == 11) || !slices.Contains(h.Capabilities, contract.CapabilitySetupSync) ||
+	if h.Paths.Spaces[e.spaceID] == "" || filepath.Base(h.Paths.TmpRoot) != tmp || len(h.Capabilities) != caps || slices.Contains(h.Capabilities, contract.CapabilityPower) != (caps == 12) || slices.Contains(h.Capabilities, contract.CapabilityForwards) != (caps == 12) || slices.Contains(h.Capabilities, contract.CapabilityData) != (caps == 12) || !slices.Contains(h.Capabilities, contract.CapabilitySetupSync) ||
 		!slices.Contains(h.Capabilities, contract.CapabilityAgents) || !slices.Contains(h.Capabilities, contract.CapabilityAgentMode) || !slices.Contains(h.Capabilities, contract.CapabilityOwnerYes) || !slices.Contains(h.Capabilities, contract.CapabilityValues) {
 		t.Fatalf("hello %+v", h)
 	}

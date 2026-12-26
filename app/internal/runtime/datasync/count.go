@@ -25,7 +25,7 @@ func ended() error {
 func (l *Loop) opens(t contract.DataTransfer) (*move, error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	if m := l.moves[t.TransferID]; m != nil && !m.over() {
+	if m := l.moves[t.TransferID]; m != nil && !m.over() && !l.paused[m.set.SpaceID] {
 		return m, nil
 	}
 	return nil, ended()
@@ -56,7 +56,7 @@ func (l *Loop) at(m *move, call func() error) error {
 func (l *Loop) works(m *move, n int) error {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	if n > 0 && m.over() {
+	if n > 0 && (m.over() || l.paused[m.set.SpaceID]) {
 		return ended()
 	}
 	m.working += n
@@ -116,6 +116,7 @@ func (s *source) Pieces(ctx context.Context, from, count int64, fn func([]byte) 
 		return s.src.Pieces(ctx, from, count, func(piece []byte) error {
 			err := ln.use(func() error { return fn(piece) })
 			if err == nil {
+				s.l.o.Bytes.Add(int64(len(piece)))
 				s.l.mu.Lock()
 				s.m.pieces++
 				s.m.bytes += int64(len(piece))
@@ -281,6 +282,7 @@ func (s *sink) count(pieces, bytes int64) {
 
 func (s *sink) Take(ctx context.Context, piece []byte) error {
 	size := int64(len(piece))
+	s.l.o.Bytes.Add(size)
 	if err := s.l.at(s.m, func() error { return s.k.Take(ctx, piece) }); err != nil {
 		return err
 	}

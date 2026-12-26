@@ -112,7 +112,7 @@ func TestAnotherTreeTakesNothing(t *testing.T) {
 	d.write("b.pt", noise(3, 5*mib))
 	before, was := d.tree(), d.rec.tree
 	moved := v1
-	moved.Path = "c.pt"
+	moved.Path, moved.Version = "c.pt", 2
 	d.rec.tree = "another drive at this place"
 	_, sink := d.s.Sink(ctx, contract.DataTransfer{Set: v2})
 	_, source := d.s.Source(ctx, contract.DataTransfer{Set: v1})

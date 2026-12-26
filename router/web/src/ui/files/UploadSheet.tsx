@@ -3,6 +3,7 @@ import type { Base, Entry } from "../../contract.ts";
 import { guessPasskeyName } from "../../auth/passkeys.ts";
 import { unlockName } from "../../auth/unlock.ts";
 import { baseName, joinPath } from "../../files/paths.ts";
+import { BIG_STAYS } from "../../state/bigFileWords.ts";
 import type { ConflictChoice, UploadFlowDeps, UploadItem, UploadSummary } from "../../files/uploadFlow.ts";
 import { startUpload } from "../../files/uploads.ts";
 import { formatBytes, relativeTime } from "../../lib/format.ts";
@@ -21,12 +22,14 @@ export function webDeviceName(): string {
 type Clash = "there" | "newer";
 
 /** `more` stands under the words, over the answers. */
-async function askConflict(path: string, current: Entry | null, clash: Clash, more: ReactNode): Promise<ConflictChoice> {
+async function askConflict(path: string, current: Entry | null, big: boolean, clash: Clash, more: ReactNode): Promise<ConflictChoice> {
   const name = escapeRemote(baseName(path));
-  const title = !current ? `${name} is gone` : clash === "there" ? `${name} is already there` : `${name} has changed`;
+  const title = big ? `${name} is already there` : !current ? `${name} is gone` : clash === "there" ? `${name} is already there` : `${name} has changed`;
   const body = (
     <>
-      {current ? (
+      {big ? (
+        <p>{BIG_STAYS}</p>
+      ) : current ? (
         <p>
           <RemoteText text={current.deviceName} /> wrote it {relativeTime(current.committedAt)} ({formatBytes(current.size)}).
         </p>
@@ -41,7 +44,7 @@ async function askConflict(path: string, current: Entry | null, clash: Clash, mo
   // Cancel leaves the file that is there as it is.
   const choice = await choose<ConflictChoice>(title, body, [
     { id: "keep_both", label: "Keep both, choose later", kind: "primary" },
-    { id: "overwrite", label: current ? "Replace it with mine" : "Save mine there", kind: current ? "danger" : undefined },
+    ...(big ? [] : [{ id: "overwrite" as const, label: current ? "Replace it with mine" : "Save mine there", kind: current ? ("danger" as const) : undefined }]),
   ]);
   return choice ?? "skip";
 }
@@ -49,12 +52,12 @@ async function askConflict(path: string, current: Entry | null, clash: Clash, mo
 /** Asks for each file, or once for all that are left. */
 function conflictAsker(items: readonly UploadItem[]): UploadFlowDeps["resolveConflict"] {
   let forAll: ConflictChoice | null = null;
-  return async (path, current) => {
-    if (forAll) return forAll;
+  return async (path, current, big) => {
+    if (forAll && !(big && forAll === "overwrite")) return forAll;
     let all = false;
     const base = items.find((it) => it.path === path)?.base;
     const clash = !base || "absent" in base ? "there" : "newer";
-    const choice = await askConflict(path, current, clash, items.length > 1 ? <Checkbox onChange={(e) => void (all = e.currentTarget.checked)}>Do the same with the others</Checkbox> : null);
+    const choice = await askConflict(path, current, big, clash, items.length > 1 ? <Checkbox onChange={(e) => void (all = e.currentTarget.checked)}>Do the same with the others</Checkbox> : null);
     if (all) forAll = choice;
     return choice;
   };

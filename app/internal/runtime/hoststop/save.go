@@ -25,7 +25,8 @@ type File = contract.UnsentFile
 // Folders are what Save saves. Its methods are called at the same time from several goroutines.
 type Folders interface {
 	List() []Folder
-	// Flush sends every change of one folder, also without a session's lease, through the Meter and with this context.
+	// Flush sends every change of one folder, also without a session's lease, through the Meter and with this context. It
+	// returns when nothing of it is on its way to a computer any more.
 	Flush(ctx context.Context, ns string) error
 	// Pending are the files of a folder that the router does not have as they are here, also those that no Flush can send,
 	// and less what was sent since the last look (Syncer.Unsent). whole is false when the last Flush did not look at
@@ -114,6 +115,7 @@ func settle(ctx context.Context, f Folders, m *Meter, ns string) (r result) {
 	r.sent = map[file]bool{}
 	for {
 		var c count
+		big := m.big()
 		err := flush(ctx, f, m, ns, &c)
 		r.changed = r.changed || c.changes.Load() > 0
 		c.mu.Lock()
@@ -126,7 +128,7 @@ func settle(ctx context.Context, f Folders, m *Meter, ns string) (r result) {
 			return r
 		}
 		final := !retryable(err) && c.changes.Load() == 0
-		if c.bytes.Load() > 0 {
+		if c.bytes.Load() > 0 || m.big() != big {
 			since = time.Now()
 		}
 		if final && refused || errors.Is(err, errQuiet) || time.Since(since) >= saveStall {
@@ -147,14 +149,14 @@ func flush(ctx context.Context, f Folders, m *Meter, ns string, c *count) error 
 	go func() { done <- f.Flush(fctx, ns) }()
 	tick := time.NewTicker(time.Second)
 	defer tick.Stop()
-	last, at := m.bytes.Load(), time.Now()
+	last, at := m.all(), time.Now()
 	for {
 		select {
 		case err := <-done:
 			return err
 		case <-tick.C:
 		}
-		if n := m.bytes.Load(); n != last {
+		if n := m.all(); n != last {
 			last, at = n, time.Now()
 		} else if time.Since(at) >= saveStall {
 			cancel()

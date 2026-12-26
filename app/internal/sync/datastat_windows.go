@@ -17,4 +17,7 @@ func dataFileAt(dirHandle, string, uint64) (dataFile, error) {
 	return dataFile{}, errors.ErrUnsupported
 }
 
+// DataStatAt describes a file of the caller's own by its path.
+func DataStatAt(string) (contract.DataStat, error) { return contract.DataStat{}, errors.ErrUnsupported }
+
 func (l *localFS) dataTree() (string, error) { return "", errors.ErrUnsupported }

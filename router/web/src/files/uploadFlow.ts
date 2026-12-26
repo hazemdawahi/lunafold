@@ -48,7 +48,8 @@ export interface ItemState {
 }
 
 export interface UploadFlowDeps {
-  resolveConflict(path: string, current: Entry | null): Promise<ConflictChoice>;
+  /** `big`: a big file is there, which nothing from this page takes the place of (contracts/data-moves.md §4.5). */
+  resolveConflict(path: string, current: Entry | null, big: boolean): Promise<ConflictChoice>;
   /** Asked once per upload when a change touches a protected path; true = go ahead (step-up follows). */
   allowProtected(paths: string[]): Promise<boolean>;
   onItem(index: number, state: ItemState): void;
@@ -197,9 +198,10 @@ async function commitBatch(
           set(p.index, { status: "done", detail: "already up to date" });
           continue;
         }
-        const choice = await asked([p], () => deps.resolveConflict(p.prepared.path, c.current ?? null));
-        if (choice === "overwrite") next.push({ ...p, base: overwriteBase(c.current ?? null) });
-        else if (choice === "skip") set(p.index, { status: "skipped", detail: "kept the existing file" });
+        const big = c.data === true;
+        const choice = await asked([p], () => deps.resolveConflict(p.prepared.path, c.current ?? null, big));
+        if (choice === "overwrite" && !big) next.push({ ...p, base: overwriteBase(c.current ?? null) });
+        else if (choice !== "keep_both") set(p.index, { status: "skipped", detail: "kept the existing file" });
         else {
           try {
             const res = await run(() => saveAsConflictCopy(ns, p.prepared, p.prepared.path, deps.deviceName, opts));

@@ -1,0 +1,98 @@
+{
+  "stories": [
+    {
+      "name": "a file that synced becomes a big one: its entry stays and is marked",
+      "steps": [
+        {"index": "a", "entry": 5, "records": {}, "marked": []},
+        {"by": "mac", "op": "put", "path": "a", "base": 0, "manifest": "m1", "entry": 5, "same": true, "answer": {"path": "a", "version": 1}, "records": {"a": {"version": 1, "manifest": "m1", "origin": "mac", "home": "mac", "goneIn": 1, "held": {"mac": 1}}}, "marked": ["a"]},
+        {"by": "gpu", "op": "put", "path": "a", "base": 0, "manifest": "m1", "entry": 5, "same": true, "answer": {"path": "a", "version": 1}, "records": {"a": {"version": 1, "manifest": "m1", "origin": "mac", "home": "mac", "goneIn": 1, "held": {"gpu": 1, "mac": 1}}}}
+      ]
+    },
+    {
+      "name": "a device that lags behind takes the newer entry first",
+      "steps": [
+        {"index": "a", "entry": 5, "records": {}, "marked": []},
+        {"index": "a", "entry": 7, "records": {}, "marked": []},
+        {"by": "mac", "op": "put", "path": "a", "base": 0, "manifest": "m1", "entry": 5, "same": true, "answer": {"says": "invalid_state"}, "records": {}},
+        {"by": "mac", "op": "put", "path": "a", "base": 0, "manifest": "m1", "answer": {"says": "invalid_state"}, "records": {}},
+        {"by": "mac", "op": "put", "path": "a", "base": 0, "manifest": "m2", "entry": 7, "same": true, "answer": {"path": "a", "version": 1}, "records": {"a": {"version": 1, "manifest": "m2", "origin": "mac", "home": "mac", "goneIn": 1, "held": {"mac": 1}}}, "marked": ["a"]}
+      ]
+    },
+    {
+      "name": "a device with an older version of the entry gets the current one, without a conflict copy",
+      "steps": [
+        {"index": "a", "entry": 5, "records": {}, "marked": []},
+        {"index": "a", "entry": 7, "records": {}, "marked": []},
+        {"by": "mac", "op": "put", "path": "a", "base": 0, "manifest": "m2", "entry": 7, "same": true, "answer": {"path": "a", "version": 1}, "records": {"a": {"version": 1, "manifest": "m2", "origin": "mac", "home": "mac", "goneIn": 1, "held": {"mac": 1}}}, "marked": ["a"]},
+        {"by": "air", "op": "put", "path": "a", "base": 0, "manifest": "m1", "entry": 5, "same": true, "answer": {"path": "a", "version": 1, "says": "older"}, "records": {}}
+      ]
+    },
+    {
+      "name": "a change that was made on the entry goes on top of the version that came from it",
+      "steps": [
+        {"index": "a", "entry": 5, "records": {}, "marked": []},
+        {"by": "mac", "op": "put", "path": "a", "base": 0, "manifest": "m1", "entry": 5, "same": true, "answer": {"path": "a", "version": 1}, "records": {"a": {"version": 1, "manifest": "m1", "origin": "mac", "home": "mac", "goneIn": 1, "held": {"mac": 1}}}, "marked": ["a"]},
+        {"by": "air", "op": "put", "path": "a", "base": 0, "manifest": "m2", "entry": 5, "answer": {"path": "a", "version": 2}, "records": {"a": {"version": 2, "manifest": "m2", "origin": "mac", "home": "air", "goneIn": 2, "held": {"air": 2, "mac": 1}}}}
+      ]
+    },
+    {
+      "name": "and so does what a computer that knows no big files made meanwhile",
+      "steps": [
+        {"index": "a", "entry": 5, "records": {}, "marked": []},
+        {"by": "mac", "op": "put", "path": "a", "base": 0, "manifest": "m1", "entry": 5, "same": true, "answer": {"path": "a", "version": 1}, "records": {"a": {"version": 1, "manifest": "m1", "origin": "mac", "home": "mac", "goneIn": 1, "held": {"mac": 1}}}, "marked": ["a"]},
+        {"index": "a", "entry": 8, "records": {}, "marked": ["a"]},
+        {"by": "air", "op": "put", "path": "a", "base": 0, "manifest": "m3", "entry": 8, "same": true, "answer": {"path": "a", "version": 2}, "records": {"a": {"version": 2, "manifest": "m3", "origin": "mac", "home": "air", "goneIn": 2, "held": {"air": 2, "mac": 1}}}}
+      ]
+    },
+    {
+      "name": "a change on the entry when the big file has gone on is a conflict",
+      "steps": [
+        {"index": "a", "entry": 5, "records": {}, "marked": []},
+        {"by": "mac", "op": "put", "path": "a", "base": 0, "manifest": "m1", "entry": 5, "same": true, "answer": {"path": "a", "version": 1}, "records": {"a": {"version": 1, "manifest": "m1", "origin": "mac", "home": "mac", "goneIn": 1, "held": {"mac": 1}}}, "marked": ["a"]},
+        {"by": "mac", "op": "put", "path": "a", "base": 1, "manifest": "m2", "answer": {"path": "a", "version": 2}, "records": {"a": {"version": 2, "manifest": "m2", "origin": "mac", "home": "mac", "goneIn": 2, "held": {"mac": 2}}}},
+        {"by": "air", "op": "put", "path": "a", "base": 0, "manifest": "m3", "entry": 5, "answer": {"path": "a", "version": 2, "says": "conflict"}, "records": {}},
+        {"by": "gpu", "op": "put", "path": "a", "base": 0, "manifest": "m1", "entry": 5, "same": true, "answer": {"path": "a", "version": 2, "says": "older"}, "records": {}}
+      ]
+    },
+    {
+      "name": "a big file that was deleted does not come back from a device that has its entry",
+      "steps": [
+        {"index": "a", "entry": 5, "records": {}, "marked": []},
+        {"by": "mac", "op": "put", "path": "a", "base": 0, "manifest": "m1", "entry": 5, "same": true, "answer": {"path": "a", "version": 1}, "records": {"a": {"version": 1, "manifest": "m1", "origin": "mac", "home": "mac", "goneIn": 1, "held": {"mac": 1}}}, "marked": ["a"]},
+        {"by": "mac", "op": "delete", "path": "a", "base": 1, "answer": {"path": "a", "version": 2}, "records": {"a": {"version": 2, "origin": "mac", "home": "mac", "goneIn": 2, "deleted": true, "held": {}}}, "marked": ["a"]},
+        {"by": "air", "op": "put", "path": "a", "base": 0, "manifest": "m1", "entry": 5, "same": true, "answer": {"path": "a", "version": 2, "says": "older"}, "records": {}},
+        {"by": "air", "op": "put", "path": "a", "base": 0, "manifest": "m2", "entry": 5, "answer": {"path": "a", "version": 3}, "records": {"a": {"version": 3, "manifest": "m2", "origin": "air", "home": "air", "goneIn": 3, "held": {"air": 3}}}}
+      ]
+    },
+    {
+      "name": "a big file that is an ordinary one again: its record ends with the commit, and its entry counts again",
+      "steps": [
+        {"index": "a", "entry": 5, "records": {}, "marked": []},
+        {"by": "mac", "op": "put", "path": "a", "base": 0, "manifest": "m1", "entry": 5, "same": true, "answer": {"path": "a", "version": 1}, "records": {"a": {"version": 1, "manifest": "m1", "origin": "mac", "home": "mac", "goneIn": 1, "held": {"mac": 1}}}, "marked": ["a"]},
+        {"by": "gpu", "op": "put", "path": "a", "base": 0, "manifest": "m1", "entry": 5, "same": true, "answer": {"path": "a", "version": 1}, "records": {"a": {"version": 1, "manifest": "m1", "origin": "mac", "home": "mac", "goneIn": 1, "held": {"gpu": 1, "mac": 1}}}},
+        {"by": "mac", "back": "a", "entry": 9, "records": {"a": {"version": 2, "origin": "mac", "home": "mac", "goneIn": 2, "deleted": true, "entry": 9, "held": {}}}, "marked": []},
+        {"by": "gpu", "op": "put", "path": "a", "base": 1, "manifest": "m2", "answer": {"path": "a", "version": 2, "says": "conflict"}, "records": {}},
+        {"by": "gpu", "op": "put", "path": "a", "base": 0, "manifest": "m2", "entry": 5, "answer": {"path": "a", "version": 2, "says": "conflict"}, "records": {}},
+        {"by": "gpu", "op": "put", "path": "a", "base": 0, "manifest": "m2", "entry": 9, "answer": {"path": "a", "version": 3}, "records": {"a": {"version": 3, "manifest": "m2", "origin": "gpu", "home": "gpu", "goneIn": 3, "held": {"gpu": 3}}}, "marked": ["a"]}
+      ]
+    },
+    {
+      "name": "a new ordinary file where a big one was deleted",
+      "steps": [
+        {"by": "mac", "op": "put", "path": "a", "base": 0, "manifest": "m1", "answer": {"path": "a", "version": 1}, "records": {"a": {"version": 1, "manifest": "m1", "origin": "mac", "home": "mac", "goneIn": 1, "held": {"mac": 1}}}, "marked": []},
+        {"by": "mac", "op": "delete", "path": "a", "base": 1, "answer": {"path": "a", "version": 2}, "records": {"a": {"version": 2, "origin": "mac", "home": "mac", "goneIn": 2, "deleted": true, "held": {}}}},
+        {"index": "a", "entry": 4, "records": {"a": {"version": 3, "origin": "mac", "home": "mac", "goneIn": 2, "deleted": true, "entry": 4, "held": {}}}, "marked": []}
+      ]
+    },
+    {
+      "name": "a move to a path where the index has an ordinary file is no move",
+      "steps": [
+        {"index": "b", "entry": 4, "records": {}, "marked": []},
+        {"by": "mac", "op": "put", "path": "a", "base": 0, "manifest": "m1", "answer": {"path": "a", "version": 1}, "records": {"a": {"version": 1, "manifest": "m1", "origin": "mac", "home": "mac", "goneIn": 1, "held": {"mac": 1}}}, "marked": []},
+        {"by": "gpu", "op": "put", "path": "a", "base": 0, "manifest": "m1", "answer": {"path": "a", "version": 1}, "records": {"a": {"version": 1, "manifest": "m1", "origin": "mac", "home": "mac", "goneIn": 1, "held": {"gpu": 1, "mac": 1}}}},
+        {"by": "mac", "op": "move", "from": "a", "path": "b", "base": 1, "manifest": "m1", "answer": {"says": "invalid_state"}, "records": {"a": {"version": 1, "manifest": "m1", "origin": "mac", "home": "mac", "goneIn": 1, "held": {"gpu": 1}}}},
+        {"by": "mac", "op": "put", "path": "b", "base": 0, "manifest": "m1", "entry": 4, "answer": {"path": "b", "version": 1}, "records": {"b": {"version": 1, "manifest": "m1", "origin": "mac", "home": "mac", "goneIn": 1, "held": {"mac": 1}}}, "marked": ["b"]}
+      ]
+    }
+  ]
+}

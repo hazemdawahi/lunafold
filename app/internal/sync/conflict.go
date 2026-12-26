@@ -336,6 +336,8 @@ type conflictItem struct {
 	// Authority is the git authority of the repository, for a path inside .git (state.md §12.3); a
 	// router from before D-400 names none.
 	Authority string `json:"authorityDeviceId"`
+	// Data: the path has a big file (data-moves.md §4.5).
+	Data bool `json:"data"`
 }
 
 func conflictItems(err error) []conflictItem {

@@ -191,10 +191,12 @@ func (s *session) runTurn(t *turn, content []contract.PromptContentBlock, writte
 	told := content // what the agent gets
 	if err == nil {
 		if cont != nil {
-			told = []contract.PromptContentBlock{contract.TextBlock(s.ag.Adapter.ContinuationPrompt(ctx, s.id, *cont))}
+			told = []contract.PromptContentBlock{contract.TextBlock(s.ag.Adapter.ContinuationPrompt(ctx, s.id, *cont) + s.e.comingText(s.spaceID, s.cwdRel))}
 			if content == nil {
 				content = told
 			}
+		} else if s.moved.Load() {
+			told = withComing(content, s.e.comingText(s.spaceID, s.cwdRel))
 		}
 		// Before turn.started, for a picture can take a while to come: a cut until then leaves the message in the queue.
 		blocks, noImage = s.pictures(ctx, t, told)
@@ -236,6 +238,7 @@ func (s *session) runTurn(t *turn, content []contract.PromptContentBlock, writte
 		s.endTurn(t, "", noImage)
 		return
 	}
+	s.moved.Store(false)
 	s.tellPrompt(t, told) // the agent gets it now: a copy comes
 	stopTimer := s.turnLimit(t, ap)
 	t.began = s.e.now()

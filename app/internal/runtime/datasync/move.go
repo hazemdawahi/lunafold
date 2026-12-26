@@ -82,6 +82,9 @@ func (l *Loop) OnTransfer(_ context.Context, o contract.DataTransferOrder) (cont
 	if l.ctx == nil {
 		return contract.DataTransferResult{}, contract.NewError(contract.CodeUnavailable, "this device does not run")
 	}
+	if l.paused[m.set.SpaceID] {
+		return contract.DataTransferResult{}, contract.NewError(contract.CodeUnavailable, "the workspace is paused on this device")
+	}
 	if known := l.moves[m.id]; known != nil {
 		return contract.DataTransferResult{Whole: known.takes && known.state != contract.DataMoving && known.state != contract.DataFailed}, nil
 	}
@@ -137,6 +140,9 @@ func (l *Loop) word(m *move, state contract.DataMoveState, code contract.ErrorCo
 	}
 	m.state, m.code, m.news = state, code, true
 	m.words++
+	if m.takes && code == contract.CodeInsufficientStorage {
+		l.short, l.stale = true, true
+	}
 	if m.over() && m.cancel != nil {
 		m.cancel()
 	}
@@ -172,11 +178,24 @@ func (l *Loop) OnCancel(transferID string) {
 	l.tell()
 }
 
-// OnChanged follows deletes and moves of other devices (data-moves.md §3.6).
+// OnChanged follows deletes and moves of other devices (data-moves.md §3.6), and lets go what is an ordinary file by now.
 func (l *Loop) OnChanged(c contract.DataChanged) {
+	for _, n := range c.Sets {
+		if n.Set.DeletedAt == nil {
+			continue
+		}
+		if n.Set.Entry != nil {
+			l.ordinary(n.Set)
+		} else if _, ok := l.o.Layer.Here(n.Set.SpaceID, n.Set.Path); !ok {
+			l.o.Told(n.Set.SpaceID, []contract.DataSet{n.Set})
+		}
+	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	for _, n := range c.Sets {
+		if n.Set.Entry != nil {
+			continue
+		}
 		if n.From != "" && n.Set.DeletedAt == nil {
 			l.jobs[todo{key{n.Set.SpaceID, n.Set.Path}, opMove}] = &job{set: n.Set, from: n.From}
 		} else if n.Set.DeletedAt != nil {
@@ -186,11 +205,57 @@ func (l *Loop) OnChanged(c contract.DataChanged) {
 	l.tell()
 }
 
+// ordinary takes a record that ended since its file is an ordinary one: nothing of it is placed any more, and the file sync hears of
+// its entry. The copy here stays until that asks for it (Release).
+func (l *Loop) ordinary(set contract.DataSet) {
+	l.mu.Lock()
+	l.put(&job{set: set})
+	l.mu.Unlock()
+	l.o.Told(set.SpaceID, []contract.DataSet{set})
+}
+
+// Release is SyncData.Release: locked while something of the file goes on here.
+func (l *Loop) Release(ctx context.Context, spaceID, path string) (contract.DataStat, error) {
+	k := key{spaceID, path}
+	l.mu.Lock()
+	if l.ctx == nil || l.has(k) {
+		l.mu.Unlock()
+		return contract.DataStat{}, contract.NewError(contract.CodeLocked, "the big file is on its way here, or changes now")
+	}
+	l.putting[k] = true
+	l.mu.Unlock()
+	was, err := l.o.Layer.Release(ctx, spaceID, path)
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.replaced(k)
+	if err == nil { // what a look found there before is no change any more
+		l.pending[spaceID] = slices.DeleteFunc(slices.Clone(l.pending[spaceID]), func(c contract.DataChange) bool { return c.Path == path || c.From == path })
+		delete(l.stuck, k)
+	}
+	l.tell()
+	return was, err
+}
+
+// has reports whether something of the data set at k is said, placed or taken now, or waits for its place. l.mu is held.
+func (l *Loop) has(k key) bool {
+	for t, j := range l.jobs {
+		if t.spaceID == k.spaceID && (t.path == k.path || j.from == k.path) && !j.idle {
+			return true
+		}
+	}
+	for _, m := range l.moves {
+		if m.takes && !m.over() && m.set.SpaceID == k.spaceID && m.set.Path == k.path {
+			return true
+		}
+	}
+	return l.saying[k] || l.putting[k]
+}
+
 // Lookup is what the machine's end of the data pipe asks for a transfer (datapipe.Server.Transfer).
 func (l *Loop) Lookup(transferID string) (contract.DataTransfer, bool) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	if m := l.moves[transferID]; m != nil && !m.over() {
+	if m := l.moves[transferID]; m != nil && !m.over() && !l.paused[m.set.SpaceID] {
 		return m.order.Transfer, true
 	}
 	return contract.DataTransfer{}, false
@@ -244,10 +309,10 @@ func (l *Loop) carry(ctx context.Context, m *move) {
 	again := -1
 	for {
 		l.mu.Lock()
-		for l.costs(m) || l.again == again && (l.asleep || l.o.Clock.Now().Before(until)) {
+		for l.halts(m) || l.again == again && (l.asleep || l.o.Clock.Now().Before(until)) {
 			news, due := l.news, until
-			if l.costs(m) {
-				due = time.Time{} // when the network is another one
+			if l.halts(m) {
+				due = time.Time{} // when the network is another one, or the owner resumes
 			}
 			l.mu.Unlock()
 			if l.wait(ctx, news, due) != nil {
@@ -297,9 +362,11 @@ func (l *Loop) carry(ctx context.Context, m *move) {
 	}
 }
 
-// costs reports a transfer that does not go on over this network: it costs money, and the owner did not ask for the file. The
-// laptop sees to that by itself, since the router can be out of reach there (data-moves.md §3.5). l.mu is held.
-func (l *Loop) costs(m *move) bool { return l.facts.costly && !m.order.Asked }
+// halts reports a transfer that does not go on now: the owner paused the workspace, or this network costs money and nobody asked
+// for the file. The laptop sees to that by itself, since the router can be out of reach there (data-moves.md §3.5). l.mu is held.
+func (l *Loop) halts(m *move) bool {
+	return l.paused[m.set.SpaceID] || l.facts.costly && !m.order.Asked
+}
 
 // keepAwake keeps this laptop, which is held awake until release, from going to sleep by itself while pieces of m move
 // (data-moves.md §9).
@@ -331,8 +398,8 @@ func (l *Loop) flows(m *move) {
 	m.flowed = now
 }
 
-// What ends a Run: nothing moves, or the network costs money.
-var errStill, errCosts = errors.New("nothing moved"), errors.New("the network costs money")
+// What ends a Run: nothing moves, or it may not go on (halts).
+var errStill, errHalts = errors.New("nothing moved"), errors.New("paused, or the network costs money")
 
 // ride is one Run on a line.
 func (l *Loop) ride(ctx context.Context, ln *line, at lineOf, m *move) error {
@@ -369,7 +436,7 @@ func (l *Loop) ride(ctx context.Context, ln *line, at lineOf, m *move) error {
 	return err
 }
 
-// watch ends a Run on a network that costs money, when nobody asked for the file, and one in which nothing moves for limit, while
+// watch ends a Run that may not go on (halts), and one in which nothing moves for limit, while
 // this device's own disk is not at work. What came stays, so nothing is lost by it, and the next limit is twice as long: the other
 // side can be reading its disk for hours before it asks for a piece.
 func (l *Loop) watch(ctx context.Context, m *move, limit time.Duration, stop context.CancelCauseFunc) {
@@ -380,10 +447,10 @@ func (l *Loop) watch(ctx context.Context, m *move, limit time.Duration, stop con
 		if m.working > 0 {
 			until = now.Add(limit)
 		}
-		costs := l.costs(m)
+		halts := l.halts(m)
 		l.mu.Unlock()
-		if costs {
-			stop(errCosts)
+		if halts {
+			stop(errHalts)
 			return
 		}
 		if !now.Before(until) {

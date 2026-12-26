@@ -613,6 +613,58 @@ func TestNoCloneWithoutItsRoom(t *testing.T) {
 	}
 }
 
+// The clones count together: a program that writes over every file, in place or as a new one, never meets a disk that Lunafold's
+// copies filled (data.md §5.2). The version before stays as far as there is room for it.
+func TestTheClonesCountTogether(t *testing.T) {
+	if !clones(t) {
+		t.Skip("this disk has no clones")
+	}
+	const n = 12
+	name := func(i int) string { return fmt.Sprintf("runs/%02d.pt", i) }
+	d, disk := onSmallDisk(t, "lap-c", laptop, byClone)
+	for i := range n {
+		d.write(name(i), noise(uint64(i), 4*mib))
+	}
+	disk.others = 7 * mib // 45 MiB are free, 30 of them above the reserve
+	for i := range n {
+		d.settle(name(i), 1)
+	}
+	must(t, d.s.Tidy(ctx))
+	if got := len(d.kept()); got != 7 {
+		t.Errorf("%d of the files are kept a second time", got)
+	}
+	for i := range n / 2 {
+		if i%2 == 0 {
+			d.write(name(i), noise(uint64(100+i), 4*mib))
+		} else {
+			must(t, os.Remove(d.abs(name(i))))
+			d.write(name(i), noise(uint64(100+i), 4*mib))
+		}
+	}
+	must(t, d.s.Tidy(ctx)) // 21 MiB are free now
+	if got := len(d.kept()); got != 7 {
+		t.Errorf("%d are kept: the versions before are lost, or the disk is too full", got)
+	}
+	for i := n / 2; i < n; i++ {
+		d.write(name(i), noise(uint64(100+i), 4*mib))
+	}
+	disk.check(t, 0)
+
+	// The disk fills up for another reason: the biggest go first, and only as many as have to.
+	d, disk = onSmallDisk(t, "lap-d", laptop, byClone)
+	for i, size := range []int{2, 3, 10, 5} {
+		d.write(name(i), noise(uint64(i), size*mib))
+		d.settle(name(i), 1)
+	}
+	disk.others = 53 * mib // 12 MiB are left above the reserve
+	must(t, d.s.Tidy(ctx))
+	want := []string{d.contentOf(d.rec.sets[name(0)], "."), d.contentOf(d.rec.sets[name(1)], "."), d.contentOf(d.rec.sets[name(3)], ".")}
+	slices.Sort(want)
+	if got := d.kept(); !slices.Equal(got, want) {
+		t.Errorf("kept %v, want %v", got, want)
+	}
+}
+
 const time26h = 26 * 3600 * 1e9
 
 // Without clones, bytes that two files need are copied, and the copy counts too.

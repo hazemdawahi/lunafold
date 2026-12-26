@@ -110,6 +110,8 @@ type BlobsMissingResponse struct {
 	// Room is how many bytes uploads that can wait may still store, RoomNow those that cannot; nil from an older router.
 	Room    *int64 `json:"room,omitempty"`
 	RoomNow *int64 `json:"roomNow,omitempty"`
+	// RoomBig is what the contents of big files may still take (bigFilesPercent); nil from a router that keeps none.
+	RoomBig *int64 `json:"roomBig,omitempty"`
 }
 
 // BlobPutResponse is PUT /v1/blobs/{sha256}.

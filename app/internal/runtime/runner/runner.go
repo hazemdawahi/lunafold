@@ -525,6 +525,7 @@ func (r *runner) build(ctx context.Context, tok *tokens) error {
 	if r.env.Provider == "local" {
 		agentHome = l.Profile.Home // the local runner has no /home/luna (machine.md §5)
 	}
+	caps := []contract.Capability{contract.CapabilityACP, contract.CapabilityAgentMode, contract.CapabilityOwnerYes, contract.CapabilityPower, contract.CapabilityAgents, contract.CapabilityPorts, contract.CapabilityData}
 	var n *node.Node
 	var err error
 	n, err = node.New(node.Config{Role: contract.DeviceMachine, Version: o.Version, RouterURL: r.env.RouterURL, Components: o.Components, AgentHome: agentHome,
@@ -534,7 +535,7 @@ func (r *runner) build(ctx context.Context, tok *tokens) error {
 		SealKey: r.values.PublicKey, OnValuesChanged: r.values.Changed, MoreTrust: r.moreTrust, Ready: r.projects.ready(),
 		OnSettings:  func(contract.Settings, contract.Caps) { r.values.OwnerChanged() }, // the owner's passkeys are in by then
 		AgentLogDir: filepath.Join(r.data, "logs", "agents"), Profile: l.Profile, PathMode: &mode, ConfigDir: l.Profile.ClaudeConfigDir,
-		DataDir: r.data, Capabilities: []contract.Capability{contract.CapabilityACP, contract.CapabilityAgentMode, contract.CapabilityOwnerYes, contract.CapabilityPower, contract.CapabilityAgents, contract.CapabilityPorts},
+		DataDir: r.data, Capabilities: caps, Data: r.bigFiles(caps),
 		BackgroundOnly: o.BackgroundOnly, Power: r.report.Load, GPU: r.gpu.said.Load, Setup: r.setupState, Ports: r.watcher.List, Spaces: r.spaces, Spawn: r.spawn,
 		Values:  engine.Values{Ready: r.values.Ready, Missing: r.values.Missing},
 		Prepare: r.versions.Prepare, AcceptWelcome: func(w contract.DeviceWelcomeMsg) bool { return r.acceptWelcome(n, w) },

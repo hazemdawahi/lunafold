@@ -82,6 +82,8 @@
     Waiting for build-box in your hub. This
     takes about 1 min
   ✓ build-box is connected to your hub.
+    Getting build-box ready for big files, a few
+    seconds
 
   Sign in to Claude on build-box
     (the agent's own sign-in)

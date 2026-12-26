@@ -72,6 +72,8 @@ const STATES: [name: string, over: Partial<MachinePower>, want: PowerCard][] = [
   ["off at home", { state: "off", can: START, provider: "home" }, { line: OFF, button: start } as PowerCard],
   ["off, files wait on it", { state: "off", can: START, provider: "home", left: { files: 3, bytes: 9 } },
     { line: OFF, button: start, note: "3 files wait on it for its next start." } as PowerCard],
+  ["off, one file with a name waits on it", { state: "off", can: START, provider: "home", left: { files: 1, bytes: 9, names: ["demo/checkpoints/final.pt"] } },
+    { line: OFF, button: start, note: "demo/checkpoints/final.pt waits on it for its next start." } as PowerCard],
   ["off, one file waits on it", { state: "off", can: START, provider: "home", left: { files: 1, bytes: 9 } },
     { line: OFF, button: start, note: "1 file waits on it for its next start." } as PowerCard],
   ["off, a whole folder waits on it", { state: "off", can: START, provider: "home", left: { files: 2, bytes: 9, names: ["demo/", "shop/a.md"], digest: "d1" } },

@@ -1,0 +1,23 @@
+{
+  "files": [
+    {
+      "spaceId": "spc_01m4ct3ve8hmpcbsmmqz5y9jyz",
+      "path": "train/runs/last.pt",
+      "size": 12000000000,
+      "coming": true
+    },
+    {
+      "spaceId": "spc_01m4ct3ve8hmpcbsmmqz5y9jyz",
+      "path": "train/runs/best.pt",
+      "size": 11000000000,
+      "why": "asleep",
+      "device": "dev_01m2h6rpe8nq3q1hhw4qwhkr9d"
+    },
+    {
+      "spaceId": "spc_01m4ct3ve8hmpcbsmmqz5y9jyz",
+      "path": "train/data/made-here.bin",
+      "size": 100000000
+    }
+  ],
+  "more": true
+}

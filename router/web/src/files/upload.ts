@@ -121,6 +121,8 @@ export interface ConflictInfo {
   path: string;
   expected: Base;
   current: Entry | null;
+  /** A big file is there (data-moves.md §4.5). */
+  data?: true;
 }
 
 export function conflictsOf(e: unknown): ConflictInfo[] {
@@ -153,6 +155,8 @@ function changePath(change: Change): string {
 
 /** A change a `409 conflict` reports, whose intended result is what the router already has (CR-39). */
 export function isCurrentPerConflict(change: Change, current: Entry | null): boolean {
+  // The hub's entry of a big file is what the file was before: it says nothing about what is there.
+  if (current?.data) return false;
   if (change.op === "put") return !!current && current.kind === change.kind && current.contentId === change.contentId;
   if (change.op === "delete") return current === null;
   return false;

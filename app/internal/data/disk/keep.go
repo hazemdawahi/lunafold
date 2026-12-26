@@ -89,8 +89,8 @@ func readPiece(f *os.File, off int64, buf []byte) (hash string, isHole bool, err
 	return contract.SHA256Hex(buf), false, nil
 }
 
-// hashFile reads a file of size bytes in the pieces of data.md §3.
-func hashFile(ctx context.Context, f *os.File, size int64) ([]contract.Chunk, error) {
+// hashFile reads a file of size bytes in the pieces of data.md §3. said hears of each; nil: nobody.
+func hashFile(ctx context.Context, f *os.File, size int64, said func(bytes int64)) ([]contract.Chunk, error) {
 	buf := make([]byte, contract.DataPieceSize(size, 0))
 	var out []contract.Chunk
 	for n, off := int64(0), int64(0); off < size; n++ {
@@ -103,7 +103,9 @@ func hashFile(ctx context.Context, f *os.File, size int64) ([]contract.Chunk, er
 			return nil, err
 		}
 		out = append(out, contract.Chunk{SHA256: hash, Size: k})
-		off += k
+		if off += k; said != nil {
+			said(k)
+		}
 	}
 	return out, nil
 }
@@ -119,7 +121,7 @@ func contentOf(ctx context.Context, p string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	pieces, err := hashFile(ctx, f, st.Size)
+	pieces, err := hashFile(ctx, f, st.Size, nil)
 	return contract.ContentID(pieces), err
 }
 
@@ -174,7 +176,7 @@ func (s *Store) Keep(ctx context.Context, spaceID, path string) (out contract.Da
 			return out, st, err
 		}
 	}
-	pieces, err := hashFile(ctx, read, st.Size)
+	pieces, err := hashFile(ctx, read, st.Size, s.o.Read)
 	if err == nil && !isClone {
 		err = unchanged(read)
 	}
@@ -201,18 +203,30 @@ func (s *Store) Keep(ctx context.Context, spaceID, path string) (out contract.Da
 	if stays && exists(sp.f.kept(id)) {
 		return out, st, nil
 	}
+	if isClone && !exists(sp.f.kept(id)) {
+		s.shares(sp.f, st.Size)
+	}
 	return out, st, s.do("keep", path, func() error { return os.Rename(second, sp.f.shelf(id)) })
+}
+
+// shares notes a clone that shares its bytes with a file in place.
+func (s *Store) shares(f *folder, size int64) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.twice[f.path] += size
 }
 
 // affords reports whether a file of size bytes that is in place may be kept a second time in f. A link takes no room. A clone
 // takes all of it once a program writes over the file in place: it stays only where the disk has that much above its reserve,
-// or the program would meet a full disk for Lunafold's copy (data.md §5.2).
+// beside what all others of f can take, or the program would meet a full disk for Lunafold's copy (data.md §5.2).
 func (s *Store) affords(f *folder, size int64) (bool, error) {
 	if f.by != byClone {
 		return f.by == byLink, nil
 	}
 	free, total, err := s.disk(f.path)
-	return free-contract.DiskReserve(total) >= size, err
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return free-contract.DiskReserve(total)-s.twice[f.path] >= size, err
 }
 
 // have reports whether the data folder holds the bytes of file. A clone never changes, but a link does when a program writes

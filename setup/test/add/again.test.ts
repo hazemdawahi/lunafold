@@ -205,6 +205,31 @@ describe("the server's key for the .env values", () => {
   });
 });
 
+// data-moves.md §10: every add leaves the way open, also of a server that came in with an earlier version.
+describe("the way for big files", () => {
+  const STAY = "Big files stay on the computer they are on: this server is reached through another one.";
+  it("is opened over the add's own connection, and again where nothing else is missing", async () => {
+    const w = world(ways[0] as Way);
+    expect(await w.add(), w.drawn(80)).toBe(0);
+    const once = `sam@build-box ${w.hub.server?.deviceId} ${w.trustSockets[0]}`;
+    expect(w.dataWays).toEqual([once]);
+    expect(await w.add()).toBe(0);
+    expect(w.lines().at(-1)).toContain("nothing is missing.");
+    expect(w.dataWays).toHaveLength(2);
+    expect(w.text()).not.toContain("Big files stay");
+  });
+
+  it("stops no add where there is none, and one line says so for a server behind another one", async () => {
+    for (const why of ["jump", "older", "unreached", "failed"]) {
+      const w = world(ways[0] as Way);
+      w.dataWay = why;
+      expect(await w.add(), w.drawn(80)).toBe(0);
+      expect(w.text().split(STAY), why).toHaveLength(why === "jump" ? 2 : 1);
+      expect(w.record.own?.signIn).toBe("confirmed");
+    }
+  });
+});
+
 describe("the server that the hub shows", () => {
   const other = { deviceId: "dev_9", name: "build-box", state: "ready" as const };
 

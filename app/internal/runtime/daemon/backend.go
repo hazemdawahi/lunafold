@@ -104,7 +104,7 @@ func (b *backend) Flush(ctx context.Context, ns *string) (map[string]int64, erro
 func (b *backend) Pause(_ context.Context, id *string, until time.Time) error {
 	ids, err := b.targets(id)
 	for _, s := range ids {
-		b.d.Node.Syncer.Pause(s, string(contract.SyncPauseUser), until)
+		b.d.Node.Pause(s, string(contract.SyncPauseUser), until)
 	}
 	b.d.watch.notify()
 	return err
@@ -113,7 +113,7 @@ func (b *backend) Pause(_ context.Context, id *string, until time.Time) error {
 func (b *backend) Resume(_ context.Context, id *string) error {
 	ids, err := b.targets(id)
 	for _, s := range ids {
-		b.d.Node.Syncer.Resume(s)
+		b.d.Node.Resume(s)
 	}
 	b.d.watch.notify()
 	return err

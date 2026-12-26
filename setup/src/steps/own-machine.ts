@@ -9,6 +9,7 @@ import { SetupError } from "../errors.ts";
 import { devInstallInstructions, type Installer, oneLiner, sshInstallStream } from "../lib/remote-script.ts";
 import { sha256Hex } from "../lib/tokens.ts";
 import { fmtTime, machineImage, need, routerFor, serverName } from "./common.ts";
+import { bigFilesKey } from "./data-key.ts";
 import { serverPower } from "./server-power.ts";
 
 /** The packaged copy (`assets/deploy/install.sh`), or the checkout's in dev mode. */
@@ -127,14 +128,17 @@ export async function ownMachine(ctx: Ctx): Promise<void> {
 /**
  * Says so, and has this computer read the server's key over the SSH that just worked: it then seals the owner's .env
  * values for a key that the router had no part in (values.md §3.3). Without it the owner's yes vouches for the key, so
- * a failure stops nothing.
+ * a failure stops nothing. Then the server gets the key for big files.
  */
 async function isOnline(ctx: Ctx, says: string): Promise<void> {
   const { io, state, paths } = ctx;
   io.out.success(says);
   const { mode, host } = need(state.own, "own machine settings");
-  if (mode !== "ssh" || host === undefined || (await io.lunafold.valuesTrust(paths.bin, host))) return;
-  io.out.info(`This computer could not read the key of ${serverName(host)}, which it seals your .env values for. To try again: \`lunafold values trust --ssh ${host}\`.`);
+  if (mode !== "ssh" || host === undefined) return;
+  if (!(await io.lunafold.valuesTrust(paths.bin, host))) {
+    io.out.info(`This computer could not read the key of ${serverName(host)}, which it seals your .env values for. To try again: \`lunafold values trust --ssh ${host}\`.`);
+  }
+  await bigFilesKey(ctx, "installed");
 }
 
 /** machine.md §6 upgrade: install.sh again with only `--image`; no secret travels. */
@@ -142,7 +146,7 @@ async function upgradeOwnMachine(ctx: Ctx): Promise<void> {
   const { io, state } = ctx;
   const own = need(state.own, "own machine settings");
   const image = machineImage(ctx);
-  if (own.image === image && own.onlineAt !== undefined) return;
+  if (own.image === image && own.onlineAt !== undefined) return bigFilesKey(ctx, "missing");
   const power = await powerOf(ctx);
   if (power !== null) {
     const name = own.host !== undefined ? serverName(own.host) : (state.machine?.name ?? "Your server");

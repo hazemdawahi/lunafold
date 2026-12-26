@@ -23,7 +23,7 @@ func newDataSpace(t *testing.T) *dataSpace {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return &dataSpace{t: t, root: root, o: DataTreeOptions{Root: root}}
+	return &dataSpace{t: t, root: root, o: DataTreeOptions{Root: root, Leaves: func(string, int64) bool { return true }}}
 }
 
 func (d *dataSpace) path(rel string) string { return filepath.Join(d.root, filepath.FromSlash(rel)) }

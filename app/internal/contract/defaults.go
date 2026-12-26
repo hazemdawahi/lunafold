@@ -211,6 +211,7 @@ const (
 	MassDeleteWindowMs            = 600000
 	MassChangeWindowMs            = 600000
 	StorageBudgetBytes            = 9000000000
+	BigFilesPercent               = 50
 	StorageBudgetOldBytes         = 107374182400
 	StorageWarnPercent            = 80
 	AppPasswordDailyUploadBytes   = 5368709120
@@ -524,7 +525,7 @@ const (
 	HostPiecesMax           = 100
 	// Added by big files (DECISIONS.md §51).
 	DataMinBytes        = 67108864
-	DataPackMinFiles    = 1000
+	DataPackMinFiles    = 20
 	DataSettleMs        = 120000
 	DataBatchBytes      = 67108864
 	DataBatchPieces     = 4096
@@ -540,13 +541,17 @@ const (
 	DataSayMax                   = 100
 	DataAnswerMs                 = 10000
 	DataProgressMs               = 30000
+	DataPlanEveryMs              = 1000
 	DataStandstillMs             = 600000
 	DataLookAfterEventMs         = 120000
 	DataLookEveryMs              = 3600000
 	DataRetryMs                  = 60000
 	DataRetryMaxMs               = 3600000
 	DataResendMinMs              = 86400000
+	DataRefusedKeyMs             = 86400000
+	DataResultsDayBytes          = 1073741824
 	DataAutoOutboundMonthlyBytes = 107374182400
+	DataOutboundKeptPercent      = 20
 	DataSpeedWindowMs            = 300000
 	DataViewMax                  = 1000
 	DataVersionMax               = 1000000000
@@ -554,6 +559,8 @@ const (
 	DataLogMaxRows               = 100
 	DataDeletedMax               = 10000
 	DataMovedToMax               = 10
+	DataLeftMax                  = 20
+	DataUseMaxMs                 = 10000
 	DataSaveAfterMs              = 5000
 	DataOutSaveBytes             = 4294967296
 	DataEndedMax                 = 200
@@ -1041,6 +1048,7 @@ var Defaults = map[string]any{
 	"massDeleteWindowMs":            int64(MassDeleteWindowMs),
 	"massChangeWindowMs":            int64(MassChangeWindowMs),
 	"storageBudgetBytes":            int64(StorageBudgetBytes),
+	"bigFilesPercent":               int64(BigFilesPercent),
 	"storageBudgetOldBytes":         int64(StorageBudgetOldBytes),
 	"storageWarnPercent":            int64(StorageWarnPercent),
 	"appPasswordDailyUploadBytes":   int64(AppPasswordDailyUploadBytes),
@@ -1354,13 +1362,17 @@ var Defaults = map[string]any{
 	"dataSayMax":                   int64(DataSayMax),
 	"dataAnswerMs":                 int64(DataAnswerMs),
 	"dataProgressMs":               int64(DataProgressMs),
+	"dataPlanEveryMs":              int64(DataPlanEveryMs),
 	"dataStandstillMs":             int64(DataStandstillMs),
 	"dataLookAfterEventMs":         int64(DataLookAfterEventMs),
 	"dataLookEveryMs":              int64(DataLookEveryMs),
+	"dataRefusedKeyMs":             int64(DataRefusedKeyMs),
 	"dataRetryMs":                  int64(DataRetryMs),
 	"dataRetryMaxMs":               int64(DataRetryMaxMs),
 	"dataResendMinMs":              int64(DataResendMinMs),
+	"dataResultsDayBytes":          int64(DataResultsDayBytes),
 	"dataAutoOutboundMonthlyBytes": int64(DataAutoOutboundMonthlyBytes),
+	"dataOutboundKeptPercent":      int64(DataOutboundKeptPercent),
 	"dataSpeedWindowMs":            int64(DataSpeedWindowMs),
 	"dataViewMax":                  int64(DataViewMax),
 	"dataVersionMax":               int64(DataVersionMax),
@@ -1368,6 +1380,8 @@ var Defaults = map[string]any{
 	"dataLogMaxRows":               int64(DataLogMaxRows),
 	"dataDeletedMax":               int64(DataDeletedMax),
 	"dataMovedToMax":               int64(DataMovedToMax),
+	"dataLeftMax":                  int64(DataLeftMax),
+	"dataUseMaxMs":                 int64(DataUseMaxMs),
 	"dataSaveAfterMs":              int64(DataSaveAfterMs),
 	"dataOutSaveBytes":             int64(DataOutSaveBytes),
 	"dataEndedMax":                 int64(DataEndedMax),

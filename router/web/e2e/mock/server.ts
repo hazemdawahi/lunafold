@@ -5,6 +5,7 @@ import { OWNER_YES_MODES } from "../../src/contract.ts";
 import { addsRoutes, newServer } from "./adds.ts";
 import { addedAgents, agentOn, agentsRoutes, endChanges, type Ending } from "./agents.ts";
 import { authRoutes, COOKIE, createWebSession, reqSession } from "./auth.ts";
+import { bigFilesRoutes, setBigFiles } from "./bigFiles.ts";
 import { later, stopTimers } from "./clock.ts";
 import { seedDemo } from "./demo.ts";
 import { filesRoutes, remoteWrite } from "./files.ts";
@@ -136,6 +137,7 @@ async function api(req: IncomingMessage, res: ServerResponse, url: URL): Promise
     const out: Out | null =
       authRoutes(state, r, ws, viewers) ??
       filesRoutes(state, r, ws, viewers) ??
+      bigFilesRoutes(state, r, viewers) ??
       projectsRoutes(state, r, viewers) ??
       valuesRoutes(state, r, ws) ??
       agentsRoutes(state, r, ws, viewers) ??
@@ -275,6 +277,11 @@ async function control(req: IncomingMessage, res: ServerResponse, url: URL): Pro
       // A server of the owner's own, and how far its Stop or Start is (mock/power.ts); `null` for a hub that knows nothing of it.
       setPower(state, body.power as never, (on, s, patch) => sessionChanged(on, viewers, s, patch));
       serverIsBack(state, viewers);
+      viewers.statusChanged(currentStatus(state));
+      return reply(null);
+    case "/__mock/big-files":
+      // Where the big files of a workspace are and what comes (mock/bigFiles.ts); `{older: true}` for a hub without them.
+      setBigFiles(state, viewers, body as never);
       viewers.statusChanged(currentStatus(state));
       return reply(null);
     case "/__mock/push":

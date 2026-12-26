@@ -160,6 +160,7 @@ type engine struct {
 	putOffN  int64
 
 	firstCopies
+	dataHand
 	truth
 
 	downloaded atomic.Int64
@@ -211,6 +212,7 @@ func newEngine(s *Syncer, ns, root string) *engine {
 	e.upRules = &ruleView{e: e, own: true}
 	e.downRules = &ruleView{e: e}
 	e.left, e.busy, e.wentUp = map[string]bool{}, map[string]bool{}, map[string]time.Time{}
+	e.dataHand = newDataHand()
 	e.ruleLooks, e.onWay = map[string]ruleLook{}, map[origin]map[string]ruleLook{}
 	return e
 }
@@ -336,7 +338,9 @@ func (e *engine) init() {
 		recs, former, meta = map[string]*record{}, nil, spaceMeta{}
 		e.metaDirty = true
 	}
+	e.recMu.Lock()
 	e.recs, e.meta = recs, meta
+	e.recMu.Unlock()
 	if e.meta.Materialized && e.meta.First == nil {
 		e.meta.First, e.metaDirty = map[string]bool{}, true // from before D-806: the router has every project with a record
 	}
@@ -344,6 +348,7 @@ func (e *engine) init() {
 		e.former[p] = formerRecord{record: r}
 	}
 	maps.Copy(e.refetch, meta.Refetch)
+	maps.Copy(e.frees, meta.Frees)
 	e.restoreSkipped()
 	e.feedPos = meta.Applied
 	head := max(meta.Head, meta.Applied)
@@ -531,6 +536,7 @@ func (e *engine) step(ctx context.Context, kind stepKind) error {
 		e.fullDue = true
 	}
 	e.setPulled(false)
+	e.askData()
 	if err := e.ensureRoot(); err != nil {
 		return err
 	}
@@ -570,6 +576,9 @@ func (e *engine) step(ctx context.Context, kind stepKind) error {
 	}
 	if kind == stepPull {
 		return nil
+	}
+	if err := e.dataRound(ctx); err != nil {
+		return err
 	}
 	if e.welcomeScan {
 		if !e.s.id.known() {
@@ -717,6 +726,16 @@ func (e *engine) notify(rel []string, all bool) {
 	}
 	e.mu.Unlock()
 	e.signal()
+	if d := e.s.deps.Data; d != nil {
+		var paths []string // none: anything
+		if !all {
+			paths = make([]string, len(rel))
+			for i, p := range rel {
+				paths[i] = nfc(p)
+			}
+		}
+		d.Changed(e.ns, paths)
+	}
 }
 
 // noteDirty notes the watcher's paths (all: everything) at now; the caller holds mu.
@@ -790,6 +809,7 @@ func (e *engine) nextWake() time.Time {
 	consider(e.refusedDue())
 	consider(e.rescanAt)
 	consider(e.firstWake())
+	consider(e.homeWake())
 	e.mu.Lock()
 	if len(e.dirty) > 0 || e.dirtyAll {
 		consider(e.debounceAt)
@@ -924,7 +944,9 @@ func (e *engine) setRec(p string, r *record) {
 	} else if old := e.recs[p]; r.GitOwn == nil && old != nil {
 		r.GitOwn = old.GitOwn
 	}
+	e.recMu.Lock()
 	e.recs[p] = r
+	e.recMu.Unlock()
 	e.dirtyRecs[p] = true
 	e.waitChanged(p, r)
 	if r.observed() && r.remote() { // the disk is as the router has it
@@ -938,7 +960,9 @@ func (e *engine) setRec(p string, r *record) {
 func (e *engine) delRec(p string) {
 	if r, ok := e.recs[p]; ok {
 		e.keepFormer(p, r)
+		e.recMu.Lock()
 		delete(e.recs, p)
+		e.recMu.Unlock()
 		e.dirtyRecs[p] = true
 		e.clearWarn(contract.WarnConflictBranch, p) // a kept git branch that is gone (warnBranch)
 		e.clearWarn(contract.WarnGitdirOutsideSpace, p)
@@ -964,6 +988,7 @@ func (e *engine) delTree(p string) {
 
 // persist writes changed records and the meta in one transaction.
 func (e *engine) persist() {
+	e.shareOwnRules()
 	e.mu.Lock()
 	applied, head := e.applied, e.head
 	e.mu.Unlock()
@@ -983,6 +1008,9 @@ func (e *engine) persist() {
 	}
 	if !maps.Equal(refetch, e.meta.Refetch) {
 		e.meta.Refetch, e.metaDirty = refetch, true
+	}
+	if !maps.Equal(e.frees, e.meta.Frees) {
+		e.meta.Frees, e.metaDirty = maps.Clone(e.frees), true
 	}
 	if len(e.dirtyRecs) == 0 && len(e.dirtyFormer) == 0 && !e.metaDirty {
 		return

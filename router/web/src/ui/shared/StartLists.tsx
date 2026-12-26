@@ -9,6 +9,7 @@ import { useStore } from "../../state/store.ts";
 import { RemoteText } from "../../render/remoteText.tsx";
 import { navigate } from "../router.ts";
 import { PickRow } from "./PickRow.tsx";
+import { usePickHint } from "./BigWords.tsx";
 import { AgentOptions, MachineOptions, ModelOptions, noteBeside } from "./PickLists.tsx";
 
 // What the next session in a folder can start with (Choices.tsx): the same lists as an open session has, and a tap is a
@@ -37,11 +38,13 @@ export function StartAgents({ at }: At) {
 export function StartMachines({ at }: At) {
   const start = useStartWith(at);
   const projects = useProjects();
+  const machines = useMachines();
+  const hint = usePickHint(at?.spaceId ?? null, at?.cwd ?? "", machines);
   return (
     <MachineOptions
-      options={useMachines().map((m) => {
+      options={machines.map((m) => {
         const { can, why } = canStartOn(m, start.agent);
-        return { m, current: m.id === start.machine?.id, pick: can ? () => pickNext(at, projects, { deviceId: m.id }) : null, line: startsFirst(start.agent, m) ?? why };
+        return { m, current: m.id === start.machine?.id, pick: can ? () => pickNext(at, projects, { deviceId: m.id }) : null, line: startsFirst(start.agent, m) ?? why, hint: hint(m) };
       })}
     />
   );

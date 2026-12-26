@@ -966,6 +966,28 @@ describe("uninstall", () => {
     expect([...w.fs.files.keys()].some((k) => k.startsWith(`${HOME}/.lunafold`))).toBe(false);
   });
 
+  // data.md §5.1
+  it("takes its folder for big files on another disk with --purge, names it before, and leaves another computer's there", async () => {
+    const w = new World();
+    await w.init();
+    const config = JSON.parse(Buffer.from(w.fs.files.get(`${HOME}/.lunafold/config.json`)!.data).toString()) as { deviceId: string; spaces: object[] };
+    config.spaces.push({ spaceId: "spc_01jzx5k8q2w3e4r5t6y7v8b9m1", path: "/Volumes/Big/dev", name: "dev" }, { spaceId: "spc_01jzx5k8q2w3e4r5t6y7v8b9m2", path: "/Volumes/Two/a/dev", name: "two" });
+    w.fs.writeSync(`${HOME}/.lunafold/config.json`, JSON.stringify(config), 0o600);
+    const mine = [`/Volumes/Big/.lunafold-data/${config.deviceId}/keep/1`, `/Volumes/Two/a/dev/.lunafold-tmp-data/${config.deviceId}/keep/2`];
+    const others = ["/Volumes/Big/.lunafold-data/dev_01jzx5k8q2w3e4r5t6y7v8b9m9/keep/3", "/Volumes/Big/dev/train/data/a.bin"];
+    for (const p of [...mine, ...others]) w.fs.writeSync(p, "bytes");
+    w.prompt.on(/^Remove /, true);
+    await w.uninstall();
+    for (const p of [...mine, ...others]) expect(w.fs.files.has(p), p).toBe(true);
+    expect(w.prompt.asked.at(-1)).not.toContain("/Volumes");
+    await w.uninstall(["--purge"]);
+    expect(w.prompt.asked.at(-1)).toContain("and all of ~/.lunafold, /Volumes/Big/.lunafold-data, /Volumes/Two/a/dev/.lunafold-tmp-data? Your folder and your hub stay.");
+    for (const p of mine) expect(w.fs.files.has(p), p).toBe(false);
+    for (const p of others) expect(w.fs.files.has(p), p).toBe(true);
+    expect(w.fs.isDir("/Volumes/Two/a/dev/.lunafold-tmp-data")).toBe(false);
+    expect(w.output()).toContain("Removed /Volumes/Big/.lunafold-data, where Lunafold kept big files.");
+  });
+
   it("names in the account only what the record says is there", async () => {
     const w = new World();
     w.prompt.on(/^Remove /, true);

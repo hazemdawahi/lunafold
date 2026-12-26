@@ -73,6 +73,7 @@ export async function parseCommitRequest(body: unknown): Promise<CommitRequest> 
           if (c["neverSyncOverride"] !== true) throw bad(`${f}.neverSyncOverride`, "only_true");
           change["neverSyncOverride"] = true;
         }
+        if (c["fromData"] !== undefined) change["fromData"] = int(c["fromData"], `${f}.fromData`, 1);
         if (c["bytesFrom"] !== undefined) {
           if (typeof c["bytesFrom"] !== "string" || !WRITER_ID.test(c["bytesFrom"])) throw bad(`${f}.bytesFrom`, "format");
           change["bytesFrom"] = c["bytesFrom"];
@@ -107,6 +108,7 @@ export async function parseCommitRequest(body: unknown): Promise<CommitRequest> 
       }
       case "mkdir": {
         const change: Change = { op: "mkdir", path: path(c["path"], `${f}.path`), base: base(c["base"], `${f}.base`, false)!, mtimeMs: int(c["mtimeMs"], `${f}.mtimeMs`, -8.64e15) };
+        if (c["fromData"] !== undefined) change.fromData = int(c["fromData"], `${f}.fromData`, 1);
         if (c["movedFrom"] !== undefined) change.movedFrom = path(c["movedFrom"], `${f}.movedFrom`);
         else if (c["movedFromVersion"] !== undefined || c["seenSeq"] !== undefined) throw bad(`${f}.movedFrom`, "required");
         if (c["movedFromVersion"] !== undefined) change.movedFromVersion = int(c["movedFromVersion"], `${f}.movedFromVersion`, 1);

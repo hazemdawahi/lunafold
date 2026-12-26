@@ -4,14 +4,16 @@ Implemented by: A1 (`app/internal/data/`, its disk side in `app/internal/data/di
 `app/internal/runtime/datapipe/`, who uses a file in `app/internal/data/inuse/`). Shapes: `contracts/schema/data.json`.
 Limits are config.md §9 names. Decisions: DECISIONS.md §51.
 
-**Not switched on.** Only tests call the code of this file. Until the router keeps records of data sets (§7), every file
-syncs, or stays on its device, as state.md and files-api.md say, `maxFileBytes` included.
+Who hears of a data set and who gets it is data-moves.md. A device without the capability `data`, or at a router without it,
+has no data sets: every file syncs there, or stays on its device, as state.md and files-api.md say, `maxFileBytes`
+included.
 
 ## 1. Goal and words
 
 A file's size never decides whether it reaches the device where the work is. Ordinary files go through the router, with
-their history. Big files are **data**: they get versions of their own and move between devices in pieces, by any path
-that works. No size limit but the disk, and no disk is filled for it.
+their history. **What the router can carry, it carries:** then every computer gets the file, also from one that is off by
+now. What it cannot carry is **data**, the big files: they get versions of their own and move between devices in pieces, by
+any path that works. No size limit but the disk, and no disk is filled for it.
 
 | Word | Meaning |
 |---|---|
@@ -32,14 +34,18 @@ that works. No size limit but the disk, and no disk is filled for it.
 | 1 | on the never-synced list (state.md §10.3), also under a laptop's override; or left out by a built-in default, a `.lunafoldignore` or the list of git's own files (state.md §10.1, §10.2, §12) | never data: state.md decides |
 | 2 | in Git LFS's store, under the name Git LFS gives it: `.git/lfs/objects/<2>/<2>/<64 hex digits>` | data |
 | 3 | any other in `.git/`; in `.lunafold/`; protected (state.md §10.4); one of an agent's files in a project, such as `CLAUDE.md` or `AGENTS.md` (`projectFiles` of any profile, agent-profiles.md §2); or one that steers git or the sync by its name: `.gitignore`, `.gitattributes`, `.lunafoldignore` | ordinary; a pack of git's, `.git/objects/pack/pack-<hash>.<ext>`, over `maxFileBytes`: data a session needs |
-| 4 | tracked by git, and `.gitattributes` gives it `filter=lfs` | data |
+| 4 | tracked by git, and `.gitattributes` gives it `filter=lfs` | data when it is over `maxFileBytes`, or the router has no room for it, or it is data already; else ordinary |
 | 5 | tracked by git, over `maxFileBytes` | data a session needs |
 | 6 | tracked by git, any other; and any file of a repository whose index the device cannot read for certain | ordinary |
-| 7 | ignored by git, in a data folder; or ignored by git, a weights file over `singleChunkMaxBytes` | data |
+| 7 | ignored by git, in a data folder or a weights file over `singleChunkMaxBytes`, and its name is no private one | data |
 | 8 | ignored by git, any other | stays on its device |
-| 9 | of `dataMinBytes` or more; or a weights file over `singleChunkMaxBytes`; or already data | data |
+| 9 | over `maxFileBytes`; or already data; or of `dataMinBytes` or more, or a weights file over `singleChunkMaxBytes`, when the router has no room for it | data |
 | 10 | any other | ordinary |
 
+- **The router has no room for a file** when its missing contents, with `blobOverheadBytes` for each, are more than the
+  router's `roomBig` (files-api.md §5). The file sync asks and decides that, and the data layer takes its word. While the router
+  does not answer, such a file waits and nobody says anything of it. A router that tells no `roomBig` has the room. A file
+  that did not fit is asked for again (data-moves.md §4.5).
 - **Tracked** means in git's index, with skip-worktree and intent-to-add entries. The device reads the index file itself
   and never runs git, which can run a program that the repository names. It is not certain of an index with a version or
   a required extension it does not know, a split index, a checksum that does not fit, a name over `pathMaxBytes`, or more
@@ -48,6 +54,9 @@ that works. No size limit but the disk, and no disk is filled for it.
   of it, and nothing of it counts as deleted.
 - **Ignored by git** means excluded by step 2 of state.md §10.1 and not brought back by steps 3 and 4. A laptop reads
   its own copy of the rule files, as for uploads (state.md §10.1): a rule another writer changed sends nothing new out.
+- **A file that git tracks while a rule file ignores it** (`git add -f`) is ordinary by row 6. The file sync goes by the
+  rule file alone (state.md §10.1), so such a file stays on its device. Only one over `maxFileBytes` in a data folder, or a
+  weights file, is data (row 5).
 - **Git's index alone sends nothing out.** Rows 4 and 5 make data of a file that git ignores only when row 7 fits it too.
   Every writer can change `.git/index` and `.gitattributes`.
 - **A Git LFS pointer is not the file.** A file of row 4 with less than 1,024 bytes that starts as a pointer does
@@ -58,8 +67,17 @@ that works. No size limit but the disk, and no disk is filled for it.
   folder of that name, so what is in there stays. So does what is in `bin/`, `build/`, `coverage/`, `dist/`, `env/`,
   `obj/`, `out/` or `target/`, whatever its names and sizes. Below a folder that is entered this way every file counts as
   ignored, and a repository cloned there is plain data without its `.git`.
-- **Data that is not data any more was not deleted:** git tracks it now, a rule leaves it out, or a symlink has its place.
-  The device names it and says nothing of it, and its line stays in a pack, until the file sync has the file (§7).
+- **A private name** is one of the list `private` of `contracts/examples/state/PathRules.json` without `privateExceptions`,
+  such as `*.env`, `token.json`, `credentials` or `cookies.sqlite`, for the file or a folder above it, compared as state.md §10.3
+  compares the never-synced list. So is a backup of such a file (`token.json.bak`). Git's line may be there to keep it
+  private, so row 7 does not fit it, and it stays on its device by row 8. Where git ignores nothing, the name says nothing.
+- **Data that is not data any more was not deleted:** git tracks it now, a rule leaves it out, or a symlink or an ordinary folder has
+  its place. The device names it and says nothing of it. When git tracks it, its line stays in a pack until the file sync has
+  the file (data-moves.md §4.5).
+- **What the owner leaves out of a pack goes at once.** A file that row 1 fits now, such as by a new line in
+  `.lunafoldignore`, is not in the pack's next version, which the device says without waiting for anything else. The file
+  here stays where it is, and so does the one on a computer that has the rule too. A server moves its copy to the trash. When all
+  files of a pack are left out, nothing is said, and every device keeps what it has.
 - **Symlinks are never data and never followed:** neither the link nor what is behind it moves.
 - **A session needs** a file that git there must see, so a new holder waits for it (handoff.md §2.2 A2). It waits for no
   other data.
@@ -90,16 +108,33 @@ A **weights file** ends in `.pt`, `.pth`, `.ckpt`, `.safetensors`, `.bin`, `.ggu
 - Nothing flips at a limit. A folder that is a pack stays one while it has a small file of the pack, a small file keeps
   a data set of its own once it has one, and a file that is data stays data when it shrinks, until git tracks it or row
   1 fits.
-- A small file that grows big leaves the pack and becomes a data set of its own. Each file belongs to one data set at a
-  time, and a device compares it with its own record of that path, whichever data set the record is from.
+- A small file that grows big leaves the pack and becomes a data set of its own. A device compares a file with its own
+  record of that path, whichever data set the record is from.
+- **One path can be in a pack and alone:** two devices had the folder before they met, or a file grew on a server, which
+  takes no line out of a pack (§4.3). The file's own data set counts then, and no pack touches a file that has one. The
+  device whose program wrote the pack's file keeps that one beside the other as a conflict copy, when their bytes differ.
+  The others only have a copy of it, and replace that.
+- Such a line leaves the pack where a file that goes from it counts (§4.3): with the next version of the device that
+  wrote the file, once it has the other one, or of a laptop on which the file's own data set is deleted, renamed or given
+  back to the file sync. A device that did not get that data set before has its file in the trash then. Every other
+  version keeps the line. The pack stays on a device that has each of its files as a data set of its own.
+- A small file that a program deleted where that counts for nobody else (§4.3) is its own data set again when it is written
+  again, also in the folder of a pack.
 
 ### 2.4 When a change counts
 
 A data file is **settled** when no program has it open for writing (§5.7) and its size and time have not changed for
 `dataSettleMs`. Its time alone can say that, but not for a small file that is new in a data folder and older than the
 device's last look: it can be the first one of an archive that is being unpacked, so it has to look the same for
-`dataSettleMs`. A file that is missing counts as deleted after it was missing that long.
+`dataSettleMs`. A file that is missing counts as deleted after it was missing that long. When nobody can say which programs have it
+open, its size and time decide alone.
 
+- **The next look** comes when the youngest file that a look found has rested long enough, not a whole `dataSettleMs`
+  after it.
+- **A look now** takes each file as it is, whatever its age, such as before a server stops. One that a program has open for
+  writing still waits.
+- `changedAt` of a change is the time of the file itself, of a pack the youngest one of what is new in it, and never later than
+  the look. It says which result is the newest (data-moves.md §3.2).
 - The next version of a pack takes what is settled. A file that is not keeps the line it had, and a new one is left out
   until it is. So a log that a training keeps open for a week holds back no other result.
 - A pack in a folder with an input name (§2.2) waits for all of its files, since half a dataset is of no use. A file that
@@ -124,7 +159,9 @@ acba25512100f80b56fc3ccd14c65be55d94800cda77585c5f41a887e398f9be 3
 - Files are in the byte order of their paths, each path once. A path is relative to the pack's folder, or `.` for a data
   set that is one file, so a data set that is moved keeps its manifest. Names are the disk's own: state.md §5.1 holds
   for them but not its NFC rule, since a program looks a dataset's file up by the exact name. A file whose name breaks a
-  rule stays on its device.
+  rule stays on its device, and so does one that Lunafold may not read. The device names both in its heartbeat, with
+  the warning `invalid_name` and `details {path, rule, spaceId}`, at most `dataLeftMax` of a workspace. `rule` is the rule of
+  state.md §5.1, or `unreadable`, `database` or `database_open` (data-moves.md §11).
 - Pieces are cut as every file's chunks (state.md §2.3), so a file's content id follows from its lines.
 - The **manifest id** is the SHA-256 of the same text without the `<mtimeMs> ` fields. The same bytes under the same
   names have one id on every device, whatever their times. The example's id is
@@ -161,6 +198,7 @@ and before a manifest or a piece leaves. An index that is not certain refuses no
 | `changedAt` | integer | yes | when the version settled |
 | `goneIn` | integer ≥ 1 | yes | the last version that a laptop or the origin made. Only such a version takes files out of a pack (§4.3) |
 | `deletedAt` | integer | no | deleted everywhere |
+| `entry` | integer ≥ 1 | no | with `deletedAt`: the file was not deleted. It is an ordinary one again since this version of its index entry (data-moves.md §4.5) |
 | `conflictOf` | {`path`, `deviceName`, `at`} | no | a conflict copy (state.md §8). It stays on the device that made it until somebody asks for it |
 
 A device checks a record before it does anything with it, since its ids become names of files: `422 invalid_request` for
@@ -168,7 +206,7 @@ one that is not of this form, and the codes of §3 for its path. Go: `contract.D
 
 `DataChange` is what a device says about its copy: `spaceId`, `path`, `kind`, `op`, `base` (the version its copy was, 0
 for none), for a `put` and a `move` also `manifestId`, `size` and `files`, for a `move` also `from`, for a `put` of a
-conflict copy also `conflictOf`.
+conflict copy also `conflictOf`, and for a `put` of a file that the index has, or had here, `entry` (data-moves.md §4.5).
 
 ### 4.2 What a change does
 
@@ -207,8 +245,10 @@ W is the device that made it.
 - The tree is known by the space's folder and its volume, by the one rule of state.md §9 (D-710). In another tree nothing
   comes from the versions of the old one. A missing data set is a `drop`, and what was kept of it waits in the trash. A
   file that differs has `base` 0, so the current version is placed first and the other file is kept beside it.
-- **Still to do before big files are switched on:** a disk that went back to an older state is another tree as well
-  (state.md §9, D-712). The records of big files keep no `ctime` yet, so what such a disk lost looks deleted here.
+- **Another tree** is also a folder on a disk that went back to an older state (state.md §9, D-712), and any folder once this
+  device has another device id: it was removed and added again, so what the router knew of its copies is gone.
+- **When a workspace is unlinked,** the records of its big files go, and what was kept of files that are still in place. The
+  files stay where they are, and the trash keeps its days. Linked again, the folder is another tree.
 - Lunafold's own removals and renames are never taken for a program's: each is a **step** that the device's records hold
   before the disk changes and until it shows the result (§5.4). A look passes over the paths of an open step, and no
   others.
@@ -240,7 +280,9 @@ A file that a device settles (§2.4) or places (§5.4) is also kept in `keep/`:
 
 - where the file system has clones (APFS; XFS and Btrfs, `FICLONE`), as a clone. It never changes, and takes no room until
   a program writes over the file in place; then it takes all of its size. So a file that is in place has a clone only
-  while the disk has that much free above the reserve (§5.5): else the program would meet a full disk for Lunafold's copy;
+  while the disk has that much free above the reserve (§5.5): else the program would meet a full disk for Lunafold's copy.
+  All clones count together, since a program can write over all of them. When the room for that is short, the biggest
+  go first;
 - else as a hard link, which survives a delete and a rename over the file, but not a rewrite in place. The device drops
   a link whose size or time is not the recorded one once it has read other bytes in it. No link is ever shared by two
   files in a space, and a kept link that is whole stays when another file with the same bytes comes;
@@ -284,6 +326,11 @@ again after a crash. The first copy on a device waits for nobody. H is the versi
 | was in H and is not in the new version | the file as H left it | the file goes |
 | | a file changed since, or one of another data set by now | the file stays |
 
+There are two exceptions. When a computer's file took over the name of one that this server made (data-moves.md §4.4), the new
+version has another `origin` than H, and H has this server as `home`. Then a file of H that another content replaces becomes a
+conflict copy as well. And a path can be in a pack and alone (§2.3): a pack leaves out a file that has a data set of its own
+here, or that comes with one in the same step.
+
 A placed file has the manifest's mode and time, and the owner of every file Lunafold writes there (machine.md §1.2). A
 data set that was deleted elsewhere is a version without files. What was replaced or went is in the trash (§5.6).
 
@@ -304,7 +351,7 @@ the start, with the same result.
 - A data set can have another kind than H: a folder became one file, or the other way round. H then goes to the trash
   first, as one of the two names is the folder of the other.
 - Two names that this disk cannot tell apart refuse the version whole, and so does a folder or a file that the disk has
-  under another spelling: `409 case_conflict`. A file name that only changed its case is a rename.
+  under another spelling: `409 case_conflict`. A name that only changed its case, of a file or of a folder above it, is a rename.
 - Something that is no file where a file has to go refuses it too (`409 conflict`), and a folder that is a file or a
   symlink (`409 parent_not_dir`).
 - A folder that this user may not write, or a locked file in the way (Finder's "Locked", `chattr +i`), refuses it with
@@ -362,11 +409,15 @@ the start, with the same result.
   project: the nearest folder above it that has `.git`, else the folder that holds its data folder, else its own. That
   covers a job that goes on after its session.
 - **On a laptop** it is in use while a program has a file of the data set open. Terminals sit in projects all day.
+- **A database** is in use on either device while a program has it open, or while a file with changes of it
+  (`<name>-wal` or `<name>-journal`) is beside it and not empty (data-moves.md §11).
 - A file that a program has mapped into its memory is open, also after the program closed it, and open for writing when
   what it writes there goes to the file (`MAP_SHARED`).
 - The runner is root without `CAP_SYS_PTRACE`, so the kernel refuses it `/proc/<pid>/cwd`, `/proc/<pid>/maps` and the
   targets of `/proc/<pid>/fd` of the agent's processes. It reads them on a thread whose file-system user is the agent's
-  (`setfsuid(2)`). A look that fails counts as in use.
+  (`setfsuid(2)`). A look that fails counts as in use, but for a version that is only read (§2.4). So does one that takes longer
+  than `dataUseMaxMs`: a process that hangs in the kernel, such as at a network disk that is gone, holds up everyone who asks
+  what it has open. While that question stands, no other one is asked, and nothing else waits for it.
 - Lunafold's own processes do not count. Neither does a program that the kernel hides from the look for what it is: it
   runs for days or weeks, and would hold back every new version as long. One lets nobody look, not even its own user
   (`PR_SET_DUMPABLE`), and the files in its `/proc` folder are root's: `ssh-agent`, or a desktop's keyring. One has a
@@ -515,7 +566,5 @@ counted (§5.3) is never fetched again.
 
 ## 7. Not part of this yet
 
-Who decides which device gets which data set, the router's records and routes for §4, its own path for pieces, the
-hand-over when an ordinary file becomes data or the other way round, the pointer that stands in for a Git LFS file, the
-installer's lines for §6.1, a folder whose name only changed its case (§5.4), and what the owner and the agent see. The
-device capability that switches data on comes with them.
+A path for pieces through the router, for two devices without a straight one; the content of a Git LFS file from its own
+server, where a pointer stands in for it; and big files on Windows, where a device has no capability `data`.

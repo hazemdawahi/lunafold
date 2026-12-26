@@ -102,6 +102,8 @@ func standIn(does, dir string) int {
 		fmt.Fprint(os.Stderr, "Password:")
 		time.Sleep(time.Hour)
 	case "refused":
+		tried, _ := os.ReadFile(filepath.Join(dir, "tried"))
+		note("tried", string(tried)+"x")
 		fmt.Fprintln(os.Stderr, "luna@gpu-box: Permission denied (publickey).")
 		return 255
 	case "banner":
@@ -125,6 +127,52 @@ func withStandIn(t *testing.T, name, does, dir string) (bin string) {
 	}
 	t.Setenv("PATH", bin+":"+os.Getenv("PATH"))
 	return bin
+}
+
+// A key that a server refuses is tried once a day for each of a laptop's two lines at most, whatever wakes it: a server that counts
+// failed sign-ins would lock its owner out. The next add makes the folder anew, and it is tried at once.
+func TestAKeyThatIsRefused(t *testing.T) {
+	dir := t.TempDir()
+	withStandIn(t, "ssh", "refused", dir)
+	v := newVersion(t, "data/a.bin", 1, 9*mib)
+	h := Host{Dir: filepath.Join(dir, "host")}
+	if err := os.Mkdir(h.Dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	try := func(want int) {
+		t.Helper()
+		p := NewPipe(PipeOptions{Host: h, Self: laptopID, Store: newShelf(v)})
+		for range 3 {
+			err := p.Run(ctxFor(t, time.Minute), contract.DataTransfer{TransferID: contract.NewID(contract.IDPrefixDataTransfer, time.Now()),
+				Set: v.set, From: laptopID, To: machineID, Secret: newChallenge()})
+			if !contract.IsCode(err, contract.CodeUnavailable) || !h.Refused(time.Now()) {
+				t.Errorf("%v; refused %v", err, h.Refused(time.Now()))
+			}
+		}
+		if tried := len(readFile(t, dir, "tried")); tried != want {
+			t.Errorf("tried %d times, want %d", tried, want)
+		}
+	}
+	try(1)
+	try(1) // the laptop started again
+
+	ago := time.Now().Add(-contract.DataRefusedKeyMs * time.Millisecond)
+	if err := os.Chtimes(filepath.Join(h.Dir, refusedFile), ago, ago); err != nil {
+		t.Fatal(err)
+	}
+	try(2)
+
+	if _, err := NewHost(t.Context(), h.Dir, machineID, Address{Host: "gpu-box", Port: 22, User: "luna"}, []string{aHostKey}); err != nil {
+		t.Fatal(err)
+	}
+	try(3)
+
+	if err := os.RemoveAll(h.Dir); err != nil { // the owner took the server away
+		t.Fatal(err)
+	}
+	if h.refuse(time.Now()); h.Refused(time.Now()) {
+		t.Error("the folder came back")
+	}
 }
 
 // pace is the real clock at so many times its speed.
@@ -445,15 +493,16 @@ func TestWithARealSSHD(t *testing.T) {
 	// A host with another key, and a key that is not allowed any more: an error, and soon.
 	for _, c := range []struct {
 		name, said string
+		refused    bool
 		spoil      func()
 	}{
-		{"another host", "Host key verification failed", func() {
+		{"another host", "Host key verification failed", false, func() {
 			other, _, _ := strings.Cut(aHostKey, " root@")
 			if err := os.WriteFile(filepath.Join(h.Dir, "known_hosts"), []byte(machineID+" "+other+"\n"), 0o600); err != nil {
 				t.Fatal(err)
 			}
 		}},
-		{"a key that is not allowed", "Permission denied", func() {
+		{"a key that is not allowed", "Permission denied", true, func() {
 			if _, err := NewHost(context.Background(), h.Dir, machineID, s.addr, []string{s.hostKey}); err != nil {
 				t.Fatal(err)
 			}
@@ -465,7 +514,7 @@ func TestWithARealSSHD(t *testing.T) {
 		p := NewPipe(PipeOptions{Host: h, Self: laptopID, Store: w.laptop, Logger: slog.New(slog.NewTextHandler(&said, &slog.HandlerOptions{Level: slog.LevelDebug}))})
 		start := time.Now()
 		err := p.Run(ctxFor(t, time.Minute), w.transfer(big.set, laptopID, machineID))
-		if took := time.Since(start); !isLost(err) || took > openMax || !strings.Contains(said.String(), c.said) {
+		if took := time.Since(start); isLost(err) == c.refused || h.Refused(time.Now()) != c.refused || took > openMax || !strings.Contains(said.String(), c.said) {
 			t.Errorf("%s: after %s: %v; ssh said %s", c.name, took, err, said.String())
 		}
 	}

@@ -1,0 +1,7 @@
+{
+  "path": "train/runs/best.pt",
+  "size": 100000000,
+  "on": [],
+  "coming": [],
+  "wasOn": "gpu-box"
+}

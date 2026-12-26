@@ -1,6 +1,6 @@
 // The transfers of big files (data-moves.md §3.4, §3.5, §5): what the planner starts is told, the machine first; what the
 // receiver says is followed; and one that nobody runs is ended. The secret of a transfer is in the two messages that tell it
-// and nowhere else. Not switched on. No path and no message is logged here.
+// and nowhere else. No path and no message is logged here.
 import {
   DEFAULTS,
   ID_PREFIXES,
@@ -14,6 +14,7 @@ import {
   type DeviceId,
   type ErrorCode,
   type RelPath,
+  type RelPathOrRoot,
   type Sha256,
   type SpaceId,
   type TimestampMs,
@@ -21,7 +22,7 @@ import {
 import { FilesError } from "../../../../contracts/ts/src/files-service.ts";
 import { newId } from "../../lib/ids.ts";
 import type { LinesInput } from "../data-lines.ts";
-import type { DataDevice, DataHost, DataPlace, Plan, PlanFailed, PlanInput, PlanLeft, PlanLimits, PlanPace, PlanStart, PlanTransfer, PlanWait } from "../data-seams.ts";
+import { keyOf, type DataDevice, type DataHost, type DataPlace, type Plan, type PlanFailed, type PlanInput, type PlanLeft, type PlanLimits, type PlanPace, type PlanStart, type PlanTransfer, type PlanWait } from "../data-seams.ts";
 import { takeMoved, takeReport } from "./checks.ts";
 import { isCurrent, type DataRecords, type Failure } from "./records.ts";
 
@@ -37,8 +38,8 @@ interface Row extends DataPlace {
   background: boolean;
   asked?: true;
   together?: DataTogether["id"];
-  /** The results folder whose pace it takes, until it is whole. */
-  pace?: RelPath;
+  /** The results folder, or of a small result the project, whose pace it takes, until it is whole. */
+  pace?: RelPathOrRoot;
   state?: PlanTransfer["state"];
   /** That the receiver said came over the line, and what was still to come. */
   bytes: Bytes;
@@ -81,12 +82,14 @@ interface Sum {
   /** As its row has them. */
   saved: Bytes;
 }
+/** A device's last report. `room`: something waits for room there, so a plan depends on its disks. */
+type Said = DataReport & { room?: true };
 /** What the tables have. They are read once, since each plan needs all of it. */
 interface Known {
   moves: Map<DataTransferId, Move>;
   reports: Map<DeviceId, DataReport>;
   /** The reports as their rows have them. */
-  rows: Map<DeviceId, DataReport>;
+  rows: Map<DeviceId, Said>;
   wishes: Map<string, Wish>;
   paces: Map<string, PlanPace>;
   sums: Map<string, Sum>;
@@ -128,15 +131,18 @@ export class DataTransfers {
     for (const { id, data } of db.all<{ id: string; data: string }>("SELECT id, data FROM data_move")) {
       const row = JSON.parse(data) as Row;
       const saved: Word = { at: row.at, bytes: row.bytes };
-      known.moves.set(id, { ...row, id, told: true, took: new Set(row.state === "whole" || row.state === "later" ? [row.to] : [row.from, row.to]), at: this.host.now(), away: false, saved, came: [saved] });
+      // Its last word can be younger than its row, which is written again when it is `dataStandstillMs` old. Taken for as old
+      // as it can be, it ends also when the router slept all the time, and wakes up anew at each alarm.
+      const at = Math.min(this.host.now(), Math.max(row.at + DEFAULTS.dataStandstillMs, this.host.devices().find((d) => d.deviceId === row.to)?.since ?? 0));
+      known.moves.set(id, { ...row, id, told: true, took: new Set(row.state === "whole" || row.state === "later" ? [row.to] : [row.from, row.to]), at, away: false, saved, came: [saved] });
     }
-    for (const r of db.all<{ device: string; data: string }>("SELECT device, data FROM data_device")) known.rows.set(r.device, JSON.parse(r.data) as DataReport);
+    for (const r of db.all<{ device: string; data: string }>("SELECT device, data FROM data_device")) known.rows.set(r.device, JSON.parse(r.data) as Said);
     known.reports = new Map(known.rows);
     for (const { space: spaceId, path, device, owner, at } of db.all<{ space: string; path: string; device: string; owner: number; at: number }>("SELECT * FROM data_want")) {
       const w = { spaceId, path, device, owner: owner === 1, at };
       known.wishes.set(wishKey(w), w);
     }
-    for (const { space: spaceId, path, device: to, kind, at } of db.all<{ space: string; path: string; device: string; kind: DataKind; at: number }>("SELECT * FROM data_pace")) known.paces.set(paceKey({ spaceId, path, to, kind }), { spaceId, path, to, kind, at });
+    for (const { space: spaceId, path, device: to, kind, at } of db.all<{ space: string; path: string; device: string; kind: PlanPace["kind"]; at: number }>("SELECT * FROM data_pace")) known.paces.set(paceKey({ spaceId, path, to, kind }), { spaceId, path, to, kind, at });
     for (const s of db.all<{ device: string; month: string; bytes: number }>("SELECT * FROM data_out")) known.sums.set(`${s.device} ${s.month}`, { ...s, saved: s.bytes });
     return (this.known = known);
   }
@@ -362,8 +368,13 @@ export class DataTransfers {
 
   private paced(m: Move): void {
     if (m.pace === undefined) return;
-    const { spaceId, pace: path, to, kind } = m;
-    const at = this.host.now();
+    const { spaceId, pace: path, to, size } = m;
+    const small = size < this.limits.dataMinBytes;
+    const kind = small ? "small" : m.kind;
+    const now = this.host.now();
+    // A small one takes its part of the day's share: the more there were, the longer it takes until the share is whole again.
+    const had = small ? Math.max(now, this.state.paces.get(paceKey({ spaceId, path, to, kind }))?.at ?? 0) : now;
+    const at = small ? had + Math.ceil((size / this.limits.dataResultsDayBytes) * this.limits.dataResendMinMs) : now;
     this.host.db.run("INSERT INTO data_pace (space, path, device, kind, at) VALUES (?, ?, ?, ?, ?) ON CONFLICT (space, path, device, kind) DO UPDATE SET at = excluded.at", spaceId, path, to, kind, at);
     const pace: PlanPace = { spaceId, path, to, kind, at };
     this.state.paces.set(paceKey(pace), pace);
@@ -381,11 +392,12 @@ export class DataTransfers {
       disks: said.disks.map((d) => ({ ...d, spaceIds: d.spaceIds.filter(mine) })).filter((d) => d.spaceIds.length > 0),
       reach: me.laptop ? said.reach : [],
       busy: said.busy.filter((p) => mine(p.spaceId)),
+      ...(said.paused && { paused: said.paused.filter(mine).sort() }),
     };
     const { moves, reports, rows } = this.state;
     const old = reports.get(deviceId);
     reports.set(deviceId, report);
-    if (old === undefined || !same([old.reach, old.costly], [report.reach, report.costly])) this.fresh.set(deviceId, this.host.now());
+    if (old === undefined || !same([old.reach, old.costly, old.paused], [report.reach, report.costly, report.paused])) this.fresh.set(deviceId, this.host.now());
 
     const names = new Set(report.transfers);
     let ended = false;
@@ -396,16 +408,43 @@ export class DataTransfers {
       this.over(m, {}, m.state === "whole" || m.state === "later" ? [] : [deviceId === m.to ? m.from : m.to]);
       ended = true;
     }
-    for (const id of names) if (!moves.has(id)) this.cancel({ id }, [deviceId]);
+    for (const id of names) {
+      if (moves.has(id)) continue;
+      this.cancel({ id }, [deviceId]);
+      ended = true; // the router forgot it, and with it what it was for
+    }
 
     const row = rows.get(deviceId);
     if (row === undefined || !same(facts(row), facts(report)) || roomChanged(row, report)) {
-      this.host.db.note(() => {
-        this.host.db.run("INSERT INTO data_device (device, data) VALUES (?, ?) ON CONFLICT (device) DO UPDATE SET data = excluded.data", deviceId, JSON.stringify({ ...report, transfers: [] }));
-        rows.set(deviceId, report);
-      });
+      this.saveReport(deviceId, { ...report, ...(row?.room && { room: true }) });
     }
     return ended || old === undefined || !same(facts(old), facts(report));
+  }
+
+  private saveReport(deviceId: DeviceId, said: Said): void {
+    this.host.db.note(() => {
+      this.host.db.run("INSERT INTO data_device (device, data) VALUES (?, ?) ON CONFLICT (device) DO UPDATE SET data = excluded.data", deviceId, JSON.stringify({ ...said, transfers: [] }));
+      this.state.rows.set(deviceId, said);
+    });
+  }
+
+  /** Something waits for room there. It is in the device's row, so a router that starts anew needs no plan to know it. */
+  needsRoom(deviceId: DeviceId): boolean {
+    return this.state.rows.get(deviceId)?.room === true;
+  }
+
+  /** The servers that a computer of this workspace has a key for. */
+  ways(spaceId: SpaceId): DeviceId[] {
+    const devices = this.host.devices();
+    const named = new Set(devices.flatMap((d) => (d.laptop && d.spaces.includes(spaceId) ? (this.state.reports.get(d.deviceId)?.reach.map((r) => r.deviceId) ?? []) : [])));
+    return devices.filter((d) => !d.laptop && named.has(d.deviceId)).map((d) => d.deviceId);
+  }
+
+  /** There is a straight path between the two: one is a computer whose last report names the other. */
+  way(a: DeviceId, b: DeviceId): boolean {
+    const { reports } = this.state;
+    const names = (x: DeviceId, y: DeviceId) => reports.get(x)?.reach.some((r) => r.deviceId === y) === true;
+    return names(a, b) || names(b, a);
   }
 
   /** The device connected: what failed before is tried again (data-moves.md §5.4). */
@@ -413,8 +452,9 @@ export class DataTransfers {
     this.fresh.set(deviceId, this.host.now());
   }
 
-  /** Ends what a receiver that is there says nothing of any more. */
-  private endSilent(): void {
+  /** Ends what a receiver that is there says nothing of any more. The answer is the workspaces of these. */
+  private endSilent(): Set<SpaceId> {
+    const ended = new Set<SpaceId>();
     const at = this.host.now();
     const online = new Set(this.host.devices().filter((d) => d.online).map((d) => d.deviceId));
     for (const m of [...this.state.moves.values()]) {
@@ -424,8 +464,12 @@ export class DataTransfers {
       } else if (m.away) {
         m.away = false;
         m.at = at;
-      } else if (silent(m) && at - m.at >= DEFAULTS.dataStandstillMs) this.over(m, { failed: "unavailable" }, [m.from, m.to]);
+      } else if (silent(m) && at - m.at >= DEFAULTS.dataStandstillMs) {
+        this.over(m, { failed: "unavailable" }, [m.from, m.to]);
+        ended.add(m.spaceId);
+      }
     }
+    return ended;
   }
 
   /** The device was removed, or the workspace: its transfers end, and what is kept of it goes. */
@@ -458,25 +502,30 @@ export class DataTransfers {
 
   /** Plans, ends and starts. The answer is the workspaces in which something began or ended. */
   run(): Set<SpaceId> {
-    this.endSilent();
-    const { moves } = this.state;
+    const touched = this.endSilent();
+    const { moves, rows } = this.state;
     const facts = this.facts();
     const out = this.plan(facts);
-    const touched = new Set<SpaceId>();
     for (const id of out.end) {
       const m = moves.get(id);
       if (m === undefined) continue;
       touched.add(m.spaceId);
       this.over(m, {}, [m.from, m.to]);
     }
-    if (out.start.length > 0 && this.hasRows()) {
-      for (const s of out.start) {
-        touched.add(s.set.spaceId);
-        this.start(s);
-      }
-    }
     this.waits = out.waits;
     this.next = out.next;
+    const rowsLeft = out.start.length > 0 && this.hasRows();
+    for (const s of out.start) {
+      const { spaceId, path } = s.set;
+      if (rowsLeft) {
+        touched.add(spaceId);
+        this.start(s);
+      } else this.waits.push({ spaceId, path, to: s.to, device: s.from }); // its turn comes with the next day
+    }
+    for (const [deviceId, { room, ...said }] of rows) {
+      const waits = this.waits.some((w) => w.to === deviceId && w.why === "no_room");
+      if (waits !== (room === true)) this.saveReport(deviceId, { ...said, ...(waits && { room: true }) });
+    }
     return touched;
   }
 
@@ -489,7 +538,7 @@ export class DataTransfers {
   }
 
   /** All that a plan and the page are made of; of one workspace for the page. */
-  facts(only?: SpaceId): PlanInput & Pick<LinesInput, "came"> {
+  facts(only?: SpaceId): PlanInput & Pick<LinesInput, "came" | "wasOn"> {
     const { db } = this.host;
     const now = this.host.now();
     const { moves, reports, wishes, paces } = this.state;
@@ -499,11 +548,14 @@ export class DataTransfers {
     const left = new Map<string, PlanLeft>(); // the last one that is said of a version counts
     const leaves = (l: PlanLeft) => left.set(cutKey(l), l);
 
+    const made = new Map<string, TimestampMs>();
+    const wasOn = new Map<RelPath, string>();
     const input: ReturnType<DataTransfers["facts"]> = {
       now,
       devices: devices.map((d) => ({ ...d, ...(reports.has(d.deviceId) && { report: reports.get(d.deviceId)! }), sent: d.laptop ? 0 : this.sent(d.deviceId, now) })),
       projects: spaces.flatMap((s) => this.host.projects(s)),
       sets: [],
+      made,
       copies: [],
       asks: [],
       transfers: [],
@@ -512,6 +564,7 @@ export class DataTransfers {
       limits: this.limits,
       left: [],
       came: [],
+      wasOn,
     };
     for (const spaceId of spaces) {
       const here = [...wishes.values()].filter((w) => w.spaceId === spaceId && byId.has(w.device));
@@ -521,6 +574,9 @@ export class DataTransfers {
         if (set.deletedAt !== undefined) continue;
         const { path, version } = set;
         input.sets.push(set);
+        if (rec.made !== undefined) made.set(keyOf(set), rec.made);
+        const last = only === undefined ? null : this.records.lastOn(rec);
+        if (last !== null) wasOn.set(path, last);
         for (const [deviceId, c] of Object.entries(held)) {
           if (!byId.has(deviceId)) continue;
           const moved = c.from !== undefined && c.m === undefined;
@@ -590,7 +646,7 @@ const cutKey = (l: Omit<PlanLeft, "left">): string => `${l.spaceId}\n${l.path}\n
 const silent = (m: Move): boolean => m.told && (m.state === undefined || m.state === "moving");
 
 const same = (a: unknown, b: unknown): boolean => JSON.stringify(a) === JSON.stringify(b);
-const facts = ({ reach, busy, costly }: DataReport): unknown[] => [reach, busy, costly];
+const facts = ({ reach, busy, costly, paused = [] }: DataReport): unknown[] => [reach, busy, costly, paused];
 /**
  * The room changed so much that a router which starts anew should know. Not each time: a transfer of 40 GB says it a thousand
  * times, and each is a row. A receiver looks at its own disk anyway.

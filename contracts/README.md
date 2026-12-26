@@ -22,8 +22,8 @@ Go/TypeScript types. Scope comes from the owner's plan, which is private; decisi
 | agent-profiles.md | every agent as data: the profiles, the two levels, sessions and moves of an agent without an adapter of its own, an agent the person adds, the list of agents | A2, A3, B1, B2, C2 |
 | machine.md | machine image, `MachineProvider`, Fly provider, local provider, own machine, a server's GPU | C1, A3, B1, C2 |
 | power.md | stopping and starting an own machine: where its host runs, each provider's commands, the helper on the host, Wake-on-LAN, the start key, a stop and a start step by step | A3, B1 |
-| data.md | big files: which files are data, manifests, versions and deletes, the bytes on a disk, room and trash, the data pipe between a laptop and an own machine; not switched on | A1, A3 |
-| data-moves.md | big files between devices: the router's records and who holds what, the messages, who gets what and what waits, the view for the page, a device's loop, the key on a server; not switched on | B1, A3, B2 |
+| data.md | big files: which files are data, manifests, versions and deletes, the bytes on a disk, room and trash, the data pipe between a laptop and an own machine | A1, A3 |
+| data-moves.md | big files between devices: the router's records and who holds what, the messages, who gets what and what waits, the view for the page, a file that becomes a big one or an ordinary one, a device's loop, the key on a server | B1, A3, B2 |
 | values.md | environment files: the seal, a machine's and a computer's key, names and copies at the router, the owner's yes, writing them on a machine and on a new computer, the owner's key, what it stops | A3, B1, B2, C2 |
 | environment.md | a project's environment on a machine: what it needs, its tools, packages and databases, when they are made ready, what the chat, the card and the agent are told; the same on a person's computer, with his Homebrew tools | A3, A2, C1 |
 | agents.md | `AgentAdapter`, the Claude adapter, TUI hooks and wrapper, tool setup, fake ACP agent, the Codex adapter | A2, A3 |
@@ -191,7 +191,7 @@ COULD = only if time remains. Every item names the section that defines it; test
 - SHOULD batch uploads (`blobBatchMaxBytes`), `uploadConcurrency`, `lock.changed`, CLI history/restore/deleted; sharded
   index rows for large directories (state.md §1).
 - COULD per-file progress for the tray.
-- Big files, not switched on: `app/internal/data/` and `app/internal/data/disk/` (data.md §2 to §5), behind `DataStore`,
+- Big files: `app/internal/data/` and `app/internal/data/disk/` (data.md §2 to §5), behind `DataStore`,
   `DataKeeper` and `DataRecords` of `dataseams.go`.
 
 ### 6.2 A2 state + Claude adapter + fake agent
@@ -256,7 +256,7 @@ COULD = only if time remains. Every item names the section that defines it; test
 - MUST stopping and starting an own machine (power.md §10 to §14): `runner facts` and `runner helper`, the
   provider's own tool on a laptop, Wake-on-LAN, making a start key (power.md §1, §5–§8.1).
 - COULD prompt injection into an idle TUI (`inject_prompt`, config.md §3).
-- Big files, not switched on: the data pipe's two ends in `app/internal/runtime/datapipe/`, `lunafold runner data-pipe`
+- Big files: the data pipe's two ends in `app/internal/runtime/datapipe/`, `lunafold runner data-pipe`
   and who uses a file in `app/internal/data/inuse/` (data.md §5.7, §6).
 
 ### 6.4 B1 router

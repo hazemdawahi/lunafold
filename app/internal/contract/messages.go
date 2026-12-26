@@ -171,6 +171,14 @@ var channelMessages = map[Channel]map[string]func() Message{
 		TypeAgentSignInCancel:          func() Message { return new(AgentSignInCancelMsg) },
 		TypeForwardsChanged:            func() Message { return new(ForwardsChangedMsg) },
 		TypeForwardListening:           func() Message { return new(ForwardListeningMsg) },
+		DataMsgSay:                     func() Message { return new(DataSayMsg) },
+		DataMsgHold:                    func() Message { return new(DataHoldMsg) },
+		DataMsgReport:                  func() Message { return new(DataReportMsg) },
+		DataMsgMoved:                   func() Message { return new(DataMovedMsg) },
+		DataMsgChanged:                 func() Message { return new(DataChangedMsg) },
+		DataMsgTransfer:                func() Message { return new(DataTransferMsg) },
+		DataMsgCancel:                  func() Message { return new(DataCancelMsg) },
+		DataMsgOnly:                    func() Message { return new(DataOnlyMsg) },
 	},
 	ViewerChannel: {
 		TypeHello:              func() Message { return new(ViewerHelloMsg) },
@@ -186,6 +194,7 @@ var channelMessages = map[Channel]map[string]func() Message{
 		TypeFilesChanged:       func() Message { return new(FilesChangedMsg) },
 		TypeFilesConflict:      func() Message { return new(FilesConflictMsg) },
 		TypeSessionChanged:     func() Message { return new(SessionChangedMsg) },
+		DataMsgViewChanged:     func() Message { return new(DataViewChangedMsg) },
 		TypeSessionEvents:      func() Message { return new(SessionEventsViewerMsg) },
 		TypeSessionEphemeral:   func() Message { return new(SessionEphemeralViewerMsg) },
 	},
@@ -309,6 +318,8 @@ type DeviceWelcomeMsg struct {
 	Leases        []Lease      `json:"leases"`
 	Heads         SeqMap       `json:"heads"`
 	LaptopPaths   *PathProfile `json:"laptopPaths"`
+	// Data: this router keeps the records of big files (data-moves.md §2). Else every file is an ordinary one.
+	Data bool `json:"data,omitempty"`
 	// Owner is nil from an older router: the device keeps what it holds (auth.md §4.5).
 	Owner *OwnerProof `json:"owner,omitempty"`
 }
@@ -679,6 +690,57 @@ type ForwardListeningMsg struct {
 	LocalPort int    `json:"localPort"`
 }
 
+// DataSayMsg says what changed in a device's copies of big files; the ack has a DataSaid (data-moves.md §3.2).
+type DataSayMsg struct {
+	Envelope
+	DataSay
+}
+
+// DataHoldMsg says what a device holds; the ack has a DataHoldResult (data-moves.md §3.3).
+type DataHoldMsg struct {
+	Envelope
+	DataHold
+}
+
+// DataReportMsg says what the router has to know of a device (data-moves.md §3.4).
+type DataReportMsg struct {
+	Envelope
+	DataReport
+}
+
+// DataMovedMsg says how a transfer goes (data-moves.md §3.5).
+type DataMovedMsg struct {
+	Envelope
+	DataMoved
+}
+
+// DataChangedMsg has the deletes and moves that a device's copies have not followed (data-moves.md §3.6).
+type DataChangedMsg struct {
+	Envelope
+	DataChanged
+}
+
+// DataTransferMsg orders a transfer; the ack has a DataTransferResult. Never log it: it has a secret (data-moves.md §3.5).
+type DataTransferMsg struct {
+	Envelope
+	DataTransferOrder
+}
+
+// DataCancelMsg ends a transfer (data-moves.md §3.5).
+type DataCancelMsg struct {
+	Envelope
+	DataCancel
+}
+
+// DataOnlyMsg asks which files only this device has; the ack has a DataOnly (data-moves.md §7).
+type DataOnlyMsg struct{ Envelope }
+
+// DataViewChangedMsg tells a page to ask for the view of a space again (data-moves.md §7).
+type DataViewChangedMsg struct {
+	Header
+	DataViewChanged
+}
+
 // ViewerHelloMsg opens a viewer connection.
 type ViewerHelloMsg struct {
 	Envelope
@@ -846,6 +908,15 @@ func (*AgentSignInMsg) MsgType() string                { return TypeAgentSignIn 
 func (*AgentSignInCancelMsg) MsgType() string          { return TypeAgentSignInCancel }
 func (*ForwardsChangedMsg) MsgType() string            { return TypeForwardsChanged }
 func (*ForwardListeningMsg) MsgType() string           { return TypeForwardListening }
+func (*DataSayMsg) MsgType() string                    { return DataMsgSay }
+func (*DataHoldMsg) MsgType() string                   { return DataMsgHold }
+func (*DataReportMsg) MsgType() string                 { return DataMsgReport }
+func (*DataMovedMsg) MsgType() string                  { return DataMsgMoved }
+func (*DataChangedMsg) MsgType() string                { return DataMsgChanged }
+func (*DataTransferMsg) MsgType() string               { return DataMsgTransfer }
+func (*DataCancelMsg) MsgType() string                 { return DataMsgCancel }
+func (*DataOnlyMsg) MsgType() string                   { return DataMsgOnly }
+func (*DataViewChangedMsg) MsgType() string            { return DataMsgViewChanged }
 func (*ViewerHelloMsg) MsgType() string                { return TypeHello }
 func (*ViewerWelcomeMsg) MsgType() string              { return TypeWelcome }
 func (*SubscribeMsg) MsgType() string                  { return TypeSubscribe }

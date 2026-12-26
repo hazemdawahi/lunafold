@@ -222,6 +222,78 @@ describe("own Linux machine", () => {
     await w.init(LINE);
     expect(w.out).toContain("ok Own machine installed and online.");
     expect(w.valuesTrusted).toEqual([]);
+    expect(w.dataWays).toEqual([]);
+  });
+
+  // data-moves.md §10
+  const STAY = "Big files stay on the computer they are on: this server is reached through another one.";
+  const server = (w: World) => `me@box ${(w.state().own as { deviceId: string }).deviceId}`;
+  it("opens the way for big files once a server is online, after an update too, and asks nothing for it", async () => {
+    const w = new World();
+    w.router.ownMachineState = "not_configured";
+    await w.init(BOX);
+    expect(w.dataWays).toEqual([]);
+    w.router.ownMachineState = "ready";
+    const asked = w.prompt.asked.length;
+    await w.init();
+    expect(w.dataWays).toEqual([server(w)]);
+    await w.init(); // up to date
+    expect(w.dataWays).toHaveLength(1);
+    w.publish("1.2.4");
+    await w.init();
+    expect(w.dataWays).toEqual([server(w), server(w)]);
+    expect(w.prompt.asked).toHaveLength(asked);
+    expect(w.output()).not.toMatch(/big files/i);
+  });
+
+  it("gives a server from before its key at the next init", async () => {
+    const w = new World();
+    w.dataWay = "older";
+    await w.init(BOX);
+    w.dataWay = "";
+    await w.init();
+    await w.init();
+    expect(w.dataWays).toHaveLength(2);
+    expect(w.sshScripts).toHaveLength(1);
+  });
+
+  it("says once that a server behind another one has no way, and no other reason stops or says anything", async () => {
+    for (const why of ["jump", "older", "unreached", "failed"]) {
+      const w = new World();
+      w.dataWay = why;
+      await w.init(BOX);
+      await w.init();
+      expect(w.status, why).toBe(0);
+      expect(w.output().split(STAY), why).toHaveLength(why === "jump" ? 2 : 1);
+      expect(w.output(), why).toContain("ok Own machine installed and online.");
+    }
+  });
+
+  it("uninstall takes the key off the server, and names the line where nobody reached it", async () => {
+    const line = "delete the line that ends with lunafold-data:dev_1 from ~/.ssh/authorized_keys there.";
+    for (const [left, says] of [
+      [[], ""],
+      [[{ host: "me@box", line: "lunafold-data:dev_1" }, { host: "ssh://sam@203.0.113.7:22", line: "lunafold-data:dev_1" }], line],
+      [null, "delete the line with lunafold-data: from ~/.ssh/authorized_keys there."],
+    ] as const) {
+      const w = new World();
+      await w.init(BOX);
+      w.prompt.on(/^Remove /, true);
+      w.dataWaysLeft = left as World["dataWaysLeft"];
+      await w.uninstall();
+      expect(w.dataWaysClosed).toEqual(["me@box"]);
+      expect(w.status).toBe(0);
+      if (says === "") expect(w.output()).not.toContain("authorized_keys");
+      else expect(w.output()).toContain(says);
+      if (left?.length === 2) for (const name of ["is still on box,", "is still on 203.0.113.7,"]) expect(w.output()).toContain(name);
+      if (left === null) expect(w.fs.isDir(`${HOME}/.lunafold/secrets/data`)).toBe(false);
+    }
+    // Without a way there is nothing to take away.
+    const none = new World();
+    await none.init(LINE);
+    none.prompt.on(/^Remove /, true);
+    await none.uninstall();
+    expect(none.dataWaysClosed).toEqual([]);
   });
 
   it("the pasted line that leaves no machine: the one thing to do is to fix what it said and run it again", async () => {

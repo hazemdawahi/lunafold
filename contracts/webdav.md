@@ -237,6 +237,7 @@ Body present → `415`. URL mapped → `405`. Parent missing → `409`. Else com
 | `already_exists` (MKCOL), `method_not_allowed` | 405 (with `Allow`) | `range_not_satisfiable` | 416 |
 | `parent_missing`, `parent_not_dir`, `case_conflict`, `not_git_authority`, `dir_not_empty` | 409 | `rate_limited` | 429 + `Retry-After` |
 | `conflict` with an explicit base (`If-Match`, `If`, `Overwrite: F`) | 412 | `insufficient_storage`, `upload_budget_exceeded` | 507 + text body |
+| `conflict` with `data: true` in an item: a big file, also with an explicit base, since reading it again would not help (data-moves.md §4.5) | 409 | | |
 | `conflict` with an implied base | never surfaces: conflict copy, `201` | `platform_quota_exceeded`, `unavailable` | 503 + `Retry-After` |
 | `precondition_failed` | 412 | anything else | 500 |
 

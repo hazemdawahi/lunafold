@@ -49,6 +49,8 @@ export interface StackOptions {
   ownServer?: OwnServerOptions;
   /** More of the runner's environment, such as a test switch. */
   runnerEnv?: Record<string, string>;
+  /** More of the laptop's environment, such as a test switch. */
+  laptopEnv?: Record<string, string>;
   /** Provider stop wait (machineStopTimeoutS by default). */
   providerStopTimeoutMs?: number;
   /**
@@ -132,16 +134,17 @@ export class Stack {
 
   /**
    * One more computer of the owner: its own device (POST /v1/devices with the admin token, files-api.md §12), home,
-   * empty linked folder and daemon, beside the first laptop and torn down with the stack.
+   * empty linked folder and daemon, beside the first laptop and torn down with the stack. `more` is what else differs from
+   * the first one, such as the binaries of an earlier release.
    */
-  async addLaptop(name: string): Promise<Laptop> {
+  async addLaptop(name: string, more: Partial<LaptopOptions> = {}): Promise<Laptop> {
     const first = this.laptop;
     if (first === null) throw new Error("the stack has no laptop to add one to");
     const made = (await this.phone.bearer<{ device: Device; token: string }>(this.boot.admin.token, "POST", "/v1/devices", { kind: "laptop", name })).body;
     const n = this.moreLaptops.length + 2;
     const dir = join(this.runDir, `l${n}`);
     roomFor(this, dir);
-    const l = new Laptop({ ...first.o, dir, logFile: join(this.logsDir, `daemon-${n}.log`), boot: { ...this.boot, laptop: made }, deviceName: name });
+    const l = new Laptop({ ...first.o, dir, logFile: join(this.logsDir, `daemon-${n}.log`), boot: { ...this.boot, laptop: made }, deviceName: name, ...more });
     this.moreLaptops.push(l);
     l.writeConfig();
     await l.storeToken(made.token);
@@ -291,6 +294,7 @@ export async function startStack(o: StackOptions = {}): Promise<Stack> {
         boot: s.boot,
         deviceName: LAPTOP_NAME,
         ...(o.laptopFolder === undefined ? {} : { folder: o.laptopFolder }),
+        ...(o.laptopEnv === undefined ? {} : { env: o.laptopEnv }),
       });
       s.laptop.writeConfig();
       await s.laptop.storeToken(s.boot.laptop.token);

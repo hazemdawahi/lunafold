@@ -1,5 +1,5 @@
 // The devices, the workspace and the answers that the hub's part of big files needs (DataHost), as a table, on the real
-// database of an object of its own. Nothing calls that part yet.
+// database of an object of its own.
 import { runInDurableObject } from "cloudflare:test";
 import { env } from "cloudflare:workers";
 import { sha256HexSync } from "../../src/lib/sha256.ts";
@@ -22,7 +22,8 @@ export class World implements DataHost {
   readonly db: Db;
   t = Date.UTC(2027, 0, 10);
   readonly list: DataDevice[] = (["mac", "air", "gpu", "box"] as const).map((n) => ({ deviceId: DEVICES[n], name: n, laptop: n === "mac" || n === "air", online: true, capable: true, spaces: [SPACE] }));
-  use: DataProjectUse[] = [];
+  /** Both servers are picked for the whole workspace, which has no project. */
+  use: DataProjectUse[] = [{ spaceId: SPACE, root: "", on: [DEVICES.gpu, DEVICES.box].map((deviceId) => ({ deviceId, running: false })) }];
   ordinary = 0;
   /** What was sent, in order; `asked` waits for an answer. */
   readonly sent: { to: Name; asked: boolean; msg: OutMsg }[] = [];
@@ -44,6 +45,13 @@ export class World implements DataHost {
   now = () => this.t;
   devices = () => this.list;
   projects = (spaceId: string) => this.use.filter((p) => p.spaceId === spaceId);
+  pick(deviceId: DeviceId, spaceId: string, root: string): void {
+    let p = this.use.find((x) => x.spaceId === spaceId && x.root === root);
+    if (p === undefined) this.use.push((p = { spaceId, root, on: [] }));
+    if (!p.on.some((o) => o.deviceId === deviceId)) p.on.push({ deviceId, running: false });
+  }
+  /** A device that a test takes out of `list` was removed by the owner. */
+  removed = (deviceId: DeviceId): string | null => (this.list.some((d) => d.deviceId === deviceId) ? null : nameOf(deviceId));
   ordinaryFiles = () => this.ordinary;
   /** Throws on a day of which only the reserve is left. */
   checkReserve: () => void = () => {};
@@ -57,7 +65,14 @@ export class World implements DataHost {
     if (there) this.sent.push({ to: nameOf(to), asked: false, msg });
     return there;
   }
-  viewChanged = (spaceId: string) => void this.views.push(spaceId);
+  /** The ordinary files of the index by their path: the version of the entry. */
+  readonly entries = new Map<string, number>();
+  entryVersion = (_spaceId: string, path: string) => this.entries.get(path) ?? null;
+  /** The ordinary files that a device deleted in the window, and the id under which its deletes wait. */
+  deletes: { count: number; held: string | null } = { count: 0, held: null };
+  ordinaryDeletes = () => this.deletes;
+  planSoon = (plan: () => void) => plan();
+  viewChanged = (spaceId: string) => this.views.push(spaceId) > 0;
   wakeAt(at: number | null): void {
     this.wake = at;
     this.wakes += 1;

@@ -17,6 +17,7 @@ import { PLAIN_BUTTON, QUIET, ROWS } from "../projects/look.ts";
 import { Coming, SkeletonFile, StoodHere, useSeen } from "../projects/skeletons.tsx";
 import { href } from "../router.ts";
 import { Failed } from "../shared/Page.tsx";
+import { BigPlace } from "./BigFile.tsx";
 import { Compare } from "./Compare.tsx";
 import { LockLine, useMe } from "./InUse.tsx";
 import { useReplace } from "./OpenInApp.tsx";
@@ -61,6 +62,7 @@ interface FileBodyProps {
 export function FileBody(props: FileBodyProps) {
   const { file } = props;
   const seen = useSeen(file.waiting);
+  if (file.big) return <BigPlace ns={props.ns} line={file.big} path={file.path} />;
   if (!file.waiting) return <Known {...props} fade={seen} />;
   return (
     <Coming onAgain={file.reload}>

@@ -30,6 +30,8 @@ type Options struct {
 	windows bool
 	// gitAsStored leaves git's configs as the hub has them, so that a test on a Windows PC can have a Mac too.
 	gitAsStored bool
+	// BigFolderWait is how long a file waits for the big files in the folder at its place to be deleted (engine.bigBelow).
+	BigFolderWait time.Duration
 }
 
 func (o Options) withDefaults() Options {
@@ -38,6 +40,9 @@ func (o Options) withDefaults() Options {
 	}
 	if o.FullRescanInterval <= 0 {
 		o.FullRescanInterval = contract.FullRescanIntervalS * time.Second
+	}
+	if o.BigFolderWait <= 0 {
+		o.BigFolderWait = roomRetry
 	}
 	if o.UploadConcurrency <= 0 {
 		o.UploadConcurrency = contract.UploadConcurrency
@@ -366,6 +371,14 @@ func (s *Syncer) Resume(ns string) {
 	if e := s.engine(ns); e != nil {
 		e.setPaused("", time.Time{})
 	}
+}
+
+// Paused is why ns is paused now, "" when it is not. Never blocks.
+func (s *Syncer) Paused(ns string) string {
+	if e := s.engine(ns); e != nil {
+		return e.pausedReason()
+	}
+	return ""
 }
 
 // Rescan runs a full scan of ns now; it also lifts paused_root_missing once the root is back.

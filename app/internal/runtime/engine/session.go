@@ -68,6 +68,7 @@ type session struct {
 	lastUpdate    time.Time
 	resumeFrom    contract.ResumeFrom
 	lastHolder    bool
+	moved         atomic.Bool // no prompt of this lease yet, and another device had the last one
 	// stateSent: the cut reply that this lease came with is dealt with (handoff.md §11 rule 5): a running, an
 	// awaiting_permission or an idle with cutReply done was acked; with none granted, any state was. Until then doRelease
 	// hands grantCont on. cutDone: the holder looked, and nothing is left to go on with, which its next idle says.

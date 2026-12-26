@@ -30,10 +30,10 @@ import { Button } from "../kit.tsx";
 import { SlowLine } from "../shared/Lines.tsx";
 import { SkeletonChat } from "../shared/Skeletons.tsx";
 import { part } from "../shell/part.tsx";
-import { failures } from "../shell/ScreenBoundary.tsx";
+import { failures, ScreenBoundary } from "../shell/ScreenBoundary.tsx";
 import { useDropTarget } from "./Attach.tsx";
 import { BoxBanner, QUIET } from "./BoxBanner.tsx";
-import { ElicitationCard, PermissionCard, preloadCards, TrustQuestion } from "./cards.tsx";
+import { BigFilesLine, ElicitationCard, PermissionCard, preloadCards, TrustQuestion } from "./cards.tsx";
 import { Passage, speaksIn } from "./ChatBlock.tsx";
 import { ChatScroll, type ChatScrollControl } from "./ChatScroll.tsx";
 import { Composer } from "./Composer.tsx";
@@ -350,6 +350,10 @@ export function SessionScreen({ sessionId }: { sessionId: string }) {
   return (
     <div ref={screen} data-slot="session-screen" data-session={sessionId} className="session">
       <SessionHeader session={session} detail={detail} machines={machines} />
+      {/* The conversation does not need it: where it cannot be downloaded, nothing stands there. */}
+      <ScreenBoundary resetKey={sessionId} fallback={null}>
+        {session && on?.kind === "server" ? <BigFilesLine s={session} server={on} machines={machines} /> : null}
+      </ScreenBoundary>
       <Here.Provider value={here}>
         <LinkResolver.Provider value={openFile}>
           <PictureResolver.Provider value={showPicture}>

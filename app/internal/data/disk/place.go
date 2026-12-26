@@ -99,6 +99,8 @@ func (s *Store) take(ctx context.Context, steps ...contract.DataStep) (err error
 	return s.carryOut(ctx, steps, false)
 }
 
+func errLocked() error { return contract.NewError(contract.CodeLocked, "a program uses the files") }
+
 func notWhole() error {
 	return contract.NewError(contract.CodeInvalidState, "the version is not whole here")
 }
@@ -118,10 +120,10 @@ func (s *Store) overtaken(st contract.DataStep) bool {
 	return h != nil && h.Version > st.Set.Version
 }
 
-// sourceHere reports whether what a move renames is at its old path.
+// sourceHere reports whether what a move renames is at its old path. A newer version there has the same bytes and is no part of it.
 func (s *Store) sourceHere(st contract.DataStep) bool {
 	h := s.here(st.Set.SpaceID, st.From)
-	return st.Op != contract.DataStepMove || h != nil && h.ManifestID == st.Set.ManifestID
+	return st.Op != contract.DataStepMove || h != nil && h.ManifestID == st.Set.ManifestID && h.Version < st.Set.Version
 }
 
 // resume ends the steps that a crash left open, and clears what it left half made. A step that cannot end now stays open, also
@@ -147,6 +149,9 @@ func (s *Store) resume(ctx context.Context) {
 			_ = s.do("end", st.Set.Path, func() error { return s.o.Records.End(st, h, noFiles, nil) })
 		case s.sourceHere(st):
 			spaces[st.Set.SpaceID] = append(spaces[st.Set.SpaceID], st)
+		default: // what it was to move is another version by now
+			st.From = ""
+			_ = s.do("end", st.Set.Path, func() error { return s.o.Records.End(st, s.here(st.Set.SpaceID, st.Set.Path), noFiles, nil) })
 		}
 	}
 	for _, open := range spaces {
@@ -183,15 +188,16 @@ func (s *Store) carryOut(ctx context.Context, steps []contract.DataStep, again b
 			return err
 		}
 	}
-	// Where a disk has neither clones nor links, the bytes of a copy that moves come from its old path.
-	late := sp.f.by == byMove && slices.ContainsFunc(steps, func(st contract.DataStep) bool { return st.Op == contract.DataStepMove })
+	// The bytes of a copy that moves come from its old path where they are not kept: a disk without clones and links, or one that
+	// had no room for a second copy.
+	late := (sp.f.by == byMove || len(r.lacks) > 0) && slices.ContainsFunc(steps, func(st contract.DataStep) bool { return st.Op == contract.DataStepMove })
 	if err := r.check(late); err != nil {
 		return err
 	}
 	inUse := func() bool {
-		return slices.ContainsFunc(steps, func(st contract.DataStep) bool { return s.busy(ctx, sp, st) })
+		return r.databases(ctx) || slices.ContainsFunc(steps, func(st contract.DataStep) bool { return s.busy(ctx, sp, st) })
 	}
-	locked := contract.NewError(contract.CodeLocked, "a program uses the files")
+	locked := errLocked()
 	if inUse() { // asked before the work and after it, which can take minutes
 		return locked
 	}
@@ -237,6 +243,8 @@ type run struct {
 	// lacks are the bytes that come and are not kept here; dir is the folder that was looked at last.
 	lacks map[string]struct{}
 	dir   string
+	// files are the data sets of one file in this pass: a folder that comes together can have such a file in its pack as well.
+	files map[string]struct{}
 	// goes has the inodes of the files that go. pack reads the last pack that another file here belonged to.
 	goes map[uint64]struct{}
 	pack *packReader
@@ -245,12 +253,27 @@ type run struct {
 	dirs              map[string]struct{} // of the data folder, with new entries
 	// moved is where bytes are now that could not be kept (byMove), by content id.
 	moved map[string]string
+	// parts are the files of databases that go before the step touches the database beside them (data-moves.md §11).
+	parts []part
+}
+
+// part is a file that is a part of a database, as it was seen. orphan: its database is not there, so it gets another name.
+type part struct {
+	path   string
+	st     contract.DataStat
+	orphan bool
 }
 
 func (s *Store) newRun(sp *space, steps []contract.DataStep) *run {
 	set := func() map[string]struct{} { return map[string]struct{}{} }
-	return &run{s: s, sp: sp, steps: steps, alias: map[string]string{}, lacks: set(), goes: map[uint64]struct{}{}, made: set(), came: set(),
-		empty: set(), dirs: set(), moved: map[string]string{}}
+	r := &run{s: s, sp: sp, steps: steps, alias: map[string]string{}, lacks: set(), files: set(), goes: map[uint64]struct{}{}, made: set(),
+		came: set(), empty: set(), dirs: set(), moved: map[string]string{}}
+	for _, st := range steps {
+		if st.Set.Kind == contract.DataFileSet {
+			r.files[st.Set.Path] = struct{}{}
+		}
+	}
+	return r
 }
 
 func (r *run) close() {
@@ -298,7 +321,10 @@ func (r *run) read(ctx context.Context, i int) error {
 		}
 	}
 	// A file that is gone counts as deleted on a laptop and where the data set is from (data.md §4.3).
-	putBack := r.s.o.Role == contract.DeviceMachine && st.Set.Origin != r.s.o.Self()
+	server, self := r.s.o.Role == contract.DeviceMachine, r.s.o.Self()
+	putBack := server && st.Set.Origin != self
+	// Only a computer's file that took this name over has another origin (data-moves.md §4.4): what was made here gets another name.
+	met := server && to != nil && here != nil && here.Home == self && here.Origin != to.Origin
 	for c, err := range r.s.changes(here, to) {
 		if err == nil {
 			err = ctx.Err()
@@ -306,7 +332,7 @@ func (r *run) read(ctx context.Context, i int) error {
 		switch {
 		case err != nil:
 		case c.new != nil:
-			err = r.arrive(ctx, i, c, putBack)
+			err = r.arrive(ctx, i, c, putBack, met)
 		case to != nil && to.GoneIn <= here.Version:
 			err = leavesOut()
 		default:
@@ -348,7 +374,7 @@ func (r *run) leave(ctx context.Context, i int, set, p string, old contract.Data
 	if err != nil {
 		return err
 	}
-	if cur.Size > 0 && (!ok || !cur.SameFile(rec)) {
+	if cur != none && !ok || cur.Size > 0 && !cur.SameFile(rec) {
 		return nil
 	}
 	j := job{step: i, path: p}
@@ -383,9 +409,15 @@ func cannotChange(p string) error {
 	return contract.NewError(contract.CodeLocked, "a file or a folder in the way takes no change").WithDetails(map[string]any{"path": p})
 }
 
-// arrive notes a file of the new version.
-func (r *run) arrive(ctx context.Context, i int, c change, putBack bool) error {
+// arrive notes a file of the new version. met: it does not replace the file here, also when that is as the version here left it.
+func (r *run) arrive(ctx context.Context, i int, c change, putBack, met bool) error {
 	p, id := c.path, c.new.ContentID()
+	if r.steps[i].Set.Kind == contract.DataPack {
+		_, comes := r.files[p]
+		if _, owner, ok := r.s.o.Records.Stat(r.sp.id, p); comes || ok && owner == p {
+			return nil // it is a data set of its own here, which no pack can know better (data.md §2.3)
+		}
+	}
 	unchanged := c.kept() && c.old.Exec == c.new.Exec
 	cur, err := r.sp.dir.Stat(p)
 	if unchanged && (err != nil || cur != none || !putBack) {
@@ -409,9 +441,12 @@ func (r *run) arrive(ctx context.Context, i int, c change, putBack bool) error {
 	if cur != none {
 		old := c.old
 		if old == nil {
-			if old, err = r.recorded(p); err != nil {
+			var of *contract.DataSet
+			if old, of, err = r.recorded(p); err != nil {
 				return err
 			}
+			// Whoever made a data set of this one file may never have seen the pack's: the device that made that one keeps it beside.
+			met = met || of != nil && of.Kind == contract.DataPack && r.steps[i].Set.Kind == contract.DataFileSet && r.s.o.Records.Made(r.sp.id, p)
 		}
 		there, err := r.content(ctx, p, cur, old, c.new.Size)
 		if err != nil {
@@ -432,7 +467,14 @@ func (r *run) arrive(ctx context.Context, i int, c change, putBack bool) error {
 			return contract.NewError(contract.CodeConflict, "git has another file under this name").WithDetails(map[string]any{"path": p})
 		case cur.Locked:
 			return cannotChange(p)
-		case old != nil && there == old.ContentID():
+		case old != nil && there == old.ContentID() && !met:
+			j.left, j.old = cur, there
+		case old == nil && r.ofEntry(p, cur):
+			if there == "" {
+				if there, err = r.content(ctx, p, cur, nil, cur.Size); err != nil {
+					return err
+				}
+			}
 			j.left, j.old = cur, there
 		default: // it gets another name, which must not take it out of a rule that keeps it here
 			if err := r.s.takes(ctx, r.sp, p, cur.Size); err != nil {
@@ -447,6 +489,15 @@ func (r *run) arrive(ctx context.Context, i int, c change, putBack bool) error {
 	return nil
 }
 
+// ofEntry reports whether the file cur at p, which no version has, is the one of its index entry: an ordinary file until now.
+func (r *run) ofEntry(p string, cur contract.DataStat) bool {
+	if r.s.o.Entry == nil {
+		return false
+	}
+	en := r.s.o.Entry(r.sp.id, p, cur)
+	return en != nil && en.Same
+}
+
 // packReader reads the files of a pack once, for paths that come in their order.
 type packReader struct {
 	set  contract.DataSet
@@ -456,19 +507,19 @@ type packReader struct {
 	last string
 }
 
-// recorded is the entry of the file at p in the version whose file it is, by the records. A version can name each file of a pack
-// that is here, so that pack is read once: its files come one after another.
-func (r *run) recorded(p string) (*contract.DataFile, error) {
+// recorded is the entry of the file at p in the version whose file it is, by the records, and that version. A version can name each
+// file of a pack that is here, so that pack is read once: its files come one after another.
+func (r *run) recorded(p string) (*contract.DataFile, *contract.DataSet, error) {
 	_, owner, ok := r.s.o.Records.Stat(r.sp.id, p)
 	set := r.s.here(r.sp.id, owner)
 	if !ok || set == nil {
-		return nil, nil
+		return nil, nil, nil
 	}
 	if set.Kind == contract.DataFileSet {
 		for f, err := range r.s.files(set) {
-			return &f, err
+			return &f, set, err
 		}
-		return nil, nil
+		return nil, nil, nil
 	}
 	if k := r.pack; k == nil || k.set.Path != set.Path || p < k.last {
 		r.close()
@@ -479,14 +530,14 @@ func (r *run) recorded(p string) (*contract.DataFile, error) {
 	for k.last = p; k.cur.Path == "" || k.set.FilePath(k.cur.Path) < p; {
 		f, err, ok := k.next()
 		if err != nil || !ok {
-			return nil, err
+			return nil, nil, err
 		}
 		k.cur = f
 	}
 	if f := k.cur; k.set.FilePath(f.Path) == p {
-		return &f, nil
+		return &f, set, nil
 	}
-	return nil, nil
+	return nil, nil, nil
 }
 
 // content is the content id of the file cur at p. It is not read when the records have it as old left it, nor when it can be
@@ -505,7 +556,7 @@ func (r *run) content(ctx context.Context, p string, cur contract.DataStat, old 
 		return "", err
 	}
 	defer f.Close()
-	pieces, err := hashFile(ctx, f, cur.Size)
+	pieces, err := hashFile(ctx, f, cur.Size, nil)
 	if err == nil {
 		var now contract.DataStat
 		if now, err = lfsync.DataStatOf(f); err == nil && !now.SameFile(cur) {
@@ -728,6 +779,9 @@ func (r *run) fill(ctx context.Context, j *job, to string) (going bool, err erro
 		}
 		err = cloneFile(src, to)
 		src.Close()
+		if err == nil {
+			r.s.shares(f, j.size)
+		}
 		if err == nil || errors.Is(err, os.ErrExist) {
 			return false, err
 		}
@@ -806,8 +860,82 @@ func (r *run) copy(ctx context.Context, from, to, id string) error {
 	return nil
 }
 
+// databases looks for the files that are a part of a database which the steps bring, replace or take: one would be read together
+// with a database that it does not belong to. It reports whether such a database is in use: a program has it open, or changes of
+// it are still in the file beside it.
+func (r *run) databases(ctx context.Context) (inUse bool) {
+	r.parts = nil
+	dir, beside := "\x00", map[string]bool{} // the parts in the folder that was looked at last
+	for _, j := range r.jobs {
+		if j.ready || j.id == "" && j.left == none {
+			continue
+		}
+		if d := dirOf(j.path); d != dir {
+			dir, beside = d, map[string]bool{}
+			names, _ := os.ReadDir(filepath.Join(r.sp.dir.Root(), d))
+			for _, e := range names {
+				if _, ok := contract.DatabasePart(e.Name()); ok {
+					beside[e.Name()] = true
+				}
+			}
+		}
+		if len(beside) == 0 {
+			continue
+		}
+		changes, rest := contract.DatabaseParts(j.path)
+		cur, err := r.sp.dir.Stat(j.path)
+		there, any := err != nil || cur != none, false
+		for i, p := range append(changes, rest) {
+			if !beside[filepath.Base(p)] {
+				continue
+			}
+			st, err := r.sp.dir.Stat(p)
+			if err != nil || st == none {
+				continue // a folder or a link is none
+			}
+			full := i < len(changes) && st.Size > 0
+			if any = true; full && there {
+				return true
+			}
+			r.parts = append(r.parts, part{path: p, st: st, orphan: full})
+		}
+		if any && there && r.s.opened(ctx, r.sp, j.path) {
+			return true
+		}
+	}
+	return false
+}
+
+// opened reports whether a program has the file at p open, or nobody knows.
+func (s *Store) opened(ctx context.Context, sp *space, p string) bool {
+	open, err := s.o.Use(ctx, filepath.Join(sp.dir.Root(), dirOf(p)))
+	if err != nil {
+		return true
+	}
+	at := contract.WideKey(filepath.Join(sp.dir.Root(), p))
+	return slices.ContainsFunc(open, func(o contract.DataOpen) bool { return !o.Folder && contract.WideKey(o.Path) == at })
+}
+
 // takeOut moves the files that go to the kept ones.
 func (r *run) takeOut() error {
+	for _, p := range r.parts {
+		if p.orphan {
+			if err := r.aside(p.path); err != nil {
+				return err
+			}
+			continue
+		}
+		if err := r.s.do("out", p.path, func() error {
+			return r.sp.dir.Remove(p.path, func(cur contract.DataStat) error {
+				if !cur.SameFile(p.st) {
+					return errLocked() // a program began to use the database a moment ago
+				}
+				return nil
+			})
+		}); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+	}
 	for i := range r.jobs {
 		j := &r.jobs[i]
 		if j.id != "" {

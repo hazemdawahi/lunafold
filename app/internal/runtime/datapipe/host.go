@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"time"
 
 	"github.com/hazemdawahi/lunafold/app/internal/contract"
 )
@@ -19,6 +20,7 @@ const (
 	keyFile        = "key"
 	knownHostsFile = "known_hosts"
 	configFile     = "config"
+	refusedFile    = "refused" // the machine refused the key when this was written
 )
 
 // Address is where ssh finds a machine. It comes from the laptop's own files, never from the router.
@@ -82,7 +84,24 @@ func NewHost(ctx context.Context, dir, machineID string, a Address, hostKeys []s
 	if err := h.write(knownHostsFile, known); err != nil {
 		return Host{}, err
 	}
+	if err := os.Remove(filepath.Join(dir, refusedFile)); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return Host{}, err
+	}
 	return h, h.write(configFile, sshConfig(dir, machineID, a))
+}
+
+// Refused reports whether the machine refused the key less than dataRefusedKeyMs ago, so that nobody tries it now.
+func (h Host) Refused(now time.Time) bool {
+	was, err := os.Stat(filepath.Join(h.Dir, refusedFile))
+	return err == nil && now.Sub(was.ModTime()).Abs() < contract.DataRefusedKeyMs*time.Millisecond
+}
+
+// refuse notes that the machine refused the key now. A folder that is gone stays gone.
+func (h Host) refuse(now time.Time) {
+	name := filepath.Join(h.Dir, refusedFile)
+	if os.WriteFile(name, nil, 0o600) == nil {
+		_ = os.Chtimes(name, now, now)
+	}
 }
 
 // sshConfig is the whole of what ssh reads (data.md §6.2).

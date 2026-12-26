@@ -79,7 +79,15 @@ func TestRequestLeaseTUIStopsACPAgent(t *testing.T) {
 	if !h.e.tuiBusy(sidA) {
 		t.Fatal("tui_prompt did not mark the terminal turn")
 	}
+	if at := h.e.placeOf(sidA); at.spaceID != "" {
+		if got := h.e.Working(); len(got) != 1 || got[0] != (contract.DataProject{SpaceID: at.spaceID, Root: at.cwd}) {
+			t.Fatalf("something works in %v", got)
+		}
+	}
 	h.adapter.setTurn(sidA, contract.TurnIdle)
+	if got := h.e.Working(); len(got) != 0 {
+		t.Fatalf("something works in %v after the reply", got)
+	}
 	if h.e.tuiBusy(sidA) {
 		t.Fatal("idle transcript did not end the terminal turn")
 	}

@@ -6125,8 +6125,8 @@ restart (power.md §12.3); Docker's pages on CDI and on `docker run`; Claude Cod
 ## 78. Big files between devices (2026-12-24)
 
 Inputs: data.md and its decisions (§51); the code that is there since then (`app/internal/data/`,
-`app/internal/runtime/datapipe/`); the guard of state.md §9; the outbound rules of the providers' own pages. Nothing of
-this is switched on: data-moves.md says what the change that does it has to add.
+`app/internal/runtime/datapipe/`); the guard of state.md §9; the outbound rules of the providers' own pages. The capability
+`data` switches it on (D-776).
 
 - **D-768 The router keeps who has which version, and a device's word mends it.** The router has the record of each data
   set and a list of holders; it sees no byte, no manifest and no name inside a pack. A device says each change until an
@@ -6150,7 +6150,7 @@ this is switched on: data-moves.md says what the change that does it has to add.
   has. Source: data.md §4.2, §4.3; state.md §9; app/internal/contract/fakes/data.go;
   https://developers.cloudflare.com/durable-objects/platform/pricing/ (rows read and written).
 - **D-769 One function without a memory decides who gets what.** A computer wants every big file of its workspaces, a
-  server those of a project once a session was started there or picked for it, and whoever is asked for gets it. What
+  server those of a project once the owner picked it for that one (D-1161), and whoever is asked for gets it. What
   the owner waits for goes first, then the newest. A path is straight or there is none: a file that no device with a key
   can bring stays where it is, and the page says where. No card, no warning and no question comes from any of it. A
   version on its way is not ended by a newer one, since a file that is written faster than the line is would never
@@ -6174,7 +6174,7 @@ this is switched on: data-moves.md says what the change that does it has to add.
   Source: data.md §6.5, §6.6; app/internal/runtime/datapipe/laptop.go `Run`; stream.md §4.
 - **D-771 Results come home at the pace of the work, and nothing costs by surprise.** While something works in a project
   on a server, the newest file and the pack of each results folder come once a day, all of it when the work ends, and
-  what is smaller than `dataMinBytes` at once. Nothing that nobody asked for leaves a server after
+  what is smaller than `dataMinBytes` in between (D-1162). Nothing that nobody asked for leaves a server after
   `dataAutoOutboundMonthlyBytes` in a month, unless a laptop reaches it in its own network, nor goes over a network that
   the computer's system calls expensive. What comes by itself fills a device to `machineSpaceMaxPercent` of its room;
   only what somebody asked for, and on a server the data of a session that runs there, goes down to the reserve. Only
@@ -6190,8 +6190,8 @@ this is switched on: data-moves.md says what the change that does it has to add.
   each GiB); https://developer.apple.com/documentation/network/nwpath/isexpensive.
 - **D-772 A dataset appears whole, and a stopped database is one switch.** The data sets of an input folder come
   together the first time and are placed as one, and the page shows such a folder as one line. The folder of a database
-  that is stopped, below a data folder that git ignores, travels as any other data: `dataStoppedDatabasesTravel` is
-  `true`, and one function tells such a folder by the names in it. Why: a program that finds half a dataset trains on
+  that is stopped, below a data folder that git ignores, travels as any other data: `dataStoppedDatabasesTravel` was
+  `true` until D-1163, and one function tells such a folder by the names in it. Why: a program that finds half a dataset trains on
   the half. A database that runs has its files open, so they wait; a stopped one is a consistent copy, and whoever puts
   it into the project's data folder most likely wants it there. It is one place, so that another answer changes one
   line. Cost: a dataset waits for its last file, and when it does not fit, none of it comes. A database that is started
@@ -6200,6 +6200,132 @@ this is switched on: data-moves.md says what the change that does it has to add.
   https://www.postgresql.org/docs/current/backup-file.html (a file copy is good only of a server that is shut down);
   https://redis.io/docs/latest/operate/oss_and_stack/management/persistence/ (`appendonlydir`; `dump.rdb` is renamed
   into place).
+- **D-773 The router marks an index entry whose file is a big one.** The index and the records of big files are in one
+  database, so each answer with entries says `data: true` where the path has such a record, a deleted one too. The mark is
+  worked out for each answer and stored nowhere, and the entry stays as it was. A device that knows big files leaves a marked
+  path to its data layer; any other sees the ordinary file as before. The record of a deleted big file is kept as long as
+  there is a marked entry. Why: the other way was to read the list of big files before the first page of the index, and to
+  keep both lists in step after that. Then there is a moment for each file in which a device knows one list and not yet the
+  other, and deletes the file or brings it back. Cost: one query more for each page of the index and of the feed, and the
+  old content of a file that became a big one keeps its room in the router's storage. Source: data-moves.md §4.5; state.md
+  §3; https://developers.cloudflare.com/durable-objects/best-practices/access-durable-objects-storage/ (a transaction
+  covers every table of the object).
+- **D-774 A file that becomes a big one names the entry that it comes from.** The first `put` says the version of the index
+  entry that the device had, and whether the file still has its bytes. An entry older than the current one is refused with
+  `invalid_state`, an unchanged older file gets the answer `older` and goes to the trash, and a change that was made on the
+  same entry is the next version. Ten stories in `examples/data-moves/DataStories.index.json` say each row, and the router
+  and the stand-in in Go run them. Why: on the first day every computer finds the same old files, each as new. Without the
+  entry a computer that slept for a month would make its old copy the first version, or every one of them would get a conflict
+  copy of the same file. Cost: a device whose index lags behind says a big file one look later. Source: data-moves.md §4.5;
+  data.md §4.2.
+- **D-775 A big file becomes an ordinary one with one commit.** The commit says `fromData` with the version that the device
+  had, and in the same transaction the record ends and names the new entry. Any other put on a big file by a device that knows
+  them, by the page or by WebDAV is a conflict with `data: true`. Why: with two messages, a delete here and a put there, one of
+  them can be lost: then the file is with both sides or with none. A page that replaced the old entry would believe that it
+  saved, and no device would show it. Cost: one optional field of a put. A device that knows no big files may still write
+  the old entry, and its version is seen by the others only when its program is new. Source: data-moves.md §4.5; state.md
+  §4.2.
+- **D-776 Big files are switched on by one capability, and turning back loses nothing.** `data` in the `hello` of a device and
+  in the `welcome` of the router. When one of them lacks it, both do what they did before. A device keeps the version of a
+  marked entry and the file's last size and time, so an older program that is started again finds nothing changed. Before
+  the first `welcome` a file that is data by the rules waits. Why: computers, servers and the hub get a new version on
+  different days, and a version that is taken back must not take files with it. Cost: a file that waits for the first `welcome`
+  is not sent by anybody for that time. After turning back, a big file that was deleted meanwhile can come back on that
+  computer from its old entry. Source: contracts/README.md §2, §3; data-moves.md §2, §4.5.
+- **D-777 A session waits only for what git needs, and its agent hears what is still coming.** A new holder waits for big
+  files that git tracks and for git's own packs, with the limit for no progress that every step of A2 has. Of the others
+  the agent gets one sentence with their names and sizes, whichever agent runs. A server gets the big files of a project once
+  a session was started there or moved there by the owner's pick, and the router keeps that until the server is removed. Why:
+  forty gigabytes take an hour, and most work does not need them in its first minute. An agent that finds a folder missing
+  and hears nothing downloads the data again or makes it up. Cost: an agent can start a training too early, and has to
+  wait then. Source: data.md §2.1; handoff.md §2.2, §11 rule 8; data-moves.md §5.1. D-1161 says what else picks a server.
+- **D-778 One `rm -rf` asks once, and what leaves a workspace leaves no traces.** The deletes of ordinary and of big files by
+  one device count together and are one question for the owner. A folder of which only the case of the name changed is renamed.
+  A workspace that is unlinked loses its records of big files and what was kept beside them, never the files, and a device
+  with a new id takes its folder for a new one. Why: a project has both kinds, and two cards for one command ask the owner to
+  put them together again. Records that outlive their workspace would say, when the folder is linked again, that everything
+  that changed meanwhile was deleted. Cost: the smaller kind waits for the answer to the larger one. Source: state.md §9;
+  data.md §4.3, §5.4; data-moves.md §4.3.
+- **D-779 The computer that adds a server puts the key for big files on it, and git's big files are not held for review.**
+  setup writes the line over the owner's own SSH session after the installer, tries it once, and takes it away with
+  `uninstall` or when the server is removed there. A server that was added with the pasted line gets none. Files in
+  `.git/lfs/objects/` are data like git's objects: they no longer count as files that run code. Why: the owner's session is the
+  one moment at which nobody has to be asked for a password or a key. A pasted line runs without any computer that could
+  hold the other half. Git LFS names each object by the hash of its content, and a server's session makes them as it makes
+  commits. Cost: a second computer has no straight path to the server until `add` runs there too, which makes a key of its own;
+  until then the page says where the file is. Source: data.md
+  §6.1; data-moves.md §10; state.md §10.4; https://github.com/git-lfs/git-lfs/blob/main/docs/spec.md (the OID is the
+  SHA-256 of the content).
+- **D-1160 Stop, Pause and Remove count the big files too.** A server that stops looks for new big files at once, waits
+  while they go to a computer, and names those that stay; bytes that go straight are progress like an upload. A workspace
+  that the owner paused sends and takes no big file on that device. The question before a removal names the big files
+  that only this device has, and the list keeps their names with the device they were on, until he takes them off. Why:
+  the router has no byte of them, so an answer from its index alone says "saved" about a checkpoint that a stop erases,
+  a pause that lets a dataset over a phone's hotspot is none, and what goes with a removed server is gone. Cost: a stop with
+  a computer awake takes as long as its last checkpoint needs, and a server without a computer awake keeps it until its
+  next start. Source: power.md §11.3; data-moves.md §3.4, §7, §8, §10.
+- **D-1161 A server has the big files of the projects that the owner picked it for, and no word of a server changes that.** The
+  owner picks it when he starts or moves work there, and when he brings a file of the project there. A session that a server
+  registers or leases itself picks nothing, nor does a connection. What a server says of files in any other project is
+  `forbidden` and counts for nothing, unless the file came to it by a transfer. Two rules stand beside it. A version that no
+  device could fetch does not become the current one while another device has one (`waits`). And what the owner does to a
+  folder on the page or a drive takes the big files in it along, or is refused with their names. Why: an agent goes on in
+  whatever folder it likes, so its own sessions would have opened the ignored data of every project to that server, with
+  the private files in it. A computer without a key would have ended what the others do with each other. A folder that was
+  renamed without its big files left them at the old name, and put the small files from before at the new one. Cost: a
+  server's results in a folder that nobody picked stay there until the owner starts work there or brings one. A program on a
+  server cannot ask for more. The page cannot copy or delete a folder with a big file that was an ordinary one before.
+  Source: data-moves.md §3.2, §4.4, §4.5, §5.1.
+- **D-1162 What a job sends home is counted by the day, and its last version has a part of the month.** Small results of a
+  project that works share `dataResultsDayBytes` a day to each computer, and while it works its results stop
+  `dataOutboundKeptPercent` before the limit of the month. The newest result is told by the file's own time. A plan is made
+  for the room on a disk only where something waits for room. Why: a checkpoint of 60 MB that is written again every five
+  minutes was below the size that is paced. It sent 17 GB a day, the month was over in six days, and the last checkpoint
+  waited for the next one. A job that writes says its room every half minute, and each word made a hub that sleeps read all
+  records: two thirds of the free plan's day for one job. Cost: a project that writes more than a gigabyte of small results
+  a day has the rest at home when the work ends or as the day goes by. One row for each small result that comes home while
+  the work goes on. Source: data-moves.md §5, §5.3, §5.6, §5.7; config.md §9;
+  https://developers.cloudflare.com/durable-objects/platform/pricing/ (rows read).
+- **D-1163 A device brings only what is good at the other end, looks only where something changed, and asks a refused key
+  once a day.** The folder of a database server stays where it is, a database in one file travels only without changes in
+  the file beside it, and neither is placed under a program that has it open. Names of secrets in an ignored data folder
+  stay, and what the owner leaves out of a pack is gone from its next version. What stays is named. The first time that a
+  file of a computer and one of a server meet in an input folder, the computer's keeps the name on both. A look reads the
+  paths that the system named, and everything once an hour. A folder of more than `dataPackMinFiles`, now 20, small files is
+  one pack. Where a path is in a pack and also a data set of its own, that one counts, and the device that wrote the pack's
+  file keeps it beside. Less room is said once an hour, or when a transfer found too little. When the system does not say
+  who has files open, nothing takes the place of a file, and a file that has rested is read all the same. One such question
+  stands at a time, for at most `dataUseMaxMs`, and nothing else waits for it. Why: half a database opens as a damaged one, or as one
+  that lacks its last changes without a word. Git's line for `data/` is often there because a token is in it. A look at
+  100,000 files took 8.4 seconds the first time and 0.4 seconds after that, for each event, and one that goes to a single
+  path takes 0.02. Of 300 pictures of 100 KB each was a transfer of its own: they were not there after two minutes, and as
+  one pack they are in three seconds. With 20 as the limit, two computers that both have `data/` bring one path in both
+  forms on their first day. A version then went round for ever, or a text was left only in a trash. A job that writes said
+  its room 2,880 times a day. A server that counts failed
+  sign-ins locks its owner out, and a laptop that wakes tried again each time. A process that hangs in the kernel, as at a
+  network disk that is gone, never says what it has open: each look left one more thread that waits for ever, and all big
+  files stood still. Cost: a database server's folder is moved by a dump. A file of data with the name of a secret has to be
+  renamed to travel. A change whose event the system lost is found up to an hour later. A key that was put back by hand is
+  tried after up to a day, or after `add`. While a process hangs, no version is put over a file that is there. A small file
+  of a computer that grows over `dataMinBytes` on a server comes home with a copy of the old text beside it.
+  This replaces what D-772 says of a stopped database.
+  Source: data.md §2.1, §2.3, §2.4, §3, §5.4; data-moves.md §3.4, §4.4, §9, §10, §11; https://sqlite.org/tempfiles.html;
+  https://sqlite.org/howtocorrupt.html (a database copied without its journal);
+  https://www.postgresql.org/docs/current/backup-file.html (a copy of files needs the server stopped, and all of them).
+- **D-1164 What the router can carry, it carries, and one file never holds another.** A file up to `maxFileBytes` that git tracks or
+  does not ignore goes through the router as an ordinary one, also a big one, while it fits into `roomBig`:
+  `bigFilesPercent` of the storage budget, less all that is stored. The straight way of data-moves.md is for what is larger,
+  for what does not fit, and for data folders that git ignores. The file sync alone decides about the room, with one check of the
+  file's contents, and the data layer asks it. A file that did not fit goes through the router later, when there is room.
+  Four rules came with it. A put on top of a deleted record is the next version. A link or a folder at a big file's path
+  goes up with `fromData`. Only the data layer's own note of a file says that nobody changed it. And a change that the
+  router refuses again and again is left out of its commit. Why: a computer without a key to the server has no straight way,
+  and neither has one that comes while the first is off. So a file of 80 MB that every computer got before would have
+  reached one of them. A link in place of a big file was refused, and the whole commit with it, so small files beside it did
+  not sync at all. An edit that a server made just before it heard of a delete was taken for the deleted version, and went
+  with it. Cost: such a file is read and hashed before its way is known, and it has a history that takes room, which gives way as
+  any other (`historyGivePercent`). Two files that come at once to two devices can both be told that they fit. The second one is
+  refused then, and goes the straight way. Source: data.md §2.1; data-moves.md §1, §4.5; files-api.md §3.3, §5; state.md §2.5.
 
 ## 79. Environment values, switched on (2026-12-23)
 

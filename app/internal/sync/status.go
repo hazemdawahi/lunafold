@@ -504,6 +504,7 @@ func (e *engine) unsentNames() []string {
 	}
 	e.mu.Unlock()
 	sort.Strings(names)
+	defer e.endBig()
 	out, in := e.unreadPaths(), e.projects()
 	for i, name := range names {
 		if len(out) < contract.PendingPathsMax && (i == 0 || name != names[i-1]) && e.changed(in, name, false) {
@@ -531,6 +532,9 @@ func (e *engine) changed(in projects, name string, firsts bool) bool {
 	}
 	if d := e.upRules.decide(p, st.Kind == kindDir); d.excluded && !(r != nil && e.rules.overrideEntry(d, r.NSO)) {
 		return false
+	}
+	if e.leftToData(p, name, st) {
+		return false // a move waits for no big file
 	}
 	if !firsts && e.inFirst(in, p, st) {
 		return false // goes with its project, and a flush is complete without that (state.md §2.5)

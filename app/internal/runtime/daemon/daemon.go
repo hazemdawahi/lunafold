@@ -210,7 +210,7 @@ func (d *Daemon) build() error {
 	}
 	caps = append(caps, contract.CapabilityAgentMode, contract.CapabilityOwnerYes, contract.CapabilityAgents, contract.CapabilityValues)
 	if contract.HostOS() != contract.OSWindows { // D-762, D-529
-		caps = append(caps, contract.CapabilityPower, contract.CapabilityForwards)
+		caps = append(caps, contract.CapabilityPower, contract.CapabilityForwards, contract.CapabilityData)
 	}
 	d.makeValues(clock)
 	d.back, d.tools = openBack(d, clock), newTools(d, clock)
@@ -220,6 +220,7 @@ func (d *Daemon) build() error {
 		StateDir: o.Paths.StateDir, AgentLogDir: filepath.Join(o.Paths.LogDir, "agents"), Executable: exe, ConfigDir: cfgDir,
 		Profile: d.profile(), Capabilities: caps, BackgroundOnly: o.BackgroundOnly,
 		Spaces:      d.spaces,
+		Data:        d.bigFiles(caps, clock),
 		RemoteModes: func() []string { return config.RemoteModes(d.modes()) },
 		OwnerModes:  func() []string { return config.OwnerModes(d.modes()) },
 		Overrides:   overrides(c), OnSettings: d.onSettings, Clock: clock, Logger: d.log, Warnings: d.warnings,
@@ -372,6 +373,7 @@ func (d *Daemon) serve(ctx context.Context, ln net.Listener) error {
 	stopTools()
 	stopReady()
 	go d.servers.endAll() // beside the last sync, which it must not hold up
+	go d.Node.StopData(context.Background())
 	d.Node.Engine.Sleep(contract.ContinuationShutdown, reason, d.sleepBudget())
 	cancel()
 	if nodeDone != nil {

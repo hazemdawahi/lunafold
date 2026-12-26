@@ -261,6 +261,7 @@ async function create(req: Req) {
     const place = ss.place(s);
     if (needsYes(agentModeId) && place !== null && place.instanceId !== null && !checksYes(place)) throw invalid("agentModeId", "device_outdated");
     if (b["deviceId"] !== undefined && place !== null) startFor(req, place);
+    if (place !== null) req.app.data.sessionOn(s, place, at);
     ss.asked(s, at);
     return { status: 202, body: ss.requestView(s, at) };
   });
@@ -458,6 +459,7 @@ function pick(req: Req, pickOf: (s: SessionRec) => StoredDevice | null, absent: 
   // What still has to go up would be refused, and the session would end on neither device (D-811). No server starts for that.
   if (!isThere && (s.lease !== null || waits)) req.app.checkDeviceUpload(req.at, true);
   const later = startFor(req, to, waits);
+  req.app.data.sessionOn(s, to, req.at); // the server has the project's big files from now on, before the first message
   if (!ss.pick(s, to, when, req.at, later)) return reply(200, { changed: false });
   s.derived = ss.derive(s, req.at);
   return reply(202, { session: summaryOf(s) });

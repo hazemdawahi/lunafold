@@ -23,7 +23,7 @@ function lines(sets: Record<string, Up>, rest: Partial<Omit<LinesInput, "transfe
     spaceId: S, path, kind: "file", version: 2, manifestId: "0".repeat(64), size: 100, files: 1, origin: "mac", home: "mac", changedAt: 1, goneIn: 1, ...s,
   }));
   return dataLines({
-    now: NOW, spaceId: S, projects: [{ spaceId: S, root: "p", on: [] }], sets: records,
+    now: NOW, spaceId: S, devices: [], projects: [{ spaceId: S, root: "p", on: [] }], sets: records,
     copies: records.flatMap((s) => (sets[s.path]!.on ?? ["mac"]).map((deviceId) => ({ spaceId: S, path: s.path, deviceId, version: s.version, came: false }))),
     transfers: transfers.map((t, i) => ({ transferId: `dtr_${i}`, spaceId: S, version: 2, from: "mac", background: true, state: "moving", ...t })),
     waits: waits.map((w) => ({ spaceId: S, ...w })),
@@ -46,6 +46,11 @@ describe("a line", () => {
   it("carries what a conflict copy is one of", () => {
     const conflictOf = { path: "p/data/x.npy", deviceName: "gpu-box", at: 1 };
     expect(lines({ "p/data/x (conflict).npy": { conflictOf } })).toEqual([{ path: "p/data/x (conflict).npy", size: 100, on: ["mac"], coming: [], conflictOf }]);
+  });
+  it("names the last device that had it, when that one was removed", () => {
+    expect(lines({ "x.pt": { on: [] } }, { wasOn: new Map([["x.pt", "gpu-box"]]), waits: [{ path: "x.pt", to: "mac", why: "no_path" }] })).toEqual([{ path: "x.pt", size: 100, on: [], coming: [], wasOn: "gpu-box" }]);
+    const folder = { "p/data/a.npy": { on: [] }, "p/data/b.npy": {} };
+    expect(lines(folder, { wasOn: new Map([["p/data/a.npy", "gpu-box"]]) })[0]).not.toHaveProperty("wasOn"); // a part of it is still there
   });
   it("is of one workspace", () => {
     expect(lines({ "x.pt": { spaceId: "spc_b" } })).toEqual([]);
@@ -95,6 +100,20 @@ describe("what comes", () => {
     expect(at(0)).toBe(15);
     expect(at(50)).toBe(90);
   });
+  it("waits at once for a device that sleeps, and keeps what is there", () => {
+    const devices = (mac: boolean, gpu: boolean) => [{ deviceId: "mac", online: mac }, { deviceId: "gpu", online: gpu }];
+    const came: Record<string, [number, number][]> = { dtr_0: [[10, 0], [0, 40]] };
+    expect(coming(x, { transfers: t, left, came, devices: devices(false, true) })).toEqual([{ to: "gpu", state: "waits", left: 60, why: "asleep", device: "mac" }]);
+    expect(coming(x, { transfers: t, left, came, devices: devices(true, false) })).toEqual([{ to: "gpu", state: "waits", left: 60, why: "asleep", device: "gpu" }]);
+    expect(coming(x, { transfers: [{ ...t[0]!, state: "whole" }], devices: devices(false, true) })[0]).toMatchObject({ state: "moving", left: 0 });
+  });
+  it("counts the speed from the wake", () => {
+    const devices = [{ deviceId: "mac", online: true, since: NOW - 40 * SEC }, { deviceId: "gpu", online: true, since: 0 }];
+    // 40 bytes in 200 seconds with the sleep, 20 in 30 since it woke.
+    const came: Record<string, [number, number][]> = { dtr_0: [[200, 0], [180, 20], [30, 40], [0, 60]] };
+    expect(coming(x, { transfers: t, left: [{ ...left[0]!, left: 20 }], came, devices })[0]).toMatchObject({ left: 20, secondsLeft: 30 });
+    expect(coming(x, { transfers: t, left, came: { dtr_0: came["dtr_0"]!.slice(0, 2) }, devices })[0]).not.toHaveProperty("secondsLeft");
+  });
   it("has nothing left when it is whole", () => {
     expect(coming(x, { transfers: [{ ...t[0]!, state: "whole" }] })).toEqual([{ to: "gpu", state: "moving", left: 0, device: "mac" }]);
   });
@@ -114,7 +133,7 @@ describe("the list", () => {
     expect(lines(sets, rest).map((l) => l.path)).toEqual(["a.pt", "b.pt", "d.pt", "c.pt"]);
   });
   it("ends at the limit and says so", () => {
-    const input: LinesInput = { now: NOW, spaceId: S, projects: [], copies: [], transfers: [], waits: [], left: [], came: [], sets: [1, 2, 3].map((n) => ({ spaceId: S, path: `${n}.pt`, kind: "file", version: 1, manifestId: "0".repeat(64), size: n, files: 1, origin: "mac", home: "mac", changedAt: 1, goneIn: 1 })) };
+    const input: LinesInput = { now: NOW, spaceId: S, devices: [], projects: [], copies: [], transfers: [], waits: [], left: [], came: [], sets: [1, 2, 3].map((n) => ({ spaceId: S, path: `${n}.pt`, kind: "file", version: 1, manifestId: "0".repeat(64), size: n, files: 1, origin: "mac", home: "mac", changedAt: 1, goneIn: 1 })) };
     expect(dataLines(input, 2)).toMatchObject({ lines: [{ path: "3.pt" }, { path: "2.pt" }], more: true });
     expect(dataLines(input, 3)).not.toHaveProperty("more");
   });

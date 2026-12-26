@@ -289,6 +289,8 @@ const (
 	// a laptop that listens for forwards (stream.md §12).
 	CapabilityPorts    Capability = "ports"
 	CapabilityForwards Capability = "forwards"
+	// CapabilityData: the device has big files (data-moves.md §2); the router tells no other of them.
+	CapabilityData Capability = "data"
 	// CapabilityValues: a computer that seals environment files for the owner's other computers (values.md §10).
 	CapabilityValues Capability = "values"
 )

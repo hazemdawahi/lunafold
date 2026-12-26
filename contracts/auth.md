@@ -27,8 +27,8 @@ Secret formats (all random bytes from a CSPRNG: `crypto.getRandomValues` in TS, 
 | claim of a new server (§3.1) | 43 characters base64url without padding (32 bytes), made and kept on that server; the router keeps only its SHA-256 | 256 bits |
 | code of a door for a new computer (§4.7) | `ABCD-EFGH`, 8 characters of `ABCDEFGHJKLMNPQRSTUVWXYZ23456789`; `joinDoorMaxTries` wrong ones close the door | 40 bits |
 | proof of the Cloudflare account, and claim of a new computer (§4.7) | `lfj_<13 digits>_` + 43 characters base64url (32 bytes); 43 characters base64url (32 bytes) | 256 bits |
-| data pipe key (data.md §6.1; not switched on) | an Ed25519 SSH key without a passphrase, one for each own machine, in the laptop's files (0600); the router never sees it | 128 bits |
-| secret of a data transfer (data.md §6.5; not switched on) | 64 lowercase hex digits (32 bytes), for one transfer, in memory only | 256 bits |
+| data pipe key (data.md §6.1) | an Ed25519 SSH key without a passphrase, one for each own machine, in the laptop's files (0600); the router never sees it | 128 bits |
+| secret of a data transfer (data.md §6.5) | 64 lowercase hex digits (32 bytes), for one transfer, in memory only | 256 bits |
 
 App password normalization before hashing: drop a leading `lfp-` (case-insensitive), lowercase, remove every
 character that is not `[a-z0-9]`, map `i`/`l` → `1` and `o` → `0`; the result must be 28 characters of the alphabet, else

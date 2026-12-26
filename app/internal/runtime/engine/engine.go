@@ -76,6 +76,15 @@ func (t *Timing) defaults() {
 	}
 }
 
+// BigFiles is what a session needs of the big files of its project (datasync.Loop).
+type BigFiles interface {
+	// Needed returns once every big file is here without which git is not whole in the project of cwd: a new holder waits for
+	// these and for no other (handoff.md §2.2 A2). sync_timeout when none of them moved for handoffSyncStallMs.
+	Needed(ctx context.Context, spaceID, cwd string) error
+	// Coming lists what is on its way to that project, for contract.ComingFilesText.
+	Coming(spaceID, cwd string) []contract.ComingFile
+}
+
 // Deps are the engine's collaborators; every one is injected.
 type Deps struct {
 	Role    contract.DeviceKind
@@ -108,6 +117,8 @@ type Deps struct {
 	// project call it at the same time. ctx ends with the wait of the session; the work goes on. nil: nothing waits
 	// (computers).
 	Ready func(ctx context.Context, r ReadyRequest, say func(ReadyStep)) error
+	// BigFiles are the big files of this device; nil: it has none of its own.
+	BigFiles BigFiles
 	// SpaceCheck refuses a grant whose space this device cannot hold before anything is
 	// materialized (machine: SpaceTooLarge); nil accepts every space.
 	SpaceCheck func(spaceID string) error
@@ -162,6 +173,8 @@ type Deps struct {
 	Ports func() []contract.ListeningPort
 	// Warnings are this device's own warnings for device.status (mirror_unavailable, …); nil: none.
 	Warnings func() []contract.Warning
+	// MovingBig is how many big files of a space go out and come in now; nil: none.
+	MovingBig func(spaceID string) (up, down int)
 	// AgentWarnings are added to the auth status of the agent of Adapter (claude_version_skew); nil: none.
 	AgentWarnings func() []contract.WarningCode
 	// AgentStates completes the statuses of all agents with where each stands (agents.md §3.12); nil: they stay as they are.

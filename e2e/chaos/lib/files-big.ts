@@ -1,7 +1,6 @@
 // Big-file helpers for chaos/files.test.ts: proven points inside an upload or a download, the cuts (SIGSTOP, SIGKILL)
 // and the restarts on the same HOME / LUNAFOLD_DATA.
-import { closeSync, ftruncateSync, mkdirSync, openSync } from "node:fs";
-import { dirname } from "node:path";
+import { closeSync, openSync } from "node:fs";
 import { waitFor } from "../../src/wait.ts";
 import { type Chunk, entryAt, local, machineOnline, missingBlobs, tempFiles, type World } from "./files-world.ts";
 
@@ -49,17 +48,6 @@ function localExists(root: string, rel: string): boolean {
   }
 }
 
-/** A sparse file of `size` bytes (no disk space used): for sizes over the caps that must never be read. */
-export function sparseFile(root: string, rel: string, size: number): void {
-  const p = local(root, rel);
-  mkdirSync(dirname(p), { recursive: true });
-  const fd = openSync(p, "w");
-  try {
-    ftruncateSync(fd, size);
-  } finally {
-    closeSync(fd);
-  }
-}
 
 /** After the runner died: waits for the router to see the machine stopped, then starts it again and waits for it. */
 export async function machineAgain(w: World): Promise<void> {

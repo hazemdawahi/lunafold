@@ -62,6 +62,12 @@ type RoomTeller interface {
 	Room(now bool) (free int64, known bool)
 }
 
+// BigRoomTeller is implemented by a Storage that hears from the router how much the contents of big files may still take:
+// `roomBig` of its last answer to a check (files-api.md §5). known is false as for RoomTeller.
+type BigRoomTeller interface {
+	RoomBig() (free int64, known bool)
+}
+
 // BehindTeller is implemented by a Syncer that knows what of a project the router lacks.
 type BehindTeller interface {
 	// Behind reports whether something of the project around rel, a folder of space ns, waits here: its first copy is

@@ -2,9 +2,11 @@ package fakes
 
 import (
 	"encoding/json"
+	"errors"
 	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 
 	"github.com/hazemdawahi/lunafold/app/internal/contract"
@@ -13,26 +15,45 @@ import (
 // The stand-in for the router's record keeper does what examples/data-moves/DataStories.json says, and so does the router
 // itself (router/test/). The stories of the guard are the router's alone: this one has none.
 func TestDataHubTellsTheStories(t *testing.T) {
-	b, err := os.ReadFile(filepath.Join("..", "..", "..", "..", "contracts", "examples", "data-moves", "DataStories.json"))
-	if err != nil {
-		t.Fatal(err)
-	}
 	var all contract.DataStories
-	if err := json.Unmarshal(b, &all); err != nil {
-		t.Fatal(err)
+	for _, name := range []string{"DataStories.json", "DataStories.index.json"} {
+		b, err := os.ReadFile(filepath.Join("..", "..", "..", "..", "contracts", "examples", "data-moves", name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var some contract.DataStories
+		if err := json.Unmarshal(b, &some); err != nil {
+			t.Fatal(err)
+		}
+		all.Stories = append(all.Stories, some.Stories...)
 	}
-	if len(all.Stories) < 20 {
+	if len(all.Stories) < 38 {
 		t.Fatalf("%d stories", len(all.Stories))
 	}
 	for _, story := range all.Stories {
 		t.Run(story.Name, func(t *testing.T) {
 			h, want := NewDataHub(nil), map[string]contract.DataStoryRecord{}
+			var marked, entries []string
 			for i, s := range story.Steps {
 				if s.Placed != "" {
 					set, _ := h.Get("s", s.Placed)
 					h.Holds(s.By, set)
+				} else if s.Index != "" {
+					h.Index("s", s.Index, *s.Entry)
+					entries = append(entries, s.Index)
+				} else if s.Back != "" {
+					h.Back(s.By, kindOf(s.By), "s", s.Back, *s.Entry)
+					entries = append(entries, s.Back)
 				} else if got := sayStep(h, s); got != answerOf(*s.Answer) {
 					t.Fatalf("step %d, %s %s %s: the answer is %+v, want %+v", i, s.By, s.Op, s.Path, got, answerOf(*s.Answer))
+				}
+				if s.Marked != nil {
+					marked = s.Marked
+				}
+				for _, p := range entries {
+					if got := h.Marked("s", p); got != slices.Contains(marked, p) {
+						t.Fatalf("step %d: the entry of %s says data: %v", i, p, got)
+					}
 				}
 				maps.Copy(want, s.Records)
 				if got := len(h.All("s")); got != len(want) {
@@ -71,12 +92,23 @@ func sayStep(h *DataHub, s contract.DataStoryStep) storyAnswer {
 	if s.ConflictOf != "" {
 		c.ConflictOf = &contract.ConflictOf{Path: s.ConflictOf, DeviceName: s.By, At: 1}
 	}
-	kind := contract.DeviceMachine
-	if s.By == "mac" || s.By == "air" {
-		kind = contract.DeviceLaptop
+	if s.Entry != nil {
+		c.Entry = &contract.DataEntryRef{Version: *s.Entry, Same: s.Same}
 	}
-	set, err := h.Say(s.By, kind, c)
-	return storyAnswer{set.Path, set.Version, string(contract.CodeOf(err))}
+	set, err := h.Say(s.By, kindOf(s.By), c)
+	says := string(contract.CodeOf(err))
+	var e *contract.Error
+	if errors.As(err, &e) && e.Details["older"] == true {
+		says = "older"
+	}
+	return storyAnswer{set.Path, set.Version, says}
+}
+
+func kindOf(name string) contract.DeviceKind {
+	if name == "mac" || name == "air" {
+		return contract.DeviceLaptop
+	}
+	return contract.DeviceMachine
 }
 
 func recordOf(set contract.DataSet, held map[string]int64) contract.DataStoryRecord {
@@ -85,7 +117,7 @@ func recordOf(set contract.DataSet, held map[string]int64) contract.DataStoryRec
 		r.ConflictOf = set.ConflictOf.Path
 	}
 	if set.DeletedAt != nil {
-		r.Deleted = true
+		r.Deleted, r.Entry = true, set.Entry
 		return r
 	}
 	r.Manifest = set.ManifestID

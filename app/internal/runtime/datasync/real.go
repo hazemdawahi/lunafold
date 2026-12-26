@@ -27,7 +27,8 @@ type RealLayer struct {
 
 var _ Layer = RealLayer{}
 
-func (r RealLayer) Look(ctx context.Context, spaceID string) (Look, error) {
+// Look reads for hours the first time, one file after another, so everything else on this computer comes first.
+func (r RealLayer) Look(ctx context.Context, spaceID string, how How) (Look, error) {
 	o, err := r.Tree(spaceID)
 	if err != nil {
 		return Look{}, err
@@ -37,30 +38,36 @@ func (r RealLayer) Look(ctx context.Context, spaceID string) (Look, error) {
 		return Look{}, err
 	}
 	defer t.Close()
-	l, err := r.Layer.Look(ctx, spaceID, t, r.Keeper)
+	if !how.Now { // somebody waits for that one
+		defer calm()()
+	}
+	l, err := r.Layer.LookAs(ctx, spaceID, t, r.Keeper, data.How(how))
 	if err == nil {
 		l.Changes = append(l.Changes, r.unheard(spaceID, l)...)
 		if r.Left != nil {
 			r.Left(spaceID, l.Left)
 		}
 	}
-	return Look{Changes: l.Changes, Needed: l.Needed, Waiting: l.Waiting, Ordinary: l.Ordinary}, err
+	return Look{Changes: l.Changes, Needed: l.Needed, Waiting: l.Waiting, Next: l.Next, Again: l.Again, Ordinary: l.Ordinary}, err
 }
 
 // unheard are the versions that met a conflict. The layer waits with them until the version of the router is here, and nobody
 // brings that one when it was deleted meanwhile: so they are said again after each look. One that lacks files which could not
-// be read yet looks the same from here, but a look counts those as waiting, unless a step at the path is open.
+// be read yet looks the same from here, but the look names it.
 func (r RealLayer) unheard(spaceID string, l data.Look) (out []contract.DataChange) {
 	steps, err := r.Steps()
 	if err != nil || l.Waiting > 0 {
 		return nil
 	}
 	for s := range r.Held() {
-		if s.SpaceID != spaceID || s.Version != 0 || slices.ContainsFunc(l.Changes, func(c contract.DataChange) bool { return c.Path == s.Path }) ||
+		if s.SpaceID != spaceID || s.Version != 0 || slices.Contains(l.Part, s.Path) || slices.ContainsFunc(l.Changes, func(c contract.DataChange) bool { return c.Path == s.Path }) ||
 			slices.ContainsFunc(steps, func(st contract.DataStep) bool { return st.Set.SpaceID == spaceID && st.Set.Path == s.Path }) {
 			continue
 		}
-		h, _ := r.Here(spaceID, s.Path)
+		h, ok := r.Here(spaceID, s.Path)
+		if ok && h.Version == 0 && h.ManifestID == s.ManifestID {
+			continue // an older version of what comes (Layer.Older), which nobody has to hear of
+		}
 		out = append(out, putOf(s, h.Version))
 	}
 	slices.SortFunc(out, func(a, b contract.DataChange) int { return strings.Compare(a.Path, b.Path) })

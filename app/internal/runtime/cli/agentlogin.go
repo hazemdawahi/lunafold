@@ -268,6 +268,7 @@ func (e *Env) ssh(ctx context.Context, tty bool, dest, cmd string, stdin io.Read
 		args = []string{"-tt", "-o", "LogLevel=ERROR"}
 	}
 	args = append(args, "-a", "-k", "-x", "-o", "ClearAllForwardings=yes", "-o", "RemoteCommand=none")
+	args = append(args, e.sshOptions...)
 	// The path stands in quotes there: one that could end them is not taken.
 	if socket := e.getenv(envSSHSocket); filepath.IsAbs(socket) && !strings.ContainsAny(socket, "\"\\\n") {
 		args = append(args, "-o", `ControlPath="`+strings.ReplaceAll(socket, "%", "%%")+`"`, "-o", "ControlMaster=no")

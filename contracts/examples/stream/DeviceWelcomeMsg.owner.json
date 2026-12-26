@@ -39,6 +39,7 @@
   "leases": [],
   "heads": { "agt_claude": 118 },
   "laptopPaths": null,
+  "data": true,
   "owner": {
     "passkeys": [
       {

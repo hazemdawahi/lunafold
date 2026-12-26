@@ -50,7 +50,10 @@ type sharedState struct {
 	deletes       map[string][]deleteMark // namespace + "\n" + writer id
 	caseSensitive map[string]bool         // spaces set to caseInsensitive: false
 	room          map[bool]*int64         // SetRoom
+	roomBig       *int64                  // SetRoomBig: how much may be stored then
 	now           map[string]bool         // UploadedNow
+	data          *DataHub                // SetData
+	knowsData     map[string]contract.DeviceKind
 }
 
 type fakeLease struct {
@@ -101,7 +104,71 @@ func NewStorage(deviceID, deviceName string, now func() time.Time) *Storage {
 	return &Storage{mu: &sync.Mutex{}, now: now, holder: contract.LockHolder{Kind: contract.HolderDevice, ID: deviceID, Name: deviceName},
 		blobs: map[string][]byte{}, spaces: map[string]*nsState{}, idem: map[string]idemRecord{}, failures: map[string][]error{},
 		shared: &sharedState{now: map[string]bool{}, leases: map[string]fakeLease{}, guards: map[string]*heldGuard{}, deletes: map[string][]deleteMark{},
-			caseSensitive: map[string]bool{}}}
+			caseSensitive: map[string]bool{}, knowsData: map[string]contract.DeviceKind{}}}
+}
+
+// SetData gives the store the records of big files: every entry that it answers with says `data` where they say so, and a
+// commit follows data-moves.md §4.5. nil: as a router that does not know them.
+func (s *Storage) SetData(h *DataHub) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.shared.data = h
+}
+
+// KnowsData makes a writer a device with the capability `data`.
+func (s *Storage) KnowsData(deviceID string, kind contract.DeviceKind) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.shared.knowsData[deviceID] = kind
+}
+
+// marked is e as an answer has it now. s.mu is held.
+func (s *Storage) marked(ns string, e contract.Entry) contract.Entry {
+	e.Data = s.shared.data != nil && s.shared.data.Marked(ns, e.Path)
+	return e
+}
+
+// bigFile reports a put of a device that knows big files where the current file is one, and the put does not say that it
+// was made from this version (data-moves.md §4.5). s.mu is held.
+func (s *Storage) bigFile(ns, p string, from *int64) bool {
+	if _, knows := s.shared.knowsData[s.holder.ID]; !knows || s.shared.data == nil {
+		return false
+	}
+	switch set, _ := s.shared.data.Get(ns, p); {
+	case s.shared.data.live(ns, p):
+		return from == nil || *from != set.Version
+	case from != nil && s.shared.data.Marked(ns, p):
+		return true // it was deleted since the device had that version
+	}
+	for i := range p {
+		if p[i] == '/' && s.shared.data.live(ns, p[:i]) {
+			return true
+		}
+	}
+	return false
+}
+
+// committed tells the records what a commit made of the index. s.mu is held.
+func (s *Storage) committed(ns string, rec contract.ChangeRecord) {
+	if s.shared.data == nil {
+		return
+	}
+	kind, knows := s.shared.knowsData[s.holder.ID]
+	for _, item := range rec.Items {
+		switch {
+		case item.Entry == nil:
+			s.shared.data.Index(ns, item.Path, 0)
+		case item.Entry.Kind != contract.EntryFile: // it can end a big file, and is no entry that one came from
+			if knows && s.shared.data.Marked(ns, item.Path) {
+				s.shared.data.Back(s.holder.ID, kind, ns, item.Path, rec.Seq)
+			}
+			s.shared.data.Index(ns, item.Path, 0)
+		case knows:
+			s.shared.data.Back(s.holder.ID, kind, ns, item.Path, rec.Seq)
+		default:
+			s.shared.data.Index(ns, item.Path, rec.Seq)
+		}
+	}
 }
 
 // SetCaseInsensitive sets a space's caseInsensitive flag (default true, state.md §5.3): case folding
@@ -226,6 +293,35 @@ func (s *Storage) Room(now bool) (int64, bool) {
 	defer s.mu.Unlock()
 	if free := s.shared.room[now]; free != nil {
 		return *free, true
+	}
+	return 0, false
+}
+
+// SetRoomBig sets what RoomBig tells now; what is stored after that takes of it. nil is a router that tells none.
+func (s *Storage) SetRoomBig(free *int64) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.shared.roomBig = nil
+	if free != nil {
+		limit := *free + s.stored()
+		s.shared.roomBig = &limit
+	}
+}
+
+// stored is the size of all contents. s.mu is held.
+func (s *Storage) stored() (n int64) {
+	for _, b := range s.blobs {
+		n += int64(len(b))
+	}
+	return n
+}
+
+// RoomBig implements contract.BigRoomTeller.
+func (s *Storage) RoomBig() (int64, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if limit := s.shared.roomBig; limit != nil {
+		return max(0, *limit-s.stored()), true
 	}
 	return 0, false
 }
@@ -362,7 +458,7 @@ func (s *Storage) Index(ctx context.Context, ns string, opts contract.IndexOptio
 			page.NextCursor = &last
 			break
 		}
-		page.Entries = append(page.Entries, n.entries[p])
+		page.Entries = append(page.Entries, s.marked(ns, n.entries[p]))
 	}
 	return page, ctx.Err()
 }
@@ -384,6 +480,13 @@ func (s *Storage) Changes(ctx context.Context, ns string, since int64, opts cont
 		if len(page.Changes) == limit {
 			page.HasMore = true
 			break
+		}
+		rec.Items = slices.Clone(rec.Items)
+		for i, item := range rec.Items {
+			if item.Entry != nil {
+				e := s.marked(ns, *item.Entry)
+				rec.Items[i].Entry = &e
+			}
 		}
 		page.Changes = append(page.Changes, rec)
 		page.NextSince = rec.Seq
@@ -490,10 +593,16 @@ func (s *Storage) commitLocked(ns string, req contract.CommitRequest, body strin
 		check := func(p string, b *contract.Base) {
 			var cur *contract.Entry
 			if e, ok := n.entries[p]; ok {
+				e = s.marked(ns, e)
 				cur = &e
 			}
-			if !baseOK(cur, b) {
-				conflicts = append(conflicts, map[string]any{"path": p, "expected": b, "current": withoutChunks(cur)})
+			big := (c.Op == contract.OpPut || c.Op == contract.OpMkdir) && s.bigFile(ns, p, c.FromData)
+			if !baseOK(cur, b) || big {
+				item := map[string]any{"path": p, "expected": b, "current": withoutChunks(cur)}
+				if big {
+					item["data"] = true
+				}
+				conflicts = append(conflicts, item)
 			}
 		}
 		switch c.Op {
@@ -551,6 +660,7 @@ func (s *Storage) commitLocked(ns string, req contract.CommitRequest, body strin
 	}
 	n.entries, n.head = work, seq
 	n.log = append(n.log, rec)
+	s.committed(ns, rec)
 	result := contract.CommitResult{Seq: seq, CommittedAt: now, Results: results}
 	s.idem[key] = idemRecord{body: body, result: result}
 	return result, nil

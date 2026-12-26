@@ -11,6 +11,21 @@ import (
 	"testing/iotest"
 )
 
+func TestComingFilesText(t *testing.T) {
+	if got := ComingFilesText(nil); got != "" {
+		t.Errorf("nothing on its way: %q", got)
+	}
+	files := []ComingFile{{Path: "data/train.bin", Size: 39_840_000_000, Left: 12}, {Path: "notes.db", Size: 52_428_800}}
+	want := " Big files are still on their way to this machine, and each one appears only once it is whole: data/train.bin (39.8 GB), " +
+		"notes.db (52 MB). Wait for those you need, and do not make them again."
+	if got := ComingFilesText(files); got != want {
+		t.Errorf("%q", got)
+	}
+	if got := ComingFilesText(make([]ComingFile, PendingPathsMax+2)); !strings.Contains(got, " and 2 more. ") {
+		t.Errorf("more than fit: %q", got)
+	}
+}
+
 // data.md §2.2: the lists in Go are the example's.
 func TestDataNamesMatchTheExample(t *testing.T) {
 	var want DataNames
@@ -27,6 +42,30 @@ var (
 )
 
 // data.md §2.1: each row, and the rows above it winning.
+// Private names stay on their device below a data folder that git ignores (row 8), and names that are data as often do not.
+func TestPrivateNamesAreNoData(t *testing.T) {
+	stays := []string{"prod.env", "config.env", "prod.env.bak", "env.production", "token.json", "secret.json", "secrets.toml", "creds.json", "s/creds.json", "auth.json", "storageState.json", "bot.session", "cookies.txt",
+		"acme.json", "le/ab/private_key.json", "ks/UTC--2026-01-01T00-00-00.0Z--ab", "wallet.dat", "vault.kdbx", "backup.gpg", "wg0.conf", "Client.OVPN",
+		"ts/tailscaled.state", ".s3cfg", ".boto", "deploy_key", "hf_token", ".huggingface/token", "kaggle.json", ".kaggle/x",
+		"chrome/Default/Cookies", "chrome/Default/Login Data", "chrome/Profile 1/Cookies", "chrome/Default/Network/Cookies", "ff/x.default/key4.db", "ff/x.default/logins.json",
+		"token.json.bak", "auth.json~", "auth.json.old.1", "secrets/stripe_live", "gitea/conf/app.ini", "ha/.storage/auth", "ha/.storage/auth_provider.homeassistant"}
+	never := []string{"client_secret_1.apps.googleusercontent.com.json", "application_default_credentials.json", "rclone.conf"} // no list of data is needed
+	goes := []string{"tokenizer.json", "tokens.json", "id.json", "map.asc", "cookies/1.jpg", "web-data/a.csv", "Flickr8k.token.txt", "secretary.csv",
+		"environment.csv", "train.csv", "wg.conf", "prod.env.example", "session/1.json", "default/data.csv", "keys.csv", "authors.json"}
+	for want, names := range map[int][]string{1: never, 8: stays, 7: goes} {
+		for _, name := range names {
+			f := DataFacts{Path: "p/data/" + name, Size: 10, Ignored: true, InDataFolder: true}
+			if row, _ := DataRule(f); row != want {
+				t.Errorf("%s: row %d, want %d", name, row, want)
+			}
+		}
+	}
+	// Only git's line makes them private: a file that syncs today goes on.
+	if row, _ := DataRule(DataFacts{Path: "data/prod.env", Size: DataMinBytes, InDataFolder: true, NoRoom: true}); row != 9 {
+		t.Errorf("a big file that git does not ignore: row %d", row)
+	}
+}
+
 func TestDataRule(t *testing.T) {
 	const mib = 1 << 20
 	const huge = MaxFileBytes + 1
@@ -52,7 +91,10 @@ func TestDataRule(t *testing.T) {
 		{"the agent's own file in a data folder", DataFacts{Path: "data/CLAUDE.md", Size: 10, Ignored: true, InDataFolder: true}, 3, DataOrdinary},
 		{"another agent's file in a data folder", DataFacts{Path: "data/Agents.md", Size: 10, Ignored: true, InDataFolder: true}, 3, DataOrdinary},
 		{"another agent's folder", DataFacts{Path: "app/.codex/models/m.pt", Size: huge, Ignored: true, InDataFolder: true}, 3, DataOrdinary},
-		{"a Git LFS file", DataFacts{Path: "weights/base.bin", Size: 10, Git: DataGitLFS}, 4, DataYes},
+		{"a Git LFS file", DataFacts{Path: "weights/base.bin", Size: 10, Git: DataGitLFS, NoRoom: true}, 4, DataYes},
+		{"a Git LFS file that the router has room for", DataFacts{Path: "weights/base.bin", Size: MaxFileBytes, Git: DataGitLFS}, 4, DataOrdinary},
+		{"a Git LFS file over the limit", DataFacts{Path: "weights/base.bin", Size: huge, Git: DataGitLFS}, 4, DataYes},
+		{"a Git LFS file that is data already", DataFacts{Path: "weights/base.bin", Size: 10, Git: DataGitLFS, Known: true}, 4, DataYes},
 		{"a tracked file over the limit", DataFacts{Path: "a.iso", Size: huge, Git: DataGitTracked}, 5, DataNeeded},
 		{"a tracked file at the limit", DataFacts{Path: "data/a.pt", Size: MaxFileBytes, Git: DataGitTracked}, 6, DataOrdinary},
 		{"an index nobody can read", DataFacts{Path: "data/a.pt", Size: huge, Git: DataGitUnsure}, 6, DataOrdinary},
@@ -60,10 +102,13 @@ func TestDataRule(t *testing.T) {
 		{"ignored weights", DataFacts{Path: "out/ckpt.PT", Size: mib + 1, Ignored: true}, 7, DataYes},
 		{"ignored weights, small", DataFacts{Path: "out/ckpt.pt", Size: mib, Ignored: true}, 8, DataStays},
 		{"ignored, big, no data name", DataFacts{Path: "core.dump", Size: huge, Ignored: true}, 8, DataStays},
-		{"untracked, at the size", DataFacts{Path: "movie.mp4", Size: DataMinBytes}, 9, DataYes},
-		{"untracked, below it", DataFacts{Path: "movie.mp4", Size: DataMinBytes - 1}, 10, DataOrdinary},
+		{"untracked, over the limit", DataFacts{Path: "movie.mp4", Size: huge}, 9, DataYes},
+		{"untracked, and the router has room", DataFacts{Path: "movie.mp4", Size: MaxFileBytes}, 10, DataOrdinary},
+		{"untracked, at the size, without room", DataFacts{Path: "movie.mp4", Size: DataMinBytes, NoRoom: true}, 9, DataYes},
+		{"untracked, below it, without room", DataFacts{Path: "movie.mp4", Size: DataMinBytes - 1, NoRoom: true}, 10, DataOrdinary},
 		{"data that shrank", DataFacts{Path: "movie.mp4", Size: 1, Known: true}, 9, DataYes},
-		{"untracked weights", DataFacts{Path: "last.safetensors", Size: mib + 1}, 9, DataYes},
+		{"untracked weights", DataFacts{Path: "last.safetensors", Size: mib + 1, NoRoom: true}, 9, DataYes},
+		{"untracked weights, and the router has room", DataFacts{Path: "last.safetensors", Size: mib + 1}, 10, DataOrdinary},
 		{"a table in a folder git does not ignore", DataFacts{Path: "data/a.csv", Size: 3 * mib, InDataFolder: true}, 10, DataOrdinary},
 	} {
 		if row, got := DataRule(c.f); row != c.row || got != c.want {

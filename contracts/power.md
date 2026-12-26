@@ -941,6 +941,14 @@ everything in it. What happens then depends on the disks:
   with the files. Only a new Stop whose `loseLeft` is exactly this digest goes on without them. One file more is another
   digest, and asks again. The card and the command say when the router has no room for them.
 
+**Big files that go from device to device** (data-moves.md) count too, although the router never has their bytes. When the
+sessions have ended, the server looks for them at once, without the time that a file otherwise rests, and tells the router.
+Then it asks which of them no other device has (`data.only`). Those that come to a computer hold the stop up, and the bytes
+of any big file that move, or that the look reads, are progress like those of an upload. The others are left and hold up
+nothing: no computer is awake, there is no way or no room, nobody wants them, or none of their bytes moved for almost
+`powerSaveStallMs`. They are in `left` with their paths, so what follows is the same: on disks that survive, the server
+goes off and its page names them and says that they come when it is on again; on others only the owner's yes goes on.
+
 What the owner left out of the sync (sync.md) is not counted. Nor is a space that never came to this server, since it is
 too large for its disk (machine.md §1.3). One of which files are there is saved like every other, also while the disk is
 full. On a server whose disks a stop erases, `eraseOK` says yes to that.

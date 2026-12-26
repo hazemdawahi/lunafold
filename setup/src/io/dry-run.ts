@@ -275,6 +275,8 @@ export function dryRunIo(real: Io): Io {
       atHome: async () => false,
       agentLogin: async (_bin, host, ifNeeded) => (would(`run \`lunafold agent login claude --on ${host}${ifNeeded ? " --if-needed" : ""}\``), true),
       valuesTrust: async (_bin, host) => (would(`run \`lunafold values trust --ssh ${host}\``), true),
+      openDataWay: async (_bin, _script, { host }) => (would(`put Lunafold's key for big files on ${host}`), ""),
+      closeDataWays: async () => (would("take Lunafold's keys for big files off your servers"), []),
     },
     launchd: {
       isLoaded: async () => false,

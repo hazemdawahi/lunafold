@@ -52,8 +52,10 @@
         "changedAt": { "$ref": "common.json#/$defs/TimestampMs" },
         "goneIn": { "type": "integer", "minimum": 1, "description": "the last version that a laptop or the origin made: only such a one takes files out of a pack (data.md §4.3)" },
         "deletedAt": { "$ref": "common.json#/$defs/TimestampMs", "description": "deleted everywhere" },
+        "entry": { "type": "integer", "minimum": 1, "description": "with deletedAt: not deleted, but an ordinary file again since this version of its index entry (data-moves.md §4.5)" },
         "conflictOf": { "$ref": "state.json#/$defs/ConflictOf" }
       },
+      "dependentRequired": { "entry": ["deletedAt"] },
       "if": { "properties": { "kind": { "const": "file" } } },
       "then": { "properties": { "files": { "const": 1 } } },
       "unevaluatedProperties": false
@@ -72,13 +74,24 @@
         "size": { "$ref": "common.json#/$defs/Bytes" },
         "files": { "type": "integer", "minimum": 1 },
         "from": { "$ref": "common.json#/$defs/RelPath", "description": "the path before the move" },
-        "conflictOf": { "$ref": "state.json#/$defs/ConflictOf" }
+        "conflictOf": { "$ref": "state.json#/$defs/ConflictOf" },
+        "entry": {
+          "description": "the index has an entry at this path: the version of it that this device knows (data-moves.md §4.5)",
+          "type": "object",
+          "required": ["version"],
+          "properties": {
+            "version": { "type": "integer", "minimum": 1 },
+            "same": { "const": true, "description": "the file still has the bytes of that version, as the file sync wrote or sent them" }
+          },
+          "unevaluatedProperties": false
+        },
+        "changedAt": { "$ref": "common.json#/$defs/TimestampMs", "description": "the file's own time, of a pack its youngest one's: what is newest comes first (data-moves.md §5.3)" }
       },
       "allOf": [
         {
           "if": { "properties": { "op": { "enum": ["put", "move"] } } },
           "then": { "required": ["manifestId", "size", "files"] },
-          "else": { "properties": { "manifestId": false, "size": false, "files": false } }
+          "else": { "properties": { "manifestId": false, "size": false, "files": false, "changedAt": false } }
         },
         {
           "if": { "properties": { "op": { "const": "move" } } },
@@ -87,7 +100,7 @@
         },
         {
           "if": { "properties": { "op": { "const": "put" } } },
-          "else": { "properties": { "conflictOf": false } }
+          "else": { "properties": { "conflictOf": false, "entry": false } }
         }
       ],
       "unevaluatedProperties": false

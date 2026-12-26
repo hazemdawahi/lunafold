@@ -48,6 +48,14 @@ func (s *HTTPStorage) Room(now bool) (int64, bool) {
 	return *free, true
 }
 
+// RoomBig implements contract.BigRoomTeller.
+func (s *HTTPStorage) RoomBig() (int64, bool) {
+	if free := s.roomBig.Load(); free != nil {
+		return *free, true
+	}
+	return 0, false
+}
+
 // Hold is the device's one hold of uploads that can wait (HoldOf).
 func (s *HTTPStorage) Hold() *pace.Hold { return s.hold }
 
@@ -95,6 +103,7 @@ func (s *HTTPStorage) MissingBlobs(ctx context.Context, hashes []string) ([]stri
 		}
 		s.room.Store(out.Room)
 		s.roomNow.Store(out.RoomNow)
+		s.roomBig.Store(out.RoomBig)
 		for _, h := range out.Missing {
 			missing[h] = true
 		}

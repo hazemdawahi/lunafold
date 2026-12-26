@@ -107,22 +107,24 @@ function updateProject(req: Req) {
 
 function indexPage(req: Req) {
   const n = nsOf(req);
-  return reply(200, req.app.files.indexPage(n, pathParam(req, "prefix", true), req.query["cursor"] || null, pageLimit(req.query)));
+  const page = req.app.files.indexPage(n, pathParam(req, "prefix", true), req.query["cursor"] || null, pageLimit(req.query));
+  return reply(200, { ...page, entries: req.app.data.marks(n.id, page.entries) });
 }
 
 function entries(req: Req) {
   const n = nsOf(req);
   const dir = pathParam(req, "path", true);
   const page = req.app.files.listDir(n, dir, req.query["cursor"] || null, pageLimit(req.query));
-  return reply(200, { ...page, locks: req.app.files.dirLocks(n, dir, filesPrincipal(req.principal), req.at) });
+  return reply(200, { ...page, entries: req.app.data.marks(n.id, page.entries), locks: req.app.files.dirLocks(n, dir, filesPrincipal(req.principal), req.at) });
 }
 
 function entry(req: Req) {
   const n = nsOf(req);
   const path = pathParam(req, "path", true);
   const atSeq = queryInt(req.query, "atSeq", { min: 0 });
-  const e = req.app.files.stat(n, path, atSeq);
-  if (e === null) notFound("no such entry", { path });
+  const found = req.app.files.stat(n, path, atSeq);
+  if (found === null) notFound("no such entry", { path });
+  const e = atSeq === undefined ? req.app.data.marks(n.id, [found])[0]! : found;
   return reply(200, queryBool(req.query, "chunks") ? e : withoutChunks(e));
 }
 
@@ -139,7 +141,10 @@ async function commit(req: Req) {
 function changes(req: Req) {
   const n = nsOf(req);
   const since = queryInt(req.query, "since", { min: 0 }) ?? 0;
-  return reply(200, req.app.files.changes(n, since, pageLimit(req.query), queryBool(req.query, "compact")));
+  const page = req.app.files.changes(n, since, pageLimit(req.query), queryBool(req.query, "compact"));
+  const { data } = req.app;
+  const changes = page.changes.map((c) => ({ ...c, items: c.items.map((it) => (it.entry === null ? it : { ...it, entry: data.marks(n.id, [it.entry])[0]! })) }));
+  return reply(200, { ...page, changes });
 }
 
 function history(req: Req) {
@@ -228,7 +233,8 @@ function deleted(req: Req) {
 
 function conflicts(req: Req) {
   const n = nsOf(req);
-  return reply(200, req.app.files.conflicts(n, req.query["cursor"] || null, pageLimit(req.query)));
+  const page = req.app.files.conflicts(n, req.query["cursor"] || null, pageLimit(req.query));
+  return reply(200, { ...page, items: req.app.data.marks(n.id, page.items) });
 }
 
 // -- locks ------------------------------------------------------------------------------------
@@ -283,7 +289,7 @@ function deleteLock(req: Req) {
 
 function listGuards(req: Req) {
   const state = req.query["state"] === "all" ? "all" : "pending";
-  return reply(200, { guards: req.app.guards.list(state, req.at) });
+  return reply(200, { guards: req.app.data.desk.guards(req.app.guards.list(state, req.at)) });
 }
 
 async function confirmGuard(req: Req) {
@@ -294,15 +300,8 @@ async function confirmGuard(req: Req) {
 }
 
 async function rejectGuard(req: Req) {
-  const { app, at } = req;
-  const row = app.guards.get(req.params["id"]!, at) ?? notFound("no such guard confirmation");
   const p = req.principal;
-  if (isDevice(p) && !(row.principal.kind === "device" && row.principal.id === p.id)) forbid("only the writing device rejects its guard");
-  if (row.guard.state === "expired") throw new FilesError("expired", "the confirmation expired");
-  if (row.guard.state !== "pending") throw new FilesError("already_resolved", "the guard was already resolved", { resolvedBy: row.guard.state });
-  const guard = await app.guards.resolve(row.guard.confirmationId, "rejected", null);
-  app.statusChanged();
-  return reply(200, { guard });
+  return reply(200, { guard: await req.app.rejectGuard(req.params["id"]!, req.at, isDevice(p) ? p.id : null) });
 }
 
 // -- purge (files-api.md §8.9) ------------------------------------------------------------------
@@ -334,7 +333,7 @@ function blobsMissing(req: Req) {
   const sha256s = list as string[];
   const { app } = req;
   return reply(200, undefined, {
-    plan: isDevice(req.principal) ? { kind: "blob_missing", sha256s, probe: true, room: app.room(false), roomNow: app.room(true) } : { kind: "blob_missing", sha256s, probe: false },
+    plan: isDevice(req.principal) ? { kind: "blob_missing", sha256s, probe: true, room: app.room(false), roomNow: app.room(true), roomBig: app.roomBig() } : { kind: "blob_missing", sha256s, probe: false },
   });
 }
 

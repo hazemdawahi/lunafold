@@ -117,7 +117,7 @@ export function FileViewer({ ns, path: asked, versions = false }: { ns: string; 
     <Page
       slot="file-screen"
       title={<RemoteText text={name} />}
-      sub={file.waiting ? <SkeletonSub /> : <FileLine ns={ns} path={path} entry={there} />}
+      sub={file.waiting ? <SkeletonSub /> : <FileLine ns={ns} path={path} entry={there} big={file.big} />}
       backHref={back}
       actions={
         <>

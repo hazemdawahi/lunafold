@@ -315,6 +315,9 @@ func TestAMessageWaitsForItsProject(t *testing.T) {
 	if got := h.e.Replies(); len(got) != 0 { // what the agent left running before is no part of a reply
 		t.Fatalf("a message that waits counts as a reply: %v", got)
 	}
+	if got := h.e.Working(); len(got) != 0 {
+		t.Fatalf("something works in %v while the message waits", got)
+	}
 	close(p.free)
 	h.waitEvent(sidA, contract.EventTurnEnded, nil)
 	wantList(t, "the agent got", a.texts(), "fix the bug")

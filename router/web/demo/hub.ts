@@ -1,6 +1,7 @@
 import { addsRoutes } from "../e2e/mock/adds.ts";
 import { agentsRoutes } from "../e2e/mock/agents.ts";
 import { authRoutes, COOKIE, createWebSession, reqSession } from "../e2e/mock/auth.ts";
+import { bigFilesRoutes } from "../e2e/mock/bigFiles.ts";
 import { later } from "../e2e/mock/clock.ts";
 import { filesRoutes, remoteWrite } from "../e2e/mock/files.ts";
 import { setPicture } from "../e2e/mock/picture.ts";
@@ -65,6 +66,7 @@ function routed(r: ApiReq): Out {
   const out =
     authRoutes(state, r, ws, viewers) ??
     filesRoutes(state, r, ws, viewers) ??
+    bigFilesRoutes(state, r, viewers) ??
     projectsRoutes(state, r, viewers) ??
     valuesRoutes(state, r, ws) ??
     agentsRoutes(state, r, ws, viewers) ??

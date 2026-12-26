@@ -58,6 +58,9 @@ func (d *dataSpace) walkTree(tree *DataTree) map[string]string {
 			return nil
 		case e.Rule != "":
 			got[e.Path] = "left: " + e.Rule
+			if e.Rule == contract.DataLeftDatabase {
+				return nil // a folder
+			}
 		case e.Folder != "":
 			got[e.Path] = string(e.Class) + " in " + e.Folder
 		default:
@@ -624,5 +627,73 @@ func TestDataTreeUnreadableFolderAndIndexCache(t *testing.T) {
 	d.wantOf("git took the file", d.walkTree(tree), want)
 	if len(first.files) != 1 || len(tree.indexes["p/.git/index"].index.files) != 2 {
 		t.Error("an index that changed was not read")
+	}
+}
+
+// On Windows each of these folders is .git, and a device that wrote there would steer git. İ is the letter that some folds make
+// an i of.
+func TestDataTreeTakesNothingInAFolderThatIsGitElsewhere(t *testing.T) {
+	d := newDataSpace(t)
+	d.write(".gitignore", "data/\n")
+	d.write("data/fine/x.bin", "x")
+	odd := []string{".git.", ".git ", ".git. .", "git~1", "GIT~1", "git~1.", ".git::$INDEX_ALLOCATION", ".Git:x"}
+	for _, name := range append(odd, ".gİt") {
+		d.write("data/"+name+"/hooks/x.bin", "x")
+	}
+	got := slices.Collect(maps.Keys(d.walk()))
+	own, err := OpenOwnRules(context.Background(), d.o)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer own.Close()
+	for _, name := range odd {
+		p := "data/" + name + "/hooks/x.bin"
+		if ok, err := own.Takes(p, 1); ok || err != nil || slices.Contains(got, p) {
+			t.Errorf("%s is data: %v, %v", p, ok, err)
+		}
+	}
+	if !slices.Contains(got, "data/fine/x.bin") {
+		t.Errorf("found %q", got)
+	}
+	// The disks that fold most take İ for i, so it is git's there too (contract.WideKey).
+	if p := "data/.gİt/hooks/x.bin"; slices.Contains(got, p) {
+		t.Errorf("%s is data", p)
+	}
+}
+
+// The folder of a stopped database travels as any other data, or stays on its computer: one switch decides.
+func TestDataTreeOfAStoppedDatabase(t *testing.T) {
+	d := newDataSpace(t)
+	d.git("", "init", "-q", "p")
+	d.write("p/.gitignore", "data/\n")
+	d.write("p/data/db/PG_VERSION", "18")
+	d.write("p/data/db/base/1/112", "rows")
+	d.write("p/data/set/a.csv", "a")
+	db := []string{"p/data/db/PG_VERSION", "p/data/db/base/1/112"}
+	for _, travels := range []bool{true, false} {
+		databasesTravel = travels
+		t.Cleanup(func() { databasesTravel = contract.DataStoppedDatabasesTravel })
+		got := d.walk()
+		if got["p/data/set/a.csv"] == "" {
+			t.Errorf("travels %v: the dataset beside it is no data: %v", travels, got)
+		}
+		for _, p := range db {
+			if _, is := got[p]; is != travels {
+				t.Errorf("travels %v: %s is data %v", travels, p, is)
+			}
+		}
+		if left := got["p/data/db"] != ""; left == travels {
+			t.Errorf("travels %v: the folder is named: %v", travels, left)
+		}
+		own, err := OpenOwnRules(context.Background(), d.o)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, p := range db { // the file sync asks the same rule for a file that is there
+			if is, err := own.Takes(p, 4); err != nil || is != travels {
+				t.Errorf("travels %v: the own rules take %s: %v, %v", travels, p, is, err)
+			}
+		}
+		_ = own.Close()
 	}
 }

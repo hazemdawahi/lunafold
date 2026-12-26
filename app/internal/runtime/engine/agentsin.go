@@ -3,6 +3,8 @@ package engine
 import (
 	"strings"
 	"time"
+
+	"github.com/hazemdawahi/lunafold/app/internal/contract"
 )
 
 // AgentIn is an agent that runs in a folder. Told is when it got its first message, in Unix milliseconds (0: none yet):
@@ -28,6 +30,32 @@ func (e *Engine) AgentsIn(spaceID, folder string) (in []AgentIn) {
 			in = append(in, AgentIn{SessionID: s.id, PID: ap.proc.Pid(), Told: ap.told.Load()})
 		}
 		s.mu.Unlock()
+	}
+	return in
+}
+
+// Working are the folders in which a reply runs now, also one in a terminal, each as a space path in Root. An agent that waits
+// for its next message does not work (data-moves.md §3.4).
+func (e *Engine) Working() (in []contract.DataProject) {
+	terminals := map[string]place{}
+	e.mu.Lock()
+	for _, s := range e.sessions {
+		s.mu.Lock()
+		if s.turn != nil && !s.turn.waits {
+			in = append(in, contract.DataProject{SpaceID: s.spaceID, Root: s.cwdRel})
+		}
+		s.mu.Unlock()
+	}
+	for sid, t := range e.terminals {
+		if t.busy && t.at.spaceID != "" {
+			terminals[sid] = t.at
+		}
+	}
+	e.mu.Unlock()
+	for sid, at := range terminals {
+		if e.tuiBusy(sid) {
+			in = append(in, contract.DataProject{SpaceID: at.spaceID, Root: at.cwd})
+		}
 	}
 	return in
 }

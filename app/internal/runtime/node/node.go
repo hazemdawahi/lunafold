@@ -161,6 +161,8 @@ type Config struct {
 	SyncSpaces func() []contract.LocalSpace
 	// SpaceCheck refuses a grant whose space this device cannot hold (engine.Deps.SpaceCheck).
 	SpaceCheck func(spaceID string) error
+	// Data is the data layer of this device; nil: every file is an ordinary one.
+	Data BigFiles
 	// Overrides are config.json's overrides for A1 and A2 (zero on the machine).
 	Overrides contract.Overrides
 	// DataDir is the machine's LUNAFOLD_DATA ("" on laptops).
@@ -335,9 +337,10 @@ func New(cfg Config) (*Node, error) {
 	n.Events = events.New(events.Config{Router: n.WS, Leases: n.Leases, Storage: n.Storage, Keys: n.API, Clock: cfg.Clock,
 		Redact: n.Redactor, Logger: cfg.Logger.With("component", "events"), StateDir: cfg.StateDir})
 	rules, _ := n.Adapter.(contract.RuleFiles)
+	syncData, bigFiles := n.data()
 	if n.Syncer, err = cfg.Components.Syncer(contract.SyncDeps{Storage: n.Storage, Router: n.WS, Clock: cfg.Clock, Leases: n.Leases,
 		Role: cfg.Role, StateDir: cfg.StateDir, Settings: n.Settings, Spaces: n.laptopSpaces, Overrides: cfg.Overrides, Owner: cfg.Owner,
-		Rules: rules, Logger: componentLog(cfg.Logger, "sync"), OnStatus: n.syncChanged}); err != nil {
+		Rules: rules, Data: syncData, Logger: componentLog(cfg.Logger, "sync"), OnStatus: n.syncChanged}); err != nil {
 		return nil, wrap("syncer", err)
 	}
 	if n.Agent, err = cfg.Components.AgentSync(n.agentDeps(n.Adapter, cfg.StateDir)); err != nil {
@@ -348,14 +351,18 @@ func New(cfg Config) (*Node, error) {
 		StateDir: cfg.StateDir, Spaces: cfg.Spaces, SpawnOptions: n.spawnOptions, Prepare: cfg.Prepare, Values: cfg.Values, Ready: cfg.Ready, SpaceCheck: cfg.SpaceCheck,
 		RemoteModes: cfg.RemoteModes, Covers: n.covers, YesUnknown: n.yesUnknown,
 		Settings: n.Settings, SetOnline: n.WS.SetOnline, Storage: n.Storage, HolderOf: n.holderOf, TerminalTurn: n.terminalTurn, Offset: n.Offset,
-		Sessions: n.API.ListSessions, Session: n.API.Session, OwnerIdle: cfg.OwnerIdle, Warnings: cfg.Warnings, AgentWarnings: cfg.AgentWarnings, AgentStates: n.agentStates, Timing: cfg.Timing,
-		RedactText: n.redactText, Handovers: n.handovers(), Hints: cfg.Hints, Power: cfg.Power, Powers: cfg.Powers, Restore: cfg.Restore, GPU: cfg.GPU, Ports: cfg.Ports, Hardware: n.hardware.Load, DiskFree: func() *int64 { return hardware.FreeDisk(n.diskFolder()) }})
+		Sessions: n.API.ListSessions, Session: n.API.Session, OwnerIdle: cfg.OwnerIdle, Warnings: n.warnings, AgentWarnings: cfg.AgentWarnings, AgentStates: n.agentStates, Timing: cfg.Timing,
+		RedactText: n.redactText, Handovers: n.handovers(), BigFiles: bigFiles, MovingBig: n.movingBig, Hints: cfg.Hints, Power: cfg.Power, Powers: cfg.Powers, Restore: cfg.Restore, GPU: cfg.GPU, Ports: cfg.Ports, Hardware: n.hardware.Load, DiskFree: func() *int64 { return hardware.FreeDisk(n.diskFolder()) }})
+	n.handleData()
 	n.WS.Handle(contract.TypeSettingsChanged, n.onSettingsChanged)
 	n.WS.Handle(contract.TypeAgentSignIn, n.onAgentSignIn)
 	n.WS.Handle(contract.TypeAgentSignInCancel, n.onAgentSignInCancel)
 	if changed := cfg.OnValuesChanged; changed != nil {
 		n.WS.Handle(contract.TypeValuesChanged, func(context.Context, contract.Message) (any, error) {
 			changed()
+			if n.cfg.Data != nil { // the owner removed a device, or something else changed: the key for a server that is gone goes (data-moves.md §10)
+				go n.refreshDevices(context.Background())
+			}
 			return nil, nil
 		})
 	}
@@ -463,6 +470,7 @@ func (n *Node) onConnError(e *contract.Error) {
 
 // syncChanged is OnStatus of the file sync and of the agents' state syncs. They start after New, so the engine is there.
 func (n *Node) syncChanged(ns string) {
+	n.followPause(ns)
 	if n.Engine != nil {
 		n.Engine.SyncChanged(ns)
 	}

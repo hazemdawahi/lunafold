@@ -311,6 +311,9 @@ export class World {
   trustSockets: (string | null)[] = [];
   /** Whether the reading of the server's key works. */
   trusts = true;
+  /** Address, id and connection for each way for big files, and what comes of it. */
+  dataWays: string[] = [];
+  dataWay = "";
   /** The networks that this computer is on for sure, as `ip gateway`. */
   networks = new Set<string>();
   /** Every call of ssh, as it was made. */
@@ -364,6 +367,10 @@ export class World {
         this.trusted.push(address);
         this.trustSockets.push(socket);
         return this.trusts;
+      },
+      bigFiles: async (address, deviceId, socket) => {
+        this.dataWays.push(`${address} ${deviceId} ${socket}`);
+        return this.dataWay;
       },
       login: async (agent, address, socket) => {
         this.logins.push(`${agent} ${address}`);

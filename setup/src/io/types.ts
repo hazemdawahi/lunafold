@@ -22,6 +22,7 @@ import type {
   Space,
   StorageKind,
 } from "../contract.ts";
+import type { DataServer, LineLeft } from "../lib/data-key.ts";
 
 // ---- processes and files --------------------------------------------------------------------------------------
 
@@ -390,6 +391,10 @@ export interface LunafoldCli {
   valuesTrust(bin: string, host: string): Promise<boolean>;
   /** `lunafold at-home <ip/prefix> <gateway mac>`: this computer is on that server's own network for sure (lib/at-home.ts). */
   atHome(bin: string, ip: string, gateway: string): Promise<boolean>;
+  /** `lunafold data-link connect` (lib/data-key.ts): "" once big files go straight to the server, else one word on why not. */
+  openDataWay(bin: string, script: string, server: DataServer): Promise<string>;
+  /** `lunafold data-link disconnect`: ends that for every server, and names the lines that stay. null: no answer. */
+  closeDataWays(bin: string, script: string, server?: DataServer): Promise<LineLeft[] | null>;
 }
 
 /** `lunafold first-look` (architecture.md §4.2): what this computer knows. It writes nothing. null: no answer, or one that setup cannot read. */

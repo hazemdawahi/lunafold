@@ -1,21 +1,26 @@
 import { useCallback, useEffect, useState } from "react";
-import type { Entry, Lock } from "../../contract.ts";
+import type { DataLine, Entry, Lock } from "../../contract.ts";
 import { filesApi } from "../../api/routes.ts";
+import { lineAround, lineOf } from "../../files/bigRows.ts";
 import { fileKind } from "../../files/fileTypes.ts";
 import { lockOf } from "../../files/folder.ts";
 import { listedFile } from "../../files/listed.ts";
 import { baseName } from "../../files/paths.ts";
 import { warmContents } from "../../files/readFile.ts";
 import { drafts, openInApp, type Draft, type OpenInAppRecord } from "../../files/records.ts";
+import { useBigFiles } from "../../state/bigFiles.ts";
 import { useKept } from "../../state/kept.ts";
 import { loadTwoVersions, twoVersions } from "../../state/needs.ts";
 import { useStore } from "../../state/store.ts";
+import { useSlow } from "../hooks.ts";
 import { useGone, useLiveEntry } from "./useEntry.ts";
 
 export interface OpenFile {
   /** The file itself. A version that another machine left beside it opens the file it is a version of. */
   path: string;
   entry: Entry | null;
+  /** It is a big one (contracts/data-moves.md §7): the hub knows where it is and does not hold it, so there is no entry. */
+  big: DataLine | null;
   /** The versions other machines wrote at the same moment (files-api.md §8.7). */
   copies: readonly Entry[];
   /** The one of them that was asked for by its own address. */
@@ -45,9 +50,15 @@ export function useOpenFile(ns: string, asked: string): OpenFile {
   const second = useLiveEntry(ns, original);
   const main = original === null ? first : second;
   const path = original ?? asked;
-  const gone = useGone(`${ns}:${path}`, main);
-  // The last answer about a file that has gone since is no news of it any more.
-  const entry = gone ? null : main.data;
+  const view = useBigFiles(ns);
+  const unsure = !useSlow(view === undefined, WAIT_MAX_MS) && view === undefined;
+  // An entry that says "big" has a line in a list that has all of them, or the big file was deleted since.
+  const unlined = main.data?.data === true && !!view && !view.more;
+  const noEntry = useGone(`${ns}:${path}`, main) || unlined;
+  const big = lineOf(view, path) ?? (noEntry ? lineAround(view, path) : null);
+  const gone = noEntry && !big && !unsure;
+  // The last answer about a file that has gone since is no news of it any more, and neither is what a big one was before.
+  const entry = noEntry || big ? null : main.data;
 
   const listed = useStore(twoVersions, (s) => s.byNs[ns]);
   const [unlisted, setUnlisted] = useState(false);
@@ -78,7 +89,7 @@ export function useOpenFile(ns: string, asked: string): OpenFile {
 
   // Its contents are on their way while the rest of the page is still asked for.
   useEffect(() => {
-    if (!entry || entry.kind !== "file") return;
+    if (!entry || entry.kind !== "file" || entry.data) return;
     const { preview } = fileKind(baseName(entry.path));
     if (preview === "text" || preview === "image" || preview === "svg") warmContents({ ns, entry });
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -97,13 +108,14 @@ export function useOpenFile(ns: string, asked: string): OpenFile {
   return {
     path,
     entry,
-    copies: found,
+    big,
+    copies: big ? NO_COPIES : found,
     asked: original === null ? null : first.data,
     lock: lockOf(path, locked ?? []),
     ...own,
     gone,
-    error: gone ? null : main.error,
-    waiting: !there && !gone ? !main.error : !gone && !known && !late,
+    error: noEntry || big ? null : main.error,
+    waiting: big ? false : unsure && (noEntry || entry?.data === true) ? true : !there && !gone ? !main.error : !gone && !known && !late,
     reload,
     recheck,
   };

@@ -3,12 +3,13 @@
 // what came into place. It decides nothing about who gets what: the router does (data-moves.md §5).
 //
 // It knows its neighbours only by the interfaces of this file, so it builds on every system. real.go joins the real ones to
-// them where they exist. Not switched on: nothing starts it yet.
+// them where they exist, and device.go has all of it for the daemon and the runner.
 package datasync
 
 import (
 	"context"
 	"iter"
+	"time"
 
 	"github.com/hazemdawahi/lunafold/app/internal/contract"
 )
@@ -29,17 +30,32 @@ type Look struct {
 	Changes []contract.DataChange
 	// Needed are the files that a session waits for. The loop only hands them on (Options of the loop).
 	Needed []string
-	// Waiting counts the files that changed and are not settled: the loop looks again after dataSettleMs when there are any.
+	// Waiting counts the files that changed and are not settled: the loop looks again when there are any, at Next, which is when the
+	// youngest of them has rested, or after dataSettleMs when that does not say.
 	Waiting int
+	Next    time.Time
+	// Again are paths that the next look goes to as well (How.Paths).
+	Again []string
 	// Ordinary are files of data sets that are ordinary files now, for whoever syncs those.
 	Ordinary []string
 }
 
+// How says how a look looks (data.How). The zero value goes through all of the folder, and a file counts once it settled.
+type How struct {
+	Now   bool
+	Paths []string // what changed since the last look; none: anything
+}
+
 // Layer finds the changes of this device and has its records (data.Layer). It is safe for concurrent use.
 type Layer interface {
-	Look(ctx context.Context, spaceID string) (Look, error)
+	Look(ctx context.Context, spaceID string, how How) (Look, error)
 	// Answer takes the record that the router has after change c, or refused it with (data.Layer.Answer).
 	Answer(c contract.DataChange, now contract.DataSet) error
+	// Older takes the answer that the file of c is an older version of the one in now, which nobody changed here: now takes its
+	// place, or nothing when that is deleted, and there is no conflict copy (data-moves.md §4.5).
+	Older(c contract.DataChange, now contract.DataSet) error
+	// Release forgets a file that is an ordinary one now (contract.SyncData).
+	Release(ctx context.Context, spaceID, path string) (was contract.DataStat, err error)
 	Here(spaceID, path string) (contract.DataSet, bool)
 	// Held are the data sets in place here, of all spaces.
 	Held() iter.Seq[contract.DataSet]
@@ -61,6 +77,18 @@ type Store interface {
 	ReadManifest(set contract.DataSet, fn func(contract.DataFile) error) error
 	// Disks are the disks with these spaces on them, one entry for each disk. A space whose folder is not there is left out.
 	Disks(spaceIDs []string) ([]contract.DataDisk, error)
+}
+
+// Host is the program around a Device, as it is while its file sync runs.
+type Host struct {
+	Router contract.RouterClient
+	Syncer contract.Syncer // a contract.SyncerData too
+	Self   func() string
+	// Kind is the kind of any device, DeviceName this one's name in conflict copies.
+	Kind       func(deviceID string) contract.DeviceKind
+	DeviceName func() string
+	// Spaces are the folders that the file sync works in.
+	Spaces func() []contract.LocalSpace
 }
 
 // Pipe is a laptop's line to one machine for one kind of transfer (datapipe.Pipe): Run does one after another. Its Store is

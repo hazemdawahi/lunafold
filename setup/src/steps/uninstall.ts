@@ -1,6 +1,6 @@
 // `npx lunafold uninstall`: removes Lunafold from this computer. Cloud resources hold the owner's files and history, so
 // setup only prints how to delete them.
-import { basename, join } from "node:path";
+import { basename, dirname, isAbsolute, join } from "node:path";
 import { OWN_CONTAINER_NAME, OWN_VOLUME_NAMES } from "../constants.ts";
 import { type Ctx, persist } from "../context.ts";
 import { SetupError } from "../errors.ts";
@@ -10,6 +10,7 @@ import { platformOf } from "../platform/index.ts";
 import { FIRST_AGENT } from "../run/agents.ts";
 import { hasHub } from "../state.ts";
 import { endLeftSignIns } from "./cloudflare.ts";
+import { bigFilesKeysGone } from "./data-key.ts";
 import { checkPlatform, clearLeft, runningSetup } from "./preflight.ts";
 
 /** What install.sh keeps in ~/.lunafold, where this computer is a server too. */
@@ -44,9 +45,42 @@ async function takeAgents(ctx: Ctx): Promise<boolean> {
   return took;
 }
 
+/**
+ * This computer's folders for big files outside `~/.lunafold`, each with the folder that it is in: a workspace on another disk
+ * has one there (data.md §5.1).
+ */
+async function onOtherDisks({ io, paths }: Ctx): Promise<{ top: string; own: string }[]> {
+  let config: { deviceId?: unknown; spaces?: unknown };
+  try {
+    config = Object(JSON.parse((await io.fs.readText(paths.config)) ?? "{}"));
+  } catch {
+    return [];
+  }
+  const id = config.deviceId;
+  if (typeof id !== "string" || !/^dev_[A-Za-z0-9]+$/.test(id) || !Array.isArray(config.spaces)) return [];
+  const tops = new Set<string>();
+  for (const { path } of config.spaces.map(Object) as { path?: unknown }[]) {
+    if (typeof path !== "string" || !isAbsolute(path)) continue;
+    tops.add(join(path, ".lunafold-tmp-data"));
+    for (let up = dirname(path); up !== dirname(up); up = dirname(up)) tops.add(join(up, ".lunafold-data"));
+  }
+  const found: { top: string; own: string }[] = [];
+  for (const top of tops) {
+    const own = join(top, id);
+    if ((await io.fs.stat(own).catch(() => null)) !== null) found.push({ top, own });
+  }
+  return found;
+}
+
 /** `runs`: a program of Lunafold still runs, so its folder stays too. */
-async function purge(ctx: Ctx, runs: boolean): Promise<boolean> {
+async function purge(ctx: Ctx, runs: boolean, others: readonly { top: string; own: string }[]): Promise<boolean> {
   const { io, paths } = ctx;
+  for (const { top, own } of others) {
+    if (!(await takeAway(ctx, own))) continue;
+    // Another computer that had the disk has its own folder in it.
+    if ((await io.fs.readdir(top).catch(() => ["?"])).length === 0) await takeAway(ctx, top);
+    io.out.success(`Removed ${tilde(io.sys.home, top)}, where Lunafold kept big files.`);
+  }
   const all = await io.fs.readdir(paths.dir);
   if (runs) {
     for (const name of all) if (name !== basename(paths.binDir)) await takeAway(ctx, join(paths.dir, name));
@@ -95,7 +129,9 @@ export async function runUninstall(ctx: Ctx): Promise<void> {
   await checkPlatform(ctx, { anyRelease: true });
   const here = platformOf(io);
   io.out.step(`Remove Lunafold from ${here.thisComputer}`);
-  const what = `Lunafold's program, what starts it and the hooks for ${FIRST_AGENT.name}${opts.purge ? ", and all of ~/.lunafold" : ""}`;
+  const others = await onOtherDisks(ctx);
+  const all = ["all of ~/.lunafold", ...others.map(({ top }) => tilde(io.sys.home, top))].join(", ");
+  const what = `Lunafold's program, what starts it and the hooks for ${FIRST_AGENT.name}${opts.purge ? `, and ${all}` : ""}`;
   const running = await runningSetup(ctx);
   if (running !== null) throw new SetupError("setup_running", `Setup is running here (pid ${running}).`, "end it with Ctrl-C there, then run the same command again.");
   const yes = await io.prompt.confirm(`Remove ${what}? Your folder and your hub stay.`, false).catch((e: unknown) => {
@@ -126,6 +162,8 @@ export async function runUninstall(ctx: Ctx): Promise<void> {
       io.out.warn(`${(e as Error).message}\n${byHand}`);
     }
   } else if (state.done.hooks !== undefined) io.out.warn(`Lunafold's program is gone, so the hooks for ${FIRST_AGENT.name} stay.\n${byHand}`);
+  // The daemon has ended, and the program is still here to reach the servers.
+  const onServers = await bigFilesKeysGone(ctx);
   // Only the program can ask the hub. A computer that joined names none of it.
   const keys = damaged || state.joined !== undefined ? [] : await atProviders(ctx);
   const windows = here.os === "windows";
@@ -146,7 +184,7 @@ export async function runUninstall(ctx: Ctx): Promise<void> {
   if (!programStays) delete state.binary;
   delete state.adapterVersionsInUse;
   delete state.tool;
-  if (opts.purge) took = (await purge(ctx, runs !== null)) || took;
+  if (opts.purge) took = (await purge(ctx, runs !== null, others)) || took;
   else if ((program || part || tool) && !programStays) {
     io.out.success(
       "Removed Lunafold's program. The rest of ~/.lunafold stays, for a setup that comes later: `npx lunafold uninstall --purge` removes it too.",
@@ -167,6 +205,7 @@ export async function runUninstall(ctx: Ctx): Promise<void> {
     lines.push("Your hub stays, with everything in it: this computer only joined it.");
     if (state.machine?.provider === "own") lines.push("The server that you added here stays too. To take Lunafold off it:", ...serverSide(ctx));
   } else lines.push(...cloudSide(ctx), ...keys);
+  lines.push(...onServers);
   if (lines.length > 0) io.out.info(lines.join("\n"));
   if (runs !== null) {
     throw new SetupError("program_runs", `${runs} still runs, so it is still here.`, "end Lunafold in every open window, or sign out of Windows and in again. Then run the same command again.");

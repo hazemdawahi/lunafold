@@ -1,6 +1,7 @@
 package sync
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"io"
@@ -30,6 +31,7 @@ type localItem struct {
 	link     bool  // a small file that stands for a symlink on a Windows PC (windowsFile)
 	unknown  bool  // a small file that could not be asked whether it stands for one (windowsFile), or an entry that could not be looked at (walk)
 	held     bool  // another program keeps it from being read (errInUse), or from being looked at
+	asksRoom bool  // a big file that is an ordinary one while the router has room for it (giveRoom)
 	edited   bool  // such a file with other content, which never replaces the link (D-425)
 }
 
@@ -49,9 +51,10 @@ func (it *localItem) denied() bool { return errors.Is(it.unread, fs.ErrPermissio
 type scanOut struct {
 	full     bool
 	items    map[string]*localItem
-	excluded map[string]bool // excluded files and pruned directories
-	unseen   map[string]bool // directories left out: a rule file there cannot be read (ruleData), or nobody can look into them now
-	gone     map[string]bool // directories found missing
+	excluded map[string]bool       // excluded files and pruned directories
+	big      map[string]*localItem // files that are the data layer's (isBig)
+	unseen   map[string]bool       // directories left out: a rule file there cannot be read (ruleData), or nobody can look into them now
+	gone     map[string]bool       // directories found missing
 	dirs     map[string]bool
 	trees    map[string]bool
 	owners   map[string]string     // office owner file path → path of the document it locks
@@ -70,7 +73,7 @@ type scanOut struct {
 }
 
 func newScanOut(full bool) *scanOut {
-	return &scanOut{full: full, items: map[string]*localItem{}, excluded: map[string]bool{}, unseen: map[string]bool{}, gone: map[string]bool{},
+	return &scanOut{full: full, items: map[string]*localItem{}, excluded: map[string]bool{}, big: map[string]*localItem{}, unseen: map[string]bool{}, gone: map[string]bool{},
 		dirs: map[string]bool{}, trees: map[string]bool{}, owners: map[string]string{}, moved: map[string]origin{},
 		ends: map[string]bool{}, left: map[string]bool{}, unclear: map[string]bool{}}
 }
@@ -185,6 +188,8 @@ func (e *engine) scan(ctx context.Context, full bool, dirty []string) (*scanOut,
 func (e *engine) look(full bool, dirs []string) (*scanOut, error) {
 	out := newScanOut(full)
 	out.alone = e.lostRoots()
+	e.beginBig(full)
+	defer e.endBig()
 	if full {
 		e.refreshRules()
 		e.clearWarn(contract.WarnInvalidName, "")
@@ -346,6 +351,7 @@ func (e *engine) walk(dir, dirName string, parent *frame, recursive bool, out *s
 	}
 	e.upRules.init()
 	e.upRules.frames[dir] = fr
+	e.noteLFS(dir, dirName, present)
 	for _, de := range e.normalizeNames(dir, dirName, names) {
 		p := joinPath(dir, de.nfc)
 		rel := joinPath(dirName, de.name)
@@ -421,6 +427,12 @@ func (e *engine) walk(dir, dirName string, parent *frame, recursive bool, out *s
 				}
 			}
 		case kindFile:
+			big, asks := e.isBig(p, rel, st)
+			if it.asksRoom = asks; big {
+				e.clearWarn(contract.WarnInvalidName, p)
+				out.big[p] = it
+				continue
+			}
 			if st.Size > contract.MaxFileBytes {
 				e.warn(contract.WarnInvalidName, p, "the file is larger than maxFileBytes and is not synced",
 					map[string]any{"path": p, "rule": "maxFileBytes", "bytes": st.Size})
@@ -628,8 +640,20 @@ func (e *engine) normalizeNames(dir, dirName string, names []string) []dirEntry 
 			continue
 		}
 		keep := idx[0]
+		leaves := func(i int) bool { // the folder was deleted or renamed elsewhere, and waits for its big files to follow
+			p := joinPath(dir, entries[i].nfc)
+			return e.recs[p].left() && e.bigBelow(p)
+		}
+		if leaves(keep) {
+			keep = idx[1]
+		}
 		for _, i := range idx {
-			if r := e.recs[joinPath(dir, entries[i].nfc)]; r != nil && r.observed() && (r.LocalName == "" || baseOf(r.LocalName) == entries[i].name) {
+			if leaves(i) {
+				continue
+			}
+			p := joinPath(dir, entries[i].nfc)
+			if r := e.recs[p]; r != nil && r.observed() && (r.LocalName == "" || baseOf(r.LocalName) == entries[i].name) ||
+				e.handing && entries[i].name == entries[i].nfc && e.belongsToData(p) {
 				keep = i
 				break
 			}
@@ -639,6 +663,10 @@ func (e *engine) normalizeNames(dir, dirName string, names []string) []dirEntry 
 		}
 		for _, i := range idx {
 			if i == keep {
+				continue
+			}
+			if leaves(i) {
+				entries[i].kept = true
 				continue
 			}
 			from := entries[i]
@@ -803,10 +831,11 @@ func (e *engine) hashItems(ctx context.Context, out *scanOut) (same bool, err er
 			continue
 		}
 		r := e.recs[it.path]
-		if r != nil && r.observed() && r.Kind == contract.EntryFile && unchanged(it.st, r.Local) && it.st.exec() == r.Exec {
+		_, back := e.backs[it.path]
+		if !back && r != nil && r.observed() && r.Kind == contract.EntryFile && unchanged(it.st, r.Local) && it.st.exec() == r.Exec {
 			continue
 		}
-		if it.digest = e.waitDigest(it); it.digest != nil {
+		if it.digest = cmp.Or(e.waitDigest(it), e.wordDigest(it)); it.digest != nil {
 			continue
 		}
 		todo = append(todo, it)

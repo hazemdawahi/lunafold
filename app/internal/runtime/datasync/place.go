@@ -107,9 +107,7 @@ func (l *Loop) place(ctx context.Context) {
 		err := l.do(ctx, what[0].op, jobs)
 
 		l.mu.Lock()
-		for _, k := range paths {
-			delete(l.putting, k)
-		}
+		l.replaced(paths...)
 		if ctx.Err() == nil {
 			l.done(what, jobs, err)
 		}
@@ -126,6 +124,16 @@ func (l *Loop) place(ctx context.Context) {
 	}
 }
 
+// replaced ends putting. l.mu is held.
+func (l *Loop) replaced(paths ...key) {
+	for _, k := range paths {
+		if delete(l.putting, k); l.asked[k] {
+			delete(l.asked, k)
+			l.holds[k.spaceID] = true
+		}
+	}
+}
+
 func (l *Loop) do(ctx context.Context, op op, jobs []*job) error {
 	set := jobs[0].set
 	switch {
@@ -138,6 +146,9 @@ func (l *Loop) do(ctx context.Context, op op, jobs []*job) error {
 			if err := l.o.Store.GiveUp(set.SpaceID, set.Path); err != nil {
 				return err
 			}
+		}
+		if set.Entry != nil { // the file here belongs to the file sync
+			return nil
 		}
 		return l.o.Store.Place(ctx, set)
 	}
@@ -174,7 +185,7 @@ func (l *Loop) ready() (what []todo, due time.Time) {
 			break
 		}
 		j := l.jobs[t]
-		if j.idle || j.looks || l.saying[t.key] || l.saying[key{t.spaceID, j.from}] {
+		if j.idle || j.looks || l.paused[t.spaceID] || l.saying[t.key] || l.saying[key{t.spaceID, j.from}] {
 			continue // a look, or an answer, wakes this
 		}
 		if j.at.After(now) {
@@ -187,6 +198,11 @@ func (l *Loop) ready() (what []todo, due time.Time) {
 				after = []todo{t}
 			}
 			continue
+		}
+		if t.op == opPlace && j.set.Kind == contract.DataPack && slices.ContainsFunc(order, func(o todo) bool {
+			return o.op == opPlace && o.spaceID == t.spaceID && o.path != t.path && isUnder(o.path, t.path) && l.jobs[o].set.DeletedAt != nil
+		}) {
+			continue // a file goes from the folder first: the pack can have a new one of that name, and leaves alone what is there
 		}
 		if f == nil {
 			return []todo{t}, time.Time{}
@@ -207,18 +223,21 @@ func (l *Loop) done(what []todo, jobs []*job, err error) {
 		for i, t := range what {
 			l.followed(t, jobs[i])
 		}
+		if set.Entry != nil {
+			return // nothing changed on the disk
+		}
 		// A copy that another version met has another name now, and the change that waited for this one can be said.
-		d := contract.DataLookAfterEventMs * time.Millisecond
+		d := l.o.quiet(contract.DataLookAfterEventMs)
 		if what[0].op == opRestore {
 			d = 0
 		}
-		l.lookBy(set.SpaceID, d)
+		l.lookBy(set.SpaceID, d, set.Path)
 		return
 	case code == contract.CodeConflict && !jobs[0].met:
 		for _, j := range jobs {
 			j.looks, j.met = true, true
+			l.lookBy(set.SpaceID, 0, j.set.Path)
 		}
-		l.lookBy(set.SpaceID, 0)
 		return
 	case code == contract.CodeInvalidState && what[0].op != opRestore, slices.Contains(final, code) && code != contract.CodeInsufficientStorage,
 		code == contract.CodeInvalidRequest:
@@ -258,6 +277,8 @@ func (l *Loop) followed(t todo, j *job) {
 	switch {
 	case t.op == opRestore:
 		return // the next look says it
+	case j.set.Entry != nil:
+		return // nobody holds it any more, as the router knows
 	case j.set.DeletedAt != nil:
 		l.drops = append(l.drops, contract.DataChange{SpaceID: t.spaceID, Path: t.path, Kind: j.set.Kind, Op: contract.DataDrop, Base: j.set.Version})
 		return

@@ -88,6 +88,9 @@ describe("the words of a warning", () => {
     expect(unsent("shop/a:b.txt", "segment")).toBe("The name shop/a:b.txt cannot sync. Give it another name, and it syncs.");
     expect(unsent("data/all.tar", "maxFileBytes")).toBe("data/all.tar is too big to sync. A file can have up to 5 GB.");
     expect(unsent(".claude/settings.json", "invalid_json")).toBe(".claude/settings.json is not valid JSON. The file does not sync until you repair it on build-box.");
+    expect(unsent("train/data/pg", "database")).toBe("The database in train/data/pg stays on build-box. Copy a dump of it to have it on your other machines.");
+    expect(unsent("train/data/runs.db", "database_open")).toBe("train/data/runs.db waits on build-box. It syncs once the program that wrote it has closed it.");
+    expect(unsent("train/data/a.bin", "unreadable")).toBe("Lunafold may not read train/data/a.bin on build-box, so it does not sync.");
     const stays = (reason: string) => say(warning("values_not_written", { details: { path: "shop/.env", reason } }));
     expect(stays("tracked")).toBe("The values of shop/.env are not on build-box. Git tracks this file there. Take it out of git, and its values come.");
     expect(stays("link")).toContain("This file is a link there, or has a second name. Delete it there, and its values come.");

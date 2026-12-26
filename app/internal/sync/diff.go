@@ -54,6 +54,8 @@ type change struct {
 	keeps string
 	// message is the message of the commit, for a change that is committed alone (commitExact).
 	message string
+	// fromData: what is at the path was a big file until now, at this version (giveBack, foldersOverBig).
+	fromData *int64
 	// bytesFrom is the other writer whose bytes this file has (nameWriters).
 	bytesFrom string
 }
@@ -182,9 +184,24 @@ func (e *engine) diff(out *scanOut) []change {
 		kind := it.kind()
 		if rec.left() {
 			if it.st.Kind == kindDir && it.st.Ino == rec.Local.Ino {
+				if e.handing && !out.peek && e.removeDir(e.localPath(p)) == nil {
+					e.delRec(p) // the last big file in it is gone too
+				}
 				continue // with something in it that syncs the router makes it again, as that one's parent
 			}
 			rec = nil
+		}
+		if base, back := e.backs[p]; back && kind == contract.EntryFile && !out.peek {
+			if c, ok := e.giveBack(p, it, rec, base); ok {
+				changes = append(changes, c)
+			}
+			continue
+		}
+		if kind == contract.EntrySymlink && !out.peek && e.handing && e.belongsToData(p) {
+			if c, ok := e.linkOverBig(p, it, rec); ok {
+				changes = append(changes, c)
+			}
+			continue
 		}
 		switch {
 		case rec == nil:
@@ -271,27 +288,38 @@ func (e *engine) diff(out *scanOut) []change {
 			e.clearPathWarns(contract.WarnSettingsContainsSecret, p)
 		}
 	}
+	for _, p := range e.seeBig(out) { // something else had this path, and goes as below
+		rec := e.recs[p]
+		if rec.Kind == contract.EntryDir {
+			swapped = append(swapped, p)
+		}
+		deletes = append(deletes, deleteChange(p, rec, phasePre))
+	}
 	pruned, waits := e.pruned(out), e.waitForHeld()
 	for p, rec := range e.recs {
 		inSwapped := underAny(p, swapped)
-		if !rec.observed() || out.items[p] != nil || !(out.covers(p) || inSwapped) || e.reviewHeld(p) || underAny(p, out.torn) || e.packedAway(p) {
+		if !rec.observed() || out.items[p] != nil || out.big[p] != nil || !(out.covers(p) || inSwapped) || e.reviewHeld(p) || underAny(p, out.torn) || e.packedAway(p) {
 			continue
 		}
 		if aboveAny(p, out.torn) {
 			continue // it goes with what is in it: the router refuses it before, and all of it would come back (restoreTree)
 		}
 		if rec.left() {
-			e.delRec(p)
+			if !out.excluded[p] || !e.bigBelow(p) { // else it still waits, beside its new name (normalizeNames)
+				e.delRec(p)
+			}
 			continue
 		}
 		if out.excludedAt(p) || e.rules.keptHome(p, rec.NSO) {
 			// Not synced here, or gone from this disk while the list grew.
 			r := *rec
-			r.Local = localStat{}
+			if r.Local = (localStat{}); e.handing && rec.Kind == contract.EntryFile {
+				r.Was = &rec.Local // the data layer asks whether the file is still the entry's (Entry)
+			}
 			e.setRec(p, &r)
 			continue
 		}
-		if e.away(p, rec.Local) {
+		if e.away(p, rec.Local) || e.goneBig(p, rec) {
 			continue
 		}
 		if pruned[p] {
@@ -311,7 +339,13 @@ func (e *engine) diff(out *scanOut) []change {
 		}
 		deletes = append(deletes, deleteChange(p, rec, phase))
 	}
+	if e.handing {
+		deletes = e.keepBigFolders(deletes, swapped)
+	}
 	changes = append(e.shapeDeletes(deletes), changes...)
+	if e.handing && !out.peek {
+		changes = e.foldersOverBig(changes)
+	}
 	e.nameMoved(out, changes)
 	markFolders(out, changes)
 	return changes
@@ -342,7 +376,7 @@ func (e *engine) adoptLate(out *scanOut) {
 // adopt records that a local item already matches its record's remote entry.
 func (e *engine) adopt(p string, it *localItem) {
 	r := *e.recs[p]
-	r.Local, r.LocalName, r.Mark = it.st, localNameFor(it), nil
+	r.Local, r.LocalName, r.Mark, r.Was, r.Data, r.Edited, r.Never = it.st, localNameFor(it), nil, nil, false, false, false
 	e.setRec(p, &r)
 }
 

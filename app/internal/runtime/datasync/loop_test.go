@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -40,6 +41,7 @@ type stage struct {
 	mu       sync.Mutex
 	look     func(ctx context.Context, spaceID string) (Look, error)
 	looks    []string // space and second
+	hows     []How
 	sets     map[string]contract.DataSet
 	answered []string
 	say      func([]contract.DataChange) ([]contract.DataAnswer, error)
@@ -63,7 +65,18 @@ type stage struct {
 func newStage(t *testing.T, kind contract.DeviceKind) *stage {
 	s := &stage{t: t, from: time.Now(), sets: map[string]contract.DataSet{}, free: gib100}
 	o := Options{Self: here, Spaces: func() []string { return []string{aSpace} }, Hub: stageHub{s}, Layer: stageLayer{s}, Store: stageStore{s},
-		Busy: func() []contract.DataProject { s.mu.Lock(); defer s.mu.Unlock(); return s.busy }}
+		Busy: func() []contract.DataProject { s.mu.Lock(); defer s.mu.Unlock(); return s.busy },
+		Told: func(_ string, sets []contract.DataSet) {
+			s.mu.Lock()
+			defer s.mu.Unlock()
+			for _, set := range sets {
+				if set.Entry != nil {
+					s.note(&s.did, "entry %d", *set.Entry)
+				} else {
+					s.note(&s.did, "told %s", set.Path)
+				}
+			}
+		}}
 	if kind == contract.DeviceLaptop {
 		o.Pipe = func(machineID string, background bool, store contract.DataStore) (Pipe, error) {
 			return stagePipe{s, background, store}, nil
@@ -113,9 +126,12 @@ func (s *stage) want(got []string, want ...string) {
 
 type stageLayer struct{ s *stage }
 
-func (l stageLayer) Look(ctx context.Context, spaceID string) (Look, error) {
+func (l stageLayer) Look(ctx context.Context, spaceID string, how How) (Look, error) {
 	l.s.mu.Lock()
-	l.s.note(&l.s.looks, "%s", spaceID[len(spaceID)-1:])
+	if l.s.note(&l.s.looks, "%s", spaceID[len(spaceID)-1:]); how.Now {
+		l.s.looks[len(l.s.looks)-1] += " now"
+	}
+	l.s.hows = append(l.s.hows, how)
 	look := l.s.look
 	l.s.mu.Unlock()
 	if look == nil {
@@ -129,6 +145,21 @@ func (l stageLayer) Answer(c contract.DataChange, now contract.DataSet) error {
 	defer l.s.mu.Unlock()
 	l.s.answered = append(l.s.answered, fmt.Sprintf("%s %s v%d", c.Op, c.Path, now.Version))
 	return nil
+}
+
+func (l stageLayer) Older(c contract.DataChange, now contract.DataSet) error {
+	l.s.mu.Lock()
+	defer l.s.mu.Unlock()
+	l.s.answered = append(l.s.answered, fmt.Sprintf("older %s v%d", c.Path, now.Version))
+	return nil
+}
+
+func (l stageLayer) Release(_ context.Context, _, path string) (contract.DataStat, error) {
+	l.s.mu.Lock()
+	defer l.s.mu.Unlock()
+	l.s.note(&l.s.did, "release %s", path)
+	delete(l.s.sets, path)
+	return contract.DataStat{Size: 7}, nil
 }
 
 func (l stageLayer) Here(_, path string) (contract.DataSet, bool) {
@@ -377,9 +408,9 @@ func TestLooks(t *testing.T) {
 	bubble(t, "when", contract.DeviceLaptop, func(t *testing.T, s *stage) {
 		s.start()
 		s.want(s.after(time.Second, &s.looks), "0 0")
-		s.loop.Event(aSpace)
+		s.loop.Changed(aSpace, nil)
 		time.Sleep(time.Minute)
-		s.loop.Event(aSpace) // a second one does not put it off
+		s.loop.Changed(aSpace, nil) // a second one does not put it off
 		s.want(s.after(2*time.Minute, &s.looks), "121 0")
 		s.loop.Scanned(aSpace)
 		s.want(s.after(time.Second, &s.looks), "181 0")
@@ -393,6 +424,64 @@ func TestLooks(t *testing.T) {
 		s.look = func(context.Context, string) (Look, error) { waiting--; return Look{Waiting: max(waiting, 0)}, nil }
 		s.start()
 		s.want(s.after(oneLook/2, &s.looks), "0 0", "120 0")
+	})
+	bubble(t, "only where something changed", contract.DeviceLaptop, func(t *testing.T, s *stage) {
+		var says atomic.Pointer[Look] // nil: the look fails
+		says.Store(&Look{})
+		s.look = func(context.Context, string) (Look, error) {
+			if l := says.Load(); l != nil {
+				return *l, nil
+			}
+			return Look{}, errors.New("no disk")
+		}
+		at := func(d time.Duration, want ...string) {
+			t.Helper()
+			s.after(d, &s.looks)
+			var got []string
+			s.mu.Lock()
+			for _, how := range s.hows {
+				got = append(got, strings.Join(how.Paths, " "))
+			}
+			s.hows = nil
+			s.mu.Unlock()
+			s.want(got, want...)
+		}
+		s.start()
+		at(time.Second, "") // everywhere
+		s.loop.Changed(aSpace, []string{"data/b", "data/a"})
+		s.loop.Changed(aSpace, []string{"data/a"})
+		says.Store(&Look{Again: []string{"data/slow"}, Waiting: 1})
+		at(3*time.Minute, "data/a data/b")
+		says.Store(&Look{Again: []string{"data/slow"}})
+		at(2*time.Minute, "data/slow")
+		s.loop.Changed(aSpace, []string{"c"})
+		says.Store(nil)
+		at(130*time.Second, "c data/slow")
+		s.loop.Changed(aSpace, []string{"d"})
+		says.Store(&Look{})
+		at(time.Minute, "c d data/slow") // the one that failed comes again
+		s.loop.Changed(aSpace, []string{"e"})
+		s.loop.Changed(aSpace, nil) // events were lost
+		at(2*time.Minute, "")
+		at(oneLook, "")
+		many := make([]string, contract.DataBatchPieces+1)
+		for i := range many {
+			many[i] = fmt.Sprint("data/", i)
+		}
+		s.loop.Changed(aSpace, many)
+		at(2*time.Minute, "")
+	})
+	bubble(t, "when the youngest file has rested", contract.DeviceLaptop, func(t *testing.T, s *stage) {
+		last := time.Now().Add(121 * time.Second)
+		s.look = func(context.Context, string) (Look, error) {
+			if time.Now().Before(last.Add(settle)) {
+				return Look{Waiting: 1, Next: last.Add(settle)}, nil
+			}
+			return Look{Waiting: 1, Next: last}, nil // one that a program has open
+		}
+		s.start()
+		s.want(s.after(settle+time.Second, &s.looks), "0 0", "120 0")
+		s.want(s.after(5*time.Minute, &s.looks), "240 0", "241 0", "361 0")
 	})
 	bubble(t, "a folder that is away", contract.DeviceLaptop, func(t *testing.T, s *stage) {
 		s.look = func(context.Context, string) (Look, error) { return Look{}, errors.New("no disk") }
@@ -723,6 +812,63 @@ func TestAConnection(t *testing.T) {
 			t.Errorf("it says %+v", s.said)
 		}
 	})
+	// It says a copy again while a newer version takes its place: first the one, then the other. Else the answer to the old copy
+	// and the version that was placed meanwhile are taken for one, and this device keeps another file than all the others.
+	wants := func(s *stage) {
+		s.sets["data/a"] = aSet("data/a", 1)
+		s.hold = func(h contract.DataHold) (r contract.DataHoldResult, _ error) {
+			if r.More = h.Held == nil && len(s.holds) == 1; h.Last {
+				r.Unknown = []string{"data/a"}
+			}
+			return r, nil
+		}
+	}
+	bubble(t, "a copy that it says again keeps its place until the answer", contract.DeviceLaptop, func(t *testing.T, s *stage) {
+		wants(s)
+		s.place = func([]contract.DataSet) error {
+			if time.Since(s.from) < time.Second {
+				return contract.NewError(contract.CodeLocked, "") // so it is tried again after a minute
+			}
+			return nil
+		}
+		s.say = func(cs []contract.DataChange) ([]contract.DataAnswer, error) {
+			s.mu.Unlock()
+			time.Sleep(5 * time.Second)
+			s.mu.Lock()
+			set := aSet("data/a", 3)
+			return []contract.DataAnswer{{Set: &set}}, nil
+		}
+		s.start()
+		s.order("one", "data/a", 2)
+		s.after(58*time.Second, &s.words)
+		s.loop.Connected()
+		s.want(s.after(time.Minute, &s.did), "0 place data/a locked", "63 place data/a")
+		if len(s.said) != 1 || s.said[0][0].Base != 1 {
+			t.Errorf("it says %+v", s.said)
+		}
+	})
+	bubble(t, "a copy that is being replaced when it should say it again", contract.DeviceLaptop, func(t *testing.T, s *stage) {
+		for _, err := range []error{nil, contract.NewError(contract.CodeLocked, "")} {
+			wants(s)
+			s.said, s.holds = nil, nil
+			s.place = func([]contract.DataSet) error { time.Sleep(5 * time.Second); return err }
+			if s.stop == nil {
+				s.start()
+			}
+			s.order("one", "data/a", 2)
+			s.after(time.Second, &s.did)
+			s.loop.Connected()
+			if s.after(time.Second, &s.did); len(s.said) != 0 {
+				t.Errorf("%v: it says %+v while the next one takes its place", err, s.said)
+			}
+			s.after(20*time.Second, &s.did)
+			// The router hears what is here once that is over, whatever came of it.
+			if n := len(s.holds); n < 3 || n > 4 {
+				t.Errorf("%v: it says %d times what it holds", err, n)
+			}
+			s.loop.Disconnected()
+		}
+	})
 	bubble(t, "nothing to compare", contract.DeviceLaptop, func(t *testing.T, s *stage) {
 		s.hold = func(h contract.DataHold) (contract.DataHoldResult, error) {
 			return contract.DataHoldResult{More: true}, nil
@@ -774,12 +920,55 @@ func TestAConnection(t *testing.T) {
 		if n, r := count(time.Minute); n != 1 || len(r.Busy) != 1 {
 			t.Errorf("%d, %+v", n, r)
 		}
-		s.mu.Lock()
-		s.free -= contract.DataBatchBytes
-		s.mu.Unlock()
-		s.loop.Scanned(aSpace) // after a look the disk is asked again
-		if n, r := count(time.Minute); n != 1 || r.Disks[0].Free != gib100-contract.DataBatchBytes {
+		room := func(more int64) (int, contract.DataReport) {
+			s.mu.Lock()
+			s.free += more
+			s.mu.Unlock()
+			s.loop.Scanned(aSpace) // after a look the disk is asked again
+			return count(time.Minute)
+		}
+		if n, _ := room(-contract.DataBatchBytes); n != 0 {
+			t.Errorf("%d reports about less room, for which nothing waits", n)
+		}
+		if n, r := room(2 * contract.DataBatchBytes); n != 1 || r.Disks[0].Free != gib100+contract.DataBatchBytes {
 			t.Errorf("%d, %+v", n, r)
+		}
+	})
+	// A job that writes all day is no reason to report all day: the router hears how much room is left once in dataLookEveryMs,
+	// and at once when a transfer found too little.
+	bubble(t, "a disk that fills", contract.DeviceMachine, func(t *testing.T, s *stage) {
+		s.loop.o.Free = func() int64 { s.mu.Lock(); defer s.mu.Unlock(); return s.free }
+		s.place = func([]contract.DataSet) error { return contract.NewError(contract.CodeInsufficientStorage, "") }
+		s.start()
+		s.loop.Connected()
+		fill := func(d time.Duration) (free []int64) {
+			for range d / (10 * time.Second) {
+				s.mu.Lock()
+				s.free -= 100e6
+				s.mu.Unlock()
+				s.after(10*time.Second, &s.runs)
+			}
+			s.mu.Lock()
+			defer s.mu.Unlock()
+			for _, r := range s.reports {
+				free = append(free, r.Disks[0].Free)
+			}
+			s.reports = nil
+			return free
+		}
+		fill(time.Minute)
+		if said := fill(5 * time.Hour); len(said) < 4 || len(said) > 6 || !slices.IsSortedFunc(said, func(a, b int64) int { return cmp.Compare(b, a) }) {
+			t.Errorf("in five hours it said %d", said)
+		}
+		s.mu.Lock()
+		left := s.free
+		s.mu.Unlock()
+		s.order("one", "data/a", 1)
+		s.after(time.Second, &s.did)
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		if n := len(s.reports); n == 0 || s.reports[n-1].Disks[0].Free != left {
+			t.Errorf("after a transfer that found no room it said %+v, and %d is free", s.reports, left)
 		}
 	})
 	bubble(t, "somebody else makes room on the disk", contract.DeviceLaptop, func(t *testing.T, s *stage) {
@@ -819,7 +1008,8 @@ func TestAConnection(t *testing.T) {
 		more(1)
 		want(said(time.Minute), gib100+batch)
 		more(-batch)
-		want(said(time.Minute), gib100)
+		want(said(5 * time.Minute)) // nothing waits for less room
+		want(said(time.Hour), gib100)
 
 		s.mu.Lock()
 		asks = false // as without Free
@@ -1283,7 +1473,29 @@ func TestWhatOthersDid(t *testing.T) {
 		gone.DeletedAt = new(int64)
 		s.loop.OnChanged(contract.DataChanged{Sets: []contract.DataNews{{Set: gone}}})
 		s.loop.OnCancel("one")
-		s.want(s.after(time.Hour, &s.did), "1 give up data/a", "1 place data/a")
+		s.want(s.after(time.Hour, &s.did), "1 told data/a", "1 give up data/a", "1 place data/a")
+	})
+	// The pack can have a new file of that name, and leaves alone what is there (data.md §2.3).
+	bubble(t, "a file goes from a folder before the folder's pack comes", contract.DeviceLaptop, func(t *testing.T, s *stage) {
+		s.place = func(sets []contract.DataSet) error {
+			if sets[0].DeletedAt != nil {
+				return contract.NewError(contract.CodeLocked, "")
+			}
+			return nil
+		}
+		s.start()
+		s.loop.Connected()
+		s.after(time.Second, &s.did)
+		gone := aSet("data/a", 2)
+		gone.DeletedAt = new(int64)
+		s.loop.OnChanged(contract.DataChanged{Sets: []contract.DataNews{{Set: gone}}})
+		s.order("one", "data", 2, func(o *contract.DataTransferOrder) { o.Transfer.Set.Kind = contract.DataPack })
+		s.order("two", "data/b", 1)
+		s.want(s.after(time.Second, &s.did), "1 told data/a", "1 give up data/a", "1 place data/a locked", "1 place data/b")
+		s.mu.Lock()
+		s.place = nil
+		s.mu.Unlock()
+		s.want(s.after(2*time.Minute, &s.did), "61 give up data/a", "61 place data/a", "61 place data")
 	})
 }
 

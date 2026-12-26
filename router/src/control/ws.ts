@@ -5,6 +5,7 @@ import { errorBodyOf, errorResponse, networkOf, toFilesError } from "../lib/http
 import { canonicalJson, isRecord, utf8Bytes } from "../lib/json.ts";
 import type { App } from "./app.ts";
 import { sessionExpiresAt } from "./auth.ts";
+import { knowsData } from "./data/host.ts";
 import type { StoredDevice } from "./devices.ts";
 import type { OutMsg, Screen, SocketInfo } from "./hub.ts";
 import { ownerProof } from "./owner-yes.ts";
@@ -191,6 +192,7 @@ function deviceMessage(app: App, ws: WebSocket, info: SocketInfo, m: Record<stri
   const ss = app.sessions;
   switch (type) {
     case "ack": {
+      if (app.ask.answered(d.deviceId, m["replyTo"], m["result"])) return;
       const sent = typeof m["replyTo"] === "string" ? app.run(() => app.hub.acked(d.deviceId, m["replyTo"] as string)) : null;
       if (sent === null) return;
       const err = app.run(() => onAck(ss, c, sent, at));
@@ -198,6 +200,7 @@ function deviceMessage(app: App, ws: WebSocket, info: SocketInfo, m: Record<stri
       return;
     }
     case "error": {
+      if (app.ask.refused(d.deviceId, m["replyTo"], m)) return;
       const sent = typeof m["replyTo"] === "string" ? app.run(() => app.hub.acked(d.deviceId, m["replyTo"] as string, m)) : null;
       if (sent !== null) app.run(() => onRefused(ss, c, sent, m, at));
       return;
@@ -219,6 +222,7 @@ function deviceMessage(app: App, ws: WebSocket, info: SocketInfo, m: Record<stri
         ss.evaluateAll(at);
         app.statusChanged();
       });
+      app.data.changed();
       return ack(app, ws, needId(id));
     }
     case "presence.awake":
@@ -243,6 +247,7 @@ function deviceMessage(app: App, ws: WebSocket, info: SocketInfo, m: Record<stri
         }
       });
       if (d.kind === "laptop") app.orders.computerAwake(d.deviceId);
+      app.data.changed();
       return ack(app, ws, needId(id));
     case "presence.owner": {
       const active = m["active"];
@@ -306,6 +311,16 @@ function deviceMessage(app: App, ws: WebSocket, info: SocketInfo, m: Record<stri
       app.run(() => app.forwards.listening(d.deviceId, forwardId, localPort, info.openedAt));
       return ack(app, ws, needId(id));
     }
+    // data-moves.md §3. In no transaction around it: the records store each part themselves.
+    case "data.say":
+    case "data.hold":
+    case "data.report":
+    case "data.only":
+    case "data.moved": {
+      if (!knowsData(d)) throw new FilesError("forbidden", `${type} does not come from this device`);
+      const msgId = needId(id);
+      return ack(app, ws, msgId, app.data.message(d.deviceId, m));
+    }
     default:
       if (id !== null) ack(app, ws, id);
   }
@@ -336,6 +351,7 @@ function deviceHello(app: App, ws: WebSocket, info: SocketInfo, m: Record<string
   const seenAt = other === null ? 0 : app.hub.lastSeen(other);
   if (at - seenAt < DEFAULTS.duplicateCheckMs && !sameSystem(d.bootId, bootId)) return secondSystem(app, ws, d, instanceId, seenAt, id, at);
   for (const o of older) app.hub.close(o, 4409, "replaced");
+  app.ask.gone(d.deviceId);
   app.tunnels.closeDevice(d.deviceId, 1001, "going_away");
   const { sealKey } = d;
   const wanted = app.computers.wants(d);
@@ -397,6 +413,7 @@ function deviceHello(app: App, ws: WebSocket, info: SocketInfo, m: Record<string
       heads,
       laptopPaths: d.kind === "machine" ? (primary?.paths ?? null) : null,
       owner: ownerProof(app, at),
+      ...(knowsData(d) && { data: true }),
     } satisfies OutMsg;
   });
   app.hub.send(ws, welcome);
@@ -412,6 +429,7 @@ function deviceHello(app: App, ws: WebSocket, info: SocketInfo, m: Record<string
   }
   app.run(() => {
     app.sessions.evaluateAll(at);
+    app.data.changed();
     app.statusChanged();
   });
 }
@@ -642,6 +660,7 @@ export function onClose(app: App, ws: WebSocket, at: number): void {
   if (info === null || info.deviceId === null || !info.welcomed) return;
   const others = app.hub.deviceSockets(info.deviceId).filter((o) => o !== ws && app.hub.info(o)?.welcomed === true);
   if (others.length > 0) return;
+  app.ask.gone(info.deviceId);
   app.tunnels.closeDevice(info.deviceId, 1001, "going_away");
   const d = app.devices.get(info.deviceId);
   if (d === null) return;
@@ -656,5 +675,6 @@ export function onClose(app: App, ws: WebSocket, at: number): void {
     if (isTheMachine(app, d)) app.machine.onRunnerClosed(at);
     app.statusChanged();
   });
+  app.data.changed();
   if (isOwnServer(app, d.deviceId)) app.orders.closed(d.deviceId);
 }

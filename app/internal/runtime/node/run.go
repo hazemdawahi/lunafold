@@ -93,6 +93,7 @@ func (n *Node) StartSync(ctx context.Context) error {
 	n.mu.Lock()
 	n.syncRoots = rootsOf(spaces, profile)
 	n.mu.Unlock()
+	n.startData()
 	n.Engine.SyncStarted()
 	// Start returns at once (its loop runs until actx ends).
 	if err := n.Agent.Start(actx, n.Adapter, n.Tokenizer, n.Leases, n.Events); err != nil {
@@ -141,6 +142,7 @@ func (n *Node) stopSync() {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), syncStopTimeout)
 	defer cancel()
+	n.StopData(ctx)
 	if err := n.Syncer.Stop(ctx); err != nil {
 		n.log.Warn("file sync did not stop cleanly", "code", string(contract.CodeOf(err)))
 	}
@@ -208,6 +210,9 @@ func (n *Node) onWelcome(ctx context.Context, w contract.DeviceWelcomeMsg) {
 	n.clock = &clock
 	n.mu.Unlock()
 	n.applyOwner(w.DeploymentID, w.Owner)
+	if n.cfg.Data != nil {
+		n.cfg.Data.Welcome(w)
+	}
 	n.Redactor.SetSpaces(n.cfg.Spaces())
 	n.Engine.OnWelcome(ctx, w)
 	if n.cfg.OnSettings != nil {
@@ -350,6 +355,7 @@ func (n *Node) RestartSync(ctx context.Context, profile contract.PathProfile, mo
 		return nil
 	}
 	sctx, cancel := context.WithTimeout(ctx, syncStopTimeout)
+	n.StopData(sctx) // with the folders that it has open
 	err := n.Syncer.Stop(sctx)
 	cancel()
 	if err != nil {
@@ -361,6 +367,7 @@ func (n *Node) RestartSync(ctx context.Context, profile contract.PathProfile, mo
 	n.mu.Lock()
 	n.syncRoots = after
 	n.mu.Unlock()
+	n.startData()
 	n.Engine.SyncStarted()
 	return nil
 }

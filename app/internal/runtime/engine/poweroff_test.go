@@ -20,6 +20,9 @@ func TestEndSessionsForAStop(t *testing.T) {
 	if got := h.e.Replies(); len(got) != 1 {
 		t.Fatalf("replies %v, want the one that runs", got)
 	}
+	if got := h.e.Working(); len(got) != 1 || got[0] != (contract.DataProject{SpaceID: spaceID, Root: "proj"}) {
+		t.Fatalf("something works in %v", got)
+	}
 	h.e.EndSessions(t.Context(), contract.ContinuationShutdown, 30*time.Second)
 	rel := h.waitRelease(sidA)
 	if !rel.Continuation.Needed || rel.Continuation.Reason != contract.ContinuationShutdown {

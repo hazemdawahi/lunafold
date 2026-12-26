@@ -45,6 +45,9 @@ type device struct {
 	tree  *lfsync.DataTree
 	// use answers DataUse.
 	use func() ([]contract.DataOpen, error)
+	// files is the folder as events saw it last, again Look.Again.
+	files map[string]string
+	again []string
 }
 
 func newDevice(t testing.TB, hub *fakes.DataHub, clock *fakes.Clock, id string, kind contract.DeviceKind) *device {
@@ -84,7 +87,8 @@ func (d *device) open() {
 	if err == nil {
 		d.layer.packMin = fewMin
 		d.layer.db.NoSync = true // no test cuts the power
-		d.tree, err = lfsync.OpenDataTree(lfsync.DataTreeOptions{Root: d.root, Strict: d.kind == contract.DeviceMachine})
+		d.tree, err = lfsync.OpenDataTree(lfsync.DataTreeOptions{Root: d.root, Strict: d.kind == contract.DeviceMachine,
+			Leaves: func(string, int64) bool { return true }}) // the router of these tests has room for no big file
 	}
 	if err != nil {
 		d.t.Fatal(err)
@@ -154,11 +158,65 @@ func (d *device) remove(rel string) {
 func (d *device) look() Look {
 	d.t.Helper()
 	d.keep.reads = nil
-	l, err := d.layer.Look(context.Background(), testSpace, d.tree, d.keep)
+	l, err := d.layer.LookAs(context.Background(), testSpace, d.tree, d.keep, How{Paths: d.events()})
 	if err != nil {
 		d.t.Fatalf("%s: %v", d.id, err)
 	}
+	d.again = l.Again
 	return l
+}
+
+// byPaths has every look go only to what changed since the last one, as the loop does it with the events of the disk. TestMain runs
+// every test in both ways.
+var byPaths bool
+
+func TestMain(m *testing.M) {
+	code := m.Run()
+	if byPaths = true; code == 0 {
+		fmt.Println("once more, with looks that go only to what changed")
+		code = m.Run()
+	}
+	os.Exit(code)
+}
+
+// events are the paths of what changed in the folder since they were asked last, and those of the last look for this one. A folder
+// that came or went has one for all that is in it.
+func (d *device) events() []string {
+	d.t.Helper()
+	if !byPaths {
+		return nil
+	}
+	was := d.files
+	d.files = map[string]string{}
+	if err := filepath.WalkDir(d.root, func(p string, e os.DirEntry, err error) error {
+		if err != nil || p == d.root {
+			return nil // a folder that a test closed
+		}
+		i, err := e.Info()
+		if err != nil {
+			return nil
+		}
+		st := i.Sys().(*syscall.Stat_t)
+		said := fmt.Sprint(st.Ino, i.Mode())
+		if !i.IsDir() {
+			said += fmt.Sprint(" ", i.Size(), i.ModTime())
+		}
+		d.files[p[len(d.root)+1:]] = said
+		return nil
+	}); err != nil {
+		d.t.Fatal(err)
+	}
+	paths := append([]string{"nothing"}, d.again...) // without a path a look goes everywhere
+	for _, two := range [][2]map[string]string{{was, d.files}, {d.files, was}} {
+		for p := range two[0] {
+			if _, there := two[1][p]; there && two[0][p] != two[1][p] {
+				paths = append(paths, p)
+			} else if _, dir := two[1][filepath.Dir(p)]; !there && (dir || filepath.Dir(p) == ".") {
+				paths = append(paths, p)
+			}
+		}
+	}
+	return paths
 }
 
 // settled looks, waits and looks again: everything that is quiet is settled then.
