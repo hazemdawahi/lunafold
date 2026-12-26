@@ -1,13 +1,14 @@
 // @vitest-environment happy-dom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { D, type MeResponse, type SessionDetail } from "../src/contract.ts";
-import { setFetch, setSleep } from "../src/api/http.ts";
+import { http, onReached, onUnauthorized, setFetch, setSleep } from "../src/api/http.ts";
 import { app, askAgain, bootAuth, installGlobalHandlers, LAST_LOOK_KEY, loadSessions, onViewerMessage, refreshStatus, showLastLook, signedIn, signedOut } from "../src/state/app.ts";
 import { kept } from "../src/state/kept.ts";
 import { models } from "../src/state/models.ts";
 import { keepLastLook, lastLook, readLastLook, recall, remember } from "../src/state/remember.ts";
 import { apiError, json } from "./helpers/fakeRouter.ts";
 import { byId, device, NS, power, session, status } from "./helpers/hub.ts";
+import { FakeSocket } from "./helpers/socket.ts";
 import { flush } from "./helpers/timers.ts";
 
 // The copy of the last look (src/state/remember.ts, contracts/DECISIONS.md D-412): what it holds, what it never holds,
@@ -59,6 +60,19 @@ describe("the copy", () => {
     expect(back).toEqual([
       ["bare", undefined, undefined],
       ["My PC", { cpus: 16, memoryBytes: 64 * 1024 ** 3, gpus: [{ model: "RTX 4090", vramBytes: 24 * 1024 ** 3 }] }, 5],
+    ]);
+  });
+
+  it("holds how many files were only on a machine, and neither their names nor how far it was", () => {
+    const sync = (n: number) => ({ reportedAt: 1, state: "in_sync" as const, up: n, down: 0, problemCount: n, problems: n ? [{ spaceId: NS, path: SECRET, code: "insufficient_storage" as const, since: 1 }] : [] });
+    signedInWith({ status: status({ devices: [device({ name: "older" }), device({ name: "level", fileSync: sync(0) }), device({ name: "behind", fileSync: sync(3) })] }) });
+    const text = lastLook(app.get(), 0, {})!;
+    expect(text).not.toContain(SECRET);
+    const back = readLastLook(text)!.status.devices.map((d) => [d.name, d.fileSync]);
+    expect(back).toEqual([
+      ["older", undefined],
+      ["level", { reportedAt: expect.any(Number), state: "unknown", up: 0, down: 0, problemCount: 0 }],
+      ["behind", { reportedAt: expect.any(Number), state: "unknown", up: 0, down: 0, problemCount: 3 }],
     ]);
   });
 
@@ -301,6 +315,37 @@ describe("a hub that does not answer", () => {
     const before = asked;
     await vi.advanceTimersByTimeAsync(120_000);
     expect(asked).toBe(before);
+  });
+
+  it("is there again when a request gets through: the live connection does not wait for its own next try", async () => {
+    const sockets: FakeSocket[] = [];
+    vi.stubGlobal("WebSocket", function (url: string, protocols: string[]) {
+      const s = new FakeSocket(url, protocols);
+      sockets.push(s);
+      return s;
+    });
+    installGlobalHandlers();
+    signedIn(me());
+    for (let i = 0; i < 6; i++) {
+      sockets.at(-1)!.serverClose(1006);
+      await vi.advanceTimersByTimeAsync(D.reconnectMaxMs);
+    }
+    sockets.at(-1)!.serverClose(1006);
+    await vi.advanceTimersByTimeAsync(0);
+    const tries = sockets.length;
+    expect(app.get()).toMatchObject({ unreached: true, conn: { kind: "waiting" } });
+    // Nothing told the browser. An answer of the owner's gets through.
+    answer = async () => json(200, me());
+    await http.get("/v1/auth/me");
+    expect(sockets).toHaveLength(tries + 1);
+    // Where only the live connection fails, each answer of the hub brings no new try.
+    sockets.at(-1)!.serverClose(1006);
+    await vi.advanceTimersByTimeAsync(0);
+    await http.get("/v1/auth/me");
+    expect([app.get().conn.kind, sockets.length]).toEqual(["waiting", tries + 1]);
+    onReached(null);
+    onUnauthorized(null);
+    vi.unstubAllGlobals();
   });
 
   it("counts the first answer: a question that fails after it changes nothing", async () => {

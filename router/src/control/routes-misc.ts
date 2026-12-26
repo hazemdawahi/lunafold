@@ -19,8 +19,11 @@ import { duplicateKey } from "./ws.ts";
 
 // -- devices (files-api.md §12) ----------------------------------------------------------------------
 
+/** Names of files go to the owner's web session and an admin token, never to a device (files-api.md §12). */
+const seesNames = (req: Req): boolean => isWeb(req.principal) || isAdmin(req.principal);
+
 function listDevices(req: Req) {
-  return reply(200, { devices: req.app.devices.list().map((d) => req.app.deviceView(d)) });
+  return reply(200, { devices: req.app.devices.list().map((d) => req.app.deviceView(d, seesNames(req))) });
 }
 
 async function createDevice(req: Req) {
@@ -52,7 +55,7 @@ function renameDevice(req: Req) {
     if (d.kind === "machine") sendPlans(req.app);
     req.app.statusChanged();
   }
-  return reply(200, req.app.deviceView(d));
+  return reply(200, req.app.deviceView(d, seesNames(req)));
 }
 
 function deleteDevice(req: Req) {
@@ -302,7 +305,7 @@ function putMode(req: Req) {
 }
 
 function status(req: Req) {
-  const all = req.app.status(req.at);
+  const all = req.app.status(req.at, seesNames(req));
   return reply(200, { ...all, machine: seenBy(req, all.machine) });
 }
 

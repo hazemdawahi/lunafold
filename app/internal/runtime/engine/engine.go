@@ -144,6 +144,11 @@ type Deps struct {
 	OwnerIdle func(pids []int64) (time.Duration, bool)
 	// Storage fetches image prompt blocks offloaded to blobs (agents.md §2.4); nil: sent as is.
 	Storage contract.Storage
+	// Offset is the router's time less this device's clock, false while nobody knows; nil: never known.
+	Offset func() (time.Duration, bool)
+	// TerminalTurn is the reply that runs in a session's terminal, "" when the last one ended; false: nobody here saw either.
+	// nil: nobody ever does.
+	TerminalTurn func(sessionID string) (turnID string, known bool)
 	// HolderOf names the other device that has a session now (wrapper lease_lost banner, D-454): kind ""
 	// when none has; nil: none is named.
 	HolderOf func(ctx context.Context, sessionID string) (contract.DeviceKind, string)
@@ -210,21 +215,24 @@ type Engine struct {
 	authSince map[string]time.Time                 // by kind: when the credential last changed (ClearAuthFailure)
 	// outAtStart are the kinds in authFail that a start found signed out, and no reply (startWorked).
 	outAtStart map[string]bool
-	retired    map[string]bool // the kinds that leave (ReleaseAgent): nothing of them starts any more
-	answered   map[string]bool // permission/elicitation request ids already answered
+	retired    map[string]bool  // the kinds that leave (ReleaseAgent): nothing of them starts any more
+	answered   map[string]error // permission/elicitation requests that are over; nil: an answer was taken, else what a later one hears
 	wrappers   *Wrappers
 	statusFns  []func()
 	startedAt  time.Time
 	regPass    sync.Mutex // one syncRegistrations at a time: the word of an older one never comes last
 	kickReg    chan struct{}
 	kickStat   chan struct{}
+	kickSync   chan struct{} // SyncChanged
 	kickOwn    chan struct{}
-	ownerHere  bool // the last presence.owner the router has
+	ownerHere  bool       // the last presence.owner the router has
+	statSend   sync.Mutex // one device.status at a time
 	lastStat   time.Time
 	sweptAt    time.Time // the last sweepHandovers
 	sentWarn   string    // warningsKey of the last device.status sent
 	sentAuth   string    // and its signInKey
-	sentWaits  bool      // and whether something waited (SyncWaiting)
+	sentNews   string    // and its syncKeys
+	sentCounts string
 	regSent    map[string]string
 	regForgot  int                   // counts what was taken out of regSent
 	tuiClosed  map[string]int64      // the epoch whose terminal lease terminalClosed gave back last, by session
@@ -269,7 +277,7 @@ func New(d Deps) *Engine {
 	e := &Engine{d: d, log: d.Logger, sessions: map[string]*session{}, creating: map[string]creation{}, newer: map[string]*contract.SessionCreateMsg{}, ctx: context.Background(), awake: true,
 		kinds: []Agent{{Adapter: d.Adapter, State: d.Agent}}, authFail: map[string]*contract.AgentAuthStatus{}, authSince: map[string]time.Time{}, outAtStart: map[string]bool{}, retired: map[string]bool{},
 		agents: map[*agentProc]struct{}{}, terminals: map[string]*terminal{}, handedOver: map[string]error{}, unnamed: map[string]bool{}, lossTold: map[string]int64{},
-		answered: map[string]bool{}, startedAt: d.Clock.Now(), kickReg: make(chan struct{}, 1), kickStat: make(chan struct{}, 1),
+		answered: map[string]error{}, startedAt: d.Clock.Now(), kickReg: make(chan struct{}, 1), kickStat: make(chan struct{}, 1), kickSync: make(chan struct{}, 1),
 		kickOwn: make(chan struct{}, 1), regSent: map[string]string{}, tuiClosed: map[string]int64{}, hookIns: map[string]*hookInput{}}
 	e.wrappers = newWrappers(e)
 	e.parts = allParts()
@@ -460,6 +468,11 @@ func (e *Engine) kickStatus() {
 	case e.kickStat <- struct{}{}:
 	default:
 	}
+	e.tellWatchers()
+}
+
+// tellWatchers calls those of OnStatusChange.
+func (e *Engine) tellWatchers() {
 	e.mu.Lock()
 	fns := append([]func(){}, e.statusFns...)
 	e.mu.Unlock()

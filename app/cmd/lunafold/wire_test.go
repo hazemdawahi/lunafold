@@ -75,36 +75,6 @@ func TestStorageUploadsAtTheConfiguredConcurrency(t *testing.T) {
 	}
 }
 
-// decisions-device.md A1 #2: DaemonStatus spaces get lastSyncAt from A1's Report (the end of the
-// space's last error-free round); a Syncer that is not A1's has none.
-func TestLastSyncAtComesFromTheSyncReport(t *testing.T) {
-	c := components()
-	if c.LastSyncAt == nil || c.LastSyncAt(fakes.NewSyncer()) != nil {
-		t.Fatal("lastSyncAt is not wired, or answers for a Syncer that is not A1's")
-	}
-	space := contract.LocalSpace{SpaceID: "spc_1", Path: t.TempDir(), Name: "proj"}
-	router := fakes.NewRouter()
-	router.SetWelcome(contract.DeviceWelcomeMsg{DeviceID: "dev_a", DeviceName: "A", Kind: contract.DeviceLaptop, ServerTime: time.Now().UnixMilli(),
-		Spaces: []contract.Space{{SpaceID: space.SpaceID, Name: space.Name, CaseInsensitive: true}}})
-	s, err := lfsync.NewWithOptions(contract.SyncDeps{Storage: fakes.NewStorage("dev_a", "A", nil), Router: router, Role: contract.DeviceLaptop,
-		StateDir: t.TempDir(), Settings: func() contract.Settings { return contract.Settings{} },
-		Spaces: func() []contract.LocalSpace { return []contract.LocalSpace{space} }}, lfsync.Options{NoWatcher: true})
-	if err != nil {
-		t.Fatal(err)
-	}
-	before := time.Now().UnixMilli()
-	if err := s.Start(context.Background(), []contract.LocalSpace{space}, contract.PathProfile{}); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = s.Stop(context.Background()) })
-	if err := s.Rescan(context.Background(), space.SpaceID); err != nil {
-		t.Fatal(err)
-	}
-	if at, ok := c.LastSyncAt(s)[space.SpaceID]; !ok || at < before {
-		t.Fatalf("lastSyncAt %d %v", at, ok)
-	}
-}
-
 // lockedBuffer is a log file several goroutines write.
 type lockedBuffer struct {
 	mu sync.Mutex

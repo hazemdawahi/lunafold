@@ -10,7 +10,7 @@ import { cmpCodePoints, inSubtree, joinPath, parentOf, Tree } from "./tree.ts";
 
 /** The namespace of an agent's sessions and state (state.md §13.2); it is there once a session of the agent registered. */
 export const agentNs = (kind: string): string => `agt_${kind}`;
-const NS_ID = /^(spc_[0-7][0-9a-hjkmnp-tv-z]{25}|agt_[a-z][a-z0-9]{1,31})$/;
+export const NS_ID = /^(spc_[0-7][0-9a-hjkmnp-tv-z]{25}|agt_[a-z][a-z0-9]{1,31})$/;
 const DAV_NAME = /^[A-Za-z0-9][A-Za-z0-9 ._-]{0,63}$/;
 
 export interface NsRow {
@@ -23,6 +23,8 @@ export interface NsRow {
   head_seq: number;
   tracked_files: number;
   total_bytes: number;
+  /** How many changes its commits made since the hub counts them, one for each item (files-api.md §12, D-682). */
+  changes: number;
   /** The last commit that the list of projects took in (state.md §17.3): a router from before projects leaves it behind. */
   proj_seq: number;
 }

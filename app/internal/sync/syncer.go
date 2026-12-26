@@ -153,6 +153,9 @@ func (s *Syncer) Start(ctx context.Context, spaces []contract.LocalSpace, profil
 	runCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
 	s.cancel = cancel
 	s.unwatch = s.deps.Router.OnState(func(cs contract.ConnState) {
+		for _, e := range s.engineList() {
+			e.setOnline(cs == contract.ConnReady)
+		}
 		if cs == contract.ConnReady {
 			s.id.refresh()
 			for _, e := range s.engineList() {
@@ -342,17 +345,26 @@ func (s *Syncer) OnLockChanged(msg contract.LockChangedMsg) {
 	}
 }
 
-// Pause stops uploads and applies of ns; local changes stay queued. Never blocks.
-func (s *Syncer) Pause(ns, reason string) {
+// Pause stops uploads and applies of ns until that time (zero: no end), also those of a background round that runs; local
+// changes are found and counted, and stay queued. Never blocks.
+func (s *Syncer) Pause(ns, reason string, until time.Time) {
 	if e := s.engine(ns); e != nil {
-		e.setPaused(reason)
+		e.setPaused(reason, until)
+		e.cutRound()
+	}
+}
+
+// SettingsChanged has every space try again what the router refused: a limit may be higher now. Never blocks.
+func (s *Syncer) SettingsChanged() {
+	for _, e := range s.engineList() {
+		e.post(func(context.Context) { e.retryRefused(true) }) // and lookAtBudget, for want of room
 	}
 }
 
 // Resume undoes Pause. Never blocks.
 func (s *Syncer) Resume(ns string) {
 	if e := s.engine(ns); e != nil {
-		e.setPaused("")
+		e.setPaused("", time.Time{})
 	}
 }
 

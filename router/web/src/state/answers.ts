@@ -1,11 +1,14 @@
 import { D, type AcpPermissionOption, type ElicitationAnswer, type ElicitationResolvedData, type PermissionResolvedData, type SessionSummary } from "../contract.ts";
-import { isApiError } from "../api/errors.ts";
+import { describeError, isApiError } from "../api/errors.ts";
 import { sessionsApi } from "../api/routes.ts";
-import { withStepUp } from "../auth/stepUp.ts";
+import { isCancelled, withStepUp } from "../auth/stepUp.ts";
 import { yesStands } from "./agentMode.ts";
-import { app, toast, whenSignedOut } from "./app.ts";
+import { app, hubAway, toast, whenSignedOut } from "./app.ts";
 import { openRequests } from "./details.ts";
+import { onWay, type OnWay } from "./onWay.ts";
 import { optimistic, patchSession } from "./optimistic.ts";
+import { outlives, sendTap, TapOver, type Tap } from "./sending.ts";
+import { applySessionsChanged } from "./sessions.ts";
 import { createStore, useStore } from "./store.ts";
 
 // The answers to what an agent asks (stream.md §10), given on Home and in the session with the same calls.
@@ -28,6 +31,8 @@ export function useApproveStepUp(session: Pick<SessionSummary, "where"> | null):
 export function takeRequest(sessionId: string, requestId: string): () => void {
   const detail = openRequests.get().byId[sessionId];
   const waiting = app.get().sessions[sessionId]?.pendingInputs ?? 0;
+  // The hub said first that nothing waits there any more.
+  if (waiting === 0 && !detail) return () => undefined;
   const left = Math.max(0, waiting - 1);
   const putBack = patchSession(sessionId, left > 0 ? { pendingInputs: left } : { pendingInputs: 0, state: "running" });
   if (detail) {
@@ -40,12 +45,67 @@ export function takeRequest(sessionId: string, requestId: string): () => void {
   };
 }
 
-export async function answerPermission(sessionId: string, requestId: string, option: AcpPermissionOption, session: Pick<SessionSummary, "where"> | null): Promise<void> {
-  const answer = () => sessionsApi.answerPermission(sessionId, requestId, option.optionId);
+/** What a card does with its answer: `went` when the card has gone with the tap. */
+type Went = { went?: boolean; name?: string };
+
+/** Sends an answer until the hub has it (state/sending.ts), and says on the page that it is on its way when that takes long. */
+async function send(sessionId: string, requestId: string, answer: OnWay["answer"], { went = false, name }: Went, { again = false, kept = true, at = Date.now() } = {}): Promise<void> {
+  // The second of two taps, here or on another card of the same request.
+  if (onWay.get().byId[requestId]) throw new TapOver();
+  const note = (patch: Partial<OnWay>) => onWay.set((s) => (s.byId[requestId] ? { byId: { ...s.byId, [requestId]: { ...s.byId[requestId], ...patch } } } : {}));
+  onWay.set((s) => ({ byId: { ...s.byId, [requestId]: { sessionId, name: name ?? null, answer, went, shown: again || hubAway() } } }));
+  const slow = setTimeout(() => note({ shown: true }), D.webSlowAfterMs);
+  let repeated = again;
   try {
-    // An allow on a computer asks for the unlock first. Any other answer asks only when the hub says so: the session may
-    // have moved to the computer since this page last heard of it.
-    await withStepUp(answer, {
+    await sendTap(
+      { id: requestId, sessionId, at, answer },
+      {
+        life: D.stepUpApproveMaxAgeMs,
+        kept,
+        again,
+        call: async (once) => {
+          repeated = once;
+          try {
+            if ("optionId" in answer) await sessionsApi.answerPermission(sessionId, requestId, answer.optionId, true);
+            else await sessionsApi.answerElicitation(sessionId, requestId, answer.response, outlives(answer));
+          } catch (e) {
+            // The one that was lost on its way counted, or nobody waits for it any more. Another one that counted is told. A
+            // browser sends a request again by itself too, when its connection died: then the first word is of the second one.
+            if (isApiError(e, ...OVER) && (once ? e.details.same !== false : e.details.same === true)) return;
+            // Nothing asks the owner to unlock by itself: the card asks again.
+            if (once && isApiError(e, "step_up_required")) throw new TapOver();
+            throw e;
+          }
+        },
+      },
+    );
+  } finally {
+    clearTimeout(slow);
+    const unsure = onWay.get().byId[requestId]?.hub === "unsure";
+    onWay.set((s) => ({ byId: Object.fromEntries(Object.entries(s.byId).filter(([id]) => id !== requestId)) }));
+    // The hub's news may have been from before the answer: how it is now.
+    if (repeated || unsure) void lookAt(sessionId);
+  }
+}
+
+const OVER = ["already_resolved", "input_closed", "expired", "not_found", "session_not_found"];
+
+async function lookAt(sessionId: string): Promise<void> {
+  try {
+    const now = await sessionsApi.get(sessionId);
+    app.set((s) => (now.updatedAt >= (s.sessions[sessionId]?.updatedAt ?? Infinity) ? { sessions: applySessionsChanged(s.sessions, [now], []) } : {}));
+    openRequests.set((s) => (s.byId[sessionId] ? { byId: { ...s.byId, [sessionId]: now } } : {}));
+  } catch {
+    // the hub's next word of it says the same
+  }
+}
+
+export async function answerPermission(sessionId: string, requestId: string, option: AcpPermissionOption, session: Pick<SessionSummary, "where"> | null, went = false): Promise<void> {
+  const run = () => send(sessionId, requestId, { optionId: option.optionId }, { went, name: option.name });
+  try {
+    // An allow on a computer asks for the unlock first, and is kept only after it. Any other answer asks only when the hub
+    // says so: the session may have moved to the computer since this page last heard of it.
+    await withStepUp(run, {
       reason: "Allow this action on your computer",
       maxAgeMs: D.stepUpApproveMaxAgeMs,
       precheck: needsApproveStepUp(option, session),
@@ -59,20 +119,53 @@ export async function answerPermission(sessionId: string, requestId: string, opt
   }
 }
 
-export async function answerQuestion(sessionId: string, requestId: string, response: ElicitationAnswer): Promise<void> {
+/** `typed`: it has words of the owner's own, which can be a password, so the answer stays in the page (state/elicitation.ts `typedIn`). */
+export async function answerQuestion(sessionId: string, requestId: string, response: ElicitationAnswer, { typed = false, ...card }: Went & { typed?: boolean } = {}): Promise<void> {
   try {
-    await sessionsApi.answerElicitation(sessionId, requestId, response);
+    await send(sessionId, requestId, { response }, card, { kept: !typed });
   } catch (e) {
     if (isApiError(e, "already_resolved")) toast("This question was already answered.");
     else throw e;
   }
 }
 
+/** An answer of an earlier page of this browser, or of another tab: its card says that it is on its way. */
+export async function takeUpAnswer(tap: Tap): Promise<void> {
+  const { id, sessionId, at, answer } = tap;
+  if (!answer || onWay.get().byId[id]) return;
+  try {
+    await send(sessionId, id, answer, {}, { again: true, at });
+  } catch (e) {
+    if (isApiError(e, "already_resolved")) toast(`This ${"optionId" in answer ? "request" : "question"} was already answered.`);
+    else if (!isCancelled(e)) toast(`Not answered. ${describeError(e)}`, "error");
+  }
+}
+
+/**
+ * The card goes at once, and comes back when the hub does not take the answer. While the hub cannot be reached it stays,
+ * and its button says that the answer is on its way. `take` takes the card off the page.
+ */
+export function answerWith(take: () => () => void, run: (went: boolean) => Promise<unknown>): Promise<boolean> {
+  const stays = hubAway();
+  const none = () => undefined;
+  return optimistic(
+    stays ? () => none : take,
+    async () => {
+      await run(!stays);
+      if (stays) take();
+    },
+    "Not answered.",
+  );
+}
+
 type Resolved = PermissionResolvedData | ElicitationResolvedData;
 
 /** What this page has answered, by the request: the conversation shows it as answered before the hub's own word of it is there. */
 const given = createStore<{ byId: Readonly<Record<string, Resolved>> }>({ byId: {} });
-whenSignedOut(() => given.set({ byId: {} }));
+whenSignedOut(() => {
+  given.set({ byId: {} });
+  onWay.set({ byId: {} });
+});
 
 /** The answer this page has given to a request; null for one that is open here. */
 export function useGiven<R extends Resolved>(requestId: string): R | null {
@@ -91,4 +184,4 @@ export function noteGiven(sessionId: string, answer: Pick<PermissionResolvedData
 }
 
 /** Answers a request in its session: at once under the finger, as on Home, and open again when the hub does not take it. */
-export const answerHere = (sessionId: string, answer: Parameters<typeof noteGiven>[1], run: () => Promise<unknown>): Promise<boolean> => optimistic(() => noteGiven(sessionId, answer), run, "Not answered.");
+export const answerHere = (sessionId: string, answer: Parameters<typeof noteGiven>[1], run: (went: boolean) => Promise<unknown>): Promise<boolean> => answerWith(() => noteGiven(sessionId, answer), run);

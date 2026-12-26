@@ -272,8 +272,7 @@ describe.skipIf(gate.binaries === null)("chaos network: the laptop's link to the
       const before = upBytes();
       const seen = new RouterWatch(s, path);
       writeFileSync(join(laptop.spacePath, path), big);
-      // In flight: the file's bytes are going up through the proxy (the daemon's pendingUploads read 0 while a
-      // file went up, so it cannot show this).
+      // In flight: the file's bytes are going up through the proxy.
       await waitFor(
         "the upload is in flight",
         (last) => {
@@ -283,6 +282,9 @@ describe.skipIf(gate.binaries === null)("chaos network: the laptop's link to the
         { timeoutMs: 30_000, intervalMs: 20 },
       );
       expect(seen.entries, "the router has nothing of the file yet").toEqual([]);
+      const moving = (await laptop.control.status()).spaces[0];
+      expect(moving?.state, "the state while the bytes go up").toBe("syncing");
+      expect(moving?.pendingUploads, "files that go up").toBeGreaterThanOrEqual(1);
       const sent = upBytes() - before;
       expect(sent, "cut before the whole file went up").toBeLessThan(big.length);
       expect(laptopProxy.reset().length).toBeGreaterThan(0);
@@ -322,6 +324,9 @@ describe.skipIf(gate.binaries === null)("chaos network: the laptop's link to the
           { timeoutMs: 30_000, intervalMs: 50 },
         );
         expect(existsSync(local), "the laptop does not have the file yet").toBe(false);
+        const moving = (await laptop.control.status()).spaces[0];
+        expect(moving?.state, "the state while the bytes come down").toBe("syncing");
+        expect(moving?.pendingDownloads, "files that come down").toBeGreaterThanOrEqual(1);
         expect(laptopProxy.reset().length).toBeGreaterThan(0);
         laptopProxy.setFlow("both", { mode: "pass" });
         await waitFor("the laptop has the whole file", () => (existsSync(local) && sha256(readFileSync(local)) === hash ? true : undefined), { timeoutMs: 120_000, intervalMs: 250 });

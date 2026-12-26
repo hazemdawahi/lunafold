@@ -7,6 +7,7 @@ import { baseName } from "../files/paths.ts";
 import { backoffDelay } from "../lib/backoff.ts";
 import { serverClock } from "../lib/clock.ts";
 import { noteOwnAgents } from "./agents.ts";
+import { withoutAnswered } from "./onWay.ts";
 import type { HubProjects } from "./projects.ts";
 import { installPush, look, screenNow } from "./push.ts";
 import type { Remembered } from "./remember.ts";
@@ -250,7 +251,7 @@ export function onViewerMessage(msg: RouterToViewerMsg): void {
       return;
     case "sessions.changed":
       app.set((s) => ({
-        sessions: sessionsSnapshot.apply(s.sessions, Array.isArray(msg.sessions) ? msg.sessions : [], Array.isArray(msg.removed) ? msg.removed : [], msg.snapshot),
+        sessions: sessionsSnapshot.apply(s.sessions, Array.isArray(msg.sessions) ? msg.sessions.map(withoutAnswered) : [], Array.isArray(msg.removed) ? msg.removed : [], msg.snapshot),
         sessionsLoaded: true,
         projectsCame: true,
         ...(msg.snapshot?.done === true ? settled(s, "sessions") : {}),
@@ -268,7 +269,7 @@ export function onViewerMessage(msg: RouterToViewerMsg): void {
       filesChanged.emit({ namespace: msg.namespace, seq: -1 });
       return;
     case "session.changed":
-      if (msg.session) app.set((s) => ({ sessions: applySessionsChanged(s.sessions, [msg.session as SessionSummary], []) }));
+      if (msg.session) app.set((s) => ({ sessions: applySessionsChanged(s.sessions, [withoutAnswered(msg.session as SessionSummary)], []) }));
       sessionMessages.emit(msg);
       return;
     case "session.events":
@@ -393,7 +394,7 @@ export function askStored(): void {
 export async function loadSessions(): Promise<void> {
   const page = await sessionsApi.list({ limit: 200 });
   app.set((s) => {
-    const merged = mergeSessionsPage(s.sessions, page.sessions);
+    const merged = mergeSessionsPage(s.sessions, page.sessions.map(withoutAnswered));
     return { sessions: s.stale && page.nextCursor === null ? withoutCopied(merged) : merged, sessionsLoaded: true, ...settled(s, "sessions") };
   });
 }
@@ -470,7 +471,11 @@ export function installGlobalHandlers(): void {
   });
   installPush(() => viewer?.setScreen(screenNow()));
   onReached((there) => {
-    if (app.get().unreached === there) app.set({ unreached: !there });
+    if (app.get().unreached === there) {
+      app.set({ unreached: !there });
+      // A request got through again, and the browser does not always say so: the live connection tries now, not at its own time.
+      if (there && app.get().conn.kind === "waiting") viewer?.checkHealth();
+    }
     if (there && copyTaken) void askWho();
   });
   document.addEventListener("visibilitychange", () => {

@@ -134,6 +134,9 @@ type spaceMeta struct {
 	// Inside are the projects that the router has in the folder of one of First: they moved there or went up before it, and
 	// nothing of them waits (D-994).
 	Inside map[string]bool `json:"inside,omitempty"`
+	// Pause is the owner's pause of this folder, nil without one, and LastSync the lastSyncAt of the status when this was saved.
+	Pause    *ownerPause `json:"pause,omitempty"`
+	LastSync int64       `json:"lastSync,omitempty"`
 }
 
 // store is the local sync database: one bbolt file in the state directory (config.md §1

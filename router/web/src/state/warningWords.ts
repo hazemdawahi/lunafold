@@ -148,8 +148,14 @@ export const WARNING_WORDS: Record<WarningCode, Say> = {
       const n = num(s.d.count);
       return { title: `The disk of ${s.on} is full`, text: n === null ? "Files wait for room there." : `${plural(n, "file")} ${n === 1 ? "waits" : "wait"} for room there.`, detail: path ?? undefined };
     }
+    if (path === null) {
+      // The linked folder itself.
+      const name = s.ctx.spaces.find((x) => x.spaceId === s.d.spaceId)?.name;
+      const text = s.d.rule === "refused_folder" ? "Run `lunafold doctor` there: it says why." : "It, or a folder above it, is a link there.";
+      return { title: `${name ? `The folder ${name}` : "A linked folder"} does not sync on ${s.on}`, text };
+    }
     const why = NOT_WRITTEN[str(s.d.rule) ?? ""] ?? "its name or a link above it cannot be used there";
-    return { title: `${path ?? "A file"} is not on ${s.on}: ${why}` };
+    return { title: `${path} is not on ${s.on}: ${why}` };
   },
   security_event: (s) => {
     if (imageMismatch(s)) return { title: "Your server runs other software than setup put there", text: "If you did not change it yourself, set the server up again." };
@@ -167,10 +173,11 @@ export const WARNING_WORDS: Record<WarningCode, Say> = {
   hooks_disabled: () => ({ title: "Claude Code's hooks are off here", text: "Sessions in its terminal do not show in Lunafold until they are on again." }),
   machine_setup_failed: ({ w }) => ({ title: "Your setup script failed here", detail: w.message }),
   machine_setup_slow: () => ({ title: "The server is still setting up", text: "Sessions start on it all the same." }),
-  // Two of its rules are not about the name, and another one would not help.
+  // Three of its rules are not about the name, and another one would not help.
   invalid_name: ({ d, on }) => {
     const path = str(d.path);
     if (d.rule === "maxFileBytes") return { title: `${path ?? "A file"} is too big to sync`, text: `A file can have up to ${D.maxFileBytes / 1024 ** 3} GB.` };
+    if (d.rule === "unreadable") return { title: `Lunafold may not read ${path ?? "a file"} on ${on}, so it does not sync` };
     if (d.rule === "invalid_json") return { title: `${path ?? "A Claude Code settings file"} is not valid JSON`, text: `The file does not sync until you repair it on ${on}.` };
     return { title: path ? `The name ${path} cannot sync` : "A file has a name that cannot sync", text: "Give it another name, and it syncs." };
   },

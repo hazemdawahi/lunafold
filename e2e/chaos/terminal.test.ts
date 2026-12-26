@@ -9,18 +9,21 @@
 // D-408): once the owner continued a session on the machine, the file sync takes its late files for conflict copies and
 // what a person does then for his own. Of the session that waited for the laptop, nothing becomes a copy (D-450).
 //
+// T4 is a question of that terminal that the phone answers while the laptop's connection is cut (modes.md §5.5, D-685).
+//
 // The terminal is played (lib/terminal.ts): neither the harness's stand-in `claude` nor the real Claude Code runs.
 import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
+import { DEFAULTS, type PendingPermission } from "../../contracts/ts/src/index.ts";
 import { harnessEnv } from "../src/paths.ts";
 import { agentText, CONFLICT_COPY, continueOnMachine, findTranscript, sha256, step } from "../src/scenario.ts";
 import { startStack } from "../src/stack.ts";
 import { scenarioGate, useStack } from "../src/use-stack.ts";
 import { sleep, waitFor } from "../src/wait.ts";
 import { killLaptop } from "./lib/power-faults.ts";
-import { EXPIRY_MS, HANDOFF_MS, laptopPresent, machineUp, makeWorld, sameUnder, settled, summary, SYNC_MS, warnings } from "./lib/power-world.ts";
+import { EXPIRY_MS, HANDOFF_MS, laptopPresent, machineUp, makeWorld, sameUnder, settled, summary, type Summary, SYNC_MS, warnings } from "./lib/power-world.ts";
 import { agentsOf } from "./lib/sessions-faults.ts";
 import { Terminal } from "./lib/terminal.ts";
 
@@ -111,6 +114,75 @@ describe.skipIf(gate.binaries === null)("chaos terminal: a plain claude in a ter
         expect([...files].sort()).toEqual([["edited", "by hand\n"], ["first", "first"], ["late", "late"], ["new", "by hand\n"]].map(([name, text]) => [`t2-waits/${name}.txt`, sha256(text!)]));
         const told = (await warnings(w)).filter((x) => x.code === "lease_lost_edits") as { details?: { cwd?: string } }[];
         expect(told.filter((x) => x.details?.cwd === "t2-waits"), "and no warning").toEqual([]);
+      });
+    } finally {
+      t.close();
+      await laptop.control.network(true);
+    }
+  });
+
+  it("T4 a permission question of a terminal over a cut: one Allow of the phone runs the command once, and after a long cut the terminal asks alone", async () => {
+    const w = await makeWorld(stack());
+    const { laptop, phone } = w;
+    await laptopPresent(w);
+    const t = new Terminal(laptop, gate.binaries!.lunafold);
+    const allowed = '"behavior":"allow"';
+    const cards = async () => (await phone.session(t.sid)).permissions as PendingPermission[];
+    const card = () => waitFor("the phone has the question", async () => (await cards())[0], { timeoutMs: 30_000 });
+    const inState = (state: string) => waitFor(`the session is ${state}`, async (seen) => {
+      const ss = await phone.session(t.sid) as unknown as Summary & { terminalAsk?: string };
+      seen.value = [ss.state, ss.pausedReason, ss.terminalAsk, ss.lease];
+      return ss.state === state ? ss : undefined;
+    }, { timeoutMs: 60_000 });
+    let hooks = 0;
+    try {
+      await t.start();
+      await t.turn("ship it", "I will deploy", false);
+      await phone.stepUp();
+
+      await step("cut for 3 s: Allow while the laptop is away", "engine.Ask over a suspended lease; the hub's answer after the welcome (D-685)", async () => {
+        const { hook } = await t.asks("toolu_t4a", "make deploy", 120_000);
+        void hook.then(() => (hooks += 1));
+        const { requestId } = await card();
+        await laptop.control.network(false);
+        await phone.answerPermission(t.sid, requestId, "allow-once");
+        await sleep(3_000);
+        expect(hooks, "the cut decides nothing").toBe(0);
+        await laptop.control.network(true);
+        const answer = await hook;
+        expect([answer.code, answer.stdout.includes(allowed)], answer.stdout).toEqual([0, true]);
+        t.ran("toolu_t4a");
+        await inState("running");
+        expect(await cards(), "no card is left").toEqual([]);
+        const ends = (await phone.allEvents(t.sid)).filter((e) => e.type === "permission.requested" || e.type === "permission.resolved");
+        expect(ends.map((e) => e.type), "one question, one end").toEqual(["permission.requested", "permission.resolved"]);
+      });
+
+      await step("cut for 70 s: no decision, the terminal asks, and no card answers to nobody", "modes.md §5.5 (self-fence, D-685)", async () => {
+        const { hook } = await t.asks("toolu_t4b", "make migrate", 120_000);
+        const { requestId } = await card();
+        const from = Date.now();
+        await laptop.control.network(false);
+        const answer = await hook;
+        const took = Date.now() - from;
+        expect([answer.code, answer.stdout], "no decision: the terminal shows its own dialog").toEqual([0, ""]);
+        expect(took, "not at the cut").toBeGreaterThan(DEFAULTS.leaseTtlMs - DEFAULTS.selfFenceMarginMs - DEFAULTS.leaseRenewIntervalMs - 2_000);
+        await sleep(Math.max(0, 70_000 - (Date.now() - from)));
+        await waitFor("the hub closed the question with the lease", async () => ((await cards()).length === 0 ? true : undefined), { timeoutMs: 30_000 });
+        await expect(phone.answerPermission(t.sid, requestId, "allow-once"), "a late Allow says that it is too late").rejects.toThrow();
+        await laptop.control.network(true);
+        await laptop.waitConnected();
+        // Nothing happens in the terminal: the laptop asks for its lease again because somebody waits there.
+        await waitFor("the session is back in its terminal, which asks", async (seen) => {
+          const ss = await phone.session(t.sid) as unknown as Summary & { terminalAsk?: string };
+          seen.value = [ss.state, ss.pausedReason, ss.terminalAsk, ss.lease];
+          return ss.state === "awaiting_permission" && ss.terminalAsk === "permission" ? true : undefined;
+        }, { timeoutMs: 60_000, intervalMs: 1_000 });
+        expect(await cards(), "it asks in its terminal, not on a card").toEqual([]);
+        t.ran("toolu_t4b");
+        await inState("running");
+        await t.hook("Stop");
+        await inState("idle");
       });
     } finally {
       t.close();

@@ -222,11 +222,11 @@ func TestStatusOfAnIdleServer(t *testing.T) {
 	next("the sign-out", 0, time.Minute+time.Second)
 	next("the report after it", idle-time.Second, idle+time.Second)
 
-	// So is a project that waits for room, and that it waits no more.
+	// A project that waits for room is told at once, and that it waits no more. The loop's own minute goes on beside that.
 	for _, w := range []*contract.SyncWaiting{{Bytes: 4_700_000_000, Files: 9, For: contract.WaitForRoom}, nil} {
 		sy.status.Store(&contract.NamespaceSyncStatus{Namespace: spaceID, Waiting: w})
-		next("what waits", 0, time.Minute+time.Second)
-		next("the report after it", idle-time.Second, idle+time.Second)
+		next("what waits", 0, contract.DeviceStatusMinIntervalMs*time.Millisecond+2*time.Second)
+		next("the report after it", idle-30*time.Second, idle+30*time.Second)
 	}
 
 	// While a reply runs every minute.

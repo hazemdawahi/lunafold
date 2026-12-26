@@ -353,11 +353,13 @@ lock and emptied after each install that succeeded) and never a secret. Each ins
 ### 1.8 Health and logs
 
 - `/data/state/health.json` = `{ "ts": int, "state": "starting"|"ready"|"draining"|"error", "routerConnected": bool,
-  "leases": int, "version": string, "agentHome"?: string, "quiet"?: true }` (0600), rewritten every
-  `runnerHealthIntervalMs` and at every state change. `quiet`: §7.9; `lunafold runner quiet` ends with 0 when it is
-  there and `ts` is within 3 intervals, else with 1. `routerConnected` is true while the hub answers this runner, also
-  while it waits for the owner's yes (§6.5), and a start begins with `false`. `agentHome` is the home the agents run in:
-  the next start (§1.3) and the agent's sign-in (agents.md §3.10) read it. `lunafold runner health` reads
+  "leases": int, "version": string, "agentHome"?: string, "quiet"?: true, "sync"?: RunnerSync }` (0600), rewritten
+  every `runnerHealthIntervalMs` and at every state change. `RunnerSync` = the `spaces`, `guards`, `warnings` and
+  `agentFiles` of DaemonStatus (config.md §3), which `lunafold runner health` prints as `lunafold status` does on a
+  computer. It is absent before anything runs. `quiet`: §7.9; `lunafold runner quiet` ends with 0 when it is there and
+  `ts` is within 3 intervals, else with 1. `routerConnected` is true while the hub answers this runner, also while it
+  waits for the owner's yes (§6.5), and a start begins with `false`. `agentHome` is the home the agents run in: the
+  next start (§1.3) and the agent's sign-in (agents.md §3.10) read it. `lunafold runner health` reads
   `<LUNAFOLD_DATA>/state/health.json` and exits 0 when `ts` is within 3 intervals and `routerConnected` is true, else 1
   (no health file, unreadable, stale or disconnected). The Dockerfile uses it as `HEALTHCHECK --interval=10s
   --start-period=90s` (`runnerHealthIntervalMs`, `machineStartTimeoutMs`; own machines).

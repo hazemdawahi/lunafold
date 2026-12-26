@@ -3,6 +3,7 @@ package tray
 import (
 	"context"
 	"encoding/json"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -10,6 +11,7 @@ import (
 
 	"github.com/hazemdawahi/lunafold/app/internal/contract"
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/control"
+	"github.com/hazemdawahi/lunafold/app/internal/runtime/statustext"
 )
 
 func TestMenuFor(t *testing.T) {
@@ -26,16 +28,49 @@ func TestMenuFor(t *testing.T) {
 			{SpaceID: "spc_b", Path: "/Users/sam/b", State: contract.SyncError}},
 		Guards: []contract.LocalGuard{{SpaceID: "spc_a", Reason: "batch_threshold", DeleteCount: 120}, {SpaceID: "spc_b", Reason: "root_missing"},
 			{SpaceID: "spc_b", Reason: "batch_threshold"}}}
-	m := MenuFor(&st, nil)
+	st.Spaces[1].LastError = &contract.ErrorBody{Code: contract.CodeUnavailable}
+	m := menuFor(&st, nil, statustext.Words{Now: time.Now(), Home: "/Users/sam"})
 	if m.Title != "Lunafold (syncing)" || m.Status != "Connected · 1 running here" ||
-		!m.CanAct || m.Paused || len(m.Notes) != MaxNotes || m.Notes[0] != "Sync error in /Users/sam/b" ||
-		m.Notes[1] != "Confirm 120 deletions in /Users/sam/a (web page)" || m.Notes[2] != "Folder missing: /Users/sam/b" {
+		!m.CanAct || m.Paused || len(m.Notes) != MaxNotes || m.Notes[0] != "Syncing stopped: your hub does not answer." ||
+		m.Notes[1] != "Confirm 120 deletions in ~/a on your phone." || m.Notes[2] != "Confirm 0 deletions in ~/b on your phone." {
 		t.Fatalf("menu %+v", m)
 	}
 	off := contract.DaemonStatus{Router: contract.DaemonRouterStatus{LastError: &contract.ErrorBody{Code: contract.CodeUnavailable, Message: "no network"}},
 		Spaces: []contract.DaemonSpaceStatus{{SpaceID: "spc_a", State: contract.SyncPaused}}}
-	if m := MenuFor(&off, nil); m.Title != "Lunafold (offline)" || m.Status != "Offline: no network" || !m.Paused {
+	if m := MenuFor(&off, nil); m.Title != "Lunafold (offline)" || m.Status != "Offline" || !m.Paused {
 		t.Fatalf("offline %+v", m)
+	}
+}
+
+// The menu says why something waits, in the words of the terminal, and what the item does.
+func TestMenuNotes(t *testing.T) {
+	now := time.Date(2026, 3, 4, 13, 0, 0, 0, time.UTC)
+	at := func(h, m int) *int64 { ms := time.Date(2026, 3, 4, h, m, 0, 0, time.UTC).UnixMilli(); return &ms }
+	two := int64(2)
+	for _, c := range []struct {
+		sp          contract.DaemonSpaceStatus
+		title, item string
+		notes       []string
+		stopped     bool
+	}{
+		{sp: contract.DaemonSpaceStatus{State: contract.SyncIdle}, title: "Lunafold", item: "Pause syncing for 2 hours"},
+		{sp: contract.DaemonSpaceStatus{State: contract.SyncPaused, PendingUploads: 7, SyncDetails: contract.SyncDetails{PausedUntil: at(14, 2), PausedReason: contract.SyncPauseUser}},
+			title: "Lunafold (paused)", item: "Resume syncing", notes: []string{"Paused until 14:02. 7 files wait."}},
+		{sp: contract.DaemonSpaceStatus{State: contract.SyncPaused, SyncDetails: contract.SyncDetails{PausedReason: contract.SyncPauseSpaceTooLarge}},
+			title: "Lunafold", item: "Pause syncing for 2 hours", notes: []string{"The folder ~/dev is too big for this disk."}},
+		{sp: contract.DaemonSpaceStatus{State: contract.SyncPausedRootMissing}, title: "Lunafold", item: "Pause syncing for 2 hours", notes: []string{"The folder ~/dev is missing."}},
+		{sp: contract.DaemonSpaceStatus{State: contract.SyncError, PendingUploads: 2, LastError: &contract.ErrorBody{Code: contract.CodeInsufficientStorage},
+			SyncDetails: contract.SyncDetails{ProblemCount: &two, Problems: []contract.SyncProblem{{Path: "data/set.bin", Code: contract.CodeInsufficientStorage, RetryAt: at(14, 10)}, {Path: "b\x1b[2J", Code: contract.CodeLocked}}}},
+			title: "Lunafold", item: "Pause syncing for 2 hours", notes: []string{"data/set.bin is only here: your hub is full. It tries again at 14:10.", `b\x1b[2J is only here: another program has it locked.`}},
+		{sp: contract.DaemonSpaceStatus{State: contract.SyncIdle, Waiting: &contract.SyncWaiting{For: contract.WaitForDay}}, title: "Lunafold", item: "Pause syncing for 2 hours", notes: []string{"Today's free limit is used up."}},
+		{sp: contract.DaemonSpaceStatus{State: contract.SyncSyncing}, title: "Lunafold (offline)", item: "Pause syncing for 2 hours", stopped: true},
+	} {
+		c.sp.SpaceID, c.sp.Path = "spc_a", "/Users/sam/dev"
+		st := contract.DaemonStatus{Router: contract.DaemonRouterStatus{Connected: !c.stopped, Stopped: c.stopped}, Spaces: []contract.DaemonSpaceStatus{c.sp}}
+		m := menuFor(&st, nil, statustext.Words{Now: now, Home: "/Users/sam"})
+		if m.Title != c.title || m.PauseItem() != c.item || !slices.Equal(m.Notes, c.notes) || c.stopped != (m.Status == "Not connected any more") {
+			t.Errorf("%+v: %+v, %q", c.sp, m, m.PauseItem())
+		}
 	}
 }
 

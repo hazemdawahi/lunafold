@@ -275,6 +275,7 @@ func (e *engine) handleLosses(ctx context.Context) error {
 			i++
 			continue
 		}
+		e.copies = nil
 		paths, held, err := e.handleLoss(ctx, *l)
 		if errors.Is(err, errInUse) {
 			l.look = e.lookLater(l.look)
@@ -287,6 +288,9 @@ func (e *engine) handleLosses(ctx context.Context) error {
 			sort.Strings(paths)
 			e.warn(contract.WarnLeaseLostEdits, l.place(), "what a reply still changed after its session lease was lost was kept as conflict copies",
 				map[string]any{"spaceId": e.ns, "cwd": l.Root, "paths": paths})
+			if delete(e.lossCopies, l.place()); len(e.copies) > 0 {
+				e.lossCopies[l.place()] = e.copies // the warning ends with the last of them (endWarnings)
+			}
 		}
 		e.metaDirty = true
 		if len(held) == 0 {
@@ -423,6 +427,7 @@ func (e *engine) handleLoss(ctx context.Context, l loss) (paths, held []string, 
 		if orig := copiedFrom(c.path, e.deviceName()); orig != "" && e.recs[c.path] == nil && e.held(c.path) == nil {
 			// Made for this loss by a process that was killed before it saved that.
 			e.noteConflictCopy(c.path, orig)
+			e.copies = append(e.copies, c.path)
 			if e.missing(orig) { // and before the router's version was back
 				e.fetchAgain(orig)
 			}
@@ -458,13 +463,15 @@ func (e *engine) handleLoss(ctx context.Context, l loss) (paths, held []string, 
 		if g := e.repoOf(c.path, out); committed[g][c.contentID()] && taken(g) {
 			continue
 		}
-		if _, err := e.conflictCopyLocal(c.path); err != nil {
+		cp, err := e.conflictCopyLocal(c.path)
+		if err != nil {
 			e.log.Warn("lease lost: conflict copy", "path", c.path, "err", err)
 			if errors.Is(err, errInUse) {
 				hold(c.path)
 			}
 			continue
 		}
+		e.copies = append(e.copies, cp)
 		if r := e.recs[c.path]; r != nil && r.remote() {
 			e.refetch[c.path] = false
 		}

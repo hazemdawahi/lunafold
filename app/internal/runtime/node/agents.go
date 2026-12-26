@@ -85,7 +85,7 @@ func (n *Node) handovers() engine.Handovers {
 func (n *Node) agentDeps(ad contract.AgentAdapter, dir string) contract.AgentDeps {
 	return contract.AgentDeps{Storage: n.Storage, Router: n.WS, Clock: n.cfg.Clock, Leases: n.Leases, Events: n.Events,
 		Tokenizer: n.Tokenizer, Adapter: ad, Role: n.cfg.Role, StateDir: dir, Overrides: n.cfg.Overrides, Owner: n.cfg.Owner,
-		KeepOut: n.cfg.KeepOut, BackgroundOnly: n.cfg.BackgroundOnly, Logger: componentLog(n.cfg.Logger, "agentstate")}
+		KeepOut: n.cfg.KeepOut, BackgroundOnly: n.cfg.BackgroundOnly, Logger: componentLog(n.cfg.Logger, "agentstate"), OnStatus: n.syncChanged}
 }
 
 // startAgentLocked starts the state sync of a, which returns at once; n.syncMu is held and the file sync runs.

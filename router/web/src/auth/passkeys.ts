@@ -6,9 +6,12 @@ import {
 } from "@simplewebauthn/browser";
 import { D, type AuthenticationResponseJSON, type JoinRequest, type LoginOptionsResponse, type MeResponse, type OwnerYesStatement, type PublicKeyCredentialRequestOptionsJSON, type RegisterOptionsResponse, type RegisterVerifyResponse, type RegistrationResponseJSON } from "../contract.ts";
 import { parseValuesYes, type ValuesProject, type ValuesYesStatement } from "../../../../contracts/ts/src/values.ts";
+import { isApiError } from "../api/errors.ts";
 import { authApi } from "../api/routes.ts";
 import { valuesApi } from "../api/values.ts";
 import { joinsApi } from "../api/joins.ts";
+import { app } from "../state/app.ts";
+import { sendTap } from "../state/sending.ts";
 import { oldSignInEnded } from "../state/signOut.ts";
 
 export { unlockName } from "./unlock.ts";
@@ -98,12 +101,35 @@ async function answerOf(optionsJSON: PublicKeyCredentialRequestOptionsJSON): Pro
   }
 }
 
+const stepUpOf = ({ webSession }: Pick<MeResponse, "webSession">): number | null => webSession.stepUpAt ?? null;
+
 /** Runs the assertion and has the router check it; returns when the web session last stepped up. */
 async function assertion(opts: LoginOptionsResponse): Promise<number | null> {
   const response = await answerOf(opts.optionsJSON);
   await oldSignInEnded();
-  const res = await authApi.loginVerify(opts.ceremonyId, response);
-  return res.webSession.stepUpAt ?? null;
+  return stepUpOf(await authApi.loginVerify(opts.ceremonyId, response));
+}
+
+/**
+ * The same for an unlock (auth.md §4.4). The owner has shown his face by then, so a check that gets lost on its way is sent
+ * again while the page is open, as a tap is (state/sending.ts). It counts once, and one that is over gets a `401`: the web
+ * session itself says then whether it was the one before that counted.
+ */
+async function unlocked({ ceremonyId, optionsJSON }: LoginOptionsResponse): Promise<number | null> {
+  const before = app.get().stepUpAt ?? 0;
+  const response = await answerOf(optionsJSON);
+  await oldSignInEnded();
+  const call = async () => {
+    try {
+      return stepUpOf(await authApi.loginVerify(ceremonyId, response));
+    } catch (e) {
+      if (!isApiError(e, "unauthorized")) throw e;
+      const at = stepUpOf(await authApi.me());
+      if (at !== null && at > before) return at;
+      throw new Error("Your hub did not accept the unlock. Try again.", { cause: e });
+    }
+  };
+  return sendTap({ id: ceremonyId, sessionId: "", at: Date.now() }, { life: D.webauthnChallengeTtlMs, kept: false, call });
 }
 
 export function createSignIn(stepUp: boolean) {
@@ -111,7 +137,7 @@ export function createSignIn(stepUp: boolean) {
   return {
     warm: () => void pre.warm(),
     /** Runs the assertion; returns the verified web session. */
-    run: async (): Promise<{ stepUpAt: number | null }> => ({ stepUpAt: await assertion(await pre.take()) }),
+    run: async (): Promise<{ stepUpAt: number | null }> => ({ stepUpAt: await (stepUp ? unlocked : assertion)(await pre.take()) }),
   };
 }
 

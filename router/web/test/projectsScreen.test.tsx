@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import { flushSync } from "react-dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Project, SessionSummary, Warning } from "../src/contract.ts";
 import { setFetch } from "../src/api/http.ts";
@@ -9,6 +10,7 @@ import { inOrder, shortList } from "../src/ui/projects/nowWords.ts";
 import { projectLine } from "../src/ui/projects/projectLine.ts";
 import { ProjectScreen } from "../src/ui/projects/ProjectScreen.tsx";
 import { ProjectsScreen } from "../src/ui/projects/ProjectsScreen.tsx";
+import { useRoute } from "../src/ui/router.ts";
 import { apiError, json } from "./helpers/fakeRouter.ts";
 import { byId, NS, session, status } from "./helpers/hub.ts";
 import { render, typeInto } from "./helpers/render.ts";
@@ -306,6 +308,29 @@ describe("a project's page", () => {
     ]);
     // Today's hub gives a project no name of its own: there is nothing to rename.
     expect(button("Project actions")).toBeUndefined();
+  });
+
+  it("puts its new address in the place of an old one, and never in the place of one that a tap has just opened", () => {
+    const Shown = () => {
+      useRoute();
+      return <ProjectScreen id={NS} root="shop" />;
+    };
+    const openOld = () => {
+      load([at("a", "shop")]);
+      location.hash = `#/p/${NS}?root=shop`;
+      show(<Shown />);
+    };
+    const projectsCome = () => flushSync(() => app.set({ projects: { [NS]: [project(1, "shop")] } }));
+    openOld();
+    projectsCome();
+    expect(location.hash).toBe("#/p/prj_01");
+    render(null, root!);
+    // The browser has the address of the tap already, and the page hears of it with the next event.
+    openOld();
+    location.hash = "#/machines";
+    projectsCome();
+    expect(location.hash).toBe("#/machines");
+    location.hash = "";
   });
 
   it("says what the hub knows about the project, where it is, and nothing about another one", () => {

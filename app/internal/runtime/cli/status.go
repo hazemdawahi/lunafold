@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"runtime"
+	"slices"
 	"strings"
 	"time"
 
@@ -12,6 +13,7 @@ import (
 	"github.com/hazemdawahi/lunafold/app/internal/contract"
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/control"
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/daemon"
+	"github.com/hazemdawahi/lunafold/app/internal/runtime/statustext"
 )
 
 // requestTimeout bounds one control-socket request of an interactive command.
@@ -29,19 +31,31 @@ func runStatus(ctx context.Context, e *Env, args []string) error {
 		return usageError{"unexpected arguments"}
 	}
 	_, asJSON := f["json"]
+	last := ""
 	show := func(st contract.DaemonStatus) error {
 		if asJSON {
 			return e.printJSON(st)
 		}
-		printStatus(e, st)
-		if b, err := e.askBack(ctx); err == nil { // an older daemon does not know
-			if b.Facts != nil && b.Restore != nil && b.Restore.State != contract.RestoreEverything {
-				e.printBack(*b.Facts)
+		var b strings.Builder
+		text := *e
+		text.Stdout, text.columns = &b, e.width
+		text.printStatus(st)
+		if back, err := e.askBack(ctx); err == nil { // an older daemon does not know
+			if back.Facts != nil && back.Restore != nil && back.Restore.State != contract.RestoreEverything {
+				text.printBack(*back.Facts)
 			}
-			if b.Tools != "" {
-				e.printf("%s\n", b.Tools)
+			if back.Tools != "" {
+				text.printf("%s\n", back.Tools)
 			}
 		}
+		if b.String() == last { // a status can change in what these lines do not say
+			return nil
+		}
+		if last != "" {
+			e.printf("\n")
+		}
+		last = b.String()
+		e.printf("%s", last)
 		return nil
 	}
 	if _, watch := f["watch"]; watch {
@@ -65,37 +79,271 @@ func runStatus(ctx context.Context, e *Env, args []string) error {
 	return show(st)
 }
 
-func printStatus(e *Env, st contract.DaemonStatus) {
-	e.printf("lunafold %s  device %s\n", st.Version, st.DeviceID)
-	router := "connected"
-	if !st.Router.Connected {
-		router = "not connected"
-		if st.Router.LastError != nil {
-			router += ": " + st.Router.LastError.Message + " (" + string(st.Router.LastError.Code) + ")"
+func (e *Env) words() statustext.Words {
+	now := e.Now
+	if now == nil {
+		now = time.Now
+	}
+	return statustext.Words{Now: now(), Home: e.Home}
+}
+
+// printStatus says how this computer is: one line when all is well, else one more for each thing that is not.
+func (e *Env) printStatus(st contract.DaemonStatus) {
+	if st.Router.Stopped {
+		e.printf("%s\n", stoppedLine(st.Router.LastError))
+	}
+	level, lines := folderLines(st, e.words(), runtime.GOOS)
+	if !st.Router.Stopped {
+		first := "Connected."
+		if !st.Router.Connected {
+			first, level = "Not connected.", ""
+			if n := filesUp(st.Spaces); n > 0 {
+				first += " " + statustext.Count(n, "file waits", "files wait") + " to go up."
+			}
+		}
+		if level == "" {
+			level = lastLevel(st.Spaces, e.words())
+		}
+		if level != "" {
+			first += " " + level
+		}
+		if n := int64(len(st.Leases)); n > 0 {
+			first += " " + statustext.Count(n, "session runs here.", "sessions run here.")
+		}
+		e.printf("%s\n", first)
+	}
+	lines = append(lines, e.noFolder(st.Spaces)...)
+	for _, l := range lines {
+		e.printf("%s\n", l)
+	}
+}
+
+// lastLevel says when the folders were in sync last, for a computer where none of them is now; "" when nobody knows.
+func lastLevel(spaces []contract.DaemonSpaceStatus, w statustext.Words) string {
+	var at int64
+	for i, s := range spaces {
+		if s.LastSyncAt == nil {
+			return ""
+		}
+		if i == 0 || *s.LastSyncAt < at {
+			at = *s.LastSyncAt
 		}
 	}
-	e.printf("router: %s\n", router)
-	presence := "awake"
-	if !st.Awake {
-		presence = "asleep"
+	if at == 0 {
+		return ""
 	}
-	e.printf("presence: %s\n", presence)
+	return "Last in sync: " + w.At(at) + "."
+}
+
+// stoppedLine says why the connection ended for good, and the way back. Setup knows whether this computer made its hub or
+// joined it, and names the rest of the way.
+func stoppedLine(why *contract.ErrorBody) string {
+	code := contract.CodeUnauthorized
+	if why != nil {
+		code = why.Code
+	}
+	switch code {
+	case contract.CodeUnauthorized, contract.CodeForbidden:
+		return "This computer was removed from your workspace. Nothing syncs until you set it up again: `npx lunafold init`."
+	case contract.ErrorCode(contract.WarnDuplicateInstance):
+		return "Another Lunafold is connected as this computer, here or on a copy of it. Nothing syncs here until you stop that one and restart this one: " +
+			"`lunafold daemon stop`, then `lunafold daemon start`."
+	}
+	return "Not connected any more: this Lunafold does not fit your hub. Nothing syncs until you update it: `npx lunafold init`."
+}
+
+// noFolder is about the folders of config.json that are not among synced: the daemon refuses them (D-190). Or there is none.
+func (e *Env) noFolder(synced []contract.DaemonSpaceStatus) []string {
+	cfg, err := e.loadConfig()
+	if len(synced) == 0 && (err != nil || len(cfg.Spaces) == 0) {
+		return []string{"No folder is linked yet."}
+	}
+	var out []string
+	for _, s := range cfg.Spaces {
+		if !slices.ContainsFunc(synced, func(x contract.DaemonSpaceStatus) bool { return x.SpaceID == s.SpaceID }) {
+			out = append(out, "The folder "+e.words().Folder(s.Path)+" does not sync here. `lunafold doctor` says why.")
+		}
+	}
+	return out
+}
+
+// filesUp are the files that wait to go up, without the first copies that wait for room or for the day.
+func filesUp(spaces []contract.DaemonSpaceStatus) (n int64) {
+	for _, s := range spaces {
+		n += s.PendingUploads
+		if s.Waiting != nil {
+			n -= s.Waiting.Files
+		}
+	}
+	return max(n, 0)
+}
+
+// folderLines are what is not level on this device, one line each, and the sentence about what is; "" when nothing is.
+// Without a connection the counts stay out: one number for all of them stands in the first line.
+func folderLines(st contract.DaemonStatus, w statustext.Words, goos string) (level string, lines []string) {
+	files, secrets := map[string][]string{}, map[string]bool{}
+	held := map[string]bool{}
+	name := func(s contract.DaemonSpaceStatus) func(string) string {
+		return func(p string) string {
+			switch {
+			case p == "":
+				return w.Folder(s.Path)
+			case len(st.Spaces) > 1:
+				return w.Folder(strings.TrimRight(s.Path, `/\`) + "/" + p)
+			}
+			return statustext.Safe(p)
+		}
+	}
+	for _, warn := range st.Warnings {
+		id, _ := warn.Details["spaceId"].(string)
+		i := slices.IndexFunc(st.Spaces, func(s contract.DaemonSpaceStatus) bool { return s.SpaceID == id })
+		if i < 0 {
+			continue
+		}
+		if statustext.Secret(warn) {
+			secrets[fmt.Sprint(id, "\x00", warn.Details["path"])], held[id] = true, true
+			continue
+		}
+		if line, waits := statustext.Warning(warn, name(st.Spaces[i])); line != "" {
+			files[id], held[id] = append(files[id], line), held[id] || waits
+		}
+	}
+	var good, rest, fileLines []string
+	var more int64 // refused files that the daemon only counts
 	for _, s := range st.Spaces {
-		e.printf("space %s: %s (%d up, %d down)\n", s.SpaceID, s.State, s.PendingUploads, s.PendingDownloads)
-	}
-	if line := waitLine(st.Spaces, runtime.GOOS); line != "" {
-		e.printf("%s\n", line)
-	}
-	for _, l := range st.Leases {
-		e.printf("lease %s epoch %d\n", l.SessionID, l.Epoch)
-	}
-	for _, g := range st.Guards {
-		e.printf("guard %s: %s, %d deletes held\n", g.SpaceID, g.Reason, g.DeleteCount)
-		if g.ConfirmationID != nil {
-			id := *g.ConfirmationID
-			e.printf("  confirmation %s: `lunafold sync confirm %s` applies the held changes, `lunafold sync reject %s` drops them\n", id, id, id)
+		f := w.Folder(s.Path)
+		for _, p := range s.Problems {
+			fileLines = append(fileLines, w.Problem(name(s)(p.Path), p))
+		}
+		var refused int64
+		if s.ProblemCount != nil {
+			refused = *s.ProblemCount
+			more += refused - int64(len(s.Problems))
+		}
+		fileLines = append(fileLines, files[s.SpaceID]...)
+		first := s.Waiting
+		up := max(s.PendingUploads-refused, 0)
+		if first != nil {
+			up = max(up-first.Files, 0)
+		}
+		moving := func() {
+			if !st.Router.Connected {
+				return
+			}
+			if up > 0 {
+				line := f + ": " + statustext.Count(up, "file waits", "files wait") + " to go up"
+				switch {
+				case s.OldestPendingAt == nil:
+				case up == 1:
+					line += ", since " + w.At(*s.OldestPendingAt)
+				default:
+					line += ", the oldest since " + w.At(*s.OldestPendingAt)
+				}
+				lines = append(lines, line+".")
+			}
+			if s.PendingDownloads > 0 && !statustext.DiskFull(st.Warnings, s.SpaceID) {
+				lines = append(lines, f+": "+statustext.Count(s.PendingDownloads, "file is", "files are")+" coming.")
+			}
+		}
+		switch s.State {
+		case contract.SyncIdle:
+			switch {
+			case first != nil: // waitLine
+			case refused > 0 || held[s.SpaceID]:
+				rest = append(rest, f)
+			default:
+				good = append(good, f)
+			}
+		case contract.SyncPausedRootMissing:
+			lines = append(lines, "The folder "+f+" is missing.")
+		case contract.SyncPaused:
+			if !statustext.Paused(s) {
+				lines = append(lines, "The folder "+f+" is too big for this disk.")
+				break
+			}
+			what := "Sync is paused"
+			if len(st.Spaces) > 1 {
+				what = f + ": sync is paused"
+			}
+			lines = append(lines, w.Pause(what, s)+" `lunafold sync resume` ends the pause now.")
+		case contract.SyncGuardPending:
+		case contract.SyncError:
+			why := statustext.Stopped(s, st.Warnings, name(s))
+			if why != "" && st.Router.Connected {
+				lines = append(lines, f+": syncing stopped: "+why+". It tries again.")
+			}
+			if refused > 0 && why == "" && up == 0 && s.PendingDownloads == 0 {
+				rest = append(rest, f)
+			}
+			moving()
+		default:
+			moving()
+			if up == 0 && s.PendingDownloads == 0 && st.Router.Connected {
+				lines = append(lines, f+": looking through its files.")
+			}
+		}
+		for _, g := range st.Guards {
+			if g.SpaceID != s.SpaceID || g.Reason == contract.LocalGuardRootMissing {
+				continue
+			}
+			lines = append(lines, f+": "+statustext.Count(g.DeleteCount, "deletion waits", "deletions wait")+" for your answer.")
+			if g.ConfirmationID != nil {
+				id := statustext.Safe(*g.ConfirmationID)
+				lines = append(lines, fmt.Sprintf("  `lunafold sync confirm %s` applies the held changes, `lunafold sync reject %s` drops them", id, id))
+			}
 		}
 	}
+	if line := waitLine(st.Spaces, goos); line != "" {
+		lines = append(lines, line)
+	}
+	if n := int64(len(fileLines)); n > contract.SyncProblemsMax {
+		more += n - contract.SyncProblemsMax
+		fileLines = fileLines[:contract.SyncProblemsMax]
+	}
+	lines = append(lines, fileLines...)
+	if more > 0 {
+		lines = append(lines, "And "+statustext.Number(more)+" more.")
+	}
+	if n := int64(len(secrets)); n > 0 {
+		lines = append(lines, statustext.Count(n, "file waits", "files wait")+" for your answer in the app.")
+	}
+	lines = append(lines, agentLines(st)...)
+	var is []string
+	if len(good) > 0 {
+		is = append(is, strings.Join(good, " and ")+" "+map[bool]string{true: "is", false: "are"}[len(good) == 1]+" in sync.")
+	}
+	if len(rest) > 0 {
+		is = append(is, "Everything else in "+strings.Join(rest, " and ")+" is in sync.")
+	}
+	return strings.Join(is, " "), lines
+}
+
+// agentLines are the agents' own files that are not level. The first look has no line: it says nothing to act on.
+func agentLines(st contract.DaemonStatus) []string {
+	var out []string
+	if !st.Router.Connected {
+		return nil
+	}
+	for _, ns := range st.AgentFiles {
+		whose := statustext.Safe(contract.PickedName(strings.TrimPrefix(ns.Namespace, contract.AgentNamespace("")))) + "'s files: "
+		up := ns.PendingUploads
+		if ns.Waiting != nil {
+			up -= ns.Waiting.Files
+		}
+		switch {
+		case ns.LastError != nil:
+			out = append(out, whose+statustext.Reason(ns.LastError.Code)+". It tries again.")
+		case ns.Waiting != nil && ns.Waiting.For == contract.WaitForDay:
+			out = append(out, whose+statustext.Reason(contract.CodePlatformQuotaExceeded)+". It tries again.")
+		case ns.Waiting != nil:
+			out = append(out, whose+statustext.Reason(contract.CodeInsufficientStorage)+". It tries again.")
+		case up > 0:
+			out = append(out, whose+statustext.Count(up, "waits", "wait")+" to go up.")
+		case ns.PendingDownloads > 0:
+			out = append(out, whose+statustext.Count(ns.PendingDownloads, "is", "are")+" coming.")
+		}
+	}
+	return out
 }
 
 // waitLine says in one line what waits on this computer for the hub, and why; "" when nothing does (state.md §2.5).
@@ -117,25 +365,13 @@ func waitLine(spaces []contract.DaemonSpaceStatus, goos string) string {
 	}
 	switch {
 	case room > 0:
-		return fmt.Sprintf("Your hub is full. %s of older projects wait on this %s.", sizeText(room), here)
+		return fmt.Sprintf("Your hub is full. %s of older projects wait on this %s.", statustext.Size(room), here)
 	case day != nil && day.Until != nil:
 		return "The rest goes up after " + time.UnixMilli(*day.Until).Format("15:04") + ", when Cloudflare's free day starts again."
 	case day != nil:
 		return "The rest goes up when Cloudflare's free day starts again."
 	}
 	return ""
-}
-
-// sizeText is a size as storage is sold, in steps of 1000: 4.7 GB, 320 MB.
-func sizeText(bytes int64) string {
-	v, unit := float64(bytes)/1e6, "MB"
-	if v >= 999.5 {
-		v, unit = v/1e3, "GB"
-	}
-	if unit == "GB" && v < 99.95 {
-		return fmt.Sprintf("%.1f %s", v, unit)
-	}
-	return fmt.Sprintf("%.0f %s", max(v, 1), unit)
 }
 
 // modeNote follows every answer of `lunafold mode`: on stderr, so that a script reads only the value (D-451).

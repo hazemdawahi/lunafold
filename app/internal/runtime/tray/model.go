@@ -8,10 +8,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
+	"slices"
 	"time"
 
 	"github.com/hazemdawahi/lunafold/app/internal/contract"
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/control"
+	"github.com/hazemdawahi/lunafold/app/internal/runtime/statustext"
 )
 
 // Daemon is the control-socket client the tray uses (*control.Client).
@@ -31,12 +34,25 @@ type Menu struct {
 	Title  string   // menu bar text
 	Status string   // first line, not clickable
 	CanAct bool     // the daemon answers: the pause item is enabled
-	Paused bool     // every space is paused: the item reads "Resume syncing"
-	Notes  []string // guards and space problems, at most MaxNotes
+	Paused bool     // every folder is paused: the item reads "Resume syncing"
+	Notes  []string // why something waits or is only here, at most MaxNotes
+}
+
+// PauseItem is the text of the item that pauses or resumes.
+func (m Menu) PauseItem() string {
+	if m.Paused {
+		return "Resume syncing"
+	}
+	return fmt.Sprintf("Pause syncing for %d hours", contract.SyncPauseMs/3600000)
 }
 
 // MenuFor builds the menu for a status; with st nil, err says why there is none.
 func MenuFor(st *contract.DaemonStatus, err error) Menu {
+	home, _ := os.UserHomeDir()
+	return menuFor(st, err, statustext.Words{Now: time.Now(), Home: home})
+}
+
+func menuFor(st *contract.DaemonStatus, err error, w statustext.Words) Menu {
 	if st == nil {
 		m := Menu{Title: "Lunafold", Status: "Daemon not running"}
 		if err != nil && !errors.Is(err, control.ErrDaemonDown) {
@@ -45,41 +61,75 @@ func MenuFor(st *contract.DaemonStatus, err error) Menu {
 		return m
 	}
 	m := Menu{Title: "Lunafold", Status: "Connected", CanAct: true}
-	if !st.Router.Connected {
+	switch {
+	case st.Router.Stopped:
+		m.Title, m.Status = "Lunafold (offline)", "Not connected any more"
+	case !st.Router.Connected:
 		m.Title, m.Status = "Lunafold (offline)", "Offline"
-		if st.Router.LastError != nil && st.Router.LastError.Message != "" {
-			m.Status += ": " + st.Router.LastError.Message
-		}
 	}
 	if n := len(st.Leases); n > 0 {
 		m.Status += fmt.Sprintf(" · %d running here", n)
 	}
-	paths := map[string]string{}
-	paused := 0
+	paths, syncing, nPaused := map[string]string{}, false, 0
+	var paused, files, full []string
 	for _, sp := range st.Spaces {
+		f := w.Folder(sp.Path)
 		paths[sp.SpaceID] = sp.Path
 		switch sp.State {
+		case contract.SyncPausedRootMissing:
+			m.Notes = append(m.Notes, "The folder "+f+" is missing.")
 		case contract.SyncPaused:
-			paused++
-		case contract.SyncSyncing:
-			if m.Title == "Lunafold" {
-				m.Title = "Lunafold (syncing)"
+			if !statustext.Paused(sp) {
+				m.Notes = append(m.Notes, "The folder "+f+" is too big for this disk.")
+				break
 			}
+			nPaused++
+			what := "Paused"
+			if len(st.Spaces) > 1 {
+				what = f + " is paused"
+			}
+			paused = append(paused, w.Pause(what, sp))
+		case contract.SyncSyncing:
+			syncing = true
 		case contract.SyncError:
-			m.Notes = append(m.Notes, "Sync error in "+sp.Path)
+			if why := statustext.Stopped(sp, st.Warnings, statustext.Safe); why != "" && st.Router.Connected {
+				m.Notes = append(m.Notes, "Syncing stopped: "+why+".")
+			}
+		}
+		for _, p := range sp.Problems {
+			files = append(files, w.Problem(statustext.Safe(p.Path), p))
+		}
+		if wait := sp.Waiting; wait != nil {
+			note := "Your hub is full."
+			if wait.For == contract.WaitForDay {
+				note = "Today's free limit is used up."
+			}
+			if !slices.Contains(full, note) {
+				full = append(full, note)
+			}
 		}
 	}
-	m.Paused = len(st.Spaces) > 0 && paused == len(st.Spaces)
+	m.Paused = nPaused > 0 && nPaused == len(st.Spaces)
 	for _, g := range st.Guards {
-		switch g.Reason {
-		case "root_missing":
-			m.Notes = append(m.Notes, "Folder missing: "+paths[g.SpaceID])
-		default:
-			m.Notes = append(m.Notes, fmt.Sprintf("Confirm %d deletions in %s (web page)", g.DeleteCount, paths[g.SpaceID]))
+		if g.Reason != contract.LocalGuardRootMissing {
+			m.Notes = append(m.Notes, fmt.Sprintf("Confirm %s in %s on your phone.", statustext.Count(g.DeleteCount, "deletion", "deletions"), w.Folder(paths[g.SpaceID])))
 		}
 	}
+	for _, warn := range st.Warnings {
+		if line, held := statustext.Warning(warn, statustext.Safe); held && !statustext.Secret(warn) {
+			files = append(files, line)
+		}
+	}
+	m.Notes = slices.Concat(m.Notes, paused, full, files)
 	if len(m.Notes) > MaxNotes {
 		m.Notes = m.Notes[:MaxNotes]
+	}
+	if m.Title == "Lunafold" {
+		if m.Paused {
+			m.Title = "Lunafold (paused)"
+		} else if syncing {
+			m.Title = "Lunafold (syncing)"
+		}
 	}
 	return m
 }

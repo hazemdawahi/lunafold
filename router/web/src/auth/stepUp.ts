@@ -34,12 +34,13 @@ export class StepUpCancelled extends Error {
 }
 
 /**
- * The owner's own "no" to the unlock, in the sheet or in the device's prompt: nothing failed, so nothing is reported. By
- * name, because the prompt's own error comes from code that loads later (auth/passkeys.ts).
+ * The owner's own "no" to the unlock, in the sheet or in the device's prompt, and a tap whose time is over
+ * (state/sending.ts): nothing failed, so nothing is reported. By name, because the prompt's own error comes from code that
+ * loads later (auth/passkeys.ts).
  */
 export function isCancelled(e: unknown): boolean {
   const name = (e as { name?: unknown } | null)?.name;
-  return name === "StepUpCancelled" || name === "PasskeyCancelled";
+  return name === "StepUpCancelled" || name === "PasskeyCancelled" || name === "TapOver";
 }
 
 /** True when the last step-up is recent enough for `maxAgeMs` (router time). */

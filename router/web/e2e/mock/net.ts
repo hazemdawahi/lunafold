@@ -35,3 +35,24 @@ export function setOffline(st: State, on: boolean): void {
 }
 
 export const isOffline = (st: State): boolean => offline.has(st);
+
+/** Requests that the hub takes while its answer never arrives, as in a tunnel: the next `times` that fit. */
+export interface Lost {
+  method: string;
+  /** A path, or the start of one with `*` at its end. */
+  path: string;
+  times: number;
+}
+
+const lost = new WeakMap<State, Lost[]>();
+
+export function setLost(st: State, l: Lost): void {
+  lost.set(st, [...(lost.get(st) ?? []), { ...l }]);
+}
+
+/** Whether the answer to this request gets lost: asked once for each request that the hub has taken. */
+export function losesAnswer(st: State, method: string, path: string): boolean {
+  const hit = lost.get(st)?.find((l) => l.times > 0 && l.method === method && fits(l.path, path));
+  if (hit) hit.times -= 1;
+  return !!hit;
+}

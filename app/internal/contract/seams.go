@@ -186,9 +186,13 @@ type Syncer interface {
 	OnLockChanged(msg LockChangedMsg)
 	// Pause stops uploading and applying ns (reason: "user" for the owner's pause through
 	// `lunafold sync pause` or the tray, "protected_review", or a session PausedReason); local
-	// changes stay queued. Resume undoes it. Neither blocks.
-	Pause(ns, reason string)
+	// changes are found and counted, and stay queued. The pause ends by itself at until, unless that is zero. One for
+	// "user" outlives a restart (config.md §3, D-681). Resume undoes it. Neither blocks.
+	Pause(ns, reason string, until time.Time)
 	Resume(ns string)
+	// SettingsChanged says that SyncDeps.Settings gives other values now, a raised limit perhaps: refused uploads are
+	// tried again at once (config.md §3). It never blocks.
+	SettingsChanged()
 	// Rescan runs a full scan of ns now (after a wake, `lunafold sync rescan`).
 	Rescan(ctx context.Context, ns string) error
 	// Apply pulls ns to the router head now and returns the applied seq. A new holder calls it

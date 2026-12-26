@@ -82,6 +82,8 @@ interface Pending {
 }
 
 const OPEN = 1;
+/** A socket that is on its way for less than this is left alone when the network is back. */
+const YOUNG_MS = 1000;
 
 export class ViewerClient {
   private socket: SocketLike | null = null;
@@ -99,6 +101,8 @@ export class ViewerClient {
   private heartbeatTimer: unknown = null;
   private watchdogTimer: unknown = null;
   private reconnectTimer: unknown = null;
+  private openTimer: unknown = null;
+  private connectingAt = 0;
   private lastRetryAfterMs = 0;
   private screen: PageScreen | null = null;
   private screenSentAt = -Infinity;
@@ -140,12 +144,19 @@ export class ViewerClient {
   /** Called when the page becomes visible or the network returns: reconnect now or prove liveness. */
   checkHealth(): void {
     if (!this.running) return;
-    if (this.state.kind === "waiting") {
-      this.env.clearTimeout(this.reconnectTimer);
+    // A browser can say so a moment before anything gets through: the waits start over.
+    this.attempt = 0;
+    // One that was opened without a network never opens. One that is only young may still.
+    if (this.state.kind === "connecting" && this.socket && this.socket.readyState !== OPEN) {
+      if (this.env.now() - this.connectingAt >= YOUNG_MS) this.connect();
+      return;
+    }
+    // Between two tries, or while the page asks who is signed in after one that failed.
+    if (this.state.kind === "waiting" || !this.socket) {
       this.connect();
       return;
     }
-    if (this.socket && this.socket.readyState === OPEN) {
+    if (this.socket.readyState === OPEN) {
       if (this.env.now() - this.lastFrameAt > D.offlineAfterMs) this.drop(4000, "offline");
       else this.sendRaw(PING_FRAME);
     }
@@ -213,7 +224,9 @@ export class ViewerClient {
   private connect(): void {
     if (!this.running) return;
     this.clearTimers();
+    this.leaveSocket();
     this.welcomed = false;
+    this.connectingAt = this.env.now();
     this.setState({ kind: "connecting" });
     let socket: SocketLike;
     try {
@@ -224,8 +237,15 @@ export class ViewerClient {
     }
     this.socket = socket;
     let opened = false;
+    this.openTimer = this.env.setTimeout(() => {
+      // No signal: the browser itself would wait for minutes. Nobody answered, so there is nothing to ask the hub either.
+      this.leaveSocket();
+      this.scheduleReconnect(null, this.nextBackoff());
+    }, D.webRequestTimeoutMs);
     socket.onopen = () => {
       opened = true;
+      this.env.clearTimeout(this.openTimer);
+      this.openTimer = null;
       this.openedAt = this.env.now();
       this.lastFrameAt = this.openedAt;
       this.request({ type: "hello", appVersion: APP_VERSION })
@@ -277,9 +297,12 @@ export class ViewerClient {
     }
     if (!opened) {
       // The upgrade failed: the HTTP status is not visible to scripts (stream.md §1), so ask the API.
+      const was = this.state;
       const auth = await this.env.probeAuth().catch(() => "unknown" as const);
       if (!this.running) return;
       if (auth === "unauthorized") return this.signOut();
+      // The network came back meanwhile, and the next try is on its way.
+      if (this.state !== was) return;
     }
     this.scheduleReconnect(code, this.nextBackoff());
   }
@@ -418,6 +441,19 @@ export class ViewerClient {
     this.watchdogTimer = this.env.setTimeout(watch, 1000);
   }
 
+  /** Lets go of a socket that has not opened: whatever it still says is nobody's. */
+  private leaveSocket(): void {
+    const s = this.socket;
+    this.socket = null;
+    if (!s) return;
+    s.onclose = s.onmessage = s.onerror = s.onopen = null;
+    try {
+      s.close();
+    } catch {
+      // already closed
+    }
+  }
+
   /** Closes the current socket from our side and runs the normal reconnect path. */
   private drop(code: number, reason: string): void {
     const s = this.socket;
@@ -436,8 +472,8 @@ export class ViewerClient {
   }
 
   private clearTimers(): void {
-    for (const t of [this.heartbeatTimer, this.watchdogTimer, this.reconnectTimer, this.screenTimer]) if (t !== null) this.env.clearTimeout(t);
-    this.heartbeatTimer = this.watchdogTimer = this.reconnectTimer = this.screenTimer = null;
+    for (const t of [this.heartbeatTimer, this.watchdogTimer, this.reconnectTimer, this.screenTimer, this.openTimer]) if (t !== null) this.env.clearTimeout(t);
+    this.heartbeatTimer = this.watchdogTimer = this.reconnectTimer = this.screenTimer = this.openTimer = null;
   }
 
   private failPending(err: Error): void {

@@ -25,6 +25,9 @@ type cluster struct {
 	t    testing.TB
 	base *fakes.Storage
 
+	// landing is held while a test looks at the whole hub: no commit lands then.
+	landing gosync.RWMutex
+
 	mu      gosync.Mutex
 	kinds   map[string]contract.DeviceKind
 	gitAuth string // device id of the git authority ("" = none checked)
@@ -146,6 +149,8 @@ type testStorage struct {
 	// time the upload still takes, or its failure.
 	onPutBlobs func(ctx context.Context, blobs []contract.BlobSource) error
 	onMissing  func() // runs after each missing check, before its answer arrives
+	// onAsk runs before every request, which fails with its error: a cut line.
+	onAsk func() error
 	// indexes, missingCalls and olderReads count the index page requests, the missing checks and the reads of an older entry.
 	indexes, missingCalls, olderReads int
 }
@@ -157,7 +162,27 @@ func (s *testStorage) EntryAt(ctx context.Context, ns, p string, atSeq int64) (c
 	return s.Storage.EntryAt(ctx, ns, p, atSeq)
 }
 
+func (s *testStorage) ask() error {
+	s.mu.Lock()
+	hook := s.onAsk
+	s.mu.Unlock()
+	if hook == nil {
+		return nil
+	}
+	return hook()
+}
+
+func (s *testStorage) Locks(ctx context.Context, ns, prefix string) ([]contract.Lock, error) {
+	if err := s.ask(); err != nil {
+		return nil, err
+	}
+	return s.Storage.Locks(ctx, ns, prefix)
+}
+
 func (s *testStorage) PutBlobs(ctx context.Context, blobs []contract.BlobSource) error {
+	if err := s.ask(); err != nil {
+		return err
+	}
 	s.mu.Lock()
 	for _, b := range blobs {
 		s.putBytes += b.Size
@@ -174,6 +199,9 @@ func (s *testStorage) PutBlobs(ctx context.Context, blobs []contract.BlobSource)
 }
 
 func (s *testStorage) MissingBlobs(ctx context.Context, hashes []string) ([]string, error) {
+	if err := s.ask(); err != nil {
+		return nil, err
+	}
 	s.mu.Lock()
 	s.missingCalls++
 	hook := s.onMissing
@@ -228,6 +256,9 @@ func (s *testStorage) Commit(ctx context.Context, ns string, req contract.Commit
 	hook, hookCtx, taken := s.onCommit, s.onCommitCtx, s.onCommitted
 	s.commits = append(s.commits, req)
 	s.mu.Unlock()
+	if err := s.ask(); err != nil {
+		return contract.CommitResult{}, err
+	}
 	if hookCtx != nil {
 		if err := hookCtx(ctx, req); err != nil {
 			return contract.CommitResult{}, err
@@ -250,7 +281,9 @@ func (s *testStorage) Commit(ctx context.Context, ns string, req contract.Commit
 		}
 	}
 	s.c.hub.asked(ctx, "commit", 0)
+	s.c.landing.RLock()
 	res, err := s.Storage.Commit(ctx, ns, req)
+	s.c.landing.RUnlock()
 	if err == nil && taken != nil {
 		taken(req, res)
 	}
@@ -273,6 +306,9 @@ func (s *testStorage) Commit(ctx context.Context, ns string, req contract.Commit
 }
 
 func (s *testStorage) Changes(ctx context.Context, ns string, since int64, opts contract.ChangesOptions) (contract.ChangesPage, error) {
+	if err := s.ask(); err != nil {
+		return contract.ChangesPage{}, err
+	}
 	page, err := s.Storage.Changes(ctx, ns, since, opts)
 	s.mu.Lock()
 	hook := s.onChanges
@@ -299,6 +335,9 @@ func (s *testStorage) Index(ctx context.Context, ns string, opts contract.IndexO
 	s.mu.Lock()
 	s.indexes++
 	s.mu.Unlock()
+	if err := s.ask(); err != nil {
+		return contract.IndexPage{}, err
+	}
 	page, err := s.Storage.Index(ctx, ns, opts)
 	for i := range page.Entries {
 		page.Entries[i].Path = s.c.served(page.Entries[i].Path)
@@ -307,6 +346,9 @@ func (s *testStorage) Index(ctx context.Context, ns string, opts contract.IndexO
 }
 
 func (s *testStorage) GetBlob(ctx context.Context, sha string, r *contract.ByteRange) (io.ReadCloser, error) {
+	if err := s.ask(); err != nil {
+		return nil, err
+	}
 	s.mu.Lock()
 	hook := s.onGetBlob
 	s.mu.Unlock()
@@ -355,6 +397,7 @@ type deviceConfig struct {
 	rules         contract.RuleFiles   // SyncDeps.Rules (allowLists; nil: a version that knows none)
 	windows       bool                 // Options.windows
 	root          string               // the space's folder ("": one of the test's)
+	onStatus      func(ns string)      // SyncDeps.OnStatus
 }
 
 // onWindowsDisk gives the device the rules of a Windows PC's disk (D-423, D-425).
@@ -545,6 +588,7 @@ func (d *device) begin() {
 		Owner:    d.cfg.owner,
 		Leases:   d.cfg.leases,
 		Rules:    d.cfg.rules,
+		OnStatus: d.cfg.onStatus,
 		Settings: func() contract.Settings { return d.cfg.settings },
 		Spaces: func() []contract.LocalSpace { // read by refreshRules
 			if d.onLook != nil {

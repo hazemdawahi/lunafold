@@ -1,6 +1,7 @@
 // The owner's phone: the HTTP routes the web page uses (files-api.md), with a web session cookie obtained through
 // the real flows (auth.md §2–§7): bootstrap, setup code, passkey registration, sign-in, step-up, app passwords.
 import { createHash, randomBytes } from "node:crypto";
+import type { DeviceSync } from "../../contracts/ts/src/index.ts";
 import type { JoinDoorResponse, JoinRequest } from "../../contracts/ts/src/join.ts";
 import type { MachinePower, PowerStopRequest } from "../../contracts/ts/src/power.ts";
 import type { ValuesProject, ValuesView, ValuesYes } from "../../contracts/ts/src/values.ts";
@@ -31,6 +32,8 @@ export interface Device {
   presence: "online" | "sleeping" | "offline";
   claudeCodeVersion: string | null;
   sealKey?: string;
+  /** How far it is behind, by the hub's word (files-api.md §12, D-682). */
+  fileSync?: DeviceSync;
 }
 
 export interface BootstrapResult {

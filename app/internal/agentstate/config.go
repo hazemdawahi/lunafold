@@ -70,6 +70,7 @@ func sameStat(info fs.FileInfo, rec *fileRec, dp string) bool {
 // stored is not gone. Nor before the welcome: the state can be another device's (anothers).
 func (s *Sync) syncSharedAndConfig(ctx context.Context, first bool) error {
 	if id := s.lastWelcome().DeviceID; !s.indexed || s.deps.Router != nil && (id == "" || s.st.Device != id) {
+		s.partly = s.indexed // an agent that nobody uses here has no index, and nothing to look at
 		return nil
 	}
 	files, err := s.adapter.SharedAndConfigMap(ctx, s.spaces())
@@ -93,7 +94,7 @@ func (s *Sync) syncSharedAndConfig(ctx context.Context, first bool) error {
 	case s.cfgBusy && first && s.deps.Role == contract.DeviceMachine:
 		err = s.applyJoined(ctx)
 	case s.cfgBusy:
-		err = nil
+		s.partly, err = true, nil
 	case s.deps.Role == contract.DeviceLaptop:
 		err = s.syncSetup(ctx, config, first)
 	default:
@@ -485,6 +486,7 @@ func (s *Sync) conflictName(p string) string {
 // the lock released (§13.6).
 func (s *Sync) uploadConfig(ctx context.Context, files []contract.StateFile) error {
 	if s.id == "" && s.deps.Router != nil {
+		s.partly = true
 		return nil // which of the stored files this laptop committed is not known yet
 	}
 	s.cfgHeld = false
@@ -493,6 +495,7 @@ func (s *Sync) uploadConfig(ctx context.Context, files []contract.StateFile) err
 		return err
 	}
 	if wait, err := s.configWaits(); wait {
+		s.oweSetup(ctx, files)
 		return err
 	}
 	lists, held := map[string]generated{}, s.cfgHeld
@@ -508,6 +511,7 @@ func (s *Sync) uploadConfig(ctx context.Context, files []contract.StateFile) err
 	}
 	s.cfgHeld = held // a joined file that was recorded a moment ago is no sign that the folder is the old one
 	if wait, err := s.configWaits(); wait {
+		s.oweSetup(ctx, files)
 		return err
 	}
 	sctx := s.setupContext(ctx) // the first copy of the setup can wait
@@ -583,6 +587,7 @@ func (s *Sync) uploadConfig(ctx context.Context, files []contract.StateFile) err
 		}
 	}
 	puts = append(s.configDeletes(listed, skippedFiles), puts...)
+	s.owe(sctx, puts)
 	// The blobs go up with the lock released, so a release flush never waits behind them, nor a rule that was taken
 	// back; cfgBusy keeps another pass from uploading the same set meanwhile (state.md §13.6). The commit below then
 	// needs no check of its own.
@@ -596,7 +601,10 @@ func (s *Sync) uploadConfig(ctx context.Context, files []contract.StateFile) err
 		err = s.commitSkipped(sctx, skipped)
 	}
 	waits := err
-	if err = s.endSetup(sctx, puts, err); waits != nil && err == nil {
+	if err = s.endSetup(sctx, puts, err); err == nil {
+		s.settled(puts) // also what stays here, and a first copy that waits
+	}
+	if waits != nil && err == nil {
 		s.endConfig(ctx, s.st.LastSeq != seq, nil)
 		return errors.Join(errs...)
 	}
@@ -863,10 +871,20 @@ func (s *Sync) generate(ctx context.Context, files []contract.StateFile) map[str
 // generatedPut is the put of a list that the adapter made (nil when there is none, or it says
 // what this laptop last committed, its generatedAt aside). What it cannot say stays as it is stored.
 func (s *Sync) generatedPut(ctx context.Context, lp string, l generated) (*put, error) {
-	data, err := l.data, l.err
-	if err != nil || !l.ok {
-		return nil, err
+	if l.err != nil {
+		// A program of this device gave no list, such as an npm that is broken: the last list stays (state.md §13.6), and
+		// no file waits for the router. So it is no error of the namespace, whose status would blame the router (D-680).
+		if why := l.err.Error(); s.noList != why {
+			s.noList = why
+			s.logf().Warn("no new list of this device's tools", "namespace", s.ns, "err", l.err)
+		}
+		return nil, nil
 	}
+	s.noList = ""
+	if !l.ok {
+		return nil, nil
+	}
+	data := l.data
 	sum, err := listSum(lp, data)
 	if err != nil {
 		return nil, err

@@ -123,6 +123,12 @@ export class Events {
     return this.db.one("SELECT 1 AS x FROM ev WHERE sid = ? AND retracted = 0 AND data LIKE ? AND instr(data, ?) > 0 LIMIT 1", sid, `%"type":"${type}"%`, `"promptId":"${promptId}"`) !== null;
   }
 
+  /** The reply that began last, by its turn. */
+  lastTurn(sid: string): string | null {
+    const start = this.rows(`SELECT data FROM ev WHERE sid = ? AND retracted = 0 AND instr(data, '"type":"turn.started"') > 0 ORDER BY seq DESC LIMIT 1`, sid)[0];
+    return start?.type === "turn.started" ? start.data.turnId : null;
+  }
+
   /** When the newest event under `key` that was not taken back came, by this router's clock; 0 without one. */
   cameAt(sid: string, key: string): number {
     return this.db.one<{ at: number }>("SELECT at FROM ev INDEXED BY ev_key WHERE sid = ? AND key = ? AND retracted = 0 ORDER BY seq DESC LIMIT 1", sid, key)?.at ?? 0;

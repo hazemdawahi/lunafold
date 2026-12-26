@@ -54,6 +54,30 @@
       "if": { "required": ["until"] }, "then": { "properties": { "for": { "const": "day" } } },
       "unevaluatedProperties": false
     },
+    "SyncPauseReason": { "enum": ["user", "space_too_large"], "description": "the owner's pause, or a folder too big for this machine's disk" },
+    "SyncProblem": {
+      "description": "an upload that the router refused: this version of the file is only on this device (config.md §3)",
+      "type": "object", "required": ["path", "code", "since"],
+      "properties": {
+        "path": { "type": "string", "minLength": 1, "maxLength": 1024, "description": "relative to the namespace, as it is on the disk: text from outside" },
+        "code": { "$ref": "#/$defs/ErrorCode" },
+        "since": { "$ref": "#/$defs/TimestampMs" },
+        "retryAt": { "$ref": "#/$defs/TimestampMs", "description": "when it is tried again by itself" }
+      },
+      "unevaluatedProperties": false
+    },
+    "SyncDetails": {
+      "description": "why a folder is not level, beside its state (config.md §3); each field is absent when there is nothing to say",
+      "type": "object",
+      "properties": {
+        "oldestPendingAt": { "$ref": "#/$defs/TimestampMs", "description": "when the oldest change of pendingUploads was found" },
+        "pausedUntil": { "$ref": "#/$defs/TimestampMs", "description": "when the owner's pause ends by itself" },
+        "pausedReason": { "$ref": "#/$defs/SyncPauseReason" },
+        "problems": { "type": "array", "minItems": 1, "maxItems": 20, "items": { "$ref": "#/$defs/SyncProblem" }, "description": "the oldest syncProblemsMax" },
+        "problemCount": { "type": "integer", "minimum": 1, "description": "all of them" }
+      },
+      "dependentRequired": { "problems": ["problemCount"], "pausedUntil": ["pausedReason"] }
+    },
     "IdempotencyKey": { "type": "string", "pattern": "^[A-Za-z0-9_-]{16,128}$" },
     "Semver": { "type": "string", "pattern": "^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)(-[0-9A-Za-z.-]+)?(\\+[0-9A-Za-z.-]+)?$" },
     "RelPath": {

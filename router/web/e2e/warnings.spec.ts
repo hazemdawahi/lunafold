@@ -28,7 +28,8 @@ const PLACES: Record<string, Partial<Record<(typeof WARNING_CODES)[number], stri
   [`/#/machines/${SERVER}`]: {
     git_locked: "Git is busy in shop, so its changes wait",
     hooks_disabled: "Claude Code's hooks are off here",
-    invalid_name: "The name shop/a:b.txt cannot sync",
+    // Its line stands among the machine's files, where every file that is only there has one (e2e/sync-cases.ts).
+    invalid_name: "shop/a:b.txt is only there: its name cannot sync. Give it another name.",
     machine_setup_failed: "Your setup script failed here",
     machine_setup_slow: "The server is still setting up",
     trees_not_persistent: "The server could not keep its files on its own disk",
@@ -59,6 +60,9 @@ const PLACES: Record<string, Partial<Record<(typeof WARNING_CODES)[number], stri
   "/#/settings/file-apps": { bic_blocked: "Cloudflare blocks file apps" },
   "/#/settings/browsers": { security_event: "A passkey was added: iPhone" },
 };
+
+/** What stands at a second place too: a file that is only on one machine is named on its project's page (e2e/sync-cases.ts). */
+const ALSO = { [`/#/p/${NS}?root=shop`]: "shop/a:b.txt is only on build-box: its name cannot sync. Give it another name." };
 
 /** Screens that have no warning of their own: they say none, or on Machines the first one of a machine in short. */
 const NONE = ["/#/settings", "/#/settings/passkeys", `/#/files/${NS}?path=shop`, `/#/p/${NS}?root=notes`, chat(SCENE.checkout)];
@@ -96,6 +100,7 @@ test("every warning of the hub says what it means at one place, and no screen sh
   for (const [at, own] of table) {
     for (const [code, words] of Object.entries(own)) expect([code, [...said].filter(([, text]) => text.includes(words)).map(([where]) => where)]).toEqual([code, [at]]);
   }
+  for (const [at, words] of Object.entries(ALSO)) expect([...said].filter(([, text]) => text.includes(words)).map(([where]) => where)).toEqual([at]);
 
   // What needs the owner is counted, and nothing else of it: seven sessions, a held delete, a file, and these eight.
   await page.goto("/#/");

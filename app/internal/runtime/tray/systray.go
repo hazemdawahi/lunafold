@@ -49,7 +49,7 @@ func ready(ctx context.Context, cancel context.CancelFunc, d Daemon) {
 		notes[i].Hide()
 	}
 	systray.AddSeparator()
-	pause := systray.AddMenuItem("Pause syncing", "lunafold sync pause/resume")
+	pause := systray.AddMenuItem(Menu{}.PauseItem(), "lunafold sync pause/resume")
 	quit := systray.AddMenuItem("Quit tray", "")
 
 	var mu sync.Mutex
@@ -73,11 +73,7 @@ func ready(ctx context.Context, cancel context.CancelFunc, d Daemon) {
 				it.Hide()
 			}
 		}
-		if m.Paused {
-			pause.SetTitle("Resume syncing")
-		} else {
-			pause.SetTitle("Pause syncing")
-		}
+		pause.SetTitle(m.PauseItem())
 		if m.CanAct {
 			pause.Enable()
 		} else {

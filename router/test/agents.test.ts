@@ -29,7 +29,7 @@ const none = async (p: Peer, type: string) => {
   expect(p.messages.filter((m) => m.type === type)).toEqual([]);
 };
 const says = async (p: Peer, ...agents: Json[]) => {
-  bed.clock.t += DEFAULTS.deviceStatusMinIntervalMs; // one that comes sooner is not read
+  bed.clock.t += DEFAULTS.deviceStatusMinIntervalMs; // as a device sends them
   p.send({ type: "device.status", status: { agents: [claude, ...agents] } });
   await p.request({ type: "from.a.newer.version" }); // it has no answer of its own
 };

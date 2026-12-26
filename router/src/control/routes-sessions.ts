@@ -13,7 +13,7 @@ import { newId } from "../lib/ids.ts";
 import { canonicalJson, isRecord, utf8Bytes } from "../lib/json.ts";
 import { lacks, ownerAnswers, phoneModes, startsIn } from "./agents.ts";
 import type { StoredDevice } from "./devices.ts";
-import { bodyOf, forbid, idemKey, invalid, isDevice, optBool, pageLimit, queryBool, queryInt, reply, requireStepUp, route, steppedUp, type Req, type Route } from "./http.ts";
+import { bodyOf, forbid, idemKey, invalid, isDevice, optBool, optStr, pageLimit, queryBool, queryInt, reply, requireStepUp, route, steppedUp, type Req, type Route } from "./http.ts";
 import { idemLookup, idemStore } from "./idem.ts";
 import { checksYes, needsYes, yesCovers } from "./owner-yes.ts";
 import { cannotGoOn, changeLacks, conversationOf, currentOf, endChange, givenOf, giveUp, newOne, startChange, unsent } from "./sessions/conversation.ts";
@@ -417,13 +417,16 @@ function cancel(req: Req) {
   const l = s.lease;
   // A cut reply that waits for its device, or there for its project, does not go on (modes.md §3.3, environment.md §10.1).
   const waits = s.pendingContinuation?.needed === true && (l === null || (l.kind === "acp" && !s.holderReported));
+  const turnId = optStr(bodyOf(req), "turnId", { min: 1, max: 64 });
+  // A Stop that comes late, or once more, ends no other reply than its own (D-684).
+  if (turnId !== undefined && turnId !== (s.currentTurn?.turnId ?? (waits ? ss.events.lastTurn(s.sessionId) : null))) return reply(202, { sent: false });
   if (waits) {
     s.pendingContinuation = null;
     ss.touch(s, req.at);
   }
   if (l === null || !(waits || ss.busy(s))) return reply(202, { sent: waits });
   if (l.kind === "tui" && s.attached !== null && !s.attached.wrapped) throw new FilesError("open_in_terminal", "the turn runs in an unwrapped terminal");
-  ss.stopReply(s, req.at);
+  ss.stopReply(s, req.at, waits ? undefined : turnId); // whoever goes on with a cut reply gives it another id
   return reply(202, { sent: true });
 }
 
@@ -581,10 +584,11 @@ function setAgentMode(req: Req) {
 
 // -- answers (files-api.md §10.8, stream.md §10) -----------------------------------------------------------
 
-function inputGone(ss: Sessions, s: SessionRec, key: string, id: string): never {
+/** `answer` is this request's: by `same` a page tells its own answer, whose reply got lost, from another one that counted. */
+function inputGone(ss: Sessions, s: SessionRec, key: string, id: string, answer: Record<string, unknown>): never {
   if (s.closedInputs.includes(id)) throw new FilesError("input_closed", "the request was closed by a lease change");
-  const resolved = ss.events.keys(s.sessionId, key, null, 1).keys[0];
-  if (resolved?.eventKey === key) throw new FilesError("already_resolved", "the request was already answered");
+  const resolved = ss.events.latest(s.sessionId, key)?.data as { outcome?: unknown; response?: unknown } | undefined;
+  if (resolved) throw new FilesError("already_resolved", "the request was already answered", { same: canonicalJson(resolved.outcome ?? resolved.response) === canonicalJson(answer) });
   throw new FilesError("not_found", "no such request");
 }
 
@@ -596,7 +600,7 @@ function answerPermission(req: Req) {
   const o = b["outcome"];
   if (!isRecord(o) || o["outcome"] !== "selected" || typeof o["optionId"] !== "string") throw invalid("outcome", "format");
   const pending = s.permissions.find((p) => p.requestId === id);
-  if (pending === undefined) inputGone(ss, s, `perm:${id}:resolved`, id);
+  if (pending === undefined) inputGone(ss, s, `perm:${id}:resolved`, id, { outcome: "selected", optionId: o["optionId"] });
   const option = (pending.options as AcpPermissionOption[]).find((x) => x.optionId === o["optionId"]);
   if (option === undefined) throw invalid("outcome.optionId", "unknown_option");
   const holder = s.lease === null ? null : req.app.devices.get(s.lease.holderDeviceId);
@@ -617,7 +621,7 @@ function answerElicitation(req: Req) {
   const r = bodyOf(req)["response"];
   if (!isRecord(r) || (r["action"] !== "accept" && r["action"] !== "decline" && r["action"] !== "cancel")) throw invalid("response.action", "enum");
   const pending = s.elicitations.find((p) => p.requestId === id);
-  if (pending === undefined) inputGone(ss, s, `elic:${id}:resolved`, id);
+  if (pending === undefined) inputGone(ss, s, `elic:${id}:resolved`, id, { action: r["action"], content: r["action"] === "accept" ? r["content"] : undefined });
   let response: Record<string, unknown> = { action: r["action"] };
   if (r["action"] === "accept") {
     if (!isRecord(r["content"])) throw invalid("response.content", "type");

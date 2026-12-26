@@ -541,11 +541,13 @@ export async function mainButtonLook(page: Page, mock: MockClient, size: Size): 
 /** Less motion when the system asks for it: a dialog opens at once. */
 export async function dialogsOpenWithoutMotion(page: Page, mock: MockClient, size: Size): Promise<void> {
   await openSignedIn(page, mock, chat(S_MAIN));
-  const { sheet, open } = sheetOf(page, size);
+  const { sheet, open, first } = sheetOf(page, size);
   const duration = (of: Locator) => of.evaluate((el) => parseFloat(getComputedStyle(el).animationDuration));
   await open();
   await expect(sheet).toBeVisible();
   expect(await duration(sheet)).toBeGreaterThan(0.1);
+  // Its keys are its own once it has the focus, which is a moment after it shows.
+  await expect(first).toBeFocused();
   await page.keyboard.press("Escape");
   await expect(sheet).toHaveCount(0);
   await page.emulateMedia({ reducedMotion: "reduce" });
@@ -554,6 +556,7 @@ export async function dialogsOpenWithoutMotion(page: Page, mock: MockClient, siz
   expect(await duration(sheet)).toBeLessThan(0.001);
   if (size === "phone") return;
   // A menu's panel too.
+  await expect(first).toBeFocused();
   await page.keyboard.press("Escape");
   await expect(sheet).toHaveCount(0);
   await dots(page).click();

@@ -212,7 +212,7 @@ describe("Claude's questions", () => {
     const sent: unknown[] = [];
     setFetch(async (_url, init) => {
       sent.push(JSON.parse(String(init.body)));
-      return json(200, { ok: true });
+      return json(200, { resolved: true });
     });
     const card = show(q);
     await new Promise((r) => setTimeout(r, 420));

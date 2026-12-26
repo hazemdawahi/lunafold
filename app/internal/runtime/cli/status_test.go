@@ -1,0 +1,242 @@
+package cli
+
+import (
+	"bytes"
+	"context"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/hazemdawahi/lunafold/app/internal/contract"
+	"github.com/hazemdawahi/lunafold/app/internal/contract/fakes"
+	"github.com/hazemdawahi/lunafold/app/internal/runtime/config"
+	"github.com/hazemdawahi/lunafold/app/internal/runtime/control"
+	"github.com/hazemdawahi/lunafold/app/internal/runtime/tray"
+	lfsync "github.com/hazemdawahi/lunafold/app/internal/sync"
+)
+
+// pausedUntil reports whether out says that sync is paused for about length from now.
+func pausedUntil(out string, length time.Duration) bool {
+	for back := time.Duration(0); back <= 2*time.Minute; back += time.Minute {
+		if strings.HasSuffix(out, time.Now().Add(length-back).Format("15:04")+".\n") {
+			return strings.HasPrefix(out, "Sync is paused until ")
+		}
+	}
+	return false
+}
+
+// `lunafold status` in words: one line when all is well, else one for each thing that is not, with its reason.
+func TestStatusPrintsFolderReasonAndWarnings(t *testing.T) {
+	now := time.Date(2026, 12, 25, 14, 0, 0, 0, time.UTC)
+	at := func(h, m int) *int64 { ms := time.Date(2026, 12, 25, h, m, 0, 0, time.UTC).UnixMilli(); return &ms }
+	n := func(n int64) *int64 { return &n }
+	fail := func(code contract.ErrorCode) *contract.ErrorBody {
+		return &contract.ErrorBody{Code: code, Message: "a text of the hub"}
+	}
+	guard := "cnf_123"
+	folder := func(sp contract.DaemonSpaceStatus) contract.DaemonStatus {
+		sp.SpaceID, sp.Path = "spc_1", "/Users/sam/dev"
+		return contract.DaemonStatus{Version: "0.1.0", DeviceID: "dev_1", Router: contract.DaemonRouterStatus{Connected: true}, Spaces: []contract.DaemonSpaceStatus{sp}}
+	}
+	with := func(st contract.DaemonStatus, change func(st *contract.DaemonStatus)) contract.DaemonStatus {
+		change(&st)
+		return st
+	}
+	idle, syncing := contract.DaemonSpaceStatus{State: contract.SyncIdle}, contract.DaemonSpaceStatus{State: contract.SyncSyncing}
+	paused := contract.DaemonSpaceStatus{State: contract.SyncPaused, PendingUploads: 7,
+		SyncDetails: contract.SyncDetails{PausedUntil: at(14, 2), PausedReason: contract.SyncPauseUser}}
+	warn := func(code contract.WarningCode, details map[string]any) contract.Warning {
+		details["spaceId"] = "spc_1"
+		return contract.Warning{Code: code, Message: "a text of the file sync", Details: details}
+	}
+	for name, tc := range map[string]struct {
+		st   contract.DaemonStatus
+		want string
+	}{
+		"all is well": {with(folder(idle), func(st *contract.DaemonStatus) { st.Leases = make([]contract.DaemonLease, 1) }),
+			"Connected. ~/dev is in sync. 1 session runs here.\n"},
+		"files wait": {folder(contract.DaemonSpaceStatus{State: contract.SyncSyncing, PendingUploads: 3, SyncDetails: contract.SyncDetails{OldestPendingAt: at(13, 58)}}),
+			"Connected.\n~/dev: 3 files wait to go up, the oldest since 13:58.\n"},
+		"files come":  {folder(contract.DaemonSpaceStatus{State: contract.SyncSyncing, PendingDownloads: 8100}), "Connected.\n~/dev: 8,100 files are coming.\n"},
+		"first look":  {folder(syncing), "Connected.\n~/dev: looking through its files.\n"},
+		"his pause":   {folder(paused), "Connected.\nSync is paused until 14:02. 7 files wait. `lunafold sync resume` ends the pause now.\n"},
+		"folder gone": {folder(contract.DaemonSpaceStatus{State: contract.SyncPausedRootMissing}), "Connected.\nThe folder ~/dev is missing.\n"},
+		"no answer": {folder(contract.DaemonSpaceStatus{State: contract.SyncError, LastError: fail(contract.CodeUnavailable)}),
+			"Connected.\n~/dev: syncing stopped: your hub does not answer. It tries again.\n"},
+		"a refused file, whose name would clear the screen": {folder(contract.DaemonSpaceStatus{State: contract.SyncError, PendingUploads: 2,
+			LastError: fail(contract.CodeInsufficientStorage), SyncDetails: contract.SyncDetails{ProblemCount: n(2), Problems: []contract.SyncProblem{
+				{Path: "data/set.bin", Code: contract.CodeInsufficientStorage, RetryAt: at(14, 10)}, {Path: "a\x1b[2J\nb\u202e", Code: contract.CodeTooLarge}}}}),
+			"Connected. Everything else in ~/dev is in sync.\ndata/set.bin is only here: your hub is full. It tries again at 14:10.\n" +
+				`a\x1b[2J\nb\u202e is only here: too big to sync.` + "\n"},
+		"more than it names": {folder(contract.DaemonSpaceStatus{State: contract.SyncError, PendingUploads: 21, LastError: fail(contract.CodeTooLarge),
+			SyncDetails: contract.SyncDetails{ProblemCount: n(21), Problems: []contract.SyncProblem{{Path: "a", Code: contract.CodeTooLarge}}}}),
+			"Connected. Everything else in ~/dev is in sync.\na is only here: too big to sync.\nAnd 20 more.\n"},
+		"warnings": {with(folder(idle), func(st *contract.DaemonStatus) {
+			st.Warnings = []contract.Warning{warn(contract.WarnInvalidName, map[string]any{"path": "a/con"}),
+				warn(contract.WarnSettingsContainsSecret, map[string]any{"path": "a/.claude/settings.json"}), warn(contract.WarnSettingsContainsSecret, map[string]any{"path": "a/.claude/settings.json"}),
+				{Code: contract.WarnAgentLoginExpiring, Message: "about no folder"}}
+		}), "Connected. Everything else in ~/dev is in sync.\na/con is only here: its name cannot sync. Give it another name.\n1 file waits for your answer in the app.\n"},
+		"a project's file with a password has gone up": {with(folder(idle), func(st *contract.DaemonStatus) {
+			st.Warnings = []contract.Warning{warn(contract.WarnProjectFileSecret, map[string]any{"path": "a/.mcp.json"})}
+		}), "Connected. ~/dev is in sync.\n"},
+		"the disk here is full": {with(folder(contract.DaemonSpaceStatus{State: contract.SyncError, PendingDownloads: 5, LastSyncAt: at(13, 57), LastError: fail(contract.CodeInsufficientStorage)}),
+			func(st *contract.DaemonStatus) {
+				st.Warnings = []contract.Warning{warn(contract.WarnUnsafePath, map[string]any{"path": "a", "rule": "disk_full", "count": 5})}
+			}), "Connected. Last in sync: 13:57.\nThe disk is full: 5 files wait for room.\n"},
+		"a folder here cannot be read": {folder(contract.DaemonSpaceStatus{State: contract.SyncError,
+			LastError: &contract.ErrorBody{Code: contract.CodeInternal, Message: "input/output error", Details: map[string]any{"path": "shop/db"}}}),
+			"Connected.\n~/dev: syncing stopped: shop/db cannot be read. It tries again.\n"},
+		"a refused file, and a hub that does not answer now": {folder(contract.DaemonSpaceStatus{State: contract.SyncError, PendingUploads: 1, LastError: fail(contract.CodeUnavailable),
+			SyncDetails: contract.SyncDetails{ProblemCount: n(1), Problems: []contract.SyncProblem{{Path: "a", Code: contract.CodeTooLarge}}}}),
+			"Connected.\n~/dev: syncing stopped: your hub does not answer. It tries again.\na is only here: too big to sync.\n"},
+		"a delete is held": {with(folder(contract.DaemonSpaceStatus{State: contract.SyncGuardPending}), func(st *contract.DaemonStatus) {
+			st.Guards = []contract.LocalGuard{{SpaceID: "spc_1", Reason: string(contract.GuardServerThreshold), DeleteCount: 120, ConfirmationID: &guard}}
+		}), "Connected.\n~/dev: 120 deletions wait for your answer.\n" +
+			"  `lunafold sync confirm cnf_123` applies the held changes, `lunafold sync reject cnf_123` drops them\n"},
+		"two folders, one paused": {with(folder(idle), func(st *contract.DaemonStatus) {
+			other := paused
+			other.SpaceID, other.Path = "spc_2", "/work/old"
+			st.Spaces = append(st.Spaces, other)
+		}), "Connected. ~/dev is in sync.\n/work/old: sync is paused until 14:02. 7 files wait. `lunafold sync resume` ends the pause now.\n"},
+		"the agent's files": {with(folder(idle), func(st *contract.DaemonStatus) {
+			st.AgentFiles = []contract.NamespaceSyncStatus{{Namespace: "agt_claude", State: contract.SyncError, LastError: fail(contract.CodeUnavailable)},
+				{Namespace: "agt_codex", State: contract.SyncSyncing, PendingDownloads: 3}, {Namespace: "agt_opencode", State: contract.SyncIdle}}
+		}), "Connected. ~/dev is in sync.\nClaude's files: your hub does not answer. It tries again.\nCodex's files: 3 are coming.\n"},
+		"offline": {with(folder(contract.DaemonSpaceStatus{State: contract.SyncError, PendingUploads: 7, LastError: fail(contract.CodeUnavailable)}),
+			func(st *contract.DaemonStatus) { st.Router.Connected = false }), "Not connected. 7 files wait to go up.\n"},
+		"offline since yesterday": {with(folder(contract.DaemonSpaceStatus{State: contract.SyncIdle, LastSyncAt: at(-6, 20)}),
+			func(st *contract.DaemonStatus) { st.Router.Connected = false }), "Not connected. Last in sync: yesterday, 18:20.\n"},
+		"removed": {with(folder(contract.DaemonSpaceStatus{State: contract.SyncError, LastError: fail(contract.CodeUnauthorized)}), func(st *contract.DaemonStatus) {
+			st.Router = contract.DaemonRouterStatus{Stopped: true, LastError: fail(contract.CodeUnauthorized)}
+		}), "This computer was removed from your workspace. Nothing syncs until you set it up again: `npx lunafold init`.\n"},
+		"another one took its place": {contract.DaemonStatus{Router: contract.DaemonRouterStatus{Stopped: true, LastError: fail(contract.ErrorCode(contract.WarnDuplicateInstance))},
+			Spaces: folder(idle).Spaces}, "Another Lunafold is connected as this computer, here or on a copy of it. Nothing syncs here until you stop that one and restart this one: " +
+			"`lunafold daemon stop`, then `lunafold daemon start`.\n"},
+		"too old for the hub": {contract.DaemonStatus{Router: contract.DaemonRouterStatus{Stopped: true, LastError: fail(contract.CodeUnsupportedVersion)},
+			Spaces: folder(idle).Spaces}, "Not connected any more: this Lunafold does not fit your hub. Nothing syncs until you update it: `npx lunafold init`.\n"},
+		"no folder": {contract.DaemonStatus{Router: contract.DaemonRouterStatus{Connected: true}}, "Connected.\nNo folder is linked yet.\n"},
+	} {
+		var out bytes.Buffer
+		(&Env{Stdout: &out, Home: "/Users/sam", Now: func() time.Time { return now }}).printStatus(tc.st)
+		if out.String() != tc.want {
+			t.Errorf("%s:\n%s\nwant:\n%s", name, &out, tc.want)
+		}
+	}
+}
+
+// D-190, D-426: the daemon leaves a folder on a network drive out of its spaces, and the terminal names it beside one that syncs.
+func TestStatusNamesAFolderThatDoesNotSync(t *testing.T) {
+	r := newRig(t, true)
+	id, at := contract.NewID("spc_", time.Now()), filepath.Join(r.home, "nas", "old")
+	file := config.PathsIn(filepath.Join(r.home, ".lunafold")).ConfigFile
+	if err := config.Update(file, func(c *contract.LaptopConfig) error {
+		c.Spaces = append(c.Spaces, contract.LocalSpace{SpaceID: id, Name: "old", Path: at})
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	cfg, _, err := config.Load(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out bytes.Buffer
+	e := &Env{Stdout: &out, Home: r.home}
+	e.printStatus(contract.DaemonStatus{Router: contract.DaemonRouterStatus{Connected: true},
+		Spaces:   []contract.DaemonSpaceStatus{{SpaceID: cfg.Spaces[0].SpaceID, Path: cfg.Spaces[0].Path, State: contract.SyncIdle}},
+		Warnings: []contract.Warning{{Code: contract.WarnUnsafePath, Details: map[string]any{"spaceId": id, "rule": "refused_folder"}}}})
+	want := "Connected. " + e.words().Folder(cfg.Spaces[0].Path) + " is in sync.\nThe folder ~/nas/old does not sync here. `lunafold doctor` says why.\n"
+	if got := filepath.ToSlash(out.String()); got != filepath.ToSlash(want) {
+		t.Errorf("%s\nwant:\n%s", got, want)
+	}
+}
+
+// realDaemon is a daemon with the real file sync over a storage in memory.
+func realDaemon(t *testing.T) (*rig, *control.Client) {
+	t.Helper()
+	r := newRig(t, true)
+	st := fakes.NewStorage("dev_01test", "Mac", nil)
+	r.realSync = func(d contract.SyncDeps) (contract.Syncer, error) {
+		d.Storage = st
+		return lfsync.New(d)
+	}
+	r.startDaemon(t)
+	return r, control.NewClient(config.PathsIn(filepath.Join(r.home, ".lunafold")).Socket)
+}
+
+// onScreen is how long a change may take to reach a screen here: the daemon tells of changes at most every
+// deviceStatusMinIntervalMs, and the rest is for a slow computer. synced is for what the file sync itself has to notice or send.
+const onScreen, synced = (contract.DeviceStatusMinIntervalMs + 5000) * time.Millisecond, 30 * time.Second
+
+func within(t *testing.T, limit time.Duration, what string, says func() bool) {
+	t.Helper()
+	for end := time.Now().Add(limit); !says(); time.Sleep(10 * time.Millisecond) {
+		if time.Now().After(end) {
+			t.Fatalf("%s: not within %v", what, limit)
+		}
+	}
+}
+
+// config.md §3: `status --watch` and the menu bar follow the file sync itself, and a pause ends by itself.
+func TestStatusStreamFollowsSyncChanges(t *testing.T) {
+	r, c := realDaemon(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	e, _, _ := r.env("", "status", "--watch")
+	out := &lockedOut{}
+	e.Stdout = out
+	ended := make(chan struct{})
+	go func() { defer close(ended); Run(ctx, e) }()
+	menus := make(chan tray.Menu, 1000)
+	followed := make(chan struct{})
+	go func() {
+		defer close(followed)
+		tray.Follow(ctx, c, func(m tray.Menu) { menus <- m }, time.Second)
+	}()
+	defer func() { cancel(); <-ended; <-followed }()
+	var menu tray.Menu
+	menuSays := func(says func(tray.Menu) bool) func() bool {
+		return func() bool {
+			for {
+				select {
+				case menu = <-menus:
+				default:
+					return says(menu)
+				}
+			}
+		}
+	}
+	last := func(want string) func() bool {
+		return func() bool {
+			s := strings.Split(strings.TrimSpace(out.String()), "\n\n")
+			return strings.Contains(s[len(s)-1], want)
+		}
+	}
+	within(t, synced, "the folder is in sync", last(filepath.FromSlash("~/work")+" is in sync."))
+	within(t, onScreen, "a menu without news", menuSays(func(m tray.Menu) bool { return m.CanAct && !m.Paused && m.Title == "Lunafold" }))
+
+	if err := tray.Act(ctx, c, "pause"); err != nil {
+		t.Fatal(err)
+	}
+	within(t, onScreen, "the pause", last("Sync is paused until "))
+	within(t, onScreen, "the menu of the pause", menuSays(func(m tray.Menu) bool {
+		return m.Paused && m.Title == "Lunafold (paused)" && m.PauseItem() == "Resume syncing" && len(m.Notes) == 1 && strings.HasPrefix(m.Notes[0], "Paused until ")
+	}))
+	if err := os.WriteFile(filepath.Join(r.home, "work", "notes.md"), []byte("made during the pause"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	within(t, synced, "the file that waits", last(" 1 file waits."))
+
+	// A pause for a moment ends by itself, and the file goes up.
+	if err := c.Pause(ctx, nil, 1500*time.Millisecond); err != nil {
+		t.Fatal(err)
+	}
+	within(t, synced, "the end of the pause", last(filepath.FromSlash("~/work")+" is in sync."))
+	within(t, onScreen, "the menu after it", menuSays(func(m tray.Menu) bool {
+		return !m.Paused && m.PauseItem() == "Pause syncing for 2 hours" && len(m.Notes) == 0
+	}))
+	if text := out.String(); strings.Contains(text, "\n\n\n") {
+		t.Errorf("an empty report:\n%s", text)
+	}
+}

@@ -319,7 +319,8 @@ func TestSyncAFirstCopyIsNoError(t *testing.T) {
 	w, _ := b.router.Welcome()
 	b.router = fakes.NewRouter()
 	b.start()
-	if st := b.s.Status()[0]; st.LastError != nil || b.report().State != contract.SyncIdle {
+	// Nobody knows yet what the folder has to get, so it is not level.
+	if st := b.s.Status()[0]; st.LastError != nil || b.report().State != contract.SyncSyncing {
 		t.Fatalf("before the welcome: %+v, %s", st, b.report().State)
 	}
 	gate := make(chan struct{})

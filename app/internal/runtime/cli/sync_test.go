@@ -1,7 +1,6 @@
 package cli
 
 import (
-	"bytes"
 	"encoding/json"
 	"net/http"
 	"strings"
@@ -171,24 +170,10 @@ func TestSyncConfirmWithAdminToken(t *testing.T) {
 	}
 }
 
-func TestStatusShowsGuardConfirmationIDs(t *testing.T) {
-	var out bytes.Buffer
-	id := "cnf_123"
-	printStatus(&Env{Stdout: &out}, contract.DaemonStatus{Version: "0.1.0", DeviceID: "dev_1", Guards: []contract.LocalGuard{
-		{SpaceID: "spc_1", Reason: string(contract.GuardServerThreshold), DeleteCount: 120, ConfirmationID: &id},
-		{SpaceID: "spc_2", Reason: contract.LocalGuardRootMissing, DeleteCount: 7},
-	}})
-	s := out.String()
-	if !strings.Contains(s, "guard spc_1: server_threshold, 120 deletes held") || !strings.Contains(s, "lunafold sync confirm cnf_123") ||
-		!strings.Contains(s, "lunafold sync reject cnf_123") || strings.Count(s, "sync confirm") != 1 {
-		t.Fatalf("status:\n%s", s)
-	}
-}
-
 func TestHelpListsTerminalCommands(t *testing.T) {
 	r := newRig(t, false)
 	code, _, errOut := r.run(t, "", "help")
-	for _, want := range []string{"lunafold claude [claude args]", "lunafold tray", "lunafold sync flush|pause|resume|rescan [id] | sync confirm|reject <confirmationId>"} {
+	for _, want := range []string{"lunafold claude [claude args]", "lunafold tray", "lunafold sync flush|pause|resume|rescan [id] | sync confirm|reject <confirmationId>", "sync pause --for 30m"} {
 		if code != exitOK || !strings.Contains(errOut, want) {
 			t.Fatalf("help without %q: %d\n%s", want, code, errOut)
 		}

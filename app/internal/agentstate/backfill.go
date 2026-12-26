@@ -87,23 +87,46 @@ func (s *Sync) backfill(ctx context.Context) (more bool, err error) {
 
 // waitingOlder are the older sessions of which scope is to go up, the newest first. The caller holds work.
 func (s *Sync) waitingOlder(scope string) (out []contract.LocalSession) {
-	has := contract.StateSyncMetadata
-	if scope == scopeFull {
-		has = contract.StateSyncPartial
-	}
 	for _, ls := range s.older.list {
-		r := s.st.Sessions[ls.SessionID]
-		if r == nil || !r.Filtered || r.StateSync != has || r.Fenced || s.leftAlone(ls.SessionID) {
-			continue
-		}
-		if _, held := s.leases.Held(ls.SessionID); held {
-			continue // a pass sends it
-		}
-		if _, writer := s.writerEpoch(ls.SessionID); writer {
+		if s.goesUp(ls.SessionID, scope) && !s.leftAlone(ls.SessionID) {
 			out = append(out, ls)
 		}
 	}
 	return out
+}
+
+// goesUp reports whether scope is what the router lacks of the older session sid, and this computer is to send it.
+func (s *Sync) goesUp(sid, scope string) bool {
+	has := contract.StateSyncMetadata
+	if scope == scopeFull {
+		has = contract.StateSyncPartial
+	}
+	r := s.st.Sessions[sid]
+	if r == nil || !r.Filtered || r.StateSync != has || r.Fenced {
+		return false
+	}
+	if _, held := s.leases.Held(sid); held {
+		return false // a pass sends it
+	}
+	_, writer := s.writerEpoch(sid)
+	return writer
+}
+
+// countUp counts the older sessions of which something still goes up, for the status: also one whose step failed, and none
+// that waits for room (tellOlder). The caller holds work.
+func (s *Sync) countUp() {
+	s.mu.Lock()
+	waits := s.older.waits != nil
+	s.mu.Unlock()
+	n := int64(0)
+	for _, ls := range s.older.list {
+		if !waits && s.goesUp(ls.SessionID, scopeResume) || !s.older.noLazy && s.goesUp(ls.SessionID, scopeFull) {
+			n++
+		}
+	}
+	s.mu.Lock()
+	s.older.up = n
+	s.mu.Unlock()
 }
 
 // nextOlder is the session that goes next, and what of it: what is needed to go on of all of them, then their lazy sets.
@@ -116,6 +139,10 @@ func (s *Sync) nextOlder(ctx context.Context) (sid, scope string, err error) {
 	if err := s.ready(); err != nil || !s.indexed {
 		return "", "", err
 	}
+	defer func() {
+		s.countUp()
+		s.tell()
+	}()
 	resume := s.waitingOlder(scopeResume)
 	for asked := false; len(resume) > 0; asked = true {
 		free, known := s.roomFor()
@@ -128,6 +155,7 @@ func (s *Sync) nextOlder(ctx context.Context) (sid, scope string, err error) {
 			}
 		}
 		if asked {
+			s.older.noLazy = true
 			s.tellOlder(ctx, resume, contract.SyncWaiting{For: contract.WaitForRoom})
 			s.setup.hold.Refused(pace.ReasonRoom, s.clock.Now(), time.Time{})
 			return "", "", nil
@@ -139,11 +167,14 @@ func (s *Sync) nextOlder(ctx context.Context) (sid, scope string, err error) {
 		}
 	}
 	s.tellOlder(ctx, nil, contract.SyncWaiting{})
-	for _, ls := range s.waitingOlder(scopeFull) {
+	lazy := s.waitingOlder(scopeFull)
+	s.older.noLazy = false
+	for _, ls := range lazy {
 		if _, bytes := s.sizeOf(ctx, ls.SessionID, contract.StateSetLazy); s.lazyFits(bytes) {
 			return ls.SessionID, scopeFull, nil
 		}
 	}
+	s.older.noLazy = len(lazy) > 0
 	return "", "", nil
 }
 
@@ -188,7 +219,9 @@ func (s *Sync) olderRefused(ctx context.Context, err error) {
 	}
 	s.setup.hold.Refused(reason, now, until)
 	if s.lockOlder(ctx) == nil {
+		s.older.noLazy = reason == pace.ReasonRoom
 		s.tellOlder(ctx, s.waitingOlder(scopeResume), w)
+		s.countUp()
 		s.work.Unlock()
 	}
 }
@@ -216,6 +249,10 @@ func (s *Sync) sendOlder(ctx context.Context, sid, scope string) error {
 	set := contract.StateSetResume
 	if scope == scopeFull {
 		set = contract.StateSetLazy
+	} else if !slices.ContainsFunc(files, func(f contract.StateFile) bool {
+		return f.Class == contract.ClassSession && f.Set == contract.StateSetLazy
+	}) {
+		scope = scopeFull // it has no lazy set, so nothing is left for a second step
 	}
 	if err := s.locked(ctx, sid, func(int64) error {
 		files = slices.DeleteFunc(files, func(f contract.StateFile) bool {

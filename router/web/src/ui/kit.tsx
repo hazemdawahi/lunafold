@@ -117,25 +117,29 @@ export function ActionButton({
   disabled,
   label,
   type = "button",
+  busy: goes = false,
 }: ButtonLook & {
   onClick: () => Promise<unknown> | unknown;
   children: ReactNode;
   disabled?: boolean;
+  /** Its action takes long, and its words say so: they stay, beside the ring. */
+  busy?: boolean;
   label?: string;
   type?: "button" | "submit";
 }) {
-  const [busy, setBusy] = useState(false);
+  const [runs, setRuns] = useState(false);
+  const busy = runs || goes;
   const mounted = useRef(true);
   useEffect(() => () => void (mounted.current = false), []);
   const run = async () => {
     if (busy) return;
-    setBusy(true);
+    setRuns(true);
     try {
       await onClick();
     } catch (e) {
       reportError(e);
     } finally {
-      if (mounted.current) setBusy(false);
+      if (mounted.current) setRuns(false);
     }
   };
   const look = variant == null && size == null && block == null && className != null ? className : buttonClass({ variant, size, block, className });
@@ -147,15 +151,15 @@ export function ActionButton({
       aria-disabled={busy || undefined}
       aria-busy={busy}
       aria-label={label}
-      data-ring={busy || undefined}
-      style={busy ? { opacity: 0.7, cursor: "default" } : undefined}
+      data-ring={(busy && !goes) || undefined}
+      style={busy ? { opacity: goes ? 1 : 0.7, cursor: "default" } : undefined}
       onClick={(e) => {
         // Not a second run, and not the form's submit either.
         if (busy) e.preventDefault();
         else void run();
       }}
     >
-      {busy ? <Spinner label="Working" /> : null}
+      {goes ? <span aria-hidden="true" className="spinner shrink-0" /> : busy ? <Spinner label="Working" /> : null}
       {children}
     </button>
   );

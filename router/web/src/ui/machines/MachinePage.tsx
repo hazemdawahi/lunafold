@@ -11,13 +11,14 @@ import { projectName, projectOf, useProjects, type ProjectView } from "../../sta
 import type { PowerButton } from "../../state/serverPower.ts";
 import { sessionTitle, sortedSessions } from "../../state/sessions.ts";
 import { useStore } from "../../state/store.ts";
+import { heldBack, heldWords, isFileWarning, loneFiles, syncSentence } from "../../state/syncWords.ts";
 import { usePlacedWarnings } from "../../state/warnings.ts";
 import { signInWords, sinceWords } from "../../state/words.ts";
 import { notSetUpWords } from "../../state/startWords.ts";
-import { SOON, useJoined } from "../home/motion.tsx";
+import { SOON, useJoined, useSlide } from "../home/motion.tsx";
 import { COVER, ROW } from "../home/Tree.tsx";
 import { goesOn, nowWords } from "../home/words.ts";
-import { useNow, useSettled } from "../hooks.ts";
+import { useNow, useOffline, useSettled } from "../hooks.ts";
 import { Button, buttonClass, Field, Input, Modal, ModalActions, useModalClose } from "../kit.tsx";
 import { inOrder } from "../projects/nowWords.ts";
 import { useSteady } from "../projects/steady.ts";
@@ -25,6 +26,7 @@ import { href, navigate } from "../router.ts";
 import { EmptyState } from "../shared/EmptyState.tsx";
 import { Sentence, SlowLine } from "../shared/Lines.tsx";
 import { Loaded } from "../shared/Loaded.tsx";
+import { LoneFiles } from "../shared/LoneFiles.tsx";
 import { machineIcon } from "../shared/machineIcon.ts";
 import { Notices } from "../shared/Notices.tsx";
 import { LINK, Page } from "../shared/Page.tsx";
@@ -32,7 +34,7 @@ import { Disc, QUIET_TEXT, Rows, UnderRows, useRowPage, WordButton } from "../sh
 import { Section } from "../shared/Section.tsx";
 import { agentWords } from "./agentWords.ts";
 import { FactGrid } from "./FactGrid.tsx";
-import { factsOf, syncWords } from "./facts.ts";
+import { factsOf } from "./facts.ts";
 import { todayFacts } from "./limits.ts";
 import { GpuLine } from "./GpuLine.tsx";
 import { addNow, addOf, countedByMachine, nowOf, powerNow, workByMachine } from "./now.ts";
@@ -219,8 +221,8 @@ function PowerNotes({ control }: { control: PowerControl }) {
   );
 }
 
-/** What it does now, since when, and its power. `work` is what a stop would cut. */
-function Head({ m, counted, work, control, now }: { m: Machine; counted: readonly SessionSummary[]; work: readonly SessionSummary[]; control: PowerControl | null; now: number }) {
+/** What it does now, since when, its power, and how far its files are (`sync`). `work` is what a stop would cut. */
+function Head({ m, sync, counted, work, control, now }: { m: Machine; sync: string | null; counted: readonly SessionSummary[]; work: readonly SessionSummary[]; control: PowerControl | null; now: number }) {
   const add = addOf(m, useAdds());
   const does = add ? addNow(add) : powerNow(nowOf(m, counted, now), m, control?.card.line);
   // While it is on, what it works on says more than its power does.
@@ -234,7 +236,6 @@ function Head({ m, counted, work, control, now }: { m: Machine; counted: readonl
     s?.lastError ? startErrorWords(s.lastError) : "",
     m.state === "online" && s?.startedAt ? `On ${sinceWords(s.startedAt, now)}.` : "",
     s?.alwaysOn && setUp && !m.power ? "It is always on: Lunafold does not start or stop it." : "",
-    syncWords(m) ? `${syncWords(m)}.` : "",
   ].filter(Boolean);
   return (
     <section data-slot="machine-card" aria-label={escapeRemote(m.name)} className="flex flex-col gap-4 sm:flex-row sm:items-center">
@@ -253,6 +254,12 @@ function Head({ m, counted, work, control, now }: { m: Machine; counted: readonl
           </div>
           {more.length > 0 ? <p className={cn(QUIET_TEXT, "mt-0.5")}>{more.join(" ")}</p> : null}
           {control?.card.note ? <PowerNotes control={control} /> : null}
+          {sync !== null ? (
+            // Empty while nobody knows it: the line comes to its place.
+            <p data-slot="machine-sync" className={cn(QUIET_TEXT, "mt-0.5 min-h-[1lh] tabular-nums [overflow-wrap:anywhere]")}>
+              <Sentence text={sync} />
+            </p>
+          ) : null}
         </div>
       </div>
       {control ? <OwnPower m={m} control={control} /> : <Power m={m} work={work} />}
@@ -290,10 +297,12 @@ function SessionLine({ s, machines, project, now }: { s: SessionSummary; machine
 /** All of its page under the title. */
 function Whole({ m, status, onRemoving }: { m: Machine; status: DeploymentStatus; onRemoving: () => void }) {
   const stale = useStore(app, (s) => s.stale);
+  const away = useOffline();
   const sessions = useStore(app, (s) => s.sessions);
   const machines = useMachines();
   const projects = useProjects();
   const now = useNow();
+  const under = useSlide<HTMLDivElement>();
   const warnings = usePlacedWarnings(now);
   const [open, setOpen] = useState<"rename" | "remove" | null>(null);
   const values = useServerValues(m);
@@ -302,7 +311,12 @@ function Whole({ m, status, onRemoving }: { m: Machine; status: DeploymentStatus
   const all = useMemo(() => sortedSessions(sessions), [sessions]);
   const [counted, work] = useMemo(() => [countedByMachine(all, machines), workByMachine(all, machines)], [all, machines]);
   const { server: s, device: d } = m;
-  const mine = (group: "line" | "tools") => warnings.filter((w) => w.place.at === "machine" && w.place.id === m.id && w.place.group === group);
+  const mine = (group: "line" | "tools") => warnings.filter((w) => w.place.at === "machine" && w.place.id === m.id && w.place.group === group && !isFileWarning(w));
+  const lone = loneFiles(m, warnings, now, true);
+  const held = heldWords(m, warnings);
+  // What the hub said before it went away is no word about now. The line keeps its place until there is one.
+  const says = stale || away ? null : syncSentence(d?.fileSync, { spaces: status.spaces, ...heldBack(m, warnings), now });
+  const sync = d?.fileSync ? (says ?? "") : null;
   // What needs the owner first, then what works or waits, then what was done last; each row where it was seen.
   const here = inOrder(
     all.filter((x) => machineOf(x, machines)?.id === m.id),
@@ -318,7 +332,7 @@ function Whole({ m, status, onRemoving }: { m: Machine; status: DeploymentStatus
   const close = () => setOpen(null);
   return (
     <>
-      <Head m={m} counted={counted.get(m.id) ?? []} work={work.get(m.id) ?? []} control={control} now={now} />
+      <Head m={m} sync={sync} counted={counted.get(m.id) ?? []} work={work.get(m.id) ?? []} control={control} now={now} />
       {help ? (
         // A server that setup made and that never got its key: a plain re-run leaves it alone, and only recovery mints a
         // device or an enrollment code for one (setup bootstrap.ts). One that an add brings in is not in this state.
@@ -326,62 +340,65 @@ function Whole({ m, status, onRemoving }: { m: Machine; status: DeploymentStatus
           <Sentence text={[help.line, help.help].filter(Boolean).join(" ")} />
         </p>
       ) : null}
-      <Notices warnings={mine("line")} />
-      <GpuLine m={m} control={control} />
-      <FactGrid facts={facts} />
-      {shown.length > 0 ? (
-        <Section title="Sessions here" slot="machine-sessions">
-          <Rows>
-            {shown.map((x) => (
-              <SessionLine key={x.sessionId} s={x} machines={machines} project={projectOf(x, projects)} now={now} />
-            ))}
-          </Rows>
-        </Section>
-      ) : null}
-      {agents.length + tools.length > 0 || d ? (
-        <UnderRows className={cn("flex flex-col", PARTS)}>
-          {agents.length + tools.length > 0 ? (
-            <Section title="Agents and tools" slot="machine-agents" className="gap-3">
-              <div className="flex flex-col gap-3.5">
-                {agents.map(({ a, words }) => (
-                  <div key={a.agent} data-slot="agent" className="flex flex-wrap items-baseline gap-x-2.5">
-                    <RemoteText className="type-row font-medium" text={words.name} />
-                    {a.cliVersion ? <RemoteText className={QUIET_TEXT} text={a.cliVersion} /> : null}
-                    <span className="w-full type-quiet text-muted-foreground">
-                      <Sentence text={`${words.line}.`} className={words.out ? "text-destructive" : undefined} />
-                      {a.state && a.state !== "ready" && a.agent !== FIRST_AGENT ? (
-                        <>
-                          {" "}
-                          <a href={agentHref(a.agent)} className={LINK}>
-                            {a.state === "sign_in" ? "Sign in" : "See more"}
-                          </a>
-                        </>
-                      ) : words.out ? (
-                        <Sentence text={` ${signInWords(m, a.agent)}.`} />
-                      ) : null}
-                    </span>
-                  </div>
-                ))}
-                <Notices warnings={tools} />
-              </div>
-            </Section>
-          ) : null}
-          <ValuesRow m={m} sessions={all} view={values.view} reload={values.reload} />
-          {/* Not over the copy of last time: what is above it (its agents, its values) comes with the hub's answer, and would push it down. */}
-          {d ? (
-            <Loaded loading={stale || values.coming} skeleton={null}>
-              <div data-slot="machine-actions" className="flex flex-wrap gap-2">
-                <Button variant="outline" onClick={() => setOpen("rename")}>
-                  Rename
-                </Button>
-                <Button variant="danger" onClick={() => setOpen("remove")}>
-                  {m.kind === "server" ? "Remove this server" : "Remove this computer"}
-                </Button>
-              </div>
-            </Loaded>
-          ) : null}
-        </UnderRows>
-      ) : null}
+      <LoneFiles {...lone} held={held} coming={stale ? d?.fileSync?.problemCount : 0} />
+      <div ref={under} className={cn("flex min-w-0 flex-col", PARTS)}>
+        <Notices warnings={mine("line")} />
+        <GpuLine m={m} control={control} />
+        <FactGrid facts={facts} />
+        {shown.length > 0 ? (
+          <Section title="Sessions here" slot="machine-sessions">
+            <Rows>
+              {shown.map((x) => (
+                <SessionLine key={x.sessionId} s={x} machines={machines} project={projectOf(x, projects)} now={now} />
+              ))}
+            </Rows>
+          </Section>
+        ) : null}
+        {agents.length + tools.length > 0 || d ? (
+          <UnderRows className={cn("flex flex-col", PARTS)}>
+            {agents.length + tools.length > 0 ? (
+              <Section title="Agents and tools" slot="machine-agents" className="gap-3">
+                <div className="flex flex-col gap-3.5">
+                  {agents.map(({ a, words }) => (
+                    <div key={a.agent} data-slot="agent" className="flex flex-wrap items-baseline gap-x-2.5">
+                      <RemoteText className="type-row font-medium" text={words.name} />
+                      {a.cliVersion ? <RemoteText className={QUIET_TEXT} text={a.cliVersion} /> : null}
+                      <span className="w-full type-quiet text-muted-foreground">
+                        <Sentence text={`${words.line}.`} className={words.out ? "text-destructive" : undefined} />
+                        {a.state && a.state !== "ready" && a.agent !== FIRST_AGENT ? (
+                          <>
+                            {" "}
+                            <a href={agentHref(a.agent)} className={LINK}>
+                              {a.state === "sign_in" ? "Sign in" : "See more"}
+                            </a>
+                          </>
+                        ) : words.out ? (
+                          <Sentence text={` ${signInWords(m, a.agent)}.`} />
+                        ) : null}
+                      </span>
+                    </div>
+                  ))}
+                  <Notices warnings={tools} />
+                </div>
+              </Section>
+            ) : null}
+            <ValuesRow m={m} sessions={all} view={values.view} reload={values.reload} />
+            {/* Not over the copy of last time: what is above it (its agents, its values) comes with the hub's answer, and would push it down. */}
+            {d ? (
+              <Loaded loading={stale || values.coming} skeleton={null}>
+                <div data-slot="machine-actions" className="flex flex-wrap gap-2">
+                  <Button variant="outline" onClick={() => setOpen("rename")}>
+                    Rename
+                  </Button>
+                  <Button variant="danger" onClick={() => setOpen("remove")}>
+                    {m.kind === "server" ? "Remove this server" : "Remove this computer"}
+                  </Button>
+                </div>
+              </Loaded>
+            ) : null}
+          </UnderRows>
+        ) : null}
+      </div>
       {open === "rename" && d ? (
         <Modal title={m.kind === "server" ? "Rename this server" : "Rename this computer"} onClose={close}>
           <RenameForm d={d} />

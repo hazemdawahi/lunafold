@@ -415,6 +415,7 @@
       "unevaluatedProperties": false
     },
     "NamespaceSyncStatus": {
+      "$ref": "common.json#/$defs/SyncDetails",
       "type": "object",
       "required": ["namespace", "appliedSeq", "pendingUploads", "pendingDownloads", "lastError"],
       "properties": {
@@ -423,7 +424,9 @@
         "pendingUploads": { "$ref": "common.json#/$defs/Count" },
         "pendingDownloads": { "$ref": "common.json#/$defs/Count" },
         "lastError": { "anyOf": [ { "$ref": "common.json#/$defs/ErrorBody" }, { "type": "null" } ] },
-        "waiting": { "$ref": "common.json#/$defs/SyncWaiting", "description": "absent when nothing waits" }
+        "waiting": { "$ref": "common.json#/$defs/SyncWaiting", "description": "absent when nothing waits" },
+        "state": { "$ref": "config.json#/$defs/SyncState", "description": "absent from a device of before D-680" },
+        "lastSyncAt": { "$ref": "common.json#/$defs/TimestampMs", "description": "the last moment it was connected and level" }
       },
       "unevaluatedProperties": false
     },
@@ -876,7 +879,8 @@
         "type": { "const": "session.cancel" },
         "sessionId": { "$ref": "common.json#/$defs/SessionId" },
         "epoch": { "type": "integer", "minimum": 1 },
-        "reason": { "enum": ["owner", "bring_back", "mode_change"] }
+        "reason": { "enum": ["owner", "bring_back", "mode_change"] },
+        "turnId": { "$ref": "common.json#/$defs/TurnId", "description": "only this reply is meant; absent: the one that runs" }
       },
       "unevaluatedProperties": false
     },

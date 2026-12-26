@@ -57,6 +57,7 @@ func (e *engine) scanAndUpload(ctx context.Context, full bool, dirty []string, k
 		}
 	}
 	e.noteUnsent(out, changes)
+	e.noteOwed(out, changes)
 	e.syncOwnerLocks(ctx, out)
 	back := e.takeBack(ctx, out)
 	if err = e.upload(ctx, e.takeFirst(out, changes), kind); err == nil {
@@ -68,6 +69,7 @@ func (e *engine) scanAndUpload(ctx context.Context, full bool, dirty []string, k
 			delete(e.unreadRules, dir) // gone, and its files are deletes
 		}
 	}
+	e.endWarnings()
 	if full {
 		if err == nil {
 			e.dropFormer()
@@ -90,6 +92,7 @@ func (e *engine) scanAndUpload(ctx context.Context, full bool, dirty []string, k
 // them. What it did not look at waits on, and so does what the watcher named (dirty) in a folder that out leaves alone.
 func (e *engine) noteWaiting(out *scanOut, dirty []string) {
 	e.pending = slices.DeleteFunc(e.pending, func(c change) bool { return out.covers(c.path) })
+	e.behindNew = true
 	for _, waits := range []map[string]bool{e.left, e.busy} {
 		maps.DeleteFunc(waits, func(p string, _ bool) bool { return out.covers(p) })
 	}
@@ -145,12 +148,12 @@ func (e *engine) upload(ctx context.Context, changes []change, kind stepKind) er
 		maps.DeleteFunc(e.wentUp, func(_ string, at time.Time) bool { return e.clock().Now().Sub(at) >= busyFileSync })
 	}
 	ready, waiting := e.filter(changes, kind)
-	e.pending = append(e.pending, waiting...)
+	e.putBack(waiting...)
 	if len(ready) == 0 {
 		return e.sendFirst(ctx, kind)
 	}
 	if !e.welcomed() {
-		e.pending = append(e.pending, ready...)
+		e.putBack(ready...)
 		e.welcomeScan = true
 		return errNoWelcome
 	}
@@ -162,10 +165,11 @@ func (e *engine) upload(ctx context.Context, changes []change, kind stepKind) er
 	if e.metaDirty && namesMove(ready) {
 		e.persist() // a new project whose bare folder goes up now is still one after a kill (noteInside)
 	}
+	e.publish() // before the first byte moves
 	for i, g := range groups {
 		if err := e.commitBatch(ctx, g.changes, g.guard, kind); err != nil {
 			for _, rest := range groups[i+1:] {
-				e.pending = append(e.pending, rest.changes...)
+				e.putBack(rest.changes...)
 			}
 			return err
 		}
@@ -182,6 +186,7 @@ type refusal struct {
 
 func (e *engine) warnRefused(p, rule string) {
 	e.hold(p)
+	e.paid(p)
 	e.warn(contract.WarnInvalidName, p, "the router refused this path", map[string]any{"path": p, "rule": rule})
 }
 
@@ -221,6 +226,9 @@ func (e *engine) filter(changes []change, kind stepKind) (ready, waiting []chang
 			if !ok {
 				locked = e.indexLocked(g)
 				gitLocked[g] = locked
+				if locked {
+					e.noteGitWait(g)
+				}
 			}
 			if locked {
 				waiting = append(waiting, c)
@@ -229,12 +237,14 @@ func (e *engine) filter(changes []change, kind stepKind) (ready, waiting []chang
 			}
 			if e.emptied(c) {
 				e.sent(c.path) // without text there is nothing to lose
+				e.paid(c.path)
 				continue
 			}
 		}
 		if c.op == contract.OpPut && c.kind == contract.EntryFile && !e.secretsOK(c) {
 			if !e.left[c.path] { // else it only changed since the scan
 				e.hold(c.path)
+				e.paid(c.path) // a warning names it, and it may stay for good
 			}
 			continue
 		}
@@ -429,7 +439,7 @@ func (e *engine) plan(ready []change, guard bool) []commitGroup {
 			c.op == contract.OpDelete && c.counted == 0 && aboveAny(c.path, guarded):
 			// Puts under a guarded delete, and directory deletes above one, wait for the decision.
 			e.hold(c.path)
-			e.pending = append(e.pending, c)
+			e.putBack(c)
 		case e.flushFirst(c.path), len(e.first) > 0 && c.turn < 0:
 			first = append(first, c)
 		default:
@@ -612,21 +622,23 @@ func (e *engine) commitBatch(ctx context.Context, batch []change, guard bool, ki
 	batch = e.stillIncluded(batch)
 	for round := 0; len(batch) > 0; round++ {
 		if round == maxCommitRounds {
-			e.pending = append(e.pending, batch...)
+			e.putBack(batch...)
 			err := contract.NewError(contract.CodeInternal, "sync: a commit kept failing after its errors were handled")
 			err.Retryable = false // no resend after the backoff: the next local change or rescan tries again
+			e.refuse(err, batch)
 			return err
 		}
 		var err error
 		if batch, err = e.uploadBlobs(ctx, batch); err != nil {
-			e.pending = append(e.pending, batch...)
+			e.putBack(batch...)
+			e.refuse(err, batch)
 			return err
 		}
 		if batch = e.stillIncluded(batch); len(batch) == 0 {
 			return nil
 		}
 		if e.leaseLostPending(batch) {
-			e.pending = append(e.pending, batch...)
+			e.putBack(batch...)
 			return errLeaseLostPending
 		}
 		res, err := e.commit(ctx, batch, guard)
@@ -635,20 +647,24 @@ func (e *engine) commitBatch(ctx context.Context, batch []change, guard bool, ki
 			if namesMove(batch) {
 				e.persist() // the round can go on for minutes: killed in it, this device still knows where they are now
 			}
+			e.publish()
 			return nil
 		}
 		if contract.IsCode(err, contract.CodeTooLarge) && len(batch) > 1 {
 			half := cmp.Or(firstTurns(batch), len(batch)/2)
 			if err := e.commitBatch(ctx, batch[:half], guard, kind); err != nil {
-				e.pending = append(e.pending, batch[half:]...)
+				e.putBack(batch[half:]...)
 				return err
 			}
 			batch = batch[half:]
 			continue
 		}
+		n := len(e.pending)
 		next, ferr := e.commitFailed(ctx, batch, err, kind)
+		e.settled(batch, slices.Concat(e.pending[n:], next))
 		if ferr != nil {
-			e.pending = append(e.pending, next...)
+			e.putBack(next...)
+			e.refuse(ferr, next)
 			return ferr
 		}
 		batch = next
@@ -671,7 +687,9 @@ func (e *engine) stillIncluded(batch []change) []change {
 	}
 	return slices.DeleteFunc(slices.Clone(batch), func(c change) bool {
 		if g, _, _ := gitDirOf(c.path); waits[g] && (c.op == contract.OpDelete || gitMeta(c.path)) {
-			e.heldUp[c.path] = c.op != contract.OpDelete
+			if e.heldUp[c.path] = c.op != contract.OpDelete; !e.heldUp[c.path] {
+				e.paid(c.path) // it goes with the file that is held, which counts
+			}
 			return true
 		}
 		if c.op == contract.OpDelete && !e.fs.windows {
@@ -681,7 +699,11 @@ func (e *engine) stillIncluded(batch []change) []change {
 		if c.op == contract.OpDelete {
 			return d.excluded && e.rulesUnread(parentOf(c.path)) // whether the owner keeps it here is not known now
 		}
-		return d.excluded && !(r != nil && e.rules.overrideEntry(d, r.NSO))
+		stays := d.excluded && !(r != nil && e.rules.overrideEntry(d, r.NSO))
+		if stays {
+			e.paid(c.path)
+		}
+		return stays
 	})
 }
 
@@ -776,8 +798,10 @@ func (e *engine) answered(rec contract.ChangeRecord) {
 func (e *engine) committed(batch []change, res contract.CommitResult) {
 	counted := e.guardDeletes(batch, e.movePuts)
 	self := e.deviceID()
+	whole := true // nothing of the commit is still to come from the router
 	for i, c := range batch {
-		if c.keeps != "" {
+		e.paid(c.path)
+		if whole = whole && c.keeps == "" && !(i < len(res.Results) && res.Results[i].Kept != nil); c.keeps != "" {
 			e.warnBranch(c.path, c.conflictOf.Path, c.conflictOf.DeviceName)
 			continue // the pull brings it, once its objects are here
 		}
@@ -820,6 +844,7 @@ func (e *engine) committed(batch []change, res contract.CommitResult) {
 		}
 		delete(e.meta.ConflictOf, c.path)
 		delete(e.refused, c.path)
+		delete(e.urgentLater, c.path) // what it waited for is over
 		if isRuleFile(c.path) {
 			if own, kept := e.meta.OwnRules[c.path]; kept && c.contentID() != own.Next { // a chmod accepts nothing
 				e.dropOwnRule(c.path)
@@ -832,6 +857,11 @@ func (e *engine) committed(batch []change, res contract.CommitResult) {
 		e.meta.DeleteMarks = append(e.meta.DeleteMarks, deleteMark{At: e.s.id.now().UnixMilli(), Count: counted})
 	}
 	e.metaDirty = true
+	e.mu.Lock()
+	if whole && res.Seq == e.known+1 {
+		e.known++
+	}
+	e.mu.Unlock()
 	e.noteHead(res.Seq)
 }
 
@@ -922,7 +952,7 @@ func (e *engine) commitFailed(ctx context.Context, batch []change, err error, ki
 			case blocked && kind == stepFlush && c.op == contract.OpPut && !inGit(c.path):
 				e.flushConflictCopy(c)
 			case blocked:
-				e.pending = append(e.pending, c)
+				e.putBack(c)
 			}
 			return blocked
 		})

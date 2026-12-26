@@ -173,7 +173,7 @@ func (e *engine) flushConflictCopy(c change) {
 	cp, err := e.conflictCopyLocal(c.path)
 	if err != nil {
 		e.log.Warn("conflict copy of a locked path", "path", c.path, "err", err)
-		e.pending = append(e.pending, c)
+		e.putBack(c)
 		return
 	}
 	if r := e.recs[c.path]; r != nil && r.remote() {

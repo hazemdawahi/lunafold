@@ -260,7 +260,7 @@ func TestAFullHubIsNoFullDisk(t *testing.T) {
 	}
 }
 
-// A folder of which only first copies wait is not syncing; what waits is told apart (state.md §2.5).
+// A folder of which only first copies wait is not syncing; what waits is told apart (state.md §2.5). The file sync says so.
 func TestWaitingIsNotSyncing(t *testing.T) {
 	sy := &roomSyncer{}
 	h := newHarness(t, func(d *Deps) {
@@ -273,7 +273,7 @@ func TestWaitingIsNotSyncing(t *testing.T) {
 		w        *contract.SyncWaiting
 		want     contract.SyncState
 	}{{12, 0, w, contract.SyncIdle}, {12, 1, w, contract.SyncSyncing}, {1, 0, nil, contract.SyncSyncing}, {0, 0, nil, contract.SyncIdle}} {
-		sy.status.Store(&contract.NamespaceSyncStatus{Namespace: spaceID, PendingUploads: tc.up, PendingDownloads: tc.down, Waiting: tc.w})
+		sy.status.Store(&contract.NamespaceSyncStatus{Namespace: spaceID, State: tc.want, PendingUploads: tc.up, PendingDownloads: tc.down, Waiting: tc.w})
 		st := h.e.SpaceStatus()
 		if len(st) != 1 || st[0].State != tc.want || st[0].Waiting != tc.w || st[0].PendingUploads != tc.up {
 			t.Errorf("%d up, %d down: %+v", tc.up, tc.down, st)

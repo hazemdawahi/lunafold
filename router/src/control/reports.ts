@@ -3,6 +3,7 @@
 import {
   AGENT_PROBLEMS,
   DEFAULTS,
+  ERROR_CODES,
   WARNING_CODES,
   type AgentAuthStatus,
   type AgentModeName,
@@ -11,23 +12,29 @@ import {
   type AuthKind,
   type Bytes,
   type Device,
+  type ErrorCode,
   type GpuReport,
   type GpuState,
   type Hardware,
   type HardwareGpu,
   type JsonObject,
   type ListeningPort,
+  type NamespaceSyncStatus,
   type PowerAdopted,
   type PowerReport,
   type RestoreCount,
   type RestoreReport,
   type RestoreState,
+  type SyncPauseReason,
+  type SyncProblem,
+  type SyncState,
   type SyncWaiting,
   type Warning,
   type WarningCode,
 } from "../../../contracts/ts/src/index.ts";
 import { validatePath } from "../../../contracts/ts/src/files-service.ts";
 import { canonicalJson, isRecord, utf8Bytes } from "../lib/json.ts";
+import { NS_ID } from "./files/engine.ts";
 import { takePower, takePowers } from "./power/checks.ts";
 
 export interface Report {
@@ -47,6 +54,33 @@ export interface Report {
   gpu?: GpuReport;
   /** Of a server: what its programs listen on (stream.md §7.8); absent when it does not say. */
   ports?: ListeningPort[];
+}
+
+/** How the files of a device stood in its newest report, and when that came. */
+export interface SyncReport {
+  at: number;
+  namespaces: NsReport[];
+}
+
+/** One namespace of it (config.md §3). */
+export interface NsReport {
+  ns: string;
+  applied: number;
+  /** The hub's own count of the namespace's changes when the report came (D-682). */
+  changes: number;
+  up: number;
+  down: number;
+  /** Absent from a device of before D-680: its report proves nothing. */
+  state?: SyncState;
+  errorCode?: ErrorCode;
+  oldestUpAt?: number;
+  lastSyncAt?: number;
+  pausedUntil?: number;
+  pausedReason?: SyncPauseReason;
+  /** First copies wait there for room or for the day. */
+  waits?: true;
+  problems?: SyncProblem[];
+  problemCount?: number;
 }
 
 /** For each field its check: the value to keep, or undefined for a wrong one. A new field is one line in its table. */
@@ -175,12 +209,16 @@ function warnings(v: unknown): Warning[] | undefined {
 
 const count = whole(0, Number.MAX_SAFE_INTEGER);
 const WAITING: Checks<SyncWaiting> = { bytes: count, files: count, for: (v) => (v === "room" || v === "day" ? v : undefined), until: count };
+const namespacesOf = (sync: unknown) => (isRecord(sync) && Array.isArray(sync["namespaces"]) ? sync["namespaces"].filter(isRecord) : []);
+function waitOf(n: Record<string, unknown>): SyncWaiting | undefined {
+  const { bytes, files, for: why, until } = isRecord(n["waiting"]) ? take(n["waiting"], WAITING) : {};
+  if (bytes === undefined || files === undefined || why === undefined || files === 0) return undefined;
+  return { bytes, files, for: why, ...(until !== undefined && { until }) };
+}
 /** Room stands before the day: a new day ends only the second (files-api.md §14.1). */
 function waiting(sync: unknown): SyncWaiting | undefined {
-  const list = isRecord(sync) && Array.isArray(sync["namespaces"]) ? sync["namespaces"].filter(isRecord).map((n) => n["waiting"]) : [];
   let all: SyncWaiting | undefined;
-  for (const { bytes, files, for: why, until } of list.filter(isRecord).map((w) => take(w, WAITING))) {
-    if (bytes === undefined || files === undefined || why === undefined || files === 0) continue;
+  for (const { bytes, files, for: why, until } of namespacesOf(sync).map(waitOf).filter((w) => w !== undefined)) {
     all ??= { bytes: 0, files: 0, for: "day" };
     all.bytes += bytes;
     all.files += files;
@@ -218,10 +256,6 @@ const RESTORE: Checks<RestoreReport> = {
 };
 const restore = (v: unknown) => exact(v, RESTORE, ["state"]);
 
-/** Whether a `device.status` says something else of its server's ports than the last one. */
-export const portsMoved = (status: unknown, last: Report | null | undefined): boolean =>
-  isRecord(status) && canonicalJson(ports(status["ports"]) ?? null) !== canonicalJson(last?.ports ?? null);
-
 const REPORT: Checks<Omit<Report, "waiting" | "restoredAt">> = { hardware, diskFreeBytes: whole(0, DEFAULTS.hardwareBytesMax), warnings, power: takePower, powers: takePowers, gpu: takeGpu, restore, ports };
 
 /**
@@ -241,6 +275,79 @@ export function takeReport(status: Record<string, unknown>, last?: Report | null
   if (status["restore"] === undefined && last?.restoredAt !== undefined && at < last.restoredAt + DEFAULTS.restoredShownMs) report.restore = last.restore;
   if (report.restore?.state === "everything") report.restoredAt = last?.restoredAt ?? at;
   return report;
+}
+
+const SYNC_STATES: readonly SyncState[] = ["idle", "syncing", "paused", "paused_root_missing", "guard_pending", "error"];
+/** One that a newer device knows and this hub does not is an error all the same. */
+const errorCode = (v: unknown): ErrorCode | undefined => (typeof v === "string" ? (Object.hasOwn(ERROR_CODES, v) ? (v as ErrorCode) : "internal") : undefined);
+const PROBLEM: Checks<SyncProblem> = { path: (v) => (typeof v === "string" && v !== "" && v.length <= 1024 ? v : undefined), code: errorCode, since: count, retryAt: count };
+const NAMESPACE: Checks<Omit<NamespaceSyncStatus, "namespace" | "lastError" | "waiting">> = {
+  appliedSeq: count,
+  pendingUploads: count,
+  pendingDownloads: count,
+  state: (v) => SYNC_STATES.find((s) => s === v),
+  oldestPendingAt: count,
+  lastSyncAt: count,
+  pausedUntil: count,
+  pausedReason: (v) => (v === "user" || v === "space_too_large" ? v : undefined),
+  problems: (v) => {
+    const right = (Array.isArray(v) ? v : []).filter(isRecord).map((p) => take(p, PROBLEM)).filter((p): p is SyncProblem => p.path !== undefined && p.code !== undefined && p.since !== undefined);
+    return right.length > 0 ? right.slice(0, DEFAULTS.syncProblemsMax) : undefined;
+  },
+  problemCount: whole(1, Number.MAX_SAFE_INTEGER),
+};
+
+/**
+ * How the files stand in a `device.status` (config.md §3). `position` is the hub's own of a namespace, now. A wrong field is
+ * left out; a namespace with a wrong count or position has no state either, so nobody takes it for level.
+ */
+export function takeSync(sync: unknown, position: (ns: string) => { head_seq: number; changes: number } | null, at: number): SyncReport {
+  const namespaces: NsReport[] = [];
+  for (const n of namespacesOf(sync)) {
+    const ns = n["namespace"];
+    if (typeof ns !== "string" || !NS_ID.test(ns) || namespaces.some((x) => x.ns === ns)) continue;
+    const { appliedSeq, pendingUploads, pendingDownloads, state, oldestPendingAt, problems, problemCount, pausedUntil, pausedReason, lastSyncAt } = take(n, NAMESPACE);
+    const hub = position(ns);
+    const whole = appliedSeq !== undefined && pendingUploads !== undefined && pendingDownloads !== undefined;
+    const error = isRecord(n["lastError"]) ? errorCode(n["lastError"]["code"]) : undefined;
+    const why = pausedReason ?? (pausedUntil !== undefined ? "user" : undefined);
+    namespaces.push({
+      ns,
+      applied: appliedSeq ?? hub?.head_seq ?? 0,
+      changes: hub?.changes ?? 0,
+      up: pendingUploads ?? 0,
+      down: pendingDownloads ?? 0,
+      ...(whole && state !== undefined && { state }),
+      ...(error !== undefined && { errorCode: error }),
+      ...(oldestPendingAt !== undefined && { oldestUpAt: oldestPendingAt }),
+      ...(lastSyncAt !== undefined && { lastSyncAt }),
+      ...(pausedUntil !== undefined && { pausedUntil }),
+      ...(why !== undefined && { pausedReason: why }),
+      ...(waitOf(n) !== undefined && { waits: true as const }),
+      ...(problems !== undefined && { problems }),
+      ...((problems ?? problemCount) !== undefined && { problemCount: Math.max(problemCount ?? 0, problems?.length ?? 0) }),
+    });
+  }
+  return { at, namespaces };
+}
+
+/** For the attachment of its connection. */
+export const withoutNames = ({ problems: _problems, ...n }: NsReport): NsReport => n;
+
+/**
+ * Whether a report has news that is stored at once (stream.md §7.6, D-683), only other counts, or nothing. A device at work
+ * goes from `idle` to `syncing` and back every few seconds, so that is a count too; when it was last level moves always.
+ */
+export function newsIn(before: { report?: Report; sync?: SyncReport }, now: { report?: Report; sync?: SyncReport }): "news" | "counts" | "none" {
+  const fixed = ({ report, sync }: typeof now) => {
+    const { diskFreeBytes: _free, waiting: waits, restore: back, ...rest } = report ?? {};
+    const namespaces = sync?.namespaces.map(({ applied: _a, changes: _c, up: _u, down: _d, oldestUpAt: _o, lastSyncAt: _l, state, ...n }) => ({ ...n, state: state === "syncing" ? "idle" : state }));
+    return canonicalJson({ ...rest, waits: waits?.for, restore: back && { state: back.state, last: back.last, cannot: back.cannot }, namespaces });
+  };
+  if (fixed(before) !== fixed(now)) return "news";
+  const counts = ({ sync }: typeof now) => canonicalJson(sync?.namespaces.map(({ changes: _c, lastSyncAt: _l, ...n }) => n));
+  // The caller keeps the report that it shows until another one is news for a page.
+  return before.report !== now.report || counts(before) !== counts(now) ? "counts" : "none";
 }
 
 /** What pages and other devices see of a report on its device: only what is named here. */

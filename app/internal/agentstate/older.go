@@ -19,7 +19,7 @@ import (
 // a file in its place and to commit, never while it reads, filters or waits for the network: a new message and a flush
 // do not wait for it.
 
-// olderState is what the goroutine and the others share. All but last, end and spent are guarded by work, those by mu.
+// olderState is what the goroutine and the others share. The first part is guarded by work, the second by mu.
 type olderState struct {
 	list    []contract.LocalSession // this computer's older sessions, the newest first, as the last pass listed them
 	unsaved map[string]bool         // by session listed, as in materializeRecent
@@ -33,16 +33,18 @@ type olderState struct {
 	came    bool                    // something came since a step found nothing left to come
 	saved   time.Time               // when a step wrote the state to the disk
 	unwrote bool                    // a step changed the state since
+	noLazy  bool                    // the router has no room for one of the lazy sets that are left
 	dayMax  int64
+	cannot  []restore.Cannot // of the setup, as the last pass over it found
 
 	last  time.Time          // when something else went up last
 	end   context.CancelFunc // ends the step that runs
 	spent spentDay
 	waits *contract.SyncWaiting // older sessions for which the router has no room
+	up    int64                 // the others that still go up, each as one file (D-680)
+	down  int64                 // the stored sessions that still come, counted alike
 	back  Back
 	told  time.Time
-
-	cannot []restore.Cannot // of the setup, as the last pass over it found
 }
 
 type olderKey struct{}

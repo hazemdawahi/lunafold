@@ -5,7 +5,7 @@ import { RemoteText } from "../../render/remoteText.tsx";
 import { answeredOne, questionAnswer, type AskedChoice, type AskedQuestion, type Picked } from "../../state/questions.ts";
 import { ActionButton, Input, Tick } from "../kit.tsx";
 import { AnswerChoice, AnswerChoices } from "../shared/AnswerChoices.tsx";
-import { AnswerButton, Answers } from "../shared/Answers.tsx";
+import { AnswerButton, AnswerName, Answers } from "../shared/Answers.tsx";
 import { PlainText, useDisplay } from "./content.tsx";
 import { MessageWithUrls } from "./Urls.tsx";
 import { cn } from "@/lib/utils";
@@ -78,35 +78,42 @@ function Question({ q, picked, onPicked }: { q: AskedQuestion; picked: Picked; o
 
 const NONE: Picked = { choices: [], words: "" };
 
-export function Questions({ questions, agent, onAnswer }: { questions: readonly AskedQuestion[]; agent: string; onAnswer: (a: ElicitationAnswer) => Promise<unknown> }) {
+/** `late` is the answer that is on its way for long: what was tapped says so, and nothing else takes a tap. */
+export function Questions({ questions, agent, late, onAnswer }: { questions: readonly AskedQuestion[]; agent: string; late: ElicitationAnswer | null; onAnswer: (a: ElicitationAnswer) => Promise<unknown> }) {
   const [picked, setPicked] = useState<Record<string, Picked | undefined>>({});
   const [first] = questions;
   const now = picked[first!.field] ?? NONE;
   const send = () => onAnswer(questionAnswer(questions, picked));
   const skip = () => onAnswer({ action: "decline" });
+  const chosen = late?.action === "accept" ? late.content[first!.field] : undefined;
+  const skipped = late !== null && late.action !== "accept";
   // One tap, where the tap says it all: a choice with a drawing is looked at first.
   if (questions.length === 1 && !first!.several && first!.choices.every((c) => c.preview === null)) {
     return (
       <>
         <AnswerChoices>
           {first!.choices.map((c) => (
-            <AnswerChoice key={c.value} label={<Said text={c.label} />} note={<Said text={c.note} />} onClick={() => onAnswer(questionAnswer(questions, { [first!.field]: { choices: [c.value], words: "" } }))} />
+            <AnswerChoice key={c.value} label={<AnswerName name={c.label} sending={late !== null && c.value === chosen} />} note={<Said text={c.note} />} busy={late !== null && c.value === chosen} disabled={late !== null && c.value !== chosen} onClick={() => onAnswer(questionAnswer(questions, { [first!.field]: { choices: [c.value], words: "" } }))} />
           ))}
         </AnswerChoices>
         <form className="relative" onSubmit={(e) => e.preventDefault()}>
-          <Input className={cn(ON_ASK, "min-h-12 pr-14 pl-4 type-row")} aria-label="Your own words" placeholder="Or in your own words" autoComplete="off" value={now.words} onChange={(e) => setPicked({ [first!.field]: { choices: [], words: e.currentTarget.value } })} />
+          <Input className={cn(ON_ASK, "min-h-12 pr-14 pl-4 type-row")} aria-label="Your own words" placeholder="Or in your own words" autoComplete="off" readOnly={late !== null} value={now.words} onChange={(e) => setPicked({ [first!.field]: { choices: [], words: e.currentTarget.value } })} />
           {answeredOne(now) ? (
             <ActionButton type="submit" label="Send your words" className="absolute top-1 right-1 grid size-10 place-items-center rounded-full bg-primary text-primary-foreground appear press outline-none hover:bg-(--primary-hover) focus-visible:ring-[3px] focus-visible:ring-ring/60" onClick={send}>
               <ArrowUp aria-hidden="true" className="size-5" strokeWidth={2.2} />
             </ActionButton>
           ) : null}
         </form>
-        <p className="type-label text-muted-foreground">
-          <ActionButton className="relative rounded-sm font-semibold text-foreground underline decoration-current/40 underline-offset-[3px] outline-none after:absolute after:-inset-x-2 after:-inset-y-3.5 hover:decoration-current focus-visible:ring-[3px] focus-visible:ring-ring/60" onClick={skip}>
-            Skip it
-          </ActionButton>
-          , and {agent} decides by itself.
-        </p>
+        {late && (skipped || !first!.choices.some((c) => c.value === chosen)) ? (
+          <p className="type-label text-muted-foreground">{skipped ? "Skip it, sending" : "Your words, sending"}</p>
+        ) : (
+          <p className="type-label text-muted-foreground">
+            <ActionButton className="relative rounded-sm font-semibold text-foreground underline decoration-current/40 underline-offset-[3px] outline-none after:absolute after:-inset-x-2 after:-inset-y-3.5 hover:decoration-current focus-visible:ring-[3px] focus-visible:ring-ring/60" onClick={skip}>
+              Skip it
+            </ActionButton>
+            , and {agent} decides by itself.
+          </p>
+        )}
       </>
     );
   }
@@ -116,10 +123,16 @@ export function Questions({ questions, agent, onAnswer }: { questions: readonly 
         <Question key={q.field} q={q} picked={picked[q.field] ?? NONE} onPicked={(p) => setPicked((s) => ({ ...s, [q.field]: p }))} />
       ))}
       <Answers>
-        <AnswerButton look="main" disabled={!questions.some((q) => answeredOne(picked[q.field]))} onClick={send}>
-          {questions.length === 1 ? "Answer" : "Send the answers"}
-        </AnswerButton>
-        <AnswerButton onClick={skip}>Skip</AnswerButton>
+        {skipped ? null : (
+          <AnswerButton look="main" busy={late !== null} disabled={!late && !questions.some((q) => answeredOne(picked[q.field]))} onClick={send}>
+            {late ? "Answer, sending" : questions.length === 1 ? "Answer" : "Send the answers"}
+          </AnswerButton>
+        )}
+        {late && !skipped ? null : (
+          <AnswerButton busy={skipped} onClick={skip}>
+            {skipped ? "Skip, sending" : "Skip"}
+          </AnswerButton>
+        )}
       </Answers>
       <p className="type-label text-muted-foreground">
         What you leave out, {agent} decides by itself.

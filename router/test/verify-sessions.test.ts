@@ -140,7 +140,8 @@ describe("elicitation answers (files-api.md §10.8)", () => {
     const content = { name: "ok", count: 2, color: "red", tags: ["a"] };
     expect(await ok(reply({ action: "accept", content }))).toEqual({ resolved: true });
     expect(await peer.next("session.elicitation_response")).toMatchObject({ sessionId: sid, epoch, requestId: "e2", response: { action: "accept", content } });
-    await fails(reply({ action: "decline" }), 409, "already_resolved");
+    expect((await fails(reply({ action: "decline" }), 409, "already_resolved")).details).toEqual({ same: false });
+    expect((await fails(reply({ action: "accept", content: { tags: ["a"], color: "red", count: 2, name: "ok" } }), 409, "already_resolved")).details).toEqual({ same: true });
     peer.close();
   });
 });

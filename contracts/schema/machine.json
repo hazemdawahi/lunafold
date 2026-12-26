@@ -74,7 +74,21 @@
         "routerConnected": { "type": "boolean" },
         "leases": { "$ref": "common.json#/$defs/Count" },
         "version": { "$ref": "common.json#/$defs/Semver" },
-        "agentHome": { "type": "string", "pattern": "^/", "description": "the home the agents run in (machine.md §1.3, §1.8)" }
+        "agentHome": { "type": "string", "pattern": "^/", "description": "the home the agents run in (machine.md §1.3, §1.8)" },
+        "quiet": { "const": true, "description": "nothing of an agent is under way (machine.md §7.9)" },
+        "sync": { "$ref": "#/$defs/RunnerSync" }
+      },
+      "unevaluatedProperties": false
+    },
+    "RunnerSync": {
+      "description": "the fields of DaemonStatus (config.md §3) that say how the sync of this server is",
+      "type": "object",
+      "required": ["spaces", "guards", "warnings", "agentFiles"],
+      "properties": {
+        "spaces": { "type": "array", "items": { "$ref": "config.json#/$defs/DaemonSpaceStatus" } },
+        "guards": { "type": "array", "items": { "$ref": "config.json#/$defs/LocalGuard" } },
+        "warnings": { "type": "array", "items": { "$ref": "common.json#/$defs/Warning" } },
+        "agentFiles": { "type": "array", "items": { "$ref": "stream.json#/$defs/NamespaceSyncStatus" } }
       },
       "unevaluatedProperties": false
     }

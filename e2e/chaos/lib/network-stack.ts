@@ -74,7 +74,7 @@ export async function waitSession(phone: Phone, sessionId: string, what: string,
 
 /** Creates a session from the phone and waits until its first turn ran and it is idle on `deviceId`. */
 export async function createSessionOn(phone: Phone, spaceId: string, prompt: string, deviceId: string): Promise<string> {
-  const req = await phone.createSession(spaceId, prompt);
+  const req = await phone.createSession(spaceId, prompt, "", undefined, deviceId);
   const id = await waitFor(
     "the session request is created",
     async (seen) => {

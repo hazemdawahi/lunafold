@@ -279,7 +279,8 @@ func TestIconAndTooltip(t *testing.T) {
 	status := func(connected bool, states ...contract.SyncState) Menu {
 		st := contract.DaemonStatus{Router: contract.DaemonRouterStatus{Connected: connected}}
 		for _, s := range states {
-			st.Spaces = append(st.Spaces, contract.DaemonSpaceStatus{SpaceID: "spc_a", Path: `C:\dev`, State: s})
+			st.Spaces = append(st.Spaces, contract.DaemonSpaceStatus{SpaceID: "spc_a", Path: `C:\dev`, State: s,
+				LastError: map[contract.SyncState]*contract.ErrorBody{contract.SyncError: {Code: contract.CodeInsufficientStorage}}[s]})
 		}
 		return MenuFor(&st, nil)
 	}
@@ -291,10 +292,10 @@ func TestIconAndTooltip(t *testing.T) {
 		{MenuFor(nil, os.ErrDeadlineExceeded), "stopped", "Lunafold\nDaemon not answering"},
 		{status(true), "connected", "Lunafold\nConnected"},
 		{status(true, contract.SyncSyncing), "syncing", "Lunafold (syncing)\nConnected"},
-		{status(true, contract.SyncPaused, contract.SyncSyncing), "syncing", "Lunafold (syncing)\nConnected"},
-		{status(true, contract.SyncPaused), "paused", "Lunafold (paused)\nConnected"},
-		{status(true, contract.SyncError), "connected", "Lunafold\nConnected\nSync error in C:\\dev"},
-		{status(false, contract.SyncPaused), "offline", "Lunafold\nOffline"},
+		{status(true, contract.SyncPaused, contract.SyncSyncing), "syncing", "Lunafold (syncing)\nConnected\nC:\\dev is paused."},
+		{status(true, contract.SyncPaused), "paused", "Lunafold (paused)\nConnected\nPaused."},
+		{status(true, contract.SyncError), "connected", "Lunafold\nConnected\nSyncing stopped: your hub is full."},
+		{status(false, contract.SyncPaused), "offline", "Lunafold\nOffline\nPaused."},
 		{status(false, contract.SyncSyncing), "offline", "Lunafold\nOffline"},
 	} {
 		if icon, text := iconName(c.m), tooltip(c.m); icon != c.icon || text != c.text {

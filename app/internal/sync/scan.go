@@ -50,7 +50,7 @@ type scanOut struct {
 	full     bool
 	items    map[string]*localItem
 	excluded map[string]bool // excluded files and pruned directories
-	unseen   map[string]bool // directories left out: a rule file there cannot be read (ruleData), or nobody can look at them now
+	unseen   map[string]bool // directories left out: a rule file there cannot be read (ruleData), or nobody can look into them now
 	gone     map[string]bool // directories found missing
 	dirs     map[string]bool
 	trees    map[string]bool
@@ -205,6 +205,7 @@ func (e *engine) look(full bool, dirs []string) (*scanOut, error) {
 				return nil, err
 			}
 		}
+		e.endNameWarnings()
 	}
 	if e.fs.windows && e.fs.stale() {
 		// The disk went away during the walk, and Go may take a folder it can no longer list for an
@@ -217,6 +218,18 @@ func (e *engine) look(full bool, dirs []string) (*scanOut, error) {
 		e.comesAlong(out)
 	}
 	return out, nil
+}
+
+// endNameWarnings ends the warnings about files that cannot sync once they are gone: a look at some folders meets only what
+// is there. A warning has the name on the disk, or the path in the space.
+func (e *engine) endNameWarnings() {
+	for _, p := range e.warnedKeys(contract.WarnInvalidName) {
+		onDisk, err := e.fs.lstat(p)
+		inSpace, err2 := e.lstatPath(p)
+		if err == nil && err2 == nil && onDisk.Kind == kindNone && inSpace.Kind == kindNone {
+			e.dropWarn(contract.WarnInvalidName, p)
+		}
+	}
 }
 
 // scanDirs turns watcher paths (local spellings) and urgent space paths into the directories to
@@ -292,15 +305,22 @@ func (e *engine) walk(dir, dirName string, parent *frame, recursive bool, out *s
 			e.noteHeld(dir)
 			out.unseen[dir] = true
 			return nil
+		case dir != "" && errors.Is(err, fs.ErrPermission):
+			e.leaveShut(dir, out)
+			return nil
 		}
 		return err
 	}
 	defer closeDir(fd)
 	names, err := readDirNames(fd)
 	if err != nil {
-		return err
+		if dir != "" && !e.fs.windows && errors.Is(err, fs.ErrPermission) {
+			e.leaveShut(dir, out)
+			return nil
+		}
+		return &fs.PathError{Op: "read", Path: dir, Err: err}
 	}
-	if recursive {
+	if recursive = recursive || e.shut[dir]; recursive { // nobody saw what changed below a folder that was shut
 		out.trees[dir] = true
 	} else {
 		out.dirs[dir] = true
@@ -344,9 +364,13 @@ func (e *engine) walk(dir, dirName string, parent *frame, recursive bool, out *s
 		if err == nil && st.Kind == kindNone {
 			continue
 		}
+		if dir != "" && !e.fs.windows && errors.Is(err, fs.ErrPermission) {
+			e.leaveShut(dir, out) // its names can be listed, and nothing more
+			return nil
+		}
 		if r := e.recs[p]; err != nil && r.observed() {
-			if !e.fs.windows {
-				return err // a damaged disk, or a drive that was just pulled: nobody deleted the file
+			if !e.fs.windows { // a damaged disk, or a drive that was just pulled: nobody deleted the file
+				return &fs.PathError{Op: "stat", Path: p, Err: err}
 			}
 			st = r.Local
 		}
@@ -399,7 +423,7 @@ func (e *engine) walk(dir, dirName string, parent *frame, recursive bool, out *s
 		case kindFile:
 			if st.Size > contract.MaxFileBytes {
 				e.warn(contract.WarnInvalidName, p, "the file is larger than maxFileBytes and is not synced",
-					map[string]any{"path": p, "rule": "maxFileBytes"})
+					map[string]any{"path": p, "rule": "maxFileBytes", "bytes": st.Size})
 				out.excluded[p] = true
 				out.stays(p, st)
 				continue
@@ -532,6 +556,22 @@ func (e *engine) lookAgain(it *localItem, out *scanOut) {
 	}
 }
 
+// ruleUnreadable is the invalid_name rule of a file or folder that this user may not read (D-689).
+const ruleUnreadable = "unreadable"
+
+// warnUnreadable names one. It does not sync, and only a change of its permissions ends that.
+func (e *engine) warnUnreadable(p string) {
+	e.warn(contract.WarnInvalidName, p, p+" cannot be read by Lunafold, so it does not sync", map[string]any{"path": p, "rule": ruleUnreadable})
+}
+
+// leaveShut leaves the folder dir out of the look with all that is in it: this user may not look into it. Nothing in it is
+// taken for a delete, and the rest goes on (D-689).
+func (e *engine) leaveShut(dir string, out *scanOut) {
+	e.shut[dir], out.unseen[dir] = true, true
+	out.stays(dir, localStat{Kind: kindDir})
+	e.warnUnreadable(dir)
+}
+
 // ruleNotSyncable is the unsafe_path rule of an entry that stands on the disk and cannot be synced
 // (D-422).
 const ruleNotSyncable = "not_syncable"
@@ -659,20 +699,36 @@ type heldFile struct {
 
 // holdBack notes the files that the scan out could not read or look at because a program holds them, and
 // forgets those that it could, or that are gone. What waited for one of those (heldUp) is looked at again.
+// It does the same with what this user may not read, which waits for nobody.
 func (e *engine) holdBack(out *scanOut) {
+	free := func() {
+		for q := range e.heldUp {
+			e.urgent[q] = true
+		}
+		clear(e.heldUp)
+	}
 	for p := range e.inUse {
 		if it := out.items[p]; out.covers(p) && (it == nil || !it.held) {
 			delete(e.inUse, p)
 			e.notSyncable(p, false) // it could not be looked at (walk)
-			for q := range e.heldUp {
-				e.urgent[q] = true
+			free()
+		}
+	}
+	for dir := range e.shut {
+		if out.covers(dir) && !out.unseen[dir] {
+			delete(e.shut, dir)
+			if e.warnRule(contract.WarnInvalidName, dir) == ruleUnreadable {
+				e.dropWarn(contract.WarnInvalidName, dir)
 			}
-			clear(e.heldUp)
+			free()
 		}
 	}
 	for p, it := range out.items {
-		if it.held {
+		switch {
+		case it.held:
 			e.noteHeld(p)
+		case it.denied() && it.st.Kind == kindFile:
+			e.warnUnreadable(p)
 		}
 	}
 }
@@ -691,8 +747,8 @@ func (e *engine) lookLater(h heldFile) heldFile {
 
 // waitForHeld are the known entries whose deletes wait, with the folders above them: they were renamed, and
 // under the new name, which has their file ID, a Windows PC cannot read them now, or not all of the .git
-// directory they are in, or no rule file of their folder (unreadRules). Until it can, they stay at the
-// router under the old name (D-424).
+// directory they are in, or no rule file of their folder (unreadRules), or this user may not look into them
+// (shut). Until it can, they stay at the router under the old name (D-424, D-689).
 func (e *engine) waitForHeld() map[string]bool {
 	at := map[uint64]string{} // by file ID; a folder's own entry can go up while what is in it waits
 	note := func(p string) {
@@ -708,6 +764,9 @@ func (e *engine) waitForHeld() map[string]bool {
 		}
 	}
 	for dir := range e.unreadRules {
+		note(dir)
+	}
+	for dir := range e.shut {
 		note(dir)
 	}
 	waits := map[string]bool{}

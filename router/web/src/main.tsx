@@ -3,6 +3,7 @@ import { captureSetupLink, watchSetupLink } from "./auth/links.ts";
 import { app, bootAuth, installGlobalHandlers, showLastLook } from "./state/app.ts";
 import { models } from "./state/models.ts";
 import { keepLastLook, recall } from "./state/remember.ts";
+import { installSending } from "./state/sending.ts";
 import { App, applyTheme, SignInScreen } from "./ui/App.tsx";
 import { installKeyboard } from "./ui/keyboard.ts";
 import { installMotion } from "./ui/motion.ts";
@@ -26,6 +27,7 @@ if (last) {
 }
 keepLastLook();
 installGlobalHandlers();
+installSending();
 installMotion();
 installKeyboard();
 createRoot(document.getElementById("app")!).render(<App setup={setup} />);

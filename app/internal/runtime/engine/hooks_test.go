@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"bytes"
 	"context"
 	"os"
 	"slices"
@@ -285,18 +286,54 @@ func TestAskClosesItsRequestWhenTheHookIsGone(t *testing.T) {
 	}
 }
 
-// A relayed permission is denied when the connection goes (modes.md §5.5, CR-30), but the router keeps the lease and the
-// request. It hears that the request is over once it has confirmed the lease, also when the connection was gone only for
-// a moment: else it goes on asking, and rings.
-func TestAskDeniedWithoutAConnectionCloses(t *testing.T) {
+// ask starts a terminal's question about toolCallID under epoch 4, which ends with ctx.
+func (h *harness) ask(ctx context.Context, toolCallID string) chan error {
+	done := make(chan error, 1)
+	go func() {
+		_, err := h.e.Ask(ctx, sidA, 4, contract.AcpToolCallUpdate(`{"toolCallId":"`+toolCallID+`"}`), nil)
+		done <- err
+	}()
+	return done
+}
+
+func (h *harness) waitAsk(done chan error) error {
+	h.t.Helper()
+	select {
+	case err := <-done:
+		return err
+	case <-time.After(waitMax):
+		h.t.Fatal("Ask kept waiting")
+		return nil
+	}
+}
+
+func (h *harness) cut() {
+	h.r.SetState(contract.ConnConnecting)
+	h.e.OnDisconnect()
+}
+
+// confirm is a reconnect: the welcome lists the lease again.
+func (h *harness) confirm(l contract.Lease) {
+	l.Status = contract.LeaseActive
+	h.e.OnWelcome(context.Background(), contract.DeviceWelcomeMsg{ServerTime: h.clk.Now().UnixMilli(), Leases: []contract.Lease{l}})
+	h.r.SetState(contract.ConnReady)
+}
+
+// A relayed permission outlives a cut of the connection (modes.md §5.5, D-685; before that decision the cut ended it, and
+// this test, TestAskDeniedWithoutAConnectionCloses, wanted its end). Its hook can end meanwhile: the router, which kept
+// the question, hears so once it has confirmed the lease. It hears nothing of a question that was over before it went out.
+func TestAskWaitsWithoutAConnection(t *testing.T) {
 	for name, c := range map[string]struct {
-		gone time.Duration
-		hook bool // the hook handler ends its ask too, when the lease is suspended
+		before bool // it was asked before the cut
+		end    func(cancel context.CancelFunc)
+		ctx    func() (context.Context, context.CancelFunc)
+		by     contract.ResolvedBy
 	}{
-		"for a moment":                      {0, true},
-		"for a moment, Ask alone notices":   {0, false},
-		"for a while":                       {50 * time.Millisecond, true},
-		"for a while, Ask alone notices it": {50 * time.Millisecond, false},
+		"asked before, its hook ended": {before: true, by: contract.ResolvedByTerminal, end: func(cancel context.CancelFunc) { cancel() }},
+		"asked before, its time ran out": {before: true, by: contract.ResolvedByRunner, ctx: func() (context.Context, context.CancelFunc) {
+			return context.WithTimeout(context.Background(), 3*time.Second)
+		}},
+		"asked without a connection, its hook ended": {end: func(cancel context.CancelFunc) { cancel() }},
 	} {
 		t.Run(name, func(t *testing.T) {
 			h := newHarness(t)
@@ -305,48 +342,198 @@ func TestAskDeniedWithoutAConnectionCloses(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			ctx, end := context.WithCancel(context.Background())
+			if c.ctx == nil {
+				c.ctx = func() (context.Context, context.CancelFunc) { return context.WithCancel(context.Background()) }
+			}
+			ctx, end := c.ctx()
 			defer end()
-			defer h.leases.Watch(func(l contract.LeaseChange) {
-				if c.hook && l.Kind == contract.LeaseChangeFenced {
-					end()
-				}
-			})()
-			done := make(chan error, 1)
-			go func() {
-				_, err := h.e.Ask(ctx, sidA, 4, contract.AcpToolCallUpdate(`{"toolCallId":"t1"}`), nil)
-				done <- err
-			}()
-			h.waitEvent(sidA, contract.EventPermissionRequested, nil)
-			h.r.SetState(contract.ConnConnecting)
-			h.e.OnDisconnect()
-			if c.gone > 0 {
-				time.Sleep(c.gone)
-				if n := len(h.eventsOf(sidA, contract.EventPermissionResolved)); n != 0 {
-					t.Fatalf("%d permission.resolved without a connection", n)
-				}
-			}
-			h.e.OnWelcome(context.Background(), contract.DeviceWelcomeMsg{ServerTime: h.clk.Now().UnixMilli(), Leases: []contract.Lease{l}})
-			h.r.SetState(contract.ConnReady)
-			select {
-			case err := <-done:
-				if err == nil {
-					t.Fatal("Ask returned an answer nobody gave")
-				}
-			case <-time.After(waitMax):
-				t.Fatal("Ask kept waiting")
-			}
-			h.waitEvent(sidA, contract.EventPermissionResolved, nil)
-			req := lastOf[*contract.PermissionRequestedData](t, h, sidA, contract.EventPermissionRequested)
-			res := lastOf[*contract.PermissionResolvedData](t, h, sidA, contract.EventPermissionResolved)
-			if res.RequestID != req.RequestID || string(res.Outcome) != `{"outcome":"cancelled"}` {
-				t.Fatalf("resolved %+v, want %s", res, req.RequestID)
+			var done chan error
+			if c.before {
+				done = h.ask(ctx, "t1")
+				h.waitEvent(sidA, contract.EventPermissionRequested, nil)
+				h.cut()
+			} else {
+				h.cut()
+				done = h.ask(ctx, "t1")
 			}
 			settle()
-			if n := len(h.eventsOf(sidA, contract.EventPermissionResolved)); n != 1 {
-				t.Fatalf("%d permission.resolved", n)
+			if len(done) != 0 {
+				t.Fatalf("the cut ended the question: %v", <-done)
+			}
+			if c.end != nil {
+				c.end(end)
+			}
+			if err := h.waitAsk(done); err == nil || contract.IsCode(err, contract.CodeNotLeaseHolder) {
+				t.Fatalf("Ask: %v", err)
+			}
+			settle()
+			if n := len(h.eventsOf(sidA, contract.EventPermissionResolved)); n != 0 {
+				t.Fatalf("%d permission.resolved without a connection", n)
+			}
+			h.confirm(l)
+			if c.before {
+				h.waitEvent(sidA, contract.EventPermissionResolved, nil)
+				req := lastOf[*contract.PermissionRequestedData](t, h, sidA, contract.EventPermissionRequested)
+				res := lastOf[*contract.PermissionResolvedData](t, h, sidA, contract.EventPermissionResolved)
+				if res.RequestID != req.RequestID || res.By != c.by || string(res.Outcome) != `{"outcome":"cancelled"}` {
+					t.Fatalf("resolved %+v, want %s by %s", res, req.RequestID, c.by)
+				}
+			}
+			settle()
+			want := 0
+			if c.before {
+				want = 1
+			}
+			if a, b := len(h.eventsOf(sidA, contract.EventPermissionRequested)), len(h.eventsOf(sidA, contract.EventPermissionResolved)); a != want || b != want {
+				t.Fatalf("%d questions and %d ends, want %d of each", a, b, want)
 			}
 		})
+	}
+}
+
+// Each of two questions of one session closes alone, and the end never overtakes its question.
+func TestAskTwiceInOneSession(t *testing.T) {
+	h := newHarness(t)
+	h.tuiLeases(4)
+	if _, err := h.e.RequestLease(context.Background(), sidA, contract.RunnerTUI, "tui_prompt"); err != nil {
+		t.Fatal(err)
+	}
+	first, second := h.ask(context.Background(), "t1"), h.ask(context.Background(), "t2")
+	h.waitFor("two questions", func([]contract.Message) bool { return len(h.eventsOf(sidA, contract.EventPermissionRequested)) == 2 })
+	if err := h.e.Resolve(sidA, "t2", "terminal"); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.waitAsk(second); err == nil {
+		t.Fatal("Ask returned an answer nobody gave")
+	}
+	settle()
+	if len(first) != 0 || len(h.eventsOf(sidA, contract.EventPermissionResolved)) != 1 {
+		t.Fatal("the first question ended with the second")
+	}
+	if err := h.e.Resolve(sidA, "t1", "terminal"); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.waitAsk(first); err == nil {
+		t.Fatal("Ask returned an answer nobody gave")
+	}
+}
+
+// While the computer falls asleep the hook must not take the lease back, so Ask does not say that it is gone (D-685).
+func TestAskEndsWithTheSleep(t *testing.T) {
+	h := newHarness(t)
+	h.tuiLeases(4)
+	if _, err := h.e.RequestLease(context.Background(), sidA, contract.RunnerTUI, "tui_prompt"); err != nil {
+		t.Fatal(err)
+	}
+	done := h.ask(context.Background(), "t1")
+	h.waitEvent(sidA, contract.EventPermissionRequested, nil)
+	go h.e.Sleep(contract.ContinuationSleep, "system_sleep", 20*time.Second)
+	end := time.Now().Add(waitMax)
+	for len(done) == 0 && time.Now().Before(end) { // an unwrapped terminal's reply is cut on this clock
+		h.advance(time.Second, 250*time.Millisecond)
+	}
+	if err := h.waitAsk(done); !contract.IsCode(err, contract.CodeUnavailable) {
+		t.Fatalf("Ask: %v", err)
+	}
+}
+
+// The questions of an agent that Lunafold runs hold over a cut in the same way (modes.md §5.5): one card, one answer.
+func TestPermissionOfAnAgentOverACut(t *testing.T) {
+	allow := contract.AcpRequestPermissionOutcome(`{"outcome":"selected","optionId":"allow-once"}`)
+	t.Run("answered after it", func(t *testing.T) {
+		h := newHarness(t)
+		h.ready(sidA, 2)
+		h.mustPrompt(sidA, 2, "prm_1", "fake:permission")
+		h.waitEvent(sidA, contract.EventPermissionRequested, nil)
+		req := lastOf[*contract.PermissionRequestedData](t, h, sidA, contract.EventPermissionRequested)
+		h.cut()
+		h.advance(20*time.Second, time.Second)
+		if ans := h.acpAgent(0).Answers(); h.leases.Fenced(sidA) || len(ans) != 0 {
+			t.Fatalf("after 20 s without a connection: fenced or answered %s", ans)
+		}
+		h.confirm(h.lease(sidA, 2, contract.RunnerACP))
+		for range 2 { // the router sends it again when its ack was lost
+			h.mustAck(&contract.SessionPermissionResponseMsg{SessionID: sidA, Epoch: 2, RequestID: req.RequestID, Outcome: allow})
+		}
+		h.waitEvent(sidA, contract.EventTurnEnded, nil)
+		if ans := h.acpAgent(0).Answers(); len(ans) != 1 || !bytes.Contains(ans[0], []byte(`"optionId":"allow-once"`)) {
+			t.Fatalf("the agent got %s", ans)
+		}
+	})
+	t.Run("asked in it", func(t *testing.T) {
+		h := newHarness(t)
+		h.ready(sidA, 2)
+		h.mustPrompt(sidA, 2, "prm_1", "fake:sleep 100\nfake:permission")
+		h.cut()
+		time.Sleep(400 * time.Millisecond)
+		if n := len(h.eventsOf(sidA, contract.EventPermissionRequested)); n != 0 {
+			t.Fatalf("%d questions without a connection", n)
+		}
+		h.confirm(h.lease(sidA, 2, contract.RunnerACP))
+		h.waitEvent(sidA, contract.EventPermissionRequested, nil)
+		h.waitState(sidA, contract.HolderAwaitingPermission)
+	})
+	t.Run("past the self-fence", func(t *testing.T) {
+		h := newHarness(t)
+		h.ready(sidA, 2)
+		h.mustPrompt(sidA, 2, "prm_1", "fake:permission")
+		h.waitEvent(sidA, contract.EventPermissionRequested, nil)
+		l := h.lease(sidA, 2, contract.RunnerACP)
+		h.cut()
+		h.advanceUntil("the self-fence", time.Second, 60*time.Second, func() bool { return h.leases.Fenced(sidA) })
+		h.confirm(l)
+		if c := h.waitRelease(sidA).Continuation; !c.Needed || c.Reason != contract.ContinuationSelfFence || c.TurnState != contract.TurnAwaitingPermission {
+			t.Fatalf("continuation %+v", c)
+		}
+	})
+}
+
+// A Stop that names its reply ends no other one (D-684): the owner's tap came again after a cut.
+func TestAStopEndsOnlyItsReply(t *testing.T) {
+	h := newHarness(t)
+	h.ready(sidA, 2)
+	h.mustPrompt(sidA, 2, "prm_1", "fake:sleep 600000")
+	h.waitEvent(sidA, contract.EventTurnStarted, nil)
+	turn := lastOf[*contract.TurnStartedData](t, h, sidA, contract.EventTurnStarted).TurnID
+	h.mustAck(&contract.SessionCancelMsg{SessionID: sidA, Epoch: 2, Reason: "owner", TurnID: contract.NewID(contract.IDPrefixTurn, h.clk.Now())})
+	settle()
+	if n := h.received(0, "session/cancel"); n != 0 {
+		t.Fatalf("%d session/cancel for the reply before", n)
+	}
+	h.mustAck(&contract.SessionCancelMsg{SessionID: sidA, Epoch: 2, Reason: "owner", TurnID: turn})
+	h.waitEvent(sidA, contract.EventTurnEnded, nil)
+	if te := lastOf[*contract.TurnEndedData](t, h, sidA, contract.EventTurnEnded); te.StopReason != contract.TurnEndCancelled {
+		t.Fatalf("turn.ended %+v", te)
+	}
+}
+
+// A reply that begins in a terminal while the connection is away runs under the lease it had: a move that comes with the
+// connection interrupts it and hands it on.
+func TestAPromptWithoutAConnection(t *testing.T) {
+	h := newHarness(t)
+	h.tuiLeases(3)
+	wid := h.wrapper(200, sidA)
+	if _, err := h.e.RequestLease(context.Background(), sidA, contract.RunnerTUI, "tui_started"); err != nil {
+		t.Fatal(err)
+	}
+	l, _ := h.leases.Lease(sidA)
+	h.cut()
+	h.on(contract.TypeLeaseRequest, func(contract.Message) (any, error) {
+		return nil, contract.NewError(contract.CodeUnavailable, "no connection")
+	})
+	if _, err := h.e.RequestLease(context.Background(), sidA, contract.RunnerTUI, "tui_prompt"); err == nil {
+		t.Fatal("a lease without a connection")
+	}
+	h.adapter.setTurn(sidA, contract.TurnMidTurn)
+	h.confirm(l)
+	h.mustAck(&contract.LeaseRevokeMsg{SessionID: sidA, Epoch: 3, Reason: contract.RevokeOwner, When: "now", DeadlineMs: new(int64(30000))})
+	if ev := h.nextEvent(wid); ev.Name != contract.WrapperEventInterrupt {
+		t.Fatalf("event %+v", ev)
+	}
+	h.adapter.setTurn(sidA, contract.TurnIdle)
+	h.advanceUntil("release", 250*time.Millisecond, 15*time.Second, func() bool { return len(h.releases(sidA)) == 1 })
+	if c := h.releases(sidA)[0].Continuation; !c.Needed || c.TurnState != contract.TurnMidTurn {
+		t.Fatalf("continuation %+v", c)
 	}
 }
 

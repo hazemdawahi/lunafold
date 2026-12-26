@@ -135,6 +135,11 @@ Every non-2xx response (except `304`, `206` and WebDAV, which maps codes per web
 `ErrorBody` elsewhere (events, `session.create_failed`, statuses) means the inner object (`code`, `message`, `retryable`,
 `retryAfterMs`, `details`).
 
+An answer without this body is not the router's (D-687): the login page of a network, or something else on the way that
+lets nothing through. A client counts it as no answer, and neither a session nor a request ends by it. Only `413`, `429`
+and a `5xx` other than `511` are taken by their status, since Cloudflare can send those itself. A `2xx` without the field
+that the route always answers with is no answer either.
+
 ### 3.2 Catalog
 
 | Code | HTTP | Retry | Meaning | `details` |
@@ -170,7 +175,7 @@ Every non-2xx response (except `304`, `206` and WebDAV, which maps codes per web
 | `input_closed` | 409 | no | the permission or elicitation was closed by a lease change (modes.md §7) | `{requestId}` |
 | `already_exists` | 409 | no | target exists (space `davName`, MKCOL), or the router has a server and takes no new one (§12) | `{path?}`; `{name}`: the server that is there |
 | `already_bootstrapped` | 409 | no | `POST /v1/bootstrap` after success | — |
-| `already_resolved` | 409 | no | permission/elicitation/guard, or a new server's word, already answered | `{resolvedBy?}` |
+| `already_resolved` | 409 | no | permission/elicitation/guard, or a new server's word, already answered | `{resolvedBy?}`; for a permission or an elicitation `{same: bool}`, whether the answer that counted is the one of this request (§10.8) |
 | `invalid_state` | 409 | no | action not allowed in the current state | `{state}` |
 | `open_in_terminal` | 409 | no | session attached to an unwrapped (or non-injecting) terminal | `{deviceId}` |
 | `folder_moved` | 409 | no | the session's folder was renamed or moved, so its agent would start in an empty folder (state.md §17.4) | `{projectId, from, to}`: the session's project, and the former and present root of the folder that moved, which is the project's or that of a folder in it |
@@ -227,8 +232,8 @@ refused an agent mode it does not take from the web, modes.md §6; also its `err
 `session.permission_response`, stream.md §5), `trust_required` (a device's `session.create_failed` for a folder that
 lists something nobody trusted; the request waits for the owner, §10.3, agents.md §3.9). WebSocket-only codes: stream.md
 §11. Warning codes (in `device.status` and `GET /v1/status` warnings, never HTTP errors): `invalid_name` (a local name
-the space cannot hold; details `{path, rule}` with `rule` a state.md §5 rule, `maxFileBytes`, `invalid_json` for a
-Claude settings file that does not parse (state.md §10.3), or the error code the router answered), `git_locked`,
+the space cannot hold; details `{path, rule}` with `rule` a state.md §5 rule, `maxFileBytes` (then with `bytes`, the size
+of the file), `unreadable` for a file or a folder that this user may not read (state.md §8.1), `invalid_json` for a Claude settings file that does not parse (state.md §10.3), or the error code the router answered), `git_locked`,
 `settings_contains_secret`, `session_large`, `config_files_skipped` (files of the Claude setup that a device does not
 sync, state.md §13.5; details `{count, bytes, reasons, paths}`), `duplicate_instance`, `hooks_disabled`,
 `claude_version_skew`, `agent_token_expiring`, `agent_login_expiring` (an agent's own login on a machine ends within
@@ -264,7 +269,8 @@ the file as it was here is kept for `setupKeptDays`, state.md §13.7; details `{
 the key paths or lines, never a value, and the folder of the kept files in tokenized form; it goes after
 `setupConflictShownMs`), `unsafe_path` (materialization refused a path, state.md §5.4, or a remote change was not
 written on the device, state.md §8.1; details `{path, rule}`: `rule` says why, such as `name_collision`, `kept_local`,
-`disk_refused`, `no_permission`, `blob_missing`, `git_locked`, `write_failed`, `not_syncable`, on Windows `in_use`,
+`disk_refused`, `no_permission`, `blob_missing`, `git_locked`, `write_failed`, `not_syncable`, `refused_folder` (the
+linked folder itself was refused, so nothing of it syncs: without a path, and `lunafold doctor` says why there), on Windows `in_use`,
 `symlink_unsupported` or a `windows_…` name rule (state.md §8.1), or the path rule an invalid remote path breaks, and is
 absent for a path under a symlink; one warning per space has rule `disk_full`, the first path that waits for room and
 `count`, the number of versions that wait, D-320), `gitdir_outside_space` (a `.git` file points outside the space,
@@ -730,7 +736,7 @@ state_unavailable` when it is offline). No agent starts until a prompt arrives (
 
 | Route | Effect | Response |
 |---|---|---|
-| `POST /v1/sessions/{id}/cancel` | `session.cancel {reason: owner}` to the holder (wrapped TUI: interrupt). A cut reply that waits to go on is dropped instead, and its holder, if it has one already, gets the message too (modes.md §3.3) | `202 { "sent": bool }` (false when no reply runs or waits to go on); unwrapped terminal → `409 open_in_terminal` |
+| `POST /v1/sessions/{id}/cancel` | `session.cancel {reason: owner}` to the holder (wrapped TUI: interrupt). A cut reply that waits to go on is dropped instead, and its holder, if it has one already, gets the message too (modes.md §3.3). Body `{ "turnId"?: string }`: only that reply is meant, and when another one runs or waits by then nothing is stopped (D-684) | `202 { "sent": bool }` (false when no reply runs or waits to go on, or another than `turnId`); unwrapped terminal → `409 open_in_terminal` |
 | `POST /v1/sessions/{id}/bring-back` | "Switch to laptop", handoff.md §6. Optional body `{ "when": "now" \| "turn_end" }` (no body or no `when`: `now`; `turn_end` lets a running reply finish on the cloud machine first and acts as `now` when none runs): the session's place becomes its home laptop (modes.md §4.1) | `202 { "session" }`; `200 { "changed": false }` if it is there already; `409 laptop_not_present`; `409 state_unavailable` (only another laptop has the conversation, or a device that is away has the rest of it, modes.md §4.1); `409 folder_moved` (state.md §17.4); `507 insufficient_storage` or `503 platform_quota_exceeded` (what still has to go up would be refused, modes.md §4.1); `422 invalid_request` (`field: when`) for another `when` |
 | `POST /v1/sessions/{id}/run-on` | The owner picks the device, handoff.md §6: "Continue on build-box", "Move here". Body `{ "deviceId": string, "when"?: "now" \| "turn_end" }` (no `when`: `turn_end`): the session's place becomes that device, the machine or a laptop (modes.md §4.1). An error or a pause of the session ends, as with a retry. An own machine that is off starts with the pick (modes.md §8.1) | `202 { "session" }`; `200 { "changed": false }` if it is there already; `403 step_up_required` for a machine that has to start; `409 laptop_not_present`; `409 state_unavailable`; `409 machine_unavailable`; `409 folder_moved` (state.md §17.4); `507 insufficient_storage` or `503 platform_quota_exceeded` as for `bring-back`; `422 invalid_request` (`field: deviceId`, `reason: unknown`, or `field: when`) |
 | `POST /v1/sessions/{id}/retry` | clears `error`, or `paused` with `machine_start_failed`, `input_timeout`, `agent_auth_failed`, `space_too_large` or `state_unavailable` (modes.md §3.3), resets machine retries, re-evaluates (a cause that still holds pauses it again). A session with `session_not_found` whose first message never reached an agent, since that ended while the message waited (environment.md §10.1), is taken away: a new request starts another one with all messages of its queue as the first prompt, and the page goes to it | `202 { "session", "request"? }`, `request` (`SessionRequest`) only for the new one; `409 invalid_state` otherwise |
@@ -745,6 +751,19 @@ state_unavailable` when it is offline). No agent starts until a prompt arrives (
   { "action": "decline" } | { "action": "cancel" } }` → `200 { "resolved": true }`; `content` is validated against
   `requestedSchema` (required properties, types, enum/oneOf values; `422 invalid_request {field}`).
 - First answer wins (stream.md §10).
+- **A tap counts once** (D-687). The web app keeps a message, with its idempotency key and the ids of its photos, and an
+  answer until the router has answered, and sends them again by itself: after a new `viewer.welcome`, when the browser is
+  online again, when the page comes to the front, and in between with a growing wait that each of these starts over. A
+  repeated message has the same key. A repeated answer that finds `already_resolved` is no error, also when it was the
+  browser itself that sent the request a second time: the page shows the answer that counted, and says that the request
+  was already answered when `same` is false. Of two answers in two tabs the last one goes out. An answer is kept for
+  `stepUpApproveMaxAgeMs`, and one that needs the owner's unlock only once that is done. The check of that unlock is sent
+  again too, for as long as the page is open, so a cut asks for his face no second time (auth.md §4.4). A message is kept
+  for `idempotencyTtlMs`, also when the router's free day is used up. After that it is not sent, and its words are back in
+  the box, unless the queue or the newest `webTapLookPagesMax` pages of the conversation have it. A cancel is sent again only
+  while the reply that it names runs; one that names none is not, and the page says that it did not stop. An error that
+  may pass ends a tap after `webTapRefusedMax` of them, a try without an answer never does. What the page keeps, and what
+  never, is in auth.md §9.
 
 ### 10.9 Agent mode of a running session (D-143)
 
@@ -888,7 +907,7 @@ Worker answers `303` to `/#/share?error=no_service_worker` without reading the b
 "presence": "online"|"sleeping"|"offline", "appVersion": string|null, "os": string|null, "arch": string|null,
 "agents": [AgentAuthStatus], "claudeCodeVersion": string|null, "revokedAt": int|null, "sealKey"?: string, "hardware"?:
 Hardware, "diskFreeBytes"?: int, "gpu"?: GpuReport, "addedBy"?: deviceId, "addedVia"?: "ssh"|"line", "capabilities"?: [string], "restore"?:
-RestoreReport }`; `sealKey` is the public half of a
+RestoreReport, "fileSync"?: DeviceSync }`; `sealKey` is the public half of a
 machine's seal key (values.md §3), absent for a device that has none. `addedVia` is how a new server came in (auth.md
 §3.1), and `addedBy` the computer that let it in over SSH, also after that computer was removed; one that joins again is
 there with its new id (auth.md §4.7). A server that came by a line has no computer that reaches it: its sign-in opens on
@@ -913,6 +932,39 @@ away. A page says "NVIDIA L4, ready", with "Other programs use it now." for the 
 state its `line`, as text from outside. "Restart now" stands there with the state `restart` where `can.restart` holds
 (power.md §12.3), and sends `POST /v1/machines/{id}/restart`. With `off` it shows the command that sets the card up,
 `npx lunafold add <address> --gpu`.
+
+**How far a device is behind** (D-682). `DeviceSync` = `{ "reportedAt": int, "state": "in_sync"|"moving"|"waiting"|"paused"|
+"error"|"folder_missing"|"behind"|"unknown", "up": int, "down": int, "spaceId"?, "oldestUpAt"?: int, "behindSince"?: int,
+"lastSyncAt"?: int, "pausedUntil"?: int, "pausedReason"?, "errorCode"?, "waiting"?: SyncWaiting, "problems"?: [SyncProblem
+with "spaceId"], "problemCount"?: int, "agentFiles"?: [{ "agent", "state", "up", "down", "errorCode"? }] }`. The router
+works it out from the device's newest report, its connection and the router's own positions, and stores nothing for it. It
+is absent for a device that never reported and for a removed one. A reader takes a `state` that it does not know as
+`unknown`.
+
+- `in_sync` holds only when all of this does: the device is connected and has reported on this connection; the report has
+  at least one folder; it is younger than `deviceReportStaleMs`,
+  for a machine without a lease than `deviceStatusIdleIntervalMs` and `deviceReportStaleMs` together; the report has the
+  `state` of every namespace and each is `idle`; the position in each of them is the router's newest; and nothing waits
+  (`waiting`). The agents' own files count like the folders. A file that cannot sync at all is a warning beside it.
+- Of a connected device the state is the first that fits: `folder_missing`, `paused`, `waiting` (a held delete), `error`,
+  `waiting` (first copies wait and all else is level), `moving` (something goes up or comes down, or its position is not
+  the newest), `in_sync`. A report that is too old, or that has no `state`, gives `unknown` where this would be `in_sync`.
+- A device that is away, `sleeping` or `offline`, is `behind` when it lacks something or has something that the router
+  lacks, else `unknown`: nobody knows what changed on its disk since. `pausedUntil`, `problems` and the rest of its last
+  report stay beside that, as the last thing known.
+- `up` is the last report's sum of `pendingUploads`, `down` that of `pendingDownloads` and what changed since that
+  report. The router counts the changes of each namespace in one running number, which each commit writes with the
+  namespace's position, and never reads the change log's items for it. A commit of the device itself does not count as
+  something that it lacks. `down` is at least 1 while the position is not the newest.
+- `behindSince` is when the first change that the device lacks was committed, absent when the change log no longer
+  reaches back to it.
+- `spaceId` is the folder that `folder_missing`, `paused`, `waiting` or `error` is about, the first in the order of the
+  report; `errorCode` is the code of its `lastError`.
+- `problems` has names of files and goes only to a web session and an admin token. A device token gets `problemCount`, and
+  of the devices' `warnings` only each `code` and `deviceId`.
+- A report that gets too old is news as well: while a page is open the router looks when the next one does.
+- A reader says "in sync" only for `in_sync`, and nothing at all for `unknown` and for a device without `fileSync`. With
+  `problems`, with a warning about a file that cannot sync, or both, it says so of everything else.
 
 The agents and the warnings of a device are checked like that too, since every page and every device reads them. An agent
 needs a right `agent` and has the fields of AgentAuthStatus alone: a `kind` that the router does not know is `other`, a
@@ -1218,7 +1270,7 @@ Error bodies are `common.json` `ErrorResponse`; `{}` bodies are `common.json` `E
 | `GET /v1/sessions/{id}/event-keys` | — | `EventKeysPage` |
 | `POST /v1/sessions/{id}/resume` | `{}` | `ResumeSessionResponse` |
 | `POST /v1/sessions/{id}/prompt` | `PromptRequest` | `PromptResponse` |
-| `POST /v1/sessions/{id}/cancel` | `{}` | `CancelResponse` |
+| `POST /v1/sessions/{id}/cancel` | `CancelRequest` | `CancelResponse` |
 | `POST /v1/sessions/{id}/bring-back` | `BringBackRequest` | `202` `SessionActionResponse`; `200` `BringBackUnchangedResponse` |
 | `POST /v1/sessions/{id}/run-on` | `RunOnRequest` | `202` `SessionActionResponse`; `200` `BringBackUnchangedResponse` |
 | `POST /v1/sessions/{id}/retry` | `{}` | `202` `SessionActionResponse` |

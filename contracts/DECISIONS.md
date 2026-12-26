@@ -2875,10 +2875,11 @@ shadcn/ui's own parts.
 - **D-412 The page opens with a small copy of its last look, and nothing jumps.** The browser keeps, in
   `localStorage`, names, states and times: the newest sessions (`webLastLookSessionsMax`) with title, folder, project,
   agent, model, machine and how full the context is, the machines with the processors, memory, graphics cards and disk
-  they report, the linked folders with their sizes, the projects, the deployment's mode, and how many things needed the
-  owner. Never a message, a prompt, a draft, the words of a request or a question, a command, a file's name or content,
-  a path of a held delete, a warning, an error message, a passkey, a browser, an app password or a token: what is copied
-  is named field by field (`router/web/src/state/remember.ts`), so anything new stays out. At most
+  they report and how many files only they had (D-682), the linked folders with their sizes, the projects, the
+  deployment's mode, and how many things needed the owner. Never a message, a prompt, a draft, the words of a request or
+  a question, a command, a file's name or content, a path of a held delete, a warning, an error message, a passkey, a
+  browser, an app password or a token: what is copied is named field by field (`router/web/src/state/remember.ts`), so
+  anything new stays out. At most
   `webLastLookMaxBytes`; it ends with the web session, after `webLastLookMaxAgeMs` at the latest, and is gone at
   sign-out, in every tab of that browser at once, at a `401` and with another deployment. It is read back as text from
   outside, checked field by field, and gives no right to anything: the hub is asked at the same moment, and its answer
@@ -5358,6 +5359,107 @@ parts of D-638 to D-640. Not seen here: a real Cloudflare account and a real pho
   starts in the terminal, where the agent is signed in already. Cost: two phones of one kind have the same passkey name
   until somebody renames one; a person who closed that tab opens the first session with a tap. Source: files-api.md §12,
   §14.1; stream.md §8.6; auth.md §2.
+
+## 68. A status that is true, and a tap that arrives once (2026-12-25)
+
+Inputs: this repository's code and tests, read and run on 2026-12-25; Cloudflare's pages on Durable Objects; MDN's pages
+on IndexedDB and `fetch`. Not seen here: what the real Claude Code shows when a `PermissionRequest` hook ends without a
+decision after a long wait.
+
+- **D-680 "In sync" is proved, and a refused file stays named.** config.md §3. The state of a folder follows one rule, in
+  the file sync alone: `idle` only when nothing is left to send or fetch, no error stands, the position is the newest one
+  heard of and the first full look has ended. A change counts from the moment it is found until its commit was answered.
+  What a warning names, and only its owner can solve, does not count. The agents' own files follow the same rule, with an
+  older conversation as one file.
+  An upload that was refused stays with its file, reason, time and next try. New optional fields carry it (`state`,
+  `lastSyncAt`, `oldestPendingAt`, `problems`, `problemCount`); `SyncState` gets no new value. The status names such files,
+  and has no name of a file anywhere else, since it can end in a bug report (D-564). Why: the control socket and
+  the report guessed the state from two counters and the last error. A running upload read as 0, a refused file as `idle`
+  one round later, and a paused or missing folder as `idle`. A file that is only on one disk is lost with that disk, so
+  the owner must be able to see which one it is. Cost: `idle` comes later than before; the set of unsent changes is kept in
+  memory by path; an upload refused for good is asked about again at most once an hour. A device of before this rule sends
+  no `state`, and nobody says "in sync" of it. Source: config.md §3; stream.md §7.6; state.md §2.5.
+- **D-681 The owner's pause ends by itself.** config.md §3. It lasts `syncPauseMs`, or `forMs` up to `syncPauseMaxMs`, is
+  kept on the disk with its end, and changes are counted while it lasts. The pause of a folder that is too big for a disk
+  stays as it is. Why: a pause without an end was forgotten, a restart ended it unasked, and nothing said what had
+  gathered. Cost: whoever wants a longer pause asks again each day. Source: config.md §3, §9.
+- **D-682 The router says how far each device is behind.** files-api.md §12. `Device.fileSync` is worked out from the
+  newest report, the connection and the router's positions. `in_sync` needs a connected device, a fresh report of this
+  connection with the new fields and a folder in it, the newest position in every namespace and nothing that waits. A
+  device that is away goes on falling behind with each commit, from one running count that a commit writes in the row it
+  writes anyway. A report is stale after `deviceReportStaleMs`, and for a machine without a lease that comes on top of
+  `deviceStatusIdleIntervalMs`, since it reports so seldom by D-612; with a page open the router looks when the next one
+  gets too old, since nothing else would tell the page. Names of files go to the owner's web session and an admin token,
+  never to a device, which gets the codes of the others' warnings. Why: a report says what a device knew, not what it
+  missed, and an old "in sync" is worse than none. The field is not `sync`: a page of before the rule reads another
+  shape under that name, and said that a device had everything. Cost: one more number in a row; while a page is open one
+  alarm every 60 to 90 s; after a commit elsewhere an idle machine reads `moving` until its next pull, up to a minute;
+  the number of changes can be too high for a device that commits without a connection, until its next report. Source:
+  files-api.md §12; stream.md §7.6; D-611, D-612.
+- **D-683 The newest report counts, and few are stored.** stream.md §7.6. The router drops no report for coming too
+  early. It stores the device's row for news at once, for counts at most once a minute, for nothing new once an hour,
+  and when the socket closes; the time of the report and the positions in it stay with the socket. A device sends counts
+  alone at most every `deviceCountsIntervalMs`, everything else within `deviceStatusMinIntervalMs`; the first file that
+  waits after nothing did is no count alone. Its times are on the router's clock. Why: the last report of a burst was
+  the one dropped, and it is the one that says `idle`; and an idle device cost sixty rows an hour of a free plan's day.
+  A computer whose clock was off showed files that wait since tomorrow. Cost: after a crash of the object the counts of
+  a device can be a minute old until it reports again, though nobody says "in sync" of it in that time, and its
+  last-seen time up to an hour. Source: stream.md §7.6;
+  https://developers.cloudflare.com/durable-objects/best-practices/websockets/;
+  https://developers.cloudflare.com/durable-objects/platform/pricing/.
+- **D-684 A Stop can name its reply.** files-api.md §10.7. `turnId` at `POST /v1/sessions/{id}/cancel`, passed on in
+  `session.cancel`: when another reply runs by then, nothing is stopped and the answer is `{sent: false}`. A holder
+  compares it too, also one whose reply runs in a terminal, and a Stop that it has not taken yet is not sent to it twice.
+  Why: a Stop that is sent again after a cut would end the next reply, and in a terminal the second of two interrupted
+  what was typed next. Without the field all is as before, but a page sends such a Stop once, and says "Not stopped." when
+  its answer is lost. Cost: a page has to know the reply it shows, which it does. Source: files-api.md §10.7; stream.md
+  §5.
+- **D-685 A terminal's question outlives a short cut.** modes.md §5.5, agents.md §4.1. While the lease is only suspended
+  the `PermissionRequest` hook waits on. When the lease really ended and no other device has the session, the hook gives no
+  decision, so that the agent asks in its own terminal; when another device has it, the hook refuses and names it. One
+  session can have several open questions of its terminal. Once the connection is back, the computer asks for the lease of a
+  session whose terminal still waits, and an answer that comes after the lease has run out, or after the terminal had one,
+  is refused and taken back (D-607). This changes the end of CR-30's rule. Why: each cut of a second
+  denied the command in the owner's name, while his phone still showed the question and took an "Allow" that reached
+  nobody; and a second question took the first off the phone. A refusal that nobody gave is wrong; a question in the
+  terminal is not, because the person at the terminal answers it. Cost: a question can wait `hookPermissionTimeoutS` with
+  the router away, and the terminal shows it then. Source: modes.md §5.5; agents.md §4.1;
+  https://code.claude.com/docs/en/hooks.
+- **D-686 Too big to sync is told with its size.** files-api.md §3.2. `invalid_name` with the rule `maxFileBytes` has the
+  file's `bytes`. Why: "too big" without a number leaves the owner looking for the file. Cost: none. Source: files-api.md
+  §3.2.
+- **D-687 A tap is kept until the router has it.** files-api.md §3.1, §10.8, auth.md §9. The page keeps a message and an
+  answer in a small database of its own and sends them again by itself until they count, with the same key or the same
+  request, so that they count once. An answer that would allow something is kept no longer than the unlock behind it,
+  and the check of that unlock is sent again too while the page is open: a cut right after the owner's face asks for it
+  no second time. Never kept: an answer with words that the owner typed, a photo's bytes, a token. A request is given up
+  when no byte of its answer came for `webRequestTimeoutMs`, and an answer counts as the router's only by its error
+  body, or by the field that a route always answers with. So only the router's own `401` signs out, and not the one to
+  an unlock that is over. `already_resolved` says by `same` whether it was the owner's own answer that counted. Before
+  the words of a message come back after a day, the page looks for it in the conversation. D-412 stays: the copy of the
+  last look has none of this. The live connection of a page tries at once, and its waits start over, when the browser is
+  online again, when the page comes to the front, and when a request reaches the router again (stream.md §4.3). Why: a
+  tap in a tunnel was lost with a closed page, and the login page of a network signed the owner out, or took his "Allow"
+  with a page that says OK. A question of the agent can ask for a key in words that no program knows, so what is typed
+  into one is never written down. And not every cut is told to a browser: his answer had gone through, and the next
+  question came up to half a minute late, since the page waited for its own next try. Cost: the words of an unsent
+  message lie in the browser's storage for up to a day, for whoever has the unlocked phone; a typed answer that did not
+  arrive is gone with its page; a message with words that the owner also sent later counts as arrived. With the app
+  closed nothing is sent. Source: https://developer.mozilla.org/en-US/docs/Web/API/IndexedDB_API;
+  https://developer.mozilla.org/en-US/docs/Web/API/RequestInit#keepalive;
+  https://developer.mozilla.org/en-US/docs/Web/API/Navigator/onLine.
+- **D-688 A list of tools that npm did not give is no error of the sync.** state.md §13.6. The pass goes on with the last
+  list and asks again after `fullRescanIntervalS`, and the status does not name it. Why: a computer without npm, or
+  without a network for a moment, read as one whose files do not sync, for an hour, while each of them was level. Cost: a
+  tool that the owner installed in that hour reaches his other machines later, and nothing says so. Source: state.md
+  §13.6; config.md §3.
+- **D-689 One folder that nobody may read does not stop the others.** state.md §8.1, files-api.md §3.2. On macOS and Linux a
+  file or a folder without the right to read it is left alone with all that is in it, and `invalid_name` names it with the
+  rule `unreadable`. The rest syncs, and nothing in it is a delete. Why: one such folder, as a database in a container
+  leaves behind, ended each look at the workspace: nothing was sent any more, and the status said "in sync" or nothing. A
+  wrong delete is the greater harm, so the record stays also when the folder has moved. Cost: what changed in there waits,
+  unseen, until it can be read; a page of before this says that the name cannot sync. Source: state.md §8.1, §4.1; open(2),
+  `EACCES`; https://hub.docker.com/_/postgres, "Arbitrary `--user` Notes".
 
 ## 71. The same folder after a restart (2026-12-22)
 

@@ -772,7 +772,7 @@ describe("SessionScreen answers and Stop", () => {
     await hub.answer(apiError(503, "unavailable"));
     expect(line()).toBe("Claude is thinking");
     expect(toasts()).toEqual([expect.stringMatching(/^Not stopped\. /)]);
-    expect(hub.calls).toEqual(["/cancel {}", "/cancel {}"]);
+    expect(hub.calls).toEqual(['/cancel {"turnId":"trn_1"}', '/cancel {"turnId":"trn_2"}']);
   });
 
   it("Stop is there too while a reply that moved to a server waits for its project; the line of that wait goes with it", async () => {

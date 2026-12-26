@@ -629,6 +629,8 @@ export function sessionsRoutes(st: State, r: ApiReq, ws: WebSessionRec | null, v
   if (sub === "cancel" && r.method === "POST") {
     const turn = s.currentTurn;
     if (!turn) return ok({ sent: false }, 202);
+    // A Stop that names a reply stops only that one: the owner never saw the one that runs now.
+    if (body.turnId && body.turnId !== turn.turnId) return ok({ sent: false }, 202);
     later(250, () => {
       if (s.currentTurn?.turnId !== turn.turnId) return;
       for (const p of s.permissions ?? []) emit(st, viewers, s.sessionId, "permission.resolved", `perm:${p.requestId}:resolved`, { requestId: p.requestId, outcome: { outcome: "cancelled" }, by: "router", principal: null });

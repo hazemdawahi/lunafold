@@ -133,8 +133,9 @@ with `4000`.
 | 4503 | unavailable | platform quota exhausted (Free), maintenance | backoff with a floor of 60000 ms |
 
 Backoff: attempt *n* (0-based) waits `random(0, min(reconnectMaxMs, reconnectBaseMs × reconnectFactor^n))` (full
-jitter); a connection that lived `reconnectResetAfterMs` resets *n*. Close reasons are ≤ `closeReasonMaxBytes` UTF-8
-bytes and carry the code name.
+jitter); a connection that lived `reconnectResetAfterMs` resets *n*. A viewer tries at once, and starts *n* over, when
+its browser is online again, when its page comes to the front, and when one of its HTTP requests reaches the router again
+after one that did not. Close reasons are ≤ `closeReasonMaxBytes` UTF-8 bytes and carry the code name.
 
 After reconnecting, a device sends `hello` with the leases it believes it holds (`held`); the `welcome.leases` list is
 authoritative: the device stops driving any session not in it (handoff.md §9). A viewer re-sends `session.subscribe` with
@@ -152,7 +153,7 @@ D→R = device to router, R→D = router to device. "Id" = the message carries `
 | `presence.sleeping` | D→R | yes | `reason`: `system_sleep`\|`shutdown`\|`user`; `flushBudgetMs`: int | ack. Every reason is valid from a laptop; `shutdown` (the laptop shuts down or the daemon gets SIGTERM) is handled like `system_sleep`. Router marks the laptop not awake; its sessions with work wait for it as `paused(laptop_away)` (handoff.md §3). `flushBudgetMs` also bounds a laptop's leases: they end at the sleep deadline of modes.md §5.5 (D-185). The laptop writes it before any frame of its releases, outside the in-flight limit (§8.8). |
 | `presence.awake` | D→R | yes | — | ack. From a laptop: awake again. From a machine: its start-up set-up has ended; the router marks the machine ready (modes.md §8). A machine sends it again until it is acked. |
 | `presence.owner` | D→R | yes | `active`: bool | ack. From laptops only: whether somebody used the computer within `notifyTouchedMs` (push.md §4). Sent while a session is open in a terminal there, when it changes, and after a `welcome` when `true`. It moves no session: only push notifications read it. |
-| `device.status` | D→R | no | `status`: DeviceRuntimeStatus (§7.6) | Stored; what is right in it is shown in `status.changed` (files-api.md §12). At most one per `deviceStatusMinIntervalMs`, but one that lists other `ports` than the last is taken however soon it comes. For a machine without a lease one per `deviceStatusIdleIntervalMs` will do (§7.6). |
+| `device.status` | D→R | no | `status`: DeviceRuntimeStatus (§7.6) | Stored; what is right in it is shown in `status.changed` (files-api.md §12). The device sends at most one per `deviceStatusMinIntervalMs`; the router takes each one, and §7.6 says which are stored (D-683). For a machine without a lease one per `deviceStatusIdleIntervalMs` will do (§7.6). |
 | `settings.changed` | R→D | no | `settings`: Settings; `caps`: Caps; `owner`?: OwnerProof, as in `welcome` | A setting changed; the files went to another storage, or began to (state.md §2.4); a passkey was added or deleted; the owner's yes was given or ended (auth.md §4.5). The device checks `owner` before it handles the next message, so a `session.set_mode` that follows a new yes finds it. |
 | `sync.head` | R→D | no | `namespace`; `seq`: int | A commit landed; pull `changes?since=` (state.md §6); a machine without work may wait (§7.6). Also sent to viewers subscribed to `files:<namespace>` as `files.changed`. |
 | `lease.request` | D→R | yes | `sessionId`; `kind`: `tui`\|`acp`; `reason`: `tui_prompt`\|`tui_started`\|`local_new`\|`local_resume` | ack `result: {lease: Lease}`, or `error` `lease_held` (details `{holderDeviceId, holderKind}`; also when no device holds the session and its place is the other kind of device, naming that one, modes.md §1, and while another process may still run the session, §5.6 there; while another agent has the conversation, or is about to, also `agent` and `sessionId`: that agent and the session that goes on, handoff.md §13), `session_not_found`; from an older router also `mode_forbids` (details `{mode}`). modes.md §6. |
@@ -170,7 +171,7 @@ D→R = device to router, R→D = router to device. "Id" = the message carries `
 | `session.create_failed` | D→R | yes | `requestId`; `error`: ErrorBody | ack. Router marks the request failed (files-api.md §10.3). `trust_required` with `details`: FolderTrust `{items: [TrustItem {group, name, digest}], agentTrusted}` (agents.md §3.9) is no failure: the request stays `pending`, derived as `paused(trust_needed)`, until the owner trusts the folder (files-api.md §10.3). |
 | `session.trust_needed` | D→R | yes | `sessionId`; `epoch`; `trust`: FolderTrust (agents.md §3.9) | ack `result: {paused: true}`. Only the lease holder; else `error stale_epoch`. The holder started no agent for a granted session, or ended it before its first message, since its folder lists something nobody trusted (D-348, D-889): the session waits as `paused(trust_needed)` for the owner (files-api.md §10.3), and the holder sends `lease.release` with the continuation it was granted. A router older than this message acks it with no `result`; the holder then emits `session.error` (`internal`, `details.cause: trust_required`), so that the session stops with the reason instead of being granted again. |
 | `session.prompt` | R→D | yes | `sessionId`; `epoch`; `prompt`: QueuedPrompt | Device acks after it wrote ACP `session/prompt` (or terminal input) for it, or, for a message that waits until its project is ready, once its first `turn.started` (`waits`) is accepted (environment.md §10.1); dedupe by `promptId`. Sent only for an `acp` lease, or a `tui` lease whose wrapper has `prompt_injection` (modes.md §7). |
-| `session.cancel` | R→D | yes | `sessionId`; `epoch`; `reason`: `owner`\|`bring_back`\|`mode_change` | Ack; runner sends ACP `session/cancel` (or interrupts the TUI). |
+| `session.cancel` | R→D | yes | `sessionId`; `epoch`; `reason`: `owner`\|`bring_back`\|`mode_change`; `turnId`?: only that reply is meant, and a holder where it has ended, or where another one runs by then, acks and does nothing (D-684) | Ack; runner sends ACP `session/cancel` (or interrupts the TUI). One that the holder has not acked yet is not sent a second time for the same reply. |
 | `session.set_mode` | R→D | yes | `sessionId`; `epoch`; `agentModeId`: string (1–64 chars) | The owner's mode change (files-api.md §10.9, D-143). Sent only for an `active` `acp` lease with no revoke pending whose holder announced capability `agent_mode`, after the holder's first `session.state` of the epoch; while it is unanswered the router delivers no `session.prompt`. The device applies the messages of a session one at a time, in the order they arrive, and acks after the agent's own ACP `session/set_mode` returned. Ahead of the ack it records the mode itself, since an adapter reports only a mode other than the one it was asked for: a canonical `current_mode_update` (key §8.4), then `agentModes.currentModeId` in its next `session.state`. `error invalid_state`: the session does not run there under that epoch, or is leaving, also because its agent was not opened for the picked mode or has a question open (modes.md §6.1); the router keeps the wish for the next holder. Any other `error` refuses the mode and ends the wish: `mode_not_allowed` (a mode the device does not take from the web: outside a laptop's `remoteSessionModes` or a machine's `DEFAULT_REMOTE_SESSION_MODES`, or one of `NEVER_REMOTE_SESSION_MODES` that the owner's yes does not cover there, modes.md §6, §6.1), `invalid_request` (the agent does not offer the mode, or went to another mode instead, which its own `current_mode_update` names), `unavailable` (the agent did not answer within `setModeWaitMs`), `open_in_terminal` (a `tui` lease). Ahead of such an answer, `open_in_terminal` apart, the device emits a canonical `notice` with title `Mode not changed` and the reason as `description` (key §8.4). |
 | `session.permission_response` | R→D | yes | `sessionId`; `epoch`; `requestId`; `outcome`: RequestPermissionOutcome (ACP) | Ack after answering the agent (or the hook). Idempotent on `requestId`. `error mode_not_allowed`: the outcome names an option the device left out of the question (agents.md §2.4, D-342); the question stays open, and the router opens it again for every viewer (§10). Any other `error`: the question is over there, and the router writes its end again as cancelled (§10, D-607). |
 | `session.elicitation_response` | R→D | yes | `sessionId`; `epoch`; `requestId`; `response`: CreateElicitationResponse (ACP: `action` `accept`\|`decline`\|`cancel`, `content`?) | Same as above. |
@@ -354,11 +355,30 @@ device, which means neither (files-api.md §10.3).
 ### 7.6 DeviceRuntimeStatus
 
 `{ "sync": { "state": SyncState (config.md §3), "namespaces": [ { "namespace", "appliedSeq": int, "pendingUploads": int,
-"pendingDownloads": int, "lastError": ErrorBody|null, "waiting"?: SyncWaiting } ], "guards": [LocalGuard] }, "agents":
-[AgentAuthStatus], "diskFreeBytes": int|null, "uptimeS": int, "warnings": [Warning] }`. `warnings` are the device's current
-warnings (files-api.md §3.2 codes, §4 shape); `GET /v1/status` shows them. While a device makes its first copy of a space,
-as a computer that just joined does, its state is `syncing`, `pendingDownloads` counts the files still to come, and
-`lastError` says nothing of the time before the router answered.
+"pendingDownloads": int, "lastError": ErrorBody|null, "waiting"?: SyncWaiting, "state"?: SyncState, "lastSyncAt"?: int,
+and the fields of SyncDetails (config.md §3) } ], "guards": [LocalGuard] }, "agents": [AgentAuthStatus], "diskFreeBytes":
+int|null, "uptimeS": int, "warnings": [Warning] }`. `warnings` are the device's current warnings (files-api.md §3.2 codes,
+§4 shape); `GET /v1/status` shows them. While a device makes its first copy of a space, as a computer that just joined
+does, its state is `syncing`, `pendingDownloads` counts the files still to come, and `lastError` says nothing of the time
+before the router answered.
+
+What the states and the counts mean is in config.md §3 (D-680). `state`, `lastSyncAt` and SyncDetails are absent from a
+device of before that rule: its `idle` proves nothing. `sync.state` is the first of its namespaces' states in the order of
+config.md §3. A report stays 1 KiB under `eventPayloadMaxBytes`: a device leaves out `problems` before anything else, then
+`warnings`, and `problemCount` stays. The times are on the router's clock: a device whose own clock is off moves them by
+whole minutes, but for `waiting.until`, which the router had told it.
+
+**When a report goes out** (D-683). Within `deviceStatusMinIntervalMs` after a change of anything but a count: a state, an
+error, a pause, a problem, a held delete, a warning, a sign-in, and also a folder that is level again at another
+`appliedSeq`, or that has something to send after it had nothing. A change of counts alone (`pendingUploads`, `pendingDownloads`, `oldestPendingAt`, the numbers in `waiting`,
+free disk) goes out at most every `deviceCountsIntervalMs`. The router takes the newest report always, however soon it
+comes, and keeps it in memory. It stores the device's row at once when something but a count changed, where a change
+between `idle` and `syncing`, `lastSyncAt` and `appliedSeq` are counts too; at most every `deviceReportSaveIntervalMs`
+while only counts move; at most every `deviceSeenSaveIntervalMs` when nothing did; and when the socket closes. So a device
+at rest costs at most one row an hour, and one that syncs without a break at most sixty. When the report came, and what
+the router needs of it to say whether the device is level, stay with the socket, so they are still known after the object
+slept. A report that counts nothing to fetch while its `appliedSeq` is behind the router's lost a hint: the router sends
+that namespace's `sync.head` again, once for each report.
 
 `SyncWaiting` = `{ "bytes": int, "files": int, "for": "room"|"day", "until"?: int }`: the first copies that wait on this
 device (state.md §2.5), with the size and the number of their files on its disk. `for` is why: the router has no room
@@ -423,8 +443,8 @@ for it but `nvidia-smi`, from a folder of the system, for at most `hardwareReadT
 to say its size, and what is free. The router checks every field again (files-api.md §12).
 
 A machine that holds no lease may send `device.status` every `deviceStatusIdleIntervalMs`, and at once when it finds other
-warnings, sign-ins, leases or programs (power.md §11.5), or another plan, and when something begins or ends to wait
-(`waiting`). It goes on looking at the sign-ins as often as with a lease: a sign-out there tells it nothing.
+warnings, sign-ins, leases or programs (power.md §11.5), or another plan, when something begins or ends to wait
+(`waiting`), and when its file sync has other news than a count (above): after a pull it is level again at once. It goes on looking at the sign-ins as often as with a lease: a sign-out there tells it nothing.
 
 **A machine without work** (D-612) may also let hints wait, `sync.head` and the entries of `welcome.heads`. A space's
 hints lead to a pull at most every `machineSpaceIdlePullIntervalMs` while no session of that space has a lease or starts
@@ -709,7 +729,9 @@ and no log line carries an update's content. Device reasons: `router_not_ready` 
    integer, boolean, single-select `enum`/`oneOf`, multi-select `array`).
 3. First answer wins: `POST /v1/sessions/{id}/permissions/{requestId}` or `…/elicitations/{requestId}`. The router
    resolves it (canonical `*.resolved`, `by: viewer`), sends `session.permission_response` / `session.elicitation_response`
-   to the holder; later answers get `409 already_resolved`.
+   to the holder; later answers get `409 already_resolved`. A question that somebody has answered in the terminal in the
+   meantime is over there: the holder refuses the answer from the web with `already_resolved` (step 6). So does one whose
+   lease has run out.
 4. The runner answers the agent `{"outcome":{"outcome":"selected","optionId":…}}` or `{action, content}`.
 5. On cancel, handoff, self-fence or lease loss the runner answers every open request with
    `{"outcome":{"outcome":"cancelled"}}` / `{"action":"cancel"}` (ACP MUST) and the router resolves pending entries with

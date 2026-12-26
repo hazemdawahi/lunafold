@@ -370,13 +370,17 @@ describe("a change of the agent", () => {
   describe("a message whose answer never came", () => {
     let had = true;
     let away = true;
+    /** Nothing gets through at all: the page goes on trying by itself (sending.test.ts), and says nothing. */
+    let tunnel = false;
     let calls: string[];
     beforeEach(() => {
       vi.useFakeTimers();
-      [had, away, calls] = [true, true, []];
+      [had, away, tunnel, calls] = [true, true, false, []];
       // `had`: the session before has the message, and the hub took it along.
       setFetch(async (input, init) => {
-        if (away) throw new TypeError("Failed to fetch");
+        if (tunnel) throw new TypeError("Failed to fetch");
+        // An error that says nothing about the message, and does not pass: nobody knows whether the hub has it.
+        if (away) return apiError(500, "internal");
         calls.push(`${input.split("/")[3]} ${(JSON.parse(String(init.body)) as { idempotencyKey: string }).idempotencyKey}`);
         if (input.includes("/old/") && !had) return apiError(409, "invalid_state", { details: { state: "not_current", sessionId: "new" } });
         return json(202, { prompt: { promptId: "p1" }, position: 0 });
@@ -386,7 +390,6 @@ describe("a change of the agent", () => {
     const [old, next] = [session({ sessionId: "old" }), session({ sessionId: "new" })];
     const out = (id: string) => boxOf(id).store.get().out;
     const done = async () => {};
-    /** The page tries again a few times before it says so. */
     const given = async (sent: Promise<void>): Promise<string> => {
       const end = sent.then(() => "sent", () => "refused");
       await vi.runAllTimersAsync();
@@ -413,12 +416,19 @@ describe("a change of the agent", () => {
       for (const again of [send, (s: typeof next) => startThenSend(s, { unlock: done, start: done })]) {
         away = true;
         setDraft("old", "Go on");
-        expect(await given(startThenSend(old, { unlock: done, start: done }))).toBe("refused");
+        // The page went while the server was asked to start, and is back.
+        let end = (_: Error): void => undefined;
+        const start = () => new Promise<void>((_, reject) => (end = reject));
+        const sent = startThenSend(old, { unlock: done, start });
+        await vi.advanceTimersByTimeAsync(0);
+        window.dispatchEvent(new Event("pagehide"));
+        end(new Error("Failed to fetch"));
+        expect(await given(sent)).toBe("refused");
         const { key } = boxOf("old").tried!;
         carryBox("old", "new");
         [away, calls] = [false, []];
-        await again(next, "Go on");
-        expect([calls, boxOf("new").store.get()]).toEqual([[`old ${key}`], { text: "", out: [] }]);
+        await given(again(next, "Go on"));
+        expect([calls, boxOf("new").store.get()]).toMatchObject([[`old ${key}`], { text: "", out: [] }]);
       }
     });
 
@@ -428,6 +438,18 @@ describe("a change of the agent", () => {
       expect(out("new")).toEqual([]);
       await given(sent);
       expect([out("old"), out("new").map((o) => [o.text, o.state, o.first])]).toEqual([[], [["Go on", "failed", "old"]]]);
+    });
+
+    it("goes to the agent that goes on, under its key, when it was still on its way at the change", async () => {
+      [had, away, tunnel] = [false, false, true];
+      const sent = send(old, "Go on");
+      await vi.advanceTimersByTimeAsync(3000);
+      const { key } = out("old")[0]!;
+      carryBox("old", "new");
+      tunnel = false;
+      expect(await given(sent)).toBe("sent");
+      expect(calls).toEqual([`old ${key}`, `new ${key}`]);
+      expect([out("old"), out("new").map((o) => [o.key, o.state])]).toEqual([[], [[key, "sent"]]]);
     });
   });
 });

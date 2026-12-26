@@ -73,7 +73,11 @@ export function ceremony(st: State, c: Omit<Ceremony, "challenge" | "expiresAt">
 
 export function takeCeremony(st: State, id: unknown, kind: Ceremony["kind"]): Ceremony {
   const c = typeof id === "string" ? st.ceremonies.get(id) : undefined;
-  if (!c || c.kind !== kind || c.expiresAt < Date.now()) fail(400, "invalid_request", { field: "ceremonyId" });
+  if (!c || c.kind !== kind || c.expiresAt < Date.now()) {
+    // An unlock that was checked already does not count again (auth.md §4.4).
+    if (kind === "login") fail(401, "unauthorized");
+    fail(400, "invalid_request", { field: "ceremonyId" });
+  }
   st.ceremonies.delete(id as string);
   return c!;
 }

@@ -527,6 +527,8 @@ type SessionCancelMsg struct {
 	SessionID string `json:"sessionId"`
 	Epoch     int64  `json:"epoch"`
 	Reason    string `json:"reason"` // owner, bring_back, mode_change
+	// TurnID: only this reply is meant. A holder that runs another one by then acks and does nothing (D-684).
+	TurnID string `json:"turnId,omitempty"`
 }
 
 // SessionSetModeMsg asks the holder to put the session's agent into AgentModeID (D-143). The holder

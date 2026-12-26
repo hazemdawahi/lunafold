@@ -1,0 +1,144 @@
+package statustext
+
+import (
+	"testing"
+	"time"
+
+	"github.com/hazemdawahi/lunafold/app/internal/contract"
+)
+
+func TestNumbersAndSizes(t *testing.T) {
+	for n, want := range map[int64]string{0: "0", 999: "999", 1000: "1,000", 8100: "8,100", 1234567: "1,234,567"} {
+		if got := Number(n); got != want {
+			t.Errorf("%d is %q, want %q", n, got, want)
+		}
+	}
+	for bytes, want := range map[int64]string{5: "1 MB", 999_400_000: "999 MB", 999_600_000: "1.0 GB", 99_940_000_000: "99.9 GB", 120_000_000_000: "120 GB"} {
+		if got := Size(bytes); got != want {
+			t.Errorf("%d is %q, want %q", bytes, got, want)
+		}
+	}
+}
+
+func TestAt(t *testing.T) {
+	zone := time.FixedZone("here", 5*3600+1800)
+	w := Words{Now: time.Date(2026, 12, 31, 23, 50, 0, 0, zone)}
+	for at, want := range map[time.Time]string{
+		time.Date(2026, 12, 31, 14, 2, 0, 0, zone):    "14:02",
+		time.Date(2026, 12, 30, 18, 20, 0, 0, zone):   "yesterday, 18:20",
+		time.Date(2027, 1, 1, 1, 30, 0, 0, zone):      "tomorrow, 01:30",
+		time.Date(2026, 1, 2, 15, 4, 0, 0, zone):      "Jan 2, 15:04",
+		time.Date(2026, 12, 31, 9, 0, 0, 0, time.UTC): "14:30",
+	} {
+		if got := w.At(at.UnixMilli()); got != want {
+			t.Errorf("%v is %q, want %q", at, got, want)
+		}
+	}
+}
+
+// Names of files come from any machine: none may move the cursor, hide a part of itself or start a line of its own.
+func TestSafe(t *testing.T) {
+	for in, want := range map[string]string{"data/set.bin": "data/set.bin", "caf\u00e9 \u65e5": "caf\u00e9 \u65e5", "a\nb\tc\r": `a\nb\tc\r`, "\x1b[2J": `\x1b[2J`, "a\xffb": `a\xffb`,
+		"exe\u202etxt": `exe\u202etxt`, "it's": "it's", "\u009b2J": `\u009b2J`} {
+		if got := Safe(in); got != want {
+			t.Errorf("%q is %q, want %q", in, got, want)
+		}
+	}
+}
+
+func TestFolder(t *testing.T) {
+	for home, paths := range map[string]map[string]string{
+		"/Users/sam":   {"/Users/sam/dev": "~/dev", "/Users/sam": "~", "/Users/samuel/dev": "/Users/samuel/dev", "/work\n": `/work\n`},
+		`C:\Users\sam`: {`C:\Users\sam\dev`: `~\dev`, `D:\dev`: `D:\dev`},
+		"":             {"/dev2": "/dev2"},
+	} {
+		for p, want := range paths {
+			if got := (Words{Home: home}).Folder(p); got != want {
+				t.Errorf("%q at home in %q is %q, want %q", p, home, got, want)
+			}
+		}
+	}
+}
+
+func TestProblem(t *testing.T) {
+	now := time.Date(2026, 12, 25, 22, 0, 0, 0, time.UTC)
+	in := func(d time.Duration) *int64 { ms := now.Add(d).UnixMilli(); return &ms }
+	for want, p := range map[string]contract.SyncProblem{
+		"a is only here: your hub is full. It tries again at 22:10.":                     {Code: contract.CodeInsufficientStorage, RetryAt: in(10 * time.Minute)},
+		"a is only here: today's free limit is used up. It tries again tomorrow, 01:30.": {Code: contract.CodePlatformQuotaExceeded, RetryAt: in(210 * time.Minute)},
+		"a is only here: your hub refused it. It tries again.":                           {Code: contract.CodeForbidden, RetryAt: in(-time.Minute)},
+		"a is only here: too big to sync.":                                               {Code: contract.CodeTooLarge, RetryAt: in(time.Minute)},
+		"a is only here: another program has it locked.":                                 {Code: contract.CodeLocked},
+		"a is only here: its name cannot sync. Give it another name.":                    {Code: contract.CodeInvalidPath},
+	} {
+		if got := (Words{Now: now}).Problem("a", p); got != want {
+			t.Errorf("%s: %q, want %q", p.Code, got, want)
+		}
+	}
+}
+
+// Details are Go's own values in the daemon and come as JSON in a command.
+func TestWarning(t *testing.T) {
+	in := func(p string) string { return "~/dev/" + p }
+	for _, tc := range []struct {
+		code    contract.WarningCode
+		details map[string]any
+		want    string
+		held    bool
+	}{
+		{contract.WarnInvalidName, map[string]any{"path": "set.bin", "rule": "maxFileBytes", "bytes": 6e9}, "~/dev/set.bin is only here: too big to sync (6.0 GB).", true},
+		{contract.WarnInvalidName, map[string]any{"path": "con"}, "~/dev/con is only here: its name cannot sync. Give it another name.", true},
+		{contract.WarnInvalidName, map[string]any{"path": "db", "rule": "unreadable"}, "Lunafold may not read ~/dev/db here, so it does not sync.", true},
+		{contract.WarnUnsafePath, map[string]any{"rule": "refused_folder"}, "A linked folder does not sync here. `lunafold doctor` says why.", true},
+		{contract.WarnUnsafePath, map[string]any{"path": ""}, "The linked folder, or one above it, is a link. Nothing in it syncs.", true},
+		{contract.WarnUnsafePath, map[string]any{"rule": "disk_full", "count": int64(3)}, "The disk is full: 3 files wait for room.", true},
+		{contract.WarnUnsafePath, map[string]any{"path": "a", "rule": "in_use"}, "~/dev/a is not here as on your other machines: another program is using it.", true},
+		{contract.WarnGitLocked, map[string]any{"path": "app/.git/index.lock"}, "Git is busy in ~/dev/app, so its changes wait.", true},
+		{contract.WarnConflictBranch, map[string]any{"conflictRef": "refs/heads/main-mac"}, "Two machines moved a git branch at once. Both are kept: main-mac.", false},
+		{contract.WarnLeaseLostEdits, map[string]any{"paths": []any{"a", "b"}}, "2 files changed here after the session had moved. Each is kept as a copy beside the original.", false},
+	} {
+		tc.details["spaceId"] = "spc_1"
+		if line, held := Warning(contract.Warning{Code: tc.code, Details: tc.details}, in); line != tc.want || held != tc.held {
+			t.Errorf("%s %v: %q %t, want %q %t", tc.code, tc.details, line, held, tc.want, tc.held)
+		}
+	}
+	if line, held := Warning(contract.Warning{Code: contract.WarnAgentLoginExpiring, Message: "x"}, in); line != "" || held {
+		t.Errorf("a warning about no folder: %q %t", line, held)
+	}
+}
+
+// A file that is refused and a disk that is full have a line of their own. What stops everything is told beside the first, and
+// what went wrong on this device is never the hub's fault.
+func TestStopped(t *testing.T) {
+	one := int64(1)
+	refused := contract.SyncDetails{ProblemCount: &one, Problems: []contract.SyncProblem{{Path: "a", Code: contract.CodeTooLarge}}}
+	full := []contract.Warning{{Code: contract.WarnUnsafePath, Details: map[string]any{"spaceId": "spc_1", "rule": "disk_full", "count": 5}}}
+	elsewhere := []contract.Warning{{Code: contract.WarnUnsafePath, Details: map[string]any{"spaceId": "spc_2", "rule": "disk_full", "count": 5}}}
+	for _, tc := range []struct {
+		code  contract.ErrorCode
+		path  any
+		files contract.SyncDetails
+		warns []contract.Warning
+		want  string
+	}{
+		{code: contract.CodeUnavailable, want: "your hub does not answer"},
+		{code: "provider_error", want: "your hub does not answer"},
+		{code: contract.CodeInternal, want: "something went wrong"},
+		{code: contract.CodeInternal, path: "shop/db", want: "~/dev/shop/db cannot be read"},
+		{code: contract.CodeTooLarge, files: refused},
+		{code: contract.CodeInsufficientStorage, files: refused},
+		{code: contract.CodeUnavailable, files: refused, want: "your hub does not answer"},
+		{code: contract.CodeInternal, files: refused, want: "something went wrong"},
+		{code: contract.CodeInsufficientStorage, warns: full},
+		{code: contract.CodeInsufficientStorage, warns: elsewhere, want: "your hub is full"},
+	} {
+		s := contract.DaemonSpaceStatus{SpaceID: "spc_1", State: contract.SyncError, SyncDetails: tc.files,
+			LastError: &contract.ErrorBody{Code: tc.code, Message: "x", Details: map[string]any{"path": tc.path}}}
+		if got := Stopped(s, tc.warns, func(p string) string { return "~/dev/" + p }); got != tc.want {
+			t.Errorf("%+v: %q, want %q", tc, got, tc.want)
+		}
+	}
+	if got := Stopped(contract.DaemonSpaceStatus{State: contract.SyncIdle}, nil, Safe); got != "" {
+		t.Errorf("a folder that is level: %q", got)
+	}
+}

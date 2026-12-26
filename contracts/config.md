@@ -134,7 +134,8 @@ as with the Keychain. Who signs in to the PC over SSH has no credentials there: 
 | `POST /v1/wrapper/{wrapperId}/state` | wrapper | `{ "sessionId": string\|null, "childPid": int, "state": "started"\|"exited", "exitCode": int\|null }` | `204` | Child `claude` lifecycle. |
 | `DELETE /v1/wrapper/{wrapperId}` | wrapper | — | `204` | Wrapper exiting. |
 | `POST /v1/sync/flush` | CLI, A3 internal tests | `{ "namespace": string\|null }` | `{ "heads": { "<ns>": seq } }` | Uploads everything pending, returns the reached commit seqs. |
-| `POST /v1/sync/pause`, `POST /v1/sync/resume` | CLI, tray | `{ "spaceId": string\|null }` | `204` | Pause or resume syncing (all spaces when null). |
+| `POST /v1/sync/pause` | CLI, tray | `SyncPauseRequest { "spaceId": string\|null, "forMs"?: int }` | `204` | Pause syncing (all spaces when null) until `forMs` from now; the end is in `pausedUntil` (below). `422 invalid_request` (`field: forMs`) under 1 or over `syncPauseMaxMs`. |
+| `POST /v1/sync/resume` | CLI, tray | `{ "spaceId": string\|null }` | `204` | Resume syncing (all spaces when null). |
 | `POST /v1/sync/rescan` | CLI | `{ "spaceId": string\|null }` | `204` | Full rescan now. |
 | `POST /v1/sync/reject` (SHOULD) | CLI `lunafold sync reject <confirmationId>` | `GuardRejectRequest { "confirmationId" }` | `GuardRejectResponse { "guard" }` (files-api.md §8.8) | Rejects a guard held for this laptop's own commit (`POST /v1/guards/{id}/reject` with the device token); the syncer then restores the paths. |
 | `GET /v1/review` | CLI `lunafold review` | — | `ReviewList { "items": [ReviewItem] }` | Remote changes held for review on this laptop (state.md §10.1, §10.4). `ReviewItem` = `{ "namespace", "path", "kind": "protected"\|"rules", "writer": string (device id or name of the writing principal), "seq": int, "deleted": bool }`. |
@@ -171,12 +172,54 @@ field `agentSessions` of the status: with it off, all else works as with it on.
 `DaemonStatus`: `{ "version": string, "deviceId": string, "router": { "connected": bool, "lastConnectedAt": int\|null,
 "lastError": ErrorBody\|null }, "mode": "auto"\|"laptop"\|"cloud"\|null, "awake": bool, "spaces": [ { "spaceId", "path",
 "state": SyncState, "pendingUploads": int, "pendingDownloads": int, "lastSyncAt": int\|null, "waiting"?: SyncWaiting
-(stream.md §7.6) } ], "leases": [ { "sessionId", "epoch": int, "expiresAt": int } ], "guards": [LocalGuard] }` where `SyncState` = `idle`\|`syncing`\|`paused`\|
+(stream.md §7.6), "lastError"?: ErrorBody, and the fields of SyncDetails } ], "leases": [ { "sessionId", "epoch": int,
+"expiresAt": int } ], "guards": [LocalGuard], "warnings"?: [Warning], "agentFiles"?: [NamespaceSyncStatus] }` where `SyncState` = `idle`\|`syncing`\|`paused`\|
 `paused_root_missing`\|`guard_pending`\|`error` and `LocalGuard` = `{ "spaceId", "reason": "root_missing"\|"batch_threshold"\|
 GuardReason, "deleteCount": int, "confirmationId": string\|null }`: `root_missing` and `batch_threshold` are held on this
 laptop (`confirmationId` null); a guard the router holds for this laptop's commit carries the router's `GuardReason`
 (`server_threshold`, `client_batch_threshold`, `mass_change`, `recent_other_writer`, state.md §9) and its
 `confirmationId`.
+
+`warnings` are those of `device.status`, and `agentFiles` has the agents' own files, one entry for each agent namespace.
+`router` has `"stopped": true` once the connection ended for good (modes.md §5.5), and the `code` of its `lastError` says
+why: `unauthorized`, `forbidden`, `unsupported_version` or `duplicate_instance`. The three are absent from an older daemon.
+
+This answer, which `lunafold status --json` prints, names a file only where it says that the file does not sync: in
+`warnings`, `guards`, `problems` and `lastError`. `lunafold doctor` names none.
+
+**What the state of a folder says** (D-680). It is worked out in one place, the file sync, by this rule; an agent
+namespace follows the same one, and everybody else passes the answer on.
+
+- `idle` holds only when all of this does: not paused, the folder is there, no delete is held, there is no last error,
+  nothing is left to send or to fetch, the applied position is the newest one heard of, this device's own commits aside,
+  and the first full look since the start has ended. Until that look has ended the state is `syncing`. First copies that
+  wait for room or for the day (`waiting`) are the one thing beside `idle`: they can wait for days, and `waiting` says so.
+- Of several reasons the first counts: `paused_root_missing`, `paused`, `guard_pending`, `error`, `syncing`. When the disk
+  does not give a place in the folder, `lastError` names it in `details.path`.
+- `pendingUploads` counts each local change that is not in the router, by its path, from the moment it is found until its
+  commit was answered: also while its bytes move, while it waits for a lock, during a pause, and after a refusal. A look at
+  one folder says nothing of the others. `pendingDownloads` counts each change of others that is not on this disk yet, from
+  the listing on, and is at least 1 while a newer position of others is known than the applied one.
+- An agent namespace counts its files alike, also one that waits for the end of a reply. Each older conversation that still
+  goes up in the background counts as one file, and so does each stored one that still comes (state.md §13.3). None counts
+  that lies in a folder that is not linked here, nor a lazy set for which the router has no room.
+- `lastSyncAt` is the last moment this device was connected and the folder level. Without the router it does not move.
+
+`SyncDetails` = `{ "oldestPendingAt"?: int, "pausedUntil"?: int, "pausedReason"?: "user"\|"space_too_large", "problems"?:
+[SyncProblem], "problemCount"?: int }`, each field absent when there is nothing to say. `oldestPendingAt` is when the oldest
+change of `pendingUploads` was found. `SyncProblem` = `{ "path", "code": string, "since": int, "retryAt"?: int }` is an
+upload that the router refused, with an error that is not retryable or for want of room or of the day's requests. This
+version of the file is only on this device: it stays in `pendingUploads`, its error is the `lastError`, and it ends when
+the change is in the router or no longer there. A refusal for room or for the day is tried again as state.md §2.5 says,
+every other one after `uploadRefusedRetryMs`, then after twice as long each time, up to `fullRescanIntervalS`, and at once
+after a new connection, a rescan, a change of the file or a raised limit. Each try asks first which pieces the router has.
+`problems` has the oldest `syncProblemsMax`, `problemCount` counts all. First copies that wait are `waiting` and no
+problem. What stays on this device until its owner does something, and is named by a warning, is no problem as well, and
+does not count: `invalid_name` with its `rule`, `settings_contains_secret` and `protected_change_pending`.
+
+**The owner's pause** has an end (D-681): `forMs` after the call, at most `syncPauseMaxMs`, without it `syncPauseMs`. It
+outlives a restart, ends by itself also when the computer slept over its end, and changes are found and counted while it
+lasts, but nothing is sent and nothing applied. Pausing again sets a new end.
 
 `HookReply`: `{ "exitCode": 0\|2, "stdout": string\|null, "stderr": string\|null }`. `lunafold hook` writes `stdout`
 verbatim (must be one JSON object or empty), writes `stderr`, and exits with `exitCode`. If the daemon is unreachable or
@@ -677,6 +720,10 @@ the value is the same on both plans.
 | presence | `presenceCheckIntervalMs` | 10000 | | L | B1 | minimum spacing of DO alarms; the alarm is set to the earliest stored deadline (stream.md §2.6), never later than this while any lease exists or any session needs a runner, the waits apart that modes.md §5.1 names (D-453) |
 | presence | `deviceStatusMinIntervalMs` | 5000 | | L | A3 | min gap between `device.status` messages |
 | presence | `deviceStatusIdleIntervalMs` | 300000 | | L | A3 | `device.status` of a machine without a lease (stream.md §7.6, D-612) |
+| presence | `deviceCountsIntervalMs` | 15000 | | L | A3 | min gap between reports in which only counts moved (stream.md §7.6, D-683) |
+| presence | `deviceReportStaleMs` | 90000 | | L | B1 | a report this old no longer says that a device is in sync; for a machine without a lease this comes on top of `deviceStatusIdleIntervalMs` (files-api.md §12, D-682) |
+| presence | `deviceReportSaveIntervalMs` | 60000 | | L | B1 | the router stores a report in which only counts moved at most this often (stream.md §7.6, D-683) |
+| presence | `deviceSeenSaveIntervalMs` | 3600000 | | L | B1 | and one without anything new at most this often, for the time the device was last seen (D-683) |
 | presence | `deviceAgentsMax` | 16 | | L | B1 | agents that the router keeps of a device's `hello` or `device.status` (files-api.md §12, D-611) |
 | presence | `deviceWarningsMaxBytes` | 32768 | | L | B1 | the warnings of one device that the router keeps and shows, as JSON (files-api.md §12, D-611) |
 | websocket | `wsMessageMaxBytes` | 1048576 | | L | all | DESIGN §8 (platform max 33554432) |
@@ -805,6 +852,12 @@ the value is the same on both plans.
 | sync | `sessionStepRetryMaxMs` | 300000 | | L | A2 | the longest wait after steps of older sessions that failed one after the other |
 | sync | `sessionStepSkipMs` | 3600000 | | L | A2 | how long an older session is left alone after a step of it that failed on this computer |
 | sync | `uploadHoldRetryMs` | 600000 | | L | A1, A2 | after a refusal for room or for the day, how long before a device asks again (state.md §2.5) |
+| sync | `uploadRefusedRetryMs` | 900000 | | L | A1 | how long before an upload that was refused for another reason is tried again, then twice as long each time, up to `fullRescanIntervalS` (§3, D-680) |
+| sync | `syncProblemsMax` | 20 | | L | A1, B1 | refused uploads that a status names; the others are only counted (§3, D-680) |
+| sync | `syncTellIntervalMs` | 1000 | | L | A1 | on the device: how often counts that change are passed on; a change of the state is passed on at once (§3) |
+| sync | `rootLookIntervalMs` | 60000 | | L | A1 | an idle device looks this often whether its folder is still there: a disk that is taken out may tell nobody (§3) |
+| sync | `syncPauseMs` | 7200000 | | L | A3 | how long the owner's pause lasts when he names no time (§3, D-681) |
+| sync | `syncPauseMaxMs` | 86400000 | | L | A3 | the longest pause (§3, D-681) |
 | sync | `uploadHoldSpreadMs` | 60000 | | L | A1, A2 | after the end of a used-up day each device waits up to this much longer, so that they do not all ask in one second |
 | sync | `configFileMaxBytes` | 16777216 | | L | A2 | a file of the Claude config trees larger than this is not synced (state.md §13.5); 16 MiB is four chunks |
 | sync | `configDeleteWaitMs` | 300000 | | O | A2 | a laptop deletes a stored setup file once its own has been gone this long: removing a big Claude folder takes a while, and what is gone with the folder is never deleted (state.md §13.7) |
@@ -970,6 +1023,13 @@ the value is the same on both plans.
 | web | `webStartReadLongAfter` | 30 | | L | B2 | after so many reads it is a long wait |
 | web | `webStartReadLongMs` | 5000 | | L | B2 | how often a long wait is read |
 | web | `webPhotoMaxEdgePx` | 2576 | | L | B2 | a photo for a message is made smaller until its long side is at most this |
+| web | `webRequestTimeoutMs` | 15000 | | L | B2 | the page gives up a request without an answer and a socket that does not open after this, and tries again; uploads and downloads of files have no such limit (files-api.md §10.8, D-687) |
+| web | `webTapWaitMinMs` | 500 | | L | B2 | between two tries of a message or an answer is at least this long (files-api.md §10.8, D-687) |
+| web | `webTapRefusedMax` | 4 | | L | B2 | an error of the router's that may pass by itself: the page asks this often in all, then it says why (D-687) |
+| web | `webTapSmallMaxBytes` | 8000 | | L | B2 | while the page is seen, only a body up to this goes out in a way that a closed page does not cut: `leaveSendMaxBytes` is for all such requests of a page together (D-687) |
+| web | `webTapLookPagesMax` | 5 | | L | B2 | so many pages of `eventsPageMax` records the page looks through for a message that is a day old, before its words come back (D-687) |
+| web | `webMachineFilesMax` | 5 | | L | B2 | files that a machine's or a project's page names, one line each; then it counts the rest |
+| web | `webRefusedShowAfterMs` | 3600000 | | L | B2 | the list of machines and Home speak of refused uploads only after this, and a machine whose files move says after this when it was in sync last |
 | webdav | `webdavPutMaxBytes` | 100000000 | 8388608 | L | B3 | DESIGN §16.1; Paid value = zone body limit (workers.dev/Free/Pro: 100 MB) |
 | webdav | `webdavXmlBodyMaxBytes` | 65536 | | L | B3 | |
 | webdav | `webdavXmlDepthMax` | 64 | | L | B3 | element nesting of an XML request body; deeper → `400` |

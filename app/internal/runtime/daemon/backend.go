@@ -5,14 +5,11 @@ import (
 	"encoding/json"
 	"slices"
 	"sync"
+	"time"
 
 	"github.com/hazemdawahi/lunafold/app/internal/contract"
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/control"
 )
-
-// pauseReasonUser is the Syncer.Pause reason of `lunafold sync pause` and the tray (contract issue:
-// the PausedReason list has no user pause).
-const pauseReasonUser = "user"
 
 // backend serves the control socket (config.md §3).
 type backend struct{ d *Daemon }
@@ -104,10 +101,10 @@ func (b *backend) Flush(ctx context.Context, ns *string) (map[string]int64, erro
 	return out, nil
 }
 
-func (b *backend) Pause(_ context.Context, id *string) error {
+func (b *backend) Pause(_ context.Context, id *string, until time.Time) error {
 	ids, err := b.targets(id)
 	for _, s := range ids {
-		b.d.Node.Syncer.Pause(s, pauseReasonUser)
+		b.d.Node.Syncer.Pause(s, string(contract.SyncPauseUser), until)
 	}
 	b.d.watch.notify()
 	return err

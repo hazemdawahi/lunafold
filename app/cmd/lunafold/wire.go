@@ -45,7 +45,6 @@ func components() node.Components {
 		RedactText:  agentstate.RedactText,
 		ReplaceKeys: agentstate.ReplaceKeysText,
 		Handovers:   handovers,
-		LastSyncAt:  lastSyncAt,
 	}
 }
 
@@ -72,21 +71,6 @@ func readTranscript(kind string) engine.ReadTranscript {
 		return nil
 	}
 	return basic.ReadRecord(kind)
-}
-
-// lastSyncAt reads A1's Report for the DaemonStatus spaces (decisions-device.md A1 #2).
-func lastSyncAt(s contract.Syncer) map[string]int64 {
-	rs, ok := s.(*lfsync.Syncer)
-	if !ok {
-		return nil
-	}
-	out := map[string]int64{}
-	for _, sp := range rs.Report() {
-		if sp.LastSyncAt != nil {
-			out[sp.SpaceID] = *sp.LastSyncAt
-		}
-	}
-	return out
 }
 
 // toolSources asks each version once, however many adapters this process builds.
@@ -124,16 +108,14 @@ func hookDeps(d node.HookDeps) (none claude.HookDeps, _ error) {
 }
 
 // hookHandler passes the terminal claude's pid to A2's handler.
-type hookHandler struct{ h *claude.HookHandler }
+type hookHandler struct{ *claude.HookHandler }
 
 func (h hookHandler) Handle(ctx context.Context, event string, input json.RawMessage, tuiPID int64) (contract.HookReply, error) {
 	if tuiPID > 0 {
 		ctx = claude.WithHookCaller(ctx, claude.HookCaller{PID: tuiPID})
 	}
-	return h.h.Handle(ctx, event, input)
+	return h.HookHandler.Handle(ctx, event, input)
 }
-
-func (h hookHandler) Close() error { return h.h.Close() }
 
 func review() func(contract.Syncer) control.ReviewBackend {
 	return func(s contract.Syncer) control.ReviewBackend {

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"io"
 	"os"
+	"slices"
 	"strings"
 	"time"
 
@@ -109,7 +110,7 @@ func (h *HookHandler) startTurn(in *hookInput, epoch int64) {
 	scheduled := scheduledPrompt[in.Source]
 	if s := h.session(in.SessionID, true); s != nil {
 		h.mu.Lock()
-		s.turnID, s.turnEpoch, s.turnBegan = turnID, epoch, now
+		s.turnID, s.turnEpoch, s.turnBegan, s.rests = turnID, epoch, now, false
 		h.mu.Unlock()
 	}
 	sid := in.SessionID
@@ -124,13 +125,17 @@ func (h *HookHandler) startTurn(in *hookInput, epoch int64) {
 }
 
 // turnGoesOn moves the running turn to the lease granted in its middle, after a sleep took the one before: the router
-// learns that the reply runs again, and takes its end.
+// learns that the reply runs again, or what its terminal still asks, and takes its end.
 func (h *HookHandler) turnGoesOn(sessionID string, epoch int64) {
 	h.mu.Lock()
 	s := h.sessions[sessionID]
 	runs := s != nil && s.turnID != ""
 	if runs {
 		s.turnEpoch = epoch
+	}
+	if s != nil && len(s.asks) > 0 {
+		h.sayAskedLocked(sessionID, s, epoch)
+		runs = false
 	}
 	h.mu.Unlock()
 	if runs {
@@ -141,14 +146,14 @@ func (h *HookHandler) turnGoesOn(sessionID string, epoch int64) {
 // endTurn emits turn.ended and state idle once the transcript is quiet (agents.md §3.4).
 func (h *HookHandler) endTurn(in *hookInput, reason contract.TurnEndReason, errBody *contract.ErrorBody) {
 	sid := in.SessionID
-	h.resolveAsk(sid)
+	h.resolveAsks(sid)
 	s := h.session(sid, false)
 	if s == nil {
 		return
 	}
 	h.mu.Lock()
 	turnID, epoch, began := s.turnID, s.turnEpoch, s.turnBegan
-	s.turnID, s.turnEpoch = "", 0
+	s.turnID, s.turnEpoch, s.rests = "", 0, true
 	if turnID == "" {
 		epoch = s.attachEpoch // nobody here saw it begin: its prompt came without a connection, or before this daemon
 	}
@@ -225,9 +230,32 @@ func (h *HookHandler) stateEpoch(sessionID string, under int64) int64 {
 	return under
 }
 
+// epochNow is stateEpoch with the lease that the session's terminal had last.
+func (h *HookHandler) epochNow(sessionID string) int64 {
+	h.mu.Lock()
+	var last int64
+	if s := h.sessions[sessionID]; s != nil {
+		last = s.attachEpoch
+	}
+	h.mu.Unlock()
+	return h.stateEpoch(sessionID, last)
+}
+
 // sendState sends session.state with the current turn.
 func (h *HookHandler) sendState(ctx context.Context, sessionID string, epoch int64, state contract.HolderState) {
 	h.stateMsg(ctx, sessionID, epoch, state, h.turn(sessionID))
+}
+
+// Turn is the reply that runs in the session's terminal, "" when the last one was seen to end. known: false when neither was
+// seen here, as after a start of the daemon in the middle of a reply.
+func (h *HookHandler) Turn(sessionID string) (turnID string, known bool) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	s := h.sessions[sessionID]
+	if s == nil {
+		return "", false
+	}
+	return s.turnID, s.turnID != "" || s.rests
 }
 
 // turn is the id of the session's terminal turn, nil when none runs.
@@ -343,79 +371,72 @@ func (h *HookHandler) permissionRequest(ctx context.Context, in *hookInput) cont
 		h.askInTerminal(ctx, in, contract.TerminalAskPlan, id, real)
 		return contract.HookReply{}
 	}
-	epoch, ok := h.d.Oracle.Held(sid)
-	if !ok || h.d.Permissions == nil {
+	epoch := h.epochNow(sid)
+	if epoch == 0 || h.d.Permissions == nil {
+		h.askInTerminal(ctx, in, contract.TerminalAskPermission, id, real)
 		return contract.HookReply{}
 	}
 	s := h.session(sid, true)
 	always := nonEmptyArray(in.PermissionSuggestions)
 	askCtx, cancel := context.WithTimeout(ctx, contract.HookPermissionTimeoutS*time.Second)
 	defer cancel()
-	ask := &pendingAsk{toolCallID: id, epoch: epoch, under: epoch, cancel: cancel}
+	watch, unwatch := context.WithCancel(h.exits)
+	ask := &pendingAsk{toolCallID: id, under: epoch, cancel: func() { cancel(); unwatch() }}
 	h.mu.Lock()
-	prev := s.ask
-	s.ask = ask
+	h.openLocked(sid, s, ask)
 	h.mu.Unlock()
-	if prev != nil {
-		h.finishAsk(sid, prev)
-	}
-	h.enqueue(sid, func(ctx context.Context) {
-		h.sendState(ctx, sid, epoch, contract.HolderAwaitingPermission)
-	})
 	result := "" // no id to look for: another tool's result says nothing about this ask
 	if real {
 		result = toolResultKey + id + `"`
 	}
-	h.watchAnswer(askCtx, in, h.listedPID(ctx, sid), result, ask)
+	h.watchAnswer(watch, in, h.listedPID(ctx, sid), result, ask)
 	outcome, err := h.d.Permissions.Ask(askCtx, sid, epoch, permissionToolCall(id, in.ToolName, in.ToolInput),
 		permissionOptions(always))
-	h.mu.Lock()
-	byTerminal, leaseEnded := ask.byTerminal, ask.leaseEnded
-	if s.ask == ask {
-		s.ask = nil
-	}
-	h.mu.Unlock()
-	if !byTerminal && !leaseEnded {
-		// the lease may have ended before the ask was registered
-		e, held := h.d.Oracle.Held(sid)
-		leaseEnded = !held || e != epoch
-	}
-	if leaseEnded {
-		h.enqueue(sid, func(ctx context.Context) {
-			if h.stateEpoch(sid, epoch) == epoch { // only suspended: Claude goes on without that tool
-				h.sendState(ctx, sid, epoch, contract.HolderRunning)
+	if err == nil {
+		if d := decision(outcome, in.PermissionSuggestions, always); d != nil {
+			if !h.answered(sid, ask, contract.HolderRunning, false) {
+				return contract.HookReply{} // the terminal was first
 			}
-		})
-		return permissionReply(permissionDecn{Behavior: "deny", Message: "Denied in Lunafold"})
+			return permissionReply(*d)
+		}
 	}
-	if byTerminal || err != nil {
+	if ctx.Err() != nil {
+		h.hookGone(sid, ask)
 		return contract.HookReply{}
 	}
-	h.enqueue(sid, func(ctx context.Context) {
-		if e, ok := h.d.Oracle.Held(sid); ok {
-			h.sendState(ctx, sid, e, contract.HolderRunning)
-		}
-	})
+	ended := contract.IsCode(err, contract.CodeNotLeaseHolder) || contract.IsCode(err, contract.CodeStaleEpoch)
+	if !h.leftToTerminal(sid, ask, !ended) || !ended {
+		return contract.HookReply{}
+	}
+	if guard, refused := h.leaseAgain(ctx, s, sid); refused {
+		h.drop(sid, ask)
+		return permissionReply(permissionDecn{Behavior: "deny", Message: guard})
+	}
+	return contract.HookReply{}
+}
+
+// decision is what a viewer's outcome tells Claude; nil: nothing was chosen.
+func decision(outcome contract.AcpRequestPermissionOutcome, suggestions json.RawMessage, always bool) *permissionDecn {
 	var sel struct {
 		Outcome  string `json:"outcome"`
 		OptionID string `json:"optionId"`
 	}
 	if json.Unmarshal(outcome, &sel) != nil || sel.Outcome != "selected" {
-		return contract.HookReply{}
+		return nil
 	}
 	switch sel.OptionID {
 	case "allow-once":
-		return permissionReply(permissionDecn{Behavior: "allow"})
+		return &permissionDecn{Behavior: "allow"}
 	case "allow-always":
-		d := permissionDecn{Behavior: "allow"}
+		d := &permissionDecn{Behavior: "allow"}
 		if always {
-			d.UpdatedPermissions = in.PermissionSuggestions
+			d.UpdatedPermissions = suggestions
 		}
-		return permissionReply(d)
+		return d
 	case "reject":
-		return permissionReply(permissionDecn{Behavior: "deny", Message: "Denied in Lunafold"})
+		return &permissionDecn{Behavior: "deny", Message: "Denied in Lunafold"}
 	}
-	return contract.HookReply{}
+	return nil
 }
 
 // rememberTool keeps recent PreToolUse ids so a PermissionRequest (which has no tool_use_id) gets
@@ -442,131 +463,221 @@ func toolFingerprint(name string, input json.RawMessage) string {
 	return name + "\x00" + b.String()
 }
 
-// toolCallID is the id of the latest matching PreToolUse (real = true), else a generated one.
+// toolCallID is the id of the matching PreToolUse (real = true), else a generated one. Of the same call twice at once the
+// older one asks first: with the newer id, the result of the first would close the question of the second.
 func (h *HookHandler) toolCallID(in *hookInput) (string, bool) {
 	fp := toolFingerprint(in.ToolName, in.ToolInput)
-	if s := h.session(in.SessionID, false); s != nil {
-		h.mu.Lock()
-		defer h.mu.Unlock()
-		for i := len(s.tools) - 1; i >= 0; i-- {
-			if s.tools[i].fingerprint == fp {
-				id := s.tools[i].id
-				s.tools = append(s.tools[:i], s.tools[i+1:]...)
-				return id, true
-			}
+	s := h.session(in.SessionID, false)
+	if s == nil {
+		return contract.NewID("lf_perm_", h.d.Clock.Now()), false
+	}
+	var ids []string
+	h.mu.Lock()
+	for _, t := range s.tools {
+		if t.fingerprint == fp {
+			ids = append(ids, t.id)
 		}
 	}
-	return contract.NewID("lf_perm_", h.d.Clock.Now()), false
+	h.mu.Unlock()
+	if len(ids) == 0 {
+		return contract.NewID("lf_perm_", h.d.Clock.Now()), false
+	}
+	for len(ids) > 1 && addedSince(in.TranscriptPath, 0, toolResultKey+ids[0]+`"`) {
+		ids = ids[1:] // that one ran without a question
+	}
+	h.mu.Lock()
+	s.tools = slices.DeleteFunc(s.tools, func(t toolSeen) bool { return t.id == ids[0] })
+	h.mu.Unlock()
+	return ids[0], true
 }
 
-// resolveAsk ends what is asked in the session: the terminal (or the end of the turn) answered it.
-func (h *HookHandler) resolveAsk(sessionID string) {
-	s := h.session(sessionID, false)
+// terminalAsk is what waits in the session for its terminal alone; "": nothing. Handler.mu is held.
+func (s *hookSession) terminalAsk() contract.TerminalAsk {
+	for _, a := range s.asks {
+		if a.kind != "" && a.hookGone.IsZero() {
+			return a.kind
+		}
+	}
+	return ""
+}
+
+// take takes ask out of what waits in the session; false: it is over already. Handler.mu is held.
+func (s *hookSession) take(ask *pendingAsk) bool {
 	if s == nil {
+		return false
+	}
+	i := slices.Index(s.asks, ask)
+	if i >= 0 {
+		s.asks = slices.Delete(s.asks, i, i+1)
+	}
+	return i >= 0
+}
+
+// openLocked adds ask to what waits in the session, and says so. h.mu is held. It takes the place of what may be over
+// already: a prompt that only a notification told of, and a question whose hook is gone.
+func (h *HookHandler) openLocked(sessionID string, s *hookSession, ask *pendingAsk) {
+	s.asks = slices.DeleteFunc(s.asks, func(a *pendingAsk) bool {
+		over := !a.hookGone.IsZero() || a.toolCallID == "" && a.kind == contract.TerminalAskPermission
+		if over {
+			a.cancel()
+		}
+		return over
+	})
+	s.asks = append(s.asks, ask)
+	s.askedUnder = 0
+	h.sayAskedLocked(sessionID, s, ask.under)
+}
+
+// sayAskedLocked queues that the session waits for an answer, and for what in its terminal; once for each epoch, unless
+// what waits has changed. h.mu is held, so that the turn's end has the last word.
+func (h *HookHandler) sayAskedLocked(sessionID string, s *hookSession, epoch int64) {
+	if s.askedUnder == epoch {
 		return
 	}
+	s.askedUnder = epoch
+	kind := s.terminalAsk()
+	h.enqueue(sessionID, func(ctx context.Context) {
+		_ = h.d.Events.State(ctx, contract.SessionStateMsg{SessionID: sessionID, Epoch: epoch, State: contract.HolderAwaitingPermission,
+			TurnID: h.turn(sessionID), TerminalAsk: kind})
+	})
+}
+
+// resolveAsks ends all that is asked in the session: the terminal (or the end of the turn) answered it.
+func (h *HookHandler) resolveAsks(sessionID string) {
 	h.mu.Lock()
-	ask := s.ask
-	s.ask = nil
-	h.mu.Unlock()
-	if ask != nil {
-		h.finishAsk(sessionID, ask)
+	defer h.mu.Unlock()
+	if s := h.sessions[sessionID]; s != nil {
+		for _, ask := range s.asks {
+			h.finishAsk(sessionID, ask)
+		}
+		s.asks = nil
 	}
 }
 
+// finishAsk closes ask, which the terminal took. A relayed request closes before the session goes on: the session's queue
+// waits until the router has its end, and nobody else does.
 func (h *HookHandler) finishAsk(sessionID string, ask *pendingAsk) {
-	h.mu.Lock()
-	already := ask.byTerminal
-	ask.byTerminal = true
-	h.mu.Unlock()
-	if already {
+	if ask.kind != "" {
+		ask.cancel()
 		return
 	}
-	if ask.kind == "" {
+	closed := make(chan struct{})
+	go func() {
+		defer close(closed)
+		defer ask.cancel()
 		_ = h.d.Permissions.Resolve(sessionID, ask.toolCallID, "terminal")
-	}
-	ask.cancel()
+	}()
+	h.enqueue(sessionID, func(ctx context.Context) {
+		select {
+		case <-closed:
+		case <-ctx.Done():
+		}
+	})
 }
 
-// endAsk stops waiting for viewers when the lease a prompt was asked under ends; the hook then
-// denies it (modes.md §5.5 CR-30). The router closes the relayed request itself. What only the
-// terminal can answer has no epoch: it still waits there.
-func (h *HookHandler) endAsk(sessionID string, epoch int64) {
+// drop ends ask without a word: another device has the session.
+func (h *HookHandler) drop(sessionID string, ask *pendingAsk) {
 	h.mu.Lock()
-	var ask *pendingAsk
-	if s := h.sessions[sessionID]; s != nil && s.ask != nil && s.ask.epoch == epoch && !s.ask.byTerminal {
-		ask = s.ask
-		ask.leaseEnded = true
-	}
-	h.mu.Unlock()
-	if ask != nil {
+	defer h.mu.Unlock()
+	if h.sessions[sessionID].take(ask) {
 		ask.cancel()
 	}
+}
+
+// hookGone notes that the hook of ask ended without an answer of it, which closed its request: the terminal took the
+// answer, or Claude Code ended a hook that waited too long. While more is asked, nothing tells which of them it was.
+func (h *HookHandler) hookGone(sessionID string, ask *pendingAsk) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	s := h.sessions[sessionID]
+	if !s.take(ask) {
+		return
+	}
+	if len(s.asks) > 0 {
+		ask.cancel()
+		return
+	}
+	s.asks = append(s.asks, ask)
+	ask.kind, ask.hookGone = contract.TerminalAskPermission, time.Now()
+}
+
+// leftToTerminal makes ask one that only the terminal can answer, since its hook gives no decision (modes.md §5.5, D-685);
+// say: the session's lease is still the one it was asked under, so the router hears of it now. False: ask is over.
+func (h *HookHandler) leftToTerminal(sessionID string, ask *pendingAsk, say bool) bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	s := h.sessions[sessionID]
+	if s == nil || !slices.Contains(s.asks, ask) {
+		return false
+	}
+	ask.kind = contract.TerminalAskPermission
+	s.askedUnder = 0
+	if e := h.stateEpoch(sessionID, ask.under); say && e > 0 {
+		h.sayAskedLocked(sessionID, s, e)
+	}
+	return true
 }
 
 // askInTerminal reports what only the terminal can answer (agents.md §4.1, D-367): the session waits, with kind, until the
 // terminal took the answer. toolCallID is the tool that asks, real when its result will carry that id; "" for a
 // notification, which counts only while nothing else is asked: Claude Code also sends one for a prompt that its
 // PermissionRequest hook reported. Such a notification can also come after the answer, which Claude Code's list of live
-// sessions tells: its terminal waits no more.
+// sessions tells: its terminal waits no more. Without a lease the router hears of it with the next one.
 func (h *HookHandler) askInTerminal(ctx context.Context, in *hookInput, kind contract.TerminalAsk, toolCallID string, real bool) {
 	sid := in.SessionID
-	var turn int64
-	h.mu.Lock()
-	if s := h.sessions[sid]; s != nil {
-		turn = s.turnEpoch
-	}
-	h.mu.Unlock()
-	epoch := h.stateEpoch(sid, turn)
-	if epoch == 0 {
-		return
-	}
+	epoch := h.epochNow(sid)
 	pid := h.listedPID(ctx, sid)
 	if st := h.d.Adapter.terminalStatus(pid); toolCallID == "" && kind == contract.TerminalAskPermission && (st == "busy" || st == "idle") {
 		return
 	}
 	s := h.session(sid, true)
-	askCtx, cancel := context.WithCancel(h.exits)
-	ask := &pendingAsk{kind: kind, toolCallID: toolCallID, under: epoch, cancel: cancel}
+	watch, unwatch := context.WithCancel(h.exits)
+	ask := &pendingAsk{kind: kind, toolCallID: toolCallID, under: epoch, cancel: unwatch}
 	h.mu.Lock()
-	prev := s.ask
-	if prev != nil && toolCallID == "" {
+	if toolCallID == "" && slices.ContainsFunc(s.asks, func(a *pendingAsk) bool { return a.hookGone.IsZero() }) {
 		h.mu.Unlock()
-		cancel()
+		unwatch()
 		return
 	}
-	s.ask = ask
-	h.enqueue(sid, func(ctx context.Context) {
-		_ = h.d.Events.State(ctx, contract.SessionStateMsg{SessionID: sid, Epoch: epoch, State: contract.HolderAwaitingPermission,
-			TurnID: h.turn(sid), TerminalAsk: kind})
-	})
+	h.openLocked(sid, s, ask)
 	h.mu.Unlock()
-	if prev != nil {
-		h.finishAsk(sid, prev)
-	}
 	result := toolResultKey // no id to look for: the next result of any tool
 	if real {
 		result += toolCallID + `"`
 	}
-	h.watchAnswer(askCtx, in, pid, result, ask)
+	h.watchAnswer(watch, in, pid, result, ask)
 }
 
-// answered ends ask, whose answer the terminal took: the session goes on in state, queued under the lock so that the
-// turn's end has the last word. An ask that a newer one replaced, or that ended with the turn, says nothing any more.
-func (h *HookHandler) answered(sessionID string, ask *pendingAsk, state contract.HolderState) {
+// answered ends ask with the answer that a viewer gave or, with byTerminal, its terminal took. The session goes on in
+// state once nothing else is asked, queued under the lock so that the turn's end has the last word. False: ask was over
+// before, with the turn or by the other side, and says nothing any more.
+func (h *HookHandler) answered(sessionID string, ask *pendingAsk, state contract.HolderState, byTerminal bool) bool {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	s := h.sessions[sessionID]
-	if s == nil || s.ask != ask {
-		return
+	if !s.take(ask) {
+		return false
 	}
-	s.ask = nil
+	if byTerminal {
+		h.finishAsk(sessionID, ask)
+	} else {
+		ask.cancel()
+	}
+	if len(s.asks) > 0 {
+		if ask.kind != "" { // it is no longer what the terminal waits for
+			s.askedUnder = 0
+			if e := h.stateEpoch(sessionID, ask.under); e > 0 {
+				h.sayAskedLocked(sessionID, s, e)
+			}
+		}
+		return true
+	}
 	h.enqueue(sessionID, func(ctx context.Context) {
-		h.finishAsk(sessionID, ask) // a relayed request closes before the session goes on
 		if e := h.stateEpoch(sessionID, ask.under); e > 0 {
 			h.sendState(ctx, sessionID, e, state)
 		}
 	})
+	return true
 }
 
 // toolResultKey begins the id of a tool's result in the transcript.
@@ -574,7 +685,9 @@ const toolResultKey = `"tool_use_id":"`
 
 // watchAnswer ends ask once its terminal took the answer (agents.md §3.4). Claude Code's list of live sessions says so at
 // once: its process pid (0: unknown) waited for its user and no longer does. The transcript says it with a tool's result,
-// which starts with result ("": none tells), but only after that tool ran: much later for a long command.
+// which starts with result ("": none tells), but only after that tool ran: much later for a long command. Between two
+// dialogs the list can say "busy" for a moment, so it counts when it says so twice. A terminal that waits on for a while
+// after the hook of ask is gone asks alone, and the session says so.
 func (h *HookHandler) watchAnswer(ctx context.Context, in *hookInput, pid int64, result string, ask *pendingAsk) {
 	sid, transcript := in.SessionID, in.TranscriptPath
 	if pid == 0 && (result == "" || transcript == "") {
@@ -588,7 +701,7 @@ func (h *HookHandler) watchAnswer(ctx context.Context, in *hookInput, pid int64,
 	h.watchers.Add(1)
 	go func() {
 		defer h.watchers.Done()
-		waited := false
+		waited, rests := false, 0
 		for {
 			select {
 			case <-ctx.Done():
@@ -600,21 +713,38 @@ func (h *HookHandler) watchAnswer(ctx context.Context, in *hookInput, pid int64,
 			over, next := false, contract.HolderRunning
 			switch h.d.Adapter.terminalStatus(pid) {
 			case "waiting":
-				waited = true
+				waited, rests = true, 0
+				h.stillAsked(sid, ask)
 			case "busy":
-				over = waited
+				rests++
+				over = waited && rests > 1
 			case "idle":
-				over, next = waited, contract.HolderIdle
+				rests++
+				over, next = waited && rests > 1, contract.HolderIdle
 			}
 			if pid > 0 && !proc.AliveSince(int(pid), noted) { // closed or killed: nobody can answer there any more
 				over, next = true, contract.HolderIdle
 			}
 			if over || result != "" && addedSince(transcript, from, result) {
-				h.answered(sid, ask, next)
+				h.answered(sid, ask, next, true)
 				return
 			}
 		}
 	}()
+}
+
+// stillAsked says that the terminal asks alone, when the hook of ask is gone for longer than an answer takes to show.
+func (h *HookHandler) stillAsked(sessionID string, ask *pendingAsk) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	s := h.sessions[sessionID]
+	if s == nil || !slices.Contains(s.asks, ask) || ask.hookGone.IsZero() || time.Since(ask.hookGone) < h.goneMax {
+		return
+	}
+	ask.hookGone, s.askedUnder = time.Time{}, 0
+	if e := h.stateEpoch(sessionID, ask.under); e > 0 {
+		h.sayAskedLocked(sessionID, s, e)
+	}
 }
 
 // addedSince reports whether text was added to the file p after its first from bytes.

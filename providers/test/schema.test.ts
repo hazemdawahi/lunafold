@@ -12,7 +12,9 @@ import { FakeFly, SMALL_GUEST } from "./helpers/fake-fly.ts";
 const ajv = new Ajv2020({ strict: true, strictTypes: false, strictRequired: false, allowUnionTypes: true, allErrors: true });
 addFormats(ajv);
 ajv.addSchema(common);
-ajv.addSchema(machine);
+// Without what a server says of itself: that refers to files of the contracts that no provider has to do with.
+const { RunnerHealth: _health, RunnerSync: _sync, ...$defs } = machine.$defs;
+ajv.addSchema({ $schema: machine.$schema, $id: machine.$id, $defs });
 
 function check(def: string, value: unknown): void {
   const validate = ajv.getSchema(`${machine.$id}#/$defs/${def}`);

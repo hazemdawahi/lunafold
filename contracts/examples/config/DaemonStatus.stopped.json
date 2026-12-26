@@ -1,0 +1,17 @@
+{
+  "version": "0.1.3",
+  "deviceId": "dev_01m2h6rpe8nq3q1hhw4qwhkr9d",
+  "router": {
+    "connected": false,
+    "lastConnectedAt": 1797427805000,
+    "lastError": { "code": "unauthorized", "message": "this device was removed", "retryable": false },
+    "stopped": true
+  },
+  "mode": null,
+  "awake": false,
+  "spaces": [],
+  "leases": [],
+  "guards": [],
+  "warnings": [],
+  "agentFiles": []
+}

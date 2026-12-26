@@ -558,12 +558,12 @@ func TestPartsAddToWhatTheDeviceSays(t *testing.T) {
 	if len(regs) != 1 || regs[0].Session.Title == nil || *regs[0].Session.Title != "from a, from b" {
 		t.Errorf("registrations %+v", regs)
 	}
-	h.e.sendDeviceStatus(context.Background())
+	h.e.sendDeviceStatus(context.Background(), func() bool { return true })
 	w.expect("status", "a", "b")
 	if st := testrouter.OfType[*contract.DeviceStatusMsg](h.r); len(st) != 1 || st[0].Status.UptimeS != 77 || len(st[0].Status.Warnings) != 2 {
 		t.Errorf("device.status %+v", st)
 	}
-	if h.e.warningsUnsent() {
+	if h.e.reportDue() {
 		t.Error("a part's warning makes the device tell its status again and again")
 	}
 }

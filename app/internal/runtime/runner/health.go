@@ -31,6 +31,8 @@ type Health struct {
 	AgentHome string `json:"agentHome,omitempty"`
 	// Quiet: nothing of an agent is under way, so root may make the container again (machine.md §7.9).
 	Quiet bool `json:"quiet,omitempty"`
+	// Sync is what `lunafold runner health` says of the folder; nil before anything runs.
+	Sync *contract.RunnerSync `json:"sync,omitempty"`
 }
 
 // HealthInterval is runnerHealthIntervalMs.
@@ -60,6 +62,7 @@ type healthFile struct {
 	clock   contract.Clock
 	probe   func() (connected bool, leases int, agentHome string)
 	quiet   func() bool // as probe; nil: never
+	sync    func() *contract.RunnerSync
 
 	mu    sync.Mutex // state, and the file
 	state string
@@ -83,11 +86,25 @@ func writeStarting(path, version string, now time.Time, connected bool) {
 func (h *healthFile) write() {
 	connected, leases, home := h.probe()
 	quiet := h.quiet != nil && h.quiet()
+	var sync *contract.RunnerSync
+	if h.sync != nil {
+		sync = h.sync()
+	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	data, _ := json.Marshal(Health{TS: h.clock.Now().UnixMilli(), State: h.state, RouterConnected: connected, Leases: leases, Version: h.version, AgentHome: home,
-		Quiet: quiet && h.state == StateReady})
+		Quiet: quiet && h.state == StateReady, Sync: sync})
 	_ = config.WriteFileAtomic(h.path, data, 0o600)
+}
+
+// StatusNow is what the runner at path said of its sync within 3 intervals, as a computer's daemon says it; false: nothing.
+func StatusNow(path string, now time.Time) (contract.DaemonStatus, string, bool) {
+	h, err := readHealth(path)
+	if err != nil || h.Sync == nil || h.age(now) > healthMaxAge {
+		return contract.DaemonStatus{}, "", false
+	}
+	return contract.DaemonStatus{Router: contract.DaemonRouterStatus{Connected: h.RouterConnected}, Spaces: h.Sync.Spaces, Guards: h.Sync.Guards,
+		Warnings: h.Sync.Warnings, AgentFiles: h.Sync.AgentFiles}, h.AgentHome, true
 }
 
 // CheckHealth is `lunafold runner health`: nil when ts is within 3 intervals and the router is

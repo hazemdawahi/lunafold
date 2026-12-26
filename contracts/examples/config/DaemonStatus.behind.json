@@ -1,0 +1,47 @@
+{
+  "version": "0.1.3",
+  "deviceId": "dev_01m2h6rpe8nq3q1hhw4qwhkr9d",
+  "router": { "connected": true, "lastConnectedAt": 1797427805000, "lastError": null },
+  "mode": null,
+  "awake": false,
+  "spaces": [
+    {
+      "spaceId": "spc_01m4ct3ve8hmpcbsmmqz5y9jyz",
+      "path": "/Users/sam/dev",
+      "state": "error",
+      "pendingUploads": 3,
+      "pendingDownloads": 0,
+      "lastSyncAt": 1797430200000,
+      "lastError": { "code": "too_large", "message": "the router refused a piece of data/set.bin", "retryable": false },
+      "oldestPendingAt": 1797430260000,
+      "problems": [
+        { "path": "data/set.bin", "code": "too_large", "since": 1797430260000, "retryAt": 1797432060000 }
+      ],
+      "problemCount": 1
+    },
+    {
+      "spaceId": "spc_01m5aksdy83s8z8vrksxg7ecky",
+      "path": "/Users/sam/Notes",
+      "state": "paused",
+      "pendingUploads": 7,
+      "pendingDownloads": 0,
+      "lastSyncAt": 1797431000000,
+      "oldestPendingAt": 1797431100000,
+      "pausedUntil": 1797438300000,
+      "pausedReason": "user"
+    }
+  ],
+  "leases": [],
+  "guards": [],
+  "warnings": [
+    {
+      "code": "invalid_name",
+      "message": "video.mov is too big to sync",
+      "details": { "spaceId": "spc_01m4ct3ve8hmpcbsmmqz5y9jyz", "path": "video.mov", "rule": "maxFileBytes", "bytes": 6200000000 },
+      "deviceId": "dev_01m2h6rpe8nq3q1hhw4qwhkr9d"
+    }
+  ],
+  "agentFiles": [
+    { "namespace": "agt_claude", "appliedSeq": 118, "pendingUploads": 1, "pendingDownloads": 0, "lastError": null, "state": "syncing", "oldestPendingAt": 1797431400000 }
+  ]
+}

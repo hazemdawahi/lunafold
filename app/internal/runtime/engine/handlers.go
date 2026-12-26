@@ -384,21 +384,46 @@ func (e *Engine) onPrompt(_ context.Context, m *contract.SessionPromptMsg) (any,
 
 func (e *Engine) onCancel(_ context.Context, m *contract.SessionCancelMsg) (any, error) {
 	if s := e.session(m.SessionID); s != nil && s.currentEpoch() == m.Epoch {
-		s.cancelTurn()
+		if !s.runsAnother(m.TurnID) {
+			s.cancelTurn()
+		}
 		return nil, nil
 	}
-	if l, ok := e.d.Leases.Lease(m.SessionID); ok && l.Epoch == m.Epoch && l.Kind == contract.RunnerTUI {
+	if l, ok := e.d.Leases.Lease(m.SessionID); ok && l.Epoch == m.Epoch && l.Kind == contract.RunnerTUI && !e.terminalRunsAnother(m.SessionID, m.TurnID) {
 		e.wrappers.interrupt(m.SessionID)
 	}
 	return nil, nil
 }
 
+// runsAnother reports whether another reply than turnID ("": any is meant) runs: a Stop that comes late ends nothing (D-684).
+func (s *session) runsAnother(turnID string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return turnID != "" && s.turn != nil && s.turn.id != turnID
+}
+
+// terminalRunsAnother is runsAnother for the terminal of sid. Its Esc would also reach a terminal that rests, so a reply that
+// ended there is another one too.
+func (e *Engine) terminalRunsAnother(sid, turnID string) bool {
+	if turnID == "" || e.d.TerminalTurn == nil {
+		return false
+	}
+	runs, known := e.d.TerminalTurn(sid)
+	return known && runs != turnID
+}
+
+// answer gives a viewer's answer to the question it is for, once. An error: it did not count, and the router takes it back
+// (stream.md §10 item 6).
 func (e *Engine) answer(sid string, epoch int64, requestID string, answer []byte) (any, error) {
 	e.mu.Lock()
-	done := e.answered[requestID]
+	told, over := e.answered[requestID]
 	e.mu.Unlock()
-	if done {
-		return nil, nil // idempotent on requestId
+	if over {
+		return nil, told // idempotent on requestId
+	}
+	e.d.Leases.CheckDeadlines() // of a computer that stood still for a while, nothing has fenced the lease yet
+	if e.d.Leases.Fenced(sid) {
+		return nil, contract.NewError(contract.CodeUnknownRequest, "the lease ran out before the answer to "+requestID)
 	}
 	if s := e.session(sid); s != nil && s.currentEpoch() == epoch {
 		ok, err := s.answerInput(requestID, answer)
@@ -407,18 +432,12 @@ func (e *Engine) answer(sid string, epoch int64, requestID string, answer []byte
 		}
 		if ok {
 			e.mu.Lock()
-			e.answered[requestID] = true
+			e.answered[requestID] = nil
 			e.mu.Unlock()
 			return nil, nil
 		}
 	}
-	if e.answerHook(sid, epoch, requestID, answer) {
-		e.mu.Lock()
-		e.answered[requestID] = true
-		e.mu.Unlock()
-		return nil, nil
-	}
-	return nil, contract.NewError(contract.CodeUnknownRequest, "no open request "+requestID)
+	return nil, e.answerHook(sid, epoch, requestID, answer)
 }
 
 func (e *Engine) onPermissionResponse(_ context.Context, m *contract.SessionPermissionResponseMsg) (any, error) {

@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/hazemdawahi/lunafold/app/internal/contract"
 	"github.com/hazemdawahi/lunafold/app/internal/contract/fakes"
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/node"
 )
@@ -56,6 +57,10 @@ func TestDaemonSkipsARefusedFolder(t *testing.T) {
 	st, err := c.Status(ctx)
 	if err != nil || len(st.Spaces) != 0 {
 		t.Fatalf("status of a refused folder: %+v %v", st.Spaces, err)
+	}
+	if w := st.Warnings; len(w) != 1 || w[0].Code != contract.WarnUnsafePath || w[0].Details["rule"] != "refused_folder" || w[0].Details["spaceId"] == "" ||
+		w[0].Details["path"] != nil || strings.Contains(w[0].Message, "/") {
+		t.Fatalf("warnings of a refused folder: %+v", w)
 	}
 	checks, err := c.Doctor(ctx)
 	if err != nil {

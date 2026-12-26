@@ -11,7 +11,7 @@ import { cn } from "@/lib/utils";
 
 /**
  * In the place of Send while the session's server is off: one tap and the owner's unlock start the server and send what is
- * in the box (state/startThenSend.ts). The box is held until the hub has it, and is as it was when the start is refused.
+ * in the box (state/startThenSend.ts). The box is held until the server starts, and is as it was when the start is refused.
  */
 export function StartButton({
   session,

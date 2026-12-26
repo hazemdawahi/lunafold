@@ -1,19 +1,21 @@
-import type { PromptContentBlock, QueuedPrompt, SessionDetail, SessionSummary } from "../contract.ts";
-import { describeError, isApiError } from "../api/errors.ts";
+import { D, type AcpContentBlock, type CanonicalEvent, type PromptContentBlock, type QueuedPrompt, type SessionDetail, type SessionSummary } from "../contract.ts";
+import { ApiError, describeError, isApiError } from "../api/errors.ts";
 import { sessionsApi } from "../api/routes.ts";
 import { isCancelled, withStepUp } from "../auth/stepUp.ts";
+import { serverClock } from "../lib/clock.ts";
 import { idempotencyKey } from "../lib/ulid.ts";
-import { toast, whenSignedOut } from "./app.ts";
+import { app, toast, whenSignedOut } from "./app.ts";
 import { Attachments } from "./attach.ts";
 import type { BlockOf, ViewBlock } from "./chatView.ts";
 import { shownPrompt } from "./prompt.ts";
+import { claim, forgetTap, holding, holdTap, leaveTap, lookAgain, noteContent, outlives, sendTap, TapOver, type Tap } from "./sending.ts";
 import { isTurnRunning } from "./sessionActions.ts";
 import { createStore, useStore, type Store } from "./store.ts";
 
 // What is typed in a session and what has left it. A prompt shows the moment Send is pressed: as a message in the chat,
 // or over the box while another reply is running. It keeps that place and its key when the hub has it and when its
-// record comes, so nothing on the page moves. One that did not arrive says so and is sent again under the same key: the
-// hub takes it once (files-api.md §4). All of it is in this page's memory only.
+// record comes, so nothing on the page moves. It is sent until the hub has it, also by the next page after this one was
+// closed (sending.ts), always under the same key: the hub takes it once (files-api.md §4). One that the hub refused says so.
 
 export interface Outgoing {
   /** Its idempotency key, and the name the page knows it by. */
@@ -37,6 +39,8 @@ export interface Outgoing {
 export interface Draft {
   text: string;
   out: Outgoing[];
+  /** The words are of a message that never left: when it was written, and its keys in the browser. */
+  wrote?: { at: number; keys: string[] } | null;
 }
 
 export interface SessionBox {
@@ -44,7 +48,7 @@ export interface SessionBox {
   attachments: Attachments;
   /** By prompt id, the key a prompt was first shown under. */
   shownAs: Map<string, string>;
-  /** What "Start and send" may have sent while the box still has it: the same goes out again under the same key. */
+  /** What a page that closed during "Start and send" may have sent while the box still has it: the same goes out again under the same key. */
   tried?: ({ key: string; of: string; content: PromptContentBlock[] } & Pick<Outgoing, "first">) | undefined;
   /** The session with which another agent goes on, once the page went there. */
   next?: string;
@@ -67,10 +71,11 @@ export function boxOf(sessionId: string): SessionBox {
 }
 
 export const useDraft = (sessionId: string): string => useStore(boxOf(sessionId).store, (s) => s.text);
+export const useWrote = (sessionId: string): Draft["wrote"] => useStore(boxOf(sessionId).store, (s) => s.wrote);
 export const useOutgoing = (sessionId: string): Outgoing[] => useStore(boxOf(sessionId).store, (s) => s.out);
 
 export function setDraft(sessionId: string, text: string): void {
-  boxOf(sessionId).store.set({ text });
+  boxOf(sessionId).store.set(text === "" ? { text, wrote: null } : { text });
 }
 
 function change(sessionId: string, key: string, patch: Partial<Outgoing>): void {
@@ -92,6 +97,7 @@ export function giveBack(sessionId: string, text: string): void {
 export function editOutgoing(sessionId: string, o: Outgoing): void {
   const b = boxOf(sessionId);
   o.attachments.moveTo(b.attachments);
+  void forgetTap(o.key); // one that waits for the hub's next free day is still in the browser
   b.store.set((s) => ({ out: s.out.filter((x) => x.key !== o.key) }));
   giveBack(sessionId, o.text);
 }
@@ -134,7 +140,7 @@ export function send(session: Sendable, text: string, { after = null, waits = fa
     after,
     first: tried?.first,
   };
-  b.store.set((s) => ({ text: "", out: [...s.out, o] }));
+  b.store.set((s) => ({ text: "", wrote: null, out: [...s.out, o] }));
   return deliver(session, o);
 }
 
@@ -143,19 +149,41 @@ export function sendAgain(session: Sendable, o: Outgoing): Promise<void> {
   return deliver(session, { ...o, state: "sending", problem: null });
 }
 
-async function deliver(session: Sendable, o: Outgoing): Promise<void> {
-  const { sessionId: id, spaceId } = session;
+/** Its photos and files, once they are with the hub. What fails there is told, not tried again: a file could be there twice. */
+async function finished(o: Outgoing, session: Sendable): Promise<PromptContentBlock[]> {
   try {
-    const content = o.content ?? (await o.attachments.finish(o.text, spaceId ? { spaceId, dir: session.cwd } : null));
-    if (!o.content) change(id, o.key, { content });
+    return await o.attachments.finish(o.text, session.spaceId ? { spaceId: session.spaceId, dir: session.cwd } : null);
+  } catch (e) {
+    throw e instanceof ApiError ? new ApiError(e.status, { code: e.code, message: e.message, details: e.details, retryable: false }) : e;
+  }
+}
+
+/** `again`: an earlier page has sent it, or may have. */
+async function deliver(session: Sendable, o: Outgoing, again = false): Promise<void> {
+  const id = session.sessionId;
+  let { content } = o;
+  const call = async (once: boolean) => {
+    if (!content) {
+      content = await finished(o, session);
+      change(id, o.key, { content });
+      void noteContent(o.key, content);
+    }
+    const whole = content;
     // Only its computer has this session's own state: the hub asks for it first (files-api.md §10.4).
     if (session.lease === null && session.stateSync === "metadata") await sessionsApi.resume(id);
-    // Only a prompt that changes plugins or Claude's settings needs the passkey (files-api.md §10.6).
-    const res = await withStepUp(() => sessionsApi.prompt(o.first ?? id, o.key, content), { reason: "Change Claude's plugins or settings", precheck: false });
+    const prompt = () => sessionsApi.prompt(o.first ?? id, o.key, whole, outlives(whole));
+    // Only a prompt that changes plugins or Claude's settings needs the passkey (files-api.md §10.6), and only a tap asks for it.
+    return once ? prompt() : withStepUp(prompt, { reason: "Change Claude's plugins or settings", precheck: false });
+  };
+  const { text, after, waits, first } = o;
+  try {
+    const res = await sendTap({ id: o.key, sessionId: id, at: o.at, message: { text, content, after, waits, first } }, { life: D.idempotencyTtlMs, again, call });
+    if (res === null) return dropOutgoing(id, o.key); // another tab has sent it, and the hub shows it itself
     if (o.first !== undefined) return dropOutgoing(id, o.key); // the hub had it since then, and shows it itself
     boxOf(id).shownAs.set(res.prompt.promptId, o.key);
     change(id, o.key, { state: "sent", promptId: res.prompt.promptId });
   } catch (e) {
+    if (!boxes.has(id)) return; // signed out: the words are nobody's any more
     const next = isApiError(e, "invalid_state") && e.details.state === "not_current" ? e.details.sessionId : null;
     if (typeof next === "string") {
       // Another agent has just gone on: it is for that one, under the same key.
@@ -164,14 +192,71 @@ async function deliver(session: Sendable, o: Outgoing): Promise<void> {
       boxOf(next).store.set((s) => ({ out: [...s.out, now] }));
       return deliver({ ...session, sessionId: next, stateSync: "full" }, now);
     }
-    if (isCancelled(e)) editOutgoing(id, o);
-    else change(id, o.key, { state: "failed", problem: describeError(e) });
+    if (isCancelled(e)) {
+      editOutgoing(id, o);
+      if (e instanceof TapOver) boxOf(id).store.set({ wrote: { at: o.at, keys: [] } });
+    } else change(id, o.key, { state: "failed", problem: describeError(e) });
     const goesOn = boxOf(id).next;
     if (goesOn !== undefined) carryBox(id, goesOn); // the page left this one while it was on its way
   }
 }
 
-const sameText = (o: Outgoing, blocks: BlockOf<"user">["blocks"] | PromptContentBlock[]): boolean => shownPrompt(blocks).text === shownPrompt([{ type: "text", text: o.text }]).text;
+const saidIn = (e: CanonicalEvent): readonly AcpContentBlock[] =>
+  e.type === "turn.started" ? (e.data.prompt ?? []) : e.type === "acp.update" && e.data.update.sessionUpdate === "user_message_chunk" ? [e.data.update.content as AcpContentBlock] : [];
+
+/** Whether the hub had a message all the time, and only its answer got lost: it waits there, or it is in the conversation. */
+async function arrived(id: string, m: Pick<Outgoing, "text" | "at">): Promise<boolean> {
+  if ((await sessionsApi.get(id)).queue.some((q) => sameText(m, q.content))) return true;
+  const tapped = serverClock.now() - (Date.now() - m.at);
+  let older = {};
+  for (let i = 0; i < D.webTapLookPagesMax; i++) {
+    const { events, firstSeq, hasMoreBefore } = await sessionsApi.events(id, { limit: D.eventsPageMax, ...older });
+    if (events.some((e) => e.ts >= tapped && sameText(m, saidIn(e)))) return true;
+    if (!hasMoreBefore || events.some((e) => e.ts < tapped)) return false;
+    older = { beforeSeq: firstSeq };
+  }
+  return false;
+}
+
+/**
+ * A message that an earlier page of this browser has left, or that another tab could not send. It goes on its way again.
+ * One from a day ago, or whose photo never reached the hub, is not sent: its words are back in the box, if the hub has none of it.
+ */
+export async function takeUpMessage({ id: key, sessionId, at, message }: Tap): Promise<void> {
+  const { text, content, after, waits, first } = message!;
+  const { store } = boxOf(sessionId);
+  if (store.get().out.some((o) => o.key === key)) return;
+  if (!content || Date.now() - at >= D.idempotencyTtlMs) {
+    if (!holdTap(key)) return;
+    const left = await claim(key, at);
+    if (left !== 0) leaveTap(key);
+    if (left === null) return;
+    // Another tab may still be at its photo.
+    if (left > 0) return void setTimeout(lookAgain, left);
+    try {
+      if (content && (await holding(key, at, arrived(first ?? sessionId, { text, at })))) return void forgetTap(key);
+    } catch (e) {
+      if (isApiError(e) && e.retryable) {
+        leaveTap(key);
+        return void setTimeout(lookAgain, Math.max(D.webRequestTimeoutMs, e.retryAfterMs ?? 0));
+      }
+    }
+    giveBack(sessionId, text);
+    return store.set((s) => ({ wrote: { at, keys: [...(s.wrote?.keys ?? []), key] } }));
+  }
+  const o: Outgoing = { key, text, attachments: new Attachments(), content, state: "sending", problem: null, promptId: null, at, waits, after, first };
+  store.set((s) => ({ out: [...s.out, o] }));
+  await deliver(app.get().sessions[sessionId] ?? { sessionId, state: "idle", spaceId: "", cwd: "", lease: null, stateSync: "full" }, o, true);
+  const failed = boxes.get(sessionId)?.store.get().out.find((x) => x.key === key && x.state === "failed");
+  if (failed) toast(`Not sent. ${failed.problem}`, "error");
+}
+
+/** The words are on the screen again: from here on they are like any that are typed. */
+export function seenWrote(keys: readonly string[]): void {
+  for (const key of keys) void forgetTap(key);
+}
+
+const sameText = (o: Pick<Outgoing, "text">, blocks: readonly AcpContentBlock[]): boolean => shownPrompt(blocks).text === shownPrompt([{ type: "text", text: o.text }]).text;
 
 export interface Arranged {
   /** Prompts of this page that stand in the chat and have no record there yet. */

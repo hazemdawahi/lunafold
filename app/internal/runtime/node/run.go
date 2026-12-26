@@ -40,6 +40,7 @@ func (n *Node) Run(ctx context.Context) error {
 	go n.readHardware(ctx) // nothing waits for it, a stop neither
 	err := n.WS.Run(ctx)
 	if err != nil {
+		n.Engine.RefreshStatus() // whoever watches the status hears it now
 		n.Engine.StopForGood()
 	}
 	cancel()
@@ -226,6 +227,7 @@ func (n *Node) onSettingsChanged(_ context.Context, msg contract.Message) (any, 
 		n.cfg.OnSettings(m.Settings, m.Caps)
 	}
 	n.wantAgents(m.Settings, true)
+	n.Syncer.SettingsChanged() // with a raised limit, what was refused goes up now
 	return nil, nil
 }
 
@@ -496,16 +498,9 @@ func (n *Node) onTUIAuthFailed(string) { n.Engine.MarkAuthFailed() }
 func (n *Node) Status() contract.DaemonStatus {
 	ws := n.WS.Status()
 	st := contract.DaemonStatus{Version: n.cfg.Version, DeviceID: n.DeviceID(), Awake: n.Engine.Awake(),
-		Router: contract.DaemonRouterStatus{Connected: n.WS.State() == contract.ConnReady, LastError: ws.LastError},
-		Spaces: n.Engine.SpaceStatus(), Leases: n.Leases.Status(), Guards: n.Engine.Guards()}
-	if f := n.cfg.Components.LastSyncAt; f != nil {
-		at := f(n.Syncer)
-		for i := range st.Spaces {
-			if v, ok := at[st.Spaces[i].SpaceID]; ok {
-				st.Spaces[i].LastSyncAt = &v
-			}
-		}
-	}
+		Router: contract.DaemonRouterStatus{Connected: n.WS.State() == contract.ConnReady, LastError: ws.LastError, Stopped: ws.Stopped != ""},
+		Spaces: n.Engine.SpaceStatus(), Leases: n.Leases.Status(), Guards: n.Engine.Guards(), Warnings: n.Engine.DeviceWarnings(),
+		AgentFiles: n.Engine.AgentFiles()}
 	if ws.LastConnectedAt != nil {
 		ms := ws.LastConnectedAt.UnixMilli()
 		st.Router.LastConnectedAt = &ms

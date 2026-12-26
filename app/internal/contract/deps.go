@@ -35,6 +35,9 @@ type SyncDeps struct {
 	// Logger receives the Syncer's log lines (paths and codes, never file contents or tokens): the
 	// daemon's or the runner's log, with the component set (D-324). nil discards them.
 	Logger *slog.Logger
+	// OnStatus is called after what Status, Warnings or Guards says of ns has changed, at once for a state and at most
+	// once a second for counts. It runs outside every lock of the Syncer and must not block. nil: nobody listens.
+	OnStatus func(ns string)
 }
 
 // RuleFiles is implemented by the adapter of an agent that keeps what its owner allows it in files of the project
@@ -82,6 +85,8 @@ type AgentDeps struct {
 	Logger *slog.Logger
 	// BackgroundOnly: no sessions of our own (config.md §3); the zero value is with them.
 	BackgroundOnly bool
+	// OnStatus as in SyncDeps, for the namespace of the agent.
+	OnStatus func(ns string)
 }
 
 // NewAgentStateSync is A2's constructor.
@@ -107,8 +112,9 @@ type LeaseRequester interface {
 
 // PermissionRelay relays a terminal permission prompt to viewers and waits for the first answer
 // (A3 implements; A2's PermissionRequest hook uses it). Ask assigns the per_<ulid> requestId,
-// emits permission.requested and returns when a viewer answers or ctx ends (the hook cancels ctx
-// when the lease ends, then denies). toolCall.toolCallId must be set: the hook's tool_use_id, else
+// emits permission.requested and returns when a viewer answers or ctx ends. While the lease is only
+// suspended it waits on; once the lease really ended it fails with not_lease_holder, and the hook then gives no
+// decision, or refuses when another device has the session (modes.md §5.5, D-685). toolCall.toolCallId must be set: the hook's tool_use_id, else
 // lf_perm_<ULID>. Resolve reports an answer given in the terminal itself for the open Ask whose
 // toolCall.toolCallId is toolCallID ("" = every open terminal request of the session): the
 // runtime emits permission.resolved {by, outcome: {outcome: "cancelled"}} because the terminal's

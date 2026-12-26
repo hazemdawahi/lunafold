@@ -1,0 +1,281 @@
+// Package statustext is how a device's sync status reads to a person: the same words in the terminal, in the menu bar and in
+// a server's own check. What a status means is in config.md §3 (D-680).
+package statustext
+
+import (
+	"cmp"
+	"fmt"
+	"path"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+	"unicode"
+	"unicode/utf8"
+
+	"github.com/hazemdawahi/lunafold/app/internal/contract"
+)
+
+// Words are for one person at one device.
+type Words struct {
+	Now  time.Time // in the person's zone
+	Home string
+}
+
+// Folder is the path as a person writes it: ~/dev.
+func (w Words) Folder(p string) string {
+	home := strings.TrimRight(w.Home, `/\`)
+	if rest, ok := strings.CutPrefix(p, home); ok && home != "" && (rest == "" || rest[0] == '/' || rest[0] == '\\') {
+		p = "~" + rest
+	}
+	return Safe(p)
+}
+
+// At is a moment: 14:02 for today, else with the day.
+func (w Words) At(ms int64) string {
+	at := time.UnixMilli(ms).In(w.Now.Location())
+	clock := at.Format("15:04")
+	for days, day := range map[int]string{0: "", -1: "yesterday, ", 1: "tomorrow, "} {
+		y, m, d := w.Now.AddDate(0, 0, days).Date()
+		if ay, am, ad := at.Date(); ay == y && am == m && ad == d {
+			return day + clock
+		}
+	}
+	return at.Format("Jan 2, 15:04")
+}
+
+// Number has the separators of an English text: 8,100.
+func Number(n int64) string {
+	s := strconv.FormatInt(n, 10)
+	for i := len(s) - 3; i > 0 && s[i-1] != '-'; i -= 3 {
+		s = s[:i] + "," + s[i:]
+	}
+	return s
+}
+
+// Count is a number with its noun and what they do: "1 file waits", "7 files wait".
+func Count(n int64, one, many string) string {
+	if n == 1 {
+		return "1 " + one
+	}
+	return Number(n) + " " + many
+}
+
+// Size is a size as storage is sold, in steps of 1000: 4.7 GB, 320 MB.
+func Size(bytes int64) string {
+	v, unit := float64(bytes)/1e6, "MB"
+	if v >= 999.5 {
+		v, unit = v/1e3, "GB"
+	}
+	if unit == "GB" && v < 99.95 {
+		return fmt.Sprintf("%.1f %s", v, unit)
+	}
+	return fmt.Sprintf("%.0f %s", max(v, 1), unit)
+}
+
+// Safe is s without anything that a terminal would act on or that hides what stands there: names of files come from anywhere.
+func Safe(s string) string {
+	var b strings.Builder
+	for i := 0; i < len(s); {
+		r, n := utf8.DecodeRuneInString(s[i:])
+		switch {
+		case r == utf8.RuneError && n == 1:
+			fmt.Fprintf(&b, `\x%02x`, s[i])
+		case unicode.IsPrint(r):
+			b.WriteRune(r)
+		default:
+			b.WriteString(strings.Trim(strconv.QuoteRuneToASCII(r), "'"))
+		}
+		i += n
+	}
+	return b.String()
+}
+
+// Reason is why the hub does not take something.
+func Reason(code contract.ErrorCode) string {
+	switch code {
+	case contract.CodeInsufficientStorage, contract.CodeUploadBudgetExceeded:
+		return "your hub is full"
+	case contract.CodePlatformQuotaExceeded:
+		return "today's free limit is used up"
+	case contract.CodeUnavailable, contract.CodeRateLimited:
+		return "your hub does not answer"
+	case contract.CodeInternal: // of the hub or of this device
+		return "something went wrong"
+	}
+	if strings.HasPrefix(string(code), "provider_") {
+		return "your hub does not answer"
+	}
+	return "your hub refused it"
+}
+
+// Stopped is why nothing goes on in the folder s; "" when something does, or a line of its own says it: that of a refused file
+// or of a full disk. in puts a path of the folder as the person knows it.
+func Stopped(s contract.DaemonSpaceStatus, warnings []contract.Warning, in func(string) string) string {
+	e := s.LastError
+	if s.State != contract.SyncError || e == nil || DiskFull(warnings, s.SpaceID) {
+		return ""
+	}
+	why := Reason(e.Code)
+	if p, _ := e.Details["path"].(string); p != "" && e.Code == contract.CodeInternal {
+		return in(p) + " cannot be read"
+	}
+	if s.ProblemCount != nil && *s.ProblemCount > 0 && why != Reason(contract.CodeUnavailable) && why != Reason(contract.CodeInternal) {
+		return ""
+	}
+	return why
+}
+
+// DiskFull reports whether this device's own disk has no room for what comes to the folder; the warning says for how many.
+func DiskFull(warnings []contract.Warning, spaceID string) bool {
+	return slices.ContainsFunc(warnings, func(w contract.Warning) bool {
+		return w.Code == contract.WarnUnsafePath && w.Details["rule"] == "disk_full" && w.Details["spaceId"] == spaceID
+	})
+}
+
+// Paused is the owner's own pause of a folder, not that of one that is too big for the disk.
+func Paused(s contract.DaemonSpaceStatus) bool {
+	return s.State == contract.SyncPaused && s.PausedReason != contract.SyncPauseSpaceTooLarge
+}
+
+// Pause says until when, and what gathered.
+func (w Words) Pause(what string, s contract.DaemonSpaceStatus) string {
+	if s.PausedUntil != nil {
+		what += " until " + w.At(*s.PausedUntil)
+	}
+	what += "."
+	if s.PendingUploads > 0 {
+		what += " " + Count(s.PendingUploads, "file waits.", "files wait.")
+	}
+	return what
+}
+
+const (
+	tooBig    = "too big to sync"
+	otherName = "its name cannot sync. Give it another name."
+)
+
+// Problem is a refused upload in one line; name is the file as Folder or Safe gives it.
+func (w Words) Problem(name string, p contract.SyncProblem) string {
+	name += " is only here: "
+	switch p.Code {
+	case contract.CodeTooLarge:
+		return name + tooBig + "."
+	case contract.CodeInvalidPath, contract.CodeCaseConflict, contract.ErrorCode(contract.WarnInvalidName):
+		return name + otherName
+	case contract.CodeLocked:
+		return name + "another program has it locked."
+	}
+	again := "It tries again"
+	if p.RetryAt != nil && *p.RetryAt > w.Now.UnixMilli() {
+		at := w.At(*p.RetryAt)
+		if !strings.Contains(at, ",") { // not "at tomorrow, 01:30"
+			again += " at"
+		}
+		again += " " + at
+	}
+	return name + Reason(p.Code) + ". " + again + "."
+}
+
+// notHere is why a file of another machine is not on this disk, by the rule of unsafe_path; the page has the same words.
+var notHere = map[string]string{
+	"name_collision": "another file here has the same name",
+	"kept_local":     "this machine has its own version of it",
+	"disk_refused":   "the disk refused it",
+	"no_permission":  "Lunafold may not write there",
+	"blob_missing":   "its contents have not arrived",
+	"write_failed":   "the disk refused it",
+	"in_use":         "another program is using it",
+	"git_locked":     "Git is busy there",
+}
+
+// Secret reports a warning of a file that waits because a password is in it. Such files are only counted. A project's own file
+// with a password does not wait (files-api.md §3.2).
+func Secret(w contract.Warning) bool { return w.Code == contract.WarnSettingsContainsSecret }
+
+// Warning is a warning of the file sync in one line, and whether what it names is not level; "" for any other warning, which
+// `lunafold doctor` or the page tells. in puts a path of the folder as the person knows it.
+func Warning(w contract.Warning, in func(string) string) (line string, held bool) {
+	if w.Details["spaceId"] == nil {
+		return "", false
+	}
+	p, _ := w.Details["path"].(string)
+	rule, _ := w.Details["rule"].(string)
+	count := number(w.Details["count"])
+	name := in(p)
+	switch w.Code {
+	case contract.WarnInvalidName:
+		switch rule {
+		case "maxFileBytes":
+			if b := number(w.Details["bytes"]); b > 0 {
+				return name + " is only here: " + tooBig + " (" + Size(b) + ").", true
+			}
+			return name + " is only here: " + tooBig + ".", true
+		case "invalid_json":
+			return name + " is only here: it is not valid JSON.", true
+		case "unreadable":
+			return "Lunafold may not read " + name + " here, so it does not sync.", true
+		}
+		return name + " is only here: " + otherName, true
+	case contract.WarnUnsafePath:
+		switch {
+		case rule == "disk_full":
+			return "The disk is full: " + Count(max(count, 1), "file waits", "files wait") + " for room.", true
+		case rule == "refused_folder":
+			return "A linked folder does not sync here. `lunafold doctor` says why.", true
+		case p == "":
+			return "The linked folder, or one above it, is a link. Nothing in it syncs.", true
+		}
+		return name + " is not here as on your other machines: " + cmp.Or(notHere[rule], "its name or a link above it cannot be used here") + ".", true
+	case contract.WarnGitLocked:
+		return "Git is busy in " + in(gitFolder(p)) + ", so its changes wait.", true
+	case contract.WarnGitdirOutsideSpace:
+		return "Git does not work in " + in(gitFolder(p)) + " on your other machines: its repository is outside the linked folder.", true
+	case contract.WarnDeleteKept:
+		return name + " is back: it had files that were changed on another machine, or that do not sync.", false
+	case contract.WarnConflictBranch:
+		ref, _ := w.Details["conflictRef"].(string)
+		return "Two machines moved a git branch at once. Both are kept: " + Safe(strings.TrimPrefix(ref, "refs/heads/")) + ".", false
+	case contract.WarnLeaseLostEdits:
+		return Count(max(length(w.Details["paths"]), 1), "file", "files") + " changed here after the session had moved. Each is kept as a copy beside the original.", false
+	case contract.WarnProjectFileSecret:
+		return "", false // the file syncs, and the page asks about the password
+	case contract.WarnProtectedChangePending:
+		return Count(max(length(w.Details["paths"]), 1), "protected file waits", "protected files wait") + " for your OK: run `lunafold review`.", true
+	}
+	return Safe(w.Message), false
+}
+
+// gitFolder is the project of a path in its .git.
+func gitFolder(p string) string {
+	switch i := strings.Index("/"+p+"/", "/.git/"); {
+	case i > 0:
+		return p[:i-1]
+	case i == 0:
+		return ""
+	}
+	return path.Dir(p)
+}
+
+// number and length read details that are Go's own values, or came as JSON.
+func number(v any) int64 {
+	switch n := v.(type) {
+	case int:
+		return int64(n)
+	case int64:
+		return n
+	case float64:
+		return int64(n)
+	}
+	return 0
+}
+
+func length(v any) int64 {
+	switch l := v.(type) {
+	case []string:
+		return int64(len(l))
+	case []any:
+		return int64(len(l))
+	}
+	return 0
+}

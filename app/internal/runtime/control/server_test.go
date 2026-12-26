@@ -40,6 +40,7 @@ type fakeBackend struct {
 	wr        *engine.Wrappers
 	power     []contract.PowerEventKind
 	online    []bool
+	pausedTo  time.Time
 }
 
 func (b *fakeBackend) Status(context.Context) contract.DaemonStatus {
@@ -116,7 +117,12 @@ func (b *fakeBackend) scope(action string, id *string) error {
 	return nil
 }
 
-func (b *fakeBackend) Pause(_ context.Context, id *string) error  { return b.scope("pause", id) }
+func (b *fakeBackend) Pause(_ context.Context, id *string, until time.Time) error {
+	b.mu.Lock()
+	b.pausedTo = until
+	b.mu.Unlock()
+	return b.scope("pause", id)
+}
 func (b *fakeBackend) Resume(_ context.Context, id *string) error { return b.scope("resume", id) }
 func (b *fakeBackend) Rescan(_ context.Context, id *string) error {
 	if id != nil && *id == "spc_missing" {
@@ -130,6 +136,30 @@ func (b *fakeBackend) RejectGuard(_ context.Context, id string) (contract.GuardC
 		return contract.GuardConfirmation{}, contract.NewError(contract.CodeNotFound, "no such guard")
 	}
 	return contract.GuardConfirmation{ConfirmationID: id, Namespace: "spc_1", Reason: "mass_delete", State: "rejected", DeleteCount: 40}, nil
+}
+
+// config.md §3 (D-681): a pause ends after forMs, without it after syncPauseMs, and never lasts longer than syncPauseMaxMs.
+func TestSyncPauseRoute(t *testing.T) {
+	b := &fakeBackend{watchers: map[int]func(){}, wr: newRegistry()}
+	h := (&Server{Backend: b}).Handler()
+	for body, want := range map[string]int64{`{"spaceId":null}`: contract.SyncPauseMs, `{"spaceId":"spc_1","forMs":1800000}`: 1_800_000,
+		`{"spaceId":null,"forMs":86400000}`: contract.SyncPauseMaxMs, `{"spaceId":null,"forMs":0}`: 0, `{"spaceId":null,"forMs":86400001}`: 0} {
+		b.pausedTo = time.Time{}
+		rec, before := httptest.NewRecorder(), time.Now()
+		h.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/v1/sync/pause", strings.NewReader(body)))
+		if want == 0 {
+			var e contract.ErrorResponse
+			if rec.Code != http.StatusUnprocessableEntity || json.Unmarshal(rec.Body.Bytes(), &e) != nil || e.Error.Code != contract.CodeInvalidRequest ||
+				e.Error.Details["field"] != "forMs" || !b.pausedTo.IsZero() {
+				t.Errorf("%s: %d %s, paused until %v", body, rec.Code, rec.Body, b.pausedTo)
+			}
+			continue
+		}
+		length := time.Duration(want) * time.Millisecond
+		if rec.Code != http.StatusNoContent || b.pausedTo.Before(before.Add(length)) || b.pausedTo.After(time.Now().Add(length)) {
+			t.Errorf("%s: %d %s, paused for %v", body, rec.Code, rec.Body, b.pausedTo.Sub(before))
+		}
+	}
 }
 
 // config.md §3: POST /v1/sync/reject answers GuardRejectResponse; errors pass through.

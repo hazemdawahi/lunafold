@@ -216,7 +216,7 @@ func (d *Daemon) build() error {
 		Spaces:      d.spaces,
 		RemoteModes: func() []string { return config.RemoteModes(d.modes()) },
 		OwnerModes:  func() []string { return config.OwnerModes(d.modes()) },
-		Overrides:   overrides(c), OnSettings: d.onSettings, Clock: clock, Logger: d.log,
+		Overrides:   overrides(c), OnSettings: d.onSettings, Clock: clock, Logger: d.log, Warnings: d.warnings,
 		OnValuesChanged: d.values.Changed, Values: engine.Values{Send: d.values.Flush}, KeepOut: d.keepOut,
 		Powers:     func() []contract.PowerAdopted { return d.servers.powers() },
 		Restore:    d.back.forRouter,

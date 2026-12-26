@@ -506,11 +506,18 @@ lists it, and the grant is not sent again.
   the device the router closes every open permission and elicitation of the session, and answers arriving afterwards get
   `409 input_closed`. Every question gets its end, once: the holder emits `permission.resolved`/`elicitation.resolved
   {by: runner, outcome: cancelled}` for the ones it cancels itself, and the router emits the end `by: router` for each
-  that has none when it closes them. An end that comes for a question that has one is a duplicate (stream.md §8.5). The
-  laptop daemon denies a waiting `PermissionRequest` hook (`Denied in Lunafold`) when the lease is lost, suspended or
-  released, or its epoch changed before the answer came. Under a suspended lease the router still has the request and
-  would go on asking: once the lease is confirmed, the daemon sends `permission.resolved {by: runner, outcome:
-  cancelled}` and the state `running`.
+  that has none when it closes them. An end that comes for a question that has one is a duplicate (stream.md §8.5).
+- **A question of a plain terminal** (`PermissionRequest` hook, D-685) waits on while the lease is only suspended, that is
+  while the connection is away and the holder has not fenced itself yet: the router still has the question, and an answer
+  that came meanwhile reaches the hook after the next `welcome`. A question that is asked in that time goes out once the
+  connection is back, if the terminal has not answered it by then: the computer then asks for the lease of a session
+  whose terminal still waits. A message that somebody types there without the connection begins a reply with its name like
+  any other, so that a question of it, and a Stop, find it afterwards. When the lease really ends (self-fence, loss, release,
+  sleep, another epoch) and no other device has the session, the hook gives **no decision**: the agent asks in its own
+  terminal. Once this computer has a lease for the session again and the terminal still waits, the session says so (state
+  `awaiting_permission` with `terminalAsk: permission`). When another device has the session, the hook refuses and names
+  that device. A session can have several open questions of its terminal; each has its own request and its own end, and the
+  session is `running` again only after the last one.
 
 ### 5.6 Revocation and release
 
@@ -814,8 +821,8 @@ session that runs a reply there is not asked again: it keeps its lease until the
   lease. Until then the session is in `handoff`. The wait ends without a start when the session's place changes, by a pick
   or by such a refusal, when the session is archived, in a recovery, and when somebody starts the machine meanwhile. Where
   no way works at that moment, the machine stays off, as for any other session there.
-- A page offers "Start and send" for a prompt to such a session: `POST .../start`, then the prompt. The text stays in the
-  box until the router took it. When the start is refused, nothing is sent.
+- A page offers "Start and send" for a prompt to such a session: `POST .../start`, then the prompt, which goes like any
+  other from then on (files-api.md §10.8). When the start is refused, nothing is sent and the text stays in the box.
 - **A session in a terminal there.** Only a laptop's terminal can hold a lease (§6), so somebody works in it by himself:
   an ssh session with `docker exec`, and an agent in it. The router does not know it. The machine reports it as a
   program, by its own name (power.md §11.5), and the Stop asks before it ends it. What it wrote is saved like everything

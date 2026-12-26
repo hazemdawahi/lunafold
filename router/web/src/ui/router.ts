@@ -66,6 +66,14 @@ export function useRoute(): Route {
   return useSyncExternalStore(subscribe, currentRoute);
 }
 
+/**
+ * Whether the address bar still has the address that the page shows. A tap may have changed it a moment ago, and the page
+ * hears of that with the next event: what puts another address in the place of this one by itself looks here first.
+ */
+export function atAddress(): boolean {
+  return watchers.size === 0 || location.hash === readFrom;
+}
+
 export function navigate(to: string, replace = false): void {
   noteOwnMove();
   if (replace) location.replace(to);

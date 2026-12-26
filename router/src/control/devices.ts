@@ -2,7 +2,8 @@
 import { DEFAULTS, type AgentAuthStatus, type Device, type PathProfile, type Presence, type StorageWaiting } from "../../../contracts/ts/src/index.ts";
 import { newId } from "../lib/ids.ts";
 import type { Db } from "./db.ts";
-import { showReport, type Report } from "./reports.ts";
+import type { SocketInfo } from "./hub.ts";
+import { showReport, type Report, type SyncReport } from "./reports.ts";
 
 export interface StoredDevice {
   deviceId: string;
@@ -32,6 +33,8 @@ export interface StoredDevice {
   runtime?: null;
   /** What is right in its reports so far (reports.ts); absent before the first one. */
   report?: Report;
+  /** How its files stood in its newest report; the stored one can be older (D-683). Absent before the first one. */
+  sync?: SyncReport;
   paths: PathProfile | null;
   instanceId: string | null;
   /** The system its last welcomed `hello` came from (`hello.bootId`, modes.md §2); null or absent when it did not say. */
@@ -67,15 +70,38 @@ export class Devices {
   private cache = new Map<string, StoredDevice>();
   private loaded = false;
 
-  constructor(private readonly db: Db) {}
+  /** `kept`: what the hub keeps with a device's connection, null without one. */
+  constructor(
+    private readonly db: Db,
+    private readonly kept: (deviceId: string) => SocketInfo | null = () => null,
+  ) {}
 
   private loadAll(): void {
     if (this.loaded) return;
     for (const row of this.db.all<{ data: string }>("SELECT data FROM device")) {
       const d = JSON.parse(row.data) as StoredDevice;
+      this.takeKept(d, this.kept(d.deviceId));
       this.cache.set(d.deviceId, d);
     }
     this.loaded = true;
+  }
+
+  /** A report that moved only counts is not stored at once, and an own commit never (D-683): the connection has the newest. */
+  takeKept(d: StoredDevice, info: SocketInfo | null): void {
+    const stored = d.sync?.at ?? 0;
+    if (info === null || info.statusAt === 0 || info.statusAt < stored || (info.sync === undefined && info.statusAt === stored)) return;
+    d.lastSeenAt = Math.max(d.lastSeenAt ?? 0, info.statusAt);
+    const before = d.sync?.namespaces ?? [];
+    d.sync = {
+      at: info.statusAt,
+      namespaces:
+        info.sync === undefined
+          ? before.map(({ state: _state, ...n }) => n) // there was no room for it, so nobody knows how it stands
+          : info.sync.map((n) => {
+              const problems = n.problemCount === undefined ? undefined : before.find((b) => b.ns === n.ns)?.problems;
+              return problems === undefined ? n : { ...n, problems };
+            }),
+    };
   }
 
   get(id: string): StoredDevice | null {

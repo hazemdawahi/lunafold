@@ -11,7 +11,7 @@ import { filesRoutes, remoteWrite } from "./files.ts";
 import { askInTerminal, FIRST, SCENES, secondAgent, setScene, type Scene } from "./home.ts";
 import { joinControl, joinsRoutes } from "./joins.ts";
 import { longSession, streamReply } from "./long.ts";
-import { delayOf, isOffline, setDelay, setOffline } from "./net.ts";
+import { delayOf, isOffline, losesAnswer, setDelay, setLost, setOffline } from "./net.ts";
 import { MOMENTS, setPicture, type Moment } from "./picture.ts";
 import { setPower } from "./power.ts";
 import { projectsRoutes, setProjects } from "./projects.ts";
@@ -145,6 +145,7 @@ async function api(req: IncomingMessage, res: ServerResponse, url: URL): Promise
       addsRoutes(state, r, ws, viewers) ??
       pushRoutes(state, r, ws);
     if (!out) throw new HttpError(404, "not_found", `no route ${method} ${r.path}`);
+    if (losesAnswer(state, method, r.path)) return void req.socket.destroy();
     send(res, out, base);
   } catch (e) {
     if (!(e instanceof HttpError)) {
@@ -387,6 +388,9 @@ async function control(req: IncomingMessage, res: ServerResponse, url: URL): Pro
     }
     case "/__mock/delay":
       setDelay(state, { ms: Number(body.ms ?? 0), ...(body.method ? { method: String(body.method) } : {}), ...(body.path ? { path: String(body.path) } : {}) });
+      return reply(null);
+    case "/__mock/lose":
+      setLost(state, { method: String(body.method), path: String(body.path), times: Number(body.times ?? 1) });
       return reply(null);
     case "/__mock/offline":
       setOffline(state, body.on !== false);

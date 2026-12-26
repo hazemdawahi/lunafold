@@ -141,7 +141,7 @@ func TestDeviceStatusWarnsBeforeALoginEnds(t *testing.T) {
 		}
 	}
 	statusQuiet(h)
-	if h.e.warningsUnsent() {
+	if h.e.reportDue() {
 		t.Fatal("the warning counts as one that was not sent")
 	}
 }

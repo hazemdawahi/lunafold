@@ -53,9 +53,6 @@ type Components struct {
 	// Handovers reads the conversations of other agents for a session that goes on with one (handoff.md §13), with this
 	// device's paths of the moment; the node adds the folder and its owner. nil: such a session does not start here.
 	Handovers func(profile func() contract.PathProfile) engine.Handovers
-	// LastSyncAt is each space's lastSyncAt (ms) from A1's Report, an extra beyond the Syncer seam
-	// (decisions-device.md A1 #2); nil leaves DaemonStatus lastSyncAt null.
-	LastSyncAt func(contract.Syncer) map[string]int64
 }
 
 // AdapterOptions are the agent's paths: HOME, Claude config dir and temp root come from the
@@ -115,6 +112,10 @@ type HookDeps struct {
 // hook (0 when unknown).
 type HookHandler interface {
 	Handle(ctx context.Context, event string, input json.RawMessage, tuiPID int64) (contract.HookReply, error)
+	// Turn is the reply that runs in a session's terminal (engine.Deps.TerminalTurn).
+	Turn(sessionID string) (turnID string, known bool)
+	// Ready is told when the connection to the router is back.
+	Ready()
 }
 
 // Config configures a Node.
@@ -334,7 +335,7 @@ func New(cfg Config) (*Node, error) {
 	rules, _ := n.Adapter.(contract.RuleFiles)
 	if n.Syncer, err = cfg.Components.Syncer(contract.SyncDeps{Storage: n.Storage, Router: n.WS, Clock: cfg.Clock, Leases: n.Leases,
 		Role: cfg.Role, StateDir: cfg.StateDir, Settings: n.Settings, Spaces: n.laptopSpaces, Overrides: cfg.Overrides, Owner: cfg.Owner,
-		Rules: rules, Logger: componentLog(cfg.Logger, "sync")}); err != nil {
+		Rules: rules, Logger: componentLog(cfg.Logger, "sync"), OnStatus: n.syncChanged}); err != nil {
 		return nil, wrap("syncer", err)
 	}
 	if n.Agent, err = cfg.Components.AgentSync(n.agentDeps(n.Adapter, cfg.StateDir)); err != nil {
@@ -344,7 +345,7 @@ func New(cfg Config) (*Node, error) {
 		Events: n.Events, Syncer: n.Syncer, Agent: n.Agent, Adapter: withMoreTrust(n.Adapter, cfg.MoreTrust), Clock: cfg.Clock, Logger: cfg.Logger.With("component", "engine"),
 		StateDir: cfg.StateDir, Spaces: cfg.Spaces, SpawnOptions: n.spawnOptions, Prepare: cfg.Prepare, Values: cfg.Values, Ready: cfg.Ready, SpaceCheck: cfg.SpaceCheck,
 		RemoteModes: cfg.RemoteModes, Covers: n.covers, YesUnknown: n.yesUnknown,
-		Settings: n.Settings, SetOnline: n.WS.SetOnline, Storage: n.Storage, HolderOf: n.holderOf,
+		Settings: n.Settings, SetOnline: n.WS.SetOnline, Storage: n.Storage, HolderOf: n.holderOf, TerminalTurn: n.terminalTurn, Offset: n.Offset,
 		Sessions: n.API.ListSessions, Session: n.API.Session, OwnerIdle: cfg.OwnerIdle, Warnings: cfg.Warnings, AgentWarnings: cfg.AgentWarnings, AgentStates: n.agentStates, Timing: cfg.Timing,
 		RedactText: n.redactText, Handovers: n.handovers(), Hints: cfg.Hints, Power: cfg.Power, Powers: cfg.Powers, Restore: cfg.Restore, GPU: cfg.GPU, Ports: cfg.Ports, Hardware: n.hardware.Load, DiskFree: func() *int64 { return hardware.FreeDisk(n.diskFolder()) }})
 	n.WS.Handle(contract.TypeSettingsChanged, n.onSettingsChanged)
@@ -360,6 +361,9 @@ func New(cfg Config) (*Node, error) {
 		if s == contract.ConnReady {
 			n.Leases.RenewNow() // the welcome gave the leases only what they had left
 			n.Engine.OnReady()
+			if n.Hooks != nil {
+				n.Hooks.Ready()
+			}
 		} else {
 			n.Engine.OnDisconnect()
 		}
@@ -384,6 +388,13 @@ func New(cfg Config) (*Node, error) {
 		}
 	}
 	return n, nil
+}
+
+func (n *Node) terminalTurn(sid string) (string, bool) {
+	if n.Hooks == nil {
+		return "", false
+	}
+	return n.Hooks.Turn(sid)
 }
 
 // OnForwards passes the router's lists of forwards to set, and calls drop whenever the connection to the router ends: the
@@ -445,6 +456,13 @@ func hostArch() contract.Arch {
 func (n *Node) onConnError(e *contract.Error) {
 	if n.Engine != nil {
 		go n.Engine.OnConnError(e)
+	}
+}
+
+// syncChanged is OnStatus of the file sync and of the agents' state syncs. They start after New, so the engine is there.
+func (n *Node) syncChanged(ns string) {
+	if n.Engine != nil {
+		n.Engine.SyncChanged(ns)
 	}
 }
 

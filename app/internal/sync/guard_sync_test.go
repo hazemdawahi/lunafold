@@ -261,7 +261,7 @@ func TestSyncTreeIdentityChange(t *testing.T) {
 
 func TestSyncPauseResume(t *testing.T) {
 	c, a, _ := syncedPair(t, map[string]string{"a.txt": "a"})
-	a.s.Pause(testNS, "user")
+	a.s.Pause(testNS, "user", time.Time{})
 	if _, err := a.s.Flush(testCtx(t), testNS); !contract.IsCode(err, contract.CodeInvalidState) {
 		t.Fatalf("Flush while paused: %v", err)
 	}

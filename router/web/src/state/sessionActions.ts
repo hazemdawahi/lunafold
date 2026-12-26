@@ -1,8 +1,10 @@
-import type { AgentKind, SessionSummary } from "../contract.ts";
+import { D, type AgentKind, type SessionSummary } from "../contract.ts";
+import { ApiError } from "../api/errors.ts";
 import { sessionsApi } from "../api/routes.ts";
 import { withStepUp } from "../auth/stepUp.ts";
 import { app, dismissToast, toast, whenSignedOut } from "./app.ts";
 import { optimistic, patchSession, toastWithUndo } from "./optimistic.ts";
+import { sendTap, TapOver } from "./sending.ts";
 import { applySessionsChanged, movesAtTurnEnd } from "./sessions.ts";
 import { createStore, useStore } from "./store.ts";
 
@@ -28,7 +30,10 @@ export function useStopping(sessionId: string, turn: string | null): boolean {
   return sessionId in byId && byId[sessionId] === turn;
 }
 
-/** Ends the reply that runs. The page says so at once; the line goes when the reply has ended. */
+/**
+ * Ends the reply that runs. The page says so at once; the line goes when the reply has ended. A Stop that may have been
+ * lost is sent again while that reply still runs, and names it: it never stops the next one.
+ */
 export async function cancelTurn(id: string, turn: string | null): Promise<void> {
   const others = () => Object.fromEntries(Object.entries(stopping.get().byId).filter(([other]) => other !== id));
   const goesOn = () => stopping.set({ byId: others() });
@@ -38,9 +43,24 @@ export async function cancelTurn(id: string, turn: string | null): Promise<void>
       return goesOn;
     },
     async () => {
-      if ((await sessionsApi.cancel(id)).sent) return;
+      const runs = () => [app.get().sessions[id]].some((s) => s && isTurnRunning(s));
+      const { sent, again } = (await sendTap(
+        { id: `stop:${id}`, sessionId: id, at: Date.now() },
+        {
+          life: D.idempotencyTtlMs,
+          kept: false,
+          call: async (again) => {
+            if (again && !runs()) throw new TapOver();
+            // Nobody knows which one was meant: the one that runs now may be another.
+            if (again && turn === null) throw new ApiError(0, { code: "unavailable", retryable: false });
+            return { ...(await sessionsApi.cancel(id, turn ?? undefined)), again };
+          },
+        },
+      ))!;
+      if (sent) return;
       goesOn();
-      toast("No reply is running.");
+      // While one runs it is the next one, and his tap was for the one before.
+      if (!again && !runs()) toast("No reply is running.");
     },
     "Not stopped.",
   );

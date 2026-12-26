@@ -374,6 +374,10 @@ func (c *Client) Run(ctx context.Context) error {
 				c.setLastError(res.err)
 			case d.stop == StopDuplicateInstance:
 				c.setLastError(contract.NewError(contract.ErrorCode(contract.WarnDuplicateInstance), "another lunafold process uses this device"))
+			default: // not what an earlier try failed with
+				if last := c.Status().LastError; last == nil || last.Code != contract.ErrorCode(d.stop) {
+					c.setLastError(contract.NewError(contract.ErrorCode(d.stop), "the router serves this device no more"))
+				}
 			}
 			c.cfg.Logger.Warn("router connection stopped", "reason", string(d.stop))
 			return &StopError{Reason: d.stop, Err: res.err, Copied: res.copied}

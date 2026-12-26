@@ -1,4 +1,4 @@
-import { REQUEST_HEADER, REQUEST_HEADER_VALUE } from "../contract.ts";
+import { D, REQUEST_HEADER, REQUEST_HEADER_VALUE } from "../contract.ts";
 import { backoffDelay } from "../lib/backoff.ts";
 import { ApiError, errorFromResponse, networkError } from "./errors.ts";
 
@@ -16,6 +16,12 @@ export interface RequestOptions {
   keepalive?: boolean;
   /** Retry network failures and retryable errors (only for GETs and idempotent requests). */
   retries?: number;
+  /** Each try is given up after so long without a byte of the answer. A file has no such limit: it takes the time that it takes. */
+  limitMs?: number;
+  /** A field that the hub's answer always has: one without it is not the hub's. */
+  has?: string;
+  /** It asks whether a passkey counts: a `401` says that it does not, and nothing of the web session. */
+  passkey?: boolean;
 }
 
 type FetchFn = (input: string, init: RequestInit) => Promise<Response>;
@@ -31,7 +37,7 @@ export function setFetch(fn: FetchFn): void {
 export function setSleep(fn: (ms: number) => Promise<void>): void {
   sleep = fn;
 }
-/** Called on every 401 so the app can show sign-in (auth.md §2: the page always offers it on 401). */
+/** Called on every 401 of the hub's own so the app can show sign-in (auth.md §2: the page always offers it on 401). */
 export function onUnauthorized(fn: (() => void) | null): void {
   unauthorizedHandler = fn;
 }
@@ -56,6 +62,42 @@ export function url(path: string, query?: Query): string {
   return `${path}${buildQuery(query)}`;
 }
 
+/** One try. A phone that lost its signal can keep a request open for minutes, and nothing of it ever comes, or only its start. */
+async function once(input: string, init: RequestInit, { signal, limitMs }: RequestOptions): Promise<Response> {
+  if (limitMs === undefined) return fetchFn(input, signal ? { ...init, signal } : init);
+  const stop = new AbortController();
+  if (signal?.aborted) stop.abort(signal.reason);
+  else signal?.addEventListener("abort", () => stop.abort(signal.reason), { once: true });
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let giveUp = (_: Error) => {};
+  const silence = new Promise<never>((_, reject) => (giveUp = reject));
+  const wait = () => {
+    clearTimeout(timer);
+    timer = setTimeout(() => {
+      giveUp(new Error("no answer"));
+      stop.abort();
+    }, limitMs);
+  };
+  const whole = async () => {
+    wait();
+    const res = await fetchFn(input, { ...init, signal: stop.signal });
+    const utf8 = new TextDecoder();
+    let text = "";
+    for (const body = res.body?.getReader(); body; ) {
+      wait();
+      const { done, value } = await body.read();
+      if (done) break;
+      text += utf8.decode(value, { stream: true });
+    }
+    return new Response(text || null, res);
+  };
+  try {
+    return await Promise.race([whole(), silence]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 /** One HTTP call; non-GET requests always carry `Lunafold-Request: 1` (auth.md §8). */
 export async function send(method: string, path: string, opts: RequestOptions = {}): Promise<Response> {
   const headers: Record<string, string> = { ...opts.headers };
@@ -70,7 +112,6 @@ export async function send(method: string, path: string, opts: RequestOptions = 
     body = opts.rawBody as BodyInit;
   }
   const init: RequestInit = { method: upper, headers, body, credentials: "same-origin", cache: "no-store", redirect: "error" };
-  if (opts.signal) init.signal = opts.signal;
   if (opts.keepalive) init.keepalive = true;
   const attempts = Math.max(0, opts.retries ?? 0) + 1;
   let lastError: ApiError | null = null;
@@ -78,29 +119,37 @@ export async function send(method: string, path: string, opts: RequestOptions = 
     if (attempt > 0) await sleep(lastError?.retryAfterMs ?? backoffDelay(attempt));
     let res: Response;
     try {
-      res = await fetchFn(url(path, opts.query), init);
+      res = await once(url(path, opts.query), init, opts);
     } catch (e) {
       if (opts.signal?.aborted) throw e;
       reachedHandler?.(false);
       lastError = networkError(e);
       continue;
     }
-    reachedHandler?.(true);
-    if (res.ok || res.status === 304) return res;
-    const err = await errorFromResponse(res);
+    const err = res.ok || res.status === 304 ? null : await errorFromResponse(res);
+    // The page of a network that asks for a sign-in is no answer of the hub's.
+    reachedHandler?.(err?.status !== 0);
+    if (!err) return res;
     // Only a missing or expired session signs out; `401 code_invalid` is a wrong setup or user code.
-    if (err.status === 401 && err.code === "unauthorized" && unauthorizedHandler) unauthorizedHandler();
+    if (err.status === 401 && err.code === "unauthorized" && !opts.passkey && unauthorizedHandler) unauthorizedHandler();
     if (!err.retryable || err.code === "upload_budget_exceeded" || err.code === "platform_quota_exceeded") throw err;
     lastError = err;
   }
   throw lastError ?? networkError(null);
 }
 
-export async function json<T>(method: string, path: string, opts: RequestOptions = {}): Promise<T> {
-  const res = await send(method, path, opts);
-  if (res.status === 204) return undefined as T;
-  const text = await res.text();
-  return (text ? JSON.parse(text) : undefined) as T;
+export async function json<T>(method: string, path: string, { has, ...opts }: RequestOptions = {}): Promise<T> {
+  const res = await send(method, path, { limitMs: D.webRequestTimeoutMs, ...opts });
+  try {
+    const text = await res.text();
+    const body: unknown = text ? JSON.parse(text) : undefined;
+    if (has !== undefined && !(typeof body === "object" && body !== null && has in body)) throw new Error(`no ${has}`);
+    return body as T;
+  } catch (e) {
+    // Something between the page and the hub answered in its place.
+    reachedHandler?.(false);
+    throw networkError(e);
+  }
 }
 
 export const http = {

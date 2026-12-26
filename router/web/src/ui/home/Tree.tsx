@@ -5,11 +5,13 @@ import { DOT } from "../../lib/format.ts";
 import { app } from "../../state/app.ts";
 import { machineOf, type Machine } from "../../state/machines.ts";
 import { offersFor } from "../../state/moves.ts";
+import { useAnswerSending } from "../../state/onWay.ts";
 import { projectName, useProjects, type ProjectView } from "../../state/projects.ts";
 import { sessionTitle } from "../../state/sessions.ts";
 import { useStore } from "../../state/store.ts";
+import { syncAlert } from "../../state/syncAlert.ts";
 import { plural } from "../../state/words.ts";
-import { escapeRemote, RemoteText } from "../../render/remoteText.tsx";
+import { escapeRemote, RemoteSentence, RemoteText } from "../../render/remoteText.tsx";
 import { useNow } from "../hooks.ts";
 import { href } from "../router.ts";
 import { PANEL } from "../shared/Ground.tsx";
@@ -97,7 +99,8 @@ export function SessionLine({
   slot?: string;
   className?: string;
 }) {
-  const words = nowWords(s, machines, now);
+  const sending = useAnswerSending(s.sessionId, s.pendingInputs);
+  const words = { ...nowWords(s, machines, now), ...(sending && { text: sending, needsYou: false }) };
   const joined = useJoined();
   return (
     <li
@@ -230,7 +233,7 @@ export function MachineLines({ machines }: { machines: readonly Machine[] }) {
       <ul role="list">
         {machines.slice(0, MACHINES_SHOWN).map((m) => {
           const Icon = machineIcon(m);
-          const says = machineNow(m, now);
+          const says = (m.state === "online" ? syncAlert(m, now) : null) ?? machineNow(m, now);
           const there = m.state === "online" || m.state === "starting" || m.state === "stopping";
           return (
             <li key={m.id} data-slot="machine-row" data-machine={m.id} className={HEAD}>
@@ -241,7 +244,7 @@ export function MachineLines({ machines }: { machines: readonly Machine[] }) {
                 </a>
                 {says ? (
                   <span data-slot="machine-now" className={cn(QUIET, "max-w-full truncate tabular-nums", (m.state === "failed" || m.power?.state === "not_stopped") && "text-destructive")}>
-                    {says}
+                    <RemoteSentence text={says} />
                   </span>
                 ) : null}
               </span>

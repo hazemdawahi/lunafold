@@ -7,6 +7,7 @@ import type {
   BlobPutResponse,
   BlobsMissingResponse,
   BringBackUnchangedResponse,
+  CancelRequest,
   CancelResponse,
   ChangeAgentRequest,
   CommitRequest,
@@ -85,7 +86,7 @@ export const authApi = {
   registerVerify: (req: RegisterVerifyRequest) => http.post<RegisterVerifyResponse>("/v1/auth/register/verify", req),
   loginOptions: (req: LoginOptionsRequest) => http.post<LoginOptionsResponse>("/v1/auth/login/options", req),
   loginVerify: (ceremonyId: string, response: AuthenticationResponseJSON) =>
-    http.post<WebSessionResponse>("/v1/auth/login/verify", { ceremonyId, response }),
+    http.post<WebSessionResponse>("/v1/auth/login/verify", { ceremonyId, response }, { passkey: true }),
   /** Takes the owner's yes back on every device; no step-up, since it grants nothing (auth.md §4.5). */
   endOwnerYes: () => http.del<void>("/v1/owner-yes"),
   /** Goes through when the page is closed right after it too. */
@@ -159,10 +160,12 @@ export const sessionsApi = {
   trustSession: (id: string, listedAt: number) => http.post<SessionActionResponse>(`${sess(id)}/trust`, { listedAt } satisfies TrustFolderRequest),
   events: (id: string, q: { afterSeq?: number; beforeSeq?: number; limit?: number }) => http.get<EventsPage>(`${sess(id)}/events`, q),
   resume: (id: string) => http.post<ResumeSessionResponse>(`${sess(id)}/resume`, {}),
+  /** One try each, for the three taps that state/sending.ts sends again: `keepalive` gets one out of a page that closes. */
   prompt: (id: string, idempotencyKey: string, content: PromptContentBlock[], keepalive = false) =>
-    http.post<PromptResponse>(`${sess(id)}/prompt`, { idempotencyKey, content }, { retries: 3, keepalive }),
+    http.post<PromptResponse>(`${sess(id)}/prompt`, { idempotencyKey, content }, { keepalive, has: "prompt" }),
   deleteQueued: (id: string, promptId: string) => http.del<void>(`${sess(id)}/queue/${seg(promptId)}`),
-  cancel: (id: string) => http.post<CancelResponse>(`${sess(id)}/cancel`, {}),
+  /** `turnId`: only that reply is stopped, whatever runs by the time the hub hears of it (files-api.md §10.7). */
+  cancel: (id: string, turnId?: string) => http.post<CancelResponse>(`${sess(id)}/cancel`, (turnId ? { turnId } : {}) satisfies CancelRequest, { keepalive: true, has: "sent" }),
   /** Moves a session to the machine the owner picks (files-api.md §10.7): `turn_end` lets a running reply finish first. */
   runOn: (id: string, deviceId: string, when: NonNullable<RunOnRequest["when"]>) =>
     http.post<SessionActionResponse | BringBackUnchangedResponse>(`${sess(id)}/run-on`, { deviceId, when } satisfies RunOnRequest),
@@ -176,10 +179,10 @@ export const sessionsApi = {
    */
   setAgentMode: (id: string, agentModeId: string) =>
     http.post<SessionActionResponse>(`${sess(id)}/agent-mode`, { agentModeId } satisfies SetAgentModeRequest),
-  answerPermission: (id: string, requestId: string, optionId: string) =>
-    http.post<AnswerResponse>(`${sess(id)}/permissions/${seg(requestId)}`, { outcome: { outcome: "selected", optionId } }),
-  answerElicitation: (id: string, requestId: string, response: ElicitationAnswer) =>
-    http.post<AnswerResponse>(`${sess(id)}/elicitations/${seg(requestId)}`, { response }),
+  answerPermission: (id: string, requestId: string, optionId: string, keepalive = false) =>
+    http.post<AnswerResponse>(`${sess(id)}/permissions/${seg(requestId)}`, { outcome: { outcome: "selected", optionId } }, { keepalive, has: "resolved" }),
+  answerElicitation: (id: string, requestId: string, response: ElicitationAnswer, keepalive = false) =>
+    http.post<AnswerResponse>(`${sess(id)}/elicitations/${seg(requestId)}`, { response }, { keepalive, has: "resolved" }),
   purge: (id: string) => http.del<void>(sess(id), { purge: true }),
 };
 

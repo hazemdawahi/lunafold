@@ -233,6 +233,21 @@ func SpaceRefusals(spaces []contract.LocalSpace) []string {
 	return out
 }
 
+// warnings tell the owner's other screens which linked folders do not sync here. Why has a path of this computer in it, so
+// only `lunafold doctor` says that.
+func (d *Daemon) warnings() []contract.Warning {
+	d.cmu.Lock()
+	defer d.cmu.Unlock()
+	var out []contract.Warning
+	for _, s := range d.cfg.Spaces {
+		if d.refused[s.SpaceID] != "" {
+			out = append(out, contract.Warning{Code: contract.WarnUnsafePath, Message: "A linked folder does not sync on this computer. lunafold doctor says why.",
+				Details: map[string]any{"spaceId": s.SpaceID, "rule": "refused_folder"}})
+		}
+	}
+	return out
+}
+
 // refusals lists the messages of the refused spaces (lunafold doctor, space_fs).
 func (d *Daemon) refusals() []string {
 	d.cmu.Lock()

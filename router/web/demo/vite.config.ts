@@ -22,8 +22,8 @@ export const standIns = (): Plugin => ({
   enforce: "pre",
   resolveId(source, importer) {
     if (STAND_INS.has(source) && ofHub(importer)) return at("node.ts");
-    // The app's database, so that nothing of it stays in the browser.
-    return /\/lib\/idb(\.ts)?$/.test(source) ? at("idb.ts") : null;
+    // The app's two databases, so that nothing of them stays in the browser.
+    return /\/lib\/(idb|tapsDb)(\.ts)?$/.test(source) ? at("idb.ts") : null;
   },
   transform: (code, id) => (ofHub(id) && /\bBuffer\b/.test(code) ? { code: `import { Buffer } from ${NODE};${code}`, map: null } : null),
 });

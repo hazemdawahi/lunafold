@@ -1,8 +1,9 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import conflictBody from "../../../contracts/examples/common/ErrorResponse.conflict.json";
 import rateLimitedBody from "../../../contracts/examples/common/ErrorResponse.rate-limited.json";
+import { D } from "../src/contract.ts";
 import { ApiError, describeError, isApiError } from "../src/api/errors.ts";
-import { buildQuery, http, json as jsonCall, onUnauthorized, send, setFetch, setSleep } from "../src/api/http.ts";
+import { buildQuery, http, json as jsonCall, onReached, onUnauthorized, send, setFetch, setSleep } from "../src/api/http.ts";
 import { filesApi, sessionsApi } from "../src/api/routes.ts";
 import { downloadZip } from "../src/files/download.ts";
 import { formatTime, nextFreeDay } from "../src/lib/format.ts";
@@ -80,12 +81,62 @@ describe("requests", () => {
     expect(await jsonCall("GET", "/v1/y")).toBeUndefined();
   });
 
-  it("keeps the same idempotency key when a prompt is retried", async () => {
-    const { calls } = scripted([apiError(503, "unavailable", { retryable: true }), json(200, { promptId: "prm_1", queued: true })]);
-    await sessionsApi.prompt("s1", "01m9zm4tq2c7x1v0k8s3a6dpwn", [{ type: "text", text: "hi" }]);
-    expect(calls).toHaveLength(2);
-    expect((calls[0]!.body as { idempotencyKey: string }).idempotencyKey).toBe("01m9zm4tq2c7x1v0k8s3a6dpwn");
-    expect(calls[1]!.body).toEqual(calls[0]!.body);
+  it("tries a tap once: state/sending.ts sends it again, and a Stop names its reply", async () => {
+    const { calls } = scripted([apiError(503, "unavailable", { retryable: true }), json(200, { sent: true }), json(200, { sent: true })]);
+    await expect(sessionsApi.prompt("s1", "01m9zm4tq2c7x1v0k8s3a6dpwn", [{ type: "text", text: "hi" }])).rejects.toMatchObject({ code: "unavailable" });
+    expect(calls).toHaveLength(1);
+    await sessionsApi.cancel("s1", "trn_1");
+    await sessionsApi.cancel("s1");
+    expect(calls.slice(1).map((c) => c.body)).toEqual([{ turnId: "trn_1" }, {}]);
+  });
+
+  it("gives up an answer that stops coming, and waits for a slow one", async () => {
+    vi.useFakeTimers();
+    try {
+      let more!: ReadableStreamDefaultController<Uint8Array>;
+      setFetch(async () => new Response(new ReadableStream<Uint8Array>({ start: (c) => void (more = c) }), { headers: { "Content-Type": "application/json" } }));
+      const slow = http.get("/v1/me");
+      for (const part of ['{"name":', '"caf', 'é"', "}"]) {
+        await vi.advanceTimersByTimeAsync(D.webRequestTimeoutMs - 1);
+        more.enqueue(new TextEncoder().encode(part));
+      }
+      more.close();
+      expect(await slow).toEqual({ name: "café" });
+      let failed: unknown = null;
+      http.post("/v1/mode", {}).catch((e: unknown) => (failed = e));
+      await vi.advanceTimersByTimeAsync(1);
+      more.enqueue(new TextEncoder().encode("{"));
+      await vi.advanceTimersByTimeAsync(D.webRequestTimeoutMs - 1);
+      expect(failed).toBeNull();
+      await vi.advanceTimersByTimeAsync(1);
+      expect(failed).toMatchObject({ status: 0, code: "unavailable", retryable: true });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("gives up a request that nobody answers after webRequestTimeoutMs, and never the bytes of a file", async () => {
+    vi.useFakeTimers();
+    try {
+      const signals: Array<AbortSignal | undefined> = [];
+      setFetch((_input, init) => {
+        signals.push(init.signal ?? undefined);
+        return new Promise<Response>(() => undefined);
+      });
+      let failed: unknown = null;
+      let file: unknown = null;
+      http.post("/v1/mode", {}).catch((e: unknown) => (failed = e));
+      send("GET", "/v1/ns/spc_1/file").catch((e: unknown) => (file = e));
+      await vi.advanceTimersByTimeAsync(D.webRequestTimeoutMs - 1);
+      expect(failed).toBeNull();
+      await vi.advanceTimersByTimeAsync(1);
+      expect(failed).toMatchObject({ status: 0, code: "unavailable", retryable: true });
+      expect(signals[0]!.aborted).toBe(true);
+      await vi.advanceTimersByTimeAsync(20 * D.webRequestTimeoutMs);
+      expect(file).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
 
@@ -152,11 +203,13 @@ describe("errors and retries (files-api.md §3)", () => {
   });
 
   it("maps bodies that are not the contract's JSON by status and Retry-After", async () => {
-    scripted([new Response("<html>bad gateway</html>", { status: 503, headers: { "Retry-After": "7" } }), new Response("nope", { status: 404 })]);
-    const e = (await send("GET", "/v1/x").catch((x: unknown) => x)) as ApiError;
-    expect(e).toMatchObject({ code: "unavailable", status: 503, retryable: true, retryAfterMs: 7000 });
-    const e2 = (await send("GET", "/v1/y").catch((x: unknown) => x)) as ApiError;
-    expect(e2).toMatchObject({ code: "not_found", status: 404 });
+    const html = (status: number, headers: Record<string, string> = {}) => new Response("<html>bad gateway</html>", { status, headers });
+    scripted([html(503, { "Retry-After": "7" }), html(502), html(429), html(413)]);
+    const refusal = () => send("GET", "/v1/x").catch((x: unknown) => x);
+    expect(await refusal()).toMatchObject({ code: "unavailable", status: 503, retryable: true, retryAfterMs: 7000 });
+    expect(await refusal()).toMatchObject({ code: "internal", status: 502 });
+    expect(await refusal()).toMatchObject({ code: "rate_limited", status: 429, retryable: true });
+    expect(await refusal()).toMatchObject({ code: "too_large", status: 413, retryable: false });
   });
 
   it("signs out only on 401 unauthorized, not on a wrong code (401 code_invalid)", async () => {
@@ -167,6 +220,33 @@ describe("errors and retries (files-api.md §3)", () => {
     expect(signedOut).toBe(0);
     await expect(http.post("/v1/mode", {})).rejects.toMatchObject({ code: "unauthorized" });
     expect(signedOut).toBe(1);
+  });
+
+  it("the sign-in page of a network signs nobody out, and is no answer of the hub's", async () => {
+    let signedOut = 0;
+    const reached: boolean[] = [];
+    onUnauthorized(() => signedOut++);
+    onReached((there) => reached.push(there));
+    const page = (status: number) => new Response("<html>login</html>", { status, headers: { "Content-Type": "text/html" } });
+    try {
+      for (const status of [400, 401, 403, 404, 407, 451, 511, 200]) {
+        scripted([page(status)]);
+        await expect(http.post("/v1/mode", {})).rejects.toMatchObject({ status: 0, code: "unavailable", retryable: true });
+        expect(reached.at(-1)).toBe(false);
+      }
+      expect(signedOut).toBe(0);
+      // It may say yes to everything: a tap counts only by the field that the hub's answer to it always has.
+      for (const answer of [json(200, {}), new Response(null, { status: 204 }), json(200, "ok")]) {
+        scripted([answer]);
+        await expect(sessionsApi.answerPermission("s1", "per_1", "allow_once")).rejects.toMatchObject({ status: 0, code: "unavailable", retryable: true });
+        expect(reached.at(-1)).toBe(false);
+      }
+      scripted([apiError(401, "unauthorized")]);
+      await expect(http.post("/v1/mode", {})).rejects.toMatchObject({ code: "unauthorized" });
+      expect([signedOut, reached.at(-1)]).toEqual([1, true]);
+    } finally {
+      onReached(null);
+    }
   });
 
   it("surfaces 413 zip_too_large before any download starts", async () => {

@@ -45,6 +45,8 @@ func holdSpread() time.Duration { return rand.N(contract.UploadHoldSpreadMs * ti
 // firstCopies is what the engine goroutine knows of them.
 type firstCopies struct {
 	firsts map[waitKey]waitChange
+	// firstSums counts them, by project.
+	firstSums map[string]firstSum
 	// told are the projects that the router had no room or no day for, why the reason (nil: none waits for that).
 	told map[string]bool
 	why  *contract.SyncWaiting
@@ -77,7 +79,55 @@ type waitChange struct {
 }
 
 func (e *engine) wait(c change, unit string) {
-	e.firsts[waitKey{c.path, c.op == contract.OpDelete}] = waitChange{c, unit}
+	k := waitKey{c.path, c.op == contract.OpDelete}
+	e.unwait(k)
+	e.firsts[k] = waitChange{c, unit}
+	e.countFirst(e.firsts[k], 1)
+	now := e.clock().Now().UnixMilli()
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	o := e.oweAt(c.path, now)
+	if !o.first {
+		o.first = true
+		e.owedFirsts++
+	}
+	_, put := e.firsts[waitKey{path: c.path}]
+	o.gone = !put
+}
+
+// unwait takes a change out of firsts. It stays on the list of what the router does not have (truth.owed).
+func (e *engine) unwait(k waitKey) {
+	c, ok := e.firsts[k]
+	if !ok {
+		return
+	}
+	delete(e.firsts, k)
+	e.countFirst(c, -1)
+	if _, other := e.firsts[waitKey{k.path, !k.gone}]; other {
+		return
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if o := e.owed[k.path]; o != nil && o.first {
+		o.first = false
+		e.owedFirsts--
+	}
+}
+
+// firstSum is what of a project is in firsts: its changes, and the files that the status names (waiting).
+type firstSum struct {
+	changes, files, bytes int64
+}
+
+func (e *engine) countFirst(c waitChange, by int64) {
+	s := e.firstSums[c.unit]
+	s.changes += by
+	if c.op == contract.OpPut {
+		s.files, s.bytes = s.files+by, s.bytes+by*c.digest.Size
+	}
+	if e.firstSums[c.unit] = s; s.changes == 0 {
+		delete(e.firstSums, c.unit)
+	}
 }
 
 // firstUnit is a project whose first copy goes up. cost is what the router will count for each chunk that it does not
@@ -198,10 +248,11 @@ func (e *engine) takeFirst(out *scanOut, changes []change) []change {
 	in := e.projects()
 	was := projects{maps.Clone(in.first), maps.Clone(in.inside), in.has, in.git} // before this look
 	news, still := e.noteInside(in, was, out)
-	maps.DeleteFunc(e.firsts, func(_ waitKey, c waitChange) bool {
-		it := out.items[c.path]
-		return out.covers(c.path) && (it == nil || !it.unstable)
-	})
+	for k := range e.firsts {
+		if it := out.items[k.path]; out.covers(k.path) && (it == nil || !it.unstable) {
+			e.unwait(k)
+		}
+	}
 	ahead := map[string]bool{} // the folders around what does not wait: they go with it, bare
 	goAhead := func(p string) {
 		for d := parentOf(p); d != "" && !ahead[d]; d = parentOf(d) {
@@ -471,7 +522,7 @@ func (e *engine) waitChanged(p string, r *record) {
 	if !ok || !r.remote() || r.Version == c.since() {
 		return
 	}
-	delete(e.firsts, k)
+	e.unwait(k)
 	if !r.observed() || !unchanged(c.st, r.Local) {
 		e.notify([]string{c.name}, false)
 	}
@@ -841,11 +892,9 @@ func (e *engine) waiting() *contract.SyncWaiting {
 		return nil
 	}
 	w := *e.why
-	for _, c := range e.firsts {
-		if c.op == contract.OpPut && e.told[c.unit] {
-			w.Files++
-			w.Bytes += c.digest.Size
-		}
+	for unit := range e.told {
+		s := e.firstSums[unit]
+		w.Files, w.Bytes = w.Files+s.files, w.Bytes+s.bytes
 	}
 	if w.Files == 0 {
 		return nil
@@ -866,7 +915,7 @@ func (e *engine) sendUnit(ctx context.Context, u *firstUnit, kind stepKind, agai
 	var list []change
 	for _, c := range u.changes {
 		isDelete := c.op == contract.OpDelete
-		delete(e.firsts, waitKey{c.path, isDelete})
+		e.unwait(waitKey{c.path, isDelete})
 		if r := e.recs[c.path]; e.lossAt(c.path) || isDelete && (!r.observed() || r.Version != c.since()) {
 			continue // the scan after the loss finds it, or it is no delete of this version any more
 		}
@@ -875,7 +924,8 @@ func (e *engine) sendUnit(ctx context.Context, u *firstUnit, kind stepKind, agai
 		}
 	}
 	ready, held := e.filter(list, kind)
-	e.pending = append(e.pending, held...)
+	e.putBack(held...)
+	e.publish() // syncing, before the first byte
 	var puts, deletes []change
 	for _, c := range ready {
 		if c.op == contract.OpDelete && !putAt[c.path] {
@@ -903,7 +953,7 @@ func (e *engine) sendUnit(ctx context.Context, u *firstUnit, kind stepKind, agai
 			if waits && e.blockedBy(c.path, c.recursive) == nil {
 				e.wait(c, u.key)
 			} else {
-				e.pending = append(e.pending, c)
+				e.putBack(c)
 			}
 		}
 		return err
@@ -912,6 +962,7 @@ func (e *engine) sendUnit(ctx context.Context, u *firstUnit, kind stepKind, agai
 		var err error
 		groups[i].changes, err = e.uploadBlobs(ctx, e.stillIncluded(groups[i].changes)) // before its first byte, as commitBatch does
 		if err != nil {
+			e.refuse(err, groups[i].changes)
 			return back(nil, groups, err)
 		}
 	}
@@ -928,7 +979,7 @@ func (e *engine) sendUnit(ctx context.Context, u *firstUnit, kind stepKind, agai
 		n := len(e.pending)
 		if err := e.commitBatch(ctx, g.changes, g.guard, kind); err != nil {
 			left := slices.Clone(e.pending[n:])
-			e.pending = e.pending[:n]
+			e.pending, e.behindNew = e.pending[:n], true
 			return back(left, groups[i+1:], err)
 		}
 	}

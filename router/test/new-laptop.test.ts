@@ -170,7 +170,7 @@ describe("what is back on a computer (stream.md §7.6)", () => {
     expect(await shown(old)).not.toHaveProperty("restore");
   });
 
-  it("100 reports write no more rows than 100 without it, and a page hears of each count", async () => {
+  it("100 reports with other counts are stored once a minute at most (D-683), and a page hears of each count", async () => {
     const rows = async (report: (i: number) => Json): Promise<number> => {
       let written = 0;
       await inApp((app) => {
@@ -189,9 +189,11 @@ describe("what is back on a computer (stream.md §7.6)", () => {
       await inApp((app) => void Reflect.deleteProperty(app.db, "run"));
       return written;
     };
-    const before = await rows(() => ({}));
+    const without = await rows(() => ({}));
+    expect(without).toBeLessThan(10);
+    const minutes = Math.ceil((100 * DEFAULTS.deviceStatusMinIntervalMs) / DEFAULTS.deviceReportSaveIntervalMs);
     const page = (await viewer(web.cookie, ["status"])).peer;
-    expect(await rows((i) => ({ restore: { ...restore, sessions: { here: i, all: 100, bytes: 100 - i } } }))).toBeLessThanOrEqual(before);
+    expect(await rows((i) => ({ restore: { ...restore, sessions: { here: i, all: 100, bytes: 100 - i } } }))).toBeLessThanOrEqual(without + minutes);
     await page.request({ type: "unsubscribe", topics: [] });
     const heard = page.messages.flatMap((m) => (m.type === "status.changed" ? [m.status.devices.find((d: Json) => d.deviceId === next).restore?.sessions?.here] : []));
     expect(new Set(heard).size).toBeGreaterThan(90);

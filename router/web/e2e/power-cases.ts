@@ -272,15 +272,12 @@ export async function aRefusedStartSendsNothing(page: Page, mock: MockClient): P
   await expect(field(page)).toHaveValue("And the refunds?");
   expect(await prompts(mock)).toEqual([]);
 
-  // The start goes through, and the answer to the message is lost: it stays in the box, and goes out again as the same one.
-  await mock.fail({ method: "POST", path: `/v1/sessions/${SCENE.checkout}/prompt`, status: 500, code: "internal", times: 4 });
+  // The start goes through, and the answer to the message is lost: it goes out again by itself, as the same one.
+  await mock.fail({ method: "POST", path: `/v1/sessions/${SCENE.checkout}/prompt`, status: 500, code: "internal", times: 2 });
   await button(box(page), "Start and send").click();
-  await expect.poll(async () => (await prompts(mock)).length, { timeout: 25_000 }).toBeGreaterThan(0);
-  await expect(button(box(page), "Send")).toBeEnabled({ timeout: 25_000 });
-  await expect(field(page)).toHaveValue("And the refunds?");
-  await button(box(page), "Send").click();
   await expect(field(page)).toHaveValue("");
-  await expect(box(page)).toContainText("This session waits.");
+  await expect(box(page)).toContainText("This session waits.", { timeout: 25_000 });
+  expect(await prompts(mock)).toHaveLength(3);
   expect(new Set((await prompts(mock)).map((p) => p.idempotencyKey)).size).toBe(1);
   expect(await starts(mock)).toHaveLength(2);
 }

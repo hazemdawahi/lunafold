@@ -18,14 +18,16 @@ These only read. Their output says `router` for the hub, `space` for a workspace
 `cloud machine` for a server. If the shell can't find `lunafold`, use `~/.lunafold/bin/lunafold`.
 
 - `lunafold doctor --json`: `checks`, each with `id`, `ok`, `severity`, `message` and `fix`.
-- `lunafold status --json`: `router`, `mode`, `spaces`, `leases` and `guards` (a held delete or a missing folder).
+- `lunafold status --json`: `router`, `mode`, `spaces`, `leases`, `guards` (a held delete or a missing folder), `warnings`
+  and `agentFiles`. A space has its `problems`: files the hub refused. It names files that don't sync: take the names
+  out before you post it anywhere.
 - `lunafold sessions --json`: `sessions`. A paused one has a `pausedReason`, a failed one an `errorReason`.
 - `lunafold machine`, `lunafold devices`, `lunafold mode` and `lunafold version`.
 - On a server: `docker exec lunafold-machine lunafold runner health`.
 
-Tell the person each failed check and its `fix`. `idle` doesn't prove that everything synced: ask them to check the
-file in the web app. On the early version, pass on its rules, such as deleting a folder only while no other machine
-changes files in it.
+Tell the person each failed check and its `fix`. In `status --json`, a space is in sync when it says `idle`, has no
+`waiting`, no `warnings` name a file, and `router.connected` is true. On the early version, pass on its rules, such as
+deleting a folder only while no other machine changes files in it.
 
 ## Ask first
 

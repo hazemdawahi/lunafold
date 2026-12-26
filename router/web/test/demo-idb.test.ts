@@ -1,7 +1,8 @@
 import "fake-indexeddb/auto";
 import { beforeEach, describe, expect, it } from "vitest";
-import { idb as page } from "../demo/idb.ts";
+import { idb as page, tapsDb as pageTaps } from "../demo/idb.ts";
 import { idb as real } from "../src/lib/idb.ts";
+import { tapsDb as realTaps, type Tap } from "../src/lib/tapsDb.ts";
 
 // What the demo has in the place of the app's database gives the same answers as the real one (demo/idb.ts).
 
@@ -32,5 +33,20 @@ describe("the app's database in memory", () => {
     const [ours, reals] = [await answers(page), await answers(real)];
     expect(ours).toEqual(reals);
     expect(ours).toContainEqual([["b", "of another store"]]);
+  });
+
+  it("answers as the real one for the taps on their way too", async () => {
+    const tap = (id: string): Tap => ({ id, owner: 1, sessionId: "s", at: 1, by: "p", until: 0, answer: { optionId: "allow" } });
+    const steps = async (db: typeof realTaps) => {
+      const got: unknown[] = [];
+      for (const id of ["b", "a"]) await db.change(id, (was) => (got.push(was), tap(id)));
+      await db.change("a", (was) => ({ ...was!, until: 5 }));
+      got.push(await db.all());
+      await db.change("b", () => undefined);
+      got.push(await db.all());
+      await db.clear();
+      return [...got, await db.all()];
+    };
+    expect(await steps(pageTaps)).toEqual(await steps(realTaps));
   });
 });

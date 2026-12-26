@@ -102,8 +102,19 @@ func (e *engine) send(ctx context.Context, batch []change, missing map[string]bo
 	// mu guards the rest, and what reading a file uses of the engine, whose goroutine waits here meanwhile.
 	var mu gosync.Mutex
 	waits, home := map[int]bool{}, map[int]bool{} // the files that leave the batch: for a later round, or for good
+	e.blamed = nil
+	put := func(err error, files ...int) error { // notes whose piece the router refused, but not what a refusal cut
+		if ce := (*contract.Error)(nil); errors.As(err, &ce) {
+			mu.Lock()
+			defer mu.Unlock()
+			for _, i := range files {
+				e.blamed = append(e.blamed, out[i].path)
+			}
+		}
+		return err
+	}
 	sent := map[string]bool{}
-	fill := func() (req []contract.BlobSource) {
+	fill := func() (req []contract.BlobSource, files []int) {
 		for room := contract.BlobBatchMaxBytes - manifestFrameBytes; len(small) > 0 && len(req) < contract.BlobBatchMaxCount; small = small[1:] {
 			i := small[0]
 			c, data, ok := e.reread(out[i])
@@ -120,22 +131,22 @@ func (e *engine) send(ctx context.Context, batch []change, missing map[string]bo
 					continue
 				}
 				if room -= ch.Size + manifestItemBytes(ch.Size); room < 0 && len(req) > 0 {
-					return req // read again for the next request
+					return req, files // read again for the next request
 				}
 				sent[ch.SHA256] = true
 				req = append(req, contract.BlobSource{SHA256: ch.SHA256, Size: ch.Size, Open: func() (io.ReadCloser, error) {
 					return io.NopCloser(bytes.NewReader(data)), nil
 				}})
 			}
-			out[i] = c
+			out[i], files = c, append(files, i)
 		}
-		return req
+		return req, files
 	}
 	next := func() func(context.Context) error { // the next request; nil: there is none left
 		mu.Lock()
 		defer mu.Unlock()
-		if req := fill(); len(req) > 0 {
-			return func(ctx context.Context) error { return e.putSmall(ctx, req) }
+		if req, files := fill(); len(req) > 0 {
+			return func(ctx context.Context) error { return put(e.putSmall(ctx, req), files...) }
 		}
 		for len(pieces) > 0 {
 			p := pieces[0]
@@ -145,6 +156,7 @@ func (e *engine) send(ctx context.Context, batch []change, missing map[string]bo
 			}
 			return func(ctx context.Context) error {
 				ok, err := e.putPiece(ctx, out[p.file], p.src)
+				err = put(err, p.file)
 				mu.Lock()
 				defer mu.Unlock()
 				sent[p.src.SHA256] = sent[p.src.SHA256] || ok
@@ -158,11 +170,11 @@ func (e *engine) send(ctx context.Context, batch []change, missing map[string]bo
 	for range max(e.s.opts.UploadConcurrency, 1) {
 		g.Go(func() error {
 			for gctx.Err() == nil {
-				put := next()
-				if put == nil {
+				request := next()
+				if request == nil {
 					return nil
 				}
-				if err := put(gctx); err != nil {
+				if err := request(gctx); err != nil {
 					return err
 				}
 			}
@@ -181,6 +193,7 @@ func (e *engine) send(ctx context.Context, batch []change, missing map[string]bo
 			e.leave(c)
 		case home[i]:
 			e.hold(c.path)
+			e.paid(c.path)
 		default:
 			rest = append(rest, c)
 		}

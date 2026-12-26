@@ -7,6 +7,7 @@ import (
 	"strings"
 	"syscall"
 	"testing"
+	"time"
 
 	"github.com/hazemdawahi/lunafold/app/internal/contract"
 )
@@ -180,7 +181,7 @@ func TestUnsentDuringAndWithoutAFlush(t *testing.T) {
 	if want := []int{contract.CommitMaxChanges + 1, 1}; !slices.Equal(left, want) {
 		t.Errorf("left at each commit: %v, want %v", left, want)
 	}
-	a.s.Pause(testNS, "user")
+	a.s.Pause(testNS, "user", time.Time{})
 	a.write("new", "1")
 	if _, err := a.s.Flush(testCtx(t), testNS); err == nil {
 		t.Fatal("a flush of a paused folder")

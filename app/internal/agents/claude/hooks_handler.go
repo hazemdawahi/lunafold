@@ -80,7 +80,9 @@ type HookHandler struct {
 	closeMax time.Duration
 	// exitMax bounds the wait for an exiting claude's process after its SessionEnd (closed); exits
 	// ends those waits, which run off the session's hook queue, at Close.
-	exitMax   time.Duration
+	exitMax time.Duration
+	// goneMax is how long a terminal may still say that it waits after it took the answer and ended the hook (stillAsked).
+	goneMax   time.Duration
 	exits     context.Context
 	stopExits context.CancelFunc
 
@@ -100,22 +102,24 @@ type hookSession struct {
 	ours        map[int64]bool
 	otherHolder string // last device seen holding the lease
 	turnID      string
+	rests       bool // the last reply was seen to end, and none began since
 	turnEpoch   int64
 	turnBegan   time.Time
-	tools       []toolSeen // recent PreToolUse calls (permission correlation)
-	ask         *pendingAsk
+	tools       []toolSeen    // recent PreToolUse calls (permission correlation)
+	asks        []*pendingAsk // what waits for an answer now, the oldest first
+	askedUnder  int64         // the epoch under which the session said last that it waits
 }
 
 type toolSeen struct{ fingerprint, id string }
 
 type pendingAsk struct {
-	kind       contract.TerminalAsk // what only the terminal can answer (askInTerminal); "": a permission relayed to viewers
+	kind       contract.TerminalAsk // what only the terminal can answer; "": a permission relayed to viewers
 	toolCallID string               // "": Claude Code's notification named no tool
-	epoch      int64                // the lease a relayed permission was asked under
-	under      int64                // the epoch the session's state said under that it waits (stateEpoch)
-	cancel     context.CancelFunc
-	byTerminal bool
-	leaseEnded bool // the lease it was asked under was lost, suspended or released
+	under      int64                // the epoch it was asked under (stateEpoch)
+	cancel     context.CancelFunc   // ends its watcher, and the wait for viewers of a relayed one
+	// hookGone is when the hook of a relayed one ended without an answer of it. Its request is closed: the terminal took the
+	// answer, or asks on alone, which Claude Code's list of live sessions tells (watchAnswer). Zero: it did not, or that is told.
+	hookGone time.Time
 }
 
 const toolsKept = 64
@@ -132,7 +136,7 @@ func NewHookHandler(deps HookDeps) (*HookHandler, error) {
 	exits, stopExits := context.WithCancel(base)
 	h := &HookHandler{d: deps, base: base, stop: stop, exits: exits, stopExits: stopExits, sessions: map[string]*hookSession{},
 		queues: map[string]*taskQueue{}, quiet: contract.TranscriptSyncDebounceMs * time.Millisecond,
-		quietMax: turnEndWaitMax, pollEvery: 100 * time.Millisecond, closeMax: 2 * turnEndWaitMax, exitMax: 5 * time.Second}
+		quietMax: turnEndWaitMax, pollEvery: 100 * time.Millisecond, closeMax: 2 * turnEndWaitMax, exitMax: 5 * time.Second, goneMax: time.Second}
 	h.unwatch = deps.Oracle.Watch(h.onLease)
 	return h, nil
 }
@@ -166,9 +170,52 @@ func (h *HookHandler) onLease(c contract.LeaseChange) {
 		defer h.mu.Unlock()
 		if s := h.sessions[c.SessionID]; s != nil {
 			s.ours[c.Epoch] = true
+			if s.terminalAsk() != "" && !s.staleAt(c.Epoch) { // what waits in the terminal outlives a lease (modes.md §5.5)
+				h.sayAskedLocked(c.SessionID, s, c.Epoch)
+			}
 		}
-	case contract.LeaseChangeLost, contract.LeaseChangeFenced, contract.LeaseChangeReleased:
-		h.endAsk(c.SessionID, c.Epoch)
+	}
+}
+
+// Ready is called once the connection to the router is back. A question that its terminal asks alone by then lost its lease,
+// or never had one: the session gets a lease again, with which the router hears of the question (modes.md §5.5).
+func (h *HookHandler) Ready() {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	for sid, s := range h.sessions {
+		if s.terminalAsk() != "" {
+			h.wg.Add(1)
+			go func() {
+				defer h.wg.Done()
+				h.leaseForAsk(sid, s)
+			}()
+		}
+	}
+}
+
+// leaseForAsk asks for the lease of a session until it has one, while its terminal asks. A lease that this device fenced
+// goes back first, and by its end at the router every one of before is over.
+func (h *HookHandler) leaseForAsk(sid string, s *hookSession) {
+	ctx, cancel := context.WithTimeout(h.exits, contract.LeaseTtlMs*time.Millisecond)
+	defer cancel()
+	for wait := h.pollEvery; ; {
+		h.mu.Lock()
+		asks, never := h.sessions[sid] == s && s.terminalAsk() != "", s.attachEpoch == 0 // never: no lease was here yet
+		h.mu.Unlock()
+		if _, held := h.d.Oracle.Held(sid); held || !asks {
+			return // onLease tells what is asked under a lease that came
+		}
+		if _, ended := h.d.Oracle.LastHolder(sid); ended || never {
+			if _, refused := h.leaseAgain(ctx, s, sid); refused {
+				return
+			}
+			wait = time.Second // an answer that came too late is asked for again
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(wait):
+		}
 	}
 }
 
@@ -274,7 +321,7 @@ func (h *HookHandler) managed(ctx context.Context, in *hookInput) bool {
 }
 
 func (h *HookHandler) sessionStart(ctx context.Context, in *hookInput) contract.HookReply {
-	h.resolveAsk(in.SessionID)
+	h.resolveAsks(in.SessionID)
 	if !h.managed(ctx, in) {
 		return contract.HookReply{}
 	}
@@ -308,7 +355,7 @@ func (h *HookHandler) sessionStart(ctx context.Context, in *hookInput) contract.
 }
 
 func (h *HookHandler) userPromptSubmit(ctx context.Context, in *hookInput) contract.HookReply {
-	h.resolveAsk(in.SessionID)
+	h.resolveAsks(in.SessionID)
 	if !h.managed(ctx, in) {
 		return contract.HookReply{}
 	}
@@ -317,8 +364,11 @@ func (h *HookHandler) userPromptSubmit(ctx context.Context, in *hookInput) contr
 	if guard, refused := h.refusal(s, in.SessionID, err); refused {
 		return promptBlocked(guard)
 	}
-	if err != nil {
-		return contract.HookReply{} // late or failed: fail open
+	if err != nil { // late or failed: fail open. Under a lease that only waits for the connection the reply has a name all the same
+		if e := h.epochNow(in.SessionID); e > 0 && !h.stale(s, e) {
+			h.startTurn(in, e)
+		}
+		return contract.HookReply{}
 	}
 	if guard, stale, returning := h.takeLease(ctx, s, in.SessionID, lease); stale {
 		if !returning {
@@ -328,6 +378,12 @@ func (h *HookHandler) userPromptSubmit(ctx context.Context, in *hookInput) contr
 	}
 	h.startTurn(in, lease.Epoch)
 	return contract.HookReply{}
+}
+
+func (h *HookHandler) stale(s *hookSession, epoch int64) bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return s.staleAt(epoch)
 }
 
 func (h *HookHandler) preToolUse(ctx context.Context, in *hookInput) contract.HookReply {
@@ -348,21 +404,30 @@ func (h *HookHandler) preToolUse(ctx context.Context, in *hookInput) contract.Ho
 		return contract.HookReply{}
 	}
 	// not held here (an idle release, or the daemon restarted): ask, within the fast path
-	lease, err := h.requestLease(ctx, in.SessionID, "tui_prompt")
-	if guard, refused := h.refusal(s, in.SessionID, err); refused {
+	if guard, refused := h.leaseAgain(ctx, s, in.SessionID); refused {
 		return toolDenied(guard)
+	}
+	return contract.HookReply{}
+}
+
+// leaseAgain asks for the lease of a session whose reply goes on in the terminal without one. refused, with the guard's
+// text: another device has the session, or had it since. Without an answer in time the reply goes on (fail-open).
+func (h *HookHandler) leaseAgain(ctx context.Context, s *hookSession, sessionID string) (guard string, refused bool) {
+	lease, err := h.requestLease(ctx, sessionID, "tui_prompt")
+	if guard, refused := h.refusal(s, sessionID, err); refused {
+		return guard, true
 	}
 	if err != nil {
-		return contract.HookReply{}
+		return "", false
 	}
-	if guard, stale, returning := h.takeLease(ctx, s, in.SessionID, lease); stale {
+	if guard, stale, returning := h.takeLease(ctx, s, sessionID, lease); stale {
 		if !returning {
-			h.release(in.SessionID, lease.Epoch)
+			h.release(sessionID, lease.Epoch)
 		}
-		return toolDenied(guard)
+		return guard, true
 	}
-	h.turnGoesOn(in.SessionID, lease.Epoch)
-	return contract.HookReply{}
+	h.turnGoesOn(sessionID, lease.Epoch)
+	return "", false
 }
 
 // takeLease records a grant; a stale TUI (the lease was elsewhere since it attached) gets the
@@ -578,7 +643,7 @@ func (h *HookHandler) registration(ctx context.Context, in *hookInput) *contract
 }
 
 func (h *HookHandler) sessionEnd(ctx context.Context, in *hookInput) {
-	h.resolveAsk(in.SessionID)
+	h.resolveAsks(in.SessionID)
 	h.d.Adapter.SetAttachment(in.SessionID, nil)
 	h.mu.Lock()
 	delete(h.sessions, in.SessionID)
@@ -668,13 +733,15 @@ func (h *HookHandler) notification(ctx context.Context, in *hookInput) {
 	case "elicitation_response", "elicitation_complete":
 		h.mu.Lock()
 		var ask *pendingAsk
-		if s := h.sessions[in.SessionID]; s != nil && s.ask != nil && s.ask.kind == contract.TerminalAskQuestion && s.ask.toolCallID == "" {
-			ask = s.ask
+		if s := h.sessions[in.SessionID]; s != nil {
+			for _, a := range s.asks {
+				if a.kind == contract.TerminalAskQuestion && a.toolCallID == "" {
+					ask = a
+				}
+			}
 		}
 		h.mu.Unlock()
-		if ask != nil {
-			h.answered(in.SessionID, ask, contract.HolderRunning)
-		}
+		h.answered(in.SessionID, ask, contract.HolderRunning, true)
 	}
 }
 

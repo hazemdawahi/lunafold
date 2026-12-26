@@ -2,23 +2,24 @@ import { useMemo } from "react";
 import { Shield, ShieldCheck, ShieldX } from "lucide-react";
 import { D, type AcpPermissionOption, type PermissionRequestedData, type PermissionResolvedData } from "../../contract.ts";
 import { stepUpFresh } from "../../auth/stepUp.ts";
-import { unlockName } from "../../auth/unlock.ts";
 import { RemoteText } from "../../render/remoteText.tsx";
 import { agentName } from "../../state/agents.ts";
 import { answerHere, answerPermission, noteGiven, useApproveStepUp, useGiven } from "../../state/answers.ts";
 import { askedOf, type AskedChange } from "../../state/asked.ts";
 import { answerWords } from "../../state/chatWords.ts";
 import { machineOf } from "../../state/machines.ts";
+import { lateOption, useOnWay } from "../../state/onWay.ts";
 import type { DiffPiece } from "../../state/steps.ts";
 import { answersOf, mainAnswer, ownTitle } from "../home/quick.ts";
 import { asksWords, mayWords } from "../home/words.ts";
 import { nextAsk, useFocusKept } from "../focus.ts";
 import { useSettled } from "../hooks.ts";
 import { answerLook, ASK } from "../shared/Ask.tsx";
-import { AnswerButton, Answers, AskWords } from "../shared/Answers.tsx";
+import { AnswerButton, AnswerName, Answers, AskWords } from "../shared/Answers.tsx";
 import { PlanText } from "../shared/PlanText.tsx";
 import { RequestWords, useRequest } from "../shared/RequestWords.tsx";
 import { UnlockButton } from "../shared/UnlockButton.tsx";
+import { useUnlockLine } from "../shared/useUnlockLine.ts";
 import { Fields, useDisplay, usePathWords } from "./content.tsx";
 import { useHere } from "./context.ts";
 import { DiffView } from "./Diff.tsx";
@@ -61,14 +62,17 @@ function Open({ requested }: { requested: PermissionRequestedData }) {
   const shown = useRequest(call, MOST);
   const { asked, folded } = shown;
   const settled = useSettled();
+  const going = useOnWay(requested.requestId);
+  const late = lateOption(going);
   const own = ownTitle(call);
   const options = Array.isArray(requested.options) ? requested.options : [];
   const main = mainAnswer(options);
   const needsUnlock = useApproveStepUp(session);
   const asksUnlock = options.some(needsUnlock) && !stepUpFresh(D.stepUpApproveMaxAgeMs);
+  const { line, unlock } = useUnlockLine(asksUnlock && !folded);
   const { requestId } = requested;
   const answerOf = (o: AcpPermissionOption) => ({ requestId, outcome: { outcome: "selected" as const, optionId: o.optionId } });
-  const send = (o: AcpPermissionOption) => answerPermission(sessionId, requestId, o, session);
+  const send = (o: AcpPermissionOption, went = false) => answerPermission(sessionId, requestId, o, session, went);
   const drawn = asked.change !== null || asked.plan !== null;
   return (
     <div data-slot="card" data-asks="" className={cn(ASK, "rounded-(--radius-panel) p-5")}>
@@ -86,7 +90,7 @@ function Open({ requested }: { requested: PermissionRequestedData }) {
             <Fields list={asked.rest} slot="request-rest" />
           </div>
         ) : null}
-        {asksUnlock && !folded ? <p className="mt-2.5 type-label text-muted-foreground">Allowing asks for {unlockName()}.</p> : null}
+        {line ? <p className="mt-2.5 type-label text-muted-foreground">{line}</p> : null}
       </AskWords>
       <Answers className={cn("mt-4", !settled && "pointer-events-none")}>
         {/* No answer that allows stands beside words that are folded away (auth.md §9). */}
@@ -96,21 +100,21 @@ function Open({ requested }: { requested: PermissionRequestedData }) {
           </AnswerButton>
         ) : null}
         {answersOf(options)
-          .filter((o) => !folded || !o.kind.startsWith("allow"))
+          .filter((o) => (late === null ? !folded || !o.kind.startsWith("allow") : o.optionId === late))
           .map((o) => {
             const look = o === main ? "main" : "soft";
             if (!needsUnlock(o)) {
               return (
-                <AnswerButton key={o.optionId} look={look} onClick={() => answerHere(sessionId, answerOf(o), () => send(o))}>
-                  <RemoteText text={o.name} />
+                <AnswerButton key={o.optionId} look={look} busy={late !== null} onClick={() => answerHere(sessionId, answerOf(o), (went) => send(o, went))}>
+                  <AnswerName name={o.name} sending={late !== null} />
                 </AnswerButton>
               );
             }
             const { className, ...rest } = answerLook(look);
             // The line over the answers names the unlock: the button needs no key of its own.
             return (
-              <UnlockButton key={o.optionId} {...rest} className={cn(className, "[&>svg]:hidden")} reason="Allow this action on your computer" maxAgeMs={D.stepUpApproveMaxAgeMs} run={() => send(o).then(() => noteGiven(sessionId, answerOf(o)))}>
-                <RemoteText text={o.name} />
+              <UnlockButton key={o.optionId} {...rest} className={cn(className, "[&>svg]:hidden")} reason="Allow this action on your computer" maxAgeMs={D.stepUpApproveMaxAgeMs} sending={going && late !== null} {...unlock} run={() => send(o).then(() => noteGiven(sessionId, answerOf(o)))}>
+                <AnswerName name={o.name} sending={late !== null} />
               </UnlockButton>
             );
           })}
@@ -122,6 +126,7 @@ function Open({ requested }: { requested: PermissionRequestedData }) {
 export function PermissionCard({ requested, resolved }: { requested: PermissionRequestedData; resolved: PermissionResolvedData | null }) {
   const { session } = useHere();
   const given = useGiven<PermissionResolvedData>(requested.requestId);
+  const going = useOnWay(requested.requestId);
   const card = useFocusKept<HTMLElement>(nextAsk);
   const said = resolved ?? given;
   const options = Array.isArray(requested.options) ? requested.options : [];
@@ -136,7 +141,7 @@ export function PermissionCard({ requested, resolved }: { requested: PermissionR
           <p className="min-w-0 [overflow-wrap:anywhere]">
             {asksWords(agentName(session?.agent), askedOf(requested.toolCall).kind)}. Answer:{" "}
             <b>
-              <RemoteText text={answerWords(said, options)} />
+              <AnswerName name={answerWords(said, options)} sending={!resolved && going?.shown} />
             </b>
           </p>
         </div>

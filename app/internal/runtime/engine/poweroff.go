@@ -32,12 +32,13 @@ func (e *Engine) TakeWork() {
 }
 
 // TellRest tells the router what it can ask nobody any more once this server is off: which sessions have a part that it
-// lacks (SessionRegistration.Behind), and whether something waits here for its room or its day (power.md §11.3).
+// lacks (SessionRegistration.Behind), and what waits here, for its room or its day too (power.md §11.3).
 func (e *Engine) TellRest(ctx context.Context) {
 	e.syncRegistrations(ctx)
-	if e.statusDue(ctx) {
-		e.sendDeviceStatus(ctx)
-	}
+	e.sendDeviceStatus(ctx, func() bool {
+		news, counts := e.unsaid()
+		return news || counts || e.statusDue(ctx)
+	})
 }
 
 // Resting reports whether EndSessions was called, and TakeWork not since.

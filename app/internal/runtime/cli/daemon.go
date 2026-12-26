@@ -17,6 +17,7 @@ import (
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/portproc"
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/ports"
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/runner"
+	"github.com/hazemdawahi/lunafold/app/internal/runtime/statustext"
 )
 
 // stopWait bounds `lunafold daemon stop`: the flush budget plus the exit.
@@ -272,12 +273,25 @@ func runRunner(ctx context.Context, e *Env, args []string) error {
 		if args[0] == "quiet" {
 			check, word = runner.CheckQuiet, "quiet"
 		}
-		if err := check(filepath.Join(data, "state", "health.json"), e.Now()); err != nil {
+		file := filepath.Join(data, "state", "health.json")
+		err := check(file, e.Now())
+		if err == nil {
+			e.printf("%s\n", word)
+		} else {
 			fmt.Fprintln(e.Stderr, err)
-			return errSilent
+			err = errSilent
 		}
-		e.printf("%s\n", word)
-		return nil
+		// Docker reads only the exit code. The lines are for the person who asks what waits there.
+		if st, home, ok := runner.StatusNow(file, e.Now()); ok && args[0] == "health" {
+			level, lines := folderLines(st, statustext.Words{Now: e.Now(), Home: home}, runtime.GOOS)
+			if level != "" && st.Router.Connected {
+				lines = append([]string{level}, lines...)
+			}
+			for _, l := range lines {
+				e.printf("%s\n", l)
+			}
+		}
+		return err
 	}
 	if len(args) == 1 && args[0] == "who" {
 		data := e.getenv(runner.EnvData)

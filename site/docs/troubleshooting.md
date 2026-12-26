@@ -36,13 +36,13 @@ docker exec lunafold-machine lunafold runner health
 
 ## Nothing syncs
 
-Open the file in the web app: it shows what your hub holds. Then check `lunafold status`:
+Run `lunafold status`. It says what waits, and why:
 
-- `error`: wait, as Lunafold retries. Past Cloudflare's free daily limit, your hub rests until midnight UTC.
-- `root_missing`: your folder is missing or empty. Put it back before you run `lunafold sync rescan`, or the rescan
-  deletes its files.
-- `deletes held`: a big delete waits for your OK in the web app.
-- `idle`, but nothing moves: run `lunafold sync resume`, then `lunafold sync flush`.
+- "your hub does not answer": wait, as Lunafold tries again. "Today's free limit" of Cloudflare ends at midnight UTC.
+- "your hub is full": your newest work goes first. [What it costs](https://lunafold-snowy.vercel.app/docs/costs.md) says where the rest can go.
+- "The folder ~/dev is missing.": put it back before you run `lunafold sync rescan`, which would delete its files.
+- "75 deletions wait for your answer.": answer in the web app.
+- "Sync is paused": it goes on at the time it says, or now with `lunafold sync resume`.
 - On a company network that inspects connections, run `lunafold daemon stop`, then `lunafold daemon start`.
 
 ## You can't sign in

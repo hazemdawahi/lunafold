@@ -148,9 +148,9 @@ func (e *engine) takenBackFrom(ctx context.Context, it applyItem, had int64, byM
 	return e.versionText(ctx, it.path, seq)
 }
 
-// putBack writes what this machine had added itself into the laptop's version that j wrote, as a change made here: the
+// putRulesBack writes what this machine had added itself into the laptop's version that j wrote, as a change made here: the
 // next scan sends it, and the laptops hold it for review.
-func (e *engine) putBack(j *dlJob) {
+func (e *engine) putRulesBack(j *dlJob) {
 	merged, err := e.fs.readFile(j.name, 4*maxRuleBytes)
 	if err == nil {
 		merged, err = e.s.deps.Rules.PutBack(merged, j.rules.own, j.rules.base)

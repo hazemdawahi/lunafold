@@ -1,13 +1,13 @@
 // @vitest-environment happy-dom
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { MachinePower, SessionDetail, SessionRequest } from "../src/contract.ts";
-import { isApiError, networkError } from "../src/api/errors.ts";
+import { networkError } from "../src/api/errors.ts";
 import { setFetch } from "../src/api/http.ts";
 import { app, signedOut } from "../src/state/app.ts";
 import { machinesOf, type Machine } from "../src/state/machines.ts";
 import { canTake, offersFor, startsFor, startsWith } from "../src/state/moves.ts";
 import { needsOf } from "../src/state/needs.ts";
-import { boxOf, send, setDraft } from "../src/state/outbox.ts";
+import { boxOf, send, sendAgain, setDraft } from "../src/state/outbox.ts";
 import { startHelp } from "../src/state/powerState.ts";
 import { lastLook, readLastLook } from "../src/state/remember.ts";
 import { afterTap } from "../src/state/serverPower.ts";
@@ -160,10 +160,11 @@ describe("Start and send", () => {
   const done = async () => {};
   const leave = () => window.dispatchEvent(new Event("pagehide"));
 
-  it("unlocks, starts and sends in this order, and keeps the words until the hub has them", async () => {
+  it("unlocks, starts and sends in this order, and keeps the words until the server starts", async () => {
     const steps: string[] = [];
     const step = (name: string) => async () => void steps.push(`${name}: ${box().text}, ${prompts.length}`);
     await startThenSend(here, { unlock: step("unlock"), start: step("start") });
+    await flush();
     expect(steps).toEqual(["unlock: Go on, 0", "start: Go on, 0"]);
     expect(prompts).toMatchObject([{ body: { content: [{ type: "text", text: "Go on" }] }, keepalive: true }]);
     expect(box()).toMatchObject({ text: "", out: [{ state: "sent", promptId: "p1", waits: true }] });
@@ -188,27 +189,19 @@ describe("Start and send", () => {
     expect([started, prompts.length]).toEqual([1, 0]);
   });
 
-  it("sends the same message again under the same key while the box has not changed, also with Send", async () => {
+  it("gives the message its place at once, where it says why the hub did not take it, and goes again under the same key", async () => {
     answer = () => apiError(409, "queue_full", { details: { limit: 20 } });
-    const again = () => startThenSend(here, { unlock: done, start: done });
-    await expect(again()).rejects.toSatisfy((e) => isApiError(e, "queue_full"));
-    await expect(again()).rejects.toThrow();
+    await startThenSend(here, { unlock: done, start: done });
+    await flush();
+    expect(box()).toMatchObject({ text: "", out: [{ text: "Go on", state: "failed", problem: "The queue is full (20 messages)." }] });
     answer = () => json(202, { prompt: { promptId: "p1" }, session: here });
-    await send(here, box().text);
+    await sendAgain(here, box().out[0]!);
     const keys = prompts.map((p) => p.body.idempotencyKey);
-    expect([keys.length, new Set(keys).size]).toEqual([3, 1]);
+    expect([keys.length, new Set(keys).size]).toEqual([2, 1]);
 
     setDraft(SID, "Go on");
     await send(here, "Go on");
-    expect(prompts[3]!.body.idempotencyKey).not.toBe(keys[0]);
-  });
-
-  it("takes a new key once the words are others", async () => {
-    answer = () => apiError(409, "queue_full", { details: { limit: 20 } });
-    await expect(startThenSend(here, { unlock: done, start: done })).rejects.toThrow();
-    setDraft(SID, "Something else");
-    await expect(startThenSend(here, { unlock: done, start: done })).rejects.toThrow();
-    expect(new Set(prompts.map((p) => p.body.idempotencyKey)).size).toBe(2);
+    expect(prompts[2]!.body.idempotencyKey).not.toBe(keys[0]);
   });
 
   it("sends the message as the page goes, also where the browser has ended the start's own request before it says so", async () => {
@@ -223,7 +216,19 @@ describe("Start and send", () => {
     end(lost);
     await expect(first).rejects.toBe(lost);
     leave();
+    // The page is back: the same words are the same message, and others are another one.
+    await send(here, "Go on");
     expect(new Set(prompts.map((p) => p.body.idempotencyKey)).size).toBe(1);
-    expect(prompts).toHaveLength(2);
+    expect(prompts).toHaveLength(3);
+    setDraft(SID, "Go on");
+    const second = startThenSend(here, { unlock: done, start });
+    await flush();
+    leave();
+    end(lost);
+    await expect(second).rejects.toBe(lost);
+    setDraft(SID, "Something else");
+    await startThenSend(here, { unlock: done, start: done });
+    await flush();
+    expect(new Set(prompts.map((p) => p.body.idempotencyKey)).size).toBe(3);
   });
 });

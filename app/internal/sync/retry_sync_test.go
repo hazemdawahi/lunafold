@@ -641,7 +641,7 @@ func TestSyncRetriesWhatAPartlyCommittedRoundLeft(t *testing.T) {
 // millisecond for a local change whose debounce passed or a rescan that is due. Resume wakes it.
 func TestSyncPausedSpaceSleeps(t *testing.T) {
 	r := newRetryRig(t, contract.DeviceLaptop)
-	r.d.s.Pause(testNS, "user")
+	r.d.s.Pause(testNS, "user", time.Time{})
 	r.edit("a.txt", "written while paused")
 	r.clk.Advance(2 * time.Hour) // the debounce and the hourly rescan passed
 	r.settle()

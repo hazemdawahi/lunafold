@@ -113,4 +113,16 @@ type RunnerHealth struct {
 	Version         string `json:"version"`
 	// AgentHome is the home the agents run in: the next start (§1.3) and the agent's sign-in (agents.md §3.10) read it.
 	AgentHome string `json:"agentHome,omitempty"`
+	// Quiet: nothing of an agent is under way (§7.9).
+	Quiet bool `json:"quiet,omitempty"`
+	// Sync is nil before anything runs.
+	Sync *RunnerSync `json:"sync,omitempty"`
+}
+
+// RunnerSync are the fields of DaemonStatus (config.md §3) that say how the sync of this server is.
+type RunnerSync struct {
+	Spaces     []DaemonSpaceStatus   `json:"spaces"`
+	Guards     []LocalGuard          `json:"guards"`
+	Warnings   []Warning             `json:"warnings"`
+	AgentFiles []NamespaceSyncStatus `json:"agentFiles"`
 }

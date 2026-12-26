@@ -3,6 +3,7 @@ import { DEFAULTS, type Presence } from "../../../contracts/ts/src/index.ts";
 import { ulid } from "../lib/ids.ts";
 import { sessionExpiresAt, type StoredWebSession } from "./auth.ts";
 import type { Db } from "./db.ts";
+import { withoutNames, type NsReport, type SyncReport } from "./reports.ts";
 
 export interface SocketInfo {
   kind: "laptop" | "machine" | "view";
@@ -18,8 +19,11 @@ export interface SocketInfo {
   rateStart: number;
   rateCount: number;
   rateStrikes: number;
-  /** Last accepted `device.status` (deviceStatusMinIntervalMs). */
+  /** Devices: the last `device.status`, and when one was last stored with the device (stream.md §7.6, D-683). */
   statusAt: number;
+  savedAt: number;
+  /** What the hub needs of that report after a sleep; absent when it has no room here. */
+  sync?: NsReport[];
   /** Viewers: the web session's expiry as last read (it slides with HTTP use); unset = read it before the next push. */
   expiresAt?: number;
   /** Viewers: what the page shows while it is visible (`viewer.screen`, push.md §4). */
@@ -195,6 +199,24 @@ export class Hub {
   presence(deviceId: string, kind: "laptop" | "machine", awake: boolean, closedAt: number | null, at: number): Presence {
     if (!this.online(deviceId, closedAt, at)) return "offline";
     return kind === "laptop" && !awake ? "sleeping" : "online";
+  }
+
+  /** What the hub keeps with the device's welcomed connection; null without one. */
+  infoOf(deviceId: string): SocketInfo | null {
+    return this.deviceSockets(deviceId).map((ws) => this.info(ws)).find((i) => i?.welcomed === true) ?? null;
+  }
+
+  /**
+   * D-683: the newest report stays with its connection and is not lost when the object sleeps, which costs no row. The
+   * platform gives an attachment little room, so names of files stay out, and with too many namespaces all of it does.
+   */
+  keepReport(deviceId: string, report: SyncReport): void {
+    for (const ws of this.deviceSockets(deviceId)) {
+      const { sync: _old, ...info } = this.info(ws)!;
+      if (!info.welcomed) continue;
+      const next: SocketInfo = { ...info, statusAt: report.at, sync: report.namespaces.map(withoutNames) };
+      this.setInfo(ws, JSON.stringify(next).length <= DEFAULTS.doAttachmentMaxBytes ? next : { ...info, statusAt: report.at });
+    }
   }
 
   /** The instance id of the device's welcomed socket. */

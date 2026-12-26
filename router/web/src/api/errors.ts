@@ -56,31 +56,13 @@ export async function errorFromResponse(res: Response): Promise<ApiError> {
     const detailsMs = (e.details as { retryAfterMs?: unknown } | undefined)?.retryAfterMs;
     return new ApiError(res.status, { ...e, retryAfterMs: typeof detailsMs === "number" && detailsMs > 0 ? detailsMs : headerMs });
   }
-  return new ApiError(res.status, { code: fallbackCode(res.status), message: `HTTP ${res.status}`, retryAfterMs: headerMs });
+  // The hub's own word always has its error body (files-api.md §3.1). This is a network that asks for a sign-in, or
+  // something else on the way that lets nothing through.
+  const code = FALLBACK[res.status] ?? (res.status >= 500 && res.status !== 511 ? "internal" : null);
+  return code === null ? networkError(null) : new ApiError(res.status, { code, message: `HTTP ${res.status}`, retryAfterMs: headerMs });
 }
 
-function fallbackCode(status: number): ErrorCode {
-  switch (status) {
-    case 400:
-      return "bad_request";
-    case 401:
-      return "unauthorized";
-    case 403:
-      return "forbidden";
-    case 404:
-      return "not_found";
-    case 409:
-      return "conflict";
-    case 413:
-      return "too_large";
-    case 429:
-      return "rate_limited";
-    case 503:
-      return "unavailable";
-    default:
-      return status >= 500 ? "internal" : "bad_request";
-  }
-}
+const FALLBACK: Record<number, ErrorCode> = { 413: "too_large", 429: "rate_limited", 503: "unavailable" };
 
 /**
  * An error in the words of the app (state/words.ts has the names of things); a code this page does not know shows the

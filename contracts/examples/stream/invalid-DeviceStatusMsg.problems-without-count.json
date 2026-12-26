@@ -1,0 +1,26 @@
+{
+  "v": 1,
+  "type": "device.status",
+  "ts": 1797431405000,
+  "status": {
+    "sync": {
+      "state": "error",
+      "namespaces": [
+        {
+          "namespace": "spc_01m4ct3ve8hmpcbsmmqz5y9jyz",
+          "appliedSeq": 43,
+          "pendingUploads": 1,
+          "pendingDownloads": 0,
+          "lastError": null,
+          "state": "error",
+          "problems": [{ "path": "data/set.bin", "code": "insufficient_storage", "since": 1797430260000 }]
+        }
+      ],
+      "guards": []
+    },
+    "agents": [],
+    "diskFreeBytes": null,
+    "uptimeS": 86400,
+    "warnings": []
+  }
+}

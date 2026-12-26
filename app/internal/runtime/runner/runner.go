@@ -201,7 +201,7 @@ func Run(ctx context.Context, o Options) error {
 	r.makeValues(*api)
 	r.projects = r.makeProjects()
 	defer r.projects.Stop()
-	r.health = &healthFile{path: r.healthPath(), version: o.Version, clock: r.clock, probe: r.probe, quiet: r.quiet}
+	r.health = &healthFile{path: r.healthPath(), version: o.Version, clock: r.clock, probe: r.probe, quiet: r.quiet, sync: r.syncNow}
 	r.gpu = r.newCard()
 	r.newPorts()
 	if err := r.build(ctx, tok); err != nil {
@@ -573,6 +573,12 @@ func (r *runner) node() *node.Node {
 func (r *runner) probe() (connected bool, leases int, agentHome string) {
 	n := r.node()
 	return n.WS.State() == contract.ConnReady || r.asks.Load(), n.Leases.Count(), r.layoutNow().Profile.Home
+}
+
+// syncNow is what `lunafold runner health` says of this server's sync.
+func (r *runner) syncNow() *contract.RunnerSync {
+	st := r.node().Status()
+	return &contract.RunnerSync{Spaces: st.Spaces, Guards: st.Guards, Warnings: st.Warnings, AgentFiles: st.AgentFiles}
 }
 
 // quiet reports whether nothing of an agent is under way here (machine.md §7.9): no session at work, no program that an

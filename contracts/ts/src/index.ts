@@ -125,6 +125,10 @@ export const DEFAULTS = {
   presenceCheckIntervalMs: 10000,
   deviceStatusMinIntervalMs: 5000,
   deviceStatusIdleIntervalMs: 300000,
+  deviceCountsIntervalMs: 15000,
+  deviceReportStaleMs: 90000,
+  deviceReportSaveIntervalMs: 60000,
+  deviceSeenSaveIntervalMs: 3600000,
   deviceAgentsMax: 16,
   deviceWarningsMaxBytes: 32768,
   machineSpaceIdlePullIntervalMs: 60000,
@@ -212,6 +216,12 @@ export const DEFAULTS = {
   sessionStepSkipMs: 3600000,
   uploadHoldRetryMs: 600000,
   uploadHoldSpreadMs: 60000,
+  uploadRefusedRetryMs: 900000,
+  syncProblemsMax: 20,
+  syncTellIntervalMs: 1000,
+  rootLookIntervalMs: 60000,
+  syncPauseMs: 7200000,
+  syncPauseMaxMs: 86400000,
   configFileMaxBytes: 16777216,
   configDeleteWaitMs: 300000,
   configLostResendHours: 24,
@@ -633,6 +643,13 @@ export const DEFAULTS = {
   webStartReadLongAfter: 30,
   webStartReadLongMs: 5000,
   webPhotoMaxEdgePx: 2576,
+  webRequestTimeoutMs: 15000,
+  webTapWaitMinMs: 500,
+  webTapRefusedMax: 4,
+  webTapSmallMaxBytes: 8000,
+  webTapLookPagesMax: 5,
+  webMachineFilesMax: 5,
+  webRefusedShowAfterMs: 3600000,
   webdavXmlDepthMax: 64,
   webdavIfConditionsMax: 64,
   controlBodyMaxBytes: 16777216,
@@ -1627,6 +1644,10 @@ export interface RunnerHealth {
   version: Semver;
   /** The home the agents run in (machine.md §1.3, §1.8). */
   agentHome?: string;
+  /** Nothing of an agent is under way (machine.md §7.9). */
+  quiet?: true;
+  /** How the sync of this server is; absent before anything runs. */
+  sync?: Required<Pick<DaemonStatus, "spaces" | "guards" | "warnings" | "agentFiles">>;
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -2083,8 +2104,28 @@ export interface DaemonRouterStatus {
   connected: boolean;
   lastConnectedAt: TimestampMs | null;
   lastError: ErrorBody | null;
+  /** The connection ended for good; `lastError` says why (modes.md §5.5). */
+  stopped?: true;
 }
-export interface DaemonSpaceStatus {
+export type SyncPauseReason = "user" | "space_too_large";
+/** An upload that the router refused: this version of the file is only on this device (config.md §3). */
+export interface SyncProblem {
+  path: string;
+  code: ErrorCode;
+  since: TimestampMs;
+  /** When it is tried again by itself. */
+  retryAt?: TimestampMs;
+}
+/** Why a folder is not level, beside its state (config.md §3, D-680); each field is absent when there is nothing to say. */
+export interface SyncDetails {
+  oldestPendingAt?: TimestampMs;
+  pausedUntil?: TimestampMs;
+  pausedReason?: SyncPauseReason;
+  /** The oldest `syncProblemsMax`; `problemCount` counts all. */
+  problems?: SyncProblem[];
+  problemCount?: Count;
+}
+export interface DaemonSpaceStatus extends SyncDetails {
   spaceId: SpaceId;
   path: AbsPath;
   state: SyncState;
@@ -2093,6 +2134,8 @@ export interface DaemonSpaceStatus {
   lastSyncAt: TimestampMs | null;
   /** Absent when nothing waits. */
   waiting?: SyncWaiting;
+  /** Absent when there is none. */
+  lastError?: ErrorBody;
 }
 export interface DaemonLease {
   sessionId: SessionId;
@@ -2108,6 +2151,10 @@ export interface DaemonStatus {
   spaces: DaemonSpaceStatus[];
   leases: DaemonLease[];
   guards: LocalGuard[];
+  /** Those of `device.status`; absent from an older daemon, as `agentFiles` is. */
+  warnings?: Warning[];
+  /** The agents' own files, one entry for each agent namespace. */
+  agentFiles?: NamespaceSyncStatus[];
 }
 export interface HookReply {
   exitCode: 0 | 2;
@@ -2189,6 +2236,11 @@ export interface FlushResponse {
 }
 export interface SpaceScopeRequest {
   spaceId: SpaceId | null;
+}
+/** Control `POST /v1/sync/pause`; without `forMs` it lasts `syncPauseMs` (config.md §3). */
+export interface SyncPauseRequest {
+  spaceId: SpaceId | null;
+  forMs?: number;
 }
 /** Control `POST /v1/sync/reject` (config.md §3); answered with GuardRejectResponse. */
 export interface GuardRejectRequest {
@@ -2640,7 +2692,7 @@ export interface TrustGrant {
 }
 /** Title of the canonical notice a holder sends when a reply it continues runs commands of its folder that nobody trusted there. */
 export const TRUST_NOTICE_TITLE = "New in this folder";
-export interface NamespaceSyncStatus {
+export interface NamespaceSyncStatus extends SyncDetails {
   namespace: NamespaceId;
   appliedSeq: Seq;
   pendingUploads: Count;
@@ -2648,6 +2700,10 @@ export interface NamespaceSyncStatus {
   lastError: ErrorBody | null;
   /** Absent when nothing waits. */
   waiting?: SyncWaiting;
+  /** By the rule of config.md §3 (D-680); absent from a device of before it, whose "idle" proves nothing. */
+  state?: SyncState;
+  /** The last moment it was connected and level. */
+  lastSyncAt?: TimestampMs;
 }
 /** The first copies that wait on a device, for the router's room or its free day (stream.md §7.6). */
 export interface SyncWaiting {
@@ -2966,6 +3022,8 @@ export type SessionCancelMsg = Acked<"session.cancel"> & {
   sessionId: SessionId;
   epoch: number;
   reason: "owner" | "bring_back" | "mode_change";
+  /** Only this reply is meant: a holder that runs another one by then acks and does nothing (D-684). */
+  turnId?: TurnId;
 };
 /** Router → holder: put the session's agent into `agentModeId`; acked once the agent's own `session/set_mode` returned (D-143). */
 export type SessionSetModeMsg = Acked<"session.set_mode"> & { sessionId: SessionId; epoch: number; agentModeId: string };
@@ -3661,6 +3719,10 @@ export interface PromptResponse {
   prompt: QueuedPrompt;
   position: number;
 }
+/** `POST /v1/sessions/{id}/cancel`: with `turnId` only that reply is meant (files-api.md §10.7). */
+export interface CancelRequest {
+  turnId?: TurnId;
+}
 export interface CancelResponse {
   sent: boolean;
 }
@@ -3735,6 +3797,44 @@ export interface AnswerResponse {
   resolved: true;
 }
 export type Presence = "online" | "sleeping" | "offline";
+/** A reader takes one that it does not know as `unknown`. */
+export type DeviceSyncState = "in_sync" | "moving" | "waiting" | "paused" | "error" | "folder_missing" | "behind" | "unknown";
+export interface DeviceSyncProblem extends SyncProblem {
+  spaceId: SpaceId;
+}
+/** An agent's own files on a device that are not level. */
+export interface DeviceAgentFiles {
+  agent: AgentKind;
+  state: DeviceSyncState;
+  up: Count;
+  down: Count;
+  errorCode?: ErrorCode;
+}
+/** How far a device is behind and why, worked out by the router (files-api.md §12, D-682). */
+export interface DeviceSync {
+  reportedAt: TimestampMs;
+  state: DeviceSyncState;
+  /** Changes there that the router lacks, those of `agentFiles` too. */
+  up: Count;
+  /** Changes that the device lacks, those of `agentFiles` too. */
+  down: Count;
+  /** The folder that `state` is about; absent when it is not about one. */
+  spaceId?: SpaceId;
+  oldestUpAt?: TimestampMs;
+  /** Of the first change that it lacks; absent when nobody knows. */
+  behindSince?: TimestampMs;
+  lastSyncAt?: TimestampMs;
+  pausedUntil?: TimestampMs;
+  pausedReason?: SyncPauseReason;
+  /** Only with the state `error`. */
+  errorCode?: ErrorCode;
+  waiting?: SyncWaiting;
+  /** Only for a web session or an admin token; everybody gets `problemCount`. */
+  problems?: DeviceSyncProblem[];
+  problemCount?: Count;
+  /** Only the agents whose own files are not level. */
+  agentFiles?: DeviceAgentFiles[];
+}
 export interface Device {
   deviceId: DeviceId;
   kind: DeviceKind;
@@ -3763,6 +3863,8 @@ export interface Device {
   capabilities?: string[];
   /** Of its last device.status (stream.md §7.6). */
   restore?: RestoreReport;
+  /** Absent for a device that never reported, for a removed one and from an older router. */
+  fileSync?: DeviceSync;
 }
 export interface DevicesResponse {
   devices: Device[];

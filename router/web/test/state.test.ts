@@ -12,7 +12,7 @@ import { guessPasskeyName, PasskeyCancelled, passkeyError, unlockName } from "..
 import { completeStepUp, requestStepUp, StepUpCancelled, stepUpFresh, stepUpState, withOwnerYes, withStepUp } from "../src/auth/stepUp.ts";
 import { serverClock } from "../src/lib/clock.ts";
 import { app, leaveRequest, onViewerMessage, onViewerState } from "../src/state/app.ts";
-import { buildContent, initialValues, parseSchema } from "../src/state/elicitation.ts";
+import { buildContent, initialValues, parseSchema, typedIn } from "../src/state/elicitation.ts";
 import { forgetFirstWords, noteFirstWords } from "../src/state/firstWords.ts";
 import { nearLimit, promptBytes, promptPreview, textPrompt } from "../src/state/prompt.ts";
 import { applySessionsChanged, canRetry, mergeSessionsPage, needsOwner, sessionTitle, sortedSessions } from "../src/state/sessions.ts";
@@ -313,6 +313,10 @@ describe("elicitation forms (stream.md §10, files-api.md §10.8)", () => {
       { value: "g", label: "Green" },
     ]);
     expect(initialValues(form)).toMatchObject({ count: "2", ok: true, tags: [], name: "" });
+    // Only choices are ever kept in the browser (contracts/auth.md §9).
+    const both = parseSchema({ type: "object", properties: { deploy: { type: "boolean" }, where: { type: "string", enum: ["staging", "production"] }, why: { type: "string" }, copies: { type: "integer" } } } as unknown as AcpElicitationSchema);
+    const accept = (content: Record<string, string | number | boolean>) => typedIn(both, { action: "accept", content });
+    expect([accept({ deploy: true, where: "staging" }), accept({ deploy: true, why: "the old key was sk-1" }), accept({ copies: 3 }), accept({ other: "?" }), typedIn(both, { action: "decline" })]).toEqual([false, true, true, true, false]);
     expect(parseSchema({ type: "object", properties: { pw: { type: "string", format: "password" } } } as unknown as AcpElicitationSchema).asksForSecret).toBe(true);
     expect(parseSchema({ type: "object", properties: { branch: { type: "string" } } } as unknown as AcpElicitationSchema).asksForSecret).toBe(false);
     expect(parseSchema(null).fields).toEqual([]);

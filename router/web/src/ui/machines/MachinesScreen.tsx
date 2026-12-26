@@ -7,6 +7,8 @@ import { app, askStored } from "../../state/app.ts";
 import { hasServer, useMachines, type Machine } from "../../state/machines.ts";
 import { sortedSessions } from "../../state/sessions.ts";
 import { useStore } from "../../state/store.ts";
+import { syncAlert } from "../../state/syncAlert.ts";
+import { isFileWarning } from "../../state/syncWords.ts";
 import { usePlacedWarnings, type PlacedWarning } from "../../state/warnings.ts";
 import { EMPTY } from "../../state/words.ts";
 import { useNow, useSettled } from "../hooks.ts";
@@ -54,6 +56,7 @@ function MachineItem({ m, line, part, opens, work, warnings, now }: { m: Machine
   const name = escapeRemote(m.name);
   const control = usePower(m, now);
   const does = powerNow(line, m, control?.card.line);
+  const files = syncAlert(m, now);
   // In a row only Stop and Start: what else there is to tap while it goes on or off is on its page.
   const main = control?.card.button;
   const own = main && (main.words === "Stop" || main.words === "Start") ? main : null;
@@ -79,7 +82,7 @@ function MachineItem({ m, line, part, opens, work, warnings, now }: { m: Machine
           {control?.sheet ? <StopSheet sheet={control.sheet} onYes={control.press} onClose={control.close} /> : null}
         </>
       }
-      below={warnings.length > 0 ? <Notices warnings={warnings} first /> : null}
+      below={warnings.length > 0 || files ? <Notices warnings={warnings} lead={files} first /> : null}
       href={opens}
       action={
         control ? (
@@ -130,7 +133,7 @@ function Machines({ status, onLimits }: { status: DeploymentStatus; onLimits: ()
         line: add ? addNow(add) : nowOf(m, counted.get(m.id) ?? NOTHING, now),
         opens: href(["machines", m.id]),
         work: work.get(m.id) ?? NOTHING,
-        warnings: warnings.filter((w) => w.place.at === "machine" && w.place.id === m.id && w.place.group === "line"),
+        warnings: warnings.filter((w) => w.place.at === "machine" && w.place.id === m.id && w.place.group === "line" && !isFileWarning(w)),
         now,
       };
     }),

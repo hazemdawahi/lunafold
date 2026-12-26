@@ -145,7 +145,7 @@ func TestDeviceStatusMergesComponentWarnings(t *testing.T) {
 		s.GuardsValue = []contract.LocalGuard{{SpaceID: spaceID, Reason: "mass_change", DeleteCount: 40, ConfirmationID: &cid}}
 		d.Agent.(*fakes.AgentState).WarningsValue = []contract.Warning{{Code: contract.WarnSessionLarge, Message: "agent"}}
 	})
-	h.e.sendDeviceStatus(context.Background())
+	h.e.sendDeviceStatus(context.Background(), func() bool { return true })
 	var st *contract.DeviceStatusMsg
 	for _, m := range h.r.Sent() {
 		if ds, ok := m.(*contract.DeviceStatusMsg); ok {

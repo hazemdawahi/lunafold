@@ -13,7 +13,7 @@
     { "$ref": "#/$defs/SessionsPage" }, { "$ref": "#/$defs/UpdateSessionRequest" }, { "$ref": "#/$defs/CreateSessionRequest" },
     { "$ref": "#/$defs/SessionRequest" }, { "$ref": "#/$defs/EventsPage" }, { "$ref": "#/$defs/EventKeysPage" },
     { "$ref": "#/$defs/ResumeSessionResponse" }, { "$ref": "#/$defs/PromptRequest" }, { "$ref": "#/$defs/PromptResponse" },
-    { "$ref": "#/$defs/CancelResponse" }, { "$ref": "#/$defs/SessionActionResponse" }, { "$ref": "#/$defs/BringBackRequest" }, { "$ref": "#/$defs/RunOnRequest" }, { "$ref": "#/$defs/BringBackUnchangedResponse" },
+    { "$ref": "#/$defs/CancelRequest" }, { "$ref": "#/$defs/CancelResponse" }, { "$ref": "#/$defs/SessionActionResponse" }, { "$ref": "#/$defs/BringBackRequest" }, { "$ref": "#/$defs/RunOnRequest" }, { "$ref": "#/$defs/BringBackUnchangedResponse" },
     { "$ref": "#/$defs/SetAgentModeRequest" }, { "$ref": "#/$defs/TrustFolderRequest" }, { "$ref": "#/$defs/ChangeAgentRequest" },
     { "$ref": "#/$defs/AddAgentRequest" }, { "$ref": "#/$defs/AgentsResponse" }, { "$ref": "#/$defs/AgentSignInRequest" }, { "$ref": "#/$defs/AgentSignInResponse" },
     { "$ref": "#/$defs/PermissionAnswerRequest" }, { "$ref": "#/$defs/ElicitationAnswerRequest" }, { "$ref": "#/$defs/AnswerResponse" },
@@ -392,6 +392,11 @@
       "properties": { "prompt": { "$ref": "stream.json#/$defs/QueuedPrompt" }, "position": { "type": "integer", "minimum": 0 } },
       "unevaluatedProperties": false
     },
+    "CancelRequest": {
+      "type": "object",
+      "properties": { "turnId": { "$ref": "common.json#/$defs/TurnId", "description": "only this reply is meant; absent: the one that runs" } },
+      "unevaluatedProperties": false
+    },
     "CancelResponse": { "type": "object", "required": ["sent"], "properties": { "sent": { "type": "boolean" } }, "unevaluatedProperties": false },
     "SetAgentModeRequest": {
       "description": "POST /v1/sessions/{id}/agent-mode: the agent's permission mode the session changes to (files-api.md §10.9, D-143)",
@@ -475,6 +480,55 @@
     "AnswerResponse": { "type": "object", "required": ["resolved"], "properties": { "resolved": { "const": true } }, "unevaluatedProperties": false },
 
     "Presence": { "enum": ["online", "sleeping", "offline"] },
+    "DeviceSyncState": { "enum": ["in_sync", "moving", "waiting", "paused", "error", "folder_missing", "behind", "unknown"] },
+    "DeviceSyncProblem": {
+      "description": "a SyncProblem (config.md §3) with its folder",
+      "type": "object", "required": ["spaceId", "path", "code", "since"],
+      "properties": {
+        "spaceId": { "$ref": "common.json#/$defs/SpaceId" },
+        "path": { "type": "string", "minLength": 1, "maxLength": 1024 },
+        "code": { "$ref": "common.json#/$defs/ErrorCode" },
+        "since": { "$ref": "common.json#/$defs/TimestampMs" },
+        "retryAt": { "$ref": "common.json#/$defs/TimestampMs" }
+      },
+      "unevaluatedProperties": false
+    },
+    "DeviceAgentFiles": {
+      "type": "object", "required": ["agent", "state", "up", "down"],
+      "properties": {
+        "agent": { "$ref": "common.json#/$defs/AgentKind" },
+        "state": { "$ref": "#/$defs/DeviceSyncState" },
+        "up": { "$ref": "common.json#/$defs/Count" },
+        "down": { "$ref": "common.json#/$defs/Count" },
+        "errorCode": { "$ref": "common.json#/$defs/ErrorCode" }
+      },
+      "unevaluatedProperties": false
+    },
+    "DeviceSync": {
+      "description": "how far a device is behind and why, worked out by the router (§12)",
+      "type": "object", "required": ["reportedAt", "state", "up", "down"],
+      "properties": {
+        "reportedAt": { "$ref": "common.json#/$defs/TimestampMs", "description": "when the router took the device's newest report" },
+        "state": { "$ref": "#/$defs/DeviceSyncState" },
+        "up": { "$ref": "common.json#/$defs/Count", "description": "changes there that the router lacks, those of agentFiles too" },
+        "down": { "$ref": "common.json#/$defs/Count", "description": "changes that the device lacks, those of agentFiles too" },
+        "spaceId": { "$ref": "common.json#/$defs/SpaceId", "description": "the folder that the state is about; absent when it is not about one" },
+        "oldestUpAt": { "$ref": "common.json#/$defs/TimestampMs" },
+        "behindSince": { "$ref": "common.json#/$defs/TimestampMs", "description": "of the first change that it lacks; absent when nobody knows" },
+        "lastSyncAt": { "$ref": "common.json#/$defs/TimestampMs" },
+        "pausedUntil": { "$ref": "common.json#/$defs/TimestampMs" },
+        "pausedReason": { "$ref": "common.json#/$defs/SyncPauseReason" },
+        "errorCode": { "$ref": "common.json#/$defs/ErrorCode", "description": "only with the state error" },
+        "waiting": { "$ref": "common.json#/$defs/SyncWaiting" },
+        "problems": { "type": "array", "minItems": 1, "maxItems": 20, "items": { "$ref": "#/$defs/DeviceSyncProblem" }, "description": "only for a web session or an admin token" },
+        "problemCount": { "type": "integer", "minimum": 1 },
+        "agentFiles": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/DeviceAgentFiles" }, "description": "only the agents whose own files are not level" }
+      },
+      "dependentRequired": { "problems": ["problemCount"], "pausedUntil": ["pausedReason"] },
+      "if": { "properties": { "state": { "const": "in_sync" } } },
+      "then": { "properties": { "up": { "const": 0 }, "down": { "const": 0 }, "problemCount": false, "waiting": false, "agentFiles": false } },
+      "unevaluatedProperties": false
+    },
     "Device": {
       "type": "object",
       "required": ["deviceId", "kind", "name", "primary", "createdAt", "lastSeenAt", "presence", "appVersion", "os", "arch", "agents", "claudeCodeVersion", "revokedAt"],
@@ -499,7 +553,8 @@
         "addedBy": { "$ref": "common.json#/$defs/DeviceId", "description": "the computer that let this server in, also after that computer was removed (auth.md §3.1); absent for any other device" },
         "addedVia": { "$ref": "#/$defs/AddVia", "description": "how this server came in (auth.md §3.1); absent for any other device" },
         "capabilities": { "type": "array", "uniqueItems": true, "items": { "type": "string", "minLength": 1, "maxLength": 64 }, "description": "of its last hello (stream.md §5), also one that the router does not know; absent from a router that does not tell" },
-        "restore": { "$ref": "stream.json#/$defs/RestoreReport", "description": "of its last device.status; absent for a computer that has everything" }
+        "restore": { "$ref": "stream.json#/$defs/RestoreReport", "description": "of its last device.status; absent for a computer that has everything" },
+        "fileSync": { "$ref": "#/$defs/DeviceSync", "description": "absent for a device that never reported and for a removed one" }
       },
       "unevaluatedProperties": false
     },

@@ -33,14 +33,16 @@ These only read. Their output says `router` for the hub, `space` for a workspace
 `cloud machine` for a server. If the shell can't find `lunafold`, use `~/.lunafold/bin/lunafold`.
 
 - `lunafold doctor --json`: `checks`, each with `id`, `ok`, `severity`, `message` and `fix`.
-- `lunafold status --json`: `router`, `mode`, `spaces`, `leases` and `guards` (a held delete or a missing folder).
+- `lunafold status --json`: `router`, `mode`, `spaces`, `leases`, `guards` (a held delete or a missing folder), `warnings`
+  and `agentFiles`. A space has its `problems`: files the hub refused. It names files that don't sync: take the names
+  out before you post it anywhere.
 - `lunafold sessions --json`: `sessions`. A paused one has a `pausedReason`, a failed one an `errorReason`.
 - `lunafold machine`, `lunafold devices`, `lunafold mode` and `lunafold version`.
 - On a server: `docker exec lunafold-machine lunafold runner health`.
 
-Tell the person each failed check and its `fix`. `idle` doesn't prove that everything synced: ask them to check the
-file in the web app. On the early version, pass on its rules, such as deleting a folder only while no other machine
-changes files in it.
+Tell the person each failed check and its `fix`. In `status --json`, a space is in sync when it says `idle`, has no
+`waiting`, no `warnings` name a file, and `router.connected` is true. On the early version, pass on its rules, such as
+deleting a folder only while no other machine changes files in it.
 
 ## Ask first
 
@@ -320,8 +322,7 @@ node setup/dist/cli.js init --dev "$PWD" --folder ~/dev/my-app
 - On your server, ask Claude to install what the project needs, such as `node_modules/`. It can't install system packages.
 - Did an older build set up your server? Its next update loses files that aren't in the web app yet: look there first.
 - Two machines committed on one branch? Both stay. Commit your files, then merge a branch like `main-from-MacBook-1a2b3c4d`.
-- `lunafold status` can say `idle` while files still move, or while it can't read a subfolder: move that one out. Check a
-  file in the web app before you rely on it. Delete a folder only while no other machine changes files in it.
+- Delete a folder only while no other machine changes files in it.
 
 ## Repair or remove
 
@@ -1056,13 +1057,13 @@ docker exec lunafold-machine lunafold runner health
 
 ## Nothing syncs
 
-Open the file in the web app: it shows what your hub holds. Then check `lunafold status`:
+Run `lunafold status`. It says what waits, and why:
 
-- `error`: wait, as Lunafold retries. Past Cloudflare's free daily limit, your hub rests until midnight UTC.
-- `root_missing`: your folder is missing or empty. Put it back before you run `lunafold sync rescan`, or the rescan
-  deletes its files.
-- `deletes held`: a big delete waits for your OK in the web app.
-- `idle`, but nothing moves: run `lunafold sync resume`, then `lunafold sync flush`.
+- "your hub does not answer": wait, as Lunafold tries again. "Today's free limit" of Cloudflare ends at midnight UTC.
+- "your hub is full": your newest work goes first. [What it costs](https://lunafold-snowy.vercel.app/docs/costs.md) says where the rest can go.
+- "The folder ~/dev is missing.": put it back before you run `lunafold sync rescan`, which would delete its files.
+- "75 deletions wait for your answer.": answer in the web app.
+- "Sync is paused": it goes on at the time it says, or now with `lunafold sync resume`.
 - On a company network that inspects connections, run `lunafold daemon stop`, then `lunafold daemon start`.
 
 ## You can't sign in
@@ -1093,7 +1094,7 @@ Most days you need two commands: `lunafold claude` to start Claude, and `lunafol
 | --- | --- |
 | `lunafold claude` | Starts Claude Code here, with `claude`'s arguments. `--resume <sessionId>` opens a session |
 | `lunafold use <name>` | Picks a machine, for one session or as the default |
-| `lunafold status` | Your hub, your folder's sync, and deletes that wait for your OK. `--watch` prints each change |
+| `lunafold status` | Says if your folder is in sync. If not, it names what waits, and why. `--watch` prints each change |
 | `lunafold sessions` | Your sessions: id, state, where each runs, and title |
 | `lunafold jobs` | The jobs on this computer. Add `read <name>` to see what one printed, or `stop <name>` to end it |
 | `lunafold projects` | The projects in your linked folder, the last used first. `--all` adds those you haven't used for 30 days |
@@ -1122,7 +1123,7 @@ Most days you need two commands: `lunafold claude` to start Claude, and `lunafol
 | Command | What it does |
 | --- | --- |
 | `lunafold sync flush` | Uploads your changes now |
-| `lunafold sync pause`, `lunafold sync resume` | Stops file sync on this computer, and starts it again |
+| `lunafold sync pause`, `lunafold sync resume` | Pauses file sync on this computer for 2 hours, or as long as you say, such as `--for 30m`. `resume` ends the pause now |
 | `lunafold sync rescan` | Scans your folder again for changes |
 | `lunafold sync confirm <confirmationId>`, `lunafold sync reject <confirmationId>` | Applies or drops a big delete that waits for your OK. A confirm prints a link: approve it there |
 | `lunafold review` | Asks you to accept or reject each change a server made to a protected file, such as `.mcp.json` |
@@ -1137,7 +1138,7 @@ when it works, 1 when it fails, 2 on wrong usage. `lunafold claude` passes on Cl
 its Claude Code hooks back, and `lunafold hooks uninstall` takes them out. Setup's commands are on [Set up](https://lunafold-snowy.vercel.app/docs/setup.md).
 
 Two commands run on a server itself, after `docker exec -it lunafold-machine`: `lunafold runner health` checks its
-container, and `lunafold agent login claude` signs Claude in.
+container and says what waits there, and `lunafold agent login claude` signs Claude in.
 
 ## Next
 

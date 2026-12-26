@@ -236,6 +236,33 @@ export async function widthKeepsTheChat(page: Page, mock: MockClient, sizes: Siz
   expect(await sessionRequests(mock, S_DEMO)).toEqual(asked);
 }
 
+/** Who has just scrolled away from the newest message keeps his place when news of the session come in the same moment, before the page has heard of it. */
+export async function newsKeepWhatWasJustScrolled(page: Page, mock: MockClient): Promise<void> {
+  await mock.demo();
+  // Whatever the test sets here runs once, just before the page reads the next word of the hub's.
+  await page.addInitScript(() => {
+    const now = window as unknown as { beforeNews?: (() => void) | undefined };
+    window.WebSocket = new Proxy(WebSocket, {
+      construct(Socket, args: [string, string[]?]) {
+        const socket = new Socket(...args);
+        socket.addEventListener("message", () => {
+          now.beforeNews?.();
+          now.beforeNews = undefined;
+        });
+        return socket;
+      },
+    });
+  });
+  await openSignedIn(page, mock, chat(S_DEMO));
+  await expect(permission(page)).toBeVisible();
+  await expect.poll(() => toNewest(page)).toBe(0);
+  await scroller(page).evaluate((el) => void ((window as unknown as { beforeNews?: () => void }).beforeNews = () => el.scrollTo(0, 88)));
+  await mock.patchSession(S_DEMO, { title: "Another title" });
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Another title");
+  await expect(page.locator('[data-slot="to-newest"]')).toBeVisible();
+  expect(await scroller(page).evaluate((el) => Math.round(el.scrollTop))).toBe(88);
+}
+
 /** An open sheet with a typed field stays open, with the field as it was, when the width changes. */
 export async function widthKeepsASheet(page: Page, mock: MockClient, sizes: Size[]): Promise<void> {
   await mock.demo();
@@ -351,4 +378,19 @@ export async function brokenScreen(page: Page, mock: MockClient): Promise<void> 
   await expect(failed).toContainText("This screen failed to show.");
   await expect(failed.getByRole("button", { name: "Reload" })).toBeVisible();
   await expect(shell(page)).toBeVisible();
+}
+
+/**
+ * A cut breaks the download of a part a moment before the page knows of the cut. The first one that breaks is fetched ahead,
+ * the second one is on the screen already: the screen comes by itself, with nothing to press.
+ */
+export async function brokenDownload(page: Page, mock: MockClient): Promise<void> {
+  await mock.demo();
+  let asked = 0;
+  await page.route("**/assets/chat-*.js", (route) => (++asked <= 2 ? route.abort("connectionreset") : route.continue()));
+  await openSignedIn(page, mock, chat(S_DEMO));
+  await expect.poll(() => asked).toBeGreaterThanOrEqual(2);
+  await expect(page.locator('[data-slot="screen-error"]')).toHaveCount(0);
+  await expect(permission(page)).toBeVisible();
+  await expect(page.getByRole("alert")).toHaveCount(0);
 }

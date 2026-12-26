@@ -24,7 +24,7 @@
   <link rel="preload" href="/fonts/InstrumentSans-Variable.woff2" as="font" type="font/woff2" crossorigin>
   <script>document.documentElement.className = 'js';</script>
   <link rel="stylesheet" href="/docs/docs.css?v=d578742273">
-  <script src="/docs/docs.js?v=bfef7a876c" defer></script>
+  <script src="/docs/docs.js?v=c6bd46a636" defer></script>
   <!-- Chrome makes a page ready when the pointer rests on its link or a finger touches it. Elsewhere docs.js fetches it. -->
   <script type="speculationrules">{"prerender":[{"where":{"and":[{"href_matches":"/docs*"},{"not":{"href_matches":"/*.md"}}]},"eagerness":"moderate"}]}</script>
 </head>
@@ -117,14 +117,16 @@ run anything.</li>
 <code>cloud machine</code> for a server. If the shell can&#39;t find <code>lunafold</code>, use <code>~/.lunafold/bin/lunafold</code>.</p>
 <ul>
 <li><code>lunafold doctor --json</code>: <code>checks</code>, each with <code>id</code>, <code>ok</code>, <code>severity</code>, <code>message</code> and <code>fix</code>.</li>
-<li><code>lunafold status --json</code>: <code>router</code>, <code>mode</code>, <code>spaces</code>, <code>leases</code> and <code>guards</code> (a held delete or a missing folder).</li>
+<li><code>lunafold status --json</code>: <code>router</code>, <code>mode</code>, <code>spaces</code>, <code>leases</code>, <code>guards</code> (a held delete or a missing folder), <code>warnings</code>
+and <code>agentFiles</code>. A space has its <code>problems</code>: files the hub refused. It names files that don&#39;t sync: take the names
+out before you post it anywhere.</li>
 <li><code>lunafold sessions --json</code>: <code>sessions</code>. A paused one has a <code>pausedReason</code>, a failed one an <code>errorReason</code>.</li>
 <li><code>lunafold machine</code>, <code>lunafold devices</code>, <code>lunafold mode</code> and <code>lunafold version</code>.</li>
 <li>On a server: <code class="docs-wrap">docker exec lunafold-machine lunafold runner health</code>.</li>
 </ul>
-<p>Tell the person each failed check and its <code>fix</code>. <code>idle</code> doesn&#39;t prove that everything synced: ask them to check the
-file in the web app. On the early version, pass on its rules, such as deleting a folder only while no other machine
-changes files in it.</p>
+<p>Tell the person each failed check and its <code>fix</code>. In <code>status --json</code>, a space is in sync when it says <code>idle</code>, has no
+<code>waiting</code>, no <code>warnings</code> name a file, and <code>router.connected</code> is true. On the early version, pass on its rules, such as
+deleting a folder only while no other machine changes files in it.</p>
 <h2 id="ask-first">Ask first <a class="docs-anchor" href="#ask-first" aria-label="Link to this heading">#</a></h2>
 <p>Every other command changes something. <a href="/docs/cli">Commands</a> lists them, and <a href="/docs/early-version">Try the early version</a> has
 the ones that work only today. Explain it, and run it once the person agrees. Leave these to the person:

@@ -77,6 +77,12 @@ const (
 	SessionStepSkipMs            = 3600000
 	UploadHoldRetryMs            = 600000
 	UploadHoldSpreadMs           = 60000
+	UploadRefusedRetryMs         = 900000
+	SyncProblemsMax              = 20
+	SyncTellIntervalMs           = 1000
+	RootLookIntervalMs           = 60000
+	SyncPauseMs                  = 7200000
+	SyncPauseMaxMs               = 86400000
 	ConfigFileMaxBytes           = 16777216
 	ConfigDeleteWaitMs           = 300000
 	ConfigLostResendHours        = 24
@@ -309,6 +315,13 @@ const (
 	WebStartReadLongAfter     = 30
 	WebStartReadLongMs        = 5000
 	WebPhotoMaxEdgePx         = 2576
+	WebRequestTimeoutMs       = 15000
+	WebTapWaitMinMs           = 500
+	WebTapRefusedMax          = 4
+	WebTapSmallMaxBytes       = 8000
+	WebTapLookPagesMax        = 5
+	WebMachineFilesMax        = 5
+	WebRefusedShowAfterMs     = 3600000
 	WebdavXmlDepthMax         = 64
 	WebdavIfConditionsMax     = 64
 	ControlBodyMaxBytes       = 16777216
@@ -663,6 +676,10 @@ const (
 
 	// Added by what a machine says about itself (DECISIONS.md §62, D-610 to D-612).
 	DeviceStatusIdleIntervalMs     = 300000
+	DeviceCountsIntervalMs         = 15000
+	DeviceReportStaleMs            = 90000
+	DeviceReportSaveIntervalMs     = 60000
+	DeviceSeenSaveIntervalMs       = 3600000
 	DeviceAgentsMax                = 16
 	DeviceWarningsMaxBytes         = 32768
 	MachineSpaceIdlePullIntervalMs = 60000
@@ -865,6 +882,12 @@ var Defaults = map[string]any{
 	"sessionStepSkipMs":            int64(SessionStepSkipMs),
 	"configFileMaxBytes":           int64(ConfigFileMaxBytes),
 	"uploadHoldRetryMs":            int64(UploadHoldRetryMs),
+	"uploadRefusedRetryMs":         int64(UploadRefusedRetryMs),
+	"syncProblemsMax":              int64(SyncProblemsMax),
+	"syncTellIntervalMs":           int64(SyncTellIntervalMs),
+	"rootLookIntervalMs":           int64(RootLookIntervalMs),
+	"syncPauseMs":                  int64(SyncPauseMs),
+	"syncPauseMaxMs":               int64(SyncPauseMaxMs),
 	"uploadHoldSpreadMs":           int64(UploadHoldSpreadMs),
 	"configDeleteWaitMs":           int64(ConfigDeleteWaitMs),
 	"configLostResendHours":        int64(ConfigLostResendHours),
@@ -1096,6 +1119,13 @@ var Defaults = map[string]any{
 	"webStartReadLongAfter":     int64(WebStartReadLongAfter),
 	"webStartReadLongMs":        int64(WebStartReadLongMs),
 	"webPhotoMaxEdgePx":         int64(WebPhotoMaxEdgePx),
+	"webRequestTimeoutMs":       int64(WebRequestTimeoutMs),
+	"webTapWaitMinMs":           int64(WebTapWaitMinMs),
+	"webTapRefusedMax":          int64(WebTapRefusedMax),
+	"webTapSmallMaxBytes":       int64(WebTapSmallMaxBytes),
+	"webTapLookPagesMax":        int64(WebTapLookPagesMax),
+	"webMachineFilesMax":        int64(WebMachineFilesMax),
+	"webRefusedShowAfterMs":     int64(WebRefusedShowAfterMs),
 	"webdavXmlDepthMax":         int64(WebdavXmlDepthMax),
 	"webdavIfConditionsMax":     int64(WebdavIfConditionsMax),
 	"controlBodyMaxBytes":       int64(ControlBodyMaxBytes),
@@ -1431,6 +1461,10 @@ var Defaults = map[string]any{
 	"gitAuthorMaxBytes":           int64(GitAuthorMaxBytes),
 
 	"deviceStatusIdleIntervalMs":     int64(DeviceStatusIdleIntervalMs),
+	"deviceCountsIntervalMs":         int64(DeviceCountsIntervalMs),
+	"deviceReportStaleMs":            int64(DeviceReportStaleMs),
+	"deviceReportSaveIntervalMs":     int64(DeviceReportSaveIntervalMs),
+	"deviceSeenSaveIntervalMs":       int64(DeviceSeenSaveIntervalMs),
 	"deviceAgentsMax":                int64(DeviceAgentsMax),
 	"deviceWarningsMaxBytes":         int64(DeviceWarningsMaxBytes),
 	"machineSpaceIdlePullIntervalMs": int64(MachineSpaceIdlePullIntervalMs),

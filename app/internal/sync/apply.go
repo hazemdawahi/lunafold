@@ -69,6 +69,12 @@ func (e *engine) pull(ctx context.Context) (err error) {
 			}
 		}()
 	}
+	e.mu.Lock()
+	behind := e.head > e.known
+	e.mu.Unlock()
+	if behind {
+		e.publish()
+	}
 	for {
 		cctx, cancel := context.WithTimeout(ctx, opTimeout)
 		page, err := e.s.deps.Storage.Changes(cctx, e.ns, e.feedPos, contract.ChangesOptions{Limit: contract.PageMax})
@@ -102,7 +108,9 @@ func (e *engine) pull(ctx context.Context) (err error) {
 			e.keptAfterPull()
 		}
 		e.persist()
-		e.publish()
+		if e.state() != contract.SyncIdle { // a look at the feed that finds nothing new is no news
+			e.publish()
+		}
 		if !page.HasMore {
 			return nil
 		}
@@ -189,8 +197,7 @@ func (e *engine) relist(ctx context.Context, initial bool) error {
 		}
 	}
 	if initial {
-		e.showCopy(items)
-		defer e.showCopy(nil)
+		e.setLastError(nil) // the router just answered, so an error from before is over
 		e.coming = comingOf(items)
 		defer func() { e.coming = nil }()
 		if e.laptop() {
@@ -261,7 +268,7 @@ func (e *engine) checkSpace(entries []contract.Entry) error {
 	if err != nil || total == 0 || total*100 <= free*contract.MachineSpaceMaxPercent {
 		return nil
 	}
-	e.setPaused(string(contract.PausedSpaceTooLarge))
+	e.setPaused(string(contract.PausedSpaceTooLarge), time.Time{})
 	return contract.NewError(contract.CodeInsufficientStorage, "sync: the space is too large for this machine").
 		WithDetails(map[string]any{"namespace": e.ns, "pausedReason": string(contract.PausedSpaceTooLarge),
 			"spaceBytes": total, "freeBytes": free, "limitName": "machineSpaceMaxPercent", "spaceId": e.ns})
@@ -478,6 +485,15 @@ func (e *engine) tryWaitingNow() {
 	}
 }
 
+// comes reports whether it brings something that this device does not have yet.
+func (e *engine) comes(it applyItem) bool {
+	r := e.recs[it.path]
+	if it.op == contract.OpDelete {
+		return r != nil
+	}
+	return it.entry == nil || !r.observed() || !r.remote() || r.Version != it.entry.Version
+}
+
 // applyItems applies remote changes: the last change per path, in .git phase order.
 func (e *engine) applyItems(ctx context.Context, items []applyItem) error {
 	if len(items) == 0 {
@@ -538,11 +554,29 @@ func (e *engine) applyItems(ctx context.Context, items []applyItem) error {
 		ph := gitApplyPhase(it.path)
 		phases[ph] = append(phases[ph], it)
 	}
+	come := make([]int, applyPhases) // how many of each phase are new here: this device's own commits are not
+	left := 0
+	for ph, list := range phases {
+		for _, it := range list {
+			if e.comes(it) {
+				come[ph]++
+			}
+		}
+		left += come[ph]
+	}
+	if left > 0 {
+		e.showApply(left) // before the first byte comes
+		defer e.showApply(0)
+	}
 	for ph, list := range phases {
 		if err := e.applyPhase(ctx, ph, list); err != nil {
 			return err
 		}
+		if left -= come[ph]; come[ph] > 0 {
+			e.showApply(left)
+		}
 	}
+	e.endWarnings()
 	if full {
 		return e.noSpaceError()
 	}
@@ -630,11 +664,13 @@ func (e *engine) applyPhase(ctx context.Context, phase int, list []applyItem) er
 		if err := e.applyDelete(ctx, it); err != nil {
 			return err
 		}
+		e.arrived(1)
 	}
 	for _, it := range dirs {
 		if err := e.applyDir(ctx, it); err != nil {
 			return err
 		}
+		e.arrived(1)
 	}
 	var jobs []*dlJob
 	for _, it := range files {
@@ -671,6 +707,7 @@ func (e *engine) applyPhase(ctx context.Context, phase int, list []applyItem) er
 		if err := e.applyDelete(ctx, it); err != nil {
 			return err
 		}
+		e.arrived(1)
 	}
 	return nil
 }
@@ -938,6 +975,7 @@ func (e *engine) applyDelete(ctx context.Context, it applyItem) error {
 	}
 	if cur.Kind == kindNone {
 		e.delRec(it.path)
+		e.paid(it.path) // deleted here as well
 		return nil
 	}
 	// Another folder is here by now: it is not the one that was deleted.
@@ -986,6 +1024,7 @@ func (e *engine) applyDelete(ctx context.Context, it applyItem) error {
 		return nil
 	}
 	e.delRec(it.path)
+	e.paid(it.path)
 	e.afterApply(ctx, it)
 	for d := parentOf(it.path); e.recs[d].left() && e.removeDir(e.localPath(d)) == nil; d = parentOf(d) {
 		e.delRec(d)
@@ -1748,7 +1787,7 @@ func (e *engine) finishJobs(ctx context.Context, jobs []*dlJob) error {
 				e.warnName(p, "symlink_unsupported")
 			}
 			if j.rules != nil {
-				e.putBack(j)
+				e.putRulesBack(j)
 			}
 		case e.unsafePath(p, j.err), e.diskRefused(p, j.err):
 		case ctx.Err() != nil:

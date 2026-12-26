@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"os"
@@ -53,6 +54,7 @@ type rig struct {
 	flyAPI   string
 	task     func(ctx context.Context) error // starts the scheduled task of a PC
 	stdin    string                          // of the commands in the container, "" for a code
+	realSync func(contract.SyncDeps) (contract.Syncer, error)
 }
 
 func newRig(t *testing.T, withConfig bool) *rig {
@@ -97,7 +99,12 @@ func (r *rig) env(stdin string, args ...string) (Env, *bytes.Buffer, *bytes.Buff
 			Storage: func(node.StorageOptions) (contract.Storage, error) {
 				return fakes.NewStorage("dev_01test", "Mac", nil), nil
 			},
-			Syncer:    func(contract.SyncDeps) (contract.Syncer, error) { return r.syncer, nil },
+			Syncer: func(d contract.SyncDeps) (contract.Syncer, error) {
+				if r.realSync != nil {
+					return r.realSync(d)
+				}
+				return r.syncer, nil
+			},
 			AgentSync: func(contract.AgentDeps) (contract.AgentStateSync, error) { return fakes.NewAgentState(), nil },
 			Adapter:   func(contract.DeviceKind, string, string) (contract.AgentAdapter, error) { return r.adapter, nil },
 			Tokenizer: func(p contract.PathProfile, _ ...string) (contract.Tokenizer, error) {
@@ -309,7 +316,7 @@ func TestDaemonCommandsEndToEnd(t *testing.T) {
 	if code != 0 || json.Unmarshal([]byte(out), &st) != nil || !st.Router.Connected || st.Version != "0.1.0" {
 		t.Fatalf("status: %d %s", code, out)
 	}
-	if code, out, _ := r.run(t, "", "status"); code != 0 || !strings.Contains(out, "router: connected") || strings.Contains(out, "mode") {
+	if code, out, _ := r.run(t, "", "status"); code != 0 || !strings.HasPrefix(out, "Connected.") || strings.Contains(out, "mode") {
 		t.Fatalf("status text: %s", out)
 	}
 	if code, out, note := r.run(t, "", "mode"); code != 0 || out != "laptop\n" || note != modeNote+"\n" {
@@ -332,10 +339,21 @@ func TestDaemonCommandsEndToEnd(t *testing.T) {
 	if code, out, _ := r.run(t, "", "doctor"); code != 0 || !strings.Contains(out, "daemon") {
 		t.Fatalf("doctor: %d %s", code, out)
 	}
-	if code, _, _ := r.run(t, "", "sync", "pause"); code != 0 || r.syncer.Paused(r.spaceID) != "user" {
-		t.Fatalf("sync pause: %d %q", code, r.syncer.Paused(r.spaceID))
+	if code, out, _ := r.run(t, "", "sync", "pause"); code != 0 || r.syncer.Paused(r.spaceID) != "user" || !pausedUntil(out, 2*time.Hour) {
+		t.Fatalf("sync pause: %d %q %q", code, r.syncer.Paused(r.spaceID), out)
 	}
-	if code, _, _ := r.run(t, "", "sync", "resume", r.spaceID); code != 0 || r.syncer.Paused(r.spaceID) != "" {
+	if code, out, _ := r.run(t, "", "sync", "resume", r.spaceID); code != 0 || r.syncer.Paused(r.spaceID) != "" || out != "Sync goes on.\n" {
+		t.Fatalf("sync resume: %d %q", code, out)
+	}
+	if code, out, _ := r.run(t, "", "sync", "pause", "--for", "30m", r.spaceID); code != 0 || r.syncer.Paused(r.spaceID) != "user" || !pausedUntil(out, 30*time.Minute) {
+		t.Fatalf("sync pause --for 30m: %d %q", code, out)
+	}
+	for _, args := range [][]string{{"pause", "--for", "25h"}, {"pause", "--for", "0"}, {"pause", "--for", "soon"}, {"resume", "--for", "30m"}} {
+		if code, _, errOut := r.run(t, "", append([]string{"sync"}, args...)...); code != exitUsage {
+			t.Fatalf("sync %v: %d %q", args, code, errOut)
+		}
+	}
+	if code, _, _ := r.run(t, "", "sync", "resume"); code != 0 || r.syncer.Paused(r.spaceID) != "" {
 		t.Fatalf("sync resume: %d", code)
 	}
 	if code, out, _ := r.run(t, "", "sync", "flush"); code != 0 || !strings.HasPrefix(out, r.spaceID+" ") {
@@ -442,11 +460,6 @@ func TestWaitLine(t *testing.T) {
 	} {
 		if got := waitLine(tc.spaces, tc.goos); got != tc.want {
 			t.Errorf("%q, want %q", got, tc.want)
-		}
-	}
-	for bytes, want := range map[int64]string{999_400_000: "999 MB", 999_600_000: "1.0 GB", 99_940_000_000: "99.9 GB", 120_000_000_000: "120 GB"} {
-		if got := sizeText(bytes); got != want {
-			t.Errorf("%d is %q, want %q", bytes, got, want)
 		}
 	}
 }
@@ -683,6 +696,20 @@ func TestRunnerHealthCommand(t *testing.T) {
 	write(time.Now().UnixMilli(), true)
 	if code := Run(context.Background(), e); code != 0 || out.String() != "healthy\n" {
 		t.Fatalf("healthy: %d %q", code, out)
+	}
+	// What waits there is told after it, and Docker still gets the same exit code.
+	for connected, want := range map[bool]string{true: "healthy\n~/dev: 3 files wait to go up.\nClaude's files: 1 is coming.\n", false: "The folder /mnt/big is missing.\n"} {
+		out.Reset()
+		spaces := `{"spaceId":"spc_1","path":"/home/luna/dev","state":"syncing","pendingUploads":3,"pendingDownloads":0}`
+		if !connected {
+			spaces += `,{"spaceId":"spc_2","path":"/mnt/big","state":"paused_root_missing","pendingUploads":0,"pendingDownloads":0}`
+		}
+		_ = os.WriteFile(filepath.Join(data, "state", "health.json"), fmt.Appendf(nil, `{"ts":%d,"state":"ready","routerConnected":%t,"agentHome":"/home/luna",
+			"sync":{"spaces":[%s],"guards":[],"warnings":[],"agentFiles":[{"namespace":"agt_claude","state":"syncing","appliedSeq":1,"pendingUploads":0,"pendingDownloads":1}]}}`,
+			time.Now().UnixMilli(), connected, spaces), 0o600)
+		if code := Run(context.Background(), e); (code == 0) != connected || out.String() != want {
+			t.Fatalf("connected %t: %d %q, want %q", connected, code, out, want)
+		}
 	}
 	write(time.Now().Add(-time.Minute).UnixMilli(), true)
 	if code := Run(context.Background(), e); code != exitError {

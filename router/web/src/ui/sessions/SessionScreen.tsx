@@ -12,6 +12,7 @@ import { comingWords } from "../../state/coming.ts";
 import { docParam, docRefOf } from "../../state/docLinks.ts";
 import { machineOf, useMachines } from "../../state/machines.ts";
 import { startingOn } from "../../state/moves.ts";
+import { useAnswerSending } from "../../state/onWay.ts";
 import { asItRuns, nowOf, planOf, sessionNow, type NowWords } from "../../state/openSession.ts";
 import { arrange, boxOf, dropOutgoing, useOutgoing } from "../../state/outbox.ts";
 import { goesOn, leavingPassage, passagesOf, withoutHandover, type Passage as PassageData } from "../../state/passages.ts";
@@ -22,7 +23,7 @@ import { usePlacedWarnings } from "../../state/warnings.ts";
 import { beginWords, WAIT } from "../../state/words.ts";
 import { workingNow, type Working } from "../../state/working.ts";
 import { useFocusKept } from "../focus.ts";
-import { useNow, useSlow, useSpaces } from "../hooks.ts";
+import { useNow, useOffline, useSlow, useSpaces } from "../hooks.ts";
 import { slideEnd } from "../motion.ts";
 import { href } from "../router.ts";
 import { Button } from "../kit.tsx";
@@ -329,12 +330,18 @@ export function SessionScreen({ sessionId }: { sessionId: string }) {
   const on = session ? machineOf(session, machines) : null;
   // A prompt is out and nothing has begun yet: after a moment the box says what is being waited for.
   const slow = useSlow(starts || (!running && session?.state === "idle" && placed.chat.some((o) => o.state !== "failed")));
+  const unsent = placed.chat.some((o) => o.state === "sending" && o.content !== null);
   const turn = detail?.currentTurn?.turnId ?? null;
   const stopping = useStopping(sessionId, turn) && running;
+  const answered = useAnswerSending(sessionId, session?.pendingInputs) !== null;
+  // The line under the top bar says already that the hub is away.
+  const offline = useOffline();
   // The owner has just picked the mode, and the agent starts again in it: said at once (contracts/modes.md §6.1).
   const elsewhere = stopping
     ? "Stopping…"
-    : (making ?? (starts && session?.wantedAgentModeId ? WAIT.mode : slow ? ((starts && comingWords(on, sessionId)) || beginWords(on)) : null));
+    : answered
+      ? WAIT.answer
+      : (making ?? (starts && session?.wantedAgentModeId ? WAIT.mode : slow ? (unsent ? (offline ? null : WAIT.hub) : (starts && comingWords(on, sessionId)) || beginWords(on)) : null));
 
   if (phase === "not_found") return <Gone />;
 

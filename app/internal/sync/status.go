@@ -2,9 +2,11 @@ package sync
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"errors"
 	"io"
+	"io/fs"
 	"maps"
 	"os"
 	"path/filepath"
@@ -22,18 +24,23 @@ type statusData struct {
 	state       contract.SyncState
 	pendingUp   int64
 	pendingDown int64
-	toCome      int64 // the files a first copy that runs now still has to bring (showCopy)
-	lastErr     *contract.ErrorBody
-	waiting     *contract.SyncWaiting
-	behind      map[string]bool // the projects of which something waits here (Behind); never changed in place
-	inside      map[string]bool // those in the folder of one of them that do not wait (spaceMeta.Inside), as behind
-	warnings    map[string]contract.Warning
-	guards      []contract.LocalGuard
-	reviews     []ReviewItem
-	flushCopies []string
-	pending     []string
-	unsent      []string // stuckNames when the last round ended
-	lastSyncAt  int64
+	oldestUp    int64 // when the oldest change of pendingUp was found, in ms
+	// pendingDown is what the round that runs has still to bring (toCome) and what waits for another try (waitDown), and at
+	// least leastDown: 1 while a newer position is known (countDown).
+	toCome, waitDown, leastDown int64
+	pausedFor                   contract.SyncPauseReason
+	pausedUntil                 int64
+	lastErr                     *contract.ErrorBody
+	waiting                     *contract.SyncWaiting
+	behind                      map[string]bool // the projects of which something waits here (Behind); never changed in place
+	inside                      map[string]bool // those in the folder of one of them that do not wait (spaceMeta.Inside), as behind
+	warnings                    map[string]contract.Warning
+	guards                      []contract.LocalGuard
+	reviews                     []ReviewItem
+	flushCopies                 []string
+	inUse                       []string // versions of others that a program keeps from this disk
+	unsent                      []string // stuckNames when the last round ended
+	lastSyncAt                  int64
 	// noSpace: a remote version waits because the disk is full (Apply and WaitApplied fail fast).
 	noSpace bool
 	// whole: nothing that changed here is missing in unsent.
@@ -59,20 +66,40 @@ type SpaceReport struct {
 func (e *engine) status() contract.NamespaceSyncStatus {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	return contract.NamespaceSyncStatus{Namespace: e.ns, AppliedSeq: e.applied, PendingUploads: e.st.pendingUp,
-		PendingDownloads: e.st.pendingDown, LastError: e.st.lastErr, Waiting: e.st.waiting}
+	return e.view()
+}
+
+// view is the status as it was published; e.mu is held.
+func (e *engine) view() contract.NamespaceSyncStatus {
+	e.touchSync()
+	st := contract.NamespaceSyncStatus{Namespace: e.ns, State: e.st.state, AppliedSeq: e.applied, PendingUploads: e.st.pendingUp,
+		PendingDownloads: e.st.pendingDown, LastError: e.st.lastErr, Waiting: e.st.waiting, LastSyncAt: atOrNil(e.st.lastSyncAt)}
+	st.OldestPendingAt = atOrNil(min(e.st.oldestUp, e.clock().Now().UnixMilli())) // not in the future of a clock that was set back
+	if e.st.state == contract.SyncPaused {
+		st.PausedReason = contract.SyncPauseReason(e.st.pausedFor)
+		st.PausedUntil = atOrNil(e.st.pausedUntil)
+	}
+	if n := int64(len(e.refusals)); n > 0 {
+		st.Problems, st.ProblemCount = e.problems(), &n
+	}
+	return st
+}
+
+// atOrNil is a time in ms for the status, nil for 0.
+func atOrNil(at int64) *int64 {
+	if at == 0 {
+		return nil
+	}
+	return &at
 }
 
 func (e *engine) report() SpaceReport {
 	e.mu.Lock()
 	defer e.mu.Unlock()
+	e.touchSync()
 	r := SpaceReport{SpaceID: e.ns, Path: e.root, State: e.st.state, AppliedSeq: e.applied,
-		PendingUploads: e.st.pendingUp, PendingDownloads: e.st.pendingDown, LastError: e.st.lastErr,
+		PendingUploads: e.st.pendingUp, PendingDownloads: e.st.pendingDown, LastError: e.st.lastErr, LastSyncAt: atOrNil(e.st.lastSyncAt),
 		Guards: append([]contract.LocalGuard(nil), e.st.guards...), Reviews: append([]ReviewItem(nil), e.st.reviews...)}
-	if e.st.lastSyncAt > 0 {
-		v := e.st.lastSyncAt
-		r.LastSyncAt = &v
-	}
 	keys := make([]string, 0, len(e.st.warnings))
 	for k := range e.st.warnings {
 		keys = append(keys, k)
@@ -105,26 +132,13 @@ func (e *engine) publish() {
 		guards = append(guards, contract.LocalGuard{SpaceID: e.ns, Reason: reason, DeleteCount: g.DeleteCount, ConfirmationID: &id})
 	}
 	reviews, waiting := e.reviewList(), e.waiting()
-	var pendingDown int64
-	for range e.deferred {
-		pendingDown++
-	}
-	pending := make([]string, 0, len(e.pending))
-	for _, c := range e.pending {
-		pending = append(pending, c.path)
-	}
-	for _, c := range e.firsts { // on a server it is nowhere else; a new folder stands for what is in it
-		if _, above := e.firsts[waitKey{path: parentOf(c.path)}]; !above && !e.laptop() {
-			pending = append(pending, c.path)
-		}
-	}
+	var inUse []string
 	for _, p := range e.warnedKeys(contract.WarnUnsafePath) {
 		if e.unsafeRule(p) == "in_use" { // another device's version of it is not on this disk (D-424)
-			pending = append(pending, p)
+			inUse = append(inUse, p)
 		}
 	}
-	unread := e.unreadPaths()
-	pending = append(pending, unread...)
+	e.oweUnread(e.unreadPaths())
 	// One warning per space while remote versions wait for room on the disk (D-320): it names the
 	// first of them and says how many wait.
 	if n := len(e.noSpace); n > 0 {
@@ -138,30 +152,54 @@ func (e *engine) publish() {
 	} else {
 		e.clearWarn(contract.WarnUnsafePath, diskFullKey)
 	}
-	up := int64(len(e.pending) + len(e.left) + len(e.busy) + len(unread))
-	if up == 0 {
-		up = e.putOff()
-	}
 	behind := map[string]bool{}
 	if e.scans == 0 {
 		maps.Copy(behind, e.meta.First) // the first scan finds what is left of them
 	}
-	for _, c := range e.firsts {
-		behind[c.unit] = true
+	moving := false
+	for unit := range e.firstSums {
+		behind[unit] = true
+		moving = moving || waiting == nil || !e.told[unit] // what waits for room can wait for days
 	}
 	if e.denied {
-		in := e.projects()
-		for _, c := range e.pending {
-			behind[in.of(c.path, c.kind == contract.EntryDir)] = true
+		if in := e.projects(); e.behindNew {
+			e.behindNew, e.behindOf = false, map[string]bool{}
+			for _, c := range e.pending {
+				e.behindOf[in.of(c.path, c.kind == contract.EntryDir)] = true
+			}
+		}
+		maps.Copy(behind, e.behindOf)
+	}
+	level, down := e.level(), int64(len(e.deferred)+len(e.refetch))
+	e.mu.Lock()
+	up, oldest := int64(len(e.owed)), e.oldest()
+	// A name that changed while something was on its way may be the next one to send: no idle before it was looked at.
+	soon := level && !moving && up == int64(e.owedFirsts) && e.st.toCome+down == 0 && e.st.state != contract.SyncIdle
+	e.mu.Unlock()
+	if up == 0 || soon || e.backoff > 0 { // or no round gets as far as to look at the folder
+		if n, since := e.putOff(soon); n > 0 {
+			up += n
+			oldest = cmp.Or(oldest, since)
 		}
 	}
 	stuck := e.stuckNames()
 	e.mu.Lock()
-	defer e.mu.Unlock()
-	e.st.guards, e.st.reviews, e.st.pending, e.st.unsent = guards, reviews, pending, stuck
-	e.st.behind, e.st.inside = behind, maps.Clone(e.meta.Inside)
+	e.touchSync()
+	e.st.guards, e.st.reviews, e.st.inUse, e.st.behind, e.st.unsent = guards, reviews, inUse, behind, stuck
+	e.st.inside = maps.Clone(e.meta.Inside)
 	e.st.whole = e.looked && len(e.urgent) == 0
-	e.st.pendingUp, e.st.pendingDown, e.st.waiting = up+int64(len(e.firsts)), max(pendingDown, e.st.toCome), waiting
+	e.st.waiting, e.st.pendingUp, e.st.oldestUp, e.st.pausedFor, e.st.pausedUntil = waiting, up, oldest, "", 0
+	if e.st.waitDown = down; e.head > e.known {
+		e.st.leastDown = 1
+	} else {
+		e.st.leastDown = 0
+	}
+	e.countDown()
+	if r := contract.SyncPauseReason(e.paused); r == contract.SyncPauseUser || r == contract.SyncPauseSpaceTooLarge {
+		if e.st.pausedFor = r; !e.pausedUntil.IsZero() {
+			e.st.pausedUntil = e.pausedUntil.UnixMilli()
+		}
+	}
 	if full := len(e.noSpace) > 0; full != e.st.noSpace {
 		e.st.noSpace = full
 		if full { // wake WaitApplied callers
@@ -169,67 +207,66 @@ func (e *engine) publish() {
 			e.appliedCh = make(chan struct{})
 		}
 	}
-	switch {
-	case e.paused != "":
-		e.st.state = contract.SyncPaused
-	case e.rootIssue != "":
-		e.st.state = contract.SyncPausedRootMissing
-	case len(e.meta.Guards) > 0:
-		e.st.state = contract.SyncGuardPending
-	case e.st.lastErr != nil:
-		e.st.state = contract.SyncError
-	case up > 0 || len(e.firsts) > 0 && waiting == nil || e.st.pendingDown > 0: // what waits for room can wait for days
-		e.st.state = contract.SyncSyncing
-	default:
-		e.st.state = contract.SyncIdle
-	}
+	e.st.state = e.stateNow(level, moving)
+	e.touchSync()
+	e.mu.Unlock()
+	e.tell()
 }
 
-// showCopy tells of a first copy, which is one long round: syncing, with the files of items still to come (arrived lowers the
-// number). The router just answered, so an error from before is over. Without items the copy ended.
-func (e *engine) showCopy(items []applyItem) {
-	var files int64
-	for _, it := range items {
-		if it.op == contract.OpPut {
-			files++
-		}
-	}
+// state is the state that was published last.
+func (e *engine) state() contract.SyncState {
 	e.mu.Lock()
-	e.st.toCome, e.st.lastErr = files, nil
+	defer e.mu.Unlock()
+	return e.st.state
+}
+
+// countDown works out the changes of others that are not on this disk yet; e.mu is held.
+func (e *engine) countDown() { e.st.pendingDown = max(e.st.toCome+e.st.waitDown, e.st.leastDown) }
+
+// showApply tells how many changes of the router a round has still to bring (arrived lowers the number).
+func (e *engine) showApply(changes int) {
+	e.mu.Lock()
+	e.st.toCome = int64(changes)
 	e.mu.Unlock()
 	e.publish()
 }
 
-// arrived counts files of a first copy that are here now, or that need no download.
-func (e *engine) arrived(files int) {
+// arrived counts changes that are here now, or that need no download.
+func (e *engine) arrived(changes int) {
 	e.mu.Lock()
-	defer e.mu.Unlock()
-	if e.st.toCome > 0 {
-		e.st.toCome -= int64(files)
-		e.st.pendingDown = e.st.toCome
-	}
+	e.st.toCome = max(e.st.toCome-int64(changes), 0)
+	e.countDown()
+	e.mu.Unlock()
+	e.tell()
 }
 
 // putOff counts the files, up to pendingPathsMax, that wait for a round because the folder has not come to rest for longer
-// than a debounce. It looks once a debounce.
-func (e *engine) putOff() int64 {
-	now, step := e.clock().Now(), e.s.opts.FileSyncDebounce
+// than a debounce, and says since when. It looks once a debounce. now: what the watcher named counts at once.
+func (e *engine) putOff(now bool) (files, since int64) {
+	at, step := e.clock().Now(), e.s.opts.FileSyncDebounce
 	e.mu.Lock()
 	var names []string
 	switch {
-	case e.dirtySince.IsZero() || now.Sub(e.dirtySince) <= step:
+	case e.dirtySince.IsZero() || !now && at.Sub(e.dirtySince) <= step:
 		e.putOffAt, e.putOffN = time.Time{}, 0
-	case now.Sub(e.putOffAt) >= step:
-		names, e.putOffAt, e.putOffN = slices.Collect(maps.Keys(e.dirty)), now, 0
+	case at.Sub(e.putOffAt) >= step || now && e.putOffN == 0:
+		names, e.putOffAt, e.putOffN = slices.Collect(maps.Keys(e.dirty)), at, 0
+	}
+	if now && e.dirtyAll { // nobody knows what changed
+		names, e.putOffN = nil, 1
+	}
+	names = slices.DeleteFunc(names, func(name string) bool { return e.owed[nfc(name)] != nil }) // counted already
+	if !e.dirtySince.IsZero() {
+		since = e.dirtySince.UnixMilli()
 	}
 	e.mu.Unlock()
 	in := e.projects()
 	for _, name := range names {
-		if e.fs != nil && e.putOffN < contract.PendingPathsMax && e.changed(in, name) {
+		if e.fs != nil && e.putOffN < contract.PendingPathsMax && e.changed(in, name, now) {
 			e.putOffN++
 		}
 	}
-	return e.putOffN
+	return e.putOffN, since
 }
 
 func (e *engine) setLastError(err error) {
@@ -238,15 +275,18 @@ func (e *engine) setLastError(err error) {
 		var ce *contract.Error
 		if !errors.As(err, &ce) {
 			ce = contract.NewError(contract.CodeInternal, err.Error())
+			if at := (*fs.PathError)(nil); errors.As(err, &at) && at.Path != "" {
+				ce.Details = map[string]any{"path": at.Path}
+			}
 		}
 		b := ce.Body()
 		body = &b
 	}
 	e.mu.Lock()
-	e.st.lastErr = body
 	if body == nil {
-		e.st.lastSyncAt = e.clock().Now().UnixMilli()
+		body = e.refusal // a file that the router refused is still only here
 	}
+	e.st.lastErr = body
 	e.mu.Unlock()
 }
 
@@ -304,6 +344,15 @@ func (e *engine) warn(code contract.WarningCode, key, message string, details ma
 		details = map[string]any{}
 	}
 	e.st.warnings[warnKey(code, key)] = contract.Warning{Code: code, Message: message, Details: details}
+	e.warnGen++
+}
+
+// unwarn removes the warning at key k of the map; e.mu is held.
+func (e *engine) unwarn(k string) {
+	if _, ok := e.st.warnings[k]; ok {
+		delete(e.st.warnings, k)
+		e.warnGen++
+	}
 }
 
 // clearWarn removes one warning; key "" removes every warning of code.
@@ -311,12 +360,12 @@ func (e *engine) clearWarn(code contract.WarningCode, key string) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	if key != "" {
-		delete(e.st.warnings, warnKey(code, key))
+		e.unwarn(warnKey(code, key))
 		return
 	}
 	for k := range e.st.warnings {
 		if strings.HasPrefix(k, string(code)+"\x00") {
-			delete(e.st.warnings, k)
+			e.unwarn(k)
 		}
 	}
 }
@@ -325,7 +374,7 @@ func (e *engine) clearWarn(code contract.WarningCode, key string) {
 func (e *engine) dropWarn(code contract.WarningCode, key string) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	delete(e.st.warnings, warnKey(code, key))
+	e.unwarn(warnKey(code, key))
 }
 
 // warned reports whether a warning of code with key is set.
@@ -337,10 +386,13 @@ func (e *engine) warned(code contract.WarningCode, key string) bool {
 }
 
 // unsafeRule is the rule of the unsafe_path warning at p, "" when there is none.
-func (e *engine) unsafeRule(p string) string {
+func (e *engine) unsafeRule(p string) string { return e.warnRule(contract.WarnUnsafePath, p) }
+
+// warnRule is unsafeRule for any code.
+func (e *engine) warnRule(code contract.WarningCode, key string) string {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	rule, _ := e.st.warnings[warnKey(contract.WarnUnsafePath, p)].Details["rule"].(string)
+	rule, _ := e.st.warnings[warnKey(code, key)].Details["rule"].(string)
 	return rule
 }
 
@@ -364,7 +416,7 @@ func (e *engine) clearPathWarns(code contract.WarningCode, p string) {
 	defer e.mu.Unlock()
 	for k := range e.st.warnings {
 		if k == prefix || strings.HasPrefix(k, prefix+"/") || strings.HasPrefix(k, prefix+"\x00") {
-			delete(e.st.warnings, k)
+			e.unwarn(k)
 		}
 	}
 }
@@ -372,8 +424,14 @@ func (e *engine) clearPathWarns(code contract.WarningCode, p string) {
 func (e *engine) pendingPaths() []string {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	out := append([]string(nil), e.st.pending...)
-	out = append(out, e.st.flushCopies...)
+	out := slices.Concat(e.st.inUse, e.st.flushCopies)
+	for p, o := range e.owed {
+		// What waits with a first copy is nowhere else on a server; a new folder stands for what is in it.
+		above := e.owed[parentOf(p)]
+		if !o.first || !e.laptop() && !(above != nil && above.first && !above.gone) {
+			out = append(out, p)
+		}
+	}
 	sort.Strings(out)
 	return slices.Compact(out)
 }
@@ -448,7 +506,7 @@ func (e *engine) unsentNames() []string {
 	sort.Strings(names)
 	out, in := e.unreadPaths(), e.projects()
 	for i, name := range names {
-		if len(out) < contract.PendingPathsMax && (i == 0 || name != names[i-1]) && e.changed(in, name) {
+		if len(out) < contract.PendingPathsMax && (i == 0 || name != names[i-1]) && e.changed(in, name, false) {
 			out = append(out, nfc(name))
 		}
 	}
@@ -462,8 +520,8 @@ func firstPaths(paths []string) []string {
 }
 
 // changed reports whether the local path name has something that would go up and did not: a new or another version, or
-// a delete.
-func (e *engine) changed(in projects, name string) bool {
+// a delete. What goes with the first copy of its project counts only with firsts.
+func (e *engine) changed(in projects, name string, firsts bool) bool {
 	p := nfc(name)
 	st, err := e.fs.lstat(name)
 	r := e.recs[p]
@@ -474,7 +532,7 @@ func (e *engine) changed(in projects, name string) bool {
 	if d := e.upRules.decide(p, st.Kind == kindDir); d.excluded && !(r != nil && e.rules.overrideEntry(d, r.NSO)) {
 		return false
 	}
-	if e.inFirst(in, p, st) {
+	if !firsts && e.inFirst(in, p, st) {
 		return false // goes with its project, and a flush is complete without that (state.md §2.5)
 	}
 	if st.Kind == kindNone {

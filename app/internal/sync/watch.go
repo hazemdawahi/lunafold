@@ -66,11 +66,13 @@ func startFsnotify(root string, skip func(string) bool, notify notifyFunc) (watc
 	return fw, nil
 }
 
-// addTree watches dir and its subdirectories (without following symlinks).
+// addTree watches dir and its subdirectories (without following symlinks). One that this user may not read gets no watch:
+// the one above it tells when that changes (loop).
 func (fw *fsnotifyWatcher) addTree(dir string) error {
 	return filepath.WalkDir(dir, func(p string, d os.DirEntry, err error) error {
+		shut := func(err error) bool { return p != fw.root && errors.Is(err, os.ErrPermission) }
 		if err != nil {
-			if p == dir {
+			if p == dir && !shut(err) {
 				return err
 			}
 			return nil
@@ -81,7 +83,7 @@ func (fw *fsnotifyWatcher) addTree(dir string) error {
 		if rel, ok := relPath(fw.root, p); ok && rel != "" && fw.skip != nil && fw.skip(rel) {
 			return filepath.SkipDir
 		}
-		if err := fw.add(p); err != nil && !errors.Is(err, os.ErrNotExist) {
+		if err := fw.add(p); err != nil && !errors.Is(err, os.ErrNotExist) && !shut(err) {
 			return err
 		}
 		return nil
@@ -174,7 +176,7 @@ func (fw *fsnotifyWatcher) loop() {
 			} else if ev.Has(fsnotify.Remove) {
 				fw.drop(ev.Name)
 			}
-			if ev.Has(fsnotify.Create) {
+			if _, watched := fw.ids[ev.Name]; ev.Has(fsnotify.Create) || ev.Has(fsnotify.Chmod) && !watched {
 				if st, err := os.Lstat(ev.Name); err == nil && st.IsDir() {
 					if err := fw.addTree(ev.Name); err != nil {
 						fw.notify(nil, true)

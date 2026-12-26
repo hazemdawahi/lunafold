@@ -150,41 +150,86 @@ describe("part", () => {
     expect(el.textContent).toBe("early");
   });
 
-  it("gives a download that failed to the boundary around it, and tries again when the part is shown anew", async () => {
+  it("gives a download that failed twice to the boundary around it, and tries again when the part is shown anew", async () => {
     vi.spyOn(console, "error").mockImplementation(() => undefined);
-    const el = mount();
-    let attempts = 0;
-    const Flaky = part(
-      async () => {
-        if (++attempts === 1) throw new Error("offline");
-        return { There: () => <b>there</b> };
-      },
-      (m) => m.There,
-      Waiting,
-    );
-    const at = (route: string) => (
-      <>
-        <nav>tabs</nav>
-        <ScreenBoundary resetKey={route}>
-          <Flaky />
-        </ScreenBoundary>
-      </>
-    );
-    render(at("#/files"), el);
-    await settle();
-    expect(el.querySelector('[role="alert"]')!.textContent).toContain("This screen failed to show.");
-    expect(el.querySelector("nav")!.textContent).toBe("tabs");
-    // The same showing does not ask again on its own.
-    render(at("#/files"), el);
-    await settle();
-    expect(attempts).toBe(1);
-    // Another route and the part is shown anew: the download is tried again.
-    render(at("#/files/again"), el);
-    expect(el.querySelector('[role="alert"]')).toBeNull();
-    expect(el.querySelector("i")!.textContent).toBe("waiting");
-    await settle();
-    expect(el.querySelector("b")!.textContent).toBe("there");
-    expect(attempts).toBe(2);
+    vi.useFakeTimers();
+    try {
+      const el = mount();
+      let attempts = 0;
+      const Flaky = part(
+        async () => {
+          if (++attempts <= 2) throw new Error("offline");
+          return { There: () => <b>there</b> };
+        },
+        (m) => m.There,
+        Waiting,
+      );
+      const at = (route: string) => (
+        <>
+          <nav>tabs</nav>
+          <ScreenBoundary resetKey={route}>
+            <Flaky />
+          </ScreenBoundary>
+        </>
+      );
+      render(at("#/files"), el);
+      await vi.advanceTimersByTimeAsync(2000);
+      expect(el.querySelector('[role="alert"]')!.textContent).toContain("This screen failed to show.");
+      expect(el.querySelector("nav")!.textContent).toBe("tabs");
+      // The same showing does not ask again on its own.
+      render(at("#/files"), el);
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect(attempts).toBe(2);
+      // Another route and the part is shown anew: the download is tried again.
+      render(at("#/files/again"), el);
+      expect(el.querySelector('[role="alert"]')).toBeNull();
+      expect(el.querySelector("i")!.textContent).toBe("waiting");
+      await vi.advanceTimersByTimeAsync(0);
+      expect(el.querySelector("b")!.textContent).toBe("there");
+      expect(attempts).toBe(3);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("goes on with a download that a cut broke before the page knew of the cut", async () => {
+    vi.useFakeTimers();
+    try {
+      const el = mount();
+      let attempts = 0;
+      const Cut = part(
+        async () => {
+          if (++attempts <= 3) throw new TypeError("Failed to fetch dynamically imported module");
+          return { There: () => <b>there</b> };
+        },
+        (m) => m.There,
+        Waiting,
+      );
+      app.set({ auth: "signed_in", conn: { kind: "open" } as never });
+      render(
+        <ScreenBoundary resetKey="">
+          <Cut />
+        </ScreenBoundary>,
+        el,
+      );
+      // The link is dead, and its live connection has not said so yet.
+      await vi.advanceTimersByTimeAsync(0);
+      expect(attempts).toBe(1);
+      app.set({ conn: { kind: "waiting" } as never });
+      await vi.advanceTimersByTimeAsync(2000);
+      expect(attempts).toBe(2);
+      // It is back a moment too early: one more that breaks is not the last word either.
+      app.set({ conn: { kind: "open" } as never });
+      await vi.advanceTimersByTimeAsync(2000);
+      expect(attempts).toBe(3);
+      expect(el.querySelector('[role="alert"]')).toBeNull();
+      expect(el.querySelector("i")!.textContent).toBe("waiting");
+      await vi.advanceTimersByTimeAsync(2000);
+      expect(el.querySelector("b")!.textContent).toBe("there");
+    } finally {
+      vi.useRealTimers();
+      app.set({ auth: "unknown", conn: { kind: "idle" } as never });
+    }
   });
 
   it("keeps the stand-in of a download that failed while the hub is away, and goes on by itself when it is back", async () => {

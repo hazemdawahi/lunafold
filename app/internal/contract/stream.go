@@ -610,6 +610,11 @@ type NamespaceSyncStatus struct {
 	LastError        *ErrorBody `json:"lastError"`
 	// Waiting are the first copies that wait for the router; nil when none do.
 	Waiting *SyncWaiting `json:"waiting,omitempty"`
+	// State follows the rule of config.md §3 (D-680); empty from a device of before it. LastSyncAt is the last moment it
+	// was connected and level.
+	State      SyncState `json:"state,omitempty"`
+	LastSyncAt *int64    `json:"lastSyncAt,omitempty"`
+	SyncDetails
 }
 
 // DeviceSyncStatus is the sync part of device.status.

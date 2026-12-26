@@ -1,0 +1,40 @@
+{
+  "v": 1,
+  "type": "device.status",
+  "ts": 1797431405000,
+  "status": {
+    "sync": {
+      "state": "error",
+      "namespaces": [
+        {
+          "namespace": "spc_01m4ct3ve8hmpcbsmmqz5y9jyz",
+          "appliedSeq": 43,
+          "pendingUploads": 3,
+          "pendingDownloads": 0,
+          "lastError": { "code": "insufficient_storage", "message": "the storage budget is used up", "retryable": false },
+          "state": "error",
+          "lastSyncAt": 1797430200000,
+          "oldestPendingAt": 1797430260000,
+          "problems": [
+            { "path": "data/set.bin", "code": "insufficient_storage", "since": 1797430260000, "retryAt": 1797431860000 }
+          ],
+          "problemCount": 1
+        },
+        {
+          "namespace": "agt_claude",
+          "appliedSeq": 118,
+          "pendingUploads": 0,
+          "pendingDownloads": 0,
+          "lastError": null,
+          "state": "idle",
+          "lastSyncAt": 1797431404000
+        }
+      ],
+      "guards": []
+    },
+    "agents": [],
+    "diskFreeBytes": 120000000000,
+    "uptimeS": 86400,
+    "warnings": []
+  }
+}

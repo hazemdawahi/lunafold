@@ -199,3 +199,65 @@ func TestInotifyWatchesWhatIsThere(t *testing.T) {
 		t.Errorf("%d paths and %d folders kept for %d (%v)", len(fw.ids), len(fw.at), want, err)
 	}
 }
+
+// A folder that this user may not read, as the database of a container leaves behind, does not end the watcher, and it is
+// watched once it opens (state.md §8.1, D-689).
+func TestInotifyGoesOnPastAClosedFolder(t *testing.T) {
+	if runtime.GOOS != "linux" || os.Geteuid() == 0 {
+		t.Skip("inotify, for a user who may not read everything")
+	}
+	root := t.TempDir()
+	data, late := filepath.Join(root, "data"), filepath.Join(root, "late")
+	mode := func(dir string, mode fs.FileMode) {
+		t.Helper()
+		if err := os.Chmod(dir, mode); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, dir := range []string{filepath.Join(data, "in"), filepath.Join(root, "web")} {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Cleanup(func() { _, _ = os.Chmod(data, 0o755), os.Chmod(late, 0o755) })
+	mode(data, 0)
+	named := make(chan string, 1000)
+	w, err := startFsnotify(root, nil, func(rels []string, _ bool) {
+		for _, rel := range rels {
+			named <- rel
+		}
+	})
+	if err != nil {
+		t.Fatal("a closed folder ends the watcher: ", err)
+	}
+	defer w.Close()
+	tells := func(rel string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(root, rel), nil, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		for end := time.After(20 * time.Second); ; {
+			select {
+			case got := <-named:
+				if got == rel {
+					return
+				}
+			case <-end:
+				t.Fatal("nobody told of ", rel)
+			}
+		}
+	}
+	tells("web/a.txt")
+	if err := os.Mkdir(late, 0); err != nil { // one that comes closed
+		t.Fatal(err)
+	}
+	tells("web/b.txt")
+	mode(data, 0o755)
+	mode(late, 0o755)
+	eventually(t, 20*time.Second, "both are watched", func() bool {
+		list := w.(*fsnotifyWatcher).w.WatchList()
+		return slices.Contains(list, late) && slices.Contains(list, filepath.Join(data, "in"))
+	})
+	tells("late/c.txt")
+	tells("data/in/d.txt")
+}

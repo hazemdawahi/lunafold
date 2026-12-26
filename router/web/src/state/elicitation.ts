@@ -1,4 +1,4 @@
-import type { AcpElicitationSchema, JsonObject } from "../contract.ts";
+import type { AcpElicitationSchema, ElicitationAnswer, JsonObject } from "../contract.ts";
 
 // Form elicitation (stream.md §10 step 2): fields from `requestedSchema` — string, number, integer, boolean,
 // single-select (`enum`/`oneOf`) and multi-select (`array`). The router validates again (files-api.md §10.8).
@@ -133,6 +133,13 @@ export function parseSchema(schema: AcpElicitationSchema | null | undefined): Pa
     });
   }
   return { fields, unsupported, asksForSecret: fields.some((f) => f.secret) };
+}
+
+/** Whether an answer holds words or numbers that the owner typed, and not only choices of the form: no browser keeps those (contracts/auth.md §9). */
+export function typedIn(form: ParsedForm, answer: ElicitationAnswer): boolean {
+  if (answer.action !== "accept") return false;
+  const typed = (name: string) => !["select", "multiselect", "boolean"].includes(form.fields.find((f) => f.name === name)?.kind ?? "");
+  return form.asksForSecret || Object.keys(answer.content ?? {}).some(typed);
 }
 
 export function initialValues(form: ParsedForm): FormValues {

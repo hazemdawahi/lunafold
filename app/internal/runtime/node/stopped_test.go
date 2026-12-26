@@ -126,6 +126,9 @@ func TestStoppedForGoodEndsEveryAgent(t *testing.T) {
 			if !proc.Exited() {
 				t.Fatal("Run returned while an agent still ran")
 			}
+			if st := n.Status().Router; st.Connected || !st.Stopped || st.LastError == nil || string(st.LastError.Code) != string(c.want) {
+				t.Fatalf("the status says %+v, last error %+v", st, st.LastError)
+			}
 			ss.mu.Lock()
 			early := ss.early
 			ss.mu.Unlock()

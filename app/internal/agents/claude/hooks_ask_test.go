@@ -307,10 +307,12 @@ func TestHookLateAnswerSaysNothing(t *testing.T) {
 	r.call(t, "PermissionRequest", asks[0].in)
 	r.waitStates(t, "running", "awaiting_permission/question")
 	r.h.mu.Lock()
-	ask := r.h.sessions[testSID].ask
+	ask := r.h.sessions[testSID].asks[0]
 	r.h.mu.Unlock()
 	r.call(t, "Interrupt", map[string]any{"source": "user", "reason": "permission_denied"})
-	r.h.answered(testSID, ask, contract.HolderRunning)
+	if r.h.answered(testSID, ask, contract.HolderRunning, true) {
+		t.Fatal("the ask was over with the turn")
+	}
 	r.waitStates(t, "running", "awaiting_permission/question", "idle")
 }
 
@@ -399,22 +401,31 @@ func TestHookAsksWhileTheConnectionIsGone(t *testing.T) {
 	}
 }
 
-// A prompt that was typed without a connection begins a turn that nobody here knows. It can end while the connection is
-// gone once more: the session is idle then, and does not wait, or ring, for a question that is over.
+// A turn can end while the connection is gone, also one that nobody here saw begin, since its prompt never came to this
+// daemon: the session is idle then, and does not wait, or ring, for a question that is over. A prompt that was typed without a
+// connection has a turn all the same, under the lease that only waits (modes.md §5.5).
 func TestHookTurnNobodySawEndsWithoutAConnection(t *testing.T) {
-	r := newHookRig(t)
-	r.h.d.Events = heldBack{r.events, r.oracle}
-	r.call(t, "SessionStart", map[string]any{"source": "startup"})
-	r.req.Err = contract.NewError(contract.CodeUnavailable, "offline")
-	r.call(t, "UserPromptSubmit", map[string]any{"prompt": "go", "source": "user"})
-	r.req.Err = nil
-	r.call(t, "PermissionRequest", asks[0].in)
-	r.waitStates(t, "awaiting_permission/question")
-	r.oracle.Fence(testSID)
-	r.call(t, "Interrupt", map[string]any{"source": "user"})
-	r.waitStates(t, "awaiting_permission/question")
-	r.oracle.Resume(testSID)
-	r.waitStates(t, "awaiting_permission/question", "idle")
+	for name, typed := range map[string]bool{"its prompt never came here": false, "its prompt came without a connection": true} {
+		t.Run(name, func(t *testing.T) {
+			r := newHookRig(t)
+			r.h.d.Events = heldBack{r.events, r.oracle}
+			r.call(t, "SessionStart", map[string]any{"source": "startup"})
+			states := []string{"awaiting_permission/question"}
+			if typed {
+				r.req.Err = contract.NewError(contract.CodeUnavailable, "offline")
+				r.call(t, "UserPromptSubmit", map[string]any{"prompt": "go", "source": "user"})
+				r.req.Err = nil
+				states = []string{"running", "awaiting_permission/question"}
+			}
+			r.call(t, "PermissionRequest", asks[0].in)
+			r.waitStates(t, states...)
+			r.oracle.Fence(testSID)
+			r.call(t, "Interrupt", map[string]any{"source": "user"})
+			r.waitStates(t, states...)
+			r.oracle.Resume(testSID)
+			r.waitStates(t, append(states, "idle")...)
+		})
+	}
 }
 
 // A daemon that is stopped without a connection does not wait for one: what the terminal said last is dropped.
@@ -437,16 +448,24 @@ func TestHookCloseWithoutAConnection(t *testing.T) {
 	r.waitStates(t, "running")
 }
 
-// A permission that waits for the phone is denied when the connection goes (modes.md §5.5, CR-30), and Claude goes on
-// without the tool: the router hears that the session runs, as soon as it can. With a lease that ended nothing is sent.
-func TestHookPermissionDeniedWithoutAConnection(t *testing.T) {
+// A permission that waits for the phone outlives a cut of the connection (modes.md §5.5, D-685): the hook waits on, and the
+// answer that comes after the cut counts. The case "lost" was a denial before that rule: now the hook gives no decision,
+// since nobody refused anything, and with a lease that ended the router hears nothing.
+func TestHookPermissionWaitsWithoutAConnection(t *testing.T) {
 	bash := map[string]any{"tool_name": "Bash", "tool_input": map[string]any{"command": "make"}}
 	for name, c := range map[string]struct {
-		then func(r *hookRig)
-		want []string
+		then   func(r *hookRig)
+		reply  string
+		states []string
 	}{
-		"back again": {func(r *hookRig) { r.oracle.Resume(testSID) }, []string{"running", "awaiting_permission", "running"}},
-		"lost":       {func(r *hookRig) { r.oracle.Lose(testSID) }, []string{"running", "awaiting_permission"}},
+		"back again": {func(r *hookRig) {
+			r.oracle.Resume(testSID)
+			r.relay.answers <- contract.AcpRequestPermissionOutcome(`{"outcome":"selected","optionId":"allow-once"}`)
+		}, allowedInLunafold, []string{"running", "awaiting_permission", "running"}},
+		"lost": {func(r *hookRig) {
+			r.req.Err = contract.NewError(contract.CodeUnavailable, "offline")
+			r.oracle.Lose(testSID)
+		}, "", []string{"running", "awaiting_permission"}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			r := askRig(t, bash)
@@ -456,12 +475,17 @@ func TestHookPermissionDeniedWithoutAConnection(t *testing.T) {
 			waitAsked(t, r.relay)
 			r.waitStates(t, "running", "awaiting_permission")
 			r.oracle.Fence(testSID)
-			if out := <-done; out != deniedInLunafold {
+			r.waitStates(t, "running", "awaiting_permission")
+			select {
+			case out := <-done:
+				t.Fatalf("the hook ended with the connection: %q", out)
+			default:
+			}
+			c.then(r)
+			if out := <-done; out != c.reply {
 				t.Fatalf("reply %q", out)
 			}
-			r.waitStates(t, "running", "awaiting_permission")
-			c.then(r)
-			r.waitStates(t, c.want...)
+			r.waitStates(t, c.states...)
 		})
 	}
 }
@@ -566,5 +590,151 @@ func TestTerminalsOfTheSpaces(t *testing.T) {
 	slices.Sort(want)
 	if !slices.Equal(got, want) {
 		t.Fatalf("terminals %v, want %v", got, want)
+	}
+}
+
+// twoAsks is a terminal whose Claude asks for two commands at once, with the end of each hook.
+func twoAsks(t *testing.T, r *hookRig, first, second map[string]any) (a, b chan string, endA context.CancelFunc) {
+	t.Helper()
+	ask := func(id string, in map[string]any) (chan string, context.CancelFunc) {
+		r.call(t, "PreToolUse", map[string]any{"tool_name": "Bash", "tool_input": in, "tool_use_id": id})
+		ctx, end := context.WithCancel(t.Context())
+		out := make(chan string, 1)
+		go func() {
+			out <- stdout(r.callFrom(t, ctx, "PermissionRequest", map[string]any{"tool_name": "Bash", "tool_input": in}))
+		}()
+		return out, end
+	}
+	a, endA = ask("toolu_A", first)
+	r.waitAskedFor(t, 1)
+	b, _ = ask("toolu_B", second)
+	r.waitAskedFor(t, 2)
+	return a, b, endA
+}
+
+func stillAsks(t *testing.T, which string, hook chan string) {
+	t.Helper()
+	select {
+	case out := <-hook:
+		t.Fatalf("the %s question ended too: %q", which, out)
+	default:
+	}
+}
+
+// Two questions of one session, as of two tools or of a subagent beside its main agent: each is a card of its own and
+// closes alone, by its result in the terminal, by the end of its hook, or by its answer from a viewer. The session runs
+// again only after the last one (modes.md §5.5, D-685). Before, the second took the first off the phone.
+func TestHookTwoQuestionsOfOneTerminalSession(t *testing.T) {
+	deploy, migrate := map[string]any{"command": "make deploy"}, map[string]any{"command": "make migrate"}
+	for name, c := range map[string]struct {
+		end      func(t *testing.T, r *hookRig, endA context.CancelFunc)
+		resolved string
+	}{
+		"its result in the terminal": {func(t *testing.T, r *hookRig, _ context.CancelFunc) {
+			r.transcriptGets(t, toolResult(t, "u2", "toolu_A", "ok", 5))
+		}, "toolu_A:terminal"},
+		"the end of its hook": {func(_ *testing.T, _ *hookRig, endA context.CancelFunc) { endA() }, ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := askRig(t, nil)
+			a, b, endA := twoAsks(t, r, deploy, migrate)
+			r.waitStates(t, "running", "awaiting_permission", "awaiting_permission")
+			stillAsks(t, "first", a)
+			stillAsks(t, "second", b)
+			c.end(t, r, endA)
+			if out := <-a; out != "" {
+				t.Fatalf("reply %q", out)
+			}
+			r.waitStates(t, "running", "awaiting_permission", "awaiting_permission")
+			stillAsks(t, "second", b)
+			if got := r.resolvedAsks(); got != c.resolved { // the engine closes the request of a hook that is gone by itself
+				t.Fatalf("resolved %q", got)
+			}
+			r.relay.answers <- contract.AcpRequestPermissionOutcome(`{"outcome":"selected","optionId":"allow-once"}`)
+			if out := <-b; out != allowedInLunafold {
+				t.Fatalf("reply %q", out)
+			}
+			r.waitStates(t, "running", "awaiting_permission", "awaiting_permission", "running")
+		})
+	}
+	t.Run("the end of the turn", func(t *testing.T) {
+		r := askRig(t, nil)
+		a, b, _ := twoAsks(t, r, deploy, migrate)
+		r.call(t, "Interrupt", map[string]any{"source": "user"})
+		if x, y := <-a, <-b; x != "" || y != "" {
+			t.Fatalf("replies %q and %q", x, y)
+		}
+		r.waitStates(t, "running", "awaiting_permission", "awaiting_permission", "idle")
+	})
+	// The same command twice: the result of the first is not the answer to the second.
+	t.Run("the same command", func(t *testing.T) {
+		r := newHookRig(t)
+		r.call(t, "SessionStart", map[string]any{"source": "startup"})
+		for _, id := range []string{"toolu_0", "toolu_A", "toolu_B"} {
+			r.call(t, "PreToolUse", map[string]any{"tool_name": "Bash", "tool_input": deploy, "tool_use_id": id})
+		}
+		r.transcriptGets(t, toolResult(t, "u0", "toolu_0", "ok", 4)) // it ran before, and nobody was asked
+		var hooks []chan string
+		for n := 1; n <= 2; n++ {
+			out := make(chan string, 1)
+			go func() {
+				out <- stdout(r.call(t, "PermissionRequest", map[string]any{"tool_name": "Bash", "tool_input": deploy}))
+			}()
+			r.waitAskedFor(t, n)
+			hooks = append(hooks, out)
+		}
+		for i, want := range []string{"toolu_A", "toolu_B"} {
+			if got := mustJSON(t, r.relay.toolCall[i])["toolCallId"]; got != want {
+				t.Fatalf("question %d is about %v, want %s", i+1, got, want)
+			}
+		}
+		r.transcriptGets(t, toolResult(t, "u2", "toolu_A", "ok", 5))
+		if out := <-hooks[0]; out != "" {
+			t.Fatalf("reply %q", out)
+		}
+		time.Sleep(12 * r.h.pollEvery)
+		stillAsks(t, "second", hooks[1])
+	})
+	// A question that only the terminal can answer beside a permission: the session says for which the terminal waits.
+	t.Run("a plan beside it", func(t *testing.T) {
+		r := askRig(t, asks[1].in)
+		r.call(t, "PermissionRequest", asks[1].in)
+		done := make(chan string, 1)
+		go func() {
+			done <- stdout(r.call(t, "PermissionRequest", map[string]any{"tool_name": "Bash", "tool_input": deploy}))
+		}()
+		r.waitAskedFor(t, 1)
+		r.waitStates(t, "running", "awaiting_permission/plan", "awaiting_permission/plan")
+		r.transcriptGets(t, toolResult(t, "u2", "toolu_ask", "approved", 5))
+		r.waitStates(t, "running", "awaiting_permission/plan", "awaiting_permission/plan", "awaiting_permission")
+		stillAsks(t, "second", done)
+	})
+}
+
+// Claude Code ends a hook when its terminal took the answer, and also when it waited too long. Its list of live sessions
+// tells which: the session goes on, or the terminal asks alone and the session says so.
+func TestHookThatIsGone(t *testing.T) {
+	bash := map[string]any{"tool_name": "Bash", "tool_input": map[string]any{"command": "make test"}}
+	for status, want := range map[string]string{"busy": "running", "idle": "idle", "waiting": "awaiting_permission/permission"} {
+		t.Run(status, func(t *testing.T) {
+			r := askRig(t, bash)
+			if status != "waiting" {
+				r.h.goneMax = time.Hour
+			}
+			c := startClaude(t, r)
+			c.says(t, r, "waiting")
+			ctx, kill := context.WithCancel(WithHookCaller(t.Context(), HookCaller{PID: c.pid()}))
+			done := make(chan string, 1)
+			go func() { done <- stdout(r.callFrom(t, ctx, "PermissionRequest", bash)) }()
+			waitAsked(t, r.relay)
+			r.waitStates(t, "running", "awaiting_permission")
+			kill()
+			if out := <-done; out != "" {
+				t.Fatalf("reply %q", out)
+			}
+			r.waitStates(t, "running", "awaiting_permission")
+			c.says(t, r, status)
+			r.waitStates(t, "running", "awaiting_permission", want)
+		})
 	}
 }

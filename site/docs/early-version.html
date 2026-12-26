@@ -24,7 +24,7 @@
   <link rel="preload" href="/fonts/InstrumentSans-Variable.woff2" as="font" type="font/woff2" crossorigin>
   <script>document.documentElement.className = 'js';</script>
   <link rel="stylesheet" href="/docs/docs.css?v=d578742273">
-  <script src="/docs/docs.js?v=bfef7a876c" defer></script>
+  <script src="/docs/docs.js?v=c6bd46a636" defer></script>
   <!-- Chrome makes a page ready when the pointer rests on its link or a finger touches it. Elsewhere docs.js fetches it. -->
   <script type="speculationrules">{"prerender":[{"where":{"and":[{"href_matches":"/docs*"},{"not":{"href_matches":"/*.md"}}]},"eagerness":"moderate"}]}</script>
 </head>
@@ -140,8 +140,7 @@ conversations, Claude setup and npm tools come. Sign-ins, <code>.env</code> valu
 <li>On your server, ask Claude to install what the project needs, such as <code>node_modules/</code>. It can&#39;t install system packages.</li>
 <li>Did an older build set up your server? Its next update loses files that aren&#39;t in the web app yet: look there first.</li>
 <li>Two machines committed on one branch? Both stay. Commit your files, then merge a branch like <code>main-from-MacBook-1a2b3c4d</code>.</li>
-<li><code>lunafold status</code> can say <code>idle</code> while files still move, or while it can&#39;t read a subfolder: move that one out. Check a
-file in the web app before you rely on it. Delete a folder only while no other machine changes files in it.</li>
+<li>Delete a folder only while no other machine changes files in it.</li>
 </ul>
 <h2 id="repair-or-remove">Repair or remove <a class="docs-anchor" href="#repair-or-remove" aria-label="Link to this heading">#</a></h2>
 <ul>

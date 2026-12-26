@@ -131,6 +131,15 @@ export class ControlClient {
     return this.call("POST", "/v1/test/network", { online });
   }
 
+  /** `lunafold sync pause` and `resume` (config.md §3); without `forMs` the pause lasts `syncPauseMs`. */
+  pause(forMs?: number): Promise<unknown> {
+    return this.call("POST", "/v1/sync/pause", { spaceId: null, ...(forMs === undefined ? {} : { forMs }) });
+  }
+
+  resume(): Promise<unknown> {
+    return this.call("POST", "/v1/sync/resume", { spaceId: null });
+  }
+
   shutdown(): Promise<unknown> {
     return this.call("POST", "/v1/shutdown", {});
   }

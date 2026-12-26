@@ -98,6 +98,8 @@ export interface MockClient {
   delay(ms: number, only?: { method?: string; path?: string }): Promise<void>;
   /** Nothing reaches the hub, and its socket is gone, until it is turned off again. */
   offline(on: boolean): Promise<void>;
+  /** The hub takes the next requests of this method and path (`*` at its end for the start of one), and its answers never arrive. */
+  lose(l: { method: string; path: string; times?: number }): Promise<void>;
   /** Adds a session of so many records, in turns with steps, diffs, code and pictures, and gives its id. */
   long(events: number): Promise<string>;
   /** A reply in live pieces, then its record, then the end of the turn. */
@@ -162,6 +164,7 @@ function mockClient(request: APIRequestContext, baseURL: string): MockClient {
     warnings: async (codes) => void (await post("warnings", codes ? { codes } : {})),
     delay: async (ms, only = {}) => void (await post("delay", { ms, ...only })),
     offline: async (on) => void (await post("offline", { on })),
+    lose: async (l) => void (await post("lose", l)),
     long: async (events) => ((await post("long", { events })) as { sessionId: string }).sessionId,
     stream: async (sessionId, text, everyMs) => void (await post("stream", { sessionId, text, ...(everyMs ? { everyMs } : {}) })),
   };

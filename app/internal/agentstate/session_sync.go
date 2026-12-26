@@ -180,6 +180,9 @@ func (s *Sync) sendSession(ctx context.Context, sid string, epoch int64, scope s
 			}
 			lazyTotal += info.Size()
 			if scope != scopeFull || (lazyBudget > 0 && lazyBytes+info.Size() > lazyBudget) {
+				if info.Mode().IsRegular() && !sameStat(info, s.st.Files[f.LogicalPath], f.DevicePath) {
+					s.oweLater(ctx, f)
+				}
 				continue // a file that cannot fit the budget is not even read
 			}
 		}
@@ -201,9 +204,6 @@ func (s *Sync) sendSession(ctx context.Context, sid string, epoch int64, scope s
 	if lazyTotal > contract.SessionLazyWarnBytes && !isOlder(ctx) {
 		s.warn(contract.Warning{Code: contract.WarnSessionLarge, Message: "A session's state is large.",
 			Details: map[string]any{"sessionId": sid, "bytes": lazyTotal}})
-	}
-	if !isOlder(ctx) {
-		s.setPending(int64(len(puts)), s.pendingDn)
 	}
 	auto := true
 	err = s.commit(ctx, puts, map[string]int64{sid: epoch}, &contract.CommitOptions{AutoParents: &auto}, "")
@@ -235,9 +235,6 @@ func (s *Sync) sendSession(ctx context.Context, sid string, epoch int64, scope s
 	}
 	if err != nil {
 		return false, err
-	}
-	if !isOlder(ctx) {
-		s.setPending(0, s.pendingDn)
 	}
 	if epoch == 0 {
 		// Only the device whose registration created the session writes before its first lease

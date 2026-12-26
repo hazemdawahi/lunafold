@@ -24,6 +24,8 @@ type hookInput struct {
 	answer     chan json.RawMessage
 	done       chan struct{}
 	once       sync.Once
+	out        bool          // its request was sent, or is on its way; Engine.mu guards it
+	sent       chan struct{} // closed when that sending ended
 }
 
 // toolCallIDOf reads toolCall.toolCallId ("" when the update has none).
@@ -53,6 +55,9 @@ func (e *Engine) RequestLease(ctx context.Context, sid string, kind contract.Run
 	}
 	cancel()
 	if err != nil {
+		if l, ok := e.d.Leases.Lease(sid); ok && l.Kind == contract.RunnerTUI && reason == "tui_prompt" && (ctx.Err() != nil || contract.IsCode(err, contract.CodeUnavailable)) {
+			e.setTerminal(sid, place{}, true) // the reply begins all the same, under the lease that waits for the connection
+		}
 		return contract.Lease{}, err
 	}
 	l := res.Lease
@@ -293,82 +298,122 @@ func (e *Engine) waitTUITurn(l contract.Lease) bool {
 	return ok && cur.Epoch == l.Epoch && cur.Status == contract.LeaseRevoking
 }
 
-// Ask implements contract.PermissionRelay: emit permission.requested {source: tui_hook} and wait
-// for a viewer's answer; a lost, fenced or released lease ends the wait with not_lease_holder.
+// Ask implements contract.PermissionRelay: permission.requested {source: tui_hook} goes out and Ask waits for a viewer's
+// answer. While the lease is only suspended it waits on, and a question asked in that time goes out once the router has
+// confirmed the lease (modes.md §5.5, D-685). At the real end of the lease it fails with not_lease_holder, and with
+// unavailable when this computer goes to sleep or shuts down: the hook then asks for no other lease.
 func (e *Engine) Ask(ctx context.Context, sid string, epoch int64, toolCall contract.AcpToolCallUpdate, options []contract.AcpPermissionOption) (contract.AcpRequestPermissionOutcome, error) {
-	if cur, ok := e.d.Leases.Held(sid); !ok || cur != epoch {
-		return nil, contract.NewError(contract.CodeNotLeaseHolder, "lease not held")
-	}
-	id := contract.NewID(contract.IDPrefixPermissionRequest, e.now())
-	in := &hookInput{id: id, sid: sid, epoch: epoch, toolCallID: toolCallIDOf(toolCall), answer: make(chan json.RawMessage, 1), done: make(chan struct{})}
-	lost := make(chan struct{})
-	var lostOnce sync.Once
-	cancelWatch := e.d.Leases.Watch(func(c contract.LeaseChange) {
-		switch c.Kind {
-		case contract.LeaseChangeLost, contract.LeaseChangeFenced, contract.LeaseChangeReleased:
-			if c.SessionID == sid {
-				lostOnce.Do(func() { close(lost) })
+	in := &hookInput{id: contract.NewID(contract.IDPrefixPermissionRequest, e.now()), sid: sid, epoch: epoch, toolCallID: toolCallIDOf(toolCall),
+		answer: make(chan json.RawMessage, 1), done: make(chan struct{}), sent: make(chan struct{})}
+	changed := make(chan struct{}, 1)
+	defer e.d.Leases.Watch(func(c contract.LeaseChange) {
+		if c.SessionID == sid {
+			select {
+			case changed <- struct{}{}:
+			default:
 			}
 		}
-	})
-	defer cancelWatch()
+	})()
 	e.mu.Lock()
-	e.hookIns[id] = in
+	e.hookIns[in.id] = in
 	e.mu.Unlock()
 	defer func() {
 		e.mu.Lock()
-		delete(e.hookIns, id)
+		delete(e.hookIns, in.id)
 		e.mu.Unlock()
 	}()
 	if options == nil {
 		options = []contract.AcpPermissionOption{}
 	}
-	if err := e.emit(ctx, sid, epoch, e.event(contract.PermissionEventKey(id), &contract.PermissionRequestedData{RequestID: id, ToolCall: toolCall, Options: options, Source: "tui_hook"})); err != nil {
-		return nil, err
-	}
-	select {
-	case ans := <-in.answer:
-		return contract.AcpRequestPermissionOutcome(ans), nil
-	case <-in.done:
-		return nil, context.Canceled
-	case <-lost:
-		e.closeDenied(in)
-		return nil, contract.NewError(contract.CodeNotLeaseHolder, "lease lost while waiting")
-	case <-ctx.Done():
-		// No answer reaches the hook any more: its claude ended it (a "no" or Esc in the terminal does) or it waited
-		// long enough. An open request would go on asking, and ring (push.md §1).
-		if cur, ok := e.d.Leases.Held(sid); ok && cur == epoch {
+	sending, stop := context.WithCancel(ctx)
+	defer stop()
+	refused := make(chan error, 1)
+	for {
+		if l, ok := e.d.Leases.Lease(sid); !ok || l.Epoch != epoch || e.d.Leases.Fenced(sid) {
+			return e.askEnded(in)
+		}
+		if cur, ok := e.d.Leases.Held(sid); ok && cur == epoch && e.goesOut(in) {
+			go func() {
+				defer close(in.sent)
+				if err := e.emit(sending, sid, epoch, e.event(contract.PermissionEventKey(in.id), &contract.PermissionRequestedData{RequestID: in.id, ToolCall: toolCall, Options: options, Source: "tui_hook"})); err != nil {
+					refused <- err
+				}
+			}()
+		}
+		select {
+		case ans := <-in.answer:
+			return contract.AcpRequestPermissionOutcome(ans), nil
+		case <-in.done:
+			return nil, context.Canceled
+		case <-changed:
+		case err := <-refused:
+			if ctx.Err() == nil {
+				return nil, err
+			}
+		case <-ctx.Done():
+			// No answer reaches the hook any more: its claude ended it (a "no" or Esc in the terminal does) or it waited
+			// long enough. An open request would go on asking, and ring (push.md §1).
 			by := contract.ResolvedByTerminal
 			if errors.Is(ctx.Err(), context.DeadlineExceeded) {
 				by = contract.ResolvedByRunner
 			}
-			_ = e.Resolve(sid, in.toolCallID, string(by))
+			if _, held := e.d.Leases.Held(sid); held {
+				_ = e.closeAsk(in, by)
+			} else {
+				go func() { _ = e.closeAsk(in, by) }() // the router hears of it once it has confirmed the lease
+			}
+			return nil, ctx.Err()
 		}
-		e.closeDenied(in)
-		return nil, ctx.Err()
 	}
 }
 
-// closeDenied ends the request of a hook that stopped waiting because the connection went: the hook denied it then
-// (modes.md §5.5, CR-30), and the router, which keeps the lease, would ask on, and ring. It hears of it once it has
-// confirmed the lease. A request whose lease ended closes at the router.
-func (e *Engine) closeDenied(in *hookInput) {
-	if l, ok := e.d.Leases.Lease(in.sid); !ok || l.Epoch != in.epoch || e.d.Leases.Fenced(in.sid) {
-		return
-	}
+// goesOut reports whether the request of in is to be sent now, once.
+func (e *Engine) goesOut(in *hookInput) bool {
 	e.mu.Lock()
-	again := e.answered[in.id]
-	e.answered[in.id] = true
-	e.mu.Unlock()
-	if again {
-		return
+	defer e.mu.Unlock()
+	if _, over := e.answered[in.id]; in.out || over {
+		return false
 	}
-	go func() {
-		ctx, cancel := context.WithTimeout(context.WithoutCancel(e.runCtx()), contract.LeaseTtlMs*time.Millisecond)
-		defer cancel()
-		_ = e.emit(ctx, in.sid, in.epoch, e.event(contract.PermissionResolvedEventKey(in.id), &contract.PermissionResolvedData{
-			RequestID: in.id, Outcome: contract.AcpRequestPermissionOutcome(`{"outcome":"cancelled"}`), By: contract.ResolvedByRunner}))
-	}()
+	in.out = true
+	return true
+}
+
+// askEnded is the result of an Ask whose lease ended. The router closes the request with the lease. An answer that this
+// device took before counts, and it takes none after.
+func (e *Engine) askEnded(in *hookInput) (contract.AcpRequestPermissionOutcome, error) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	delete(e.hookIns, in.id)
+	select {
+	case ans := <-in.answer:
+		return contract.AcpRequestPermissionOutcome(ans), nil
+	default:
+	}
+	if !e.awake {
+		return nil, contract.NewError(contract.CodeUnavailable, "the computer goes to sleep")
+	}
+	return nil, contract.NewError(contract.CodeNotLeaseHolder, "the lease ended while the terminal asked")
+}
+
+// closeAsk ends the request of in, once: its Ask returns, and the router hears of the end after the question. One that
+// never went out needs no end. A viewer's answer that comes now is refused: the terminal may have said the opposite.
+func (e *Engine) closeAsk(in *hookInput, by contract.ResolvedBy) error {
+	e.mu.Lock()
+	_, over := e.answered[in.id]
+	if !over {
+		e.answered[in.id] = contract.NewError(contract.CodeAlreadyResolved, "the terminal's question is over: "+string(by))
+	}
+	out := in.out
+	e.mu.Unlock()
+	in.once.Do(func() { close(in.done) })
+	if over || !out {
+		return nil
+	}
+	<-in.sent // a question that is still on its way goes no further once its Ask returned
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(e.runCtx()), contract.LeaseTtlMs*time.Millisecond)
+	defer cancel()
+	return e.emit(ctx, in.sid, in.epoch, e.event(contract.PermissionResolvedEventKey(in.id), &contract.PermissionResolvedData{
+		RequestID: in.id, Outcome: contract.AcpRequestPermissionOutcome(`{"outcome":"cancelled"}`), By: by}))
 }
 
 // Resolve implements contract.PermissionRelay: the terminal answered first. It resolves the
@@ -379,12 +424,9 @@ func (e *Engine) Resolve(sid, toolCallID, by string) error {
 	e.mu.Lock()
 	var ins []*hookInput
 	for _, h := range e.hookIns {
-		if h.sid == sid && !e.answered[h.id] && (toolCallID == "" || h.toolCallID == toolCallID) {
+		if _, over := e.answered[h.id]; h.sid == sid && !over && (toolCallID == "" || h.toolCallID == toolCallID) {
 			ins = append(ins, h)
 		}
-	}
-	for _, in := range ins {
-		e.answered[in.id] = true
 	}
 	e.mu.Unlock()
 	if len(ins) == 0 {
@@ -393,33 +435,29 @@ func (e *Engine) Resolve(sid, toolCallID, by string) error {
 	if by == "" {
 		by = string(contract.ResolvedByTerminal)
 	}
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(e.runCtx()), time.Minute)
-	defer cancel()
 	var first error
 	for _, in := range ins {
-		in.once.Do(func() { close(in.done) })
-		err := e.emit(ctx, sid, in.epoch, e.event(contract.PermissionResolvedEventKey(in.id), &contract.PermissionResolvedData{
-			RequestID: in.id, Outcome: contract.AcpRequestPermissionOutcome(`{"outcome":"cancelled"}`), By: contract.ResolvedBy(by)}))
-		if first == nil {
+		if err := e.closeAsk(in, contract.ResolvedBy(by)); first == nil {
 			first = err
 		}
 	}
 	return first
 }
 
-// answerHook delivers a viewer answer to a waiting terminal permission prompt.
-func (e *Engine) answerHook(sid string, epoch int64, requestID string, answer []byte) bool {
+// answerHook delivers a viewer's answer to a waiting terminal permission prompt. What it took reaches the hook.
+func (e *Engine) answerHook(sid string, epoch int64, requestID string, answer []byte) error {
 	e.mu.Lock()
+	defer e.mu.Unlock()
+	if told, over := e.answered[requestID]; over {
+		return told
+	}
 	in, ok := e.hookIns[requestID]
-	e.mu.Unlock()
 	if !ok || in.sid != sid || in.epoch != epoch {
-		return false
+		return contract.NewError(contract.CodeUnknownRequest, "no open request "+requestID)
 	}
-	select {
-	case in.answer <- json.RawMessage(answer):
-	default:
-	}
-	return true
+	e.answered[requestID] = nil
+	in.answer <- json.RawMessage(answer) // the first and only one: there is room
+	return nil
 }
 
 // heldMeanwhile is the holderName of a return's stops (agents.md §4.4): "" when this device held the

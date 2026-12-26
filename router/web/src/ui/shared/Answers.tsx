@@ -2,6 +2,8 @@
 // has too: these come with the first card, sheet or page that asks.
 
 import type { ComponentProps, ReactNode } from "react";
+import { RemoteText } from "../../render/remoteText.tsx";
+import { sendingWords } from "../../state/onWay.ts";
 import { ActionButton, type ButtonLook } from "../kit.tsx";
 import { cn } from "@/lib/utils";
 import { type AnswerLook, answerLook } from "./Ask.tsx";
@@ -34,6 +36,11 @@ export function Answers({ className, ...props }: ComponentProps<"div">) {
       {...props}
     />
   );
+}
+
+/** The words on an answer. Remote text; `sending`: it takes long to reach the hub. */
+export function AnswerName({ name, sending = false }: { name: string; sending?: boolean }) {
+  return <RemoteText text={sending ? sendingWords(name) : name} />;
 }
 
 /** One answer: a button that runs it once at a time and says why when it fails (kit.tsx ActionButton). */

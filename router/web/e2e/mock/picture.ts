@@ -1,5 +1,4 @@
 import { D, type Device } from "../../src/contract.ts";
-import type { Reported } from "../../src/state/machineFacts.ts";
 import { asAgent, setAgents, type Write } from "./home.ts";
 import { offerModels } from "./start.ts";
 import type { State } from "./state.ts";
@@ -37,11 +36,11 @@ const GB = 1024 ** 3;
 /** What he can carry, his desktop with a card of its own, and a rented server with a bigger one. */
 function machines(st: State, now: number): { mac: Device; pc: Device; server: Device } {
   const { home: mac, server } = devicesOf(st);
-  const there: Partial<Reported> = { presence: "online", lastSeenAt: now };
+  const there: Partial<Device> = { presence: "online", lastSeenAt: now };
   Object.assign(mac, there, { name: "MacBook Air" });
   const pc: Device = { ...mac, deviceId: PC, name: "My PC", primary: false, os: "linux", arch: "amd64" };
-  Object.assign(pc, { hardware: { cpus: 24, memoryBytes: 64 * GB, gpus: [{ model: "RTX 4090", vramBytes: 24 * GB }] } } satisfies Partial<Reported>);
-  Object.assign(server, there, { name: "gpu-box", os: "linux", arch: "amd64", appVersion: mac.appVersion, hardware: { cpus: 32, memoryBytes: 200 * GB, gpus: [{ model: "H100", vramBytes: 80 * GB }] } } satisfies Partial<Reported>);
+  Object.assign(pc, { hardware: { cpus: 24, memoryBytes: 64 * GB, gpus: [{ model: "RTX 4090", vramBytes: 24 * GB }] } } satisfies Partial<Device>);
+  Object.assign(server, there, { name: "gpu-box", os: "linux", arch: "amd64", appVersion: mac.appVersion, hardware: { cpus: 32, memoryBytes: 200 * GB, gpus: [{ model: "H100", vramBytes: 80 * GB }] } } satisfies Partial<Device>);
   st.devices = [mac, pc, server];
   Object.assign(st.status.machine, { state: "ready", startedAt: now - 130 * MINUTE, lastError: null, retry: null });
   // The hub has the storage that is free without a card.

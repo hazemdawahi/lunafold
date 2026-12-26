@@ -276,6 +276,65 @@ describe("liveness", () => {
     expect(t.sockets).toHaveLength(2);
   });
 
+  it("gives up a socket that does not open after webRequestTimeoutMs, and tries again", () => {
+    const t = setup();
+    t.client.start();
+    t.timers.advance(D.webRequestTimeoutMs - 1);
+    expect([t.sockets.length, t.state().kind]).toEqual([1, "connecting"]);
+    t.timers.advance(1);
+    expect(t.state().kind).toBe("waiting");
+    // Nobody answered: there is nothing to ask about who is signed in.
+    expect(t.counts.probes).toBe(0);
+    t.timers.advance(waitDelay(t));
+    expect(t.sockets).toHaveLength(2);
+    // What the first one says now is nobody's, and one that opens in time stays.
+    t.sockets[0]!.onclose?.({ code: 1006, reason: "" });
+    connect(t);
+    t.timers.advance(D.webRequestTimeoutMs);
+    expect(t.state().kind).toBe("open");
+    expect(t.sockets).toHaveLength(2);
+  });
+
+  it("opens a new socket at once when the network is back while the old one never opens, and leaves a young one alone", () => {
+    const t = setup();
+    t.client.start();
+    t.client.checkHealth();
+    expect(t.sockets).toHaveLength(1);
+    t.timers.advance(5000);
+    t.client.checkHealth();
+    expect(t.sockets).toHaveLength(2);
+    expect(t.sockets[0]!.closed).not.toBeNull();
+    connect(t);
+    expect(t.state().kind).toBe("open");
+  });
+
+  it("hears that the network is back at any moment of a long outage: it tries at once, and its waits start over", async () => {
+    const t = setup({ random: 1 });
+    t.client.start();
+    const fails = async () => {
+      t.socket().serverClose(1006);
+      await flush();
+    };
+    for (let i = 0; i < 6; i++) {
+      await fails();
+      t.timers.advance(waitDelay(t));
+    }
+    const tries = t.sockets.length;
+    // This one fails, and the page asks who is signed in: without a network that can take seconds.
+    t.socket().serverClose(1006);
+    expect(t.state().kind).toBe("connecting");
+    t.client.checkHealth();
+    expect(t.sockets).toHaveLength(tries + 1);
+    await flush();
+    expect(t.state().kind).toBe("connecting");
+    // The browser said so a moment too early.
+    await fails();
+    expect(waitDelay(t)).toBe(D.reconnectBaseMs);
+    t.timers.advance(D.reconnectBaseMs);
+    connect(t);
+    expect([t.state().kind, t.sockets.length]).toEqual(["open", tries + 2]);
+  });
+
   it("stop closes with 1000, fails pending requests and never reconnects", async () => {
     const t = setup();
     t.client.start();

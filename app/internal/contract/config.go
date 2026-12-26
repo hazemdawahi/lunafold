@@ -252,6 +252,35 @@ type DaemonRouterStatus struct {
 	Connected       bool       `json:"connected"`
 	LastConnectedAt *int64     `json:"lastConnectedAt"`
 	LastError       *ErrorBody `json:"lastError"`
+	// Stopped: the connection ended for good, and LastError says why (modes.md §5.5).
+	Stopped bool `json:"stopped,omitempty"`
+}
+
+// SyncPauseReason is why a folder is paused.
+type SyncPauseReason string
+
+const (
+	SyncPauseUser          SyncPauseReason = "user"
+	SyncPauseSpaceTooLarge SyncPauseReason = "space_too_large"
+)
+
+// SyncProblem is an upload that the router refused: this version of the file is only on this device (config.md §3).
+type SyncProblem struct {
+	Path  string    `json:"path"`
+	Code  ErrorCode `json:"code"`
+	Since int64     `json:"since"`
+	// RetryAt is when it is tried again by itself.
+	RetryAt *int64 `json:"retryAt,omitempty"`
+}
+
+// SyncDetails say why a folder is not level, beside its state (config.md §3, D-680). Each is empty when there is nothing
+// to say.
+type SyncDetails struct {
+	OldestPendingAt *int64          `json:"oldestPendingAt,omitempty"` // when the oldest change of PendingUploads was found
+	PausedUntil     *int64          `json:"pausedUntil,omitempty"`     // when the owner's pause ends by itself
+	PausedReason    SyncPauseReason `json:"pausedReason,omitempty"`
+	Problems        []SyncProblem   `json:"problems,omitempty"`     // the oldest SyncProblemsMax
+	ProblemCount    *int64          `json:"problemCount,omitempty"` // all of them
 }
 
 // DaemonSpaceStatus is one space in DaemonStatus.
@@ -264,6 +293,9 @@ type DaemonSpaceStatus struct {
 	LastSyncAt       *int64    `json:"lastSyncAt"`
 	// Waiting are the first copies that wait for the router; nil when none do.
 	Waiting *SyncWaiting `json:"waiting,omitempty"`
+	// LastError is nil when there is none.
+	LastError *ErrorBody `json:"lastError,omitempty"`
+	SyncDetails
 }
 
 // DaemonLease is one lease held by this device.
@@ -283,6 +315,10 @@ type DaemonStatus struct {
 	Spaces   []DaemonSpaceStatus `json:"spaces"`
 	Leases   []DaemonLease       `json:"leases"`
 	Guards   []LocalGuard        `json:"guards"`
+	// Warnings are those of device.status, and AgentFiles the agents' own files, one entry for each agent namespace. Both
+	// are absent from an older daemon.
+	Warnings   []Warning             `json:"warnings,omitzero"`
+	AgentFiles []NamespaceSyncStatus `json:"agentFiles,omitzero"`
 }
 
 // HookReply is the daemon's answer to `lunafold hook <Event>` (config.md §3).
@@ -415,9 +451,15 @@ type FlushResponse struct {
 	Heads map[string]int64 `json:"heads"`
 }
 
-// SpaceScopeRequest is POST /v1/sync/pause, /resume and /rescan: one space, or nil for all.
+// SpaceScopeRequest is POST /v1/sync/resume and /rescan: one space, or nil for all.
 type SpaceScopeRequest struct {
 	SpaceID *string `json:"spaceId"`
+}
+
+// SyncPauseRequest is POST /v1/sync/pause: one space, or nil for all. ForMs nil: SyncPauseMs.
+type SyncPauseRequest struct {
+	SpaceID *string `json:"spaceId"`
+	ForMs   *int64  `json:"forMs,omitempty"`
 }
 
 // GuardRejectRequest is POST /v1/sync/reject on the control socket (config.md §3); the answer is

@@ -65,6 +65,8 @@ export interface Committed {
   ns: string;
   seq: number;
   at: number;
+  /** The changes that it made. */
+  items: number;
   principal: FilesPrincipal;
   result: CommitResult;
   conflicts: { path: string; originalPath: string; deviceName: string; at: number }[];
@@ -415,9 +417,10 @@ export function evaluateCommit(env: CommitEnv, call: CommitCall): Outcome {
     const cacheHook = engine.tree.write(ns, w.staged);
     engine.log.append(ns, { seq, at, writer: p.id, writerName: p.name, message: req.message ?? null, items: plan.items });
     env.db.run(
-      "UPDATE ns SET head_seq = ?, proj_seq = ?, tracked_files = tracked_files + ?, total_bytes = total_bytes + ? WHERE id = ?",
+      "UPDATE ns SET head_seq = ?, proj_seq = ?, changes = changes + ?, tracked_files = tracked_files + ?, total_bytes = total_bytes + ? WHERE id = ?",
       seq,
       seq,
+      plan.items.length,
       plan.filesDelta,
       plan.bytesDelta,
       ns,
@@ -442,7 +445,7 @@ export function evaluateCommit(env: CommitEnv, call: CommitCall): Outcome {
   });
   hook();
   env.quota.record(at);
-  env.committed({ ns, seq, at, principal: p, result, conflicts: plan.conflictEntries });
+  env.committed({ ns, seq, at, items: plan.items.length, principal: p, result, conflicts: plan.conflictEntries });
   return { kind: "done", result };
 }
 

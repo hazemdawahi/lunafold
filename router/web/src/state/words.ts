@@ -31,6 +31,9 @@ export const WORKSPACE = "My workspace";
 /** Over the text of a new session. */
 export const ASK_TO_BUILD = "What would you like to build?";
 
+/** The unlock is the hub's to check. */
+export const NO_HUB = "No connection. Unlocking needs your hub.";
+
 // Sessions
 
 export const SESSION_CHIP = {
@@ -223,6 +226,21 @@ export function sinceWords(at: number, now: number, locale?: string): string {
   return `since ${text}`;
 }
 
+const DAY_MS = 86_400_000;
+
+/** Over the words of a message that never left (state/outbox.ts): "You wrote this on Monday. Send it now?" */
+export function wroteWords(at: number, now: number, locale?: string): string {
+  const [then, today, yesterday] = [new Date(at), new Date(now), new Date(now)];
+  yesterday.setDate(yesterday.getDate() - 1);
+  const when =
+    then.toDateString() === today.toDateString()
+      ? `at ${then.toLocaleTimeString(locale, { timeStyle: "short" })}`
+      : then.toDateString() === yesterday.toDateString()
+        ? "yesterday"
+        : `on ${then.toLocaleDateString(locale, now - at < 6 * DAY_MS ? { weekday: "long" } : { month: "short", day: "numeric" })}`;
+  return `You wrote this ${when}. Send it now?`;
+}
+
 // What an agent asks
 
 const ASKS: Record<string, string> = {
@@ -245,6 +263,7 @@ export function askWords(agent: string, kind: string | null | undefined): string
 /** A wait of more than `webSlowAfterMs` says what is going on (ui/hooks.ts `useSlow`). */
 export const WAIT = {
   hub: "Reaching your hub…",
+  answer: "Your answer is on its way",
   slow: "Your hub is slow to answer.",
   reply: (machine: string | null) => `Waiting for ${machine ?? "a machine"}…`,
   starting: (machine: string | null) => `Starting ${machine ?? "the server"}…`,

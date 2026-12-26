@@ -14,7 +14,7 @@ func (e *engine) holdGuard(conf contract.GuardConfirmation, batch []change) {
 	for _, c := range batch {
 		paths = append(paths, c.path)
 		e.hold(c.path)
-		e.pending = append(e.pending, c)
+		e.putBack(c)
 	}
 	for i, g := range e.meta.Guards {
 		if g.ConfirmationID == conf.ConfirmationID && conf.ConfirmationID != "" {
@@ -103,6 +103,8 @@ func (e *engine) guardResolved(ctx context.Context, msg contract.GuardResolvedMs
 			held[p] = true
 		}
 		e.pending = slices.DeleteFunc(e.pending, func(c change) bool { return held[c.path] }) // the router commits them
+		e.behindNew = true
+		e.paid(g.Paths...)
 		return
 	}
 	for _, p := range g.Paths {

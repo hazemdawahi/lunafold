@@ -1,14 +1,10 @@
-import type { Device, DeviceSyncStatus, Hardware } from "../contract.ts";
+import type { Device } from "../contract.ts";
 import type { Machine } from "./machines.ts";
 
 // What a machine says about itself: one short fact beside its name in a list ("32 CPUs"). All that is known of it stands
-// on its own page (ui/machines/facts.ts). The hub passes on its system, its hardware and its free disk (files-api.md §12);
-// how far its files are is read here as soon as a hub passes that on, too. A machine that has said nothing, or an older
-// hub, leaves the state alone. What a hub says of a server's size and price is not shown: a machine is what it reports.
+// on its own page (ui/machines/facts.ts). The hub passes on its system, its hardware and its free disk (files-api.md §12).
+// How far its files are is in syncWords.ts. A machine that has said nothing, or an older hub, leaves the state alone. What a hub says of a server's size and price is not shown: a machine is what it reports.
 // All of it is text from outside: draw it as remote text.
-
-/** `sync` is of a newer hub. */
-export type Reported = Device & { sync?: DeviceSyncStatus | null };
 
 const GIB = 1024 ** 3;
 /** From here on it is the CPUs that a machine is good for, not its memory. */
@@ -39,8 +35,7 @@ interface Known {
 const cardName = (model: string) => model.replace(/^NVIDIA\s+/i, "").replace(/^GeForce\s+/i, "");
 
 export function knownOf(device: Device | null): Known {
-  const d = device as Reported | null;
-  const h = d?.hardware ?? null;
+  const h = device?.hardware ?? null;
   const gpus = [...(Array.isArray(h?.gpus) ? h.gpus : [])]
     .sort((a, b) => (count(b?.vramBytes) ?? 0) - (count(a?.vramBytes) ?? 0))
     .flatMap((g) => (typeof g?.model === "string" && g.model ? [{ model: cardName(g.model), memory: memoryText(g.vramBytes) }] : []));
@@ -49,7 +44,7 @@ export function knownOf(device: Device | null): Known {
     memory: memoryText(h?.memoryBytes),
     gpus,
     xcode: h?.xcode === true,
-    disk: { free: d?.diskFreeBytes === 0 ? 0 : count(d?.diskFreeBytes), size: count(h?.diskBytes) },
+    disk: { free: device?.diskFreeBytes === 0 ? 0 : count(device?.diskFreeBytes), size: count(h?.diskBytes) },
   };
 }
 

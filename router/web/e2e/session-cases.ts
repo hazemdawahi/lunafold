@@ -469,7 +469,8 @@ export async function aPromptShowsAtOnce(page: Page, mock: MockClient): Promise<
   await expect(mine(page).last()).toHaveText("Write that down for the team", { timeout: 400 });
   await expect(box(page)).toHaveValue("");
   await mine(page).last().evaluate((el) => void ((el as Element & { __sent?: boolean }).__sent = true));
-  await expect(workingLine(page)).toHaveText("Waiting for build-box…", { timeout: 4000 });
+  // The hub does not have it yet: no machine is waited for.
+  await expect(workingLine(page)).toHaveText("Reaching your hub…", { timeout: 4000 });
   await expect(page.getByText("Done: Write that down for the team.")).toBeVisible({ timeout: 10_000 });
   // It is the very element it was when the record came.
   expect(await mine(page).last().evaluate((el) => (el as Element & { __sent?: boolean }).__sent === true)).toBe(true);

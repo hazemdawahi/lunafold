@@ -400,7 +400,9 @@ export async function noticesAtTheirPlace(page: Page, mock: MockClient): Promise
   await mock.warnings();
   await openSignedIn(page, mock, "/#/machines");
   await expect(serverRow(page).locator('[data-slot="warning"]')).toHaveCount(1);
-  await expect(serverRow(page)).toContainText("The name shop/a:b.txt cannot sync. And 8 more.");
+  await expect(serverRow(page)).toContainText("Git is busy in shop, so its changes wait. And 7 more.");
+  // A file that is only there is no notice of the list: its line is among the files, on the machine's page and its project's.
+  await expect(serverRow(page)).not.toContainText("a:b.txt");
   await expect(machineRow(page, "Studio MacBook")).toContainText("Lunafold runs twice on Studio MacBook.");
   // Two of them, a script and a tool that failed, bring the reason in the hub's own words: in the mock these name the code.
   const noCode = async () => expect((await page.getByRole("main").innerText()).replace(/The hub's words for it \((machine_setup_failed|tool_install_failed)\)\./g, "")).not.toMatch(/\b[a-z]+_[a-z_]+\b/);
@@ -411,7 +413,8 @@ export async function noticesAtTheirPlace(page: Page, mock: MockClient): Promise
   const machine = page.locator('[data-slot="machine-page"]');
   const tools = machine.locator('[data-slot="machine-agents"] [data-slot="warning"]');
   await expect(tools).toHaveCount(9);
-  await expect(machine.locator('[data-slot="warning"]')).toHaveCount(9 + 9);
+  await expect(machine.locator('[data-slot="warning"]')).toHaveCount(8 + 9);
+  await expect(machine.locator('[data-slot="lone-file"]')).toHaveCount(1);
   await noCode();
   await noSidewaysScroll(page);
   await readable(page, machine, "a machine's notices");
@@ -799,7 +802,7 @@ export async function sessionsKeepTheirPlaces(page: Page, mock: MockClient): Pro
 /** What a machine reports of its hardware stands beside its name in short, and whole on its page. */
 export async function hardware(page: Page, mock: MockClient): Promise<void> {
   const GIB = 1024 ** 3;
-  await mock.patchDevice("machine", { hardware: { cpus: 32, memoryBytes: 125.6 * GIB, diskBytes: 1800 * GIB, gpus: [{ model: "NVIDIA GeForce RTX 4090", vramBytes: 24 * GIB }] }, diskFreeBytes: 900 * GIB, sync: { state: "syncing", namespaces: [{ pendingUploads: 30, pendingDownloads: 7 }], guards: [] } });
+  await mock.patchDevice("machine", { hardware: { cpus: 32, memoryBytes: 125.6 * GIB, diskBytes: 1800 * GIB, gpus: [{ model: "NVIDIA GeForce RTX 4090", vramBytes: 24 * GIB }] }, diskFreeBytes: 900 * GIB, fileSync: { reportedAt: Date.now(), state: "moving", up: 30, down: 7 } });
   await openSignedIn(page, mock, "/#/machines");
   await expect(serverRow(page)).toContainText("RTX 4090");
   await serverRow(page).getByRole("link", { name: "cloud" }).click();
@@ -807,7 +810,7 @@ export async function hardware(page: Page, mock: MockClient): Promise<void> {
   for (const [name, value] of [["Processor", "32 CPUs"], ["Memory", "128 GB"], ["Graphics", "RTX 4090, 24 GB"], ["Free disk", "900 GB of 1.8 TB"]] as const) {
     await expect(facts.locator("div", { has: page.locator("dt", { hasText: name }) }).locator("dd")).toHaveText(value);
   }
-  await expect(page.locator('[data-slot="machine-card"]')).toContainText("37 changes on the way.");
+  await expect(page.locator('[data-slot="machine-card"]')).toContainText("Sending 30 files, getting 7.");
   await noSidewaysScroll(page);
 }
 

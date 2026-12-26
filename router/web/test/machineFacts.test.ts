@@ -1,15 +1,15 @@
 import { describe, expect, it } from "vitest";
-import type { GpuReport } from "../src/contract.ts";
-import { factOf, hasGpu, type Reported } from "../src/state/machineFacts.ts";
+import type { Device, GpuReport } from "../src/contract.ts";
+import { factOf, hasGpu } from "../src/state/machineFacts.ts";
 import { machinesOf } from "../src/state/machines.ts";
-import { factsOf, syncWords, type Fact } from "../src/ui/machines/facts.ts";
+import { factsOf, type Fact } from "../src/ui/machines/facts.ts";
 import { device, power, serverDevice, status } from "./helpers/hub.ts";
 
 // What a machine says about itself, in short (src/state/machineFacts.ts) and on its page (src/ui/machines/facts.ts):
 // today's hub knows the system of each machine; a newer one passes on what the machine reports.
 
 const GIB = 1024 ** 3;
-const reported = (patch: Partial<Reported>) => device(patch as Partial<Reported>) as Reported;
+const reported = (patch: Partial<Device>) => device(patch as Partial<Device>) as Device;
 const table = (list: readonly Fact[]) => Object.fromEntries(list.map((f) => [f.label, f.value]));
 
 describe("the short fact beside a machine's name", () => {
@@ -54,7 +54,7 @@ describe("the short fact beside a machine's name", () => {
 
   it("a server with a graphics card is told from one without", () => {
     const [, plain] = machinesOf(status());
-    const [, gpu] = machinesOf(status({ devices: [device(), serverDevice({ hardware: { gpus: [{ model: "Tesla T4" }] } } as Partial<Reported>)] }));
+    const [, gpu] = machinesOf(status({ devices: [device(), serverDevice({ hardware: { gpus: [{ model: "Tesla T4" }] } } as Partial<Device>)] }));
     expect([hasGpu(plain!), hasGpu(gpu!)]).toEqual([false, true]);
   });
 });
@@ -79,43 +79,22 @@ describe("all that is known of a machine, for its own page", () => {
 
   it("of a machine that reports its hardware: its processor, memory, graphics and free disk", () => {
     const hardware = { cpus: 32, memoryBytes: 125.6 * GIB, diskBytes: 1800 * GIB, gpus: [{ model: "NVIDIA GeForce RTX 4090", vramBytes: 24 * GIB }] };
-    const [, server] = machinesOf(status({ devices: [device(), serverDevice({ hardware, diskFreeBytes: 900 * GIB } as Partial<Reported>)] }));
+    const [, server] = machinesOf(status({ devices: [device(), serverDevice({ hardware, diskFreeBytes: 900 * GIB } as Partial<Device>)] }));
     expect(table(factsOf(server!))).toMatchObject({ Processor: "32 CPUs", Memory: "128 GB", Graphics: "RTX 4090, 24 GB", "Free disk": "900 GB of 1.8 TB" });
   });
 
   it("of a Mac with Xcode, and of a machine whose disk is full", () => {
-    const [computer] = machinesOf(status({ devices: [device({ hardware: { xcode: true, diskBytes: 1800 * GIB }, diskFreeBytes: 0 } as Partial<Reported>), serverDevice()] }));
+    const [computer] = machinesOf(status({ devices: [device({ hardware: { xcode: true, diskBytes: 1800 * GIB }, diskFreeBytes: 0 } as Partial<Device>), serverDevice()] }));
     expect(table(factsOf(computer!))).toMatchObject({ Xcode: "Installed", "Free disk": "0 B of 1.8 TB" });
   });
 
   it("keeps a place for what the copy of last time does not have", () => {
-    const bare = { ...device(), os: null, arch: null } as unknown as Reported;
-    const [computer, server] = machinesOf(status({ devices: [bare, serverDevice({ os: null, arch: null } as unknown as Partial<Reported>)] }));
+    const bare = { ...device(), os: null, arch: null } as unknown as Device;
+    const [computer, server] = machinesOf(status({ devices: [bare, serverDevice({ os: null, arch: null } as unknown as Partial<Device>)] }));
     const waiting = (m: typeof computer, coming: boolean) => factsOf(m!, coming).filter((f) => f.value === null);
     expect(waiting(computer, true)).toEqual([{ label: "System", value: null }]);
     expect(waiting(server, true)).toEqual([{ label: "System", value: null }]);
     // Once the hub has answered, what is not known takes no place.
     expect(waiting(server, false)).toEqual([]);
-  });
-});
-
-describe("how far a machine's files are", () => {
-  const at = (presence: "online" | "sleeping", sync?: Record<string, unknown>) => {
-    const [computer] = machinesOf(status({ devices: [device({ presence, lastSeenAt: 5, ...(sync ? { sync } : {}) } as Partial<Reported>), serverDevice()] }));
-    return syncWords(computer!);
-  };
-  const namespaces = (up: number, down: number) => [{ pendingUploads: up, pendingDownloads: down }];
-
-  it("says the number of changes on the way once the hub passes it on", () => {
-    expect(at("online", { state: "idle", namespaces: namespaces(0, 0) })).toBe("Has everything");
-    expect(at("online", { state: "syncing", namespaces: namespaces(30, 7) })).toBe("37 changes on the way");
-    expect(at("sleeping", { state: "idle", namespaces: namespaces(1, 0) })).toBe("1 change waits");
-    expect(at("online", { state: "paused", namespaces: [] })).toBe("Sync is paused there");
-    expect(at("online", { state: "guard_pending", namespaces: [] })).toBe("Waits for your answer on Home");
-  });
-
-  it("says only what is certain while the hub does not", () => {
-    expect(at("online")).toBeNull();
-    expect(at("sleeping")).toBe("Gets what changed once it is back");
   });
 });

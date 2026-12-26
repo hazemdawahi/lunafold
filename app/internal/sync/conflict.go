@@ -31,6 +31,7 @@ func (e *engine) noteConflictCopy(copyPath, orig string) {
 	e.meta.ConflictOf[copyPath] = contract.ConflictOf{Path: orig, DeviceName: e.deviceName(), At: e.s.id.now().UnixMilli()}
 	e.metaDirty = true
 	e.markDirty(copyPath)
+	e.owe(copyPath)
 }
 
 // conflictCopyLocal renames local path p to its conflict-copy name, so the remote version can take
@@ -59,6 +60,7 @@ func (e *engine) conflictCopyLocal(p string) (string, error) {
 		return "", err
 	}
 	e.noteConflictCopy(cp, p)
+	e.paid(p)
 	if r := e.recs[p]; r != nil && r.observed() {
 		c := *r
 		c.Local, c.LocalName = localStat{}, ""

@@ -6,6 +6,7 @@ import (
 	"io"
 	"slices"
 	"sync"
+	"time"
 
 	"github.com/hazemdawahi/lunafold/app/internal/contract"
 )
@@ -223,8 +224,11 @@ func (s *Syncer) OnLockChanged(msg contract.LockChangedMsg) {
 	s.lockChanges = append(s.lockChanges, msg)
 }
 
+// SettingsChanged does nothing.
+func (s *Syncer) SettingsChanged() {}
+
 // Pause records ns as paused with reason.
-func (s *Syncer) Pause(ns, reason string) {
+func (s *Syncer) Pause(ns, reason string, _ time.Time) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.paused == nil {

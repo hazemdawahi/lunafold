@@ -253,6 +253,10 @@ app password, admin token and device token created, approved or rotated, raises 
 on the web page). Trusting a folder, a prompt, an answer, a mode, an opened port and the owner's yes raise none: the
 folder's record, the session, the list of ports and the settings show them.
 
+The router takes a step-up's assertion once (§2). The page sends one that got lost on its way again while it is open and
+the ceremony lasts. A `401 unauthorized` to it says only that this assertion does not count, and signs nobody out: the
+page then reads `GET /v1/auth/me`, where a newer `stepUpAt` says that the one before did count (D-687).
+
 **The modes of an added agent** (D-735) have the agent's own names. One of its `phoneModes` asks before every change
 when its profile or the list says so (`asks` is `changes` or `plan`, agent-profiles.md §5, §11.3), and so does each mode
 that a person's own file names (§8 there). Where nothing but its name is known, only the first of `phoneModes` counts as
@@ -604,6 +608,13 @@ lunafold init` on the computer that made the deployment updates it.
   to or opens a blob URL of HTML, SVG, XML or an unknown type (blob documents run in the page's origin).
 - **Links** in rendered markdown: only `https:`, `http:`, `mailto:` and in-app routes; external links get
   `rel="noopener noreferrer"`.
+- **Taps on their way** (D-687): until the router has them, the page keeps in an IndexedDB database of its own the words of
+  a message with the ids of its photos, and the ids of an answer: session, request, and the option or the choices of a
+  form. Never an answer with words or numbers that the owner typed, since any of them can be a password; it is sent as long
+  as its page is open. Never a photo's bytes, a token or the web session's identifier. Each entry belongs to one web
+  session, which alone sends it, and it goes at sign-out, at the router's own `401` and after the time of files-api.md
+  §10.8. A `401` is the router's own only with its error body (files-api.md §3.1): the login page of a network signs nobody
+  out.
 - **Remote strings** (file names, titles, device and app-password names, user agents, lock `owner` XML, dead
   properties, permission and elicitation text, tool titles) are rendered as text with `unicode-bidi: isolate`; bidi
   controls (U+202A–U+202E, U+2066–U+2069) and zero-width characters are shown escaped.
@@ -615,10 +626,10 @@ lunafold init` on the computer that made the deployment updates it.
   away. It shows URL elicitations as text with the host highlighted and never opens them automatically, and warns when
   a form asks for a password or token.
 - **The copy of the last look** (D-412): the page keeps the names, states and times it showed in `localStorage`, to
-  open with them the next time. It never holds the web session's identifier or a token (the cookie is `HttpOnly`,
-  §5), a message, a command, a file or the words of a request. It has at most `webLastLookMaxBytes` and is gone
-  when the web session ends, and after `webLastLookMaxAgeMs` at the latest. Its strings are remote strings, and nothing
-  is allowed because of it.
+  open with them the next time, and of a machine how many files only it had, never their names. It never holds the web
+  session's identifier or a token (the cookie is `HttpOnly`, §5), a message, a command, a file or the words of a
+  request. It has at most `webLastLookMaxBytes` and is gone when the web session ends, and after
+  `webLastLookMaxAgeMs` at the latest. Its strings are remote strings, and nothing is allowed because of it.
 - **SheetJS** (SEC-19): B2 pins `https://cdn.sheetjs.com/xlsx-0.20.3/xlsx-0.20.3.tgz` (or a newer CDN release) with its
   integrity in the lockfile; CI fails when `xlsx` resolves from the npm registry (whose `xlsx` 0.18.5 is affected by
   CVE-2023-30533 and CVE-2024-22363). Parsing runs in a dedicated Web Worker with the caps `sheetInputMaxBytes`,

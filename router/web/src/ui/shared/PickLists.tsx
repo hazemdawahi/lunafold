@@ -8,6 +8,7 @@ import { modelGroups, models, setModel, type ModelGroup } from "../../state/mode
 import { chosenMachine, moveTo, offersFor, startsFor, type MoveOffer } from "../../state/moves.ts";
 import { optimistic } from "../../state/optimistic.ts";
 import { standingNote } from "../../state/agentStates.ts";
+import { behindWords } from "../../state/syncAlert.ts";
 import { usePlacedWarnings } from "../../state/warnings.ts";
 import { warningLine, warningWords } from "../../state/warningWords.ts";
 import { machineChip } from "../../state/words.ts";
@@ -48,7 +49,7 @@ export interface MachineOption {
   line?: string | null;
 }
 
-/** The machines, in the order of every list (state/machines.ts). Each says what it is good at, and its state if it is away. */
+/** The machines, in the order of every list (state/machines.ts). Each says what it is good at, and its state if it is away, with what it missed. */
 export function MachineOptions({ options }: { options: readonly MachineOption[] }) {
   const connects = useConnects();
   return (
@@ -60,7 +61,7 @@ export function MachineOptions({ options }: { options: readonly MachineOption[] 
           icon={machineIcon(m)}
           title={<RemoteText text={m.name} />}
           note={m.fact === null ? null : <RemoteText text={m.fact} />}
-          line={line ? <Sentence text={line} /> : null}
+          line={line || behindWords(m) ? <Sentence text={line || behindWords(m)!} /> : null}
           aside={m.state === "online" ? null : <MachineState m={m} />}
           current={current}
           onPick={pick ?? undefined}

@@ -19,6 +19,7 @@ const (
 	fseUserDropped     = 0x00000002
 	fseKernelDropped   = 0x00000004
 	fseRootChanged     = 0x00000020
+	fseUnmount         = 0x00000080 // of the folder's own disk, or of one below it
 )
 
 // fseventsLatencyS is FSEvents' own coalescing delay; the syncer then debounces with
@@ -63,7 +64,7 @@ func lfFSEventsCallback(handle C.uintptr_t, n C.size_t, paths **C.char, flags *C
 	var rels []string
 	all := false
 	for i := range ps {
-		if uint32(fs[i])&(fseMustScanSubDirs|fseUserDropped|fseKernelDropped|fseRootChanged) != 0 {
+		if uint32(fs[i])&(fseMustScanSubDirs|fseUserDropped|fseKernelDropped|fseRootChanged|fseUnmount) != 0 {
 			all = true
 			continue
 		}

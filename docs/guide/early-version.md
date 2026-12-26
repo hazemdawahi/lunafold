@@ -44,8 +44,7 @@ node setup/dist/cli.js init --dev "$PWD" --folder ~/dev/my-app
 - On your server, ask Claude to install what the project needs, such as `node_modules/`. It can't install system packages.
 - Did an older build set up your server? Its next update loses files that aren't in the web app yet: look there first.
 - Two machines committed on one branch? Both stay. Commit your files, then merge a branch like `main-from-MacBook-1a2b3c4d`.
-- `lunafold status` can say `idle` while files still move, or while it can't read a subfolder: move that one out. Check a
-  file in the web app before you rely on it. Delete a folder only while no other machine changes files in it.
+- Delete a folder only while no other machine changes files in it.
 
 ## Repair or remove
 

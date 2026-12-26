@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"maps"
@@ -390,53 +391,153 @@ func (e *Engine) sendRegistration(ctx context.Context, r contract.SessionRegistr
 
 // ---- device.status and DaemonStatus ----
 
-// statusLoop sends device.status when kicked, every StatusEvery, and when the device's warnings
-// differ from those of the last device.status sent, checked every deviceStatusMinIntervalMs; a
-// machine without a lease every deviceStatusIdleIntervalMs while its sign-ins stay as they are. A
-// warning can come with no kick of its own: A1 raises lease_lost_edits on its goroutine after the
-// lease change kicked, and the kicks of a welcome can find the socket not ready yet (it is ready
-// once OnWelcome returned).
+// statusLoop sends device.status when kicked, every StatusEvery, and when the last one sent is not true any more (reportDue):
+// at once when the file sync says that something changed, else within deviceStatusMinIntervalMs. A machine without a lease
+// has nothing to say in between and reports every deviceStatusIdleIntervalMs. A warning can come with no kick of its own: A1
+// raises lease_lost_edits on its goroutine after the lease change kicked, and the kicks of a welcome can find the socket not
+// ready yet (it is ready once OnWelcome returned).
 func (e *Engine) statusLoop(ctx context.Context) {
 	t := e.d.Clock.NewTicker(e.d.Timing.StatusEvery)
 	defer t.Stop()
 	check := e.d.Clock.NewTicker(time.Duration(contract.DeviceStatusMinIntervalMs) * time.Millisecond)
 	defer check.Stop()
 	for {
+		due := func() bool { return true }
 		select {
 		case <-ctx.Done():
 			return
 		case <-t.C():
-			if !e.statusDue(ctx) {
-				continue
-			}
+			due = func() bool { return e.statusDue(ctx) }
 		case <-e.kickStat:
+		case <-e.kickSync:
+			due = e.reportDue
 		case <-check.C():
-			if !e.warningsUnsent() {
-				continue
-			}
+			due = e.reportDue
 		}
-		e.sendDeviceStatus(ctx)
+		if !due() {
+			continue
+		}
+		e.sendDeviceStatus(ctx, due)
 		go e.sweepHandovers(ctx)
 	}
 }
 
 // statusDue reports whether a tick of StatusEvery sends a device.status. On a machine without a lease most say nothing new
-// (stream.md §7.6, D-612), but nothing else tells of a sign-out there, or of work that waits for room.
+// (stream.md §7.6, D-612), but nothing else tells of a sign-out there.
 func (e *Engine) statusDue(ctx context.Context) bool {
 	if e.d.Role != contract.DeviceMachine || e.d.Leases.Count() > 0 {
-		return true
+		e.mu.Lock()
+		defer e.mu.Unlock()
+		return e.now().Sub(e.lastStat) >= contract.DeviceCountsIntervalMs*time.Millisecond // no second one right after another
 	}
-	signIns, waits := signInKey(e.AgentAuth(ctx)), waits(e.syncStatus())
+	signIns := signInKey(e.AgentAuth(ctx))
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	// Half a tick less, so that a tick that comes a moment early does not wait for the next one.
 	idle := contract.DeviceStatusIdleIntervalMs*time.Millisecond - e.d.Timing.StatusEvery/2
-	return signIns != e.sentAuth || waits != e.sentWaits || e.now().Sub(e.lastStat) >= idle
+	return signIns != e.sentAuth || e.now().Sub(e.lastStat) >= idle
 }
 
-// waits reports whether first copies wait for the router's room or its day.
-func waits(st contract.DeviceSyncStatus) bool {
-	return slices.ContainsFunc(st.Namespaces, func(ns contract.NamespaceSyncStatus) bool { return ns.Waiting != nil })
+// SyncChanged takes the word of the file sync, or of an agent's state sync, that its status changed (SyncDeps.OnStatus). It
+// never blocks.
+func (e *Engine) SyncChanged(string) {
+	select {
+	case e.kickSync <- struct{}{}:
+	default:
+	}
+	e.tellWatchers()
+}
+
+// reportDue reports whether the router should hear now what changed since the last device.status that was sent: news at once,
+// numbers alone at most every deviceCountsIntervalMs (stream.md §7.6, D-683). What did not go out stays due.
+func (e *Engine) reportDue() bool {
+	if e.d.Router.State() != contract.ConnReady {
+		return false
+	}
+	news, counts := e.unsaid()
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return news || counts && e.now().Sub(e.lastStat) >= contract.DeviceCountsIntervalMs*time.Millisecond
+}
+
+// unsaid reports whether there is news since the last device.status that was sent, and whether numbers moved.
+func (e *Engine) unsaid() (news, counts bool) {
+	warn := warningsKey(e.DeviceWarnings())
+	n, c := syncKeys(e.syncStatus())
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return warn != e.sentWarn || n != e.sentNews, c != e.sentCounts
+}
+
+// syncKeys identify what st says: without the numbers that only move, and with them. lastSyncAt is in neither, since it goes
+// on while nothing happens. The position is news once the folder is level at another one, and so is the first file that waits.
+func syncKeys(st contract.DeviceSyncStatus) (news, counts string) {
+	st.Namespaces = slices.Clone(st.Namespaces)
+	key := func(change func(ns *contract.NamespaceSyncStatus)) string {
+		for i := range st.Namespaces {
+			change(&st.Namespaces[i])
+		}
+		b, _ := json.Marshal(st)
+		return string(b)
+	}
+	counts = key(func(ns *contract.NamespaceSyncStatus) { ns.LastSyncAt = nil })
+	news = key(func(ns *contract.NamespaceSyncStatus) {
+		ns.PendingUploads, ns.PendingDownloads, ns.OldestPendingAt = min(ns.PendingUploads, 1), min(ns.PendingDownloads, 1), nil
+		if ns.State != contract.SyncIdle {
+			ns.AppliedSeq = 0
+		}
+		if ns.LastError != nil { // its text can differ with each try
+			ns.LastError = &contract.ErrorBody{Code: ns.LastError.Code}
+		}
+		if ns.Waiting != nil {
+			ns.Waiting = &contract.SyncWaiting{For: ns.Waiting.For, Until: ns.Waiting.Until}
+		}
+	})
+	return news, counts
+}
+
+// onRouterClock moves the times of a report to the router's clock, by which the web app shows them, when the clock here is off
+// by minutes: since when a file waits, when it is tried again, until when a pause lasts. The end of the router's day is its own.
+func onRouterClock(st *contract.DeviceSyncStatus, offset time.Duration) {
+	by := offset.Round(time.Minute).Milliseconds()
+	if by == 0 {
+		return
+	}
+	move := func(at *int64) *int64 {
+		if at == nil {
+			return nil
+		}
+		t := *at + by
+		return &t
+	}
+	for i := range st.Namespaces {
+		ns := &st.Namespaces[i]
+		ns.LastSyncAt, ns.OldestPendingAt, ns.PausedUntil = move(ns.LastSyncAt), move(ns.OldestPendingAt), move(ns.PausedUntil)
+		ns.Problems = slices.Clone(ns.Problems)
+		for j := range ns.Problems {
+			p := &ns.Problems[j]
+			p.Since, p.RetryAt = p.Since+by, move(p.RetryAt)
+		}
+	}
+}
+
+// fitReport keeps a report under the size that the router takes (stream.md §7.6). The names of the refused files go first, the
+// oldest stay, and problemCount still says how many there are.
+func fitReport(st *contract.DeviceRuntimeStatus) {
+	fits := func() bool {
+		b, err := json.Marshal(st)
+		return err != nil || len(b) < contract.EventPayloadMaxBytes-1024 // the rest of the message
+	}
+	for n := contract.SyncProblemsMax; !fits() && n > 0; {
+		n /= 2
+		for i := range st.Sync.Namespaces {
+			ns := &st.Sync.Namespaces[i]
+			ns.Problems = ns.Problems[:min(n, len(ns.Problems))]
+		}
+	}
+	for !fits() && len(st.Warnings) > 0 {
+		st.Warnings = st.Warnings[:len(st.Warnings)/2]
+	}
 }
 
 // signInKey identifies what the agents' sign-ins say, whenever that was looked at.
@@ -447,18 +548,6 @@ func signInKey(agents []contract.AgentAuthStatus) string {
 	}
 	b, _ := json.Marshal(agents)
 	return string(b)
-}
-
-// warningsUnsent reports whether the router is connected and the device's warnings differ from
-// those of the last device.status sent.
-func (e *Engine) warningsUnsent() bool {
-	if e.d.Router.State() != contract.ConnReady {
-		return false
-	}
-	key := warningsKey(e.deviceWarnings())
-	e.mu.Lock()
-	defer e.mu.Unlock()
-	return key != e.sentWarn
 }
 
 // warningsKey identifies a list of warnings whatever their order.
@@ -557,8 +646,8 @@ func (e *Engine) withAgentWarnings(st contract.AgentAuthStatus) contract.AgentAu
 	return st
 }
 
-// deviceWarnings are device.status warnings: this device's own, A1's and A2's (stream.md §7.6).
-func (e *Engine) deviceWarnings() []contract.Warning {
+// DeviceWarnings are device.status warnings: this device's own, A1's and A2's (stream.md §7.6).
+func (e *Engine) DeviceWarnings() []contract.Warning {
 	out := []contract.Warning{}
 	if e.d.Warnings != nil {
 		out = append(out, e.d.Warnings()...)
@@ -638,26 +727,35 @@ func (e *Engine) ClearAuthFailureOf(kind string) {
 	e.mu.Unlock()
 }
 
-// statusGapMargin is kept over deviceStatusMinIntervalMs between two device.status: the router
+// statusGapMargin is kept over deviceStatusMinIntervalMs between two device.status: a router of before D-683
 // drops one it reads sooner than that after the last one it took, and it can read that one late
 // (busy with the welcome it just sent), so two sent exactly that far apart lose the second.
 const statusGapMargin = time.Second
 
-// sendDeviceStatus sends device.status at most every deviceStatusMinIntervalMs plus the margin.
-func (e *Engine) sendDeviceStatus(ctx context.Context) {
-	if e.d.Router.State() != contract.ConnReady {
-		return
-	}
-	minGap := time.Duration(contract.DeviceStatusMinIntervalMs)*time.Millisecond + statusGapMargin
-	e.mu.Lock()
-	wait := e.lastStat.Add(minGap).Sub(e.now())
-	e.mu.Unlock()
-	if wait > 0 {
-		if e.sleep(ctx, wait) != nil {
+// sendDeviceStatus sends device.status at most every deviceStatusMinIntervalMs plus the margin, and none when due says no
+// more: the loop and TellRest can both have something to tell, and the first one tells it all.
+func (e *Engine) sendDeviceStatus(ctx context.Context, due func() bool) {
+	const minGap = contract.DeviceStatusMinIntervalMs*time.Millisecond + statusGapMargin
+	e.statSend.Lock()
+	defer e.statSend.Unlock()
+	for {
+		if e.d.Router.State() != contract.ConnReady || !due() {
+			return
+		}
+		e.mu.Lock()
+		wait := e.lastStat.Add(minGap).Sub(e.now())
+		e.mu.Unlock()
+		if wait <= 0 {
+			break
+		}
+		e.statSend.Unlock()
+		err := e.sleep(ctx, wait)
+		e.statSend.Lock()
+		if err != nil {
 			return
 		}
 	}
-	st := contract.DeviceRuntimeStatus{Agents: e.AgentAuth(ctx), UptimeS: int64(e.now().Sub(e.startedAt).Seconds()), Warnings: e.deviceWarnings()}
+	st := contract.DeviceRuntimeStatus{Agents: e.AgentAuth(ctx), UptimeS: int64(e.now().Sub(e.startedAt).Seconds()), Warnings: e.DeviceWarnings()}
 	st.Sync = e.syncStatus()
 	if e.d.Hardware != nil {
 		st.Hardware = e.d.Hardware()
@@ -682,33 +780,55 @@ func (e *Engine) sendDeviceStatus(ctx context.Context) {
 	}
 	sent := warningsKey(st.Warnings)
 	e.partsStatus(&st)
+	news, counts := syncKeys(st.Sync)
+	if e.d.Offset != nil {
+		if by, ok := e.d.Offset(); ok {
+			onRouterClock(&st.Sync, by)
+		}
+	}
 	st.Warnings = append(st.Warnings, loginWarnings(st.Agents, e.now())...)
+	signIns := signInKey(st.Agents)
+	fitReport(&st)
 	if err := e.d.Router.Send(&contract.DeviceStatusMsg{Status: st}); err == nil {
 		e.mu.Lock()
 		e.lastStat = e.now()
-		e.sentWarn, e.sentAuth, e.sentWaits = sent, signInKey(st.Agents), waits(st.Sync)
+		e.sentWarn, e.sentAuth, e.sentNews, e.sentCounts = sent, signIns, news, counts
 		e.mu.Unlock()
 	}
 }
 
+// syncOrder is the order in which the states of several namespaces count for the device (config.md §3).
+var syncOrder = []contract.SyncState{contract.SyncPausedRootMissing, contract.SyncPaused, contract.SyncGuardPending, contract.SyncError,
+	contract.SyncSyncing, contract.SyncIdle}
+
+// syncStatus passes on what the file sync and the agents' state syncs say of themselves; only they know their state (D-680).
 func (e *Engine) syncStatus() contract.DeviceSyncStatus {
 	out := contract.DeviceSyncStatus{State: contract.SyncIdle, Namespaces: []contract.NamespaceSyncStatus{}, Guards: e.Guards()}
 	if e.d.Syncer != nil {
 		out.Namespaces = append(out.Namespaces, e.d.Syncer.Status()...)
 	}
+	out.Namespaces = append(out.Namespaces, e.AgentFiles()...)
+	first := len(syncOrder) - 1
+	for i := range out.Namespaces {
+		ns := &out.Namespaces[i]
+		ns.State = cmp.Or(ns.State, contract.SyncSyncing) // nobody said that it is level
+		if n := slices.Index(syncOrder, ns.State); n >= 0 {
+			first = min(first, n)
+		}
+	}
+	out.State = syncOrder[first]
+	sort.Slice(out.Namespaces, func(i, j int) bool { return out.Namespaces[i].Namespace < out.Namespaces[j].Namespace })
+	return out
+}
+
+// AgentFiles is what the agents' state syncs say of the agents' own files.
+func (e *Engine) AgentFiles() []contract.NamespaceSyncStatus {
+	out := []contract.NamespaceSyncStatus{}
 	for _, a := range e.Agents() {
 		if a.State != nil {
-			out.Namespaces = append(out.Namespaces, a.State.Status()...)
+			out = append(out, a.State.Status()...)
 		}
 	}
-	for _, ns := range out.Namespaces {
-		if ns.LastError != nil {
-			out.State = contract.SyncError
-		} else if out.State == contract.SyncIdle && moves(ns) {
-			out.State = contract.SyncSyncing
-		}
-	}
-	sort.Slice(out.Namespaces, func(i, j int) bool { return out.Namespaces[i].Namespace < out.Namespaces[j].Namespace })
 	return out
 }
 
@@ -719,7 +839,7 @@ func (e *Engine) Awake() bool {
 	return e.awake
 }
 
-// SpaceStatus maps sync status to DaemonStatus spaces.
+// SpaceStatus maps sync status to DaemonStatus spaces. One that the file sync does not know yet is being looked through.
 func (e *Engine) SpaceStatus() []contract.DaemonSpaceStatus {
 	byNS := map[string]contract.NamespaceSyncStatus{}
 	if e.d.Syncer != nil {
@@ -730,20 +850,9 @@ func (e *Engine) SpaceStatus() []contract.DaemonSpaceStatus {
 	out := []contract.DaemonSpaceStatus{}
 	for _, sp := range e.spaces() {
 		ns := byNS[sp.SpaceID]
-		st := contract.SyncIdle
-		if ns.LastError != nil {
-			st = contract.SyncError
-		} else if moves(ns) {
-			st = contract.SyncSyncing
-		}
-		out = append(out, contract.DaemonSpaceStatus{SpaceID: sp.SpaceID, Path: sp.Path, State: st, PendingUploads: ns.PendingUploads, PendingDownloads: ns.PendingDownloads, Waiting: ns.Waiting})
+		out = append(out, contract.DaemonSpaceStatus{SpaceID: sp.SpaceID, Path: sp.Path, State: cmp.Or(ns.State, contract.SyncSyncing),
+			PendingUploads: ns.PendingUploads, PendingDownloads: ns.PendingDownloads, LastSyncAt: ns.LastSyncAt, Waiting: ns.Waiting,
+			LastError: ns.LastError, SyncDetails: ns.SyncDetails})
 	}
 	return out
-}
-
-// moves reports whether files of ns go up or come down now. While first copies wait for the router's room or its next day,
-// what is left to go up is they, but for the seconds of a live edit: a folder that waits for weeks is not "syncing" all
-// that time (state.md §2.5). PendingUploads counts their folders too, so the two numbers say no more than that.
-func moves(ns contract.NamespaceSyncStatus) bool {
-	return ns.PendingDownloads > 0 || ns.PendingUploads > 0 && ns.Waiting == nil
 }

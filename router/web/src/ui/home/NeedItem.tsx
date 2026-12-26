@@ -4,13 +4,12 @@ import { D, type AcpPermissionOption, type SessionRequest, type SessionSummary }
 import { describeError } from "../../api/errors.ts";
 import { sessionsApi } from "../../api/routes.ts";
 import { stepUpFresh } from "../../auth/stepUp.ts";
-import { unlockName } from "../../auth/unlock.ts";
 import { baseName } from "../../files/paths.ts";
 import { DOT, relativeTime } from "../../lib/format.ts";
 import { escapeRemote, RemoteText } from "../../render/remoteText.tsx";
 import { agentName, agentNext } from "../../state/agents.ts";
 import { askedOf } from "../../state/asked.ts";
-import { answerPermission, answerQuestion, takeRequest, useApproveStepUp } from "../../state/answers.ts";
+import { answerPermission, answerQuestion, answerWith, takeRequest, useApproveStepUp } from "../../state/answers.ts";
 import { app, openNewSession, toast } from "../../state/app.ts";
 import { useWordsComing } from "../../state/details.ts";
 import { HELD_LINE, heldWords } from "../../state/heldWords.ts";
@@ -18,6 +17,7 @@ import { systemWords } from "../../state/joining.ts";
 import { machineOf, type Machine } from "../../state/machines.ts";
 import { offersFor } from "../../state/moves.ts";
 import { useFileOf, type Need } from "../../state/needs.ts";
+import { lateAnswer, lateOption, useOnWay } from "../../state/onWay.ts";
 import { optimistic, patchSession } from "../../state/optimistic.ts";
 import { useProjects } from "../../state/projects.ts";
 import { requestNeedsOwner, sessionTitle } from "../../state/sessions.ts";
@@ -36,11 +36,12 @@ import { href, navigate } from "../router.ts";
 import { TrustAsk } from "../sessions/ValuesLine.tsx";
 import { AnswerChoice, AnswerChoices } from "../shared/AnswerChoices.tsx";
 import { AnswerLink, answerLook } from "../shared/Ask.tsx";
-import { AnswerButton, Answers, AskWords } from "../shared/Answers.tsx";
+import { AnswerButton, AnswerName, Answers, AskWords } from "../shared/Answers.tsx";
 import { Sentence } from "../shared/Lines.tsx";
 import { takeOffer } from "../shared/PickLists.tsx";
 import { RequestWords, useRequest } from "../shared/RequestWords.tsx";
 import { UnlockButton } from "../shared/UnlockButton.tsx";
+import { useUnlockLine } from "../shared/useUnlockLine.ts";
 import { Whose, writer } from "../shared/Whose.tsx";
 import { goOnEverywhere, heldChoice, putBack } from "./guards.ts";
 import { useGhost } from "./ghost.ts";
@@ -172,7 +173,10 @@ function Permission({ id, need, machines }: { id: string; need: Of<"permission">
   const needsUnlock = useApproveStepUp(s);
   const asksUnlock = options.some(needsUnlock) && !stepUpFresh(D.stepUpApproveMaxAgeMs);
   const take = () => takeRequest(s.sessionId, request.requestId);
-  const send = (o: AcpPermissionOption) => answerPermission(s.sessionId, request.requestId, o, s);
+  const send = (o: AcpPermissionOption, went = false) => answerPermission(s.sessionId, request.requestId, o, s, went);
+  const going = useOnWay(request.requestId);
+  const late = lateOption(going);
+  const { line, unlock } = useUnlockLine(asksUnlock && !shown.folded);
   const answered = useAnswered();
   return (
     <Card
@@ -186,7 +190,7 @@ function Permission({ id, need, machines }: { id: string; need: Of<"permission">
         <>
           {own ? <RemoteText className={cn(TEXT, "mt-1.5 block")} text={own} /> : null}
           <RequestWords request={shown} className="mt-2.5" />
-          {asksUnlock && !shown.folded ? <p className="mt-2.5 type-label text-muted-foreground">Allowing asks for {unlockName()}.</p> : null}
+          {line ? <p className="mt-2.5 type-label text-muted-foreground">{line}</p> : null}
         </>
       }
     >
@@ -197,20 +201,20 @@ function Permission({ id, need, machines }: { id: string; need: Of<"permission">
         </AnswerButton>
       ) : null}
       {answersOf(options)
-        .filter((o) => !shown.folded || !o.kind.startsWith("allow"))
+        .filter((o) => (late === null ? !shown.folded || !o.kind.startsWith("allow") : o.optionId === late))
         .map((o) => {
           const look = answerLook(o === main ? "main" : "soft");
           if (!needsUnlock(o)) {
             return (
-              <AnswerButton key={o.optionId} look={o === main ? "main" : "soft"} onClick={() => answered(optimistic(take, () => send(o), "Not answered."))}>
-                <RemoteText text={o.name} />
+              <AnswerButton key={o.optionId} look={o === main ? "main" : "soft"} busy={late !== null} onClick={() => answered(answerWith(take, (went) => send(o, went)))}>
+                <AnswerName name={o.name} sending={late !== null} />
               </AnswerButton>
             );
           }
           // The line over the answers names the unlock: the button needs no key of its own.
           return (
-            <UnlockButton key={o.optionId} {...look} className={cn(look.className, "[&>svg]:hidden")} reason="Allow this action on your computer" maxAgeMs={D.stepUpApproveMaxAgeMs} run={() => send(o).then(take)}>
-              <RemoteText text={o.name} />
+            <UnlockButton key={o.optionId} {...look} className={cn(look.className, "[&>svg]:hidden")} reason="Allow this action on your computer" maxAgeMs={D.stepUpApproveMaxAgeMs} sending={going && late !== null} {...unlock} run={() => send(o).then(take)}>
+              <AnswerName name={o.name} sending={late !== null} />
             </UnlockButton>
           );
         })}
@@ -226,14 +230,14 @@ function Question({ id, need }: { id: string; need: Of<"question"> }) {
   const quick = quickQuestion(request, { linked: true });
   const told = quick?.choices.some((c) => c.note) ?? false;
   const answered = useAnswered();
-  const answer = (field: string, value: string | boolean) =>
+  const answer = (field: string, value: string | boolean, name: string) =>
     answered(
-      optimistic(
+      answerWith(
         () => takeRequest(s.sessionId, request.requestId),
-        () => answerQuestion(s.sessionId, request.requestId, { action: "accept", content: { [field]: value } }),
-        "Not answered.",
+        (went) => answerQuestion(s.sessionId, request.requestId, { action: "accept", content: { [field]: value } }, { went, name }),
       ),
     );
+  const late = lateAnswer(useOnWay(request.requestId));
   const inSession = href(["s", s.sessionId]);
   return (
     <Card
@@ -255,12 +259,14 @@ function Question({ id, need }: { id: string; need: Of<"question"> }) {
     >
       {quick ? (
         quick.choices.map((c) => {
-          const label = <RemoteText text={c.label} />;
-          const run = () => answer(quick.field, c.value);
+          const sending = late?.action === "accept" && late.content[quick.field] === c.value;
+          const label = <AnswerName name={c.label} sending={sending} />;
+          const run = () => answer(quick.field, c.value, c.label);
+          if (late && !sending && !told) return null;
           return told ? (
-            <AnswerChoice key={String(c.value)} label={label} note={c.note ? <RemoteText text={c.note} /> : null} onClick={run} />
+            <AnswerChoice key={String(c.value)} label={label} note={c.note ? <RemoteText text={c.note} /> : null} busy={sending} disabled={late !== null && !sending} onClick={run} />
           ) : (
-            <AnswerButton key={String(c.value)} onClick={run}>
+            <AnswerButton key={String(c.value)} busy={sending} onClick={run}>
               {label}
             </AnswerButton>
           );

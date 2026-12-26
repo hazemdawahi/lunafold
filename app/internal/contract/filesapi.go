@@ -286,7 +286,12 @@ type PromptResponse struct {
 	Position int64        `json:"position"`
 }
 
-// CancelResponse is POST /v1/sessions/{id}/cancel.
+// CancelRequest is POST /v1/sessions/{id}/cancel. With TurnID only that reply is meant (files-api.md §10.7).
+type CancelRequest struct {
+	TurnID string `json:"turnId,omitempty"`
+}
+
+// CancelResponse is its answer.
 type CancelResponse struct {
 	Sent bool `json:"sent"`
 }
@@ -433,6 +438,57 @@ type Device struct {
 	Capabilities []Capability `json:"capabilities,omitzero"`
 	// Restore is what it said in its last device.status (stream.md §7.6).
 	Restore *RestoreReport `json:"restore,omitempty"`
+	// FileSync is how far it is behind and why; nil for a device that never reported and for a removed one.
+	FileSync *DeviceSync `json:"fileSync,omitempty"`
+}
+
+// DeviceSyncState is DeviceSync.State. A reader takes one that it does not know as DeviceUnknown.
+type DeviceSyncState string
+
+const (
+	DeviceInSync        DeviceSyncState = "in_sync"
+	DeviceMoving        DeviceSyncState = "moving"
+	DeviceWaiting       DeviceSyncState = "waiting"
+	DevicePaused        DeviceSyncState = "paused"
+	DeviceError         DeviceSyncState = "error"
+	DeviceFolderMissing DeviceSyncState = "folder_missing"
+	DeviceBehind        DeviceSyncState = "behind"
+	DeviceUnknown       DeviceSyncState = "unknown"
+)
+
+// DeviceSyncProblem is a SyncProblem with its folder.
+type DeviceSyncProblem struct {
+	SpaceID string `json:"spaceId"`
+	SyncProblem
+}
+
+// DeviceAgentFiles are an agent's own files on a device that are not level.
+type DeviceAgentFiles struct {
+	Agent     string          `json:"agent"`
+	State     DeviceSyncState `json:"state"`
+	Up        int64           `json:"up"`
+	Down      int64           `json:"down"`
+	ErrorCode ErrorCode       `json:"errorCode,omitempty"`
+}
+
+// DeviceSync is how far a device is behind and why, worked out by the router (files-api.md §12, D-682).
+type DeviceSync struct {
+	ReportedAt   int64           `json:"reportedAt"`
+	State        DeviceSyncState `json:"state"`
+	Up           int64           `json:"up"`                // changes there that the router lacks
+	Down         int64           `json:"down"`              // changes that the device lacks
+	SpaceID      string          `json:"spaceId,omitempty"` // the folder that State is about
+	OldestUpAt   *int64          `json:"oldestUpAt,omitempty"`
+	BehindSince  *int64          `json:"behindSince,omitempty"` // of the first change that it lacks
+	LastSyncAt   *int64          `json:"lastSyncAt,omitempty"`
+	PausedUntil  *int64          `json:"pausedUntil,omitempty"`
+	PausedReason SyncPauseReason `json:"pausedReason,omitempty"`
+	ErrorCode    ErrorCode       `json:"errorCode,omitempty"`
+	Waiting      *SyncWaiting    `json:"waiting,omitempty"`
+	// Problems have names of files: a device token gets only their count.
+	Problems     []DeviceSyncProblem `json:"problems,omitempty"`
+	ProblemCount *int64              `json:"problemCount,omitempty"`
+	AgentFiles   []DeviceAgentFiles  `json:"agentFiles,omitempty"`
 }
 
 // DevicesResponse is GET /v1/devices.

@@ -9,7 +9,7 @@
     { "$ref": "#/$defs/WrapperLeaseLostEvent" }, { "$ref": "#/$defs/WrapperRestartEvent" }, { "$ref": "#/$defs/WrapperInterruptEvent" },
     { "$ref": "#/$defs/WrapperBannerEvent" }, { "$ref": "#/$defs/WrapperInjectPromptEvent" }, { "$ref": "#/$defs/WrapperStopEvent" },
     { "$ref": "#/$defs/FlushRequest" },
-    { "$ref": "#/$defs/FlushResponse" }, { "$ref": "#/$defs/SpaceScopeRequest" }, { "$ref": "#/$defs/DoctorResponse" },
+    { "$ref": "#/$defs/FlushResponse" }, { "$ref": "#/$defs/SpaceScopeRequest" }, { "$ref": "#/$defs/SyncPauseRequest" }, { "$ref": "#/$defs/DoctorResponse" },
     { "$ref": "#/$defs/LocalSessionsResponse" }, { "$ref": "#/$defs/GuardRejectRequest" },
     { "$ref": "#/$defs/FirstLook" }, { "$ref": "#/$defs/FolderSize" },
     { "$ref": "#/$defs/PortRequest" }
@@ -172,11 +172,13 @@
       "properties": {
         "connected": { "type": "boolean" },
         "lastConnectedAt": { "type": ["integer", "null"], "minimum": 0 },
-        "lastError": { "anyOf": [ { "$ref": "common.json#/$defs/ErrorBody" }, { "type": "null" } ] }
+        "lastError": { "anyOf": [ { "$ref": "common.json#/$defs/ErrorBody" }, { "type": "null" } ] },
+        "stopped": { "const": true, "description": "the connection ended for good; lastError says why (modes.md §5.5). Absent otherwise" }
       },
       "unevaluatedProperties": false
     },
     "DaemonSpaceStatus": {
+      "$ref": "common.json#/$defs/SyncDetails",
       "type": "object",
       "required": ["spaceId", "path", "state", "pendingUploads", "pendingDownloads", "lastSyncAt"],
       "properties": {
@@ -186,7 +188,8 @@
         "pendingUploads": { "$ref": "common.json#/$defs/Count" },
         "pendingDownloads": { "$ref": "common.json#/$defs/Count" },
         "lastSyncAt": { "type": ["integer", "null"], "minimum": 0 },
-        "waiting": { "$ref": "common.json#/$defs/SyncWaiting", "description": "absent when nothing waits" }
+        "waiting": { "$ref": "common.json#/$defs/SyncWaiting", "description": "absent when nothing waits" },
+        "lastError": { "$ref": "common.json#/$defs/ErrorBody", "description": "absent when there is none" }
       },
       "unevaluatedProperties": false
     },
@@ -211,7 +214,9 @@
         "awake": { "type": "boolean" },
         "spaces": { "type": "array", "items": { "$ref": "#/$defs/DaemonSpaceStatus" } },
         "leases": { "type": "array", "items": { "$ref": "#/$defs/DaemonLease" } },
-        "guards": { "type": "array", "items": { "$ref": "#/$defs/LocalGuard" } }
+        "guards": { "type": "array", "items": { "$ref": "#/$defs/LocalGuard" } },
+        "warnings": { "type": "array", "items": { "$ref": "common.json#/$defs/Warning" }, "description": "those of device.status" },
+        "agentFiles": { "type": "array", "items": { "$ref": "stream.json#/$defs/NamespaceSyncStatus" }, "description": "the agents' own files, one entry for each agent namespace" }
       },
       "unevaluatedProperties": false
     },
@@ -320,6 +325,14 @@
     "SpaceScopeRequest": {
       "type": "object", "required": ["spaceId"],
       "properties": { "spaceId": { "anyOf": [ { "$ref": "common.json#/$defs/SpaceId" }, { "type": "null" } ] } },
+      "unevaluatedProperties": false
+    },
+    "SyncPauseRequest": {
+      "type": "object", "required": ["spaceId"],
+      "properties": {
+        "spaceId": { "anyOf": [ { "$ref": "common.json#/$defs/SpaceId" }, { "type": "null" } ] },
+        "forMs": { "type": "integer", "minimum": 1, "maximum": 86400000, "description": "absent: syncPauseMs; at most syncPauseMaxMs" }
+      },
       "unevaluatedProperties": false
     },
     "GuardRejectRequest": {

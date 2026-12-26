@@ -686,7 +686,7 @@ describe("Stop", () => {
       const connect = (): { client: WebSocket; got: Json[] } => {
         const { 0: client, 1: server } = new WebSocketPair();
         const got: Json[] = [];
-        hub.accept(server, { kind: "machine", deviceId: SERVER, wssId: null, instanceId: null, welcomed: true, openedAt: T, lastMsgAt: T, invalid: 0, topics: [], sessions: [], rateStart: T, rateCount: 0, rateStrikes: 0, statusAt: 0 });
+        hub.accept(server, { kind: "machine", deviceId: SERVER, wssId: null, instanceId: null, welcomed: true, openedAt: T, lastMsgAt: T, invalid: 0, topics: [], sessions: [], rateStart: T, rateCount: 0, rateStrikes: 0, statusAt: 0, savedAt: 0 });
         client.accept();
         client.addEventListener("message", (e) => {
           got.push(JSON.parse(e.data as string) as Json);

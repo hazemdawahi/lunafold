@@ -44,6 +44,8 @@ const STEP_PX = 44;
 const FAR_PX = 420;
 /** The most room that stays empty; more than this at once is the keyboard, and the words come back down. */
 const HOLD_MAX_PX = 96;
+/** Farther from the end than this part of the room, a button leads back. */
+const AWAY_PART = 0.6;
 /** So long after its messages first stand there a session still opens: what comes late is at its place at once. */
 const OPENING_MS = 600;
 /** What comes out of a line that was opened may be a download: so long after the tap it is still brought into sight. */
@@ -265,6 +267,13 @@ export function ChatScroll({
     // Under an open file the page is out of sight, or it has no size at all: the place is put back when it has.
     if (!el || !list.current || !inside.current || el.clientHeight === 0) return;
     const s = state.current;
+    // The browser tells of a scroll with the next frame. What comes before that finds the reader where he went, and not at
+    // the newest message. A place that got nearer to the end, or that the browser had to move there, is not his doing.
+    const went = s.top - el.scrollTop;
+    if (!mark.current && s.since >= 0 && went > (performance.now() - s.hand < HAND_MS ? 1 : el.clientHeight / 2) && el.scrollTop < el.scrollHeight - el.clientHeight - 1) {
+      place(el);
+      setAway(gapOf(el) > el.clientHeight * AWAY_PART);
+    }
     const m = mark.current;
     const edge = el.getBoundingClientRect().top;
     const [view, width, content] = [el.clientHeight, el.clientWidth, inside.current.offsetHeight];
@@ -323,7 +332,7 @@ export function ChatScroll({
       if (by >= 1) lower(m, by);
     }
     atEnd(el);
-  }, [glide, bring, lower, hold, put, endOf, gapOf, atEnd]);
+  }, [glide, bring, lower, hold, put, place, endOf, gapOf, atEnd]);
 
   /** The place is put back. Words that a line under the head has moved, the one that says "Offline", slide there. */
   const restore = useCallback(() => {
@@ -374,7 +383,7 @@ export function ChatScroll({
     cancelAnimationFrame(s.glide);
     s.glide = 0;
     place(el);
-    setAway(gap > el.clientHeight * 0.6);
+    setAway(gap > el.clientHeight * AWAY_PART);
     if (gap < 0) setFresh(false);
     if (up && el.scrollTop < el.clientHeight * OLDER_WITHIN && s.hand === now) older.current?.();
   }, [place, restore, gapOf, isThere]);

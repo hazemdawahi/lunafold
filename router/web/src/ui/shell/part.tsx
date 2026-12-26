@@ -14,7 +14,7 @@ export interface Part<P> extends FunctionComponent<P> {
   preload(): Promise<void>;
 }
 
-/** While the hub cannot be reached, a download is tried again after so long. */
+/** A download that broke is tried again after so long. */
 const AGAIN_AFTER_MS = 2000;
 
 /** What each download has brought, for every part that comes with it: a page of a place that is open shows at once. */
@@ -41,14 +41,17 @@ function useTitleHandover(there: boolean): void {
  * `load` is the dynamic import of one file under parts/ (one file is one download); `pick` takes the component out of
  * it; `waiting` stands in its place until it is there, a skeleton of the same shape (shared/Waiting.tsx).
  *
- * A download that failed throws where the part shows, for the error boundary around it (ScreenBoundary.tsx). The next
- * time the part is shown anew (another route and back, the boundary's retry) the download is tried again. While the
- * page knows that the hub cannot be reached it is no failure: `waiting` stays, and the download goes on by itself.
+ * A download that failed twice throws where the part shows, for the error boundary around it (ScreenBoundary.tsx). The
+ * next time the part is shown anew (another route and back, the boundary's retry) the download is tried again. While the
+ * page knows that the hub cannot be reached it is no failure: `waiting` stays, and the download goes on by itself. A cut
+ * breaks a download a moment before the page hears of it, so the first failure is never the last word.
  */
 export function part<M, P extends object>(load: () => Promise<M>, pick: (module: M) => ComponentType<P>, waiting: ComponentType<P>): Part<P> {
   // What the components that show the part read; it changes only when the download ends.
   let state: { component?: ComponentType<P>; error?: unknown } = {};
   let download: Promise<void> | null = null;
+  /** It broke, and the page knew of no reason. */
+  let broke = false;
   const watchers = new Set<() => void>();
   const settle = (next: typeof state) => {
     state = next;
@@ -61,8 +64,10 @@ export function part<M, P extends object>(load: () => Promise<M>, pick: (module:
         settle({ component: pick(m) });
       },
       (error: unknown) => {
-        if (!hubAway()) return settle({ error: error ?? new Error("The part could not be loaded") });
-        // The hub is away, not the part: its stand-in stays, and the download goes on when the hub is back.
+        const away = hubAway();
+        if (broke && !away) return settle({ error: error ?? new Error("The part could not be loaded") });
+        broke = !away;
+        // The hub is away, or may be, and not the part: its stand-in stays, and the download goes on when the hub is back.
         setTimeout(() => {
           download = null;
           if (watchers.size > 0) void start();
@@ -81,6 +86,7 @@ export function part<M, P extends object>(load: () => Promise<M>, pick: (module:
   const Shown = (props: P) => {
     // Shown anew after a failure: forget the failure, so this showing tries again.
     useState(() => {
+      broke = false;
       if (state.error === undefined) return;
       state = {};
       download = null;

@@ -75,6 +75,8 @@ type Sync struct {
 	older      olderState      // older.go
 	made       map[string]made // the files that a step for an older session has ready for filePut (backfill.go)
 	keptOut    map[string]bool // the folders whose project's values are replaced (keepOut)
+	partly     bool            // this pass put a step off, so it does not know of every file (clean)
+	noList     string          // why the adapter made no list the last time: once in the log (generatedPut)
 	// seen are the shared-class files this process has found or written on this device's disk. A
 	// machine takes a recorded file that is missing for a delete only when it is one of them: its
 	// trees can be lost while its records stay (state.md §13.6).
@@ -86,8 +88,9 @@ type Sync struct {
 	mu        sync.Mutex
 	head      int64
 	applied   int64
+	known     int64 // up to here every change is on this device: applied, and its own commits after it
 	lastErr   *contract.ErrorBody
-	pendingUp int64
+	stand     standing // status.go
 	pendingDn int64
 	cfgLeft   int64 // files a running config materialization still has to fetch
 	// The router has no room (noteRoom): until roomAt nothing is stored. roomErr is its refusal.
@@ -304,6 +307,10 @@ func (s *Sync) pass(ctx context.Context, all bool) error {
 	}
 	ctx, cancel := context.WithCancelCause(lfsync.WithRetryLimit(ctx, contract.SyncCallGiveUpMs*time.Millisecond))
 	defer cancel(nil)
+	s.partly = false
+	s.mu.Lock()
+	clear(s.stand.later)
+	s.mu.Unlock()
 	s.setPassEnd(cancel)
 	defer s.setPassEnd(nil)
 	var errs []error
@@ -360,6 +367,7 @@ func (s *Sync) pass(ctx context.Context, all bool) error {
 			return cmp.Or(cmp.Compare(b.UpdatedAt, a.UpdatedAt), cmp.Compare(a.SessionID, b.SessionID))
 		})
 		s.older.list, s.older.unsaved, s.older.folders = older, unsaved, nil
+		s.countUp()
 	}
 	if !all && ctx.Err() == nil && !s.older.runs {
 		if err := s.materializeRecent(ctx, unsaved); err != nil {
@@ -382,7 +390,12 @@ func (s *Sync) pass(ctx context.Context, all bool) error {
 	case errors.Is(context.Cause(ctx), errFlush):
 		return nil // no failure: the next pass does the rest
 	}
-	return s.fail(errors.Join(errs...))
+	if err := errors.Join(errs...); err != nil || !scanFiles {
+		return s.fail(err)
+	}
+	s.clean()
+	s.tell()
+	return nil
 }
 
 // addFolder tells the tokenizer of a session's folder, as it was typed on this device (D-858).
@@ -439,14 +452,15 @@ func (s *Sync) logf() *slog.Logger {
 	return s.log
 }
 
-// fail records err as the namespace's last error (nil clears it) and returns it.
+// fail records err as the namespace's last error and returns it. Without one the last stays: only a pass that looked at
+// every file ends it (clean), so what a router refused does not come and go.
 func (s *Sync) fail(err error) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	defer s.tell()
 	if err == nil {
-		s.lastErr = nil
 		return nil
 	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	var ce *contract.Error
 	if errors.As(err, &ce) {
 		b := ce.Body()
@@ -480,38 +494,11 @@ func (s *Sync) OnHead(ns string, seq int64) {
 		s.head = seq
 	}
 	s.mu.Unlock()
+	s.tell()
 	select {
 	case s.wake <- struct{}{}:
 	default:
 	}
-}
-
-// Status is the namespace state for device.status.
-func (s *Sync) Status() []contract.NamespaceSyncStatus {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	st := contract.NamespaceSyncStatus{Namespace: s.ns, AppliedSeq: s.applied, PendingUploads: s.pendingUp,
-		PendingDownloads: s.pendingDn + s.cfgLeft}
-	if s.lastErr != nil {
-		e := *s.lastErr
-		st.LastError = &e
-	}
-	if w := s.setup.waits; w != nil {
-		c := *w
-		st.Waiting = &c
-	}
-	if w := s.older.waits; w != nil {
-		c := *w
-		if st.Waiting != nil {
-			c = *st.Waiting
-			c.Files, c.Bytes = c.Files+w.Files, c.Bytes+w.Bytes
-		}
-		st.Waiting = &c
-	}
-	if st.Waiting != nil {
-		st.PendingUploads += st.Waiting.Files
-	}
-	return []contract.NamespaceSyncStatus{st}
 }
 
 // Warnings are the current warnings (session_large, conflict_branch, config_files_skipped) for
@@ -537,12 +524,6 @@ func (s *Sync) unlocked(fn func()) {
 	s.work.Unlock()
 	defer s.work.Lock()
 	fn()
-}
-
-func (s *Sync) setCfgLeft(n int64) {
-	s.mu.Lock()
-	s.cfgLeft = n
-	s.mu.Unlock()
 }
 
 func (s *Sync) warn(w contract.Warning) {
@@ -647,10 +628,4 @@ func (s *Sync) spaces() []contract.LocalSpace {
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].SpaceID < out[j].SpaceID })
 	return out
-}
-
-func (s *Sync) setPending(up, down int64) {
-	s.mu.Lock()
-	s.pendingUp, s.pendingDn = up, down
-	s.mu.Unlock()
 }

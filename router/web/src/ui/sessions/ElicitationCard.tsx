@@ -6,14 +6,15 @@ import { escapeRemote, RemoteText } from "../../render/remoteText.tsx";
 import { agentName } from "../../state/agents.ts";
 import { answerHere, answerQuestion, useGiven } from "../../state/answers.ts";
 import { questionWords } from "../../state/chatWords.ts";
-import { buildContent, initialValues, parseSchema, type FieldValue, type FormField, type FormValues, type ParsedForm } from "../../state/elicitation.ts";
+import { buildContent, initialValues, parseSchema, typedIn, type FieldValue, type FormField, type FormValues, type ParsedForm } from "../../state/elicitation.ts";
+import { lateAnswer, useOnWay } from "../../state/onWay.ts";
 import { questionsOf, type AskedQuestion } from "../../state/questions.ts";
 import { nextAsk, useFocusKept } from "../focus.ts";
 import { quickQuestion } from "../home/quick.ts";
 import { useSettled } from "../hooks.ts";
 import { Checkbox, Field, Input, Notice, Select } from "../kit.tsx";
 import { ASK } from "../shared/Ask.tsx";
-import { AnswerButton, Answers, AskWords } from "../shared/Answers.tsx";
+import { AnswerButton, AnswerName, Answers, AskWords } from "../shared/Answers.tsx";
 import { useDisplay } from "./content.tsx";
 import { useHere } from "./context.ts";
 import { ON_ASK, Questions } from "./Questions.tsx";
@@ -160,7 +161,7 @@ function AnsweredEach({ questions, resolved }: { questions: readonly AskedQuesti
   });
 }
 
-function History({ requested, resolved }: { requested: ElicitationRequestedData; resolved: ElicitationResolvedData }) {
+function History({ requested, resolved, sending }: { requested: ElicitationRequestedData; resolved: ElicitationResolvedData; sending: boolean }) {
   const show = useDisplay();
   const { session } = useHere();
   const form = useMemo(() => parseSchema(requested.requestedSchema), [requested.requestedSchema]);
@@ -181,8 +182,10 @@ function History({ requested, resolved }: { requested: ElicitationRequestedData;
           <p>
             {questionWords(resolved, questions !== null)}
             <Values list={answered(form, resolved)} />
+            {sending ? ", sending" : null}
           </p>
         )}
+        {each && sending ? <p>Your answers, sending</p> : null}
       </div>
     </div>
   );
@@ -219,7 +222,8 @@ function Asked({ requested, questions }: { requested: ElicitationRequestedData; 
       <Questions
         questions={questions}
         agent={agentName(session?.agent)}
-        onAnswer={(response) => answerHere(sessionId, { requestId: requested.requestId, response }, () => answerQuestion(sessionId, requested.requestId, response))}
+        late={lateAnswer(useOnWay(requested.requestId))}
+        onAnswer={(response) => answerHere(sessionId, { requestId: requested.requestId, response }, (went) => answerQuestion(sessionId, requested.requestId, response, { went, typed: typedIn(parseSchema(requested.requestedSchema), response) }))}
       />
     </Panel>
   );
@@ -243,9 +247,9 @@ function Form({ requested }: { requested: ElicitationRequestedData }) {
 
   const { requestId } = requested;
   const answer = (response: ElicitationAnswer) =>
-    answerHere(sessionId, { requestId, response }, async () => {
+    answerHere(sessionId, { requestId, response }, async (went) => {
       try {
-        await answerQuestion(sessionId, requestId, response);
+        await answerQuestion(sessionId, requestId, response, { went, typed: typedIn(form, response) });
       } catch (e) {
         if (isApiError(e, "invalid_request")) {
           const { field } = e.details as { field?: unknown };
@@ -255,6 +259,9 @@ function Form({ requested }: { requested: ElicitationRequestedData }) {
       }
     });
 
+  const late = lateAnswer(useOnWay(requestId));
+  /** Its button stays, and says that it is on its way. */
+  const goes = (action: ElicitationAnswer["action"], value?: unknown) => late?.action === action && (late.action !== "accept" || !quick || late.content[quick.field] === value);
   const submit = async () => {
     const built = buildContent(form, values);
     if (built.errors) {
@@ -284,18 +291,25 @@ function Form({ requested }: { requested: ElicitationRequestedData }) {
         {form.unsupported.length ? <p className="type-quiet text-muted-foreground">Some fields cannot be shown here; you can decline.</p> : null}
         <Answers>
           {quick ? (
-            quick.choices.map((c) => (
-              <AnswerButton key={String(c.value)} onClick={() => answer({ action: "accept", content: { [quick.field]: c.value } })}>
-                <RemoteText text={c.label} />
-              </AnswerButton>
-            ))
-          ) : (
-            <AnswerButton look="main" onClick={submit} disabled={form.unsupported.length > 0}>
-              Submit
+            quick.choices
+              .filter((c) => late === null || goes("accept", c.value))
+              .map((c) => (
+                <AnswerButton key={String(c.value)} busy={late !== null} onClick={() => answer({ action: "accept", content: { [quick.field]: c.value } })}>
+                  <AnswerName name={c.label} sending={late !== null} />
+                </AnswerButton>
+              ))
+          ) : late === null || goes("accept") ? (
+            <AnswerButton look="main" busy={late !== null} onClick={submit} disabled={form.unsupported.length > 0}>
+              <AnswerName name="Submit" sending={late !== null} />
             </AnswerButton>
-          )}
-          <AnswerButton onClick={() => answer({ action: "decline" })}>Decline</AnswerButton>
-          <AnswerButton onClick={() => answer({ action: "cancel" })}>Cancel</AnswerButton>
+          ) : null}
+          {(["decline", "cancel"] as const)
+            .filter((action) => late === null || goes(action))
+            .map((action) => (
+              <AnswerButton key={action} busy={late !== null} onClick={() => answer({ action })}>
+                <AnswerName name={action === "decline" ? "Decline" : "Cancel"} sending={late !== null} />
+              </AnswerButton>
+            ))}
         </Answers>
         <p className="type-label text-muted-foreground">Decline says no to the request. Cancel closes it without an answer.</p>
       </form>
@@ -310,11 +324,12 @@ function Open({ requested }: { requested: ElicitationRequestedData }) {
 
 export function ElicitationCard({ requested, resolved }: { requested: ElicitationRequestedData; resolved: ElicitationResolvedData | null }) {
   const given = useGiven<ElicitationResolvedData>(requested.requestId);
+  const going = useOnWay(requested.requestId);
   const card = useFocusKept<HTMLElement>(nextAsk);
   const said = resolved ?? given;
   return (
     <section ref={card} tabIndex={-1} data-slot="question-card" aria-label="Question from the agent" className="min-w-0 outline-hidden">
-      {said ? <History requested={requested} resolved={said} /> : null}
+      {said ? <History requested={requested} resolved={said} sending={!resolved && going?.shown === true} /> : null}
       {/* It opens again with what you chose and wrote when the hub does not take the answer. */}
       {resolved ? null : (
         <div hidden={given !== null}>

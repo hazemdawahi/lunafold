@@ -116,7 +116,7 @@ func commands() map[string]command {
 		"jobs":       {"jobs [--json | read <name> | stop <name>]", runJobs},
 		"mcp":        {"mcp [--not-kept]", runMCP},
 		"tray":       {"tray", runTray},
-		"sync":       {"sync flush|pause|resume|rescan [id] | sync confirm|reject <confirmationId>", runSync},
+		"sync":       {"sync flush|pause|resume|rescan [id] | sync confirm|reject <confirmationId> | sync pause --for 30m", runSync},
 		"devices":    {"devices [revoke <deviceId>]", runDevices},
 		"values":     {"values send [folder] | values trust --ssh [user@]host [--name <container>] | values forget [folder] | values make NAME... [--file <path>]", runValues},
 		"setup":      {"setup [setup options]", runSetup},

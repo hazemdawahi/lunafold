@@ -1,6 +1,5 @@
 import { D, PROTOCOL_VERSION, type DeploymentStatus, type Device, type Hardware, type MachinePower, type MachineStatus, type Project, type SessionSummary, type Space } from "../contract.ts";
 import { app, LAST_LOOK_KEY, mayRemember, whenSignedOut, type AppState } from "./app.ts";
-import type { Reported } from "./machineFacts.ts";
 import { models } from "./models.ts";
 import { needsNow, twoVersions } from "./needs.ts";
 import type { HubProjects } from "./projects.ts";
@@ -46,7 +45,7 @@ const amount = (v: unknown): number | undefined => (typeof v === "number" && Num
  * What a machine reports of itself, for the fact beside its name (machineFacts.ts): it stands there from the start, so no
  * name moves for it. The machine's own words, so what is not as expected is left out, both on the way in and out.
  */
-function reported(from: object): Pick<Reported, "hardware" | "diskFreeBytes"> {
+function reported(from: object): Pick<Device, "hardware" | "diskFreeBytes"> {
   const { hardware: h, diskFreeBytes } = from as { hardware?: Record<string, unknown> | null; diskFreeBytes?: unknown };
   const gpus = (Array.isArray(h?.gpus) ? h.gpus : []) as Array<Record<string, unknown> | null>;
   const hardware: Hardware = {
@@ -77,7 +76,7 @@ export function lastLook(s: AppState, needs: number, seen: Readonly<Record<strin
       status: {
         routerVersion: status.routerVersion,
         mode: status.mode,
-        devices: status.devices.filter((d) => d.revokedAt === null).map((d) => ({ ...pick(d, DEVICE), ...reported(d) })),
+        devices: status.devices.filter((d) => d.revokedAt === null).map((d) => ({ ...pick(d, DEVICE), ...reported(d), lone: d.fileSync && (d.fileSync.problemCount ?? 0) })),
         machine: { ...pick(status.machine, MACHINE), power: status.machine.power && pick(status.machine.power, POWER) },
         spaces: status.spaces.map((x) => pick(x, SPACE)),
       },
@@ -170,8 +169,10 @@ function readStatus(o: Raw, deploymentId: string, savedAt: number): DeploymentSt
     serverTime: savedAt,
     mode,
     devices: items(o.devices).map(
-      (d): Reported => ({
+      (d): Device => ({
         ...reported(d),
+        // Whether it said how far its files are, and how many were only there: the lines have their place before the hub says them again.
+        ...(d.lone === undefined ? {} : { fileSync: { reportedAt: savedAt, state: "unknown", up: 0, down: 0, problemCount: number(d.lone) } }),
         deviceId: id("dev")(d.deviceId),
         kind: code(d.kind) as Device["kind"],
         name: text(d.name, 128),

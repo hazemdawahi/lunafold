@@ -4,6 +4,7 @@ import { readsOnTheGround } from "./home-cases.ts";
 import { contrast } from "./kit-cases.ts";
 import { DEMO_DOC, NS, S_DEMO, S_LONG } from "./mock/ids.ts";
 import {
+  brokenDownload,
   brokenScreen,
   chat,
   fileOverThePage,
@@ -328,6 +329,10 @@ test("laptop: an error thrown by a screen leaves the sidebar and the other scree
   await mock.patchSession(S_DEMO, { queue: [] });
   await sessionLinks(page).filter({ hasText: "Add rate limiting to the API" }).click();
   await expect(permission(page)).toBeVisible();
+});
+
+test("laptop: a screen whose code broke off on its way comes by itself", async ({ page, mock }) => {
+  await brokenDownload(page, mock);
 });
 
 test.describe("tablet", () => {

@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { describeError } from "../../api/errors.ts";
-import { createSignIn, PasskeyCancelled } from "../../auth/passkeys.ts";
-import { completeStepUp, stepUpState } from "../../auth/stepUp.ts";
+import { createSignIn } from "../../auth/passkeys.ts";
+import { completeStepUp, isCancelled, stepUpState } from "../../auth/stepUp.ts";
 import { unlockName } from "../../auth/unlock.ts";
 import { noteStepUp } from "../../state/app.ts";
 import { useStore } from "../../state/store.ts";
@@ -37,7 +37,7 @@ function StepUpBody({ reason }: { reason: string }) {
       noteStepUp(res.stepUpAt);
       completeStepUp(true);
     } catch (e) {
-      setMessage(e instanceof PasskeyCancelled ? "Cancelled. Tap again to confirm." : describeError(e));
+      setMessage(isCancelled(e) ? "Cancelled. Tap again to confirm." : describeError(e));
       signIn.warm();
     } finally {
       setBusy(false);

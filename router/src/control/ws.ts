@@ -11,7 +11,7 @@ import { ownerProof } from "./owner-yes.ts";
 import { takeKeyResult, takeOffState, takeResult } from "./power/checks.ts";
 import { isOwnServer, sendPlans } from "./power/host.ts";
 import { mintEnrollmentCode } from "./routes-auth.ts";
-import { portsMoved, sameAgents, sameReport, takeAgents, takePort, takeReport, type Report } from "./reports.ts";
+import { newsIn, sameAgents, sameReport, takeAgents, takePort, takeReport, takeSync, type Report } from "./reports.ts";
 import { filesCome } from "./sessions/conversation.ts";
 import {
   badMessage,
@@ -71,7 +71,7 @@ export async function upgrade(app: App, request: Request, at: number): Promise<R
     if (viewer && input.origin !== app.origin) throw new FilesError("origin_mismatch", "the Origin header must be the deployment origin");
     const { principal } = await app.auth.resolve(input, at, true);
     let info: SocketInfo;
-    const base = { instanceId: null, welcomed: false, openedAt: at, lastMsgAt: at, invalid: 0, topics: [], sessions: [], rateStart: at, rateCount: 0, rateStrikes: 0, statusAt: 0 };
+    const base = { instanceId: null, welcomed: false, openedAt: at, lastMsgAt: at, invalid: 0, topics: [], sessions: [], rateStart: at, rateCount: 0, rateStrikes: 0, statusAt: 0, savedAt: 0 };
     // auth.md §12: /v1/ws/device and /v1/ws/tunnel are for device tokens, /v1/ws/view for web sessions; other valid credentials → 403.
     if (principal === null) throw new FilesError("unauthorized", "credentials are required", { reason: "missing" });
     if (tunnel) {
@@ -251,12 +251,9 @@ function deviceMessage(app: App, ws: WebSocket, info: SocketInfo, m: Record<stri
       return ack(app, ws, needId(id));
     }
     case "device.status":
-      // A change of the ports counts however soon it comes: a slow network brings statuses together, the server knows only
-      // that it said them, and its next one can be minutes away.
-      if (at - info.statusAt < DEFAULTS.deviceStatusMinIntervalMs && !portsMoved(m["status"], d.report)) return;
-      info.statusAt = at;
-      app.hub.setInfo(ws, info);
-      app.run(() => deviceStatus(app, d, m["status"], at));
+      // Each one counts, however soon it comes (D-683): a slow network brings them together, and the last one is the true one.
+      app.hub.setInfo(ws, info); // the device is there, whatever its connection looked like until now
+      app.run(() => deviceStatus(app, ws, d, m["status"], at));
       return;
     case "lease.request":
       return ack(app, ws, needId(id), app.run(() => onLeaseRequest(ss, c, m, at, (hid) => app.devices.get(hid)?.kind ?? null)));
@@ -376,6 +373,7 @@ function deviceHello(app: App, ws: WebSocket, info: SocketInfo, m: Record<string
     if (isTheMachine(app, d)) app.machine.onRunnerHello(at);
     info.welcomed = true;
     info.instanceId = instanceId;
+    info.savedAt = at;
     app.hub.setInfo(ws, info);
     const heads: Record<string, number> = {};
     for (const n of app.files.namespaces()) heads[n.id] = n.head_seq;
@@ -468,16 +466,29 @@ function setAgents(app: App, d: StoredDevice, said: unknown, at: number): void {
   }
 }
 
-function deviceStatus(app: App, d: StoredDevice, status: unknown, at: number): void {
+function deviceStatus(app: App, ws: WebSocket, d: StoredDevice, status: unknown, at: number): void {
   if (!isRecord(status) || JSON.stringify(status).length > 256 * 1024) return;
-  const { report, agents } = d;
+  const { report, sync, agents } = d;
+  const shown = syncShown(app, d);
   const next = takeReport(status, report, at);
   const same = sameReport(report, next);
   if (!same) d.report = next;
+  const heads = new Map(app.files.namespaces().map((n) => [n.id, n]));
+  d.sync = takeSync(status["sync"], (ns) => heads.get(ns) ?? null, at);
   d.runtime = null;
   d.lastSeenAt = at;
   if (Array.isArray(status["agents"])) setAgents(app, d, status["agents"], at);
-  app.devices.save(d);
+  app.hub.keepReport(d.deviceId, d.sync);
+  const news = sameAgents(agents, d.agents) ? newsIn({ report, sync }, d) : "news";
+  const wait = { news: 0, counts: DEFAULTS.deviceReportSaveIntervalMs, none: DEFAULTS.deviceSeenSaveIntervalMs }[news];
+  const info = app.hub.info(ws)!;
+  // On a day without free rows the report still counts: that its files cannot go up today is what it says (D-504).
+  if (at - info.savedAt >= wait && app.db.note(() => app.devices.save(d))) app.hub.setInfo(ws, { ...info, savedAt: at });
+  // One that counts nothing to fetch and stands behind has missed the word that something came.
+  for (const n of d.sync.namespaces) {
+    const seq = heads.get(n.ns)?.head_seq ?? 0;
+    if (n.applied < seq && n.down === 0) app.hub.send(ws, { type: "sync.head", namespace: n.ns, seq });
+  }
   if (isOwnServer(app, d.deviceId)) app.orders.reported(d.deviceId);
   const said = (r: Report | undefined) => canonicalJson(d.kind === "machine" ? (r?.power?.plan ?? null) : (r?.powers ?? null));
   if (said(report) !== said(next)) {
@@ -487,7 +498,13 @@ function deviceStatus(app: App, d: StoredDevice, status: unknown, at: number): v
   filesCome(app.sessions, d, status["sync"], at);
   app.sessions.evaluateAll(at);
   app.lookAround(at);
-  if (!same || !sameAgents(agents, d.agents)) app.statusChanged();
+  if (!same || !sameAgents(agents, d.agents) || shown !== syncShown(app, d)) app.statusChanged();
+}
+
+/** What a page sees of a device's files, without the times that every report moves. */
+function syncShown(app: App, d: StoredDevice): string {
+  const { reportedAt: _at, lastSyncAt: _level, ...rest } = app.deviceSync(d, true) ?? {};
+  return canonicalJson(rest);
 }
 
 // -- viewers ------------------------------------------------------------------------------------
@@ -510,7 +527,7 @@ function subscribe(app: App, ws: WebSocket, info: SocketInfo, topics: unknown, a
         if (projects !== null) app.hub.send(ws, { type: "projects.changed", spaceId, projects });
       }
       for (const msg of app.sessions.snapshot(at)) app.hub.send(ws, msg);
-    } else if (t === "status") app.hub.send(ws, { type: "status.changed", status: app.status(at) });
+    } else if (t === "status") app.hub.send(ws, { type: "status.changed", status: app.status(at, true) });
     else {
       const ns = t.slice("files:".length);
       app.hub.send(ws, { type: "files.changed", namespace: ns, seq: app.files.nsRow(ns)?.head_seq ?? 0 });
@@ -625,6 +642,7 @@ export function onClose(app: App, ws: WebSocket, at: number): void {
   app.tunnels.closeDevice(info.deviceId, 1001, "going_away");
   const d = app.devices.get(info.deviceId);
   if (d === null) return;
+  app.devices.takeKept(d, info); // the hub may have slept since the last report, and nobody asks a closed connection again
   // The platform can give up a connection hours after the device fell silent (stream.md §3), also one that a newer
   // connection has replaced since: that brings nobody back.
   const seen = Math.max(app.hub.lastSeen(ws), d.lastSeenAt ?? 0);

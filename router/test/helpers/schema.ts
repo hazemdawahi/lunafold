@@ -12,7 +12,7 @@ import type { Json } from "./client.ts";
 const FILES: Record<string, Json> = { "agents.json": agents.$defs, "auth.json": auth.$defs, "common.json": common.$defs, "files-api.json": filesApi.$defs, "push.json": push.$defs, "stream.json": stream.$defs };
 const KNOWN = new Set([
   "$ref", "description", "const", "enum", "anyOf", "allOf", "if", "then", "else", "type", "pattern", "minLength", "maxLength", "minimum", "maximum", "items", "minItems", "maxItems",
-  "uniqueItems", "required", "properties", "propertyNames", "minProperties", "additionalProperties", "unevaluatedProperties",
+  "uniqueItems", "required", "dependentRequired", "properties", "propertyNames", "minProperties", "additionalProperties", "unevaluatedProperties",
 ]);
 
 /** What of `v` does not fit; a `$ref` without a file is in `file`. */
@@ -45,6 +45,7 @@ function problems(v: Json, s: Json, at: string, file: string): string[] {
   }
   if (type === "object") {
     for (const k of s.required ?? []) if (!(k in v)) bad(`has no ${k}`);
+    for (const [k, with_] of Object.entries<string[]>(s.dependentRequired ?? {})) if (k in v) for (const other of with_) if (!(other in v)) bad(`has ${k} without ${other}`);
     if (Object.keys(v).length < (s.minProperties ?? 0)) bad("is empty");
     for (const [k, x] of Object.entries(v)) {
       if (s.propertyNames !== undefined) out.push(...problems(k as unknown as Json, s.propertyNames, `${at} "${k}"`, file));

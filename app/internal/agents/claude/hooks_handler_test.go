@@ -32,24 +32,42 @@ func (g *grantingRequester) RequestLease(ctx context.Context, sid string, kind c
 	return l, err
 }
 
-// recordingRelay records asks and answers outcome, or waits for ctx when outcome is nil.
+// recordingRelay records asks and answers outcome. When outcome is nil it waits for ctx or, like the engine, for the real
+// end of the lease: one that is only suspended keeps it waiting.
 type recordingRelay struct {
+	oracle   *fakes.Leases
 	mu       sync.Mutex
 	outcome  contract.AcpRequestPermissionOutcome
+	answers  chan contract.AcpRequestPermissionOutcome // one for a question that waits
 	toolCall []json.RawMessage
 	options  [][]contract.AcpPermissionOption
 	resolved []string
 }
 
 func (r *recordingRelay) Ask(ctx context.Context, sid string, epoch int64, tc contract.AcpToolCallUpdate, opts []contract.AcpPermissionOption) (contract.AcpRequestPermissionOutcome, error) {
+	ended := make(chan struct{}, 1)
+	defer r.oracle.Watch(func(c contract.LeaseChange) {
+		if c.SessionID == sid && (c.Kind == contract.LeaseChangeLost || c.Kind == contract.LeaseChangeReleased) {
+			select {
+			case ended <- struct{}{}:
+			default:
+			}
+		}
+	})()
 	r.mu.Lock()
 	r.toolCall = append(r.toolCall, tc)
 	r.options = append(r.options, opts)
 	out := r.outcome
 	r.mu.Unlock()
 	if out == nil {
-		<-ctx.Done()
-		return nil, ctx.Err()
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case out := <-r.answers:
+			return out, nil
+		case <-ended:
+			return nil, contract.NewError(contract.CodeNotLeaseHolder, "the lease ended")
+		}
 	}
 	return out, nil
 }
@@ -77,8 +95,9 @@ type hookRig struct {
 func newHookRig(t *testing.T) *hookRig {
 	t.Helper()
 	e := newEnv(t, contract.DeviceLaptop, nil)
-	r := &hookRig{e: e, oracle: fakes.NewLeases(nil), events: fakes.NewEvents("dev_l"), relay: &recordingRelay{},
+	r := &hookRig{e: e, oracle: fakes.NewLeases(nil), events: fakes.NewEvents("dev_l"), relay: &recordingRelay{answers: make(chan contract.AcpRequestPermissionOutcome)},
 		router: fakes.NewRouter()}
+	r.relay.oracle = r.oracle
 	r.transcript = e.writeTranscript(t, testSID, e.space, userPrompt(t, "u1", e.space, "first prompt", 0),
 		assistant(t, "a1", "msg_1", 1, "end_turn", textBlk("ok")))
 	r.req = &grantingRequester{LeaseRequester: &fakes.LeaseRequester{Grant: contract.Lease{Epoch: 1,
@@ -458,11 +477,17 @@ func TestHookIgnoresMalformedAndUnmanaged(t *testing.T) {
 // waitAsked waits until the relay has an ask, which is watched for the terminal's answer by then.
 func (r *hookRig) waitAsked(t *testing.T) {
 	t.Helper()
+	r.waitAskedFor(t, 1)
+}
+
+// waitAskedFor waits until the relay got n questions.
+func (r *hookRig) waitAskedFor(t *testing.T, n int) {
+	t.Helper()
 	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(time.Millisecond) {
 		r.relay.mu.Lock()
 		asked := len(r.relay.toolCall)
 		r.relay.mu.Unlock()
-		if asked > 0 {
+		if asked >= n {
 			return
 		}
 		if time.Now().After(deadline) {

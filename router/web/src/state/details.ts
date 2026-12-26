@@ -3,6 +3,7 @@ import type { SessionDetail } from "../contract.ts";
 import { sessionsApi } from "../api/routes.ts";
 import { app, whenSignedOut } from "./app.ts";
 import { noteModel } from "./models.ts";
+import { withoutAnsweredIn } from "./onWay.ts";
 import { createStore, useStore } from "./store.ts";
 
 // What a session that is not open asks for: its requests are only in its detail, so Home asks for the details of the
@@ -37,7 +38,7 @@ export async function loadOpenRequests(ids: readonly string[]): Promise<void> {
       if ((have && have.updatedAt >= wanted) || asked.get(id) === wanted) return;
       asked.set(id, wanted);
       try {
-        const detail = await sessionsApi.get(id);
+        const detail = withoutAnsweredIn(await sessionsApi.get(id));
         noteModel(detail);
         openRequests.set((s) => ({ byId: { ...s.byId, [id]: detail }, without: Object.fromEntries(Object.entries(s.without).filter(([x]) => x !== id)) }));
       } catch {

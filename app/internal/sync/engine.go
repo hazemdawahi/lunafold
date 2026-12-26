@@ -85,6 +85,7 @@ type engine struct {
 	// paths whose changes wait until one of them can be read (true: a new version, which a handoff names).
 	inUse  map[string]heldFile
 	heldUp map[string]bool
+	shut   map[string]bool // the folders that this user may not look into (leaveShut)
 	// former are the records dropped or replaced lately (keepFormer), and dirtyFormer those to store or to delete;
 	// scans counts the full scans begun, seen the records made for another inode than the one before (record.since).
 	former      map[string]formerRecord
@@ -159,6 +160,7 @@ type engine struct {
 	putOffN  int64
 
 	firstCopies
+	truth
 
 	downloaded atomic.Int64
 
@@ -198,11 +200,14 @@ func newEngine(s *Syncer, ns, root string) *engine {
 		recs: map[string]*record{}, dirtyRecs: map[string]bool{}, blocked: map[string]blockedLock{},
 		owners: map[string]*ownerLock{}, refused: map[string]refusal{}, onlyAdds: map[string]lookedAt{}, deferred: map[string]applyItem{},
 		gitWait: map[string]time.Time{}, refetch: map[string]bool{}, urgent: map[string]bool{}, urgentLater: map[string]bool{},
-		noSpace: map[string]bool{}, inUse: map[string]heldFile{}, heldUp: map[string]bool{}, unreadRules: map[string]string{}, former: map[string]formerRecord{}, dirtyFormer: map[string]bool{}, packed: map[string]packedFile{},
+		noSpace: map[string]bool{}, inUse: map[string]heldFile{}, heldUp: map[string]bool{}, shut: map[string]bool{}, unreadRules: map[string]string{}, former: map[string]formerRecord{}, dirtyFormer: map[string]bool{}, packed: map[string]packedFile{},
 		wakeCh: make(chan struct{}, 1), done: make(chan struct{}), dirty: map[string]bool{}, wentAt: map[string]time.Time{}, settledLosses: map[lossKey]bool{},
 		appliedCh: make(chan struct{}), unsent: map[string]contract.UnsentFile{}, volumes: mountsBelow}
 	e.st.warnings, e.gitOwn = map[string]contract.Warning{}, map[string]*gitOwn{}
 	e.firsts, e.told, e.there = map[waitKey]waitChange{}, map[string]bool{}, map[string]bool{}
+	e.firstSums = map[string]firstSum{}
+	e.owed, e.refusals, e.unreadOwed, e.lossCopies = map[string]*owedChange{}, map[string]*refusedUpload{}, map[string]bool{}, map[string][]string{}
+	e.online = s.deps.Router.State() == contract.ConnReady
 	e.upRules = &ruleView{e: e, own: true}
 	e.downRules = &ruleView{e: e}
 	e.left, e.busy, e.wentUp = map[string]bool{}, map[string]bool{}, map[string]time.Time{}
@@ -295,6 +300,9 @@ func (e *engine) run(ctx context.Context, ready chan<- struct{}) {
 	e.runCtx = ctx
 	e.init()
 	close(ready)
+	e.mu.Lock()
+	e.telling = true
+	e.mu.Unlock()
 	timer := e.clock().NewTimer(time.Hour)
 	defer timer.Stop()
 	for {
@@ -345,8 +353,9 @@ func (e *engine) init() {
 		head = max(head, w.Heads[e.ns])
 	}
 	e.mu.Lock()
-	e.applied, e.head = meta.Applied, head
+	e.applied, e.head, e.known, e.st.lastSyncAt = meta.Applied, head, meta.Applied, meta.LastSync
 	e.mu.Unlock()
+	e.loadPause()
 	e.fullDue = true
 	e.rescanAt = e.clock().Now().Add(e.s.opts.FullRescanInterval)
 	e.refreshRules()
@@ -363,6 +372,7 @@ func (e *engine) init() {
 func (e *engine) shutdown() {
 	e.takeLosses() // one reported right before the stop
 	e.takeSettled()
+	e.metaDirty = true // LastSync
 	e.releaseOwnerLocks()
 	if e.watch != nil {
 		e.watch.Close()
@@ -380,9 +390,17 @@ func (e *engine) shutdown() {
 // (retryRound) once the backoff passed. A failed upload backs off its retry, not the pulls: while
 // it waits, a pull that came due (a sync.head, WaitApplied) runs at once, as when nothing failed.
 func (e *engine) work(ctx context.Context) {
+	if e.wasPaused = e.pausedReason() != ""; e.wasPaused {
+		e.lookPaused(ctx)
+		return
+	}
+	e.goOn()
 	e.lookAtBudget()
+	if at := e.refusedDue(); !at.IsZero() && !e.clock().Now().Before(at) {
+		e.retryRefused(false)
+	}
+	e.retryFreed()
 	switch {
-	case e.pausedReason() != "":
 	case e.clock().Now().Before(e.retryTime()):
 		if e.pullsOn && e.pullDue() {
 			e.lossRound(ctx, stepPull)
@@ -506,6 +524,8 @@ const (
 // after the pull. A Flush or Rescan makes the full scan due first, so one that fails before its
 // scan leaves it to the round after the backoff (changes the watcher did not report too).
 func (e *engine) step(ctx context.Context, kind stepKind) error {
+	e.inRound = true
+	defer func() { e.inRound = false }()
 	explicit := kind == stepFlush || kind == stepRescan
 	if explicit {
 		e.fullDue = true
@@ -584,7 +604,7 @@ func (e *engine) step(ctx context.Context, kind stepKind) error {
 
 // scanRound is scanAndUpload for a round that took its triggers: a full scan due, or the watcher's
 // paths and the urgent paths. When it fails in a way a later round may get past (retryable: in the
-// scan or in the upload), it gives them back for the round after the backoff, which scans again
+// scan or in the upload; or the disk said no), it gives them back for the round after the backoff, which scans again
 // what this one scanned, no more, and the paths of the changes it left uncommitted (pending): a
 // round that commits in several requests (a new git repository, over commitMaxChanges) may fail
 // after one went through, which made the new folders it walked known, and a scan of its own paths
@@ -612,7 +632,7 @@ func (e *engine) scanRound(ctx context.Context, full bool, dirty []string, kind 
 		maps.DeleteFunc(e.wentAt, func(p string, at time.Time) bool { return at.Before(start) && !e.dirty[p] })
 		e.mu.Unlock()
 	}
-	if err == nil || !e.retryable(err) && !contract.IsRouterFull(err) {
+	if err == nil || !e.retryable(err) && !contract.IsRouterFull(err) && !ofDisk(err) {
 		return err
 	}
 	e.fullDue = e.fullDue || full
@@ -732,25 +752,50 @@ func minTime(a, b time.Time) time.Time {
 // nextWake is when the loop has timed work next.
 func (e *engine) nextWake() time.Time {
 	now := e.clock().Now()
-	if e.pausedReason() != "" {
-		return now.Add(time.Hour) // work waits for Resume, which wakes the loop as posted calls do
-	}
-	if at := e.retryTime(); at.After(now) && e.full {
-		return minTime(at, now.Add(contract.ReconnectMaxMs*time.Millisecond)) // or once there is more room (lookAtBudget)
-	} else if at.After(now) {
-		return at // work waits for it: an earlier wake (a debounce that passed) would spin
-	}
 	next := now.Add(time.Hour)
 	consider := func(t time.Time) {
 		if !t.IsZero() && t.Before(next) {
 			next = t
 		}
 	}
+	e.mu.Lock()
+	consider(e.tellAt)
+	e.mu.Unlock()
+	if e.pausedReason() != "" { // work waits for the end of the pause, or for Resume, which wakes the loop as posted calls do
+		e.mu.Lock()
+		defer e.mu.Unlock()
+		if !e.pausedUntil.IsZero() {
+			consider(e.pausedUntil)
+			consider(now.Add(contract.ReconnectMaxMs * time.Millisecond)) // the computer may have slept over it
+		}
+		if e.rootIssue != "" {
+			consider(now.Add(rootPollInterval))
+		} else if e.meta.Materialized {
+			consider(e.rescanAt)
+			if len(e.dirty) > 0 || e.dirtyAll {
+				consider(e.debounceAt)
+			}
+		}
+		return next
+	}
+	if e.wasPaused {
+		return now // it ended since work looked
+	}
+	if at := e.retryTime(); at.After(now) { // work waits for it: an earlier wake (a debounce that passed) would spin
+		if next = minTime(next, at); e.full {
+			consider(now.Add(contract.ReconnectMaxMs * time.Millisecond)) // or once there is more room (lookAtBudget)
+		}
+		return next
+	}
+	consider(e.refusedDue())
 	consider(e.rescanAt)
 	consider(e.firstWake())
 	e.mu.Lock()
 	if len(e.dirty) > 0 || e.dirtyAll {
 		consider(e.debounceAt)
+	}
+	if e.freed {
+		consider(now)
 	}
 	e.mu.Unlock()
 	if len(e.busy) > 0 {
@@ -773,6 +818,7 @@ func (e *engine) nextWake() time.Time {
 	if e.rootIssue == "missing" {
 		consider(now.Add(rootPollInterval))
 	}
+	consider(now.Add(contract.RootLookIntervalMs * time.Millisecond)) // nobody tells when its disk is taken out
 	for _, b := range e.blocked {
 		consider(time.UnixMilli(b.expiresAt).Add(-e.routerOffset()))
 	}
@@ -798,6 +844,14 @@ func (e *engine) retryable(err error) bool {
 		return true
 	}
 	return errors.Is(err, context.Canceled) && e.runCtx != nil && e.runCtx.Err() == nil
+}
+
+// ofDisk reports whether err came from this disk and not from the router, a context or a lost lease. Nobody knows then what is
+// there, so a round that ended with it has looked at nothing.
+func ofDisk(err error) bool {
+	var ce *contract.Error
+	return err != nil && !errors.As(err, &ce) && !errors.Is(err, context.Canceled) && !errors.Is(err, context.DeadlineExceeded) &&
+		!errors.Is(err, errLeaseLostPending)
 }
 
 // noteResult records the outcome of a round: errors back off, success clears them.
@@ -846,6 +900,7 @@ func (e *engine) reconnected() {
 	if e.backoff > 0 && !e.hinted {
 		e.retryAt = time.Time{}
 	}
+	e.retryRefused(true)
 }
 
 // setRec stores a record change for the next persist.
@@ -872,6 +927,12 @@ func (e *engine) setRec(p string, r *record) {
 	e.recs[p] = r
 	e.dirtyRecs[p] = true
 	e.waitChanged(p, r)
+	if r.observed() && r.remote() { // the disk is as the router has it
+		e.mu.Lock()
+		e.pay(p)
+		e.mu.Unlock()
+		e.clearWarn(contract.WarnGitdirOutsideSpace, p)
+	}
 }
 
 func (e *engine) delRec(p string) {
@@ -880,6 +941,7 @@ func (e *engine) delRec(p string) {
 		delete(e.recs, p)
 		e.dirtyRecs[p] = true
 		e.clearWarn(contract.WarnConflictBranch, p) // a kept git branch that is gone (warnBranch)
+		e.clearWarn(contract.WarnGitdirOutsideSpace, p)
 	}
 }
 
@@ -909,6 +971,7 @@ func (e *engine) persist() {
 		e.meta.Applied, e.meta.Head = applied, head
 		e.metaDirty = true
 	}
+	e.keepPause()
 	if skipped := e.skippedChanges(); !maps.Equal(skipped, e.meta.Skipped) {
 		e.meta.Skipped, e.metaDirty = skipped, true
 	}
@@ -924,6 +987,10 @@ func (e *engine) persist() {
 	if len(e.dirtyRecs) == 0 && len(e.dirtyFormer) == 0 && !e.metaDirty {
 		return
 	}
+	e.mu.Lock()
+	e.touchSync()
+	e.meta.LastSync = e.st.lastSyncAt
+	e.mu.Unlock()
 	// The folders this round changed go to disk before the records that say so (syncDirs). A
 	// folder that cannot be flushed (a disk that does not take the call) does not stop the save.
 	if e.fs != nil {
@@ -963,7 +1030,7 @@ func (e *engine) headSeq() int64 {
 func (e *engine) setApplied(seq int64) {
 	e.mu.Lock()
 	if seq > e.applied {
-		e.applied = seq
+		e.applied, e.known = seq, max(e.known, seq)
 		close(e.appliedCh)
 		e.appliedCh = make(chan struct{})
 	}
@@ -1017,19 +1084,6 @@ func (e *engine) waitApplied(ctx context.Context, seq int64) error {
 	}
 }
 
-func (e *engine) pausedReason() string {
-	e.mu.Lock()
-	defer e.mu.Unlock()
-	return e.paused
-}
-
-func (e *engine) setPaused(reason string) {
-	e.mu.Lock()
-	e.paused = reason
-	e.mu.Unlock()
-	e.signal()
-}
-
 // checkActive fails explicit calls while the space is paused.
 func (e *engine) checkActive() error {
 	if r := e.pausedReason(); r != "" {
@@ -1040,6 +1094,7 @@ func (e *engine) checkActive() error {
 		return contract.NewError(contract.CodeInvalidState, "sync: "+e.ns+" is paused ("+r+")").
 			WithDetails(map[string]any{"namespace": e.ns, "pausedReason": r})
 	}
+	e.goOn()
 	return nil
 }
 

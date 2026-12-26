@@ -453,8 +453,8 @@ other file.
 - A round that looks at a few paths only keeps what waits elsewhere.
 - While a file waits, the space's status is not `idle`, and a release names it (`Syncer.UnsentPaths`, handoff.md §2.1).
   So it does with a file that grew over `maxFileBytes`, and with the files of a folder whose lease is lost (§8.2). A
-  file that this user may not read waits for nothing and has no name. On Windows it waits and is named like one that a
-  program keeps from being read, and with either goes what waits for it (§8.1).
+  file that this user may not read waits for nothing, and a warning names it (§8.1). On Windows it waits and is named like
+  one that a program keeps from being read, and with either goes what waits for it (§8.1).
 - **The second flush of a release** (`Syncer.FlushRest`) looks only at what the watcher named, at what waits, and at what
   went up since the folder opened, or in the last `busyFileSyncMs` when that was more than `commitMaxChanges` files:
   macOS names a file that a program holds open only when it closes it. It looks at the whole folder when the watcher
@@ -873,6 +873,12 @@ again, the next full rescan fetches what the space has there and below. A symlin
 delete either; it stays as it is, without a warning. An entry that is listed and that the device then cannot look at
 counts like an ignored path when it has no record. When it has one, macOS and Linux end the scan (D-712), and on Windows
 it waits, as below.
+
+**What this user may not read** on macOS and Linux (D-689), a file or a folder, does not sync, and the rest goes on: the
+record stays, so nothing in it is a delete, also when it moved or the folder above it did. The device reports
+`invalid_name {path, rule: unreadable}`, once for all that is in a folder, looks again with each full look and when the
+watcher names the place, and then sends what changed in the meantime. It waits for nothing and does not count (config.md
+§3). An error of the disk is another thing: it ends the scan, and the folder's state is `error`.
 
 On Windows, besides:
 
@@ -1818,7 +1824,8 @@ The single files (`config/CLAUDE.md`, `config/settings.json`, `config/claude.jso
      adoption repairs the rest.
   6. Nothing waits for a program or for a router that fails while it holds the lock (D-602). The calls that list the
      owner's npm tools (agents.md §5) run without it, `toolListTimeoutMs` each at most; when one fails, the last list
-     stays and the next try comes after `fullRescanIntervalS`. A call that fails with an error that may pass is tried
+     stays and the next try comes after `fullRescanIntervalS`. Such a list is no `lastError`: no file waits for the
+     router because of it (D-688). A call that fails with an error that may pass is tried
      again for `syncCallGiveUpMs` at most, never when the router asks for a longer wait. Then the whole pass ends, since
      its next call would only wait again; an `internal` ends it only when the pass is that old already. The status names
      the error (`lastError`). `Apply`, a release's flush and the others that need the lock wait for it no longer than

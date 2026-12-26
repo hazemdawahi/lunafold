@@ -1,5 +1,4 @@
 import type { AgentAuthStatus, Device, GuardConfirmation, SessionDetail } from "../../src/contract.ts";
-import type { Reported } from "../../src/state/machineFacts.ts";
 import type { State } from "./state.ts";
 import { commandOptions, configOptions, devicesOf, sessionOf, Story } from "./story.ts";
 
@@ -59,7 +58,7 @@ function machines(st: State, now: number): { home: Device; server: Device; air: 
   Object.assign(server, { name: "build-box", presence: "online", lastSeenAt: now, os: "linux", arch: "amd64", appVersion: home.appVersion });
   const air: Device = { ...home, deviceId: SECOND_COMPUTER, name: "MacBook Air", primary: false, presence: "sleeping", lastSeenAt: now - 3 * HOUR, createdAt: now - 20 * DAY };
   const spare: Device = { ...server, deviceId: SECOND_SERVER, name: "render-box", presence: "offline", lastSeenAt: now - 2 * DAY, createdAt: now - 9 * DAY };
-  Object.assign(server, { hardware: { cpus: 16, memoryBytes: 64 * GB } } satisfies Partial<Reported>);
+  Object.assign(server, { hardware: { cpus: 16, memoryBytes: 64 * GB } } satisfies Partial<Device>);
   st.devices = [home, server, air, spare];
   Object.assign(st.status.machine, { state: "ready", startedAt: now - 5 * HOUR, lastError: null, retry: null });
   return { home, server, air };

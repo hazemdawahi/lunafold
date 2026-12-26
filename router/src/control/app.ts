@@ -9,6 +9,7 @@ import {
   type CommitResult,
   type DeploymentStatus,
   type Device,
+  type DeviceSync,
   type GuardConfirmation,
   type JsonObject,
   type Lock,
@@ -71,6 +72,7 @@ import { Sessions, type SessionsHost } from "./sessions/sessions.ts";
 import { SettingsStore } from "./settings.ts";
 import { startKeyRoutes } from "./startkey/routes.ts";
 import { StartKeys } from "./startkey/startkeys.ts";
+import { syncView } from "./syncview.ts";
 import { Tunnels } from "./tunnel.ts";
 import type { ApiCall, ApiReply, BlobWrite, FromWorker, Principal, Result, Uploader } from "./types.ts";
 import { foldersChanged, tellValuesChanged, Values, valuesRoutes } from "./values.ts";
@@ -152,7 +154,7 @@ export class App implements SessionsHost, MachineHost, NotifyHost {
     this.warnings = new Warnings(this.db, () => this.statusChanged());
     this.rate = new RateLimiter(this.db, this.warnings);
     this.auth = new Auth(this.db, this.rate, this.origin);
-    this.devices = new Devices(this.db);
+    this.devices = new Devices(this.db, (deviceId) => this.hub.infoOf(deviceId));
     this.files = new FilesEngine(this.db, (ns, path, lock) => this.lockChanged(ns, path, lock), env.BLOBS === undefined ? undefined : DEFAULTS.doSessionVersionsMax);
     this.projects = new Projects(this.db, this.files, this.warnings, () => this.sessions.sessions());
     this.guards = new Guards(
@@ -351,9 +353,48 @@ export class App implements SessionsHost, MachineHost, NotifyHost {
     return this.db.getMeta<{ deploymentId: string; createdAt: number }>("deployment");
   }
 
-  deviceView(d: StoredDevice): Device {
+  /** `names`: with the names of files, only for the owner's own eyes: a web session or an admin token (D-682). */
+  deviceView(d: StoredDevice, names = false): Device {
     const presence = d.revokedAt !== null ? "offline" : this.hub.presence(d.deviceId, d.kind, d.awake, d.closedAt, now());
-    return this.devices.view(d, presence);
+    const sync = this.deviceSync(d, names);
+    return { ...this.devices.view(d, presence), ...(sync === undefined ? {} : { fileSync: sync }) };
+  }
+
+  /** How far a device is behind (files-api.md §12); undefined before its first report and once it is removed. */
+  deviceSync(d: StoredDevice, names: boolean): DeviceSync | undefined {
+    if (d.revokedAt !== null || d.sync === undefined) return undefined;
+    const at = now();
+    const there = this.hub.connected(d.deviceId) && this.hub.presence(d.deviceId, d.kind, d.awake, null, at) === "online";
+    const info = this.hub.infoOf(d.deviceId);
+    const heard = info !== null && info.statusAt >= info.openedAt; // else much can have changed there since its last connection
+    return syncView(d.sync, {
+      there,
+      old: !heard || this.reportOld(d, at),
+      names,
+      waiting: d.report?.waiting,
+      position: (ns) => this.files.nsRow(ns),
+      missedAt: (ns, applied) => this.files.log.nextAt(ns, applied),
+    });
+  }
+
+  /** Whether the device's newest report no longer says that it is in sync. A server without a lease reports seldom (D-612). */
+  private reportOld(d: StoredDevice, at: number): boolean {
+    const age = at - (d.sync?.at ?? 0);
+    if (age < DEFAULTS.deviceReportStaleMs) return false;
+    const seldom = d.kind === "machine" && !this.sessions.sessions().some((s) => s.lease?.holderDeviceId === d.deviceId);
+    return !seldom || age >= DEFAULTS.deviceStatusIdleIntervalMs + DEFAULTS.deviceReportStaleMs;
+  }
+
+  /** While a page is open: when the next report gets too old. A device that stands still says nothing, and nobody else may. */
+  private nextOld(at: number): number | null {
+    if (!this.hub.hasViewers("status")) return null;
+    const { deviceReportStaleMs: stale, deviceStatusIdleIntervalMs: seldom } = DEFAULTS;
+    const ends = this.devices.active().flatMap((d) => {
+      if (d.sync === undefined || !this.hub.connected(d.deviceId)) return [];
+      return d.kind === "machine" ? [d.sync.at + stale, d.sync.at + seldom + stale] : [d.sync.at + stale];
+    });
+    const next = Math.min(...ends.filter((t) => t > at));
+    return next === Infinity ? null : next;
   }
 
   // -- settings and mode (config.md §6, modes.md §1) -----------------------------------------------
@@ -541,6 +582,7 @@ export class App implements SessionsHost, MachineHost, NotifyHost {
     this.quota.check(at);
     let hook: () => void = () => undefined;
     let seq: number | null = null;
+    let made = 0;
     const out = this.run(() => {
       const current = new Map<string, NonNullable<ReturnType<FilesEngine["tree"]["get"]>>>();
       for (const root of roots) for (const e of this.files.subtree(n, root, Infinity, () => undefined as never)) current.set(e.path, e);
@@ -552,13 +594,15 @@ export class App implements SessionsHost, MachineHost, NotifyHost {
         hook = this.files.tree.write(ns, new Map([...current.keys()].map((k) => [k, null])));
         const files = [...current.values()].filter((e) => e.kind !== "dir");
         this.db.run(
-          "UPDATE ns SET head_seq = ?, proj_seq = ?, tracked_files = tracked_files - ?, total_bytes = total_bytes - ? WHERE id = ?",
+          "UPDATE ns SET head_seq = ?, proj_seq = ?, changes = changes + ?, tracked_files = tracked_files - ?, total_bytes = total_bytes - ? WHERE id = ?",
           seq,
           seq,
+          items.length,
           files.length,
           files.reduce((s, e) => s + e.size, 0),
           ns,
         );
+        made = items.length;
         this.files.log.append(ns, { seq, at, writer: p.id, writerName: p.name, message: "purge", items });
         this.files.locks.afterCommit(ns, roots, new Map(), [], at);
         for (const root of roots) this.files.props.dropSubtree(ns, root);
@@ -572,11 +616,19 @@ export class App implements SessionsHost, MachineHost, NotifyHost {
       return result;
     });
     hook();
-    if (seq !== null) this.onCommitted({ ns, seq, at, principal: p, result: { seq, committedAt: at, results: [], conflictCopy: null }, conflicts: [] });
+    if (seq !== null) this.onCommitted({ ns, seq, at, items: made, principal: p, result: { seq, committedAt: at, results: [], conflictCopy: null }, conflicts: [] });
     return out;
   }
 
   private onCommitted(ev: Committed): void {
+    const writer = ev.principal.kind === "device" ? this.devices.get(ev.principal.id) : null;
+    const own = writer?.sync?.namespaces.find((n) => n.ns === ev.ns);
+    if (writer != null && own !== undefined) {
+      // What a device sent itself is nothing that it lacks. Its connection keeps that, no row does.
+      own.changes += ev.items;
+      if (own.applied === ev.seq - 1) own.applied = ev.seq;
+      this.hub.keepReport(writer.deviceId, writer.sync!);
+    }
     this.hub.toDevices({ type: "sync.head", namespace: ev.ns, seq: ev.seq });
     this.hub.toViewers(`files:${ev.ns}`, { type: "files.changed", namespace: ev.ns, seq: ev.seq });
     for (const c of ev.conflicts) this.hub.toViewers("status", { type: "files.conflict", namespace: ev.ns, path: c.path, originalPath: c.originalPath, deviceName: c.deviceName, at: c.at });
@@ -814,7 +866,8 @@ export class App implements SessionsHost, MachineHost, NotifyHost {
     };
   }
 
-  status(at: number): DeploymentStatus {
+  /** `names`: as for `deviceView`. */
+  status(at: number, names = false): DeploymentStatus {
     const settings = this.settings();
     const ownerYes = yesStatus(this, (id) => this.devices.get(id)?.revokedAt === null);
     const newest = passkeys(this).at(-1);
@@ -831,7 +884,8 @@ export class App implements SessionsHost, MachineHost, NotifyHost {
     const adds = this.adds.list(at);
     const warnings: Warning[] = [...this.warnings.list(at)];
     for (const d of this.devices.active()) {
-      for (const w of d.report?.warnings ?? []) warnings.push({ ...w, deviceId: d.deviceId });
+      // Its texts name files, also such that are only there: another device hears no more than the code.
+      for (const w of d.report?.warnings ?? []) warnings.push({ ...w, ...(names ? {} : { message: "", details: null }), deviceId: d.deviceId });
     }
     const joins = this.joins.list(at);
     if (this.quotaWarning(at)) {
@@ -847,7 +901,7 @@ export class App implements SessionsHost, MachineHost, NotifyHost {
       mode: settings.mode,
       settings,
       caps: this.caps,
-      devices: this.devices.active().map((d) => this.deviceView(d)),
+      devices: this.devices.active().map((d) => this.deviceView(d, names)),
       machine: this.machine.view(at),
       spaces: this.files.spaces(),
       sync: { namespaces: this.files.namespaces().map((n) => ({ namespace: n.id, headSeq: n.head_seq, trackedFiles: n.tracked_files, totalBytes: n.total_bytes })) },
@@ -1046,12 +1100,16 @@ export class App implements SessionsHost, MachineHost, NotifyHost {
   }
 
   /**
-   * stream.md §3: what only time changes in the status, the presence of the devices and the warning about the day's quota.
+   * stream.md §3: what only time changes in the status, the presence of the devices, a report that got too old to say
+   * "in sync", and the warning about the day's quota.
    * Nothing calls for it: a device whose connection broke without a close is silent, and so is one that is heard again on
    * it. This runs at every alarm and at every report of any device. What it saw is stored: this object sleeps in between.
    */
   lookAround(at: number): void {
-    const devices = this.devices.active().map((d) => `${d.deviceId} ${this.hub.presence(d.deviceId, d.kind, d.awake, d.closedAt, at)}`);
+    const devices = this.devices.active().map((d) => {
+      const presence = this.hub.presence(d.deviceId, d.kind, d.awake, d.closedAt, at);
+      return `${d.deviceId} ${presence}${presence === "online" && d.sync !== undefined && this.reportOld(d, at) ? " old" : ""}`;
+    });
     const seen = [...devices, `quota ${this.quotaWarning(at)}`].join(", ");
     if (this.db.getMeta<string>("seen") === seen) return;
     this.db.setMeta("seen", seen);
@@ -1134,7 +1192,7 @@ export class App implements SessionsHost, MachineHost, NotifyHost {
     if (this.statusDirty) {
       this.statusDirty = false;
       if (this.hub.hasViewers("status")) {
-        const status = this.status(at);
+        const status = this.status(at, true);
         this.powerShown = JSON.stringify(status.machine.power);
         this.hub.toViewers("status", { type: "status.changed", status });
       }
@@ -1153,7 +1211,7 @@ export class App implements SessionsHost, MachineHost, NotifyHost {
       this.resetCaches();
     }
     for (const ns of this.projects.takeWaiting()) this.waitUntil(this.readGitFiles(ns));
-    const deadlines = [this.sessions.nextDeadline(at), this.machine.nextDeadline(at), this.maintenance.nextDeadline(at, this.cleaning), this.notify.nextDeadline(), this.startKeys.nextDeadline(), this.orders.nextDeadline(), this.joins.nextDeadline(), this.adds.nextChangeAt(at), this.forwards.nextDeadline(at)];
+    const deadlines = [this.sessions.nextDeadline(at), this.machine.nextDeadline(at), this.maintenance.nextDeadline(at, this.cleaning), this.notify.nextDeadline(), this.startKeys.nextDeadline(), this.orders.nextDeadline(), this.joins.nextDeadline(), this.adds.nextChangeAt(at), this.forwards.nextDeadline(at), this.nextOld(at)];
     const times = deadlines.filter((t): t is number => t !== null);
     if (times.length === 0) return;
     const next = Math.max(Math.min(...times), at + 100);

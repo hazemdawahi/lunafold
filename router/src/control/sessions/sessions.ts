@@ -478,10 +478,12 @@ export class Sessions {
     return this.busy(s) || s.currentTurn !== null || s.queue.some((q) => q.state === "delivering");
   }
 
-  /** The owner stops the reply that runs. */
-  stopReply(s: SessionRec, at: number): void {
-    const l = s.lease!;
-    this.push(l.holderDeviceId, { type: "session.cancel", sessionId: s.sessionId, epoch: l.epoch, reason: "owner" });
+  /** The owner stops the reply that runs; with `turnId` its holder stops only that one (D-684). */
+  stopReply(s: SessionRec, at: number, turnId?: string): void {
+    const { holderDeviceId, epoch } = s.lease!;
+    // One that its holder has not taken yet is the same Stop: a terminal would get two keys for one tap that came twice.
+    const goes = this.host.hub.pending(holderDeviceId).some((m) => m.type === "session.cancel" && m["sessionId"] === s.sessionId && m["epoch"] === epoch && m["turnId"] === turnId);
+    if (!goes) this.push(holderDeviceId, { type: "session.cancel", sessionId: s.sessionId, epoch, reason: "owner", ...(turnId === undefined ? {} : { turnId }) });
     if (s.currentTurn !== null) s.currentTurn.stopped = true; // also when its holder never hears it (modes.md §5.5)
     this.touch(s, at);
   }

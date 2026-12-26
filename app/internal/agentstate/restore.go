@@ -36,20 +36,29 @@ func (s *Sync) Restore() Back {
 
 // tellBack counts for Restore, at most once a second but with now. The caller holds work.
 func (s *Sync) tellBack(ctx context.Context, now bool) {
-	if s.deps.Role != contract.DeviceLaptop || !s.indexed || s.readyFiles() != nil {
+	if s.deps.Role != contract.DeviceLaptop {
+		return
+	}
+	if !s.indexed || s.readyFiles() != nil {
+		s.setComing(0) // nothing comes to a computer without the agent
 		return
 	}
 	at := s.clock.Now()
 	s.mu.Lock()
-	fresh := !s.older.told.IsZero() && at.Sub(s.older.told) < time.Second
-	s.older.told = at
+	fresh := !s.older.told.IsZero() && at.Sub(s.older.told) < time.Second && !now
+	if !fresh {
+		s.older.told = at
+	}
 	s.mu.Unlock()
-	if fresh && !now {
+	if fresh {
 		return
 	}
 	b := Back{Listed: true, Stored: map[string]bool{}, Cannot: s.older.cannot}
-	alone, waits := 0, 0
+	alone, waits, coming := 0, 0, int64(0)
 	for _, x := range s.comes(ctx) {
+		if (!x.Here || x.LeftRest > 0) && s.placeIsHere(x) {
+			coming++
+		}
 		if !x.Here {
 			waits++
 			if s.leftAlone(x.ID) {
@@ -87,6 +96,29 @@ func (s *Sync) tellBack(ctx context.Context, now bool) {
 	s.mu.Lock()
 	s.older.back = b
 	s.mu.Unlock()
+	s.setComing(coming)
+}
+
+// setComing notes how many stored sessions still come, for the status.
+func (s *Sync) setComing(n int64) {
+	s.mu.Lock()
+	s.older.down = n
+	s.mu.Unlock()
+	s.tell()
+}
+
+// placeIsHere reports whether x comes to this computer: its folder is linked here. Of one whose folder nobody knows, the
+// first try says it.
+func (s *Sync) placeIsHere(x restore.Session) bool {
+	if _, ok := s.adapter.(Placer); !ok {
+		return false
+	}
+	id, _, _ := strings.Cut(x.Project, "/")
+	if id == "" {
+		return !s.leftAlone(x.ID)
+	}
+	_, linked := s.tok.Profile().Spaces[id]
+	return linked
 }
 
 // namedKept is how many keys, and how many files, of one computer are named; more are counted.

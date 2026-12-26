@@ -8,7 +8,7 @@ Most days you need two commands: `lunafold claude` to start Claude, and `lunafol
 | --- | --- |
 | `lunafold claude` | Starts Claude Code here, with `claude`'s arguments. `--resume <sessionId>` opens a session |
 | `lunafold use <name>` | Picks a machine, for one session or as the default |
-| `lunafold status` | Your hub, your folder's sync, and deletes that wait for your OK. `--watch` prints each change |
+| `lunafold status` | Says if your folder is in sync. If not, it names what waits, and why. `--watch` prints each change |
 | `lunafold sessions` | Your sessions: id, state, where each runs, and title |
 | `lunafold jobs` | The jobs on this computer. Add `read <name>` to see what one printed, or `stop <name>` to end it |
 | `lunafold projects` | The projects in your linked folder, the last used first. `--all` adds those you haven't used for 30 days |
@@ -37,7 +37,7 @@ Most days you need two commands: `lunafold claude` to start Claude, and `lunafol
 | Command | What it does |
 | --- | --- |
 | `lunafold sync flush` | Uploads your changes now |
-| `lunafold sync pause`, `lunafold sync resume` | Stops file sync on this computer, and starts it again |
+| `lunafold sync pause`, `lunafold sync resume` | Pauses file sync on this computer for 2 hours, or as long as you say, such as `--for 30m`. `resume` ends the pause now |
 | `lunafold sync rescan` | Scans your folder again for changes |
 | `lunafold sync confirm <confirmationId>`, `lunafold sync reject <confirmationId>` | Applies or drops a big delete that waits for your OK. A confirm prints a link: approve it there |
 | `lunafold review` | Asks you to accept or reject each change a server made to a protected file, such as `.mcp.json` |
@@ -52,7 +52,7 @@ when it works, 1 when it fails, 2 on wrong usage. `lunafold claude` passes on Cl
 its Claude Code hooks back, and `lunafold hooks uninstall` takes them out. Setup's commands are on [Set up](https://lunafold-snowy.vercel.app/docs/setup.md).
 
 Two commands run on a server itself, after `docker exec -it lunafold-machine`: `lunafold runner health` checks its
-container, and `lunafold agent login claude` signs Claude in.
+container and says what waits there, and `lunafold agent login claude` signs Claude in.
 
 ## Next
 

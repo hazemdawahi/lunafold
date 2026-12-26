@@ -458,7 +458,7 @@ func (s *Sync) materializeRecent(ctx context.Context, unsaved map[string]bool) e
 			errs = append(errs, err)
 		}
 	}
-	s.setPending(s.pendingUp, pending)
+	s.setDown(pending)
 	if len(errs) > 0 {
 		return errs[0]
 	}

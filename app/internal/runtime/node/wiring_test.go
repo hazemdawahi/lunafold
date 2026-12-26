@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"log/slog"
+	"reflect"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -159,17 +160,63 @@ func TestStatusCarriesSyncGuards(t *testing.T) {
 	}
 }
 
-// decisions-device.md A1 #2: DaemonStatus spaces carry lastSyncAt from A1's Report extra.
-func TestStatusCarriesLastSyncAt(t *testing.T) {
-	var from contract.Syncer
-	n, _ := newNode(t, func(c *Config) {
-		c.Components.LastSyncAt = func(s contract.Syncer) map[string]int64 {
-			from = s
-			return map[string]int64{"spc_1": 1234, "spc_gone": 99}
+// config.md §3 (D-680): what the file sync says of a folder reaches DaemonStatus as it is, and the agents' own files too.
+func TestStatusCarriesTheSyncState(t *testing.T) {
+	n, p := newNode(t, nil)
+	until, since, count := int64(5000), int64(1000), int64(21)
+	refused := &contract.ErrorBody{Code: contract.CodeInsufficientStorage, Message: "full"}
+	for _, want := range []contract.NamespaceSyncStatus{
+		{State: contract.SyncPaused, PendingUploads: 7, LastSyncAt: &since,
+			SyncDetails: contract.SyncDetails{PausedUntil: &until, PausedReason: contract.SyncPauseUser, OldestPendingAt: &since}},
+		{State: contract.SyncPausedRootMissing},
+		{State: contract.SyncError, PendingUploads: 21, LastError: refused, SyncDetails: contract.SyncDetails{ProblemCount: &count,
+			Problems: []contract.SyncProblem{{Path: "data/set.bin", Code: contract.CodeInsufficientStorage, Since: since, RetryAt: &until}}}},
+		{State: contract.SyncIdle, LastSyncAt: &until},
+	} {
+		want.Namespace = "spc_1"
+		p.syncer.StatusValue = []contract.NamespaceSyncStatus{want}
+		st := n.Status()
+		if len(st.Spaces) != 1 {
+			t.Fatalf("spaces %+v", st.Spaces)
 		}
+		got := st.Spaces[0]
+		if got.State != want.State || got.PendingUploads != want.PendingUploads || got.LastSyncAt != want.LastSyncAt ||
+			got.LastError != want.LastError || !reflect.DeepEqual(got.SyncDetails, want.SyncDetails) {
+			t.Errorf("%s: the status says %+v", want.State, got)
+		}
+	}
+	p.syncer.StatusValue = nil
+	if st := n.Status(); st.Spaces[0].State != contract.SyncSyncing {
+		t.Errorf("a folder that nobody looked at yet is %s", st.Spaces[0].State)
+	}
+
+	p.agent.StatusValue = []contract.NamespaceSyncStatus{{Namespace: "agt_claude", State: contract.SyncError,
+		LastError: &contract.ErrorBody{Code: contract.CodeUnavailable}}}
+	p.syncer.WarningsValue = []contract.Warning{{Code: contract.WarnInvalidName, Details: map[string]any{"spaceId": "spc_1", "path": "a:b"}}}
+	st := n.Status()
+	if len(st.AgentFiles) != 1 || st.AgentFiles[0].State != contract.SyncError || st.AgentFiles[0].LastError.Code != contract.CodeUnavailable {
+		t.Errorf("agentFiles %+v", st.AgentFiles)
+	}
+	if len(st.Warnings) != 1 || st.Warnings[0].Code != contract.WarnInvalidName {
+		t.Errorf("warnings %+v", st.Warnings)
+	}
+}
+
+// settingsSyncer notes that the file sync heard of new settings.
+type settingsSyncer struct {
+	*fakes.Syncer
+	heard atomic.Int32
+}
+
+func (s *settingsSyncer) SettingsChanged() { s.heard.Add(1) }
+
+// state.md §2.5: a raised limit lets a refused upload go up at once, so the file sync hears of each settings.changed.
+func TestSettingsReachTheFileSync(t *testing.T) {
+	sy := &settingsSyncer{Syncer: fakes.NewSyncer()}
+	n, _ := newNode(t, func(c *Config) {
+		c.Components.Syncer = func(contract.SyncDeps) (contract.Syncer, error) { return sy, nil }
 	})
-	sp := n.Status().Spaces
-	if len(sp) != 1 || sp[0].LastSyncAt == nil || *sp[0].LastSyncAt != 1234 || from != n.Syncer {
-		t.Fatalf("spaces %+v from %T", sp, from)
+	if _, err := n.onSettingsChanged(context.Background(), &contract.SettingsChangedMsg{}); err != nil || sy.heard.Load() != 1 {
+		t.Fatalf("the file sync heard of %d changes: %v", sy.heard.Load(), err)
 	}
 }

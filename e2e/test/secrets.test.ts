@@ -373,6 +373,9 @@ describe.skipIf(gate.binaries === null)("marked secrets, searched everywhere", (
     expect(lines.filter((l) => [...names, stack().runId].some((n) => l.includes(n)))).toEqual([]);
     const printed = roots.filter(([p]) => p === "diagnostics").flatMap(([, path]) => filesIn(path)).map((f) => readFileSync(f, "utf8"));
     expect(printed).toHaveLength(2);
-    expect(printed.filter((out) => names.some((n) => out.includes(n)))).toEqual([]);
+    // The status says which files do not sync, each in its place for that, and has no name anywhere else (config.md §3, D-680).
+    const says = new Set(["warnings", "guards", "problems", "lastError"]);
+    const rest = printed.map((out) => JSON.stringify(JSON.parse(out), (key, value: unknown) => (says.has(key) ? undefined : value)));
+    expect(rest.filter((out) => names.some((n) => out.includes(n)))).toEqual([]);
   });
 });

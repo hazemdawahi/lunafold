@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"time"
 
 	"github.com/hazemdawahi/lunafold/app/internal/contract"
 )
@@ -188,7 +189,13 @@ func (c *Client) Flush(ctx context.Context, namespace *string) (map[string]int64
 	return res.Heads, err
 }
 
-// SyncControl is POST /v1/sync/{pause,resume,rescan}.
+// Pause is POST /v1/sync/pause for a time of its own.
+func (c *Client) Pause(ctx context.Context, spaceID *string, length time.Duration) error {
+	ms := length.Milliseconds()
+	return c.Do(ctx, http.MethodPost, "/v1/sync/pause", contract.SyncPauseRequest{SpaceID: spaceID, ForMs: &ms}, nil)
+}
+
+// SyncControl is POST /v1/sync/{pause,resume,rescan}. A pause has the contract's time then.
 func (c *Client) SyncControl(ctx context.Context, action string, spaceID *string) error {
 	return c.Do(ctx, http.MethodPost, "/v1/sync/"+action, contract.SpaceScopeRequest{SpaceID: spaceID}, nil)
 }

@@ -6,16 +6,19 @@ import { useMachines } from "../../state/machines.ts";
 import { optimistic } from "../../state/optimistic.ts";
 import { projectAt, projectByAddress, projectName, projectOf, renameProject, useProjects, type ProjectView } from "../../state/projects.ts";
 import { useStore } from "../../state/store.ts";
+import { loneFiles } from "../../state/syncWords.ts";
 import { usePlacedWarnings } from "../../state/warnings.ts";
 import { EMPTY } from "../../state/words.ts";
 import { escapeRemote, RemoteText } from "../../render/remoteText.tsx";
+import { useSlide } from "../home/motion.tsx";
 import { SessionLine } from "../home/Tree.tsx";
 import { useNow, useSpaces } from "../hooks.ts";
 import { Button, buttonClass, Field, Input, Modal, ModalActions, useModalClose } from "../kit.tsx";
-import { navigate } from "../router.ts";
+import { atAddress, navigate } from "../router.ts";
 import { moveWithArrows } from "../shared/arrows.ts";
 import { Choices } from "../shared/Choices.tsx";
 import { EmptyState } from "../shared/EmptyState.tsx";
+import { LoneFiles } from "../shared/LoneFiles.tsx";
 import { Menu } from "../shared/Menu.tsx";
 import { MenuRow } from "../shared/MenuRow.tsx";
 import { Notices } from "../shared/Notices.tsx";
@@ -98,11 +101,12 @@ export function ProjectScreen({ id, root }: { id: string; root: string }) {
   const phone = useLayout() === "phone";
   const [renaming, setRenaming] = useState(false);
   const keep = useSteady();
+  const under = useSlide<HTMLDivElement>();
   const p = projectByAddress(id, root, projects);
   // A project of today's hub, by its folder, that the hub now knows by an id of its own: its page has another address.
   const moved = p && p.hubId !== null && p.hubId !== id ? p.href : null;
   useEffect(() => {
-    if (moved) navigate(moved, true);
+    if (moved && atAddress()) navigate(moved, true);
   }, [moved]);
 
   if (loaded && !p) {
@@ -137,6 +141,7 @@ export function ProjectScreen({ id, root }: { id: string; root: string }) {
         keep,
       )
     : [];
+  const lone = there && there.root !== "" ? machines.flatMap((m) => loneFiles(m, warnings, now).files.map((f) => ({ ...f, key: `${m.id}:${f.key}` }))).filter((f) => projectAt(f.spaceId ?? there.spaceId, f.path, projects)?.id === there.id) : [];
   // What belongs to no project of its own stands on Projects.
   const said = there && there.root !== "" ? warnings.filter((w) => w.place.at === "project" && projectAt(w.place.ns, w.place.path, projects)?.id === there.id) : [];
   return (
@@ -178,20 +183,23 @@ export function ProjectScreen({ id, root }: { id: string; root: string }) {
       )}
       <Arriving waiting={!there} shape={<SkeletonSessions />} className="gap-4 md:gap-5">
         <Notices warnings={said} />
-        {!there ? null : own.length === 0 ? (
-          // Beside the bar the button stands where it always does; a phone, which has no bar, gets it under the line.
-          <EmptyState title={EMPTY.projectSessions} action={phone && !there.missing ? newSession("") : null} />
-        ) : (
-          <div onKeyDown={moveWithArrows} className={ROWS}>
-            <SessionLines label="Sessions">
-              {own.map((s) => (
-                <SessionLine key={s.sessionId} s={s} machines={machines} now={now} under={false} className={ARROW_ROOM} />
-              ))}
-            </SessionLines>
+        <div ref={under} className="flex min-w-0 flex-col gap-4 md:gap-5">
+          {!there ? null : own.length === 0 ? (
+            // Beside the bar the button stands where it always does; a phone, which has no bar, gets it under the line.
+            <EmptyState title={EMPTY.projectSessions} action={phone && !there.missing ? newSession("") : null} />
+          ) : (
+            <div onKeyDown={moveWithArrows} className={ROWS}>
+              <SessionLines label="Sessions">
+                {own.map((s) => (
+                  <SessionLine key={s.sessionId} s={s} machines={machines} now={now} under={false} className={ARROW_ROOM} />
+                ))}
+              </SessionLines>
+            </div>
+          )}
+          <div className={ROWS}>
+            <ArchivedSessions projectId={there?.id} />
           </div>
-        )}
-        <div className={ROWS}>
-          <ArchivedSessions projectId={there?.id} />
+          <LoneFiles files={lone} />
         </div>
       </Arriving>
       {renaming && there ? (

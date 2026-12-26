@@ -34,7 +34,8 @@ type Backend interface {
 	Hook(ctx context.Context, event string, input json.RawMessage, tuiPID int64) (contract.HookReply, error)
 	Wrappers() WrapperRegistry
 	Flush(ctx context.Context, namespace *string) (map[string]int64, error)
-	Pause(ctx context.Context, spaceID *string) error
+	// Pause ends by itself at until.
+	Pause(ctx context.Context, spaceID *string, until time.Time) error
 	Resume(ctx context.Context, spaceID *string) error
 	Rescan(ctx context.Context, spaceID *string) error
 	// RejectGuard rejects a guard held for this laptop's own commit (`lunafold sync reject`).
@@ -119,6 +120,9 @@ type TestHooks interface {
 
 // TestHooksEnv enables the test-only routes.
 const TestHooksEnv = "LUNAFOLD_TEST_HOOKS"
+
+// PauseTooLong is what a person reads who asks for more than syncPauseMaxMs, or for nothing.
+const PauseTooLong = "A pause can last up to 24 hours."
 
 // maxBody bounds request bodies (controlBodyMaxBytes; hook inputs carry tool inputs).
 const maxBody = contract.ControlBodyMaxBytes
@@ -280,7 +284,21 @@ func (s *Server) Handler() http.Handler {
 			noContent(w, fn(r.Context(), req.SpaceID))
 		}
 	}
-	mux.HandleFunc("POST /v1/sync/pause", scope(b.Pause))
+	mux.HandleFunc("POST /v1/sync/pause", func(w http.ResponseWriter, r *http.Request) {
+		var req contract.SyncPauseRequest
+		if !readJSON(w, r, &req) {
+			return
+		}
+		ms := int64(contract.SyncPauseMs)
+		if req.ForMs != nil {
+			ms = *req.ForMs
+		}
+		if ms < 1 || ms > contract.SyncPauseMaxMs {
+			writeError(w, contract.NewError(contract.CodeInvalidRequest, PauseTooLong).WithDetails(map[string]any{"field": "forMs"}))
+			return
+		}
+		noContent(w, b.Pause(r.Context(), req.SpaceID, time.Now().Add(time.Duration(ms)*time.Millisecond)))
+	})
 	mux.HandleFunc("POST /v1/sync/resume", scope(b.Resume))
 	mux.HandleFunc("POST /v1/sync/rescan", scope(b.Rescan))
 	mux.HandleFunc("POST /v1/sync/reject", func(w http.ResponseWriter, r *http.Request) {

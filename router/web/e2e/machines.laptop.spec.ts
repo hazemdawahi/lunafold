@@ -261,7 +261,7 @@ async function pictures(page: Page, mock: MockClient, overlay: StatusOverlay, si
   const busy = async () => {
     await mock.home("busy");
     overlay.hub(() => ({ connects: ["computer", "server"] }));
-    await mock.patchDevice("machine", { hardware: { cpus: 32, memoryBytes: 125.6 * GIB, diskBytes: 1800 * GIB, gpus: [] }, diskFreeBytes: 900 * GIB, sync: { state: "syncing", namespaces: [{ pendingUploads: 30, pendingDownloads: 7 }], guards: [] } });
+    await mock.patchDevice("machine", { hardware: { cpus: 32, memoryBytes: 125.6 * GIB, diskBytes: 1800 * GIB, gpus: [] }, diskFreeBytes: 900 * GIB, fileSync: { reportedAt: Date.now(), state: "moving", up: 30, down: 7 } });
   };
   const box = machineRow(page, "build-box");
   const page1 = page.locator('[data-slot="machine-page"]');

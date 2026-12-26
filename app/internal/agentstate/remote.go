@@ -79,6 +79,9 @@ func (s *Sync) anothers(id string, remote map[string]contract.Entry) bool {
 
 func (s *Sync) setApplied(seq int64) {
 	s.mu.Lock()
+	if seq < s.applied {
+		s.known = 0 // it begins again
+	}
 	s.applied = seq
 	if seq > s.head {
 		s.head = seq

@@ -10,6 +10,7 @@ export type Row = Record<string, SqlValue>;
 /** The columns that came later than their table. */
 const LATER_COLUMNS = [
   ["ns", "proj_seq", "INTEGER NOT NULL DEFAULT 0"],
+  ["ns", "changes", "INTEGER NOT NULL DEFAULT 0"],
   ["value_file", "edited", "INTEGER"],
   ["value_copy", "edited", "INTEGER"],
 ] as const;

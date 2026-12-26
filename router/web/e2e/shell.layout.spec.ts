@@ -2,7 +2,7 @@ import type { Page } from "@playwright/test";
 import { expect, openSignedIn, test, type MockClient } from "./fixtures.ts";
 import { tabKey } from "./kit-cases.ts";
 import { DEMO_DOC, NS, S_DEMO } from "./mock/ids.ts";
-import { brokenScreen, chat, expectLayout, fileOverThePage, kept, LAPTOP, mark, messages, permission, PHONE, PHONE_TURNED, scroller, sessionRequests, shell, TABLET, theFrameAtEveryWidth, theLineEndsBeforeTheMoon, toNewest, widthKeepsASheet, widthKeepsTheChat } from "./shell-cases.ts";
+import { brokenDownload, brokenScreen, chat, expectLayout, fileOverThePage, kept, LAPTOP, mark, messages, newsKeepWhatWasJustScrolled, permission, PHONE, PHONE_TURNED, scroller, sessionRequests, shell, TABLET, theFrameAtEveryWidth, theLineEndsBeforeTheMoon, toNewest, widthKeepsASheet, widthKeepsTheChat } from "./shell-cases.ts";
 
 // The one layout (src/ui/shell/AppShell.tsx) at 390, 844 (the phone on its side), 820 and 1440 px, in Chromium and
 // WebKit: nothing is lost when the width changes or a document opens. shell.laptop.spec.ts runs the same cases in a
@@ -30,6 +30,10 @@ test("the big line of a screen ends before its moon at every width, whatever it 
 
 test("crossing the width keeps the chat: its place, a half written prompt, and one request for the session", async ({ page, mock }) => {
   await widthKeepsTheChat(page, mock, [PHONE, PHONE_TURNED, PHONE, TABLET, LAPTOP, TABLET, PHONE]);
+});
+
+test("a place that was scrolled to in the moment in which news come is kept", async ({ page, mock }) => {
+  await newsKeepWhatWasJustScrolled(page, mock);
 });
 
 test("crossing the width keeps an open sheet with what is typed in it", async ({ page, mock }) => {
@@ -163,6 +167,10 @@ test("an error thrown by a screen leaves the rest of the page working", async ({
   await page.locator('[data-slot="home-recent"]').getByRole("link", { name: "Limit the API again" }).click();
   await expect(permission(page)).toBeVisible();
   await expect(tabs(page)).toHaveCount(0);
+});
+
+test("a screen whose code broke off on its way comes by itself", async ({ page, mock }) => {
+  await brokenDownload(page, mock);
 });
 
 test("an open document keeps the reader's place when the width changes: the paragraph at the top stays at the top", async ({ page, mock }) => {

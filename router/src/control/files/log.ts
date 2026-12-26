@@ -111,6 +111,12 @@ export class CommitLog {
     return out;
   }
 
+  /** When the commit after `seq` was made; null when there is none, or the log no longer reaches back to it. */
+  nextAt(ns: string, seq: number): number | null {
+    const next = this.db.one<{ seq: number; at: number }>("SELECT seq, at FROM log WHERE ns = ? AND seq > ? ORDER BY seq, part LIMIT 1", ns, seq);
+    return next?.seq === seq + 1 ? next.at : null;
+  }
+
   /** Oldest retained seq (head + 1 when the log is empty). */
   oldestSeq(ns: string, head: number): number {
     return this.db.one<{ s: number | null }>("SELECT min(seq) AS s FROM log WHERE ns = ?", ns)?.s ?? head + 1;

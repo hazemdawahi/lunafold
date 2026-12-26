@@ -335,7 +335,7 @@ describe("what a machine says (stream.md §7.8)", () => {
     }
   });
 
-  it("is heard however soon after the last status, and a status that says nothing new of the ports is dropped as ever", async () => {
+  it("is heard however soon after the last status, and so is all else that a status says (D-683)", async () => {
     await report([node(3000)]);
     for (const list of [[node(3000), node(3001)], [node(3001)], []]) { // a slow network can bring them together
       machine.send(portReport(list));
@@ -346,7 +346,7 @@ describe("what a machine says (stream.md §7.8)", () => {
     machine.send({ ...early, status: { ...(early["status"] as Json), diskFreeBytes: 5 } });
     await received(machine, "none");
     const device = (await ok(call("GET", "/v1/devices", LAPTOP))).devices.find((d: Json) => d.deviceId === machineId);
-    expect(device.diskFreeBytes ?? null).toBeNull();
+    expect(device.diskFreeBytes).toBe(5);
   });
 
   it("is cut at portsListMax", async () => {

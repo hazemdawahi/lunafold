@@ -24,7 +24,7 @@
   <link rel="preload" href="/fonts/InstrumentSans-Variable.woff2" as="font" type="font/woff2" crossorigin>
   <script>document.documentElement.className = 'js';</script>
   <link rel="stylesheet" href="/docs/docs.css?v=d578742273">
-  <script src="/docs/docs.js?v=bfef7a876c" defer></script>
+  <script src="/docs/docs.js?v=c6bd46a636" defer></script>
   <!-- Chrome makes a page ready when the pointer rests on its link or a finger touches it. Elsewhere docs.js fetches it. -->
   <script type="speculationrules">{"prerender":[{"where":{"and":[{"href_matches":"/docs*"},{"not":{"href_matches":"/*.md"}}]},"eagerness":"moderate"}]}</script>
 </head>
@@ -133,13 +133,13 @@ docker logs --tail 100 lunafold-machine
 docker exec lunafold-machine lunafold runner health
 </code></pre><button class="docs-copy" type="button">Copy</button></div>
 <h2 id="nothing-syncs">Nothing syncs <a class="docs-anchor" href="#nothing-syncs" aria-label="Link to this heading">#</a></h2>
-<p>Open the file in the web app: it shows what your hub holds. Then check <code>lunafold status</code>:</p>
+<p>Run <code>lunafold status</code>. It says what waits, and why:</p>
 <ul>
-<li><code>error</code>: wait, as Lunafold retries. Past Cloudflare&#39;s free daily limit, your hub rests until midnight UTC.</li>
-<li><code>root_missing</code>: your folder is missing or empty. Put it back before you run <code>lunafold sync rescan</code>, or the rescan
-deletes its files.</li>
-<li><code>deletes held</code>: a big delete waits for your OK in the web app.</li>
-<li><code>idle</code>, but nothing moves: run <code>lunafold sync resume</code>, then <code>lunafold sync flush</code>.</li>
+<li>&quot;your hub does not answer&quot;: wait, as Lunafold tries again. &quot;Today&#39;s free limit&quot; of Cloudflare ends at midnight UTC.</li>
+<li>&quot;your hub is full&quot;: your newest work goes first. <a href="/docs/costs">What it costs</a> says where the rest can go.</li>
+<li>&quot;The folder ~/dev is missing.&quot;: put it back before you run <code>lunafold sync rescan</code>, which would delete its files.</li>
+<li>&quot;75 deletions wait for your answer.&quot;: answer in the web app.</li>
+<li>&quot;Sync is paused&quot;: it goes on at the time it says, or now with <code>lunafold sync resume</code>.</li>
 <li>On a company network that inspects connections, run <code>lunafold daemon stop</code>, then <code>lunafold daemon start</code>.</li>
 </ul>
 <h2 id="you-cant-sign-in">You can&#39;t sign in <a class="docs-anchor" href="#you-cant-sign-in" aria-label="Link to this heading">#</a></h2>

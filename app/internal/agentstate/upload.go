@@ -70,6 +70,7 @@ func (s *Sync) commitStored(ctx context.Context, puts []put, epochs map[string]i
 	if len(puts) > 0 {
 		s.goFirst(ctx)
 	}
+	s.owe(ctx, puts)
 	var batch []put
 	size, named := 0, map[string]bool{}
 	again := func(c contract.Chunk) bool { return named[c.SHA256] }
@@ -118,6 +119,9 @@ func (s *Sync) commitStored(ctx context.Context, puts []put, epochs map[string]i
 		if res.Seq > s.head {
 			s.head = res.Seq // the feed applies this commit (and any before it) on the next pull
 		}
+		if res.Seq == max(s.known, s.applied)+1 {
+			s.known = res.Seq
+		}
 		s.mu.Unlock()
 		for i, r := range res.Results {
 			if i < len(batch) && batch[i].done != nil {
@@ -134,6 +138,7 @@ func (s *Sync) commitStored(ctx context.Context, puts []put, epochs map[string]i
 				}
 			}
 		}
+		s.settled(batch)
 		batch, size = nil, 0
 		return nil
 	}

@@ -5,14 +5,15 @@ import { modeLabel, modesOf, shownModeId } from "../../state/agentMode.ts";
 import { agentName, agentNext, FIRST_AGENT } from "../../state/agents.ts";
 import { app } from "../../state/app.ts";
 import type { Machine } from "../../state/machines.ts";
-import { boxOf, send, setDraft, useDraft } from "../../state/outbox.ts";
+import { boxOf, seenWrote, send, setDraft, useDraft, useWrote } from "../../state/outbox.ts";
 import { nearLimit } from "../../state/prompt.ts";
 import { startsAndSends } from "../../state/powerState.ts";
 import { cancelTurn } from "../../state/sessionActions.ts";
 import { useStore } from "../../state/store.ts";
+import { wroteWords } from "../../state/words.ts";
 import { hasMouse } from "../device.ts";
 import { useFocusKept } from "../focus.ts";
-import { useSettled } from "../hooks.ts";
+import { useNow, useSettled } from "../hooks.ts";
 import { ActionButton, reportError } from "../kit.tsx";
 import { lessMotion, motionMs, SOFT } from "../motion.ts";
 import { part } from "../shell/part.tsx";
@@ -104,6 +105,12 @@ export function Composer({
 }) {
   const text = useDraft(sessionId);
   const { attachments } = boxOf(sessionId);
+  const wrote = useWrote(sessionId);
+  // Once they are seen here, the browser need not keep them.
+  useEffect(() => {
+    if (wrote) seenWrote(wrote.keys);
+  }, [wrote]);
+  const now = useNow();
   const attached = useStore(attachments.store, (s) => s.list);
   const area = useRef<HTMLTextAreaElement>(null);
   const { box, ground } = useGroundMotion();
@@ -163,6 +170,11 @@ export function Composer({
       >
         {suggest.list}
         <AttachChips to={attachments} />
+        {wrote ? (
+          <p data-slot="wrote" role="status" className="px-[18px] pt-3 type-quiet text-muted-foreground">
+            {wroteWords(wrote.at, now)}
+          </p>
+        ) : null}
         <textarea
           ref={area}
           rows={1}

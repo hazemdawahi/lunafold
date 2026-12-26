@@ -9,16 +9,30 @@ import (
 	"net/url"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/hazemdawahi/lunafold/app/internal/contract"
+	"github.com/hazemdawahi/lunafold/app/internal/runtime/control"
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/routerapi"
 )
 
 // runSync is `lunafold sync flush|pause|resume|rescan [id]` and `lunafold sync reject
 // <confirmationId>` over the control socket (config.md §3): flush takes a namespace and prints the
 // reached heads; pause, resume and rescan take a space id, without one they act on every space.
+// `pause --for 30m` ends after that time, and without it after syncPauseMs.
 // `lunafold sync confirm <confirmationId>` goes to the router (confirmGuard).
 func runSync(ctx context.Context, e *Env, args []string) error {
+	f, args, err := flags(args, "for")
+	if err != nil {
+		return err
+	}
+	length, hasLength := f["for"]
+	if err := onlyFlags(f, "for"); err != nil {
+		return err
+	}
+	if hasLength && (len(args) == 0 || args[0] != "pause") {
+		return usageError{"--for goes with pause"}
+	}
 	if len(args) < 1 || len(args) > 2 {
 		return usageError{"expected flush|pause|resume|rescan [id], confirm <confirmationId> or reject <confirmationId>"}
 	}
@@ -36,7 +50,29 @@ func runSync(ctx context.Context, e *Env, args []string) error {
 			e.printf("%s %d\n", ns, heads[ns])
 		}
 		return nil
-	case "pause", "resume", "rescan":
+	case "pause":
+		d := contract.SyncPauseMs * time.Millisecond
+		if hasLength {
+			if d, err = time.ParseDuration(length); err != nil || d < time.Millisecond {
+				return usageError{"--for takes a time such as 30m or 2h"}
+			}
+			if d > contract.SyncPauseMaxMs*time.Millisecond {
+				return usageError{control.PauseTooLong}
+			}
+		}
+		if err := e.client().Pause(ctx, id, d); err != nil {
+			return err
+		}
+		w := e.words()
+		e.printf("Sync is paused until %s.\n", w.At(w.Now.Add(d).UnixMilli()))
+		return nil
+	case "resume":
+		if err := e.client().SyncControl(ctx, args[0], id); err != nil {
+			return err
+		}
+		e.printf("Sync goes on.\n")
+		return nil
+	case "rescan":
 		if err := e.client().SyncControl(ctx, args[0], id); err != nil {
 			return err
 		}
