@@ -409,9 +409,9 @@ agent user: A1 and A2 give every file, symlink and directory they create that ow
 (machine.md §1.2). `Rules` (`RuleFiles`) is the adapter of an agent that keeps what its owner allows it in files of a
 project (state.md §10.4). `Logger` is A3's own log (`logs/daemon.log` on a laptop, the runner's log on a machine) with
 `component` set to `sync` for A1 and `agentstate` for A2 (`AgentDeps.Logger`): what they log reaches the one log a bug
-report carries (D-324). A1 and A2 log codes, namespaces and paths, never file contents or tokens; A3's logger takes the
-paths out of their lines at `info` and above (machine.md §1.8, SEC-24, on laptops too), so a path shows at `debug` only
-and an error shows as its operation and cause or its code.
+report carries (D-324). A1 and A2 log codes, namespaces and paths, never file contents or tokens. A3's log loses every
+path and every list at `info` and above, in its own lines too (machine.md §1.8, SEC-24, D-563, on laptops too), so a path
+shows at `debug` only, and an error of A1 or A2 shows as its operation and cause or its code.
 
 ### 5.4 `AgentStateSync` (A2 implements; A3 uses)
 

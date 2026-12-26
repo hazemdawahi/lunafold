@@ -7,7 +7,9 @@
   "scripts": {
     "typecheck": "tsc -p tsconfig.json && tsc -p tsconfig.setup.json",
     "test": "npm run typecheck && vitest run",
-    "test:chaos": "tsc -p tsconfig.json && vitest run --config vitest.chaos.config.ts"
+    "test:chaos": "tsc -p tsconfig.json && vitest run --config vitest.chaos.config.ts",
+    "test:lanes": "tsc -p tsconfig.json && vitest run --config vitest.lanes.config.ts",
+    "test:real": "tsc -p tsconfig.json && vitest run --config real/vitest.config.ts"
   },
   "engines": {
     "node": ">=22.19"

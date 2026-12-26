@@ -183,6 +183,9 @@ export async function startRouter(o: RouterOptions): Promise<RouterInstance> {
     // ("error exporting spans to the OTLP collector" in router.log), and every request waits for it, up to a minute.
     X_LOCAL_OBSERVABILITY: "false",
     CLOUDFLARE_CF_FETCH_ENABLED: "false",
+    // A busy Mac tells of new files seconds late. wrangler dev would take the page's files, copied just before, for a
+    // change and start the Worker anew in the middle of a test, which cuts every socket. So it looks at their times.
+    ...(process.platform === "darwin" ? { CHOKIDAR_USEPOLLING: "1", CHOKIDAR_INTERVAL: "500" } : {}),
     MINIFLARE_CACHE_DIR: join(o.dir, "cache"),
     NO_COLOR: "1",
     FORCE_COLOR: "0",

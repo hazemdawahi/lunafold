@@ -17,7 +17,7 @@ import { scenarioGate, useStack } from "../src/use-stack.ts";
 import { sleep, waitFor } from "../src/wait.ts";
 import { expectPromptsRanOnce } from "./lib/network-checks.ts";
 import { groupsOf, killLaptop, signalGroups } from "./lib/power-faults.ts";
-import { EXPIRY_MS, laptopPresent, lidCloses, lidOpens, localUnder, machineUp, makeWorld, newSession, settled, storedConversation, summary, SYNC_MS, ticksIn, ticksPrompt, turnStarted, type World } from "./lib/power-world.ts";
+import { EXPIRY_MS, laptopPresent, lidCloses, lidOpens, localUnder, machineUp, makeWorld, newSession, settled, storedConversation, summary, SYNC_MS, ticksIn, ticksPrompt, turnEnded, turnStarted, type World } from "./lib/power-world.ts";
 import { recoverAfterFailure } from "./lib/recover.ts";
 import { agentsOf } from "./lib/sessions-faults.ts";
 
@@ -41,14 +41,19 @@ describe.skipIf(gate.binaries === null)("a cut reply and its message", () => {
   const ticks = (w: World, dir: string, n: number) =>
     waitFor(`${n} files of the reply on the laptop`, () => (ticksIn(localUnder(w.laptop.spacePath, dir), dir).regular.length >= n ? true : undefined), { timeoutMs: 60_000, intervalMs: 50 });
 
-  /** The events once the hub has the last line of the machine's conversation: it comes a little after its reply. */
-  const wholeConversation = async (w: World, sid: string): Promise<CanonicalEvent[]> => {
-    const last = transcriptRecords(findTranscript(w.runner.claudeConfigDir, sid)!).at(-1)!.uuid;
-    return waitFor("the hub has the whole conversation", async () => {
+  /**
+   * The events once the machine's reply to the last message `id` ended and the hub has the last line of the conversation,
+   * which comes a little later. A session with nothing waiting reads idle for a moment too when a reply has just started:
+   * the machine says `running` right after its `turn.started`.
+   */
+  const wholeConversation = (w: World, sid: string, id: string): Promise<CanonicalEvent[]> =>
+    waitFor("the hub has the whole conversation", async () => {
       const events = await w.phone.allEvents(sid);
+      const reply = eventsOf(events, "turn.started").findLast((e) => e.deviceId === w.machineId && e.data.promptId === id);
+      if (reply === undefined || turnEnded(events, reply.data.turnId).length === 0) return undefined;
+      const last = transcriptRecords(findTranscript(w.runner.claudeConfigDir, sid)!).at(-1)!.uuid;
       return JSON.stringify(events).includes(last) ? events : undefined;
-    }, { timeoutMs: 30_000, intervalMs: 500 });
-  };
+    }, { timeoutMs: 60_000, intervalMs: 500 });
 
   /** The machine has the session and its agent, which resumed and spoke, but continuationDetectMs is not over. */
   async function theMachineDiesBeforeItGoesOn(w: World, sid: string): Promise<void> {
@@ -74,7 +79,7 @@ describe.skipIf(gate.binaries === null)("a cut reply and its message", () => {
     await lidCloses(w);
     await continueOnMachine(w.phone, sid, w.machineId);
     await settled(w, sid, "cloud");
-    const events = await wholeConversation(w, sid);
+    const events = await wholeConversation(w, sid, second);
     expect(onMachine(events, w), "the replies on the machine").toEqual([`continuation ${first}`, `viewer ${second}`]);
     expectPromptsRanOnce(events, [first, second]);
     await lidOpens(w);
@@ -91,7 +96,7 @@ describe.skipIf(gate.binaries === null)("a cut reply and its message", () => {
     await continueOnMachine(w.phone, sid, w.machineId);
     await theMachineDiesBeforeItGoesOn(w, sid);
     await settled(w, sid, "cloud", EXPIRY_MS);
-    const events = await wholeConversation(w, sid);
+    const events = await wholeConversation(w, sid, second);
     expect(onMachine(events, w), "the replies on the machine").toEqual([`continuation ${first}`, `viewer ${second}`]);
     expectPromptsRanOnce(events, [first, second]);
     await lidOpens(w);
@@ -112,7 +117,7 @@ describe.skipIf(gate.binaries === null)("a cut reply and its message", () => {
     await settled(w, sid, "cloud", EXPIRY_MS);
     const conversation = findTranscript(w.runner.claudeConfigDir, sid) as string;
     expect(readFileSync(conversation, "utf8"), "the machine's agent knows what was asked").toContain(word);
-    const events = await wholeConversation(w, sid);
+    const events = await wholeConversation(w, sid, id);
     expect(new Set(onMachine(events, w)), "the replies on the machine").toEqual(new Set([`continuation ${id}`]));
     expectPromptsRanOnce(events, [id]);
     await w.laptop.start();

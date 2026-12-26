@@ -399,8 +399,12 @@ describe.skipIf(gate.binaries === null)("mass deletes around the guard threshold
       expect(g).toMatchObject({ reason: "client_batch_threshold", deleteCount: 51, threshold: 50, trackedCount: 120, principal: { kind: "device", id: w.laptopId } });
       expect(existsSync(local(w.laptopRoot, "m/a")), "the agent's delete stays on the laptop while held").toBe(false);
       expect(holdsExactly(await routerIds(w, "m"), "m", pool.files), "the router still holds every file").toBe(true);
-      const daemon = await w.laptop.control.status();
-      expect(daemon.guards).toEqual([expect.objectContaining({ confirmationId: g.confirmationId, deleteCount: 51 })]);
+      // The hub holds the deletes a moment before its answer reaches the laptop.
+      const guards = await waitFor("the laptop holds a guard", async () => {
+        const status = await w.laptop.control.status();
+        return status.guards.length > 0 ? status.guards : undefined;
+      }, { timeoutMs: 30_000 });
+      expect(guards).toEqual([expect.objectContaining({ confirmationId: g.confirmationId, deleteCount: 51 })]);
       return g;
     });
     expect((await w.phone.session(sessionId)).state).toBe("idle");
@@ -654,7 +658,8 @@ describe.skipIf(gate.binaries === null)("big files around the size caps (config.
     try {
       writeAt(w.laptopRoot, "b4/moving.bin", v2); // same inode: truncated and rewritten under the frozen upload
       d.signal("SIGCONT");
-      await converged(w, "B4", (t) => t.get("b4/moving.bin") === idOf(v2));
+      // The test hub took 92 s for the 160 MiB on a busy Mac.
+      await converged(w, "B4", (t) => t.get("b4/moving.bin") === idOf(v2), 180_000);
     } finally {
       d.signal("SIGCONT");
       sampler.stop();
@@ -692,7 +697,7 @@ describe.skipIf(gate.binaries === null)("big files around the size caps (config.
       await d.closeLog();
       await w.laptop.start();
     });
-    await converged(w, "B5", (t) => t.get("b5/upload.bin") === idOf(big));
+    await converged(w, "B5", (t) => t.get("b5/upload.bin") === idOf(big), 180_000);
     expect((await historyOf(w, "b5/upload.bin")).length, "committed once").toBe(1);
     await sameEverywhere(new Map([["b5/upload.bin", big]]));
     expect(tempFiles(w.laptopRoot)).toEqual([]);
@@ -716,7 +721,7 @@ describe.skipIf(gate.binaries === null)("big files around the size caps (config.
       await r.wait();
       await machineAgain(w);
     });
-    await converged(w, "B6", (t) => t.get("b6/download.bin") === idOf(big));
+    await converged(w, "B6", (t) => t.get("b6/download.bin") === idOf(big), 180_000);
     await sameEverywhere(new Map([["b6/download.bin", big]]));
     expect(tempFiles(w.machineRoot), `the cut download's temp file ${temp?.path ?? ""} is gone`).toEqual([]);
   });

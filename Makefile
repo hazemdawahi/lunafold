@@ -3,6 +3,8 @@
 #
 #   make test          every test target: contracts app router web providers machine setup e2e
 #   make chaos         the chaos suite (e2e/chaos, e2e/stress, docs/chaos/REPORT.md); not part of make test
+#   make lane-clock    one lane of the nightly run (docs/integration/nightly.md), also lane-full, lane-last-release
+#                      and lane-real; not part of make test
 #   make binaries      lunafold for linux/arm64 and linux/amd64 (machine/dist/linux-<arch>/lunafold, where
 #                      machine/Dockerfile reads them) and, on a macOS host, darwin/arm64 and darwin/amd64
 #                      (dist/darwin-<arch>/lunafold); the fake ACP agent for this host (bin/fake-acp-agent)
@@ -59,6 +61,7 @@ NODE_PACKAGES := contracts/ts router router/web providers setup e2e tools/docs
 
 .PHONY: test contracts contracts-go contracts-ts app app-fmt app-vet app-vet-windows app-test app-build router web \
 	web-build demo demo-check providers machine machine-image-test machine-server-test deploy-test setup e2e chaos \
+	lane-clock lane-full lane-last-release lane-real \
 	binaries binaries-darwin binaries-linux fake-acp-agent image docs docs-check agents agents-check agents-test
 
 test: contracts app router web providers machine setup e2e
@@ -200,7 +203,27 @@ e2e: e2e/node_modules/.package-lock.json router/node_modules/.package-lock.json 
 # network loss, frozen and killed processes, a TCP fault proxy, failed machine starts), and the storm with its fixed
 # seed. Its files run one after another for about 67 minutes, so make test leaves it out. Same ports and variables as e2e.
 chaos: e2e/node_modules/.package-lock.json router/node_modules/.package-lock.json setup/node_modules/.package-lock.json web-build
-	cd e2e && $(NPM) run test:chaos
+	cd e2e && $(NPM) run test:chaos -- $(CHAOS_TESTS)
+
+# The lanes of the nightly run beside the chaos suite (e2e/lanes, docs/integration/nightly.md): a device with a wrong
+# clock; a full disk (on Linux it needs sudo without a password) and a full router; the newest release beside this tree
+# (it needs the tags); the scripts for real machines (e2e/real) against stand-ins. Same ports and variables as e2e.
+lane-clock lane-full lane-last-release lane-real: e2e/node_modules/.package-lock.json router/node_modules/.package-lock.json \
+	setup/node_modules/.package-lock.json web-build
+
+lane-clock:
+	cd e2e && $(NPM) run test:lanes -- lanes/clock.test.ts
+
+# Vitest says nothing about a file that is gone while it finds the other one: ls does.
+lane-full:
+	cd e2e && ls lanes/full-disk.test.ts lanes/full-router.test.ts && \
+		$(NPM) run test:lanes -- lanes/full-disk.test.ts lanes/full-router.test.ts
+
+lane-last-release:
+	cd e2e && $(NPM) run test:lanes -- lanes/last-release.test.ts
+
+lane-real:
+	cd e2e && $(NPM) run test:real
 
 # The website's docs, generated from docs/guide/ by tools/docs/build.mjs (one pinned dependency, marked).
 docs: tools/docs/node_modules/.package-lock.json

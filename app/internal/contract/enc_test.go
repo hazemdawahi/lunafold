@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"strconv"
+	"strings"
 	"testing"
 	"unicode/utf16"
 )
@@ -75,7 +76,7 @@ func TestEncVectors(t *testing.T) {
 func TestPathRules(t *testing.T) {
 	var r PathRules
 	readJSON(t, filepath.Join(contractsDir, "examples", "state", "PathRules.json"), &r)
-	got := PathRules{NeverSyncedPatterns, NeverSyncedExceptions, ProtectedPatterns, ProtectedExceptions}
+	got := PathRules{NeverSyncedPatterns, NeverSyncedExceptions, CopyEnding, ProtectedPatterns, ProtectedExceptions}
 	if !reflect.DeepEqual(got, r) {
 		t.Errorf("constants differ from PathRules.json:\n%v\n%v", got, r)
 	}
@@ -93,9 +94,76 @@ func TestPathRules(t *testing.T) {
 		{".claude/agent-memory/reviewer/MEMORY.md", false, false}, {".mcp.json", false, true},
 		{"src/.vscode/tasks.json", false, true}, {"CLAUDE.md", false, false},
 		{"sam/.claude/.credentials.json", true, true}, {"box/.credentials.json", true, false},
+		// Login files of tools (D-560), and beside them the files that people do keep in a project.
+		{"homes/claude-work/.credentials.json", true, false}, {"homes/claude-work/.credentials.json.tmp.cc52acc9", true, false},
+		{".claude.json", false, false}, {".claude-work/.claude.json.tmp.2942327.410b0df6512e", true, false},
+		{".claude/.claude.json", true, true}, {".claude/backups/.claude.json.backup.1766000000000", true, true},
+		{".claude/backups/notes.md", false, true}, {"homes/claude-work/.device-keys.json", true, false},
+		{".config/anthropic/credentials/default.json", true, false}, {".config/anthropic/configs/default.json", false, false},
+		{"app/.codex/auth.json", true, true}, {"app/.codex/config.toml", false, true},
+		{".codex/.auth-Xy12Zw", true, true}, {".codex/secrets/codex_auth.age", true, true},
+		{"locales/en/auth.json", false, false}, {".gf/auth.json", false, false},
+		{".gemini/oauth_creds.json", true, true}, {".gemini/mcp-oauth-tokens.json", true, true},
+		{".gemini/mcp-oauth-tokens-v2.json", true, true},
+		{".gemini/antigravity-cli/antigravity-oauth-token", true, true}, {"src/antigravity-oauth-token.ts", false, false},
+		{".gemini/antigravity/mcp_oauth_tokens.json", true, true}, {".gemini/antigravity-cli/byok-secrets.json", true, true},
+		{".gemini/antigravity-cli/settings.json", false, true},
+		{".gemini/settings.json", false, true}, {".local/share/opencode/mcp-auth.json", true, false},
+		{".local/share/opencode/opencode.db-wal", true, false}, {".agents/default/opencode/auth.json", false, true},
+		{".copilot/config.json", true, false}, {".copilot/settings.json", false, false},
+		{".copilot/mcp-oauth-config/x.json", true, false}, {".copilot/mcp-secrets/index.json", true, false},
+		{".copilot/mcp-config.json", false, false},
+		{".grok/mcp_credentials.json", true, false}, {".grok/auth.json.corrupt.1766000000000", true, false},
+		{".grok/.4242.0.tmp", true, false}, {".grok/config.toml", false, false}, {".kimi-code/credentials/mcp/x.json", true, false},
+		{".kimi/config.toml", true, false}, {".kimi-code/local.toml", false, false}, {".kimi-code/mcp.json", false, false},
+		{".kimi/skills/x/SKILL.md", false, false}, {".lunafold/secrets/device-token", true, false},
+		{".lunafold/machine-setup.sh", false, false}, {"dotfiles/.config/gh/hosts.yml", true, false},
+		{"dotfiles/.config/gh/config.yml", false, false}, {".config/git/credentials.lock", true, false},
+		{".config/git/ignore", false, false}, {".config/gcloud/credentials.db", true, false},
+		{"infra/gcloud/deploy.sh", false, false}, {"shop-firebase-adminsdk-a1b2c-0123456789.json", true, false},
+		{".config/configstore/firebase-tools.json", true, false}, {"firebase.json", false, false},
+		{".azure/msal_token_cache.json", true, false}, {".azure/pipelines/ci.yml", false, false},
+		{".azd/auth/msal/cache.bin", true, false}, {".wrangler/config/default.toml", true, false},
+		{".wrangler/deploy/config.json", false, false}, {".oci/sessions/DEFAULT/token", true, false},
+		{".cloudflared/00000000-0000-4000-8000-000000000000.json", true, false}, {".cloudflared/config.yml", false, false},
+		{".oci/Dockerfile", false, false}, {".terraform.d/credentials.tfrc.json", true, false},
+		{".terraform.d/plugin-cache/.gitignore", false, false},
+		{".local/share/com.vercel.cli/auth.json", true, false}, {".local/share/com.vercel.cli/config.json", false, false},
+		{".config/netlify/config.json", true, false}, {"docs/netlify/config.json", false, false},
+		{".config/cursor/auth.json", true, false}, {".cursor/auth.json", true, false}, {".cursor/mcp.json", false, false},
+		{".factory/auth.v2.file", true, false}, {".factory/mcp-oauth.v2.file", true, false}, {".factory/droids/auth.md", false, false},
+		{".local/share/kilo/mcp-auth.json", true, false}, {".local/share/kilo/kilo.db-wal", true, false}, {".kilo/auth.json", false, false},
+		{".qwen/oauth_creds.json.tmp.4242.x", true, false}, {".qwen/mcp-oauth-tokens.json", true, false}, {".qwen/settings.json", false, false},
+		{".config/github-copilot/apps.json", true, false}, {".config/github-copilot/hosts.json", true, false}, {"src/apps.json", false, false},
+		{".config/glab-cli/config.yml", true, false}, {".config/glab-cli/aliases.yml", false, false},
+		{".cache/huggingface/token", true, false}, {".cache/huggingface/stored_tokens", true, false},
+		{".cache/huggingface/hub/x/tokenizer.json", false, false}, {".modal.toml", true, false}, {"modal.toml", false, false},
+		{"backup/rclone.conf", true, false}, {"backup/rclone.conf.example", false, false},
+		{".streamlit/secrets.toml", true, false}, {".streamlit/config.toml", false, false},
+		{"client_secret_1-a.apps.googleusercontent.com.json", true, false}, {"client_secrets.json", true, false},
+		{"fixtures/client_secret_basic.json", false, false}, {"fixtures/client_secret.example.json", false, false},
+		// A copy counts as the name it is a copy of (D-561).
+		{".env (conflict from MacBook 2026-12-21 101010)", true, false},
+		{"app/.env (conflict from MacBook 2026-12-21 101010 2).local", true, false},
+		{".aws (conflict from MacBook 2026-12-21 101010)/credentials", true, false},
+		{".codex/auth (1).json", true, true}, {"credentials - Copy (2).json", true, false}, {".npmrc copy 2", true, false},
+		{"credentials - old.json", true, false}, {"credentials - guide.json", false, false},
+		{"secrets 2.yml", true, false}, {"credentials.json.bak", true, false}, {".npmrc (1).old", true, false},
+		{".npmrc~", true, false}, {"server.key.~3~", true, false}, {"notes.md~", false, false}, {"~/notes.md", false, false},
+		{"credentials(1).json", true, false}, {"credentials-2.json", true, false}, {"credentials.json.1", true, false},
+		{"server.key.save.1", true, false}, {"infra/terraform.tfstate.1700000000.backup", true, false},
+		{".npmrc.2026-12-21_101010.bak", true, false}, {".env-old", true, false}, {".aws_backup/config", true, false},
+		{".env-1.example", false, false}, {"locales/en/auth-2.json", false, false}, {"releases/v1.2.3-save.md", false, false},
+		{".env (conflict from MacBook 2026-12-21 101010).example", false, false},
+		{"report (conflict from MacBook 2026-12-21 101010).xlsx", false, false},
+		{"credentials guide.json", false, false}, {"secrets of the forest.yml", false, false},
+		{"environment copy.ts", false, false},
 	} {
 		if IsNeverSynced(c.path) != c.neverSynced || IsProtected(c.path) != c.pro {
 			t.Errorf("%s: neverSynced %v protected %v", c.path, IsNeverSynced(c.path), IsProtected(c.path))
+		}
+		if up := strings.ToUpper(c.path); IsNeverSyncedIn(up, true) != c.neverSynced {
+			t.Errorf("%s in a case-insensitive space: neverSynced %v", up, !c.neverSynced)
 		}
 	}
 }

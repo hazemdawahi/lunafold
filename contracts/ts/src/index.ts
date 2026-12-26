@@ -1491,32 +1491,68 @@ export interface EncVectors {
 export interface PathRules {
   neverSynced: string[];
   neverSyncedExceptions: string[];
+  /**
+   * What a conflict copy (§8), a file manager, a browser, an editor or a person adds to the name of a copy, before its
+   * last extension or at its end (§10.3, D-561), matched without regard to case. The name it is a copy of is groups 1
+   * and 2.
+   */
+  copyEnding: string;
   protected: string[];
   protectedExceptions: string[];
 }
 export const PATH_RULES: PathRules = pathRules;
 
-const segmentMatch = (pattern: string, segment: string): boolean =>
-  new RegExp(`^${pattern.replace(/[.+^${}()|[\]\\?]/g, "\\$&").replaceAll("*", "[^/]*")}$`).test(segment);
-const matchPrefix = (pat: string[], segs: string[]): boolean => {
-  if (pat.length === 0) return true;
-  if (pat[0] === "**") return segs.some((_, k) => matchPrefix(pat.slice(1), segs.slice(k))) || matchPrefix(pat.slice(1), []);
-  return segs.length > 0 && segmentMatch(pat[0]!, segs[0]!) && matchPrefix(pat.slice(1), segs.slice(1));
+/** A pattern split into segments, compiled once: "**" or a segment glob. */
+export type PathRule = (RegExp | "**")[];
+export const compileRules = (patterns: string[]): PathRule[] =>
+  patterns.map((p) =>
+    p
+      .replace(/\/$/, "")
+      .split("/")
+      .map((s) => (s === "**" ? "**" : new RegExp(`^${s.replace(/[.+^${}()|[\]\\?]/g, "\\$&").replaceAll("*", "[^/]*")}$`))),
+  );
+const matchesAt = (rule: PathRule, k: number, segs: string[], i: number): boolean => {
+  if (k === rule.length) return true;
+  const s = rule[k]!;
+  if (s === "**") {
+    for (let j = i; j <= segs.length; j++) if (matchesAt(rule, k + 1, segs, j)) return true;
+    return false;
+  }
+  return i < segs.length && s.test(segs[i]!) && matchesAt(rule, k + 1, segs, i + 1);
 };
-const anyPrefix = (patterns: string[], segs: string[]) =>
-  patterns.some((p) => matchPrefix(p.replace(/\/$/, "").split("/"), segs));
-/** True when, at some segment, a pattern matches (the entry and everything below it) and no exception does. */
-const matchRules = (path: RelPath, patterns: string[], exceptions: string[]): boolean => {
+/** True when, at some segment, a rule matches (the entry and everything below it) and no exception does. */
+export const matchRules = (path: RelPath, rules: PathRule[], exceptions: PathRule[]): boolean => {
   const segs = path.split("/");
-  return segs.some((_, i) => anyPrefix(patterns, segs.slice(i)) && !anyPrefix(exceptions, segs.slice(i)));
+  const at = (list: PathRule[], i: number) => list.some((r) => matchesAt(r, 0, segs, i));
+  return segs.some((_, i) => at(rules, i) && !at(exceptions, i));
+};
+/** What the router protects: the list, and the script that only servers run, which no computer holds for review. */
+export const ROUTER_PROTECTED = [...PATH_RULES.protected, ".lunafold/setup.sh"];
+const RULES = {
+  neverSynced: compileRules(PATH_RULES.neverSynced),
+  neverSyncedExceptions: compileRules(PATH_RULES.neverSyncedExceptions),
+  protected: compileRules(ROUTER_PROTECTED),
+  protectedExceptions: compileRules(PATH_RULES.protectedExceptions),
+};
+
+const COPY_ENDING = new RegExp(PATH_RULES.copyEnding, "i");
+/** One round of conflict and copy endings taken off every name: the path that `path` is a copy of (state.md §10.3). */
+export const withoutCopyEnding = (path: RelPath): RelPath =>
+  path
+    .split("/")
+    .map((s) => s.replace(COPY_ENDING, "$1$2"))
+    .join("/");
+/** Whether `listed` holds for `path` or for what it is a copy of: an ending takes no name off the list (D-561). */
+export const listedOrCopy = (path: RelPath, listed: (p: RelPath) => boolean): boolean => {
+  if (listed(path)) return true;
+  const of = withoutCopyEnding(path);
+  return of !== path && listedOrCopy(of, listed);
 };
 /** state.md §10.3 (space paths). */
 export const isNeverSynced = (path: RelPath) =>
-  matchRules(path, PATH_RULES.neverSynced, PATH_RULES.neverSyncedExceptions);
-/** What the router protects: the list, and the script that only servers run, which no computer holds for review. */
-export const ROUTER_PROTECTED = [...PATH_RULES.protected, ".lunafold/setup.sh"];
+  listedOrCopy(path, (p) => matchRules(p, RULES.neverSynced, RULES.neverSyncedExceptions));
 /** state.md §10.4 (space paths), as the router and the web app see it. */
-export const isProtected = (path: RelPath) => matchRules(path, ROUTER_PROTECTED, PATH_RULES.protectedExceptions);
+export const isProtected = (path: RelPath) => matchRules(path, RULES.protected, RULES.protectedExceptions);
 export interface Redaction {
   file: "settings.json" | "claude.json";
   /** JSON Pointer into the file. */

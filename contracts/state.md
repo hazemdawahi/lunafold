@@ -1168,19 +1168,87 @@ an `open_in_app` lock on `<name>` while they exist (§11).
 ### 10.3 Never synced (project files)
 
 `.env`, `.env.*` except `.env.example`, `.env.sample`, `.env.template`; `*.pem`, `*.key`, `*.p12`, `*.pfx`, `*.keystore`,
-`*.jks`, `id_rsa*`, `id_ed25519*`, `id_ecdsa*`, `id_dsa*`; `.npmrc`, `.pypirc`, `.netrc`, `.git-credentials`; `.aws/`,
-`.ssh/`, `.gnupg/`, `.docker/config.json`; `credentials.json`, `.credentials.json` (Claude Code's own login, where a
-workspace holds a Claude config folder, D-358), `service-account*.json`; `.dev.vars`, `.envrc`,
+`*.jks`, `id_rsa*`, `id_ed25519*`, `id_ecdsa*`, `id_dsa*`; `.npmrc`, `.pypirc`, `.netrc`, `.git-credentials*`; `.aws/`,
+`.ssh/`, `.gnupg/`, `.docker/config.json`; `credentials.json`, `service-account*.json`; `.dev.vars`, `.envrc`,
 `*.tfvars`, `*.tfstate`, `*.tfstate.backup`, `.terraform/`, `.kube/`, `kubeconfig*`, `*.ppk`, `*.p8`,
 `*.mobileprovision`, `.pgpass`, `.my.cnf`, `.yarnrc.yml`, `.cargo/credentials*`, `.gem/credentials`, `.htpasswd`,
 `.vercel/`, `.netlify/`, `firebase-adminsdk*.json`, `local.settings.json`, `secrets.yml`, `secrets.yaml`,
-`secrets.json` (SEC-2); `.git/hooks/` (SEC-1); and the agents' own sign-ins, `home.credentialFiles` of every profile,
-since a workspace can hold such a folder: `.claude/.credentials.json`, `.codex/auth.json`,
-`.local/share/opencode/opencode.db*`, `.local/share/opencode/auth.json`, `.gemini/oauth_creds.json`,
-`.gemini/gemini-credentials.json`, `.gemini/mcp-oauth-tokens.json`, `.gemini/a2a-oauth-tokens.json`. The lists of this
-section and of §10.4 are `examples/state/PathRules.json`: the router reads that file, and Go builds them from the
-profiles. An older router or device keeps the list of its own release, and takes a refusal by the other's as the
-`never_synced_path` below. Patterns use gitignore syntax and match at any depth. In a namespace with `caseInsensitive: true` the list compares fold(path) (§5.3) with the folded
+`secrets.json` (SEC-2); `.git/hooks/` (SEC-1); and the files in which a tool keeps its login (D-560), which get into a
+folder with dotfiles, with an agent's home folder inside a project, or with a container's home folder:
+
+| Pattern | What it holds |
+|---|---|
+| `.credentials.json*`, `.device-keys.json*` | Claude Code's login on Linux and Windows, and on a Mac whose Keychain refused it, in any folder `CLAUDE_CONFIG_DIR` names, and the key by which Claude knows this computer; Codex's logins to MCP servers |
+| `.claude*/.claude.json*`, `.claude*/backups/.claude.json*` | the key of a Claude Console login and the secrets of MCP servers, in Claude Code's own folder or one named like it (`.claude-work/`); a `.claude.json` anywhere else syncs, since projects have one |
+| `.config/anthropic/credentials/` | the tokens of a Claude Console sign-in without a key; its neighbour `configs/` holds no secret and syncs |
+| `.codex/auth.json`, `.codex/.auth-*`, `.codex/secrets/` | Codex's tokens or key, the file it writes them to first, and its encrypted store |
+| `.gemini/oauth_creds.json`, `.gemini/gemini-credentials.json`, `.gemini/*-oauth-tokens*.json` | Gemini CLI's login, its stored key, and its logins to MCP servers and other agents |
+| `.gemini/antigravity*/*oauth*token*`, `.gemini/antigravity*/*-secrets.json` | Antigravity's login where there is no keychain, as over SSH, its logins to MCP servers, and the files that its program calls secrets; its `settings.json` there syncs |
+| `.local/share/opencode/*auth.json`, `.local/share/opencode/*.db*` | OpenCode's keys and logins, in files until version 2 and in its database since |
+| `.copilot/config.json`, `.copilot/mcp-oauth-config/`, `.copilot/mcp-secrets/`, `.copilot/providers.json` | Copilot CLI's login, its logins to MCP servers and their secrets where there is no keychain, and the keys of the owner's own providers |
+| `.config/github-copilot/apps.json`, `.config/github-copilot/hosts.json` | GitHub Copilot's login in an editor |
+| `.config/cursor/auth.json`, `.cursor/auth.json` | the login of Cursor's CLI on Linux, and on a Mac without its Keychain; the rest of a project's `.cursor/` syncs |
+| `.factory/*auth.*` | the logins of Factory's Droid and to its MCP servers, and the key that they are encrypted with |
+| `.local/share/kilo/*auth.json`, `.local/share/kilo/*.db*` | the keys and logins of Kilo, in files and in its database |
+| `.qwen/oauth_creds.json*`, `.qwen/*-oauth-tokens*.json` | Qwen Code's login and its logins to MCP servers |
+| `.grok/auth.json*`, `.grok/mcp_credentials.json`, `.grok/.*.tmp` | Grok Build's login, its logins to MCP servers, and the files it writes them to first |
+| `.kimi*/credentials/`, `.kimi*/config.*`, `.kimi/mcp-oauth/` | the logins of Kimi CLI and Kimi Code CLI, and their keys, in plain text beside the settings; a project's `local.toml` and `mcp.json` there sync |
+| `.lunafold/secrets/` | Lunafold's own token on a Linux computer (config.md §2) |
+| `.config/gh/hosts.yml`, `.config/glab-cli/config.yml` | the tokens of GitHub's CLI, whose `config.yml` syncs, and of GitLab's, where there is no keychain |
+| `.config/git/credentials*` | the second place of git's own store, beside `.git-credentials` |
+| `.config/gcloud/`, `application_default_credentials.json` | gcloud's login; the credentials a program on this computer uses, also where they were copied to |
+| `client_secret.json`, `client_secrets.json`, `client_secret_*.apps.googleusercontent.com.json` | the secret of an app that signs people in with Google |
+| `.config/configstore/firebase-tools.json`, `*-firebase-adminsdk-*.json` | the login of Firebase's CLI; a Firebase project's admin key |
+| `.azure/msal_token_cache.*`, `.azure/service_principal_entries.*`, `.azd/auth/` | the logins of Azure's two CLIs; everything else in a project's `.azure/` syncs |
+| `.wrangler/config/`, `.cloudflared/*.json` | the tokens of Cloudflare's wrangler; the key of a tunnel, beside a `config.yml` that syncs |
+| `.oci/config`, `.oci/sessions/` | Oracle Cloud: the pass phrase of the key, and session tokens |
+| `.config/doctl/config.yaml`, `.config/hcloud/cli.toml`, `com.vercel.cli/auth.json`, `.config/netlify/config.json`, `credentials.tfrc.json*`, `.modal.toml` | the tokens of the CLIs of DigitalOcean, Hetzner, Vercel, Netlify, Terraform and Modal |
+| `.cache/huggingface/*token*`, `rclone.conf`, `.streamlit/secrets.toml` | the tokens of Hugging Face, the logins that rclone copies with, and the secrets of a Streamlit app |
+
+The files that an agent's profile names as `home.credentialFiles` are on the list by that, also of one that is not shown yet.
+The lists of this section and of §10.4 are `examples/state/PathRules.json`: the router reads that file, and Go builds them
+from the profiles. An older router or device keeps the list of its own release, and takes a refusal by the other's as the
+`never_synced_path` below.
+
+A login joins the list when public pages, its tool's source or the published program name the file, and only under a name
+that no project uses for anything else: not `auth.json` alone, and not a whole `.azure/`. With it goes what its tool
+leaves beside it: many write a new login to a temporary file first (`.credentials.json.tmp.cc52acc9`,
+`.git-credentials.lock`), and it stays there when they are stopped in between. Patterns use gitignore syntax and match at
+any depth.
+
+**A copy counts as the name it is a copy of** (D-561). A path that is not on the list is compared again with the endings
+of its names taken off, until no ending is left. An ending stands before the last extension or at the end of a name, in
+any case (`copyEnding` in `examples/state/PathRules.json`; Go `contract.WithoutCopyEnding`, TS `withoutCopyEnding`):
+
+- a space and anything in parentheses, such as the conflict copy of §8 or a browser's ` (1)`, and a number in
+  parentheses without a space;
+- a number, `copy`, `bak`, `backup`, `old`, `orig` or `save` after a space, a dot, a dash, an underscore or ` - `;
+- an editor's `~` or `.~1~`.
+
+So `.env (conflict from MacBook 2026-12-21 101010)`, `credentials copy 2.json`, `credentials-2.json`, `server.key.bak` and
+`.npmrc~` are never synced, and `.env copy.example` syncs as `.env.example` does.
+
+A `neverSyncOverrides` pattern that allows a file also allows its conflict copy (§8) in the same folder: it is uploaded
+with `neverSyncOverride: true` and reaches laptops only. So does the file that a program saves it through (D-592, below).
+Any other copy that `copyEnding` finds, and the file in a copy of the folder, needs a pattern that matches it.
+
+**A file that synced before its name was on the list** (D-562: a longer list comes with an update) stays where it is, and
+nobody deletes it. In a space:
+
+- The router keeps the version it has and takes no newer one (`422 never_synced_path`). The owner can delete it on the
+  web page, or the folder it is in, and purge it (files-api.md §8.9). A restore that would put it back is refused, with
+  `recursive` for the whole folder.
+- A device that has the file keeps it as its own: it uploads no edit and no delete of it, writes no stored version over
+  it, and leaves it alone when the stored one goes, also in the first round after the update. When its folder is deleted
+  there, the stored version keeps the folder in the space, and the device says so (`delete_kept`, files-api.md §3.2).
+- A device that does not have the file never gets it.
+- An older device goes on as before with what is stored. When it uploads an edit, a router with the longer list refuses
+  that change; the device reports `invalid_name`, and the rest of its commit goes through.
+
+In the agent namespace the laptop's setup is the source (§13.1): its next pass takes a stored copy in the config class
+away, and the machine's copy goes with it.
+
+In a namespace with `caseInsensitive: true` the list compares fold(path) (§5.3) with the folded
 patterns and exceptions (Go `contract.IsNeverSyncedIn`, TS `isNeverSyncedIn`), so `.ENV` is never synced there; agent
 namespaces apply the list too, with no override (§4.2 step 2). The router rejects commits to these paths (`422 never_synced_path`) unless the change is a laptop
 `put` with `neverSyncOverride: true` (the laptop matched its own `LocalSpace.neverSyncOverrides`, SEC-7) or a device
@@ -1194,8 +1262,8 @@ file it saves through (`.tmp`, `.tmp.<x>`, `.tmp-<x>`, `.sb-<hex>-<x>`, `___jb_t
 `.!<pid>!` at the start). For this list the mark of a backup or a duplicate counts too: `.bak`, `.backup`, `.old`,
 `.orig`, `.save` and `.<number>` at the end, with or without more after a `.` or `-`; ` copy`, ` 2`, ` copy 2`,
 ` (2)`, ` - Copy (2)`; `_BACKUP_<n>`, `_BASE_<n>`, `_LOCAL_<n>`, `_REMOTE_<n>`. When the rules keep the file on the
-device they keep the copy, and the copy of a file that a laptop's `neverSyncOverrides` allow carries
-`neverSyncOverride` like the file. The router checks the name as it is.
+device they keep the copy. When a laptop's `neverSyncOverrides` allow the file, a copy that only these marks find
+carries `neverSyncOverride` like the file. The router knows the endings of `copyEnding` alone (D-561).
 
 **Claude settings files.** A1 does not upload `.claude/settings.json` or `.claude/settings.local.json`, nor any other
 file in a `.claude…` folder whose name has `settings` and `.json` in it (a copy), while it holds a secret (§14.3,

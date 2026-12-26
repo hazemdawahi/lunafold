@@ -166,22 +166,41 @@ func newRules(overrides []string, laptop bool) *rules {
 	return r
 }
 
-// overridden reports whether p or one of its ancestors matches a neverSyncOverrides pattern.
+// conflictEnding is what conflictName adds to a name.
+var conflictEnding = regexp.MustCompile(` \(conflict from [^()]*\)`)
+
+// overridden reports whether a neverSyncOverrides pattern matches p or one of its ancestors, or the
+// file that p is a conflict copy of: else the losing version of an allowed file would stay on one
+// laptop. No other copy is allowed with it (state.md §10.3, D-561).
 func (r *rules) overridden(p string) bool {
 	if len(r.overrides) == 0 {
 		return false
 	}
-	for q := p; ; q = parentOf(q) {
-		isDir := q != p
+	for q := p; q != ""; q = parentOf(q) {
 		for _, o := range r.overrides {
-			if !o.negate && o.match(q, isDir) {
+			if !o.negate && o.match(q, q != p) {
 				return true
 			}
 		}
-		if parentOf(q) == "" {
-			return false
-		}
 	}
+	orig := joinPath(parentOf(p), conflictEnding.ReplaceAllString(baseOf(p), ""))
+	return orig != p && r.overridden(orig)
+}
+
+// listed reports whether p, or a folder above it, is on the never-synced list.
+func (r *rules) listed(p string) bool {
+	fold := contract.FoldNone
+	if r.fold != nil {
+		fold = r.fold()
+	}
+	return contract.IsNeverSyncedFold(p, fold)
+}
+
+// keptHome reports whether the list keeps p on this device: neither this laptop's own permission nor
+// the entry's flag (nso) lets it sync. When it synced before its name was on the list, it is this
+// device's own file now: no delete of it goes up or comes down (state.md §10.3, D-562).
+func (r *rules) keptHome(p string, nso bool) bool {
+	return r.listed(p) && !(r.laptop && (nso || r.overridden(p)))
 }
 
 // decide applies steps 1–5 of state.md §10.1 to p, whose parent directory has frame f and is not
@@ -238,11 +257,7 @@ func (r *rules) decideName(f *frame, p string, isDir bool) decision {
 	if inGit && inner != "" && lastMatch(gitInternalPatterns, inner, isDir) > 0 {
 		return decision{excluded: true, reason: "git_internal"}
 	}
-	fold := contract.FoldNone
-	if r.fold != nil {
-		fold = r.fold()
-	}
-	if contract.IsNeverSyncedFold(p, fold) {
+	if r.listed(p) {
 		if r.laptop && r.overridden(p) {
 			d.override = true
 		} else {

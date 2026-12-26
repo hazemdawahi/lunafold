@@ -1,0 +1,98 @@
+# Every night on main, and by hand: what is too slow or too rough for every push, one job for each lane. What each lane
+# proves, and what to do with a red one, is in docs/integration/nightly.md. A schedule runs on the default branch alone,
+# and no pull request starts this file. No secrets: every job only reads the repository.
+name: nightly
+
+on:
+  schedule:
+    - cron: "17 9 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# One night at a time, and none is cut short.
+concurrency:
+  group: nightly-${{ github.ref }}
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  # As in ci.yml.
+  NODE_VERSION: 22.22.1
+  GOTOOLCHAIN: local
+  WRANGLER_SEND_METRICS: "false"
+
+jobs:
+  lane:
+    name: ${{ matrix.lane }}
+    strategy:
+      fail-fast: false
+      matrix:
+        # A new lane is one line here and one target in the Makefile.
+        include:
+          # The chaos suite in three parts of about the same length: the last one takes every file that the others leave.
+          - lane: chaos-mac-1
+            os: macos-26
+            minutes: 90
+            run: make chaos CHAOS_TESTS="chaos/network.test.ts chaos/modes.test.ts"
+          - lane: chaos-mac-2
+            os: macos-26
+            minutes: 90
+            run: make chaos CHAOS_TESTS="chaos/server-power.test.ts chaos/power.test.ts"
+          - lane: chaos-mac-3
+            os: macos-26
+            minutes: 90
+            run: >-
+              make chaos CHAOS_TESTS="--exclude chaos/network.test.ts --exclude chaos/modes.test.ts
+              --exclude chaos/server-power.test.ts --exclude chaos/power.test.ts"
+          - { lane: clock, os: ubuntu-24.04, minutes: 45, run: make lane-clock }
+          - { lane: full, os: ubuntu-24.04, minutes: 30, run: make lane-full }
+          - { lane: last-release, os: ubuntu-24.04, minutes: 30, run: make lane-last-release }
+          - { lane: real, os: ubuntu-24.04, minutes: 45, run: make lane-real }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: ${{ matrix.minutes }}
+    env:
+      LUNAFOLD_E2E_REQUIRE_SCENARIOS: "1"
+      # What a lane picks by chance, it picks from this number. It stays the same when the run is started again.
+      LUNAFOLD_LANE_SEED: ${{ github.run_number }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0 # with the tags: the lane last-release builds the newest one
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: app/go.mod
+          cache-dependency-path: app/go.sum
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+          cache-dependency-path: |
+            e2e/package-lock.json
+            router/package-lock.json
+            router/web/package-lock.json
+            setup/package-lock.json
+      - run: ${{ matrix.run }}
+      # The run directories of failed tests, as in ci.yml: they hold the test's own tokens and texts, and no real ones.
+      - name: Upload the failed runs' logs
+        if: failure() || cancelled()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ matrix.lane }}-seed-${{ github.run_number }}-try-${{ github.run_attempt }}
+          path: |
+            e2e/.state/*/logs/
+            e2e/.state/*/run.json
+            e2e/.state/*/l/h/.lunafold/logs/
+            e2e/.state/*/m/d/logs/
+            e2e/.state/t/*/logs/
+            e2e/.state/t/*/l/h/.lunafold/logs/
+            e2e/.state/t/*/m/d/logs/
+            e2e/.state/t/hub-local/*.log
+          include-hidden-files: true
+          if-no-files-found: ignore
+          retention-days: 7

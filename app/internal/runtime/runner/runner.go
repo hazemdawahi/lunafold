@@ -153,6 +153,7 @@ func Run(ctx context.Context, o Options) error {
 	if r.log == nil {
 		r.log = slog.New(slog.NewJSONHandler(os.Stderr, &slog.HandlerOptions{Level: o.Env.LogLevel}))
 	}
+	r.log = slog.New(logsafe.Whole(r.log.Handler())) // no path above debug (machine.md §1.8)
 	if err := setNotDumpable(); err != nil {
 		r.log.Warn("could not mark the runner not dumpable", "error", err.Error())
 	}

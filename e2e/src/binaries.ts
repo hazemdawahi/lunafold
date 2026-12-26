@@ -67,7 +67,7 @@ export async function releaseSource(env: HarnessEnv, tag: string): Promise<strin
   mkdirSync(dir, { recursive: true });
   const tar = join(dir, "hub.tar");
   try {
-    await run("git", ["archive", "--output", tar, tag, "router/src", "router/tsconfig.json", "contracts/ts", "providers"], { cwd: REPO_ROOT });
+    await run("git", ["archive", "--output", tar, tag, "router/src", "router/tsconfig.json", "contracts", "providers"], { cwd: REPO_ROOT });
   } catch {
     return null;
   }

@@ -24,6 +24,7 @@ import (
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/config"
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/control"
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/engine"
+	"github.com/hazemdawahi/lunafold/app/internal/runtime/internal/logsafe"
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/node"
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/portproc"
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/power"
@@ -134,6 +135,7 @@ func Run(ctx context.Context, opts Options) error {
 		defer lf.Close()
 		logs, opts.Logger = lf, slog.New(slog.NewJSONHandler(lf, &slog.HandlerOptions{Level: Level(cfg.LogLevel)}))
 	}
+	opts.Logger = slog.New(logsafe.Whole(opts.Logger.Handler())) // no path above debug (machine.md §1.8)
 	d := &Daemon{opts: opts, cfg: cfg, warn: warns, log: opts.Logger, logs: logs, stopReq: make(chan string, 1)}
 	for _, w := range warns {
 		d.log.Warn("config warning", "warning", w)

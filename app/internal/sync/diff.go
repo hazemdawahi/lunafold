@@ -282,7 +282,8 @@ func (e *engine) diff(out *scanOut) []change {
 			e.delRec(p)
 			continue
 		}
-		if out.excludedAt(p) {
+		if out.excludedAt(p) || e.rules.keptHome(p, rec.NSO) {
+			// Not synced here, or gone from this disk while the list grew.
 			r := *rec
 			r.Local = localStat{}
 			e.setRec(p, &r)

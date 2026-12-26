@@ -480,7 +480,12 @@ it.skipIf(stack === null)(`the storm, seed ${SEED}`, { timeout: 120_000 + ROUNDS
       for (const [id, m] of messages) {
         if (m.sid !== sid || !m.label.startsWith(`r${round}s`)) continue;
         const ran = runsOf(m.label).length;
-        const resent = starts.filter((e) => e.data.promptId === id && e.data.source === "continuation" && e.data.prompt === null && !byItself(e)).length;
+        // Sent again as the message of a cut reply. Or from the queue, when it was the second one that no device had stored
+        // (modes.md §7): then its reply before was cut, and the hub has no copy of it yet.
+        const replies = starts.filter((e) => e.data.promptId === id);
+        const wasCut = (e: CanonicalEvent | undefined) => ends.some((end) => end.data.turnId === e?.data.turnId && ["handoff", "lease_lost"].includes(String(end.data.stopReason)));
+        const fromQueue = (e: CanonicalEvent, i: number) => e.data.source === "viewer" && wasCut(replies[i - 1]) && messageCopies(events.filter((x) => x.seq < e.seq), id).length === 0;
+        const resent = replies.filter((e, i) => (e.data.source === "continuation" && e.data.prompt === null && !byItself(e)) || fromQueue(e, i)).length;
         sentAgain += resent;
         if (ran > 1 + resent) find(`${m.label} ran ${ran} times (${runsOf(m.label).map((r) => side(r[0]!)).join(", ")}), and was sent again ${resent} times`);
         if (!told.includes(`start ${m.label}\\n`) && !finished(m.label)) find(`${m.label} is gone: it did not finish, and the conversation does not have it (its reply started ${starts.filter((e) => e.data.promptId === id).length} times)`);
@@ -496,7 +501,7 @@ it.skipIf(stack === null)(`the storm, seed ${SEED}`, { timeout: 120_000 + ROUNDS
         cuts++;
         const next = starts.find((e) => e.seq > end.seq);
         if (next === undefined && atRest) find(`the cut reply to ${label} never went on (event ${end.seq}, ${String(end.data.stopReason)})`);
-        else if (next !== undefined && next.data.source !== "continuation") find(`a message went before the cut reply to ${label} (event ${end.seq}, ${String(end.data.stopReason)}; then ${messages.get(String(next.data.promptId))?.label ?? "?"})`);
+        else if (next !== undefined && next.data.source !== "continuation" && next.data.promptId !== cut!.data.promptId) find(`a message went before the cut reply to ${label} (event ${end.seq}, ${String(end.data.stopReason)}; then ${messages.get(String(next.data.promptId))?.label ?? "?"})`);
       }
       const seenGrants = grants.get(sid)!;
       const most = Math.max(0, ...seenGrants.map((a) => Math.max(...seenGrants.filter((b) => b.t >= a.t && b.t <= a.t + 20_000).map((b) => b.epoch)) - a.epoch));

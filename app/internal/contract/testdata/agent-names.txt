@@ -17,7 +17,7 @@
 16 app/internal/contract/defaults.go
 2 app/internal/contract/errors.go
 2 app/internal/contract/filesapi.go
-1 app/internal/contract/pathrules.go
+4 app/internal/contract/pathrules.go
 1 app/internal/contract/stream.go
 5 app/internal/runtime/cli/agentauth.go
 2 app/internal/runtime/cli/agentauth_own.go

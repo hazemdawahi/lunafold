@@ -20,7 +20,7 @@ nothing. This file is for an agent that changes the repository. To help a person
 | `machine/`, `deploy/` | The server image, `compose.yaml` and the installer `install.sh` |
 | `setup/` | The npm package `lunafold`: `init` and `uninstall` |
 | `contracts/` | The specification: one Markdown file per topic, `schema/`, `examples/`, `ts/` and `DECISIONS.md` |
-| `e2e/` | The end to end harness (`src/`, `test/`), the chaos suite (`chaos/`, and the storm in `stress/`), and `codex/`: the published Codex with a scripted model, every night at GitHub (`.github/workflows/codex.yml`) |
+| `e2e/` | The end to end harness (`src/`, `test/`), the chaos suite (`chaos/`, and the storm in `stress/`), the lanes of the nightly run (`lanes/`), the scripts for real machines (`real/`), and `codex/`: the published Codex with a scripted model, every night at GitHub (`.github/workflows/codex.yml`) |
 | `docs/` | `guide/` (the user docs), `DESIGN.md`, and reports in `build/`, `integration/`, `chaos/` |
 | `site/` | The website: plain static files, deployed as they are. `index.html` and `page.css` are its page, and `site/docs/` is generated |
 | `tools/docs/` | The script that builds the website's docs from `docs/guide/` |
@@ -39,6 +39,7 @@ Playwright's Chromium and WebKit. A target runs `npm ci` itself when `node_modul
 make test       # everything: contracts app router web providers machine setup e2e
 make app        # one part; each name in the line above is a target
 make chaos      # the end to end stack with faults injected: about 67 minutes, not part of make test
+make lane-clock # a lane of the nightly run (docs/integration/nightly.md); also lane-full and lane-last-release
 make binaries   # lunafold for Linux, for macOS on a Mac, and bin/fake-acp-agent
 make demo       # site/demo/: the app to try in a browser, with the tests' hub inside the page
 make demo-check # the same in a folder of its own, tried in Chromium and WebKit
@@ -75,7 +76,7 @@ What keeps a test away from your own setup:
 | Ports | Used by | Variable |
 | --- | --- | --- |
 | 18510 | The web app's tests and `make demo-check` | `LF_MOCK_PORT` |
-| 18900 to 18929; `make chaos` also 18930 to 18932, 18950 and 18951 | `make e2e`, `make chaos` | `LUNAFOLD_E2E_PORT_BASE`, and `LUNAFOLD_E2E_STATE_DIR` for the run folders |
+| 18900 to 18929; `make chaos` also 18930 to 18932, 18950 and 18951 | `make e2e`, `make chaos`, the lanes | `LUNAFOLD_E2E_PORT_BASE`, and `LUNAFOLD_E2E_STATE_DIR` for the run folders |
 | 18960 to 18963 | The server image's tests | `LUNAFOLD_TEST_ROUTER_PORT`; Docker names come from `LUNAFOLD_TEST_IMAGE` and `LUNAFOLD_TEST_PREFIX` |
 
 ## Rules that keep a change safe

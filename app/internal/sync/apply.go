@@ -918,7 +918,9 @@ func (e *engine) applyDelete(ctx context.Context, it applyItem) error {
 	if r == nil || (r.Version >= it.seq && !it.refetch) {
 		return nil
 	}
-	if !r.observed() {
+	if !r.observed() || e.rules.keptHome(it.path, r.NSO) {
+		// Not on this disk, or this device's own file. The delete may come before the first scan with a
+		// longer list, so the record cannot tell yet.
 		e.delRec(it.path)
 		return nil
 	}

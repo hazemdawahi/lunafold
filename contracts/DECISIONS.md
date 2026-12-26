@@ -4543,6 +4543,136 @@ This is the engine and a command. No session, no part of the router and no page 
   from one that somebody had deleted. Cost: a file is written before and after each change of a folder; the age of the
   other locks decides whether they were git's. Source: copies.md §11.
 
+## 58. Reliability: what never syncs, the log, every night, real machines (2026-12-21)
+
+- **D-560 The files in which a tool keeps its login are never synced.** state.md §10.3 lists them, each with what it
+  holds: the logins, tokens and stored keys of twelve coding agents and of GitHub Copilot in an editor, of Lunafold
+  itself on Linux, of git and the CLIs of GitHub and GitLab, of the CLIs of Google Cloud, Firebase, Azure, Cloudflare,
+  Oracle Cloud, DigitalOcean, Hetzner, Vercel, Netlify, Terraform and Modal, of Hugging Face, rclone and Streamlit, and
+  the secret of an app that signs people in with Google. The login files that an agent's profile names are on the list by
+  that (`home.credentialFiles`) and are not named a second time. A name joins when public pages, the tool's source or
+  its published program say that the file holds a login or a key, and only in a form that no project uses for anything
+  else: with its folder where the file's own name is common (`.codex/auth.json`, not `auth.json`), and never a whole
+  folder in which projects keep settings (`.azure/`, `.cloudflared/`, `.config/gh/`, `.oci/`, `.terraform.d/`). With a
+  login goes what its tool leaves beside it: many tools write the new login to a temporary file and then give that the
+  real name, and one that is stopped in between leaves it (`.credentials.json.tmp.cc52acc9`, `.codex/.auth-Xy12Zw`,
+  `.grok/.4242.0.tmp`, `.git-credentials.lock`). `.claude.json` is on the list only in a folder named like Claude Code's
+  own (`.claude/`, `.claude-work/`), where it can hold the key of a Console login: public projects have a `.claude.json`
+  of their own. A settings file that projects have too and in which a person can write a key stays off, such as
+  `.codex/config.toml` and `.gemini/settings.json`. Why: such a file gets into a synced folder with dotfiles, with an
+  agent's home folder inside a project (`CODEX_HOME`, `CLAUDE_CONFIG_DIR`) or with a container's home folder. It then
+  lay in the router and on every server. Cost: a project that keeps such a file on purpose, such as a test fixture of a
+  tool about agents, does not sync it until a laptop allows it (`lunafold spaces allow-secret`). An agent's home folder
+  moved to another name is covered for `.credentials.json` alone. Nobody has looked up yet where the other agents that a
+  person can add (`agent-list.json`) keep their logins, and a name that projects also commit without a secret in it
+  stays off, such as `prod.env`. A router whose list is longer than a device's refuses one name per answer, and the
+  device ends that round after eight, which is one more reason for narrow names. Source:
+  https://code.claude.com/docs/en/authentication and https://code.claude.com/docs/en/claude-directory,
+  anthropics/claude-code issues 76561, 80713, 87677 and 109909, BackplaneWorks/Backplane issue 1693,
+  https://platform.claude.com/docs/en/manage-claude/wif-reference, https://learn.chatgpt.com/docs/auth, openai/codex
+  `codex-rs/login/src/auth/storage_file.rs`, `codex-rs/rmcp-client/src/oauth.rs` and `codex-rs/secrets/src/local.rs`,
+  google-gemini/gemini-cli `packages/core/src/config/storage.ts`, `services/fileKeychain.ts` and, at v0.20.0,
+  `mcp/token-storage/file-token-storage.ts`, https://antigravity.google/docs/mcp, google-antigravity/antigravity-cli
+  issue 479 and the names in its program (1.6.2), https://opencode.ai/docs/cli/providers,
+  https://docs.github.com/en/copilot/reference/copilot-cli-reference/cli-config-dir-reference, xai-org/grok-build
+  `crates/codegen/xai-grok-pager/docs/user-guide/02-authentication.md`, `xai-grok-login/src/storage.rs` and
+  `xai-grok-config/src/fs_atomic.rs`, MoonshotAI/kimi-cli and kimi-code `docs/en/configuration/data-locations.md` and
+  `config-files.md`, https://cli.github.com/manual/gh_auth_login, https://git-scm.com/docs/git-credential-store and
+  git/git `builtin/credential-store.c`, Google Cloud's page on application default credentials, firebase/firebase-tools
+  `src/auth.ts`, Azure/azure-cli `core/auth/persistence.py`, Azure/azure-dev `pkg/auth/manager.go`, Cloudflare's pages
+  on wrangler's commands and on tunnel permissions, oracle/oci-cli `cli_setup.py`, the README of digitalocean/doctl,
+  hetznercloud/cli `docs/reference/manual/hcloud_config.md`,
+  https://vercel.com/docs/project-configuration/global-configuration, https://docs.netlify.com/cli/get-started/,
+  HashiCorp's page on `terraform login` and hashicorp/terraform `internal/command/cliconfig/credentials.go`; Cursor's
+  answers in forum.cursor.com topics 173376 and 167325, the names in Factory's program (npm `@factory/cli-linux-x64`
+  1.35.0), https://blog.kilo.ai/p/run-a-second-isolated-kilo-code-without, QwenLM/qwen-code
+  `packages/core/src/qwen/qwenOAuth2.ts` and `packages/core/src/config/storage.ts`,
+  https://aider.chat/docs/llms/github.html, https://docs.gitlab.com/cli/configuration/,
+  https://modal.com/docs/reference/modal.config, Hugging Face's page on the environment variables of `huggingface_hub`,
+  https://rclone.org/docs/, https://docs.streamlit.io/develop/concepts/connections/secrets-management and
+  googleapis/google-api-python-client `docs/client-secrets.md`.
+- **D-561 A copy counts as the name it is a copy of.** A path that is not on the list is compared again with the endings
+  of its names taken off: Lunafold's own conflict copy, the number or the word that a file manager, a browser, a
+  download, an editor or a person adds, and an editor's `~` (state.md §10.3). One expression, `copyEnding` in
+  `examples/state/PathRules.json`, serves the router, the devices and the redaction of events. Why: a laptop may send
+  `.env` to the owner's other laptops, and two of them that changed it made `.env (conflict from MacBook 2026-12-21
+  101010)`: no pattern knew that name, so the copy went to every server (D-592 ended that on a device, not in the
+  router). `server.key.bak`, `credentials copy.json` and a key downloaded twice (Firefox `credentials(1).json`, Safari
+  `credentials-2.json`, curl `credentials.json.1`) went there too. `credentials.json~` stayed home only through a
+  built-in default (§10.2), which a `.lunafoldignore` can undo and which neither the router nor the agent's setup asks.
+  An ending never takes a name off the list, so an older router never refuses what a newer device sends. A laptop's
+  permission for a file covers its conflict copy, or the losing version would stay on one computer where nobody looks
+  for it. It covers no backup and no duplicate: `.env.old` beside an allowed `.env` stays home, as before, and so does
+  the `.env` in `my-app 2`, which may be another project's. This narrows D-592, whose marks go on for what only a device
+  can judge: the file that a program saves through, and the ignore files; the router knows the endings now, too. Cost:
+  the words are English, and a name that starts with `Copy of` is not known; `credentials (sample).json` and
+  `secrets-2.yml` count as copies; a path with such an ending is compared twice or more; a server of an older version,
+  whose list knows no copies, still takes the conflict copy of an allowed file until it is updated. Source: state.md §8,
+  §10.3; app/internal/contract/pathrules.go; contracts/ts/src/index.ts; app/internal/sync/ignore.go `overridden`;
+  mozilla-firefox/firefox `toolkit/components/downloads/DownloadPaths.sys.mjs`;
+  https://talk.tidbits.com/t/duplicate-downloads-replacing-files-id-call-this-a-safari-bug/21753;
+  https://curl.se/docs/manpage.html (`--no-clobber`); https://www.nano-editor.org/dist/latest/nano.1.html (`.save`).
+- **D-562 A file that synced before its name was on the list stays where it is.** The router keeps the version it has and
+  takes no newer one. A device that has the file keeps it as its own: it sends no edit and no delete of it, and keeps it
+  when the stored one goes. A device that does not have it never gets it (state.md §10.3). Nobody deletes it and nobody
+  is asked. Why: a delete made by the router or by a newer device travels to a device of an older version, which carries
+  it to its disk like any delete of the owner's; and a login that came with the sync can be the one a server works with.
+  Cost: the stored version stays in the router until the owner deletes and purges it, the router gives it to a server
+  that asks for it, and a copy that reached a server before stays on that server's disk. Nothing tells the owner so yet.
+  Signing out of the tool, or a new key, ends it everywhere. A folder with such a name in it is not restored as a whole,
+  and a device that deletes the folder leaves the stored name, with a warning. Source: state.md §4.2, §8.1, §10.3;
+  app/internal/sync/apply.go `applyDelete`, app/internal/sync/diff.go `diff`; router/src/control/files/commit.ts
+  `checkSpaceRules`.
+- **D-563 A device's log holds no list and no path above debug.** Extends D-324. The whole log of the daemon and of the
+  runner goes through the filter, not only the lines of the parts that work with files. At `info` and above, a line loses
+  every value that is a list, a map or a structure, and every text with a slash or a backslash in it. Three things do not
+  count: the name of a package (`@scope/name`), the few words with a slash that Go and the system use (`i/o`,
+  `net/http`), and the address of a request in an error, which is cut out. An error shows as its operation and cause or
+  as its code. One that would only be `internal` shows its own words when they name no path, except in the parts that work
+  with files, whose errors also name a file without its folder. Lines at `debug` stay whole. Why: two lines of the file
+  sync wrote lists of file names under keys that the filter did not know, and a reason or the text of an error can name a
+  folder. A rule about the value also holds for the next line that somebody adds. And the setup sends a person to this
+  log when a server does not come up, so it must say that a name does not resolve or that a certificate is wrong. Cost: a
+  reason that names a path is missing in the log and stands in the status alone. A bare file name under another key, or in
+  the words of an error outside those parts, still passes; the test of D-564 looks for those. Source: machine.md §1.8
+  (SEC-24); app/internal/runtime/internal/logsafe/handler.go; app/internal/sync/upload.go `warnKept`, `warnChanged`;
+  setup/src/steps/own-machine.ts.
+- **D-564 One test plants marked secrets everywhere and names those that still get through.** It puts a marked value in
+  each place where a secret, a prompt, the text of a file and a file's name can be, and then searches the server's disk,
+  the router's storage and every log. What gets through of them today is an exact list in the test: a find that is not on
+  the list fails, and so does a line of the list that is not found any more. Why: each rule had a test of its own and
+  nothing looked at the whole. A strict list keeps every push green and lets no new way in. Cost: the change that closes
+  a hole also takes its line out. The test finds only what it plants: one file for each kind of hole, not every name
+  under which a tool keeps a login, and no file that synced before its name was listed (D-562). Source: README.md §7;
+  e2e/test/secrets.test.ts.
+- **D-565 What is too slow or too rough for every push runs every night.** `.github/workflows/nightly.yml` runs once a
+  night on `main` and by hand, one job for each lane: the chaos suite on a Mac, a device whose clock jumps, a full disk
+  and a full router, the last release beside today's version, and the scripts of D-568. It has no secret and may only
+  read the repository. A new lane is one line. A fault it finds gets a fixed test that runs on every push. Why: these
+  need minutes, or a computer that is thrown away afterwards, and CI ran the chaos suite on Linux alone while the
+  released laptops are Macs. Cost: a fault shows up to a day later; GitHub may start a scheduled run late, and stops the
+  schedule after 60 days without activity in the repository.
+  Source: https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#schedule;
+  docs/integration/nightly.md.
+- **D-566 A device under test gets its wrong clock from the build, not from a switch.** The clock's lane builds `lunafold`
+  with Go's `-overlay`, which adds one file from `e2e/lanes/` to the program: a clock that reads its distance from a file
+  in the device's home folder. Why: in a test the router and the devices share one computer, so moving that computer's
+  clock moves both and shows nothing; and a released program needs no switch that changes the time. Cost: only code that
+  asks `contract.Clock` sees the wrong time. Source: https://pkg.go.dev/cmd/go (`-overlay`);
+  app/internal/contract/seams.go `Clock`.
+- **D-567 The last release works beside today's version, one old side at a time.** Every night an old laptop, an old
+  server and an old router each run files and a session with today's two other sides, and one test takes a whole
+  installation through an update: the router first, then the laptop, then the server. Why: protocol v1 only grows
+  (README.md §2), and no test ran two versions together. Cost: a break shows at night and not on the push, and the lane
+  builds the last release's tag each time. Source: README.md §2; docs/integration/nightly.md.
+- **D-568 What only a real machine can show has a script, a promise and a date.** `docs/integration/real-machines.md`
+  lists seven runs with the promise each must hold: the router on a real free account, a Mac, a Linux laptop and a Windows
+  PC that sleep, a GPU server with a training, an iPhone, and a real agent, Claude Code first. The scripts are in
+  `e2e/real/`, and each result is written down with its date and version. No test and no build runs them against a real
+  account or machine. Their own tests run them every night against stand-ins, so that a script works on the evening
+  somebody needs it. Why: a stand-in never slept, never met a provider's limit and never locked a phone. Cost: hours of
+  a person, before a release. Source: docs/integration/real-machines.md.
+
 ## 59. Codex: its files, its process, its trust (2026-12-21)
 
 Inputs: the published packages `@openai/codex` 0.171.0, 0.178.0 and 0.179.0 and `@agentclientprotocol/codex-acp` 2.16.1,

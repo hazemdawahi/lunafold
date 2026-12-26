@@ -440,10 +440,11 @@
     "PathRules": {
       "description": "never-synced (state.md §10.3) and protected (§10.4) path patterns, gitignore-style, matching at any depth; examples/state/PathRules.json is normative and equals the TS and Go constants",
       "type": "object",
-      "required": ["neverSynced", "neverSyncedExceptions", "protected", "protectedExceptions"],
+      "required": ["neverSynced", "neverSyncedExceptions", "copyEnding", "protected", "protectedExceptions"],
       "properties": {
         "neverSynced": { "$ref": "#/$defs/PathPatternList" },
         "neverSyncedExceptions": { "$ref": "#/$defs/PathPatternList" },
+        "copyEnding": { "type": "string", "format": "regex", "description": "what a conflict copy (§8), a file manager, a browser, an editor or a person adds to the name of a copy, matched without regard to case; groups 1 and 2 are the name it is a copy of (§10.3)" },
         "protected": { "$ref": "#/$defs/PathPatternList" },
         "protectedExceptions": { "$ref": "#/$defs/PathPatternList" }
       },

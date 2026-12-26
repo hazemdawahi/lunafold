@@ -398,7 +398,8 @@ COULD = only if time remains. Every item names the section that defines it; test
 ## 7. What "never synced" covers (SEC-2)
 
 The never-synced list (state.md §10.3) keeps matching files out of every namespace, and the router refuses their
-paths. It does not cover what an agent reads or prints: transcripts and `tool-results/` keep tool output byte for byte
+paths. A file that synced before its name was listed stays where it is (state.md §10.3, D-562).
+The list does not cover what an agent reads or prints: transcripts and `tool-results/` keep tool output byte for byte
 (D-29), so a secret an agent displayed reaches the bucket and the owner's other devices. Lunafold narrows this:
 events are redacted before they leave the device (stream.md §8.7), file-history backups of never-synced files stay
 local (state.md §13.2), a device's own secrets and the tokens of a Claude login are replaced in uploads (state.md

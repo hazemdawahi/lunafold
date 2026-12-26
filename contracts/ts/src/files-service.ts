@@ -35,7 +35,7 @@ import type {
   TimestampMs,
   WebSessionId,
 } from "./index.ts";
-import { capsFor, DEFAULTS, ERROR_CODES, isNeverSynced, isProtected, PATH_RULES, ROUTER_PROTECTED } from "./index.ts";
+import { capsFor, compileRules, DEFAULTS, ERROR_CODES, isNeverSynced, isProtected, listedOrCopy, matchRules, PATH_RULES, ROUTER_PROTECTED } from "./index.ts";
 
 // ---------------------------------------------------------------------------------------------
 // Types (webdav.md §12.1)
@@ -253,34 +253,12 @@ export function validatePath(path: string, allowRoot = false): void {
 /** Case fold used for case-insensitive namespaces (state.md §5.3). */
 export const foldPath = (path: string) => path.replaceAll("İ", "i").toLowerCase();
 
-/** A rule split into segments: "**" or a segment glob, compiled once from the folded pattern. */
-type FoldedRule = (RegExp | "**")[];
-const foldRules = (patterns: string[]): FoldedRule[] =>
-  patterns.map((p) =>
-    foldPath(p)
-      .replace(/\/$/, "")
-      .split("/")
-      .map((s) => (s === "**" ? "**" : new RegExp(`^${s.replace(/[.+^${}()|[\]\\?]/g, "\\$&").replaceAll("*", "[^/]*")}$`))),
-  );
+const foldRules = (patterns: string[]) => compileRules(patterns.map(foldPath));
 const FOLDED_RULES = {
   neverSynced: foldRules(PATH_RULES.neverSynced),
   neverSyncedExceptions: foldRules(PATH_RULES.neverSyncedExceptions),
   protected: foldRules(ROUTER_PROTECTED),
   protectedExceptions: foldRules(PATH_RULES.protectedExceptions),
-};
-const ruleMatchesAt = (rule: FoldedRule, k: number, segs: string[], i: number): boolean => {
-  if (k === rule.length) return true;
-  const s = rule[k]!;
-  if (s === "**") {
-    for (let j = i; j <= segs.length; j++) if (ruleMatchesAt(rule, k + 1, segs, j)) return true;
-    return false;
-  }
-  return i < segs.length && s.test(segs[i]!) && ruleMatchesAt(rule, k + 1, segs, i + 1);
-};
-const matchFolded = (path: RelPath, rules: FoldedRule[], exceptions: FoldedRule[]) => {
-  const segs = foldPath(path).split("/");
-  const at = (list: FoldedRule[], i: number) => list.some((r) => ruleMatchesAt(r, 0, segs, i));
-  return segs.some((_, i) => at(rules, i) && !at(exceptions, i));
 };
 
 /**
@@ -288,10 +266,12 @@ const matchFolded = (path: RelPath, rules: FoldedRule[], exceptions: FoldedRule[
  * with the folded list, so `.ENV` is `.env` (webdav.md §1; Go contract.IsNeverSyncedIn).
  */
 export const isNeverSyncedIn = (path: RelPath, caseInsensitive: boolean) =>
-  caseInsensitive ? matchFolded(path, FOLDED_RULES.neverSynced, FOLDED_RULES.neverSyncedExceptions) : isNeverSynced(path);
+  caseInsensitive
+    ? listedOrCopy(path, (p) => matchRules(foldPath(p), FOLDED_RULES.neverSynced, FOLDED_RULES.neverSyncedExceptions))
+    : isNeverSynced(path);
 /** state.md §10.4 folded like isNeverSyncedIn: `.VSCODE/tasks.json` is protected and `.git/head` is not. */
 export const isProtectedIn = (path: RelPath, caseInsensitive: boolean) =>
-  caseInsensitive ? matchFolded(path, FOLDED_RULES.protected, FOLDED_RULES.protectedExceptions) : isProtected(path);
+  caseInsensitive ? matchRules(foldPath(path), FOLDED_RULES.protected, FOLDED_RULES.protectedExceptions) : isProtected(path);
 
 const parentOf = (path: RelPathOrRoot): RelPathOrRoot => {
   const i = path.lastIndexOf("/");

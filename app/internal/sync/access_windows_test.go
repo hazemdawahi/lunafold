@@ -1,6 +1,8 @@
 package sync
 
 import (
+	"errors"
+	"fmt"
 	"os"
 
 	"golang.org/x/sys/windows"
@@ -20,7 +22,27 @@ func setWritable(p string, on bool) error {
 	return setAccess(p, "D:P(A;OICI;"+rights+";;;"+user.User.Sid.String()+")")
 }
 
-// setAccess gives p the access list sddl, and only that.
+// setClosed takes from everybody the right to look into the folder p, or gives it back to this user. That there is a folder
+// stays plain, as in a mode of 0 elsewhere: a new entry that cannot even be asked what it is stays out without a word (D-422).
+func setClosed(p string, closed bool) error {
+	if !closed {
+		return setWritable(p, true)
+	}
+	user, err := windows.GetCurrentProcessToken().GetTokenUser()
+	if err != nil {
+		return err
+	}
+	rights := windows.READ_CONTROL | windows.WRITE_DAC | windows.DELETE | windows.SYNCHRONIZE | windows.FILE_READ_ATTRIBUTES
+	if err := setAccess(p, fmt.Sprintf("D:P(A;;%#x;;;%s)", rights, user.User.Sid)); err != nil {
+		return err
+	}
+	if _, err := os.ReadDir(p); !errors.Is(err, os.ErrPermission) {
+		return fmt.Errorf("%s is not closed: %v", p, err)
+	}
+	return nil
+}
+
+// setAccess gives p the access list sddl, and only that. A list without an entry would let everybody in.
 func setAccess(p, sddl string) error {
 	sd, err := windows.SecurityDescriptorFromString(sddl)
 	if err != nil {
@@ -29,6 +51,9 @@ func setAccess(p, sddl string) error {
 	dacl, _, err := sd.DACL()
 	if err != nil {
 		return err
+	}
+	if dacl == nil {
+		return errors.New("an access list without an entry")
 	}
 	return windows.SetNamedSecurityInfo(p, windows.SE_FILE_OBJECT,
 		windows.DACL_SECURITY_INFORMATION|windows.PROTECTED_DACL_SECURITY_INFORMATION, nil, nil, dacl, nil)

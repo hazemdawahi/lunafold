@@ -47,6 +47,9 @@ export interface RequestOptions {
   timeoutMs?: number | undefined;
 }
 
+/** While the test hub writes many small files to a busy disk, every request waits: 42 s were seen. */
+const ANSWER_MS = 90_000;
+
 /** One request with a JSON body (unless `body` is a string or bytes) and a JSON (or empty) answer. */
 export async function requestJson<T>(url: string, o: RequestOptions = {}): Promise<JsonResponse<T>> {
   const method = o.method ?? (o.body === undefined ? "GET" : "POST");
@@ -57,7 +60,7 @@ export async function requestJson<T>(url: string, o: RequestOptions = {}): Promi
     body = JSON.stringify(o.body);
     headers["content-type"] = "application/json";
   }
-  const init: RequestInit = { method, headers, redirect: "manual", signal: AbortSignal.timeout(o.timeoutMs ?? 30_000) };
+  const init: RequestInit = { method, headers, redirect: "manual", signal: AbortSignal.timeout(o.timeoutMs ?? ANSWER_MS) };
   if (body !== undefined) init.body = typeof body === "string" ? body : new Uint8Array(body);
   const res = await fetch(url, init);
   const text = await res.text();

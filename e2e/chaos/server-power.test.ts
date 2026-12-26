@@ -103,6 +103,8 @@ describe.skipIf(gate.binaries === null)("chaos: a server is stopped and started"
         const sid = await t.sessionThere(`fake:write ${dir}/first.md first\nfake:echo first`);
         const { prompt } = await phone.prompt(sid, ticksPrompt(dir, TICKS, 1_000));
         await t.turn(sid, prompt.promptId, "turn.started");
+        // On a busy computer the fault can be quicker than the agent: the file that a cut reply has to leave comes first.
+        await waitFor("the reply's first file", () => (existsSync(join(root, dir, tickName(1))) ? true : undefined), { timeoutMs: 30_000 });
         const began = Date.now();
         await phone.stopServer(machineId);
         await t.power(`the step ${at.stop}`, (p) => settled(p) || p.step === at.stop || (at.stop === "saving" && p.step === "going_off"));

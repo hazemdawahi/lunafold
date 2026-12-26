@@ -6,6 +6,7 @@ import (
 	"errors"
 	"log/slog"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -159,7 +160,7 @@ func (s *Stopper) say(ctx context.Context, r *run, st contract.OffState) {
 		s.saved, s.savedAt = st.OrderID, time.Now()
 	}
 	if st.State != contract.OffSaving {
-		s.o.Log.Info("a step of a stop", "order", st.OrderID, "step", string(st.Step), "state", string(st.State), "reasons", st.Reasons)
+		s.o.Log.Info("a step of a stop", "order", st.OrderID, "step", string(st.Step), "state", string(st.State), "reasons", strings.Join(st.Reasons, " "))
 	}
 	r.said = &st
 	s.o.Tell(st)

@@ -1,6 +1,8 @@
 package contract
 
 import (
+	"math/rand/v2"
+	"regexp"
 	"runtime"
 	"slices"
 	"strings"
@@ -73,6 +75,55 @@ func TestPathRulesOfAgents(t *testing.T) {
 	}
 	if !HoldsForceIncluded("a/.codex") || HoldsForceIncluded(".claude") || HoldsForceIncluded("") || HoldsForceIncluded("a/.codex/x") {
 		t.Error("only .codex has files that sync while the rest of it does not")
+	}
+}
+
+// TestCopiesOfListedNames: whatever made the copy of a listed name (a conflict, Finder, Explorer, a browser, curl, an
+// editor, a person), it is listed under every fold, so no ending carries a secret to a machine (D-561). The same runs
+// in TS.
+func TestCopiesOfListedNames(t *testing.T) {
+	goesOn := regexp.MustCompile(`\b\*$`) // the star of id_rsa*, not that of .env.*
+	for _, pat := range NeverSyncedPatterns {
+		name := strings.ReplaceAll(goesOn.ReplaceAllString(strings.TrimSuffix(pat, "/"), ""), "*", "x")
+		ext := len(name)
+		if dot := strings.LastIndexByte(name, '.'); dot > strings.LastIndexByte(name, '/')+1 {
+			ext = dot
+		}
+		for _, e := range []string{" (conflict from MacBook 2026-12-21 101010 3)", " copy", " copy 2", " - Copy", " - Copy (2)",
+			" (1)", " (copy)", " 2", ".bak", ".BAK", ".old", ".orig", ".backup", "~", ".~2~", "(1)", "-2", "_2", ".1", ".save",
+			".save.1", "-old", " - old", "_backup", ".copy", ".2026-12-21_101010.bak"} {
+			for _, p := range []string{name[:ext] + e + name[ext:], name + e, name + e + e} {
+				if !IsNeverSynced(p) || !IsNeverSyncedIn(p, true) || !IsNeverSyncedIn(strings.ToUpper(p), true) ||
+					!IsNeverSyncedFold(p, FoldAPFS) || !IsNeverSyncedFold(p, FoldWide) || !IsNeverSyncedHere(p) {
+					t.Errorf("%s, a copy of %s, is not listed", p, name)
+				}
+			}
+		}
+	}
+	long := "cat " + strings.Repeat("x", SegmentMaxBytes) + " .env copy"
+	if WithoutCopyEnding(long) != long {
+		t.Error("a text longer than a name was taken for one")
+	}
+}
+
+// TestMayBeCopy: the quick look before CopyEnding leaves out no name that it matches.
+func TestMayBeCopy(t *testing.T) {
+	parts := strings.Split("a|x.|.json| |.|_|-| - |copy|BAK|backup|Old|orig|save|1|23|(4)| (b c)|~|.~5~", "|")
+	rng, copies := rand.New(rand.NewPCG(1, 1)), 0
+	for range 20_000 {
+		s := ""
+		for range 1 + rng.IntN(5) {
+			s += parts[rng.IntN(len(parts))]
+		}
+		if copyEnding.MatchString(s) {
+			copies++
+			if !mayBeCopy(s) {
+				t.Errorf("%q is a copy, and mayBeCopy says no", s)
+			}
+		}
+	}
+	if copies < 1000 {
+		t.Errorf("only %d of the names were copies", copies)
 	}
 }
 

@@ -2,6 +2,7 @@ package contract
 
 import (
 	"path"
+	"regexp"
 	"runtime"
 	"slices"
 	"strings"
@@ -20,12 +21,30 @@ var (
 	// workspace can hold such a folder.
 	NeverSyncedPatterns = append([]string{
 		".env", ".env.*", "*.pem", "*.key", "*.p12", "*.pfx", "*.keystore", "*.jks",
-		"id_rsa*", "id_ed25519*", "id_ecdsa*", "id_dsa*", ".npmrc", ".pypirc", ".netrc", ".git-credentials",
-		".aws/", ".ssh/", ".gnupg/", ".docker/config.json", "credentials.json", ".credentials.json", "service-account*.json",
+		"id_rsa*", "id_ed25519*", "id_ecdsa*", "id_dsa*", ".npmrc", ".pypirc", ".netrc", ".git-credentials*",
+		".aws/", ".ssh/", ".gnupg/", ".docker/config.json", "credentials.json", "service-account*.json",
 		".dev.vars", ".envrc", "*.tfvars", "*.tfstate", "*.tfstate.backup", ".terraform/", ".kube/", "kubeconfig*",
 		"*.ppk", "*.p8", "*.mobileprovision", ".pgpass", ".my.cnf", ".yarnrc.yml", ".cargo/credentials*",
 		".gem/credentials", ".htpasswd", ".vercel/", ".netlify/", "firebase-adminsdk*.json", "local.settings.json",
 		"secrets.yml", "secrets.yaml", "secrets.json", ".git/hooks/",
+		// Login files of tools (D-560): what each holds is in state.md §10.3. Those that an agent's profile names come from there.
+		".credentials.json*", ".device-keys.json*",
+		".claude*/.claude.json*", ".claude*/backups/.claude.json*", ".config/anthropic/credentials/", ".codex/.auth-*",
+		".codex/secrets/", ".gemini/*-oauth-tokens*.json", ".gemini/antigravity*/*oauth*token*",
+		".gemini/antigravity*/*-secrets.json", ".local/share/opencode/*auth.json", ".local/share/opencode/*.db*",
+		".copilot/config.json", ".copilot/providers.json", ".copilot/mcp-oauth-config/", ".copilot/mcp-secrets/",
+		".grok/auth.json*", ".grok/mcp_credentials.json", ".grok/.*.tmp",
+		".kimi*/credentials/", ".kimi*/config.*", ".kimi/mcp-oauth/", ".lunafold/secrets/", ".config/gh/hosts.yml",
+		".config/git/credentials*", ".config/gcloud/", "application_default_credentials.json",
+		".config/configstore/firebase-tools.json", "*-firebase-adminsdk-*.json", ".azure/msal_token_cache.*",
+		".azure/service_principal_entries.*", ".azd/auth/", ".wrangler/config/", ".cloudflared/*.json", ".oci/config",
+		".oci/sessions/", ".config/doctl/config.yaml", ".config/hcloud/cli.toml", "com.vercel.cli/auth.json",
+		".config/netlify/config.json", "credentials.tfrc.json*",
+		".config/cursor/auth.json", ".cursor/auth.json", ".factory/*auth.*", ".local/share/kilo/*auth.json",
+		".local/share/kilo/*.db*", ".qwen/oauth_creds.json*", ".qwen/*-oauth-tokens*.json", ".config/github-copilot/apps.json",
+		".config/github-copilot/hosts.json", ".config/glab-cli/config.yml", ".cache/huggingface/*token*", ".modal.toml",
+		"rclone.conf", ".streamlit/secrets.toml", "client_secret.json", "client_secrets.json",
+		"client_secret_*.apps.googleusercontent.com.json",
 	}, ofAgents(func(p AgentProfile) []string { return p.Home.CredentialFiles })...)
 	NeverSyncedExceptions = []string{".env.example", ".env.sample", ".env.template"}
 	ProtectedPatterns     = append([]string{
@@ -54,10 +73,16 @@ func ofAgents(names func(AgentProfile) []string) (all []string) {
 	return all
 }
 
+// CopyEnding is what a conflict copy (state.md §8), a file manager, a browser, an editor or a person adds
+// to the name of a copy, before its last extension or at its end (§10.3, D-561), matched without regard to
+// case. The name it is a copy of is groups 1 and 2.
+const CopyEnding = `^(.+?)(?: \([^()]*\)|\(\d+\)|(?: - |[ ._-])(?:\d+|copy|bak|backup|old|orig|save)|(?:\.~\d+)?~)+(\.[^.]*)?$`
+
 // PathRules is the shape of examples/state/PathRules.json (state.json PathRules).
 type PathRules struct {
 	NeverSynced           []string `json:"neverSynced"`
 	NeverSyncedExceptions []string `json:"neverSyncedExceptions"`
+	CopyEnding            string   `json:"copyEnding"`
 	Protected             []string `json:"protected"`
 	ProtectedExceptions   []string `json:"protectedExceptions"`
 }
@@ -65,6 +90,7 @@ type PathRules struct {
 var (
 	neverSynced       = compileRules(NeverSyncedPatterns, NeverSyncedExceptions, false)
 	neverSyncedFolded = compileRules(NeverSyncedPatterns, NeverSyncedExceptions, true)
+	copyEnding        = regexp.MustCompile("(?i)" + CopyEnding)
 	protected         = compileRules(ProtectedPatterns, ProtectedExceptions, false)
 	protectedFolded   = compileRules(ProtectedPatterns, ProtectedExceptions, true)
 	forced            = compileRules(forceIncludedPatterns, nil, false)
@@ -89,8 +115,39 @@ func HoldsForceIncluded(p string) bool {
 	})
 }
 
+// WithoutCopyEnding takes one round of conflict and copy endings off every name of p: the path p is
+// a copy of. A path without any comes back as it is, unsplit: scans ask for every file.
+func WithoutCopyEnding(p string) string {
+	if !mayBeCopy(p) {
+		return p
+	}
+	segs := strings.Split(p, "/")
+	for i, s := range segs {
+		if len(s) <= SegmentMaxBytes && mayBeCopy(s) { // a longer one is no name (a command an event names)
+			segs[i] = copyEnding.ReplaceAllString(s, "${1}${2}")
+		}
+	}
+	return strings.Join(segs, "/")
+}
+
+// mayBeCopy is false for a string that CopyEnding cannot match: every ending has a space, a "(" or a "~" in
+// it, or starts with ".", "_" or "-" and a digit or a word's first letter.
+func mayBeCopy(s string) bool {
+	for i := range len(s) {
+		switch s[i] {
+		case ' ', '(', '~':
+			return true
+		case '.', '_', '-':
+			if i+1 < len(s) && strings.IndexByte("0123456789bcosBCOS", s[i+1]) >= 0 {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // IsNeverSynced reports whether a space path is on the never-synced list (state.md §10.3), as spelled.
-func IsNeverSynced(p string) bool { return neverSynced.match(p) }
+func IsNeverSynced(p string) bool { return IsNeverSyncedFold(p, FoldNone) }
 
 // IsProtected reports whether a space path is protected (state.md §10.4), as spelled.
 func IsProtected(p string) bool { return protected.match(p) }
@@ -99,9 +156,9 @@ func IsProtected(p string) bool { return protected.match(p) }
 // space compares fold(p) (state.md §5.3) with the folded list, so ".ENV" is ".env" (webdav.md §1).
 func IsNeverSyncedIn(p string, caseInsensitive bool) bool {
 	if caseInsensitive {
-		return neverSyncedFolded.match(strings.ToLower(p))
+		return IsNeverSyncedFold(p, FoldSpace)
 	}
-	return neverSynced.match(p)
+	return IsNeverSyncedFold(p, FoldNone)
 }
 
 // IsProtectedIn is IsProtected in a namespace with the given caseInsensitive flag: a case-insensitive space
@@ -133,9 +190,14 @@ const (
 	FoldWide
 )
 
-// IsNeverSyncedFold is IsNeverSynced compared under f.
+// IsNeverSyncedFold is IsNeverSynced compared under f. A copy counts as the name it is a copy of; an
+// ending takes no name off the list (D-561).
 func IsNeverSyncedFold(p string, f RuleFold) bool {
-	return matchFold(neverSynced, neverSyncedFolded, p, f)
+	if matchFold(neverSynced, neverSyncedFolded, p, f) {
+		return true
+	}
+	q := WithoutCopyEnding(p)
+	return q != p && IsNeverSyncedFold(q, f)
 }
 
 // IsProtectedFold is IsProtected compared under f.
@@ -145,10 +207,18 @@ func IsProtectedFold(p string, f RuleFold) bool { return matchFold(protected, pr
 // checks (agent state, event redaction): on macOS and Windows, whose volumes fold names by default,
 // it also matches under FoldAPFS and FoldWide, so ".ENV" and "credentialſ.json" are ".env" and
 // "credentials.json" there. A path that neither folding nor the disk's key changes is matched once,
-// and so is a path no pattern matches once folded.
+// and so is a path no pattern matches once folded. A copy counts as the name it is a copy of (D-561).
 func IsNeverSyncedHere(p string) bool { return isNeverSyncedOn(runtime.GOOS, p) }
 
 func isNeverSyncedOn(goos, p string) bool {
+	if neverSyncedOn(goos, p) {
+		return true
+	}
+	q := WithoutCopyEnding(p)
+	return q != p && isNeverSyncedOn(goos, q)
+}
+
+func neverSyncedOn(goos, p string) bool {
 	f := FoldNone
 	switch goos {
 	case "darwin":
@@ -412,6 +482,9 @@ func matchPrefix(pat []string, rest string, done bool) bool {
 	}
 	if done {
 		return false
+	}
+	if c := pat[0][0]; c != '*' && (rest == "" || rest[0] != c) {
+		return false // no segment here starts with "?" or a class, so its first byte is the name's
 	}
 	seg, _, _ := strings.Cut(rest, "/")
 	if ok, _ := path.Match(pat[0], seg); !ok {
