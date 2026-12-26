@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/hazemdawahi/lunafold/app/internal/proc"
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/config"
 )
 
@@ -132,7 +133,7 @@ func (e *Engine) guarded(run gitRun, branch string) (gitRun, error) {
 	run.hooks = e.file("hooks")
 	hook := filepath.Join(run.hooks, "reference-transaction")
 	if text, _ := readFile(hook); string(text) != onlyThisBranch {
-		if err := config.WriteFileAtomic(hook, []byte(onlyThisBranch), 0o700); err != nil {
+		if err := proc.WriteProgram(func() error { return config.WriteFileAtomic(hook, []byte(onlyThisBranch), 0o700) }); err != nil {
 			return run, err
 		}
 	}

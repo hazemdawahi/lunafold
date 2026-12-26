@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"github.com/hazemdawahi/lunafold/app/internal/contract"
+	"github.com/hazemdawahi/lunafold/app/internal/proc"
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/config"
 )
 
@@ -275,7 +276,7 @@ func (e *Engine) checkout(ctx context.Context, p project, r *record, dir, commit
 		if err := root.RemoveAll(name); err != nil {
 			return fmt.Errorf("own copies: %w", err)
 		}
-		if err := root.WriteFile(name, []byte(text), 0o755); err != nil {
+		if err := proc.WriteProgram(func() error { return root.WriteFile(name, []byte(text), 0o755) }); err != nil {
 			return fmt.Errorf("own copies: %w", err)
 		}
 		if tracked { // a check that ends with `git diff --exit-code` does not see that the copy has another one

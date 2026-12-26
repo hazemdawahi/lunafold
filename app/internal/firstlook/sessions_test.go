@@ -231,9 +231,15 @@ func TestBigHome(t *testing.T) {
 	want := "around ~/dev 50 ~/dev/group4/repo49, repository ~/dev/group0/repo0 1 ~/dev/group0/repo0, new ~/my-workspace 0 -"
 	for try := 1; ; try++ { // a machine that stands still for a moment gets another chance
 		start := time.Now()
-		l := w.look()
+		l, err := Look(t.Context(), w.o)
 		took := time.Since(start)
-		t.Logf("it took %v, complete %v", took, l.Complete)
+		t.Logf("it took %v, complete %v, %v", took, l.Complete, err)
+		if took > contract.SetupLookMs*time.Millisecond {
+			t.Errorf("the look took %v", took)
+		}
+		if err != nil && took >= lookFor && try < 5 { // no answer in time at all
+			continue
+		}
 		got := w.answer(l)
 		if l.Complete && got == want || !l.Complete && took >= lookFor && strings.HasPrefix(got, "around ~/dev ") {
 			return
