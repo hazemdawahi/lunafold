@@ -309,6 +309,28 @@ func (d *device) asksNothing() (asked *atomic.Int64) {
 	return asked
 }
 
+// A pause can come between an upload and the read of the hub's list that has it. What this device sent itself is nothing to get.
+func TestAPauseRightAfterAnUploadHasNothingToGet(t *testing.T) {
+	r := newRetryRig(t, contract.DeviceLaptop)
+	r.d.hook(func(st *testStorage) {
+		st.onCommitted = func(contract.CommitRequest, contract.CommitResult) {
+			r.d.s.Pause(testNS, string(contract.SyncPauseUser), time.Time{})
+		}
+	})
+	r.d.write("mine.txt", "mine")
+	_ = r.d.s.Rescan(r.ctx, testNS)
+	r.settle()
+	wantCounts(t, "in the pause", r.now(), contract.SyncPaused, 0, 0)
+	r.d.hook(func(st *testStorage) { st.onCommitted = nil })
+	r.d.restart()
+	r.e = r.d.s.engine(testNS)
+	r.settle()
+	wantCounts(t, "after a restart", r.now(), contract.SyncPaused, 0, 0)
+
+	r.d.s.Resume(testNS)
+	r.until("level", time.Second, time.Minute, func() bool { return r.now().State == contract.SyncIdle })
+}
+
 func TestSyncPauseSurvivesARestartAndEnds(t *testing.T) {
 	r := newRetryRig(t, contract.DeviceLaptop, withFiles(map[string]string{"old.txt": "old"}))
 	until := r.clk.Now().Add(time.Hour)

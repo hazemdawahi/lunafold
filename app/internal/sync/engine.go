@@ -358,7 +358,7 @@ func (e *engine) init() {
 		head = max(head, w.Heads[e.ns])
 	}
 	e.mu.Lock()
-	e.applied, e.head, e.known, e.st.lastSyncAt = meta.Applied, head, meta.Applied, meta.LastSync
+	e.applied, e.head, e.known, e.st.lastSyncAt = meta.Applied, head, max(meta.Applied, meta.Known), meta.LastSync
 	e.mu.Unlock()
 	e.loadPause()
 	e.fullDue = true
@@ -990,10 +990,10 @@ func (e *engine) delTree(p string) {
 func (e *engine) persist() {
 	e.shareOwnRules()
 	e.mu.Lock()
-	applied, head := e.applied, e.head
+	applied, head, known := e.applied, e.head, e.known
 	e.mu.Unlock()
-	if e.meta.Applied != applied || e.meta.Head != head {
-		e.meta.Applied, e.meta.Head = applied, head
+	if e.meta.Applied != applied || e.meta.Head != head || e.meta.Known != known {
+		e.meta.Applied, e.meta.Head, e.meta.Known = applied, head, known
 		e.metaDirty = true
 	}
 	e.keepPause()

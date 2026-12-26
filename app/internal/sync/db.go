@@ -118,6 +118,7 @@ type spaceMeta struct {
 	Applied      int64                          `json:"applied"`
 	Head         int64                          `json:"head"`
 	LastCommit   int64                          `json:"lastCommit"`
+	Known        int64                          `json:"known,omitempty"` // engine.known: a restart asks for none of this device's own commits
 	Tree         *treeID                        `json:"tree,omitempty"`
 	Materialized bool                           `json:"materialized"`
 	HadFiles     bool                           `json:"hadFiles"`
