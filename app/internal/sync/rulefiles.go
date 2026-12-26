@@ -51,7 +51,7 @@ func (e *engine) takeBack(ctx context.Context, out *scanOut) error {
 		if e.onlyAdds[p] == seen {
 			continue
 		}
-		if !e.s.id.known() {
+		if !e.welcomed() {
 			e.welcomeScan = true
 			return errNoWelcome
 		}

@@ -567,7 +567,7 @@ func (e *engine) sendFirst(ctx context.Context, kind stepKind) (err error) {
 	if len(e.firsts) == 0 || e.laptop() && kind == stepFlush && !moves && !contract.FlushesAll(ctx) {
 		return nil // the flush of a session does not wait for other projects
 	}
-	if !e.s.id.known() {
+	if !e.welcomed() {
 		e.welcomeScan = true
 		return errNoWelcome
 	}

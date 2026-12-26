@@ -203,7 +203,7 @@ func (e *engine) rejectReview(ctx context.Context, p, message string) error {
 		e.dropReview(p)
 		return nil
 	}
-	if !e.s.id.known() {
+	if !e.welcomed() {
 		return errNoWelcome
 	}
 	if restore != nil && held != nil && held.Kind != kind {

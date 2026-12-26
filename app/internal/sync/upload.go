@@ -149,7 +149,7 @@ func (e *engine) upload(ctx context.Context, changes []change, kind stepKind) er
 	if len(ready) == 0 {
 		return e.sendFirst(ctx, kind)
 	}
-	if !e.s.id.known() {
+	if !e.welcomed() {
 		e.pending = append(e.pending, ready...)
 		e.welcomeScan = true
 		return errNoWelcome

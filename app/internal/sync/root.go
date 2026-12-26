@@ -97,6 +97,11 @@ func (e *engine) ensureRoot() error {
 	return nil
 }
 
+// welcomed reports whether the hub said who this device is, and the round began after it. The welcome can come in the middle of
+// a round, and whose the records are is looked at as one begins (newDevice). Until the next one, what is gone from the folder may
+// have gone while this computer was in no workspace: nothing is told by it (D-723).
+func (e *engine) welcomed() bool { return e.s.id.known() && e.meta.Device == e.deviceID() }
+
 // newDevice looks whose records these are, once the hub said who this device is. A computer that was removed and joined again is
 // a new one: what went from its folder in between is no delete and is fetched again, what changed there is an edit of the
 // recorded version, and the deletes that the hub held for the one before are none of its own (state.md §9, D-723).

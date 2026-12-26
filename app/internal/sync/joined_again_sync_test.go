@@ -12,10 +12,9 @@ import (
 	"github.com/hazemdawahi/lunafold/app/internal/contract/fakes"
 )
 
-// joinsAgain starts d as a computer that was removed and joined again: the same folder and state with a new device id. Its first
-// round runs before the hub's welcome, as after a real join.
-func (d *device) joinsAgain() {
-	d.t.Helper()
+// comesBack makes d a computer that was removed and joined again: the same folder and state with a new device id. The hub says so
+// with welcome.
+func (d *device) comesBack() (welcome func()) {
 	w, _ := d.router.Welcome()
 	d.id, d.name = d.id+"2", d.name+" 2"
 	d.c.mu.Lock()
@@ -23,9 +22,18 @@ func (d *device) joinsAgain() {
 	d.c.mu.Unlock()
 	d.st = &testStorage{Storage: d.c.base.As(d.id, d.name), c: d.c, id: d.id}
 	d.router = fakes.NewRouter()
+	return func() {
+		w.DeviceID, w.DeviceName, w.ServerTime = d.id, d.name, time.Now().UnixMilli()
+		d.router.SetWelcome(w)
+	}
+}
+
+// joinsAgain starts d as a computer that came back. Its first round runs before the hub's welcome, as after a real join.
+func (d *device) joinsAgain() {
+	d.t.Helper()
+	welcome := d.comesBack()
 	d.start()
-	w.DeviceID, w.DeviceName, w.ServerTime = d.id, d.name, time.Now().UnixMilli()
-	d.router.SetWelcome(w)
+	welcome()
 }
 
 // sameAsHub fails when d's folder and the hub's list of files differ.
@@ -90,6 +98,61 @@ func TestSyncAComputerThatJoinsAgainDeletesNothing(t *testing.T) {
 				t.Fatal("a delete made after the join did not arrive")
 			}
 		})
+	}
+}
+
+// The first look at a large folder takes longer than the way to the hub, so the welcome comes in the middle of it. What that look missed
+// went while the computer was in no workspace, all the same.
+func TestSyncAWelcomeDuringTheFirstLookDeletesNothing(t *testing.T) {
+	files := map[string]string{"a.txt": "a", "d/b.txt": "b", "d/c.txt": "c", "e/f.txt": "f"}
+	c, _, b := syncedPair(t, files)
+	b.stop()
+	b.remove("a.txt")
+	b.remove("d")
+	b.write("e/f.txt", "changed while it was out")
+	b.write("new.txt", "new")
+	b.welcomedInALook()
+	files["e/f.txt"], files["new.txt"] = "changed while it was out", "new"
+	for p, s := range files {
+		c.mustEntry(p)
+		b.mustRead(p, s)
+	}
+}
+
+// The same for a settings file with what an agent may do, of which a server's version waits for review: that it is gone here
+// takes nothing back on the server.
+func TestSyncAWelcomeDuringTheFirstLookTakesNoRuleBack(t *testing.T) {
+	c, l, _ := shop(t, npm)
+	there := c.remoteContent(shopRules)
+	l.stop()
+	l.remove(shopRules)
+	l.welcomedInALook()
+	if got := c.remoteContent(shopRules); got != there {
+		t.Fatalf("the hub has %q, and had %q", got, there)
+	}
+}
+
+// welcomedInALook starts d as a computer that came back, with the hub's welcome in the middle of its first look at the folder. Nothing
+// may be deleted by that.
+func (d *device) welcomedInALook() {
+	d.t.Helper()
+	welcome, looks, looked := d.comesBack(), 0, make(chan struct{})
+	d.onLook = func() { // the engine asks as it starts, and then ahead of each look at the whole folder
+		if looks++; looks == 2 {
+			welcome()
+			close(looked)
+		}
+	}
+	d.begin()
+	select {
+	case <-looked:
+	case <-time.After(time.Minute):
+		d.t.Fatal("no look at the folder")
+	}
+	d.flush()
+	d.apply()
+	if n := countDeletes(d.st.requests()); n != 0 {
+		d.t.Fatalf("%d deletes sent", n)
 	}
 }
 

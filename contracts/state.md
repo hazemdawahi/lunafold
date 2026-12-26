@@ -1015,7 +1015,7 @@ too. One rule serves the config dir of a laptop (§13.7) and big files (data.md 
 folder that it had (auth.md §4.7). So the records say whose they are, by the `deviceId` of the `welcome`. When it is
 another one's, no delete is inferred across the change: a recorded path that is gone is fetched again, a file that
 changed goes up as an edit of the recorded version (§8.1), and the deletes that were held for the device before are none
-of this one's. A folder that is suddenly empty is filled again. Records from before D-723 name no device: they are this
+of this one's. That is asked at the beginning of a look: one that began before the `welcome` commits nothing. A folder that is suddenly empty is filled again. Records from before D-723 name no device: they are this
 one's when an entry among them was written by it.
 
 **An older state of the same folder (D-712)** is another folder too: a drive that was pulled forgets what it had only in
