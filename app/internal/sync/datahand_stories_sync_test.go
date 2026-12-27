@@ -56,14 +56,26 @@ type story struct {
 	loose map[string]bool
 	// fresh are the devices that joined since the last rest.
 	fresh map[*hand]bool
+	// cut are the files that a server deleted last. One of a computer's pack is missing there until the pack's next version comes
+	// (data.md §4.3).
+	cut   map[string]bool
 	room  bool // the router's room for big files comes and goes
+	paths []string
 }
 
-var storyPaths = []string{"p/m.pt", "p/w/n.pt", "p/w/deep/o.bin", "p/data/x.csv", "p/data/y.pt"}
+var (
+	storyPaths = []string{"p/m.pt", "p/w/n.pt", "p/w/deep/o.bin", "p/data/x.csv", "p/data/y.pt"}
+	// packPaths are those of a story in which two small files of a data folder make a pack.
+	packPaths = []string{"p/m.pt", "p/data/x.csv", "p/data/a.txt", "p/data/b.txt", "p/data/in/c.txt"}
+)
 
 func tell(t *testing.T, seed uint64) {
 	w := newTown(t)
-	s := &story{town: w, r: rand.New(rand.NewPCG(seed, 7)), alive: map[string]bool{}, last: map[string]map[*hand]string{}, loose: map[string]bool{}, fresh: map[*hand]bool{}, room: seed%2 == 1}
+	s := &story{town: w, r: rand.New(rand.NewPCG(seed, 7)), alive: map[string]bool{}, last: map[string]map[*hand]string{}, loose: map[string]bool{}, fresh: map[*hand]bool{}, cut: map[string]bool{}, room: seed%2 == 1,
+		paths: storyPaths}
+	if seed%4 >= 2 {
+		s.paths, w.pack = packPaths, 1
+	}
 	defer func() {
 		if t.Failed() {
 			t.Logf("LUNAFOLD_TEST_SEED=%d LUNAFOLD_TEST_STORIES=1, killed at %q", seed, w.died)
@@ -88,13 +100,17 @@ func (s *story) say(format string, args ...any) { s.trace(format, args...) }
 
 func (s *story) step(lap *hand) {
 	d := s.devs[s.r.IntN(len(s.devs))]
-	p := storyPaths[s.r.IntN(len(storyPaths))]
+	p := s.paths[s.r.IntN(len(s.paths))]
 	if s.room && s.r.IntN(4) == 0 {
 		files := s.r.IntN(5)
 		s.say("the router has room for %d big files", files)
 		s.roomBig(int64(files) * (int64(len(weights(""))) + contract.BlobOverheadBytes*2))
 	}
-	switch what := s.r.IntN(20); {
+	what := s.r.IntN(20)
+	if s.pack > 0 && s.r.IntN(4) == 0 {
+		what = 11 // another .gitignore, by which files go into a pack and out of it
+	}
+	switch {
 	case what < 6:
 		s.write(d, p)
 	case what < 7:
@@ -104,7 +120,7 @@ func (s *story) step(lap *hand) {
 			s.did(d, p, "")
 		}
 	case what < 8:
-		to := storyPaths[s.r.IntN(len(storyPaths))]
+		to := s.paths[s.r.IntN(len(s.paths))]
 		if text := d.read(p); to != p && s.takesAway(d, p) {
 			s.writesOver(d, to)
 			s.say("%s renames %s to %s", d.id, p, to)
@@ -123,9 +139,12 @@ func (s *story) step(lap *hand) {
 		lap.git("p", "rm", "-q", "-f", "--cached", "--ignore-unmatch", strings.TrimPrefix(p, "p/"))
 	case what < 12:
 		rules := []string{"", "data/\n", "*.pt\n", "data/*\n!data/x.csv\n"}[s.r.IntN(4)]
+		if s.pack > 0 && s.r.IntN(2) == 0 {
+			rules = "data/\n"
+		}
 		s.say("lap: .gitignore is %q", rules)
 		lap.write("p/.gitignore", rules)
-		for _, p := range storyPaths {
+		for _, p := range s.paths {
 			s.loose[p] = true // what git ignores and is no data stays where it is
 		}
 	case what < 13:
@@ -190,6 +209,7 @@ func (s *story) did(d *hand, p, text string) {
 		s.last[p] = map[*hand]string{}
 	}
 	s.last[p][d] = text
+	s.cut[p] = text == "" && d.kind == contract.DeviceMachine
 }
 
 // rest lets the devices come to rest, and looks at what they have then.
@@ -210,7 +230,8 @@ func (s *story) rest() {
 			if first[p] == files[p] {
 				continue
 			}
-			if apart[p] = true; !ignored(p) {
+			missing := d.kind == contract.DeviceMachine && files[p] == "" && s.cut[p] && s.devs[0].inPack(p)
+			if apart[p] = true; !ignored(p) && !missing {
 				s.t.Errorf("%s: %s has %q, %s has %q", p, s.devs[0].id, first[p], d.id, files[p])
 			}
 		}
@@ -220,8 +241,9 @@ func (s *story) rest() {
 			continue
 		}
 		_, has := s.st.Entry(handNS, p)
-		if ordinary, big := has && !s.marked(p), s.hubLive(p); ordinary == big {
-			s.t.Errorf("%s: with the file sync %v, with the data layer %v", p, ordinary, big)
+		line := s.devs[0].inPack(p)
+		if ordinary, big := has && !s.marked(p), s.hubLive(p); ordinary && big || !ordinary && !big && !line { // under a line there can be an entry from before
+			s.t.Errorf("%s: with the file sync %v, with the data layer %v, in a pack %v", p, ordinary, big, line)
 		}
 	}
 	for p, by := range s.last {

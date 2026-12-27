@@ -6317,18 +6317,20 @@ Inputs: data.md and its decisions (§51); the code that is there since then (`ap
   `bigFilesPercent` of the storage budget, less all that is stored. The straight way of data-moves.md is for what is
   larger, for what does not fit, and for data folders that git ignores. The file sync alone decides about the room, with
   one check of the file's contents, and the data layer asks it. A file that did not fit goes through the router later,
-  when there is room. Five rules came with it. A put on top of a deleted record is the next version. A link or a folder
+  when there is room. Seven rules came with it. A put on top of a deleted record is the next version. A link or a folder
   at a big file's path goes up with `fromData`. Only the data layer's own note of a file says that nobody changed it. A
-  change that the router refuses again and again is left out of its commit. And a file that git ignores is judged by its
-  folder and its name, also when git tracks it. Why: a computer without a key to the server has no straight way, and
-  neither has one that comes while the first is off. So a file of 80 MB that every computer got before would have
-  reached one of them. A link in place of a big file was refused, and the whole commit with it, so small files beside it
-  did not sync at all. An edit that a server made just before it heard of a delete was taken for the deleted version,
-  and went with it. One file of a data folder that was added to git by force belonged to nobody: each device refused the
-  folder's versions for it, and nothing of the folder moved any more. Cost: such a file is read and hashed before its
-  way is known, and it has a history that takes room, which gives way as any other (`historyGivePercent`). Two files
-  that come at once to two devices can both be told that they fit. The second one is refused then, and goes the straight
-  way. Source: data.md §2.1; data-moves.md §1, §4.5; files-api.md §3.3, §5; state.md §2.5.
+  change that the router refuses again and again is left out of its commit. A file that git ignores is judged by its
+  folder and its name, also when git tracks it. A line of a pack is newer than an entry that its file has from before.
+  And a file counts as the version that it is, also while a rule leaves a newer one out. Why: a computer without a key
+  to the server has no straight way, and neither has one that comes while the first is off. So a file of 80 MB that
+  every computer got before would have reached one of them. A link in place of a big file was refused, and the whole
+  commit with it, so small files beside it did not sync at all. An edit that a server made just before it heard of a
+  delete was taken for the deleted version, and went with it. One file of a data folder that was added to git by force
+  belonged to nobody: each device refused the folder's versions for it, and nothing of the folder moved any more. A
+  folder that was ignored for a while came back with its old texts on every device. Cost: such a file is read and hashed
+  before its way is known, and it has a history that takes room, which gives way as any other (`historyGivePercent`).
+  Two files that come at once to two devices can both be told that they fit. The second one is refused then, and goes
+  the straight way. Source: data.md §2.1; data-moves.md §1, §4.5; files-api.md §3.3, §5; state.md §2.5.
 
 ## 79. Environment values, switched on (2026-12-23)
 

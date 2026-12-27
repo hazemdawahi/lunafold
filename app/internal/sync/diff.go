@@ -136,7 +136,7 @@ func (e *engine) createChange(it *localItem, base *contract.Base) (change, bool)
 
 func deleteChange(p string, r *record, phase int) change {
 	c := change{path: p, name: p, op: contract.OpDelete, kind: r.Kind, base: contract.BaseVersion(r.Version), phase: phase}
-	if r.Kind != contract.EntryDir && !inGit(p) {
+	if r.Kind != contract.EntryDir && !inGit(p) && !r.Line { // the data layer's delete counts for a line of a pack
 		c.counted = 1
 	}
 	return c
@@ -316,6 +316,7 @@ func (e *engine) diff(out *scanOut) []change {
 			if r.Local = (localStat{}); e.handing && rec.Kind == contract.EntryFile {
 				r.Was = &rec.Local // the data layer asks whether the file is still the entry's (Entry)
 			}
+			r.Data, r.Line = r.Data && !r.Line, false
 			e.setRec(p, &r)
 			continue
 		}
@@ -376,7 +377,7 @@ func (e *engine) adoptLate(out *scanOut) {
 // adopt records that a local item already matches its record's remote entry.
 func (e *engine) adopt(p string, it *localItem) {
 	r := *e.recs[p]
-	r.Local, r.LocalName, r.Mark, r.Was, r.Data, r.Edited, r.Never = it.st, localNameFor(it), nil, nil, false, false, false
+	r.Local, r.LocalName, r.Mark, r.Was, r.Data, r.Line, r.Edited, r.Never = it.st, localNameFor(it), nil, nil, false, false, false, false
 	e.setRec(p, &r)
 }
 

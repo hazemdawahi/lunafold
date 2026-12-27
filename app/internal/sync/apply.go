@@ -738,10 +738,17 @@ func (e *engine) precheck(ctx context.Context, it applyItem) bool {
 				return true // the big file that is here changes hands, whatever the rules say of a new one
 			}
 			nr := &record{}
+			if e.handing && en.Kind == contract.EntryFile && r.remote() && r.Kind == contract.EntryFile && (r.observed() || r.Was != nil) {
+				*nr = *r // else the file here would count as a change of the version that it never was
+				nr.Behind = true
+				e.setRec(it.path, nr)
+				return true
+			}
 			if r.big() {
 				*nr = *r // the data layer has the file
 			}
 			nr.setRemote(en)
+			nr.Never = nr.Never || e.belongsToData(it.path) || e.isLine(it.path)
 			e.setRec(it.path, nr)
 			return true
 		}
@@ -1329,7 +1336,7 @@ func (e *engine) prepare(ctx context.Context, it applyItem) (*dlJob, error) {
 		e.afterApply(ctx, it)
 		return nil, nil
 	}
-	if r != nil && r.observed() && r.Kind == contract.EntryFile && localID != "" && localID == r.ContentID && cur.Kind == kindFile {
+	if r != nil && (r.observed() || r.Behind) && r.Kind == contract.EntryFile && localID != "" && localID == r.ContentID && cur.Kind == kindFile {
 		return job, nil // only touched locally
 	}
 	if it.initial && inGit(p) && cur.Kind == kindFile && en.Kind == contract.EntryFile {
@@ -1871,11 +1878,18 @@ func (e *engine) finishJobs(ctx context.Context, jobs []*dlJob) error {
 
 // fetchMissing fetches the files that this device recorded as written while nothing was at their place: a build before
 // D-608 did when their folder went away in the middle. A record without a local file is right only for what does not
-// belong on this disk, and git says itself which of its refs is a file (packedAway).
+// belong on this disk, and git says itself which of its refs is a file (packedAway). It also fetches what a rule kept out until
+// now (record.Behind).
 func (e *engine) fetchMissing(out *scanOut) {
 	for p, r := range e.recs {
-		if r.observed() || !r.remote() || r.Kind == contract.EntryDir || r.Data && e.handing || out.items[p] != nil || !out.covers(p) || out.excludedAt(p) || e.reviewHeld(p) ||
+		if !r.Behind && (r.observed() || out.items[p] != nil) || !r.remote() || r.Kind == contract.EntryDir || r.Data && e.handing || out.big[p] != nil || !out.covers(p) || e.reviewHeld(p) ||
 			gitMeta(p) || baseOf(p) == ".git" || e.warned(contract.WarnUnsafePath, p) {
+			continue
+		}
+		// A laptop's own copy of a rule file holds for what it sends. What the new rules let in comes at once (state.md §10.1), also
+		// when it came together with them.
+		excluded := out.excludedAt(p) && !r.Behind
+		if excluded && (len(e.meta.OwnRules) == 0 || r.Was != nil) {
 			continue
 		}
 		if _, waits := e.deferred[p]; waits {
@@ -1886,6 +1900,11 @@ func (e *engine) fetchMissing(out *scanOut) {
 		}
 		if _, rule := e.fs.refuses(p); rule != "" {
 			continue // a Windows PC never writes that name, and warned of the folder perhaps (refuseName)
+		}
+		if excluded {
+			if st, err := e.lstatPath(p); err != nil || st.Kind != kindNone {
+				continue // what is here is this computer's
+			}
 		}
 		if _, queued := e.refetch[p]; !queued {
 			e.refetch[p] = false

@@ -43,11 +43,14 @@ type record struct {
 	// (gitkeep.go). nil: a record from before it, or not known.
 	Refs map[string]string `json:"r,omitzero"`
 	// Data: the file is the data layer's (datahand.go). The version stays the last one that this device had, and Local follows the
-	// file. Edited: the file has other bytes than that version. Never: this device never had it. Was is Local of a file that a
-	// rule took out of the sync.
+	// file. Line: only since a pack that is here has it; the router marks no entry for those. Edited: the file has other bytes than
+	// that version. Never: this device never had it. Was is Local of a file that a rule took out of the sync. Behind: a rule kept a
+	// newer version of the entry out, while the file here is this one's.
 	Data   bool       `json:"d,omitempty"`
+	Line   bool       `json:"i,omitempty"`
 	Edited bool       `json:"e,omitempty"`
 	Never  bool       `json:"nv,omitempty"`
+	Behind bool       `json:"bh,omitempty"`
 	Was    *localStat `json:"z,omitempty"`
 	// GitOwn is what the stored version of a repository's config says of git's three keys of one disk (D-868), kept by a
 	// Windows PC. nil: that version is not known, or not understood.
@@ -70,7 +73,7 @@ func (r *record) left() bool { return r.observed() && !r.remote() }
 // setRemote copies an entry into the remote side of the record.
 func (r *record) setRemote(e *contract.Entry) {
 	r.Kind, r.Version, r.ContentID, r.Size, r.Exec, r.Target = e.Kind, e.Version, e.ContentID, e.Size, e.Exec, e.Target
-	r.Writer, r.NSO, r.BytesFrom = e.DeviceID, e.NeverSyncOverride, e.BytesFrom
+	r.Writer, r.NSO, r.BytesFrom, r.Behind = e.DeviceID, e.NeverSyncOverride, e.BytesFrom, false
 }
 
 // heldGuard is a commit the router holds for confirmation (state.md §9).

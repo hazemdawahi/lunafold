@@ -364,9 +364,14 @@ deletes nothing: the file comes back. So does one that was renamed then, at its 
 - A commit that makes an entry at a path without one, while the record there is deleted, makes the path an ordinary one,
   whoever sent it: the record gets the next version and `entry`. So does a write of the page or a drive on top of a marked entry
   whose big file is deleted. A device that the router does not know any more counts as one that knows no big files.
-- A line leaves a pack for the file sync only when git tracks the file by now and no rule file ignores it any more. It has no
-  entry and no `fromData`: git ignored the file, so the index never had it. The file sync puts the file, and the pack's next
-  version has no such line. The order of the two does not matter.
+- A line leaves a pack for the file sync only when git tracks the file by now and no rule file ignores it any more. The file sync
+  puts the file, on top of the entry that it can have from before, and the pack's next version has no such line. The order of the
+  two does not matter. The `put` has no `fromData`: a pack does not end with one file.
+- **An old entry under a line.** A folder that was synced can be ignored later. Its small files go into a pack then, and their
+  entries stay in the index as they were, without `data`: the router marks only what has a record of `kind` `file`. A device takes
+  such an entry for a marked one while a pack that is here has the file. So the old text never replaces the line, which is newer.
+  A program that deletes the file where no rule leaves it out deletes the entry too. Where a rule does, no device sends that
+  delete, as for any file that git ignores: the file comes back from the entry when the rule goes, and on a computer that joins.
 
 **On a device.** The file sync and the data layer use the same rule for what is data (data.md §2.1), and:
 
@@ -383,6 +388,9 @@ deletes nothing: the file comes back. So does one that was renamed then, at its 
   first. A file that the router cannot carry at all stays data.
 - **Only the file itself waits.** A change that the router refuses, and that no rule here can mend, is left out of its commit
   and tried again later. Everything else in that commit goes up.
+- **A version that a rule here leaves out** is noted, and not written. The file of the one before can still be here. It goes on as
+  that older one, so nobody takes it for a change of the newer one. When the rule goes, the newest version takes its place, and
+  only a file that was changed since becomes a conflict copy.
 - **"As it was" is the data layer's own word:** a file counts as unchanged when it has the size, time and number that the data
   layer noted when it put or read the version there. A file that is only there when the news comes can be a change.
 - **A file at the place of a folder with big files** waits until those are deleted here, at most `uploadHoldRetryMs`. Then the
@@ -519,7 +527,7 @@ transfer of its own, with the same `together`:
 
 The receiver keeps each one whole and out of sight. When it has `count` of one `id`, it places all of them as one
 (data.md §5.4) and says `placed` for each. When a member changes meanwhile, the others have another `id` and are told
-again. What is whole already is answered with `{whole: true}`. When the folder does not fit as a whole, none of it
+again, also those that wait for a program (`later`). What is whole already is answered with `{whole: true}`. When the folder does not fit as a whole, none of it
 starts. Once a part of the folder is in place, each of the others comes alone, also one that was told with a `together`
 before: there will never be `count` of it.
 

@@ -196,7 +196,7 @@ describe("a transfer", () => {
       expect(w.wake === null || w.wake > w.t).toBe(true);
     }));
 
-  it("a folder that is placed as one: the words for its files come one by one, and nothing is told again", () =>
+  it.each(["whole", "later"])("a folder that is placed as one, and was %s: the words for its files come one by one, and nothing is told again", (was) =>
     inWorld(async (w) => {
       const d = await start(w);
       const paths = ["a", "b", "c"].map((n) => `train/data/${n}.npy`);
@@ -209,6 +209,7 @@ describe("a transfer", () => {
         told.push(first!.msg["transfer"].transferId);
         moved(d, "gpu", told[i]!, "whole", 2e6, { left: 0 });
       }
+      if (was === "later") for (const one of told) moved(d, "gpu", one, "later", 2e6, { left: 0, code: "locked" }); // a program holds the folder
       for (const [i, one] of told.entries()) {
         moved(d, "gpu", one, "placed", 2e6, { left: 0 });
         await settle();

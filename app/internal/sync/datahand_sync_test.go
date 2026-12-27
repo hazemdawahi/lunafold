@@ -15,12 +15,15 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
+	"runtime"
 	"slices"
 	"strings"
 	gosync "sync"
 	"sync/atomic"
 	"testing"
 	"time"
+	"unsafe"
 
 	bolt "go.etcd.io/bbolt"
 
@@ -62,6 +65,8 @@ type town struct {
 	budget atomic.Int64 // storageBudgetBytes, which the owner changes
 	// way says between which devices the bytes of a big file can go; nil: between all.
 	way func(from, to *hand) bool
+	// pack, when set, stands in for dataPackMinFiles: a folder with more small files than that is a pack.
+	pack int
 }
 
 // roomBig is what the router has for the contents of big files; the owner made it so by his budget.
@@ -144,6 +149,13 @@ func (d *hand) at(what string) error {
 		d.t.Error(err)
 	}
 	return errGone
+}
+
+// step is at for what the file sync does. Killed there, its engine does nothing more, not even about the failure.
+func (d *hand) step(what string) {
+	if d.at(what) != nil {
+		runtime.Goexit()
+	}
 }
 
 func (d *hand) isDead() bool {
@@ -259,9 +271,7 @@ func (s *cutStorage) PutBlobs(ctx context.Context, list []contract.BlobSource) e
 }
 
 func (s *cutStorage) Commit(ctx context.Context, ns string, req contract.CommitRequest) (contract.CommitResult, error) {
-	if err := s.d.at("a commit"); err != nil {
-		return contract.CommitResult{}, err
-	}
+	s.d.step("a commit")
 	s.mu.Lock()
 	first := s.first
 	s.first = nil
@@ -282,9 +292,7 @@ func (s *cutStorage) Commit(ctx context.Context, ns string, req contract.CommitR
 	if err != nil {
 		return r, err
 	}
-	err = s.d.at("the answer of a commit")
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	s.puts = append(s.puts, req.Changes...)
 	for _, c := range req.Changes {
 		for _, p := range []string{c.Path, c.From, c.To} {
@@ -292,7 +300,9 @@ func (s *cutStorage) Commit(ctx context.Context, ns string, req contract.CommitR
 			s.took[p] = contract.Entry{Version: r.Seq, ContentID: en.ContentID}
 		}
 	}
-	return r, err
+	s.mu.Unlock()
+	s.d.step("the answer of a commit")
+	return r, nil
 }
 
 // sent are the changes of a path that the router took from this device since the last call.
@@ -350,6 +360,9 @@ func (d *hand) start() {
 		use := func(context.Context, string) ([]contract.DataOpen, error) { return nil, nil }
 		layer, err := data.Open(data.Options{StateDir: state, Self: self, Known: s.Known, Role: d.kind, Use: use, Settle: time.Nanosecond, Logger: log})
 		ok(d.t, err)
+		if d.w.pack > 0 {
+			*(*int)(unsafe.Pointer(reflect.ValueOf(layer).Elem().FieldByName("packMin").UnsafeAddr())) = d.w.pack
+		}
 		o := disk.Options{StateDir: state, Folder: filepath.Join(d.dir, "work", ".lunafold-data"), Role: d.kind, Self: self,
 			Kind: func(id string) contract.DeviceKind {
 				if strings.HasPrefix(id, "gpu") {
@@ -420,12 +433,10 @@ func (d *hand) Release(ctx context.Context, ns, p string) (contract.DataStat, er
 	if l == nil || locked {
 		return contract.DataStat{}, contract.NewError(contract.CodeLocked, "a transfer has it")
 	}
-	if err := d.at("a release"); err != nil {
-		return contract.DataStat{}, err
-	}
+	d.step("a release")
 	was, err := l.Release(ctx, ns, p)
 	if err == nil {
-		err = d.at("the end of a release")
+		d.step("the end of a release")
 	}
 	return was, err
 }
@@ -902,6 +913,13 @@ func (d *hand) lineOf(pack contract.DataSet, p string) (has bool) {
 	return has
 }
 
+// inPack reports whether a pack that the router has, and d too, has the file at p.
+func (d *hand) inPack(p string) bool {
+	return slices.ContainsFunc(d.w.hub.All(handNS), func(s contract.DataSet) bool {
+		return s.DeletedAt == nil && s.Kind == contract.DataPack && d.lineOf(s, p)
+	})
+}
+
 // same fails when the devices do not all have the same files, or when a file of them is with both sides or with none.
 func (w *town) same() {
 	w.t.Helper()
@@ -923,10 +941,7 @@ func (w *town) same() {
 			continue // rule files, which a laptop keeps for itself in part
 		}
 		_, has := w.st.Entry(handNS, p)
-		inPack := slices.ContainsFunc(w.hub.All(handNS), func(s contract.DataSet) bool {
-			return s.DeletedAt == nil && s.Kind == contract.DataPack && first.lineOf(s, p)
-		})
-		if ordinary, big := has && !w.marked(p), w.hubLive(p) || inPack; ordinary == big {
+		if ordinary, big := has && !w.marked(p), w.hubLive(p) || first.inPack(p); ordinary == big {
 			w.t.Errorf("%s: with the file sync %v, with the data layer %v", p, ordinary, big)
 		}
 	}
@@ -1412,6 +1427,76 @@ func TestHandALineLeavesAPack(t *testing.T) {
 	w.settle()
 	lap.has("p/data/0001.txt", "edited")
 	lap.has("p/data/0002.txt", "p/data/0002.txt")
+}
+
+// A folder whose files the router has is ignored for a while, so they go into a pack and out of it again. After each step every device
+// has the newest of each file, also a computer that comes on the way. One whose owner has not accepted the changed rules takes
+// nothing from the others, and has the same as they once they are accepted.
+func TestHandAFolderIsIgnoredForAWhile(t *testing.T) {
+	for _, c := range []struct {
+		tracked bool   // the files are in git
+		mac     string // when another computer comes
+		late    bool   // its owner accepts the rules at the end
+	}{
+		{}, {tracked: true},
+		{mac: "at the start"}, {tracked: true, mac: "at the start"}, {tracked: true, mac: "at the start", late: true},
+		{mac: "while it is ignored"}, {tracked: true, mac: "while it is ignored"}, {mac: "while it is ignored", late: true}, {tracked: true, mac: "while it is ignored", late: true},
+		{mac: "after that"}, {tracked: true, mac: "after that"},
+	} {
+		t.Run(fmt.Sprintf("in git %v, another computer %q, late %v", c.tracked, c.mac, c.late), func(t *testing.T) {
+			w := newTown(t)
+			w.pack = 2
+			lap, gpu := w.device("lap", contract.DeviceLaptop), w.device("gpu", contract.DeviceMachine)
+			want := map[string]string{"p/main.py": "print()"}
+			accept := func() {
+				for _, d := range w.devs {
+					for _, r := range d.s.Reviews(handNS) {
+						ok(t, d.s.AcceptReview(handCtx, handNS, r.Path))
+					}
+				}
+				w.settle()
+			}
+			// all does it and lets the devices come to rest. Then each has what is wanted.
+			all := func(what string, do func()) {
+				t.Helper()
+				if do(); c.mac == what {
+					w.device("mac", contract.DeviceLaptop)
+				}
+				if w.settle(); !c.late {
+					accept()
+				}
+				for _, d := range w.devs {
+					if got := d.files(); !maps.Equal(got, want) && !(c.late && d.id == "mac") {
+						t.Errorf("%s: %s has %v, want %v", what, d.id, got, want)
+					}
+				}
+			}
+			puts := func(d *hand, p, text string) { d.write(p, text); want[p] = short(text) }
+			w.repo(lap)
+			all("at the start", func() {
+				for _, n := range []string{"a", "b", "c", "d"} {
+					puts(lap, "p/data/"+n+".txt", n)
+				}
+				if c.tracked {
+					lap.git("p", "add", "data")
+				}
+			})
+			all("while it is ignored", func() { puts(lap, "p/.gitignore", "data/\n") })
+			if set := w.isData("p/data"); set.Kind != contract.DataPack || set.Files != 4 {
+				t.Fatalf("no pack of four files: %+v", set)
+			}
+			all("a file changes and a new one is made", func() { puts(lap, "p/data/a.txt", "a, newer"); puts(lap, "p/data/new.txt", "made later") })
+			all("the server changes one", func() { puts(gpu, "p/data/b.txt", "b, newer") })
+			all("after that", func() { puts(lap, "p/.gitignore", "") })
+			all("one is deleted", func() { lap.remove("p/data/c.txt"); delete(want, "p/data/c.txt") })
+			all("the server changes it again", func() { puts(gpu, "p/data/b.txt", "b, newest") })
+			all("all of it is in git", func() { lap.git("p", "add", "data") })
+			accept()
+			w.same()
+			w.isOrdinary("p/data/a.txt")
+			w.isOrdinary("p/data/new.txt")
+		})
+	}
 }
 
 // The first day on which the router keeps big files, with a computer that was off for a month: all were ordinary files until

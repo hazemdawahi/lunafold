@@ -324,7 +324,7 @@ export class DataTransfers {
     if (state === "placed") {
       this.end(m, { placed: true });
       // Its folder is placed as one, and the same word comes for each of the others.
-      if (m.together !== undefined) for (const o of this.state.moves.values()) if (o.to === m.to && o.together === m.together && o.state === "whole") delete o.together;
+      if (m.together !== undefined) for (const o of this.state.moves.values()) if (o.to === m.to && o.together === m.together && (o.state ?? "moving") !== "moving") delete o.together;
     } else if (state === "failed") {
       this.end(m, { failed: said.code });
       this.cancel(m, [deviceId === m.to ? m.from : m.to]);

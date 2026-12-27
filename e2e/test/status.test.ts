@@ -1,5 +1,5 @@
 // What the phone says of a computer's files (files-api.md §12, D-680 to D-682), through the real daemon and hub: a pause
-// that counts what waits, a computer that is away and comes back, and a file that is too big to sync.
+// that counts what waits, a computer that is away and comes back, and a file that is too big for every way.
 import { existsSync, mkdirSync, renameSync, rmSync, truncateSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -89,14 +89,15 @@ describe.skipIf(gate.binaries === null)("what the phone says of a computer's fil
     for (const name of ["x", "y", "z"]) expect(existsSync(join(laptop().spacePath, `notes/${name}.md`))).toBe(true);
   });
 
-  it("a file that is too big to sync is named with its size, and everything else is in sync", async () => {
+  it("a file that is too big for every way is named with its size, and everything else is in sync", async () => {
     const { boot, phone } = stack();
-    const path = "notes/video.mov";
+    // Any other file of that size goes as a big file (big-files-room.test.ts). An agent's own never does (data.md §2.1, row 3).
+    const path = "notes/CLAUDE.md";
     const bytes = DEFAULTS.maxFileBytes + 1;
     const about = async (): Promise<Warning | undefined> =>
       ((await phone.status()) as { warnings: Warning[] }).warnings.find((w) => w.deviceId === boot.laptop.device.deviceId && w.details?.["path"] === path);
     // Made beside the folder, so that no smaller version of it goes up. It is a hole and takes no room on the disk.
-    const made = join(laptop().tmpDir, "video.mov");
+    const made = join(laptop().tmpDir, "CLAUDE.md");
     writeFileSync(made, "");
     truncateSync(made, bytes);
     renameSync(made, join(laptop().spacePath, path));

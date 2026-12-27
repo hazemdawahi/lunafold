@@ -23,6 +23,7 @@ type movesDevice struct {
 	*DataMember
 	got    []string
 	folder []string // the transfers of a folder that came
+	busy   bool     // a program holds the place of the folder
 }
 
 func (d *movesDevice) OnTransfer(_ context.Context, o contract.DataTransferOrder) (contract.DataTransferResult, error) {
@@ -38,12 +39,14 @@ func (d *movesDevice) OnTransfer(_ context.Context, o contract.DataTransferOrder
 		}
 		d.got = append(d.got, note)
 		go func() {
-			state := contract.DataPlaced
+			w := contract.DataMoved{State: contract.DataPlaced}
 			if !whole {
-				state = contract.DataWhole
+				w.State = contract.DataWhole
+			} else if o.Together != nil && d.busy {
+				w.State, w.Code = contract.DataLater, contract.CodeLocked
 			}
-			for _, id := range say {
-				_ = d.Moved(context.Background(), contract.DataMoved{TransferID: id, State: state})
+			for _, w.TransferID = range say {
+				_ = d.Moved(context.Background(), w)
 			}
 		}()
 	}
@@ -123,6 +126,23 @@ func TestDataMovesPlans(t *testing.T) {
 		mac.change(t, contract.DataPut, "data/y", "", 0, "y")
 		gpu.on()
 		gpu.want(t, "data/x v1 of 2", `runs/b v2 from "runs/a" deleted false`, "data/y v1 of 2")
+		if n := len(m.Transfers()); n != 0 {
+			t.Errorf("%d transfers go on", n)
+		}
+	})
+}
+
+// A program holds the folder's place, and the owner deletes one of its files: the other comes alone.
+func TestDataMovesAFolderThatWaits(t *testing.T) {
+	movesWorld(t, func(t *testing.T, m *DataMoves, mac, _, gpu *movesDevice) {
+		gpu.busy = true
+		gpu.Disconnect()
+		mac.change(t, contract.DataPut, "data/x", "", 0, "x")
+		mac.change(t, contract.DataPut, "data/y", "", 0, "y")
+		gpu.on()
+		gpu.want(t, "data/x v1 of 2", "data/y v1 of 2")
+		mac.change(t, contract.DataDelete, "data/y", "", 1, "y")
+		gpu.want(t, "data/x v1")
 		if n := len(m.Transfers()); n != 0 {
 			t.Errorf("%d transfers go on", n)
 		}

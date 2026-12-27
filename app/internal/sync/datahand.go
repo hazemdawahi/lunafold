@@ -30,6 +30,7 @@ type dataHand struct {
 	dataRules *OwnRules
 	indexes   map[string]readIndex
 	lfs       map[string]bool
+	inPacks   map[string]bool // what inPack found
 	// noFolders are the folders that are not made while changes are applied (onlyBig).
 	noFolders map[string]bool
 	// asked are the files that the data layer gives back; backs those of them whose entry was read, with its version (0: none).
@@ -60,7 +61,7 @@ type dataHand struct {
 }
 
 func newDataHand() dataHand {
-	return dataHand{lfs: map[string]bool{}, asked: map[string]bool{}, backs: map[string]int64{}, frees: map[string]bool{}, news: map[string]contract.DataSet{}, ended: map[string]bool{},
+	return dataHand{lfs: map[string]bool{}, inPacks: map[string]bool{}, asked: map[string]bool{}, backs: map[string]int64{}, frees: map[string]bool{}, news: map[string]contract.DataSet{}, ended: map[string]bool{},
 		refusedBig: map[string]localStat{}, bigs: map[string]bool{}, dataRoom: newDataRoom()}
 }
 
@@ -76,6 +77,16 @@ func (e *engine) hasBig(p string) (contract.DataSet, bool) {
 	}
 	set, ok := e.s.deps.Data.Has(e.ns, p)
 	return set, ok && set.Kind == contract.DataFileSet
+}
+
+// isLine reports whether the file at p is one of a pack that is here. The router marks no entry for those: one that it has at p is from
+// before a rule left the file out, and only the record marks it, while the pack has the file (record.Line).
+func (e *engine) isLine(p string) bool {
+	if e.s.deps.Data == nil {
+		return false
+	}
+	set, ok := e.s.deps.Data.Has(e.ns, p)
+	return ok && set.Kind == contract.DataPack
 }
 
 // belongsToData reports whether the file at p is the data layer's, whatever its size is.
@@ -162,8 +173,8 @@ func (e *engine) dataRound(ctx context.Context) error {
 		case e.upRules.decide(p, false).excluded: // it would go nowhere, so it stays where it is known
 		case en != nil && !en.Data && r != nil && !r.Data && r.Version == en.Version && r.observed():
 			e.frees[p] = true // it was sent before, and only the word that it was is lost
-		case en != nil && !en.Data && (r == nil || r.Version != en.Version):
-			e.refetch[p] = false // another device made it an ordinary file
+		case en != nil && !en.Data && (r == nil || r.Version != en.Version || r.Never):
+			e.refetch[p] = false // another device made it an ordinary file, and this one never had that version
 		default:
 			e.backs[p] = 0
 			if en != nil {
@@ -192,7 +203,7 @@ func (e *engine) hear(p string, set contract.DataSet, en *contract.Entry) {
 	case en != nil:
 		_, has := e.hasBig(p)
 		switch {
-		case r == nil || r.Data || r.Version != en.Version || has && !r.observed():
+		case r == nil || r.Data || r.Version != en.Version || r.Never || has && !r.observed():
 			e.refetch[p] = false
 		case has:
 			e.frees[p] = true // a transfer of the big file ended after that
@@ -246,7 +257,7 @@ func (e *engine) isBig(p, name string, st localStat) (big, asks bool) {
 	_, back := e.backs[p]
 	r := e.recs[p]
 	known := r.big() || e.bigs[p]
-	if !known && !r.observed() {
+	if !known && (!r.observed() || !e.frees[p] && e.inPack(parentOf(p))) {
 		_, known = e.s.deps.Data.Has(e.ns, p) // a line of a pack, or one whose record is lost
 	}
 	if name != p && !known && !e.opens(p) {
@@ -302,6 +313,16 @@ func (e *engine) isBig(p, name string, st localStat) (big, asks bool) {
 	return false, false
 }
 
+// inPack reports whether folder d is one that a pack has here, or lies in one. It is asked once a scan.
+func (e *engine) inPack(d string) bool {
+	in, ok := e.inPacks[d]
+	if !ok && d != "" {
+		in = e.isLine(d) || e.inPack(parentOf(d))
+		e.inPacks[d] = in
+	}
+	return in
+}
+
 // opens reports whether the disk has a file by the name p itself, and not only by another spelling of it.
 func (e *engine) opens(p string) bool {
 	st, err := e.fs.lstat(p)
@@ -350,6 +371,7 @@ func (r ownRule) bytes() []byte {
 
 // beginBig begins the questions of a scan, endBig ends them.
 func (e *engine) beginBig(full bool) {
+	clear(e.inPacks)
 	if full {
 		clear(e.lfs)
 		clear(e.refusedBig)
@@ -398,11 +420,12 @@ func (e *engine) seeBig(out *scanOut) (swapped []string) {
 			swapped = append(swapped, p)
 			continue
 		}
-		if _, has := e.hasBig(p); !has && !r.Data {
+		line := e.isLine(p)
+		if _, has := e.hasBig(p); !has && !line && !r.Data {
 			continue // nobody has heard of it as a big one: the record says what the router has
 		}
 		n := *r
-		n.Data = true
+		n.Data, n.Line = true, line && (r.Line || !r.Data)
 		n.Edited = r.Edited || !e.stillEntry(r, it.st)
 		if n.Local, n.LocalName, n.Was = it.st, localNameFor(it), nil; n.Data != r.Data || n.Edited != r.Edited || !unchanged(r.Local, it.st) {
 			e.setRec(p, &n)
@@ -428,10 +451,15 @@ func (e *engine) stillEntry(r *record, st localStat) bool {
 
 // goneBig handles a big file that is missing: the data layer knows whether a program deleted it. true: it was one.
 func (e *engine) goneBig(p string, r *record) bool {
-	if !e.handing || r.Kind != contract.EntryFile || !e.belongsToData(p) {
-		return false
+	if !e.handing || r.Kind != contract.EntryFile || !e.belongsToData(p) || r.Line && e.isLine(p) {
+		return false // or a program deleted a line of a pack: the entry that it has from before goes too
 	}
 	n := *r
+	if r.Line { // the pack has no such line any more: the entry is an ordinary one again
+		n.Data, n.Line, n.Local, n.LocalName = false, false, localStat{}, ""
+		e.setRec(p, &n)
+		return true
+	}
 	n.Data, n.Local, n.LocalName, n.Was = true, localStat{}, "", nil
 	e.setRec(p, &n)
 	if _, has := e.hasBig(p); !has { // Lunafold took it away
@@ -554,7 +582,7 @@ func (e *engine) foldersOverBig(changes []change) []change {
 func (e *engine) aboveBig() map[string]bool {
 	above := map[string]bool{}
 	for p, r := range e.recs {
-		for d := parentOf(p); r.big() && d != "" && !above[d]; d = parentOf(d) {
+		for d := parentOf(p); r.big() && !r.Line && d != "" && !above[d]; d = parentOf(d) {
 			above[d] = true
 		}
 	}
@@ -704,14 +732,14 @@ func (e *engine) noteMarked(en *contract.Entry) {
 	e.clearWarn(contract.WarnUnsafePath, en.Path)
 	n := &record{Never: true}
 	if r := e.recs[en.Path]; r != nil {
-		if r.Data {
+		if r.Data && !r.Line {
 			return
 		}
 		*n = *r
 	} else {
 		n.setRemote(en)
 	}
-	n.Data = true
+	n.Data, n.Line = true, false
 	e.setRec(en.Path, n)
 }
 
@@ -740,7 +768,7 @@ func (e *engine) takeMarked(items []applyItem) []applyItem {
 				delete(e.refetch, it.path)
 				if r != nil {
 					e.delRec(it.path)
-					e.setBig(it.path, true)
+					e.setBig(it.path, !r.Line)
 				}
 				return true
 			}
@@ -808,7 +836,7 @@ func (e *engine) stillHeld(ctx context.Context, it applyItem) bool {
 	if r != nil {
 		*n = *r
 	}
-	n.Data, n.Edited, n.Never, n.Was = false, false, false, nil
+	n.Data, n.Line, n.Edited, n.Never, n.Was = false, false, false, false, nil
 	set, had := e.hasBig(p)
 	same := had && it.entry != nil && isVersion(set, it.entry)
 	if same {

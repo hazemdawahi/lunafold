@@ -527,7 +527,7 @@ func (m *DataMoves) plan() (tell []func(context.Context)) {
 	defer m.mu.Unlock()
 	now := m.clock.Now()
 	for _, row := range m.rows {
-		if d := m.members[row.receiver]; row.state == contract.DataWhole && row.order.Together != nil { // it waits for the rest of its folder
+		if d := m.members[row.receiver]; row.state != contract.DataMoving && row.order.Together != nil { // it waits for the rest of its folder, or for a program
 			s := row.order.Transfer.Set
 			if t := m.together(d, s, m.Hub.All(s.SpaceID)); t == nil || t.ID != row.order.Together.ID {
 				m.end(row, "") // the folder is another one by now, so it is told again

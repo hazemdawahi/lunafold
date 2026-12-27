@@ -421,8 +421,8 @@ function wantsByItself(fact: Fact, to: Device, devices: Map<DeviceId, Device>): 
 
 /**
  * The wants in the parts that start as one (§6). `look` finds the sources of a want: one that can never come does not hold
- * up its folder. `retell` ends the transfer of one that is whole and waits for a folder that is another one by now, or that
- * will never be whole at once, since a part of it is in place.
+ * up its folder. `retell` ends the transfer of one that is whole, also one that waits for a program, when its folder is
+ * another one by now or will never be whole at once, since a part of it is in place.
  */
 function unitsOf(facts: Map<string, Fact>, wants: Want[], devices: Map<DeviceId, Device>, look: (w: Want) => void, retell: (w: Want) => void): Unit[] {
   const units: Unit[] = [];
@@ -461,7 +461,7 @@ function unitsOf(facts: Map<string, Fact>, wants: Want[], devices: Map<DeviceId,
         together = (full && whole) || { id: sha256HexSync(text()), path: folder.slice(folder.indexOf("\n") + 1), count: members.length };
         if (full) whole = together;
       }
-      for (const w of missing) if (w.row?.state === "whole" && w.row.together && (!first || w.row.together !== together?.id)) retell(w);
+      for (const w of missing) if (w.row && !moves(w.row) && w.row.together && (!first || w.row.together !== together?.id)) retell(w);
       if (!first || !together) continue;
       for (const w of missing) w.together = together;
       unit(missing, missing.some((w) => w.row));
