@@ -8,6 +8,9 @@ Status (2026-12-17): done. Both MUST scenarios pass on the real binaries with th
 each since the last fix (15 for WebDAV), and `make e2e` is green headless. SHOULD done: the demo loop with the phone on
 the real page in Chromium (Pixel 7 profile, virtual authenticator), video `docs/integration/demo/demo-loop-phone.webm`.
 
+The demo loop is about a session that Lunafold starts itself. It runs with `LUNAFOLD_E2E_SESSIONS=on`, and without it
+Vitest says so and stops ([harness.md](harness.md), "The two positions"). WebDAV runs as people get it.
+
 ## Result
 
 | Scenario (contracts/README.md §6.9) | Runs | Result |

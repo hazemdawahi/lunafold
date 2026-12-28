@@ -23,9 +23,10 @@ const (
 
 // The entrypoint runs the runner as root under tini and not dumpable; it enrolls, and the agent it starts for a
 // session runs as luna in the space root with an allowlisted environment and cannot read the device token, the state
-// and log directories or the runner's environment (machine.md §1.2, §1.5, agents.md §2.2).
+// and log directories or the runner's environment (machine.md §1.2, §1.5, agents.md §2.2). So does a job, which gets no
+// credential of an agent either, also where machine.env still has one.
 func TestRunnerRootAgentLuna(t *testing.T) {
-	name := startRunner(t, runOpts{router: true})
+	name := startRunner(t, runOpts{router: true, env: map[string]string{"CLAUDE_CODE_OAUTH_TOKEN": fakeOAuth, "ANTHROPIC_API_KEY": fakeAPIKey}})
 	r := testRouter(t)
 	waitLog(t, name, logReady, 90*time.Second)
 
@@ -45,8 +46,23 @@ kill $d`)
 		t.Errorf("runner environment from root:\n%s", out)
 	}
 
-	sid := startSession(t, r, "fake:write agent-as-luna/notes.md written by the agent\nfake:echo done")
-	rep := agentReport(t, name)
+	var sid string
+	var rep probeReport
+	if sessionsOn {
+		sid = startSession(t, r, "fake:write agent-as-luna/notes.md written by the agent\nfake:echo done")
+		rep = agentReport(t, name)
+	} else {
+		job := runs(t, r, writing("agent-as-luna/notes.md", "written by the agent")+" && "+probeTool+
+			` && for r in $(pgrep -f '^[^ ]*lunafold runner'); do cat /proc/$r/environ > /dev/null 2>&1 && echo "runner: readable" || echo "runner: denied"; done`)
+		out := mustDocker(t, "exec", name, "cat", "/data/jobs/luna/"+job+"/out.log")
+		report, runner, _ := strings.Cut(out, "\n")
+		rep = parseProbe(t, report)
+		// Its parent is luna's own shell, whose environment she may read.
+		rep.ParentEnviron = "denied"
+		if strings.Count(runner, "runner: denied") != 2 || strings.Contains(runner, "readable") {
+			t.Errorf("runner environment from a job:\n%s", runner)
+		}
+	}
 	if rep.UID != 1000 || rep.GID != 1000 || len(rep.Groups) != 0 {
 		t.Errorf("agent uid %d gid %d groups %v, want 1000 1000 []", rep.UID, rep.GID, rep.Groups)
 	}
@@ -57,12 +73,15 @@ kill $d`)
 		t.Errorf("agent PATH %q", rep.Path)
 	}
 	for _, n := range rep.EnvNames {
+		if n == "LUNAFOLD_JOB" && !sessionsOn { // its own number, which each job has
+			continue
+		}
 		if strings.HasPrefix(n, "LUNAFOLD_") || strings.HasPrefix(n, "FLY_") {
 			t.Errorf("agent environment has %s", n)
 		}
 	}
-	if !slices.Contains(rep.EnvNames, "CLAUDE_CODE_OAUTH_TOKEN") || slices.Contains(rep.EnvNames, "ANTHROPIC_API_KEY") {
-		t.Errorf("agent credentials %v, want exactly CLAUDE_CODE_OAUTH_TOKEN", rep.EnvNames)
+	if slices.Contains(rep.EnvNames, "CLAUDE_CODE_OAUTH_TOKEN") != sessionsOn || slices.Contains(rep.EnvNames, "ANTHROPIC_API_KEY") {
+		t.Errorf("agent credentials %v, want exactly CLAUDE_CODE_OAUTH_TOKEN for an agent and none for a job", rep.EnvNames)
 	}
 	for what, got := range map[string]string{
 		"device token": rep.DeviceToken, "health file": rep.HealthFile, "/data/state": rep.StateDir, "/data/logs": rep.LogsDir,
@@ -83,8 +102,10 @@ kill $d`)
 		}
 	}
 
-	if s := waitTurnDone(t, r, sid); s.Where != "cloud" {
-		t.Errorf("session ran %q, want cloud", s.Where)
+	if sessionsOn {
+		if s := waitTurnDone(t, r, sid); s.Where != "cloud" {
+			t.Errorf("session ran %q, want cloud", s.Where)
+		}
 	}
 	waitRouterFile(t, r, "agent-as-luna/notes.md")
 	space := "/work/" + r.DavName
@@ -104,7 +125,7 @@ kill $d`)
 	if !strings.HasPrefix(token, "lfd_") {
 		t.Errorf("the device token file does not hold a device token")
 	}
-	logs := mustDocker(t, "logs", name) + mustDocker(t, "exec", name, "sh", "-c", "cat /data/logs/agents/*.log")
+	logs := mustDocker(t, "logs", name) + mustDocker(t, "exec", name, "sh", "-c", "cat /data/logs/agents/*.log 2> /dev/null; cat /data/jobs/luna/*/out.log 2> /dev/null; true")
 	for what, secret := range map[string]string{"the device token": token, "the OAuth token": fakeOAuth, "the API key": fakeAPIKey, "an enrollment code": "lfe_"} {
 		if strings.Contains(logs, secret) {
 			t.Errorf("%s appears in the logs", what)
@@ -123,15 +144,25 @@ func TestPathModeMirror(t *testing.T) {
 	}
 	name := startRunner(t, runOpts{router: true, env: map[string]string{"LUNAFOLD_PATH_MODE": "mirror"}})
 	waitLog(t, name, logReady, 90*time.Second)
-	sid := startSession(t, r, "fake:write mirror/notes.md written in mirror mode\nfake:echo done")
-	rep := agentReport(t, name)
-	if rep.Cwd != space || rep.Home != home || rep.TmpDir != "/private/tmp" {
-		t.Errorf("agent cwd %q home %q CLAUDE_CODE_TMPDIR %q, want %q, %q and /private/tmp", rep.Cwd, rep.Home, rep.TmpDir, space, home)
+	folders := []string{"/Users", home, space, space + "/mirror/notes.md"}
+	want := "/Users root 755\n/Users/alice luna 755\n/Users/alice/Demo luna 755\n/Users/alice/Demo/mirror/notes.md luna 644"
+	if sessionsOn {
+		sid := startSession(t, r, "fake:write mirror/notes.md written in mirror mode\nfake:echo done")
+		rep := agentReport(t, name)
+		if rep.Cwd != space || rep.Home != home || rep.TmpDir != "/private/tmp" {
+			t.Errorf("agent cwd %q home %q CLAUDE_CODE_TMPDIR %q, want %q, %q and /private/tmp", rep.Cwd, rep.Home, rep.TmpDir, space, home)
+		}
+		waitTurnDone(t, r, sid)
+		folders = append(folders, home+"/.claude")
+		want += "\n/Users/alice/.claude luna 755"
+	} else {
+		job := runs(t, r, writing("mirror/notes.md", "written in mirror mode")+" && "+probeTool)
+		if rep := parseProbe(t, mustDocker(t, "exec", name, "cat", "/data/jobs/luna/"+job+"/out.log")); rep.Cwd != space || rep.Home != home {
+			t.Errorf("job cwd %q home %q, want %q and %q", rep.Cwd, rep.Home, space, home)
+		}
 	}
-	waitTurnDone(t, r, sid)
 	waitRouterFile(t, r, "mirror/notes.md")
-	got := strings.TrimSpace(mustDocker(t, "exec", name, "stat", "-c", "%n %U %a", "/Users", home, home+"/.claude", space, space+"/mirror/notes.md"))
-	want := "/Users root 755\n/Users/alice luna 755\n/Users/alice/.claude luna 755\n/Users/alice/Demo luna 755\n/Users/alice/Demo/mirror/notes.md luna 644"
+	got := strings.TrimSpace(mustDocker(t, append([]string{"exec", name, "stat", "-c", "%n %U %a"}, folders...)...))
 	if got != want {
 		t.Errorf("mirror paths:\n%s\nwant\n%s", got, want)
 	}
@@ -143,30 +174,34 @@ func TestPathModeMirror(t *testing.T) {
 // What the root runner materializes from the router belongs to luna (machine.md §1.2), so the agent can use and change
 // it: a second machine (fresh rootfs and /data, as a Fly machine after a stop) materializes the space files and the
 // session transcript the first one wrote; its agent writes into the materialized directory, and Claude can read and
-// extend the materialized transcript under its own ~/.claude.
+// extend the materialized transcript under its own ~/.claude. Without sessions of our own no transcript goes to a server.
 func TestMaterializedFilesBelongToLuna(t *testing.T) {
 	first := startRunner(t, runOpts{router: true})
 	r := testRouter(t)
 	waitLog(t, first, logReady, 90*time.Second)
-	firstSession := startSession(t, r, "fake:write materialized/first.md written on the first machine\nfake:echo done")
-	waitTurnDone(t, r, firstSession)
-	waitRouterFile(t, r, "materialized/first.md")
+	firstSession := writes(t, r, "materialized/first.md", "written on the first machine")
 	mustDocker(t, "stop", "-t", "30", first)
 
 	second := startRunner(t, runOpts{router: true})
 	waitLog(t, second, logReady, 90*time.Second)
 	space := "/work/" + r.DavName
-	projects := "/home/luna/.claude/projects"
-	transcript := projects + "/" + strings.ReplaceAll(space, "/", "-") + "/" + firstSession + ".jsonl"
-	poll(t, "the first session's transcript on the second machine", 60*time.Second, func() (bool, error) {
-		_, err := docker("exec", second, "test", "-f", transcript)
+	paths := []string{space + "/materialized", space + "/materialized/first.md"}
+	if sessionsOn {
+		projects := "/home/luna/.claude/projects"
+		transcript := projects + "/" + strings.ReplaceAll(space, "/", "-") + "/" + firstSession + ".jsonl"
+		paths = append(paths, projects, transcript)
+	}
+	last := paths[len(paths)-1]
+	if !sessionsOn {
+		runsIn(t, r, "materialized", "true") // with sessions of our own the whole folder comes by itself
+	}
+	poll(t, last+" on the second machine", 60*time.Second, func() (bool, error) {
+		_, err := docker("exec", second, "test", "-f", last)
 		return err == nil, nil
 	})
-	sid := startSession(t, r, "fake:write materialized/second.md written on the second machine\nfake:echo done")
-	waitTurnDone(t, r, sid)
-	got := strings.TrimSpace(mustDocker(t, "exec", second, "stat", "-c", "%n %U", space+"/materialized", space+"/materialized/first.md",
-		projects, transcript))
-	want := space + "/materialized luna\n" + space + "/materialized/first.md luna\n" + projects + " luna\n" + transcript + " luna"
+	writes(t, r, "materialized/second.md", "written on the second machine")
+	got := strings.TrimSpace(mustDocker(t, append([]string{"exec", second, "stat", "-c", "%n %U"}, paths...)...))
+	want := strings.Join(paths, " luna\n") + " luna"
 	if got != want {
 		t.Errorf("materialized entries:\n%s\nwant\n%s", got, want)
 	}
@@ -389,13 +424,13 @@ func TestTreesSurviveARestart(t *testing.T) {
 	first := startRunner(t, opts)
 	waitLog(t, first, logReady, 90*time.Second)
 	treeMounts(t, first)
-	sid := startSession(t, r, "fake:write kept/notes.md kept across the restart\nfake:echo done")
-	waitTurnDone(t, r, sid)
-	waitRouterFile(t, r, "kept/notes.md")
-	file := space + "/kept/notes.md"
-	transcript := home + "/.claude/projects/" + strings.ReplaceAll(space, "/", "-") + "/" + sid + ".jsonl"
+	sid := writes(t, r, "kept/notes.md", "kept across the restart")
+	kept := []string{space + "/kept/notes.md"}
+	if sessionsOn {
+		kept = append(kept, home+"/.claude/projects/"+strings.ReplaceAll(space, "/", "-")+"/"+sid+".jsonl")
+	}
 	inodes := func(name string) string {
-		return strings.TrimSpace(mustDocker(t, "exec", name, "stat", "-c", "%n %i", file, transcript))
+		return strings.TrimSpace(mustDocker(t, append([]string{"exec", name, "stat", "-c", "%n %i"}, kept...)...))
 	}
 	before := inodes(first)
 	if got := strings.TrimSpace(mustDocker(t, "exec", first, "stat", "-c", "%n %U %a", "/Users", "/data/trees", "/data/trees/home/luna")); got !=
@@ -432,9 +467,7 @@ func TestWipedTreesComeBack(t *testing.T) {
 	opts := runOpts{router: true, dockerArgs: []string{"--privileged", "-v", vol + ":/data"}}
 	first := startRunner(t, opts)
 	waitLog(t, first, logReady, 90*time.Second)
-	sid := startSession(t, r, "fake:write wiped/notes.md back after the wipe\nfake:echo done")
-	waitTurnDone(t, r, sid)
-	waitRouterFile(t, r, "wiped/notes.md")
+	writes(t, r, "wiped/notes.md", "back after the wipe")
 	file := "/work/" + r.DavName + "/wiped/notes.md"
 	sum := func(name string) string {
 		return strings.TrimSpace(mustDocker(t, "exec", name, "sha256sum", file))
@@ -491,9 +524,7 @@ func TestTreesFallBackWithoutMountRights(t *testing.T) {
 		out, err := docker("exec", name, "sh", "-c", "ls -d /data/trees* 2>/dev/null | wc -l")
 		return err == nil && strings.TrimSpace(out) == "0", nil
 	})
-	sid := startSession(t, r, "fake:write fallback/notes.md written on the root filesystem\nfake:echo done")
-	waitTurnDone(t, r, sid)
-	waitRouterFile(t, r, "fallback/notes.md")
+	writes(t, r, "fallback/notes.md", "written on the root filesystem")
 }
 
 // The runner refuses to start without the settings it needs or with invalid ones (machine.md §1.4).

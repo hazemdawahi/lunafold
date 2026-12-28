@@ -41,7 +41,7 @@ const (
 	// has to be the JSON value true (DECISIONS.md D-1016).
 	thereTools = `[{"name":"machines","description":"The owner's machines: servers and computers, what they have and what runs there.",
 "inputSchema":{"type":"object","properties":{}},"annotations":{"readOnlyHint":true}},
-{"name":"run","description":"Start a command on one of the owner's other machines, in this project, with its files as they are now. On a server it first installs the project's packages and runs its .lunafold/setup.sh.",
+{"name":"run","description":"Start a command on one of the owner's other machines, in this project, with its files as they are now. On a server it first installs the project's packages and runs its .lunafold/setup.sh. A server has only the projects that ran there: when this one needs another folder beside it, first run \"true\" in that folder there. Never delete a project on a server to make room: that deletes it on every computer.",
 "inputSchema":{"type":"object","properties":{"machine":{"type":"string"},"command":{"type":"string"},"folder":{"type":"string","description":"the project's folder, absolute"},"without_env":{"type":"boolean","description":"true only when the owner says so"}},"required":["machine","command","folder"]},
 "annotations":{"destructiveHint":true,"openWorldHint":true},"_meta":{"anthropic/requiresUserInteraction":true}},
 {"name":"jobs","description":"Without id: this project's commands on all machines, of the last 7 days. With id: its state, how far it is and its last output.",

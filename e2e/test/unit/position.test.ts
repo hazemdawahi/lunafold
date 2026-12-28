@@ -1,0 +1,182 @@
+// The position of a run (src/position.ts): its lists name files that are there, and GitHub runs every case in each of its
+// positions, as people get it on each push and with sessions of our own each night. The rows of the workflows are read as
+// text, and make says what a row of the night runs. So the whole way is held, from the row to vitest: a run in the wrong
+// position finds files too, and is green.
+import { execFileSync } from "node:child_process";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { describe, expect, it, vi } from "vitest";
+import { E2E_ROOT, REPO_ROOT } from "../../src/paths.ts";
+import { BOTH, files, ON_ONLY, runsHere, testFiles, wrongPosition } from "../../src/position.ts";
+
+/** One run of vitest. */
+interface Run {
+  /** The row that starts it. */
+  name: string;
+  on: boolean;
+  mac: boolean;
+  /** The folders of its vitest config. */
+  folders: string[];
+  /** What stands behind `vitest run`. */
+  args: string[];
+}
+
+/** The words of a command line: a quoted text belongs to its word, without the quotes. */
+const words = (line: string): string[] => (line.match(/(?:[^\s'"]|'[^']*'|"[^"]*")+/g) ?? []).map((w) => w.replace(/'([^']*)'|"([^"]*)"/g, "$1$2"));
+
+/** The commands that a target of the Makefile would run: with -n make prints them and starts none. */
+const make = (...args: string[]): string => execFileSync("make", ["-n", ...args], { cwd: REPO_ROOT, encoding: "utf8", env: { PATH: process.env.PATH } });
+
+const FOLDERS: Record<string, string[]> = { test: ["test"], "run test:chaos": ["chaos", "stress"], "run test:lanes": ["lanes"] };
+
+/** The runs of vitest in a text of commands, such as `cd e2e && LUNAFOLD_E2E_SESSIONS=on npm run test:chaos -- chaos/git.test.ts`. */
+const runs = (name: string, commands: string, os = ""): Run[] =>
+  [...commands.matchAll(/(?:LUNAFOLD_E2E_SESSIONS=(\S*) )?npm (test|run test:chaos|run test:lanes)\b(?: -- ([^&\n]*))?/g)].map((m) => ({ name, on: m[1] === "on", mac: os.startsWith("macos"), folders: FOLDERS[m[2]!]!, args: words(m[3] ?? "") }));
+
+const workflow = (name: string): string => readFileSync(join(REPO_ROOT, ".github", "workflows", name), "utf8");
+
+/** Its lines without the comments, and a folded text (`>-`) in the line that begins it. */
+function lines(name: string): string[] {
+  const all: string[] = [];
+  let folded = Infinity;
+  for (const line of workflow(name).split("\n").filter((l) => !/^\s*(#|$)/.test(l))) {
+    const depth = line.search(/\S/);
+    if (depth > folded) all[all.length - 1] += ` ${line.trim()}`;
+    else {
+      folded = line.endsWith(" >-") ? depth : Infinity;
+      all.push(line.replace(/ >-$/, ""));
+    }
+  }
+  return all;
+}
+
+/** The rows of its matrices, each with its job: `- part: …` or `- lane: …` with the fields below it, or all of them in braces. */
+function matrix(name: string): { job: string; fields: Record<string, string> }[] {
+  const rows: { job: string; fields: Record<string, string> }[] = [];
+  const pairs = (texts: string[]): Record<string, string> => Object.fromEntries(texts.map((t) => [t.slice(0, t.indexOf(":")), t.slice(t.indexOf(":") + 2)]));
+  let job = "";
+  let row: Record<string, string> | null = null;
+  for (const line of lines(name)) {
+    job = /^ {2}([\w-]+):$/.exec(line)?.[1] ?? job;
+    const first = /^ {10}- (?:\{ (.*) \}|((?:part|lane): .*))$/.exec(line);
+    const next = /^ {12}(\w+: .*)$/.exec(line);
+    if (first !== null) rows.push({ job, fields: (row = pairs(first[1]?.split(", ") ?? [first[2]!])) });
+    else if (row !== null && next !== null) Object.assign(row, pairs([next[1]!]));
+    else row = null;
+  }
+  return rows;
+}
+
+const push = matrix("ci.yml").flatMap(({ job, fields: { part, tests = "" } }) => {
+  const script = { e2e: "test", chaos: "run test:chaos" }[job];
+  return script === undefined ? [] : runs(`ci.yml ${job} (${part})`, `npm ${script} -- ${tests}`);
+});
+const night = matrix("nightly.yml").flatMap(({ fields: { lane, os, run = "" } }) => (run.startsWith("make ") ? runs(`nightly.yml ${lane}`, make(...words(run).slice(1)), os) : []));
+/** The same on clean machines, beside the two: what it names has to be there. */
+const proof = runs("proof.yml", lines("proof.yml").join("\n"));
+
+const after = (args: string[], option: string): string[] => args.flatMap((a, i) => (a === option ? [args[i + 1] ?? ""] : []));
+const pattern = (run: Run): string | undefined => after(run.args, "-t")[0];
+const starts = (run: Run, file: string): boolean => {
+  const names = run.args.filter((a, i) => !a.startsWith("-") && !["--exclude", "-t"].includes(run.args[i - 1] ?? ""));
+  return run.folders.includes(file.split("/")[0]!) && runsHere(file, run.on) && !after(run.args, "--exclude").includes(file) && (names.length === 0 || names.includes(file));
+};
+
+/** A case of a table has something of its row in its name, such as `place $place: …`: each number of a row can stand there. */
+const ofRows = (name: string): string[] => (/\$(\w+|\{[^}]*\})/.test(name) ? Array.from({ length: 30 }, (_, i) => name.replace(/\$(\w+|\{[^}]*\})/g, String(i + 1))) : [name]);
+
+/** The names of a file's cases as vitest looks for a pattern in them, the ones of what stands around them first: as far as they are plain text. */
+function cases(file: string): string[] {
+  const names: string[] = [];
+  let around: { depth: number; name: string }[] = [];
+  for (const [, space, kind, , name] of readFileSync(join(E2E_ROOT, file), "utf8").matchAll(/^( *)(it|describe)(?:\.\w+(?:\([^)]*\))?)*\(\s*(["'`])(.+?)\3,/gm)) {
+    const depth = space!.length;
+    around = around.filter((a) => a.depth < depth);
+    if (kind === "it") names.push(...ofRows([...around.map((a) => a.name), name].join(" > ")));
+    else around.push({ depth, name: name! });
+  }
+  return names;
+}
+
+/** What none of these runs starts in a position: a file, or some of its cases. */
+const missing = (from: Run[], of: string[], on: boolean): string[] =>
+  of.filter((file) => runsHere(file, on)).flatMap((file) => {
+    const found = from.filter((r) => r.on === on && starts(r, file));
+    const where = `${file}, sessions ${on ? "on" : "off"}`;
+    if (found.length === 0) return [where];
+    return cases(file).filter((name) => !found.some((r) => new RegExp(pattern(r) ?? "").test(name))).map((name) => `${where}: ${name}`);
+  });
+
+const [test, chaos, lanes] = [testFiles("test"), testFiles("chaos", "stress"), testFiles("lanes")];
+const all = [...test, ...chaos, ...lanes];
+
+describe("the position of a run", () => {
+  it("the lists name files that are there, each of them once", () => {
+    const named = [...ON_ONLY, ...BOTH];
+    expect(named.filter((f) => !all.includes(f))).toEqual([]);
+    expect(named.filter((f, i) => named.indexOf(f) !== i)).toEqual([]);
+  });
+
+  it("a file that no list names runs as people get it, and only so", () => {
+    expect([runsHere("test/new.test.ts", false), runsHere("test/new.test.ts", true)]).toEqual([true, false]);
+  });
+
+  it("a named file of the other position is refused with the line to type", () => {
+    const off = (...args: string[]) => wrongPosition(all, ["run", ...args], false);
+    expect(off("test/tui-return.test.ts")).toBe("test/tui-return.test.ts is about Lunafold's own sessions. Type: LUNAFOLD_E2E_SESSIONS=on npm test -- test/tui-return.test.ts");
+    expect(off("chaos/power.test.ts")).toMatch(/ LUNAFOLD_E2E_SESSIONS=on npm run test:chaos -- chaos\/power\.test\.ts$/);
+    expect(off("test/values.test.ts", "tui-return")).toMatch(/^test\/tui-return/);
+    expect([off(), off("--exclude", "test/tui-return.test.ts"), off("-t", "storm"), off("test/join.test.ts"), off("test/nowhere.test.ts")]).toEqual([null, null, null, null, null]);
+    expect(wrongPosition(all, ["run", "test/values.test.ts"], true)).toBe("test/values.test.ts runs without Lunafold's own sessions, as people get it. Type: npm test -- test/values.test.ts");
+    expect(wrongPosition(all, ["run"], true)).toBeNull();
+  });
+
+  it("a value that is neither on nor off means off, and the run says so", () => {
+    const said = vi.spyOn(console, "warn").mockReturnValue();
+    try {
+      for (const value of ["on", "off", "", undefined, "true"]) {
+        vi.stubEnv("LUNAFOLD_E2E_SESSIONS", value);
+        files("test");
+      }
+      expect(said.mock.calls).toEqual([[`LUNAFOLD_E2E_SESSIONS=true means off: only "on" turns Lunafold's own sessions on.`]]);
+    } finally {
+      vi.unstubAllEnvs();
+      said.mockRestore();
+    }
+  });
+
+  it("nothing of a push has sessions of our own, and in the night only the word of its row turns them on", () => {
+    expect(workflow("ci.yml")).not.toContain("SESSIONS");
+    // Make would take it from its environment.
+    expect(workflow("nightly.yml")).not.toContain("LUNAFOLD_E2E_SESSIONS");
+    const positions = (...args: string[]) => runs("", make(...args)).map((r) => r.on);
+    for (const target of ["chaos", "e2e-part"]) expect([positions(target), positions(target, "SESSIONS=on")], `make ${target}`).toEqual([[false], [true]]);
+    expect(positions("e2e")).toEqual([false, true]);
+  });
+
+  it("GitHub runs every case as people get it on each push, with sessions of our own each night, and the chaos suite on a Mac too", () => {
+    const [linux, mac] = [night.filter((r) => !r.mac), night.filter((r) => r.mac)];
+    expect(missing(push, [...test, ...chaos], false), "on a push").toEqual([]);
+    expect(missing(linux, all, true), "at night, with sessions of our own").toEqual([]);
+    // Too slow or too rough for a push.
+    expect(missing(linux, lanes, false), "the lanes of the night").toEqual([]);
+    expect([...missing(mac, chaos, false), ...missing(mac, chaos, true)], "at night, on a Mac").toEqual([]);
+  });
+
+  it("no row names a file that is not there or that its position leaves out, and each word of a pattern finds a case", () => {
+    const wrong = [...push, ...night, ...proof].flatMap((r) => {
+      const found = all.filter((f) => starts(r, f));
+      const left = after(r.args, "--exclude");
+      const p = pattern(r);
+      // `(a|b)` and `^(?!.*(a|b))` have two words. A word that finds nothing leaves its case out, or runs it in another row.
+      const sought = p === undefined ? [] : [p, ...(/\(([^()?]+)\)/.exec(p)?.[1]?.split("|") ?? [])];
+      return [
+        ...r.args.filter((a) => a.endsWith(".test.ts") && (!all.includes(a) || !(left.includes(a) || runsHere(a, r.on)))).map((f) => `${r.name}: ${f}`),
+        ...(found.length === 0 ? [`${r.name}: no file`] : []),
+        ...sought.filter((s) => !found.some((f) => cases(f).some((name) => new RegExp(s).test(name)))).map((s) => `${r.name}: no case for ${s}`),
+      ];
+    });
+    expect(wrong).toEqual([]);
+    expect([push.length > 10, night.length > 10, proof.length > 2]).toEqual([true, true, true]);
+  });
+});

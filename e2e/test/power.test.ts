@@ -1,13 +1,16 @@
 // Stop and Start of a server of the owner's own (power.md §10 to §14, modes.md §8.1), from the phone and from a computer,
 // with the real hub, the real daemon and the real runner. The server and its provider are stand-ins (provider-tools.ts).
-import { existsSync, readFileSync } from "node:fs";
+// What runs there when it stops is a reply of a session of ours, or a command that somebody started from the computer.
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { DEFAULTS } from "../../contracts/ts/src/index.ts";
 import { OFF_MS, ownServer } from "../src/own-server.ts";
 import { releaseBinaries, releaseSource } from "../src/binaries.ts";
 import { requestJson } from "../src/http.ts";
+import { ended, run, runs, starts, takesJobs } from "../src/job.ts";
 import { harnessEnv } from "../src/paths.ts";
+import { sessionsOn } from "../src/position.ts";
 import type { OwnServerOptions } from "../src/provider-tools.ts";
 import { eventsOf, findTranscript, step } from "../src/scenario.ts";
 import { MACHINE_NAME, startStack } from "../src/stack.ts";
@@ -26,6 +29,8 @@ const text = (root: string, rel: string): string | null => (existsSync(join(root
 describe.skipIf(gate.binaries === null)("stop and start of a server at AWS", () => {
   const t = ownServer(stackOf({ provider: "aws" }));
   let sid = "";
+  /** The command that somebody started there. */
+  let job = "";
 
   it("offers the start key once, and one tap makes a key that can start and stop this one server", async () => {
     const { phone, server, machineId } = t.parts();
@@ -40,7 +45,7 @@ describe.skipIf(gate.binaries === null)("stop and start of a server at AWS", () 
     expect(server.count("key start") + server.count("key stop"), "a check starts and stops nothing").toBe(0);
   });
 
-  it("lets a running reply end, saves its last file, and only then switches the server off", async () => {
+  it.runIf(sessionsOn)("lets a running reply end, saves its last file, and only then switches the server off", async () => {
     const { phone, server, laptop, machineId } = t.parts();
     sid = await t.sessionThere("fake:echo hello from the server");
     const { prompt } = await phone.prompt(sid, "fake:write stop/first.txt the first file\nfake:sleep 6000\nfake:write stop/last.txt written in the last second\nfake:echo the reply ended");
@@ -59,7 +64,48 @@ describe.skipIf(gate.binaries === null)("stop and start of a server at AWS", () 
     expect(await phone.session(sid)).toMatchObject({ state: "idle", lastHolderDeviceId: machineId });
   });
 
-  it("stays off, and a message to its session waits and starts nothing", async () => {
+  it.skipIf(sessionsOn)("names a running command first, gives it its time to save after the yes, and only then switches the server off", async () => {
+    const { s, phone, server, laptop, machineId, root } = t.parts();
+    mkdirSync(join(laptop.spacePath, "stop"));
+    writeFileSync(join(laptop.spacePath, "stop", "README.md"), "# stop\n");
+    await takesJobs(s, "stop/README.md");
+    // It saves its last file at the end that it is asked for, as a training does, and that takes it a few seconds.
+    job = (await starts(laptop, "stop", `trap 'sleep 4; printf "written in the last second" > last.txt; date +%s > ../stop/ended.txt; exit 0' TERM; printf "the first file" > first.txt; while :; do sleep 1; done`)).id;
+    await waitFor("its first file", () => (text(root, "stop/first.txt") === null ? undefined : true), { timeoutMs: 30_000 });
+    const refused = await step("Stop names what runs, and ends nothing", "power.md §11.5", async () =>
+      waitFor("the hub knows that it runs", async (seen) => {
+        const p = (await phone.machine()).power;
+        seen.value = p;
+        return (p?.programs?.length ?? 0) > 0 ? phone.stopServer(machineId, {}, [409]) : undefined;
+      }, { timeoutMs: 90_000 }));
+    expect((refused.body as unknown as { error: { code: string } }).error.code).toBe("machine_busy");
+    expect([server.on, server.count("tool stop"), text(root, "stop/last.txt")]).toEqual([true, 0, null]);
+    expect(await laptop.cliOk("jobs", "read", job), "it goes on").not.toMatch(/ended|stopped/);
+    const answer = await step("Stop with the yes", "hub: power/orders.ts", async () => (await phone.stopServer(machineId, { endPrograms: true })).body);
+    expect(answer.power?.state).toBe("stopping");
+    const off = await t.power("the server is off", (p) => p.state === "off");
+    expect([off.left, off.programs, server.count("tool stop"), server.count("key stop"), server.current]).toEqual([undefined, undefined, 1, 0, null]);
+    await waitFor("the last file is on the laptop", () => (text(laptop.spacePath, "stop/last.txt") === "written in the last second" ? true : undefined), { timeoutMs: 30_000 });
+    expect(Math.min(...server.events.filter((e) => e.what === "tool stop").map((e) => e.at)) / 1000, "asked only after the command had saved").toBeGreaterThanOrEqual(Number(text(root, "stop/ended.txt")));
+    expect(await ended(laptop, job), "and the computer hears how it ended, from the hub").toContain("stopped");
+  });
+
+  it.skipIf(sessionsOn)("stays off, and a command for it starts nothing, now and later", async () => {
+    const { s, phone, server, laptop } = t.parts();
+    const { code, said } = await run(laptop, "stop", "echo no > waited.txt");
+    expect(code, said).toBe(1);
+    expect(said).toContain(`Nothing was started: ${MACHINE_NAME} is off. "lunafold start ${MACHINE_NAME}" turns it on.`);
+    // With every computer off too, nobody asks the hub for anything, and the hub asks nobody.
+    await laptop.stop();
+    await sleep(3_000);
+    const log = () => readFileSync(join(s.logsDir, "router.log"), "utf8").split("\n").filter((l) => /\b(GET|POST|PUT|DELETE)\b/.test(l)).length;
+    const [requests, calls] = [log(), server.api.calls.length];
+    await sleep(60_000);
+    expect([log() - requests, server.api.calls.length - calls, server.count("on"), server.on]).toEqual([0, 0, 1, false]);
+    expect((await phone.machine()).power).toMatchObject({ state: "off", by: ["key"], can: { start: true } });
+  });
+
+  it.runIf(sessionsOn)("stays off, and a message to its session waits and starts nothing", async () => {
     const { s, phone, server, laptop } = t.parts();
     await phone.prompt(sid, "fake:context\nfake:write stop/waited.txt it waited");
     await t.session(sid, "the message waits for the server", (x) => x.state === "paused" && x.pausedReason === "machine_offline" && x.queueLength === 1);
@@ -73,19 +119,23 @@ describe.skipIf(gate.binaries === null)("stop and start of a server at AWS", () 
     expect((await phone.machine()).power).toMatchObject({ state: "off", by: ["key"], can: { start: true } });
   });
 
-  it("starts from the phone with every computer off, by the key, and the session goes on by itself", async () => {
+  it("starts from the phone with every computer off, by the key, and what waited goes on by itself", async () => {
     const { phone, server, machineId, root, s } = t.parts();
     // It costs money: a page that nobody unlocked starts nothing.
     await phone.signIn();
+    // Without a session of ours what waits for the server is a file, which the owner put into the folder with an app.
+    if (!sessionsOn) expect((await s.dav.put("stop/waited.txt", "it waited")).status).toBe(201);
     expect((await phone.startServer(machineId, [403])).status).toBe(403);
     expect(server.count("key start")).toBe(0);
     await phone.stepUp();
     const taps = await Promise.all([phone.startServer(machineId), phone.startServer(machineId)]);
     expect(taps.map((x) => x.body.power?.state)).toEqual(["starting", "starting"]);
     await t.power("the server is on", (p) => p.state === "on");
-    await t.session(sid, "the message that waited ran there", (x) => x.state === "idle" && x.queueLength === 0 && x.lastHolderDeviceId === machineId);
+    if (sessionsOn) await t.session(sid, "the message that waited ran there", (x) => x.state === "idle" && x.queueLength === 0 && x.lastHolderDeviceId === machineId);
+    else await waitFor("the file that waited is there", () => (text(root, "stop/waited.txt") === null ? undefined : true), { timeoutMs: 90_000 });
     expect([server.count("key start"), server.count("tool start"), server.count("on")]).toEqual([1, 0, 2]);
     expect(text(root, "stop/waited.txt")).toBe("it waited");
+    if (!sessionsOn) return;
     // The agent went on with its conversation: it read back what was said before the stop.
     await t.says(sid, (all) => all.slice(all.lastIndexOf("context {")).includes("fake:write stop/last.txt written in the last second"));
     expect(findTranscript(s.runner!.claudeConfigDir, sid)).not.toBeNull();
@@ -98,7 +148,21 @@ describe.skipIf(gate.binaries === null)("stop and start of a server at AWS", () 
     await t.power("the laptop counts again", (p) => p.by.includes("computer"));
   });
 
-  it("Keep it on: Start while the reply still runs takes the stop back, and the reply never notices", async () => {
+  it.skipIf(sessionsOn)("Keep it on: Start while a command still saves takes the stop back, and the server goes on", async () => {
+    const { s, phone, server, laptop, machineId, root } = t.parts();
+    await takesJobs(s, "stop");
+    const [before, stops] = [server.count("on"), server.count("tool stop")];
+    job = (await starts(laptop, "stop", `trap 'touch asked; sleep 6; printf "kept on" > kept.txt; exit 0' TERM; while :; do sleep 1; done`)).id;
+    expect((await phone.stopServer(machineId, { endPrograms: true })).body.power?.state).toBe("stopping");
+    await waitFor("the command was asked to end", () => (existsSync(join(root, "stop/asked")) ? true : undefined), { timeoutMs: 30_000 });
+    expect((await phone.startServer(machineId)).body.power?.state).toBe("on");
+    await waitFor("it had its time to save all the same", () => (text(laptop.spacePath, "stop/kept.txt") === "kept on" ? true : undefined), { timeoutMs: 60_000 });
+    // Work goes on after it, too.
+    expect(await runs(laptop, "stop", "echo still here")).toContain("still here");
+    expect([server.on, server.count("on"), server.count("tool stop")]).toEqual([true, before, stops]);
+  });
+
+  it.runIf(sessionsOn)("Keep it on: Start while the reply still runs takes the stop back, and the reply never notices", async () => {
     const { phone, server, machineId } = t.parts();
     const before = server.count("on");
     const { prompt } = await phone.prompt(sid, "fake:sleep 5000\nfake:write stop/kept.txt kept on");
@@ -112,7 +176,28 @@ describe.skipIf(gate.binaries === null)("stop and start of a server at AWS", () 
     expect([server.on, server.count("on"), server.count("tool stop")]).toEqual([true, before, 1]);
   });
 
-  it("Stop now: the reply is cut, all it wrote is saved, and it goes on after the next start (Start and send)", async () => {
+  it.skipIf(sessionsOn)("Stop now: a command that does not listen is ended, all it wrote is saved, and none begins again after the next start", async () => {
+    const { s, phone, server, laptop, machineId, root } = t.parts();
+    await takesJobs(s, "stop");
+    job = (await starts(laptop, "stop", `trap "" TERM; echo began >> begins.txt; printf "before the cut" > cut.txt; sleep 90; printf "after the cut" > after.txt`)).id;
+    await waitFor("its first file", () => (text(root, "stop/cut.txt") === null ? undefined : true), { timeoutMs: 30_000 });
+    const tapped = Date.now();
+    await phone.stopServer(machineId, { now: true, endPrograms: true });
+    await t.power("the server is off", (p) => p.state === "off");
+    expect(Date.now() - tapped, "well before the command would have ended").toBeLessThan(80_000);
+    await waitFor("its file is on the laptop", () => (text(laptop.spacePath, "stop/cut.txt") === "before the cut" ? true : undefined), { timeoutMs: 30_000 });
+    const before = server.count("on");
+    await phone.stepUp();
+    await phone.startServer(machineId);
+    await t.power("the server is on", (p) => p.state === "on");
+    await takesJobs(s, "stop");
+    expect(await runs(laptop, "stop", "echo sent after the start")).toContain("sent after the start");
+    expect([text(root, "stop/begins.txt"), text(root, "stop/after.txt")]).toEqual(["began\n", null]);
+    expect(server.count("on")).toBe(before + 1);
+    await t.allFilesTheSame();
+  });
+
+  it.runIf(sessionsOn)("Stop now: the reply is cut, all it wrote is saved, and it goes on after the next start (Start and send)", async () => {
     const { phone, server, laptop, machineId, root } = t.parts();
     const { prompt } = await phone.prompt(sid, "fake:write stop/cut.txt before the cut\nfake:sleep 90000\nfake:write stop/after.txt after the cut");
     await t.turn(sid, prompt.promptId, "turn.started");
@@ -136,7 +221,7 @@ describe.skipIf(gate.binaries === null)("stop and start of a server at AWS", () 
     await t.allFilesTheSame();
   });
 
-  it("a session that the owner starts on a server that is off is his Start, with the unlock and never without", async () => {
+  it.runIf(sessionsOn)("a session that the owner starts on a server that is off is his Start, with the unlock and never without", async () => {
     const { s, phone, server, machineId } = t.parts();
     await phone.stopServer(machineId, { now: true });
     await t.power("the server is off", (p) => p.state === "off");
@@ -208,9 +293,9 @@ describe.skipIf(gate.binaries === null)("a server of two computers, removed and 
 const OLDER = "v0.1.3";
 const old = gate.binaries === null ? null : await releaseBinaries(env, OLDER);
 const oldHub = gate.binaries === null ? null : await releaseSource(env, OLDER);
-if (gate.binaries !== null && (old === null || oldHub === null)) it.skip(`Stop and Start beside ${OLDER} waits for: the tag ${OLDER} in this clone`, () => {});
+if (sessionsOn && gate.binaries !== null && (old === null || oldHub === null)) it.skip(`Stop and Start beside ${OLDER} waits for: the tag ${OLDER} in this clone`, () => {});
 
-describe.each([
+describe.runIf(sessionsOn).each([
   { part: "computer", more: { laptopBinaries: old } },
   { part: "server", more: { runnerBinaries: old } },
   { part: "hub", more: { hubSource: oldHub } },
@@ -246,11 +331,18 @@ describe.skipIf(gate.binaries === null)("stop and start of a server that switche
   const t = ownServer(stackOf({ provider: "hetzner" }));
 
   it("`lunafold stop` and `lunafold start`: its own helper switches it off, and the computer starts it", async () => {
-    const { phone, server, laptop } = t.parts();
+    const { s, phone, server, laptop } = t.parts();
     const p = await t.ready();
     expect(p).toMatchObject({ provider: "hetzner", key: "none", by: ["helper", "computer"] });
     expect(p.keyOffer ?? false, "there is no key that can start one server only").toBe(false);
-    const sid = await t.sessionThere("fake:write helper/one.txt one");
+    let sid = "";
+    if (sessionsOn) sid = await t.sessionThere("fake:write helper/one.txt one");
+    else {
+      mkdirSync(join(laptop.spacePath, "helper"));
+      writeFileSync(join(laptop.spacePath, "helper", "README.md"), "# helper\n");
+      await takesJobs(s, "helper/README.md");
+      await runs(laptop, "helper", "printf one > one.txt");
+    }
     const stopped = await laptop.cliOk("stop", MACHINE_NAME);
     expect(stopped).toContain(MACHINE_NAME);
     await t.power("the server is off", (x) => x.state === "off");
@@ -260,9 +352,14 @@ describe.skipIf(gate.binaries === null)("stop and start of a server that switche
     await laptop.cliOk("start", MACHINE_NAME);
     await t.power("the server is on", (x) => x.state === "on");
     expect([server.count("tool start"), server.count("on")]).toEqual([1, 2]);
-    const { prompt } = await phone.prompt(sid, "fake:write helper/two.txt two");
-    await t.turn(sid, prompt.promptId, "turn.ended");
-    await t.allFilesTheSame();
+    if (sessionsOn) {
+      const { prompt } = await phone.prompt(sid, "fake:write helper/two.txt two");
+      await t.turn(sid, prompt.promptId, "turn.ended");
+    } else {
+      await takesJobs(s, "helper");
+      await runs(laptop, "helper", "printf two > two.txt");
+    }
+    expect((await t.allFilesTheSame()).has("helper/two.txt")).toBe(true);
   });
 
   it("no helper answers: the computer's tool does it, after the same save", async () => {

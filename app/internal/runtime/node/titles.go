@@ -1,6 +1,10 @@
 package node
 
-import "github.com/hazemdawahi/lunafold/app/internal/contract"
+import (
+	"strings"
+
+	"github.com/hazemdawahi/lunafold/app/internal/contract"
+)
 
 // redactTitle is msg with the title of its session redacted as the event of the same title is (stream.md §8.7): it is often
 // the owner's first words. One of an old conversation shows no key that the conversation itself went up without (D-878).
@@ -28,6 +32,10 @@ func (n *Node) redactTitle(msg contract.Message) contract.Message {
 
 func (n *Node) cleanTitle(s string) string {
 	s = n.redactText(s)
+	// A title is a prompt's beginning, cut (agents.md §3.5), maybe in the middle of a secret: then no exact match finds it.
+	if open := n.Tokenizer.OpenSecret(s); open >= contract.TitleSecretMinBytes {
+		s = strings.TrimSpace(s[:len(s)-open])
+	}
 	if f := n.cfg.Components.ReplaceKeys; f != nil {
 		s, _ = f(s)
 	}

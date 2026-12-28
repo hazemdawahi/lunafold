@@ -58,6 +58,7 @@ type stage struct {
 	runs     []string
 	closed   int
 	busy     []contract.DataProject
+	apart    map[string]bool // paths that are no part of this server's projects
 	free     int64
 	tidied   int
 	served   contract.DataStore
@@ -66,7 +67,8 @@ type stage struct {
 func newStage(t *testing.T, kind contract.DeviceKind) *stage {
 	s := &stage{t: t, from: time.Now(), sets: map[string]contract.DataSet{}, free: gib100}
 	o := Options{Self: here, Spaces: func() []string { return []string{aSpace} }, Hub: stageHub{s}, Layer: stageLayer{s}, Store: stageStore{s},
-		Busy: func() []contract.DataProject { s.mu.Lock(); defer s.mu.Unlock(); return s.busy },
+		Busy:      func() []contract.DataProject { s.mu.Lock(); defer s.mu.Unlock(); return s.busy },
+		Elsewhere: func(_, path string) bool { s.mu.Lock(); defer s.mu.Unlock(); return s.apart[path] },
 		Told: func(_ string, sets []contract.DataSet) {
 			s.mu.Lock()
 			defer s.mu.Unlock()
@@ -1560,6 +1562,44 @@ func TestWhatOthersDid(t *testing.T) {
 		if n := held(); n != 2 {
 			t.Errorf("it holds %d, so the router does not hear of the old copy", n)
 		}
+	})
+	bubble(t, "a move out of the projects of this server", contract.DeviceMachine, func(t *testing.T, s *stage) {
+		s.sets["data/a"], s.sets["data/b"] = aSet("data/a", 1), aSet("data/b", 1)
+		s.apart = map[string]bool{"data/c": true, "data/d": true, "data/e": true}
+		s.start()
+		s.loop.Connected()
+		s.after(time.Second, &s.did)
+		s.loop.OnChanged(contract.DataChanged{Sets: []contract.DataNews{{Set: aSet("data/c", 2), From: "data/a"}}})
+		s.want(s.after(time.Second, &s.did), "1 place data/a")
+		if _, here := s.sets["data/a"]; here || len(s.said) != 1 || s.said[0][0].Op != contract.DataDrop || s.said[0][0].Path != "data/c" || s.said[0][0].Base != 2 {
+			t.Errorf("it says %+v, and holds %v", s.said, s.sets)
+		}
+		s.loop.OnChanged(contract.DataChanged{Sets: []contract.DataNews{{Set: aSet("data/e", 2), From: "data/none"}}})
+		s.want(s.after(time.Second, &s.did)) // it has no copy of that one
+		// A program has the copy open, and meanwhile a job brings the project: then the copy moves with it.
+		s.place = func([]contract.DataSet) error { return contract.NewError(contract.CodeLocked, "") }
+		s.loop.OnChanged(contract.DataChanged{Sets: []contract.DataNews{{Set: aSet("data/d", 2), From: "data/b"}}})
+		s.want(s.after(time.Second, &s.did), "3 place data/b locked")
+		s.mu.Lock()
+		s.place, s.apart = nil, nil
+		s.mu.Unlock()
+		s.want(s.after(2*time.Minute, &s.did), "63 move data/b to data/d")
+	})
+	bubble(t, "a version whose project is not on this server yet", contract.DeviceMachine, func(t *testing.T, s *stage) {
+		s.apart = map[string]bool{"data/a": true}
+		s.start()
+		s.loop.Connected()
+		s.order("one", "data/a", 1, give)
+		tr, _ := s.loop.Lookup("one")
+		if err := bring(context.Background(), s.served, tr); err != nil {
+			t.Fatal(err)
+		}
+		s.want(s.after(time.Hour, &s.did)) // whole, and nothing of it is written
+		s.mu.Lock()
+		s.apart = nil
+		s.mu.Unlock()
+		s.loop.Changed(aSpace, nil) // the files of the project come
+		s.want(s.after(time.Second, &s.did), "3600 place data/a")
 	})
 	bubble(t, "a delete of what was on its way", contract.DeviceLaptop, func(t *testing.T, s *stage) {
 		s.place = func(sets []contract.DataSet) error {

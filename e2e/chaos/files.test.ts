@@ -1,16 +1,21 @@
-// Chaos: files (docs/chaos/chaos-files.md, docs/PLAN.md "Chaos test", agent 3 first half). Conflicts while sides
+// Chaos: files (docs/chaos/chaos-files.md, docs/PLAN.md "Chaos test", agent 3 first half). Two sides with the whole
+// folder: the laptop, and beside it the server or, without sessions of our own, a second computer. Conflicts while they
 // cannot sync, mass deletes around the guard threshold, and big files around the size caps, on the real binaries.
 // Every scenario waits for a proven point, injects the fault, checks from the router's state that it landed there, and
 // after recovery checks that no version was lost, no partial file appeared, and all sides converged.
 import { existsSync, readdirSync, renameSync } from "node:fs";
 import { join } from "node:path";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, onTestFinished } from "vitest";
 import { conflictCopyPath } from "../../contracts/ts/src/files-service.ts";
 import { DEFAULTS, FREE_PLAN_DEFAULTS } from "../../contracts/ts/src/index.ts";
 import { DataWay, GIB, SaidDisk, wrongWith, writeBig } from "../src/big-files.ts";
+import type { Laptop } from "../src/instances.ts";
 import { harnessEnv } from "../src/paths.ts";
+import { sessionsOn } from "../src/position.ts";
 import { CONFLICT_COPY, sha256, step } from "../src/scenario.ts";
+import { serverHolds } from "../src/server-holds.ts";
 import { startStack, type Stack } from "../src/stack.ts";
+import { TypedClaude } from "../src/typed.ts";
 import { scenarioGate, useStack } from "../src/use-stack.ts";
 import { sleep, waitFor } from "../src/wait.ts";
 import { DavClient } from "../src/webdav.ts";
@@ -28,13 +33,13 @@ import {
   laptopOffline,
   laptopOnline,
   local,
-  machineOnline,
   readAt,
   removeAt,
   routerIds,
-  runnerProcess,
+  runOnServer,
   sameMap,
   Sampler,
+  sides,
   SYNC_MS,
   daemonProcess,
   missingBlobs,
@@ -46,9 +51,10 @@ import {
   webPutChange,
   world,
   writeAt,
+  type Side,
   type World,
 } from "./lib/files-world.ts";
-import { MiB, downloadInFlight, machineAgain, stalledBody, uploadInFlight } from "./lib/files-big.ts";
+import { MiB, downloadInFlight, stalledBody, uploadInFlight } from "./lib/files-big.ts";
 import {
   allGuardIds,
   confirmGuard,
@@ -74,10 +80,9 @@ if (gate.binaries === null) {
 
 const idOf = (b: string | Buffer): string => contentIdOfChunks(chunksOfBytes(Buffer.isBuffer(b) ? b : Buffer.from(b)));
 
-/** After a failed test, once its faults are undone (lib/recover.ts): the machine runs and every side holds the same files. */
+/** After a failed test, once its faults are undone (lib/recover.ts): the other side runs and all hold the same files. */
 async function settledAfterFailure(s: Stack): Promise<void> {
-  const w = world(s);
-  await machineOnline(w);
+  const w = await sides(s);
   await converged(w, "after the failed test");
 }
 
@@ -87,17 +92,17 @@ function copiesOf(t: Map<string, string>, dir: string, stem: string): string[] {
 }
 
 /**
- * Both devices cut off at once: the laptop loses the network (test hook) and the runner is frozen (SIGSTOP). `edit`
- * runs while neither can sync; the runner is thawed and the laptop reconnected afterwards, also on failure.
+ * Both devices cut off at once: the laptop loses the network (test hook) and the other side is frozen (SIGSTOP). `edit`
+ * runs while neither can sync; that side is thawed and the laptop reconnected afterwards, also on failure.
  */
 async function whileCutOff(w: World, edit: () => Promise<void>): Promise<void> {
   await laptopOffline(w);
-  const runner = runnerProcess(w);
-  runner.killGroup("SIGSTOP");
+  const other = w.other.process();
+  other.killGroup("SIGSTOP");
   try {
     await edit();
   } finally {
-    runner.killGroup("SIGCONT");
+    other.killGroup("SIGCONT");
     await laptopOnline(w);
   }
 }
@@ -118,14 +123,13 @@ describe.skipIf(gate.binaries === null)("conflicts while the sides cannot sync (
   recoverAfterFailure(stack, { then: settledAfterFailure });
   let w: World;
 
-  it("the machine runs and follows the laptop", async () => {
-    w = world(stack());
-    await step("the machine is online", "local provider, runner", () => machineOnline(w));
+  it("the other side runs and follows the laptop", async () => {
+    w = await step("the other side is online", "local provider, runner; a second daemon", () => sides(stack()));
     writeAt(w.laptopRoot, "seed.txt", "seed\n");
-    await step("a laptop file reaches the router and the machine", "A1 on both devices", () => converged(w, "seed", (t) => t.has("seed.txt")));
+    await step("a laptop file reaches the router and the other side", "A1 on both devices", () => converged(w, "seed", (t) => t.has("seed.txt")));
   });
 
-  it("C1 text and binary: laptop offline, machine frozen, phone over WebDAV and the files API; every version is kept", async () => {
+  it("C1 text and binary: laptop offline, other side frozen, phone over WebDAV and the files API; every version is kept", async () => {
     const v0 = { text: "v0 written on the laptop\n", bin: bytesOf("c1-bin-v0", 300_000) };
     writeAt(w.laptopRoot, "c1/notes.txt", v0.text);
     writeAt(w.laptopRoot, "c1/image.bin", v0.bin);
@@ -139,10 +143,10 @@ describe.skipIf(gate.binaries === null)("conflicts while the sides cannot sync (
       page: "v1 saved in the web page editor (stale base)\n",
       blind: "v1 saved blind by a second WebDAV app\n",
       laptop: "v1 edited on the laptop while offline\n",
-      machine: "v1 edited on the machine while it was frozen\n",
+      other: "v1 edited on the other side while it was frozen\n",
       phoneBin: bytesOf("c1-bin-phone", 280_000),
       laptopBin: bytesOf("c1-bin-laptop", 310_000),
-      machineBin: bytesOf("c1-bin-machine", 290_000),
+      otherBin: bytesOf("c1-bin-other", 290_000),
     };
     const dav2 = new DavClient(w.s.router.url, w.s.space.davName, (await w.phone.createAppPassword("Owlfiles iPad")).password);
     let pageCopy = "";
@@ -174,8 +178,8 @@ describe.skipIf(gate.binaries === null)("conflicts while the sides cannot sync (
       });
       writeAt(w.laptopRoot, "c1/notes.txt", v.laptop);
       writeAt(w.laptopRoot, "c1/image.bin", v.laptopBin);
-      writeAt(w.machineRoot, "c1/notes.txt", v.machine);
-      writeAt(w.machineRoot, "c1/image.bin", v.machineBin);
+      writeAt(w.other.root, "c1/notes.txt", v.other);
+      writeAt(w.other.root, "c1/image.bin", v.otherBin);
       await step("proven point: the laptop holds edits it cannot upload, the router still has the phone's versions", "A1 pending uploads; laptop network hook (N7)", async () => {
         await laptopHoldsEdits(w);
         expect((await entryAt(w, "c1/notes.txt"))?.contentId).toBe(idOf(v.dav));
@@ -184,8 +188,8 @@ describe.skipIf(gate.binaries === null)("conflicts while the sides cannot sync (
     });
 
     const want = {
-      notes: [v.dav, v.page, v.blind, v.laptop, v.machine].map(idOf),
-      image: [v.phoneBin, v.laptopBin, v.machineBin].map(idOf),
+      notes: [v.dav, v.page, v.blind, v.laptop, v.other].map(idOf),
+      image: [v.phoneBin, v.laptopBin, v.otherBin].map(idOf),
     };
     const tree = await step("after reconnecting every side converges and every version is kept", "A1 conflict copies (state.md §8, §8.1)", () =>
       converged(w, "c1 after reconnect", (t) => copiesOf(t, "c1", "notes").length === 4 && copiesOf(t, "c1", "image").length === 2),
@@ -198,10 +202,10 @@ describe.skipIf(gate.binaries === null)("conflicts while the sides cannot sync (
     expect(names.sort()).toEqual(
       [
         "c1/image (conflict from e2e-laptop).bin",
-        "c1/image (conflict from e2e-machine).bin",
+        `c1/image (conflict from ${w.other.name}).bin`,
         "c1/notes (conflict from Owlfiles iPad).txt",
         "c1/notes (conflict from e2e-laptop).txt",
-        "c1/notes (conflict from e2e-machine).txt",
+        `c1/notes (conflict from ${w.other.name}).txt`,
         "c1/notes (conflict from iPhone).txt",
       ].sort(),
     );
@@ -209,7 +213,7 @@ describe.skipIf(gate.binaries === null)("conflicts while the sides cannot sync (
     expect(listed.map((e) => [e.path, e.conflictOf?.path]).sort()).toEqual([...copiesOf(tree, "c1", "notes"), ...copiesOf(tree, "c1", "image")].map((p) => [p, p.includes("/notes ") ? "c1/notes.txt" : "c1/image.bin"]).sort());
     const h = await hashesEverywhere(w, "c1");
     expect(h.laptop).toEqual(h.router);
-    expect(h.machine).toEqual(h.router);
+    expect(h.other).toEqual(h.router);
     expect(readAt(w.laptopRoot, pageCopy)?.toString()).toBe(v.page);
   });
 
@@ -217,14 +221,14 @@ describe.skipIf(gate.binaries === null)("conflicts while the sides cannot sync (
     const v0 = "edit-delete v0\n";
     for (const n of ["a", "b", "c"]) writeAt(w.laptopRoot, `c2/${n}.txt`, `${n} ${v0}`);
     await converged(w, "c2 seeded", (t) => ["a", "b", "c"].every((n) => t.get(`c2/${n}.txt`) === idOf(`${n} ${v0}`)));
-    const v = { phoneA: "a edited on the phone\n", laptopB: "b edited on the offline laptop\n", machineC: "c edited on the frozen machine\n" };
+    const v = { phoneA: "a edited on the phone\n", laptopB: "b edited on the offline laptop\n", otherC: "c edited on the frozen other side\n" };
     await whileCutOff(w, async () => {
       removeAt(w.laptopRoot, "c2/a.txt"); // the laptop deletes a, the phone edits it
       const got = await w.s.dav.get("c2/a.txt");
       expect((await w.s.dav.put("c2/a.txt", v.phoneA, { ifMatch: got.etag ?? "" })).status).toBe(204);
       expect(await w.s.dav.delete("c2/b.txt")).toBe(204); // the phone deletes b, the laptop edits it
       writeAt(w.laptopRoot, "c2/b.txt", v.laptopB);
-      writeAt(w.machineRoot, "c2/c.txt", v.machineC); // the frozen machine edits c, the laptop deletes it once back
+      writeAt(w.other.root, "c2/c.txt", v.otherC); // the frozen side edits c, the laptop deletes it once back
       await step("proven point: the laptop holds its delete and edit, the router has the phone's", "A1 pending uploads; N7", async () => {
         await laptopHoldsEdits(w);
         expect(await entryAt(w, "c2/b.txt")).toBeNull();
@@ -232,17 +236,17 @@ describe.skipIf(gate.binaries === null)("conflicts while the sides cannot sync (
       });
       await laptopOnline(w);
       removeAt(w.laptopRoot, "c2/c.txt");
-      await step("proven point: the laptop's delete of c is committed while the frozen machine holds an edit of c", "A1 delete; router", () =>
+      await step("proven point: the laptop's delete of c is committed while the frozen side holds an edit of c", "A1 delete; router", () =>
         waitFor("c2/c.txt deleted in the router", async () => ((await entryAt(w, "c2/c.txt")) === null ? true : undefined), { timeoutMs: 30_000 }),
       );
     });
-    const tree = await converged(w, "c2 after reconnect", (t) => t.get("c2/a.txt") === idOf(v.phoneA) && t.get("c2/b.txt") === idOf(v.laptopB) && t.get("c2/c.txt") === idOf(v.machineC));
+    const tree = await converged(w, "c2 after reconnect", (t) => t.get("c2/a.txt") === idOf(v.phoneA) && t.get("c2/b.txt") === idOf(v.laptopB) && t.get("c2/c.txt") === idOf(v.otherC));
     expect([...tree.keys()].filter((p) => p.startsWith("c2/")).sort()).toEqual(["c2/a.txt", "c2/b.txt", "c2/c.txt"]);
     const hb = await historyOf(w, "c2/b.txt");
     expect(hb.map((x) => x.op)).toContain("delete");
     expect(hb[0]?.entry?.contentId).toBe(idOf(v.laptopB));
     const hc = await historyOf(w, "c2/c.txt");
-    expect(hc.some((x) => x.entry?.contentId === idOf(v.machineC)), "the machine's edit of c is in c's history").toBe(true);
+    expect(hc.some((x) => x.entry?.contentId === idOf(v.otherC)), "the other side's edit of c is in c's history").toBe(true);
   });
 
   it("C3 rename against edit: the moved bytes and the edit both survive", async () => {
@@ -279,11 +283,11 @@ describe.skipIf(gate.binaries === null)("conflicts while the sides cannot sync (
     await converged(w, "c4 seeded", (t) => t.get("c4/Readme.md") === idOf(v0.readme) && t.get("c4/Notes.md") === idOf(v0.notes));
     const listing = (root: string): string[] => readdirSync(local(root, "c4")).filter((n) => !n.startsWith(".")).sort();
 
-    await step("the laptop renames Readme.md to README.md; the machine and the router follow", "A1 case-only rename (state.md §5.3)", async () => {
+    await step("the laptop renames Readme.md to README.md; the other side and the router follow", "A1 case-only rename (state.md §5.3)", async () => {
       renameSync(local(w.laptopRoot, "c4/Readme.md"), local(w.laptopRoot, "c4/README.md"));
       await converged(w, "c4 rename", (t) => t.get("c4/README.md") === idOf(v0.readme) && !t.has("c4/Readme.md"));
-      expect(listing(w.machineRoot)).toEqual(["Notes.md", "README.md"]);
-      expect(readAt(w.machineRoot, "c4/README.md")?.toString()).toBe(v0.readme);
+      expect(listing(w.other.root)).toEqual(["Notes.md", "README.md"]);
+      expect(readAt(w.other.root, "c4/README.md")?.toString()).toBe(v0.readme);
     });
 
     const v = { phone: "notes edited on the phone\n", laptop: "NOTES renamed and edited on the offline laptop\n" };
@@ -302,7 +306,7 @@ describe.skipIf(gate.binaries === null)("conflicts while the sides cannot sync (
       });
       const paths = [...tree.keys()].filter((p) => p.startsWith("c4/"));
       expect(new Set(paths.map((p) => p.toLowerCase())).size, `one entry per fold: ${paths.join(", ")}`).toBe(paths.length);
-      expect(listing(w.laptopRoot)).toEqual(listing(w.machineRoot));
+      expect(listing(w.laptopRoot)).toEqual(listing(w.other.root));
     });
   });
 
@@ -361,17 +365,54 @@ async function turnEnded(w: World, sessionId: string, deviceId: string, turns: n
   );
 }
 
+/**
+ * An agent on this computer removes `dir` in a reply: in a session of ours from the phone, or in a typed one. The answer's
+ * `goesOn` proves that the conversation did not stop with it.
+ */
+async function agentRemoves(w: World, on: Laptop, dir: string): Promise<{ goesOn(): Promise<void> }> {
+  if (sessionsOn) {
+    const id = await sessionTurn(w, `fake:rm ${dir}\nfake:echo removed ${dir}`, on.o.boot.laptop.device.deviceId);
+    return { goesOn: async () => expect((await w.phone.session(id)).state).toBe("idle") };
+  }
+  const typed = await TypedClaude.open(on, "");
+  onTestFinished(() => typed.kill());
+  expect(await typed.begins(`remove ${dir}`)).toBeNull();
+  await typed.calls(`rm -rf ${dir}`);
+  removeAt(on.spacePath, dir);
+  await typed.ends(`removed ${dir}`);
+  return {
+    goesOn: async () => {
+      expect(await typed.says("and what now?"), "the conversation goes on").toBeNull();
+      await typed.exit();
+    },
+  };
+}
+
 describe.skipIf(gate.binaries === null)("mass deletes around the guard threshold (state.md §9)", () => {
   const stack = useStack(() => startStack({ env, binaries: gate.binaries }));
   recoverAfterFailure(stack, { then: settledAfterFailure });
   let w: World;
   let pool: Pool;
   const poolEverywhere = (what: string): Promise<Map<string, string>> => converged(w, what, (t) => holdsExactly(t, "m", pool.files));
+  /** The pool is `want` on every side, and on `side` too when it is a third one. */
+  const poolOn = async (side: Side, what: string, want: Map<string, string>): Promise<void> => {
+    await converged(w, what, (t) => holdsExactly(t, "m", want));
+    if (side.root !== w.other.root) await converged({ ...w, other: side }, what, (t) => holdsExactly(t, "m", want));
+  };
+  let there = "";
+  /** The session of ours on the server removes `dir` in its next reply. */
+  const agentRemovesThere = async (dir: string): Promise<void> => {
+    const prompt = `fake:rm ${dir}\nfake:echo removed ${dir} on the machine`;
+    if (there === "") there = await sessionTurn(w, prompt, w.machineId);
+    else {
+      await w.phone.prompt(there, prompt);
+      await turnEnded(w, there, w.machineId, 2);
+    }
+  };
   const without = (prefix: string): Map<string, string> => new Map([...pool.files].filter(([p]) => !p.startsWith(`${prefix}/`)));
 
   it("a pool of 120 files is on every side; the threshold is massDeleteMinFiles (50)", async () => {
-    w = world(stack());
-    await machineOnline(w);
+    w = await sides(stack());
     pool = writePool(w, { a: 51, b: 50, c: 19 });
     await poolEverywhere("pool seeded");
     const tracked = await trackedFiles(w);
@@ -393,9 +434,7 @@ describe.skipIf(gate.binaries === null)("mass deletes around the guard threshold
 
   it("D1 the agent on the laptop deletes 51 files: held for confirmation, the turn ends, reject restores them", async () => {
     const known = await allGuardIds(w);
-    const sessionId = await step("the agent removes m/a (51 files) in a turn on the laptop", "daemon ACP with the fake agent (fake:rm)", () =>
-      sessionTurn(w, "fake:rm m/a\nfake:echo removed m/a", w.laptopId),
-    );
+    const reply = await step("the agent removes m/a (51 files) in a turn on the laptop", "daemon ACP with the fake agent (fake:rm); a typed Claude", () => agentRemoves(w, w.laptop, "m/a"));
     const g = await step("proven point: the router holds the laptop's 51 deletes, nothing is applied", "A1 clientGuard (state.md §9); router guard store", async () => {
       const g = await newPendingGuard(w, known);
       expect(g).toMatchObject({ reason: "client_batch_threshold", deleteCount: 51, threshold: 50, trackedCount: 120, principal: { kind: "device", id: w.laptopId } });
@@ -409,7 +448,7 @@ describe.skipIf(gate.binaries === null)("mass deletes around the guard threshold
       expect(guards).toEqual([expect.objectContaining({ confirmationId: g.confirmationId, deleteCount: 51 })]);
       return g;
     });
-    expect((await w.phone.session(sessionId)).state).toBe("idle");
+    await reply.goesOn();
     await step("the owner rejects: the laptop restores the 51 files from the index", "router reject → guard.resolved; A1 restore (state.md §9)", async () => {
       expect((await rejectGuard(w, g.confirmationId)).state).toBe("rejected");
       await poolEverywhere("D1 rejected");
@@ -436,7 +475,7 @@ describe.skipIf(gate.binaries === null)("mass deletes around the guard threshold
       const g = await newPendingGuard(w, known);
       expect(g).toMatchObject({ reason: "client_batch_threshold", deleteCount: 1, principal: { kind: "device", id: w.laptopId } });
       expect(await entryAt(w, "m/c/c000.txt")).not.toBeNull();
-      expect(readAt(w.machineRoot, "m/c/c000.txt")).not.toBeNull();
+      expect(readAt(w.other.root, "m/c/c000.txt")).not.toBeNull();
       return g;
     });
     const res = await confirmGuard(w, g.confirmationId);
@@ -497,23 +536,31 @@ describe.skipIf(gate.binaries === null)("mass deletes around the guard threshold
     await poolEverywhere("D5 m/b restored");
   });
 
-  it("D6 the agent on the machine deletes 51 files (held, rejected: restored), then 50 (applied, restored)", async () => {
+  // Without sessions of our own the reply is typed on the second computer. A job deletes on the server.
+  it.each(sessionsOn ? ["server"] as const : ["computer", "server"] as const)("D6 an agent or a job on the other side (%s) deletes 51 files (held, rejected: restored), then 50 (applied, restored)", async (on) => {
+    const side = on === "server" ? w.server : w.other;
+    if (!sessionsOn && on === "server") await serverHolds(w.s, "m/a/a050.txt");
+    const removes = async (dir: string): Promise<void> => {
+      if (sessionsOn) await agentRemovesThere(dir);
+      // In one step: a slow server can look in the middle of an `rm`. What it misses then goes, and only the rest is held.
+      else if (on === "server") await runOnServer(w, "m", `mv ${dir.slice("m/".length)} "$HOME/gone" && rm -rf "$HOME/gone"`);
+      else await agentRemoves(w, w.s.moreLaptops[0] as Laptop, dir);
+    };
     const known = await allGuardIds(w);
-    const sessionId = await step("the agent removes m/a (51 files) in a turn on the machine", "a new session's deviceId (files-api.md §10.3); runner ACP with the fake agent", () => sessionTurn(w, "fake:rm m/a\nfake:echo removed m/a on the machine", w.machineId));
+    await step(`m/a (51 files) is removed on the ${on}`, "a new session's deviceId (files-api.md §10.3); a typed Claude; jobs.md §14", () => removes("m/a"));
     const g = await newPendingGuard(w, known);
-    expect(g).toMatchObject({ reason: "client_batch_threshold", deleteCount: 51, principal: { kind: "device", id: w.machineId } });
+    expect(g).toMatchObject({ reason: "client_batch_threshold", deleteCount: 51, principal: { kind: "device", id: side.deviceId } });
     expect(holdsExactly(await routerIds(w, "m"), "m", pool.files)).toBe(true);
     expect(existsSync(local(w.laptopRoot, "m/a/a000.txt"))).toBe(true);
     expect((await rejectGuard(w, g.confirmationId)).state).toBe("rejected");
-    await poolEverywhere("D6 rejected: the machine restores m/a");
+    await poolOn(side, "D6 rejected: m/a is restored there", pool.files);
     const before = await allGuardIds(w);
-    await w.phone.prompt(sessionId, "fake:rm m/b\nfake:echo removed m/b on the machine");
-    await turnEnded(w, sessionId, w.machineId, 2);
-    await converged(w, "D6 m/b deleted", (t) => holdsExactly(t, "m", without("m/b")));
+    await removes("m/b");
+    await poolOn(side, "D6 m/b deleted", without("m/b"));
     expect([...(await allGuardIds(w))].filter((id) => !before.has(id))).toEqual([]);
     const del = await deletedUnder(w, "m/b");
     await restoreBefore(w, "m/b", Math.max(...del.map((d) => d.deletedSeq)), true);
-    await poolEverywhere("D6 m/b restored");
+    await poolOn(side, "D6 m/b restored", pool.files);
     expect(await trackedFiles(w)).toBe(120);
     expect(await guardList(w, "pending")).toEqual([]);
   });
@@ -525,8 +572,7 @@ describe.skipIf(gate.binaries === null)("restore from Recently deleted (state.md
   recoverAfterFailure(stack, { then: settledAfterFailure });
 
   it("D7 a deleted folder restored with the web page's request holds every file as it was before the delete", async () => {
-    const w = world(stack());
-    await machineOnline(w);
+    const w = await sides(stack());
     const holds = (want: Record<string, string>) => (t: Map<string, string>) =>
       sameMap(new Map([...t].filter(([p]) => p.startsWith("d7/"))), new Map(Object.entries(want).map(([p, text]) => [p, idOf(text)])));
     // A file beside the folder: a space root that is suddenly empty pauses the laptop's sync (state.md §9).
@@ -578,13 +624,13 @@ describe.skipIf(gate.binaries === null)("big files around the size caps (config.
       const e = await entryAt(w, p);
       expect({ size: e?.size, contentId: e?.contentId }, p).toEqual({ size: b.length, contentId: idOf(b) });
       expect(sha256OfFile(local(w.laptopRoot, p)), `${p} on the laptop`).toBe(sha256(b));
-      expect(sha256OfFile(local(w.machineRoot, p)), `${p} on the machine`).toBe(sha256(b));
+      expect(sha256OfFile(local(w.other.root, p)), `${p} on the other side`).toBe(sha256(b));
     }
   };
 
-  it("setup: the machine is online", async () => {
-    w = world(stack());
-    await machineOnline(w);
+  it("setup: the other side is online", async () => {
+    w = await sides(stack());
+    writeAt(w.laptopRoot, "seed-b.txt", "seed\n");
   });
 
   it("B1 sizes at the chunk caps from the laptop and over WebDAV: the same bytes and contentId on every side", async () => {
@@ -626,15 +672,18 @@ describe.skipIf(gate.binaries === null)("big files around the size caps (config.
     await sameEverywhere(new Map([["b2/at.bin", at]]));
   });
 
-  it("B3 a file of maxFileBytes + 1 in the project of a session reaches the machine whole, past the router; nobody is warned", async () => {
+  it("B3 a file of maxFileBytes + 1 in a project that is used on the server reaches it whole, past the router; nobody is warned", async () => {
     const f = { size: DEFAULTS.maxFileBytes + 1, seed: "b3" };
     const there = local(w.machineRoot, "b3/huge.bin");
     const { laptop, runner, phone, space } = stack();
     if (laptop === null || runner === null) throw new Error("the stack has no devices");
     new DataWay(laptop, w.machineId, runner);
     writeAt(w.laptopRoot, "b3/before.txt", "the project");
+    if (!sessionsOn) await serverHolds(stack(), "b3/before.txt");
     await waitFor("the project reaches the machine", async () => (existsSync(local(w.machineRoot, "b3/before.txt")) ? true : undefined), { timeoutMs: SYNC_MS });
-    await phone.createSession(space.spaceId, "fake:echo ready", "b3", undefined, w.machineId); // a server wants the big files of its sessions' projects
+    // A server wants the big files of the projects that the owner picked it for (D-1161).
+    if (sessionsOn) await phone.createSession(space.spaceId, "fake:echo ready", "b3", undefined, w.machineId);
+    else await runOnServer(w, "b3", "true");
     try {
       writeBig(local(w.laptopRoot, "b3/huge.bin"), f);
       writeAt(w.laptopRoot, "b3/after.txt", "written after the huge file");
@@ -668,7 +717,7 @@ describe.skipIf(gate.binaries === null)("big files around the size caps (config.
       expect(await entryAt(w, "b4/moving.bin")).toBeNull();
       return missing.length;
     });
-    const sampler = new Sampler(local(w.machineRoot, "b4/moving.bin"), new Set([sha256(v1), sha256(v2)]), 25).start();
+    const sampler = new Sampler(local(w.other.root, "b4/moving.bin"), new Set([sha256(v1), sha256(v2)]), 25).start();
     try {
       writeAt(w.laptopRoot, "b4/moving.bin", v2); // same inode: truncated and rewritten under the frozen upload
       d.signal("SIGCONT");
@@ -678,7 +727,7 @@ describe.skipIf(gate.binaries === null)("big files around the size caps (config.
       d.signal("SIGCONT");
       sampler.stop();
     }
-    expect(sampler.bad, "the machine only ever held v1 or v2").toEqual([]);
+    expect(sampler.bad, "the other side only ever held v1 or v2").toEqual([]);
     const history = await historyOf(w, "b4/moving.bin");
     for (const v of history) {
       expect([id1, id2]).toContain(v.entry?.contentId);
@@ -717,27 +766,31 @@ describe.skipIf(gate.binaries === null)("big files around the size caps (config.
     expect(tempFiles(w.laptopRoot)).toEqual([]);
   });
 
-  it("B6 the runner is killed mid-download (temp file growing) and the machine starts again: no partial file anywhere", async () => {
-    const big = bytesOf("b6 download", 160 * MiB + 7);
-    writeAt(w.laptopRoot, "b6/download.bin", big);
-    const r = runnerProcess(w);
-    const temp = await step("proven point: the machine writes b6/download.bin into a temp file; the runner is frozen there", "A1 download: temp file, then rename (state.md §5.4)", async () => {
-      await downloadInFlight(w, "b6/download.bin");
+  it.each(sessionsOn ? ["server"] as const : ["computer", "server"] as const)("B6 the other side (%s) is killed mid-download (temp file growing) and starts again: no partial file anywhere", async (on) => {
+    const side = on === "server" ? w.server : w.other;
+    if (!sessionsOn && on === "server") await serverHolds(stack(), "seed-b.txt");
+    const path = `b6/download-${on}.bin`;
+    const big = bytesOf(`b6 download ${on}`, 160 * MiB + 7);
+    writeAt(w.laptopRoot, path, big);
+    const r = side.process();
+    const temp = await step(`proven point: the ${on} writes ${path} into a temp file; its program is frozen there`, "A1 download: temp file, then rename (state.md §5.4)", async () => {
+      await downloadInFlight(side, path);
       r.killGroup("SIGSTOP");
-      const t = tempFiles(w.machineRoot);
+      const t = tempFiles(side.root);
       expect(t.length).toBe(1);
       expect(t[0]?.size).toBeLessThan(big.length);
-      expect(existsSync(local(w.machineRoot, "b6/download.bin"))).toBe(false);
+      expect(existsSync(local(side.root, path))).toBe(false);
       return t[0];
     });
-    await step("SIGKILL the frozen runner; start the machine again", "machine crash (machine.md)", async () => {
+    await step("SIGKILL the frozen program; start it again", "machine crash (machine.md); power loss on a computer", async () => {
       r.killGroup("SIGKILL");
       await r.wait();
-      await machineAgain(w);
+      await side.launch();
     });
-    await converged(w, "B6", (t) => t.get("b6/download.bin") === idOf(big), 180_000);
-    await sameEverywhere(new Map([["b6/download.bin", big]]));
-    expect(tempFiles(w.machineRoot), `the cut download's temp file ${temp?.path ?? ""} is gone`).toEqual([]);
+    for (const other of new Set([side, w.other])) await converged({ ...w, other }, "B6", (t) => t.get(path) === idOf(big), 180_000);
+    await sameEverywhere(new Map([[path, big]]));
+    expect(sha256OfFile(local(side.root, path)), `${path} on the ${on}`).toBe(sha256(big));
+    expect(tempFiles(side.root), `the cut download's temp file ${temp?.path ?? ""} is gone`).toEqual([]);
   });
 
   it("B7 a WebDAV PUT cut mid-body (first chunk stored), then sent again: nothing from the cut PUT, the retry everywhere", async () => {

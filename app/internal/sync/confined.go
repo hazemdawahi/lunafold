@@ -125,7 +125,7 @@ func (d *ConfinedDir) RemoveTemps(rel string) error {
 	defer f.Close()
 	names, err := f.Readdirnames(-1)
 	for _, n := range names {
-		if p := joinPath(rel, n); strings.HasPrefix(n, tmpPrefix) {
+		if p := joinPath(rel, n); strings.HasPrefix(n, tmpPrefix) && !isAside(n) { // a scan settles that one: it can hold what a person wrote
 			if st, e := d.Lstat(p); e != nil || st.IsDir() { // our temps are files and links
 				continue
 			}

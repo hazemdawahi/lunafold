@@ -185,10 +185,7 @@ describe.skipIf(gate.binaries === null)("a project that two computers and a serv
   /** A project of the first computer that all three have. */
   async function shared(name: string): Promise<string> {
     const { laptop } = t.parts();
-    const folder = makeProject(laptop, word(name));
-    put(laptop.spacePath, `${folder}/a.md`, "a, first\n");
-    put(laptop.spacePath, `${folder}/b.md`, "b, first\n");
-    put(laptop.spacePath, `${folder}/gone.md`, "a file that somebody deletes\n");
+    const folder = await keeping.makeShared(laptop, word(name), { "a.md": "a, first\n", "b.md": "b, first\n", "gone.md": "a file that somebody deletes\n" });
     await level();
     await keeping.same(dirs(folder), (f) => f["gone.md"] !== undefined && f[".git/HEAD"] !== undefined);
     return folder;
@@ -202,6 +199,7 @@ describe.skipIf(gate.binaries === null)("a project that two computers and a serv
   beforeAll(async () => {
     second = await t.parts().s.addLaptop("e2e-desktop");
     await t.ready();
+    await keeping.serverLevels(t.parts().laptop);
     await level();
   }, 300_000);
 
@@ -230,8 +228,12 @@ describe.skipIf(gate.binaries === null)("a project that two computers and a serv
     expect(dirs(folder).map(tree), "each folder is as its own computer left it").toEqual(after);
     expect(await keeping.hub(folder)).toEqual(hub);
     expect(await keeping.hubBytes(folder)).toEqual(bytes);
-    // Not one request names the folder, and the new words are nowhere.
-    expect(s.wire!.sent.slice(from).filter((x) => wordsIn(x.bytes, [folder, late]).length > 0).map((x) => x.what)).toEqual([]);
+    // Not one request of a computer names the folder, and the new words are nowhere. The server goes on naming it in the list of its
+    // own projects (keep-here.md §1).
+    const token = readFileSync(join(s.runner!.data, "state", "device-token"), "utf8").trim();
+    const names = s.wire!.sent.slice(from).filter((x) => wordsIn(x.bytes, [folder, late]).length > 0);
+    expect(names.filter((x) => x.by !== `Bearer ${token}` || wordsIn(x.bytes, [late]).length > 0).map((x) => x.what)).toEqual([]);
+    expect(names.length, "the server's list is among what was looked through").toBeGreaterThan(0);
     expect(find({ state: join(s.router.options.dir, "state"), logs: [join(s.logsDir, "router.log")], wire: s.wire! }, [late])).toEqual([]);
     expect(find({ state: join(s.router.options.dir, "state"), logs: [], wire: s.wire! }, [folder]).length, "the search finds what is there").toBeGreaterThan(0);
   }, 500_000);
@@ -374,6 +376,7 @@ describe.skipIf(gate.binaries === null)("a project that two computers and a serv
     const { laptop } = t.parts();
     const folder = word("diary");
     put(laptop.spacePath, `${folder}/today.md`, "today\n");
+    await keeping.brought(laptop, folder);
     await level();
     await keeping.same(dirs(folder));
     const [a] = dirs(folder) as [string, string, string];
@@ -429,6 +432,7 @@ describe.skipIf(gate.binaries === null)("a project that two computers and a serv
     const [a, b, c] = dirs(folder) as [string, string, string];
     put(b, ".git/HEAD", "ref: refs/heads/other\n");
     put(b, "theirs.md", "of the second computer\n");
+    await keeping.brought(second, folder);
     await keeping.same([b, c], (f) => f["theirs.md"] !== undefined);
     await level();
     expect(Object.keys(tree(a)).sort()).toEqual([".git/HEAD", "mine.md"]);

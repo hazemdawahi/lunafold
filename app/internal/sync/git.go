@@ -18,17 +18,22 @@ import (
 )
 
 // Apply phases of .git files (state.md §12.2): objects with everything else, then packed-refs and
-// refs, then HEAD and the other top-level files, then the index.
+// refs, then HEAD and the other top-level files, then the index, and last the objects that go: whoever
+// commits here until then still needs them (repoStays).
 const (
 	applyMain = iota
 	applyRefs
 	applyTop
 	applyIndex
+	applyGone
 	applyPhases
 )
 
-func gitApplyPhase(p string) int {
-	switch gitUploadPhase(p) {
+func gitApplyPhase(it applyItem) int {
+	if it.op == contract.OpDelete && isGitHead(it.path) {
+		return applyRefs // before the branches: git makes no commit without a HEAD, and one without a branch would have no history
+	}
+	switch gitUploadPhase(it.path) {
 	case phaseRefs:
 		return applyRefs
 	case phaseGitTop:
@@ -36,8 +41,17 @@ func gitApplyPhase(p string) int {
 	case phaseIndex:
 		return applyIndex
 	}
+	if it.op == contract.OpDelete && inGit(it.path) {
+		return applyGone
+	}
 	return applyMain
 }
+
+// isGitHead reports a repository's HEAD, not that of a linked worktree or a submodule.
+func isGitHead(p string) bool { _, inner, _ := gitDirOf(p); return inner == "HEAD" }
+
+// gitCore reports a repository's HEAD or config. Git deletes neither: a device that does deleted the repository.
+func gitCore(p string) bool { _, inner, _ := gitDirOf(p); return inner == "HEAD" || inner == "config" }
 
 // indexLocked reports whether the .git directory g has an index.lock (a git command is running).
 func (e *engine) indexLocked(g string) bool {
@@ -338,16 +352,30 @@ func indexModes(data []byte) map[string]uint32 {
 	return modes
 }
 
+// indexStaged reports whether a git index holds something that no commit has, or cannot be read. Each git add takes the id
+// of the whole tree out of the extension TREE, a commit or a checkout puts it in, and a git status leaves it as it is.
+func indexStaged(data []byte) bool {
+	rest := eachIndexEntry(data, func(_, _ []byte, _ uint32) {})
+	for len(rest) >= 8 {
+		size := min(uint64(binary.BigEndian.Uint32(rest[4:8])), uint64(len(rest)-8))
+		if ext := rest[8 : 8+size]; string(rest[:4]) == "TREE" {
+			return len(ext) < 2 || ext[0] != 0 || ext[1] == '-'
+		}
+		rest = rest[8+size:]
+	}
+	return true
+}
+
 // eachIndexEntry calls fn for the entries of a SHA-1 git index (versions 2–4), up to one that is cut
-// off. path and id are fn's only until it returns.
-func eachIndexEntry(data []byte, fn func(path, id []byte, mode uint32)) {
+// off, and returns what follows the last one. path and id are fn's only until it returns.
+func eachIndexEntry(data []byte, fn func(path, id []byte, mode uint32)) (rest []byte) {
 	if len(data) < 12 || string(data[:4]) != "DIRC" {
-		return
+		return nil
 	}
 	version := binary.BigEndian.Uint32(data[4:8])
 	count := binary.BigEndian.Uint32(data[8:12])
 	if version < 2 || version > 4 {
-		return
+		return nil
 	}
 	const fixed = 62
 	var path []byte
@@ -355,7 +383,7 @@ func eachIndexEntry(data []byte, fn func(path, id []byte, mode uint32)) {
 	for i := uint32(0); i < count; i++ {
 		start := off
 		if off+fixed > len(data) {
-			return
+			return nil
 		}
 		mode := binary.BigEndian.Uint32(data[off+24 : off+28])
 		id := data[off+40 : off+60]
@@ -377,7 +405,7 @@ func eachIndexEntry(data []byte, fn func(path, id []byte, mode uint32)) {
 		}
 		nul := bytes.IndexByte(data[min(off, len(data)):], 0)
 		if nul < 0 {
-			return
+			return nil
 		}
 		path = append(path[:kept], data[off:off+nul]...)
 		off += nul + 1
@@ -386,6 +414,7 @@ func eachIndexEntry(data []byte, fn func(path, id []byte, mode uint32)) {
 		}
 		fn(path, id, mode)
 	}
+	return data[min(off, len(data)):]
 }
 
 // gitIndexes reads what the indexes of a space's git work trees list, each once: a scan has its own.
@@ -469,27 +498,15 @@ func (e *engine) gitHasObjects(g string, ids []string) bool {
 			missing = append(missing, id)
 		}
 	}
-	if len(missing) == 0 {
-		return true
-	}
-	packs := e.packIndexes(g)
-	for _, id := range missing {
+	return len(missing) == 0 || packsHave(e.packIndexes(g), missing)
+}
+
+// packsHave reports whether every id is in one of the packs.
+func packsHave(packs [][]byte, ids []string) bool {
+	return !slices.ContainsFunc(ids, func(id string) bool {
 		raw, err := hex.DecodeString(id)
-		if err != nil {
-			return false
-		}
-		found := false
-		for _, idx := range packs {
-			if packHas(idx, raw) {
-				found = true
-				break
-			}
-		}
-		if !found {
-			return false
-		}
-	}
-	return true
+		return err != nil || len(raw) == 0 || !slices.ContainsFunc(packs, func(idx []byte) bool { return packHas(idx, raw) })
+	})
 }
 
 // pruned are the loose objects a scan misses although another device wrote them and no pack here has
@@ -497,22 +514,32 @@ func (e *engine) gitHasObjects(g string, ids []string) bool {
 // branch that does may still be on its way, since objects travel first (state.md §12.2). They are
 // fetched again; deleted everywhere, they would leave that branch broken on every device. The branch
 // never comes where this disk cannot hold its name (nameless): there the packs of other devices are
-// kept too, and the loose objects that this one wrote (D-996).
+// kept too, and the loose objects that this one wrote (D-996). The same holds where a worktree is on
+// another device only (treesElsewhere). A pack that this server made goes there too, but not when the
+// commit on which such a worktree stands is in no pack here: git made the next one without it.
 func (e *engine) pruned(out *scanOut) map[string]bool {
 	kept := map[string]bool{}
 	if !e.s.id.known() {
 		return kept // nothing is sent yet, and who this device is not known
 	}
-	packs, nameless := map[string][][]byte{}, map[string]bool{}
+	packs, nameless, far, short := map[string][][]byte{}, map[string]bool{}, map[string]bool{}, map[string]bool{}
 	for p, r := range e.recs {
-		if !r.observed() || out.items[p] != nil || !gitObject(p) || !out.covers(p) {
+		if !r.observed() || out.items[p] != nil || !out.covers(p) {
 			continue
 		}
-		g, inner, _ := gitDirOf(p)
-		id, err := hex.DecodeString(strings.ReplaceAll(strings.TrimPrefix(inner, "objects/"), "/", ""))
+		g, name := e.objectOf(p)
+		if g == "" {
+			continue
+		}
+		id, err := hex.DecodeString(strings.ReplaceAll(name, "/", ""))
 		pack, own := err != nil, r.Writer == e.deviceID()
-		if _, ok := nameless[g]; !ok && (pack || own) {
-			nameless[g] = e.nameless(g)
+		if _, ok := nameless[g]; !ok {
+			far[g] = e.treesElsewhere(g)
+			nameless[g] = far[g] || e.nameless(g)
+			short[g] = len(e.heads[g]) > 0 && !packsHave(e.packIndexes(g), e.heads[g])
+		}
+		if far[g] { // a program here moves a repository with all that others made in it
+			own = r.maker() == e.deviceID() && !(pack && short[g])
 		}
 		if pack && own || (pack || own) && !nameless[g] {
 			continue
@@ -520,7 +547,7 @@ func (e *engine) pruned(out *scanOut) map[string]bool {
 		if _, ok := packs[g]; !ok {
 			packs[g] = e.packIndexes(g)
 		}
-		if !pack && slices.ContainsFunc(packs[g], func(idx []byte) bool { return packHas(idx, id) }) {
+		if !pack && (own || !far[g]) && slices.ContainsFunc(packs[g], func(idx []byte) bool { return packHas(idx, id) }) {
 			continue
 		}
 		if st, err := e.lstatPath(joinPath(g, "HEAD")); err != nil || st.Kind != kindFile {
@@ -531,6 +558,18 @@ func (e *engine) pruned(out *scanOut) map[string]bool {
 		}
 	}
 	return kept
+}
+
+// objectOf is the repository whose object p is (gitObject), and p's name among them; "" for any other path. Those of a repository
+// inside another one's .git, as a submodule has it, count on a server with some of the projects only (treesElsewhere).
+func (e *engine) objectOf(p string) (repo, name string) {
+	const objects = "/objects/"
+	if g, _, _ := gitDirOf(p); gitObject(p) {
+		return g, p[len(g)+len(objects):]
+	} else if i := strings.LastIndex(p, objects); g != "" && i > len(g) && e.mine() != nil && gitObject(".git"+p[i:]) && e.hadRepo(p[:i]) {
+		return p[:i], p[i+len(objects):]
+	}
+	return "", ""
 }
 
 // nameless reports whether the repository g has a branch or a tag whose name this disk cannot hold (D-423): git here does

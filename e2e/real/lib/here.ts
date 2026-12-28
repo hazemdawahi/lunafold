@@ -47,7 +47,8 @@ export function writeConfig(dir: string, o: HubConfig): string {
   const web = join(dir, "web");
   mkdirSync(web, { recursive: true, mode: 0o700 });
   writeFileSync(join(web, "index.html"), "<!doctype html><title>A test</title><p>A test of Lunafold. It is gone in a few hours.</p>\n");
-  const vars = { LUNAFOLD_PLAN: "free", LUNAFOLD_MACHINE_PROVIDER: "own", LUNAFOLD_STORAGE: o.bucket ? "r2" : "do", ...o.vars };
+  // The hour of work is sessions that Lunafold runs itself, which nobody else's hub does (contracts/config.md §3).
+  const vars = { LUNAFOLD_SESSIONS: "on", LUNAFOLD_PLAN: "free", LUNAFOLD_MACHINE_PROVIDER: "own", LUNAFOLD_STORAGE: o.bucket ? "r2" : "do", ...o.vars };
   const config = deriveWranglerConfig(o.origin, new URL(o.origin).hostname, vars, join(REPO_ROOT, "router"), web);
   Object.assign(config, { name: o.name, main: join(REPO_ROOT, "e2e", "real", "lib", "test-hub.js"), secrets: { required: ["LUNAFOLD_BOOTSTRAP_SHA256", "LUNAFOLD_TEST_KEY"] } });
   if (o.accountId !== undefined) config.account_id = o.accountId;

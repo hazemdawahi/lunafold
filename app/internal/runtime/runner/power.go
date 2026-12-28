@@ -46,6 +46,7 @@ func (r *runner) newPowerStop(n *node.Node) *powerStop {
 		Tell: p.queue,
 		Drain: func(ctx context.Context) {
 			over := r.projects.rest(ctx)
+			r.jobs.Refresh(ctx)      // the last look can be from before a job that has just begun
 			runs, _ := r.jobs.Runs() // no job that a session starts on its way out: Programs names it
 			n.Engine.EndSessions(ctx, contract.ContinuationShutdown, contract.RevokeDeadlineMs*time.Millisecond)
 			r.endJobs(ctx, runs)

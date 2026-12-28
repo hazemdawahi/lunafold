@@ -24,6 +24,9 @@ type SyncDeps struct {
 	Settings func() Settings
 	// Spaces returns this laptop's spaces with their neverSyncOverrides (machine: nil).
 	Spaces func() []LocalSpace
+	// OnlyUsed: this device holds only the projects that are used on it (server-projects.md). True only for a server where
+	// BackgroundOnly is; false: the whole linked folder.
+	OnlyUsed bool
 	// Overrides are the laptop's config.md §1 overrides (fileSyncDebounceMs,
 	// fullRescanIntervalS, uploadConcurrency; downloads use uploadConcurrency too); nil fields
 	// and the zero value mean the config.md §9 defaults (the machine passes the zero value).

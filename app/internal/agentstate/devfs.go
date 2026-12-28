@@ -6,6 +6,7 @@ import (
 	"io/fs"
 	"maps"
 	"os"
+	"path"
 	"path/filepath"
 	"runtime"
 	"slices"
@@ -73,7 +74,30 @@ func (s *Sync) inRoots(roots []string, dp string, op func(d *lfsync.ConfinedDir,
 }
 
 func (s *Sync) writeInRoots(roots []string, dp string, op func(d *lfsync.ConfinedDir, rel string) error) error {
-	return s.below(lfsync.OpenConfinedDir, roots, dp, op)
+	return s.below(lfsync.OpenConfinedDir, roots, dp, func(d *lfsync.ConfinedDir, rel string) error {
+		s.dropTemps(d, filepath.Dir(filepath.Clean(dp)), path.Dir(rel))
+		return op(d, rel)
+	})
+}
+
+// dropTemps removes the temp files that an earlier process left in dir when it died in a write (state.md §5.4), before this
+// one writes its first file there. No scan of the file sync goes to an agent's folders. rel is dir below d.
+func (s *Sync) dropTemps(d *lfsync.ConfinedDir, dir, rel string) {
+	s.dirMu.Lock()
+	defer s.dirMu.Unlock() // nobody writes there before they are gone
+	if s.clearedDirs[dir] {
+		return
+	}
+	if s.clearedDirs == nil {
+		s.clearedDirs = map[string]bool{}
+	}
+	s.clearedDirs[dir] = true
+	if rel == "." {
+		rel = ""
+	}
+	if err := d.RemoveTemps(rel); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		s.logf().Warn("removing what a cut write left", "err", err)
+	}
 }
 
 func (s *Sync) below(open func(string, bool, *contract.FileOwner) (*lfsync.ConfinedDir, error), roots []string, dp string,

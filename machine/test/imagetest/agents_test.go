@@ -13,6 +13,7 @@ import (
 // from the lockfile of the image. It runs as luna, who cannot change her copy of it, and goes when he removes it. The real
 // packages are installed; nobody signs in, and no agent gets a prompt.
 func TestAnAddedAgent(t *testing.T) {
+	needSessions(t)
 	name := startRunner(t, runOpts{router: true})
 	r := testRouter(t)
 	waitLog(t, name, logReady, 90*time.Second)

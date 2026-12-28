@@ -19,9 +19,9 @@ import (
 func (r *runner) makeValues(api routerapi.Client) {
 	api.Token = r.tok.get
 	last, _, _ := loadWelcome(filepath.Join(r.stateDir(), "welcome.json"))
-	r.values = values.NewMachine(values.MachineDeps{Dir: filepath.Join(r.stateDir(), "values"), API: &api, Spaces: r.valuesSpaces, Owner: r.fileOwner(),
-		DeploymentID: last.DeploymentID, DeviceID: last.DeviceID, Check: r.checkYes, Secrets: r.keepSecret, Clock: r.clock,
-		Logger: slog.New(logsafe.Handler(r.log.Handler())).With("component", "values")})
+	r.values = values.NewMachine(values.MachineDeps{Dir: filepath.Join(r.stateDir(), "values"), API: &api, Spaces: r.valuesSpaces,
+		Projects: r.usedProjects, Owner: r.fileOwner(), DeploymentID: last.DeploymentID, DeviceID: last.DeviceID, Check: r.checkYes,
+		Secrets: r.keepSecret, Clock: r.clock, Logger: slog.New(logsafe.Handler(r.log.Handler())).With("component", "values")})
 }
 
 // checkYes checks a yes of the owner to a project's values (values.md §5.5). Without a node no passkey of his is known.
@@ -54,6 +54,23 @@ func (r *runner) valuesSpaces() []contract.LocalSpace {
 		return nil
 	}
 	return r.spaces()
+}
+
+// usedProjects are the lists of a server that has only the projects used on it, by space (values.md §6.1): none before its file
+// sync has begun. nil: this machine has everything.
+func (r *runner) usedProjects() map[string][]string {
+	if !r.o.BackgroundOnly {
+		return nil
+	}
+	lists := map[string][]string{}
+	if n := r.node(); n != nil {
+		for _, s := range n.Syncer.Status() {
+			if s.Projects != nil {
+				lists[s.Namespace] = s.Projects
+			}
+		}
+	}
+	return lists
 }
 
 // startValues runs it until the node or the process stops.

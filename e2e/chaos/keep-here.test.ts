@@ -7,7 +7,7 @@ import { existsSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { beforeAll, describe, expect, it } from "vitest";
 import type { Laptop } from "../src/instances.ts";
-import { Keeping, makeProject, MARKS, put, SYNC_MS, synced, tree } from "../src/kept-world.ts";
+import { Keeping, MARKS, put, SYNC_MS, synced, tree } from "../src/kept-world.ts";
 import { find, sha256 } from "../src/markers.ts";
 import { ownServer } from "../src/own-server.ts";
 import { harnessEnv } from "../src/paths.ts";
@@ -60,6 +60,7 @@ describe.skipIf(gate.binaries === null)("a program is killed during a click", ()
     console.log(`[keep-here] seed ${SEED}: LUNAFOLD_KEEP_SEED=${SEED} plays these places again`);
     second = await stack().addLaptop("e2e-desktop");
     await t.ready();
+    await keeping.serverLevels(t.parts().laptop);
     await keeping.level(roots());
   }, 300_000);
 
@@ -96,10 +97,9 @@ describe.skipIf(gate.binaries === null)("a program is killed during a click", ()
     const { s, laptop } = t.parts();
     const hub = { state: join(s.router.options.dir, "state"), logs: [join(s.logsDir, "router.log")], wire: s.wire! };
     const secret = `private${place}x${SEED}`;
-    const folder = makeProject(laptop, `kill${place}x${SEED}`);
+    const folder = await keeping.makeShared(laptop, `kill${place}x${SEED}`, Object.fromEntries(["a.md", "b.md", "gone.md"].map((f) => [f, `${f}, first\n`])));
     const dirs = roots().map((r) => join(r, folder));
     const [a, b, c] = dirs as [string, string, string];
-    for (const f of ["a.md", "b.md", "gone.md"]) put(a, f, `${f}, first\n`);
     await keeping.level(roots());
     await keeping.same(dirs, (f) => f["gone.md"] !== undefined && f[".git/HEAD"] !== undefined);
     const before = dirs.map(tree);

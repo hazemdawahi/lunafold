@@ -34,7 +34,7 @@ type API interface {
 	Devices(ctx context.Context) ([]contract.Device, error)
 	// MyValues and MyValuesCopy are what the owner's other computers sealed for this one, HaveValues says which files are on
 	// its disk, and RefuseValues that it cannot check the yes for a computer with this key (values.md §10).
-	MyValues(ctx context.Context) (contract.MyValuesResponse, error)
+	MyValues(ctx context.Context, lists map[string][]string) (contract.MyValuesResponse, error)
 	MyValuesCopy(ctx context.Context, f contract.ValuesFileRef) (contract.MyValuesCopy, error)
 	HaveValues(ctx context.Context, req contract.ValuesHaveRequest) error
 	RefuseValues(ctx context.Context, deviceID, sealKey string) error

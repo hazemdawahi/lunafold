@@ -16,7 +16,8 @@ import (
 // The clock of the lane e2e/lanes/clock.test.ts. No release has it: the lane adds this file to the program with
 // `go build -overlay`. The device's clock is the computer's, moved by the milliseconds in the file clock-offset-ms of
 // its home folder, which is read at every look. As when somebody sets a clock, only the wall time moves; the
-// monotonic reading, which durations use, stays.
+// monotonic reading, which durations use, stays. A program that is started without a home, as the helper of a server's
+// jobs is, keeps the computer's clock: the lane starts commands only while the two are the same.
 func init() {
 	now := time.Now()
 	if m := moved(now, time.Hour); m.Sub(now) != 0 || m.Round(0).Sub(now.Round(0)) != time.Hour {
@@ -24,7 +25,7 @@ func init() {
 	}
 	home, err := os.UserHomeDir()
 	if err != nil {
-		panic(err)
+		return
 	}
 	contract.SystemClock = &movedClock{Clock: contract.SystemClock, file: filepath.Join(home, "clock-offset-ms")}
 }

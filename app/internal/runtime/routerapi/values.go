@@ -36,10 +36,15 @@ func (c *Client) ForgetValues(ctx context.Context, spaceID, root, name string) e
 	return err
 }
 
-// MyValues is GET /v1/values/mine: the files that this device may have, and on a machine those whose yes ended.
-func (c *Client) MyValues(ctx context.Context) (contract.MyValuesResponse, error) {
+// MyValues is GET /v1/values/mine: the files that this device may have, and on a machine those whose yes ended. lists are the
+// projects that a machine has, by space, so that the router names no other one (values.md §6.1); nil: it has everything.
+func (c *Client) MyValues(ctx context.Context, lists map[string][]string) (contract.MyValuesResponse, error) {
 	var out contract.MyValuesResponse
-	_, err := c.Do(ctx, Request{Method: http.MethodGet, Path: "/v1/values/mine", Retry: true}, &out)
+	path := "/v1/values/mine"
+	if lists != nil {
+		path += "?within=" + url.QueryEscape(contract.WithinLists(lists))
+	}
+	_, err := c.Do(ctx, Request{Method: http.MethodGet, Path: path, Retry: true}, &out)
 	return out, err
 }
 

@@ -831,9 +831,9 @@ describe("the list (state.md §17.5; files-api.md §6.1; stream.md §6)", () => 
     const s = await dev.claude("work/app");
     const [top, app] = await dev.list();
     const { name } = (await ok(call("GET", "/v1/spaces", laptop))).spaces.find((x: Json) => x.spaceId === dev.ns);
-    expect(top).toEqual({ projectId: `prj_${dev.ns.slice(4)}`, spaceId: dev.ns, root: "", kind: "workspace", name, mainProjectId: null, parentProjectId: null, state: "present", lastActivityAt: null });
+    expect(top).toEqual({ projectId: `prj_${dev.ns.slice(4)}`, spaceId: dev.ns, root: "", kind: "workspace", name, mainProjectId: null, parentProjectId: null, state: "present", lastActivityAt: null, servers: [] });
     const lastActivityAt = (await ok(call("GET", `/v1/sessions/${s}`, laptop))).lastActivityAt;
-    expect(app).toEqual({ projectId: expect.stringMatching(/^prj_[0-7][0-9a-hjkmnp-tv-z]{25}$/), spaceId: dev.ns, root: "work/app", kind: "repository", name: "app", mainProjectId: null, parentProjectId: null, state: "present", lastActivityAt });
+    expect(app).toEqual({ projectId: expect.stringMatching(/^prj_[0-7][0-9a-hjkmnp-tv-z]{25}$/), spaceId: dev.ns, root: "work/app", kind: "repository", name: "app", mainProjectId: null, parentProjectId: null, state: "present", lastActivityAt, servers: [] });
     const all = (await ok(call("GET", "/v1/projects", { cookie: web.cookie }))).projects as Json[];
     expect(all.filter((p) => p.spaceId === dev.ns)).toEqual([top, app]);
     expect(new Set(all.map((p) => p.spaceId)).size).toBeGreaterThan(1);

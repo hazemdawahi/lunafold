@@ -1,8 +1,9 @@
 // A hub without a bucket, as setup makes it in an account where R2 is off, and a folder that is larger than its room
 // (contracts/state.md §2.4, §2.5; D-802 to D-811), with the real programs. The newest projects reach a second computer
-// while the older ones wait, work goes on, and a session moves to the server and back. Then the owner adds storage: the
-// hub is killed in the middle of the move, and what waited goes up by itself. Then the bucket refuses, and work goes on.
-// Last, a hub that had a bucket all along, with the computer of an earlier release: as ever.
+// while the older ones wait, work goes on, and a session moves to the server and back (or a typed one to the other computer
+// and back, while Lunafold runs no sessions of its own). Then the owner adds storage: the hub is killed in the middle of the
+// move, and what waited goes up by itself. Then the bucket refuses, and work goes on. Last, a hub that had a bucket all
+// along, with the computer of an earlier release: as ever.
 import { randomBytes, randomUUID } from "node:crypto";
 import { chmodSync, existsSync, readdirSync, readFileSync, realpathSync } from "node:fs";
 import { mkdir, readFile, utimes, writeFile } from "node:fs/promises";
@@ -12,11 +13,15 @@ import { releaseBinaries } from "../src/binaries.ts";
 import type { SyncWaiting } from "../src/control.ts";
 import type { Laptop } from "../src/instances.ts";
 import { harnessEnv } from "../src/paths.ts";
+import { sessionsOn } from "../src/position.ts";
 import { startRouter } from "../src/router.ts";
 import { eventsOf, findTranscript, localTree, sameTree, sha256, step } from "../src/scenario.ts";
 import { startStack, type Stack } from "../src/stack.ts";
+import { runs } from "../src/job.ts";
+import { brings, serverIsUp } from "../src/server-holds.ts";
+import { comesTo, knownAt, sessionAt, talks, withReplies } from "../src/talk.ts";
 import { scenarioGate, useStack } from "../src/use-stack.ts";
-import { waitFor } from "../src/wait.ts";
+import { sleep, waitFor } from "../src/wait.ts";
 
 const env = harnessEnv();
 const gate = await scenarioGate(env);
@@ -190,7 +195,20 @@ describe.skipIf(gate.binaries === null)("a hub without a card and a folder large
       await arrives("the same files on both", laptop.spacePath, second.spacePath, "old-1", "old-2");
     });
 
-    await step("a session moves to the server and back", "Flush of the session's project; the conversation cannot wait", async () => {
+    if (!sessionsOn)
+      await step("a typed conversation goes on on the second computer, and comes back", "the conversation cannot wait", async () => {
+        await write(laptop.spacePath, "new-1/laptop.txt", "written on the laptop\n");
+        sessionId = await talks("claude", laptop, "new-1", ["one"]);
+        await comesTo(phone, "claude", sessionId, laptop, second, SYNC_MS);
+        await has("the laptop's file on the second computer", second.spacePath, "new-1/laptop.txt", "written on the laptop\n");
+        await write(second.spacePath, "new-1/second.txt", "written on the second computer\n");
+        await talks("claude", second, "new-1", ["two"], sessionId);
+        await comesTo(phone, "claude", sessionId, second, laptop, SYNC_MS);
+        await has("its file on the laptop", laptop.spacePath, "new-1/second.txt", "written on the second computer\n");
+        await talks("claude", laptop, "new-1", ["three"], sessionId);
+        expect(knownAt("claude", laptop, sessionId), "the whole conversation").toEqual(withReplies("one", "two", "three"));
+      });
+    else await step("a session moves to the server and back", "Flush of the session's project; the conversation cannot wait", async () => {
       sessionId = await startSession(s, "new-1", "fake:write laptop.txt written on the laptop\nfake:echo one", laptopId);
       expect((await phone.runOn(sessionId, machineId)).status).toBe(202);
       await reply(s, sessionId, "fake:write server.txt written on the server\nfake:echo two", machineId);
@@ -202,7 +220,25 @@ describe.skipIf(gate.binaries === null)("a hub without a card and a folder large
       for (const word of ["one", "two", "three"]) expect(said, "the whole conversation").toContain(`fake:echo ${word}`);
     });
 
-    await step("an old conversation in a project that waits takes it along, and only it", "session.upload_request (modes.md §4), WithFlushFolder (state.md §2.5)", async () => {
+    if (!sessionsOn)
+      await step("a command in a project that waits takes it along, and only it", "the flush before a start, WithFlushFolder (state.md §2.5; jobs.md §14.3)", async () => {
+        const oldId = await terminalSession(laptop, "old-1", PROJECTS["old-1"]!.days);
+        await waitFor("the hub knows the session", () => sessionAt(phone, laptop, oldId).then(() => true, () => undefined), { timeoutMs: SYNC_MS });
+        await talks("claude", laptop, "old-1", ["back at it"], oldId);
+        await serverIsUp(s);
+        expect(existsSync(join(second.spacePath, "old-1", "src")), "words alone take no project along").toBe(false);
+        expect(await waitingOn(laptop)).toMatchObject({ files: 18, for: "room" });
+        await runs(laptop, "old-1", "echo written on the server > server.txt");
+        for (const l of [laptop, second]) await has(`what the command wrote, on ${l.o.deviceName}`, l.spacePath, "old-1/server.txt", "written on the server\n");
+        await arrives("the old project on the second computer, and not the other one", laptop.spacePath, second.spacePath, "old-2");
+        await arrives("the old project on the server, and nothing else", laptop.spacePath, machineRoot, ...Object.keys(PROJECTS).filter((name) => name !== "old-1"));
+        expect(await waitingOn(laptop)).toMatchObject({ files: 9, for: "room" });
+        await comesTo(phone, "claude", oldId, laptop, second, SYNC_MS);
+        await talks("claude", second, "old-1", ["and on the second computer"], oldId);
+        await comesTo(phone, "claude", oldId, second, laptop, SYNC_MS);
+        expect(knownAt("claude", laptop, oldId)).toEqual(["look at the old project", "done", ...withReplies("back at it", "and on the second computer")]);
+      });
+    else await step("an old conversation in a project that waits takes it along, and only it", "session.upload_request (modes.md §4), WithFlushFolder (state.md §2.5)", async () => {
       // Begun on the computer: the hub has no folder yet in which a phone could start one.
       const id = await terminalSession(laptop, "old-1", PROJECTS["old-1"]!.days);
       await waitFor("the hub knows the session", () => phone.session(id).then(() => true, () => undefined), { timeoutMs: SYNC_MS });
@@ -254,6 +290,13 @@ describe.skipIf(gate.binaries === null)("a hub without a card and a folder large
       }, { timeoutMs: SYNC_MS, intervalMs: 500 });
       expect(await laptop.cliOk("status")).not.toContain("wait on this");
     });
+
+    if (!sessionsOn)
+      await step("a command runs in the project that waited last", "jobs.md §13.1", async () => {
+        await serverIsUp(s);
+        await runs(laptop, "old-2", "echo written on the server > server.txt");
+        for (const l of [laptop, ...s.moreLaptops]) await has(`what the command wrote, on ${l.o.deviceName}`, l.spacePath, "old-2/server.txt", "written on the server\n");
+      });
   }, TEST_MS);
 
   it("goes on when the bucket refuses", async () => {
@@ -272,7 +315,12 @@ describe.skipIf(gate.binaries === null)("a hub without a card and a folder large
         await write(laptop.spacePath, "new-2/src/1.bin", edit);
         await has("the edit on the second computer", second.spacePath, "new-2/src/1.bin", edit);
         expect(sha256(await phone.download(s.spaceNs, "new-2/src/1.bin"))).toBe(sha256(edit));
-        await reply(s, sessionId, "fake:write refused.txt written while the bucket refuses", s.boot.laptop.device.deviceId);
+        if (sessionsOn) await reply(s, sessionId, "fake:write refused.txt written while the bucket refuses", s.boot.laptop.device.deviceId);
+        else {
+          await write(laptop.spacePath, "new-1/refused.txt", "written while the bucket refuses\n");
+          await talks("claude", laptop, "new-1", ["while the bucket refuses"], sessionId);
+          await comesTo(phone, "claude", sessionId, laptop, second, SYNC_MS);
+        }
         await has("the reply's file on the second computer", second.spacePath, "new-1/refused.txt", await readFile(join(laptop.spacePath, "new-1/refused.txt")));
       });
     } finally {
@@ -290,7 +338,14 @@ describe.skipIf(older === null)(`a hub that had a bucket all along, with the com
     const { laptop, runner } = s;
     if (laptop === null || runner === null) throw new Error("the stack has no devices");
     await writeProjects(laptop.spacePath);
-    expect((await s.phone.machineAction("start")).status).toBe(202);
+    if (sessionsOn) expect((await s.phone.machineAction("start")).status).toBe(202);
+    else {
+      // That release starts no command on a server: a computer of today does, beside it.
+      const second = await s.addLaptop("e2e-laptop-2", { binaries: gate.binaries! });
+      await arrives("every file on a computer of today", laptop.spacePath, second.spacePath);
+      await serverIsUp(s);
+      for (const name of Object.keys(PROJECTS)) await brings(second, name);
+    }
     await arrives("every file on the server", laptop.spacePath, runner.spaceRoot(s.space.davName));
     expect(await storageOf(s)).toEqual({ kind: "r2", usedBytes: expect.any(Number) });
   }, TEST_MS);

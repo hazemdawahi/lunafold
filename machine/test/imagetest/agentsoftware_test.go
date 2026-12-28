@@ -162,6 +162,7 @@ func lockfileKey(t *testing.T, dir string) string {
 // runners started at once on one fresh volume install each tree once; the trees are root's and luna runs them; a
 // restart reuses them. Needs the npm registry.
 func TestFirstStartInstallsAgentSoftware(t *testing.T) {
+	needSessions(t)
 	testImage(t)
 	claude := pinnedNpm(t, "claude-code", "@anthropic-ai/claude-code")
 	acp := pinnedNpm(t, "acp", "@agentclientprotocol/claude-agent-acp")
@@ -238,6 +239,7 @@ echo "acp marker: $(cat `+adir+`/.lunafold-install)"`)
 // and is tried again; once npm answers, it completes. The runner starts on an internal network and is then connected
 // to the default bridge. Needs the npm registry.
 func TestInstallRetriesWhileOffline(t *testing.T) {
+	needSessions(t)
 	testImage(t)
 	network := testPrefix() + "offline-" + strconv.Itoa(os.Getpid())
 	mustDocker(t, "network", "create", "--internal", network)

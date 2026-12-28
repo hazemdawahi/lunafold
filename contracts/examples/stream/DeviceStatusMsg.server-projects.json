@@ -1,0 +1,44 @@
+{
+  "v": 1,
+  "type": "device.status",
+  "ts": 1797431405000,
+  "status": {
+    "sync": {
+      "state": "idle",
+      "namespaces": [
+        {
+          "namespace": "spc_01m4ct3ve8hmpcbsmmqz5y9jyz",
+          "appliedSeq": 118,
+          "pendingUploads": 0,
+          "pendingDownloads": 0,
+          "lastError": null,
+          "state": "idle",
+          "lastSyncAt": 1797431404000,
+          "projects": ["lunafold", "work/api", "work/runs"]
+        },
+        {
+          "namespace": "spc_01m5aksdy83s8z8vrksxg7ecky",
+          "appliedSeq": 12,
+          "pendingUploads": 0,
+          "pendingDownloads": 0,
+          "lastError": null,
+          "state": "idle",
+          "lastSyncAt": 1797431404000,
+          "projects": []
+        }
+      ],
+      "guards": []
+    },
+    "agents": [],
+    "diskFreeBytes": 60000000000,
+    "uptimeS": 86400,
+    "warnings": [
+      {
+        "code": "stays_on_server",
+        "message": "gpu-box has its own work/lib. You have a project with that name, so this one stays on gpu-box. Give it another name there.",
+        "details": { "spaceId": "spc_01m4ct3ve8hmpcbsmmqz5y9jyz", "path": "work/lib", "reason": "taken" },
+        "deviceId": null
+      }
+    ]
+  }
+}

@@ -29,7 +29,9 @@ Everything of the folder, both ways: nothing is sent, and nothing that comes is 
 | Plugins that lie in it, and links into it, in the agent's setup for all projects | their entries in the two plugin lists, the copies of their files and the links are neither sent nor taken (state.md §13.7) |
 | Commands that Lunafold keeps, starts, ports, lists of tools and packages, warnings, problems, guards | left out of `device.status`, of every answer and of every request. A command that a private session (§2) runs in another project is said without the session |
 
-A request never names a kept folder, with one exception: the requests of §5, for a folder that the router has.
+A request never names a kept folder, with two exceptions, both for a folder that the router has: the requests of §5, and the
+list of its own projects that a server sends, when the folder's files are there (server-projects.md §2, §6). It says no more than
+the router's own row of the folder (§5).
 
 **What this cannot do.** A session in another project can read a file of a kept folder without going into it. That text is in
 that session, and the session syncs. What a person writes into the setup of his agent for all projects (`CLAUDE.md` in the

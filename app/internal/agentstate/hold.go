@@ -36,9 +36,12 @@ func newSetupWait(st contract.Storage) setupWait { return setupWait{hold: lfsync
 func daySpread() time.Duration { return rand.N(contract.UploadHoldSpreadMs * time.Millisecond) }
 
 // roomFor is what uploads that can wait may still store, as the router told last.
-func (s *Sync) roomFor() (int64, bool) {
+func (s *Sync) roomFor() (int64, bool) { return s.room(false) }
+
+// room is what uploads that can wait may still store, or those that cannot (now).
+func (s *Sync) room(now bool) (int64, bool) {
 	if t, ok := s.deps.Storage.(contract.RoomTeller); ok {
-		return t.Room(false)
+		return t.Room(now)
 	}
 	return 0, false
 }

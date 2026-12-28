@@ -1,20 +1,24 @@
 // One whole day of a PC, with the real hub, the owner's phone, setup's own join and uninstall, and the real programs. It
 // joins beside a first computer; files go both ways, also names that Windows cannot hold and a repository that git cloned
-// there; `lunafold claude` answers in a terminal, is interrupted, and the phone answers its question; the PC goes to sleep
-// in the middle of a reply, which goes on on the first computer and comes back; the power goes in the middle of an upload;
-// doctor says what the owner should know; and after uninstall nothing is left, also when its programs are gone before.
+// there; `lunafold claude` answers in a terminal and is interrupted; the PC goes to sleep in the middle of a reply that its
+// owner typed, he goes on on the first computer, and it comes back; the power goes in the middle of an upload; doctor says
+// what the owner should know; and after uninstall nothing is left, also when its programs are gone before.
 //
-// GitHub's Windows machine runs it (.github/workflows/windows.yml). On a Mac or on Linux the PC is one more computer in a
-// folder of the run: that proves the day, and nothing about Windows.
+// With sessions of our own (src/position.ts) the phone answers that terminal's question too, and the reply that sleeps is
+// one that the phone asked for. GitHub's Windows machine runs it (.github/workflows/windows.yml). On a Mac or on Linux the
+// PC is one more computer in a folder of the run: that proves the day, and nothing about Windows.
 import { execFileSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { describe, expect, it } from "vitest";
+import type { Laptop } from "../src/instances.ts";
 import { harnessEnv, WINDOWS } from "../src/paths.ts";
 import type { Entry, SessionSummary } from "../src/phone.ts";
+import { sessionsOn } from "../src/position.ts";
 import { agentText, eventsOf, findTranscript, sha256, step } from "../src/scenario.ts";
-import { startStack } from "../src/stack.ts";
+import { LAPTOP_NAME, startStack } from "../src/stack.ts";
+import { conversations, heard, TypedClaude } from "../src/typed.ts";
 import { scenarioGate, useStack } from "../src/use-stack.ts";
 import { sleep, waitFor } from "../src/wait.ts";
 import { layOut, looksWrong, type Stored } from "./checkout.ts";
@@ -27,6 +31,8 @@ const SYNC_MS = 60_000;
 const MOVE_MS = 120_000;
 /** What Windows gives a program before it sleeps, less what is left for the network to say goodbye. */
 const LID_MS = 1_500;
+/** What was saved before the lid closed is on the other computer by then. */
+const SAVED_MS = 20_000;
 /** A file for the check on Linux (checkout.ts). */
 const HUB_COPY = process.env.LUNAFOLD_PC_HUB_COPY;
 
@@ -41,9 +47,9 @@ function put(root: string, path: string, data: string | Buffer): string {
   return at;
 }
 
-const arrives = async (at: string, data: string): Promise<void> => {
+const arrives = async (at: string, data: string, timeoutMs = SYNC_MS): Promise<void> => {
   const from = Date.now();
-  await waitFor(`${at} has "${data}"`, () => (existsSync(at) && readFileSync(at, "utf8") === data ? true : undefined), { timeoutMs: SYNC_MS, intervalMs: 50 });
+  await waitFor(`${at} has "${data}"`, () => (existsSync(at) && readFileSync(at, "utf8") === data ? true : undefined), { timeoutMs, intervalMs: 50 });
   console.info(`[pc] ${at.split(/[\\/]/).pop()} took ${Date.now() - from} ms`);
 };
 
@@ -147,7 +153,7 @@ describe.skipIf(gate.binaries === null)("one day of a PC", () => {
     expect(looksWrong(join(s.runDir, "linux"))).toEqual([]);
   });
 
-  it("claude answers in a terminal, is interrupted, and the phone answers its question", async () => {
+  it(`claude answers in a terminal, is interrupted, and ${sessionsOn ? "the phone" : "nobody else"} answers its question`, async () => {
     const { phone } = stack();
     const w = pc.terminal(join(pc.spacePath, "shop"), "claude");
     const sid = (await w.shows(/ready ([0-9a-f-]{36})/))[1]!;
@@ -161,7 +167,11 @@ describe.skipIf(gate.binaries === null)("one day of a PC", () => {
       w.type("\u0003");
       await w.shows(/interrupted/);
     });
-    await step("its question is on the phone, and the phone's yes comes back", "agents.md §4.1, PermissionRequest", async () => {
+    if (!sessionsOn) await step("its question stays in the terminal", "agents.md §4.1", async () => {
+      w.type("ask\r");
+      await w.shows(/no answer: ""/);
+    });
+    else await step("its question is on the phone, and the phone's yes comes back", "agents.md §4.1, PermissionRequest", async () => {
       w.type("ask\r");
       const asked = await waitFor("the question is on the phone", async (seen) => {
         const ss = await phone.session(sid).catch((err: unknown) => String(err));
@@ -176,7 +186,79 @@ describe.skipIf(gate.binaries === null)("one day of a PC", () => {
     expect(await w.end, "the terminal ends as claude does").toBe(0);
   });
 
-  it("asleep in the middle of a reply, it is saved in 1.5 s, goes on elsewhere with one call, and comes back", async () => {
+  it.runIf(!sessionsOn)("asleep in the middle of a typed reply, it is saved in 1.5 s, goes on on the first computer, and comes back", async () => {
+    /** The conversation on that computer is these texts, all of them and no other. */
+    const knows = (l: Laptop, sid: string, said: string[], timeoutMs = MOVE_MS): Promise<true> =>
+      waitFor(`${l.o.deviceName} knows ${JSON.stringify(said)}`, (seen) => {
+        const got = conversations("claude", l).find((c) => c.sid === sid)?.said;
+        seen.value = got;
+        return JSON.stringify(got) === JSON.stringify(said) ? true : undefined;
+      }, { timeoutMs });
+    let onPc = await TypedClaude.open(pc, "notes");
+    const { sid } = onPc;
+    const said = ["it started on the PC", heard("it started on the PC")];
+    await step("a conversation of some moments ago is on both computers", "agents.md §4.1", async () => {
+      expect(await onPc.says(said[0]!)).toBeNull();
+      await knows(first(), sid, said);
+    });
+    await step("the lid closes in the middle of a reply, and all that was said is on the first computer", "contracts/power.md; D-429, D-867", async () => {
+      for (let lids = 1; ; lids++) {
+        const last = `write until the lid closes, ${lids}`;
+        const note = `written before the lid closed, ${lids}\n`;
+        const isThere = async (ms: number): Promise<void> => {
+          await knows(first(), sid, said, ms);
+          await arrives(join(first().spacePath, "notes", "before-sleep.md"), note, ms);
+        };
+        expect(await onPc.begins(last)).toBeNull();
+        said.push(last);
+        put(pc.spacePath, "notes/before-sleep.md", note);
+        const pids = pc.running();
+        const lid = Date.now();
+        // Windows sleeps once it has this answer: when all is saved, or when the budget is over (D-429).
+        await pc.control.power("will_sleep");
+        const took = Date.now() - lid;
+        onPc.kill();
+        await pc.cut(pids);
+        console.info(`[pc] ready to sleep after ${took} ms`);
+        if (WINDOWS) expect(took, "it keeps to its budget").toBeLessThan(LID_MS + 2_000);
+        const late = await isThere(SAVED_MS).then(() => null, (e: unknown) => String(e));
+        if (late === null) break;
+        // A hub that takes a second for each answer, as a busy test machine's can: the last words wait for the wake (D-867), and come then.
+        console.info(`[pc] the lid was quicker than the hub: ${late}`);
+        expect(lids, "one of three lids left the time to save").toBeLessThan(3);
+        await pc.start();
+        await isThere(MOVE_MS);
+        onPc = await TypedClaude.open(pc, "notes", sid);
+      }
+    });
+    await step("it goes on on the first computer", "agents.md §4.1; modes.md §5.5", async () => {
+      const there = await TypedClaude.open(first(), "notes", sid);
+      // It says once that a reply runs on the PC; whoever sends the message again goes on.
+      const held = await there.says("it went on on the first computer");
+      console.info(`[pc] the first computer said: ${held}`);
+      if (held !== null) {
+        expect(held).toContain("Work-PC");
+        await sleep(1_500); // a program can repeat a message within a second, a person cannot
+        expect(await there.says("it went on on the first computer")).toBeNull();
+      }
+      await there.exit();
+      said.push("it went on on the first computer", heard("it went on on the first computer"));
+      await knows(first(), sid, said);
+    });
+    await step("the PC wakes, and the conversation is home again", "state.md §13.4", async () => {
+      await pc.start();
+      await knows(pc, sid, said);
+      const again = await TypedClaude.open(pc, "notes", sid);
+      await waitFor("the first computer gave it back", async () => ((await first().control.status()).leases.some((x) => x.sessionId === sid) ? undefined : true), { timeoutMs: MOVE_MS });
+      expect(await again.says("it is home again")).toBeNull();
+      await again.exit();
+      said.push("it is home again", heard("it is home again"));
+      for (const l of [pc, first()]) await knows(l, sid, said);
+      expect(conversations("claude", first()).filter((c) => c.said[0] === said[0]), `one conversation on ${LAPTOP_NAME}`).toHaveLength(1);
+    });
+  });
+
+  it.runIf(sessionsOn)("asleep in the middle of a reply, it is saved in 1.5 s, goes on elsewhere with one call, and comes back", async () => {
     const { phone, space } = stack();
     const { requestId } = await phone.createSession(space.spaceId, "fake:echo it started on the PC", "", undefined, pc.deviceId!);
     const sid = await waitFor("the session is there", async (seen) => {

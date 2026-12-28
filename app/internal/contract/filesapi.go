@@ -70,6 +70,9 @@ type Project struct {
 	State string `json:"state"`
 	// LastActivityAt is the newest one of its sessions when the list was made; null with none.
 	LastActivityAt *int64 `json:"lastActivityAt"`
+	// Servers are the servers that have this project or a part of it (server-projects.md §6). nil: a router that does not
+	// say so, or the answer to a server.
+	Servers []string `json:"servers,omitzero"`
 }
 
 // ProjectsResponse is GET /v1/projects.

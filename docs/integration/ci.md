@@ -15,6 +15,38 @@ failed. The causes, fixes and tests are in REPORT.md "First GitHub CI run". Each
 an Ubuntu 24.04 copy of the runner (user `runner`, uid 1001, passwordless sudo, dash as `/bin/sh`, Go 1.27.5, Node
 22.22.1; linux/arm64 under Docker Desktop, where GitHub's runner is x86_64), so the next GitHub run is the real check.
 
+## The two positions
+
+A push tests Lunafold as people get it: without sessions of its own (contracts/config.md §3). All that needs
+`LUNAFOLD_SESSIONS=on` waits for the night ([nightly.md](nightly.md)), so `ci.yml` never names that switch. A fault that
+shows only with these sessions is found the night after.
+
+| Job | On every push | At night, with these sessions |
+|---|---|---|
+| `e2e` | six rows | three lanes. One more on a Mac, as people get it: the two cases of `new-computer-ready` that only a Mac has |
+| `chaos` | seven rows: files, a computer's links, the steps of a server's stop and start, the rest of its power, typed conversations in two, and their storm | ten lanes on Linux, three on a Mac. One Mac runs the suite as people get it |
+| `machine` | the image, the own servers, `lunafold add` | the same four with `LUNAFOLD_TEST_SESSIONS=on` |
+| `windows.yml`, `day` | the day of a PC, a typed reply cut by its sleep | the day, with a reply that the phone asked for |
+
+How long a row takes is an estimate until GitHub has run it: 11 to 17 minutes for one of `e2e`, 5 to 21 for one of
+`chaos`. That is what its tests took on a Mac, most of them in a Linux container, and about 2 minutes to install. A row
+is stopped after 25 (`e2e`) or 30 (`chaos`).
+
+`e2e/test/unit/position.test.ts` holds the way from a row to its tests. It reads the rows of the workflows, and make tells
+it what a row of the night would run (`make -n`, which starts nothing). It is red when
+
+- a case runs nowhere in a position that it has: as people get it on a push, with these sessions at night, and for the
+  chaos suite both of them on a Mac too;
+- a row names a file that is not there or a word that finds no case, also in `proof.yml`;
+- `ci.yml` turns these sessions on, or the Makefile does not hand on what a row says.
+
+So a renamed case turns that test red, and not a row that runs nothing and is green: vitest ends well when `-t` finds
+nothing.
+
+Locally: `LUNAFOLD_E2E_SESSIONS=on npm test -- test/live-session.test.ts` in `e2e/`, `make e2e-part` for a part that
+`E2E_TESTS` names, `make chaos`, both with `SESSIONS=on` for these sessions, and
+`LUNAFOLD_TEST_SESSIONS=on sh machine/test/run.sh`. Without the word each of them runs as people get it.
+
 ## Plan
 
 1. Makefile: replace the placeholders with real targets taken from the build reports' test commands
@@ -36,9 +68,9 @@ work: no `.ONESHELL`, `!=`, `$(file)` or other post-3.81 features.
 | `router` | `npm run typecheck && npm test` in router/ (vitest includes `test/**` and B3's `src/**`) | router-scaffold §Notes, B1, B3 |
 | `web` | in router/web: `npm run check:xlsx`, `npm run typecheck`, `npm test`, `npm run build`, `playwright install chromium webkit`, `npm run e2e` (Playwright, both projects) | B2 §Commands (same order as its `npm run check`) |
 | `providers` | `npm test` in providers/ (tsc + vitest) | C1 §Commands |
-| `machine` | `machine-image-test`: `sh machine/test/run.sh` (stand-in binaries, image build for the host arch as `$LUNAFOLD_TEST_IMAGE`, 11 image tests). `deploy-test`: gofmt and vet of deploy/test, then `go test -race -count=1 ./...` with `DEPLOY_TEST_SHELL_IMAGE=$LUNAFOLD_TEST_IMAGE` (dash variants) and `DEPLOY_TEST_LIVE_IMAGE=$LUNAFOLD_TEST_IMAGE@<image id>` when `docker image inspect` resolves that reference (containerd image store), else a printed note and TestLiveInstall skips | C1 §Commands, §Final commands |
+| `machine` | `machine-image-test`: `sh machine/test/run.sh` (as people get it, `LUNAFOLD_TEST_SESSIONS=on` for sessions of our own; stand-in binaries, image build for the host arch as `$LUNAFOLD_TEST_IMAGE`, 11 image tests). `deploy-test`: gofmt and vet of deploy/test, then `go test -race -count=1 ./...` with `DEPLOY_TEST_SHELL_IMAGE=$LUNAFOLD_TEST_IMAGE` (dash variants) and `DEPLOY_TEST_LIVE_IMAGE=$LUNAFOLD_TEST_IMAGE@<image id>` when `docker image inspect` resolves that reference (containerd image store), else a printed note and TestLiveInstall skips | C1 §Commands, §Final commands |
 | `setup` | `npm test && npm run build` in setup/ (`npm ci --ignore-scripts` there) | C2 §Tests, §Integration notes |
-| `e2e` | `npm test` in e2e/, after router/'s npm deps (the harness runs `router/node_modules/.bin/wrangler`) and `web-build` (the router's assets). The harness builds its own `lunafold` and fake agent unless `LUNAFOLD_E2E_BIN_DIR` is set | harness.md (no command named yet), e2e/src/paths.ts, e2e/src/router.ts |
+| `e2e` | `npm test` in e2e/, once in each position (`e2e-part`: the tests that `E2E_TESTS` names, in one), after router/'s npm deps (the harness runs `router/node_modules/.bin/wrangler`) and `web-build` (the router's assets). The harness builds its own `lunafold` and fake agent unless `LUNAFOLD_E2E_BIN_DIR` is set | harness.md (no command named yet), e2e/src/paths.ts, e2e/src/router.ts |
 | `binaries` | `binaries-linux`: `CGO_ENABLED=0 GOOS=linux GOARCH={arm64,amd64} go build -trimpath -tags lunafold_wire -ldflags '-s -w -X main.version=$(VERSION)' -o machine/dist/linux-<arch>/lunafold ./cmd/lunafold`. `binaries-darwin` (macOS host only; on Linux `binaries` prints a note and `binaries-darwin` fails): the same with `CGO_ENABLED=1 GOOS=darwin MACOSX_DEPLOYMENT_TARGET=13.0 -tags 'lunafold_wire lunafold_tray'` into `dist/darwin-<arch>/lunafold` (the tray tag per decisions-machine.md #55). `fake-acp-agent`: `go build -trimpath -o bin/fake-acp-agent ./cmd/fake-acp-agent` (host) | release.yml `binaries` job (flags, deployment target), decisions-machine.md #55, C1 §Notes (paths), A2 §5 |
 | `web-build` | `npm run build` in router/web (router/web/dist) | B2 §Notes 1 |
 | `demo`, `demo-check` | in router/web: `node demo/build.mjs`, `node demo/check.mjs`; `demo-check` builds into router/web/dist-demo and then runs `demo/playwright.config.ts` (Chromium at two sizes, WebKit). CI runs `demo-check` in the first part of the web job | DECISIONS.md D-882 to D-885 |
@@ -78,7 +110,8 @@ app/go.mod) is ignored.
   `permissions: contents: read` for the whole workflow; no secrets; checkout with `persist-credentials: false`.
   Concurrency group `${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}` with
   `cancel-in-progress: true`. Every job has `timeout-minutes`.
-- Jobs (each runs its Makefile target): `contracts`, `app-linux` (`make app binaries`), `app-macos` on five
+- Jobs (each runs its Makefile target): `contracts`, `app-linux` on two machines (`make app
+  binaries` for all but the file sync, `make app-test` for that), `app-macos` on five
   `macos-26-intel` machines (`make app-test` with `APP_PART`, and on one of them `app-fmt app-vet app-build
   binaries-darwin`: FSEvents, IOKit and tray cgo code, darwin vet with the tray tag, darwin/amd64 cgo cross build;
   `app-vet-windows` says the same on every host, so only Linux runs it), `router`, `web`, `providers`, `machine`
@@ -138,7 +171,8 @@ app/go.mod) is ignored.
   fails.
 - `setup`: the build from source of `docs/guide/early-version.md`, a dry run of `init`, and setup's own tests.
 - `day`: one whole day of a PC (`e2e/windows`) for the user who is signed in and for an ordinary one, with the program as
-  a release has it, the hub beside it and a stand-in for `claude`. `on-linux` then opens the PC's repository on Linux.
+  a release has it, the hub beside it and a stand-in for `claude`. A schedule runs this job once a night with
+  `LUNAFOLD_E2E_SESSIONS=on`, and no other job of the file. `on-linux` then opens the PC's repository on Linux.
 - What it does not show is in D-430. The tests with the build tag `!windows` are not in the lists.
 - The checkout turns `core.autocrlf` off for itself. The tests run with Git for Windows as it comes.
 

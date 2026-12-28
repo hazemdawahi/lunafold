@@ -74,6 +74,9 @@ func Start(dir string, port int) (*Router, error) { return start(dir, port, "own
 // folder tls of an earlier fixture, the new one has its certificates.
 func StartNone(dir string, port int) (*Router, error) { return start(dir, port, "none") }
 
+// SessionsVariable is `on` for a run of the image tests about sessions of our own (config.md §3).
+const SessionsVariable = "LUNAFOLD_TEST_SESSIONS"
+
 func start(dir string, port int, kind string) (*Router, error) {
 	root, err := RepoRoot()
 	if err != nil {
@@ -91,6 +94,8 @@ func start(dir string, port int, kind string) (*Router, error) {
 	defer logf.Close()
 	cmd := exec.Command("node", filepath.Join(root, "machine", "test", "router", "fixture.ts"), dir, strconv.Itoa(port), strconv.Itoa(port+1), kind)
 	cmd.Dir = root
+	// The e2e harness, which starts the hub, has its own name for the same (e2e/src/position.ts).
+	cmd.Env = append(os.Environ(), "LUNAFOLD_E2E_SESSIONS="+os.Getenv(SessionsVariable))
 	cmd.Stderr = logf
 	stdin, err := cmd.StdinPipe()
 	if err != nil {

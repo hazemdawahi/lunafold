@@ -4,6 +4,7 @@ package sync
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"io/fs"
@@ -364,6 +365,11 @@ func TestDataTreeUnsureIndex(t *testing.T) {
 				t.Fatal(err)
 			}
 		},
+		"a clone on its way: its folders are here, and no file": func(d *dataSpace) {
+			if os.RemoveAll(d.path("p/.git")) != nil || os.MkdirAll(d.path("p/.git/objects/info"), 0o755) != nil || os.Mkdir(d.path("p/.git/objects/pack"), 0o755) != nil {
+				t.Fatal("cannot make .git")
+			}
+		},
 		"behind a link": func(d *dataSpace) {
 			if os.Rename(d.path("p/.git"), d.path("moved")) != nil || os.Symlink("../moved", d.path("p/.git")) != nil {
 				t.Fatal("cannot link .git")
@@ -636,6 +642,99 @@ func TestDataTreeGone(t *testing.T) {
 	if walk(); !tree.Empty() {
 		t.Error("an empty root is not told")
 	}
+}
+
+// server-projects.md §4: what is no part of a server's projects is not told, and what a program moved there was neither deleted nor
+// moved.
+func TestDataTreeElsewhere(t *testing.T) {
+	d := newDataSpace(t)
+	list := contract.NewWithin([]string{"work/api"}, false)
+	d.o.Elsewhere = func(p string, dir bool) bool { return !list.Has(p, dir) }
+	big := int64(contract.DataMinBytes + 1)
+	for _, p := range []string{"work/api/data/kept", "work/api/data/moved", "work/api/data/loose", "work/api/data/gone", "work/api/data/linked", "work/api/deep/moved",
+		"work/lib/data/own", "work/own", "lib/deep/own", "own"} {
+		d.file(p, big)
+	}
+	tree, err := OpenDataTree(d.o)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tree.Close()
+	stats := map[string]contract.DataStat{}
+	walk := func() (names []string) {
+		t.Helper()
+		if err := tree.Walk(context.Background(), func(string) bool { return true }, func(e DataEntry) error {
+			stats[e.Path], names = e.Stat, append(names, e.Path)
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+		return names
+	}
+	want := func(name string, want ...string) {
+		t.Helper()
+		if got := walk(); !slices.Equal(got, want) {
+			t.Errorf("%s: a walk tells %q", name, got)
+		}
+	}
+	gone := func(name, p string, want, fails bool) {
+		t.Helper()
+		if is, err := tree.Gone(p, stats[p]); is != want || (err != nil) != fails {
+			t.Errorf("%s: %v, %v", name, is, err)
+		}
+	}
+	want("at first", "work/api/data/gone", "work/api/data/kept", "work/api/data/linked", "work/api/data/loose", "work/api/data/moved", "work/api/deep/moved")
+	move := func(from, to string) {
+		t.Helper()
+		d.dir(parentOf(to))
+		if err := os.Rename(d.path(from), d.path(to)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	move("work/api/data/moved", "work/lib/data/moved")
+	move("work/api/deep", "other/deep") // with its folder
+	move("work/api/data/loose", "loose")
+	move("work/api/data/gone", "work/gone")
+	if err := errors.Join(os.Remove(d.path("work/gone")), os.Link(d.path("work/api/data/linked"), d.path("other/linked")), os.Remove(d.path("work/api/data/linked")),
+		os.Symlink("kept", d.path("work/api/data/linked"))); err != nil {
+		t.Fatal(err)
+	}
+	want("after the moves", "work/api/data/kept")
+	gone("in a folder", "work/api/data/moved", false, true)
+	gone("with its folder", "work/api/deep/moved", false, true)
+	gone("a loose file", "work/api/data/loose", false, true)
+	gone("moved and then deleted", "work/api/data/gone", true, false)
+	gone("a link has its place", "work/api/data/linked", false, false)
+	move("work/lib/data/moved", "work/api/data/back")
+	want("after one came back", "work/api/data/back", "work/api/data/kept")
+	gone("its old path", "work/api/data/moved", true, false)
+
+	// A program took a folder of the project away, wrote its files anew, and made another one in its place.
+	waits := ""
+	tree.o.Waits = func(p string) bool { return waits != "" && isUnder(p, waits) }
+	waits = "work/api/data"
+	want("a folder that waits")
+	gone("a file in its place", "work/api/data/kept", false, true)
+	gone("what is nowhere", "work/api/data/gone", false, true)
+	waits = ""
+	gone("what is nowhere, and nothing waits", "work/api/data/gone", true, false)
+
+	// The project is on the list no more. What git ignores is still in its place, and nobody deleted that.
+	list = contract.NewWithin([]string{"work"}, false)
+	want("another list", "work/api/data/back", "work/api/data/kept", "work/lib/data/own", "work/own")
+	list = contract.NewWithin([]string{}, false)
+	want("an empty list")
+	gone("in its place", "work/api/data/kept", false, true)
+	if err := os.Remove(d.path("work/api/data/kept")); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(10 * time.Millisecond) // a file system can count its time in ticks
+	d.file("work/api/data/kept", big)
+	want("an empty list, later")
+	gone("another file in its place", "work/api/data/kept", true, false)
+
+	list = contract.NewWithin([]string{"work/api"}, false)
+	d.want("the own rules agree", map[string]string{"work/api/data/back": "data in work/api/data", "work/api/data/kept": "data in work/api/data"})
 }
 
 // A folder that cannot be read is told as one, and the rest of the walk goes on. An index is read again only when it changed.

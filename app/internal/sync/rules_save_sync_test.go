@@ -375,9 +375,8 @@ func TestRuleFileOfAnotherLaptopCaughtInASave(t *testing.T) {
 	}
 }
 
-// The owner writes a rule on one laptop, and the other has it on its disk. What it keeps out stays there, too, before
-// anybody reviews it, also when a machine changes the file next. What the other laptop syncs already goes on, and what
-// the rule lets in waits (state.md §10.1).
+// The owner writes a rule on one laptop, and the other has it on its disk. What it keeps out stays there, too, and nobody
+// reviews it, also when a machine changes the file next: that change waits (state.md §10.1, D-708).
 func TestRulesOfTheOwnersOtherLaptop(t *testing.T) {
 	c, a, b := syncedPair(t, map[string]string{"shared/x.txt": "x"})
 	c.device("Mach", contract.DeviceMachine)
@@ -387,14 +386,14 @@ func TestRulesOfTheOwnersOtherLaptop(t *testing.T) {
 	a.write(".gitignore", "private/\nshared/\n")
 	a.flush()
 	b.apply()
-	for _, dir := range []string{"private", "secret", "shared"} {
+	for _, dir := range []string{"private", "shared"} {
 		b.write(dir+"/notes.txt", privateNotes)
 	}
 	b.write("shared/x.txt", "x, changed")
 	b.flush()
 	neverUploaded(c, privateNotes)
-	if got := c.remoteContent("shared/x.txt"); got != "x, changed" {
-		t.Fatalf("remote shared/x.txt = %q", got)
+	if got := c.remoteContent("shared/x.txt"); got != "x" || len(reviewPaths(b)) != 0 {
+		t.Fatalf("remote shared/x.txt = %q, reviews %q", got, reviewPaths(b))
 	}
 	c.commitAs("dev_mach", "Mach", c.fileChange(".gitignore", "# nothing\n", contract.BaseVersion(c.mustEntry(".gitignore").Version)))
 	b.apply()

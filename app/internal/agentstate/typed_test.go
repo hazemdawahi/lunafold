@@ -958,3 +958,33 @@ func TestAKillWhileACopyIsReplaced(t *testing.T) {
 		t.Errorf("%d kills", killed)
 	}
 }
+
+// A computer that was killed in the middle of a write leaves half a file beside the conversation. The next start takes it
+// away before it writes there again, and what it writes itself stays.
+func TestHalfAConversationOfAKilledComputerGoes(t *testing.T) {
+	t.Parallel()
+	k := newTalk()
+	a := k.computer(t, laptopID, "MacBook", "dev/app")
+	b := k.computer(t, otherID, "mini", "work/app")
+	left := filepath.Join(filepath.Dir(b.transcriptPath()), ".lunafold-tmp-0123456789abcdef")
+	writeFile(t, left, "half a conv")
+	k.begin(t, a, b)
+	if _, err := os.Lstat(left); !os.IsNotExist(err) {
+		t.Fatalf("half a file is still there after the conversation came: %v", err)
+	}
+	// Only what an earlier process left: nothing is looked for a second time.
+	writeFile(t, left, "being written")
+	k.says(t, a, "and on")
+	a.run(t)
+	b.run(t)
+	if _, err := os.Lstat(left); err != nil {
+		t.Fatalf("a later write took a file away: %v", err)
+	}
+	b.restart(t)
+	k.says(t, a, "once more")
+	a.run(t)
+	b.run(t)
+	if got, want := b.readTranscript(t), onDevice(a.readTranscript(t), a, b); got != want {
+		t.Fatalf("the second computer has %q, want %q", got, want)
+	}
+}

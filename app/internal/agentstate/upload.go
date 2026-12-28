@@ -218,6 +218,8 @@ func (s *Sync) noteRoom(ctx context.Context, err error) {
 	if !contract.IsNoRoom(err) || canWait(ctx) {
 		return
 	}
+	seen, _ := s.room(true)
+	budget := s.lastWelcome().Settings.StorageBudgetBytes
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	wait := contract.UploadHoldRetryMs * time.Millisecond
@@ -226,16 +228,20 @@ func (s *Sync) noteRoom(ctx context.Context, err error) {
 		wait = min(wait, time.Duration(e.RetryAfterMs)*time.Millisecond+s.spread)
 	}
 	s.roomAt, s.roomErr = s.clock.Now().Round(0).Add(wait), err
+	s.roomSeen, s.roomBudget = seen, budget
 }
 
-// held is the refusal because of which nothing is stored now; nil when there is none.
+// held is the refusal because of which nothing is stored now; nil when there is none. More room ends one for the room, and
+// so does another budget, which the owner or a new storage sets.
 func (s *Sync) held() error {
+	free, known := s.room(true)
+	budget := s.lastWelcome().Settings.StorageBudgetBytes
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.clock.Now().Before(s.roomAt) {
-		return s.roomErr
+	if !s.clock.Now().Before(s.roomAt) || contract.IsRouterFull(s.roomErr) && (known && free > s.roomSeen || budget != s.roomBudget) {
+		return nil
 	}
-	return nil
+	return s.roomErr
 }
 
 // tryNow ends that wait. A session that is handed over or taken up does not wait for it: there may be room by now.

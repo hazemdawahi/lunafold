@@ -4,6 +4,7 @@ package starts
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -111,13 +112,23 @@ func TestAFullDisk(t *testing.T) {
 	filler := filepath.Join(disk, "filler")
 	letGo := fill(t, filler)
 	defer letGo()
-	m := w.msg()
-	m.Command = "echo " + strings.Repeat("x", 7000)
-	if r := w.ask(m); r.State != contract.JobStartRefused || r.Why != contract.JobStartDisk {
-		t.Fatalf("the answer is %+v", r)
-	}
-	if left, err := os.ReadDir(w.notes); err != nil || len(left) != 0 || s.Waiting() != 0 {
-		t.Fatalf("left: %v, %v", left, err)
+	var m *contract.JobStartMsg
+	for stood := 0; ; stood++ {
+		m = w.msg()
+		m.Command = fmt.Sprintf("echo %d %s", stood, strings.Repeat("x", 7000)) // each its own: the same one is refused
+		r := w.ask(m)
+		if r.State == contract.JobStartRefused && r.Why == contract.JobStartDisk {
+			if left, err := os.ReadDir(w.notes); err != nil || len(left) != stood || s.Waiting() != stood {
+				t.Fatalf("%d starts stand on the disk, and left are: %v, %v", stood, left, err)
+			}
+			break
+		}
+		// APFS can give room back in this very moment. Then the yes stands on the disk, and the next one is asked once it is full again.
+		b, err := os.ReadFile(filepath.Join(w.notes, m.JobID+".json"))
+		if r.State != contract.JobStartWaits || err != nil || !strings.Contains(string(b), m.Command) || stood == 5 {
+			t.Fatalf("the answer after %d starts is %+v, and its note has %d bytes: %v", stood, r, len(b), err)
+		}
+		time.Sleep(200 * time.Millisecond)
 	}
 	letGo()
 	must(t, os.Remove(filler))

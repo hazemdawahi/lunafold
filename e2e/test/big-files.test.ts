@@ -1,8 +1,9 @@
 // Big files from end to end (contracts/data-moves.md), with the real hub, a daemon and a runner. The project's data folder
-// goes to the server in which a session starts, and the session does not wait for it. A checkpoint that a job writes again
-// and again comes home once while the job runs, and the last one when it is over. What is deleted on the server stays on
-// the computer; what is deleted on the computer waits in the server's trash. A computer of an earlier release sees nothing
-// of all that. The files have holes: 40 GB of them take some megabytes, and each device is told that its disk is large.
+// goes to the server in which a session starts, and the session does not wait for it; a command that starts there does wait,
+// and begins by itself once it is there. A checkpoint that a job writes again and again comes home once while the job runs,
+// and the last one when it is over. What is deleted on the server stays on the computer; what is deleted on the computer
+// waits in the server's trash. A computer of an earlier release sees nothing of all that. The files have holes: 40 GB of
+// them take some megabytes, and each device is told that its disk is large.
 import { execFileSync } from "node:child_process";
 import { existsSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -11,8 +12,11 @@ import { DEFAULTS } from "../../contracts/ts/src/index.ts";
 import { bigFiles, DataWay, GIB, lookNow, MIB, noise, SaidDisk, setAside, waitForLine, writeBig, writeOld, wrongWith, type BigFile } from "../src/big-files.ts";
 import { releaseBinaries } from "../src/binaries.ts";
 import type { Laptop } from "../src/instances.ts";
+import { ended, listed, run, runs, starts } from "../src/job.ts";
 import { harnessEnv } from "../src/paths.ts";
+import { sessionsOn } from "../src/position.ts";
 import { localTree, sha256, step } from "../src/scenario.ts";
+import { serverIsUp } from "../src/server-holds.ts";
 import { startStack } from "../src/stack.ts";
 import { scenarioGate, useStack } from "../src/use-stack.ts";
 import { sleep, waitFor } from "../src/wait.ts";
@@ -75,10 +79,12 @@ describe.skipIf(!on)("big files", () => {
 
   afterEach(() => way?.mend());
 
-  it("a session starts at once, and 40 GB of its project's data follow", async () => {
+  it(sessionsOn ? "a session starts at once, and 40 GB of its project's data follow" : "a command waits for 40 GB of its project's data, and starts by itself", async () => {
     const { s, laptop, runner, phone, spaceId, machineId, laptopId } = parts();
-    way = new DataWay(laptop, machineId, runner);
-    way.cut();
+    if (sessionsOn) {
+      way = new DataWay(laptop, machineId, runner);
+      way.cut();
+    }
     await step("both devices have big files", "the capability `data` (stream.md §2)", async () => {
       await phone.machineAction("start", {}, [200, 202, 409]);
       await waitFor("both say so", async (seen) => {
@@ -103,7 +109,31 @@ describe.skipIf(!on)("big files", () => {
       await lookNow(laptop);
       await waitForLine(phone, spaceId, `${PROJECT}/data`, "the hub knows it", (l) => l?.on.includes(laptopId) === true && l.size > 40 * GIB, MOVE_MS);
     });
-    await step("a session on the server works before any of it is there", "data-moves.md §5.2", async () => {
+    let waits = "";
+    if (!sessionsOn) {
+      const command = "echo began > .git/began && cat train.py && echo $(ls data/shard-*.bin | wc -l) shards";
+      await step("without a way for the data a command starts nothing and says so, and the code is there", "jobs.md §13.4, the step data", async () => {
+        await serverIsUp(s);
+        await run(laptop, PROJECT, command); // the first one there: it brings the project
+        await listed(laptop, /it did not start/);
+        const [id] = /job_[0-9a-z]{26}/.exec(await laptop.cliOk("jobs"))!;
+        expect(await laptop.cliOk("jobs", "read", id)).toContain("does not come to e2e-machine by itself");
+        expect(existsSync(there("train.py"))).toBe(true);
+        expect([dataThere(), existsSync(there(".git", "began"))], "the data is not there: the computer has no key for the server").toEqual([[], false]);
+      });
+      await step("with a way it waits for the data", "jobs.md §13.4; data-moves.md §4.4", async () => {
+        way = new DataWay(laptop, machineId, runner);
+        // The computer says after its next look, dataProgressMs at most, that there is a way. Until then a start ends as the
+        // one before. A line that is only cut is a way that the hub knows: a command waits for it.
+        waits = await waitFor("a command that waits", async (seen) => {
+          const { said } = await run(laptop, PROJECT, command);
+          seen.value = said;
+          const id = /job_[0-9a-z]{26}/.exec(said)?.[0] ?? "";
+          return id !== "" && !/did not start|does not come/.test(await laptop.cliOk("jobs", "read", id)) ? id : undefined;
+        }, { timeoutMs: MOVE_MS, intervalMs: 3_000 });
+      });
+    }
+    else await step("a session on the server works before any of it is there", "data-moves.md §5.2", async () => {
       const req = await phone.createSession(spaceId, "fake:run cat train.py", PROJECT, undefined, machineId);
       sessionId = await waitFor("the session is there", async (seen) => {
         const r = await phone.sessionRequest(req.requestId);
@@ -122,6 +152,12 @@ describe.skipIf(!on)("big files", () => {
       await waitForLine(phone, spaceId, `${PROJECT}/data`, "the server has it", (l) => l?.on.includes(machineId) === true && l.coming.length === 0, SYNC_MS);
       expect(s.stubs!.calls().filter((c) => c.tool === "ssh").every((c) => /^-F \S+\/config data$/.test(c.args)), "ssh gets nothing but the way").toBe(true);
     });
+    if (!sessionsOn)
+      await step("and the command that waited has run, with all of it", "jobs.md §13.4", async () => {
+        const said = await ended(laptop, waits, MOVE_MS);
+        expect(said).toContain("print('training')");
+        expect(said).toContain("10 shards");
+      });
     await step("nothing of it went through the hub", "data-moves.md §1", async () => {
       expect([...(await phone.tree(spaceId)).keys()].filter((p) => p.startsWith(`${PROJECT}/data`))).toEqual([]);
     });
@@ -163,7 +199,10 @@ describe.skipIf(!on)("big files", () => {
       if (seen.at(-1) !== n) seen.push(n);
     }, 100);
     try {
-      await phone.prompt(sessionId, `fake:run sh '${join(job, "job.sh")}'`);
+      const command = `sh '${join(job, "job.sh")}'`;
+      let jobId = "";
+      if (sessionsOn) await phone.prompt(sessionId, `fake:run ${command}`);
+      else jobId = (await starts(laptop, PROJECT, command)).id;
       // The server says what works there every dataProgressMs, which is less than dataLookAfterEventMs, but not less than QUIET_MS.
       await sleep(DEFAULTS.dataProgressMs + 2_000);
       say("begin");
@@ -177,7 +216,8 @@ describe.skipIf(!on)("big files", () => {
       });
       say("enough");
       await step("the last one comes when the job is over", "data-moves.md §5.6", async () => {
-        await idle();
+        if (sessionsOn) await idle();
+        else expect(await ended(laptop, jobId), "the computer can ask how it went").toContain("done.");
         await waitFor("checkpoint 10 is on the computer", () => (seen.includes(10) ? true : undefined), { timeoutMs: MOVE_MS });
         expect(seen, "one while it ran, one after it, and never a half one").toEqual([1, 10]);
       });
@@ -189,7 +229,8 @@ describe.skipIf(!on)("big files", () => {
 
   it("what is deleted on the server stays on the computer", async () => {
     const { laptop, phone, spaceId, laptopId, machineId } = parts();
-    await phone.prompt(sessionId, "fake:run rm -rf data");
+    if (sessionsOn) await phone.prompt(sessionId, "fake:run rm -rf data");
+    else await runs(laptop, PROJECT, "rm -rf data");
     await waitForLine(phone, spaceId, `${PROJECT}/data`, "the server says that it has none", (l) => l?.on.includes(machineId) === false, MOVE_MS);
     await lookNow(laptop);
     await sleep(3 * QUIET_MS);

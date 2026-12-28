@@ -107,11 +107,22 @@ type localFS struct {
 	// runs reports whether a command of the owner's other computers runs in the project of the file rel (contract.SyncDataRuns);
 	// nil: nobody asks.
 	runs func(rel string) bool
+	// swaps: a new version and the one that it replaces change places in one step, and what came out is looked at again
+	// (aside.go). Only the folder of a space, where a scan settles what is left.
+	swaps bool
 	// dirty are the directories whose entries this handle changed since the last syncDirs, and made
 	// the inodes of those it made.
 	dmu   gosync.Mutex
 	dirty map[string]struct{}
 	made  map[uint64]localStat
+	// plain are the disks, by their device number, where a new version goes over the old one without a swap (noSwaps), taken what
+	// came out of its place and is looked at once more (dropTaken), and left the paths whose folder a scan has to look at again
+	// (leftAside). dmu guards them.
+	plain map[uint64]bool
+	taken []takenOut
+	left  map[string]bool
+	// whenMade is madeAt. A test says it on a disk that gives no number a second time.
+	whenMade func(dir dirHandle, name string) int64
 }
 
 // perm is mode, limited to the owner for a private root.
@@ -239,6 +250,9 @@ var statEntry = statAt
 // fail, as they do on a Windows PC while another program keeps an entry to itself (D-424).
 var openEntry, removeEntry, replaceEntry, moveEntry = openFileAt, removeAt, renameAt, renameFresh
 
+// swapEntry has two entries of a directory change their names in one step (a variable like those above).
+var swapEntry = swapAt
+
 // lstat stats rel without following a final symlink; a missing path is Kind kindNone.
 func (l *localFS) lstat(rel string) (localStat, error) {
 	if rel == "" {
@@ -262,6 +276,19 @@ func (l *localFS) lstat(rel string) (localStat, error) {
 func (l *localFS) statIn(pfd dirHandle, rel string) (localStat, error) {
 	l.trace(rel)
 	return statEntry(pfd, baseOf(rel))
+}
+
+// madeAt is when the entry rel was made; 0: nobody knows, or nobody has to ask.
+func (l *localFS) madeAt(rel string) int64 {
+	pfd, err := l.openDir(parentOf(rel), false)
+	if err != nil {
+		return 0
+	}
+	defer closeDir(pfd)
+	if l.whenMade != nil {
+		return l.whenMade(pfd, baseOf(rel))
+	}
+	return madeAt(pfd, baseOf(rel))
 }
 
 // openTrace, when set, sees the path below the root of each entry that is about to be opened: on Windows, to ask what it is
@@ -382,6 +409,9 @@ func (l *localFS) replace(pfd dirHandle, tmp, rel string, check func(localStat) 
 		cleanup()
 		return localStat{}, err
 	}
+	if check != nil && l.swapsAt(rel, cur.Dev) {
+		return l.swapIn(pfd, tmp, rel, cur)
+	}
 	if l.windows && check != nil && cur.Kind == kindNone {
 		// Nothing stood there, and what came since is left alone: of two names that the disk folds into
 		// one, written at the same time, the second must not take the first one's place (D-423).
@@ -486,7 +516,7 @@ func gitLock(pfd dirHandle, rel string) (unlock func(), err error) {
 	if !gitLocked(rel) {
 		return func() {}, nil
 	}
-	if unlock, err = makeLock(pfd, baseOf(rel)+".lock"); err != nil {
+	if unlock, err = takeGitLock(pfd, baseOf(rel)+".lock"); err != nil {
 		return nil, &os.PathError{Op: "lock", Path: rel, Err: err}
 	}
 	return unlock, nil
@@ -513,8 +543,12 @@ func (l *localFS) removeSame(rel string, old localStat) error {
 		return err
 	}
 	defer unlock()
-	if cur, err := statAt(pfd, baseOf(rel)); err != nil || !unchanged(cur, old) {
+	cur, err := statAt(pfd, baseOf(rel))
+	if err != nil || !unchanged(cur, old) {
 		return errLocalChanged
+	}
+	if l.swapsAt(rel, cur.Dev) {
+		return l.takeOut(pfd, rel, cur)
 	}
 	return l.remove(rel, false)
 }

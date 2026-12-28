@@ -421,7 +421,7 @@ device, which means neither (files-api.md §10.3).
 ### 7.6 DeviceRuntimeStatus
 
 `{ "sync": { "state": SyncState (config.md §3), "namespaces": [ { "namespace", "appliedSeq": int, "pendingUploads": int,
-"pendingDownloads": int, "lastError": ErrorBody|null, "waiting"?: SyncWaiting, "state"?: SyncState, "lastSyncAt"?: int,
+"pendingDownloads": int, "lastError": ErrorBody|null, "waiting"?: SyncWaiting, "state"?: SyncState, "lastSyncAt"?: int, "projects"?: [path],
 and the fields of SyncDetails (config.md §3) } ], "guards": [LocalGuard] }, "agents": [AgentAuthStatus], "diskFreeBytes":
 int|null, "uptimeS": int, "warnings": [Warning] }`. `warnings` are the device's current warnings (files-api.md §3.2 codes,
 §4 shape); `GET /v1/status` shows them. While a device makes its first copy of a space, as a computer that just joined
@@ -433,6 +433,11 @@ device of before that rule: its `idle` proves nothing. `sync.state` is the first
 config.md §3. A report stays 1 KiB under `eventPayloadMaxBytes`: a device leaves out `problems` before anything else, then
 `warnings`, and `problemCount` stays. The times are on the router's clock: a device whose own clock is off moves them by
 whole minutes, but for `waiting.until`, which the router had told it.
+
+`projects` are the projects that a server has, sorted (server-projects.md §6). Absent: it has the whole linked folder, as
+every computer does. Empty: it has none yet. A device never leaves it out for want of room. The router keeps it in the
+device's row and not with the socket, and a report with another list is stored at once. A space that a report does not
+name keeps its list.
 
 **When a report goes out** (D-683). Within `deviceStatusMinIntervalMs` after a change of anything but a count: a state, an
 error, a pause, a problem, a held delete, a warning, a sign-in, and also a folder that is level again at another
@@ -798,7 +803,9 @@ and no log line carries an update's content. Device reasons: `router_not_ready` 
   detector become `[redacted:<detector>]`, and exact occurrences of the device's own secrets become their
   `@@LF_SECRET:<8 hex>@@` token (state.md §15.1). Redaction runs before `contentHash` is computed. A session's title
   leaves the device redacted in the same way (§7.5, `session.state`), and what stands in it beside a secret name goes
-  too, as in an older session (state.md §13.3): it is often the first words that the owner typed.
+  too, as in an older session (state.md §13.3): it is often the first words that the owner typed. A title is cut
+  (agents.md §3.5), so its end goes too when a secret of the device can begin with it, from `titleSecretMinBytes` on
+  (D-1134).
 
 ### 8.8 Acks, ordering and backpressure
 

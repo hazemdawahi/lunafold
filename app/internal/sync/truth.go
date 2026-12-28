@@ -563,7 +563,7 @@ func (e *engine) lookPaused(ctx context.Context) {
 	case err != nil || e.shifted():
 		e.rescanAt = now.Add(contract.ReconnectMaxMs * time.Millisecond)
 		e.log.Warn("looking at a paused folder", "err", err)
-	case out.full && out.rootSeen && out.rootLen == 0 && e.meta.HadFiles && !e.forceGuard:
+	case out.full && e.suddenlyEmpty(out) && e.mine() == nil:
 		e.rootIssue = "empty"
 	default:
 		e.noteWaiting(out, dirty)
@@ -573,6 +573,9 @@ func (e *engine) lookPaused(ctx context.Context) {
 
 // seenPaused are the changes that diff would make of out, by path and kind only. A folder that is gone stands for what was in it.
 func (e *engine) seenPaused(out *scanOut) (list []change) {
+	if e.mine() != nil && e.suddenlyEmpty(out) {
+		return nil // all of it comes again after the pause (fillAgain)
+	}
 	for p, it := range out.items {
 		r := e.recs[p]
 		if it.unstable || e.reviewHeld(p) || out.leftAlone(p) || r.left() && it.st.Kind == kindDir && it.st.Ino == r.Local.Ino {

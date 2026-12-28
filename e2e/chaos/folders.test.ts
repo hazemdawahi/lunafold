@@ -12,7 +12,7 @@ import { scenarioGate } from "../src/use-stack.ts";
 import { sleep, waitFor } from "../src/wait.ts";
 import { DEFAULTS } from "../../contracts/ts/src/index.ts";
 import { MiB } from "./lib/files-big.ts";
-import { bytesOf, converged, entryAt, laptopSpace, local, machineOnline, readAt, removeAt, warnings, world, writeAt, type World } from "./lib/files-world.ts";
+import { bytesOf, converged, entryAt, laptopSpace, local, readAt, removeAt, sides, warnings, writeAt, type World } from "./lib/files-world.ts";
 import { useNetworkRig } from "./lib/network-stack.ts";
 
 const env = harnessEnv();
@@ -46,11 +46,10 @@ describe.skipIf(gate.binaries === null)("folder deletes against what the deletin
     return kept;
   }
 
-  it("the machine runs and follows the laptop", async () => {
-    w = world(rig().stack);
-    await step("the machine is online", "local provider, runner", () => machineOnline(w));
+  it("the other side runs and follows the laptop", async () => {
+    w = await step("the other side is online", "local provider, runner; a second daemon", () => sides(rig().stack));
     writeAt(w.laptopRoot, "seed.txt", "seed\n");
-    await step("a laptop file reaches the router and the machine", "A1 on both devices", () => converged(w, "seed", (t) => t.has("seed.txt")));
+    await step("a laptop file reaches the router and the other side", "A1 on both devices", () => converged(w, "seed", (t) => t.has("seed.txt")));
   });
 
   it("C7 a folder delete against a new file inside it: the new file stays", async () => {
@@ -91,7 +90,7 @@ describe.skipIf(gate.binaries === null)("folder deletes against what the deletin
     const tree = await converged(w, "c7 after the delete", (t) => t.has("c7-big.bin") && !t.has("c7/a.md"), 180_000);
     expect([...tree.keys()].filter((p) => p.startsWith("c7/")), "what is left of c7 on three sides").toEqual(["c7/new.md"]);
     expect(readAt(w.laptopRoot, "c7/new.md")?.toString(), "the laptop has the phone's file").toBe("from the phone\n");
-    expect(readAt(w.machineRoot, "c7/new.md")?.toString(), "the machine has the phone's file").toBe("from the phone\n");
+    expect(readAt(w.other.root, "c7/new.md")?.toString(), "the other side has the phone's file").toBe("from the phone\n");
     expect(await toldAboutKept("c7", "newer"), "the owner is told what the delete kept").toEqual(["c7/new.md"]);
     removeAt(w.laptopRoot, "c7-big.bin");
     await converged(w, "c7 cleaned up", (t) => !t.has("c7-big.bin"));
@@ -135,9 +134,9 @@ describe.skipIf(gate.binaries === null)("folder deletes against what the deletin
       ),
     );
     expect(await entryAt(w, "pkg/dist/app.js"), "the router keeps what the laptop does not sync").not.toBeNull();
-    await waitFor("the machine dropped pkg/a.txt", () => (existsSync(local(w.machineRoot, "pkg/a.txt")) ? undefined : true), { timeoutMs: 60_000 });
-    expect(readAt(w.machineRoot, "pkg/dist/app.js")?.toString(), "the machine keeps its file").toBe("built\n");
-    expect(readAt(w.machineRoot, "c8-unrelated.txt")?.toString()).toBe("unrelated\n");
+    await waitFor("the other side dropped pkg/a.txt", () => (existsSync(local(w.other.root, "pkg/a.txt")) ? undefined : true), { timeoutMs: 60_000 });
+    expect(readAt(w.other.root, "pkg/dist/app.js")?.toString(), "the other side keeps its file").toBe("built\n");
+    expect(readAt(w.other.root, "c8-unrelated.txt")?.toString()).toBe("unrelated\n");
     // The folder is back on the laptop, empty: it could not be deleted everywhere, and the owner is told why.
     await waitFor("pkg is back on the laptop", () => (existsSync(local(w.laptopRoot, "pkg")) ? true : undefined), { timeoutMs: 60_000 });
     expect(readdirSync(local(w.laptopRoot, "pkg")), "the laptop's pkg").toEqual([]);

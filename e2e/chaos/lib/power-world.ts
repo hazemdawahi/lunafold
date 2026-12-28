@@ -47,16 +47,20 @@ export interface Summary {
   switchAtTurnEnd?: boolean;
 }
 
-export interface World {
+/** The devices of a stack, and the phone. */
+export interface Devices {
   s: Stack;
   laptop: Laptop;
   runner: Runner;
   provider: LocalProviderServer;
   phone: Phone;
-  v: Viewer;
   laptopId: string;
   machineId: string;
   machineRoot: string;
+}
+
+export interface World extends Devices {
+  v: Viewer;
 }
 
 export async function makeWorld(s: Stack): Promise<World> {
@@ -88,12 +92,12 @@ export async function storedConversation(w: World, sid: string): Promise<{ size:
   return r.status === 404 ? null : (r.body.entry ?? r.body);
 }
 
-export async function presence(w: World, deviceId: string): Promise<string | undefined> {
+export async function presence(w: Devices, deviceId: string): Promise<string | undefined> {
   return (await w.phone.devices()).find((d) => d.deviceId === deviceId)?.presence as string | undefined;
 }
 
 /** The machine runs and is online (it syncs every space even without a session). */
-export async function machineUp(w: World): Promise<void> {
+export async function machineUp(w: Devices): Promise<void> {
   if ((await presence(w, w.machineId)) === "online") return;
   await w.phone.machineAction("start", {}, [200, 202, 409]);
   await waitFor(
@@ -292,7 +296,7 @@ export async function routerUnder(phone: Phone, ns: string, dir: string): Promis
 }
 
 /** Waits until the laptop, the machine and the router hold the same files under `dir`; returns them. */
-export async function sameUnder(w: World, dir: string, timeoutMs = SYNC_MS): Promise<Map<string, string>> {
+export async function sameUnder(w: Devices, dir: string, timeoutMs = SYNC_MS): Promise<Map<string, string>> {
   return waitFor(
     `${dir}: the same files on the laptop, the machine and the router`,
     async (seen) => {

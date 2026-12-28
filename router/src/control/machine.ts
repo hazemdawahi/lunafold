@@ -233,6 +233,8 @@ export class Machine {
     const r = this.load(at);
     const times = [r.retryAt, r.startDeadline, r.drain?.deadline ?? null, setup].filter((t): t is number => t !== null);
     if (r.state === "ready" || r.state === "draining" || r.state === "stopping") times.push(at + DEFAULTS.presenceCheckIntervalMs);
+    // Taken for lost, and heard again on the connection it never lost: `tick` makes it ready.
+    if ((r.state === "stopped" || r.state === "failed") && this.host.runnerSeen(at)) times.push(at + DEFAULTS.presenceCheckIntervalMs);
     return times.length === 0 ? null : Math.min(...times);
   }
 

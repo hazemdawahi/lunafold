@@ -85,7 +85,8 @@
         "mainProjectId": { "anyOf": [ { "$ref": "common.json#/$defs/ProjectId" }, { "type": "null" } ], "description": "a worktree's repository; null for every other kind, and while that repository is not in the list" },
         "parentProjectId": { "anyOf": [ { "$ref": "common.json#/$defs/ProjectId" }, { "type": "null" } ], "description": "the innermost project around it other than the linked folder's own" },
         "state": { "enum": ["present", "missing"], "description": "missing: its folder is gone, and a session that is not archived belongs to it" },
-        "lastActivityAt": { "type": ["integer", "null"], "minimum": 0, "description": "the newest lastActivityAt of its sessions, archived ones too, when the list was made; null with none" }
+        "lastActivityAt": { "type": ["integer", "null"], "minimum": 0, "description": "the newest lastActivityAt of its sessions, archived ones too, when the list was made; null with none" },
+        "servers": { "type": "array", "uniqueItems": true, "items": { "$ref": "common.json#/$defs/DeviceId" }, "description": "the servers that have this project or a part of it (server-projects.md §6); absent in the answer to a server" }
       },
       "allOf": [
         { "if": { "properties": { "kind": { "const": "worktree" } } }, "else": { "properties": { "mainProjectId": { "type": "null" } } } },

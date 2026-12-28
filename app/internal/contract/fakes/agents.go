@@ -88,6 +88,9 @@ func (s *Syncer) OnHead(ns string, seq int64) {
 	s.heads[ns] = max(s.heads[ns], seq)
 }
 
+// Use returns at once: this device has everything.
+func (s *Syncer) Use(ctx context.Context, _, _ string) error { return ctx.Err() }
+
 // Flush returns FlushSeqs[ns] and records first.
 func (s *Syncer) Flush(_ context.Context, ns string, first ...string) (int64, error) {
 	s.mu.Lock()

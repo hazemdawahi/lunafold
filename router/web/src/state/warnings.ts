@@ -106,6 +106,7 @@ export const WARNING_PLACES: Record<WarningCode, Place> = {
   trees_not_persistent: machine(),
   start_key_failed: machine(),
   values_not_written: machine(),
+  stays_on_server: machine(),
 
   config_files_skipped: machine("tools"),
   setup_held: machine("tools"),

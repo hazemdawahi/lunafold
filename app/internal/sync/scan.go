@@ -70,6 +70,7 @@ type scanOut struct {
 	late     []*localItem          // what is recorded after the upload (diff)
 	kept     []string              // the kept folders that the walk met (settleKept)
 	never    []contract.UnsentFile // what does not sync for its name or its size, and the folders of database servers
+	strays   []*stray              // what is no part of a server's projects (beside)
 	rootSeen bool
 	rootLen  int
 	git      *gitIndexes // on a Windows PC
@@ -109,6 +110,13 @@ func (o *scanOut) covers(p string) bool {
 			return true
 		}
 	}
+}
+
+// passedBy reports whether p is a folder that the scan saw in the one above it and did not go into, since the records know it
+// (walk): that says nothing of what is in it, nor whether anybody may look (holdBack).
+func (o *scanOut) passedBy(p string) bool {
+	it := o.items[p]
+	return it != nil && it.st.Kind == kindDir && !o.dirs[p] && !o.trees[p] && !o.unseen[p]
 }
 
 // leftAlone reports whether p is in, or above, a folder that the scan leaves alone.
@@ -196,10 +204,14 @@ func (e *engine) look(full bool, dirs []string) (*scanOut, error) {
 	if full {
 		e.refreshRules()
 		e.clearWarn(contract.WarnInvalidName, "")
-		e.retryUnsafe()
+		if !e.quiet {
+			e.retryUnsafe()
+			e.retryShut()
+		}
 		if err := e.walk("", "", e.rootFrame(), true, out); err != nil {
 			return nil, err
 		}
+		e.lookedAtAll()
 	} else {
 		for _, d := range dirs {
 			pf, ex := e.upRules.frame(parentOf(d))
@@ -230,6 +242,7 @@ func (e *engine) look(full bool, dirs []string) (*scanOut, error) {
 	}
 	e.findMoved(out)
 	e.settleKept(out)
+	e.keepUsedMoves(out)
 	e.takeRules(out.moved)
 	if e.fs.windows {
 		e.comesAlong(out)
@@ -336,6 +349,9 @@ func (e *engine) walk(dir, dirName string, parent *frame, recursive bool, out *s
 	}
 	defer closeDir(fd)
 	names, kinds, err := e.fs.list(fd)
+	if err == nil && e.settleAsides(fd, dir, dirName, names) {
+		names, kinds, err = e.fs.list(fd)
+	}
 	if err != nil {
 		if dir != "" && !e.fs.windows && errors.Is(err, fs.ErrPermission) {
 			e.leaveShut(dir, out)
@@ -459,6 +475,9 @@ func (e *engine) walk(dir, dirName string, parent *frame, recursive bool, out *s
 			continue
 		}
 		it := &localItem{path: p, name: rel, st: st, override: d.override}
+		if e.leaveLink(it, out) || e.isStray(it, fr, out) {
+			continue
+		}
 		switch st.Kind {
 		case kindDir:
 			rec := e.recs[p]
@@ -666,6 +685,9 @@ func (e *engine) notSyncable(p string, due bool) {
 // writing and renaming it: one last modified before this syncer was made. This process's own temps
 // are newer (agent state) or exist only while a download runs, never during a scan.
 func (e *engine) dropStaleTemp(fd dirHandle, name, rel string, st localStat) {
+	if isAside(name) || e.dropDeadLock(fd, name, rel, st) {
+		return // settleAsides has the first
+	}
 	if !strings.HasPrefix(name, tmpPrefix) || st.Kind == kindDir || st.MtimeNs >= e.s.born.UnixNano() {
 		return
 	}
@@ -799,21 +821,26 @@ func (e *engine) holdBack(out *scanOut) {
 		clear(e.heldUp)
 	}
 	for p := range e.inUse {
-		if it := out.items[p]; out.covers(p) && (it == nil || !it.held) {
+		if it := out.items[p]; out.covers(p) && !out.passedBy(p) && (it == nil || !it.held) {
 			delete(e.inUse, p)
 			e.ownWent(p)
 			e.notSyncable(p, false) // it could not be looked at (walk)
 			free()
 		}
 	}
+	opened := false
 	for dir := range e.shut {
-		if out.covers(dir) && !out.unseen[dir] {
+		if out.covers(dir) && !out.unseen[dir] && !out.passedBy(dir) {
 			delete(e.shut, dir)
 			if e.warnRule(contract.WarnInvalidName, dir) == ruleUnreadable {
 				e.dropWarn(contract.WarnInvalidName, dir)
 			}
 			free()
+			opened = true
 		}
+	}
+	if opened {
+		e.retryShut()
 	}
 	for p, it := range out.items {
 		switch {

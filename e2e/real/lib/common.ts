@@ -64,6 +64,14 @@ export function install(folder: "e2e" | "router"): void {
   execFileSync(process.platform === "win32" ? "npm.cmd" : "npm", ["ci"], { cwd: join(REPO_ROOT, folder), stdio: "inherit", shell: process.platform === "win32" });
 }
 
+/**
+ * Ends a run that needs a session which Lunafold starts and shows itself. There are none, unless the hub, this computer and
+ * the servers all run with this variable, and then the script gets it too (contracts/config.md §3).
+ */
+export function needsOwnSessions(what: string): void {
+  if (process.env.LUNAFOLD_SESSIONS !== "on") throw new Stopped(`${what} needs a session that Lunafold runs itself, and this Lunafold runs none. There is nothing to test here`);
+}
+
 /** The one folder that Lunafold links on this computer, and the hub's address. */
 export function linkedFolder(): { path: string; hub: string } {
   const file = join(homedir(), ".lunafold", "config.json");

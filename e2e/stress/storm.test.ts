@@ -15,31 +15,26 @@
 //   LUNAFOLD_STORM_SEED      the seed (the fixed one of `make chaos` by default)
 //   LUNAFOLD_STORM_ROUNDS    rounds, each with everything healed and checked at its end (1)
 //   LUNAFOLD_STORM_ROUND_S   how long work and faults last in a round (60)
-import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
-import { createHash } from "node:crypto";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterAll, it } from "vitest";
-import { contentIdOf } from "../../contracts/ts/src/files-service.ts";
 import { busyProgram } from "../chaos/lib/busy-program.ts";
 import { groupsOf, killLaptop, signalGroups } from "../chaos/lib/power-faults.ts";
 import { machineUp, makeWorld, summary, type World } from "../chaos/lib/power-world.ts";
 import { startProxy, type FaultProxy } from "../chaos/lib/proxy.ts";
 import { epochsWithTwoRunners } from "../chaos/lib/sessions-checks.ts";
 import { harnessEnv } from "../src/paths.ts";
-import type { CanonicalEvent, Entry } from "../src/phone.ts";
-import { findTranscript, localTree, messageCopies, renderMap, sameTree } from "../src/scenario.ts";
+import type { CanonicalEvent } from "../src/phone.ts";
+import { findTranscript, messageCopies, renderMap } from "../src/scenario.ts";
 import { startStack } from "../src/stack.ts";
 import { scenarioGate, useStack } from "../src/use-stack.ts";
 import { sleep, waitFor } from "../src/wait.ts";
+import { equalSides, Kept, Written } from "./lib/files.ts";
+import { again, between, COMPUTER, EQUAL_MS, faultsOf, Finds, frozen, holds, HUB, network, NETWORK, planOf, REST_MS, ROUND_S, ROUNDS, seedOr, SERVER, streams, strikeAll, type Fault, type Lane } from "./lib/storm.ts";
 
 const env = harnessEnv();
 const gate = await scenarioGate(env);
-const SEED = Number(process.env.LUNAFOLD_STORM_SEED ?? 1);
-const ROUNDS = Number(process.env.LUNAFOLD_STORM_ROUNDS ?? 1);
-const ROUND_S = Number(process.env.LUNAFOLD_STORM_ROUND_S ?? 60);
-/** Everything healed: leases run out, machines start, waiting messages run. Then the last files travel. */
-const REST_MS = 240_000;
-const EQUAL_MS = 120_000;
+const SEED = seedOr(1);
 /** The mode each session is picked into, and how much each mode allows. */
 const PICKED = ["default", "acceptEdits", "plan", "default"];
 const ALLOWS = ["plan", "default", "acceptEdits", "auto", "bypassPermissions"];
@@ -54,53 +49,16 @@ const TOGETHER_MS = WRITES_ON_MS + 1_000;
 /** With less than this in a minute there was no storm, and nothing was shown. Only the fixed round always cuts a reply. */
 const LEAST = { "messages that ran": 12, beats: 120, moves: 1, "replies cut": SEED === 1 ? 1 : 0 };
 
-// ---- Chance, by the seed ----
-
-/** Numbers from 0 to 1, the same ones for the same seed and name (mulberry32). */
-function stream(name: string): () => number {
-  let a = createHash("sha256").update(`${SEED} ${name}`).digest().readUInt32LE();
-  return () => {
-    a = (a + 0x6d2b79f5) >>> 0;
-    let t = Math.imul(a ^ (a >>> 15), a | 1);
-    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-  };
-}
-const between = (r: () => number, lo: number, hi: number) => lo + r() * (hi - lo);
-const pick = <T>(r: () => number, xs: readonly T[]): T => xs[Math.floor(r() * xs.length)] as T;
-
-/** One fault: when it falls and how long it holds, in seconds after the round began, and which session or half it is about. */
-interface Fault {
-  at: number;
-  lane: string;
-  what: string;
-  hold: number;
-  session: number;
-}
-
-/** What can happen to each part, one thing at a time: the gaps between two, and how long each holds. */
-const LANES: Record<string, { gap: [number, number]; kinds: Record<string, [number, number]> }> = {
-  laptop: { gap: [6, 30], kinds: { kill: [0.2, 15], freeze: [1, 75], sleep: [2, 60] } },
-  server: { gap: [6, 30], kinds: { kill: [0.2, 15], freeze: [1, 75] } },
-  hub: { gap: [15, 45], kinds: { kill: [0, 12] } },
-  "laptop's network": { gap: [5, 30], kinds: { reset: [0, 0], "half open": [0, 0], partition: [1, 70], slow: [1, 25], stall: [1, 25], lossy: [1, 25] } },
-  "server's network": { gap: [5, 30], kinds: { reset: [0, 0], "half open": [0, 0], partition: [1, 70], slow: [1, 25], stall: [1, 25], lossy: [1, 25] } },
+const stream = streams(SEED);
+/** What can happen to each part. A pick moves a session, now or at the end of its reply. */
+const LANES: Record<string, Lane> = {
+  laptop: COMPUTER,
+  server: SERVER,
+  hub: HUB,
+  "laptop's network": NETWORK,
+  "server's network": NETWORK,
   move: { gap: [2, 9], kinds: { "to the laptop, now": [0, 0], "to the server, now": [0, 0], "to the laptop, at the end": [0, 0], "to the server, at the end": [0, 0] } },
 };
-
-function faultsOf(round: number): Fault[] {
-  return Object.entries(LANES).flatMap(([lane, { gap, kinds }]) => {
-    const r = stream(`round ${round} ${lane}`);
-    const list: Fault[] = [];
-    for (let at = between(r, 2, gap[1]); at < ROUND_S; ) {
-      const what = pick(r, Object.keys(kinds));
-      const hold = between(r, ...(kinds[what] as [number, number]));
-      list.push({ at, lane, what, hold, session: Math.floor(r() * PICKED.length) });
-      at += hold + between(r, ...gap);
-    }
-    return list;
-  }).sort((a, b) => a.at - b.at);
-}
 
 // ---- What was written ----
 
@@ -115,8 +73,6 @@ interface Beat {
   i: number;
   what: "start" | "wrote" | "late" | "cut" | "done";
 }
-
-const idOf = (text: string) => contentIdOf([{ sha256: createHash("sha256").update(text).digest("hex"), size: Buffer.byteLength(text) }]);
 
 let proxies: { laptop: FaultProxy; server: FaultProxy } | null = null;
 afterAll(async () => {
@@ -142,11 +98,7 @@ it.skipIf(stack === null)(`the storm, seed ${SEED}`, { timeout: 120_000 + ROUNDS
   const beacon = join(s.runDir, "beats.log");
   const beats = (): Beat[] => (existsSync(beacon) ? readFileSync(beacon, "utf8").split("\n").filter((l) => l !== "").map((l) => JSON.parse(l) as Beat) : []);
   const say = (text: string) => console.info(`[storm] ${text}`);
-  const again = `cd e2e && LUNAFOLD_STORM_SEED=${SEED} LUNAFOLD_STORM_ROUNDS=${ROUNDS} LUNAFOLD_STORM_ROUND_S=${ROUND_S} npm run test:chaos -- stress/storm.test.ts`;
-  /** What must not be, and what is worth a line. */
-  const broken: string[] = [];
-  const notes = new Map<string, string[]>();
-  const noted = (what: string, which: string) => void notes.set(what, [...(notes.get(what) ?? []), which]);
+  const finds = new Finds();
 
   // ---- The start: a project on every side, and four sessions in it, two on each side ----
   mkdirSync(join(space, "proj"), { recursive: true });
@@ -163,83 +115,25 @@ it.skipIf(stack === null)(`the storm, seed ${SEED}`, { timeout: 120_000 + ROUNDS
   }));
   const name = (sid: string) => `session ${sids.indexOf(sid)}`;
 
-  /** The last text of each file that only one writer touches (null: deleted), and of each writer of the shared ones. */
-  const own = new Map<string, string | null>();
-  const shared = new Map<string, string>();
   /** Every message that the hub took: its label, which the beacon and the conversation carry. */
   const messages = new Map<string, { sid: string; label: string }>();
 
   for (let round = 1; round <= ROUNDS; round++) {
-    const faults = faultsOf(round);
-    say(`seed ${SEED}, round ${round} of ${ROUNDS}: ${faults.map((f) => `${f.at.toFixed(0)}s ${f.lane} ${f.what}${f.lane === "move" ? ` (session ${f.session})` : f.hold > 0 ? ` for ${f.hold.toFixed(0)}s` : ""}`).join("; ")}`);
-    const t0 = Date.now();
+    const faults = faultsOf(stream, LANES, round, PICKED.length);
+    say(`seed ${SEED}, round ${round} of ${ROUNDS}: ${planOf(faults)}`);
+    finds.begin(round);
+    const { t0 } = finds;
     const on = () => Date.now() < t0 + ROUND_S * 1000;
-    const unanswered: string[] = [];
-    /** The answer may fail while the hub or a side is down. What must hold is asked at the end. */
-    const attempt = async (what: string, f: () => Promise<unknown>): Promise<boolean> => {
-      try {
-        await f();
-        return true;
-      } catch (e) {
-        unanswered.push(`${((Date.now() - t0) / 1000).toFixed(0)}s ${what}: ${String((e as Error).message).slice(0, 140)}`);
-        return false;
-      }
-    };
-    const find = (what: string) => void broken.push(`round ${round}: ${what}`);
-    let n = 0;
+    const attempt = finds.attempt.bind(finds);
+    const find = finds.find.bind(finds);
+    const noted = finds.noted.bind(finds);
 
     // ---- Work ----
     let atTheLaptop = true; // nobody types at a laptop that sleeps
     const program = busyProgram(join(space, `busy/r${round}`));
-    const person = async () => {
-      const r = stream(`round ${round} person`);
-      while (on()) {
-        await sleep(200);
-        if (!atTheLaptop) continue;
-        const dir = pick(r, ["hand", "proj/h"]);
-        const path = `${dir}/r${round}-f${Math.floor(r() * 12)}.txt`;
-        const file = join(space, path);
-        const does = r();
-        mkdirSync(join(space, dir), { recursive: true });
-        if (does < 0.12 && existsSync(file)) {
-          rmSync(file);
-          own.set(path, null);
-        } else if (does < 0.2 && existsSync(file)) {
-          const to = `${dir}/r${round}-m${n++}.txt`;
-          renameSync(file, join(space, to));
-          own.set(to, own.get(path) ?? readFileSync(join(space, to), "utf8"));
-          own.set(path, null);
-        } else {
-          const text = `${path} ${n++} ${"x".repeat(Math.floor(r() * 3000))}\n`;
-          writeFileSync(file, text);
-          own.set(path, text);
-        }
-        if (r() < 0.15) {
-          const both = `shared/r${round}-s${Math.floor(r() * 5)}.txt`;
-          const text = `person ${both} ${n++}\n`;
-          mkdirSync(join(space, "shared"), { recursive: true });
-          writeFileSync(join(space, both), text);
-          shared.set(`person ${both}`, text);
-        }
-      }
-    };
-    const phone = async () => {
-      const r = stream(`round ${round} phone`);
-      while (on()) {
-        await sleep(between(r, 800, 3_000));
-        const dir = r() < 0.6 ? "phone" : "shared";
-        const path = `${dir}/r${round}-${dir === "phone" ? `p${Math.floor(r() * 8)}` : `s${Math.floor(r() * 5)}`}.txt`;
-        const text = `phone ${path} ${n++}\n`;
-        const saved = await attempt("a save", async () => {
-          await s.dav.request("MKCOL", dir, { collection: true });
-          const res = await s.dav.put(path, text);
-          if (res.status < 200 || res.status >= 300) throw new Error(`${path}: ${res.status}`);
-        });
-        if (saved && dir === "shared") shared.set(`phone ${path}`, text);
-        else if (saved) own.set(path, text);
-        else own.delete(path); // nobody was told that it is saved
-      }
-    };
+    const written = new Written(finds, on);
+    const person = () => written.person({ name: "person", space, dirs: ["hand", "proj/h"], r: stream(`round ${round} person`), awake: () => atTheLaptop });
+    const phone = () => written.phone(s.dav, stream(`round ${round} phone`));
     const asks = async (sid: string, k: number) => {
       const r = stream(`round ${round} messages ${k}`);
       for (let i = 0; on(); i++) {
@@ -272,30 +166,6 @@ it.skipIf(stack === null)(`the storm, seed ${SEED}`, { timeout: 120_000 + ROUNDS
     };
 
     // ---- Faults ----
-    const holds = (f: Fault) => sleep(f.hold * 1000);
-    const frozen = async (f: Fault, pid: number) => {
-      const groups = groupsOf(pid);
-      signalGroups([...groups].reverse(), "SIGSTOP"); // the agents first: none writes on while its daemon stops
-      await holds(f);
-      signalGroups(groups, "SIGCONT");
-    };
-    const network = async (f: Fault, p: FaultProxy) => {
-      if (f.what === "reset") p.reset();
-      else if (f.what === "half open") p.halfOpen();
-      else if (f.what === "lossy") {
-        const r = stream(`round ${round} ${f.lane} ${f.at}`);
-        for (const end = Date.now() + f.hold * 1000; Date.now() < end; await sleep(between(r, 300, 3_000))) {
-          const half = r() < 0.5 ? 0 : 1;
-          p.reset((l) => l.id % 2 === half);
-        }
-      } else {
-        if (f.what === "partition") p.partition();
-        else if (f.what === "slow") p.slow(30_000);
-        else p.stall();
-        await holds(f);
-        p.heal();
-      }
-    };
     const strikes: Record<string, (f: Fault) => Promise<void>> = {
       laptop: async (f) => {
         if (f.what === "kill") {
@@ -333,17 +203,12 @@ it.skipIf(stack === null)(`the storm, seed ${SEED}`, { timeout: 120_000 + ROUNDS
         await s.router.start();
         await modes("the hub was killed");
       },
-      "laptop's network": (f) => network(f, lapNet),
-      "server's network": (f) => network(f, serverNet),
+      "laptop's network": (f) => network(f, lapNet, stream(`round ${round} ${f.lane} ${f.at}`)),
+      "server's network": (f) => network(f, serverNet, stream(`round ${round} ${f.lane} ${f.at}`)),
       // A pick may be refused: the server is off, the conversation is not there yet. The session stays where it is then.
       move: async (f) => void (await attempt("a pick", () => w.phone.runOn(sids[f.session] as string, f.what.includes("laptop") ? w.laptopId : w.machineId, f.what.endsWith("now") ? "now" : "turn_end", [409, 503]))),
     };
-    const lane = async (which: string) => {
-      for (const f of faults.filter((x) => x.lane === which)) {
-        await sleep(Math.max(0, t0 + f.at * 1000 - Date.now()));
-        await strikes[which]!(f);
-      }
-    };
+    const lane = (which: string) => strikeAll(t0, faults.filter((x) => x.lane === which), strikes[which]!);
     const looking = looks();
     await Promise.all([person(), phone(), ...sids.map(asks), ...Object.keys(LANES).map(lane)]);
 
@@ -372,60 +237,19 @@ it.skipIf(stack === null)(`the storm, seed ${SEED}`, { timeout: 120_000 + ROUNDS
     await looking;
 
     // ---- All sides are equal ----
-    let hub = new Map<string, Entry>();
-    let differs = "";
-    const names = (x: Iterable<string>) => [...x].sort().join("\n");
-    for (const end = Date.now() + EQUAL_MS; ; await sleep(2_000)) {
-      try {
-        hub = await w.phone.tree(ns);
-        const [l, m] = [localTree(space), localTree(w.machineRoot)];
-        const few = (from: Iterable<string>, not: { has(k: string): boolean }) => [...from].filter((k) => !not.has(k)).slice(0, 4);
-        differs = sameTree(l, m) && names(hub.keys()) === names(l.keys()) ? "" : JSON.stringify({
-          laptopNotHub: few(l.keys(), hub), hubNotLaptop: few(hub.keys(), l), serverNotHub: few(m.keys(), hub), hubNotServer: few(hub.keys(), m),
-          otherBytes: [...l].filter(([k, v]) => m.has(k) && m.get(k) !== v).map(([k]) => k).slice(0, 4),
-        });
-      } catch (e) {
-        differs = String(e).slice(0, 200); // a file went away under the walk
-      }
-      if (differs === "" || Date.now() > end) break;
-    }
+    const { hub, differs } = await equalSides(w.phone, ns, { name: "laptop", root: space }, { name: "server", root: w.machineRoot }, EQUAL_MS);
     const equalS = since();
     if (differs !== "") find(`the sides differ ${equalS}: ${differs}`);
 
     // ---- Every byte is somewhere: at its path, in a copy, or in the file's history ----
-    const contents = new Map([...hub].flatMap(([p, e]) => (typeof e.contentId === "string" ? [[p, e.contentId] as const] : [])));
-    const anywhere = new Set(contents.values());
-    const inHistory = async (path: string, id: string): Promise<boolean> => {
-      for (let before = ""; ; ) {
-        const r = await w.phone.web<{ versions: { entry: { contentId?: string } | null }[]; nextBeforeSeq?: number | null }>("GET", `/v1/ns/${ns}/history?path=${encodeURIComponent(path)}&limit=100${before}`, undefined, [404]);
-        if (r.status === 404) return false;
-        if (r.body.versions.some((v) => v.entry?.contentId === id)) return true;
-        if (r.body.nextBeforeSeq == null) return false;
-        before = `&beforeSeq=${r.body.nextBeforeSeq}`;
-      }
-    };
-    const kept = async (path: string, text: string, who: string): Promise<void> => {
-      const id = await idOf(text);
-      if (contents.get(path) === id) return;
-      if (anywhere.has(id)) noted("in a copy", path);
-      else if (await inHistory(path, id)) noted("in the history", path);
-      else find(`${path}: the last text of ${who} is nowhere (${text.slice(0, 40).trim()})`);
-    };
+    const kept = new Kept(w.phone, ns, hub, finds);
+    await kept.all(written, round);
     const mine = beats().filter((b) => b.label.startsWith(`r${round}s`));
     const side = (b: Beat) => (b.cwd.startsWith(w.machineRoot) ? "server" : "laptop");
-    for (const [path, text] of own) {
-      if (!path.includes(`/r${round}-`)) continue;
-      if (text !== null) await kept(path, text, "its only writer");
-      else if (contents.has(path)) noted("a delete undone", path);
-    }
-    for (const [key, text] of shared) {
-      const [who = "", path = ""] = key.split(" ");
-      if (path.startsWith(`shared/r${round}-`)) await kept(path, text, `the ${who}`);
-    }
     for (const b of mine) {
       if (b.what !== "wrote" && b.what !== "late") continue;
       const file = `${b.what === "late" ? "l" : "t"}${String(b.i).padStart(3, "0")}.md`;
-      await kept(`proj/work/${b.label}/${file}`, `${b.label} ${file}`, `the agent on the ${side(b)}`);
+      await kept.one(`proj/work/${b.label}/${file}`, `${b.label} ${file}`, `the agent on the ${side(b)}`);
     }
 
     // ---- The agents: who worked when, in which mode ----
@@ -511,9 +335,9 @@ it.skipIf(stack === null)(`the storm, seed ${SEED}`, { timeout: 120_000 + ROUNDS
     for (const [what, least] of Object.entries(LEAST)) {
       if (had[what as keyof typeof had] < (least * ROUND_S) / 60) find(`this was no storm: only ${had[what as keyof typeof had]} ${what}`);
     }
-    say(`round ${round}: ${[...messages.values()].filter((m) => m.label.startsWith(`r${round}s`)).length} messages, ${Object.entries(had).map(([what, k]) => `${k} ${what}`).join(", ")}, ${sentAgain} sent again; at rest ${restS}, equal ${equalS}; ${broken.length} broken`);
-    for (const [what, list] of notes) say(`  ${what}: ${list.length}, such as ${list.slice(0, 5).join("; ")}`);
-    if (unanswered.length > 0) say(`  no answer to ${unanswered.length}: ${unanswered.slice(0, 8).join("; ")}`);
+    say(`round ${round}: ${[...messages.values()].filter((m) => m.label.startsWith(`r${round}s`)).length} messages, ${Object.entries(had).map(([what, k]) => `${k} ${what}`).join(", ")}, ${sentAgain} sent again; at rest ${restS}, equal ${equalS}; ${finds.broken.length} broken`);
+    for (const line of finds.lines()) say(line);
   }
-  if (broken.length > 0) throw new Error(`the storm with seed ${SEED} broke ${broken.length} promises:\n- ${broken.join("\n- ")}\nRun it again: ${again}`);
+  const { broken } = finds;
+  if (broken.length > 0) throw new Error(`the storm with seed ${SEED} broke ${broken.length} promises:\n- ${broken.join("\n- ")}\nRun it again: ${again(SEED, "stress/storm.test.ts")}`);
 });

@@ -117,15 +117,17 @@ node e2e/real/sleep.ts --auto --yes
 
 It asks for the app password, and for your Mac's password, because only an administrator can set the Mac's alarm.
 
-In the evening, run this one. Start a long reply in the test folder, close the lid, and open it in the morning:
+One night is about a session that Lunafold runs itself, which it does only for tests: with `LUNAFOLD_SESSIONS=on` at the
+hub, on your machines and for this script. Without it the script says so and ends. Start a long reply in the test
+folder, close the lid, and open it in the morning:
 
 ```sh
-node e2e/real/sleep.ts --night --yes
+LUNAFOLD_SESSIONS=on node e2e/real/sleep.ts --night --yes
 ```
 
-**Time.** 3 hours and 35 minutes, and one night.
+**Time.** 3 hours and 35 minutes, and with those sessions one night.
 
-**It holds when** both say `HOLDS`: after each wake, the Mac and the hub soon had the same, newest files. After the
+**It holds when** each says `HOLDS`: after each wake, the Mac and the hub soon had the same, newest files. After the
 night, also look at the reply in the web app. It went on or ended once, and no part of it is there twice.
 
 **Clean up.** Type yes at the end. If a run was broken, look at the folder `lunafold-sleep-test` first, then delete it.
@@ -138,7 +140,7 @@ After the last run, delete the app password where you made it.
 
 **You need** a laptop with systemd and `rtcwake`, which most distributions have, and an app password as in run 2.
 
-**Run it** with the same two commands as in run 2. The first one asks for your password through `sudo`.
+**Run it** with the same commands as in run 2. The first one asks for your password through `sudo`.
 
 **The time, the answer and the clean up** are the same as in run 2.
 
@@ -155,17 +157,17 @@ each time.
 node e2e/real/sleep.ts --yes
 ```
 
-In the evening, add `--night`, as in run 2.
+For the night of run 2, set `$env:LUNAFOLD_SESSIONS = "on"` first and add `--night`.
 
-**Time.** About 45 minutes beside the laptop, and one night.
+**Time.** About 45 minutes beside the laptop, and with `--night` one night.
 
 **The answer and the clean up** are the same as in run 2. This command also works on a Mac and on Linux, if you want to
 close the lid with your own hands.
 
 ## 5. A training on a server with a GPU
 
-**Promise.** A training goes on, whatever happens around it: a closed lid, a session that moves, an agent that is
-stopped, an update.
+**Promise.** A training that you started with `lunafold run` goes on, whatever happens around it: a closed lid, a lost
+network, a closed window, a second command, an update.
 
 **You need**
 
@@ -181,7 +183,7 @@ For a first try, any server without a card is enough. Then add `--minutes 30`.
 node e2e/real/training.ts --yes
 ```
 
-It tells you what to say to the agent on the server, and lists five things to do while the training runs. The training
+It tells you the command that starts the training on the server, and lists five things to do while it runs. The training
 is pretended: it writes a line every 3 seconds, and a file of 8 MB every 10 minutes.
 
 **Time.** 3 hours, and about 10 minutes of your own.
@@ -194,7 +196,9 @@ can go on costing money for its disk.
 
 ## 6. An iPhone
 
-**Promise.** A question of the agent rings once, and your answer counts once.
+**Promise.** A question of the agent rings once, and your answer counts once. Only a session that Lunafold runs itself
+asks a phone, so this run needs a hub, a computer and a server with `LUNAFOLD_SESSIONS=on`. Without it the script says
+so and ends.
 
 **You need**
 
@@ -205,7 +209,7 @@ can go on costing money for its disk.
 **Run it** on the computer, with the phone in your hand:
 
 ```sh
-node e2e/real/phone.ts --yes
+LUNAFOLD_SESSIONS=on node e2e/real/phone.ts --yes
 ```
 
 Three times the agent asks you in a bad moment. You walk out of your Wi-Fi, the phone is in flight mode, or it is

@@ -289,7 +289,8 @@ func (e *engine) ownVersion(p string) (own, override bool, err error) {
 // device: a rule excludes it (under a conflict-copy name even a built-in default would not), it is
 // a Claude settings file that holds a secret or does not parse (state.md §10.3), or it is a folder
 // with such a file inside, or with an entry the never-synced list or the ignore files exclude. Only
-// the built-in defaults, which match a name at any depth, still hold inside a renamed folder.
+// the built-in defaults, which match a name at any depth, still hold inside a renamed folder, and so
+// does what never syncs inside a .git (§12.1) when that .git keeps its name.
 func (e *engine) keptLocal(p, local string, kind fileKind) bool {
 	if e.sideRules(p).decide(p, kind == kindDir).excluded {
 		return true
@@ -298,12 +299,14 @@ func (e *engine) keptLocal(p, local string, kind fileKind) bool {
 	case kindFile:
 		return e.settingsSecret(p, local)
 	case kindDir:
-		return e.keptInside(p, local)
+		_, _, git := gitDirOf(p)
+		return e.keptInside(p, local, git)
 	}
 	return false
 }
 
-func (e *engine) keptInside(dir, local string) bool {
+// keptInside is keptLocal for what is in a folder. git: the folder that gets another name is a .git, or lies in one.
+func (e *engine) keptInside(dir, local string, git bool) bool {
 	fd, err := e.fs.openDir(local, false)
 	if err != nil {
 		return true
@@ -324,10 +327,10 @@ func (e *engine) keptInside(dir, local string) bool {
 	for i, n := range names {
 		p, l := joinPath(dir, nfc(n)), joinPath(local, n)
 		switch d := e.sideRules(dir).decide(p, kinds[i] == kindDir); {
-		case d.excluded && d.reason == "builtin":
+		case d.excluded && (d.reason == "builtin" || d.reason == "git_internal" && !git):
 		case d.excluded:
 			return true
-		case kinds[i] == kindDir && e.keptInside(p, l), kinds[i] == kindFile && e.settingsSecret(p, l):
+		case kinds[i] == kindDir && e.keptInside(p, l, git), kinds[i] == kindFile && e.settingsSecret(p, l):
 			return true
 		}
 	}

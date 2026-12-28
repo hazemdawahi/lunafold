@@ -166,6 +166,13 @@ func (e *engine) diff(out *scanOut) []change {
 		e.nameCommits(out)
 	}
 	e.unpackScanned(out)
+	held := e.whatWaits(out)
+	for p, it := range out.big {
+		if held.inPlace(p) {
+			out.stays(p, it.st)
+			delete(out.big, p)
+		}
+	}
 	var changes, deletes []change
 	var conflicts, swapped []string
 	paths := make([]string, 0, len(out.items))
@@ -179,6 +186,12 @@ func (e *engine) diff(out *scanOut) []change {
 			continue
 		}
 		rec := e.recs[p]
+		if held.inPlace(p) { // what a program made in the place of what waits waits with it
+			if it.st.Kind != kindDir && !(rec.observed() && unchanged(it.st, rec.Local)) {
+				out.stays(p, it.st)
+			}
+			continue
+		}
 		if it.st.Mounted = underAny(p, e.mounts); rec.observed() && e.away(p, rec.Local) {
 			if unchanged(it.st, rec.Local) {
 				adopt(p, it) // the recorded one: the drive came while it was written, or its folder is a volume now
@@ -303,10 +316,10 @@ func (e *engine) diff(out *scanOut) []change {
 		}
 		deletes = append(deletes, deleteChange(p, rec, phasePre))
 	}
-	pruned, waits := e.pruned(out), e.waitForHeld()
+	pruned, waits, awaited := e.pruned(out), e.waitForHeld(), e.rulesAwaited()
 	for p, rec := range e.recs {
 		inSwapped := underAny(p, swapped)
-		if !rec.observed() || out.items[p] != nil || out.big[p] != nil || !(out.covers(p) || inSwapped) || e.reviewHeld(p) || underAny(p, out.torn) || e.packedAway(p) {
+		if !rec.observed() || out.items[p] != nil || out.big[p] != nil || out.unseen[p] || !(out.covers(p) || inSwapped) || e.reviewHeld(p) || underAny(p, out.torn) || e.packedAway(p) {
 			continue
 		}
 		if aboveAny(p, out.torn) {
@@ -319,6 +332,10 @@ func (e *engine) diff(out *scanOut) []change {
 			if !out.excluded[p] || !e.bigBelow(p) { // else it still waits, beside its new name (normalizeNames)
 				e.delRec(p)
 			}
+			continue
+		}
+		if awaited || held.waits(p) { // what stays here is not known now, or the delete waits for it (closeDeletes)
+			deletes = append(deletes, deleteChange(p, rec, phaseMain))
 			continue
 		}
 		if out.excludedAt(p) || e.rules.keptHome(p, rec.NSO) {
@@ -353,6 +370,7 @@ func (e *engine) diff(out *scanOut) []change {
 	}
 	deletes = e.withLinks(out, deletes)
 	deletes = append(deletes, e.oldWals(out)...)
+	deletes, changes = e.closeDeletes(out, held, deletes, changes)
 	if e.handing {
 		deletes = e.keepBigFolders(deletes, swapped)
 	}
@@ -403,10 +421,15 @@ func (e *engine) another(out *scanOut, p string) bool {
 	return it != nil && it.st.Kind == kindDir && r.observed() && r.Local.Kind == kindDir && anotherDir(r.Local, it.st) && !e.away(p, r.Local)
 }
 
-// adoptLate adopts what diff left for after the upload, but for what is in a folder that waits still (filter).
+// adoptLate adopts what diff left for after the upload, but for what is in a folder that waits still (filter), and a folder in
+// whose old place it is: that one's files wait under their old names (waitForHeld), and its record says which folder they are in.
 func (e *engine) adoptLate(out *scanOut) {
+	if len(out.late) == 0 {
+		return
+	}
+	waits := e.waitForHeld()
 	for _, it := range out.late { // a folder comes before what is in it
-		if e.recs[it.path] != nil && !e.another(out, parentOf(it.path)) {
+		if e.recs[it.path] != nil && !waits[it.path] && !e.another(out, parentOf(it.path)) {
 			e.adopt(it.path, it)
 		}
 	}
@@ -420,12 +443,19 @@ func (e *engine) adopt(p string, it *localItem) {
 }
 
 // unwritten lists the paths of the remote changes this device read from the feed and did not write
-// to its disk: those that wait to be applied, those a laptop holds for review (state.md §10.4) and
-// those this disk refused (unsafe_path). The local tree does not show them, so a delete of a
-// folder above one must not name it as seen.
+// to its disk: those that wait to be applied or fetched, those that wait for a folder nobody may
+// read here (D-706), those a laptop holds for review (state.md §10.4) and those this disk refused
+// (unsafe_path). The local tree does not show them, so a delete of a folder above one must not name
+// it as seen.
 func (e *engine) unwritten() []string {
 	var out []string
 	for q := range e.deferred {
+		out = append(out, q)
+	}
+	for q := range e.meta.Shut {
+		out = append(out, q)
+	}
+	for q := range e.refetch {
 		out = append(out, q)
 	}
 	for q, r := range e.meta.Reviews {

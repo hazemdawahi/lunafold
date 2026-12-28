@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 	gosync "sync"
+	"sync/atomic"
 
 	"github.com/fsnotify/fsnotify"
 )
@@ -45,6 +46,8 @@ type fsnotifyWatcher struct {
 	ids map[string]dirID
 	// looked runs between the look at a directory and its watch (tests).
 	looked func(p string)
+	// short: the system had no watch left for a folder (usedUp).
+	short atomic.Bool
 }
 
 type dirID struct{ dev, ino uint64 }
@@ -67,7 +70,7 @@ func startFsnotify(root string, skip func(string) bool, notify notifyFunc) (watc
 }
 
 // addTree watches dir and its subdirectories (without following symlinks). One that this user may not read gets no watch:
-// the one above it tells when that changes (loop).
+// the one above it tells when that changes (loop). When the system has no watch left, those there are stay (usedUp).
 func (fw *fsnotifyWatcher) addTree(dir string) error {
 	return filepath.WalkDir(dir, func(p string, d os.DirEntry, err error) error {
 		shut := func(err error) bool { return p != fw.root && errors.Is(err, os.ErrPermission) }
@@ -83,7 +86,11 @@ func (fw *fsnotifyWatcher) addTree(dir string) error {
 		if rel, ok := relPath(fw.root, p); ok && rel != "" && fw.skip != nil && fw.skip(rel) {
 			return filepath.SkipDir
 		}
-		if err := fw.add(p); err != nil && !errors.Is(err, os.ErrNotExist) && !shut(err) {
+		err = fw.add(p)
+		if fw.usedUp(err) {
+			return filepath.SkipAll // the next one would get none either: a quiet look finds what changes there
+		}
+		if err != nil && !errors.Is(err, os.ErrNotExist) && !shut(err) {
 			return err
 		}
 		return nil
@@ -106,7 +113,7 @@ func (fw *fsnotifyWatcher) add(p string) error {
 		if fw.looked != nil {
 			fw.looked(p)
 		}
-		err := fw.w.Add(p)
+		err := addWatch(fw.w, p)
 		now, still := dirAt(p)
 		if err == nil && still && now == id {
 			return nil

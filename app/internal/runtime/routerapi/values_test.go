@@ -30,7 +30,9 @@ func TestValuesRoutes(t *testing.T) {
 		}
 		writeJSON(w, 200, contract.PutValuesFileResponse{Copies: []contract.CopyResult{{To: "dev_1", Status: contract.CopyStored, Version: 1}}})
 	})
-	mux.HandleFunc("GET /v1/values/mine", func(w http.ResponseWriter, _ *http.Request) {
+	var within []string
+	mux.HandleFunc("GET /v1/values/mine", func(w http.ResponseWriter, r *http.Request) {
+		within = append(within, r.URL.Query()["within"]...)
 		writeJSON(w, 401, contract.ErrorResponse{Error: contract.ErrorBody{Code: contract.CodeUnauthorized, Details: map[string]any{"reason": "revoked"}}})
 	})
 	mux.HandleFunc("GET /v1/values/mine/copy", func(w http.ResponseWriter, r *http.Request) {
@@ -83,8 +85,17 @@ func TestValuesRoutes(t *testing.T) {
 	if err := errors.Join(c.ForgetValues(ctx, ref.SpaceID, ref.Root, ref.Name), c.ForgetValues(ctx, ref.SpaceID, ref.Root, "")); err != nil || !slices.Equal(forgot, []string{ref.Name, "all"}) {
 		t.Errorf("forgot %q %v", forgot, err)
 	}
-	_, err := c.MyValues(ctx)
+	_, err := c.MyValues(ctx, nil)
 	if e, ok := err.(*contract.Error); !ok || e.Code != contract.CodeUnauthorized || e.Details["reason"] != "revoked" {
 		t.Errorf("a removed machine: %v", err)
+	}
+	if len(within) != 0 {
+		t.Errorf("a device with everything says %q", within)
+	}
+	lists := map[string][]string{ref.SpaceID: {ref.Root}, "spc_2": {}}
+	_, _ = c.MyValues(ctx, map[string][]string{})
+	_, _ = c.MyValues(ctx, lists)
+	if want := []string{"{}", contract.WithinLists(lists)}; !slices.Equal(within, want) {
+		t.Errorf("the lists went as %q, want %q", within, want)
 	}
 }

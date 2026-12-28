@@ -16,7 +16,7 @@ import { ownerProof } from "./owner-yes.ts";
 import { takeKeyResult, takeOffState, takeResult } from "./power/checks.ts";
 import { isOwnServer, sendPlans } from "./power/host.ts";
 import { mintEnrollmentCode } from "./routes-auth.ts";
-import { newsIn, sameAgents, sameReport, takeAgents, takePort, takeReport, takeSync, type Report } from "./reports.ts";
+import { newsIn, otherLists, sameAgents, sameReport, takeAgents, takePort, takeReport, takeSync, type Report } from "./reports.ts";
 import { filesCome } from "./sessions/conversation.ts";
 import {
   badMessage,
@@ -394,8 +394,12 @@ function deviceHello(app: App, ws: WebSocket, info: SocketInfo, m: Record<string
     d.closedAt = null;
     delete d.lostAt;
     d.lastSeenAt = at;
-    // Another system, whose first connection went silent, has started again, as after a power cut. Nothing runs twice there.
-    if (at - seenAt <= DEFAULTS.offlineAfterMs && sameSystem(d.bootId, bootId)) duplicateWarning(app, d, `two ${d.kind} processes use the token of ${d.name}`, at);
+    // Two run when the process that a newer one took the place of speaks again (D-1134). One that was killed stays silent, and
+    // another system, whose first connection went silent, has started again, as after a power cut (D-942).
+    if (other !== null) {
+      if (d.replaced === instanceId && at - seenAt <= DEFAULTS.offlineAfterMs && sameSystem(d.bootId, bootId)) duplicateWarning(app, d, `two ${d.kind} processes use the token of ${d.name}`, at);
+      d.replaced = app.hub.info(other)!.instanceId!;
+    }
     const leases = onHello(app.sessions, { device: d, instanceId }, bootId, m["held"], at);
     d.bootId = bootId;
     app.devices.save(d);
@@ -515,7 +519,11 @@ function deviceStatus(app: App, ws: WebSocket, d: StoredDevice, status: unknown,
   const same = sameReport(report, next);
   if (!same) d.report = next;
   const heads = new Map(heardOf(app, d).map((n) => [n.id, n]));
-  d.sync = takeSync(status["sync"], (ns) => heads.get(ns) ?? null, at);
+  const told = takeSync(status["sync"], (ns) => heads.get(ns) ?? null, at, d.kind);
+  // A server that starts names no space before its file sync has begun: its projects there stay, and how its files stand, nobody knows.
+  const silent = (sync?.namespaces ?? []).filter((n) => n.projects !== undefined && heads.has(n.ns) && !told.namespaces.some((m) => m.ns === n.ns));
+  d.sync = { ...told, namespaces: [...told.namespaces, ...silent.map(({ state: _state, ...n }) => n)] };
+  if (d.kind === "machine") for (const ns of otherLists(sync, d.sync)) if (heads.get(ns)?.kind === "space") app.projects.serversChanged(ns);
   d.runtime = null;
   d.lastSeenAt = at;
   if (Array.isArray(status["agents"])) setAgents(app, d, status["agents"], at);
@@ -530,7 +538,7 @@ function deviceStatus(app: App, ws: WebSocket, d: StoredDevice, status: unknown,
   // On a day without free rows the report still counts: that its files cannot go up today is what it says (D-504).
   if (at - info.savedAt >= wait && app.db.note(() => app.devices.save(d))) app.hub.setInfo(ws, { ...info, savedAt: at });
   // One that counts nothing to fetch and stands behind has missed the word that something came.
-  for (const n of d.sync.namespaces) {
+  for (const n of told.namespaces) {
     const seq = heads.get(n.ns)?.head_seq ?? 0;
     if (n.applied < seq && n.down === 0) app.hub.send(ws, { type: "sync.head", namespace: n.ns, seq });
   }

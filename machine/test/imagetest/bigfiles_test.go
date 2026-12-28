@@ -56,7 +56,7 @@ func TestOwnServerBigFiles(t *testing.T) {
 
 	if !w.step(t, "setup installs the server and puts the key for big files there", func(t *testing.T) {
 		s := w.startSetup(t, mac, rel, w.enrollmentCode(t), "init", "--machine", "own", "--own-host", owner)
-		s.typeText(answerPlan)
+		s.plan()
 		s.signIn()
 		res := s.finish(t)
 		wantOK(t, res, msgInstalled)
@@ -71,6 +71,11 @@ func TestOwnServerBigFiles(t *testing.T) {
 		}
 		if _, err := os.Stat(filepath.Join(mac.home, ".lunafold", "secrets", "data", server, "config")); err != nil {
 			t.Error(err)
+		}
+		// The server is picked for the project: only then do its big files go there.
+		if !sessionsOn {
+			runs(t, w.r, "cd train && echo ready")
+			return
 		}
 		w.waitClaude(t, "claude.ai")
 		var req sessionRequest
@@ -124,7 +129,9 @@ docker rm -f lunafold-machine > /dev/null && docker compose --project-directory 
 	w.step(t, "2 GiB come home", func(t *testing.T) {
 		const write = "mkdir -p results && dd if=/dev/urandom of=results/.lunafold-tmp-back bs=1M count=16 2> /dev/null && truncate -s 2G results/.lunafold-tmp-back && " +
 			"mv results/.lunafold-tmp-back results/back.bin && touch -d 2026-01-02 results/back.bin"
-		if err := w.r.Call("prompt", map[string]any{"sessionId": session, "text": "fake:run " + write}, nil); err != nil {
+		if !sessionsOn {
+			begins(t, w.r, "cd train && "+write)
+		} else if err := w.r.Call("prompt", map[string]any{"sessionId": session, "text": "fake:run " + write}, nil); err != nil {
 			t.Fatal(err)
 		}
 		at := ""

@@ -174,7 +174,7 @@ export class App implements SessionsHost, MachineHost, NotifyHost {
     this.devices = new Devices(this.db, (deviceId) => this.hub.infoOf(deviceId));
     this.files = new FilesEngine(this.db, (ns, path, lock) => this.lockChanged(ns, path, lock), env.BLOBS === undefined ? undefined : DEFAULTS.doSessionVersionsMax, this.sessionsOn);
     this.keep = new Keep(this);
-    this.projects = new Projects(this.db, this.files, this.warnings, () => this.sessions.sessions(), this.sessionsOn, (ns, path) => this.keep.closed(ns, path));
+    this.projects = new Projects(this.db, this.files, this.warnings, () => this.sessions.sessions(), (ns) => this.devices.serversOf(ns), this.sessionsOn, (ns, path) => this.keep.closed(ns, path));
     this.guards = new Guards(
       this.db,
       (write) => {

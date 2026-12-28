@@ -740,6 +740,12 @@ describe.skipIf(gate.binaries === null)("a command on another machine", () => {
       const on = pick(w());
       const name = `data-${short}`;
       project(w(), name);
+      if (on === w().box) { // a server has only the projects that ran there: a first command brings this one (contracts/server-projects.md)
+        const one = await Agent.in(laptop, name, truth);
+        const { start, answer } = await one.run(on, name, `${short}-first`, { command: `sh tests.sh ${short}-first 1` });
+        await one.over(start, answer);
+        await one.mcp.close();
+      }
       await arrived(on, name);
       await onComputer(third!, name);
       // What the target has of its own: a dataset, and a checkpoint of an older day.

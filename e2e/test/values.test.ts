@@ -16,6 +16,7 @@ import { DEFAULTS } from "../../contracts/ts/src/index.ts";
 import { holding, steady } from "../src/holding.ts";
 import { harnessEnv } from "../src/paths.ts";
 import { step } from "../src/scenario.ts";
+import { brings, serverIsUp } from "../src/server-holds.ts";
 import { startStack } from "../src/stack.ts";
 import { SERVER_BIN_ENV, SERVER_DATA_ENV, sshArgs } from "../src/stubs.ts";
 import { scenarioGate, useStack } from "../src/use-stack.ts";
@@ -57,16 +58,18 @@ describe.skipIf(gate.binaries === null)("environment values: sealed for one serv
         .map((f) => ({ place: `${f.root}/${f.name}`, names: f.names, versions: f.copies.map((c) => c.version) }))
         .sort((a, b) => a.place.localeCompare(b.place));
 
-    await step("a server that runs, and two projects with a .env each", "machine start; A1 sync without environment files (state.md §10.3)", async () => {
+    await step("a server that runs, and two projects with a .env each", "a first command there brings each project (server-projects.md §3); A1 sync without environment files (state.md §10.3)", async () => {
       for (const project of ["shop", "blog"]) {
         execFileSync("git", ["init", "-q", "--template=", here(project)]);
         writeFileSync(here(project, "README.md"), `${project}\n`);
         writeFileSync(here(project, ".gitignore"), ".env\n");
       }
+      await serverIsUp(s);
+      for (const project of ["shop", "blog"]) await brings(laptop, project); // while no .env asks for a yes
       writeFileSync(here("shop", ".env"), "# shop, on this computer\nAPI_KEY=e2e-canary-one\nDATABASE_PASSWORD=\n", { mode: 0o600 });
       writeFileSync(here("blog", ".env"), "MAIL_KEY=e2e-canary-blog\n", { mode: 0o600 });
-      await phone.machineAction("start", {}, [200, 202]);
-      await waitFor("both projects on the server", async () => (text(there("shop", "README.md")) === "shop\n" && text(there("blog", "README.md")) === "blog\n" ? true : undefined), { timeoutMs: 120_000 });
+      for (const project of ["shop", "blog"]) writeFileSync(here(project, "after.txt"), "after the .env\n");
+      await waitFor("both projects on the server", async () => (["shop", "blog"].every((project) => text(there(project, "README.md")) === `${project}\n` && existsSync(there(project, "after.txt"))) ? true : undefined), { timeoutMs: 120_000 });
       expect([existsSync(there("shop", ".env")), existsSync(there("blog", ".env"))], "an environment file never syncs").toEqual([false, false]);
     });
 
@@ -149,22 +152,24 @@ describe.skipIf(gate.binaries === null)("environment values: sealed for one serv
     });
 
     await step("a project that the computer renames leaves its values behind, and there they end", "movedFrom, values.changed, ended (values.md §5.4, state.md §17.2)", async () => {
-      const project = (root: string, says: string, value: string) => {
+      const project = (root: string, says: string) => {
         execFileSync("git", ["init", "-q", "--template=", here(root)]);
         writeFileSync(here(root, "README.md"), `${says}\n`);
-        writeFileSync(here(root, ".env"), `SITE_KEY=${value}\n`, { mode: 0o600 });
       };
+      const value = (root: string, of: string) => writeFileSync(here(root, ".env"), `SITE_KEY=${of}\n`, { mode: 0o600 });
       const arrives = (root: string, name: string, says: string) => waitFor(`${name} in ${root}`, async () => (text(there(root, name)) === `${says}\n` ? true : undefined), { timeoutMs: SYNC_MS });
-      project("site", "the first site", "e2e-canary-site");
+      project("site", "the first site");
+      await brings(laptop, "site");
       await arrives("site", "README.md", "the first site"); // before the values, which else wait for the next look at the folder
+      value("site", "e2e-canary-site");
       await lunafold(here("site"), "values", "send");
       await phone.allowValues({ spaceId, root: "site" }, machineId);
       await arrives("site", ".env", "SITE_KEY=e2e-canary-site");
 
       renameSync(here("site"), here("old-site"));
-      project("site", "the next site", "e2e-canary-new");
-      await arrives("old-site", "README.md", "the first site");
-      await arrives("site", "README.md", "the next site");
+      project("site", "the next site");
+      value("site", "e2e-canary-new");
+      await arrives("site", "README.md", "the next site"); // for the server a fresh clone of what it has (server-projects.md §3)
       await waitFor("no value in the folder that has another project now", async () => (existsSync(there("site", ".env")) ? undefined : true), { timeoutMs: SYNC_MS });
       for (const root of ["site", "old-site"]) await lunafold(here(root), "values", "send");
       expect((await files()).filter((f) => f.place.includes("site/"))).toEqual([
@@ -172,6 +177,8 @@ describe.skipIf(gate.binaries === null)("environment values: sealed for one serv
         { place: "site/.env", names: ["SITE_KEY"], versions: [2] },
       ]);
       await phone.allowValues({ spaceId, root: "old-site" }, machineId);
+      await brings(laptop, "old-site"); // its new place: the next command there brings it
+      await arrives("old-site", "README.md", "the first site");
       await arrives("old-site", ".env", "SITE_KEY=e2e-canary-site");
       expect(existsSync(there("site", ".env")), "the yes was for the first site").toBe(false);
     });

@@ -27,6 +27,7 @@ type todo struct {
 type job struct {
 	set  contract.DataSet
 	from string // of a move
+	away bool   // the move leads out of the projects of this server
 	move *move  // what brought the version; nil: nothing did
 	// again: the router has no transfer of it, so it hears of the version with data.hold.
 	again bool
@@ -97,6 +98,7 @@ func (l *Loop) place(ctx context.Context) {
 			jobs, paths = append(jobs, j), append(paths, t.key)
 			if j.from != "" {
 				paths = append(paths, key{t.spaceID, j.from})
+				j.away = l.o.Elsewhere(t.spaceID, t.path) // now: a job may have brought the project meanwhile
 			}
 		}
 		for _, k := range paths {
@@ -139,6 +141,13 @@ func (l *Loop) replaced(paths ...key) {
 func (l *Loop) do(ctx context.Context, op op, jobs []*job) error {
 	set := jobs[0].set
 	switch {
+	case op == opMove && jobs[0].away: // the copy here goes, as with a delete
+		was, here := l.o.Layer.Here(set.SpaceID, jobs[0].from)
+		if !here {
+			return nil
+		}
+		was.DeletedAt = &set.ChangedAt
+		return l.o.Store.Place(ctx, was)
 	case op == opMove:
 		return l.o.Store.Move(ctx, set, jobs[0].from)
 	case op == opRestore:
@@ -195,6 +204,10 @@ func (l *Loop) ready() (what []todo, due time.Time) {
 		}
 		if j.at.After(now) {
 			due = earlier(due, j.at)
+			continue
+		}
+		if t.op != opMove && j.set.DeletedAt == nil && l.o.Elsewhere(t.spaceID, t.path) {
+			due = earlier(due, now.Add(retry)) // its project is not on this server, or not yet
 			continue
 		}
 		f := j.together()
@@ -285,7 +298,7 @@ func (l *Loop) followed(t todo, j *job) {
 		return // the next look says it
 	case j.set.Entry != nil:
 		return // nobody holds it any more, as the router knows
-	case j.set.DeletedAt != nil:
+	case j.set.DeletedAt != nil, j.away:
 		l.drops = append(l.drops, contract.DataChange{SpaceID: t.spaceID, Path: t.path, Kind: j.set.Kind, Op: contract.DataDrop, Base: j.set.Version})
 		return
 	}

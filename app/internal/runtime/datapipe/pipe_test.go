@@ -796,6 +796,22 @@ func until(t *testing.T, c *fakes.Clock, fn func() bool) time.Duration {
 	return 0
 }
 
+// untilBy is until, but the clock goes on for at most limit. Then it stands still, and a busy computer gets a minute for what is due.
+func untilBy(t *testing.T, c *fakes.Clock, limit time.Duration, fn func() bool) time.Duration {
+	t.Helper()
+	start := c.Now()
+	for end := time.Now().Add(time.Minute); time.Now().Before(end); time.Sleep(time.Millisecond) {
+		if fn() {
+			return c.Now().Sub(start)
+		}
+		if c.Now().Sub(start) < limit {
+			c.Advance(100 * time.Millisecond)
+		}
+	}
+	t.Fatal("it never happened")
+	return 0
+}
+
 // about: a busy computer is late, never early.
 func about(took, want time.Duration) bool { return took >= want && took < want+20*time.Second }
 
@@ -1015,7 +1031,7 @@ func TestAKeptLineThatIsDead(t *testing.T) {
 	close(dead.gone)
 	done := make(chan error, 1)
 	go func() { done <- p.Run(ctxFor(t, time.Minute), w.transfer(b.set, laptopID, machineID)) }()
-	if took := until(t, clock, func() bool { return w.dialled() == 2 }); took < openMax/3 || took > openMax*2/3 {
+	if took := untilBy(t, clock, openMax*2/3, func() bool { return w.dialled() == 2 }); took < openMax/3 {
 		t.Errorf("a new line after %s", took)
 	}
 	if err := <-done; err != nil {

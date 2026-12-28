@@ -468,8 +468,9 @@ func (s *Storage) Index(ctx context.Context, ns string, opts contract.IndexOptio
 	paths := slices.Sorted(maps.Keys(n.entries))
 	page := contract.IndexPage{AsOfSeq: n.head, Entries: []contract.Entry{}}
 	limit := limitOr(opts.Limit, contract.PageMax)
+	within := contract.NewWithin(opts.Within, s.caseInsensitive(ns))
 	for _, p := range paths {
-		if !strings.HasPrefix(p, opts.Prefix) || (opts.Cursor != "" && p <= opts.Cursor) {
+		if !within.Has(p, n.entries[p].Kind == contract.EntryDir) || !strings.HasPrefix(p, opts.Prefix) || (opts.Cursor != "" && p <= opts.Cursor) {
 			continue
 		}
 		if len(page.Entries) == limit {
@@ -482,7 +483,8 @@ func (s *Storage) Index(ctx context.Context, ns string, opts contract.IndexOptio
 	return page, ctx.Err()
 }
 
-// Changes returns change records after since (Compact is ignored).
+// Changes returns change records after since (Compact is ignored). Unlike the router, it ends no page at the delete of a project's
+// folder (server-projects.md §2): the device has to stop there by itself.
 func (s *Storage) Changes(ctx context.Context, ns string, since int64, opts contract.ChangesOptions) (contract.ChangesPage, error) {
 	if err := s.fail("Changes"); err != nil {
 		return contract.ChangesPage{}, err
@@ -492,16 +494,32 @@ func (s *Storage) Changes(ctx context.Context, ns string, since int64, opts cont
 	n := s.ns(ns)
 	page := contract.ChangesPage{Head: n.head, Changes: []contract.ChangeRecord{}, NextSince: since}
 	limit := limitOr(opts.Limit, contract.PageMax)
+	within := contract.NewWithin(opts.Within, s.caseInsensitive(ns))
+	read := 0
 	for _, rec := range n.log {
 		if rec.Seq <= since {
 			continue
 		}
-		if len(page.Changes) == limit {
+		if read == limit {
 			page.HasMore = true
 			break
 		}
-		rec.Items = slices.Clone(rec.Items)
+		read++
+		page.NextSince = rec.Seq
+		all := len(rec.Items)
+		rec.Items = slices.DeleteFunc(slices.Clone(rec.Items), func(it contract.ChangeItem) bool {
+			return !within.Has(it.Path, it.Entry == nil || it.Entry.Kind == contract.EntryDir)
+		})
+		if len(rec.Items) < all {
+			rec.Message = nil
+		}
+		if len(rec.Items) == 0 && opts.Within != nil {
+			continue
+		}
 		for i, item := range rec.Items {
+			if item.MovedFrom != nil && !within.Has(*item.MovedFrom, true) {
+				rec.Items[i].MovedFrom = nil
+			}
 			if item.Entry == nil {
 				rec.Items[i].WasData = s.wasData(ns, item.Path, rec.Seq)
 				continue
@@ -510,7 +528,6 @@ func (s *Storage) Changes(ctx context.Context, ns string, since int64, opts cont
 			rec.Items[i].Entry = &e
 		}
 		page.Changes = append(page.Changes, rec)
-		page.NextSince = rec.Seq
 	}
 	return page, ctx.Err()
 }

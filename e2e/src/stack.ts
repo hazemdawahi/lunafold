@@ -2,13 +2,14 @@
 // flows (bootstrap, setup code, passkey, step-up, app password), and optionally the laptop daemon and the runner
 // with the real binaries. Everything runs on 127.0.0.1 in a fresh run directory and is torn down by stop(), also
 // after a failed start.
-import { existsSync, readdirSync, readFileSync, writeFileSync, rmSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import type { Binaries } from "./binaries.ts";
 import { Laptop, Runner, type LaptopOptions, type RunnerOptions } from "./instances.ts";
 import { roomFor } from "./disk-image.ts";
 import { Wire } from "./markers.ts";
 import { E2E_ROOT, harnessEnv, newRunDir, port, WINDOWS, type HarnessEnv } from "./paths.ts";
+import { sessionsOn } from "./position.ts";
 import { newBootstrapToken, Phone, type BootstrapResult, type Device, type Space } from "./phone.ts";
 import { liveProcesses, ManagedProcess, type SpawnSpec } from "./proc.ts";
 import { NewComputer } from "./new-computer.ts";
@@ -32,7 +33,8 @@ export interface StackOptions {
   slots?: { router: number; inspector: number; provider: number };
   /**
    * Lunafold runs no sessions of its own, as people get it: LUNAFOLD_SESSIONS is nowhere, the server has no agent's key,
-   * and where an agent would start, no-agent.sh writes a line into `agentStarts`. By default they are on.
+   * and where an agent would start, no-agent.sh writes a line into `agentStarts`, which fails the run. Every run without
+   * LUNAFOLD_E2E_SESSIONS=on is like that (position.ts), and with this word one in the other position too.
    */
   sessions?: "off";
   /** Start the laptop daemon and serve the runner with these binaries. */
@@ -109,19 +111,14 @@ export class AddedServer {
 
   /** `docker stop -t 30`: it says goodbye to the hub, and nothing of it is left. */
   async stop(): Promise<void> {
-    if (this.process !== null) await endServer(this.process, 30_000, this.jobs());
+    if (this.process !== null) await endServer(this.process, 30_000, this.runner.data);
   }
 
   /** Its power goes, without a word to anybody. */
   async kill(): Promise<void> {
-    killServer(this.process, this.jobs());
+    killServer(this.process, this.runner.data);
     await this.process?.wait();
     await this.process?.closeLog();
-  }
-
-  private jobs(): string[] {
-    const dir = join(this.runner.data, "jobs", "luna");
-    return existsSync(dir) ? readdirSync(dir).filter((n) => n.startsWith("job_")) : [];
   }
 
   /** Waits until the runner notes this of itself (`who`, machine.md §6.5): the hub greeted it, or refused it for good. */
@@ -167,7 +164,7 @@ export class Stack {
   private failed = false;
   private stopped = false;
 
-  /** With `sessions: "off"`: one line for each start of an agent, on any device. No file: none started. */
+  /** Without sessions of our own: one line for each start of an agent, on any device. No file: none started. */
   get agentStarts(): string {
     return join(this.logsDir, "agent-started.log");
   }
@@ -286,6 +283,8 @@ export class Stack {
     for (const p of left) await attempt(async () => void (await p.stop({ graceMs: 2_000, group: true })));
     if (left.length > 0) errors.push(new Error(`processes left after teardown: ${left.map((p) => p.name).join(", ")}`));
     for (const d of this.disks.splice(0)) await attempt(async () => d.eject());
+    // After the last process: whatever started an agent has written its line by now.
+    if (existsSync(this.agentStarts)) errors.push(new Error(`Lunafold started an agent, in a run without sessions of its own, in: ${readFileSync(this.agentStarts, "utf8").trim()}`));
     if (errors.length > 0) this.failed = true;
     if (!this.failed && !this.env.keep) rmSync(this.runDir, { recursive: true, force: true });
     else console.error(`[e2e] run ${this.runId} kept for inspection: ${this.runDir}`);
@@ -293,11 +292,21 @@ export class Stack {
   }
 }
 
+/** The hub says and does what the run's position is: no run proves the wrong one without a word. */
+async function checkPosition(s: Stack, on: boolean): Promise<void> {
+  const { agentSessions } = await s.phone.status();
+  if (agentSessions !== (on ? true : undefined)) throw new Error(`the hub says agentSessions ${String(agentSessions)}, in a run ${on ? "with" : "without"} sessions of our own`);
+  if (on) return;
+  const { body } = await s.phone.web<{ error?: { details?: { reason?: string } } }>("POST", "/v1/sessions", {}, [403]);
+  if (body.error?.details?.reason !== "sessions_off") throw new Error(`the hub refuses a session of our own for another reason: ${JSON.stringify(body)}`);
+}
+
 export async function startStack(o: StackOptions = {}): Promise<Stack> {
   const env = o.env ?? harnessEnv();
   const slots = o.slots ?? { router: 0, inspector: 1, provider: 2 };
   const s = new Stack(env);
-  const off = o.sessions === "off" ? { noAgent: ["/bin/sh", join(E2E_ROOT, "src", "no-agent.sh"), s.agentStarts] } : {};
+  const sessions = sessionsOn && o.sessions !== "off";
+  const off = !sessions ? { noAgent: ["/bin/sh", join(E2E_ROOT, "src", "no-agent.sh"), s.agentStarts] } : {};
   try {
     s.certs = makeCertificates(join(s.runDir, "tls"));
     trustCa(s.certs.caPem);
@@ -334,7 +343,7 @@ export async function startStack(o: StackOptions = {}): Promise<Stack> {
       keyPath: s.certs.keyPath,
       certPath: s.certs.certPath,
       bootstrapSha256: bootstrap.sha256,
-      ...(o.sessions === undefined ? {} : { sessions: o.sessions }),
+      ...(sessions ? {} : { sessions: "off" as const }),
       vars: {
         ...(o.ownServer !== undefined ? { LUNAFOLD_MACHINE_PROVIDER: "own" } : s.provider === null ? { LUNAFOLD_MACHINE_PROVIDER: "none" } : { LUNAFOLD_MACHINE_PROVIDER: "local", LOCAL_PROVIDER_URL: s.provider.url }),
         ...o.routerVars,
@@ -373,7 +382,7 @@ export async function startStack(o: StackOptions = {}): Promise<Stack> {
         caFile: s.certs.caCertPath,
         machineToken: s.machine.token,
         ...off,
-        ...(o.sessions === "off" ? { credential: {} } : {}),
+        ...(sessions ? {} : { credential: {} }),
         ...(o.idleExitS === undefined ? {} : { idleExitS: o.idleExitS }),
         ...(o.ownServer === undefined ? {} : { idleExitS: 0 }),
         ...(o.machineCredential === undefined ? {} : { credential: o.machineCredential }),
@@ -409,6 +418,7 @@ export async function startStack(o: StackOptions = {}): Promise<Stack> {
       join(s.runDir, "run.json"),
       `${JSON.stringify({ runId: s.runId, router: s.router.url, provider: s.provider?.url ?? null, portBase: env.portBase, slots, laptop: s.laptop?.home ?? null, runner: s.runner?.home ?? null }, null, 2)}\n`,
     );
+    if (!o.hubSource) await checkPosition(s, sessions);
     return s;
   } catch (err) {
     s.markFailed();

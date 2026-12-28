@@ -8,9 +8,12 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { DataWay, GIB, lookNow, MIB, noise, SaidDisk, setAside, waitForLine, writeOld } from "../src/big-files.ts";
 import { harnessEnv } from "../src/paths.ts";
+import { sessionsOn } from "../src/position.ts";
 import { localTree, sha256, step } from "../src/scenario.ts";
+import { serverHolds } from "../src/server-holds.ts";
 import { scenarioGate } from "../src/use-stack.ts";
 import { sleep, waitFor } from "../src/wait.ts";
+import { runOnServer } from "./lib/files-world.ts";
 import { useNetworkRig } from "./lib/network-stack.ts";
 
 const env = harnessEnv();
@@ -50,7 +53,7 @@ describe.skipIf(!on)("chaos: big files on their way", () => {
     await parts().phone.machineAction("start", {}, [200, 202, 409]);
     await waitFor("the server is online", async (seen) => ((seen.value = await presence()) === "online" ? true : undefined), { timeoutMs: 2 * SYNC_MS });
   };
-  /** The first version of the folder is on the server, whose session is in the project. */
+  /** The first version of the folder is on the server, which the owner picked for the project (D-1161). */
   async function calm(): Promise<void> {
     const { phone, spaceId, machineId } = parts();
     disk.has(2_000 * GIB);
@@ -59,6 +62,23 @@ describe.skipIf(!on)("chaos: big files on their way", () => {
     writeOld(here("train.py"), "print('training')\n");
     writeOld(here(".gitignore"), "data/\nmodels/\n"); // the hub carries what git does not ignore
     await writeData();
+    if (!sessionsOn) {
+      await serverHolds(parts().s, `${PROJECT}/train.py`);
+      // A start ends at once when its data has no way to the server (jobs.md §13.4), and this way is a moment old: the computer
+      // still has to find it. Who starts it again then has it.
+      const { laptop } = parts();
+      await waitFor("a start on the server, which has a way to the data", async (seen) => {
+        try {
+          return await runOnServer({ laptop, laptopRoot: laptop.spacePath }, PROJECT, "true");
+        } catch (err) {
+          if (!(err as Error).message.includes("does not come to e2e-machine by itself")) throw err;
+          seen.value = (err as Error).message;
+          return undefined;
+        }
+      }, { timeoutMs: SYNC_MS, intervalMs: 1_000 });
+      await arrived(`${PROJECT}/data`);
+      return;
+    }
     const req = await phone.createSession(spaceId, "fake:echo ready", PROJECT, undefined, machineId);
     await waitFor("the session is there", async (seen) => {
       const r = await phone.sessionRequest(req.requestId);

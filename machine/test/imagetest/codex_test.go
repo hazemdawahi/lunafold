@@ -21,6 +21,7 @@ const codexFakeKey = "sk-proj-imagetest-not-a-real-key-0000"
 // it: its test binary runs TestCodexInItsContainer (app/internal/runtime/runner/codex_test.go) as root in the image. What
 // the image does not bring yet comes from the repository. Needs the npm registry; nobody signs in and no model is asked.
 func TestCodexOnAServer(t *testing.T) {
+	needSessions(t)
 	img, p := testImage(t), platform(t)
 	bin := filepath.Join(t.TempDir(), "runner.test")
 	build := exec.Command("go", "test", "-c", "-o", bin, "./internal/runtime/runner")

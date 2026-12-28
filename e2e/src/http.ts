@@ -48,7 +48,7 @@ export interface RequestOptions {
 }
 
 /** While the test hub writes many small files to a busy disk, every request waits: 42 s were seen. */
-const ANSWER_MS = 90_000;
+export const ANSWER_MS = 90_000;
 
 /** One request with a JSON body (unless `body` is a string or bytes) and a JSON (or empty) answer. */
 export async function requestJson<T>(url: string, o: RequestOptions = {}): Promise<JsonResponse<T>> {

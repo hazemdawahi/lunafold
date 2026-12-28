@@ -10,7 +10,7 @@ import (
 )
 
 // identity is this device as the router described it in the latest welcome: id and name (writer
-// of conflict copies), the router clock offset (ULID idempotency keys, guard windows), the spaces'
+// of conflict copies), the router's clock (ULID idempotency keys, guard windows), the spaces'
 // caseInsensitive flags and the settings fallback.
 type identity struct {
 	router contract.RouterClient
@@ -21,12 +21,12 @@ type identity struct {
 	serverTime int64
 	deviceID   string
 	deviceName string
-	offset     time.Duration
+	hub        contract.RouterClock
 	spaces     map[string]contract.Space
 	settings   contract.Settings
 }
 
-// refresh reads the current welcome; the clock offset is taken once per welcome.
+// refresh reads the current welcome; the router's clock is taken once per welcome.
 func (i *identity) refresh() {
 	w, ok := i.router.Welcome()
 	if !ok {
@@ -40,7 +40,7 @@ func (i *identity) refresh() {
 	i.ok, i.serverTime = true, w.ServerTime
 	i.deviceID, i.deviceName = w.DeviceID, w.DeviceName
 	if w.ServerTime > 0 {
-		i.offset = time.UnixMilli(w.ServerTime).Sub(i.clock.Now())
+		i.hub = contract.NewRouterClock(w.ServerTime, i.clock.Now())
 	}
 	i.spaces = map[string]contract.Space{}
 	for _, sp := range w.Spaces {
@@ -65,9 +65,9 @@ func (i *identity) id() (deviceID, deviceName string) {
 // now is the router's clock as far as this device can tell.
 func (i *identity) now() time.Time {
 	i.mu.Lock()
-	off := i.offset
+	hub := i.hub
 	i.mu.Unlock()
-	return i.clock.Now().Add(off)
+	return hub.Now(i.clock.Now())
 }
 
 // caseInsensitive reports the space's caseInsensitive flag (true when unknown: the safe side).
@@ -76,6 +76,13 @@ func (i *identity) caseInsensitive(ns string) bool {
 	defer i.mu.Unlock()
 	sp, ok := i.spaces[ns]
 	return !ok || sp.CaseInsensitive
+}
+
+// trackedFiles are the files that the router had in the space when it said the welcome (0 when unknown).
+func (i *identity) trackedFiles(ns string) int64 {
+	i.mu.Lock()
+	defer i.mu.Unlock()
+	return i.spaces[ns].TrackedFiles
 }
 
 func (i *identity) welcomeSettings() (contract.Settings, bool) {

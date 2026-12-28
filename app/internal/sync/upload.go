@@ -39,21 +39,32 @@ func (e *engine) scanAndUpload(ctx context.Context, full bool, dirty []string, k
 		e.fullDue = true
 		return errRootMissing
 	}
-	if out.full && out.rootSeen && out.rootLen == 0 && e.meta.HadFiles && !e.forceGuard {
+	switch empty := e.suddenlyEmpty(out); {
+	case empty && e.mine() != nil:
+		return e.fillAgain()
+	case empty && out.full:
 		e.rootIssue = "empty"
 		return errRootMissing
+	}
+	if again, err := e.beside(ctx, out); err != nil {
+		return err
+	} else if again {
+		return e.scanAndUpload(ctx, true, nil, kind)
 	}
 	unsaid := e.giveRoom(ctx, out)
 	e.holdBack(out)
 	e.noteWaiting(out, dirty)
 	if full {
-		e.scanned()
+		if !e.quiet { // the big files have a look of each hour (data-moves.md §9)
+			e.scanned()
+		}
 		e.fetchMissing(out)
 	}
 	if err := e.learnBig(ctx, out); err != nil {
 		return err
 	}
 	e.databaseParts(out)
+	e.readNotes(ctx, out)
 	changes := e.diff(out)
 	if !out.full {
 		for _, c := range changes {
@@ -91,6 +102,9 @@ func (e *engine) scanAndUpload(ctx context.Context, full bool, dirty []string, k
 		if had != e.meta.HadFiles {
 			e.meta.HadFiles, e.metaDirty = had, true
 		}
+	}
+	if err == nil {
+		e.trimUsed(false)
 	}
 	return err
 }
@@ -386,6 +400,9 @@ func (e *engine) needGuard(changes []change) bool {
 			tracked++
 		}
 	}
+	if e.mine() != nil { // a server with a list has only some of them
+		tracked = max(tracked, e.s.id.trackedFiles(e.ns))
+	}
 	s := e.settings()
 	threshold := max(s.MassDeleteMinFiles, (s.MassDeletePercent*tracked+99)/100)
 	return n+sum > threshold
@@ -552,7 +569,9 @@ func aboveAny(p string, paths []string) bool {
 	return false
 }
 
-// sortChanges sorts the changes of a phase: by their turn (nameMoved), then deletes, directories, puts.
+// sortChanges sorts the changes of a phase: by their turn (nameMoved), then deletes, directories, puts. A deleted repository
+// loses its HEAD and its config after all that lies beside them: a branch that is there without them is work that this device
+// had not seen (repoStays on the others), and one commit may not hold them all.
 func sortChanges(list []change) {
 	rank := func(c change) int {
 		switch c.op {
@@ -572,9 +591,11 @@ func sortChanges(list []change) {
 			return rank(a) < rank(b)
 		}
 		da, db := strings.Count(a.path, "/"), strings.Count(b.path, "/")
-		switch {
+		switch ca, cb := gitCore(a.path), gitCore(b.path); {
 		case a.op == contract.OpDelete && da != db:
 			return da > db
+		case a.op == contract.OpDelete && ca != cb:
+			return cb
 		case a.op == contract.OpMkdir && da != db:
 			return da < db
 		}
@@ -797,7 +818,7 @@ func (e *engine) commit(ctx context.Context, batch []change, guard bool) (contra
 	switch {
 	case e.retryable(err):
 		e.unsure = sentCommit{key: req.IdempotencyKey, body: body, feedPos: e.feedPos, batch: batch}
-		e.pullForced = e.pullForced || namesMove(batch) // before a folder of it that moves on names its place
+		e.pullForced = true // the feed knows what became of it, and is read before the next commit (D-703)
 	case e.unsure.body == body:
 		e.unsure = sentCommit{}
 	}

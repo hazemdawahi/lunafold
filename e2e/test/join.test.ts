@@ -1,9 +1,10 @@
 // `npx lunafold join` with real programs (auth.md §4.7): setup's own join on computers that Lunafold has never seen, the
 // real hub, the owner's phone with its passkey, and the program that setup installs. The first computer has a folder with
 // a repository, uncommitted work, an .env file, Claude's setup and a conversation. A second one joins by the page's line
-// and is cut off in its first download; both work, and a session goes there and back; the second is removed and joins
-// again. A third one joins by the Cloudflare account while the first is off. The .env file comes to each of them sealed, by
-// the yes of the join (values.md §10; more of that in new-computer-values.test.ts).
+// and is cut off in its first download; both work, and a session goes there and back: one from the phone, or while Lunafold
+// runs no sessions of its own the one that somebody typed on the first; the second is removed and joins again. A third one
+// joins by the Cloudflare account while the first is off. The .env file comes to each of them sealed, by the yes of the
+// join (values.md §10; more of that in new-computer-values.test.ts).
 import { execFile } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
@@ -13,9 +14,12 @@ import { describe, expect, it } from "vitest";
 import type { ValuesComputer } from "../../contracts/ts/src/values.ts";
 import type { NewComputer } from "../src/new-computer.ts";
 import { harnessEnv } from "../src/paths.ts";
+import { sessionsOn } from "../src/position.ts";
 import type { Device, Entry, SessionSummary } from "../src/phone.ts";
 import { agentText, CONFLICT_COPY, findTranscript, normalizedTranscript, sha256, step } from "../src/scenario.ts";
 import { LAPTOP_NAME, SPACE_NAME, startStack } from "../src/stack.ts";
+import { sessionFiles } from "../src/typed.ts";
+import { comesTo, knownAt, sessionAt, talks, withReplies } from "../src/talk.ts";
 import { scenarioGate, useStack } from "../src/use-stack.ts";
 import { sleep, waitFor } from "../src/wait.ts";
 
@@ -70,7 +74,8 @@ function differences(a: Map<string, string>, b: Map<string, string>): string[] {
 
 /** Which file each path is, and when it was written: another one or a second write shows, also with the same bytes. */
 function written(root: string): Record<string, string> {
-  return Object.fromEntries([...tree(root).keys()].sort().map((path) => {
+  // A file that a daemon makes for a moment is nobody's, and can be gone by now.
+  return Object.fromEntries([...tree(root).keys()].filter((path) => !path.includes(".lunafold-tmp-")).sort().map((path) => {
     const it = lstatSync(join(root, path));
     return [path, it.isDirectory() ? "folder" : `${it.ino} ${it.mtimeMs} ${it.mode}`];
   }));
@@ -147,6 +152,8 @@ describe.skipIf(gate.binaries === null)("another computer joins", () => {
   let second: NewComputer;
   /** The conversation that started on the first computer. */
   let conversation = "";
+  /** What was typed in it, without sessions of our own. */
+  const typed = ["hello from the first"];
   /** The first computer's folder before anybody joined. */
   let before: Record<string, string> = {};
 
@@ -159,7 +166,7 @@ describe.skipIf(gate.binaries === null)("another computer joins", () => {
 
     await step("the first computer has a workspace, and the hub has it too", "A1, A2", async () => {
       for (let i = 0; i < 300; i++) put(root, `app/src/part-${i % 12}/file-${i}.ts`, `export const n${i} = ${i};\n`.repeat(1 + (i % 40)));
-      for (let i = 0; i < 6; i++) put(root, `app/data/${i}.bin`, randomBytes(4 * 1024 * 1024)); // under way for long enough to be cut
+      for (let i = 0; i < 12; i++) put(root, `app/data/${i}.bin`, randomBytes(4 * 1024 * 1024)); // under way for long enough to be cut
       put(root, "app/run.sh", "#!/bin/sh\necho hello\n", 0o755);
       symlinkSync("src/part-0", join(root, "app", "parts"));
       mkdirSync(join(root, "app", "empty"));
@@ -181,8 +188,13 @@ describe.skipIf(gate.binaries === null)("another computer joins", () => {
       put(laptop.claudeConfigDir, "CLAUDE.md", "be brief\n");
       put(laptop.claudeConfigDir, "skills/pdf/SKILL.md", "# pdf\n");
       put(laptop.claudeConfigDir, MEMORY, "the owner likes short answers\n");
-      conversation = await startSession(firstId, "fake:write notes/a.md from the first computer\nfake:echo hello from the first");
-      await idleAt(conversation, firstId, "hello from the first");
+      if (sessionsOn) {
+        conversation = await startSession(firstId, "fake:write notes/a.md from the first computer\nfake:echo hello from the first");
+        await idleAt(conversation, firstId, "hello from the first");
+      } else {
+        put(root, "notes/a.md", "from the first computer\n");
+        conversation = await talks("claude", laptop, "", typed);
+      }
       await waitFor("the hub has every file", async (seen) => {
         const at = new Set((await hub()).entries.map((e) => e.path));
         const missing = [...synced(root).keys()].filter((p) => !at.has(p));
@@ -210,7 +222,7 @@ describe.skipIf(gate.binaries === null)("another computer joins", () => {
       expect(JSON.stringify(await phone.status()), "the page does not know the number").not.toMatch(new RegExp(`"${number}"`));
 
       // The power goes as soon as the first file is there.
-      const cut = waitFor("the first download has begun", () => (synced(place).size > 0 ? true : undefined), { timeoutMs: DOWNLOAD_MS, intervalMs: 5 }).then(() => second.daemon?.signal("SIGKILL"));
+      const cut = waitFor("the first download has begun", () => (existsSync(place) && readdirSync(place).some((name) => !STAYS.test(name)) ? true : undefined), { timeoutMs: DOWNLOAD_MS, intervalMs: 5 }).then(() => second.daemon?.signal("SIGKILL"));
       await phone.letIn(asks.requestId, number);
       const all = await run.ok();
       await cut;
@@ -263,7 +275,7 @@ describe.skipIf(gate.binaries === null)("another computer joins", () => {
       expect(normalizedTranscript(there, [[place, "<folder>"], [second.home, "<home>"]])).toEqual(normalizedTranscript(here, [[root, "<folder>"], [laptop.home, "<home>"]]));
       const setup = (await phone.bearer<{ entries: Entry[] }>(laptop.deviceToken(), "GET", "/v1/ns/agt_claude/index?limit=1000&prefix=config")).body.entries;
       expect(setup.map((e) => e.path)).toEqual(expect.arrayContaining(["config/CLAUDE.md", "config/skills/pdf/SKILL.md"]));
-      const ss = await phone.session(conversation);
+      const ss = await sessionAt(phone, laptop, conversation);
       expect([ss.state, ss.where, ss.lastHolderDeviceId]).toEqual(["idle", "laptop", firstId]);
     });
 
@@ -274,7 +286,8 @@ describe.skipIf(gate.binaries === null)("another computer joins", () => {
 
   it("both computers work, and a session goes there and back", async () => {
     const { phone, boot } = stack();
-    const [root, place] = [first().spacePath, second.spacePath];
+    const laptop = first();
+    const [root, place] = [laptop.spacePath, second.spacePath];
     const [firstId, secondId] = [boot.laptop.device.deviceId, second.deviceId as string];
 
     await step("edits go both ways", "A1", async () => {
@@ -289,7 +302,26 @@ describe.skipIf(gate.binaries === null)("another computer joins", () => {
       expect([...synced(root).keys()].filter((p) => CONFLICT_COPY.test(p))).toEqual([]);
     });
 
-    await step("a session of the second one shows on the phone, moves to the first and back", "run-on (modes.md §4.1); D-450", async () => {
+    if (!sessionsOn)
+      await step("the conversation of the first one goes on at the second, and comes back", "a typed session (state.md §13.4, §13.9)", async () => {
+        const turn = async (from: typeof laptop, to: typeof laptop, file: string, says: string) => {
+          await comesTo(phone, "claude", conversation, from, to);
+          put(to.spacePath, `notes/${file}`, `${says}\n`);
+          await talks("claude", to, "", [says], conversation);
+          typed.push(says);
+        };
+        await turn(laptop, second, "s1.md", "one, on the second");
+        await turn(second, laptop, "s2.md", "two, on the first");
+        await turn(laptop, second, "s3.md", "three, on the second again");
+        await comesTo(phone, "claude", conversation, second, laptop);
+        for (const l of [laptop, second]) expect(knownAt("claude", l, conversation), `every word, once, on ${l.o.deviceName}`).toEqual(withReplies(...typed));
+        expect([laptop, second].map((l) => sessionFiles("claude", l).size), "and it stayed one session").toEqual([1, 1]);
+        await same(root, place);
+        expect(["s1.md", "s2.md", "s3.md"].map((f) => existsSync(join(root, "notes", f)))).toEqual([true, true, true]);
+        const ss = await sessionAt(phone, laptop, conversation);
+        expect([ss.state, ss.where, ss.lastHolderDeviceId]).toEqual(["idle", "laptop", secondId]);
+      });
+    else await step("a session of the second one shows on the phone, moves to the first and back", "run-on (modes.md §4.1); D-450", async () => {
       const id = await startSession(secondId, "fake:write notes/s1.md on the second\nfake:echo one, on the second");
       await idleAt(id, secondId, "one, on the second");
       const turn = async (deviceId: string, file: string, says: string) => {
@@ -385,6 +417,10 @@ describe.skipIf(gate.binaries === null)("another computer joins", () => {
       expect([...tree(third.spacePath).keys()].filter((p) => STAYS.test(p))).toEqual([VALUES]);
       expect(written(join(third.home, "dev")), "what was there stays as it was").toEqual(mine);
       await waitFor("the conversation is there too", () => findTranscript(third.claudeConfigDir, conversation) ?? undefined, { timeoutMs: SYNC_MS });
+      if (!sessionsOn) {
+        await comesTo(phone, "claude", conversation, second, third);
+        expect(knownAt("claude", third, conversation), "with every word, also of the computer that was off when it joined").toEqual(withReplies(...typed));
+      }
       expect((await deviceOf(third))?.name).toBe("MacBook-Air 2");
     });
 

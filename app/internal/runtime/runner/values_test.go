@@ -34,6 +34,7 @@ type valuesHub struct {
 	text    string
 	refuse  map[string]any // the details of a 401
 	asks    int
+	within  string            // the lists of projects that the last question had, "" for none
 	owner   ownertest.Passkey // it signs the yes
 	unasked bool              // the owner has not said yes: the project is in the answer's asks
 }
@@ -58,9 +59,9 @@ func (h *valuesHub) serve(t *testing.T, r *fakews.Router) {
 		}
 		_ = json.NewEncoder(w).Encode(v())
 	}
-	r.Handle("GET /v1/values/mine", func(w http.ResponseWriter, _ *http.Request) {
+	r.Handle("GET /v1/values/mine", func(w http.ResponseWriter, req *http.Request) {
 		answer(w, func() any {
-			h.asks++
+			h.asks, h.within = h.asks+1, req.URL.Query().Get("within")
 			if h.unasked {
 				return contract.MyValuesResponse{Files: []contract.MyValuesFile{}, Ended: []contract.ValuesFileRef{}, Yeses: []contract.ValuesYes{},
 					Asks: []contract.ValuesAsk{{ValuesProject: valuesRef.ValuesProject, Files: 1, Names: 1}}}
@@ -123,6 +124,48 @@ func (b *lockedBuffer) String() string { b.mu.Lock(); defer b.mu.Unlock(); retur
 
 func fileIs(p, want string) func() bool {
 	return func() bool { data, err := os.ReadFile(p); return err == nil && string(data) == want }
+}
+
+// changing is a file sync whose status changes.
+type changing struct {
+	*fakes.Syncer
+	now atomic.Pointer[[]contract.NamespaceSyncStatus]
+}
+
+func (s *changing) Status() []contract.NamespaceSyncStatus {
+	if p := s.now.Load(); p != nil {
+		return *p
+	}
+	return nil // before Start
+}
+
+// values.md §6.1: a server that has only the projects used on it asks with their lists, and with none before its file sync has
+// begun. One with sessions of its own has everything, and says nothing of them.
+func TestAServerAsksForValuesWithItsProjects(t *testing.T) {
+	for _, c := range []struct {
+		background  bool
+		first, then string
+	}{{true, `{}`, `{"spc_1":["shop"],"spc_2":[]}`}, {false, "", ""}} {
+		t.Run(fmt.Sprint(c.background), func(t *testing.T) {
+			g, h, _, _ := valuesRig(t)
+			s := &changing{Syncer: g.syncer}
+			g.opts.BackgroundOnly = c.background
+			g.opts.Components.Syncer = func(contract.SyncDeps) (contract.Syncer, error) { return s, nil }
+			g.run(t)
+			asked := func(more int, want string) func() bool {
+				return func() bool { h.mu.Lock(); defer h.mu.Unlock(); return h.asks >= more && h.within == want }
+			}
+			eventually(t, "the first question", asked(1, c.first))
+			s.now.Store(&[]contract.NamespaceSyncStatus{{Namespace: "spc_1", Projects: []string{"shop"}}, {Namespace: "spc_2", Projects: []string{}}})
+			h.mu.Lock()
+			next := h.asks + 1
+			h.mu.Unlock()
+			if err := g.router.Push(&contract.ValuesChangedMsg{}); err != nil {
+				t.Fatal(err)
+			}
+			eventually(t, "the question with the list", asked(next, c.then))
+		})
+	}
 }
 
 // values.md §3.1, §6: one key for every hello, the files after the welcome and after values.changed, and no path in a log

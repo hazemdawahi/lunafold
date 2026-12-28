@@ -54,6 +54,8 @@ type deskSyncer struct {
 	*fakes.Syncer
 	mu    sync.Mutex
 	entry *contract.DataEntryRef
+	used  []string          // the list of a server's projects; nil: it has all of the folder
+	left  map[string]string // the rule files that went with their folder, and what they said
 	asked []contract.DataStat
 	taken []string
 	early bool   // the first scan is not through
@@ -82,15 +84,26 @@ func (s *deskSyncer) is(early *bool) bool {
 	return s.early
 }
 
-func (s *deskSyncer) OwnRule(string, string) ([]byte, bool) { return nil, false }
+func (s *deskSyncer) OwnRule(_, path string) ([]byte, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	text, ok := s.left[path]
+	return []byte(text), ok
+}
 func (s *deskSyncer) Entry(_, _ string, now contract.DataStat) *contract.DataEntryRef {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.asked = append(s.asked, now)
 	return s.entry
 }
-func (s *deskSyncer) Known(string, string) bool         { return false }
 func (s *deskSyncer) Leaves(string, string, int64) bool { return false }
+func (s *deskSyncer) Known(string, string) bool         { return false }
+func (s *deskSyncer) Elsewhere(_, path string, dir bool) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return !contract.NewWithin(s.used, false).Has(path, dir)
+}
+func (s *deskSyncer) Waits(string, string) bool { return false }
 func (s *deskSyncer) TakeBack(_ string, paths []string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -660,6 +673,41 @@ func TestDeviceNamesWhatStays(t *testing.T) {
 }
 
 // A router that keeps no big files, or that none has spoken for yet: nothing is opened, and no folder is made.
+func TestDeviceKnowsTheProjectsOfAServer(t *testing.T) {
+	h := newHouse(t)
+	h.gpu.syncer.used, h.gpu.syncer.left = []string{"api"}, map[string]string{"api/.lunafoldignore": "scratch/\n"}
+	model := noise(1, 5*mib)
+	h.mac.write("api/data/model.bin", model)
+	h.gpu.write("lib/data/own.bin", noise(2, 5*mib))
+	h.gpu.write("api/scratch/own.pt", noise(3, 5*mib))
+	for _, d := range []*desk{h.gpu, h.mac} {
+		d.dev.Start(d.host())
+		d.online(true)
+	}
+	h.until("the server has the model", func() bool { return h.gpu.read("api/data/model.bin") == model })
+	if err := os.Rename(h.mac.path("api"), h.mac.path("shop")); err != nil {
+		t.Fatal(err)
+	}
+	h.mac.dev.Changed(spaceID, nil)
+	h.until("the server's copy went", func() bool { return h.gpu.read("api/data/model.bin") == "" })
+	h.gpu.syncer.mu.Lock()
+	h.gpu.syncer.used = []string{"shop"} // a job there
+	h.gpu.syncer.mu.Unlock()
+	h.gpu.dev.Changed(spaceID, nil)
+	h.until("the server has the model again", func() bool { return h.gpu.read("shop/data/model.bin") == model })
+	h.gpu.router.mu.Lock()
+	defer h.gpu.router.mu.Unlock()
+	dropped := map[string]bool{}
+	for _, c := range h.gpu.router.said {
+		if dropped[c.Path] = true; c.Op != contract.DataDrop {
+			t.Errorf("the server says %s %s", c.Op, c.Path)
+		}
+	}
+	if delete(dropped, "api/data/model.bin"); len(dropped) != 1 || !dropped["shop/data/model.bin"] {
+		t.Errorf("the server dropped %v", dropped)
+	}
+}
+
 func TestDeviceWithoutBigFiles(t *testing.T) {
 	h := newHouse(t)
 	d := h.mac

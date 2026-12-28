@@ -518,6 +518,11 @@ func makeLock(d dirHandle, name string) (unlock func(), err error) {
 	}, ntError(err)
 }
 
+// takeGitLock is makeLock: Windows leaves no lock of a process that is gone (D-709), so there is none to drop.
+func takeGitLock(d dirHandle, name string) (unlock func(), err error) { return makeLock(d, name) }
+
+func (e *engine) dropDeadLock(dirHandle, string, string, localStat) bool { return false }
+
 // mkdirAt makes the directory name in d; a perm for its owner only gives it an access list like that,
 // any other the list its folder hands down.
 func mkdirAt(d dirHandle, name string, perm uint32) error {
@@ -637,6 +642,9 @@ func renameNoReplace(fd dirHandle, from string, td dirHandle, to string) error {
 	err, _ = rename(h, td, to, windows.FileRenameInformation, 0)
 	return deniedOrHeld(ntError(err), td, "", windows.FILE_WRITE_DATA|windows.FILE_APPEND_DATA) // to add a file or a folder
 }
+
+// swapAt: Windows has no such call (localFS.swaps).
+func swapAt(dirHandle, string, string) error { return syscall.ENOTSUP }
 
 // renameFresh is renameNoReplace: every file system of a PC has such a rename.
 func renameFresh(fd dirHandle, from string, td dirHandle, to string) error {

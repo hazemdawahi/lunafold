@@ -2,7 +2,7 @@
 // setup only prints how to delete them.
 import { basename, dirname, isAbsolute, join } from "node:path";
 import { OWN_CONTAINER_NAME, OWN_VOLUME_NAMES } from "../constants.ts";
-import { type Ctx, persist } from "../context.ts";
+import { type Ctx, persist, sessionsOn } from "../context.ts";
 import { SetupError } from "../errors.ts";
 import { takeKeys, takePrograms } from "../io/windows.ts";
 import { PATH_MARKER, profiles, takeLineOut, terminalProfiles, tilde } from "../lib/shell-path.ts";
@@ -313,10 +313,15 @@ function serverSide(ctx: Ctx): string[] {
   // docker stop gives the runner its grace period to hand turns back (machine.md §6); never docker rm -f.
   return [
     `  ${which}; where docker says "permission denied" there, put sudo in front of it`,
-    "  on the Linux machine, sign out of Claude there:",
-    `    docker exec ${OWN_CONTAINER_NAME} lunafold agent logout claude`,
-    "  a sign-in or a key of another agent ends at its maker",
-    "  then stop and remove the container:",
+    // A server without sessions of our own has no agent, and its lunafold refuses that command (machine.md §1.10).
+    ...(sessionsOn(ctx)
+      ? [
+          "  on the Linux machine, sign out of Claude there:",
+          `    docker exec ${OWN_CONTAINER_NAME} lunafold agent logout claude`,
+          "  a sign-in or a key of another agent ends at its maker",
+          "  then stop and remove the container:",
+        ]
+      : ["  on the Linux machine, stop and remove the container:"]),
     "    docker compose --project-directory ~/.lunafold -f ~/.lunafold/compose.yaml down",
     `    (installed without compose: docker stop -t 30 ${OWN_CONTAINER_NAME} && docker rm ${OWN_CONTAINER_NAME})`,
     "  then take back what Lunafold set up on the server itself, such as its stop from the app:",

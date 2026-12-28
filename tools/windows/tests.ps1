@@ -19,21 +19,21 @@ $packages = 'sync', 'proc', 'ownfile', 'envfile', 'keephere', 'agents/claude', '
     'agentstate', 'runtime/engine', 'runtime/cli', 'runtime/wrapper', 'runtime/node', 'runtime/tray', 'runtime/winstart', 'firstlook'
 # A command on a PC and its big files (D-1140 to D-1145).
 $ofJobs = 'jobs', 'jobs/keeper', 'jobs/store', 'jobs/tools', 'runtime/jobhost', 'runtime/starts', 'runtime/keepawake', 'runtime/hardware', 'data', 'data/disk', 'data/inuse', 'runtime/datasync', 'runtime/datapipe'
-# windows.yml gives each part a machine of its own. The tests of sync take longer than all of 'rest' together, so they have two:
-# sync-1 runs the tests with a name like $half, about half of the time, and sync-2 all others. A new test is in one of them by
-# itself.
+# windows.yml gives each part a machine of its own. The tests of sync take longer than all of 'rest' together, so they have three,
+# which run what has such a name: sync-1 half of the time, sync-2 half of the tests with git, and sync-3 all that is left. A new test
+# is in one of them by itself. cmd takes neither | nor ^ in an argument.
 $part = $env:LUNAFOLD_TEST_PART
-$half = 'Test[SW]'
+$run, $skip = @{ 'sync-1' = 'Test[SW]', ''; 'sync-2' = 'TestGit[A-G]', ''; 'sync-3' = 'Test[0-9A-RT-VX-Z_]', 'TestGit[A-G]' }["$part"]
 $packages = @(switch ($part) {
-    { $_ -in 'sync-1', 'sync-2' } { 'sync' }
+    { $_ -in 'sync-1', 'sync-2', 'sync-3' } { 'sync' }
     'jobs' { $ofJobs }
     'rest' { $packages | Where-Object { $_ -ne 'sync' } }
     default { if ($part) { throw "no part of the tests is called $part" }; $packages + $ofJobs }
 })
 # The other tests of firstlook are about Unix paths.
 $which = @{ 'firstlook' = '-test.run=TestWindows' }
-if ($part -eq 'sync-1') { $which['sync'] = "-test.run=$half" }
-if ($part -eq 'sync-2') { $which['sync'] = "-test.skip=$half" }
+if ($run) { $which['sync'] = "-test.run=$run" }
+if ($skip) { $which['sync'] += " -test.skip=$skip" }
 $testMinutes = 20   # one test program
 $roundMinutes = 22  # all of them, side by side
 # What the other round skips has to pass in this one.
@@ -154,7 +154,8 @@ function Report([string]$name) {
     }
     $must[$name] + $always | Where-Object {
         $p, $test = $_.Split(' ')
-        $p -in $packages -and ($p -ne 'sync' -or -not $part -or ($test -cmatch $half) -eq ($part -eq 'sync-1')) -and -not $good.Contains($_)
+        $here = $p -ne 'sync' -or -not $run -or ($test -cmatch $run -and -not ($skip -and $test -cmatch $skip))
+        $p -in $packages -and $here -and -not $good.Contains($_)
     } | ForEach-Object { $bad += "$_ has to pass here" }
     $text = @("$name`: $passed passed, $($bad.Count) failed, $($skipped.Count) skipped") + ($bad | ForEach-Object { "FAIL $_" }) +
         ($skipped | ForEach-Object { "SKIP $_" }) + ($measured | ForEach-Object { "MEASURED $_" }) +

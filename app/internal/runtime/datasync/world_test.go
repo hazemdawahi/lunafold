@@ -109,6 +109,8 @@ type device struct {
 	open  []contract.DataOpen // what programs hold
 	held  []string            // the files of which one of them shares nothing, so that nobody else can read them
 	busy  []contract.DataProject
+	used  []string       // the list of a server's projects; nil: it has all of the folder
+	took  string         // a folder of them that a program took away; "": none
 	reads map[string]int // how often it read each file, over every restart
 	// gone are the files that a program here took away, or wrote over.
 	gone  map[string]bool
@@ -153,6 +155,20 @@ func (d *device) path(rel string) string { return filepath.Join(d.dir, "work", "
 
 func (d *device) name() string {
 	return map[string]string{macID: "mac", airID: "air", gpuID: "gpu"}[d.id]
+}
+
+// elsewhere is the file sync's answer to a device with a list of projects.
+func (d *device) elsewhere(p string, dir bool) bool {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return !contract.NewWithin(d.used, false).Has(p, dir)
+}
+
+// waits is its answer for what is in a folder that a program took away.
+func (d *device) waits(p string) bool {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.took != "" && isUnder(p, d.took)
 }
 
 // up starts the device's program.
@@ -216,13 +232,15 @@ func (d *device) up() {
 	}
 	o := Options{Self: d.id, Spaces: func() []string { return []string{spaceID} }, Hub: d.member, Store: RealStore{store},
 		Layer: RealLayer{Layer: layer, Keeper: readings{store, d}, Tree: func(string) (lfsync.DataTreeOptions, error) {
-			return lfsync.DataTreeOptions{Root: d.path(""), Leaves: func(string, int64) bool { return d.jobs != nil }}, nil // no room for a PC's
+			return lfsync.DataTreeOptions{Root: d.path(""), Elsewhere: d.elsewhere, Waits: d.waits,
+				Leaves: func(string, int64) bool { return d.jobs != nil }}, nil // no room for a PC's
 		}, Jobs: d.jobs, Left: func(_ string, left map[string]string) { d.left = left }},
 		Busy: func() []contract.DataProject {
 			d.mu.Lock()
 			defer d.mu.Unlock()
 			return slices.Clone(d.busy)
 		},
+		Elsewhere: func(_, path string) bool { return d.elsewhere(path, false) },
 		Free: func() int64 {
 			d.mu.Lock()
 			defer d.mu.Unlock()

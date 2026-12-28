@@ -5,7 +5,7 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, statSync, truncateSync, writeFileSync } from "node:fs";
-import { basename, dirname, join } from "node:path";
+import { dirname, join } from "node:path";
 import { createInterface } from "node:readline";
 import { Terminal } from "../chaos/lib/terminal.ts";
 import type { Laptop } from "./instances.ts";
@@ -29,6 +29,8 @@ export interface Typed {
   exit(serverMs?: number): Promise<void>;
   /** It is gone, without a word. */
   kill(): void;
+  /** Its process. */
+  readonly pid: number;
 }
 
 /** One JSON line of a session's file, as far as these tests read it. */
@@ -64,22 +66,35 @@ function idsIn(raw: string): string[] {
   return [...new Set(own.filter((id): id is string => id !== undefined))];
 }
 
+/** How wrong the clock of that computer is, in ms: only the lane e2e/lanes/clock.test.ts sets it. */
+function clockOff(home: string): number {
+  const file = join(home, "clock-offset-ms");
+  return existsSync(file) ? Number(readFileSync(file, "utf8")) : 0;
+}
+
 export class TypedClaude implements Typed {
   readonly known: string[];
   private readonly t: Terminal;
+  private readonly home: string;
 
-  private constructor(private readonly laptop: Laptop, folder: string, sid: string | undefined, hooks: boolean) {
+  private constructor(laptop: Laptop, folder: string, sid: string | undefined, hooks: boolean) {
     // Without hooks every event goes to a program that reads it and says nothing, as in a home whose settings name none.
     const none = join(laptop.o.dir, "no-hooks");
     if (!hooks) writeFileSync(none, "#!/bin/sh\nexec cat > /dev/null\n", { mode: 0o700 });
     this.t = new Terminal(laptop, hooks ? laptop.o.binaries.lunafold : none, folder, sid);
+    this.home = laptop.home;
     this.known = sid === undefined ? [] : saidIn(readFileSync(this.t.transcript, "utf8"));
   }
 
   /** `claude` in that folder of the linked folder, with `sid` as `claude --resume`. */
   static async open(laptop: Laptop, folder: string, sid?: string, o: { hooks?: boolean } = {}): Promise<TypedClaude> {
     const c = new TypedClaude(laptop, folder, sid, o.hooks ?? true);
-    await c.t.start();
+    try {
+      await c.t.start();
+    } catch (e) {
+      c.kill(); // nobody else could close this window
+      throw e;
+    }
     return c;
   }
 
@@ -87,12 +102,8 @@ export class TypedClaude implements Typed {
     return this.t.sid;
   }
 
-  /** The process of this `claude`, as its own registry names it. */
-  private get pid(): number {
-    const dir = join(this.laptop.claudeConfigDir, "sessions");
-    const file = readdirSync(dir).find((f) => readFileSync(join(dir, f), "utf8").includes(`"${this.sid}"`));
-    if (file === undefined) throw new Error(`no claude has the session ${this.sid} open`);
-    return Number(basename(file, ".json"));
+  get pid(): number {
+    return this.t.pid;
   }
 
   private write(type: "user" | "assistant", content: unknown, more: Record<string, unknown> = {}): void {
@@ -100,7 +111,7 @@ export class TypedClaude implements Typed {
     const there = saidIn(before);
     if (JSON.stringify(there) !== JSON.stringify(this.known)) throw new Error(`the file of an open session was changed: it has ${JSON.stringify(there)}, claude knows ${JSON.stringify(this.known)}`);
     const parentUuid = lines(before).findLast((l) => l.uuid !== undefined)?.uuid ?? null;
-    const record = { parentUuid, isSidechain: false, userType: "external", cwd: this.t.cwd, sessionId: this.sid, version: "2.1.347", type, uuid: randomUUID(), timestamp: new Date().toISOString(), message: { role: type, content, ...more } };
+    const record = { parentUuid, isSidechain: false, userType: "external", cwd: this.t.cwd, sessionId: this.sid, version: "2.1.347", type, uuid: randomUUID(), timestamp: new Date(Date.now() + clockOff(this.home)).toISOString(), message: { role: type, content, ...more } };
     mkdirSync(dirname(this.t.transcript), { recursive: true, mode: 0o700 });
     appendFileSync(this.t.transcript, `${JSON.stringify(record)}\n`, { mode: 0o600 });
     this.known.push(...saidIn(JSON.stringify(record)));
@@ -155,6 +166,18 @@ export class TypedClaude implements Typed {
     return held;
   }
 
+  /** `/clear`: this window goes on with a new session, whose id is `sid` from now on. */
+  async clears(): Promise<void> {
+    await this.t.clears();
+    this.known.length = 0;
+  }
+
+  /** `/compact`: the conversation goes on from this summary. */
+  async compacts(summary: string): Promise<void> {
+    await this.t.compacts(summary);
+    this.known.push(summary);
+  }
+
   /** Claude writes a line of its own. Nobody said anything. */
   note(): void {
     this.t.awayNote();
@@ -205,7 +228,12 @@ export class TypedCodex implements Typed {
   /** `codex` in that folder of the linked folder, with `sid` as `codex resume`. */
   static async open(laptop: Laptop, folder: string, sid?: string): Promise<TypedCodex> {
     const c = new TypedCodex(laptop, folder, sid);
-    await c.take();
+    try {
+      await c.take();
+    } catch (e) {
+      c.kill();
+      throw e;
+    }
     return c;
   }
 
@@ -223,9 +251,18 @@ export class TypedCodex implements Typed {
     if (JSON.stringify(there) !== JSON.stringify(a.known)) throw new Error(`the file of an open session was changed: it has ${JSON.stringify(there)}, Codex knows ${JSON.stringify(a.known)}`);
   }
 
+  get pid(): number {
+    return this.process.pid!;
+  }
+
   async says(text: string): Promise<null> {
     await this.take(`say ${text}`);
     return null;
+  }
+
+  /** A message whose reply runs on until this Codex ends. Its text is always "leave open". */
+  async leaves(): Promise<void> {
+    await this.take("leave open");
   }
 
   async exit(serverMs = 0): Promise<void> {
@@ -252,7 +289,7 @@ export function sessionFiles(kind: Kind, l: Laptop): Map<string, string> {
   if (!existsSync(root)) return out;
   for (const rel of readdirSync(root, { recursive: true }).map(String)) {
     const id = /([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})\.jsonl$/.exec(rel)?.[1];
-    if (id === undefined || (kind === "claude" && rel.split("/").length !== 2)) continue; // a helper's file is deeper
+    if (id === undefined || (kind === "claude" && rel.split(/[\\/]/).length !== 2)) continue; // a helper's file is deeper
     if (out.has(id)) throw new Error(`two files of the session ${id}: ${out.get(id)} and ${rel}`);
     out.set(id, join(root, rel));
   }

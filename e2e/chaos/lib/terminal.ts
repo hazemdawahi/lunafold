@@ -29,10 +29,17 @@ require("node:readline").createInterface({ input: process.stdin }).on("line", (l
   child.stdin.end(input + "\\n");
 });`;
 
+/**
+ * Claude's file of the session `sid` in that folder (state.md §16: every UTF-16 code unit of the folder outside [A-Za-z0-9]
+ * becomes "-"). Who waits for a conversation from another computer waits for this, and opens the terminal after it.
+ */
+export const transcriptAt = (laptop: Laptop, cwd: string, sid: string): string => join(laptop.claudeConfigDir, "projects", cwd.normalize("NFC").replace(/[^A-Za-z0-9]/g, "-"), `${sid}.jsonl`);
+
 export class Terminal {
-  readonly sid: string;
+  /** Its session: another one after `clears`. */
+  sid: string;
   readonly cwd: string;
-  readonly transcript: string;
+  transcript: string;
   private readonly process: ChildProcess;
   private readonly registry: string;
   private readonly waiting = new Map<string, (a: HookAnswer) => void>();
@@ -47,15 +54,20 @@ export class Terminal {
   ) {
     this.sid = resumes ?? randomUUID();
     this.cwd = realpathSync(join(laptop.spacePath, folder));
-    // state.md §16: every UTF-16 code unit of the folder outside [A-Za-z0-9] becomes "-".
-    this.transcript = join(laptop.claudeConfigDir, "projects", this.cwd.normalize("NFC").replace(/[^A-Za-z0-9]/g, "-"), `${this.sid}.jsonl`);
+    this.transcript = transcriptAt(laptop, this.cwd, this.sid);
     this.process = spawn(process.execPath, ["-e", PROGRAM], { stdio: ["pipe", "pipe", "inherit"], env: {} });
+    this.process.stdin!.on("error", () => {}); // it is gone, and no hook of it answers any more
     createInterface({ input: this.process.stdout! }).on("line", (line) => {
       const { id, ...answer } = JSON.parse(line) as HookAnswer & { id: string };
       this.waiting.get(id)?.(answer);
       this.waiting.delete(id);
     });
     this.registry = join(laptop.claudeConfigDir, "sessions", `${this.process.pid}.json`);
+  }
+
+  /** The process of this `claude`. */
+  get pid(): number {
+    return this.process.pid!;
   }
 
   /** `lunafold hook <event>` with the hook input on stdin, as a child of the terminal's process, which ends it after `maxMs`. */
@@ -68,10 +80,15 @@ export class Terminal {
     });
   }
 
-  /** claude starts: the registry file that names its process, then the SessionStart hook. */
-  async start(): Promise<void> {
+  /** The registry file that names its process and its session. */
+  private registers(): void {
     mkdirSync(dirname(this.registry), { recursive: true, mode: 0o700 });
     writeFileSync(this.registry, `${JSON.stringify({ pid: this.process.pid, sessionId: this.sid, cwd: this.cwd, entrypoint: "cli" })}\n`, { mode: 0o600 });
+  }
+
+  /** claude starts: its registry file, then the SessionStart hook. */
+  async start(): Promise<void> {
+    this.registers();
     if (this.resumes !== undefined) {
       const said = readFileSync(this.transcript, "utf8").split("\n").filter((l) => l !== "").map((l) => JSON.parse(l) as { uuid?: string });
       this.parent = said.findLast((r) => r.uuid !== undefined)?.uuid ?? null;
@@ -126,6 +143,24 @@ export class Terminal {
   /** Claude notes in an open session that its owner was away (claude-state.md §4). Nobody said anything. */
   awayNote(): void {
     this.record("system", { subtype: "away_summary", content: "You were away" });
+  }
+
+  /** `/clear`: the session ends as it is, and the same window goes on with a new one (claude-state.md §5). */
+  async clears(): Promise<void> {
+    await this.hook("SessionEnd", { reason: "clear" });
+    this.sid = randomUUID();
+    this.transcript = transcriptAt(this.laptop, this.cwd, this.sid);
+    this.parent = null;
+    this.registers();
+    expect((await this.hook("SessionStart", { source: "clear" })).code, "SessionStart hook").toBe(0);
+  }
+
+  /** `/compact`: the boundary, a new root of the conversation, and behind it the summary (claude-state.md §3.3). */
+  async compacts(summary: string): Promise<void> {
+    this.parent = null;
+    this.record("system", { subtype: "compact_boundary", content: "Conversation compacted" });
+    this.record("user", { isCompactSummary: true, message: { role: "user", content: summary } });
+    expect((await this.hook("SessionStart", { source: "compact" })).code, "SessionStart hook").toBe(0);
   }
 
   /** The owner leaves: at its exit Claude writes the last prompt once more (claude-state.md §5.3), then its process is gone. */

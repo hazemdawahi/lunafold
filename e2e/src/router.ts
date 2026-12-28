@@ -9,6 +9,7 @@ import { join } from "node:path";
 import { storageParts } from "../../setup/src/lib/storage-config.ts";
 import { ManagedProcess, type SpawnSpec } from "./proc.ts";
 import { homeEnv, REPO_ROOT, WINDOWS } from "./paths.ts";
+import { switchEnv } from "./position.ts";
 import { waitFor } from "./wait.ts";
 
 export interface RouterOptions {
@@ -24,7 +25,7 @@ export interface RouterOptions {
   bootstrapSha256: string;
   /** Extra or overriding vars (LUNAFOLD_MACHINE_PROVIDER, LOCAL_PROVIDER_URL, ..., also LUNAFOLD_ORIGIN). */
   vars: Record<string, string>;
-  /** The hub runs no sessions of our own: LUNAFOLD_SESSIONS is not there, as in every hub that setup makes. */
+  /** The hub runs no sessions of our own, whatever the run's position is: LUNAFOLD_SESSIONS is not there. */
   sessions?: "off";
   /** The router had storage of its own before this start: it stays bound beside the bucket (config.md §4). */
   hadOwnStorage?: boolean;
@@ -86,7 +87,7 @@ function baseVars(origin: string, host: string): Record<string, string> {
     LUNAFOLD_RP_ID: host,
     LUNAFOLD_STORAGE: "r2",
     LUNAFOLD_MACHINE_PROVIDER: "none",
-    LUNAFOLD_SESSIONS: "on",
+    ...switchEnv(),
   };
 }
 

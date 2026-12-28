@@ -47,6 +47,7 @@ var registry = map[string]func() any{
 	"state/SkippedFiles":       ctor[SkippedFiles](),
 	"state/EncVectors":         ctor[EncVectors](),
 	"state/PathRules":          ctor[PathRules](),
+	"state/WithinCases":        ctor[WithinCases](),
 
 	"machine/ProviderStatus":             ctor[ProviderStatus](),
 	"machine/SizeOption":                 ctor[SizeOption](),

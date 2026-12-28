@@ -59,6 +59,8 @@ echo "path ${PATH%%:*}"
 echo "package $(python -c 'import iniconfig; print(iniconfig.__file__)' 2>&1 | tail -1)"
 git init -q /tmp/$1.git && git -C /tmp/$1.git commit -q --allow-empty -m one && git -C /tmp/$1.git log -1 --format='git %an <%ae> %cn <%ce>'
 for f in /data/state/starts/$1.json /data/state/device-token; do cat $f > /dev/null 2>&1 && echo "it can read $f"; done
+# What git ignores in a folder of results is data at any size (data.md §2.1).
+git init -q . && echo results/ > .gitignore
 mkdir -p results && head -c 60000000 /dev/zero > results/big.bin
 echo ready
 while [ ! -e /tmp/$1.end ]; do sleep 0.2; done
@@ -79,12 +81,7 @@ type startServer struct {
 func TestAComputerStartsACommandOnAServer(t *testing.T) {
 	r := testRouter(t)
 	withPackages := os.Getenv("LUNAFOLD_TEST_READY_PROJECTS") == "1" // Python and the package come from the public registries
-	s := &startServer{router: r, http: startClient(t, r)}
-	var computer struct{ Token string }
-	if err := r.Call("computer", nil, &computer); err != nil {
-		t.Fatal(err)
-	}
-	s.token = computer.Token
+	s := asComputer(t, r)
 	// What git ignores in results goes from device to device. Another file of that size is an ordinary one, which the hub carries (data.md §2.1).
 	files := map[string]string{"started/check.sh": startedScript, "started/.gitignore": "results/\n"}
 	if withPackages {
@@ -104,14 +101,7 @@ func TestAComputerStartsACommandOnAServer(t *testing.T) {
 		}
 	})
 	s.isReady(t)
-	poll(t, "the server to take a start", 60*time.Second, func() (bool, error) { // a test before this one can have had the same server
-		for _, d := range startDevices(t, r) {
-			if d.Kind == "machine" && d.Presence == "online" && slices.Contains(d.Capabilities, "job_start") {
-				s.id = d.DeviceID
-			}
-		}
-		return s.id != "", nil
-	})
+	s.takes(t)
 
 	const job, mark = "job_01k00000000000000000000001", "a-word-of-the-command"
 	command := "sh check.sh " + job + " " + mark
@@ -335,21 +325,13 @@ type startAnswer struct {
 	State, Why, JobID, Waits string
 }
 
-// put asks for the start as a computer does whose git has the name of Ada Example in this folder.
+// put asks for a start in the project.
 func (s *startServer) put(t *testing.T, job, command string) (a startAnswer) {
 	t.Helper()
-	st, seq := status(t, s.router), int64(0)
-	for _, n := range st.Sync.Namespaces {
-		if n.Namespace == s.router.SpaceID {
-			seq = n.HeadSeq
-		}
+	if s.head(t) == 0 {
+		t.Fatal("the hub has no commit of the space")
 	}
-	if seq == 0 {
-		t.Fatalf("the hub has no commit of the space: %+v", st)
-	}
-	s.ask(t, http.MethodPut, "/v1/devices/"+s.id+"/jobs/"+job, map[string]any{"spaceId": s.router.SpaceID, "cwd": "started", "command": command, "seq": seq,
-		"agent": "image test", "git": map[string]string{"name": "Ada Example", "email": "ada@example.com"}}, &a)
-	return a
+	return s.start(t, job, "started", command)
 }
 
 type startNote struct {

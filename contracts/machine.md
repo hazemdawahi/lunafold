@@ -200,7 +200,9 @@ integration: docs/integration/decisions-machine.md.
   recreates the container. So does `/work`, which has a volume too (D-621). **Local:** unchanged. Space size on Fly is
   bounded by the volume (`flyVolumeSizeGb`, at most `flyFreeVolumeMaxGb` on Fly's Free plan), which also holds the agent
   software, the state and the logs. A space whose size exceeds `machineSpaceMaxPercent` of the free space of
-  the filesystem holding the trees is not materialized: its sessions become `paused(space_too_large)` (CR-15). Fly caps
+  the filesystem holding the trees is not materialized: its sessions become `paused(space_too_large)` (CR-15). A server that
+  has only the projects used on it (server-projects.md §3) counts each project that comes, by what of it is missing here,
+  and never the whole folder: one that is too big does not start, and nothing else waits. Fly caps
   disk throughput (16 MiB/s on shared-cpu-2x, rootfs and volume alike), so cold-start materialization time is an open
   measurement (DECISIONS.md); handoffs wait on progress, not a fixed time (`handoffSyncStallMs`, handoff.md A2).
 - After a start the runner scans a space for local changes only after the initial materialization of that space has
@@ -803,12 +805,13 @@ volume and machine elsewhere is not done in v1 (CR-38, DECISIONS.md).
   at its end names the command.
 - `init` installs an own machine after it started the laptop's daemon, so that the router knows the laptop's paths and
   the agents' home is right from the machine's first start (D-356).
-- Uninstall prints the commands for the server and runs none there: `lunafold agent logout claude` in the container
-  first, then what takes the pieces of §6.9 off the host, as root, with their lines in `<dir>/host.lines`, then the
-  container's removal and its four volumes. So it does on a computer that joined and added one (§6.7), where it names
-  nothing else to delete. It names the address of each server that this computer knows. On the one that set the hub up
-  it also names, for a server at AWS or Azure, what its start key left there (power.md §8.1). The key can be another
-  computer's work: then the hub's word counts, while it answers.
+- Uninstall prints the commands for the server and runs none there: with sessions of our own (config.md §3) `lunafold
+  agent logout claude` in the container first, which another server refuses (§1.10); then what takes the pieces of §6.9
+  off the host, as root, with their lines in `<dir>/host.lines`, then the container's removal and its four volumes. So
+  it does on a computer that joined and added one (§6.7), where it names nothing else to delete. It names the address
+  of each server that this computer knows. On the one that set the hub up it also names, for a server at AWS or Azure,
+  what its start key left there (power.md §8.1). The key can be another computer's work: then the hub's word counts,
+  while it answers.
 - Big files (data.md §6): a laptop's data pipe is `ssh` to this host with a key that may only run
   `docker exec -i <container> lunafold runner data-pipe`. The laptop that adds the server writes that key's line over the
   owner's own SSH session, once install.sh is done (data-moves.md §10). `uninstall` on that laptop takes it away. When

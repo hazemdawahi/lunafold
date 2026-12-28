@@ -2,7 +2,7 @@
 //
 //   node e2e/real/sleep.ts --auto --yes    the laptop sleeps and wakes by itself, 20 times short and 5 times long
 //   node e2e/real/sleep.ts --yes           you close the lid and open it, 5 times short and once long
-//   node e2e/real/sleep.ts --night --yes   one night, in the middle of a reply
+//   node e2e/real/sleep.ts --night --yes   one night, in the middle of a reply of a session that Lunafold runs itself
 //
 // It changes files up to the very moment of the sleep. After each wake it waits until this computer and the hub hold the
 // same, last versions, with nothing lost, nothing doubled and nothing old.
@@ -14,7 +14,7 @@ import { createInterface, type Interface } from "node:readline";
 import { parseArgs } from "node:util";
 import { harnessEnv } from "../src/paths.ts";
 import { sleep } from "../src/wait.ts";
-import { agreed, ask, awake, duration, install, linkedFolder, main, ownFolder, patiently, say, stayAwake, Stopped, times, writeResult, type Verdict } from "./lib/common.ts";
+import { agreed, ask, awake, duration, install, linkedFolder, main, needsOwnSessions, ownFolder, patiently, say, stayAwake, Stopped, times, writeResult, type Verdict } from "./lib/common.ts";
 import type { LinkedFolder } from "./lib/folder.ts";
 
 const FOLDER = "lunafold-sleep-test";
@@ -151,6 +151,7 @@ async function run(): Promise<Verdict> {
   });
   const { auto, night } = values;
   if (night && auto) throw new Stopped("use --night without --auto: in the evening you close the lid yourself");
+  if (night) needsOwnSessions("--night");
   const short = Number(values.short ?? (auto ? 20 : 5));
   const long = Number(values.long ?? (auto ? 5 : 1));
   const limitMs = Number(values.wait) * 1_000;

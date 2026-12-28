@@ -21,9 +21,17 @@ func (s *HTTPStorage) Index(ctx context.Context, ns string, opts contract.IndexO
 	if opts.Limit > 0 {
 		q.Set("limit", strconv.Itoa(opts.Limit))
 	}
+	setWithin(q, opts.Within)
 	var page contract.IndexPage
 	err := s.getJSON(ctx, nsPath(ns, "/index"), q, &page)
 	return page, err
+}
+
+// setWithin asks only for what belongs to a server's projects (server-projects.md §2); nil asks for everything.
+func setWithin(q url.Values, list []string) {
+	if list != nil {
+		q.Set("within", contract.WithinText(list))
+	}
 }
 
 // Changes reads one page of the change feed (state.md §6); feed_expired comes back as *Error.
@@ -35,6 +43,7 @@ func (s *HTTPStorage) Changes(ctx context.Context, ns string, since int64, opts 
 	if opts.Compact {
 		q.Set("compact", "1")
 	}
+	setWithin(q, opts.Within)
 	var page contract.ChangesPage
 	err := s.getJSON(ctx, nsPath(ns, "/changes"), q, &page)
 	return page, err

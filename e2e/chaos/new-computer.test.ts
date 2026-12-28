@@ -7,7 +7,7 @@
 //
 //   LUNAFOLD_CHAOS_SEED      the moments of the kills (random by default, and printed)
 import { randomBytes } from "node:crypto";
-import { mkdirSync, readdirSync, rmSync } from "node:fs";
+import { mkdirSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 import { here, type Wanted } from "../src/coming-back.ts";
@@ -194,11 +194,10 @@ describe.skipIf(gate.binaries === null)("the values of forty projects under faul
 
     await step("everything is there once", "values.md §10.5, §10.6", async () => {
       await arrive(next, files, SYNC_MS * 2);
-      // Not about values: a kill in the instant in which the file sync writes a branch leaves git's lock on it, and only the
-      // owner can take that away. He does so here, and the branch comes.
-      const locks = readdirSync(next.spacePath, { recursive: true }).map(String).filter((p) => /\.git\/.*\.lock$/.test(p));
-      if (locks.length > 0) console.info(`[e2e]   ${locks.length} files of git had a lock of a killed daemon`);
-      for (const p of locks) rmSync(join(next.spacePath, p), { force: true });
+      // A kill in the instant in which the file sync writes a branch leaves git's lock on it, and the next start takes it away
+      // (state.md §12.2): nobody helps here.
+      const locks = () => readdirSync(next.spacePath, { recursive: true }).map(String).filter((p) => /\.git\/.*\.lock$/.test(p));
+      await waitFor("no lock of git's is left", (seen) => ((seen.value = locks()).length === 0 ? true : undefined), { timeoutMs: SYNC_MS });
       await waitFor("no write is under way", () => (halfFiles(next).length === 0 ? true : undefined), { timeoutMs: SYNC_MS });
       await allRight(next, files);
       const count = await waitFor("the terminal counts them all", async (seen) => {

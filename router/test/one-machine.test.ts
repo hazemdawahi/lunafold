@@ -259,12 +259,51 @@ describe("two computers never share one identity (D-403)", () => {
     expect((await first.peer.waitClosed()).code).toBe(4409);
     await alive(second.peer);
     expect(grantOf(second.peer, sid)).toMatchObject({ lease: { epoch: epoch + 1 } });
+    expect(await warnings("duplicate_instance"), "the first one may have been killed").toEqual([]);
+    // It runs all the same, and comes back after its wait (stream.md §4.3).
+    await advance(DEFAULTS.reconnectMaxMs);
+    await alive(second.peer);
+    await laptop({ bootId: A, instanceId: first.id });
+    expect((await second.peer.waitClosed()).code).toBe(4409);
     expect(await warnings("duplicate_instance")).toHaveLength(1);
   });
 
+  it.each([
+    ["at once", 0, { bootId: A }],
+    ["just before the hub calls it offline", DEFAULTS.offlineAfterMs, { bootId: A }],
+    ["at once, and names no system", 0, {}],
+  ])("a program that was killed and is back %s runs once, also when the hub never heard its line end", async (_what, ms, system) => {
+    let last = await laptop(system);
+    // Twice, and each time the hub starts again and the newest process connects anew.
+    for (let i = 0; i < 2; i++) {
+      await advance(ms);
+      const next = await laptop(system);
+      expect(next.answer.type).toBe("welcome");
+      expect((await last.peer.waitClosed()).code).toBe(4409);
+      await evictDurableObject(stub());
+      last = await laptop({ ...system, instanceId: next.id });
+      expect(last.answer.type).toBe("welcome");
+    }
+    expect(await warnings("duplicate_instance")).toEqual([]);
+  });
+
+  it.each([
+    ["is there", 0, 1],
+    ["went silent", DEFAULTS.offlineAfterMs + 1, 0],
+  ])("the replaced process speaks again while the newer one %s: %i ms, %i warnings", async (_what, silent, count) => {
+    const first = await machine({ bootId: A });
+    const second = await machine({ bootId: A });
+    await evictDurableObject(stub()); // who was replaced is stored
+    await alive(second.peer);
+    clock.t += silent;
+    expect((await machine({ bootId: A, instanceId: first.id })).answer.type).toBe("welcome");
+    expect(await warnings("duplicate_instance")).toHaveLength(count);
+  });
+
   it("the warning that a device runs twice goes with the device", async () => {
+    const first = await machine({ bootId: A });
     await machine({ bootId: A });
-    await machine({ bootId: A });
+    await machine({ bootId: A, instanceId: first.id });
     expect((await warnings("duplicate_instance")).map((w) => w.details.deviceId)).toEqual([dep.machine.device.deviceId]);
     await ok(call("DELETE", `/v1/devices/${dep.machine.device.deviceId}`, { token: dep.admin.token }), 204);
     expect(await warnings("duplicate_instance")).toEqual([]);

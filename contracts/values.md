@@ -214,7 +214,7 @@ skip numbers (§4.4).
 |---|---|---|---|
 | `GET /v1/values` | owner, laptop | | `ValuesView`: every file with its names and copies, never bytes, and the yeses |
 | `PUT /v1/values/files` | laptop | `PutValuesFileRequest` | `PutValuesFileResponse` (§4.2) |
-| `GET /v1/values/mine` | machine, laptop | | `MyValuesResponse` (§6.1, §10.5) |
+| `GET /v1/values/mine?within=` | machine, laptop | | `MyValuesResponse` (§6.1, §10.5) |
 | `GET /v1/values/mine/copy?spaceId&root&name` | machine, laptop | | `MyValuesCopy`; `404 not_found` when `mine` does not list the file |
 | `POST /v1/values/mine/have` | laptop | `ValuesHaveRequest` | `204` (§10.5) |
 | `POST /v1/values/refused` | laptop | `ValuesRefusedRequest` | `204` (§10.2); `404 not_found` when the computer is not known or has another key |
@@ -467,6 +467,16 @@ missing; both are absent from an older router, and empty for a machine without a
 A start (jobs.md §13.4) reads the last of these answers: with `asks` it waits for the yes, with `waiting` and `soon` for the
 copies, and with `waiting` alone it ends with that reason, since no computer can send them now. It looks again after every
 pass that ended.
+
+**A machine that has only the projects used on it** (server-projects.md) sends its lists with the question: `within` is a
+JSON object with the list of each space, `{"spc_...": ["work/api"]}`, percent-encoded like any other value. Then `asks`
+and `waiting` name only the projects that it has, whole or a part of them (server-projects.md §6), and none of a space
+that the object does not name: a folder that no job used is no news for the machine. The runner takes the lists from its
+file sync at the moment of the question, so the project that a job just brought is there; `{}` while the file sync has not
+begun. `files`, `yeses` and `ended` do not go by it: the owner said yes to those. Absent: every project, as on a machine
+with the whole linked folder. The text has at most twice `serverProjectsMaxChars` in the address, and a machine leaves out
+a space whose list does not fit any more. `422 invalid_request {field: "within", reason}` when it is no such object. The
+router does not read it from a computer, which has everything.
 
 For each file the runner looks for a yes in the answer that is in its one form, names this deployment, covers the file's
 project for this device id and key, and passes the check of §5.5. Without one it leaves the file alone, as it does when

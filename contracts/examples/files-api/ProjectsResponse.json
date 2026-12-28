@@ -9,7 +9,8 @@
       "mainProjectId": null,
       "parentProjectId": null,
       "state": "present",
-      "lastActivityAt": null
+      "lastActivityAt": null,
+      "servers": []
     },
     {
       "projectId": "prj_01m9vpv580rhem3e2msh4dmdzs",
@@ -20,7 +21,8 @@
       "mainProjectId": null,
       "parentProjectId": null,
       "state": "missing",
-      "lastActivityAt": 1797300600000
+      "lastActivityAt": 1797300600000,
+      "servers": []
     },
     {
       "projectId": "prj_01m9jrsq3071hfe865v215de1c",
@@ -31,7 +33,8 @@
       "mainProjectId": null,
       "parentProjectId": null,
       "state": "present",
-      "lastActivityAt": 1797431350000
+      "lastActivityAt": 1797431350000,
+      "servers": ["dev_01m9w4v1zdqv4mhr3sjq1kz5cp"]
     },
     {
       "projectId": "prj_01m9rqfd00tewh0avnh9dn65r6",
@@ -42,7 +45,8 @@
       "mainProjectId": "prj_01m9jrsq3071hfe865v215de1c",
       "parentProjectId": null,
       "state": "present",
-      "lastActivityAt": 1797210600000
+      "lastActivityAt": 1797210600000,
+      "servers": []
     },
     {
       "projectId": "prj_01m9s10jm0ppg2x7r5jqc42ej5",
@@ -53,7 +57,8 @@
       "mainProjectId": null,
       "parentProjectId": "prj_01m9jrsq3071hfe865v215de1c",
       "state": "present",
-      "lastActivityAt": null
+      "lastActivityAt": null,
+      "servers": ["dev_01m9w4v1zdqv4mhr3sjq1kz5cp"]
     },
     {
       "projectId": "prj_01m9jrsq31e6rhxqaqpdh4afax",
@@ -64,7 +69,8 @@
       "mainProjectId": null,
       "parentProjectId": null,
       "state": "present",
-      "lastActivityAt": null
+      "lastActivityAt": null,
+      "servers": []
     },
     {
       "projectId": "prj_01m5aksdy83s8z8vrksxg7ecky",
@@ -75,7 +81,8 @@
       "mainProjectId": null,
       "parentProjectId": null,
       "state": "present",
-      "lastActivityAt": null
+      "lastActivityAt": null,
+      "servers": []
     }
   ]
 }

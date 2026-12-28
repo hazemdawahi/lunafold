@@ -1,19 +1,22 @@
 # The tests of the packages that touch the system, on GitHub's two Windows machines: as the machine's own administrator, and
 # again as an ordinary user (contracts/DECISIONS.md D-430; tools/windows/tests.ps1). Beside them setup's own tests, and two whole
-# days of a PC (e2e/windows) with the program as a release has it: one at work, and one that takes commands (D-1145). No secrets:
-# it only reads the repository.
+# days of a PC (e2e/windows) with the program as a release has it: one at work, and one that takes commands (D-1145). Every
+# night the two days run once more, the one at work with sessions of our own (e2e/src/position.ts). No secrets: it only reads
+# the repository.
 name: windows
 
 on:
   push:
     branches: ["**"]
   pull_request:
+  schedule:
+    - cron: "47 9 * * *"
 
 permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  group: ${{ github.workflow }}-${{ github.event_name == 'schedule' }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 
 defaults:
@@ -29,15 +32,16 @@ env:
 jobs:
   tests:
     name: tests (${{ matrix.os }}, ${{ matrix.part }})
+    if: github.event_name != 'schedule'
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
         os: [windows-latest, windows-11-arm]
-        # The tests of sync take longer than all of rest together: two machines share them (tools/windows/tests.ps1). jobs: the
+        # The tests of sync take longer than all of rest together: three machines share them (tools/windows/tests.ps1). jobs: the
         # packages of a command on a PC and its big files.
-        part: [sync-1, sync-2, rest, jobs]
+        part: [sync-1, sync-2, sync-3, rest, jobs]
         include:
           # Go has no race detector for Windows on Arm64.
           - os: windows-latest
@@ -95,6 +99,7 @@ jobs:
 
   setup:
     name: setup (${{ matrix.os }})
+    if: github.event_name != 'schedule'
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
     strategy:
@@ -132,6 +137,8 @@ jobs:
         os: [windows-latest, windows-11-arm]
         # What tests.ps1 calls them: a PC at work, and a PC that takes commands. Each starts on a PC that never had a Lunafold.
         day: [day, jobs]
+    env:
+      LUNAFOLD_E2E_SESSIONS: ${{ github.event_name == 'schedule' && matrix.day == 'day' && 'on' || 'off' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

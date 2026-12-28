@@ -2,7 +2,8 @@
 // One command on a clean Linux computer, from its first line to a file that is in the hub: the packed npm package with this
 // build's program, in containers that have Node and nothing of Lunafold. Cloudflare is a stand-in behind a real HTTPS port,
 // and so is npm's registry for this one package. The hub is the real one under `wrangler dev`, and inside.ts plays the
-// person, the agent and the phone. Each computer goes the whole way twice, and once with a cut in the middle.
+// person, the agent and the phone. Each computer goes the whole way twice, and once with a cut in the middle,
+// always as people get it: without sessions of our own.
 //
 //   node setup/test/clean/run.mjs [--release <dir>] [--only plain|server|plain-cut|...]
 //

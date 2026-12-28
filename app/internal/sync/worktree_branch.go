@@ -312,8 +312,10 @@ func (e *engine) nameCommits(out *scanOut) {
 		}
 	}
 	for g := range repos {
-		// A repository that another device deleted leaves its .git here when a worktree has something in it.
-		if st, err := e.lstatPath(joinPath(g, "HEAD")); err != nil || st.Kind != kindFile || e.recs[g].left() || e.justCame(g) || e.reftable(g) {
+		// A repository that another device deleted leaves its .git here when a worktree has something in it. One that stays as a
+		// whole (Meta.Stays) goes up again, and its worktrees with it.
+		_, stays := e.meta.Stays[g]
+		if st, err := e.lstatPath(joinPath(g, "HEAD")); err != nil || st.Kind != kindFile || e.recs[g].left() && !stays || e.justCame(g) || e.reftable(g) {
 			continue
 		}
 		trees, err := e.treesOf(g)

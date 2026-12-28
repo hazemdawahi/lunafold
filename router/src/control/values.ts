@@ -38,6 +38,7 @@ import type { StoredDevice } from "./devices.ts";
 import type { LogItem } from "./files/log.ts";
 import { moverOf, unseen, type Move } from "./files/projects.ts";
 import { inSubtree } from "./files/tree.ts";
+import { holds, readLists } from "./files/within.ts";
 import { bodyOf, int, invalid, notFound, reply, route, str, type Req, type Route } from "./http.ts";
 import { askForYes, dropYesCeremonies, verifyAssertion } from "./routes-auth.ts";
 import { FolderTrustRecords, valuesDigest } from "./trust.ts";
@@ -367,9 +368,9 @@ export class Values {
 
   /**
    * `GET /v1/values/mine` (values.md §6.1): what the machine may fetch, the yeses for that, what the owner took back, what
-   * he has not decided, and what he allowed that is not sealed for it yet.
+   * he has not decided, and what he allowed that is not sealed for it yet. The last two are only of projects that it `has`.
    */
-  mine(deviceId: string, sealKey: string, sealsNow: (deviceId: string) => boolean): MyValuesResponse {
+  mine(deviceId: string, sealKey: string, sealsNow: (deviceId: string) => boolean, has: (p: ValuesProject) => boolean): MyValuesResponse {
     const yeses = this.yeses().map((yes) => ({ yes, says: parseValuesYes(yes.statement)!, used: false }));
     const out: MyValuesResponse = { files: [], ended: [], yeses: [] };
     const again = new Map(this.db.all<{ space: string; root: string; at: number }>("SELECT space, root, at FROM value_again WHERE device = ?", deviceId).map((a) => [JSON.stringify([a.space, a.root]), a.at]));
@@ -387,7 +388,7 @@ export class Values {
     out.yeses = yeses.filter((y) => y.used).map((y) => y.yes);
     const asks: ValuesAsk[] = [];
     const waiting: ValuesWait[] = [];
-    for (const { spaceId, root, files } of sealKey === "" ? [] : this.projects()) {
+    for (const { spaceId, root, files } of sealKey === "" ? [] : this.projects().filter(has)) {
       const missing = files.filter((f) => !sealed.has(placeOf({ space: spaceId, root, name: f.name })));
       const covering = yeses.filter((y) => valuesYesCovers(y.says, { spaceId, root }, deviceId, sealKey));
       // On the word of a yes alone, a computer seals only for a key that it names, and only for the project that it names (§3.3).
@@ -704,10 +705,18 @@ function wholeView({ app, at, principal }: Req) {
   return reply(200, { ...view, files, computers: app.computers.view(view.files, on, at), ...(ownerKeys.length === 0 ? {} : { ownerKeys }) } satisfies ValuesView);
 }
 
+/** Which projects the machine that asks has: those on the lists that it sends, all of them without any (values.md §6.1). */
+function onItsLists({ app, query }: Req): (p: ValuesProject) => boolean {
+  const lists = readLists(query["within"]);
+  if (lists === null) return () => true;
+  const has = new Map([...lists].map(([space, list]) => [space, holds(list, app.files.nsRow(space)?.case_insensitive !== 0)]));
+  return ({ spaceId, root }) => has.get(spaceId)?.(root) === true;
+}
+
 function mine(req: Req) {
   const { app, at } = req;
   const computer = app.computers.find(req.principal!.id);
-  return reply(200, computer !== undefined ? app.computers.mine(computer, at) : app.values.mine(...asking(req), (id) => sealsNow(app, id)));
+  return reply(200, computer !== undefined ? app.computers.mine(computer, at) : app.values.mine(...asking(req), (id) => sealsNow(app, id), onItsLists(req)));
 }
 
 function mineCopy(req: Req) {

@@ -8,6 +8,10 @@ import { CommitLog } from "./log.ts";
 import { Locks } from "./locks.ts";
 import { Props } from "./props.ts";
 import { cmpCodePoints, inSubtree, joinPath, parentOf, Tree } from "./tree.ts";
+import { carries, within } from "./within.ts";
+
+/** An entry for a server with a list: a conflict copy names its file only where the server may hear of that (server-projects.md §2). */
+const heard = (e: Entry, belongs: ReturnType<typeof within>): Entry => (!e.conflictOf || belongs(e.conflictOf.path, false) ? e : { ...e, conflictOf: null });
 
 /** The namespace of an agent's sessions and state (state.md §13.2); it is there once a session of the agent registered. */
 export const agentNs = (kind: string): string => `agt_${kind}`;
@@ -206,14 +210,19 @@ export class FilesEngine {
     return { dir: withoutChunks(d), entries: page.map(withoutChunks), nextCursor: more ? page[page.length - 1]!.path : null, asOfSeq: n.head_seq };
   }
 
-  /** Full index in UTF-8 byte (code point) order, `cursor` = last path returned (files-api.md §7.1). */
-  indexPage(n: NsRow, prefix: string, cursor: string | null, limit: number): { asOfSeq: number; entries: Entry[]; nextCursor: string | null } {
+  /**
+   * Full index in UTF-8 byte (code point) order, `cursor` = last path returned (files-api.md §7.1). With a server's list
+   * only what belongs to it comes, and a folder without any of that is not read.
+   */
+  indexPage(n: NsRow, prefix: string, cursor: string | null, limit: number, list: readonly string[] | null = null): { asOfSeq: number; entries: Entry[]; nextCursor: string | null } {
     validatePath(prefix, true);
     const out: Entry[] = [];
     const after = (p: string) => cursor === null || cmpCodePoints(p, cursor) > 0;
+    const belongs = within(list, n.case_insensitive === 1);
     const walk = (dir: string): boolean => {
       const keys: { key: string; entry: Entry; subtree: boolean }[] = [];
       for (const e of this.tree.children(n.id, dir)) {
+        if (!belongs(e.path, e.kind === "dir")) continue;
         const name = e.path.slice(dir === "" ? 0 : dir.length + 1);
         keys.push({ key: name, entry: e, subtree: false });
         if (e.kind === "dir") keys.push({ key: name + "/", entry: e, subtree: true });
@@ -235,13 +244,15 @@ export class FilesEngine {
     };
     if (prefix !== "") {
       const top = this.tree.get(n.id, prefix);
-      if (top !== null && after(prefix)) out.push(top);
-      if (top?.kind === "dir") walk(prefix);
+      if (top !== null && belongs(prefix, top.kind === "dir")) {
+        if (after(prefix)) out.push(top);
+        if (top.kind === "dir") walk(prefix);
+      }
     } else {
       walk("");
     }
     const more = out.length > limit;
-    const page = out.slice(0, limit);
+    const page = out.slice(0, limit).map((e) => heard(e, belongs));
     return { asOfSeq: n.head_seq, entries: page, nextCursor: more ? page[page.length - 1]!.path : null };
   }
 
@@ -256,12 +267,33 @@ export class FilesEngine {
     return { items: page.map(withoutChunks), nextCursor: from + limit < all.length ? page[page.length - 1]!.path : null };
   }
 
-  changes(n: NsRow, since: number, limit: number, compact: boolean): { head: number; changes: ChangeRecord[]; nextSince: number; hasMore: boolean } {
+  /**
+   * The feed (state.md §6). With a server's list only what belongs to it; the position counts the rest too, and a page ends
+   * with the delete of a project's folder (server-projects.md §2).
+   */
+  changes(n: NsRow, since: number, limit: number, compact: boolean, list: readonly string[] | null = null): { head: number; changes: ChangeRecord[]; nextSince: number; hasMore: boolean } {
     const oldest = this.log.oldestSeq(n.id, n.head_seq);
     if (since < n.head_seq && since + 1 < oldest) throw new FilesError("feed_expired", "the change feed no longer reaches that seq", { oldestSeq: oldest });
     if (since >= n.head_seq) return { head: n.head_seq, changes: [], nextSince: Math.max(since, n.head_seq), hasMore: false };
     const { records, more } = this.log.after(n.id, since, limit, 4 * 1024 * 1024);
     let changes = records.map(CommitLog.toChangeRecord);
+    let [nextSince, hasMore] = [records.at(-1)?.seq ?? since, more];
+    if (list !== null) {
+      const belongs = within(list, n.case_insensitive === 1);
+      changes = changes.flatMap((c) => {
+        const items = c.items
+          .filter((it) => belongs(it.path, it.entry === null || it.entry.kind === "dir"))
+          .map((it) => ({ ...it, movedFrom: it.movedFrom === null || belongs(it.movedFrom, true) ? it.movedFrom : null, entry: it.entry && heard(it.entry, belongs) }));
+        return items.length === 0 ? [] : [{ ...c, items, message: items.length === c.items.length ? c.message : null }];
+      });
+      // What comes to the place of a project that went can be another one: the server asks for it with its list as it is then.
+      const carrying = carries(list, n.case_insensitive === 1);
+      const end = changes.findIndex((c) => c.items.some((it) => it.op === "delete" && carrying(it.path)));
+      if (end >= 0 && changes[end]!.seq < nextSince) {
+        [nextSince, hasMore] = [changes[end]!.seq, true];
+        changes = changes.slice(0, end + 1);
+      }
+    }
     if (compact && changes.length > 1) {
       // Latest item per path, kept in the record that carried it (state.md §6).
       const latest = new Map<string, number>();
@@ -270,8 +302,7 @@ export class FilesEngine {
         .map((c, i) => ({ ...c, items: c.items.filter((it) => latest.get(it.path) === i) }))
         .filter((c) => c.items.length > 0 || c === changes[changes.length - 1]);
     }
-    const last = records[records.length - 1];
-    return { head: n.head_seq, changes, nextSince: last?.seq ?? since, hasMore: more };
+    return { head: n.head_seq, changes, nextSince, hasMore };
   }
 
   /** Locks on `dir` and its direct children (files-api.md §7.2). */

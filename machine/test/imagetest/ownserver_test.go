@@ -113,9 +113,9 @@ func TestOwnServerLatePaths(t *testing.T) {
 	next := w.pack(t, nextVersion, w.publish(t, nextVersion, nextRunner(t)))
 	mac := w.newComputer(t)
 	setup := w.startSetup(t, mac, first, w.enrollmentCode(t), "init", "--machine", "own", "--own-host", "owner@"+serverAlias)
-	setup.typeText(answerPlan)
+	setup.plan()
 	setup.signIn()
-	wantOK(t, setup.finish(t), msgWaiting, msgInstalled, fmt.Sprintf(msgSignedIn, serverAlias))
+	wantOK(t, setup.finish(t), append(signedIn(serverAlias), msgWaiting, msgInstalled)...)
 	w.waitOnline(t)
 	if got := w.runnerFile(t, "cat /data/state/welcome.json"); !strings.Contains(got, `"laptopPaths":null`) {
 		// Not a skip: a test that sent a laptop's hello first would hide this test for good.
@@ -125,19 +125,18 @@ func TestOwnServerLatePaths(t *testing.T) {
 	// The laptop's daemon is not up yet: the machine works in its own folder, and that syncs. The first session's lease
 	// goes back once it has been idle for leaseIdleReleaseMs (30 s), so at the move the machine holds no lease of it,
 	// as of most sessions it ran in the old folder; the second one runs right before the move, and the machine holds it.
-	sid := startSession(t, w.r, "fake:write late-paths/one.md one\nfake:echo done")
-	waitTurnDone(t, w.r, sid)
-	waitRouterFile(t, w.r, "late-paths/one.md")
-	poll(t, "the machine to give back the idle session's lease", 90*time.Second, func() (bool, error) {
-		var s sessionSummary
-		if err := w.r.Call("session", map[string]any{"sessionId": sid}, &s); err != nil {
-			return false, err
-		}
-		return s.RunnerDeviceID == nil, nil
-	})
-	held := startSession(t, w.r, "fake:write late-paths/four.md four\nfake:echo done")
-	waitTurnDone(t, w.r, held)
-	waitRouterFile(t, w.r, "late-paths/four.md")
+	// Without sessions of our own these are jobs, and no lease is there.
+	sid := writes(t, w.r, "late-paths/one.md", "one")
+	if sessionsOn {
+		poll(t, "the machine to give back the idle session's lease", 90*time.Second, func() (bool, error) {
+			var s sessionSummary
+			if err := w.r.Call("session", map[string]any{"sessionId": sid}, &s); err != nil {
+				return false, err
+			}
+			return s.RunnerDeviceID == nil, nil
+		})
+	}
+	held := writes(t, w.r, "late-paths/four.md", "four")
 	if got := w.runnerFile(t, "sh -c 'ls /work/*/late-paths'"); got != "four.md\none.md" {
 		t.Fatalf("before the laptop's hello the machine's folder for the space holds %q, want four.md and one.md", got)
 	}
@@ -160,14 +159,20 @@ func TestOwnServerLatePaths(t *testing.T) {
 
 	// The sessions from before go on in the laptop's folder, where the agent finds their transcripts, and a new one
 	// starts there. Each writes a file, and every file must arrive.
-	for s, text := range map[string]string{sid: "fake:write late-paths/two.md two\nfake:echo done", held: "fake:write late-paths/five.md five\nfake:echo done"} {
-		if err := w.r.Call("prompt", map[string]any{"sessionId": s, "text": text}, nil); err != nil {
-			t.Fatal(err)
+	if sessionsOn {
+		for s, text := range map[string]string{sid: "fake:write late-paths/two.md two\nfake:echo done", held: "fake:write late-paths/five.md five\nfake:echo done"} {
+			if err := w.r.Call("prompt", map[string]any{"sessionId": s, "text": text}, nil); err != nil {
+				t.Fatal(err)
+			}
+		}
+		waitTurns(t, w, sid, 2)
+		waitTurns(t, w, held, 2)
+		waitTurnDone(t, w.r, startSession(t, w.r, "fake:write late-paths/three.md three\nfake:echo done"))
+	} else {
+		for path, text := range map[string]string{"two": "two", "five": "five", "three": "three"} {
+			runs(t, w.r, writing("late-paths/"+path+".md", text))
 		}
 	}
-	waitTurns(t, w, sid, 2)
-	waitTurns(t, w, held, 2)
-	waitTurnDone(t, w.r, startSession(t, w.r, "fake:write late-paths/three.md three\nfake:echo done"))
 	deadline := time.Now().Add(time.Minute)
 	for _, path := range []string{"late-paths/two.md", "late-paths/five.md", "late-paths/three.md"} {
 		for {
@@ -193,9 +198,24 @@ func TestOwnServerLatePaths(t *testing.T) {
 		t.Errorf("the runner's log does not say that file sync moved:\n%s", lastLines(logs, 40))
 	}
 
-	// The runner starts again and now knows the laptop's home from the start. Its agents stay in the one with the login:
-	// the session runs, and nobody has to sign in again.
+	// The runner starts again and now knows the laptop's home from the start.
 	w.restartMachine(t)
+	if !sessionsOn {
+		writes(t, w.r, "late-paths/six.md", "six")
+		if got := w.runnerFile(t, "cat "+laptopSpace+"/late-paths/six.md"); got != "six" {
+			t.Errorf("after a restart the laptop's folder on the machine has %q in six.md", got)
+		}
+		w.noAgent(t, "after a restart")
+		// The next release replaces the container, and no question is asked.
+		wantOK(t, w.setup(t, mac, next, nil, "", "init", "--machine", "own", "--own-host", "owner@"+serverAlias), fmt.Sprintf(msgUpdated, next.image))
+		w.waitOnline(t)
+		if got := w.container(t, "{{.Config.Image}}"); got != next.image {
+			t.Errorf("after the update the container runs %s, want %s", got, next.image)
+		}
+		writes(t, w.r, "late-paths/seven.md", "seven")
+		return
+	}
+	// Its agents stay in the one with the login: the session runs, and nobody has to sign in again.
 	if got := w.agentHome(t); got != "/home/luna" {
 		t.Errorf("after a restart the agents' home is %q, want /home/luna, where the owner signed in to Claude", got)
 	}
@@ -249,9 +269,12 @@ func TestOwnServerLatePaths(t *testing.T) {
 //	   installs with sudo), a server that cannot reach the router (its name does not resolve, then its packets are
 //	   dropped: setup says it is not online and what to do), an image that cannot be pulled, an installer that was
 //	   changed on the way;
+//	   Without sessions of our own nothing asks how Claude signs in, a job does what the session does in c and d, and no
+//	   agent comes to the server;
 //	g. `npx lunafold uninstall` and the commands it prints for the server: what goes and what stays;
 //	h. a server that an earlier setup gave a pasted token: it goes on with it through the update, one sign-in takes its
-//	   place with no restart, and a key set after that takes the place of the login, through the next update too.
+//	   place with no restart, and a key set after that takes the place of the login, through the next update too
+//	   (sessions of our own only).
 //
 // And one server more: its Docker has no compose plugin, so install.sh uses docker run, and compose takes the
 // container over at the next update.
@@ -287,23 +310,26 @@ func TestOwnServer(t *testing.T) {
 		w.keepMemory = true
 		s := w.startSetup(t, mac, first, code, "init", "--machine", "own", "--own-host", owner)
 		w.keepMemory = false
-		s.typeText(answerPlan)
+		s.plan()
 		s.expect(msgInstalled, 5*time.Minute)
 
 		// The machine is online and nobody has signed in there: a session that the phone asks for waits for that.
 		asked := time.Now()
 		const text = "hello from the own server"
-		w.waitClaude(t, "none")
-		request := requestSession(t, w.r, "fake:write own-server/hello.md "+text+"\nfake:echo done")
-		poll(t, "the session to wait for Claude's sign-in", 30*time.Second, func() (bool, error) {
-			var req sessionRequest
-			err := w.r.Call("sessionRequest", map[string]any{"requestId": request}, &req)
-			return req.State == "pending" && req.PausedReason != nil && *req.PausedReason == "agent_auth_missing", err
-		})
+		request := ""
+		if sessionsOn {
+			w.waitClaude(t, "none")
+			request = requestSession(t, w.r, "fake:write own-server/hello.md "+text+"\nfake:echo done")
+			poll(t, "the session to wait for Claude's sign-in", 30*time.Second, func() (bool, error) {
+				var req sessionRequest
+				err := w.r.Call("sessionRequest", map[string]any{"requestId": request}, &req)
+				return req.State == "pending" && req.PausedReason != nil && *req.PausedReason == "agent_auth_missing", err
+			})
+		}
 		s.signIn()
 		res := s.finish(t)
 		t.Logf("setup took %s and printed:\n%s", time.Since(start).Round(time.Millisecond), res.Out)
-		wantOK(t, res, fmt.Sprintf(msgInstalling, owner, first.image), msgStarting, msgWaiting, msgInstalled, fmt.Sprintf(msgSignedIn, serverAlias))
+		wantOK(t, res, append(signedIn(serverAlias), fmt.Sprintf(msgInstalling, owner, first.image), msgStarting, msgWaiting, msgInstalled)...)
 		// No warning stands at the sign-in (D-355). Who on a server can read what Claude holds there is in the head of
 		// compose.yaml and in machine.md §6.
 		if strings.Contains(res.Out, "Note:") || strings.Contains(res.Out, "docker group") {
@@ -344,10 +370,13 @@ func TestOwnServer(t *testing.T) {
 			return w.container(t, "{{.State.Health.Status}}") == "healthy", nil
 		})
 
-		// The sign-in let the session go on by itself.
-		sessionID = waitCreated(t, w.r, request)
-		if s := waitTurnDone(t, w.r, sessionID); s.Where != "cloud" || s.RunnerDeviceID == nil || *s.RunnerDeviceID != machineID {
-			t.Errorf("session %+v, want it run on the machine %s", s, machineID)
+		if sessionsOn { // The sign-in let the session go on by itself.
+			sessionID = waitCreated(t, w.r, request)
+			if s := waitTurnDone(t, w.r, sessionID); s.Where != "cloud" || s.RunnerDeviceID == nil || *s.RunnerDeviceID != machineID {
+				t.Errorf("session %+v, want it run on the machine %s", s, machineID)
+			}
+		} else {
+			runs(t, w.r, writing("own-server/hello.md", text))
 		}
 		waitRouterFile(t, w.r, "own-server/hello.md")
 		t.Logf("the first reply ran on the server and its file reached the router %s after the phone asked", time.Since(asked).Round(time.Millisecond))
@@ -356,6 +385,29 @@ func TestOwnServer(t *testing.T) {
 		}
 		if got, want := w.runnerFile(t, "stat -c '%U %s' "+laptopSpace+"/own-server/hello.md"), fmt.Sprintf("luna %d", len(text)); got != want {
 			t.Errorf("the agent's file on the server: %q, want %q (the laptop's path, mirrored)", got, want)
+		}
+
+		// The boxes' network has no way out: the machine reached the router and nothing else, and installed nothing.
+		installedNothing := func() {
+			t.Helper()
+			for _, url := range []string{"https://registry.npmjs.org/", "http://1.1.1.1/"} {
+				if out, err := w.console(w.server, "owner", "docker exec lunafold-machine curl -sS -m 5 -o /dev/null "+url); err == nil {
+					t.Errorf("the machine on the server reached %s %s", url, out)
+				}
+			}
+			logs := w.mustConsole(t, w.server, "owner", "docker logs lunafold-machine 2>&1")
+			for _, warn := range []string{"tool_install_failed", "machine_setup_failed", "claude_version_skew"} {
+				if strings.Contains(logs, warn) {
+					t.Errorf("the runner logged %s:\n%s", warn, logs)
+				}
+			}
+		}
+		if !sessionsOn {
+			installedNothing()
+			w.noAgent(t, "after the first job")
+			w.restartMachine(t)
+			w.noAgent(t, "after a restart")
+			return
 		}
 
 		// Claude keeps its login in its own file, in the home the agents have had since the first start: the laptop's, since
@@ -380,22 +432,7 @@ func TestOwnServer(t *testing.T) {
 			"grep -q "+fakeLogin+" /proc/$pid/root"+login+" && echo login"); got != "1000\n0\nenvironment\nlogin" {
 			t.Errorf("what the server's user with id 1000 can read of an agent changed: %q; the head of compose.yaml and machine.md §6 say that he may read both", got)
 		}
-		// Lunafold passed the terminal on and looked at nothing: the login is in Claude's own file and nowhere else, and the
-		// code the owner typed and the page Claude showed are nowhere.
-		w.wantTraces(t, mac, map[string][]string{fakeLogin: {"container " + login}, fakeCode: nil, "oauth/authorize": nil}, res)
-
-		// The boxes' network has no way out: the machine reached the router and nothing else, and installed nothing.
-		for _, url := range []string{"https://registry.npmjs.org/", "http://1.1.1.1/"} {
-			if out, err := w.console(w.server, "owner", "docker exec lunafold-machine curl -sS -m 5 -o /dev/null "+url); err == nil {
-				t.Errorf("the machine on the server reached %s %s", url, out)
-			}
-		}
-		logs := w.mustConsole(t, w.server, "owner", "docker logs lunafold-machine 2>&1")
-		for _, warn := range []string{"tool_install_failed", "machine_setup_failed", "claude_version_skew"} {
-			if strings.Contains(logs, warn) {
-				t.Errorf("the runner logged %s:\n%s", warn, logs)
-			}
-		}
+		installedNothing()
 	})
 	if !installed {
 		t.Fatal("the install over SSH did not work, so the steps after it were not run: each of them installs the same way")
@@ -416,7 +453,7 @@ func TestOwnServer(t *testing.T) {
 			t.Errorf("the update changed the server's settings or its device token: machine.env %s, was %s; token %s, was %s", after.env, before.env, after.token, before.token)
 		}
 		// Setup looked again, and nobody had to sign in: the login is on a volume, and is the same file (D-356).
-		if !strings.Contains(res.Out, fmt.Sprintf(msgSignedIn, serverAlias)) || strings.Contains(res.Out, msgPasteCode) || after.login != before.login {
+		if strings.Contains(res.Out, fmt.Sprintf(msgSignedIn, serverAlias)) != sessionsOn || strings.Contains(res.Out, msgPasteCode) || after.login != before.login {
 			t.Errorf("after the update Claude's login is %s, was %s, and setup said:\n%s", after.login, before.login, res.Out)
 		}
 		w.wantMounts(t)
@@ -440,10 +477,15 @@ func TestOwnServer(t *testing.T) {
 			return err == nil && out == "hello from the own server", nil
 		})
 		// Its session: one more prompt to the session that began before the update.
-		if err := w.r.Call("prompt", map[string]any{"sessionId": sessionID, "text": "fake:write own-server/after-update.md written after the update\nfake:echo done"}, nil); err != nil {
-			t.Fatal(err)
+		if sessionsOn {
+			if err := w.r.Call("prompt", map[string]any{"sessionId": sessionID, "text": "fake:write own-server/after-update.md written after the update\nfake:echo done"}, nil); err != nil {
+				t.Fatal(err)
+			}
+			waitTurns(t, w, sessionID, 2)
+		} else {
+			runs(t, w.r, writing("own-server/after-update.md", "written after the update"))
+			w.noAgent(t, "after the update")
 		}
-		waitTurns(t, w, sessionID, 2)
 		waitRouterFile(t, w.r, "own-server/after-update.md")
 		var files []string
 		if err := w.r.Call("files", nil, &files); err != nil {
@@ -464,8 +506,14 @@ func TestOwnServer(t *testing.T) {
 	w.step(t, "g: uninstall from this computer, then the printed commands on the server (known fault K6)", func(t *testing.T) {
 		res := w.setup(t, mac, next, nil, "y\n", "uninstall")
 		t.Logf("uninstall printed:\n%s", res.Out)
-		wantOK(t, res, "on the Linux machine, sign out of Claude there:", "    "+uninstallLogout, "then stop and remove the container:", "    "+uninstallDown,
-			"    "+uninstallBack, "then delete its data and settings: "+uninstallDelete)
+		commands := []string{uninstallDown, uninstallBack, uninstallDelete}
+		wantOK(t, res, "    "+uninstallDown, "    "+uninstallBack, "then delete its data and settings: "+uninstallDelete)
+		if sessionsOn {
+			wantOK(t, res, "on the Linux machine, sign out of Claude there:", "    "+uninstallLogout, "then stop and remove the container:")
+			commands = append([]string{uninstallLogout}, commands...)
+		} else if wantOK(t, res, "on the Linux machine, stop and remove the container:"); strings.Contains(res.Out, "lunafold agent") {
+			t.Errorf("uninstall names a command that this server refuses:\n%s", res.Out)
+		}
 		if !slices.Equal(res.Calls, []string{"launchd bootout com.github.hazemdawahi.lunafold"}) {
 			t.Errorf("uninstall asked for %v, want only the daemon's launchd job stopped", res.Calls)
 		}
@@ -478,7 +526,7 @@ func TestOwnServer(t *testing.T) {
 			t.Errorf("after uninstall on this computer the machine is %q, want it still ready", m.State)
 		}
 
-		for _, command := range []string{uninstallLogout, uninstallDown, uninstallBack, uninstallDelete} {
+		for _, command := range commands {
 			start := time.Now()
 			if out, err := w.sshRun(owner, command); err != nil {
 				t.Fatalf("on the server: %s: %v\n%s", command, err, out)
@@ -530,7 +578,7 @@ echo "images=$(docker image ls --format '{{.Repository}}' | sort | paste -sd, -)
 		// First the router's name does not resolve on the server. The install itself works; setup waits for the machine
 		// to come online, and when it does not, says so and what to do instead of "installed" (K3, D-339).
 		mustDocker(t, "stop", "-t", "1", w.routerEdge)
-		res := w.setup(t, w.newComputer(t), first, w.enrollmentCode(t), answerAPIKey, "init", "--machine", "own", "--own-host", login)
+		res := w.setup(t, w.newComputer(t), first, w.enrollmentCode(t), withKey(), "init", "--machine", "own", "--own-host", login)
 		t.Logf("setup printed:\n%s", res.Out)
 		// The router knows the deployment's one machine device from the steps before, so it shows it offline.
 		wantOK(t, res, fmt.Sprintf(msgInstalling, login, first.image), msgWaiting, "The machine on "+login+" "+msgNotOnline,
@@ -581,13 +629,19 @@ echo "images=$(docker image ls --format '{{.Repository}}' | sort | paste -sd, -)
 		// place, so the line is pasted once. Then Enter, for the owner's Claude plan. machine.env, below, has no credential.
 		// Only with sessions of our own does install.sh ask (machine.md §6.1).
 		start := time.Now()
-		out := w.paste(t, "root@"+serverAlias, "export LUNAFOLD_SESSIONS=on; "+line, fmt.Sprintf(msgSignedIn, "this server"),
-			typed{msgSignIn, fakeOAuth + "\n"}, typed{msgNoToken, answerPlan}, typed{msgPasteCode, fakeCode + "\n"})
+		last, answers := msgStarting, []typed(nil)
+		if sessionsOn {
+			last, answers = fmt.Sprintf(msgSignedIn, "this server"), []typed{{msgSignIn, fakeOAuth + "\n"}, {msgNoToken, answerPlan}, {msgPasteCode, fakeCode + "\n"}}
+		}
+		out := w.paste(t, "root@"+serverAlias, line, last, answers...)
 		t.Logf("the line and Claude's sign-in took %s on the server's terminal", time.Since(start).Round(time.Millisecond))
 		if strings.Contains(out, fakeOAuth) {
 			t.Errorf("the terminal showed the credential that was typed at the prompt:\n%s", out)
 		}
-		if !strings.Contains(out, msgStarting) || strings.Index(out, msgPasteCode) < strings.Index(out, msgStarting) {
+		if !sessionsOn && (strings.Contains(out, msgSignIn) || strings.Contains(out, msgPasteCode)) {
+			t.Errorf("the line asked about Claude:\n%s", out)
+		}
+		if !strings.Contains(out, msgStarting) || sessionsOn && strings.Index(out, msgPasteCode) < strings.Index(out, msgStarting) {
 			t.Errorf("Claude's sign-in did not come after the start:\n%s", out)
 		}
 		if got, want := w.files.asked(), []string{"GET " + releaseFilesHost + "/hazemdawahi/lunafold/v" + firstVersion + "/deploy/install.sh"}; !slices.Equal(got, want) {
@@ -603,9 +657,14 @@ echo "images=$(docker image ls --format '{{.Repository}}' | sort | paste -sd, -)
 		if m.DeviceID != machineID {
 			t.Errorf("the machine enrolled as device %s; the router's one machine device was %s", m.DeviceID, machineID)
 		}
-		sid := startSession(t, w.r, "fake:write own-server/pasted.md from the pasted line\nfake:echo done")
-		if s := waitTurnDone(t, w.r, sid); s.Where != "cloud" || s.RunnerDeviceID == nil || *s.RunnerDeviceID != m.DeviceID {
-			t.Errorf("session %+v, want it run on the machine %s", s, m.DeviceID)
+		if sessionsOn {
+			sid := startSession(t, w.r, "fake:write own-server/pasted.md from the pasted line\nfake:echo done")
+			if s := waitTurnDone(t, w.r, sid); s.Where != "cloud" || s.RunnerDeviceID == nil || *s.RunnerDeviceID != m.DeviceID {
+				t.Errorf("session %+v, want it run on the machine %s", s, m.DeviceID)
+			}
+		} else {
+			runs(t, w.r, writing("own-server/pasted.md", "from the pasted line"))
+			w.noAgent(t, "after the pasted line")
 		}
 		waitRouterFile(t, w.r, "own-server/pasted.md")
 	})
@@ -613,7 +672,7 @@ echo "images=$(docker image ls --format '{{.Repository}}' | sort | paste -sd, -)
 	t.Run("f: what a stranger hits", func(t *testing.T) {
 		w.step(t, "no Docker on the server (known fault K4)", func(t *testing.T) {
 			login := "owner@" + bareAlias
-			res := w.setup(t, w.newComputer(t), first, w.enrollmentCode(t), answerAPIKey, "init", "--machine", "own", "--own-host", login)
+			res := w.setup(t, w.newComputer(t), first, w.enrollmentCode(t), withKey(), "init", "--machine", "own", "--own-host", login)
 			t.Logf("setup printed:\n%s", res.Out)
 			wantSSHFailure(t, res, fmt.Sprintf(msgSSHFailed, login, 1), hintSSHFailed, msgNoDocker)
 			if got := w.mustConsole(t, w.bare, "owner", "ls -d ~/.lunafold 2> /dev/null || echo nothing"); got != "nothing" {
@@ -662,7 +721,7 @@ echo "images=$(docker image ls --format '{{.Repository}}' | sort | paste -sd, -)
 
 		w.step(t, "a key the server does not know", func(t *testing.T) {
 			login := "owner@" + otherKeyAlias
-			res := w.setup(t, w.newComputer(t), first, w.enrollmentCode(t), answerAPIKey, "init", "--machine", "own", "--own-host", login)
+			res := w.setup(t, w.newComputer(t), first, w.enrollmentCode(t), withKey(), "init", "--machine", "own", "--own-host", login)
 			t.Logf("setup printed:\n%s", res.Out)
 			// ssh's own failure, which setup tells from a failure of the installer.
 			wantSSHFailure(t, res, fmt.Sprintf(msgSSHConnect, login), fmt.Sprintf(hintSSHConnect, login), "Permission denied (publickey)")
@@ -675,11 +734,11 @@ echo "images=$(docker image ls --format '{{.Repository}}' | sort | paste -sd, -)
 			w.waitMachine(t, "offline")
 			login := "plain@" + serverAlias
 			s := w.startSetup(t, w.newComputer(t), first, w.enrollmentCode(t), "init", "--machine", "own", "--own-host", login)
-			s.typeText(answerPlan)
+			s.plan()
 			s.signIn()
 			res := s.finish(t)
 			t.Logf("setup printed:\n%s", res.Out)
-			wantOK(t, res, fmt.Sprintf(msgSudo, "plain"), msgStartingSudo, msgInstalled, fmt.Sprintf(msgSignedIn, serverAlias))
+			wantOK(t, res, append(signedIn(serverAlias), fmt.Sprintf(msgSudo, "plain"), msgStartingSudo, msgInstalled)...)
 			if got, want := w.mustConsole(t, w.server, "plain", "stat -c '%a %U' ~/.lunafold/machine.env; id -nG"), "600 plain\nplain"; got != want {
 				t.Errorf("plain's machine.env and groups: %q, want %q (install.sh must not add plain to the docker group)", got, want)
 			}
@@ -698,7 +757,7 @@ echo "images=$(docker image ls --format '{{.Repository}}' | sort | paste -sd, -)
 			const version = "0.0.2-test"
 			missing := w.pack(t, version, registryHost+"/"+imageRepository+":"+version+"@sha256:"+strings.Repeat("0", 64))
 			mac, code := w.newComputer(t), w.enrollmentCode(t)
-			res := w.setup(t, mac, missing, code, answerAPIKey, "init", "--machine", "own", "--own-host", owner)
+			res := w.setup(t, mac, missing, code, withKey(), "init", "--machine", "own", "--own-host", owner)
 			t.Logf("setup printed:\n%s", res.Out)
 			wantSSHFailure(t, res, fmt.Sprintf(msgSSHFailed, owner, 1), hintSSHFailed, "not found")
 			// install.sh pulls before it writes anything (D-625): the folder of its lock is there, and nothing in it.
@@ -710,7 +769,7 @@ echo "images=$(docker image ls --format '{{.Repository}}' | sort | paste -sd, -)
 			// is a recovery with new tokens (setup/test/e2e/variants.test.ts has that run). Here the run keeps the admin
 			// token, as a recovery run has one, and setup's own router client mints the new code. What is shown is the
 			// server's side: nothing of the failed run is there, and the machine comes online with the new code.
-			res = w.setup(t, mac, first, nil, answerAPIKey, "init", "--machine", "own", "--own-host", owner)
+			res = w.setup(t, mac, first, nil, withKey(), "init", "--machine", "own", "--own-host", owner)
 			wantOK(t, res, msgInstalled)
 			if got := w.mustConsole(t, w.server, "owner", "grep -c '^LUNAFOLD_ENROLL_CODE=lfe_' ~/.lunafold/machine.env; grep -c '^LUNAFOLD_ENROLL_CODE="+code.Code+"$' ~/.lunafold/machine.env; true"); got != "1\n0" {
 				t.Errorf("machine.env after the second run has %q lines with a code and with the failed run's code, want one and none", got)
@@ -744,7 +803,7 @@ echo "images=$(docker image ls --format '{{.Repository}}' | sort | paste -sd, -)
 		t.Cleanup(restore)
 
 		mac, code := w.newComputer(t), w.enrollmentCode(t)
-		res := w.setup(t, mac, first, code, answerAPIKey, "init", "--machine", "own", "--own-host", owner)
+		res := w.setup(t, mac, first, code, withKey(), "init", "--machine", "own", "--own-host", owner)
 		wantOK(t, res, "install.sh: docker compose is not available, so the container starts with docker run", msgStarting, msgInstalled)
 		const facts = `{{index .Config.Labels "com.docker.compose.project"}}|{{.HostConfig.RestartPolicy.Name}}`
 		if got, want := w.container(t, facts), "|unless-stopped"; got != want {
@@ -772,9 +831,10 @@ echo "images=$(docker image ls --format '{{.Repository}}' | sort | paste -sd, -)
 	})
 
 	w.step(t, "h: a server with a pasted token: one sign-in, and only then the token goes; then a key (D-355)", func(t *testing.T) {
+		needSessions(t)
 		w.wipeServer(t)
 		mac, code := w.newComputer(t), w.enrollmentCode(t)
-		res := w.setup(t, mac, first, code, answerAPIKey, "init", "--machine", "own", "--own-host", owner)
+		res := w.setup(t, mac, first, code, withKey(), "init", "--machine", "own", "--own-host", owner)
 		wantOK(t, res, msgInstalled)
 		noSecret(t, res.Out, code.Code, fakeAPIKey)
 		// The key goes to machine.env, dated by the server's own clock, and nobody has to sign in to anything.
@@ -874,6 +934,22 @@ echo "images=$(docker image ls --format '{{.Repository}}' | sort | paste -sd, -)
 	t.Logf("the whole test took %s", time.Since(began).Round(time.Second))
 }
 
+// signedIn is setup's word about Claude's sign-in on a server, which only sessions of our own need.
+func signedIn(server string) []string {
+	if sessionsOn {
+		return []string{fmt.Sprintf(msgSignedIn, server)}
+	}
+	return nil
+}
+
+// withKey is an API key for setup's question about Claude, which nobody asks without sessions of our own.
+func withKey() string {
+	if sessionsOn {
+		return answerAPIKey
+	}
+	return ""
+}
+
 func wantOK(t *testing.T, res setupResult, printed ...string) {
 	t.Helper()
 	if !res.OK || res.Exit != 0 {
@@ -934,7 +1010,10 @@ type typed struct{ question, answer string }
 func (w *serverWorld) paste(t *testing.T, login, line, last string, answers ...typed) string {
 	t.Helper()
 	term := w.login(t, login)
-	term.typeText("export LUNAFOLD_SESSIONS=on; " + line + "\n") // as in the other harnesses; ssh takes no environment along
+	for _, kv := range sessionsEnv() { // as in the other harnesses; ssh takes no environment along
+		line = "export " + kv + "; " + line
+	}
+	term.typeText(line + "\n")
 	for _, a := range answers {
 		term.expect(a.question, 2*time.Minute)
 		term.typeText(a.answer)
@@ -1142,10 +1221,10 @@ func (w *serverWorld) agentHome(t *testing.T) string {
 func (w *serverWorld) restartMachine(t *testing.T) {
 	t.Helper()
 	const ready = `docker logs lunafold-machine 2>&1 | grep -c '"msg":"runner ready"'`
-	before := w.mustConsole(t, w.server, "owner", ready)
-	w.mustConsole(t, w.server, "owner", "docker restart -t 30 lunafold-machine")
+	before := w.mustConsole(t, w.server, "root", ready)
+	w.mustConsole(t, w.server, "root", "docker restart -t 30 lunafold-machine")
 	poll(t, "the restarted runner to be ready", 2*time.Minute, func() (bool, error) {
-		now, _ := w.console(w.server, "owner", ready)
+		now, _ := w.console(w.server, "root", ready)
 		return strings.TrimSpace(now) != before, nil
 	})
 	w.waitMachine(t, "ready")

@@ -52,8 +52,8 @@ type dataHand struct {
 	recMu gosync.RWMutex
 	// bigs are the paths without a record of which the router said that they are big files. recMu guards it.
 	bigs map[string]bool
-	// own are the laptop's own rule files, by folded path, as the last round left them, and ready whether a look at the space
-	// tells anything yet. recMu guards both.
+	// own are the rule files whose text here counts, not the one on the disk (OwnRule), by folded path, as the last round left them,
+	// and ready whether a look at the space tells anything yet. recMu guards both.
 	own     map[string]ownRule
 	ownFold contract.RuleFold
 	ready   bool
@@ -406,13 +406,26 @@ func (e *engine) dataFacts(p string, size int64, known bool) (contract.DataFacts
 func (e *engine) dataTreeOptions() DataTreeOptions {
 	o := DataTreeOptions{Root: e.fs.root, Strict: !e.laptop(), CaseInsensitive: e.s.id.caseInsensitive(e.ns),
 		Kept: e.space.Look, Leaves: func(string, int64) bool { return true }} // isBig asks what follows from it
-	if e.laptop() {
+	switch {
+	case e.laptop():
 		o.OwnRule = func(p string) ([]byte, bool) {
 			r, ok := e.ownRule(p)
 			return r.bytes(), ok
 		}
+	case e.mine() != nil:
+		o.OwnRule = e.leftRule
 	}
 	return o
+}
+
+// leftRule is the text of a rule file that went from a server with its folder, while no file is in its place (spaceMeta.LeftRules).
+func (e *engine) leftRule(p string) ([]byte, bool) {
+	text, left := e.meta.LeftRules[p]
+	if left {
+		st, err := e.lstatPath(p)
+		left = err == nil && st.Kind == kindNone
+	}
+	return []byte(text), left
 }
 
 func (r ownRule) bytes() []byte {
@@ -1123,8 +1136,9 @@ func (s *Syncer) DataReady(ns string) bool {
 	return e.ready
 }
 
-// OwnRule is this laptop's own copy of a rule file that another writer changed (DataTreeOptions.OwnRule), as the last round left
-// it, with the lines of another laptop of the owner. ok is false when there is none, and while the space does not run.
+// OwnRule is the text that counts in place of the rule file on the disk (DataTreeOptions.OwnRule), as the last round left it: on a
+// laptop its own copy, with the lines that count beside it (ownRule.More), and on a server that of a file that went with its folder. ok
+// is false when there is none, and while the space does not run.
 func (s *Syncer) OwnRule(ns, p string) (data []byte, ok bool) {
 	e := s.engine(ns)
 	if e == nil {
@@ -1141,21 +1155,30 @@ func (s *Syncer) OwnRule(ns, p string) (data []byte, ok bool) {
 
 // shareOwnRules has OwnRule answer with the rules as they are now. It runs before what another writer made reaches the disk.
 func (e *engine) shareOwnRules() {
-	if e.s.deps.Data == nil || len(e.meta.OwnRules) == 0 && len(e.own) == 0 {
+	if e.s.deps.Data == nil || len(e.meta.OwnRules)+len(e.meta.LeftRules)+len(e.own) == 0 {
 		return
 	}
 	fold, own := e.diskFold(), map[string]ownRule{}
 	for q := range e.meta.OwnRules {
 		r, _ := e.ownCopy(q)
 		if r.More != "" {
-			// The file sync leaves out what another laptop of the owner ignores (ruleData), so it is data here too, or nobody would take
-			// it. The own lines stand last: a line with ! of the other one takes nothing out of them.
+			// The file sync leaves out what these lines exclude (ruleData), so it is data here too, or nobody would take it. The own
+			// lines stand last: a line with ! of the others takes nothing out of them.
 			r = ownRule{Data: r.More + "\n" + strings.TrimPrefix(string(r.bytes()), "\ufeff")}
 		}
 		if fold != contract.FoldNone {
 			q = ignoreKey(q, fold)
 		}
 		own[q] = r
+	}
+	for q := range e.meta.LeftRules {
+		text, left := e.leftRule(q)
+		if fold != contract.FoldNone {
+			q = ignoreKey(q, fold)
+		}
+		if left {
+			own[q] = ownRule{Data: string(text)}
+		}
 	}
 	e.recMu.Lock()
 	defer e.recMu.Unlock()

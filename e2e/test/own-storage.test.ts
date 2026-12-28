@@ -10,6 +10,7 @@ import { harnessEnv } from "../src/paths.ts";
 import type { Entry } from "../src/phone.ts";
 import { startRouter } from "../src/router.ts";
 import { expectNothingToResolve, localTree, sameTree, sha256, step } from "../src/scenario.ts";
+import { brings, serverIsUp } from "../src/server-holds.ts";
 import { startStack, type Stack } from "../src/stack.ts";
 import { scenarioGate, useStack } from "../src/use-stack.ts";
 import { waitFor } from "../src/wait.ts";
@@ -125,7 +126,8 @@ describe.skipIf(gate.binaries === null)("a router with storage of its own, and i
     });
 
     await step("a second device gets the same files", "A1 on the machine; MovingStore reads", async () => {
-      expect((await s.phone.machineAction("start")).status).toBe(202);
+      await serverIsUp(s);
+      await brings(laptop, ""); // a first command in the linked folder: the server gets everything
       await waitFor(
         "every file of the laptop is on the machine",
         (seen) => {

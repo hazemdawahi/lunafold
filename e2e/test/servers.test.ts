@@ -13,6 +13,7 @@ import { runOnce, type Laptop, type Runner } from "../src/instances.ts";
 import { ownServer } from "../src/own-server.ts";
 import { harnessEnv } from "../src/paths.ts";
 import { step } from "../src/scenario.ts";
+import { brings } from "../src/server-holds.ts";
 import { MACHINE_NAME, startStack, type AddedServer } from "../src/stack.ts";
 import { scenarioGate, useStack } from "../src/use-stack.ts";
 import { sleep, waitFor } from "../src/wait.ts";
@@ -95,6 +96,7 @@ describe.skipIf(gate.binaries === null)("several servers of one owner", () => {
   it("each has the computer's file, and the computer has a server's", async () => {
     const { s, laptop } = t.parts();
     write(laptop.spacePath, "one.txt", "from the laptop\n");
+    await Promise.all([MACHINE_NAME, B, C].map((name) => brings(laptop, FOLDER, name))); // a first command there brings the folder
     await Promise.all([s.runner!, b.runner, c.runner].map((r, i) => has(`server ${i + 1} has the file`, rootOf(r), "one.txt", "from the laptop\n")));
     write(rootOf(b.runner), "two.txt", "from the build box\n");
     await has("the laptop has the server's file", laptop.spacePath, "two.txt", "from the build box\n");

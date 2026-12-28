@@ -171,7 +171,8 @@ func (s *Sync) growSecond(target string, there, text []byte) error {
 	if st, err := f.Stat(); err != nil || st.Size() != size {
 		return errAhead // somebody goes on in it just now
 	}
-	return appendWhole(f, size, text[size:], 0)
+	_, err = s.appendWhole(f, size, text[size:], 0)
+	return err
 }
 
 // copySessionFiles gives the session id the files of sid but its lazy set. One that is there is from an earlier try.

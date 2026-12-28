@@ -11,6 +11,7 @@ import type { Warnings } from "../warnings.ts";
 import type { FilesEngine } from "./engine.ts";
 import type { LogItem } from "./log.ts";
 import { cmpCodePoints, inSubtree, joinPath, nameOf, parentOf } from "./tree.ts";
+import { holds } from "./within.ts";
 
 /** A project as it is stored. */
 interface ProjectRec {
@@ -520,8 +521,11 @@ export class ProjectList {
     return [...this.unread.values()];
   }
 
-  /** What `GET /v1/projects` and `projects.changed` carry, ordered by root. `closed`: kept on one computer (state.md §17.5). */
-  view(spaceName: string, closed: (path: string) => boolean = () => false): Project[] {
+  /**
+   * What `GET /v1/projects` and `projects.changed` carry, ordered by root. `servers`: which of them has a folder. `closed`: kept on
+   * one computer (state.md §17.5).
+   */
+  view(spaceName: string, servers: readonly { deviceId: string; has: (root: string) => boolean }[] = [], closed: (path: string) => boolean = () => false): Project[] {
     const last = new Map<ProjectRec, number>();
     const live = new Set<ProjectRec>();
     for (const h of this.sessions()) {
@@ -551,6 +555,7 @@ export class ProjectList {
           parentProjectId: around(key),
           state: p.gone === undefined ? "present" : "missing",
           lastActivityAt: last.get(p) ?? null,
+          servers: servers.filter((s) => s.has(p.root)).map((s) => s.deviceId),
         }),
       )
       .sort((a, b) => cmpCodePoints(a.root, b.root));
@@ -573,6 +578,7 @@ export class Projects {
     private readonly files: FilesEngine,
     private readonly warnings: Warnings,
     private readonly sessions: () => SessionRec[],
+    private readonly servers: (ns: string) => { deviceId: string; projects: string[] | null }[],
     private readonly sessionsOn = true,
     private readonly closed: (ns: string, path: string) => boolean = () => false,
   ) {}
@@ -764,8 +770,15 @@ export class Projects {
     this.changed.add(ns);
   }
 
+  /** A server has other projects of the space now, or is removed. */
+  serversChanged(ns: string): void {
+    this.changed.add(ns);
+  }
+
   view(ns: string, at: number): Project[] {
-    return this.list(ns, at).view(this.files.nsRow(ns)?.name ?? ns, (path) => this.closed(ns, path));
+    const n = this.files.nsRow(ns);
+    const servers = this.servers(ns).map(({ deviceId, projects }) => ({ deviceId, has: holds(projects, n?.case_insensitive !== 0) }));
+    return this.list(ns, at).view(n?.name ?? ns, servers, (path) => this.closed(ns, path));
   }
 
   /** What viewers are sent; null while the list is not to be had, which costs them nothing else. */

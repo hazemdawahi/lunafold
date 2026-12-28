@@ -44,6 +44,7 @@ type gpuWorld struct {
 //
 // `sh machine/test/run.sh --gpu` runs it (LUNAFOLD_TEST_OWN_SERVER=gpu), on Docker Desktop.
 func TestGPUServer(t *testing.T) {
+	needSessions(t)
 	if v := os.Getenv("LUNAFOLD_TEST_OWN_SERVER"); v != "1" && v != "gpu" {
 		t.Skip("LUNAFOLD_TEST_OWN_SERVER is not 1 or gpu; sh machine/test/run.sh --gpu runs this test")
 	}

@@ -576,7 +576,9 @@ func TestSyncCommitWhoseAnswerWasLostIsPaid(t *testing.T) {
 	})
 	r.edit("b.txt", "b")
 	r.until("the lost answer", 50*time.Millisecond, time.Minute, func() bool { return r.failed() })
-	wantCounts(t, "without the answer", r.now(), contract.SyncError, 1, 0)
+	if st := r.now(); st.State != contract.SyncError || st.PendingUploads > 1 || st.PendingDownloads != 0 { // the feed may have told by now
+		t.Fatalf("without the answer: %s with %d to send and %d to get", st.State, st.PendingUploads, st.PendingDownloads)
+	}
 	r.d.s.OnHead(testNS, r.c.base.Head(testNS))
 	r.until("level", time.Second, 5*time.Minute, func() bool { return r.now().State == contract.SyncIdle })
 	wantCounts(t, "at the end", r.now(), contract.SyncIdle, 0, 0)

@@ -7,6 +7,7 @@ import (
 	"path"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -184,17 +185,74 @@ func (c *commands) Devices(ctx context.Context) ([]contract.Device, error) {
 // ---------------------------------------------------------------------------------------------
 
 func (c *commands) place() starts.Place {
-	return starts.Place{Allowed: func(context.Context) bool { return true }, Files: c.applied, Values: c.values, Packages: c.packages, Env: c.env, Said: c.said}
+	return starts.Place{Allowed: func(context.Context) bool { return true }, Use: c.use, Files: c.applied, Values: c.values, Packages: c.packages, Env: c.env, Said: c.said}
+}
+
+// takes ends a start whose files cannot come at all.
+func (c *commands) takes(n *node.Node, spaceID string) error {
+	if !slices.ContainsFunc(c.r.spaces(), func(l contract.LocalSpace) bool { return l.SpaceID == spaceID }) {
+		return &starts.Ended{Why: "files", Text: "The workspace is not on " + c.starts.Name() + " any more."}
+	}
+	if err := spaceTooLarge(n, spaceID); err != nil {
+		return &starts.Ended{Why: "files", Text: c.starts.Name() + " has too little free space for the files."}
+	}
+	return nil
+}
+
+// use brings the project of a start, since a server has only those that ran there (server-projects.md §3). What the file sync cannot
+// do before somebody does something, it says in words for the owner; a message that begins with "sync: " is none.
+func (c *commands) use(ctx context.Context, s starts.Start, say func(starts.State)) ([]string, error) {
+	n := c.node()
+	if err := c.takes(n, s.SpaceID); err != nil {
+		return nil, err
+	}
+	text := "waiting for your files"
+	if !usedHere(n.Syncer.Status(), s.SpaceID, s.Cwd) {
+		text = c.starts.Name() + " gets this project now. A server has only the projects that ran there."
+	}
+	comes := func() {
+		say(starts.State{Text: text, Mark: strconv.FormatInt(n.Syncer.DownloadedBytes(s.SpaceID), 10)})
+	}
+	got := make(chan error, 1)
+	go func() { got <- n.Syncer.Use(ctx, s.SpaceID, s.Cwd) }()
+	tick := c.r.clock.NewTicker(time.Second)
+	defer tick.Stop()
+	for {
+		select {
+		case <-tick.C():
+			comes()
+		case err := <-got:
+			var ce *contract.Error
+			switch {
+			case err == nil:
+				return nil, nil
+			case !errors.As(err, &ce) || ce.Retryable:
+				comes()
+			case !strings.HasPrefix(ce.Message, "sync: "):
+				return nil, &starts.Ended{Why: "files", Text: ce.Message}
+			case ce.Details["pausedReason"] != nil:
+				return nil, &starts.Ended{Why: "files", Text: "The files do not come to " + c.starts.Name() + ": its sync is paused."}
+			case ce.Code == contract.CodeInvalidRequest:
+				return nil, &starts.Ended{Why: "files", Text: "The folder " + path.Base(s.Cwd) + " cannot come to " + c.starts.Name() + "."}
+			}
+			return nil, err // such as after a restart, when the file sync has not begun yet
+		}
+	}
+}
+
+// usedHere reports whether a folder is in a project that this server has. Without a list it has all of them.
+func usedHere(st []contract.NamespaceSyncStatus, spaceID, folder string) bool {
+	i := slices.IndexFunc(st, func(n contract.NamespaceSyncStatus) bool { return n.Namespace == spaceID })
+	return i >= 0 && (st[i].Projects == nil || slices.ContainsFunc(st[i].Projects, func(p string) bool {
+		return p == "" || p == folder || strings.HasPrefix(folder, p+"/")
+	}))
 }
 
 // applied: the server needs the start's own commit, and what it let go by while nothing worked here (stream.md §7.6).
 func (c *commands) applied(_ context.Context, s starts.Start) (int64, error) {
-	if !slices.ContainsFunc(c.r.spaces(), func(l contract.LocalSpace) bool { return l.SpaceID == s.SpaceID }) {
-		return 0, &starts.Ended{Why: "files", Text: "The workspace is not on " + c.starts.Name() + " any more."}
-	}
 	n := c.node()
-	if err := spaceTooLarge(n, s.SpaceID); err != nil {
-		return 0, &starts.Ended{Why: "files", Text: c.starts.Name() + " has too little free space for the files."}
+	if err := c.takes(n, s.SpaceID); err != nil {
+		return 0, err
 	}
 	c.mu.Lock()
 	hints, seq := c.hints, c.heads[s.JobID]

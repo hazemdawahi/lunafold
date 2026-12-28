@@ -3,9 +3,12 @@ package sync
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
+	gosync "sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -160,5 +163,49 @@ func waitFor(t *testing.T, what string, cond func() bool) {
 			t.Fatalf("timed out waiting for %s", what)
 		}
 		time.Sleep(5 * time.Millisecond)
+	}
+}
+
+// D-1176: a computer that shuts down leaves a program a second or two (D-429). A Stop waits for the files that are being
+// written, and not for the hundreds that came with them in one answer: those come after the next start.
+func TestAStopWritesNoFileMore(t *testing.T) {
+	const files = 60
+	for name, opts := range map[string][]deviceOption{"one by one": nil, "many in one answer": {withBatch()}} {
+		t.Run(name, func(t *testing.T) {
+			c := newCluster(t)
+			m := c.device("Laptop", contract.DeviceLaptop, opts...)
+			var made []contract.Change
+			for i := range files {
+				made = append(made, c.fileChange(fmt.Sprintf("many/%02d.txt", i), fmt.Sprint("file ", i), nil))
+			}
+			c.commitAs("dev_web", "Web", made...)
+			var begun atomic.Int64
+			held := make(chan struct{})
+			hold := downloadHook(func([]byte) {
+				begun.Add(1)
+				<-held
+			})
+			onDownload.Store(&hold)
+			goOn := gosync.OnceFunc(func() { close(held) })
+			t.Cleanup(func() { goOn(); onDownload.Store(nil) })
+			go func() { _, _ = m.s.Apply(context.Background(), testNS) }()
+			waitFor(t, "the first files", func() bool { return begun.Load() > 0 })
+
+			e, stopped := m.s.engine(testNS), make(chan error, 1)
+			go func() { stopped <- m.s.Stop(testCtx(t)) }()
+			waitFor(t, "the stop", func() bool { return e.runCtx.Err() != nil })
+			goOn()
+			if err := <-stopped; err != nil {
+				t.Fatalf("Stop: %v", err)
+			}
+			if n := begun.Load(); n > contract.UploadConcurrency {
+				t.Errorf("%d files were written, want only the %d at most that were being written when the Stop came", n, contract.UploadConcurrency)
+			}
+			m.start()
+			m.apply()
+			for i := range files {
+				m.mustRead(fmt.Sprintf("many/%02d.txt", i), fmt.Sprint("file ", i))
+			}
+		})
 	}
 }

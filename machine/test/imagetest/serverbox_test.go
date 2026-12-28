@@ -62,24 +62,32 @@ const (
 )
 
 // serverImageDockerfile adds to the image under test what a runner on the server needs for a test: the test router's
-// certificate authority among the trusted roots, and the fake ACP agent with the stand-in claude, so that it installs
-// no agent software (machine.md §1.4). startRunner gives its containers the same with mounts and variables; here the
-// product's installer starts the container, and it passes neither. With newRunner the image also gets the lunafold
-// binary of its own release in place of the base's, as a real next release has. The certificate comes last: it is new
-// with every router fixture, and what is above it stays in the build cache.
+// certificate authority among the trusted roots, and for sessions of our own the fake ACP agent with the stand-in claude, so
+// that it installs no agent software (machine.md §1.4). Without them it has a npm and a claude that write down each call
+// (sessions_test.go), and nothing says that it should fetch no agent. startRunner gives its containers the same with mounts
+// and variables; here the product's installer starts the container, and it passes neither. With newRunner the image also
+// gets the lunafold binary of its own release in place of the base's, as a real next release has. The certificate comes
+// last: it is new with every router fixture, and what is above it stays in the build cache.
 func serverImageDockerfile(newRunner bool) string {
 	runner := ""
 	if newRunner {
 		runner = "COPY --chmod=0755 lunafold /usr/local/bin/lunafold\n"
 	}
+	agent := `COPY --chmod=0755 fake-acp-agent /opt/lunafold-test/fake-acp-agent
+COPY --chmod=0755 claude /usr/local/bin/claude
+ENV LUNAFOLD_ACP_AGENT_COMMAND='["/opt/lunafold-test/fake-acp-agent"]' LUNAFOLD_SESSIONS=on
+`
+	if !sessionsOn {
+		agent = `RUN rm -f /usr/local/bin/npm
+COPY --chmod=0755 stand-in /usr/local/bin/npm
+COPY --chmod=0755 stand-in /usr/local/sbin/claude
+`
+	}
 	return `ARG BASE=lunafold-machine:test
 FROM ${BASE}
 ARG RELEASE
 LABEL dev.lunafold.test.release="${RELEASE}" org.opencontainers.image.version="${RELEASE}"
-COPY --chmod=0755 fake-acp-agent /opt/lunafold-test/fake-acp-agent
-COPY --chmod=0755 claude /usr/local/bin/claude
-ENV LUNAFOLD_ACP_AGENT_COMMAND='["/opt/lunafold-test/fake-acp-agent"]' LUNAFOLD_SESSIONS=on
-` + runner + `COPY --chmod=0644 ca.pem /etc/ssl/certs/lunafold-test-router.pem
+` + agent + runner + `COPY --chmod=0644 ca.pem /etc/ssl/certs/lunafold-test-router.pem
 `
 }
 
@@ -474,6 +482,9 @@ func (w *serverWorld) publish(t *testing.T, version, runner string) string {
 		for name, from := range map[string]string{"ca.pem": w.r.CAFile, "fake-acp-agent": filepath.Join(testTools(t), "fake-acp-agent"), "claude": claudeStandIn(t)} {
 			copyFile(t, from, filepath.Join(ctx, name), 0o755)
 		}
+		if err := os.WriteFile(filepath.Join(ctx, "stand-in"), []byte(standIn), 0o755); err != nil {
+			t.Fatal(err)
+		}
 	}
 	if runner != "" {
 		copyFile(t, runner, filepath.Join(ctx, "lunafold"), 0o755)
@@ -636,8 +647,8 @@ func (w *serverWorld) lunafold(mac computer, stdin string, args ...string) (stri
 }
 
 func (w *serverWorld) computerEnv(mac computer) []string {
-	return []string{"PATH=" + w.binDir + ":/usr/bin:/bin:/usr/sbin", "HOME=" + mac.home, "LUNAFOLD_TEST_HOOKS=1", "LUNAFOLD_SESSIONS=on", "LUNAFOLD_TEST_SECRETS_DIR=" + filepath.Join(mac.home, "secrets"),
-		"LUNAFOLD_TEST_CA_FILE=" + w.r.CAFile}
+	return append(sessionsEnv(), "PATH="+w.binDir+":/usr/bin:/bin:/usr/sbin", "HOME="+mac.home, "LUNAFOLD_TEST_HOOKS=1", "LUNAFOLD_TEST_SECRETS_DIR="+filepath.Join(mac.home, "secrets"),
+		"LUNAFOLD_TEST_CA_FILE="+w.r.CAFile)
 }
 
 type enrollment struct {
@@ -698,8 +709,12 @@ func (w *serverWorld) startSetup(t *testing.T, mac computer, rel release, code *
 		}
 		w.adminToken = tok.Token
 	}
+	env := map[string]string{"PATH": w.binDir + ":/usr/bin:/bin", "HOME": mac.home}
+	if sessionsOn {
+		env["LUNAFOLD_SESSIONS"] = "on"
+	}
 	request := map[string]any{"home": mac.home, "pkgRoot": rel.pkg, "argv": argv, "routerHost": w.routerHost(t), "routerUrl": w.r.URL,
-		"adminToken": w.adminToken, "env": map[string]string{"PATH": w.binDir + ":/usr/bin:/bin", "HOME": mac.home, "LUNAFOLD_SESSIONS": "on"}, "lunafold": w.lunafoldBin, "result": result}
+		"adminToken": w.adminToken, "env": env, "lunafold": w.lunafoldBin, "result": result}
 	if code != nil {
 		request["enrollment"] = code
 	}
@@ -725,10 +740,20 @@ func (w *serverWorld) startSetup(t *testing.T, mac computer, rel release, code *
 	return &setupRun{terminal: startTerminal(t, "lunafold "+strings.Join(argv, " "), cmd), result: result, memory: memory}
 }
 
-// signIn is the owner at Claude's own sign-in on the server, which setup opens on this terminal: he pastes the code of
-// Claude's page.
+// plan is the owner's Enter for his Claude plan, which setup asks about for sessions of our own only.
+func (s *setupRun) plan() {
+	if sessionsOn {
+		s.typeText(answerPlan)
+	}
+}
+
+// signIn is the owner at Claude's own sign-in on the server, which setup opens on this terminal for sessions of our own: he
+// pastes the code of Claude's page.
 func (s *setupRun) signIn() {
 	s.t.Helper()
+	if !sessionsOn {
+		return
+	}
 	s.expect(msgPasteCode, 5*time.Minute)
 	s.typeText(fakeCode + "\n")
 }

@@ -31,7 +31,7 @@ describe("the place of a warning", () => {
     expect(placed).toHaveLength(WARNING_CODES.length);
     const at = (kind: string, group?: string) => placed.filter((p) => p.place.at === kind && (!group || (p.place as { group?: string }).group === group)).map((p) => p.warning.code).sort();
     expect(at("needs")).toEqual(["agent_auth_failed", "app_password_exposed", "auth_failures_high", "lease_lost_edits", "multiple_credentials", "project_file_contains_secret", "protected_change_pending", "settings_contains_secret"]);
-    expect(at("machine", "line")).toEqual(["duplicate_instance", "git_locked", "hooks_disabled", "invalid_name", "machine_setup_failed", "machine_setup_slow", "start_key_failed", "trees_not_persistent", "unsafe_path", "values_not_written"]);
+    expect(at("machine", "line")).toEqual(["duplicate_instance", "git_locked", "hooks_disabled", "invalid_name", "machine_setup_failed", "machine_setup_slow", "start_key_failed", "stays_on_server", "trees_not_persistent", "unsafe_path", "values_not_written"]);
     expect(at("machine", "tools")).toEqual(["agent_login_expiring", "agent_token_expiring", "api_key_billing", "claude_version_skew", "config_files_skipped", "mirror_unavailable", "setup_conflict", "setup_held", "tool_install_failed"]);
     expect([at("hub"), at("folder"), at("project"), at("session"), at("settings")]).toEqual([["cleanup_failing", "free_plan_quota", "storage_over_budget"], ["delete_kept"], ["conflict_branch", "gitdir_outside_space", "projects_too_many"], ["session_large"], ["bic_blocked", "security_event"]]);
     expect(new Set(placed.map((p) => p.key)).size).toBe(placed.length);
@@ -122,6 +122,12 @@ describe("the words of a warning", () => {
     expect(stays("link")).toContain("This file is a link there, or has a second name. Delete it there, and its values come.");
     expect(stays("too_large")).toContain("This file is too large there. Delete it there, and its values come.");
     expect(stays("failed")).toContain("The disk there may be full. It tries again by itself.");
+    // What a job wrote beside its project and stays on the server.
+    const beside = (details: Warning["details"]) => say(warning("stays_on_server", { details }));
+    const taken = "build-box has its own runs/lib. That name is taken in your folder, so this one stays on build-box. Give it another name there.";
+    expect(beside({ path: "runs/lib", reason: "taken" })).toBe(taken);
+    expect(beside({ path: "runs/lib", reason: "taken", from: "old/lib" }), "a job moved it there").toBe(`${taken} Until then, old/lib stays as it is in your folder.`);
+    expect(beside({ path: "runs/lib", reason: "no_room" })).toBe("build-box has no room for more files beside its projects, so new ones stay there. Put them into one folder, or into a project.");
     expect(say(warning("security_event"))).toBe("A passkey was added: iPhone.");
     const answered = (yes: boolean) => say(warning("security_event", { deviceId: null, details: { event: "add_answered", yes, name: "fsn1" } }));
     expect([answered(true), answered(false)]).toEqual(["A new server was let in: fsn1.", "A new server was not let in: fsn1."]);

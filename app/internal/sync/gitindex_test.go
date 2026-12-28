@@ -159,6 +159,51 @@ func TestGitIndexForms(t *testing.T) {
 
 // An index that does not add up says nothing: no cut and no changed byte gives a list, and neither do entries that are kept
 // elsewhere or a form this reader does not know.
+// Git says in its index whether something in it is in no commit yet, also after a git status wrote it anew. One that cannot be
+// read counts as if there were.
+func TestGitIndexStaged(t *testing.T) {
+	for _, version := range []string{"2", "4"} {
+		d := newDataSpace(t)
+		d.write("p/a.txt", "a")
+		d.write("p/dir/b.txt", "b")
+		d.git("p", "init")
+		d.git("p", "config", "index.version", version)
+		var index []byte
+		for _, step := range []struct {
+			args   []string
+			staged bool
+		}{
+			{[]string{"add", "."}, true},
+			{[]string{"commit", "-m", "one"}, false},
+			{[]string{"update-index", "--force-write-index"}, false},
+			{[]string{"rm", "--cached", "a.txt"}, true},
+			{[]string{"update-index", "--force-write-index"}, true},
+			{[]string{"commit", "-m", "two"}, false},
+			{[]string{"checkout", "-f", "-b", "other", "HEAD~1"}, false},
+			{[]string{"rm", "dir/b.txt"}, true},
+			{[]string{"reset", "--hard"}, false},
+		} {
+			d.git("p", step.args...)
+			if index = d.indexOf("p"); indexStaged(index) != step.staged {
+				t.Errorf("version %s, after git %v: something is staged: %v", version, step.args, !step.staged)
+			}
+		}
+		tree := bytes.Index(index, []byte("TREE"))
+		huge := slices.Concat(index[:tree+4], []byte{0xff, 0xff, 0xff, 0xff}, index[tree+8:])
+		if indexStaged(huge) {
+			t.Errorf("version %s: a size past the end hides the tree", version)
+		}
+		for n := range tree + 10 {
+			if !indexStaged(index[:n]) {
+				t.Errorf("version %s: %d of %d bytes say that nothing is staged", version, n, len(index))
+			}
+		}
+	}
+	if !indexStaged([]byte("of the PC")) {
+		t.Error("what is no index says that nothing is staged")
+	}
+}
+
 func TestGitIndexUnsure(t *testing.T) {
 	d := newDataSpace(t)
 	d.git("p", "init")

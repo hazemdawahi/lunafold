@@ -55,6 +55,7 @@ export function warningSamples({ spaceId, sessionId, computerId, serverId, now }
     start_key_failed: { deviceId: serverId, class: "not_signed_in" },
     values_not_written: { spaceId, path: "shop/.env", reason: "tracked" },
     projects_too_many: { spaceId, limitName: "projectsPerSpaceMax" },
+    stays_on_server: { spaceId, path: "lib", reason: "taken" },
   };
   return Object.fromEntries(
     (Object.keys(details) as WarningCode[]).map((code): [WarningCode, Warning] => [code, { code, message: `The hub's words for it (${code}).`, details: details[code], deviceId: OF_THE_HUB.includes(code) ? null : serverId }]),

@@ -28,11 +28,9 @@ func (s *Store) Room(spaceID string) (r Room, err error) {
 		return r, err
 	}
 	r.Reserve = contract.DiskReserve(r.Total)
-	spare, err := s.spare(sp.f, "")
-	if err != nil {
+	if r.Promised, err = s.promised(sp.f, ""); err != nil {
 		return r, err
 	}
-	r.Promised = r.Free - r.Reserve - spare
 	b, err := s.look(context.Background())
 	if err != nil {
 		return r, err
@@ -96,12 +94,19 @@ func (s *Store) canHold(f *folder, set contract.DataSet) error {
 }
 
 // spare is what may still be written on f's disk: the free bytes without the reserve and without what is promised, but for
-// the promise of key. A version that brought nothing for a day has none any more. The caller holds s.ledger.
+// the promise of key. The caller holds s.ledger.
 func (s *Store) spare(f *folder, key string) (int64, error) {
 	free, total, err := s.disk(f.path)
 	if err != nil {
 		return 0, err
 	}
+	promised, err := s.promised(f, key)
+	return free - contract.DiskReserve(total) - promised, err
+}
+
+// promised is what versions on their way to f's disk still have to bring, but for that of key. One that brought nothing for a
+// day has no promise any more. The caller holds s.ledger.
+func (s *Store) promised(f *folder, key string) (sum int64, err error) {
 	rows, err := loadAll[coming](s, onItsWay)
 	if err != nil {
 		return 0, err
@@ -112,13 +117,12 @@ func (s *Store) spare(f *folder, key string) (int64, error) {
 			left[row.Folder] += row.Left
 		}
 	}
-	spare := free - contract.DiskReserve(total)
 	for path, n := range left {
 		if s.oneDisk(f, path) {
-			spare -= n
+			sum += n
 		}
 	}
-	return spare, nil
+	return sum, nil
 }
 
 // promise checks that need bytes fit beside every other promise, and lets the trash give way for them. What cannot be cleaned

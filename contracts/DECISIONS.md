@@ -4855,13 +4855,13 @@ gitrepository-layout(5) and git's `wildmatch.c`; Claude Code's settings page
   moved go on from what they said at its old place, since the first look at the new one may come while a program saves
   them, and those that a lost run changed from what they said before it (D-407). Source: state.md §10.1; gitignore(5);
   app/internal/sync/root.go `steady`, `takeRules`, upload.go `stillIncluded`.
-- **D-591 What another of the owner's laptops keeps out stays here at once.** When a rule file was changed on another
-  laptop of the owner, a new file that this version excludes is not uploaded, from the moment the version is on the
-  disk. What it lets in still waits for `lunafold review`, and what this laptop syncs already goes on until then. A
-  change by a machine, a web session, an app password or the router counts for uploads only after the review, as
-  before. Why: the owner wrote `private/` on one computer and saw it in the file on the other, which uploaded that
-  folder all the same, until a review that nothing announces. A rule that only keeps files here sends nothing away, so
-  it needs no question. A machine's does need one: it could keep the owner's work from syncing without a word. Cost:
+- **D-591 What another of the owner's laptops keeps out stays here at once.** **Superseded by D-708.** When a rule file
+  was changed on another laptop of the owner, a new file that this version excludes is not uploaded, from the moment the
+  version is on the disk. What it lets in still waits for `lunafold review`, and what this laptop syncs already goes on
+  until then. A change by a machine, a web session, an app password or the router counts for uploads only after the
+  review, as before. Why: the owner wrote `private/` on one computer and saw it in the file on the other, which uploaded
+  that folder all the same, until a review that nothing announces. A rule that only keeps files here sends nothing away,
+  so it needs no question. A machine's does need one: it could keep the owner's work from syncing without a word. Cost:
   the own copy remembers that version too. Source: state.md §10.1.
 - **D-592 A copy is judged as its file.** A path is also asked about under the name that it has without the mark of a
   copy: a conflict copy's, or the one of the file that a program saves through; for the never-synced list also the mark
@@ -5559,6 +5559,112 @@ decision after a long wait.
   wrong delete is the greater harm, so the record stays also when the folder has moved. Cost: what changed in there waits,
   unseen, until it can be read; a page of before this says that the name cannot sync. Source: state.md §8.1, §4.1; open(2),
   `EACCES`; https://hub.docker.com/_/postgres, "Arbitrary `--user` Notes".
+
+## 70. Files that no moment loses (2026-12-26)
+
+Inputs: this repository's code and tests, run on APFS under macOS 27 and on an overlay in Linux: each fault below was
+shown by a test before its repair. Read: the manuals of the calls, and the sources of git, make, Ninja, Cargo, VS Code
+and Zed. Not seen here: a Linux computer whose watches other programs had used up; the tests answer in the place of the
+system.
+
+- **D-700 A watcher that cannot watch everything keeps what it has.** state.md §8.1. A folder for which Linux has no
+  watch left (`ENOSPC`) ends the watcher no more, and neither does a system without another watcher (`EMFILE`). While a
+  folder is not watched, the device looks at the whole space every `watchLimitedRescanS`, besides the full rescan. Why:
+  one folder too many ended the watcher, and then every save waited for the full scan of each hour, without a word. A
+  warning would ask for a setting of the system that few people know, and two minutes do without it. Cost: a look at
+  every file's size and time each two minutes on such a computer, and a save in a folder without a watch goes up within
+  two minutes, not seconds. A big file in such a folder leaves within `dataLookEveryMs`; at the end of a job they are
+  looked at anyway. Source: state.md §8.1; config.md §9; data-moves.md §9; jobs.md §13.9; inotify(7);
+  inotify_add_watch(2), `ENOSPC`; inotify_init(2), `EMFILE`.
+- **D-701 Swapped, and looked at: what was not known is kept.** state.md §5.4. On macOS and Linux a new version changes
+  places with the entry that it replaces, and an entry that goes is renamed first. Only then it is compared with what
+  the device knew, and anything else stays under a name that says whose it is and where it belongs, and ends in `~`. The
+  next scan puts it back or makes it a conflict copy. Why: the look came before the rename, and a save between the two
+  was gone without a trace, on every device. No order of look and rename closes that gap, and a lock helps only against
+  programs that ask for it. The device changes nothing back in that moment: a second save could be under way. The `~` is
+  there because vitest ran the hidden files as tests of the project while they still ended in `.test.ts`. Cost: one more
+  rename, one removal and three more looks for each file that is replaced, and `swapLookMs` once for a page; for a
+  moment a hidden file more in the folder; a program that keeps a file open and writes into it later than `swapLookMs`
+  after the swap writes into the old one, as before; when a rule leaves the folder out after a kill, before the next
+  start, such a file stays under its hidden name until the folder is let in again. Disks without such a swap and Windows
+  look first as before. Extends D-423 and D-424, which are for Windows. Source: state.md §5.4; renameatx_np(2),
+  `RENAME_SWAP`; renameat2(2), `RENAME_EXCHANGE`.
+- **D-702 Noted before it lands.** state.md §6. Files and folders are written in pages of at most `pageMax`. The device
+  saves which versions a page brings before its first byte, and what is here after it. At the next start a noted path
+  with the content of its version counts as that version. The list of paths to fetch is saved before the first of them
+  is written, and a path leaves it with its record. Why: all files of a change were recorded together at its end. After
+  a kill in between nobody knew them: a file that was deleted elsewhere in the meantime came back on every device, and
+  an edited one left a conflict copy of a text that nobody wrote here. A kill while a folder that was opened again
+  filled up lost those versions for good. Cost: one more save for each change that brings files (for one of git's, one
+  for each step of §12.2), and one for each further page of 1,000 files or folders. At a start after a kill each file of
+  one page is read once. Source: state.md §6, §8, §12.2; app/internal/sync/landing.go.
+- **D-703 After a lost answer the feed comes first.** state.md §6. While a device does not know what became of its
+  commit, it reads the feed before the next one. Why: this was so only for commits that moved names. A file that was
+  deleted right after its commit lost its answer had no record, so nothing sent the delete; the next commit of another
+  file hid the open question, and the deleted file came back. And a commit that only deleted was not known again: a
+  folder that its owner had taken out of the Trash in the meantime was deleted once more, from his disk too. The device
+  never takes a commit for its own by the writer's name alone: a computer set back from a backup would read its later
+  uploads, miss those files on its disk and delete them everywhere. Cost: one more request after each lost answer. A
+  lost answer and a restart right after it still end as before: a file deleted since is there again, and one put back
+  since is deleted again and only in the history (§7). Source: state.md §6, §4.1; app/internal/sync/upload.go
+  `answered`; app/internal/sync/apply.go `deletesAnswered`.
+- **D-704 Two names, one file on this disk.** state.md §5.3. On a disk that folds names a remote file whose place
+  another name of the space has is not taken for that one, whatever is in it: rule `name_collision`, as for folders
+  (D-125) and on Windows (D-423). When only this device knows that name and the content is the same, the file takes the
+  name of the space, and nobody is told. Why: with one text in both, a Mac recorded its one file for both names; its
+  next scan missed the second name and deleted it on every device. Cost: one of the two is not on the Mac, and a warning
+  says so; one more question to the disk for a file that is already there, and a look through its folder where the disk
+  does not answer it. Source: state.md §5.3, §8.1; app/internal/sync/apply.go `heldByAnother`.
+- **D-705 A file whose change time moved is read once more before it goes.** state.md §8.1. Size, time and inode as
+  recorded, and another `ctime`: on macOS and Linux the device reads the file before a remote change replaces or deletes
+  it, and asks for `ctime` once more right before a new version takes its place. Why: `touch -r`, `cp -p` and some
+  formatters set the old time again, and with the same length the edit was not seen and went without a conflict copy.
+  `ctime` cannot be set by a program. Cost: a file is read once more after a `chmod`, a new link to it or a changed
+  attribute, and only when another device changes it; a file that nobody may read (`chmod 000`) goes aside as a conflict
+  copy when a new version comes. A scan does not ask: such an edit goes up when the file changes the next time, as
+  before. Source: state.md §8.1; stat(2); app/internal/sync/apply.go `asSynced`.
+- **D-706 What comes for a folder that nobody may read here waits beside.** state.md §8.1. The path goes on a list that
+  is kept, the applied position moves on, and the look that can read the folder again fetches it. What waits so is never
+  named as seen, and a closed folder that is renamed waits with what is in it. Why: D-689 lets the rest of the space
+  sync past such a folder, but one remote change below it held the applied position for good, and a move of a session
+  waits for that position. Named as seen, a version that nobody saw would go with the next delete of a folder above it.
+  A look at the folder above, which each save beside a closed folder causes, once counted as one that can read it: its
+  warning went, and with another name by then the whole folder was deleted everywhere. Cost: until the folder can be
+  read, a version in it is older here than elsewhere, and only the warning about the folder says so. Extends D-689.
+  Source: state.md §8.1; open(2), `EACCES`; app/internal/sync/scan.go `holdBack`.
+- **D-707 A file that takes the place of another one gets the present time.** state.md §5.4. What is new on a disk keeps
+  the writer's time, and so does the index. Files of one page that take the place of others keep their order: each older
+  second gets one second less, all within `arrivalOrderMaxS`. Why: a file came with the time of the computer that wrote
+  it, hours ago when that one was offline or an older version was restored. `make`, `ninja` and `cargo` compare times
+  and built nothing, and an editor that held the old text saved it over the new one without a question. git gives the
+  present time too, on purpose. With one time for all of a page, `make` called an old output that syncs too up to date,
+  in 10 of 10 tries. Cost: two computers show two dates for one file until its next save; a change of only the
+  executable bit is built once more; an older file of a page gets a time up to a minute before the present, so a build
+  of that last minute can miss it; an editor that looks at the size as well still saves its old text over a new one of
+  the same length (VS Code: port 3000 to 3001); with sessions of our own switched on, a project whose agent files are
+  past `trustTreeMaxEntries` or `trustReadMaxBytes` can be asked for trust once more, since its list then holds their
+  times. Source: state.md §5.4; https://archive.kernel.org/oldwiki/git.wiki.kernel.org/index.php/GitFaq.html (why git
+  does not keep times); https://github.com/microsoft/vscode/blob/main/src/vs/platform/files/common/fileService.ts (what
+  VS Code compares before a save); app/internal/agents/trust/trust.go.
+- **D-708 A rule file counts on all of the owner's laptops at once.** state.md §10.1, data.md §2.1. A version of
+  `.gitignore`, `.lunafoldignore` or `.git/info/exclude` that one of the owner's laptops wrote governs the uploads of
+  the others from the moment it is on their disk, in both directions. One that a machine, a web session, an app password
+  or the router wrote waits for the review as before, and what a laptop writes over it counts everywhere. Why: a laptop
+  kept its own old copy until `lunafold review`, which no line announces. The owner took `notes/` out of `.gitignore` on
+  one computer, and what he wrote into it on the other one never went anywhere. Another computer of the owner may start
+  commands here and changes files, hooks and settings already (auth.md §12, D-1013), so the review kept nothing safe.
+  The never-synced list still wins over every rule. A first copy applies the rule files before all else: a computer that
+  joined wrote the old entries of an ignored folder to its disk, also of files that were deleted in there since.
+  Cost: a stolen token of one computer can have ignored files of the other ones go up. A change waits, unannounced,
+  while the router does not say what kind of device wrote it, and one of a computer that was removed since waits for the
+  review. **Replaces D-591.** Source: state.md §10.1, §10.3.
+- **D-709 A lock of git's that this program takes says whose it is.** state.md §12.2. It holds the program's name, its
+  process number and the start of that process from its first moment, and one of a process that is gone is removed. Why:
+  a power cut or a kill in the moment of a write left an empty `.git/refs/heads/main.lock` for good. Then no version of
+  that branch came any more, and the owner's own git refused each commit until somebody deleted the file by hand. An
+  empty lock can be git's, whatever its age, so only a lock that names its program can go. Cost: one more file, one link
+  and one flush of that small file for each write of a branch, `HEAD` or `packed-refs`. A lock that was left before this
+  stays. Source: state.md §12.2; link(2); https://git-scm.com/docs/api-lockfile; app/internal/sync/gitlock.go.
 
 ## 71. The same folder after a restart (2026-12-22)
 
@@ -8461,6 +8567,104 @@ on this computer only", for a project (keep-here.md).
   has of them still syncs. Source: keep-here.md §1; files-api.md §6.2; https://git-scm.com/docs/gitrepository-layout;
   https://git-scm.com/docs/gitsubmodules.
 
+## 107. A server gets the projects that are used there (2026-12-26)
+
+So far a server had the whole linked folder. Now it has the projects that a job ran in (server-projects.md). It holds where
+Lunafold's own sessions are off.
+
+- **D-1050 A server keeps one list of its projects, and only the server writes it.** It stands in the sync database,
+  beside the records that it explains. It is empty on a new server. A server that has records and no list has the linked
+  folder itself as its list. The router keeps what the server said last, for the pages. A report that does not name a
+  space leaves that as it is, since a server that starts names none before its file sync has begun. Why: two lists, one
+  at the router and one at the server, can differ, and a server that believes a project is its own while the files never
+  came would send deletes. Cost: no page can put a project on a server or take one off; a job does the first and nothing
+  the second yet. Source: server-projects.md §1, §6; app/internal/sync/used.go.
+- **D-1051 The router filters by the list in the question, and stores nothing for it.** `within` on the index, on the
+  feed and on the question for environment values, there with the lists of all spaces. What only points at something
+  outside the list becomes null: where a move came from, and of which file a conflict copy is one. `nextSince` counts
+  what was left out. A page of the feed ends with the delete of a project's folder: what comes to its place can be
+  another project, and the server asks for the rest with its list as it is then. What the owner said yes to is named
+  whatever the list holds. Why: the list is always the one of the server's disk, a new route or table has nothing to
+  add, and a server that waits for a filtered feed would read the same records for ever if its position stood still. An
+  address on Cloudflare may have 16 KB, so the list has at most `serverProjectsMaxChars` = 8000, with room for a prefix
+  and a cursor, and all lists together at most twice as much. Cost: the list travels with each question. For the index
+  the router reads only the folders on the list and those above them, for the feed every record since the position.
+  Source: files-api.md §7.1, §8.2; values.md §6.1; server-projects.md §2;
+  https://developers.cloudflare.com/workers/platform/limits/ "Request and response limits".
+- **D-1052 A job brings the outermost repository around its folder, else the folder itself.** With a worktree comes its
+  repository, when the worktree's `.git` file names a folder of the server's own linked folder. A job in the linked
+  folder itself brings everything. It comes whole or not at all: more than `machineSpaceMaxPercent` of the free space is
+  refused before anything is written, and stops no other project. The job hears yes only after a look at the disk for
+  every file of the project. Why: git works only with the whole repository, and half a project fails in ways that nobody
+  can read. The list alone proves nothing: a program can have moved the files to a folder that stays out, their drive
+  can be away, or the disk refused one. Cost: a big repository comes whole for a job in a small folder of it, and a
+  project that needs a neighbour beside it does not find it until a job ran there. git writes the computer's absolute
+  path into a worktree unless `worktree.useRelativePaths` is set, and then the worktree comes without its repository,
+  with a warning. Source: server-projects.md §3; https://git-scm.com/docs/gitrepository-layout;
+  https://git-scm.com/docs/git-worktree.
+- **D-1053 Of the loose files around a project only the two rule files come.** `.gitignore` and `.lunafoldignore`, in the
+  linked folder and in the folders above a project. Why: without them a server would send what the owner left out. Any
+  other file there is the owner's own and no job asked for it. Cost: a script that reads `../notes.txt` does not find it.
+  Source: server-projects.md §1; examples/state/WithinCases.json.
+- **D-1054 A server has no record of anything outside its list.** What the router sends all the same is left out before
+  anything is written. Big files ask the same list: what lies outside it is not said to the router, is not written, and
+  counts neither as moved nor as deleted. In a repository without its `HEAD`, which is still on its way here, no file is
+  taken for a big one yet: nobody knows what git tracks there. Why: a delete needs a record (state.md §9), so what a
+  server does not know it can never delete. This one sentence replaces a guard at each place that finds something gone.
+  Cost: a big file that a computer moves out of the list goes from the server, as a deleted one does. Source:
+  server-projects.md §4, §5; data.md §2.1, §4.3; app/internal/sync/outside.go.
+- **D-1055 A folder or a rule file above a project is never deleted by a server.** It is fetched again, also when
+  something else took its place. When the linked folder is suddenly empty, all that the server had is fetched again. A
+  symlink in the place of a project, or of a folder above one, is not sent, and what lay behind it waits. The guard
+  against many deletes counts the files of the whole workspace, as the router says them, and not those of this server
+  alone. Why: the server sees only its own projects in that folder, and the recursive delete of one takes all of them. A
+  lost rule file would open the other projects to what it kept out. An empty linked folder can be an accident as well as
+  a job's work, so nothing is deleted for it, and a server that stopped there until somebody types a command on it would
+  run no job. A link is how people move a project to a bigger disk. And a guard that knows one small project would ask
+  the owner after each clean-up in it. Cost: a job cannot remove such a folder, nor the last project of a server; the
+  owner does it on a computer. Source: server-projects.md §5; state.md §9; app/internal/sync/diff.go.
+- **D-1056 git's notes of a worktree that is not on the server stay.** When git removes `worktrees/<name>` from a
+  repository, or from that of a submodule, and the worktree's folder is not at or below the list, the notes are fetched
+  again. When nobody can say where it lay, the delete waits. While a repository has such notes, no pack and no object of
+  another device is deleted there either. A program here can move the repository: then the server is the writer of all of
+  it, and `bytesFrom` (D-901) says which notes, packs and objects are another device's. A pack that git here made goes only
+  while the commit on which such a worktree stands without a branch is in a pack here. Why: `git worktree prune`, which
+  `git gc` runs too, takes a folder that is not on this disk for one that was deleted. Sent on, that breaks the worktree
+  on the computer, with what was staged in it. And what only that worktree names, `git gc` drops here or puts into a pack
+  that its next run replaces. Cost: the notes of a worktree that is gone everywhere stay until git on a computer prunes
+  them, and such a repository holds the packs of the computers beside those that git makes here. What is staged in such a
+  worktree on a branch, and is only in a pack of this server, can still go: when a program here removes the notes and has
+  git drop the rest before they are back. Source: https://git-scm.com/docs/git-worktree "prune",
+  https://git-scm.com/docs/git-gc `gc.worktreePruneExpire`; server-projects.md §5; state.md §4.1, §12.
+- **D-1057 What a job writes beside its project joins the list, and a name that the owner has stays out.** The server
+  asks the router for the name, since it cannot see the owner's other projects. That the router has a name counts until
+  the next look at the whole folder that is due by time; that it does not have one is never kept. A new folder with a
+  repository deeper in it is no entry: each thing in it joins alone. A project with a name of the owner's is never mixed
+  with the new folder: it stays on the server with the warning `stays_on_server`. What was moved into it is not deleted
+  at its old place: that delete waits, also after a restart, while a drive is away, and when something else stands there
+  by then. Nothing that is made in that place goes up. And a delete goes only when an earlier look had missed the file
+  already. Why: results must not be lost on a server without a word, and two projects under one name would become one
+  with files of both. A folder of many projects on the list would bring every one that the owner puts into it later.
+  Cost: one question for each new name, up to `fullRescanIntervalS` until a name that is free again is found, and the
+  owner has to give another name. A copy is another file: after `cp -r app app2 && rm -rf app` the delete of `app` goes,
+  and its files are on the server and in the history. Source: server-projects.md §4.
+- **D-1058 An entry goes when nothing is left of it, and what joins by itself stops at half of the limit.** Nothing
+  left: the router has nothing there, nothing waits, and nothing on this disk would sync. The server looks at the end of
+  the feed, and right after a commit in which another device deletes the folder. What git ignores keeps no entry. It
+  stays on the disk and out of the sync, as if the project's rule files were still there. Only what joined by itself
+  counts for the half. What has no room refuses no project that the router has: a job brings it, and what stood in its
+  folder on this server comes along. Why: a list that only grows would fill up with projects that were deleted long ago.
+  An entry that outlives its project would bring the next one with that name, which no job used. And a program that writes
+  many files beside its project must not take the room that the next job needs for its own. Cost: a renamed project leaves
+  the server and comes back with the next job there, without what git ignored in it. What a job goes on writing in the old
+  folder and git ignores stays on the server without a word, a big result too. A computer that renames a project and puts
+  another one in its place before it sends either brings that one to the server, which cannot tell it from a fresh clone.
+  Source: server-projects.md §3, §4; config.md §9 `serverProjectsMaxChars`.
+- **D-1059 With sessions of Lunafold's own, a server has the whole folder.** `SyncDeps.OnlyUsed` is false there and on every
+  computer. Why: a session can start or move to a server with any project, and its handoff waits for the applied seq of the
+  whole space. A second rule for that would be one more way to lose files. Cost: two kinds of servers in the tests. Source:
+  server-projects.md; D-1080; handoff.md §2.2.
+
 ## 108. The first screen of a workspace (2026-12-26)
 
 The web app without sessions of our own (`agentSessions` absent, D-1081): what there is, whether all of it is level, and
@@ -8980,6 +9184,75 @@ measured there, but for the hub's rows an hour of work, which its tests count.
   Past Cloudflare's own limit nothing answers: nobody can be shut out then, and nobody can read. A new route that takes
   access away has to be put into the list. Extends D-1126. Source: files-api.md §3.3; router/src/control/http.ts `LATE`.
 
+## 114. What people get is what is tested (2026-12-26)
+
+Sessions of our own (section 110) are for tests and a later release. Until now every end to end test had them on, so the
+tests proved a Lunafold that nobody gets.
+
+- **D-1130 An end to end test runs as people get Lunafold, and two short lists name the exceptions.** Without
+  `LUNAFOLD_E2E_SESSIONS=on` no hub, daemon, server or setup of a run gets `LUNAFOLD_SESSIONS`, whatever the shell has.
+  `e2e/src/position.ts` names the files that are about sessions of our own, and those that run in both positions because
+  the product does something else in each. A file that no list names runs without them. Each stack asks its hub at the
+  start which position it has, and a file that is named in the wrong one ends the run with the line to type. Why one
+  variable and not two projects of vitest: GitHub's parts leave files out with `--exclude`, which vitest hands to no
+  project. GitHub runs every file as people get it on each push, the lanes of the night aside, and the files of both
+  lists with sessions of our own each night. A value that is neither `on` nor `off` means off, and the run says so. The
+  hub's own suite keeps them on; its files `background`, `typed-sessions` and `agent-sessions` say what is different
+  without. Cost: the files of the second list run twice, a fault that shows only with sessions of our own is found the
+  night after, and a new file that is about them is red until it is in the first list. Source: config.md §3;
+  e2e/src/position.ts; docs/integration/nightly.md; https://vitest.dev/guide/projects.
+- **D-1131 A run without sessions of our own fails when an agent was started.** Where an agent would start, on any
+  computer or server of the run, stands a small program that leaves a line in the run's logs and ends with an error. The
+  end of the stack reads that file after the last process is gone, and throws when it is there. Why the end of every run
+  and not a test of its own: an agent that starts by itself, after a restart or a move of files, shows only in the run
+  in which it happens. Cost: the program that Lunafold names in its settings is a stand-in, so that a real server
+  fetches no agent is for the tests of the server's image to prove. Source: machine.md §1.10; D-1088, D-1091;
+  e2e/src/stack.ts.
+- **D-1132 The storm without sessions of our own is green only when it did its work.** At its end each of these must
+  have happened at least once, by its own count: a conversation went on at another computer, with every word of both;
+  two computers went on in one conversation, and it became two; a reply ran while its computer lost the line or its
+  program; a file changed on two computers at once; and each kind of fault that its seed can pick. One that is missing
+  fails the storm like a lost word. A round goes on until each of them happened, for at most five times its length, with
+  more faults from the same seed and four times the calm between two: a slow machine gets as far as a fast one. The last
+  text of a file that one person writes is at its path or in a copy: in the history alone it is lost. Why: a storm in
+  which nothing met anything loses nothing, and says nothing. Cost: a seed that leaves one out needs more rounds or
+  another seed, and a round on a slow machine takes up to five minutes instead of one. Source: agents.md §4.1; D-1097 to
+  D-1102; docs/chaos/README.md.
+- **D-1133 A repository that goes on one device while a branch moves on another stays whole.** Extends D-400. A
+  repository is deleted by another device when its `HEAD` or its `config` is: git deletes neither. A branch moved when a
+  file that names commits (a ref, `HEAD`, `packed-refs` or a log of theirs) is another one here than synced last, or
+  when the router still has one that the delete had not seen. An index with something staged counts like them. Then the
+  device keeps all of that `.git` and sends it again, and no later delete counts of what the router had there by then.
+  When no branch moved, all of it goes: `HEAD` first, and an index that a `git status` only wrote anew. At the device
+  that deleted it, a branch that arrives before that delete went out brings all of it back (state.md §12.3). And a
+  folder that gives way to a file becomes a conflict copy also when a `.git` in it has `hooks/` or another entry that
+  never syncs; a `.git` that would get another name itself stays, since its hooks would sync under that name (state.md
+  §8.1). Why: judged file by file, only what had changed stayed, refs and new objects without a `HEAD`, a `config` or
+  the older objects, and a commit made seconds after a rename on another computer was on no branch anywhere. Why no time
+  limit: a lid can close between the two commits of a delete. Cost: after a rename here and a commit there both folders
+  are there, the old one with its whole history and only the files that changed (`git restore .` brings the others);
+  objects that nobody needs can come back once; and git counts what is staged as a tree when a hook refused the commit,
+  or when a commit of other files left it out: that index goes, and the files themselves stay. Source: state.md §4.1,
+  §8.1, §12; app/internal/sync/gitkeep.go `staysWhole`, `goWhole`, `deletedHere`; app/internal/sync/git.go
+  `indexStaged`; https://git-scm.com/docs/gitrepository-layout; https://git-scm.com/docs/index-format (the extension
+  `TREE`).
+- **D-1134 What a kill, a cut or a wrong clock leaves behind is not told, sent or kept wrongly.** Five rules. (1) Two
+  programs with one token are told only when the replaced one speaks again (modes.md §2). It extends D-942: a program
+  that was killed is back while its silent connection still counts, and runs once, but the owner read for seven days
+  that it runs twice. (2) A title ends before the beginning of a secret (stream.md §8.7): cut in its middle, the secret
+  is no exact match any more. (3) The time since the welcome is the longer of two clocks (files-api.md §1): a clock that
+  was put right made every key two days old, and nothing went up. (4) A half-written file in an agent's folder goes
+  before the next write there (state.md §5.4): no scan looks there. (5) Whether a window is older than its file is
+  counted in the time that passed, from when the file had the newer messages (agents.md §4.1). It extends D-1109: a Mac
+  and a PC tell the start of a program by the wall clock, so a conversation that came while that was ahead looked newer
+  than each window opened after it was put right. And the time was noted only once the disk had the messages safe: on a
+  busy one a window that opened in that second, and showed them all, was told that it is old. Cost: (1) two programs
+  that really run are told half a minute later; (2) a title can lose a last word that only looks like a secret's
+  beginning; (5) a clock that is set in the moment in which a window opens still counts. Source:
+  router/src/control/ws.ts `deviceHello`; app/internal/runtime/node/titles.go; app/internal/contract/seams.go
+  `RouterClock`; app/internal/agentstate/devfs.go; app/internal/agentstate/materialize.go `appendWhole`;
+  app/internal/agents/claude/hooks_typed.go `openedLocked`; https://pkg.go.dev/time#hdr-Monotonic_Clocks.
+
 ## 116. A command on a Windows PC (2026-12-26)
 
 D-1140 to D-1145 carry section 104 over to Windows: jobs.md §4, §13 and §14, data.md §5. The hub, the tools and the page ask a
@@ -9338,8 +9611,23 @@ D-1165 to D-1167: stream.md §7.6, jobs.md §14.1, power.md §1.2. The wire stay
   until the other version comes a review can say that this laptop deleted the file. A folder with an own copy in it that
   Lunafold puts aside as a whole takes no rules along, as before. Source: state.md §10.1; app/internal/sync/apply.go,
   root.go, blobput.go.
+- **D-1176 A stop writes no file more.** A Stop of the file sync ends the write of each file that has begun, and begins no
+  other. What came in the same answer of the hub comes after the next start. Why: one answer brings up to
+  `blobBatchMaxCount` (256) small files, four answers are written at once, and each file is forced to the disk. On a slow
+  disk a stop took as long as all of them, and a computer that shuts down leaves a program a second or two. GitHub's
+  Windows machines showed it: a stop took more than 20 seconds there. Cost: contents that had arrived already are fetched
+  once more. Source: state.md §5.4; app/internal/sync/apply.go `download`, `finishJobs`.
 - **D-1177 A line that breaks while a session is prepared ends no start.** Step A3 of a hand-over does again what failed
   because the hub was away, for at most `handoffSyncStallMs`. Why: a second without network in the moment in which a
   session of our own moved gave it the error `internal`, and it stopped. Step A2 beside it has always waited. Cost: when
   the hub stays away the session says so later, by that time. Source: handoff.md §2.2;
   app/internal/agentstate/api.go `PrepareSession`.
+- **D-1180 On Linux a new file with the number of a deleted one is another file.** On a server, what a program took out of
+  a project to a place that stays out keeps its delete back, and the device knows it there by its number on the disk.
+  What was made after the device last saw the file is not that file, whatever its number says. Why: ext4 gives the
+  number of a deleted file to the next new one, often at once (D-1171 says the same of folders). So a file that a job
+  deleted stayed on every computer as long as a new file with its number stayed out, and nothing said so. A story of
+  random steps showed it on GitHub's Linux machines, six times in twelve, and never on a Mac. Cost: one `statx` for a
+  file that is gone while its number is there. A clock that was set back after the file was made can call the same file
+  another one: only when a program also wrote on in it, and its last version is in the history then. Source:
+  server-projects.md §4; app/internal/sync/used_kept.go `madeSince`.

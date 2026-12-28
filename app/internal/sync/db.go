@@ -1,6 +1,7 @@
 package sync
 
 import (
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -55,6 +56,14 @@ type record struct {
 	// GitOwn is what the stored version of a repository's config says of git's three keys of one disk (D-868), kept by a
 	// Windows PC. nil: that version is not known, or not understood.
 	GitOwn *gitOwn `json:"g,omitempty"`
+	// Out: on a server with a list, what was here lies in something that stays out now (used_kept.go).
+	Out *outPlace `json:"u,omitempty"`
+}
+
+// outPlace is where something of a project went that stays out: its path, and its number on the disk.
+type outPlace struct {
+	Path string `json:"p"`
+	Ino  uint64 `json:"i"`
 }
 
 // folderMark is one file of a folder: its name, and what was seen there.
@@ -70,6 +79,9 @@ func (r *record) remote() bool { return r != nil && r.Version > 0 }
 // left is a folder that another device deleted and that stays on this disk for what is in it (applyDelete), or a file that the data layer
 // let go of, until what takes its place is here (stillHeld).
 func (r *record) left() bool { return r.observed() && !r.remote() }
+
+// maker is the device whose bytes r has: its writer, or the one that the writer had them from (state.md §4.1).
+func (r *record) maker() string { return cmp.Or(r.BytesFrom, r.Writer) }
 
 // setRemote copies an entry into the remote side of the record.
 func (r *record) setRemote(e *contract.Entry) {
@@ -114,7 +126,11 @@ type ownRule struct {
 	// it, which was on the disk when Next came.
 	Next string `json:"next,omitempty"`
 	Here string `json:"here,omitempty"`
-	// More is the last version from another of the owner's laptops: what it excludes stays here as well.
+	// Lost: the owner wrote Data here, and it gave way to another version before it was in the space (ownRuleLeaves). So it counts
+	// beside that of another of the owner's laptops too, until the review (D-1174).
+	Lost bool `json:"lost,omitempty"`
+	// More counts beside Data: what it excludes stays here as well. It is what was known of the file before a lost run changed it
+	// (undoneRule), or the version of another laptop to which Data gave way.
 	More string `json:"more,omitempty"`
 	// Copy is the conflict copy that the owner's version became at At, in Unix ms, and Ino its inode: a program that was saving the
 	// file goes on writing there (ownCopy).
@@ -164,11 +180,27 @@ type spaceMeta struct {
 	Inside map[string]bool `json:"inside,omitempty"`
 	// Twins are the kept folders of whose name others have a project at the router, by contract.WideKey (noteTwins).
 	Twins map[string]bool `json:"twins,omitempty"`
+	// Stays are the .git folders that stay here although another device deleted them (staysWhole), each with the seq of
+	// that delete: no delete of what the router had in one by then counts.
+	Stays map[string]int64 `json:"stays,omitempty"`
 	// Marks: the records know which entries are big files (dataRound). An older program drops it.
 	Marks bool `json:"marks,omitempty"`
+	// Used is a server's list of projects (used.go), sorted; empty: it has none. nil: this device has the whole linked folder.
+	// Coming are the folders of it whose files are not all here yet.
+	// Beside are those that joined by themselves, as a job wrote them beside its project.
+	Used   []string `json:"used,omitzero"`
+	Coming []string `json:"coming,omitempty"`
+	Beside []string `json:"beside,omitempty"`
+	// LeftRules is the text of each rule file that went with its folder, while that folder is still on this disk for what git
+	// ignores in it.
+	LeftRules map[string]string `json:"leftRules,omitempty"`
 	// Pause is the owner's pause of this folder, nil without one, and LastSync the lastSyncAt of the status when this was saved.
 	Pause    *ownerPause `json:"pause,omitempty"`
 	LastSync int64       `json:"lastSync,omitempty"`
+	// Landing are the versions that a page is about to write, each with its remote side only (landing.go), and Shut the paths whose
+	// versions wait for a folder that nobody may look into here (waitsShut).
+	Landing map[string]record `json:"landing,omitempty"`
+	Shut    map[string]bool   `json:"shut,omitempty"`
 }
 
 // store is the local sync database: one bbolt file in the state directory (config.md §1
@@ -263,12 +295,18 @@ func putRecords(sb *bolt.Bucket, bucket []byte, recs map[string]*record) error {
 	return nil
 }
 
+// saveGate, when set, is asked before each save: false loses it without a word, as a kill right before it does (tests).
+var saveGate func(space string) bool
+
 // save writes changed records (nil = deleted), both kinds, and the meta in one transaction.
 func (s *store) save(space string, recs, former map[string]*record, meta *spaceMeta) error {
 	if fsTrace != nil {
 		for p := range recs {
 			fsTrace("save", p)
 		}
+	}
+	if saveGate != nil && !saveGate(space) {
+		return nil
 	}
 	return s.db.Update(func(tx *bolt.Tx) error {
 		sb, err := tx.CreateBucketIfNotExists([]byte(space))

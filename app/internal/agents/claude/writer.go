@@ -29,6 +29,15 @@ const liveFileMax = 1 << 20
 // registry file modified more than this before its adapter was built (D-141).
 const registrySlack = 2 * time.Second
 
+// writtenBy is the latest moment at which the process that wrote something at t can have started. Windows gives a pid out again soon,
+// so only a time that a file system rounded down gets registrySlack; else the clocks differ by some milliseconds at most.
+func writtenBy(t time.Time) time.Time {
+	if t.Nanosecond() == 0 {
+		return t.Add(registrySlack)
+	}
+	return t.Add(50 * time.Millisecond)
+}
+
 // LiveSession is a registry entry of a running Claude process.
 type LiveSession struct {
 	PID       int
@@ -81,7 +90,7 @@ func (a *Adapter) LiveSessions() []LiveSession {
 		if pid == 0 {
 			pid, _ = strconv.Atoi(strings.TrimSuffix(e.Name(), ".json"))
 		}
-		if rec.SessionID != "" && pid > 0 && proc.AliveSince(pid, info.ModTime().Add(registrySlack)) {
+		if rec.SessionID != "" && pid > 0 && proc.AliveSince(pid, writtenBy(info.ModTime())) {
 			out = append(out, LiveSession{PID: pid, SessionID: rec.SessionID, Cwd: rec.Cwd, Entrypoint: rec.Entrypoint, Version: rec.Version})
 		}
 	}

@@ -257,8 +257,16 @@ jobs:
       # Setup's packages too: a computer that joins runs setup's own code.
       - run: make router/node_modules/.package-lock.json e2e/node_modules/.package-lock.json setup/node_modules/.package-lock.json web-build
       # Add here each new end to end test that moves work between machines: the second server, git, big files.
-      - name: Two computers, a move there and back, a terminal that gets its session back
-        run: cd e2e && npm test -- test/join.test.ts test/two-computers.test.ts test/demo-loop.test.ts test/tui-return.test.ts test/router.test.ts
+      - name: Two computers and a server, as people get them
+        run: >-
+          cd e2e && npm test -- test/router.test.ts test/join.test.ts test/two-computers.test.ts test/new-computer.test.ts
+          test/typed-sessions.test.ts test/background.test.ts
+      # Its longest and heaviest tests run at every push (ci.yml).
+      - name: A command on another machine
+        run: cd e2e && npm test -- test/run-there.test.ts -t '(run at once|four tools|PATH of the owner|from a terminal)'
+      - name: With sessions of our own, a move there and back, and a terminal that gets its session back
+        if: ${{ !cancelled() }}
+        run: cd e2e && LUNAFOLD_E2E_SESSIONS=on npm test -- test/demo-loop.test.ts test/tui-return.test.ts
       - name: Keep the logs of a red run
         if: failure() || cancelled()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -267,7 +275,7 @@ jobs:
           path: |
             e2e/.state/*/logs/
             e2e/.state/*/run.json
-            e2e/.state/*/l/h/.lunafold/logs/
+            e2e/.state/*/l*/h/.lunafold/logs/
             e2e/.state/*/m/d/logs/
           include-hidden-files: true
           if-no-files-found: ignore

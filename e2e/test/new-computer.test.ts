@@ -2,10 +2,11 @@
 // (state.md §13.3, §13.7, §13.8, §10.4; agents.md §5.1; D-874 to D-881).
 //
 // The first computer has six projects with branches, a stash, a worktree and uncommitted work, twelve conversations from
-// yesterday back to 200 days ago, one more that the phone started, Claude's setup with a key in it, and npm tools. A
-// server wrote a project's `.git/config` last. Then that laptop is gone. A new one with the same user name and nothing in
-// its home folder runs `npx lunafold join`: the phone gives one yes, and everything is there, but for the keys and the
-// `.env` file, and `lunafold back` said nothing on the way that was not true. The hub has nothing less than before.
+// yesterday back to 200 days ago, one more that the phone started (or that somebody typed today, while Lunafold runs no
+// sessions of its own), Claude's setup with a key in it, and npm tools. A server wrote a project's `.git/config` last.
+// Then that laptop is gone. A new one with the same user name and nothing in its home folder runs `npx lunafold join`:
+// the phone gives one yes, and everything is there, but for the keys and the `.env` file, and `lunafold back` said nothing
+// on the way that was not true. The hub has nothing less than before.
 //
 // Then a second story: the first computer stays on while another one joins, and none of its files changes. It goes off,
 // both are used, it comes back after a week, and both have everything.
@@ -22,11 +23,15 @@ import type { Npm, PublicRegistry } from "../src/npm-stand-in.ts";
 import { AGENT_NS, comesBack, holding, Hub, hubText, newestFirst, openRegistry, SYNC_MS, TOOLS, withPast, type Stored } from "../src/new-laptop.ts";
 import { AGES, atAnotherPath, differences, gitSays, KEPT_DAYS, makeProjects, makeSetup, put, SECRETS, setupOf, transcriptAt, work, WORKTREE, writes, writeSession, type OldSession } from "../src/old-laptop.ts";
 import { harnessEnv } from "../src/paths.ts";
+import { sessionsOn } from "../src/position.ts";
 import { ManagedProcess } from "../src/proc.ts";
 import { CONFLICT_COPY, step } from "../src/scenario.ts";
 import { startStack } from "../src/stack.ts";
 import { FAKE_TUI_ENV } from "../src/stubs.ts";
+import { runs, takesJobs } from "../src/job.ts";
+import { talks } from "../src/talk.ts";
 import { scenarioGate, useStack } from "../src/use-stack.ts";
+import { namesAtHub } from "../src/values-world.ts";
 import { waitFor } from "../src/wait.ts";
 
 const env = harnessEnv();
@@ -48,7 +53,7 @@ describe.skipIf(gate.binaries === null)("a new laptop, and the old one is gone",
 
   let next: NewComputer;
   let npm: Npm;
-  /** The conversation that the phone started: the newest one. */
+  /** The conversation that the phone started, or that was typed last: the newest one. */
   let last = "";
   let sessions: OldSession[] = [];
 
@@ -64,8 +69,14 @@ describe.skipIf(gate.binaries === null)("a new laptop, and the old one is gone",
     await hub.hasFiles(old);
 
     const byServer = await step("a server writes a project's .git/config last", "state.md §10.4", async () => {
-      await phone.web("POST", "/v1/machine/start", {});
-      const id = await hub.start(machineId, "api", "fake:run git config branch.main.remote origin\nfake:echo the server was here", "the server was here");
+      let id = "";
+      if (sessionsOn) {
+        await phone.web("POST", "/v1/machine/start", {});
+        id = await hub.start(machineId, "api", "fake:run git config branch.main.remote origin\nfake:echo the server was here", "the server was here");
+      } else {
+        await takesJobs(s, "api");
+        await runs(old, "api", "git config branch.main.remote origin");
+      }
       await waitFor("it waits for a review on the old laptop", async (seen) => {
         const out = await old.cliOk("review");
         seen.value = out;
@@ -74,17 +85,23 @@ describe.skipIf(gate.binaries === null)("a new laptop, and the old one is gone",
       await phone.machineAction("stop");
       return id;
     });
-    last = await hub.start(firstId, "shop", "fake:write from-the-phone.md written for the phone\nfake:echo hello from the phone", "hello from the phone");
+    if (sessionsOn) last = await hub.start(firstId, "shop", "fake:write from-the-phone.md written for the phone\nfake:echo hello from the phone", "hello from the phone");
+    else {
+      put(old.spacePath, "shop/from-the-phone.md", "written for the phone\n");
+      last = await talks("claude", old, "shop", ["hello from the old laptop"]);
+    }
 
-    const all = [{ id: last, project: "shop", more: [] }, { id: byServer, project: "api", more: [] }, ...newestFirst(sessions)];
+    const all = [{ id: last, project: "shop", more: [] }, ...(byServer === "" ? [] : [{ id: byServer, project: "api", more: [] }]), ...newestFirst(sessions)];
     await step("the hub gets all of it, also a session of 200 days", "D-877, D-880", () => hub.hasAll(old, all, Object.keys(TOOLS)));
+    // It says only the names of the values, and one that goes before it did so waits for nothing (values.md §10.6).
+    await namesAtHub(s, { "shop/.env": "" });
     expect(sessions.map((x) => x.days)).toEqual(AGES);
     // Claude would delete a conversation over that age at its next start, so it waits in the hub until somebody opens it.
     const comes = [{ id: last, project: "shop", more: [] }, ...comesBack(sessions)];
     const want: Wanted = { files: work(old.spacePath), sessions: comes, tools: Object.keys(TOOLS) };
     const said = gitSays(old.home, old.spacePath);
     const setup = setupOf(old);
-    const [filesBefore, stateBefore, listBefore] = [await hub.files(spaceNs, old), await hub.files(AGENT_NS, old), await hub.sessions()];
+    const [filesBefore, stateBefore, listBefore] = [await hub.files(spaceNs, old), await hub.files(AGENT_NS, old), await hub.sessions(old)];
     await step("no key and no .env value is in the hub", "D-878, state.md §14, §15.1", async () => {
       expect([...filesBefore.keys()].filter((p) => p.endsWith("/.env"))).toEqual([]);
       expect(holding(join(s.runDir, "router", "state"), Object.values(SECRETS))).toEqual([]);
@@ -132,12 +149,12 @@ describe.skipIf(gate.binaries === null)("a new laptop, and the old one is gone",
         expect(text === mine, `"${x.title}" is as it was, unless it told a key`).toBe(!x.told);
         if (x.told) expect(mine).toContain(SECRETS.printed);
       }
-      expect(back.text, "the server's session is named, and stays there").toContain("1 session is open on e2e-machine and stays there.");
+      if (sessionsOn) expect(back.text, "the server's session is named, and stays there").toContain("1 session is open on e2e-machine and stays there.");
       expect(holding(dir, Object.values(SECRETS))).toEqual([]);
       // One that had no name yet may have got its first line as its name meanwhile.
       const unnamed = new Set(listBefore.filter((x) => x.title === null).map((x) => x.sessionId));
       const list = (l: Awaited<ReturnType<Hub["sessions"]>>) => l.map((x) => [x.sessionId, unnamed.has(x.sessionId) ? null : x.title, x.lastActivityAt]);
-      expect(list(await hub.sessions()), "the page shows them as before, in the same order").toEqual(list(listBefore));
+      expect(list(await hub.sessions(next)), "the list has them as before, in the same order").toEqual(list(listBefore));
     });
 
     await step("Claude's setup is there without its key, and the tools", "D-874, D-876, D-881", async () => {
@@ -187,10 +204,11 @@ describe.skipIf(gate.binaries === null)("a new laptop, and the old one is gone",
     const s = stack();
     const hub = new Hub(s);
     const nextId = next.deviceId as string;
-    await step("the conversation from the phone goes on where it was", "D-450", () => hub.goOn(last, nextId, "on the new laptop"));
+    await step("the last conversation goes on where it was", "D-450", () => hub.goOn(last, next, "shop", "on the new laptop"));
 
     await step("claude --resume goes on with yesterday's", "agents.md §4.4", async () => {
       const id = newestFirst(sessions)[0]?.id as string;
+      if (!sessionsOn) return hub.goOn(id, next, newestFirst(sessions)[0]!.project, "a day later");
       const tui = new ManagedProcess("terminal", {
         command: next.lunafold,
         args: ["claude", "--resume", id],
@@ -210,7 +228,12 @@ describe.skipIf(gate.binaries === null)("a new laptop, and the old one is gone",
       await s.phone.removeDevice(s.boot.laptop.device.deviceId);
       const oldest = newestFirst(sessions).at(-1) as OldSession;
       expect(transcriptAt(next.claudeConfigDir, next.spacePath, oldest), "it waited in the hub until now").toBeNull();
-      await hub.goOn(oldest.id, nextId, "after more than half a year");
+      if (!sessionsOn) {
+        // The page opens none. The owner tells Claude to keep its conversations for longer, and it comes.
+        edit(next, (o) => (o.cleanupPeriodDays = 3650));
+        await waitFor("it comes", () => transcriptAt(next.claudeConfigDir, next.spacePath, oldest) ?? undefined, { timeoutMs: SYNC_MS });
+      }
+      await hub.goOn(oldest.id, next, oldest.project, "after more than half a year");
       expect(readFileSync(transcriptAt(next.claudeConfigDir, next.spacePath, oldest) as string, "utf8")).toContain(`Done: ${oldest.title}`);
       expect(npm.tools(), "its tools stay").toEqual(TOOLS);
     });
@@ -277,7 +300,7 @@ describe.skipIf(gate.binaries === null)("another laptop, and the old one stays",
       rmSync(join(next.claudeConfigDir, "commands/tidy.md"));
       put(next.claudeConfigDir, "CLAUDE.md", `Say what you changed.\n${readFileSync(join(next.claudeConfigDir, "CLAUDE.md"), "utf8")}`);
       edit(next, (o) => (o.effortLevel = "high"));
-      const id = await hub.start(next.deviceId as string, "site", "fake:echo at the new desk", "at the new desk");
+      const id = sessionsOn ? await hub.start(next.deviceId as string, "site", "fake:echo at the new desk", "at the new desk") : await talks("claude", next, "site", ["at the new desk"]);
       sessions.push({ id, project: "site", title: "", days: 0, at: Date.now(), told: false, more: [] });
       const later = writeSession(old.claudeConfigDir, old.spacePath, { project: "lab", days: 7, title: "On the train" });
       sessions.push(later);

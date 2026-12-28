@@ -30,6 +30,9 @@ func madeAt(dirfd int, name string) int64 {
 	return stx.Btime.Sec*1e9 + int64(stx.Btime.Nsec)
 }
 
+// swapAt has the entries a and b of d change their names in one step. A file system that cannot says EINVAL.
+func swapAt(d int, a, b string) error { return unix.Renameat2(d, a, d, b, unix.RENAME_EXCHANGE) }
+
 func renameNoReplace(fromfd int, from string, tofd int, to string) error {
 	return unix.Renameat2(fromfd, from, tofd, to, unix.RENAME_NOREPLACE)
 }

@@ -1,9 +1,9 @@
 // The scripts that a person runs on a real laptop (e2e/real/sleep.ts, training.ts), beside the harness's laptop, server and
 // hub. A closed lid is a laptop's own goodbye and then a process that stands still, for the script and for Lunafold alike.
-import { spawn } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { delimiter, dirname, join } from "node:path";
 import { afterEach, beforeAll, describe, expect, it } from "vitest";
+import { runs, takesJobs } from "../../src/job.ts";
 import { harnessEnv } from "../../src/paths.ts";
 import { startStack } from "../../src/stack.ts";
 import { scenarioGate, useStack } from "../../src/use-stack.ts";
@@ -140,16 +140,15 @@ describe.skipIf(gate.binaries === null)("a laptop that sleeps", () => {
 });
 
 it.skipIf(gate.binaries === null)("a training on the server comes home whole", async () => {
-  const { laptop, runner, space } = stack();
+  const { laptop } = stack();
+  await takesJobs(stack());
   // A person's own file with a likely name stays as it is.
   const own = join(laptop!.spacePath, "training.sh");
   writeFileSync(own, "their own training\n");
   const s = onLaptop("training.ts", ["--yes", "--minutes", "11"]);
-  const onServer = join(runner!.spaceRoot(space.davName), "lunafold-training-test", "training.sh");
-  await waitFor("training.sh is on the server", () => (existsSync(onServer) ? true : undefined), { timeoutMs: 240_000 });
-  // The agent's part: it starts the training in the background.
-  const training = spawn("sh", [onServer, "11"], { env: { PATH: process.env.PATH ?? "", LUNAFOLD_TRAINING_EVERY: "0.02" }, stdio: "ignore" });
-  await new Promise((resolve) => training.on("close", resolve));
+  // The command that the script names, with steps that don't wait 3 seconds. It waits by itself for the new folder.
+  await s.says("sh training.sh 11");
+  await runs(laptop!, "lunafold-training-test", "env LUNAFOLD_TRAINING_EVERY=0.02 sh training.sh 11");
   await s.says("Type yes to go on", 1, 480_000);
   s.answer("yes");
   expect(await s.end()).toBe(0);

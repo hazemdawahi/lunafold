@@ -115,12 +115,13 @@ export function setDashboard(st: State, write: Write, scene: DashboardScene): vo
   st.status.warnings = [];
   for (const seeded of [st.sessions, st.events, st.requests, st.retainedFrom]) seeded.clear();
   let roots = ["ml-training", "backend", "dashboard", "website"];
-  let servers: Record<string, string[]> | null = null;
   st.kept = [];
   delete st.keepSays;
   if (scene === "empty") roots = [];
   if (scene === "many") roots = [...HARD_NAMES, ...Array.from({ length: 54 }, (_, i) => `project-${String(i + 1).padStart(2, "0")}`)];
   const ns = folder(st, write, roots);
+  // The server has what ran there (server-projects.md §6): the first two.
+  let servers: Record<string, string[]> = Object.fromEntries(roots.slice(0, 2).map((root) => [root, [m.box.deviceId]]));
 
   switch (scene) {
     case "two-jobs":
@@ -172,7 +173,7 @@ export function setDashboard(st: State, write: Write, scene: DashboardScene): vo
   // The project of the job that waits has names in its .env file, and no yes for the server.
   if (scene === "five-jobs") setValues(st, { files: [{ spaceId: ns, root: "dashboard", name: ".env", names: ["DATABASE_URL", "STRIPE_KEY", "SESSION_SECRET"], by: m.mac.deviceId, at: 1, copies: [] }] });
   // The first one was used last.
-  setProjects(st, roots.map((root, i): Partial<Project> & { root: string } => ({ root, lastActivityAt: now - (i + 1) * HOUR, ...(servers ? { servers: servers[root] ?? [] } : {}) })));
+  setProjects(st, roots.map((root, i): Partial<Project> & { root: string } => ({ root, lastActivityAt: now - (i + 1) * HOUR, servers: servers[root] ?? [] })));
   // One that the hub had and has closed, and two that it never had.
   if (scene === "kept") {
     close(st, ns, "website", m.mac.deviceId, now - 5 * HOUR);

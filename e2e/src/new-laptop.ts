@@ -12,8 +12,11 @@ import { PublicRegistry, type Npm } from "./npm-stand-in.ts";
 import { KEPT_DAYS, makeProjects, makeSessions, makeSetup, SETUP_ENTRIES, work, type OldSession } from "./old-laptop.ts";
 import { port } from "./paths.ts";
 import type { Entry, SessionSummary } from "./phone.ts";
+import { sessionsOn } from "./position.ts";
 import { agentText } from "./scenario.ts";
 import type { Stack } from "./stack.ts";
+import { sessionAt, talks } from "./talk.ts";
+import { heard } from "./typed.ts";
 import { waitFor } from "./wait.ts";
 
 export const SYNC_MS = 120_000;
@@ -21,6 +24,8 @@ export const TOOLS: Record<string, string> = { tidynotes: "2.0.1", "@acme/greet"
 /** A tool that the public registry does not have. */
 const OWN_TOOL = "acme-deploy";
 export const AGENT_NS = "agt_claude";
+
+type Listed = SessionSummary & { title: string | null; lastActivityAt: number };
 
 /** A live entry of the hub, by its path. */
 export type Stored = Map<string, Entry>;
@@ -46,8 +51,11 @@ export class Hub {
     }
   }
 
-  async sessions(): Promise<(SessionSummary & { title: string | null; lastActivityAt: number })[]> {
-    return (await this.s.phone.web<{ sessions: (SessionSummary & { title: string | null; lastActivityAt: number })[] }>("GET", `/v1/sessions?spaceId=${this.s.space.spaceId}&limit=100`)).body.sessions;
+  /** The list of sessions: as the page has it, or without sessions of our own as that computer does, since a page has none. */
+  async sessions(by: Laptop): Promise<Listed[]> {
+    const { phone, space: ws } = this.s;
+    const path = `/v1/sessions?spaceId=${ws.spaceId}&limit=100`;
+    return (await (sessionsOn ? phone.web<{ sessions: Listed[] }>("GET", path) : phone.bearer<{ sessions: Listed[] }>(by.deviceToken(), "GET", path))).body.sessions;
   }
 
   /** Starts a session there and waits until its first reply has ended. */
@@ -72,8 +80,19 @@ export class Hub {
     }, { timeoutMs: SYNC_MS, intervalMs: 300 });
   }
 
-  /** The owner goes on with a session on that computer, from the phone. */
-  async goOn(id: string, deviceId: string, says: string): Promise<void> {
+  /** The owner goes on with a session of that project on that computer: from the phone, or he types there. */
+  async goOn(id: string, c: NewComputer, project: string, says: string): Promise<void> {
+    const deviceId = c.deviceId as string;
+    if (!sessionsOn) {
+      await talks("claude", c, project, [says], id);
+      await waitFor(`the hub has "${says}"`, async (seen) => {
+        const text = await hubText(this.s, c, `sessions/${id}/transcript.jsonl`);
+        const { state, lastHolderDeviceId, lease } = await sessionAt(this.s.phone, c, id);
+        seen.value = { state, lastHolderDeviceId, lease, text: text.slice(-300) };
+        return text.includes(heard(says)) && state === "idle" && lease === null && lastHolderDeviceId === deviceId ? true : undefined;
+      }, { timeoutMs: SYNC_MS });
+      return;
+    }
     if ((await this.s.phone.session(id)).lastHolderDeviceId !== deviceId) expect([200, 202]).toContain((await this.s.phone.runOn(id, deviceId)).status);
     await this.s.phone.prompt(id, `fake:echo ${says}`);
     await this.said(id, deviceId, says);
@@ -218,7 +237,7 @@ export async function startsWithProjects(s: Stack, old: Laptop): Promise<void> {
 /** The hub has all of these sessions, and the first computer said so: from now on it may be gone. */
 export async function toldAll(s: Stack, sessions: Pick<OldSession, "id">[]): Promise<void> {
   await waitFor("the first computer keeps no part of a session for itself", async (seen) => {
-    const all = await Promise.all(sessions.map(async (x) => (await s.phone.session(x.id)) as unknown as { stateSync: string }));
+    const all = await Promise.all(sessions.map(async (x) => (await sessionAt(s.phone, s.laptop as Laptop, x.id)) as unknown as { stateSync: string }));
     seen.value = all.map((x) => x.stateSync);
     return all.every((x) => x.stateSync !== "metadata") ? true : undefined;
   }, { timeoutMs: 120_000, intervalMs: 500 });

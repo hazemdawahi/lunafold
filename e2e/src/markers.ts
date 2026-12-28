@@ -3,6 +3,7 @@
 // message of a device (`Wire`), every value of every table, every blob and checkpoint of the bucket, and the hub's logs.
 // A search that finds nothing proves nothing, so a test always looks for the words of a project that syncs as well.
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
+import type { IncomingMessage } from "node:http";
 import { createServer, request, type Server } from "node:https";
 import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
@@ -17,6 +18,8 @@ import { forms, steady } from "./holding.ts";
 export interface Sent {
   what: string;
   bytes: Buffer;
+  /** What it signed in with: `Bearer <its token>`. */
+  by: string;
 }
 
 /** A line between the devices and the hub that writes down everything that they send. */
@@ -35,7 +38,7 @@ export class Wire {
     const to = { host: "127.0.0.1", port: o.hubPort, servername: o.host, rejectUnauthorized: false }; // the hub of this run
     server.on("connection", (s) => wire.keep(s));
     server.on("request", (req, res) => {
-      const sent = wire.begins(`${req.method} ${req.url}`, req.rawHeaders);
+      const sent = wire.begins(`${req.method} ${req.url}`, req);
       const up = request({ ...to, method: req.method, path: req.url, headers: req.headers, agent: false }, (answer) => {
         res.writeHead(answer.statusCode ?? 502, answer.headers);
         answer.pipe(res);
@@ -48,13 +51,13 @@ export class Wire {
     });
     server.on("upgrade", (req, socket: Duplex, head: Buffer) => {
       const what = `messages on ${req.url}`;
-      wire.begins(`GET ${req.url}`, req.rawHeaders);
+      wire.begins(`GET ${req.url}`, req);
       const up = connect({ ...to, ALPNProtocols: ["http/1.1"] });
       wire.keep(up);
       // Without its extensions no message is compressed.
       const headers = Object.entries(req.headers).filter(([name]) => name !== "sec-websocket-extensions").map(([name, value]) => `${name}: ${String(value)}\r\n`);
       up.write(`GET ${req.url} HTTP/1.1\r\n${headers.join("")}\r\n`);
-      const read = frames((bytes) => wire.sent.push({ what, bytes }));
+      const read = frames((bytes) => wire.sent.push({ what, bytes, by: req.headers.authorization ?? "" }));
       const pass = (part: Buffer) => (read(part), up.write(part));
       if (head.length > 0) pass(head);
       socket.on("data", pass);
@@ -75,8 +78,8 @@ export class Wire {
   }
 
   /** Writes down the start of a request; what it returns adds a part of the body. A body that is cut off counts too. */
-  private begins(what: string, headers: string[]): (part: Buffer) => void {
-    const one: Sent = { what, bytes: Buffer.from(`${what}\n${headers.join("\n")}\n\n`) };
+  private begins(what: string, req: IncomingMessage): (part: Buffer) => void {
+    const one: Sent = { what, bytes: Buffer.from(`${what}\n${req.rawHeaders.join("\n")}\n\n`), by: req.headers.authorization ?? "" };
     this.sent.push(one);
     return (part) => void (one.bytes = Buffer.concat([one.bytes, part]));
   }

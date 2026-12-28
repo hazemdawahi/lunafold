@@ -49,13 +49,15 @@ any path that works. No size limit but the disk, and no disk is filled for it.
 - **Tracked** means in git's index, with skip-worktree and intent-to-add entries. The device reads the index file itself
   and never runs git, which can run a program that the repository names. It is not certain of an index with a version or
   a required extension it does not know, a split index, a checksum that does not fit, a name over `pathMaxBytes`, or more
-  names than it can hold. Nor is it certain of an index that is missing beside objects, or of a repository whose `.git`
-  leads out of the workspace. What is data there already stays as it is until the index can be read: nothing new is said
-  of it, and nothing of it counts as deleted.
+  names than it can hold. Nor is it certain of an index that is missing beside objects, or without a `HEAD`: that
+  repository is still on its way here. Nor of one whose `.git` leads out of the workspace. What is data there already
+  stays as it is until the index can be read: nothing new is said of it, and nothing of it counts as deleted.
 - **Ignored by git** means excluded by step 2 of state.md §10.1 and not brought back by steps 3 and 4. A laptop reads
-  its own copy of the rule files, as for uploads (state.md §10.1): a rule another writer changed sends nothing new out.
-  The lines of another of the owner's laptops that wait for the review count too (D-591): the file sync leaves out what they
-  ignore, so what is in a data folder has to be data.
+  its own copy of the rule files, as for uploads (state.md §10.1): a rule that a machine, a web session, an app
+  password or the router changed sends nothing new out. What another of the owner's laptops wrote counts here at once,
+  as it does there (D-708). Where the owner's unsent rules here gave way to it, both count until the review (D-1174):
+  the file sync leaves out what either ignores, so what is in a data folder has to be data. A server with a list of
+  projects goes on by the text of a rule file that went with its folder (server-projects.md §3).
 - **A file that git tracks while a rule file ignores it** (`git add -f`) is judged by its folder and its name, as if git did
   not track it. The file sync goes by the rule file alone (state.md §10.1) and leaves it. So one file of a data folder that
   is added to git stays with its folder, and any other stays on its device.
@@ -83,6 +85,8 @@ any path that works. No size limit but the disk, and no disk is filled for it.
 - **A server leaves such a line out too, with its next version.** It gives nobody a file that git has by now or that a rule leaves
   out (§3), so nobody could take a version with that line. When it made the current version itself, it says one without the line
   after `dataSettleMs`, or at once before it stops. The file stays in its folder there.
+- **On a server with a list of projects** (server-projects.md) only what belongs to the list is looked at. Nothing is said of
+  a big file outside it, whatever its name and size, until its folder joins the list.
 - **Symlinks are never data and never followed:** neither the link nor what is behind it moves.
 - **A session needs** a file that git there must see, so a new holder waits for it (handoff.md §2.2 A2). It waits for no
   other data.
@@ -258,6 +262,11 @@ W is the device that made it.
 - A device takes a missing file for a delete only where state.md §9 allows it (root present, readable, not suddenly
   empty, same tree identity), and only while the data set's folder is on the file system it was on: a disk that was
   mounted inside the space and is gone takes nothing with it.
+- **What lies outside a server's list was not deleted** (server-projects.md §4): a program moved it into a folder that stays
+  on the server. A look finds it there by its inode and its time of birth, and says neither a delete nor a move of it. Its
+  line stays in a pack. Once that folder joins the list, it is a move as any other. Once it is gone from there too, it is
+  deleted. While a whole folder waits there, nothing is said of a file of it that a program wrote anew there, nor of what
+  stands in the folder's old place by now.
 - The tree is known by the space's folder and its volume, by the one rule of state.md §9 (D-710). In another tree nothing
   comes from the versions of the old one. A missing data set is a `drop`, and what was kept of it waits in the trash. A
   file that differs has `base` 0, so the current version is placed first and the other file is kept beside it.

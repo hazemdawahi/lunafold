@@ -421,10 +421,10 @@ func (s *Sync) deviceName() string {
 	return "device"
 }
 
-// welcomed is a welcome and how far the router's clock was ahead of this device's when it was first seen.
+// welcomed is a welcome and the router's clock, as it was when the welcome was first seen.
 type welcomed struct {
 	contract.DeviceWelcomeMsg
-	offset time.Duration
+	hub contract.RouterClock
 }
 
 // lastWelcome is the current welcome, else the last one this process saw (noted every pass and every use).
@@ -434,9 +434,9 @@ func (s *Sync) lastWelcome() welcomed {
 		if w, ok := s.deps.Router.Welcome(); ok {
 			next := &welcomed{DeviceWelcomeMsg: w}
 			if last != nil && last.ServerTime == w.ServerTime && last.DeviceID == w.DeviceID {
-				next.offset = last.offset
+				next.hub = last.hub
 			} else if w.ServerTime > 0 {
-				next.offset = time.UnixMilli(w.ServerTime).Sub(s.clock.Now())
+				next.hub = contract.NewRouterClock(w.ServerTime, s.clock.Now())
 			}
 			s.welcome.Store(next)
 			last = next
@@ -450,7 +450,7 @@ func (s *Sync) lastWelcome() welcomed {
 
 // routerNow is the router's clock as far as this device can tell. It refuses a commit whose key is a day old
 // (files-api.md §1), and this device's own clock can be wrong.
-func (s *Sync) routerNow() time.Time { return s.clock.Now().Add(s.lastWelcome().offset) }
+func (s *Sync) routerNow() time.Time { return s.lastWelcome().hub.Now(s.clock.Now()) }
 
 // safeDeviceName is the device name reduced to [A-Za-z0-9 _-] (other characters removed) and cut
 // to deviceNameMaxChars, as conflict copies and conflict branches use it (state.md §8, §13.4).

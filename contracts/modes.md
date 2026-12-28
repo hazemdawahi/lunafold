@@ -55,9 +55,10 @@ place or machine changes.
   upgrade began last: a `hello` that arrives after the one of a newer connection is closed with `4409`. What a `hello`
   from another instance does:
   - **Same `bootId`, or one of the two has none:** the earlier process has ended (one process runs on a state folder).
-    The newest connection wins: the router closes the older one with `4409`, raises warning `duplicate_instance` when
-    that one was welcomed and seen within `offlineAfterMs`, and ends the other instance's leases with the expiry actions
-    of §5.5. Nobody waits for them.
+    The newest connection wins: the router closes the older one with `4409`, and ends the other instance's leases with
+    the expiry actions of §5.5. Nobody waits for them. When the instance that was closed says `hello` again while the
+    newer one was seen within `offlineAfterMs`, two processes run: the router raises warning `duplicate_instance`
+    (D-1134).
   - **Another `bootId`, and no older connection or one that was silent for `duplicateCheckMs`:** the system started
     again, or another computer has this identity while the first cannot reach the router. The newest wins as above, but
     without the warning, since a system that started again runs once. The old leases may still run somewhere, so their

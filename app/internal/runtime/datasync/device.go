@@ -345,7 +345,8 @@ func (d *Device) work(r *run, h Host, before *run) {
 
 // files is what a look needs of the Syncer.
 type files interface {
-	// OwnRule is a laptop's own copy of a rule file that a machine changed (disk.Options.OwnRule).
+	// OwnRule is a laptop's own copy of a rule file that a machine changed (disk.Options.OwnRule), and on a server the text of one that
+	// went with its folder.
 	OwnRule(spaceID, path string) (data []byte, ok bool)
 	// DataReady: before it is true, what git tracks may not be here yet, and would be taken for data.
 	DataReady(spaceID string) bool
@@ -396,14 +397,14 @@ func (d *Device) open(r *run, h Host) (err error) {
 			return lfsync.DataTreeOptions{}, contract.NewError(contract.CodeUnavailable, "the file sync has not been through the workspace yet")
 		}
 		t := lfsync.DataTreeOptions{Root: root, Strict: o.Role == contract.DeviceMachine, CaseInsensitive: d.folds(spaceID),
-			Leaves: func(path string, size int64) bool { return syncer.Leaves(spaceID, path, size) }}
+			Leaves:    func(path string, size int64) bool { return syncer.Leaves(spaceID, path, size) },
+			Elsewhere: func(path string, dir bool) bool { return syncer.Elsewhere(spaceID, path, dir) },
+			Waits:     func(path string) bool { return syncer.Waits(spaceID, path) },
+			OwnRule:   func(path string) ([]byte, bool) { return synced.OwnRule(spaceID, path) }}
 		for _, s := range h.Spaces() {
 			if s.SpaceID == spaceID && s.Kept != nil {
 				t.Kept = s.Look
 			}
-		}
-		if ownRule != nil {
-			t.OwnRule = func(path string) ([]byte, bool) { return ownRule(spaceID, path) }
 		}
 		return t, nil
 	}, Jobs: o.Jobs, Left: func(spaceID string, files map[string]string) {
@@ -420,8 +421,9 @@ func (d *Device) open(r *run, h Host) (err error) {
 			}
 			return ids
 		},
-		Kept: h.keeps,
-		Busy: func() []contract.DataProject { return d.busy(h) },
+		Kept:      h.keeps,
+		Busy:      func() []contract.DataProject { return d.busy(h) },
+		Elsewhere: func(spaceID, path string) bool { return syncer.Elsewhere(spaceID, path, false) },
 		Free: func() int64 {
 			dirs := []string{o.StateDir}
 			for _, s := range h.Spaces() {

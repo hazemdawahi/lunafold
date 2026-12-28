@@ -2,8 +2,8 @@
 //
 //   node e2e/real/training.ts --yes
 //
-// It puts training.sh into a folder of its own in the linked folder, tells you what to say to the agent on the server and
-// what to do while the training runs, and reads what comes home: no stop, no second start, every file whole.
+// It puts training.sh into a folder of its own in the linked folder, tells you the command that starts it on the server
+// and what to do while the training runs, and reads what comes home: no stop, no second start, every file whole.
 import { createHash } from "node:crypto";
 import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
@@ -58,7 +58,7 @@ async function run(): Promise<Verdict> {
 This tests that a training on a server goes on, whatever happens around it.
 
   1. It makes the folder ${FOLDER} in your linked folder, with one small program in it.
-  2. You ask the agent on the server to start it. It pretends to train for ${duration(minutes * 60_000)}.
+  2. You start it on the server with one command. It pretends to train for ${duration(minutes * 60_000)}.
   3. While it runs, you do the things that this script lists.
   4. This script reads what comes home, and says whether the training ever stood still.
 
@@ -70,15 +70,16 @@ A server that you rent costs money until you delete it, with its disk.`;
   mkdirSync(dir);
   copyFileSync(join(import.meta.dirname, "training.sh"), join(dir, "training.sh"));
   stayAwake();
-  say(`Start a session on the server, in your linked folder itself, with this text:
+  say(`Start it in a second window, with your server's name in place of my-server:
 
-  Run "sh ${FOLDER}/training.sh ${minutes}" in the background. Do not wait for its end. Tell me when it runs.
+  cd "${dir}"
+  lunafold run my-server -- sh training.sh ${minutes}
 
 While it runs, do each of these once, in any order:
+  - close the window in which you started it
   - close the lid of this computer for 10 minutes
-  - move the session to this computer, and then back to the server
-  - stop the agent in the middle of a reply
-  - let an agent work in a second session on the server
+  - turn off this computer's network for 10 minutes
+  - run a second command on the server: lunafold run my-server -- sleep 60
   - take every update that Lunafold or the agent offers
 
 Leave this script running. It waits for the first line.`);

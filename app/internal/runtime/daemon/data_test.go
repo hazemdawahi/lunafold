@@ -33,6 +33,8 @@ func (bigSyncer) Entry(string, string, contract.DataStat) *contract.DataEntryRef
 func (bigSyncer) Told(string, []contract.DataSet)                                {}
 func (bigSyncer) Known(string, string) bool                                      { return false }
 func (bigSyncer) Leaves(string, string, int64) bool                              { return false }
+func (bigSyncer) Elsewhere(string, string, bool) bool                            { return false }
+func (bigSyncer) Waits(string, string) bool                                      { return false }
 func (bigSyncer) TakeBack(string, []string)                                      {}
 
 type logText struct {

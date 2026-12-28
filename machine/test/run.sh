@@ -27,6 +27,10 @@
 #   sh machine/test/run.sh --gpu        build the same, then run only TestGPUServer: the same add to a server that plays an
 #                                       NVIDIA card, with NVIDIA's own packages (Docker Desktop only). It runs with the rest
 #                                       too when LUNAFOLD_TEST_OWN_SERVER=1 is set.
+#
+# All of it is Lunafold as people get it. LUNAFOLD_TEST_SESSIONS=on runs the same tests with sessions that Lunafold starts
+# itself (contracts/config.md §3), and those that are only about them: an agent's software, sign-in and added agents. --projects
+# and --gpu are always about these.
 set -eu
 case ${1:-} in
   '' | --all-arch | --own-server | --projects | --gpu) ;;
@@ -93,10 +97,10 @@ if [ "${1:-}" = "--own-server" ]; then
   LUNAFOLD_TEST_OWN_SERVER=$own LUNAFOLD_TEST_IMAGE=$image LUNAFOLD_TEST_TOOLS="$here/.tools/linux-$arch" \
     go test -race -count=1 -timeout 30m -v -run "$tests" ./imagetest/
 elif [ "${1:-}" = "--projects" ]; then
-  LUNAFOLD_TEST_READY_PROJECTS=1 LUNAFOLD_TEST_IMAGE=$image LUNAFOLD_TEST_TOOLS="$here/.tools/linux-$arch" \
+  LUNAFOLD_TEST_SESSIONS=on LUNAFOLD_TEST_READY_PROJECTS=1 LUNAFOLD_TEST_IMAGE=$image LUNAFOLD_TEST_TOOLS="$here/.tools/linux-$arch" \
     go test -race -count=1 -timeout 40m -v -run '^TestProjectsAreReady$|^TestAComputerStartsACommandOnAServer$' ./imagetest/
 elif [ "${1:-}" = "--gpu" ]; then
-  LUNAFOLD_TEST_OWN_SERVER=gpu LUNAFOLD_TEST_IMAGE=$image LUNAFOLD_TEST_TOOLS="$here/.tools/linux-$arch" \
+  LUNAFOLD_TEST_SESSIONS=on LUNAFOLD_TEST_OWN_SERVER=gpu LUNAFOLD_TEST_IMAGE=$image LUNAFOLD_TEST_TOOLS="$here/.tools/linux-$arch" \
     go test -race -count=1 -timeout 30m -v -run '^TestGPUServer$' ./imagetest/
 else
   LUNAFOLD_TEST_IMAGE=$image LUNAFOLD_TEST_TOOLS="$here/.tools/linux-$arch" go test -race -count=1 -timeout 30m -v ./imagetest/

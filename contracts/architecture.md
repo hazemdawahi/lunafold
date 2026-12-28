@@ -417,6 +417,7 @@ backoff), the same `idempotencyKey` on every retry.
 | `OnLockChanged(LockChangedMsg)` | refresh the lock view | state.md §11 |
 | `Pause(ns, reason string, until time.Time)`, `Resume(ns string)` | stop and restart uploads and applies of `ns` (e.g. `protected_review`); a pause ends by itself at `until`, unless that is zero, and one for `user` outlives a restart; never block | state.md §10.4, config.md §3 |
 | `SettingsChanged()` | the router's settings changed: try refused uploads again now; never blocks | config.md §3 |
+| `Use(ctx, ns, folder string) error` | bring the project of `folder` to a server that has only the projects used on it, whole or not at all; returns once it looked at the disk and all of it is there, and at once on every other device | server-projects.md §3 |
 | `Rescan(ctx, ns string) error` | full scan now (after a wake, `lunafold sync rescan`) | state.md §9 |
 | `Apply(ctx, ns string) (appliedSeq int64, err error)` | pull to the router head now; the new holder loops on it and reports `sync_timeout` after `handoffSyncStallMs` without progress | handoff.md §2.2 A2 |
 | `OnLeaseLost(l LostLease)` | the lease `l` (session, epoch, space, `cwd`, `LastAck`, `Until`) was lost while a turn ran. Zero `Until`: its agent may still write. Called again with `Until` once the agent is gone. Nothing below `cwd` is committed until `SettleLoss`. Never blocks | state.md §8.2, modes.md §5.5 |
@@ -424,11 +425,12 @@ backoff), the same `idempotencyKey` on every retry.
 | `SettleLoss(sessionID string, epoch int64, kept bool)` | `kept`: no other device had the session since that lease, so every change below `cwd` is ordinary. Else what changed after `LastAck` and up to `Until` becomes conflict copies (`lease_lost_edits`); later edits and deletes are ordinary. Never blocks | state.md §8.2, modes.md §5.5 |
 
 A3 builds it with `contract.NewSyncer(SyncDeps{Storage, Router, Clock, Leases, Role, StateDir, Settings, Spaces,
-Overrides, Owner, Rules, Logger, OnStatus})` (`deps.go`). `OnStatus(ns)` is called, outside every lock, after what
+OnlyUsed, Overrides, Owner, Rules, Logger, OnStatus})` (`deps.go`). `OnStatus(ns)` is called, outside every lock, after what
 `Status`, `Warnings` or `Guards` says of `ns` has changed; `AgentDeps` has the same one. `Owner` (`FileOwner{UID, GID}`) is set by a root machine runner to the
 agent user: A1 and A2 give every file, symlink and directory they create that owner, on the new entry's own descriptor
 (machine.md §1.2). `Rules` (`RuleFiles`) is the adapter of an agent that keeps what its owner allows it in files of a
-project (state.md §10.4). `Logger` is A3's own log (`logs/daemon.log` on a laptop, the runner's log on a machine) with
+project (state.md §10.4). `OnlyUsed` is set for a machine without sessions of Lunafold's own (server-projects.md).
+`Logger` is A3's own log (`logs/daemon.log` on a laptop, the runner's log on a machine) with
 `component` set to `sync` for A1 and `agentstate` for A2 (`AgentDeps.Logger`): what they log reaches the one log a bug
 report carries (D-324). A1 and A2 log codes, namespaces and paths, never file contents or tokens. A3's log loses every
 path and every list at `info` and above, in its own lines too (machine.md §1.8, SEC-24, D-563, on laptops too), so a path

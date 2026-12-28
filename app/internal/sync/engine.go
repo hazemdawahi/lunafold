@@ -71,10 +71,14 @@ type engine struct {
 	coming      map[string]*contract.Entry // what the first copy that runs brings (restore.go)
 	noOwn       map[string]int64           // protected path → the machine's version for which no computer's was found (firstOwn)
 	gitWait     map[string]time.Time
+	got         map[string]bool // what reached the disk in the apply that runs
 	refetch     map[string]bool // path → force (overwrite local .git file)
 	urgent      map[string]bool // space paths to scan without debounce
 	// links: this user may make symlinks here (linksHere). nil: not tried yet.
 	links *bool
+	// gitGoes are the deletes inside .git of the changes that are being applied, and gitStays what repoStays found for a
+	// .git folder in the phase that runs.
+	gitGoes, gitStays map[string]bool
 	// gitOwn are git's three keys of the stored configs that have no record with them yet: of one whose folder moved
 	// (comesAlong), and of one that this device meets (learnGitOwn). The next record takes them (setRec).
 	gitOwn map[string]*gitOwn
@@ -83,6 +87,10 @@ type engine struct {
 	// watchTries counts the watches that ended by themselves (watchAgain), and watchAt is when the next one may start.
 	watchTries int
 	watchAt    time.Time
+	quietAt    time.Time // the next quiet look (quietDue)
+	quiet      bool      // it is one that runs: it asks the router for nothing again
+	quietTold  bool      // the log says why there are any (beforeQuiet)
+	applying   bool      // applyPhase runs (persist)
 	// urgentLater are scanned on the next retry tick (changes waiting for index.lock, …).
 	urgentLater map[string]bool
 	// inUse are the changed files that another program keeps from being read (D-424, holdBack), and heldUp the
@@ -168,6 +176,7 @@ type engine struct {
 	truth
 	dbs   databases
 	trees treeNotes // worktree.go
+	projectsHere
 
 	downloaded atomic.Int64
 
@@ -364,6 +373,7 @@ func (e *engine) init() {
 	}
 	maps.Copy(e.refetch, meta.Refetch)
 	maps.Copy(e.frees, meta.Ended)
+	e.loadUsed()
 	e.restoreSkipped()
 	e.loadDBs()
 	e.feedPos = meta.Applied
@@ -390,6 +400,9 @@ func (e *engine) init() {
 	}
 	e.publish()
 }
+
+// stopping reports that a Stop waits for this engine: it ends the write of each file that has begun, and begins no other.
+func (e *engine) stopping() bool { return e.runCtx != nil && e.runCtx.Err() != nil }
 
 func (e *engine) shutdown() {
 	e.takeLosses() // one reported right before the stop
@@ -574,6 +587,9 @@ func (e *engine) step(ctx context.Context, kind stepKind) error {
 			return err
 		}
 	}
+	if err := e.bring(ctx); err != nil {
+		return err
+	}
 	if err := e.retryDeferred(ctx); err != nil {
 		return err
 	}
@@ -608,6 +624,13 @@ func (e *engine) step(ctx context.Context, kind stepKind) error {
 	now := e.clock().Now()
 	e.lookAtHeld(now)
 	full := explicit || e.fullDue || !now.Before(e.rescanAt)
+	if !full && e.quietDue(now) {
+		e.quiet = true
+		defer func() { e.quiet = false }()
+		e.beforeQuiet()
+		_, _ = e.takeDirty(true)
+		return e.scanRound(ctx, true, nil, kind)
+	}
 	var dirty []string
 	if full {
 		_, _ = e.takeDirty(true)
@@ -842,6 +865,7 @@ func (e *engine) nextWake() time.Time {
 	}
 	consider(e.refusedDue())
 	consider(e.rescanAt)
+	consider(e.quietWake())
 	consider(e.firstWake())
 	consider(e.homeWake())
 	e.mu.Lock()
@@ -868,7 +892,7 @@ func (e *engine) nextWake() time.Time {
 		if at, ok := e.lossTime(); ok {
 			consider(at)
 		}
-		if len(e.urgent) > 0 || len(e.refetch) > 0 {
+		if len(e.urgent) > 0 || len(e.refetch) > 0 || len(e.toBring()) > 0 {
 			consider(now)
 		}
 	}
@@ -975,6 +999,9 @@ func (e *engine) setRec(p string, r *record) {
 			r.From = e.headSeq() + 1 // all that is recorded by now was seen in the other one, or came along
 		}
 	}
+	if old := e.recs[p]; old.observed() && r.Local.Kind == kindDir {
+		r.Out = cmp.Or(r.Out, old.Out) // what waits there still waits (used_kept.go)
+	}
 	if r.Refs == nil && r.observed() && isPackedRefs(p) {
 		r.Refs = e.syncedRefs(p, r.ContentID)
 	}
@@ -1047,10 +1074,19 @@ func (e *engine) persist() {
 		}
 	}
 	for _, it := range e.inHand {
-		keep(it.path, it)
+		if !e.got[it.path] { // else it is here already
+			keep(it.path, it)
+		}
 	}
 	for p, it := range e.deferred {
 		keep(p, it)
+	}
+	if e.applying { // some of these paths are off both lists and not on the disk yet: they stay as saved (D-702)
+		for p, force := range e.meta.Refetch {
+			if _, listed := refetch[p]; !listed {
+				refetch[p] = force
+			}
+		}
 	}
 	if !maps.Equal(refetch, e.meta.Refetch) {
 		e.meta.Refetch, e.metaDirty = refetch, true
@@ -1229,7 +1265,7 @@ func (e *engine) flushRest(ctx context.Context) (int64, error) {
 	e.stayed = nil // that was another session's: this one's first flush worked
 	told := e.caughtUp(ctx)
 	names, lost := e.takeDirty(true)
-	if !told || lost || e.fullDue || !e.meta.Materialized {
+	if !told || lost || e.fullDue || !e.meta.Materialized || len(e.toBring()) > 0 {
 		return e.flushed(ctx, e.step(ctx, stepFlush))
 	}
 	names = append(names, e.wrote()...)
@@ -1269,7 +1305,7 @@ var markerWait = contract.WatcherCatchUpMs * time.Millisecond
 // caughtUp waits until the watcher has told of all that was written before: it tells in order, so a file made now comes
 // last. false: there is no watcher, or it does not tell.
 func (e *engine) caughtUp(ctx context.Context) bool {
-	if e.watch == nil {
+	if e.watch == nil || e.watchLimited() {
 		return false
 	}
 	name, marked := markerPrefix+strings.TrimPrefix(tempName(), tmpPrefix), make(chan struct{})
@@ -1323,6 +1359,10 @@ func (e *engine) applyNow(ctx context.Context) (int64, error) {
 			return 0, err
 		}
 	}
+	if err := e.bring(ctx); err != nil {
+		e.noteResult(err)
+		return 0, err
+	}
 	if err := e.retryDeferred(ctx); err != nil {
 		return 0, err
 	}
@@ -1347,6 +1387,7 @@ func (e *engine) rescan(ctx context.Context) error {
 		e.rootIssue = ""
 		e.forceGuard = true
 	}
+	clear(e.said) // the router is asked again for each name that is taken
 	err := e.step(ctx, stepRescan)
 	for i := 0; err == nil && i < 3 && (len(e.urgent) > 0 || len(e.refetch) > 0); i++ {
 		err = e.followUp(ctx, stepRescan)

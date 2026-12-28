@@ -1,21 +1,41 @@
-// Helpers for the files chaos scenarios (docs/chaos/chaos-files.md): the three sides of one stack (laptop folder,
-// machine space root, router index), file writes with hashes, content ids as state.md §2.3 defines them, the router
+// Helpers for the files chaos scenarios (docs/chaos/chaos-files.md): the three sides of one stack (laptop folder, the
+// folder of the side beside it, router index), file writes with hashes, content ids as state.md §2.3 defines them, the router
 // state a scenario checks (entries, history, conflicts, guards, warnings), web-page commits through the files API,
-// and process faults on the laptop daemon and the runner.
+// and process faults on the laptop daemon and the other side.
 import { createCipheriv, createHash } from "node:crypto";
 import { closeSync, existsSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join, relative } from "node:path";
 import { DEFAULTS } from "../../../contracts/ts/src/index.ts";
-import type { Laptop, Runner } from "../../src/instances.ts";
+import { runOnce, type Laptop, type Runner } from "../../src/instances.ts";
 import { idempotencyKey, type JsonResponse } from "../../src/http.ts";
 import type { Entry, Phone } from "../../src/phone.ts";
+import { sessionsOn } from "../../src/position.ts";
 import type { ManagedProcess } from "../../src/proc.ts";
 import type { LocalProviderServer } from "../../src/provider-server.ts";
 import { localTree, sha256, treeString } from "../../src/scenario.ts";
-import type { Stack } from "../../src/stack.ts";
+import { MACHINE_NAME, type Stack } from "../../src/stack.ts";
 import { waitFor } from "../../src/wait.ts";
 
 export const SYNC_MS = 90_000;
+
+/** What the second computer calls itself (`sides`). */
+const OTHER_NAME = "e2e-laptop-2";
+
+/** A side beside the laptop. */
+export interface Side {
+  on: "server" | "computer";
+  /** Its device's name, as conflict copies and branches say it. */
+  name: string;
+  deviceId: string;
+  /** Its linked folder. */
+  root: string;
+  /** Its program, which must run: a fault stops, continues or kills it. */
+  process(): ManagedProcess;
+  /** Its program was killed: starts it again and returns once it is connected. */
+  launch(): Promise<void>;
+  /** Starts it if it does not run, and returns once it is connected. */
+  online(timeoutMs?: number): Promise<void>;
+}
 
 export interface World {
   s: Stack;
@@ -28,12 +48,21 @@ export interface World {
   machineRoot: string;
   laptopId: string;
   machineId: string;
+  /**
+   * The side beside the laptop that has the whole folder: the server with sessions of our own, else a second computer,
+   * since a server without them has only what is used there (docs/integration/harness.md). A stack without a second
+   * computer (`sides` adds it) has the server here.
+   */
+  other: Side;
+  /** The server, in both positions. */
+  server: Side;
 }
 
 export function world(s: Stack): World {
   const { laptop, runner, provider } = s;
   if (laptop === null || runner === null || provider === null) throw new Error("the stack has no devices");
-  return {
+  const second = s.moreLaptops[0];
+  const w: Omit<World, "other" | "server"> = {
     s,
     phone: s.phone,
     laptop,
@@ -45,6 +74,67 @@ export function world(s: Stack): World {
     laptopId: s.boot.laptop.device.deviceId,
     machineId: s.machine.device.deviceId,
   };
+  const server: Side = {
+    on: "server",
+    name: MACHINE_NAME,
+    deviceId: w.machineId,
+    root: w.machineRoot,
+    process: () => {
+      const p = provider.current;
+      if (p === null || !p.running) throw new Error("the runner is not running");
+      return p;
+    },
+    launch: async () => {
+      await waitFor(
+        "the router sees the machine stopped",
+        async (seen) => {
+          const m = await w.phone.machine();
+          seen.value = m.state;
+          return m.state === "stopped" || m.state === "failed" ? true : undefined;
+        },
+        { timeoutMs: 90_000, intervalMs: 250 },
+      );
+      await server.online();
+    },
+    online: (timeoutMs) => machineOnline(w, timeoutMs),
+  };
+  return { ...w, server, other: second === undefined ? server : computer(second) };
+}
+
+function computer(l: Laptop): Side {
+  return {
+    on: "computer",
+    name: l.o.deviceName,
+    deviceId: l.o.boot.laptop.device.deviceId,
+    root: l.spacePath,
+    process: () => daemonOf(l),
+    launch: async () => {
+      await l.daemon?.closeLog();
+      await l.start();
+    },
+    online: async (timeoutMs) => {
+      if (l.daemon?.running !== true) l.launch();
+      await l.waitConnected(timeoutMs);
+    },
+  };
+}
+
+/** The world of a stack once its other side is there and connected. */
+export async function sides(s: Stack): Promise<World> {
+  if (!sessionsOn && s.moreLaptops.length === 0) await s.addLaptop(OTHER_NAME, { routerUrl: s.router.url }); // past a proxy of the laptop
+  const w = world(s);
+  await w.other.online();
+  return w;
+}
+
+/**
+ * The owner types `command` for the server (`lunafold run`, contracts/jobs.md §14) in `folder` of the laptop's linked
+ * folder; returns what it said once the command began there.
+ */
+export async function runOnServer(w: Pick<World, "laptop" | "laptopRoot">, folder: string, command: string, timeoutMs = 120_000): Promise<string> {
+  const r = await runOnce(w.laptop.o.binaries.lunafold, ["run", MACHINE_NAME, "--", command], w.laptop.env(), "", local(w.laptopRoot, folder), timeoutMs);
+  if (r.code !== 0) throw new Error(`lunafold run ended with ${r.code}: ${r.stdout}${r.stderr}`);
+  return r.stdout;
 }
 
 // ---- Local files ----
@@ -211,32 +301,32 @@ export async function routerIds(w: World, prefix = ""): Promise<Map<string, stri
 }
 
 /**
- * Waits until the laptop, the machine and the router hold the same files (by content id, so big trees are not
+ * Waits until the laptop, the other side and the router hold the same files (by content id, so big trees are not
  * downloaded on every poll) and `ok` accepts them; returns the router's map.
  */
 export async function converged(w: World, what: string, ok: (t: Map<string, string>) => boolean = () => true, timeoutMs = SYNC_MS, prefix = ""): Promise<Map<string, string>> {
   const lt = new IdTree();
-  const mt = new IdTree();
+  const ot = new IdTree();
   const under = (t: Map<string, string>): Map<string, string> => (prefix === "" ? t : new Map([...t].filter(([p]) => p === prefix || p.startsWith(`${prefix}/`))));
   return waitFor(
-    `${what}: the same files on the laptop, the machine and the router`,
+    `${what}: the same files on the laptop, the other side (${w.other.on}) and the router`,
     async (seen) => {
       const r = await routerIds(w, prefix);
       const l = under(lt.ids(w.laptopRoot));
-      const m = under(mt.ids(w.machineRoot));
-      seen.value = { router: short(r), laptop: short(l), machine: short(m) };
-      return sameMap(r, l) && sameMap(r, m) && ok(r) ? r : undefined;
+      const o = under(ot.ids(w.other.root));
+      seen.value = { router: short(r), laptop: short(l), other: short(o) };
+      return sameMap(r, l) && sameMap(r, o) && ok(r) ? r : undefined;
     },
     { timeoutMs, intervalMs: 500 },
   );
 }
 
 /** sha256 per path on each side, the router's bytes downloaded through the phone (small trees only). */
-export async function hashesEverywhere(w: World, prefix: string): Promise<{ laptop: Map<string, string>; machine: Map<string, string>; router: Map<string, string> }> {
+export async function hashesEverywhere(w: World, prefix: string): Promise<{ laptop: Map<string, string>; other: Map<string, string>; router: Map<string, string> }> {
   const pick = (t: Map<string, string>): Map<string, string> => new Map([...t].filter(([p]) => p.startsWith(`${prefix}/`)));
   const router = new Map<string, string>();
   for (const p of [...(await w.phone.tree(w.ns)).keys()].filter((p) => p.startsWith(`${prefix}/`)).sort()) router.set(p, sha256(await w.phone.download(w.ns, p)));
-  return { laptop: pick(localTree(w.laptopRoot)), machine: pick(localTree(w.machineRoot)), router };
+  return { laptop: pick(localTree(w.laptopRoot)), other: pick(localTree(w.other.root)), router };
 }
 
 export async function entryAt(w: World, path: string): Promise<Entry | null> {
@@ -258,6 +348,21 @@ export interface HistoryVersion {
 
 export async function historyOf(w: World, path: string): Promise<HistoryVersion[]> {
   return (await w.phone.web<{ versions: HistoryVersion[] }>("GET", `/v1/ns/${w.ns}/history?path=${encodeURIComponent(path)}&limit=100`)).body.versions;
+}
+
+/**
+ * What the hub kept of each path is what somebody wrote there: every version is one of `wrote` (path → its texts in the
+ * order in which they were written), none comes twice or out of order, and the last one is the newest.
+ */
+export async function onlyWhatWasWritten(w: World, wrote: Map<string, (string | Buffer)[]>): Promise<void> {
+  for (const [path, texts] of wrote) {
+    const ids = texts.map((t) => contentIdOfChunks(chunksOfBytes(Buffer.from(t))));
+    const kept = (await historyOf(w, path)).map((v) => (v.entry === null ? `${v.op} by ${v.deviceName}` : (v.entry.contentId ?? ""))).reverse();
+    const at = kept.map((id) => ids.indexOf(id));
+    if (at.some((n, i) => n < 0 || (i > 0 && n <= (at[i - 1] as number))) || at.at(-1) !== ids.length - 1) {
+      throw new Error(`the history of ${path} is not what was written there: ${JSON.stringify({ wrote: ids, kept })}`);
+    }
+  }
 }
 
 export interface ConflictEntry extends Entry {
@@ -409,7 +514,7 @@ export function crc32Hex(b: Buffer): string {
 
 // ---- Devices and faults ----
 
-export async function machineOnline(w: World, timeoutMs = 90_000): Promise<void> {
+export async function machineOnline(w: Pick<World, "phone" | "machineId">, timeoutMs = 90_000): Promise<void> {
   const m = await w.phone.machine();
   if (m.state !== "started" && m.state !== "starting") {
     const res = await w.phone.machineAction("start", {}, [202, 200, 409]);
@@ -426,17 +531,13 @@ export async function machineOnline(w: World, timeoutMs = 90_000): Promise<void>
   );
 }
 
-export function runnerProcess(w: World): ManagedProcess {
-  const p = w.provider.current;
-  if (p === null || !p.running) throw new Error("the runner is not running");
-  return p;
-}
-
-export function daemonProcess(w: World): ManagedProcess {
-  const d = w.laptop.daemon;
-  if (d === null || !d.running) throw new Error("the laptop daemon is not running");
+function daemonOf(l: Laptop): ManagedProcess {
+  const d = l.daemon;
+  if (d === null || !d.running) throw new Error(`the daemon of ${l.o.deviceName} is not running`);
   return d;
 }
+
+export const daemonProcess = (w: World): ManagedProcess => daemonOf(w.laptop);
 
 /** Network loss on the laptop (A3 test hook, N7): the socket and every router HTTP call fail until online. */
 export async function laptopOffline(w: World): Promise<void> {

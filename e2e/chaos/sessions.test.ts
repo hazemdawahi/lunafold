@@ -891,8 +891,6 @@ describe.skipIf(gate.binaries === null)("chaos: sessions", () => {
           seen.value = ss;
           return ss.state === "idle" && ss.epoch > epoch && ss.lastHolderDeviceId === x.machineId && findTranscript(join(cloneDir, "h", ".claude"), sid) !== null ? true : undefined;
         }, { timeoutMs: 120_000 });
-        const codes = (await warningCodes(x)).map((wa) => wa.code);
-        expect(codes, "warning duplicate_instance").toContain("duplicate_instance");
       });
 
       await step("S1c: runner #1 stops its agent on its own; the second runner writes shared.md", "modes.md §2 Instances (CR-4), §5.5; state.md §8.2", async () => {
@@ -905,6 +903,15 @@ describe.skipIf(gate.binaries === null)("chaos: sessions", () => {
         // The two runners stay up until runner #1's turn would have written its late files (the fault is held).
         await waitFor("runner #1's late writes would have landed", () => (Date.now() > lateDueAt + 5_000 ? true : undefined), { timeoutMs: 30_000, intervalMs: 500 });
         expect(readIfExists(join(x.machineRoot, "s1c", "a-late.md")), "runner #1's agent wrote after the 4409").toBeNull();
+      });
+
+      // A runner that was killed is silent. Runner #1 speaks again, after reconnectMaxMs (30 s) at the latest: two run.
+      await step("S1c: runner #1 says hello again beside the second runner, and the hub warns of two", "modes.md §2 Instances", async () => {
+        await waitFor("warning duplicate_instance", async (seen) => {
+          const codes = (await warningCodes(x)).map((wa) => wa.code);
+          seen.value = codes;
+          return codes.includes("duplicate_instance") ? true : undefined;
+        }, { timeoutMs: 60_000 });
       });
     } finally {
       if (clone !== null) await (clone as ManagedProcess).stop({ graceMs: 20_000 });

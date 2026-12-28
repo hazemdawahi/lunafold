@@ -187,6 +187,81 @@ func TestAStartWithoutTheValues(t *testing.T) {
 	}
 }
 
+// usesSyncer is the file sync of a server that has a list of projects. Use gives its answers in their order, and then waits until
+// the test lets the project come.
+type usesSyncer struct {
+	startSyncer
+	answers []error
+	asked   *atomic.Int32
+	come    chan struct{}
+}
+
+func (s usesSyncer) Use(ctx context.Context, ns, folder string) error {
+	n := int(s.asked.Add(1))
+	if ns != "spc_1" || folder != "shop" {
+		return contract.NewError(contract.CodeInvalidRequest, "sync: asked for "+ns+" "+folder)
+	}
+	if n <= len(s.answers) {
+		return s.answers[n-1]
+	}
+	select {
+	case <-s.come:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+// A server has only the projects that ran there: a start brings its own first, and says what the owner can do when it cannot come.
+func TestAStartBringsItsProject(t *testing.T) {
+	coming := contract.NewError(contract.CodeUnavailable, "shop is still on its way to gpu-box.")
+	unknown := contract.NewError(contract.CodeNotFound, "sync: unknown namespace spc_1")
+	const news, files = "gpu-box gets this project now. A server has only the projects that ran there.", "waiting for your files"
+	for name, c := range map[string]struct {
+		list        []string // what the server has
+		answers     []error
+		waits, ends string // what it says meanwhile, or when nothing begins
+	}{
+		"a new one":                   {list: []string{}, answers: []error{coming}, waits: news},
+		"one that is there at once":   {list: []string{}, waits: news},
+		"one that it had":             {list: []string{"shop"}, answers: []error{coming}, waits: files},
+		"one in a group that it had":  {list: []string{""}, answers: []error{coming}, waits: files},
+		"the file sync has not begun": {list: []string{}, answers: []error{unknown, unknown}, waits: news},
+		"one that is gone": {list: []string{}, answers: []error{contract.NewError(contract.CodeNotFound, "shop is not in your folder any more. Was it renamed?")},
+			ends: "shop is not in your folder any more. Was it renamed?"},
+		"a paused sync": {list: []string{}, answers: []error{contract.NewError(contract.CodeInvalidState, "sync: spc_1 is paused (user)").WithDetails(map[string]any{"pausedReason": "user"})},
+			ends: "The files do not come to gpu-box: its sync is paused."},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := newStartRig(t)
+			s.g.syncer.StatusValue = []contract.NamespaceSyncStatus{{Namespace: "spc_1", Projects: c.list}}
+			sync := usesSyncer{startSyncer: startSyncer{s.g.syncer}, answers: c.answers, asked: new(atomic.Int32), come: make(chan struct{})}
+			s.g.opts.Components.Syncer = func(contract.SyncDeps) (contract.Syncer, error) { return sync, nil }
+			s.g.run(t)
+			eventually(t, "ready", func() bool { return s.g.health(t).State == StateReady })
+			m := s.msg()
+			m.WithoutEnv = true
+			s.ask(t, m)
+			if c.ends != "" {
+				eventually(t, "its end", func() bool { return s.says(m.JobID) == c.ends })
+			} else {
+				eventually(t, "its words", func() bool { return int(sync.asked.Load()) > len(c.answers) && s.says(m.JobID) == c.waits })
+			}
+			if _, err := os.Stat(s.begin); !errors.Is(err, os.ErrNotExist) {
+				t.Fatal("the command began without its project")
+			}
+			if c.ends != "" {
+				return
+			}
+			close(sync.come)
+			s.given(t)
+			if n := int(sync.asked.Load()); n < len(c.answers)+2 { // the last time right before the command
+				t.Errorf("the file sync was asked %d times", n)
+			}
+		})
+	}
+}
+
 // comes are big files on their way here, by project.
 type comes struct {
 	node.BigFiles

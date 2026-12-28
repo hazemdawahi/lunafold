@@ -134,7 +134,7 @@ export async function hubRun(o: Options): Promise<Verdict> {
     if (o.sessions > 0) {
       parts.push([
         "work",
-        `${o.sessions} pretended sessions work for ${duration(o.hours * HOUR_MS)}.`,
+        `${o.sessions} pretended sessions work for ${duration(o.hours * HOUR_MS)}. Only this test hub and its test computers run such sessions (LUNAFOLD_SESSIONS=on).`,
         async () => {
           const { lines, broken, ms, used } = await work(hub, { minutes: o.hours * 60, sessions: o.sessions });
           s.hour = { ms, used };

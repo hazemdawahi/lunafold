@@ -10,6 +10,7 @@ import { Laptop } from "../src/instances.ts";
 import { harnessEnv } from "../src/paths.ts";
 import type { BootstrapResult } from "../src/phone.ts";
 import { step } from "../src/scenario.ts";
+import { brings, serverIsUp } from "../src/server-holds.ts";
 import { startStack } from "../src/stack.ts";
 import { scenarioGate, useStack } from "../src/use-stack.ts";
 import { waitFor } from "../src/wait.ts";
@@ -129,6 +130,8 @@ describe.skipIf(gate.binaries === null)("git worktrees of other tools", () => {
 
   it("one outside the folder goes on while another computer cleans up, and its commits come along", async () => {
     await made("shop");
+    await serverIsUp(stack());
+    await brings(a, "shop"); // from now on the server has the project
     const dir = outside(a, "worktrees", "1a2b3c4d", "tidy-fox");
     const one = await step("a tool makes a worktree and its agent works in it", "state.md §12.1", async () => {
       await git(a, project(a, "shop"), "worktree", "add", "-q", dir, "-b", "tidy-fox", "--no-track", "main");

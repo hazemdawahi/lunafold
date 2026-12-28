@@ -3,20 +3,26 @@
 // the machine and comes back, while files and Claude's setup sync, another computer of the owner changes the same file,
 // and a terminal's hooks run. Then everything stops and every byte is searched: both devices' disks, the router's
 // bucket and database, every log, and what `lunafold status` and `lunafold doctor` print. Each rule has a test of its
-// own; this one looks at the whole, so it also sees a way that no rule knows.
+// own; this one looks at the whole, so it also sees a way that no rule knows. While Lunafold runs no sessions of its own the
+// words are typed in Claude Code and Codex, the server runs a command, and what is of an agent may not be on it at all.
 import { execFile } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
-import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, chmodSync, existsSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { deflateSync } from "node:zlib";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, onTestFinished } from "vitest";
 import { chunksOfBytes, contentIdOfChunks, crc32Hex } from "../chaos/lib/files-world.ts";
+import { transcriptAt } from "../chaos/lib/terminal.ts";
 import { idempotencyKey } from "../src/http.ts";
 import type { Laptop } from "../src/instances.ts";
+import { runs, takesJobs } from "../src/job.ts";
 import { harnessEnv } from "../src/paths.ts";
 import type { CanonicalEvent, Entry, Phone } from "../src/phone.ts";
+import { sessionsOn } from "../src/position.ts";
 import { CONFLICT_COPY, eventsOf, sha256, step } from "../src/scenario.ts";
 import { SPACE_NAME, startStack, type Stack } from "../src/stack.ts";
+import { sessionAt } from "../src/talk.ts";
+import { codexHome, open, TypedClaude, type Typed } from "../src/typed.ts";
 import { scenarioGate, useStack } from "../src/use-stack.ts";
 import { waitFor } from "../src/wait.ts";
 import { filesIn, linesAboveDebug, marker, search, thrice } from "./secrets/search.ts";
@@ -32,8 +38,12 @@ const AGENT_KEY = "lunafold-e2e-fake-api-key";
 const LOGS = ["laptop log", "machine log", "router log", "command lines", "diagnostics"] as const;
 /** Where a value can turn up. `answer`: what the router gives the machine that asks for the allowed file. */
 type Place = "laptop" | "machine" | "bucket" | "database" | "answer" | (typeof LOGS)[number];
+/** What a terminal's hooks tell the hub for the page, which nobody has without sessions of our own. */
+const IN_EVENTS: Place[] = sessionsOn ? ["database"] : [];
 /** Where a prompt, a reply and a synced file arrive. */
 const EVERYWHERE: Place[] = ["laptop", "machine", "bucket"];
+/** Where the words of a conversation and an agent's setup arrive: on a server with sessions of our own only (machine.md §1.10). */
+const OF_AGENTS: Place[] = sessionsOn ? EVERYWHERE : ["laptop", "bucket"];
 
 /**
  * What still gets through today, and why. A find that is neither allowed nor here fails the test, and so does a line of
@@ -54,6 +64,8 @@ interface Mark {
   /** Where it must have arrived. A secret may be nowhere else, a text (a prompt, a reply, a file) in no log. */
   where: Place[];
   secret: boolean;
+  /** Of an agent: without sessions of our own a server that has it is a leak too. */
+  ofAgent?: boolean;
 }
 const marks: Mark[] = [];
 const names: string[] = [];
@@ -64,6 +76,11 @@ function mark(what: string, where: Place[], secret: boolean, value = marker()): 
 }
 const secret = (what: string, ...where: Place[]): string => thrice(mark(what, where, true));
 const text = (what: string, ...where: Place[]): string => thrice(mark(what, where, false));
+const agentText = (what: string, ...where: Place[]): string => {
+  const value = text(what, ...where);
+  marks.at(-1)!.ofAgent = !sessionsOn;
+  return value;
+};
 const name = (): string => {
   names.push(marker());
   return names.at(-1) as string;
@@ -176,6 +193,8 @@ describe.skipIf(gate.binaries === null)("marked secrets, searched everywhere", (
       expect(await lunafold(laptop, ["spaces", "allow-secret", SPACE_NAME, ".env.shared", "--yes"])).toContain("allowed");
     });
 
+    const claudeSettings = (): void =>
+      write(join(at, ".claude", "settings.local.json"), JSON.stringify({ env: { NOTES_API_KEY: secret("a key in the project's Claude settings", "laptop") } }));
     await step("project files that can hold a key, and one with a name and a text", "state.md §10.3", async () => {
       write(join(at, ".git", "HEAD"), "ref: refs/heads/main\n");
       write(join(at, ".git", "config"), `[remote "origin"]\n\turl = https://sam:${secret("a token in .git/config", "laptop").replaceAll(" ", ".")}@git.example/notes.git\n`);
@@ -186,24 +205,40 @@ describe.skipIf(gate.binaries === null)("marked secrets, searched everywhere", (
       write(join(at, "prod.env"), `KEY=${secret("a key in prod.env", "laptop")}\n`);
       write(join(at, ".mcp.json"), JSON.stringify({ mcpServers: { notes: { command: "notes-server", env: { NOTES_API_KEY: secret("a key in .mcp.json", "laptop") } } } }));
       write(join(at, ".codex", "config.toml"), `api_key = "${secret("a key in an agent's settings file", "laptop")}"\n`);
-      write(join(at, ".claude", "settings.local.json"), JSON.stringify({ env: { NOTES_API_KEY: secret("a key in the project's Claude settings", "laptop") } }));
+      if (sessionsOn) claudeSettings();
       write(join(at, file), `${text("the text of a file", ...EVERYWHERE)}\n`);
     });
 
     await step("Claude's setup folder", "state.md §13.2, §14", async () => {
-      write(join(claude, "settings.json"), JSON.stringify({ env: { NOTES_API_KEY: secret("a key in Claude's settings", "laptop"), NOTES_STYLE: text("a setting beside that key", ...EVERYWHERE) } }));
-      write(join(laptop.home, ".claude.json"), JSON.stringify({ mcpServers: { notes: { command: "notes-server", env: { NOTES_API_KEY: secret("a key of an MCP server", "laptop") }, args: [text("an argument of that server", ...EVERYWHERE)] } } }));
+      write(join(claude, "settings.json"), JSON.stringify({ env: { NOTES_API_KEY: secret("a key in Claude's settings", "laptop"), NOTES_STYLE: agentText("a setting beside that key", ...OF_AGENTS) } }));
+      write(join(laptop.home, ".claude.json"), JSON.stringify({ mcpServers: { notes: { command: "notes-server", env: { NOTES_API_KEY: secret("a key of an MCP server", "laptop") }, args: [agentText("an argument of that server", ...OF_AGENTS)] } } }));
       write(join(claude, ".credentials.json"), JSON.stringify({ claudeAiOauth: { accessToken: secret("Claude's own login", "laptop") }, loginExpiresAt: "2099-12-31T00:00:00.000Z" })); // the stand-in claude reads the last one
-      write(join(claude, "CLAUDE.md"), `${text("the text of CLAUDE.md", ...EVERYWHERE)}\n`);
-      write(join(claude, "skills", "deploy", "SKILL.md"), `---\nname: deploy\ndescription: deploys\n---\n${text("the text of a skill", ...EVERYWHERE)}\n`);
+      write(join(claude, "CLAUDE.md"), `${agentText("the text of CLAUDE.md", ...OF_AGENTS)}\n`);
+      write(join(claude, "skills", "deploy", "SKILL.md"), `---\nname: deploy\ndescription: deploys\n---\n${agentText("the text of a skill", ...OF_AGENTS)}\n`);
       write(join(claude, "skills", "deploy", ".env"), `KEY=${secret("a key in a skill's folder", "laptop")}\n`);
-      write(join(claude, "agent-memory", "notes", "MEMORY.md"), `${text("Claude's memory", ...EVERYWHERE)}\n`);
+      write(join(claude, "agent-memory", "notes", "MEMORY.md"), `${agentText("Claude's memory", ...OF_AGENTS)}\n`);
       write(join(claude, "history.jsonl"), `${JSON.stringify({ display: secret("Claude's list of typed prompts", "laptop") })}\n`);
       write(join(claude, "shell-snapshots", "snapshot-zsh-1.sh"), `export KEY="${secret("a key in a shell snapshot", "laptop")}"\n`);
     });
 
     const viewer = await s.viewer(["sessions", "status"]);
-    const sessionId = await step("the phone starts a session, and it runs on the laptop", "files-api.md §10.3; the fake agent", async () => {
+    /** What somebody types in, without sessions of our own. */
+    const typed: Typed[] = [];
+    onTestFinished(() => typed.forEach((t) => t.kill()));
+    const sessionId = !sessionsOn ? await step("somebody opens Claude Code and Codex on the laptop", "agents.md §4.1, §8.11", async () => {
+      // Codex comes while the daemon is away. The stand-in only knows its version.
+      await laptop.stop();
+      const codex = join(stubs.binDir, "codex");
+      write(codex, '#!/bin/sh\n[ "$*" = --version ] && echo "codex-cli 0.180.0" && exit 0\nexit 3\n');
+      chmodSync(codex, 0o755);
+      mkdirSync(codexHome(laptop), { recursive: true, mode: 0o700 });
+      write(join(codexHome(laptop), "auth.json"), JSON.stringify({ OPENAI_API_KEY: secret("Codex's own login", "laptop") }));
+      await laptop.start();
+      await laptop.waitConnected();
+      await laptop.control.flush();
+      typed.push(await TypedClaude.open(laptop, project), await open("codex", laptop, project));
+      return typed[0]!.sid;
+    }) : await step("the phone starts a session, and it runs on the laptop", "files-api.md §10.3; the fake agent", async () => {
       // With the files the laptop also looks at the project's environment files: from then on their values stay out of
       // conversations (values.md §6.7). A session that is quicker than this look still takes them along.
       await laptop.control.flush();
@@ -217,20 +252,32 @@ describe.skipIf(gate.binaries === null)("marked secrets, searched everywhere", (
     // Claude keeps a copy of a file before it changes it, named by the file's path (state.md §13.2).
     const backup = (path: string): string => join(claude, "file-history", sessionId, `${sha256(join(at, path)).slice(0, 16)}@v1`);
     write(backup(".env"), `KEY=${secret("Claude's backup of .env", "laptop")}\n`);
-    write(backup(file), `${text("Claude's backup of a file", ...EVERYWHERE)}\n`);
-    await viewer.subscribeSession(sessionId, 0);
+    write(backup(file), `${agentText("Claude's backup of a file", ...OF_AGENTS)}\n`);
+    if (sessionsOn) await viewer.subscribeSession(sessionId, 0);
 
-    await step("a prompt, a reply, a tool, a title and a question on the laptop", "stream.md §7, §8, §10", async () => {
+    if (!sessionsOn)
+      await step("a prompt, a reply, a tool and a title on the laptop, in both agents", "the hooks of agents.md §4.1; state.md §15.1", async () => {
+        const [claudeCode, codex] = typed as [TypedClaude, Typed];
+        const printed = readFileSync(join(at, ".env.production"), "utf8");
+        expect(await claudeCode.begins(agentText("a prompt for the laptop", ...OF_AGENTS))).toBeNull();
+        await claudeCode.calls(`echo ${agentText("a tool's input", ...OF_AGENTS)}`);
+        write(join(at, "from-laptop.md"), text("a file the agent wrote on the laptop", ...EVERYWHERE));
+        appendFileSync(transcriptAt(laptop, realpathSync(at), sessionId), `${JSON.stringify({ type: "ai-title", sessionId, aiTitle: agentText("a session's title", ...OF_AGENTS) })}\n`);
+        await claudeCode.ends(`${agentText("a reply on the laptop", ...OF_AGENTS)}\n${printed}`);
+        expect(await codex.says(`${agentText("a prompt for Codex", ...OF_AGENTS)} ${printed.trim()}`)).toBeNull();
+        await laptop.control.flush();
+      });
+    else await step("a prompt, a reply, a tool, a title and a question on the laptop", "stream.md §7, §8, §10", async () => {
       const question = { type: "object", properties: { answer: { type: "string", title: text("a question of the agent", ...EVERYWHERE) } } };
       await turn(phone, sessionId, laptopId, [
-        text("a prompt for the laptop", ...EVERYWHERE),
+        agentText("a prompt for the laptop", ...OF_AGENTS),
         `fake:read ${project}/${file}`,
         `fake:read ${project}/.env.production`,
-        `fake:tool Bash ${JSON.stringify({ command: `echo ${text("a tool's input", ...EVERYWHERE)}` })}`,
+        `fake:tool Bash ${JSON.stringify({ command: `echo ${agentText("a tool's input", ...OF_AGENTS)}` })}`,
         `fake:write ${project}/from-laptop.md ${text("a file the agent wrote on the laptop", ...EVERYWHERE)}`,
-        `fake:title ${text("a session's title", ...EVERYWHERE)}`,
+        `fake:title ${agentText("a session's title", ...OF_AGENTS)}`,
         `fake:elicit ${JSON.stringify(question)}`,
-        `fake:echo ${text("a reply on the laptop", ...EVERYWHERE)}`,
+        `fake:echo ${agentText("a reply on the laptop", ...OF_AGENTS)}`,
       ], async () => {
         const asked = await waitFor("the question on the phone", async () => eventsOf(await phone.allEvents(sessionId), "elicitation.requested")[0], { timeoutMs: TURN_MS });
         await phone.web("POST", `/v1/sessions/${sessionId}/elicitations/${String(asked.data.requestId)}`, { response: { action: "accept", content: { answer: text("an answer from the phone", ...EVERYWHERE) } } });
@@ -239,14 +286,32 @@ describe.skipIf(gate.binaries === null)("marked secrets, searched everywhere", (
     });
 
     const machineToken = (): string => readFileSync(join(runner.data, "state", "device-token"), "utf8").trim();
-    await step("the session goes on at the machine, which has a key of its own and asks for the allowed file", "handoff.md §2, §3; state.md §10.3, §15.1", async () => {
+    const allowedFile = async () => {
+      const answer = await fetch(`${phone.url}/v1/ns/${s.spaceNs}/file?path=${encodeURIComponent(`${project}/.env.shared`)}`, { headers: { authorization: `Bearer ${machineToken()}` } });
+      write(join(s.runDir, "answer"), await answer.text());
+    };
+    if (!sessionsOn)
+      await step("a command runs at the machine, which has a key of its own and asks for the allowed file", "jobs.md §6, §13; state.md §10.3", async () => {
+        await takesJobs(s, `${project}/from-laptop.md`);
+        write(join(on, project, ".env.local"), `KEY=${secret("a key in the machine's own .env", "machine")}\n`);
+        write(join(on, project, ".env.agent"), `NOTES_API_KEY=${secret("a key in the machine's own .env, which a command printed", "machine")}\n`);
+        const said = await runs(laptop, project, `printf %s '${text("a file a command wrote on the machine", ...EVERYWHERE)}' > from-machine.md; cat .env.agent; echo '${text("what a command printed on the machine", "machine")}'`);
+        expect(said, "its output comes to the laptop").toContain(marks.at(-1)!.value);
+        await allowedFile();
+        await waitFor("its file on the laptop", () => (existsSync(join(at, "from-machine.md")) ? true : undefined), { timeoutMs: SYNC_MS });
+        // Only now: `lunafold run` starts nothing while a file of the project stays on this computer, as this one does.
+        claudeSettings();
+        await laptop.control.flush();
+        await laptop.control.power("will_sleep");
+        await laptop.control.network(false);
+      });
+    else await step("the session goes on at the machine, which has a key of its own and asks for the allowed file", "handoff.md §2, §3; state.md §10.3, §15.1", async () => {
       await move(s, laptop, sessionId, "machine");
       await turn(phone, sessionId, machineId, [`fake:write ${project}/from-machine.md ${text("a file the agent wrote on the machine", ...EVERYWHERE)}`]);
       write(join(on, project, ".env.local"), `KEY=${secret("a key in the machine's own .env", "machine")}\n`);
       write(join(on, project, ".env.agent"), `KEY=${mark("the agent's key, which a tool printed", ["machine"], true, AGENT_KEY)}\n`);
       await turn(phone, sessionId, machineId, [text("a prompt for the machine", ...EVERYWHERE), `fake:read ${project}/.env.agent`, `fake:echo ${text("a reply on the machine", ...EVERYWHERE)}`]);
-      const answer = await fetch(`${phone.url}/v1/ns/${s.spaceNs}/file?path=${encodeURIComponent(`${project}/.env.shared`)}`, { headers: { authorization: `Bearer ${machineToken()}` } });
-      write(join(s.runDir, "answer"), await answer.text());
+      await allowedFile();
     });
 
     const other = (await phone.bearer<{ token: string }>(s.boot.admin.token, "POST", "/v1/devices", { kind: "laptop", name: "other-computer" })).body.token;
@@ -258,8 +323,18 @@ describe.skipIf(gate.binaries === null)("marked secrets, searched everywhere", (
     });
 
     await step("the session comes back; the version of the allowed file that lost is a copy in the router too", "handoff.md §6; state.md §8, §10.3", async () => {
-      await move(s, laptop, sessionId, "laptop");
-      await turn(phone, sessionId, laptopId, ["fake:echo back on the laptop"]);
+      if (sessionsOn) {
+        await move(s, laptop, sessionId, "laptop");
+        await turn(phone, sessionId, laptopId, ["fake:echo back on the laptop"]);
+      } else {
+        await laptop.control.power("did_wake");
+        await laptop.control.network(true);
+        await laptop.waitConnected();
+        for (const t of typed) {
+          expect(await t.says(agentText(`a prompt after the way back, ${t === typed[0] ? "Claude" : "Codex"}`, ...OF_AGENTS))).toBeNull();
+          await t.exit();
+        }
+      }
       await waitFor("the conflict copy", async () => ([...(await phone.tree(s.spaceNs)).keys()].some((p) => CONFLICT_COPY.test(p)) ? true : undefined), { timeoutMs: SYNC_MS });
     });
 
@@ -272,24 +347,26 @@ describe.skipIf(gate.binaries === null)("marked secrets, searched everywhere", (
       const prompt = text("a prompt typed in a terminal");
       // A hook lets the prompt through without a lease when the router takes over a second (agents.md §4.3): typed again then.
       await waitFor("the terminal's turn", async () => {
-        if (eventsOf(await events(), "turn.started").length > 0) return true;
+        if (sessionsOn ? eventsOf(await events(), "turn.started").length > 0 : (await sessionAt(phone, laptop, terminal).catch(() => null))?.state === "running") return true;
         expect(await hook("UserPromptSubmit", { prompt }), "the prompt is let through").toBe("");
         return undefined;
       }, { timeoutMs: TURN_MS, intervalMs: 2_000 });
-      const tool = { tool_name: "Bash", tool_input: { command: `echo ${text("a tool's input in a terminal", "database")}` } };
+      const tool = { tool_name: "Bash", tool_input: { command: `echo ${text("a tool's input in a terminal", ...IN_EVENTS)}` } };
       await hook("PreToolUse", { ...tool, tool_use_id: "toolu_marked" });
       const rule = text("a rule that a hook answers");
       const answered = hook("PermissionRequest", { ...tool, permission_suggestions: [{ type: "addRules", rules: [{ toolName: "Bash", ruleContent: rule }], behavior: "allow", destination: "localSettings" }] });
-      const asked = await waitFor("the terminal's question on the phone", async () => eventsOf(await events(), "permission.requested")[0], { timeoutMs: TURN_MS });
-      await phone.stepUp();
-      await phone.web("POST", `/v1/sessions/${terminal}/permissions/${String(asked.data.requestId)}`, { outcome: { outcome: "selected", optionId: "allow-always" } });
-      expect(await answered, "the hook's answer").toContain(rule);
+      if (sessionsOn) {
+        const asked = await waitFor("the terminal's question on the phone", async () => eventsOf(await events(), "permission.requested")[0], { timeoutMs: TURN_MS });
+        await phone.stepUp();
+        await phone.web("POST", `/v1/sessions/${terminal}/permissions/${String(asked.data.requestId)}`, { outcome: { outcome: "selected", optionId: "allow-always" } });
+        expect(await answered, "the hook's answer").toContain(rule);
+      } else expect(await answered, "the hook leaves the question to Claude").toBe("");
       await hook("PostToolUse", { ...tool, tool_use_id: "toolu_marked", tool_response: { stdout: text("what a tool printed in a terminal") } });
-      await viewer.subscribeSession(terminal, 0);
+      if (sessionsOn) await viewer.subscribeSession(terminal, 0);
       const shown = text("what a terminal shows");
       await hook("MessageDisplay", { message_id: randomUUID(), delta: `${shown}\n` });
-      await viewer.waitForFrame("the terminal's line on the phone", (f) => JSON.stringify(f).includes(shown));
-      await hook("StopFailure", { error: "api_error", error_details: text("an error in a terminal", "database") });
+      if (sessionsOn) await viewer.waitForFrame("the terminal's line on the phone", (f) => JSON.stringify(f).includes(shown));
+      await hook("StopFailure", { error: "api_error", error_details: text("an error in a terminal", ...IN_EVENTS) });
       await hook("SessionEnd", { reason: "exit" });
     });
 
@@ -345,7 +422,7 @@ describe.skipIf(gate.binaries === null)("marked secrets, searched everywhere", (
   function wrong(m: Mark): string[] {
     const known = KNOWN.find((k) => k.what === m.what)?.where ?? [];
     const places = found.get(m.value) ?? new Map<Place, string[]>();
-    const strays = [...places].filter(([p]) => !expected(m).includes(p) && (m.secret || LOGS.some((l) => l === p)));
+    const strays = [...places].filter(([p]) => !expected(m).includes(p) && (m.secret || LOGS.some((l) => l === p) || (m.ofAgent === true && p === "machine")));
     return [
       ...strays.map(([p, files]) => `NEW: ${m.what} is in the ${p}: ${files.join(", ")}`),
       ...m.where.filter((p) => !places.has(p)).map((p) => `${m.what} never reached the ${p}, so its search proves nothing`),
@@ -359,7 +436,7 @@ describe.skipIf(gate.binaries === null)("marked secrets, searched everywhere", (
     expect(marks.filter((m) => m.secret).flatMap(wrong)).toEqual([]);
   });
 
-  it("no log and no diagnostic output holds a prompt, a reply, a file's text or what a hook saw", () => {
+  it("no log and no diagnostic output holds a prompt, a reply, a file's text or what a hook saw, and no server what is an agent's without sessions of our own", () => {
     expect(found.size, "the search ran").toBeGreaterThan(0);
     expect(marks.filter((m) => !m.secret).flatMap(wrong)).toEqual([]);
   });

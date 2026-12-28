@@ -174,22 +174,27 @@ func TestSyncRetriesAFailedFlush(t *testing.T) {
 		func() bool { return r.committed("note.txt") })
 }
 
-// A commit the router applied but whose answer was lost goes out again with the same
-// idempotencyKey (state.md §4.1, reused verbatim on retries): the router answers with the stored
-// result and applies the commit once.
+// A commit whose answer was lost, and which the router applies only after the device looked for it in the feed (D-703), goes out
+// again with the same idempotencyKey (state.md §4.1, reused verbatim on retries): the router answers with the stored result and
+// applies the commit once.
 func TestSyncRetriedCommitKeepsItsKey(t *testing.T) {
 	r := newRetryRig(t, contract.DeviceMachine)
-	lost := false
+	lost, late := false, (*contract.CommitRequest)(nil)
 	r.d.st.mu.Lock()
 	r.d.st.onCommit = func(req contract.CommitRequest) error {
 		if lost {
 			return nil
 		}
-		lost = true
-		if _, err := r.d.st.Storage.Commit(context.Background(), testNS, req); err != nil {
-			return err
-		}
+		lost, late = true, &req
 		return contract.NewError(contract.CodeUnavailable, "request failed: connection reset by peer")
+	}
+	r.d.st.onChanges = func() {
+		if late != nil {
+			if _, err := r.d.st.Storage.Commit(context.Background(), testNS, *late); err != nil {
+				t.Error(err)
+			}
+			late = nil
+		}
 	}
 	r.d.st.mu.Unlock()
 	head := r.c.base.Head(testNS)

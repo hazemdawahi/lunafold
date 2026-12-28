@@ -145,8 +145,14 @@ func keepOne(r *report) error {
 		return err
 	}
 	if os.Getenv(keptAct) == "let go" {
-		if r.Left, _, err = k.Look(); err != nil {
-			return err
+		// Windows can count the command itself for a moment after its end. The keeper looks again too (jobs/keeper).
+		for end := time.Now().Add(20 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+			if r.Left, _, err = k.Look(); err != nil {
+				return err
+			}
+			if r.Left <= 1 || time.Now().After(end) {
+				break
+			}
 		}
 		r.Names = k.Names()
 		return k.LetGo()

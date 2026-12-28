@@ -252,6 +252,7 @@ const (
 	WarnValuesNotWritten       WarningCode = "values_not_written"
 	WarnSetupHeld              WarningCode = "setup_held"
 	WarnSetupConflict          WarningCode = "setup_conflict"
+	WarnStaysOnServer          WarningCode = "stays_on_server"
 )
 
 // WarningCodes lists every warning code in schema order.
@@ -264,7 +265,7 @@ var WarningCodes = []WarningCode{
 	WarnLeaseLostEdits, WarnDeleteKept, WarnConflictBranch, WarnAgentAuthFailed, WarnProtectedChangePending, WarnProjectFileSecret,
 	WarnSecurityEvent, WarnUnsafePath, WarnGitdirOutsideSpace, WarnAuthFailuresHigh, WarnAppPasswordExposed,
 	WarnStorageOverBudget, WarnCleanupFailing, WarnStartKeyFailed, WarnProjectsTooMany,
-	WarnValuesNotWritten, WarnSetupHeld, WarnSetupConflict,
+	WarnValuesNotWritten, WarnSetupHeld, WarnSetupConflict, WarnStaysOnServer,
 }
 
 // Error is the error type of every seam (architecture.md §5.1): router errors verbatim, local

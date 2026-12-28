@@ -198,3 +198,14 @@ func settled(r *hookRig) {
 	time.Sleep(200 * time.Millisecond)
 	_ = r.h.Close()
 }
+
+// A pid in a file is that of the process which wrote it, and not of one that Windows gave it to a moment later. Only a time that a file
+// system rounded leaves room for more.
+func TestWrittenBy(t *testing.T) {
+	at := time.Unix(1_798_000_000, 0)
+	for mod, most := range map[time.Time]time.Duration{at: registrySlack, at.Add(700 * time.Millisecond): 50 * time.Millisecond} {
+		if got := writtenBy(mod).Sub(mod); got != most {
+			t.Errorf("a file of %v: a process that began %v after it counts, want %v", mod, got, most)
+		}
+	}
+}

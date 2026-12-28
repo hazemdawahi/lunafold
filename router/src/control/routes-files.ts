@@ -10,6 +10,7 @@ import { guardsWhileOff } from "./background.ts";
 import { parseBase, parseCommitRequest } from "./files/commit-validate.ts";
 import { withoutChunks, type NsRow } from "./files/engine.ts";
 import { cmpCodePoints, inSubtree, isAncestor, nameOf, parentOf } from "./files/tree.ts";
+import { readWithin } from "./files/within.ts";
 import { idemLookup, idemStore } from "./idem.ts";
 import {
   bodyOf,
@@ -95,7 +96,11 @@ function updateSpace(req: Req) {
 function listProjects(req: Req) {
   const only = req.query["spaceId"] ?? "";
   const spaces = req.app.files.spaces().filter((s) => only === "" || s.spaceId === only);
-  return reply(200, { projects: spaces.flatMap((s) => req.app.projects.view(s.spaceId, req.at)), ...req.app.keep.shown(spaces.map((s) => s.spaceId)) });
+  const projects = spaces.flatMap((s) => req.app.projects.view(s.spaceId, req.at));
+  // A server does not hear what others have (server-projects.md §6).
+  const own = isDevice(req.principal) && req.principal.deviceKind === "machine";
+  const kept = req.app.keep.shown(spaces.map((s) => s.spaceId));
+  return reply(200, { projects: own ? projects.map(({ servers: _servers, ...p }) => p) : projects, ...kept });
 }
 
 function updateProject(req: Req) {
@@ -108,7 +113,7 @@ function updateProject(req: Req) {
 
 function indexPage(req: Req) {
   const n = nsOf(req);
-  const page = req.app.files.indexPage(n, pathParam(req, "prefix", true), req.query["cursor"] || null, pageLimit(req.query));
+  const page = req.app.files.indexPage(n, pathParam(req, "prefix", true), req.query["cursor"] || null, pageLimit(req.query), readWithin(req.query["within"]));
   return reply(200, { ...page, entries: req.app.data.marks(n.id, page.entries) });
 }
 
@@ -142,7 +147,7 @@ async function commit(req: Req) {
 function changes(req: Req) {
   const n = nsOf(req);
   const since = queryInt(req.query, "since", { min: 0 }) ?? 0;
-  const page = req.app.files.changes(n, since, pageLimit(req.query), queryBool(req.query, "compact"));
+  const page = req.app.files.changes(n, since, pageLimit(req.query), queryBool(req.query, "compact"), readWithin(req.query["within"]));
   const { data } = req.app;
   const changes = page.changes.map((c) => ({ ...c, items: c.items.map((it) => (it.entry === null ? data.after(n.id, it.path, c.seq, it) : { ...it, entry: data.marks(n.id, [it.entry])[0]! })) }));
   return reply(200, { ...page, changes });

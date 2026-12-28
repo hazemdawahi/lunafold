@@ -165,7 +165,7 @@ async function devices(hub: TestHub): Promise<{ laptop: Laptop; server: Runner }
   const binaries = await ensureBinaries(harnessEnv());
   const missing = missingNeeds(binaries);
   if (missing.length > 0) throw new Stopped(`the lunafold program cannot run in a test: ${missing.join("; ")}`);
-  const shared = { binaries, stubs: writeStubs(join(hub.dir, "stubs")), routerUrl: hub.origin, caFile: hub.caFile };
+  const shared = { binaries, stubs: writeStubs(join(hub.dir, "stubs")), routerUrl: hub.origin, caFile: hub.caFile, env: { LUNAFOLD_SESSIONS: "on" } };
   const laptop = new Laptop({ ...shared, dir: join(hub.dir, "l"), logFile: join(hub.dir, "laptop.log"), boot: hub.boot, deviceName: "test-laptop" });
   const server = new Runner({ ...shared, dir: join(hub.dir, "m"), logFile: join(hub.dir, "server.log"), machineToken: hub.serverToken, idleExitS: 86_400 });
   laptop.writeConfig();
@@ -278,7 +278,7 @@ export async function work(hub: TestHub, o: { minutes: number; sessions: number 
       if (ran !== s.sent + 1) broken.push(`${s.name} got ${s.sent + 1} messages and ran ${ran}`);
     }
     const again = used.starts > 0 ? `. Cloudflare started the hub anew ${times(used.starts)}` : "";
-    return { ms, used, broken, lines: [`| ${o.sessions} sessions at work | ${duration(ms)} | ${number(replies())} replies with ${number(replies() * steps)} steps${again} |`] };
+    return { ms, used, broken, lines: [`| ${o.sessions} sessions of Lunafold's own at work | ${duration(ms)} | ${number(replies())} replies with ${number(replies() * steps)} steps${again} |`] };
   } finally {
     await laptop.stop().catch(() => undefined);
     await running?.stop({ graceMs: 20_000 });
@@ -364,7 +364,8 @@ export async function pastLimit(hub: TestHub, o: { until: number; everyMs: numbe
     write(after);
     const wrote = Date.now();
     let shown = await laptop.control.status();
-    while (!saysSo(shown) && Date.now() < Math.min(o.until, wrote + minutes(5))) {
+    // "syncing" is its first try: what it says of a refused one comes a moment later.
+    while ((!saysSo(shown) || shown.spaces.some((x) => x.state === "syncing")) && Date.now() < Math.min(o.until, wrote + minutes(5))) {
       await sleep(1_000);
       shown = await laptop.control.status();
     }

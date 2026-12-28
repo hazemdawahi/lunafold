@@ -102,8 +102,11 @@ async function cloudflare(method: string, path: string, token: string, body: Rec
 
 const read = async (req: IncomingMessage) => JSON.parse(Buffer.concat(await req.toArray()).toString() || "{}") as Record<string, unknown>;
 
+/** What npm asked its registry for. */
+const packages: string[] = [];
 /** npm's registry, where `lunafold` is the package of this build. For all else the real one is asked. */
 async function registry(req: IncomingMessage, res: ServerResponse): Promise<void> {
+  packages.push(req.url ?? "");
   const tarball = `/lunafold/-/${basename(TGZ)}`;
   if (req.url === tarball) return void createReadStream(TGZ).pipe(res);
   if (req.url === "/lunafold") {
@@ -192,12 +195,15 @@ async function upload({ config: path, name = "", secrets }: Upload): Promise<str
 const TOOL = `${SAM}/.lunafold/tools/wrangler/${DEFAULTS.wranglerVersion}/node_modules/wrangler/bin`;
 /** What the wrangler that setup installed says of itself, a line for each install. */
 const INSTALLED = `${SAM}/installed.txt`;
+/** Each call of npm, with its folder. */
+const NPM_CALLS = `${SAM}/npm-calls.txt`;
 /** sam's npm: the real one. When it has installed Cloudflare's tool, that starts once, and the stand-in takes its place. */
 function watchNpm(): void {
   writeFileSync(`${WORLD}/plan.json`, JSON.stringify({ hub: `http://127.0.0.1:${UPLOADS}` }));
   rmSync("/usr/local/bin/npm");
   const lines = [
     "#!/bin/sh",
+    `echo "$PWD: $*" >> ${NPM_CALLS}`,
     'node /usr/local/lib/node_modules/npm/bin/npm-cli.js "$@" || exit',
     'case "$PWD" in */.lunafold/tools/wrangler/*) ;; *) exit 0 ;; esac',
     "cd node_modules/wrangler/bin || exit",
@@ -220,11 +226,9 @@ function signedIn(): string | null {
 // ---- The person ----
 
 const ENV = { HOME: SAM, USER: "sam", LOGNAME: "sam", SHELL: "/bin/bash", PATH: "/usr/local/bin:/usr/bin:/bin", TERM: "xterm-256color", LANG: "C.UTF-8" };
-/** Sessions of our own (config.md §3) only where the setup is cut: the whole way is what people get. */
-const SESSIONS = scene === "cut" ? " LUNAFOLD_SESSIONS=on" : "";
 /** A line that sam types: at the computer's own screen, or over SSH. */
 function typed(line: string): ChildProcess {
-  const words = `cd; export NODE_EXTRA_CA_CERTS=${WORLD}/ca.pem npm_config_update_notifier=false${SESSIONS}; exec ${line}`;
+  const words = `cd; export NODE_EXTRA_CA_CERTS=${WORLD}/ca.pem npm_config_update_notifier=false; exec ${line}`;
   const [command = "", ...args] =
     computer === "server"
       ? ["ssh", "-tt", "-i", `${WORLD}/sam.key`, "-o", "StrictHostKeyChecking=no", "-o", "UserKnownHostsFile=/dev/null", "sam@127.0.0.1", words]
@@ -348,6 +352,28 @@ const open = (name: string): Window => {
   return window;
 };
 
+/** When Claude Code calls Lunafold. */
+const HOOKS = ["Interrupt", "PreToolUse", "SessionEnd", "SessionStart", "Stop", "StopFailure", "UserPromptSubmit"];
+/** Lunafold runs no sessions of its own (config.md §3): nothing here is switched on for them, and no agent was fetched. */
+async function noSessions(name: string, window: Window, its: Phone): Promise<void> {
+  for (const [worker, { config, secrets }] of cloud.workers) must(`${name}: the hub ${worker} has no switch for sessions of our own`, !("LUNAFOLD_SESSIONS" in { ...(config.vars as object), ...secrets }));
+  const status = await its.status();
+  must(`${name}: the hub says that it runs no sessions of its own`, "sync" in status && !("agentSessions" in status));
+  const daemons = readdirSync("/proc").filter((pid) => /^\d+$/.test(pid) && existsSync(`/proc/${pid}/cmdline`) && /\/\.lunafold\/\S*lunafold daemon/.test(readFileSync(`/proc/${pid}/cmdline`, "utf8").replaceAll("\0", " ")));
+  // Not even root may read it in a container, only sam.
+  const switched = daemons.filter((pid) => run("/usr/sbin/runuser", "-u", "sam", "--", "cat", `/proc/${pid}/environ`).split("\0").some((of) => of.startsWith("LUNAFOLD_SESSIONS")));
+  must(`${name}: one program runs in the background, with no switch: ${daemons.length}, ${switched.length}`, daemons.length === 1 && switched.length === 0);
+  const words = said(window);
+  must(`${name}: no screen asks about an agent: ${words}`, !/adapter|Claude Code's part|API key|[Ss]ign in to (?!Cloudflare)/.test(words));
+  const agents = [...readFileSync(NPM_CALLS, "utf8").split("\n"), ...packages].filter((call) => /claude|codex|anthropic|agentclientprotocol|acp/i.test(call));
+  must(`${name}: npm was asked for no agent: ${agents.join(" | ")}`, packages.length > 0 && agents.length === 0);
+  const { hooks } = JSON.parse(readFileSync(`${SAM}/.claude/settings.json`, "utf8")) as { hooks: Record<string, unknown> };
+  must(`${name}: Claude Code calls Lunafold for these: ${Object.keys(hooks).sort().join()}`, Object.keys(hooks).sort().join() === HOOKS.join());
+  const help = spawnSync("/usr/sbin/runuser", ["-u", "sam", "--", `${SAM}/.lunafold/bin/lunafold`, "--help"], { encoding: "utf8", env: ENV });
+  const commands = `${help.stdout}${help.stderr}`;
+  must(`${name}: the help names no command for such sessions alone: ${commands}`, help.status === 0 && commands.includes("lunafold status") && !/lunafold (mode|sessions|agent|bring-back|claude)\b/.test(commands));
+}
+
 /** From the first line to a file that is in the hub, and no key is pressed. */
 async function whole(name: string): Promise<void> {
   const window = open(name);
@@ -361,6 +387,7 @@ async function whole(name: string): Promise<void> {
   must(`${name}: the moon is full`, said(window).includes("Full moon: setup is done."));
   await nothingLeft(name);
   await arrives;
+  await noSessions(name, window, its);
   must(`${name}: the page reads the file`, (await its.download(space?.spaceId ?? "", "app/hello.txt")).toString() === HELLO);
   const rows = window.screen.all().filter((row) => !isCode(row));
   const lines = rows.slice(rows.findIndex((row) => row.includes("☾")), rows.findLastIndex((row) => row !== "") + 1);

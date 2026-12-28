@@ -145,11 +145,11 @@ describe("the page without sessions of our own", () => {
 });
 
 describe("the servers of a project", () => {
-  const given = project.projects[0] as unknown as Project;
+  const { servers: _, ...given } = project.projects[0] as unknown as Project; // the example names them
   const of = (p: Project) => projectsOf({ spaces: [{ ...status().spaces[0]!, spaceId: p.spaceId }] }, {}, { [p.spaceId]: [p] })[0]!.servers;
 
   it("are the ones that the hub names, and unknown where it names none", () => {
-    expect(of(given)).toBeNull();
+    expect(of(given as Project)).toBeNull();
     expect(of({ ...given, servers: [SERVER] } as Project)).toEqual([SERVER]);
     expect(of({ ...given, servers: [] } as Project)).toEqual([]);
   });
@@ -160,7 +160,7 @@ describe("the servers of a project", () => {
       return readLastLook(lastLook(app.get(), 0, {}))!.projects[p.spaceId]![0]!;
     };
     expect(of(copy({ ...given, servers: [SERVER] } as Project))).toEqual([SERVER]);
-    expect("servers" in copy(given)).toBe(false);
+    expect("servers" in copy(given as Project)).toBe(false);
   });
 });
 

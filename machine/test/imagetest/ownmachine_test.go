@@ -22,14 +22,17 @@ net.createServer((c) => {
 }).listen(Number(process.env.PORT), "0.0.0.0");`
 
 // installWrapper adds the test-only settings to machine.env right before install.sh starts the container: the runner
-// trusts the test router's CA, runs the fake ACP agent (machine.md §1.4: then it skips the agent software install and
-// the tool setup) and finds the stand-in claude at the end of its PATH ($lunafold_test_path). install.sh itself
-// accepts none of them. And no root: this computer is no server, so the pieces of deploy/host stay in the image.
+// trusts the test router's CA, and with sessions of our own ($lunafold_test_sessions) it runs the fake ACP agent
+// (machine.md §1.4: then it skips the agent software install and the tool setup) and finds the stand-in claude at the end
+// of its PATH ($lunafold_test_path). install.sh itself accepts none of them. And no root: this computer is no server, so
+// the pieces of deploy/host stay in the image.
 const installWrapper = `docker() {
   case " $* " in
     *" compose "*" up "*)
-      printf '%s\n' 'LUNAFOLD_TEST_HOOKS=1' 'LUNAFOLD_SESSIONS=on' 'LUNAFOLD_TEST_CA_FILE=/data/test/ca.pem' \
-        'LUNAFOLD_ACP_AGENT_COMMAND='"'"'["/data/test/fake-acp-agent"]'"'" "PATH=$lunafold_test_path" >> "$dir/machine.env" ;;
+      printf '%s\n' 'LUNAFOLD_TEST_HOOKS=1' 'LUNAFOLD_TEST_CA_FILE=/data/test/ca.pem' >> "$dir/machine.env"
+      if [ "$lunafold_test_sessions" = true ]; then
+        printf '%s\n' 'LUNAFOLD_SESSIONS=on' 'LUNAFOLD_ACP_AGENT_COMMAND='"'"'["/data/test/fake-acp-agent"]'"'" "PATH=$lunafold_test_path" >> "$dir/machine.env"
+      fi ;;
   esac
   command docker "$@"
 }
@@ -38,7 +41,7 @@ sudo() { return 1; }
 
 // The own-machine path end to end (machine.md §6): deploy/install.sh, run as setup streams it over SSH, writes
 // machine.env and compose.yaml and starts the image with docker compose; the runner enrolls with the code, connects,
-// turns healthy and serves a session with the fake ACP agent. The compose project's network is internal: the container
+// turns healthy and serves a session with the fake ACP agent, or a job. The compose project's network is internal: the container
 // reaches only the router, through a forwarder that answers to host.docker.internal there, so no agent tool install
 // could reach the network. Needs Docker Desktop (the router listens on the host's loopback) and an image store that
 // resolves <name>:<tag>@<image id> (containerd).
@@ -101,7 +104,7 @@ func TestOwnMachineInstall(t *testing.T) {
 	if err := r.Call("enrollmentCode", nil, &code); err != nil {
 		t.Fatal(err)
 	}
-	stream := "LUNAFOLD_INSTALL_DEFER=1\nlunafold_test_path='" + testPath + "'\n" + string(script) + installWrapper +
+	stream := "LUNAFOLD_INSTALL_DEFER=1\nlunafold_test_path='" + testPath + "'\nlunafold_test_sessions=" + fmt.Sprint(sessionsOn) + "\n" + string(script) + installWrapper +
 		"printf '%s\\n' 'LUNAFOLD_ROUTER_URL=" + r.ContainerURL + "' 'LUNAFOLD_ENROLL_CODE=" + code.Code + "' 'ANTHROPIC_API_KEY=" + fakeAPIKey +
 		"' 'LUNAFOLD_PATH_MODE=rewrite' | lunafold_install --image '" + ref + "' --env-stdin --no-pull --dir '" + dir + "' --name " + name + " --volume " + volume + "\n"
 	// The user's own environment: the docker CLI finds its context and the compose plugin through HOME; install.sh
@@ -158,11 +161,15 @@ func TestOwnMachineInstall(t *testing.T) {
 	}
 
 	asked := time.Now()
-	sid := startSession(t, r, "fake:write own-machine/hello.md hello from the own machine\nfake:echo done")
-	if s := waitTurnDone(t, r, sid); s.Where != "cloud" || s.RunnerDeviceID == nil || *s.RunnerDeviceID != m.DeviceID {
-		t.Errorf("session %+v, want it run on the own machine %s", s, m.DeviceID)
+	if sessionsOn {
+		sid := startSession(t, r, "fake:write own-machine/hello.md hello from the own machine\nfake:echo done")
+		if s := waitTurnDone(t, r, sid); s.Where != "cloud" || s.RunnerDeviceID == nil || *s.RunnerDeviceID != m.DeviceID {
+			t.Errorf("session %+v, want it run on the own machine %s", s, m.DeviceID)
+		}
+	} else {
+		runs(t, r, writing("own-machine/hello.md", "hello from the own machine"))
 	}
-	t.Logf("first turn on the own machine done %s after the phone asked", time.Since(asked).Round(time.Millisecond))
+	t.Logf("first work on the own machine done %s after it was asked", time.Since(asked).Round(time.Millisecond))
 	waitRouterFile(t, r, "own-machine/hello.md")
 	space := "/work/" + r.DavName
 	if got := strings.TrimSpace(mustDocker(t, "exec", name, "stat", "-c", "%U %s", space+"/own-machine/hello.md")); got != "luna 26" {

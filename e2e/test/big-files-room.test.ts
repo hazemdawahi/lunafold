@@ -8,6 +8,7 @@ import { describe, expect, it } from "vitest";
 import { DEFAULTS } from "../../contracts/ts/src/index.ts";
 import { bigFiles, DataWay, lookNow, MIB, noise, waitForLine, writeOld } from "../src/big-files.ts";
 import type { Laptop } from "../src/instances.ts";
+import { runs, takesJobs } from "../src/job.ts";
 import { harnessEnv } from "../src/paths.ts";
 import { CONFLICT_COPY, sha256, step } from "../src/scenario.ts";
 import { startStack } from "../src/stack.ts";
@@ -105,8 +106,8 @@ describe.skipIf(!on)("big files and the hub's room", () => {
   it("with a server beside them each file comes once, through the hub", async () => {
     const { s, first, runner, phone, spaceId, machineId, server } = parts();
     new DataWay(first, machineId, runner); // there is a straight way, and nothing needs it
-    await phone.machineAction("start", {}, [200, 202, 409]);
-    await phone.createSession(spaceId, "fake:echo ready", PROJECT, undefined, machineId);
+    await takesJobs(s, PROJECT);
+    await runs(first, PROJECT, "echo ready"); // the owner picks the server for this project (data-moves.md §3.2)
     await arrives("the server", server, "clip.mov", clip);
     const more = noise("more", 3 * MIB);
     put(first, "more.safetensors", more);

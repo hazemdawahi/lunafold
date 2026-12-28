@@ -2,9 +2,9 @@
 // for its provider. The provider's tool (`aws`, `hcloud`) is app/cmd/fake-cloud, first on the daemon's PATH; the helper on
 // the host, which switches the server off, and AWS's own address for the start key are here. "Off" ends every process of
 // the runner. "On" starts it again with another boot id, as another boot of the same disk. Nothing leaves this computer.
-import { execFile, execFileSync } from "node:child_process";
+import { execFile, execFileSync, spawnSync } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, rmdirSync, statSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, rmdirSync, statSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import { join } from "node:path";
 import { promisify } from "node:util";
@@ -76,14 +76,25 @@ export async function buildFakeCloud(binDir: string): Promise<string> {
 }
 
 /**
- * Every process group below a process, its own first. Agents run in groups of their own. A job's keeper (jobs.md §4) is
- * below nobody: `jobs` are the ids of those that can run there.
+ * The keepers of the jobs of a server with this data folder (jobs.md §4). They are below nobody on a Mac, where `ps` does not
+ * show the id of their job either: each one holds the file `alive` of its job.
  */
-function groupsBelow(root: number, jobs: string[] = []): number[] {
+function keepersIn(data: string, lines: string[][]): number[] {
+  const dir = join(data, "jobs", "luna");
+  const jobs = existsSync(dir) ? readdirSync(dir).filter((n) => n.startsWith("job_")) : [];
+  if (process.platform !== "darwin") return lines.filter((l) => l.includes("__keep") && jobs.some((j) => l.includes(j))).map((l) => Number(l[0]));
+  if (jobs.length === 0) return [];
+  const held = spawnSync("/usr/sbin/lsof", ["-t", ...jobs.map((j) => join(dir, j, "alive"))], { encoding: "utf8" });
+  if (held.error) throw held.error;
+  return held.stdout.split("\n").filter((l) => l !== "").map(Number);
+}
+
+/** Every process group below a process, its own first, and those of the jobs in the data folder. Agents run in groups of their own. */
+function groupsBelow(root: number, data?: string): number[] {
   const table = execFileSync("/bin/ps", ["-A", "-o", "pid=,ppid=,pgid=,command="], { encoding: "utf8", maxBuffer: 32 * 1024 * 1024 });
   const lines = table.trim().split("\n").map((l) => l.trim().split(/\s+/));
   const rows = lines.map((l) => l.slice(0, 3).map(Number) as [number, number, number]);
-  const pids = new Set([root, ...lines.filter((l) => l.includes("__keep") && jobs.some((j) => l.includes(j))).map((l) => Number(l[0]))]);
+  const pids = new Set([root, ...(data === undefined ? [] : keepersIn(data, lines))]);
   for (let before = 0; before !== pids.size; ) {
     before = pids.size;
     for (const [pid, parent] of rows) if (pids.has(parent)) pids.add(pid);
@@ -101,16 +112,16 @@ function killGroups(groups: number[]): void {
   }
 }
 
-/** The end of a server's system: the runner has `graceMs`, as Docker gives it, then nothing of it is left, no job either. */
-export async function endServer(p: ManagedProcess, graceMs: number, jobs?: string[]): Promise<void> {
-  const groups = p.pid === undefined || !p.running ? [] : groupsBelow(p.pid, jobs);
+/** The end of a server's system: the runner has `graceMs`, as Docker gives it, then nothing of it is left, no job in `data` either. */
+export async function endServer(p: ManagedProcess, graceMs: number, data?: string): Promise<void> {
+  const groups = p.pid === undefined || !p.running ? [] : groupsBelow(p.pid, data);
   await p.stop({ graceMs, group: true });
   killGroups(groups);
 }
 
 /** The same at once, as when its power goes. The process hears nothing before. */
-export function killServer(p: ManagedProcess | null, jobs?: string[]): void {
-  if (p?.pid !== undefined && p.running) killGroups(groupsBelow(p.pid, jobs));
+export function killServer(p: ManagedProcess | null, data?: string): void {
+  if (p?.pid !== undefined && p.running) killGroups(groupsBelow(p.pid, data));
 }
 
 export class StandInServer {
@@ -218,22 +229,22 @@ export class StandInServer {
     this.cut = true; // the loop leaves the server alone meanwhile
     this.note("power cut");
     this.powered = false;
-    killServer(this.process);
+    killServer(this.process, this.runner.data);
     await this.down();
     await this.change((c) => (c.state = this.words.off));
     this.cut = false;
   }
 
-  /** The runner dies and Docker starts it again: the same boot of the same server. */
+  /** The runner dies, its container ends with all that runs in it, and Docker starts it again: the same boot of the same server. */
   crashRunner(): void {
-    killServer(this.process);
+    killServer(this.process, this.runner.data);
   }
 
   /** The same server, added again after it was removed: a new device, on a folder of its own (`token` from an enrollment). */
   async addAgain(token: string): Promise<void> {
     rmSync(join(this.runner.data, "state"), { recursive: true, force: true });
     this.runner.o.machineToken = token;
-    killServer(this.process);
+    killServer(this.process, this.runner.data);
     await sleep(500);
   }
 
@@ -441,7 +452,7 @@ export class StandInServer {
   private async down(): Promise<void> {
     const p = this.process;
     if (p === null) return;
-    await endServer(p, 10_000);
+    await endServer(p, 10_000, this.runner.data);
     this.process = null;
   }
 }

@@ -35,6 +35,7 @@ type hub struct {
 	first   func()                    // runs once, before the next PutValuesFile
 	asked   func()                    // runs whenever a machine asks
 	mine    contract.MyValuesResponse // Asks and Waiting of the answer to a machine
+	lists   []map[string][]string     // what each question had with it
 	again   map[contract.ValuesFileRef]int64
 	edited  map[contract.ValuesFileRef]int64 // of the names
 	now     func() time.Time
@@ -370,10 +371,11 @@ func (h from) covered(p contract.ValuesProject) bool {
 	})
 }
 
-func (h from) MyValues(context.Context) (contract.MyValuesResponse, error) {
+func (h from) MyValues(_ context.Context, lists map[string][]string) (contract.MyValuesResponse, error) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	h.asks++
+	h.lists = append(h.lists, lists)
 	if h.asked != nil {
 		h.asked()
 	}

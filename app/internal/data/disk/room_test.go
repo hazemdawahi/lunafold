@@ -104,6 +104,29 @@ func TestTheLedgerCountsEveryPromise(t *testing.T) {
 	disk.check(t, 0)
 }
 
+// Somebody frees or takes room while Lunafold looks: what is promised comes from the promises alone, and is never below zero.
+func TestRoomThatChangesWhileItLooks(t *testing.T) {
+	src, d := newDevice(t, "lap-a", laptop, 0), newDevice(t, "lap-b", laptop, 0)
+	src.write("a.bin", noise(1, 8*mib))
+	a := src.settle("a.bin", 1)
+	for _, promised := range []int64{0, 4 * mib} { // the second half of a.bin
+		for _, step := range []int64{mib, -mib} {
+			free := int64(50 * mib)
+			d.s.o.Disk = func(string) (int64, int64, error) { free += step; return free, small, nil }
+			want := Room{Free: 50*mib + step, Total: small, Promised: promised, Reserve: 15 * mib}
+			if r, err := d.s.Room(spaceID); err != nil || r != want {
+				t.Errorf("%d MiB more at each look: room %+v, %v, not %+v", step/mib, r, err, want)
+			}
+		}
+		if promised == 0 {
+			d.s.o.Disk = nil
+			if came, err := d.pull(src, a, 1); !errors.Is(err, errCut) || len(came) != 1 {
+				t.Fatal(came, err)
+			}
+		}
+	}
+}
+
 // Two file systems can take their room from one disk: on a server /Users is a volume, and /work is in the container's own file
 // system. What is promised on one counts on the other, and the trash of one gives way for the other.
 func TestTwoFileSystemsOnOneDisk(t *testing.T) {

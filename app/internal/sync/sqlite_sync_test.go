@@ -1215,8 +1215,8 @@ func TestDBLeftOutAsAWhole(t *testing.T) {
 		b.holdsDB(db, "1", "2")
 		a.keepsDB(db)
 		a.write(".gitignore", "*.sqlite\n*.log\n") // the line goes again: what was written meanwhile is a copy
-		for range 3 {
-			a.flush()
+		for end := time.Now().Add(10 * time.Second); len(a.conflictCopies("", db)) == 0 && time.Now().Before(end); {
+			a.flush() // the older line counts until the file stood still
 		}
 		a.holdsDB(db, "1", "2")
 		copies := a.conflictCopies("", db)

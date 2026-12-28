@@ -14,8 +14,9 @@ const off = <W extends World>(w: W): W => {
 const nobody = (w: World) => void (w.router.onSetupCode = () => undefined);
 const scene = (name: string, run: (t: Terminal) => Promise<unknown>) => saved(`off-${name}`, (t) => run(off(t)));
 
-/** No agent was started, asked or installed, here or on a server, and the hooks are there all the same. */
+/** The hub got no sessions of our own, no agent was started, asked or installed, here or on a server, and the hooks are there all the same. */
 function quiet(w: World): void {
+  expect(w.worker().config.vars).not.toHaveProperty("LUNAFOLD_SESSIONS");
   expect(w.exec.ran.filter(({ cmd }) => /claude|codex/.test(cmd))).toEqual([]);
   expect([w.npmRuns, w.agentLogins, [...w.fs.files.keys()].filter((f) => f.startsWith(ACP_DIR))]).toEqual([[], [], []]);
   expect(w.prompt.asked).toEqual([]);
@@ -217,6 +218,16 @@ describe("an own server that init looks after", () => {
     expect(w.state()).not.toHaveProperty("credential");
     expect(w.state().own).not.toHaveProperty("signIn");
     expect(w.output()).not.toMatch(/Claude(?! Code)/);
+  });
+
+  it("is taken away with commands that it knows: none is about an agent", async () => {
+    const w = off(sam());
+    await w.init(["--own-host", "box"]);
+    w.out.length = 0;
+    w.prompt.on(/^Remove /, true);
+    await w.uninstall();
+    expect(w.output()).toContain("  on the Linux machine, stop and remove the container:");
+    expect(w.output()).not.toMatch(/agent logout|sign out of|a sign-in/);
   });
 });
 

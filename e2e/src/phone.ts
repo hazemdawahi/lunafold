@@ -5,7 +5,7 @@ import type { DeviceSync } from "../../contracts/ts/src/index.ts";
 import type { JoinDoorResponse, JoinRequest } from "../../contracts/ts/src/join.ts";
 import type { MachinePower, PowerStopRequest } from "../../contracts/ts/src/power.ts";
 import type { ValuesProject, ValuesView, ValuesYes } from "../../contracts/ts/src/values.ts";
-import { HttpError, idempotencyKey, requestJson, type JsonResponse } from "./http.ts";
+import { ANSWER_MS, HttpError, idempotencyKey, requestJson, type JsonResponse } from "./http.ts";
 import { SoftAuthenticator, type CreationOptionsJSON, type RequestOptionsJSON } from "./webauthn.ts";
 
 export const SESSION_COOKIE = "__Host-lf_session";
@@ -59,6 +59,8 @@ export interface SessionSummary {
   where: "laptop" | "cloud" | "none";
   runnerDeviceId: string | null;
   lastHolderDeviceId: string | null;
+  /** Who has the session now, null when nobody has. */
+  lease?: unknown;
   epoch: number;
   lastSeq: number;
   queueLength: number;
@@ -539,7 +541,7 @@ export class Phone {
   }
 
   /** GET /v1/ns/{ns}/file (files-api.md §9.1), the whole file within `timeoutMs`. */
-  async download(ns: string, path: string, timeoutMs = 30_000): Promise<Buffer> {
+  async download(ns: string, path: string, timeoutMs = ANSWER_MS): Promise<Buffer> {
     const headers: Record<string, string> = { origin: this.origin, "user-agent": this.userAgent };
     if (this.cookie !== null) headers.cookie = `${SESSION_COOKIE}=${this.cookie}`;
     const res = await fetch(`${this.url}/v1/ns/${ns}/file?path=${encodeURIComponent(path)}`, { headers, signal: AbortSignal.timeout(timeoutMs) });

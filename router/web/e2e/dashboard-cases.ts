@@ -44,9 +44,9 @@ export async function allIsWell(page: Page, mock: MockClient): Promise<void> {
   await expect(screen(page).getByRole("heading")).toHaveText(["My workspace", "Projects", "Machines"]);
   await expect(asks(page)).toHaveCount(0);
   await expect(part(page, "Projects")).toContainText("Open with any tool");
-  // A hub that does not say which servers a project is on: the server has the whole folder.
-  const everywhere = "All computers + gpu-box";
-  expect(await places(page)).toEqual({ "ml-training": everywhere, backend: everywhere, dashboard: everywhere, website: everywhere });
+  // Every computer has all of them, and the server has the two that ran there.
+  const [everywhere, there] = ["All computers", "All computers + gpu-box"];
+  expect(await places(page)).toEqual({ "ml-training": there, backend: there, dashboard: everywhere, website: everywhere });
   await expect(rows(page).getByRole("link")).toHaveText(["ml-training", "backend", "dashboard", "website"]);
   await expect(machines(page).getByRole("link")).toHaveText(["MacBook Air", "My PC", "gpu-box"]);
   await expect(machines(page).locator('[data-slot="machine-word"]')).toHaveText(["On", "On", "On"]);

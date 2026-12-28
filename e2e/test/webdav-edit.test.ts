@@ -6,6 +6,7 @@ import { dirname, join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { harnessEnv } from "../src/paths.ts";
 import { expectNothingToResolve, localTree, routerTree, sha256, step, treeString, waitForSameFiles } from "../src/scenario.ts";
+import { brings } from "../src/server-holds.ts";
 import { startStack } from "../src/stack.ts";
 import { scenarioGate, useStack } from "../src/use-stack.ts";
 import { waitFor } from "../src/wait.ts";
@@ -47,6 +48,8 @@ describe.skipIf(gate.binaries === null)("WebDAV edit from the phone lands on bot
         timeoutMs: 60_000,
       });
     });
+
+    await step("a first command in the linked folder: from now on the server has everything", "server-projects.md §2", () => brings(laptop, ""));
 
     const laptopText = "written on the laptop\n";
     await step("a file the laptop writes reaches the router and the machine", "A1 sync on the laptop (upload) and the machine (materialize)", async () => {

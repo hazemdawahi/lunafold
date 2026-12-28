@@ -1,8 +1,7 @@
-// Big-file helpers for chaos/files.test.ts: proven points inside an upload or a download, the cuts (SIGSTOP, SIGKILL)
-// and the restarts on the same HOME / LUNAFOLD_DATA.
+// Big-file helpers for chaos/files.test.ts: proven points inside an upload or a download, and a cut one.
 import { closeSync, openSync } from "node:fs";
 import { waitFor } from "../../src/wait.ts";
-import { type Chunk, entryAt, local, machineOnline, missingBlobs, tempFiles, type World } from "./files-world.ts";
+import { type Chunk, entryAt, local, missingBlobs, type Side, tempFiles, type World } from "./files-world.ts";
 
 export const MiB = 1024 * 1024;
 
@@ -25,14 +24,14 @@ export async function uploadInFlight(w: World, path: string, chunks: Chunk[], ti
   );
 }
 
-/** Waits until the machine writes a download into a temp file (state.md §5.4) while `path` is not there yet. */
-export async function downloadInFlight(w: World, path: string, timeoutMs = 90_000): Promise<{ path: string; size: number }> {
+/** Waits until `side` writes a download into a temp file (state.md §5.4) while `path` is not there yet. */
+export async function downloadInFlight(side: Side, path: string, timeoutMs = 90_000): Promise<{ path: string; size: number }> {
   return waitFor(
-    `the machine writes ${path} into a temp file`,
+    `the ${side.on} writes ${path} into a temp file`,
     async (seen) => {
-      const t = tempFiles(w.machineRoot).filter((x) => x.size > 0);
+      const t = tempFiles(side.root).filter((x) => x.size > 0);
       seen.value = t;
-      if (t.length === 0 && localExists(w.machineRoot, path)) throw new Error(`${path} was downloaded before it was seen in flight`);
+      if (t.length === 0 && localExists(side.root, path)) throw new Error(`${path} was downloaded before it was seen in flight`);
       return t[0];
     },
     { timeoutMs, intervalMs: 10 },
@@ -46,21 +45,6 @@ function localExists(root: string, rel: string): boolean {
   } catch {
     return false;
   }
-}
-
-
-/** After the runner died: waits for the router to see the machine stopped, then starts it again and waits for it. */
-export async function machineAgain(w: World): Promise<void> {
-  await waitFor(
-    "the router sees the machine stopped",
-    async (seen) => {
-      const m = await w.phone.machine();
-      seen.value = m.state;
-      return m.state === "stopped" || m.state === "failed" ? true : undefined;
-    },
-    { timeoutMs: 90_000, intervalMs: 250 },
-  );
-  await machineOnline(w);
 }
 
 /** A body that sends `head` and then stops until `cut` is called, which makes the request fail mid-body. */

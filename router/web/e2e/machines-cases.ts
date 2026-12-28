@@ -409,7 +409,7 @@ export async function noticesAtTheirPlace(page: Page, mock: MockClient): Promise
   await mock.warnings();
   await openSignedIn(page, mock, "/#/machines");
   await expect(serverRow(page).locator('[data-slot="warning"]')).toHaveCount(1);
-  await expect(serverRow(page)).toContainText("Git is busy in shop, so its changes wait. And 7 more.");
+  await expect(serverRow(page)).toContainText("Git is busy in shop, so its changes wait. And 8 more.");
   // A file that is only there is no notice of the list: its line is among the files, on the machine's page and its project's.
   await expect(serverRow(page)).not.toContainText("a:b.txt");
   await expect(machineRow(page, "Studio MacBook")).toContainText("Lunafold runs twice on Studio MacBook.");
@@ -422,7 +422,7 @@ export async function noticesAtTheirPlace(page: Page, mock: MockClient): Promise
   const machine = page.locator('[data-slot="machine-page"]');
   const tools = machine.locator('[data-slot="machine-agents"] [data-slot="warning"]');
   await expect(tools).toHaveCount(9);
-  await expect(machine.locator('[data-slot="warning"]')).toHaveCount(8 + 9);
+  await expect(machine.locator('[data-slot="warning"]')).toHaveCount(9 + 9);
   await expect(machine.locator('[data-slot="lone-file"]')).toHaveCount(1);
   await noCode();
   await noSidewaysScroll(page);

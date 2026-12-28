@@ -1450,6 +1450,17 @@ func TestTypedResumeInALongRunningClaude(t *testing.T) {
 	}
 }
 
+// Somebody can put this computer's clock right between a conversation that comes and a window that opens. So the start of a
+// window has Go's own clock in it, as the time has at which the conversation came: they compare by what passed in between.
+func TestTypedWindowBeginsByGosOwnClock(t *testing.T) {
+	h := newHookRig(t).h
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if at := h.openedLocked(int64(os.Getpid())); at.IsZero() || at == at.Round(0) {
+		t.Fatalf("a window began at %v, by the wall clock alone", at)
+	}
+}
+
 // A break that no sleep made: its first prompt waits a second at most for the connection, and the ones after it for nothing.
 func TestTypedPromptInATunnel(t *testing.T) {
 	hub := newTypedHub()
@@ -1459,12 +1470,18 @@ func TestTypedPromptInATunnel(t *testing.T) {
 	for range 2 {
 		a.offline()
 		hub.pass(3 * time.Second)
-		a.within(t, time.Second, func() {
-			for i := range 5 {
-				a.goes(t, fmt.Sprintf("prompt %d", i))
-				a.answer(t, "ok")
-			}
-		})
+		say := func(i int) {
+			a.goes(t, fmt.Sprintf("prompt %d", i))
+			a.answer(t, "ok")
+		}
+		a.within(t, time.Second, func() { say(0) })
+		start := time.Now()
+		for i := range 4 {
+			say(1 + i)
+		}
+		if d := time.Since(start); d >= 4*time.Second { // also a slow computer is quicker than four that wait
+			t.Fatalf("the four prompts after it took %v", d)
+		}
 		a.goes(t, "one more")
 		a.online()
 		a.until(t, "the reply has a lease", func() bool { return hub.answering() == a.id })

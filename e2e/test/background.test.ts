@@ -2,15 +2,16 @@
 // §1.10): one story of two computers and a server from their first start, with the real hub, daemons and runner. Files and
 // typed conversations go between the computers, the server gets the files alone, and nobody starts an agent. The terminals
 // are played (chaos/lib/terminal.ts), and the server and its provider are stand-ins (provider-tools.ts).
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { Terminal } from "../chaos/lib/terminal.ts";
+import { Terminal, transcriptAt } from "../chaos/lib/terminal.ts";
 import { holding } from "../src/holding.ts";
 import type { Laptop } from "../src/instances.ts";
 import { ownServer } from "../src/own-server.ts";
 import { harnessEnv } from "../src/paths.ts";
 import { step } from "../src/scenario.ts";
+import { brings } from "../src/server-holds.ts";
 import { startStack } from "../src/stack.ts";
 import { scenarioGate, useStack } from "../src/use-stack.ts";
 import { sleep, waitFor } from "../src/wait.ts";
@@ -87,16 +88,19 @@ describe.skipIf(gate.binaries === null)("the background service alone", () => {
         seen.value = lease;
         return lease === null ? true : undefined;
       }, { timeoutMs: SYNC_MS }));
+    const there = transcriptAt(second, realpathSync(join(second.spacePath, FOLDER)), one.sid);
+    // With the line that Claude writes as it closes: a copy without it is an older one.
+    const lines = (transcript: string): number => (existsSync(transcript) ? readFileSync(transcript, "utf8").split("\n").length : 0);
+    await step("it is on the second computer", "agentstate upload and materialize", () =>
+      waitFor("the whole conversation", (seen) => {
+        seen.value = [lines(one.transcript), lines(there)];
+        return lines(there) === lines(one.transcript) ? true : undefined;
+      }, { timeoutMs: SYNC_MS }));
+    expect(words(there)).toEqual(FIRST);
+    // Opened now: a window that was open before the file came has not read it (D-1109).
     two = terminal(second, one.sid);
     try {
-      // With the line that Claude writes as it closes: a copy without it is an older one.
-      const lines = (transcript: string): number => (existsSync(transcript) ? readFileSync(transcript, "utf8").split("\n").length : 0);
-      await step("it is on the second computer", "agentstate upload and materialize", () =>
-        waitFor("the whole conversation", (seen) => {
-          seen.value = [lines(one.transcript), lines(two.transcript)];
-          return lines(two.transcript) === lines(one.transcript) ? true : undefined;
-        }, { timeoutMs: SYNC_MS }));
-      expect(words(two.transcript)).toEqual(FIRST);
+      expect(two.transcript).toBe(there);
       await step("it goes on there", "a lease for a typed prompt (stream.md §5.1)", async () => {
         // A terminal that began before the file was put in place hears that it may have read the older one (agents.md §4.1). The first
         // one only told where the file comes, so the owner's own begins now. No person is as fast as this test.
@@ -118,8 +122,9 @@ describe.skipIf(gate.binaries === null)("the background service alone", () => {
     expect((await t.ready()).left).toBeUndefined();
   });
 
-  it("the server holds the files", async () => {
+  it("the server holds the files once a command ran there", async () => {
     const { root, laptop } = t.parts();
+    await brings(laptop, FOLDER);
     // Written after the conversation: with it the server has had its look at all that came before.
     writeFileSync(join(laptop.spacePath, FOLDER, "later.txt"), "after the conversation\n");
     await file("the server has the first computer's file", root, "one.txt", "from the first\n");

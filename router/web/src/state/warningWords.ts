@@ -202,6 +202,11 @@ export const WARNING_WORDS: Record<WarningCode, Say> = {
   trees_not_persistent: () => ({ title: "The server could not keep its files on its own disk", text: "Its next start copies them again." }),
   start_key_failed: ({ on }) => ({ title: `Your phone cannot start ${on} by itself any more`, text: "The key for that does not work. It still starts while one of your computers is on." }),
   values_not_written: ({ d, on }) => ({ title: `The values of ${str(d.path) ?? "an .env file"} are not on ${on}`, text: VALUES_STAY_OUT[str(d.reason) ?? ""] ?? "The disk there may be full. It tries again by itself." }),
+  stays_on_server: ({ d, on }) => {
+    if (d.reason === "no_room") return { title: `${on} has no room for more files beside its projects, so new ones stay there`, text: "Put them into one folder, or into a project." };
+    const until = str(d.from) ? ` Until then, ${str(d.from)} stays as it is in your folder.` : "";
+    return { title: `${on} has its own ${str(d.path) ?? "folder"}`, text: `That name is taken in your folder, so this one stays on ${on}. Give it another name there.${until}` };
+  },
 
   // The machine's page, "Agents and tools".
   config_files_skipped: ({ d }) => ({

@@ -1,11 +1,12 @@
 import { defineConfig } from "vitest/config";
+import { files } from "./src/position.ts";
 
 // The chaos suite (docs/PLAN.md "Chaos test"): fault injection on the real binaries. Kept apart from
 // vitest.config.ts so `npm test` and `make e2e` stay quick; run it with `npm run test:chaos`.
 // Stacks share one port range, so files run one after another, as in the main suite.
 export default defineConfig({
   test: {
-    include: ["chaos/**/*.test.ts", "stress/**/*.test.ts"],
+    include: files("chaos", "stress"),
     pool: "forks",
     fileParallelism: false,
     testTimeout: 300_000,

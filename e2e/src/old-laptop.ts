@@ -68,6 +68,7 @@ export function writes(root: string): Record<string, string> {
   const out: Record<string, string> = {};
   const walk = (dir: string, below: string): void => {
     for (const name of readdirSync(dir).sort()) {
+      if (name.startsWith(".lunafold-tmp-")) continue; // the daemon's own, there for a moment
       const it = lstatSync(join(dir, name));
       if (it.isDirectory()) walk(join(dir, name), `${below}${name}/`);
       else out[`${below}${name}`] = `${it.ino} ${it.mtimeMs} ${it.mode} ${it.size}`;

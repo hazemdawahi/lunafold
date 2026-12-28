@@ -7,7 +7,7 @@ import { CONFLICT_COPY, continueOnMachine } from "../../src/scenario.ts";
 import { scenarioGate } from "../../src/use-stack.ts";
 import { waitFor } from "../../src/wait.ts";
 import { waitTurnEnded, waitTurnStarted } from "../../chaos/lib/network-stack.ts";
-import { EXPIRY_MS, HANDOFF_MS, machineUp, presence, sameUnder, settled, type World } from "../../chaos/lib/power-world.ts";
+import { EXPIRY_MS, HANDOFF_MS, machineUp, presence, sameUnder, settled, type Devices, type World } from "../../chaos/lib/power-world.ts";
 
 export type Side = "laptop" | "cloud";
 
@@ -70,7 +70,7 @@ export async function serverTakesOver(w: World, sid: string): Promise<void> {
 }
 
 /** The server goes off, `change` happens while it is off, and it comes back. */
-export async function restartServer(w: World, change: () => void): Promise<void> {
+export async function restartServer(w: Devices, change: () => void): Promise<void> {
   await w.phone.machineAction("stop", { force: true }, [200, 202, 409]);
   await waitFor("the server is off", async () => ((await w.phone.machine()).state === "stopped" && (await presence(w, w.machineId)) === "offline" ? true : undefined), { timeoutMs: HANDOFF_MS });
   change();
@@ -78,7 +78,7 @@ export async function restartServer(w: World, change: () => void): Promise<void>
 }
 
 /** The laptop, the server and the router hold the same files under `dir`: exactly `files` (paths below it), and no copy. */
-export async function expectFiles(w: World, dir: string, files: string[]): Promise<void> {
+export async function expectFiles(w: Devices, dir: string, files: string[]): Promise<void> {
   const paths = [...(await sameUnder(w, dir)).keys()];
   expect(paths.filter((p) => CONFLICT_COPY.test(p)), "conflict copies").toEqual([]);
   expect(paths.sort()).toEqual(files.map((f) => `${dir}/${f}`).sort());

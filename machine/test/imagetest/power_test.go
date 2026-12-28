@@ -12,13 +12,15 @@ import (
 
 // powerImageDockerfile puts the image under test on a server of Hetzner's that is none: where it runs is what the test
 // says, not the empty hardware tables of a container, and its boot id is the box's own (serverbox/host.sh).
-const powerImageDockerfile = `ARG BASE=lunafold-machine:test
+func powerImageDockerfile() string {
+	return `ARG BASE=lunafold-machine:test
 FROM ${BASE}
 RUN mv /usr/local/bin/lunafold /usr/local/bin/lunafold-real \
  && mkdir -p /opt/lunafold-test/host/sys/class/dmi/id && echo Hetzner > /opt/lunafold-test/host/sys/class/dmi/id/sys_vendor
 COPY --chmod=0755 lunafold /usr/local/bin/lunafold
-ENV LUNAFOLD_TEST_HOOKS=1 LUNAFOLD_TEST_HOST=/opt/lunafold-test/host LUNAFOLD_SESSIONS=on
+ENV LUNAFOLD_TEST_HOOKS=1 LUNAFOLD_TEST_HOST=/opt/lunafold-test/host ` + strings.Join(sessionsEnv(), " ") + `
 `
+}
 
 // comesBack is what the piece found out: whether Docker starts at a boot (contracts/power.md §1.2).
 const powerImageWrapper = `#!/bin/sh
@@ -52,7 +54,8 @@ type machinePower struct {
 // TestOwnServerPower is Stop and Start on a server with a real systemd and a Docker of its own (serverbox, stage host):
 // release 0.1.3 installed it, so it stays on; today's install.sh, as root, puts the helper there, and the same machine can
 // be stopped. Stop on the card ends its programs after a second yes, saves, and the server powers itself off. Its power
-// button is `docker start`: then Docker, the container and the session are back by themselves.
+// button is `docker start`: then Docker, the container and the session are back by themselves. Without sessions of our own a
+// job is the program that a stop ends, and what it wrote last is saved.
 //
 // It runs with the own-server tests (LUNAFOLD_TEST_OWN_SERVER=1), on Docker Desktop.
 func TestOwnServerPower(t *testing.T) {
@@ -86,8 +89,11 @@ func TestOwnServerPower(t *testing.T) {
 		t.Errorf("as release 0.1.3 installed it the machine is %+v with the power %+v, want always on and nothing to press", old, p)
 	}
 	const word = "heliotrope"
-	sid := startSession(t, w.r, "remember "+word+"\nfake:write power/one.md one\nfake:echo done")
-	waitTurnDone(t, w.r, sid)
+	sid := ""
+	if sessionsOn {
+		sid = startSession(t, w.r, "remember "+word+"\nfake:write power/one.md one\nfake:echo done")
+		waitTurnDone(t, w.r, sid)
+	}
 
 	install("deploy/install.sh")
 	if m := w.waitOnline(t); m.DeviceID != old.DeviceID {
@@ -109,7 +115,12 @@ func TestOwnServerPower(t *testing.T) {
 	}
 
 	// A program that the agent left behind, and a file of the last moment.
-	w.prompt(t, sid, "fake:run (setsid sleep 4321 > /dev/null 2>&1 &)\nfake:write power/last.md last\nfake:echo done", 2)
+	if sessionsOn {
+		w.prompt(t, sid, "fake:run (setsid sleep 4321 > /dev/null 2>&1 &)\nfake:write power/last.md last\nfake:echo done", 2)
+	} else {
+		// The job itself writes the file of the last moment, once the stop tells it to end.
+		begins(t, w.r, `sleep 4321 & trap 'mkdir -p power; printf last > power/last.md; exit' TERM; wait`)
+	}
 	if status, body := w.stop(t, false); status >= 300 && status != 409 {
 		t.Fatalf("a stop with a program that runs answered %d %s", status, body)
 	}
@@ -137,6 +148,11 @@ func TestOwnServerPower(t *testing.T) {
 	}
 	if got := w.runnerFile(t, "cat "+laptopSpace+"/power/last.md"); got != "last" {
 		t.Errorf("after the start power/last.md holds %q", got)
+	}
+	if !sessionsOn {
+		writes(t, w.r, "power/after.md", "after")
+		w.noAgent(t, "after the server was off")
+		return
 	}
 	w.prompt(t, sid, "fake:context", 3)
 	poll(t, "the agent to say what the session was about", 30*time.Second, func() (bool, error) {
@@ -166,7 +182,7 @@ func (w *serverWorld) powerImage(t *testing.T) {
 	if err := os.Mkdir(dir, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	for name, text := range map[string]string{"Dockerfile": powerImageDockerfile, "lunafold": powerImageWrapper} {
+	for name, text := range map[string]string{"Dockerfile": powerImageDockerfile(), "lunafold": powerImageWrapper} {
 		if err := os.WriteFile(filepath.Join(dir, name), []byte(text), 0o600); err != nil {
 			t.Fatal(err)
 		}

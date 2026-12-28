@@ -378,6 +378,154 @@ func (e *engine) keepCommit(p, id, device string, at time.Time, n int) error {
 	return nil // someone has gone on with the kept branch
 }
 
+// staysWhole reports whether the delete it of another device, of what r has inside a .git folder, does not count here, because
+// the repository stays (repoStays). Nor does any later one of what the router had in it by then: a delete that comes in
+// several commits, its objects last (state.md §12.2).
+func (e *engine) staysWhole(it applyItem, r *record) bool {
+	g, inner, _ := gitDirOf(it.path)
+	if inner == "" || it.writer == e.deviceID() {
+		return false
+	}
+	stays := e.repoStays(g)
+	if stays && it.seq > e.meta.Stays[g] {
+		if e.meta.Stays == nil {
+			e.meta.Stays = map[string]int64{}
+		}
+		e.meta.Stays[g], e.metaDirty = it.seq, true
+	}
+	at, marked := e.meta.Stays[g]
+	return stays || marked && r.Version <= at
+}
+
+// repoStays reports whether the repository in the .git folder g, which another device deletes now, stays here as a whole
+// (state.md §12.3, D-1133): that device deleted it, or gave it another place, while a branch moved in it that it had not
+// seen. File by file only what changed would stay, a commit without a HEAD and without the ones before it. It looks once in
+// each phase, since somebody can commit while the files of the new name arrive.
+func (e *engine) repoStays(g string) bool {
+	stays, looked := e.gitStays[g]
+	if !looked && (e.goes(joinPath(g, "HEAD")) || e.goes(joinPath(g, "config"))) {
+		e.upRules.reset()
+		if stays = e.refStays(g); !stays {
+			delete(e.meta.Stays, g)
+			e.metaDirty = true
+		}
+	}
+	e.gitStays[g] = stays
+	return stays
+}
+
+// refStays reports whether a file that names commits, or an index with something staged, in dir of a .git folder on this disk
+// stays when the changes that are being applied have gone through: another one than this device synced last, or one that the
+// router still has.
+func (e *engine) refStays(dir string) bool {
+	names := e.dirNames(dir)
+	for _, n := range names {
+		p := joinPath(dir, nfc(n))
+		_, inner, _ := gitDirOf(p)
+		st, err := e.lstatPath(p)
+		switch r := e.recs[p]; {
+		case err != nil || e.upRules.decide(p, st.Kind == kindDir).excluded: // a lock, or what lost to another device before
+		case st.Kind == kindDir:
+			if (n != "objects" || !slices.Contains(names, "HEAD")) && e.refStays(p) {
+				return true
+			}
+		case e.asSynced(p, st, r) && (!r.remote() || e.goes(p)): // the delete has seen it
+		case namesCommit(inner):
+			return true
+		case isIndex(inner):
+			if data, _ := e.fs.readFile(e.localPath(p), maxIndexBytes); indexStaged(data) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// namesCommit reports a file inside .git that says where a branch, a tag, a stash or HEAD is, or was: also one of a linked
+// worktree or of a submodule.
+func namesCommit(inner string) bool {
+	b := baseOf(inner)
+	return b == "HEAD" || b == "packed-refs" || strings.Contains("/"+inner, "/refs/")
+}
+
+// goes reports whether a delete of p, inside a .git, is one of the changes that are being applied, or waits.
+func (e *engine) goes(p string) bool {
+	it, waits := e.deferred[p]
+	return e.gitGoes[p] || waits && it.op == contract.OpDelete
+}
+
+// goWhole ends the delete of the repositories that do not stay (repoStays), so that no half of one is left in the router.
+func (e *engine) goWhole() {
+	for p := range e.gitGoes {
+		if g, _, _ := gitDirOf(p); gitCore(p) && !e.indexLocked(g) && !e.repoStays(g) {
+			e.clearGit(g)
+			for d := g; (d == g || e.recs[d].left()) && e.removeDir(e.localPath(d)) == nil; d = parentOf(d) {
+				e.markDirty(d)
+			}
+		}
+	}
+}
+
+// clearGit takes off this disk what git wrote in dir, in the .git of a deleted repository, meanwhile: its index, in which nothing
+// is staged (refStays) and which waits on every other device for objects that are gone, and what the router has by now. The next
+// scan deletes it there too. Any other file that changed here stays, as everywhere, and so does what never syncs.
+func (e *engine) clearGit(dir string) {
+	for _, n := range e.dirNames(dir) {
+		p, name := joinPath(dir, nfc(n)), joinPath(e.localPath(dir), n)
+		_, inner, _ := gitDirOf(p)
+		_, waits := e.deferred[p]
+		st, err := e.lstatPath(p)
+		switch {
+		case err != nil || waits || e.reviewHeld(p) || e.upRules.decide(p, st.Kind == kindDir).excluded:
+			continue
+		case st.Kind == kindDir:
+			e.clearGit(p)
+			err = e.removeDir(name)
+		case isIndex(inner) || e.recs[p].remote() && e.asSynced(p, st, e.recs[p]):
+			err = e.fs.removeSame(name, st)
+		default:
+			continue
+		}
+		if err == nil {
+			e.markDirty(p)
+		}
+	}
+}
+
+// deletedHere takes the change it of another device in a repository that was deleted here, or got another place, before the
+// router knows of that (state.md §12.3, D-1133). A branch that moved, or something staged, brings all of the repository back.
+// Any other file of git, such as the index that a git status wrote anew, goes with the repository: then its version is noted,
+// and that is all.
+func (e *engine) deletedHere(ctx context.Context, it applyItem) (bool, error) {
+	g, inner, _ := gitDirOf(it.path)
+	head, r := joinPath(g, "HEAD"), e.recs[it.path]
+	if it.entry == nil || !gitMeta(it.path) || it.writer == e.deviceID() || r != nil && r.Version >= it.seq || !e.recs[head].observed() {
+		return false, nil
+	}
+	if st, err := e.lstatPath(head); err != nil || st.Kind != kindNone {
+		return false, nil
+	}
+	work := namesCommit(inner)
+	if isIndex(inner) {
+		var index bytes.Buffer
+		err := e.writeChunks(ctx, &index, it.entry.Chunks)
+		if err != nil && (ctx.Err() != nil || e.retryable(err)) {
+			return false, err
+		}
+		work = err != nil || indexStaged(index.Bytes())
+	}
+	if work {
+		e.restoreTree(g, nil)
+	}
+	if work || !r.observed() {
+		return false, nil
+	}
+	goes := *r
+	goes.setRemote(it.entry)
+	e.setRec(it.path, &goes)
+	return true, nil
+}
+
 // rebasing reports whether git on this device is in the middle of a rebase of the branch at p, in the
 // repository or in a linked worktree. A rebase on another device leaves the same files here; their
 // writer tells the two apart.

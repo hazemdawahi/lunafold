@@ -79,6 +79,7 @@ export function removeDevice(app: App, d: StoredDevice, at: number): void {
     app.adds.endCodesOf(d.deviceId, at);
     endCodesOf(app, d.deviceId);
     app.values.deviceRemoved(d.deviceId);
+    if (d.kind === "machine") for (const { spaceId } of app.files.spaces()) app.projects.serversChanged(spaceId);
     app.computers.removed(d.deviceId);
     tellValuesChanged(app, (o) => o.kind === "laptop"); // values.md §4.3
     app.hub.closeDevice(d.deviceId, 4401, "unauthorized");

@@ -21,7 +21,8 @@ config.md §9 names. WebDAV (`/dav/…`) is in webdav.md.
   `422 idempotency_mismatch`. A key that is a ULID whose time is older than `idempotencyTtlMs` (router clock) →
   `422 idempotency_expired`: the stored record may be gone, so the client rebuilds the request from current state (for
   a commit: re-read the entries, drop changes that are already current, new key). Devices derive ULID time from the
-  router's clock (`welcome.serverTime` offset), not their own.
+  router's clock (`welcome.serverTime`), not their own. What passed since the welcome is the longer of what their wall
+  clock and their monotonic clock say, so a clock that is put right makes no key old (D-1134).
 - **Stalled requests (devices).** A device abandons an HTTP request to the router that waits on the network for
   `offlineAfterMs` without progress (no request body bytes taken by the connection, no response headers, no response
   body bytes while it waits for them), closes the connection the request went out on (on HTTP/2 too, where cancelling
@@ -331,6 +332,10 @@ a computer is on; the reason stands on the server's card), `projects_too_many` (
 as the router keeps, so new ones are not listed, state.md §17.5; details `{spaceId, limitName}`; it goes when one is
 added again). A device's space sync warnings carry `details.spaceId` (equal warnings of two spaces stay apart); an
 agent-state `unsafe_path` carries `details.path`, the device path in tokenized form (state.md §15.1).
+`stays_on_server` (a server): a folder or file that a job wrote beside its project stays there, because its name is taken in
+the owner's folder or the server's list has no room; details `{spaceId, path, reason: "taken"|"no_room", from?}`
+(server-projects.md §4). `from`, only with `taken`: the folder of a project on this server that a job moved there; everywhere
+else it stays where it was. The warning goes when the name is another one or nothing is left there.
 
 ### 3.3 Storage and upload budgets (B1)
 
@@ -488,7 +493,7 @@ The projects of a space (state.md §17). The router finds them; no route makes o
 
 `Project` = `{ "projectId": "prj_…", "spaceId": "spc_…", "root": string ("" = the linked folder itself), "kind":
 "workspace"|"repository"|"worktree"|"folder", "name": string (1–255), "mainProjectId": string|null, "parentProjectId":
-string|null, "state": "present"|"missing", "lastActivityAt": int|null }`.
+string|null, "state": "present"|"missing", "lastActivityAt": int|null, "servers"?: [deviceId] }`.
 
 - `mainProjectId`: a worktree's repository; null for every other kind, and while that repository is not in the list.
 - `parentProjectId`: the innermost project in the list around this one, other than the linked folder itself.
@@ -496,6 +501,8 @@ string|null, "state": "present"|"missing", "lastActivityAt": int|null }`.
   that holds the sessions takes theirs when it is newer.
 - Without sessions of our own (§2.1) a project whose folder is gone is not in the list: it would stay for its sessions,
   and nobody could archive them. Its state and its rows stay as they are.
+- `servers`: the servers that have this project or a part of it (server-projects.md §6), always there for a computer and a
+  page, also when empty; absent in the answer to a server.
 
 | Route | Request | Response |
 |---|---|---|
@@ -546,10 +553,15 @@ What it means is in keep-here.md. `KeptFolder` = `{ "id": "kep_…", "spaceId": 
 
 ### 7.1 Full index (devices)
 
-`GET /v1/ns/{ns}/index?prefix=&cursor=&limit=` → `{ "asOfSeq": int, "entries": [Entry with chunks], "nextCursor":
+`GET /v1/ns/{ns}/index?prefix=&cursor=&limit=&within=` → `{ "asOfSeq": int, "entries": [Entry with chunks], "nextCursor":
 string|null }`, ordered by path (byte order of UTF-8). Pages are not a snapshot: after the last page the device applies
 `changes?since=<asOfSeq of the first page>`; entry versions make re-applying harmless. Used for first sync and after
 `410 feed_expired`.
+
+`within` is a JSON list of paths of the namespace, percent-encoded like any other value: only the entries that belong to
+them come (server-projects.md §1), in the same order and with `prefix` and `cursor` as without it. Absent: everything. `[]`:
+only the rule files directly in the linked folder. `422 invalid_request {field: "within", reason}` when it is no such list.
+The device keeps it under `serverProjectsMaxChars`.
 
 ### 7.2 Directory listing (web page, devices)
 
@@ -579,8 +591,9 @@ may not write the agent `config` class (state.md §13.1).
 
 ### 8.2 Change feed
 
-`GET /v1/ns/{ns}/changes?since=&limit=&compact=0|1` → `{ "head", "changes": [ChangeRecord], "nextSince", "hasMore" }`
-(state.md §6). `410 feed_expired`.
+`GET /v1/ns/{ns}/changes?since=&limit=&compact=0|1&within=` → `{ "head", "changes": [ChangeRecord], "nextSince", "hasMore" }`
+(state.md §6). `410 feed_expired`. `within` is that of §7.1 (server-projects.md §2): with it `changes` can be empty while
+`nextSince` moved on and `hasMore` is true.
 
 ### 8.3 History
 

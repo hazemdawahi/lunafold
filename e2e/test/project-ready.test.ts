@@ -9,6 +9,9 @@
 // power in the wait takes no message along: the computer gets it, once. The computer's folder is the same after it all, byte
 // for byte. And a server that its owner stops in the wait goes off at once: every message is there for its next start.
 //
+// While Lunafold runs no sessions of its own the first command in a project brings what the first session brought, and a start
+// waits where a message waited: for the same yes and the same packages, with the same end when the server goes.
+//
 // Databases are tried on Linux with the real ones: machine/test/projects, and the Go tests of projectenv/services.
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -21,10 +24,13 @@ import { idle, OTHER, OtherAgent } from "../src/other-agent.ts";
 import { ownServer } from "../src/own-server.ts";
 import { harnessEnv } from "../src/paths.ts";
 import type { CanonicalEvent, Phone, SessionSummary, TrustCard } from "../src/phone.ts";
+import { sessionsOn } from "../src/position.ts";
 import { ManagedProcess } from "../src/proc.ts";
 import { eventsOf, findTranscript, localTree, step } from "../src/scenario.ts";
+import { serverIsUp } from "../src/server-holds.ts";
 import { startStack } from "../src/stack.ts";
 import { FAKE_TUI_ENV } from "../src/stubs.ts";
+import { listed, run, runs, takesJobs } from "../src/job.ts";
 import { scenarioGate, useStack } from "../src/use-stack.ts";
 import { waitFor } from "../src/wait.ts";
 
@@ -80,7 +86,7 @@ describe.skipIf(gate.binaries === null)("a server gets a project ready before th
   });
   afterAll(async () => await downloads?.stop());
 
-  it("once for a project, in every way a session comes there, and changes nothing on the computer", async () => {
+  it.runIf(sessionsOn)("once for a project, in every way a session comes there, and changes nothing on the computer", async () => {
     const s = stack();
     const { laptop, runner, phone } = s;
     const from = downloads;
@@ -321,6 +327,110 @@ describe.skipIf(gate.binaries === null)("a server gets a project ready before th
       expect(readFileSync(join(s.logsDir, "runner.log"), "utf8")).not.toContain(SECRET);
     });
   }, 1_200_000);
+
+  it.skipIf(sessionsOn)("once for a project, by the first command there, and changes nothing on the computer", async () => {
+    const s = stack();
+    const { laptop, runner, phone } = s;
+    const from = downloads;
+    if (laptop === null || runner === null || from === null) throw new Error("the stack has no devices");
+    const here = (...p: string[]) => join(laptop.spacePath, ...p);
+    const there = (...p: string[]) => join(runner.spaceRoot(s.space.davName), ...p);
+    const project = (name: string, files: Record<string, string>) => {
+      execFileSync("git", ["init", "-q", "--template=", here(name)]);
+      for (const [path, text] of Object.entries({ ".gitignore": "node_modules/\n.env\nbegan\n", ...files })) writeFileSync(here(name, path), text);
+    };
+    /** The project's own package and Node, as a command finds them. It notes in the project's own folder there that it began. */
+    const uses = (pack: string) => `echo began >> began && node -p "'node ' + process.versions.node + ' says ' + require('${pack}')"`;
+    const began = (name: string): number => (existsSync(there(name, "began")) ? readFileSync(there(name, "began"), "utf8").split("\n").length - 1 : 0);
+    const node = `node ${process.versions.node} says`;
+    /** npm waits for a package that nobody hands out yet. */
+    const installs = () => waitFor("the install waits for its download", () => (from.waiting > 0 ? true : undefined), { timeoutMs: READY_MS });
+
+    await step("projects on the computer", "A1 sync", async () => {
+      project("plain", { "README.md": "plain\n" });
+      project("shop", { ...from.project("tidy", "tidy-one"), ".env": `API_KEY=${SECRET}\n` });
+      for (const name of ["stopped", "power"]) project(name, from.project(`${name}-pack`, `${name}-one`));
+      project("offline", { "README.md": "offline\n" });
+      await waitFor("the values of shop at the hub", async () => ((await phone.values()).files.some((f) => f.root === "shop") ? true : undefined), { timeoutMs: SYNC_MS });
+      await takesJobs(s, "offline/README.md"); // a first command, while there is nothing to install
+      // By itself npm tries for 70 seconds before it gives up, and Lunafold calls it twice. This file never syncs (state.md §10.3).
+      writeFileSync(there("offline/.npmrc"), "fetch-retries=0\n");
+      for (const [path, text] of Object.entries(from.project("offline-pack", "offline-one"))) writeFileSync(here("offline", path), text);
+    });
+    const mine = localTree(laptop.spacePath);
+
+    await step("a project without any known file starts at once", "no item (environment.md §10)", async () => {
+      expect(await runs(laptop, "plain", "echo hello")).toContain("hello");
+      expect(from.asked).toEqual([]);
+    });
+
+    await step("a first start: one yes, and the command finds Node, the package and the value", "the steps env and setup (jobs.md §13.4), projectenv", async () => {
+      from.hold();
+      const first = runs(laptop, "shop", `. ./.env && [ -n "$API_KEY" ] && echo the value is there && ${uses("tidy")}`);
+      first.catch(() => {}); // it is awaited below
+      await listed(laptop, /needs your yes for the \.env values/);
+      expect(from.asked, "nothing before the yes").toEqual([]);
+      await phone.allowValues({ spaceId: s.space.spaceId, root: "shop" }, s.machine.device.deviceId);
+      await installs();
+      expect([readFileSync(there("shop/.env"), "utf8").includes(SECRET), began("shop")], "its value came, and the command waits for the packages").toEqual([true, 0]);
+      from.letGo();
+      const said = await first;
+      expect(said).toContain("the value is there");
+      expect(said).toContain(`${node} tidy-one`);
+      expect(began("shop")).toBe(1);
+    });
+
+    await step("a second command there: no question, nothing fetched", "the runner's memory of a project (environment.md §10.2)", async () => {
+      const before = from.asked.length;
+      expect(await runs(laptop, "shop", uses("tidy"))).toContain(`${node} tidy-one`);
+      expect(from.asked.slice(before)).toEqual([]);
+    });
+
+    await step("a start that is ended while it waits never begins, and the next one has the packages", "job.stop (jobs.md §13.6)", async () => {
+      from.hold();
+      const taken = run(laptop, "stopped", uses("stopped-pack"));
+      await installs();
+      const id = /\((job_\w+)\): getting ready/.exec(await listed(laptop, /getting ready/))![1]!;
+      await laptop.cliOk("jobs", "stop", id);
+      const { code, said } = await taken;
+      expect(code, said).not.toBe(0);
+      expect(began("stopped")).toBe(0);
+      from.letGo();
+      expect(await runs(laptop, "stopped", uses("stopped-pack"))).toContain(`${node} stopped-one`);
+      expect(began("stopped"), "the one that was taken back never began").toBe(1);
+    });
+
+    await step("without a network nothing is started, and the person reads why; with one the next start works", "a step that failed (jobs.md §13.4)", async () => {
+      from.cut(true);
+      const { code, said } = await run(laptop, "offline", uses("offline-pack"));
+      expect(code, said).toBe(1);
+      expect(said).toMatch(/Nothing was started: .*npm/s);
+      expect(began("offline")).toBe(0);
+      from.cut(false);
+      expect(await runs(laptop, "offline", uses("offline-pack"))).toContain(`${node} offline-one`);
+      expect(began("offline")).toBe(1);
+    });
+
+    await step("a server whose program dies in the wait starts the command after it, once", "the note of a start (jobs.md §13.3, §13.6)", async () => {
+      from.hold();
+      const waits = runs(laptop, "power", uses("power-pack"));
+      waits.catch(() => {});
+      await installs();
+      s.provider!.current!.killGroup("SIGKILL");
+      await waitFor("the hub has seen that it is away", async () => ((await phone.machine()).state !== "ready" ? true : undefined), { timeoutMs: SYNC_MS });
+      from.letGo();
+      await takesJobs(s, "power/package.json");
+      expect(await waits).toContain(`${node} power-one`);
+      expect(began("power")).toBe(1);
+    });
+
+    await step("nothing of it is on the computer or at the hub", "node_modules never syncs (state.md)", async () => {
+      expect(localTree(laptop.spacePath)).toEqual(mine);
+      expect(["shop", "stopped", "offline", "power"].filter((name) => existsSync(here(name, "node_modules")))).toEqual([]);
+      expect([...(await phone.tree(s.space.spaceId)).keys()].filter((path) => path.includes("node_modules"))).toEqual([]);
+      expect(readFileSync(join(s.logsDir, "runner.log"), "utf8")).not.toContain(SECRET);
+    });
+  }, 1_200_000);
 });
 
 // The two promises meet: a message waits until its project is ready, and a stop ends no reply and keeps every message.
@@ -334,7 +444,41 @@ describe.skipIf(gate.binaries === null)("a server that the owner stops while it 
   );
   afterAll(async () => await downloads?.stop());
 
-  it("goes off without the packages, and gives every message to its agent once after the next start", async () => {
+  it.skipIf(sessionsOn)("goes off without the packages, and what waited for them never begins later by itself", async () => {
+    const { s, phone, laptop, machineId, root } = t.parts();
+    const from = downloads!;
+    mkdirSync(join(laptop.spacePath, "fresh"));
+    for (const [path, text] of Object.entries({ ".gitignore": "node_modules/\nbegan\n", ...from.project("fresh-pack", "fresh-one") })) writeFileSync(join(laptop.spacePath, "fresh", path), text);
+    await t.ready();
+    await serverIsUp(s); // the command below is the first one there, and brings the project
+    const command = `echo began >> began && node -p "'node ' + process.versions.node + ' says ' + require('fresh-pack')"`;
+    const began = () => (existsSync(join(root, "fresh/began")) ? readFileSync(join(root, "fresh/began"), "utf8") : "");
+
+    from.hold();
+    const waits = run(laptop, "fresh", command);
+    await waitFor("the install waits for its download", () => (from.waiting > 0 ? true : undefined), { timeoutMs: READY_MS });
+    await step("Stop", "a start that waits is no program (power.md §11.5), and ends with the server (jobs.md §13.6)", async () => {
+      const tapped = Date.now();
+      expect((await phone.stopServer(machineId)).body.power).toMatchObject({ state: "stopping" });
+      const off = await t.power("the server is off", (p) => p.state === "off");
+      expect(off.left).toBeUndefined();
+      expect(Date.now() - tapped, "nobody waits for the packages").toBeLessThan(60_000);
+      const { code, said } = await waits;
+      expect(code, said).toBe(1);
+      expect(said).toContain("Nothing was started");
+    });
+    await step("Start", "projectenv after a stop in the middle of an install (environment.md §10.2)", async () => {
+      from.letGo();
+      await phone.stepUp();
+      await phone.startServer(machineId);
+      await t.power("the server is on", (p) => p.state === "on");
+      await takesJobs(s, "fresh/package.json");
+      expect(await runs(laptop, "fresh", command)).toContain(`node ${process.versions.node} says fresh-one`);
+      expect(began(), "the one from before the stop never began").toBe("began\n");
+    });
+  }, 600_000);
+
+  it.runIf(sessionsOn)("goes off without the packages, and gives every message to its agent once after the next start", async () => {
     const { s, phone, laptop, machineId, root } = t.parts();
     const from = downloads!;
     const { trusted, ended, event, waiting } = through(phone);
@@ -395,7 +539,7 @@ describe.skipIf(gate.binaries === null)("a server that the owner stops while it 
     });
   }, 600_000);
 
-  it("goes on with another agent, which does the first message that waited for Claude", async () => {
+  it.runIf(sessionsOn)("goes on with another agent, which does the first message that waited for Claude", async () => {
     const { s, phone, laptop, machineId, root } = t.parts();
     const { trusted, waiting } = through(phone);
     await t.ready();

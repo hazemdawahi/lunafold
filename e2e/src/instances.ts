@@ -9,6 +9,7 @@ import { delimiter, join } from "node:path";
 import type { Binaries } from "./binaries.ts";
 import { ControlClient, type DaemonStatus } from "./control.ts";
 import { homeEnv, MAX_SOCKET_PATH } from "./paths.ts";
+import { switchEnv } from "./position.ts";
 import type { BootstrapResult } from "./phone.ts";
 import type { Npm } from "./npm-stand-in.ts";
 import { ManagedProcess, type SpawnSpec } from "./proc.ts";
@@ -28,7 +29,7 @@ export const LAPTOP_LOGIN = "login-of-the-e2e-laptop";
 /** The agent of a device's sessions: the fake one, or `noAgent` where Lunafold runs no sessions of its own. */
 const agentEnv = (o: { binaries: Binaries; noAgent?: string[] }): Record<string, string> =>
   o.noAgent === undefined
-    ? { LUNAFOLD_ACP_AGENT_COMMAND: JSON.stringify([o.binaries.fakeAgent]), LUNAFOLD_SESSIONS: "on" }
+    ? { LUNAFOLD_ACP_AGENT_COMMAND: JSON.stringify([o.binaries.fakeAgent]), ...switchEnv() }
     : { LUNAFOLD_ACP_AGENT_COMMAND: JSON.stringify(o.noAgent) };
 
 /** agents.claude.acpAdapter (config.md §1): the exact pinned spec the daemon requires. */
@@ -134,6 +135,11 @@ export class Laptop {
   /** Runs one `lunafold` command on this laptop. */
   async cli(...args: string[]): Promise<{ code: number | null; stdout: string; stderr: string }> {
     return runOnce(this.o.binaries.lunafold, args, this.env(), "", this.o.dir);
+  }
+
+  /** The same in another folder than the run's own, such as a project, for up to three minutes. */
+  async cliIn(cwd: string, ...args: string[]): Promise<{ code: number | null; stdout: string; stderr: string }> {
+    return runOnce(this.o.binaries.lunafold, args, this.env(), "", cwd, 180_000);
   }
 
   /** The same as a person types it, in a terminal, which the system's `script` has. All that it prints comes on stdout. */
@@ -317,12 +323,13 @@ export async function runOnce(
   env: Record<string, string>,
   input: string,
   cwd: string,
+  maxMs = 30_000,
 ): Promise<{ code: number | null; stdout: string; stderr: string }> {
   return new Promise((resolve, reject) => {
     const child = spawn(command, args, { env, cwd, stdio: ["pipe", "pipe", "pipe"] });
     let stdout = "";
     let stderr = "";
-    const timer = setTimeout(() => child.kill("SIGKILL"), 30_000);
+    const timer = setTimeout(() => child.kill("SIGKILL"), maxMs);
     child.stdout.on("data", (c: Buffer) => (stdout += c.toString("utf8")));
     child.stderr.on("data", (c: Buffer) => (stderr += c.toString("utf8")));
     child.on("error", reject);

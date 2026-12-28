@@ -217,6 +217,10 @@ meanwhile.
   the file sync brings that version of the entry.
 - With `from` the copy is renamed, and the device says `data.hold`. When the version is at its new path already, the word
   came twice or late. Nothing is renamed then: what is at `from` can be a newer version with the same bytes (D-988).
+- With `from`, on a server whose list of projects has no place for the new path (server-projects.md §4), nothing is written
+  there. The copy goes to the trash as with `deletedAt`, and the device says `drop` for the new path.
+  A version that comes with a transfer, of a project that is not on the list, waits until a job has brought its project:
+  nothing of it is written at its path before that.
 - A copy in use waits, and the device tries again with the waits of §5.4. When it is lost on the way, the next
   connection's `data.hold` shows the old version, and the router sends it again.
 

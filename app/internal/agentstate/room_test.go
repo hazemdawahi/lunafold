@@ -143,6 +143,43 @@ func TestAFullRouterIsAskedNowAndThen(t *testing.T) {
 	}
 }
 
+// The owner makes room, or a file that went makes it: the conversation goes up at once, and not at the end of the wait. So
+// it comes to the other computers with the files, which go up then too.
+func TestRoomEndsTheWait(t *testing.T) {
+	for name, room := range map[string]func(w *world, lap *device){
+		"a larger budget": func(_ *world, lap *device) {
+			router := lap.deps.Router.(*fakes.Router)
+			m, _ := router.Welcome()
+			m.Settings.StorageBudgetBytes += 1 << 30
+			router.SetWelcome(m)
+		},
+		"room that the router tells": func(w *world, _ *device) {
+			free := int64(5_000_000)
+			w.storage.SetRoom(&free, &free)
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			w := newWorld()
+			lap, st := w.fullLaptop(t)
+			none := int64(0)
+			w.storage.SetRoom(&none, &none)
+			st.refuse, st.puts = noRoom, nil
+			lap.appendTranscript(t, reply(t, "a1", "msg_1", lap.space, 2, text("building")))
+			for range 3 {
+				lap.refused(t, contract.CodeInsufficientStorage)
+				w.clock.Advance(time.Second)
+			}
+			if len(st.puts) != 1 {
+				t.Fatalf("%d uploads in three seconds without room", len(st.puts))
+			}
+			st.refuse = nil
+			room(w, lap)
+			lap.run(t)
+			lap.holds(t)
+		})
+	}
+}
+
 // A router whose day is used up says when the next one begins: the device tries again then, however
 // long its own wait has become.
 func TestTheNextDayEndsTheWait(t *testing.T) {

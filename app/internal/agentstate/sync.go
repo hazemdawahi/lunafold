@@ -101,13 +101,16 @@ type Sync struct {
 	pendingDn int64
 	cfgLeft   int64 // files a running config materialization still has to fetch
 	// The router has no room (noteRoom): until roomAt nothing is stored. roomErr is its refusal.
-	roomAt   time.Time
-	roomErr  error
-	spread   time.Duration // daySpread
-	setup    setupWait     // the setup's first copy (hold.go)
-	warnings []contract.Warning
-	wake     chan struct{}
-	stopped  chan struct{} // closed when the loop of Start has ended
+	// roomSeen and roomBudget are the room for this and storageBudgetBytes, both as they were then.
+	roomAt     time.Time
+	roomErr    error
+	roomSeen   int64
+	roomBudget int64
+	spread     time.Duration // daySpread
+	setup      setupWait     // the setup's first copy (hold.go)
+	warnings   []contract.Warning
+	wake       chan struct{}
+	stopped    chan struct{} // closed when the loop of Start has ended
 
 	// syncs are what the router has of the sessions as of the last save, for Registrations; unsent are those whose last flush
 	// did not get work in time (setUnsent).
@@ -140,6 +143,8 @@ type Sync struct {
 	// directory they live under (noteChanged, flushChanged).
 	dirMu       sync.Mutex
 	changedDirs map[string]map[string]struct{}
+	// clearedDirs are the device folders without the temp files of an earlier process (dropTemps, under dirMu).
+	clearedDirs map[string]bool
 
 	// loggedCode and loggedAt are the last failure fail wrote to the log, and when (under mu).
 	loggedCode contract.ErrorCode

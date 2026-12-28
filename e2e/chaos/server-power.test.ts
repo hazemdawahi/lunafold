@@ -1,20 +1,27 @@
 // Chaos: Stop and Start of a server of the owner's own (power.md §10 to §14). The hub, the laptop, the server or the
 // network goes away between every two steps of a stop and of a start. However it goes, the card tells the truth within the
 // limits, and the server is never off with something unsaved that nobody named. The server and AWS are stand-ins
-// (src/provider-tools.ts); its start key is there, so a computer that is gone stops nothing for good.
-import { existsSync, readdirSync } from "node:fs";
+// (src/provider-tools.ts); its start key is there, so a computer that is gone stops nothing for good. What the server does
+// when it is stopped is a command that somebody started there, and what waits for its start is a file; with sessions of our
+// own it is a reply, and a message.
+import { randomBytes } from "node:crypto";
+import { existsSync, readdirSync, readFileSync, renameSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { DEFAULTS, type MachinePower } from "../../contracts/ts/src/index.ts";
+import { DEFAULTS, type MachinePower, type PowerStopRequest } from "../../contracts/ts/src/index.ts";
+import { ended, starts, takesJobs } from "../src/job.ts";
 import { OFF_MS, ownServer } from "../src/own-server.ts";
 import { harnessEnv } from "../src/paths.ts";
+import { sessionsOn } from "../src/position.ts";
 import { agentText, messageCopies, renderMap, step } from "../src/scenario.ts";
+import { onceTheLineIsBack, serverHolds } from "../src/server-holds.ts";
 import { scenarioGate } from "../src/use-stack.ts";
 import { sleep, waitFor } from "../src/wait.ts";
+import { writeAt } from "./lib/files-world.ts";
 import { expectContiguousSeqs, expectNoDuplicateInserts, expectPromptsRanOnce } from "./lib/network-checks.ts";
-import { useNetworkRig } from "./lib/network-stack.ts";
+import { useNetworkRig, type NetworkRig } from "./lib/network-stack.ts";
 import { killLaptop } from "./lib/power-faults.ts";
-import { tickName, ticksPrompt } from "./lib/power-world.ts";
+import { localUnder, routerUnder, tickName, ticksPrompt } from "./lib/power-world.ts";
 import { epochsWithTwoRunners } from "./lib/sessions-checks.ts";
 
 const env = harnessEnv();
@@ -25,10 +32,9 @@ const TICKS = 6;
 
 if (gate.binaries === null) it.skip(`stop and start under chaos wait for: ${gate.missing.join("; ")}`, () => {});
 
-describe.skipIf(gate.binaries === null)("chaos: a server is stopped and started", () => {
-  const rig = useNetworkRig(env, gate.binaries!, { ownServer: { provider: "aws" } });
+/** What both groups do with the server of their stack. */
+function stopsAndStarts(rig: () => NetworkRig) {
   const t = ownServer(() => rig().stack);
-
   const settled = (p: MachinePower) => p.state !== "stopping" && p.state !== "starting";
   /** Start, with the owner's unlock: the last one is some minutes old by then. */
   async function start(): Promise<void> {
@@ -66,6 +72,13 @@ describe.skipIf(gate.binaries === null)("chaos: a server is stopped and started"
     return p;
   }
 
+  return { t, settled, start, calm, truth };
+}
+
+describe.skipIf(gate.binaries === null)(`chaos: a server is stopped and started while ${sessionsOn ? "a session of ours is" : "a command runs"} there`, () => {
+  const rig = useNetworkRig(env, gate.binaries!, { ownServer: { provider: "aws" } });
+  const { t, settled, start, calm, truth } = stopsAndStarts(rig);
+
   const faults = {
     "the hub": () => t.parts().s.router.restart(),
     "the laptop": async () => {
@@ -87,61 +100,93 @@ describe.skipIf(gate.binaries === null)("chaos: a server is stopped and started"
       runnerProxy.heal();
     },
   };
-  // The points of a stop, and those of the start after it.
-  const steps: { stop: MachinePower["step"]; start: "asked" | "booting" | "back" }[] = [
-    { stop: "reply", start: "asked" },
+  // The points of a stop, and those of the start after it. A command saves its last files while the card says `saving`.
+  const steps: { stop: "reply" | "command" | "saving" | "going_off"; start: "asked" | "booting" | "back" }[] = [
+    { stop: sessionsOn ? "reply" : "command", start: "asked" },
     { stop: "saving", start: "booting" },
     { stop: "going_off", start: "back" },
   ];
+  type Point = (typeof steps)[number]["stop"];
 
-  for (const [who, fault] of Object.entries(faults)) {
-    for (const [i, at] of steps.entries()) {
-      it(`${who} goes in the step ${at.stop} of a stop, and in a start once it is ${at.start}`, async () => {
-        await calm();
-        const { phone, server, machineId, root, laptop } = t.parts();
-        const dir = `srv-${Object.keys(faults).indexOf(who)}${i}`;
-        const sid = await t.sessionThere(`fake:write ${dir}/first.md first\nfake:echo first`);
-        const { prompt } = await phone.prompt(sid, ticksPrompt(dir, TICKS, 1_000));
-        await t.turn(sid, prompt.promptId, "turn.started");
-        // On a busy computer the fault can be quicker than the agent: the file that a cut reply has to leave comes first.
-        await waitFor("the reply's first file", () => (existsSync(join(root, dir, tickName(1))) ? true : undefined), { timeoutMs: 30_000 });
-        const began = Date.now();
-        await phone.stopServer(machineId);
-        await t.power(`the step ${at.stop}`, (p) => settled(p) || p.step === at.stop || (at.stop === "saving" && p.step === "going_off"));
-        await step(`chaos: ${who}`, "the case's own fault", fault);
-        let p = await truth("the stop has ended");
-        expect(Date.now() - began, "within the limits").toBeLessThan(STOP_MS + 30_000);
-        if (p.state !== "off") {
-          // It says why it is still on, and one more tap does it.
-          expect(p.result, JSON.stringify(p)).toBeDefined();
-          await t.power("Stop is there again", (x) => x.can.stop);
-          await phone.stopServer(machineId);
-          p = await truth("the second stop has ended");
+  /** What the server does when it is stopped, and what waits for it while it is off. */
+  interface Work {
+    /** What the owner agrees to with his Stop. */
+    yes: PowerStopRequest;
+    /** Returns once the stop is at the point of the case. */
+    reaches(): Promise<void>;
+    /** Something new for the server, which is off. */
+    waits(): Promise<void>;
+    /** After the start: all of it was done once, and is on every side. */
+    whole(): Promise<void>;
+  }
+
+  async function command(dir: string, at: Point, who: string): Promise<Work> {
+    const { s, phone, laptop, root } = t.parts();
+    const there = (name: string): boolean => existsSync(join(root, dir, name));
+    const LAST = 12;
+    writeAt(laptop.spacePath, `${dir}/README.md`, "a project of the server\n");
+    await takesJobs(s, `${dir}/README.md`);
+    const { id } = await onceTheLineIsBack(() => starts(laptop, dir, `echo began >> began.txt; n=0
+      last() { touch asked; sleep 4; i=0; while [ $i -lt ${LAST} ]; do i=$((i+1)); head -c 100000 /dev/urandom > last-$i; done; echo $n > ticks.txt; exit 0; }
+      trap last TERM
+      while :; do printf "tick $((n+1)) of ${dir}" > $(printf t%03d.md $((n+1))); n=$((n+1)); sleep 1; done`));
+    await waitFor("the command's first file", () => (there(tickName(1)) ? true : undefined), { timeoutMs: 30_000 });
+    if (at === "saving") rig().runnerProxy.slow(60_000, "up"); // its last files need 20 s
+    return {
+      yes: { endPrograms: true },
+      async reaches() {
+        if (at === "command") {
+          await waitFor("the command was asked to end", () => (there("asked") ? true : undefined), { timeoutMs: 60_000 });
+          expect((await phone.machine()).power, "it has its time to save").toMatchObject({ state: "stopping", step: "saving" });
+        } else await t.power(`the step ${at}`, (p) => settled(p) || p.step === "going_off" || (at === "saving" && (p.left?.files ?? 0) > 0));
+      },
+      async waits() {
+        writeAt(laptop.spacePath, `${dir}/after.md`, "after");
+        await waitFor("the hub has the file that waits", async () => ((await phone.tree(s.spaceNs)).has(`${dir}/after.md`) ? true : undefined), { timeoutMs: 90_000 });
+      },
+      async whole() {
+        await waitFor("the file that waited is on the server", () => (there("after.md") ? true : undefined), { timeoutMs: 90_000 });
+        if (who === "the server" && at === "command") { // its container took the command along, which had only begun to save
+          expect([there("ticks.txt"), readFileSync(join(root, dir, "began.txt"), "utf8")], "it was cut off, and nobody ran it again").toEqual([false, "began\n"]);
+          await t.allFilesTheSame();
+          expect(await ended(laptop, id), "the computer hears that nobody knows").toContain("cut off, nobody knows whether it finished");
+          return;
         }
-        expect(p, "the server is off").toMatchObject({ state: "off" });
-        expect(server.events.filter((e) => e.at >= began && e.what === "off")).toHaveLength(1);
+        const ticks = Number(readFileSync(join(root, dir, "ticks.txt"), "utf8"));
+        expect(ticks, "what it wrote before it was asked to end").toBeGreaterThan(0);
+        const want = ["began.txt", "ticks.txt", ...Array.from({ length: ticks }, (_, n) => tickName(n + 1)), ...Array.from({ length: LAST }, (_, n) => `last-${n + 1}`)];
+        expect([want.filter((f) => !there(f)), readFileSync(join(root, dir, "began.txt"), "utf8")], "all its files, of one run").toEqual([[], "began\n"]);
+        await t.allFilesTheSame();
+        expect(await ended(laptop, id), "the computer hears how it ended").toContain("stopped");
+      },
+    };
+  }
 
-        // While it is off a message waits, and starts nothing.
-        const waiting = await phone.prompt(sid, `fake:write ${dir}/after.md after\nfake:echo after`);
+  async function reply(dir: string, at: Point, who: string): Promise<Work> {
+    const { phone, machineId, root, laptop } = t.parts();
+    const sid = await t.sessionThere(`fake:write ${dir}/first.md first\nfake:echo first`);
+    const { prompt } = await phone.prompt(sid, ticksPrompt(dir, TICKS, 1_000));
+    await t.turn(sid, prompt.promptId, "turn.started");
+    // On a busy computer the fault can be quicker than the agent: the file that a cut reply has to leave comes first.
+    await waitFor("the reply's first file", () => (existsSync(join(root, dir, tickName(1))) ? true : undefined), { timeoutMs: 30_000 });
+    let waiting = "";
+    return {
+      yes: {},
+      async reaches() {
+        await t.power(`the step ${at}`, (p) => settled(p) || p.step === at || (at === "saving" && p.step === "going_off"));
+      },
+      async waits() {
+        waiting = (await phone.prompt(sid, `fake:write ${dir}/after.md after\nfake:echo after`)).prompt.promptId;
         await t.session(sid, "the message waits", (x) => x.queueLength === 1 && x.runnerDeviceId === null);
-        expect(server.on).toBe(false);
-
-        const ons = server.count("on");
-        await start();
-        if (at.start === "booting") await waitFor("the server starts", () => (server.count("on") > ons ? true : undefined), { timeoutMs: OFF_MS });
-        if (at.start === "back") await t.power("the server is back", (x) => x.state === "on");
-        await step(`chaos: ${who}`, "the case's own fault", fault);
-        const back = await truth("the start has ended");
-        expect(back, "the server is on").toMatchObject({ state: "on" });
-        expect(server.count("on"), "one start").toBe(ons + 1);
-
+      },
+      async whole() {
         await t.session(sid, "both messages have their reply", (x) => x.state === "idle" && x.queueLength === 0 && x.lastHolderDeviceId === machineId, 120_000);
-        await t.turn(sid, waiting.prompt.promptId, "turn.ended");
+        await t.turn(sid, waiting, "turn.ended");
         // A runner that was killed took its agent along: its reply goes on as a continuation, in which the test agent does
         // not write the rest.
-        const reply = await t.turn(sid, prompt.promptId, "turn.ended");
-        const cut = reply.data.stopReason === "lease_lost";
-        expect(cut, "only a killed server cuts a reply").toBe(who === "the server" && at.stop === "reply");
+        const over = await t.turn(sid, prompt.promptId, "turn.ended");
+        const cut = over.data.stopReason === "lease_lost";
+        expect(cut, "only a killed server cuts a reply").toBe(who === "the server" && at === "reply");
         if (cut) expect((await phone.allEvents(sid)).filter((e) => e.type === "turn.started" && e.data.source === "continuation")).toHaveLength(1);
         await waitFor("the files of both replies on the laptop", (seen) => {
           const want = ["first.md", "after.md", ...Array.from({ length: cut ? 1 : TICKS }, (_, n) => tickName(n + 1))];
@@ -154,19 +199,61 @@ describe.skipIf(gate.binaries === null)("chaos: a server is stopped and started"
         const events = await waitFor("both messages in the conversation", async (seen) => {
           const all = await phone.allEvents(sid);
           const rendered = renderMap(all);
-          const missing = [prompt.promptId, waiting.prompt.promptId].filter((id) => messageCopies(rendered, id).length === 0);
+          const missing = [prompt.promptId, waiting].filter((id) => messageCopies(rendered, id).length === 0);
           seen.value = { missing, last: all.at(-1)?.type };
           return missing.length === 0 ? all : undefined;
         }, { timeoutMs: 20_000 });
         expectContiguousSeqs(events);
         expectNoDuplicateInserts(events);
-        expectPromptsRanOnce(events, [prompt.promptId, waiting.prompt.promptId]);
+        expectPromptsRanOnce(events, [prompt.promptId, waiting]);
         expect(epochsWithTwoRunners(events), "one machine at a time").toEqual([]);
+      },
+    };
+  }
+
+  for (const [who, fault] of Object.entries(faults)) {
+    for (const [i, at] of steps.entries()) {
+      it(`${who} goes in the step ${at.stop} of a stop, and in a start once it is ${at.start}`, async () => {
+        await calm();
+        const { s, phone, server, machineId, root } = t.parts();
+        const dir = `srv-${Object.keys(faults).indexOf(who)}${i}`;
+        const work = await (sessionsOn ? reply : command)(dir, at.stop, who);
+        const began = Date.now();
+        await phone.stopServer(machineId, work.yes);
+        await work.reaches();
+        await step(`chaos: ${who}`, "the case's own fault", fault);
+        rig().runnerProxy.heal(); // where its line was slow
+        let p = await truth("the stop has ended");
+        expect(Date.now() - began, "within the limits").toBeLessThan(STOP_MS + 30_000);
+        if (p.state !== "off") {
+          // It says why it is still on, and one more tap does it.
+          expect(p.result, JSON.stringify(p)).toBeDefined();
+          await t.power("Stop is there again", (x) => x.can.stop);
+          await phone.stopServer(machineId, work.yes);
+          p = await truth("the second stop has ended");
+        }
+        expect(p, "the server is off").toMatchObject({ state: "off" });
+        expect(server.events.filter((e) => e.at >= began && e.what === "off")).toHaveLength(1);
+        if (p.left === undefined) expect(await routerUnder(phone, s.spaceNs, dir), "all that the server has is with the hub").toEqual(localUnder(root, dir));
+
+        // While it is off something waits for it, and starts nothing.
+        const ons = server.count("on");
+        await work.waits();
+        expect([server.on, server.count("on")]).toEqual([false, ons]);
+
+        await start();
+        if (at.start === "booting") await waitFor("the server starts", () => (server.count("on") > ons ? true : undefined), { timeoutMs: OFF_MS });
+        if (at.start === "back") await t.power("the server is back", (x) => x.state === "on");
+        await step(`chaos: ${who}`, "the case's own fault", fault);
+        const back = await truth("the start has ended");
+        expect(back, "the server is on").toMatchObject({ state: "on" });
+        expect(server.count("on"), "one start").toBe(ons + 1);
+        await work.whole();
       }, 2 * STOP_MS);
     }
   }
 
-  it("the server dies in the moment after a reply: the phone still gets the end of the conversation (D-987)", async () => {
+  it.runIf(sessionsOn)("the server dies in the moment after a reply: the phone still gets the end of the conversation (D-987)", async () => {
     await calm();
     const { phone, server } = t.parts();
     const sid = await t.sessionThere("fake:echo first");
@@ -191,6 +278,11 @@ describe.skipIf(gate.binaries === null)("chaos: a server is stopped and started"
       await t.ready();
     }
   });
+});
+
+describe.skipIf(gate.binaries === null)("chaos: a server is stopped, by a laptop that falls asleep and with files that the hub does not have", () => {
+  const rig = useNetworkRig(env, gate.binaries!, { ownServer: { provider: "aws" } });
+  const { t, settled, start, calm, truth } = stopsAndStarts(rig);
 
   it("the laptop falls asleep with the order in its hand: nothing begins late there, and the key does it", async () => {
     await calm();
@@ -214,14 +306,16 @@ describe.skipIf(gate.binaries === null)("chaos: a server is stopped and started"
     expect([server.on, server.count("off")], "nothing stops it again").toEqual([true, offs]);
   }, 2 * STOP_MS);
 
-  /** A reply that leaves many files behind a slow line, whose Stop then has to wait for them. */
+  /** Many files that the server has behind a slow line, whose Stop then has to wait for them. */
   async function behind(dir: string, files: number, bytes: number, bytesPerSecond: number): Promise<void> {
-    const { phone, machineId } = t.parts();
-    const sid = await t.sessionThere("fake:echo ready");
+    const { s, phone, laptop, machineId, root } = t.parts();
+    writeAt(laptop.spacePath, `${dir}/README.md`, "a project of the server\n");
+    await serverHolds(s, `${dir}/README.md`);
     rig().runnerProxy.slow(bytesPerSecond, "up");
-    // All at once: one by one they would be up before the reply ends, on a machine that starts programs slowly.
-    const { prompt } = await phone.prompt(sid, `fake:run mkdir -p ${dir} && head -c ${files * bytes} /dev/urandom | split -a 4 -b ${bytes} - ${dir}/file-`);
-    await t.turn(sid, prompt.promptId, "turn.ended", 120_000);
+    // All at once: one by one they would be up before the last one is there.
+    const fresh = join(s.runDir, dir);
+    for (let i = 0; i < files; i++) writeAt(fresh, `file-${String(i).padStart(4, "0")}`, randomBytes(bytes));
+    for (const f of readdirSync(fresh)) renameSync(join(fresh, f), join(root, dir, f));
     await phone.stopServer(machineId);
   }
   const arrived = (dir: string, files: number) =>

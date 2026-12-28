@@ -27,7 +27,7 @@ afterEach(() => rmSync(home, { recursive: true, force: true }));
 
 describe("without --yes", () => {
   it.each([["hub.ts", "--account", "x"], ["sleep.ts"], ["training.ts"], ["phone.ts"]])("%s says what it would do, and does nothing", async (name, ...args) => {
-    const script = new Script(name, args, env());
+    const script = new Script(name, args, { ...env(), LUNAFOLD_SESSIONS: "on" });
     expect(await script.end()).toBe(0);
     expect(script.out).toContain("Nothing was done. To start, add --yes.");
     expect(script.out).not.toMatch(/HOLDS|BROKEN|STOPPED/);
@@ -38,10 +38,18 @@ describe("without --yes", () => {
   });
 });
 
+// As people get Lunafold: what these two are about is a session that Lunafold runs itself.
+it.each([["phone.ts"], ["sleep.ts", "--night"]])("%s ends at once where Lunafold runs no sessions itself", async (name, ...args) => {
+  const script = new Script(name, [...args, "--yes"], env());
+  expect(await script.end()).toBe(2);
+  expect(script.out).toContain("needs a session that Lunafold runs itself, and this Lunafold runs none");
+  expect(readdirSync(folder)).toEqual([]);
+});
+
 describe("the phone", () => {
   // The agent's part: a yes on the phone runs the command.
   const yes = (word: string): void => void execFileSync("sh", [join(folder, "lunafold-phone-test", "answer.sh"), word]);
-  const start = (): Script => new Script("phone.ts", ["--yes", "--no-night", "--quiet", "1"], env());
+  const start = (): Script => new Script("phone.ts", ["--yes", "--no-night", "--quiet", "1"], { ...env(), LUNAFOLD_SESSIONS: "on" });
 
   it("holds when each answer counted once, and removes its folder", async () => {
     const script = start();

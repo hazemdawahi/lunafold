@@ -55,6 +55,9 @@ const (
 	FileSyncDebounceMs           = 2000
 	TranscriptSyncDebounceMs     = 1000
 	FullRescanIntervalS          = 3600
+	WatchLimitedRescanS          = 120
+	SwapLookMs                   = 10
+	ArrivalOrderMaxS             = 60
 	MassDeleteMinFiles           = 50
 	MassDeletePercent            = 30
 	GuardConfirmationTtlDays     = 7
@@ -66,6 +69,7 @@ const (
 	WatcherCatchUpMs             = 1000
 	UnsentNamesWaitMs            = 300
 	GitLockRetryMs               = 2000
+	GitLockStartSlackMs          = 2000
 	GitLockMaxWaitMs             = 600000
 	SessionRecentDays            = 14
 	KeepSessionsDays             = 3650
@@ -161,6 +165,7 @@ const (
 	WebdavQuotaAvailableBytes    = 1099511627776
 	EventPayloadMaxBytes         = 262144
 	EventTextPreviewBytes        = 65536
+	TitleSecretMinBytes          = 4
 	EphemeralEventTtlMs          = 3600000
 	EphemeralFlushIntervalMs     = 100
 	EphemeralBufferMaxEvents     = 2000
@@ -214,6 +219,7 @@ const (
 	ViewerMaxSessionSubscriptions = 64
 	SessionsChangedPageMax        = 200
 	MachineSpaceMaxPercent        = 40
+	ServerProjectsMaxChars        = 8000
 	FlyTokenExpiryHours           = 8760
 	MassDeleteWindowMs            = 600000
 	MassChangeWindowMs            = 600000
@@ -974,6 +980,9 @@ var Defaults = map[string]any{
 	"fileSyncDebounceMs":           int64(FileSyncDebounceMs),
 	"transcriptSyncDebounceMs":     int64(TranscriptSyncDebounceMs),
 	"fullRescanIntervalS":          int64(FullRescanIntervalS),
+	"watchLimitedRescanS":          int64(WatchLimitedRescanS),
+	"swapLookMs":                   int64(SwapLookMs),
+	"arrivalOrderMaxS":             int64(ArrivalOrderMaxS),
 	"massDeleteMinFiles":           int64(MassDeleteMinFiles),
 	"massDeletePercent":            int64(MassDeletePercent),
 	"guardConfirmationTtlDays":     int64(GuardConfirmationTtlDays),
@@ -985,6 +994,7 @@ var Defaults = map[string]any{
 	"watcherCatchUpMs":             int64(WatcherCatchUpMs),
 	"unsentNamesWaitMs":            int64(UnsentNamesWaitMs),
 	"gitLockRetryMs":               int64(GitLockRetryMs),
+	"gitLockStartSlackMs":          int64(GitLockStartSlackMs),
 	"gitLockMaxWaitMs":             int64(GitLockMaxWaitMs),
 	"sessionRecentDays":            int64(SessionRecentDays),
 	"keepSessionsDays":             int64(KeepSessionsDays),
@@ -1080,6 +1090,7 @@ var Defaults = map[string]any{
 	"webdavQuotaAvailableBytes":    int64(WebdavQuotaAvailableBytes),
 	"eventPayloadMaxBytes":         int64(EventPayloadMaxBytes),
 	"eventTextPreviewBytes":        int64(EventTextPreviewBytes),
+	"titleSecretMinBytes":          int64(TitleSecretMinBytes),
 	"ephemeralEventTtlMs":          int64(EphemeralEventTtlMs),
 	"ephemeralFlushIntervalMs":     int64(EphemeralFlushIntervalMs),
 	"ephemeralBufferMaxEvents":     int64(EphemeralBufferMaxEvents),
@@ -1134,6 +1145,7 @@ var Defaults = map[string]any{
 	"viewerMaxSessionSubscriptions": int64(ViewerMaxSessionSubscriptions),
 	"sessionsChangedPageMax":        int64(SessionsChangedPageMax),
 	"machineSpaceMaxPercent":        int64(MachineSpaceMaxPercent),
+	"serverProjectsMaxChars":        int64(ServerProjectsMaxChars),
 	"flyTokenExpiryHours":           int64(FlyTokenExpiryHours),
 	"massDeleteWindowMs":            int64(MassDeleteWindowMs),
 	"massChangeWindowMs":            int64(MassChangeWindowMs),

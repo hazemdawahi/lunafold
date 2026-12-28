@@ -9,7 +9,7 @@ import type { App } from "../src/control/app.ts";
 import type { Control } from "../src/control/control.ts";
 import { setProviderFactory } from "../src/control/provider.ts";
 import { setClock } from "../src/lib/clock.ts";
-import { bootstrap, device, type Deployment, type Peer } from "./helpers/client.ts";
+import { bootstrap, call, device, ok, type Deployment, type Peer } from "./helpers/client.ts";
 
 const clock = { t: Date.now() + 3_600_000 };
 const fake = new FakeMachineProvider("fly", "paid");
@@ -24,6 +24,9 @@ const tickedState = () =>
     app.machine.tick(clock.t);
     return app.machine.state(clock.t);
   });
+
+/** When the machine part wants the next DO alarm. */
+const deadline = () => runInDurableObject(stub(), (instance: Control) => (instance as unknown as { app: App }).app.machine.nextDeadline(clock.t));
 
 beforeAll(async () => {
   setClock(() => clock.t);
@@ -46,8 +49,23 @@ describe("a runner silent past offlineAfterMs, then seen again on the same socke
     // The runner process is stopped (SIGSTOP, a paused VM): no frame for longer than offlineAfterMs.
     clock.t += DEFAULTS.offlineAfterMs + 1_000;
     expect(await tickedState()).toBe("stopped");
-    // It continues: its next frame arrives on the welcomed socket it never lost, and it sends no new hello.
+    // It continues: its next frame arrives on the welcomed socket it never lost, and it sends no new hello. Nothing else
+    // wakes a quiet hub, so that frame has to set the alarm that finds it.
     expect((await peer.request({ type: "lease.renew", leases: [] })).type).toBe("ack");
+    expect(await deadline()).toBeLessThanOrEqual(clock.t + DEFAULTS.presenceCheckIntervalMs);
+    expect(await tickedState()).toBe("ready");
+  });
+
+  it("is ready again also after every start that the owner asked for meanwhile has failed", async () => {
+    const { peer } = await device(dep.machine.token, "machine");
+    peers.push(peer);
+    clock.t += DEFAULTS.offlineAfterMs + 1_000;
+    await ok(call("POST", "/v1/machine/start", { token: dep.admin.token }), 202);
+    while ((await tickedState()) === "starting") clock.t += DEFAULTS.machineStartTimeoutMs;
+    expect(await tickedState()).toBe("failed");
+    expect(await deadline(), "nobody is there, so nobody looks").toBeNull();
+    expect((await peer.request({ type: "lease.renew", leases: [] })).type).toBe("ack");
+    expect(await deadline()).toBeLessThanOrEqual(clock.t + DEFAULTS.presenceCheckIntervalMs);
     expect(await tickedState()).toBe("ready");
   });
 });

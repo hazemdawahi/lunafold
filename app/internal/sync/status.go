@@ -74,6 +74,7 @@ func (e *engine) view() contract.NamespaceSyncStatus {
 	e.touchSync()
 	st := contract.NamespaceSyncStatus{Namespace: e.ns, State: e.st.state, AppliedSeq: e.applied, PendingUploads: e.st.pendingUp,
 		PendingDownloads: e.st.pendingDown, LastError: e.st.lastErr, Waiting: e.st.waiting, LastSyncAt: atOrNil(e.st.lastSyncAt)}
+	st.Projects = e.within()
 	st.OldestPendingAt = atOrNil(min(e.st.oldestUp, e.clock().Now().UnixMilli())) // not in the future of a clock that was set back
 	if e.st.state == contract.SyncPaused {
 		st.PausedReason = contract.SyncPauseReason(e.st.pausedFor)
@@ -544,7 +545,7 @@ func (e *engine) changed(in projects, name string, firsts bool) bool {
 		return false // whatever it is, and nobody opens it to find that out (walk)
 	}
 	st, err := e.fs.lstat(name)
-	if err != nil || st.Kind != kindNone && !st.Kind.syncs() || st.Size > contract.MaxFileBytes && !r.remote() || e.reviewHeld(p) ||
+	if err != nil || st.Kind != kindNone && !st.Kind.syncs() || st.Size > contract.MaxFileBytes && !r.remote() || e.reviewHeld(p) || e.staysOut(p) ||
 		e.blockedBy(p, false) != nil || slices.ContainsFunc(e.pending, func(c change) bool { return c.path == p }) {
 		return false // the last ones wait for a lock or a guard (pendingPaths)
 	}

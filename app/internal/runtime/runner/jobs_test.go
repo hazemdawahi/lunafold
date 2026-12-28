@@ -203,6 +203,26 @@ func TestAStopEndsTheJobs(t *testing.T) {
 	}
 }
 
+// A command that began right before the stop, which no look at the jobs has seen yet, is ended and saved like the others.
+func TestAStopEndsAJobThatHasJustBegun(t *testing.T) {
+	p := newPowerRig(t)
+	s := withJobs(t, p.rig)
+	p.start()
+	eventually(t, "the first look, without a job", func() bool { return lastJobs(p.router) != nil })
+	last := filepath.Join(p.dir, "last.txt")
+	s.start(p.dir, `npm() { trap "echo saved > `+last+`; exit 0" TERM; while :; do sleep 0.1; done; }; npm run train`)
+	p.order(contract.OffOrder{Step: contract.OffSave, LeftOK: contract.LeftAny, EndPrograms: true})
+	if st := p.want(0, contract.OffSave, contract.OffSaved); len(st.Programs) != 0 {
+		t.Errorf("behind the end: %+v", st.Programs)
+	}
+	if j := s.jobs()[0]; j.End == nil || j.End.StoppedBy != contract.JobStopperOwner {
+		t.Errorf("the job: %+v", j)
+	}
+	if _, ok := p.hub.Entry("spc_1", "last.txt"); !ok {
+		t.Error("what the job saved at its end is not with the hub")
+	}
+}
+
 // The router refused this server for good, and the inner process died before its status could say so. The next one finds no
 // token and a code that is over. It says the same, so that the outer process ends the jobs of a server that its owner has
 // removed (machine.md §1.5).

@@ -810,8 +810,10 @@ reply the daemon then sends no event and no live text, only `session.state`.
    while the hub is away, since the newer messages are here. Claude Code reads the file of a session before its list of
    live sessions names it, so newer messages can take the file's place in between: the file has every word, and the window
    shows the text from before. So it is when they were put in place after this `claude` began, and after the last hook
-   that it ran before it opened the session (`/resume`). When the system does not tell when it began, nothing is said.
-   What such a window writes after its message was sent again becomes a session of its own (state.md §13.9).
+   that it ran before it opened the session (`/resume`). They are in place once the file has them, also while a busy disk
+   still takes its time to save them. The time that passed in between counts, not what the wall clock said: one that is
+   put right makes no window old (D-1134). When the system does not tell when it began, nothing is said. What such a
+   window writes after its message was sent again becomes a session of its own (state.md §13.9).
 
 A device that has no connection, a daemon that is down or late, and an error that is not named here all let the prompt
 through: the text decides later, and no word is lost (state.md §13.4, §13.9).

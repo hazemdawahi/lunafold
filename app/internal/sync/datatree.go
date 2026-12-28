@@ -37,6 +37,18 @@ type DataTree struct {
 	// Moved reports whether this very file, by its ID, size and time, was at another path: a program that moves a folder changes no
 	// file in it.
 	Moved func(path string, st contract.DataStat) bool
+	// left is what the last walk left out as no part of the projects here: names by their folder, all as the disk has them. lie are
+	// the files in there, nil until Gone asks for them.
+	left map[string][]string
+	lie  map[fileNumber]bool
+}
+
+// fileNumber is what a file keeps when a program moves it. The device number is none of it: it can change at each start of the
+// computer.
+type fileNumber struct {
+	ino     uint64
+	birthNs int64
+	mounted bool
 }
 
 // DataTreeOptions say where a space's folder is and how its paths compare.
@@ -47,15 +59,27 @@ type DataTreeOptions struct {
 	// CaseInsensitive is the space's flag.
 	CaseInsensitive bool
 	// OwnRule is a laptop's own copy of a rule file that another writer changed (state.md §10.1): ok false when there is none,
-	// data nil when the laptop had no such file. nil: the files on the disk count, as on a machine. A laptop cannot do without:
-	// a rule file that a machine changed would say what leaves it.
+	// data nil when the laptop had no such file. A laptop cannot do without: a rule file that a machine changed would say what
+	// leaves it. On a server it is the text of one that went with its folder (server-projects.md §3). nil: the files on the disk count.
 	OwnRule func(path string) (data []byte, ok bool)
 	// Leaves says which files are data only since the router has no room for them (contract.SyncerData.Leaves). nil: none.
 	Leaves func(path string, size int64) bool
 	// Kept is contract.LocalSpace.Look: each walk takes a new look. Nothing of a folder that is kept on one computer is data, and
 	// of one that is stopping only what was before. nil: none is kept.
 	Kept func() func(rel string, dir bool) contract.KeepState
+	// Elsewhere reports a path that is no part of this server's projects (contract.SyncerData). A walk leaves it out, and a file that
+	// lies there now is not gone. nil: everything is here.
+	Elsewhere func(path string, dir bool) bool
+	// Waits reports a path in a folder that a program took to such a place (contract.SyncerData). A walk leaves out what is there
+	// by now, and no file of it is gone. nil: nothing waits.
+	Waits func(path string) bool
 }
+
+func (o DataTreeOptions) elsewhere(p string, dir bool) bool {
+	return o.Elsewhere != nil && o.Elsewhere(nfc(p), dir)
+}
+
+func (o DataTreeOptions) waits(p string) bool { return o.Waits != nil && o.Waits(nfc(p)) }
 
 // DataEntry is a data file that a walk found.
 type DataEntry struct {
@@ -133,15 +157,19 @@ func (t *DataTree) Empty() bool { return t.empty }
 // Gone reports whether a program removed the file at a space path that was there with the stat was: nothing is there now, or a
 // folder that the file sync does not have (it says itself what it puts at a big file's path). An error means that nobody can
 // say: the path leads through a link, or the folder is on another file system than the file was, so a disk that is no longer
-// mounted takes nothing with it (data.md §4.3).
+// mounted takes nothing with it (data.md §4.3). Or the file lies outside the projects of this server now.
 func (t *DataTree) Gone(p string, was contract.DataStat) (bool, error) {
 	st, err := t.fs.lstat(p)
 	var nd *notDirError
-	if err != nil && !errors.As(err, &nd) {
+	switch {
+	case err != nil && !errors.As(err, &nd):
 		return false, err
-	}
-	if st.Kind != kindNone && (st.Kind != kindDir || t.over[p]) {
+	case t.o.waits(p):
+		return false, errElsewhere
+	case st.Kind != kindNone && (st.Kind != kindDir || t.over[p]) && !t.o.elsewhere(p, false):
 		return false, nil
+	case t.liesElsewhere(was):
+		return false, errElsewhere
 	}
 	for dir := parentOf(p); ; dir = parentOf(dir) {
 		st, err := t.fs.lstat(dir)
@@ -154,6 +182,40 @@ func (t *DataTree) Gone(p string, was contract.DataStat) (bool, error) {
 			return false, errRootMissing
 		}
 		return true, nil
+	}
+}
+
+var errElsewhere = errors.New("sync: the file lies outside the projects of this server")
+
+// liesElsewhere reports whether this very file is in what the last walk left out.
+func (t *DataTree) liesElsewhere(was contract.DataStat) bool {
+	if t.lie == nil {
+		t.lie = map[fileNumber]bool{}
+		for dir, names := range t.left {
+			t.note(dir, names)
+		}
+	}
+	return t.lie[fileNumber{was.Ino, was.BirthNs, was.Mounted}]
+}
+
+// note takes down the files of a folder, and of the folders in it: those with these names, nil for all.
+func (t *DataTree) note(dir string, names []string) {
+	fd, err := t.fs.openDir(dir, false)
+	if err != nil {
+		return
+	}
+	defer closeDir(fd)
+	if names == nil {
+		names, _ = readDirNames(fd)
+	}
+	for _, n := range names {
+		switch f, err := dataFileAt(fd, n, t.dev); {
+		case err != nil:
+		case f.kind == kindDir:
+			t.note(joinPath(dir, n), nil)
+		case f.kind == kindFile:
+			t.lie[fileNumber{f.stat.Ino, f.stat.BirthNs, f.stat.Mounted}] = true
+		}
 	}
 }
 
@@ -179,6 +241,7 @@ func (t *DataTree) Walk(ctx context.Context, known func(path string) bool, fn fu
 	if t.fs.stale() {
 		return errRootMissing
 	}
+	t.left, t.lie = map[string][]string{}, nil
 	w := t.walk(ctx, known, fn)
 	t.over = map[string]bool{}
 	if _, ok, err := w.may(dataDir{}, false); !ok {
@@ -474,9 +537,12 @@ func (w *dataWalk) dir(d dataDir) error {
 			return err
 		}
 		c := d.child(fd, k.name, k.st)
-		if k.st.Kind == kindDir {
+		switch dir := k.st.Kind == kindDir; {
+		case w.t.o.elsewhere(c.nfc, dir), w.t.o.waits(c.nfc):
+			w.t.left[d.name] = append(w.t.left[d.name], k.name)
+		case dir:
 			err = w.sub(d, c, k.name)
-		} else {
+		default:
 			err = w.file(fd, d, c, k.name, k.st)
 		}
 		if err != nil {
@@ -768,8 +834,12 @@ func (w *dataWalk) gitDir(r *dataRepo) (string, bool) {
 	return to, ok && to != "." && validRel(to) == nil
 }
 
-// noObjects reports whether a git folder is one that git init just made.
+// noObjects reports whether a git folder is one that git init just made. One that is still coming from another device has no HEAD: it is
+// written after the objects (git.go).
 func (w *dataWalk) noObjects(dir string) bool {
+	if st, err := w.t.fs.lstat(dir + "/HEAD"); err != nil || st.Kind == kindNone {
+		return false
+	}
 	for _, sub := range []struct {
 		name string
 		want int

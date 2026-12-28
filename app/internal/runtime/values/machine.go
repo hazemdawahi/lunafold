@@ -26,7 +26,7 @@ import (
 
 // MachineAPI is the part of the router that a machine needs (routerapi.Client).
 type MachineAPI interface {
-	MyValues(ctx context.Context) (contract.MyValuesResponse, error)
+	MyValues(ctx context.Context, lists map[string][]string) (contract.MyValuesResponse, error)
 	MyValuesCopy(ctx context.Context, f contract.ValuesFileRef) (contract.MyValuesCopy, error)
 }
 
@@ -37,6 +37,9 @@ type MachineDeps struct {
 	API MachineAPI
 	// Spaces are the folders of the spaces on this machine as they are now.
 	Spaces func() []contract.LocalSpace
+	// Projects are the lists of a machine that has only the projects used on it, by space, as they are now: each question to
+	// the router has them (values.md §6.1). nil, or a nil answer: this machine has everything.
+	Projects func() map[string][]string
 	// Owner owns the files (the agents' user); nil: the process.
 	Owner *contract.FileOwner
 	// DeploymentID and DeviceID are those of the last welcome of an earlier run, "" for none: a machine often learns that
@@ -516,6 +519,15 @@ func (m *Machine) records() (s records, deviceID string, ok bool) {
 	return records{filepath.Join(m.d.Dir, m.deploymentID)}, m.deviceID, deploymentRE.MatchString(m.deploymentID)
 }
 
+// mine asks the router what this machine may have, with the lists of its projects as they are now.
+func (m *Machine) mine(ctx context.Context) (contract.MyValuesResponse, error) {
+	var lists map[string][]string
+	if m.d.Projects != nil {
+		lists = m.d.Projects()
+	}
+	return m.d.API.MyValues(ctx, lists)
+}
+
 // fetch asks the router and takes what is new into the records (values.md §6.1). A file that the answer does not name
 // stays as it is: only what it names as ended goes.
 func (m *Machine) fetch(ctx context.Context, store records, deviceID string, ready bool) error {
@@ -526,7 +538,7 @@ func (m *Machine) fetch(ctx context.Context, store records, deviceID string, rea
 	m.mu.Lock()
 	owners := m.owners
 	m.mu.Unlock()
-	mine, err := m.d.API.MyValues(ctx)
+	mine, err := m.mine(ctx)
 	m.heard(mine, err, ready)
 	if err != nil {
 		return err
@@ -922,7 +934,7 @@ func (m *Machine) take(folder string, r *record) error {
 // out of the files, and the records and the key go (values.md §6.4). Any other answer changes nothing, nor does a router
 // that is away. After an error something is left: the device token must stay, so that the next start goes on.
 func (m *Machine) Removed(ctx context.Context) error {
-	_, err := m.d.API.MyValues(ctx)
+	_, err := m.mine(ctx)
 	var ce *contract.Error
 	if !errors.As(err, &ce) || ce.Code != contract.CodeUnauthorized || ce.Details["reason"] != "revoked" {
 		return nil

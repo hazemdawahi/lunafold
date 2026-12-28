@@ -91,11 +91,13 @@ describe.skipIf(gate.binaries === null)("what the phone says of a computer's fil
 
   it("a file that is too big for every way is named with its size, and everything else is in sync", async () => {
     const { boot, phone } = stack();
-    // Any other file of that size goes as a big file (big-files-room.test.ts). An agent's own never does (data.md §2.1, row 3).
-    const path = "notes/CLAUDE.md";
+    // Almost every file of this size goes the way of big files instead. One of a project's own Lunafold files never does
+    // (data.md §2.1, row 3).
+    const path = "film/.lunafold/video.mov";
     const bytes = DEFAULTS.maxFileBytes + 1;
     const about = async (): Promise<Warning | undefined> =>
       ((await phone.status()) as { warnings: Warning[] }).warnings.find((w) => w.deviceId === boot.laptop.device.deviceId && w.details?.["path"] === path);
+    mkdirSync(join(laptop().spacePath, "film", ".lunafold"), { recursive: true });
     // Made beside the folder, so that no smaller version of it goes up. It is a hole and takes no room on the disk.
     const made = join(laptop().tmpDir, "CLAUDE.md");
     writeFileSync(made, "");

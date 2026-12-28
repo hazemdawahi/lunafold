@@ -16,7 +16,8 @@
     { "$ref": "#/$defs/Redactions" },
     { "$ref": "#/$defs/SkippedFiles" },
     { "$ref": "#/$defs/EncVectors" },
-    { "$ref": "#/$defs/PathRules" }
+    { "$ref": "#/$defs/PathRules" },
+    { "$ref": "#/$defs/WithinCases" }
   ],
   "$defs": {
     "Chunk": {
@@ -472,6 +473,26 @@
       "type": "object",
       "required": ["vectors"],
       "properties": { "vectors": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/EncVector" } } },
+      "unevaluatedProperties": false
+    },
+    "WithinCases": {
+      "description": "which paths belong to a server with a list of projects (server-projects.md §1); examples/state/WithinCases.json is normative",
+      "type": "object",
+      "required": ["cases"],
+      "properties": { "cases": { "type": "array", "minItems": 40, "items": { "$ref": "#/$defs/WithinCase" } } },
+      "unevaluatedProperties": false
+    },
+    "WithinCase": {
+      "type": "object",
+      "required": ["name", "within", "path", "kind", "caseInsensitive", "in"],
+      "properties": {
+        "name": { "type": "string", "minLength": 1 },
+        "within": { "type": "array", "items": { "$ref": "common.json#/$defs/RelPathOrRoot" } },
+        "path": { "$ref": "common.json#/$defs/RelPath" },
+        "kind": { "enum": ["file", "dir", "symlink", "delete"], "description": "delete: a change that does not say what it deletes" },
+        "caseInsensitive": { "type": "boolean", "description": "the flag of the space (state.md §5.3)" },
+        "in": { "type": "boolean" }
+      },
       "unevaluatedProperties": false
     },
     "Redaction": {

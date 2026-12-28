@@ -69,3 +69,21 @@ func TestTitlesLeaveWithoutSecrets(t *testing.T) {
 		t.Errorf("the sender's own title became %q", kept)
 	}
 }
+
+// A title is cut (agents.md §3.5), so its end can be the beginning of a secret.
+func TestATitleCutInASecretLosesItsEnd(t *testing.T) {
+	n, _ := newNode(t, func(c *Config) {
+		c.Secrets, c.Components.Tokenizer = []string{"s3cret-value-1"}, realTokenizer
+	})
+	for title, want := range map[string]string{
+		"Why does s3cret-value-":  "Why does",
+		"Why does s3cr":           "Why does",
+		"Why does s3c":            "Why does s3c", // shorter than titleSecretMinBytes
+		"Why does it take 40 s":   "Why does it take 40 s",
+		"Why does s3cret-value-1": "Why does " + agentstate.SecretToken("s3cret-value-1"),
+	} {
+		if got := n.cleanTitle(title); got != want {
+			t.Errorf("%q became %q, not %q", title, got, want)
+		}
+	}
+}

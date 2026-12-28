@@ -630,6 +630,8 @@ type NamespaceSyncStatus struct {
 	// was connected and level.
 	State      SyncState `json:"state,omitempty"`
 	LastSyncAt *int64    `json:"lastSyncAt,omitempty"`
+	// Projects is a server's list (server-projects.md §1), sorted: nil says that it has everything, empty that it has none.
+	Projects []string `json:"projects,omitzero"`
 	SyncDetails
 }
 

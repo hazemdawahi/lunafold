@@ -219,9 +219,9 @@ func TestSyncFolderDeleteLeavesWhatThisDeviceDoesNotSync(t *testing.T) {
 	if a.exists("pkg/a.txt") {
 		t.Fatal("Alpha kept pkg/a.txt")
 	}
-	// Alpha, which has the file, deletes the folder: once Beta has pulled that, the warning goes.
-	a.remove("pkg")
-	a.flush()
+	// The owner deletes the folder on the web page, for the rule counts on Alpha too (D-708): once Beta has pulled that, the
+	// warning goes.
+	c.commitAs("wss_web", "Web", contract.Change{Op: contract.OpDelete, Path: "pkg", Recursive: new(true), Base: contract.BaseVersion(c.mustEntry("pkg").Version)})
 	c.noEntry("pkg")
 	b.apply()
 	if w, ok := keptWarn(b, "pkg"); ok {

@@ -4,11 +4,12 @@
 //
 // The agent asks the phone for a yes, three times, each time in a bad moment. Every yes runs one small command, and that
 // command writes one line. So the lines say how often each answer counted. How often the phone rang, only you can hear.
+// Only a session that Lunafold runs itself asks a phone: without them the script says so and ends.
 import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
 import { harnessEnv } from "../src/paths.ts";
-import { agreed, ask, awake, linkedFolder, main, ownFolder, say, stayAwake, times, writeResult, type Verdict } from "./lib/common.ts";
+import { agreed, ask, awake, linkedFolder, main, needsOwnSessions, ownFolder, say, stayAwake, times, writeResult, type Verdict } from "./lib/common.ts";
 
 const FOLDER = "lunafold-phone-test";
 const ANSWER = '#!/bin/sh\n# A yes on the phone runs this. It writes one line for each time it runs.\necho "$1 $(date -u +%Y-%m-%dT%H:%M:%SZ) $$" >> "$(dirname "$0")/answers.txt"\n';
@@ -21,6 +22,7 @@ const MOMENTS: { word: string; what: string }[] = [
 
 async function run(): Promise<Verdict> {
   const { values } = parseArgs({ options: { yes: { type: "boolean", default: false }, "no-night": { type: "boolean", default: false }, quiet: { type: "string", default: "120" } } });
+  needsOwnSessions("a question on the phone");
   const moments = values["no-night"] ? MOMENTS.slice(0, 2) : MOMENTS;
   const { path, hub } = linkedFolder();
   const plan = `

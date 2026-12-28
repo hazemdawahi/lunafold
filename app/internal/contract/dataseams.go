@@ -83,6 +83,12 @@ type SyncerData interface {
 	// Leaves reports a file that is data only since the router has no room for it (DataFacts.NoRoom): the last scan of the file
 	// sync decided so for a file of this size. The data layer never decides that by itself.
 	Leaves(spaceID, path string, size int64) bool
+	// Elsewhere reports a path that is no part of this server's projects (server-projects.md §4): what is there stays, and the
+	// data layer says nothing of it. dir: it is a folder. Always false where the device has the whole linked folder.
+	Elsewhere(spaceID, path string, dir bool) bool
+	// Waits reports a path in a folder that a program took out of a project here, to a place that stays out (server-projects.md §4):
+	// nobody may say that a file there changed or went. Always false where the device has the whole linked folder.
+	Waits(spaceID, path string) bool
 	// TakeBack hands over files that are no data any more (Look.Ordinary): the Syncer commits each with fromData, and calls
 	// SyncData.Release once that went through. Until then the data layer keeps them and says no delete of them. Never blocks.
 	TakeBack(spaceID string, paths []string)

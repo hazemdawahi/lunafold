@@ -23,8 +23,11 @@ import type { NewComputer } from "../src/new-computer.ts";
 import { gone, Hub, hubText, installs, lastTouched, newestFirst, saying, startsWithProjects, switches, toldAll } from "../src/new-laptop.ts";
 import { atAnotherPath, makeProjects, makeSetup, put, work, writeSession, type OldSession } from "../src/old-laptop.ts";
 import { harnessEnv } from "../src/paths.ts";
+import { sessionsOn } from "../src/position.ts";
 import { step } from "../src/scenario.ts";
 import { startStack, type Stack } from "../src/stack.ts";
+import { runs, takesJobs } from "../src/job.ts";
+import { sessionAt, talks } from "../src/talk.ts";
 import { scenarioGate, useStack } from "../src/use-stack.ts";
 import { PYTHON, Uv } from "../src/uv-stand-in.ts";
 import { waitFor } from "../src/wait.ts";
@@ -62,8 +65,26 @@ const packed = (c: Laptop, project: string): boolean =>
 /** When its folder of packages was made. */
 const madeAt = (c: Laptop, project: string): number => statSync(join(c.spacePath, project, project === "notes" ? ".venv" : "node_modules")).birthtimeMs;
 
-/** The session goes on there, and its agent's shell finds the project's Node, which this computer has nowhere else. */
+/** What `lunafold back` gives to paste for the shop's Node, in a terminal in that project, and then `command`. */
+async function inTheTerminal(c: NewComputer, command: string): Promise<string> {
+  const lines = (await c.cliOk("back")).split("\n");
+  const at = lines.findIndex((l) => /^For Node [\d.]+ of shop in this window, paste:$/.test(l));
+  expect(at, lines.join("\n")).toBeGreaterThan(-1);
+  return execFileSync("/bin/sh", ["-c", `${lines[at + 1]}\n${command}`], { cwd: join(c.spacePath, "shop"), env: { HOME: c.home, PATH: "/usr/bin:/bin" }, encoding: "utf8" });
+}
+
+/**
+ * The shop's session goes on there, and its agent's shell finds the project's Node, which this computer has nowhere else.
+ * An agent that somebody types in has the PATH of that terminal: the line of `lunafold back` is what brings it there.
+ */
 async function goesOnWithNode(s: Stack, hub: Hub, c: NewComputer, id: string, project: string | null): Promise<void> {
+  if (!sessionsOn) {
+    await hub.goOn(id, c, "shop", "on the new computer");
+    const says = project === null ? "ready" : `' + require('${project}-kit') + '`;
+    const said = await inTheTerminal(c, `node -p "process.versions.node + ' says ${says}'" && command -v node`);
+    expect(said).toContain(`${NODE} says ${project ?? "ready"}\n${c.home}/.lunafold/`);
+    return;
+  }
   const deviceId = c.deviceId as string;
   if ((await s.phone.session(id)).lastHolderDeviceId !== deviceId) expect([200, 202]).toContain((await s.phone.runOn(id, deviceId)).status);
   const says = project === null ? "ready" : `' + require('${project}-kit') + '`;
@@ -147,14 +168,18 @@ describe.skipIf(gate.binaries === null)("a new computer, and the old one is gone
     });
 
     await step("a server changes a project's own part after that", "environment.md §11.3", async () => {
-      await s.phone.web("POST", "/v1/machine/start", {});
+      if (sessionsOn) await s.phone.web("POST", "/v1/machine/start", {});
       const pack = readFileSync(join(old.spacePath, "api", "package.json"), "utf8");
       const changed = JSON.stringify({ ...(JSON.parse(pack) as object), description: "changed on a server" });
-      sessions.push({ ...(sessions[1] as OldSession), id: await hub.start(machineId, "api", `fake:write own.js ${script("by the server")}\nfake:write package.json ${changed}\nfake:echo changed`, "changed") });
+      if (sessionsOn) sessions.push({ ...(sessions[1] as OldSession), id: await hub.start(machineId, "api", `fake:write own.js ${script("by the server")}\nfake:write package.json ${changed}\nfake:echo changed`, "changed") });
+      else {
+        await takesJobs(s, "api/package.json");
+        await runs(old, "api", `printf %s '${script("by the server")}' > own.js && printf %s '${changed}' > package.json`);
+      }
       await waitFor("the old computer has the server's files", () => (readFileSync(join(old.spacePath, "api/package.json"), "utf8").includes("on a server") && readFileSync(join(old.spacePath, "api/own.js"), "utf8").includes("server") ? true : undefined), { timeoutMs: 60_000 });
       await s.phone.machineAction("stop");
     });
-    last = await hub.start(oldId, "shop", "fake:echo hello from the phone", "hello from the phone");
+    last = sessionsOn ? await hub.start(oldId, "shop", "fake:echo hello from the phone", "hello from the phone") : await talks("claude", old, "shop", ["hello from the old computer"]);
     const mine = [{ id: last, project: "shop", more: [] }, ...newestFirst(sessions.slice(0, 6))];
     await hub.hasAll(old, [{ id: last, more: [] }, ...sessions.slice(0, 6)], ["the list"]);
     await toldAll(s, mine);
@@ -201,11 +226,7 @@ describe.skipIf(gate.binaries === null)("a new computer, and the old one is gone
     });
 
     await step("the line for the owner's own terminal works, and no profile has it", "environment.md §11.6", async () => {
-      const lines = (await next.cliOk("back")).split("\n");
-      const at = lines.findIndex((l) => /^For Node [\d.]+ of shop in this window, paste:$/.test(l));
-      expect(at, lines.join("\n")).toBeGreaterThan(-1);
-      const said = execFileSync("/bin/sh", ["-c", `${lines[at + 1]}\nnode --version; command -v node`], { env: { HOME: next.home, PATH: "/usr/bin:/bin" }, encoding: "utf8" });
-      expect(said).toContain(`v${NODE}\n${next.home}/.lunafold/`);
+      expect(await inTheTerminal(next, "node --version; command -v node")).toContain(`v${NODE}\n${next.home}/.lunafold/`);
       const profiles = readdirSync(next.home).filter((n) => /^\.(z|bash|profile)/.test(n)).map((n) => readFileSync(join(next.home, n), "utf8"));
       expect(profiles.filter((text) => text.includes("tools"))).toEqual([]);
     });

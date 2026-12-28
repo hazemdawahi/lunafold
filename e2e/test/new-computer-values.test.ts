@@ -22,8 +22,11 @@ import { put } from "../src/old-laptop.ts";
 import { bringValues, bringWith, letInWithKey, type OpenKey, stepUpWithKey } from "../src/owner-key.ts";
 import { harnessEnv } from "../src/paths.ts";
 import type { Entry } from "../src/phone.ts";
+import { sessionsOn } from "../src/position.ts";
 import { agentText, eventsOf, step } from "../src/scenario.ts";
 import { LAPTOP_NAME, startStack, type Stack, type StackOptions } from "../src/stack.ts";
+import { runs } from "../src/job.ts";
+import { hubConversations, TypedClaude } from "../src/typed.ts";
 import { scenarioGate, useStack } from "../src/use-stack.ts";
 import { allRight, arrive, complete, computerView, countIn, environmentFiles, halfFiles, joinPlain, joinWith, leaks, makeValueProjects, missing, NAME_MARK, namesAtHub, textOf, VALUE_MARK, VALUE_PROJECTS, written } from "../src/values-world.ts";
 import { sleep, waitFor } from "../src/wait.ts";
@@ -127,6 +130,31 @@ describe.skipIf(gate.binaries === null)("the values of six projects on another c
 
   it("the agent there reads them, and the chat does not", async () => {
     const s = stack();
+    if (!sessionsOn) {
+      // Somebody types there, and the agent shows the file. And a command from another computer reads it there.
+      const claude = await TypedClaude.open(second, "shop");
+      session = claude.sid;
+      try {
+        expect(await claude.begins("what is in .env?")).toBeNull();
+        const shown = textOf(join(second.spacePath, "shop/.env"))!;
+        expect(shown, "it has the values in front of it").toContain(VALUE_MARK);
+        await claude.ends(`${shown}\nthe end of the reply`);
+        await claude.exit();
+      } finally {
+        claude.kill();
+      }
+      const chat = await waitFor("the hub has its reply", async () => {
+        const said = (await hubConversations(s.phone, second, "claude")).find((c) => c.sid === session)?.raw;
+        return said?.includes("the end of the reply") ? said : undefined;
+      }, { timeoutMs: SYNC_MS });
+      expect(chat).toContain("PORT=3000");
+      expect(chat).not.toContain(VALUE_MARK);
+      const output = await runs(firstOf(s), "shop", "cat .env && echo the end of the command", NEXT);
+      expect(output).toContain("PORT=3000");
+      expect(output).toContain("the end of the command");
+      expect(output, "and no value is in what another computer reads of it").not.toContain(VALUE_MARK);
+      return;
+    }
     const { requestId } = await s.phone.createSession(s.space.spaceId, "fake:read .env\nfake:quote .env\nfake:echo the end of the reply", "shop", undefined, second.deviceId!);
     session = await waitFor("the session", async (seen) => {
       const r = await s.phone.sessionRequest(requestId);
@@ -291,7 +319,7 @@ describe.skipIf(gate.binaries === null)("the values of six projects on another c
   it("V4: no value and no name of one stands where it may not", async () => {
     const s = stack();
     const viewer = await s.viewer();
-    await viewer.subscribeSession(session);
+    if (sessionsOn) await viewer.subscribeSession(session);
     const token = firstOf(s).deviceToken();
     const transcripts = await waitFor("the conversation at the hub", async () => {
       const { entries } = (await s.phone.bearer<{ entries: Entry[] }>(token, "GET", "/v1/ns/agt_claude/index?limit=1000")).body;
@@ -301,12 +329,14 @@ describe.skipIf(gate.binaries === null)("the values of six projects on another c
     const up = await Promise.all(transcripts.map(async (p) => (await fetch(`${s.phone.url}/v1/ns/agt_claude/file?path=${encodeURIComponent(p)}`, { headers: { authorization: `Bearer ${token}` } })).text()));
     expect(up.join(""), "the conversation is what this looks through").toContain("the end of the reply");
     // An agent that shows a file shows its names: in a chat only the values are left out.
-    expect([up.join(""), JSON.stringify(await s.phone.allEvents(session)), JSON.stringify(viewer.frames), JSON.stringify(await s.phone.values()), ...Object.values(screens)].filter((t) => t.includes(VALUE_MARK))).toEqual([]);
+    expect([up.join(""), sessionsOn ? JSON.stringify(await s.phone.allEvents(session)) : "", JSON.stringify(viewer.frames), JSON.stringify(await s.phone.values()), ...Object.values(screens)].filter((t) => t.includes(VALUE_MARK))).toEqual([]);
     // The terminal of the second join may name what differs.
     const { back: _, again: __, ...shown } = screens;
     const seen = { status: JSON.stringify(await s.phone.status()), devices: JSON.stringify(await s.phone.devices()), ...shown };
     // A computer that has a value itself puts it back into its own copy of a conversation (state.md §15.1).
-    const mine = (path: string) => path.includes("/.claude/projects/") || path === join(second.home, "lab-values");
+    // The same computer holds what its own command wrote: that is masked when it is shown (jobs.md §2, §6).
+    const output = join(second.home, ".lunafold", "jobs");
+    const mine = (path: string) => path.includes("/.claude/projects/") || path === join(second.home, "lab-values") || (path.startsWith(output) && path.endsWith("/out.log"));
     expect(leaks(s, [firstOf(s), ...s.moreLaptops], seen, mine)).toEqual([]);
   }, 180_000);
 });

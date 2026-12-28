@@ -19,6 +19,7 @@ import (
 	"github.com/hazemdawahi/lunafold/app/internal/contract/fakes"
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/internal/fakews"
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/node"
+	lfsync "github.com/hazemdawahi/lunafold/app/internal/sync"
 )
 
 // These tests run a server without sessions of our own (machine.md §1.10). None sets LUNAFOLD_ACP_AGENT_COMMAND, which
@@ -82,6 +83,12 @@ func TestAServerWithoutSessionsHasNothingOfAnAgent(t *testing.T) {
 			}
 			p.opts.HealthEvery = 0
 			c := &p.opts.Components
+			var files contract.Syncer
+			c.Syncer = func(d contract.SyncDeps) (s contract.Syncer, err error) {
+				s, err = lfsync.New(d)
+				files = s
+				return s, err
+			}
 			c.Adapter, c.AgentSync = nil, agentstate.New
 			c.AgentAdapter = func(o node.AdapterOptions) (contract.AgentAdapter, error) {
 				return claude.New(claude.Options{Role: o.Role, Executable: o.Executable, ConfigDir: o.ConfigDir, Home: o.Home, TmpRoot: o.TmpRoot,
@@ -113,6 +120,10 @@ func TestAServerWithoutSessionsHasNothingOfAnAgent(t *testing.T) {
 				}
 			}()
 			p.start()
+			if off {
+				// A server has only what ran there: the first command, here in the linked folder itself, asks for it like this.
+				eventually(t, "the project of the first command", func() bool { return files.Use(t.Context(), "spc_1", "") == nil })
+			}
 			eventually(t, "the project's file", func() bool { return readFile(filepath.Join(p.dir, "main.go")) == "package main" })
 			if !off {
 				eventually(t, "the agent's files, and a call of npm", func() bool {

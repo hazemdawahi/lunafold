@@ -3,9 +3,10 @@
 import { execFileSync } from "node:child_process";
 import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import type { KeepAnswer, KeptFolder, ProjectsResponse } from "../../contracts/ts/src/index.ts";
+import type { JobsResponse, KeepAnswer, KeptFolder, ProjectsResponse } from "../../contracts/ts/src/index.ts";
 import type { Laptop } from "./instances.ts";
 import { sha256 } from "./markers.ts";
+import { brings } from "./server-holds.ts";
 import type { Stack } from "./stack.ts";
 import { waitFor } from "./wait.ts";
 
@@ -31,17 +32,22 @@ export const KINDS = ["folder", "text", "name", "branch", "commit"] as const;
 
 /** A git repository `<word>_folder` with a commit; its folder below the linked one. */
 export function makeProject(l: Laptop, word: string): string {
+  const path = makeRepository(l, word);
+  makeValues(l, word);
+  return path;
+}
+function makeRepository(l: Laptop, word: string): string {
   const path = `${word}_folder`;
   const dir = join(l.spacePath, path);
   put(dir, "README.md", `# ${word}_text\n`);
   put(dir, `src/${word}_name.ts`, "export const n = 1;\n");
-  put(dir, ".env", `${word.toUpperCase()}_KEY=${word}_env\n`);
   put(dir, ".gitignore", ".env\n");
   git(l, dir, "init", "-q", "-b", `${word}_branch`);
   git(l, dir, "add", ".");
   git(l, dir, "commit", "-q", "-m", `${word}_commit`);
   return path;
 }
+const makeValues = (l: Laptop, word: string): void => put(l.spacePath, `${word}_folder/.env`, `${word.toUpperCase()}_KEY=${word}_env\n`);
 
 /** What a folder holds: path → the hash of its bytes, without the marks and what a program has not finished. */
 export function tree(dir: string): Record<string, string> {
@@ -72,8 +78,43 @@ export interface LocalProject {
   hubCopy?: boolean;
 }
 
+/** The folder in which the devices say that they are level (`Keeping.level`). */
+const LEVEL = "level";
+
 export class Keeping {
   constructor(private readonly stack: () => Stack) {}
+
+  /** The server gets the folder of `level`: like every folder, by a first command there (server-projects.md). */
+  async serverLevels(l: Laptop): Promise<void> {
+    put(l.spacePath, `${LEVEL}/README.md`, "the devices are level\n");
+    await this.brought(l, LEVEL);
+  }
+
+  /** `brings`, and the hub knows that the command is over and that its results are home: until then no click takes the folder out (keep-here.md §5). */
+  async brought(l: Laptop, path: string): Promise<void> {
+    await brings(l, path);
+    await waitFor(`the hub hears of the end of the command in ${path}`, async (seen) => {
+      const { jobs } = (await this.stack().phone.web<JobsResponse>("GET", "/v1/jobs")).body;
+      const here = jobs.filter((j) => j.cwd === path);
+      seen.value = here;
+      return here.length > 0 && here.every((j) => j.endedAt !== null && j.endSeq !== undefined) ? true : undefined;
+    }, { timeoutMs: SYNC_MS });
+  }
+
+  /** `makeProject`, with more files, and the server has it too. Its `.env` comes last: a first command would wait for a yes to use it. */
+  async makeShared(l: Laptop, word: string, more: Record<string, string>): Promise<string> {
+    const path = makeRepository(l, word);
+    for (const [name, text] of Object.entries(more)) put(l.spacePath, `${path}/${name}`, text);
+    // It has files of the projects that are kept already, so it may be a copy of one: it waits until nobody writes in it (keep-here.md §4).
+    await waitFor(`the hub has ${path}`, async (seen) => {
+      const there = await this.hub(path);
+      seen.value = Object.keys(there);
+      return ["README.md", ".git/HEAD", ...Object.keys(more)].every((name) => there[name] !== undefined) ? true : undefined;
+    }, { timeoutMs: SYNC_MS });
+    await this.brought(l, path);
+    makeValues(l, word);
+    return path;
+  }
 
   async line(l: Laptop, path: string): Promise<LocalProject | undefined> {
     return (await l.control.call<{ projects: LocalProject[] }>("GET", "/v1/projects")).projects.find((p) => p.path === path);
@@ -148,12 +189,12 @@ export class Keeping {
 
   private n = 0;
   /**
-   * Each of these linked folders gets a file outside every project, and all have all of them: what a device sent before its
-   * file has arrived, and what the hub had before them as well.
+   * Each of these linked folders gets a file in a folder of its own, and all have all of them: what a device sent before its
+   * file has arrived, and what the hub had before them as well. A server needs `serverLevels` once.
    */
   async level(roots: string[]): Promise<void> {
-    const names = roots.map((_, i) => `level-${++this.n}-${i}.txt`);
-    roots.forEach((root, i) => writeFileSync(join(root, names[i]!), names[i]!));
+    const names = roots.map((_, i) => `${LEVEL}/${++this.n}-${i}.txt`);
+    roots.forEach((root, i) => put(root, names[i]!, names[i]!));
     await waitFor("every device has what the others wrote", (seen) => {
       const missing = roots.flatMap((root) => names.filter((name) => !existsSync(join(root, name))).map((name) => join(root, name)));
       seen.value = missing;

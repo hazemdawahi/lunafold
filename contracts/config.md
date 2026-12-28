@@ -240,7 +240,8 @@ daemon or the runner, and a page writes to it. One variable says whether there a
 changes it, and setup never writes it into the service of the background program. A daemon that a command or a hook
 starts does not get it from there either, except in a test with `LUNAFOLD_TEST_HOOKS=1`; nothing else about it needs that
 variable. The router (§4), the program on a computer or a machine (the daemon, the runner and every command) and setup
-each read it once, from their own environment. None of them follows another one's word (D-1080).
+each read it once, from their own environment. None of them follows another one's word (D-1080). Our own end to end tests
+run without it, as people get Lunafold, unless a test is about these sessions (D-1130).
 
 **While it is off** Lunafold is the program in the background alone: files, settings and the conversations of an agent
 that a person runs in his own window. Everything else in these contracts about a session of our own holds only with `on`:
@@ -323,7 +324,8 @@ every other one after `uploadRefusedRetryMs`, then after twice as long each time
 after a new connection, a rescan, a change of the file or a raised limit. Each try asks first which pieces the router has.
 `problems` has the oldest `syncProblemsMax`, `problemCount` counts all. First copies that wait are `waiting` and no
 problem. What stays on this device until its owner does something, and is named by a warning, is no problem as well, and
-does not count: `invalid_name` with its `rule`, `settings_contains_secret` and `protected_change_pending`.
+does not count: `invalid_name` with its `rule`, `settings_contains_secret`, `protected_change_pending` and
+`stays_on_server`.
 
 **The owner's pause** has an end (D-681): `forMs` after the call, at most `syncPauseMaxMs`, without it `syncPauseMs`. It
 outlives a restart, ends by itself also when the computer slept over its end, and changes are found and counted while it
@@ -1010,7 +1012,8 @@ the value is the same on both plans.
 | machine | `runnerHealthIntervalMs` | 10000 | | L | A3 | health file refresh |
 | machine | `claudeInstallTimeoutMs` | 300000 | | L | A3, C2 | each install of agent software on the machine (the ACP adapter, the pinned or the laptop's Claude Code version), and separately its wait for another install's lock (machine.md §1.7); on the laptop, setup's install of the ACP adapter (agents.md §2.1) |
 | machine | `claudeVersionsKept` | 3 | | L | A3 | newest Claude Code versions kept under `/data/claude`, plus the primary laptop's and the pinned one |
-| machine | `machineSpaceMaxPercent` | 40 | | L | A1, A3 | a space whose size exceeds this share of the free space of the filesystem holding the trees (the `/data` volume on Fly, D-132) is not materialized: its sessions get `paused(space_too_large)` (machine.md §1.3) |
+| machine | `machineSpaceMaxPercent` | 40 | | L | A1, A3 | a space whose size exceeds this share of the free space of the filesystem holding the trees (the `/data` volume on Fly, D-132) is not materialized: its sessions get `paused(space_too_large)` (machine.md §1.3). On a server that has only the projects used on it, the same share for each project that comes (server-projects.md §3) |
+| machine | `serverProjectsMaxChars` | 8000 | | L | A1 | the length of a server's list of projects in an address, percent-encoded; what a job writes beside its project fills at most half of it (server-projects.md §1, §4); twice as much for the lists of all spaces in the question for environment values (values.md §6.1) |
 | machine | `flyTokenExpiryHours` | 8760 | | L | C2 | explicit expiry of the Fly token stored in the Worker (machine.md §3) |
 | machine | `logMaxBytes` | 10485760 | | L | A2, A3 | log file rotation size (daemon and runner); also what is kept of what one process of an agent at the basic level prints as errors (agent-profiles.md §6) |
 | machine | `logFilesKept` | 5 | | L | A3 | rotated files kept per log |
@@ -1066,6 +1069,9 @@ the value is the same on both plans.
 | sync | `fileSyncDebounceMs` | 2000 | | O | A1 | DESIGN §15; also how long a changed rule file stands still before it counts alone, and a settings file with a typo before it is named (state.md §10.1, §10.3) |
 | sync | `transcriptSyncDebounceMs` | 1000 | | O | A2 | immediate at turn end and before a handoff |
 | sync | `fullRescanIntervalS` | 3600 | | O | A1 | catches missed FS events |
+| sync | `watchLimitedRescanS` | 120 | | L | A1 | seconds between two looks at the whole folder while the system has no watch for each folder in it (state.md §8.1, D-700) |
+| sync | `swapLookMs` | 10 | | L | A1 | an entry that a new version took out of its place stays this long before it is looked at once more and goes (state.md §5.4, D-701) |
+| sync | `arrivalOrderMaxS` | 60 | | L | A1 | files of one page that take the place of others keep the order in which they were written; none gets a time further before the present than this (state.md §5.4, D-707) |
 | sync | `massDeleteMinFiles` | 50 | | S | A1, B1 | DESIGN §15 |
 | sync | `massDeletePercent` | 30 | | S | A1, B1 | threshold = max(`massDeleteMinFiles`, ceil(`massDeletePercent` % of tracked files)) |
 | sync | `massDeleteWindowMs` | 600000 | | L | B1 | sliding window of the server guard per (namespace, principal) (state.md §9) |
@@ -1079,6 +1085,7 @@ the value is the same on both plans.
 | sync | `watcherCatchUpMs` | 1000 | | L | A1 | the second flush of a release waits this long for the watcher, then it looks at the whole folder (state.md §4.1, D-608) |
 | sync | `unsentNamesWaitMs` | 300 | | L | A1 | a release waits this long for the file sync's word on what is not up, then the names that the watcher told stand for it (handoff.md §2.1, D-608) |
 | sync | `gitLockRetryMs` | 2000 | | L | A1 | re-check `index.lock` |
+| sync | `gitLockStartSlackMs` | 2000 | | L | A1 | two readings of the start of one process may lie this far apart; a lock of git's that names another start is one of a process that is gone (state.md §12.2, D-709) |
 | sync | `gitLockMaxWaitMs` | 600000 | | L | A1 | then report `git_locked`; also how long the old rules of an empty or missing rule file still count (state.md §10.1) |
 | sync | `movedLooksMax` | 5 | | L | A1 | how often one scan looks at the whole space while folders in it keep moving (state.md §4.1) |
 | sync | `sessionRecentDays` | 14 | | S | A2 | a session with activity within this many days goes up at once, and a server takes it; a computer sends and takes older ones too (state.md §13.3) |
@@ -1292,6 +1299,7 @@ the value is the same on both plans.
 | webdav | `webdavQuotaAvailableBytes` | 1099511627776 | | L | B3 | reported `quota-available-bytes` |
 | events | `eventPayloadMaxBytes` | 262144 | | L | A2, A3, B1 | DESIGN §15; serialized `data` |
 | events | `eventTextPreviewBytes` | 65536 | | L | A2 | text kept inline before offloading |
+| events | `titleSecretMinBytes` | 4 | | L | A3 | from how many bytes on the end of a cut title counts as the beginning of a secret (stream.md §8.7) |
 | events | `ephemeralEventTtlMs` | 3600000 | | L | B1 | in-memory ring only |
 | events | `ephemeralFlushIntervalMs` | 100 | | L | A3 | runner coalesces chunks |
 | events | `ephemeralBufferMaxEvents` | 2000 | | L | B1 | per session ring |

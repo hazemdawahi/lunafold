@@ -29,7 +29,7 @@ it("fills the hub, lets it do its daily jobs, and two sessions work with nothing
   expect(await run()).toEqual([]);
   const text = result("hub-local");
   expect(text).toMatch(/\| 1,200 entries \| .* \| the slowest commit took .* \|/);
-  const [, replies, steps] = /\| 2 sessions at work \| .* \| (\d+) replies with (\d+) steps \|/.exec(text)!.map(Number);
+  const [, replies, steps] = /\| 2 sessions of Lunafold's own at work \| .* \| (\d+) replies with (\d+) steps \|/.exec(text)!.map(Number);
   expect(replies).toBeGreaterThanOrEqual(2);
   expect(steps).toBe(replies! * 2);
   // The hub counted: both kinds of requests, and rows of its own.

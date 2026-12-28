@@ -31,6 +31,7 @@ var readyProjects = []struct{ name, tools string }{
 // databases up and an agent at work. It fetches from npm, PyPI, nodejs.org, go.dev and GitHub, so it runs only with
 // LUNAFOLD_TEST_READY_PROJECTS=1 (run.sh --projects).
 func TestProjectsAreReady(t *testing.T) {
+	needSessions(t)
 	img := testImage(t)
 	if os.Getenv("LUNAFOLD_TEST_READY_PROJECTS") != "1" {
 		t.Skip("run.sh --projects runs it")

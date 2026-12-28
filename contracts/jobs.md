@@ -896,7 +896,7 @@ program does this on Windows too, also on a PC that takes no commands itself (§
 | Tool | Description | Input |
 |---|---|---|
 | `machines` | The owner's machines: servers and computers, what they have and what runs there. | none |
-| `run` | Start a command on one of the owner's other machines, in this project, with its files as they are now. On a server it first installs the project's packages and runs its .lunafold/setup.sh. | `machine`, `command`, `folder` (the project's folder, absolute), `without_env`? (true only when the owner says so) |
+| `run` | Start a command on one of the owner's other machines, in this project, with its files as they are now. On a server it first installs the project's packages and runs its .lunafold/setup.sh. A server has only the projects that ran there: when this one needs another folder beside it, first run "true" in that folder there. Never delete a project on a server to make room: that deletes it on every computer. | `machine`, `command`, `folder` (the project's folder, absolute), `without_env`? (true only when the owner says so) |
 | `jobs` | Without id: this project's commands on all machines, of the last 7 days. With id: its state, how far it is and its last output. | `id`?, `wait`? |
 | `stop_job` | End a command and everything it started. | `id` |
 

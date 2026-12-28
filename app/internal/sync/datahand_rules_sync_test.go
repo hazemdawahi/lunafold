@@ -18,17 +18,16 @@ func (s *cutStorage) Devices(context.Context) (list []contract.Device, err error
 	return list, nil
 }
 
-// The rules of a project came from another computer of the owner, and nobody has looked at them here (`lunafold review`): the file
-// sync leaves out what they ignore, so what they ignore in a data folder is data here too, also a small file. Else nobody would take
-// it, and nobody would say so.
+// The rules of a project came from another computer of the owner. They count here at once, so what they ignore in a data folder is
+// data here too, also a small file. Else nobody would take it, and nobody would say so.
 func TestHandTheRulesOfAnotherComputer(t *testing.T) {
 	w := newTown(t)
 	mac, pc := w.device("dev_mac", contract.DeviceLaptop), w.device("dev_pc", contract.DeviceLaptop)
 	w.repo(mac)
 	mac.write("p/.gitignore", "results/\n")
 	w.settle()
-	if _, waits := pc.s.OwnRule(handNS, "p/.gitignore"); !waits {
-		t.Fatal("the rules do not wait for the owner's look on this computer, so this test shows nothing")
+	if _, waits := pc.s.OwnRule(handNS, "p/.gitignore"); waits {
+		t.Fatal("the rules of the owner's other computer wait for a look on this one")
 	}
 	pc.write("p/results/same.txt", "the end")
 	w.settle()
@@ -37,7 +36,7 @@ func TestHandTheRulesOfAnotherComputer(t *testing.T) {
 		t.Errorf("it is an ordinary file: %+v", en)
 	}
 
-	// Each version ignores what the other one does not: a file that one of them keeps out of the file sync is data.
+	// The newer version lets one file in that the older one ignores, and ignores another folder: every computer has both.
 	mac.write("q/.gitignore", "")
 	pc.git("p", "init", "-q", "../q")
 	w.settle()
@@ -54,41 +53,50 @@ func TestHandTheRulesOfAnotherComputer(t *testing.T) {
 	pc.noCopies()
 }
 
-// A big file is an ordinary one again, by rules that wait for the owner's look on another computer. Its own rules leave the file out
-// there, so it only notes the file, and has it as soon as the owner takes the rules: also when the data layer never brought it there,
-// and when its records are not open yet.
+// A big file is an ordinary one again, by new rules, while a computer is away. The rules of the owner's other computer count there at
+// once (D-708). A server's wait for the owner's look: until then the computer's own rules leave the file out, so it only notes the file.
+// It has the file as soon as the rules count, also when the data layer never brought it there, and when its records are not open yet.
 func TestHandTheRulesOfAnotherComputerGiveAFileBack(t *testing.T) {
 	const p = "p/data/notes.txt"
-	for _, had := range []bool{false, true} {
-		t.Run(fmt.Sprintf("it had the big file %v", had), func(t *testing.T) {
-			w := newTown(t)
-			mac := w.device("dev_mac", contract.DeviceLaptop)
-			w.repo(mac)
-			mac.write(p, "a note")
-			w.settle()
-			mac.write("p/.gitignore", "data/\n")
-			w.settle()
-			w.isData(p)
-			pc := w.device("dev_pc", contract.DeviceLaptop)
-			if had {
-				pc.takes()
-				pc.has(p, "a note")
-			}
-			pc.stop()
-			mac.write("p/.gitignore", "")
-			w.gives(mac, p)
-			mac.write(p, "another note")
-			mac.scan()
-			w.late = true
-			pc.start()
-			if err := pc.s.AcceptReview(handCtx, handNS, "p/.gitignore"); err != nil {
-				t.Fatal(err)
-			}
-			pc.scan()
-			w.rests()
-			w.same()
-			pc.has(p, "another note")
-			pc.noCopies()
-		})
+	for _, by := range []contract.DeviceKind{contract.DeviceLaptop, contract.DeviceMachine} {
+		for _, had := range []bool{false, true} {
+			t.Run(fmt.Sprintf("the rules of a %s, it had the big file %v", by, had), func(t *testing.T) {
+				w := newTown(t)
+				other := w.device("dev_other", by)
+				w.repo(other)
+				other.write(p, "a note")
+				w.settle()
+				other.write("p/.gitignore", "data/\n")
+				w.settle()
+				w.isData(p)
+				pc := w.device("dev_pc", contract.DeviceLaptop)
+				if had {
+					pc.takes()
+					pc.has(p, "a note")
+				}
+				pc.stop()
+				other.write("p/.gitignore", "")
+				w.gives(other, p)
+				other.write(p, "another note")
+				other.scan()
+				w.late = true
+				pc.start()
+				waits := false
+				for _, r := range pc.s.Reviews(handNS) {
+					waits = waits || r.Path == "p/.gitignore"
+				}
+				if waits != (by == contract.DeviceMachine) {
+					t.Fatalf("reviews %+v", pc.s.Reviews(handNS))
+				}
+				if waits {
+					ok(t, pc.s.AcceptReview(handCtx, handNS, "p/.gitignore"))
+				}
+				pc.scan()
+				w.rests()
+				w.same()
+				pc.has(p, "another note")
+				pc.noCopies()
+			})
+		}
 	}
 }

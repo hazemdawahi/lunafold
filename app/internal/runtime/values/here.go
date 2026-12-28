@@ -173,7 +173,7 @@ func (c *Computer) take(ctx context.Context, projects []contract.Project, spaces
 	} else if err != nil {
 		return nil, err
 	}
-	mine, err := c.API.MyValues(ctx)
+	mine, err := c.API.MyValues(ctx, nil) // a computer has every project
 	if contract.IsCode(err, contract.CodeNotFound) || contract.IsCode(err, contract.CodeForbidden) {
 		return nil, nil // a router from before this
 	}

@@ -47,6 +47,8 @@ export interface StoredDevice {
    * that comes back after the device was seen again runs on a second computer with the same identity.
    */
   newcomers?: { instanceId: string; at: number }[];
+  /** The process that a newer one took the place of last (modes.md §2); when it says `hello` again, two run (D-1134). */
+  replaced?: string;
   capabilities: string[];
   /**
    * Machine: when the runner process `instanceId` first said `hello {setup: "running"}`; null or absent once it sent
@@ -112,8 +114,9 @@ export class Devices {
         info.sync === undefined
           ? before.map(({ state: _state, ...n }) => n) // there was no room for it, so nobody knows how it stands
           : info.sync.map((n) => {
-              const problems = n.problemCount === undefined ? undefined : before.find((b) => b.ns === n.ns)?.problems;
-              return problems === undefined ? n : { ...n, problems };
+              const row = before.find((b) => b.ns === n.ns);
+              const problems = n.problemCount === undefined ? undefined : row?.problems;
+              return { ...n, ...(problems !== undefined && { problems }), ...(row?.projects !== undefined && { projects: row.projects }) };
             }),
     };
   }
@@ -180,6 +183,14 @@ export class Devices {
   reset(): void {
     this.cache.clear();
     this.loaded = false;
+  }
+
+  /** The servers that said how their files in a space stand, and the projects that each has; null: all (server-projects.md §6). */
+  serversOf(ns: string): { deviceId: string; projects: string[] | null }[] {
+    return this.active().flatMap(({ kind, deviceId, sync }) => {
+      const said = kind === "machine" ? sync?.namespaces.find((n) => n.ns === ns) : undefined;
+      return said === undefined ? [] : [{ deviceId, projects: said.projects ?? null }];
+    });
   }
 
   /** The most that waits on one device (files-api.md §14.1, D-810): two of them can wait with the same files, so no sum. */

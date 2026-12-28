@@ -35,6 +35,8 @@ import {
 import { validatePath } from "../../../contracts/ts/src/files-service.ts";
 import { canonicalJson, isRecord, utf8Bytes } from "../lib/json.ts";
 import { NS_ID } from "./files/engine.ts";
+import { cmpCodePoints } from "./files/tree.ts";
+import { addressChars } from "./files/within.ts";
 import { takePower, takePowers } from "./power/checks.ts";
 
 export interface Report {
@@ -83,6 +85,8 @@ export interface NsReport {
   waits?: true;
   problems?: SyncProblem[];
   problemCount?: number;
+  /** Of a server: the projects that it has, sorted (server-projects.md §1); absent when it has everything. */
+  projects?: string[];
 }
 
 /** For each field its check: the value to keep, or undefined for a wrong one. A new field is one line in its table. */
@@ -284,6 +288,13 @@ const SYNC_STATES: readonly SyncState[] = ["idle", "syncing", "paused", "paused_
 /** One that a newer device knows and this hub does not is an error all the same. */
 const errorCode = (v: unknown): ErrorCode | undefined => (typeof v === "string" ? (Object.hasOwn(ERROR_CODES, v) ? (v as ErrorCode) : "internal") : undefined);
 const PROBLEM: Checks<SyncProblem> = { path: (v) => (typeof v === "string" && v !== "" && v.length <= 1024 ? v : undefined), code: errorCode, since: count, retryAt: count };
+/** A path that is none is left out, and what goes over the length that a server keeps to itself. */
+function projects(v: unknown): string[] | undefined {
+  if (!Array.isArray(v)) return undefined;
+  let left = DEFAULTS.serverProjectsMaxChars - 3; // the brackets, and a comma less than there are paths
+  const right = new Set(v.map(folder).filter((p) => p !== undefined));
+  return [...right].sort(cmpCodePoints).filter((p) => (left -= addressChars(JSON.stringify(p)) + 3) >= 0);
+}
 const NAMESPACE: Checks<Omit<NamespaceSyncStatus, "namespace" | "lastError" | "waiting">> = {
   appliedSeq: count,
   pendingUploads: count,
@@ -298,18 +309,20 @@ const NAMESPACE: Checks<Omit<NamespaceSyncStatus, "namespace" | "lastError" | "w
     return right.length > 0 ? right.slice(0, DEFAULTS.syncProblemsMax) : undefined;
   },
   problemCount: whole(1, Number.MAX_SAFE_INTEGER),
+  projects,
 };
 
 /**
  * How the files stand in a `device.status` (config.md §3). `position` is the hub's own of a namespace, now. A wrong field is
- * left out; a namespace with a wrong count or position has no state either, so nobody takes it for level.
+ * left out; a namespace with a wrong count or position has no state either, so nobody takes it for level. Only a server has
+ * a list of projects.
  */
-export function takeSync(sync: unknown, position: (ns: string) => { head_seq: number; changes: number } | null, at: number): SyncReport {
+export function takeSync(sync: unknown, position: (ns: string) => { head_seq: number; changes: number } | null, at: number, kind: Device["kind"]): SyncReport {
   const namespaces: NsReport[] = [];
   for (const n of namespacesOf(sync)) {
     const ns = n["namespace"];
     if (typeof ns !== "string" || !NS_ID.test(ns) || namespaces.some((x) => x.ns === ns)) continue;
-    const { appliedSeq, pendingUploads, pendingDownloads, state, oldestPendingAt, problems, problemCount, pausedUntil, pausedReason, lastSyncAt } = take(n, NAMESPACE);
+    const { appliedSeq, pendingUploads, pendingDownloads, state, oldestPendingAt, problems, problemCount, pausedUntil, pausedReason, lastSyncAt, projects: list } = take(n, NAMESPACE);
     const hub = position(ns);
     const whole = appliedSeq !== undefined && pendingUploads !== undefined && pendingDownloads !== undefined;
     const error = isRecord(n["lastError"]) ? errorCode(n["lastError"]["code"]) : undefined;
@@ -329,13 +342,20 @@ export function takeSync(sync: unknown, position: (ns: string) => { head_seq: nu
       ...(waitOf(n) !== undefined && { waits: true as const }),
       ...(problems !== undefined && { problems }),
       ...((problems ?? problemCount) !== undefined && { problemCount: Math.max(problemCount ?? 0, problems?.length ?? 0) }),
+      ...(kind === "machine" && list !== undefined && { projects: list }),
     });
   }
   return { at, namespaces };
 }
 
 /** For the attachment of its connection. */
-export const withoutNames = ({ problems: _problems, ...n }: NsReport): NsReport => n;
+export const withoutNames = ({ problems: _problems, projects: _projects, ...n }: NsReport): NsReport => n;
+
+/** The namespaces of which a server's report says another list than the one before, or says it for the first time. */
+export function otherLists(before: SyncReport | undefined, now: SyncReport): string[] {
+  const [was, is] = [before, now].map((r) => new Map(r?.namespaces.map((n) => [n.ns, canonicalJson(n.projects ?? null)]))) as [Map<string, string>, Map<string, string>];
+  return [...new Set([...was.keys(), ...is.keys()])].filter((ns) => was.get(ns) !== is.get(ns));
+}
 
 /**
  * Whether a report has news that is stored at once (stream.md §7.6, D-683), only other counts, or nothing. A device at work

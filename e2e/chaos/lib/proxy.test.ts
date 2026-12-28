@@ -230,4 +230,22 @@ describe("fault proxy", () => {
     const u2 = await until("the hung link connects", () => upstream.conns[1]);
     await until("its bytes arrive", () => (u2.data === "waits" ? true : undefined));
   });
+
+  it("loses packets: every byte still comes, in order and once, only later", async () => {
+    await setup();
+    const { c, u } = await open();
+    proxy.lossy(0.2, "up");
+    const text = Array.from({ length: 30_000 }, (_, i) => String(i)).join(" ");
+    const at = Date.now();
+    c.sock.write(text);
+    await until("all of it is there", () => (u.data.length >= text.length ? true : undefined), 60_000);
+    expect(u.data).toBe(text);
+    const { sent, lost } = proxy.links()[0]!.packets.up;
+    expect(sent - lost, "packets that got through").toBeGreaterThanOrEqual(Math.ceil(text.length / 1_460));
+    expect(lost / sent, `${lost} of ${sent} packets were lost`).toBeGreaterThan(0.1);
+    expect(Date.now() - at, "each of them cost a timeout").toBeGreaterThan(lost * 150);
+    proxy.heal();
+    c.sock.write(" and on");
+    await until("the healed link passes", () => (u.data === `${text} and on` ? true : undefined));
+  });
 });

@@ -21,12 +21,14 @@ import { Databases, Docker, type Composed, type DockerCall } from "../src/docker
 import { Downloads } from "../src/downloads.ts";
 import { Homebrew, type Brewed } from "../src/homebrew-stand-in.ts";
 import { runOnce, type Laptop } from "../src/instances.ts";
+import { runs } from "../src/job.ts";
 import type { NewComputer } from "../src/new-computer.ts";
 import { gone, holding, Hub, hubText, installs, lastTouched, newestFirst, saying, startsWithProjects, switches, toldAll } from "../src/new-laptop.ts";
 import { git, makeSetup, put, work, writeSession, type OldSession } from "../src/old-laptop.ts";
 import { bringWith, letInWithKey, stepUpWithKey, type OpenKey } from "../src/owner-key.ts";
 import { harnessEnv } from "../src/paths.ts";
 import { step } from "../src/scenario.ts";
+import { serverIsUp } from "../src/server-holds.ts";
 import { startStack, type Stack } from "../src/stack.ts";
 import { scenarioGate, useStack } from "../src/use-stack.ts";
 import { sleep, waitFor } from "../src/wait.ts";
@@ -424,16 +426,15 @@ describe.skipIf(gate.binaries === null)("a Compose file that a server wrote", ()
     await startsWithProjects(s, old);
     await listOf(s, old, (l) => l.databases?.length === 1);
 
-    await s.phone.web("POST", "/v1/machine/start", {});
+    await serverIsUp(s);
     const written = JSON.stringify({ services: { db: { image: "postgres:18-alpine", environment: { POSTGRES_PASSWORD: "postgres" }, ports: [`${db}:5432`] } } });
-    const id = await hub.start(s.machine.device.deviceId, "shop", `fake:write compose.yaml ${written}\nfake:echo changed`, "changed");
+    await runs(old, "shop", `printf %s '${written}' > compose.yaml`);
     await waitFor("the old computer has the server's file", () => (readFileSync(composeFile(old, "shop"), "utf8").startsWith("{") ? true : undefined), { timeoutMs: 60_000 });
     await s.phone.machineAction("stop");
-    const sessions = [{ id, project: "shop", more: [] }, mine];
     await hub.hasAll(old, [mine], ["the list"]);
-    await toldAll(s, sessions);
+    await toldAll(s, [mine]);
     await his.databases.stop();
-    const want: Wanted = { files: work(old.spacePath), folders: ["shop"], sessions, tools: [], ready: { projects: ["shop"], is: () => false } };
+    const want: Wanted = { files: work(old.spacePath), folders: ["shop"], sessions: [mine], tools: [], ready: { projects: ["shop"], is: () => false } };
 
     const dir = await gone(s);
     roomFor(s, dir);

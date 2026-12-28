@@ -11,6 +11,27 @@ make e2e                       # installs e2e/, router/ and setup/ npm deps, bui
 cd e2e && npm ci && npm test   # the same once router/node_modules and router/web/dist exist
 ```
 
+### The two positions
+
+People get a Lunafold that runs no sessions of its own, so a run is without them too, and `LUNAFOLD_E2E_SESSIONS=on` makes
+one with them. Any other value means off, and the run says so in one line. A test file runs in the first position, unless
+`src/position.ts` lists it for the second one or for both. A server that nobody needs stays off without such sessions, and
+it has only the projects that ran there (contracts/server-projects.md). So a test starts one with `serverIsUp`, and a first
+command brings a project: `brings`, or `serverHolds` for both (`src/server-holds.ts`), or a job of the test itself
+(`src/job.ts`). What a person types in an agent comes from `src/typed.ts`.
+
+```sh
+cd e2e
+# as people get it
+npm test -- test/join.test.ts
+# with sessions of our own
+LUNAFOLD_E2E_SESSIONS=on npm test -- test/join.test.ts
+```
+
+`make e2e` runs both. `make e2e-part`, for the tests that `E2E_TESTS` names, and `make chaos` run the first, and with
+`SESSIONS=on` the second. The image tests have the same switch as `LUNAFOLD_TEST_SESSIONS=on`. What GitHub runs of each is
+in [ci.md](ci.md) and [nightly.md](nightly.md): as people get it on every push, the second at night.
+
 `npm test` = `tsc -p tsconfig.json && vitest run`. A run needs:
 - Node ≥ 22.19 (CI: 22.22.1);
 - Go (app/go.mod);
@@ -28,6 +49,7 @@ The harness builds `lunafold` (`go build -tags lunafold_wire ./cmd/lunafold`; no
 | `LUNAFOLD_E2E_BIN_DIR` | — | Use prebuilt `lunafold` and `fake-acp-agent` instead of building them |
 | `LUNAFOLD_E2E_GO_TAGS` | `lunafold_wire` | Build tags for `lunafold` |
 | `LUNAFOLD_E2E_KEEP=1` | off | Keep run directories after a passing run. Failed runs are always kept; only the newest 5 run directories stay (none is pruned under `CI=true`: the CI job uploads every failed run's logs at its end) |
+| `LUNAFOLD_E2E_SESSIONS=on` | off | The run is about sessions that Lunafold starts itself (contracts/config.md §3). Without it every hub, daemon, server and setup runs as people get it, no agent may start (`logs/agent-started.log` fails the run), and the files that are only about those sessions are left out; with it only those and the ones for both positions run. The lists are in `src/position.ts`, and a new file needs no line there. A file that is named in the wrong position ends the run with the line to type |
 | `LUNAFOLD_E2E_REQUIRE_SCENARIOS=1` | off | The scenarios fail instead of skipping when the binaries miss a need. CI sets it |
 | `LUNAFOLD_STORM_SEED`, `LUNAFOLD_STORM_ROUNDS`, `LUNAFOLD_STORM_ROUND_S` | the fixed seed, 1, 60 | The storm of the chaos suite: its seed, its rounds, and the seconds of faults in a round (docs/chaos/REPORT.md) |
 | `LUNAFOLD_E2E_PAGE=1` | off | Run `test/demo-page.test.ts`: the demo loop with the phone on the real page (needs `router/web/dist` and Playwright's Chromium); writes `docs/integration/demo/demo-loop-phone.webm` (phase 3, e2e.md) |
@@ -63,14 +85,14 @@ The package is Node and TypeScript in strict mode, tested with vitest 5.1.2. Dep
 | `src/provider-tools.ts`, `src/own-server.ts` | A server of the owner's own with its provider, as a stand-in (see below), and what the tests of its Stop and Start wait for |
 | `src/stubs.ts` | Stand-in `claude` and `npm` on the instances' PATH, each call logged |
 | `src/instances.ts` | The laptop (`lunafold daemon`) and the runner (`lunafold runner`, started by the provider) |
-| `src/typed.ts` | What a person types in Claude Code (the `Terminal` of `chaos/lib/terminal.ts`) or in Codex (`fake-acp-agent codex-typed`) on a computer, and every conversation that a computer or the hub holds. With `sessions: "off"` of `src/stack.ts` Lunafold runs none of its own, as people have it |
+| `src/typed.ts` | What a person types in Claude Code (the `Terminal` of `chaos/lib/terminal.ts`) or in Codex (`fake-acp-agent codex-typed`) on a computer, and every conversation that a computer or the hub holds |
 | `src/binaries.ts`, `src/use-stack.ts` | Builds and probes the binaries, also those of an earlier release from its tag, gates the scenarios, and runs one stack per test file |
 | `src/new-computer.ts`, `src/join-program.ts` | A computer that joins: setup's own `npx lunafold join` in a process of its own (see "A computer that joins") |
 | `src/old-laptop.ts`, `src/new-laptop.ts`, `src/coming-back.ts` | What somebody has on a laptop after months, how the next one gets it, and a checker that holds every word of `lunafold back` against the disk |
 | `src/npm-stand-in.ts` | An npm of its own for a computer, and npm's public registry on 127.0.0.1. The programs find it through npm's own settings `https-proxy` and `cafile`, so they need no switch for tests |
 | `src/disk-image.ts` | On a Mac, a small disk of its own for a computer. A test that fills a disk uses one under 100 MB. Every further computer also gets one when the Mac's own disk is nearly full (`roomFor`), since Lunafold keeps 10 GB of a big disk free and would take no session there. The first one gets it with `laptopRoom` |
 | `src/slow-line.ts` | A TCP proxy whose connections share one speed, for `stress/new-computer-speed.test.ts` |
-| `src/stack.ts` | One run: certificates, provider, router, owner setup, laptop and runner, teardown. `sessions: "off"` makes a run as people get it, without sessions of our own (config.md §3); by default they are on. `addServer` adds a server of its own |
+| `src/stack.ts` | One run: certificates, provider, router, owner setup, laptop and runner, teardown. It follows the position of the run, and `sessions: "off"` makes one stack without sessions of our own in either. `addServer` adds a server of its own |
 | `src/no-agent.sh` | Stands where an agent would start in a run without sessions of our own, and leaves a line for each start |
 | `src/scenario.ts`, `src/wait.ts` | Named steps that say what they depend on; file trees and hashes per side; transcript comparison; polling with the last seen value in timeout errors |
 
@@ -80,7 +102,7 @@ The package is Node and TypeScript in strict mode, tested with vitest 5.1.2. Dep
   - `LUNAFOLD_RP_ID=localhost`;
   - `LUNAFOLD_MACHINE_PROVIDER=local`;
   - `LOCAL_PROVIDER_URL=http://127.0.0.1:<port+2>` (with no provider: `none`);
-  - `LUNAFOLD_SESSIONS=on`, sessions of our own (config.md §3), as on every device below;
+  - in a run with sessions of our own `LUNAFOLD_SESSIONS=on` (config.md §3), as on every device below;
 - `.dev.vars` (mode 0600) holds `LUNAFOLD_BOOTSTRAP_SHA256` of a fresh `lfb_` token;
 - flags: `--ip 127.0.0.1 --port --inspector-ip 127.0.0.1 --inspector-port --local-protocol https --https-key-path --https-cert-path --persist-to <run>/router/state`;
 - environment: HOME, XDG_CONFIG_HOME, the miniflare cache and the wrangler logs all point into the run directory; `CLOUDFLARE_CF_FETCH_ENABLED=false` and `WRANGLER_SEND_METRICS=false`. Nothing remote is called. `X_LOCAL_OBSERVABILITY=false` stops wrangler's own database of every span: on a busy disk each request waited for it.
@@ -110,7 +132,8 @@ Reason: wrangler dev has no option to stop watching, and every change in a watch
 - `TMPDIR` and `CLAUDE_CODE_TMPDIR` = `<run>/l/t`;
 - `CLAUDE_CONFIG_DIR=<run>/l/h/.claude`;
 - `LUNAFOLD_TEST_HOOKS=1`, `LUNAFOLD_TEST_SECRETS_DIR=<run>/l/k`, `LUNAFOLD_TEST_CA_FILE`;
-- `LUNAFOLD_ACP_AGENT_COMMAND=["<fake-acp-agent>"]` and `LUNAFOLD_SESSIONS=on`.
+- `LUNAFOLD_ACP_AGENT_COMMAND=["<fake-acp-agent>"]` and `LUNAFOLD_SESSIONS=on`, or without sessions of our own
+  `src/no-agent.sh` in the place of the agent and no switch.
 
 The harness writes `config.json` as setup would (config.md §1, executable = the stand-in `claude`), with a short `configDeleteWaitMs`, and signs that `claude` in with a made-up login in `CLAUDE_CONFIG_DIR`. It stores the device token with `lunafold keychain set device-token`, giving the token on stdin, and then checks that the token landed in the test store. That check fails, naming N1, if the binary went elsewhere.
 
@@ -132,8 +155,8 @@ Setup writes the hub's address without a port into `config.json`; the harness ad
 - `LUNAFOLD_IDLE_EXIT=600`;
 - `LUNAFOLD_DATA=<run>/m/d` and `HOME=<run>/m/h`;
 - `LUNAFOLD_PATH_MODE=rewrite`;
-- `LUNAFOLD_ACP_AGENT_COMMAND` and `LUNAFOLD_SESSIONS=on`;
-- one fake agent credential (`ANTHROPIC_API_KEY=lunafold-e2e-fake-api-key`), or another or none (`machineCredential` of `startStack`), as where a test signs Claude in;
+- `LUNAFOLD_ACP_AGENT_COMMAND` and `LUNAFOLD_SESSIONS=on` as on the laptop;
+- with sessions of our own one fake agent credential (`ANTHROPIC_API_KEY=lunafold-e2e-fake-api-key`), or another or none (`machineCredential` of `startStack`), as where a test signs Claude in;
 - `PATH`.
 
 With `slowInstallMs` (`startStack`), the runner waits that long where a real server installs Claude Code

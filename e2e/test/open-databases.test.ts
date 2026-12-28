@@ -10,6 +10,7 @@ import { Laptop } from "../src/instances.ts";
 import { harnessEnv } from "../src/paths.ts";
 import type { BootstrapResult } from "../src/phone.ts";
 import { step } from "../src/scenario.ts";
+import { serverHolds } from "../src/server-holds.ts";
 import { startStack } from "../src/stack.ts";
 import { scenarioGate, useStack } from "../src/use-stack.ts";
 import { sleep, waitFor } from "../src/wait.ts";
@@ -298,9 +299,8 @@ describe.skipIf(gate.binaries === null)("databases that a program has open", () 
     const s = stack();
     if (s.runner === null) throw new Error("the stack has no server");
     write(on(a, "train/main.py"), "train\n");
-    await s.phone.web("POST", "/v1/machine/start", {});
     const there = join(s.runner.spaceRoot(s.space.davName), "train");
-    await waitFor("the project is on the server", () => (text(join(there, "main.py")) === "train\n" ? true : undefined), WAIT);
+    await serverHolds(s, "train/main.py");
     const [closed, killed] = [await new App(join(there, "results.db")).wal(), await new App(join(there, "metrics.db")).wal()];
     await Promise.all([closed.add("step", 200), killed.add("loss", 200)]);
     await closed.close();

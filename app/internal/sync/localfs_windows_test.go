@@ -213,8 +213,9 @@ func TestWindowsAsksTheFolder(t *testing.T) {
 	}
 }
 
-// A program saves over a file two thousand times while the watcher and its callback ask what stands there: Windows refuses none.
-// The test also says what asking the file itself would do.
+// A program saves over a file two thousand times while the watcher and its callback ask what stands there: Windows refuses none of the
+// saves for that. The test also says what asking the file itself would do: that refuses more than a hundred. A few may fail for another
+// reason: one did once on GitHub's Arm PC, and none of 228,000 in a count made for it, on both of GitHub's PCs.
 func TestWindowsQuestionsRefuseNoSave(t *testing.T) {
 	root := t.TempDir()
 	file := filepath.Join(root, "best.pt")
@@ -246,7 +247,7 @@ func TestWindowsQuestionsRefuseNoSave(t *testing.T) {
 	folder := refused(func() { w.isDir("best.pt"); isGone(file) })
 	itself := refused(func() { _, _ = os.Lstat(file) })
 	t.Logf("STATUS of 2000 saves Windows refused %d while nobody asked, %d while the folder was asked, %d while the file was", nobody, folder, itself)
-	if folder > 0 && nobody == 0 {
+	if folder > nobody+5 {
 		t.Error("a question to the folder makes a save fail")
 	}
 }

@@ -62,7 +62,7 @@ it("finds a word in a table, a blob, a file's name, a log and a request, and say
   writeFileSync(join(state, "blob"), deflateSync(Buffer.from(WORD)));
   writeFileSync(join(state, `${WORD}_name`), "");
   writeFileSync(join(logs, "router.log"), `GET /v1/${WORD}\n`);
-  const sent: Sent[] = [{ what: "POST /v1/ns/x/commit?a=1", bytes: Buffer.from(WORD) }];
+  const sent: Sent[] = [{ what: "POST /v1/ns/x/commit?a=1", bytes: Buffer.from(WORD), by: "" }];
   const hub = { state, logs: [logs, join(logs, "router.log")], wire: { sent } as unknown as Wire };
   const found = find(hub, [WORD, OTHER]);
   expect(found.filter((f) => !f.startsWith("the bytes of hub.sqlite")).sort()).toEqual([

@@ -389,7 +389,7 @@ func (a *Adapter) Attachment(sessionID string) *contract.RegistrationAttached {
 	a.mu.Lock()
 	att, ok := a.attachments[sessionID]
 	a.mu.Unlock()
-	if ok && (att.PID == nil || proc.AliveSince(int(*att.PID), att.told.Add(registrySlack))) {
+	if ok && (att.PID == nil || proc.AliveSince(int(*att.PID), writtenBy(att.told))) {
 		return &att.RegistrationAttached
 	}
 	if pid, ok := a.terminalPID(sessionID); ok {

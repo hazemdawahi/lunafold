@@ -415,11 +415,11 @@ func (s *Sync) writeTranscript(sid, target string, device []byte, mtimeMs int64)
 			same := serr == nil && herr == nil && st.Size() == t.LocalSize && h == t.LocalTailHash &&
 				bytesTailHash(device[:t.LocalSize]) == t.LocalTailHash
 			if same {
-				err = appendWhole(f, t.LocalSize, device[t.LocalSize:], mtimeMs)
+				at, err := s.appendWhole(f, t.LocalSize, device[t.LocalSize:], mtimeMs)
 				if cerr := f.Close(); err == nil {
 					err = cerr
 				}
-				return s.notePlaced(sid, err)
+				return s.notePlaced(sid, at, err)
 			}
 			f.Close()
 		}
@@ -427,23 +427,26 @@ func (s *Sync) writeTranscript(sid, target string, device []byte, mtimeMs int64)
 	if cur, err := s.devReadFile(target); err == nil && bytes.Equal(cur, device) {
 		return nil
 	}
-	return s.notePlaced(sid, s.devWriteAt(target, device, false, mtimeMs))
+	err := s.devWriteAt(target, device, false, mtimeMs)
+	return s.notePlaced(sid, s.clock.Now(), err)
 }
 
-// notePlaced notes that the stored conversation of sid was written here just now, unless err says that it was not (PlacedAt).
-func (s *Sync) notePlaced(sid string, err error) error {
+// notePlaced notes when the stored conversation of sid was written here, unless err says that it was not (PlacedAt).
+func (s *Sync) notePlaced(sid string, at time.Time, err error) error {
 	if err == nil {
 		s.mu.Lock()
-		note(&s.placed, sid, s.clock.Now())
+		note(&s.placed, sid, at)
 		s.mu.Unlock()
 	}
 	return err
 }
 
 // appendWhole writes more behind the first size bytes of f, which are all of it, and gives f the time mtimeMs (0: now). When
-// that fails, as on a full disk, f is as it was: no agent reads half a line, and it writes its next one behind that.
-func appendWhole(f *os.File, size int64, more []byte, mtimeMs int64) error {
-	_, err := f.WriteAt(more, size)
+// that fails, as on a full disk, f is as it was: no agent reads half a line, and it writes its next one behind that. at is
+// when more could be read: a busy disk can take a second longer until it has it safe.
+func (s *Sync) appendWhole(f *os.File, size int64, more []byte, mtimeMs int64) (at time.Time, err error) {
+	_, err = f.WriteAt(more, size)
+	at = s.clock.Now()
 	if err == nil && mtimeMs > 0 {
 		err = lfsync.SetMtime(f, time.UnixMilli(mtimeMs))
 	}
@@ -451,13 +454,13 @@ func appendWhole(f *os.File, size int64, more []byte, mtimeMs int64) error {
 		err = f.Sync()
 	}
 	if err == nil {
-		return nil
+		return at, nil
 	}
 	behind, rerr := io.ReadAll(io.NewSectionReader(f, size, int64(len(more))+1))
 	if rerr == nil && bytes.HasPrefix(more, behind) { // else a program wrote behind it meanwhile
 		err = errors.Join(err, f.Truncate(size))
 	}
-	return err
+	return at, err
 }
 
 // displaceCopies moves every other <sid>.jsonl to <StateDir>/displaced/ (exactly one copy stays).

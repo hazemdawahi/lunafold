@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io/fs"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -221,6 +223,44 @@ func TestAWindowThatHasNotReadTheNewerWords(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// seenClock calls seen after each look at the time.
+type seenClock struct {
+	contract.Clock
+	seen func()
+}
+
+func (c *seenClock) Now() time.Time {
+	at := c.Clock.Now()
+	c.seen()
+	return at
+}
+
+// A window that opens once the newer words can be read shows them all, also when a busy disk takes a second longer until it
+// has them safe: they came before that second.
+func TestTheNewerWordsCameWhenTheyCouldBeRead(t *testing.T) {
+	k, clock := newTalk(), &seenClock{seen: func() {}}
+	a, b := k.pair(t, func(d *contract.AgentDeps) { clock.Clock, d.Clock = d.Clock, clock })
+	said := k.clock.Now().Add(-time.Hour)
+	k.says(t, a, "one a")
+	must(t, os.Chtimes(a.transcriptPath(), said, said))
+	a.run(t)
+	var came fs.FileInfo
+	clock.seen = func() {
+		info, err := os.Stat(b.transcriptPath())
+		if must(t, err); came == nil && strings.Contains(b.readTranscript(t), "one a.") {
+			came = info
+			k.clock.Advance(time.Second)
+		}
+	}
+	b.run(t)
+	if came == nil || came.ModTime().Equal(said) {
+		t.Fatal("the time was looked at once the file was finished, not once it had the words")
+	}
+	if at := b.s.PlacedAt(sid); !at.Equal(k.clock.Now().Add(-time.Second)) {
+		t.Fatalf("the newer words came at %v, it is %v", at, k.clock.Now())
 	}
 }
 

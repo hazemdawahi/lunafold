@@ -152,6 +152,8 @@ type testStorage struct {
 	onMissing  func() // runs after each missing check, before its answer arrives
 	// onAsk runs before every request, which fails with its error: a cut line.
 	onAsk func() error
+	// whole: a router that does not know within, and sends everything.
+	whole bool
 	// indexes, missingCalls and olderReads count the index page requests, the missing checks and the reads of an older entry.
 	indexes, missingCalls, olderReads int
 	// prefixes are the folders of which the index or the deleted paths were asked. forgets: the history has no delete any more.
@@ -313,6 +315,9 @@ func (s *testStorage) Changes(ctx context.Context, ns string, since int64, opts 
 	if err := s.ask(); err != nil {
 		return contract.ChangesPage{}, err
 	}
+	if s.whole {
+		opts.Within = nil
+	}
 	page, err := s.Storage.Changes(ctx, ns, since, opts)
 	s.mu.Lock()
 	hook := s.onChanges
@@ -342,6 +347,9 @@ func (s *testStorage) Index(ctx context.Context, ns string, opts contract.IndexO
 	s.mu.Unlock()
 	if err := s.ask(); err != nil {
 		return contract.IndexPage{}, err
+	}
+	if s.whole {
+		opts.Within = nil
 	}
 	page, err := s.Storage.Index(ctx, ns, opts)
 	for i := range page.Entries {
@@ -421,6 +429,7 @@ type deviceConfig struct {
 	data          contract.SyncData    // SyncDeps.Data
 	keeping       bool                 // the device has a list of kept folders
 	asked         func()               // called before each look at that list
+	onlyUsed      bool                 // SyncDeps.OnlyUsed
 }
 
 // onWindowsDisk gives the device the rules of a Windows PC's disk (D-423, D-425).
@@ -624,6 +633,7 @@ func (d *device) begin() {
 		Rules:    d.cfg.rules,
 		Data:     d.cfg.data,
 		OnStatus: d.cfg.onStatus,
+		OnlyUsed: d.cfg.onlyUsed,
 		Settings: func() contract.Settings { return d.cfg.settings },
 		Spaces: func() []contract.LocalSpace { // read by refreshRules
 			if d.onLook != nil {

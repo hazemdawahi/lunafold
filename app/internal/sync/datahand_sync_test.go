@@ -1707,7 +1707,7 @@ func TestHandAnEntryComesWithTheRule(t *testing.T) {
 		w.roomBig(room)
 		lap.write("p/data/y.pt", weights("two"))
 		lap.write("p/.gitignore", "")
-		for range 3 { // the server hears nothing of it before all is there
+		for n := 0; n < 3 || n < 10 && w.hubLive("p/data/y.pt"); n++ { // the server hears nothing of it before all is there
 			lap.scan()
 			lap.look()
 		}
@@ -1729,7 +1729,7 @@ func TestHandAnEntryComesWithTheRule(t *testing.T) {
 		gpu.restart() // it sends its small file before it hears of the rule, and the router takes none there
 		w.roomBig(room)
 		lap.write("p/.gitignore", "")
-		for range 3 {
+		for n := 0; n < 3 || n < 10 && w.hubLive("p/m.pt"); n++ {
 			lap.scan()
 			lap.look()
 		}

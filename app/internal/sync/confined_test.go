@@ -10,12 +10,14 @@ import (
 	"github.com/hazemdawahi/lunafold/app/internal/contract"
 )
 
-// What a cut write left goes, files and links, but no folder, nothing that a link names, and nothing in another folder.
+// What a cut write left goes, files and links, but no folder, nothing that a link names, nothing in another folder, and no file that
+// a swap put aside: it can hold what a person saved in that moment.
 func TestRemoveTemps(t *testing.T) {
 	root := t.TempDir()
 	at := func(p string) string { return filepath.Join(root, p) }
+	aside := asideName(noMark, noMark, ".env")
 	err := errors.Join(os.MkdirAll(at("shop/"+tmpPrefix+"dir"), 0o755), os.WriteFile(at("shop/.env"), nil, 0o600), os.WriteFile(at("other"), nil, 0o600),
-		os.WriteFile(at("shop/"+tmpPrefix+"file"), nil, 0o600), os.WriteFile(at(tmpPrefix+"above"), nil, 0o600))
+		os.WriteFile(at("shop/"+tmpPrefix+"file"), nil, 0o600), os.WriteFile(at(tmpPrefix+"above"), nil, 0o600), os.WriteFile(at("shop/"+aside), nil, 0o600))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -28,7 +30,7 @@ func TestRemoveTemps(t *testing.T) {
 	if err := d.RemoveTemps("shop"); err != nil {
 		t.Fatal(err)
 	}
-	for dir, want := range map[string][]string{"shop": {".env", tmpPrefix + "dir"}, "": {tmpPrefix + "above", "other", "shop"}} {
+	for dir, want := range map[string][]string{"shop": {".env", tmpPrefix + "dir", aside}, "": {tmpPrefix + "above", "other", "shop"}} {
 		var got []string
 		entries, err := os.ReadDir(at(dir))
 		for _, e := range entries {

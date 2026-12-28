@@ -2,7 +2,9 @@
 // two computers, their real daemons and the real router. A dozen repositories (one inside another, one without a
 // commit), a worktree and two folders where a session ran are found, and nothing else is. Renamed, moved and replaced on
 // either computer, each keeps its id and its sessions, and no folder comes back at an old place for what a computer
-// keeps to itself there. Both computers print the router's list with `lunafold projects`.
+// keeps to itself there. Both computers print the router's list with `lunafold projects`. While Lunafold runs no sessions of
+// its own somebody types them: such a one keeps its project and every word when the folder moves, and what is typed at the
+// new place goes on there on the other computer.
 import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
@@ -12,8 +14,10 @@ import { describe, expect, it } from "vitest";
 import type { HttpError } from "../src/http.ts";
 import type { Laptop } from "../src/instances.ts";
 import { harnessEnv } from "../src/paths.ts";
+import { sessionsOn } from "../src/position.ts";
 import { step } from "../src/scenario.ts";
 import { SPACE_NAME, startStack } from "../src/stack.ts";
+import { comesTo, knownAt, talks, withReplies } from "../src/talk.ts";
 import { scenarioGate, useStack } from "../src/use-stack.ts";
 import { waitFor } from "../src/wait.ts";
 
@@ -77,6 +81,7 @@ describe.skipIf(gate.binaries === null)("projects show up by themselves and stay
         { timeoutMs: SYNC_MS },
       );
     const start = async (cwd: string) => {
+      if (!sessionsOn) return talks("claude", laptop, cwd, ["hello"]);
       const req = await phone.createSession(space.spaceId, "fake:echo hello", cwd);
       return waitFor(`a session in ${cwd}`, async (seen) => {
         const r = await phone.sessionRequest(req.requestId);
@@ -87,7 +92,8 @@ describe.skipIf(gate.binaries === null)("projects show up by themselves and stay
       }, { timeoutMs: SYNC_MS });
     };
     /** The project of a session, undefined while the router does not know the session. */
-    const projectOf = async (id: string) => (await phone.web<{ projectId?: string }>("GET", `/v1/sessions/${id}`, undefined, [404])).body?.projectId;
+    const projectOf = async (id: string) =>
+      (await (sessionsOn ? phone.web<{ projectId?: string }>("GET", `/v1/sessions/${id}`, undefined, [404]) : phone.bearer<{ projectId?: string }>(laptop.deviceToken(), "GET", `/v1/sessions/${id}`, undefined, [200, 404]))).body?.projectId;
     const belongs = (what: string, id: string, project: string) =>
       waitFor(what, async (seen) => ((seen.value = await projectOf(id)) === project ? true : undefined), { timeoutMs: SYNC_MS });
     const moved = async (id: string) =>
@@ -168,11 +174,12 @@ describe.skipIf(gate.binaries === null)("projects show up by themselves and stay
       const a = await start("app");
       const l = await start("lib");
       const n = await start("notes");
-      const list = await projects("notes and scratch in the list", (p) => p.has("notes") && p.has("scratch"));
+      const list = await projects("notes and scratch in the list", (p) => p.has("notes") && p.has("scratch") && (sessionsOn || p.get("lib")?.lastActivityAt != null));
       expect(list.get("notes")).toMatchObject({ kind: "folder", name: "notes", state: "present" });
       expect(list.get("scratch")).toMatchObject({ kind: "folder", name: "scratch", state: "present" });
       expect(list.has("scratch/deep"), "the folder that Claude went on in").toBe(false);
       expect(list.size).toBe(before.size + 2);
+      if (!sessionsOn) await Promise.all(([[a, "app"], [l, "lib"], [n, "notes"]] as const).map(([x, root]) => belongs(`the session of ${root}`, x, list.get(root)!.projectId)));
       expect(await projectOf(a)).toBe(id("app"));
       expect(await projectOf(l)).toBe(id("lib"));
       expect(await projectOf(n)).toBe(list.get("notes")!.projectId);
@@ -215,11 +222,23 @@ describe.skipIf(gate.binaries === null)("projects show up by themselves and stay
       await belongs("the session of notes is still its project's", inNotes, notes);
       // Another project is in the folder of the first session now: it would work there.
       await belongs("the session of app is the project's that is there now", inApp, id("ui"));
-      expect(await moved(inNotes)).toMatchObject({ code: "folder_moved", details: { projectId: notes, from: "notes", to: "journal" } });
+      if (sessionsOn) expect(await moved(inNotes)).toMatchObject({ code: "folder_moved", details: { projectId: notes, from: "notes", to: "journal" } });
       await waitFor("the moves on the second computer", (seen) => {
         seen.value = { shop: text(at("work", "shop", "README.md")), app: text(at("app", "README.md")), journal: text(at("journal", "today.md")) };
         return text(at("work", "shop", "README.md")) === "app\n" && text(at("app", "README.md")) === "ui\n" && text(at("journal", "today.md")) === "notes\n" && !existsSync(at("ui")) && !existsSync(at("notes")) ? true : undefined;
       }, { timeoutMs: SYNC_MS });
+      if (sessionsOn) return;
+      // Claude keeps a session under the folder it ran in (state.md §17.4): the old ones stay whole, and new ones are typed here.
+      for (const x of [inApp, inNotes, inLib]) await comesTo(phone, "claude", x, laptop, desk);
+      for (const [root, project] of [["work/shop", id("app")], ["journal", notes]] as const) {
+        const x = await talks("claude", laptop, root, [`at the new place, ${root}`]);
+        await belongs(`the session typed in ${root}`, x, project);
+        await comesTo(phone, "claude", x, laptop, desk);
+        await talks("claude", desk, root, ["and on the second computer"], x);
+        await comesTo(phone, "claude", x, desk, laptop);
+        expect(knownAt("claude", laptop, x)).toEqual(withReplies(`at the new place, ${root}`, "and on the second computer"));
+        await belongs(`and it is still that project's`, x, project);
+      }
     });
 
     await step("renamed, moved and deleted on the second computer, nothing comes back at an old place", "A1 movedFrom and remote folder deletes (state.md §4.1, §8.1); router projects (§17.2)", async () => {
@@ -250,8 +269,19 @@ describe.skipIf(gate.binaries === null)("projects show up by themselves and stay
       }
       await belongs("the session of lib is still its project's", inLib, id("lib"));
       await belongs("the session from the terminal too", inScratch, after.get("scratch")!.projectId);
-      expect(await moved(inLib)).toMatchObject({ code: "folder_moved", details: { projectId: id("lib"), from: "lib", to: "library" } });
+      if (sessionsOn) expect(await moved(inLib)).toMatchObject({ code: "folder_moved", details: { projectId: id("lib"), from: "lib", to: "library" } });
     });
+
+    if (!sessionsOn)
+      await step("the conversation of a project that the second computer moved goes on under the new path", "a typed session (state.md §13.4, §17.4)", async () => {
+        const x = await talks("claude", desk, "library", ["in the library"]);
+        await belongs("the session typed there", x, id("lib"));
+        await comesTo(phone, "claude", x, desk, laptop);
+        await talks("claude", laptop, "library", ["and on the first computer"], x);
+        await comesTo(phone, "claude", x, laptop, desk);
+        expect(knownAt("claude", desk, x)).toEqual(withReplies("in the library", "and on the first computer"));
+        for (const l of [laptop, desk]) for (const old of [inApp, inNotes, inLib]) expect(knownAt("claude", l, old), `an old one on ${l.o.deviceName}`).toEqual(withReplies("hello"));
+      });
 
     await step("both computers list them", "`lunafold projects` (files-api.md §6.1)", async () => {
       const hub = told(await fetched());

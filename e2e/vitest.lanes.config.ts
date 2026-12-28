@@ -1,10 +1,11 @@
 import { defineConfig } from "vitest/config";
+import { files } from "./src/position.ts";
 
 // The lanes of the nightly run (docs/integration/nightly.md): too slow or too rough for every push. Each `make lane-…`
 // target names its files, and files run one after another, since their stacks share one port range.
 export default defineConfig({
   test: {
-    include: ["lanes/**/*.test.ts"],
+    include: files("lanes"),
     pool: "forks",
     fileParallelism: false,
     testTimeout: 300_000,

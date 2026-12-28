@@ -42,6 +42,8 @@ type Options struct {
 	// Free is the free bytes of the disks of the spaces, one added to the other, and is asked often: when they changed by
 	// dataBatchBytes, the loop looks at the disks. nil: it looks after what it did itself, after each look, and with a connection.
 	Free func() int64
+	// Elsewhere reports a path that is no part of this server's projects (contract.SyncerData): nothing is written there. nil: none is.
+	Elsewhere func(spaceID, path string) bool
 	// Awake keeps a laptop on power from going to sleep by itself until release is called. nil: it cannot.
 	Awake func() (release func())
 	// Tracked reports whether git tracks the file at a space path (data.md §2.1, row 5). nil: nobody knows.
@@ -208,6 +210,9 @@ func New(o Options) *Loop {
 	}
 	if o.Costly == nil {
 		o.Costly = func() bool { return false }
+	}
+	if o.Elsewhere == nil {
+		o.Elsewhere = func(string, string) bool { return false }
 	}
 	if o.Free == nil {
 		o.Free = func() int64 { return 0 }

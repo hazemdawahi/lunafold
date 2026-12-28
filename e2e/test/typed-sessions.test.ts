@@ -50,10 +50,6 @@ if (gate.binaries === null) {
 describe.skipIf(gate.binaries === null)("a session that somebody types goes on at another computer", () => {
   mkdirSync(env.stateDir, { recursive: true });
   const own = mkdtempSync(join(env.stateDir, "typed-"));
-  /** It is there as soon as Lunafold starts an agent of its own. */
-  const agentStarted = join(own, "agent-started");
-  const noAgent = join(own, "no-agent.sh");
-  writeFileSync(noAgent, '#!/bin/sh\necho "$*" >> "$1"\nexit 1\n');
   const codexCalls = join(own, "codex-calls");
   writeFileSync(codexCalls, "");
   afterAll(() => rmSync(own, { recursive: true, force: true }));
@@ -70,7 +66,6 @@ describe.skipIf(gate.binaries === null)("a session that somebody types goes on a
       laptopRoom: true,
       laptopRouterUrl: line.httpsUrl(),
       routerVars: { LUNAFOLD_MACHINE_PROVIDER: "none" },
-      laptopEnv: { LUNAFOLD_ACP_AGENT_COMMAND: JSON.stringify(["/bin/sh", noAgent, agentStarted]) },
     });
   });
   afterAll(() => line.close());
@@ -118,7 +113,8 @@ describe.skipIf(gate.binaries === null)("a session that somebody types goes on a
     line.heal();
     for (const t of opened.splice(0)) t.kill();
     if (a.daemon?.running !== true) await a.start(); // a scenario that failed while it was off
-    expect(existsSync(agentStarted) ? readFileSync(agentStarted, "utf8") : "", "no agent of ours ran").toBe("");
+    const { agentStarts } = stack();
+    expect(existsSync(agentStarts) ? readFileSync(agentStarts, "utf8") : "", "no agent of ours ran").toBe("");
   });
 
   /** The session `sid` on that computer has those texts, all of them and no other. Says how long that took. */

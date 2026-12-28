@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -337,7 +338,7 @@ type lying struct {
 	fetched int
 }
 
-func (l *lying) MyValues(context.Context) (contract.MyValuesResponse, error) {
+func (l *lying) MyValues(context.Context, map[string][]string) (contract.MyValuesResponse, error) {
 	return contract.MyValuesResponse{Files: []contract.MyValuesFile{{ValuesFileRef: l.ref, Version: 99}}, Yeses: l.yeses}, nil
 }
 
@@ -847,6 +848,28 @@ func TestOneFileIsNotHandedOver(t *testing.T) {
 	s.ask(t)
 	for _, name := range names {
 		s.has(t, "asked again", "shop/"+name, "A=s3cret-1\n")
+	}
+}
+
+// Every question has the lists of the machine's projects as they are then, the one after a 401 too (values.md §6.1).
+func TestEachQuestionHasTheMachinesProjects(t *testing.T) {
+	h := newHub()
+	s := newServer(t, h, "dev_box")
+	s.ask(t) // without Projects it has everything
+	var now map[string][]string
+	d := s.d
+	d.Projects = func() map[string][]string { return now }
+	s.Machine = NewMachine(d)
+	s.PublicKey() // as its hello does
+	want := []map[string][]string{nil, nil, {}, {spc: {}}, {spc: {"shop"}}}
+	for _, now = range want[1:] {
+		s.ask(t)
+	}
+	if err := s.Removed(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if want = append(want, now); !reflect.DeepEqual(h.lists, want) {
+		t.Errorf("asked with %q, want %q", h.lists, want)
 	}
 }
 

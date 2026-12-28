@@ -13,7 +13,8 @@
       "mainProjectId": null,
       "parentProjectId": null,
       "state": "present",
-      "lastActivityAt": null
+      "lastActivityAt": null,
+      "servers": []
     },
     {
       "projectId": "prj_01m9zm5ae8x9g8fgvsqe8z5379",
@@ -24,7 +25,8 @@
       "mainProjectId": null,
       "parentProjectId": null,
       "state": "present",
-      "lastActivityAt": 1797431404000
+      "lastActivityAt": 1797431404000,
+      "servers": []
     }
   ]
 }

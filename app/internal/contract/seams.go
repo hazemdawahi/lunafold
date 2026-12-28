@@ -44,12 +44,15 @@ type IndexOptions struct {
 	Prefix string
 	Cursor string
 	Limit  int // 0 = router default
+	// Within is a server's list of projects (server-projects.md §1): only what belongs to it. nil: everything.
+	Within []string
 }
 
 // ChangesOptions are the query of GET /v1/ns/{ns}/changes.
 type ChangesOptions struct {
 	Limit   int // 0 = router default
 	Compact bool
+	Within  []string // as in IndexOptions; NextSince counts what was left out too
 }
 
 // HistoryOptions are the query of GET /v1/ns/{ns}/history.
@@ -215,6 +218,13 @@ type Syncer interface {
 	// SettingsChanged says that SyncDeps.Settings gives other values now, a raised limit perhaps: refused uploads are
 	// tried again at once (config.md §3). It never blocks.
 	SettingsChanged()
+	// Use brings the project that folder (namespace-relative) lies in to this device, whole or not at all, and returns once
+	// it looked at this disk and all of it is there; what a commit brings later is WaitApplied's. It returns at once where the
+	// device has everything: on a computer, and on a server without SyncDeps.OnlyUsed. It may be called again at any time.
+	// Errors (server-projects.md §3): insufficient_storage {spaceBytes, freeBytes, limitName}, not_found, already_exists,
+	// too_large {limitName: serverProjectsMaxChars}, invalid_state {path} when somebody has to do something on this device
+	// first, and a retryable one while something of the project still waits.
+	Use(ctx context.Context, ns, folder string) error
 	// Rescan runs a full scan of ns now (after a wake, `lunafold sync rescan`).
 	Rescan(ctx context.Context, ns string) error
 	// Apply pulls ns to the router head now and returns the applied seq. A new holder calls it
@@ -812,6 +822,23 @@ type Clock interface {
 	Now() time.Time
 	NewTimer(d time.Duration) Timer
 	NewTicker(d time.Duration) Ticker
+}
+
+// RouterClock is the router's clock as a device knows it from a welcome. The zero value is the device's own clock.
+type RouterClock struct{ serverTime, at time.Time }
+
+// NewRouterClock is the clock of a router that said serverTime when this device's clock said at.
+func NewRouterClock(serverTime int64, at time.Time) RouterClock {
+	return RouterClock{time.UnixMilli(serverTime), at}
+}
+
+// Now is the router's time when this device's clock says now. What passed since the welcome is the longer of the two ways
+// to count it: the wall clock goes back when it is put right, and Go's own one stands still while a computer sleeps.
+func (c RouterClock) Now(now time.Time) time.Time {
+	if c.at.IsZero() {
+		return now
+	}
+	return c.serverTime.Add(max(now.Sub(c.at), now.Round(0).Sub(c.at.Round(0))))
 }
 
 // Timer is a time.Timer.

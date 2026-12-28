@@ -51,6 +51,7 @@ func (e *engine) ensureRoot() error {
 		if data, ok := e.s.deps.Data.(contract.SyncDataRuns); ok && fs.windows {
 			fs.runs = func(rel string) bool { return data.Runs(e.ns, nfc(rel)) }
 		}
+		fs.swaps = !fs.windows
 		id, err := fs.identity()
 		if err != nil {
 			fs.Close()
@@ -71,6 +72,7 @@ func (e *engine) ensureRoot() error {
 		e.foldWide = e.foldFS && volumeType(fs.root) != "apfs"
 		e.upRules.reset()
 		e.downRules.reset()
+		e.settleLanding()
 		e.fullDue = true
 		if e.rootIssue == "missing" {
 			e.rootIssue = ""
@@ -124,7 +126,7 @@ func (e *engine) newDevice() {
 			e.fetchAgain(p)
 		}
 	}
-	e.meta.HadFiles, e.meta.Guards, e.fullDue = false, nil, true
+	e.meta.HadFiles, e.meta.Guards, e.meta.Landing, e.fullDue = false, nil, nil, true
 	if e.rootIssue == "empty" {
 		e.rootIssue = ""
 	}
@@ -198,7 +200,7 @@ func (e *engine) resetTree() {
 	clear(e.unreadRules)
 	e.deferred = map[string]applyItem{}
 	e.meta.Materialized, e.meta.Tree, e.meta.HadFiles = false, nil, false
-	e.meta.ConflictOf, e.meta.HalfDBs, e.meta.BesideDBs = nil, nil, nil
+	e.meta.ConflictOf, e.meta.HalfDBs, e.meta.BesideDBs, e.meta.Landing, e.meta.Shut = nil, nil, nil, nil, nil
 	// A laptop's own rules and their reviews stay: another folder makes no other principal's rules its own.
 	maps.DeleteFunc(e.meta.Reviews, func(_ string, r reviewItem) bool { return r.Kind != reviewRules })
 	e.metaDirty = true
@@ -509,7 +511,7 @@ func (e *engine) heldNames(dir string, names ...string) map[string]bool {
 
 // ruleData reads rule file p, which its folder has when held says so: a laptop's own copy for uploads when
 // one is kept, else the disk. was is what counts beside it for uploads: what the file said before (steady),
-// or what the owner wrote on another laptop. An error means that a Windows PC cannot read the file now
+// or before a lost run (undoneRule). An error means that a Windows PC cannot read the file now
 // (localFS.unread) and that it is not as it was when it was read last: what it says is not known (D-424).
 func (e *engine) ruleData(p string, held, own bool) (now, was []byte, err error) {
 	var st localStat
@@ -522,6 +524,9 @@ func (e *engine) ruleData(p string, held, own bool) (now, was []byte, err error)
 		unread = e.fs.unread(err)
 	case !kept && own && e.deferred[p].entry != nil:
 		err = errors.New("the space's version is not on this disk yet")
+	}
+	if text, left := e.meta.LeftRules[p]; left && own && err == nil && st.Kind == kindNone {
+		now = []byte(text)
 	}
 	last := e.ruleLooks[p]
 	switch {

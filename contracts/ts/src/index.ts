@@ -187,12 +187,16 @@ export const DEFAULTS = {
   claudeInstallTimeoutMs: 300000,
   claudeVersionsKept: 3,
   machineSpaceMaxPercent: 40,
+  serverProjectsMaxChars: 8000,
   flyTokenExpiryHours: 8760,
   logMaxBytes: 10485760,
   logFilesKept: 5,
   fileSyncDebounceMs: 2000,
   transcriptSyncDebounceMs: 1000,
   fullRescanIntervalS: 3600,
+  watchLimitedRescanS: 120,
+  swapLookMs: 10,
+  arrivalOrderMaxS: 60,
   massDeleteMinFiles: 50,
   massDeletePercent: 30,
   massDeleteWindowMs: 600000,
@@ -206,6 +210,7 @@ export const DEFAULTS = {
   watcherCatchUpMs: 1000,
   unsentNamesWaitMs: 300,
   gitLockRetryMs: 2000,
+  gitLockStartSlackMs: 2000,
   gitLockMaxWaitMs: 600000,
   movedLooksMax: 5,
   sessionRecentDays: 14,
@@ -377,6 +382,7 @@ export const DEFAULTS = {
   webdavQuotaAvailableBytes: 1099511627776,
   eventPayloadMaxBytes: 262144,
   eventTextPreviewBytes: 65536,
+  titleSecretMinBytes: 4,
   ephemeralEventTtlMs: 3600000,
   ephemeralFlushIntervalMs: 100,
   ephemeralBufferMaxEvents: 2000,
@@ -1136,6 +1142,7 @@ export const WARNING_CODES = [
   "values_not_written",
   "setup_held",
   "setup_conflict",
+  "stays_on_server",
 ] as const;
 export type WarningCode = (typeof WARNING_CODES)[number];
 
@@ -1630,6 +1637,19 @@ export interface EncVector {
 }
 export interface EncVectors {
   vectors: EncVector[];
+}
+
+/** examples/state/WithinCases.json: the rule of server-projects.md §1 by its cases. */
+export interface WithinCases {
+  cases: {
+    name: string;
+    within: RelPathOrRoot[];
+    path: RelPath;
+    /** `delete`: a change that does not say what it deletes. */
+    kind: "file" | "dir" | "symlink" | "delete";
+    caseInsensitive: boolean;
+    in: boolean;
+  }[];
 }
 
 /** Never-synced (state.md §10.3) and protected (§10.4) path patterns; examples/state/PathRules.json is normative. */
@@ -3041,6 +3061,8 @@ export interface NamespaceSyncStatus extends SyncDetails {
   state?: SyncState;
   /** The last moment it was connected and level. */
   lastSyncAt?: TimestampMs;
+  /** The projects that a server has (server-projects.md §1), sorted. Absent: it has everything. Empty: it has none. */
+  projects?: RelPathOrRoot[];
 }
 /** The first copies that wait on a device, for the router's room or its free day (stream.md §7.6). */
 export interface SyncWaiting {
@@ -3933,6 +3955,8 @@ export interface Project {
   state: "present" | "missing";
   /** The newest `lastActivityAt` of its sessions when the list was made; null with none. */
   lastActivityAt: TimestampMs | null;
+  /** The servers that have this project or a part of it (server-projects.md §6). Absent: nobody says, as in the answer to a server. */
+  servers?: DeviceId[];
 }
 export interface ProjectsResponse {
   projects: Project[];

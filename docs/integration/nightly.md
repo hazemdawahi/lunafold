@@ -5,10 +5,20 @@ Each lane is a job of its own on a machine that GitHub throws away afterwards. A
 the repository. It runs the same harness as `make e2e` ([harness.md](harness.md)), so it never meets the real Claude
 Code, an account or a server.
 
+A test runs in one of two positions ([harness.md](harness.md), "The two positions"). Every push tests Lunafold as people
+get it. The night runs what is left: the same on a Mac, and all that needs `LUNAFOLD_SESSIONS=on`, sessions that Lunafold
+starts itself.
+
 | Lane | On your computer | What it proves |
 |---|---|---|
-| `chaos-mac-1` to `-3` | `make chaos` on a Mac | The whole chaos suite holds on a Mac too, where the released laptops are. Every push runs it on Linux |
-| `clock` | `make lane-clock` | A device whose clock is two days wrong, or jumps while a reply runs, loses no file and no message. The newest text stays, and a session never has two holders |
+| `e2e-sessions`, `e2e-sessions-server`, `e2e-sessions-computers` | `make e2e-part SESSIONS=on` | The end to end tests with sessions that Lunafold starts itself: the page and the phone, the agent and its sign-in, a move there and back, and what a computer or a server gets with them |
+| `new-computer-mac` | `make e2e-part E2E_TESTS=test/new-computer-ready.test.ts` on a Mac | As people get it: a new Mac whose tools come from Homebrew, and one whose disk gets full in the middle. Every push runs the other cases of this file on Linux |
+| `chaos-mac` | `make chaos` on a Mac | The whole chaos suite holds on a Mac too, where the released laptops are. Every push runs it on Linux |
+| `chaos-network-1` to `chaos-rest` | `make chaos SESSIONS=on` | The chaos suite with sessions that Lunafold starts itself: their replies, moves, modes and sign-in, and the storm with them |
+| `chaos-mac-1` to `-3` | `make chaos SESSIONS=on` on a Mac | The same on a Mac, in three parts |
+| `image` | `LUNAFOLD_TEST_SESSIONS=on make machine-image-test` | The server image with such sessions: what an agent gets, its software from npm, and the agents that the owner adds |
+| `own-server`, `own-server-late-paths`, `add-server` | `LUNAFOLD_TEST_SESSIONS=on make machine-server-test` | The same installs as on every push, with Claude's sign-in on the server and a session that runs there |
+| `clock` | `make lane-clock` | In both positions: a device whose clock is two days wrong, or jumps while a reply runs, loses no file and no message. The newest text stays, and a session never has two holders |
 | `full` | `make lane-full` | On a full disk, what has no room waits and says why, and no file is half written. On a full router, what each side makes waits on its disk, and a session goes on where it is. Once there is room, nothing is missing |
 | `last-release` | `make lane-last-release` | The newest release works beside this tree as the laptop, as the router and as the server. An installation goes through an update, the router first, and loses nothing |
 | `real` | `make lane-real` | The scripts for [real machines](real-machines.md) do what that page says, against stand-ins |
@@ -40,14 +50,11 @@ A fault that waits for its repair is marked with `known(...)`: the test as it ha
 fails today. The night stays green while it fails in exactly this way. It turns red when it fails in another, and when
 it holds, so the repair also takes the mark off. `grep -rn "known(" e2e/lanes e2e/chaos` lists them.
 
-Two faults have no mark, because they show only by chance. Neither loses anything:
-
-- Big files that arrive together on a nearly full disk can all run out of room, although some of them would fit.
-  Lunafold asks for them again until there is room.
-- A computer that is killed while it writes a conversation can leave a `.lunafold-tmp-*` file in the agent's `projects/`
-  folder. The step "nothing half is left" of `chaos/new-computer.test.ts` is then red.
+One fault has no mark, because it shows only by chance. It loses nothing: big files that arrive together on a nearly full
+disk can all run out of room, although some of them would fit. Lunafold asks for them again until there is room.
 
 ## Add a lane
 
-One line in the matrix of `nightly.yml`, one target in the `Makefile`, one row above, and a test in `e2e/lanes/`. What
-the test picks by chance comes from `chance(...)` in `e2e/lanes/lib/lane.ts`, so that a red night can be run again.
+One line in the matrix of `nightly.yml`, one target in the `Makefile`, one row above, and a test in `e2e/lanes/`.
+`e2e/test/unit/position.test.ts` is red until a lane runs the new file in each of its positions. What the test picks by
+chance comes from `chance(...)` in `e2e/lanes/lib/lane.ts`, so that a red night can be run again.

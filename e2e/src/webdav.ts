@@ -2,6 +2,7 @@
 // If-Match / If-None-Match / If headers, LOCK and UNLOCK, MOVE, DELETE, MKCOL. Multistatus bodies are parsed with
 // saxes (the parser the router uses).
 import { SaxesParser } from "saxes";
+import { ANSWER_MS } from "./http.ts";
 
 const DAV = "DAV:";
 
@@ -46,7 +47,7 @@ export class DavClient {
     opts: { headers?: Record<string, string>; body?: string | Buffer | ReadableStream<Uint8Array>; collection?: boolean } = {},
   ): Promise<DavResponse> {
     const headers: Record<string, string> = { authorization: this.auth, "user-agent": "Owlfiles/12.4 (iPhone; Lunafold-E2E)", ...opts.headers };
-    const init: RequestInit & { duplex?: "half" } = { method, headers, redirect: "manual", signal: AbortSignal.timeout(30_000) };
+    const init: RequestInit & { duplex?: "half" } = { method, headers, redirect: "manual", signal: AbortSignal.timeout(ANSWER_MS) };
     if (opts.body instanceof ReadableStream) {
       init.body = opts.body;
       init.duplex = "half";

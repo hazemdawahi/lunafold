@@ -431,7 +431,8 @@
         "lastError": { "anyOf": [ { "$ref": "common.json#/$defs/ErrorBody" }, { "type": "null" } ] },
         "waiting": { "$ref": "common.json#/$defs/SyncWaiting", "description": "absent when nothing waits" },
         "state": { "$ref": "config.json#/$defs/SyncState", "description": "absent from a device of before D-680" },
-        "lastSyncAt": { "$ref": "common.json#/$defs/TimestampMs", "description": "the last moment it was connected and level" }
+        "lastSyncAt": { "$ref": "common.json#/$defs/TimestampMs", "description": "the last moment it was connected and level" },
+        "projects": { "type": "array", "uniqueItems": true, "items": { "$ref": "common.json#/$defs/RelPathOrRoot" }, "description": "the projects that a server has, sorted (server-projects.md §1); absent: it has everything, empty: it has none" }
       },
       "unevaluatedProperties": false
     },

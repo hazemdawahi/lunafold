@@ -6,7 +6,8 @@
 //     lunafold-next, the runner of the own-server test's second release, and lunafold-computer, that test's lunafold
 //     for the computer it runs on;
 //   - LUNAFOLD_TEST_PREFIX starts every Docker name the tests create (default lunafold-c1-);
-//   - LUNAFOLD_TEST_ROUTER_PORT is the router's port (default 18960; its inspector uses the next one).
+//   - LUNAFOLD_TEST_ROUTER_PORT is the router's port (default 18960; its inspector uses the next one);
+//   - LUNAFOLD_TEST_SESSIONS=on tests sessions of our own (sessions_test.go); without it all is as people get it.
 //
 // Tests that need a router share one real router under wrangler dev (main_test.go).
 package imagetest
@@ -173,29 +174,31 @@ exit 3
 	return p
 }
 
-// startRunner starts the image's entrypoint (the real runner) detached, with a Fly-like environment that holds both
-// agent credentials and Fly variables, so the tests can check what reaches the agent. The agent command is the probe,
-// which reports and then runs the fake ACP agent: with LUNAFOLD_ACP_AGENT_COMMAND set the runner skips the agent
-// software install and the tool setup (machine.md §1.4), so no test installs anything, and the stand-in claude is
-// /usr/local/bin/claude.
+// startRunner starts the image's entrypoint (the real runner) detached, with a Fly-like environment, as people get it. With
+// sessions of our own (sessionsOn) it also holds both agent credentials, so the tests can check what reaches the agent.
+// The agent command is then the probe, which reports and runs the fake ACP agent: with LUNAFOLD_ACP_AGENT_COMMAND set the
+// runner skips the agent software install and the tool setup (machine.md §1.4), so no test installs anything, and the
+// stand-in claude is /usr/local/bin/claude. Without these sessions nothing of an agent is there, so that nothing hides a
+// server that fetches one.
 func startRunner(t *testing.T, o runOpts) string {
 	t.Helper()
 	img := cmp.Or(o.image, testImage(t))
 	tools := testTools(t)
 	name := containerName(t)
 	env := map[string]string{
-		"LUNAFOLD_ROUTER_URL":        "https://router.invalid",
-		"LUNAFOLD_MACHINE_TOKEN":     fakeMachineToken,
-		"LUNAFOLD_PROVIDER":          "fly",
-		"LUNAFOLD_IDLE_EXIT":         "0",
-		"LUNAFOLD_DATA":              "/data",
-		"LUNAFOLD_LOG_LEVEL":         "info",
-		"CLAUDE_CODE_OAUTH_TOKEN":    fakeOAuth,
-		"ANTHROPIC_API_KEY":          fakeAPIKey,
-		"FLY_APP_NAME":               "lunafold-test00",
-		"FLY_MACHINE_ID":             "148e00000test0",
-		"LUNAFOLD_SESSIONS":          "on",
-		"LUNAFOLD_ACP_AGENT_COMMAND": `["` + probeTool + `","--exec","` + toolsMount + `/fake-acp-agent"]`,
+		"LUNAFOLD_ROUTER_URL":    "https://router.invalid",
+		"LUNAFOLD_MACHINE_TOKEN": fakeMachineToken,
+		"LUNAFOLD_PROVIDER":      "fly",
+		"LUNAFOLD_IDLE_EXIT":     "0",
+		"LUNAFOLD_DATA":          "/data",
+		"LUNAFOLD_LOG_LEVEL":     "info",
+		"FLY_APP_NAME":           "lunafold-test00",
+		"FLY_MACHINE_ID":         "148e00000test0",
+	}
+	if sessionsOn {
+		env["LUNAFOLD_SESSIONS"] = "on"
+		env["CLAUDE_CODE_OAUTH_TOKEN"], env["ANTHROPIC_API_KEY"] = fakeOAuth, fakeAPIKey
+		env["LUNAFOLD_ACP_AGENT_COMMAND"] = `["` + probeTool + `","--exec","` + toolsMount + `/fake-acp-agent"]`
 	}
 	args := []string{"run", "-d", "--name", name, "--platform", platform(t), "-v", tools + ":" + toolsMount + ":ro"}
 	if o.router {

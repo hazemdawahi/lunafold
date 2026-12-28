@@ -65,7 +65,7 @@ func (r *OwnRules) facts(p string, size int64, known bool) (f contract.DataFacts
 	if err := r.w.ctx.Err(); err != nil {
 		return f, false, err
 	}
-	if err := validRel(p); err != nil || p == "" || windowsGit(p) {
+	if err := validRel(p); err != nil || p == "" || windowsGit(p) || r.w.t.o.elsewhere(p, false) {
 		return f, false, err
 	}
 	segs := strings.Split(p, "/")

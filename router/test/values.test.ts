@@ -697,6 +697,50 @@ describe("what the owner has not decided, and what a machine waits for (§6.1)",
     await ok(takeBack(yes), 204);
   });
 
+  it("names to a machine with lists of projects only what it has, by each folder's own rule for names, and hides nothing that a yes covers", async () => {
+    const m = await machine();
+    const mac = await linked("work");
+    const linux = (await ok(call("POST", "/v1/spaces", { token: dep.admin.token }, { name: `Folder ${++count}`, caseInsensitive: false }), 201)).spaceId as string;
+    for (const root of ["", "orchid", "work/shop", "work/shop/api", "work/shop2", "Tools/Cli"]) await say(place(root, ".env", mac), ["A"]);
+    for (const root of ["orchid", "Shop"]) await say(place(root, ".env", linux), ["A"]);
+    const yeses: Json[] = [];
+    for (const root of ["orchid-allowed", "work/allowed"]) {
+      await say(place(root, ".env", mac), ["A"]);
+      yeses.push(await giveYes({ spaceId: mac, root }, m.id));
+    }
+    const given = place("orchid-given", ".env", mac);
+    await store(given, m);
+    yeses.push(await giveYes(projectOf(given), m.id));
+
+    const answer = (within: string, who: Json = { token: m.token }): Promise<Response> => call("GET", `/v1/values/mine?within=${encodeURIComponent(within)}`, who);
+    /** The projects that the answer names, as `space root`, and that it names each only where it should. */
+    const named = async (lists: Json): Promise<{ asks: string[]; waiting: string[] }> => {
+      const said = await ok(answer(JSON.stringify(lists)));
+      expect(said.files, "what the owner allowed comes with every list").toEqual([{ ...given, version: 1 }]);
+      expect(said.yeses.map((y: Json) => y.yesId)).toEqual([yeses[2]!.yesId]);
+      const of = (all: Json[]): string[] => all.map((a) => `${a.spaceId === mac ? "mac" : a.spaceId === linux ? "linux" : a.spaceId} ${a.root}`).sort();
+      return { asks: of(said.asks), waiting: of(said.waiting) };
+    };
+    expect(await named({ [mac]: ["work/shop"] })).toEqual({ asks: ["mac work/shop", "mac work/shop/api"], waiting: [] });
+    expect(await named({ [mac]: ["WORK/shop/API/src", "tools"] }), "a part of a project, and a folder around one").toEqual({ asks: ["mac Tools/Cli", "mac work/shop", "mac work/shop/api"], waiting: [] });
+    expect(await named({ [mac]: ["work"], [linux]: ["shop"] }), "another case is another name there").toEqual({ asks: ["mac work/shop", "mac work/shop/api", "mac work/shop2"], waiting: ["mac work/allowed"] });
+    expect(await named({ [linux]: ["Shop"], spc_gone: ["orchid"] })).toEqual({ asks: ["linux Shop"], waiting: [] });
+    expect(await named({ [linux]: [""] })).toEqual({ asks: ["linux Shop", "linux orchid"], waiting: [] });
+    expect(await named({ [mac]: [] })).toEqual({ asks: [], waiting: [] });
+    expect(await named({})).toEqual({ asks: [], waiting: [] });
+
+    // Two lists that fill the address: they come through the Worker.
+    const long = (n: number): string[] => Array.from({ length: n }, (_, i) => `${i}`.padEnd(190, "x"));
+    expect(await named({ [mac]: ["work/shop", ...long(39)], [linux]: ["Shop", ...long(39)] })).toEqual({ asks: ["linux Shop", "mac work/shop", "mac work/shop/api"], waiting: [] });
+    const wrong = ["", "[]", '["orchid"]', "null", '"a"', '{"a"', '{"a": "b"}', '{"a": null}', '{"a": [1]}', '{"a": ["/b"]}', '{"a": ["../b"]}', '{"a": [], "b": ["c/"]}', JSON.stringify({ a: long(81) })];
+    for (const text of wrong) expect((await fails(answer(text), 422, "invalid_request")).details.field, text.slice(0, 40)).toBe("within");
+    // A computer has everything, and nobody reads it from one.
+    await ok(answer("no list", { token: dep.laptop.token }));
+    // Without it nothing changes.
+    expect((await allOfMine(m)).asks.filter((a: Json) => a.spaceId === mac || a.spaceId === linux)).toHaveLength(8);
+    for (const yes of yeses) await ok(takeBack(yes), 204);
+  });
+
   it("tells the computers of a new project, since they look only at projects", async () => {
     const space = await linked("plain", "plain/sub");
     const start = async (cwd: string) => {

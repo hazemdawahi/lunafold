@@ -2,14 +2,16 @@
 // daemons and the runner. Two laptops with different setups end with the same one: each has what only the other had, and
 // of a text the lines of both. Both are quiet after that; an edit is one commit and reaches the other; a wiped Claude
 // folder deletes nothing; a skill deleted on one laptop goes from the other, which keeps a copy; and the server has what
-// the hub holds.
+// the hub holds, or nothing of it while Lunafold runs no sessions of its own.
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { Laptop } from "../src/instances.ts";
 import { harnessEnv } from "../src/paths.ts";
 import type { Entry } from "../src/phone.ts";
+import { sessionsOn } from "../src/position.ts";
 import { step } from "../src/scenario.ts";
+import { serverHolds } from "../src/server-holds.ts";
 import { startStack } from "../src/stack.ts";
 import { scenarioGate, useStack } from "../src/use-stack.ts";
 import { sleep, waitFor } from "../src/wait.ts";
@@ -119,10 +121,17 @@ describe.skipIf(gate.binaries === null)("Claude's setup with two computers", () 
         expect((JSON.parse(readFileSync(join(laptop.claudeConfigDir, "settings.json"), "utf8")) as { model?: string }).model, "the setting of the other one").toBe("opus");
       });
 
-      await step("the server has what the hub holds", "config materialization (config_apply.go)", async () => {
-        await phone.web("POST", "/v1/machine/start", {});
-        await has(runner, { ...rest, "skills/pdf/SKILL.md": null });
-      });
+      if (sessionsOn)
+        await step("the server has what the hub holds", "config materialization (config_apply.go)", async () => {
+          await phone.web("POST", "/v1/machine/start", {});
+          await has(runner, { ...rest, "skills/pdf/SKILL.md": null });
+        });
+      else
+        await step("the server has the files, and nothing of Claude's setup", "D-1091, machine.md §1.10", async () => {
+          write(join(laptop.spacePath, "notes"), { "after.txt": "after the setup\n" });
+          await serverHolds(s, "notes/after.txt");
+          await has(runner, Object.fromEntries([...Object.keys(rest), "skills/pdf/SKILL.md", "settings.json"].map((path) => [path, null])));
+        });
     } finally {
       await second.stop();
     }

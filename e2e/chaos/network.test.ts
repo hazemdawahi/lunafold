@@ -1,24 +1,21 @@
-// Chaos: network faults (docs/PLAN.md "Chaos test", agent 2; docs/chaos/chaos-network.md). The laptop and the runner
-// reach the router through TCP fault proxies (chaos/lib/proxy.ts); the laptop's test hook /v1/test/network cuts its
-// network as a whole. Each scenario waits for a proven point (a turn running, an upload in flight, …), injects the
-// fault, checks it landed there, and checks the invariants after recovery: no lost or partial file, every event once
-// and in order on every side, one runner, convergence.
-import { randomBytes } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+// Chaos: network faults while a session of our own runs (docs/PLAN.md "Chaos test", agent 2; docs/chaos/chaos-network.md).
+// The laptop and the runner reach the router through TCP fault proxies (chaos/lib/proxy.ts); the laptop's test hook
+// /v1/test/network cuts its network as a whole. Each scenario waits for a proven point (a turn running, its events in
+// flight, …), injects the fault, checks it landed there, and checks the invariants after recovery: no lost or partial
+// file, every event once and in order on every side, one runner, convergence. The files alone: links.test.ts.
+import { readFileSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import type { Binaries } from "../src/binaries.ts";
 import { harnessEnv } from "../src/paths.ts";
 import type { CanonicalEvent } from "../src/phone.ts";
-import { agentText, continueOnMachine, findTranscript, localTree, renderMap, routerTree, sameTree, sha256, step, treeString, unmatchedViewerPrompts, waitForSameFiles } from "../src/scenario.ts";
-import type { Stack } from "../src/stack.ts";
+import { agentText, continueOnMachine, findTranscript, localTree, renderMap, routerTree, sameTree, step, treeString, unmatchedViewerPrompts, waitForSameFiles } from "../src/scenario.ts";
 import { scenarioGate } from "../src/use-stack.ts";
 import { sleep, waitFor } from "../src/wait.ts";
 import { deliveredSeqs, expectContiguousSeqs, expectNoDuplicateInserts, expectPromptsRanOnce, expectRenderIsTranscript, expectViewerSawLogOnce, turnSpans } from "./lib/network-checks.ts";
 import { DEFAULTS } from "../../contracts/ts/src/index.ts";
 import { idempotencyKey } from "../src/http.ts";
 import { Viewer } from "../src/viewer.ts";
-import { DavClient } from "../src/webdav.ts";
 import { createSessionOn, KeptConnection, lastContiguousSeq, OFFLINE_AFTER_MS, promptVia, useNetworkRig, viewerVia, waitSession, waitTurnEnded, waitTurnStarted } from "./lib/network-stack.ts";
 import { expectCleanFor, localUnder, makeWorld, tickName, ticksIn, ticksPrompt, writesIn } from "./lib/power-world.ts";
 import type { LinkInfo } from "./lib/proxy.ts";
@@ -256,140 +253,6 @@ describe.skipIf(gate.binaries === null)("chaos network: the laptop's link to the
       await expectSessionLogClean();
     });
   });
-
-  it("N7: the laptop's link breaks mid-upload and mid-download; no partial file ever shows and the transfers finish", async () => {
-    const { stack: s, laptopProxy } = rig();
-    const laptop = s.laptop;
-    if (laptop === null) throw new Error("no laptop");
-    const upBytes = () => laptopProxy.links().reduce((n, l) => n + l.bytes.up, 0);
-    const downBytes = () => laptopProxy.links().reduce((n, l) => n + l.bytes.down, 0);
-
-    await step("upload: a 24 MB file is cut mid-upload by an RST", "A1 upload retry; router commit (files-api.md §5, §6)", async () => {
-      const big = randomBytes(24 * 1024 * 1024);
-      const hash = sha256(big);
-      const path = "notes/n7-up.bin";
-      laptopProxy.slow(4_000_000, "up");
-      const before = upBytes();
-      const seen = new RouterWatch(s, path);
-      writeFileSync(join(laptop.spacePath, path), big);
-      // In flight: the file's bytes are going up through the proxy.
-      await waitFor(
-        "the upload is in flight",
-        (last) => {
-          last.value = { up: upBytes() - before };
-          return upBytes() - before > 4 * 1024 * 1024 ? true : undefined;
-        },
-        { timeoutMs: 30_000, intervalMs: 20 },
-      );
-      expect(seen.entries, "the router has nothing of the file yet").toEqual([]);
-      const moving = (await laptop.control.status()).spaces[0];
-      expect(moving?.state, "the state while the bytes go up").toBe("syncing");
-      expect(moving?.pendingUploads, "files that go up").toBeGreaterThanOrEqual(1);
-      const sent = upBytes() - before;
-      expect(sent, "cut before the whole file went up").toBeLessThan(big.length);
-      expect(laptopProxy.reset().length).toBeGreaterThan(0);
-      laptopProxy.setFlow("both", { mode: "pass" });
-      const final = await waitFor("the router has the whole file", async () => {
-        const e = (await s.phone.tree(s.spaceNs)).get(path);
-        return e !== undefined && e.size === big.length ? e : undefined;
-      }, { timeoutMs: 120_000, intervalMs: 250 });
-      seen.stop();
-      expect(sha256(await s.phone.download(s.spaceNs, path)), "the router's copy").toBe(hash);
-      expect(seen.entries.filter((e) => e.size !== big.length || e.contentId !== final.contentId), "partial versions the router showed").toEqual([]);
-    });
-
-    await step("download: a 12 MB file from the phone is cut mid-download by an RST", "A1 download retry (state.md §6), temp file + rename", async () => {
-      const big = randomBytes(12 * 1024 * 1024);
-      const hash = sha256(big);
-      const path = "notes/n7-down.bin";
-      laptopProxy.slow(1_500_000, "down");
-      const before = downBytes();
-      const put = await s.dav.put(path, big, { ifNoneMatch: "*" });
-      expect(put.status).toBe(201);
-      const partial: string[] = [];
-      const local = join(laptop.spacePath, path);
-      const watch = setInterval(() => {
-        if (!existsSync(local)) return;
-        const h = sha256(readFileSync(local));
-        if (h !== hash) partial.push(`${statSync(local).size} bytes`);
-      }, 100);
-      try {
-        await waitFor(
-          "the download is in flight",
-          async (last) => {
-            const st = await laptop.control.status();
-            last.value = { pending: st.spaces[0]?.pendingDownloads, down: downBytes() - before };
-            return downBytes() - before > 3 * 1024 * 1024 ? true : undefined;
-          },
-          { timeoutMs: 30_000, intervalMs: 50 },
-        );
-        expect(existsSync(local), "the laptop does not have the file yet").toBe(false);
-        const moving = (await laptop.control.status()).spaces[0];
-        expect(moving?.state, "the state while the bytes come down").toBe("syncing");
-        expect(moving?.pendingDownloads, "files that come down").toBeGreaterThanOrEqual(1);
-        expect(laptopProxy.reset().length).toBeGreaterThan(0);
-        laptopProxy.setFlow("both", { mode: "pass" });
-        await waitFor("the laptop has the whole file", () => (existsSync(local) && sha256(readFileSync(local)) === hash ? true : undefined), { timeoutMs: 120_000, intervalMs: 250 });
-      } finally {
-        clearInterval(watch);
-      }
-      expect(partial, "partial files the laptop showed").toEqual([]);
-    });
-    await step("laptop and router agree", "A1", async () => {
-      const files = await laptopAndRouterAgree();
-      expect(files.has("notes/n7-up.bin") && files.has("notes/n7-down.bin")).toBe(true);
-    });
-  });
-
-  // Reliability audit, gap 34 (D-322, files-api.md §1): the blob uploads of a commit have no time limit together.
-  // Before, the missing check and every put of a batch shared 2 minutes. The proxy slows each link by itself, and the
-  // daemon sends up to uploadConcurrency (4) pieces of 4 MiB at a time, each on a link of its own: at 300 kB per
-  // second the 50 pieces of this file go up in 13 waves of about 14 s. At 2 minutes the waves in flight were cut, the
-  // router stores nothing of a cut request, the space read `error`, and the file landed in pieces across rounds; a
-  // link slow enough for one piece to need 2 minutes started the same pieces again, for ever (the unit tests in
-  // app/internal/sync/blobput_sync_test.go show that one). Not slower here: a link of this proxy on loopback buffers
-  // more than offlineAfterMs of data at 60 kB per second, and the client's no-progress limit (D-99) then gives up a
-  // put while its last bytes drain, after the router stored it.
-  it("N11: an upload that needs more than 2 minutes (200 MiB at 300 kB per second per link) lands in one pass, and the status never reads error", async () => {
-    const { stack: s, laptopProxy } = rig();
-    const laptop = s.laptop;
-    if (laptop === null) throw new Error("no laptop");
-    const upBytes = () => laptopProxy.links().reduce((n, l) => n + l.bytes.up, 0);
-    const big = randomBytes(200 * 1024 * 1024);
-    const path = "notes/n11-slow.bin";
-    const states: string[] = [];
-    try {
-      // The case also runs alone: the first rounds of a new laptop fail until the router's welcome.
-      await waitFor("the laptop's space reads idle", async () => ((await laptop.control.status()).spaces[0]?.state === "idle" ? true : undefined), { timeoutMs: 60_000, intervalMs: 500 });
-      await step("a 200 MiB file goes up at 300 kB per second per link and lands within 6 minutes", "A1 upload (state.md §2.2, files-api.md §1); D-322", async () => {
-        laptopProxy.slow(300_000, "up");
-        const before = upBytes();
-        mkdirSync(join(laptop.spacePath, "notes"), { recursive: true }); // the case also runs alone
-        writeFileSync(join(laptop.spacePath, path), big);
-        const entry = await waitFor("the router has the whole file", async (seen) => {
-          const st = await laptop.control.status();
-          const state = st.spaces[0]?.state ?? "none";
-          states.push(state);
-          seen.value = { state, sentMiB: Math.round((upBytes() - before) / 104857.6) / 10 };
-          if (state === "error") throw new Error(`the space reads error after ${states.length} s of a working upload, ${upBytes() - before} bytes sent`);
-          const e = (await s.phone.tree(s.spaceNs)).get(path);
-          return e !== undefined && e.size === big.length ? e : undefined;
-        }, { timeoutMs: 360_000, intervalMs: 1_000 });
-        expect(entry.size).toBe(big.length);
-        expect(states.filter((x) => x === "error"), "status samples that read error").toEqual([]);
-        // The audit's bound. A piece can be sent twice: the last bytes of a put wait in the socket buffers while the
-        // client waits for the answer, and the client's no-progress limit (D-99) can give the put up just before it.
-        console.log(`[e2e] N11: ${((upBytes() - before) / big.length).toFixed(2)} times the file sent up`);
-        expect(upBytes() - before, "bytes sent up").toBeLessThan(1.3 * big.length);
-      });
-      expect(sha256(await s.phone.download(s.spaceNs, path, 180_000)), "the router's copy").toBe(sha256(big));
-    } finally {
-      laptopProxy.setFlow("both", { mode: "pass" });
-      // The next cases download every file of the space at each look (routerTree), each within 30 s: this one goes.
-      rmSync(join(laptop.spacePath, path), { force: true });
-      await waitFor("the file is gone from the router", async () => ((await s.phone.tree(s.spaceNs)).has(path) ? undefined : true), { timeoutMs: SYNC_MS, intervalMs: 500 });
-    }
-  }, 660_000); // the 6 minute wait above, the idle wait before it, the download and the delete: past the suite's 5 minutes
 
   it("N5: the phone's viewer socket is reset, stalled and half-open mid-turn; it resumes from its cursor with no gap and no duplicate; a prompt whose answer is cut runs once", async () => {
     const { stack: s, phoneProxy } = rig();
@@ -889,47 +752,8 @@ describe.skipIf(gate.binaries === null)("chaos network: machine start failures a
     });
   });
 
-  it("N9: credentials: an app password revoked mid-WebDAV, a web session revoked mid-stream, a device token rotated while connected, an admin token rotated", async () => {
-    const { stack: s, phoneProxy, laptopProxy } = rig();
-    const laptop = s.laptop;
-    if (laptop === null) throw new Error("no laptop");
-    const laptopId = s.boot.laptop.device.deviceId;
-
-    await step("app password revoked during a WebDAV session: the in-flight PUT lands whole or not at all; then 401; a new password works at once", "auth.md §7, §11; webdav.md", async () => {
-      expect([201, 405], "notes/ exists (405 already_exists, webdav.md §7.1)").toContain(await s.dav.mkcol("notes"));
-      expect((await s.dav.put("notes/n9-a.txt", "written before the revocation\n", { ifNoneMatch: "*" })).status).toBe(201);
-      const lock = await s.dav.lock("notes/n9-a.txt");
-      expect(lock.status).toBe(200);
-      const slowDav = new DavClient(phoneProxy.httpsUrl(), s.space.davName, s.appPassword.password);
-      const big = randomBytes(2 * 1024 * 1024);
-      phoneProxy.slow(256 * 1024, "up");
-      const upBefore = phoneProxy.links().reduce((n, l) => n + l.bytes.up, 0);
-      const inFlight = slowDav.put("notes/n9-big.bin", big, { ifNoneMatch: "*" }).then(
-        (r) => r.status,
-        (err: unknown) => `error: ${String(err)}`,
-      );
-      await waitFor("the PUT's body is going up", () => (phoneProxy.links().reduce((n, l) => n + l.bytes.up, 0) - upBefore > 512 * 1024 ? true : undefined), { timeoutMs: 30_000, intervalMs: 20 });
-      await s.phone.stepUp();
-      await s.phone.web("DELETE", `/v1/app-passwords/${s.appPassword.appPasswordId}`);
-      phoneProxy.setFlow("both", { mode: "pass" });
-      const status = await inFlight;
-      const routerHas = (await s.phone.tree(s.spaceNs)).get("notes/n9-big.bin");
-      if (status === 201) expect(sha256(await s.phone.download(s.spaceNs, "notes/n9-big.bin"))).toBe(sha256(big));
-      else expect(routerHas, `PUT ended ${String(status)}: nothing of it may land`).toBeUndefined();
-      console.info(`[chaos-network] N9 in-flight PUT at revocation: ${String(status)}`);
-      expect((await s.dav.put("notes/n9-after.txt", "x", { ifNoneMatch: "*" })).status, "the revoked password").toBe(401);
-      expect((await s.dav.get("notes/n9-a.txt")).status).toBe(401);
-      // Its lock went with it: the laptop's edit of the locked file lands.
-      writeFileSync(join(laptop.spacePath, "notes/n9-a.txt"), "edited on the laptop after the revocation\n");
-      await waitFor("the laptop's edit reached the router", async () => {
-        const e = (await s.phone.tree(s.spaceNs)).get("notes/n9-a.txt");
-        return e !== undefined && sha256(await s.phone.download(s.spaceNs, "notes/n9-a.txt")) === sha256("edited on the laptop after the revocation\n") ? true : undefined;
-      }, { timeoutMs: SYNC_MS, intervalMs: 500 });
-      const fresh = await s.phone.createAppPassword("E2E phone WebDAV (after revocation)");
-      const dav2 = new DavClient(s.router.url, s.space.davName, fresh.password);
-      expect((await dav2.put("notes/n9-new.txt", "with the new password\n", { ifNoneMatch: "*" })).status).toBe(201);
-      await waitFor("the new file reached the laptop", () => (localTree(laptop.spacePath).has("notes/n9-new.txt") ? true : undefined), { timeoutMs: SYNC_MS, intervalMs: 250 });
-    });
+  it("N9: a web session revoked mid-stream (the other credentials: links.test.ts)", async () => {
+    const { stack: s } = rig();
 
     await step("web session revoked mid-stream: the viewer is closed 4401; signed in again it resumes from its cursor", "auth.md §5 (401, close 4401), stream.md §4.3", async () => {
       const v = s.viewers[0];
@@ -961,58 +785,5 @@ describe.skipIf(gate.binaries === null)("chaos network: machine start failures a
       const seen = [...deliveredSeqs(v, sessionId).filter((q) => q <= since), ...deliveredSeqs(v2, sessionId)];
       expect(seen, "old socket up to its cursor, then the new one: every seq once, in order").toEqual(events.map((e) => e.seq));
     });
-
-    await step("device token rotated while connected: the old one works until the new one is used, then the daemon reloads it and carries on", "auth.md §11 (tokenRotationOverlapMs), daemon reloadToken", async () => {
-      const oldToken = laptop.deviceToken();
-      const rotated = await s.phone.bearer<{ token: string }>(oldToken, "POST", `/v1/devices/${laptopId}/rotate-token`, {});
-      const newToken = rotated.body.token;
-      expect(newToken).not.toBe(oldToken);
-      await laptop.storeToken(newToken); // as the daemon stores it (config.md §2): the running daemon still holds the old one
-      expect((await s.phone.bearer(oldToken, "GET", `/v1/ns/${s.spaceNs}/entries?path=`)).status, "the old token before the new one is used").toBe(200);
-      expect((await s.phone.bearer(newToken, "GET", `/v1/ns/${s.spaceNs}/entries?path=`)).status).toBe(200);
-      const refused = await s.phone.bearer<unknown>(oldToken, "GET", `/v1/ns/${s.spaceNs}/entries?path=`, undefined, [401]);
-      expect(refused.status, "the old token once the new one was used").toBe(401);
-      const at = Date.now();
-      laptopProxy.reset();
-      await waitFor("the daemon reconnected with the new token", async (seen) => {
-        const st = await laptop.control.status();
-        seen.value = st.router;
-        return st.router.connected && (st.router.lastConnectedAt ?? 0) >= at ? true : undefined;
-      }, { timeoutMs: 60_000, intervalMs: 250 });
-      writeFileSync(join(laptop.spacePath, "notes/n9-token.md"), "written after the rotation\n");
-      await waitFor("the laptop's file reached the router", async () => ((await s.phone.tree(s.spaceNs)).has("notes/n9-token.md") ? true : undefined), { timeoutMs: SYNC_MS, intervalMs: 500 });
-    });
-
-    await step("admin token rotated: the old one is refused at once with unauthorized, the new one works", "auth.md §4, §11", async () => {
-      const oldAdmin = s.boot.admin.token;
-      const rotated = await s.phone.bearer<{ token: string }>(oldAdmin, "POST", "/v1/admin/rotate-token", {});
-      const refused = await s.phone.bearer<unknown>(oldAdmin, "GET", "/v1/devices", undefined, [401]);
-      expect(refused.status).toBe(401);
-      expect((await s.phone.bearer(rotated.body.token, "GET", "/v1/devices")).status).toBe(200);
-    });
   });
 });
-
-/** Polls the router's entry for one path and keeps every version it saw (to catch a partial commit). */
-class RouterWatch {
-  readonly entries: { size: number | undefined; contentId: string | null | undefined }[] = [];
-  private stopped = false;
-
-  constructor(s: Stack, path: string) {
-    void (async () => {
-      while (!this.stopped) {
-        try {
-          const e = (await s.phone.tree(s.spaceNs)).get(path);
-          if (e !== undefined && !this.stopped) this.entries.push({ size: e.size, contentId: e.contentId });
-        } catch {
-          // a failed read is retried
-        }
-        await sleep(250);
-      }
-    })();
-  }
-
-  stop(): void {
-    this.stopped = true;
-  }
-}

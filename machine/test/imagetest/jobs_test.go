@@ -118,7 +118,9 @@ func TestAServerKeepsItsJobs(t *testing.T) {
 			runner, asked := s.sh(t, "0", "pgrep -f 'runner work$'"), s.asked(t)
 			s.sh(t, "0", "touch /tmp/blocked")
 			poll(t, "the proxy to say it three times", 60*time.Second, func() (bool, error) { return s.asked(t) >= asked+3, nil })
+			s.seen(t, false)
 			s.sh(t, "0", "rm /tmp/blocked")
+			s.seen(t, true) // only the hub's own word ends the connection for good (D-1103)
 			s.listed(t, s.job(t, "sleep 1000"), "running")
 			if again := inspect(t, s.name, "{{.State.StartedAt}}"); again != began || s.state(t, id) != "running" {
 				t.Errorf("the container started at %s, then at %s, and the job is %s", began, again, s.state(t, id))
@@ -345,6 +347,26 @@ func (s *jobsServer) state(t *testing.T, id string) string {
 	}
 	t.Fatalf("the helper does not know %s: %s", id, out)
 	return ""
+}
+
+// seen waits until the router's status shows this server online, or not online.
+func (s *jobsServer) seen(t *testing.T, online bool) {
+	t.Helper()
+	poll(t, fmt.Sprintf("the server to be online: %t", online), 90*time.Second, func() (bool, error) {
+		var st struct {
+			Devices []struct {
+				Kind     string `json:"kind"`
+				Presence string `json:"presence"`
+			} `json:"devices"`
+		}
+		err := s.router.Call("status", nil, &st)
+		for _, d := range st.Devices {
+			if d.Kind == "machine" && (d.Presence == "online") == online {
+				return true, err
+			}
+		}
+		return false, err
+	})
 }
 
 // listed waits until the router's status has the job in this state: this server's runner has told it (jobs.md §10).

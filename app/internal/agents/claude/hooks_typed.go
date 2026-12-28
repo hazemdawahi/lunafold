@@ -116,6 +116,10 @@ func (h *HookHandler) openedLocked(pid int64) time.Time {
 	if !ok {
 		return time.Time{}
 	}
+	// A Mac and a PC tell it by the wall clock alone, which somebody can set. With Go's own clock in it, it compares rightly
+	// with the time at which a conversation came (overtaken).
+	now := time.Now()
+	at = now.Add(at.Sub(now))
 	for p := range h.hooked {
 		if !proc.Alive(int(p)) {
 			delete(h.hooked, p)

@@ -52,7 +52,7 @@ func (s *Syncer) ProjectFiles(ctx context.Context, ns, folder string, seq int64)
 			}
 			files = append(files, contract.ProjectFile{Path: p, Name: name, Kind: r.Kind, Exec: r.Exec,
 				Size: r.Size, Version: r.Version, ContentID: r.ContentID, Target: r.Target})
-			writers = append(writers, [2]string{r.Writer, cmp.Or(r.BytesFrom, r.Writer)})
+			writers = append(writers, [2]string{r.Writer, r.maker()})
 		}
 		return nil
 	})
@@ -139,14 +139,15 @@ func copyExact(disk *localFS, root *os.Root, f contract.ProjectFile, to string) 
 
 // nameWriters says of each file of batch whose bytes it has, when another device wrote the same ones and this computer
 // renamed, copied or only touched them (state.md §4.1). Of all that have them the oldest counts, and before that a file
-// that this computer wrote itself.
+// that this computer wrote itself. What a server sends is a server's. With a list of its projects it says this too, of those
+// files of git's alone where it counts once a program moved their repository (makerCounts).
 func (e *engine) nameWriters(batch []change) {
-	if !e.laptop() {
-		return // what a server sends is a server's
+	if !e.laptop() && e.mine() == nil {
+		return
 	}
 	self, same := e.deviceID(), map[string]*record{}
 	for _, c := range batch {
-		if c.op == contract.OpPut && (c.kind == contract.EntrySymlink || c.digest.Size > 0) {
+		if c.op == contract.OpPut && (c.kind == contract.EntrySymlink || c.digest.Size > 0) && (e.laptop() || makerCounts(c.path)) {
 			same[c.contentID()] = nil
 		}
 	}
@@ -173,7 +174,7 @@ func (e *engine) nameWriters(batch []change) {
 	for i, c := range batch {
 		batch[i].bytesFrom = ""
 		if r := same[c.contentID()]; c.op == contract.OpPut && r != nil && age(r) > 0 {
-			batch[i].bytesFrom = cmp.Or(r.BytesFrom, r.Writer)
+			batch[i].bytesFrom = r.maker()
 		}
 	}
 }

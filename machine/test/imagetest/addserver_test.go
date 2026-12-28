@@ -72,9 +72,9 @@ type addWorld struct {
 }
 
 // TestAddServer is `npx lunafold add <user@server>` and the line from the phone, from a server without Docker to a
-// session that runs there: setup's own main, this computer's lunafold, the hub, ssh, sudo, apt-get, Docker and the
-// server image are all real. Claude is the stand-in, the server is a box in this computer's Docker (serverbox), and the
-// phone is the harness's.
+// job that runs there, or a session with sessions of our own: setup's own main, this computer's lunafold, the hub, ssh,
+// sudo, apt-get, Docker and the server image are all real. Claude is the stand-in, the server is a box in this computer's
+// Docker (serverbox), and the phone is the harness's.
 func TestAddServer(t *testing.T) {
 	if v := os.Getenv("LUNAFOLD_TEST_OWN_SERVER"); v != "1" && v != "add" {
 		t.Skip("LUNAFOLD_TEST_OWN_SERVER is not 1 or add; sh machine/test/run.sh --own-server runs this test")
@@ -92,8 +92,8 @@ func TestAddServer(t *testing.T) {
 		}
 		out, asked := w.add(t, mac, 0, root)
 		w.wantSaid(t, out, "build-box: Ubuntu 24.04", msgDocker, msgInHub)
-		if asked[msgAgree] != 1 || asked[msgPasteCode] != 1 || len(asked) != 2 {
-			t.Errorf("the add asked %v, want one yes and Claude's own sign-in", asked)
+		if want := withSignIn(map[string]int{msgAgree: 1}); !maps.Equal(asked, want) {
+			t.Errorf("the add asked %v, want one yes and Claude's own sign-in: %v", asked, want)
 		}
 		if got := w.mustConsole(t, w.server, "root", "dpkg-query -W -f '${Status} ' docker.io docker-compose-v2; getent group docker | cut -d: -f4"); got != "install ok installed install ok installed" {
 			t.Errorf("Docker's packages, and who joined the docker group: %q", got)
@@ -107,6 +107,17 @@ func TestAddServer(t *testing.T) {
 		}
 
 		start := time.Now()
+		if !sessionsOn {
+			// The owner has no agent there: a job runs, its result comes home, and what he saves goes to the server.
+			runs(t, w.r, writing("own-server/hello.md", "hello"))
+			waitRouterFile(t, w.r, "own-server/hello.md")
+			t.Logf("time: a job ran there and its file reached the hub in %s", time.Since(start).Round(100*time.Millisecond))
+			w.wantSynced(t, "own-server/notes.txt", "written on the computer")
+			w.noAgent(t, "after the first job")
+			w.restartMachine(t)
+			w.noAgent(t, "after a restart")
+			return
+		}
 		w.waitClaude(t, "claude.ai")
 		t.Logf("time: the hub knew of the sign-in %s after the add had ended", time.Since(start).Round(100*time.Millisecond))
 		start = time.Now()
@@ -207,10 +218,13 @@ func TestAddServer(t *testing.T) {
 		w.waitMachine(t, "ready")
 		w.openDoor(t, true)
 		out, asked := w.add(t, mac, 0, root)
-		// msgHere, or msgInHub where the install there had not quite ended: both end like this.
-		w.wantSaid(t, out, "is connected to your hub.")
-		if asked[msgPasteCode] != 1 || len(asked) != 1 {
-			t.Errorf("the second add asked %v, want Claude's sign-in alone", asked)
+		// msgHere, or msgInHub where the install there had not quite ended: both end like this. Without a sign-in to do, a server
+		// that is through has nothing left.
+		if sessionsOn || !strings.Contains(strings.Join(strings.Fields(out), " "), "build-box is connected, and nothing is missing.") {
+			w.wantSaid(t, out, "is connected to your hub.")
+		}
+		if want := withSignIn(map[string]int{}); !maps.Equal(asked, want) {
+			t.Errorf("the second add asked %v, want Claude's sign-in alone: %v", asked, want)
 		}
 		w.wantOneServer(t)
 	})
@@ -229,12 +243,15 @@ func TestAddServer(t *testing.T) {
 			x := w.startAdd(t, mac, u.address)
 			asked := x.person(t, w.answers())
 			out := w.ended(t, x, 0)
-			w.wantSaid(t, out, "is connected", msgSignInTo)
+			w.wantSaid(t, out, "is connected")
+			if strings.Contains(strings.Join(strings.Fields(out), " "), msgSignInTo) != sessionsOn {
+				t.Errorf("sessions of our own: %t, and the add said of Claude's sign-in:\n%s", sessionsOn, out)
+			}
 			if strings.Contains(out, boxPassword) || strings.Contains(out, passphrase) {
 				t.Error("the add showed what was typed")
 			}
 			// A password once in all, with the sign-in (machine.md §6.7), and there Claude's code.
-			want := map[string]int{msgPasteCode: 1}
+			want := withSignIn(map[string]int{})
 			if u.asks != "" {
 				want[u.asks] = 1
 			}
@@ -286,8 +303,8 @@ func TestAddServer(t *testing.T) {
 
 			out, asked := w.add(t, mac, 0, root)
 			w.wantSaid(t, out, msgInHub)
-			if asked[msgPasteCode] != 1 || len(asked) != 1 {
-				t.Errorf("the second add asked %v, want Claude's sign-in alone", asked)
+			if want := withSignIn(map[string]int{}); !maps.Equal(asked, want) {
+				t.Errorf("the second add asked %v, want Claude's sign-in alone: %v", asked, want)
 			}
 			w.wantOneServer(t)
 		})
@@ -350,8 +367,10 @@ func TestAddServer(t *testing.T) {
 			t.Fatalf("the phone asks about %q, and the server shows %q", a.Word, word)
 		}
 		w.answer(t, a, true)
-		x.expect(msgPasteCode, time.Minute)
-		x.typeText(fakeCode + "\n")
+		if sessionsOn {
+			x.expect(msgPasteCode, time.Minute)
+			x.typeText(fakeCode + "\n")
+		}
 		w.waitMachine(t, "ready")
 		w.wantSaid(t, x.leave(t), msgHere)
 		t.Logf("time: the pasted line, with the sign-in, %s", time.Since(start).Round(100*time.Millisecond))
@@ -387,6 +406,9 @@ func TestAddServer(t *testing.T) {
 		out, _ := w.add(t, w.newMac(t, w.r.ServerURL), 0, root)
 		w.wantSaid(t, out, msgInHub)
 		w.wantOneServer(t)
+		if !sessionsOn {
+			runs(t, w.r, "true") // a server has only what a command brought there, and what it had of the last hub counts no more
+		}
 		w.wantSynced(t, "new-hub.txt", "written after the hub was made new")
 	})
 	t.Logf("time: the whole test %s", time.Since(began).Round(time.Second))
@@ -640,14 +662,22 @@ func (w *addWorld) startAdd(t *testing.T, mac computer, argv ...string) *termina
 	cmd := exec.Command("/bin/sh", append([]string{"-c", `stty cols 120 rows 40 && exec "$@"`, "sh", w.node, "--experimental-transform-types", "--disable-warning=ExperimentalWarning",
 		filepath.Join(w.repo, "machine", "test", "serverbox", "add.ts"), w.rel.pkg, "add"}, argv...)...)
 	cmd.Dir = mac.home
-	cmd.Env = []string{"PATH=" + w.binDir + ":/usr/bin:/bin:/usr/sbin:/sbin", "HOME=" + mac.home, "TMPDIR=" + os.TempDir(), "TERM=xterm", "LANG=en_US.UTF-8", "HTTPS_PROXY=" + w.proxy,
-		"LUNAFOLD_TEST_HOOKS=1", "LUNAFOLD_SESSIONS=on", "LUNAFOLD_TEST_SECRETS_DIR=" + filepath.Join(mac.home, "secrets"), "LUNAFOLD_TEST_CA_FILE=" + w.r.CAFile}
+	cmd.Env = append(sessionsEnv(), "PATH="+w.binDir+":/usr/bin:/bin:/usr/sbin:/sbin", "HOME="+mac.home, "TMPDIR="+os.TempDir(), "TERM=xterm", "LANG=en_US.UTF-8", "HTTPS_PROXY="+w.proxy,
+		"LUNAFOLD_TEST_HOOKS=1", "LUNAFOLD_TEST_SECRETS_DIR="+filepath.Join(mac.home, "secrets"), "LUNAFOLD_TEST_CA_FILE="+w.r.CAFile)
 	return startAtTerminal(t, "lunafold add "+strings.Join(argv, " "), cmd)
 }
 
 // answers are what the owner types when something asks.
 func (w *addWorld) answers() []typed {
 	return []typed{{msgAgree, "\n"}, {msgPasteCode, fakeCode + "\n"}, {askLogin, boxPassword + "\n"}, {askSudo, boxPassword + "\n"}, {askPassphrase, passphrase + "\n"}}
+}
+
+// withSignIn adds Claude's own sign-in to what an add asks: sessions of our own need it, once.
+func withSignIn(asked map[string]int) map[string]int {
+	if sessionsOn {
+		asked[msgPasteCode] = 1
+	}
+	return asked
 }
 
 // ended waits for the end of an add, checks its status and says how long it took.
@@ -903,10 +933,14 @@ func (w *addWorld) enroll(t *testing.T, code string) enrollAnswer {
 	return a
 }
 
-// pasteLine pastes a line on the server's own console, whose environment has the switch that opens the sign-ins at the end.
+// pasteLine pastes a line on the server's own console. The switch for sessions of our own opens the sign-ins at the end.
 func (w *addWorld) pasteLine(t *testing.T, box, line string) *terminal {
 	t.Helper()
-	cmd := exec.Command("docker", "exec", "-it", "-u", "root", "-w", "/root", "-e", "HOME=/root", "-e", "HISTFILE=", "-e", "LUNAFOLD_SESSIONS=on", box, "bash", "-l")
+	args := []string{"exec", "-it", "-u", "root", "-w", "/root", "-e", "HOME=/root", "-e", "HISTFILE="}
+	for _, kv := range sessionsEnv() {
+		args = append(args, "-e", kv)
+	}
+	cmd := exec.Command("docker", append(args, box, "bash", "-l")...)
 	cmd.Env = append(os.Environ(), "DOCKER_CLI_HINTS=false")
 	x := startAtTerminal(t, "the server's console", cmd)
 	x.expect("# ", 30*time.Second)

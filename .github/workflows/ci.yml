@@ -57,9 +57,14 @@ jobs:
       - run: make contracts
 
   app-linux:
-    name: app (linux)
+    name: app (linux, ${{ matrix.part }})
+    # Under the race detector the file sync with big files takes as long as all other packages together.
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    timeout-minutes: 50
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [files, others]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -73,9 +78,12 @@ jobs:
           path: ${{ env.GO_CACHES }}
           key: go-${{ runner.os }}-${{ hashFiles('app/go.sum', 'app/**/*.go') }}
           restore-keys: go-${{ runner.os }}-
-      - run: make app binaries
+      - if: matrix.part == 'files'
+        run: make app-test APP_PART=files APP_TIMEOUT=35m
+      - if: matrix.part == 'others'
+        run: make app binaries APP_PART=others
       - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        if: github.ref == 'refs/heads/main'
+        if: github.ref == 'refs/heads/main' && matrix.part == 'others'
         with:
           path: ${{ env.GO_CACHES }}
           key: go-${{ runner.os }}-${{ hashFiles('app/go.sum', 'app/**/*.go') }}
@@ -104,9 +112,9 @@ jobs:
           path: ${{ env.GO_CACHES }}
           key: go-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('app/go.sum', 'app/**/*.go') }}
           restore-keys: go-${{ runner.os }}-${{ runner.arch }}-
-      # They can be five times slower from one hour to the next. The rest has no package that needs long, and up to an hour of
-      # them: a shorter limit there, or a test that hangs is cut off with the job and nobody knows which one it was.
-      - run: make app-test RACE= APP_PART=${{ matrix.part }} APP_TIMEOUT=${{ matrix.part == 'rest' && '20m' || '45m' }}
+      # They can be five times slower from one hour to the next. The rest is up to an hour of packages, of which two need twenty
+      # minutes each: a shorter limit there, or a test that hangs is cut off with the job and nobody knows which one it was.
+      - run: make app-test RACE= APP_PART=${{ matrix.part }} APP_TIMEOUT=${{ matrix.part == 'rest' && '30m' || '45m' }}
       - if: matrix.part == 'rest'
         run: make app-fmt app-vet app-build binaries-darwin
       - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -209,7 +217,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # Together all that `make machine image` runs, each own-server test on a machine of its own.
+        # Together all that `make machine image` runs, each own-server test on a machine of its own: servers as people get
+        # them, without sessions of our own. The same with these sessions runs every night (nightly.yml).
         include:
           - part: image
             run: LUNAFOLD_TEST_OWN_SERVER=0 make machine image
@@ -307,13 +316,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # `rest` is everything that no other part names, so a new test file runs without a change here. The two parts of
-        # `keep here` share one file: the second takes every test that the first does not name.
+        # Every row runs as people get Lunafold: without sessions of its own. What needs these runs every night (nightly.yml,
+        # e2e/src/position.ts). `rest` is everything that no other row names, so a new test file runs without a change here.
+        # Where two rows share one file, the second takes every test that the first does not name.
         include:
-          - part: terminal
-            tests: test/tui-return.test.ts test/two-computers.test.ts
-          - part: server
-            tests: test/power.test.ts test/project-ready.test.ts test/values-first-start.test.ts test/values.test.ts
           - part: typed sessions
             tests: test/typed-sessions.test.ts
           - part: big files
@@ -321,8 +327,9 @@ jobs:
           - part: new computer
             tests: test/join.test.ts test/new-computer.test.ts test/new-computer-ready.test.ts test/new-computer-values.test.ts
           - part: databases
-            tests: test/new-computer-databases.test.ts
-          # One file, about 22 minutes: the second part takes every test that the first does not name.
+            tests: test/new-computer-databases.test.ts test/open-databases.test.ts
+          - part: power and other tools
+            tests: test/power.test.ts test/other-tools.test.ts
           - part: jobs 1
             tests: test/run-there.test.ts -t '(two commands at once|on a computer)'
           - part: jobs 2
@@ -333,12 +340,11 @@ jobs:
             tests: test/keep-here.test.ts -t '^(?!.*synced again)'
           - part: rest
             tests: >-
-              --exclude test/keep-here.test.ts --exclude test/tui-return.test.ts --exclude test/two-computers.test.ts
+              --exclude test/typed-sessions.test.ts --exclude test/run-there.test.ts --exclude test/keep-here.test.ts
               --exclude test/big-files.test.ts --exclude test/big-files-room.test.ts --exclude test/big-files-stop.test.ts
-              --exclude test/join.test.ts --exclude test/new-computer.test.ts
+              --exclude test/join.test.ts --exclude test/new-computer.test.ts --exclude test/new-computer-databases.test.ts
               --exclude test/new-computer-ready.test.ts --exclude test/new-computer-values.test.ts
-              --exclude test/new-computer-databases.test.ts --exclude test/run-there.test.ts --exclude test/typed-sessions.test.ts
-              --exclude test/power.test.ts --exclude test/project-ready.test.ts --exclude test/values-first-start.test.ts --exclude test/values.test.ts
+              --exclude test/open-databases.test.ts --exclude test/power.test.ts --exclude test/other-tools.test.ts
     env:
       # The demo loop scenarios fail instead of skipping when the binaries miss a need (e2e/src/paths.ts).
       LUNAFOLD_E2E_REQUIRE_SCENARIOS: "1"
@@ -346,7 +352,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          fetch-depth: 0 # with the tags: the demo loop also runs with the laptop of v0.1.3, built from its tag
+          fetch-depth: 0 # whole, with the tags: some tests run with the program or the hub of an older commit
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: app/go.mod
@@ -385,8 +391,9 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
 
-  # The chaos suite (e2e/chaos, docs/chaos/REPORT.md): the e2e harness's stacks under injected faults. Its waits are
-  # the contracts' own timers (leaseTtlMs, revokeDeadlineMs, machineStartRetryDelaysMs), about 67 minutes.
+  # The chaos suite (e2e/chaos and e2e/stress, docs/chaos/README.md): the e2e harness's stacks under injected faults, as
+  # people get Lunafold. Its files about our own sessions run every night (nightly.yml). Its waits are the contracts' own
+  # timers (leaseTtlMs, revokeDeadlineMs, machineStartRetryDelaysMs).
   chaos:
     name: chaos (${{ matrix.part }})
     runs-on: ubuntu-24.04
@@ -394,27 +401,19 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # The two network parts share one file: the second takes every test that the first does not name. So do the two
-        # server parts and the two of `keep here`. `rest` is every file that no other part names, so a new test or file
-        # runs without a change here.
+        # `files` is every file that no other part names, so a new test file runs without a change here. Two parts can share one
+        # file: the second takes every test that the first does not name.
         include:
-          - part: network 1
-            tests: chaos/network.test.ts -t '(setup. the phone|N1:|N3:|N4:|N7:|N11:)'
-          - part: network 2
-            tests: chaos/network.test.ts -t '^(?!.*(N1:|N3:|N4:|N7:|N11:))'
-          - part: power
-            tests: chaos/power.test.ts chaos/terminal.test.ts
-          - part: sessions
-            tests: chaos/sessions.test.ts chaos/sign-in.test.ts
-          - part: modes
-            tests: chaos/modes.test.ts
-          - part: moves
+          - part: files
             tests: >-
-              chaos/cut-reply.test.ts chaos/old-terminal.test.ts chaos/last-flush.test.ts chaos/early-session.test.ts
-              stress/storm.test.ts
-          - part: server 1
+              --exclude chaos/links.test.ts --exclude chaos/server-power.test.ts
+              --exclude chaos/big-files.test.ts --exclude chaos/keep-here.test.ts
+              --exclude chaos/typed.test.ts --exclude stress/typed-storm.test.ts
+          - part: links
+            tests: chaos/links.test.ts
+          - part: server steps
             tests: chaos/server-power.test.ts -t 'goes in the step'
-          - part: server 2
+          - part: server
             tests: chaos/server-power.test.ts -t '^(?!.*goes in the step)'
           - part: big files
             tests: chaos/big-files.test.ts
@@ -422,14 +421,16 @@ jobs:
             tests: chaos/keep-here.test.ts -t 'place ([1-9]|10):'
           - part: keep here 2
             tests: chaos/keep-here.test.ts -t '^(?!.*place ([1-9]|10):)'
-          - part: rest
+          - part: typed 1
             tests: >-
-              --exclude chaos/big-files.test.ts --exclude chaos/keep-here.test.ts
-              --exclude chaos/network.test.ts --exclude chaos/power.test.ts --exclude chaos/terminal.test.ts
-              --exclude chaos/sessions.test.ts --exclude chaos/sign-in.test.ts --exclude chaos/modes.test.ts
-              --exclude chaos/cut-reply.test.ts --exclude chaos/old-terminal.test.ts --exclude chaos/last-flush.test.ts
-              --exclude chaos/early-session.test.ts --exclude stress/storm.test.ts
-              --exclude chaos/server-power.test.ts
+              chaos/typed.test.ts
+              -t '(finds a word|a reply goes on while|both lines are cut|the hub dies before|a third computer joins)'
+          - part: typed 2
+            tests: >-
+              chaos/typed.test.ts
+              -t '^(?!.*(finds a word|a reply goes on while|both lines are cut|the hub dies before|a third computer joins))'
+          - part: typed storm
+            tests: stress/typed-storm.test.ts
     env:
       LUNAFOLD_E2E_REQUIRE_SCENARIOS: "1"
     steps:
@@ -465,7 +466,7 @@ jobs:
           path: |
             e2e/.state/*/logs/
             e2e/.state/*/run.json
-            e2e/.state/*/l/h/.lunafold/logs/
+            e2e/.state/*/l*/h/.lunafold/logs/
             e2e/.state/*/m/d/logs/
           include-hidden-files: true
           if-no-files-found: ignore
