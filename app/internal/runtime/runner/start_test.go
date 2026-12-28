@@ -17,6 +17,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/coder/websocket"
+
 	"github.com/hazemdawahi/lunafold/app/internal/contract"
 	"github.com/hazemdawahi/lunafold/app/internal/contract/fakes"
 	"github.com/hazemdawahi/lunafold/app/internal/jobs/keeper"
@@ -80,6 +82,10 @@ func (s *startRig) ask(t *testing.T, m *contract.JobStartMsg) {
 	if a, err := s.r.commands.starts.Handle(context.Background(), m); err != nil || a.State != contract.JobStartWaits {
 		t.Fatalf("the answer is %+v, %v", a, err)
 	}
+}
+
+func (s *startRig) note(id string) string {
+	return filepath.Join(s.g.data, "state", "starts", id+".json")
 }
 
 func (s *startRig) says(id string) string {
@@ -227,6 +233,59 @@ func TestAStopEndsWhatWaits(t *testing.T) {
 	}
 	if _, err := os.Stat(s.begin); !errors.Is(err, os.ErrNotExist) {
 		t.Fatal("the command began")
+	}
+}
+
+// A server that the router refused for good stays up and begins nothing. A start that waited there would keep every update away
+// (machine.md §6.3): install.sh looks for a note with these words.
+func TestARefusedServerHasNothingThatWaits(t *testing.T) {
+	const waits = `"state":"waits"`
+	refuse := func(s *startRig) {
+		s.g.router.Refuse(func(h *contract.DeviceHelloMsg) (contract.Message, websocket.StatusCode) {
+			return &contract.ErrorMsg{ReplyTo: h.ID, Code: contract.CodeUnauthorized, Message: "no"}, contract.CloseUnauthorized
+		})
+	}
+	for name, begin := range map[string]func(*testing.T, *startRig) (id string, done chan error){
+		"while it runs": func(t *testing.T, s *startRig) (string, chan error) {
+			_, done := s.g.run(t)
+			eventually(t, "ready", func() bool { return s.g.health(t).State == StateReady })
+			m := s.msg()
+			s.ask(t, m)
+			eventually(t, "the question", func() bool { return strings.Contains(s.says(m.JobID), "your yes") })
+			if raw, err := os.ReadFile(s.note(m.JobID)); !strings.Contains(string(raw), waits) {
+				t.Fatalf("the note is %q, %v", raw, err)
+			}
+			refuse(s)
+			s.g.router.Drop(contract.CloseUnauthorized)
+			return m.JobID, done
+		},
+		"at its next start": func(t *testing.T, s *startRig) (string, chan error) {
+			id := contract.NewID(contract.IDPrefixJob, time.Now())
+			writeTestFile(t, s.note(id), `{"v":1,"jobId":"`+id+`","spaceId":"spc_1","cwd":"shop","command":"make","from":{"deviceId":"`+theLaptop+`"},`+waits+`}`)
+			refuse(s)
+			_, done := s.g.run(t)
+			return id, done
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := newStartRig(t)
+			s.h.unasked = true
+			id, done := begin(t, s)
+			select {
+			case err := <-done:
+				if !errors.Is(err, ErrGone) {
+					t.Fatalf("it ended with %v", err)
+				}
+			case <-time.After(20 * time.Second):
+				t.Fatal("it did not end")
+			}
+			if raw, err := os.ReadFile(s.note(id)); err != nil || strings.Contains(string(raw), waits) || !strings.Contains(string(raw), `"why":"target"`) {
+				t.Errorf("the note is %q, %v", raw, err)
+			}
+			if _, err := os.Stat(s.begin); !errors.Is(err, os.ErrNotExist) {
+				t.Error("the command began")
+			}
+		})
 	}
 }
 

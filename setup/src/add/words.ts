@@ -122,6 +122,14 @@ export const ENDS = {
   line_over: { line: "This line does not work any more. Your dashboard shows what is next." },
   refused: { line: "This server was not let in. Your dashboard shows why." },
   expired: { line: "The hour of this line is over. Make a new one on your dashboard." },
+  job_runs: {
+    line: "A job runs or waits on this server, and an update would end it. Add the server again when it has ended. This shows your jobs, on your computer:",
+    command: "lunafold jobs",
+  },
+  old_work: {
+    line: "This server has the early version of Lunafold, and an update would delete its folder /work. Nothing changed. Add the server again after this, which saves that folder and takes the early version away:",
+    command: "sudo docker stop -t 30 {container} && sudo docker cp {container}:/work old-work && sudo docker rm {container}",
+  },
 } satisfies Record<string, Row>;
 
 /** The ends of an add where no outcome says more. */
@@ -134,7 +142,6 @@ export const STOPS = {
   hub_too_old: { line: "Your hub is an older version. Run this, then add the server again:", command: "npx lunafold init" },
   hub_away: { line: "This computer cannot reach your hub. Check its internet, then add the server again." },
   hub_refused: { line: "Your hub did not take this server: {reason}." },
-  server_there: { line: "Your hub has a server already, {server}, and takes one for now. Remove it on your dashboard to add this one." },
   key_lost: { line: "Your hub knows {server}, but this server lost its key. Remove {server} on your dashboard, then add it again." },
   no_name: { line: "There is no server named {typed}. Check the name, then add the server again." },
   no_reply: { line: "{typed} does not answer. Check that it is on and lets SSH in, then add it again." },
@@ -203,6 +210,8 @@ export const SAYS = {
   gpu_goes_on: "The GPU on {name} is not ready yet. Its setup goes on there, and your dashboard shows how far it is.",
   docker_runs: "Docker runs on {name}.",
   connected: "{name} is connected to your hub.",
+  /** A server that was made new and comes from another computer than before, or another one of that name. */
+  second_name: "Your hub has {wished} already, and it is offline. This one is {name}.",
   no_key: "This computer could not read the key of {name}, which it seals your .env values for. To try again:",
   big_files_stay: "Big files stay on the computer they are on: this server is reached through another one.",
   sign_in: "Sign in to {agent} on {name}",
@@ -231,14 +240,15 @@ const gb = (mb: string): number => Number(mb) / 1024;
 const ofServer = (look: Look | null): Values => ({
   dir: DIR,
   container: "lunafold-machine",
-  volumes: "lunafold-data lunafold-home lunafold-users",
+  volumes: "lunafold-data lunafold-home lunafold-users lunafold-work",
   min: String(DEFAULTS.serverDiskMinMb / 1024),
   ...(look !== null && { disk: String(Math.floor(gb(look.disk_free_mb))), memory: String(Math.ceil(gb(look.memory_mb))), hub_there: look.hub_there }),
 });
 
 /**
  * A row as it stands on the screen. Its command is one for the user of `address`: without `sudo` for root, and before
- * docker where Docker answers him. A command for the server (`there`) runs from the terminal that the owner is at.
+ * docker where Docker answers him. A command for the server (`there`) runs from the terminal that the owner is at; a link
+ * and `lunafold jobs` are for this computer already.
  */
 export function told(row: Row, values: Values, look: Look | null, there: boolean): Row {
   const all = { reason: "it gave no reason", ...ofServer(look), ...values };
@@ -247,7 +257,7 @@ export function told(row: Row, values: Values, look: Look | null, there: boolean
   let command = fill(row.command, all);
   if (look?.root === "yes") command = command.replaceAll("sudo ", "");
   else if (look?.docker === "ok") command = command.replaceAll("sudo docker", "docker");
-  return { line, command: there && !command.startsWith("https://") ? `ssh -t ${values.address} '${command}'` : command };
+  return { line, command: there && !/^(https:\/\/|lunafold )/.test(command) ? `ssh -t ${values.address} '${command}'` : command };
 }
 
 /** The row of an outcome; Docker by hand has the command of the server's own system. */

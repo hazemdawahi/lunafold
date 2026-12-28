@@ -77,10 +77,14 @@ describe("the new servers", () => {
     expect(app.get().toasts).toEqual([]);
   });
 
-  it("a hub whose one place is taken says by whom, in one line, with nothing hidden in the name", async () => {
-    answer = () => apiError(409, "already_exists", { details: { name: "build\u202Ebox" } });
-    for (const run of [() => createServerLine(), () => letIn(add())]) expect(await run().then(() => "", describeError)).toBe("Your hub has a server already: build⟨U+202E⟩box.");
+  it("a hub that takes no more servers says how many it has, in one line, and the question stands", async () => {
+    const refused = async () => [await createServerLine().then(() => "", describeError), await letIn(add()).then(() => "", describeError)];
+    answer = () => apiError(409, "invalid_state", { details: { state: "too_many", limit: 16 } });
+    expect(await refused()).toEqual(Array(2).fill("Your hub has 16 servers. Remove one first."));
     expect(shown()[0]!.state).toBe("asks");
+    // Any other refusal keeps its own words.
+    answer = () => apiError(409, "invalid_state", { details: { state: "no_line" } });
+    expect(await refused()).toEqual(Array(2).fill("Not possible right now."));
   });
 
   it("the line is asked for as one, and is in no copy of the page", async () => {

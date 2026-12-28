@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"path/filepath"
+	"runtime"
 	"slices"
 	"testing"
 	"testing/synctest"
@@ -24,8 +26,16 @@ type told struct {
 	home  []contract.LocalSpace
 }
 
+// full is a folder as this system names it: on Windows a full path begins with a drive.
+func full(path string) string {
+	if runtime.GOOS == "windows" {
+		return "C:" + filepath.FromSlash(path)
+	}
+	return path
+}
+
 func newTold(now time.Time) *told {
-	h := &told{clock: fakes.NewClock(now), home: []contract.LocalSpace{{SpaceID: "spc_01a", Path: "/work/a"}}}
+	h := &told{clock: fakes.NewClock(now), home: []contract.LocalSpace{{SpaceID: "spc_01a", Path: full("/work/a")}}}
 	h.store = fakes.NewJobStore(h.clock.Now)
 	h.Host = New(Options{Store: h.store, Clock: h.clock, Spaces: func() []contract.LocalSpace { return h.home }, Send: func() { h.sends++ },
 		Tell: func(_ context.Context, m *contract.JobEndedMsg) error { h.ends = append(h.ends, m); return nil }})
@@ -45,7 +55,7 @@ func (h *told) look(t *testing.T) {
 }
 
 func running(id string, at time.Time) contract.Job {
-	return contract.Job{JobRecord: contract.JobRecord{JobID: id, Cwd: "/work/a/web", Command: "python3 train.py", StartedAt: at.UnixMilli()},
+	return contract.Job{JobRecord: contract.JobRecord{JobID: id, Cwd: full("/work/a/web"), Command: "python3 train.py", StartedAt: at.UnixMilli()},
 		State: contract.JobRunning, WorkedAt: at.UnixMilli(), Name: "python3 train.py"}
 }
 
@@ -139,7 +149,7 @@ func TestWhatTheListTakesAlong(t *testing.T) {
 	j := running("job_01a", h.clock.Now())
 	j.Done, j.Total = 1000, 100_000
 	other := running("job_01b", h.clock.Now())
-	other.Cwd = "/work/b"
+	other.Cwd = full("/work/b")
 	h.store.Put(j)
 	h.store.Put(other)
 	h.look(t)
@@ -153,7 +163,7 @@ func TestWhatTheListTakesAlong(t *testing.T) {
 	if l := h.List(); *l[0].Done != 1500 || l[0].StoppedBy != contract.JobStopperAgent || l[0].EndedAt != nil {
 		t.Errorf("%+v", l)
 	}
-	h.home = append(h.home, contract.LocalSpace{SpaceID: "spc_01b", Path: "/work/b"})
+	h.home = append(h.home, contract.LocalSpace{SpaceID: "spc_01b", Path: full("/work/b")})
 	h.List() // the status that comes anyway notices it
 	if len(h.poke) != 1 {
 		t.Fatal("nobody looks at the jobs again")

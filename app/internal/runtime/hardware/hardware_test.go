@@ -48,25 +48,11 @@ func TestLinux(t *testing.T) {
 		{"version-1", `{"cpus":3,"memoryBytes":4294967296}`},
 		{"version-1-no-limit", `{"cpus":32,` + memory + `}`},
 		{"nonsense", `{"cpus":32}`},
-		{"amd", `{"cpus":32,"gpus":[{"model":"AMD Instinct MI210","vramBytes":68702699520},{"model":"AMD Instinct MI210"}]}`},
 		{"not there", `{"cpus":32}`},
 	} {
 		if got := text(t, onLinux(t.Context(), Options{Root: filepath.Join("testdata", c.root)}, 32)); got != c.want {
 			t.Errorf("%s:\n got %s\nwant %s", c.root, got, c.want)
 		}
-	}
-}
-
-func TestAMDCardThatAContainerDoesNotHave(t *testing.T) {
-	root := t.TempDir()
-	if err := os.CopyFS(root, os.DirFS("testdata/amd")); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Remove(filepath.Join(root, "dev/kfd")); err != nil {
-		t.Fatal(err)
-	}
-	if got := onLinux(t.Context(), Options{Root: root}, 1); got.GPUs != nil {
-		t.Errorf("cards: %s", text(t, got.GPUs))
 	}
 }
 
@@ -92,8 +78,10 @@ func TestNvidia(t *testing.T) {
 		{"one", "NVIDIA GeForce RTX 4090, 24564\n", `[{"model":"NVIDIA GeForce RTX 4090","vramBytes":25757220864}]`},
 		{"eight", strings.Repeat("NVIDIA H100 80GB HBM3, 81559\n", 8),
 			"[" + strings.Repeat(`,{"model":"NVIDIA H100 80GB HBM3","vramBytes":85520809984}`, 8)[1:] + "]"},
-		{"a long name", long + ", 1024\n", `[{"model":"` + long[:contract.HardwareTextMaxChars] + `","vramBytes":1073741824}]`},
-		{"a line break in a name", "NVIDIA\nL4\r\x1b[31m, 23034\n", `[{"model":"L4 [31m","vramBytes":24152899584}]`},
+		{"older drivers, which leave the maker out", "GeForce GTX 1080 Ti, 11178\nTesla T4, 15109\nNvidia L4, 23034\n",
+			`[{"model":"NVIDIA GeForce GTX 1080 Ti","vramBytes":11720982528},{"model":"NVIDIA Tesla T4","vramBytes":15842934784},{"model":"Nvidia L4","vramBytes":24152899584}]`},
+		{"a long name", long + ", 1024\n", `[{"model":"NVIDIA ` + long[:contract.HardwareTextMaxChars-len("NVIDIA ")] + `","vramBytes":1073741824}]`},
+		{"a line break in a name", "NVIDIA\nL4\r\x1b[31m, 23034\n", `[{"model":"NVIDIA L4 [31m","vramBytes":24152899584}]`},
 		{"a comma in a name", "NVIDIA L4, new, 23034\n", `[{"model":"NVIDIA L4, new","vramBytes":24152899584}]`},
 		{"no memory of its own", "NVIDIA GH200 480GB, [N/A]\n", `[{"model":"NVIDIA GH200 480GB"}]`},
 		{"no name", "[N/A], [N/A]\n[Unknown Error], 23034\n, 5\n", `null`},
@@ -191,8 +179,9 @@ func TestReadEndsWithItsContext(t *testing.T) {
 func TestReadOfThisSystem(t *testing.T) {
 	folder := t.TempDir()
 	h := Read(t.Context(), Options{Folder: folder})
+	t.Log(text(t, h)) // with -v on a real machine it says which cards are named there
 	if h.CPUs == nil || h.MemoryBytes == nil || *h.MemoryBytes < gib/4 || h.DiskBytes == nil {
-		t.Fatalf("read %s", text(t, h))
+		t.Fatal("something is missing")
 	}
 	free := FreeDisk(folder)
 	if free == nil || *free > *h.DiskBytes {

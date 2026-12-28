@@ -1,4 +1,4 @@
-//go:build !darwin && !linux
+//go:build !darwin && !linux && !windows
 
 package keepawake
 
@@ -14,3 +14,5 @@ func offered() bool { return false }
 func lock() (release func(), over <-chan struct{}, err error) {
 	return nil, nil, errors.New("not here")
 }
+
+func again() {}

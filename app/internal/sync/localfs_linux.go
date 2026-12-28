@@ -16,10 +16,15 @@ import (
 
 func mtimeNs(st *unix.Stat_t) int64 { return st.Mtim.Nano() }
 
-// birthNs is the root's birth time from statx (0 when the filesystem does not record it).
-func birthNs(fd int, _ *unix.Stat_t) int64 {
+// birthNs is the root's birth time.
+func birthNs(fd int, _ *unix.Stat_t) int64 { return madeAt(fd, "") }
+
+// madeAt is when the entry name of the folder dirfd was made, or dirfd itself for "", from statx (0 when the filesystem does not
+// record it). ext4 gives the inode number of a deleted folder to the next one, often at once.
+func madeAt(dirfd int, name string) int64 {
 	var stx unix.Statx_t
-	if err := unix.Statx(fd, "", unix.AT_EMPTY_PATH, unix.STATX_BTIME, &stx); err != nil || stx.Mask&unix.STATX_BTIME == 0 {
+	err := unix.Statx(dirfd, name, unix.AT_EMPTY_PATH|unix.AT_SYMLINK_NOFOLLOW, unix.STATX_BTIME, &stx)
+	if err != nil || stx.Mask&unix.STATX_BTIME == 0 {
 		return 0
 	}
 	return stx.Btime.Sec*1e9 + int64(stx.Btime.Nsec)

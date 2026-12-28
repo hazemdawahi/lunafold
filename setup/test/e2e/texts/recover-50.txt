@@ -3,7 +3,7 @@
 
   ! This takes your hub back: every phone,
     browser and other device has to be connected
-    again.
+    again. Jobs that run on your servers stop.
   ✓ This Mac: macOS 26.1, Apple silicon
   ✓ Claude Code, signed in
   ✓ Your folder: ~/dev, 12 projects.

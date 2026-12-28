@@ -311,7 +311,7 @@ describe("own machine through install.sh (machine.md §6)", () => {
     const log = join(home, "docker.log");
     writeFileSync(
       join(bin, "docker"),
-      `#!/bin/sh\nprintf '%s\\n' "$*" >> "${log}"\ncase "$1" in container) exit 1 ;; esac\nexit 0\n`,
+      `#!/bin/sh\nprintf '%s\\n' "$*" >> "${log}"\ncase "$1" in container | exec) exit 1 ;; esac\nexit 0\n`,
       { mode: 0o755 },
     );
     // Nobody here is root, not even on a computer whose sudo asks for nothing.
@@ -367,7 +367,7 @@ describe("own machine through install.sh (machine.md §6)", () => {
       // sign-in (D-355), and machine.env has no credential.
       const ok = h.run("", ["-c", oneLiner({ ...args, sha256: installer.sha256 })], `${curlBin}:`);
       expect(ok.stderr).toBe(NO_ROOT);
-      expect(h.docker()).toMatch(new RegExp(`^info\ncompose version\npull ${image}\n[^]*compose --project-directory \\S+ -f \\S+ up -d\n$`));
+      expect(h.docker()).toMatch(new RegExp(`^info\ncompose version\nps -a .*\ncontainer inspect .*\npull ${image}\n[^]*compose --project-directory \\S+ -f \\S+ up -d\n$`));
       expect(readFileSync(join(h.home, ".lunafold", "machine.env"), "utf8")).toBe(
         `LUNAFOLD_ROUTER_URL=https://r.example.com\nLUNAFOLD_ENROLL_CODE=${code}\nLUNAFOLD_PROVIDER=own\nLUNAFOLD_IDLE_EXIT=0\n`,
       );

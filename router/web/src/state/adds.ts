@@ -1,8 +1,7 @@
 import { useMemo } from "react";
-import type { DeploymentStatus, EnrollmentCodeResponse, ServerAdd } from "../contract.ts";
+import { D, type DeploymentStatus, type EnrollmentCodeResponse, type ServerAdd } from "../contract.ts";
 import { isApiError } from "../api/errors.ts";
 import { addsApi } from "../api/routes.ts";
-import { escapeRemote } from "../render/remoteText.tsx";
 import { app, whenSignedOut } from "./app.ts";
 import type { Machine } from "./machines.ts";
 import { optimistic } from "./optimistic.ts";
@@ -54,23 +53,23 @@ const ADD_WORDS: Record<ServerAdd["state"], string> = { waiting: "Getting ready"
 /** What is said of its server until that is there, on every screen. A state of a newer hub reads as on its way. */
 export const addWords = (a: ServerAdd): string => ADD_WORDS[a.state] ?? ADD_WORDS.waiting;
 
-/** The hub has one place for a server: when somebody else took it meanwhile, one line says who. */
-async function whileFree<T>(run: Promise<T>): Promise<T> {
+/** The hub takes so many servers and no more: when others came in meanwhile, one line says what helps. */
+async function whileRoom<T>(run: Promise<T>): Promise<T> {
   try {
     return await run;
   } catch (e) {
-    if (!isApiError(e, "already_exists")) throw e;
-    const { name } = e.details;
-    throw new Error(`Your hub has a server already${typeof name === "string" ? `: ${escapeRemote(name)}` : ""}.`);
+    if (!isApiError(e, "invalid_state") || e.details.state !== "too_many") throw e;
+    const { limit } = e.details;
+    throw new Error(`Your hub has ${typeof limit === "number" ? limit : D.machinesMax} servers. Remove one first.`);
   }
 }
 
 /** The line for a server without SSH. The hub shows it this once, and it ends the line before it. Needs the unlock. */
-export const createServerLine = (): Promise<EnrollmentCodeResponse> => whileFree(addsApi.line());
+export const createServerLine = (): Promise<EnrollmentCodeResponse> => whileRoom(addsApi.line());
 
 /** "Yes, that is the word my server shows": needs the unlock, so the button waits for the hub. */
 export async function letIn(a: ServerAdd): Promise<void> {
-  await whileFree(addsApi.answer(a.addId, true));
+  await whileRoom(addsApi.answer(a.addId, true));
   tell(a.addId, "let_in");
 }
 

@@ -57,7 +57,7 @@ export async function runInit(ctx: Ctx): Promise<number> {
   serverComesByAdd(ctx);
   io.out.title(ctx.pkg.version);
   if (ctx.dryRun) io.out.warn("Dry run: every step is printed, nothing is changed or contacted.");
-  if (opts.recover) io.out.warn("This takes your hub back: every phone, browser and other device has to be connected again.");
+  if (opts.recover) io.out.warn("This takes your hub back: every phone, browser and other device has to be connected again. Jobs that run on your servers stop.");
   await olderPackage(ctx);
   await io.fs.mkdir(paths.dir, 0o700);
   if (!ctx.dryRun) {

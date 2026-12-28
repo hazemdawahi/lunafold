@@ -337,7 +337,7 @@ func (j *job) place(ctx context.Context, name string) (machine.State, error) {
 	type move struct{ from, to string }
 	var moves []move
 	for _, one := range made {
-		parent, err := machine.Folder(j.to, strings.TrimPrefix(path.Dir(one), "."))
+		parent, err := machine.Folder(j.to, folderOf(one))
 		if err != nil {
 			continue // this package of the workspace is gone from the project
 		}
@@ -479,8 +479,7 @@ func (j *job) bring(ctx context.Context, before map[string]bool) error {
 		if before[at] {
 			return nil
 		}
-		folder := filepath.ToSlash(filepath.Dir(name))
-		parent, err := machine.Folder(j.project, strings.TrimPrefix(folder, "."))
+		parent, err := machine.Folder(j.project, folderOf(filepath.ToSlash(name)))
 		if err != nil {
 			return nil // the project has no such folder any more
 		}
@@ -501,4 +500,12 @@ func (j *job) bring(ctx context.Context, before map[string]bool) error {
 		}
 		return nil
 	})
+}
+
+// folderOf is the folder that name is in, as machine.Folder takes it: "" is the project itself.
+func folderOf(name string) string {
+	if dir := path.Dir(name); dir != "." {
+		return dir
+	}
+	return ""
 }

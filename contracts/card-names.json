@@ -1,0 +1,29 @@
+{
+  "about": "A graphics card's short name (stream.md §7.6, D-1166): [model, with its maker, without]. Tested by app/internal/contract and router/web.",
+  "names": [
+    ["NVIDIA GeForce RTX 4090", "NVIDIA RTX 4090", "RTX 4090"],
+    ["NVIDIA GeForce RTX 4090 Laptop GPU", "NVIDIA RTX 4090 Laptop GPU", "RTX 4090 Laptop GPU"],
+    ["GeForce GTX 1080", "GTX 1080", "GTX 1080"],
+    ["nvidia Tesla T4", "nvidia Tesla T4", "Tesla T4"],
+    ["NVIDIA H100 80GB HBM3", "NVIDIA H100 80GB HBM3", "H100 80GB HBM3"],
+    ["NVIDIA GeForce", "NVIDIA GeForce", "GeForce"],
+    ["NVIDIA Graphics Device", "NVIDIA Graphics Device", "NVIDIA Graphics Device"],
+    ["AMD Radeon RX 7900 XTX", "AMD Radeon RX 7900 XTX", "Radeon RX 7900 XTX"],
+    ["Radeon (TM) RX 480 Graphics", "Radeon RX 480", "Radeon RX 480"],
+    ["AMD Radeon(TM) 890M Graphics", "AMD Radeon 890M", "Radeon 890M"],
+    ["AMD Radeon(TM) Graphics", "AMD Radeon Graphics", "Radeon Graphics"],
+    ["AMD Instinct MI300X", "AMD Instinct MI300X", "Instinct MI300X"],
+    ["AMD RX 9070/9070 XT", "AMD RX 9070/9070 XT", "RX 9070/9070 XT"],
+    ["AMD graphics card", "AMD graphics card", "AMD graphics card"],
+    ["Intel(R) Arc(TM) B580 Graphics", "Intel Arc B580", "Arc B580"],
+    ["Intel® Arc™ A770 Graphics", "Intel Arc A770", "Arc A770"],
+    ["Intel(R) UHD Graphics 770", "Intel UHD Graphics 770", "UHD Graphics 770"],
+    ["Intel Data Center GPU Flex 170", "Intel Data Center GPU Flex 170", "Data Center GPU Flex 170"],
+    ["Intel(R) Graphics", "Intel Graphics", "Intel Graphics"],
+    ["Intel graphics card", "Intel graphics card", "Intel graphics card"],
+    ["Tesla T4", "Tesla T4", "Tesla T4"],
+    ["AMD", "AMD", "AMD"],
+    ["(TM)", "", ""],
+    ["", "", ""]
+  ]
+}

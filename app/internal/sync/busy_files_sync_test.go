@@ -401,9 +401,8 @@ func TestAFlushNamesAFileThatIsBeingWritten(t *testing.T) {
 	if want, _ := os.ReadFile(a.abs("out.csv")); c.mustEntry("out.csv").ContentID != digestBytes(want).ContentID {
 		t.Fatal("the second flush left rows behind")
 	}
-	if got := a.s.PendingPaths(testNS); len(got) != 0 {
-		t.Fatalf("pending %v", got)
-	}
+	// The system can tell of the last row a moment after the flush, and the file is looked at once more then.
+	eventually(t, 20*time.Second, "nothing pending", func() bool { return len(a.s.PendingPaths(testNS)) == 0 })
 }
 
 // A small file that a program holds open and goes on writing after it went up, a moment ago or long ago: macOS names it only

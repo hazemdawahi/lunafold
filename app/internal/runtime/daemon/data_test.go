@@ -1,5 +1,3 @@
-//go:build darwin || linux
-
 package daemon
 
 import (
@@ -46,7 +44,7 @@ func (l *logText) Write(p []byte) (int, error) { l.mu.Lock(); defer l.mu.Unlock(
 func (l *logText) String() string              { l.mu.Lock(); defer l.mu.Unlock(); return l.b.String() }
 
 // A laptop with a key for one server: it says its big file and what it reaches, also with another token and after a sleep, and
-// stops at once.
+// stops at once. A Windows PC reaches no server, and opens a file that git ignores only for a command.
 func TestADaemonWithBigFiles(t *testing.T) {
 	t.Setenv(datasync.TestQuietEnv, "20")
 	e := newEnv(t)
@@ -88,10 +86,13 @@ func TestADaemonWithBigFiles(t *testing.T) {
 	}
 	reports := func() []*contract.DataReportMsg { return fakews.OfType[*contract.DataReportMsg](e.router) }
 	waitFor(t, func() bool { return len(reports()) > 0 })
-	if r := reports()[0]; len(r.Reach) != 1 || r.Reach[0].DeviceID != server || r.Costly || len(r.Busy) != 0 {
+	if r := reports()[0]; !onPC && (len(r.Reach) != 1 || r.Reach[0].DeviceID != server) || onPC && len(r.Reach) != 0 || r.Costly || len(r.Busy) != 0 {
 		t.Errorf("it reports %+v", r.DataReport)
 	}
 	waitFor(t, func() bool {
+		if onPC {
+			return true
+		}
 		said := fakews.OfType[*contract.DataSayMsg](e.router)
 		return len(said) > 0 && said[0].Changes[0].Path == "data/secret-name.bin"
 	})
@@ -129,7 +130,7 @@ func TestADaemonWithBigFiles(t *testing.T) {
 		e.router.Drop(websocket.StatusGoingAway)
 		again("a removed server")
 	}
-	if _, err := os.Lstat(key); !errors.Is(err, os.ErrNotExist) {
+	if _, err := os.Lstat(key); !onPC && !errors.Is(err, os.ErrNotExist) {
 		t.Errorf("the key is still there: %v", err)
 	}
 
@@ -150,6 +151,9 @@ func TestADaemonWithBigFiles(t *testing.T) {
 	again("another workspace")
 	if s := logs.String(); strings.Contains(s, "secret-name") || strings.Contains(s, "component=data level=WARN") {
 		t.Errorf("it logs %s", s)
+	}
+	if said := fakews.OfType[*contract.DataSayMsg](e.router); onPC && len(said) != 0 {
+		t.Errorf("without a command it said %+v", said[0].Changes)
 	}
 	began := time.Now()
 	if err := c.Shutdown(context.Background()); err != nil {

@@ -305,7 +305,11 @@ describe.skipIf(gate.binaries === null)("another laptop, and the old one stays",
       expect(JSON.stringify(setupOf(old)), "its key is still its own").toContain(SECRETS.server);
       // The old one may have gone before it sealed the project's value for the new one (values.md §10): then it does that now.
       await waitFor("the project's value came, sealed", () => existsSync(join(next.spacePath, "shop", ".env")) ? true : undefined, { timeoutMs: SYNC_MS });
-      expect(holding(dir, Object.values(SECRETS)), "and nobody else's keys: only the project's own value came").toEqual([join(next.spacePath, "shop", ".env")]);
+      const { env: own, ...others } = SECRETS;
+      // A conversation that came after the value has it again where the text had it (state.md §15.1).
+      const talks = join(next.claudeConfigDir, "projects");
+      expect(holding(dir, [own]).filter((p) => !p.startsWith(talks)), "the project's own value").toEqual([join(next.spacePath, "shop", ".env")]);
+      expect(holding(dir, Object.values(others)), "and nobody else's keys").toEqual([]);
       const kept = readdirSync(join(old.home, ".lunafold", "kept"), { recursive: true }).map(String);
       expect(kept.some((p) => p.endsWith("commands/tidy.md")), `what went is kept: ${kept.join(", ")}`).toBe(true);
     });

@@ -39,7 +39,7 @@ ARG DEBIAN_FRONTEND=noninteractive
 RUN apt-get update \
  && apt-get install -y --no-install-recommends \
       git ripgrep jq curl ca-certificates openssh-client zip unzip procps less tini \
-      python3 python3-venv poppler-utils qpdf pandoc \
+      python3 python3-venv libdrm-common pci.ids poppler-utils qpdf pandoc \
       libreoffice-calc-nogui libreoffice-writer-nogui libreoffice-impress-nogui \
       fonts-liberation2 fonts-dejavu-core \
  && rm -rf /var/lib/apt/lists/*

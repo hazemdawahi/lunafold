@@ -71,6 +71,15 @@ func (e *engine) gitUnlocked(g string) {
 // entries of the stash. Any other file is put aside in .git/lunafold-conflicts/<UTC>/ (never synced),
 // with an index also what git was in the middle of.
 func (e *engine) gitLoser(ctx context.Context, c change) bool {
+	if e.laptop() && isRuleFile(c.path) && e.ownRuleLeaves(c.path, "") != nil {
+		e.retryLater(c.path)
+		return false
+	}
+	return e.gitLoses(ctx, c)
+}
+
+// gitLoses is gitLoser for a file of which the owner's lines do not count on.
+func (e *engine) gitLoses(ctx context.Context, c change) bool {
 	_, inner, _ := gitDirOf(c.path)
 	if c.op == contract.OpPut && c.kind == contract.EntryFile && inner != "packed-refs" {
 		data, err := e.fs.readFile(c.name, 64<<20)

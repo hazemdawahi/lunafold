@@ -56,7 +56,7 @@ const (
 	uninstallBack   = "sudo sh -c 'cd /var/lib/lunafold/lunafold-machine 2>/dev/null || exit 0; left=0; " +
 		`for p in $(ls -r pieces/[0-9][0-9]-*.sh 2>/dev/null); do sh "$p" remove --name lunafold-machine </dev/null || left=1; done; ` +
 		"cd /; [ $left = 1 ] || rm -rf /var/lib/lunafold/lunafold-machine'"
-	uninstallDelete = "docker volume rm -f lunafold-data lunafold-home lunafold-users && rm -f ~/.lunafold/machine.env ~/.lunafold/compose.yaml ~/.lunafold/host.lines"
+	uninstallDelete = "docker volume rm -f lunafold-data lunafold-home lunafold-users lunafold-work && rm -f ~/.lunafold/machine.env ~/.lunafold/compose.yaml ~/.lunafold/host.lines; rm -rf ~/.lunafold/install.*"
 )
 
 // wantHostLines are the last lines of machine.env where install.sh had root: this server has no systemd, so nothing here
@@ -690,15 +690,20 @@ echo "images=$(docker image ls --format '{{.Repository}}' | sort | paste -sd, -)
 
 		w.step(t, "an image that cannot be pulled (known fault K5)", func(t *testing.T) {
 			w.wipeServer(t)
+			for _, d := range w.servers(t) { // a first setup: the hub has no server
+				if err := w.r.Call("removeDevice", map[string]any{"deviceId": d.DeviceID}, nil); err != nil {
+					t.Fatal(err)
+				}
+			}
 			const version = "0.0.2-test"
 			missing := w.pack(t, version, registryHost+"/"+imageRepository+":"+version+"@sha256:"+strings.Repeat("0", 64))
 			mac, code := w.newComputer(t), w.enrollmentCode(t)
 			res := w.setup(t, mac, missing, code, answerAPIKey, "init", "--machine", "own", "--own-host", owner)
 			t.Logf("setup printed:\n%s", res.Out)
 			wantSSHFailure(t, res, fmt.Sprintf(msgSSHFailed, owner, 1), hintSSHFailed, "not found")
-			// install.sh pulls before it writes anything (D-625), so the server is as it was.
-			if got := w.mustConsole(t, w.server, "owner", "test ! -e ~/.lunafold; echo $?; docker ps -aq | wc -l"); got != "0\n0" {
-				t.Errorf("after a failed pull the server has %q, want no folder and no container", got)
+			// install.sh pulls before it writes anything (D-625): the folder of its lock is there, and nothing in it.
+			if got := w.mustConsole(t, w.server, "owner", "find ~/.lunafold -type f | wc -l; docker ps -aq | wc -l"); got != "0\n0" {
+				t.Errorf("after a failed pull the server has %q, want no file and no container", got)
 			}
 			// The run after it, with a release whose image exists. The hint says "it continues from here", and this
 			// test does not show all of that: real setup has lost the first run's code and admin token, so its next run
@@ -1066,7 +1071,7 @@ func (w *serverWorld) machineDevice(t *testing.T) deviceView {
 		t.Fatal(err)
 	}
 	for _, d := range all {
-		if d.Kind == "machine" {
+		if d.Kind == "machine" && d.RevokedAt == nil { // one that was removed stays in the list for a while
 			machines = append(machines, d)
 		}
 	}
@@ -1099,12 +1104,12 @@ func (w *serverWorld) runnerFile(t *testing.T, command string) string {
 	return w.mustConsole(t, w.server, "owner", "docker exec lunafold-machine "+command)
 }
 
-// wantMounts checks the container's volumes: its data and the agents' homes (machine.md §6).
+// wantMounts checks the container's volumes: its data, the agents' homes and the space folders (machine.md §6).
 func (w *serverWorld) wantMounts(t *testing.T) {
 	t.Helper()
 	got := strings.Fields(w.container(t, "{{range .Mounts}}{{.Type}}:{{.Name}}:{{.Destination}} {{end}}"))
 	slices.Sort(got)
-	if want := []string{"volume:lunafold-data:/data", "volume:lunafold-home:/home/luna", "volume:lunafold-users:/Users"}; !slices.Equal(got, want) {
+	if want := []string{"volume:lunafold-data:/data", "volume:lunafold-home:/home/luna", "volume:lunafold-users:/Users", "volume:lunafold-work:/work"}; !slices.Equal(got, want) {
 		t.Errorf("the container's mounts: %q, want %q", got, want)
 	}
 }

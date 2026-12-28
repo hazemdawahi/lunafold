@@ -98,9 +98,11 @@ describe.skipIf(gate.binaries === null)("the background service alone", () => {
         }, { timeoutMs: SYNC_MS }));
       expect(words(two.transcript)).toEqual(FIRST);
       await step("it goes on there", "a lease for a typed prompt (stream.md §5.1)", async () => {
-        // No person is as fast as this test: a terminal that starts in the moment in which the file is put in place hears that it
-        // may have read the older one (agents.md §4.1).
+        // A terminal that began before the file was put in place hears that it may have read the older one (agents.md §4.1). The first
+        // one only told where the file comes, so the owner's own begins now. No person is as fast as this test.
+        two.close();
         await sleep(1_000);
+        two = terminal(second, one.sid);
         await two.start();
         await two.turn(SECOND[0]!, SECOND[1]!, true);
         await two.exit();

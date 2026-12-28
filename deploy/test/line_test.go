@@ -142,7 +142,8 @@ func TestAddLineAfterANo(t *testing.T) {
 				t.Errorf("%s: status %d\n%s", outcome, code, screen)
 			}
 			if has(s.home, ".lunafold") || has(s.root, "server/docker/containers/lunafold-machine") || has(s.root, "server/docker/volumes/lunafold-data") ||
-				has(s.root, "server/docker/volumes/lunafold-home") || has(s.root, "server/docker/volumes/lunafold-users") {
+				has(s.root, "server/docker/volumes/lunafold-home") || has(s.root, "server/docker/volumes/lunafold-users") ||
+				has(s.root, "server/docker/volumes/lunafold-work") {
 				t.Errorf("%s: something of this add is still there", outcome)
 			}
 			if s.read("server/docker/daemon") != "running\n" || !has(s.root, "bin/docker") {

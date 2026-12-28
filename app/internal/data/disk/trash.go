@@ -1,5 +1,3 @@
-//go:build darwin || linux
-
 package disk
 
 import (
@@ -312,8 +310,8 @@ func (b *bin) weigh(f *folder) (out []giver, gains []int64, err error) {
 		}
 		gain := int64(0)
 		add := func(p string) {
-			if st, err := lstat(p); err == nil && st.Nlink == 1 { // else a file of a space has it too
-				gain += st.Blocks * 512
+			if st, err := lstat(p); err == nil && st.links == 1 { // else a file of a space has it too
+				gain += st.took
 			}
 		}
 		if err := b.each(context.Background(), g.set, func(m uint64, file contract.DataFile) {
@@ -409,17 +407,16 @@ func (s *Store) cleanFolder(ctx context.Context, f *folder, b *bin, w *want) err
 		}
 	}
 	if n > 0 {
-		var trashed []string
-		ways := map[string]any{}
+		var trashed, ways []string
 		for _, g := range rows[:n] {
 			if g.order == onTheWay {
-				ways[g.key] = nil
+				ways = append(ways, g.key)
 				delete(b.waits, f.coming(g.key))
 			} else {
 				trashed = append(trashed, g.key)
 			}
 		}
-		if err := errors.Join(s.dropRows(trashed), s.save(onItsWay, ways)); err != nil {
+		if err := errors.Join(s.dropRows(trashed), s.forget(ways...)); err != nil {
 			return err
 		}
 		errs = append(errs, s.sweep(f, b))

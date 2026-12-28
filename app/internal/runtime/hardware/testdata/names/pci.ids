@@ -1,0 +1,57 @@
+#
+#	List of PCI IDs
+#
+#	Version: 2026.12.27
+#	Date:    2026-12-27 03:15:02
+#
+#	Maintained by Albert Pool, Martin Mares, and other volunteers from
+#	the PCI ID Project at https://pci-ids.ucw.cz/.
+#
+#	New data are always welcome, especially if they are accurate. If you have
+#	anything to contribute, please follow the instructions at the web site.
+#
+#	This file can be distributed under either the GNU General Public License
+#	(version 2 or higher) or the 3-clause BSD License.
+#
+#	The database is a compilation of factual data, and as such the copyright
+#	only covers the aggregation and formatting. The copyright is held by
+#	Martin Mares and Albert Pool.
+#
+# Vendors, devices and subsystems. Please keep sorted.
+# Syntax:
+# vendor  vendor_name
+#	device  device_name				<-- single tab
+#		subvendor subdevice  subsystem_name	<-- two tabs
+
+1002  Advanced Micro Devices, Inc. [AMD/ATI]
+	164e  Raphael [Radeon 610M]
+	7388  Arcturus GL-XL
+	73ff  Navi 23 [Radeon RX 6600/6600 XT/6600M]
+		1462 5021  MSI RX 6600XT MECH 2X
+		1462 5022  RX 6600 MECH 2X
+	744c  Navi 31 [Radeon RX 7900 XT/7900 XTX/7900 GRE/7900M]
+		1002 0e3b  RX 7900 XTX / RX 7900 GRE [XFX]
+		1043 0506  TUF Gaming Radeon RX 7900 XTX OC
+	7550  Navi 48 [Radeon RX 9070/9070 XT/9070 GRE]
+		1043 061a  Prime Radeon RX 9070 XT OC Edition
+		1458 2437  Navi 48 XTX [Radeon RX 9070 XT Gaming OC ICE 16G]
+10de  NVIDIA Corporation
+	2757  AD103M / GN21-X11 [GeForce RTX 4090 Laptop GPU]
+1425  Chelsio Communications Inc
+	56a0  T540-50A0 Unified Wire Storage Controller
+1a03  ASPEED Technology, Inc.
+	2000  ASPEED Graphics Family
+		15d9 0821  X10DRW-i (AST2400 BMC)
+		15d9 0832  X10SRL-F (AST2400 BMC)
+1af4  Red Hat, Inc.
+	1050  Virtio 1.0 GPU
+		1af4 1100  QEMU
+8086  Intel Corporation
+	56a0  DG2 [Arc A770]
+	56a5  DG2 [Arc A380]
+		172f 3941  A380 ELF
+		172f 3943  A380 ELF
+	a780  Raptor Lake-S GT1 [UHD Graphics 770]
+	e20b  Battlemage G21 [Arc B580]
+C 03  Display controller
+	00  VGA compatible controller

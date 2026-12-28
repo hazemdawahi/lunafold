@@ -70,6 +70,8 @@ function reported(from: object): Pick<Device, "hardware" | "diskFreeBytes"> {
   return { ...(h ? { hardware } : {}), diskFreeBytes: amount(diskFreeBytes) };
 }
 
+const keptMachine = (m: MachineStatus) => ({ ...pick(m, MACHINE), power: m.power && pick(m.power, POWER) });
+
 /** The copy as text; null while there is nothing worth keeping (not signed in, or itself only a copy). */
 export function lastLook(s: AppState, needs: number, seen: Readonly<Record<string, string>>, now: number = Date.now()): string | null {
   if (s.auth !== "signed_in" || s.stale || !s.me || !s.status || !s.sessionsLoaded) return null;
@@ -91,7 +93,8 @@ export function lastLook(s: AppState, needs: number, seen: Readonly<Record<strin
         routerVersion: status.routerVersion,
         mode: status.mode,
         devices: status.devices.filter((d) => d.revokedAt === null).map((d) => ({ ...pick(d, DEVICE), ...reported(d), lone: d.fileSync && (d.fileSync.problemCount ?? 0) })),
-        machine: { ...pick(status.machine, MACHINE), power: status.machine.power && pick(status.machine.power, POWER) },
+        machine: keptMachine(status.machine),
+        machines: status.machines?.map(keptMachine),
         spaces: status.spaces.map((x) => pick(x, SPACE)),
       },
       sessions: sessions.map((x) => ({ ...pick(x, SESSION), title: x.title?.slice(0, TITLE_MAX) ?? null })),
@@ -173,8 +176,22 @@ function readPower(p: Raw): MachinePower {
   };
 }
 
+const readMachine = (m: Raw): MachineStatus => ({
+  provider: code(m.provider) as MachineStatus["provider"],
+  state: code(m.state) as MachineStatus["state"],
+  region: null,
+  deviceId: maybe(m.deviceId, id("dev")),
+  claudeCodeVersion: maybe(m.claudeCodeVersion, (v) => text(v, 64)),
+  startedAt: maybe(m.startedAt, number),
+  alwaysOn: flag(m.alwaysOn),
+  size: null,
+  image: null,
+  lastError: null,
+  retry: null,
+  ...(m.power === undefined ? {} : { power: readPower(object(m.power)) }),
+});
+
 function readStatus(o: Raw, deploymentId: string, savedAt: number): DeploymentStatus {
-  const m = object(o.machine);
   const mode = code(o.mode) as DeploymentStatus["mode"];
   return {
     deploymentId,
@@ -203,20 +220,8 @@ function readStatus(o: Raw, deploymentId: string, savedAt: number): DeploymentSt
         revokedAt: null,
       }),
     ),
-    machine: {
-      provider: code(m.provider) as MachineStatus["provider"],
-      state: code(m.state) as MachineStatus["state"],
-      region: null,
-      deviceId: maybe(m.deviceId, id("dev")),
-      claudeCodeVersion: maybe(m.claudeCodeVersion, (v) => text(v, 64)),
-      startedAt: maybe(m.startedAt, number),
-      alwaysOn: flag(m.alwaysOn),
-      size: null,
-      image: null,
-      lastError: null,
-      retry: null,
-      ...(m.power === undefined ? {} : { power: readPower(object(m.power)) }),
-    },
+    machine: readMachine(object(o.machine)),
+    ...(o.machines === undefined ? {} : { machines: items(o.machines).map(readMachine) }),
     spaces: items(o.spaces).map(
       (x): Space => ({
         spaceId: id("spc")(x.spaceId),

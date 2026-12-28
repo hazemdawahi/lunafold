@@ -173,7 +173,8 @@ func (w *World) Project(files map[string]string) {
 // Git runs git in the project.
 func (w *World) Git(args ...string) string {
 	w.T.Helper()
-	c := exec.Command("git", args...)
+	// It tidies up nothing behind a test's back: a test may read every file of the repository meanwhile.
+	c := exec.Command("git", append([]string{"-c", "maintenance.auto=false", "-c", "gc.auto=0"}, args...)...)
 	c.Dir, c.Env = w.Root, w.env()
 	out, err := c.CombinedOutput()
 	if err != nil {

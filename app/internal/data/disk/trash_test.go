@@ -1,5 +1,3 @@
-//go:build darwin || linux
-
 package disk
 
 import (
@@ -27,6 +25,20 @@ func (d *device) gone(set contract.DataSet) {
 			delete(d.rec.files, p)
 		}
 	}
+}
+
+// goes takes a version away that then waits in the trash: its files are deleted here, and on a PC, which has nothing of a file that
+// a program deleted, by a delete that came.
+func (d *device) goes(set contract.DataSet) {
+	d.t.Helper()
+	if !onPC {
+		must(d.t, os.RemoveAll(d.abs(set.Path)))
+		d.gone(set)
+		return
+	}
+	at := d.now()
+	set.Version, set.DeletedAt = set.Version+1, &at
+	must(d.t, d.s.Place(ctx, set))
 }
 
 // days lets time pass, with the hourly look of a daemon that runs.
@@ -84,9 +96,9 @@ func TestTheTrashGivesBackFor30Days(t *testing.T) {
 		must(t, d.s.Past(ctx, sets["renamed-over.pt"], false))
 		d.settle("renamed-over.pt", 2)
 
-		can := map[string]bool{"replaced.pt": true, "deleted-elsewhere.pt": true, "deleted.pt": by != byMove, "written-over.pt": by == byClone, "renamed-over.pt": by != byMove}
+		can := map[string]bool{"replaced.pt": true, "deleted-elsewhere.pt": true, "deleted.pt": d.by != byMove, "written-over.pt": d.by == byClone, "renamed-over.pt": d.by != byMove}
 		d.days(29)
-		if n := len(d.bin()); n != map[keeping]int{byClone: 5, byLink: 4, byMove: 2}[by] {
+		if n := len(d.bin()); n != map[keeping]int{byClone: 5, byLink: 4, byMove: 2}[d.by] {
 			t.Errorf("%d versions in the trash after 29 days: %v", n, d.bin())
 		}
 		d.kill()
@@ -200,7 +212,7 @@ func TestTheGoodVersionSurvivesHourlyOnes(t *testing.T) {
 	if got := d.bin(); len(got) != 2 || got["last.pt 1"] == "" || got["last.pt 24"] == "" {
 		t.Errorf("the trash has %v", got)
 	}
-	if n := len(d.kept()); n != 3 {
+	if n := len(d.kept()); n != 2+second() {
 		t.Errorf("%d versions are kept", n)
 	}
 	// The home, whose own program writes them, keeps as much.
@@ -220,6 +232,7 @@ func TestTheGoodVersionSurvivesHourlyOnes(t *testing.T) {
 // A pack that changes every hour has no version that lived a day. A file of last month that is deleted from it waits its full time
 // all the same: how long a version lived says nothing about its files.
 func TestTheTrashOfABusyPack(t *testing.T) {
+	notOnPC(t, "second copy of what its own programs change")
 	d := newDevice(t, "lap-c", laptop, 0)
 	d.write("runs/labels.csv", []byte("labels"))
 	d.write("runs/log.txt", []byte("0"))
@@ -300,8 +313,7 @@ func TestTheTrashIsOfOneWorkspace(t *testing.T) {
 	d := newDevice(t, "lap-c", laptop, 0)
 	d.write("a.pt", noise(1, 2*mib))
 	v := d.settle("a.pt", 1)
-	must(t, os.Remove(d.abs("a.pt")))
-	d.gone(v)
+	d.goes(v)
 	spaces := append(d.o.Spaces(), contract.LocalSpace{SpaceID: "spc_other", Path: d.root})
 	d.s.o.Spaces = func() []contract.LocalSpace { return spaces }
 	src, err := d.s.Source(ctx, contract.DataTransfer{Set: v})
@@ -314,9 +326,7 @@ func TestTheTrashIsOfOneWorkspace(t *testing.T) {
 
 // One kept file that cannot be removed does not stop the clean-up of the others, nor what comes.
 func TestTheCleanUpGoesOn(t *testing.T) {
-	if os.Geteuid() == 0 {
-		t.Skip("root removes every file")
-	}
+	needsBits(t)
 	src := newDevice(t, "lap-a", laptop, 0)
 	d := newDevice(t, "lap-c", laptop, 0)
 	at := start.UnixMilli()
@@ -343,7 +353,7 @@ func TestTheCleanUpGoesOn(t *testing.T) {
 	d.get(src, src.settle("new.pt", 1))
 	must(t, os.Chmod(stuck, 0o700))
 	must(t, d.s.Tidy(ctx))
-	if len(d.kept()) != 1 { // of new.pt
+	if len(d.kept()) != second() { // of new.pt
 		t.Errorf("%v are kept", d.kept())
 	}
 }
@@ -377,8 +387,7 @@ func TestRestoreOverAFolder(t *testing.T) {
 	d.write("data/b", []byte("b"))
 	d.write("data/sub/c", []byte("c"))
 	v := d.settle("data", 1, "data/a", "data/b", "data/sub/c")
-	must(t, os.RemoveAll(d.abs("data")))
-	d.gone(v)
+	d.goes(v)
 	d.write("data/a/new", []byte("new"))
 	d.write("data/sub", []byte("a file"))
 	_, err := d.restore("data", 1)
@@ -401,7 +410,7 @@ func TestALateWriter(t *testing.T) {
 		v := src.settle("a.pt", 1)
 		d := newDevice(t, "lap-c", laptop, by)
 		d.get(src, v)
-		f, err := os.OpenFile(d.abs("a.pt"), os.O_RDWR, 0)
+		f, err := openShared(d.abs("a.pt"))
 		must(t, err)
 		defer f.Close()
 		at := start.UnixMilli()
@@ -432,8 +441,7 @@ func TestAClockThatJumps(t *testing.T) {
 	v := src.settle("a.pt", 1)
 	d.get(src, v)
 	d.clock.Advance(10 * day)
-	must(t, os.Remove(d.abs("a.pt")))
-	d.gone(v)
+	d.goes(v)
 	for range 3 { // forward by a year and back, as when somebody sets the date
 		d.clock.Advance(365 * day)
 		must(t, d.s.Tidy(ctx))
@@ -522,6 +530,7 @@ func TestADriveThatIsAway(t *testing.T) {
 
 // The bytes of a version that settled and is in no record yet are safe, and those of a look that ended early go after a day.
 func TestTidyLeavesWhatIsBeingKept(t *testing.T) {
+	notOnPC(t, "second copy to keep")
 	d := newDevice(t, "lap-a", laptop, 0)
 	d.write("a.pt", noise(1, 2*mib))
 	_, _, err := d.s.Keep(ctx, spaceID, "a.pt")
@@ -542,7 +551,7 @@ func TestTidyLeavesWhatIsBeingKept(t *testing.T) {
 		t.Error("the version here lost its kept bytes")
 	}
 	must(t, d.s.Drop(ctx, set))
-	if len(d.kept()) != 0 || d.read("a.pt") != "(no such file or directory)" {
+	if len(d.kept()) != 0 || d.read("a.pt") != gone {
 		t.Error("a drop left bytes")
 	}
 	// A manifest goes with the last version that names it, and one that a look just saved waits for its record, a day at most.
@@ -568,6 +577,7 @@ func TestTidyLeavesWhatIsBeingKept(t *testing.T) {
 
 // A pack that changes every few minutes leaves no manifest behind for each time: one of a million files has a hundred megabytes.
 func TestManifestsOfABusyPack(t *testing.T) {
+	notOnPC(t, "second copy of what its own programs change")
 	d := newDevice(t, "lap-a", laptop, 0)
 	d.write("runs/log.txt", []byte("0"))
 	d.write("runs/sample.txt", []byte("one"))

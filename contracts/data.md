@@ -80,6 +80,9 @@ any path that works. No size limit but the disk, and no disk is filled for it.
   `.lunafoldignore`, is not in the pack's next version, which the device says without waiting for anything else. The file
   here stays where it is, and so does the one on a computer that has the rule too. A server moves its copy to the trash. When all
   files of a pack are left out, nothing is said, and every device keeps what it has.
+- **A server leaves such a line out too, with its next version.** It gives nobody a file that git has by now or that a rule leaves
+  out (§3), so nobody could take a version with that line. When it made the current version itself, it says one without the line
+  after `dataSettleMs`, or at once before it stops. The file stays in its folder there.
 - **Symlinks are never data and never followed:** neither the link nor what is behind it moves.
 - **A session needs** a file that git there must see, so a new holder waits for it (handoff.md §2.2 A2). It waits for no
   other data.
@@ -119,8 +122,11 @@ A **weights file** ends in `.pt`, `.pth`, `.ckpt`, `.safetensors`, `.bin`, `.ggu
   wrote the file, once it has the other one, or of a laptop on which the file's own data set is deleted, renamed or given
   back to the file sync. A device that did not get that data set before has its file in the trash then. Every other
   version keeps the line. The pack stays on a device that has each of its files as a data set of its own.
-- A small file that a program deleted where that counts for nobody else (§4.3) is its own data set again when it is written
-  again, also in the folder of a pack.
+- **A laptop that made the file's own data set** and deletes or renames it takes only a line along that has a text of that
+  file. Any other line is the file of somebody else, which nobody saw there: it stays, and the laptop lacks that file until
+  its line changes. So does a line that is newer than the file that went, whoever made that file.
+- Where a file with a data set of its own was, the next small file is one again, also in the folder of a pack. So it is a
+  conflict with a line that this device has no file of, and does not replace it unseen.
 
 ### 2.4 When a change counts
 
@@ -140,6 +146,8 @@ open, its size and time decide alone.
   until it is. So a log that a training keeps open for a week holds back no other result.
 - A pack in a folder with an input name (§2.2) waits for all of its files, since half a dataset is of no use. A file that
   has not settled for `dataShortLivedMs` holds it back no longer.
+- **On Windows** nobody can list what other programs have open (§5.7), so time alone decides: a file is settled when its last
+  write and its last change on the disk are both older than `dataSettleMs`, a new small one too.
 
 ## 3. The manifest
 
@@ -241,8 +249,10 @@ W is the device that made it.
   (data-moves.md §8.1), and not by itself.
 - A move, and a small file that goes from a pack, count for everyone when a laptop or the origin made them: a rename
   loses nothing, and the small file waits in the trash of each device. Any other device keeps the lines of a file that
-  is gone there in the manifest it sends. The receiver checks it: a version that lacks files of the one here is refused
-  with `422 invalid_request`, unless `goneIn` is above the version here.
+  is gone there in the manifest it sends, but for one that it gives to nobody any more (§2.1). The receiver checks it: a
+  version that lacks files of the one here, while `goneIn` is not above the version here, takes none of them away. When
+  such a file is still one of the data set here, the answer is `409 invalid_state`, and the transfer is tried again: the
+  file sync or the rule that let the file go is on its way to this device too.
 - A device takes a missing file for a delete only where state.md §9 allows it (root present, readable, not suddenly
   empty, same tree identity), and only while the data set's folder is on the file system it was on: a disk that was
   mounted inside the space and is gone takes nothing with it.
@@ -278,6 +288,9 @@ state directory (`data/manifests/`). On a Mac, Time Machine leaves the folder ou
 another disk than the space has none: its files are found and sent, but nothing is kept or placed there
 (`501 not_supported`).
 
+**On Windows** it is `~/.lunafold/data/` when that is on the volume of the space, else `.lunafold-tmp-data/` in the space. No
+folder above the space is looked at. It is private by its access list, as Lunafold's other folders there (config.md §1).
+
 ### 5.2 Every copy is kept
 
 A file that a device settles (§2.4) or places (§5.4) is also kept in `keep/`:
@@ -290,11 +303,39 @@ A file that a device settles (§2.4) or places (§5.4) is also kept in `keep/`:
 - else as a hard link, which survives a delete and a rename over the file, but not a rewrite in place. The device drops
   a link whose size or time is not the recorded one once it has read other bytes in it. No link is ever shared by two
   files in a space, and a kept link that is whole stays when another file with the same bytes comes;
-- else not at all: a file Lunafold replaces is then moved there.
+- else not at all: a file Lunafold replaces is then moved there. **On Windows it is always so** (D-1144): one copy of each
+  file, no clone, no hard link and no hole. A file that is written again while its version goes to another device ends that
+  transfer, and its next version begins anew.
 
 A device sends the kept bytes when it has them, so a file that is written again meanwhile does not stop its version. When
 the kept file is damaged it goes, and the file in place is read. A device takes a part of a file for a hole only when the
 disk names both the hole and the next data: a file that macOS keeps compressed has neither, and its bytes all the same.
+
+**When a Windows PC opens a file.** Windows puts no file in the place of one that any program has open, also when that program
+shares everything (D-424, D-433), and many trainings save in just that way. So what git ignores in a project is opened there
+only for a job of jobs.md §13:
+
+| In that project | What the PC does |
+|---|---|
+| no job | nothing is opened, not for a moment, and the records stay as they are. Only results that are still on their way home are read |
+| a start waits | one look. Outside of the results folders (§2.2) it reads what the records do not have yet. In them it only asks whether the files that it knows are still there. What is gone is said as `drop` and never as `delete`: the person made room here, and his other devices keep theirs. `changedAt` is as in §2.4, so an old model is no result of the new job. When anything changed there since the last look, one more comes right before the command |
+| a command runs | nothing that is there is opened, and a transfer from there ends before its next piece. What a version brings anew is put in place all the same, for a second command that waits: only the folders on the way are opened, for a moment |
+| the last one ended, and has no `endSeq` yet | one look, only at what the disk changed since the job began, and at files that the command only moved: that is a `move`. What is gone in this first look is a `delete`, as everywhere, and counts at once: no second look comes for it, but for a file whose input folder still waits for another one (§2.4). What goes later was the person's own doing and stays unsaid, as without a job; the look of the next start says it |
+
+Two at once: a command that runs comes before one that ended, and that before a start that waits. A path that may not be opened
+is unknown, and not gone. **One piece at a time:** whatever reads a file of the space, a look or a transfer, opens it, reads
+one piece and closes it, and before and after each piece it has to be the same file, by its ID, size and both times. Else
+the reading ends as for a file that changed. A program that the person starts in his own terminal is left alone in the same way.
+
+**What a look on a PC says.** Windows changes a folder that is renamed, and no file in it. So a file that is older than the
+job is known again by its ID, size and time, wherever it lies now. The disk has no executable bit (D-425): a file keeps the
+one of its record, also under a new name, and one that is written anew has that of its path. A file that could not be read,
+since a program has it, is told with its own time and not with that of the look, so the proof of a job waits for it
+(jobs.md §13.9). A look in which a command ran in the project, if only for a moment, is no answer for that proof. And a
+version that comes is held against what stands in its place: a file of the same size is read there first, one piece at a
+time, and asked for only when it differs. What a program writes through a memory mapping moves no time on Windows (D-421).
+So it goes out only once something moves the file's time, and each file that a version replaces or removes is read once more
+there, when no program has it: one that holds something else than the version here left counts as changed here (§5.4).
 
 ### 5.3 A version on its way
 
@@ -308,10 +349,12 @@ disk names both the hole and the next data: a file that macOS keeps compressed h
 - **The records are no proof.** They say which version was put here, and a program can have written or removed its files
   since. A file with the content it has in the version here needs nothing only while that content is in `keep/`, or the
   file in place is as the version left it. Else it comes again. So when a device says that a version is whole, every byte
-  of it is there, and others may give up their copies on that word.
-- Another file whose content is in `keep/` is read and checked again, and not fetched. A piece of `workerChunkBytes` zeros
-  is not fetched either: it stays a hole. On a disk without holes (exFAT, HFS+) a file grows with its pieces, and its
-  zeros take room as other bytes do.
+  of it is there, and others may give up their copies on that word. Only while a command runs on a PC is their word taken,
+  since nothing there is opened then (§5.2): placing waits for its end, and looks again.
+- Another file whose content is in `keep/` is read and checked again, and not fetched. Where a disk keeps no second copy
+  (§5.2), the file that lies in its place is read instead, up to the first piece that is another one: with the same bytes
+  it is not fetched, and it needs no room. A piece of `workerChunkBytes` zeros is not fetched either: it stays a hole. On a
+  disk without holes (exFAT, HFS+) a file grows with its pieces, and its zeros take room as other bytes do.
 - A whole file moves to `keep/`. A partial file goes when no version this device waits for names it.
 
 ### 5.4 Placing a version
@@ -356,8 +399,12 @@ the start, with the same result.
   first, as one of the two names is the folder of the other.
 - Two names that this disk cannot tell apart refuse the version whole, and so does a folder or a file that the disk has
   under another spelling: `409 case_conflict`. A name that only changed its case, of a file or of a folder above it, is a rename.
-- Something that is no file where a file has to go refuses it too (`409 conflict`), and a folder that is a file or a
-  symlink (`409 parent_not_dir`).
+- **A version that a device can never keep under its name** is refused before a byte of it moves, where the device can know that:
+  a name that Windows does not take (D-423) or a path that is too long for the disk with `400 invalid_path`, two names as
+  above with `409 case_conflict`. `details.path` is the file itself. The router then gives `refused` (data-moves.md §5.4).
+- Something that is no file where a file has to go refuses it too (`409 conflict`), and a folder that is a file or a link,
+  also a junction (`409 parent_not_dir`). Behind a link not a byte of it moves: `details.blockingPath` is the link, and the
+  router gives `refused` here too.
 - A folder that this user may not write, or a locked file in the way (Finder's "Locked", `chattr +i`), refuses it with
   `423 locked` before the step begins: half of a version is worse than the old one.
 - A version whose bytes are not all here is refused with `409 invalid_state`, and the next transfer looks again for what
@@ -383,7 +430,8 @@ the start, with the same result.
 - A version that is bigger than the whole disk, or has more files than the disk can have, is refused before its manifest
   is asked for. Above a megabyte the text of a manifest is written only while its disk is above the reserve.
 - Other programs share the disk, so the device looks again at each batch. With no room left the version stops, keeps
-  what it has, and goes on when there is room.
+  what it has, and goes on when there is room. Windows gives a file that grows more room than it asks for, and takes
+  the rest back when the file is closed: until then that room counts as free for the version that writes the file.
 
 ### 5.6 The trash
 
@@ -422,6 +470,10 @@ the start, with the same result.
   (`setfsuid(2)`). A look that fails counts as in use, but for a version that is only read (§2.4). So does one that takes longer
   than `dataUseMaxMs`: a process that hangs in the kernel, such as at a network disk that is gone, holds up everyone who asks
   what it has open. While that question stands, no other one is asked, and nothing else waits for it.
+- **On Windows** nobody lists the open files of other programs, and no driver is installed for it. There one file is asked about
+  at a time: right before a version takes its place, or removes it, it is opened once for deleting, with everything shared.
+  A sharing violation says that somebody holds it, and the version waits as for any copy in use. A look asks nobody. While a
+  command of jobs.md §13 runs in the project, all of the project is in use.
 - Lunafold's own processes do not count. Neither does a program that the kernel hides from the look for what it is: it
   runs for days or weeks, and would hold back every new version as long. One lets nobody look, not even its own user
   (`PR_SET_DUMPABLE`), and the files in its `/proc` folder are root's: `ssh-agent`, or a desktop's keyring. One has a
@@ -492,7 +544,9 @@ take ChaCha20, which costs a Mac 3.5 times the processor time for each byte.
 `ssh` starts in a session of its own, so it has no terminal, and without the owner's `SSH_*` and `DISPLAY` variables. A
 transfer that nobody waits for has a connection of its own. On a Mac its command is
 `/usr/sbin/taskpolicy -b ssh -F <folder>/config data`: in the background state macOS lets all other work and traffic go
-first (setpriority(2)). Elsewhere such a transfer shares the line as any other.
+first (setpriority(2)). Elsewhere such a transfer shares the line as any other. A Mac with much to do can leave a program in
+that state without a turn for minutes. So the laptop first starts `/usr/bin/true` the same way, and when that has not ended
+after `dataBackgroundStartMs`, this `ssh` runs as any other program: a copy in front is better than none.
 
 ### 6.3 To the runner
 
@@ -577,4 +631,4 @@ counted (§5.3) is never fetched again.
 ## 7. Not part of this yet
 
 A path for pieces through the router, for two devices without a straight one; the content of a Git LFS file from its own
-server, where a pointer stands in for it; and big files on Windows, where a device has no capability `data`.
+server, where a pointer stands in for it; a second copy of a file, and a pipe to a server, on Windows (§5.2, data-moves.md §3.4).

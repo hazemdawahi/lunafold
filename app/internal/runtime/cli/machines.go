@@ -52,12 +52,14 @@ var (
 // device says of itself does not cost the others their lines.
 type (
 	machinesStatus struct {
-		Devices []machineDevice `json:"devices"`
-		Machine struct {
-			Provider string                `json:"provider"`
-			State    contract.MachineState `json:"state"`
-			DeviceID *string               `json:"deviceId"`
-		} `json:"machine"`
+		Devices  []machineDevice `json:"devices"`
+		Machine  machinePower    `json:"machine"`
+		Machines []machinePower  `json:"machines"`
+	}
+	machinePower struct {
+		Provider string                `json:"provider"`
+		State    contract.MachineState `json:"state"`
+		DeviceID *string               `json:"deviceId"`
 	}
 	machineDevice struct {
 		DeviceID      string              `json:"deviceId"`
@@ -167,12 +169,18 @@ func machineRows(status machinesStatus, working map[string]int, self string) []m
 		}
 		return cmp.Compare(strings.ToLower(a.Name), strings.ToLower(b.Name))
 	})
+	// The power of a server says more than its presence.
+	power := map[string]contract.MachineState{}
+	for _, m := range append([]machinePower{status.Machine}, status.Machines...) {
+		if m.DeviceID != nil && m.State != contract.MachineNotConfigured {
+			power[*m.DeviceID] = m.State
+		}
+	}
 	rows := make([]machineRow, 0, len(devices))
 	for _, d := range devices {
 		state, known := presenceStates[d.Presence]
-		// The power of one server is known: it says more than its presence.
-		if m := status.Machine; m.DeviceID != nil && *m.DeviceID == d.DeviceID && m.State != contract.MachineNotConfigured {
-			state, known = powerStates[m.State]
+		if m, ok := power[d.DeviceID]; ok {
+			state, known = powerStates[m]
 		}
 		if !known {
 			state = "offline"
@@ -330,35 +338,45 @@ func memoryText(bytes int64) string {
 	return fmt.Sprintf("%.0f GB", size)
 }
 
-// gpuText names the graphics card with the most memory, without its maker, and how many of it are there. A smaller one
-// beside it often only shows the screen.
-func gpuText(gpus []contract.HardwareGPU) string {
-	if len(gpus) == 0 {
-		return ""
-	}
+// cardGroup is the graphics cards of a machine that are alike: one short name and one memory.
+type cardGroup struct {
+	name, bare string // with the maker, for an agent, and without
+	memory     string // "": nobody knows it
+	count      int
+}
+
+// cardGroups are the different graphics cards of a machine: the most memory first, one whose memory nobody knows last.
+func cardGroups(gpus []contract.HardwareGPU) (groups []cardGroup) {
 	memory := func(g contract.HardwareGPU) int64 {
 		if g.VRAMBytes == nil {
 			return 0
 		}
 		return *g.VRAMBytes
 	}
-	most := slices.MaxFunc(gpus, func(a, b contract.HardwareGPU) int { return cmp.Compare(memory(a), memory(b)) })
-	count := 0
+	gpus = slices.Clone(gpus)
+	slices.SortStableFunc(gpus, func(a, b contract.HardwareGPU) int { return cmp.Compare(memory(b), memory(a)) })
 	for _, g := range gpus {
-		if g.Model == most.Model {
-			count++
+		name, size := contract.CardName(g.Model, true), memoryText(memory(g))
+		if i := slices.IndexFunc(groups, func(c cardGroup) bool { return c.name == name && c.memory == size }); i >= 0 {
+			groups[i].count++
+		} else if name != "" {
+			groups = append(groups, cardGroup{name, contract.CardName(g.Model, false), size, 1})
 		}
 	}
-	name := most.Model
-	for _, maker := range []string{"NVIDIA ", "GeForce "} {
-		if len(name) > len(maker) && strings.EqualFold(name[:len(maker)], maker) {
-			name = name[len(maker):]
-		}
+	return groups
+}
+
+// gpuText names the graphics card with the most memory, without its maker, and how many of it are there. A smaller one
+// beside it often only shows the screen.
+func gpuText(gpus []contract.HardwareGPU) string {
+	groups := cardGroups(gpus)
+	if len(groups) == 0 {
+		return ""
 	}
-	if count > 1 {
-		return fmt.Sprintf("%d × %s", count, name)
+	if n := groups[0].count; n > 1 {
+		return fmt.Sprintf("%d × %s", n, groups[0].bare)
 	}
-	return name
+	return groups[0].bare
 }
 
 // diskText is a size as the web app writes it: 900 GB, 1.8 TB.

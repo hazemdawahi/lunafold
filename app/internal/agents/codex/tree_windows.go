@@ -6,6 +6,8 @@ import (
 	"syscall"
 	"time"
 
+	"golang.org/x/sys/windows"
+
 	"github.com/hazemdawahi/lunafold/app/internal/contract"
 )
 
@@ -15,9 +17,11 @@ func treeReady() error {
 	return contract.NewError(contract.CodeNotSupported, "Lunafold does not run Codex on Windows yet")
 }
 
-// treeCommand is argv as a command.
+// treeCommand is argv as a command. The daemon has no console: without the flag the system would open a window for it.
 func treeCommand(ctx context.Context, _ *contract.FileOwner, argv ...string) *exec.Cmd {
-	return exec.CommandContext(ctx, argv[0], argv[1:]...)
+	cmd := exec.CommandContext(ctx, argv[0], argv[1:]...)
+	cmd.SysProcAttr = &syscall.SysProcAttr{CreationFlags: windows.CREATE_NO_WINDOW}
+	return cmd
 }
 
 // tree is a program with all that it started (tree_unix.go); treeReady keeps it from being used here.

@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"fmt"
 	"path"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
@@ -158,15 +159,13 @@ var (
 // ends with a colon would read like something that Lunafold says, and what echo and printf print can be a secret. "" when
 // nothing is left.
 func publicName(masked string) string {
-	words := jobs.Words(strings.TrimSpace(masked))
-	if len(words) > 3 && words[0] == "cd" && words[2] == "&&" {
-		words = words[3:]
-	}
+	_, words := cutFolder(jobs.Words(strings.TrimSpace(masked)))
 	for len(words) > 0 && assigned.MatchString(words[0]) {
 		words = words[1:]
 	}
 	name := ""
 	for _, w := range words {
+		w = filepath.ToSlash(w) // .venv\Scripts\python of a Windows PC
 		next := strings.TrimPrefix(name+" "+w, " ")
 		if !openWord.MatchString(w) || strings.HasSuffix(w, ":") || strings.Contains(w, "://") ||
 			utf8.RuneCountInString(next) > contract.JobNameMaxChars {
@@ -178,6 +177,17 @@ func publicName(masked string) string {
 		}
 	}
 	return name
+}
+
+// cutFolder takes a `cd <folder> &&` off a command, and gives that folder. cmd.exe writes `cd /d` for one on another disk.
+func cutFolder(words []string) (to string, rest []string) {
+	switch {
+	case len(words) > 3 && words[0] == "cd" && words[2] == "&&":
+		return words[1], words[3:]
+	case len(words) > 4 && words[0] == "cd" && strings.EqualFold(words[1], "/d") && words[3] == "&&":
+		return words[2], words[4:]
+	}
+	return "", words
 }
 
 // Session is one that is told of jobs. A session that nothing joined is its own conversation, also without its id there.

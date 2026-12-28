@@ -7,7 +7,7 @@ import { type Ctx, exitWork, pathsFor, sessionsOn } from "../../src/context.ts";
 import { DEFAULTS, type FirstLook, type FolderSize } from "../../src/contract.ts";
 import type { ApiError } from "../../src/errors.ts";
 import { dryRunIo } from "../../src/io/dry-run.ts";
-import type { Choice, ExecResult, Io, Key, Prompter, SystemInfo, TextOptions } from "../../src/io/types.ts";
+import type { Choice, ExecResult, Io, Key, Prompter, RunningJob, SystemInfo, TextOptions } from "../../src/io/types.ts";
 import type { LineLeft } from "../../src/lib/data-key.ts";
 import { archiveName, archiveUrl, imageReference, type ReleaseDigests } from "../../src/lib/release.ts";
 import { loadState } from "../../src/state.ts";
@@ -169,8 +169,10 @@ export class FakePrompter implements Prompter {
     if (c === undefined) throw new Error(`no choice ${String(v)} for "${q}" (${choices.map((x) => x.value).join(", ")})`);
     return c.value;
   }
+  onPause: (m: string) => void = () => undefined;
   async pause(m: string) {
     this.find(m);
+    this.onPause(m);
   }
 }
 
@@ -220,6 +222,8 @@ export class World {
   hooksInstalled = 0;
   hooksFailures = 0;
   hooksUninstalled = 0;
+  /** What other computers run here. */
+  runningJobs: RunningJob[] = [];
   /** What `lunafold hooks install` and `uninstall` do with the agents' own settings: nothing, as the list ships. */
   withTools = (): string[] => [];
   withoutTools = (): string[] => [];
@@ -230,8 +234,12 @@ export class World {
   sshScripts: { host: string; script: string }[] = [];
   sshExit = 0;
   sshLooks: { host: string; script: string }[] = [];
-  /** What the server's look prints; "": ssh would have to ask something. */
-  lookThere = "";
+  /** The same for one address. */
+  sshExits = new Map<string, number>();
+  /** What the server's look prints; "": ssh would have to ask something. null: its id in the hub, once something was installed there. */
+  lookThere: string | null = null;
+  /** The id that the server at an address tells, whatever was installed there. */
+  idsAt = new Map<string, string>();
   /** The networks that `lunafold at-home` knows for sure, as `ip gateway`. */
   atHome = new Set<string>();
   /** Called when setup connects to the server, before the script runs. */
@@ -325,6 +333,10 @@ export class World {
     // The person confirms in this computer's browser, or with the phone where it has none.
     this.router.onSetupCode = (d) => this.router.register(d, this.browserHere && this.browserWorks ? "MacBook Pro" : "iPhone", "Safari");
     this.router.laptopOnline = () => this.online();
+    // The line that setup printed last ran on the server.
+    this.prompt.onPause = (m) => {
+      if (/finished on the machine/.test(m)) this.router.ran("", this.version, this.out.join("\n").match(/lfe_\d+/g)?.at(-1));
+    };
     this.router.onMachineStop = () => {
       for (const app of this.fly.apps.values()) for (const m of app.machines) m.state = "stopped";
     };
@@ -498,7 +510,7 @@ export class World {
           w.hooksUninstalled++;
           return w.withoutTools();
         },
-        machineStatus: async (bin) => (w.fs.files.get(bin) === undefined ? null : w.router.machineView()),
+        running: async (bin) => (w.fs.files.get(bin) === undefined ? [] : w.runningJobs),
         atHome: async (_bin, ip, gateway) => w.atHome.has(`${ip} ${gateway}`),
         agentLogin: async (bin, host, ifNeeded) => {
           if (w.fs.files.get(bin) === undefined) throw new Error("binary missing");
@@ -517,10 +529,10 @@ export class World {
           if (w.dataWay === "") w.fs.writeSync(`${HOME}/.lunafold/secrets/data/${deviceId}/config`, "Host data\n");
           return w.dataWay;
         },
-        closeDataWays: async (bin, script, server) => {
+        closeDataWays: async (bin, script, servers) => {
           if (w.fs.files.get(bin) === undefined) throw new Error("binary missing");
           if (script !== DATA_KEY_SH) throw new Error("not data-key.sh");
-          w.dataWaysClosed.push(server?.host ?? "");
+          w.dataWaysClosed.push(...servers.map(({ host, deviceId }) => `${host} ${deviceId}`));
           return w.dataWaysLeft;
         },
       },
@@ -539,11 +551,14 @@ export class World {
         runScript: async (host, script) => {
           w.onSsh();
           w.sshScripts.push({ host, script });
-          return { code: w.sshExit, stdout: "", stderr: "" };
+          const code = w.sshExits.get(host) ?? w.sshExit;
+          if (code === 0) w.router.ran(host, w.version, /LUNAFOLD_ENROLL_CODE=(lfe_\w+)/.exec(script)?.[1]);
+          return { code, stdout: "", stderr: "" };
         },
         look: async (host, script) => {
           w.sshLooks.push({ host, script });
-          return w.lookThere;
+          const id = w.idsAt.get(host) ?? [...w.router.deployments.values()].flatMap((d) => d.devices).findLast((d) => d.at === host)?.deviceId ?? "";
+          return (w.lookThere ?? "check=1\noutcome=docker_missing\nend=1\n").replace("check=1\n", `check=1\ndevice=${id}\n`);
         },
       },
       gh: {

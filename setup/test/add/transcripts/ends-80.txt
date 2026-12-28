@@ -169,3 +169,41 @@
     dashboard.
 (1)
 
+== job_runs
+    Asking your hub, a few seconds
+    Connecting to build-box, a few seconds
+    Looking at build-box, a few seconds
+  ✓ build-box: Ubuntu 24.04, 4 CPUs, 8 GB memory. Docker is
+    missing.
+    Lunafold sets up Docker on build-box. Your provider bills this
+    server.
+    Press Enter to go on, or type ? to see every change: (Enter)
+    Preparing build-box, a few seconds
+    Setting up Docker on build-box. This takes about 1 min
+  ✓ Docker runs on build-box.
+    Downloading Lunafold to build-box. This takes about 1 min
+    Starting Lunafold on build-box, a few seconds
+  × A job runs or waits on this server, and an update would end
+    it. Add the server again when it has ended. This shows your
+    jobs, on your computer:
+    `lunafold jobs`
+(1)
+
+== old_work
+    Asking your hub, a few seconds
+    Connecting to build-box, a few seconds
+    Looking at build-box, a few seconds
+  ✓ build-box: Ubuntu 24.04, 4 CPUs, 8 GB memory. Docker is
+    missing.
+    Lunafold sets up Docker on build-box. Your provider bills this
+    server.
+    Press Enter to go on, or type ? to see every change: (Enter)
+    Preparing build-box, a few seconds
+    Setting up Docker on build-box. This takes about 1 min
+  × This server has the early version of Lunafold, and an update
+    would delete its folder /work. Nothing changed. Add the server
+    again after this, which saves that folder and takes the early
+    version away:
+    `ssh -t sam@build-box 'sudo docker stop -t 30 lunafold-machine && sudo docker cp lunafold-machine:/work old-work && sudo docker rm lunafold-machine'`
+(1)
+

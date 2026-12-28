@@ -442,6 +442,7 @@ const (
 	EnrollmentCodesOpenMax = 5
 	EnrollAskIntervalMs    = 3000
 	AddQuietMs             = 1800000
+	MachinesMax            = 16
 	AddListedMs            = 604800000
 	AgreementWordsMax      = 40
 	ServerDiskMinMb        = 8192
@@ -588,6 +589,8 @@ const (
 	DiskReserveMaxBytes = 10737418240
 	DataPipeOpenMs      = 15000
 	DataPipeIdleMs      = 60000
+	// A Mac starts a program in the background state within this, or it has too much to do for it.
+	DataBackgroundStartMs = 1000
 	// Until the other side of a data pipe has proven itself.
 	DataPipeFirstFrameMaxBytes = 1024
 	DataPipeUnprovenMax        = 4
@@ -777,6 +780,7 @@ const (
 	MachineIdlePullIntervalMs      = 300000
 	HardwareTextMaxChars           = 64
 	HardwareGpusMax                = 16
+	HardwareCardMinBytes           = 3221225472
 	HardwareCpusMax                = 8192
 	HardwareBytesMax               = 1125899906842624
 	HardwareReadTimeoutMs          = 60000
@@ -1335,6 +1339,7 @@ var Defaults = map[string]any{
 	"enrollmentCodesOpenMax": int64(EnrollmentCodesOpenMax),
 	"enrollAskIntervalMs":    int64(EnrollAskIntervalMs),
 	"addQuietMs":             int64(AddQuietMs),
+	"machinesMax":            int64(MachinesMax),
 	"addListedMs":            int64(AddListedMs),
 	"agreementWordsMax":      int64(AgreementWordsMax),
 	"serverDiskMinMb":        int64(ServerDiskMinMb),
@@ -1474,6 +1479,7 @@ var Defaults = map[string]any{
 	"diskReserveMaxBytes":     int64(DiskReserveMaxBytes),
 	"dataPipeOpenMs":          int64(DataPipeOpenMs),
 	"dataPipeIdleMs":          int64(DataPipeIdleMs),
+	"dataBackgroundStartMs":   int64(DataBackgroundStartMs),
 
 	"dataPipeFirstFrameMaxBytes": int64(DataPipeFirstFrameMaxBytes),
 	"dataPipeUnprovenMax":        int64(DataPipeUnprovenMax),
@@ -1655,6 +1661,7 @@ var Defaults = map[string]any{
 	"machineIdlePullIntervalMs":      int64(MachineIdlePullIntervalMs),
 	"hardwareTextMaxChars":           int64(HardwareTextMaxChars),
 	"hardwareGpusMax":                int64(HardwareGpusMax),
+	"hardwareCardMinBytes":           int64(HardwareCardMinBytes),
 	"hardwareCpusMax":                int64(HardwareCpusMax),
 	"hardwareBytesMax":               int64(HardwareBytesMax),
 	"hardwareReadTimeoutMs":          int64(HardwareReadTimeoutMs),

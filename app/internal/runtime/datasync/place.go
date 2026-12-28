@@ -249,6 +249,7 @@ func (l *Loop) done(what []todo, jobs []*job, err error) {
 			l.holds[set.SpaceID] = true
 		}
 		for i, t := range what {
+			l.refuses(jobs[i].set, err)
 			if jobs[i].move != nil {
 				l.word(jobs[i].move, contract.DataFailed, code)
 			}
@@ -285,6 +286,7 @@ func (l *Loop) followed(t todo, j *job) {
 		l.drops = append(l.drops, contract.DataChange{SpaceID: t.spaceID, Path: t.path, Kind: j.set.Kind, Op: contract.DataDrop, Base: j.set.Version})
 		return
 	}
+	l.keeps(t.key)
 	if j.move != nil {
 		l.word(j.move, contract.DataPlaced, "")
 	}

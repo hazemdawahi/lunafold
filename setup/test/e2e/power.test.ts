@@ -88,7 +88,8 @@ describe("the server's own network", () => {
     await w.init();
     expect(w.sshScripts).toHaveLength(2);
     expect(w.sshScripts.map((s) => /^(printf .*)?lunafold_install --image '.*' --at-home/m.test(s.script))).toEqual([told, told]);
-    expect(w.sshLooks.map((l) => l.host)).toEqual(["box", "box"]);
+    // Before each of the two, and once it is online for its id.
+    expect(w.sshLooks.map((l) => l.host)).toEqual(Array(3).fill("box"));
     for (const l of w.sshLooks) for (const secret of [API_KEY, ...(w.deployment()?.enrollmentCodes ?? [])]) expect(l.script).not.toContain(secret);
   });
 });
@@ -140,6 +141,24 @@ describe("an update of a server that Lunafold stopped", () => {
     await w.init();
     expect(w.sshScripts).toHaveLength(1);
     expect(w.output()).not.toContain("is off");
+  });
+
+  // Somebody switched it off by hand: nobody knows its power, and ssh does not reach it.
+  it.each(["offline", "ready"] as const)("one that ssh does not reach stops an update only while the hub shows it online: %s", async (state) => {
+    const w = await installed();
+    const before = w.state().own as { image: string };
+    w.router.ownMachineState = state;
+    w.sshExit = 255;
+    if (state === "ready") return expect(w.init()).rejects.toMatchObject({ code: "ssh_failed", message: "Could not connect to box over SSH (ssh exit 255)." });
+    await w.init();
+    expect(w.status).toBe(0);
+    expect(w.output()).toContain("box does not answer over SSH. It gets this version the next time setup runs while it is on.");
+    expect(w.output()).not.toContain("not online after");
+    expect(w.state().own).toEqual(before);
+    w.router.ownMachineState = "ready";
+    w.sshExit = 0;
+    await w.init();
+    expect(w.state().own).toMatchObject({ image: w.digests.image.reference, onlineAt: expect.any(Number) });
   });
 });
 

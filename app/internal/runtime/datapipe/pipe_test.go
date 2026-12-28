@@ -1,5 +1,3 @@
-//go:build !windows
-
 package datapipe
 
 import (
@@ -10,6 +8,7 @@ import (
 	"io"
 	"log/slog"
 	"net"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -129,6 +128,10 @@ func rest(t *testing.T, r io.Reader) (msgs []contract.DataPipeMessage, bytesFram
 	}
 }
 
+// noWord reports a line that ended without the last word on it. On Windows the end can overtake that word: what was sent to the other
+// side and not read there resets the line.
+func noWord(msgs []contract.DataPipeMessage) bool { return runtime.GOOS == "windows" && len(msgs) == 0 }
+
 // data.md §6.5: whoever cannot prove to be the laptop gets a code and no manifest.
 func TestALaptopThatIsNotTheOneGetsNothing(t *testing.T) {
 	v := newVersion(t, "runs/last.pt", 1, 3*mib)
@@ -162,6 +165,9 @@ func TestALaptopThatIsNotTheOneGetsNothing(t *testing.T) {
 				nc.Write(messageOf(t, contract.DataPipeMessage{Type: contract.DataPipeProof, Mac: mac}))
 			}
 			msgs, pieces := rest(t, nc)
+			if noWord(msgs) && pieces == 0 {
+				return
+			}
 			if len(msgs) != 1 || msgs[0].Type != contract.DataPipeFail || msgs[0].Code != c.want || pieces != 0 {
 				t.Errorf("got %+v and %d frames of bytes, want one fail %s", msgs, pieces, c.want)
 			}
@@ -570,7 +576,7 @@ func TestWhoeverHasNoSecretCostsLittle(t *testing.T) {
 		messageOf(t, contract.DataPipeMessage{Type: contract.DataPipeHello, TransferID: strings.Repeat("x", mib)})} {
 		nc := w.lineTo(t)
 		go nc.Write(big)
-		if msgs, _ := rest(t, nc); len(msgs) != 1 || msgs[0].Code != contract.CodeUnauthorized {
+		if msgs, _ := rest(t, nc); !noWord(msgs) && (len(msgs) != 1 || msgs[0].Code != contract.CodeUnauthorized) {
 			t.Errorf("%d bytes before the proof: %+v", len(big), msgs)
 		}
 	}
@@ -579,14 +585,21 @@ func TestWhoeverHasNoSecretCostsLittle(t *testing.T) {
 	w, tr := pull(t, v)
 	w.log = slog.New(slog.NewTextHandler(&log, nil))
 	stop = w.serve()
-	var held []net.Conn
-	for range contract.DataPipeUnprovenMax {
-		held = append(held, w.lineTo(t))
+	held := make([]net.Conn, contract.DataPipeUnprovenMax+1)
+	closed := make(chan int, len(held))
+	for i := range held {
+		held[i] = w.lineTo(t)
+		go func(nc net.Conn) {
+			if _, err := io.ReadFull(nc, make([]byte, 1)); err == io.EOF {
+				closed <- i
+			}
+		}(held[i])
 	}
-	one := w.lineTo(t)
-	one.SetReadDeadline(time.Now().Add(openMax / 2)) // the others are there for longer
-	if _, err := io.ReadFull(one, make([]byte, 1)); err != io.EOF {
-		t.Errorf("one more connection is not closed: %v", err)
+	select {
+	case i := <-closed: // the last one, but Windows takes them in an order of its own
+		held = slices.Delete(held, i, i+1)
+	case <-time.After(openMax / 2): // the others are there for longer
+		t.Error("one more connection is not closed")
 	}
 	held[0].Close()
 	p := w.pipe()
@@ -689,7 +702,7 @@ func TestTheNewerConnectionWins(t *testing.T) {
 	}
 	w.machine.checkWhole(t, v)
 	old.Write(frameOf(frameBytes, v.pieces[2]))
-	if msgs, _ := rest(t, old); len(msgs) == 0 || msgs[len(msgs)-1].Code != contract.CodeInvalidState {
+	if msgs, _ := rest(t, old); !noWord(msgs) && (len(msgs) == 0 || msgs[len(msgs)-1].Code != contract.CodeInvalidState) {
 		t.Errorf("the old line got %+v", msgs)
 	}
 	w.machine.checkWhole(t, v)

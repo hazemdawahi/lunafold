@@ -94,7 +94,7 @@ export interface LastFacts {
   here: string;
   /** The agents that have Lunafold's tools. */
   tools: string[];
-  /** Whether this computer takes commands of the others; null: not on this system. */
+  /** Whether this computer takes commands of the others; null: nobody knows. */
   commands: boolean | null;
 }
 
@@ -187,7 +187,8 @@ export function sayTools(ctx: Ctx, on: boolean | null): void {
   const { io, session } = ctx;
   for (const line of session.toolNotes ?? []) io.out.warn(line);
   delete session.toolNotes;
-  if (on === true) io.out.info("Your other computers can run commands here.");
+  const sleeps = " While this PC sleeps they cannot. Set it to never sleep while plugged in: Settings, System, Power.";
+  if (on === true) io.out.info(`Your other computers can run commands here.${platformOf(io).os === "windows" ? sleeps : ""}`);
   if (on === false) io.out.info(`Your other computers cannot run commands here. To allow it: ${ours(ctx, "jobs on")}`);
 }
 

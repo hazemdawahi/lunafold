@@ -1,5 +1,3 @@
-//go:build !windows
-
 package data
 
 import (
@@ -296,15 +294,15 @@ func TestRelease(t *testing.T) {
 	}
 }
 
-// A line leaves its pack with the pack's next version, where a file that is gone counts. Elsewhere it stays, as that of any file
-// that is gone.
+// A line leaves its pack with the pack's next version, which a device says at once where a file that is gone counts. Elsewhere it
+// waits for another change, or for dataSettleMs when the version here is its own: nobody can get that one from it any more.
 func TestReleaseALineOfAPack(t *testing.T) {
 	for _, kind := range []contract.DeviceKind{contract.DeviceLaptop, contract.DeviceMachine} {
 		for _, own := range []bool{true, false} {
 			d := synced(t, kind)
 			if !own { // another device made it
 				here, _ := d.layer.Here(testSpace, "data")
-				here.Origin = "dev_other"
+				here.Origin, here.Home = "dev_other", "dev_other"
 				if err := d.layer.End(contract.DataStep{Op: contract.DataStepPlace, Set: here}, &here, nil, nil); err != nil {
 					t.Fatal(err)
 				}
@@ -322,12 +320,6 @@ func TestReleaseALineOfAPack(t *testing.T) {
 				d.said("on a machine", l)
 				d.write("data/0004.txt", "changed")
 				l = d.settled()
-				d.said("the pack's next version", l, "put data 1 11")
-				d.say(l)
-				if set, _ := d.hub.Get(testSpace, "data"); !slices.Contains(d.lines(set), "0003.txt") {
-					t.Error("a machine took the line away")
-				}
-				continue
 			}
 			d.said("the pack without the line", l, "put data 1 10")
 			d.say(l)
@@ -338,6 +330,40 @@ func TestReleaseALineOfAPack(t *testing.T) {
 			d.restart()
 			d.quiet("after a restart")
 		}
+	}
+}
+
+// A server made the version here of a computer's pack, and the file sync takes a file of it: the computer has dataSettleMs to say a
+// version without that line. A server that stops does not wait.
+func TestReleaseALineOfItsOwnVersion(t *testing.T) {
+	for _, stops := range []bool{false, true} {
+		d := synced(t, contract.DeviceMachine)
+		here, _ := d.layer.Here(testSpace, "data")
+		here.Origin = "dev_other"
+		if err := d.layer.End(contract.DataStep{Op: contract.DataStepPlace, Set: here}, &here, nil, nil); err != nil {
+			t.Fatal(err)
+		}
+		d.look()
+		if _, err := d.layer.Release(context.Background(), testSpace, "data/0003.txt", 0); err != nil {
+			t.Fatal(err)
+		}
+		d.write(".gitignore", "data/*\n!data/0003.txt\n") // what git add does here, for this test
+		if stops {
+			l, err := d.layer.LookAs(context.Background(), testSpace, d.tree, d.keep, How{Now: true})
+			if err != nil {
+				t.Fatal(err)
+			}
+			d.said("it stops", l, "put data 1 10")
+			continue
+		}
+		d.said("at once", d.look())
+		l := d.settled()
+		d.said("later", l, "put data 1 10")
+		d.say(l)
+		if set, _ := d.hub.Get(testSpace, "data"); slices.Contains(d.lines(set), "0003.txt") {
+			t.Error("the line is still there")
+		}
+		d.quiet("after that")
 	}
 }
 
@@ -383,4 +409,27 @@ func TestLookKnown(t *testing.T) {
 	d.write("small.txt", "x")
 	d.write("other.txt", "x")
 	d.said("a marked entry", d.settled(), "put small.txt 0 1")
+}
+
+// A file that was let go of is the file sync's, also while the record there still says big: the program was stopped in between, and the
+// look comes before the file sync's next round. One that somebody changed since is told like any other.
+func TestLookKnownAndLetGo(t *testing.T) {
+	d := newLaptop(t)
+	known := func(_, path string) bool { return path == "small.txt" } // nothing else makes it data
+	d.layer.o.Known = known
+	d.write("small.txt", "x")
+	d.sync()
+	here, ok := d.layer.Here(testSpace, "small.txt")
+	if !ok {
+		t.Fatal("no big file to let go of")
+	}
+	if _, err := d.layer.Release(context.Background(), testSpace, "small.txt", here.Version); err != nil {
+		t.Fatal(err)
+	}
+	d.said("let go of", d.settled())
+	d.restart()
+	d.layer.o.Known = known
+	d.said("let go of, and started again", d.settled())
+	d.write("small.txt", "changed since")
+	d.said("changed since", d.settled(), "put small.txt 0 1")
 }

@@ -64,7 +64,7 @@ func (m *measure) dir(fd dirHandle, dir, dirName string, parent *frame) error {
 		p := joinPath(dir, nfc(name))
 		st, err := statAt(fd, name)
 		if err != nil || st.Kind == kindNone || !st.Kind.syncs() || pathRule(p) != "" ||
-			m.rules.decide(f, p, st.Kind == kindDir).excluded {
+			m.rules.decide(f, p, st.Kind == kindDir).excluded || m.staysHere(p, joinPath(dirName, name)) {
 			continue
 		}
 		switch {

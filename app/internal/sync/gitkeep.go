@@ -225,11 +225,23 @@ func (e *engine) newRef(p string, content []byte, mtimeMs int64) (localStat, err
 
 // beforeGit runs right before j writes a path inside .git, and keeps what git here would no longer
 // show then. With an error the path is not written.
-func (e *engine) beforeGit(j *dlJob) error {
+func (e *engine) beforeGit(ctx context.Context, j *dlJob) error {
 	g, inner, _ := gitDirOf(j.it.path)
+	branch, to := j.it.path, strings.TrimSpace(string(j.data))
+	if isHead(inner) { // a checkout that syncs comes to stand on that branch
+		ref, _ := strings.CutPrefix(to, "ref: ")
+		branch, to = joinPath(g, ref), ""
+	}
+	if err := e.letBranchGo(ctx, branch, to, j.it.writer); err != nil {
+		return err
+	}
 	switch {
 	case inner == "packed-refs":
-		return e.unpack(g, parsePackedRefs(j.data), nil)
+		stored := parsePackedRefs(j.data)
+		if err := e.letPackedGo(ctx, g, stored, j.it); err != nil {
+			return err
+		}
+		return e.unpack(g, stored, nil)
 	case strings.HasPrefix(inner, "refs/") && j.expect.Kind == kindNone:
 		// The file would hide a commit of this device that stands in packed-refs.
 		f, err := e.packedRefs(g)
@@ -481,23 +493,35 @@ func (e *engine) current(ctx context.Context, p string, seq int64) (*record, err
 func (e *engine) checkedOutBy(ctx context.Context, c change, stored *contract.Entry) (string, error) {
 	g, inner, _ := gitDirOf(c.path)
 	dir := parentOf(c.path)
-	moved := []string{joinPath(dir, "HEAD")}
-	data, err := e.fs.readFile(e.localPath(moved[0]), maxRefBytes)
-	if e.fs.unread(err) {
-		// The round is tried again: a guess could put another device's index beside this one's branch.
-		return "", contract.NewError(contract.CodeUnavailable, "sync: another program keeps "+moved[0]+" from being read")
-	}
-	if err == nil {
-		if ref, ok := strings.CutPrefix(strings.TrimSpace(string(data)), "ref: "); ok {
-			if !strings.HasPrefix(inner, "worktrees/") {
-				g = dir
-			}
-			moved = append(moved, joinPath(g, ref))
+	read := func(p string) ([]byte, error) {
+		data, err := e.fs.readFile(e.localPath(p), maxRefBytes)
+		if e.fs.unread(err) {
+			// The round is tried again: a guess could put another device's index beside this one's branch.
+			return nil, contract.NewError(contract.CodeUnavailable, "sync: another program keeps "+p+" from being read")
 		}
+		return data, nil
+	}
+	moved := []string{joinPath(dir, "HEAD")}
+	head, err := read(moved[0])
+	if err != nil {
+		return "", err
+	}
+	if ref, ok := strings.CutPrefix(strings.TrimSpace(string(head)), "ref: "); ok {
+		if !strings.HasPrefix(inner, "worktrees/") {
+			g = dir
+		}
+		moved = append(moved, joinPath(g, ref))
 	}
 	for _, p := range moved {
 		if _, lost := e.refetch[p]; lost {
 			return stored.DeviceID, nil // this device's lost to it just now
+		}
+		here, err := read(p)
+		if err != nil {
+			return "", err
+		}
+		if r := e.recs[p]; len(here) > 0 && !(r.remote() && r.ContentID == digestBytes(here).ContentID) {
+			return e.deviceID(), nil // moved here, and it goes up with this index: a linked worktree has both in one commit
 		}
 		r, err := e.current(ctx, p, stored.Version)
 		if err != nil {
@@ -557,15 +581,20 @@ func (e *engine) aside(p string) string {
 	return joinPath(g, "lunafold-conflicts/"+e.s.id.now().UTC().Format("20060102T150405Z")+"/"+inner)
 }
 
-// onRef reports whether a ref of g has commit id: a HEAD detached there names nothing new.
+// onRef reports whether a ref of g has commit id: a HEAD detached there names nothing new. The refs that follow the HEAD of a
+// worktree (nameCommits) do not count.
 func (e *engine) onRef(g, id string) bool {
 	if data, err := e.fs.readFile(e.localPath(joinPath(g, "packed-refs")), maxRefBytes); err == nil && bytes.Contains(data, []byte(id)) {
-		return true
+		for line := range bytes.Lines(data) {
+			if bytes.Contains(line, []byte(id)) && !bytes.Contains(line, []byte(" "+treeRefs+"/")) {
+				return true
+			}
+		}
 	}
-	refs := joinPath(g, "refs")
+	refs, trees := joinPath(g, "refs"), joinPath(g, treeRefs)
 	_, cid := refFile(id)
 	for p, r := range e.recs {
-		if r.ContentID == cid && isUnder(p, refs) {
+		if r.ContentID == cid && isUnder(p, refs) && !isUnder(p, trees) {
 			return true
 		}
 	}
@@ -614,6 +643,9 @@ func (e *engine) gitConflict(ctx context.Context, c change, ci conflictItem) ([]
 		if by != "" {
 			ci.Authority = by
 		}
+	}
+	if stored != nil && c.op == contract.OpPut && e.openedHere(applyItem{seq: stored.Version, path: c.path, writer: stored.DeviceID}) {
+		ci.Authority = self // as when it comes with a pull (standFast)
 	}
 	if c.op == contract.OpPut && e.ownGitConfig(c.path) && (own || ci.Authority == "" || ci.Authority == self) {
 		if news, err := e.learnGitOwn(ctx, c.path); news || err != nil {

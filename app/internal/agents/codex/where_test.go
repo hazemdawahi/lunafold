@@ -2,6 +2,7 @@ package codex
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -51,6 +52,41 @@ func TestHereWithoutAProgram(t *testing.T) {
 	}
 	if on, _, _ := h.here(""); on {
 		t.Error("on after the Codex home is gone")
+	}
+}
+
+// On a PC npm's codex.cmd is not started: its package says the version (D-866).
+func TestHereWithNpmsCodex(t *testing.T) {
+	for what, tc := range map[string]struct {
+		pkg     string // the package.json beside it
+		locks   bool
+		on, old bool
+	}{
+		"a new one that never ran":          {`{"name":"@openai/codex","version":"` + contract.CodexMinVersion + `"}`, false, true, false},
+		"an old one":                        {`{"name":"@openai/codex","version":"0.120.0"}`, false, false, true},
+		"an old one beside an app":          {`{"name":"@openai/codex","version":"0.120.0"}`, true, false, true},
+		"another program's .cmd":            {"", false, false, false},
+		"another program's .cmd and an app": {"", true, true, false},
+		"a package that nobody can read":    {"{", false, false, false},
+	} {
+		h := whereAt(t)
+		h.write(testFilesName(testFilesSid), testFilesNew(false, testFilesSid, testFilesCwd).String())
+		if tc.locks {
+			h.write("thread-writer-locks/.coordination.lock", "")
+		}
+		bin := t.TempDir()
+		pkg := filepath.Join(bin, "node_modules", "@openai", "codex")
+		if err := errors.Join(os.MkdirAll(pkg, 0o755), os.WriteFile(filepath.Join(bin, "codex.cmd"), []byte("@echo off\r\n"), 0o755)); err != nil {
+			t.Fatal(err)
+		}
+		if tc.pkg != "" {
+			if err := os.WriteFile(filepath.Join(pkg, "package.json"), []byte(tc.pkg), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if on, old, err := h.here(filepath.Join(bin, "codex.cmd")); on != tc.on || old != tc.old || err != nil {
+			t.Errorf("%s: on %v, too old %v, %v", what, on, old, err)
+		}
 	}
 }
 

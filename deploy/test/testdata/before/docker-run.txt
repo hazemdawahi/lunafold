@@ -15,6 +15,7 @@ services:
       - lunafold-data:/data
       - lunafold-home:/home/luna
       - lunafold-users:/Users
+      - lunafold-work:/work
     stop_grace_period: 30s
     ulimits:
       core: 0
@@ -30,7 +31,10 @@ volumes:
     name: lunafold-home
   lunafold-users:
     name: lunafold-users
+  lunafold-work:
+    name: lunafold-work
 
+/install/install.lock drwx------
 /install/machine.env -rw-------
 LUNAFOLD_ROUTER_URL=https://lunafold-router.invalid
 LUNAFOLD_ENROLL_CODE=lfe_FakeFakeFakeFakeFakeFakeFakeFakeFakeFake_-9
@@ -66,6 +70,8 @@ lunafold-data:/data
 lunafold-home:/home/luna
 -v
 lunafold-users:/Users
+-v
+lunafold-work:/work
 --stop-timeout
 30
 --ulimit
@@ -84,6 +90,10 @@ Lunafold machine lunafold-machine is starting; it appears in Lunafold once it ha
 
 Docker heard
 docker info
+docker ps -a --filter label=com.docker.compose.project=lunafold-machine --format {{.Names}} {{.Status}}
+docker container inspect --format {{range .Mounts}}{{println .Destination}}{{end}} lunafold-machine
 docker pull ghcr.io/hazemdawahi/lunafold-machine:0.1.0@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+docker container inspect --format {{.State.Status}} lunafold-machine
+docker exec lunafold-machine sh -c pgrep -f " [_]_keep "; [ $? != 1 ] || cat /data/state/starts/*.json | grep "\"state\":\"waits\""
 docker container inspect --format {{index .Config.Labels "com.docker.compose.project"}} lunafold-machine
-docker run -d --name lunafold-machine --restart unless-stopped --env-file /install/machine.env -v lunafold-data:/data -v lunafold-home:/home/luna -v lunafold-users:/Users --stop-timeout 30 --ulimit core=0 --log-driver json-file --log-opt max-size=10m --log-opt max-file=5 ghcr.io/hazemdawahi/lunafold-machine:0.1.0@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+docker run -d --name lunafold-machine --restart unless-stopped --env-file /install/machine.env -v lunafold-data:/data -v lunafold-home:/home/luna -v lunafold-users:/Users -v lunafold-work:/work --stop-timeout 30 --ulimit core=0 --log-driver json-file --log-opt max-size=10m --log-opt max-file=5 ghcr.io/hazemdawahi/lunafold-machine:0.1.0@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef

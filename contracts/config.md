@@ -178,10 +178,10 @@ many, and at most `flushPendingMax` of them. A path with `/` at its end is a fol
   folder. Those that the router was not told yet have the time of their last change in `changedAt`, or 0 when they do not go
   by themselves, since nobody can read them, their name does not sync, or they belong to a database (data-moves.md §11).
   `input: true`: a start cannot do without it, since it is in an input folder or a big file by itself, and it belongs to no
-  database. Those stand before the rest. The answer has `data: true` when this computer has big files. A computer without
-  them (native Windows) leaves it out. When the look cannot be finished, the whole call is an error, never an empty list:
-  `503 unavailable`, with `details.reason: "big_files"` when that is a matter of this computer, such as a folder that cannot
-  be read, and without a reason when the router is away.
+  database. Those stand before the rest. The answer has `data: true` when this computer looked at its big files. A Windows PC
+  looks at none for this (data.md §5.2) and leaves it out. When the look cannot be finished, the whole call is an error,
+  never an empty list: `503 unavailable`, with `details.reason: "big_files"` when that is a matter of this computer, such as
+  a folder that cannot be read, and without a reason when the router is away.
 - Inside these groups the newest stands first.
 - **`conflicts`:** another device was first with a new version of a file, so that one has the name now (`path`), and this
   computer's own lies beside it as a conflict copy (`copy`, state.md §8). For a commit that lost its branch the two are the
@@ -554,7 +554,7 @@ until the owner has seen what goes:
 | Bootstrap result | router | `deploymentId`, laptop device + token, machine device + token or enrollment code, admin token, the first space. |
 | Fly app `lunafold-<rand6>`, machine `lunafold-runner`, volume `lunafold_data` (`flyVolumeSizeGb`) | Fly | machine.md §3; machine created with `skip_launch: true`, then started once per deployed image after its secrets (D-110). |
 | Fly app secrets | Fly | `LUNAFOLD_MACHINE_TOKEN`, `ANTHROPIC_API_KEY`, `LUNAFOLD_AGENT_CREDENTIAL_SET_AT`. |
-| Own machine: container `lunafold-machine`, volumes `lunafold-data`, `lunafold-home` and `lunafold-users` | owner's Linux host | machine.md §6. |
+| Own machine: container `lunafold-machine`, volumes `lunafold-data`, `lunafold-home`, `lunafold-users` and `lunafold-work` | owner's Linux host | machine.md §6. |
 | `~/.lunafold/config.json` | laptop | §1. |
 | ACP adapter `~/.lunafold/agents/claude-agent-acp/<claudeAgentAcpVersion>/` | laptop | agents.md §2.1 (D-111); about 80 MB. |
 | Cloudflare's tool `~/.lunafold/tools/wrangler/<wranglerVersion>/`, only by a run that needs Cloudflare | laptop | "Cloudflare's tool" below; about 110 MB. |
@@ -619,6 +619,12 @@ that, exits with an error, and the same command finishes the rest later. When th
 it start, setup takes the start and the `Path` entry away with `reg.exe`, `schtasks.exe` and PowerShell, and names what
 stays all the same (D-869).
 
+**An uninstall while a command of another computer runs here** (jobs.md §13) stops before it changes anything, on every system:
+`train.py still runs on this PC.`, with the way on: `wait for it, or stop it: lunafold stop job_... Then run the same command
+again.` (code `program_runs`; on a Mac and on Linux `this computer`). Else the command would end, or go on where nobody could
+stop it or bring its results home. It asks `lunafold __running` before its question and once more after the yes, since a start
+that waited can begin in between; a program that is gone or does not answer holds nothing up.
+
 ### The PATH that stays
 
 `npx` puts the programs of a project first in the `PATH`, and whoever writes that project chose them. So setup leaves
@@ -647,6 +653,12 @@ daemon has only the `PATH` of setup time, so conda, nvm and `CUDA_HOME` are not 
   command that prints its environment must not send the owner's keys to the router and to an agent. A new daemon asks the
   shell at once when such a command still runs.
 - When it fails the daemon's own environment is taken, and the job's output says so in its first line.
+
+**On Windows** no shell and no profile is started. For each start the daemon asks Windows for the environment that a new terminal
+of the signed-in person gets (`CreateEnvironmentBlock` with the daemon's own token, nothing inherited), so a program that he
+installed a minute ago is found. It is kept nowhere. What goes out of it and what happens when it fails is as above; the
+names of variables count in any letters. What Lunafold starts there for a command: `lunafold.exe` of `~\.lunafold\bin`, by
+the name `lunafold-sh`, as its keeper (jobs.md §4), and below it `%SystemRoot%\System32\cmd.exe`, both without a window (D-1141).
 
 ### Lunafold's tools in an agent
 
@@ -795,6 +807,10 @@ the first of these that is missing and its one way on, and never the word done. 
 says what comes next: after `init` "Next: work in ~/dev as always. It syncs by itself.", after `join` "Next: `cd ~/dev`
 and go on where you stopped.", each with the linked folder. With sessions of our own (§3) the last one of `init` says how
 the first message is sent.
+
+Where other computers may start commands here (§1, `runJobs`), one line says `Your other computers can run commands here.` On a
+Windows PC two sentences more: `While this PC sleeps they cannot. Set it to never sleep while plugged in: Settings, System,
+Power.` Lunafold neither reads nor changes that setting.
 
 **Without sessions of our own** (§3, D-1090) setup leaves the agent's steps out, in `init`, `join`, `add` and in a run
 on a computer that is set up: it installs no adapter, asks for no sign-in, here or on a server, and takes no key of an
@@ -975,9 +991,10 @@ the value is the same on both plans.
 | machine | `machineIdlePullIntervalMs` | 300000 | | L | A3 | a machine without any lease: min gap between two pulls that a hint of the agent state starts (stream.md §7.6, D-612) |
 | machine | `hardwareTextMaxChars` | 64 | | L | A3, B1 | a text of Hardware (stream.md §7.6, D-610), in Unicode code points |
 | machine | `hardwareGpusMax` | 16 | | L | A3, B1 | graphics cards in Hardware; the largest servers for rent have 8 or 16 |
+| machine | `hardwareCardMinBytes` | 3221225472 | | L | A3 | a graphics card of AMD or Intel whose own memory is known and less than this is not named: 3 GiB. A card sold with 4 GB says a little less than 4 GiB, and the graphics built into a processor has 128 MB to 2 GB (stream.md §7.6, D-1165) |
 | machine | `hardwareCpusMax` | 8192 | | L | A3, B1 | `cpus` in Hardware; the most that a Linux kernel for x86 can be built for (`NR_CPUS`) |
 | machine | `hardwareBytesMax` | 1125899906842624 | | L | A3, B1 | each number of bytes in Hardware, and the free disk in Device: 1 PiB; a network disk can report 8 EiB, which no JSON number holds exactly |
-| machine | `hardwareReadTimeoutMs` | 60000 | | L | A3 | `nvidia-smi`, then it and its children are ended: a card that no program keeps awake takes it 1 to 3 s, and there can be `hardwareGpusMax`; with a broken driver it can hang (stream.md §7.6, D-610) |
+| machine | `hardwareReadTimeoutMs` | 60000 | | L | A3 | `nvidia-smi`, then it and its children are ended: a card that no program keeps awake takes it 1 to 3 s, and there can be `hardwareGpusMax`; with a broken driver it can hang; the system's own lists of cards get the same time, beside it (stream.md §7.6, D-610) |
 | machine | `diskReadTimeoutMs` | 5000 | | L | A3 | a disk's answer about its size and what is free; a network disk that is away can keep a call for ever (stream.md §7.6) |
 | machine | `diskFreeChangeBytes` | 1073741824 | | L | B1 | free disk that moved less than this, or than the next line, counts as unchanged (files-api.md §12, D-611) |
 | machine | `diskFreeChangePercent` | 2 | | L | B1 | the same, in percent of the free disk that is shown; the larger of the two counts |
@@ -1077,8 +1094,8 @@ the value is the same on both plans.
 | sync | `restoredShownMs` | 86400000 | | L | B1 | the router shows this long that everything is back on a laptop, which says it once (stream.md §7.6) |
 | sync | `windowsWatchBufferBytes` | 65536 | | L | A1 | Windows: the buffer of the space's one watch; when it overflows, the whole space is scanned (D-426) |
 | sync | `windowsPathWarnChars` | 260 | | P | A3 | Windows' `MAX_PATH`: doctor warns of a synced path this long on a PC that has long paths off (D-426) |
-| laptop | `windowsReplaceRetryMs` | 10 | | L | A2, A3, C2 | Windows: the first wait before a file of Lunafold's own, or an agent's settings file, that another program holds is replaced again; doubled each time (D-433). Setup deletes a held file again up to 10 times, each time after this much longer |
-| laptop | `windowsReplaceWaitMs` | 2000 | | L | A2, A3 | no such try starts later than this; then the save fails as on every other error (D-433) |
+| laptop | `windowsReplaceRetryMs` | 10 | | L | A2, A3, C2 | Windows: the first wait before a file of Lunafold's own, or an agent's settings file, that another program holds is read or replaced again; doubled each time (D-433). Setup deletes a held file again up to 10 times, each time after this much longer |
+| laptop | `windowsReplaceWaitMs` | 2000 | | L | A2, A3 | no such try starts later than this; then the read or the save fails as on every other error (D-433) |
 | laptop | `windowsSettingNoticeMs` | 1000 | | L | A3 | Windows: how long one open window may take to hear that the user's `Path` changed (D-861) |
 | laptop | `windowsTaskWaitMs` | 5000 | | L | A3 | Windows: `lunafold daemon start` waits this long for a daemon from the scheduled task, then starts one itself (§7, D-869) |
 | laptop | `windowsTaskbarWaitMs` | 10000 | | L | A3 | Windows: a tray that found no taskbar within this ends, and the supervisor starts it again: at sign-in the taskbar comes later (D-427) |
@@ -1135,6 +1152,7 @@ the value is the same on both plans.
 | data | `diskReservePercent` | 15 | | L | A1 | writing data never leaves less than this share of a disk free, but for `diskReserveMaxBytes`, nor of the files it can have where their number is fixed; the trash gives way below it (data.md §5.5, §5.6) |
 | data | `diskReserveMaxBytes` | 10737418240 | | L | A1, A2, A3, C2 | the most that Lunafold ever leaves free of a disk, however big that is: 15 % of 1 TB would be 150 GB (data.md §5.5, D-944) |
 | data | `dataPipeOpenMs` | 15000 | | L | A3 | from starting ssh to the machine's right proof; past it the data pipe is down (data.md §6.6) |
+| data | `dataBackgroundStartMs` | 1000 | | L | A3 | a Mac that does not start a program in the background state within this has too much to do for it: this `ssh` runs as any other program (data.md §6.2) |
 | data | `dataPipeIdleMs` | 60000 | | L | A3 | either side closes a data pipe after this long without a transfer, and a receiver one on which no byte of what it asked for comes (data.md §6.6) |
 | data | `dataPipeFirstFrameMaxBytes` | 1024 | | L | A3 | the longest frame that a side of the data pipe reads before the other side has proven itself (data.md §6.5) |
 | data | `dataPipeUnprovenMax` | 4 | | L | A3 | connections to a machine's data pipe that have proven nothing yet; one more is closed at once (data.md §6.5) |
@@ -1285,7 +1303,8 @@ the value is the same on both plans.
 | auth | `agentAuthCheckTimeoutMs` | 60000 | | L | A2 | then such a check is given up, on every device; its caller never cuts it short (agents.md §3.6) |
 | add | `enrollmentCodesOpenMax` | 5 | | L | B1 | codes for new servers that one computer, or the web app, has open at once; one more ends its oldest (auth.md §3.1) |
 | add | `enrollAskIntervalMs` | 3000 | | L | B1, A3, C1 | how often a server that waits for the owner's answer asks the router, and install.sh its runner (auth.md §3.1, machine.md §6.5) |
-| add | `addQuietMs` | 1800000 | | L | B1 | an add whose server used the code and was not heard for so long is `stopped`; a server that was let in and never said hello keeps its place for so long, and a yes counts for so long (auth.md §3.1) |
+| add | `addQuietMs` | 1800000 | | L | B1 | an add whose server used the code and was not heard for so long is `stopped`; a server that was let in and never said hello stays for so long, and a yes counts for so long (auth.md §3.1) |
+| add | `machinesMax` | 16 | | L | B1 | servers that one router has at once, all that are not removed; a copied server comes in beyond it (auth.md §3, §3.1, D-616) |
 | add | `addListedMs` | 604800000 | | L | B1 | 7 days: then an add that came to nothing leaves the list |
 | add | `agreementWordsMax` | 40 | | L | C2, B2 | words of the one agreement of an add (machine.md §6.8) |
 | add | `serverDiskMinMb` | 8192 | | L | C1 | MiB free where Docker keeps its data; with less, an add stops before the download: the image takes 2 GB, and the workspace comes after it |
@@ -1299,8 +1318,8 @@ the value is the same on both plans.
 | add | `aptWaitS` | 900 | | L | C1, C2 | longest wait for another package job: a new server runs one at its first start; and the longest call of an install over ssh, after which the next one reads along (machine.md §6.7) |
 | add | `aptAgainS` | 5 | | L | C1 | between two tries while another package job holds the lists |
 | add | `serverJoinWaitS` | 30 | | L | C1 | how long install.sh waits until the hub let a server in, before it tells the program that reads along what the runner says (machine.md §6.1) |
-| add | `installFollowS` | 1 | | L | C1 | how often an add that reads along with another one looks for its next lines, and one that waits for the hub asks the runner |
-| add | `installLockTries` | 10 | | L | C1 | tries to take the lock of an add whose process has ended |
+| add | `installFollowS` | 1 | | L | C1 | how often an add that reads along with another one looks for its next lines, how often a run of `init` that waits for its turn asks for the lock, and how often an add that waits for the hub asks the runner |
+| add | `installLockTries` | 10 | | L | C1 | tries to take the lock of a run of install.sh whose process has ended |
 | add | `sudoAgainS` | 60 | | L | C1 | how often an add renews the answer that sudo remembers |
 | add | `addConnectTimeoutMs` | 15000 | | L | C2 | ssh's `ConnectTimeout` and `ServerAliveInterval` in an add (machine.md §6.7) |
 | add | `addReconnectMax` | 3 | | L | C2 | how often an add tries to reach a server again after a lost connection, looks again at one that has only just started, and begins again when the server is not as it looked; and unanswered keep-alives until a connection counts as lost (`ServerAliveCountMax`) |

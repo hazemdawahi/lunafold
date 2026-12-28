@@ -68,9 +68,9 @@ docker run --rm --network host --cap-add NET_ADMIN --entrypoint lunafold <image>
 | `digitalocean` | never | the server has no GPU | it has one: some have a scratch disk, and no page says that it survives a power-off |
 | `hetzner`, `home` | never | always | never |
 
-Models come from `/sys/class/nvme/*/model`. A GPU is a PCI device of class `0x03` from vendor `0x10de` or `0x1002`. An
-entry of AWS's mapping can be for a disk that this size does not have, so only the older servers on Xen, where nothing
-says it better, go by the mapping.
+Models come from `/sys/class/nvme/*/model`. A GPU is a PCI device of class `0x03` from vendor `0x10de` or `0x1002`, or
+of class `0x1200` from vendor `0x1002`, as AMD's MI300X is. An entry of AWS's mapping can be for a disk that this size
+does not have, so only the older servers on Xen, where nothing says it better, go by the mapping.
 
 ### 1.3 At home
 
@@ -1113,8 +1113,9 @@ this word a router in the wrong hands can take servers away from a laptop, and n
 | `POST /v1/machines/{id}/start-key` | owner (web: step-up), admin | `{}` | §8.6 |
 
 - `PowerStopRequest` = `{ "now"?: true, "eraseOK"?: true, "endPrograms"?: true, "loseLeft"?: "<digest>" }`.
-- `/v1/machine/stop` and `/v1/machine/start` do the same for the one server, and `409 invalid_state` when there are
-  more. `force` of `MachineStopRequest` counts as `now` and `endPrograms`.
+- `/v1/machine/stop` and `/v1/machine/start` do the same while there is one server. When there are more, they answer
+  `409 invalid_state {state: "several"}` and touch none: such a request names no server (D-614). `force` of
+  `MachineStopRequest` counts as `now` and `endPrograms`.
 - A Start needs an unlock, since it costs money. A Stop needs none: it saves first, and a Start brings all back. A Start
   that only takes back a stop needs none either.
 - A machine's own token starts and stops nothing.

@@ -6,7 +6,7 @@ import { freeDayWords } from "../src/lib/format.ts";
 import { machinesOf } from "../src/state/machines.ts";
 import { placeWarnings, WARNING_PLACES } from "../src/state/warnings.ts";
 import { WARNING_WORDS, warningLine, warningWords } from "../src/state/warningWords.ts";
-import { byId, device, LAPTOP, NS, SERVER, serverDevice, session, status } from "./helpers/hub.ts";
+import { byId, device, LAPTOP, NS, power, SERVER, serverDevice, session, status } from "./helpers/hub.ts";
 
 // Every warning of the hub has one place and words of its own (contracts/DECISIONS.md D-414, files-api.md §3.2).
 
@@ -54,6 +54,17 @@ describe("the place of a warning", () => {
     expect(place([warning("brand_new" as never, { details: null })])[0]!.place).toEqual({ at: "machine", id: SERVER, group: "line" });
   });
 
+  it("is never the first of several servers for a warning that names none, and its own for one that does", () => {
+    const [a, b] = [power({ provider: "own", deviceId: SERVER }), power({ provider: "own", deviceId: "dev_b" })];
+    const two = { devices: [device(), serverDevice(), serverDevice({ deviceId: "dev_b", name: "gpu-box" })], machine: a, machines: [a, b] };
+    const slow = (details: Warning["details"]) => ({ ...warning("machine_setup_slow"), deviceId: null, details });
+    expect(place([slow(null)], { machine: a, machines: [a] })[0]!.place).toEqual({ at: "machine", id: SERVER, group: "line" });
+    expect(place([slow(null)], two)[0]!.place).toEqual({ at: "hub" });
+    const placed = place([slow({ deviceId: "dev_b", name: "gpu-box" }), slow({ deviceId: SERVER, name: "build-box" })], two);
+    expect(placed.map((p) => p.place)).toEqual(["dev_b", SERVER].map((id) => ({ at: "machine", id, group: "line" })));
+    expect(new Set(placed.map((p) => p.key)).size).toBe(2);
+  });
+
   it("covers what an agent on a machine reports about itself, once", () => {
     const own = serverDevice({ agents: [{ agent: "claude", warnings: ["agent_auth_failed", "api_key_billing"] }] as never });
     const placed = place([warning("agent_auth_failed")], { devices: [device(), own] });
@@ -90,6 +101,14 @@ describe("the words of a warning", () => {
     expect(say(warning("free_plan_quota", { details: { percent: 99 } }))).toContain("99% of Cloudflare's free day is used. ");
     expect(say(warning("git_locked"))).toBe("Git is busy in shop, so its changes wait.");
     expect(say(warning("unsafe_path", { details: { path: "a", rule: "disk_full", count: 1 } }))).toBe("The disk of build-box is full. 1 file waits for room there.");
+    // A database that a program has open waits as a whole; any other file has the words it had.
+    const inUse = (more: object) => say(warning("unsafe_path", { details: { path: "shop/app.db", rule: "in_use", ...more } }));
+    expect(inUse({ database: true })).toBe("shop/app.db is in use on build-box. It syncs when the program closes it.");
+    expect(inUse({})).toBe("shop/app.db is not on build-box: its name or a link above it cannot be used there.");
+    // A worktree whose branch another machine took, and two that moved one branch.
+    const branch = (more: object) => say(warning("conflict_branch", { details: { spaceId: NS, path: "shop/.git/refs/heads/fix/login", conflictRef: "refs/heads/fix/login-from-build-box-ab12cd34", ...more } }));
+    expect(branch({ worktree: "login" })).toBe("Another machine took over the branch fix/login. The worktree login on build-box goes on as fix/login-from-build-box-ab12cd34.");
+    expect(branch({})).toBe("Two machines moved a git branch at once. Both are kept.");
     // One code, three reasons: only for a name does another name help.
     const unsent = (path: string, rule: string) => say(warning("invalid_name", { details: { path, rule } }));
     expect(unsent("shop/a:b.txt", "segment")).toBe("The name shop/a:b.txt cannot sync. Give it another name, and it syncs.");

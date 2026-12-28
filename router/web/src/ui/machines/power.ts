@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import type { MachinePower, MachineStatus, SessionSummary } from "../../contract.ts";
+import type { DeviceId, MachinePower, MachineStatus, SessionSummary } from "../../contract.ts";
 import { describeError, isApiError } from "../../api/errors.ts";
 import { powerApi } from "../../api/power.ts";
 import { statusApi } from "../../api/routes.ts";
@@ -23,8 +23,15 @@ import { waitsForOwner } from "./now.ts";
 // §14, state/serverPower.ts): its Stop waits for the replies, and asks only where something would be lost. A server
 // whose hub is older has only on and off: there the one question is about work that would be cut.
 
-function show(patch: Partial<MachineStatus>): void {
-  app.set((s) => (s.status ? { status: { ...s.status, machine: { ...s.status.machine, ...patch } } } : {}));
+const statusOf = (id: DeviceId | null): MachineStatus | undefined => {
+  const s = app.get().status;
+  return s ? [...(s.machines ?? []), s.machine].find((x) => x.deviceId === id) : undefined;
+};
+
+/** Changes one server on the page, in every place where the status has it, and no other. */
+function show(id: DeviceId | null, patch: Partial<MachineStatus>): void {
+  const on = (x: MachineStatus) => (x.deviceId === id ? { ...x, ...patch } : x);
+  app.set(({ status: s }) => (s ? { status: { ...s, machine: on(s.machine), ...(s.machines && { machines: s.machines.map(on) }) } } : {}));
 }
 
 /**
@@ -52,17 +59,19 @@ async function stopUnlessBusy(name: string): Promise<MachineStatus | null> {
   }
 }
 
+/** Of a provider's machine: these two routes name none, so the hub has that one alone. */
 async function change(as: MachineStatus["state"], run: () => Promise<MachineStatus | null>, failed: string): Promise<void> {
   const before = app.get().status?.machine;
   if (!before) return;
-  show({ state: as });
+  const id = before.deviceId;
+  show(id, { state: as });
   // What the hub has said in the meantime stays.
   const putBack = () => {
-    if (app.get().status?.machine.state === as) show({ state: before.state });
+    if (statusOf(id)?.state === as) show(id, { state: before.state });
   };
   try {
     const m = await run();
-    if (m) show(m);
+    if (m) show(id, m);
     else putBack();
   } catch (e) {
     putBack();
@@ -84,19 +93,27 @@ export async function stopServer(m: Machine, work: readonly SessionSummary[]): P
 
 // A server of the owner's own
 
-/** Shows what a tap does until the hub has answered, and puts it back when that says no. */
-async function tapped(tap: PowerButton, ask: () => Promise<MachineStatus>): Promise<void> {
+/** Shows what a tap on a server does until the hub has answered, and puts it back when that says no. */
+async function tapped(id: DeviceId, tap: PowerButton, ask: () => Promise<MachineStatus>): Promise<void> {
+  const powerOf = () => statusOf(id)?.power;
   // As it is now: an unlock takes its time.
-  const p = app.get().status?.machine.power;
-  const guess = p && afterTap(p, tap, Date.now());
-  // What the hub has said in the meantime is newer than its answer.
-  const still = () => app.get().status?.machine.power === guess;
-  show({ power: guess });
+  const p = powerOf();
+  if (!p) return void (await ask());
+  const guess = afterTap(p, tap, Date.now());
+  show(id, { power: guess });
+  // A status that comes since another machine changed still has this server as it was before the tap: the tap stays.
+  const before = JSON.stringify(p);
+  const stop = app.subscribe(() => {
+    const now = powerOf();
+    if (now !== guess && JSON.stringify(now) === before) show(id, { power: guess });
+  });
+  // Any other word of the hub in the meantime is newer than its answer.
+  const still = () => powerOf() === guess;
   try {
-    const m = await ask();
-    if (still()) show(m);
+    const m = await ask().finally(stop);
+    if (still()) show(id, m);
   } catch (e) {
-    if (still()) show({ power: p });
+    if (still()) show(id, { power: p });
     throw e;
   }
 }
@@ -104,7 +121,7 @@ async function tapped(tap: PowerButton, ask: () => Promise<MachineStatus>): Prom
 /** Asks for the unlock where the server turns on, then sends the owner's tap. Throws what the hub refused. */
 export function sendPower(m: Machine, tap: PowerButton, confirm?: () => Promise<void>): Promise<void> {
   const reason = tap.action === "start_key" ? `Let ${escapeRemote(m.name)} start with your computers off` : `Start ${escapeRemote(m.name)}`;
-  const unlock = (ask: () => Promise<MachineStatus>) => withStepUp(() => tapped(tap, ask), { reason, confirm, precheck: tap.action === "start_key" || (m.power !== null && turnsOn(m.power)) });
+  const unlock = (ask: () => Promise<MachineStatus>) => withStepUp(() => tapped(m.id, tap, ask), { reason, confirm, precheck: tap.action === "start_key" || (m.power !== null && turnsOn(m.power)) });
   switch (tap.action) {
     case "start":
       return unlock(() => powerApi.start(m.id));
@@ -114,9 +131,9 @@ export function sendPower(m: Machine, tap: PowerButton, confirm?: () => Promise<
       // The hub tells the page once the key is gone.
       return withStepUp(() => powerApi.dropKey(m.id), { reason: `Let only your computers start ${escapeRemote(m.name)}`, confirm });
     case "stop":
-      return tapped(tap, () => powerApi.stop(m.id, tap.body));
+      return tapped(m.id, tap, () => powerApi.stop(m.id, tap.body));
     case "restart":
-      return tapped(tap, () => powerApi.restart(m.id, tap.body));
+      return tapped(m.id, tap, () => powerApi.restart(m.id, tap.body));
   }
 }
 

@@ -44,6 +44,20 @@ describe("the first run", () => {
     expect(pc.w.downloaded.filter((url) => url.includes("windows"))).toEqual([expect.stringMatching(/windows-arm64\.tar\.gz$/)]);
   });
 
+  it("says that the other computers can run commands here, and what a PC needs for it", async () => {
+    const pc = pcOf();
+    await pc.w.init();
+    const line = "Your other computers can run commands here. While this PC sleeps they cannot. Set it to never sleep while plugged in: Settings, System, Power.";
+    expect(pc.w.out).toContain(line);
+    pc.w.fs.writeSync(inside(`${PC_DIR}\\config.json`), JSON.stringify({ ...JSON.parse(pc.w.fs.text(inside(`${PC_DIR}\\config.json`)) ?? ""), runJobs: false }));
+    pc.w.fs.writeSync(inside(`${PC_DIR}\\setup-state.json`), JSON.stringify({ ...pc.w.state(), lastLines: { here: false } }));
+    const from = pc.w.out.length;
+    await pc.w.init();
+    const again = pc.w.out.slice(from).join("\n");
+    expect(again).toContain("Your other computers cannot run commands here. To allow it: `lunafold jobs on` in a new window");
+    expect(again).not.toContain("never sleep");
+  });
+
   it("--dry-run changes nothing, and npm's line names no `/dev/null`: a PC has none", async () => {
     const pc = pcOf();
     const files = new Map(pc.w.fs.files);
@@ -341,6 +355,24 @@ describe("the uninstall", () => {
     expect(Object.keys(home(pc)).filter((path) => path.startsWith(inside(PC_DIR)))).toEqual([PROGRAMS[0]]);
     expect(pc.outsideFiles()).toEqual(outside);
     pc.open.clear();
+    await pc.w.uninstall(["--purge"]);
+    expect(pc.w.fs.isDir(inside(PC_DIR))).toBe(false);
+  });
+
+  it("changes nothing while a command of another computer runs here", async () => {
+    const pc = yes(pcOf());
+    await pc.w.init();
+    const before = [home(pc), pc.outsideFiles(), pc.runs];
+    pc.w.runningJobs = [{ id: "job_1", name: "train.py" }];
+    pc.w.prompt.asked.length = 0;
+    expect(await stop(pc.w.uninstall(["--purge"]))).toMatchObject({
+      code: "program_runs",
+      message: "train.py still runs on this PC.",
+      hint: "wait for it, or stop it: lunafold stop job_1. Then run the same command again.",
+    });
+    expect([home(pc), pc.outsideFiles(), pc.runs]).toEqual(before);
+    expect(pc.w.prompt.asked).toEqual([]);
+    pc.w.runningJobs = [];
     await pc.w.uninstall(["--purge"]);
     expect(pc.w.fs.isDir(inside(PC_DIR))).toBe(false);
   });

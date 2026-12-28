@@ -35,10 +35,14 @@ exit 127
 `
 
 // dockerOnTerminal is docker for a run on a terminal, first on PATH. It logs each call, knows a container of any name
-// when CONTAINER_THERE is set, and takes `docker exec -it` for the sign-in: like docker it wants a terminal as its
+// when CONTAINER_THERE is set, with /work on a volume and without a job, and takes `docker exec -it` for the sign-in: like docker it wants a terminal as its
 // stdin, and it ends with SIGN_IN_EXIT.
 const dockerOnTerminal = `#!/bin/sh
 printf 'docker %s\n' "$*" >> "$DOCKER_LOG"
+case "$*" in
+  *.Mounts*) [ -n "${CONTAINER_THERE:-}" ] && echo /work ; exit ;;
+  *' pgrep '*) exit 1 ;;
+esac
 case $1 in
   container) [ -n "${CONTAINER_THERE:-}" ] && echo "$CONTAINER_THERE" ;;
   exec) [ -t 0 ] || { echo "the input device is not a TTY" >&2; exit 1; }
@@ -335,7 +339,9 @@ func TestFirstInstallAsksNothingWithoutSessions(t *testing.T) {
 				if code != 0 || !strings.Contains(screen, "is starting") || strings.Contains(screen, "<stty") || strings.Contains(screen, "Claude") {
 					t.Errorf("exit %d, the terminal showed %q; want an install without a question", code, screen)
 				}
-				if calls := readFile(t, log); !strings.HasSuffix(calls, "compose.yaml up -d\n") || strings.Contains(calls, " exec ") {
+				calls := readFile(t, log)
+				// The one look into a container is for a running job.
+				if rest := strings.Replace(calls, "docker exec lunafold-machine "+jobQuestion(t)+"\n", "", 1); !strings.HasSuffix(rest, "compose.yaml up -d\n") || strings.Contains(rest, " exec ") {
 					t.Errorf("docker was called with:\n%s", calls)
 				}
 				for name := range readEnv(t, filepath.Join(dir, "machine.env")) {

@@ -66,6 +66,12 @@ type SyncData interface {
 	Changed(spaceID string, paths []string)
 }
 
+// SyncDataRuns is what a SyncData can answer besides (state.md §8.1): whether a command of the owner's other computers runs in the
+// project of a file on a Windows PC. A file of it over singleChunkMaxBytes then counts as one that a program holds.
+type SyncDataRuns interface {
+	Runs(spaceID, path string) bool
+}
+
 // SyncerData is what the data layer asks the Syncer. The one that got SyncDeps.Data implements it.
 type SyncerData interface {
 	// Entry names the version of the index entry that this device has of the file at a space path, for DataChange.Entry: nil

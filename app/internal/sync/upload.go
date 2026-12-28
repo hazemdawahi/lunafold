@@ -1,6 +1,7 @@
 package sync
 
 import (
+	"bytes"
 	"cmp"
 	"context"
 	"errors"
@@ -205,7 +206,7 @@ func (e *engine) warnRefused(p, rule string) {
 // copy (CR-16). A settings file that secretsOK keeps here is in neither: it may stay for good.
 func (e *engine) filter(changes []change, kind stepKind) (ready, waiting []change) {
 	gitLocked := map[string]bool{}
-	for _, c := range changes {
+	for _, c := range e.wholeSets(changes) {
 		// A directory delete waits for the held deletes below it (dir_not_empty would restore them).
 		if e.heldByGuard(c.path) || (c.op == contract.OpDelete && e.guardHeldBelow(c.path)) {
 			e.hold(c.path)
@@ -265,7 +266,7 @@ func (e *engine) filter(changes []change, kind stepKind) (ready, waiting []chang
 			e.gitUnlocked(g)
 		}
 	}
-	return ready, waiting
+	return e.unparted(ready, waiting)
 }
 
 // tooBusy reports a file that is still being written and went up less than busyFileSyncMs ago: it waits for a later
@@ -475,18 +476,19 @@ func cleanFirstPaths(first []string) []string {
 
 // flushFirst reports whether a change at p goes in the first commits of a Flush: at or under a
 // first path, or an ancestor of one (its mkdir or kind change must not wait). A first path inside
-// a .git directory takes the whole .git directory along, so objects still precede refs (§12.3).
+// a .git directory takes the whole .git directory along, so objects still precede refs (§12.3), and
+// one of a database takes both files along.
 func (e *engine) flushFirst(p string) bool {
 	if len(e.first) == 0 {
 		return false
 	}
 	ci := e.s.id.caseInsensitive(e.ns)
-	if ci {
+	if p = e.dbFor(p); ci {
 		p = fold(p)
 	}
 	gp, _, inGitDir := gitDirOf(p)
 	for _, f := range e.first {
-		if ci {
+		if f = e.dbFor(f); ci {
 			f = fold(f)
 		}
 		if isUnder(p, f) || isUnder(f, p) {
@@ -607,18 +609,27 @@ func cutBatches(list []change) [][]change {
 	var out [][]change
 	var cur []change
 	size, affected, content := commitOverheadBytes, 0, int64(0)
-	for _, c := range list {
+	weigh := func(c change) (n, a int, bytes int64) {
 		b, _ := contract.Marshal(c.contract())
-		n, a := len(b)+1, c.affectedEntries()
-		if len(cur) > 0 && (len(cur) == contract.CommitMaxChanges || size+n > contract.CommitBodyMaxBytes ||
-			affected+a > contract.CommitMaxAffectedEntries || content+c.digest.Size > contract.CommitContentMaxBytes) {
+		return len(b) + 1, c.affectedEntries(), c.digest.Size
+	}
+	list = together(list)
+	for i, c := range list {
+		n, a, bytes := weigh(c)
+		all, allA, allBytes, count := n, a, bytes, 1
+		if pairAt(list, i+1) { // the -wal of a database goes with it (state.md §8.3)
+			n, a, bytes := weigh(list[i+1])
+			all, allA, allBytes, count = all+n, allA+a, allBytes+bytes, 2
+		}
+		if len(cur) > 0 && !pairAt(list, i) && (len(cur)+count > contract.CommitMaxChanges || size+all > contract.CommitBodyMaxBytes ||
+			affected+allA > contract.CommitMaxAffectedEntries || content+allBytes > contract.CommitContentMaxBytes) {
 			out = append(out, cur)
 			cur, size, affected, content = nil, commitOverheadBytes, 0, 0
 		}
 		cur = append(cur, c)
 		size += n
 		affected += a
-		content += c.digest.Size
+		content += bytes
 	}
 	if len(cur) > 0 {
 		out = append(out, cur)
@@ -653,7 +664,7 @@ func (e *engine) commitBatch(ctx context.Context, batch []change, guard bool, ki
 			e.refuse(err, batch)
 			return err
 		}
-		if batch = e.stillIncluded(batch); len(batch) == 0 {
+		if batch = e.notOpened(ctx, e.stillIncluded(batch)); len(batch) == 0 {
 			return nil
 		}
 		if e.leaseLostPending(batch) {
@@ -669,8 +680,7 @@ func (e *engine) commitBatch(ctx context.Context, batch []change, guard bool, ki
 			e.publish()
 			return nil
 		}
-		if contract.IsCode(err, contract.CodeTooLarge) && len(batch) > 1 {
-			half := cmp.Or(firstTurns(batch), len(batch)/2)
+		if half := halfOf(batch); contract.IsCode(err, contract.CodeTooLarge) && half > 0 {
 			if err := e.commitBatch(ctx, batch[:half], guard, kind); err != nil {
 				e.putBack(batch[half:]...)
 				return err
@@ -722,7 +732,7 @@ func (e *engine) stillIncluded(batch []change) []change {
 			waits[g] = true
 		}
 	}
-	return slices.DeleteFunc(slices.Clone(batch), func(c change) bool {
+	return e.wholeStill(slices.DeleteFunc(slices.Clone(batch), func(c change) bool {
 		if g, _, _ := gitDirOf(c.path); waits[g] && (c.op == contract.OpDelete || gitMeta(c.path)) {
 			if e.heldUp[c.path] = c.op != contract.OpDelete; !e.heldUp[c.path] {
 				e.paid(c.path) // it goes with the file that is held, which counts
@@ -732,16 +742,22 @@ func (e *engine) stillIncluded(batch []change) []change {
 		if c.op == contract.OpDelete && !e.fs.windows {
 			return false
 		}
-		d, r := e.upRules.decide(c.path, c.kind == contract.EntryDir), e.recs[c.path]
 		if c.op == contract.OpDelete {
+			d := e.upRules.decide(c.path, c.kind == contract.EntryDir)
 			return d.excluded && e.rulesUnread(parentOf(c.path)) // whether the owner keeps it here is not known now
 		}
-		stays := d.excluded && !(r != nil && e.rules.overrideEntry(d, r.NSO))
+		stays := e.staysNow(c)
 		if stays {
 			e.paid(c.path)
 		}
 		return stays
-	})
+	}))
+}
+
+// staysNow reports whether the rules, as upRules read them last, keep the put c on this device.
+func (e *engine) staysNow(c change) bool {
+	d, r := e.upRules.decide(c.path, c.kind == contract.EntryDir), e.recs[c.path]
+	return d.excluded && !(r != nil && e.rules.overrideEntry(d, r.NSO))
 }
 
 func (e *engine) commit(ctx context.Context, batch []change, guard bool) (contract.CommitResult, error) {
@@ -984,8 +1000,8 @@ func (e *engine) commitFailed(ctx context.Context, batch []change, err error, ki
 			}
 			if c, ok := e.resolveConflict(ctx, batch[i], ci.Current); ok {
 				retry = append(retry, c)
-			} else if batch[i].op == contract.OpDelete && ci.Current != nil && !inGit(ci.Path) {
-				lost = append(lost, ci.Path)
+			} else if _, part, ofDB := e.seenOf(batch[i]); batch[i].op == contract.OpDelete && ci.Current != nil && !inGit(ci.Path) && !(ofDB && part == dbWal) {
+				lost = append(lost, ci.Path) // but no -wal: nobody deletes one, it goes with its rows or with its database
 			}
 		}
 		e.warnChanged(lost)
@@ -1116,7 +1132,8 @@ func (e *engine) commitFailed(ctx context.Context, batch []change, err error, ki
 // current is done (CR-39); a path deleted remotely is put again with base absent; git's own objects
 // are the same object either way, and what git derives from them overwrites (two versions of any
 // other .git file: gitConflict); a machine's version of a rules file waits for review (holdRules);
-// otherwise the local version becomes a conflict copy and the remote one is materialized.
+// otherwise the local version becomes a conflict copy and the remote one is materialized. Of a database (state.md §8.3) both
+// files are fetched, and the copy is made when they are here.
 func (e *engine) resolveConflict(ctx context.Context, c change, current *contract.Entry) (change, bool) {
 	switch c.op {
 	case contract.OpPut:
@@ -1156,12 +1173,17 @@ func (e *engine) resolveConflict(ctx context.Context, c change, current *contrac
 		if e.holdRules(ctx, c, current) {
 			return change{}, false
 		}
-		// Outside .git the owner is told (commitFailed, warnChanged).
-		e.restoreTree(c.path, nil)
+		if !e.copyLater(c.path) { // else it is the -wal of a database that is here
+			// Outside .git the owner is told (commitFailed, warnChanged).
+			e.restoreTree(c.path, nil)
+		}
 		return change{}, false
 	}
 	if inGit(c.path) {
 		e.gitLoser(ctx, c)
+		return change{}, false
+	}
+	if e.copyLater(c.path) {
 		return change{}, false
 	}
 	if current != nil && e.reviewable(ctx, c.path, current.DeviceID) { // it waits for the review, and so does the laptop's
@@ -1426,7 +1448,8 @@ func (e *engine) retryLater(p string) {
 	}
 }
 
-// chunkOpener opens bytes [off, off+size) of a local file without following symlinks.
+// chunkOpener opens bytes [off, off+size) of a local file without following symlinks. On a Windows PC it reads them, at most
+// chunkMaxBytes, and closes the file before they go up: no program can put a new file in the place of one that is open (D-1144).
 func (e *engine) chunkOpener(name string, off, size int64) func() (io.ReadCloser, error) {
 	fs := e.fs
 	return func() (io.ReadCloser, error) {
@@ -1437,6 +1460,11 @@ func (e *engine) chunkOpener(name string, off, size int64) func() (io.ReadCloser
 		if _, err := f.Seek(off, io.SeekStart); err != nil {
 			f.Close()
 			return nil, err
+		}
+		if fs.windows {
+			defer f.Close()
+			piece, err := io.ReadAll(io.LimitReader(f, size))
+			return io.NopCloser(bytes.NewReader(piece)), err
 		}
 		return struct {
 			io.Reader

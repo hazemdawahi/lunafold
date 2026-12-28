@@ -168,7 +168,36 @@ describe("Connect a machine", () => {
     expect(location.hash).toBe(to);
   });
 
-  it("keeps its title and its words while a server takes the hub's one place", async () => {
+  it("offers the next server while the one before still gets ready, and leads to each that comes", async () => {
+    const both = ["computer", "server", "line"];
+    const first = add({ addId: "add_0", name: "fsn1" });
+    const two = (...seen: Array<Partial<Device>>) => {
+      const own = seen.map((d, i) => serverDevice({ deviceId: `dev_${i}`, addedVia: "line", ...d }));
+      const machines = own.map((d) => power({ provider: "own", state: d.lastSeenAt ? "ready" : "offline", deviceId: d.deviceId, alwaysOn: true }));
+      return hub({ devices: [device(), ...own], machine: machines[0], machines, connects: both });
+    };
+    await open(hub({ connects: both, adds: [first] }));
+    expect(text()).toContain("fsn1 is getting ready.");
+    expect(text()).toContain("npx lunafold add user@server");
+    await press("No SSH? One line for the server itself");
+    await press("Make the line");
+    expect(text()).toContain(LINE);
+    // The one from before is there: the line for the next one stays.
+    const there = { lastSeenAt: Date.now(), presence: "online" } as const;
+    await says({ ...two({ name: "fsn1", ...there }), adds: [add()] });
+    expect(text()).toContain("fsn1 is connected.");
+    expect(text()).toContain(LINE);
+    await says({ ...two({ name: "fsn1", ...there }), adds: [add({ state: "asks", name: "nbg1", word: "K7QM" })] });
+    await press("Yes");
+    await says({ ...two({ name: "fsn1", ...there }, { name: "nbg1", lastSeenAt: null }), adds: [add({ name: "nbg1", deviceId: "dev_1" })] });
+    expect(text()).toContain("nbg1 is getting ready.");
+    expect(text()).not.toContain("npx lunafold add");
+    await says(two({ name: "fsn1", ...there }, { name: "nbg1", ...there }));
+    expect(text()).toContain("nbg1 is connected.");
+    expect([...sheet()!.querySelectorAll("a")].map((a) => a.getAttribute("href"))).toEqual(["#/machines/dev_0", "#/machines/dev_1"]);
+  });
+
+  it("keeps its title and its words while a server takes the hub's last place", async () => {
     const title = () => sheet()!.querySelector("h2")!.textContent;
     const both = ["computer", "server", "line"];
     await open(hub({ connects: both }));

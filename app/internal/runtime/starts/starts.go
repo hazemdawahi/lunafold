@@ -57,6 +57,9 @@ type Options struct {
 	BootID   string // of the running system: a note with another one ends
 	// Server: a stop signal ends what waits, and the keeper gets the word `machine`.
 	Server bool
+	// PC: this is a Windows PC. A command ends there with its keeper, and a file that somebody reads can stop a program from
+	// saving over it (data.md §5.2).
+	PC     bool
 	Spaces func() []contract.LocalSpace
 	Place  Place
 	// Sync is asked for the files of a start, and flushed at the end of a job.
@@ -64,6 +67,9 @@ type Options struct {
 	Hub  Hub
 	// Moved is another number while big files of a project come here; nil: only Hub.DataMissing tells.
 	Moved func(spaceID, project string) int64
+	// Refused is the file that this device could not keep under its name, of the data set or below the folder at a space path; ""
+	// or nil: nobody knows. link: the name is that of a link, which stands where a folder has to be.
+	Refused func(spaceID, path string) (name string, link bool)
 
 	// At is for tests: called before each step, with files, env, setup, data, last, launching, started or ended, and after each
 	// write of a note, with "noted".
@@ -121,6 +127,11 @@ type Place struct {
 	Values, Packages Step
 	// Env is the environment of the command. first, when it is not "", is the first line of the job's output.
 	Env func(ctx context.Context, s Start) (env []string, first string, err error)
+	// Look looks once at what git ignores in a project before the router is asked for big files (jobs.md §13.4). nil: nothing has
+	// to, since this device looks all the time.
+	Look func(ctx context.Context, spaceID, folder string) error
+	// Unseen reports whether something changed in a project since that look. nil: nobody looks.
+	Unseen func(spaceID, folder string) bool
 	// Said is contract.FreshData.Said for this device.
 	Said func(ctx context.Context, spaceID, folder string) ([]contract.FreshFile, error)
 	// Notes are those that do not come from a step, such as sleeps; nil: none.
@@ -153,6 +164,11 @@ type one struct {
 	missing *contract.DataMissing // the last answer
 	proving bool                  // somebody looks after its endSeq
 	disk    string                // the state that the note has on the disk, "" without a note there
+	triedAt time.Time             // when the router was there and its results were not all sent yet
+	looked  bool                  // Place.Look was here
+	// project is the one of its folder: for good, or looked up at projectAt and kept for lookEvery.
+	project   *string
+	projectAt time.Time
 
 	stop context.CancelCauseFunc // ends the goroutine of a start that waits
 	over chan struct{}           // closed when that goroutine is over
@@ -289,8 +305,13 @@ func (s *Starts) Handle(ctx context.Context, m *contract.JobStartMsg) (contract.
 	if _, err := folderIn(space, m.Cwd); err != nil {
 		return refuse(contract.JobStartFolder)
 	}
-	if !runs(m.Command) {
+	if !runs(m.Command) || s.o.PC && strings.Contains(m.Command, "\n") { // cmd.exe takes one line
 		return refuse(contract.JobStartCommand)
+	}
+	if cwd := s.spelled(space, m.Cwd); cwd != m.Cwd {
+		as := *m
+		as.Cwd = cwd
+		m = &as
 	}
 	dir := filepath.Join(space, filepath.FromSlash(m.Cwd))
 	same, full, err := s.others(ctx, m, dir)
@@ -435,6 +456,30 @@ func folderIn(space, cwd string) (there bool, err error) {
 	return true, nil
 }
 
+// spelled is a folder of a space with the letters that the disk has for it. Windows finds it by others too, and whoever
+// compares paths does not.
+func (s *Starts) spelled(space, cwd string) string {
+	if !s.o.PC || cwd == "" {
+		return cwd
+	}
+	root, err := filepath.EvalSymlinks(space)
+	if err != nil {
+		return cwd
+	}
+	folder, err := filepath.EvalSymlinks(filepath.Join(space, filepath.FromSlash(cwd)))
+	if err != nil {
+		return cwd
+	}
+	rel, err := filepath.Rel(root, folder)
+	if err != nil || !filepath.IsLocal(rel) {
+		return cwd
+	}
+	if rel == "." {
+		return ""
+	}
+	return filepath.ToSlash(rel)
+}
+
 // Waiting reports how many starts wait here.
 func (s *Starts) Waiting() (n int) {
 	s.mu.Lock()
@@ -472,6 +517,7 @@ func (s *Starts) project(spaceID, cwd string) string {
 	if !ok {
 		return cwd
 	}
+	cwd = s.spelled(path, cwd)
 	root, err := os.OpenRoot(path)
 	if err != nil {
 		return cwd
@@ -610,7 +656,7 @@ func (s *Starts) end(j *one, from string, e *Ended, by contract.JobStopper) bool
 		return false
 	}
 	j.State, j.EndedAt, j.Why, j.Text, j.StoppedBy = ended, s.now().UnixMilli(), e.Why, text, by
-	j.Command, j.Git, j.Trust, j.Notes = "", nil, nil, nil
+	j.Command, j.Git, j.Trust, j.Notes, j.StartedAt = "", nil, nil, nil, 0
 	if j.stop != nil {
 		j.stop(e)
 	}

@@ -2023,6 +2023,7 @@ after an update, and at a session that a gateway's address in a project's settin
   install.sh and forward again, files that missed changes come back as conflict copies, never as deletes (state.md §9).
   Source: machine.md §1.3, §1.8, §6; state.md §9, §13.6; agents.md §3.10, §5; app/internal/runtime/runner/paths.go and
   signin.go; deploy/install.sh; setup/src/steps/init.ts.
+  **Superseded in part by D-621:** `/work` has a volume too.
 - **D-357 The check of an agent's login runs as the agent, is never cut short, and shows an end before it comes.** On
   a machine `claude auth status --json` runs as the agent user in the agents' home, and its answer holds for
   `agentAuthCheckIntervalMs`, or until the login, `claude` or the credential of the environment changed. On every
@@ -3642,16 +3643,17 @@ design rules.
   §3.
 - **D-485 Only a laptop deletes a big file for everyone.** On a machine a delete removes the machine's own copy and no
   other, also of what was made there. A move, and a small file that goes from a pack, count for everyone from a laptop
-  or the origin. The record says which version was the last that could do so (`goneIn`), and a receiver refuses a pack
-  that leaves files out without it. A change made on an older version loses nothing: its device takes the current version,
-  keeps its own file beside it, and says what is new after that. A change is said until it is answered, and what comes
-  after a delete that the others' copies outlive goes on from the version that was there. Why: sessions and trainings on
-  a machine clear folders with no question, and the only copy that a person keeps may be the laptop's. A receiver cannot
-  see by itself who left a file out, since it may have missed a version in between. With a lost answer, or after `rm -rf
-  runs` at the start of the second training, a device would meet its own older version as a conflict, and the new
-  checkpoint would be put aside for it. Cost: a field in each record; a checkpoint that a training clears stays on the
-  laptop until somebody removes it; two names of a file that a machine moved without being its origin stay for a while
-  (its bytes are stored once where the disk has clones). Source: data.md §4.
+  or the origin. The record says which version was the last that could do so (`goneIn`), and a receiver takes no file
+  away without it (since D-1173 it waits instead of refusing). A change made on an older version loses nothing: its
+  device takes the current version, keeps its own file beside it, and says what is new after that. A change is said
+  until it is answered, and what comes after a delete that the others' copies outlive goes on from the version that was
+  there. Why: sessions and trainings on a machine clear folders with no question, and the only copy that a person keeps
+  may be the laptop's. A receiver cannot see by itself who left a file out, since it may have missed a version in
+  between. With a lost answer, or after `rm -rf runs` at the start of the second training, a device would meet its own
+  older version as a conflict, and the new checkpoint would be put aside for it. Cost: a field in each record; a
+  checkpoint that a training clears stays on the laptop until somebody removes it; two names of a file that a machine
+  moved without being its origin stay for a while (its bytes are stored once where the disk has clones). Source: data.md
+  §4.
 - **D-488 A device keeps every copy a second time, without its bytes.** What it settled or placed is also in a folder of
   Lunafold's, as a clone, else as a hard link. Why: a program that deletes or replaces a file gives no warning, so the
   version can only wait in a trash if it was kept before. A sender reads the kept bytes, so a checkpoint that is written
@@ -4996,7 +4998,7 @@ the new fields.
   seconds, and there can be `hardwareGpusMax`. Why: the owner picks a machine by what it is good at. Cost: a card that is
   added or a limit that is changed shows after the next start of the program; a card whose tools are elsewhere, or that no
   container was given, is not named, and an AMD card only when its driver has a product name, which certain server cards
-  have.
+  have. **Superseded in part by D-1165:** AMD's and Intel's cards are named without one, on Windows too.
   Source: stream.md §7.6; Linux `Documentation/admin-guide/cgroup-v2.rst`, `cpu.max` and `memory.max`,
   `arch/x86/Kconfig`, `NR_CPUS_RANGE_END`, and https://docs.kernel.org/gpu/amdgpu/driver-misc.html, `product_name`;
   https://docs.nvidia.com/cuda/wsl-user-guide/index.html; https://docs.nvidia.com/deploy/nvidia-smi/index.html;
@@ -5042,6 +5044,102 @@ the new fields.
   `lunafold machine` stays as it is. Why: the same list as in the app, for picking a machine in a terminal. Cost: two
   commands that differ in one letter; two requests for each run; a second, smaller card shows only in `--json`. Source:
   files-api.md §12.
+
+Several servers in one hub (2026-12-26): D-614 to D-622. Inputs: the code and the contracts named with each, and Docker's
+own pages. Not seen here: two real servers at two providers.
+
+- **D-614 The status has every own server, and `machine` stays the oldest one.** `DeploymentStatus.machines` has one
+  `MachineStatus` for each own server that is not removed, with its `deviceId`, in the order in which they came in.
+  `AddHubAnswer.servers` is the same for setup. A reader finds a server by its id. A server's own token gets neither
+  `machines` nor `adds`. `/v1/machine/stop` and `/start` refuse (`several`) where they cannot know which one is meant,
+  and nothing picks a server by itself. Why: with two servers the state of the oldest stood on every card, so a page
+  could stop one and show the other as off. A server that runs an agent has no use for the owner's other addresses, nor
+  for the word that he compares. Cost: the oldest server is in the status twice; `machine` is not always the first entry,
+  since a server that never said `hello` can be older; a status of 16 servers is longer for each open page. **Rejected:**
+  the states inside `devices`, since the power of a server and its order have a home in `MachineStatus`; and a server
+  that the owner sets as his default, a setting more, which a Stop would then go by without a word. Source: files-api.md
+  §13, §14.1; power.md §14.
+- **D-615 An admin's code says which server it is for.** `CreateEnrollmentCodeRequest.deviceId` names it. The router
+  writes the id into the code, or `none`, and goes by that alone when the code is used. With several servers a request
+  without an id is refused, and a code whose server is gone opens nothing. The answer names the server that the code is
+  for: a request without an id means the only one, and one can come in between setup's look at the hub and its code.
+  Setup then does not use that code. Why: such a code was for "the server that is there" at the time of its use. With
+  two servers that is the oldest, so setting up the second one would have ended the token of the first and given its
+  name and its place to another computer. The same happened when a server came in between the making of a code and its
+  use. Cost: setup has to know the id before it asks for a code; an owner who made a code and then removed that server
+  makes another one. **Rejected:** an id that is needed with one server too, since v1 makes no field required
+  (README.md, section 2). Extends D-630. Source: auth.md §3; files-api.md §12; router/src/control/routes-misc.ts
+  `enroll`.
+- **D-616 A hub takes up to 16 servers.** `machinesMax` counts all that are not removed. At the limit every step of an
+  add answers `invalid_state` with `too_many`, and the code stays good. The hub keeps no place for a yes any more. A
+  server that was let in and never said `hello` goes after `addQuietMs` by itself, whichever code it came with, or at
+  once when the same computer adds the same address again, or when the same server comes with another computer's code
+  for that address. A copied server (D-403) comes in at the limit too: refused, it would keep the token of the one that
+  it was copied from, and stand in its place once that one is off. `server_there` and `AddFailure.server` stay in v1,
+  and no program says them any more. Why: a limit keeps a computer that makes codes from filling the owner's hub, whose
+  free plan counts the rows that it writes and the requests that it gets
+  ([limits](https://developers.cloudflare.com/durable-objects/platform/pricing/)), and one that never said `hello` can
+  read the files already. Keeping a place was for the one server that there could be. Cost: the number is chosen, not
+  measured; a server that waits at the limit asks again until its hour is over; a server that needs longer than
+  `addQuietMs` for its first `hello` has to be added again, now also after an admin's code. **Supersedes in part
+  D-630.** Source: auth.md §3.1; config.md §9.
+- **D-617 Two servers can come in at the same moment.** The first `hello` of a server ends its own add and no other. When
+  a computer says that its add ended, nothing used its code and a server of that address is there, the add leaves the
+  list. Why: a `hello` ended all adds, which was right while one place was there to win; now it would stop the other
+  server half way, after Docker and the image. Two computers that add one server at the same time would leave a row that
+  says `stopped` for a server that works. Cost: the address is compared as text, so the same server under two names
+  leaves such a row, which the owner takes away. **Supersedes in part D-630.** Source: auth.md §3.1.
+- **D-618 No two devices have one name, in upper or lower case either.** Every device that comes in gets the next free
+  name (`gpu-box 2`), and a new name that is taken is refused with `already_exists` and that name. Why: `lunafold stop
+  gpu-box` and `lunafold values allow` go by the name, and `GPU-Box` beside `gpu-box` is one name to a person. Cost: a
+  server that was made new and is added from another computer is `gpu-box 2` until the owner removes the old one. The hub
+  cannot know that it is the same server, and giving the name on would give it the place of one that may only be off.
+  Source: files-api.md §12; auth.md §3.1.
+- **D-619 Each own server sets itself up, and is late, by itself.** `hello` with `setup: "running"`, `presence.awake` and
+  `machineSetupTimeoutMs` count for the server that they come from, and `machine_setup_slow` names it. Where sessions of
+  our own run stays as it is: on the oldest server. Why: only the oldest one's set-up counted, so a second server was
+  shown as ready while its files were still coming, and one warning stood for all. Cost: up to one warning for each
+  server. Source: modes.md §8.
+- **D-620 Setup knows a server by its id, and never as the only one that there is.** The id that the server tells
+  counts, else the one that this computer recorded for its address, and without either it is a new server. In `init` and
+  `--recover` one place asks for a code, after that. A pasted line can tell nothing first: there a recovery goes on only
+  with exactly one server, and names it. Setup's record keeps each server that this computer added. Four more rules
+  follow. (a) A recovery gives no code for an id that is recorded for another address too, nor for a told one while the
+  hub still has another server that is recorded for this address: a server that was taken over can tell any id that it has
+  read, and an update writes down what it tells.
+  (b) Where nothing tells the id, the server that a code of setup itself brought in is the only one without `addedVia`,
+  since every add leaves one. The record says that it was such a code (`machine.bySetup`): an add that was cut leaves a
+  record without an id too. With none or several setup says that it cannot tell, and takes none. A key never goes by
+  this. (c) A machine that is empty, or whose key the hub refused, at the address of a server that the hub shows as
+  `ready` is a new one: that server works at another address. (d) The hub's `ready` alone never ends an add. The server
+  has to tell its id, or an add could end as the server of another computer. Why: an address can belong to another
+  machine tomorrow, and a record without an id fits any server. Each guess would have given one server's key and name to
+  another, or told the owner to remove one that works. Cost: one look over SSH before a code; after a recovery every
+  server but one is removed and added again by hand, for which setup prints a line each; when two servers changed their
+  addresses, a recovery gives neither of them a key, and both are added again. **Supersedes in part D-940 (3):** a
+  server that the owner names in a recovery is looked at too. Source: machine.md §6.7; auth.md §6.
+- **D-621 An update keeps `/work`.** The container of an own server has a fourth volume, `lunafold-work`. A container
+  without one, from the early version, is not updated: install.sh stops with `old_work`, and its command stops the
+  container, copies the folder out and then takes the container away. In that order, since what Lunafold writes during a
+  copy would be lost. Why: an update makes the container new, and what a container writes outside a volume goes with it
+  ([Docker](https://docs.docker.com/engine/storage/)). The files that git ignores, results and installed packages, are
+  not in the hub, so the runner could not bring them back. A new volume gets what the image has at that place, with its
+  owner ([volumes](https://docs.docker.com/engine/storage/volumes/)). Cost: the folders of a computer that is gone stay
+  on the server's disk until somebody deletes them; whoever has the early version does one step by hand. **Rejected:** a
+  copy that install.sh makes itself, since it can be bigger than the free disk and fail half way. **Supersedes in part
+  D-356.** Source: machine.md §1.3, §6, §6.3.
+- **D-622 An update never ends a job.** Right before install.sh would stop the container it looks for the keeper of a
+  job in it. With one it stops nothing and ends with `job_runs`; `init` goes on with its other steps and tries again the
+  next time. A start that waits counts as a job (jobs.md §13.3), and so does a container that is paused. A server that
+  the hub refused for good ends its waiting starts, or their notes would keep every later install away. The container
+  gets its own name back before anything is asked by that name, since compose names a new one last and a cut can come
+  before. `init` takes the lock of an add too: two at one moment left no container. Why: a job can run for days, and an
+  update is never worth its loss. The keeper is the one process that lives as long as its job. The look is made in the
+  container with a program of the image, since `docker top` needs a `ps` on the server
+  ([docker top](https://docs.docker.com/reference/cli/docker/container/top/)), and where that is missing the answer
+  would be "no job". Cost: a server with jobs all the time stays on its version until its owner lets one end; a keeper
+  that hangs keeps the update away until the owner stops the container by hand; a job that begins between the look and
+  the stop is ended. Source: machine.md §6.3; jobs.md §13.6; app/internal/jobs/keeper/main.go.
 
 ## 63. Adding a server with one command or one line (2026-12-23)
 
@@ -5132,6 +5230,7 @@ SELinux, and one with an IPv6 address alone.
   until it can have several, and a copied one is the only second; a server that needs longer than `addQuietMs` for its
   first `hello` has to be added again; a pasted line asks the hub once more. Source: auth.md §3, §3.1; machine.md §6.6;
   router/src/control/adds.ts.
+  **Superseded in part by D-615 to D-617:** a hub has several servers, an admin's code names one, and no place is kept.
 - **D-631 The kind `none` means none yet.** `LUNAFOLD_MACHINE_PROVIDER=none` with a server that was added counts as `own`
   in the machine's state, in `MachineStatus.provider`, for sessions and for the machine routes, and as `none` again when
   it is removed. Why: setup makes the hub before there is a server, and a variable of the Worker changes only with a
@@ -6329,7 +6428,10 @@ Inputs: data.md and its decisions (§51); the code that is there since then (`ap
   file of a computer and one of a server meet in an input folder, the computer's keeps the name on both. A look reads the
   paths that the system named, and everything once an hour. A folder of more than `dataPackMinFiles`, now 20, small files is
   one pack. Where a path is in a pack and also a data set of its own, that one counts, and the device that wrote the pack's
-  file keeps it beside. Less room is said once an hour, or when a transfer found too little. When the system does not say
+  file keeps it beside. A laptop that deletes its own file of that path leaves the pack's, which nobody saw there. So does any
+  device when the pack's is newer. Less room is said once an hour, or when a transfer found too little. A device that is asked
+  for a version that is not here says at once what it has. A copy that nobody waits for goes in front on a Mac that starts
+  nothing in the background state within `dataBackgroundStartMs`. When the system does not say
   who has files open, nothing takes the place of a file, and a file that has rested is read all the same. One such question
   stands at a time, for at most `dataUseMaxMs`, and nothing else waits for it. Why: half a database opens as a damaged one, or as one
   that lacks its last changes without a word. Git's line for `data/` is often there because a token is in it. A look at
@@ -6340,10 +6442,14 @@ Inputs: data.md and its decisions (§51); the code that is there since then (`ap
   its room 2,880 times a day. A server that counts failed
   sign-ins locks its owner out, and a laptop that wakes tried again each time. A process that hangs in the kernel, as at a
   network disk that is gone, never says what it has open: each look left one more thread that waits for ever, and all big
-  files stood still. Cost: a database server's folder is moved by a dump. A file of data with the name of a secret has to be
+  files stood still. The router believed in a file that a step had moved aside, and the others waited for it until that device
+  connected again. On a Mac with several builds at work an `ssh` in the background state got no turn for minutes, so a stop left
+  the last result on its server. Cost: a copy to or from such a Mac takes its part of the network beside a call. A database
+  server's folder is moved by a dump. A file of data with the name of a secret has to be
   renamed to travel. A change whose event the system lost is found up to an hour later. A key that was put back by hand is
   tried after up to a day, or after `add`. While a process hangs, no version is put over a file that is there. A small file
-  of a computer that grows over `dataMinBytes` on a server comes home with a copy of the old text beside it.
+  of a computer that grows over `dataMinBytes` on a server comes home with a copy of the old text beside it. A laptop that
+  deleted its own file of a pack's name lacks the pack's until that one changes.
   This replaces what D-772 says of a stopped database.
   Source: data.md §2.1, §2.3, §2.4, §3, §5.4; data-moves.md §3.4, §4.4, §9, §10, §11; https://sqlite.org/tempfiles.html;
   https://sqlite.org/howtocorrupt.html (a database copied without its journal);
@@ -7947,6 +8053,7 @@ Inputs: the review of the three pieces after they were put together, with a run 
   Source: auth.md §3, §3.1, §6, §11; values.md §3.3, §4.4; machine.md §6.7; router/src/control/routes-auth.ts
   `endCodesOf`, `recoverDeployment`, adds.ts `passkeyGone`; setup/src/steps/own-machine.ts `serverRemoved`;
   app/internal/runtime/values/computer.go `sendFile`; app/internal/runtime/cli/values_trust.go.
+  **Superseded in part by D-620:** a server that the owner names in a recovery is looked at first too.
 
 ## 98. What real machines taught (2026-12-24)
 
@@ -8334,6 +8441,107 @@ what waits for the owner. It has one root, `#/`, and no tabs and no side list.
   changes them. Source: router/web/scripts/files-first.ts; router/web/src/ui/shell/part.tsx;
   router/web/src/ui/shell/WorkspaceShell.tsx; router/web/src/main.tsx; measured in Playwright's Chromium and WebKit.
 
+## 109. Other tools on a synced folder (2026-12-26)
+
+Many tools for agents make git worktrees of their own, and lost work on a folder that two computers sync. Nothing here
+is a setting, and no message or code is new: a warning gets one more optional detail.
+
+So did the apps that keep a SQLite file in the project. Another warning gets one more optional detail.
+
+- **D-1070 What git keeps about a worktree goes only where the files of the worktree go.** The entry
+  `.git/worktrees/<name>/` of a worktree outside the synced spaces, or in a folder that a rule leaves out, stays on its
+  device. Why: the entry names the folder by its path, which leads nowhere on another device. One `git worktree prune`
+  there took the entry away, and the agent here stood in a folder that was no repository any more; `git worktree repair`
+  does not bring it back. Two worktrees with one name on two devices became one. Rejected: git's own `locked` in the
+  entry elsewhere, which stops `prune` but not the two with one name; and leaving out all entries, which breaks the
+  worktrees inside the folder. Cost: `git worktree list` elsewhere does not show it, and files that are not committed
+  there stay there, as before. The stored copy of a file that is only staged in it can go when `git gc` ran on two
+  computers; `git hash-object -w <file>` brings it back while the file is still as it was staged. A worktree inside the
+  project that has another path here is known here by its record alone: when the project gets another name here, its
+  entry does not come along, and `git worktree add` with its branch makes it again; without a branch the entry stays,
+  and the old folder comes back for it. A repository in git's reftable format has no file for each ref, so none of these
+  rules holds there, and its entries sync. Source: state.md §12.1; app/internal/sync/worktree.go;
+  https://git-scm.com/docs/git-worktree; https://git-scm.com/docs/gitrepository-layout.
+- **D-1071 A worktree whose branch another device takes goes on, on a branch of its own.** Why: with D-1070 git
+  elsewhere no longer refuses the branch, and a worktree that stays on a branch that moved shows the other device's work
+  as undone; its next commit undoes it. A real branch and not a bare commit: `git push` has a name to send, and git
+  keeps the commits when the worktree is removed. A mere look counts too, since the `HEAD` of the main folder syncs and
+  two folders here would stand on one branch. Whether it was done in this very worktree is told by who wrote it, not by
+  git's log: the log came a commit later, an idle computer took the agent's branch away in between, and a repository can
+  have none. Cost: somebody who only opens an agent's branch on another computer gives the agent's worktree a new
+  branch, and the two have to be merged; a commit made in the second in which somebody opens its branch elsewhere stands
+  beside that branch; one request before a move of a branch that a linked worktree is on. Source: state.md §12.3;
+  app/internal/sync/worktree_branch.go; https://git-scm.com/docs/git-switch (`--ignore-other-worktrees`).
+- **D-1072 A commit without a branch gets a name.** `refs/lunafold/worktrees/<deviceId>/<name>` while the worktree is
+  there and has no branch. Why: some tools make their worktrees with a detached `HEAD`. With D-1070 nothing elsewhere
+  names their commit, and `git gc` there deleted it for every device. Cost: `git log --all` shows it and `git push
+  --mirror` sends it; the refs of a device that left stay; a commit that was amended or set back in such a worktree is
+  named only in the worktree's own log, which stays on its device. `git gc` elsewhere deletes it for both, after git's
+  two weeks, or at once with `--prune=now`. Source: state.md §12.3; app/internal/sync/worktree_branch.go;
+  https://git-scm.com/docs/git-gc.
+- **D-1073 Nothing is written into a repository that another device deleted.** The version of the `.git` folder at the
+  router tells: only a new folder gets a new version, and the `.git` of a clone that took the place of a deleted one is
+  a new folder (state.md §4.1). Why: a branch written after the delete makes the repository again on every device, and
+  in a fresh clone it names a commit that is not there, so `git fetch` and `git gc` fail. An entry whose repository was
+  renamed elsewhere goes to the newest `.git` folder here that has the commits of its worktree, and its branch: nothing
+  else says where a project went, since a rename goes up as a new folder in many commits. Cost: one request to the
+  router before a worktree gets its new branch, which is rare; the worktree of a deleted project keeps its files and is
+  no repository any more, as with git alone; for ten minutes after a new clone took the place, a worktree of it gets no
+  name and no new branch. `git worktree repair` is needed once after a project was renamed elsewhere, as with git alone.
+  A project that was deleted by mistake and put back, beside a second clone with the same commits: a worktree without a
+  branch belongs to the second clone then, and `git worktree repair <its folder>` there connects it. Source: state.md
+  §4.1, §12.3; router/src/control/files/commit.ts `ensureParent`; app/internal/sync/worktree.go.
+- **D-1074 A database and its `-wal` are one thing, and `-shm` and `-journal` never travel.** One commit, one version,
+  one order on the disk. Why: as three files with a time of their own they met in mixtures that never existed on any
+  computer: SQLite read "malformed", or an old `-wal` was played into a new database. Leaving the `-wal` out is no way:
+  an app that is stopped with Ctrl-C leaves all its rows there. A `-wal` is old when its database had the same version
+  with other content: a restore writes the database alone. One that a person restored, moved or uploaded by itself never
+  came with a database, so it belongs to the one that is there; to take it for old deleted its rows everywhere. An old
+  one goes from the router at once, since a folder that is renamed later gives both one version. Beside a database that
+  a rule leaves out its parts stay home too: many `.gitignore` files name only the database, and the `-wal` of one
+  computer beside the database of another replaced its rows. Cost: a change of one of the two sends both; when a folder
+  is renamed before a computer has looked, the old `-wal` still counts. Source: state.md §8.3;
+  app/internal/sync/sqlite.go, sqlite_land.go; https://www.sqlite.org/wal.html; https://www.sqlite.org/walformat.html;
+  https://www.sqlite.org/tempfiles.html.
+- **D-1075 SQLite's own locks say that a database is in use, and a delete of it waits no longer than a version.** Why
+  the locks: the answer takes microseconds, is right for an app that is open and idle in WAL mode, and is gone the
+  moment a program is killed. They work between containers on one Linux. An app without WAL that is idle holds none, so
+  before a replacement the system is asked who has the file open. The system is asked first and the locks last: the look
+  takes up to a second, and a program that opened the database meanwhile was not seen. Why the delete: an ordinary close
+  elsewhere is a new database and a delete of its `-wal`. A delete that waits for ever would hold AppliedSeq for as long
+  as an app is open here, and a job on another machine waits for that. The pause between two tries grows for the
+  database, not for one version of it: with an app that opens and closes it all day, each new version began the tries
+  again. While a version waits, the change of this device waits too, since the router would refuse it. Cost: an app that
+  is open all day does not send its database meanwhile; the warning says it, and a computer that is lost takes these
+  rows along. A program that another user runs is not seen when it has no lock. On Windows nobody is asked but the file
+  itself. A project that is renamed while a program has a database in it open leaves that file at the old place until
+  the program closes it. A program without a lock in another container is not seen, and on a Mac the locks of a program
+  in Docker Desktop do not show. Source: state.md §8.1, §8.3; https://github.com/sqlite/sqlite/blob/master/src/os_unix.c
+  `UNIX_SHM_DMS`, https://github.com/sqlite/sqlite/blob/master/src/os.h `PENDING_BYTE`; app/internal/data/inuse/.
+- **D-1076 Both sides changed a database: both stay, each as a whole.** The copy has the name of the database, and its
+  `-wal` that name with `-wal`. Why: SQLite finds a `-wal` only by the name of its database, so a copy of a `-wal`
+  alone, or one with the mark behind `-wal`, was rows that nobody could open. The copy is made right before the other
+  version takes the place: made before the download, it left an app without its database for as long as that took. Cost:
+  the rows of two copies are not put together; a person has to do that. Source: state.md §8, §8.3.
+- **D-1077 The folder of a database server stays on its device, where the files sync carries it.** Why: a server writes
+  many files that only fit together, and a copy of them while it runs is torn. Told by files that only a server makes,
+  never by the name of a folder, and never by files that git tracks: a repository can hold such a folder as test data,
+  and left out it would count as deleted elsewhere. Never the linked folder or one with a `.git`, so no project
+  vanishes. For Redis only `appendonlydir`, since its parent is often the project itself. `contract.IsDatabaseFolder` is
+  the rule of big files, which also names that parent. Cost: such a database does not come along to another computer;
+  `Syncer.Unsent` names the folder, so that nobody finds that out too late. Source: state.md §8.3; data-moves.md §11;
+  https://www.postgresql.org/docs/current/storage-file-layout.html;
+  https://redis.io/docs/latest/operate/oss_and_stack/management/persistence/.
+- **D-1078 Short-lived files of git and other tools in `.git` do not travel.** Four patterns: git's folder for objects
+  that are not checked yet, and three files of tools that live for a second. Why: each made a commit and a delete for
+  nothing. Not `objects/pack/.tmp-<pid>-pack-*`, git's working name for a pack that is done: when two of git's
+  background repacks run at once, or one is stopped, git goes on with the pack under that name and deletes the loose
+  objects that are in it. Cost: such a pack goes up twice, under both names, when a look falls between the two; its
+  content is stored once. Git's list of its packs (`multi-pack-index`) stays home for good: with a list that names a
+  pack which another device deleted, git says `bad object` for objects that are there. Cost: each git makes its own.
+  Source: state.md §12.1; https://github.com/git/git/blob/master/tmp-objdir.c;
+  https://github.com/git/git/blob/master/builtin/repack.c; app/internal/sync/ignore.go.
+
 ## 110. One switch for sessions of our own (2026-12-25)
 
 A session of our own is one that Lunafold starts and shows itself, as against an agent that a person runs in his own
@@ -8661,6 +8869,89 @@ measured there, but for the hub's rows an hour of work, which its tests count.
   Past Cloudflare's own limit nothing answers: nobody can be shut out then, and nobody can read. A new route that takes
   access away has to be put into the list. Extends D-1126. Source: files-api.md §3.3; router/src/control/http.ts `LATE`.
 
+## 116. A command on a Windows PC (2026-12-26)
+
+D-1140 to D-1145 carry section 104 over to Windows: jobs.md §4, §13 and §14, data.md §5. The hub, the tools and the page ask a
+device what it can do, never which system it has. Pages of Microsoft are named by their path below
+`https://learn.microsoft.com/`.
+
+- **D-1140 On a PC the keeper is the only thing that holds a job, and it is known by its number and its beginning.** It has a
+  console without a window, leaves the job object of whoever started it where it may, and keeps the command in a job object of
+  its own that ends with it. `alive` names the process and the moment in which it began. Both have to fit, and a process
+  that this user may not open is not the keeper. The keeper counts no time in which the PC sleeps, neither as quiet nor as time
+  to save. At a sign-out it goes before its command. On a full disk, where nobody can write `stop.json`, whoever stops the job
+  ends the keeper. Why: Windows has no session to leave and no lock whose holder it names; a number is given again, so after a
+  restart it can be that of a service, and a dead job would run for ever. A command without a keeper could be stopped by
+  nobody. The clock that Go reads goes on in a sleep, so after a night a program at work would look quiet and be let go, and one
+  that saves would be ended after a second. All programs have one level at a sign-out: a keeper that lived a moment longer than its
+  command would write down an end that was none. Cost: when the keeper is ended the command goes too, which macOS and Linux do
+  not do, and on a full disk it has no time to save. A command that deletes `alive` in its own job's folder is `lost`, since
+  nobody puts that back. Task Scheduler lets nothing leave its job object, so there the keeper stays in it. A daemon that an
+  agent in a job object of Lunafold's started, without a scheduled task, ends its commands with that agent. Source: jobs.md
+  §2.1, §4; D-428; `windows/win32/procthread/job-objects`, `windows/win32/procthread/process-creation-flags`,
+  `windows/win32/api/realtimeapiset/nf-realtimeapiset-queryunbiasedinterrupttime`,
+  `windows/win32/api/processthreadsapi/nf-processthreadsapi-setprocessshutdownparameters`;
+  https://codereview.chromium.org/1546313002.
+- **D-1141 The command goes to cmd.exe as one line, with the variables that a new terminal would have.** `cmd.exe /d /s /c`, no
+  PowerShell and no Git Bash. The environment comes from Windows at each start, without a shell or a profile. Several words are
+  quoted for the system of the target, and a word that no quotes make safe there is refused before anything is sent. A word with a
+  `/` behind its first letter gets quotes too. `.venv\Scripts` stands first in `Path`, there or not. Why: every PC has cmd.exe, and
+  it finds `.cmd` programs such as `npm` by itself. PowerShell comes in two versions with rules of their own. A `.cmd` reads its
+  line a second time, so no sign in front of a `%` or an `&` holds through both. The commands of cmd.exe itself take a `/` for a
+  switch without a space before it: `rd /s /q runs/s` would delete all of `runs`, and `mkdir data/raw` fails. A daemon that runs
+  for weeks does not have the Python that was installed today. Cost: an agent has to write for cmd.exe, which `machines` tells
+  it, and no command has two lines. PyTorch's packages on PyPI do not use a graphics card on Windows, and the same line says
+  that. Source: jobs.md §13.7, §14.1, §14.6;
+  `windows-server/administration/windows-commands/cmd`, `windows/win32/api/userenv/nf-userenv-createenvironmentblock`;
+  https://docs.python.org/3/library/sys.html (`sys.stdout`); https://bugs.python.org/msg265771;
+  https://docs.astral.sh/uv/guides/integration/pytorch/;
+  https://github.com/moxystudio/node-cross-spawn/blob/v7.0.6/lib/util/escape.js.
+- **D-1142 Stop is one Ctrl+C, a time to save, and then the end of all of it.** The keeper finds `stop.json` by itself, at the
+  latest a second later, sends Ctrl+C to the console that it shares with the command, and ends the job object after `graceMs`. A
+  running job and the way home of its results keep the PC awake on mains power by a power request, which is made anew after each
+  wake. A sign-out, a restart and a shutdown end a job, and it is `lost`. Why: Python and Node save at Ctrl+C, and Windows has no
+  other word that a console program hears. Ctrl+C can be switched off by whoever started the daemon, and that is inherited, so
+  the keeper switches it on. A power request belongs to a handle and not to a thread, and ends when a person puts the PC to
+  sleep. Cost: a program that catches Ctrl+C and goes on is ended after `graceMs`, and one without a console hears nothing
+  before that. A PC on battery sleeps, and the job stands still. Lunafold changes no setting of Windows: setup and `run` say
+  which one helps. Source: jobs.md §4, §8, §13.8; `windows/console/setconsolectrlhandler`,
+  `windows/console/generateconsolectrlevent`, `windows/win32/api/jobapi2/nf-jobapi2-terminatejobobject`,
+  `windows/win32/api/winbase/nf-winbase-powersetrequest`.
+- **D-1143 A command has the normal rights of the person who is signed in, or the PC takes none.** A daemon whose token has an
+  administrator's full rights says none of the four capabilities, and doctor says why. Where Windows makes no difference
+  between the two (UAC is off, or an ordinary user), the command has the rights of his own terminal. Nobody signed in: the
+  PC is not there. Why: `lunafold daemon start` in an administrator's terminal would else give each computer of the
+  workspace those rights, and no window ever asked. Cost: such a PC takes no commands until the daemon starts anew from its
+  task. A program that needs an administrator fails, or puts Windows' question on the PC's own screen. Source: jobs.md §13.1;
+  D-427; `windows/win32/api/winnt/ne-winnt-token_elevation_type`.
+- **D-1144 A PC keeps one copy of a big file, and opens what git ignores only for a job.** Before the command, after it, and
+  never while one runs in the project; one piece at a time, with the file closed in between. What git does not ignore syncs
+  as everywhere, but a file over `singleChunkMaxBytes` waits while a command runs in its project. Whether a program has a
+  file open is asked for one file, right before another version takes its place. Only the first look after a command says
+  what is gone, and a file that the command moved is known again by its ID and is a `move`. Of a version that comes only the
+  files travel that differ from those in place. A file that a device can never keep under its name is `refused` and ends a
+  start at once, on every system, and so does a link where a folder has to be. Why: many trainings save by a rename over the
+  last checkpoint. Windows refuses that while anybody has the old one open, however kindly, and the training dies. NTFS has
+  neither a clone nor a way to list who has a file open without a driver. What goes after that first look the person deleted
+  to make room, and his other computers keep theirs. A rename of a folder changes no file in it, so by their times alone all
+  of them would be gone. Without a second copy only the files in place can save a transfer, and one changed file is no reason
+  to fetch the other 100 GB of its folder again. Nobody writes through a link, and all bytes would come before the PC says
+  so. Cost: a file that changes on its way is sent again from the beginning; what git ignores and no job touched is not known
+  to the hub; a file older than the job that a command moves in from outside of all data stays on the PC; what a command
+  writes into an old file through a memory mapping goes out only once something moves the file's time, and a file that makes
+  way for another version is read once more for it; and a save that meets the reading of one piece can still fail, in a
+  project where the person trains by hand while results of the last job go home. Source: data.md §5.1, §5.2, §5.4, §5.7;
+  data-moves.md §5.4; state.md §8.1; D-421, D-424, D-433;
+  `windows/win32/api/winbase/nf-winbase-movefileexa`,
+  `openspecs/windows_protocols/ms-fsa/87f86c9b-6c2a-4803-84b7-131a74a434fa`.
+- **D-1145 A PC takes commands and big files.** D-863 switched it on without them, and jobs.md sent commands to Linux inside
+  Windows. Now a PC says `jobs`, `job_start`, `data` and `data_relay`, all or none, since without big files nobody could tell what is
+  missing there. The rest of D-863 stays: no forwarded port, no own copies, no npm tools of other computers, and no server on
+  the PC itself. Linux inside Windows is a computer of its own, as before. No server can fetch from a PC, so the PC says
+  `noReach`, and a file that only it has never ends a start on a server. Why: most desktops with a graphics card run
+  Windows. Cost: Lunafold installs no packages there (note `packages`), and what git ignores does not go from a PC to a
+  server. Source: jobs.md §13.1; data-moves.md §3.4, §8.1; D-863.
+
 ## 117. The databases of a project on a new computer (2026-12-26)
 
 A project that is "ready" without its database does not run. These rules say which database starts by itself on a
@@ -8745,3 +9036,108 @@ computer that joined, and which only gets a line.
   and nobody is asked at the usual ports of databases, since a developer's own run there. Cost: that Docker understands
   Lunafold's description is shown by one test alone, which a person starts by hand. Source: environment.md §11.7;
   config.md §3; docs/integration/harness.md; https://docs.docker.com/desktop/setup/install/mac-install/.
+
+## 118. Any graphics card (2026-12-26)
+
+D-1165 to D-1167: stream.md §7.6, jobs.md §14.1, power.md §1.2. The wire stays as it is.
+
+- **D-1165 A device names every graphics card that computes there, from NVIDIA, AMD or Intel.** The list of makers says
+  who is named, never who is not, so no virtual display gets in. For NVIDIA the driver's own tool decides; a name
+  without the maker, as older drivers write it, gets `NVIDIA` in front. For the two others the system's lists do: the
+  maker, the driver, and `hardwareCardMinBytes` where the memory is known. On Linux both need their own render node
+  below `/dev/dri`. An AMD card also needs `/dev/kfd` and its place in the kernel's list of what computes, as ROCm's
+  library asks: a node whose `properties` this process can read and whose `drm_render_minor` is that render node. AMD's
+  server cards have the class of a processing accelerator (`1200`) and count too. On Linux AMD's name is the driver's
+  `product_name`, else the line of libdrm's `amdgpu.ids` for the device and its revision, else the words in square
+  brackets of `pci.ids`; Intel's comes from `pci.ids`. The server image has both lists: Debian 13's `amdgpu.ids` is
+  older than the RX 9000 cards, its `pci.ids` is not. Lunafold installs nothing for a card on a person's computer, asks
+  nothing and warns of nothing. Why: an agent that reads of no card trains on the processor or takes the wrong machine,
+  and most Radeon and Arc cards have no `product_name`. `/dev/kfd` alone says that the driver is there: a container that
+  was given one of eight cards named eight, and a card that the kernel leaves out, such as one in a slot without PCIe
+  atomics, was named with all its memory. The kernel keeps a card from a container only by a device cgroup, which one
+  without root's rights does not have, so the render node is looked for too. Cost: an NVIDIA card with a broken driver
+  is not named. A built-in one to which the owner gave 3 GiB or more is. No file of Linux says the memory of an Intel
+  card, in no kernel from 6.8 to 7.4, so it is named without. An Intel card that a virtual machine puts on bus 0 is not
+  named, since the built-in one of its host arrives there in the same way. A name that is newer than the system's list
+  is `AMD graphics card` or `Intel graphics card`. Whether this user may open the card is not looked at: on Debian and
+  Ubuntu that takes the group `render`. A Radeon inside WSL2 is not named, since amdgpu is not there; the PC itself
+  names it. A processor whose graphics have less than 3 GiB of their own and share the rest, as AMD advises for a Ryzen
+  AI Max, is not named on Linux. A card that is unplugged stays in the list until the next start. Ends the last sentence
+  of D-610 about AMD's cards. Source: stream.md §7.6; https://docs.kernel.org/gpu/amdgpu/driver-misc.html;
+  `drivers/gpu/drm/amd/amdgpu/amdgpu_drv.c` (`pciidlist`), `drivers/gpu/drm/xe/xe_tile_sysfs.c` and
+  `drivers/gpu/drm/i915/i915_sysfs.c` of Linux 6.8 and 7.4; `drivers/gpu/drm/amd/amdkfd/kfd_topology.c` (`node_show`)
+  and `kfd_priv.h` (`kfd_devcgroup_check_permission`) of Linux 7.4;
+  https://github.com/ROCm/rocm-systems/blob/develop/projects/rocr-runtime/libhsakmt/src/linux/topology_dinfo.c
+  (`topology_dinfo_check_node_supported`); https://github.com/opencontainers/cgroups/blob/main/fs2/fs2.go (`Set`);
+  https://rocm.docs.amd.com/projects/install-on-linux/en/latest/install/prerequisites.html;
+  https://rocm.docs.amd.com/en/latest/how-to/system-optimization/strixhalo.html;
+  https://gitlab.freedesktop.org/mesa/drm/-/blob/main/data/amdgpu.ids; https://pci-ids.ucw.cz/.
+- **D-1166 One short name for a card, and an agent reads where CUDA does not run.** `contract.CardName` and its twin in
+  the web app make the name, and both are tested with `contracts/card-names.json`. The tool's line has each different
+  card once, with its number and its memory: the most memory first, one whose memory nobody knows last. Two of one name
+  with another memory are different cards. The name always stands in quotes there: the machine says it, and no pattern
+  tells a card's name from an order to the agent. Where the first card is from AMD or Intel, one sentence on every
+  system says that CUDA does not run on it, which build of PyTorch does, and that its install and its check go in front
+  of a training, so that the project's own packages stay as they are on every machine. Behind a failed command the
+  sentence about a card stands only when the output names CUDA, PyTorch or NVIDIA. For a training the instructions ask
+  for the strongest card that the project's packages can use: the strongest one of all can be one without CUDA. Nothing
+  is refused: the agent decides. Why: three places had three rules, and `Intel(R) Arc(TM) B580 Graphics` fills a phone's
+  line. PyTorch's usual package trains on the processor of such a machine and says nothing. AMD's build answers under
+  the name `torch.cuda`, Intel's under `torch.xpu`. Cost: one more line for these machines. `lunafold machines` and the
+  app's lists have room for the first card alone; a machine's own page names all. Source: jobs.md §14.1;
+  https://docs.pytorch.org/docs/2.16/notes/hip.html; https://docs.pytorch.org/docs/2.16/notes/get_start_xpu.html;
+  https://rocm.docs.amd.com/projects/radeon-ryzen/en/latest/docs/install/installrad/windows/install-pytorch.html.
+- **D-1167 On Windows the display kernel says what a card is, and not the registry.** `D3DKMTEnumAdapters2` and
+  `D3DKMTQueryAdapterInfo` of gdi32.dll give every graphics adapter with its kind, its maker, its name and its own
+  memory in 64 bits. Nothing starts for it, and Lunafold talks to Windows alone. Why: Microsoft's page has one value for
+  the memory in the registry, of 32 bits. The one of 64 bits, `HardwareInformation.qwMemorySize`, stands on no page of
+  Microsoft's, and Intel's driver for an Arc A770 with 16 GB did not write it: there the other one said a little less
+  than 2 GB. Cards that were taken out stay in the registry too. Cost: six structures are written out in Go, since
+  `golang.org/x/sys` has none of them. An adapter that does not say its kind, its maker or its memory is not named; one
+  without a name is `AMD graphics card` or `Intel graphics card`. Microsoft's page does not say whether a card that is
+  switched off is still in the list, and nobody has tried it. Source: stream.md §7.6;
+  https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/d3dkmthk/nf-d3dkmthk-d3dkmtenumadapters2;
+  https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/d3dkmthk/ns-d3dkmthk-_d3dkmt_segmentsizeinfo;
+  https://learn.microsoft.com/en-us/windows-hardware/drivers/display/registering-hardware-information;
+  https://github.com/oshi/oshi/issues/2907.
+
+## 120. What the joined parts showed (2026-12-28)
+
+- **D-1171 On Linux the folder of a repository is also known by its birth time.** A look notes when that folder and its
+  `.git` were made. Another time at the same inode is another folder, and the router hears of it (state.md §4.1). Why:
+  ext4 gives the inode of a deleted folder to the next one, often at once. A project that was deleted and cloned again
+  there counted as the one before, and the entries of its worktrees stayed at the router: they came back into the new
+  clone's `.git` on every computer. GitHub's Linux machines showed it; a Mac never gives an inode twice, and a part of a
+  file's number on NTFS counts how often it was given. Cost: one `statx` for each repository in a look. Where the disk
+  tells no birth time, and for every folder that is no repository, the inode alone decides, as before. Source: state.md
+  §4.1; app/internal/sync/moved.go; https://man7.org/linux/man-pages/man2/statx.2.html.
+- **D-1172 On a Windows PC the package of npm's Codex says the version.** Where only npm's `codex.cmd` is on the `Path`,
+  the `version` in `node_modules/@openai/codex/package.json` beside it counts as the answer of the program. Why: nobody
+  starts a `.cmd` (D-866), so a Codex from npm counted as none. An old one was then not seen beside an app that locks,
+  and its open session could have got the version of another computer; and nobody told the person to update it. Cost: a
+  `.cmd` of another program, such as a version manager's, has no such package and counts as no Codex, as before. Source:
+  agents.md §8.5; app/internal/agents/codex/where.go; https://docs.npmjs.com/cli/v11/configuring-npm/folders.
+- **D-1173 A server gives up a line of a pack that nobody can get from it.** A file of a data folder that git has by now,
+  or that a rule leaves out, is not in the server's next version either, although only a computer or the origin deletes
+  files (D-485). Where the server made the current version itself, it says one without the line after `dataSettleMs`. A
+  device where such a file is still a line answers `invalid_state` and tries again later. Why: the server kept the line,
+  and it refuses to give the file to anybody (D-1164). So no device could take its version. The computer that had said a
+  version without the line was told that there is a newer one, which it could not take either. From then on nothing of
+  that folder came home: one `git add` of one file there while a training wrote its results was enough. A story of
+  random steps found it. Cost: one more version of the folder. A device that hears of the version before it hears of the
+  file or the rule asks once more, after `dataRetryMs` at the earliest. A file that a rule leaves out stays on the
+  server beside the others until somebody removes it there. Source: data.md §2.1, §4.3; app/internal/data/look.go,
+  app/internal/data/disk/place.go.
+- **D-1174 A laptop saves the owner's rules before it puts their file aside.** When the owner's version of a rule file
+  becomes a conflict copy, or gives way to that of another laptop or to an older one under a lock, its lines are saved as
+  the own copy first, with a review. A program that was saving the file goes on in the conflict copy, so that counts for
+  a while too. Each request with contents asks the rules as they are on the disk then, also when it is sent again, and a
+  file that stays here by now takes none of the others with it. Why: the own copy was made when the other version came.
+  The file was gone by then, and the lines came from the last look, or, after a restart, from nowhere, which counted as
+  no rules. So a file that the owner had just left out went to the router: once in about 60 runs of a test on a busy
+  computer, and always after a restart in that moment. Nine other ways led there, and each has its test. Cost: the state
+  is written once more for each rule file that is put aside, which a computer notices that joins with hundreds of
+  different ones. After a lock kept a change of the rules back there is a review of the owner's own older version, and
+  until the other version comes a review can say that this laptop deleted the file. A folder with an own copy in it that
+  Lunafold puts aside as a whole takes no rules along, as before. Source: state.md §10.1; app/internal/sync/apply.go,
+  root.go, blobput.go.

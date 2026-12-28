@@ -309,7 +309,7 @@ func TestPiecesOfAnInstall(t *testing.T) {
 				control := s.at("var/lib/lunafold/lunafold-machine/control") + ":/run/lunafold-host"
 				yaml := s.read("install/compose.yaml")
 				for _, part := range []string{
-					"      - lunafold-users:/Users\n      - " + control + "\n    stop_grace_period: 30s\n",
+					"      - lunafold-users:/Users\n      - lunafold-work:/work\n      - " + control + "\n    stop_grace_period: 30s\n",
 					"      core: 0\n    devices:\n      - nvidia.com/gpu=all\n      - /dev/dri\n    runtime: nvidia\n    shm_size: 8589934592\n    cap_add:\n      - SYS_ADMIN\n" +
 						"    security_opt:\n      - apparmor=unconfined\n      - seccomp=/etc/lunafold/seccomp-lunafold-machine.json\n    logging:\n",
 				} {

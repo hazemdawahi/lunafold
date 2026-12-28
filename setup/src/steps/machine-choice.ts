@@ -3,12 +3,21 @@ import { type Ctx, persist, sessionsOn } from "../context.ts";
 import { SetupError } from "../errors.ts";
 import { validateSshHost } from "../io/tools.ts";
 import { apiKeyProblem } from "../lib/remote-script.ts";
+import { knownServers } from "../lib/which-server.ts";
 import type { MachineChoice } from "../state.ts";
 import { machineName, need, serverName } from "./common.ts";
 
 /** `init` installs a server only while it makes the hub: later `add` does. Asked before the first step (machine.md §6.7). */
 export function serverComesByAdd({ opts, state }: Ctx): void {
-  if (state.bootstrap === undefined || state.machine?.provider !== "none" || opts.machine !== "own") return;
+  const { machine, own } = state;
+  if (machine?.provider === "own" && state.done.machineSecrets !== undefined && !opts.recover && opts.ownHost !== undefined && opts.ownHost !== own?.host) {
+    throw new SetupError(
+      "server_by_add",
+      `This computer updates ${own?.host ?? machine.name}, and \`--own-host\` does not change that.`,
+      `for ${opts.ownHost}: \`npx lunafold add ${opts.ownHost}\``,
+    );
+  }
+  if (state.bootstrap === undefined || machine?.provider !== "none" || opts.machine !== "own") return;
   throw new SetupError(
     "hub_without_server",
     "Your hub was made without a server.",
@@ -41,8 +50,6 @@ export async function machineChoice(ctx: Ctx): Promise<void> {
   if (before !== provider) state.machine = { provider, name: provider === "none" ? "No machine" : machineName(provider) };
   // A recovery installs an own server again.
   if (provider === "own" && (opts.recover || state.done.machineSecrets === undefined)) {
-    // One that the owner names is his word, whatever the hub has of the one before (auth.md §6).
-    if (opts.ownHost !== undefined || opts.ownOneLiner) delete state.own?.deviceId;
     const mode =
       opts.ownOneLiner ? "oneliner" : opts.ownHost !== undefined ? "ssh" : state.own?.mode ??
       // A server that this computer never saw: its owner knows where it is, and pastes the line there.
@@ -70,7 +77,14 @@ export async function machineChoice(ctx: Ctx): Promise<void> {
         delete state.credential;
       }
     }
-    state.own = { ...state.own, mode, ...(host !== undefined ? { host } : {}) };
+    if (host !== state.own?.host || opts.ownOneLiner) {
+      // Another address is another server until an id says something else, and the one before stays known (auth.md §6).
+      const known = knownServers(state);
+      if (known.length > 0) state.servers = known;
+      state.own = { ...state.own, mode, deviceId: known.find((s) => s.host === host)?.deviceId, host };
+      delete state.machine?.bySetup;
+    }
+    state.own = { ...state.own, mode };
   }
   await persist(ctx);
 }

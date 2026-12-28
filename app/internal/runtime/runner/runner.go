@@ -306,6 +306,7 @@ func (r *runner) stoppedBy(err error) error {
 		return copiedError{of: st.Copied.DeviceName, code: *st.Copied.EnrollmentCode}
 	}
 	if r.tok.isGone() {
+		r.commands.stopping() // nothing begins here any more, and what waits would keep every update away (machine.md §6.3)
 		return fmt.Errorf("%w: %v", ErrGone, err)
 	}
 	return fmt.Errorf("%w: %v", ErrStopped, err)

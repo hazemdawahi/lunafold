@@ -1,6 +1,7 @@
 #!/bin/sh
 # Docker with one container of Lunafold's (container/) and the short ones that the pieces make (containers/). The image
-# has the pieces of image/host, and its lunafold says what image/facts holds.
+# has the pieces of image/host, and its lunafold says what image/facts holds. With the file "job" a job runs in the
+# container, and state/starts has the notes of jobs.md §13.3.
 t=${0%/bin/*}
 . "$t/bin/count"
 who=''
@@ -39,10 +40,17 @@ case $1 in
   container)
     [ -d "$t/container" ] || fail "Error response from daemon: No such container"
     case $4 in
+      '{{.State.Status}}') cat "$t/status" 2> /dev/null || echo running ;;
+      '{{.State.Status}} {{.Config.Image}}'*)
+        printf '%s ' "$(cat "$t/status" 2> /dev/null || echo running)"
+        cat "$t/container/image" "$t/container/env"
+        sed -n -e 's/^--volume=/volume /p' -e 's/^      - \(\/.*\)/volume \1/p' "$t/container/made"
+        ;;
       *'index .Config.Labels'*) sed -n 's/^com.docker.compose.project=//p' "$t/container/labels" ;;
       *Labels*) cat "$t/container/labels" ;;
       *Env*) cat "$t/container/env" ;;
       *Image*) cat "$t/container/image" ;;
+      *Destination*) sed -n 's/^\( *- \)*[a-z-]*:\(\/[A-Za-z/]*\)$/\2/p' "$t/container/made" ;;
     esac
     ;;
   run)
@@ -74,6 +82,12 @@ case $1 in
   cp)
     [ -d "$t/image/host" ] || fail "Error response from daemon: Could not find the file /opt/lunafold/host in container ${2%%:*}"
     cp -RPp "$t/image/host" "$3"
+    ;;
+  exec)
+    [ "$3 $4" = 'sh -c' ] && [ ! -e "$t/status" ] || exit 1
+    pgrep() { [ -e "$t/job" ]; }
+    eval "$(printf '%s' "$5" | sed "s|/data/state/|$t/state/|")"
+    exit
     ;;
   ps) ls "$t/containers" 2> /dev/null ;;
   rm)

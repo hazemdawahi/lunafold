@@ -60,6 +60,17 @@ func (s *Syncer) Conflicts(ns string) []contract.FlushConflict {
 // keepRule names a reason to leave the local entry as it is, it warns unsafe_path {path, rule} and
 // returns a keepLocalError: a remote change at p is then not materialized (full rescans retry it).
 func (e *engine) conflictCopyLocal(p string) (string, error) {
+	if e.laptop() && isRuleFile(p) {
+		return e.setAside(p, e.ownRuleLeaves)
+	}
+	return e.setAside(p, nil)
+}
+
+// setAside is conflictCopyLocal. leaves, if any, runs right before the rename of p to its copy, which an error of it prevents.
+func (e *engine) setAside(p string, leaves func(p, cp string) error) (string, error) {
+	if cp, done, err := e.copySet(p); done {
+		return cp, err
+	}
 	rule, err := e.keepRule(p)
 	if err != nil {
 		return "", err
@@ -77,8 +88,23 @@ func (e *engine) conflictCopyLocal(p string) (string, error) {
 		return st.Kind != kindNone
 	}
 	cp := conflictPath(p, e.deviceName(), at, taken)
+	own, kept := e.meta.OwnRules[p]
+	if leaves != nil {
+		if err := leaves(p, cp); err != nil {
+			return "", err
+		}
+	}
 	if err := e.fs.rename(e.localPath(p), e.localPath(cp)); err != nil {
+		if leaves != nil && kept {
+			e.setOwnRule(p, own)
+		} else if leaves != nil { // the file is still there, and says it itself
+			delete(e.meta.OwnRules, p)
+			e.metaDirty = true
+		}
 		return "", err
+	}
+	if _, waits := e.meta.Reviews[p]; leaves != nil && !waits { // until another version is there (afterApply)
+		e.addReview(applyItem{path: p, op: contract.OpDelete, writer: e.deviceID()}, reviewRules)
 	}
 	e.noteConflictCopy(cp, p)
 	e.paid(p)

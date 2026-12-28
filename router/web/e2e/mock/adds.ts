@@ -1,7 +1,8 @@
 import { randomBytes } from "node:crypto";
-import type { Device, ServerAdd } from "../../src/contract.ts";
+import { D, type Device, type ServerAdd } from "../../src/contract.ts";
 import { requireStepUp } from "./auth.ts";
 import { later } from "./clock.ts";
+import { ownServers } from "./power.ts";
 import type { State, WebSessionRec } from "./state.ts";
 import { currentStatus } from "./status.ts";
 import { fail, noContent, ok, ulid, type ApiReq, type Out } from "./util.ts";
@@ -18,14 +19,20 @@ const addsOf = (st: State): ServerAdd[] => (st.status.adds ??= []);
 const tell = (st: State, viewers: Viewers) => viewers.statusChanged(currentStatus(st));
 const drop = (st: State, a: ServerAdd) => void (st.status.adds = addsOf(st).filter((x) => x !== a));
 
-/** The token of a new server: it is a device from now on, and takes the hub's one place. */
+/** A hub takes so many servers of the owner's own, one after the other or at once. */
+const full = (st: State) => ownServers(st).length >= D.machinesMax;
+const connects = (st: State) => void (st.status.connects = full(st) ? ["computer"] : ["computer", "server", "line"]);
+
+/** The token of a new server: it is a device from now on, and `status.machine` stays the one that came first. */
 function comesIn(st: State, a: ServerAdd): void {
   const like = st.devices[0]!;
   const device = { ...like, deviceId: `dev_${ulid(1)}`, kind: "machine", name: a.name!, primary: false, lastSeenAt: null, presence: "offline", hardware: undefined, agents: [], addedVia: a.via, ...(a.by ? { addedBy: a.by } : {}) } as Device;
   st.devices.push(device);
   a.deviceId = device.deviceId;
-  Object.assign(st.status.machine, { provider: "own", state: "offline", deviceId: device.deviceId, alwaysOn: true, startedAt: null });
-  st.status.connects = ["computer"];
+  const is = { provider: "own", state: "offline", deviceId: device.deviceId, alwaysOn: true, startedAt: null } as const;
+  if (ownServers(st).length === 0) Object.assign(st.status.machine, is);
+  else (st.moreServers ??= []).push({ ...is, size: null, region: null, image: null, claudeCodeVersion: null, lastError: null, retry: null });
+  connects(st);
 }
 
 export function addsRoutes(st: State, r: ApiReq, ws: WebSessionRec | null, viewers: Viewers): Out | null {
@@ -33,8 +40,7 @@ export function addsRoutes(st: State, r: ApiReq, ws: WebSessionRec | null, viewe
   if (r.method === "POST" && r.path === "/v1/enrollment-codes") {
     if (body.for !== "new" || body.via !== "line") fail(403, "forbidden");
     requireStepUp(ws);
-    const server = st.devices.find((d) => d.kind === "machine");
-    if (server) fail(409, "already_exists", { name: server.name });
+    if (full(st)) fail(409, "invalid_state", { state: "too_many", limit: D.machinesMax });
     if (!st.status.connects?.includes("line")) fail(409, "invalid_state", { state: "no_line" });
     const now = Date.now();
     const code = `lfe_${randomBytes(32).toString("base64url")}`;
@@ -73,15 +79,18 @@ export function addsRoutes(st: State, r: ApiReq, ws: WebSessionRec | null, viewe
 /**
  * What happens away from the page. `none`: a hub without a server, that says of itself `connects`. `asks`: a server uses the
  * newest line, and shows `word`. `ssh`: a computer adds `name` at `address`. `in`: that one has its token. `stopped`: the
- * newest add stopped. `ended`: the newest add is over and gone. `hello`: the server is there.
+ * newest add stopped. `ended`: the newest add is over and gone. `hello`: the server is there. With a `name`, the last four
+ * are about the add of that name.
  */
 export function newServer(st: State, viewers: Viewers, body: Record<string, unknown>): unknown {
   const now = Date.now();
   const newest = addsOf(st)[0];
+  const meant = addsOf(st).find((a) => a.name === body.name) ?? newest;
   switch (body.does) {
     case "none":
       st.devices = st.devices.filter((d) => d.kind !== "machine");
       Object.assign(st.status.machine, { provider: "none", state: "not_configured", deviceId: null, size: null, startedAt: null });
+      delete st.moreServers;
       st.status.connects = (body.connects as string[] | undefined) ?? ["computer", "server", "line"];
       st.status.adds = [];
       break;
@@ -96,20 +105,20 @@ export function newServer(st: State, viewers: Viewers, body: Record<string, unkn
       addsOf(st).unshift({ addId: `add_${ulid(1)}`, via: "ssh", state: "waiting", name: String(body.name ?? "fsn1"), address: String(body.address ?? "root@203.0.113.7"), by: st.devices.find((d) => d.kind === "laptop")!.deviceId, createdAt: now, expiresAt: now + HOUR_MS });
       break;
     case "in":
-      comesIn(st, newest!);
+      comesIn(st, meant!);
       break;
     case "stopped":
-      newest!.state = "stopped";
-      delete newest!.word;
+      meant!.state = "stopped";
+      delete meant!.word;
       break;
     case "ended":
-      drop(st, newest!);
+      drop(st, meant!);
       break;
     case "hello": {
-      const server = st.devices.find((d) => d.kind === "machine")!;
+      const server = st.devices.find((d) => d.deviceId === meant!.deviceId)!;
       Object.assign(server, { lastSeenAt: now, presence: "online" });
-      Object.assign(st.status.machine, { state: "ready", startedAt: now });
-      st.status.adds = [];
+      Object.assign(ownServers(st).find((m) => m.deviceId === server.deviceId)!, { state: "ready", startedAt: now });
+      drop(st, meant!);
       break;
     }
     default:

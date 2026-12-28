@@ -27,6 +27,16 @@ type DataTree struct {
 	empty bool
 	// over are the folders that the last walk found at the path of a data file, where the file sync has them.
 	over map[string]bool
+
+	// May and Moved are what a look on a Windows PC says to a walk (data.md §5.2). nil: everything may be opened, at any time.
+	//
+	// May reports whether a file or a folder may be opened now; ignored: git ignores it. Not ok: the walk gives one Unknown entry for
+	// path and opens nothing at or below it. A file that the disk last changed before since, in nanoseconds since 1970, is Unknown
+	// too, unless it Moved.
+	May func(path string, ignored bool) (since int64, ok bool)
+	// Moved reports whether this very file, by its ID, size and time, was at another path: a program that moves a folder changes no
+	// file in it.
+	Moved func(path string, st contract.DataStat) bool
 }
 
 // DataTreeOptions say where a space's folder is and how its paths compare.
@@ -158,9 +168,152 @@ func (t *DataTree) Walk(ctx context.Context, known func(path string) bool, fn fu
 	}
 	w := t.walk(ctx, known, fn)
 	t.over = map[string]bool{}
+	if _, ok, err := w.may(dataDir{}, false); !ok {
+		return err
+	}
 	err := w.dir(dataDir{opens: true, frame: &frame{fold: t.fold}})
 	t.indexes = w.indexes
 	return err
+}
+
+// may asks DataTree.May about an entry. When nobody may open it, fn hears that it is unknown.
+func (w *dataWalk) may(c dataDir, ignored bool) (since int64, ok bool, err error) {
+	if w.t.May == nil {
+		return 0, true, nil
+	}
+	if since, ok = w.t.May(c.nfc, ignored); !ok {
+		err = w.fn(DataEntry{Path: c.path(), Unknown: true})
+	}
+	return since, ok, err
+}
+
+// moved asks DataTree.Moved about a file, by what its folder says of it.
+func (w *dataWalk) moved(c dataDir, st localStat) bool {
+	return w.t.Moved != nil && w.t.Moved(c.path(), contract.DataStat{Size: st.Size, MtimeNs: st.MtimeNs, Ino: st.Ino, Mounted: st.Dev != w.t.dev})
+}
+
+// names lists the folder open as fd. With DataTree.May folders are those of them that are one, by the list alone: on Windows to
+// ask an entry what it is is to open it.
+func (w *dataWalk) names(fd dirHandle) (names []string, folders map[string]bool, err error) {
+	if w.t.May == nil {
+		names, err = readDirNames(fd)
+		return names, nil, err
+	}
+	f, err := openList(fd)
+	if err != nil {
+		return nil, nil, err
+	}
+	defer f.Close()
+	list, err := f.ReadDir(-1)
+	if err == nil && len(list) == 0 {
+		err = reallyEmpty(fd)
+	}
+	folders = map[string]bool{}
+	for _, e := range list {
+		names = append(names, e.Name())
+		folders[e.Name()] = e.IsDir()
+	}
+	return names, folders, err
+}
+
+// dataKid is an entry of a folder, with what is wanted of it (WalkIn).
+type dataKid struct {
+	name, order string
+	st          localStat
+	to          *way
+}
+
+// kids are the files and folders among these names of folder d, open as fd, that may be opened, and that to leads to; nil: all.
+func (w *dataWalk) kids(d dataDir, fd dirHandle, names []string, folders map[string]bool, to *way) ([]dataKid, error) {
+	kids := make([]dataKid, 0, len(names))
+	for _, n := range names {
+		k := dataKid{name: n, order: n}
+		if to != nil {
+			if k.to = to.to[w.t.Key(n)]; k.to == nil {
+				continue
+			}
+		}
+		c := d.below(n)
+		since := int64(0)
+		if w.t.May != nil {
+			var ok bool
+			var err error
+			if since, ok, err = w.may(c, d.ignored || w.ignores(d.frame, c.nfc, folders[n])); err != nil {
+				return nil, err
+			} else if !ok {
+				continue
+			}
+		}
+		st, err := w.t.fs.statIn(fd, c.name)
+		switch k.st = st; {
+		case err != nil:
+		case st.Kind == kindFile && st.CtimeNs < since && !w.moved(c, st):
+			if err := w.fn(DataEntry{Path: c.path(), Unknown: true}); err != nil {
+				return nil, err
+			}
+		case st.Kind == kindFile:
+			kids = append(kids, k)
+		case st.Kind == kindDir:
+			k.order = n + "/" // so files come in the byte order of their whole paths
+			kids = append(kids, k)
+		}
+	}
+	slices.SortFunc(kids, func(a, b dataKid) int { return strings.Compare(a.order, b.order) })
+	return kids, nil
+}
+
+// ignores reports whether git ignores the entry p of a folder with frame f, whatever else leaves it out.
+func (w *dataWalk) ignores(f *frame, p string, dir bool) bool {
+	git := *f
+	git.lunafold, git.lunafoldKey, git.lunafoldDiff = nil, nil, nil
+	d := w.rules.decide(&git, p, dir)
+	return d.reason == "gitignore" || d.earlier
+}
+
+// Ignored reports which of these paths git ignores, whatever is there. It opens no folder that git ignores.
+func (t *DataTree) Ignored(ctx context.Context, paths []string) (map[string]bool, error) {
+	r := &OwnRules{w: t.walk(ctx, nil, nil)}
+	type level struct {
+		ownDir
+		ignored bool
+	}
+	dirs := map[string]level{}
+	var at func(dir string) (level, error)
+	at = func(dir string) (level, error) {
+		l, ok := dirs[dir]
+		if ok {
+			return l, nil
+		}
+		l.dataDir = dataDir{opens: true, frame: &frame{fold: t.fold}}
+		if dir != "" {
+			up, err := at(parentOf(dir))
+			if err != nil {
+				return l, err
+			}
+			l.dataDir = up.below(baseOf(dir))
+			l.ignored = up.ignored || r.w.ignores(up.frame, dir, true)
+		}
+		if !l.ignored {
+			if err := r.enter(&l.ownDir); err != nil {
+				return l, err
+			}
+		}
+		dirs[dir] = l
+		return l, nil
+	}
+	out := map[string]bool{}
+	for _, name := range paths {
+		p := nfc(name)
+		up, err := at(parentOf(p))
+		if err == nil {
+			err = ctx.Err()
+		}
+		if err != nil {
+			return nil, err
+		}
+		out[name] = up.ignored || r.w.ignores(up.frame, p, false)
+	}
+	return out, nil
 }
 
 // walk prepares a walk, which compares names as the disk does now.
@@ -266,9 +419,10 @@ const gitattributesName = ".gitattributes"
 func (w *dataWalk) dir(d dataDir) error {
 	fd, err := w.t.fs.openDir(d.name, false)
 	var names []string
+	var folders map[string]bool
 	if err == nil {
 		defer closeDir(fd)
-		names, err = readDirNames(fd)
+		names, folders, err = w.names(fd)
 	}
 	if err != nil {
 		var up *unsafePathError
@@ -293,22 +447,10 @@ func (w *dataWalk) dir(d dataDir) error {
 		w.t.over[d.nfc] = true
 	}
 
-	type kid struct {
-		name, order string
-		st          localStat
+	kids, err := w.kids(d, fd, names, folders, nil)
+	if err != nil {
+		return err
 	}
-	kids := make([]kid, 0, len(names))
-	for _, n := range names {
-		st, err := statAt(fd, n)
-		switch {
-		case err != nil:
-		case st.Kind == kindFile:
-			kids = append(kids, kid{n, n, st})
-		case st.Kind == kindDir:
-			kids = append(kids, kid{n, n + "/", st}) // so files come in the byte order of their whole paths
-		}
-	}
-	slices.SortFunc(kids, func(a, b kid) int { return strings.Compare(a.order, b.order) })
 	for _, k := range kids {
 		if err := w.ctx.Err(); err != nil {
 			return err

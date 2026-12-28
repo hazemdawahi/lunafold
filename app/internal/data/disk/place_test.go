@@ -1,5 +1,3 @@
-//go:build darwin || linux
-
 package disk
 
 import (
@@ -9,6 +7,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -122,7 +121,7 @@ func TestPlacePutsNothingBackWhereADeleteCounts(t *testing.T) {
 	must(t, os.Remove(d.abs("data/a")))
 	src.write("data/b", []byte("b2"))
 	d.get(src, src.settle("data", 2, "data/a", "data/b"))
-	if d.read("data/b") != "b2" || d.read("data/a") != "(no such file or directory)" {
+	if d.read("data/b") != "b2" || d.read("data/a") != gone {
 		t.Errorf("a is %q, b is %q", d.read("data/a"), d.read("data/b"))
 	}
 }
@@ -180,6 +179,11 @@ func TestAFileInAPackAndAlone(t *testing.T) {
 	}
 	later := newDevice(t, "mac-b", machine, 0)
 	later.get(src, pack)
+	giver := src
+	if onPC { // where a file is there once: src cannot give the pack any more when the other file took the place of its x
+		giver = newDevice(t, "mac-d", machine, 0)
+		giver.get(src, pack)
+	}
 	for _, d := range []*device{later, src} {
 		d.get(other, alone)
 		copies := map[*device]int{src: 1}[d]
@@ -193,7 +197,11 @@ func TestAFileInAPackAndAlone(t *testing.T) {
 
 	// Both come to a device at once, as for a folder that appears whole.
 	last := newDevice(t, "mac-b", machine, 0)
-	for from, set := range map[*device]contract.DataSet{src: pack, other: alone} {
+	if onPC {
+		_, err := last.pull(src, pack, -1)
+		wantCode(t, err, contract.CodeConflict)
+	}
+	for from, set := range map[*device]contract.DataSet{giver: pack, other: alone} {
 		if _, err := last.pull(from, set, -1); err != nil {
 			t.Fatal(err)
 		}
@@ -205,30 +213,31 @@ func TestAFileInAPackAndAlone(t *testing.T) {
 }
 
 // update is a step with something of everything: files that come, go, change, are in the way and leave the pack for a data set of
-// their own. It returns the version before, and the versions to place.
-func update(src *device) (before contract.DataSet, sets []contract.DataSet) {
+// their own. It returns the version before, a device that still has it, and the versions to place.
+func update(src *device) (was *device, before contract.DataSet, sets []contract.DataSet) {
 	for i, n := range []string{"a", "b", "c", "grows", "sub/x", "sub/y"} {
 		src.write("data/"+n, noise(uint64(i), 50+i))
 	}
 	before = src.settle("data", 1, "data/a", "data/b", "data/c", "data/grows", "data/sub/x", "data/sub/y")
-	must(src.t, src.s.Past(ctx, before, false)) // a source for later
+	was = newDevice(src.t, "lap-w", laptop, 0)
+	was.get(src, before)
 	src.write("data/a", noise(20, 70))
 	src.write("data/grows", noise(21, 2*mib))
 	src.write("data/new/z", noise(22, 80))
 	src.write("data/there", noise(23, 90))
 	src.write("data/twin", noise(23, 90))
 	must(src.t, os.RemoveAll(src.abs("data/sub")))
-	return before, []contract.DataSet{src.settle("data/grows", 1), src.settle("data", 2, "data/a", "data/b", "data/c", "data/new/z", "data/there", "data/twin")}
+	return was, before, []contract.DataSet{src.settle("data/grows", 1), src.settle("data", 2, "data/a", "data/b", "data/c", "data/new/z", "data/there", "data/twin")}
 }
 
 // Stopped at each of its changes and run again, a transfer with its step ends in the same space, records and trash.
 func TestACrashAtEveryChangeEndsTheSame(t *testing.T) {
 	eachMode(t, func(t *testing.T, by keeping) {
 		src := newDevice(t, "lap-a", laptop, 0)
-		before, sets := update(src)
+		was, before, sets := update(src)
 		run := func(t *testing.T, stop int) (d *device, at string, changes int) {
 			d = newDevice(t, "mac-b", machine, by)
-			d.get(src, before)
+			d.get(was, before)
 			d.overwrite("data/there", []byte("made here"))
 			d.overwrite("data/c", []byte("made here"))
 			d.s.before = func(op, what string) error {
@@ -289,6 +298,7 @@ func TestDeleteMoveAndDrop(t *testing.T) {
 	at := v
 	at.Path = "datasets/one"
 	src.rec.sets[at.Path] = at
+	must(t, os.CopyFS(src.abs(at.Path), os.DirFS(src.abs("data")))) // a source without a second copy reads what is in place
 	eachMode(t, func(t *testing.T, by keeping) {
 		type result struct {
 			tree, known, bin map[string]string
@@ -389,6 +399,7 @@ func TestDeleteMoveAndDrop(t *testing.T) {
 // A copy that is in use changes in no way, also when nobody knows. On a machine a program in the project is enough; on a laptop it
 // has a file of the data set open.
 func TestInUseNothingMoves(t *testing.T) {
+	notOnPC(t, "list of what is open: TestAPCAsksForTheFilesThatChange has its question")
 	src := newDevice(t, "lap-a", laptop, 0)
 	src.write("proj/data/a", []byte("a"))
 	src.write("proj/data/big.pt", noise(1, 2*mib))
@@ -454,15 +465,15 @@ func TestNothingIsWrittenOutside(t *testing.T) {
 		prepare func(d *device)
 		code    contract.ErrorCode
 	}{
-		"the folder is a symlink": {func(d *device) { must(t, os.Symlink(outside, d.abs("data"))) }, contract.CodeParentNotDir},
+		"the folder is a symlink": {func(d *device) { symlink(t, outside, d.abs("data")) }, contract.CodeParentNotDir},
 		"a folder in it is a symlink": {func(d *device) {
 			must(t, os.Mkdir(d.abs("data"), 0o755))
-			must(t, os.Symlink(outside, d.abs("data/sub")))
+			symlink(t, outside, d.abs("data/sub"))
 		}, contract.CodeParentNotDir},
 		"a file is a folder here": {func(d *device) { must(t, os.MkdirAll(d.abs("data/a/x"), 0o755)) }, contract.CodeConflict},
 		"a file is a symlink here": {func(d *device) {
 			must(t, os.Mkdir(d.abs("data"), 0o755))
-			must(t, os.Symlink("/etc/passwd", d.abs("data/a")))
+			symlink(t, "/etc/passwd", d.abs("data/a"))
 		}, contract.CodeConflict},
 		"a folder is a file here":   {func(d *device) { d.write("data", []byte("x")) }, contract.CodeParentNotDir},
 		"the space is not here now": {func(d *device) { must(t, os.Rename(d.root, d.root+"-away")) }, contract.CodeUnavailable},
@@ -549,29 +560,44 @@ func TestNamesThatFold(t *testing.T) {
 			src.write("x", []byte(text))
 			_, _, err := src.s.Keep(ctx, spaceID, "x")
 			must(t, err)
+			if onPC { // it kept nothing, and its own disk cannot have the files side by side
+				must(t, os.WriteFile(src.folder().shelf(contentIDOf([]byte(text))), []byte(text), 0o600))
+			}
 		}
 		src.rec.sets["data"] = set
 		return set
+	}
+	// refused says why the disk cannot hold v. That is said before a byte comes, with the file, and once more at placing, since
+	// programs go on in between.
+	refused := func(v contract.DataSet) error {
+		t.Helper()
+		came, err := d.pull(src, v, -1)
+		var why *contract.Error
+		if !errors.As(err, &why) || len(came) != 0 || why.Details["path"] == nil {
+			t.Errorf("came %v, %v; want a refusal with the file, and no byte", came, err)
+		}
+		d.folder().folds = false // as if the names were no trouble then
+		_, err = d.pull(src, v, -1)
+		must(t, err)
+		d.folder().folds = true
+		return d.s.Place(ctx, v)
 	}
 	for i, files := range []map[string]string{
 		{"A.txt": "1", "a.txt": "2"},
 		{"Img/1": "1", "img/2": "2"},
 		{"Straße": "1", "STRASSE": "2"},
 	} {
-		v := version(1, files)
-		if _, err := d.pull(src, v, -1); err != nil {
-			t.Fatal(err)
+		if i == 2 && runtime.GOOS == "windows" {
+			continue // NTFS compares letter by letter: these are two names there
 		}
-		if err := d.s.Place(ctx, v); !contract.IsCode(err, contract.CodeCaseConflict) || len(d.tree()) != 1 || len(d.rec.open) != 0 {
+		v := version(1, files)
+		if err := refused(v); !contract.IsCode(err, contract.CodeCaseConflict) || len(d.tree()) != 1 || len(d.rec.open) != 0 {
 			t.Errorf("%d: %v; the space %v", i, err, d.tree())
 		}
 	}
 	must(t, os.Mkdir(d.abs("Data"), 0o755))
 	v := version(1, map[string]string{"a.txt": "1"})
-	if _, err := d.pull(src, v, -1); err != nil {
-		t.Fatal(err)
-	}
-	wantCode(t, d.s.Place(ctx, v), contract.CodeCaseConflict)
+	wantCode(t, refused(v), contract.CodeCaseConflict)
 	must(t, os.Remove(d.abs("Data")))
 	d.get(src, v)
 
@@ -584,10 +610,7 @@ func TestNamesThatFold(t *testing.T) {
 
 	d.write("data/own.txt", []byte("not of the version"))
 	v = version(3, map[string]string{"A.txt": "1", "b.txt": "2", "Own.txt": "3"})
-	if _, err := d.pull(src, v, -1); err != nil {
-		t.Fatal(err)
-	}
-	wantCode(t, d.s.Place(ctx, v), contract.CodeCaseConflict)
+	wantCode(t, refused(v), contract.CodeCaseConflict)
 	if d.read("data/own.txt") != "not of the version" {
 		t.Error("the file that was in the way changed")
 	}
@@ -673,7 +696,8 @@ func TestAGitObjectStaysWhatItIs(t *testing.T) {
 	}
 }
 
-// data.md §4.3: a pack loses files only by a version that goneIn says could take them.
+// data.md §4.3: a pack loses files only by a version that goneIn says could take them. One of another device comes in as soon as no
+// file goes for it here.
 func TestAVersionThatLeavesFilesOut(t *testing.T) {
 	mac := newDevice(t, "mac-b", machine, 0)
 	for _, p := range []string{"runs/a", "runs/b", "runs/c"} {
@@ -682,14 +706,13 @@ func TestAVersionThatLeavesFilesOut(t *testing.T) {
 	v1 := mac.settle("runs", 1, "runs/a", "runs/b", "runs/c")
 	lap := newDevice(t, "lap-c", laptop, 0)
 	lap.get(mac, v1)
-	must(t, mac.s.Past(ctx, v1, false)) // a source for later
 	mac.write("runs/d", []byte("d"))
 	v3 := mac.settle("runs", 3, "runs/a", "runs/d")
 	if _, err := lap.pull(mac, v3, -1); err != nil {
 		t.Fatal(err)
 	}
 	before := lap.tree()
-	for goneIn, code := range map[int64]contract.ErrorCode{0: contract.CodeInvalidRequest, 1: contract.CodeInvalidRequest, 2: "", 3: ""} {
+	for goneIn, code := range map[int64]contract.ErrorCode{0: contract.CodeInvalidState, 1: contract.CodeInvalidState, 2: "", 3: ""} {
 		v3.GoneIn = goneIn
 		if code != "" {
 			wantCode(t, lap.s.Place(ctx, v3), code)
@@ -697,10 +720,18 @@ func TestAVersionThatLeavesFilesOut(t *testing.T) {
 			continue
 		}
 		d := newDevice(t, "lap-e", laptop, 0) // version 2, which it missed, may be the one without them
-		d.get(mac, v1)
+		d.get(lap, v1)
 		d.get(mac, v3)
 		diff(t, fmt.Sprintf("goneIn %d", goneIn), d.tree(), mac.treeOf("runs/a", "runs/d"))
 		diff(t, "the trash", d.bin(), map[string]string{"runs 1": v1.ManifestID + " deleted=false"})
+	}
+	// The file sync has the one here by now, and somebody wrote the other one: both stay.
+	v3.GoneIn = 1
+	delete(lap.rec.files, "runs/b")
+	lap.write("runs/c", []byte("newer"))
+	must(t, lap.s.Place(ctx, v3))
+	if b, c, d := lap.read("runs/b"), lap.read("runs/c"), lap.read("runs/d"); b != "runs/b" || c != "newer" || d != "d" {
+		t.Errorf("there are %q, %q and %q", b, c, d)
 	}
 }
 
@@ -714,9 +745,7 @@ func (d *device) treeOf(files ...string) map[string]string {
 // A folder that this user may not write is found out before anything changes, and nothing stays open: a step that ended halfway
 // would leave the folder between two versions.
 func TestAFolderThatTakesNoChange(t *testing.T) {
-	if os.Geteuid() == 0 {
-		t.Skip("root writes every folder")
-	}
+	needsBits(t)
 	src := newDevice(t, "lap-a", laptop, 0)
 	src.write("data/a", []byte("a"))
 	src.write("data/sub/b", []byte("b"))
@@ -787,7 +816,7 @@ func TestAnOldStepWaitsForTheProgram(t *testing.T) {
 		t.Fatal(err)
 	}
 	d.s.before = func(op, _ string) error {
-		if op == "rename" {
+		if op == map[bool]string{false: "rename", true: "out"}[onPC] { // where the old file is still in its place
 			return errKilled
 		}
 		return nil
@@ -839,8 +868,8 @@ func TestARenameTakesNoRoom(t *testing.T) {
 		t.Errorf("the space has %v", d.tree())
 	}
 	disk.check(t, 0)
-	if st, err := lstat(d.abs("new.pt")); err != nil || st.Nlink != 2 {
-		t.Errorf("the file has %d names, %v; want its own and the kept one", st.Nlink, err)
+	if st, err := lstat(d.abs("new.pt")); err != nil || int(st.links) != 1+second() {
+		t.Errorf("the file has %d names, %v; want its own and the kept one", st.links, err)
 	}
 }
 
@@ -930,28 +959,6 @@ func TestAPackInPlaceOfAnother(t *testing.T) {
 	}
 }
 
-// A machine gives every file and folder it places the agent's user, and keeps its own folder closed.
-func TestPlacedFilesHaveTheirOwner(t *testing.T) {
-	src := newDevice(t, "lap-a", laptop, 0)
-	src.write("data/sub/a", []byte("a"))
-	v := src.settle("data", 1, "data/sub/a")
-	d := newDevice(t, "mac-b", machine, 0)
-	owner := &contract.FileOwner{UID: os.Geteuid(), GID: os.Getegid()}
-	if owner.UID == 0 {
-		owner.UID, owner.GID = 1000, 1000
-	}
-	d.s.o.Owner = owner
-	d.get(src, v)
-	for _, p := range []string{"data", "data/sub", "data/sub/a"} {
-		if st, err := lstat(d.abs(p)); err != nil || int(st.Uid) != owner.UID || int(st.Gid) != owner.GID {
-			t.Errorf("%s belongs to %d:%d, %v", p, st.Uid, st.Gid, err)
-		}
-	}
-	if st, err := lstat(d.o.Folder); err != nil || st.Mode&0o777 != 0o700 || int(st.Uid) != os.Geteuid() {
-		t.Errorf("the data folder: %o, %d, %v", st.Mode, st.Uid, err)
-	}
-}
-
 // A clone, a link and a copy have the bytes, and two files of a space never change together.
 func TestTwoFilesNeverChangeTogether(t *testing.T) {
 	eachMode(t, func(t *testing.T, by keeping) {
@@ -962,7 +969,7 @@ func TestTwoFilesNeverChangeTogether(t *testing.T) {
 		pack, other := src.settle("data", 1, "data/one", "data/two"), src.settle("other.pt", 1)
 		d := newDevice(t, "mac-b", machine, by)
 		d.get(src, pack)
-		if by == byMove { // nothing of it was kept
+		if d.by == byMove { // nothing of it was kept
 			_, err := d.pull(src, other, -1)
 			must(t, err)
 			must(t, d.s.Place(ctx, other))

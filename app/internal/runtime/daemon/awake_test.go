@@ -1,11 +1,11 @@
-//go:build darwin || linux
-
 package daemon
 
 import (
 	"context"
 	"errors"
 	"log/slog"
+	"path/filepath"
+	"runtime"
 	"sync"
 	"testing"
 	"testing/synctest"
@@ -52,6 +52,15 @@ func (r *reasons) Of(id string) (contract.JobStart, bool) {
 	return s, ok
 }
 
+// dev is a workspace, and out a folder beside it.
+var dev, out = "/home/me/dev", "/home/me/other"
+
+func init() {
+	if runtime.GOOS == "windows" {
+		dev, out = `C:\home\me\dev`, `C:\home\me\other`
+	}
+}
+
 const jobA, jobB = "job_01jzx5k8q2w3e4r5t6y7v8b9n1", "job_01jzx5k8q2w3e4r5t6y7v8b9n2"
 
 func ran(id, cwd string, ended time.Time) contract.Job {
@@ -62,7 +71,7 @@ func ran(id, cwd string, ended time.Time) contract.Job {
 func awaken(t *testing.T, r *reasons) *awake {
 	a := &awake{store: r, starts: r, clock: contract.SystemClock, log: slog.New(slog.DiscardHandler), every: contract.RunDataAskMs * time.Millisecond,
 		woken: make(chan struct{}, 1), running: func(changed func(int)) { r.changed = changed; changed(0) },
-		spaces: func() []contract.LocalSpace { return []contract.LocalSpace{{SpaceID: "spc_1", Path: "/home/me/dev"}} },
+		spaces: func() []contract.LocalSpace { return []contract.LocalSpace{{SpaceID: "spc_1", Path: dev}} },
 		hold:   func() func() { r.held++; r.times++; return func() { r.held-- } },
 		lack: func(_ context.Context, spaceID, cwd string) (int64, error) {
 			r.mu.Lock()
@@ -103,13 +112,13 @@ func TestAwakeForOneCommand(t *testing.T) {
 		a.wake()
 		is("a start waits", 1)
 		r.now(func() {
-			r.jobs = []contract.Job{{JobRecord: contract.JobRecord{JobID: jobA, Cwd: "/home/me/dev/shop"}, State: contract.JobRunning}}
+			r.jobs = []contract.Job{{JobRecord: contract.JobRecord{JobID: jobA, Cwd: filepath.Join(dev, "shop")}, State: contract.JobRunning}}
 			r.waiting = 0
 		})
 		r.changed(1)
 		is("it runs", 1)
 		time.Sleep(3 * time.Hour)
-		r.now(func() { r.jobs = []contract.Job{ran(jobA, "/home/me/dev/shop", time.Now())} })
+		r.now(func() { r.jobs = []contract.Job{ran(jobA, filepath.Join(dev, "shop"), time.Now())} })
 		r.changed(0)
 		is("it ended", 1)
 		time.Sleep(time.Hour)
@@ -145,7 +154,7 @@ func TestAwakeForResults(t *testing.T) {
 	}{
 		"they wait":                {func(*reasons) {}, 1},
 		"a job that no start made": {func(r *reasons) { r.starts = nil }, 0},
-		"another folder":           {func(r *reasons) { r.jobs[0].Cwd = "/home/me/other" }, 0},
+		"another folder":           {func(r *reasons) { r.jobs[0].Cwd = out }, 0},
 		"it is lost": {func(r *reasons) {
 			r.jobs[0].State, r.jobs[0].End, r.jobs[0].WorkedAt = contract.JobLost, nil, time.Now().UnixMilli()
 		}, 1},
@@ -153,13 +162,13 @@ func TestAwakeForResults(t *testing.T) {
 		"one is there, one is not yet": {func(r *reasons) {
 			r.lacks = 0
 			r.starts[jobA] = contract.JobStart{EndSeq: 1}
-			r.jobs = append(r.jobs, ran(jobB, "/home/me/dev", time.Now()))
+			r.jobs = append(r.jobs, ran(jobB, dev, time.Now()))
 			r.starts[jobB] = contract.JobStart{}
 		}, 1},
 	} {
 		t.Run(name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
-				r := &reasons{starts: map[string]contract.JobStart{jobA: {}}, lacks: 1, jobs: []contract.Job{ran(jobA, "/home/me/dev/shop", time.Now())}}
+				r := &reasons{starts: map[string]contract.JobStart{jobA: {}}, lacks: 1, jobs: []contract.Job{ran(jobA, filepath.Join(dev, "shop"), time.Now())}}
 				c.change(r)
 				awaken(t, r)
 				if r.held != c.held {

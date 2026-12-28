@@ -60,6 +60,8 @@ export interface Session {
   laptopToken?: string;
   machineToken?: string;
   enrollment?: { code: string; expiresAt: number };
+  /** This run took the hub back, which ended the key of every server (auth.md §6). */
+  recovered?: true;
   /** No secret: how the person goes on after Ctrl-C, where it is not init's way. A sentence without its full stop. */
   goOn?: string;
 }

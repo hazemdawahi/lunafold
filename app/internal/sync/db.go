@@ -110,10 +110,17 @@ type reviewItem struct {
 type ownRule struct {
 	Absent bool   `json:"absent,omitempty"`
 	Data   string `json:"data,omitempty"`
-	// Next is the content id of the other principal's version that was written last, or is about to be.
+	// Next is the content id of the other principal's version that was written last, or is about to be. Here is the one before
+	// it, which was on the disk when Next came.
 	Next string `json:"next,omitempty"`
+	Here string `json:"here,omitempty"`
 	// More is the last version from another of the owner's laptops: what it excludes stays here as well.
 	More string `json:"more,omitempty"`
+	// Copy is the conflict copy that the owner's version became at At, in Unix ms, and Ino its inode: a program that was saving the
+	// file goes on writing there (ownCopy).
+	Copy string `json:"copy,omitempty"`
+	Ino  uint64 `json:"ino,omitempty"`
+	At   int64  `json:"at,omitempty"`
 }
 
 // spaceMeta is the per-space sync state besides the records.

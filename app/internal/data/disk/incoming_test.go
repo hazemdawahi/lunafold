@@ -1,5 +1,3 @@
-//go:build darwin || linux
-
 package disk
 
 import (
@@ -237,6 +235,7 @@ func TestASinkThatIsTakenOverBeforeItsTurn(t *testing.T) {
 // What is on the disk already does not come again: the files of the version here, those of another data set, and what came of a
 // version that nobody wants any more. A damaged one does.
 func TestWhatIsHereDoesNotCome(t *testing.T) {
+	notOnPC(t, "second copy to take the bytes from")
 	src := newDevice(t, "lap-a", laptop, 0)
 	files := []string{"data/a", "data/b", "data/c", "data/d"}
 	for i, p := range files {
@@ -312,8 +311,13 @@ func TestASourceThatChanges(t *testing.T) {
 		} else {
 			wantCode(t, err, contract.CodeConflict)
 		}
-		must(t, take(2))
-		must(t, take(0))
+		if by == byPC { // it is another file by its time, also for the pieces that did not change
+			wantCode(t, take(2), contract.CodeConflict)
+			wantCode(t, take(0), contract.CodeConflict)
+		} else {
+			must(t, take(2))
+			must(t, take(0))
+		}
 		must(t, os.WriteFile(src.abs("m.bin")+".tmp", noise(2, 9*mib), 0o644)) // and replaced, as torch.save by careful people
 		must(t, os.Rename(src.abs("m.bin")+".tmp", src.abs("m.bin")))
 		if _, err := d.pull(src, set, -1); by == byClone {
@@ -351,7 +355,7 @@ func TestKeepRefusesAFileThatChanges(t *testing.T) {
 			return nil
 		}
 		f, st, err := d.s.Keep(ctx, spaceID, "m.bin")
-		if by == byMove { // it has no moment in between
+		if d.by == byMove { // it has no moment in between
 			must(t, err)
 		} else {
 			wantCode(t, err, contract.CodeConflict)
@@ -366,9 +370,9 @@ func TestKeepRefusesAFileThatChanges(t *testing.T) {
 		}
 		_, _, err = d.s.Keep(ctx, spaceID, "gone.bin")
 		wantCode(t, err, contract.CodeConflict)
-		must(t, os.Symlink("/etc/passwd", d.abs("link.bin")))
+		symlink(t, "/etc/passwd", d.abs("link.bin"))
 		_, _, err = d.s.Keep(ctx, spaceID, "link.bin")
-		wantCode(t, err, contract.CodeParentNotDir)
+		wantCode(t, err, map[bool]contract.ErrorCode{true: contract.CodeConflict, false: contract.CodeParentNotDir}[by == byPC])
 	})
 }
 

@@ -5,11 +5,13 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
+	gosync "sync"
 	"syscall"
 	"testing"
 	"time"
@@ -175,6 +177,77 @@ func TestWindowsLists(t *testing.T) {
 		if err != nil || !slices.Equal(got, want) {
 			t.Fatalf("%d names, %v", len(got), err)
 		}
+	}
+}
+
+// The list of a folder says what a plain file and a plain folder in it is. A junction has to be asked itself.
+func TestWindowsListTellsPlainEntries(t *testing.T) {
+	fs, _ := openTestRoot(t)
+	put(t, filepath.Join(fs.root, "runs", "best.pt"))
+	put(t, filepath.Join(fs.root, "train.py"))
+	makeJunction(t, filepath.Join(fs.root, "runs"), filepath.Join(fs.root, "way"))
+	d, err := fs.openDir("", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer closeDir(d)
+	names, kinds, err := fs.list(d)
+	slices.Sort(names)
+	if err != nil || !slices.Equal(names, []string{"runs", "train.py", "way"}) || !maps.Equal(kinds, map[string]fileKind{"runs": kindDir, "train.py": kindFile}) {
+		t.Fatalf("names %q, kinds %v, %v", names, kinds, err)
+	}
+}
+
+// What stands at a path, asked of its folder.
+func TestWindowsAsksTheFolder(t *testing.T) {
+	root := t.TempDir()
+	put(t, filepath.Join(root, "runs", "best.pt"))
+	w := &treeWatcher{root: root}
+	for _, tc := range []struct {
+		path      string
+		dir, gone bool
+	}{{"runs", true, false}, {`runs\best.pt`, false, false}, {`runs\none`, false, true}, {`none\best.pt`, false, true}, {`runs\best.pt\x`, false, true}} {
+		if dir, gone := w.isDir(tc.path), isGone(filepath.Join(root, tc.path)); dir != tc.dir || gone != tc.gone {
+			t.Errorf("%s: a folder %v, gone %v", tc.path, dir, gone)
+		}
+	}
+}
+
+// A program saves over a file two thousand times while the watcher and its callback ask what stands there: Windows refuses none.
+// The test also says what asking the file itself would do.
+func TestWindowsQuestionsRefuseNoSave(t *testing.T) {
+	root := t.TempDir()
+	file := filepath.Join(root, "best.pt")
+	refused := func(ask func()) (n int) {
+		stop := make(chan struct{})
+		var asking gosync.WaitGroup
+		asking.Go(func() {
+			for {
+				select {
+				case <-stop:
+					return
+				default:
+					ask()
+				}
+			}
+		})
+		defer asking.Wait()
+		defer close(stop)
+		for range 2000 {
+			put(t, file+".tmp")
+			if os.Rename(file+".tmp", file) != nil {
+				n++
+			}
+		}
+		return n
+	}
+	w := &treeWatcher{root: root}
+	nobody := refused(func() { time.Sleep(time.Millisecond) })
+	folder := refused(func() { w.isDir("best.pt"); isGone(file) })
+	itself := refused(func() { _, _ = os.Lstat(file) })
+	t.Logf("STATUS of 2000 saves Windows refused %d while nobody asked, %d while the folder was asked, %d while the file was", nobody, folder, itself)
+	if folder > 0 && nobody == 0 {
+		t.Error("a question to the folder makes a save fail")
 	}
 }
 

@@ -21,7 +21,7 @@ import (
 const tracesScript = `texts() { grep -aoF TEXTS "$@" | sort -u; }
 texts -r -D skip /home /root /tmp /var/tmp /var/log /run /etc /var/lib/docker/containers | sed 's/^/server /'
 docker exec lunafold-machine grep -raoF -D skip TEXTS /data /home /Users /work /tmp /private /root /run /var /etc | sort -u | sed 's/^/container /'
-docker inspect lunafold-machine lunafold-data lunafold-home lunafold-users | texts | sed 's/^/docker-inspect :/'
+docker inspect lunafold-machine lunafold-data lunafold-home lunafold-users lunafold-work | texts | sed 's/^/docker-inspect :/'
 docker logs lunafold-machine 2>&1 | texts | sed 's/^/docker-logs :/'
 cat /proc/[0-9]*/environ 2> /dev/null | texts | sed 's/^/environment :/'
 for runner in $(pgrep -x lunafold); do # both of its processes

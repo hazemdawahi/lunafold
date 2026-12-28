@@ -18,7 +18,7 @@ import { startStack } from "../src/stack.ts";
 import { scenarioGate, useStack } from "../src/use-stack.ts";
 import { sleep, waitFor } from "../src/wait.ts";
 import { layOut, looksWrong, type Stored } from "./checkout.ts";
-import { CHOSEN_KEY, Pc, regValue, RUN_KEY, windowsSays } from "./pc.ts";
+import { Pc } from "./pc.ts";
 
 const env = harnessEnv();
 const gate = await scenarioGate(env);
@@ -67,40 +67,12 @@ describe.skipIf(gate.binaries === null)("one day of a PC", () => {
       return ss.state === "idle" && ss.lastHolderDeviceId === deviceId && agentText(await stack().phone.allEvents(sid)).includes(says) ? true : undefined;
     }, { timeoutMs: MOVE_MS, intervalMs: 300 });
 
-  /** The PC joins with the line that the page shows, the phone lets it in, and its workspace is in `folder` of its home. */
-  const joins = async (folder: string): Promise<void> => {
-    const { phone, router } = stack();
-    const line = await phone.addComputer();
-    // With the port, which a hub at Cloudflare has not.
-    const run = pc.join(`${new URL(router.url).host}/${line.code}`);
-    const number = await run.number();
-    const asks = await waitFor("the phone shows the PC that asks", async () => (await phone.joins()).find((j) => j.state === "asks"), { timeoutMs: 30_000 });
-    expect([asks.name, asks.os]).toEqual(["Work-PC", WINDOWS ? "windows" : process.platform]);
-    await phone.letIn(asks.requestId, number);
-    const said = await run.ok();
-    expect(said).toContain("This computer is Work-PC in Demo");
-    pc.spacePath = join(pc.home, folder);
-    // The shells of Windows know no `~`, so a PC is told the whole path.
-    expect(said).toContain(`Your folder is ${WINDOWS ? pc.spacePath : `~/${folder}`}.`);
-    await pc.waitConnected();
-    // Windows starts it from the task when somebody is signed in, else the program starts itself (D-869).
-    expect(pc.running().length, "its background program runs").toBeGreaterThan(0);
-  };
-
-  /** Windows starts nothing of Lunafold any more, and finds its programs in no folder. */
-  const nothingStarts = (): void => {
-    if (!WINDOWS) return;
-    expect(pc.userPath?.toLowerCase()).not.toContain("\\.lunafold\\bin");
-    expect([RUN_KEY, CHOSEN_KEY].map((key) => regValue(key, "Lunafold"))).toEqual([null, null]);
-    expect(windowsSays("schtasks.exe", "/query", "/fo", "csv", "/nh")).not.toContain("Lunafold-");
-  };
-
   it("joins the workspace, and its files are there", async () => {
     const s = stack();
     put(first().spacePath, "from-before.md", "the first computer had this\n");
     await waitFor("the hub has the first file", async () => ((await hub()).has("from-before.md") ? true : undefined), { timeoutMs: SYNC_MS });
     pc = await Pc.add(s, "Work-PC");
-    await joins("dev");
+    await pc.joins(s, "dev");
     await arrives(join(pc.spacePath, "from-before.md"), "the first computer had this\n");
   });
 
@@ -302,19 +274,19 @@ describe.skipIf(gate.binaries === null)("one day of a PC", () => {
     expect(readFileSync(join(pc.claudeConfigDir, "settings.json"), "utf8").toLowerCase()).not.toContain("lunafold");
     expect(readFileSync(join(pc.spacePath, "from-before.md"), "utf8"), "the folder stays").toBe("the first computer had this\n");
     if (WINDOWS) expect(path?.toLowerCase(), "setup had put its folder in front").toContain("\\.lunafold\\bin");
-    nothingStarts();
+    pc.nothingStarts();
     expect(pc.keys()).toEqual([]);
   });
 
   it("set up again, it loses its programs to a virus scanner, and uninstall still takes away what starts them", async () => {
-    await joins("dev-2"); // the folder from before has files, and stays as it is
+    await pc.joins(stack(), "dev-2"); // the folder from before has files, and stays as it is
     pc.used();
     await pc.cut();
     rmSync(dirname(pc.lunafold), { recursive: true, maxRetries: 20, retryDelay: 250 }); // Windows holds an ended program for a moment
     const said = await pc.uninstall();
     expect(said).toContain("Lunafold's program is gone, so the hooks for Claude Code stay.");
     if (WINDOWS) expect(said).toContain("A key that you gave an agent stays in Windows Credential Manager.");
-    nothingStarts();
+    pc.nothingStarts();
     expect(pc.keys()).toEqual(WINDOWS ? ["lunafold:agent-key-acp"] : []);
     expect(existsSync(pc.configPath), "the rest is there for a setup that comes later").toBe(true);
   });

@@ -72,6 +72,7 @@ type town struct {
 	// rounds of the file sync. heads: the welcome says how far the feed is, so a start reads the feed before it scans, and not after.
 	reads, late, heads bool
 	folderWait         time.Duration // BigFolderWait; 0: short
+	pc                 string        // the computer that goes by the rules of a Windows PC's disks
 }
 
 // roomBig is what the router has for the contents of big files; the owner made it so by his budget.
@@ -393,8 +394,12 @@ func (d *hand) start() {
 		d.w.st.KnowsData(d.id, d.kind)
 		deps.Data = d
 	}
-	s, err := lfsync.NewWithOptions(deps, lfsync.Options{FileSyncDebounce: 20 * time.Millisecond, FullRescanInterval: time.Hour, NoWatcher: true,
-		BigFolderWait: cmp.Or(d.w.folderWait, 3*time.Second), Logger: log})
+	opts := lfsync.Options{FileSyncDebounce: 20 * time.Millisecond, FullRescanInterval: time.Hour, NoWatcher: true,
+		BigFolderWait: cmp.Or(d.w.folderWait, 3*time.Second), Logger: log}
+	if d.id == d.w.pc {
+		lfsync.WindowsDisk(&opts)
+	}
+	s, err := lfsync.NewWithOptions(deps, opts)
 	ok(d.t, err)
 	d.s = s
 	if !d.old {
@@ -681,7 +686,7 @@ func (d *hand) takes() (took int) {
 		err := d.store.Place(handCtx, set)
 		d.w.trace("  %s places %s %d, deleted %v: %v", d.id, set.Path, set.Version, set.DeletedAt != nil, err)
 		if contract.IsCode(err, contract.CodeConflict) || contract.IsCode(err, contract.CodeLocked) || contract.IsCode(err, contract.CodeForbidden) ||
-			contract.IsCode(err, contract.CodeParentNotDir) {
+			contract.IsCode(err, contract.CodeParentNotDir) || contract.IsCode(err, contract.CodeInvalidState) {
 			continue // after the next look, or while the rules here keep what is in the way
 		}
 		ok(d.t, err)
@@ -1413,6 +1418,35 @@ func TestHandHearsOfTheEndInAnyOrder(t *testing.T) {
 	}
 }
 
+// As above, and the server writes the file again as an ordinary one, and deletes that too once this computer has read the feed: the
+// index has nothing at the path any more.
+func TestHandEndedTwiceBeforeWeHeard(t *testing.T) {
+	w, lap, gpu := pair(t)
+	w.repo(lap)
+	lap.write("p/m.pt", weights("one"))
+	w.settle()
+	w.roomBig(int64(len(weights("one"))) * 10)
+	gpu.scan()
+	w.isOrdinary("p/m.pt")
+	gpu.remove("p/m.pt")
+	gpu.scan()
+	gpu.write("p/m.pt", weights("two"))
+	gpu.scan()
+	w.isOrdinary("p/m.pt")
+	then := func() {
+		gpu.remove("p/m.pt")
+		gpu.scan()
+	}
+	lap.st.after.Store(&then)
+	lap.scan()
+	w.settle()
+	w.same()
+	for _, d := range w.devs {
+		d.has("p/m.pt", "(none)")
+		d.noCopies()
+	}
+}
+
 // The file sync of this computer has the file as an ordinary one, and does not know that it is a big one by now. It sends an edit of it
 // while the server gives it back: that is an edit of the version that the server sent.
 func TestHandEditedWhileAnotherGivesItBack(t *testing.T) {
@@ -1657,6 +1691,57 @@ func TestHandAFolderIsIgnoredForAWhile(t *testing.T) {
 			w.isOrdinary("p/data/new.txt")
 		})
 	}
+}
+
+// A rule goes, and with it, in one batch, comes the entry that it kept out. The server never had that version, so its own file is no
+// change of it: an older one makes room, and one that somebody made there stays beside it.
+func TestHandAnEntryComesWithTheRule(t *testing.T) {
+	room := 4 * (int64(len(weights(""))) + contract.BlobOverheadBytes*2)
+	t.Run("the server has an older big file", func(t *testing.T) {
+		w, lap, gpu := pair(t)
+		w.repo(lap)
+		lap.write("p/.gitignore", "data/\n")
+		lap.write("p/data/y.pt", weights("one"))
+		w.settle()
+		w.isData("p/data/y.pt")
+		w.roomBig(room)
+		lap.write("p/data/y.pt", weights("two"))
+		lap.write("p/.gitignore", "")
+		for range 3 { // the server hears nothing of it before all is there
+			lap.scan()
+			lap.look()
+		}
+		w.isOrdinary("p/data/y.pt")
+		gpu.scan()
+		w.settle()
+		w.same()
+		gpu.has("p/data/y.pt", weights("two"))
+	})
+	t.Run("the server has a file of its own", func(t *testing.T) {
+		w, lap, gpu := pair(t)
+		w.repo(lap)
+		gpu.write("p/m.pt", "small")
+		lap.write("p/m.pt", weights("big"))
+		lap.write("p/.gitignore", "*.pt\n")
+		lap.scan()
+		lap.look()
+		w.isData("p/m.pt")
+		gpu.restart() // it sends its small file before it hears of the rule, and the router takes none there
+		w.roomBig(room)
+		lap.write("p/.gitignore", "")
+		for range 3 {
+			lap.scan()
+			lap.look()
+		}
+		w.isOrdinary("p/m.pt")
+		gpu.scan()
+		w.settle()
+		w.same()
+		gpu.has("p/m.pt", weights("big"))
+		if got := lap.texts("p/m.pt"); !slices.Contains(got, "small") {
+			t.Errorf("the server's own file is gone: %q", got)
+		}
+	})
 }
 
 // The first day on which the router keeps big files, with a computer that was off for a month: all were ordinary files until

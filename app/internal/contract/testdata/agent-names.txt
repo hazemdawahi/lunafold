@@ -30,7 +30,7 @@
 9 app/internal/runtime/config/config.go
 5 app/internal/runtime/daemon/daemon.go
 14 app/internal/runtime/daemon/doctor.go
-1 app/internal/runtime/daemon/shellenv.go
+1 app/internal/runtime/daemon/envlist.go
 1 app/internal/runtime/internal/ownertest/ownertest.go
 2 app/internal/runtime/runner/codex.go
 3 app/internal/runtime/runner/env.go

@@ -1,5 +1,3 @@
-//go:build darwin || linux
-
 package daemon
 
 import (
@@ -22,9 +20,9 @@ import (
 	"github.com/hazemdawahi/lunafold/app/internal/envfile"
 	"github.com/hazemdawahi/lunafold/app/internal/projectenv/needs"
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/config"
+	"github.com/hazemdawahi/lunafold/app/internal/runtime/datasync"
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/internal/logsafe"
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/keepawake"
-	"github.com/hazemdawahi/lunafold/app/internal/runtime/node"
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/starts"
 	lfsync "github.com/hazemdawahi/lunafold/app/internal/sync"
 )
@@ -128,8 +126,8 @@ func (c *commands) join() contract.JobStarts {
 		c.awake.hold = func() func() { return func() {} }
 	}
 	s, err := starts.New(starts.Options{Host: h, Notes: filepath.Join(c.d.opts.Paths.StateDir, "starts"), DeviceID: n.DeviceID,
-		BootID: node.BootID(contract.DeviceLaptop), Spaces: c.d.spaces, Place: c.place(), Sync: c.sync, Hub: n.API, Moved: c.moved, At: starts.TestKillAt(),
-		Clock: c.clock, Logger: c.log})
+		BootID: lifeID(), PC: onPC, Spaces: c.d.spaces, Place: c.place(), Sync: c.sync, Hub: n.API, Moved: c.moved, Refused: c.refused,
+		At: starts.TestKillAt(), Clock: c.clock, Logger: c.log})
 	if err != nil {
 		c.log.Error("the starts of commands cannot be read: no command starts here", "error", logsafe.Err(err))
 		return nil
@@ -155,6 +153,14 @@ func (c *commands) run(ctx context.Context) {
 		return
 	}
 	c.shell.until(ctx)
+	defer c.d.Hub.Subscribe(func(ev contract.PowerEvent) {
+		switch ev.Kind {
+		case contract.PowerDidWake, contract.PowerDarkWake:
+			keepawake.Woke()
+		case contract.PowerWillSleep, contract.PowerWillShutdown:
+			ev.Allow()
+		}
+	})()
 	var all sync.WaitGroup
 	all.Go(func() { c.awake.run(ctx) })
 	if len(c.starts.Folders()) > 0 { // a command that began before this program can still show what it has of the shell
@@ -183,9 +189,48 @@ func (d *Daemon) jobFolders() []contract.DataProject {
 	return d.commands.starts.Folders()
 }
 
-func (c *commands) place() starts.Place {
-	return starts.Place{Allowed: c.allowed, Files: c.files, Values: c.values, Packages: c.packages, Env: c.env, Said: c.said, Notes: c.notes}
+// jobSpans are the projects in which such a command has something to do: DeviceOptions.Jobs of a Windows PC.
+func (d *Daemon) jobSpans() []datasync.JobSpan {
+	if d.commands == nil || d.commands.starts == nil {
+		return nil
+	}
+	return d.commands.starts.Spans()
 }
+
+// onPC: this is a Windows PC, on which a command goes with its keeper and what git ignores is opened only for a job.
+const onPC = runtime.GOOS == "windows"
+
+func (c *commands) place() starts.Place {
+	p := starts.Place{Allowed: c.allowed, Files: c.files, Values: c.values, Packages: c.packages, Env: c.env, Said: c.said, Notes: c.notes}
+	if onPC {
+		p.Look = func(ctx context.Context, spaceID, folder string) error { // what has not settled there holds no command up
+			_, err := c.said(ctx, spaceID, folder)
+			return err
+		}
+		p.Unseen = func(spaceID, folder string) bool {
+			of, ok := c.d.data.(unseer)
+			return ok && of.Unseen(spaceID, folder)
+		}
+	}
+	return p
+}
+
+// What a start asks of this computer's big files besides contract.FreshData. One that does not fit would be silent, so the
+// compiler looks.
+type (
+	refuser interface {
+		Refused(spaceID, path string) (name string, link bool)
+	}
+	unseer interface {
+		Unseen(spaceID, folder string) bool
+	}
+)
+
+var _ interface {
+	contract.FreshData
+	refuser
+	unseer
+} = (*datasync.Device)(nil)
 
 // allowed reads the one switch, which stands in this computer's own file and nowhere else (config.md §1).
 func (c *commands) allowed(ctx context.Context) bool {
@@ -432,11 +477,14 @@ func (c *commands) madeElsewhere(folder string) bool {
 			}
 		}
 	}
-	poetry := filepath.Join(home, ".cache", "pypoetry")
-	if runtime.GOOS == "darwin" {
+	poetry, pipenv := filepath.Join(home, ".cache", "pypoetry"), filepath.Join(home, ".local", "share", "virtualenvs")
+	switch runtime.GOOS {
+	case "darwin":
 		poetry = filepath.Join(home, "Library", "Caches", "pypoetry")
+	case "windows":
+		poetry, pipenv = filepath.Join(home, "AppData", "Local", "pypoetry", "Cache"), filepath.Join(home, ".virtualenvs")
 	}
-	for _, dir := range []string{filepath.Join(poetry, "virtualenvs"), filepath.Join(home, ".local", "share", "virtualenvs")} {
+	for _, dir := range []string{filepath.Join(poetry, "virtualenvs"), pipenv} {
 		all, _ := os.ReadDir(dir)
 		if slices.ContainsFunc(all, func(e os.DirEntry) bool { return strings.HasPrefix(e.Name(), name+"-") }) {
 			return true
@@ -444,9 +492,6 @@ func (c *commands) madeElsewhere(folder string) bool {
 	}
 	return false
 }
-
-// plainWord is the first line of the output of a command that has not the environment of the owner's terminal.
-const plainWord = "[Lunafold: your shell did not answer, so this runs with a plain environment.]"
 
 func (c *commands) env(ctx context.Context, s starts.Start) (env []string, first string, err error) {
 	env, asked, err := c.shell.get(ctx)
@@ -459,6 +504,14 @@ func (c *commands) env(ctx context.Context, s starts.Start) (env []string, first
 	if c.o.Tools != nil {
 		env = inFront(env, c.o.Tools(s.Dir))
 	}
+	if onPC {
+		project := s.Dir
+		if space, root, err := c.project(s); err == nil {
+			project = filepath.Join(space.Name(), filepath.FromSlash(root))
+			space.Close()
+		}
+		env = forPC(env, c.d.opts.Home, s.Dir, project)
+	}
 	return env, first, nil
 }
 
@@ -468,6 +521,14 @@ func (c *commands) said(ctx context.Context, spaceID, folder string) ([]contract
 		return nil, contract.NewError(contract.CodeUnavailable, "this computer cannot say what its big files are now")
 	}
 	return fresh.Said(ctx, spaceID, folder)
+}
+
+// refused is the file that this computer could not keep under its name, or the link that stands in its way.
+func (c *commands) refused(spaceID, path string) (name string, link bool) {
+	if of, ok := c.d.data.(refuser); ok {
+		return of.Refused(spaceID, path)
+	}
+	return "", false
 }
 
 func (c *commands) notes() []string {

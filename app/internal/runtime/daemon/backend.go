@@ -307,8 +307,12 @@ func (b *backend) Applied(_ context.Context, ns, folder string) (contract.Applie
 	return at, nil
 }
 
-// freshData is what says which big files the router does not know yet; nil where every file is an ordinary one.
+// freshData is what says which big files the router does not know yet; nil where every file is an ordinary one, and on a PC,
+// where they are looked at only for the commands that it takes (data.md §5.2).
 func (d *Daemon) freshData() contract.FreshData {
+	if onPC {
+		return nil
+	}
 	fresh, _ := d.data.(contract.FreshData)
 	return fresh
 }

@@ -17,6 +17,9 @@ func mtimeNs(st *unix.Stat_t) int64 { return st.Mtim.Nano() }
 
 func birthNs(_ int, st *unix.Stat_t) int64 { return st.Btim.Nano() }
 
+// madeAt: nobody has to ask, since macOS gives no number a second time.
+func madeAt(int, string) int64 { return 0 }
+
 func renameNoReplace(fromfd int, from string, tofd int, to string) error {
 	return unix.RenameatxNp(fromfd, from, tofd, to, unix.RENAME_EXCL)
 }

@@ -50,7 +50,7 @@ func TestInstallWritesFilesAndStartsWithCompose(t *testing.T) {
 				t.Fatal(err)
 			}
 			for _, line := range []string{"    image: " + image, "    container_name: lunafold-machine", "    env_file: ./machine.env",
-				"      - lunafold-data:/data", "      - lunafold-home:/home/luna", "      - lunafold-users:/Users",
+				"      - lunafold-data:/data", "      - lunafold-home:/home/luna", "      - lunafold-users:/Users", "      - lunafold-work:/work",
 				"    restart: unless-stopped", "    stop_grace_period: 30s", "    ulimits:\n      core: 0"} {
 				if !strings.Contains(string(compose), line+"\n") {
 					t.Errorf("compose.yaml lacks %q", line)
@@ -126,7 +126,7 @@ func TestInstallWithDockerRun(t *testing.T) {
 				t.Fatalf("exit %d: %s", r.code, r.stderr)
 			}
 			want := "+ docker run -d --name lunafold-c1-own --restart unless-stopped --env-file " + dir + "/machine.env -v lunafold-c1-own-data:/data" +
-				" -v lunafold-c1-own-home:/home/luna -v lunafold-c1-own-users:/Users" +
+				" -v lunafold-c1-own-home:/home/luna -v lunafold-c1-own-users:/Users -v lunafold-c1-own-work:/work" +
 				" --stop-timeout 30 --ulimit core=0 --log-driver json-file --log-opt max-size=10m --log-opt max-file=5 " + image + "\n"
 			if r.stdout != want {
 				t.Errorf("commands:\n%s\nwant:\n%s", r.stdout, want)
@@ -270,7 +270,8 @@ func TestUpdateWithOnlyTheImage(t *testing.T) {
 				compose := readFile(t, filepath.Join(dir, "compose.yaml"))
 				homes := strings.TrimSuffix(volume, "-data")
 				for _, line := range []string{"name: " + name, "    image: " + newImage, "    container_name: " + name, "      - " + volume + ":/data", "    name: " + volume,
-					"      - " + homes + "-home:/home/luna", "    name: " + homes + "-home", "      - " + homes + "-users:/Users", "    name: " + homes + "-users"} {
+					"      - " + homes + "-home:/home/luna", "    name: " + homes + "-home", "      - " + homes + "-users:/Users", "    name: " + homes + "-users",
+					"      - " + homes + "-work:/work", "    name: " + homes + "-work"} {
 					if !strings.Contains(compose, "\n"+line+"\n") {
 						t.Errorf("compose.yaml lacks %q:\n%s", line, compose)
 					}

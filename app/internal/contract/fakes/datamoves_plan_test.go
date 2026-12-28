@@ -198,13 +198,15 @@ func TestDataMovesOfAVersionThatNobodyHas(t *testing.T) {
 		gpu.change(t, contract.DataPut, "runs/a", "", 1, "two")
 		held := []contract.DataHeldVersion{{Path: "runs/a", Version: 1, ManifestID: contract.SHA256Hex([]byte("one"))}} // the server did not hear the last answer
 		air.want(t, "runs/a v1", "runs/a v2")
+		var r contract.DataHoldResult
 		for _, h := range []contract.DataHold{{SpaceID: movesSpace, Count: 1}, {SpaceID: movesSpace, Count: 1, Held: held, Last: true}} {
-			if _, err := gpu.Hold(context.Background(), h); err != nil {
+			var err error
+			if r, err = gpu.Hold(context.Background(), h); err != nil {
 				t.Fatal(err)
 			}
 		}
-		if v := m.Hub.Holders(movesSpace, "runs/a")[movesGPU]; v != 2 {
-			t.Errorf("the server has version %d for the router", v)
+		if v := m.Hub.Holders(movesSpace, "runs/a")[movesGPU]; v != 1 || len(r.Unknown) > 0 { // the page is the truth, and the laptop has version 2
+			t.Errorf("the server has version %d for the router, which asks for %q again", v, r.Unknown)
 		}
 		gpu.change(t, contract.DataPut, "runs/a", "", 2, "three")
 		late := m.Hub.Transfer(contract.DataSet{SpaceID: movesSpace, Path: "runs/a", Kind: contract.DataFileSet, Version: 2, ManifestID: contract.SHA256Hex([]byte("two")), Files: 1}, movesMac, movesGPU)

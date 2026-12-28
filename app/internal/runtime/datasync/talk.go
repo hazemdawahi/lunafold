@@ -183,7 +183,7 @@ func (l *Loop) hold(ctx context.Context, spaceID string) error {
 		if s.SpaceID != spaceID || s.Version == 0 || s.DeletedAt != nil {
 			continue
 		}
-		if h, ok := l.o.Layer.Here(spaceID, s.Path); ok && h.Version == s.Version && !l.stays(s) { // else a move or a delete is still to be said
+		if h, ok := l.o.Layer.Here(spaceID, s.Path); ok && h.Version == s.Version && !l.stays(s) && !l.isTorn(s) { // else a move or a delete is still to be said
 			held = append(held, contract.DataHeldVersion{Path: s.Path, Version: s.Version, ManifestID: h.ManifestID})
 			sets[s.Path] = h
 		}
@@ -217,6 +217,12 @@ func (l *Loop) hold(ctx context.Context, spaceID string) error {
 		if err := l.sayAgain(ctx, part); err != nil {
 			return err
 		}
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.owes[spaceID] && !l.holds[spaceID] {
+		delete(l.owes, spaceID)
+		l.tell()
 	}
 	return nil
 }
@@ -512,7 +518,7 @@ func (l *Loop) report(ctx context.Context, first bool) error {
 	defer l.reporting.Unlock()
 	l.mu.Lock()
 	r := contract.DataReport{Disks: append([]contract.DataDisk{}, l.facts.room...), Reach: append([]contract.DataReach{}, l.facts.reach...),
-		Busy: append([]contract.DataProject{}, l.facts.busy...), Costly: l.facts.costly, Paused: slices.Sorted(maps.Keys(l.paused)),
+		Busy: append([]contract.DataProject{}, l.facts.busy...), Costly: l.facts.costly, NoReach: l.o.NoReach, Paused: slices.Sorted(maps.Keys(l.paused)),
 		Transfers: slices.Sorted(maps.Keys(l.moves))}
 	if r.Transfers == nil {
 		r.Transfers = []string{}

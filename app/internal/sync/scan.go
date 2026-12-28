@@ -52,6 +52,7 @@ type scanOut struct {
 	full     bool
 	items    map[string]*localItem
 	excluded map[string]bool       // excluded files and pruned directories
+	ruledOut map[string]bool       // the folders among them, on a Windows PC (engine.ruledOut)
 	big      map[string]*localItem // files that are the data layer's (isBig)
 	unseen   map[string]bool       // directories left out: a rule file there cannot be read (ruleData), or nobody can look into them now
 	gone     map[string]bool       // directories found missing
@@ -66,14 +67,14 @@ type scanOut struct {
 	alone    []string              // folders the scan leaves alone (lostRoots)
 	peek     bool                  // of a scan after which nothing is sent: no record goes to what is there (diff)
 	late     []*localItem          // what is recorded after the upload (diff)
-	never    []contract.UnsentFile // what does not sync for its name or its size
+	never    []contract.UnsentFile // what does not sync for its name or its size, and the folders of database servers
 	rootSeen bool
 	rootLen  int
 	git      *gitIndexes // on a Windows PC
 }
 
 func newScanOut(full bool) *scanOut {
-	return &scanOut{full: full, items: map[string]*localItem{}, excluded: map[string]bool{}, big: map[string]*localItem{}, unseen: map[string]bool{}, gone: map[string]bool{},
+	return &scanOut{full: full, items: map[string]*localItem{}, excluded: map[string]bool{}, ruledOut: map[string]bool{}, big: map[string]*localItem{}, unseen: map[string]bool{}, gone: map[string]bool{},
 		dirs: map[string]bool{}, trees: map[string]bool{}, owners: map[string]string{}, moved: map[string]origin{},
 		ends: map[string]bool{}, left: map[string]bool{}, unclear: map[string]bool{}}
 }
@@ -217,6 +218,14 @@ func (e *engine) look(full bool, dirs []string) (*scanOut, error) {
 		// empty one there (os/dir_windows.go).
 		return nil, errRootMissing
 	}
+	if e.fs.windows {
+		e.mu.Lock()
+		if full {
+			clear(e.ruledOut)
+		}
+		maps.Copy(e.ruledOut, out.ruledOut)
+		e.mu.Unlock()
+	}
 	e.findMoved(out)
 	e.takeRules(out.moved)
 	if e.fs.windows {
@@ -247,6 +256,8 @@ func (e *engine) scanDirs(dirty []string) []string {
 		set[parentOf(p)] = true
 		if r := e.recs[p]; r != nil && r.Kind == contract.EntryDir {
 			set[p] = true
+		} else if e.fs.windows {
+			// A new folder shows in the list of its parent. Nobody asks what p is, since git may ignore it (walk).
 		} else if st, err := e.lstatPath(p); err == nil && st.Kind == kindDir {
 			set[p] = true
 		}
@@ -261,7 +272,11 @@ func (e *engine) scanDirs(dirty []string) []string {
 	out := map[string]bool{}
 	for d := range set {
 		for ; d != ""; d = parentOf(d) {
-			if st, err := e.lstatPath(d); err == nil && st.Kind == kindDir && e.recs[d].observed() && e.recs[d].Local.Ino == st.Ino {
+			r := e.recs[d]
+			if !r.observed() {
+				continue // and nobody opens it to find that out: git may ignore it
+			}
+			if st, err := e.lstatPath(d); err == nil && st.Kind == kindDir && r.Local.Ino == st.Ino {
 				break
 			}
 		}
@@ -286,7 +301,7 @@ type dirEntry struct {
 // descend everywhere; others descend only into directories the records do not know yet, or know as
 // another one.
 func (e *engine) walk(dir, dirName string, parent *frame, recursive bool, out *scanOut) error {
-	if underAny(dir, out.alone) {
+	if underAny(dir, out.alone) || e.inServer(parentOf(dir)) {
 		return nil
 	}
 	fd, err := e.fs.openDir(dirName, false)
@@ -317,7 +332,7 @@ func (e *engine) walk(dir, dirName string, parent *frame, recursive bool, out *s
 		return err
 	}
 	defer closeDir(fd)
-	names, err := readDirNames(fd)
+	names, kinds, err := e.fs.list(fd)
 	if err != nil {
 		if dir != "" && !e.fs.windows && errors.Is(err, fs.ErrPermission) {
 			e.leaveShut(dir, out)
@@ -325,7 +340,7 @@ func (e *engine) walk(dir, dirName string, parent *frame, recursive bool, out *s
 		}
 		return &fs.PathError{Op: "read", Path: dir, Err: err}
 	}
-	if recursive = recursive || e.shut[dir]; recursive { // nobody saw what changed below a folder that was shut
+	if recursive = recursive || e.shut[dir] || e.dbs.servers[dir]; recursive { // nobody saw what changed below a folder that was shut
 		out.trees[dir] = true
 	} else {
 		out.dirs[dir] = true
@@ -343,6 +358,15 @@ func (e *engine) walk(dir, dirName string, parent *frame, recursive bool, out *s
 	for _, n := range names {
 		present[n] = true
 	}
+	if it := out.items[dir]; it != nil && present[".git"] {
+		it.st.BirthNs = madeAt(fd, "")
+	}
+	if e.serverFolder(dir, present) {
+		out.excluded[dir] = true
+		out.never = append(out.never, contract.UnsentFile{Path: dir + "/", Held: true, Database: true})
+		delete(out.items, dir)
+		return nil
+	}
 	fr := e.upRules.childFrame(parent, dir, present)
 	if fr == nil {
 		e.upRules.reset() // the folders below have the old rules in theirs
@@ -352,6 +376,16 @@ func (e *engine) walk(dir, dirName string, parent *frame, recursive bool, out *s
 	e.upRules.init()
 	e.upRules.frames[dir] = fr
 	e.noteLFS(dir, dirName, present)
+	// stat is what the entry p is. On a Windows PC the list has to do for what the rules leave out: to ask such a file itself is to
+	// open it, and a training that saves over it at that moment would fail (state.md §8.1). A temp file is asked all the same, since
+	// it may be an old one of ours (dropStaleTemp).
+	stat := func(p, rel string) (localStat, error) {
+		if k := kinds[baseOf(rel)]; k != kindNone && !strings.HasPrefix(baseOf(rel), tmpPrefix) && e.decideFor(fr, p, k).excluded {
+			e.notSyncable(p, false) // a file kept in the cloud can look plain in the list
+			return localStat{Kind: k}, nil
+		}
+		return e.fs.statIn(fd, rel)
+	}
 	for _, de := range e.normalizeNames(dir, dirName, names) {
 		p := joinPath(dir, de.nfc)
 		rel := joinPath(dirName, de.name)
@@ -361,12 +395,12 @@ func (e *engine) walk(dir, dirName string, parent *frame, recursive bool, out *s
 		}
 		if rule := pathRule(p); rule != "" {
 			e.warn(contract.WarnInvalidName, rel, "this name cannot be synced", map[string]any{"path": rel, "rule": rule})
-			if st, err := statAt(fd, de.name); err == nil && st.Kind.syncs() && !e.upRules.decideIn(fr, p, st.Kind == kindDir).excluded {
+			if st, err := stat(p, rel); err == nil && st.Kind.syncs() && !e.upRules.decideIn(fr, p, st.Kind == kindDir).excluded {
 				out.stays(p, st)
 			}
 			continue
 		}
-		st, err := statEntry(fd, de.name)
+		st, err := stat(p, rel)
 		if err == nil && st.Kind == kindNone {
 			continue
 		}
@@ -380,10 +414,7 @@ func (e *engine) walk(dir, dirName string, parent *frame, recursive bool, out *s
 			}
 			st = r.Local
 		}
-		d := e.upRules.decideIn(fr, p, st.Kind == kindDir || st.Kind == kindReparse)
-		if r := e.recs[p]; r != nil && e.rules.overrideEntry(d, r.NSO) {
-			d = decision{override: true}
-		}
+		d := e.decideFor(fr, p, st.Kind)
 		if err != nil && st.Kind != kindNone && !d.excluded {
 			// What stands there is not known now: it counts as it is recorded, and waits with all that is in it.
 			// A deleted file that a program still has open answers like that on Windows (D-422).
@@ -400,6 +431,12 @@ func (e *engine) walk(dir, dirName string, parent *frame, recursive bool, out *s
 		}
 		if d.excluded {
 			out.excluded[p] = true
+			if w := walOf(p); e.recs[w].observed() && e.isDB(p) {
+				out.excluded[w] = true // it stays here with its database, so it is no delete when it is gone (dbFile)
+			}
+			if st.Kind == kindDir && e.fs.windows {
+				out.ruledOut[p] = true
+			}
 			if st.Kind == kindFile { // the lock names its document: none for one that stays here
 				if target := ownerTarget(de.nfc, present); target != "" && !e.upRules.decideIn(fr, joinPath(dir, target), false).excluded {
 					out.owners[p] = joinPath(dir, target)
@@ -418,15 +455,26 @@ func (e *engine) walk(dir, dirName string, parent *frame, recursive bool, out *s
 		it := &localItem{path: p, name: rel, st: st, override: d.override}
 		switch st.Kind {
 		case kindDir:
-			out.items[p] = it
 			rec := e.recs[p]
-			known := rec.observed() && rec.Kind == contract.EntryDir && rec.Local.Ino == st.Ino
+			if de.nfc == ".git" || rec.observed() && rec.Local.BirthNs != 0 {
+				it.st.BirthNs = madeAt(fd, de.name)
+			}
+			out.items[p] = it
+			if e.fs.windows {
+				e.mu.Lock()
+				delete(e.ruledOut, p) // now, not at the end of the look: what comes behind its back in the folder counts
+				e.mu.Unlock()
+			}
+			known := rec.observed() && rec.Kind == contract.EntryDir && !anotherDir(rec.Local, it.st)
 			if recursive || !known {
 				if err := e.walk(p, rel, fr, true, out); err != nil {
 					return err
 				}
 			}
 		case kindFile:
+			if e.dbFile(it, fr, present, out) {
+				continue
+			}
 			big, asks := e.isBig(p, rel, st)
 			if it.asksRoom = asks; big {
 				e.clearWarn(contract.WarnInvalidName, p)
@@ -461,6 +509,15 @@ func (e *engine) walk(dir, dirName string, parent *frame, recursive bool, out *s
 		}
 	}
 	return nil
+}
+
+// decideFor is decideIn for an entry of this kind, with what its record allows.
+func (e *engine) decideFor(f *frame, p string, kind fileKind) decision {
+	d := e.upRules.decideIn(f, p, kind == kindDir || kind == kindReparse)
+	if r := e.recs[p]; r != nil && e.rules.overrideEntry(d, r.NSO) {
+		d = decision{override: true}
+	}
+	return d
 }
 
 // windowsFile settles what an ordinary file of a Windows PC is in the space (D-425). The disk has no
@@ -738,6 +795,7 @@ func (e *engine) holdBack(out *scanOut) {
 	for p := range e.inUse {
 		if it := out.items[p]; out.covers(p) && (it == nil || !it.held) {
 			delete(e.inUse, p)
+			e.ownWent(p)
 			e.notSyncable(p, false) // it could not be looked at (walk)
 			free()
 		}
@@ -753,6 +811,8 @@ func (e *engine) holdBack(out *scanOut) {
 	}
 	for p, it := range out.items {
 		switch {
+		case it.held && e.dbs.seen[p] && e.dbBusy(p):
+			e.ownWaits(p)
 		case it.held:
 			e.noteHeld(p)
 		case it.denied() && it.st.Kind == kindFile:
@@ -813,6 +873,7 @@ func (e *engine) waitForHeld() map[string]bool {
 
 // lookAtHeld has the held files whose pause is over looked at again.
 func (e *engine) lookAtHeld(now time.Time) {
+	e.dbFree()
 	for p, h := range e.inUse {
 		if !now.Before(h.next) {
 			e.urgent[p] = true

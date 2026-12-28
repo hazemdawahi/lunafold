@@ -74,6 +74,7 @@ func hashesOf(batch []change) (list []string) {
 // send puts the missing chunks of batch, uploadConcurrency requests at a time: the small files as they
 // are right before their request (reread), many to a request, then the larger ones chunk by chunk. No
 // file that changes meanwhile fails the round (state.md §4.1). Only the requests that run are in memory.
+// Every request asks the rules as they are on the disk then: the owner may have saved one since the batch began.
 func (e *engine) send(ctx context.Context, batch []change, missing map[string]bool) ([]change, error) {
 	type piece struct {
 		file int
@@ -114,9 +115,33 @@ func (e *engine) send(ctx context.Context, batch []change, missing map[string]bo
 		return err
 	}
 	sent := map[string]bool{}
+	stays := func(i int) bool {
+		home[i] = home[i] || e.staysNow(out[i])
+		return home[i]
+	}
+	// again is read for an attempt of a request, which can come minutes after the one before it. When all of them are over, one
+	// that was cut can still ask for its files, but the engine goes on by then.
+	over := false
+	again := func(i int, first bool, read func() (io.ReadCloser, error)) func() (io.ReadCloser, error) {
+		return func() (io.ReadCloser, error) {
+			mu.Lock()
+			defer mu.Unlock()
+			if first && !over {
+				e.upRules.reset()
+			}
+			if over || stays(i) {
+				return nil, errFileChanged
+			}
+			return read()
+		}
+	}
 	fill := func() (req []contract.BlobSource, files []int) {
+		e.upRules.reset()
 		for room := contract.BlobBatchMaxBytes - manifestFrameBytes; len(small) > 0 && len(req) < contract.BlobBatchMaxCount; small = small[1:] {
 			i := small[0]
+			if stays(i) {
+				continue
+			}
 			c, data, ok := e.reread(out[i])
 			switch {
 			case !ok:
@@ -134,26 +159,48 @@ func (e *engine) send(ctx context.Context, batch []change, missing map[string]bo
 					return req, files // read again for the next request
 				}
 				sent[ch.SHA256] = true
-				req = append(req, contract.BlobSource{SHA256: ch.SHA256, Size: ch.Size, Open: func() (io.ReadCloser, error) {
+				req = append(req, contract.BlobSource{SHA256: ch.SHA256, Size: ch.Size, Open: again(i, len(req) == 0, func() (io.ReadCloser, error) {
 					return io.NopCloser(bytes.NewReader(data)), nil
-				}})
+				})})
 			}
 			out[i], files = c, append(files, i)
 		}
 		return req, files
 	}
+	// without has the files of a request that failed go again without those that stay here by now, if there are any.
+	without := func(files []int) bool {
+		mu.Lock()
+		defer mu.Unlock()
+		if !slices.ContainsFunc(files, func(i int) bool { return home[i] }) {
+			return false
+		}
+		for _, i := range files {
+			for _, ch := range out[i].digest.Chunks {
+				delete(sent, ch.SHA256)
+			}
+		}
+		small = append(slices.Clone(files), small...)
+		return true
+	}
 	next := func() func(context.Context) error { // the next request; nil: there is none left
 		mu.Lock()
 		defer mu.Unlock()
 		if req, files := fill(); len(req) > 0 {
-			return func(ctx context.Context) error { return put(e.putSmall(ctx, req), files...) }
+			return func(ctx context.Context) error {
+				err := e.putSmall(ctx, req)
+				if err != nil && without(files) {
+					return nil
+				}
+				return put(err, files...)
+			}
 		}
 		for len(pieces) > 0 {
 			p := pieces[0]
 			pieces = pieces[1:]
-			if waits[p.file] || sent[p.src.SHA256] {
+			if e.upRules.reset(); waits[p.file] || sent[p.src.SHA256] || stays(p.file) {
 				continue
 			}
+			p.src.Open = again(p.file, true, p.src.Open)
 			return func(ctx context.Context) error {
 				ok, err := e.putPiece(ctx, out[p.file], p.src)
 				err = put(err, p.file)
@@ -182,18 +229,21 @@ func (e *engine) send(ctx context.Context, batch []change, missing map[string]bo
 		})
 	}
 	err := g.Wait()
+	mu.Lock()
+	over = true
+	mu.Unlock()
 	var rest []change
 	for i, c := range out {
 		switch {
+		case home[i]:
+			e.hold(c.path)
+			e.paid(c.path)
 		case waits[i] && e.fs.windows && (gitObject(c.path) || e.heldNow(c.name)):
 			// What makes no sense without it waits with it (stillIncluded), and nobody tells when it is free (D-424).
 			e.noteHeld(c.path)
 			e.movedOn(c)
 		case waits[i]:
 			e.leave(c)
-		case home[i]:
-			e.hold(c.path)
-			e.paid(c.path)
 		default:
 			rest = append(rest, c)
 		}

@@ -49,11 +49,14 @@ export interface MachineHost {
   provider(): MachineProvider | null;
   settings(): Settings;
   updateMachineSize(size: SizeId): void;
+  /** The oldest server. It is meant below where no `device` is given. */
   machineDevice(): StoredDevice | null;
+  /** Every server of the owner's own, the oldest first; none where a provider runs the machine (D-619). */
+  servers(): StoredDevice[];
   /** The runner has a welcomed socket seen within offlineAfterMs (or closed less than wsCloseGraceMs ago). */
-  runnerOnline(at: number): boolean;
+  runnerOnline(at: number, device?: StoredDevice): boolean;
   /** The runner has an open welcomed socket seen within offlineAfterMs (no close grace). */
-  runnerSeen(at: number): boolean;
+  runnerSeen(at: number, device?: StoredDevice): boolean;
   /** Some session that needs a runner has the machine as its desired runner. */
   wanted(at: number): boolean;
   /** A grant to the machine is waiting for its ack. */
@@ -67,7 +70,7 @@ export interface MachineHost {
   expireRunnerLeases(reason: "resize" | "shutdown", at: number): void;
   imageMismatch(expected: string, actual: string | null, at: number): void;
   /** A runner is still setting up past machineSetupTimeoutMs: warning `machine_setup_slow`, raised once (modes.md §8). */
-  setupSlow(at: number): void;
+  setupSlow(at: number, device?: StoredDevice): void;
   /** Called after any asynchronous provider result changed the record. */
   changed(): void;
   waitUntil(p: Promise<unknown>): void;
@@ -155,20 +158,21 @@ export class Machine {
    * machineSetupTimeoutMs after its first `hello {setup: "running"}`. Null once it said `presence.awake`, or when
    * its hello did not say `running`.
    */
-  private setupDeadline(): number | null {
-    const since = this.host.machineDevice()?.settingUpSince ?? null;
+  private setupDeadline(device = this.host.machineDevice()): number | null {
+    const since = device?.settingUpSince ?? null;
     return since === null ? null : since + DEFAULTS.machineSetupTimeoutMs;
   }
 
   /** The runner is setting up and inside machineSetupTimeoutMs: the machine is `starting` and gets no session. */
-  private settingUp(at: number): boolean {
-    const deadline = this.setupDeadline();
+  private settingUp(at: number, device?: StoredDevice): boolean {
+    const deadline = this.setupDeadline(device);
     return deadline !== null && at < deadline;
   }
 
-  state(at: number): MachineState {
+  /** Of an own server `device`, or of the oldest one; a provider's machine has the state that is kept for it. */
+  state(at: number, device?: StoredDevice): MachineState {
     if (!this.configured()) return "not_configured";
-    if (this.kind === "own") return !this.host.runnerOnline(at) ? "offline" : this.settingUp(at) ? "starting" : "ready";
+    if (this.kind === "own") return !this.host.runnerOnline(at, device) ? "offline" : this.settingUp(at, device) ? "starting" : "ready";
     return this.load(at).state;
   }
 
@@ -191,12 +195,12 @@ export class Machine {
     this.save();
   }
 
-  view(at: number): MachineStatus {
+  view(at: number, which?: StoredDevice): MachineStatus {
     const r = this.load(at);
-    const device = this.host.machineDevice();
+    const device = which ?? this.host.machineDevice();
     const configured = this.configured();
     const sizes = r.status?.size ?? null;
-    const state = this.state(at);
+    const state = this.state(at, which);
     const own = this.kind === "own" && device !== null ? device.deviceId : null;
     const older = own === null ? { alwaysOn: this.kind === "own" } : this.host.orders.older(own);
     const power = own === null ? null : this.host.orders.view(own);
@@ -213,16 +217,19 @@ export class Machine {
       retry: r.state === "starting" && r.retryAt !== null ? { attempt: r.attempt, nextAt: r.retryAt } : null,
       alwaysOn: older.alwaysOn,
       usageToday: this.usage(at),
-      ...(state === "starting" && this.settingUp(at) && this.host.runnerSeen(at) ? { settingUp: true as const } : {}),
+      ...(state === "starting" && this.settingUp(at, which) && this.host.runnerSeen(at, which) ? { settingUp: true as const } : {}),
       ...(power !== null && { power }),
     };
   }
 
-  /** Earliest stored deadline, for the DO alarm. The set-up deadline counts for an own machine too. */
+  /** Earliest stored deadline, for the DO alarm. Of the own servers it is the first end of a set-up. */
   nextDeadline(at: number): number | null {
     if (!this.configured()) return null;
+    if (this.kind === "own") {
+      const ends = this.host.servers().filter((d) => this.settingUp(at, d)).map((d) => this.setupDeadline(d)!);
+      return ends.length === 0 ? null : Math.min(...ends);
+    }
     const setup = this.settingUp(at) ? this.setupDeadline() : null;
-    if (this.kind === "own") return setup;
     const r = this.load(at);
     const times = [r.retryAt, r.startDeadline, r.drain?.deadline ?? null, setup].filter((t): t is number => t !== null);
     if (r.state === "ready" || r.state === "draining" || r.state === "stopping") times.push(at + DEFAULTS.presenceCheckIntervalMs);
@@ -386,9 +393,9 @@ export class Machine {
     if (!this.configured()) return;
     // modes.md §8 (D-133): past machineSetupTimeoutMs a connected runner that is still setting up counts as ready, own
     // machine or not; the warning stays until its `presence.awake` or the next runner process.
-    const deadline = this.setupDeadline();
-    if (deadline !== null && at >= deadline && this.host.runnerSeen(at)) this.host.setupSlow(at);
-    if (this.kind === "own") return;
+    const slow = (d?: StoredDevice) => at >= (this.setupDeadline(d) ?? Infinity) && this.host.runnerSeen(at, d);
+    if (this.kind === "own") return this.host.servers().filter(slow).forEach((d) => this.host.setupSlow(at, d));
+    if (slow()) this.host.setupSlow(at);
     const r = this.load(at);
     this.accrue(r, at, false);
     if ((r.state === "starting" || r.state === "stopped" || r.state === "failed") && this.host.runnerSeen(at)) {

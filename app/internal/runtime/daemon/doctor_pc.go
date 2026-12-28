@@ -17,6 +17,8 @@ type PCFacts struct {
 	NoTask  bool     // the scheduled task that starts Lunafold is missing (D-860)
 	Names   []string // entries of other devices that Windows cannot hold (D-423)
 	Scripts []string // scripts with Windows line ends (D-859)
+	// NoCommands is why this PC takes no commands of the owner's other computers (jobs.md §13.1); nil: it does.
+	NoCommands *contract.DoctorCheck
 }
 
 // pcFacts asks this PC; nil on every other system.
@@ -25,7 +27,7 @@ func (d *Daemon) pcFacts(ctx context.Context) *PCFacts {
 		return nil
 	}
 	_, err := exec.LookPath("git")
-	f := &PCFacts{NoGit: err != nil, Names: refusedNames(d.Node.Syncer.Warnings())}
+	f := &PCFacts{NoGit: err != nil, Names: refusedNames(d.Node.Syncer.Warnings()), NoCommands: d.takesWhy}
 	tctx, cancel := context.WithTimeout(ctx, doctorStepTimeout)
 	defer cancel()
 	there, err := winstart.HasTask(tctx)
@@ -74,6 +76,9 @@ func (f *PCFacts) checks() []contract.DoctorCheck {
 	}
 	if len(f.Scripts) > 0 {
 		warn("line_ends", andMore(f.Scripts)+" has Windows line ends (CRLF) and does not run on Linux", "save it with LF line ends")
+	}
+	if f.NoCommands != nil {
+		out = append(out, *f.NoCommands)
 	}
 	return out
 }

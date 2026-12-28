@@ -2,8 +2,10 @@ package codex
 
 import (
 	"context"
+	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"golang.org/x/mod/semver"
@@ -21,7 +23,15 @@ type whereAsked struct{ locks time.Time }
 func (a *Adapter) Here(ctx context.Context, program string) (on, old bool, err error) {
 	st, err := os.Stat(filepath.Join(a.o.CodexHome, lockFolder))
 	locks := err == nil && st.IsDir()
-	if program != "" {
+	if strings.EqualFold(filepath.Ext(program), ".cmd") {
+		v := npmVersion(program)
+		if v != "" && tooOld(v) {
+			return false, true, nil
+		}
+		if v == "" { // not npm's: as without one
+			program = ""
+		}
+	} else if program != "" {
 		var at time.Time
 		if locks {
 			at = st.ModTime()
@@ -46,6 +56,17 @@ func (a *Adapter) old(ctx context.Context, program string, locks time.Time) (boo
 	a.where.locks = locks
 	v, err := a.version(ctx, program)
 	return err == nil && tooOld(v), err
+}
+
+// npmVersion is the version of the Codex behind npm's codex.cmd on a PC, "" when npm's package is not beside it. Nobody starts the
+// .cmd to ask it (D-866).
+func npmVersion(cmd string) string {
+	var p struct{ Version string }
+	b, err := os.ReadFile(filepath.Join(filepath.Dir(cmd), "node_modules", "@openai", "codex", "package.json"))
+	if err != nil || json.Unmarshal(b, &p) != nil {
+		return ""
+	}
+	return p.Version
 }
 
 // tooOld reports whether a version of Codex takes no lock; one that is no version counts as such.

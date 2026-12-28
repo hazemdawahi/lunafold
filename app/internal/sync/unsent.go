@@ -28,7 +28,7 @@ func (e *engine) noteUnsent(out *scanOut, changes []change) {
 		case it.denied():
 			e.unsent[p] = contract.UnsentFile{Path: p, Bytes: it.st.Size, Held: true}
 		case it.unstable, underAny(p, out.torn) && !e.recs[p].has(it):
-			e.unsent[p] = contract.UnsentFile{Path: p, Bytes: it.st.Size, Moving: true}
+			e.unsent[p] = contract.UnsentFile{Path: p, Bytes: it.st.Size, Moving: true, Database: e.ofDB(p)}
 		}
 	}
 	for p, it := range out.big {
@@ -64,7 +64,7 @@ func (e *engine) movedOn(c change) {
 		delete(e.unsent, c.path)
 		return
 	}
-	e.unsent[c.path] = contract.UnsentFile{Path: c.path, Bytes: st.Size, Moving: true}
+	e.unsent[c.path] = contract.UnsentFile{Path: c.path, Bytes: st.Size, Moving: true, Database: e.ofDB(c.path)}
 }
 
 // sent is a version that the router has now.

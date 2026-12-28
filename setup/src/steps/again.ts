@@ -3,16 +3,18 @@
 // hub needs an upload.
 import { FLY_TOKEN_WARN_MS } from "../constants.ts";
 import { type Ctx, routerUrl, sessionsOn } from "../context.ts";
-import { DEFAULTS, type DeploymentStatus } from "../contract.ts";
+import { DEFAULTS, type DeploymentStatus, type Device } from "../contract.ts";
 import { SetupError } from "../errors.ts";
 import { AT_IT } from "../io/tools.ts";
 import { backoffMs } from "../lib/retry.ts";
 import { tilde } from "../lib/shell-path.ts";
+import { knownServers } from "../lib/which-server.ts";
 import { platformOf } from "../platform/index.ts";
 import { agentSignIn, FIRST_AGENT, signedOutOf, withKeys } from "../run/agents.ts";
 import { background } from "../run/background.ts";
 import { chooseFolder, firstLook } from "../run/folder.ts";
 import { isSetUp } from "../state.ts";
+import { oneLine } from "../ui/look.ts";
 import { getProgram } from "./binary.ts";
 import { serverPending } from "./bootstrap.ts";
 import { cloudflareSignIn, endSignIn } from "./cloudflare.ts";
@@ -23,7 +25,7 @@ import { commandOnPath, endOfSetup, folderThere, helloOf, missingOf, sayTools } 
 import { flyFirstStart, flyResources, flySecrets } from "./fly.ts";
 import { acpAdapter, hooks, launchAgent, writeConfig } from "./laptop.ts";
 import { agentCredential, machineChoice } from "./machine-choice.ts";
-import { ownMachine, serverRemoved, serverSignIn } from "./own-machine.ts";
+import { ownMachine, followServer, serverSignIn } from "./own-machine.ts";
 import { hubInAccount, routerHost } from "./router-host.ts";
 import { sayMove, storage } from "./storage.ts";
 
@@ -179,6 +181,16 @@ async function uploadHub(ctx: Ctx, hub: HubHere): Promise<void> {
   await endSignIn(ctx);
 }
 
+/** Setup updates the server of its record alone. Each other one that this computer added gets the line that does it (D-620). */
+function olderServers({ io, pkg, state }: Ctx, devices: Device[]): void {
+  const known = knownServers(state);
+  for (const { deviceId, name, appVersion, revokedAt } of devices) {
+    const host = known.findLast((s) => s.deviceId === deviceId)?.host;
+    if (host === undefined || deviceId === state.own?.deviceId || revokedAt !== null || !older(appVersion ?? undefined, pkg.version)) continue;
+    io.out.info(`${oneLine(name)} runs an older version. Update it: \`npx lunafold add ${host}\``);
+  }
+}
+
 /**
  * All of a run on a computer that is set up: the program, the agent's part for sessions of our own, the hooks, the
  * settings, the background program and the line in the profile, each put right without a word, then the hub and a server
@@ -194,7 +206,7 @@ export async function again(ctx: Ctx, hub: HubHere): Promise<number> {
   if (opts.folder !== undefined) await chooseFolder(ctx, null);
   // "Add storage", run again.
   if (hub.needs === "nothing") sayMove(ctx);
-  if (hub.status !== null) serverRemoved(ctx, hub.status.devices);
+  if (hub.status !== null) await followServer(ctx, hub.status.devices);
   await machineChoice(ctx);
   if (hub.from !== undefined) out.info(`Updating from ${hub.from} to ${pkg.version}.`);
   const sessions = sessionsOn(ctx);
@@ -240,6 +252,7 @@ export async function again(ctx: Ctx, hub: HubHere): Promise<number> {
     await ownMachine(ctx);
     await serverSignIn(ctx);
   }
+  olderServers(ctx, hub.status?.devices ?? []);
 
   await behind.finish();
   const online = await helloOf(ctx);

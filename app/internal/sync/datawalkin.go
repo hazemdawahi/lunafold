@@ -17,6 +17,9 @@ func (t *DataTree) WalkIn(ctx context.Context, paths []string, known func(path s
 	}
 	w := t.walk(ctx, known, fn)
 	t.over = map[string]bool{}
+	if _, ok, err := w.may(dataDir{}, false); !ok {
+		return err
+	}
 	var to way
 	for _, p := range paths {
 		to.add(t.Key(p))
@@ -66,7 +69,7 @@ func (w *dataWalk) toward(d dataDir, to *way) error {
 		return w.dir(d)
 	}
 	defer closeDir(fd)
-	names, err := readDirNames(fd)
+	names, folders, err := w.names(fd)
 	if err != nil {
 		return w.dir(d)
 	}
@@ -79,24 +82,10 @@ func (w *dataWalk) toward(d dataDir, to *way) error {
 	if !d.ignored && d.name != "" && w.known != nil && w.known(d.nfc) {
 		w.t.over[d.nfc] = true
 	}
-	type kid struct {
-		name, order string
-		st          localStat
-		to          *way
+	kids, err := w.kids(d, fd, names, folders, to)
+	if err != nil {
+		return err
 	}
-	var kids []kid
-	for _, n := range names {
-		next := to.to[w.t.Key(n)]
-		if next == nil {
-			continue
-		}
-		if st, err := statAt(fd, n); err == nil && st.Kind == kindFile {
-			kids = append(kids, kid{n, n, st, next})
-		} else if err == nil && st.Kind == kindDir {
-			kids = append(kids, kid{n, n + "/", st, next})
-		}
-	}
-	slices.SortFunc(kids, func(a, b kid) int { return strings.Compare(a.order, b.order) })
 	for _, k := range kids {
 		if err := w.ctx.Err(); err != nil {
 			return err

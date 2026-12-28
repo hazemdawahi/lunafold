@@ -31,8 +31,8 @@ esac
 if [ "$last" = true ]; then
   [ -e "$HOME/password" ] || exit 0
   case "$*" in *BatchMode=yes*) echo 'sam@build-box: Permission denied (password).' >&2; exit 255 ;; esac
-  printf "sam@build-box's password: " > /dev/tty
-  stty -echo < /dev/tty; read -r typed < /dev/tty; stty echo < /dev/tty
+  stty -echo < /dev/tty; printf "sam@build-box's password: " > /dev/tty
+  read -r typed < /dev/tty; stty echo < /dev/tty
   echo "$typed" > "$HOME/typed-password"
   exit 0
 fi
@@ -83,7 +83,7 @@ beforeEach(() => {
   Object.assign(w.server.facts, { docker: "sudo", image: "yes", container: "running", files: "yes", volumes: "yes", version: "0.2.0", who: "connected", device: "dev_1" });
   writeFileSync(at("look-2"), w.server.look());
   hubSays(1, { hub: HUB, connects: ["server", "line"] });
-  hubSays(2, { hub: HUB, connects: [], server: { deviceId: "dev_1", name: "build-box", state: "ready" } });
+  hubSays(2, { hub: HUB, connects: ["server"], servers: [{ deviceId: "dev_1", name: "build-box", state: "ready" }] });
 });
 afterEach(() => rmSync(home, { recursive: true, force: true }));
 
@@ -140,12 +140,16 @@ describe("what is older or not there yet: one line, one command, and no ssh befo
   });
 });
 
-it("refuses a second server after the look and before any change there", () => {
-  hubSays(1, { hub: HUB, connects: [], server: { deviceId: "dev_9", name: "attic", state: "ready" } });
+it("stops where the hub has no room for one more server, before any change there", () => {
+  program(".lunafold/bin/lunafold", `echo "$*" >> "$HOME/lunafold.log"
+case "$*" in
+  'add --hub') cat "$HOME/hub-1" ;;
+  'add --code'*) echo '{"error":{"code":"invalid_state","message":"it has 16 servers. Remove one first"}}'; exit 1 ;;
+esac`);
   const { status, stderr } = piped(["sam@build-box", "--yes", ...FROM]);
   expect(status).toBe(1);
-  expect(stderr).toBe("  × Your hub has a server already, attic, and takes one for now. Remove it on your dashboard to add this one.\n");
-  expect(calls("lunafold").every((call) => call === "add --hub")).toBe(true);
+  expect(stderr).toBe("  × Your hub did not take this server: it has 16 servers. Remove one first.\n");
+  expect(calls("lunafold").filter((call) => call !== "add --hub")).toEqual(["add --code --name build-box --address sam@build-box"]);
   expect(calls("ssh")).not.toContain("install");
   expect(calls("ssh").filter((call) => call.endsWith("sh -s"))).toHaveLength(1);
   expect(existsSync(at(".lunafold/setup-state.json"))).toBe(false);

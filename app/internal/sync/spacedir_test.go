@@ -1,11 +1,11 @@
-//go:build darwin || linux
-
 package sync
 
 import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
+	"syscall"
 	"testing"
 
 	"github.com/hazemdawahi/lunafold/app/internal/contract"
@@ -29,7 +29,7 @@ func openTestSpace(t *testing.T) (d *SpaceDir, own string) {
 	return d, own
 }
 
-func put(t *testing.T, p, text string) string {
+func putFile(t *testing.T, p, text string) string {
 	t.Helper()
 	if err := os.WriteFile(p, []byte(text), 0o644); err != nil {
 		t.Fatal(err)
@@ -49,13 +49,13 @@ func TestSpaceDirMoves(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	in(put(t, filepath.Join(own, "a"), "one"), "x/y/a", nil)
+	in(putFile(t, filepath.Join(own, "a"), "one"), "x/y/a", nil)
 	st, err := d.Stat("x/y/a")
 	if err != nil || st.Size != 3 || st.Ino == 0 || st.Exec || d.Empty() {
 		t.Fatalf("%+v, %v", st, err)
 	}
 	no := errors.New("no")
-	if err := d.MoveIn(put(t, filepath.Join(own, "b"), "two"), "x/y/a", func(cur contract.DataStat) error {
+	if err := d.MoveIn(putFile(t, filepath.Join(own, "b"), "two"), "x/y/a", func(cur contract.DataStat) error {
 		if cur != st {
 			t.Errorf("the look saw %+v", cur)
 		}
@@ -65,7 +65,7 @@ func TestSpaceDirMoves(t *testing.T) {
 	}
 	// A file that comes between the look and the rename stays.
 	if err := d.MoveIn(filepath.Join(own, "b"), "x/new", func(contract.DataStat) error {
-		put(t, filepath.Join(d.Root(), "x/new"), "by a program")
+		putFile(t, filepath.Join(d.Root(), "x/new"), "by a program")
 		return nil
 	}); !errors.Is(err, os.ErrExist) {
 		t.Errorf("over a file that came meanwhile: %v", err)
@@ -74,7 +74,11 @@ func TestSpaceDirMoves(t *testing.T) {
 	if b, _ := os.ReadFile(filepath.Join(d.Root(), "x/y/a")); string(b) != "two" {
 		t.Errorf("the file has %q", b)
 	}
-	if err := d.LinkOut("x/y/a", filepath.Join(own, "link")); err != nil {
+	err = d.LinkOut("x/y/a", filepath.Join(own, "link"))
+	if runtime.GOOS == "windows" && errors.Is(err, syscall.ENOTSUP) {
+		err = nil // a PC has one copy of a file (data.md §5.2)
+	}
+	if err != nil {
 		t.Error(err)
 	}
 	if err := d.Rename("x/y/a", "x/y/c"); err != nil {
@@ -103,13 +107,16 @@ func TestSpaceDirMoves(t *testing.T) {
 // state.md §5.4: no component is followed, and nothing but a file is taken for one.
 func TestSpaceDirFollowsNothing(t *testing.T) {
 	d, own := openTestSpace(t)
-	for name, target := range map[string]string{"dir": own, "file": put(t, filepath.Join(own, "secret"), "secret")} {
+	for name, target := range map[string]string{"dir": own, "file": putFile(t, filepath.Join(own, "secret"), "secret")} {
 		if err := os.Symlink(target, filepath.Join(d.Root(), name)); err != nil {
+			if runtime.GOOS == "windows" {
+				t.Skip("this user may make no link: ", err) // TestWindowsSpaceDirThroughAJunction needs no right
+			}
 			t.Fatal(err)
 		}
 	}
-	put(t, filepath.Join(d.Root(), "plain"), "x")
-	fresh := put(t, filepath.Join(own, "fresh"), "x")
+	putFile(t, filepath.Join(d.Root(), "plain"), "x")
+	fresh := putFile(t, filepath.Join(own, "fresh"), "x")
 	want := func(what string, err error, codes ...contract.ErrorCode) {
 		t.Helper()
 		for _, c := range codes {
@@ -119,16 +126,24 @@ func TestSpaceDirFollowsNothing(t *testing.T) {
 		}
 		t.Errorf("%s: %v, want %v", what, err, codes)
 	}
+	// named has the link itself in the answer, and nothing when it is a file.
+	named := func(what string, err error, link any) {
+		t.Helper()
+		var e *contract.Error
+		if !errors.As(err, &e) || e.Code != contract.CodeParentNotDir || e.Details["blockingPath"] != link {
+			t.Errorf("%s: %v, want %v in the way", what, err, link)
+		}
+	}
 	_, err := d.Stat("dir/secret")
-	want("a stat through a link", err, contract.CodeParentNotDir)
+	named("a stat through a link", err, "dir")
 	_, err = d.Stat("file")
 	want("a stat of a link", err, contract.CodeConflict)
 	_, _, err = d.Open("file")
 	want("opening a link", err, contract.CodeParentNotDir)
 	_, err = d.Missing("dir/a/b")
-	want("a folder that is a link", err, contract.CodeParentNotDir)
+	named("a folder that is a link", err, "dir")
 	_, err = d.Missing("plain/a")
-	want("a folder that is a file", err, contract.CodeParentNotDir)
+	named("a folder that is a file", err, nil)
 	want("moving in through a link", d.MoveIn(fresh, "dir/x", nil), contract.CodeParentNotDir)
 	want("moving in over a link", d.MoveIn(fresh, "file", nil), contract.CodeConflict)
 	want("moving out through a link", d.MoveOut("dir/secret", filepath.Join(own, "stolen"), nil), contract.CodeParentNotDir)
@@ -151,17 +166,24 @@ func TestSpaceDirSpelling(t *testing.T) {
 	if err := os.MkdirAll(filepath.Join(d.Root(), "Data/Übung"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	put(t, filepath.Join(d.Root(), "Data/Übung/A.txt"), "")
-	same := []string{"Data/Übung/A.txt"}
+	putFile(t, filepath.Join(d.Root(), "Data/Übung/Ä.txt"), "")
+	same := []string{"Data/Übung/Ä.txt", "Data/Übung/A\u0308.txt"}
+	// A Mac's disk opens a folder by either form. Windows folds the case of a name and keeps its two forms apart, as Linux does:
+	// the other one is a folder that is not there.
+	other := "Data/U\u0308bung"
+	if _, err := os.Lstat(filepath.Join(d.Root(), other)); err == nil {
+		same = append(same, other+"/Ä.txt")
+	} else if top, err := d.Missing(other + "/Ä.txt"); err != nil || top != other {
+		t.Errorf("the highest missing folder is %q, %v", top, err)
+	}
 	if detectFold(d.Root()) {
-		same = append(same, "Data/U\u0308bung/A.txt")
-		if got, err := d.Spelling("data/übung/a.TXT"); err != nil || got != "Data/Übung/A.txt" {
-			t.Errorf("spelled %q, %v", got, err)
+		if got, err := d.Spelling("data/übung/ä.TXT"); err != nil || got != "Data/Übung/Ä.txt" {
+			t.Errorf("spelled %+q, %v", got, err)
 		}
 	}
 	for _, p := range same {
 		if got, err := d.Spelling(p); err != nil || got != p {
-			t.Errorf("%q is spelled %q, %v", p, got, err)
+			t.Errorf("%+q is spelled %+q, %v", p, got, err)
 		}
 	}
 }

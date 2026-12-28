@@ -1,5 +1,3 @@
-//go:build darwin || linux
-
 package disk
 
 import (
@@ -12,10 +10,7 @@ import (
 	"path/filepath"
 	"strconv"
 
-	"golang.org/x/sys/unix"
-
 	"github.com/hazemdawahi/lunafold/app/internal/contract"
-	lfsync "github.com/hazemdawahi/lunafold/app/internal/sync"
 )
 
 // zeros is the hash of a whole piece of zeros: a file holds it as a hole, and nobody asks for it (data.md §5.3).
@@ -24,35 +19,6 @@ var zeros = contract.SHA256Hex(make([]byte, contract.WorkerChunkBytes))
 // changed is the answer to a file that is no longer what it was.
 func changed() error {
 	return contract.NewError(contract.CodeConflict, "the file changed meanwhile")
-}
-
-// syncPath opens a file or a folder of the data folder for sync.
-func syncPath(p string, sync func(fd int) error) error {
-	fd, err := unix.Open(p, unix.O_RDONLY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
-	if err != nil {
-		return &os.PathError{Op: "open", Path: p, Err: err}
-	}
-	defer unix.Close(fd)
-	if err := sync(fd); err != nil {
-		return &os.PathError{Op: "sync", Path: p, Err: err}
-	}
-	return nil
-}
-
-// openFile opens a file of the data folder. A name that was linked from a space can be anything: it is not followed, waited for
-// or read unless it is a file.
-func openFile(p string) (*os.File, error) {
-	fd, err := unix.Open(p, unix.O_RDONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK|unix.O_CLOEXEC, 0)
-	if err != nil {
-		return nil, &os.PathError{Op: "open", Path: p, Err: err}
-	}
-	f := os.NewFile(uintptr(fd), p)
-	var st unix.Stat_t
-	if err := unix.Fstat(fd, &st); err != nil || st.Mode&unix.S_IFMT != unix.S_IFREG {
-		f.Close()
-		return nil, errors.Join(err, changed())
-	}
-	return f, nil
 }
 
 // msOf is a time in whole milliseconds, as a manifest has it.
@@ -64,68 +30,20 @@ func msOf(ns int64) int64 {
 	return ms
 }
 
-// hole reports whether the k bytes of f from off on are a hole. A compressed file of macOS has no data and no holes as far
-// as the disk says, so both answers have to fit.
-func hole(f *os.File, off, k int64) bool {
-	fd := int(f.Fd())
-	if at, err := unix.Seek(fd, off, unix.SEEK_HOLE); err != nil || at != off {
-		return false
-	}
-	data, err := unix.Seek(fd, off, unix.SEEK_DATA)
-	return errors.Is(err, unix.ENXIO) || err == nil && data >= off+k
-}
-
-// readPiece reads the piece of f at off into buf and returns its hash. A hole is not read, and buf is not filled then.
-func readPiece(f *os.File, off int64, buf []byte) (hash string, isHole bool, err error) {
-	if len(buf) == contract.WorkerChunkBytes && hole(f, off, int64(len(buf))) {
-		return zeros, true, nil
-	}
-	if _, err := f.ReadAt(buf, off); err != nil {
-		if errors.Is(err, io.EOF) {
-			err = changed()
-		}
-		return "", false, err
-	}
-	return contract.SHA256Hex(buf), false, nil
-}
-
-// hashFile reads a file of size bytes in the pieces of data.md §3. said hears of each; nil: nobody.
-func hashFile(ctx context.Context, f *os.File, size int64, said func(bytes int64)) ([]contract.Chunk, error) {
-	buf := make([]byte, contract.DataPieceSize(size, 0))
-	var out []contract.Chunk
-	for n, off := int64(0), int64(0); off < size; n++ {
-		if err := ctx.Err(); err != nil {
-			return nil, err
-		}
-		k := contract.DataPieceSize(size, n)
-		hash, _, err := readPiece(f, off, buf[:k])
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, contract.Chunk{SHA256: hash, Size: k})
-		if off += k; said != nil {
-			said(k)
-		}
-	}
-	return out, nil
-}
-
 // contentOf hashes the file at p, of the data folder.
-func contentOf(ctx context.Context, p string) (string, error) {
-	f, err := openFile(p)
+func (s *Store) contentOf(ctx context.Context, p string) (string, error) {
+	st, err := lstat(p)
 	if err != nil {
 		return "", err
 	}
+	f := s.ofOwn(p)
 	defer f.Close()
-	st, err := lfsync.DataStatOf(f)
-	if err != nil {
-		return "", err
-	}
-	pieces, err := hashFile(ctx, f, st.Size, nil)
+	pieces, err := f.hash(ctx, st.size, nil)
 	return contract.ContentID(pieces), err
 }
 
-// Keep implements contract.DataKeeper. A clone is made first and read then, so no program comes between.
+// Keep implements contract.DataKeeper. A clone is made first and read then, so no program comes between. A file in a project in
+// which a command runs, on a Windows PC, has not settled: a conflict too.
 func (s *Store) Keep(ctx context.Context, spaceID, path string) (out contract.DataFile, st contract.DataStat, err error) {
 	defer full(&err)
 	sp, err := s.lookSpace(spaceID)
@@ -133,52 +51,53 @@ func (s *Store) Keep(ctx context.Context, spaceID, path string) (out contract.Da
 		return out, st, err
 	}
 	defer sp.Close()
-	src, st, err := sp.dir.Open(path)
-	if err != nil {
+	defer func() {
+		if contract.IsCode(err, contract.CodeLocked) {
+			err = changed()
+		}
+	}()
+	src := s.ofSpace(sp, path)
+	defer src.Close()
+	if st, err = src.look(); err != nil {
 		if errors.Is(err, os.ErrNotExist) {
 			err = changed()
 		}
 		return out, st, err
 	}
-	defer src.Close()
+	if !hasExec {
+		rec, _, _ := s.o.Records.Stat(spaceID, path)
+		st.Exec = rec.Exec
+	}
 	affords, err := s.affords(sp.f, st.Size)
 	if err != nil {
 		return out, st, err
 	}
 	read, second := src, ""
-	if st.Size > 0 && affords {
+	if st.Size > 0 && affords && !src.apart {
 		second = sp.f.temp()
 		defer func() { _ = os.Remove(second) }()
 		if s.do("keep", path, func() error {
 			if sp.f.by == byLink {
 				return sp.dir.LinkOut(path, second)
 			}
-			return cloneFile(src, second)
+			return cloneFile(src.f, second)
 		}) != nil {
 			second = "" // too many links, or a disk of its own inside the space: read, and not kept
 		}
 	}
 	if second != "" {
-		if read, err = openFile(second); err != nil {
-			return out, st, err
-		}
+		read = s.ofOwn(second)
 		defer read.Close()
 	}
 	isClone := second != "" && sp.f.by == byClone
-	unchanged := func(f *os.File) error {
-		if now, err := lfsync.DataStatOf(f); err != nil || !now.SameFile(st) {
-			return errors.Join(err, changed())
-		}
-		return nil
-	}
 	if isClone { // taken while the file was at st
-		if err := unchanged(src); err != nil {
+		if err := src.still(st); err != nil {
 			return out, st, err
 		}
 	}
-	pieces, err := hashFile(ctx, read, st.Size, s.o.Read)
+	pieces, err := read.hash(ctx, st.Size, s.o.Read)
 	if err == nil && !isClone {
-		err = unchanged(read)
+		err = read.still(st)
 	}
 	if err != nil {
 		return out, st, err
@@ -206,7 +125,7 @@ func (s *Store) Keep(ctx context.Context, spaceID, path string) (out contract.Da
 	if isClone && !exists(sp.f.kept(id)) {
 		s.shares(sp.f, st.Size)
 	}
-	return out, st, s.do("keep", path, func() error { return os.Rename(second, sp.f.shelf(id)) })
+	return out, st, s.do("keep", path, func() error { return rename(second, sp.f.shelf(id)) })
 }
 
 // shares notes a clone that shares its bytes with a file in place.
@@ -240,7 +159,7 @@ func (s *Store) have(ctx context.Context, f *folder, file contract.DataFile) (bo
 	if err != nil {
 		return false, err
 	}
-	if st.Size == file.Size && (f.by != byLink || msOf(st.Mtim.Nano()) == file.MtimeMs) {
+	if st.size == file.Size && (f.by != byLink || msOf(st.mtimeNs) == file.MtimeMs) {
 		return true, nil
 	}
 	return s.verify(ctx, f, id)
@@ -248,7 +167,8 @@ func (s *Store) have(ctx context.Context, f *folder, file contract.DataFile) (bo
 
 // hasOld reports whether this device has the bytes of a file that the version here, set, has too: kept, or in place as that
 // version left them. The records alone are no proof of it (data.md §5.3): a program can have written the file since, and a link
-// with it, or deleted it.
+// with it, or deleted it. Only while a command runs their word is taken, since nothing there is opened then: placing waits for its
+// end, and looks again.
 func (s *Store) hasOld(ctx context.Context, sp *space, set, path string, file contract.DataFile) (bool, error) {
 	if file.Size == 0 {
 		return true, nil
@@ -259,6 +179,9 @@ func (s *Store) hasOld(ctx context.Context, sp *space, set, path string, file co
 	rec, owner, ok := s.o.Records.Stat(sp.id, path)
 	if !ok || owner != set {
 		return false, nil
+	}
+	if s.runs(sp.id, path) {
+		return true, nil
 	}
 	cur, err := sp.dir.Stat(path)
 	return err == nil && cur.SameFile(rec), nil
@@ -271,13 +194,16 @@ func (s *Store) verify(ctx context.Context, f *folder, id string) (bool, error) 
 	if err != nil {
 		return false, err
 	}
-	got, err := contentOf(ctx, p)
+	got, err := s.contentOf(ctx, p)
+	if errors.Is(err, os.ErrNotExist) || contract.IsCode(err, contract.CodeConflict) {
+		return false, nil // it has got its place meanwhile, or gets it now
+	}
 	if err != nil || got == id {
 		return err == nil, err
 	}
 	s.ledger.Lock()
 	defer s.ledger.Unlock()
-	if now, err := lstat(p); err != nil || now.Ino != st.Ino {
+	if now, err := lstat(p); err != nil || now.ino != st.ino {
 		return false, err // a good one may have come meanwhile
 	}
 	return false, s.do("remove", p, func() error { return os.Remove(p) })
@@ -312,7 +238,7 @@ func (s *Store) putManifest(write func(w io.Writer) (string, error)) (err error)
 		return err
 	}
 	// The database that names it is on the same disk and flushes the drive: fsync is enough here.
-	if err := unix.Fsync(int(f.Fd())); err != nil {
+	if err := errors.Join(flushFile(f), f.Close()); err != nil {
 		return err
 	}
 	s.ledger.Lock() // a clean-up removes what nothing names
@@ -321,10 +247,10 @@ func (s *Store) putManifest(write func(w io.Writer) (string, error)) (err error)
 	s.texts[id] = s.now()
 	s.mu.Unlock()
 	return s.do("manifest", id, func() error {
-		if err := os.Rename(f.Name(), s.manifest(id)); err != nil {
+		if err := rename(f.Name(), s.manifest(id)); err != nil {
 			return err
 		}
-		return syncPath(s.manifests, unix.Fsync)
+		return flushDir(s.manifests)
 	})
 }
 
@@ -354,7 +280,7 @@ func (g *guarded) Write(p []byte) (int, error) {
 
 // ReadManifest implements contract.DataKeeper.
 func (s *Store) ReadManifest(set contract.DataSet, fn func(contract.DataFile) error) error {
-	f, err := os.Open(s.manifest(set.ManifestID))
+	f, err := openFile(s.manifest(set.ManifestID))
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
 			return contract.NewError(contract.CodeNotFound, "this device does not have the manifest")
@@ -446,8 +372,8 @@ type source struct {
 	stop func()
 	at   int64 // the number of cur's first piece
 	cur  contract.DataFile
-	f    *os.File // cur's bytes, once a piece of it was asked for
-	kept bool     // f is the kept file, not the one in place
+	from *reading // cur's bytes, once a piece of it was asked for
+	kept bool     // from is the kept file, not the one in place
 	buf  []byte
 }
 
@@ -508,9 +434,9 @@ func (r *source) rewind() {
 }
 
 func (r *source) done() {
-	if r.f != nil {
-		r.f.Close()
-		r.f = nil
+	if r.from != nil {
+		r.from.Close()
+		r.from = nil
 	}
 }
 
@@ -522,7 +448,7 @@ func (r *source) Close() error {
 }
 
 func (r *source) Manifest(w io.Writer) error {
-	f, err := os.Open(r.s.manifest(r.set.ManifestID))
+	f, err := openFile(r.s.manifest(r.set.ManifestID))
 	if err != nil {
 		return err
 	}
@@ -567,29 +493,39 @@ func (r *source) Pieces(ctx context.Context, from, count int64, fn func(piece []
 
 // piece reads piece n of the current file.
 func (r *source) piece(ctx context.Context, n int64) ([]byte, error) {
-	if r.f == nil {
-		f, err := openFile(r.sp.f.kept(r.cur.ContentID()))
-		if r.kept = err == nil; !r.kept {
-			f, _, err = r.sp.dir.Open(r.set.FilePath(r.cur.Path))
+	if r.s.runs(r.sp.id, r.set.Path) {
+		return nil, errLocked() // the device that takes it goes on when nothing runs there (data.md §5.2)
+	}
+	if r.from == nil {
+		r.from = r.s.ofOwn(r.sp.f.kept(r.cur.ContentID()))
+		if r.kept = r.from.with(func(*os.File) error { return nil }) == nil; !r.kept {
+			r.from = r.s.ofSpace(r.sp, r.set.FilePath(r.cur.Path))
+			if _, err := r.from.look(); contract.IsCode(err, contract.CodeLocked) {
+				r.done()
+				return nil, err
+			} else if err != nil {
+				r.done()
+				return nil, changed()
+			}
 		}
-		if err != nil {
-			return nil, changed()
-		}
-		r.f = f
 	}
 	if r.buf == nil {
 		r.buf = make([]byte, contract.WorkerChunkBytes)
 	}
 	want := r.cur.Pieces[n]
 	buf := r.buf[:want.Size]
-	hash, isHole, err := readPiece(r.f, n*contract.DataPieceSize(r.cur.Size, 0), buf)
+	hash, isHole, err := r.from.piece(n*contract.DataPieceSize(r.cur.Size, 0), buf)
 	if (err != nil || hash != want.SHA256) && r.kept {
-		// The kept file is damaged, or was a link to one that a program wrote since. The one in place can still be whole.
+		// The kept file is damaged, or was a link to one that a program wrote since. The one in place can still be whole, or the
+		// kept one has got that place by now.
 		r.done()
-		if ok, verr := r.s.verify(ctx, r.sp.f, r.cur.ContentID()); !ok && verr == nil {
+		if ok, verr := r.s.verify(ctx, r.sp.f, r.cur.ContentID()); !ok && (verr == nil || errors.Is(verr, os.ErrNotExist)) {
 			return r.piece(ctx, n)
 		}
 		return nil, cmp.Or(err, changed())
+	}
+	if errors.Is(err, os.ErrNotExist) {
+		err = changed()
 	}
 	if err != nil {
 		return nil, err

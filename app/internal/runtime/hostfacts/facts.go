@@ -355,12 +355,13 @@ func (h *host) erases(device string) bool {
 		strings.Contains(place, "/f8b3781a-1e82-4818-a1c3-63d806ec15bb/") && strings.HasSuffix(place, ":1")
 }
 
-// gpu reports whether the host has a graphics card of NVIDIA or AMD.
+// gpu reports whether the host has a graphics card of NVIDIA or AMD. AMD's MI300X says that it is a processing
+// accelerator (class 1200).
 func (h *host) gpu() bool {
 	devices, _ := filepath.Glob(filepath.Join(h.SysRoot, "bus/pci/devices/*"))
 	for _, d := range devices {
-		vendor := h.read(d, "vendor")
-		if strings.HasPrefix(h.read(d, "class"), "0x03") && (vendor == "0x10de" || vendor == "0x1002") {
+		vendor, class := h.read(d, "vendor"), h.read(d, "class")
+		if strings.HasPrefix(class, "0x03") && (vendor == "0x10de" || vendor == "0x1002") || strings.HasPrefix(class, "0x1200") && vendor == "0x1002" {
 			return true
 		}
 	}

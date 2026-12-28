@@ -290,7 +290,7 @@ func (s *server) hasImage(ref string) {
 	s.write("docker/images/"+strings.NewReplacer("/", "_", ":", "_", "@", "_").Replace(ref), "")
 }
 
-// lunafold puts an earlier Lunafold on the server: its container, its three volumes, and with files the folder in this
+// lunafold puts an earlier Lunafold on the server: its container, its four volumes, and with files the folder in this
 // user's home.
 func (s *server) lunafold(status, ref, hubThere string, files bool) {
 	env := "LUNAFOLD_ROUTER_URL=https://" + hubThere + "\nLUNAFOLD_ENROLL_CODE=lfe_" + strings.Repeat("Older", 8) + "_-1\nLUNAFOLD_PROVIDER=own\nLUNAFOLD_IDLE_EXIT=0\n"
@@ -299,6 +299,7 @@ func (s *server) lunafold(status, ref, hubThere string, files bool) {
 	s.write(container+"image", ref+"\n")
 	s.write(container+"env", env)
 	s.write(container+"project", "lunafold-machine\n")
+	s.write(container+"folders", "/data\n/home/luna\n/Users\n/work\n")
 	s.hasImage(ref)
 	s.volumes()
 	if files {

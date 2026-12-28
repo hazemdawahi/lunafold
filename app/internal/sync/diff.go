@@ -84,6 +84,8 @@ func gitUploadPhase(p string) int {
 		return phaseMain
 	case inner == "packed-refs" || inner == "refs" || strings.HasPrefix(inner, "refs/"):
 		return phaseRefs
+	case inner == "worktrees" || strings.HasPrefix(inner, "worktrees/"):
+		return phaseRefs // with the branch: whoever sees that it moved sees in which worktree (letBranchGo)
 	case inner == "index":
 		return phaseIndex
 	}
@@ -159,6 +161,9 @@ func (e *engine) diff(out *scanOut) []change {
 		default:
 			e.adopt(p, it)
 		}
+	}
+	if !out.peek {
+		e.nameCommits(out)
 	}
 	e.unpackScanned(out)
 	var changes, deletes []change
@@ -246,7 +251,7 @@ func (e *engine) diff(out *scanOut) []change {
 					if c, ok := e.createChange(it, contract.BaseVersion(rec.Version)); ok {
 						changes = append(changes, c)
 					}
-				} else if rec.Local.Ino != it.st.Ino || rec.LocalName != localNameFor(it) {
+				} else if rec.Local.Ino != it.st.Ino || rec.Local.BirthNs != it.st.BirthNs || rec.LocalName != localNameFor(it) {
 					adopt(p, it)
 				}
 			case contract.EntrySymlink:
@@ -278,6 +283,9 @@ func (e *engine) diff(out *scanOut) []change {
 		}
 	}
 	for _, p := range conflicts {
+		if e.copyLater(p) {
+			continue // a database: its other version makes the copy when it is here
+		}
 		if _, err := e.conflictCopyLocal(p); err != nil {
 			e.log.Warn("conflict copy", "path", p, "err", err)
 		}
@@ -340,9 +348,12 @@ func (e *engine) diff(out *scanOut) []change {
 		}
 		deletes = append(deletes, deleteChange(p, rec, phase))
 	}
+	deletes = e.withLinks(out, deletes)
+	deletes = append(deletes, e.oldWals(out)...)
 	if e.handing {
 		deletes = e.keepBigFolders(deletes, swapped)
 	}
+	refsTogether(deletes, changes)
 	changes = append(e.shapeDeletes(deletes), changes...)
 	if e.handing && !out.peek {
 		changes = e.foldersOverBig(changes)
@@ -350,6 +361,30 @@ func (e *engine) diff(out *scanOut) []change {
 	e.nameMoved(out, changes)
 	markFolders(out, changes)
 	return changes
+}
+
+// refsTogether has a branch that went go up with the one that took its place and the HEAD that left it. A folder, or a branch,
+// with something new below its name goes before them, as ever: the router takes no commit that has both.
+func refsTogether(deletes, changes []change) {
+	taken := map[string]bool{}
+	for _, c := range changes {
+		for a := parentOf(c.path); c.phase == phaseRefs && a != "" && !taken[a]; a = parentOf(a) {
+			taken[a] = true
+		}
+	}
+	before := map[string]bool{}
+	for _, c := range deletes {
+		before[c.path] = taken[c.path]
+	}
+	for i, c := range deletes {
+		goes := c.phase == phaseMain && gitUploadPhase(c.path) == phaseRefs
+		for a := c.path; goes && a != ""; a = parentOf(a) {
+			goes = !before[a]
+		}
+		if goes {
+			deletes[i].phase = phaseRefs
+		}
+	}
 }
 
 func localNameFor(it *localItem) string {
@@ -362,7 +397,7 @@ func localNameFor(it *localItem) string {
 // another reports whether the scan found another folder at p than the recorded one. A drive that came or went is none.
 func (e *engine) another(out *scanOut, p string) bool {
 	it, r := out.items[p], e.recs[p]
-	return it != nil && it.st.Kind == kindDir && r.observed() && r.Local.Kind == kindDir && it.st.Ino != r.Local.Ino && !e.away(p, r.Local)
+	return it != nil && it.st.Kind == kindDir && r.observed() && r.Local.Kind == kindDir && anotherDir(r.Local, it.st) && !e.away(p, r.Local)
 }
 
 // adoptLate adopts what diff left for after the upload, but for what is in a folder that waits still (filter).
@@ -480,15 +515,15 @@ func (e *engine) shapeDeletes(deletes []change) []change {
 		deletes = kept
 	}
 	// A folder goes with the last of what is in it.
-	last := map[string]bool{}
+	last := map[string]int{}
 	for _, c := range deletes {
-		for a := parentOf(c.path); c.phase == phaseGone && a != "" && !last[a]; a = parentOf(a) {
-			last[a] = true
+		for a := parentOf(c.path); a != "" && last[a] < c.phase; a = parentOf(a) {
+			last[a] = c.phase
 		}
 	}
 	for i, c := range deletes {
-		if c.phase == phaseMain && last[c.path] {
-			deletes[i].phase = phaseGone
+		if c.phase != phasePre {
+			deletes[i].phase = max(c.phase, last[c.path])
 		}
 	}
 	sort.SliceStable(deletes, func(i, j int) bool {

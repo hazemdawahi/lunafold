@@ -101,7 +101,10 @@ func TestDockerThroughSudo(t *testing.T) {
 				t.Errorf("the logs command for a user outside the docker group: %q", r.stdout)
 			}
 			got := calls(t, log)
+			const names = "docker ps -a --filter label=com.docker.compose.project=lunafold-machine --format {{.Names}} {{.Status}}"
+			const mounts = "docker container inspect --format {{range .Mounts}}{{println .Destination}}{{end}} lunafold-machine"
 			want := []string{"docker info", "sudo -n docker info", "sudo docker info", "sudo -n docker compose version", "sudo docker compose version",
+				"sudo -n " + names, "sudo " + names, "sudo -n " + mounts, "sudo " + mounts,
 				"sudo -n docker pull " + image, "sudo docker pull " + image}
 			if len(got) < len(want) || strings.Join(got[:len(want)], "\n") != strings.Join(want, "\n") {
 				t.Errorf("calls:\n%s\nwant them to start with:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))

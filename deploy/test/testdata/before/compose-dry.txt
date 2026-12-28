@@ -15,6 +15,7 @@ services:
       - lunafold-data:/data
       - lunafold-home:/home/luna
       - lunafold-users:/Users
+      - lunafold-work:/work
     stop_grace_period: 30s
     ulimits:
       core: 0
@@ -30,6 +31,8 @@ volumes:
     name: lunafold-home
   lunafold-users:
     name: lunafold-users
+  lunafold-work:
+    name: lunafold-work
 
 /install/machine.env -rw-------
 LUNAFOLD_ROUTER_URL=https://lunafold-router.invalid

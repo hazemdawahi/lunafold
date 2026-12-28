@@ -75,7 +75,7 @@ func (e *engine) findMoved(out *scanOut) {
 		if q := at[it.st.Ino]; q != "" {
 			out.unclear[p], out.unclear[q] = true, true
 		}
-		at[it.st.Ino], taken[p] = p, r != nil && r.Local.Ino != it.st.Ino
+		at[it.st.Ino], taken[p] = p, r != nil && anotherDir(r.Local, it.st)
 	}
 
 	type place struct {
@@ -186,7 +186,7 @@ func (e *engine) findMoved(out *scanOut) {
 	for p, it := range out.items {
 		r, up := e.recs[p], parentOf(p)
 		if (taken[up] || out.left[up]) && moved[p].rec == nil && it.st.Kind == kindDir && !inGit(p) && r.observed() && !taken[p] && !heir(p) {
-			if stayed[p] = true; e.fs != nil && e.fs.madeDir(it.st.Ino) {
+			if stayed[p] = true; e.fs != nil && e.fs.madeDir(it.st) {
 				moved[p] = place{p, r}
 			}
 		}
@@ -234,14 +234,27 @@ func (e *engine) replaced(out *scanOut, q string, at map[uint64]string) bool {
 		before = f // the one here was taken for that one
 	}
 	switch {
-	case before.Local.Ino == it.st.Ino || before.Local.Kind != kindDir || inGit(q):
+	case !anotherDir(before.Local, it.st) || before.Local.Kind != kindDir || inGit(q):
 		return false
 	case out.items[joinPath(q, ".git")] != nil:
 		return true
-	case e.fs != nil && e.fs.madeDir(it.st.Ino):
+	case e.fs != nil && e.fs.madeDir(it.st):
 		return false
+	case baseOf(q) == ".git":
+		return e.lostObjects(out, q)
 	}
 	return at[before.Local.Ino] != "" || out.full && !e.inRepository(out, q)
+}
+
+// lostObjects reports whether objects of .git directory g are gone with the folder that they were in: a clone is there now, and no
+// copy of the one before. By the new version of its entry the other devices know that too (D-1073).
+func (e *engine) lostObjects(out *scanOut, g string) bool {
+	for p, r := range e.recs {
+		if isUnder(p, g) && gitObject(p) && r.observed() && out.items[p] == nil && out.big[p] == nil && out.covers(p) {
+			return true
+		}
+	}
+	return false
 }
 
 // went is the folder that p, listed and gone or another one a moment later, went with: the outermost one around it that
@@ -414,7 +427,7 @@ func (e *engine) nameMoved(out *scanOut, changes []change) {
 				c.turn = turnFirst
 			case gits[key(c.path)] != "":
 				c.turn = turnGit
-			case out.left[c.path] && out.items[joinPath(c.path, ".git")] == nil:
+			case out.left[c.path] && baseOf(c.path) != ".git" && out.items[joinPath(c.path, ".git")] == nil:
 				c.turn = turnLast
 			}
 			continue

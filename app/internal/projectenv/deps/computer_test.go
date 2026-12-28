@@ -181,13 +181,14 @@ func TestAloneIsWithoutTheProject(t *testing.T) {
 // With the project's own files its scripts run too, and what they make beside the packages comes along.
 func TestWholeBringsWhatItsScriptsMade(t *testing.T) {
 	files := with(packageLock, "src/a.js", "1")
+	files[".made/a.js"] = "1"
 	p := start(t, node(needs.Npm, "package-lock.json"), files)
-	p.File(filepath.Join(p.Dir, "hook"), 0o644, "echo 2 > src/a.js; echo x > src/b.js; mkdir -p dist/x; echo x > dist/x/y; echo new > here.txt; echo x > .git/config")
+	p.File(filepath.Join(p.Dir, "hook"), 0o644, "echo 2 > src/a.js; echo x > src/b.js; echo x > .made/b.js; mkdir -p dist/x; echo x > dist/x/y; echo new > here.txt; echo x > .git/config")
 	p.File(filepath.Join(p.Root, "here.txt"), 0o644, "mine")
 	if done, _, err := p.here(context.Background(), machine.Allowed{Whole: true}); err != nil || done.State != machine.Made {
 		t.Fatalf("%+v %v", done, err)
 	}
-	for name, want := range map[string]string{"src/a.js": "1", "src/b.js": "x", "dist/x/y": "x", "here.txt": "mine"} {
+	for name, want := range map[string]string{"src/a.js": "1", "src/b.js": "x", ".made/b.js": "x", "dist/x/y": "x", "here.txt": "mine"} {
 		if got := p.Read("project/" + name); got != want {
 			t.Errorf("%s is %q, want %q", name, got, want)
 		}

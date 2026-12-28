@@ -78,7 +78,7 @@ func (e *engine) countBack() {
 		}
 	}
 	for p, r := range e.recs {
-		if baseOf(p) == ".git" && r.Kind == contract.EntryFile && !r.observed() {
+		if !r.observed() && (baseOf(p) == ".git" && r.Kind == contract.EntryFile || treeEntry(p) != "") {
 			continue // skipped for good, since it points outside the synced folders (state.md §12.1)
 		}
 		if r.remote() && (r.observed() || !e.leftOut(p)) {

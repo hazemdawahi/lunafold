@@ -15,7 +15,7 @@ func volume(t *testing.T, _, _ string) string {
 	t.Cleanup(func() { os.RemoveAll(dir) })
 	there, err := lstat(dir)
 	must(t, err)
-	if here, err := lstat(t.TempDir()); err != nil || here.Dev == there.Dev {
+	if here, err := lstat(t.TempDir()); err != nil || here.dev == there.dev {
 		t.Skipf("the tests' own folder is there too: %v", err)
 	}
 	return dir

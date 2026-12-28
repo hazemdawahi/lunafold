@@ -710,6 +710,7 @@ func (e *engine) applyPhase(ctx context.Context, phase int, list []applyItem) er
 		}
 		return dirs[i].path < dirs[j].path
 	})
+	deletes, files, sets := e.takeSets(deletes, files)
 	for _, it := range deletes {
 		if err := e.applyDelete(ctx, it); err != nil {
 			return err
@@ -722,8 +723,12 @@ func (e *engine) applyPhase(ctx context.Context, phase int, list []applyItem) er
 		}
 		e.arrived(1)
 	}
+	ordinary, err := e.landSets(ctx, sets)
+	if err != nil {
+		return err
+	}
 	var jobs []*dlJob
-	for _, it := range files {
+	for _, it := range append(files, ordinary...) {
 		j, err := e.prepare(ctx, it)
 		if err != nil {
 			return err
@@ -792,6 +797,15 @@ func (e *engine) precheck(ctx context.Context, it applyItem) bool {
 			e.setRec(it.path, nr)
 			return true
 		}
+		if away, err := e.leadsAway(ctx, it.path, en); err != nil {
+			e.deferItem(it)
+			return true
+		} else if away || e.neverLands(it.path) {
+			nr := &record{}
+			nr.setRemote(en)
+			e.setRec(it.path, nr)
+			return true
+		}
 	}
 	if it.entry != nil && it.entry.Size > 0 && e.partOfBig(it.path) { // it would be another state than the database beside it has
 		nr := &record{}
@@ -835,9 +849,11 @@ func (e *engine) onDisk(it applyItem) bool {
 }
 
 // ruleWaits reports another principal's change to a rule file on a laptop: it governs uploads only
-// after the review (state.md §10.1).
+// after the review (state.md §10.1). So does whatever takes the place of a version that is kept as an own copy: also an
+// older one of this laptop's (a lock kept the newer one back), and one that a repository's other laptop has (gitLoser).
 func (e *engine) ruleWaits(it applyItem) bool {
-	return e.laptop() && !it.force && isRuleFile(it.path) && it.writer != e.deviceID()
+	_, kept := e.meta.OwnRules[it.path]
+	return e.laptop() && isRuleFile(it.path) && (kept || !it.force && it.writer != e.deviceID())
 }
 
 // aliasParent refuses a remote file or folder under a folder the disk holds under a name the space
@@ -939,10 +955,11 @@ func (e *engine) afterApply(ctx context.Context, it applyItem) {
 			if err == nil && !own.Absent && own.Data == string(data) {
 				e.dropOwnRule(it.path)
 			} else {
+				own.Here = "" // the version before this one is no longer on the disk: from now on its text is the owner's when he writes it
 				if strings.HasPrefix(it.writer, contract.IDPrefixDevice) && !e.s.devices.machine(ctx, it.writer, e.deviceID()) {
 					own.More = string(data)
-					e.meta.OwnRules[it.path] = own
 				}
+				e.setOwnRule(it.path, own)
 				e.addReview(it, reviewRules)
 			}
 		}
@@ -965,6 +982,9 @@ func (e *engine) retryUnsafe() {
 	for _, p := range e.warnedKeys(contract.WarnUnsafePath) {
 		if _, queued := e.refetch[p]; queued || pathRule(p) != "" {
 			continue
+		}
+		if _, waits := e.dbs.waits[p]; waits {
+			continue // a database here is open, and the one here may have a change of its own (dbFree)
 		}
 		if e.unsafeRule(p) == ruleNotSyncable {
 			e.retryNotSyncable(p)
@@ -1061,6 +1081,9 @@ func (e *engine) applyDelete(ctx context.Context, it applyItem) error {
 		e.paid(it.path) // deleted here as well
 		return nil
 	}
+	if e.deleteOfSet(ctx, it) {
+		return nil
+	}
 	// Another folder is here by now: it is not the one that was deleted.
 	other := r.Kind == contract.EntryDir && !inGit(it.path) && cur.Ino != r.Local.Ino
 	if !e.asSynced(it.path, cur, r) || other {
@@ -1078,13 +1101,17 @@ func (e *engine) applyDelete(ctx context.Context, it applyItem) error {
 			return nil
 		}
 	}
-	if e.rebasing(it.path) { // as in preload
-		if it = e.tryLater(it); it.tries < applyTriesMax {
+	if opened := e.openedHere(it); opened || e.rebasing(it.path) { // as in preload
+		if it = e.tryLater(it); !opened && it.tries < applyTriesMax {
 			e.deferItem(it)
 		} else {
 			e.delRec(it.path)
 			e.markDirty(it.path)
 		}
+		return nil
+	}
+	if err := e.letBranchGo(ctx, it.path, "", it.writer); err != nil {
+		e.notRemoved(it, err)
 		return nil
 	}
 	name := e.localPath(it.path)
@@ -1099,12 +1126,19 @@ func (e *engine) applyDelete(ctx context.Context, it applyItem) error {
 			// Something is in it: a part of a .git that goes in a later phase, a file that changed here, or what
 			// never syncs. The folder stays on this disk only, until one of them syncs again (diff) or is gone too.
 			e.setRec(it.path, &record{Kind: r.Kind, Local: cur, LocalName: r.LocalName})
-			e.markDirty(it.path)
+			if e.markDirty(it.path); baseOf(it.path) == ".git" {
+				e.gitLeft(it.path)
+			}
 			return nil
 		}
-	} else if err := e.fs.removeSame(name, cur); err != nil {
-		e.notRemoved(it, err)
-		return nil
+	} else {
+		if inGit(it.path) {
+			e.objectGoes(it.path)
+		}
+		if err := e.fs.removeSame(name, cur); err != nil {
+			e.notRemoved(it, err)
+			return nil
+		}
 	}
 	e.delRec(it.path)
 	e.paid(it.path)
@@ -1157,6 +1191,27 @@ func (e *engine) deleteWaitsBelow(p string) bool {
 		}
 	}
 	return false
+}
+
+// objectGoes runs right before the file at p in a .git goes because another device deleted it. For a pack, git's own list of its packs
+// goes first: with a pack in it that is gone, git does not find objects that are in the other packs. git makes a new list.
+func (e *engine) objectGoes(p string) {
+	g, _, _ := gitDirOf(p)
+	if c := e.trees.came[g]; c != nil && gitObject(p) {
+		c.check = true // with the last one it is known whether the commit of a worktree is still there
+		e.markDirty(g)
+	}
+	if dir := parentOf(p); strings.HasSuffix(dir, "/objects/pack") {
+		list := joinPath(dir, "multi-pack-index")
+		for _, n := range e.dirNames(list + ".d") {
+			if err := e.fs.remove(e.localPath(joinPath(list+".d", n)), false); err != nil {
+				e.log.Warn("removing git's list of its packs", "path", list, "err", err)
+			}
+		}
+		if err := errors.Join(e.fs.remove(e.localPath(list), false), e.fs.remove(e.localPath(list+".d"), true)); err != nil {
+			e.log.Warn("removing git's list of its packs", "path", list, "err", err)
+		}
+	}
 }
 
 // disposable names are system junk a remote directory delete may remove with the directory.
@@ -1277,6 +1332,9 @@ func (e *engine) applyDir(ctx context.Context, it applyItem) error {
 		cur = st
 	}
 	e.recordEntry(it.path, it.entry, cur, name)
+	if baseOf(it.path) == ".git" {
+		e.gitCame(it.path, r, it.entry)
+	}
 	if another {
 		e.restoreTree(it.path, nil) // what it has in common with the first one comes too, and is not deleted there
 	}
@@ -1421,7 +1479,7 @@ func (e *engine) asSynced(p string, cur localStat, r *record) bool {
 	if !r.observed() || !unchanged(cur, r.Local) {
 		return false
 	}
-	if !e.fs.windows || cur.Kind != kindFile || r.Kind != contract.EntryFile || inGit(p) {
+	if !e.fs.windows || cur.Kind != kindFile || r.Kind != contract.EntryFile || inGit(p) || r.ContentID == "" { // "": the data layer let go of it, and only the disk says what it was (stillHeld)
 		return true
 	}
 	d, _, err := e.hashFile(e.localPath(p))
@@ -1462,7 +1520,7 @@ func (e *engine) preload(ctx context.Context, phase int, jobs []*dlJob) (out, un
 		g, inner, inside := gitDirOf(j.it.path)
 		gitFile := baseOf(j.it.path) == ".git" && j.it.entry.Kind == contract.EntryFile
 		needObjects := inside && (phase == applyRefs || phase == applyIndex) && j.it.entry.Kind == contract.EntryFile
-		if !gitFile && !needObjects {
+		if !gitFile && !needObjects && !(inside && isHead(inner) && j.it.entry.Kind == contract.EntryFile) {
 			out = append(out, j)
 			continue
 		}
@@ -1501,16 +1559,16 @@ func (e *engine) preload(ctx context.Context, phase int, jobs []*dlJob) (out, un
 	}
 	jobs, out = out, nil
 	for _, j := range jobs {
-		if e.rebasing(j.it.path) {
+		if opened := e.openedHere(j.it); opened || e.rebasing(j.it.path) {
 			// A rebase that ended on another device ends here with that device's next commit.
-			if it := e.tryLater(j.it); it.tries < applyTriesMax {
+			if it := e.tryLater(j.it); !opened && it.tries < applyTriesMax {
 				e.deferItem(it)
 			} else if j.err = e.standFast(j); j.err != nil {
 				unread = append(unread, j)
 			}
 			continue
 		}
-		if j.err = e.beforeGit(j); j.err != nil {
+		if j.err = e.beforeGit(ctx, j); j.err != nil {
 			unread = append(unread, j)
 			continue
 		}
@@ -1532,14 +1590,16 @@ func (e *engine) gitdir(p string, data []byte) (string, bool) {
 // gitdirInside reports whether a .git file's `gitdir:` resolves inside a synced space here.
 func (e *engine) gitdirInside(p string, data []byte) bool {
 	dir, ok := e.gitdir(p, data)
-	if !ok {
-		return false
-	}
-	roots := []string{e.fs.root}
+	return ok && e.inSpaces(dir)
+}
+
+// inSpaces reports whether folder dir of this disk is in a synced space.
+func (e *engine) inSpaces(dir string) bool {
+	roots := []string{e.fs.root, e.fs.configured} // a text of another device has the path as it was typed
 	if e.s.deps.Spaces != nil {
 		for _, sp := range e.s.deps.Spaces() {
 			if real, err := filepath.EvalSymlinks(sp.Path); err == nil {
-				roots = append(roots, real)
+				roots = append(roots, real, sp.Path)
 			}
 		}
 	}
@@ -1867,7 +1927,7 @@ func (e *engine) finishJobs(ctx context.Context, jobs []*dlJob) error {
 				continue
 			}
 			j2.data = j.data
-			if j2.err = e.beforeGit(j2); j2.err == nil {
+			if j2.err = e.beforeGit(ctx, j2); j2.err == nil {
 				j2.st, j2.err = e.download(ctx, j2)
 			}
 			j = j2
@@ -1985,29 +2045,69 @@ func (e *engine) tryAgain(it applyItem, err error) {
 // (localFS.unread): the other version waits, since a copy that says "no rules" would govern uploads
 // until the review.
 func (e *engine) keepOwnRule(it applyItem) bool {
-	p := it.path
-	data, err := e.fs.readFile(e.localPath(p), maxRuleBytes)
-	if e.fs.unread(err) {
+	own, data, ok := e.ownNow(it.path)
+	if !ok {
 		return false
 	}
-	own, ok := e.ownCopy(p)
-	if !ok {
-		if l := e.ruleLooks[p]; len(data) == 0 { // a program is saving it, or it is a conflict copy by now
-			if data = l.now; len(data) == 0 && e.recs[p] != nil {
-				data = l.was
-			}
-		}
-		own = ownRule{Absent: err != nil && len(data) == 0, Data: string(data)}
+	if len(data) > 0 && digestBytes(data).ContentID == own.Next {
+		own.Here = own.Next
 	}
 	own.Next = ""
 	if it.entry != nil {
 		own.Next = it.entry.ContentID
 	}
+	e.setOwnRule(it.path, own)
+	return true
+}
+
+// ownRuleLeaves notes a laptop's own copy of rule file p before the file becomes the conflict copy cp, and saves it: from then
+// on nothing else says what the owner wrote, and this program may be killed before another version is there.
+func (e *engine) ownRuleLeaves(p, cp string) error {
+	st, err := e.lstatPath(p)
+	if err != nil {
+		return err
+	}
+	own, data, ok := e.ownNow(p)
+	if !ok {
+		return errInUse
+	}
+	if cp != "" && (len(data) == 0 || !e.othersRule(p, own, data)) {
+		own.Copy, own.Ino, own.At = cp, st.Ino, e.clock().Now().UnixMilli()
+	}
+	e.setOwnRule(p, own)
+	if e.persist(); e.metaDirty { // a full disk
+		return errors.New("sync: the own copy of " + p + " could not be saved")
+	}
+	return nil
+}
+
+// ownNow is the laptop's own copy of rule file p, the one that is kept or a new one, and data what the file says. ok is false
+// when that cannot be read now (localFS.unread).
+func (e *engine) ownNow(p string) (own ownRule, data []byte, ok bool) {
+	data, st, err := e.readRule(p)
+	if e.fs.unread(err) {
+		return own, nil, false
+	}
+	if own, ok = e.ownCopy(p); ok {
+		return own, data, true
+	}
+	text := data
+	if l, seen := e.ruleLooks[p]; len(text) == 0 { // a program is saving it
+		if text = l.now; len(text) == 0 && e.recs[p] != nil {
+			text = l.was
+		}
+		if err != nil && !seen {
+			text = []byte(unknownRules) // as in steady
+		}
+	}
+	return ownRule{Absent: st.Kind != kindFile && len(text) == 0, Data: string(text)}, data, true
+}
+
+func (e *engine) setOwnRule(p string, own ownRule) {
 	if e.meta.OwnRules == nil {
 		e.meta.OwnRules = map[string]ownRule{}
 	}
 	e.meta.OwnRules[p], e.metaDirty = own, true
-	return true
 }
 
 // dropOwnRule ends the review of rule file p: what the disk holds is the laptop's own now.

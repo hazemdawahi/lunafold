@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/hazemdawahi/lunafold/app/internal/contract"
+	"github.com/hazemdawahi/lunafold/app/internal/jobs/keeper"
 )
 
 // deviceEnv is the folder of a world for a device in a process of its own, and killEnv where it kills itself: "data 1" is the
@@ -33,7 +34,10 @@ func (inProcess) Helper()        {}
 func (inProcess) Fatal(a ...any) { fmt.Println("fatal:", a); os.Exit(3) }
 
 // device asks its starts for one start, as the caller does again after a cut line, and says what became of it.
-func device() {
+func device() bool {
+	if os.Getenv(deviceEnv) == "" {
+		return false
+	}
 	w := worldIn(inProcess{}, os.Getenv(deviceEnv))
 	seen, kill := map[string]int{}, os.Getenv(killEnv)
 	w.o.At = func(_, step string) {
@@ -60,7 +64,24 @@ func device() {
 	b, _ := json.Marshal(map[string]any{"state": r.State, "why": end.Why, "commandKept": end.Command != ""})
 	fmt.Println(string(b))
 	w.end()
-	os.Exit(0)
+	return true
+}
+
+func beganHere() bool { return false }
+
+// noNoteIsWritten keeps the note of a start as it is until writes is called.
+func noNoteIsWritten(w *world, _ string) (writes func()) {
+	must(w.t, os.Chmod(w.notes, 0o500))
+	return func() { must(w.t, os.Chmod(w.notes, 0o700)) }
+}
+
+// aLine is a command that writes its line, and beginsAt a lunafold-sh that writes one and says that a command began.
+const aLine = `echo ran >> "$STARTS"`
+
+const moves = "echo 1 > result.txt; mv moved.txt new.txt"
+
+func beginsAt(ctx context.Context, log string) *exec.Cmd {
+	return exec.CommandContext(ctx, "/bin/sh", "-c", "cat > /dev/null; echo x >> \"$0\"; echo "+keeper.Began, log)
 }
 
 // A device that is killed at any step, and asked again with the same id, starts the command once, or never and does not say that

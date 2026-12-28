@@ -1,5 +1,3 @@
-//go:build darwin || linux
-
 package datasync
 
 import (
@@ -43,6 +41,11 @@ type DeviceOptions struct {
 	Serve func(ctx context.Context, self string, s contract.DataStore, transfer func(id string) (contract.DataTransfer, bool))
 	// Working are the folders in which something works now, as space paths; nil: none.
 	Working func() []contract.DataProject
+	// Jobs are the projects with a command of the owner's other computers, on a Windows PC: only for them what git ignores is
+	// opened (data.md §5.2). nil: everything is, at any time.
+	Jobs func() []JobSpan
+	// NoReach is DataReport.NoReach.
+	NoReach bool
 	Costly  func() bool             // Options.Costly
 	Awake   func() (release func()) // Options.Awake
 	// OnCostly calls f when Costly has another answer, until stop; nil: it never does.
@@ -372,7 +375,11 @@ func (d *Device) open(r *run, h Host) (err error) {
 		return err
 	}
 	defer layer.Close()
-	store, err := disk.Open(r.ctx, disk.Options{StateDir: o.StateDir, Folder: o.Folder, Role: o.Role, Self: h.Self, Kind: h.Kind, DeviceName: h.DeviceName,
+	var runs func(spaceID, path string) bool
+	if o.Jobs != nil {
+		runs = d.Runs
+	}
+	store, err := disk.Open(r.ctx, disk.Options{Runs: runs, StateDir: o.StateDir, Folder: o.Folder, Role: o.Role, Self: h.Self, Kind: h.Kind, DeviceName: h.DeviceName,
 		Spaces: h.Spaces, OwnRule: ownRule, Entry: syncer.Entry, Known: syncer.Known, Owner: o.Owner, Retention: func() time.Duration { return contract.HistoryRetentionDays * 24 * time.Hour },
 		Records: layer, Use: o.Use, Clock: o.Clock, Logger: d.log, Disk: o.Disk, Read: func(n int64) { d.bytes.Add(n) }})
 	if err != nil {
@@ -394,14 +401,14 @@ func (d *Device) open(r *run, h Host) (err error) {
 			t.OwnRule = func(path string) ([]byte, bool) { return ownRule(spaceID, path) }
 		}
 		return t, nil
-	}, Left: func(spaceID string, files map[string]string) {
+	}, Jobs: o.Jobs, Left: func(spaceID string, files map[string]string) {
 		d.mu.Lock()
 		defer d.mu.Unlock()
 		d.left[spaceID] = files
 	}}
 	self := h.Self()
 	opts := Options{Self: self, Hub: router{h, syncer, o.Role}, Layer: real, Store: RealStore{store}, Tracked: real.Tracked, Told: synced.Told,
-		Reach: o.Reach, Costly: o.Costly, Awake: o.Awake, Bytes: &d.bytes, Quiet: o.Quiet, Clock: o.Clock, Logger: d.log,
+		Reach: o.Reach, NoReach: o.NoReach, Runs: runs, Costly: o.Costly, Awake: o.Awake, Bytes: &d.bytes, Quiet: o.Quiet, Clock: o.Clock, Logger: d.log,
 		Spaces: func() (ids []string) {
 			for _, s := range h.Spaces() {
 				ids = append(ids, s.SpaceID)
@@ -569,6 +576,24 @@ func project(h Host, spaceID, cwd string) string {
 // ---------------------------------------------------------------------------------------------
 // What the file sync asks (contract.SyncData)
 // ---------------------------------------------------------------------------------------------
+
+// Runs is contract.SyncDataRuns. It is false for every file where nobody tells of jobs (DeviceOptions.Jobs).
+func (d *Device) Runs(spaceID, path string) bool {
+	return d.o.Jobs != nil && runsIn(d.o.Jobs(), spaceID, path)
+}
+
+// Refused is the file that this device could not keep under its name, of the data set or below the folder at a space path
+// (data-moves.md §5.4): the newest one that its disk named, "" when nobody knows. link: the name is that of a link, which stands
+// where a folder has to be.
+func (d *Device) Refused(spaceID, path string) (name string, link bool) {
+	d.mu.Lock()
+	loop := d.loop
+	d.mu.Unlock()
+	if loop == nil {
+		return "", false
+	}
+	return loop.refused(spaceID, path)
+}
 
 func (d *Device) On() (on, known bool) {
 	d.mu.Lock()
@@ -881,7 +906,8 @@ func (r router) Moved(ctx context.Context, m contract.DataMoved) error {
 }
 
 var (
-	_ Hub                = router{}
-	_ contract.SyncData  = (*Device)(nil)
-	_ contract.FreshData = (*Device)(nil)
+	_ Hub                   = router{}
+	_ contract.SyncData     = (*Device)(nil)
+	_ contract.SyncDataRuns = (*Device)(nil)
+	_ contract.FreshData    = (*Device)(nil)
 )

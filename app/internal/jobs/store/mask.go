@@ -209,7 +209,7 @@ func fileSecrets(dir string, spaces []string) []string {
 				out = append(out, EnvSecrets([]string{m[1] + "=" + m[2] + m[3] + strings.TrimSpace(bare)})...)
 			}
 		}
-		if dir == top {
+		if dir == top || !Within(top, filepath.Dir(dir)) { // the second: Windows has more than one way to write a folder
 			return out
 		}
 		dir = filepath.Dir(dir)
@@ -221,8 +221,8 @@ func fileSecrets(dir string, spaces []string) []string {
 func (s *Store) masker(j contract.Job) masker {
 	secrets, spaces := s.o.fresh()
 	m := masker(fileSecrets(j.Cwd, spaces))
-	if w := jobs.Words(j.Command); len(w) > 3 && w[0] == "cd" && w[2] == "&&" {
-		dir := strings.Trim(w[1], `"'`)
+	if to, _ := cutFolder(jobs.Words(j.Command)); to != "" {
+		dir := strings.Trim(to, `"'`)
 		if !filepath.IsAbs(dir) {
 			dir = filepath.Join(j.Cwd, dir)
 		}

@@ -62,7 +62,7 @@ func runRun(ctx context.Context, e *Env, args []string) error {
 	if e.getenv(runner.EnvData) != "" {
 		return errors.New("commands start from a computer, not from a server")
 	}
-	ask.Command = commandLine(args[cut+1:])
+	ask.Words = args[cut+1:]
 	var err error
 	if ask.Folder, err = os.Getwd(); err != nil {
 		return err
@@ -81,23 +81,6 @@ func runRun(ctx context.Context, e *Env, args []string) error {
 		return errSilent
 	}
 	return nil
-}
-
-// plainWord needs no quotes in a shell.
-var plainWord = regexp.MustCompile(`^[A-Za-z0-9_@%+=:,./-]+$`)
-
-// commandLine is what the owner typed behind --: one word is a line as it is, several are quoted one by one.
-func commandLine(words []string) string {
-	if len(words) == 1 {
-		return words[0]
-	}
-	line := make([]string, len(words))
-	for i, w := range words {
-		if line[i] = w; !plainWord.MatchString(w) {
-			line[i] = "'" + strings.ReplaceAll(w, "'", `'\''`) + "'"
-		}
-	}
-	return strings.Join(line, " ")
 }
 
 // stopWord is `lunafold stop`: the id of a job ends that job, and every other word is the name of a server (power.md §11).
@@ -384,7 +367,7 @@ func machineHas(r machineRow) (has []string) {
 		if h.MemoryBytes != nil && memoryText(*h.MemoryBytes) != "" {
 			has = append(has, memoryText(*h.MemoryBytes)+" memory")
 		}
-		if card := cardText(h.GPUs); card != "" {
+		for _, card := range cardTexts(h.GPUs) {
 			if r.GPU != nil && gpuWords[r.GPU.State] != "" {
 				card += " (" + gpuWords[r.GPU.State] + ")"
 			}
@@ -400,38 +383,20 @@ func machineHas(r machineRow) (has []string) {
 	return has
 }
 
-// cardName is a graphics card's name that reads as one. The machine says it, so any other is quoted: an agent reads this line.
-var cardName = regexp.MustCompile(`^[A-Za-z0-9 .()+/-]{1,48}$`)
-
-// cardText is the graphics card with the most memory, with its maker, its memory and how many of it are there.
-func cardText(gpus []contract.HardwareGPU) string {
-	if len(gpus) == 0 {
-		return ""
-	}
-	memory := func(g contract.HardwareGPU) int64 {
-		if g.VRAMBytes == nil {
-			return 0
+// cardTexts are the different graphics cards of a machine, each once. The machine says their names, an agent reads them, and no
+// pattern tells a name from an order: so they always stand in quotes.
+func cardTexts(gpus []contract.HardwareGPU) (texts []string) {
+	for _, c := range cardGroups(gpus) {
+		text := fmt.Sprintf("%q", c.name)
+		if c.count > 1 {
+			text = fmt.Sprintf("%d × %s", c.count, text)
 		}
-		return *g.VRAMBytes
-	}
-	most := slices.MaxFunc(gpus, func(a, b contract.HardwareGPU) int { return cmp.Compare(memory(a), memory(b)) })
-	text := strings.Replace(most.Model, "GeForce ", "", 1)
-	if !cardName.MatchString(text) {
-		text = fmt.Sprintf("%q", contract.HardwareText(text))
-	}
-	if m := memoryText(memory(most)); m != "" && !strings.Contains(text, "GB") {
-		text += " " + m
-	}
-	count := 0
-	for _, g := range gpus {
-		if g.Model == most.Model {
-			count++
+		if c.memory != "" {
+			text += " " + c.memory
 		}
+		texts = append(texts, text)
 	}
-	if count > 1 {
-		return fmt.Sprintf("%d × %s", count, text)
-	}
-	return text
+	return texts
 }
 
 func (c *caller) Folder(dir string) (tools.Folder, error) {

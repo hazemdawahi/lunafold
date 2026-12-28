@@ -164,6 +164,7 @@ func TestPublicName(t *testing.T) {
 	for command, want := range map[string]string{
 		"npm test": "npm test", "npm run build -- --prod": "npm run build", "go test ./... -run TestA": "go test ./...",
 		"cd ~/shop && pnpm vitest": "pnpm vitest", "cd /a/b && FOO=bar BAZ='a b' make all": "make all",
+		`cd /d D:\shop && python train.py`:   "python train.py",
 		"NODE_ENV=production node server.js": "node server.js", "python3 train.py --token abc": "python3 train.py",
 		"python3 train.py > out.log 2>&1": "python3 train.py", "echo 'a secret'": "echo", "echo $TOKEN": "echo", "npm test | tee log": "npm test",
 		"mysql -p[redacted] shop": "mysql", "deploy [redacted]": "deploy", "curl https://user:pw@example.com/x": "curl",

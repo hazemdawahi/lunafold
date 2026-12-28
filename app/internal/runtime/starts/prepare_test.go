@@ -1,5 +1,3 @@
-//go:build !windows
-
 package starts
 
 import (
@@ -708,15 +706,15 @@ func TestRightBeforeTheCommand(t *testing.T) {
 			w.s.o.Place.Env = func(context.Context, Start) ([]string, string, error) { <-hold; return nil, "", nil }
 			id := w.starts()
 			after(5 * time.Second)
-			must(t, os.Chmod(w.notes, 0o500))
-			defer os.Chmod(w.notes, 0o700)
+			writes := noNoteIsWritten(w, id)
+			defer writes()
 			close(hold)
 			after(time.Hour)
 			w.ran(0)
 			if n := w.note(id); n.State != waits {
 				t.Fatalf("it is %s", n.State)
 			}
-			must(t, os.Chmod(w.notes, 0o700))
+			writes()
 			after(2 * time.Minute)
 			w.began(id)
 			w.ran(1)

@@ -30,9 +30,11 @@ type Source interface {
 // RunAsk is the input of run.
 type RunAsk struct {
 	Machine, Command string
-	Folder           string // absolute
-	WithoutEnv       bool
-	Agent            string // the name that the agent gave, "" when a person typed the command
+	// Words, in the place of Command, are what a person typed behind --: they are quoted for the system of the machine.
+	Words      []string
+	Folder     string // absolute
+	WithoutEnv bool
+	Agent      string // the name that the agent gave, "" when a person typed the command
 }
 
 // JobsAsk is the input of jobs.
@@ -431,6 +433,14 @@ func (t *There) begin(ctx context.Context, a RunAsk, end time.Time) (_ *start, o
 		return no("this folder cannot be read.")
 	}
 	folder.Name = nameOf(folder.Name)
+	if m.pc() && strings.Contains(a.Command+strings.Join(a.Words, " "), "\n") {
+		return no("on " + m.Name + " a command is one line. Join the parts with &&.")
+	}
+	if len(a.Words) > 0 {
+		if a.Command, err = Quote(string(m.OS), a.Words); err != nil {
+			return no("write the command for " + m.Name + " as one text in quotes.")
+		}
+	}
 	if !utf8.ValidString(a.Command) || strings.TrimSpace(a.Command) == "" || utf8.RuneCountInString(a.Command) > contract.RunCommandMaxChars ||
 		strings.ContainsFunc(a.Command, func(r rune) bool { return r < ' ' && r != '\t' && r != '\n' || r == 0x7f }) {
 		return no(badCommand)
@@ -450,11 +460,15 @@ func (t *There) begin(ctx context.Context, a RunAsk, end time.Time) (_ *start, o
 			return s, false, nil
 		}
 	}
+	name := a.Command
+	if m.pc() { // as the PC itself will name it
+		name = strings.ReplaceAll(name, `\`, "/")
+	}
 	now := time.Now()
 	s := &start{ask: a, folder: folder, began: now, asked: now.UnixMilli(), news: make(chan struct{}),
-		v: view{id: contract.NewID(contract.IDPrefixJob, now), name: nameOfCommand(a.Command), project: folder.Name, machine: m}}
+		v: view{id: contract.NewID(contract.IDPrefixJob, now), name: NameOfCommand(name), project: folder.Name, machine: m}}
 	// From here on every program of this computer knows that it is needed, until the target has the start.
-	s.done, err = t.Here.Sending(Sending{JobID: s.v.id, DeviceID: m.ID, Machine: m.Name, Name: shortName(a.Command), SpaceID: folder.SpaceID, Since: s.asked})
+	s.done, err = t.Here.Sending(Sending{JobID: s.v.id, DeviceID: m.ID, Machine: m.Name, Name: shortName(name), SpaceID: folder.SpaceID, Since: s.asked})
 	if err != nil {
 		return no(probed(err))
 	}
@@ -588,7 +602,11 @@ func (t *There) files(ctx context.Context, s *start) (seq int64, why string) {
 				" do not go to your hub. This computer cannot read them, or their names do not sync.")
 		}
 		if !got.Data {
-			s.mention(noDataHere)
+			text := noDataHere
+			if s.v.machine.Kind != contract.DeviceMachine { // what another computer made does come
+				text = noDataFrom + "."
+			}
+			s.mention(text)
 		}
 		if list, n := of(func(f contract.FlushFile) bool { return never(f) && !f.Input }); n > 0 {
 			s.mention(files(list, n) + many(n, " does not go up, so "+T+" does not have it.", " do not go up, so "+T+" does not have them."))
@@ -926,7 +944,7 @@ func (t *There) words(ctx context.Context, v view, once []string) string {
 	case ended:
 		if how(v.job.JobRef) == "done" {
 			var ends string
-			ends, home = t.results(ctx, *v.job, v.machine)
+			ends, home = t.results(ctx, *v.job, v.machine, nil)
 			text = line(text, ends)
 		}
 	}
@@ -936,6 +954,15 @@ func (t *There) words(ctx context.Context, v view, once []string) string {
 	text = line(append([]string{text, t.notes(ctx, v)}, once...)...)
 	if v.out != nil && (v.phase == ended || v.phase == runs) {
 		text += output(*v.out, v.machine)
+	}
+	if v.phase == ended && how(v.job.JobRef) == "failed" { // at once: only run tells an end with these words
+		says := v.machine.forCmd()
+		if v.out != nil && aboutCard.MatchString(v.out.Text) {
+			says = line(says, v.machine.forCard())
+		}
+		if says != "" {
+			text += "\n" + says
+		}
 	}
 	return text
 }
@@ -994,7 +1021,7 @@ func (t *There) needs(ctx context.Context, now []Sending, list []contract.JobVie
 		} else if m.State == removed {
 			continue
 		}
-		name := nameOfCommand(j.Name) + " on " + m.Name
+		name := NameOfCommand(j.Name) + " on " + m.Name
 		if here || self == "" || j.From.DeviceID == self {
 			surely = append(surely, name)
 		} else if j.Waits == "data" { // of another computer's start nobody says here from where its data comes
@@ -1016,7 +1043,7 @@ func (t *There) needs(ctx context.Context, now []Sending, list []contract.JobVie
 	}
 	for _, s := range t.others(now, listed) {
 		if s.JobID != but {
-			surely = append(surely, nameOfCommand(s.Name)+" on "+nameOf(s.Machine))
+			surely = append(surely, NameOfCommand(s.Name)+" on "+nameOf(s.Machine))
 		}
 	}
 	text := ""
@@ -1046,8 +1073,9 @@ func (t *There) others(now []Sending, listed map[string]bool) (out []Sending) {
 	return out
 }
 
-// results says where the results of a job are that a start made, "" for any other job. home: that is all, and it is proved.
-func (t *There) results(ctx context.Context, j contract.JobView, m Machine) (text string, home bool) {
+// results says where the results of a job are that a start made, "" for any other job. home: that is all, and it is proved. list
+// is the hub's list, nil when it has to be asked for.
+func (t *There) results(ctx context.Context, j contract.JobView, m Machine, list []contract.JobView) (text string, home bool) {
 	if j.From == nil {
 		return "", true
 	}
@@ -1059,6 +1087,17 @@ func (t *There) results(ctx context.Context, j contract.JobView, m Machine) (tex
 	}
 	var a arrived
 	project := t.Here.Place(j.SpaceID, j.Cwd)
+	if j.EndSeq == nil && m.pc() && m.State == "online" {
+		if list == nil {
+			list, _ = t.Hub.Jobs(ctx)
+		}
+		if slices.ContainsFunc(list, func(o contract.JobView) bool {
+			return o.JobID != j.JobID && o.DeviceID == j.DeviceID && o.SpaceID == j.SpaceID && o.EndedAt == nil && o.Waits == "" &&
+				t.Here.Place(o.SpaceID, o.Cwd).Project == project.Project
+		}) {
+			return "The results come when nothing runs in " + nameOf(project.Name) + " on " + m.Name + " any more.", false
+		}
+	}
 	if j.EndSeq != nil && m.State != removed {
 		last := *j.EndSeq
 		if d, err := t.Hub.DataMissing(ctx, j.SpaceID, j.Cwd, m.ID); err == nil {
@@ -1070,7 +1109,7 @@ func (t *There) results(ctx context.Context, j contract.JobView, m Machine) (tex
 			a.applied, a.refused = at.Seq >= last, at.Refused
 		}
 	}
-	if text, home = results(j, m, nameOf(project.Name), a); home {
+	if text, home = results(j, m, project, a); home {
 		t.mu.Lock()
 		t.home[j.JobID] = text
 		t.mu.Unlock()
@@ -1221,8 +1260,8 @@ func (t *There) list(ctx, wait context.Context, a JobsAsk) (string, error) {
 		}
 		say := func(full bool) func() string {
 			return func() string {
-				name, m := nameOfCommand(j.Name), t.machine(j.DeviceID)
-				return head(name, m, j.JobID) + t.brief(ctx, name, j, m, full)
+				name, m := NameOfCommand(j.Name), t.machine(j.DeviceID)
+				return head(name, m, j.JobID) + t.brief(ctx, name, j, m, full, all)
 			}
 		}
 		if mine(j) {
@@ -1249,7 +1288,7 @@ func (t *There) list(ctx, wait context.Context, a JobsAsk) (string, error) {
 			rank = 2
 		}
 		here = append(here, entry{rank, s.asked, func() string {
-			return line(append([]string{head(v.name, v.machine, v.id) + t.own(ctx, v)}, once...)...)
+			return line(append([]string{head(v.name, v.machine, v.id) + t.own(ctx, v, all)}, once...)...)
 		}})
 	}
 	for _, s := range t.others(now, listed) {
@@ -1315,8 +1354,8 @@ func head(name string, m Machine, id string) string {
 	return fmt.Sprintf("%s on %s (%s): ", name, m.Name, id)
 }
 
-// brief is what stands behind the head of a job. full: also where its results are.
-func (t *There) brief(ctx context.Context, name string, j contract.JobView, m Machine, full bool) string {
+// brief is what stands behind the head of a job. full: also where its results are, by the hub's list.
+func (t *There) brief(ctx context.Context, name string, j contract.JobView, m Machine, full bool, list []contract.JobView) string {
 	switch {
 	case j.NotStarted == "unknown":
 		return "nobody knows whether it began. Look there before you start it again."
@@ -1327,7 +1366,7 @@ func (t *There) brief(ctx context.Context, name string, j contract.JobView, m Ma
 	case j.EndedAt != nil:
 		text := "ended after " + took(*j.EndedAt-j.StartedAt) + ", " + how(j.JobRef) + "."
 		if full {
-			ends, _ := t.results(ctx, j, m)
+			ends, _ := t.results(ctx, j, m, list)
 			text = line(text, ends)
 		}
 		return text
@@ -1353,7 +1392,7 @@ func (t *There) brief(ctx context.Context, name string, j contract.JobView, m Ma
 }
 
 // own is what stands behind the head of a start of this process that no list has.
-func (t *There) own(ctx context.Context, v view) string {
+func (t *There) own(ctx context.Context, v view, list []contract.JobView) string {
 	switch {
 	case v.phase == sending:
 		return cmp.Or(v.text, "its files are on their way.")
@@ -1368,12 +1407,12 @@ func (t *There) own(ctx context.Context, v view) string {
 	if v.job != nil {
 		j = *v.job
 	}
-	return t.brief(ctx, v.name, j, v.machine, true)
+	return t.brief(ctx, v.name, j, v.machine, true, list)
 }
 
 // anotherWindow is a start that another program of this computer sends.
 func anotherWindow(s Sending) string {
-	return head(nameOfCommand(s.Name), Machine{Name: nameOf(s.Machine)}, said(s.JobID)) + "its files are on their way from another window."
+	return head(NameOfCommand(s.Name), Machine{Name: nameOf(s.Machine)}, said(s.JobID)) + "its files are on their way from another window."
 }
 
 // job is one job: its state, how far it is and its last output.
@@ -1429,7 +1468,7 @@ func (t *There) job(ctx, wait context.Context, a JobsAsk) (string, error) {
 func (t *There) lister() string { return Machine{typed: t.Patient}.jobs() }
 
 func (t *There) about(v *view, out contract.JobOutputResponse) {
-	v.name, v.project = nameOfCommand(out.Job.Name), nameOf(t.Here.Place(out.Job.SpaceID, out.Job.Cwd).Name)
+	v.name, v.project = NameOfCommand(out.Job.Name), nameOf(t.Here.Place(out.Job.SpaceID, out.Job.Cwd).Name)
 	v.take(out)
 }
 
@@ -1470,7 +1509,7 @@ func (t *There) unlisted(ctx, wait context.Context, v view, more bool) (string, 
 func (t *There) shown(ctx, wait context.Context, v view, once []string, more bool) string {
 	ends, home := "", false
 	if v.phase == ended {
-		ends, home = t.results(ctx, *v.job, v.machine)
+		ends, home = t.results(ctx, *v.job, v.machine, nil)
 	}
 	for first := v; more && (v.phase == waits || v.phase == runs || v.phase == ended && !home); {
 		began := time.Now()
@@ -1484,19 +1523,20 @@ func (t *There) shown(ctx, wait context.Context, v view, once []string, more boo
 			v = v.on(t.machine(v.machine.ID))
 			if v.phase != first.phase || v.machine.State != first.machine.State || jobKey(*v.job) != jobKey(*first.job) || v.out.Size != first.out.Size || v.text != first.text {
 				if v.phase == ended {
-					ends, home = t.results(ctx, *v.job, v.machine)
+					ends, home = t.results(ctx, *v.job, v.machine, nil)
 				}
 				break
 			}
 		} else {
-			if list, err := t.Hub.Jobs(wait); err == nil { // the commit behind the end comes with the list
+			list, err := t.Hub.Jobs(wait)
+			if err == nil { // the commit behind the end comes with the list
 				for _, j := range list {
 					if j.JobID == v.id {
 						v.job = &j
 					}
 				}
 			}
-			next, all := t.results(wait, *v.job, v.machine)
+			next, all := t.results(wait, *v.job, v.machine, list)
 			if wait.Err() != nil {
 				break
 			}
@@ -1545,7 +1585,7 @@ func (t *There) Stop(ctx context.Context, id string) (string, error) {
 			t.about(&v, contract.JobOutputResponse{Job: all[i]})
 			v = v.on(v.machine)
 		} else if i := slices.IndexFunc(now, func(s Sending) bool { return s.JobID == id }); i >= 0 {
-			return nothing(nameOfCommand(now[i].Name) + " is on its way from another window. Stop it there.")
+			return nothing(NameOfCommand(now[i].Name) + " is on its way from another window. Stop it there.")
 		} else {
 			return nothing("no list has " + id + ". Look with " + t.lister() + " and this id first.")
 		}
@@ -1578,7 +1618,7 @@ func (t *There) Stop(ctx context.Context, id string) (string, error) {
 	case waits, runs:
 		return v.name + " on " + v.machine.Name + " was told to stop and has not ended yet. Look with " + v.machine.jobs() + ".", nil
 	}
-	ends, home := t.results(ctx, j, v.machine)
+	ends, home := t.results(ctx, j, v.machine, nil)
 	if text := line(v.state(t.HubURL), ends); home {
 		return text, nil
 	} else {

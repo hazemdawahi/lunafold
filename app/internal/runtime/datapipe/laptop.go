@@ -119,9 +119,9 @@ func (p *Pipe) open(ctx context.Context, t contract.DataTransfer) (*conn, error)
 		return nil, errRefused
 	}
 	name, args := "ssh", []string{"-F", filepath.Join(p.o.Host.Dir, configFile), "data"}
-	if p.o.Background && runtime.GOOS == "darwin" {
+	if p.o.Background && runtime.GOOS == "darwin" && p.givesTurns(ctx) {
 		// Only a socket that is opened in this state gives way to others (setpriority(2)), so ssh starts in it.
-		name, args = "/usr/sbin/taskpolicy", append([]string{"-b", name}, args...)
+		name, args = taskpolicy, append([]string{"-b", name}, args...)
 	}
 	rwc, err := p.o.Start(name, args...)
 	if err != nil {
@@ -149,6 +149,33 @@ func (p *Pipe) open(ctx context.Context, t contract.DataTransfer) (*conn, error)
 		}
 	}
 	return c, err
+}
+
+const taskpolicy = "/usr/sbin/taskpolicy"
+
+// givesTurns reports whether this Mac starts a program in the background state now. One with much to do leaves it waiting, for
+// minutes at worst, and an ssh that starts too late brings nothing.
+func (p *Pipe) givesTurns(ctx context.Context) bool {
+	rwc, err := p.o.Start(taskpolicy, "-b", "/usr/bin/true")
+	if err != nil {
+		return true // ssh meets the same, and says so
+	}
+	ended := make(chan struct{})
+	go func() {
+		_, _ = io.Copy(io.Discard, rwc)
+		close(ended)
+		rwc.Close()
+	}()
+	late := p.o.Clock.NewTimer(contract.DataBackgroundStartMs * time.Millisecond)
+	defer late.Stop()
+	select {
+	case <-ended:
+		return true
+	case <-late.C():
+		p.o.Logger.Debug("data pipe: too much to do for a program in the background, so ssh runs in front")
+	case <-ctx.Done():
+	}
+	return false
 }
 
 // errRefused does not open a connection again, as one that is lost would.

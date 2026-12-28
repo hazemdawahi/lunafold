@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/hazemdawahi/lunafold/app/internal/contract"
+	"github.com/hazemdawahi/lunafold/app/internal/data/inuse"
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/engine"
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/events"
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/hardware"
@@ -347,7 +348,7 @@ func New(cfg Config) (*Node, error) {
 	syncData, bigFiles := n.data()
 	if n.Syncer, err = cfg.Components.Syncer(contract.SyncDeps{Storage: n.Storage, Router: n.WS, Clock: cfg.Clock, Leases: n.Leases,
 		Role: cfg.Role, StateDir: cfg.StateDir, Settings: n.Settings, Spaces: n.laptopSpaces, Overrides: cfg.Overrides, Owner: cfg.Owner,
-		Rules: rules, Data: syncData, Logger: componentLog(cfg.Logger, "sync"), OnStatus: n.syncChanged}); err != nil {
+		Rules: rules, Data: syncData, InUse: filesInUse(cfg.Owner), Logger: componentLog(cfg.Logger, "sync"), OnStatus: n.syncChanged}); err != nil {
 		return nil, wrap("syncer", err)
 	}
 	if n.Agent, err = cfg.Components.AgentSync(n.agentDeps(n.Adapter, cfg.StateDir)); err != nil {
@@ -458,6 +459,15 @@ func checkComponents(cfg Config) error {
 		return contract.NewError(contract.CodeInvalidRequest, "runtime: router URL and token are required")
 	}
 	return nil
+}
+
+// filesInUse tells the Syncer which programs have a file open: those of this user, or on a machine whose runner is root the
+// agents' (inuse.Look).
+func filesInUse(owner *contract.FileOwner) contract.DataUse {
+	if owner == nil {
+		return inuse.Look(-1, -1)
+	}
+	return inuse.Look(owner.UID, owner.GID)
 }
 
 // componentLog is the node's log for A1 or A2 (D-324). They log file paths, which this device's

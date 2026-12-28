@@ -604,7 +604,7 @@ func (s *story) takes(d *hand, p string) {
 
 // A big file ends, something takes its place, and a program is killed at any step while it takes both over. Started again it knows that
 // the file here is the one that ended, though it was big from its first version and has no record: it neither comes back nor stays as a
-// copy.
+// copy. So it is with one that has a record, which still calls it big, when the look at the big files comes before the file sync's round.
 func TestHandCutWhileABigFileEnds(t *testing.T) {
 	const p = "p/m.pt"
 	for name, c := range map[string]struct {
@@ -615,13 +615,22 @@ func TestHandCutWhileABigFileEnds(t *testing.T) {
 		"written small":             {after: "small"},
 		"written, with room for it": {after: "BIG", room: 10},
 	} {
-		for _, heads := range []bool{true, false} {
-			t.Run(fmt.Sprintf("%s, a start reads first %v", name, heads), func(t *testing.T) {
+		for _, on := range []struct {
+			heads bool
+			pc    string
+			late  bool // it was an ordinary file before it was big, so it has a record, and the records of the big files open late after a start
+		}{{heads: true}, {}, {heads: true, pc: "lap"}, {late: true}} {
+			t.Run(fmt.Sprintf("%s, a start reads first %v, on a PC %v, with a record %v", name, on.heads, on.pc != "", on.late), func(t *testing.T) {
 				t.Parallel()
 				for n := 1; ; n++ {
-					w, lap, gpu := pair(t)
-					w.heads, w.reads = heads, true
+					w := newTown(t)
+					w.pc, w.heads, w.reads = on.pc, on.heads, true
+					lap, gpu := w.device("lap", contract.DeviceLaptop), w.device("gpu", contract.DeviceMachine)
 					w.repo(lap)
+					if on.late {
+						lap.write(p, "small once")
+						w.settle()
+					}
 					lap.write(p, weights("one"))
 					w.settle()
 					w.gives(gpu, p)
@@ -644,7 +653,9 @@ func TestHandCutWhileABigFileEnds(t *testing.T) {
 					}
 					cut(n)
 					lap.scan()
+					w.late = on.late
 					lap.revive()
+					w.late = false
 					cut(0)
 					w.settle()
 					w.same()

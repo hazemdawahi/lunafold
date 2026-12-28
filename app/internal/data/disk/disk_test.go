@@ -1,5 +1,3 @@
-//go:build darwin || linux
-
 package disk
 
 import (
@@ -12,6 +10,7 @@ import (
 	"math/rand/v2"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -33,7 +32,47 @@ var (
 	start = time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
 	ctx   = context.Background()
 	modes = map[string]keeping{"clones": byClone, "links": byLink, "neither": byMove}
+	// onPC: every device is a Windows PC: one copy, no holes, and one piece at a time. With LF_DISK_PC=1 all of the suite runs
+	// that way on any system.
+	onPC = runtime.GOOS == "windows" || os.Getenv("LF_DISK_PC") != ""
 )
+
+// notOnPC skips a test about what a PC does not have.
+func notOnPC(t testing.TB, what string) {
+	t.Helper()
+	if onPC {
+		t.Skip("a PC has no " + what + " (data.md §5.2)")
+	}
+}
+
+// needsBits skips a test that keeps a folder's owner out with its bits, or root in.
+func needsBits(t testing.TB) {
+	t.Helper()
+	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+		t.Skip("no bits of a folder keep this user out")
+	}
+}
+
+// symlink makes a link, which a user of Windows may only do in developer mode.
+func symlink(t testing.TB, to, at string) {
+	t.Helper()
+	err := os.Symlink(to, at)
+	if err != nil && runtime.GOOS == "windows" {
+		t.Skip("this user may make no link: ", err)
+	}
+	must(t, err)
+}
+
+// second is 1 where the data folder keeps a second name or copy of a file that is in place, and 0 on a PC.
+func second() int {
+	if onPC {
+		return 0
+	}
+	return 1
+}
+
+// byPC, for newDevice, is one device that is a Windows PC.
+const byPC keeping = 9
 
 // No test but the ones that say so waits for the drive.
 func TestMain(m *testing.M) {
@@ -157,7 +196,9 @@ type device struct {
 	asked int   // calls of DataUse
 	by    keeping
 	hook  func(op, what string) error
-	s     *Store
+	// running, on a PC, reports whether a command runs in the project of a file. nil: none ever does.
+	running func(path string) bool
+	s       *Store
 }
 
 func newDevice(t testing.TB, id string, kind contract.DeviceKind, by keeping) *device {
@@ -188,6 +229,10 @@ func newDevice(t testing.TB, id string, kind contract.DeviceKind, by keeping) *d
 		Clock: d.clock,
 		Disk:  func(string) (int64, int64, error) { return 900 << 30, 1 << 40, nil },
 	}
+	if by == byPC || onPC {
+		d.by = byMove
+		d.o.Runs = func(_, path string) bool { return d.running != nil && d.running(path) }
+	}
 	must(t, os.MkdirAll(d.root, 0o755))
 	d.write("README", []byte("not data"))
 	must(t, os.Chtimes(d.abs("README"), start, start))
@@ -206,7 +251,7 @@ func must(t testing.TB, err error) {
 func (d *device) start() {
 	d.t.Helper()
 	opening := *d
-	s, err := openWith(ctx, d.o, func(s *Store) { s.only, s.before = opening.by, d.hook })
+	s, err := openWith(ctx, d.o, func(s *Store) { s.only, s.before, s.solid = opening.by, d.hook, d.o.Runs != nil })
 	must(d.t, err)
 	d.s = s
 	d.t.Cleanup(func() { s.db.Close() })
@@ -216,6 +261,23 @@ func (d *device) start() {
 func (d *device) kill() {
 	d.s.before = func(string, string) error { return errKilled }
 	must(d.t, d.s.db.Close())
+	// The system closes the files of a process that ended, and Windows renames none that is still open.
+	for _, k := range d.s.sinks {
+		k.mu.Lock()
+		if !k.closed {
+			k.closed = true
+			if k.next != nil {
+				k.stop()
+			}
+			for _, a := range k.files {
+				if a.f != nil {
+					a.f.Close()
+				}
+			}
+			k.sp.Close()
+		}
+		k.mu.Unlock()
+	}
 }
 
 var errKilled = errors.New("killed")
@@ -249,9 +311,15 @@ func (d *device) touch(p string) {
 	must(d.t, os.Chtimes(d.abs(p), at, at))
 }
 
+// gone is what read says of a file that is not there.
+const gone = "(no such file or directory)"
+
 func (d *device) read(p string) string {
 	b, err := os.ReadFile(d.abs(p))
 	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return gone // in the words of each system
+		}
 		return "(" + errors.Unwrap(err).Error() + ")"
 	}
 	return string(b)
@@ -362,6 +430,7 @@ func (d *device) tree() map[string]string {
 			return err
 		}
 		rel, _ := filepath.Rel(d.root, p)
+		rel = filepath.ToSlash(rel)
 		if e.IsDir() {
 			if rel != "." {
 				out[rel+"/"] = "folder"
@@ -443,9 +512,12 @@ func wantCode(t testing.TB, err error, code contract.ErrorCode) {
 	}
 }
 
-// eachMode runs fn as on a disk with clones, on one with links only, and on one with neither.
+// eachMode runs fn as on a disk with clones, on one with links only, on one with neither, and on a Windows PC.
 func eachMode(t *testing.T, fn func(t *testing.T, by keeping)) {
 	for name, by := range modes {
+		if onPC {
+			break
+		}
 		t.Run(name, func(t *testing.T) {
 			if by == byClone && !clones(t) {
 				t.Skip("this disk has no clones")
@@ -453,10 +525,14 @@ func eachMode(t *testing.T, fn func(t *testing.T, by keeping)) {
 			fn(t, by)
 		})
 	}
+	t.Run("on a PC", func(t *testing.T) { fn(t, byPC) })
 }
 
-// clones reports whether the disk of the tests has them.
+// clones reports whether the disk of the tests has them. A PC makes none.
 func clones(t testing.TB) bool {
+	if onPC {
+		return false
+	}
 	p := filepath.Join(t.TempDir(), "a")
 	must(t, os.WriteFile(p, []byte("a"), 0o600))
 	f, err := os.Open(p)

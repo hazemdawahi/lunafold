@@ -364,6 +364,30 @@ func changedAt(d dirHandle, name string) int64 {
 	return changeTimeOf(h)
 }
 
+// attributesAt are the attributes of the entry at path, as the list of its folder has them. Nobody opens the entry itself for
+// them: no program can put another file in the place of one that is open.
+func attributesAt(path string) (uint32, error) {
+	name, err := windows.UTF16PtrFromString(path)
+	if err != nil {
+		return 0, err
+	}
+	var found windows.Win32finddata
+	h, err := windows.FindFirstFile(name, &found)
+	if err != nil {
+		return 0, err
+	}
+	return found.FileAttributes, windows.FindClose(h)
+}
+
+// isGone reports whether nothing stands at path. It opens nothing there.
+func isGone(path string) bool {
+	_, err := attributesAt(path)
+	return errors.Is(err, os.ErrNotExist) || err == windows.ERROR_DIRECTORY // what was its folder is a file now
+}
+
+// madeAt: nobody has to ask, since a part of a file's number on NTFS counts how often it was given.
+func madeAt(dirHandle, string) int64 { return 0 }
+
 // statAt stats name in d without following it. A name whose delete waits for the last program that
 // has it open counts as gone: nobody can open it any more.
 func statAt(d dirHandle, name string) (localStat, error) {

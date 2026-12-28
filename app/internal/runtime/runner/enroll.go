@@ -172,9 +172,9 @@ func (e *Enrollment) Run(ctx context.Context, code string) (contract.EnrollRespo
 				return none, err
 			}
 			return *ans.Server, nil
-		case contract.IsCode(err, contract.CodeCodeInvalid), contract.IsCode(err, contract.CodeAlreadyExists):
+		case contract.IsCode(err, contract.CodeCodeInvalid):
 			last, state := ErrRefused, WhoRefused
-			if who.over(ans.At, clock) && contract.IsCode(err, contract.CodeCodeInvalid) {
+			if who.over(ans.At, clock) {
 				last, state = ErrExpired, WhoExpired
 			}
 			return none, errors.Join(fmt.Errorf("%w: %w", last, err), e.save(Who{State: state, Device: who.Device, CodeHash: who.CodeHash}))

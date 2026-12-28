@@ -54,6 +54,25 @@ describe("the copy", () => {
     expect([back.status.machine.state, back.status.mode, back.status.spaces[0]!.name]).toEqual([s.status!.machine.state, s.status!.mode, s.status!.spaces[0]!.name]);
   });
 
+  it("holds every server with its own state and power, and of each only what is named", () => {
+    const at = (n: number, patch: object) => power({ provider: "own", deviceId: `dev_01m3f0e8y8fyaaajtar921sh8${n}`, lastError: { code: "internal", message: SECRET } as never, ...patch });
+    const can = { start: true, stop: false, restart: false };
+    const machines = [at(1, { state: "ready" }), at(2, { state: "stopped", power: { state: "off", since: 7, can, by: ["computer"], provider: "aws", key: "ready", programs: [{ name: SECRET, pid: 1 }] } })];
+    signedInWith({ status: status({ machine: machines[0], machines }) });
+    const text = lastLook(app.get(), 0, {})!;
+    expect(text).not.toContain(SECRET);
+    const back = readLastLook(text)!.status;
+    expect(back.machines!.map((m) => [m.deviceId, m.state, m.power?.state, m.power?.can.start])).toEqual([
+      [machines[0]!.deviceId, "ready", undefined, undefined],
+      [machines[1]!.deviceId, "stopped", "off", true],
+    ]);
+    expect(back.machines![0]).toEqual(back.machine);
+    // A hub with none says nothing of it, nor does the copy; one that is not as expected is dropped.
+    signedInWith({ status: status() });
+    expect(readLastLook(lastLook(app.get(), 0, {}))!.status).not.toHaveProperty("machines");
+    expect(readLastLook(text.replace('"state":"stopped"', '"state":"A sentence."'))).toBeNull();
+  });
+
   it("holds what a machine says it has, so that its name does not move for it, and only the parts it knows", () => {
     const box = { hardware: { cpus: 16, memoryBytes: 64 * 1024 ** 3, diskBytes: "a lot", serial: SECRET, gpus: [{ model: "RTX 4090", vramBytes: 24 * 1024 ** 3, uuid: SECRET }, { model: 7 }, null] }, diskFreeBytes: 5 };
     signedInWith({ status: status({ devices: [device({ name: "bare" }), { ...device({ name: "My PC" }), ...box } as never] }) });

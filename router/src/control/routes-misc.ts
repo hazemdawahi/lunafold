@@ -9,7 +9,7 @@ import type { App } from "./app.ts";
 import { guardsWhileOff } from "./background.ts";
 import type { StoredDevice } from "./devices.ts";
 import { asksFirst, yesCovers } from "./owner-yes.ts";
-import { forgetServer, machineStatusOf, ownServers, sendPlans } from "./power/host.ts";
+import { forgetServer, machineStatusOf, ownServers, sendPlans, takesServers } from "./power/host.ts";
 import { startServer, stopServer } from "./power/routes.ts";
 import { withoutWords } from "./power/view.ts";
 import { currentSession, endCodesOf, findCode, mintEnrollmentCode } from "./routes-auth.ts";
@@ -35,7 +35,7 @@ async function createDevice(req: Req) {
   const name = str(b, "name", DEVICE_NAME);
   const { app, at } = req;
   if (kind === "machine" && app.devices.machine() !== null) throw new FilesError("already_exists", "a machine device already exists");
-  const d = app.devices.create(kind, name, at);
+  const d = app.devices.create(kind, app.devices.freeName(name), at);
   const token = await app.auth.issueDeviceToken(d.deviceId, at);
   app.warnings.security("device_created", { deviceId: d.deviceId, kind }, at);
   app.statusChanged();
@@ -53,7 +53,7 @@ function renameDevice(req: Req) {
   const name = optStr(bodyOf(req), "name", DEVICE_NAME);
   if (name !== undefined) {
     // The owner says yes to a device by its name (values.md §10.3), so no two have the same.
-    if (req.app.devices.active().some((o) => o !== d && o.name.toLowerCase() === name.toLowerCase())) throw new FilesError("already_exists", "another device has this name");
+    if (req.app.devices.active().some((o) => o !== d && o.name.toLowerCase() === name.toLowerCase())) throw new FilesError("already_exists", "another device has this name", { name });
     d.name = name;
     req.app.devices.save(d);
     if (d.kind === "machine") sendPlans(req.app);
@@ -71,6 +71,7 @@ function deleteDevice(req: Req) {
 /** All of it or nothing: a computer that is gone leaves no code that lets a server in (auth.md §3.1). */
 export function removeDevice(app: App, d: StoredDevice, at: number): void {
   app.run(() => {
+    app.setupHeard(d);
     d.revokedAt = at;
     app.devices.save(d);
     app.auth.removeDeviceCredentials(d.deviceId);
@@ -109,7 +110,22 @@ async function rotateToken(req: Req) {
   return reply(200, { token });
 }
 
-/** The code of an admin gives the server that is there a new token; one with `for: "new"` only makes a server (auth.md §3). */
+/**
+ * What an admin's code is for, which nothing changes later (auth.md §3, D-615): the server that the request names, or the
+ * only one there is, or a new one while there is none. A copy of a provider's machine is a device of its own (D-403), so
+ * there the oldest one is meant.
+ */
+function codeIsFor(app: App, deviceId: string | undefined): string {
+  const servers = app.devices.servers();
+  if (deviceId === undefined) {
+    if (takesServers(app) && servers.length > 1) throw invalid("deviceId", "required");
+    return app.devices.machine()?.deviceId ?? "none";
+  }
+  if (!servers.some((d) => d.deviceId === deviceId)) throw invalid("deviceId", "unknown");
+  return deviceId;
+}
+
+/** An admin's code gives one server a new token, or makes the first; one with `for: "new"` only makes a server (auth.md §3). */
 function enrollmentCode(req: Req) {
   const { app, at, principal: p } = req;
   const b = bodyOf(req);
@@ -118,17 +134,19 @@ function enrollmentCode(req: Req) {
     const by = isAdmin(p) ? { deviceId: p.issuer } : isDevice(p) ? { deviceId: p.id } : { web: true as const };
     return reply(201, app.adds.makeCode(by, newServerRequest(b), at));
   }
-  if (!isAdmin(p)) forbid("only an admin token makes a code for the server that is there", { required: ["admin"] });
+  if (!isAdmin(p)) forbid("only an admin token makes a code for a server that is there", { required: ["admin"] });
   if (b["kind"] !== "machine") throw invalid("kind", "enum");
   const name = str(b, "name", DEVICE_NAME);
-  const out = mintEnrollmentCode(app, name, at, { by: p.issuer });
+  const server = codeIsFor(app, optStr(b, "deviceId"));
+  const out = mintEnrollmentCode(app, name, at, { by: p.issuer, server });
   app.warnings.security("enrollment_code_created", {}, at);
-  return reply(201, { code: out.enrollmentCode, expiresAt: out.expiresAt });
+  return reply(201, { code: out.enrollmentCode, expiresAt: out.expiresAt, ...(server === "none" ? {} : { deviceId: server }) });
 }
 
 /**
- * `POST /v1/enroll` (code). An admin's code gives the server that is there a new token, or makes the first one; that of a
- * copied server (D-403) makes one of its own and leaves the first as it is; any other is one for a new server, or none.
+ * `POST /v1/enroll` (code). An admin's code gives the server that it was made for a new token, or makes a new one when it
+ * was made for none; that of a copied server (D-403) makes one of its own and leaves the first as it is; any other is one
+ * for a new server, or none. A refusal spends no code and ends no token.
  */
 function enroll(req: Req) {
   const { app, at } = req;
@@ -149,9 +167,12 @@ function enroll(req: Req) {
   const name = typeof taken.data["name"] === "string" ? taken.data["name"] : "machine";
   const copyOf = typeof taken.data["copyOf"] === "string" ? taken.data["copyOf"] : null;
   return app.run(() => {
-    let device = copyOf === null ? app.devices.machine() : null;
+    // A code ends with its server (`endCodesOf`), so the one that it was made for is there.
+    let device = app.devices.servers().find((d) => d.deviceId === taken.data["server"]) ?? null;
+    // A copy comes in beyond the limit: refused, it would go on with the token of the one that it was copied from.
+    if (device === null && copyOf === null && takesServers(app)) app.adds.makeRoom(at);
     app.db.run("DELETE FROM code WHERE hash = ?", taken.hash);
-    if (device === null) device = app.devices.create("machine", copyOf === null ? name : app.devices.freeName(name), at, info);
+    if (device === null) device = app.devices.create("machine", app.devices.freeName(name), at, info);
     else {
       // The machine may be another server now: its old start key would start and stop the old one, and the add that it
       // came with would give the old one its token back. Before its report goes: that names the key's server.
@@ -217,8 +238,15 @@ async function machineSizes(req: Req) {
   return reply(200, { sizes: await req.app.machine.sizes(), current: req.app.settings().machineSize });
 }
 
+/** The own server that a request without an id means, if any: with several it could stop the wrong one (power.md §14). */
+function theOwnServer(app: App): StoredDevice | undefined {
+  const servers = ownServers(app);
+  if (servers.length > 1) throw new FilesError("invalid_state", "this hub has several servers", { state: "several" });
+  return servers[0];
+}
+
 function machineStart(req: Req) {
-  const own = ownServers(req.app)[0];
+  const own = theOwnServer(req.app);
   if (own !== undefined) return startServer(req.app.orders, machineStatusOf, req, own.deviceId);
   const out = req.app.machine.start(req.at);
   req.app.statusChanged();
@@ -227,7 +255,7 @@ function machineStart(req: Req) {
 
 function machineStop(req: Req) {
   const force = optBool(bodyOf(req), "force") === true;
-  const own = ownServers(req.app)[0];
+  const own = theOwnServer(req.app);
   if (own !== undefined) return stopServer(req.app.orders, machineStatusOf, req, own.deviceId, force ? { now: true, endPrograms: true } : {});
   const out = req.app.machine.stop(req.at, force);
   req.app.sessions.markAll(); // what needs the machine waits for it from now on (modes.md §8)
@@ -313,10 +341,13 @@ function putMode(req: Req) {
 }
 
 function status(req: Req) {
-  const { jobs = [], ...all } = req.app.status(req.at, seesNames(req));
+  const { jobs = [], machines, adds, ...all } = req.app.status(req.at, seesNames(req));
+  // A server needs to know nothing of the others, nor of the addresses and the word of those that come in (files-api.md §14.1).
+  const { principal: p } = req;
+  const servers = isDevice(p) && p.deviceKind === "machine" ? {} : { ...(machines && { machines }), ...(adds && { adds }) };
   const guards = req.app.sessionsOn ? all.guards : guardsWhileOff(all.guards, req.principal);
   const seen = jobsSeenBy(req, req.app.jobs, jobs);
-  return reply(200, { ...all, guards, machine: seenBy(req, all.machine), ...(seen.length > 0 && { jobs: seen }) });
+  return reply(200, { ...all, ...servers, guards, machine: seenBy(req, all.machine), ...(seen.length > 0 && { jobs: seen }) });
 }
 
 function health(req: Req) {

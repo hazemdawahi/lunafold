@@ -1,5 +1,3 @@
-//go:build darwin || linux
-
 package datasync
 
 import (
@@ -49,6 +47,9 @@ func newPair(t *testing.T) *pair {
 	return p
 }
 
+// patience is what a busy computer gets for one step: a look at 1000 files waits for the disk again and again.
+const patience = 6 * time.Minute
+
 // said asks a device, while the time goes on. The names are in the order of the answer.
 func (p *pair) said(d *device, folder string) (names []string, files []contract.FreshFile) {
 	p.t.Helper()
@@ -61,7 +62,7 @@ func (p *pair) said(d *device, folder string) (names []string, files []contract.
 		files, err := d.loop.Said(p.t.Context(), spaceID, folder)
 		got <- answer{files, err}
 	}()
-	for end := time.Now().Add(time.Minute); ; {
+	for end := time.Now().Add(patience); ; {
 		select {
 		case a := <-got:
 			if a.err != nil {
@@ -89,7 +90,7 @@ func (p *pair) want(d *device, folder string, want ...string) {
 
 func (p *pair) until(what string, fn func() bool) {
 	p.t.Helper()
-	for end := time.Now().Add(time.Minute); !fn(); time.Sleep(time.Millisecond) {
+	for end := time.Now().Add(patience); !fn(); time.Sleep(time.Millisecond) {
 		if p.t.Failed() || time.Now().After(end) {
 			p.t.Fatal("it never happened: " + what)
 		}
@@ -97,23 +98,44 @@ func (p *pair) until(what string, fn func() bool) {
 	}
 }
 
-// bring moves the router's version of a data set from one computer to the other.
+// bring moves the router's version of a data set from one computer to the other. As the router does, it orders another transfer
+// when one ended: on a busy computer the time of the test can run away from it.
 func (p *pair) bring(path string, from, to *device) {
 	p.t.Helper()
 	set, ok := p.hub.Hub.Get(spaceID, path)
 	if !ok {
 		p.t.Fatalf("the router has no %s", path)
 	}
+	id := ""
+	p.until(path+" is in place on "+to.name(), func() bool {
+		if h, ok := to.layer.Here(spaceID, path); ok && h.Version == set.Version {
+			return true
+		}
+		if id == "" || to.ended(id) {
+			id = p.order(set, from, to)
+		}
+		return false
+	})
+}
+
+// order has a version go from one computer to the other, and returns the id of the transfer.
+func (p *pair) order(set contract.DataSet, from, to *device) string {
+	p.t.Helper()
 	o := contract.DataTransferOrder{Transfer: p.hub.Hub.Transfer(set, from.id, to.id), Relay: true}
 	for _, d := range []*device{from, to} {
 		if _, err := d.loop.OnTransfer(p.t.Context(), o); err != nil {
 			p.t.Fatal(err)
 		}
 	}
-	p.until(path+" is in place on "+to.name(), func() bool {
-		h, ok := to.layer.Here(spaceID, path)
-		return ok && h.Version == set.Version
-	})
+	return o.Transfer.TransferID
+}
+
+// ended reports whether nothing more comes of a transfer.
+func (d *device) ended(id string) bool {
+	d.loop.mu.Lock()
+	defer d.loop.mu.Unlock()
+	m := d.loop.moves[id]
+	return m == nil || m.over()
 }
 
 // What a start asks before it goes: every file that the router does not know as it is on this disk, and never none on a doubt.

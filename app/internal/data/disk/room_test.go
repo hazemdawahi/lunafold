@@ -1,5 +1,3 @@
-//go:build darwin || linux
-
 package disk
 
 import (
@@ -11,7 +9,6 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
-	"syscall"
 	"testing"
 	"time"
 
@@ -36,22 +33,28 @@ func onSmallDisk(t testing.TB, id string, kind contract.DeviceKind, by keeping) 
 }
 
 func (s *smallDisk) look(string) (free, total int64, err error) {
-	used := s.others
+	used, ahead := s.others, int64(0)
 	seen := map[string]bool{}
 	err = filepath.WalkDir(filepath.Dir(s.d.root), func(p string, e os.DirEntry, err error) error {
-		var st syscall.Stat_t
-		if err != nil || !e.Type().IsRegular() || syscall.Lstat(p, &st) != nil {
+		if err != nil || !e.Type().IsRegular() {
+			return nil
+		}
+		st, err := lstat(p)
+		if err != nil {
 			return nil
 		}
 		b, err := os.ReadFile(p)
 		if key := contract.SHA256Hex(b); err == nil && !seen[key] {
 			seen[key] = true
-			used += st.Blocks * 512
+			used += st.took
+			if onPC { // Windows gives a file that grows more than it asks for until it is closed, which nobody can help
+				ahead += max(st.took-(st.size+4095)/4096*4096, 0)
+			}
 		}
 		return nil
 	})
 	free = small - used
-	s.least = min(s.least, free)
+	s.least = min(s.least, free+ahead)
 	return free, small, err
 }
 
@@ -202,7 +205,12 @@ func TestOtherProgramsFillTheDisk(t *testing.T) {
 	disk.others = 50 * mib
 	src.write("twin.bin", noise(1, 41*mib))
 	twin := src.settle("twin.bin", 1)
-	if came, err := d.pull(src, twin, -1); err != nil || len(came) != 0 {
+	came, err = d.pull(src, twin, -1)
+	if onPC {
+		wantCode(t, err, contract.CodeInsufficientStorage) // it knows already that it has to make a copy
+		return
+	}
+	if err != nil || len(came) != 0 {
 		t.Fatalf("came %v, %v", came, err)
 	}
 	if err := d.s.Place(ctx, twin); !clones(t) {
@@ -251,6 +259,7 @@ func (f readerFunc) Read(p []byte) (int, error) { return f(p) }
 
 // Holes take no room, on the way and in place, and nobody asks for them.
 func TestAHoleTakesNoRoom(t *testing.T) {
+	notOnPC(t, "holes")
 	src := newDevice(t, "lap-a", laptop, 0)
 	f, err := os.Create(src.abs("sparse.bin"))
 	must(t, err)
@@ -267,8 +276,8 @@ func TestAHoleTakesNoRoom(t *testing.T) {
 	}
 	must(t, d.s.Place(ctx, set))
 	st, err := lstat(d.abs("sparse.bin"))
-	if err != nil || st.Size != 400*mib || st.Blocks*512 > 5*mib {
-		t.Errorf("%d bytes take %d, %v", st.Size, st.Blocks*512, err)
+	if err != nil || st.size != 400*mib || st.took > 5*mib {
+		t.Errorf("%d bytes take %d, %v", st.size, st.took, err)
 	}
 }
 
@@ -543,7 +552,7 @@ func TestADiskWithoutHoles(t *testing.T) {
 		}
 		st, err := lstat(files[0])
 		must(t, err)
-		return st.Size
+		return st.size
 	}
 	if _, err := d.pull(src, a, 3); !errors.Is(err, errCut) || half() != 12*mib {
 		t.Fatalf("%v, and the file has %d MiB", err, half()/mib)

@@ -1,5 +1,3 @@
-//go:build darwin || linux
-
 package disk
 
 import (
@@ -7,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"hash/maphash"
 	"io"
 	"iter"
 	"maps"
@@ -41,6 +40,7 @@ type sink struct {
 	key string
 	set contract.DataSet
 	sp  *space
+	ran bool // a command ran when its room was counted: what lies in the places of its files counts as missing
 
 	mu     sync.Mutex // Sink takes a version away from an older sink of it
 	closed bool
@@ -178,19 +178,29 @@ func (k *sink) start(ctx context.Context) (err error) {
 	if here != nil {
 		base = here.ManifestID
 	}
+	last := ""
 	for c, err := range s.changes(here, &k.set) {
 		if err == nil && c.new != nil && !c.kept() {
-			err = s.takes(ctx, k.sp, c.path, c.new.Size)
+			if dir := dirOf(c.path); dir != last { // all that is in a folder comes one after another
+				last, err = dir, k.sp.linked(c.path)
+			}
+			if err == nil {
+				err = s.takes(ctx, k.sp, c.path, c.new.Size)
+			}
 		}
 		if err != nil {
 			return err
 		}
+	}
+	if err := k.apart(ctx, here); err != nil {
+		return err
 	}
 	// The row comes first: from then on the trash gives nothing away that this version counts on.
 	row, had, err := k.begin(base)
 	if err != nil {
 		return err
 	}
+	k.ran = s.runs(k.sp.id, k.set.Path)
 	left, files, err := k.missing(ctx, here, row.Pieces)
 	s.ledger.Lock()
 	defer s.ledger.Unlock()
@@ -214,7 +224,7 @@ func (k *sink) start(ctx context.Context) (err error) {
 	}
 	if err != nil {
 		if !had {
-			err = errors.Join(err, s.save(onItsWay, map[string]any{k.key: nil}))
+			err = errors.Join(err, s.forget(k.key))
 		}
 		return err
 	}
@@ -253,7 +263,7 @@ func (k *sink) begin(base string) (row coming, had bool, err error) {
 // missing is the room that what is not here will take, and in how many files. counted is the number of pieces that an earlier try
 // counted: they are here only as long as their file is.
 func (k *sink) missing(ctx context.Context, here *contract.DataSet, counted int64) (left, files int64, err error) {
-	f, at := k.sp.f, int64(0)
+	at := int64(0)
 	for c, err := range k.s.changes(here, &k.set) {
 		if err == nil {
 			err = ctx.Err()
@@ -265,34 +275,43 @@ func (k *sink) missing(ctx context.Context, here *contract.DataSet, counted int6
 			continue
 		}
 		id := c.new.ContentID()
-		ok := c.new.Size == 0 || exists(f.kept(id))
+		ok := c.new.Size == 0 || exists(k.sp.f.kept(id))
 		if c.kept() { // a kept file is not enough: where the disk has links a program can have written into it
 			if ok, err = k.s.hasOld(ctx, k.sp, k.set.Path, c.path, *c.new); err != nil {
 				return 0, 0, err
 			}
 		}
 		if !ok {
+			cur, _ := k.likely(c, id)
+			ok = cur != none // when it turns out to be another one, inPlace adds its room
+		}
+		if !ok {
 			files++
-			half := int64(0)
-			if at < counted || !f.holes {
-				if st, err := lstat(k.partial(id)); err == nil && st.Size <= c.new.Size {
-					half = st.Size
-				}
-			}
-			need := c.new.Size - half
-			if f.holes {
-				need = 0
-				for n, p := range c.new.Pieces {
-					if p.SHA256 != zeros && (at+int64(n) >= counted || half != c.new.Size) {
-						need += p.Size
-					}
-				}
-			}
-			left += f.room(need)
+			left += k.need(*c.new, id, at, counted)
 		}
 		at += int64(len(c.new.Pieces))
 	}
 	return left, files, nil
+}
+
+// need is the room that a file will take, less what an earlier try left of it. at is the number of its first piece.
+func (k *sink) need(file contract.DataFile, id string, at, counted int64) int64 {
+	f, half := k.sp.f, int64(0)
+	if at < counted || !f.holes {
+		if st, err := lstat(k.partial(id)); err == nil && st.size <= file.Size {
+			half = st.size
+		}
+	}
+	need := file.Size - half
+	if f.holes {
+		need = 0
+		for n, p := range file.Pieces {
+			if p.SHA256 != zeros && (at+int64(n) >= counted || half != file.Size) {
+				need += p.Size
+			}
+		}
+	}
+	return f.room(need)
 }
 
 func (k *sink) Next(ctx context.Context) (from int64, pieces []contract.Chunk, err error) {
@@ -350,7 +369,24 @@ func (k *sink) Next(ctx context.Context) (from int64, pieces []contract.Chunk, e
 		return 0, nil, nil
 	}
 	// Other programs share the disk, and more can be missing than was counted when the room was promised.
-	return from, pieces, k.s.stillFits(ctx, k.sp.f, max(k.row.Left-k.grown, k.out))
+	return from, pieces, k.s.stillFits(ctx, k.sp.f, max(k.row.Left-k.grown, k.out)-k.ahead())
+}
+
+// ahead is the room that the open files on their way have beyond their size. Windows gives a file that grows more than it asks for,
+// many megabytes of it, and takes the rest back when the file is closed: what still comes needs no other room for these bytes.
+func (k *sink) ahead() (bytes int64) {
+	if k.sp.f.holes {
+		return 0 // a file has its whole size from its first piece on
+	}
+	for id, a := range k.files {
+		if a.f == nil {
+			continue
+		}
+		if st, err := lstat(k.partial(id)); err == nil {
+			bytes += max(st.took-k.sp.f.room(st.size), 0)
+		}
+	}
+	return bytes
 }
 
 // nextFile goes to the next file of the walk. One that is here whole is stepped over.
@@ -374,6 +410,9 @@ func (k *sink) nextFile(ctx context.Context) (skipped bool, err error) {
 	if !here && err == nil {
 		here, err = k.keptHere(ctx, *c.new, id, k.at+count <= k.row.Pieces)
 	}
+	if !here && err == nil {
+		here, err = k.inPlace(ctx, c, id)
+	}
 	if err != nil {
 		return false, err
 	}
@@ -387,8 +426,8 @@ func (k *sink) nextFile(ctx context.Context) (skipped bool, err error) {
 		return false, err
 	}
 	a := &arrival{id: id, size: c.new.Size, mtime: time.UnixMilli(c.new.MtimeMs)}
-	if a.found = err == nil && (st.Size == a.size || !k.sp.f.holes && st.Size < a.size); a.found {
-		a.end = st.Size
+	if a.found = err == nil && (st.size == a.size || !k.sp.f.holes && st.size < a.size); a.found {
+		a.end = st.size
 		k.s.mu.Lock()
 		a.sure = k.sp.f.sure[p]
 		k.s.mu.Unlock()
@@ -446,6 +485,97 @@ func (k *sink) keptHere(ctx context.Context, file contract.DataFile, id string, 
 	return good, err
 }
 
+// likely is the file in the place of c where it can have the bytes that come. It is asked where a disk keeps no second copy, and
+// none: nothing of that size is there, or it is known to have other bytes. sure: it was read already and has them. While a command
+// runs nothing is opened to find out, and the file comes: a second start waits for no more than the first command.
+func (k *sink) likely(c change, id string) (cur contract.DataStat, sure bool) {
+	if k.sp.f.by != byMove || k.s.runs(k.sp.id, c.path) {
+		return none, false
+	}
+	cur, err := k.sp.dir.Stat(c.path)
+	if err != nil || cur.Size != c.new.Size {
+		return none, false
+	}
+	if k.sp.f.folds { // one with another spelling makes way for the new name
+		if name, err := k.sp.dir.Spelling(c.path); err != nil || name != c.path {
+			return none, false
+		}
+	}
+	same, read := k.s.saw(k.key, c.path, cur, id)
+	if !read && c.old != nil && !c.kept() { // as the version here left it, it has that one's bytes
+		rec, owner, ok := k.s.o.Records.Stat(k.sp.id, c.path)
+		read = ok && owner == k.set.Path && cur.SameFile(rec)
+	}
+	if read && !same {
+		return none, false
+	}
+	return cur, read
+}
+
+// inPlace reports whether the file in the place of c has the bytes that come. It is read up to the first piece that is another
+// one. What cannot be read now comes.
+func (k *sink) inPlace(ctx context.Context, c change, id string) (bool, error) {
+	cur, sure := k.likely(c, id)
+	if cur == none || sure {
+		return sure, nil
+	}
+	f := k.s.ofSpace(k.sp, c.path)
+	defer f.Close()
+	f.want = &cur
+	if k.buf == nil {
+		k.buf = make([]byte, contract.WorkerChunkBytes)
+	}
+	same := true
+	var err error
+	for n := 0; same && err == nil && n < len(c.new.Pieces); n++ {
+		if err := ctx.Err(); err != nil {
+			return false, err
+		}
+		p, hash := c.new.Pieces[n], ""
+		if hash, _, err = f.piece(int64(n)*contract.WorkerChunkBytes, k.buf[:p.Size]); err == nil && k.s.o.Read != nil {
+			k.s.o.Read(p.Size)
+		}
+		same = hash == p.SHA256
+	}
+	if err == nil {
+		err = f.still(cur)
+	}
+	if err == nil {
+		k.s.sees(k.key, c.path, cur, id, same)
+	}
+	if same = same && err == nil; !same && !k.ran {
+		k.row.Left += k.need(*c.new, id, k.at, k.row.Pieces)
+	}
+	return same, nil
+}
+
+// seenFile is a file of a space that was read: where, as it was then, and the content that it was held against.
+type seenFile struct {
+	path string
+	st   contract.DataStat
+	id   string
+}
+
+var seenSeed = maphash.MakeSeed()
+
+// sees notes that the file cur at p was read for the version on its way at key, and whether it has the content id.
+func (s *Store) sees(key, p string, cur contract.DataStat, id string, same bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.seen[key] == nil {
+		s.seen[key] = map[uint64]bool{}
+	}
+	s.seen[key][maphash.Comparable(seenSeed, seenFile{p, cur, id})] = same
+}
+
+// saw is what sees noted.
+func (s *Store) saw(key, p string, cur contract.DataStat, id string) (same, read bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	same, read = s.seen[key][maphash.Comparable(seenSeed, seenFile{p, cur, id})]
+	return same, read
+}
+
 // pieceHere reports a piece that need not come: zeros, one that is counted, and one that a crash left uncounted. A counted one is
 // read once more when an earlier process wrote it, or the drive was away: many drives say too early that a piece is on disk.
 func (k *sink) pieceHere(ctx context.Context, p contract.Chunk, off int64) (bool, error) {
@@ -483,7 +613,7 @@ func (k *sink) grow(ctx context.Context, a *arrival, end int64) error {
 	if k.sp.f.holes || more <= 0 {
 		return nil
 	}
-	if err := k.s.stillFits(ctx, k.sp.f, k.out+more); err != nil {
+	if err := k.s.stillFits(ctx, k.sp.f, k.out+more-k.ahead()); err != nil {
 		return err
 	}
 	if err := k.open(a); err != nil {
@@ -560,7 +690,7 @@ func (k *sink) land(a *arrival) error {
 				return err
 			}
 		}
-		return os.Rename(from, to)
+		return rename(from, to)
 	}); err != nil {
 		return err
 	}
@@ -663,8 +793,20 @@ func (s *Store) GiveUp(spaceID, path string) error {
 	}
 	s.ledger.Lock()
 	defer s.ledger.Unlock()
-	if err := s.save(onItsWay, map[string]any{key: nil}); err != nil {
+	if err := s.forget(key); err != nil {
 		return err
 	}
 	return s.clean(context.Background(), nil)
+}
+
+// forget removes the rows of versions on their way.
+func (s *Store) forget(keys ...string) error {
+	rows := map[string]any{}
+	s.mu.Lock()
+	for _, key := range keys {
+		rows[key] = nil
+		delete(s.seen, key)
+	}
+	s.mu.Unlock()
+	return s.save(onItsWay, rows)
 }

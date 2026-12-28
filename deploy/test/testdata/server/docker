@@ -2,8 +2,9 @@
 # docker on the stand-in server, with the calls that install.sh makes. $SERVER/docker has the daemon ("running" or
 # something else), "pieces" the image's folder for the host (without it Docker says no ID, so nothing of it runs), "socket" while systemd holds its socket open, "context": where it leads without -H, "open" where every
 # user may use it, "info", "version", "compose" where docker compose is there, the images, and a folder for each container
-# (status, image, env, project) and volume. A download waits while "pull_waits" is there, and "login" is what the registry
-# says to the sign-in that is in this user's settings.
+# (status, image, env, project, folders: where its volumes are, starts/: the notes of jobs.md §13.3, and job: what pgrep
+# answers there, or from 2 on Docker itself) and volume. A download waits while "pull_waits" is there, and "login" is what
+# the registry says to the sign-in that is in this user's settings.
 . "${0%/*}/stand-in"
 docker=$SERVER/docker
 state docker/context
@@ -20,7 +21,7 @@ image_file() {
   printf '%s' "$docker/images/$(printf '%s' "$1" | tr '/:@' '___')"
 }
 
-# NAME IMAGE ENV_FILE PROJECT VOLUME...
+# NAME IMAGE ENV_FILE PROJECT VOLUME:FOLDER...
 start_container() {
   container=$docker/containers/$1
   mkdir -p "$container"
@@ -29,7 +30,11 @@ start_container() {
   printf '%s\n' "$4" > "$container/project"
   cat "$docker/start_status" > "$container/status" 2> /dev/null || echo running > "$container/status"
   shift 4
-  for volume; do mkdir -p "$docker/volumes/$volume"; done
+  : > "$container/folders"
+  for volume; do
+    mkdir -p "$docker/volumes/${volume%%:*}"
+    echo "${volume#*:}" >> "$container/folders"
+  done
   echo x >> "$SERVER.starts"
 }
 
@@ -69,6 +74,7 @@ fi
 
 case $1 in
   info)
+    [ "$#" != 1 ] || exit 0
     if [ "$2 $3" = '--format {{.ID}}' ] && [ -e "$docker/pieces" ]; then echo ONE && exit 0; fi
     [ "$2 $3" = '--format {{.DockerRootDir}}|{{.OperatingSystem}}|{{json .SecurityOptions}}|{{json .DriverStatus}}' ] || fail 64 "a new question: $*"
     state docker/info
@@ -83,8 +89,10 @@ case $1 in
     state "docker/containers/$name/status"
     container=$docker/containers/$name
     [ -d "$container" ] || fail 1 "Error response from daemon: No such container: $name"
-    case $4 in
+    case ${4:-} in
+      '') ;;
       '{{.State.Status}}') echo "$text" ;;
+      '{{range .Mounts}}{{println .Destination}}{{end}}') cat "$container/folders" ;;
       '{{index .Config.Labels "com.docker.compose.project"}}') cat "$container/project" ;;
       '{{.State.Status}}|{{.Config.Image}}|{{range .Config.Env}}{{if eq (printf "%.20s" .) "LUNAFOLD_ROUTER_URL="}}{{.}}{{end}}{{end}}')
         printf '%s|' "$text" && state "docker/containers/$name/image"
@@ -124,6 +132,10 @@ case $1 in
   compose)
     folder=$3
     name=$(sed -n 's/^name: //p' "$folder/compose.yaml")
+    # The real one finds a container of its project by the label, and starts it under the name that it has.
+    for container in "$docker/containers"/*_"$name"; do
+      [ ! -d "$container" ] || [ -d "$docker/containers/$name" ] || name=${container##*/}
+    done
     image=$(sed -n 's/^    image: //p' "$folder/compose.yaml")
     if [ -e "$docker/start_fails" ]; then fail 1 "$(cat "$docker/start_fails")"; fi
     if grep -q '^    devices:' "$folder/compose.yaml"; then fail 1 'Error response from daemon: no such device'; fi
@@ -135,7 +147,7 @@ case $1 in
     done
     # shellcheck disable=SC2046 # the names of the volumes
     start_container "$name" "$image" "$folder/machine.env" "$project" \
-      $(sed -n 's/^      - \([a-z0-9_.-]*\):.*/\1/p' "$folder/compose.yaml")
+      $(sed -n 's/^      - \([a-z0-9_.-]*:.*\)/\1/p' "$folder/compose.yaml")
     sed -n 's/^      - \(\/.*\)/volume \1/p' "$folder/compose.yaml" > "$docker/containers/$name/mounts"
     echo " Container $name  Started" >&2
     changed
@@ -146,7 +158,7 @@ case $1 in
       case $1 in
         --name) name=$2 && shift ;;
         --env-file) env_file=$2 && shift ;;
-        -v) volumes="$volumes ${2%%:*}" && shift ;;
+        -v) volumes="$volumes $2" && shift ;;
         --restart | --stop-timeout | --ulimit | --log-driver | --log-opt) shift ;;
       esac
       shift
@@ -165,7 +177,20 @@ Run 'docker run --help' for more information"
     ;;
   create) echo piece ;;
   cp) cp -R "$docker/pieces" "$3" ;;
-  ps) ;;
+  ps)
+    [ "$4 $5" != "label=com.docker.compose.project=lunafold-machine --format" ] || for container in "$docker/containers"/*; do
+      [ ! -d "$container" ] || case $(cat "$container/project" "$container/status" | tr '\n' ' ') in
+        'lunafold-machine running ') echo "${container##*/} Up 3 minutes" ;;
+        'lunafold-machine created ') echo "${container##*/} Created" ;;
+        'lunafold-machine '*) echo "${container##*/} Exited (0) 2 minutes ago" ;;
+      esac
+    done
+    ;;
+  rename)
+    [ ! -d "$docker/containers/$3" ] || fail 1 "Error response from daemon: Conflict. The container name \"/$3\" is already in use"
+    mv "$docker/containers/$2" "$docker/containers/$3"
+    changed
+    ;;
   stop)
     echo exited > "$docker/containers/$4/status"
     changed
@@ -184,8 +209,20 @@ Run 'docker run --help' for more information"
       state login
       exit "$text"
     fi
+    container=$docker/containers/$2
+    [ -d "$container" ] || fail 1 "Error response from daemon: No such container: $2"
     state "docker/containers/$2/status"
     [ "$text" = running ] || fail 1 "Error response from daemon: container $2 is not running"
+    if [ "$3 $4" = 'sh -c' ]; then
+      state "docker/containers/$2/job"
+      case ${text:=1} in 0 | 1) ;; *) exit "$text" ;; esac
+      pgrep() {
+        [ "$*" = '-f  [_]_keep ' ] || fail 64 "a new question: $*"
+        return "$text"
+      }
+      eval "$(printf '%s' "$5" | sed "s|/data/state/|$container/|")"
+      exit
+    fi
     # Each line of $SERVER/who is one answer; the last one stays.
     { read -r state word device online && read -r text; } < "$SERVER/who" &&
       sed 1d "$SERVER/who" > "$SERVER.who" && mv "$SERVER.who" "$SERVER/who"

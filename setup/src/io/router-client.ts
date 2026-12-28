@@ -115,15 +115,11 @@ export function routerClient(fetchFn: FetchFn, routerUrl: string, userAgent: str
       if (code === null || !code.startsWith(TOKEN_PREFIXES.enrollmentCode) || typeof r.expiresAt !== "number") {
         throw invalid("POST /v1/enrollment-codes");
       }
-      return { code, expiresAt: r.expiresAt };
+      const deviceId = asString(r.deviceId);
+      return { code, expiresAt: r.expiresAt, ...(deviceId !== null && { deviceId }) };
     },
     async stopMachine(admin) {
       await call("POST", "/v1/machine/stop", admin, {});
-    },
-    async machine(admin) {
-      const r = asObject(await call("GET", "/v1/machine", admin));
-      if (asString(r.state) === null || asString(r.provider) === null) throw invalid("GET /v1/machine");
-      return r as never;
     },
     async status(deviceToken) {
       const r = asObject(await call("GET", "/v1/status", deviceToken));

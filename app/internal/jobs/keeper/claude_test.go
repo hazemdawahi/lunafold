@@ -28,7 +28,7 @@ func TestCommandOfALine(t *testing.T) {
 		if ok != (l.Command != nil) || ok && command != *l.Command {
 			t.Errorf("%s: %q, %v\nwant %v\nof %s", l.Version, command, ok, l.Command, l.Line)
 		}
-		if shell := filepath.Base(shellOf(l.Line)); shell != l.Shell && shell != "sh" {
+		if shell := programName(shellOf(l.Line)); shell != l.Shell && shell != "sh" {
 			t.Errorf("%s: for %s, want %s", l.Version, shell, l.Shell)
 		}
 	}

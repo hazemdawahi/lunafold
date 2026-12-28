@@ -48,9 +48,6 @@ export interface ListParts {
 
 const NOTHING: readonly SessionSummary[] = [];
 
-/** The hub has one place for a server. Its row is the same one from its way in until it is there, so that nothing blinks. */
-const THE_SERVER = "server";
-
 /** A new server that is not there yet, in the shape of the others' rows. */
 const comingServer = (a: ServerAdd): Machine => ({ id: a.addId, kind: "server", name: a.name ?? "", fact: null, state: "offline", since: null, startsNew: false, can: { start: false, stop: false }, sessions: 0, device: null, server: null, power: null });
 
@@ -134,23 +131,24 @@ function Machines({ status, ours, onLimits }: { status: DeploymentStatus; ours?:
   const now = useNow();
   const warnings = usePlacedWarnings(now);
   const connects = useConnects();
-  const adds = useAdds().filter((a) => a.name !== null);
+  // The first one began first, as the servers stand: most keep their place when they are there.
+  const adds = useAdds().filter((a) => a.name !== null).reverse();
   const [counted, work] = useMemo(() => {
     const all = sortedSessions(sessions);
     return [countedByMachine(all, machines), workByMachine(all, machines)];
   }, [sessions, machines]);
   const ofHub = warnings.filter((w) => w.place.at === "hub");
-  // One that came in and was not heard yet is among the machines already: its add is its line. Any other has a row of its own.
-  const own = machines.find((m) => m.server !== null);
-  const ofOwn = own && addOf(own, adds);
-  const coming = adds.filter((a) => a !== ofOwn);
-  const placed = own ? undefined : (coming.find(getsReady) ?? coming[0]);
+  // One that came in and was not heard yet is among the machines already: its add is its line. Any other has a row of its
+  // own. The hub drops an add once its server is there, and its row stays the same one, so that nothing blinks.
+  const cameBy = useRef(new Map<string, string>()).current;
+  for (const a of adds) if (a.deviceId) cameBy.set(a.deviceId, a.addId);
+  const coming = adds.filter((a) => !machines.some((m) => m.id === a.deviceId));
   const rows: Array<Parameters<typeof MachineItem>[0]> = [
     ...machines.map((m) => {
-      const add = m === own ? ofOwn : undefined;
+      const add = addOf(m, adds);
       return {
         m,
-        part: m === own ? THE_SERVER : m.id,
+        part: cameBy.get(m.id) ?? m.id,
         line: add ? addNow(add) : nowOf(m, counted.get(m.id) ?? NOTHING, now),
         opens: href(["machines", m.id]),
         work: work.get(m.id) ?? NOTHING,
@@ -159,7 +157,7 @@ function Machines({ status, ours, onLimits }: { status: DeploymentStatus; ours?:
         now,
       };
     }),
-    ...coming.map((a) => ({ m: comingServer(a), part: a === placed ? THE_SERVER : a.addId, line: addNow(a), opens: getsReady(a) ? undefined : CONNECT_HREF, work: NOTHING, warnings: [], now })),
+    ...coming.map((a) => ({ m: comingServer(a), part: a.addId, line: addNow(a), opens: getsReady(a) ? undefined : CONNECT_HREF, work: NOTHING, warnings: [], now })),
   ];
   return (
     <>
@@ -213,7 +211,8 @@ export function MachinesScreen({ ours }: { ours?: ListParts }) {
     setLimits(false);
     if (query.size > 0) navigate("#/machines", true);
   };
-  // It opens where there is something to add or to answer, and stays while a server comes in: the hub's one place is taken then.
+  // It opens where there is something to add or to answer, and stays while a server comes in, which can be the last that the
+  // hub takes.
   const asked = status !== null && query.has("connect");
   const connecting = useRef(false);
   connecting.current = asked && (connecting.current || connects.length > 0 || adds.some((a) => a.name !== null));

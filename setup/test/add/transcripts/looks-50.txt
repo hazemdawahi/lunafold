@@ -28,7 +28,7 @@
     lunafold.example.com. To move it to yours,
     run this first. It deletes the Lunafold
     there, with its files and sign-ins:
-    `ssh -t sam@build-box 'sudo docker stop -t 30 lunafold-machine; sudo docker rm lunafold-machine; sudo docker volume rm -f lunafold-data lunafold-home lunafold-users; rm ~/.lunafold/machine.env ~/.lunafold/compose.yaml'`
+    `ssh -t sam@build-box 'sudo docker stop -t 30 lunafold-machine; sudo docker rm lunafold-machine; sudo docker volume rm -f lunafold-data lunafold-home lunafold-users lunafold-work; rm ~/.lunafold/machine.env ~/.lunafold/compose.yaml'`
 (1)
 
 == docker_impossible
@@ -166,7 +166,7 @@
     earlier Lunafold, and nothing says of which
     hub. Add the server again after this, which
     deletes them:
-    `ssh -t sam@build-box 'docker volume rm -f lunafold-data lunafold-home lunafold-users'`
+    `ssh -t sam@build-box 'docker volume rm -f lunafold-data lunafold-home lunafold-users lunafold-work'`
 (1)
 
 == docker_missing

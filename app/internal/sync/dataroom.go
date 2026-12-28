@@ -148,6 +148,7 @@ func (e *engine) giveRoom(ctx context.Context, out *scanOut) error {
 		}
 		delete(out.items, it.path)
 		out.big[it.path] = it
+		e.holdHalf(it.path, out)
 	}
 	return err
 }

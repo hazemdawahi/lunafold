@@ -135,6 +135,7 @@ export const DEFAULTS = {
   machineIdlePullIntervalMs: 300000,
   hardwareTextMaxChars: 64,
   hardwareGpusMax: 16,
+  hardwareCardMinBytes: 3221225472,
   hardwareCpusMax: 8192,
   hardwareBytesMax: 1125899906842624,
   hardwareReadTimeoutMs: 60000,
@@ -297,6 +298,7 @@ export const DEFAULTS = {
   diskReservePercent: 15,
   diskReserveMaxBytes: 10737418240,
   dataPipeOpenMs: 15000,
+  dataBackgroundStartMs: 1000,
   dataPipeIdleMs: 60000,
   dataPipeFirstFrameMaxBytes: 1024,
   dataPipeUnprovenMax: 4,
@@ -411,6 +413,7 @@ export const DEFAULTS = {
   enrollmentCodesOpenMax: 5,
   enrollAskIntervalMs: 3000,
   addQuietMs: 1800000,
+  machinesMax: 16,
   addListedMs: 604800000,
   agreementWordsMax: 40,
   serverDiskMinMb: 8192,
@@ -2981,7 +2984,7 @@ export interface DeviceSyncStatus {
   namespaces: NamespaceSyncStatus[];
   guards: LocalGuard[];
 }
-/** A graphics card, by its maker's own name ("NVIDIA GeForce RTX 4090"). */
+/** A graphics card from NVIDIA, AMD or Intel, by its maker's own name ("NVIDIA GeForce RTX 4090"; stream.md §7.6, D-1165). */
 export interface HardwareGpu {
   model: string;
   vramBytes?: Bytes;
@@ -4216,9 +4219,12 @@ export interface AdminTokenResponse {
 }
 /** How a new server is added: by a computer over SSH, or by a line pasted on the server (machine.md §6.6, §6.7). */
 export type AddVia = "ssh" | "line";
-/** Without `for`: an admin's code, for the machine that is there or the first one. With it: for a new server only (auth.md §3.1). */
+/**
+ * Without `for`: an admin's code, for the server `deviceId`, which is needed when the router has several, or for a new one
+ * while there is none (auth.md §3). With it: for a new server only (§3.1).
+ */
 export type CreateEnrollmentCodeRequest =
-  | { kind: "machine"; name: DeviceName }
+  | { kind: "machine"; name: DeviceName; deviceId?: DeviceId }
   | { kind: "machine"; for: "new"; via: "ssh"; name: DeviceName; address: string }
   | { kind: "machine"; for: "new"; via: "line"; name?: DeviceName };
 /** The form of `ServerAddress` (schema files-api.json): `[user@]host`, or a name of the owner's ssh configuration. */
@@ -4226,6 +4232,8 @@ export const SERVER_ADDRESS = /^[A-Za-z0-9._@:%[\]][A-Za-z0-9._@:%[\]-]{0,254}$/
 export interface EnrollmentCodeResponse {
   code: EnrollmentCode;
   expiresAt: TimestampMs;
+  /** The server that an admin's code is for; absent for a code that makes a new one. */
+  deviceId?: DeviceId;
   /** There for a new server. */
   addId?: AddId;
   /** There for `via: "line"`: the line to paste, with the code in it (machine.md §6.6). */
@@ -4290,25 +4298,30 @@ export interface AddHubAnswer {
   hub: string;
   /** `DeploymentStatus.connects` as it came. */
   connects: string[];
-  /** The server that the hub has; absent when it has none. `signedIn`: the agents of which the hub knows that they are signed in there. */
-  server?: {
-    deviceId: DeviceId;
-    name: DeviceName;
-    state: MachineState;
-    signedIn?: AgentKind[];
-    /** Why it has no Stop (power.md §4); absent for one that has, and before its first report. */
-    noPlan?: NoPlan;
-    /** Of a server with a GPU. */
-    gpu?: GpuReport;
-  };
+  /** The server that `DeploymentStatus.machine` is; absent when the hub has none. */
+  server?: AddHubServer;
+  /** Every server that the hub has, in the order of `DeploymentStatus.machines`; absent when it has none. */
+  servers?: AddHubServer[];
+}
+/** A server of the hub in an `AddHubAnswer`. */
+export interface AddHubServer {
+  deviceId: DeviceId;
+  name: DeviceName;
+  state: MachineState;
+  /** The agents of which the hub knows that they are signed in there. */
+  signedIn?: AgentKind[];
+  /** Why it has no Stop (power.md §4); absent for one that has, and before its first report. */
+  noPlan?: NoPlan;
+  /** Of a server with a GPU. */
+  gpu?: GpuReport;
 }
 /** What `lunafold add --hub` and `--code` answer when they cannot (machine.md §6.7); it never crosses the network. */
 export interface AddFailure {
   error: {
-    /** `not_set_up`, `hub_too_old`, `no_hub`, `server_there`, or the hub's own code (`ErrorCode`). */
+    /** `not_set_up`, `hub_too_old`, `no_hub`, or the hub's own code (`ErrorCode`). No program says `server_there` any more (D-616). */
     code: string;
     message: string;
-    /** With `server_there`: the server that the hub has. */
+    /** With `server_there`, which no program says any more: the server that the hub has. */
     server?: DeviceName;
   };
 }
@@ -4418,7 +4431,10 @@ export interface DeploymentStatus {
   settings: Settings;
   caps: Caps;
   devices: Device[];
+  /** Of several own servers the oldest that has said `hello`, or the oldest of all. */
   machine: MachineStatus;
+  /** Every own server, each with its `deviceId`; absent while there is none and for a provider's machine (files-api.md §14.1). */
+  machines?: MachineStatus[];
   spaces: Space[];
   sync: SyncOverview;
   guards: GuardConfirmation[];

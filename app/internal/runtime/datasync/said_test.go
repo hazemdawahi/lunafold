@@ -157,6 +157,27 @@ func TestSaid(t *testing.T) {
 			t.Errorf("%+v %v at %d", files, err, time.Now().UnixMilli())
 		}
 	})
+	bubble(t, "a command ran in the project while it looked", contract.DeviceLaptop, func(t *testing.T, s *stage) {
+		l := fresh("p/data/a.bin", "q/data/b.bin")
+		l.Ran = []string{"p"}
+		looks(s, 0, l)
+		s.start()
+		s.loop.Connected()
+		for _, folder := range []string{"p", "p/sub", ""} {
+			s.says(s.ask(folder), "0 unavailable (changed)")
+		}
+		s.says(s.ask("q"), "0 q/data/b.bin (input)") // one project does not wait for another
+		looks(s, 0, fresh("p/data/a.bin"))
+		s.says(s.ask("p"), "0 p/data/a.bin (input)")
+	})
+	bubble(t, "a file that changed again before the router answered", contract.DeviceLaptop, func(t *testing.T, s *stage) {
+		l := fresh("p/runs/last.pt")
+		l.Changes = []contract.DataChange{aPut("p/runs/last.pt", 0)} // the version before
+		looks(s, 0, l)
+		s.start()
+		s.loop.Connected()
+		s.says(s.ask("p"), "0 p/runs/last.pt")
+	})
 	bubble(t, "what the router refuses or holds", contract.DeviceLaptop, func(t *testing.T, s *stage) {
 		refused := []contract.DataChange{aPut("p/a.bin", 0), aPut("p/c.bin", 0), aPut("q/f.bin", 0)}
 		others := []contract.DataChange{aPut("p/b.bin", 0), aPut("p/d.bin", 0), aPut("p/e.bin", 0)}

@@ -20,7 +20,8 @@ the server, and one that comes when the first is off.
 
 The router keeps who has what and decides who gets what. It never sees a byte of a big file, a manifest, or a file's
 name inside a pack. The bytes go straight between a computer and a server that it reached over SSH (data.md §6), and
-between two computers through the router's tunnel, for a start alone (§5.8): the router passes them on and keeps none.
+between two computers through the router's tunnel, for a start alone (§5.8): the router passes them on and keeps none. A
+Windows PC is a computer like any other here, but no server can fetch from it (§3.4).
 
 **Where there is no path there is no transfer yet:** between two computers without such a start, between two servers, and
 between a server and a computer that has no key to it, such as every computer when the server was added with the pasted
@@ -114,6 +115,7 @@ page that the device has to say again, as a `put` with the version that it holds
 - Nobody else has a copy that is as new, or the data set was deleted because nobody was known to have one (§4.4).
 
 Of a copy that a newer version replaces at that moment the device says nothing. It says `data.hold` again when that is over.
+So it does when it is asked for a version that is not here (`failed` with `not_found`, §3.5): the router thought that it was.
 
 So a lost answer, a lost message or an older state of the router's storage heals with the next connection.
 
@@ -131,6 +133,7 @@ and says `data.hold` again. So a file that a program writes there before the rou
 | `costly` | boolean | this device is on a network that costs money or that its owner told to save data |
 | `transfers` | [string] | the transfers that this process knows |
 | `paused` | [spaceId] | the workspaces that the owner paused on this device: their big files stay as they are here, in both directions, until he resumes. Absent: none |
+| `noReach` | `true` | from a computer: no server can fetch from it, whatever its owner does, since the way over SSH does not exist on its system. A Windows PC says it, and its `reach` is empty. Absent: one can, once it has a key |
 
 It is sent again when something else than `disks` changed, with the room of that moment. The room alone is a reason when
 there is more of it by `dataBatchBytes`, at most every `dataProgressMs`, since a version can wait for it. Nothing waits for
@@ -436,9 +439,9 @@ deletes nothing: the file comes back. So does one that was renamed then, at its 
   whoever sent it: the record gets the next version and `entry`. So does a write of the page or a drive on top of a marked entry
   whose big file is deleted. A device that the router does not know any more counts as one that knows no big files.
 - A line leaves a pack for the file sync only when git tracks the file by now and no rule file ignores it any more. The file sync
-  puts the file, on top of the entry that it can have from before, and the pack's next version has no such line. The order of the
-  two does not matter: a version of the pack without the line, and the pack's delete, take away no file that the file sync has as
-  an ordinary one by then. The `put` has no `fromData`: a pack does not end with one file.
+  puts the file, on top of the entry that it can have from before, and the pack's next version has no such line, whichever device
+  makes it. The order of the two does not matter: a version of the pack without the line, and the pack's delete, take away no file
+  that the file sync has as an ordinary one by then. The `put` has no `fromData`: a pack does not end with one file.
 - **An old entry under a line.** A folder that was synced can be ignored later. Its small files go into a pack then, and their
   entries stay in the index as they were, without `data`: the router marks only what has a record of `kind` `file`. A device takes
   such an entry for a marked one while a pack that is here has the file. So the old text never replaces the line, which is newer.
@@ -547,6 +550,7 @@ on a server never spends the owner's money or his disk by asking.
 | `paced` | §5.6 | that long |
 | `month_limit` | §5.7 | the next month |
 | `day` | §5.8: the router's free day has no messages left for it | `againAt`, 00:00 UTC |
+| `refused` | the device that wants it cannot keep it there: for its name, or since a link stands where a folder has to be. The receiver ended its transfer with one of the codes below, with `case_conflict` or with `parent_not_dir` | another version or another name; with the last two also the next try |
 
 A transfer that failed is planned again after `dataRetryMs`, twice as long after each further time, at most
 `dataRetryMaxMs`. The wait ends at once when one of the two devices connects, when its report has another path or
@@ -725,13 +729,15 @@ deleted itself.
   changed after `since` of its row in `data_start`, that are in no input folder, and that the caller has not. Its conflict
   copies count. `404 not_found` when `on` has no row for the project, also when its folder had the name `cwd` before and has
   another one now: nothing is known.
+- **A computer with `noReach`** (§3.4) that asks for a start on a server does not count as one that has a file: a file that
+  only such computers have holds no start up and ends none, since nobody could open a way for it.
 - **With `on`, the caller itself:** the same for each computer in `by` of its own rows, and the answer is that of the one
   that lacks the most bytes. So a computer knows when it may sleep.
 
 | Field | Type | Meaning |
 |---|---|---|
 | `files`, `bytes` | integer | how many data sets, and what is still to come of them. 0 and 0: nothing is missing |
-| `folder` | string | the input or results folder, or the file itself, that waits longest |
+| `folder` | string | the input or results folder, or the file itself, that waits longest. With `refused` always the data set itself: the file, or the folder of its pack |
 | `from` | deviceId | the device that it comes from |
 | `why` | §5.4 | absent while it moves or waits for its turn. Before every device has said whom it reaches, `no_path` can be the answer for some seconds: no start ends for that alone (jobs.md §13.4) |
 | `againAt` | integer | when it goes on: always with `day`, with `paced` when it is known |
@@ -773,9 +779,15 @@ data.md only by small interfaces, so it builds on every system.
   end, and no start waits for it: often a database keeps its files there. No connection, a look that failed or an answer that
   did not come is an error, never an empty list. The caller of a start and the end of a job ask it (jobs.md §13.4, §13.9).
 - **A folder in which a job of jobs.md §13 runs** counts as one where a program works (`busy`), on a computer too.
+- **On a Windows PC** a look goes into what git ignores only as data.md §5.2 has it. The looks for a start and after a job come
+  at once, and again every `dataSettleMs` only while something there has not settled. A transfer from there that a command
+  stops ends as `later` would for a copy in use: the router then plans it as `paced`, and goes on when nothing runs there.
+  A PC says `data` and `data_relay` only together with `jobs` and `job_start` (jobs.md §13.1). It gives and takes through the
+  relay (§5.8) alone, and asks nothing about the cost of its network.
 - **A laptop on power stays awake** while a session on a server waits for a file that comes from this laptop, and bytes
   of it move: when none moved for `dataStandstillMs` it may sleep, until one moves again. On battery it does not stay
-  awake. Where the system offers nothing for it, the transfer goes on after the next wake.
+  awake. Where the system offers nothing for it, the transfer goes on after the next wake. A PC is kept awake for a job and its
+  results alone (jobs.md §13.8).
 
 ## 10. The key on a server
 
@@ -809,8 +821,10 @@ nothing of it can make adding a server fail.
   not answer keeps a line that opens nothing: the laptop's half of the key is gone. **When the owner removes the server on
   the page,** the laptop hears `values.changed`, asks for its devices, and deletes its half at once, or at its next
   connection. Nobody has a session on the server then, so its line stays there and opens nothing.
-- **The command** for all this is `lunafold data-link connect --ssh <[user@]host> --machine <deviceId>`, and `disconnect` with
-  the same or without them for every server. It gets deploy/data-key.sh on stdin, asks nothing, stands in no help text, and
+- **The command** for all this is `lunafold data-link connect --ssh <[user@]host> --machine <deviceId>`, for exactly one server.
+  `disconnect` takes away every way of this computer. It takes that pair once for each server that this computer knows, or none:
+  a server that has a pair is reached at the owner's own address in it, each other one at the address in the laptop's folder for
+  it. The command gets deploy/data-key.sh on stdin, asks nothing, stands in no help text, and
   answers in one JSON object: `ok`, a `reason` where there is no way, and `left` with the lines (`host`, `line`) that stay
   on a server that nobody reached. That there is no way is an answer and no failure. `connect` asks the hub first, and leaves
   a server that does not say `data` alone.
@@ -825,6 +839,8 @@ with the others of the same moment, and a server that starts on half of them los
 (`PG_VERSION` with `base`), MySQL and MariaDB (`ibdata1`), MongoDB (`WiredTiger`), Redis (`appendonlydir`). The device names it
 (data.md §3, `database`), and its files are no delete when they were data before. A `dump.rdb` alone is no database folder:
 Redis writes it whole and renames it into place, so it is a good copy at any time.
+
+The files sync has the same rule for such a folder that it would carry itself, whatever the switch says (state.md §8.3).
 
 **A database that is one file**, as SQLite makes it, travels like any other file, but only while it is whole by itself:
 

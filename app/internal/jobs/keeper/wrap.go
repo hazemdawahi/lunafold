@@ -4,7 +4,6 @@ package keeper
 
 import (
 	"bufio"
-	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -506,13 +505,4 @@ func check(dir string) int {
 	}
 	fmt.Println("ok")
 	return 0
-}
-
-// stopAll asks every job of a folder to end and returns once they have.
-func stopAll(dir, by, graceMs string) int {
-	grace, err := strconv.ParseUint(graceMs, 10, 31)
-	if err != nil || !slices.Contains(contract.JobStoppers, contract.JobStopper(by)) {
-		return failed(fmt.Errorf("no way to end a job: %q %q", by, graceMs))
-	}
-	return failed(jobs.StopJobs(context.Background(), dir, nil, contract.JobStopper(by), time.Duration(grace)*time.Millisecond))
 }

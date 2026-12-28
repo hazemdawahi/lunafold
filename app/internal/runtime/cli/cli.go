@@ -119,6 +119,7 @@ func commands() map[string]command {
 		"copies":     {copiesUsage, runCopies},
 		"run":        {runUsage, runRun},
 		"jobs":       {jobsUsage, runJobs},
+		"__running":  {"__running", runRunning},
 		"mcp":        {"mcp [--not-kept]", runMCP},
 		"tray":       {"tray", runTray},
 		"sync":       {"sync flush|pause|resume|rescan [id] | sync confirm|reject <confirmationId> | sync pause --for 30m", runSync},

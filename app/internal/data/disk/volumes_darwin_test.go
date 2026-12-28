@@ -231,7 +231,7 @@ func TestCompressedAndLockedFiles(t *testing.T) {
 	d.write("locked.pt", noise(1, 2*mib))
 	must(t, unix.Chflags(d.abs("locked.pt"), unix.UF_IMMUTABLE))
 	defer unix.Chflags(d.abs("locked.pt"), 0)
-	if f, _, err := d.s.Keep(ctx, spaceID, "locked.pt"); err != nil || !exists(d.folder().kept(f.ContentID())) {
+	if f, _, err := d.s.Keep(ctx, spaceID, "locked.pt"); err != nil || !onPC && !exists(d.folder().kept(f.ContentID())) {
 		t.Errorf("a locked file: %v", err)
 	}
 	var from *os.File // of more than one piece: the App Store installs apps compressed
@@ -262,6 +262,9 @@ func TestCompressedAndLockedFiles(t *testing.T) {
 		if p.SHA256 != contract.SHA256Hex(want[off:off+p.Size]) {
 			t.Errorf("piece %d was read wrong", n)
 		}
+	}
+	if onPC {
+		return
 	}
 	if got, err := os.ReadFile(d.folder().kept(f.ContentID())); err != nil || string(got) != string(want) {
 		t.Errorf("the kept file has other bytes, %v", err)

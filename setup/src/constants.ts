@@ -17,9 +17,9 @@ export const NEW_FOLDER = "my-workspace";
 export const COMPATIBILITY_DATE = "2026-12-10";
 export const RUN_WORKER_FIRST = ["/v1/*", "/dav", "/dav/*", "/share-target"];
 
-/** install.sh's default container and volume names (machine.md §6): /data, and the agents' homes. */
+/** install.sh's default container and volume names (machine.md §6): /data, the agents' homes, and /work. */
 export const OWN_CONTAINER_NAME = "lunafold-machine";
-export const OWN_VOLUME_NAMES = ["lunafold-data", "lunafold-home", "lunafold-users"];
+export const OWN_VOLUME_NAMES = ["lunafold-data", "lunafold-home", "lunafold-users", "lunafold-work"];
 
 export const CLOUDFLARE_API_BASE = "https://api.cloudflare.com/client/v4";
 

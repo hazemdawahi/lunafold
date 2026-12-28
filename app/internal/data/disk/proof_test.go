@@ -1,5 +1,3 @@
-//go:build darwin || linux
-
 package disk
 
 import (
@@ -10,8 +8,6 @@ import (
 	"slices"
 	"testing"
 	"time"
-
-	"golang.org/x/sys/unix"
 
 	"github.com/hazemdawahi/lunafold/app/internal/contract"
 )
@@ -43,7 +39,7 @@ func TestWholeMeansTheBytesAreHere(t *testing.T) {
 
 		must(t, os.Remove(d.abs("data/gone")))
 		d.overwrite("data/written", noise(9, 5*mib)) // in place, and a link changes with it
-		whole("a program wrote and removed files", map[keeping][]int64{byClone: nil, byLink: {4, 5}, byMove: {0, 1, 4, 5}}[by]...)
+		whole("a program wrote and removed files", map[keeping][]int64{byClone: nil, byLink: {4, 5}, byMove: {0, 1, 4, 5}}[d.by]...)
 
 		// A container that was made anew has its records, on their volume, and nothing else.
 		empty := func() {
@@ -230,32 +226,6 @@ func TestARecordThatIsNone(t *testing.T) {
 	}
 }
 
-// A link that is made from a space can be anything by the time it is read: a pipe is not waited for, and a symlink not followed.
-func TestKeptNamesThatAreNoFiles(t *testing.T) {
-	dir := t.TempDir()
-	must(t, unix.Mkfifo(filepath.Join(dir, "pipe"), 0o600))
-	must(t, os.WriteFile(filepath.Join(dir, "secret"), []byte("key"), 0o600))
-	must(t, os.Symlink("secret", filepath.Join(dir, "link")))
-	for _, name := range []string{"pipe", "link", "."} {
-		done := make(chan error, 1)
-		go func() {
-			f, err := openFile(filepath.Join(dir, name))
-			if err == nil {
-				f.Close()
-			}
-			done <- err
-		}()
-		select {
-		case err := <-done:
-			if err == nil {
-				t.Errorf("%s was opened", name)
-			}
-		case <-time.After(10 * time.Second):
-			t.Fatalf("%s holds the store", name)
-		}
-	}
-}
-
 // When the kept copy is damaged the sender reads the file in place, and gets rid of the copy.
 func TestADamagedKeptCopy(t *testing.T) {
 	if !clones(t) {
@@ -282,6 +252,7 @@ func TestADamagedKeptCopy(t *testing.T) {
 // Where the disk has links, a kept file that is whole can be the only one of a version in the trash. A file with the same bytes
 // that comes later does not take its place: a program that writes into that one would change it.
 func TestAKeptLinkThatIsWholeStays(t *testing.T) {
+	notOnPC(t, "links")
 	d := newDevice(t, "lap-c", laptop, byLink)
 	at := start.Add(-48 * time.Hour)
 	d.write("a.pt", noise(1, 2*mib))

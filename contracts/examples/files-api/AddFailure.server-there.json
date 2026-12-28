@@ -1,0 +1,1 @@
+{ "error": { "code": "server_there", "message": "This hub has a server already: build-box.", "server": "build-box" } }

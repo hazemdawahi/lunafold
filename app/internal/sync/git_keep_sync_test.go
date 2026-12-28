@@ -58,6 +58,16 @@ func (d *device) gitIn(dir string, args ...string) string {
 	return out
 }
 
+// relativePaths has git write the paths between the repository dir and its worktrees relative to each other. An older git than 2.48
+// cannot, and the test ends.
+func (d *device) relativePaths(dir string) {
+	d.t.Helper()
+	if usage, _ := d.tryGit(dir, "worktree", "add", "-h"); !strings.Contains(usage, "relative-paths") {
+		d.t.Skip("this git writes no relative paths of worktrees")
+	}
+	d.gitIn(dir, "config", "worktree.useRelativePaths", "true")
+}
+
 // commitIn commits everything in the repository dir, with a file of its own named what.
 func (d *device) commitIn(dir, what string) string {
 	d.t.Helper()
@@ -681,9 +691,9 @@ func TestGitDetachedHead(t *testing.T) {
 		t.Run("a commit without a branch in a linked worktree, "+name, func(t *testing.T) {
 			r := newRepo(t, "Mac", "Mac", "Server")
 			mac, server := r.devs[0], r.devs[1]
+			mac.relativePaths("") // so that the entry leads to the same folder on both
 			mac.git("worktree", "add", "-q", "--detach", "side")
 			r.settle()
-			// The folder of the worktree names the Mac's path; the server has its commits all the same.
 			mac.git("-C", "side", "commit", "-q", "--allow-empty", "-m", "mac")
 			mine := mac.git("-C", "side", "rev-parse", "HEAD")
 			theirs := server.git("commit-tree", "-p", "main", "-m", "server", "main^{tree}")
@@ -697,6 +707,7 @@ func TestGitDetachedHead(t *testing.T) {
 		t.Run("two HEADs at one commit without a branch, "+name, func(t *testing.T) {
 			r := newRepo(t, "Mac", "Mac", "Server")
 			mac, server := r.devs[0], r.devs[1]
+			mac.relativePaths("") // so that the entry leads to the same folder on both
 			mac.git("worktree", "add", "-q", "--detach", "side")
 			r.settle()
 			mac.git("checkout", "-q", "-b", "fix")
@@ -1054,6 +1065,79 @@ func TestGitGcSendsItsPackFirst(t *testing.T) {
 	}
 	r.settle()
 	r.want(map[string]string{"main": mac.git("rev-parse", "main")})
+}
+
+// git's own list of its packs stays on each computer (state.md §12.1): beside a list with a pack that the other one deleted, git
+// does not find the objects in the packs that are there.
+func TestGitPackListStaysHome(t *testing.T) {
+	t.Parallel()
+	for _, list := range []string{"multi-pack-index write", "multi-pack-index write --incremental"} {
+		t.Run(list, func(t *testing.T) {
+			r := newRepo(t, "Mac", "Mac", "Linux")
+			mac, linux := r.devs[0], r.devs[1]
+			for i := range 3 {
+				mac.commit(fmt.Sprint("in pack ", i))
+				mac.git("repack", "-q")
+			}
+			r.settle()
+			old, err := filepath.Glob(linux.abs(".git/objects/pack/pack-*.idx"))
+			if err != nil || len(old) != 3 {
+				t.Fatalf("Linux has the packs %q, %v", old, err)
+			}
+			mac.git("repack", "-q", "-a")
+			r.settle()
+			args := append(strings.Fields(list), "--preferred-pack="+filepath.Base(old[0]))
+			if out, err := linux.tryGit("", args...); err != nil {
+				t.Skipf("this git cannot do that: %s", out)
+			}
+			mac.git("repack", "-q", "-a", "-d")
+			r.settle()
+			for _, d := range r.devs {
+				d.git("rev-list", "--objects", "--all")
+				if got := d.git("fsck", "--no-dangling", "--no-progress"); got != "" {
+					t.Errorf("%s: git fsck says\n%s", d.name, got)
+				}
+			}
+			for _, p := range r.c.remotePaths(".git/objects/pack") {
+				if strings.Contains(p, "multi-pack-index") {
+					t.Errorf("the router has %s", p)
+				}
+			}
+		})
+	}
+}
+
+// git commit packs by itself in the background. When two of those run at once, or one is stopped, git goes on with a pack that has
+// its working name still, and deletes the objects that are in it.
+func TestGitPackWithItsWorkingName(t *testing.T) {
+	r := newRepo(t, "Mac", "Mac", "Linux")
+	mac, linux := r.devs[0], r.devs[1]
+	id := mac.commit("packed at once")
+	r.settle()
+	whole := func(when string) {
+		t.Helper()
+		r.settle()
+		for _, d := range r.devs {
+			if got := d.git("fsck", "--no-dangling", "--no-progress"); got != "" {
+				t.Errorf("%s: %s, git fsck says\n%s", when, d.name, got)
+			}
+			d.git("cat-file", "-e", id)
+		}
+	}
+	mac.git("repack", "-q", "-a", "-d")
+	packs, err := filepath.Glob(mac.abs(".git/objects/pack/pack-*"))
+	if err != nil || len(packs) < 2 {
+		t.Fatalf("the Mac has the packs %q, %v", packs, err)
+	}
+	for _, p := range packs {
+		if err := os.Rename(p, filepath.Join(filepath.Dir(p), ".tmp-412-"+filepath.Base(p))); err != nil {
+			t.Fatal(err)
+		}
+	}
+	whole("the pack has its working name")
+	linux.git("multi-pack-index", "write")
+	mac.git("gc", "-q")
+	whole("the next gc took it away")
 }
 
 // A deleted repository goes as a whole: its folders after the objects, also when another device writes at the

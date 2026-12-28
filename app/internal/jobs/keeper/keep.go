@@ -12,7 +12,6 @@ import (
 	"os/signal"
 	"path/filepath"
 	"strconv"
-	"strings"
 	"syscall"
 	"time"
 
@@ -20,17 +19,6 @@ import (
 
 	"github.com/hazemdawahi/lunafold/app/internal/contract"
 	"github.com/hazemdawahi/lunafold/app/internal/jobs"
-)
-
-// What the keeper and its reader say to each other over the one connection between them, a line each. Behind ready the keeper
-// says the command's exit code.
-const (
-	ready      = "ready"     // the job has its lock and its place, and the command comes next
-	began      = Began       // behind ready, only for a job of __start: the command runs
-	stopped    = "stopped"   // in the place of ready: somebody ended the job before it began, and nothing runs
-	notStarted = NotStarted  // behind ready: the system refused to start the command, and nothing runs. The next line says why
-	passedOn   = "passed on" // the reader: the agent has the end, and all of the output
-	heldBack   = "held back" // the reader: the agent gets the end later, or not all of the output (jobs.md §3 step 5)
 )
 
 const readerFd = 3 // that connection, in the helper and in the keeper
@@ -147,7 +135,7 @@ func keep(dir, id string, onMachine, begins bool) int {
 			err = errors.New("this machine has reached its limit of programs for one user")
 		}
 		_ = k.job.Remove()
-		_ = k.say(notStarted + "\n" + strings.ReplaceAll(err.Error(), "\n", " "))
+		_ = k.say(notStarted + "\n" + inOneLine(err))
 		return failed(err)
 	}
 	if begins {
@@ -200,13 +188,6 @@ func reap(ended chan<- child) {
 		}
 	}
 }
-
-// How often the keeper looks at the output while it grows, and at what is just ending; and at both when nothing happens.
-const (
-	oftenest = 100 * time.Millisecond
-	soon     = 50 * time.Millisecond
-	rarest   = time.Second
-)
 
 // watch returns when nothing of the job runs any more.
 func (k *keeper) watch() {
@@ -314,12 +295,6 @@ func (k *keeper) noteMain(behind bool) {
 	if now != k.noted && k.job.MainEnded(now) == nil {
 		k.noted = now
 	}
-}
-
-// grace is the time that a job has between SIGTERM and SIGKILL. A job can write its own stop.json, so it is never more than
-// what Lunafold itself gives.
-func grace(s *contract.JobStop) time.Duration {
-	return time.Duration(min(max(s.GraceMs, 0), contract.MachineJobsStopS*1000)) * time.Millisecond
 }
 
 // hear gives who ends the job with a signal: of several within this time the one whose word counts most (jobs.Outranks), and
@@ -507,3 +482,5 @@ func (k *keeper) lastSignal() {
 		k.noteStop(by)
 	}
 }
+
+func empty(f *os.File) error { return f.Truncate(0) }

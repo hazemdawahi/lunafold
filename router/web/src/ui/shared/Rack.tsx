@@ -141,7 +141,8 @@ export function RackRow({
           <Disc icon={icon} on={on} empty={empty} />
           {/* Side by side the words stand on the line of the name. */}
           <div className="min-w-0 flex-1 @2xl/page:grid @2xl/page:grid-cols-[minmax(0,1fr)_minmax(0,1.1fr)] @2xl/page:items-baseline @2xl/page:gap-x-4">
-            <div className="flex min-w-0 items-baseline gap-2.5">
+            {/* A fact that does not fit beside the name goes under it: a card's name is long, and its last letters tell it from the next one. */}
+            <div className={cn("flex min-w-0 items-baseline gap-x-2.5", fact && "flex-wrap")}>
               <Name data-slot="row-name" className={cn("flex min-w-0 transition-colors duration-(--motion-fast)", empty ? "type-row font-medium" : "type-title", dim && "text-muted-foreground")}>
                 {href ? (
                   <a ref={back} href={href} data-row-link className={ROW_LINK}>
@@ -156,7 +157,7 @@ export function RackRow({
                 )}
               </Name>
               {beside ? <span className="relative z-[2] flex shrink-0 self-center">{beside}</span> : null}
-              {fact ? <span className={cn(QUIET_TEXT, "shrink-0")}>{fact}</span> : null}
+              {fact ? <span className={cn(QUIET_TEXT, "max-w-full truncate")}>{fact}</span> : null}
             </div>
             {line ? (
               <div data-slot="row-line" className={cn(QUIET_TEXT, "relative min-w-0 tabular-nums")}>

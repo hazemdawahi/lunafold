@@ -34,6 +34,11 @@ type Options struct {
 	Reach  func() []contract.DataReach
 	Busy   func() []contract.DataProject
 	Costly func() bool
+	// NoReach is what it says of that.
+	NoReach bool
+	// Runs reports whether a command of the owner's other computers runs in the project of a file, on a Windows PC: then nothing
+	// there is read (data.md §5.2). nil: everything may be, at any time.
+	Runs func(spaceID, path string) bool
 	// Free is the free bytes of the disks of the spaces, one added to the other, and is asked often: when they changed by
 	// dataBatchBytes, the loop looks at the disks. nil: it looks after what it did itself, after each look, and with a connection.
 	Free func() int64
@@ -100,6 +105,12 @@ type Loop struct {
 	stuck          map[key]contract.DataSet // copies that could not follow a move, with the version that they should be
 	drops          []contract.DataChange    // what Lunafold removed here
 	holds          map[string]bool          // spaces of which the router hears again what is here
+	// Where Runs is set: owes are the spaces of which the router still counts copies that are gone here, and torn the versions of
+	// which a file is another one by now, though no look says so.
+	owes map[string]bool
+	torn map[key]int64
+	// refusals are the files that this device could not keep under their names, one for each data set, the newest last.
+	refusals []refusal
 	// waits are the files that the router has no way for (DataAnswer.Waits), and when it is asked about them again.
 	waits  map[key]time.Time
 	facts  facts
@@ -141,6 +152,10 @@ type spot struct {
 	asked, looked int
 	failed        error
 	fresh         map[string]time.Time // when a look found a new data set of an input folder that is not said yet, by path
+	// unseen are the paths that somebody said changed, "" for anything, with how many looks had begun by then: they are out with a
+	// look that began later. begun counts those.
+	unseen map[string]int
+	begun  int
 }
 
 // whole leaves out the new files of an input folder until the small ones beside them had the time to settle. A big file needs one
@@ -212,7 +227,8 @@ func New(o Options) *Loop {
 	}
 	return &Loop{o: o, runs: make(chan struct{}), ended: make(chan struct{}), news: make(chan struct{}), spots: map[string]*spot{}, pending: map[string][]contract.DataChange{},
 		moves: map[string]*move{}, lines: map[lineOf]*line{}, jobs: map[todo]*job{}, saying: map[key]bool{}, putting: map[key]bool{}, asked: map[key]bool{}, needs: map[*need]bool{}, askers: map[*asker]bool{},
-		stuck: map[key]contract.DataSet{}, holds: map[string]bool{}, facts: facts{disks: true}, paused: map[string]bool{}, waits: map[key]time.Time{}}
+		stuck: map[key]contract.DataSet{}, holds: map[string]bool{}, facts: facts{disks: true}, paused: map[string]bool{}, waits: map[key]time.Time{},
+		owes: map[string]bool{}, torn: map[key]int64{}}
 }
 
 // Run looks, tells, moves and places until ctx or Close ends it, and returns when all of that has stopped. Once for a Loop.
@@ -306,6 +322,21 @@ func (l *Loop) lookIn(spaceID string, d time.Duration, paths ...string) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	l.lookBy(spaceID, d, paths...)
+	s := l.spot(spaceID)
+	if len(paths) == 0 || len(s.unseen) > contract.DataBatchPieces {
+		clear(s.unseen)
+		paths = []string{""}
+	}
+	for _, p := range paths {
+		s.unseen[p] = s.begun
+	}
+}
+
+// changed reports whether something changed at, below or above a folder since the last look began that came to its end.
+func (l *Loop) changed(spaceID, folder string) bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return slices.ContainsFunc(slices.Collect(maps.Keys(l.spot(spaceID).unseen)), (&asker{root: folder}).concerns)
 }
 
 func (l *Loop) lookBy(spaceID string, d time.Duration, paths ...string) {
@@ -347,7 +378,7 @@ func (l *Loop) lookNow(spaceID string, paths ...string) {
 func (l *Loop) spot(spaceID string) *spot {
 	s := l.spots[spaceID]
 	if s == nil {
-		s = &spot{due: l.o.Clock.Now(), all: true}
+		s = &spot{due: l.o.Clock.Now(), all: true, unseen: map[string]int{"": 0}}
 		l.spots[spaceID] = s
 		l.tell()
 	}
@@ -621,7 +652,7 @@ func (l *Loop) dropped(spaceID string, changes []contract.DataChange) []contract
 		if !l.stands(c) || l.o.Layer.Answer(c, contract.DataSet{}) != nil {
 			return false
 		}
-		l.holds[spaceID] = true
+		l.holds[spaceID], l.owes[spaceID] = true, l.o.Runs != nil
 		return true
 	})
 }
@@ -665,6 +696,7 @@ func (l *Loop) look(ctx context.Context) {
 			how.Paths = slices.Sorted(maps.Keys(s.paths))
 		}
 		s.due, s.all, s.paths = s.full, false, nil // what changes from now on makes it earlier
+		s.begun++
 		one, stop := context.WithCancel(ctx)
 		l.looking, l.stop, l.urgent = next, stop, urgent
 		asked := s.asked
@@ -699,15 +731,19 @@ func (l *Loop) look(ctx context.Context) {
 		case err != nil:
 			s.wait = longer(s.wait)
 			l.lookBy(next, s.wait, how.Paths...)
-			l.lookEnds(next, nil, nil, err)
+			l.lookEnds(next, nil, nil, nil, err)
 			l.o.Logger.Debug("a look at the big files failed", "spaceId", next, "err", err)
 		default:
 			s.wait = 0
 			s.seen++
+			if found.Other { // also when no file is missing in it (dropped)
+				l.holds[next] = true
+			}
 			if !s.again {
 				s.repeat = 0
 			}
 			s.again = false
+			maps.DeleteFunc(s.unseen, func(_ string, begun int) bool { return begun < s.begun })
 			if found.Waiting > 0 {
 				d := l.o.quiet(contract.DataSettleMs)
 				if rested := found.Next.Sub(l.o.Clock.Now()); rested > 0 {
@@ -716,8 +752,10 @@ func (l *Loop) look(ctx context.Context) {
 				l.lookBy(next, d, found.Again...)
 			}
 			said, held := found.Changes, []contract.FreshFile(nil)
-			if !urgent {
+			if !urgent && l.o.Runs == nil { // on a PC a small file rests no longer than a big one
 				said, held = s.whole(found, l.o.Clock.Now(), l.o.quiet(contract.DataSettleMs))
+			}
+			if !urgent {
 				said = slices.DeleteFunc(said, func(c contract.DataChange) bool {
 					waits := l.o.Clock.Now().Before(l.waits[key{c.SpaceID, c.Path}])
 					if waits {
@@ -727,7 +765,7 @@ func (l *Loop) look(ctx context.Context) {
 				})
 			}
 			l.pending[next] = said
-			l.lookEnds(next, slices.Concat(found.Fresh, held), said, nil)
+			l.lookEnds(next, slices.Concat(found.Fresh, held), said, found.Ran, nil)
 			for k, j := range l.jobs {
 				if k.spaceID == next && j.looks { // its version met something that the look may have settled
 					j.looks, j.at = false, time.Time{}

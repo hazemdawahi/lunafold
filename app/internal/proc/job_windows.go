@@ -57,7 +57,7 @@ func StartJob(argv []string, dir string, env []string, stdin, stdout, stderr *os
 		return nil, err
 	}
 	var pi windows.ProcessInformation
-	if err := createInJob(job, app, line, cwd, block, []*os.File{stdin, stdout, stderr}, &pi); err != nil {
+	if err := createInJob(job, app, line, cwd, block, []*os.File{stdin, stdout, stderr}, windows.CREATE_NO_WINDOW, &pi); err != nil {
 		_ = windows.CloseHandle(job)
 		return nil, err
 	}
@@ -107,8 +107,9 @@ func EndWithThis(pid int) (done func(), err error) {
 }
 
 // createInJob creates the process inside job, so that nothing it starts can come before the job. Of
-// this process's handles it inherits only its copies of files, which are its standard handles.
-func createInJob(job windows.Handle, app, line, cwd *uint16, block []uint16, files []*os.File, pi *windows.ProcessInformation) error {
+// this process's handles it inherits only its copies of files, which are its standard handles. console is
+// CREATE_NO_WINDOW, or 0 for a program on this process's own console.
+func createInJob(job windows.Handle, app, line, cwd *uint16, block []uint16, files []*os.File, console uint32, pi *windows.ProcessInformation) error {
 	self := windows.CurrentProcess()
 	std := make([]windows.Handle, len(files))
 	for i, f := range files {
@@ -134,7 +135,7 @@ func createInJob(job windows.Handle, app, line, cwd *uint16, block []uint16, fil
 	si.Flags = windows.STARTF_USESTDHANDLES
 	si.StdInput, si.StdOutput, si.StdErr = std[0], std[1], std[2]
 	return windows.CreateProcess(app, line, nil, nil, true,
-		windows.CREATE_NO_WINDOW|windows.CREATE_UNICODE_ENVIRONMENT|windows.EXTENDED_STARTUPINFO_PRESENT,
+		console|windows.CREATE_UNICODE_ENVIRONMENT|windows.EXTENDED_STARTUPINFO_PRESENT,
 		&block[0], cwd, &si.StartupInfo, pi)
 }
 

@@ -1106,7 +1106,8 @@
         "busy": { "$ref": "data-moves.json#/$defs/DataReport/properties/busy" },
         "costly": { "$ref": "data-moves.json#/$defs/DataReport/properties/costly" },
         "paused": { "$ref": "data-moves.json#/$defs/DataReport/properties/paused" },
-        "transfers": { "$ref": "data-moves.json#/$defs/DataReport/properties/transfers" }
+        "transfers": { "$ref": "data-moves.json#/$defs/DataReport/properties/transfers" },
+        "noReach": { "const": true, "description": "no server can fetch from this computer, whatever its owner does" }
       },
       "unevaluatedProperties": false
     },

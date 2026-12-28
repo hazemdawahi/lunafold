@@ -1,5 +1,3 @@
-//go:build darwin || linux
-
 package datasync
 
 import (
@@ -647,7 +645,7 @@ func TestDeviceNamesWhatStays(t *testing.T) {
 	if long != "" {
 		want[long] = "segmentMaxBytes"
 	}
-	if os.Getuid() == 0 {
+	if os.Getuid() == 0 || runtime.GOOS == "windows" { // no mode closes it to them
 		delete(want, "data/shut.bin")
 	}
 	h.until("they are named", func() bool { return maps.Equal(named(), want) })
@@ -1027,7 +1025,8 @@ func TestDeviceStopsInTheMiddle(t *testing.T) {
 	for _, d := range []*desk{h.gpu, h.mac} {
 		d.dev.Start(d.host())
 	}
-	h.until("it came", func() bool { return h.gpu.read("data/a.bin") == h.mac.read("data/a.bin") })
+	want := h.mac.read("data/a.bin") // once: each step of the clock that reads it takes long on a busy machine
+	h.until("it came", func() bool { return h.gpu.read("data/a.bin") == want })
 }
 
 // slowly tells of each piece that came, and takes its time for it.

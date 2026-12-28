@@ -49,5 +49,3 @@ func leaveOutOfBackups(dir string) error {
 
 // inodes: no disk of a Mac has a fixed number of files. exFAT says that it takes none more.
 func inodes(string) (free, total int64, err error) { return 0, 0, nil }
-
-type devID = int32 // of unix.Stat_t.Dev

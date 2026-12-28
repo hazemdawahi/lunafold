@@ -38,8 +38,7 @@ func TestTheSwitchReachesTheDaemonAndTheRunner(t *testing.T) {
 			}
 			if command == "daemon" && contract.HostOS() == contract.OSWindows { // D-762, D-529
 				off.Capabilities = slices.DeleteFunc(off.Capabilities, func(c contract.Capability) bool {
-					return slices.Contains([]contract.Capability{contract.CapabilityPower, contract.CapabilityForwards, contract.CapabilityData,
-						contract.CapabilityDataRelay, contract.CapabilityJobs, contract.CapabilityJobStart}, c)
+					return c == contract.CapabilityPower || c == contract.CapabilityForwards
 				})
 			}
 			for _, sessions := range []string{"LUNAFOLD_SESSIONS=on", "LUNAFOLD_SESSIONS=ON", ""} {

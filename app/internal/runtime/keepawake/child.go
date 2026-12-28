@@ -4,6 +4,9 @@ package keepawake
 
 import "os/exec"
 
+// again: this system ends no lock in a sleep.
+func again() {}
+
 // start runs a program that holds the computer awake for as long as it runs, with an input that ends with this process.
 // release ends it and waits for it.
 func start(cmd *exec.Cmd) (release func(), over <-chan struct{}, err error) {

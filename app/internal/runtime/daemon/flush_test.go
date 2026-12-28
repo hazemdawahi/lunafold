@@ -45,6 +45,7 @@ type listSyncer struct {
 	folders   []string // of each flush, "*" for one that sends every project
 	flushing  int
 	reads     int
+	fails     error // what a flush says at its end
 }
 
 func (s *listSyncer) Flush(ctx context.Context, _ string, _ ...string) (int64, error) {
@@ -60,7 +61,7 @@ func (s *listSyncer) Flush(ctx context.Context, _ string, _ ...string) (int64, e
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.flushing--
-	return int64(n), nil
+	return int64(n), s.fails
 }
 
 func (s *listSyncer) Unsent(string) ([]contract.UnsentFile, bool) {
@@ -168,7 +169,12 @@ func TestFlushOfAProject(t *testing.T) {
 	}
 	d.data = fresh
 	e.syncer.SetApplied(e.spaceID, 50)
-	if res := flush("model/src", true); res.Applied[e.spaceID] != 50 || !res.Data || res.Pending != nil || fresh.folder != "model" {
+	// A PC says nothing of its big files.
+	looked, behind := "model", int64(6)
+	if onPC {
+		looked, behind = "", 5
+	}
+	if res := flush("model/src", true); res.Applied[e.spaceID] != 50 || res.Data == onPC || res.Pending != nil || fresh.folder != looked {
 		t.Errorf("all is there: %+v of %q", res, fresh.folder)
 	}
 
@@ -180,26 +186,26 @@ func TestFlushOfAProject(t *testing.T) {
 	for _, f := range res.Pending.Files {
 		paths = append(paths, f.Path)
 	}
-	if res.Pending.Count != 6 || len(paths) != contract.FlushPendingMax || !slices.Contains(paths, "model/src/a.py") || slices.Contains(paths, "model/c.py") {
+	if res.Pending.Count != behind || len(paths) != contract.FlushPendingMax || !slices.Contains(paths, "model/src/a.py") || slices.Contains(paths, "model/c.py") {
 		t.Errorf("behind: %+v", res.Pending)
 	}
 	e.syncer.SetPending(e.spaceID)
-	if res = flush("model/src", true); res.Pending == nil || res.Pending.Count != 1 || !res.Pending.Files[0].Data || !res.Pending.Files[0].Input || *res.Pending.Files[0].ChangedAt != 5 {
+	if res = flush("model/src", true); onPC && res.Pending != nil || !onPC && (res.Pending == nil || res.Pending.Count != 1 || !res.Pending.Files[0].Data || !res.Pending.Files[0].Input || *res.Pending.Files[0].ChangedAt != 5) {
 		t.Errorf("a big file: %+v", res.Pending)
 	}
 	if res = flush("model/src", false); res.Pending != nil || res.Data {
 		t.Errorf("nobody asked for data: %+v", res)
 	}
 
-	fresh.err = errors.New("no connection") // in doubt nothing is said to be there
+	fresh.err = errors.New("no connection") // in doubt nothing is said to be there; a PC does not look, so nothing fails
 	folder := "model"
-	if _, err := b.Flush(t.Context(), contract.FlushRequest{Namespace: &e.spaceID, Folder: &folder, Data: true}); !contract.IsCode(err, contract.CodeUnavailable) {
-		t.Errorf("a look that failed: %v", err)
+	if res, err := b.Flush(t.Context(), contract.FlushRequest{Namespace: &e.spaceID, Folder: &folder, Data: true}); onPC && (err != nil || res.Data) || !onPC && !contract.IsCode(err, contract.CodeUnavailable) {
+		t.Errorf("a look that failed: %+v %v", res, err)
 	}
 	fresh.err = contract.NewError(contract.CodeUnavailable, "").WithDetails(map[string]any{"reason": "big_files"})
 	var e2 *contract.Error
-	if _, err := b.Flush(t.Context(), contract.FlushRequest{Namespace: &e.spaceID, Folder: &folder, Data: true}); !errors.As(err, &e2) || e2.Details["reason"] != "big_files" {
-		t.Errorf("nobody hears why: %v", err)
+	if res, err := b.Flush(t.Context(), contract.FlushRequest{Namespace: &e.spaceID, Folder: &folder, Data: true}); onPC && (err != nil || res.Data) || !onPC && (!errors.As(err, &e2) || e2.Details["reason"] != "big_files") {
+		t.Errorf("nobody hears why: %+v %v", res, err)
 	}
 	folder = "none/such"
 	if _, err := b.Flush(t.Context(), contract.FlushRequest{Namespace: &e.spaceID, Folder: &folder}); err == nil || strings.Contains(err.Error(), work) {
@@ -331,6 +337,15 @@ func TestFlushOfAProjectWithLargeFiles(t *testing.T) {
 	if res, err = flush("model"); err != nil || res.Pending == nil || res.Pending.Count != 4 {
 		t.Fatalf("%+v %v", res.Pending, err)
 	}
+	if onPC { // it says nothing of its big files: each is one more ordinary file, the newest first
+		names := func(f contract.FlushFile, want string) bool {
+			return f.Path == want && !f.Data && (f.Size != nil) == (want != "model/last.pt")
+		}
+		if res.Data || !slices.EqualFunc(res.Pending.Files, []string{"model/last.pt", "model/heard.bin", "model/fresh.bin"}, names) {
+			t.Errorf("on a PC: %v, %+v", res.Data, res.Pending.Files)
+		}
+		return
+	}
 	if f := res.Pending.Files; f[0].Path != "model/new.bin" || f[0].Data || f[1].Path != "model/fresh.bin" || !f[1].Data || *f[1].ChangedAt != 5 || f[2].Path != "model/last.pt" || !f[2].Data || *f[2].ChangedAt != 6 {
 		t.Errorf("with big files: %+v", f)
 	}
@@ -371,10 +386,13 @@ func TestFlushOfAProjectNamesConflictsOnce(t *testing.T) {
 
 	data := &freshFiles{err: errors.New("no connection")}
 	d.data = data
+	if onPC { // it does not look at its big files, so there the files themselves do not go up
+		s.fails = data.err
+	}
 	if res, err := flush("model"); err == nil || len(res.Conflicts) != 0 {
 		t.Errorf("a flush that failed: %+v %v", res.Conflicts, err)
 	}
-	data.err = nil
+	data.err, s.fails = nil, nil
 
 	second := make(chan contract.FlushResponse, 1)
 	reads := s.reads

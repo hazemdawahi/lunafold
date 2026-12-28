@@ -583,18 +583,19 @@
       "description": "as the owner typed it for ssh: [user@]host, or a name of his SSH configuration"
     },
     "CreateEnrollmentCodeRequest": {
-      "description": "without `for`, an admin's code for the machine that is there or the first one; with it, a code for a new server only (auth.md §3.1)",
+      "description": "without `for`, an admin's code for the server `deviceId`, or for a new one while there is none (auth.md §3); with it, a code for a new server only (§3.1)",
       "type": "object", "required": ["kind"],
       "properties": {
         "kind": { "const": "machine" },
         "name": { "$ref": "common.json#/$defs/DeviceName", "description": "absent for a line: the server's own name counts" },
+        "deviceId": { "$ref": "common.json#/$defs/DeviceId", "description": "the server that gets a new token; needed when the router has several" },
         "for": { "const": "new" },
         "via": { "$ref": "#/$defs/AddVia" },
         "address": { "$ref": "#/$defs/ServerAddress" }
       },
       "if": { "required": ["for"] },
       "then": {
-        "required": ["via"],
+        "required": ["via"], "properties": { "deviceId": false },
         "if": { "properties": { "via": { "const": "ssh" } } },
         "then": { "required": ["name", "address"] },
         "else": { "properties": { "address": false } }
@@ -607,6 +608,7 @@
       "properties": {
         "code": { "$ref": "auth.json#/$defs/EnrollmentCode" },
         "expiresAt": { "$ref": "common.json#/$defs/TimestampMs" },
+        "deviceId": { "$ref": "common.json#/$defs/DeviceId", "description": "the server that an admin's code is for; absent for a code that makes a new one" },
         "addId": { "$ref": "common.json#/$defs/AddId", "description": "there for a new server" },
         "command": { "type": "string", "minLength": 1, "description": "there for `via: \"line\"`: the line to paste, with the code in it (machine.md §6.6)" }
       },
@@ -797,19 +799,21 @@
       "properties": {
         "hub": { "type": "string", "pattern": "^https?://[a-z0-9.:-]+$", "description": "the hub's address, an origin (LUNAFOLD_ROUTER_URL)" },
         "connects": { "type": "array", "items": { "type": "string" }, "description": "DeploymentStatus.connects as it came" },
-        "server": {
-          "description": "the server that the hub has; absent when it has none",
-          "type": "object", "required": ["deviceId", "name", "state"],
-          "properties": {
-            "deviceId": { "$ref": "common.json#/$defs/DeviceId" },
-            "name": { "$ref": "common.json#/$defs/DeviceName" },
-            "state": { "$ref": "#/$defs/MachineState" },
-            "signedIn": { "type": "array", "items": { "$ref": "common.json#/$defs/AgentKind" }, "description": "the agents of which the hub knows that they are signed in there" },
-            "noPlan": { "$ref": "power.json#/$defs/NoPlan" },
-            "gpu": { "$ref": "stream.json#/$defs/GpuReport" }
-          },
-          "unevaluatedProperties": false
-        }
+        "server": { "$ref": "#/$defs/AddHubServer", "description": "the server that DeploymentStatus.machine is; absent when the hub has none" },
+        "servers": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/AddHubServer" }, "description": "every server that the hub has, in the order of DeploymentStatus.machines; absent when it has none" }
+      },
+      "unevaluatedProperties": false
+    },
+    "AddHubServer": {
+      "description": "a server of the hub in an AddHubAnswer",
+      "type": "object", "required": ["deviceId", "name", "state"],
+      "properties": {
+        "deviceId": { "$ref": "common.json#/$defs/DeviceId" },
+        "name": { "$ref": "common.json#/$defs/DeviceName" },
+        "state": { "$ref": "#/$defs/MachineState" },
+        "signedIn": { "type": "array", "items": { "$ref": "common.json#/$defs/AgentKind" }, "description": "the agents of which the hub knows that they are signed in there" },
+        "noPlan": { "$ref": "power.json#/$defs/NoPlan" },
+        "gpu": { "$ref": "stream.json#/$defs/GpuReport" }
       },
       "unevaluatedProperties": false
     },
@@ -820,9 +824,9 @@
         "error": {
           "type": "object", "required": ["code", "message"],
           "properties": {
-            "code": { "type": "string", "pattern": "^[a-z][a-z0-9_]*$", "description": "not_set_up, hub_too_old, no_hub, server_there, or the hub's own code (ErrorCode)" },
+            "code": { "type": "string", "pattern": "^[a-z][a-z0-9_]*$", "description": "not_set_up, hub_too_old, no_hub, or the hub's own code (ErrorCode); server_there, which no program says any more (D-616)" },
             "message": { "type": "string" },
-            "server": { "$ref": "common.json#/$defs/DeviceName", "description": "with server_there: the server that the hub has" }
+            "server": { "$ref": "common.json#/$defs/DeviceName", "description": "with server_there, which no program says any more: the server that the hub has" }
           },
           "unevaluatedProperties": false
         }
@@ -966,6 +970,7 @@
         "caps": { "$ref": "config.json#/$defs/Caps" },
         "devices": { "type": "array", "items": { "$ref": "#/$defs/Device" } },
         "machine": { "$ref": "#/$defs/MachineStatus" },
+        "machines": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/MachineStatus" }, "description": "every own server, in the order in which they came in, each with its deviceId; absent while there is none, for a provider's machine and for a machine's token (files-api.md §14.1)" },
         "spaces": { "type": "array", "items": { "$ref": "#/$defs/Space" } },
         "sync": { "$ref": "#/$defs/SyncOverview" },
         "guards": { "type": "array", "items": { "$ref": "state.json#/$defs/GuardConfirmation" } },

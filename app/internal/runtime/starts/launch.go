@@ -2,6 +2,7 @@ package starts
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -30,7 +31,7 @@ func (s *Starts) launch(ctx context.Context, j *one, b begin) error {
 	if err != nil {
 		return s.cannot("")
 	}
-	if moved, err := s.toLaunching(j); err != nil {
+	if moved, err := s.toLaunching(j, record.StartedAt); err != nil {
 		return errAgain
 	} else if !moved {
 		return context.Canceled // it ended meanwhile
@@ -64,7 +65,7 @@ func (s *Starts) cannot(why string) error {
 
 // toLaunching notes that the command is being started now, on the disk before anything is. moved is false when the start does
 // not wait any more.
-func (s *Starts) toLaunching(j *one) (moved bool, err error) {
+func (s *Starts) toLaunching(j *one, at int64) (moved bool, err error) {
 	j.file.Lock()
 	defer j.file.Unlock()
 	s.mu.Lock()
@@ -72,13 +73,13 @@ func (s *Starts) toLaunching(j *one) (moved bool, err error) {
 		s.mu.Unlock()
 		return false, nil
 	}
-	j.State = launching
+	j.State, j.StartedAt = launching, at
 	n := j.note
 	s.mu.Unlock()
 	if err := s.write(n); err != nil {
 		s.o.Logger.Warn("a command does not start: its note cannot be written", "job", j.JobID, "err", err)
 		s.mu.Lock()
-		j.State = waits
+		j.State, j.StartedAt = waits, 0
 		s.changed()
 		s.mu.Unlock()
 		return false, err
@@ -146,7 +147,10 @@ func (s *Starts) resolve(ctx context.Context, j *one) error {
 			seen = 0
 		}
 		if seen == 2 {
-			s.started(j, s.now().UnixMilli())
+			s.mu.Lock()
+			at := j.StartedAt
+			s.mu.Unlock()
+			s.started(j, cmp.Or(at, s.now().UnixMilli()))
 			return nil
 		}
 		if !s.wait(ctx, lookEvery) {

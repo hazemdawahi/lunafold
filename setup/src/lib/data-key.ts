@@ -23,9 +23,9 @@ export async function openDataWay(run: Exec["run"], bin: string, script: string,
   return typeof answer.reason === "string" ? answer.reason : "failed";
 }
 
-/** Takes away every key of this computer, `server`'s through its own address. null: the program gave no answer. */
-export async function closeDataWays(run: Exec["run"], bin: string, script: string, server?: DataServer): Promise<LineLeft[] | null> {
-  const args = ["data-link", "disconnect", ...(server === undefined ? [] : named(server))];
+/** Takes away every key of this computer, that of each of `servers` through its own address. null: the program gave no answer. */
+export async function closeDataWays(run: Exec["run"], bin: string, script: string, servers: readonly DataServer[]): Promise<LineLeft[] | null> {
+  const args = ["data-link", "disconnect", ...servers.flatMap(named)];
   const { left } = read(await run(bin, args, { stdin: script, timeoutMs: DEFAULTS.addLookTimeoutMs }).catch(() => null));
   return Array.isArray(left) ? (left as LineLeft[]) : null;
 }

@@ -12,7 +12,7 @@ import (
 	"github.com/hazemdawahi/lunafold/app/internal/contract"
 )
 
-// unsent is Syncer.Unsent as text, sorted: "path size", with "moving" and "held" behind it, and "not whole" at the end.
+// unsent is Syncer.Unsent as text, sorted: "path size", with "moving", "held" and "database" behind it, and "not whole" at the end.
 func (d *device) unsent() string {
 	files, whole := d.s.Unsent(testNS)
 	var out []string
@@ -23,6 +23,9 @@ func (d *device) unsent() string {
 		}
 		if f.Held {
 			line += " held"
+		}
+		if f.Database {
+			line += " database"
 		}
 		out = append(out, line)
 	}

@@ -4,8 +4,6 @@ import (
 	"context"
 	"log/slog"
 	"reflect"
-	"runtime"
-	"strings"
 	"sync"
 	"time"
 
@@ -17,8 +15,8 @@ import (
 )
 
 // codexConversations: the conversations that a person types with Codex sync (agents.md §8.5). Off, no conversation of Codex
-// is opened and no program of it runs. On Windows it waits for the package's tests on a real one.
-const codexConversations = runtime.GOOS != "windows"
+// is opened and no program of it runs.
+const codexConversations = true
 
 // foundAgent takes Codex in while this computer has one whose sessions can sync, and lets it go when that ends. Nobody adds it.
 type foundAgent struct {
@@ -43,15 +41,7 @@ func (d *Daemon) makeFound(clock contract.Clock) {
 	if !d.opts.BackgroundOnly {
 		return
 	}
-	env := func(name string) string {
-		value := ""
-		for _, kv := range d.env() {
-			if v, ok := strings.CutPrefix(kv, name+"="); ok {
-				value = v
-			}
-		}
-		return value
-	}
+	env := func(name string) string { return valueOf(d.env(), name) }
 	log := d.log.With("component", "codex")
 	// A background program does not have the variables of the person's shell: one who moved the folder there sees no session.
 	ad, err := codex.New(codex.Options{Role: contract.DeviceLaptop, BackgroundOnly: true, Home: d.opts.Home, CodexHome: env("CODEX_HOME"),
@@ -66,7 +56,10 @@ func (d *Daemon) makeFound(clock contract.Clock) {
 			for _, s := range d.spaces() {
 				roots = append(roots, s.Path)
 			}
-			p, _ := profiles.ProgramIn(d.opts.Home, codex.Kind, env("PATH"), roots) // without one the folder of the locks decides
+			p, err := profiles.ProgramIn(d.opts.Home, codex.Kind, env("PATH"), roots)
+			if err != nil { // npm's on a PC, or none: then the folder of the locks decides
+				p = profiles.ShimIn(d.opts.Home, codex.Kind, env("PATH"), roots)
+			}
 			return p
 		},
 		inside: func(cwd string) bool {

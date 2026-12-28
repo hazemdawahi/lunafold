@@ -99,6 +99,16 @@ func take() (letGo func(), over <-chan struct{}, err error) {
 	}, h.over, nil
 }
 
+// Woke says that the computer woke. Windows ends the lock when a person puts the PC to sleep, and tells nobody: a new one
+// takes its place while somebody holds.
+func Woke() {
+	mu.Lock()
+	defer mu.Unlock()
+	if now != nil && now.stands() {
+		again()
+	}
+}
+
 // Holds reports whether this computer is held awake, or would be as soon as something asks for it: false on battery, where
 // the system offers nothing for it, and after somebody ended the lock.
 func Holds(ctx context.Context) bool {

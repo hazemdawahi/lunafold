@@ -54,8 +54,9 @@ const needs: Place = () => ({ at: "needs" });
 const machine =
   (group: "line" | "tools" = "line"): Place =>
   (s) => {
-    // A warning of the hub about its server names no device: there is one server to say it at.
-    const at = deviceId(s) === null ? s.ctx.machines.find((m) => m.server !== null) : machineIn(s);
+    // One that names no device is about the server where there is one. With several nobody knows which one is meant.
+    const servers = s.ctx.machines.filter((m) => m.server !== null);
+    const at = deviceId(s) !== null ? machineIn(s) : servers.length === 1 ? servers[0] : undefined;
     return at ? { at: "machine", id: at.id, group } : { at: "hub" };
   };
 

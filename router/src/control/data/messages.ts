@@ -35,7 +35,7 @@ import { DataRecords, type DataRecord, type LossLimits } from "./records.ts";
 import { DataTransfers } from "./transfers.ts";
 
 /** Whoever waits for one of these stops waiting (jobs.md §13.4), so none of them is said from a plan that is not the last word. */
-const ENDS: readonly (DataWhy | undefined)[] = ["no_path", "no_room", "month_limit"];
+const ENDS: readonly (DataWhy | undefined)[] = ["refused", "no_path", "no_room", "month_limit"];
 /** What waits longest first. What moves, or waits for its turn, comes behind all of them. */
 const LONGEST: readonly (DataWhy | undefined)[] = [...ENDS, "asleep", "costly", "in_use", "day", "paced", undefined];
 
@@ -299,9 +299,10 @@ export class Desk implements DataDesk {
     const having = Map.groupBy(facts.copies.filter((c) => !c.gone && !c.moves), (c) => c.path);
     const own = new Map(facts.copies.filter((c) => c.deviceId === to).map((c) => [c.path, c]));
     const me = facts.devices.find((d) => d.deviceId === to);
+    const gives = (d: DeviceId) => askers.includes(d) && facts.devices.find((x) => x.deviceId === d)?.report?.noReach !== true;
     const straight = new Set(me?.laptop ? me.report?.reach.map((r) => r.deviceId) : []);
 
-    // A start gets the project of the computers that asked for it.
+    // A start gets the project of the computers that asked for it. One from which no server can fetch gives it nothing.
     const askers = start === undefined ? this.host.starts(spaceId).filter((r) => r.device === to && r.root === root).map((r) => r.by) : [];
 
     const out: DataMissing = { files: 0, bytes: 0 };
@@ -326,7 +327,7 @@ export class Desk implements DataDesk {
       }
       const need = copy?.moves ? 0 : Math.min(set.size, left.get(`${version} ${path}`) ?? set.size);
       const has = (having.get(path) ?? []).filter((c) => c.version === version).map((c) => c.deviceId);
-      if (askers.length > 0 && wait?.why === "no_path" && !has.some((d) => askers.includes(d))) {
+      if (askers.length > 0 && wait?.why === "no_path" && !has.some(gives)) {
         const at = folder?.path ?? path;
         const so = elsewhere.get(at);
         const from = so?.from ?? has[0];
@@ -343,7 +344,7 @@ export class Desk implements DataDesk {
     }
     if (worst !== undefined) {
       const { set, why, againAt, from } = worst;
-      out.folder = dataFolderIn(root, set)?.path ?? set.path;
+      out.folder = (why !== "refused" && dataFolderIn(root, set)?.path) || set.path;
       if (from !== undefined && from !== to) out.from = from;
       if (why !== undefined) out.why = why;
       if (why !== undefined && againAt !== undefined) out.againAt = againAt;

@@ -18,7 +18,7 @@ import (
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/datalink"
 )
 
-const dataLinkUsage = "data-link connect --ssh <[user@]host> --machine <deviceId> | data-link disconnect [--ssh <[user@]host> --machine <deviceId>] (deploy/data-key.sh on stdin)"
+const dataLinkUsage = "data-link connect --ssh <[user@]host> --machine <deviceId> | data-link disconnect [--ssh <[user@]host> --machine <deviceId>]... (deploy/data-key.sh on stdin)"
 
 // dataKeyScriptMax is more than data-key.sh ever has.
 const dataKeyScriptMax = 1 << 20
@@ -40,35 +40,43 @@ type dataLinkLeft struct {
 // keyboard: the key with which big files go straight to a server is put there, or taken away. It asks nothing, answers in one
 // JSON object, and stands in no help text. That there is no way is an answer and no failure.
 func runDataLink(ctx context.Context, e *Env, args []string) error {
-	f, pos, err := flags(args, "ssh", "machine")
-	if err == nil {
-		err = onlyFlags(f, "ssh", "machine")
+	usage := usageError{"expected data-link connect or data-link disconnect"}
+	if len(args) == 0 {
+		return usage
 	}
-	if err != nil {
-		return err
-	}
-	dest, machine := f["ssh"], f["machine"]
-	named := sshDestRE.MatchString(dest) && contract.IsDeviceID(machine)
-	connect := len(pos) == 1 && pos[0] == "connect" && named
-	disconnect := len(pos) == 1 && pos[0] == "disconnect" && (named || len(f) == 0)
-	if !connect && !disconnect {
-		return usageError{"expected data-link connect or data-link disconnect"}
+	servers, ok := dataServers(args[1:])
+	connect := args[0] == "connect" && len(args) == 5
+	if !ok || !connect && args[0] != "disconnect" {
+		return usage
 	}
 	script, err := io.ReadAll(io.LimitReader(e.Stdin, dataKeyScriptMax))
 	if err != nil {
 		return err
 	}
-	o := datalink.Options{Script: string(script), Dir: filepath.Join(e.paths().SecretsDir, "data"), MachineID: machine, Container: "lunafold-machine"}
+	o := datalink.Options{Script: string(script), Dir: filepath.Join(e.paths().SecretsDir, "data"), Container: "lunafold-machine"}
 	if connect {
-		return e.printJSON(e.connectData(ctx, o, dest))
+		o.MachineID = args[4]
+		return e.printJSON(e.connectData(ctx, o, args[2]))
 	}
-	left, err := e.disconnectData(ctx, o, dest)
+	left, err := e.disconnectData(ctx, o, servers)
 	if err != nil {
 		return err
 	}
 	return e.printJSON(struct {
 		Left []dataLinkLeft `json:"left"`
 	}{left})
+}
+
+// dataServers reads each `--ssh <[user@]host> --machine <deviceId>`: the address of a server by its id.
+func dataServers(args []string) (map[string]string, bool) {
+	servers := map[string]string{}
+	for ; len(args) >= 4 && args[0] == "--ssh" && args[2] == "--machine"; args = args[4:] {
+		if !sshDestRE.MatchString(args[1]) || !contract.IsDeviceID(args[3]) {
+			return nil, false
+		}
+		servers[args[3]] = args[1]
+	}
+	return servers, len(args) == 0
 }
 
 // connectData leaves a way that works as it is. The hub is asked first, so a server that does not know big files is left alone.
@@ -120,9 +128,9 @@ func (e *Env) connectData(ctx context.Context, o datalink.Options, dest string) 
 	return dataLinkAnswer{Reason: "local"}
 }
 
-// disconnectData ends every way of this computer. The server of o.MachineID is reached as dest, each other one at the address
-// that its folder has. Nothing asks, and a server that does not answer is over in a moment.
-func (e *Env) disconnectData(ctx context.Context, o datalink.Options, dest string) ([]dataLinkLeft, error) {
+// disconnectData ends every way of this computer. A server in `known` is reached at the owner's address, each other one at the
+// address that its folder has. Nothing asks, and a server that does not answer is over in a moment.
+func (e *Env) disconnectData(ctx context.Context, o datalink.Options, known map[string]string) ([]dataLinkLeft, error) {
 	if cfg, err := e.loadConfig(); err == nil { // without it nobody knows the line, and the folders go all the same
 		o.LaptopID = cfg.DeviceID
 	}
@@ -130,8 +138,10 @@ func (e *Env) disconnectData(ctx context.Context, o datalink.Options, dest strin
 	if err != nil {
 		return nil, err
 	}
-	if _, there := servers[o.MachineID]; there {
-		servers[o.MachineID] = dest
+	for id, dest := range known {
+		if _, there := servers[id]; there {
+			servers[id] = dest
+		}
 	}
 	quiet := *e
 	quiet.Stderr = io.Discard

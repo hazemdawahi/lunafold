@@ -75,16 +75,42 @@ export async function buildFakeCloud(binDir: string): Promise<string> {
   return out;
 }
 
-/** Every process group below a process, its own first. Agents run in groups of their own. */
-function groupsBelow(root: number): number[] {
-  const table = execFileSync("/bin/ps", ["-A", "-o", "pid=,ppid=,pgid="], { encoding: "utf8", maxBuffer: 32 * 1024 * 1024 });
-  const rows = table.trim().split("\n").map((l) => l.trim().split(/\s+/).map(Number) as [number, number, number]);
-  const pids = new Set([root]);
+/**
+ * Every process group below a process, its own first. Agents run in groups of their own. A job's keeper (jobs.md §4) is
+ * below nobody: `jobs` are the ids of those that can run there.
+ */
+function groupsBelow(root: number, jobs: string[] = []): number[] {
+  const table = execFileSync("/bin/ps", ["-A", "-o", "pid=,ppid=,pgid=,command="], { encoding: "utf8", maxBuffer: 32 * 1024 * 1024 });
+  const lines = table.trim().split("\n").map((l) => l.trim().split(/\s+/));
+  const rows = lines.map((l) => l.slice(0, 3).map(Number) as [number, number, number]);
+  const pids = new Set([root, ...lines.filter((l) => l.includes("__keep") && jobs.some((j) => l.includes(j))).map((l) => Number(l[0]))]);
   for (let before = 0; before !== pids.size; ) {
     before = pids.size;
     for (const [pid, parent] of rows) if (pids.has(parent)) pids.add(pid);
   }
   return [...new Set(rows.filter(([pid]) => pids.has(pid)).map(([, , group]) => group))];
+}
+
+function killGroups(groups: number[]): void {
+  for (const g of groups) {
+    try {
+      process.kill(-g, "SIGKILL");
+    } catch {
+      // it is gone
+    }
+  }
+}
+
+/** The end of a server's system: the runner has `graceMs`, as Docker gives it, then nothing of it is left, no job either. */
+export async function endServer(p: ManagedProcess, graceMs: number, jobs?: string[]): Promise<void> {
+  const groups = p.pid === undefined || !p.running ? [] : groupsBelow(p.pid, jobs);
+  await p.stop({ graceMs, group: true });
+  killGroups(groups);
+}
+
+/** The same at once, as when its power goes. The process hears nothing before. */
+export function killServer(p: ManagedProcess | null, jobs?: string[]): void {
+  if (p?.pid !== undefined && p.running) killGroups(groupsBelow(p.pid, jobs));
 }
 
 export class StandInServer {
@@ -192,7 +218,7 @@ export class StandInServer {
     this.cut = true; // the loop leaves the server alone meanwhile
     this.note("power cut");
     this.powered = false;
-    this.kill();
+    killServer(this.process);
     await this.down();
     await this.change((c) => (c.state = this.words.off));
     this.cut = false;
@@ -200,14 +226,14 @@ export class StandInServer {
 
   /** The runner dies and Docker starts it again: the same boot of the same server. */
   crashRunner(): void {
-    this.kill();
+    killServer(this.process);
   }
 
   /** The same server, added again after it was removed: a new device, on a folder of its own (`token` from an enrollment). */
   async addAgain(token: string): Promise<void> {
     rmSync(join(this.runner.data, "state"), { recursive: true, force: true });
     this.runner.o.machineToken = token;
-    this.kill();
+    killServer(this.process);
     await sleep(500);
   }
 
@@ -415,25 +441,7 @@ export class StandInServer {
   private async down(): Promise<void> {
     const p = this.process;
     if (p === null) return;
-    const groups = p.pid === undefined || !p.running ? [] : groupsBelow(p.pid);
-    await p.stop({ graceMs: 10_000, group: true });
-    this.killGroups(groups);
+    await endServer(p, 10_000);
     this.process = null;
-  }
-
-  private kill(): void {
-    const pid = this.process?.pid;
-    if (pid === undefined || !this.process?.running) return;
-    this.killGroups(groupsBelow(pid));
-  }
-
-  private killGroups(groups: number[]): void {
-    for (const g of groups) {
-      try {
-        process.kill(-g, "SIGKILL");
-      } catch {
-        // it is gone
-      }
-    }
   }
 }

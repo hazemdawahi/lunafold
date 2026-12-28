@@ -139,9 +139,10 @@ func (w *treeWatcher) long(p string) (string, bool) {
 	}
 }
 
+// isDir opens nothing at p: a program may be about to save over it.
 func (w *treeWatcher) isDir(p string) bool {
-	st, err := os.Lstat(filepath.Join(w.root, p))
-	return err == nil && st.IsDir()
+	attrs, err := attributesAt(filepath.Join(w.root, p))
+	return err == nil && attrs&windows.FILE_ATTRIBUTE_DIRECTORY != 0
 }
 
 // Close ends the watch. After it nothing is told, and the folder has no handle left.

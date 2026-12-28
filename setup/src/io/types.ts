@@ -329,8 +329,6 @@ export interface RouterClient {
   createEnrollmentCode(admin: string, req: CreateEnrollmentCodeRequest): Promise<EnrollmentCodeResponse>;
   /** `POST /v1/machine/stop` (drains first). */
   stopMachine(admin: string): Promise<void>;
-  /** `GET /v1/machine` with the admin token: the machine as the router sees it (files-api.md §13). */
-  machine(admin: string): Promise<MachineStatus>;
   /** `GET /v1/status` with this computer's token (files-api.md §14.1). A run that no longer holds it asks `Look.hub`. */
   status(deviceToken: string): Promise<DeploymentStatus>;
   /** `PATCH /v1/spaces/{id}`: the workspace's name; `davName` stays. */
@@ -366,6 +364,11 @@ export interface JoinChecked {
   oldTokenSha256?: string;
 }
 
+export interface RunningJob {
+  id: string;
+  name: string;
+}
+
 /** The installed `lunafold` binary (A3's CLI). */
 export interface LunafoldCli {
   /** `lunafold keychain set device-token`, token on stdin. */
@@ -381,11 +384,8 @@ export interface LunafoldCli {
    */
   hooksInstall(bin: string): Promise<string[]>;
   hooksUninstall(bin: string): Promise<string[]>;
-  /**
-   * `lunafold machine status --json`: the machine as the router sees it, read with this Mac's device token (a run with
-   * no admin token, D-339); null when the command fails or prints something else.
-   */
-  machineStatus(bin: string): Promise<MachineStatus | null>;
+  /** `lunafold __running`: the commands of other computers that run on this one now (jobs.md §14.6). [] too when there is no answer. */
+  running(bin: string): Promise<RunningJob[]>;
   /**
    * `lunafold agent login claude --on <host>`, attached to the terminal: Claude's own sign-in on a server (agents.md
    * §3.10). `ifNeeded` (`--if-needed`): at once done when the server is signed in or uses an API key. true when it exits
@@ -399,7 +399,7 @@ export interface LunafoldCli {
   /** `lunafold data-link connect` (lib/data-key.ts): "" once big files go straight to the server, else one word on why not. */
   openDataWay(bin: string, script: string, server: DataServer): Promise<string>;
   /** `lunafold data-link disconnect`: ends that for every server, and names the lines that stay. null: no answer. */
-  closeDataWays(bin: string, script: string, server?: DataServer): Promise<LineLeft[] | null>;
+  closeDataWays(bin: string, script: string, servers: readonly DataServer[]): Promise<LineLeft[] | null>;
 }
 
 /** `lunafold first-look` (architecture.md §4.2): what this computer knows. It writes nothing. null: no answer, or one that setup cannot read. */

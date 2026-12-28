@@ -39,5 +39,3 @@ func inodes(dir string) (free, total int64, err error) {
 	}
 	return int64(fs.Ffree), int64(fs.Files), nil
 }
-
-type devID = uint64 // of unix.Stat_t.Dev

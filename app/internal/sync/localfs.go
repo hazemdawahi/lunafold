@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 	gosync "sync"
+	"sync/atomic"
 	"syscall"
 
 	"github.com/hazemdawahi/lunafold/app/internal/contract"
@@ -50,6 +51,14 @@ type localStat struct {
 	CtimeNs int64 `json:",omitempty"`
 	// Mounted: it lay on another disk or volume than the root, one that is mounted inside it (engine.away). Only a record says it.
 	Mounted bool `json:",omitempty"`
+	// BirthNs is when a repository's folder or its .git was made, on a system that gives the number of a deleted folder to the next
+	// one (madeAt). Only a scan asks for it; 0: nobody knows.
+	BirthNs int64 `json:",omitempty"`
+}
+
+// anotherDir reports whether two looks at one place saw two folders.
+func anotherDir(a, b localStat) bool {
+	return a.Ino != b.Ino || a.BirthNs != 0 && b.BirthNs != 0 && a.BirthNs != b.BirthNs
 }
 
 func (s localStat) exec() bool { return s.Kind == kindFile && s.Mode&0o111 != 0 }
@@ -95,11 +104,14 @@ type localFS struct {
 	// executable bit, and a small file may stand for a symlink there (D-425). openRoot sets it, and
 	// tests on other systems (Options.windows).
 	windows bool
+	// runs reports whether a command of the owner's other computers runs in the project of the file rel (contract.SyncDataRuns);
+	// nil: nobody asks.
+	runs func(rel string) bool
 	// dirty are the directories whose entries this handle changed since the last syncDirs, and made
 	// the inodes of those it made.
 	dmu   gosync.Mutex
 	dirty map[string]struct{}
-	made  map[uint64]struct{}
+	made  map[uint64]localStat
 }
 
 // perm is mode, limited to the owner for a private root.
@@ -158,6 +170,7 @@ func (l *localFS) openDir(rel string, create bool) (dirHandle, error) {
 	if err := l.valid(rel); err != nil {
 		return noDir, err
 	}
+	l.trace(rel)
 	if !create {
 		if fd, err, ok := openBeneath(l.fd, rel); ok {
 			if err == nil {
@@ -242,7 +255,32 @@ func (l *localFS) lstat(rel string) (localStat, error) {
 		return localStat{}, err
 	}
 	defer closeDir(pfd)
+	return l.statIn(pfd, rel)
+}
+
+// statIn is statEntry for the entry rel, whose folder is open as pfd.
+func (l *localFS) statIn(pfd dirHandle, rel string) (localStat, error) {
+	l.trace(rel)
 	return statEntry(pfd, baseOf(rel))
+}
+
+// openTrace, when set, sees the path below the root of each entry that is about to be opened: on Windows, to ask what it is
+// is to open it too.
+var openTrace atomic.Pointer[func(root, rel string)]
+
+// TraceOpens has fn see them; only tests do that. nil: nobody does.
+func TraceOpens(fn func(root, rel string)) {
+	if fn == nil {
+		openTrace.Store(nil)
+		return
+	}
+	openTrace.Store(&fn)
+}
+
+func (l *localFS) trace(rel string) {
+	if fn := openTrace.Load(); fn != nil {
+		(*fn)(l.root, rel)
+	}
 }
 
 // changeTime is when the entry rel itself last changed, also by a move (Unix ns); 0 when it is not there.
@@ -259,7 +297,9 @@ func isNotExist(err error) bool {
 	return errors.Is(err, syscall.ENOENT) || errors.Is(err, os.ErrNotExist)
 }
 
-// openFile opens a regular file for reading without following symlinks.
+// openFile opens a regular file for reading without following symlinks. While a command of the owner's other computers runs in
+// its project on a Windows PC, one over singleChunkMaxBytes counts as held by a program: the command could not save over it
+// (data.md §5.2). Never one of git's.
 func (l *localFS) openFile(rel string) (*os.File, localStat, error) {
 	if err := l.valid(rel); err != nil || rel == "" {
 		return nil, localStat{}, &unsafePathError{path: rel}
@@ -269,6 +309,12 @@ func (l *localFS) openFile(rel string) (*os.File, localStat, error) {
 		return nil, localStat{}, err
 	}
 	defer closeDir(pfd)
+	if l.runs != nil && !inGit(rel) {
+		if st, err := l.statIn(pfd, rel); err == nil && st.Size > contract.SingleChunkMaxBytes && l.runs(rel) {
+			return nil, localStat{}, &os.PathError{Op: "open", Path: rel, Err: errInUse}
+		}
+	}
+	l.trace(rel)
 	return openEntry(pfd, baseOf(rel), rel)
 }
 
@@ -387,17 +433,18 @@ func (l *localFS) noteMade(fd dirHandle) {
 	l.dmu.Lock()
 	defer l.dmu.Unlock()
 	if l.made == nil {
-		l.made = map[uint64]struct{}{}
+		l.made = map[uint64]localStat{}
 	}
-	l.made[st.Ino] = struct{}{}
+	st.BirthNs = madeAt(fd, "")
+	l.made[st.Ino] = st
 }
 
-// madeDir reports whether this handle made the directory with this inode.
-func (l *localFS) madeDir(ino uint64) bool {
+// madeDir reports whether this handle made the directory st.
+func (l *localFS) madeDir(st localStat) bool {
 	l.dmu.Lock()
 	defer l.dmu.Unlock()
-	_, ok := l.made[ino]
-	return ok
+	was, ok := l.made[st.Ino]
+	return ok && !anotherDir(was, st)
 }
 
 // mkdir creates directory rel and its missing parents.
@@ -545,6 +592,35 @@ func readDirNames(d dirHandle) ([]string, error) {
 		err = reallyEmpty(d)
 	}
 	return names, err
+}
+
+// list is readDirNames for a scan. On a Windows PC it also says what each plain file and folder is, by the list alone: to ask
+// the entry itself is to open it. What is not plain (a link, a place for files elsewhere) has to be asked.
+func (l *localFS) list(d dirHandle) (names []string, kinds map[string]fileKind, err error) {
+	if !l.windows {
+		names, err = readDirNames(d)
+		return names, nil, err
+	}
+	f, err := openList(d)
+	if err != nil {
+		return nil, nil, err
+	}
+	defer f.Close()
+	entries, err := f.ReadDir(-1)
+	if err == nil && len(entries) == 0 {
+		err = reallyEmpty(d)
+	}
+	kinds = make(map[string]fileKind, len(entries))
+	for _, en := range entries {
+		names = append(names, en.Name())
+		switch en.Type() {
+		case 0:
+			kinds[en.Name()] = kindFile
+		case os.ModeDir:
+			kinds[en.Name()] = kindDir
+		}
+	}
+	return names, kinds, err
 }
 
 // treeID identifies a space root's tree (state.md §9, CR-1): filesystem id, root inode, root

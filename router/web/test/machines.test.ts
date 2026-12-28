@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { AGENT_PROFILES } from "../../../contracts/ts/src/agent-profiles.ts";
-import type { Device, Lease, SessionDetail, SessionSummary } from "../src/contract.ts";
+import { D, type Device, type Lease, type MachinePower, type MachineStatus, type SessionDetail, type SessionSummary } from "../src/contract.ts";
 import { setFetch } from "../src/api/http.ts";
 import { agentName, agentsOf } from "../src/state/agents.ts";
 import { app } from "../src/state/app.ts";
@@ -55,6 +55,30 @@ describe("machinesOf", () => {
       ["build-box", "online", true],
       ["gpu-box", "online", false],
     ]);
+  });
+
+  it("has every server of the owner's own with its own name, state and power, wherever `machine` stands", () => {
+    const own = (deviceId: string, patch: Partial<MachineStatus>) => power({ provider: "own", alwaysOn: true, deviceId, ...patch });
+    const off: MachinePower = { state: "off", since: 5, can: { start: true, stop: false, restart: false }, by: [], provider: "aws", key: "none" };
+    const names = ["gpu-box", `<img src=x onerror="x">`, "\u202Eeman eht si siht dna sretcarahc"];
+    const servers = [own("dev_a", { state: "ready" }), own("dev_b", { state: "stopped", alwaysOn: false, power: off }), own("dev_c", { state: "offline" })];
+    const devices = [device(), ...servers.map((m, i) => serverDevice({ deviceId: m.deviceId!, name: names[i]!, lastSeenAt: i === 2 ? null : 7 }))];
+    // The one that has said hello first is `machine`, and not the first of the list.
+    const [mac, ...all] = machinesOf(status({ devices, machine: servers[1]!, machines: servers }));
+    expect(mac!.kind).toBe("computer");
+    expect(all.map((m) => [m.id, m.name, m.state, m.power?.state, m.can.start, m.since === null])).toEqual([
+      ["dev_a", names[0], "online", undefined, false, false],
+      ["dev_b", names[1], "off", "off", true, false],
+      ["dev_c", names[2], "offline", undefined, false, true],
+    ]);
+    expect(all.map((m) => m.server)).toEqual(servers);
+    // One that was removed on this page a moment ago is no server without a name.
+    expect(machinesOf(status({ devices: devices.slice(0, 3), machine: servers[1]!, machines: servers })).map((m) => m.id)).toEqual([LAPTOP, "dev_a", "dev_b"]);
+    expect(machinesOf(status({ devices: [device()], machine: servers[0]!, machines: [servers[0]!] })).map((m) => m.id)).toEqual([LAPTOP]);
+    // As many as a hub takes.
+    const many = Array.from({ length: D.machinesMax }, (_, i) => own(`dev_${i}`, { state: i % 2 ? "ready" : "offline" }));
+    const listed = machinesOf(status({ devices: [device(), ...many.map((m) => serverDevice({ deviceId: m.deviceId!, name: m.deviceId! }))], machine: many[0]!, machines: many })).slice(1);
+    expect(listed.map((m) => [m.name, m.state])).toEqual(many.map((m, i) => [m.deviceId, i % 2 ? "online" : "offline"]));
   });
 
   it("offers start or stop and nothing else, and neither for a server that is always on", () => {
@@ -321,7 +345,8 @@ describe("a new session that waits", () => {
   it("names its machine where the hub's reason leaves no doubt which one it is", () => {
     const at = (pausedReason: string | null, ...more: Device[]) => startWaitsFor({ pausedReason } as never, machinesOf(status({ devices: [device(), serverDevice(), ...more] })))?.name ?? null;
     expect([at("laptop_away"), at("machine_offline"), at("machine_start_failed"), at("budget_exceeded")]).toEqual(["Studio MacBook", "build-box", "build-box", "build-box"]);
-    // With two computers it can be either; a sign-in and a folder's question can be about any machine.
+    // With two computers or two servers it can be either; a sign-in and a folder's question can be about any machine.
+    expect(at("machine_offline", serverDevice({ deviceId: "dev_other", name: "gpu-box", lastSeenAt: 1 }))).toBeNull();
     expect([at("laptop_away", mini), at("agent_auth_missing"), at("trust_needed"), at("brand_new"), at(null)]).toEqual([null, null, null, null, null]);
   });
 });

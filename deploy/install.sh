@@ -58,8 +58,9 @@ LUNAFOLD_INSTALL_USAGE='usage: install.sh [options]
                        LUNAFOLD_PATH_MODE, LUNAFOLD_LOG_LEVEL
   --dir DIR            where compose.yaml and machine.env go (default $HOME/.lunafold)
   --name NAME          container and compose project name (default lunafold-machine)
-  --volume NAME        Docker volume mounted at /data (default lunafold-data); two more are named after it for what
-                       the agents keep: lunafold-home at /home/luna and lunafold-users at /Users
+  --volume NAME        Docker volume mounted at /data (default lunafold-data); three more are named after it for what
+                       the agents and your projects keep: lunafold-home at /home/luna, lunafold-users at /Users and
+                       lunafold-work at /work
   --no-pull            use the image already on this host instead of pulling it
   --no-compose         start the container with docker run instead of docker compose
   --at-home            a computer of yours is in the same network as this server: it may start and stop the server
@@ -305,7 +306,8 @@ services:
     volumes:
       - $volume:/data
       - ${volume%-data}-home:/home/luna
-      - ${volume%-data}-users:/Users$lf_yaml_volumes
+      - ${volume%-data}-users:/Users
+      - ${volume%-data}-work:/work$lf_yaml_volumes
     stop_grace_period: 30s
     ulimits:
       core: 0$lf_yaml
@@ -321,6 +323,8 @@ volumes:
     name: ${volume%-data}-home
   ${volume%-data}-users:
     name: ${volume%-data}-users
+  ${volume%-data}-work:
+    name: ${volume%-data}-work
 EOF
 }
 
@@ -874,8 +878,9 @@ lf_decide_add() {
   fi
 }
 
-# Whether the hub says that the code of this pasted line is over, or that it has a server already (contracts/machine.md
-# §6.6). It is asked once. A hub that does not know the question, or does not answer, does not hold the line back.
+# Whether the hub says that the code of this pasted line is over, or that it has no room for one more server
+# (contracts/machine.md §6.6). It is asked once. A hub that does not know the question, or does not answer, does not hold
+# the line back.
 lf_line_over() {
   if [ -z "$line_status" ] && file=$(mktemp); then
     printf '{"code":"%s"}' "$enroll_code" > "$file"
@@ -972,6 +977,14 @@ lf_words() {
     line_over) words='This line does not work any more. Your dashboard shows what is next.' ;;
     refused) words='This server was not let in. Your dashboard shows why.' ;;
     expired) words='The hour of this line is over. Make a new one on your dashboard.' ;;
+    job_runs)
+      words='A job runs or waits on this server, and an update would end it. Add the server again when it has ended. This shows your jobs, on your computer:'
+      command='lunafold jobs'
+      ;;
+    old_work)
+      words='This server has the early version of Lunafold, and an update would delete its folder /work. Nothing changed. Add the server again after this, which saves that folder and takes the early version away:'
+      command="sudo docker stop -t 30 $name && sudo docker cp $name:/work old-work && sudo docker rm $name"
+      ;;
   esac
   # Who pasted a line does that again. Who runs a program of ours adds the server again.
   if [ "$report" = 0 ]; then
@@ -1036,8 +1049,8 @@ lf_stop() {
   exit 1
 }
 
-# One add at a time (contracts/machine.md §6.1): install.lock/process has the id and the start of the process that
-# works, which together name it for good. install.lock/log is there once install.log is that process's own.
+# One run at a time (contracts/machine.md §6.1): install.lock/process has the id and the start of the process that works,
+# which together name it for good. install.lock/log is there once install.log is that process's own.
 
 # When process $1 started. Nothing for one that has ended.
 lf_started() {
@@ -1052,13 +1065,13 @@ lf_started() {
   fi
 }
 
-# Whether an add is at work here now. holder is what its lock says.
+# Whether a run is at work here now. holder is what its lock says.
 lf_at_work() {
   holder=$(cat "$dir/install.lock/process" 2> /dev/null) || holder=''
   [ -n "${holder#* }" ] && [ "$(lf_started "${holder%% *}")" = "${holder#* }" ]
 }
 
-# Takes the lock for this process, or fails when another add is at work.
+# Takes the lock for this process, or fails when another run is at work.
 lf_take_lock() {
   me=$(exec sh -c 'echo "$PPID"')
   why=$({
@@ -1076,11 +1089,12 @@ lf_take_lock() {
     [ "$tries" -lt "$installLockTries" ] || lf_fail files_failed
     # That process has ended, so its lock goes. One that another add took this very moment gets back to it.
     rm -f "$dir/install.lock/log"
-    mv "$dir/install.lock/process" "$dir/install.lock/old.$me" || continue
+    mv "$dir/install.lock/process" "$dir/install.lock/old.$me" 2> /dev/null || continue
     [ "$(cat "$dir/install.lock/old.$me")" = "$holder" ] || ln "$dir/install.lock/old.$me" "$dir/install.lock/process" || :
   done
   locked=1
   rm -f "$dir"/install.lock/next.* "$dir"/install.lock/old.*
+  [ "$add" = 1 ] || return 0 # the log is that of the last add
   # How far the last add came: one that was cut off while it installed Docker may have left dpkg in the middle.
   last_step=$(sed -n '/^step=/h; /^outcome=/h; ${x; p;}' "$dir/install.log") || last_step=''
   rm -f "$dir/install.log"
@@ -1105,17 +1119,25 @@ lf_pass() {
   (printf '%s\n' "$1" >&5) || :
 }
 
+lf_unlock() {
+  if [ "$locked" = 1 ]; then rm -f "$dir/install.lock/log" "$dir/install.lock/process"; fi
+}
+
 # Ends the process that works. Its lock goes before the run that reads along hears of the end.
 lf_end() {
   lf_log "outcome=$1"
-  if [ "$locked" = 1 ]; then rm -f "$dir/install.lock/log" "$dir/install.lock/process"; fi
+  lf_unlock
   lf_pass "outcome=$1"
   exit 0
 }
 
-# Ends the run after a step that failed, with status $2. An add says why, in the words of the program that failed.
+# Ends the run after a step that failed, with status $2. An add says why, in the words of the program that failed. In any
+# other run that program has said it, but for the lock.
 lf_fail() {
-  [ "$add" = 1 ] || exit "${2:-1}"
+  if [ "$add" = 0 ]; then
+    [ "$1" != files_failed ] || lf_die "cannot write $dir: $why"
+    exit "${2:-1}"
+  fi
   why=${why%%"$newline"*}
   case $why in *lfe_* | *lfd_* | *sk-ant-*) why='' ;; esac
   why=${why#E: }
@@ -1273,6 +1295,7 @@ lf_see_compose() {
 # The steps of contracts/machine.md §6.1 that change the server.
 lf_work() {
   lf_step_docker
+  if lf_old_work; then lf_keep old_work 1; fi
   lf_step_image
   # The host's own pieces (contracts/machine.md §6.9): what they find goes into both files.
   lf_pieces before
@@ -1286,10 +1309,60 @@ lf_work() {
   lf_step_join
 }
 
+# Whether the container that is here keeps /work in itself, as the early version did: a new one would delete that folder.
+lf_old_work() {
+  [ "$dry_run" = 0 ] || return 1
+  value=$(lf_docker container inspect --format '{{range .Mounts}}{{println .Destination}}{{end}}' "$name" 2> /dev/null) || return 1
+  case $newline$value$newline in *"$newline/work$newline"*) return 1 ;; esac
+}
+
+# Whether a job runs in the container, or its start waits there (contracts/machine.md §6.3): a new container would end both.
+# 1 means none, and Docker says that of one that does not run. No answer from one that runs counts as a job, and so does a
+# paused one, of which Docker says 1 too. [_] since the words of this question are those of a process there.
+lf_job_runs() {
+  [ "$dry_run" = 0 ] || return 1
+  if [ "$(limit=$ask_limit && lf_docker container inspect --format '{{.State.Status}}' "$name" 2> /dev/null)" = paused ]; then return 0; fi
+  asked=0
+  # shellcheck disable=SC2016 # $? is for the shell in the container
+  (limit=$ask_limit && lf_docker exec "$name" sh -c \
+    'pgrep -f " [_]_keep "; [ $? != 1 ] || cat /data/state/starts/*.json | grep "\"state\":\"waits\""') > /dev/null 2>&1 || asked=$?
+  [ "$asked" != 1 ]
+}
+
+# Ends the run before the container is touched, so that nothing in it is lost: an add with the outcome $1, and the run of
+# init with the same words and the status $2.
+lf_keep() {
+  [ "$add" = 0 ] || lf_end "$1"
+  report=1 fact_root='' fact_docker=''
+  if [ -z "$docker_sudo" ]; then fact_docker=ok; fi
+  lf_words "$1"
+  printf '%s\n' "$words" ${command:+"$command"} >&2
+  exit "$2"
+}
+
+# Compose makes a new container as <id>_<name>, takes the old one away, and gives it the name last (contracts/machine.md §6.1).
+# One that a run left without it, cut in between, gets it back before anything is asked by the name. One that never ran, beside
+# the old one, goes: compose makes it again.
+lf_name_back() {
+  [ "$dry_run" = 0 ] || return 0
+  lf_docker ps -a --filter "label=com.docker.compose.project=$name" --format '{{.Names}} {{.Status}}' 2> /dev/null |
+    while read -r key value; do
+      case $key in *_"$name") ;; *) continue ;; esac
+      if ! lf_docker container inspect "$name"; then
+        lf_docker rename "$key" "$name" || :
+      elif [ "$value" = Created ]; then
+        lf_docker rm "$key" || :
+      fi < /dev/null > /dev/null 2>&1
+    done
+}
+
 # Only an add installs Docker, or starts one that stands still. Then it looks at the image and at Lunafold once more,
 # since only a Docker that answers shows them.
 lf_step_docker() {
-  [ "$add" = 1 ] || return 0
+  if [ "$add" = 0 ]; then
+    lf_name_back
+    return 0
+  fi
   lf_see_docker
   case $fact_docker in
     refused) lf_end no_root ;;
@@ -1300,6 +1373,7 @@ lf_step_docker() {
       lf_start_docker
       ;;
   esac
+  lf_name_back
   lf_see_disk
   lf_see_lunafold
   # Where sudo asks for a password, no look can tell this.
@@ -1382,7 +1456,7 @@ EOF
 # What every docker run of the container has in common, one word a line, and no word has a space. compose.yaml says the
 # same in its own form.
 lf_run_options() {
-  printf '%s\n' -v "$volume:/data" -v "${volume%-data}-home:/home/luna" -v "${volume%-data}-users:/Users"
+  printf '%s\n' -v "$volume:/data" -v "${volume%-data}-home:/home/luna" -v "${volume%-data}-users:/Users" -v "${volume%-data}-work:/work"
   printf '%s\n' --stop-timeout 30 --ulimit core=0
   printf '%s\n' --log-driver json-file --log-opt max-size=10m --log-opt max-file=5
 }
@@ -1391,6 +1465,11 @@ lf_step_start() {
   if [ "$add" = 1 ]; then
     if lf_runs_so; then return 0; fi
     lf_say step=start
+  fi
+  if lf_job_runs; then
+    # The same install once more changes nothing.
+    if [ "$add" = 0 ] && lf_runs_so; then return 0; fi
+    lf_keep job_runs 3
   fi
   lf_remove_existing
   if [ "$compose$add" = 11 ]; then
@@ -1501,7 +1580,7 @@ lf_settings() {
   lf_keep_previous_names "$dir/compose.yaml"
   [ -n "$name" ] || name=lunafold-machine
   [ -n "$volume" ] || volume=lunafold-data
-  volumes="$volume ${volume%-data}-home ${volume%-data}-users"
+  volumes="$volume ${volume%-data}-home ${volume%-data}-users ${volume%-data}-work"
 
   [ -n "$image" ] || lf_die "--image is required: <repository>:<version>@sha256:<digest>"
   lf_check_image "$image"
@@ -1582,10 +1661,17 @@ lf_step_question() {
 }
 
 # From Docker to the start. An add does that in a process of its own and reads along; where another add is at work it
-# reads along with that one, and starts its own once that one ended without an outcome.
+# reads along with that one, and starts its own once that one ended without an outcome. Any other run waits for its turn.
 lf_step_work() {
   if [ "$add" = 0 ]; then
+    if [ "$dry_run" = 0 ] && ! lf_take_lock; then
+      echo 'install.sh: another setup is at work on this server, so this one waits for it' >&2
+      until lf_take_lock; do sleep "$installFollowS"; done
+    fi
+    trap lf_unlock EXIT
     lf_work
+    trap - EXIT
+    lf_unlock
     return 0
   fi
   if [ "$fact_outcome" = connected ]; then return 0; fi

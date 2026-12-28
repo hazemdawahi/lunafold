@@ -134,6 +134,7 @@ func (l *Loop) hasWhole(m *move) bool {
 	}
 	if h, ok := l.o.Layer.Here(k.spaceID, k.path); ok && h.Version == m.set.Version && h.ManifestID == m.set.ManifestID {
 		m.left = 0
+		delete(l.torn, k) // no transfer brings what a program changed here, and nobody waits for it
 		l.word(m, contract.DataPlaced, "")
 		l.holds[k.spaceID] = true
 		return true

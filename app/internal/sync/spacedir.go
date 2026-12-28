@@ -1,5 +1,3 @@
-//go:build darwin || linux
-
 package sync
 
 import (
@@ -7,8 +5,7 @@ import (
 	"errors"
 	"io"
 	"os"
-
-	"golang.org/x/sys/unix"
+	"syscall"
 
 	"github.com/hazemdawahi/lunafold/app/internal/contract"
 )
@@ -57,11 +54,10 @@ func (d *SpaceDir) Identity() (string, error) { return d.l.dataTree() }
 
 // Empty reports a folder that holds nothing, such as the place of a disk that is not mounted.
 func (d *SpaceDir) Empty() bool {
-	fd, err := unix.Openat(d.l.fd, ".", unix.O_RDONLY|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
+	f, err := openList(d.l.fd)
 	if err != nil {
 		return false
 	}
-	f := os.NewFile(uintptr(fd), "dir")
 	defer f.Close()
 	_, err = f.Readdirnames(1)
 	return errors.Is(err, io.EOF)
@@ -79,21 +75,30 @@ func spaceFile(d dataFile, rel string) (contract.DataStat, error) {
 		WithDetails(map[string]any{"path": rel})
 }
 
-// spaceDirError gives a parent that is a symlink or a file its code.
+// spaceDirError gives a parent that is a symlink or a file its code, and an entry that a program holds on a Windows PC.
 func spaceDirError(err error, rel string) error {
 	var notDir *notDirError
-	if IsUnsafePath(err) || errors.As(err, &notDir) || errors.Is(err, unix.ENOTDIR) {
+	if IsUnsafePath(err) || errors.As(err, &notDir) || errors.Is(err, syscall.ENOTDIR) {
 		return contract.NewError(contract.CodeParentNotDir, "a folder on the way is a file or a symlink").
 			WithDetails(map[string]any{"path": rel})
 	}
+	if errors.Is(err, errInUse) {
+		return contract.NewError(contract.CodeLocked, "a program uses the file").WithDetails(map[string]any{"path": rel})
+	}
 	return err
+}
+
+// Refuses reports a path at which this disk can never have a file: a name that Windows does not take (D-423).
+func (d *SpaceDir) Refuses(rel string) bool {
+	_, rule := d.l.refuses(rel)
+	return rule != ""
 }
 
 // Stat describes the file at rel; the zero value: nothing is there. conflict when it is not a file.
 func (d *SpaceDir) Stat(rel string) (contract.DataStat, error) {
 	pfd, _, st, err := d.look(rel, false, nil)
 	if err == nil {
-		unix.Close(pfd)
+		closeDir(pfd)
 	} else if isNotExist(err) {
 		return contract.DataStat{}, nil // nor is its folder there
 	}
@@ -112,31 +117,12 @@ func (d *SpaceDir) Open(rel string) (*os.File, contract.DataStat, error) {
 	if err != nil {
 		return nil, contract.DataStat{}, spaceDirError(err, rel)
 	}
-	at, err := dataFileAt(int(f.Fd()), "", d.dev)
+	at, err := dataFileAt(dirHandle(f.Fd()), "", d.dev)
 	if err != nil {
 		f.Close()
 		return nil, contract.DataStat{}, err
 	}
 	return f, at.stat, nil
-}
-
-// SetExec makes the file at rel executable or not, and returns what it is then.
-func (d *SpaceDir) SetExec(rel string, exec bool) (contract.DataStat, error) {
-	f, st, err := d.l.openFile(rel)
-	if err != nil {
-		return contract.DataStat{}, spaceDirError(err, rel)
-	}
-	defer f.Close()
-	if st.exec() != exec {
-		mode := st.Mode &^ 0o111
-		if exec {
-			mode |= mode & 0o444 >> 2
-		}
-		if err := unix.Fchmod(int(f.Fd()), mode); err != nil {
-			return contract.DataStat{}, &os.PathError{Op: "chmod", Path: rel, Err: err}
-		}
-	}
-	return d.Stat(rel)
 }
 
 // Writable reports whether this user may add, replace and remove entries of the folder dir, or of the first one above it that
@@ -149,13 +135,13 @@ func (d *SpaceDir) Writable(dir string) (bool, error) {
 	if err != nil {
 		return false, spaceDirError(err, dir)
 	}
-	defer unix.Close(fd)
+	defer closeDir(fd)
 	at, err := dataFileAt(fd, "", d.dev)
-	return err == nil && !at.stat.Locked && unix.Faccessat(fd, ".", unix.W_OK|unix.X_OK, 0) == nil, err
+	return err == nil && !at.stat.Locked && mayChange(fd), err
 }
 
 // Missing is the highest folder on the way to rel that is not there, "" when rel's folder is. not_supported when one is on
-// another disk than the space.
+// another disk than the space, parent_not_dir when a file or a link has its name: details.blockingPath is the link.
 func (d *SpaceDir) Missing(rel string) (string, error) {
 	parent := parentOf(rel)
 	if d.there != nil && parent == *d.there {
@@ -177,6 +163,9 @@ func (d *SpaceDir) Missing(rel string) (string, error) {
 				return "", contract.NewError(contract.CodeNotSupported, "a folder of the workspace is on another disk").
 					WithDetails(map[string]any{"path": parent[:i]})
 			}
+		case kindSymlink, kindReparse:
+			return "", contract.NewError(contract.CodeParentNotDir, "a folder on the way is a link").
+				WithDetails(map[string]any{"path": rel, "blockingPath": parent[:i]})
 		default:
 			return "", spaceDirError(&notDirError{path: rel, blocking: parent[:i]}, rel)
 		}
@@ -229,7 +218,7 @@ func (d *SpaceDir) list(dir string) (map[string]struct{}, error) {
 	if err != nil {
 		return nil, err
 	}
-	defer unix.Close(fd)
+	defer closeDir(fd)
 	names, err := readDirNames(fd)
 	out := make(map[string]struct{}, len(names))
 	for _, n := range names {
@@ -242,60 +231,81 @@ func (d *SpaceDir) list(dir string) (map[string]struct{}, error) {
 // sees the file at rel right before (the zero value: none), and an error from it leaves all as it was. A file that came
 // there since is not replaced: os.ErrExist. A folder replaces nothing.
 func (d *SpaceDir) MoveIn(from, rel string, check func(cur contract.DataStat) error) error {
-	pfd, name, cur, err := d.look(rel, true, check)
-	if err != nil {
-		return err
-	}
-	defer unix.Close(pfd)
-	if cur == (contract.DataStat{}) {
-		err = renameFresh(unix.AT_FDCWD, from, pfd, name)
-	} else {
-		err = unix.Renameat(unix.AT_FDCWD, from, pfd, name)
-	}
-	if err != nil {
-		return &os.PathError{Op: "rename", Path: rel, Err: err}
-	}
-	d.l.changed("rename", rel)
-	return nil
+	return d.change("rename", rel, "rename", rel, true, check, func(pfd dirHandle, name string, cur contract.DataStat) error {
+		return moveIn(from, pfd, name, cur == contract.DataStat{})
+	})
 }
 
 // MoveOut renames the file at rel to to, a path of the caller's own, over what is there. check is as for MoveIn.
 func (d *SpaceDir) MoveOut(rel, to string, check func(cur contract.DataStat) error) error {
-	pfd, name, _, err := d.look(rel, false, check)
-	if err != nil {
-		return err
-	}
-	defer unix.Close(pfd)
-	if err := unix.Renameat(pfd, name, unix.AT_FDCWD, to); err != nil {
-		return &os.PathError{Op: "rename", Path: rel, Err: err}
-	}
-	d.l.changed("remove", rel)
-	return nil
+	return d.change("rename", rel, "remove", rel, false, check, func(pfd dirHandle, name string, _ contract.DataStat) error {
+		return moveOut(pfd, name, to)
+	})
 }
 
 // Remove removes the file at rel. check is as for MoveIn.
 func (d *SpaceDir) Remove(rel string, check func(cur contract.DataStat) error) error {
-	pfd, name, _, err := d.look(rel, false, check)
+	return d.change("remove", rel, "remove", rel, false, check, func(pfd dirHandle, name string, _ contract.DataStat) error {
+		return removeAt(pfd, name, false)
+	})
+}
+
+// LinkOut gives the file at rel a second name to, a path of the caller's own where nothing is.
+func (d *SpaceDir) LinkOut(rel, to string) error {
+	return d.change("link", rel, "", "", false, nil, func(pfd dirHandle, name string, _ contract.DataStat) error {
+		return linkOut(pfd, name, to)
+	})
+}
+
+// Rename moves what is at rel to to in the same folder, where nothing may be.
+func (d *SpaceDir) Rename(rel, to string) error {
+	return d.change("rename", rel, "rename", to, false, nil, func(pfd dirHandle, name string, _ contract.DataStat) error {
+		return renameFresh(pfd, name, pfd, baseOf(to))
+	})
+}
+
+// change shows check the file at rel, and lets do change its folder right after. Then changed is noted with what was done; "":
+// nothing in the space is another. On a Windows PC all of it is done again for a moment while a program holds the file
+// (whileHeld).
+func (d *SpaceDir) change(op, rel, done, changed string, create bool, check func(contract.DataStat) error,
+	do func(pfd dirHandle, name string, cur contract.DataStat) error) error {
+	err := whileHeld(func() error {
+		pfd, name, cur, err := d.look(rel, create, check)
+		if err != nil {
+			return err
+		}
+		defer closeDir(pfd)
+		if err := do(pfd, name, cur); err != nil {
+			return &os.PathError{Op: op, Path: rel, Err: err}
+		}
+		return nil
+	})
 	if err != nil {
+		if errors.Is(err, errInUse) {
+			err = spaceDirError(err, rel)
+		}
 		return err
 	}
-	defer unix.Close(pfd)
-	if err := unix.Unlinkat(pfd, name, 0); err != nil {
-		return &os.PathError{Op: "remove", Path: rel, Err: err}
+	if done != "" {
+		d.l.changed(done, changed)
 	}
-	d.l.changed("remove", rel)
 	return nil
 }
 
 // look opens rel's folder and shows check the file there.
-func (d *SpaceDir) look(rel string, create bool, check func(contract.DataStat) error) (pfd int, name string, cur contract.DataStat, err error) {
-	if err := validRel(rel); err != nil || rel == "" {
-		return -1, "", cur, &unsafePathError{path: rel}
+func (d *SpaceDir) look(rel string, create bool, check func(contract.DataStat) error) (pfd dirHandle, name string, cur contract.DataStat, err error) {
+	if err := d.l.valid(rel); err != nil || rel == "" {
+		return noDir, "", cur, &unsafePathError{path: rel}
 	}
 	if pfd, err = d.l.openDir(parentOf(rel), create); err != nil {
-		return -1, "", cur, spaceDirError(err, rel)
+		if err = spaceDirError(err, rel); contract.IsCode(err, contract.CodeParentNotDir) {
+			_, exact := d.Missing(rel) // it names a link
+			err = cmp.Or(exact, err)
+		}
+		return noDir, "", cur, err
 	}
 	name = baseOf(rel)
+	d.l.trace(rel)
 	at, err := dataFileAt(pfd, name, d.dev)
 	if err == nil {
 		cur, err = spaceFile(at, rel)
@@ -304,36 +314,9 @@ func (d *SpaceDir) look(rel string, create bool, check func(contract.DataStat) e
 		err = check(cur)
 	}
 	if err != nil {
-		unix.Close(pfd)
+		closeDir(pfd)
 	}
 	return pfd, name, cur, err
-}
-
-// LinkOut gives the file at rel a second name to, a path of the caller's own where nothing is.
-func (d *SpaceDir) LinkOut(rel, to string) error {
-	pfd, name, _, err := d.look(rel, false, nil)
-	if err != nil {
-		return err
-	}
-	defer unix.Close(pfd)
-	if err := unix.Linkat(pfd, name, unix.AT_FDCWD, to, 0); err != nil {
-		return &os.PathError{Op: "link", Path: rel, Err: err}
-	}
-	return nil
-}
-
-// Rename moves what is at rel to to in the same folder, where nothing may be.
-func (d *SpaceDir) Rename(rel, to string) error {
-	pfd, name, _, err := d.look(rel, false, nil)
-	if err != nil {
-		return err
-	}
-	defer unix.Close(pfd)
-	if err := renameFresh(pfd, name, pfd, baseOf(to)); err != nil {
-		return &os.PathError{Op: "rename", Path: rel, Err: err}
-	}
-	d.l.changed("rename", to)
-	return nil
 }
 
 // RemoveDir removes the folder rel when it is empty, and reports whether it did.
@@ -347,16 +330,3 @@ func (d *SpaceDir) RemoveDir(rel string) bool {
 
 // SyncDirs flushes the entries of every folder this handle changed since the last call (state.md §5.4, D-323).
 func (d *SpaceDir) SyncDirs() error { return d.l.syncDirs() }
-
-// renameFresh is renameNoReplace, also on a disk that has no such rename (exFAT, some network volumes): a look comes first
-// there.
-func renameFresh(fromfd int, from string, tofd int, to string) error {
-	err := renameNoReplace(fromfd, from, tofd, to)
-	if !errors.Is(err, unix.ENOTSUP) && !errors.Is(err, unix.EINVAL) {
-		return err
-	}
-	if st, serr := statAt(tofd, to); serr != nil || st.Kind != kindNone {
-		return cmp.Or(serr, error(unix.EEXIST))
-	}
-	return unix.Renameat(fromfd, from, tofd, to)
-}

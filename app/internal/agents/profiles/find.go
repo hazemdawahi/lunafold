@@ -152,6 +152,18 @@ func ProgramIn(home, kind, path string, spaces []string) (string, error) {
 	return s.program(kind)
 }
 
+// ShimIn is the .cmd that npm put in a folder of the PATH on a PC for the agent kind, "" for none. Nobody starts it (Program): the
+// package beside it says its version.
+func ShimIn(home, kind, path string, spaces []string) string {
+	s := NewScanner(path, func() []string { return spaces }, contract.SystemClock)
+	s.home = home
+	p, _ := contract.AgentProfileOf(kind)
+	if file := s.where(p); strings.EqualFold(filepath.Ext(file), ".cmd") {
+		return file
+	}
+	return ""
+}
+
 func (s *Scanner) program(kind string) (string, error) {
 	p, ok := contract.AgentProfileOf(kind)
 	if !ok {

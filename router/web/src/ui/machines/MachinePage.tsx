@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type ComponentType } from "react";
 import { D, type DeploymentStatus, type Device, type SessionSummary, type WarningCode } from "../../contract.ts";
 import { bigFilesApi } from "../../api/bigFiles.ts";
+import { isApiError } from "../../api/errors.ts";
 import { statusApi } from "../../api/routes.ts";
 import { escapeRemote, RemoteText } from "../../render/remoteText.tsx";
 import { addOf, useAdds } from "../../state/adds.ts";
@@ -80,7 +81,10 @@ const rename = (d: Device, name: string): Promise<boolean> =>
       patchDevice(d.deviceId, { name });
       return () => patchDevice(d.deviceId, { name: d.name });
     },
-    () => statusApi.renameDevice(d.deviceId, name),
+    () =>
+      statusApi.renameDevice(d.deviceId, name).catch((e: unknown) => {
+        throw isApiError(e, "already_exists") ? new Error("Another machine has this name.") : e;
+      }),
     "Not renamed.",
   );
 
@@ -396,7 +400,8 @@ export function MachinePage({ id, ours }: { id: string; ours?: MachineParts }) {
   const machines = useMachines();
   // While the owner removes it the page stays as it is until the list takes its place: the hub may say first that it is gone.
   const removing = useRef<Machine | null>(null);
-  const m = machines.find((x) => x.id === id || (id === SERVER_ID && x.server !== null)) ?? removing.current;
+  // The page of a server without a device goes on as that server's once it has one.
+  const m = machines.find((x) => x.id === id || (id === SERVER_ID && x.server !== null && x.server.deviceId === status?.machine.deviceId)) ?? removing.current;
   useRowPage(href(["machines", id]));
   useQuestions();
   if (status && !m) {

@@ -74,6 +74,7 @@ type Options struct {
 	SpaceFS func(path string) string
 
 	commands func(*Daemon) (starts.Host, startOptions) // tests: what newCommands gets
+	rights   func() (full bool, err error)             // tests: fullRights
 }
 
 // Daemon is one running laptop daemon.
@@ -90,10 +91,11 @@ type Daemon struct {
 	tools   *tools
 	list    *computerList // what the owner's next computer gets ready with
 	ready   *ready        // the projects and Homebrew's tools, on a computer that joined
-	jobs    *jobhost.Host // the kept commands (jobs.go); nil on Windows
+	jobs    *jobhost.Host // the kept commands (jobs.go); nil on a PC that takes no commands (takes.go)
 
-	data     node.BigFiles // nil: every file is an ordinary one
-	commands *commands     // of the owner's other computers (start.go); nil: none
+	data     node.BigFiles         // nil: every file is an ordinary one
+	commands *commands             // of the owner's other computers (start.go); nil: none
+	takesWhy *contract.DoctorCheck // why this PC takes no commands (takes.go); nil: it does
 
 	ports *portproc.Ports // the forwarded ports
 	logs  io.Writer       // the file of log, nil: a test's
@@ -219,18 +221,17 @@ func (d *Daemon) build() error {
 	}
 	caps = append(caps, contract.CapabilityAgentMode, contract.CapabilityOwnerYes, contract.CapabilityAgents, contract.CapabilityValues)
 	if contract.HostOS() != contract.OSWindows { // D-762, D-529
-		caps = append(caps, contract.CapabilityPower, contract.CapabilityForwards, contract.CapabilityData, contract.CapabilityDataRelay)
+		caps = append(caps, contract.CapabilityPower, contract.CapabilityForwards)
 	}
 	if o.BackgroundOnly { // stream.md §5.1
 		caps = slices.DeleteFunc(caps, func(c contract.Capability) bool {
 			return c == contract.CapabilityACP || c == contract.CapabilityAgentMode || c == contract.CapabilityOwnerYes || c == contract.CapabilityAgents
 		})
 	}
-	if d.jobs = d.newJobs(clock); d.jobs != nil {
-		caps = append(caps, contract.CapabilityJobs)
-	}
+	d.jobs = d.newJobs(clock)
 	d.commands = d.newCommands(d.jobs.ForStarts(), d.forStarts(), clock)
-	caps = d.commands.caps(caps)
+	take, why := d.takes()
+	caps, d.takesWhy = append(caps, take...), why
 	d.makeValues(clock)
 	d.back, d.tools = openBack(d, clock), newTools(d, clock)
 	d.list, d.ready = newComputerList(d, clock), newReady(d, clock)

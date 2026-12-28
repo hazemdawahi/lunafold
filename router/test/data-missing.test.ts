@@ -195,6 +195,39 @@ describe("what is only on a device without a path", () => {
       await settle();
       expect(ask(d, "box")).toEqual({ files: 1, bytes: GB, folder: "train/data", from: DEVICES.mac, why: "no_path" });
     }));
+
+  it("does not end one from a computer that no server can fetch from: nobody could repair that", () =>
+    inWorld(async (w) => {
+      const d = await world(w, {}, { mac: { reach: [], noReach: true } });
+      starts(w, "gpu");
+      say(d, "mac", file("train/checkpoints/last.pt", "c", 2 * GB));
+      await settle();
+      const elsewhere = { files: 1, bytes: 2 * GB, folder: "train/checkpoints", from: DEVICES.mac };
+      expect(ask(d, "gpu")).toEqual({ ...NOTHING, elsewhere });
+      // Another computer gets it through the router, and waits for it.
+      expect(ask(d, "air")).toEqual({ files: 1, bytes: 2 * GB, folder: "train/checkpoints", from: DEVICES.mac });
+      // One that asked too, and that a server could reach with a key.
+      w.rows.push({ ...w.rows[0]!, device: DEVICES.gpu, by: DEVICES.air });
+      say(d, "air", file("train/checkpoints/last.pt", "c", 2 * GB));
+      expect(ask(d, "gpu")).toEqual({ files: 1, bytes: 2 * GB, folder: "train/checkpoints", from: DEVICES.mac, why: "no_path" });
+    }));
+});
+
+describe("a file that the device cannot keep", () => {
+  it.each(["invalid_path", "case_conflict", "parent_not_dir"])("ends a start, and is named itself (%s)", (code) =>
+    inWorld(async (w) => {
+      const d = await world(w);
+      say(d, "mac", file("train/data/aux.bin", "a"));
+      await settle();
+      const { transfer } = w.take("data.transfer").find((o) => o.to === "air")!.msg as { transfer: { transferId: string } };
+      d.moved(DEVICES.air, { transferId: transfer.transferId, state: "failed", pieces: 0, bytes: 0, left: GB, code });
+      if (code === "invalid_path") w.device("mac").online = false; // what only sleeps says less
+      say(d, "mac", file("train/data/big.bin", "b", 9 * GB));
+      await settle();
+      const { againAt, ...said } = ask(d, "air");
+      expect(said).toEqual({ files: 2, bytes: 10 * GB, folder: "train/data/aux.bin", from: DEVICES.mac, why: "refused" });
+      expect(againAt === undefined).toBe(code === "invalid_path"); // one of two names that only case tells apart can go, and so can a link
+    }));
 });
 
 describe("the results of a start", () => {

@@ -8,7 +8,6 @@ import { newBootstrapToken } from "../lib/tokens.ts";
 import { platformOf } from "../platform/index.ts";
 import { hubHere, hubRefuses } from "./again.ts";
 import { laptopInfo, need, routerFor, wranglerFor } from "./common.ts";
-import { serverRemoved } from "./own-machine.ts";
 
 const refused = (e: unknown, code: string): e is ApiError => e instanceof ApiError && e.service === "router" && e.code === code;
 /** The Worker may answer with the previous secret for a moment after it changed. */
@@ -127,7 +126,8 @@ async function newSecret(ctx: Ctx): Promise<ReturnType<typeof newBootstrapToken>
 }
 
 /**
- * auth.md §6: a new bootstrap secret, `POST /v1/bootstrap {recover: true}`, and a new code for the server. `delete`
+ * auth.md §6: a new bootstrap secret and `POST /v1/bootstrap {recover: true}`. An own server gets its new code later in the
+ * same run, once setup knows which one it is (`ownMachine`). `delete`
  * (`--recover`): every passkey goes with it. `none`, without a word: only while nobody has one. Where somebody has, this
  * run goes on with that passkey if the hub still answers this computer's key, and stops if it does not (D-644).
  */
@@ -165,6 +165,7 @@ export async function recoverDeployment(ctx: Ctx, passkeys: "none" | "delete"): 
     return firstTokens(ctx);
   }
   applyBootstrap(ctx, res);
+  session.recovered = true;
   delete need(state.router, "router host").recovering;
   // The hub that was taken back keeps its workspace's name, whatever this computer's folder is called.
   if (passkeys === "delete" && state.folder !== undefined) state.folder.name = res.space.name;
@@ -183,15 +184,6 @@ export async function recoverDeployment(ctx: Ctx, passkeys: "none" | "delete"): 
       const dev = await withRetry(io.clock, () => client.createDevice(admin, { kind: "machine", name: machine.name }));
       session.machineToken = dev.token;
       need(state.bootstrap, "bootstrap").machineDeviceId = dev.device.deviceId;
-    }
-  } else if (machine.provider === "own") {
-    const devices = ctx.dryRun ? null : await withRetry(io.clock, () => client.listDevices(admin));
-    if (devices !== null && serverRemoved(ctx, devices)) {
-      const now = devices.find((d) => d.kind === "machine" && d.revokedAt === null);
-      if (now !== undefined) io.out.info(`To use ${now.name} again, remove it on your dashboard, then add it: \`npx lunafold add user@server\`.`);
-    } else {
-      const code = await withRetry(io.clock, () => client.createEnrollmentCode(admin, { kind: "machine", name: machine.name }));
-      session.enrollment = { code: code.code, expiresAt: code.expiresAt };
     }
   }
   await persist(ctx);

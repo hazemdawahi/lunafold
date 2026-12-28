@@ -1,5 +1,3 @@
-//go:build !windows
-
 package keeper
 
 import (
@@ -22,8 +20,9 @@ const (
 // (jobs.md §4 step 4).
 type bounded struct {
 	f     *os.File
-	size  int64 // when it was looked at last
-	freed int64 // where the newest part begins: what is between it and the first part was given back
+	size  int64  // when it was looked at last
+	freed int64  // where the newest part begins: what is between it and the first part was given back
+	last  []byte // the last lines of what was there when it was emptied
 }
 
 // keep looks at the output and gives its middle back when it has grown too long. It reports whether anything was written.
@@ -42,11 +41,37 @@ func (b *bounded) keep() bool {
 		if punch(b.f, contract.JobOutputHeadBytes, to-contract.JobOutputHeadBytes) == nil {
 			b.freed = to
 		} else { // a disk that frees no middle: the command goes on at the beginning
-			_ = b.f.Truncate(0)
+			b.last = lines(b.f.Name())
+			_ = empty(b.f)
 			b.freed, b.size = 0, 0
 		}
 	}
 	return size != was
+}
+
+// lines are the last whole lines of an output, at most 64 KB. It is read by its name: a handle that appends reads nothing on Windows.
+func lines(name string) []byte {
+	f, err := os.Open(name)
+	if err != nil {
+		return nil
+	}
+	defer f.Close()
+	for {
+		st, err := f.Stat()
+		if err != nil {
+			return nil
+		}
+		b := make([]byte, min(st.Size(), 64<<10))
+		n, _ := f.ReadAt(b, st.Size()-int64(len(b)))
+		if now, err := f.Stat(); err == nil && now.Size() > st.Size() && now.Size() < 4*contract.JobOutputMaxBytes {
+			continue // the command wrote more meanwhile
+		}
+		b = b[:n]
+		if at := bytes.IndexByte(b, '\n'); int64(n) < st.Size() && at >= 0 {
+			b = b[at+1:]
+		}
+		return b
+	}
 }
 
 // shower copies a job's output to the agent, at most contract.JobOutputMaxBytes of it.

@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"maps"
-	"math/rand/v2"
 	"net"
 	"os"
 	"os/exec"
@@ -128,14 +127,6 @@ func (s *scene) holds(d *device, path string, version int64) func() bool {
 }
 
 // noise is a text of its own for each seed, which no disk makes smaller.
-func noise(seed uint64, size int) string {
-	r, b := rand.New(rand.NewPCG(seed, 3)), make([]byte, size)
-	for i := range b {
-		b[i] = byte(r.Uint32())
-	}
-	return string(b)
-}
-
 func blocks(t *testing.T, name string) int64 {
 	t.Helper()
 	var st syscall.Stat_t
@@ -316,7 +307,28 @@ func TestAnOlderStateOfTheRouter(t *testing.T) {
 	}
 }
 
-// An input folder is of use only as a whole: a pack of small files and three big ones appear on the server at once.
+// The router has a version of the laptop's file that is not there: the word of it was on its way when a step moved that file aside, and
+// the step ended half way. The laptop says what it has once it is asked for that version, so nobody waits until its next connection.
+func TestTheRouterThinksThatItIsHere(t *testing.T) {
+	s := newScene(t)
+	settled := func() bool { return s.settled(s.mac, s.gpu) == "" }
+	s.mac.write("data/a.bin", "the first\n")
+	s.start()
+	s.until("the server has it", func() bool { return s.holds(s.gpu, "data/a.bin", 1)() && settled() })
+	size, files := int64(10), int64(1)
+	if _, err := s.hub.Hub.Say(macID, contract.DeviceLaptop, contract.DataChange{SpaceID: spaceID, Path: "data/a.bin", Kind: contract.DataFileSet,
+		Op: contract.DataPut, Base: 1, ManifestID: contract.SHA256Hex([]byte("of no file")), Size: &size, Files: &files}); err != nil {
+		t.Fatal(err)
+	}
+	s.until("all have one version again", func() bool {
+		set, _ := s.hub.Hub.Get(spaceID, "data/a.bin")
+		return set.Version == 3 && settled()
+	})
+	if s.mac.read("data/a.bin") != "the first\n" || s.gpu.read("data/a.bin") != "the first\n" {
+		t.Errorf("another file took its place: %q on the laptop, %q on the server", s.mac.texts(), s.gpu.texts())
+	}
+}
+
 // A server with a new container has none of its copies. What a program writes there before the router heard of that is a file of
 // its own (data.md §4.3), and nobody loses the one that he put there.
 func TestAServerIsMadeAnew(t *testing.T) {
@@ -346,6 +358,31 @@ func TestAServerIsMadeAnew(t *testing.T) {
 	}
 }
 
+// A person puts the workspace's folder back from a backup while the program runs. The router counts today's version as here, and it is
+// not any more: it comes again, and the older file stays beside it.
+func TestAFolderFromABackup(t *testing.T) {
+	s := newScene(t)
+	settled := func() bool { return s.settled(s.mac, s.gpu) == "" }
+	s.mac.write("data/a.bin", "of the backup\n")
+	s.start()
+	s.until("the server has it", func() bool { return s.holds(s.gpu, "data/a.bin", 1)() && settled() })
+	s.mac.write("data/a.bin", "of today\n")
+	s.mac.loop.Changed(spaceID, nil)
+	s.until("the server has today's", func() bool { return s.holds(s.gpu, "data/a.bin", 2)() && settled() })
+
+	if err := errors.Join(os.Rename(s.mac.path(""), s.mac.dir+"/old"), os.MkdirAll(s.mac.path(""), 0o755)); err != nil {
+		t.Fatal(err)
+	}
+	s.mac.write(".gitignore", "data/\nruns/\n")
+	s.mac.write("data/a.bin", "of the backup\n")
+	s.mac.loop.Changed(spaceID, nil)
+	s.until("today's is here again", func() bool { return s.mac.read("data/a.bin") == "of today\n" && settled() })
+	if !slices.Contains(slices.Collect(maps.Values(s.mac.texts())), "of the backup\n") {
+		t.Errorf("the file from the backup is gone: %q", s.mac.texts())
+	}
+}
+
+// An input folder is of use only as a whole: a pack of small files and three big ones appear on the server at once.
 func TestAnInputFolderAppearsAtOnce(t *testing.T) {
 	s := newScene(t)
 	s.pack = 3
@@ -391,6 +428,52 @@ func TestAnInputFolderAppearsAtOnce(t *testing.T) {
 	<-watched
 	if want, got := s.mac.texts(), s.gpu.texts(); len(want) != 8 || fmt.Sprint(want) != fmt.Sprint(got) {
 		t.Errorf("the server has %d files, and the laptop %d", len(got), len(want))
+	}
+}
+
+// The files of a folder wait on the server for a program that has an older one open, and the laptop deletes one of them meanwhile:
+// the other comes when the program ended.
+func TestAFolderThatWaitsBecomesAnotherOne(t *testing.T) {
+	s := newScene(t)
+	s.mac.write("data/a.txt", "the first a\n")
+	s.start()
+	s.until("the server has the first", s.holds(s.gpu, "data/a.txt", 1))
+	s.gpu.mu.Lock()
+	s.gpu.open = []contract.DataOpen{{Path: s.gpu.path("data/a.txt")}}
+	s.gpu.mu.Unlock()
+	if err := errors.Join(os.Mkdir(s.mac.path("runs"), 0o755), os.Rename(s.mac.path("data/a.txt"), s.mac.path("runs/a.txt"))); err != nil {
+		t.Fatal(err)
+	}
+	s.mac.loop.Changed(spaceID, nil)
+	s.until("the router knows of the move", s.holds(s.mac, "runs/a.txt", 2))
+	s.mac.write("data/a.txt", "the second a\n")
+	s.mac.write("data/b.txt", "b\n")
+	s.mac.loop.Changed(spaceID, nil)
+	s.until("the folder waits on the server", func() bool {
+		s.gpu.loop.mu.Lock()
+		defer s.gpu.loop.mu.Unlock()
+		n := 0
+		for _, j := range s.gpu.loop.jobs {
+			if f := j.together(); f != nil && f.Count == 2 && j.move.state == contract.DataLater {
+				n++
+			}
+		}
+		return n == 2
+	})
+	if err := os.Remove(s.mac.path("data/b.txt")); err != nil {
+		t.Fatal(err)
+	}
+	s.mac.loop.Changed(spaceID, nil)
+	s.until("the router knows of the delete", func() bool {
+		set, _ := s.hub.Hub.Get(spaceID, "data/b.txt")
+		return set.DeletedAt != nil
+	})
+	s.gpu.mu.Lock()
+	s.gpu.open = nil
+	s.gpu.mu.Unlock()
+	s.until("the server has all that the laptop has", func() bool { return s.settled(s.mac, s.gpu) == "" })
+	if want, got := s.mac.texts(), s.gpu.texts(); len(want) != 2 || !maps.Equal(want, got) {
+		t.Errorf("the server has %q, and the laptop %q", got, want)
 	}
 }
 

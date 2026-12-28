@@ -27,6 +27,7 @@ import {
   type Entry,
   type GuardConfirmation,
   type Lock,
+  type MachineStatus,
   type Project,
   type SessionDetail,
   type SessionRequest,
@@ -109,6 +110,8 @@ export interface State {
   webSessions: Map<string, WebSessionRec>;
   ceremonies: Map<string, Ceremony>;
   status: DeploymentStatus;
+  /** The owner's servers beside `status.machine` (mock/adds.ts). */
+  moreServers?: MachineStatus[];
   modeChangedAt: number;
   devices: Device[];
   guards: GuardConfirmation[];

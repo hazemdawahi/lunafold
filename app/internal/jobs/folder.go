@@ -113,7 +113,7 @@ func Create(jobs string, rec contract.JobRecord) (*Folder, error) {
 	if !contract.IsJobID(rec.JobID) {
 		return nil, fmt.Errorf("no job id: %q", rec.JobID)
 	}
-	if err := os.MkdirAll(filepath.Join(jobs, openName), 0o700); err != nil {
+	if err := errors.Join(privateDir(jobs), os.MkdirAll(filepath.Join(jobs, openName), 0o700)); err != nil {
 		return nil, err
 	}
 	if err := os.Mkdir(filepath.Join(jobs, newPrefix+rec.JobID), 0o700); err != nil {
@@ -141,6 +141,9 @@ func (f *Folder) fill(rec contract.JobRecord) error {
 		return err
 	}
 	out.Close()
+	if !follows {
+		return nil
+	}
 	l, err := f.dir.create(followName)
 	if err != nil {
 		return err
@@ -163,16 +166,16 @@ func (f *Folder) Hold() error {
 	if err := lockRecord(l); err != nil {
 		return err
 	}
-	f.takeRoom()
 	open, err := os.OpenFile(filepath.Join(f.jobs, openName, f.ID), os.O_CREATE|os.O_WRONLY|os.O_EXCL, 0o600)
 	if err != nil {
 		return err
 	}
 	open.Close()
-	if err := os.Rename(f.path(), filepath.Join(f.jobs, f.ID)); err != nil {
-		return err
+	if err := f.dir.move(f.path(), filepath.Join(f.jobs, f.ID)); err != nil {
+		return errors.Join(err, f.unlist())
 	}
 	f.name = f.ID
+	f.takeRoom() // now: it stays open, and Windows gives no folder another name while a file in it is open
 	return nil
 }
 
@@ -239,7 +242,10 @@ func (f *Folder) intoRoom(e contract.JobEnd) error {
 	if err = errors.Join(f.room.Truncate(int64(len(b))), f.room.Sync()); err != nil {
 		return err
 	}
-	return errors.Join(f.dir.rename(roomName, endName), f.dir.sync())
+	if err = errors.Join(f.dir.rename(roomName, endName), f.dir.sync()); err == nil {
+		f.room.Close() // now others can take the folder away, on Windows too
+	}
+	return err
 }
 
 // Guard sees to it that others find the job and can end it for as long as it runs: with rm, mv or ln a command can take its
@@ -279,8 +285,9 @@ func (f *Folder) lockAnew() error {
 
 // Remove takes the folder away: by a rename first, so that whoever looks finds no job, then what is in it.
 func (f *Folder) Remove() error {
+	f.room.Close() // Windows moves no folder in which a file is open; nil is no harm
 	old := filepath.Join(f.jobs, oldPrefix+f.ID)
-	if err := os.Rename(f.path(), old); err != nil {
+	if err := f.dir.move(f.path(), old); err != nil {
 		return err
 	}
 	return errors.Join(f.unlist(), os.RemoveAll(old))
@@ -310,15 +317,16 @@ func (f *Folder) Stop(by contract.JobStopper, grace time.Duration) error {
 	}
 	keeper, err := os.FindProcess(pid) // on Linux a pidfd, which stays with this process whoever gets its number next
 	if err != nil {
+		if _, held, lookErr := f.Keeper(); lookErr == nil && !held { // Windows finds none that has ended meanwhile
+			return nil
+		}
 		return err
 	}
 	defer keeper.Release()
 	if again, held, err := f.Keeper(); err != nil || !held || again != pid {
 		return err // it ended meanwhile, and nobody takes a job over
 	}
-	// On a full disk the job ends all the same, within the time that its keeper gives it then.
-	_ = f.NoteStop(by, grace)
-	if err := signalStop(keeper, by); !errors.Is(err, os.ErrProcessDone) {
+	if err := signalStop(keeper, by, f.NoteStop(by, grace)); !errors.Is(err, os.ErrProcessDone) {
 		return err
 	}
 	return nil

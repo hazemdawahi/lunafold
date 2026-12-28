@@ -314,6 +314,24 @@ describe("where the table is not enough", () => {
       expect(hold(r, "mac", [{ path: "a", version: 3, word: "m1" }])).toBeNull();
     }));
 
+  it("a device has an older version than the hub thought: that one counts, and is the next one when nobody has a newer one", () =>
+    inWorld((w) => {
+      const r = new DataRecords(w);
+      const says = () => {
+        w.t += 1000;
+        return hold(r, "mac", [{ path: "a", version: 1, word: "m1" }]);
+      };
+      one(r, "mac", put("a", 0, "m1"));
+      one(r, "mac", put("a", 1, "m2"));
+      placed(r, "gpu", "a");
+      expect(says()).toEqual([]);
+      expect(holders(r, "a")).toEqual({ mac: 1, gpu: 2 });
+      leaves(w, r, "gpu");
+      expect(says()).toEqual(["a"]);
+      expect(one(r, "mac", put("a", 1, "m1")).set?.version).toBe(3);
+      expect(now(r, "a")).toEqual({ version: 3, word: "m1", deleted: false, held: { mac: 3 } });
+    }));
+
   it.each(["a list", "a late word"])("a delete that counted because nobody was known to have a copy takes no copy that turns up: %s", (how) =>
     inWorld((w) => {
       const r = new DataRecords(w);

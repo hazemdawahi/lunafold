@@ -127,12 +127,13 @@ export function ConnectSheet({ kinds, line: offersLine, machines, onClose }: { k
   };
   const asks = adds.find(asksOwner);
   const ready = adds.filter(getsReady);
-  // Once a server is let in, the way to add another stays away, unless it stops on its way. A computer can come in all the
-  // time.
+  // Once a server is let in here, the way to add another stays away, unless it stops on its way: the sheet is about this one,
+  // and opens for the next. A computer can come in all the time.
+  const before = useRef(new Set(ready.map((a) => a.addId)));
   const letIn = useRef(false);
-  letIn.current = ready.some((a) => a.via === "line") || (letIn.current && !adds.some(stoppedOnItsWay));
+  letIn.current = ready.some((a) => a.via === "line" && !before.current.has(a.addId)) || (letIn.current && !adds.some(stoppedOnItsWay));
   const ways = letIn.current ? kinds.filter((kind) => kind !== "server") : kinds;
-  // What the sheet is about only grows. A server on its way takes the hub's one place, and the title stays as it is.
+  // What the sheet is about only grows. A server on its way can be the last that the hub takes, and the title stays as it is.
   const about = useRef(new Set<Connectable>());
   for (const kind of kinds) about.current.add(kind);
   if (adds.length > 0) for (const kind of ["computer", "server"] as const) about.current.add(kind);

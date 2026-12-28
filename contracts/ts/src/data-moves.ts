@@ -108,6 +108,8 @@ export interface DataReport {
   paused?: SpaceId[];
   /** All that this process knows: one that it took and that is not here has ended. */
   transfers: DataTransferId[];
+  /** No server can fetch from this computer, whatever its owner does (a Windows PC). */
+  noReach?: true;
 }
 
 export type DataMoveState = "moving" | "whole" | "placed" | "failed" | "later";
@@ -193,7 +195,7 @@ export function dataFolderIn(root: RelPathOrRoot, set: { path: RelPath; kind: Da
 // -- for the page (data-moves.md §7, §8) ----------------------------------------------------------------------------
 
 /** What a file that somebody wants waits for (data-moves.md §5.4). */
-export type DataWhy = "asleep" | "no_path" | "no_room" | "in_use" | "costly" | "paced" | "month_limit" | "paused" | "day";
+export type DataWhy = "asleep" | "no_path" | "no_room" | "in_use" | "costly" | "paced" | "month_limit" | "paused" | "day" | "refused";
 /** A device that wants a file and does not have its current version. */
 export type DataComing = {
   to: DeviceId;
@@ -329,7 +331,7 @@ export interface DataMissing {
   files: number;
   /** What is still to come of them. */
   bytes: Bytes;
-  /** The input or results folder, or the file itself. */
+  /** The input or results folder, or the file itself; with `refused` always the file itself, or its pack. */
   folder?: RelPath;
   from?: DeviceId;
   /** Absent while it moves or waits for its turn. */

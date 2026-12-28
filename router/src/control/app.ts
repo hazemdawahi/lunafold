@@ -65,7 +65,7 @@ import { pushRoutes } from "./notify/routes.ts";
 import { ownerProof, yesStatus } from "./owner-yes.ts";
 import { providerFor } from "./provider.ts";
 import { RateLimiter } from "./ratelimit.ts";
-import { machineStatusOf, ownServers, powerHost } from "./power/host.ts";
+import { isOwnServer, machineStatusOf, ownServers, powerHost, takesServers } from "./power/host.ts";
 import { Orders } from "./power/orders.ts";
 import { powerRoutes } from "./power/routes.ts";
 import { authRoutes, passkeys } from "./routes-auth.ts";
@@ -138,7 +138,7 @@ export class App implements SessionsHost, MachineHost, NotifyHost {
   private readonly routes: Route[];
   private readonly commitEnv: CommitEnv;
   private statusDirty = false;
-  /** Something of a server's stop or start changed; `powerShown` is what the pages saw last of it. */
+  /** Something of a server's stop or start changed; `powerShown` is what the pages saw last of it, for every own server. */
   private powerDirty = false;
   private powerShown: string | undefined;
   /** What a pick of each server did when the sessions were looked at last (`Orders.pick`). */
@@ -201,7 +201,7 @@ export class App implements SessionsHost, MachineHost, NotifyHost {
     this.orders = new Orders(powerHost(this));
     this.joins = new Joins(this);
     this.adds = new Adds(this.db, this.devices, this.rate, {
-      takes: () => ["own", "none"].includes(this.env.LUNAFOLD_MACHINE_PROVIDER),
+      takes: () => takesServers(this),
       line: (code) => {
         const { LUNAFOLD_ORIGIN: hub, LUNAFOLD_INSTALL_SHA256: sha256, LUNAFOLD_MACHINE_IMAGE: image } = this.env;
         return pastedLine({ version: this.version, sha256, hub, image, code });
@@ -513,13 +513,15 @@ export class App implements SessionsHost, MachineHost, NotifyHost {
     return this.devices.machine();
   }
 
-  runnerOnline(at: number): boolean {
-    const m = this.devices.machine();
+  servers(): StoredDevice[] {
+    return ownServers(this);
+  }
+
+  runnerOnline(at: number, m = this.devices.machine()): boolean {
     return m !== null && this.hub.online(m.deviceId, m.closedAt, at);
   }
 
-  runnerSeen(at: number): boolean {
-    const m = this.devices.machine();
+  runnerSeen(at: number, m = this.devices.machine()): boolean {
     return m !== null && this.hub.online(m.deviceId, null, at);
   }
 
@@ -560,9 +562,25 @@ export class App implements SessionsHost, MachineHost, NotifyHost {
     });
   }
 
-  setupSlow(at: number): void {
-    if (this.warnings.has("machine_setup_slow", at)) return;
-    this.warnings.raise("machine_setup_slow", "The cloud machine is still setting up; sessions start on it before its set-up has ended", null, at, { key: "machine_setup_slow" });
+  setupSlow(at: number, server?: StoredDevice): void {
+    const key = setupSlowKey(server);
+    if (this.warnings.has("machine_setup_slow", at, key)) return;
+    const [message, details] =
+      server === undefined
+        ? ["The cloud machine is still setting up; sessions start on it before its set-up has ended", null]
+        : [`${server.name} is still setting up, after more than ${DEFAULTS.machineSetupTimeoutMs / 60_000} minutes`, { deviceId: server.deviceId, name: server.name }];
+    this.warnings.raise("machine_setup_slow", message, details, at, { key });
+  }
+
+  /**
+   * The runner of `d` said hello, or that its set-up ended (modes.md §8): the warning about that set-up goes, and no other
+   * (D-619). False for a copy of a provider's machine, whose set-up nobody waits for.
+   */
+  setupHeard(d: StoredDevice): boolean {
+    const own = isOwnServer(this, d.deviceId);
+    if (!own && this.devices.machine()?.deviceId !== d.deviceId) return false;
+    this.warnings.clear("machine_setup_slow", setupSlowKey(own ? d : undefined));
+    return true;
   }
 
   /** An asynchronous provider result arrived: re-evaluate sessions, notify viewers, reschedule. */
@@ -979,6 +997,7 @@ export class App implements SessionsHost, MachineHost, NotifyHost {
       else if (d.state === "error") counts.error += 1;
     }
     const adds = this.adds.list(at);
+    const servers = ownServers(this);
     const warnings: Warning[] = [...this.warnings.list(at)];
     for (const d of this.devices.active()) {
       // Its texts name files, also such that are only there: another device hears no more than the code.
@@ -1001,6 +1020,7 @@ export class App implements SessionsHost, MachineHost, NotifyHost {
       caps: this.caps,
       devices: this.devices.active().map((d) => this.deviceView(d, names)),
       machine: this.machine.view(at),
+      ...(servers.length === 0 ? {} : { machines: servers.map((d) => this.machine.view(at, d)) }),
       spaces: this.files.spaces(),
       sync: { namespaces: this.files.namespaces().map((n) => ({ namespace: n.id, headSeq: n.head_seq, trackedFiles: n.tracked_files, totalBytes: n.total_bytes })) },
       guards: this.data.desk.guards(this.guards.list("pending", at)),
@@ -1279,6 +1299,11 @@ export class App implements SessionsHost, MachineHost, NotifyHost {
     this.picks = picks;
   }
 
+  /** The stop and the start of every own server, as `machines` shows them. */
+  private powerNow(): string {
+    return JSON.stringify(ownServers(this).map((d) => [d.deviceId, this.orders.view(d.deviceId)]));
+  }
+
   private flush(at: number): void {
     // First, because what follows writes rows and can fail: at its share of the free day forwarding stops, whatever else does.
     if (this.day.pausedUntil(at) !== null) this.tunnels.closeAll(4429, "rate_limited");
@@ -1298,14 +1323,14 @@ export class App implements SessionsHost, MachineHost, NotifyHost {
     if (this.projects.takeAdded()) tellValuesChanged(this, (d) => d.kind === "laptop"); // values.md §4.3
     if (this.sessions.flush(at)) this.statusDirty = true;
     // A step that no page shows is no news.
-    if (this.powerDirty && this.hub.hasViewers("status") && JSON.stringify(this.machine.view(at).power) !== this.powerShown) this.statusDirty = true;
+    if (this.powerDirty && this.hub.hasViewers("status") && this.powerNow() !== this.powerShown) this.statusDirty = true;
     this.powerDirty = false;
     if (this.forwards.push(at)) this.statusDirty = true;
     if (this.statusDirty) {
       this.statusDirty = false;
       if (this.hub.hasViewers("status")) {
         const status = this.status(at, true);
-        this.powerShown = JSON.stringify(status.machine.power);
+        this.powerShown = this.powerNow();
         this.hub.toViewers("status", { type: "status.changed", status });
       }
     }
@@ -1341,6 +1366,9 @@ export class App implements SessionsHost, MachineHost, NotifyHost {
     }
   }
 }
+
+/** Each own server has a warning of its own; a provider's machine is the only one (D-619). */
+const setupSlowKey = (server?: StoredDevice): string => (server === undefined ? "machine_setup_slow" : `machine_setup_slow:${server.deviceId}`);
 
 /** Whether `p` ends within `ms`; its failure is thrown. */
 async function endsWithin(p: Promise<unknown>, ms: number): Promise<boolean> {

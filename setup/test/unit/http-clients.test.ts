@@ -334,14 +334,6 @@ describe("router client", () => {
     expect(await bad.version("lfa_x")).toBeNull();
   });
 
-  it("the machine as the router sees it goes with the admin token and is shape-checked (D-339)", async () => {
-    const f = fakeFetch(() => ({ json: { provider: "own", state: "offline", deviceId: "dev_1", alwaysOn: true } }));
-    expect(await routerClient(f.fetchFn, "https://r", UA).machine("lfa_x")).toMatchObject({ provider: "own", state: "offline" });
-    expect(f.calls.at(-1)).toMatchObject({ method: "GET", url: "https://r/v1/machine", headers: { authorization: "Bearer lfa_x" } });
-    const bad = routerClient(fakeFetch(() => ({ json: { state: 3 } })).fetchFn, "https://r", UA);
-    await expect(bad.machine("lfa_x")).rejects.toMatchObject({ code: "invalid_response" });
-  });
-
   it("health is false on any failure", async () => {
     expect(await routerClient(fakeFetch(() => ({ json: { ok: true } })).fetchFn, "https://r", UA).health()).toBe(true);
     expect(await routerClient(fakeFetch(() => new TypeError("dns")).fetchFn, "https://r", UA).health()).toBe(false);
@@ -358,13 +350,14 @@ describe("router client", () => {
     await expect(routerClient(f.fetchFn, "https://r", UA).clock()).rejects.toMatchObject({ status: 503, code: error.code, details: error.details, retryable: true });
   });
 
-  it("codes are shape-checked", async () => {
-    const f = fakeFetch((c) => {
-      if (c.url.includes("/v1/setup-codes")) return { json: { code: "abc", url: "https://r/#setup=abc" } };
-      return { json: { code: `${TOKEN_PREFIXES.enrollmentCode}x`, expiresAt: 5 } };
-    });
-    const r = routerClient(f.fetchFn, "https://r", UA);
-    await expect(r.createSetupCode("lfa_x")).rejects.toMatchObject({ code: "invalid_response" });
-    expect(await r.createEnrollmentCode("lfa_x", {} as never)).toEqual({ code: `${TOKEN_PREFIXES.enrollmentCode}x`, expiresAt: 5 });
+  it("codes are shape-checked, and a server's code tells whose it is", async () => {
+    // An older hub does not say it.
+    for (const whose of [{}, { deviceId: "dev_1" }]) {
+      const answer = { code: `${TOKEN_PREFIXES.enrollmentCode}x`, expiresAt: 5, ...whose };
+      const f = fakeFetch((c) => ({ json: c.url.includes("/v1/setup-codes") ? { code: "abc", url: "https://r/#setup=abc" } : answer }));
+      const r = routerClient(f.fetchFn, "https://r", UA);
+      await expect(r.createSetupCode("lfa_x")).rejects.toMatchObject({ code: "invalid_response" });
+      expect(await r.createEnrollmentCode("lfa_x", {} as never)).toEqual(answer);
+    }
   });
 });

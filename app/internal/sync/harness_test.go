@@ -398,10 +398,14 @@ type deviceConfig struct {
 	windows       bool                 // Options.windows
 	root          string               // the space's folder ("": one of the test's)
 	onStatus      func(ns string)      // SyncDeps.OnStatus
+	data          contract.SyncData    // SyncDeps.Data
 }
 
 // onWindowsDisk gives the device the rules of a Windows PC's disk (D-423, D-425).
 func onWindowsDisk() deviceOption { return func(c *deviceConfig) { c.windows = true } }
+
+// WindowsDisk is onWindowsDisk for the tests from outside of this package.
+func WindowsDisk(o *Options) { o.windows = true }
 
 // withBatch gives the device a storage with the batch read; without it a device keeps one GetBlob
 // per file, as the plain fake does.
@@ -588,6 +592,7 @@ func (d *device) begin() {
 		Owner:    d.cfg.owner,
 		Leases:   d.cfg.leases,
 		Rules:    d.cfg.rules,
+		Data:     d.cfg.data,
 		OnStatus: d.cfg.onStatus,
 		Settings: func() contract.Settings { return d.cfg.settings },
 		Spaces: func() []contract.LocalSpace { // read by refreshRules

@@ -65,15 +65,6 @@ describe("lunafold CLI calls", () => {
     });
     await expect(bad.hooksInstall("/b")).rejects.toMatchObject({ code: "hooks_failed" });
   });
-  it("machine status: the router's MachineStatus through the CLI, null when it cannot be read (D-339)", async () => {
-    const { exec, ran } = fakeExec(() => ({ stdout: '{"provider":"own","state":"ready","deviceId":"dev_x"}\n' }));
-    expect(await lunafoldCli(exec).machineStatus("/b/lunafold")).toMatchObject({ provider: "own", state: "ready" });
-    // Bounded: setup asks in a loop that must end (a CLI that hangs on a dead route ends after setupHttpTimeoutMs).
-    expect(ran[0]).toMatchObject({ cmd: "/b/lunafold", args: ["machine", "status", "--json"], opts: { timeoutMs: DEFAULTS.setupHttpTimeoutMs } });
-    expect(await lunafoldCli(fakeExec(() => ({ code: 1, stderr: "router unreachable" })).exec).machineStatus("/b")).toBeNull();
-    expect(await lunafoldCli(fakeExec(() => ({ code: 143, timedOut: true })).exec).machineStatus("/b")).toBeNull();
-    expect(await lunafoldCli(fakeExec(() => ({ stdout: "cloud machine: ready" })).exec).machineStatus("/b")).toBeNull();
-  });
   it("agent login: on the owner's terminal, never captured; signed in is exit 0 (agents.md §3.10)", async () => {
     const { exec, ran } = fakeExec();
     for (const ifNeeded of [false, true]) expect(await lunafoldCli(exec).agentLogin("/b/lunafold", "me@box", ifNeeded)).toBe(true);
@@ -91,24 +82,25 @@ describe("lunafold CLI calls", () => {
   });
   it("data-link: the script goes in over stdin, one word says why there is no way, and an older program has none (data-moves.md §10)", async () => {
     const server = { host: "me@box", deviceId: "dev_1" };
+    const two = { host: "sam@build-box", deviceId: "dev_2" };
     const { exec, ran } = fakeExec(({ args }) => ({ stdout: args[1] === "connect" ? '{"ok":true}\n' : '{"left":[{"host":"box","line":"lunafold-data:dev_2"}]}\n' }));
     const cli = lunafoldCli(exec);
     expect(await cli.openDataWay("/b/lunafold", "# script", server)).toBe("");
-    expect(await cli.closeDataWays("/b/lunafold", "# script", server)).toEqual([{ host: "box", line: "lunafold-data:dev_2" }]);
-    expect(await cli.closeDataWays("/b/lunafold", "# script")).toHaveLength(1);
+    expect(await cli.closeDataWays("/b/lunafold", "# script", [server, two])).toEqual([{ host: "box", line: "lunafold-data:dev_2" }]);
+    expect(await cli.closeDataWays("/b/lunafold", "# script", [])).toHaveLength(1);
     const to = ["--ssh", "me@box", "--machine", "dev_1"];
-    expect(ran.map((r) => r.args)).toEqual([["data-link", "connect", ...to], ["data-link", "disconnect", ...to], ["data-link", "disconnect"]]);
+    expect(ran.map((r) => r.args)).toEqual([["data-link", "connect", ...to], ["data-link", "disconnect", ...to, "--ssh", "sam@build-box", "--machine", "dev_2"], ["data-link", "disconnect"]]);
     for (const { opts } of ran) expect(opts).toEqual({ stdin: "# script", timeoutMs: expect.any(Number) });
     const answers = async (end: Partial<ExecResult>) => {
       const other = lunafoldCli(fakeExec(() => end).exec);
-      return [await other.openDataWay("/b", "", server), await other.closeDataWays("/b", "")];
+      return [await other.openDataWay("/b", "", server), await other.closeDataWays("/b", "", [])];
     };
     expect(await answers({ stdout: '{"ok":false,"reason":"jump"}' })).toEqual(["jump", null]);
     for (const end of [{ code: 2, stderr: 'unknown command "data-link"' }, { code: 143, timedOut: true }, { stdout: "" }, { stdout: "null" }]) {
       expect(await answers(end)).toEqual(["failed", null]);
     }
     const broken = lunafoldCli({ ...exec, run: () => Promise.reject(new Error("ENOENT")) });
-    expect([await broken.openDataWay("/b", "", server), await broken.closeDataWays("/b", "")]).toEqual(["failed", null]);
+    expect([await broken.openDataWay("/b", "", server), await broken.closeDataWays("/b", "", [])]).toEqual(["failed", null]);
   });
 });
 

@@ -4,8 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -186,6 +188,54 @@ func TestMachinesStates(t *testing.T) {
 		d := testDevice("dev_1", "box", contract.DeviceMachine, 1)
 		d.Presence = presence
 		wantText(t, string(presence), machinesTable(machineRows(statusOf(t, []contract.Device{d}, contract.MachineStatus{}), nil, ""), 0), "box  "+want+"\n")
+	}
+}
+
+// Three servers, each with its own state, wherever it stands in the hub's list; one that never said hello is there too.
+func TestMachinesOfSeveralServers(t *testing.T) {
+	var devices []contract.Device
+	status := contract.DeploymentStatus{}
+	for i, s := range []struct {
+		name  string
+		state contract.MachineState
+	}{{"gpu-box", contract.MachineReady}, {"build-box", contract.MachineStopped}, {"new\x1b[2J\u202ebox", contract.MachineOffline}} {
+		d := testDevice(fmt.Sprintf("dev_%d", i), s.name, contract.DeviceMachine, int64(i+1))
+		// The connection says less than the power: it is gone while a server starts, and stays a moment while it goes off.
+		d.Presence = contract.PresenceSleeping
+		if i == 2 {
+			d.LastSeenAt = nil
+		}
+		devices = append(devices, d)
+		status.Machines = append(status.Machines, contract.MachineStatus{Provider: "own", State: s.state, DeviceID: &d.DeviceID})
+	}
+	status.Devices, status.Machine = devices, status.Machines[1]
+	wantText(t, "three servers", machinesOut(t, hubSaying(t, status, map[string]any{"": contract.SessionsPage{}})), "gpu-box      Online\nbuild-box    Off\nnew [2J box  Offline\n")
+
+	// Each word of the hub for each of the three, and the two others keep theirs.
+	for state, want := range map[contract.MachineState]string{contract.MachineReady: "online", contract.MachineStarting: "starting", contract.MachineDraining: "stopping",
+		contract.MachineStopping: "stopping", contract.MachineStopped: "off", contract.MachineFailed: "failed", contract.MachineOffline: "offline"} {
+		for i := range status.Machines {
+			now := status
+			now.Machines = slices.Clone(status.Machines)
+			now.Machines[i].State = state
+			raw, err := json.Marshal(now)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var read machinesStatus
+			if err := json.Unmarshal(raw, &read); err != nil {
+				t.Fatal(err)
+			}
+			wants := []string{"online", "off", "offline"}
+			wants[i] = want
+			var got []string
+			for _, r := range machineRows(read, nil, "") {
+				got = append(got, r.State)
+			}
+			if !slices.Equal(got, wants) {
+				t.Errorf("%s of server %d: %v, want %v", state, i, got, wants)
+			}
+		}
 	}
 }
 

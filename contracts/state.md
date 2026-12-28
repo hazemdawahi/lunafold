@@ -422,11 +422,13 @@ there as the device knew it, and `seenSeq` the device's feed position, as in a f
   says so here, too: a clone in the place of a deleted folder can get the inodes of the folders in that one.
 - **Another folder in its place.** A folder that is another one than the device recorded at its place is written again,
   with the `version` of its entry, also when it has no `movedFrom`: when it holds a `.git`, when the one before is
-  somewhere else in the space now, or when a look at the whole space found that one nowhere and no repository is around.
-  It can hold the very bytes of the one before (two `git init` write the same), which no device sends twice. By its
-  entry the router looks at what is there, and knows that what left the place is not around it (§17.2, §17.4). Inside a
-  repository a folder that replaces a deleted one is not written again (a build does that all day), nor is one that the
-  device itself made for what other devices wrote in it.
+  somewhere else in the space now, or when a look at the whole space found that one nowhere and no repository is
+  around. So is the `.git` folder itself, when another one is in its place that lacks objects of the one before. On
+  Linux the device compares for these two also when they were made, since the new one often gets the inode of the
+  deleted one (D-1171). It can hold the very bytes of the one before (two `git init` write the same), which no device
+  sends twice. By its entry the router looks at what is there, and knows that what left the place is not around it
+  (§17.2, §17.4). Inside a repository a folder that replaces a deleted one is not written again (a build does that all
+  day), nor is one that the device itself made for what other devices wrote in it.
 - **In one commit,** ahead of the other changes, as far as `commitMaxChanges` allows, with the new folders above them:
   the router reads every `movedFrom` against the places before that commit. So two folders that swap names, and a new
   version that takes the old one's place, are told apart. When one commit does not hold everything, these `mkdir`s have
@@ -916,8 +918,8 @@ On Windows, besides:
   of an entry (rule `windows_short_name`), or a name that the disk folds onto another one (`name_collision`). Full
   rescans try it again. A new file never takes the place of one that came there since the device looked (D-423).
 - **A file that another program holds** is tried again as after any other failure above, then reported with rule
-  `in_use`, never `no_permission`. A remote delete of it waits as one without permission does, and so does that of a
-  folder while a program has it as its current one or a delete inside it waits. What another device puts in the place of
+  `in_use`, never `no_permission`. A remote delete of it waits as one without permission does (for a database see §8.3),
+  and so does that of a folder while a program has it as its current one or a delete inside it waits. What another device puts in the place of
   an entry that waits for its delete, or beside it under the same name in other letters, waits for that delete (D-424).
 - **A file that cannot be read** is not an empty one, and not gone (D-424). A changed one is looked at again after
   `gitLockRetryMs`, doubled up to `fullRescanIntervalS`, and `pendingPaths` names it (handoff.md §2.1). When another
@@ -925,6 +927,15 @@ On Windows, besides:
   waits until its new one can be read, and with it that of the folders above; and while an object of a repository cannot
   be read, that repository's branches, index and deletes wait. A folder that cannot be listed, or that is listed and
   cannot be looked at, waits with all that is in it, and is reported with rule `not_syncable` after five looks.
+- **What the rules leave out** (§10) is not opened by the scan nor after a save, not even to ask what it is: Windows
+  refuses a save that replaces a file while anybody has it open, and a training dies of that. The list of its folder
+  says whether it is a file or a folder, and what changes in a folder that is left out starts no scan. Only a link, a
+  file that is kept elsewhere and a temporary file of Lunafold are asked themselves (D-1144).
+- **While a command of another device runs in a project** (jobs.md §13), a file over `singleChunkMaxBytes` in it,
+  outside of `.git`, counts as one that a program holds, without anybody reading a byte of it: a training that saves
+  over it would fail when Lunafold reads it at that moment. It waits as above, without a warning, and goes once no such
+  command runs there. Smaller files go at once. And a piece of any file is read into memory, and the file closed,
+  before the piece goes up (D-1144).
 - **An ignore file that cannot be read** (§10.1) says what it said when it was read last while its size, time and ID are
   the same; else its folder is left out of the scan, with nothing taken for a delete, until it can be read. Another
   writer's change to it, or to a ref that loses to the git authority (§12.3), waits until this device could keep its own
@@ -1019,6 +1030,56 @@ writes ordinary edits after `until`. Time cannot tell two sessions in one folder
 `until` counts as the lost run's. A delete by the lost run is undone also where it was committed, so the file is there
 again, untracked. What the run did on a drive that is away while the loss is handled counts as a person's when the drive
 is back. A server has no own copy of a rule file: what only the run's rules kept there goes up once they are undone.
+
+### 8.3 Databases (D-1074 to D-1077)
+
+A SQLite database is a file that begins with the 16 bytes `SQLite format 3` and a zero byte, or an empty one with a filled
+`-wal` beside it, or a `-journal` that a program has just begun or did not finish. Beside a database `x` SQLite keeps `x-wal`
+(rows that are not in `x` yet), `x-shm` and `x-journal`. A file that only has such a name, without a database beside it, is an
+ordinary file. Beside a database that a rule leaves out (§10.1) all three stay on the device too, and none that comes is
+written.
+
+- **`x` and its filled `x-wal` are one thing** (D-1074). They go up in one commit, both also when only one of them
+  changed, so they have one version, and no limit of a commit parts them. An empty `x-wal` counts as none: what the
+  router has of it is deleted in the same commit. `x-shm` and `x-journal` never travel, and that they are missing
+  elsewhere is no delete.
+- **They land together.** First the `x-wal` here goes, when it is as synced; then `x` is put in place; then its
+  `x-wal`, and only when it belongs to this `x`: both have one version; or `x` never had the version of the `x-wal`, since
+  a person restored, moved or uploaded the two one by one; or `x` had the same content then. The device asks the router
+  (files-api.md §7.3), and when that has a newer `x` by now, both are fetched again. So SQLite never finds a new `x` beside
+  an old `x-wal`, also after the device was stopped between two of the steps. Any other `x-wal` is an old one, as after an
+  older `x` was restored: it is written on no device, and the first device that has this `x` as synced and no change of it
+  that waits deletes it at the router. While one of the two waits, so does the other. When a database is deleted here or
+  becomes a conflict copy, its `x-shm`, its finished `x-journal` and its empty `x-wal` are removed: without it they would
+  count as ordinary files.
+- **While a program on a device has `x` open, nothing of it is sent from there and nothing of it is replaced there**
+  (D-1075). It is open when a program holds one of SQLite's locks (macOS and Linux: byte 128 of `x-shm`, or the 512
+  bytes of `x` from 0x40000000; Windows: the file cannot be opened alone), or when an unfinished `x-journal` stands there.
+  Before a version of another device is written, the device also asks the system which programs have the files open: the
+  system first and for the locks last, right before the write, and one look at the system serves all databases of a
+  commit. When nobody can say, it counts as open. On a system that cannot be asked at all, only the locks count. A device
+  only asks for a lock and never takes one, and it never opens a database with SQLite.
+- **A change that waits.** A version of another device, and a delete of `x` or `x-wal` too, is tried like any change whose
+  write failed (§8.1). After the fifth try AppliedSeq moves past it and the device reports `unsafe_path {path: x, rule:
+  in_use, database: true}`, once for the database. A change of this device's own waits as a file that cannot be read
+  (`pendingPaths` names it), and is reported the same way after `gitLockMaxWaitMs`. The device looks at the lock at each
+  round, at the latest after `rootLookIntervalMs`, and asks the router for nothing meanwhile. When the program closed the
+  database or was stopped, the change goes on and the warning goes, also after a restart of the device. The pause between
+  two tries grows from `gitLockRetryMs` to `rootLookIntervalMs`. `Syncer.Unsent` marks the files of such a database, so
+  that what must not wait for a program that is open all day, such as the start of a job, can go on without them and say
+  so. When a rule leaves the database out meanwhile, the wait and the warning end.
+- **Both sides changed** (D-1076), `x` or its `x-wal`: both stay, each as a whole. The conflict copy is made of `x` and its
+  `x-wal` together. Its name is made for `x`, and `-wal` is added to it. There is never a copy of an `x-wal` alone. The
+  copy is made right before the other version takes the place, not before it is downloaded, so a program finds a database
+  there all the time but for that moment.
+- **Two carriers.** When one of `x` and `x-wal` is a big file (data-moves.md §4.5), the other one is not sent alone: it
+  waits here until the `x-wal` is empty. A filled `x-wal` that a rule leaves out has the same effect on an `x` that
+  changed.
+- **The folder of a database server stays on its device** (D-1077): one with the files of PostgreSQL (`PG_VERSION` and
+  `global/pg_control`), MySQL and MariaDB (`ibdata1`), MongoDB (`WiredTiger` and `WiredTiger.wt`) or Redis (a folder
+  `appendonlydir` with a `*.manifest` in it) counts like an ignored path (§10.1), with all that is in it: each a file, and
+  none that git tracks. `Syncer.Unsent` names the folder. Never the linked folder itself, nor a folder with a `.git` in it.
+  This holds for what this sync carries. A data folder that git ignores belongs to big files (data-moves.md §11).
 
 ## 9. Mass-delete guard
 
@@ -1159,7 +1220,12 @@ remote entry is not materialized, an ignored local file is not uploaded. Rule fi
 laptop evaluates the rule files (`.gitignore`, `.lunafoldignore`, `.git/info/exclude`) as last written on the laptop
 itself: a rule-file change from another principal applies to downloads at once and to uploads only after
 `lunafold review` accepts it (same queue as §10.4, SEC-7). Until then the laptop keeps its own copy of the file from
-before the change; what the owner writes into the file since is the own copy from then on. The lines that a lost run
+before the change; what the owner writes into the file since is the own copy from then on. When the owner's version
+becomes a conflict copy (§8), the own copy is saved first, and it has its review from then on: a restart changes nothing,
+nor does a lock that brings an older version back or a delete of the version that should come. A program that was saving
+the file goes on in that conflict copy, so what it writes there counts as well: until the copy is in the space, or for
+`gitLockMaxWaitMs` where a rule keeps the copy here. An edit of it after that is one of an ordinary file. A version that
+the owner accepts ends the own copy, also when the file waited as a protected one (§10.4). The lines that a lost run
 added to a rule file are kept in an own copy too (§8.2). When the change came from another of the owner's laptops, a new
 file that it excludes stays here at once (D-591); one in a data folder is data here by those lines too, so it leaves as such
 (data.md §2.1). Own copies and their reviews outlive a replaced folder (§9). On a disk
@@ -1178,9 +1244,9 @@ The new version counts alone once a look after `fileSyncDebounceMs` finds it unc
 rule files of a folder that moved (§4.1) go on from what they said at its old place. A rule file that cannot be read
 counts as it was last read; when it never was, or when its version of the space waits to be written here, nothing new in
 its folder is uploaded. On Windows, where a program can keep it from being read while it changes it, its last reading
-counts only while its size, time and ID are the same; else its folder waits (§8.1). The rule files are read again right
-before a batch's blobs go up and before its commit, so a rule saved during a long upload holds for everything not sent
-yet.
+counts only while its size, time and ID are the same; else its folder waits (§8.1). The rule files are read again
+before every request with a batch's blobs, also before one is sent again, and before its commit, so a rule saved during a
+long upload holds for everything not sent yet.
 
 Rule files are read as git reads them: without a byte order mark and with classes of characters such as `[[:alpha:]]`
 (gitignore(5)). A `.gitignore` or `.lunafoldignore` that is a symlink is not read; a symlink on the way to
@@ -1457,7 +1523,13 @@ them.
 
 1. `.git/` directories (and nested repositories' `.git/`) are synced, except `*.lock`, `gc.pid`, `objects/pack/tmp_*`,
    `objects/incoming-*`, `objects/*/tmp_obj_*`, `fsmonitor--daemon/`, `fsmonitor--daemon.ipc`, `hooks/` (SEC-1) and
-   `lunafold-conflicts/`. Contents are never tokenized. A `.git` **file** (worktree or submodule pointer) syncs as a
+   `lunafold-conflicts/`. Nor do the short-lived files that git and other tools make there: `objects/tmp_objdir-*`,
+   `worktrees/*/index.t3-refresh`, `t3-checkpoint-index*` and `.paseo-watcher-canary-*` (D-1078). A pack that still has
+   git's working name, `objects/pack/.tmp-<pid>-pack-<hash>.*`, syncs: git reads it like any other, deletes the loose
+   objects that are in it, and can leave it under that name for good. Git's own list of its packs,
+   `objects/pack/multi-pack-index*`, does not sync: a list that names a pack which another device deleted hides objects
+   that are there. Before a device deletes a pack because another one did, it removes its own list, and git makes a new
+   one. Contents are never tokenized. A `.git` **file** (worktree or submodule pointer) syncs as a
    normal file; its absolute `gitdir:` path works only in `mirror` path mode (documented limitation). A device
    materializes a `.git` file only when its `gitdir:` resolves inside a synced space on that device; otherwise it skips
    it with warning `gitdir_outside_space {path}` (SEC-9). On a PC the values of `core.filemode`, `core.symlinks` and
@@ -1466,17 +1538,36 @@ them.
    file's three values in its record of that file and puts them back into what it sends; before its file takes the place
    of a stored version that it has not seen, as at the first link of a folder that is in the hub already, it reads them
    from that version (D-868). When the folder of the repository is moved, they go along (D-996).
+
+   **What git keeps about a linked worktree goes only where the files of the worktree go** (D-1070). That is its entry,
+   `.git/worktrees/<name>/`. The file `gitdir` in it says where the worktree is, as an absolute path or relative to the
+   entry. When that is outside the synced spaces of the device, or in a folder that a rule leaves out (§10.1), the entry
+   stays on that device: nothing of it is sent, no other device can delete it, and two with the same name on two devices
+   are two. The branch and the commits sync as ever. An entry that does not say yet where its worktree is, because git is
+   just making it, is not sent before it does. A second worktree with the name of one that the router has from another
+   device stays on its device too. An entry from another device whose worktree is in no synced space here, or whose name
+   another worktree here has, is recorded and not written, without a warning, and never deleted at the router for that.
+   What is only recorded goes with what this device deletes: the entry with its repository, also when another clone took
+   that place, and the `.git` file with the folder around it. One entry stays then: that of a worktree without a branch
+   whose commit has its name (item 3) in another repository here, since the project was renamed or copied and that name
+   goes with the entry. A worktree in a folder that syncs, such as `.claude/worktrees/`, syncs with its entry like any
+   other folder of the project. A `gitdir` that another device wrote is only compared with the folders here, never
+   looked up on the disk, and one longer than four times `pathMaxBytes` says nothing. The worktrees of a submodule
+   (`.git/modules/.../worktrees/`), of a repository without a `.git` folder and of one in git's reftable format sync
+   like every other file.
 2. Remote `.git` changes are applied only while no `index.lock` exists in that `.git` (re-check every `gitLockRetryMs`,
    report `git_locked` after `gitLockMaxWaitMs`; during a handoff flush A2 waits at most `handoffSyncStallMs`, then
    releases without the git state and reports `git_locked`), in this order: `objects/**`, then `packed-refs`, `refs/**`,
    `HEAD` and other top-level files, then `index` last. Writers commit in the same order across commits (objects
    commits before ref commits), and what git deleted below `objects/` in a commit after all of that: `git gc` puts the
-   objects into a pack, which must be on every device before they go (D-400). Receivers defer a ref or `index` change
-   until the objects it names exist locally (CR-13). A device replaces or removes a ref, `HEAD` or `packed-refs` only
-   while it holds git's own lock on that file (`<file>.lock`, taken for the instant of the check and the write), so that
-   no commit of git's lands between the two (D-400). When git has the lock, the change waits like one whose write failed
-   (§8.1). After the fifth try it is reported with rule `git_locked`, whose text names the lock file, and AppliedSeq
-   moves past it: a git that was killed leaves its lock behind.
+   objects into a pack, which must be on every device before they go (D-400). What git keeps about a linked worktree
+   (`worktrees/<name>/`) goes in the commit of the refs, and so does the delete of a ref, unless something new is in its
+   folder. So a device sees in one step that a branch moved and in which worktree (D-1071). Receivers defer a ref or
+   `index` change until the objects it names exist locally (CR-13). A device replaces or removes a ref, `HEAD` or
+   `packed-refs` only while it holds git's own lock on that file (`<file>.lock`, taken for the instant of the check and
+   the write), so that no commit of git's lands between the two (D-400). When git has the lock, the change waits like
+   one whose write failed (§8.1). After the fifth try it is reported with rule `git_locked`, whose text names the lock
+   file, and AppliedSeq moves past it: a git that was killed leaves its lock behind.
    Objects travel before the branch that names them, and git deletes an object that nothing names (`git gc
    --prune=now`, or an old one). So an object gets the time of its arrival on a device. A loose one that git deletes
    there, while another device wrote it and no pack there has it, is no delete: the device fetches it again. On a PC, git
@@ -1539,6 +1630,57 @@ them.
    every device (the router sends `files.conflict`), and raises warning `conflict_branch`, whose text names both
    branches and which goes with the branch. The owner merges and deletes it like any branch.
 
+   **A worktree whose branch another device takes** (D-1071). git has a branch checked out in one place only, but it
+   does not see the worktrees of another device. So before another device's change moves or deletes a branch, or the
+   main folder comes to stand on it because somebody opened it elsewhere, a linked worktree here whose `HEAD` names that
+   branch goes on at its own commit, on a new branch: `refs/heads/<branch>-from-<deviceName>-<commit>`, named as in
+   "Kept", with this device. A name is taken when that branch has another commit or a `HEAD` here stands on it: then all
+   digits of the commit stand in it, then also `-2`, `-3`. The files of the worktree and its index stay as they are. The
+   branch and `HEAD` are written under git's own locks, and only while the old branch still names the commit that was
+   read. While the worktree has an `index.lock`, the change waits like one whose write failed (§8.1), rule `git_locked`.
+   A merge or a cherry-pick that is open there goes on, on the new branch. The device warns `conflict_branch` with the
+   name of the `worktree`, until the worktree is gone or on another branch, or the branch is gone. This holds for every
+   linked worktree of the repository on this device, inside the space too, and for a branch that stands in `packed-refs`
+   alone. A worktree whose folder somebody deleted does not count, unless it is locked: the folder around it is there,
+   and with a drive that is away that one is gone too. One case is left out: somebody did it in this very worktree, on a
+   device where it has the same path. The router tells: the entry is gone there, or its `HEAD` there is another one, or
+   the device that changed the branch has also written the `HEAD`, the `index` or the `logs/HEAD` of the entry, since
+   git there lets nobody else move the branch of a worktree. Then the worktree stays on its branch.
+
+   **When somebody opens the branch in the main folder while the worktree goes on** (D-1071), a commit there that the
+   router does not have yet goes on with the new branch only, and the old branch goes back to the router's commit, both
+   in one step. Before a device sends a move of a branch that a linked worktree here is on, it asks the router for the
+   `HEAD` of the repository. When another device brought that `HEAD` to the branch, and it is not here yet or the main
+   folder here is on the branch too (a rebase in the worktree ended meanwhile), the worktree gets its new branch first,
+   and the old one does not move. While the router does not answer, git is at work in the worktree, or the router's
+   commit is not here yet, the move waits, for at most `gitLockMaxWaitMs`. A device keeps the branch that its own main
+   folder is on when the writer of a move or of a delete could not know that: its `HEAD` has a later version than the
+   change, or it is not sent yet and the router's names another branch. The other commit stays beside it, as during a
+   rebase, and in a conflict too, whoever the authority is. When git goes to a branch in the very moment in which it
+   moves, the device sees that at its next look by the worktree's own `logs/HEAD`, and the worktree gets a new branch at
+   the commit that its files are of.
+
+   **A worktree without a branch** (D-1072), as some tools make them, has a commit that no other device can name: the
+   next `git gc` elsewhere would delete it for all. While it is there and has no branch, its device keeps the ref
+   `refs/lunafold/worktrees/<deviceId>/<name>` at its commit. The ref syncs, and `git branch` does not list it. It goes
+   when the worktree goes or gets a branch, from `packed-refs` too. A commit gets its ref only once a look of the device
+   has seen its objects, so the ref never goes up before them. A worktree's name that git refuses for a ref, or §5 or
+   Windows (§8.1) for a path, becomes `worktree-` with 12 hex digits of its SHA-256: with a ref that git refuses, `git
+   gc` fails on every device. The ref follows its worktree, so it does not count as a name when the commit of a detached
+   `HEAD` loses ("Kept"). When the repository was renamed elsewhere it stays until the entry has gone along (D-1073).
+
+   **Nothing of this is written into a repository that another device deleted** (D-1073), or deleted and cloned again.
+   Before the new branch, the device asks the router for the entry of the `.git` folder. When there is none, it writes
+   nothing, and the change goes on. When it has another version than the one recorded here, the change waits until the
+   device has read the feed to there: a commit inside `.git` never gives that folder a new version, a new folder does
+   (§4.1). A branch or a ref of these two kinds is written only where `.git/HEAD` is a file and the repository has the
+   commit, never for a branch whose version is older than that of the `.git` folder, and never within `gitLockMaxWaitMs`
+   after a new `.git` folder came to the place of another one. When the repository was renamed or moved on another device,
+   the entries that stayed here go along, to the repository here that has the commits of the worktree and its branch, of
+   several to the one that came last, and `git worktree repair` connects them again. An entry whose commits are neither
+   in a new clone in that place nor in another repository here goes to `.git/lunafold-conflicts/`, where git does not
+   look: beside it `git fetch` would fail. The files of a worktree always stay as they are.
+
    **Other refs and files.** Tags, `refs/stash` and other refs are kept on either side too, but under
    `refs/lunafold/conflicts/<deviceName>/<UTC YYYYMMDDTHHMMSSZ>/<refname>` (full refname, e.g. `refs/tags/v1`; the time
    is when that device moved the ref), which `git branch` does not list. `refs/stash` names only the newest entry, so
@@ -1567,7 +1709,7 @@ them.
 
    Objects are content-addressed and never conflict: loose objects and
    `objects/pack/pack-<hash>.*` (their bytes may differ by zlib level, the object is the same); other `objects/**`
-   files (`info/`, `commit-graph`, `multi-pack-index`) follow the authority rule. CR-16 does not apply inside `.git`: a
+   files (`info/`, `commit-graph`) follow the authority rule. CR-16 does not apply inside `.git`: a
    put blocked by another principal's lock stays pending, is listed by `Syncer.PendingPaths`, and is committed after
    `lock.changed`. The device checks the objects named by refs and the index only in SHA-1 repositories.
 

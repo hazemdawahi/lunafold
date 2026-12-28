@@ -240,7 +240,9 @@ export interface RunnerOptions {
   routerUrl: string;
   caFile: string;
   /** LUNAFOLD_MACHINE_TOKEN (machine.md §5); the runner rotates it and keeps the new one in LUNAFOLD_DATA/state. */
-  machineToken: string;
+  machineToken?: string;
+  /** LUNAFOLD_ENROLL_CODE instead: the server comes in with the code of an add (auth.md §3.1). */
+  enrollCode?: string;
   /** LUNAFOLD_IDLE_EXIT seconds (idleExitS = 600 like Fly by default). */
   idleExitS?: number;
   /** The agent credential of its environment: a fake API key by default (machine.md §5), `{}` for none. */
@@ -284,7 +286,7 @@ export class Runner {
       PATH: instancePath(this.o.stubs),
       CLAUDE_CODE_TMPDIR: this.tmpDir,
       LUNAFOLD_ROUTER_URL: this.o.routerUrl,
-      LUNAFOLD_MACHINE_TOKEN: this.o.machineToken,
+      ...(this.o.enrollCode === undefined ? { LUNAFOLD_MACHINE_TOKEN: this.o.machineToken! } : { LUNAFOLD_ENROLL_CODE: this.o.enrollCode }),
       // machine.md §5: one fake agent credential. The fake ACP agent never calls a model.
       ...(this.o.credential ?? { ANTHROPIC_API_KEY: "lunafold-e2e-fake-api-key" }),
       LUNAFOLD_PROVIDER: "local",

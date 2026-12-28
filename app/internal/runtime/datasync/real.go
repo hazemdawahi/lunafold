@@ -1,13 +1,9 @@
-//go:build darwin || linux
-
 package datasync
 
 import (
 	"context"
 	"slices"
 	"strings"
-
-	"golang.org/x/sys/unix"
 
 	"github.com/hazemdawahi/lunafold/app/internal/contract"
 	"github.com/hazemdawahi/lunafold/app/internal/data"
@@ -23,6 +19,8 @@ type RealLayer struct {
 	Tree func(spaceID string) (lfsync.DataTreeOptions, error)
 	// Left, when set, gets the files that no manifest can hold after each look, each with the rule that its name breaks.
 	Left func(spaceID string, files map[string]string)
+	// Jobs is DeviceOptions.Jobs.
+	Jobs func() []JobSpan
 }
 
 var _ Layer = RealLayer{}
@@ -33,6 +31,10 @@ func (r RealLayer) Look(ctx context.Context, spaceID string, how How) (Look, err
 	if err != nil {
 		return Look{}, err
 	}
+	as := data.How{Now: how.Now, Paths: how.Paths}
+	if r.Jobs != nil {
+		as.Job = func(path string) data.Job { return jobAt(r.Jobs(), spaceID, path) }
+	}
 	t, err := lfsync.OpenDataTree(o)
 	if err != nil {
 		return Look{}, err
@@ -41,7 +43,7 @@ func (r RealLayer) Look(ctx context.Context, spaceID string, how How) (Look, err
 	if !how.Now { // somebody waits for that one
 		defer calm()()
 	}
-	l, err := r.Layer.LookAs(ctx, spaceID, t, r.Keeper, data.How(how))
+	l, err := r.Layer.LookAs(ctx, spaceID, t, r.Keeper, as)
 	if err == nil {
 		unheard, err := r.unheard(spaceID, l)
 		if err != nil {
@@ -58,7 +60,7 @@ func (r RealLayer) Look(ctx context.Context, spaceID string, how How) (Look, err
 			r.Left(spaceID, l.Left)
 		}
 	}
-	return Look{Changes: l.Changes, Needed: l.Needed, Waiting: l.Waiting, Next: l.Next, Again: l.Again, Fresh: l.Fresh, Ordinary: l.Ordinary}, err
+	return Look{Changes: l.Changes, Needed: l.Needed, Waiting: l.Waiting, Next: l.Next, Again: l.Again, Fresh: l.Fresh, Ordinary: l.Ordinary, Ran: l.Ran, Other: l.Other}, err
 }
 
 // unheard are the versions that met a conflict. The layer waits with them until the version of the router is here, and nobody
@@ -122,17 +124,6 @@ func (r RealStore) Restore(ctx context.Context, set contract.DataSet) error {
 		}
 	}
 	return contract.NewError(contract.CodeNotFound, "the version is not in the trash")
-}
-
-// Free adds up the free bytes of the disks that these folders are on, for Options.Free.
-func Free(dirs ...string) (sum int64) {
-	for _, dir := range dirs {
-		var fs unix.Statfs_t
-		if unix.Statfs(dir, &fs) == nil {
-			sum += int64(fs.Bavail) * int64(fs.Bsize)
-		}
-	}
-	return sum
 }
 
 // Disks asks for the room of each space. Two that say the same size, and the same free bytes give or take a batch, are on one

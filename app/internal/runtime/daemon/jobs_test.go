@@ -1,5 +1,3 @@
-//go:build !windows
-
 package daemon
 
 import (
@@ -7,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -102,7 +101,7 @@ func TestAComputersJobs(t *testing.T) {
 func TestTheCallOfAJob(t *testing.T) {
 	d := &Daemon{opts: Options{Executable: "/opt/lunafold", Env: []string{"PATH=/usr/bin", "LUNAFOLD_HOME=/x", "HOME=/Users/one", "LUNAFOLD_TOKEN=" + testToken}}}
 	cmd := d.jobCall(t.Context(), strings.NewReader("{}"), "__check", "x")
-	if cmd.Path != "/opt/lunafold" || !slices.Equal(cmd.Args, []string{contract.JobShellName, "__check", "x"}) || cmd.Stdin == nil || !cmd.SysProcAttr.Setsid {
+	if cmd.Path != "/opt/lunafold" || !slices.Equal(cmd.Args, []string{contract.JobShellName, "__check", "x"}) || cmd.Stdin == nil || !reflect.DeepEqual(cmd.SysProcAttr, apart()) {
 		t.Errorf("%q %q %+v", cmd.Path, cmd.Args, cmd.SysProcAttr)
 	}
 	if !slices.Equal(cmd.Env, []string{"PATH=/usr/bin", "HOME=/Users/one"}) {

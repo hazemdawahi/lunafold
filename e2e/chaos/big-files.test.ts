@@ -149,7 +149,8 @@ describe.skipIf(!on)("chaos: big files on their way", () => {
         }, { timeoutMs: MOVE_MS, intervalMs: 2 }));
       way!.hold();
       const good = await fault();
-      expect(existsSync(target), "nobody sees a part of it").toBe(false);
+      // A fault that lasts longer than a line may stand still brings all of it over a new one.
+      if (existsSync(target)) expect(sha256(readFileSync(target)), "nobody sees a part of it").toBe(sha256(want));
       way!.goOn();
       await good();
       await waitFor("the file is there", () => (existsSync(target) ? true : undefined), { timeoutMs: MOVE_MS, intervalMs: 20 });

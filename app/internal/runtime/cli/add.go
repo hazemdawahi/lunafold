@@ -99,22 +99,32 @@ func (e *Env) addAnswer(ctx context.Context, name, address, stopped string) (any
 	if st.Connects == nil || takesNone {
 		return nil, &contract.AddFailureError{Code: contract.AddErrHubTooOld, Message: "this hub does not say that it takes a server"}
 	}
-	answer := contract.AddHubAnswer{Hub: cfg.RouterURL, Connects: st.Connects}
-	for _, d := range st.Devices {
-		if id := st.Machine.DeviceID; id != nil && d.DeviceID == *id {
-			answer.Server = &contract.AddHubServer{DeviceID: d.DeviceID, Name: d.Name, State: st.Machine.State, SignedIn: []string{}}
-			for _, a := range d.Agents {
-				if a.OK {
-					answer.Server.SignedIn = append(answer.Server.SignedIn, a.Agent)
-				}
-			}
-			if p := st.Machine.Power; p != nil {
-				answer.Server.NoPlan = p.NoPlan
-			}
-			answer.Server.GPU = contract.TakeGPU(d.GPU)
+	answer := contract.AddHubAnswer{Hub: cfg.RouterURL, Connects: st.Connects, Server: addServer(&st, &st.Machine)}
+	for i := range st.Machines {
+		if s := addServer(&st, &st.Machines[i]); s != nil {
+			answer.Servers = append(answer.Servers, *s)
 		}
 	}
 	return answer, nil
+}
+
+// addServer is what the package reads of a server of the hub; nil when no device of st is m.
+func addServer(st *contract.DeploymentStatus, m *contract.MachineStatus) *contract.AddHubServer {
+	i := slices.IndexFunc(st.Devices, func(d contract.Device) bool { return m.DeviceID != nil && d.DeviceID == *m.DeviceID })
+	if i < 0 {
+		return nil
+	}
+	d := &st.Devices[i]
+	s := &contract.AddHubServer{DeviceID: d.DeviceID, Name: d.Name, State: m.State, SignedIn: []string{}, GPU: contract.TakeGPU(d.GPU)}
+	for _, a := range d.Agents {
+		if a.OK {
+			s.SignedIn = append(s.SignedIn, a.Agent)
+		}
+	}
+	if m.Power != nil {
+		s.NoPlan = m.Power.NoPlan
+	}
+	return s
 }
 
 // addFailure says in the codes of an AddFailure why the hub gave no answer; nil for nil.
@@ -132,9 +142,6 @@ func (e *Env) addFailure(err error) *contract.AddFailureError {
 		f.Code = contract.AddErrNotSetUp
 	case contract.CodeForbidden: // a hub from before gives no code to a computer
 		f.Code = contract.AddErrHubTooOld
-	case contract.CodeAlreadyExists:
-		f.Code = contract.AddErrServerThere
-		f.Server, _ = ce.Details["name"].(string)
 	case contract.CodePlatformQuotaExceeded: // setup puts it behind "Your hub did not take this server:"
 		body := ce.Body()
 		f.Message = strings.TrimSuffix(e.words().Limit(&body), onItsOwn)

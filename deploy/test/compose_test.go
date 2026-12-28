@@ -75,7 +75,7 @@ func TestComposeFileMatchesTheContract(t *testing.T) {
 		"container_name":    "lunafold-machine",
 		"restart":           "unless-stopped",
 		"stop_grace_period": "30s",
-		"volumes":           []any{mount("lunafold-data", "/data"), mount("lunafold-home", "/home/luna"), mount("lunafold-users", "/Users")},
+		"volumes":           []any{mount("lunafold-data", "/data"), mount("lunafold-home", "/home/luna"), mount("lunafold-users", "/Users"), mount("lunafold-work", "/work")},
 		"logging":           map[string]any{"driver": "json-file", "options": map[string]any{"max-size": "10m", "max-file": "5"}},
 	}
 	for k, v := range want {
@@ -90,7 +90,7 @@ func TestComposeFileMatchesTheContract(t *testing.T) {
 	if env["LUNAFOLD_PROVIDER"] != "own" || env["LUNAFOLD_IDLE_EXIT"] != "0" || env["LUNAFOLD_ENROLL_CODE"] != enrollCode {
 		t.Errorf("environment from machine.env: %v", env)
 	}
-	for _, name := range []string{"lunafold-data", "lunafold-home", "lunafold-users"} {
+	for _, name := range volumes("lunafold-data") {
 		if vol, _ := cfg["volumes"].(map[string]any)[name].(map[string]any); vol["name"] != name {
 			t.Errorf("volume %v, want the name %s (the same volume as with docker run -v)", vol, name)
 		}
@@ -241,10 +241,10 @@ func TestLiveUpdate(t *testing.T) {
 	}
 }
 
-// volumes are the three volumes install.sh gives a container for --volume data (machine.md §6).
+// volumes are the four volumes install.sh gives a container for --volume data (machine.md §6).
 func volumes(data string) []string {
 	homes := strings.TrimSuffix(data, "-data")
-	return []string{data, homes + "-home", homes + "-users"}
+	return []string{data, homes + "-home", homes + "-users", homes + "-work"}
 }
 
 // checkContainer checks the running container against machine.md §6; project is its compose project ("" for docker run).
@@ -300,7 +300,7 @@ func checkContainer(t *testing.T, name, volume, project string) {
 		mounts[m.Destination] = m.Type + " " + m.Name
 	}
 	v := volumes(volume)
-	if want := map[string]string{"/data": "volume " + v[0], "/home/luna": "volume " + v[1], "/Users": "volume " + v[2]}; !reflect.DeepEqual(mounts, want) {
+	if want := map[string]string{"/data": "volume " + v[0], "/home/luna": "volume " + v[1], "/Users": "volume " + v[2], "/work": "volume " + v[3]}; !reflect.DeepEqual(mounts, want) {
 		t.Errorf("mounts %v, want %v", mounts, want)
 	}
 	deadline := time.Now().Add(30 * time.Second)

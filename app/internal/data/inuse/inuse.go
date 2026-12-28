@@ -6,7 +6,6 @@ import (
 	"context"
 	"errors"
 	"io/fs"
-	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -15,7 +14,8 @@ import (
 )
 
 // Look is the DataUse of this device. On a machine uid and gid are the agent's: the runner is root, and the kernel lets only
-// a thread with the agent's identity see what the agent's processes hold. -1, -1: this user's own processes.
+// a thread with the agent's identity see what the agent's processes hold. -1, -1: this user's own processes. On Windows nobody
+// can list them: there root is a file, and the answer says whether a program holds it.
 func Look(uid, gid int) contract.DataUse {
 	return Within(contract.DataUseMaxMs*time.Millisecond, func(ctx context.Context, root string) ([]contract.DataOpen, error) {
 		return lookBelow(ctx, uid, gid, root)
@@ -67,7 +67,7 @@ func (a *asker) ask(ctx context.Context, limit time.Duration, look func() ([]con
 }
 
 func lookBelow(ctx context.Context, uid, gid int, root string) ([]contract.DataOpen, error) {
-	root, err := filepath.EvalSymlinks(root)
+	root, err := realPath(root)
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, nil // what is not there is used by nobody
 	}

@@ -51,10 +51,11 @@ export function work(root: string): Map<string, string> {
 
 /**
  * Those of `files` that a computer takes whose folder is at another path. The link of a worktree names the folder of its
- * repository in full, so it stays away there (state.md 12.1), and no view may wait for it.
+ * repository in full, and what git keeps about the worktree there names the worktree's, so both stay away (state.md 12.1),
+ * and no view may wait for them.
  */
 export function atAnotherPath(files: Map<string, string>): Map<string, string> {
-  return new Map([...files].filter(([path]) => path !== `${WORKTREE}/.git`));
+  return new Map([...files].filter(([path]) => path !== `${WORKTREE}/.git` && !path.startsWith(`shop/.git/worktrees/${WORKTREE}/`)));
 }
 
 /** What is not the same on both sides, by path. */

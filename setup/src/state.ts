@@ -3,6 +3,7 @@
 import type { Plan, StorageKind } from "./contract.ts";
 import { SetupError } from "./errors.ts";
 import type { Fs } from "./io/types.ts";
+import type { KnownServer } from "./lib/which-server.ts";
 
 export type MachineChoice = "fly" | "own" | "none";
 /** `do`: in the hub itself. `r2`: in a bucket bound to it. `s3`: in a bucket behind R2's S3 API. */
@@ -63,7 +64,8 @@ export interface SetupState {
     flyTokenSetAt?: number;
     s3SecretsSetAt?: number;
   };
-  machine?: { provider: MachineChoice; name: string };
+  /** `bySetup`: a code of setup itself brought in the server of `own`, so its device has no `addedVia`. An add writes this anew, without it. */
+  machine?: { provider: MachineChoice; name: string; bySetup?: true };
   fly?: {
     plan: Plan;
     orgSlug: string;
@@ -83,9 +85,12 @@ export interface SetupState {
    * `signIn`: Claude's own sign-in on a server over SSH (D-355). `wanted` once the owner chose his Claude plan, and again
    * after each install or update, until setup has seen the server signed in, or on an API key that he set later; absent
    * for a server that setup gave a credential. `deviceId`: its id in the hub, by which this computer opens the sign-ins
-   * for it (files-api.md §12.1); absent until setup saw it online.
+   * for it (files-api.md §12.1) and tells it from the other servers; absent until setup knows it. With several servers
+   * this is the one that this computer set up or added last.
    */
   own?: { mode: "ssh" | "oneliner"; host?: string; deviceId?: string; image?: string; onlineAt?: number; signIn?: "wanted" | "confirmed" };
+  /** Each address that this computer added, with the id of its server (machine.md §6.7); absent while there is none. `knownServers` reads it, with `own`. */
+  servers?: KnownServer[];
   /** The credential setup gave the machine; Claude's own sign-in takes it out of the server's settings (machine.md §6). */
   credential?: { kind: CredentialKind; setAt: number };
   binary?: { version: string; sha256: string; source: "release" | "dev"; installedAt: number };

@@ -19,7 +19,7 @@ import (
 func begin(dir string, onMachine bool, in io.Reader, out io.Writer) int {
 	dir = hide(dir)
 	not := func(err error) int {
-		fmt.Fprintf(out, "%s\n%s\n", NotStarted, strings.ReplaceAll(err.Error(), "\n", " "))
+		fmt.Fprintf(out, "%s\n%s\n", NotStarted, inOneLine(err))
 		return 1
 	}
 	var b Begin
@@ -45,7 +45,7 @@ func begin(dir string, onMachine bool, in io.Reader, out io.Writer) int {
 	}
 	r := &reader{signals: make(chan os.Signal), begins: true, rec: b.Record, job: job}
 	if b.First != "" {
-		err = r.first(b.First)
+		err = first(job, b.First)
 	}
 	if err == nil {
 		err = r.launch(dir, onMachine)
@@ -62,14 +62,4 @@ func begin(dir string, onMachine bool, in io.Reader, out io.Writer) int {
 		return not(errors.New(cmp.Or(<-r.says, "the system refused it"))) // the keeper's next line says why
 	}
 	return failed(errors.New("the keeper went away, and nobody knows whether the command began"))
-}
-
-// first writes a line of Lunafold's own to the output before the command has it.
-func (r *reader) first(line string) error {
-	f, err := r.job.AppendOutput()
-	if err != nil {
-		return err
-	}
-	_, err = fmt.Fprintln(f, line)
-	return errors.Join(err, f.Close())
 }

@@ -66,7 +66,7 @@ func newEnv(t *testing.T) *env {
 }
 
 func testOptions(paths config.Paths, home string, secrets contract.SecretStore, syncer contract.Syncer, adapter contract.AgentAdapter) Options {
-	return Options{Paths: paths, Home: home, UID: os.Getuid(), Version: "0.1.0", Secrets: secrets, TestHooks: true,
+	return Options{Paths: paths, Home: home, UID: os.Getuid(), Version: "0.1.0", Secrets: secrets, TestHooks: true, rights: func() (bool, error) { return false, nil },
 		Logger: slog.New(slog.DiscardHandler), Env: []string{"TEMP=" + home}, // every PC has it
 		Components: node.Components{
 			Storage: func(node.StorageOptions) (contract.Storage, error) {
@@ -157,9 +157,9 @@ func TestControlSocketRoutes(t *testing.T) {
 	}
 	h, caps, tmp := e.router.Hellos()[0], 15, "claude-"+strconv.Itoa(os.Getuid())
 	if contract.HostOS() == contract.OSWindows {
-		caps, tmp = 9, "claude" // without `power`, `forwards`, `data` and `jobs` (D-762, D-529), and there is no uid
+		caps, tmp = 13, "claude" // without `power` and `forwards` (D-762, D-529), and there is no uid
 	}
-	if h.Paths.Spaces[e.spaceID] == "" || filepath.Base(h.Paths.TmpRoot) != tmp || len(h.Capabilities) != caps || slices.Contains(h.Capabilities, contract.CapabilityPower) != (caps == 15) || slices.Contains(h.Capabilities, contract.CapabilityForwards) != (caps == 15) || slices.Contains(h.Capabilities, contract.CapabilityData) != (caps == 15) || slices.Contains(h.Capabilities, contract.CapabilityJobs) != (caps == 15) || slices.Contains(h.Capabilities, contract.CapabilityJobStart) != (caps == 15) || !slices.Contains(h.Capabilities, contract.CapabilitySetupSync) ||
+	if h.Paths.Spaces[e.spaceID] == "" || filepath.Base(h.Paths.TmpRoot) != tmp || len(h.Capabilities) != caps || slices.Contains(h.Capabilities, contract.CapabilityPower) != (caps == 15) || slices.Contains(h.Capabilities, contract.CapabilityForwards) != (caps == 15) || !slices.Contains(h.Capabilities, contract.CapabilityData) || !slices.Contains(h.Capabilities, contract.CapabilityDataRelay) || !slices.Contains(h.Capabilities, contract.CapabilityJobs) || !slices.Contains(h.Capabilities, contract.CapabilityJobStart) || !slices.Contains(h.Capabilities, contract.CapabilitySetupSync) ||
 		!slices.Contains(h.Capabilities, contract.CapabilityAgents) || !slices.Contains(h.Capabilities, contract.CapabilityAgentMode) || !slices.Contains(h.Capabilities, contract.CapabilityOwnerYes) || !slices.Contains(h.Capabilities, contract.CapabilityValues) {
 		t.Fatalf("hello %+v", h)
 	}

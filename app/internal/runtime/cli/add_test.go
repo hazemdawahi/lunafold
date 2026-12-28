@@ -159,6 +159,18 @@ func TestAddAnswersWhatTheHubHas(t *testing.T) {
 	hub("AddHubAnswer.gpu")
 	devices[0].GPU.Line = "\x1b[2Jready"
 	hub("AddHubAnswer.server")
+
+	// Two servers, each with its own state, power and sign-ins. A device that was removed since is none of them.
+	servers := addExample(t, "AddHubAnswer.servers")["servers"].([]any)
+	status["connects"] = []string{"computer", "server", "line"}
+	second := servers[1].(map[string]any)["deviceId"].(string)
+	status["devices"] = []contract.Device{{DeviceID: second, Name: "gpu-box", Agents: []contract.AgentAuthStatus{{Agent: "codex", OK: true}}}, {DeviceID: server["deviceId"].(string), Name: "build-box"}}
+	first := contract.MachineStatus{Provider: "own", State: contract.MachineStopped, DeviceID: ptr(server["deviceId"].(string))}
+	status["machine"] = first
+	status["machines"] = []contract.MachineStatus{first,
+		{Provider: "own", State: contract.MachineReady, DeviceID: &second, Power: &contract.MachinePower{State: contract.MachinePowerOn, Provider: contract.HostHome, NoPlan: contract.NoPlanNotSeen}},
+		{Provider: "own", State: contract.MachineOffline, DeviceID: ptr("dev_gone")}}
+	hub("AddHubAnswer.servers")
 }
 
 // The computer that adds a server tells the hub that its command ended.
@@ -284,8 +296,8 @@ func TestAddSaysWhyThereIsNoAnswer(t *testing.T) {
 		"the status of an older hub":          {args: hub, hub: addAnswer(200, older), asked: 1, want: "hub_too_old"},
 		"a hub that takes only computers":     {args: hub, hub: addAnswer(200, joinsOnly), asked: 1, want: "hub_too_old"},
 		"an older hub gives no code":          {args: code, hub: refusal(contract.NewError(contract.CodeForbidden, "admin only")), asked: 1, want: "hub_too_old"},
-		"another server is there": {args: code, asked: 1, want: "AddFailure",
-			hub: refusal(contract.NewError(contract.CodeAlreadyExists, "This hub has a server already: build-box.").WithDetails(map[string]any{"name": "build-box"}))},
+		"a hub without room": {args: code, asked: 1, want: "AddFailure.too-many",
+			hub: refusal(contract.NewError(contract.CodeInvalidState, "it has 16 servers. Remove one first").WithDetails(map[string]any{"state": "too_many", "limit": contract.MachinesMax}))},
 		"the hub's own code":       {args: code, hub: refusal(quota), asked: 1, want: "AddFailure.hub-code"},
 		"a spending limit":         {args: code, hub: refusal(capped), asked: 1, want: "platform_quota_exceeded", says: "the spending limit that you set at Cloudflare is reached."},
 		"by a clock that is ahead": {args: code, hub: refusal(ended), asked: 1, want: "platform_quota_exceeded", says: "Cloudflare's limit for today is reached."},

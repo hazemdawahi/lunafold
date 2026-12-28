@@ -37,7 +37,7 @@ export const save = (page: Page) => page.getByRole("button", { name: "Save", exa
 
 const settingsPatches = async (mock: MockClient) => (await mock.log()).filter((r) => r.method === "PATCH" && r.path === "/v1/settings").map((r) => [r.query, r.body]);
 
-type Status = Record<string, unknown> & { machine: Record<string, unknown>; warnings: unknown[] };
+type Status = Record<string, unknown> & { machine: Record<string, unknown>; machines?: Array<Record<string, unknown>>; warnings: unknown[] };
 
 export interface StatusOverlay {
   /** Fields laid over the router's machine; null lets the router's own through again. */
@@ -56,9 +56,11 @@ export async function statusOverlay(page: Page): Promise<StatusOverlay> {
   let machine: Record<string, unknown> | null = null;
   let warnings: unknown[] | ((router: unknown[]) => unknown[]) | null = null;
   let hub: ((router: Status) => Record<string, unknown>) | null = null;
-  const patch = (status: Status): Status => ({
+  const patch = ({ machines, ...status }: Status): Status => ({
     ...status,
     machine: machine ? { ...status.machine, ...machine } : status.machine,
+    // The same server in the hub's list, while it is one of the owner's own.
+    ...(machines && (!machine || (machine.provider ?? "own") === "own") && machine?.deviceId !== null && { machines: machines.map((m) => (m.deviceId === status.machine.deviceId ? { ...m, ...machine } : m)) }),
     warnings: typeof warnings === "function" ? warnings(status.warnings) : (warnings ?? status.warnings),
     ...hub?.(status),
   });
@@ -812,6 +814,9 @@ export async function hardware(page: Page, mock: MockClient): Promise<void> {
   await mock.patchDevice("machine", { hardware: { cpus: 32, memoryBytes: 125.6 * GIB, diskBytes: 1800 * GIB, gpus: [{ model: "NVIDIA GeForce RTX 4090", vramBytes: 24 * GIB }] }, diskFreeBytes: 900 * GIB, fileSync: { reportedAt: Date.now(), state: "moving", up: 30, down: 7 } });
   await openSignedIn(page, mock, "/#/machines");
   await expect(serverRow(page)).toContainText("RTX 4090");
+  const name = serverRow(page).locator('[data-slot="row-name"]');
+  const wide = () => name.evaluate((el) => el.getBoundingClientRect().width);
+  const whole = await wide();
   await serverRow(page).getByRole("link", { name: "cloud" }).click();
   const facts = page.locator('[data-slot="machine-page"] [data-slot="facts"]');
   for (const [name, value] of [["Processor", "32 CPUs"], ["Memory", "128 GB"], ["Graphics", "RTX 4090, 24 GB"], ["Free disk", "900 GB of 1.8 TB"]] as const) {
@@ -819,6 +824,21 @@ export async function hardware(page: Page, mock: MockClient): Promise<void> {
   }
   await expect(page.locator('[data-slot="machine-card"]')).toContainText("Sending 30 files, getting 7.");
   await noSidewaysScroll(page);
+
+  // The system's name for a card can stand for four. It stays in its place, and the machine's name is whole.
+  const card = { model: "AMD Radeon RX 7900 XT/7900 XTX/7900 GRE/7900M", vramBytes: 24 * GIB };
+  await mock.patchDevice("machine", { hardware: { gpus: [card, card] } });
+  await page.goto("/#/machines");
+  await expect(serverRow(page)).toContainText("2 × Radeon RX 7900 XT/7900 XTX/7900 GRE/7900M");
+  expect(await wide()).toBeCloseTo(whole, 1);
+  expect(await name.evaluate((el) => el.parentElement!.scrollWidth <= el.parentElement!.clientWidth)).toBe(true);
+
+  // A PC with the name that Windows gave it, and a card that only its last letters tell from the next one: both are whole.
+  await mock.patchDevice("laptop", { name: "DESKTOP-7K2QF9M", os: "windows", arch: "amd64", hardware: { gpus: [{ model: "AMD Radeon RX 7900 XTX", vramBytes: 24 * GIB }] } });
+  const pc = machineRow(page, "DESKTOP-7K2QF9M");
+  await expect(pc).toContainText("Radeon RX 7900 XTX");
+  const cut = await pc.locator('[data-slot="row-name"]').evaluate((el) => [...el.parentElement!.querySelectorAll("*")].filter((x) => x.scrollWidth > x.clientWidth).map((x) => x.textContent));
+  expect(cut).toEqual([]);
 }
 
 /** The daily limits: a row that says them, and a sheet that changes them, by its row and by its address. */
@@ -1092,11 +1112,11 @@ export async function serverAsksOnHome(page: Page, mock: MockClient, browserName
   await other.goto("/#/machines?connect=1");
   await expect(connectOf(other).getByRole("heading", { name: QUESTION })).toBeVisible();
 
-  // The hub's one place is taken meanwhile: one line says so, and the question stands.
-  await mock.fail({ method: "POST", path: "/v1/adds/*", status: 409, code: "already_exists", details: { name: "gpu-box" } });
+  // The hub's last place is taken meanwhile: one line says so, and the question stands.
+  await mock.fail({ method: "POST", path: "/v1/adds/*", status: 409, code: "invalid_state", details: { state: "too_many", limit: 16 } });
   const yes = answerable(card, "Yes");
   await unlock(page, yes.tap);
-  await expect(page.getByText("Your hub has a server already: gpu-box.")).toHaveCount(1);
+  await expect(page.getByText("Your hub has 16 servers. Remove one first.")).toHaveCount(1);
   await expect(yes.answer).toBeEnabled();
   await answerable(card, "No").tap();
   await expect(card).toHaveCount(0);
@@ -1146,7 +1166,8 @@ export async function serverWhileAway(page: Page, mock: MockClient): Promise<voi
   await expect(sheet.locator('[data-slot="connect-state"]')).toContainText("fsn1 is connected.", { timeout: 20_000 });
   await expect(line).toHaveCount(0);
   await expect(sheet.getByRole("heading", { name: QUESTION })).toHaveCount(0);
-  await expect(sheet).not.toContainText("npx lunafold add");
+  // That one is in, and the hub takes the next.
+  await expect(sheet).toContainText("npx lunafold add user@server");
 }
 
 async function openAgain(page: Page, mock: MockClient): Promise<void> {
@@ -1209,6 +1230,100 @@ export async function stoppedAdds(page: Page, mock: MockClient, browserName: str
   await page.goto(`/#/machines/${COMPUTER}`);
   await page.getByRole("button", { name: "Remove this computer" }).click();
   await expect(page.getByText("gpu-box, the server that it added, stays connected.")).toBeVisible();
+}
+
+const HOSTILE = ['<img src=x onerror="a()">', "\u202Egnp.exob\u202C box", "a-name-of-32-characters-is-so-long"].map((name) => name.slice(0, 32));
+
+/**
+ * Several servers, each with its own name, state and button: gpu-box is on, build-box is off, web-1 is being added. What the
+ * owner does with one changes that one alone, the new one keeps its row until it is there, and no two have one name.
+ */
+export async function severalServers(page: Page, mock: MockClient, browserName: string, pictures: string): Promise<void> {
+  await mock.home("first");
+  await mock.server("none");
+  for (const name of ["gpu-box", "build-box"]) for (const does of ["ssh", "in", "hello"] as const) await mock.server(does, { name });
+  await openSignedIn(page, mock, "/#/machines");
+  const [gpu, build] = [await idOf(page, "gpu-box"), await idOf(page, "build-box")];
+  await mock.power({ state: "on" }, gpu);
+  await mock.power({ state: "off" }, build);
+  await mock.server("ssh", { name: "web-1" });
+  const row = (name: string) => machineRow(page, name);
+  const button = (name: string, does: "Start" | "Stop") => row(name).getByRole("button", { name: `${does} ${name}`, exact: true });
+  await expect(row("web-1")).toContainText("Getting ready");
+  await expect(row("build-box")).toContainText("Off");
+  await expect(button("gpu-box", "Stop")).toBeVisible();
+  await expect(page.locator('[data-slot="connect-row"]')).toBeVisible();
+  expect(await list(page).locator('[data-slot="machine-row"] h2, [data-slot="machine-row"] h3').allTextContents()).toEqual(["Studio MacBook", "MacBook Air", "gpu-box", "build-box", "web-1"]);
+  await readable(page, list(page), "three servers");
+  await named(list(page));
+  await noSidewaysScroll(page);
+  if (SHOTS_DIR && !mock.ourSessions) await shot(page, pictures);
+  await keyboardReachesAll(page, list(page), browserName);
+
+  // A start of the one that is off, while the hub says something new of the other.
+  await mock.delay(1500, { method: "POST" });
+  await mock.clearLog();
+  await unlock(page, () => button("build-box", "Start").click());
+  await expect(row("build-box")).toContainText("Starting");
+  await mock.server("in", { name: "web-1" });
+  await expect(button("gpu-box", "Stop")).toBeVisible();
+  await expect(row("build-box")).toContainText("Starting");
+  await expect.poll(async () => (await mock.log()).filter((r) => r.path.startsWith("/v1/machine")).map((r) => r.path)).toEqual([`/v1/machines/${build}/start`]);
+  await mock.delay(0);
+  await mock.power({ state: "on" }, build);
+  await expect(button("build-box", "Stop")).toBeVisible();
+
+  // The new one is there, in the row that it had all the time.
+  await row("web-1").evaluate((el) => Object.assign(window, { __row: el }));
+  await expect.poll(() => idOf(page, "web-1").catch(() => null)).not.toBeNull();
+  await mock.server("hello", { name: "web-1" });
+  await expect(row("web-1")).toContainText(on(mock));
+  expect(await row("web-1").evaluate((el) => (window as unknown as { __row: Element }).__row === el)).toBe(true);
+
+  // A stop that the hub refuses is taken back, there alone.
+  await mock.fail({ method: "POST", path: `/v1/machines/${gpu}/stop`, status: 409, code: "machine_always_on" });
+  await button("gpu-box", "Stop").click();
+  await expect(page.getByText(/^Not stopped\. /)).toHaveCount(1);
+  await expect(button("gpu-box", "Stop")).toBeVisible();
+  await expect(button("build-box", "Stop")).toBeVisible();
+
+  // No two machines have one name, however it is written.
+  await page.goto(`/#/machines/${build}`);
+  const title = page.locator('[data-slot="machine-page"] h1');
+  await expect(title).toHaveText("build-box");
+  await page.getByRole("button", { name: "Rename" }).click();
+  const sheet = page.getByRole("dialog", { name: "Rename this server" });
+  await sheet.getByRole("textbox").fill("GPU-box");
+  await sheet.getByRole("button", { name: "Save" }).click();
+  await expect(page.getByText("Not renamed. Another machine has this name.")).toHaveCount(1);
+  await expect(title).toHaveText("build-box");
+
+  // Removed, it is gone, also from a page that has it open, and the two others stay as they are.
+  const other = await page.context().newPage();
+  await other.goto(`/#/machines/${build}`);
+  await expect(other.locator('[data-slot="machine-page"] h1')).toHaveText("build-box");
+  await page.getByRole("button", { name: "Remove this server" }).click();
+  const question = page.getByRole("alertdialog", { name: "Remove build-box?" });
+  await expect(question).toContainText("Its files");
+  if (!mock.ourSessions) await expect(question).toContainText("A job that runs there stops. Its files stay on it.");
+  // The unlock for the start was a moment ago.
+  await question.getByRole("button", { name: /^Remove with / }).click();
+  await expect(page).toHaveURL(/#\/machines$/);
+  await expect(row("build-box")).toHaveCount(0);
+  await expect(button("gpu-box", "Stop")).toBeVisible();
+  await expect(row("web-1")).toContainText(on(mock));
+  await expect(other.getByText("This machine is gone.")).toBeVisible();
+  await other.close();
+
+  // As many as a hub takes, with names that try to be more than text.
+  const names = [...HOSTILE, ...Array.from({ length: 11 }, (_, i) => `box-${i + 1}`)];
+  for (const name of names) for (const does of ["ssh", "in", "hello"] as const) await mock.server(does, { name });
+  await expect(list(page).locator('[data-slot="machine-row"]')).toHaveCount(18);
+  await expect(list(page).locator("img")).toHaveCount(0);
+  await expect(page.locator('[data-slot="connect-row"]')).toContainText("Add a computer");
+  await page.mouse.move(1, 1);
+  await readable(page, list(page), "sixteen servers");
+  await noSidewaysScroll(page);
 }
 
 /** The pictures of adding a server: the sheet, the line, the word in the sheet and on Home, and an add that stopped. */

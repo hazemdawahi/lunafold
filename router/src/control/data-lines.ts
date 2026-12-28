@@ -25,7 +25,7 @@ export interface LinesInput {
 }
 
 /** The first of these that a member of a folder waits for is the word for the folder. */
-export const WHY: readonly DataWhy[] = ["no_room", "paused", "asleep", "costly", "month_limit", "day", "paced", "in_use", "no_path"];
+export const WHY: readonly DataWhy[] = ["no_room", "paused", "asleep", "costly", "month_limit", "day", "paced", "in_use", "refused", "no_path"];
 
 const keyOf = (at: DataPlace): string => at.path;
 const cmp = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);

@@ -100,7 +100,9 @@ NIST SP 800-63B look-up secret rule: ≥ 112 bits may use a plain approved hash)
   connected from another system, gets an enrollment code of the same kind in `device.copied` (modes.md §2, stream.md §5).
   Only the holder of a valid device token can cause one. Enrolling with it makes a new machine device with its own
   token, named `<name> 2` (the first free number, the name cut to `deviceNameMaxChars`); the first device keeps its
-  token. Both the code and the enrollment raise `security_event`. Removing one of the two devices leaves the other.
+  token. It comes in beyond `machinesMax` too (D-616): refused, it would go on with the token of the first one and stand
+  in its place once that one is off. Both the code and the enrollment raise `security_event`. Removing one of the two
+  devices leaves the other.
 - **Runner credential order**: the stored token in `LUNAFOLD_DATA`, then `LUNAFOLD_MACHINE_TOKEN`, then
   `LUNAFOLD_ENROLL_CODE`; a `401` moves on to the next. After a recovery (§6) revoked the stored token, the new
   env token or code therefore wins without clearing the volume.
@@ -112,9 +114,24 @@ each to `POST /v1/enroll`:
 
 | Code | Who may make it | What it may touch | When it ends |
 |---|---|---|---|
-| an admin's (`POST /v1/enrollment-codes` without `for`; bootstrap with `own`) | an admin token | the server that is there, of which it ends the token, or the first one while there is none | its first use; its hour; the removal of its computer |
-| of a copied server (`device.copied`) | the router itself, for the copy of a server that is connected | only a new device beside the first one | its first use; its hour; the next code for the same process; the removal of the server that was copied |
-| for a new server (`for: "new"`, §3.1) | a computer; the web app, after a step-up | only a new device, and only while the router has no server | the first `hello` of a server; its hour; a no; a newer one in its place; the removal of its computer; a recovery |
+| an admin's (`POST /v1/enrollment-codes` without `for`; bootstrap with `own`) | an admin token | the server that it was made for, of which it ends the token, or a new device when it was made for none (below) | its first use; its hour; the removal of its computer |
+| of a copied server (`device.copied`) | the router itself, for the copy of a server that is connected | only a new device beside the one that was copied, also while there is no room for one more | its first use; its hour; the next code for the same process; the removal of the server that was copied |
+| for a new server (`for: "new"`, §3.1) | a computer; the web app, after a step-up | only a new device, and only while there is room for one (§3.1) | the first `hello` of its server; its hour; a no; a newer one in its place; the removal of its computer; a recovery |
+
+**An admin's code is for one server** (D-615). The router writes into the code what it was made for, and nothing that
+happens later changes that:
+
+- With `deviceId` it is for that server. At its use that server gets a new token, in the place of the one before. When
+  the owner has removed it since, the answer is `401 code_invalid`: no other server ever gets the token instead.
+- `deviceId` may be left out while the router has no server or exactly one. With one the code is for that one. With none
+  it is for none, as the one of bootstrap: it only ever makes a new server, with a name that is free and while there is
+  room, also when another server came in before its use.
+- The answer names in `deviceId` the server that the code is for, and has none for a code that makes a new one
+  (files-api.md §12). A server can come in between a look at the router and the request for the code: whoever asked
+  without an id compares the two, and does not use a code for a server that it did not mean.
+- With several servers and no `deviceId` there is no code: `422 invalid_request {field: "deviceId", reason:
+  "required"}`. An id that is no server that is there: `422` with the reason `unknown`.
+- A refusal, at the making or at the use, ends nobody's token and closes no connection.
 
 An admin's code that gives a server a new token also ends the add that this server came with (§3.1), so the one that had
 it before cannot ask its token back.
@@ -135,16 +152,21 @@ a page with `403`.
 | `ssh` | a computer: its device token, or an admin token, which counts as the computer it was issued to | the code. The computer reaches the server over the owner's own SSH, so nothing is typed on the phone |
 | `line` | the web app, after a step-up | the owner's yes to the word below: whoever saw the line could have used it first |
 
-- **A new server only.** While the router has a server it refuses such a code with `409 already_exists {name}`, when the
-  code is made and again when it is used, in one transaction. No device that exists ever gets a token through it. A
-  router whose machine a provider runs (`fly`, `local`) takes no new server: `409 invalid_state {state:
-  "other_provider"}`.
-- **One place.** The owner's yes to a line keeps the router's place for the server that he meant: until that one comes for
-  its token, at most `addQuietMs`, an add over SSH gets the same `409`. A server that was let in and never said `hello`
-  keeps no place for ever. After `addQuietMs` without a request from it the router removes it, since its token reads the
-  files without a `hello` too, and its add stays in the list as `stopped`. An add that names its address again takes its
-  place at once. One that came with an admin's code goes only as the next one comes in. The first `hello` of any server
-  ends every add: none of them can end well any more.
+- **A new server only.** No device that exists ever gets a token through such a code. A router whose machine a provider
+  runs (`fly`, `local`) takes no new server: `409 invalid_state {state: "other_provider"}`.
+- **Room for `machinesMax`** (D-616): all servers that are not removed count, also one that is off. With no room left
+  the router answers `409 invalid_state {state: "too_many", limit}`, and its message is "it has 16 servers. Remove one
+  first". It asks when the code is made, checked, answered with a yes and used, each time in one transaction. The code
+  stays good: once the owner has removed a server it works, while its hour lasts. The router keeps no place for anybody,
+  so a yes keeps none either.
+- **Each add ends by itself** (D-617). The first `hello` of a server ends the add that it came with and no other, so two
+  servers can come in at the same moment.
+- **A server that was let in and never said `hello`** does not stay for ever, whichever code it came with. After
+  `addQuietMs` without a request from it the router removes it, since its token reads the files without a `hello` too,
+  and its add stays in the list as `stopped`. When the same computer adds the same address again, it goes at once. It
+  goes at once too when the same server, which its claim tells, comes with another computer's code for the same address;
+  the add that it came with leaves the list. Each time it takes no room any more. Any other server that another computer
+  let in under the same address stays: `10.0.0.5` in one network is another machine than in the next.
 - **Few and short.** A code lives `enrollmentCodeTtlMs`. One computer has at most `enrollmentCodesOpenMax`, and one more
   ends its oldest; the list below holds no more of it, open and stopped together. A newer line ends the older line. A
   newer code for an address ends the older one of the same computer alone, so two computers that add one server do not
@@ -181,7 +203,7 @@ a page with `403`.
   none.
 - **The name** of the server is the one that its code was made with, else, for a `line`, the `hostname` of its first
   request, cut to a device name by the router too (`hostname` in machine.md §6.2), or `server`. Where another device has
-  it already, ` 2`, ` 3` and so on follows.
+  it already, in upper or lower case, ` 2`, ` 3` and so on follows (D-618). So it is for every device that comes in.
 
 `DeploymentStatus.adds` lists each new server that is not there yet, without a code or a claim:
 
@@ -191,9 +213,11 @@ a page with `403`.
 | `asks` | a server used the line, and its `word` waits for the owner |
 | `stopped` | the code has ended; or a server used it and nothing came from it for `addQuietMs`; or the computer that adds the server said that its command ended and nothing is at work there (`POST /v1/adds/{id}/stopped`). A later request of the server takes that back while its code lives |
 
-An add leaves the list with the first `hello` of a server, with a no, when a newer one takes its place, when the owner
-takes it away (which ends its code too), with the passkey of its yes as above, and after `addListedMs`. The router wakes
-itself once for the change to `stopped`, and once when a server that never said `hello` loses its place.
+An add leaves the list with the first `hello` of its server, with a no, when a newer one takes its place, when the owner
+takes it away (which ends its code too), with the passkey of its yes as above, and after `addListedMs`. It leaves too,
+and does not stay as `stopped`, when its computer says that its command ended while nothing has used its code and a
+server with that `address` has said `hello`: another computer was quicker with the same server. The router wakes itself
+once for the change to `stopped`, and once when a server that never said `hello` is removed.
 
 The web app shows the list beside the machines (D-632). One that `asks` opens the question, and its ring leads there too
 (push.md §5). One that `stopped` has **Try again**: for a `line` a new line, after a step-up; for `ssh` the command with
@@ -571,15 +595,24 @@ lunafold init` on the computer that made the deployment updates it.
   `LUNAFOLD_MACHINE_TOKEN` (`POST /v1/devices {kind: "machine"}` only when no machine device exists; while one exists
   it answers `409 already_exists`); own machine: a new enrollment code and one-liner, but only for a server that the
   router still has: when setup knows the device id of the server that it would install on, and `GET /v1/devices` has no
-  unrevoked one with it, it makes no code, installs nothing there and forgets that server (D-940). The owner removed it,
-  and the code would give it the identity of the one that he has now. A server that he names in that run
-  (`--own-host`, `--own-one-liner`) has no such id, and is his word. One that does not answer over SSH, as while it is
-  off, stops no recovery (D-761): setup says that it did not get its new key and how it comes back, which is its removal
-  on the dashboard and then `npx lunafold add`, and goes on to its last lines. A later run names that `add`, and asks for no
-  second recovery. The router marks this admin
+  unrevoked one with it, it makes no code, installs nothing there and forgets that server (D-940). The owner removed it.
+  Which server it is, only an id says (D-620): the one that the server tells over SSH, else the one that setup recorded
+  for its address. That holds for a server that he names in that run (`--own-host`) too: his word names an address, and
+  not which of his servers it is. What a server tells is no proof: one that was taken over can tell every id that it has
+  read, and an update writes down what it tells. So an id that setup recorded for another address too gets no code, and
+  neither does a told one while the router still has another server that setup recorded for this address. Setup says so in
+  one line, and keeps its record. For a pasted line
+  (`--own-one-liner`), which can tell no id, a recovery makes a code only when the router has exactly one server, and the
+  line above it names that server. Where setup asked for the code of a new server and the answer names one (`deviceId`,
+  files-api.md §12), that one came in since setup looked: setup does not use the code, says so and goes on. Every other
+  server lost its key too, and setup prints one line for each: it is removed on the dashboard and then added again. One
+  that does not answer over SSH, as while it is off, stops no recovery (D-761): setup says that it did not get its new key
+  and how it comes back, which is its removal on the dashboard and then `npx lunafold add`, and goes on to its last lines.
+  A later run names that `add`, and asks for no second recovery. The router marks this admin
   token as a recovery token: until it expires it may also `DELETE /v1/passkeys/{id}` (`force=1` for the last one).
   With no passkey left the admin token may mint a setup code (§4.2), and setup shows it. With a Fly server it prints how to revoke Fly tokens (`fly tokens list`, `fly tokens revoke <id>`,
-  research fly.md). Spaces, history and sessions stay; what somebody read or ran before is not undone. The owner's yes
+  research fly.md). Spaces, history and sessions stay; what somebody read or ran before is not undone. Jobs that run on a
+  server end with its key (machine.md §1.5), and setup says so before it begins. The owner's yes
   ends as if he took it back (§4.5), and every device that gets its new token or code trusts the passkeys afresh. The other computers have no token
   any more: each one joins again (§4.7), and setup tells such a computer from one that is in by the answer of `lunafold
   first-look --hub` (architecture.md §4.2). The computer that runs the recovery gets the first one's device. When it had

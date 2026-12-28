@@ -2,7 +2,7 @@
 // installed lunafold, and a screen that keeps what it was told, to be drawn at any width.
 import type { GpuReport } from "../../../contracts/ts/src/index.ts";
 import type { AddOptions } from "../../src/add/args.ts";
-import type { AddFailure, AddHubAnswer, AddIo, LineKind, ServerRecord, SshCall, SshEnd } from "../../src/add/io.ts";
+import type { AddFailure, AddHubAnswer, AddHubServer, AddIo, LineKind, ServerRecord, SshCall, SshEnd } from "../../src/add/io.ts";
 import { GPU_LOOK } from "../../src/add/facts.ts";
 import { DEFAULTS } from "../../src/add/io.ts";
 import { screenOf } from "../../src/add/main.ts";
@@ -92,11 +92,11 @@ export class Server {
   job: JobLine[] | null = null;
   /** The settings that an install brought. */
   settings: Record<string, string> = {};
-  /** The id that its volume has; null: the hub does not take it any more. Not set: it is the hub's server. */
+  /** The id that its volume has; null: the hub does not take it any more. Not set: it is the first server that the hub has. */
   id: string | null | undefined;
   /** What `gpu.sh look` says there; null: nothing, as where it cannot run. */
   gpu: { state: string; needs?: string } | null = { state: "none" };
-  /** An image from before: it runs, and never says who it is. */
+  /** Lunafold runs there and never says who it is. */
   mute = false;
   /** The sign-ins that its volume has, and since when. */
   signedIn: { agent: string; at: number }[] = [];
@@ -159,7 +159,7 @@ export class Server {
     }
     this.started++;
     this.settings = all;
-    if (f.device) this.id = f.device;
+    if (f.device && this.id !== null) this.id = f.device;
     const lines: JobLine[] = [];
     let at = this.#world.clock.time;
     const tell = (text: string, took = 0, effect?: () => void) => lines.push({ at: (at += took), text, effect });
@@ -188,7 +188,7 @@ export class Server {
       step("files", 0, "", () => void Object.assign(f, { files: "yes", hub_there: HUB.slice(8) })) &&
       step("start", 2_000, "Container lunafold-machine  Started", () => {
         Object.assign(f, { container: "running", volumes: "yes", who: "connecting", device: "" });
-        this.#world.hub.started(this.settings.LUNAFOLD_ENROLL_CODE);
+        this.#world.hub.started(this, this.settings.LUNAFOLD_ENROLL_CODE);
       });
     if (done) {
       const { hub } = this.#world;
@@ -202,10 +202,10 @@ export class Server {
 
 /** The hub, as the installed lunafold tells about it. */
 export class Hub {
-  server: AddHubAnswer["server"];
+  /** Its servers, in the order in which they came. */
+  servers: AddHubServer[] = [];
   /** Answers in place of the next calls. */
   failures: (AddFailure | null)[] = [];
-  connects: string[] | null = null;
   codes: { name: string; address: string }[] = [];
   /** How long a server needs until the hub shows it. */
   takes = 4_000;
@@ -216,79 +216,113 @@ export class Hub {
   ends = 0;
   /** How long it takes until it hears of a sign-in. */
   hears = 2_000;
-  /** How the server's GPU is, from so long after an install on, one after the other; `away` while the server restarts. */
+  /** How the first server's GPU is, from so long after an install on, one after the other; `away` while it restarts. */
   gpu: { after: number; is?: GpuReport; away?: true }[] = [];
   #installedAt = Infinity;
   /** The adds that a computer ended. */
   stopped: string[] = [];
-  #used = new Set<string>();
-  #ready: { at: number; code: string | undefined } | null = null;
+  /** The servers whose key a recovery ended. */
+  readonly lost = new Set<string>();
+  readonly #used = new Set<string>();
+  readonly #ready = new Map<Server, { at: number; code: string | undefined }>();
+  /** The computers that have this hub. */
+  readonly worlds: World[];
 
-  readonly #world: World;
   constructor(world: World) {
-    this.#world = world;
+    this.worlds = [world];
+  }
+  get #now(): number {
+    return (this.worlds[0] as World).clock.time;
+  }
+  /** The only server, in the tests that have one. */
+  get server(): AddHubServer | undefined {
+    return this.servers[0];
+  }
+  set server(server: AddHubServer | undefined) {
+    this.servers = server === undefined ? [] : [server];
+  }
+  #idOf(there: Server): string | null {
+    return there.id === undefined ? (this.server?.deviceId ?? null) : there.id;
   }
 
   /** The container has started, with a code that it may not have used yet. */
-  started(code: string | undefined): void {
-    this.#ready = { at: this.#world.clock.time + this.takes, code };
-    this.#installedAt = this.#world.clock.time;
+  started(there: Server, code: string | undefined): void {
+    this.#ready.set(there, { at: this.#now + this.takes, code });
+    this.#installedAt = this.#now;
   }
   settle(): void {
-    const there = this.#world.server;
-    const { facts } = there;
-    if (this.#ready === null || this.#world.clock.time < this.#ready.at) return;
-    const { code } = this.#ready;
-    this.#ready = null;
-    const id = there.id === undefined ? this.server?.deviceId : there.id;
-    if (code !== undefined && !this.#used.has(code)) {
-      this.#used.add(code);
-      if (this.ends-- > 0 || (this.server !== undefined && this.connects === null)) return void (facts.who = "refused");
-      this.server = { deviceId: `dev_${this.#used.size}`, name: this.names ?? this.codes.at(-1)?.name ?? "", state: "ready" };
-      this.connects = null;
-      there.id = this.server.deviceId;
-    } else if (this.server !== undefined) {
-      if (id !== this.server.deviceId) return void Object.assign(facts, { who: "refused", device: id ?? "" });
-      this.server.state = "ready";
+    for (const [there, { at, code }] of this.#ready) {
+      if (this.#now < at) continue;
+      this.#ready.delete(there);
+      const { facts } = there;
+      if (code !== undefined && !this.#used.has(code)) {
+        this.#used.add(code);
+        if (this.ends-- > 0) {
+          facts.who = "refused";
+          continue;
+        }
+        let n = this.#used.size;
+        while (this.servers.some((s) => s.deviceId === `dev_${n}`) || facts.device === `dev_${n}`) n++;
+        const wished = this.names ?? this.codes[Number(code.slice(-2)) - 1]?.name ?? "";
+        let name = wished;
+        for (let k = 2; this.servers.some((s) => s.name.toLowerCase() === name.toLowerCase()); k++) name = `${wished} ${k}`;
+        there.id = `dev_${n}`;
+        this.servers.push({ deviceId: there.id, name, state: "ready" });
+      }
+      const id = this.#idOf(there);
+      const its = this.servers.find((s) => s.deviceId === id);
+      if (its === undefined || this.lost.has(its.deviceId)) {
+        Object.assign(facts, { who: "refused", device: id ?? "" });
+        continue;
+      }
+      its.state = "ready";
+      Object.assign(facts, { who: "connected", device: its.deviceId });
     }
-    if (this.server !== undefined) Object.assign(facts, { who: "connected", device: this.server.deviceId });
   }
   status(): AddHubAnswer | AddFailure {
-    this.#world.server.settle();
-    this.settle();
     this.asked++;
+    const all = this.#all();
     const failure = this.failures.shift();
     if (failure) return failure;
-    const { signedIn, settings } = this.#world.server;
-    const agents = signedIn.filter(({ at }) => at + this.hears <= this.#world.clock.time).map(({ agent }) => agent);
-    const step = this.gpu.findLast(({ after }) => this.#installedAt + after <= this.#world.clock.time);
-    const server = this.server && {
-      ...this.server,
-      signedIn: settings.ANTHROPIC_API_KEY ? ["claude"] : agents,
-      ...(step?.away && { state: "offline" as const }),
-      ...(step && { gpu: step.is }),
-    };
-    return { hub: HUB, connects: this.connects ?? (this.server === undefined ? ["server", "line"] : []), ...(server && { server }) };
+    const step = this.gpu.findLast(({ after }) => this.#installedAt + after <= this.#now);
+    const servers = this.servers.map((s, n) => {
+      const there = all.find((one) => this.#idOf(one) === s.deviceId);
+      const agents = there?.signedIn.filter(({ at }) => at + this.hears <= this.#now).map(({ agent }) => agent) ?? [];
+      return {
+        ...s,
+        signedIn: there?.settings.ANTHROPIC_API_KEY ? ["claude"] : agents,
+        ...(n === 0 && step?.away && { state: "offline" as const }),
+        ...(n === 0 && step && { gpu: step.is }),
+      } as AddHubServer;
+    });
+    // `server` is the oldest one, which no add may take for its own.
+    return { hub: HUB, connects: servers.length < DEFAULTS.machinesMax ? ["server", "line"] : [], ...(servers[0] && { server: servers[0], servers }) };
+  }
+  #all(): Server[] {
+    const all = this.worlds.flatMap((w) => [...w.servers.values()]);
+    for (const there of all) there.settle();
+    this.settle();
+    return all;
   }
   code(name: string, address: string) {
-    this.#world.server.settle();
-    this.settle();
+    this.#all();
     const failure = this.failures.shift();
     if (failure) return failure;
-    if (this.server !== undefined && this.connects === null) {
-      return { error: { code: "server_there", message: `This hub has a server already: ${this.server.name}.`, server: this.server.name } };
-    }
+    if (this.servers.length >= DEFAULTS.machinesMax) return { error: { code: "invalid_state", message: `it has ${DEFAULTS.machinesMax} servers. Remove one first` } };
     this.codes.push({ name, address });
-    return { code: `${CODE.slice(0, -2)}${String(this.codes.length).padStart(2, "0")}`, expiresAt: this.#world.clock.time + 3_600_000, addId: "add_01mc4y8n7q2r5s8t1v4w7x0y3z" };
+    return { code: `${CODE.slice(0, -2)}${String(this.codes.length).padStart(2, "0")}`, expiresAt: this.#now + 3_600_000, addId: "add_01mc4y8n7q2r5s8t1v4w7x0y3z" };
   }
 }
 
 type Event = { kind: LineKind | "wait" | "ask" | "raw"; text: string; answer?: string };
 
 export class World {
-  readonly clock = new Clock();
-  readonly server: Server = new Server(this);
-  readonly hub: Hub = new Hub(this);
+  readonly clock: Clock;
+  readonly hub: Hub;
+  /** The servers by their addresses. */
+  readonly servers = new Map<string, Server>();
+  /** The one that most tests have. */
+  readonly server: Server;
   readonly events: Event[] = [];
   /** What the owner types, one after the other: "" is Enter, null the end of the input. */
   answers: (string | null)[] = [];
@@ -326,6 +360,23 @@ export class World {
   shared = false;
   stop = new AbortController();
   #step = 0;
+
+  /** `beside`: another computer of the same hub. */
+  constructor(beside?: World) {
+    this.clock = beside?.clock ?? new Clock();
+    this.hub = beside?.hub ?? new Hub(this);
+    if (beside !== undefined) this.hub.worlds.push(this);
+    this.server = new Server(this);
+    if (beside === undefined) this.servers.set("sam@build-box", this.server);
+  }
+  /** The server at another address. The hub does not have it yet. */
+  another(address: string, facts: Facts = {}): Server {
+    const there = new Server(this);
+    there.id = null;
+    Object.assign(there.facts, { hostname: address.split("@").at(-1) }, facts);
+    this.servers.set(address, there);
+    return there;
+  }
 
   /** One more thing that is asked of the outside. true: the run was stopped, and this is over. */
   async #next(what: string): Promise<boolean> {
@@ -376,7 +427,7 @@ export class World {
         this.logins.push(`${agent} ${address}`);
         this.loginSockets.push(socket);
         this.events.push({ kind: "raw", text: "    (the agent's own sign-in)\n" });
-        return this.#login(agent);
+        return this.#login(agent, this.servers.get(address) ?? this.server);
       },
       stopped: async (addId) => void this.hub.stopped.push(addId),
       atHome: async (ip, gateway) => this.networks.has(`${ip} ${gateway}`),
@@ -416,9 +467,12 @@ export class World {
   async #ssh(call: SshCall): Promise<SshEnd> {
     this.calls.push(call);
     const { args, stdin = "", onOutput, terminal } = call;
-    const { server, clock } = this;
+    const { clock } = this;
+    const address = args.find((a) => this.servers.has(a)) ?? "sam@build-box";
+    const server = this.servers.get(address) ?? this.server;
     if (args[0] === "-G") {
-      onOutput?.("host build-box\nuser sam\nhostname 203.0.113.7\nport 22\n");
+      const [user, host] = address.split("@");
+      onOutput?.(`host ${host}\nuser ${user}\nhostname 203.0.113.7\nport 22\n`);
       return { status: 0, errors: "" };
     }
     if (args[0] === "-O") {
@@ -513,16 +567,16 @@ export class World {
     if (agent === undefined || server.facts.who !== "connected" || onOutput?.(`sign_in=${agent}\r\n`) === true) return { status: 0, errors: "" };
     this.logins.push(`${agent} in the install`);
     onOutput?.("    (the agent's own sign-in)\r\n");
-    const works = await this.#login(agent);
+    const works = await this.#login(agent, server);
     return this.stop.signal.aborted ? ended : { status: works ? 0 : 1, errors: "" };
   }
 
   /** An agent's own sign-in, with a person at it. */
-  async #login(agent: string): Promise<boolean> {
+  async #login(agent: string, server: Server): Promise<boolean> {
     if (await this.#next("login")) return false;
     this.clock.time += 30_000;
     const works = this.signIns.shift() ?? true;
-    if (works) this.server.signedIn.push({ agent, at: this.clock.time });
+    if (works) server.signedIn.push({ agent, at: this.clock.time });
     return works;
   }
 

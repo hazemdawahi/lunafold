@@ -8,14 +8,15 @@
 // Real: the argument parser, the check of release-digests.json, setup's state file, the steps machineChoice,
 // agentCredential, ownMachine and serverSignIn (or all of uninstall), the prompts (answers come from stdin, as typed at
 // a terminal), the output, the file system, ssh, found on the request's PATH, setup's router client with the admin token
-// of the router's bootstrap, which mints enrollment codes and asks whether the machine is online (GET /v1/machine), and
-// this computer's lunafold (the request's `lunafold`) for `lunafold agent login claude --on <host>` and `lunafold
-// data-link`, which gives a computer that is connected to the hub its way for big files.
+// of the router's bootstrap, which mints enrollment codes, and this computer's lunafold (the request's `lunafold`) for
+// `lunafold agent login claude --on <host>`, for `lunafold data-link`, which gives a computer that is connected to the hub
+// its way for big files, and for the question before an uninstall (`lunafold __running`).
 // Stood in for: what init does before and around those steps. The request gives the router's host (init records it
 // when it deploys the router), the admin token and the first enrollment code (both come with the router's bootstrap
 // answer). The router's host is a name only the boxes resolve: the router client reaches the same router at the
-// request's routerUrl, which this computer reaches (NODE_EXTRA_CA_CERTS names its certificate authority). Setup's
-// runs that hold no admin token (an update) read the machine through the lunafold CLI instead; that is not run here.
+// request's routerUrl, which this computer reaches (NODE_EXTRA_CA_CERTS names its certificate authority). Setup asks
+// what the hub shows of its servers through this computer's lunafold, which has no device token here: the admin token
+// asks for the same (GET /v1/status).
 // With clockSpeed the run's clock goes that many times faster, so that a wait that ends at its limit takes less time.
 // Never run: launchd, any other lunafold command and the claude CLI. Any other part of setup's Io fails when it is used.
 //
@@ -85,6 +86,7 @@ function makeIo(req: Request, calls: string[]): Io {
   // From a terminal node reads only while a question waits, but from a pipe it reads ahead, and would now and then take
   // the code that is typed for Claude's sign-in, the program that setup has started. So nothing ahead here either.
   (process.stdin as unknown as { _readableState: { highWaterMark: number } })._readableState.highWaterMark = 0;
+  const router = (url: string) => routerClient((u, init) => fetch(u.startsWith(url) ? req.routerUrl + u.slice(url.length) : u, init), url, "lunafold-own-server-test");
   const real: Partial<Io> = {
     fs: nodeFs(),
     ssh: ssh(nodeExec(req.env)),
@@ -92,8 +94,7 @@ function makeIo(req: Request, calls: string[]): Io {
     // stdin is a pipe that a person's answers come through: interactive as a terminal is.
     prompt: { ...ttyPrompter({ input: process.stdin, output: process.stdout }), interactive: true },
     clock: { now: () => began + (Date.now() - began) * speed, sleep: (ms: number) => new Promise<void>((r) => setTimeout(r, ms / speed)) },
-    router: (url: string) =>
-      routerClient((u, init) => fetch(u.startsWith(url) ? req.routerUrl + u.slice(url.length) : u, init), url, "lunafold-own-server-test"),
+    router,
     lunafold: {
       keychainSetDeviceToken: never("lunafold keychain set"),
       joinCheck: never("lunafold join-check"),
@@ -104,14 +105,18 @@ function makeIo(req: Request, calls: string[]): Io {
       },
       hooksInstall: never("lunafold hooks install"),
       hooksUninstall: never("lunafold hooks uninstall"),
-      machineStatus: never("lunafold machine status"),
+      running: () => cli.running(req.lunafold),
       atHome: async () => false, // no server of this test is on the network of the person who runs it
       agentLogin: (_bin, host, ifNeeded) => cli.agentLogin(req.lunafold, host, ifNeeded),
       openDataWay: (_bin, script, server) => cli.openDataWay(req.lunafold, script, server),
       closeDataWays: (_bin, script, server) => cli.closeDataWays(req.lunafold, script, server),
     },
-    // No device token is in this test's home, so uninstall cannot ask the hub what its server has at a provider.
-    look: { first: never("lunafold first-look"), size: never("lunafold first-look --size"), hub: async () => "no_key" },
+    look: {
+      first: never("lunafold first-look"),
+      size: never("lunafold first-look --size"),
+      // No device token is in this test's home, so uninstall cannot ask the hub what its server has at a provider.
+      hub: async () => (req.argv[0] === "uninstall" ? "no_key" : router(req.routerUrl).status(req.adminToken)),
+    },
     launchd: {
       isLoaded: async () => false,
       bootout: async (label) => void calls.push(`launchd bootout ${label}`),

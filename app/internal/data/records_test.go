@@ -1,5 +1,3 @@
-//go:build !windows
-
 package data
 
 import (
@@ -8,6 +6,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -255,7 +254,8 @@ func TestRecordsAfterTheDiskGotAnotherNumber(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if number, rest, _ := strings.Cut(tree, ":"); number != "" { // else the volume has an id, and the words have no number
+	// Without a number in the words the volume has an id. On Windows the number is the serial number of the volume, which stays.
+	if number, rest, _ := strings.Cut(tree, ":"); number != "" && runtime.GOOS != "windows" {
 		_, rest, _ = strings.Cut(rest, ":")
 		if err := d.layer.change(testSpace, func(r *records) error { return r.space.Put(keyTree, []byte("1:2:"+rest)) }); err != nil {
 			t.Fatal(err)
@@ -330,7 +330,11 @@ func TestRecordsBroken(t *testing.T) {
 				t.Fatal(err)
 			}
 			d.open()
-			if aside, err := os.ReadFile(file + ".broken"); err != nil || !bytes.Equal(aside, broken) {
+			aside, err := os.ReadFile(file + ".broken")
+			if runtime.GOOS == "windows" && len(aside) > len(broken) && len(bytes.Trim(aside[len(broken):], "\x00")) == 0 {
+				aside = aside[:len(broken)] // bbolt makes the file larger there before it reads it
+			}
+			if err != nil || !bytes.Equal(aside, broken) {
 				t.Errorf("the broken file is not kept: %d bytes, %v", len(aside), err)
 			}
 			d.said("with new records", d.settled(), "put data/a.bin 0 1")

@@ -1,5 +1,3 @@
-//go:build !windows
-
 package data
 
 import (
@@ -11,10 +9,11 @@ import (
 	"iter"
 	"maps"
 	"os"
+	"path"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
-	"syscall"
 	"testing"
 	"time"
 
@@ -109,6 +108,9 @@ func (d *device) restart() {
 
 func (d *device) path(rel string) string { return filepath.Join(d.root, filepath.FromSlash(rel)) }
 
+// rel is the space path of what is at p on the disk.
+func (d *device) rel(p string) string { return filepath.ToSlash(p[len(d.root)+1:]) }
+
 // write writes a file an hour ago, so its time says that it is settled.
 func (d *device) write(rel, text string) {
 	d.t.Helper()
@@ -147,8 +149,13 @@ func (d *device) rename(from, to string) {
 	}
 }
 
+// remove is a delete by a person. A PC's clock goes in steps of about 16 ms, and a file that goes in the very step in which it came
+// looks as on a disk that went back to an older state (DataTree.WentBack): no person is as fast as a test.
 func (d *device) remove(rel string) {
 	d.t.Helper()
+	if runtime.GOOS == "windows" {
+		time.Sleep(20 * time.Millisecond)
+	}
 	if err := os.RemoveAll(d.path(rel)); err != nil {
 		d.t.Fatal(err)
 	}
@@ -204,16 +211,15 @@ func (d *device) events() []string {
 		if err != nil || p == d.root {
 			return nil // a folder that a test closed
 		}
-		i, err := e.Info()
+		i, err := os.Lstat(p) // e.Info can be late on Windows, for a file with two names above all
 		if err != nil {
 			return nil
 		}
-		st := i.Sys().(*syscall.Stat_t)
-		said := fmt.Sprint(st.Ino, i.Mode())
+		said := fmt.Sprint(numberOf(p, i), i.Mode())
 		if !i.IsDir() {
 			said += fmt.Sprint(" ", i.Size(), i.ModTime())
 		}
-		d.files[p[len(d.root)+1:]] = said
+		d.files[d.rel(p)] = said
 		return nil
 	}); err != nil {
 		d.t.Fatal(err)
@@ -223,7 +229,7 @@ func (d *device) events() []string {
 		for p := range two[0] {
 			if _, there := two[1][p]; there && two[0][p] != two[1][p] {
 				paths = append(paths, p)
-			} else if _, dir := two[1][filepath.Dir(p)]; !there && (dir || filepath.Dir(p) == ".") {
+			} else if _, dir := two[1][path.Dir(p)]; !there && (dir || path.Dir(p) == ".") {
 				paths = append(paths, p)
 			}
 		}
@@ -402,7 +408,6 @@ func (k *keeper) Keep(ctx context.Context, _, path string) (f contract.DataFile,
 	if err != nil {
 		return f, st, err
 	}
-	sys := info.Sys().(*syscall.Stat_t)
 	if st, err = lfsync.DataStatAt(p); err != nil {
 		return f, st, err
 	}
@@ -415,7 +420,7 @@ func (k *keeper) Keep(ctx context.Context, _, path string) (f contract.DataFile,
 	for n := int64(0); contract.DataPieceSize(st.Size, n) > 0; n++ {
 		size := contract.DataPieceSize(st.Size, n)
 		hash := zeroPiece
-		if sys.Blocks > 0 || size != contract.WorkerChunkBytes {
+		if !empty(info) || size != contract.WorkerChunkBytes {
 			b := make([]byte, size)
 			if _, err := in.ReadAt(b, n*contract.WorkerChunkBytes); err != nil && !errors.Is(err, io.EOF) {
 				return f, st, err

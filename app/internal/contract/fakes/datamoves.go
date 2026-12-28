@@ -302,11 +302,12 @@ func (d *DataMember) Hold(_ context.Context, h contract.DataHold) (r contract.Da
 			}
 			k := dataKey{h.SpaceID, v.Path}
 			set, _ := d.m.Hub.Get(h.SpaceID, v.Path)
-			held := d.m.Hub.Holders(h.SpaceID, v.Path)[d.id]
+			if v.Version < d.m.Hub.Holders(h.SpaceID, v.Path)[d.id] {
+				d.m.Hub.hold(d.id, k, v.Version) // the page is the truth, also about a version that this device made
+			}
 			switch made := d.m.made[dataMade{k, v.Version}]; {
 			case v.Version > set.Version, made != v.ManifestID, // its storage went back
-				d.m.Hub.deletedAlone(k), v.Version < set.Version && set.DeletedAt == nil && (d.m.lost(set) || set.ManifestID == v.ManifestID),
-				v.Version < held && held == set.Version && set.Home == d.id: // it made that version and did not hear so
+				d.m.Hub.deletedAlone(k), v.Version < set.Version && set.DeletedAt == nil && (d.m.lost(set) || set.ManifestID == v.ManifestID):
 				r.Unknown = append(r.Unknown, v.Path)
 				d.unknown[k] = v
 				if v.Version == set.Version {
@@ -475,6 +476,13 @@ func (m *DataMoves) BringAll() {
 	clear(m.cleared)
 	m.all = true
 	m.changed()
+}
+
+// Cleared reports whether a machine deleted its copy of this version: none goes there by itself again.
+func (m *DataMoves) Cleared(deviceID string, s contract.DataSet) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.cleared[dataAt{deviceID, dataKey{s.SpaceID, s.Path}}] == s.Version
 }
 
 // Transfers are the transfers that were told and are not over.

@@ -1,5 +1,3 @@
-//go:build !windows
-
 package data
 
 import (
@@ -171,7 +169,7 @@ func (d *device) dataFiles() []string {
 	var out []string
 	if err := filepath.WalkDir(d.root, func(p string, e fs.DirEntry, err error) error {
 		if err == nil && e.Type().IsRegular() && filepath.Base(p) != ".gitignore" {
-			out = append(out, strings.TrimPrefix(p, d.root+"/"))
+			out = append(out, d.rel(p))
 		}
 		return err
 	}); err != nil {

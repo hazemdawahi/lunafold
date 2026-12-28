@@ -1,5 +1,3 @@
-//go:build !windows
-
 package daemon
 
 import (
@@ -11,7 +9,6 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
-	"syscall"
 	"time"
 
 	"github.com/hazemdawahi/lunafold/app/internal/contract"
@@ -44,13 +41,13 @@ func (d *Daemon) newJobs(clock contract.Clock) *jobhost.Host {
 		}})
 }
 
-// jobCall is Host.Shell: this program under the name lunafold-sh, as the owner, in a session of its own, so that no signal for
-// the daemon reaches it. The daemon's own variables stay out of a job.
+// jobCall is Host.Shell: this program under the name lunafold-sh, as the owner, away from every signal for the daemon and
+// without a window. The daemon's own variables stay out of a job.
 func (d *Daemon) jobCall(ctx context.Context, stdin io.Reader, args ...string) *exec.Cmd {
 	self, _ := os.Executable()
-	cmd := exec.CommandContext(ctx, cmp.Or(d.opts.Executable, self), args...)
+	cmd := exec.CommandContext(ctx, talks(cmp.Or(d.opts.Executable, self)), args...)
 	cmd.Args[0], cmd.Stdin, cmd.WaitDelay = contract.JobShellName, stdin, time.Second
-	cmd.Env = slices.DeleteFunc(slices.Clone(d.env()), func(kv string) bool { return strings.HasPrefix(kv, "LUNAFOLD_") })
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+	cmd.Env = slices.DeleteFunc(slices.Clone(d.env()), func(kv string) bool { name, _, _ := strings.Cut(kv, "="); return ours(name) })
+	cmd.SysProcAttr = apart()
 	return cmd
 }

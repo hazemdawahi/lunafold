@@ -538,14 +538,16 @@ const (
 // EnrollForNew in CreateEnrollmentCodeRequest.For asks for a code that lets a new server in and nothing else.
 const EnrollForNew = "new"
 
-// CreateEnrollmentCodeRequest is POST /v1/enrollment-codes. Without For it is an admin's code, for the machine that is
-// there or the first one; with it the code is for a new server only (auth.md §3.1).
+// CreateEnrollmentCodeRequest is POST /v1/enrollment-codes. Without For it is an admin's code, for the server
+// DeviceID or for a new one while there is none (auth.md §3); with it the code is for a new server only (§3.1).
 type CreateEnrollmentCodeRequest struct {
 	Kind string `json:"kind"` // "machine"
 	// Name is empty only for a line: the server's own name counts.
 	Name string `json:"name,omitempty"`
-	For  string `json:"for,omitempty"` // EnrollForNew
-	Via  AddVia `json:"via,omitempty"`
+	// DeviceID is the server that gets a new token; only without For, and needed when the router has several.
+	DeviceID string `json:"deviceId,omitempty"`
+	For      string `json:"for,omitempty"` // EnrollForNew
+	Via      AddVia `json:"via,omitempty"`
 	// Address is what the owner typed for ssh; only with AddViaSSH.
 	Address string `json:"address,omitempty"`
 }
@@ -554,6 +556,8 @@ type CreateEnrollmentCodeRequest struct {
 type EnrollmentCodeResponse struct {
 	Code      string `json:"code"`
 	ExpiresAt int64  `json:"expiresAt"`
+	// DeviceID is the server that an admin's code is for; empty for a code that makes a new one.
+	DeviceID string `json:"deviceId,omitempty"`
 	// AddID is there for a new server.
 	AddID string `json:"addId,omitempty"`
 	// Command is the line to paste, with the code in it; only with AddViaLine.
@@ -634,11 +638,13 @@ type AddHubAnswer struct {
 	Hub string `json:"hub"`
 	// Connects is DeploymentStatus.Connects as it came, never nil.
 	Connects []string `json:"connects"`
-	// Server is the server that the hub has.
+	// Server is the server that DeploymentStatus.Machine is; nil when the hub has none.
 	Server *AddHubServer `json:"server,omitempty"`
+	// Servers is every server that the hub has, in the order of DeploymentStatus.Machines.
+	Servers []AddHubServer `json:"servers,omitempty"`
 }
 
-// AddHubServer is the server in an AddHubAnswer.
+// AddHubServer is a server in an AddHubAnswer.
 type AddHubServer struct {
 	DeviceID string       `json:"deviceId"`
 	Name     string       `json:"name"`
@@ -653,9 +659,10 @@ type AddHubServer struct {
 
 // The codes of an AddFailure that the program makes itself; any other is the hub's own.
 const (
-	AddErrNotSetUp    = "not_set_up"
-	AddErrHubTooOld   = "hub_too_old"
-	AddErrNoHub       = "no_hub"
+	AddErrNotSetUp  = "not_set_up"
+	AddErrHubTooOld = "hub_too_old"
+	AddErrNoHub     = "no_hub"
+	// AddErrServerThere is what no program says any more (D-616).
 	AddErrServerThere = "server_there"
 )
 
@@ -669,7 +676,7 @@ type AddFailure struct {
 type AddFailureError struct {
 	Code    string `json:"code"`
 	Message string `json:"message"`
-	// Server is the server that the hub has, with AddErrServerThere.
+	// Server is the server that the hub has, with AddErrServerThere, which no program says any more.
 	Server string `json:"server,omitempty"`
 }
 
@@ -820,20 +827,23 @@ type SessionCounts struct {
 
 // DeploymentStatus is GET /v1/status (files-api.md §14.1).
 type DeploymentStatus struct {
-	DeploymentID  string              `json:"deploymentId"`
-	RouterVersion string              `json:"routerVersion"`
-	Protocol      int                 `json:"protocol"`
-	ServerTime    int64               `json:"serverTime"`
-	Mode          Mode                `json:"mode"`
-	Settings      Settings            `json:"settings"`
-	Caps          Caps                `json:"caps"`
-	Devices       []Device            `json:"devices"`
-	Machine       MachineStatus       `json:"machine"`
-	Spaces        []Space             `json:"spaces"`
-	Sync          SyncOverview        `json:"sync"`
-	Guards        []GuardConfirmation `json:"guards"`
-	Sessions      SessionCounts       `json:"sessions"`
-	Warnings      []Warning           `json:"warnings"`
+	DeploymentID  string   `json:"deploymentId"`
+	RouterVersion string   `json:"routerVersion"`
+	Protocol      int      `json:"protocol"`
+	ServerTime    int64    `json:"serverTime"`
+	Mode          Mode     `json:"mode"`
+	Settings      Settings `json:"settings"`
+	Caps          Caps     `json:"caps"`
+	Devices       []Device `json:"devices"`
+	// Machine is, of several own servers, the oldest that has said hello, or the oldest of all.
+	Machine MachineStatus `json:"machine"`
+	// Machines is every own server, each with its DeviceID. Nil while there is none and for a provider's machine.
+	Machines []MachineStatus     `json:"machines,omitempty"`
+	Spaces   []Space             `json:"spaces"`
+	Sync     SyncOverview        `json:"sync"`
+	Guards   []GuardConfirmation `json:"guards"`
+	Sessions SessionCounts       `json:"sessions"`
+	Warnings []Warning           `json:"warnings"`
 	// OwnerYes is nil when none stands.
 	OwnerYes *OwnerYesStatus `json:"ownerYes,omitempty"`
 	// Storage is absent from a router older than D-505, whose files are in a bucket.
@@ -852,6 +862,20 @@ type DeploymentStatus struct {
 	AgentSessions bool `json:"agentSessions,omitempty"`
 	// Jobs are what waits or runs on the devices, or ended lately (jobs.md §10).
 	Jobs []JobView `json:"jobs,omitempty"`
+}
+
+// Server is the state of the own server with this device id: from Machines, else Machine, which is all that there is of a
+// provider's machine. Nil when neither has it.
+func (s *DeploymentStatus) Server(id string) *MachineStatus {
+	for i := range s.Machines {
+		if m := &s.Machines[i]; m.DeviceID != nil && *m.DeviceID == id {
+			return m
+		}
+	}
+	if s.Machine.DeviceID != nil && *s.Machine.DeviceID == id {
+		return &s.Machine
+	}
+	return nil
 }
 
 // PasskeysStatus is DeploymentStatus.Passkeys; Newest is nil while there is no passkey (auth.md §3).

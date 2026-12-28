@@ -6,6 +6,7 @@ import { type Ctx, persist } from "../context.ts";
 import { SetupError } from "../errors.ts";
 import { takeKeys, takePrograms } from "../io/windows.ts";
 import { PATH_MARKER, profiles, takeLineOut, terminalProfiles, tilde } from "../lib/shell-path.ts";
+import { knownServers } from "../lib/which-server.ts";
 import { platformOf } from "../platform/index.ts";
 import { FIRST_AGENT } from "../run/agents.ts";
 import { listed } from "../run/background.ts";
@@ -102,7 +103,7 @@ async function purge(ctx: Ctx, runs: boolean, others: readonly { top: string; ow
   return true;
 }
 
-/** What stays at the providers: the key of a server that this computer starts, or of the hub's server, by its name alone (power.md §8.1). */
+/** What stays at the providers: the key of each server that this computer starts, or that the hub has, by its name alone (power.md §8.1). */
 async function atProviders({ io, paths }: Ctx): Promise<string[]> {
   let book: unknown;
   try {
@@ -113,8 +114,9 @@ async function atProviders({ io, paths }: Ctx): Promise<string[]> {
   const servers = { ...(Object(book) as Record<string, { plan?: { provider?: string } } | null>) };
   // Another computer can have made the key.
   const hub = await io.look.hub(paths.bin);
-  const { deviceId, power } = (typeof hub === "object" && hub?.machine) || {};
-  if (deviceId && power && power.key !== "none") servers[deviceId] = { plan: { provider: power.provider } };
+  for (const { deviceId, power } of (typeof hub === "object" && hub?.machines) || []) {
+    if (deviceId && power && power.key !== "none") servers[deviceId] = { plan: { provider: power.provider } };
+  }
   const lines: string[] = [];
   for (const [id, entry] of Object.entries(servers)) {
     if (!/^dev_[A-Za-z0-9]+$/.test(id)) continue;
@@ -125,6 +127,22 @@ async function atProviders({ io, paths }: Ctx): Promise<string[]> {
     }
   }
   return lines.length > 0 ? ["To delete the start key that Lunafold made for a server, if it has one:", ...lines] : [];
+}
+
+/**
+ * A command of another computer that runs here would end with the uninstall, or go on where nobody could stop it or bring its
+ * results home (config.md §7).
+ */
+async function nothingRuns({ io, paths }: Ctx): Promise<void> {
+  const jobs = await io.lunafold.running(paths.bin);
+  if (jobs.length === 0) return;
+  const here = platformOf(io).os === "windows" ? "this PC" : "this computer";
+  const [run, them] = jobs.length === 1 ? ["runs", "it"] : ["run", "them"];
+  throw new SetupError(
+    "program_runs",
+    `${listed(jobs.map((job) => job.name))} still ${run} on ${here}.`,
+    `wait for ${them}, or stop ${them}: ${jobs.map((job) => `lunafold stop ${job.id}`).join(", ")}. Then run the same command again.`,
+  );
 }
 
 /** Works after a setup that was cut too: it takes away what is there, says only that, and says what it could not. */
@@ -140,11 +158,13 @@ export async function runUninstall(ctx: Ctx): Promise<void> {
   const what = `${listed(things)}${opts.purge ? `, and ${all}` : ""}`;
   const running = await runningSetup(ctx);
   if (running !== null) throw new SetupError("setup_running", `Setup is running here (pid ${running}).`, "end it with Ctrl-C there, then run the same command again.");
+  await nothingRuns(ctx);
   const yes = await io.prompt.confirm(`Remove ${what}? Your folder and your hub stay.`, false).catch((e: unknown) => {
     if (io.prompt.interactive) throw e;
     throw new SetupError("no_terminal", "Nobody could say yes, so nothing was removed.", "run `npx lunafold uninstall` in a terminal.");
   });
   if (!yes) return io.out.info("Nothing was removed.");
+  await nothingRuns(ctx); // one that waited for its files may have begun while somebody read the question
 
   const damaged = state.setupVersion === undefined && (await io.fs.stat(paths.state)) !== null;
   // The next setup would end a sign-in that a killed one left. After this there may be none.
@@ -226,7 +246,9 @@ export async function runUninstall(ctx: Ctx): Promise<void> {
   if (damaged) lines.push("Setup could not read what it had noted about your hub. If you have one, it is still in your Cloudflare account.");
   else if (state.joined !== undefined) {
     lines.push("Your hub stays, with everything in it: this computer only joined it.");
-    if (state.machine?.provider === "own") lines.push("The server that you added here stays too. To take Lunafold off it:", ...serverSide(ctx));
+    const n = serversOf(ctx).length;
+    if (n === 1) lines.push("The server that you added here stays too. To take Lunafold off it:", ...serverSide(ctx));
+    if (n > 1) lines.push("The servers that you added here stay too. To take Lunafold off them:", ...serverSide(ctx));
   } else lines.push(...cloudSide(ctx), ...keys);
   lines.push(...onServers);
   if (lines.length > 0) io.out.info(lines.join("\n"));
@@ -273,16 +295,24 @@ function cloudSide(ctx: Ctx): string[] {
   if (hub !== undefined && cloudflare?.ownStorage) lines.push("  That deletes the files, conversations and history in it too, at once.");
   if (files !== undefined) lines.push(`  Cloudflare dashboard → R2 → ${files.name} → empty it, then delete it`);
   if (state.fly?.app !== undefined) lines.push(`  fly apps destroy ${state.fly.app}`);
-  if (state.machine?.provider === "own") lines.push(...serverSide(ctx));
+  if (serversOf(ctx).length > 0) lines.push(...serverSide(ctx));
   if (cloudflare?.addressName !== undefined) lines.push(`Your account keeps its address ${cloudflare.addressName}.workers.dev. It is free.`);
   return lines;
 }
 
-/** The server's part of it: a computer that joined can have added one too. */
-function serverSide({ state }: Ctx): string[] {
+/** Each server that this computer set up or added, by the address that it was given. A line that was pasted tells none. */
+function serversOf({ state }: Ctx): string[] {
+  const own = state.machine?.provider === "own" ? [state.own?.host ?? "the one you added"] : [];
+  return [...new Set([...own, ...knownServers(state).map(({ host }) => host)])];
+}
+
+/** The servers' part of it: a computer that joined can have added some too. */
+function serverSide(ctx: Ctx): string[] {
+  const servers = serversOf(ctx);
+  const which = servers.length === 1 ? `your server is ${servers[0]}` : `your servers are ${listed(servers)}, and each needs all of this`;
   // docker stop gives the runner its grace period to hand turns back (machine.md §6); never docker rm -f.
   return [
-    `  your server is ${state.own?.host ?? "the one you added"}; where docker says "permission denied" there, put sudo in front of it`,
+    `  ${which}; where docker says "permission denied" there, put sudo in front of it`,
     "  on the Linux machine, sign out of Claude there:",
     `    docker exec ${OWN_CONTAINER_NAME} lunafold agent logout claude`,
     "  a sign-in or a key of another agent ends at its maker",

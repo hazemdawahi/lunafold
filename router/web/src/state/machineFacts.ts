@@ -31,14 +31,21 @@ interface Known {
   disk: { free: number | null; size: number | null };
 }
 
-/** A card's name without its maker's: "RTX 4090", "H100". */
-const cardName = (model: string) => model.replace(/^NVIDIA\s+/i, "").replace(/^GeForce\s+/i, "");
+/** A card's short name (stream.md §7.6), without its maker where the rest names it: "RTX 4090", "Arc B580". Its twin is contract.CardName in Go. */
+export const cardName = (model: string): string =>
+  model.replace(/\((R|TM)\)|[®™]/gi, " ").replace(/\s+/g, " ").trim()
+    .replace(/(\d.*) Graphics$/i, "$1")
+    .replace(/^((NVIDIA|AMD|Intel) )?GeForce (?=.)/i, "$1")
+    .replace(/^(NVIDIA|AMD|Intel) (?!(Graphics|GPU)( |$))/i, "");
 
 export function knownOf(device: Device | null): Known {
   const h = device?.hardware ?? null;
   const gpus = [...(Array.isArray(h?.gpus) ? h.gpus : [])]
     .sort((a, b) => (count(b?.vramBytes) ?? 0) - (count(a?.vramBytes) ?? 0))
-    .flatMap((g) => (typeof g?.model === "string" && g.model ? [{ model: cardName(g.model), memory: memoryText(g.vramBytes) }] : []));
+    .flatMap((g) => {
+      const model = typeof g?.model === "string" ? cardName(g.model) : "";
+      return model ? [{ model, memory: memoryText(g.vramBytes) }] : [];
+    });
   return {
     cpus: count(h?.cpus),
     memory: memoryText(h?.memoryBytes),
@@ -48,11 +55,11 @@ export function knownOf(device: Device | null): Known {
   };
 }
 
-/** The first card, with the number of its like, as `lunafold machines` says it. */
-export function gpuText(gpus: Known["gpus"]): string | null {
-  const model = gpus[0]?.model ?? null;
-  const like = gpus.filter((g) => g.model === model).length;
-  return like > 1 ? `${like} × ${model}` : model;
+/** The first card, with the number of its like, which have the same name and memory, as `lunafold machines` says it. */
+function gpuText([first, ...others]: Known["gpus"]): string | null {
+  if (!first) return null;
+  const like = others.filter((g) => g.model === first.model && g.memory === first.memory).length;
+  return like ? `${like + 1} × ${first.model}` : first.model;
 }
 
 /** What it is good at, a few words long: its graphics card, else Xcode, else many CPUs, else its memory; null when it has said nothing. */

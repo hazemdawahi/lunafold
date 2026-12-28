@@ -49,6 +49,9 @@ const NOT_WRITTEN: Record<string, string> = {
   big_files_closed: "big files do not work there now",
 };
 
+/** The branch that a ref names, by its full name or its path: `shop/.git/refs/heads/fix/login` is fix/login. */
+const branchOf = (ref: string | null) => ref?.match(/(?:^|\/)refs\/heads\/(.+)$/)?.[1] ?? null;
+
 /** Why a server does not write an environment file (values.md §6.2), and what helps. */
 const VALUES_STAY_OUT: Record<string, string> = {
   tracked: "Git tracks this file there. Take it out of git, and its values come.",
@@ -164,6 +167,8 @@ export const WARNING_WORDS: Record<WarningCode, Say> = {
       const text = s.d.rule === "refused_folder" ? "Run `lunafold doctor` there: it says why." : "It, or a folder above it, is a link there.";
       return { title: `${name ? `The folder ${name}` : "A linked folder"} does not sync on ${s.on}`, text };
     }
+    // A database that a program has open waits whole, on whichever side it changed (state.md §8.3).
+    if (s.d.rule === "in_use" && s.d.database === true) return { title: `${path} is in use on ${s.on}`, text: "It syncs when the program closes it." };
     const why = NOT_WRITTEN[str(s.d.rule) ?? ""] ?? "its name or a link above it cannot be used there";
     return { title: `${path} is not on ${s.on}: ${why}` };
   },
@@ -236,7 +241,9 @@ export const WARNING_WORDS: Record<WarningCode, Say> = {
   conflict_branch: ({ d, on }) =>
     str(d.sessionId)
       ? { title: "This session went on in two places at once", text: `What ${on} wrote is kept beside it.` }
-      : { title: "Two machines moved a git branch at once", text: "Both are kept.", detail: str(d.conflictRef) ?? undefined },
+      : str(d.worktree)
+        ? { title: `Another machine took over the branch ${branchOf(str(d.path)) ?? "of a worktree"}`, text: `The worktree ${str(d.worktree)} on ${on} goes on as ${branchOf(str(d.conflictRef)) ?? "a new branch"}.` }
+        : { title: "Two machines moved a git branch at once", text: "Both are kept.", detail: str(d.conflictRef) ?? undefined },
   projects_too_many: () => ({ title: "Lunafold cannot list more projects", text: "New ones work all the same: their sessions are in the project around them." }),
   gitdir_outside_space: ({ d }) => ({ title: `Git does not work in ${gitFolder(str(d.path)) ?? "a project"} on your other machines`, text: "Its repository is outside your linked folder." }),
   session_large: () => ({ title: "A large session: this move takes longer" }),

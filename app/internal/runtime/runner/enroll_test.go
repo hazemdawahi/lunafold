@@ -39,8 +39,6 @@ type addHub struct {
 	older bool
 	// silent is a hub that names no time: neither its own nor how long to wait.
 	silent bool
-	// server is the name of a server that the hub has already.
-	server string
 	// yesAfter is after how many 202 the owner says yes; noAfter the same for a no; 0: never.
 	yesAfter, noAfter int
 
@@ -74,8 +72,6 @@ func (h *addHub) enroll(req contract.EnrollRequest) (routerapi.EnrollAnswer, err
 	switch {
 	case c == nil || c.gone || c.claim != "" && c.claim != req.Claim || !c.in && !c.yes && !h.now.Before(c.expires):
 		return ans, contract.NewError(contract.CodeCodeInvalid, "this code is not valid")
-	case h.server != "":
-		return ans, contract.NewError(contract.CodeAlreadyExists, "this hub has a server already: "+h.server).WithDetails(map[string]any{"name": h.server})
 	case h.older:
 		c.gone = true
 	case !c.in && !c.yes:
@@ -586,23 +582,10 @@ func TestEnrollmentWithAnOlderHub(t *testing.T) {
 	}
 }
 
-// The hub has another server, or knows this one no more: both are a no, also when the hour of the code is long over.
+// The hub knows this server no more: a no, also when the hour of the code is long over.
 func TestEnrollmentIsNotLetIn(t *testing.T) {
-	hub := &addHub{server: "lab-2"}
+	hub := &addHub{yesAfter: 1}
 	s := newAddServer(t, hub)
-	if err := s.start(addCode); !errors.Is(err, ErrRefused) || !strings.Contains(err.Error(), "lab-2") || s.who().State != WhoRefused || len(hub.asked) != 1 {
-		t.Fatalf("another server is there: %v, %+v", err, s.who())
-	}
-
-	hub = &addHub{yesAfter: 1}
-	s = newAddServer(t, hub)
-	s.onWait = func() { hub.server, hub.now = "lab-2", hub.now.Add(time.Hour) } // after the yes, which still counts
-	if err := s.start(addCode); !errors.Is(err, ErrRefused) || s.who().State != WhoRefused || len(hub.asked) != 2 {
-		t.Fatalf("another server came first: %v, %+v", err, s.who())
-	}
-
-	hub = &addHub{yesAfter: 1}
-	s = newAddServer(t, hub)
 	if err := s.start(addCode); err != nil {
 		t.Fatal(err)
 	}

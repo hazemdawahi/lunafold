@@ -6,22 +6,30 @@
 #   day-build       builds Lunafold as a release has it and what one day of a PC needs (e2e/windows), and copies the rest beside it
 #   day             that day as this user, who is signed in: Windows starts the background program from its task
 #   day-user        the same day as an ordinary user, who is not: the program starts itself (D-869)
-#   day-round <name>    what the two call
+#   jobs, jobs-user the day of a PC that takes commands (e2e/windows/jobs.test.ts), as the same two; each day needs a new machine
+#   day-round <name>    what the four call
 # It adds users and switches Developer Mode and the virus scan, and the day changes the registry and the home folder of its
 # user: only for a machine that is thrown away afterwards.
-param([Parameter(Mandatory)][ValidateSet('build', 'admin', 'user', 'round', 'day-build', 'day', 'day-user', 'day-round')][string]$What, [string]$Arg = '')
+param([Parameter(Mandatory)][ValidateSet('build', 'admin', 'user', 'round', 'day-build', 'day', 'day-user', 'jobs', 'jobs-user', 'day-round')][string]$What, [string]$Arg = '')
 $ErrorActionPreference = 'Stop'
 if ($What -notin 'round', 'day-round' -and -not $env:GITHUB_ACTIONS) { throw 'this changes the machine: it runs on GitHub only' }
 
 $work = 'C:\lunafold-tests'
 $packages = 'sync', 'proc', 'ownfile', 'envfile', 'agents/claude', 'agents/codex', 'agents/basic', 'runtime/power', 'runtime/daemon', 'runtime/control', 'runtime/config', 'runtime/secrets', 'runtime/values',
     'agentstate', 'runtime/engine', 'runtime/cli', 'runtime/wrapper', 'runtime/node', 'runtime/tray', 'runtime/winstart', 'firstlook'
-# The tests of sync take longer than all others together, so windows.yml gives them two machines: sync-1 runs the tests with a
-# name like $half, about half of the time, and sync-2 all others. A new test is in one of them by itself.
+# A command on a PC and its big files (D-1140 to D-1145).
+$ofJobs = 'jobs', 'jobs/keeper', 'jobs/store', 'jobs/tools', 'runtime/jobhost', 'runtime/starts', 'runtime/keepawake', 'runtime/hardware', 'data', 'data/disk', 'data/inuse', 'runtime/datasync', 'runtime/datapipe'
+# windows.yml gives each part a machine of its own. The tests of sync take longer than all of 'rest' together, so they have two:
+# sync-1 runs the tests with a name like $half, about half of the time, and sync-2 all others. A new test is in one of them by
+# itself.
 $part = $env:LUNAFOLD_TEST_PART
 $half = 'Test[SW]'
-if ($part -and $part -notin 'sync-1', 'sync-2', 'rest') { throw "no part of the tests is called $part" }
-if ($part) { $packages = @($packages | Where-Object { ($_ -eq 'sync') -eq ($part -ne 'rest') }) }
+$packages = @(switch ($part) {
+    { $_ -in 'sync-1', 'sync-2' } { 'sync' }
+    'jobs' { $ofJobs }
+    'rest' { $packages | Where-Object { $_ -ne 'sync' } }
+    default { if ($part) { throw "no part of the tests is called $part" }; $packages + $ofJobs }
+})
 # The other tests of firstlook are about Unix paths.
 $which = @{ 'firstlook' = '-test.run=TestWindows' }
 if ($part -eq 'sync-1') { $which['sync'] = "-test.run=$half" }
@@ -32,13 +40,31 @@ $roundMinutes = 22  # all of them, side by side
 $must = @{
     admin = 'sync TestWindowsDiskIsPulledDuringARescan', 'sync TestWindowsLinksInDeveloperMode', 'sync TestWindowsGitChecksOutDuringScans',
         'runtime/control TestAnotherAccountIsKeptOut', 'runtime/control TestAnotherAccountIsRefusedByItsProcess',
-        'runtime/control TestHookOfAnElevatedProgram', 'runtime/winstart TestWindowsStart'
+        'runtime/control TestHookOfAnElevatedProgram', 'runtime/winstart TestWindowsStart',
+        'jobs/keeper TestWindowsAJobOutlivesItsTask', 'jobs/keeper TestWindowsStopOfPythonAndNode', 'runtime/daemon TestWindowsADaemonOfTheTask',
+        'runtime/daemon TestWindowsStaysAwakeForACommand', 'runtime/keepawake TestWindowsNamesTheRequest', 'data/disk TestWindowsAWorkspaceOnAnotherVolume'
     user = 'sync TestWindowsTakesALinkOfAnotherDevice', 'sync TestWindowsGitChecksOutDuringScans'
 }
 # In both.
 $always = 'sync TestWindowsWatchHearsWhatARuleBringsBack', 'sync TestWindowsDiskSendsACleanRepository', 'runtime/cli TestTheDaemonOutlivesItsTerminal',
     'runtime/daemon TestSupervisorThatWasEndedStartsAgain', 'runtime/wrapper TestWrapperInAConsole', 'runtime/wrapper TestPanicPutsTheConsoleBack',
-    'runtime/wrapper TestTerminateEndsAStubbornClaude', 'runtime/engine TestAWrapperWhosePidAnotherProgramGotIsGone'
+    'runtime/wrapper TestTerminateEndsAStubbornClaude', 'runtime/engine TestAWrapperWhosePidAnotherProgramGotIsGone',
+    # A command that outlives its agent, and its stop.
+    'jobs/keeper TestWindowsAJobOutlivesItsDaemon', 'jobs/keeper TestWindowsStop', 'proc TestWindowsCtrlCReachesTheCommand',
+    'jobs/keeper TestWindowsASleepOfThePC', 'jobs/keeper TestWindowsTheKeeperGoesFirst', 'jobs TestWindowsAStopOnAFullDisk',
+    'jobs TestWindowsHoldWaitsForAFileThatIsHeld', 'jobs/store TestWindowsListFollowsAJob',
+    # Its start on this PC: the words, the environment, who may, and an update beside it.
+    'jobs/tools TestWindowsQuoteThroughCmd', 'jobs/tools TestWindowsQuoteForTheCommandsOfCmd', 'runtime/cli TestRunningOfAComputer',
+    'runtime/starts TestWindowsAStartBecomesAJob', 'runtime/starts TestTheEndOnAPC', 'runtime/starts TestWindowsANoteThatAScannerHolds',
+    'runtime/daemon TestWindowsTheVariablesOfANewTerminal', 'runtime/daemon TestWindowsAPythonThatTheFirstHalfMakes',
+    'runtime/daemon TestWindowsTheEnvironmentIsInNoFile', 'runtime/daemon TestWindowsAnAdministratorTakesNoCommands',
+    'runtime/daemon TestWindowsAnUpdateBesideACommand', 'runtime/keepawake TestWindowsAsksAgainAfterAWake', 'runtime/hardware TestWindowsAToolThatHangs',
+    # No save of a program fails, and what it has open is left alone.
+    'data/disk TestWindowsAFileThatAProgramHas', 'data/disk TestWindowsKeepsAFileThatAProgramHas', 'data/disk TestWindowsAFolderThatAProgramIsIn',
+    'data/disk TestAProgramThatSavesAllTheTime', 'data/inuse TestWindowsLook', 'sync TestWindowsSpaceDirWaitsForAProgram',
+    'runtime/datasync TestWindowsSavesWhereGitIgnores', 'runtime/datasync TestNothingOpensWhatGitIgnoresWithoutAJob',
+    'runtime/datasync TestAStartTakesWhatBothComputersHave', 'runtime/datasync TestWindowsACommandMovesAFolder',
+    'sync TestWindowsSavesBesideTheFileSync', 'sync TestWindowsDiskLeavesTheFilesOfACommandAlone'
 
 function Build {
     New-Item -ItemType Directory -Force "$work\bin", "$work\out" | Out-Null
@@ -175,7 +201,8 @@ function DayBuild {
     }
 }
 
-# DayRound is the day itself. Its last line in day.txt is the exit status of the tests.
+# DayRound is the day itself, and the one that takes commands when its name begins with jobs. The exit status of the tests is in
+# the file exit.
 function DayRound([string]$name) {
     $out = "$work\out\day-$name"
     New-Item -ItemType Directory -Force $out | Out-Null
@@ -184,15 +211,19 @@ function DayRound([string]$name) {
     $env:LUNAFOLD_E2E_STATE_DIR = "$out\runs"
     $env:LUNAFOLD_E2E_REQUIRE_SCENARIOS = '1'
     $env:LUNAFOLD_PC_HUB_COPY = "$out\hub-copy.json"
+    $env:LUNAFOLD_PC_ROUND = $name
     $env:CI = 'true'
     Set-Location "$work\day\src\e2e"
-    cmd /c "node node_modules\vitest\vitest.mjs run --config windows\vitest.config.ts > $out\day.txt 2>&1"
+    # The scenes of the jobs stand more on their own, and one push has to show all that is red.
+    $file = if ($name -like 'jobs-*') { 'windows/jobs.test.ts --bail 0' } else { 'windows/day.test.ts' }
+    whoami /groups | Select-String 'S-1-16-' | Set-Content "$out\about.txt"
+    cmd /c "node node_modules\vitest\vitest.mjs run --config windows\vitest.config.ts $file > $out\day.txt 2>&1"
     Set-Content "$out\exit" $LASTEXITCODE
 }
 
 function DayReport([string]$name) {
     $out = "$work\out\day-$name"
-    if (Test-Path "$out\day.txt") { Get-Content "$out\day.txt" -Tail 200 }
+    foreach ($file in 'about.txt', 'day.txt') { if (Test-Path "$out\$file") { Get-Content "$out\$file" -Tail 400 } }
     $exit = if (Test-Path "$out\exit") { (Get-Content "$out\exit").Trim() } else { 'none' }
     if ($exit -ne '0') { Write-Output "::error::the day of a PC ($name) ended with $exit"; exit 1 }
 }
@@ -209,7 +240,7 @@ function AsUser([string]$round = 'round', [string]$name = 'user', [string]$user 
     $who = [pscredential]::new("$env:COMPUTERNAME\$user", (ConvertTo-SecureString $password -AsPlainText -Force))
     try {
         $child = Start-Process (Get-Process -Id $PID).Path -Credential $who -LoadUserProfile -WorkingDirectory $work -PassThru `
-            -ArgumentList "-NoProfile -NonInteractive -ExecutionPolicy Bypass -File $work\tests.ps1 $round user"
+            -ArgumentList "-NoProfile -NonInteractive -ExecutionPolicy Bypass -File $work\tests.ps1 $round $($name -replace '^day-')"
     } catch {
         Write-Output "::error::nothing ran as an ordinary user: $_"; exit 1
     }
@@ -217,6 +248,29 @@ function AsUser([string]$round = 'round', [string]$name = 'user', [string]$user 
     while (-not $child.HasExited -and (Get-Date) -lt $end) { Start-Sleep 2 }
     if (-not $child.HasExited) { taskkill /T /F /PID $child.Id | Out-Null; Write-Output '::error::the round of the ordinary user did not end' }
     if (Test-Path "$work\out\$name\error.txt") { Get-Content "$work\out\$name\error.txt" }
+}
+
+# AsPerson starts a day in a task of this user without the rights of an administrator, as the terminal of a person who is signed
+# in has them. The steps of a job have all of these rights, and a daemon with them takes no commands (D-1143). A task gets its
+# variables from the registry alone, so where the programs of this job are goes along in a file.
+function AsPerson([string]$name) {
+    $out = "$work\out\day-$name"
+    New-Item -ItemType Directory -Force $out | Out-Null
+    Set-Content "$work\path.txt" $env:PATH
+    $me = [Security.Principal.WindowsIdentity]::GetCurrent().Name
+    # Without a priority of its own a task runs slower than other programs.
+    Register-ScheduledTask 'the-day-of-a-pc' -Force `
+        -Action (New-ScheduledTaskAction -Execute (Get-Process -Id $PID).Path -WorkingDirectory $work -Argument "-NoProfile -NonInteractive -ExecutionPolicy Bypass -File $work\tests.ps1 day-round $name") `
+        -Principal (New-ScheduledTaskPrincipal -UserId $me -LogonType Interactive -RunLevel Limited) `
+        -Settings (New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -Priority 4 -ExecutionTimeLimit (New-TimeSpan -Hours 1)) | Out-Null
+    Start-ScheduledTask 'the-day-of-a-pc'
+    $end = (Get-Date).AddMinutes($roundMinutes)
+    while (-not (Test-Path "$out\exit") -and -not (Test-Path "$out\error.txt") -and (Get-Date) -lt $end) { Start-Sleep 2 }
+    if (-not (Test-Path "$out\about.txt")) { Write-Output "::error::Windows did not start the task: $((Get-ScheduledTaskInfo 'the-day-of-a-pc').LastTaskResult)" }
+    elseif (-not (Test-Path "$out\exit")) { Write-Output '::error::the day did not end' }
+    if (Test-Path "$out\error.txt") { Get-Content "$out\error.txt" }
+    Stop-ScheduledTask 'the-day-of-a-pc' -ErrorAction SilentlyContinue
+    Unregister-ScheduledTask 'the-day-of-a-pc' -Confirm:$false
 }
 
 # OwnFolders gives this process the folders of the user it runs as: it was started with the variables of the administrator,
@@ -232,6 +286,7 @@ function OwnFolders {
     $env:HOMEPATH = Split-Path -NoQualifier $env:USERPROFILE
     $env:TEMP = $env:TMP = "$env:LOCALAPPDATA\Temp"
     New-Item -ItemType Directory -Force $env:TEMP | Out-Null
+    if (Test-Path "$work\path.txt") { $env:PATH = Get-Content "$work\path.txt" }
 }
 
 switch ($What) {
@@ -241,6 +296,8 @@ switch ($What) {
     'day-build' { DayBuild }
     'day' { DayRound 'signed-in'; DayReport 'signed-in' }
     'day-user' { AsUser 'day-round' 'day-user' "Zo$([char]0xEB) Person"; DayReport 'user' }  # and a letter outside ASCII
+    'jobs' { AsPerson 'jobs-signed-in'; DayReport 'jobs-signed-in' }
+    'jobs-user' { AsUser 'day-round' 'day-jobs-user' "Zo$([char]0xEB) Person"; DayReport 'jobs-user' }
     'day-round' { try { OwnFolders; DayRound $Arg } catch { "$_ $($_.ScriptStackTrace)" | Set-Content "$work\out\day-$Arg\error.txt"; exit 1 } }
     'round' { try { OwnFolders; Round $Arg } catch { "$_ $($_.ScriptStackTrace)" | Set-Content "$work\out\$Arg\error.txt"; exit 1 } }
 }

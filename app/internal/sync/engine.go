@@ -6,7 +6,6 @@ import (
 	"errors"
 	"log/slog"
 	"maps"
-	"os"
 	"path/filepath"
 	"slices"
 	"sort"
@@ -164,6 +163,8 @@ type engine struct {
 	firstCopies
 	dataHand
 	truth
+	dbs   databases
+	trees treeNotes // worktree.go
 
 	downloaded atomic.Int64
 
@@ -172,6 +173,7 @@ type engine struct {
 	wakeCh     chan struct{}
 	done       chan struct{}
 	dirty      map[string]bool // local relative paths from the watcher
+	ruledOut   map[string]bool // the folders that the last look left out by the rules, on a Windows PC: notify notes nothing in them
 	taken      []string        // those that the running round took out of dirty, and busy
 	dirtyAll   bool
 	debounceAt time.Time
@@ -208,7 +210,7 @@ func newEngine(s *Syncer, ns, root string) *engine {
 		owners: map[string]*ownerLock{}, refused: map[string]refusal{}, onlyAdds: map[string]lookedAt{}, deferred: map[string]applyItem{},
 		gitWait: map[string]time.Time{}, refetch: map[string]bool{}, urgent: map[string]bool{}, urgentLater: map[string]bool{},
 		noSpace: map[string]bool{}, inUse: map[string]heldFile{}, heldUp: map[string]bool{}, shut: map[string]bool{}, unreadRules: map[string]string{}, former: map[string]formerRecord{}, dirtyFormer: map[string]bool{}, packed: map[string]packedFile{},
-		wakeCh: make(chan struct{}, 1), done: make(chan struct{}), dirty: map[string]bool{}, wentAt: map[string]time.Time{}, settledLosses: map[lossKey]bool{},
+		wakeCh: make(chan struct{}, 1), done: make(chan struct{}), dirty: map[string]bool{}, ruledOut: map[string]bool{}, wentAt: map[string]time.Time{}, settledLosses: map[lossKey]bool{},
 		appliedCh: make(chan struct{}), unsent: map[string]contract.UnsentFile{}, volumes: mountsBelow}
 	e.st.warnings, e.gitOwn = map[string]contract.Warning{}, map[string]*gitOwn{}
 	e.firsts, e.told, e.there = map[waitKey]waitChange{}, map[string]bool{}, map[string]bool{}
@@ -357,6 +359,7 @@ func (e *engine) init() {
 	maps.Copy(e.refetch, meta.Refetch)
 	maps.Copy(e.frees, meta.Ended)
 	e.restoreSkipped()
+	e.loadDBs()
 	e.feedPos = meta.Applied
 	head := max(meta.Head, meta.Applied)
 	// The welcome's heads stand for the commits that landed while this device was away (state.md
@@ -712,16 +715,41 @@ func (e *engine) busyDue() time.Time {
 	return e.busyAt
 }
 
-// notify is the watcher callback (watcher goroutine): remember the paths and push the debounce.
+// notify is the watcher callback (watcher goroutine): the engine notes the paths, and the data layer hears of them. On a Windows PC
+// what is in a folder that the rules leave out is the data layer's alone: nothing of it goes up, and each look opens files.
 func (e *engine) notify(rel []string, all bool) {
 	if rel = e.withoutMarker(rel); len(rel) == 0 && !all {
 		return
 	}
+	e.mu.Lock()
+	mine := rel
+	if len(e.ruledOut) > 0 {
+		mine = slices.DeleteFunc(slices.Clone(rel), func(p string) bool {
+			return skippedBelow(nfc(p), func(dir string) bool { return e.ruledOut[dir] })
+		})
+	}
+	e.mu.Unlock()
+	if len(mine) > 0 || all {
+		e.notePaths(mine, all)
+	}
+	if d := e.s.deps.Data; d != nil {
+		var paths []string // none: anything
+		if !all {
+			paths = make([]string, len(rel))
+			for i, p := range rel {
+				paths[i] = nfc(p)
+			}
+		}
+		d.Changed(e.ns, paths)
+	}
+}
+
+// notePaths remembers the watcher's paths and pushes the debounce.
+func (e *engine) notePaths(rel []string, all bool) {
 	now := e.clock().Now()
 	gone := make([]bool, len(rel))
 	for i, p := range rel {
-		_, err := os.Lstat(filepath.Join(e.root, filepath.FromSlash(p)))
-		gone[i] = errors.Is(err, os.ErrNotExist)
+		gone[i] = isGone(filepath.Join(e.root, filepath.FromSlash(p)))
 	}
 	e.mu.Lock()
 	e.notedAt = now
@@ -735,16 +763,6 @@ func (e *engine) notify(rel []string, all bool) {
 	}
 	e.mu.Unlock()
 	e.signal()
-	if d := e.s.deps.Data; d != nil {
-		var paths []string // none: anything
-		if !all {
-			paths = make([]string, len(rel))
-			for i, p := range rel {
-				paths[i] = nfc(p)
-			}
-		}
-		d.Changed(e.ns, paths)
-	}
 }
 
 // noteDirty notes the watcher's paths (all: everything) at now; the caller holds mu.

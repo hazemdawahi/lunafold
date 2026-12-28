@@ -196,10 +196,13 @@ func (p pace) NewTimer(d time.Duration) contract.Timer {
 func patient() contract.Clock { return newPace(0.2) }
 
 // data.md §6.2: ssh gets one file and nothing else: no terminal, no agent, no program that asks. On a Mac a pipe for what
-// nobody waits for runs in the background state.
+// nobody waits for runs in the background state, unless the Mac has too much to do for a program in it.
 func TestWhatSSHGets(t *testing.T) {
-	for _, background := range []bool{false, true} {
-		t.Run(fmt.Sprint("background ", background), func(t *testing.T) {
+	for _, c := range []struct {
+		name             string
+		background, busy bool
+	}{{"somebody waits", false, false}, {"nobody waits", true, false}, {"nobody waits, on a Mac with much to do", true, true}} {
+		t.Run(c.name, func(t *testing.T) {
 			v := newVersion(t, "data/a.bin", 1, 9*mib)
 			w, tr := push(t, v)
 			w.serve()
@@ -207,14 +210,26 @@ func TestWhatSSHGets(t *testing.T) {
 			t.Setenv("SSH_AUTH_SOCK", "/the/owner's/agent")
 			t.Setenv("SSH_ASKPASS", "/the/owner's/askpass")
 			t.Setenv("DISPLAY", ":0")
-			p := NewPipe(PipeOptions{Host: Host{Dir: "/a b/" + machineID}, Self: laptopID, Store: w.laptop, Background: background, Clock: patient()})
+			start, behind := child(slog.New(slog.DiscardHandler)), false
+			p := NewPipe(PipeOptions{Host: Host{Dir: "/a b/" + machineID}, Self: laptopID, Store: w.laptop, Background: c.background, Clock: patient(),
+				Start: func(name string, args ...string) (io.ReadWriteCloser, error) {
+					if c.busy && args[len(args)-1] == "/usr/bin/true" {
+						never, _ := net.Pipe()
+						return never, nil
+					}
+					behind = name == taskpolicy
+					return start(name, args...)
+				}})
 			defer p.Close()
 			if err := p.Run(ctxFor(t, 2*time.Minute), tr); err != nil {
 				t.Fatal(err)
 			}
 			w.machine.checkWhole(t, v)
+			if c.background && !c.busy && !behind && runtime.GOOS == "darwin" {
+				t.Skip("this Mac has too much to do for a program in the background")
+			}
 			want := fmt.Sprintf("args %q\nown session true\nterminal false\nagent \"\" askpass \"\" display \"\"\nbackground %v\n",
-				[]string{"-F", "/a b/" + machineID + "/config", "data"}, background && runtime.GOOS == "darwin")
+				[]string{"-F", "/a b/" + machineID + "/config", "data"}, c.background && !c.busy && runtime.GOOS == "darwin")
 			if got := readFile(t, w.dir, "ssh-saw"); got != want {
 				t.Errorf("ssh saw\n%swant\n%s", got, want)
 			}

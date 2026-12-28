@@ -647,6 +647,72 @@ sam@203.0.113.7's password:
   A project goes there with its first job.
 (0)
 
+== a second server
+    Asking your hub, a few seconds
+    Connecting to build-box, a few seconds
+    Looking at build-box, a few seconds
+  ✓ build-box: Ubuntu 24.04, 4 CPUs, 8 GB memory. Docker is
+    missing.
+    Lunafold sets up Docker on build-box. Your provider bills this
+    server.
+    Press Enter to go on, or type ? to see every change: (Enter)
+    Preparing build-box, a few seconds
+    Setting up Docker on build-box. This takes about 1 min
+  ✓ Docker runs on build-box.
+    Downloading Lunafold to build-box. This takes about 1 min
+    Starting Lunafold on build-box, a few seconds
+    Waiting for build-box in your hub. This takes about 1 min
+  ✓ build-box is connected to your hub.
+    Getting build-box ready for big files, a few seconds
+
+  Sign in to Claude on build-box
+    (the agent's own sign-in)
+    Waiting for your hub to see the sign-in, a few seconds
+
+  ○ ●  Full moon: build-box is connected, in 1 min 30 s.
+  It is on your dashboard now.
+  A project goes there with its first job.
+(0)
+
+== a second server of the same name, while the first one is offline
+    Asking your hub, a few seconds
+    Connecting to build-box, a few seconds
+    Looking at build-box, a few seconds
+  ✓ build-box: Ubuntu 24.04, 4 CPUs, 8 GB memory. Docker is
+    missing.
+    Lunafold sets up Docker on build-box. Your provider bills this
+    server.
+    Press Enter to go on, or type ? to see every change: (Enter)
+    Preparing build-box, a few seconds
+    Setting up Docker on build-box. This takes about 1 min
+  ✓ Docker runs on build-box.
+    Downloading Lunafold to build-box. This takes about 1 min
+    Starting Lunafold on build-box, a few seconds
+    Waiting for build-box in your hub. This takes about 1 min
+  ✓ build-box 2 is connected to your hub.
+  ! Your hub has build-box already, and it is offline. This one is
+    build-box 2.
+    Getting build-box 2 ready for big files, a few seconds
+
+  Sign in to Claude on build-box 2
+    (the agent's own sign-in)
+    Waiting for your hub to see the sign-in, a few seconds
+
+  ○ ●  Full moon: build-box 2 is connected, in 1 min 30 s.
+  It is on your dashboard now.
+  A project goes there with its first job.
+(0)
+
+== a hub that has no room for one more server
+    Asking your hub, a few seconds
+    Connecting to build-box, a few seconds
+    Looking at build-box, a few seconds
+  ✓ build-box: Ubuntu 24.04, 4 CPUs, 8 GB memory. Docker is
+    missing.
+  × Your hub did not take this server: it has 16 servers. Remove
+    one first.
+(1)
+
 == the hub gives it another name
     Asking your hub, a few seconds
     Connecting to build-box, a few seconds

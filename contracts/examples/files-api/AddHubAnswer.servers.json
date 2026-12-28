@@ -1,0 +1,31 @@
+{
+  "hub": "https://lunafold-k3x9q2.sam.workers.dev",
+  "connects": [
+    "computer",
+    "server",
+    "line"
+  ],
+  "server": {
+    "deviceId": "dev_01m3f0e8y8fyaaajtar921sh8d",
+    "name": "build-box",
+    "state": "stopped",
+    "signedIn": []
+  },
+  "servers": [
+    {
+      "deviceId": "dev_01m3f0e8y8fyaaajtar921sh8d",
+      "name": "build-box",
+      "state": "stopped",
+      "signedIn": []
+    },
+    {
+      "deviceId": "dev_01m3f0e8y8fyaaajtar921sh8e",
+      "name": "gpu-box",
+      "state": "ready",
+      "signedIn": [
+        "codex"
+      ],
+      "noPlan": "not_seen"
+    }
+  ]
+}

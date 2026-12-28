@@ -12,6 +12,7 @@ import (
 
 	"github.com/hazemdawahi/lunafold/app/internal/contract"
 	"github.com/hazemdawahi/lunafold/app/internal/handover"
+	"github.com/hazemdawahi/lunafold/app/internal/jobs/tools"
 )
 
 const (
@@ -26,8 +27,8 @@ type powerMachine struct {
 	ID, Name string
 	// Power is nil from an older router, and while the server has not said what it is: one with an older Lunafold.
 	Power *contract.MachinePower
-	// Away: the router has no connection to it now.
-	Away bool
+	// Away: the router has no connection to it now. New: it never had one, since the server is still being added.
+	Away, New bool
 	// NoRoom: the router has no room for the files that the server kept when it went off.
 	NoRoom bool
 	// GPU is how far the setup of its graphics card is; nil without one.
@@ -190,6 +191,9 @@ func pickServer(ctx context.Context, h powerHub, io powerIO, verb contract.Power
 	}
 	m := found[0]
 	name := shownText(m.Name)
+	if m.New {
+		return none(exitError, "%s has not connected yet.", name)
+	}
 	if m.Power == nil {
 		return none(exitError, "Your hub or the Lunafold on %s is older than this command, so it cannot %s it. Update them: %s", name, verb, contract.SetupCommand("init"))
 	}
@@ -769,7 +773,7 @@ func shownText(s string) string { return strings.Join(strings.Fields(handover.Cl
 // commandArg is a job as an argument of a command: its name, or its id when a shell would take the name for something else.
 func commandArg(j contract.JobView) string {
 	name := shownText(j.Name)
-	if words := strings.Fields(name); len(words) == 0 || slices.ContainsFunc(words, func(w string) bool { return !plainWord.MatchString(w) }) {
+	if words := strings.Fields(name); len(words) == 0 || slices.ContainsFunc(words, func(w string) bool { return !tools.IsPlainWord(w) }) {
 		return j.JobID
 	}
 	return asArg(name)

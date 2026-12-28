@@ -169,6 +169,8 @@ type DataReport struct {
 	Transfers []string `json:"transfers"`
 	// Paused are the workspaces that the owner paused on this device: it takes no order there, and sorted.
 	Paused []string `json:"paused,omitempty"`
+	// NoReach: no server can fetch from this computer, whatever its owner does (a Windows PC).
+	NoReach bool `json:"noReach,omitempty"`
 }
 
 // DataMoveState is how a transfer goes.
@@ -292,6 +294,8 @@ const (
 	DataWhyPaused     DataWhy = "paused"
 	// DataWhyDay: the router's free day has no messages left to pass bytes on.
 	DataWhyDay DataWhy = "day"
+	// DataWhyRefused: the device that wants it cannot keep it there, for its name or a link in the way. Waiting changes nothing.
+	DataWhyRefused DataWhy = "refused"
 )
 
 // DataComingState is moving or waits.
@@ -442,7 +446,7 @@ type DataStoryRecord struct {
 type DataMissing struct {
 	Files  int64  `json:"files"`
 	Bytes  int64  `json:"bytes"`
-	Folder string `json:"folder,omitempty"` // an input or results folder, or the file itself
+	Folder string `json:"folder,omitempty"` // an input or results folder, or the file itself; with DataWhyRefused always the file or its pack
 	From   string `json:"from,omitempty"`   // the device that it comes from
 	// Why it does not move, "" while it moves or waits for its turn. AgainAt is when it goes on, with DataWhyDay and DataWhyPaced.
 	Why     DataWhy `json:"why,omitempty"`

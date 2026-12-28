@@ -6,8 +6,9 @@ import { movesAtTurnEnd, type SessionMap } from "./sessions.ts";
 import { useStore } from "./store.ts";
 
 // The machines of a deployment as the screens show them: every computer and every server in one list, each with its own
-// name and one state. Today's hub has the power of one server in `status.machine` and its name and presence in
-// `status.devices`; other servers have their presence only. A screen reads this list, never the raw status.
+// name and one state. The hub has what each of the owner's servers does in `status.machines`, and the machine of a
+// provider in `status.machine` alone; names and presence are in `status.devices`. A screen reads this list, never the raw
+// status.
 
 export type MachineStateName = "online" | "asleep" | "offline" | "starting" | "stopping" | "off" | "failed" | "not_set_up";
 
@@ -76,13 +77,16 @@ export const works = (s: SessionSummary) => !s.archived && (s.state === "running
  * The machines in the order of every list: the owner's home computer, his other computers, then the servers. One that he
  * removed is not among them.
  */
-export function machinesOf(status: Pick<DeploymentStatus, "devices" | "machine" | "mode"> | null, sessions: SessionMap = {}): Machine[] {
+export function machinesOf(status: Pick<DeploymentStatus, "devices" | "machine" | "machines" | "mode"> | null, sessions: SessionMap = {}): Machine[] {
   if (!status) return [];
-  const { machine } = status;
   const devices = status.devices.filter((d) => d.revokedAt === null);
   const servers: Machine[] = [];
-  const own = devices.find((d) => d.kind === "machine" && d.deviceId === machine.deviceId) ?? null;
-  if (hasServer(machine)) {
+  const said = new Set<Device>();
+  for (const machine of status.machines ?? [status.machine]) {
+    const own = devices.find((d) => d.kind === "machine" && d.deviceId === machine.deviceId) ?? null;
+    if (own) said.add(own);
+    // One of several without a device was removed here a moment ago.
+    if (!hasServer(machine) || (status.machines && !own)) continue;
     const power = (own && machine.power) ?? null;
     servers.push({
       id: own?.deviceId ?? SERVER_ID,
@@ -113,9 +117,9 @@ export function machinesOf(status: Pick<DeploymentStatus, "devices" | "machine" 
     device: d,
     server: null,
   });
-  // A device of an earlier server, or a second one: its presence is all the hub says. Without a server set up, a machine
-  // device that has never connected is only the place where one would be.
-  for (const d of devices) if (d.kind === "machine" && d !== own && (hasServer(machine) || d.lastSeenAt !== null)) servers.push(seen(d, "server"));
+  // A device of an earlier server: its presence is all the hub says. Without a server set up, a machine device that has
+  // never connected is only the place where one would be.
+  for (const d of devices) if (d.kind === "machine" && !said.has(d) && (hasServer(status.machine) || d.lastSeenAt !== null)) servers.push(seen(d, "server"));
   const computers = devices.filter((d) => d.kind === "laptop").map((d) => seen(d, "computer"));
   computers.sort((a, b) => Number(b.device!.primary) - Number(a.device!.primary) || a.name.localeCompare(b.name));
   const all = [...computers, ...servers];
@@ -194,9 +198,9 @@ const ON_THE_SERVER = new Set<string | null>(["machine_offline", "machine_start_
 
 /** The machine a new session waits for. The hub does not name it: null where its reason leaves open which one it is. */
 export function startWaitsFor(r: Pick<SessionRequest, "pausedReason">, all: readonly Machine[]): Machine | null {
-  if (ON_THE_SERVER.has(r.pausedReason)) return serverOf(all);
-  const computers = r.pausedReason === "laptop_away" ? all.filter((m) => m.kind === "computer") : [];
-  return computers.length === 1 ? computers[0]! : null;
+  const kind = ON_THE_SERVER.has(r.pausedReason) ? "server" : r.pausedReason === "laptop_away" ? "computer" : null;
+  const those = all.filter((m) => m.kind === kind);
+  return those.length === 1 ? those[0]! : null;
 }
 
 /** The machines of the app's state, computed anew only when the status or the sessions change. */

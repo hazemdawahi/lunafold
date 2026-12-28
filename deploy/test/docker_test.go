@@ -396,7 +396,7 @@ func TestAddSaysWhatFailed(t *testing.T) {
 	for _, row := range contractTable(t, "6.3", "Outcome", "When", "Line", "Command") {
 		rows[inBackticks(row[0])[0]] = row
 	}
-	for _, elsewhere := range []string{"done", "sudo_again", "line_over", "refused", "expired"} {
+	for _, elsewhere := range []string{"done", "sudo_again", "line_over", "refused", "expired", "job_runs", "old_work"} {
 		delete(rows, elsewhere)
 	}
 	eachShell(t, func(t *testing.T, sh addShell) {
@@ -889,7 +889,9 @@ func TestAddOpensTheSignInWhereSudoAsked(t *testing.T) {
 					!regexp.MustCompile(`\r\n(who=connected\r\n)?device=dev_0a1b2c3d4e5f6071\r\noutcome=(done|connected)\r\nsign_in=claude\r\nSIGN-IN SCREEN\r\n$`).MatchString(screen) {
 					t.Errorf("%s, sign-in %s: status %d\n%s", name, login, code, screen)
 				}
-				if !strings.HasSuffix(s.calls(), "\ndocker exec -it lunafold-machine lunafold agent login claude --if-needed\n") {
+				// What keeps the answer of sudo alive runs beside it, at any moment.
+				calls := regexp.MustCompile(`(?m)^(sudo -n -v|sleep 60)\n`).ReplaceAllString(s.calls(), "")
+				if !strings.HasSuffix(calls, "\ndocker exec -it lunafold-machine lunafold agent login claude --if-needed\n") {
 					t.Errorf("%s: the last calls are not the sign-in:\n%s", name, s.calls())
 				}
 			}

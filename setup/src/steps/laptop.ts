@@ -254,10 +254,8 @@ export async function agentsWithTools({ io, paths }: Ctx): Promise<string[]> {
   }
 }
 
-/** Whether this computer takes commands of the others (`runJobs`, config.md §1); null: it cannot yet, on this system. */
+/** Whether this computer takes commands of the others (`runJobs`, config.md §1); null: its config.json does not say. */
 export async function takesCommands({ io, paths }: Ctx): Promise<boolean | null> {
-  const { os } = platformOf(io);
-  if (os !== "darwin" && os !== "linux") return null;
   try {
     return (JSON.parse((await io.fs.readText(paths.config)) ?? "") as { runJobs?: boolean }).runJobs !== false;
   } catch {

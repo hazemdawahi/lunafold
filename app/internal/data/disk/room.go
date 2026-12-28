@@ -1,13 +1,8 @@
-//go:build darwin || linux
-
 package disk
 
 import (
 	"context"
 	"math"
-	"os"
-
-	"golang.org/x/sys/unix"
 
 	"github.com/hazemdawahi/lunafold/app/internal/contract"
 )
@@ -56,11 +51,8 @@ func (s *Store) disk(dir string) (free, total int64, err error) {
 	if s.o.Disk != nil {
 		return s.o.Disk(dir)
 	}
-	var fs unix.Statfs_t
-	if err := unix.Statfs(dir, &fs); err != nil {
-		return 0, 0, &os.PathError{Op: "statfs", Path: dir, Err: err}
-	}
-	return int64(fs.Bavail) * int64(fs.Bsize), int64(fs.Blocks) * int64(fs.Bsize), nil
+	free, total, _, err = roomOf(dir)
+	return free, total, err
 }
 
 // oneDisk reports whether the data folder at path takes its room from f's disk. It does on the same file system, and on another
@@ -68,7 +60,7 @@ func (s *Store) disk(dir string) (free, total int64, err error) {
 // container. Somebody can write between the two looks.
 func (s *Store) oneDisk(f *folder, path string) bool {
 	st, err := lstat(path)
-	if err != nil || st.Dev == f.id.Dev {
+	if err != nil || st.dev == f.id.dev {
 		return err == nil
 	}
 	free, total, err := s.disk(f.path)

@@ -21,8 +21,16 @@ export const pickStarts = (st: State, id: unknown): boolean => id === st.status.
 /** The older fields of a page that does not know `power` (power.md §14). */
 const OLDER: Partial<Record<MachinePower["state"], MachineStatus["state"]>> = { stopping: "stopping", off: "stopped", starting: "starting", not_started: "failed" };
 
-const here = (st: State): SessionDetail[] => [...st.sessions.values()].filter((s) => !s.archived && (s.lease?.holderDeviceId ?? s.lastHolderDeviceId) === st.status.machine.deviceId);
-const replies = (st: State): string[] => here(st).flatMap((s) => (s.currentTurn !== null && (s.state === "running" || s.state === "awaiting_permission") ? [s.sessionId] : []));
+/** The owner's own servers in the order in which they came in, as the hub lists them (`machines`); none for a provider's machine. */
+export function ownServers(st: State): MachineStatus[] {
+  const { machine } = st.status;
+  if (machine.provider !== "own") return [];
+  const all = [machine, ...(st.moreServers ?? [])];
+  return st.devices.flatMap((d) => all.filter((m) => m.deviceId === d.deviceId && d.revokedAt === null));
+}
+
+const here = (st: State, m: MachineStatus): SessionDetail[] => [...st.sessions.values()].filter((s) => !s.archived && (s.lease?.holderDeviceId ?? s.lastHolderDeviceId) === m.deviceId);
+const replies = (st: State, m: MachineStatus): string[] => here(st, m).flatMap((s) => (s.currentTurn !== null && (s.state === "running" || s.state === "awaiting_permission") ? [s.sessionId] : []));
 
 /** What a machine without a word of a test says: AWS, on, and it can be stopped. */
 const FIRST = (): MachinePower => ({ state: "on", since: Date.now(), can: { start: false, stop: true, restart: false }, by: ["computer"], provider: "aws", key: "ready" });
@@ -37,11 +45,10 @@ const NOW_CAN: Record<MachinePower["state"], MachinePower["can"]> = {
 };
 
 /**
- * The server's power from now on: the fields of `patch` over the ones it has; a new `state` begins with nothing of the one
+ * The power of a server, `status.machine` where none is named, from now on: the fields of `patch` over the ones it has; a new `state` begins with nothing of the one
  * before but what the server is. `null` makes the hub an older one again.
  */
-export function setPower(st: State, patch: Partial<MachinePower> | null, tell: Tell): void {
-  const m = st.status.machine;
+export function setPower(st: State, patch: Partial<MachinePower> | null, tell: Tell, m = st.status.machine): void {
   if (patch === null) return void delete m.power;
   const was = m.power ?? FIRST();
   const state = patch.state ?? was.state;
@@ -51,37 +58,39 @@ export function setPower(st: State, patch: Partial<MachinePower> | null, tell: T
   Object.assign(m, { power: p, alwaysOn: p.noPlan !== undefined, state: OLDER[state] ?? "ready", lastError: null, retry: null });
   const server = st.devices.find((d) => d.deviceId === m.deviceId) as Device;
   server.presence = isOff(p) || state === "starting" ? "offline" : "online";
-  if (isOff(p)) for (const s of here(st)) if (s.lease !== null || s.runnerDeviceId !== null) tell(st, s, { lease: null, runnerDeviceId: null, lastHolderDeviceId: m.deviceId, ...(s.currentTurn === null ? {} : { state: "paused", pausedReason: "machine_offline", currentTurn: null }) });
+  if (isOff(p)) for (const s of here(st, m)) if (s.lease !== null || s.runnerDeviceId !== null) tell(st, s, { lease: null, runnerDeviceId: null, lastHolderDeviceId: m.deviceId, ...(s.currentTurn === null ? {} : { state: "paused", pausedReason: "machine_offline", currentTurn: null }) });
 }
 
 /** `POST /v1/machines/{id}/…` and `DELETE /v1/devices/{id}/start-key`: what the owner taps. */
 export function powerRoutes(st: State, r: ApiReq, ws: WebSessionRec | null, tell: Tell, push: () => void): Out | null {
-  const m = st.status.machine;
-  if (r.method === "DELETE" && m.power && r.path === `/v1/devices/${m.deviceId}/start-key`) {
+  const servers = [st.status.machine, ...(st.moreServers ?? [])];
+  const drops = r.method === "DELETE" && servers.find((m) => m.power && r.path === `/v1/devices/${m.deviceId}/start-key`);
+  if (drops) {
     requireStepUp(ws);
-    setPower(st, { key: "none", keyOffer: true }, tell);
+    setPower(st, { key: "none", keyOffer: true }, tell, drops);
     push();
     return noContent();
   }
   const at = /^\/v1\/machines\/([^/]+)\/(stop|start|restart|start-key)$/.exec(r.path);
   if (!at || r.method !== "POST") return null;
-  const p = m.power;
-  if (!p || decodeURIComponent(at[1]!) !== m.deviceId) return fail(404, "not_found");
+  const m = servers.find((x) => x.deviceId === decodeURIComponent(at[1]!));
+  const p = m?.power;
+  if (!p) return fail(404, "not_found");
   const set = (patch: Partial<MachinePower>) => {
-    setPower(st, patch, tell);
+    setPower(st, patch, tell, m);
     push();
-    return ok(structuredClone(st.status.machine), 202);
+    return ok(structuredClone(m), 202);
   };
   if (at[2] === "start-key") {
     requireStepUp(ws);
     if (!p.keyOffer) fail(409, "invalid_state", { state: "no_laptop" });
     return set({ keyOffer: undefined, key: "checking" });
   }
-  if (at[2] === "start") return startPower(st, ws, set);
+  if (at[2] === "start") return startPower(st, ws, set, m);
   if (at[2] === "restart") {
     if (!p.can.restart) fail(409, "invalid_state", { state: p.state });
     if (p.programs?.length && !(r.body as PowerStopRequest).endPrograms) fail(409, "machine_busy", { programs: p.programs });
-    const waitsFor = replies(st);
+    const waitsFor = replies(st, m);
     return set({ state: "stopping", restarting: true, step: waitsFor.length > 0 ? "reply" : "saving", ...(waitsFor.length > 0 && { waitsFor }) });
   }
   if (p.noPlan) fail(409, "machine_always_on");
@@ -91,14 +100,14 @@ export function powerRoutes(st: State, r: ApiReq, ws: WebSessionRec | null, tell
   const body = (r.body ?? {}) as PowerStopRequest;
   if (p.state !== "stopping" && p.erases && !body.eraseOK) fail(409, "would_erase", { erases: p.erases });
   if (p.state !== "stopping" && p.programs?.length && !body.endPrograms) fail(409, "machine_busy", { programs: p.programs });
-  const waitsFor = replies(st);
+  const waitsFor = replies(st, m);
   if (waitsFor.length > 0 && !body.now) return set({ state: "stopping", step: "reply", waitsFor });
   return set({ state: "stopping", step: "saving", waitsFor: undefined, left: { files: 214, bytes: 9_000_000 } });
 }
 
 /** The owner's Start, also by a pick: with the unlock where it turns the server on. */
-export function startPower<T>(st: State, ws: WebSessionRec | null, set: (patch: Partial<MachinePower>) => T): T {
-  const p = st.status.machine.power!;
+export function startPower<T>(st: State, ws: WebSessionRec | null, set: (patch: Partial<MachinePower>) => T, m = st.status.machine): T {
+  const p = m.power!;
   if (p.state === "stopping") return set(p.step === "going_off" ? { next: "start" } : { state: "on" });
   if (p.state === "starting") return set({ next: undefined });
   requireStepUp(ws);

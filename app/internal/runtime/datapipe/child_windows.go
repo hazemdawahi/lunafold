@@ -7,7 +7,7 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-// The data pipe is switched on nowhere, and on Windows least: what ssh starts is not ended with it here.
+// A Windows PC has no pipe to a server (data-moves.md §3.4), so nothing here is ever started. It gives and takes through the relay.
 
 func apart(cmd *exec.Cmd) {
 	cmd.SysProcAttr = &syscall.SysProcAttr{CreationFlags: windows.CREATE_NO_WINDOW}

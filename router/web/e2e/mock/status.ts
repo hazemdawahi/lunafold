@@ -2,7 +2,7 @@ import { D, type DeploymentStatus, type Device, type MachineStatus } from "../..
 import { requireApproveStepUp, requireStepUp } from "./auth.ts";
 import { later } from "./clock.ts";
 import { jobsRoutes } from "./jobs.ts";
-import { powerRoutes } from "./power.ts";
+import { ownServers, powerRoutes } from "./power.ts";
 import { asksFirst, endYes, modeAllowed, sessionChanged, sessionCounts } from "./sessions.ts";
 import type { State, WebSessionRec } from "./state.ts";
 import { fail, noContent, ok, type ApiReq, type Out } from "./util.ts";
@@ -38,6 +38,9 @@ export function currentStatus(st: State): DeploymentStatus {
   st.status.sessions = sessionCounts(st);
   st.status.guards = st.guards.filter((g) => g.state === "pending");
   st.status.devices = st.devices;
+  const servers = ownServers(st);
+  if (servers.length > 0) st.status.machines = servers;
+  else delete st.status.machines;
   // An older hub says nothing about its passkeys: a test takes the field away (`/__mock/status`).
   const newest = st.passkeys.toSorted((a, b) => a.createdAt - b.createdAt).at(-1);
   if (st.status.passkeys) st.status.passkeys = { newest: newest ? { name: newest.name, createdAt: newest.createdAt } : null };
@@ -194,6 +197,8 @@ export function statusRoutes(st: State, r: ApiReq, ws: WebSessionRec | null, vie
     if (r.method === "PATCH") {
       const name = typeof body.name === "string" ? body.name.trim() : "";
       if (!name || [...name].length > 32 || /[/\\]/.test(name)) fail(422, "invalid_request", { field: "name" });
+      const taken = st.devices.find((x) => x !== d && x.revokedAt === null && x.name.toLowerCase() === name.toLowerCase());
+      if (taken) fail(409, "already_exists", { name: taken.name });
       d!.name = name;
       push(st, viewers);
       return ok(d);
@@ -201,6 +206,8 @@ export function statusRoutes(st: State, r: ApiReq, ws: WebSessionRec | null, vie
     if (r.method === "DELETE") {
       requireStepUp(ws);
       st.devices = st.devices.filter((x) => x !== d) as Device[];
+      const next = id === st.status.machine.deviceId ? st.moreServers?.shift() : undefined;
+      if (next) st.status.machine = next;
       push(st, viewers);
       return noContent();
     }

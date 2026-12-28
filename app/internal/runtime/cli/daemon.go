@@ -213,13 +213,19 @@ func (e *Env) spawnDaemon(exited chan<- int) error {
 		return err
 	}
 	defer out.Close()
-	cmd := exec.Command(e.Executable, "daemon")
-	cmd.Stdout, cmd.Stderr, cmd.Dir, cmd.Env = out, out, e.Home, e.Environ
+	env := e.Environ
 	if e.getenv(control.TestHooksEnv) != "1" { // a project can fill this environment, and no project turns sessions on (config.md §3)
-		cmd.Env = slices.DeleteFunc(slices.Clone(e.Environ), func(kv string) bool { return strings.HasPrefix(kv, contract.EnvSessions+"=") })
+		env = slices.DeleteFunc(slices.Clone(env), func(kv string) bool { return strings.HasPrefix(kv, contract.EnvSessions+"=") })
 	}
-	cmd.SysProcAttr = detached()
-	if err := cmd.Start(); err != nil {
+	var cmd *exec.Cmd
+	for _, way := range away() {
+		cmd = exec.Command(e.Executable, "daemon")
+		cmd.Stdout, cmd.Stderr, cmd.Dir, cmd.Env, cmd.SysProcAttr = out, out, e.Home, env, way
+		if err = cmd.Start(); !errors.Is(err, os.ErrPermission) {
+			break
+		}
+	}
+	if err != nil {
 		return err
 	}
 	go func() {

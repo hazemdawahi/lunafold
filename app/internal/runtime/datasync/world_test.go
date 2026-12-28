@@ -1,5 +1,3 @@
-//go:build darwin || linux
-
 package datasync
 
 import (
@@ -9,10 +7,12 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"math/rand/v2"
 	"net"
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -67,6 +67,23 @@ type world struct {
 
 	mu    sync.Mutex
 	lines []io.Closer
+	made  map[string]time.Time // when the hub took the last version of a data set from a device, by the names of both
+}
+
+// newer reports whether a device made a version of the file at a path, or of a pack above it, after a time.
+func (w *world) newer(d *device, path string, at time.Time) bool {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	for {
+		if w.made[d.name()+" "+path].After(at) {
+			return true
+		}
+		i := strings.LastIndexByte(path, '/')
+		if i < 0 {
+			return false
+		}
+		path = path[:i]
+	}
 }
 
 type device struct {
@@ -82,9 +99,15 @@ type device struct {
 	// taken is called after each piece that came.
 	taken func()
 	use   contract.DataUse // nil: what open says
+	// jobs, when set, makes it a Windows PC, as far as another system can be one: DeviceOptions.Jobs. gave is called after each
+	// piece that it gave, and pieceRead after each that its store read.
+	jobs      func() []JobSpan
+	gave      func()
+	pieceRead func(bytes int64)
 
 	mu    sync.Mutex
 	open  []contract.DataOpen // what programs hold
+	held  []string            // the files of which one of them shares nothing, so that nobody else can read them
 	busy  []contract.DataProject
 	reads map[string]int // how often it read each file, over every restart
 	// gone are the files that a program here took away, or wrote over.
@@ -100,7 +123,7 @@ type device struct {
 }
 
 func newWorld(t *testing.T, clock contract.Clock) *world {
-	w := &world{t: t, clock: clock, hub: fakes.NewDataMoves(clock)}
+	w := &world{t: t, clock: clock, hub: fakes.NewDataMoves(clock), made: map[string]time.Time{}}
 	return w
 }
 
@@ -141,7 +164,7 @@ func (d *device) up() {
 		defer d.mu.Unlock()
 		var out []contract.DataOpen
 		for _, o := range d.open {
-			if o.Path == root || strings.HasPrefix(o.Path, root+"/") {
+			if o.Path == root || strings.HasPrefix(o.Path, root+string(filepath.Separator)) {
 				out = append(out, o)
 			}
 		}
@@ -161,7 +184,11 @@ func (d *device) up() {
 	if d.w.pack > 0 {
 		*inside[int](layer, "packMin") = d.w.pack
 	}
-	store, err := disk.Open(context.Background(), disk.Options{StateDir: d.dir + "/state", Folder: d.dir + "/work/.lunafold-data", Role: d.kind, Self: self,
+	var runs func(spaceID, path string) bool
+	if d.jobs != nil {
+		runs = func(spaceID, path string) bool { return runsIn(d.jobs(), spaceID, path) }
+	}
+	store, err := disk.Open(context.Background(), disk.Options{Runs: runs, Read: d.pieceRead, StateDir: d.dir + "/state", Folder: d.dir + "/work/.lunafold-data", Role: d.kind, Self: self,
 		Kind: func(id string) contract.DeviceKind {
 			if id == gpuID {
 				return contract.DeviceMachine
@@ -184,10 +211,13 @@ func (d *device) up() {
 		(*inside[*bolt.DB](store, "db")).NoSync = true
 	}
 	*inside[func(op, what string) error](store, "before") = d.crash
+	if d.jobs != nil {
+		*inside[int](store, "only") = 3 // no clone and no link: byMove
+	}
 	o := Options{Self: d.id, Spaces: func() []string { return []string{spaceID} }, Hub: d.member, Store: RealStore{store},
 		Layer: RealLayer{Layer: layer, Keeper: readings{store, d}, Tree: func(string) (lfsync.DataTreeOptions, error) {
-			return lfsync.DataTreeOptions{Root: d.path("")}, nil
-		}, Left: func(_ string, left map[string]string) { d.left = left }},
+			return lfsync.DataTreeOptions{Root: d.path(""), Leaves: func(string, int64) bool { return d.jobs != nil }}, nil // no room for a PC's
+		}, Jobs: d.jobs, Left: func(_ string, left map[string]string) { d.left = left }},
 		Busy: func() []contract.DataProject {
 			d.mu.Lock()
 			defer d.mu.Unlock()
@@ -204,6 +234,7 @@ func (d *device) up() {
 			}
 			return out
 		},
+		Runs:  runs,
 		Clock: d.w.clock}
 	if d.kind == contract.DeviceLaptop {
 		o.Pipe = func(machineID string, background bool, s contract.DataStore) (Pipe, error) {
@@ -283,6 +314,11 @@ func (h tracedHub) Say(ctx context.Context, cs []contract.DataChange) ([]contrac
 			answer = "none"
 			if s := as[i].Set; s != nil {
 				answer = fmt.Sprintf("%s v%d %.6s deleted %v", s.Path, s.Version, s.ManifestID, s.DeletedAt != nil)
+				if s.ManifestID == c.ManifestID {
+					h.d.w.mu.Lock()
+					h.d.w.made[h.d.name()+" "+c.Path] = time.Now()
+					h.d.w.mu.Unlock()
+				}
 			}
 			if as[i].Error != nil {
 				answer += " " + string(as[i].Error.Code)
@@ -333,7 +369,11 @@ type readings struct {
 func (r readings) Keep(ctx context.Context, spaceID, path string) (contract.DataFile, contract.DataStat, error) {
 	r.d.mu.Lock()
 	r.d.reads[path]++
+	held := slices.Contains(r.d.held, path)
 	r.d.mu.Unlock()
+	if held {
+		return contract.DataFile{}, contract.DataStat{}, contract.NewError(contract.CodeLocked, "a program has the file")
+	}
 	return r.DataKeeper.Keep(ctx, spaceID, path)
 }
 
@@ -349,6 +389,27 @@ func (c counted) Sink(ctx context.Context, t contract.DataTransfer) (contract.Da
 		return nil, err
 	}
 	return countedSink{k, c.d}, nil
+}
+
+func (c counted) Source(ctx context.Context, t contract.DataTransfer) (contract.DataSource, error) {
+	s, err := c.DataStore.Source(ctx, t)
+	if err != nil || c.d.gave == nil {
+		return s, err
+	}
+	return countedSource{s, c.d}, nil
+}
+
+type countedSource struct {
+	contract.DataSource
+	d *device
+}
+
+func (s countedSource) Pieces(ctx context.Context, from, count int64, fn func([]byte) error) error {
+	return s.DataSource.Pieces(ctx, from, count, func(piece []byte) error {
+		err := fn(piece)
+		s.d.gave()
+		return err
+	})
 }
 
 type countedSink struct {
@@ -375,7 +436,7 @@ func (d *device) writeAt(rel, text string, at time.Time) {
 	p, tmp := d.path(rel), filepath.Join(d.dir, "new")
 	err := errors.Join(os.WriteFile(tmp, []byte(text), 0o644), os.Chtimes(tmp, at, at))
 	for n := 0; err == nil && n < 100; n++ {
-		if err = errors.Join(os.MkdirAll(filepath.Dir(p), 0o755), os.Rename(tmp, p)); err == nil {
+		if err = errors.Join(os.MkdirAll(filepath.Dir(p), 0o755), patiently(func() error { return os.Rename(tmp, p) })); err == nil {
 			return
 		} else if errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.EINVAL) {
 			err = nil // the device just took the folder away, with the last file in it: macOS says either
@@ -384,9 +445,28 @@ func (d *device) writeAt(rel, text string, at time.Time) {
 	d.w.t.Fatal("cannot write ", rel, ": ", err)
 }
 
+// patiently does it again for two seconds while Windows says that somebody has the file: it does so in the very moment in which a
+// device moves a file to its place.
+func patiently(do func() error) error {
+	err := do()
+	for n := 0; n < 100 && runtime.GOOS == "windows"; n++ {
+		if !errors.Is(err, syscall.Errno(32)) && !errors.Is(err, syscall.Errno(5)) { // ERROR_SHARING_VIOLATION, ERROR_ACCESS_DENIED
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+		err = do()
+	}
+	return err
+}
+
+func readFile(p string) (b []byte, err error) {
+	err = patiently(func() error { b, err = os.ReadFile(p); return err })
+	return b, err
+}
+
 // read is the text of a file, "" for none.
 func (d *device) read(rel string) string {
-	b, err := os.ReadFile(d.path(rel))
+	b, err := readFile(d.path(rel))
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		d.w.t.Fatal(err)
 	}
@@ -403,11 +483,11 @@ func (d *device) texts() map[string]string {
 				return nil
 			}
 			if err == nil && e.Type().IsRegular() {
-				b, err := os.ReadFile(p)
+				b, err := readFile(p)
 				if errors.Is(err, fs.ErrNotExist) {
 					return nil // the device took it away meanwhile
 				}
-				out[strings.TrimPrefix(p, d.path("")+"/")] = string(b)
+				out[filepath.ToSlash(p[len(d.path(""))+1:])] = string(b)
 				return err
 			}
 			return err
@@ -523,14 +603,18 @@ func (w *world) cut() {
 // ---------------------------------------------------------------------------------------------
 
 // settled says what is not yet as the router has it, "" for nothing: every live data set is on every device in its current
-// version, but a conflict copy and what a machine deleted, and nothing else is.
+// version, but a conflict copy and what that machine deleted, and nothing else is. A pack's file whose name another one had, a
+// data set of its own that is deleted, can be missing until its line changes (data.md §2.3).
 func (w *world) settled(devices ...*device) string {
 	var bad []string
-	want := map[*device]map[string]string{}
+	want, alone := map[*device]map[string]string{}, map[string]bool{}
 	for _, d := range devices {
 		want[d] = map[string]string{}
 	}
 	for _, set := range w.hub.Hub.All(spaceID) {
+		if set.Kind == contract.DataFileSet && set.DeletedAt != nil {
+			alone[set.Path] = true
+		}
 		holders := w.hub.Hub.Holders(spaceID, set.Path)
 		for _, d := range devices {
 			has := holders[d.id]
@@ -538,7 +622,7 @@ func (w *world) settled(devices ...*device) string {
 			case set.DeletedAt != nil && has != 0:
 				bad = append(bad, fmt.Sprintf("%s holds the deleted %s", d.name(), set.Path))
 			case set.DeletedAt != nil:
-			case has == 0 && (set.ConflictOf != nil || d.kind == contract.DeviceMachine):
+			case has == 0 && (set.ConflictOf != nil || w.hub.Cleared(d.id, set)):
 			case has != set.Version:
 				bad = append(bad, fmt.Sprintf("%s has version %d of %s, which is at %d", d.name(), has, set.Path, set.Version))
 			default:
@@ -568,7 +652,7 @@ func (w *world) settled(devices ...*device) string {
 			}
 		}
 		for p := range want[d] {
-			if _, ok := texts[p]; !ok && !(d.kind == contract.DeviceMachine && d.gone[p]) { // of a pack: a delete there is its own (data.md §4.3)
+			if _, ok := texts[p]; !ok && !alone[p] && !(d.kind == contract.DeviceMachine && d.gone[p]) { // of a pack: a delete there is its own (data.md §4.3)
 				bad = append(bad, fmt.Sprintf("%s lacks %s", d.name(), p))
 			}
 		}
@@ -578,3 +662,11 @@ func (w *world) settled(devices ...*device) string {
 }
 
 func text(s string, size int) string { return string(bytes.Repeat([]byte(s), size/len(s))) }
+
+func noise(seed uint64, size int) string {
+	r, b := rand.New(rand.NewPCG(seed, 3)), make([]byte, size)
+	for i := range b {
+		b[i] = byte(r.Uint32())
+	}
+	return string(b)
+}

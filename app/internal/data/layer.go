@@ -188,7 +188,10 @@ func (l *Layer) Answer(c contract.DataChange, now contract.DataSet) error {
 			if err := r.forget(c.Path); err != nil {
 				return err
 			}
-			return r.save(c.Path, nil)
+			if n.Again {
+				return r.save(c.Path, &set{Kind: n.Kind, Again: true})
+			}
+			return r.save(c.Path, l.past(c.SpaceID, c.Path, c.Kind))
 		}
 		return r.save(c.Path, &n)
 	})
@@ -232,8 +235,8 @@ func (l *Layer) Release(_ context.Context, spaceID, path string, ended int64) (w
 		return was, contract.NewError(contract.CodeLocked, "the file is being placed")
 	}
 	s := l.sets[spaceID][path]
-	if s != nil && s.Kind != contract.DataFileSet {
-		s = nil
+	if s != nil && (s.Kind != contract.DataFileSet || s.empty() && s.Was == nil) {
+		s = nil // a pack, or what past left
 	}
 	if s != nil && s.Here != nil && s.Here.DeletedAt == nil && s.Here.Version > ended {
 		return was, contract.NewError(contract.CodeConflict, "there is a newer version of the big file here")

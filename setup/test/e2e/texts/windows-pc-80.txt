@@ -22,5 +22,8 @@
   Added here: a program in the background, hooks for Claude Code
   and one folder in your `Path`. `npx.cmd lunafold uninstall`
   removes them.
+  Your other computers can run commands here. While this PC sleeps
+  they cannot. Set it to never sleep while plugged in: Settings,
+  System, Power.
   Next: type `claude` here and ask something. Your dashboard shows
   the reply.

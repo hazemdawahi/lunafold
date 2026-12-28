@@ -77,8 +77,15 @@ func TestMeasureIsWhatSyncs(t *testing.T) {
 		}},
 		"a worktree": {files: map[string]string{
 			"app/.git/HEAD": "ref: refs/heads/main\n", "app/.git/worktrees/fix/HEAD": "ref: refs/heads/fix\n",
-			"app/.git/worktrees/fix/commondir": "../..\n", "fix/.git": "gitdir: ../app/.git/worktrees/fix\n", "fix/a.txt": "yes",
+			"app/.git/worktrees/fix/commondir": "../..\n", "app/.git/worktrees/fix/gitdir": "../../../../fix/.git\n", "fix/.git": "gitdir: ../app/.git/worktrees/fix\n", "fix/a.txt": "yes",
 			"fix/.gitignore": "*.log\n", "fix/a.log": "no",
+			// The entries of those whose files stay here: outside, left out by a rule, half made.
+			".gitignore": "out/\n", "app/.git/worktrees/far/gitdir": "/elsewhere/far/.git\n", "app/.git/worktrees/far/HEAD": "no",
+			"app/.git/worktrees/ruled/gitdir": "../../../../out/ruled/.git\n", "app/.git/worktrees/ruled/logs/HEAD": "no",
+			"app/.git/worktrees/half/HEAD": "no", "out/ruled/a.txt": "no",
+			"app/.git/worktrees/long/gitdir": strings.Repeat("/long", contract.PathMaxBytes) + "/.git\n",
+			// Of a repository with its refs in tables all of them sync.
+			"web/.git/HEAD": "ref: refs/heads/.invalid\n", "web/.git/reftable/tables.list": "", "web/.git/worktrees/far/gitdir": "/elsewhere/web/.git\n",
 		}},
 		"links and other kinds": {files: map[string]string{"a/real": "bytes", ".gitignore": "gone-*\n"}, more: func(d *device) {
 			d.symlink("to-file", "a/real")

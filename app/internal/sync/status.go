@@ -524,13 +524,23 @@ func firstPaths(paths []string) []string {
 // a delete. What goes with the first copy of its project counts only with firsts.
 func (e *engine) changed(in projects, name string, firsts bool) bool {
 	p := nfc(name)
-	st, err := e.fs.lstat(name)
+	if p == "" || pathRule(p) != "" {
+		return false
+	}
 	r := e.recs[p]
-	if err != nil || p == "" || pathRule(p) != "" || st.Kind != kindNone && !st.Kind.syncs() || st.Size > contract.MaxFileBytes && !r.remote() || e.reviewHeld(p) ||
+	excluded := func(dir bool) bool {
+		d := e.upRules.decide(p, dir)
+		return d.excluded && !(r != nil && e.rules.overrideEntry(d, r.NSO))
+	}
+	if e.fs.windows && excluded(false) && excluded(true) {
+		return false // whatever it is, and nobody opens it to find that out (walk)
+	}
+	st, err := e.fs.lstat(name)
+	if err != nil || st.Kind != kindNone && !st.Kind.syncs() || st.Size > contract.MaxFileBytes && !r.remote() || e.reviewHeld(p) ||
 		e.blockedBy(p, false) != nil || slices.ContainsFunc(e.pending, func(c change) bool { return c.path == p }) {
 		return false // the last ones wait for a lock or a guard (pendingPaths)
 	}
-	if d := e.upRules.decide(p, st.Kind == kindDir); d.excluded && !(r != nil && e.rules.overrideEntry(d, r.NSO)) {
+	if excluded(st.Kind == kindDir) {
 		return false
 	}
 	if e.leftToData(p, name, st) {

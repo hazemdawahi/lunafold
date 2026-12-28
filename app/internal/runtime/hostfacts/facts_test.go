@@ -350,6 +350,8 @@ func TestDetectSigns(t *testing.T) {
 		"azure, NVMe temporary disk":   {with(azureHost, nvme("Microsoft NVMe Direct Disk v2")...), answer(azureService(), azureSize, "0"), contract.HostAzure, "yes"},
 		"azure, size without number":   {azureHost, answer(azureService(), azureSize, ""), contract.HostAzure, "unknown"},
 		"digitalocean without a GPU":   {map[string]string{dmi + "sys_vendor": "DigitalOcean", "bus/pci/devices/1/class": "0x030000", "bus/pci/devices/1/vendor": "0x1af4"}, digitalOceanService(), contract.HostDigitalOcean, "no"},
+		"digitalocean, an MI300X":      {map[string]string{dmi + "sys_vendor": "DigitalOcean", "bus/pci/devices/1/class": "0x120000", "bus/pci/devices/1/vendor": "0x1002"}, digitalOceanService(), contract.HostDigitalOcean, "unknown"},
+		"digitalocean, not of AMD":     {map[string]string{dmi + "sys_vendor": "DigitalOcean", "bus/pci/devices/1/class": "0x120000", "bus/pci/devices/1/vendor": "0x1af4"}, digitalOceanService(), contract.HostDigitalOcean, "no"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := detect(t, c.sys, homeProc, homeAddrs, c.service.start(t))

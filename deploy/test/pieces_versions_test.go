@@ -9,9 +9,10 @@ import (
 	"testing"
 )
 
-// A server from the release 0.1.3 (testdata/install-0.1.3.sh is that file, byte for byte), then this version as root, then
-// an update by a user without root: each leaves a server that works, with its key and its code, and the last one keeps
-// what root's update set up.
+// A server from the release 0.1.3 (testdata/install-0.1.3.sh is that file, byte for byte), whose container keeps /work in
+// itself: this version leaves it alone, until the command that it says has taken that container away. Then this version as
+// root, then an update by a user without root: each leaves a server that works, with its key and its code, and the last one
+// keeps what root's update set up.
 func TestPiecesOverTheLastRelease(t *testing.T) {
 	for _, shell := range pieceShells() {
 		t.Run(shell, func(t *testing.T) {
@@ -30,6 +31,15 @@ func TestPiecesOverTheLastRelease(t *testing.T) {
 			}
 
 			update := []string{"--image", image, "--dir", s.at("install")}
+			before := s.tree(t, "install", "container", "var", "etc", "usr")
+			if r := s.run(t, s.script, update...); r.code != 1 || r.stdout != "" || !strings.Contains(r.stderr, " would delete its folder /work. ") {
+				t.Errorf("over the container of the release: %+v", r)
+			}
+			// All that it leaves is the empty folder of its lock.
+			if after := s.tree(t, "install", "container", "var", "etc", "usr"); strings.Replace(after, "/install/install.lock drwx------\n", "", 1) != before {
+				t.Errorf("that changed something: %s", pieceDiff(after, before))
+			}
+			s.remove(t, "container")
 			if r := s.run(t, s.script, update...); r.code != 0 || r.stderr != "" {
 				t.Fatalf("the update as root ended with %d: %s", r.code, r.stderr)
 			}

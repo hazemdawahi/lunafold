@@ -111,7 +111,7 @@ describe("own Linux machine", () => {
 
   it("stops with a clear error when the SSH install fails, then names the add, and --recover holds a key to finish it too", async () => {
     const w = new World();
-    w.sshExit = 3;
+    w.sshExit = 4;
     await expect(w.init(["--own-host", "box"])).rejects.toMatchObject({ code: "ssh_failed" });
     w.sshExit = 0;
     // The computer and the phone are there: the next run says what the server needs, and signs nobody out for it.
@@ -281,7 +281,7 @@ describe("own Linux machine", () => {
       w.prompt.on(/^Remove /, true);
       w.dataWaysLeft = left as World["dataWaysLeft"];
       await w.uninstall();
-      expect(w.dataWaysClosed).toEqual(["me@box"]);
+      expect(w.dataWaysClosed).toEqual(["me@box dev_ownmachine"]);
       expect(w.status).toBe(0);
       if (says === "") expect(w.output()).not.toContain("authorized_keys");
       else expect(w.output()).toContain(says);
@@ -520,9 +520,8 @@ describe("Claude's own sign-in on a server over SSH", () => {
     const w = new World();
     w.prompt.on(/^Sign in to Claude on /, API_KEY, 1);
     await w.init(OWN);
-    w.sshExit = 255; // the first server is gone
-    await w.init(["--recover"]);
-    w.sshExit = 0;
+    // The owner removed the first server.
+    for (const d of w.deployment()?.devices ?? []) if (d.kind === "machine") d.revoked = true;
     await w.init(["--recover", "--own-host", "me@new-box"]);
     expect(w.prompt.asked.filter((q) => /claude/i.test(q)).map((q) => q.split("\n")[0])).toEqual([
       "Sign in to Claude on build-box.",

@@ -111,9 +111,12 @@ export function findCode(app: App, code: string, kind: "setup" | "enroll", at: n
   return { hash, data: JSON.parse(row.data) as Record<string, unknown> };
 }
 
-/** Codes go with the passkey or the computer that made them, and that of a copy with the server that it copied (auth.md §3). */
+/**
+ * Codes go with the passkey or the computer that made them, one for a server with that server, and that of a copy with the
+ * server that it copied (auth.md §3).
+ */
 export function endCodesOf(app: App, id: string): void {
-  app.db.run("DELETE FROM code WHERE ? IN (json_extract(data, '$.by'), json_extract(data, '$.copyOf'))", id);
+  app.db.run("DELETE FROM code WHERE ? IN (json_extract(data, '$.by'), json_extract(data, '$.server'), json_extract(data, '$.copyOf'))", id);
 }
 
 /**
@@ -232,7 +235,7 @@ async function bootstrap(req: Req) {
     const md: ReturnType<App["devices"]["create"]> = machineDevice;
     machineOut = { device: app.deviceView(md), token: await app.auth.issueDeviceToken(md.deviceId, at) };
   } else if (provider === "own") {
-    machineOut = mintEnrollmentCode(app, machineName, at, { by: created.deviceId });
+    machineOut = mintEnrollmentCode(app, machineName, at, { by: created.deviceId, server: "none" });
   }
   app.warnings.security("bootstrap", { deviceId: created.deviceId }, at);
   app.statusChanged();
@@ -290,6 +293,9 @@ async function recoverDeployment(req: Req, hash: string, used: string[], laptopI
   const device = app.devices.get(laptop!.deviceId)!;
   // The computer that recovers may have joined before. It is not that device any more, as when it joins again (§4.7).
   for (const d of app.devices.active()) if (d.kind === "laptop" && d.deviceId !== device.deviceId && d.name === device.name) removeDevice(app, d, at);
+  // Now that its own name is free: a server, or another computer, keeps the one that it has (D-618).
+  const name = app.devices.freeName(device.name, device);
+  if (name !== device.name) app.devices.save(Object.assign(device, { name }));
   const token = await app.auth.issueDeviceToken(device.deviceId, at);
   const admin = await app.auth.issueAdminToken(device.deviceId, at, undefined, { recovery: true });
   app.warnings.security("recovery", { deviceId: device.deviceId }, at);
@@ -304,10 +310,10 @@ async function recoverDeployment(req: Req, hash: string, used: string[], laptopI
 }
 
 /**
- * `by`: the computer whose admin token makes it. `copyOf` (D-403): the code of a server that runs as `instanceId` on a copy
- * of that machine; one code at a time.
+ * `by`: the computer whose admin token makes it. `server`: the one that it gives a new token, or "none" for a new one
+ * (D-615). `copyOf` (D-403): the code of a server that runs as `instanceId` on a copy of that machine; one code at a time.
  */
-function mintEnrollmentCode(app: App, name: string, at: number, about: { by: string } | { copyOf: string; instanceId: string }) {
+function mintEnrollmentCode(app: App, name: string, at: number, about: { by: string; server: string } | { copyOf: string; instanceId: string }) {
   const code = newSecret("lfe_");
   const expiresAt = at + DEFAULTS.enrollmentCodeTtlMs;
   if ("instanceId" in about) app.db.run("DELETE FROM code WHERE kind = 'enroll' AND json_extract(data, '$.instanceId') = ?", about.instanceId);

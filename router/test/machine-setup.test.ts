@@ -12,6 +12,7 @@ import type { Control } from "../src/control/control.ts";
 import { setProviderFactory } from "../src/control/provider.ts";
 import { setClock } from "../src/lib/clock.ts";
 import { bootstrap, call, connect, instanceId, key, ok, sleep, webLogin, type Deployment, type Json, type Peer, type Web } from "./helpers/client.ts";
+import { setVars } from "./helpers/release-hub.ts";
 
 const clock = { t: Date.now() };
 const fake = new FakeMachineProvider("fly", "paid");
@@ -264,8 +265,8 @@ describe("the owner's start right after the runner is lost (modes.md §8)", () =
 describe("own machine (modes.md §8, machine.md §6)", () => {
   it("is starting while its runner sets up, ready after presence.awake, and offline without the runner", async () => {
     await stopped();
-    // The file's deployment has kind fly; for this test its machine lifecycle is an own machine's (no provider call).
-    await inApp((app) => void Object.defineProperty(app.machine, "kind", { get: () => "own", configurable: true }));
+    // The file's deployment has kind fly; for this test its machine is one of the owner's own (no provider call).
+    await inApp((app) => setVars(app, { LUNAFOLD_MACHINE_PROVIDER: "own" }));
     try {
       const calls = fake.calls.length;
       // An older page names no device: with the stored mode `cloud` its session waits for the machine (modes.md §1).
@@ -287,13 +288,13 @@ describe("own machine (modes.md §8, machine.md §6)", () => {
       expect((await machine()).state).toBe("offline");
       expect(fake.calls.length).toBe(calls);
     } finally {
-      await inApp((app) => void delete (app.machine as unknown as { kind?: string }).kind);
+      await inApp((app) => setVars(app, { LUNAFOLD_MACHINE_PROVIDER: "fly" }));
     }
   });
 
   it("counts as ready after machineSetupTimeoutMs, with the warning, and sets its alarm for that time", async () => {
     await stopped();
-    await inApp((app) => void Object.defineProperty(app.machine, "kind", { get: () => "own", configurable: true }));
+    await inApp((app) => setVars(app, { LUNAFOLD_MACHINE_PROVIDER: "own" }));
     try {
       const r = await runner("running");
       const since = clock.t;
@@ -308,7 +309,7 @@ describe("own machine (modes.md §8, machine.md §6)", () => {
       expect(await slowWarnings()).toEqual([]);
       expect((await machine()).state).toBe("ready");
     } finally {
-      await inApp((app) => void delete (app.machine as unknown as { kind?: string }).kind);
+      await inApp((app) => setVars(app, { LUNAFOLD_MACHINE_PROVIDER: "fly" }));
     }
   });
 });

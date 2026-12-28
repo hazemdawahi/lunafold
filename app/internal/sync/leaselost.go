@@ -452,7 +452,7 @@ func (e *engine) handleLoss(ctx context.Context, l loss) (paths, held []string, 
 			if ordinary(c.path) {
 				continue
 			}
-			if !e.gitLoser(ctx, c) {
+			if !e.gitLoses(ctx, c) {
 				hold(c.path)
 				continue
 			}
@@ -464,7 +464,7 @@ func (e *engine) handleLoss(ctx context.Context, l loss) (paths, held []string, 
 		if g := e.repoOf(c.path, out); committed[g][c.contentID()] && taken(g) {
 			continue
 		}
-		cp, err := e.conflictCopyLocal(c.path)
+		cp, err := e.setAside(c.path, nil) // what the run wrote is no rule of the owner's (undoneRule)
 		if err != nil {
 			e.log.Warn("lease lost: conflict copy", "path", c.path, "err", err)
 			if errors.Is(err, errInUse) {
@@ -590,10 +590,7 @@ func (e *engine) undoneRule(p string, data []byte) {
 		}
 		e.addReview(it, reviewRules)
 	}
-	if e.meta.OwnRules == nil {
-		e.meta.OwnRules = map[string]ownRule{}
-	}
-	e.meta.OwnRules[p], e.metaDirty = own, true
+	e.setOwnRule(p, own)
 }
 
 // held is the router's version of p that waits until the loss is handled, nil without one. In a folder that is filled

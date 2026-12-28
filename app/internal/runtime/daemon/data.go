@@ -1,5 +1,3 @@
-//go:build darwin || linux
-
 package daemon
 
 import (
@@ -67,6 +65,9 @@ func (d *Daemon) bigFiles(caps []contract.Capability, clock contract.Clock) node
 		o.Costly, o.OnCostly, o.Awake = netcost.Costly, netcost.OnChange, stayAwake
 	} else {
 		o = o.ForTests()
+	}
+	if onPC { // what git ignores is opened only for a job, no server can fetch from here, and a job keeps the PC awake by itself
+		o.Jobs, o.NoReach, o.Reach, o.Awake = d.jobSpans, true, nil, nil
 	}
 	dev := datasync.NewDevice(o)
 	d.Hub.Subscribe(func(ev contract.PowerEvent) {

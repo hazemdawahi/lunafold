@@ -246,9 +246,8 @@ function deviceMessage(app: App, ws: WebSocket, info: SocketInfo, m: Record<stri
           // modes.md §8 (D-133): the runner's start-up set-up has ended, so the machine is ready and gets its sessions.
           d.settingUpSince = null;
           app.devices.save(d);
-          if (!isTheMachine(app, d)) return;
-          app.warnings.clear("machine_setup_slow", "machine_setup_slow");
-          app.machine.onRunnerReady(at);
+          if (!app.setupHeard(d)) return;
+          if (isTheMachine(app, d)) app.machine.onRunnerReady(at);
           ss.evaluateAll(at);
           app.statusChanged();
         }
@@ -381,7 +380,7 @@ function deviceHello(app: App, ws: WebSocket, info: SocketInfo, m: Record<string
       const running = m["setup"] === "running";
       if (!(running && d.instanceId === instanceId && d.settingUpSince != null)) {
         d.settingUpSince = running ? at : null;
-        if (isTheMachine(app, d)) app.warnings.clear("machine_setup_slow", "machine_setup_slow");
+        app.setupHeard(d);
       }
     }
     takeSealKey(app, d, m["sealKey"], at);
@@ -401,7 +400,7 @@ function deviceHello(app: App, ws: WebSocket, info: SocketInfo, m: Record<string
     app.devices.save(d);
     app.notify.close(`asleep:${d.deviceId}`);
     app.notify.back(d.deviceId, at);
-    if (d.kind === "machine") app.adds.hello(at);
+    if (d.kind === "machine") app.adds.hello(d.deviceId, at);
     if (isTheMachine(app, d)) app.machine.onRunnerHello(at);
     info.welcomed = true;
     info.instanceId = instanceId;
@@ -451,7 +450,7 @@ function deviceHello(app: App, ws: WebSocket, info: SocketInfo, m: Record<string
 /** The namespaces whose position `d` may know: without sessions of our own a server hears of no agent's (stream.md §5.1). */
 const heardOf = (app: App, d: StoredDevice): NsRow[] => app.files.namespaces().filter((n) => app.sessionsOn || d.kind === "laptop" || !isAgentNs(n.id));
 
-/** modes.md §8: the oldest server is the machine of the lifecycle; a copied one that enrolled (D-403) is not. */
+/** modes.md §8: the oldest server is the machine of the lifecycle and of the sessions. The others have a state of their own. */
 const isTheMachine = (app: App, d: StoredDevice): boolean => app.devices.machine()?.deviceId === d.deviceId;
 
 export const duplicateKey = (deviceId: string): string => `duplicate_instance:${deviceId}`;

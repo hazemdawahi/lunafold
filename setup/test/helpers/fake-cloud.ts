@@ -350,6 +350,11 @@ export interface FakeDevice {
   /** null after a recovery until the device is re-tokened (auth.md §6). */
   token: string | null;
   revoked: boolean;
+  /** Of a server: the address that its install ran at ("": a pasted line), and the version that it says. */
+  at?: string;
+  appVersion?: string;
+  /** An add brought it in; absent for one that came with a code of setup itself (files-api.md §12). */
+  addedVia?: "ssh" | "line";
 }
 
 export interface FakeDeployment {
@@ -368,6 +373,8 @@ export interface FakeDeployment {
   /** The bucket that its files are in or went to by its own record (state.md §2.4); absent: they are in its own storage. */
   bucket?: string;
 }
+
+const serversOf = (d: FakeDeployment): FakeDevice[] => d.devices.filter((x) => x.kind === "machine" && !x.revoked);
 
 /** The storage that a Worker's configuration names. */
 const storageIn = (config: Record<string, unknown>) => {
@@ -396,11 +403,16 @@ export class FakeRouter {
   /** false: a hub from before `DeploymentStatus.passkeys`. */
   tellsPasskeys = true;
   machineStops = 0;
-  /** The own machine's state in `GET /v1/machine`: an installed machine comes online unless a test says otherwise. */
+  /** The first server's state: an installed machine comes online unless a test says otherwise. */
   ownMachineState: MachineStatus["state"] = "ready";
-  /** What each `GET /v1/machine` says of its stop and start, the last one from then on. */
+  /** The state of one server, by its id. */
+  states = new Map<string, MachineStatus["state"]>();
+  /** Whom each code is for (auth.md §3), and the codes that install.sh has brought to a server. */
+  private codes = new Map<string, { name: string; deviceId?: string }>();
+  private brought: { code: string; at: string; version: string }[] = [];
+  /** What each question says of the first server's stop and start, the last one from then on. */
   ownPower: NonNullable<MachineStatus["power"]>["state"][] = [];
-  /** `GET /v1/machine` calls, with the admin token or through `lunafold machine status --json`. */
+  /** How often the first server was looked at. */
   machineReads = 0;
   /** `POST /v1/machine/stop` answers with this error instead of draining (e.g. `409 machine_busy`). */
   stopMachineError: ApiError | null = null;
@@ -475,7 +487,8 @@ export class FakeRouter {
     };
     const view = (e: FakeDevice): Device => ({
       deviceId: e.deviceId, kind: e.kind, name: e.name, primary: e.primary, createdAt: 0, lastSeenAt: null,
-      presence: e.kind === "laptop" && e.primary && this.laptopOnline() ? "online" : "offline", appVersion: null, os: null, arch: null, agents: [], claudeCodeVersion: null, revokedAt: e.revoked ? this.now() : null,
+      presence: e.kind === "laptop" && e.primary && this.laptopOnline() ? "online" : "offline", appVersion: e.appVersion ?? null, os: null, arch: null, agents: [], claudeCodeVersion: null, revokedAt: e.revoked ? this.now() : null,
+      ...(e.addedVia && { addedVia: e.addedVia }),
     });
     const bundleVersion = () => /\/\/ router (\S+)/.exec(dep().w.bundle ?? "")?.[1] ?? "0.0.0-dev";
     const newToken = (kind: string) => `lfd_${kind}${++this.seq}`;
@@ -485,7 +498,12 @@ export class FakeRouter {
       d.devices.push(entry);
       return { device: view(entry), token: entry.token as string };
     };
-    const code = () => `lfe_${String(++this.seq).padStart(43, "0")}`;
+    const code = (d: FakeDeployment, its: { name: string; deviceId?: string }) => {
+      const made = `lfe_${String(++this.seq).padStart(43, "0")}`;
+      this.codes.set(made, its);
+      d.enrollmentCodes.push(made);
+      return made;
+    };
     const space = (d: FakeDeployment): Space => ({
       spaceId: d.spaceId, name: d.spaceName, davName: d.spaceDavName, caseInsensitive: true, createdAt: 0, headSeq: 0, trackedFiles: 0, totalBytes: 0,
     });
@@ -500,10 +518,11 @@ export class FakeRouter {
         const d = this.deployments.get(name);
         if (d === undefined || !d.devices.some((x) => x.token === token && !x.revoked)) throw routerErr(401, "unauthorized");
         const newest = [...d.passkeys].sort((a, b) => b.createdAt - a.createdAt)[0];
+        const machine = this.machineView();
         // Only what setup reads.
         return {
           deploymentId: d.deploymentId, routerVersion: this.reportedVersion ?? bundleVersion(), devices: d.devices.map(view), spaces: [space(d)],
-          machine: this.machineView(), ...(this.tellsPasskeys ? { passkeys: { newest: newest === undefined ? null : { name: newest.name, createdAt: newest.createdAt } } } : {}),
+          machine, machines: machine.deviceId === null ? [] : [machine, ...this.others(d, machine)], ...(this.tellsPasskeys ? { passkeys: { newest: newest === undefined ? null : { name: newest.name, createdAt: newest.createdAt } } } : {}),
           ...(this.tellsStorage ? { storage: this.storage(name, d, w.config) } : {}),
         } as never;
       },
@@ -580,8 +599,7 @@ export class FakeRouter {
         let machine: BootstrapResponse["machine"] = null;
         if (!req.recover && req.machine?.provider === "fly") machine = device(d, "machine", req.machine.name);
         if (!req.recover && req.machine?.provider === "own") {
-          const c = code();
-          d.enrollmentCodes.push(c);
+          const c = code(d, { name: req.machine.name });
           machine = { enrollmentCode: c, expiresAt: this.now() + 3600_000 };
         }
         if (this.lostAnswers > 0) {
@@ -617,11 +635,15 @@ export class FakeRouter {
         dev.token = newToken("machine");
         return dev.token;
       },
-      createEnrollmentCode: async (token) => {
+      createEnrollmentCode: async (token, req) => {
+        const { name = "", deviceId } = req as { name?: string; deviceId?: string };
         const d = admin(token);
-        const c = code();
-        d.enrollmentCodes.push(c);
-        return { code: c, expiresAt: this.now() + 3600_000 };
+        const servers = serversOf(d);
+        const its = deviceId === undefined && servers.length === 1 ? servers[0]?.deviceId : deviceId;
+        const reason = its !== undefined && !servers.some((s) => s.deviceId === its) ? "unknown" : its === undefined && servers.length > 0 ? "required" : null;
+        if (reason !== null) throw routerErr(422, "invalid_request", { field: "deviceId", reason });
+        const whose = its === undefined ? {} : { deviceId: its };
+        return { code: code(d, { name, ...whose }), expiresAt: this.now() + 3600_000, ...whose };
       },
       stopMachine: async (token) => {
         admin(token);
@@ -629,31 +651,53 @@ export class FakeRouter {
         this.machineStops++;
         this.onMachineStop();
       },
-      machine: async (token) => {
-        admin(token);
-        return this.machineView();
-      },
     };
     const orRests = (answer: (...args: never[]) => Promise<unknown>) => async (...args: never[]) => (rests(), answer(...args));
     // `health` says no first where there is no hub at all.
     return Object.fromEntries(Object.entries(answers).map(([name, answer]) => [name, name === "health" ? answer : orRests(answer as never)])) as unknown as RouterClient;
   }
 
-  /** GET /v1/machine of an own machine (files-api.md §13). */
+  /** install.sh ended well at the address `at`: its code goes to the hub, and an update without one changes the version there. */
+  ran(at: string, version: string, code?: string): void {
+    if (code !== undefined && this.codes.has(code)) this.brought.push({ code, at, version });
+    else for (const d of this.deployments.values()) for (const s of serversOf(d)) if (s.at === at) s.appVersion = version;
+  }
+
+  /** Each server whose program came with a code: the one that the code names, else a new one. */
+  private enroll(d: FakeDeployment): void {
+    if (this.ownMachineState === "not_configured") return;
+    for (const { code, at, version } of this.brought.splice(0)) {
+      const its = this.codes.get(code);
+      this.codes.delete(code);
+      if (its === undefined || !d.enrollmentCodes.includes(code)) continue;
+      const token = `lfd_machine${++this.seq}`;
+      const there = serversOf(d).find((s) => s.deviceId === its.deviceId);
+      if (there !== undefined) Object.assign(there, { token, at, appVersion: version });
+      if (its.deviceId !== undefined) continue;
+      const deviceId = d.devices.some((s) => s.deviceId === "dev_ownmachine") ? `dev_${ulid(++this.seq)}` : "dev_ownmachine";
+      d.devices.push({ deviceId, kind: "machine", name: its.name, primary: false, token, revoked: false, at, appVersion: version });
+    }
+  }
+
+  /** The hub's first server (files-api.md §13). */
   machineView(): MachineStatus {
     this.machineReads++;
     const power = this.ownPower.length > 1 ? this.ownPower.shift() : this.ownPower[0];
     const hub = [...this.deployments.values()].at(-1);
-    let server = hub?.devices.find((x) => x.kind === "machine" && !x.revoked);
-    // Its program has come with the code that setup gave it.
-    if (hub !== undefined && hub.enrollmentCodes.length > 0 && server === undefined && this.ownMachineState !== "not_configured") {
-      hub.devices.push((server = { deviceId: "dev_ownmachine", kind: "machine", name: "Own machine", primary: false, token: "lfd_ownmachine", revoked: false }));
-    }
+    if (hub !== undefined) this.enroll(hub);
+    const server = hub === undefined ? undefined : serversOf(hub)[0];
     return {
       ...(power && { power: { state: power, since: 1, can: { start: false, stop: false, restart: false }, by: [], provider: "home", key: "none" } }),
-      provider: "own", state: this.ownMachineState, size: null, region: null, deviceId: server?.deviceId ?? null,
+      provider: "own", state: this.stateOf(server), size: null, region: null, deviceId: server?.deviceId ?? null,
       image: null, claudeCodeVersion: null, startedAt: null, lastError: null, retry: null, alwaysOn: true,
     };
+  }
+  /** One whose key a recovery ended does not come in. */
+  private stateOf(server?: FakeDevice): MachineStatus["state"] {
+    return server?.token === null ? "offline" : (this.states.get(server?.deviceId ?? "") ?? this.ownMachineState);
+  }
+  private others(d: FakeDeployment, { power: _, ...first }: MachineStatus): MachineStatus[] {
+    return serversOf(d).slice(1).map((s) => ({ ...first, deviceId: s.deviceId, state: s.token === null ? "offline" : (this.states.get(s.deviceId) ?? "ready") }));
   }
 
   /** The device token the deployment considers valid for `kind`, or null. */

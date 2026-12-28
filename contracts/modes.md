@@ -832,8 +832,15 @@ transition (CR-22). `machine_insufficient_capacity` after the last retry shows t
 recreate the machine in another region" in status (CR-38; automatic recreation is not done, DECISIONS.md).
 
 The machine of this section is the oldest `machine` device that is not revoked and has said `hello`, or the oldest of
-all when none has. Another one, a copied server that enrolled (§2, D-403), syncs the spaces and is in the list of
-devices. It gets no session, and its `hello`, `presence.*` and closes change nothing here.
+all when none has. Every other own machine, also a copied server that enrolled (§2, D-403), syncs the spaces and is in
+the list of devices. It gets no session, and no row of the table on sessions, leases or `provider` is about it.
+
+**The state of each own machine is its own** (D-619), in `DeploymentStatus.machines` (files-api.md §14.1). The two rows
+"any (own machine)" hold for each one by itself: its own connection says `ready` or `offline`, its own power §8.1. So
+does the set-up. A `hello` with `setup: "running"` makes that machine `starting`, setting up, and its own
+`presence.awake`, or `machineSetupTimeoutMs`, ends that. `machine_setup_slow` is one warning for each machine, names it
+(`{deviceId, name}`), and goes with that machine's next `hello` or the end of its set-up. Nothing that one machine says
+changes the state of another one.
 
 ### 8.1 An own machine that stops, is off or starts (D-758, D-759)
 

@@ -213,9 +213,11 @@ func (s *servers) known(ctx context.Context, p contract.PowerServer) error {
 				since = time.Now()
 			}
 			st, err := s.d.Node.API.Status(ctx)
-			power := st.Machine.Power
-			if err == nil && (time.Since(since) > contract.PowerTellMs*time.Millisecond || power != nil && slices.Contains(power.By, contract.PowerByComputer)) {
-				return nil
+			if err == nil {
+				m := st.Server(p.Plan.MachineID)
+				if time.Since(since) > contract.PowerTellMs*time.Millisecond || m != nil && m.Power != nil && slices.Contains(m.Power.By, contract.PowerByComputer) {
+					return nil
+				}
 			}
 			if err != nil && !routerapi.Unreachable(err) && ctx.Err() == nil {
 				return err

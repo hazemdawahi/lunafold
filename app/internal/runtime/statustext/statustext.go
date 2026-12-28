@@ -226,6 +226,8 @@ func Warning(w contract.Warning, in func(string) string) (line string, held bool
 			return "A linked folder does not sync here. `lunafold doctor` says why.", true
 		case p == "":
 			return "The linked folder, or one above it, is a link. Nothing in it syncs.", true
+		case rule == "in_use" && w.Details["database"] == true:
+			return name + " is in use. It syncs when the program closes it.", true
 		}
 		return name + " is not here as on your other machines: " + cmp.Or(notHere[rule], "its name or a link above it cannot be used here") + ".", true
 	case contract.WarnGitLocked:
@@ -236,7 +238,12 @@ func Warning(w contract.Warning, in func(string) string) (line string, held bool
 		return name + " is back: it had files that were changed on another machine, or that do not sync.", false
 	case contract.WarnConflictBranch:
 		ref, _ := w.Details["conflictRef"].(string)
-		return "Two machines moved a git branch at once. Both are kept: " + Safe(strings.TrimPrefix(ref, "refs/heads/")) + ".", false
+		kept := Safe(strings.TrimPrefix(ref, "refs/heads/"))
+		if tree, _ := w.Details["worktree"].(string); tree != "" {
+			_, branch, _ := strings.Cut(p, ".git/refs/heads/")
+			return "Another machine took over the branch " + Safe(branch) + ". The worktree " + Safe(tree) + " goes on as " + kept + ".", false
+		}
+		return "Two machines moved a git branch at once. Both are kept: " + kept + ".", false
 	case contract.WarnLeaseLostEdits:
 		return Count(max(length(w.Details["paths"]), 1), "file", "files") + " changed here after the session had moved. Each is kept as a copy beside the original.", false
 	case contract.WarnProjectFileSecret:

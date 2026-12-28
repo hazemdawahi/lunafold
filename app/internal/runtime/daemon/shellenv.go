@@ -20,14 +20,12 @@ import (
 	"runtime"
 	"slices"
 	"strings"
-	"sync"
 	"syscall"
 	"time"
 
 	"golang.org/x/sys/unix"
 
 	"github.com/hazemdawahi/lunafold/app/internal/contract"
-	"github.com/hazemdawahi/lunafold/app/internal/jobs/store"
 	"github.com/hazemdawahi/lunafold/app/internal/proc"
 )
 
@@ -65,9 +63,11 @@ type shellEnv struct {
 	at   time.Time
 	seen string // startFiles then
 
-	mu  sync.Mutex
-	hid []string // what secrets returns
+	hidden
 }
+
+// plainWord is the first line of the output of a command that has not the environment of the owner's terminal.
+const plainWord = "[Lunafold: your shell did not answer, so this runs with a plain environment.]"
 
 func newShellEnv(program, home string, own func() []string, clock contract.Clock, log *slog.Logger) *shellEnv {
 	return &shellEnv{program: program, home: home, own: own, clock: clock, log: log, limit: contract.RunShellEnvMs * time.Millisecond,
@@ -108,57 +108,6 @@ func (e *shellEnv) get(ctx context.Context) (env []string, asked bool, err error
 	e.kept, e.at, e.seen = forCommand(got), now, e.startFiles(got)
 	e.hide(e.kept)
 	return slices.Clone(e.kept), true, nil
-}
-
-func (e *shellEnv) hide(env []string) {
-	e.mu.Lock()
-	defer e.mu.Unlock()
-	for _, v := range store.EnvSecrets(env) {
-		if !slices.Contains(e.hid, v) {
-			e.hid = append(e.hid, v)
-		}
-	}
-}
-
-// secrets are the values in all environments that get returned that no output of a job may show: a command keeps the one that it
-// began with. The outputs of all jobs ask for them, so nobody waits here for a shell that is being asked.
-func (e *shellEnv) secrets() []string {
-	e.mu.Lock()
-	defer e.mu.Unlock()
-	return slices.Clone(e.hid)
-}
-
-// agentKeys never reach a kept command (jobs.md §4).
-var agentKeys = []string{"ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN"}
-
-// forCommand takes out what is Lunafold's or the agent's, and what is only true of the shell that was asked.
-func forCommand(env []string) []string {
-	return slices.DeleteFunc(slices.Clone(env), func(kv string) bool {
-		name, _, _ := strings.Cut(kv, "=")
-		return strings.HasPrefix(name, "LUNAFOLD_") || slices.Contains(agentKeys, name) || slices.Contains([]string{"PWD", "OLDPWD", "SHLVL", "_"}, name)
-	})
-}
-
-// valueOf is the last value of a name.
-func valueOf(env []string, name string) string {
-	for _, kv := range slices.Backward(env) {
-		if v, ok := strings.CutPrefix(kv, name+"="); ok {
-			return v
-		}
-	}
-	return ""
-}
-
-// inFront puts folders before the PATH of env.
-func inFront(env, folders []string) []string {
-	if len(folders) == 0 {
-		return env
-	}
-	path := strings.Join(folders, ":")
-	if old := valueOf(env, "PATH"); old != "" {
-		path += ":" + old
-	}
-	return append(slices.DeleteFunc(env, func(kv string) bool { return strings.HasPrefix(kv, "PATH=") }), "PATH="+path)
 }
 
 // startFiles tells the state of all files that a shell reads at its start: another text means that one of them changed.

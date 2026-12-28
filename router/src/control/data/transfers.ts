@@ -99,6 +99,8 @@ interface Known {
 
 /** What a receiver refuses by its own rules: only another version can change that. */
 const REFUSED: readonly ErrorCode[] = ["forbidden", "invalid_request", "invalid_path", "never_synced_path", "protected_path"];
+/** What is in its way there now: another spelling of a name, or a link in place of a folder. Its owner can change that, so it is tried again. */
+const IN_THE_WAY: readonly ErrorCode[] = ["case_conflict", "parent_not_dir"];
 const monthOf = (at: TimestampMs): string => new Date(at).toISOString().slice(0, 7);
 const hex = (bytes: Uint8Array): string => Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
 
@@ -408,6 +410,7 @@ export class DataTransfers {
       ...said,
       disks: said.disks.map((d) => ({ ...d, spaceIds: d.spaceIds.filter(mine) })).filter((d) => d.spaceIds.length > 0),
       reach: me.laptop ? said.reach : [],
+      noReach: me.laptop ? said.noReach : undefined,
       busy: said.busy.filter((p) => mine(p.spaceId)),
       ...(said.paused && { paused: said.paused.filter(mine).sort() }),
     };
@@ -643,10 +646,10 @@ export class DataTransfers {
   /** The failure as the plan has it; null when it does not count any more (data-moves.md §5.4). */
   private failure(set: DataPlace & { version: number }, to: DeviceId, f: Failure, askedAt: TimestampMs): PlanFailed | null {
     const row = { spaceId: set.spaceId, path: set.path, version: set.version, to };
-    if (REFUSED.includes(f.code)) return row;
+    if (REFUSED.includes(f.code)) return { ...row, why: "refused" };
     if (Math.max(askedAt, this.fresh.get(f.from) ?? 0, this.fresh.get(to) ?? 0) > f.at) return null;
     const againAt = f.at + Math.min(DEFAULTS.dataRetryMs * 2 ** (f.times - 1), DEFAULTS.dataRetryMaxMs);
-    return { ...row, againAt, ...(f.code === "insufficient_storage" && { why: "no_room" }) };
+    return { ...row, againAt, ...(f.code === "insufficient_storage" && { why: "no_room" }), ...(IN_THE_WAY.includes(f.code) && { why: "refused" }) };
   }
 
   /** Bytes that left a server in this month, also those of transfers that run. */
@@ -668,7 +671,7 @@ const comes = (m: Move): boolean => m.state === undefined || m.state === "moving
 const silent = (m: Move): boolean => m.told && comes(m);
 
 const same = (a: unknown, b: unknown): boolean => JSON.stringify(a) === JSON.stringify(b);
-const facts = ({ reach, busy, costly, paused = [] }: DataReport): unknown[] => [reach, busy, costly, paused];
+const facts = ({ reach, busy, costly, paused = [], noReach }: DataReport): unknown[] => [reach, busy, costly, paused, noReach];
 /**
  * The room changed so much that a router which starts anew should know. Not each time: a transfer of 40 GB says it a thousand
  * times, and each is a row. A receiver looks at its own disk anyway.

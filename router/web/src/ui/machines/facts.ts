@@ -1,6 +1,6 @@
 import type { Device } from "../../contract.ts";
 import { formatBytes } from "../../lib/format.ts";
-import { gpuText, knownOf } from "../../state/machineFacts.ts";
+import { knownOf } from "../../state/machineFacts.ts";
 import type { Machine } from "../../state/machines.ts";
 
 // All that is known of a machine, for its own page. What it reports is read in state/machineFacts.ts, and a new report
@@ -13,11 +13,21 @@ function systemText(d: Device | null): string | null {
   return [SYSTEMS[d.os] ?? d.os, chip].filter(Boolean).join(", ");
 }
 
+/** Each different card with its number and its memory, in their order. Two of one name with another memory are different ones. */
+function cardsOf(gpus: ReturnType<typeof knownOf>["gpus"]): string[] {
+  const all = new Map<string, number>();
+  for (const { model, memory } of gpus) {
+    const card = memory ? `${model}, ${memory}` : model;
+    all.set(card, (all.get(card) ?? 0) + 1);
+  }
+  return [...all].map(([card, n]) => (n > 1 ? `${n} × ${card}` : card));
+}
+
 export interface Fact {
   label: string;
   /** Null while the hub's answer is on its way: its place is kept. */
   value: string | null;
-  /** A long one, such as an address: it has the room of two. */
+  /** A long one, such as an address or two graphics cards: it has the room of two. */
   wide?: boolean;
 }
 
@@ -29,15 +39,18 @@ export function factsOf(m: Pick<Machine, "kind" | "device" | "server">, coming =
   const { device: d, server: s } = m;
   const k = knownOf(d);
   const { free, size } = k.disk;
-  const all: Array<[label: string, value: string | null, waits?: boolean]> = [
+  const cards = cardsOf(k.gpus);
+  const all: Array<[label: string, value: string | null, waits?: boolean, wide?: boolean]> = [
     ["System", systemText(d), d !== null],
     ["Processor", k.cpus === null ? null : `${k.cpus} ${k.cpus === 1 ? "CPU" : "CPUs"}`],
+    // A wide one stands before the memory: so no place stays empty, in rows of two and of four.
+    ["Graphics", cards.length > 1 ? cards.join(" and ") : null, false, true],
     ["Memory", k.memory],
-    ["Graphics", k.gpus.length === 0 ? null : [gpuText(k.gpus), k.gpus[0]!.memory].filter(Boolean).join(", ")],
+    ["Graphics", cards.length === 1 ? cards[0]! : null],
     ["Xcode", k.xcode ? "Installed" : null],
     ["Free disk", free === null ? null : size === null ? formatBytes(free) : `${formatBytes(free)} of ${formatBytes(size)}`],
     ["Claude Code", d?.claudeCodeVersion ?? s?.claudeCodeVersion ?? null],
     ["Lunafold", d?.appVersion ?? null],
   ];
-  return all.flatMap(([label, value, waits]) => (value !== null || (coming && waits) ? [{ label, value }] : []));
+  return all.flatMap(([label, value, waits, wide]) => (value !== null || (coming && waits) ? [{ label, value, wide }] : []));
 }

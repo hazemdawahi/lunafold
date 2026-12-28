@@ -6,11 +6,13 @@ package hardware
 
 import (
 	"bufio"
+	"cmp"
 	"context"
 	"os"
 	"os/exec"
 	"path"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -26,9 +28,7 @@ func readLinux(ctx context.Context, o Options) contract.Hardware {
 	kib, _, _ := strings.Cut(o.field("proc/meminfo", "MemTotal"), " ")
 	cpus, memory := o.limits()
 	h.CPUs, h.MemoryBytes = cpus, number(parse(kib)*1024, contract.HardwareBytesMax, memory)
-	if h.GPUs = o.nvidia(ctx); h.GPUs == nil {
-		h.GPUs = o.amd()
-	}
+	h.GPUs = o.gpus(ctx, o.others)
 	return h
 }
 
@@ -73,40 +73,130 @@ func (o Options) limits() (cpus, memory *int64) {
 
 // nvidia runs the driver's own tool, from the system's folders only and never from PATH: a runner is root, and a folder
 // on PATH can belong to the agent's user.
-func (o Options) nvidia(ctx context.Context) (cards []contract.HardwareGPU) {
+func (o Options) nvidia(ctx context.Context) []contract.HardwareGPU {
 	for _, dir := range []string{"usr/bin", "usr/lib/wsl/lib"} {
 		file := filepath.Join(o.Root, dir, "nvidia-smi")
 		if _, err := os.Stat(file); err != nil {
 			continue
 		}
-		for line := range strings.Lines(o.run(ctx, file, "--query-gpu=name,memory.total", "--format=csv,noheader,nounits")) {
-			// What is no card is an error: the tool prints some with status 0. "[N/A]" is a card with no memory of its own.
-			line = strings.TrimSpace(line)
-			i := strings.LastIndex(line, ", ")
-			if i < 0 || strings.HasPrefix(line, "[") {
-				continue
-			}
-			const most = contract.HardwareBytesMax>>20 + 1 // one more than there can be, so that card leaves it out
-			if mib, err := strconv.ParseUint(line[i+2:], 10, 64); err == nil || strings.HasPrefix(line[i+2:], "[") {
-				cards = card(cards, line[:i], min(mib, most)<<20)
-			}
-		}
-		return cards
+		return cardsIn(o.run(ctx, file, askCards...))
 	}
 	return nil
 }
 
-// amd reads the driver's files. A container sees them without having the card, and has it only with /dev/kfd.
-func (o Options) amd() (cards []contract.HardwareGPU) {
-	if _, err := os.Stat(filepath.Join(o.Root, "dev/kfd")); err != nil {
+// others are the cards of AMD and Intel (D-1165). A container sees the files of its host's cards too, and has a card only
+// with the device file that a program opens: its render node.
+func (o Options) others() (list []found) {
+	devices, _ := filepath.Glob(filepath.Join(o.Root, "sys/bus/pci/devices/*"))
+	computing := o.computing()
+	for _, dir := range devices {
+		at := func(name string) string {
+			raw, _ := os.ReadFile(filepath.Join(dir, name))
+			return strings.TrimSpace(string(raw))
+		}
+		id := func(name string) string { return strings.TrimPrefix(at(name), "0x") }
+		class, vendor, device := id("class"), id("vendor"), id("device")
+		link, _ := os.Readlink(filepath.Join(dir, "driver"))
+		driver, display := filepath.Base(link), strings.HasPrefix(class, "03")
+		hasNode := func(which func(name string) bool) bool {
+			nodes, _ := filepath.Glob(filepath.Join(dir, "drm/renderD*"))
+			return slices.ContainsFunc(nodes, func(path string) bool { return which(filepath.Base(path)) })
+		}
+		switch {
+		case vendor == "1002" && driver == "amdgpu" && (display || strings.HasPrefix(class, "1200")): // some server cards are 1200
+			name := cmp.Or(at("product_name"), o.amdName(device, id("revision")), o.pciName(vendor, device))
+			usable := hasNode(func(node string) bool { return slices.Contains(computing, node) })
+			list = append(list, found{0x1002, name, parse(at("mem_info_vram_total")), usable})
+		case vendor == "8086" && (driver == "i915" || driver == "xe") && display && !strings.HasPrefix(filepath.Base(dir), "0000:00:"): // there sits the built-in one
+			usable := hasNode(func(node string) bool { return o.has("dev/dri", node) })
+			list = append(list, found{0x8086, o.pciName(vendor, device), 0, usable}) // no file says its memory
+		}
+	}
+	return list
+}
+
+// computing are the render nodes of AMD's cards that a program here can compute on, by the rules of ROCm's own library:
+// /dev/kfd and the node are here, and the kernel's list of what computes has the card. It leaves some out, such as one in a
+// slot without PCIe atomics, and a container cannot read there of a card that it was not given.
+func (o Options) computing() (nodes []string) {
+	if !o.has("dev/kfd") {
 		return nil
 	}
-	found, _ := filepath.Glob(filepath.Join(o.Root, "sys/class/drm/card*/device/product_name"))
-	for _, file := range found {
-		dir, _ := filepath.Rel(o.Root, filepath.Dir(file))
-		cards = card(cards, o.read(dir, "product_name"), parse(strings.TrimSpace(o.read(dir, "mem_info_vram_total"))))
+	const list = "sys/class/kfd/kfd/topology/nodes"
+	dirs, _ := os.ReadDir(filepath.Join(o.Root, list))
+	for _, dir := range dirs {
+		for line := range strings.Lines(o.read(list, dir.Name(), "properties")) {
+			minor, ok := strings.CutPrefix(strings.TrimSpace(line), "drm_render_minor ") // 0 for the processor
+			if node := "renderD" + minor; ok && o.has("dev/dri", node) {
+				nodes = append(nodes, node)
+			}
+		}
 	}
-	return cards
+	return nodes
+}
+
+// amdName is the name in libdrm's list, whose lines are "744C,	C8,	AMD Radeon RX 7900 XTX".
+func (o Options) amdName(device, revision string) (name string) {
+	o.lines("usr/share/libdrm/amdgpu.ids", func(line string) bool {
+		f := strings.SplitN(line, ",", 3)
+		if len(f) == 3 && strings.EqualFold(strings.TrimSpace(f[0]), device) && strings.EqualFold(strings.TrimSpace(f[1]), revision) {
+			name = strings.TrimSpace(f[2])
+		}
+		return name == ""
+	})
+	return name
+}
+
+// pciName is what the list of all PCI devices has in square brackets: "<tab>56a0  DG2 [Arc A770]", below the line of its
+// maker. Other makers have a device of the same number, and a line with two tabs is a board.
+func (o Options) pciName(vendor, device string) (name string) {
+	for _, file := range []string{"usr/share/misc/pci.ids", "usr/share/hwdata/pci.ids"} {
+		inside := false
+		o.lines(file, func(line string) bool {
+			if line == "" || line[0] == '#' {
+				return true
+			}
+			if line[0] != '\t' {
+				ended := inside
+				inside = hasID(line, vendor)
+				return !ended
+			}
+			if !inside || !hasID(line[1:], device) {
+				return true
+			}
+			if from, to := strings.LastIndex(line, "["), strings.LastIndex(line, "]"); from >= 0 && from < to {
+				name = strings.TrimSpace(line[from+1 : to])
+			}
+			return false
+		})
+		if name != "" {
+			break
+		}
+	}
+	return name
+}
+
+// hasID reports whether a line of pci.ids is the one of a number.
+func hasID(line, id string) bool {
+	first, _, _ := strings.Cut(line, " ")
+	return id != "" && strings.EqualFold(first, id)
+}
+
+// lines gives each line of a file below Root to f until that returns false.
+func (o Options) lines(file string, f func(string) bool) {
+	r, err := os.Open(filepath.Join(o.Root, file))
+	if err != nil {
+		return
+	}
+	defer r.Close()
+	for lines := bufio.NewScanner(r); lines.Scan() && f(lines.Text()); {
+	}
+}
+
+// has reports whether there is a file below Root.
+func (o Options) has(name ...string) bool {
+	_, err := os.Stat(filepath.Join(append([]string{o.Root}, name...)...))
+	return err == nil
 }
 
 const killGrace = time.Second // for a tool that is over and whose children keep its output open
@@ -154,18 +244,16 @@ func (o Options) read(name ...string) string {
 }
 
 // field is the value of a file's first line "name : value".
-func (o Options) field(file, name string) string {
-	f, err := os.Open(filepath.Join(o.Root, file))
-	if err != nil {
-		return ""
-	}
-	defer f.Close()
-	for lines := bufio.NewScanner(f); lines.Scan(); {
-		if key, value, _ := strings.Cut(lines.Text(), ":"); strings.TrimSpace(key) == name {
-			return strings.TrimSpace(value)
+func (o Options) field(file, name string) (value string) {
+	o.lines(file, func(line string) bool {
+		key, text, _ := strings.Cut(line, ":")
+		if strings.TrimSpace(key) != name {
+			return true
 		}
-	}
-	return ""
+		value = strings.TrimSpace(text)
+		return false
+	})
+	return value
 }
 
 // parse is a whole number, 0 for anything else ("max", "-1", "[N/A]").

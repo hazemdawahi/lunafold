@@ -24,7 +24,7 @@ import type { RateLimiter } from "./ratelimit.ts";
 
 /** What an add asks of the rest of the hub and tells it, inside its own transaction. */
 export interface AddsHost {
-  /** False for a hub whose variables name a machine that a provider starts and stops: a server of the owner's has no place. */
+  /** False for a hub whose variables name a machine that a provider starts and stops: it takes no server of the owner's. */
   takes(): boolean;
   /** The line to paste with this code in it (machine.md §6.6), or null while the hub cannot offer one. */
   line(code: string): string | null;
@@ -35,7 +35,7 @@ export interface AddsHost {
   /** A server shows its word and waits: the owner's phone rings, until `answered`. */
   asks(add: ServerAdd, at: number): void;
   answered(addId: string, at: number): void;
-  /** `server` never said hello and loses its place: all that `DELETE /v1/devices/{id}` does, `endCodesOf` too. */
+  /** `server` never said hello in time and is removed: all that `DELETE /v1/devices/{id}` does, `endCodesOf` too. */
   gone(server: StoredDevice, at: number): void;
 }
 
@@ -70,6 +70,9 @@ interface StoredAdd {
   stoppedAt?: number;
 }
 
+/** What says which server an add is for, as far as it is known. */
+type ForServer = Pick<StoredAdd, "by" | "address" | "claim">;
+
 /** As ssh takes it, and never an option for ssh: pages show it in a command (files-api.json `ServerAddress`). */
 const ADDRESS = { max: 255, pattern: SERVER_ADDRESS };
 /** It stands on other computers' terminals too, so nothing in it steers one (common.json `DeviceName`). */
@@ -78,6 +81,7 @@ const NAME = { max: DEFAULTS.deviceNameMaxChars, pattern: /^[A-Za-z0-9 _-]+$/ };
 export function newServerRequest(b: Record<string, unknown>): NewServer {
   if (b["kind"] !== "machine") throw invalid("kind", "enum");
   if (b["for"] !== "new") throw invalid("for", "enum");
+  if (b["deviceId"] !== undefined) throw invalid("deviceId", "not_allowed");
   if (b["via"] === "ssh") return { kind: "machine", for: "new", via: "ssh", name: str(b, "name", NAME), address: str(b, "address", ADDRESS) };
   if (b["via"] !== "line") throw invalid("via", "enum");
   if (b["address"] !== undefined) throw invalid("address", "not_allowed");
@@ -126,7 +130,7 @@ export class Adds {
       if (!("web" in by) && (computer?.kind !== "laptop" || computer.revokedAt !== null)) forbid("only a computer of this hub adds a server");
       if ((computer === null) !== (req.via === "line")) forbid("a computer adds a server over SSH, and the web app by a line");
       const address = req.via === "ssh" ? { address: req.address } : {};
-      this.needPlace(at, req);
+      this.needRoom(at, { ...address, ...(computer === null ? {} : { by: computer.deviceId }) });
       const code = newSecret("lfe_");
       const command = req.via === "line" ? this.host.line(code) : undefined;
       if (command === null) throw new FilesError("invalid_state", "this hub cannot offer a line", { state: "no_line" });
@@ -179,7 +183,7 @@ export class Adds {
     const a = this.withCode(code);
     // A claim is another server's: the one that used a line has its code in its settings and does not ask.
     if (a === undefined || a.claim !== undefined || a.answer === "no" || at >= endsAt(a)) throw this.rate.fail("code", ip, at, codeInvalid());
-    this.needPlace(at, a);
+    this.needRoom(at, a);
   }
 
   /** Null when there is nothing for this server. The answer never says why, so nobody learns that another was first. */
@@ -189,9 +193,8 @@ export class Adds {
     const claim = req.claim === undefined ? null : sha256HexSync(req.claim);
     if (claim === null ? a.via === "line" || a.claim !== undefined : a.claim !== undefined && a.claim !== claim) return null;
     const server = a.deviceId === undefined ? null : this.devices.get(a.deviceId);
-    if (a.deviceId === undefined) this.needPlace(at, a);
     // It said hello, which spends the code, or the owner removed it.
-    else if (server === null || server.lastSeenAt !== null || server.revokedAt !== null) return null;
+    if (a.deviceId !== undefined && (server === null || server.lastSeenAt !== null || server.revokedAt !== null)) return null;
     if (a.via === "line" && a.answer === undefined) return this.wait(a, claim!, req, at);
     a.claim = claim;
     return this.letIn(a, server, req, at);
@@ -199,6 +202,7 @@ export class Adds {
 
   private wait(a: StoredAdd, claim: string, req: EnrollRequest, at: number): EnrollWaitingResponse {
     if (a.claim === undefined) {
+      this.needRoom(at, a); // and not when it asks again: it holds no room, and the owner's yes asks for some
       a.claim = claim;
       a.word = newUserCode().slice(0, 4);
       a.name ??= deviceName(req.hostname ?? "");
@@ -223,8 +227,7 @@ export class Adds {
 
   /** The server's token: a new one each time it asks, which ends the one before, for one and the same device. */
   private letIn(a: StoredAdd, known: StoredDevice | null, req: EnrollRequest, at: number): EnrollResponse {
-    const before = this.devices.machine();
-    if (known === null && before !== null) this.host.gone(before, at); // `holder` gave its place away
+    if (known === null) this.makeRoom(at, a);
     const added: Partial<StoredDevice> = {
       appVersion: req.appVersion,
       os: req.os,
@@ -266,35 +269,70 @@ export class Adds {
     return token;
   }
 
-  // -- the hub's one place ---------------------------------------------------------------------
+  // -- the room for a server -------------------------------------------------------------------
 
-  /**
-   * The server that has the hub's one place, or null. One that came with a code and never said `hello` keeps it for
-   * addQuietMs after its last token, and not at all against an add of its own address. A machine that setup made without
-   * a code has no version before its first `hello`, and keeps its place.
-   */
-  private holder(at: number, address?: string): StoredDevice | null {
-    const d = this.devices.machine();
-    const until = this.keepsPlaceUntil(d);
-    return until !== null && (at >= until || (address !== undefined && d?.address === address)) ? null : d;
+  /** The owner's own servers that are there; none where a provider runs the machine. */
+  private servers(): StoredDevice[] {
+    return this.host.takes() ? this.devices.servers() : [];
   }
 
-  /** Null: for as long as it is there. */
-  private keepsPlaceUntil(d: StoredDevice | null): number | null {
-    if (d === null || d.lastSeenAt !== null || d.appVersion === null) return null;
+  /**
+   * How long a server that came with a code and never said `hello` may stay: addQuietMs after its last token, which reads
+   * the files without a `hello` too. Null: as long as its owner wants, as also one that was made without a code, which has
+   * no version before its first `hello`.
+   */
+  private staysUntil(d: StoredDevice): number | null {
+    if (d.lastSeenAt !== null || d.appVersion === null) return null;
     const last = this.db.one<{ at: number | null }>("SELECT max(created_at) AS at FROM cred WHERE kind = 'device' AND subject = ?", d.deviceId)?.at;
     return (last ?? d.createdAt) + DEFAULTS.addQuietMs;
   }
 
   /**
-   * For this add. The owner's yes keeps the place too, until the server that he meant comes for its token: nobody gets in
-   * before it. There is one line at most, so that yes is this line's own, or one of a line that this one ends.
+   * The servers that never said `hello` and go now: their time is over, or `add` is for the same server. That is so for the
+   * same address when the same computer adds it, or when the server came with the same claim. Else the same address at
+   * another computer can be another machine.
    */
-  private needPlace(at: number, add: Pick<StoredAdd, "via" | "address">): void {
-    const meant = (a: StoredAdd) => a.answer === "yes" && a.deviceId === undefined && at < a.letInAt! + DEFAULTS.addQuietMs;
-    const there = this.holder(at, add.address) ?? (add.via === "line" ? undefined : this.rows().find(meant));
-    if (there !== undefined) throw new FilesError("already_exists", "the hub has a server already", { name: there.name! });
+  private silent(at: number, add?: ForServer): StoredDevice[] {
+    const same = (d: StoredDevice) =>
+      add?.address !== undefined && d.address === add.address && (d.addedBy === add.by || this.rows().some((r) => r.deviceId === d.deviceId && !!r.claim && r.claim === add.claim));
+    return this.servers().filter((d) => {
+      const until = this.staysUntil(d);
+      return until !== null && (at >= until || same(d));
+    });
+  }
+
+  /** No server more may come in (D-616). Those that would go before it take no room. */
+  private full(at: number, add?: ForServer): boolean {
+    return this.servers().length - this.silent(at, add).length >= DEFAULTS.machinesMax;
+  }
+
+  private needRoom(at: number, add?: ForServer): void {
     if (!this.host.takes()) throw new FilesError("invalid_state", "a provider runs the machine of this hub", { state: "other_provider" });
+    const limit = DEFAULTS.machinesMax;
+    if (this.full(at, add)) throw new FilesError("invalid_state", `it has ${limit} servers. Remove one first`, { state: "too_many", limit });
+  }
+
+  /** Right before a server is made, in the same transaction, for this `add` or for a code that has none (routes-misc.ts). */
+  makeRoom(at: number, add?: ForServer): void {
+    this.needRoom(at, add);
+    this.loseSilent(at);
+    for (const server of this.silent(at, add)) this.host.gone(server, at);
+  }
+
+  /** The servers whose time is over go. The add that one came with stays, for Try again, or went before it. */
+  private loseSilent(at: number): void {
+    const servers = this.silent(at);
+    if (servers.length === 0) return;
+    this.tx(() => {
+      for (const server of servers) {
+        const a = this.rows().find((r) => r.deviceId === server.deviceId);
+        if (a !== undefined) {
+          delete a.deviceId;
+          this.save(a);
+        }
+        this.host.gone(server, at);
+      }
+    });
   }
 
   // -- the owner -------------------------------------------------------------------------------
@@ -308,7 +346,7 @@ export class Adds {
       const state = this.state(a, at);
       if (state !== "asks") throw new FilesError("invalid_state", "no server asks here", { state });
       if (yes) {
-        this.needPlace(at, a);
+        this.needRoom(at, a);
         a.letInAt = a.signAt = at;
         if (passkeyId !== undefined) a.passkeyId = passkeyId;
       }
@@ -331,22 +369,25 @@ export class Adds {
     });
   }
 
-  /** `POST /v1/adds/{id}/stopped`: its computer says that the command ended and that nothing is at work on the server. */
+  /**
+   * `POST /v1/adds/{id}/stopped`: its computer says that the command ended and that nothing is at work on the server. When
+   * nothing used the code and a server of that address is there, another computer was quicker, and nothing is left to try.
+   */
   stopped(addId: string, by: string, at: number): void {
     this.tx(() => {
       const a = this.find(addId);
       if (a.by !== by) notFound("no such add");
-      a.stoppedAt = at;
-      this.save(a);
+      if (a.claim === undefined && this.servers().some((d) => d.address === a.address && d.lastSeenAt !== null)) this.drop(a, at);
+      else this.save({ ...a, stoppedAt: at });
       this.host.changed();
     });
   }
 
   // -- devices that come and go ----------------------------------------------------------------
 
-  /** A server said `hello`: it has the hub's one place. Its code is spent, and no other add can end well any more. */
-  hello(at: number): void {
-    this.end(this.rows(), at);
+  /** This server said `hello`: its code is spent and its add has ended well. Every other add goes on (D-617). */
+  hello(deviceId: string, at: number): void {
+    this.end(this.rows().filter((a) => a.deviceId === deviceId), at);
   }
 
   /** A device was removed: the codes that this computer made end, and so does the one that this server came with. */
@@ -376,7 +417,7 @@ export class Adds {
 
   /** `DeploymentStatus.connects`. */
   connects(at: number): string[] {
-    if (this.holder(at) !== null || !this.host.takes()) return [];
+    if (!this.host.takes() || this.full(at)) return [];
     return this.host.line(newSecret("lfe_")) === null ? ["server"] : ["server", "line"];
   }
 
@@ -393,25 +434,8 @@ export class Adds {
     const rows = this.rows();
     if (this.changes(rows).some((t) => t > this.toldAt && t <= at)) this.host.changed();
     this.toldAt = at;
-    this.loseSilent(rows, at);
+    this.loseSilent(at);
     this.end(rows.filter((a) => this.past(a, at)), at);
-  }
-
-  /**
-   * A server that came with an add and never said hello loses its place with its token, which reads the files all the same.
-   * Its add stays, or went before it: with its computer, or because the owner took it away.
-   */
-  private loseSilent(rows: StoredAdd[], at: number): void {
-    const server = this.devices.machine();
-    if (server?.addedVia === undefined || at < (this.keepsPlaceUntil(server) ?? Infinity)) return;
-    const a = rows.find((r) => r.deviceId === server.deviceId);
-    this.tx(() => {
-      if (a !== undefined) {
-        delete a.deviceId;
-        this.save(a);
-      }
-      this.host.gone(server, at);
-    });
   }
 
   /**
@@ -424,11 +448,11 @@ export class Adds {
     return Number.isFinite(next) ? next : null;
   }
 
-  /** An add stops, or a server that never said hello loses its place, which `connects` says. What a computer said is told. */
+  /** An add stops, or a server that never said hello is over its time. What a computer said is told. */
   private changes(rows: StoredAdd[]): number[] {
-    const until = this.keepsPlaceUntil(this.devices.machine());
+    const ends = this.servers().map((d) => this.staysUntil(d)).filter((t) => t !== null);
     const stops = rows.map((a) => (a.answer === "no" ? undefined : this.stopsAt(a))).filter((t, i) => t !== undefined && t !== rows[i]!.stoppedAt);
-    return [...(stops as number[]), ...(until === null ? [] : [until])];
+    return [...(stops as number[]), ...ends];
   }
 
   /** What was refused is kept, unseen, until its hour is over: a second page that answers hears that it was answered. */

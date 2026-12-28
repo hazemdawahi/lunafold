@@ -832,6 +832,7 @@ describe("messages that are wrong", () => {
     clock.t += DEFAULTS.dataSaveAfterMs + 1;
     await moved(gpu, transferId, "moving", GB);
     await received(mac, "none");
+    await kept(); // else it comes in the middle on a slow machine
     const before = await everything();
     let tried = 0;
     for (const [name, { msg, needs }] of Object.entries(good(transferId))) {

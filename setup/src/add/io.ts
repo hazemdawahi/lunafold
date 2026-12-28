@@ -4,16 +4,17 @@
 import { spawn } from "node:child_process";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
-import { type AddFailure, type AddHubAnswer, DEFAULTS, type EnrollmentCodeResponse } from "../../../contracts/ts/src/index.ts";
+import { type AddFailure, type AddHubAnswer, type AddHubServer, DEFAULTS, type EnrollmentCodeResponse } from "../../../contracts/ts/src/index.ts";
 import { MACHINE_IMAGE_REF } from "../../../contracts/ts/src/machine-provider.ts";
 import { childEnv, endOnWindows, nodeExec, programOnWindows } from "../io/exec.ts";
 import { nodeFs } from "../io/fs.ts";
 import { atHome } from "../lib/at-home.ts";
 import { openDataWay } from "../lib/data-key.ts";
+import type { KnownServer } from "../lib/which-server.ts";
 import { onWindows, WINDOWS_PROGRAMS } from "../lib/windows.ts";
 import type { AddOptions } from "./args.ts";
 
-export { type AddFailure, type AddHubAnswer, DEFAULTS, type EnrollmentCodeResponse, MACHINE_IMAGE_REF };
+export { type AddFailure, type AddHubAnswer, type AddHubServer, DEFAULTS, type EnrollmentCodeResponse, MACHINE_IMAGE_REF };
 export { type AgentProfile, agentsOn } from "../../../contracts/ts/src/agent-profiles.ts";
 export { agreement, type AgreementPart, SERVER_ADDRESS } from "../../../contracts/ts/src/server-add.ts";
 
@@ -46,6 +47,8 @@ export interface SshEnd {
 export interface ServerRecord {
   machine?: { provider: string; name: string };
   own?: { mode: string; host?: string; deviceId?: string; image?: string; onlineAt?: number; signIn?: "wanted" | "confirmed" };
+  /** Each address that this computer added, and the id of its server; `own` is the last of them. */
+  servers?: KnownServer[];
   credential?: { kind: string; setAt: number };
   done: { machineSecrets?: number };
 }
@@ -202,12 +205,12 @@ export function nodeAddIo(setup: AddSetup, screen: AddScreen): AddIo {
     atHome: (ip, gateway) => atHome(exec.run, program, ip, gateway),
     record: {
       async read() {
-        const { machine, own, credential, done } = await readState();
-        return { machine, own, credential, done: { machineSecrets: done?.machineSecrets } };
+        const { machine, own, servers, credential, done } = await readState();
+        return { machine, own, servers, credential, done: { machineSecrets: done?.machineSecrets } };
       },
-      async write({ machine, own, credential, done }) {
+      async write({ machine, own, servers, credential, done }) {
         const now = await readState();
-        await fs.writeFileAtomic(state, `${JSON.stringify({ ...now, machine, own, credential, done: { ...now.done, ...done } }, null, 2)}\n`, 0o600);
+        await fs.writeFileAtomic(state, `${JSON.stringify({ ...now, machine, own, servers, credential, done: { ...now.done, ...done } }, null, 2)}\n`, 0o600);
       },
     },
     async lock() {

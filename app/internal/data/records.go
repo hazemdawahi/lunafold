@@ -40,12 +40,18 @@ type set struct {
 	// Said are the manifest ids of versions that were here since Here and are not answered: the record keeper can have one of
 	// them, when only its answer was lost.
 	Said []string `json:"said,omitempty"`
+	// Again: with a drop, a part of the pack is still here. The record keeps it until the router sent the version again, and
+	// nobody takes that part for a data set of its own meanwhile.
+	Again bool `json:"again,omitempty"`
 	// Old is the manifest id of the version that went to the trash last, so that none goes twice.
 	Old string `json:"old,omitempty"`
 	// Bare: each file of this pack is a data set of its own here, so none is recorded for the pack. It stays as it is.
 	Bare bool `json:"bare,omitempty"`
 	// Out are files that this device made for the pack and that are data sets of their own now: its next version is without them.
 	Out []string `json:"out,omitempty"`
+	// Of is the text that this file had when it grew out of its pack here, by its content id: a line that still has it is no file of
+	// somebody else.
+	Of string `json:"of,omitempty"`
 }
 
 // empty reports a record of a data set that is not here: only Was is known.
@@ -91,6 +97,18 @@ func (l *Layer) counts(s *set) bool {
 
 // isPack reports a pack that is here, or was when a program deleted it and the others kept it.
 func (s *set) isPack() bool { return s != nil && s.Kind == contract.DataPack && s.from() != nil }
+
+// past is the record at a path whose data set went: none, but an empty one for a file in the folder of a pack. That one can have a line
+// of somebody else's file there, which nobody here saw, so what is written there next is a data set of its own again (data.md §2.3).
+// l.mu is held.
+func (l *Layer) past(spaceID, path string, kind contract.DataKind) *set {
+	for dir := path; kind == contract.DataFileSet && dir != ""; {
+		if dir = dir[:max(0, strings.LastIndexByte(dir, '/'))]; l.sets[spaceID][dir].isPack() {
+			return &set{Kind: kind}
+		}
+	}
+	return nil
+}
 
 // heard is Said, and Next when that can have been said too.
 func (s *set) heard() []string {
@@ -139,10 +157,11 @@ func (s *set) change(spaceID, path string, now time.Time) (c contract.DataChange
 type records struct {
 	space *bolt.Bucket
 	// files has how each file was when its version settled or was placed, by its space path. before has how the version Here of
-	// the same data set left those that changed since.
-	sets, files, before, copies, steps, let *bolt.Bucket
-	changed                                 map[string]*set
-	letGoes                                 map[string]*letGo
+	// the same data set left those that changed since. told has "/" and the folder of a project, with the end of the last command there
+	// after which a look has said what was gone (Job.Ended).
+	sets, files, before, copies, steps, let, told *bolt.Bucket
+	changed                                       map[string]*set
+	letGoes                                       map[string]*letGo
 }
 
 // keyTree has the identity of the space's folder, keyDevice the id that this device had there: with another one, it was removed
@@ -172,7 +191,7 @@ func (l *Layer) change(spaceID string, fn func(r *records) error) error {
 			return err
 		}
 		for name, b := range map[string]**bolt.Bucket{"sets": &r.sets, "files": &r.files, "before": &r.before, "copies": &r.copies, "steps": &r.steps,
-			"let": &r.let} {
+			"let": &r.let, "told": &r.told} {
 			if *b, err = r.space.CreateBucketIfNotExists([]byte(name)); err != nil {
 				return err
 			}
@@ -367,6 +386,17 @@ func (r *records) back(set string) error {
 	return r.settled(set)
 }
 
+// went notes that all files of a data set were deleted here. before keeps how its version Here left them: when something new comes to
+// the folder, and a newer version of another device after that, the next look finds the deletes again.
+func (r *records) went(set string) error {
+	for _, f := range r.of(r.files, set) {
+		if err := r.put(set, f.path, nil, 0, true); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // forget drops the records of a data set's files.
 func (r *records) forget(set string) error {
 	for _, f := range r.of(r.files, set) {
@@ -464,9 +494,13 @@ func (l *Layer) Held() iter.Seq[contract.DataSet] {
 			if s.Next != nil {
 				all = append(all, *s.Next)
 			}
-			if s.Was != nil && s.Was.Kind == contract.DataPack {
-				was := *s.Was
-				was.DeletedAt = &was.ChangedAt
+			went := s.Was
+			if s.gone() {
+				went = s.Here
+			}
+			if went != nil && went.Kind == contract.DataPack {
+				was := *went
+				was.Path, was.DeletedAt = path, &was.ChangedAt
 				all = append(all, was)
 			}
 		}
@@ -567,7 +601,7 @@ func (l *Layer) End(s contract.DataStep, here *contract.DataSet, files iter.Seq2
 	at := s.Set.Path
 	was := l.sets[s.Set.SpaceID][at]
 	err := l.change(s.Set.SpaceID, func(r *records) error {
-		if was != nil && was.Here == nil { // what is here comes from no version: the next look finds it as new
+		if was != nil && (was.Here == nil || was.gone()) { // what is here comes from no version: the next look finds it as new
 			if err := r.forget(at); err != nil {
 				return err
 			}
@@ -588,7 +622,7 @@ func (l *Layer) End(s contract.DataStep, here *contract.DataSet, files iter.Seq2
 			if err := r.move(s.From, at); err != nil {
 				return err
 			}
-			if err := r.save(s.From, nil); err != nil {
+			if err := r.save(s.From, l.past(s.Set.SpaceID, s.From, s.Set.Kind)); err != nil {
 				return err
 			}
 		}
@@ -622,7 +656,7 @@ func (l *Layer) End(s contract.DataStep, here *contract.DataSet, files iter.Seq2
 			if err := r.forget(at); err != nil {
 				return err
 			}
-			return r.save(at, nil)
+			return r.save(at, l.past(s.Set.SpaceID, at, s.Set.Kind))
 		}
 		now := *here
 		n := &set{Kind: now.Kind, Here: &now}

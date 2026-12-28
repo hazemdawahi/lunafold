@@ -26,7 +26,11 @@ func (s *Starts) bring(ctx context.Context, j *one) {
 	case state == launching:
 		err = s.resolve(ctx, j)
 	case boot != s.o.BootID:
-		err = &Ended{Why: target, Text: s.name(s.o.DeviceID()) + " started anew before everything was ready."}
+		was := " started anew"
+		if s.o.PC {
+			was = " was restarted or signed out"
+		}
+		err = &Ended{Why: target, Text: s.name(s.o.DeviceID()) + was + " before everything was ready."}
 	default:
 		for err = errAgain; err == errAgain; {
 			if err = s.prepare(ctx, j); err == errAgain && !s.wait(ctx, pauseMax) {
@@ -111,6 +115,11 @@ func (s *Starts) last(ctx context.Context, j *one) (b begin, err error) {
 	if err := s.again(ctx, j, setup, s.o.Place.Packages); err != nil {
 		return b, err
 	}
+	if s.unseen(j) {
+		if err := s.again(ctx, j, data, s.data); err != nil {
+			return b, err
+		}
+	}
 	err = s.again(ctx, j, setup, func(ctx context.Context, st Start, say func(State)) ([]string, error) {
 		if err := s.known(ctx, st, say); err != nil {
 			return nil, err
@@ -147,7 +156,8 @@ func (s *Starts) start(j *one) Start {
 	st.WithoutEnv, st.Git, st.From, st.Trust = n.WithoutEnv, n.Git, n.From, n.Trust
 	st.Project = s.project(n.SpaceID, n.Cwd)
 	if path, ok := s.space(n.SpaceID); ok {
-		st.Dir = filepath.Join(path, filepath.FromSlash(n.Cwd))
+		st.Cwd = s.spelled(path, n.Cwd)
+		st.Dir = filepath.Join(path, filepath.FromSlash(st.Cwd))
 	}
 	return st
 }
@@ -386,6 +396,9 @@ func (s *Starts) notThere(st Start) error {
 
 // data asks the router until nothing of the project is missing here: at once, when nothing comes any more, and from time to time.
 func (s *Starts) data(ctx context.Context, st Start, say func(State)) ([]string, error) {
+	if err := s.lookOnce(ctx, st); err != nil {
+		return nil, err
+	}
 	var asked, noWay time.Time // the last answer, and the first of those in a row that nothing can come
 	// A file can be here between two looks, and then nothing is seen coming: so the first questions come soon after each other.
 	for pause := lookEvery; ; {
@@ -408,6 +421,8 @@ func (s *Starts) data(ctx context.Context, st Start, say func(State)) ([]string,
 		}
 		state := State{Text: s.missing(m, root)}
 		switch m.Why {
+		case contract.DataWhyRefused: // this device knows it for sure
+			return nil, &Ended{Why: data, Text: s.never(st, m, root)}
 		case contract.DataWhyNoPath, contract.DataWhyNoRoom, contract.DataWhyMonthLimit:
 			// In its first seconds, and after a sleep, the router does not know yet who can send it.
 			if slept || noWay.IsZero() {
@@ -415,7 +430,7 @@ func (s *Starts) data(ctx context.Context, st Start, say func(State)) ([]string,
 			}
 			left := contract.RunNoWayMs*time.Millisecond - now.Sub(noWay)
 			if left <= 0 {
-				return nil, &Ended{Why: data, Text: s.never(m, root)}
+				return nil, &Ended{Why: data, Text: s.never(st, m, root)}
 			}
 			pause, state.Text = min(pause, left), "looking for the way to "+what(m.Folder, root)
 		case contract.DataWhyDay:
@@ -455,6 +470,44 @@ func (s *Starts) answered(id string, m contract.DataMissing) (counted bool) {
 		_ = s.save(j)
 	}
 	return counted
+}
+
+// lookOnce is Place.Look, once for each start. Without it, what the person removed here to make room would be told as deleted
+// after the command. The start of a command that runs in the project already had the look, and now nothing is opened there.
+func (s *Starts) lookOnce(ctx context.Context, st Start) error {
+	s.mu.Lock()
+	j := s.all[st.JobID]
+	over := s.o.Place.Look == nil || j == nil || j.looked
+	if !over {
+		j.project = nil // Spans can know it from before the files came
+	}
+	s.mu.Unlock()
+	if over {
+		return nil
+	}
+	if root := s.project(st.SpaceID, st.Cwd); !s.runsIn(st.SpaceID, root) {
+		if err := s.o.Place.Look(ctx, st.SpaceID, root); err != nil {
+			return err
+		}
+	}
+	s.mu.Lock()
+	j.looked = true
+	s.mu.Unlock()
+	return nil
+}
+
+// unseen has the data looked at once more when something changed in the project since the look: what the person did there until
+// the command begins is not the command's doing.
+func (s *Starts) unseen(j *one) bool {
+	st := s.start(j)
+	root := s.project(st.SpaceID, st.Cwd)
+	if s.o.Place.Unseen == nil || s.runsIn(st.SpaceID, root) || !s.o.Place.Unseen(st.SpaceID, root) {
+		return false
+	}
+	s.mu.Lock()
+	j.looked = false
+	s.mu.Unlock()
+	return true
 }
 
 // untilStill waits until big files came and then none for two looks, until again, or for most.

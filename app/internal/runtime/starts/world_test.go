@@ -1,5 +1,3 @@
-//go:build !windows
-
 package starts
 
 import (
@@ -29,10 +27,11 @@ import (
 // TestMain: the test program is lunafold-sh too, and a device that kills itself (kill_test.go).
 func TestMain(m *testing.M) {
 	switch {
+	case beganHere():
+		os.Exit(0)
 	case filepath.Base(os.Args[0]) == contract.JobShellName:
 		os.Exit(keeper.Main(os.Args[1:]))
-	case os.Getenv(deviceEnv) != "":
-		device()
+	case device():
 		os.Exit(0)
 	}
 	os.Exit(m.Run())
@@ -103,20 +102,16 @@ func worldIn(t testing.TB, root string) *world {
 	w.fresh = func() ([]contract.FreshFile, error) { return nil, nil }
 	ready := func(context.Context, Start, func(State)) ([]string, error) { return nil, nil }
 	w.values, w.setup = ready, ready
-	sh := filepath.Join(root, contract.JobShellName)
-	if self, err := os.Executable(); err != nil {
-		t.Fatal(err)
-	} else if err := os.Symlink(self, sh); err != nil && !errors.Is(err, os.ErrExist) {
-		t.Fatal(err)
-	}
+	self, err := os.Executable()
+	must(t, err)
 	w.o = Options{Notes: w.notes, DeviceID: func() string { return here }, BootID: "boot-1", Sync: w, Hub: hub{w}, Moved: func(string, string) int64 { return get(w, &w.big) },
 		Spaces: func() []contract.LocalSpace {
 			return []contract.LocalSpace{{SpaceID: space, Path: w.space, Name: "dev"}}
 		},
 		Host: Host{Dir: w.jobs, Store: store.New(w.jobs, store.Options{Spaces: []string{w.space}}), Shell: func(ctx context.Context, in io.Reader, args ...string) *exec.Cmd {
 			w.calls.Add(1)
-			c := exec.CommandContext(ctx, sh, args...)
-			c.Stdin, c.Env = in, []string{"PATH=" + os.Getenv("PATH"), "GORACE=atexit_sleep_ms=0"}
+			c := exec.CommandContext(ctx, self, args...)
+			c.Args[0], c.Stdin, c.Env = contract.JobShellName, in, []string{"PATH=" + os.Getenv("PATH"), "GORACE=atexit_sleep_ms=0"}
 			return c
 		}},
 		Place: Place{
@@ -147,7 +142,7 @@ func memory(t testing.TB) *world {
 			must(t, errors.Join(err, json.Unmarshal(b, &begin)))
 			*w.first = begin.First
 		}
-		return exec.CommandContext(ctx, "/bin/sh", "-c", "echo x >> \"$0\"; echo "+keeper.Began, w.log)
+		return beginsAt(ctx, w.log)
 	}
 	return w
 }
@@ -259,7 +254,7 @@ func (w *world) again() { w.end(); w.begin() }
 // msg is a start of a command that writes its line.
 func (w *world) msg() *contract.JobStartMsg {
 	m := &contract.JobStartMsg{JobID: contract.NewID(contract.IDPrefixJob, time.Now()), SpaceID: space, Cwd: "search-model",
-		Command: `echo ran >> "$STARTS"`, Seq: 5, From: contract.JobFrom{DeviceID: laptop, Agent: "Codex"}}
+		Command: aLine, Seq: 5, From: contract.JobFrom{DeviceID: laptop, Agent: "Codex"}}
 	return m
 }
 

@@ -78,10 +78,13 @@ func newCloudEnv(t *testing.T, cloud fakecloud.Cloud) *cloudEnv {
 	e.knows.Store(true)
 	e.router.Handle("GET /v1/status", func(w http.ResponseWriter, _ *http.Request) {
 		var out contract.DeploymentStatus
-		out.Machine.DeviceID, out.Machine.Power = &e.plan.MachineID, &contract.MachinePower{State: "on", By: []contract.PowerWay{}}
+		mine := contract.MachineStatus{DeviceID: &e.plan.MachineID, Power: &contract.MachinePower{State: "on", By: []contract.PowerWay{}}}
 		if e.knows.Load() && e.told() {
-			out.Machine.Power.By = append(out.Machine.Power.By, contract.PowerByComputer)
+			mine.Power.By = append(mine.Power.By, contract.PowerByComputer)
 		}
+		// Another server came in first, and this computer can stop it already: that says nothing about the one that is meant.
+		out.Machine = contract.MachineStatus{DeviceID: new("dev_other"), Power: &contract.MachinePower{State: "on", By: []contract.PowerWay{contract.PowerByComputer}}}
+		out.Machines = []contract.MachineStatus{out.Machine, mine}
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(out)
 	})

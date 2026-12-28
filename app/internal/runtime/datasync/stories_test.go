@@ -109,17 +109,10 @@ func tellStory(t *testing.T, seed uint64, dirs []string) {
 		by       *device
 		replaced bool // or deleted, by a person, or by a program that had the only one
 		byServer bool
-		path     string // where the server replaced it, in this step
-		step     int
+		path     string // where and when the server replaced it
+		at       time.Time
 	}
-	texts, step := map[string]*fate{}, 0
-	last := map[string]int{} // the step in which a device made its last version of a data set
-	setOf := func(p string) string {
-		if w.pack == 2 {
-			return strings.Split(p, "/")[0] // as far as anybody knows here, it is the folder's pack
-		}
-		return p
-	}
+	texts := map[string]*fate{}
 	touch := func(d *device, p string) { // what is at p is about to go, by hand
 		d.gone[p] = true
 		old := texts[d.read(p)]
@@ -129,7 +122,7 @@ func tellStory(t *testing.T, seed uint64, dirs []string) {
 		if d.kind == contract.DeviceMachine {
 			for _, l := range []*device{mac, air} {
 				if slices.Contains(slices.Collect(maps.Values(l.texts())), d.read(p)) || old.by == l {
-					old.byServer, old.path, old.step = true, p, step
+					old.byServer, old.path, old.at = true, p, time.Now()
 					return
 				}
 			}
@@ -156,12 +149,11 @@ func tellStory(t *testing.T, seed uint64, dirs []string) {
 	}
 	for i := range 40 {
 		d := all[draw(3)]
-		step = i
 		switch op := draw(20); op {
 		case 0, 1, 2, 3, 4, 5:
 			p, s := anyPath(), fmt.Sprintf("text %d of %s\n", i, d.name())
 			touch(d, p)
-			texts[s], last[d.name()+setOf(p)] = &fate{by: d}, i
+			texts[s] = &fate{by: d}
 			do("%s writes %s: %q", d.name(), p, s)
 			d.writeAt(p, s, time.Now().Add(-time.Duration(draw(300))*time.Second-time.Duration(i)))
 		case 6, 7:
@@ -179,7 +171,6 @@ func tellStory(t *testing.T, seed uint64, dirs []string) {
 				}
 				d.gone[p] = true
 				touch(d, to)
-				last[d.name()+setOf(to)] = i
 				do("%s renames %s to %s: %q", d.name(), p, to, d.read(p))
 				if err := os.MkdirAll(filepath.Dir(d.path(to)), 0o755); err != nil {
 					t.Fatal(err)
@@ -289,8 +280,8 @@ func tellStory(t *testing.T, seed uint64, dirs []string) {
 			break
 		}
 	}
-	if bad != "" {
-		t.Errorf("after ten hours of quiet:\n%s\ntransfers: %d", bad, len(w.hub.Transfers()))
+	if n := len(w.hub.Transfers()); bad != "" || n > 0 {
+		t.Errorf("after ten hours of quiet:\n%s\ntransfers: %d", bad, n)
 	}
 	inPlace, trash := map[string]bool{}, map[string]bool{}
 	for _, d := range all {
@@ -307,7 +298,7 @@ func tellStory(t *testing.T, seed uint64, dirs []string) {
 			t.Errorf("gone, and nobody replaced it: %q", s)
 		case !f.byServer:
 			t.Errorf("only in a trash, and nobody replaced it: %q", s)
-		case last[f.by.name()+setOf(f.path)] > f.step: // of the versions of a day that one device made, only the newest waits in a trash
+		case w.newer(f.by, f.path, f.at): // of the versions of a day that one device made, only the newest waits in a trash
 		case f.by.kind == contract.DeviceLaptop && !fills && !trash[s]:
 			t.Errorf("the server replaced it, and no trash has it: %q", s)
 		}

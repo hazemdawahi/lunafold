@@ -36,6 +36,7 @@ import {
   sheetsKeepTheirHeight,
   signInOn,
   statusOverlay,
+  severalServers,
   stoppedAdds,
   theCopyKeepsItsPlaces,
   waitsInItsShape,
@@ -150,6 +151,13 @@ for (const size of [TABLET, LAPTOP]) {
     test("an add that stopped says how to go on, until the owner takes it away", async ({ page, mock, browserName }) => {
       test.slow();
       await stoppedAdds(page, mock, browserName);
+    });
+
+    onBothSides(() => {
+      test("several servers have their own names, states and buttons, and a tap on one changes no other", async ({ page, mock, browserName }) => {
+        test.slow();
+        await severalServers(page, mock, browserName, `several-servers-${size.width}`);
+      });
     });
 
     test.describe("with sessions of our own", () => {

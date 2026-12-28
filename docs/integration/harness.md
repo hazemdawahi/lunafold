@@ -34,11 +34,11 @@ The harness builds `lunafold` (`go build -tags lunafold_wire ./cmd/lunafold`; no
 
 Each run gets a fresh directory `e2e/.state/<runId>/` with these files:
 - `run.json`: ports and paths;
-- `logs/`: `router.log`, `daemon.log`, `runner.log`, `standin-runner.log`;
+- `logs/`: `router.log`, `daemon.log`, `runner.log`, `standin-runner.log`, and `runner-2.log` and on for servers that `addServer` made;
 - `tls/`: the run's CA and server certificate;
 - `router/`: the derived `wrangler.json`, `.dev.vars`, the source snapshot `src/` and `assets/`, `state/` (`--persist-to`), the wrangler home and cache;
 - `l/`: the laptop (`h` HOME, `space`, `t` temp, `k` secrets), and `l2/`, `l3/` for the owner's other computers (with `npm/`, the package that one of them joined with);
-- `m/`: the machine (`h` HOME, `d` LUNAFOLD_DATA, `t` temp);
+- `m/`: the machine (`h` HOME, `d` LUNAFOLD_DATA, `t` temp), and `m2/`, `m3/` for further servers (`addServer`);
 - `stubs/`: the stand-ins and `stub-calls.log`.
 
 A failed test keeps its run directory and prints its path (`[e2e] run … kept`).
@@ -70,7 +70,7 @@ The package is Node and TypeScript in strict mode, tested with vitest 5.1.2. Dep
 | `src/npm-stand-in.ts` | An npm of its own for a computer, and npm's public registry on 127.0.0.1. The programs find it through npm's own settings `https-proxy` and `cafile`, so they need no switch for tests |
 | `src/disk-image.ts` | On a Mac, a small disk of its own for a computer. A test that fills a disk uses one under 100 MB. Every further computer also gets one when the Mac's own disk is nearly full (`roomFor`), since Lunafold keeps 10 GB of a big disk free and would take no session there. The first one gets it with `laptopRoom` |
 | `src/slow-line.ts` | A TCP proxy whose connections share one speed, for `stress/new-computer-speed.test.ts` |
-| `src/stack.ts` | One run: certificates, provider, router, owner setup, laptop and runner, teardown. `sessions: "off"` makes a run as people get it, without sessions of our own (config.md §3); by default they are on |
+| `src/stack.ts` | One run: certificates, provider, router, owner setup, laptop and runner, teardown. `sessions: "off"` makes a run as people get it, without sessions of our own (config.md §3); by default they are on. `addServer` adds a server of its own |
 | `src/no-agent.sh` | Stands where an agent would start in a run without sessions of our own, and leaves a line for each start |
 | `src/scenario.ts`, `src/wait.ts` | Named steps that say what they depend on; file trees and hashes per side; transcript comparison; polling with the last seen value in timeout errors |
 
@@ -164,6 +164,14 @@ The harness adds `TMPDIR`, `CLAUDE_CODE_TMPDIR`, `LUNAFOLD_LOG_LEVEL=debug`, `LU
 - The start key's calls: the harness makes its own entry file beside the copy of the Worker. It hands every call for AWS
   to a stand-in on port base+4 and exports the real Worker unchanged. No variable of the Worker can send a key elsewhere.
 
+**Further servers (`Stack.addServer(name, by)`, auth.md §3.1).** The computer `by` asks the hub for the code of a new
+server, as `npx lunafold add` does. A runner comes in with it (`LUNAFOLD_ENROLL_CODE`), on a home, data folder and log of
+its own. Two calls may run at once. The answer, an `AddedServer`, has no provider:
+- `stop()` lets it say goodbye, `kill()` takes its power, and `start()` starts it again on the same disk.
+- `says("connected" | "refused")` waits for what the runner notes of itself in `<LUNAFOLD_DATA>/state/who`. A runner that
+  the hub refuses for good stays up and asks nothing more.
+- The processes of its jobs end with it, and `Stack.stop` leaves none.
+
 The server with a real systemd, a real Docker and today's install.sh is in the image tests (`TestOwnServerPower` in
 `machine/test/imagetest/power_test.go`, part of `sh machine/test/run.sh --own-server`, Docker Desktop only).
 
@@ -215,6 +223,7 @@ real card is in it.
 | `test/unit/router-snapshot.test.ts` (1) | ✓ The Worker is built from the copy; node_modules and assets are in place |
 | `test/router.test.ts` (8) | ✓ 7, ✗ 1. Passing: bootstrap (and 409 on a second); passkey, and setup codes closed to admin; sign-in, `step_up_required`, `csrf_required`, `origin_mismatch`, logout; viewer socket (welcome, `status.changed`, `sessions.changed`, 403 bad Origin, 401 bad cookie); **machine start and stop through the router, `LocalProvider` and this provider server**; machine-token hello, enrollment code used once (401 `code_invalid` on reuse, old token revoked); WebDAV (OPTIONS `DAV: 1, 2`, 401 Basic, PROPFIND, MKCOL, PUT `If-None-Match`/`If-Match` 201/412/204, LOCK token, 423 without it, `If: (<token>)`, UNLOCK, MOVE, `files.changed` on the viewer, tree and download through the phone). Failing: WebDAV GET (R2) |
 | `test/background.test.ts` (8) | ✓ On 2026-12-26, alone. Without sessions of our own (config.md §3), with two computers and an own server: files go both ways; a conversation typed on one computer goes on on the other, with every message; the server gets ready, holds the files and nothing of the conversation, and saves its last file at a stop; the hub refuses a page every session, message and mode; no agent was started or installed |
+| `test/servers.test.ts` (5) | ✓ On 2026-12-26, alone. Three servers of one owner, without sessions of our own: two come in at the same moment from two computers; `lunafold machines --json` shows each name and state; a file goes to all, and one of a server to the computers; a server that dies is offline alone and comes back as the same one; a job runs only on the server it names; a removed server is refused, the others work on, and its name is free |
 | `test/demo-loop.test.ts`, `test/webdav-edit.test.ts` | When `app/` builds (checked at 07:21), they skip with "waits for: N5 …; N1 …; N2 …; N3 …; N4 …". At 07:23 `go build` failed again mid-edit (`cmd/lunafold/main.go:34: unknown field Guards in struct literal of type cli.Env`), so both files fail to load |
 
 ## Scenarios

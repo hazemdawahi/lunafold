@@ -64,6 +64,9 @@ async function added(name: string): Promise<{ id: string; token: string; peer: P
   return { id: d.deviceId, token, peer, device: d };
 }
 
+/** So many servers that said hello once and are off now. */
+const fill = (n: number) => withApp((app) => void Array.from({ length: n }, (_, i) => app.devices.create("machine", `off-${i}`, ++clock.t, { appVersion: "0.2.0", lastSeenAt: clock.t })));
+
 beforeAll(async () => {
   setClock(() => clock.t);
   asBefore = asRelease();
@@ -96,9 +99,10 @@ describe("who may use the routes (auth.md §12)", () => {
     const box = await added("box");
     const [none, machine]: Who[] = [{}, { token: box.token }];
     const no = { [401]: "unauthorized", [403]: "forbidden" } as Record<number, string>;
-    // While there is a server, whoever may ask hears of that server. An add that is not there is a 404 for whoever may see it.
+    await fill(15);
+    // While there is no room, whoever may ask hears of that. An add that is not there is a 404 for whoever may see it.
     const table: [string, string, Json, [Who, number][]][] = [
-      ["POST", "/v1/enrollment-codes", OLD, [[none!, 401], [machine!, 403], [laptop, 403], [page, 403], [admin, 201]]],
+      ["POST", "/v1/enrollment-codes", { ...OLD, deviceId: box.id }, [[none!, 401], [machine!, 403], [laptop, 403], [page, 403], [admin, 201]]],
       ["POST", "/v1/enrollment-codes", ssh("lab"), [[none!, 401], [machine!, 403], [laptop, 409], [page, 403], [admin, 409]]],
       ["POST", "/v1/enrollment-codes", LINE, [[none!, 401], [machine!, 403], [laptop, 403], [page, 409], [admin, 403]]],
       ["POST", "/v1/adds/add_x/answer", { yes: true }, [[none!, 401], [machine!, 403], [laptop, 403], [page, 404], [admin, 403]]],
@@ -113,7 +117,7 @@ describe("who may use the routes (auth.md §12)", () => {
         expect(res.status, `${method} ${path} ${JSON.stringify(body)} of caller ${i}`).toBe(expected);
         const said = expected === 201 ? undefined : (await res.json<Json>()).error;
         if (no[expected] !== undefined) expect(said.code).toBe(no[expected]);
-        if (expected === 409) expect([said.code, said.details]).toEqual(["already_exists", { name: "box" }]);
+        if (expected === 409) expect([said.code, said.details]).toEqual(["invalid_state", { state: "too_many", limit: 16 }]);
       }
     }
     expect(await works(box.token)).toBe(true);
@@ -153,13 +157,14 @@ describe("who may use the routes (auth.md §12)", () => {
     expect((await status()).adds).toEqual(before);
     await fails(counts(`lfe_${newClaim()}`), 401, "code_invalid");
     await fails(counts(7), 422, "invalid_request");
-    // A server that a computer adds is let in first, and then it is there.
-    const made = await ok(code(laptop, ssh("box")), 201);
-    const { token } = await ok(enroll(made.code, newClaim()), 201);
-    expect((await fails(counts(line.code), 409, "already_exists")).details).toEqual({ name: "box" });
-    (await device(token, "machine")).peer.close();
-    await fails(counts(line.code), 401, "code_invalid");
-    expect((await status()).adds).toBeUndefined();
+    // Another server that comes in meanwhile takes nothing from it, but for the room.
+    (await added("box")).peer.close();
+    await ok(counts(line.code), 204);
+    await fill(15);
+    expect((await fails(counts(line.code), 409, "invalid_state")).details).toEqual({ state: "too_many", limit: 16 });
+    await ok(remove((await servers())[0]!.deviceId), 204);
+    await ok(counts(line.code), 204);
+    expect((await status()).adds).toEqual(before);
   });
 
   it("hears from the computer of an add that it stopped, and from no other", async () => {
@@ -216,7 +221,7 @@ describe("a hub made without a server (D-631)", () => {
     expect((await status()).machine).toMatchObject({ provider: "own", state: "offline", alwaysOn: true, deviceId: first.device.deviceId });
     const one = (await device(first.token, "machine")).peer;
     const there = await status();
-    expect([there.machine.provider, there.machine.state, there.connects, there.adds]).toEqual(["own", "ready", [], undefined]);
+    expect([there.machine.provider, there.machine.state, there.connects, there.adds]).toEqual(["own", "ready", ["server", "line"], undefined]);
     for (const what of ["start", "stop"]) await fails(call("POST", `/v1/machine/${what}`, admin, {}), 409, "machine_always_on");
     await goesTo(first.device.deviceId, one, 202);
 
@@ -286,7 +291,7 @@ describe("the ring of a server that asks (push.md §5)", () => {
   });
 });
 
-describe("the other codes beside it (D-630)", () => {
+describe("the other codes beside it (D-615, D-630)", () => {
   it("an admin's code gives the server that is there a new token, and ends the add that it came with", async () => {
     const made = await ok(code(laptop, ssh("box")), 201);
     const claim = newClaim();
@@ -300,7 +305,7 @@ describe("the other codes beside it (D-630)", () => {
     expect((await status()).adds).toBeUndefined();
   });
 
-  it("an admin's code is good for one of those that use it at once, and of two codes one token stays good", async () => {
+  it("an admin's code is good for one of those that use it at once, and of two for one server one token stays good", async () => {
     const one = await ok(code(admin, OLD), 201);
     const all = await Promise.all([1, 2, 3, 4].map(async () => (await enroll(one.code)).status));
     expect(all.sort()).toEqual([201, 401, 401, 401]);
@@ -310,31 +315,31 @@ describe("the other codes beside it (D-630)", () => {
     expect((await servers()).length).toBe(1);
   });
 
-  it("a code for a new server does not take the place of one that came with an admin's code at the same instant", async () => {
+  it("a code for a new server and an admin's that was made for none bring two servers in at the same instant", async () => {
     for (let i = 0; i < 4; i++) {
       const [made, his] = [await ok(code(laptop, ssh("lab")), 201), await ok(code(admin, OLD), 201)];
       const uses = [() => enroll(made.code, newClaim()), () => enroll(his.code)];
       const both = await Promise.all((i % 2 === 0 ? uses : uses.reverse()).map((use) => use()));
-      // The admin's code always works: on the server that is there, or as the first one.
-      const [mine, admins] = i % 2 === 0 ? both : [both[1]!, both[0]!];
-      const { token } = await ok(admins!, 201);
-      if (mine!.status !== 201) await fails(mine!, 409, "already_exists");
-      expect([(await servers()).length, await works(token)]).toEqual([1, true]);
+      const tokens = await Promise.all(both.map(async (r) => (await ok(r, 201)).token as string));
+      expect([(await servers()).map((d) => d.name).sort(), await Promise.all(tokens.map(works))]).toEqual([["box", "lab"], [true, true]]);
       for (const d of await servers()) await ok(remove(d.deviceId), 204);
     }
   });
 
-  it("a copied server becomes a second one with a free name, and the hub takes no third", async () => {
+  it("a copied server becomes a second one with a free name, also in a full hub, and takes the room of one", async () => {
     const box = await added("box");
     const copy = await withApp(async (app) => {
       const { mintEnrollmentCode } = await import("../src/control/routes-auth.ts");
       return mintEnrollmentCode(app, "box", clock.t, { copyOf: box.id, instanceId: "COPY".padEnd(26, "0") }).enrollmentCode;
     });
+    await fill(15);
     const second = await ok(enroll(copy, newClaim()), 201);
     expect([second.device.name, second.device.deviceId === box.id, await works(box.token)]).toEqual(["box 2", false, true]);
+    // One that goes makes no room for another one yet: there were seventeen.
+    await ok(remove((await servers()).find(({ name }) => name === "off-0")!.deviceId), 204);
     const s = await status();
-    expect([s.connects, s.machine.deviceId]).toEqual([[], box.id]);
-    expect((await fails(code(laptop, ssh("lab")), 409, "already_exists")).details).toEqual({ name: "box" });
+    expect([s.machines.length, s.connects, s.machine.deviceId]).toEqual([16, [], box.id]);
+    expect((await fails(code(laptop, ssh("lab")), 409, "invalid_state")).details).toEqual({ state: "too_many", limit: 16 });
     box.peer.close();
   });
 

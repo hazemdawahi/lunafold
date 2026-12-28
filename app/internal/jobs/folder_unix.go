@@ -40,6 +40,12 @@ func openDir(path string) (*dir, error) {
 
 func (d *dir) close() { d.f.Close() }
 
+// privateDir is for a system on which a folder's mode does not say it.
+func privateDir(string) error { return nil }
+
+// move gives this folder another place.
+func (d *dir) move(from, to string) error { return os.Rename(from, to) }
+
 // at reports whether path still names this folder.
 func (d *dir) at(path string) bool {
 	here, err := d.f.Stat()
@@ -174,6 +180,9 @@ func recordHolder(f *os.File) (pid int, held bool, err error) {
 	return int(l.Pid), true, nil
 }
 
+// follows: a job has a reader, whose lock on follow says that somebody follows it.
+const follows = true
+
 // flock takes the whole-file lock that goes with this open file, or fails at once.
 func flock(f *os.File) error {
 	return again(func() error { return unix.Flock(int(f.Fd()), unix.LOCK_EX|unix.LOCK_NB) })
@@ -194,8 +203,9 @@ var StopSignals = map[os.Signal]contract.JobStopper{
 	unix.SIGUSR1: contract.JobStopperAgent, unix.SIGUSR2: contract.JobStopperOwner, unix.SIGTERM: contract.JobStopperMachine}
 
 // signalStop tells a keeper who ends its job. One that somebody has suspended goes on first: macOS gives it no signal that
-// comes before that.
-func signalStop(keeper *os.Process, by contract.JobStopper) error {
+// comes before that. When its stop.json could not be written, as on a full disk, the job ends all the same, within the time
+// that its keeper gives it then.
+func signalStop(keeper *os.Process, by contract.JobStopper, _ error) error {
 	_ = keeper.Signal(unix.SIGCONT)
 	for s, who := range StopSignals {
 		if who == by {

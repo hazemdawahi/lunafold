@@ -1,6 +1,7 @@
 package starts
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"io/fs"
@@ -74,8 +75,11 @@ func (s *Starts) pass(ctx context.Context, missing map[string]int) (run, late bo
 	s.mu.Lock()
 	var follow []*one
 	for _, j := range s.sorted() {
-		switch old := j.EndedAt != 0 && s.now().Sub(time.UnixMilli(j.EndedAt)) > keepFor; {
-		case old:
+		end := time.UnixMilli(j.EndedAt)
+		// Without its note nothing opens the results of a job on a PC any more. So one that was off all the time gets its try.
+		untried := s.o.PC && j.State == started && j.EndSeq == 0 && j.triedAt.Sub(end) <= keepFor
+		switch {
+		case j.EndedAt != 0 && s.now().Sub(end) > keepFor && !untried:
 			delete(s.all, j.JobID)
 			_ = os.Remove(s.path(j.JobID))
 		case j.State == started && j.EndedAt == 0:
@@ -91,6 +95,9 @@ func (s *Starts) pass(ctx context.Context, missing map[string]int) (run, late bo
 	if len(follow) == 0 {
 		clear(missing)
 		return false, false
+	}
+	for _, j := range follow {
+		s.setBack(j)
 	}
 	list, err := s.o.Store.List(ctx)
 	if err != nil {
@@ -137,10 +144,26 @@ func (s *Starts) pass(ctx context.Context, missing map[string]int) (run, late bo
 	return run, late
 }
 
+// setBack has a command on a PC begin again when the clock was set back behind its beginning: what it writes from then on would
+// be older than the command, and nobody would open it (data.md §5.2). The clock can have been set back since the last look.
+func (s *Starts) setBack(j *one) {
+	s.mu.Lock()
+	now := s.now()
+	is := s.o.PC && j.State == started && now.Before(time.UnixMilli(j.StartedAt))
+	if is {
+		j.StartedAt = now.Add(-2 * contract.RunFollowMs * time.Millisecond).UnixMilli()
+	}
+	s.mu.Unlock()
+	if is {
+		s.keep(j)
+	}
+}
+
 // prove looks after the endSeq of a job that ended (jobs.md §13.9), until it is there or the note goes. The caller holds mu.
-// Of a job whose keeper went away the command can still run, so nothing is proved of it before the system started anew.
+// Of a job whose keeper went away the command can still run, so nothing is proved of it before the system started anew. On a PC
+// it cannot.
 func (s *Starts) prove(j *one) {
-	if j.proving || j.Gone || j.Lost && j.BootID == s.o.BootID || s.run == nil {
+	if j.proving || s.run == nil || !s.o.PC && (j.Gone || j.Lost && j.BootID == s.o.BootID) {
 		return
 	}
 	j.proving = true
@@ -177,10 +200,23 @@ func (s *Starts) has(j *one) bool {
 	return s.all[j.JobID] == j
 }
 
+// errAway: the router did not answer, so nobody knows what is missing there.
+var errAway = errors.New("the router is not there")
+
 // sent sends what the project has after the end of a job. Without an error the router knows all of it, up to the commit seq, but
 // for what never goes by itself: left reports whether some of that changed since the job began.
 func (s *Starts) sent(ctx context.Context, j *one) (seq int64, left bool, err error) {
 	root := s.project(j.SpaceID, j.Cwd)
+	if s.o.PC && s.runsIn(j.SpaceID, root) { // nothing is opened there now
+		return 0, false, errors.New("another command runs in the project")
+	}
+	defer func() {
+		if err != nil && !errors.Is(err, errAway) {
+			s.mu.Lock()
+			j.triedAt = s.now()
+			s.mu.Unlock()
+		}
+	}()
 	seq, behind, left, err := s.flushed(ctx, j, root)
 	if err != nil {
 		return 0, false, err
@@ -210,18 +246,19 @@ func (s *Starts) sent(ctx context.Context, j *one) (seq int64, left bool, err er
 func (s *Starts) fromBefore(end, at int64) bool { return at <= end || at > s.now().UnixMilli() }
 
 // flushed is the part of sent for ordinary files. behind are those from before the end that are still on their way, such as a large
-// one or while the hub is full.
+// one or while the hub is full. On a PC one can wait for days, since a program has it open: when nothing changed it since the
+// command began, it is none of its results.
 func (s *Starts) flushed(ctx context.Context, j *one, root string) (seq int64, behind map[string]bool, left bool, err error) {
 	select {
 	case s.sending <- struct{}{}: // the next flush begins the list of Unsent anew
 		defer func() { <-s.sending }()
 	case <-ctx.Done():
-		return 0, nil, false, ctx.Err()
+		return 0, nil, false, errors.Join(errAway, ctx.Err())
 	}
 	ctx, cancel := context.WithTimeout(ctx, contract.RunResultsSendMs*time.Millisecond)
 	defer cancel()
 	if seq, err = s.o.Sync.Flush(contract.WithFlushFolder(ctx, root), j.SpaceID); err != nil { // no other project holds the end up
-		return 0, nil, false, err
+		return 0, nil, false, errors.Join(errAway, err)
 	}
 	space, here := s.space(j.SpaceID)
 	if !here {
@@ -241,10 +278,13 @@ func (s *Starts) flushed(ctx context.Context, j *one, root string) (seq int64, b
 			continue
 		}
 		written, changed, err := timesOf(filepath.Join(space, filepath.FromSlash(p)))
+		known := changed != 0
+		changed = cmp.Or(changed, written)
 		switch {
 		case err != nil: // it is not here any more
 		case held[p]:
 			left = left || changed >= j.StartedAt
+		case s.o.PC && known && max(written, changed) < j.StartedAt:
 		case s.fromBefore(j.EndedAt, min(written, changed)):
 			behind[p] = true
 		}

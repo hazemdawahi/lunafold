@@ -10,11 +10,11 @@ import type { PowerHost } from "./orders.ts";
 /** The capability of a device that knows the messages of a stop and a start (stream.md §5). */
 const POWER = "power";
 
-/** The own machines that can have a stop and a start: the one of modes.md §8, also of a hub that was set up without one (D-631). */
-export function ownServers(app: App): StoredDevice[] {
-  const d = ["own", "none"].includes(app.env.LUNAFOLD_MACHINE_PROVIDER) ? app.devices.machine() : null;
-  return d === null ? [] : [d];
-}
+/** The servers are the owner's own, also in a hub that was set up without one (D-631), and no provider's machine. */
+export const takesServers = (app: App): boolean => ["own", "none"].includes(app.env.LUNAFOLD_MACHINE_PROVIDER);
+
+/** The own servers that are there, the oldest first. Each has its own state, set-up, stop and start (modes.md §8, D-614). */
+export const ownServers = (app: App): StoredDevice[] => (takesServers(app) ? app.devices.servers() : []);
 
 export const isOwnServer = (app: App, id: DeviceId): boolean => serverOf(app, id) !== null;
 const serverOf = (app: App, id: DeviceId): StoredDevice | null => ownServers(app).find((d) => d.deviceId === id) ?? null;
@@ -98,6 +98,8 @@ export function forgetServer(app: App, id: DeviceId, at: number): void {
 
 /** The status of the server that a route names. */
 export function machineStatusOf(req: Req, id: string): MachineStatus {
-  if (req.app.devices.machine()?.deviceId !== id) notFound("no such machine");
-  return req.app.machine.view(req.at);
+  const { app, at } = req;
+  // A provider's machine is asked for by its id too, and has the state that the hub keeps for it.
+  if (!takesServers(app) && app.devices.machine()?.deviceId === id) return app.machine.view(at);
+  return app.machine.view(at, serverOf(app, id) ?? notFound("no such machine"));
 }

@@ -30,29 +30,38 @@ func Open(path string, _ int) (*os.File, error) {
 	return os.NewFile(uintptr(h), path), nil
 }
 
-// Read is os.ReadFile through Open.
-func Read(path string) ([]byte, error) {
-	f, err := Open(path, 0)
-	if err != nil {
-		return nil, err
-	}
-	defer f.Close()
-	return io.ReadAll(f)
+// Read is os.ReadFile through Open. It waits for a program that has the file for itself as Replace does.
+func Read(path string) (b []byte, err error) {
+	err = patiently(func() error {
+		f, err := Open(path, 0)
+		if err != nil {
+			return err
+		}
+		defer f.Close()
+		b, err = io.ReadAll(f)
+		return err
+	})
+	return b, err
 }
 
 // Replace puts the file from in the place of to, which is in the same folder. The rename has POSIX semantics: os.Rename
 // has not, and Windows denies that one over a file that anybody reads, Lunafold too. While another program holds to, it
-// tries again for windowsReplaceWaitMs (D-433): a virus scanner or the search index lets go of a file after moments. The
-// caller waits that long.
+// waits.
 func Replace(from, to string) error {
 	dir, err := os.OpenRoot(filepath.Dir(to))
 	if err != nil {
 		return err
 	}
 	defer dir.Close()
+	return patiently(func() error { return dir.Rename(filepath.Base(from), filepath.Base(to)) })
+}
+
+// patiently does something with a file. While another program holds that, it tries again for windowsReplaceWaitMs (D-433): a
+// virus scanner or the search index lets go of a file after moments. The caller waits that long.
+func patiently(do func() error) error {
 	wait, end := contract.WindowsReplaceRetryMs*time.Millisecond, time.Now().Add(contract.WindowsReplaceWaitMs*time.Millisecond)
 	for {
-		err := dir.Rename(filepath.Base(from), filepath.Base(to))
+		err := do()
 		if err == nil || !held(err) || time.Now().Add(wait).After(end) {
 			return err
 		}

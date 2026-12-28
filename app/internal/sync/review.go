@@ -128,6 +128,10 @@ func (e *engine) acceptReview(ctx context.Context, p string) error {
 	if err := e.applyItems(ctx, []applyItem{it}); err != nil {
 		return err
 	}
+	if _, kept := e.meta.OwnRules[p]; kept && (it.entry == nil || e.onDisk(it)) {
+		e.dropOwnRule(p) // the accepted version governs uploads too
+		e.rulesChanged()
+	}
 	e.dropReview(p)
 	return nil
 }

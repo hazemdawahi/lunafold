@@ -29,7 +29,7 @@ const there = (w: World): void => {
   w.hub.server = { deviceId: "dev_1", name: "build-box", state: "ready" };
 };
 const recorded = (w: World): void => {
-  w.record = { own: { mode: "ssh", host: "sam@build-box", signIn: "confirmed" }, done: { machineSecrets: 1 } };
+  w.record = { own: { mode: "ssh", host: "sam@build-box", deviceId: "dev_1", signIn: "confirmed" }, done: { machineSecrets: 1 } };
   w.server.signedIn = [{ agent: "claude", at: 0 }];
 };
 const yes = (w: World): void => void (w.answers = [""]);
@@ -79,7 +79,7 @@ const runs: Case[] = [
       recorded(w);
       w.hub.server!.state = "starting";
       w.hub.takes = 20_000;
-      w.hub.started(undefined);
+      w.hub.started(w.server, undefined);
     },
   },
   {
@@ -108,6 +108,13 @@ const runs: Case[] = [
   { is: "another add is at work there: this one follows it", first: [{ set: (w) => (yes(w), stopAt(w, "line", 3)) }] },
   { is: "the connection breaks three times", set: (w) => (yes(w), void (w.server.cuts = [2, 4, 6]), void (w.server.away = 0)) },
   { is: "the computer slept in between", set: (w) => (yes(w), void (w.before = (what, n) => void (what === "line" && n > 12 && n < 14 && w.sleep()))) },
+  { is: "a second server", set: (w) => (yes(w), void (w.hub.server = { deviceId: "dev_9", name: "attic", state: "ready" })) },
+  { is: "a second server of the same name, while the first one is offline", set: (w) => (yes(w), void (w.hub.server = { deviceId: "dev_9", name: "build-box", state: "offline" })) },
+  {
+    is: "a hub that has no room for one more server",
+    status: 1,
+    set: (w) => (yes(w), void (w.hub.servers = Array.from({ length: 16 }, (_, n) => ({ deviceId: `dev_9${n}`, name: `attic ${n}`, state: "ready" as const })))),
+  },
   { is: "the hub gives it another name", set: (w) => (yes(w), void (w.hub.names = "build-box-2")) },
   { is: "--verbose", options: { verbose: true }, set: yes },
 ];
@@ -159,7 +166,7 @@ const ends: Case[] = Object.keys(ENDS)
     status: 1,
     set: (w: World) => {
       if (outcome === "sudo_again") facts({ root: "password", notes: "sudo_password" })(w);
-      const at = outcome.startsWith("docker") || outcome === "sudo_again" ? "docker" : outcome === "image_failed" ? "image" : outcome === "files_failed" ? "files" : "start";
+      const at = outcome.startsWith("docker") || ["sudo_again", "old_work"].includes(outcome) ? "docker" : outcome === "image_failed" ? "image" : outcome === "files_failed" ? "files" : "start";
       const reasons: Record<string, string> = {
         docker_failed: "E: Unable to locate package docker.io",
         image_failed: "write /var/lib/docker/tmp: disk quota exceeded",
@@ -184,8 +191,7 @@ const stopping: Case[] = [
       w.before = (what) => void (what === "code" && w.hub.failures.push({ error: { code: "platform_quota_exceeded", message } }));
     },
   },
-  { is: "server_there", set: (w) => void (w.hub.server = { deviceId: "dev_9", name: "attic", state: "ready" }) },
-  { is: "key_lost", set: (w) => (recorded(w), void (w.hub.server = { deviceId: "dev_9", name: "build-box", state: "offline" })) },
+  { is: "key_lost", set: (w) => (recorded(w), void (w.hub.server = { deviceId: "dev_1", name: "build-box", state: "offline" })) },
   { is: "no_name", set: (w) => void (w.server.door = "nameless") },
   { is: "no_reply", set: (w) => void (w.server.door = "off") },
   { is: "ssh_closed", set: (w) => void (w.server.door = "shut") },

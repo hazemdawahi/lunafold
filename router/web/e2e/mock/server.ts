@@ -287,7 +287,7 @@ async function control(req: IncomingMessage, res: ServerResponse, url: URL): Pro
       return reply(null);
     case "/__mock/power":
       // A server of the owner's own, and how far its Stop or Start is (mock/power.ts); `null` for a hub that knows nothing of it.
-      setPower(state, body.power as never, (on, s, patch) => sessionChanged(on, viewers, s, patch));
+      setPower(state, body.power as never, (on, s, patch) => sessionChanged(on, viewers, s, patch), state.moreServers?.find((m) => m.deviceId === body.id));
       serverIsBack(state, viewers);
       viewers.statusChanged(currentStatus(state));
       return reply(null);

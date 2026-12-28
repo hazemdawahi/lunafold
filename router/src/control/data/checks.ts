@@ -206,6 +206,7 @@ export function takeReport(body: unknown): DataReport {
     costly: yesNo(b["costly"], "costly"),
     ...(b["paused"] !== undefined && { paused: list(b["paused"], "paused").map((s) => id(s, "paused")) }),
     transfers: list(b["transfers"], "transfers").map((t) => id(t, "transfers")),
+    ...(b["noReach"] !== undefined && yesNo(b["noReach"], "noReach") && { noReach: true as const }),
   };
 }
 

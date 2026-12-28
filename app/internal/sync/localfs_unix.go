@@ -390,6 +390,12 @@ func changedAt(d dirHandle, name string) int64 {
 	return st.Ctim.Nano()
 }
 
+// isGone reports whether nothing stands at path.
+func isGone(path string) bool {
+	_, err := os.Lstat(path)
+	return errors.Is(err, os.ErrNotExist)
+}
+
 func dirAt(p string) (dirID, bool) {
 	var st unix.Stat_t
 	err := unix.Lstat(p, &st)

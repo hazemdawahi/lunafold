@@ -43,6 +43,9 @@ type powerWorld struct {
 	// storage and budget are what the hub holds and may hold; an older hub says nothing of its storage.
 	storage *contract.StorageStatus
 	budget  int64
+	// more are the servers beside gpu-box, with their names.
+	more  []contract.MachineStatus
+	names []string
 }
 
 func newPowerWorld(t *testing.T, daemon *whoseDaemon, states ...*contract.MachinePower) *powerWorld {
@@ -55,6 +58,17 @@ func newPowerWorld(t *testing.T, daemon *whoseDaemon, states ...*contract.Machin
 		st := contract.DeploymentStatus{Devices: []contract.Device{testDevice(testSelf, "MacBook Air", contract.DeviceLaptop, 5), box}}
 		st.Machine.DeviceID, st.Machine.Power = &box.DeviceID, w.states[0]
 		st.Storage, st.Settings.StorageBudgetBytes = w.storage, w.budget
+		for i, m := range w.more {
+			d := testDevice(*m.DeviceID, w.names[i], contract.DeviceMachine, int64(i+2))
+			if m.Power == nil { // it is still being added
+				d.LastSeenAt = nil
+			}
+			st.Devices = append(st.Devices, d)
+			st.Machines = append(st.Machines, m)
+		}
+		if len(w.more) > 0 {
+			st.Machines = append(st.Machines, st.Machine)
+		}
 		if len(w.states) > 1 {
 			w.states = w.states[1:]
 		}
@@ -120,6 +134,39 @@ func TestStopAndStartWithTheRealHub(t *testing.T) {
 	}
 	if want := `POST /v1/machines/dev_box/start {}`; len(w.asked) != 1 || w.asked[0] != want {
 		t.Errorf("asked %q, want %q", w.asked, want)
+	}
+}
+
+// With several servers a stop asks which one is meant, and each has its own power and its own files that wait.
+func TestStopAmongSeveralServers(t *testing.T) {
+	kept := func(bytes int64) *contract.MachinePower {
+		return serverPower(off, at(contract.HostHome), left(contract.PowerLeft{Files: 3, Bytes: bytes}))
+	}
+	world := func() *powerWorld {
+		w := newPowerWorld(t, &whoseDaemon{}, serverPower(on), serverPower(off, at(contract.HostHome)))
+		w.storage, w.budget = &contract.StorageStatus{Kind: contract.StorageR2, UsedBytes: 8e9}, 9e9
+		w.more = []contract.MachineStatus{{DeviceID: new("dev_big"), Power: kept(2e9)}, {DeviceID: new("dev_small"), Power: kept(5)}, {DeviceID: new("dev_new")}}
+		w.names = []string{"build-box", "web\x1b[2J", "new-box"}
+		return w
+	}
+	w := world()
+	code, out, errs := w.command("", "stop")
+	if code != 2 || out != "" || errs != "Which one? A server: lunafold stop gpu-box\nYours: gpu-box, build-box, web, new-box\n" || len(w.asked) != 0 {
+		t.Errorf("no name: %d %q %q, asked %q", code, out, errs, w.asked)
+	}
+	for name, want := range map[string]string{"build-box": "build-box is already off.\n3 files stay on it until your hub has room.\n", "dev_small": "web is already off.\n3 files wait on it for its next start.\n"} {
+		w := world()
+		if code, out, errs := w.command("", "stop", name); code != 0 || out != want || errs != "" || len(w.asked) != 0 {
+			t.Errorf("%s: %d %q %q, asked %q", name, code, out, errs, w.asked)
+		}
+	}
+	w = world()
+	if code, out, errs := w.command("", "stop", "new-box"); code != 1 || out != "" || errs != "new-box has not connected yet.\n" || len(w.asked) != 0 {
+		t.Errorf("one that is still being added: %d %q %q, asked %q", code, out, errs, w.asked)
+	}
+	w = world()
+	if code, out, errs := w.command("", "stop", "GPU-box"); code != 0 || out != "gpu-box is off.\n" || errs != "" || len(w.asked) != 1 || w.asked[0] != "POST /v1/machines/dev_box/stop {}" {
+		t.Errorf("by its name: %d %q %q, asked %q", code, out, errs, w.asked)
 	}
 }
 

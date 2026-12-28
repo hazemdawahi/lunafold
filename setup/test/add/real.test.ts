@@ -206,14 +206,17 @@ describe("setup's files", () => {
     const record = await io().record.read();
     expect(record).toEqual({ own: { mode: "one-liner" }, credential: { kind: "old", setAt: 1 }, done: {} });
     const own = { mode: "ssh", host: "sam@build-box", image: IMAGE, signIn: "wanted" as const };
-    await io().record.write({ machine: { provider: "own", name: "build-box" }, own, done: { machineSecrets: 7 } });
+    const servers = [{ host: "sam@build-box", deviceId: "dev_1" }, { host: "sam@attic", deviceId: "dev_2" }];
+    await io().record.write({ machine: { provider: "own", name: "build-box" }, own, servers, done: { machineSecrets: 7 } });
     expect(JSON.parse(readFileSync(state(), "utf8"))).toEqual({
       version: 1,
       account: "moon",
       machine: { provider: "own", name: "build-box" },
       own,
+      servers,
       done: { deployed: 5, machineSecrets: 7 },
     });
+    expect((await io().record.read()).servers).toEqual(servers);
     expect(statSync(state()).mode & 0o777).toBe(0o600);
   });
 

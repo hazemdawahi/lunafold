@@ -40,6 +40,10 @@ type Look struct {
 	Fresh []contract.FreshFile
 	// Ordinary are files of data sets that are ordinary files now, for whoever syncs those.
 	Ordinary []string
+	// Ran are the projects in which a command ran at some moment of the look (data.Look): it says nothing of them to an asker.
+	Ran []string
+	// Other: the folder is another one since the last look, so this device lacks versions that the router counts as here.
+	Other bool
 }
 
 // How says how a look looks (data.How). The zero value goes through all of the folder, and a file counts once it settled.

@@ -2,21 +2,22 @@
 // flows (bootstrap, setup code, passkey, step-up, app password), and optionally the laptop daemon and the runner
 // with the real binaries. Everything runs on 127.0.0.1 in a fresh run directory and is torn down by stop(), also
 // after a failed start.
-import { writeFileSync, rmSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, writeFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import type { Binaries } from "./binaries.ts";
-import { Laptop, Runner, type LaptopOptions } from "./instances.ts";
+import { Laptop, Runner, type LaptopOptions, type RunnerOptions } from "./instances.ts";
 import { roomFor } from "./disk-image.ts";
 import { E2E_ROOT, harnessEnv, newRunDir, port, WINDOWS, type HarnessEnv } from "./paths.ts";
 import { newBootstrapToken, Phone, type BootstrapResult, type Device, type Space } from "./phone.ts";
-import { liveProcesses, type SpawnSpec } from "./proc.ts";
+import { liveProcesses, ManagedProcess, type SpawnSpec } from "./proc.ts";
 import { NewComputer } from "./new-computer.ts";
 import { LocalProviderServer } from "./provider-server.ts";
-import { buildFakeCloud, StandInServer, type OwnServerOptions } from "./provider-tools.ts";
+import { buildFakeCloud, endServer, killServer, StandInServer, type OwnServerOptions } from "./provider-tools.ts";
 import { startRouter, type Place, type RouterInstance } from "./router.ts";
 import { writeStubs, type Stubs } from "./stubs.ts";
 import { makeCertificates, trustCa, type Certificates } from "./tls.ts";
 import { Viewer } from "./viewer.ts";
+import { waitFor } from "./wait.ts";
 import { DavClient } from "./webdav.ts";
 
 export const ROUTER_HOST = "localhost";
@@ -74,6 +75,59 @@ export interface StackOptions {
   routerNumbers?: Record<string, number>;
 }
 
+/**
+ * One more server of the owner's own (addServer), without a provider: a runner on a home, data folder and log of its own.
+ * The code of its add is in its environment for good, as machine.env keeps it; its token is in its data folder.
+ */
+export class AddedServer {
+  readonly runner: Runner;
+  /** What the hub calls it, once it came in. */
+  deviceId = "";
+  /** The runner's process: the last one, when it does not run. */
+  process: ManagedProcess | null = null;
+  private starts = 0;
+  private readonly label: string;
+
+  constructor(label: string, runner: Runner) {
+    this.label = label;
+    this.runner = runner;
+  }
+
+  /** Starts the runner, as Docker does after a boot, and waits for nothing. */
+  start(): Promise<void> {
+    if (this.process?.running === true) throw new Error(`${this.label} runs already`);
+    this.process = new ManagedProcess(this.label, this.runner.spec(++this.starts));
+    return Promise.resolve();
+  }
+
+  /** `docker stop -t 30`: it says goodbye to the hub, and nothing of it is left. */
+  async stop(): Promise<void> {
+    if (this.process !== null) await endServer(this.process, 30_000, this.jobs());
+  }
+
+  /** Its power goes, without a word to anybody. */
+  async kill(): Promise<void> {
+    killServer(this.process, this.jobs());
+    await this.process?.wait();
+    await this.process?.closeLog();
+  }
+
+  private jobs(): string[] {
+    const dir = join(this.runner.data, "jobs", "luna");
+    return existsSync(dir) ? readdirSync(dir).filter((n) => n.startsWith("job_")) : [];
+  }
+
+  /** Waits until the runner notes this of itself (`who`, machine.md §6.5): the hub greeted it, or refused it for good. */
+  async says(state: "connected" | "refused", timeoutMs = 60_000): Promise<void> {
+    this.deviceId = await waitFor(`${this.label} is ${state}`, (seen) => {
+      const file = join(this.runner.data, "state", "who");
+      const who = existsSync(file) ? (JSON.parse(readFileSync(file, "utf8")) as { state: string; device?: string }) : null;
+      seen.value = { who, exit: this.process?.exit };
+      return who?.state === state ? who.device : undefined;
+    }, { timeoutMs });
+  }
+}
+
 export class Stack {
   readonly env: HarnessEnv;
   readonly runId: string;
@@ -95,6 +149,8 @@ export class Stack {
   laptop: Laptop | null = null;
   /** The owner's other computers (addLaptop). */
   readonly moreLaptops: Laptop[] = [];
+  /** The owner's further servers (addServer). */
+  readonly moreServers: AddedServer[] = [];
   /** Disks inside the run's folder. They go when nothing works on them any more. */
   readonly disks: { eject(): void }[] = [];
   runner: Runner | null = null;
@@ -163,6 +219,24 @@ export class Stack {
   }
 
   /**
+   * One more server, for a stack whose first one is the owner's own too (`ownServer`): the computer `by` makes a code for
+   * a new server under this name, as `npx lunafold add` does (auth.md §3.1), and a runner comes in with it. It is
+   * connected when this ends, and torn down with the stack. Two calls may run at once.
+   */
+  async addServer(name: string, by = this.laptop, more: Partial<RunnerOptions> = {}): Promise<AddedServer> {
+    const first = this.runner;
+    if (first === null || by === null) throw new Error("the stack has no server, or no computer that adds one");
+    const n = this.moreServers.length + 2;
+    const server = new AddedServer(`server-${n}`, new Runner({ ...first.o, dir: join(this.runDir, `m${n}`), logFile: join(this.logsDir, `runner-${n}.log`), ...more }));
+    this.moreServers.push(server);
+    const { code } = (await this.phone.bearer<{ code: string }>(by.deviceToken(), "POST", "/v1/enrollment-codes", { kind: "machine", for: "new", via: "ssh", name, address: `dev@server-${n}.invalid` })).body;
+    server.runner.o.enrollCode = code;
+    await server.start();
+    await server.says("connected");
+    return server;
+  }
+
+  /**
    * A computer that Lunafold has never seen: a home folder with a signed-in stand-in `claude`, and no config, key or
    * linked folder. `npx lunafold join` runs on it (NewComputer.join). `hostname` is what it calls itself. `more` is what
    * else differs from the first laptop, such as its `dir`: a folder that is there already, on a disk of its own.
@@ -196,6 +270,7 @@ export class Stack {
     for (const l of [...this.moreLaptops, ...(this.laptop === null ? [] : [this.laptop])]) await attempt(() => l.stop());
     if (this.provider !== null) await attempt(() => (this.provider as LocalProviderServer).close());
     if (this.server !== null) await attempt(() => (this.server as StandInServer).close());
+    await Promise.all(this.moreServers.map((m) => attempt(() => m.stop())));
     if (this.router !== undefined) await attempt(() => this.router.stop());
     const left = liveProcesses();
     for (const p of left) await attempt(async () => void (await p.stop({ graceMs: 2_000, group: true })));

@@ -589,7 +589,7 @@ func (w *serverWorld) login(t *testing.T, login string) *terminal {
 // Lunafold container, volume, network or directory of any user.
 func (w *serverWorld) wipeServer(t *testing.T) {
 	t.Helper()
-	w.mustConsole(t, w.server, "root", "docker rm -f lunafold-machine > /dev/null 2>&1; docker volume rm -f lunafold-data lunafold-home lunafold-users > /dev/null; "+
+	w.mustConsole(t, w.server, "root", "docker rm -f lunafold-machine > /dev/null 2>&1; docker volume rm -f lunafold-data lunafold-home lunafold-users lunafold-work > /dev/null; "+
 		"docker network rm lunafold-machine_default > /dev/null 2>&1; rm -rf /root/.lunafold /home/owner/.lunafold /home/plain/.lunafold")
 }
 

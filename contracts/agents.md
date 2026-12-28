@@ -1286,12 +1286,14 @@ first lock the try alone could make a Codex fail that opens the session at that 
 ### 8.5 Sessions and their files
 
 - **Its conversations need no Add on a computer** (D-1104). Where Codex is, those that people type with it go to the hub
-  and come from there as Claude's do. Nobody turns it on, and no sign-in, adapter or setup is needed for it.
+  and come from there as Claude's do, on a Mac, on Linux and on a Windows PC. Nobody turns it on, and no sign-in,
+  adapter or setup is needed for it.
 - **Where Codex is.** A computer syncs Codex's sessions when a `codex` of at least `codexMinVersion` is on it, or, with
   no `codex` that a terminal finds, when `<CODEX_HOME>/thread-writer-locks` exists: then an app or an editor brought one
   that locks. An older `codex` locks nothing, so nothing here could tell whether a session is open: such a computer
   reads and writes none, and `lunafold status` says `Codex on this computer is too old, so its sessions stay here. Update
-  Codex.` It looks again every `agentScanMs`. No `<CODEX_HOME>` is ever made on a computer.
+  Codex.` On a Windows PC nobody starts npm's `codex.cmd` (D-866): the `package.json` of its package says the version.
+  It looks again every `agentScanMs`. No `<CODEX_HOME>` is ever made on a computer.
 - **Whoever made it.** A session counts the same when a terminal made it, `codex exec`, the Codex app, an editor, or
   another program that runs Codex: `originator` and `source` leave nothing out. On the other computer `codex resume`
   lists it when the person typed it in a terminal, an app or an editor. Codex itself leaves out those of `codex exec`

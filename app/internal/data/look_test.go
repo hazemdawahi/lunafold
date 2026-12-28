@@ -1,5 +1,3 @@
-//go:build !windows
-
 package data
 
 import (
@@ -9,6 +7,7 @@ import (
 	"io/fs"
 	"maps"
 	"os"
+	"path/filepath"
 	"runtime"
 	"slices"
 	"strings"
@@ -53,12 +52,19 @@ func TestLookOneFile(t *testing.T) {
 	d.quiet("another time")
 	d.trash("nothing was replaced")
 
-	if err := os.Chmod(d.path("data/train.bin"), 0o755); err != nil {
-		t.Fatal(err)
+	if runtime.GOOS != "windows" {
+		if err := os.Chmod(d.path("data/train.bin"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		d.said("a mode", d.look(), "put data/train.bin 1 1")
+		d.read("a mode")
+		d.trash("a mode", "replaced data/train.bin 1")
+	} else { // which has no such mode, so other bytes are the version that nobody heard of below
+		d.write("data/train.bin", strings.Repeat("y", int(3*mib)))
+		d.said("other bytes", d.look(), "put data/train.bin 1 1")
+		d.read("other bytes", "data/train.bin")
+		d.trash("other bytes", "replaced data/train.bin 1")
 	}
-	d.said("a mode", d.look(), "put data/train.bin 1 1")
-	d.read("a mode")
-	d.trash("a mode", "replaced data/train.bin 1")
 
 	d.write("data/train.bin", strings.Repeat("x", int(2*mib)))
 	l = d.look()
@@ -189,10 +195,18 @@ func TestLookNamesWhatNeverGoes(t *testing.T) {
 	d.clock.Advance(time.Now().Add(7 * 24 * time.Hour).Sub(d.clock.Now())) // so the time of a look is never one of the disk
 	d.big("runs/last.pt", 2*mib)
 	d.keep.fail["runs/last.pt"] = fs.ErrPermission
-	d.write("runs/a\\b.txt", "123")
-	d.write("runs/Icon\r", "") // a Mac keeps the picture of the folder in it
-	files, rules := []string{"runs/a\\b.txt 3", "runs/last.pt 2097152"}, map[string]string{"runs/a\\b.txt": "backslash", "runs/last.pt": "unreadable"}
-	if os.Geteuid() != 0 { // root reads every folder
+	files, rules := []string{"runs/last.pt 2097152"}, map[string]string{"runs/last.pt": "unreadable"}
+	if runtime.GOOS == "windows" {
+		// It takes neither of the two names below, and a mode closes no folder. A name that is too long for Linux fits here.
+		long := "runs/" + strings.Repeat("\u20ac", 90) + ".txt"
+		d.write(long, "123")
+		files, rules[long] = append(files, long+" 3"), "segmentMaxBytes"
+	} else {
+		d.write("runs/a\\b.txt", "123")
+		d.write("runs/Icon\r", "") // a Mac keeps the picture of the folder in it
+		files, rules["runs/a\\b.txt"] = slices.Insert(files, 0, "runs/a\\b.txt 3"), "backslash"
+	}
+	if os.Geteuid() > 0 { // root reads every folder
 		d.big("runs/closed/best.pt", 2*mib)
 		if err := os.Chmod(d.path("runs/closed"), 0); err != nil {
 			t.Fatal(err)
@@ -203,10 +217,14 @@ func TestLookNamesWhatNeverGoes(t *testing.T) {
 	d.settled()
 	l := d.everywhere()
 	d.said("nothing of it goes", l)
+	now := time.Now()
+	if runtime.GOOS == "windows" {
+		now = now.Add(20 * time.Millisecond) // Go's clock goes in steps there, so the time of a file can be ahead of it
+	}
 	var got []string
 	for _, f := range l.Fresh {
 		got = append(got, fmt.Sprintf("%s %d", f.Path, f.Size))
-		if at := time.UnixMilli(f.ChangedAt); !f.Left || time.Since(at) < 0 || time.Since(at) > time.Hour {
+		if at := time.UnixMilli(f.ChangedAt); !f.Left || at.After(now) || now.Sub(at) > time.Hour {
 			t.Errorf("%+v is not left with its own time", f)
 		}
 	}
@@ -787,8 +805,8 @@ func TestLookMissingButNotDeleted(t *testing.T) {
 		d.said("deleted on that disk", d.settled(), "delete data/train.bin 1")
 	})
 	t.Run("a folder that cannot be read", func(t *testing.T) {
-		if os.Geteuid() == 0 {
-			t.Skip("root reads every folder")
+		if os.Geteuid() == 0 || runtime.GOOS == "windows" {
+			t.Skip("root reads every folder, and a mode closes none on Windows")
 		}
 		d := start(t)
 		if err := os.Chmod(d.path("data"), 0); err != nil {
@@ -800,7 +818,7 @@ func TestLookMissingButNotDeleted(t *testing.T) {
 	t.Run("the folder is a link now", func(t *testing.T) {
 		d := start(t)
 		d.rename("data", "../elsewhere")
-		if err := os.Symlink("../elsewhere", d.path("data")); err != nil {
+		if err := linkFolder("../elsewhere", d.path("data")); err != nil {
 			t.Fatal(err)
 		}
 		nothing(d, "a link")
@@ -1374,8 +1392,17 @@ func TestLookLeavesOutOfAPack(t *testing.T) {
 		}
 	}
 	server.said("a server takes nothing out of a computer's pack", server.settled())
+	server.write("data/0002.txt", "changed")
+	l := server.settled()
+	server.said("nobody could get its next version with them", l, "put data 1 11")
+	server.read("its next version", "data/0002.txt")
+	for _, p := range files {
+		if _, err := os.Lstat(server.path(p)); err != nil {
+			t.Error(err)
+		}
+	}
 	d.write(".lunafoldignore", "data/\n")
-	l := d.settled()
+	l = d.settled()
 	d.said("all of the folder", l)
 	if len(l.Ordinary) != 11 {
 		t.Errorf("ordinary %q", l.Ordinary)
@@ -1395,15 +1422,19 @@ func TestLookHandsOver(t *testing.T) {
 	d.sync()
 	d.write(".gitignore", "data/\nb.mp4\n")
 	d.write(".lunafoldignore", "a.mp4\n")
-	d.rename("data/c.bin", "../c.bin")
-	if err := os.Symlink("../../c.bin", d.path("data/c.bin")); err != nil {
-		t.Fatal(err)
+	want := []string{"a.mp4", "b.mp4"}
+	if os.Symlink("x", filepath.Join(t.TempDir(), "link")) == nil || runtime.GOOS != "windows" { // not every user of a PC may make one
+		d.rename("data/c.bin", "../c.bin")
+		if err := os.Symlink("../../c.bin", d.path("data/c.bin")); err != nil {
+			t.Fatal(err)
+		}
+		want = append(want, "data/c.bin")
 	}
 	l := d.settled()
 	d.said("handed over", l)
 	d.read("handed over")
 	d.trash("handed over")
-	if want := []string{"a.mp4", "b.mp4", "data/c.bin"}; !slices.Equal(l.Ordinary, want) {
+	if !slices.Equal(l.Ordinary, want) {
 		t.Fatalf("ordinary %q, want %q", l.Ordinary, want)
 	}
 	// The line stays in the pack when something else changes in it.

@@ -48,6 +48,9 @@ func (e *engine) ensureRoot() error {
 		e.dropWarn(contract.WarnUnsafePath, "")
 		fs.owner = e.s.deps.Owner
 		fs.windows = fs.windows || e.s.opts.windows
+		if data, ok := e.s.deps.Data.(contract.SyncDataRuns); ok && fs.windows {
+			fs.runs = func(rel string) bool { return data.Runs(e.ns, nfc(rel)) }
+		}
 		id, err := fs.identity()
 		if err != nil {
 			fs.Close()
@@ -358,7 +361,7 @@ type ruleView struct {
 	excl   map[string]bool
 }
 
-func (v *ruleView) reset() { v.frames, v.excl = nil, nil }
+func (v *ruleView) reset() { v.frames, v.excl, v.e.trees.stays = nil, nil, nil }
 
 func (v *ruleView) init() {
 	if v.frames == nil {
@@ -463,6 +466,9 @@ func (v *ruleView) decideIn(f *frame, p string, isDir bool) decision {
 		if w := v.e.rules.decide(f.was, p, isDir); w.excluded {
 			return w
 		}
+	}
+	if entry := treeEntry(p); entry != "" && v.own && !d.excluded && v.e.staysHere(entry) {
+		return decision{excluded: true, reason: "worktree"}
 	}
 	return d
 }
@@ -714,18 +720,43 @@ func (e *engine) ownRule(p string) (ownRule, bool) {
 
 // ownCopy is the laptop's own copy of rule file p while another principal's version waits for the review.
 // That version is on the disk or on its way there (ownRule.Next); any other content there is what the
-// owner wrote since, and is the own copy now.
+// owner wrote since, and is the own copy now. So is what a program still writes into the file that became a
+// conflict copy (ownRule.Copy), as long as it is that file and no other device changed it.
 func (e *engine) ownCopy(p string) (ownRule, bool) {
 	r, ok := e.meta.OwnRules[p]
 	if !ok || e.fs == nil {
 		return r, ok
 	}
 	data, err := e.fs.readFile(e.localPath(p), maxRuleBytes)
-	id, held := digestBytes(data).ContentID, e.meta.Reviews[p].Entry
-	if err == nil && len(data) > 0 && id != r.Next && (held == nil || id != held.ContentID) {
-		r.Absent, r.Data = false, string(data)
+	switch {
+	case err == nil && len(data) > 0 && !e.othersRule(p, r, data):
+		r.Absent, r.Data, r.Copy = false, string(data), ""
+	case r.Copy != "":
+		if st, _ := e.lstatPath(r.Copy); st.Ino != r.Ino || e.copyIsOver(r) {
+			break
+		}
+		data, err = e.fs.readFile(e.localPath(r.Copy), maxRuleBytes)
+		if err == nil && len(data) > 0 && string(data) != r.Data {
+			r.Absent, r.Data = false, string(data)
+			e.setOwnRule(p, r) // the owner may delete that copy
+		}
 	}
 	return r, true
+}
+
+// othersRule reports whether data, what rule file p says now, is another principal's version.
+func (e *engine) othersRule(p string, r ownRule, data []byte) bool {
+	id, held := digestBytes(data).ContentID, e.meta.Reviews[p].Entry
+	return id == r.Next || id == r.Here || held != nil && id == held.ContentID
+}
+
+// copyIsOver reports whether the save that the conflict copy of r was caught in is over: a version of it with text is in the space,
+// or a rule that leaves it out has kept it here for gitLockMaxWaitMs. It is a file like any other by then, and what the owner makes
+// of it is no rule.
+func (e *engine) copyIsOver(r ownRule) bool {
+	cp := e.recs[r.Copy]
+	return cp.remote() && (cp.Size > 0 || cp.Writer != e.deviceID()) ||
+		e.clock().Now().Sub(time.UnixMilli(r.At)) >= contract.GitLockMaxWaitMs*time.Millisecond
 }
 
 // rulesChanged drops the cached rule frames after a rule file changed (locally or remotely).

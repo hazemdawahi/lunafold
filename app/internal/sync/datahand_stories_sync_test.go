@@ -241,9 +241,9 @@ func (s *story) rest() {
 			d.hold(p, false)
 		}
 	}
-	if s.settle(); len(s.held) > 0 {
+	if s.settle(); len(s.held) > 0 || s.late {
 		clear(s.held)
-		waits()
+		waits() // for what a transfer held, and for records that opened late
 		s.settle()
 	}
 	s.keepsAll()

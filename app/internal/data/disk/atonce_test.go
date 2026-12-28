@@ -1,5 +1,3 @@
-//go:build darwin || linux
-
 package disk
 
 import (
@@ -86,7 +84,7 @@ func TestACleanUpWhileAVersionIsPlaced(t *testing.T) {
 			err = d.s.clean(ctx, nil)
 			d.s.ledger.Unlock()
 			must(t, err)
-			if !looked || len(d.kept()) != 1 || !exists(d.s.manifest(set.ManifestID)) {
+			if !looked || len(d.kept()) != second() || !exists(d.s.manifest(set.ManifestID)) {
 				t.Errorf("the version that is here has %d kept files, its manifest: %v", len(d.kept()), exists(d.s.manifest(set.ManifestID)))
 			}
 		})

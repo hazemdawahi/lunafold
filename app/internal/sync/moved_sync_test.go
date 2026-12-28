@@ -1190,6 +1190,38 @@ func TestMovedKeepsVolumesApart(t *testing.T) {
 	}
 }
 
+// Linux gives the number of a deleted folder to the next one, often at once. When a repository's folders were made says that they
+// are others.
+func TestAnotherFolderWithTheNumberOfTheDeletedOne(t *testing.T) {
+	object := "shop/.git/objects/ab/" + strings.Repeat("c", 38)
+	for what, tc := range map[string]struct {
+		shop, git int64 // when the two here were made; those before were made at 1
+		object    bool  // the one before had it, and it is here too
+		want      []string
+	}{
+		"the same":                            {1, 1, true, nil},
+		"the same, after a git gc":            {1, 1, false, nil},
+		"cloned again":                        {2, 2, false, []string{"shop", "shop/.git"}},
+		"a copy of the one before":            {2, 2, true, []string{"shop"}},
+		"a new repository in the same folder": {1, 2, false, []string{"shop/.git"}},
+		"a disk that does not tell":           {0, 0, false, nil},
+	} {
+		e, out := &engine{recs: map[string]*record{}}, newScanOut(true)
+		dir := func(ino uint64, at int64) localStat { return localStat{Kind: kindDir, Ino: ino, BirthNs: at} }
+		for p, st := range map[string]localStat{"shop": dir(10, 1), "shop/.git": dir(11, 1), object: {Kind: kindFile, Ino: 12, Size: 5}} {
+			e.recs[p] = &record{Kind: entryKindOf(st.Kind), Version: 1, Local: st}
+			if p != object || tc.object {
+				out.items[p] = &localItem{path: p, name: p, st: st}
+			}
+		}
+		out.items["shop"].st.BirthNs, out.items["shop/.git"].st.BirthNs = tc.shop, tc.git
+		e.findMoved(out)
+		if got := slices.Sorted(maps.Keys(out.left)); !slices.Equal(got, tc.want) || len(out.moved) > 0 {
+			t.Errorf("%s: %q are others, want %q; moved %v", what, got, tc.want, out.moved)
+		}
+	}
+}
+
 // The disk goes away between two looks: nothing is deleted, as when a full scan finds the folder suddenly empty.
 func TestMovedThenRootEmpty(t *testing.T) {
 	c := newCluster(t)

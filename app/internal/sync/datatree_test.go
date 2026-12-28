@@ -546,6 +546,43 @@ func TestDataStatBirth(t *testing.T) {
 	}
 }
 
+// data.md §5.2: after a command on a Windows PC, a file that git ignores counts when the disk changed it since the command began, or
+// when it was at another path before.
+func TestDataTreeAfterACommand(t *testing.T) {
+	d := newDataSpace(t)
+	d.write(".gitignore", "data/\nruns/\n")
+	for _, p := range []string{"data/old.bin", "data/moved.bin", "runs/closed.bin"} {
+		d.file(p, mib)
+	}
+	d.file("film.mov", overLimit)
+	time.Sleep(20 * time.Millisecond)
+	since := time.Now().UnixNano()
+	time.Sleep(20 * time.Millisecond)
+	d.file("data/new.bin", mib)
+	tree, err := OpenDataTree(d.o)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tree.Close()
+	tree.May = func(path string, ignored bool) (int64, bool) {
+		if !ignored {
+			return 0, true
+		}
+		return since, path != "runs"
+	}
+	want := map[string]string{"film.mov": "data", "data/new.bin": "data in data", "data/moved.bin": "unknown", "data/old.bin": "unknown", "runs": "unknown"}
+	d.wantOf("nobody knows where they were", d.walkTree(tree), want)
+	st, err := os.Stat(d.path("data/moved.bin"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	tree.Moved = func(path string, is contract.DataStat) bool {
+		return path == "data/moved.bin" && is.Size == mib && is.MtimeNs == st.ModTime().UnixNano() && is.Ino != 0
+	}
+	want["data/moved.bin"] = "data in data"
+	d.wantOf("one was at another path", d.walkTree(tree), want)
+}
+
 // data.md §4.3: a file is gone when nothing is at its path, or a folder. Nobody can say it for a disk that is not there or a
 // folder behind a link.
 func TestDataTreeGone(t *testing.T) {

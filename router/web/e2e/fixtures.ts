@@ -46,8 +46,8 @@ export interface MockClient {
   server(does: "none" | "asks" | "ssh" | "in" | "stopped" | "ended" | "hello", more?: Record<string, unknown>): Promise<void>;
   /** What the hub says of its storage from now on, null for an older hub that says nothing, with settings that go with it; tells the open pages. */
   storage(storage: Record<string, unknown> | null, settings?: Record<string, unknown>): Promise<void>;
-  /** The server is one that the owner stops and starts (mock/power.ts), and goes on to this step; `null` for an older hub. */
-  power(patch: Partial<MachinePower> | null): Promise<void>;
+  /** The server is one that the owner stops and starts (mock/power.ts), and goes on to this step; `null` for an older hub. `id`: another one than the first. */
+  power(patch: Partial<MachinePower> | null, id?: string): Promise<void>;
   /** Where the big files are and what comes, from now on (mock/bigFiles.ts); `{older: true}` for a hub that knows none. */
   bigFiles(said: BigFilesSaid): Promise<void>;
   /** The commands that run on the machines from now on, what they printed, and which machines are there (mock/jobs.ts). */
@@ -157,7 +157,7 @@ function mockClient(request: APIRequestContext, baseURL: string, ourSessions: bo
     joinStep: (step, requestId, number) => post(`join-${step}`, { requestId, number }) as ReturnType<MockClient["joinStep"]>,
     server: async (does, more = {}) => void (await post("server", { does, ...more })),
     storage: async (storage, settings = {}) => void (await post("storage", { storage, settings })),
-    power: async (power) => void (await post("power", { power })),
+    power: async (power, id) => void (await post("power", { power, id })),
     bigFiles: async (said) => void (await post("big-files", said)),
     jobs: (said) => post("jobs", said) as Promise<JobView[]>,
     push: (patch = {}) => post("push", patch) as Promise<PushState>,

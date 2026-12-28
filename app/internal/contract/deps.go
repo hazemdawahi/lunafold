@@ -36,6 +36,9 @@ type SyncDeps struct {
 	// Data is the data layer of this device, and the Syncer is a SyncerData then. nil: big files are ordinary files, as they
 	// were before there was one.
 	Data SyncData
+	// InUse says which programs have a file open, for a SQLite database that another device's version is about to replace
+	// (state.md §8.3). nil: only SQLite's own locks are asked.
+	InUse DataUse
 	// Logger receives the Syncer's log lines (paths and codes, never file contents or tokens): the
 	// daemon's or the runner's log, with the component set (D-324). nil discards them.
 	Logger *slog.Logger

@@ -115,6 +115,10 @@ type UnsentFile struct {
 	Moving bool
 	// Held: it does not go up by itself. The owner has to decide, or to change its name, its size or its rights.
 	Held bool
+	// Database: it is a SQLite database that a program has open, or that waits for its -wal, or it is that -wal (state.md §8.3).
+	// It goes up by itself when the program closes it, which can be days from now. With Held it is the folder of a database
+	// server, which stays here.
+	Database bool
 }
 
 // LostLease is a session lease that this device lost while a turn ran under it (state.md §8.2).

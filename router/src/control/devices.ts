@@ -119,9 +119,10 @@ export class Devices {
     return this.cache.get(id) ?? null;
   }
 
+  /** The oldest first; two of the same moment by their ids, so that a restart of the hub changes no order. */
   list(): StoredDevice[] {
     this.loadAll();
-    return [...this.cache.values()].sort((a, b) => a.createdAt - b.createdAt);
+    return [...this.cache.values()].sort((a, b) => a.createdAt - b.createdAt || (a.deviceId < b.deviceId ? -1 : 1));
   }
 
   active(): StoredDevice[] {
@@ -153,11 +154,11 @@ export class Devices {
     return d;
   }
 
-  /** `name`, or with ` 2`, ` 3` and so on when another device has it. */
-  freeName(name: string): string {
-    const taken = new Set(this.active().map((d) => d.name));
+  /** `name`, or with ` 2`, ` 3` and so on when a device other than `but` has it, in upper or lower case (D-618). */
+  freeName(name: string, but?: StoredDevice): string {
+    const taken = new Set(this.active().filter((d) => d.deviceId !== but?.deviceId).map((d) => d.name.toLowerCase()));
     let free = name;
-    for (let n = 2; taken.has(free); n++) free = `${name.slice(0, DEFAULTS.deviceNameMaxChars - ` ${n}`.length).trimEnd()} ${n}`;
+    for (let n = 2; taken.has(free.toLowerCase()); n++) free = `${name.slice(0, DEFAULTS.deviceNameMaxChars - ` ${n}`.length).trimEnd()} ${n}`;
     return free;
   }
 
@@ -190,9 +191,14 @@ export class Devices {
     return this.active().find((d) => d.kind === "laptop" && d.primary) ?? this.active().find((d) => d.kind === "laptop") ?? null;
   }
 
+  /** Every server that is there, the oldest first. */
+  servers(): StoredDevice[] {
+    return this.active().filter((d) => d.kind === "machine");
+  }
+
   /** The oldest server that ever connected (modes.md §8): a copy whose enrollment answer was lost leaves one that never does. */
   machine(): StoredDevice | null {
-    const servers = this.active().filter((d) => d.kind === "machine");
+    const servers = this.servers();
     return servers.find((d) => d.lastSeenAt !== null) ?? servers[0] ?? null;
   }
 

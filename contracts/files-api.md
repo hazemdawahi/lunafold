@@ -206,10 +206,10 @@ that the route always answers with is no answer either.
 | `parent_not_dir` | 409 | no | an ancestor of the path is a file or symlink, also with `autoParents` (state.md §5.4) | `{path, blockingPath}` |
 | `not_git_authority` | 409 | no | change to `.git/` refs, `HEAD`, `index` or `packed-refs` by a device that is not the worktree's git authority (state.md §11) | `{path, authorityDeviceId}` |
 | `input_closed` | 409 | no | the permission or elicitation was closed by a lease change (modes.md §7) | `{requestId}` |
-| `already_exists` | 409 | no | target exists (space `davName`, MKCOL), or the router has a server and takes no new one (§12) | `{path?}`; `{name}`: the server that is there |
+| `already_exists` | 409 | no | target exists (space `davName`, MKCOL), or another device has this name (§12) | `{path?}`; `{name}`: the name that is taken |
 | `already_bootstrapped` | 409 | no | `POST /v1/bootstrap` after success | — |
 | `already_resolved` | 409 | no | permission/elicitation/guard, or a new server's word, already answered | `{resolvedBy?}`; for a permission or an elicitation `{same: bool}`, whether the answer that counted is the one of this request (§10.8) |
-| `invalid_state` | 409 | no | action not allowed in the current state | `{state}` |
+| `invalid_state` | 409 | no | action not allowed in the current state | `{state}`; with `too_many` also `{limit}` (§12) |
 | `open_in_terminal` | 409 | no | session attached to an unwrapped (or non-injecting) terminal | `{deviceId}` |
 | `folder_moved` | 409 | no | the session's folder was renamed or moved, so its agent would start in an empty folder (state.md §17.4) | `{projectId, from, to}`: the session's project, and the former and present root of the folder that moved, which is the project's or that of a folder in it |
 | `queue_full` | 409 | no | `promptQueueMax` reached | `{limit}` |
@@ -274,7 +274,8 @@ sync, state.md §13.5; details `{count, bytes, reasons, paths}`), `duplicate_ins
 `free_plan_quota`, `bic_blocked`, `multiple_credentials`, `mirror_unavailable`, `tool_install_failed`,
 `machine_setup_failed`, `trees_not_persistent` (a Fly machine could not mount its trees from the volume, so its next
 start copies them again, machine.md §1.3; details `{reason}`), `machine_setup_slow` (router: a runner's set-up took
-longer than `machineSetupTimeoutMs`, so the machine was called ready before it ended, modes.md §8), `lease_lost_edits`
+longer than `machineSetupTimeoutMs`, so the machine was called ready before it ended, modes.md §8;
+for an own machine details `{deviceId, name}`, and one warning for each), `lease_lost_edits`
 (what a reply still wrote after an involuntary lease loss became conflict copies, state.md §8.2; details `{spaceId, cwd,
 paths}`), `delete_kept` (a delete made on a device did not remove everything: entries that another writer added or
 changed, or that the device does not sync, were kept and the folder is back, state.md §4.1; the message names the path,
@@ -285,7 +286,8 @@ disk) or `changed` (the deleted entry itself changed on another device and is ba
 for one answer of the router, the 20th naming the rest of that answer with their `count`)), `conflict_branch` (two
 devices moved one git branch, and the losing commits are on a branch beside it, or another ref was kept under
 `refs/lunafold/conflicts/`, state.md §12; the message names both, details `{path, conflictRef}` with the full name of
-the kept ref; or a session transcript diverged into a conflict branch, handoff.md §11), `agent_auth_failed`,
+the kept ref; or another device took the branch of a linked worktree, which goes on as `conflictRef`: then also
+`worktree`, its name, D-1071; or a session transcript diverged into a conflict branch, handoff.md §11), `agent_auth_failed`,
 `protected_change_pending` (a protected-path change waits for review on a laptop, state.md §10.4),
 `project_file_contains_secret` (`.mcp.json`, `.git/config` or a similar project file holds a credential, state.md §10.3;
 names only, the file still syncs), `security_event` (router: a passkey, app password, admin token or device token was
@@ -305,9 +307,10 @@ the key paths or lines, never a value, and the folder of the kept files in token
 written on the device, state.md §8.1; details `{path, rule}`: `rule` says why, such as `name_collision`, `kept_local`,
 `disk_refused`, `no_permission`, `blob_missing`, `git_locked`, `write_failed`, `not_syncable`, `big_files_closed` (a big
 file ended there, and the records that say whether this device has it do not open, data-moves.md §4.5), `refused_folder` (the
-linked folder itself was refused, so nothing of it syncs: without a path, and `lunafold doctor` says why there), on Windows `in_use`,
-`symlink_unsupported` or a `windows_…` name rule (state.md §8.1), or the path rule an invalid remote path breaks, and is
-absent for a path under a symlink; one warning per space has rule `disk_full`, the first path that waits for room and
+linked folder itself was refused, so nothing of it syncs: without a path, and `lunafold doctor` says why there), `in_use`
+(a program has the file open: on Windows any file, on every system a SQLite database, then with `database: true`,
+state.md §8.3), on Windows `symlink_unsupported` or a `windows_…` name rule (state.md §8.1), or the path rule an invalid
+remote path breaks, and is absent for a path under a symlink; one warning per space has rule `disk_full`, the first path that waits for room and
 `count`, the number of versions that wait, D-320), `gitdir_outside_space` (a `.git` file points outside the space,
 state.md §12), `auth_failures_high` (router: failed authentications above `authFailuresWarnPerWindow`),
 `app_password_exposed` (an app password was sent over plain HTTP and revoked, webdav.md §2), `storage_over_budget`
@@ -1063,14 +1066,14 @@ when it opens.
 |---|---|---|
 | `GET /v1/devices` | — | `{ "devices": [Device] }`, revoked devices included (`revokedAt` set) |
 | `POST /v1/devices` | `{ "kind", "name" }` | `201 { "device": Device, "token": "lfd_…" }` (token shown once); `409 already_exists` for `kind: "machine"` while an unrevoked machine device exists (re-token it with `rotate-token` instead) |
-| `PATCH /v1/devices/{id}` | `{ "name"? }` | `200 Device`; `409 already_exists` when another device has this name, in upper or lower case: a command such as `lunafold values allow` goes by it |
+| `PATCH /v1/devices/{id}` | `{ "name"? }` | `200 Device`; `409 already_exists {name}` when another device has this name, in upper or lower case (D-618): a command such as `lunafold values allow` goes by it |
 | `DELETE /v1/devices/{id}` | — | `204`; tokens revoked (from then on they answer `401 unauthorized {reason: "revoked"}`), socket closed `4401`, its leases cleared (`lease.lost {device_revoked}` is not deliverable; the next grant fences it, and waits until the lease's time ran out, modes.md §5.6), its start key forgotten (power.md §8.2), a stop or start that runs for it ended without another order (power.md §11.1), its sealed copies and the yeses that name only it deleted (values.md §3.4), the codes for a new server that it made ended, and the add that it came with too (auth.md §3.1) |
 | `POST /v1/devices/{id}/rotate-token` | — | `200 { "token" }`: a pending new token. The old token stays valid until the new one is first used, at most `tokenRotationOverlapMs`; a second rotation before that replaces the pending token. Callers: the device itself (the runner rotates its own token, auth.md §11), or an admin token for a machine device (setup's recovery, which then writes the Fly secret `LUNAFOLD_MACHINE_TOKEN`, auth.md §6); never a web session (SEC-3). Router adds status warning `security_event`. |
-| `POST /v1/enrollment-codes` | `{ "kind": "machine", "name" }`. For a new server (auth.md §3.1) `{ "kind": "machine", "for": "new", "via": "ssh", "name", "address" }` from a computer, or `{ "kind": "machine", "for": "new", "via": "line", "name"? }` from the web app | `201 { "code": "lfe_…", "expiresAt" }`. For a new server also `"addId"`, and for a line `"command"`: the whole line to paste (machine.md §6.6), shown this once. `409 already_exists {name}` while the router has a server; `409 invalid_state {state: "other_provider"}` where a provider runs its machine; `409 invalid_state {state: "no_line"}` for a line while §14.1's `connects` has no `line` |
-| `POST /v1/enroll` | `{ "code", "appVersion" (≤ 64 chars), "os": "darwin"\|"linux", "arch": "arm64"\|"amd64", "claim"?, "hostname"? }` (the last two: auth.md §3.1; a router from before ignores them) | `201 { "deploymentId", "device": Device, "token" }`; for a line `202 { "waiting": true, "word", "retryAfterMs", "expiresAt" }` until the owner has answered; a code for a new server while the router has another → `409 already_exists {name}`, and where a provider runs its machine `409 invalid_state {state: "other_provider"}`; a string that is not a valid code → `401 code_invalid`; a `code` that is not a string or another invalid field → `422 invalid_request`. A machine code while an unrevoked machine device exists re-tokens that device, revokes its other tokens, forgets its start key (power.md §8.2) and its last report (`hardware`, `diskFreeBytes`, `gpu`, its warnings) and closes its open connection with `4401` (one machine device per deployment): the computer that enrolls takes its place, and the one that had it stops for good (modes.md §5.5). Only a code of `device.copied` (auth.md §3, D-403) makes another machine device and leaves the first one as it is |
-| `POST /v1/enroll/check` | `{ "code" }`, one for a new server | `204`: a server that came with it now would get in, or its word. Asking changes nothing. Else as at `POST /v1/enroll`: `401 code_invalid`, `409 already_exists {name}`, `422 invalid_request` |
-| `POST /v1/adds/{id}/answer` | `{ "yes": bool }` (web; a yes: step-up) | `204`; `409 invalid_state {state}` while no server asks; `409 already_resolved`; `410 expired` once the code has ended; a yes while the router has a server → `409 already_exists {name}`; `404 not_found` |
-| `POST /v1/adds/{id}/stopped` | — (the computer that adds the server) | `204`: the add is `stopped` until its server asks again; `404 not_found`, also for an add of another computer |
+| `POST /v1/enrollment-codes` | `{ "kind": "machine", "name", "deviceId"? }`, where `deviceId` is the server that gets a new token (auth.md §3, D-615). For a new server (auth.md §3.1) `{ "kind": "machine", "for": "new", "via": "ssh", "name", "address" }` from a computer, or `{ "kind": "machine", "for": "new", "via": "line", "name"? }` from the web app | `201 { "code": "lfe_…", "expiresAt", "deviceId"? }`, where `deviceId` is the server that an admin's code is for; absent for a code that makes a new one. For a new server also `"addId"`, and for a line `"command"`: the whole line to paste (machine.md §6.6), shown this once. `422 invalid_request {field: "deviceId", reason}`: `required` without one while the router has several servers, `unknown` for an id that is no server that is there. For a new server `409 invalid_state`: `{state: "too_many", limit}` while the router has `machinesMax` servers, `{state: "other_provider"}` where a provider runs its machine, `{state: "no_line"}` for a line while §14.1's `connects` has no `line` |
+| `POST /v1/enroll` | `{ "code", "appVersion" (≤ 64 chars), "os": "darwin"\|"linux", "arch": "arm64"\|"amd64", "claim"?, "hostname"? }` (the last two: auth.md §3.1; a router from before ignores them) | `201 { "deploymentId", "device": Device, "token" }`; for a line `202 { "waiting": true, "word", "retryAfterMs", "expiresAt" }` until the owner has answered; a code that makes a new server, but for one of `device.copied`, while the router has `machinesMax` → `409 invalid_state {state: "too_many", limit}`, which leaves the code good, and one of §3.1 where a provider runs its machine `409 invalid_state {state: "other_provider"}`; a string that is not a valid code → `401 code_invalid`; a `code` that is not a string or another invalid field → `422 invalid_request`. An admin's code that was made for a server re-tokens that device and no other, or answers `401 code_invalid` when it was removed since. It revokes its other tokens, forgets its start key (power.md §8.2) and its last report (`hardware`, `diskFreeBytes`, `gpu`, its warnings) and closes its open connection with `4401`: the computer that enrolls takes its place, and the one that had it stops for good (modes.md §5.5). An admin's code that was made for none, a code for a new server and one of `device.copied` (auth.md §3, D-403) make another machine device and leave every other one as it is |
+| `POST /v1/enroll/check` | `{ "code" }`, one for a new server | `204`: a server that came with it now would get in, or its word. Asking changes nothing. Else as at `POST /v1/enroll`: `401 code_invalid`, `409 invalid_state {state: "too_many", limit}`, `422 invalid_request` |
+| `POST /v1/adds/{id}/answer` | `{ "yes": bool }` (web; a yes: step-up) | `204`; `409 invalid_state {state}` while no server asks; `409 already_resolved`; `410 expired` once the code has ended; a yes while the router has `machinesMax` servers → `409 invalid_state {state: "too_many", limit}`, and the server goes on asking; `404 not_found` |
+| `POST /v1/adds/{id}/stopped` | — (the computer that adds the server) | `204`: the add is `stopped` until its server asks again, or leaves the list when another computer was quicker with that server (auth.md §3.1); `404 not_found`, also for an add of another computer |
 | `DELETE /v1/adds/{id}` | — | `204`: the add leaves the list and its code ends; a server that was let in stays among the devices; `404 not_found` |
 | `POST /v1/join-doors` | `{}` (web with step-up; auth.md §4.7) | `201 { "code": "ABCD-EFGH", "command": "npx lunafold join <host>/ABCD-EFGH", "expiresAt" }`; an open door before it ends; `409 invalid_state {state: "no_passkey"}` |
 | `POST /v1/join-requests` | `{ "name", "os", "arch", "appVersion", "claimSha256", "numberSha256", "sealKey"?: string, "roomBytes"?: int }` and one of `"door"` and `"accountProof"`; `name` in letters, digits, `-` and `_`; `os` `windows` too, which a router from before D-863 refuses (`422 invalid_request {field: "os"}`) | `201 { "requestId": "jrq_…", "host", "expiresAt" }`, again for the same body while the request asks; `401 code_invalid` for every door and proof that is not good; then `429 rate_limited` while `joinRequestsOpenMax` are open, `409 invalid_state` with `{state: "no_passkey"}` or `{state: "disk_too_small"}` |
@@ -1086,14 +1089,15 @@ On a computer, `lunafold machines [--json]` (A3, D-613) lists them with the lapt
 and `GET /v1/sessions`. One line for each device that is not removed (without a server set up, not for a machine that
 never connected), the main computer first, then the other computers by name, then the machines by age: its name, its
 state in the web app's words (`Online`, `Starting`, `Stopping`, `Off`, `Asleep`, `Offline`, `Did not start`), its CPUs,
-its memory, its graphics card or else `Xcode`, with one word where its setup is not `ready` (`setting up`, `restarting`,
-`needs a restart`, `not usable`, `off`), its free disk, how many sessions run or ask there, one that moves when its
-reply ends (`moveAtTurnEnd`) included, and `this computer`. What is not known is a gap, and so is no session. Memory has
-the size it is sold with, as in the web app: 62.7 GB are `64 GB`. Of several graphics cards the one with the most memory
-is named, with the number of its like: `2 × H100`. A terminal that is too narrow loses the free disk first, then the
-CPUs, then `this computer`, and then the ends of long names. `--json` prints `{ "machines": [ { "deviceId", "name",
-"kind", "state": "online"|"starting"|"stopping"|"off"|"asleep"|"offline"|"failed", "thisComputer": bool, "sessions":
-int, "hardware"?: Hardware, "diskFreeBytes"?: int, "gpu"?: GpuReport } ] }` in the same order.
+its memory, its graphics card by its short name (stream.md §7.6) or else `Xcode`, with one word where its setup is not
+`ready` (`setting up`, `restarting`, `needs a restart`, `not usable`, `off`), its free disk, how many sessions run or
+ask there, one that moves when its reply ends (`moveAtTurnEnd`) included, and `this computer`. What is not known is a
+gap, and so is no session. Memory has the size it is sold with, as in the web app: 62.7 GB are `64 GB`. Of several
+graphics cards the one with the most memory is named, with the number of its like, which have the same name and memory:
+`2 × H100`. A terminal that is too narrow loses the free disk first, then the CPUs, then `this computer`, and then the
+ends of long names. `--json` prints `{ "machines": [ { "deviceId", "name", "kind", "state":
+"online"|"starting"|"stopping"|"off"|"asleep"|"offline"|"failed", "thisComputer": bool, "sessions": int, "hardware"?:
+Hardware, "diskFreeBytes"?: int, "gpu"?: GpuReport } ] }` in the same order.
 
 ### 12.1 Agents (D-734, D-736)
 
@@ -1155,11 +1159,11 @@ router keeps nothing about a machine in it that a reader could take for a yes: a
 
 | Route | Request | Response |
 |---|---|---|
-| `GET /v1/machine` | — | `MachineStatus` |
+| `GET /v1/machine` | — | `MachineStatus`; with several own machines the one that `machine` of §14.1 is |
 | `GET /v1/machine/sizes` | — | `{ "sizes": [SizeOption], "current": string }` |
-| `POST /v1/machine/start` | `{}` | `202 MachineStatus`; `409 machine_always_on`, `409 machine_not_configured`; for an own machine as `POST /v1/machines/{id}/start` |
-| `POST /v1/machine/stop` | `{ "force"?: bool }` | `202 MachineStatus` (drains first; its sessions wait there until a person starts it or moves them, modes.md §8); `409 machine_busy` when turns run and not `force`; for an own machine as `POST /v1/machines/{id}/stop`, where `force` counts as `now` and `endPrograms` |
-| `POST /v1/machines/{id}/stop`, `/start`, `/restart`, `/start-key` | power.md §14 | `202 MachineStatus` and the refusals of power.md §14; `404 not_found` for an id that is not the machine of modes.md §8 |
+| `POST /v1/machine/start` | `{}` | `202 MachineStatus`; `409 machine_always_on`, `409 machine_not_configured`; for an own machine as `POST /v1/machines/{id}/start`, and `409 invalid_state {state: "several"}` while there are more (power.md §14) |
+| `POST /v1/machine/stop` | `{ "force"?: bool }` | `202 MachineStatus` (drains first; its sessions wait there until a person starts it or moves them, modes.md §8); `409 machine_busy` when turns run and not `force`; for an own machine as `POST /v1/machines/{id}/stop`, where `force` counts as `now` and `endPrograms`, and `409 invalid_state {state: "several"}` while there are more |
+| `POST /v1/machines/{id}/stop`, `/start`, `/restart`, `/start-key` | power.md §14 | `202 MachineStatus` and the refusals of power.md §14; `404 not_found` for an id that is no own machine that is there |
 | `POST /v1/machine/resize` | `{ "size": string, "force"?: bool }` | `202 MachineStatus`; `409 machine_busy`; `422 invalid_request` (unknown or unavailable size); `501 not_supported` (own machine) |
 
 On a computer, `lunafold stop <server> [--now] [--yes]` and `lunafold start [name]` (A3, D-761) stop and start an own
@@ -1251,7 +1255,8 @@ sessions that it holds, and never one without a session.
 ### 14.1 DeploymentStatus
 
 `GET /v1/status` → `{ "deploymentId", "routerVersion", "protocol": 1, "serverTime", "mode", "settings": Settings,
-"caps": Caps (config.md §8), "devices": [Device], "machine": MachineStatus, "spaces": [Space], "sync": { "namespaces":
+"caps": Caps (config.md §8), "devices": [Device], "machine": MachineStatus,
+"machines"?: [MachineStatus], "spaces": [Space], "sync": { "namespaces":
 [ { "namespace", "headSeq", "trackedFiles", "totalBytes" } ] }, "guards": [GuardConfirmation] (pending),
 "sessions": { "total", "running", "awaitingPermission", "paused", "error" }, "warnings": [Warning], "ownerYes"?: { "at":
 int, "modes": { <agent kind>: [mode id] }, "refusedBy"?: [deviceId] }, "passkeys"?: { "newest": { "name", "createdAt" } |
@@ -1259,6 +1264,15 @@ null }, "connects"?: [string], "adds"?: [ServerAdd], "joins"?: [JoinRequest], "p
 an older router), "agentSessions"?: true, "jobs"?: [JobView] }`. Pushed to viewers as `status.changed`.
 `ownerYes` is there while the owner's yes stands (auth.md §4.5); `refusedBy` names the devices that answered
 `mode_not_allowed` to one of its modes since it was given and took none after: there the two modes are not on.
+
+`machines` has one `MachineStatus` for each own machine that is not removed, in the order in which they came in, each
+with its `deviceId`, its own state, `settingUp` and `power` (D-614). Absent while there is none, and where a provider
+runs the machine (`fly`, `local`). `machine` stays: it is the oldest of them that has said `hello`, or the oldest of all
+when none has. So a reader finds a machine by its `deviceId`, takes `machines` where it is there, and `machine` where it
+is not. A machine that has not said `hello` yet is `offline`.
+
+The token of a machine device gets neither `machines` nor `adds`: a machine needs to know nothing about the other ones,
+and an add holds an address for SSH and the word that the owner compares.
 
 `passkeys` says whether somebody can sign in with a passkey: `newest` is null while there is none, else the name and the
 time of the one made last (auth.md §3, D-643). Absent: a router from before, which says nothing about it. The name is
@@ -1301,8 +1315,8 @@ against `storageBudgetBytes`.
 What a person can connect next (all are absent from a router older than D-633):
 
 - `connects` says what the router takes on now: `computer` while it has a passkey, which lets a new computer in (auth.md
-  §4.7); `server` while it has no server (one that was let in and never said `hello` counts as in auth.md §3.1), and
-  beside it `line` while it can offer the line to paste, which needs `LUNAFOLD_INSTALL_SHA256` and
+  §4.7); `server` while it has fewer than `machinesMax` servers (one that was let in and never said `hello` counts as in
+  auth.md §3.1), and beside it `line` while it can offer the line to paste, which needs `LUNAFOLD_INSTALL_SHA256` and
   `LUNAFOLD_MACHINE_IMAGE` (config.md §4) and a release version. A router whose machine a provider runs (`fly`, `local`)
   takes no server. An empty list: nothing. No list: a router from before. A reader skips a word that it does not know.
 - `adds`, the newest first, are the new servers that are not there yet: `ServerAdd` = `{ "addId", "via":

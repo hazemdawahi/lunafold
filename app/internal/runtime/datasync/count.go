@@ -41,15 +41,94 @@ func (l *Loop) at(m *move, call func() error) error {
 	if err == nil {
 		return nil
 	}
+	if !m.takes {
+		err = l.cannotGive(m, err)
+	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	switch code := contract.CodeOf(err); {
 	case slices.Contains(final, code) || code == contract.CodeInvalidRequest:
+		l.refuses(m.set, err)
 		l.word(m, contract.DataFailed, code)
 	case code == contract.CodeUnavailable: // a folder that no look has seen yet
 		l.lookBy(m.set.SpaceID, 0)
 	}
 	return err
+}
+
+// cannotGive is what a version that this device gives met. On a Windows PC it can be a command that began: then the transfer goes on
+// later, and the router hears at once that something works there. And no look says that a file is another one by now while none
+// goes there, so the router hears it from here.
+func (l *Loop) cannotGive(m *move, err error) error {
+	code := contract.CodeOf(err)
+	if l.o.Runs == nil || code != contract.CodeConflict && code != contract.CodeLocked {
+		return err
+	}
+	runs := l.o.Runs(m.set.SpaceID, m.set.Path)
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if k := (key{m.set.SpaceID, m.set.Path}); runs {
+		l.stale = true
+		err = contract.NewError(contract.CodeLocked, "a command runs in the project")
+	} else if code == contract.CodeConflict && l.torn[k] != m.set.Version {
+		l.torn[k] = m.set.Version
+		l.drops = append(l.drops, contract.DataChange{SpaceID: k.spaceID, Path: k.path, Kind: m.set.Kind, Op: contract.DataDrop, Base: m.set.Version})
+	}
+	l.tell()
+	return err
+}
+
+// isTorn reports whether this device has only a part of the version of s any more, as cannotGive found.
+func (l *Loop) isTorn(s contract.DataSet) bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.torn[key{s.SpaceID, s.Path}] == s.Version // which is never 0 here
+}
+
+// refusal is a file that this device could not keep, of the data set at key.
+type refusal struct {
+	key
+	name string // of the file, or the link that stands where one of its folders has to be
+	link bool
+}
+
+// refuses remembers it when that is what err says. l.mu is held.
+func (l *Loop) refuses(set contract.DataSet, err error) {
+	names := []contract.ErrorCode{contract.CodeInvalidPath, contract.CodeCaseConflict, contract.CodeNeverSyncedPath, contract.CodeProtectedPath, contract.CodeParentNotDir}
+	if !slices.Contains(names, contract.CodeOf(err)) {
+		return
+	}
+	r := refusal{key: key{set.SpaceID, set.Path}}
+	var e *contract.Error
+	if errors.As(err, &e) {
+		if r.name, r.link = e.Details["blockingPath"].(string); !r.link {
+			r.name, _ = e.Details["path"].(string)
+		}
+	}
+	if r.name == "" && set.Kind == contract.DataFileSet {
+		r.name = set.Path
+	}
+	l.keeps(r.key)
+	if r.name != "" {
+		l.refusals = append(l.refusals, r)
+	}
+}
+
+// keeps forgets what was refused of a data set. l.mu is held.
+func (l *Loop) keeps(k key) {
+	l.refusals = slices.DeleteFunc(l.refusals, func(r refusal) bool { return r.key == k })
+}
+
+// refused is Device.Refused.
+func (l *Loop) refused(spaceID, path string) (name string, link bool) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	for _, r := range slices.Backward(l.refusals) {
+		if r.spaceID == spaceID && isUnder(r.path, path) {
+			return r.name, r.link
+		}
+	}
+	return "", false
 }
 
 // works notes that a call of the store begins (1) or ends (-1).
@@ -92,8 +171,11 @@ func (s served) Source(ctx context.Context, t contract.DataTransfer) (contract.D
 	}
 	var src contract.DataSource
 	if err := s.l.at(m, func() (err error) { src, err = s.l.o.Store.Source(ctx, t); return err }); err != nil {
-		if contract.IsCode(err, contract.CodeNotFound) {
-			s.l.lookIn(t.Set.SpaceID, 0) // the router thinks that it is here
+		if contract.IsCode(err, contract.CodeNotFound) { // the router thinks that it is here
+			s.l.mu.Lock()
+			s.l.holds[t.Set.SpaceID] = true
+			s.l.lookBy(t.Set.SpaceID, 0)
+			s.l.mu.Unlock()
 		}
 		return nil, err
 	}

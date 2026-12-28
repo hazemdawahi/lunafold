@@ -66,15 +66,14 @@ export function lunafoldCli(exec: Exec): LunafoldCli {
       if (r.code !== 0) throw new SetupError("hooks_failed", `lunafold hooks uninstall failed (exit ${r.code}).\n${tail(r)}`);
       return linesOf(r.stderr);
     },
-    async machineStatus(bin) {
-      // Bounded like setup's own requests: setup waits for the machine in a loop that must end (D-339).
-      const r = await exec.run(bin, ["machine", "status", "--json"], { timeoutMs: DEFAULTS.setupHttpTimeoutMs });
-      if (r.code !== 0 || r.timedOut === true) return null;
+    async running(bin) {
       try {
-        const v: unknown = JSON.parse(r.stdout);
-        return typeof v === "object" && v !== null && typeof (v as { state?: unknown }).state === "string" ? (v as never) : null;
+        const r = await exec.run(bin, ["__running"], { timeoutMs: DEFAULTS.setupHttpTimeoutMs, reads: true });
+        const { jobs } = asObject(JSON.parse(r.code === 0 && r.timedOut !== true ? r.stdout : "{}"));
+        const all = Array.isArray(jobs) ? (jobs.map(Object) as { id?: unknown; name?: unknown }[]) : [];
+        return all.flatMap(({ id, name }) => (typeof id === "string" && typeof name === "string" ? [{ id, name }] : []));
       } catch {
-        return null;
+        return []; // a program that is broken holds nothing up
       }
     },
     async agentLogin(bin, host, ifNeeded) {
@@ -87,7 +86,7 @@ export function lunafoldCli(exec: Exec): LunafoldCli {
     },
     atHome: (bin, ip, gateway) => atHome(exec.run, bin, ip, gateway),
     openDataWay: (bin, script, server) => openDataWay(exec.run, bin, script, server),
-    closeDataWays: (bin, script, server) => closeDataWays(exec.run, bin, script, server),
+    closeDataWays: (bin, script, servers) => closeDataWays(exec.run, bin, script, servers),
   };
 }
 

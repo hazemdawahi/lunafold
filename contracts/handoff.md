@@ -65,7 +65,8 @@ most half the budget; H sends R6 no later than at the flush deadline, but not be
 first `pendingPathsMax`, sorted, of: the paths that the cut reply came with (when H got it from another holder), the cut
 turn's touched paths not yet committed (only when no flush worked) and `Syncer.PendingPaths(space)` (the flush's
 conflict copies, lock-blocked and unsent paths, and what waits for room: state.md §2.5). A file that a program on a
-Windows PC keeps from being read is unsent too, and with it what waits for it (D-424). With conflict copies, lock-blocked
+Windows PC keeps from being read is unsent too, and with it what waits for it (D-424); on every system so is a database
+that a program has open (state.md §8.3). With conflict copies, lock-blocked
 paths and what waits for room alone, `spaceComplete` is absent; so it is with a file of which another device's version
 could not be written here (rule `in_use`). When the file sync is busy for longer than `unsentNamesWaitMs`, the names that
 the watcher told and those that its last round left stand for the unsent paths; one that an ignore file leaves out can be

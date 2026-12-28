@@ -1,11 +1,12 @@
-//go:build darwin || linux
-
 package daemon
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"io"
 	"io/fs"
 	"net/http"
@@ -24,6 +25,7 @@ import (
 	"github.com/hazemdawahi/lunafold/app/internal/contract/fakes"
 	jobkeeper "github.com/hazemdawahi/lunafold/app/internal/jobs/keeper"
 	"github.com/hazemdawahi/lunafold/app/internal/jobs/store"
+	"github.com/hazemdawahi/lunafold/app/internal/ownfile"
 	"github.com/hazemdawahi/lunafold/app/internal/proc"
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/config"
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/control"
@@ -39,31 +41,30 @@ const startsEnv = "LUNAFOLD_DAEMON_TEST_STARTS"
 // startsProgram is the daemon and the keeper of the tests below: this test's own program under their names.
 func startsProgram() bool {
 	if filepath.Base(os.Args[0]) == contract.JobShellName {
+		if home := os.Getenv(slowEnv); home != "" {
+			beginLate(home)
+		}
 		os.Exit(jobkeeper.Main(os.Args[1:]))
 	}
 	home := os.Getenv(startsEnv)
 	if home == "" {
 		return false
 	}
-	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM)
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM) // on Windows the control socket stops it
 	defer stop()
 	secrets := fakes.NewSecrets()
 	_ = secrets.Set(ctx, contract.KeychainDeviceToken, testToken)
 	o := testOptions(config.PathsIn(filepath.Join(home, ".lunafold")), home, secrets, toldSyncer{fakes.NewSyncer(), home}, fakes.NewAdapter())
-	o.Env = []string{"HOME=" + home, "SHELL=" + filepath.Join(home, "shell"), "PATH=/usr/bin:/bin"}
+	o.Env = daemonEnv(home)
 	o.Clock, o.Logger = ahead{contract.SystemClock, home}, nil
 	o.commands = func(d *Daemon) (starts.Host, startOptions) {
 		dir := filepath.Join(o.Paths.Root, "jobs")
 		return starts.Host{Dir: dir, Store: store.New(dir, store.Options{}), Changed: func() {}, Running: func(changed func(int)) { changed(0) },
 			Shell: func(ctx context.Context, stdin io.Reader, args ...string) *exec.Cmd {
-				self, _ := os.Executable()
-				cmd := exec.CommandContext(ctx, self, args...)
-				cmd.Args[0] = contract.JobShellName
+				cmd := d.jobCall(ctx, stdin, args...)
 				if number(home, "slow") > 0 { // a computer on which a new program needs its time to begin
-					cmd = exec.CommandContext(ctx, "/bin/sh", append([]string{"-c", slowly, "sh"}, args...)...)
+					cmd.Env = append(cmd.Env, slowEnv+"="+home)
 				}
-				cmd.Stdin, cmd.Env = stdin, o.Env
-				cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 				return cmd
 			}}, startOptions{Apart: func(context.Context) bool { return number(home, "apart") > 0 }}
 	}
@@ -74,8 +75,32 @@ func startsProgram() bool {
 	return true
 }
 
-// slowly is lunafold-sh that begins when the test takes slow away. It says when it is there.
-const slowly = `printf 1 > "$HOME/called"; while [ -e "$HOME/slow" ]; do sleep 0.1; done; exec "$HOME/bin/` + contract.JobShellName + `" "$@"`
+// slowEnv makes lunafold-sh one that begins late, once the file slow says 0: its value is the home of the computer.
+const slowEnv = "LUNAFOLD_DAEMON_TEST_SLOW"
+
+// beginLate takes the input, which is gone with the daemon, says that it has it, and waits.
+func beginLate(home string) {
+	in, err := os.Create(filepath.Join(home, "input"))
+	if err == nil {
+		_, err = io.Copy(in, os.Stdin)
+	}
+	if err == nil {
+		_, err = in.Seek(0, io.SeekStart)
+	}
+	if err == nil {
+		err = os.WriteFile(filepath.Join(home, "called"), []byte("1"), 0o600)
+	}
+	for end := time.Now().Add(2 * time.Minute); err == nil && number(home, "slow") > 0; time.Sleep(100 * time.Millisecond) {
+		if time.Now().After(end) {
+			err = errors.New("the file slow never said 0")
+		}
+	}
+	if err != nil {
+		_, _ = os.Stderr.WriteString(err.Error() + "\n")
+		os.Exit(1)
+	}
+	os.Stdin = in
+}
 
 // number is what a test told a daemon in a file of its home, 0 without one.
 func number(home, name string) int64 {
@@ -126,7 +151,7 @@ const askerID = "dev_01jzx5k8q2w3e4r5t6y7v8b9n1"
 func newFar(t *testing.T) *far {
 	t.Helper()
 	e := newEnv(t)
-	f := &far{t: t, router: e.router, home: e.opts.Home, spaceID: e.spaceID, program: filepath.Join(e.opts.Home, "bin", "lunafold")}
+	f := &far{t: t, router: e.router, home: e.opts.Home, spaceID: e.spaceID, program: filepath.Join(e.opts.Home, "bin", "lunafold"+exeEnd)}
 	e.router.Handle("GET /v1/devices", func(w http.ResponseWriter, _ *http.Request) {
 		_, _ = io.WriteString(w, `{"devices":[{"deviceId":"`+askerID+`","name":"MacBook Air","kind":"laptop"}]}`)
 	})
@@ -136,7 +161,11 @@ func newFar(t *testing.T) *far {
 	f.write("work/shop/.git/HEAD", "ref: refs/heads/main\n")
 	f.install()
 	t.Cleanup(func() {
-		f.stop(syscall.SIGKILL)
+		seen := ""
+		if t.Failed() {
+			seen = f.seen()
+		}
+		f.kill()
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
 		if jobs, err := f.store().List(ctx); err == nil && len(jobs) > 0 {
@@ -149,9 +178,34 @@ func newFar(t *testing.T) *far {
 				b, _ := os.ReadFile(filepath.Join(f.home, name))
 				t.Logf("%s:\n%s", name, b[max(0, len(b)-4000):])
 			}
+			t.Logf("when it failed:\n%s", cmp.Or(seen, f.seen())) // last, since a long output loses its beginning
 		}
 	})
 	return f
+}
+
+// seen are the files of the jobs, and the notes of the starts, which have the reason of an end.
+func (f *far) seen() string {
+	var out strings.Builder
+	for _, dir := range []string{"jobs", "state/starts"} {
+		err := filepath.WalkDir(filepath.Join(f.home, ".lunafold", filepath.FromSlash(dir)), func(path string, e fs.DirEntry, err error) error {
+			if err != nil || e.IsDir() {
+				return err
+			}
+			name, _ := filepath.Rel(f.home, path)
+			fmt.Fprint(&out, name)
+			if filepath.Ext(name) == ".json" {
+				b, err := os.ReadFile(path)
+				fmt.Fprintf(&out, ": %s %v", bytes.TrimSpace(b), err)
+			}
+			fmt.Fprintln(&out)
+			return nil
+		})
+		if err != nil {
+			fmt.Fprintln(&out, err)
+		}
+	}
+	return out.String()
 }
 
 func (f *far) store() *store.Store {
@@ -167,7 +221,7 @@ func (f *far) write(name, text string) {
 	if err := proc.WriteProgram(func() error { return os.WriteFile(file+".new", []byte(text), 0o755) }); err != nil {
 		f.t.Fatal(err)
 	}
-	if err := os.Rename(file+".new", file); err != nil { // nobody reads half of it
+	if err := ownfile.Replace(file+".new", file); err != nil { // nobody reads half of it, and Windows waits for who reads it
 		f.t.Fatal(err)
 	}
 }
@@ -183,7 +237,8 @@ func (f *far) install() {
 	if err != nil {
 		f.t.Fatal(err)
 	}
-	f.write("bin/lunafold", string(b))
+	_ = os.Rename(f.program, f.program+".old-"+strconv.Itoa(f.conns)) // Windows lets nobody write over a program that runs
+	f.write("bin/lunafold"+exeEnd, string(b))
 }
 
 func (f *far) run() {
@@ -194,7 +249,7 @@ func (f *far) run() {
 	}
 	defer out.Close()
 	f.daemon = exec.Command(f.program)
-	f.daemon.Env = append([]string{"HOME=" + f.home, "PATH=/usr/bin:/bin", startsEnv + "=" + f.home, control.TestHooksEnv + "=1"}, f.env...)
+	f.daemon.Env = append(append(daemonEnv(f.home), startsEnv+"="+f.home, control.TestHooksEnv+"=1"), f.env...)
 	f.daemon.Stdout, f.daemon.Stderr = out, out
 	if err := f.daemon.Start(); err != nil {
 		f.t.Fatal(err)
@@ -203,11 +258,21 @@ func (f *far) run() {
 	f.wait("the daemon connects", func() bool { return len(f.router.Welcomed()) >= f.conns })
 }
 
-func (f *far) stop(sig syscall.Signal) {
+// stop ends it as its owner does, and kill without a word.
+func (f *far) stop() {
+	f.t.Helper()
+	if err := askToStop(f); err != nil {
+		f.t.Fatal(err)
+	}
+	_ = f.daemon.Wait()
+	f.daemon = nil
+}
+
+func (f *far) kill() {
 	if f.daemon == nil {
 		return
 	}
-	_ = f.daemon.Process.Signal(sig)
+	_ = f.daemon.Process.Kill()
 	_ = f.daemon.Wait()
 	f.daemon = nil
 }
@@ -267,7 +332,7 @@ func (f *far) note(id, state string) (n startNote) {
 
 func (f *far) lines() string {
 	b, _ := os.ReadFile(filepath.Join(f.home, "work", "shop", "starts.log"))
-	return string(b)
+	return strings.ReplaceAll(string(b), "\r", "")
 }
 
 func (f *far) ids() (ids []string) {
@@ -281,19 +346,16 @@ func (f *far) ids() (ids []string) {
 	return ids
 }
 
-// longRun writes a line when it begins, and one when the test lets it end.
-const longRun = "echo began >> starts.log; while [ ! -e go ]; do sleep 0.1; done; echo over >> starts.log"
-
 // A start that waits and a command that runs outlive the end of the daemon and a new program in its place: one line, one id.
 func TestAStartOutlivesTheDaemon(t *testing.T) {
-	for _, sig := range []syscall.Signal{syscall.SIGTERM, syscall.SIGKILL} {
-		t.Run(sig.String(), func(t *testing.T) {
+	for name, end := range map[string]func(*far){"it is stopped": (*far).stop, "it is killed": (*far).kill} {
+		t.Run(name, func(t *testing.T) {
 			f := newFar(t)
 			f.run()
 			if r := f.ask(jobA, longRun); r.State != contract.JobStartWaits || r.Waits != "files" {
 				t.Fatalf("%+v", r)
 			}
-			f.stop(sig)
+			end(f)
 			f.install()
 			f.run()
 			if r := f.ask(jobA, longRun); r.State != contract.JobStartWaits || f.lines() != "" {
@@ -303,12 +365,19 @@ func TestAStartOutlivesTheDaemon(t *testing.T) {
 			f.wait("the command", func() bool { return f.lines() == "began\n" })
 			f.is(jobA, "started")
 
-			f.stop(sig)
+			end(f)
 			f.install()
-			asked := func() int64 { st, _ := os.Stat(filepath.Join(f.home, "asked")); return st.Size() }
+			asked := func() int64 {
+				if st, err := os.Stat(filepath.Join(f.home, "asked")); err == nil {
+					return st.Size()
+				}
+				return 0
+			}
 			before := asked()
 			f.run()
-			f.wait("the values of the shell that a running command can show", func() bool { return asked() > before })
+			if !onPC { // Windows gives the variables itself: there is no shell that could say that it was asked
+				f.wait("the values of the shell that a running command can show", func() bool { return asked() > before })
+			}
 			if r := f.ask(jobA, longRun); r.State != contract.JobStartRuns {
 				t.Fatalf("the same start again: %+v", r)
 			}
@@ -325,23 +394,17 @@ func TestAStartOutlivesTheDaemon(t *testing.T) {
 // the command begins after all: it runs once, and nobody hears any more that it ended.
 func TestACommandBeginsAfterItsDaemon(t *testing.T) {
 	f := newFar(t)
-	if err := os.Symlink("lunafold", filepath.Join(f.home, "bin", contract.JobShellName)); err != nil {
-		t.Fatal(err)
-	}
 	f.write("slow", "1")
 	f.write("applied", "5")
 	f.run()
 	f.ask(jobA, longRun)
 	f.wait("lunafold-sh", func() bool { return number(f.home, "called") > 0 })
-	time.Sleep(200 * time.Millisecond) // it has its input
-	f.stop(syscall.SIGKILL)
+	f.kill()
 	f.run()
 	if why, _ := f.is(jobA, "ended"); why != "unknown" || f.lines() != "" {
 		t.Fatalf("%q, %q", why, f.lines())
 	}
-	if err := os.Remove(filepath.Join(f.home, "slow")); err != nil {
-		t.Fatal(err)
-	}
+	f.write("slow", "0")
 	f.wait("the command", func() bool { return f.lines() == "began\n" })
 	if n := f.note(jobA, "started"); n != (startNote{State: "started"}) {
 		t.Errorf("the note keeps an end that never was: %+v", n)
@@ -406,7 +469,7 @@ func TestAStartThatEndsWithoutItsCommand(t *testing.T) {
 		{"a paused sync", func(f *far) { f.write("paused", "1") }, "files"},
 		{"a clock that is a day further", func(f *far) { f.write("ahead", "25") }, "files"},
 		{"the computer started anew", func(f *far) {
-			f.stop(syscall.SIGKILL)
+			f.kill()
 			f.env = []string{node.TestBootIDEnv + "=another"}
 			f.run()
 		}, "target"},
@@ -422,44 +485,11 @@ func TestAStartThatEndsWithoutItsCommand(t *testing.T) {
 			}
 			f.write("paused", "0")
 			f.write("applied", "5")
-			f.stop(syscall.SIGTERM)
+			f.stop()
 			f.run()
 			if r := f.ask(jobA, longRun); r.State != contract.JobStartRefused || r.Why != contract.JobStartOver || f.lines() != "" || len(f.ids()) != 0 {
 				t.Fatalf("%+v, %q, jobs %v", r, f.lines(), f.ids())
 			}
 		})
-	}
-}
-
-// The command has what the owner's shell exports, and no file of this computer does.
-func TestTheEnvironmentIsInNoFile(t *testing.T) {
-	const mark = "Zq7-marked-value-of-the-shell"
-	f := newFar(t)
-	secret := filepath.Join(t.TempDir(), "value") // outside of the home that is searched
-	if err := os.WriteFile(secret, []byte(mark), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	f.write("shell", "#!/bin/sh\nFROM_SHELL=$(cat '"+secret+"')\nexport FROM_SHELL\necho \"$FROM_SHELL\"\nexec /bin/sh -c \"$4\"\n")
-	f.write("applied", "5")
-	f.run()
-	f.ask(jobA, `echo "${#FROM_SHELL}" >> starts.log`)
-	f.wait("the command", func() bool { return f.lines() != "" })
-	f.is(jobA, "started")
-	f.stop(syscall.SIGTERM)
-	if want := strconv.Itoa(len(mark)) + "\n"; f.lines() != want {
-		t.Fatalf("the command did not have it: %q", f.lines())
-	}
-	files := 0
-	if err := filepath.WalkDir(f.home, func(path string, e fs.DirEntry, err error) error {
-		if err != nil || !e.Type().IsRegular() || path == f.program { // the program is this test, with the mark in it
-			return err
-		}
-		b, err := os.ReadFile(path)
-		if files++; bytes.Contains(b, []byte(mark)) {
-			t.Errorf("%s has it", path)
-		}
-		return err
-	}); err != nil || files < 5 {
-		t.Fatal(files, err)
 	}
 }

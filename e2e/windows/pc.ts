@@ -3,15 +3,16 @@
 // and nothing else. So the test's variables stand in the registry while it runs, and it runs only on a machine that is
 // thrown away. On a Mac or on Linux it is one more computer in a folder of the run, which proves the day itself.
 import { execFileSync, spawn, type ChildProcess } from "node:child_process";
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { cp } from "node:fs/promises";
 import { homedir } from "node:os";
-import { delimiter, join } from "node:path";
+import { delimiter, dirname, join } from "node:path";
 import { stripVTControlCharacters } from "node:util";
+import { expect } from "vitest";
 import { buildUnixProxy } from "../src/binaries.ts";
 import { runOnce } from "../src/instances.ts";
-import { NewComputer } from "../src/new-computer.ts";
-import { WINDOWS } from "../src/paths.ts";
+import { type JoinRun, NewComputer } from "../src/new-computer.ts";
+import { program, WINDOWS } from "../src/paths.ts";
 import { LAPTOP_NAME, type Stack } from "../src/stack.ts";
 import { writeStubPrograms } from "../src/stubs.ts";
 import { waitFor } from "../src/wait.ts";
@@ -129,6 +130,38 @@ export class Pc extends NewComputer {
     this.before = null;
   }
 
+  /** It joins with the line that the page shows, the phone lets it in, and its workspace is in `folder` of its home. */
+  async joins(s: Stack, folder: string): Promise<void> {
+    const line = await s.phone.addComputer();
+    // With the port, which a hub at Cloudflare has not.
+    const run = this.join(`${new URL(s.router.url).host}/${line.code}`);
+    const number = await run.number();
+    const asks = await waitFor("the phone shows the PC that asks", async () => (await s.phone.joins()).find((j) => j.state === "asks"), { timeoutMs: 30_000 });
+    expect([asks.name, asks.os]).toEqual([this.o.deviceName, WINDOWS ? "windows" : process.platform]);
+    await s.phone.letIn(asks.requestId, number);
+    const said = await run.ok();
+    expect(said).toContain(`This computer is ${this.o.deviceName} in Demo`);
+    this.spacePath = join(this.home, folder);
+    // The shells of Windows know no `~`, so a PC is told the whole path.
+    expect(said).toContain(`Your folder is ${WINDOWS ? this.spacePath : `~/${folder}`}.`);
+    await this.waitConnected();
+    // Windows starts it from the task when somebody is signed in, else the program starts itself (D-869).
+    expect(this.running().length, "its background program runs").toBeGreaterThan(0);
+  }
+
+  /** Windows starts nothing of Lunafold any more, and finds its programs in no folder. */
+  nothingStarts(): void {
+    if (!WINDOWS) return;
+    expect(this.userPath?.toLowerCase()).not.toContain("\\.lunafold\\bin");
+    expect([RUN_KEY, CHOSEN_KEY].map((key) => regValue(key, "Lunafold"))).toEqual([null, null]);
+    expect(this.task()).toBeNull();
+  }
+
+  /** The name of the task that starts its background program; null: there is none, or this is no PC. */
+  task(): string | null {
+    return WINDOWS ? (/Lunafold-[\w-]+/.exec(windowsSays("schtasks.exe", "/query", "/fo", "csv", "/nh"))?.[0] ?? null) : null;
+  }
+
   /** `lunafold <args>` in a terminal, in a folder of the workspace. */
   terminal(cwd: string, ...args: string[]): TerminalWindow {
     const w = new TerminalWindow(this.proxy, [this.lunafold, ...args], this.env(), cwd);
@@ -136,13 +169,13 @@ export class Pc extends NewComputer {
     return w;
   }
 
-  /** Its background programs that run now, the icon beside the clock too: their numbers. */
-  running(): number[] {
+  /** Its background programs that run now, the icon beside the clock too: their numbers. `what`: those with this in their line alone. */
+  running(what = / (daemon|tray)\b/): number[] {
     if (!WINDOWS) return this.daemon?.running === true && this.daemon.pid !== undefined ? [this.daemon.pid] : [];
     const ask = "Get-CimInstance Win32_Process -Filter \"Name='lunafold.exe' or Name='lunafoldw.exe'\" | ForEach-Object { \"$($_.ProcessId) $($_.ExecutablePath) $($_.CommandLine)\" }";
     const said = windowsSays("WindowsPowerShell\\v1.0\\powershell.exe", "-NoProfile", "-NonInteractive", "-Command", ask);
     // Not by the whole path: PowerShell answers in the PC's old code page, which has no letter for every user's name.
-    return said.split(/\r?\n/).filter((l) => l.toLowerCase().includes("\\.lunafold\\bin\\") && / (daemon|tray)\b/.test(l)).map((l) => Number(l.split(" ")[0]));
+    return said.split(/\r?\n/).filter((l) => l.toLowerCase().includes("\\.lunafold\\bin\\") && what.test(l)).map((l) => Number(l.split(" ")[0]));
   }
 
   /** The power goes: nothing of it (`pids`) runs any more, and nothing was told. */
@@ -182,9 +215,31 @@ export class Pc extends NewComputer {
     return WINDOWS ? (windowsSays("cmdkey.exe", "/list").match(/lunafold:\S+/g) ?? []) : [];
   }
 
+  /** Puts another file in the place of each program while they run, as setup does it for an update (setup/src/io/windows.ts, placeProgram). */
+  newPrograms(): void {
+    for (const name of WINDOWS ? ["lunafoldw", "lunafold"] : ["lunafold"]) {
+      const at = join(dirname(this.lunafold), program(name));
+      const [fresh, old] = [`${at}.new-${Date.now()}`, `${at}.old-${Date.now()}`];
+      // A program of Windows runs with a byte more behind it. One of a Mac does not, since it is signed: there only the file is new.
+      writeFileSync(fresh, WINDOWS ? Buffer.concat([readFileSync(at), Buffer.from([0])]) : readFileSync(at), { mode: 0o755 });
+      renameSync(at, old);
+      renameSync(fresh, at);
+      try {
+        rmSync(old);
+      } catch {
+        // It still runs, and stays until the next start (daemon/supervise.go).
+      }
+    }
+  }
+
   /** `npx lunafold uninstall <args>` on it. */
   uninstall(...args: string[]): Promise<string> {
-    return this.setup("uninstall", ...args).ok();
+    return this.uninstalls(...args).ok();
+  }
+
+  /** The same, for one that is refused. */
+  uninstalls(...args: string[]): JoinRun {
+    return this.setup("uninstall", ...args);
   }
 
   override async stop(): Promise<void> {

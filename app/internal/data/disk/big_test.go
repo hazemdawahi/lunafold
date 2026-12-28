@@ -1,5 +1,3 @@
-//go:build darwin || linux
-
 package disk
 
 import (
@@ -40,13 +38,14 @@ func (d *device) sparse(p string, size int64, pieces ...int64) contract.DataSet 
 // 40 GB with three real pieces take no more room here than there, nobody asks for the holes, and a cut after each piece and a
 // new process change nothing. With the real flushes.
 func TestFortyGigabytes(t *testing.T) {
+	notOnPC(t, "holes, so this would write all of it")
 	fast := flush
 	flush = flushDisk
 	defer func() { flush = fast }()
 	const size = 40 << 30
 	src := newDevice(t, "lap-a", laptop, 0)
 	set := src.sparse("train.bin", size, 0, 5000, 10239)
-	if st, err := lstat(src.abs("train.bin")); err != nil || st.Blocks*512 > 20*mib {
+	if st, err := lstat(src.abs("train.bin")); err != nil || st.took > 20*mib {
 		t.Skip("this disk has no holes")
 	}
 	d := newDevice(t, "mac-b", machine, 0)
@@ -66,8 +65,8 @@ func TestFortyGigabytes(t *testing.T) {
 	}
 	must(t, d.s.Place(ctx, set))
 	st, err := lstat(d.abs("train.bin"))
-	if err != nil || st.Size != size || st.Blocks*512 > 20*mib {
-		t.Errorf("%d bytes take %d, %v", st.Size, st.Blocks*512, err)
+	if err != nil || st.size != size || st.took > 20*mib {
+		t.Errorf("%d bytes take %d, %v", st.size, st.took, err)
 	}
 	if f, _, err := d.s.Keep(ctx, spaceID, "train.bin"); err != nil || f.ContentID() != d.content(set) {
 		t.Errorf("the file has other bytes, %v", err)
@@ -123,7 +122,7 @@ func TestAKilledProcess(t *testing.T) {
 	must(t, err)
 	about, err := json.Marshal(set)
 	must(t, errors.Join(err, os.WriteFile(filepath.Join(dir, "manifest"), text, 0o644), os.WriteFile(filepath.Join(dir, "set"), about, 0o644)))
-	kills, begun := 0, filepath.Join(dir, "begun")
+	kills, killed, begun := 0, false, filepath.Join(dir, "begun")
 	for ended := false; !ended; {
 		c := exec.Command(os.Args[0])
 		c.Env = append(os.Environ(), childDir+"="+dir)
@@ -137,12 +136,12 @@ func TestAKilledProcess(t *testing.T) {
 				time.Sleep(time.Millisecond)
 			}
 			time.Sleep(time.Duration(rand.IntN(60)) * time.Millisecond)
-			_ = c.Process.Kill()
+			killed = c.Process.Kill() == nil
 			kills++
 		}
 		err := <-done
 		_ = os.Remove(begun)
-		if ended = err == nil; !ended && !strings.Contains(err.Error(), "killed") {
+		if ended = err == nil; !ended && !strings.Contains(err.Error(), "killed") && (runtime.GOOS != "windows" || !killed || out.Len() > 0) {
 			t.Fatalf("%v: %s", err, out.String())
 		}
 	}
@@ -176,7 +175,11 @@ func beKilled(dir string) error {
 	if err := errors.Join(err, terr, rerr); err != nil {
 		return err
 	}
-	s, err := openWith(ctx, Options{StateDir: filepath.Join(dir, "state"), Role: machine, Self: self, DeviceName: self,
+	var runs func(string, string) bool
+	if onPC {
+		runs = func(string, string) bool { return false }
+	}
+	s, err := openWith(ctx, Options{StateDir: filepath.Join(dir, "state"), Role: machine, Self: self, DeviceName: self, Runs: runs,
 		Kind: func(string) contract.DeviceKind { return laptop },
 		Spaces: func() []contract.LocalSpace {
 			return []contract.LocalSpace{{SpaceID: spaceID, Path: filepath.Join(dir, "work", "proj")}}

@@ -22,20 +22,6 @@ import (
 	"github.com/hazemdawahi/lunafold/app/internal/contract"
 )
 
-// wall is a clock that a test moves.
-type wall struct {
-	contract.Clock
-	mu  sync.Mutex
-	now time.Time
-}
-
-func (w *wall) Now() time.Time { w.mu.Lock(); defer w.mu.Unlock(); return w.now }
-func (w *wall) jump(d time.Duration) {
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	w.now = w.now.Add(d)
-}
-
 // owner is a home with start files, and the shell that is asked there.
 type owner struct {
 	*shellEnv
@@ -342,11 +328,54 @@ func TestInFront(t *testing.T) {
 	}
 }
 
-func readText(t *testing.T, file string) string {
-	t.Helper()
-	b, err := os.ReadFile(file)
-	if err != nil {
+func TestTheEnvironmentOfAStart(t *testing.T) {
+	h := startHere(t, startOptions{Tools: func(folder string) []string { return []string{folder + "/.venv/bin"} }})
+	c := h.d.commands
+	bin := filepath.Join(h.work, "shop", ".venv", "bin") + ":"
+	shell := filepath.Join(h.work, "shell")
+	h.write(t, "shell", "#!/bin/sh\nexport MARKED=1\nexec /bin/sh -c \"$4\"\n")
+	if err := os.Chmod(shell, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	return string(b)
+	c.shell.own = func() []string { return []string{"HOME=" + h.opts.Home, "SHELL=" + shell, "PATH=/usr/bin:/bin"} }
+	c.shell.limit = time.Minute
+	env, first, err := c.env(t.Context(), h.start("shop"))
+	if err != nil || first != "" || valueOf(env, "MARKED") != "1" || !strings.HasPrefix(valueOf(env, "PATH"), bin) {
+		t.Errorf("%q %v %q", first, err, env)
+	}
+	h.write(t, "../.zshrc", "exit 1") // a start file that is new
+	h.write(t, "shell", "#!/bin/sh\nexit 1\n")
+	env, first, err = c.env(t.Context(), h.start("shop"))
+	if err != nil || first != plainWord || valueOf(env, "MARKED") != "" || valueOf(env, "PATH") != bin+"/usr/bin:/bin" {
+		t.Errorf("%q %v %q", first, err, env)
+	}
+	c.o.Tools = nil
+	if env, _, _ = c.env(t.Context(), h.start("shop")); valueOf(env, "PATH") != "/usr/bin:/bin" {
+		t.Errorf("%q", env)
+	}
+}
+
+// What a command got of the owner's shell stands in no output that leaves this computer, and in no name of a job.
+func TestAJobHidesTheValuesOfTheShell(t *testing.T) {
+	h := startHere(t, startOptions{})
+	c, shell := h.d.commands, filepath.Join(h.work, "shell")
+	h.write(t, "shell", "#!/bin/sh\nexport SHOP_API_TOKEN=a-value-of-his-shell-7\nexec /bin/sh -c \"$4\"\n")
+	if err := os.Chmod(shell, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	c.shell.own = func() []string { return []string{"HOME=" + h.opts.Home, "SHELL=" + shell, "PATH=/usr/bin:/bin"} }
+	c.shell.limit = time.Minute
+	masks := h.d.jobs.Store.(interface {
+		Mask(j contract.Job, text string) string
+	})
+	says := func() string { return masks.Mask(contract.Job{}, "it says a-value-of-his-shell-7") }
+	if got := says(); got != "it says a-value-of-his-shell-7" {
+		t.Fatalf("before any command has it: %q", got)
+	}
+	if env, _, err := c.env(t.Context(), h.start("shop")); err != nil || valueOf(env, "SHOP_API_TOKEN") == "" {
+		t.Fatalf("the command does not get it: %v %q", err, env)
+	}
+	if got := says(); got != "it says [redacted]" {
+		t.Errorf("%q", got)
+	}
 }

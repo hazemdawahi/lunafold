@@ -221,7 +221,8 @@ Enumerations: `GrantReason` = `prompt`\|`new_session`\|`handoff`\|`return_to_lap
 A device without sessions of our own (config.md §3) says so in its `hello`, whatever the router has: `agents` is `[]`,
 and `capabilities` names none of `acp`, `agent_mode`, `owner_yes`, `agents` and `prompt_injection`. A machine names no
 position of an `agt_*` namespace, and `device.status` has none either (§7.6). What files need is there in both cases:
-`setup_sync`, `data`, `ports`, `forwards`, `power`, `sleep_events`, and a laptop's `tui_hooks` and `wrapper`.
+`setup_sync`, `data`, `ports`, `forwards`, `power`, `sleep_events`, and a laptop's `tui_hooks` and `wrapper`. A Windows PC
+names `jobs`, `job_start`, `data` and `data_relay` all together or none of them (jobs.md §13.1), in both cases too.
 
 While the router runs none (D-1082, D-1083), it answers these messages with `error forbidden`, `details` `{ "reason":
 "sessions_off" }` and the words of files-api.md §2.1, before anything of the session is read. The connection stays.
@@ -472,8 +473,30 @@ all there is no `hardware`.
 | `cpuModel` | the processor's name | text |
 | `memoryBytes` | the memory that programs here can use: a container's limit counts | 1 to `hardwareBytesMax` |
 | `diskBytes`, `diskFreeBytes` | the size of the disk that holds the linked folder, and what is free on it for the agent's user; a full disk has 0 free | to `hardwareBytesMax` |
-| `gpus` | each graphics card that programs here can reach, by its maker's own name (`NVIDIA GeForce RTX 4090`), and its memory | at most `hardwareGpusMax`, never an empty list; `vramBytes` as `memoryBytes` |
+| `gpus` | each graphics card from NVIDIA, AMD or Intel that programs here can compute on (below), by its maker's own name (`NVIDIA GeForce RTX 4090`, `AMD Radeon RX 7900 XTX`), and its memory | at most `hardwareGpusMax`, NVIDIA's first, then the others with the most memory first, never an empty list; `vramBytes` as `memoryBytes` |
 | `xcode` | Xcode is installed | only `true` |
+
+**Which cards are named** (D-1165, D-1167). One that a program on this device can compute on now:
+
+| Maker | Windows | Linux |
+|---|---|---|
+| NVIDIA | what `%SystemRoot%\System32\nvidia-smi.exe` lists | what `nvidia-smi` lists, from `/usr/bin` or, under WSL, `/usr/lib/wsl/lib` |
+| AMD (PCI `1002`) | an adapter of Windows' display kernel that renders, is neither software nor an indirect display, and says its own memory | a PCI device of class `03` or `1200` with the driver `amdgpu`, where `/dev/kfd` and its render node below `/dev/dri` are there and the kernel lists the card as one that computes: a `/sys/class/kfd/kfd/topology/nodes/*/properties` that can be read and has the number of that node (`drm_render_minor`) |
+| Intel (PCI `8086`) | as AMD | a PCI device of class `03` with the driver `i915` or `xe`, not on bus `0000:00`, where the built-in one sits, whose render node is below `/dev/dri` |
+
+A card whose memory is known and less than `hardwareCardMinBytes` is not named: that is the graphics built into a
+processor. One to which the owner gave more counts. An NVIDIA card that `nvidia-smi` does not list, any other maker and
+every virtual display are not named. Linux has no file with the memory of an Intel card, so `vramBytes` is absent there.
+A name of `nvidia-smi` without its maker, as older drivers write it, gets `NVIDIA` in front. Without a name from the
+system a card is `AMD graphics card` or `Intel graphics card`. Whether this user may open the card is not looked at: on
+Debian and Ubuntu that takes the group `render`. A Mac names no card: `cpuModel` says its chip. No card, or one that is
+not named, keeps a computer from nothing.
+
+**A card's short name** is the same in the tool `machines`, in `lunafold machines` and in the web app (D-1166).
+`(R)`, `(TM)`, `®`, `™` and the word `GeForce` go, and so does `Graphics` at the end when a number stands before it. The
+tool keeps the maker (`AMD Radeon RX 7900 XTX`), since that decides which packages a training needs. The other two leave
+it out (`Radeon RX 7900 XTX`), but not where nothing else names the card (`Intel Graphics`). `contracts/card-names.json`
+has the examples that every program is tested with: the model, the name with its maker, the name without.
 
 `"gpu"?: GpuReport` is the setup of a server's graphics card (machine.md §7.11, D-974): `{ "state":
 "setting_up"|"restarting"|"ready"|"restart"|"unavailable"|"off", "reason"?: string, "maker": "nvidia"|"amd", "card":
@@ -495,8 +518,9 @@ over its limit is left out, since some network disks report more than there is.
 
 The device reads its hardware once for each process, in the background: nothing waits for it, and a `device.status`
 before it is read goes without, so the router shows the last one. Nobody asks the owner for anything, and no program runs
-for it but `nvidia-smi`, from a folder of the system, for at most `hardwareReadTimeoutMs`. A disk has `diskReadTimeoutMs`
-to say its size, and what is free. The router checks every field again (files-api.md §12).
+for it but `nvidia-smi`, from a folder of the system, for at most `hardwareReadTimeoutMs`. All else comes from the
+system's own lists; those of its cards get the same time, beside it. A disk has `diskReadTimeoutMs` to say its size, and
+what is free. The router checks every field again (files-api.md §12).
 
 A machine that holds no lease may send `device.status` every `deviceStatusIdleIntervalMs`, and at once when it finds other
 warnings, sign-ins, leases, programs (power.md §11.5) or jobs (jobs.md §10), or another plan, when something begins or

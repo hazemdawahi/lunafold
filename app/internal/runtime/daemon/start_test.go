@@ -1,18 +1,20 @@
-//go:build darwin || linux
-
 package daemon
 
 import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
+	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -20,10 +22,25 @@ import (
 	"github.com/hazemdawahi/lunafold/app/internal/contract"
 	"github.com/hazemdawahi/lunafold/app/internal/contract/fakes"
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/config"
+	"github.com/hazemdawahi/lunafold/app/internal/runtime/datasync"
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/node"
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/starts"
 	lfsync "github.com/hazemdawahi/lunafold/app/internal/sync"
 )
+
+// wall is a clock that a test moves.
+type wall struct {
+	contract.Clock
+	mu  sync.Mutex
+	now time.Time
+}
+
+func (w *wall) Now() time.Time { w.mu.Lock(); defer w.mu.Unlock(); return w.now }
+func (w *wall) jump(d time.Duration) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.now = w.now.Add(d)
+}
 
 // startSyncer is the file sync of the tests with what a start asks of it.
 type startSyncer struct {
@@ -55,6 +72,15 @@ func keepsNothing() starts.Host {
 		Shell: func(ctx context.Context, _ io.Reader, _ ...string) *exec.Cmd {
 			return exec.CommandContext(ctx, "false")
 		}}
+}
+
+func readText(t *testing.T, file string) string {
+	t.Helper()
+	b, err := os.ReadFile(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(b)
 }
 
 // here is a daemon that takes commands, with a project shop in its folder.
@@ -99,13 +125,14 @@ func (h *here) config(t *testing.T, change func(*contract.LaptopConfig) error) {
 	}
 }
 
-// A computer that keeps no command says so by leaving the capability out, and passes big files on all the same.
+// A computer that keeps no command says so by leaving the capability out, and passes big files on all the same. A Windows PC says
+// all of it or nothing.
 func TestWhoTakesCommands(t *testing.T) {
 	e := newEnv(t)
 	e.opts.commands = func(*Daemon) (starts.Host, startOptions) { return starts.Host{}, startOptions{} }
 	e.start(t)
 	caps := e.router.Hellos()[0].Capabilities
-	if slices.Contains(caps, contract.CapabilityJobStart) || !slices.Contains(caps, contract.CapabilityDataRelay) {
+	if slices.Contains(caps, contract.CapabilityJobStart) || slices.Contains(caps, contract.CapabilityDataRelay) == (runtime.GOOS == "windows") {
 		t.Errorf("nothing keeps commands: %v", caps)
 	}
 	h := startHere(t, startOptions{})
@@ -247,9 +274,7 @@ func TestValuesOfAStart(t *testing.T) {
 	h.write(t, "shop/web/.env.local", "B=\"2\"\n")
 	is("they are in two files")
 	h.write(t, "shop/.env.test", "C=")
-	if err := os.Chmod(filepath.Join(h.work, "shop", ".env.test"), 0); err != nil {
-		t.Fatal(err)
-	}
+	unreadable(t, filepath.Join(h.work, "shop", ".env.test"))
 	view.Store(&contract.ValuesView{Files: []contract.ValuesFile{file("shop", ".env", "A", "B"), file("shop", ".env.test", "C")}})
 	is("one that nobody can read")
 	h.d.commands.o.Bring = nil
@@ -313,6 +338,7 @@ func TestPackagesOfAStart(t *testing.T) {
 		{"uv", uv, nil, "", true},
 		{"uv, below", uv, nil, "src/deep", true},
 		{"uv with its folder", uv, map[string]string{".venv/pyvenv.cfg": "x"}, "", false},
+		{"uv with its folder of Windows", uv, map[string]string{".venv/Scripts/python.exe": "x"}, "", false},
 		{"uv, a folder of his", uv, map[string]string{"my-env/pyvenv.cfg": "x"}, "", false},
 		{"uv, conda in the project", uv, map[string]string{"envs/conda-meta/history": "x"}, "", false},
 		{"uv, a file for conda", uv, map[string]string{"environment.yml": "name: x\n"}, "", false},
@@ -350,7 +376,11 @@ func TestPackagesOfAStart(t *testing.T) {
 	h.write(t, "../.conda/environments.txt", "/opt/conda\n/opt/conda/envs/pb\n")
 	h.packages(t, "conda has one of that name", "pb", false)
 	h.packages(t, "and none of this one", "pc/src/deep", true)
-	h.write(t, "../.local/share/virtualenvs/pc-Ab12/pyvenv.cfg", "x")
+	pipenv := "../.local/share/virtualenvs"
+	if runtime.GOOS == "windows" {
+		pipenv = "../.virtualenvs"
+	}
+	h.write(t, pipenv+"/pc-Ab12/pyvenv.cfg", "x")
 	h.packages(t, "Pipenv has one", "pc/src/deep", false)
 	if home != filepath.Dir(h.work) {
 		t.Error("the home of the test is another one")
@@ -401,54 +431,115 @@ func TestAStartWaitsForAnInstall(t *testing.T) {
 	}
 }
 
-func TestTheEnvironmentOfAStart(t *testing.T) {
-	h := startHere(t, startOptions{Tools: func(folder string) []string { return []string{folder + "/.venv/bin"} }})
-	c := h.d.commands
-	bin := filepath.Join(h.work, "shop", ".venv", "bin") + ":"
-	shell := filepath.Join(h.work, "shell")
-	h.write(t, "shell", "#!/bin/sh\nexport MARKED=1\nexec /bin/sh -c \"$4\"\n")
-	if err := os.Chmod(shell, 0o755); err != nil {
+// refusesHere is why a Windows PC takes no commands, with one thing to do.
+func TestWhyAPCTakesNoCommands(t *testing.T) {
+	normal, full := func() (bool, error) { return false, nil }, func() (bool, error) { return true, nil }
+	dir := t.TempDir()
+	if why := refusesHere(normal, filepath.Join(dir, "data")); why != nil {
+		t.Fatalf("%+v", why)
+	}
+	if st, err := os.Stat(filepath.Join(dir, "data")); err != nil || !st.IsDir() {
 		t.Fatal(err)
 	}
-	c.shell.own = func() []string { return []string{"HOME=" + h.opts.Home, "SHELL=" + shell, "PATH=/usr/bin:/bin"} }
-	c.shell.limit = time.Minute
-	env, first, err := c.env(t.Context(), h.start("shop"))
-	if err != nil || first != "" || valueOf(env, "MARKED") != "1" || !strings.HasPrefix(valueOf(env, "PATH"), bin) {
-		t.Errorf("%q %v %q", first, err, env)
+	if err := os.WriteFile(filepath.Join(dir, "a file"), nil, 0o600); err != nil {
+		t.Fatal(err)
 	}
-	h.write(t, "../.zshrc", "exit 1") // a start file that is new
-	h.write(t, "shell", "#!/bin/sh\nexit 1\n")
-	env, first, err = c.env(t.Context(), h.start("shop"))
-	if err != nil || first != plainWord || valueOf(env, "MARKED") != "" || valueOf(env, "PATH") != bin+"/usr/bin:/bin" {
-		t.Errorf("%q %v %q", first, err, env)
-	}
-	c.o.Tools = nil
-	if env, _, _ = c.env(t.Context(), h.start("shop")); valueOf(env, "PATH") != "/usr/bin:/bin" {
-		t.Errorf("%q", env)
+	for _, c := range []struct {
+		full      func() (bool, error)
+		folder    string
+		says, fix string
+	}{
+		{full, "data", "Lunafold runs as administrator here, so it takes no commands from other computers", "restart this PC"},
+		{func() (bool, error) { return false, errors.New("x") }, "data", "Windows does not say which rights Lunafold has here, so it takes", "restart this PC"},
+		{normal, "a file", "Lunafold cannot make its folder " + filepath.Join(dir, "a file") + ", so it takes", "make that folder yourself, then restart this PC"},
+	} {
+		why := refusesHere(c.full, filepath.Join(dir, c.folder))
+		if why == nil || why.OK || why.ID != "commands" || !strings.HasPrefix(why.Message, c.says) || *why.Fix != c.fix {
+			t.Errorf("%s: %+v", c.says, why)
+			continue
+		}
+		if checks := (&PCFacts{NoCommands: why}).checks(); len(checks) != 1 || checks[0].Message != why.Message {
+			t.Errorf("doctor says %+v", checks)
+		}
 	}
 }
 
-// What a command got of the owner's shell stands in no output that leaves this computer, and in no name of a job.
-func TestAJobHidesTheValuesOfTheShell(t *testing.T) {
-	h := startHere(t, startOptions{})
-	c, shell := h.d.commands, filepath.Join(h.work, "shell")
-	h.write(t, "shell", "#!/bin/sh\nexport SHOP_API_TOKEN=a-value-of-his-shell-7\nexec /bin/sh -c \"$4\"\n")
-	if err := os.Chmod(shell, 0o755); err != nil {
+// .venv\Scripts comes first, there or not, and the condabin of the base of a conda that Path does not have comes last.
+func TestThePathOfAPC(t *testing.T) {
+	home, sep := t.TempDir(), string(os.PathListSeparator)
+	at := func(elem ...string) string { return filepath.Join(append([]string{home}, elem...)...) }
+	touch := func(file string) {
+		t.Helper()
+		if err := errors.Join(os.MkdirAll(filepath.Dir(file), 0o755), os.WriteFile(file, nil, 0o600)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	venv := func(folder string) string { return at("dev", folder, ".venv", "Scripts") }
+	is := func(what, folder string, env []string, want ...string) {
+		t.Helper()
+		got := forPC(slices.Clone(env), home, at("dev", folder), at("dev", "shop"))
+		if valueOf(got, "PATH") != strings.Join(want, sep) || len(got) != max(len(env), 2) || !slices.Contains(got, "A=1") {
+			t.Errorf("%s: %q, want %q", what, got, want)
+		}
+	}
+	env := []string{"PATH=" + at("bin") + sep + at("tools"), "A=1"}
+	is("the project's folder", "shop", env, venv("shop"), at("bin"), at("tools"))
+	is("below it", "shop/api", env, venv("shop/api"), venv("shop"), at("bin"), at("tools"))
+	is("no Path", "shop", []string{"A=1"}, venv("shop"))
+	is("a sign in its name", "a"+sep+"b", env, `"`+venv("a"+sep+"b")+`"`, venv("shop"), at("bin"), at("tools"))
+
+	touch(at("conda", "condabin", "conda.bat"))
+	touch(at(".conda", "environments.txt"))
+	is("conda's list is empty", "shop", env, venv("shop"), at("bin"), at("tools"))
+	list := strings.Join([]string{at("conda", "envs", "x"), "", "nowhere", at("conda"), at("other")}, "\r\n")
+	if err := os.WriteFile(at(".conda", "environments.txt"), []byte(list), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	c.shell.own = func() []string { return []string{"HOME=" + h.opts.Home, "SHELL=" + shell, "PATH=/usr/bin:/bin"} }
-	c.shell.limit = time.Minute
-	masks := h.d.jobs.Store.(interface {
-		Mask(j contract.Job, text string) string
-	})
-	says := func() string { return masks.Mask(contract.Job{}, "it says a-value-of-his-shell-7") }
-	if got := says(); got != "it says a-value-of-his-shell-7" {
-		t.Fatalf("before any command has it: %q", got)
+	is("a base", "shop", env, venv("shop"), at("bin"), at("tools"), at("conda", "condabin"))
+	touch(at("tools", "conda.exe"))
+	is("a conda on Path", "shop", env, venv("shop"), at("bin"), at("tools"))
+}
+
+// neverSends is a file sync without a connection.
+type neverSends struct{ *startSyncer }
+
+func (neverSends) Flush(context.Context, string, ...string) (int64, error) {
+	return 0, errors.New("no connection")
+}
+
+// A daemon knows at once in which projects the commands of its last life have something to do.
+func TestTheProjectsAfterARestart(t *testing.T) {
+	e := newEnv(t)
+	e.opts.Components.Syncer = func(contract.SyncDeps) (contract.Syncer, error) {
+		return neverSends{&startSyncer{Syncer: e.syncer}}, nil
 	}
-	if env, _, err := c.env(t.Context(), h.start("shop")); err != nil || valueOf(env, "SHOP_API_TOKEN") == "" {
-		t.Fatalf("the command does not get it: %v %q", err, env)
+	var d *Daemon
+	e.opts.commands = func(of *Daemon) (starts.Host, startOptions) { d = of; return keepsNothing(), startOptions{} }
+	now := time.Now().UnixMilli()
+	for id, more := range map[string]string{
+		"job_01jzx5k8q2w3e4r5t6y7v8b9n1": `"cwd":"shop","state":"waits","command":"make"`,
+		"job_01jzx5k8q2w3e4r5t6y7v8b9n2": `"cwd":"model","state":"waits","command":"make"`,
+		"job_01jzx5k8q2w3e4r5t6y7v8b9n3": `"cwd":"model/api","state":"started","startedAt":7000,"endedAt":` + strconv.FormatInt(now, 10),
+		"job_01jzx5k8q2w3e4r5t6y7v8b9n4": `"cwd":"old","state":"started","startedAt":7000,"endedAt":8000,"endSeq":3`,
+	} {
+		file := filepath.Join(e.paths.StateDir, "starts", id+".json")
+		if err := errors.Join(os.MkdirAll(filepath.Dir(file), 0o700), os.WriteFile(file, []byte(fmt.Sprintf(
+			`{"v":1,"jobId":%q,"spaceId":%q,"seq":99,"from":{"deviceId":%q},"askedAt":%d,"movedAt":%d,"bootId":%q,%s}`,
+			id, e.spaceID, askerID, now, now, lifeID(), more)), 0o600)); err != nil {
+			t.Fatal(err)
+		}
 	}
-	if got := says(); got != "it says [redacted]" {
-		t.Errorf("%q", got)
+	for _, head := range []string{"shop/.git/HEAD", "model/.git/HEAD", "model/api/x"} {
+		file := filepath.Join(filepath.Dir(e.paths.Root), "work", filepath.FromSlash(head))
+		if err := errors.Join(os.MkdirAll(filepath.Dir(file), 0o755), os.WriteFile(file, []byte("ref: refs/heads/main\n"), 0o644)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	e.start(t)
+	want := []datasync.JobSpan{
+		{SpaceID: e.spaceID, Root: "model", State: datasync.JobEnded, Began: time.UnixMilli(7000), Ended: time.UnixMilli(now), Waits: true},
+		{SpaceID: e.spaceID, Root: "shop", State: datasync.JobWaits}}
+	if got := d.jobSpans(); !slices.Equal(got, want) {
+		t.Fatalf("they are %+v, want %+v", got, want)
 	}
 }

@@ -4,6 +4,7 @@ import { dirname, join } from "node:path";
 import { SAYS } from "../add/words.ts";
 import type { Ctx } from "../context.ts";
 import type { DataServer } from "../lib/data-key.ts";
+import { knownServers } from "../lib/which-server.ts";
 import { serverName } from "./common.ts";
 import { installShPath } from "./own-machine.ts";
 
@@ -36,7 +37,7 @@ export async function bigFilesKeysGone(ctx: Ctx): Promise<string[]> {
   const dir = keysDir(ctx);
   if ((await io.fs.readdir(dir).catch(() => [])).length === 0) return [];
   const program = (await io.fs.stat(paths.bin))?.isFile === true;
-  const left = program ? await io.lunafold.closeDataWays(paths.bin, (await scriptOf(ctx)) ?? "", target(ctx)) : null;
+  const left = program ? await io.lunafold.closeDataWays(paths.bin, (await scriptOf(ctx)) ?? "", knownServers(ctx.state)) : null;
   if (left === null) await io.fs.remove(dir).catch(() => undefined);
   if (left === null) return ["Lunafold's key for big files is still on your servers, where it opens nothing now. To take it out, delete the line with lunafold-data: from ~/.ssh/authorized_keys there."];
   return left.map(({ host, line }) => {

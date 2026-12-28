@@ -162,7 +162,7 @@ NOTHING a computer asleep
 NOTHING a computer that is not there
     Nothing was started: My PC is not there since 19:40. It is off, logged out or has no network.
 NOTHING Windows
-    Nothing was started: Office PC runs Windows, and Lunafold cannot run commands there. Lunafold in WSL2 on the same PC can: set it up there, and it is a machine of its own.
+    Nothing was started: Office PC takes no commands now. `lunafold doctor` on that PC says why.
 NOTHING an update
     Nothing was started: Update Lunafold on My PC.
 REFUSED off_here
@@ -212,7 +212,7 @@ TROUBLE no space there
 TROUBLE asleep, says the hub
     Nothing was started: My PC is asleep since 13:48. Wake it, then ask again.
 TROUBLE Windows, says the hub
-    Nothing was started: My PC runs Windows, and Lunafold cannot run commands there. Lunafold in WSL2 on the same PC can: set it up there, and it is a machine of its own.
+    Nothing was started: My PC takes no commands now. `lunafold doctor` on that PC says why.
 TROUBLE an update, says the hub
     Nothing was started: Update Lunafold on My PC.
 TROUBLE the folder changed
@@ -276,6 +276,10 @@ END in_use
     checkpoints/ (12 GB) comes when nothing uses it on this computer.
 END no_path
     checkpoints/ (12 GB) is on My PC. It does not come to this computer by itself.
+END refused
+    checkpoints/aux.pt (12 GB) is on gpu-box. This computer cannot keep it: its name does not work here, or a link is in its place.
+END refused, a name that is not plain
+    "checkpoints/a:b.pt" (12 GB) is on gpu-box. This computer cannot keep it: its name does not work here, or a link is in its place.
 END a reason that nobody knows yet
     checkpoints/ (12 GB) is still on its way. Keep My PC on.
 END a computer without big files

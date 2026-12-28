@@ -20,7 +20,7 @@ func TestNvidiaAsTheAgentsUser(t *testing.T) {
 		}
 	}
 	o.User = &contract.FileOwner{UID: 1000, GID: 1000}
-	if got := Nvidia(t.Context(), o); len(got) != 1 || got[0].Model != "1000 1000 1000" {
+	if got := Nvidia(t.Context(), o); len(got) != 1 || got[0].Model != "NVIDIA 1000 1000 1000" {
 		t.Errorf("it ran as %+v", got)
 	}
 }

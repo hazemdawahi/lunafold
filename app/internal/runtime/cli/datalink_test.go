@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/hazemdawahi/lunafold/app/internal/contract"
@@ -24,6 +25,7 @@ const dataServerID = "dev_01jzx5k8q2w3e4r5t6y7v8b9m0"
 type dataServer struct {
 	*rig
 	home, keys, was string
+	mu              sync.Mutex // an uninstall reaches all servers at once
 	calls           []string
 	away            bool   // nobody reaches it
 	way             string // what ssh -G adds to its answer
@@ -69,7 +71,9 @@ func newDataServer(t *testing.T, capabilities ...contract.Capability) *dataServe
 		return "hostname 203.0.113.7\nuser sam\nport 22\n" + s.way, nil
 	}
 	s.runInput = func(ctx context.Context, stdin io.Reader, stdout, _ io.Writer, name string, args ...string) error {
+		s.mu.Lock()
 		s.calls = append(s.calls, strings.Join(append([]string{name}, args...), " "))
+		s.mu.Unlock()
 		if s.away {
 			return errors.New("no route to host")
 		}
@@ -174,6 +178,29 @@ func TestDataLinkOfAServerThatIsAway(t *testing.T) {
 	}
 }
 
+// Each of several servers is reached at the address that the owner gave it, in one call.
+func TestDataLinkOfSeveralServers(t *testing.T) {
+	s := newDataServer(t, contract.CapabilityData)
+	s.serve(t)
+	s.says(t, `{"ok":true}`, append([]string{"connect"}, toDataServer...)...)
+	const other = "dev_01jzx5k8q2w3e4r5t6y7v8b9m1"
+	dir := filepath.Join(s.rig.home, ".lunafold", "secrets", "data")
+	if err := os.CopyFS(filepath.Join(dir, other), os.DirFS(filepath.Join(dir, dataServerID))); err != nil {
+		t.Fatal(err)
+	}
+	s.away = true
+	cfg, err := (&Env{Home: s.rig.home}).loadConfig()
+	if err != nil {
+		t.Fatal(err)
+	}
+	line := `"line":"lunafold-data:` + cfg.DeviceID + `"}`
+	s.says(t, `{"left":[{"host":"sam@box",`+line+`,{"host":"ubuntu@10.0.0.7",`+line+`]}`,
+		append(append([]string{"disconnect"}, toDataServer...), "--ssh", "ubuntu@10.0.0.7", "--machine", other)...)
+	if entries, err := os.ReadDir(dir); err != nil || len(entries) != 0 {
+		t.Errorf("a key is still here: %v, %v", entries, err)
+	}
+}
+
 // Without a way nothing stays there, and one word says why.
 func TestDataLinkWithoutAWay(t *testing.T) {
 	connect := append([]string{"connect"}, toDataServer...)
@@ -197,7 +224,8 @@ func TestDataLinkWithoutAWay(t *testing.T) {
 func TestDataLinkUsage(t *testing.T) {
 	r := newRig(t, true)
 	for _, args := range [][]string{{}, {"connect"}, {"connect", "--ssh", "box"}, {"connect", "--ssh", "-oProxyCommand=id", "--machine", dataServerID},
-		{"connect", "--ssh", "box", "--machine", "../x"}, {"disconnect", "--ssh", "box"}, {"look"}, {"connect", "disconnect"}} {
+		{"connect", "--ssh", "box", "--machine", "../x"}, {"disconnect", "--ssh", "box"}, {"look"},
+		append(append([]string{"connect"}, toDataServer...), toDataServer...), {"connect", "disconnect"}} {
 		if code, out, _ := r.run(t, "", append([]string{"data-link"}, args...)...); code != exitUsage || out != "" {
 			t.Errorf("data-link %q: %d, %q", args, code, out)
 		}

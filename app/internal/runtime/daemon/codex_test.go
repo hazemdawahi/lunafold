@@ -39,14 +39,19 @@ const (
 func (e *env) codexProgram(t *testing.T, version string) (calls func() []string) {
 	t.Helper()
 	bin := filepath.Join(e.opts.Home, "bin")
-	log := filepath.Join(e.opts.Home, "calls")
-	if err := errors.Join(os.MkdirAll(bin, 0o755), os.WriteFile(filepath.Join(bin, "codex"),
-		[]byte("#!/bin/sh\necho \"$@\" >> '"+log+"'\necho codex-cli "+version+"\n"), 0o755)); err != nil {
+	if err := os.MkdirAll(bin, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	e.opts.Env = append(e.opts.Env, "PATH="+bin+":/usr/bin:/bin")
+	e.opts.Env = append(e.opts.Env, codexStandIn(t, bin, version))
+	logs := &lockedBuffer{}
+	e.opts.Logger = slog.New(slog.NewTextHandler(logs, nil))
+	t.Cleanup(func() {
+		if t.Failed() {
+			t.Logf("the daemon said:\n%s", logs.String()) // such as why it did not hear the version
+		}
+	})
 	return func() []string {
-		raw, _ := os.ReadFile(log)
+		raw, _ := os.ReadFile(filepath.Join(bin, "calls"))
 		return strings.Fields(string(raw))
 	}
 }

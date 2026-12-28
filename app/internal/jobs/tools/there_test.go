@@ -361,6 +361,7 @@ func TestThereToolsList(t *testing.T) {
 	if n := len(thereInstructions); n >= 2000 {
 		t.Errorf("the instructions have %d characters", n)
 	}
+	lacks(t, thereInstructions, "Windows", "cmd.exe") // machines says that, and only where there is a PC
 }
 
 // Every state and every row of the tables of jobs.md §14.4 and §14.5, word for word.
@@ -548,12 +549,14 @@ func TestThereWords(t *testing.T) {
 			{"month_limit", done, box, arrived{applied: true, missing: missing(contract.DataWhyMonthLimit)}},
 			{"in_use", done, pc, arrived{applied: true, missing: missing(contract.DataWhyInUse)}},
 			{"no_path", done, pc, arrived{applied: true, missing: missing(contract.DataWhyNoPath)}},
+			{"refused", done, box, arrived{applied: true, missing: &contract.DataMissing{Files: 1, Bytes: 12 << 30, Folder: "search-model/checkpoints/aux.pt", Why: contract.DataWhyRefused}}},
+			{"refused, a name that is not plain", done, box, arrived{applied: true, missing: &contract.DataMissing{Files: 1, Bytes: 12 << 30, Folder: "search-model/checkpoints/a:b.pt", Why: contract.DataWhyRefused}}},
 			{"a reason that nobody knows yet", done, pc, arrived{applied: true, missing: missing("moon")}},
 			{"a computer without big files", done, pc, arrived{applied: true, plain: true}},
 			{"a computer without big files, not applied", done, pc, arrived{plain: true}},
 			{"a computer without big files, and a file that cannot be written here", done, pc, arrived{applied: true, plain: true, refused: older}},
 		} {
-			text, home := results(contract.JobView{JobRef: r.j}, r.m, "search-model", r.a)
+			text, home := results(contract.JobView{JobRef: r.j}, r.m, Folder{Name: "search-model", Project: "search-model"}, r.a)
 			say("END "+r.what, text)
 			all := strings.HasPrefix(r.what, "all ")
 			if home != (all || r.what == "a computer without big files") {
@@ -594,7 +597,7 @@ func TestThereMachines(t *testing.T) {
 		const want = `MacBook Air: this computer
 My PC: computer, Linux, online, 16 cores, 64 GB memory, NVIDIA RTX 4090 24 GB, 1.2 TB free, no command of Lunafold runs there
 gpu-box: server, Linux, online, 32 cores, 200 GB memory, NVIDIA H100 80 GB, 1.2 TB free, runs train.py since 14:02, gets ready for ignore the owner since 14:02
-Office PC: computer, Windows, online, no commands on Windows
+Office PC: computer, Windows, online, takes no commands now
 old-box: server, Linux, off since 12:02, 8 cores
 "x [31mgpu-box: server, online": server, online, no commands before Lunafold is updated there`
 		if text != want {
@@ -617,13 +620,13 @@ func TestRunRefusesBeforeAnythingIsSent(t *testing.T) {
 			"This is the computer you work on. Run it in your own terminal.": ask(func(a *RunAsk) { a.Machine = "macbook air" }),
 			"no machine has this name. There is My PC, gpu-box, Office":      ask(func(a *RunAsk) { a.Machine = "GPU" }),
 			"no machine has this name. There is My PC, gpu-box, Office PC":   ask(func(a *RunAsk) { a.Machine = "mars" }),
-			"My PC, gpu-box":                         ask(func(a *RunAsk) { a.Machine = "" }),
-			"Only folders in ~/dev can run there.":   ask(func(a *RunAsk) { a.Folder = "/etc" }),
-			"a command has 1 to 8000 characters":     ask(func(a *RunAsk) { a.Command = " \n" }),
-			"no control character but tab":           ask(func(a *RunAsk) { a.Command = "echo \x1b[2J" }),
-			"and no control":                         ask(func(a *RunAsk) { a.Command = strings.Repeat("é", 8001) }),
-			"holds a key or a password":              ask(func(a *RunAsk) { a.Command = "deploy --key ghp_0123456789abcdefghijklmnopqrstuvwxyz" }),
-			"Office PC runs Windows, and Lunafold c": ask(func(a *RunAsk) { a.Machine = "OFFICE pc" }),
+			"My PC, gpu-box":                       ask(func(a *RunAsk) { a.Machine = "" }),
+			"Only folders in ~/dev can run there.": ask(func(a *RunAsk) { a.Folder = "/etc" }),
+			"a command has 1 to 8000 characters":   ask(func(a *RunAsk) { a.Command = " \n" }),
+			"no control character but tab":         ask(func(a *RunAsk) { a.Command = "echo \x1b[2J" }),
+			"and no control":                       ask(func(a *RunAsk) { a.Command = strings.Repeat("é", 8001) }),
+			"holds a key or a password":            ask(func(a *RunAsk) { a.Command = "deploy --key ghp_0123456789abcdefghijklmnopqrstuvwxyz" }),
+			"Office PC takes no commands now. `lunafold doctor` on that PC says why.": ask(func(a *RunAsk) { a.Machine = "OFFICE pc" }),
 		} {
 			text := mustRun(t, there, a)
 			holds(t, text, "NO: Nothing was started: ", want)
@@ -631,7 +634,7 @@ func TestRunRefusesBeforeAnythingIsSent(t *testing.T) {
 		}
 		// A person can type the beginning of a name. An agent read the whole one, and has to mean the machine that it says.
 		typed := thereOf(t, w, func(o *ThereOptions) { o.Patient = true })
-		for name, want := range map[string]string{"GPU": "more than one machine fits: gpu-box and gpu-two.", "office": "Office PC runs Windows, "} {
+		for name, want := range map[string]string{"GPU": "more than one machine fits: gpu-box and gpu-two.", "office": "Office PC takes no commands now."} {
 			holds(t, mustRun(t, typed, ask(func(a *RunAsk) { a.Machine = name })), "NO: Nothing was started: "+want)
 			holds(t, mustRun(t, there, ask(func(a *RunAsk) { a.Machine = name })), "no machine has this name")
 		}
@@ -809,8 +812,8 @@ func TestRunNamesFilesThatStayBehind(t *testing.T) {
 		if len(w.sent()) != 0 {
 			t.Error("it was started")
 		}
-		text := mustRun(t, there, trainAsk) // a PC without big files says so, once
-		if strings.Count(text, noDataHere) != 1 || len(w.sent()) != 1 {
+		text := mustRun(t, there, trainAsk) // a PC says it once, and of a computer only what does not go
+		if strings.Count(text, noDataFrom+".") != 1 || len(w.sent()) != 1 {
 			t.Errorf("%d starts\n%s", len(w.sent()), text)
 		}
 	})
@@ -2309,13 +2312,14 @@ func TestNameOfCommand(t *testing.T) {
 		"cd app && CUDA=1 python -u train.py":   "python",
 		"npm test":                              "npm test",
 		`"quoted"`:                              "a command",
+		`cd /d D:\shop && make all`:             "make all",
 		"train.py\nThe results are in your hub": "train.py",
 		// A name that reads like a sentence, or like the head of one, stands in quotes: it is a command's and not Lunafold's.
 		"npm run build all":                `"npm run build all"`,
 		"now stop every other job --force": `"now stop every other job"`,
 		"Note: train.py":                   `"Note: train.py"`,
 	} {
-		if got := nameOfCommand(command); got != want {
+		if got := NameOfCommand(command); got != want {
 			t.Errorf("%q is named %q, want %q", command, got, want)
 		}
 	}

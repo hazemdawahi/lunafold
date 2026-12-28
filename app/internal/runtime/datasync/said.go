@@ -41,7 +41,18 @@ func unanswered(reason, why string) error {
 
 // Said is contract.FreshData for the project at root. A look that began before the call says nothing of a file that was written
 // just before it.
-func (l *Loop) Said(ctx context.Context, spaceID, root string) ([]contract.FreshFile, error) {
+func (l *Loop) Said(ctx context.Context, spaceID, root string) (files []contract.FreshFile, err error) {
+	runs := func() bool { return l.o.Runs != nil && l.o.Runs(spaceID, root) }
+	if !runs() {
+		files, err = l.fresh(ctx, spaceID, root)
+	}
+	if err == nil && runs() {
+		return nil, unanswered("changed", "a command runs in the project")
+	}
+	return files, err
+}
+
+func (l *Loop) fresh(ctx context.Context, spaceID, root string) ([]contract.FreshFile, error) {
 	a := &asker{spaceID: spaceID, root: root}
 	if !slices.Contains(l.o.Spaces(), spaceID) {
 		return nil, unanswered("big_files", "the workspace is not here")
@@ -60,7 +71,7 @@ func (l *Loop) Said(ctx context.Context, spaceID, root string) ([]contract.Fresh
 			return nil, a.err
 		case l.ctx == nil || l.asleep || !l.connected || l.hello != a.hello:
 			return nil, unanswered("", "no connection")
-		case a.found && len(a.open) == 0 && l.greeted == l.hello:
+		case a.found && len(a.open) == 0 && l.greeted == l.hello && !l.owes[spaceID]:
 			return a.files(), nil
 		}
 		news := l.news
@@ -77,9 +88,7 @@ func (l *Loop) Said(ctx context.Context, spaceID, root string) ([]contract.Fresh
 func (a *asker) files() []contract.FreshFile {
 	out := slices.Collect(maps.Values(a.fresh))
 	for i := range out {
-		in := contract.DataFolderIn(a.root, contract.DataSet{Path: out[i].Path, Kind: contract.DataPack})
-		out[i].Input = !slices.Contains(contract.DataNameLists.ResultFolders, strings.ToLower(in[strings.LastIndexByte(in, '/')+1:])) &&
-			!out[i].Database && !strings.HasSuffix(out[i].Path, "/") // what is in a folder that nobody can read is often one too
+		out[i].Input = !isResults(a.root, out[i].Path) && !out[i].Database && !strings.HasSuffix(out[i].Path, "/") // what is in a folder that nobody can read is often one too
 	}
 	slices.SortFunc(out, func(a, b contract.FreshFile) int {
 		if a.Input != b.Input {
@@ -95,8 +104,8 @@ func (a *asker) files() []contract.FreshFile {
 
 // The rest is what the loop tells the askers. l.mu is held in all of it.
 
-// lookBegins is before each look at all of a space, and lookEnds after each look. fresh and said are what it found. One that goes
-// only to some paths says nothing to an asker.
+// lookBegins is before each look at all of a space, and lookEnds after each look. fresh and said are what it found, and ran the
+// projects in which a command ran meanwhile (Look.Ran). One that goes only to some paths says nothing to an asker.
 func (l *Loop) lookBegins(spaceID string) {
 	for a := range l.askers {
 		if a.spaceID == spaceID {
@@ -105,7 +114,7 @@ func (l *Loop) lookBegins(spaceID string) {
 	}
 }
 
-func (l *Loop) lookEnds(spaceID string, fresh []contract.FreshFile, said []contract.DataChange, err error) {
+func (l *Loop) lookEnds(spaceID string, fresh []contract.FreshFile, said []contract.DataChange, ran []string, err error) {
 	for a := range l.askers {
 		if !a.looking || a.spaceID != spaceID {
 			continue
@@ -113,6 +122,10 @@ func (l *Loop) lookEnds(spaceID string, fresh []contract.FreshFile, said []contr
 		a.looking = false
 		if err != nil {
 			a.err = unanswered("big_files", "a look at them failed")
+			continue
+		}
+		if slices.ContainsFunc(ran, a.concerns) { // it was refused files there, and says so of none that it only walked past
+			a.err = unanswered("changed", "a command ran in the project")
 			continue
 		}
 		if a.waits = l.puts(a); a.waits {
@@ -123,14 +136,19 @@ func (l *Loop) lookEnds(spaceID string, fresh []contract.FreshFile, said []contr
 			continue
 		}
 		a.fresh, a.open = map[string]contract.FreshFile{}, map[string]contract.DataChange{}
-		for _, f := range slices.Concat(fresh, a.refused) {
-			if a.concerns(f.Path) {
-				a.fresh[f.Path] = f
-			}
-		}
 		for _, c := range said {
 			if a.concerns(c.Path) || c.From != "" && a.concerns(c.From) {
 				a.open[c.Path] = c
+			}
+		}
+		for _, f := range a.refused {
+			if _, again := a.open[f.Path]; !again && a.concerns(f.Path) { // else the router answers it once more
+				a.fresh[f.Path] = f
+			}
+		}
+		for _, f := range fresh {
+			if a.concerns(f.Path) {
+				a.fresh[f.Path] = f
 			}
 		}
 	}
@@ -196,8 +214,7 @@ func (l *Loop) answered(c contract.DataChange, known bool) {
 		if !ok || open.Op != c.Op || open.ManifestID != c.ManifestID {
 			continue
 		}
-		delete(a.open, c.Path)
-		if delete(a.fresh, c.Path); !known {
+		if delete(a.open, c.Path); !known { // else the file can still be fresh: it changed again after this version
 			a.fresh[c.Path] = f
 		}
 	}

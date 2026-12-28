@@ -163,6 +163,7 @@ echo "node: $(node -e '
 require("docx"); require("pptxgenjs");
 const v = (p) => JSON.parse(require("fs").readFileSync(require("path").join("/usr/local/lib/node", p, "package.json"))).version;
 process.stdout.write(v("docx") + " " + v("pptxgenjs"))')"
+echo "cards: $(grep -m1 -o 'AMD Radeon RX 7900 XTX' /usr/share/libdrm/amdgpu.ids), $(grep -m1 -o '\[Arc A770\]' /usr/share/misc/pci.ids)"
 echo "settings: $(jq -c . /etc/claude-code/managed-settings.json)"
 `
 	out, err := sh(t, "luna", script)
@@ -180,6 +181,7 @@ echo "settings: $(jq -c . /etc/claude-code/managed-settings.json)"
 		"claude": "none",
 		"python": "/opt/lunafold/venv/bin/python",
 		"node":   pinnedNpm(t, "npm-globals", "docx") + " " + pinnedNpm(t, "npm-globals", "pptxgenjs"),
+		"cards":  "AMD Radeon RX 7900 XTX, [Arc A770]", // the names of graphics cards (stream.md §7.6)
 	}
 	for k, want := range expect {
 		if got[k] != want {

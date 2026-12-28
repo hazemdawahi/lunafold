@@ -1,5 +1,3 @@
-//go:build darwin || linux
-
 package disk
 
 import (
@@ -7,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -30,6 +29,7 @@ func TestADatabaseAndItsPartsAreOneThing(t *testing.T) {
 	if _, err := exec.LookPath("sqlite3"); err != nil {
 		t.Skip("no sqlite3 here")
 	}
+	cp := map[bool]string{false: "cp", true: "copy"}[runtime.GOOS == "windows"]
 	for _, kind := range []contract.DeviceKind{laptop, machine} {
 		src := newDevice(t, "mac-a", machine, 0)
 		must(t, os.MkdirAll(src.abs("data"), 0o755))
@@ -43,7 +43,7 @@ func TestADatabaseAndItsPartsAreOneThing(t *testing.T) {
 		sqlite(t, d.abs("data/dev.db"), "pragma journal_mode=wal;")
 		d.touch("data/dev.db")
 		d.settle("data/dev.db", 1)
-		sqlite(t, d.abs("data/dev.db"), "pragma wal_autocheckpoint=0;", "insert into t values('mine');", ".shell cp "+d.abs("data/dev.db-wal")+" "+d.abs("wal"))
+		sqlite(t, d.abs("data/dev.db"), "pragma wal_autocheckpoint=0;", "insert into t values('mine');", ".shell "+cp+" "+d.abs("data/dev.db-wal")+" "+d.abs("wal"))
 		must(t, os.Rename(d.abs("wal"), d.abs("data/dev.db-wal")))
 		d.settle("data/dev.db", 1)
 

@@ -1,11 +1,8 @@
-//go:build darwin || linux
-
 package sync
 
 import (
 	"os"
-
-	"golang.org/x/sys/unix"
+	"syscall"
 
 	"github.com/hazemdawahi/lunafold/app/internal/contract"
 )
@@ -18,27 +15,39 @@ type dataFile struct {
 	stat contract.DataStat
 }
 
-func newDataFile(st *unix.Stat_t, birthNs int64, locked bool, root uint64) dataFile {
-	l := toLocalStat(st)
-	return dataFile{l.Kind, contract.DataStat{Size: l.Size, MtimeNs: l.MtimeNs, Ino: l.Ino, BirthNs: birthNs, Mounted: l.Dev != root,
-		Exec: l.exec(), Locked: locked}}
-}
-
 // DataStatOf describes an open file, DataStatAt a file of the caller's own by its path, as SpaceDir.Stat does those of a space.
 // The caller knows which disk they are on.
-func DataStatOf(f *os.File) (contract.DataStat, error) { return ownDataStat(int(f.Fd()), "") }
-func DataStatAt(p string) (contract.DataStat, error)   { return ownDataStat(unix.AT_FDCWD, p) }
+func DataStatOf(f *os.File) (contract.DataStat, error) {
+	d, err := dataFileAt(dirHandle(f.Fd()), "", 0)
+	return ownDataStat(d, err, "")
+}
 
-func ownDataStat(fd int, p string) (contract.DataStat, error) {
-	d, err := dataFileAt(fd, p, 0)
+func DataStatAt(p string) (contract.DataStat, error) {
+	d, err := dataFileByPath(p)
+	return ownDataStat(d, err, p)
+}
+
+func ownDataStat(d dataFile, err error, p string) (contract.DataStat, error) {
 	if err == nil && d.kind == kindNone {
-		err = unix.ENOENT
+		err = syscall.ENOENT
 	}
 	if err != nil {
 		return contract.DataStat{}, &os.PathError{Op: "stat", Path: p, Err: err}
 	}
 	d.stat.Mounted = false
 	return d.stat, nil
+}
+
+// Seen is one look at an open file. Two are equal when nothing wrote, renamed or replaced it between them.
+type Seen struct {
+	dev, ino               uint64
+	size, written, changed int64
+}
+
+// SeenOf looks at an open file.
+func SeenOf(f *os.File) (Seen, error) {
+	st, err := statHandle(dirHandle(f.Fd()))
+	return Seen{st.Dev, st.Ino, st.Size, st.MtimeNs, st.CtimeNs}, err
 }
 
 // dataTree names the tree of a space's folder for SameTree.

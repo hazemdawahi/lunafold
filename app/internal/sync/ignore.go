@@ -22,7 +22,11 @@ var builtinPatterns = mustPatterns(".DS_Store", "._*", ".Spotlight-V100/", ".Tra
 
 // gitInternalPatterns are never synced inside a .git directory (state.md §12.1); relative to it.
 var gitInternalPatterns = mustPatterns("*.lock", "/gc.pid", "/objects/pack/tmp_*", "/objects/incoming-*",
-	"/objects/*/tmp_obj_*", "/fsmonitor--daemon/", "/fsmonitor--daemon.ipc", "/hooks/", "/lunafold-conflicts/")
+	"/objects/*/tmp_obj_*", "/fsmonitor--daemon/", "/fsmonitor--daemon.ipc", "/hooks/", "/lunafold-conflicts/",
+	// Files that git and other tools make there for a moment (D-1078), and git's list of its packs. Not objects/pack/.tmp-*: git
+	// can leave a pack under that name for good, and then it has the only copy of what is in it.
+	"/objects/tmp_objdir-*", "/objects/pack/multi-pack-index*", "/worktrees/*/index.t3-refresh", "/t3-checkpoint-index*",
+	"/.paseo-watcher-canary-*")
 
 // isRuleFile reports whether p is a rule file whose content changes the rules.
 func isRuleFile(p string) bool {

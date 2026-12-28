@@ -72,7 +72,7 @@ func TestOwnMachineInstall(t *testing.T) {
 		_, _ = docker("compose", "--project-directory", dir, "-f", filepath.Join(dir, "compose.yaml"), "down", "--volumes", "--timeout", "30")
 		_, _ = docker("rm", "-f", fwd)
 		_, _ = docker("network", "rm", network)
-		_, _ = docker("volume", "rm", "-f", volume, name+"-home", name+"-users")
+		_, _ = docker("volume", "rm", "-f", volume, name+"-home", name+"-users", name+"-work")
 	})
 
 	// Docker Desktop's address of the host, read before the forwarder joins the internal network, where the name

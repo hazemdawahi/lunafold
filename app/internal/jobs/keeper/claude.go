@@ -104,7 +104,7 @@ func shellOf(line string) string {
 		}
 	}
 	own := os.Getenv("SHELL")
-	if filepath.Base(own) != name {
+	if programName(own) != name {
 		own = name
 	}
 	for _, shell := range []string{own, name} {
@@ -114,6 +114,9 @@ func shellOf(line string) string {
 	}
 	return "/bin/sh"
 }
+
+// programName is the name of a program's file: on Windows bash is bash.exe.
+func programName(path string) string { return strings.TrimSuffix(filepath.Base(path), ".exe") }
 
 // throughPrefix is a line as the owner's own CLAUDE_CODE_SHELL_PREFIX gets it: Claude Code takes what follows the last space
 // with a dash behind it for that program's arguments.

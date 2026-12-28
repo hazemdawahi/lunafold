@@ -43,6 +43,11 @@ func TestOwnServerBigFiles(t *testing.T) {
 	if err := os.MkdirAll(project, 0o700); err != nil {
 		t.Fatal(err)
 	}
+	// What git ignores in a data folder goes straight between the two; any other file of this size goes through the router while that has
+	// room for it (data.md §2.1).
+	if err := os.WriteFile(filepath.Join(project, ".gitignore"), []byte("data/\nresults/\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	w.startDaemon(t, mac)
 	owner := "owner@" + serverAlias
 	const keys = "cat ~/.ssh/authorized_keys"
@@ -88,22 +93,29 @@ func TestOwnServerBigFiles(t *testing.T) {
 		path := filepath.Join(project, "data", "replaced.bin")
 		want := writeNoise(t, path, 1<<30)
 		old := w.container(t, "{{.Id}}")
-		// The box itself removes the container as soon as 64 MiB are there. It looks from inside the container, many times a second:
-		// between two computers in one machine 1 GiB takes a few seconds. The whole file ends the look too, and the test says so.
+		// The box itself removes the container as soon as the first part of the file is there. Between two computers in one machine 1 GiB
+		// takes a second or two, so the look is a loop inside the container that starts no program, and then the line is held still
+		// at once. The whole file ends the look too, and the test says so.
 		cut := exec.Command("docker", "exec", "-u", "owner", w.server, "sh", "-c", `docker exec lunafold-machine sh -c '
-until [ "$(find /Users /work -path "*/.lunafold-data/*/partial/*" -type f -size +0 -exec du -k {} + 2> /dev/null | sort -n | tail -1 | cut -f1)" -gt 65536 ] 2> /dev/null ||
-  [ -n "$(find /Users /work -name replaced.bin -not -path "*/partial/*" 2> /dev/null)" ]; do :; done'
+while :; do
+  for f in /work/.lunafold-data/*/partial/*/* /Users/.lunafold-data/*/partial/*/* /work/*/train/data/replaced.bin /Users/*/*/train/data/replaced.bin; do
+    if [ -s "$f" ]; then break 2; fi
+  done
+done
+for p in $(grep -la "data[-]pipe" /proc/[0-9]*/cmdline 2> /dev/null); do p=${p#/proc/}; kill -STOP "${p%/cmdline}"; done
+du -k "$f"'
 docker rm -f lunafold-machine > /dev/null && docker compose --project-directory ~/.lunafold -f ~/.lunafold/compose.yaml up -d`)
 		out := startTerminal(t, "the replacement of the container", cut)
 		w.look(t, mac)
-		if said, code := out.wait(bigMove); code != 0 {
+		said, code := out.wait(bigMove)
+		if code != 0 {
 			t.Fatalf("the container was not replaced:\n%s", said)
 		}
 		if now := w.container(t, "{{.Id}}"); now == old {
 			t.Fatal("the container is the old one")
 		}
 		if at := w.onServer("data/replaced.bin"); at != "" {
-			t.Fatalf("%s was there before the container went: make the file larger", at)
+			t.Fatalf("%s was there before the container went: make the file larger. The look saw:\n%s", at, said)
 		}
 		w.waitMachine(t, "ready")
 		w.waitOnServer(t, "data/replaced.bin", want)

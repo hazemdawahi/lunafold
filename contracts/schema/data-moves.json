@@ -141,7 +141,8 @@
         "busy": { "type": "array", "items": { "$ref": "#/$defs/DataProject" }, "description": "where something works now" },
         "costly": { "type": "boolean" },
         "paused": { "type": "array", "uniqueItems": true, "items": { "$ref": "common.json#/$defs/SpaceId" }, "description": "the workspaces that its owner paused on it" },
-        "transfers": { "type": "array", "uniqueItems": true, "items": { "$ref": "#/$defs/DataTransferId" }, "description": "all that this process knows" }
+        "transfers": { "type": "array", "uniqueItems": true, "items": { "$ref": "#/$defs/DataTransferId" }, "description": "all that this process knows" },
+        "noReach": { "const": true, "description": "no server can fetch from this computer, whatever its owner does; never from a machine" }
       },
       "unevaluatedProperties": false
     },
@@ -216,7 +217,7 @@
       "properties": { "transferId": { "$ref": "#/$defs/DataTransferId" } },
       "unevaluatedProperties": false
     },
-    "DataWhy": { "enum": ["asleep", "no_path", "no_room", "in_use", "costly", "paced", "month_limit", "paused", "day"] },
+    "DataWhy": { "enum": ["asleep", "no_path", "no_room", "in_use", "costly", "paced", "month_limit", "paused", "day", "refused"] },
     "DataComing": {
       "description": "a device that wants a file and does not have its current version (data-moves.md §7)",
       "type": "object",

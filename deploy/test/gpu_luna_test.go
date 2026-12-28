@@ -224,6 +224,13 @@ func (s *gpuServer) lunaDocker(args []string) (code int, known bool) {
 			l.Open--
 			l.Box.ExecIDs = []string{"9a3b"}
 		}
+		if args[3] == "{{range .Mounts}}{{println .Destination}}{{end}}" { // with the volumes, which Options has
+			for _, option := range l.Box.Options {
+				if volume, ok := strings.CutPrefix(option, "-v "); ok {
+					fmt.Println(strings.Split(volume, ":")[1])
+				}
+			}
+		}
 		return s.print(args[3], l.Box), true
 	}
 	if last != "lunafold-machine" && args[0] != "exec" || !slices.Contains([]string{"start", "stop", "rm", "exec"}, args[0]) {
@@ -246,6 +253,9 @@ func (s *gpuServer) lunaDocker(args []string) (code int, known bool) {
 		}
 		l.Box = nil
 	case "exec":
+		if strings.HasPrefix(all, "exec lunafold-machine sh -c pgrep ") { // no job runs, and none waits
+			return 1, true
+		}
 		maker, looks := strings.CutPrefix(all, "exec -i lunafold-machine python3 -I - ")
 		if !looks && all != "exec lunafold-machine lunafold runner quiet" {
 			return s.unknown("docker", args), true
@@ -458,7 +468,7 @@ func newLunaServer(t *testing.T, plans string, edit func(*gpuServer)) *gpuServer
 	for _, dir := range []string{"root/run/systemd/system", "root/etc/systemd/system", "root/usr/local/sbin", "root/var/lib/dpkg", "image", "home"} {
 		must(os.MkdirAll(s.file(dir), 0o755))
 	}
-	for _, name := range []string{"ls", "chmod", "mktemp", "touch", "rmdir", "fold", "tee", "stty", "env"} {
+	for _, name := range []string{"ls", "ln", "ps", "chmod", "mktemp", "touch", "rmdir", "fold", "tee", "stty", "env"} {
 		tool, err := exec.LookPath(name)
 		must(err)
 		must(os.Symlink(tool, s.file("bin/"+name)))

@@ -1,8 +1,7 @@
-//go:build darwin || linux
-
 package disk
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"iter"
@@ -101,6 +100,12 @@ func (s *Store) take(ctx context.Context, steps ...contract.DataStep) (err error
 
 func errLocked() error { return contract.NewError(contract.CodeLocked, "a program uses the files") }
 
+// notYet is the answer to a version of such a device that is without a file which is still in its data set here. That device gives it to
+// nobody any more: the file sync has it there, or a rule leaves it out. Once that is so here too, the version comes in.
+func notYet(p string) error {
+	return contract.NewError(contract.CodeInvalidState, "the version is without a file that is still in it here").WithDetails(map[string]any{"path": p})
+}
+
 func notWhole() error {
 	return contract.NewError(contract.CodeInvalidState, "the version is not whole here")
 }
@@ -195,7 +200,13 @@ func (s *Store) carryOut(ctx context.Context, steps []contract.DataStep, again b
 		return err
 	}
 	inUse := func() bool {
-		return r.databases(ctx) || slices.ContainsFunc(steps, func(st contract.DataStep) bool { return s.busy(ctx, sp, st) })
+		if r.databases(ctx) {
+			return true
+		}
+		if s.o.Runs != nil {
+			return r.held(ctx)
+		}
+		return slices.ContainsFunc(steps, func(st contract.DataStep) bool { return s.busy(ctx, sp, st) })
 	}
 	locked := errLocked()
 	if inUse() { // asked before the work and after it, which can take minutes
@@ -293,9 +304,9 @@ type job struct {
 	// left is the file that is there when the version here left it so: it may be replaced or go. old is its content id.
 	left contract.DataStat
 	old  string
-	// ready: the file there has the bytes that come. stays: it changed at the last moment.
-	ready, stays bool
-	st           contract.DataStat // what is there in the end
+	// ready: the file there has the bytes that come. over: another file is there. stays: it changed at the last moment.
+	ready, over, stays bool
+	st                 contract.DataStat // what is there in the end
 }
 
 var none contract.DataStat
@@ -311,13 +322,16 @@ func dirOf(p string) string {
 func (r *run) read(ctx context.Context, i int) error {
 	st := r.steps[i]
 	here := r.s.here(r.sp.id, st.Set.Path)
+	if (here != nil || st.Op == contract.DataStepMove) && r.s.runs(r.sp.id, cmp.Or(st.From, st.Set.Path)) {
+		return errLocked() // all of the project is in use, and nothing in it is opened
+	}
 	var to *contract.DataSet
 	if st.Op == contract.DataStepPlace || st.Op == contract.DataStepMove {
 		to = &st.Set
 	}
 	if here == nil && to != nil { // each file is a job then, and a list that grows takes twice its room
 		if text, err := lstat(r.s.manifest(to.ManifestID)); err == nil {
-			r.jobs = slices.Grow(r.jobs, int(min(to.Files, text.Size/int64(len("file 0 - 0 a\n")))))
+			r.jobs = slices.Grow(r.jobs, int(min(to.Files, text.size/int64(len("file 0 - 0 a\n")))))
 		}
 	}
 	// A file that is gone counts as deleted on a laptop and where the data set is from (data.md §4.3).
@@ -333,10 +347,8 @@ func (r *run) read(ctx context.Context, i int) error {
 		case err != nil:
 		case c.new != nil:
 			err = r.arrive(ctx, i, c, putBack, met)
-		case to != nil && to.GoneIn <= here.Version:
-			err = leavesOut()
 		default:
-			err = r.leave(ctx, i, st.Set.Path, c.path, *c.old)
+			err = r.leave(ctx, i, st.Set.Path, c.path, *c.old, to == nil || to.GoneIn > here.Version)
 		}
 		if err != nil {
 			return err
@@ -353,7 +365,7 @@ func (r *run) read(ctx context.Context, i int) error {
 		if err != nil {
 			return err
 		}
-		if err := r.leave(ctx, i, st.From, from.FilePath(f.Path), f); err != nil {
+		if err := r.leave(ctx, i, st.From, from.FilePath(f.Path), f, true); err != nil {
 			return err
 		}
 	}
@@ -361,8 +373,8 @@ func (r *run) read(ctx context.Context, i int) error {
 }
 
 // leave notes a file that set has no more. It goes only when it is the very file that the version here left: one that the file
-// sync or a program wrote since stays, also with the same bytes.
-func (r *run) leave(ctx context.Context, i int, set, p string, old contract.DataFile) error {
+// sync or a program wrote since stays, also with the same bytes. may: whoever made the version can take a file away here (data.md §4.3).
+func (r *run) leave(ctx context.Context, i int, set, p string, old contract.DataFile, may bool) error {
 	rec, owner, ok := r.s.o.Records.Stat(r.sp.id, p)
 	if ok && owner != set {
 		return nil // another data set has it by now
@@ -392,7 +404,10 @@ func (r *run) leave(ctx context.Context, i int, set, p string, old contract.Data
 		if name, err := r.spelling(p); err != nil {
 			return err
 		} else if name == p {
-			if cur.Locked {
+			switch {
+			case !may:
+				return notYet(p)
+			case cur.Locked:
 				return cannotChange(p)
 			}
 			j.left, j.old = cur, id
@@ -426,6 +441,9 @@ func (r *run) arrive(ctx context.Context, i int, c change, putBack, met bool) er
 	if err != nil {
 		return err
 	}
+	if cur != none && r.s.runs(r.sp.id, p) {
+		return errLocked()
+	}
 	if err := r.s.takes(ctx, r.sp, p, c.new.Size); err != nil {
 		return err
 	}
@@ -448,9 +466,11 @@ func (r *run) arrive(ctx context.Context, i int, c change, putBack, met bool) er
 			// Whoever made a data set of this one file may never have seen the pack's: the device that made that one keeps it beside.
 			met = met || of != nil && of.Kind == contract.DataPack && r.steps[i].Set.Kind == contract.DataFileSet && r.s.o.Records.Made(r.sp.id, p)
 		}
-		there, err := r.content(ctx, p, cur, old, c.new.Size)
-		if err != nil {
-			return err
+		there := id
+		if same, _ := r.s.saw(wayKey(r.sp.id, r.steps[i].Set.Path), p, cur, id); !same {
+			if there, err = r.content(ctx, p, cur, old, c.new.Size); err != nil {
+				return err
+			}
 		}
 		name, err := r.spelling(p)
 		switch {
@@ -482,6 +502,7 @@ func (r *run) arrive(ctx context.Context, i int, c change, putBack, met bool) er
 			}
 		}
 	}
+	j.over = cur != none && !j.ready
 	if !here && !j.ready {
 		r.lacks[id] = struct{}{}
 	}
@@ -548,27 +569,28 @@ func (r *run) recorded(p string) (*contract.DataFile, *contract.DataSet, error) 
 }
 
 // content is the content id of the file cur at p. It is not read when the records have it as old left it, nor when it can be
-// neither old nor a file of size bytes ("").
+// neither old nor a file of size bytes (""). A Windows PC reads it all the same: there a write through a memory mapping moves no
+// time (data.md §5.2). While a program has it nothing is read, or a file in use would be read again at each try.
 func (r *run) content(ctx context.Context, p string, cur contract.DataStat, old *contract.DataFile, size int64) (string, error) {
 	switch {
 	case old != nil && cur.Size == old.Size:
 		if rec, _, ok := r.s.o.Records.Stat(r.sp.id, p); ok && cur.SameFile(rec) && msOf(cur.MtimeNs) == old.MtimeMs {
-			return old.ContentID(), nil
+			if r.s.o.Runs == nil {
+				return old.ContentID(), nil
+			}
+			if r.s.opened(ctx, r.sp, p) {
+				return "", errLocked()
+			}
 		}
 	case cur.Size != size:
 		return "", nil
 	}
-	f, _, err := r.sp.dir.Open(p)
-	if err != nil {
-		return "", err
-	}
+	f := r.s.ofSpace(r.sp, p)
 	defer f.Close()
-	pieces, err := hashFile(ctx, f, cur.Size, nil)
+	f.want = &cur
+	pieces, err := f.hash(ctx, cur.Size, nil)
 	if err == nil {
-		var now contract.DataStat
-		if now, err = lfsync.DataStatOf(f); err == nil && !now.SameFile(cur) {
-			err = changed()
-		}
+		err = f.still(cur)
 	}
 	if contract.IsCode(err, contract.CodeConflict) {
 		return "", nil // a program writes it now
@@ -672,11 +694,11 @@ func (s *Store) unstage(f *folder, spaceID string) error {
 			if err != nil || !e.Type().IsRegular() {
 				return err
 			}
-			id, err := contentOf(context.Background(), p)
+			id, err := s.contentOf(context.Background(), p)
 			if err != nil {
 				return err
 			}
-			return s.do("unstage", p, func() error { return os.Rename(p, f.shelf(id)) })
+			return s.do("unstage", p, func() error { return rename(p, f.shelf(id)) })
 		}); err != nil {
 			return err
 		}
@@ -729,6 +751,9 @@ func (r *run) stage(ctx context.Context) error {
 		}
 		if j.st, err = lfsync.DataStatAt(to); err != nil {
 			return err
+		}
+		if !hasExec {
+			j.st.Exec = j.exec
 		}
 		changed = append(changed, to)
 	}
@@ -795,10 +820,10 @@ func (r *run) fill(ctx context.Context, j *job, to string) (going bool, err erro
 	case byLink:
 		r.s.ledger.Lock() // Keep can put a file of the space in its place
 		st, err := lstat(from)
-		if _, goes := r.goes[st.Ino]; err == nil && goes && st.Nlink == 2 {
-			going = msOf(st.Mtim.Nano()) == j.mtimeMs && st.Mode&0o111 != 0 == j.exec
+		if _, goes := r.goes[st.ino]; err == nil && goes && st.links == 2 {
+			going = msOf(st.mtimeNs) == j.mtimeMs && st.exec == j.exec
 		}
-		link := err == nil && (st.Nlink == 1 || going)
+		link := err == nil && (st.links == 1 || going)
 		if link {
 			err = os.Link(from, to)
 		}
@@ -812,7 +837,7 @@ func (r *run) fill(ctx context.Context, j *job, to string) (going bool, err erro
 		}
 		if exists(from) {
 			r.moved[j.id] = to
-			return false, os.Rename(from, to)
+			return false, rename(from, to)
 		}
 		from = r.moved[j.id]
 	}
@@ -821,17 +846,14 @@ func (r *run) fill(ctx context.Context, j *job, to string) (going bool, err erro
 
 // copy copies the bytes id, holes as holes, and checks them on the way.
 func (r *run) copy(ctx context.Context, from, to, id string) error {
-	src, err := openFile(from)
-	if err != nil {
-		return err
-	}
+	src := r.s.ofOwn(from)
 	defer src.Close()
 	st, err := lstat(from)
 	if err != nil {
 		return err
 	}
 	r.s.ledger.Lock()
-	err = r.s.promise(ctx, r.sp.f, "", r.sp.f.room(min(st.Blocks*512, st.Size)))
+	err = r.s.promise(ctx, r.sp.f, "", r.sp.f.room(min(st.took, st.size)))
 	r.s.ledger.Unlock()
 	if err != nil {
 		return err
@@ -841,17 +863,17 @@ func (r *run) copy(ctx context.Context, from, to, id string) error {
 		return err
 	}
 	defer dst.Close()
-	if err := dst.Truncate(st.Size); err != nil {
+	if err := dst.Truncate(st.size); err != nil {
 		return err
 	}
-	buf := make([]byte, contract.DataPieceSize(st.Size, 0))
+	buf := make([]byte, contract.DataPieceSize(st.size, 0))
 	var pieces []contract.Chunk
-	for n, off := int64(0), int64(0); off < st.Size; n++ {
+	for n, off := int64(0), int64(0); off < st.size; n++ {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		k := contract.DataPieceSize(st.Size, n)
-		hash, isHole, err := readPiece(src, off, buf[:k])
+		k := contract.DataPieceSize(st.size, n)
+		hash, isHole, err := src.piece(off, buf[:k])
 		if err == nil && !isHole {
 			_, err = dst.WriteAt(buf[:k], off)
 		}
@@ -913,14 +935,27 @@ func (r *run) databases(ctx context.Context) (inUse bool) {
 	return false
 }
 
-// opened reports whether a program has the file at p open, or nobody knows.
+// opened reports whether a program has the file at p open, or nobody knows. A Windows PC answers for one file at a time.
 func (s *Store) opened(ctx context.Context, sp *space, p string) bool {
-	open, err := s.o.Use(ctx, filepath.Join(sp.dir.Root(), dirOf(p)))
+	at := filepath.Join(sp.dir.Root(), p)
+	root := filepath.Dir(at)
+	if s.o.Runs != nil {
+		root = at
+	}
+	open, err := s.o.Use(ctx, root)
 	if err != nil {
 		return true
 	}
-	at := contract.WideKey(filepath.Join(sp.dir.Root(), p))
+	at = contract.WideKey(at)
 	return slices.ContainsFunc(open, func(o contract.DataOpen) bool { return !o.Folder && contract.WideKey(o.Path) == at })
+}
+
+// held is busy on a Windows PC, which cannot list what programs have open. Each file that this run replaces, removes or gives
+// another name is asked for, and no other one. While a command runs in the project, all of it is in use.
+func (r *run) held(ctx context.Context) bool {
+	return slices.ContainsFunc(r.jobs, func(j job) bool {
+		return (j.over || j.left != none) && (r.s.runs(r.sp.id, j.path) || r.s.opened(ctx, r.sp, j.path))
+	})
 }
 
 // takeOut moves the files that go to the kept ones.
@@ -976,7 +1011,7 @@ func (r *run) out(p string, left contract.DataStat, id string) (gone bool, err e
 		return nil
 	}
 	st, err := lstat(kept)
-	have := err == nil && st.Size == left.Size && (by == byClone || by == byLink && (st.Ino == left.Ino || msOf(st.Mtim.Nano()) == msOf(left.MtimeNs)))
+	have := err == nil && st.size == left.Size && (by == byClone || by == byLink && (st.ino == left.Ino || msOf(st.mtimeNs) == msOf(left.MtimeNs)))
 	err = r.s.do("out", p, func() error {
 		if left.Size == 0 || have {
 			return r.sp.dir.Remove(p, check)
@@ -1027,7 +1062,7 @@ func (r *run) putIn() error {
 // isKept reports whether the file that j replaces is also among the kept ones: as a clone, or by a second name.
 func (r *run) isKept(j *job) bool {
 	st, err := lstat(r.sp.f.kept(j.old))
-	return err == nil && (r.sp.f.by != byLink || st.Ino == j.left.Ino)
+	return err == nil && (r.sp.f.by != byLink || st.ino == j.left.Ino)
 }
 
 // put moves one staged file into the space, or the highest folder with it that the space does not have. Whatever is there and
@@ -1147,7 +1182,7 @@ func (r *run) end(ctx context.Context) error {
 		if row, ok, err := load[coming](s, onItsWay, key); err != nil {
 			return err
 		} else if ok && row.Set.Version <= st.Set.Version {
-			if err := s.save(onItsWay, map[string]any{key: nil}); err != nil {
+			if err := s.forget(key); err != nil {
 				return err
 			}
 		}
@@ -1191,11 +1226,11 @@ func (s *Store) busy(ctx context.Context, sp *space, st contract.DataStep) bool 
 		if o.Folder {
 			continue
 		}
-		rel, ok := strings.CutPrefix(o.Path, root+"/")
+		rel, ok := strings.CutPrefix(o.Path, root+string(filepath.Separator))
 		if !ok {
 			return true // the kernel spells it in another way
 		}
-		if s.isOf(sp.id, *set, strings.TrimPrefix(folder+"/"+rel, "/")) {
+		if s.isOf(sp.id, *set, strings.TrimPrefix(folder+"/"+filepath.ToSlash(rel), "/")) {
 			return true
 		}
 	}

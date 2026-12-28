@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
+import cards from "../../../contracts/card-names.json";
 import type { Device, GpuReport } from "../src/contract.ts";
-import { factOf, hasGpu } from "../src/state/machineFacts.ts";
+import { cardName, factOf, hasGpu } from "../src/state/machineFacts.ts";
 import { machinesOf } from "../src/state/machines.ts";
 import { factsOf, type Fact } from "../src/ui/machines/facts.ts";
 import { device, power, serverDevice, status } from "./helpers/hub.ts";
@@ -50,6 +51,17 @@ describe("the short fact beside a machine's name", () => {
     const big = { model: "NVIDIA GeForce RTX 4090", vramBytes: 24 * GIB };
     expect(factOf(reported({ hardware: { gpus: [small, big] } }))).toBe("RTX 4090");
     expect(factOf(reported({ hardware: { gpus: [small, big, big] } }))).toBe("2 × RTX 4090");
+    // One name can stand for two different cards, above all where the system's list does not know them.
+    const two = (model: string, ...gib: number[]) => factOf(reported({ hardware: { gpus: gib.map((n) => ({ model, vramBytes: n * GIB })) } }));
+    expect(two("AMD graphics card", 8, 16)).toBe("AMD graphics card");
+    expect(two("NVIDIA GeForce RTX 3060", 12, 8)).toBe("RTX 3060");
+    expect(two("NVIDIA GeForce RTX 3060", 12, 8, 12)).toBe("2 × RTX 3060");
+  });
+
+  // The table is also the one of the Go program's tests (app/internal/contract, app/internal/runtime/cli).
+  it("a card has one short name everywhere, without its maker where the rest names it", () => {
+    expect(cards.names.map(([model]) => [model, cardName(model!)])).toEqual(cards.names.map(([model, , without]) => [model, without]));
+    expect(factOf(reported({ hardware: { cpus: 32, gpus: [{ model: "(TM)" }] } }))).toBe("32 CPUs");
   });
 
   it("a server with a graphics card is told from one without", () => {
@@ -81,6 +93,31 @@ describe("all that is known of a machine, for its own page", () => {
     const hardware = { cpus: 32, memoryBytes: 125.6 * GIB, diskBytes: 1800 * GIB, gpus: [{ model: "NVIDIA GeForce RTX 4090", vramBytes: 24 * GIB }] };
     const [, server] = machinesOf(status({ devices: [device(), serverDevice({ hardware, diskFreeBytes: 900 * GIB } as Partial<Device>)] }));
     expect(table(factsOf(server!))).toMatchObject({ Processor: "32 CPUs", Memory: "128 GB", Graphics: "RTX 4090, 24 GB", "Free disk": "900 GB of 1.8 TB" });
+  });
+
+  it("of a computer with a card of AMD or Intel, whose memory can be unknown", () => {
+    const graphics = (...gpus: Array<{ model: string; vramBytes?: number }>) => table(factsOf(machinesOf(status({ devices: [device({ hardware: { gpus } } as Partial<Device>)] }))[0]!))["Graphics"];
+    const radeon = { model: "AMD Radeon RX 7900 XTX", vramBytes: 23.98 * GIB };
+    expect(graphics(radeon)).toBe("Radeon RX 7900 XTX, 24 GB");
+    expect(graphics(radeon, radeon)).toBe("2 × Radeon RX 7900 XTX, 24 GB");
+    expect(graphics({ model: "Intel(R) Arc(TM) B580 Graphics" })).toBe("Arc B580");
+    expect(graphics()).toBeUndefined();
+  });
+
+  it("of a machine with different cards: each one, with its number and its memory, and one whose memory nobody knows last", () => {
+    const graphics = (...gpus: Array<{ model: string; vramBytes?: number }>) => factsOf(machinesOf(status({ devices: [device({ hardware: { gpus } } as Partial<Device>)] }))[0]!).find((f) => f.label === "Graphics");
+    const wide = (value: string) => ({ label: "Graphics", value, wide: true });
+    const card = (model: string, gib?: number) => ({ model, ...(gib ? { vramBytes: gib * GIB } : {}) });
+    const rtx = card("NVIDIA GeForce RTX 4090", 24);
+    expect(graphics(card("Intel Arc B580"), card("AMD Radeon 610M", 4))).toEqual(wide("Radeon 610M, 4 GB and Arc B580"));
+    expect(graphics(rtx, card("NVIDIA GeForce GT 1030", 2), rtx)).toEqual(wide("2 × RTX 4090, 24 GB and GT 1030, 2 GB"));
+    expect(graphics(card("Intel Arc A380"), card("Intel Arc B580"), card("Intel Arc A380"))).toEqual(wide("2 × Arc A380 and Arc B580"));
+    expect(graphics(card("AMD graphics card", 8), card("AMD graphics card", 16))).toEqual(wide("AMD graphics card, 16 GB and AMD graphics card, 8 GB"));
+    // One card, and two alike, have the place of one value, behind the memory. A wide one before it leaves no place empty.
+    expect(graphics(rtx)?.wide || graphics(rtx, rtx)?.wide).toBeFalsy();
+    const order = (...gpus: Array<{ model: string }>) => factsOf(machinesOf(status({ devices: [device({ hardware: { cpus: 12, memoryBytes: 64 * GIB, gpus } } as Partial<Device>)] }))[0]!).map((f) => f.label);
+    expect(order(rtx, rtx).slice(0, 4)).toEqual(["System", "Processor", "Memory", "Graphics"]);
+    expect(order(rtx, card("NVIDIA GeForce GT 1030")).slice(0, 4)).toEqual(["System", "Processor", "Graphics", "Memory"]);
   });
 
   it("of a Mac with Xcode, and of a machine whose disk is full", () => {

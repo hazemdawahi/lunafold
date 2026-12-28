@@ -31,7 +31,6 @@ const (
 	msgAgree      = "Press Enter to go on, or type ? to see every change"
 	msgInHub      = "build-box is connected to your hub."
 	msgNothing    = "build-box is connected, and nothing is missing."
-	msgOneServer  = "Your hub has a server already, build-box, and takes one for now. Remove it on your dashboard to add this one."
 	msgLost       = "The connection to build-box was lost. The setup goes on there. Add the server again to see how it ended."
 	msgOtherHub   = "This server belongs to another hub, router.lunafold.test."
 	msgWord       = "Now answer on your dashboard. It asks about this word:"
@@ -142,17 +141,40 @@ func TestAddServer(t *testing.T) {
 		}
 	})
 
-	w.step(t, "a second server is refused and stays as it was", func(t *testing.T) {
-		server := w.wantOneServer(t)
-		w.wantUntouched(t, func() {
-			out, asked := w.add(t, mac, 1, "root@second-box")
-			w.wantSaid(t, out, msgOneServer)
-			if len(asked) != 0 {
-				t.Errorf("the add asked %v", asked)
+	w.step(t, "a second server comes in beside the first and goes again, and the first hears nothing of it", func(t *testing.T) {
+		first, before := w.wantOneServer(t), w.running(t)
+		out, _ := w.add(t, mac, 0, "root@second-box")
+		w.wantSaid(t, out, "second-box is connected to your hub.")
+		boxes := map[string]string{"build-box": w.server, "second-box": w.bare}
+		all := w.servers(t)
+		if len(all) != len(boxes) {
+			t.Fatalf("the hub has %+v, want both servers", all)
+		}
+		for _, d := range all {
+			if boxes[d.Name] == "" {
+				t.Fatalf("the hub calls a server %q", d.Name)
 			}
-		})
-		if d := w.wantOneServer(t); d.DeviceID != server.DeviceID {
-			t.Errorf("the hub's server is %s, was %s", d.DeviceID, server.DeviceID)
+			// Each says itself which one it is.
+			if who := w.mustConsole(t, boxes[d.Name], "root", "docker exec lunafold-machine lunafold runner who"); !strings.Contains(who, "state=connected\nword=\ndevice="+d.DeviceID+"\n") {
+				t.Errorf("%s is %s in the hub, and says %q", d.Name, d.DeviceID, who)
+			}
+			delete(boxes, d.Name)
+			if d.Name == "second-box" {
+				defer func() {
+					if err := w.r.Call("removeDevice", map[string]any{"deviceId": d.DeviceID}, nil); err != nil {
+						t.Fatal(err)
+					}
+					w.newBox(t, w.bare, "second-box")
+					if d := w.wantOneServer(t); d.DeviceID != first.DeviceID {
+						t.Errorf("the hub's server is %s, was %s", d.DeviceID, first.DeviceID)
+					}
+				}()
+			}
+		}
+		out, asked := w.add(t, mac, 0, root)
+		w.wantSaid(t, out, msgNothing)
+		if after := w.running(t); after != before || len(asked) != 0 {
+			t.Errorf("build-box runs as %s, was %s, and was asked %v", after, before, asked)
 		}
 	})
 
@@ -671,7 +693,7 @@ type namedDevice struct {
 	Name string `json:"name"`
 }
 
-func (w *addWorld) servers(t *testing.T) []namedDevice {
+func (w *serverWorld) servers(t *testing.T) []namedDevice {
 	t.Helper()
 	var all []namedDevice
 	if err := w.r.Call("devices", nil, &all); err != nil {

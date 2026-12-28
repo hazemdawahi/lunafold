@@ -3,9 +3,12 @@ package sync
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	gosync "sync"
 	"sync/atomic"
@@ -143,6 +146,55 @@ func TestRuleSavedWhileARoundUploads(t *testing.T) {
 	a.write("late.txt", "late")
 	a.flush()
 	c.noEntry("late.txt")
+}
+
+// One batch goes up in many requests, and a large file in pieces. The rules are asked before each of them, and before each
+// attempt of one.
+func TestRuleSavedWhileABatchUploads(t *testing.T) {
+	var large string // in three pieces
+	for _, s := range []string{"1", "2", "3"} {
+		large += strings.Repeat(s, contract.ChunkMaxBytes)
+	}
+	for name, text := range map[string]string{"small": privateNotes, "large": large} {
+		t.Run(name, func(t *testing.T) {
+			c := newCluster(t)
+			l := c.device("Laptop", contract.DeviceLaptop)
+			e := l.s.engine(testNS)
+			if err := e.call(testCtx(t), func(context.Context) error { e.s.opts.UploadConcurrency = 1; return nil }); err != nil {
+				t.Fatal(err)
+			}
+			requests := 0
+			var late func() (io.ReadCloser, error)
+			l.st.onPutBlobs = func(_ context.Context, blobs []contract.BlobSource) error {
+				if requests++; requests > 1 {
+					return nil
+				}
+				late = blobs[len(blobs)-1].Open
+				l.write(".lunafoldignore", "private/\na/000.txt\n")
+				if r, err := blobs[0].Open(); err == nil {
+					r.Close()
+					t.Error("another attempt of the first request sends what stays here by now")
+				}
+				return nil
+			}
+			if name == "small" {
+				for i := range contract.BlobBatchMaxCount {
+					l.write(fmt.Sprintf("a/%03d.txt", i), fmt.Sprint(i))
+				}
+			}
+			l.write("a/private/notes.txt", text)
+			l.flush()
+			c.noEntry("a/private/notes.txt")
+			if r, err := late(); err == nil {
+				r.Close()
+				t.Error("a request that is over still gets its files")
+			}
+			chunks := digestBytes([]byte(text)).Chunks
+			if _, ok := c.base.Blob(chunks[len(chunks)-1].SHA256); ok {
+				t.Error("the last piece reached the store")
+			}
+		})
+	}
 }
 
 // A rule file that is ignored itself is no change that a scan sees: its rules are read again all the same.
@@ -411,20 +463,240 @@ func TestOwnRulesWhenTheCommitMeetsAMachinesChange(t *testing.T) {
 	c := newCluster(t)
 	l := c.device("Laptop", contract.DeviceLaptop)
 	c.device("Mach", contract.DeviceMachine)
-	l.write(".gitignore", "private/\n")
-	l.flush()
+	var first atomic.Bool // the first version is at the hub; a round of its own can come right behind it
 	var once gosync.Once
 	l.st.onCommit = func(contract.CommitRequest) error {
-		once.Do(func() {
-			c.commitAs("dev_mach", "Mach", c.fileChange(".gitignore", "# nothing\n", contract.BaseVersion(c.mustEntry(".gitignore").Version)))
-		})
+		if first.Load() {
+			once.Do(func() {
+				c.commitAs("dev_mach", "Mach", c.fileChange(".gitignore", "# nothing\n", contract.BaseVersion(c.mustEntry(".gitignore").Version)))
+			})
+		}
 		return nil
 	}
+	l.write(".gitignore", "private/\n")
+	l.flush()
+	first.Store(true)
 	l.write(".gitignore", "private/\nother/\n")
 	l.flush()
 	l.settle()
 	l.write("private/notes.txt", privateNotes)
 	l.write("other/notes.txt", privateNotes)
+	l.flush()
+	neverUploaded(c, privateNotes)
+}
+
+// The same, and something comes in the moment in which the owner's version is a conflict copy already and the machine's is
+// not here yet. What the owner saved last counts, and the review says so.
+func TestOwnRulesWhileTheirFileIsAConflictCopy(t *testing.T) {
+	const mine = "private/\nother/\n"
+	for _, moment := range []string{"saved during the commit", "caught in a save", "saved under its new name", "restart", "rescan", "deleted by the machine"} {
+		for _, rule := range []string{".gitignore", "app/.lunafoldignore"} {
+			t.Run(moment+" "+rule, func(t *testing.T) {
+				c := newCluster(t)
+				l := c.device("Laptop", contract.DeviceLaptop)
+				c.device("Mach", contract.DeviceMachine)
+				l.write(rule, "private/\n")
+				l.flush()
+				l.settle()
+				var write func(string)
+				var met, moved gosync.Once
+				saved := make(chan struct{})
+				l.st.onCommit = func(contract.CommitRequest) error {
+					<-saved // a round of its own can be faster than this test
+					met.Do(func() {
+						c.commitAs("dev_mach", "Mach", c.fileChange(rule, "# nothing\n", contract.BaseVersion(c.mustEntry(rule).Version)))
+						switch moment {
+						case "saved during the commit":
+							l.write(rule, mine)
+						case "caught in a save":
+							write(mine)
+						}
+					})
+					return nil
+				}
+				var away atomic.Bool
+				l.st.onAsk = func() error {
+					if _, err := os.Lstat(l.abs(rule)); err == nil {
+						return nil
+					}
+					moved.Do(func() {
+						switch moment {
+						case "saved under its new name":
+							write(mine)
+						case "restart", "rescan":
+							away.Store(true)
+						case "deleted by the machine":
+							c.commitAs("dev_mach", "Mach", contract.Change{Op: contract.OpDelete, Path: rule, Base: contract.BaseVersion(c.mustEntry(rule).Version)})
+						}
+					})
+					if away.Load() {
+						return routerDown()
+					}
+					return nil
+				}
+				switch moment {
+				case "saved during the commit":
+					l.write(rule, "private/\nthird/\n")
+				case "caught in a save", "saved under its new name":
+					write = l.startSave(rule)
+				default:
+					l.write(rule, mine)
+				}
+				close(saved)
+				if _, err := l.s.Flush(testCtx(t), testNS); (err != nil) != away.Load() {
+					t.Fatal(err)
+				}
+				away.Store(false)
+				switch moment {
+				case "restart":
+					l.restart()
+				case "rescan":
+					l.rescan()
+				}
+				l.settle()
+				l.write(joinPath(parentOf(rule), "private/notes.txt"), privateNotes)
+				l.write(joinPath(parentOf(rule), "other/notes.txt"), privateNotes)
+				l.flush()
+				neverUploaded(c, privateNotes)
+				if got := reviewPaths(l); !slices.Equal(got, []string{rule}) {
+					t.Fatalf("reviews %q, want the one of %s", got, rule)
+				}
+			})
+		}
+	}
+}
+
+// A pull brings the machine's version while a program saves the owner's, whose text comes when the file is a conflict copy.
+// From then on that copy is a file like any other: what the machine makes of it is no rule of the owner's.
+func TestOwnRulesWhenAPullMeetsASave(t *testing.T) {
+	c := newCluster(t)
+	l := c.device("Laptop", contract.DeviceLaptop)
+	c.device("Mach", contract.DeviceMachine)
+	l.write(".gitignore", "private/\n")
+	l.flush()
+	l.settle()
+	var write func(string)
+	var once gosync.Once
+	l.st.onGetBlob = func(string) error {
+		once.Do(func() { write("private/\nother/\n") })
+		return nil
+	}
+	write = l.startSave(".gitignore")
+	c.commitAs("dev_mach", "Mach", c.fileChange(".gitignore", "# nothing\n", contract.BaseVersion(c.mustEntry(".gitignore").Version)))
+	l.apply()
+	l.flush()
+	l.settle()
+	copies := l.conflictCopies("", ".gitignore")
+	if len(copies) != 1 {
+		t.Fatalf("conflict copies %q", copies)
+	}
+	c.commitAs("dev_mach", "Mach", c.fileChange(copies[0], "# nothing\n", contract.BaseVersion(c.mustEntry(copies[0]).Version)))
+	l.apply()
+	l.mustRead(copies[0], "# nothing\n")
+	l.restart()
+	l.write("private/notes.txt", privateNotes)
+	l.write("other/notes.txt", privateNotes)
+	l.flush()
+	neverUploaded(c, privateNotes)
+}
+
+// Lunafold was killed when the machine's version was on the disk and only the own copy said that it comes. By now there is a
+// second one, which is fetched before a scan looks at the first: that is no rule of the owner's either.
+func TestOwnRulesAfterAKillAndASecondVersion(t *testing.T) {
+	c := newCluster(t)
+	l := c.device("Laptop", contract.DeviceLaptop)
+	c.device("Mach", contract.DeviceMachine)
+	l.write(".gitignore", "private/\n")
+	l.flush()
+	l.settle()
+	l.stop()
+	for _, text := range []string{"# nothing\n", "# still nothing\n"} {
+		c.commitAs("dev_mach", "Mach", c.fileChange(".gitignore", text, contract.BaseVersion(c.mustEntry(".gitignore").Version)))
+	}
+	l.write(".gitignore", "# nothing\n")
+	st, err := openStore(l.stateDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	recs, former, meta, err := st.load(testNS)
+	meta.OwnRules = map[string]ownRule{".gitignore": {Data: "private/\n", Next: digestBytes([]byte("# nothing\n")).ContentID}}
+	meta.Refetch = map[string]bool{".gitignore": false}
+	if err := errors.Join(err, st.save(testNS, recs, former, &meta), st.close()); err != nil {
+		t.Fatal(err)
+	}
+	l.write("private/notes.txt", privateNotes)
+	l.start()
+	l.flush()
+	neverUploaded(c, privateNotes)
+}
+
+// Somebody holds a lock on the rule file, so the version that the laptop had before comes back. The owner's lines count.
+func TestOwnRulesThatALockKeepsBack(t *testing.T) {
+	c := newCluster(t)
+	l := c.device("Laptop", contract.DeviceLaptop)
+	l.write(".gitignore", "private/\n")
+	l.flush()
+	l.settle()
+	if _, err := c.base.As("dev_other", "Other").AcquireLock(testCtx(t), testNS,
+		contract.CreateLockRequest{Path: ".gitignore", Reason: contract.LockReasonUser}); err != nil {
+		t.Fatal(err)
+	}
+	l.write(".gitignore", "private/\nother/\n")
+	l.flush()
+	l.settle()
+	l.mustRead(".gitignore", "private/\n")
+	l.write("other/notes.txt", privateNotes)
+	l.flush()
+	neverUploaded(c, privateNotes)
+	if got := reviewPaths(l); len(got) != 1 {
+		t.Fatalf("reviews %q, want the older version", got)
+	}
+}
+
+// The exclude file of a repository has no conflict copy: the version of the laptop that decides about it takes the place.
+func TestOwnExcludeLostToAnotherLaptop(t *testing.T) {
+	const rule = "repo/.git/info/exclude"
+	c := newCluster(t)
+	a, b := c.device("Alpha", contract.DeviceLaptop), c.device("Beta", contract.DeviceLaptop)
+	a.write("repo/.git/HEAD", "ref: refs/heads/main\n")
+	a.write(rule, "private/\n")
+	a.flush()
+	b.apply()
+	b.settle()
+	c.mu.Lock()
+	c.gitAuth = "dev_alpha"
+	c.mu.Unlock()
+	var once gosync.Once
+	b.st.onCommit = func(contract.CommitRequest) error {
+		once.Do(func() {
+			c.commitAs("dev_alpha", "Alpha", c.fileChange(rule, "# alpha\n", contract.BaseVersion(c.mustEntry(rule).Version)))
+		})
+		return nil
+	}
+	b.write(rule, "private/\nother/\n")
+	b.flush()
+	b.settle()
+	b.mustRead(rule, "# alpha\n")
+	b.write("repo/other/notes.txt", privateNotes)
+	b.flush()
+	neverUploaded(c, privateNotes)
+}
+
+// Nobody could read the owner's rule file since the start when the machine's version comes: nothing new leaves its folder.
+func TestOwnCopyOfARuleFileThatNobodyRead(t *testing.T) {
+	c := newCluster(t)
+	l := c.device("Laptop", contract.DeviceLaptop)
+	c.device("Mach", contract.DeviceMachine)
+	l.write(".gitignore", "private/\n")
+	l.flush()
+	l.stop()
+	l.write(".gitignore", "private/\nother/\n")
+	if err := os.Chmod(l.abs(".gitignore"), 0); err != nil {
+		t.Fatal(err)
+	}
+	c.commitAs("dev_mach", "Mach", c.fileChange(".gitignore", "# nothing\n", contract.BaseVersion(c.mustEntry(".gitignore").Version)))
+	l.write("other/notes.txt", privateNotes)
+	l.start()
 	l.flush()
 	neverUploaded(c, privateNotes)
 }

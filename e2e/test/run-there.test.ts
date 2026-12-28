@@ -822,8 +822,8 @@ describe.skipIf(gate.binaries === null)("a command on another machine", () => {
     await step("a Windows PC", "jobs.md §13.1, the capability alone counts", async () => {
       const pcWindows = await windowsPc(s, "Office PC");
       try {
-        expect((await agent.mcp.call("machines")).text).toMatch(/^Office PC: computer, Windows, online.*no commands on Windows$/m);
-        await agent.refused("Office PC", name, "no-windows", "Office PC runs Windows, and Lunafold cannot run commands there. Lunafold in WSL2 on the same PC can");
+        expect((await agent.mcp.call("machines")).text).toMatch(/^Office PC: computer, Windows, online.*takes no commands now$/m);
+        await agent.refused("Office PC", name, "no-windows", "Office PC takes no commands now. `lunafold doctor` on that PC says why.");
       } finally {
         pcWindows.close();
       }

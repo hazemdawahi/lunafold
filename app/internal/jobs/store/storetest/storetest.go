@@ -1,17 +1,14 @@
-//go:build !windows
-
 // Package storetest puts jobs into a folder for the tests of whoever reads them. The lock of a job does not stand in the way
 // of the process that holds it, so a job that runs has another process as its keeper: the test's own program, started again.
 package storetest
 
 import (
+	"bufio"
 	"fmt"
 	"io"
 	"os"
 	"os/exec"
-	"os/signal"
 	"path/filepath"
-	"syscall"
 	"testing"
 	"time"
 
@@ -35,14 +32,11 @@ func Main() {
 // keep holds a job until its input has the exit code of the end, or until a Stop. When the input ends without one, so does
 // the keeper, and the job is lost: nothing outlives a test.
 func keep(dir, id string) error {
-	signals := make(chan os.Signal, 1)
-	for s := range jobs.StopSignals {
-		signal.Notify(signals, s)
-	}
 	f, err := jobs.OpenNew(dir, id)
 	if err != nil {
 		return err
 	}
+	stopped := stops(dir, id) // before anybody can ask
 	if err := f.Hold(); err != nil {
 		return err
 	}
@@ -59,9 +53,7 @@ func keep(dir, id string) error {
 	select {
 	case code := <-codes:
 		end.ExitCode = &code
-	case s := <-signals:
-		n, code := int64(syscall.SIGTERM), int64(128+syscall.SIGTERM)
-		end.Signal, end.ExitCode, end.StoppedBy = &n, &code, jobs.StopSignals[s]
+	case end = <-stopped:
 	}
 	end.EndedAt = time.Now().UnixMilli()
 	return f.Finish(end)
@@ -116,11 +108,15 @@ func Start(t testing.TB, dir string, rec contract.JobRecord) *Job {
 		t.Fatal(err)
 	}
 	t.Cleanup(j.Lose)
-	var word string
-	if _, err := fmt.Fscan(says, &word); err != nil || word != "ready" {
-		t.Fatalf("the keeper says %q, %v", word, err)
+	if line, err := bufio.NewReader(says).ReadString('\n'); line != "ready\n" {
+		t.Fatalf("the keeper says %q, %v", line, err)
 	}
-	if j.out, err = reader.AppendOutput(); err != nil {
+	f, err := jobs.Open(dir, rec.JobID) // by its name now
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	if j.out, err = f.AppendOutput(); err != nil {
 		t.Fatal(err)
 	}
 	return j

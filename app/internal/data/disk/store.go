@@ -1,5 +1,3 @@
-//go:build darwin || linux
-
 // Package disk is the disk side of big files (data.md §5): every copy is kept a second time under the hash of its content,
 // a version on its way goes on after any cut, a version is placed whole or not at all, no disk is filled, and what was
 // replaced or deleted waits in the trash. It knows no network and no router: pieces come and go through
@@ -14,12 +12,10 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
-	"slices"
 	"sync"
 	"time"
 
 	bolt "go.etcd.io/bbolt"
-	"golang.org/x/sys/unix"
 
 	"github.com/hazemdawahi/lunafold/app/internal/contract"
 	lfsync "github.com/hazemdawahi/lunafold/app/internal/sync"
@@ -57,6 +53,9 @@ type Options struct {
 	Logger *slog.Logger
 	// Read hears of the bytes of each piece of a new version that is read, which can take minutes. nil: nobody wants to know.
 	Read func(bytes int64)
+	// Runs reports whether a command of the owner's other computers runs in the project of a file, on a Windows PC (data.md §5.2).
+	// Where it is set no handle on a file of a space outlives one piece, and no piece is read while it says yes. nil: nobody asks.
+	Runs func(spaceID, path string) bool
 	// Disk is the free and the whole space of the disk that a folder is on; nil: what the system says.
 	Disk func(dir string) (free, total int64, err error)
 }
@@ -81,6 +80,9 @@ type Store struct {
 	// programs write over all of those files (affords). A little more than that until the next clean-up counts them.
 	twice map[string]int64
 	texts map[string]int64 // and the manifests that were saved
+	// seen has the files of a space that were read for a version on its way, by its key: a number for each as it was then, and
+	// whether it has the bytes that come (sink.inPlace). So neither the next try nor the placing reads them again.
+	seen map[string]map[uint64]bool
 
 	// before, when set, runs before each change of the disk and the records, with what changes. An error stops the store
 	// there, as a crash would. Only tests set it.
@@ -123,6 +125,7 @@ func openWith(ctx context.Context, o Options, set func(*Store)) (*Store, error) 
 	}
 	s := &Store{o: o, log: o.Logger, manifests: filepath.Join(o.StateDir, "data", "manifests"),
 		folders: map[string]*folder{}, sinks: map[string]*sink{}, fresh: map[uint64]int64{}, twice: map[string]int64{}, texts: map[string]int64{},
+		seen:       map[string]map[uint64]bool{},
 		batchBytes: contract.DataBatchBytes, batchPieces: contract.DataBatchPieces}
 	if s.log == nil {
 		s.log = slog.New(slog.DiscardHandler)
@@ -323,6 +326,9 @@ func (s *Store) lookSpace(id string) (*space, error) {
 // git ignores and no name says is data, or that git tracks as an ordinary file (data.md §3). It holds for what comes, for what is
 // given away, and for a file that would get the name of a conflict copy, which no line of a rule file names.
 func (s *Store) takes(ctx context.Context, sp *space, p string, size int64) error {
+	if sp.dir.Refuses(p) || len(filepath.Join(sp.f.staging(sp.id), p)) > longest {
+		return contract.NewError(contract.CodeInvalidPath, "this disk cannot have a file under this name").WithDetails(map[string]any{"path": p})
+	}
 	if sp.rules == nil {
 		o := lfsync.DataTreeOptions{Root: sp.dir.Root(), Strict: s.o.Role == contract.DeviceMachine}
 		if s.o.OwnRule != nil {
@@ -369,7 +375,7 @@ func noRoom() error {
 
 // full gives a write that met a full disk its code.
 func full(err *error) {
-	if errors.Is(*err, unix.ENOSPC) || errors.Is(*err, unix.EDQUOT) {
+	if isFull(*err) {
 		*err = noRoom()
 	}
 }
@@ -387,7 +393,7 @@ const (
 // set>/<contentId>, and what is being made in partial/new-* and partial/place-<spaceId>/.
 type folder struct {
 	path  string
-	id    unix.Stat_t // dev and inode of the folder: another disk at the same path is another folder
+	id    facts // another disk at the same path is another folder
 	by    keeping
 	folds bool        // the disk takes two spellings of a name for one
 	holes bool        // a part of a file that nobody wrote takes no room
@@ -423,11 +429,15 @@ func (f *folder) temp() string {
 // room rounds a size up to whole blocks.
 func (f *folder) room(size int64) int64 { return (size + f.block - 1) / f.block * f.block }
 
-func lstat(p string) (st unix.Stat_t, err error) {
-	if err = unix.Lstat(p, &st); err != nil {
-		err = &os.PathError{Op: "lstat", Path: p, Err: err}
-	}
-	return st, err
+// facts are what a disk says of a file or a folder of Lunafold's own, or of the folder of a space.
+type facts struct {
+	dev, ino      uint64
+	size, mtimeNs int64
+	took          int64  // the room that it takes on the disk
+	links         uint64 // its names
+	exec          bool
+	mine          bool // it is this user's own
+	ours          bool // a folder of this user's that is closed to every other one
 }
 
 // exists reports whether p is there; a disk that cannot say counts as no.
@@ -445,28 +455,14 @@ func (s *Store) folderFor(root string) (*folder, error) {
 	}
 	if s.o.Folder != "" {
 		_ = os.MkdirAll(filepath.Dir(s.o.Folder), 0o700)
-		if f, err := s.openFolder(s.o.Folder, st.Dev, true); f != nil || err != nil {
+		if f, err := s.openFolder(s.o.Folder, st.dev, true); f != nil || err != nil {
 			return f, err
 		}
 	}
-	// The folders above the space on its disk, the nearest first.
-	var try []string
-	for p := filepath.Dir(root); p != "/"; p = filepath.Dir(p) {
-		if up, err := lstat(p); err != nil || up.Dev != st.Dev {
-			break
-		}
-		try = append(try, filepath.Join(p, ".lunafold-data"))
-	}
-	if s.o.Role == contract.DeviceMachine {
-		// The runner is root here, so nobody else may change a folder on the way.
-		try = slices.DeleteFunc(try, func(p string) bool { return !onlyOurs(filepath.Dir(p)) })
-	} else {
-		slices.Reverse(try)
-		try = append(try, filepath.Join(root, ".lunafold-tmp-data"))
-	}
+	try := s.places(root, st.dev)
 	for _, create := range []bool{false, true} {
 		for _, p := range try {
-			if f, err := s.openFolder(p, st.Dev, create); f != nil || err != nil {
+			if f, err := s.openFolder(p, st.dev, create); f != nil || err != nil {
 				return f, err
 			}
 		}
@@ -474,22 +470,9 @@ func (s *Store) folderFor(root string) (*folder, error) {
 	return nil, contract.NewError(contract.CodeNotSupported, "no folder for big files can be made on the workspace's disk")
 }
 
-// onlyOurs reports a folder that nobody but root and this process's user can change, or put another one in its place.
-func onlyOurs(p string) bool {
-	for ; ; p = filepath.Dir(p) {
-		st, err := lstat(p)
-		if err != nil || st.Uid != 0 && int(st.Uid) != os.Geteuid() || st.Mode&0o022 != 0 && st.Mode&unix.S_ISVTX == 0 {
-			return false
-		}
-		if p == "/" {
-			return true
-		}
-	}
-}
-
 // openFolder opens this device's own part of the data folder at top on the file system dev, nil when it cannot serve there. A
 // drive that goes from one computer to another has a part for each: neither takes the bytes of the other for its own.
-func (s *Store) openFolder(top string, dev devID, create bool) (*folder, error) {
+func (s *Store) openFolder(top string, dev uint64, create bool) (*folder, error) {
 	p := filepath.Join(top, s.o.Self())
 	if ours(top, dev) && ours(p, dev) {
 		return s.known(p)
@@ -498,7 +481,7 @@ func (s *Store) openFolder(top string, dev devID, create bool) (*folder, error) 
 		return nil, nil
 	}
 	// Another goroutine can make them at the same time.
-	if up, err := lstat(filepath.Dir(top)); err == nil && up.Dev == dev && int(up.Uid) == os.Geteuid() && os.Mkdir(top, 0o700) == nil {
+	if up, err := lstat(filepath.Dir(top)); err == nil && up.dev == dev && up.mine && makePrivate(top) == nil {
 		if err := leaveOutOfBackups(top); err != nil {
 			s.warn("Time Machine also backs up the folder for big files", err)
 		}
@@ -513,9 +496,9 @@ func (s *Store) openFolder(top string, dev devID, create bool) (*folder, error) 
 }
 
 // ours reports a folder on dev that is this user's own and closed to every other one: what is in it becomes files of a space.
-func ours(p string, dev devID) bool {
+func ours(p string, dev uint64) bool {
 	st, err := lstat(p)
-	return err == nil && st.Mode&unix.S_IFMT == unix.S_IFDIR && st.Dev == dev && int(st.Uid) == os.Geteuid() && st.Mode&0o077 == 0
+	return err == nil && st.ours && st.dev == dev
 }
 
 // known is what this process found out about the data folder at p.
@@ -527,7 +510,7 @@ func (s *Store) known(p string) (*folder, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	// One that was removed and made again can have the same number.
-	if f := s.folders[p]; f != nil && f.id.Ino == st.Ino && f.id.Dev == st.Dev && exists(filepath.Join(p, "keep")) && exists(filepath.Join(p, "partial")) {
+	if f := s.folders[p]; f != nil && f.id.ino == st.ino && f.id.dev == st.dev && exists(filepath.Join(p, "keep")) && exists(filepath.Join(p, "partial")) {
 		return f, nil
 	}
 	f, err := s.lookOver(p, st)
@@ -539,7 +522,7 @@ func (s *Store) known(p string) (*folder, error) {
 }
 
 // lookOver prepares a data folder that this process sees for the first time, and finds out what its disk can do.
-func (s *Store) lookOver(p string, st unix.Stat_t) (_ *folder, err error) {
+func (s *Store) lookOver(p string, st facts) (_ *folder, err error) {
 	defer full(&err)
 	f := &folder{path: p, id: st, by: byMove, sure: map[string]bool{}}
 	for _, dir := range []string{"keep", "partial"} {
@@ -552,11 +535,11 @@ func (s *Store) lookOver(p string, st unix.Stat_t) (_ *folder, err error) {
 	for _, q := range old {
 		_ = os.RemoveAll(q)
 	}
-	var fs unix.Statfs_t
-	if err := unix.Statfs(p, &fs); err != nil {
-		return nil, &os.PathError{Op: "statfs", Path: p, Err: err}
+	_, _, block, err := roomOf(p)
+	if err != nil {
+		return nil, err
 	}
-	f.block = max(int64(fs.Bsize), 1)
+	f.block = max(block, 1)
 	name := f.temp()
 	probe, err := os.OpenFile(name, os.O_RDWR|os.O_CREATE|os.O_EXCL, 0o777)
 	if err != nil {
@@ -574,12 +557,9 @@ func (s *Store) lookOver(p string, st unix.Stat_t) (_ *folder, err error) {
 	f.mode = info.Mode().Perm()
 	second := f.temp()
 	defer os.Remove(second)
-	if cloneFile(probe, second) == nil {
-		f.by = byClone
-	} else if os.Link(name, second) == nil {
-		f.by = byLink
+	if f.by = cmp.Or(s.only, tries(probe, name, second)); s.o.Runs != nil {
+		f.by = byMove // a PC has one copy of each file, whatever its disk can do (data.md §5.2)
 	}
-	f.by = cmp.Or(s.only, f.by)
 	if err := probe.Truncate(contract.WorkerChunkBytes); err != nil {
 		return nil, err
 	}
@@ -587,7 +567,7 @@ func (s *Store) lookOver(p string, st unix.Stat_t) (_ *folder, err error) {
 	if err != nil {
 		return nil, err
 	}
-	f.holes = !s.solid && grown.Blocks*512 < contract.WorkerChunkBytes/2
+	f.holes = hasHoles && !s.solid && grown.took < contract.WorkerChunkBytes/2
 	f.folds = exists(filepath.Join(p, "PARTIAL"))
 	known, _, err := load[[]string](s, general, "folders")
 	if err != nil {
@@ -606,7 +586,7 @@ func (s *Store) knownFolders() (out []*folder, err error) {
 	paths, _, err := load[[]string](s, general, "folders")
 	for _, p := range paths {
 		st, serr := lstat(p)
-		if serr != nil || !ours(p, st.Dev) {
+		if serr != nil || !ours(p, st.dev) {
 			continue
 		}
 		f, ferr := s.known(p)

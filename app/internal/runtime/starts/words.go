@@ -1,6 +1,7 @@
 package starts
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"os"
@@ -166,12 +167,27 @@ func (s *Starts) missing(m contract.DataMissing, root string) string {
 }
 
 // never says why a big file does not come here at all.
-func (s *Starts) never(m contract.DataMissing, root string) string {
+func (s *Starts) never(st Start, m contract.DataMissing, root string) string {
 	T, it, from := s.name(s.o.DeviceID()), fmt.Sprintf("%s (%s)", what(m.Folder, root), size(m.Bytes)), "another machine"
 	if m.From != "" {
 		from = s.name(m.From)
 	}
 	switch m.Why {
+	case contract.DataWhyRefused:
+		name, link := "", false
+		if s.o.Refused != nil {
+			name, link = s.o.Refused(st.SpaceID, m.Folder)
+			name = strings.TrimPrefix(name, root+"/")
+		}
+		switch one := what(m.Folder, root); {
+		case link:
+			return fmt.Sprintf("%s cannot keep %s, because %s is a link to another place there. Make it a folder, then start it again.", T, it, name)
+		case name != "" && !strings.HasPrefix(name, strings.TrimSuffix(one, "/")+"/"), name == "" && path.Ext(one) != "":
+			return fmt.Sprintf("%s cannot keep %s (%s) under this name. Give it another name, then start it again.", T, cmp.Or(name, one), size(m.Bytes))
+		case name != "":
+			return fmt.Sprintf("%s cannot keep %s, because of the name of %s. Give it another name, then start it again.", T, it, name)
+		}
+		return fmt.Sprintf("%s cannot keep %s, because of a name in it.", T, it)
 	case contract.DataWhyNoRoom:
 		return fmt.Sprintf("%s has too little free space for %s. Make room there, then start it again.", T, it)
 	case contract.DataWhyMonthLimit:

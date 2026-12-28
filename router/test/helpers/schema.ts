@@ -8,14 +8,16 @@ import dataMoves from "../../../contracts/schema/data-moves.json";
 import data from "../../../contracts/schema/data.json";
 import filesApi from "../../../contracts/schema/files-api.json";
 import jobs from "../../../contracts/schema/jobs.json";
+import machine from "../../../contracts/schema/machine.json";
+import power from "../../../contracts/schema/power.json";
 import push from "../../../contracts/schema/push.json";
 import stream from "../../../contracts/schema/stream.json";
 import values from "../../../contracts/schema/values.json";
 import type { Json } from "./client.ts";
 
-const FILES: Record<string, Json> = { "agents.json": agents.$defs, "auth.json": auth.$defs, "common.json": common.$defs, "data.json": data.$defs, "data-moves.json": dataMoves.$defs, "files-api.json": filesApi.$defs, "jobs.json": jobs.$defs, "push.json": push.$defs, "stream.json": stream.$defs, "values.json": values.$defs };
+const FILES: Record<string, Json> = { "agents.json": agents.$defs, "auth.json": auth.$defs, "common.json": common.$defs, "data.json": data.$defs, "data-moves.json": dataMoves.$defs, "files-api.json": filesApi.$defs, "jobs.json": jobs.$defs, "machine.json": machine.$defs, "power.json": power.$defs, "push.json": push.$defs, "stream.json": stream.$defs, "values.json": values.$defs };
 const KNOWN = new Set([
-  "$ref", "description", "const", "enum", "anyOf", "oneOf", "allOf", "dependentRequired", "if", "then", "else", "type", "pattern", "minLength", "maxLength", "minimum", "maximum", "items", "minItems", "maxItems",
+  "$ref", "description", "const", "enum", "anyOf", "oneOf", "allOf", "dependentRequired", "not", "if", "then", "else", "type", "pattern", "minLength", "maxLength", "minimum", "maximum", "items", "minItems", "maxItems",
   "uniqueItems", "required", "properties", "propertyNames", "minProperties", "additionalProperties", "unevaluatedProperties",
 ]);
 
@@ -47,6 +49,7 @@ function problems(v: Json, s: Json, at: string, file: string): string[] {
   if (s.const !== undefined && v !== s.const) bad(`is not ${s.const}`);
   if (s.enum !== undefined && !s.enum.includes(v)) bad("is not in the list");
   if (s.oneOf !== undefined && s.oneOf.filter((one: Json) => problems(v, one, at, file).length === 0).length !== 1) bad("fits not one of the forms");
+  if (s.not !== undefined && problems(v, s.not, at, file).length === 0) bad("is what it must not be");
   if (s.anyOf !== undefined && !s.anyOf.some((one: Json) => problems(v, one, at, file).length === 0)) bad("fits none of the forms");
   for (const one of s.allOf ?? []) out.push(...problems(v, one, at, file));
   if (s.if !== undefined) out.push(...problems(v, (problems(v, s.if, at, file).length === 0 ? s.then : s.else) ?? true, at, file));
