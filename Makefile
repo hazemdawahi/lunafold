@@ -105,8 +105,8 @@ app-vet-windows:
 # Two rounds: the packages of the second one write gigabytes, and beside them every small save of the others waits for
 # the disk. RACE= leaves the race detector out, for a slow machine beside one that has it on.
 # APP_PART=files is the file sync and that second round, APP_PART=projects what works with git and gets projects ready, and
-# APP_PART=rest all others. files-1 and files-2 are the two halves of files: that round is in the first, with the tests of
-# the file sync that have a name like APP_HALF (tools/windows/tests.ps1 has the same cut). So slow machines share the work.
+# APP_PART=rest all others. files-1, files-2 and files-3 share files by the names of the file sync's tests: like APP_ONE with
+# that second round (tools/windows/tests.ps1 has the same cut), like APP_TWO, and all others. So slow machines share the work.
 RACE ?= -race
 APP_PART ?=
 APP_TIMEOUT ?= 25m
@@ -115,18 +115,19 @@ APP_TIMEOUT ?= 25m
 APP_TEST := env GODEBUG=schedtrace=2147483647 $(GO) test $(RACE) -count=1 -timeout $(APP_TIMEOUT)
 APP_DISK := /internal/data$$|/internal/data/|/internal/runtime/datapipe$$
 APP_PROJECTS := /internal/(copies|gitwork|cowcopy|projectenv)($$|/)
-APP_HALF := Test[SW]
+APP_ONE := Test[SW]
+APP_TWO := Test[A-G]
 
 app-test:
-ifneq ($(filter files files-1 files-2,$(APP_PART)),)
-	cd app && $(APP_TEST) $(if $(filter files-1,$(APP_PART)),-run '$(APP_HALF)') $(if $(filter files-2,$(APP_PART)),-skip '$(APP_HALF)') ./internal/sync/
+ifneq ($(filter files files-1 files-2 files-3,$(APP_PART)),)
+	cd app && $(APP_TEST) $(if $(filter files-1,$(APP_PART)),-run '$(APP_ONE)') $(if $(filter files-2,$(APP_PART)),-run '$(APP_TWO)') $(if $(filter files-3,$(APP_PART)),-skip '$(APP_ONE)|$(APP_TWO)') ./internal/sync/
 else ifeq ($(APP_PART),projects)
 	cd app && $(GO) list ./... | grep -E '$(APP_PROJECTS)' | xargs $(APP_TEST)
 else
 	cd app && $(GO) list ./... | grep -vE '$(APP_DISK)$(if $(filter rest,$(APP_PART)),|$(APP_PROJECTS)|/internal/sync$$)' | xargs $(APP_TEST)
 	$(if $(WIRE_TAG),cd app && $(APP_TEST) $(GO_TAGS) ./cmd/lunafold/)
 endif
-ifeq ($(filter files-2 rest projects,$(APP_PART)),)
+ifeq ($(filter files-2 files-3 rest projects,$(APP_PART)),)
 	cd app && $(GO) list ./... | grep -E '$(APP_DISK)' | xargs $(APP_TEST)
 endif
 

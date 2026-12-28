@@ -167,6 +167,9 @@ func (c *Computer) Send(ctx context.Context, space contract.LocalSpace, folder s
 	if err != nil {
 		return p.Report, err
 	}
+	if space.Outside(folder) || space.Outside(p.Project.Root) {
+		return Report{Project: p.Project}, errKept()
+	}
 	l.note(p)
 	if err := l.ask(ctx); err != nil {
 		return p.Report, errors.Join(err, l.save())
@@ -250,10 +253,13 @@ func (c *Computer) find(ctx context.Context, space contract.LocalSpace, folder s
 		return p, err
 	}
 	p.found, p.Left, p.inner, p.Cut, err = envfile.Find(ctx, dir, root)
+	for _, f := range p.found {
+		c.keep(onDisk(space, contract.ValuesFileRef{ValuesProject: p.Project, Name: f.Name}), f.Stat, f.Text)
+	}
+	p.leaveOut(space)
 	past := c.cameHere()
 	p.found = slices.DeleteFunc(p.found, func(f envfile.Found) bool {
 		ref := contract.ValuesFileRef{ValuesProject: p.Project, Name: f.Name}
-		c.keep(onDisk(space, ref), f.Stat, f.Text)
 		if past.of(ref).Past == sumOf(f.Text) {
 			p.Left = append(p.Left, envfile.Left{Name: f.Name, Why: WhyPast})
 			return true
@@ -323,6 +329,10 @@ func (c *Computer) findAll(ctx context.Context, projects []contract.Project, spa
 		}
 		if got.Err = err; err != nil {
 			got.Project = contract.ValuesProject{SpaceID: p.SpaceID, Root: p.Root}
+		}
+		if spaces[i].Outside(got.Project.Root) {
+			done[got.Project] = true
+			continue // it was read all the same: its values stay out of chats
 		}
 		done[got.Project] = true
 		for _, root := range got.inner {
@@ -533,7 +543,7 @@ func (l *look) gone(ctx context.Context, space contract.LocalSpace, p *project) 
 		return p.Left[i].Why
 	}
 	l.seen.Files = slices.DeleteFunc(l.seen.Files, func(s seenFile) bool {
-		if s.ValuesProject != p.Project || slices.Contains(p.Names, s.Name) {
+		if s.ValuesProject != p.Project || slices.Contains(p.Names, s.Name) || outside([]contract.LocalSpace{space}, s.ValuesFileRef) {
 			return false
 		}
 		i := slices.IndexFunc(p.Left, func(l envfile.Left) bool { return l.Name == s.Name })
@@ -557,7 +567,8 @@ func (l *look) gone(ctx context.Context, space contract.LocalSpace, p *project) 
 		}
 	}
 	for _, v := range l.view.Files {
-		if v.ValuesProject == p.Project && v.By == l.c.DeviceID && v.Left != "" && stays(v.Name) == "" && !slices.Contains(p.Names, v.Name) {
+		if v.ValuesProject == p.Project && v.By == l.c.DeviceID && v.Left != "" && stays(v.Name) == "" && !slices.Contains(p.Names, v.Name) &&
+			!outside([]contract.LocalSpace{space}, v.ValuesFileRef) {
 			_ = say(v.Name, "")
 		}
 	}
@@ -596,7 +607,7 @@ func (l *look) forgetGone(ctx context.Context, projects []contract.Project, spac
 		i := slices.IndexFunc(spaces, func(s contract.LocalSpace) bool { return s.SpaceID == f.SpaceID })
 		if f.By != l.c.DeviceID || i < 0 || slices.ContainsFunc(projects, func(p contract.Project) bool {
 			return p.SpaceID == f.SpaceID && p.Root == f.Root && p.State == contract.ProjectPresent
-		}) {
+		}) || outside(spaces, f.ValuesFileRef) {
 			continue
 		}
 		dir, err := os.OpenRoot(spaces[i].Path)

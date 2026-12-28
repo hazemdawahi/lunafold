@@ -301,6 +301,8 @@ const (
 	CapabilityJobStart Capability = "job_start"
 	// CapabilityDataRelay: a computer that sends and takes big files through the router's tunnel (data-moves.md §5.8).
 	CapabilityDataRelay Capability = "data_relay"
+	// CapabilityKeepHere: it takes the list of closed folders, and a computer can keep a project (keep-here.md §6).
+	CapabilityKeepHere Capability = "keep_here"
 )
 
 // SetupState is hello.setup of a machine: running until the runner's start-up set-up (machine.md §1.5 step 2) has
@@ -657,6 +659,8 @@ type DeviceRuntimeStatus struct {
 	// Ports come from a machine with CapabilityPorts: nil (absent) while the runner has not read them yet, empty when
 	// nothing listens (machine.md §1.9).
 	Ports []ListeningPort `json:"ports,omitzero"`
+	// KeptHere is how many folders this computer keeps that the router has no row of (keep-here.md §5).
+	KeptHere *int `json:"keptHere,omitempty"`
 }
 
 // ListeningPort is a port that a program of the agents' user listens on and a forward can reach (stream.md §7.8). All
@@ -676,6 +680,8 @@ type PathProfile struct {
 	TmpRoot         string            `json:"tmpRoot"`
 	ClaudeConfigDir string            `json:"claudeConfigDir"`
 	UID             int64             `json:"uid"`
+	// Kept are the folders of the spaces that stay on one computer (keephere.go); nil: none does.
+	Kept KeptFolders `json:"-"`
 }
 
 // ReplayInfo marks replay pages in viewer session.events.

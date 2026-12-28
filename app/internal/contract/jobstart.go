@@ -1,6 +1,10 @@
 package contract
 
-import "context"
+import (
+	"context"
+	"fmt"
+	"strings"
+)
 
 // The start of a command on another device (jobs.md §13, contracts/schema/job-start.json), and the seams that it needs beside
 // Syncer.
@@ -17,6 +21,9 @@ type JobStartRequest struct {
 	WithoutEnv bool `json:"withoutEnv,omitempty"`
 	// Git is the author that git uses in that folder on the caller, only for a server.
 	Git *GitAuthor `json:"git,omitempty"`
+	// Databases is FlushResponse.BigDatabases, for the router alone: the start waits for them only while the version that the router has
+	// can come (data-moves.md §8.1).
+	Databases []string `json:"databases,omitempty"`
 }
 
 // JobStartMsg is job.start, router to device: the answer is a JobStartResult.
@@ -90,8 +97,8 @@ type FreshFile struct {
 	// it beside a run, such as a log in runs/.
 	Input bool
 	// Left: it never goes by itself, since nobody can read it or its name does not sync, or while a database is open. Database:
-	// it is one of those, or the folder of a database. A start goes without it.
-	Left, Database bool
+	// it is one of those, or the folder of a database. A start goes without it. Unfinished: as in UnsentFile.
+	Left, Database, Unfinished bool
 }
 
 // SyncerIn is what a start asks the Syncer of one folder. The Syncer of app/internal/sync implements it.
@@ -106,8 +113,76 @@ type SyncerIn interface {
 type SyncerRefused interface {
 	// RefusedIn is the first file at, below or above folder whose version of the router is not on this disk because this device
 	// could not write it, and the rule of its warning, such as no_permission, blob_missing or write_failed; "" with none. Not a
-	// name or a link that this system can never hold (disk_refused, symlink_unsupported, windows_*).
+	// name or a link that this system can never hold (disk_refused, symlink_unsupported, windows_*), and not a database that a
+	// program has open (SyncerInUse).
 	RefusedIn(ns, folder string) (path, rule string)
+}
+
+// SyncerInUse is implemented by a Syncer that knows which databases keep a program's version here. It is asked for by a type
+// assertion.
+type SyncerInUse interface {
+	// InUseIn are the SQLite databases at or below folder that a program on this device has open while a version of another
+	// device waits for them (state.md §8.3), sorted by name.
+	InUseIn(ns, folder string) []string
+}
+
+// StaysHere is what the router does not have as it is on this disk, by path: Unsent and PendingPaths together. dbs are the SQLite
+// databases of that which wait for a program here, each under its own name, also where only its -wal was on the list. A start and
+// the end of a job wait for none of them, since the program can run for days (jobs.md §13.4, §13.9). files are all others, with
+// the folders of database servers.
+func StaysHere(s interface {
+	Unsent(ns string) (files []UnsentFile, whole bool)
+	PendingPaths(ns string) []string
+}, ns string) (files, dbs map[string]UnsentFile, whole bool) {
+	list, whole := s.Unsent(ns)
+	files, dbs = map[string]UnsentFile{}, map[string]UnsentFile{}
+	for _, p := range s.PendingPaths(ns) {
+		files[p] = UnsentFile{Path: p}
+	}
+	if s, ok := s.(SyncerInUse); ok { // of these nothing need have changed here
+		for _, db := range s.InUseIn(ns, "") {
+			dbs[db] = UnsentFile{Path: db, Database: true, Router: DatabaseOther}
+		}
+	}
+	for _, f := range list {
+		if !f.Database || f.Held {
+			files[f.Path] = f
+			continue
+		}
+		if db, part := DatabasePart(f.Path); part {
+			f.Path = db
+		}
+		f.Unfinished = f.Unfinished || dbs[f.Path].Unfinished
+		dbs[f.Path] = f
+	}
+	for db := range dbs {
+		delete(files, db)
+		changes, _ := DatabaseParts(db)
+		for _, p := range changes {
+			delete(files, p)
+		}
+	}
+	return files, dbs, whole
+}
+
+// FirstNames are the first two of count names, as a person says a list, and how many more there are. names can hold fewer than
+// that: a message names only the first files of a list.
+func FirstNames(names []string, count int) string {
+	names = names[:min(len(names), 2)]
+	if more := count - len(names); more > 0 {
+		return fmt.Sprintf("%s and %d more", strings.Join(names, ", "), more)
+	}
+	return strings.Join(names, " and ")
+}
+
+// DataInUse is implemented by a data layer that knows for which programs the versions wait that came here. It is asked for by a type
+// assertion.
+type DataInUse interface {
+	// DatabasesInUse are the SQLite databases in the project of folder that a program here has open while a newer version of them waits
+	// for its place, or a killed one left in the middle of a change (Unfinished), sorted by name. others: the version of something else
+	// waits there too. A big file is often one of a folder that is only whole with all of its files, and then the whole folder is
+	// something else.
+	DatabasesInUse(ctx context.Context, spaceID, folder string) (dbs []UnsentFile, others bool)
 }
 
 // FreshData is what a start and the end of a job ask the data layer.

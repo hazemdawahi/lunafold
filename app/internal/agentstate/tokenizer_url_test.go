@@ -63,7 +63,7 @@ func TestFolderNamesInBothUnicodeForms(t *testing.T) {
 			t.Fatal(err)
 		}
 		for _, cwd := range []string{composed + "/a", split + "/a"} {
-			if id, rel, ok := SpaceOf(map[string]string{"spc_app": root}, cwd); !ok || id != "spc_app" || rel != "a" {
+			if id, rel, ok := LinkedOf(map[string]string{"spc_app": root}, cwd); !ok || id != "spc_app" || rel != "a" {
 				t.Fatalf("%q in %q: %q %q %v", cwd, root, id, rel, ok)
 			}
 			logical := tok.TokenizeString("cd " + cwd)

@@ -136,6 +136,20 @@ describe("the line of a job", () => {
     expect(notes({})).toEqual([]);
     expect(notes({ notes: ["sleeps", "packages", "env", "of a newer hub" as never] })).toEqual([SLEEPS, PACKAGES, "My PC does not have the .env values of search-model."]);
     expect(notes({ notes: ["left"], endedAt: NOW - 60_000 }), "what never comes by itself").toEqual(["Some files that it wrote stay on My PC: they cannot be read there, or their names do not sync."]);
+    const left = (count: number, files: string[], others?: true) => notes({ notes: ["left"], endedAt: NOW - 60_000, databases: { count, files, ...(others && { others }) } });
+    expect(left(1, ["shop/dev.db"])).toEqual(["dev.db was still open on My PC when the command ended. It comes after that program closes it."]);
+    expect(left(5, ["shop/a.db", "shop/b.db", "shop/c.db"], true)).toEqual(["Some files that it wrote stay on My PC: they cannot be read there, or their names do not sync.",
+      "a.db, b.db and 3 more were still open on My PC when the command ended. They come after that program closes them."]);
+    expect(left(1, ["shop/pgdata/"])).toEqual(["pgdata/ belongs to a database server on My PC and stays there."]);
+    const killed = (count: number, files: string[], unfinished: string[]) => notes({ notes: ["left"], endedAt: NOW - 60_000, databases: { count, files, unfinished } });
+    expect(killed(1, ["shop/results.db"], ["shop/results.db"]), "no program has it open").toEqual([
+      "results.db did not come. Open it once on My PC, then it comes."]);
+    expect(killed(5, ["shop/dev.db", "shop/a.db", "shop/b.db"], ["shop/a.db", "shop/b.db"])).toEqual([
+      "dev.db was still open on My PC when the command ended. It comes after that program closes it.",
+      "a.db, b.db and 2 more did not come. Open them once on My PC, then they come."]);
+    // The machine names three.
+    expect(left(4, ["shop/a.db", "shop/b.db", "shop/mysql/"])).toEqual(["a.db and b.db were still open on My PC when the command ended. They come after that program closes them.",
+      "mysql/ and 1 more belong to a database server on My PC and stay there."]);
     expect(notes({ notes: ["sleeps", "packages"], endedAt: NOW, failed: true })).toEqual([PACKAGES]);
     expect(notes({ notes: ["sleeps"] }, "asleep")).toEqual(["My PC is asleep. It goes on when it wakes."]);
     expect(notes({ waits: "data" }, "asleep")).toEqual(["My PC is asleep. This is how it was at 14:02."]);
@@ -353,7 +367,7 @@ describe("asking the agent to look", () => {
 
 describe("the jobs of a hub's answer", () => {
   it("takes a job as it is, once", () => {
-    const full = job({ endedAt: NOW, failed: true, lost: true, read: true, done: 3, total: 5, tests: true, quietSince: 7, stoppedBy: "agent", silent: true, endHeardAt: NOW, waits: "data", notStarted: "data", notes: ["sleeps"], from: { deviceId: "dev2" } });
+    const full = job({ endedAt: NOW, failed: true, lost: true, read: true, done: 3, total: 5, tests: true, quietSince: 7, stoppedBy: "agent", silent: true, endHeardAt: NOW, waits: "data", notStarted: "data", notes: ["sleeps"], from: { deviceId: "dev2" }, databases: { count: 4, files: ["shop/dev.db"], others: true } });
     expect(jobsOf({ jobs: [full, full, job({ jobId: idOf(2) })] })).toEqual([full, job({ jobId: idOf(2) })]);
   });
 

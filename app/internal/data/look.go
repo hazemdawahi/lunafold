@@ -31,6 +31,9 @@ type Look struct {
 	// of them has rested.
 	Waiting int
 	Next    time.Time
+	// Open: a database waits for the program that has it open, and nothing on the disk changes when that one closes it (settle). So
+	// somebody looks again.
+	Open bool
 	// Again are the paths that the next look goes to as well, whatever changed until then (How.Paths).
 	Again []string
 	// Part are the data sets whose next version lacks files that could not be read yet.
@@ -114,6 +117,7 @@ type view struct {
 	late    map[uint64]time.Time
 
 	open  map[string]bool // files open for writing, by DataTree.Key; nil: not asked yet
+	mute  bool            // it was asked, and nobody can say
 	queue []saving
 	read  int64 // bytes read for what is in queue
 }
@@ -1126,7 +1130,16 @@ func (v *view) settle(ctx context.Context, s *found) error {
 			// A program that ended without closing the database left a part of it beside it. What changes that is an event, so
 			// nobody looks again before.
 			v.stays(e, e.Path, contract.DataLeftDatabaseOpen)
+			v.look.Fresh[len(v.look.Fresh)-1].Unfinished = v.how.Job == nil && !v.written(ctx, e) && !v.mute
 			v.again(e.Path)
+			return true
+		}
+		if v.how.Job == nil && v.t.IsDatabase(e.Path) && v.written(ctx, e) {
+			// In SQLite's default mode nothing lies beside it while the program writes nothing, for days. That one closes it without a
+			// change on the disk, so somebody looks again.
+			v.stays(e, e.Path, contract.DataLeftDatabaseOpen)
+			v.again(e.Path)
+			v.look.Open = true
 			return true
 		}
 		return unsettled(e.Path, e.Stat.Size, e.CtimeNs, v.rested(e) || v.how.Job == nil && v.settled(e.Path, &e.Stat, !isSmall(e) || v.file(e.Path) != nil) && !v.written(ctx, e))
@@ -1295,6 +1308,7 @@ func (v *view) written(ctx context.Context, e lfsync.DataEntry) bool {
 		held, err := v.l.o.Use(ctx, v.t.Root())
 		if err != nil {
 			v.l.o.Logger.Warn("nobody can say who writes to the big files, so one that rested counts", "err", err)
+			v.mute = true
 		}
 		for _, o := range held {
 			if o.Writing {

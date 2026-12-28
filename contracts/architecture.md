@@ -331,6 +331,13 @@ step.
     with nothing on stdout, says that the router refused the token (`401`): this computer was removed, or a recovery
     signed it out, and it may join again (auth.md §4.7). Exit 4: the token is not there or cannot be read, as over SSH,
     where a Mac's Keychain is locked. A router that does not answer is exit 1.
+  - `--projects <dir>` → `FolderProjects`: what syncs as one in a folder that setup may link, the last used first. That is
+    each repository, a worktree with its own, and each folder directly below `dir` with a file or a session outside of a
+    repository: plain folders of papers too. In a `dir` that is a repository itself it is nothing. `path` is relative to
+    `dir`, `name` its last part, `lastUsedAt` when an agent last worked there, else when the folder itself last changed.
+    At most `setupKeepListMax`; `more` counts the rest, and without `complete: true` the time was over before all of the
+    folder was seen. The number of `FirstLook` counts the same, and `dir` when it is a repository. Setup shows them before
+    the first upload (keep-here.md §9). It ends within `setupLookMs`.
 - `lunafold join-check` (C2 ↔ A3, D-722) checks the owner's yes for a new computer (auth.md §4.7). It is internal, so
   the help does not list it. It reads one JSON object on stdin, never on a terminal: `yes`, `passkeys`, `host`,
   `requestId`, `claim`, `name`, `number` and, when setup knows it, the router's time `now`. It prints `{result: "ok" |

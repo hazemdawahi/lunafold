@@ -66,6 +66,9 @@ type databases struct {
 type dbWait struct {
 	since        time.Time
 	theirs, told bool
+	// guessed: no version of another device was seen, only a change of this one waited when an earlier run ended. The router is
+	// asked at the end of the wait all the same.
+	guessed bool
 }
 
 // dbOf is the database that p stands beside by its name, x of x-wal, x-shm and x-journal; or p itself. Only isDB says that
@@ -158,9 +161,49 @@ func (e *engine) dbWaits(it applyItem) {
 	if w.since.IsZero() {
 		w.since = e.clock().Now()
 	}
-	w.theirs = true
+	w.theirs, w.guessed = true, false
 	e.setWait(db, w)
 	e.warnDB(db)
+}
+
+// commandSpan is from the first command on a device to databaseOfCommandHours after the last one, in Unix ms by the router's clock.
+// Commands further apart than that begin a new one.
+type commandSpan struct {
+	From  int64 `json:"from"`
+	Until int64 `json:"until"`
+}
+
+// commandOn notes that this device has a command of the project in folder started on another device now. It is saved, for what that one
+// makes of a database can come much later, when a program here has closed its own.
+func (e *engine) commandOn(device, folder string) {
+	if device == e.deviceID() {
+		return
+	}
+	now := e.s.id.now()
+	c := e.meta.Commands[device+" "+folder]
+	if c.Until < now.UnixMilli() {
+		c.From = now.UnixMilli()
+	}
+	c.Until = now.Add(contract.DatabaseOfCommandHours * time.Hour).UnixMilli()
+	maps.DeleteFunc(e.meta.Commands, func(_ string, c commandSpan) bool {
+		return c.Until < now.AddDate(0, 0, -contract.HistoryRetentionDays).UnixMilli()
+	})
+	if e.meta.Commands == nil {
+		e.meta.Commands = map[string]commandSpan{}
+	}
+	e.meta.Commands[device+" "+folder], e.metaDirty = c, true
+}
+
+// ofCommand reports whether the version en of the database at db is what a command of this device made of it: that device wrote it while
+// the command could run. Before that, and long after, somebody else worked there.
+func (e *engine) ofCommand(db string, en *contract.Entry) bool {
+	for at, c := range e.meta.Commands {
+		device, folder, _ := strings.Cut(at, " ")
+		if device == en.DeviceID && isUnder(db, folder) && c.From <= en.CommittedAt && en.CommittedAt <= c.Until {
+			return true
+		}
+	}
+	return false
 }
 
 // dbRests reports whether the pause after the last try at the database at db is not over. A look that somebody asks for, as with
@@ -188,6 +231,21 @@ func (e *engine) setWait(db string, w dbWait) {
 		e.dbs.waits = map[string]dbWait{}
 	}
 	e.dbs.waits[db] = w
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.theirDBs == nil {
+		e.theirDBs = map[string]bool{}
+	}
+	if delete(e.theirDBs, db); w.theirs && !w.guessed {
+		e.theirDBs[db] = true
+	}
+}
+
+func (e *engine) dropWait(db string) {
+	delete(e.dbs.waits, db)
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	delete(e.theirDBs, db)
 }
 
 // warnDB names a database that waits, once.
@@ -202,7 +260,7 @@ func (e *engine) warnDB(db string) {
 
 // dbWent ends the wait of a database, and its warning.
 func (e *engine) dbWent(db string) {
-	delete(e.dbs.waits, db)
+	e.dropWait(db)
 	delete(e.dbs.tried, db)
 	if e.unsafeRule(db) == "in_use" {
 		e.clearWarn(contract.WarnUnsafePath, db)
@@ -240,7 +298,7 @@ func (e *engine) dbFree() {
 			}
 			continue
 		}
-		if delete(e.dbs.waits, db); w.theirs {
+		if e.dropWait(db); w.theirs {
 			e.askBoth(&dbSet{db: db})
 		}
 		e.markDirty(db, walOf(db))
@@ -252,13 +310,13 @@ func (e *engine) loadDBs() {
 	e.dbs.seen, e.dbs.copied, e.dbs.servers, e.dbs.tried = map[string]bool{}, map[string]string{}, map[string]bool{}, map[string]heldFile{}
 	for _, p := range e.warnedKeys(contract.WarnUnsafePath) {
 		if e.unsafeRule(p) == "in_use" {
-			e.setWait(p, dbWait{since: e.clock().Now(), theirs: true})
+			e.setWait(p, dbWait{since: e.clock().Now(), theirs: true, guessed: e.meta.Skipped[p].Own})
 		}
 	}
 }
 
-// startDBs sees once to what an earlier run left: a conflict copy that it was stopped in the middle of (copySet), and the
-// folders of database servers, before anything is written into one.
+// startDBs sees once to what an earlier run left: a conflict copy that it was stopped in the middle of (copySet, placeBeside), and
+// the folders of database servers, before anything is written into one.
 func (e *engine) startDBs() {
 	if e.dbs.started {
 		return
@@ -278,6 +336,14 @@ func (e *engine) startDBs() {
 		delete(e.meta.ConflictOf, cp)
 		e.metaDirty = true
 	}
+	for _, cp := range e.meta.BesideDBs {
+		if !there(cp) && there(walOf(cp)) { // the version comes again, as a whole
+			if err := e.fs.remove(e.localPath(walOf(cp)), false); err != nil {
+				e.log.Warn("half of a database's conflict copy", "path", cp, "err", err)
+			}
+		}
+	}
+	maps.DeleteFunc(e.meta.HalfDBs, func(db string, _ bool) bool { return e.recs[db] == nil && !there(db) })
 	defer e.endBig() // of serverFolder's question about git
 	isMark := func(p string) bool {
 		return baseOf(parentOf(p)) == redisLog || slices.ContainsFunc(serverMarks, func(m [2]string) bool { return m[0] == baseOf(p) })
@@ -317,6 +383,9 @@ func (e *engine) dbFile(it *localItem, fr *frame, present map[string]bool, out *
 		alone := !present[walOf(base)] && !present[base+dbSuffixes[dbShm]] && !present[base+dbSuffixes[dbJournal]]
 		same := r.observed() && unchanged(it.st, r.Local)
 		if alone && (it.st.Size%dbPageMin != 0 || same && !rw.observed()) {
+			if !same && e.dbs.seen[db] && !e.isDB(db) {
+				delete(e.dbs.seen, db) // another file has the name of the former database now, and is one like any other
+			}
 			return false // most files end here
 		}
 		known := same && it.st.Size > 0 && e.dbs.seen[db] // an earlier scan read its first bytes
@@ -331,8 +400,10 @@ func (e *engine) dbFile(it *localItem, fr *frame, present map[string]bool, out *
 		if same && (filled(w) == rw.observed() && (!filled(w) || unchanged(w, rw.Local)) || filled(w) && e.walKept(db, fr)) {
 			return false // nothing of it goes up
 		}
-		if e.dbBusy(db) || e.theirsWaits(db) || filled(w) && (e.walKept(db, fr) || e.inData(walOf(db), walOf(name), w)) {
+		wal := filled(w) && (e.walKept(db, fr) || e.inData(walOf(db), walOf(name), w))
+		if wal || e.dbBusy(db) || e.theirsWaits(db) {
 			hold()
+			it.killed = e.dbKilled(db, wal)
 		}
 		return false
 	}
@@ -351,6 +422,7 @@ func (e *engine) dbFile(it *localItem, fr *frame, present map[string]bool, out *
 	}
 	if big := out.big[db] != nil; held || big && !e.inData(it.path, it.name, it.st) {
 		hold()
+		it.killed = held && x.killed
 		return false
 	}
 	if rw.remote() && !rw.observed() && (r == nil || r.observed() && rw.Version < r.Version) && !e.dbComes(db) {
@@ -396,6 +468,18 @@ func (e *engine) dbFor(p string) string {
 		p, _ = dbOf(p)
 	}
 	return p
+}
+
+// dbThere is which version of a database the router has, of which nothing goes up now. p can be its -wal.
+func (e *engine) dbThere(p string) contract.DatabaseVersion {
+	switch db := e.dbFor(p); {
+	case !e.ofDB(p):
+	case e.theirsWaits(db) && !e.dbs.waits[db].guessed:
+		return contract.DatabaseOther
+	case e.recs[db].remote():
+		return contract.DatabaseOlder
+	}
+	return ""
 }
 
 // seenOf is dbOf for the change c of a database that a scan met, or of its -wal.

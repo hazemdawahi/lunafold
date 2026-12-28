@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"time"
 
 	"github.com/hazemdawahi/lunafold/app/internal/contract"
 )
@@ -72,11 +73,20 @@ func (s *Store) Keep(ctx context.Context, spaceID, path string) (out contract.Da
 	if err != nil {
 		return out, st, err
 	}
+	copies := sp.f.by == byLink && !src.apart && inPlace(src.f, st.Size)
+	if copies { // without room for a copy it is a link, as before
+		if copies, err = s.hasRoom(sp.f, st.Size); err != nil {
+			return out, st, err
+		}
+	}
 	read, second := src, ""
 	if st.Size > 0 && affords && !src.apart {
 		second = sp.f.temp()
 		defer func() { _ = os.Remove(second) }()
 		if s.do("keep", path, func() error {
+			if copies {
+				return copyFile(src.f, second, st)
+			}
 			if sp.f.by == byLink {
 				return sp.dir.LinkOut(path, second)
 			}
@@ -89,7 +99,7 @@ func (s *Store) Keep(ctx context.Context, spaceID, path string) (out contract.Da
 		read = s.ofOwn(second)
 		defer read.Close()
 	}
-	isClone := second != "" && sp.f.by == byClone
+	isClone := second != "" && (sp.f.by == byClone || copies)
 	if isClone { // taken while the file was at st
 		if err := src.still(st); err != nil {
 			return out, st, err
@@ -112,6 +122,10 @@ func (s *Store) Keep(ctx context.Context, spaceID, path string) (out contract.Da
 		if stays, err = s.have(ctx, sp.f, out); err != nil {
 			return out, st, err
 		}
+		if stays && copies { // else that link would change with the database in place
+			kept, err := lstat(sp.f.kept(out.ContentID()))
+			stays = err == nil && kept.ino != st.Ino
+		}
 	}
 	id := out.ContentID()
 	s.ledger.Lock()
@@ -122,10 +136,44 @@ func (s *Store) Keep(ctx context.Context, spaceID, path string) (out contract.Da
 	if stays && exists(sp.f.kept(id)) {
 		return out, st, nil
 	}
-	if isClone && !exists(sp.f.kept(id)) {
+	if isClone && !copies && !exists(sp.f.kept(id)) { // a copy has taken its room already
 		s.shares(sp.f, st.Size)
 	}
 	return out, st, s.do("keep", path, func() error { return rename(second, sp.f.shelf(id)) })
+}
+
+// inPlace reports whether a program writes into the file f of size bytes in place: a SQLite database. A link to it changes with it, and
+// nobody has the version any more that the others know. So on a disk with links a small one is kept as a copy. A big one would
+// take too much room for that, and a start does not wait for it (contracts/data-moves.md §8.1).
+func inPlace(f *os.File, size int64) bool {
+	return size < contract.DataMinBytes && contract.IsDatabase(io.NewSectionReader(f, 0, size))
+}
+
+// writesInPlace is inPlace for the kept file at p. One that cannot be read now is none.
+func writesInPlace(p string, size int64) bool {
+	if size >= contract.DataMinBytes {
+		return false
+	}
+	f, err := openFile(p)
+	if err != nil {
+		return false
+	}
+	defer f.Close()
+	return inPlace(f, size)
+}
+
+// copyFile makes to, a new file with the bytes and the time of f, which is at st.
+func copyFile(f *os.File, to string, st contract.DataStat) error {
+	dst, err := os.OpenFile(to, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
+		return err
+	}
+	_, err = io.Copy(dst, io.NewSectionReader(f, 0, st.Size))
+	if err = errors.Join(err, dst.Close()); err != nil {
+		return err
+	}
+	at := time.Unix(0, st.MtimeNs)
+	return os.Chtimes(to, at, at)
 }
 
 // shares notes a clone that shares its bytes with a file in place.
@@ -142,6 +190,11 @@ func (s *Store) affords(f *folder, size int64) (bool, error) {
 	if f.by != byClone {
 		return f.by == byLink, nil
 	}
+	return s.hasRoom(f, size)
+}
+
+// hasRoom reports whether the disk of f has size bytes above its reserve, beside what its clones can take.
+func (s *Store) hasRoom(f *folder, size int64) (bool, error) {
 	free, total, err := s.disk(f.path)
 	s.mu.Lock()
 	defer s.mu.Unlock()

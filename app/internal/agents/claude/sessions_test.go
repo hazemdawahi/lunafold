@@ -236,6 +236,7 @@ func TestSharedAndConfigMap(t *testing.T) {
 	} {
 		writeFile(t, p, body)
 	}
+	e.writeTranscript(t, testSID, e.space, userPrompt(t, "u1", e.space, "as plans/plan-1.md and tasks/list-1 say", 1)) // a session that syncs names both
 	spaces := []contract.LocalSpace{{SpaceID: "spc_a", Path: e.space, Name: "app"}}
 	files, err := e.a.SharedAndConfigMap(ctx, spaces)
 	if err != nil {

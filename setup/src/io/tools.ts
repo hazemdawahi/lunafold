@@ -2,7 +2,7 @@
 import { existsSync } from "node:fs";
 import { basename, dirname, isAbsolute, join } from "node:path";
 import { DEFAULTS, type Os } from "../contract.ts";
-import { ApiError, SetupError } from "../errors.ts";
+import { ApiError, KEEP_WHOLE, SetupError } from "../errors.ts";
 import { atHome } from "../lib/at-home.ts";
 import { closeDataWays, openDataWay } from "../lib/data-key.ts";
 import { fromRegistry } from "../lib/adapter.ts";
@@ -55,6 +55,12 @@ export function lunafoldCli(exec: Exec): LunafoldCli {
       if (r.code === 0 && result === "ok") return { result, ...(typeof oldTokenSha256 === "string" ? { oldTokenSha256 } : {}) };
       if (result === "wrong_number" || result === "false") return { result };
       throw new SetupError("join_check_failed", "Lunafold's program could not check the answer of your hub.", "run the same command again.", { why: lastUsefulLine(r.stderr) ?? undefined });
+    },
+    async keepHere(bin, path) {
+      const r = await exec.run(bin, ["projects", "--keep-here", path], { timeoutMs: DEFAULTS.setupHttpTimeoutMs });
+      const refused = r.code === 2 && r.timedOut !== true ? lastUsefulLine(r.stderr) : null;
+      if (refused !== null) throw new SetupError("project_not_whole", refused, KEEP_WHOLE);
+      if (r.code !== 0 || r.timedOut === true) throw new Error(lastUsefulLine(r.stderr) ?? `\`lunafold projects --keep-here\` ended with status ${r.code}.`);
     },
     async hooksInstall(bin) {
       const r = await exec.run(bin, ["hooks", "install"]);
@@ -372,6 +378,14 @@ export function look(exec: Exec): Look {
         ["--size", folder, "--max-bytes", String(maxBytes)],
         DEFAULTS.setupHttpTimeoutMs,
         (o) => [o.files, o.folders, o.bytes].every((n) => typeof n === "number") && typeof o.over === "boolean",
+      ),
+    projects: (bin, folder) =>
+      ask(
+        bin,
+        ["--projects", folder],
+        2 * DEFAULTS.setupLookMs,
+        ({ projects, more }) =>
+          typeof more === "number" && Array.isArray(projects) && projects.every((p: Record<string, unknown> | null) => typeof p?.path === "string" && typeof p.name === "string"),
       ),
     async hub(bin) {
       const r = await run(bin, ["--hub"], DEFAULTS.setupHttpTimeoutMs);

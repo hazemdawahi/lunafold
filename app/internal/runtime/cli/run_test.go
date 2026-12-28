@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"os"
@@ -234,6 +235,64 @@ func TestRunCommand(t *testing.T) {
 	e.Environ = append(e.Environ, "LUNAFOLD_DATA=/data")
 	if code := Run(t.Context(), e); code != exitError || !strings.Contains(errBuf.String(), "from a computer") {
 		t.Errorf("on a server: %d %s", code, errBuf)
+	}
+}
+
+// The project's dev server has a database open, so the file sync keeps it here. The command starts, and the person hears once what the
+// machine has in its place. Everything else that was not sent holds it back as ever.
+func TestRunBesideAnOpenDatabase(t *testing.T) {
+	r := newRig(t, true)
+	h := newJobsHub(t, r)
+	projectIn(t, r, "shop", "")
+	r.startDaemon(t)
+	r.syncer.SetDatabases(r.spaceID, contract.UnsentFile{Path: "shop/dev.db", Moving: true, Database: true, Router: contract.DatabaseOlder},
+		contract.UnsentFile{Path: "shop/dev.db-wal", Moving: true, Database: true, Router: contract.DatabaseOlder})
+	code, out, errOut := r.run(t, "", "run", "my pc", "--", "npm", "test")
+	if code != 0 || len(h.sent()) != 1 || strings.Count(out+errOut, "dev.db is in use here, so My PC has an older one.") != 1 {
+		t.Errorf("%d, %d starts: %s%s", code, len(h.sent()), out, errOut)
+	}
+	r.syncer.SetPending(r.spaceID, "shop/a.py")
+	if code, _, errOut = r.run(t, "", "run", "my pc", "--", "npm", "test"); code != exitError || len(h.sent()) != 1 || !strings.Contains(errOut, "Nothing was started: shop/a.py has not reached your hub.") {
+		t.Errorf("beside a file that did not go: %d, %d starts: %s", code, len(h.sent()), errOut)
+	}
+}
+
+// Another tool made a git worktree in a folder that a rule leaves out, so no other machine has its code. A start from there says so
+// before anything is sent. A worktree in a folder that syncs is a project like any other.
+func TestRunFromAWorktreeOfAnotherTool(t *testing.T) {
+	r := newRig(t, true)
+	h := newJobsHub(t, r)
+	project := projectIn(t, r, "shop", "")
+	write := func(rel, text string) string {
+		t.Helper()
+		at := filepath.Join(project, filepath.FromSlash(rel))
+		if err := errors.Join(os.MkdirAll(filepath.Dir(at), 0o755), os.WriteFile(at, []byte(text), 0o644)); err != nil {
+			t.Fatal(err)
+		}
+		return filepath.Dir(at)
+	}
+	write(".gitignore", ".worktrees/\n")
+	write(".git/info/exclude", "/.agents-work/\n")
+	r.startDaemon(t)
+	for dir, synced := range map[string]bool{".worktrees/fix": false, ".agents-work/fix": false, ".claude/worktrees/fix": true} {
+		top := write(dir+"/.git", "gitdir: "+filepath.Join(project, ".git", "worktrees", "fix")+"\n")
+		for _, at := range []string{top, write(dir+"/src/a.py", "")} {
+			t.Chdir(at)
+			sent, flushes := len(h.sent()), len(r.syncer.FlushFirst)
+			code, out, errOut := r.run(t, "", "run", "my pc", "--", "npm", "test")
+			if synced {
+				if code != 0 || len(h.sent()) != sent+1 {
+					t.Errorf("%s: %d %s%s", at, code, out, errOut)
+				}
+				continue
+			}
+			if code != exitError || out != "" || strings.TrimSpace(errOut) != "Nothing was started: This folder does not sync, so My PC does not have it. Run it from the project itself." {
+				t.Errorf("%s: %d %s%s", at, code, out, errOut)
+			}
+			if len(h.sent()) != sent || len(r.syncer.FlushFirst) != flushes {
+				t.Errorf("%s: %d starts and %d flushes went out", at, len(h.sent())-sent, len(r.syncer.FlushFirst)-flushes)
+			}
+		}
 	}
 }
 

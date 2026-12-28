@@ -2,8 +2,9 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync,
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import projects from "../../../contracts/examples/config/FolderProjects.json" with { type: "json" };
 import { DEFAULTS } from "../../src/contract.ts";
-import { ApiError, SetupError } from "../../src/errors.ts";
+import { ApiError, KEEP_WHOLE, SetupError } from "../../src/errors.ts";
 import { childEnv, nodeExec } from "../../src/io/exec.ts";
 import { ending, meantForAnother } from "../../src/io/over.ts";
 import { realIo } from "../../src/io/real.ts";
@@ -22,24 +23,30 @@ describe("what `lunafold first-look` says", () => {
     first: { complete: true, agents: [], folders: [{ path: "/dev", why: "here", projects: 1, lastProject: null }] },
     size: { files: 1, folders: 2, bytes: 3, over: false },
     hub: { deploymentId: "dep_1", devices: [], spaces: [] },
+    projects,
   };
   const ASKS = {
     first: ["--cwd", "/dev/app", "--folder", "/dev"],
     size: ["--size", "/dev", "--max-bytes", "9"],
     hub: ["--hub"],
+    projects: ["--projects", "/dev"],
   };
   const ask = async (what: keyof typeof SAID, answer: Partial<ExecResult>) => {
     const { exec, ran } = fakeExec(() => answer);
     const its = look(exec);
-    const said = await { first: () => its.first("/b", { cwd: "/dev/app", folder: "/dev" }), size: () => its.size("/b", "/dev", 9), hub: () => its.hub("/b") }[what]();
+    const said = await { first: () => its.first("/b", { cwd: "/dev/app", folder: "/dev" }), size: () => its.size("/b", "/dev", 9), hub: () => its.hub("/b"), projects: () => its.projects("/b", "/dev") }[what]();
     expect(ran).toMatchObject([{ cmd: "/b", args: ["first-look", ...ASKS[what]], opts: { timeoutMs: expect.any(Number) } }]);
     return said;
   };
-  it.each(["first", "size", "hub"] as const)("%s: an older program, a late answer and another shape say nothing", async (what) => {
+  it.each(["first", "size", "hub", "projects"] as const)("%s: an older program, a late answer and another shape say nothing", async (what) => {
     expect(await ask(what, { stdout: JSON.stringify(SAID[what]) })).toEqual(SAID[what]);
     for (const answer of [{ code: 2, stderr: "unknown command" }, { code: 1 }, { stdout: "" }, { stdout: "[]" }, { stdout: '{"later":1}' }]) {
       expect(await ask(what, answer)).toBeNull();
     }
+  });
+  it("a list of projects with one that has no path or no name is none", async () => {
+    for (const wrong of [null, 1, {}, { path: "a" }, { name: "a" }]) expect(await ask("projects", { stdout: JSON.stringify({ projects: [wrong], more: 0 }) })).toBeNull();
+    expect(await ask("projects", { stdout: '{"projects":[],"more":0}' })).toEqual({ projects: [], more: 0 });
   });
   it("a key that is not there is told from a hub that refuses it", async () => {
     expect(await ask("hub", { code: 3 })).toBe("refused");
@@ -48,6 +55,19 @@ describe("what `lunafold first-look` says", () => {
 });
 
 describe("lunafold CLI calls", () => {
+  it("projects --keep-here takes one path, and fails with the program's own words", async () => {
+    const { exec, ran } = fakeExec();
+    await lunafoldCli(exec).keepHere("/b/lunafold", "/dev/--my app");
+    expect(ran).toMatchObject([{ cmd: "/b/lunafold", args: ["projects", "--keep-here", "/dev/--my app"], opts: { timeoutMs: expect.any(Number) } }]);
+    const fails = (answer: Partial<ExecResult>) => lunafoldCli(fakeExec(() => answer).exec).keepHere("/b", "/dev/a");
+    await expect(fails({ code: 1, stderr: "the disk is full\n" })).rejects.toThrow("the disk is full");
+    await expect(fails({ code: 1 })).rejects.toThrow("ended with status 1");
+    await expect(fails({ code: 0, timedOut: true })).rejects.toThrow();
+    // What never works is told from what may work the next time.
+    const never = "src belongs to the repository api, so it cannot stay on this computer alone.";
+    await expect(fails({ code: 2, stderr: `${never}\n` })).rejects.toMatchObject({ code: "project_not_whole", message: never, hint: KEEP_WHOLE });
+    for (const later of [{ code: 1, stderr: never }, { code: 2 }, { code: 2, stderr: never, timedOut: true }]) await expect(fails(later)).rejects.not.toBeInstanceOf(SetupError);
+  });
   it("keychain set reads the device token from stdin only", async () => {
     const { exec, ran } = fakeExec();
     await lunafoldCli(exec).keychainSetDeviceToken("/b/lunafold", DEVICE_TOKEN);

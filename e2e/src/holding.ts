@@ -3,7 +3,7 @@ import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
 /** A text as bytes can hold it: as it is, or in base64, where it reads in three ways, by the bytes in front of it. */
-function forms(text: string): string[] {
+export function forms(text: string): string[] {
   const in64 = (before: number) => Buffer.from("\0".repeat(before) + text).toString("base64").slice([0, 2, 3][before], Math.floor(((before + text.length) * 4) / 3));
   return [text, in64(0), in64(1), in64(2)];
 }

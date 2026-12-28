@@ -132,14 +132,19 @@ func inProject(p listed, all []contract.ProjectRestore, files []string) (names [
 	return names
 }
 
-// forget takes away the notes that are too old, and those whose file is gone.
+// staysHere reports whether a database is of a project that is kept on one computer: no other machine hears of it.
+func (l *computerList) staysHere(n contract.ListedDatabase) bool {
+	return slices.ContainsFunc(n.Files, func(f string) bool { return l.d.outside(n.SpaceID, f) })
+}
+
+// forget takes away the notes that are too old, those whose file is gone, and those of a project that is kept on one computer.
 func (l *computerList) forget(roots map[string]string) {
 	since := l.clock.Now().AddDate(0, 0, -contract.ComputerProjectDays).UnixMilli()
 	for key, n := range l.mem.Databases {
 		root, here := roots[n.SpaceID]
 		_, err := os.Stat(root)
 		gone := !here || err == nil && slices.ContainsFunc(n.Files, func(f string) bool { return !isFile(filepath.Join(root, filepath.FromSlash(f))) })
-		if n.At < since || gone {
+		if n.At < since || gone || l.staysHere(n) {
 			delete(l.mem.Databases, key)
 		}
 	}

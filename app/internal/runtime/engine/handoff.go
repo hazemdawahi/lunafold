@@ -685,6 +685,25 @@ func (e *Engine) agentStopMax() time.Duration {
 	return t.AcpCancelWait + t.AgentExitWait + t.KillGrace
 }
 
+// private reports whether a session works in a folder that is kept on one computer, or worked in one (keep-here.md §2).
+func (e *Engine) private(sid string) bool {
+	e.mu.Lock()
+	var at place
+	if t := e.terminals[sid]; t != nil {
+		at = t.at
+	}
+	s := e.sessions[sid]
+	e.mu.Unlock()
+	if at == (place{}) && s != nil {
+		s.mu.Lock()
+		at = place{s.spaceID, s.cwdRel}
+		s.mu.Unlock()
+	}
+	return slices.ContainsFunc(e.spaces(), func(sp contract.LocalSpace) bool {
+		return sp.Kept != nil && (sp.Kept.Private(sid, nil) || sp.SpaceID == at.spaceID && sp.Outside(at.cwd))
+	})
+}
+
 // waitUntil waits until ch is closed (true) or the engine's clock reaches end (false).
 func (e *Engine) waitUntil(ch <-chan struct{}, end time.Time) bool {
 	select {
@@ -746,6 +765,9 @@ func (e *Engine) sendRelease(sid string, epoch int64, cont contract.Continuation
 	if !e.agentsGone(sid, nil, end) {
 		e.log.Warn("the session's agent still runs; no lease.release sent", "sessionId", sid)
 		return contract.NewError(contract.CodeInvalidState, "the agent still runs")
+	}
+	if e.private(sid) { // the lease goes back, and nothing of the conversation with it
+		cont.PendingPaths, cont.CutText, cont.Prompt = nil, "", nil
 	}
 	for {
 		cctx, cancel := e.withDeadline(ctx, end)

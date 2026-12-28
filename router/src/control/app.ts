@@ -58,6 +58,7 @@ import { idemLookup, idemStore } from "./idem.ts";
 import { Jobs, type JobsHost } from "./jobs.ts";
 import { Joins } from "./joins.ts";
 import { jobStartRoutes } from "./job-start.ts";
+import { Keep } from "./keep.ts";
 import { Machine, type MachineHost } from "./machine.ts";
 import { Maintenance } from "./maintenance.ts";
 import { Notify, type NotifyHost } from "./notify/notify.ts";
@@ -72,6 +73,7 @@ import { authRoutes, passkeys } from "./routes-auth.ts";
 import { filesRoutes } from "./routes-files.ts";
 import { jobRoutes } from "./routes-jobs.ts";
 import { joinRoutes } from "./routes-joins.ts";
+import { keepRoutes } from "./routes-keep.ts";
 import { miscRoutes, removeDevice } from "./routes-misc.ts";
 import { sessionRoutes } from "./routes-sessions.ts";
 import type { SessionRec } from "./sessions/model.ts";
@@ -114,6 +116,7 @@ export class App implements SessionsHost, MachineHost, NotifyHost {
   readonly devices: Devices;
   readonly files: FilesEngine;
   readonly projects: Projects;
+  readonly keep: Keep;
   readonly guards: Guards;
   readonly hub: Hub;
   readonly ask: Ask;
@@ -170,7 +173,8 @@ export class App implements SessionsHost, MachineHost, NotifyHost {
     this.auth = new Auth(this.db, this.rate, this.origin);
     this.devices = new Devices(this.db, (deviceId) => this.hub.infoOf(deviceId));
     this.files = new FilesEngine(this.db, (ns, path, lock) => this.lockChanged(ns, path, lock), env.BLOBS === undefined ? undefined : DEFAULTS.doSessionVersionsMax, this.sessionsOn);
-    this.projects = new Projects(this.db, this.files, this.warnings, () => this.sessions.sessions(), this.sessionsOn);
+    this.keep = new Keep(this);
+    this.projects = new Projects(this.db, this.files, this.warnings, () => this.sessions.sessions(), this.sessionsOn, (ns, path) => this.keep.closed(ns, path));
     this.guards = new Guards(
       this.db,
       (write) => {
@@ -216,7 +220,7 @@ export class App implements SessionsHost, MachineHost, NotifyHost {
       ...miscRoutes(), ...authRoutes(), ...filesRoutes(), ...sessionRoutes(), ...agentRoutes(), ...pushRoutes(), ...startKeyRoutes(), ...valuesRoutes(), ...jobStartRoutes(),
       ...joinRoutes(), ...powerRoutes(this.orders, machineStatusOf), ...portRoutes(), ...dataRoutes(this.data.desk, (id) => this.files.nsRow(id)?.kind === "space"),
       ...computerValuesRoutes(), ...ownerKeyRoutes(),
-      ...jobRoutes(() => this),
+      ...jobRoutes(() => this), ...keepRoutes(),
     ];
     this.commitEnv = {
       engine: this.files,
@@ -224,6 +228,7 @@ export class App implements SessionsHost, MachineHost, NotifyHost {
       quota: this.quota,
       settings: () => this.settings(),
       sessionsOn: this.sessionsOn,
+      closed: (ns, targets, at) => this.keep.check(ns, targets, at),
       fence: (sid) => {
         const s = this.sessions.get(sid);
         if (s === null) return { epoch: 0, holderDeviceId: null, granted: false, lastHolderDeviceId: null };
@@ -398,6 +403,7 @@ export class App implements SessionsHost, MachineHost, NotifyHost {
     this.notify.reset();
     this.projects.reset();
     this.forwards.reset();
+    this.keep.reset();
   }
 
   statusChanged(): void {
@@ -626,6 +632,7 @@ export class App implements SessionsHost, MachineHost, NotifyHost {
     const row = this.guards.get(id, at);
     const { desk } = this.data;
     const waits = desk.waits(id); // deletes of big files, alone or beside ordinary ones (data-moves.md §4.3)
+    if (waits) desk.mayConfirm(id); // before the ordinary ones are done
     if (waits && row?.guard.state !== "pending") {
       const guard = desk.resolve(id, true);
       this.statusChanged();
@@ -688,6 +695,7 @@ export class App implements SessionsHost, MachineHost, NotifyHost {
     const scope = { principalKind: p.kind, principalId: p.id, route: `POST /v1/ns/${ns}/purge`, key };
     const hit = idemLookup(this.db, scope, hash, at);
     if (hit !== null) return hit.body as PurgeResponse;
+    this.keep.check(ns, roots.map((path) => ({ path, recursive: true })), at);
     this.quota.check(at);
     let hook: () => void = () => undefined;
     let seq: number | null = null;
@@ -1314,7 +1322,7 @@ export class App implements SessionsHost, MachineHost, NotifyHost {
       if (this.hub.hasViewers("sessions")) {
         for (const ns of lists) {
           const projects = this.projects.pushed(ns, at);
-          if (projects !== null) this.hub.toViewers("sessions", { type: "projects.changed", spaceId: ns, projects });
+          if (projects !== null) this.hub.toViewers("sessions", { type: "projects.changed", spaceId: ns, projects, ...this.keep.shown([ns]) });
         }
       }
       this.sessions.markAll();

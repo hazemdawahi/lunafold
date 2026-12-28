@@ -194,7 +194,7 @@ func (s *Sync) mergeSpec(lp string) *setupmerge.Spec {
 	if m == nil || !strings.HasPrefix(lp, "config/") || inConfigTree(lp) || strings.HasPrefix(lp, deviceLists) {
 		return nil
 	}
-	return m.SetupMerge(lp, s.spaceIDs(), s.ownValue)
+	return m.SetupMerge(lp, s.setupSpaces(lp), s.ownValue)
 }
 
 // ownValue reports whether text has a value of this computer's .env files in it.
@@ -554,7 +554,7 @@ func (s *Sync) readMerged(st *mergeStep) ([]contract.Redaction, error) {
 		if st.file, err = tok.TokenizeFile(st.lp, raw); err != nil {
 			return red, contract.Errorf(contract.CodeInvalidRequest, "%s: %v", st.lp, err)
 		}
-		if _, places, err := s.setupMerger().SetupKeys(st.lp, st.file, s.spaceIDs(), s.ownValue); err == nil {
+		if _, places, err := s.setupMerger().SetupKeys(st.lp, st.file, s.setupSpaces(st.lp), s.ownValue); err == nil {
 			red = withPlaces(red, places)
 			s.st.Redact[st.lp] = red
 		}

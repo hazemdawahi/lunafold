@@ -384,7 +384,8 @@ func typedPC(t *testing.T, hub *typedHub, id string, skew time.Duration) *comput
 	c.net = &typedNet{Router: fakes.NewRouter(), hub: hub, id: id}
 	c.state = &typedState{AgentState: fakes.NewAgentState(), c: c}
 	c.lm = leases.New(leases.Config{Router: c.net, Clock: c.clk, Mono: func() time.Duration { return c.clk.Now().Sub(start) }})
-	sink := events.New(events.Config{Router: c.net, Leases: c.lm, Clock: c.clk})
+	// What a break cut off is said again after a pause by the real clock: the pretended one stands still between two steps of a test.
+	sink := events.New(events.Config{Router: c.net, Leases: c.lm})
 	c.eng = engine.New(engine.Deps{Role: contract.DeviceLaptop, Version: "0.1.0", DeviceID: func() string { return id }, Router: c.net, Leases: c.lm, Events: sink,
 		Agent: c.state, Adapter: rig.e.a, Clock: c.clk, StateDir: t.TempDir(), BackgroundOnly: true,
 		TerminalTurn: func(sid string) (string, bool) { return c.h.Turn(sid) }})

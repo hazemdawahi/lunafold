@@ -52,27 +52,30 @@ func (r *redactor) add(keyPath string, reason contract.RedactionReason) {
 // Sanitize removes secrets from config-class files before upload (state.md §14).
 func (a *Adapter) Sanitize(logicalPath string, data []byte) ([]byte, []contract.Redaction, error) {
 	switch logicalPath {
-	case "config/settings.json":
-		return SanitizeSettings(data)
+	case setupSettings:
+		return sanitizeSettings(data, a.keptPluginsNow())
 	case "config/claude.json":
-		return SanitizeClaudeJSON(data, a.spaceRoots())
-	case "config/plugins/installed_plugins.json", "config/plugins/known_marketplaces.json":
-		root, err := parseJSON(data)
-		if err != nil {
-			return nil, nil, contract.Errorf(contract.CodeInvalidRequest, "%s: %v", logicalPath, err)
-		}
-		r := &redactor{} // these files have no redactions.json entries (state.json Redaction.file)
-		r.scan(root, "")
-		return root.encode(), nil, nil
+		return sanitizeClaudeJSON(data, a.spaceRoots(), a.keptProject)
+	case setupPlugins, setupMarketplaces:
+		clean, err := sanitizePlugins(logicalPath, data, a.keptPluginsNow())
+		return clean, nil, err
 	}
 	return data, nil, nil
 }
 
 // SanitizeSettings applies state.md §14.1 steps 1–4 (tokenizing is the Tokenizer's job).
 func SanitizeSettings(data []byte) ([]byte, []contract.Redaction, error) {
+	return sanitizeSettings(data, nil)
+}
+
+// sanitizeSettings leaves out the plugins and marketplaces that kept takes, without a word about them.
+func sanitizeSettings(data []byte, kept func(name string) bool) ([]byte, []contract.Redaction, error) {
 	root, err := parseJSON(data)
 	if err != nil || !root.isObj() {
 		return nil, nil, contract.Errorf(contract.CodeInvalidRequest, "settings.json is not a JSON object: %v", err)
+	}
+	for _, key := range settingsPlugins {
+		root.get(key).without(kept)
 	}
 	r := &redactor{file: settingsFile}
 	for _, k := range droppedSettingsKeys {
@@ -232,6 +235,11 @@ func redactWords(s string) (string, bool) {
 // SanitizeClaudeJSON builds the allowlisted subset of ~/.claude.json (state.md §14.2): user MCP
 // servers and the allowlisted keys of projects inside a space (spaceRoots).
 func SanitizeClaudeJSON(data []byte, spaceRoots []string) ([]byte, []contract.Redaction, error) {
+	return sanitizeClaudeJSON(data, spaceRoots, func(string) bool { return false })
+}
+
+// sanitizeClaudeJSON leaves out the projects that kept takes, without a word about them.
+func sanitizeClaudeJSON(data []byte, spaceRoots []string, kept func(dir string) bool) ([]byte, []contract.Redaction, error) {
 	root, err := parseJSON(data)
 	if err != nil || !root.isObj() {
 		return nil, nil, contract.Errorf(contract.CodeInvalidRequest, "~/.claude.json is not a JSON object: %v", err)
@@ -244,7 +252,7 @@ func SanitizeClaudeJSON(data []byte, spaceRoots []string) ([]byte, []contract.Re
 	projects := jobj()
 	if p := root.get("projects"); p.isObj() {
 		for _, f := range p.obj {
-			if !f.val.isObj() || !insideAny(f.key, spaceRoots) {
+			if !f.val.isObj() || !insideAny(f.key, spaceRoots) || kept(f.key) {
 				continue
 			}
 			dst := jobj()
@@ -304,6 +312,18 @@ func insideAny(p string, roots []string) bool {
 		}
 	}
 	return false
+}
+
+// keptProject: dir is in a folder of a space that is kept on one computer.
+func (a *Adapter) keptProject(dir string) bool {
+	a.mu.Lock()
+	p := agentstate.ProfileOf(a.spaces)
+	a.mu.Unlock()
+	if p.Kept == nil {
+		return false
+	}
+	id, rel, ok := agentstate.LinkedOf(p.Spaces, dir)
+	return ok && p.Outside(id, rel)
 }
 
 // spaceRoots are the configured roots of the last SharedAndConfigMap spaces and their realpaths.

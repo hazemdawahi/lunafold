@@ -708,21 +708,136 @@ func files(list []contract.FlushFile, count int64) string {
 	return and(names)
 }
 
-// conflicts says which files of the start another computer changed too: only their owner can say which lines count.
-func conflicts(list []contract.FlushConflict) string {
-	var names, copies []string
-	for _, c := range list {
-		name, copied := nameOf(c.Path), path.Base(c.Copy)
-		if _, branch, ok := strings.Cut(c.Path, ".git/refs/heads/"); ok { // git moved it on two computers
-			name = "the branch " + nameOf(branch)
-			_, copied, _ = strings.Cut(c.Copy, ".git/refs/heads/")
+// databases are the names of those that nothing waits for (jobs.md §13.4): of the ones that a program has open, then of those that nobody
+// has open and whose last changes are in the file beside them, then of the folders of database servers, which end in "/". Of count only
+// the first ones have a name here.
+type databases struct {
+	open, killed, servers []string
+	opens, kills, serve   int
+}
+
+func databasesOf(files, unfinished []string, count int64, project string) (d databases) {
+	for _, p := range files {
+		switch name := nameOf(strings.TrimPrefix(p, project+"/")); {
+		case strings.HasSuffix(p, "/"):
+			d.servers = append(d.servers, name)
+		case slices.Contains(unfinished, p):
+			d.killed = append(d.killed, name)
+		default:
+			d.open = append(d.open, name)
 		}
-		names, copies = append(names, name), append(copies, fmt.Sprintf("%q", said(copied)))
 	}
-	if len(list) == 1 {
-		return names[0] + " was changed on another computer too. Your version is now " + copies[0] + ". Put the two together, then run it again."
+	d.opens, d.kills, d.serve = len(d.open), len(d.killed), len(d.servers)
+	switch more := int(count) - len(files); { // those without a name are of the last kind that has one
+	case d.serve > 0:
+		d.serve += more
+	case d.kills > 0:
+		d.kills += more
+	default:
+		d.opens += more
 	}
-	return and(names) + " were changed on another computer too. Your versions are now " + and(copies) + ". Put them together, then run it again."
+	return d
+}
+
+const olderOrNone contract.DatabaseVersion = "older or none" // no wire value
+
+// databasesHere says which databases a start goes without, and what the target has in their place. Of the big ones the hub knows an older
+// version, and nobody here knows whether that is on the target or can come there.
+func databasesHere(p *contract.FlushPending, big []string, project, T string) (out []string) {
+	if p == nil {
+		return nil
+	}
+	var files, unfinished []string
+	has := map[bool]map[contract.DatabaseVersion]bool{false: {}, true: {}} // by Unfinished
+	for _, f := range p.Files {
+		files = append(files, f.Path)
+		if f.Unfinished {
+			unfinished = append(unfinished, f.Path)
+		}
+		if slices.Contains(big, f.Path) {
+			has[f.Unfinished][olderOrNone] = true
+		} else if !strings.HasSuffix(f.Path, "/") {
+			has[f.Unfinished][f.Router] = true
+		}
+	}
+	there := func(all int, names []string, has map[contract.DatabaseVersion]bool) string {
+		n := int64(all)
+		switch {
+		case len(has) > 1, all > len(names):
+			return "has other ones or none."
+		case has[contract.DatabaseOlder]:
+			return many(n, "has an older one.", "has older ones.")
+		case has[olderOrNone]:
+			return many(n, "has an older one or none.", "has older ones or none.")
+		case has[contract.DatabaseOther]:
+			return many(n, "has another one.", "has other ones.")
+		}
+		return many(n, "does not have it.", "does not have them.")
+	}
+	d := databasesOf(files, unfinished, p.Count, project)
+	if n := int64(d.opens); n > 0 {
+		out = append(out, contract.FirstNames(d.open, d.opens)+many(n, " is", " are")+" in use here, so "+T+" "+there(d.opens, d.open, has[false]))
+	}
+	if n := int64(d.kills); n > 0 {
+		// Its changes are in a file beside it. Whether a command was cut off or only never closed it, nobody can say.
+		out = append(out, contract.FirstNames(d.killed, d.kills)+" did not go, so "+T+" "+there(d.kills, d.killed, has[true])+
+			many(n, " Open it once here, then it goes.", " Open them once here, then they go."))
+	}
+	if n := int64(d.serve); n > 0 {
+		out = append(out, contract.FirstNames(d.servers, d.serve)+many(n, " belongs to a database server and stays here, so "+T+" does not have it.",
+			" belong to a database server and stay here, so "+T+" does not have them."))
+	}
+	return out
+}
+
+// databasesThere says which ones were still open when a job ended. It is read days later too, and nobody looks again until then: so it
+// speaks of the end alone, and stays true when they have come.
+func databasesThere(p *contract.JobDatabases, project, T string) string {
+	d, text := databasesOf(p.Files, p.Unfinished, p.Count, project), ""
+	if n := int64(d.opens); n > 0 {
+		text = contract.FirstNames(d.open, d.opens) + many(n, " was still open on "+T+" when the command ended. It comes after that program closes it.",
+			" were still open on "+T+" when the command ended. They come after that program closes them.")
+	}
+	if n := int64(d.kills); n > 0 {
+		text = line(text, contract.FirstNames(d.killed, d.kills)+" did not come. "+
+			many(n, "Open it once on "+T+", then it comes.", "Open them once on "+T+", then they come."))
+	}
+	if n := int64(d.serve); n > 0 {
+		text = line(text, contract.FirstNames(d.servers, d.serve)+many(n, " belongs to a database server on "+T+" and stays there.",
+			" belong to a database server on "+T+" and stay there."))
+	}
+	return text
+}
+
+// conflicts says which files of the start another computer changed too: only their owner can say which lines count. beside is about the
+// databases that kept their names, for the other version is what a command of this computer made (state.md §8.3): the target gets the ones
+// here, and nothing waits for a person.
+func conflicts(list []contract.FlushConflict) (refuse, beside string) {
+	for _, kept := range []bool{false, true} {
+		var names, copies []string
+		for _, c := range list {
+			if c.Kept != kept {
+				continue
+			}
+			name, copied := nameOf(c.Path), path.Base(c.Copy)
+			if _, branch, ok := strings.Cut(c.Path, ".git/refs/heads/"); ok { // git moved it on two computers
+				name = "the branch " + nameOf(branch)
+				_, copied, _ = strings.Cut(c.Copy, ".git/refs/heads/")
+			}
+			names, copies = append(names, name), append(copies, fmt.Sprintf("%q", said(copied)))
+		}
+		switch one := len(names) == 1; {
+		case one && kept:
+			beside = names[0] + " was changed on another computer too. Your version kept its name, and the other one is now " + copies[0] + "."
+		case one:
+			refuse = names[0] + " was changed on another computer too. Your version is now " + copies[0] + ". Put the two together, then run it again."
+		case len(names) > 0 && kept:
+			beside = and(names) + " were changed on another computer too. Your versions kept their names, and the other ones are now " + and(copies) + "."
+		case len(names) > 0:
+			refuse = and(names) + " were changed on another computer too. Your versions are now " + and(copies) + ". Put them together, then run it again."
+		}
+	}
+	return refuse, beside
 }
 
 // and is a list as a person says it.
@@ -813,11 +928,18 @@ func results(j contract.JobView, m Machine, project Folder, a arrived) (text str
 		return still, false
 	}
 	older, left := "", ""
-	if a.refused != nil {
-		older = "The new " + nameOf(a.refused.Path) + " cannot be written here, so you have the older one."
+	if r := a.refused; r != nil && r.Database { // it is in the hub, and nobody but the person can end the wait
+		// Mostly the person's own one keeps its name then, but not each time (state.md §8.3): so this says only that both stay.
+		left = T + " has a newer " + nameOf(strings.TrimPrefix(r.Path, project.Project+"/")) + ". It comes when the program that has yours open here " +
+			"closes it. If yours changed too, both stay, and one of them gets another name."
+	} else if r != nil {
+		older = "The new " + nameOf(r.Path) + " cannot be written here, so you have the older one."
 	}
-	if slices.Contains(j.Notes, "left") {
-		left = "Some files that it wrote cannot be read there, or have a name that does not sync: they stay on " + T + "."
+	if j.Databases != nil {
+		left = line(left, databasesThere(j.Databases, project.Project, T))
+	}
+	if slices.Contains(j.Notes, "left") && (j.Databases == nil || j.Databases.Others) {
+		left = line(left, "Some files that it wrote cannot be read there, or have a name that does not sync: they stay on "+T+".")
 	}
 	if a.plain && a.applied {
 		if older != "" {

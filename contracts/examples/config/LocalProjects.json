@@ -1,0 +1,49 @@
+{
+  "projects": [
+    {
+      "spaceId": "spc_01m4ct3ve8hmpcbsmmqz5y9jyz",
+      "path": "backend",
+      "name": "backend",
+      "place": "all",
+      "lastActivityAt": 1797431400000,
+      "servers": [
+        "gpu-box"
+      ]
+    },
+    {
+      "spaceId": "spc_01m4ct3ve8hmpcbsmmqz5y9jyz",
+      "path": "dashboard",
+      "name": "dashboard",
+      "place": "coming",
+      "lastActivityAt": 1797431300000
+    },
+    {
+      "spaceId": "spc_01m4ct3ve8hmpcbsmmqz5y9jyz",
+      "path": "personal",
+      "name": "personal",
+      "place": "here",
+      "lastActivityAt": null
+    },
+    {
+      "spaceId": "spc_01m4ct3ve8hmpcbsmmqz5y9jyz",
+      "path": "ml-training",
+      "name": "ml-training",
+      "place": "here",
+      "lastActivityAt": 1797431200000,
+      "stopping": true,
+      "reason": "command",
+      "reasonDevice": "gpu-box",
+      "hubCopy": true
+    },
+    {
+      "spaceId": "spc_01m4ct3ve8hmpcbsmmqz5y9jyz",
+      "path": "notes",
+      "name": "notes",
+      "place": "elsewhere",
+      "lastActivityAt": null,
+      "deviceName": "MacBook Air",
+      "hubCopy": true,
+      "missing": true
+    }
+  ]
+}

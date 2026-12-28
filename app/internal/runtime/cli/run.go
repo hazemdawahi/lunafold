@@ -26,6 +26,7 @@ import (
 	"github.com/hazemdawahi/lunafold/app/internal/projectenv/needs"
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/config"
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/control"
+	"github.com/hazemdawahi/lunafold/app/internal/runtime/node"
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/routerapi"
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/runner"
 )
@@ -453,6 +454,9 @@ func (c *caller) synced(s contract.LocalSpace, dir, cwd string) (tools.Folder, e
 		return tools.Folder{}, tools.Trouble("This folder does not sync, so %T does not have it. Run it from the project itself.")
 	} else if err != nil {
 		return tools.Folder{}, err
+	}
+	if stays := node.Stays(s, cwd); stays != "" {
+		return tools.Folder{}, tools.Trouble(stays)
 	}
 	f := c.Place(s.SpaceID, cwd)
 	f.Dir = dir

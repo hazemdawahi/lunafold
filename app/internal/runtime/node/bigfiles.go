@@ -27,6 +27,9 @@ type BigFiles interface {
 	Pause(spaceID string)
 	Resume(spaceID string)
 	Moving(spaceID string) (up, down int)
+	// Keep says that a folder of a space is kept on one computer now: what goes out of it stops, and it returns once the router
+	// has answered what was said of it.
+	Keep(ctx context.Context, spaceID string) error
 	// LookNow finds what changed without its time to settle, and returns once the router has answered it. Only are the files that
 	// no other device has. Moved are the bytes that moved, or that a look read, since the start.
 	LookNow(ctx context.Context, spaceID string) error

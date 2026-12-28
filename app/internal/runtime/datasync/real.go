@@ -60,7 +60,7 @@ func (r RealLayer) Look(ctx context.Context, spaceID string, how How) (Look, err
 			r.Left(spaceID, l.Left)
 		}
 	}
-	return Look{Changes: l.Changes, Needed: l.Needed, Waiting: l.Waiting, Next: l.Next, Again: l.Again, Fresh: l.Fresh, Ordinary: l.Ordinary, Ran: l.Ran, Other: l.Other}, err
+	return Look{Changes: l.Changes, Needed: l.Needed, Waiting: l.Waiting, Next: l.Next, Open: l.Open, Again: l.Again, Fresh: l.Fresh, Ordinary: l.Ordinary, Ran: l.Ran, Other: l.Other}, err
 }
 
 // unheard are the versions that met a conflict. The layer waits with them until the version of the router is here, and nobody

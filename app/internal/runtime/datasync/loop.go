@@ -57,6 +57,8 @@ type Options struct {
 	// Began is called once the loop takes what it is told, and before its first look: whoever hears of a change has to know it by then,
 	// or the word is lost and the next look comes a minute later, or an hour. nil: nobody waits for that.
 	Began func()
+	// Kept says how far a path is kept on one computer. It is called with locks held, and must not call the Loop. nil: nothing is.
+	Kept func(spaceID, path string) contract.KeepState
 	// Quiet takes the place of dataLookAfterEventMs and dataSettleMs in an end to end test. 0: they count.
 	Quiet  time.Duration
 	Clock  contract.Clock // nil: the real one
@@ -744,7 +746,7 @@ func (l *Loop) look(ctx context.Context) {
 			}
 			s.again = false
 			maps.DeleteFunc(s.unseen, func(_ string, begun int) bool { return begun < s.begun })
-			if found.Waiting > 0 {
+			if found.Waiting > 0 || found.Open {
 				d := l.o.quiet(contract.DataSettleMs)
 				if rested := found.Next.Sub(l.o.Clock.Now()); rested > 0 {
 					d = min(d, rested)
@@ -764,6 +766,7 @@ func (l *Loop) look(ctx context.Context) {
 					return waits
 				})
 			}
+			said = slices.DeleteFunc(said, func(c contract.DataChange) bool { return l.keptAs(c.SpaceID, c.Path) != contract.KeepNone })
 			l.pending[next] = said
 			l.lookEnds(next, slices.Concat(found.Fresh, held), said, found.Ran, nil)
 			for k, j := range l.jobs {

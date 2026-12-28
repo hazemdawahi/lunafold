@@ -1,0 +1,26 @@
+{
+  "projects": [
+    {
+      "projectId": "prj_01m4ct3ve8hmpcbsmmqz5y9jyz",
+      "spaceId": "spc_01m4ct3ve8hmpcbsmmqz5y9jyz",
+      "root": "",
+      "kind": "workspace",
+      "name": "Projects",
+      "mainProjectId": null,
+      "parentProjectId": null,
+      "state": "present",
+      "lastActivityAt": null
+    }
+  ],
+  "kept": [
+    {
+      "id": "kep_01m9vpv580rhem3e2msh4dmdzs",
+      "spaceId": "spc_01m4ct3ve8hmpcbsmmqz5y9jyz",
+      "path": "ml-training",
+      "name": "ml-training",
+      "deviceId": "dev_01m2h6rpe8nq3q1hhw4qwhkr9d",
+      "deviceName": "MacBook Air",
+      "since": 1797431404000
+    }
+  ]
+}

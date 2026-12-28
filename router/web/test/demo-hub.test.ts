@@ -183,6 +183,8 @@ async function everyRoute(hub: Hub): Promise<Record<string, string>> {
 
   const zip = await ask(hub, filesApi.zipUrl(spaceId, "demo", "demo"));
   got.zip = `${zip.status} ${Buffer.from(await zip.arrayBuffer()).toString("hex")}`;
+  // Last: the hub takes no change below it any more.
+  await call("projects.keep", () => projectsApi.keep(state.projects[1]!.projectId, mac));
   await call("status.deleteDevice", () => statusApi.deleteDevice(mac));
   await call("auth.deleteWebSession", () => authApi.deleteWebSession("none"));
   await call("auth.logout", authApi.logout);

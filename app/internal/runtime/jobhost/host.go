@@ -288,19 +288,18 @@ func (h *Host) say(working int) {
 
 // refs is the list for the router (jobs.md §10): what waits or runs first, then the newest.
 func (h *Host) refs(jobs []contract.Job, starts []contract.JobRef, spaces []contract.LocalSpace, now time.Time) []contract.JobRef {
-	roots := rootsOf(spaces)
 	list, stored := []contract.JobRef{}, map[string]bool{}
 	for _, j := range jobs {
 		stored[j.JobID] = true
 		if j.State != contract.JobRunning && now.UnixMilli()-store.EndedAt(j) > contract.JobKeepDays*24*time.Hour.Milliseconds() {
 			continue // the next clean-up takes it
 		}
-		if r, ok := h.ref(j, roots, now); ok {
+		if r, ok := h.ref(j, spaces, now); ok {
 			list = append(list, r)
 		}
 	}
 	for _, r := range starts {
-		if _, here := roots[r.SpaceID]; here && !stored[r.JobID] {
+		if inside(spaces, r) && !stored[r.JobID] {
 			list = append(list, r)
 		}
 	}
@@ -327,17 +326,23 @@ func rootsOf(spaces []contract.LocalSpace) map[string]string {
 // sessionID is the form of every session's id (common.json SessionId).
 var sessionID = regexp.MustCompile(`^[A-Za-z0-9._:-]{1,128}$`)
 
+// inside reports whether the router may hear of a job: its folder is in a space, and not kept on one computer.
+func inside(spaces []contract.LocalSpace, r contract.JobRef) bool {
+	i := slices.IndexFunc(spaces, func(s contract.LocalSpace) bool { return s.SpaceID == r.SpaceID })
+	return i >= 0 && !spaces[i].Outside(r.Cwd)
+}
+
 // ref is a job of the store as the router knows it; false for one outside every space, and for a record that the router would
 // refuse: a program of the agents' user can write one so long that the router takes no list of this device any more.
-func (h *Host) ref(j contract.Job, roots map[string]string, now time.Time) (contract.JobRef, bool) {
-	space, cwd, ok := agentstate.SpaceOf(roots, j.Cwd)
-	if !ok {
-		return contract.JobRef{}, false
-	}
+func (h *Host) ref(j contract.Job, spaces []contract.LocalSpace, now time.Time) (contract.JobRef, bool) {
+	space, cwd, ok := agentstate.LinkedOf(rootsOf(spaces), j.Cwd)
 	r := contract.JobRef{JobID: j.JobID, SpaceID: space, Cwd: cwd, StartedAt: j.StartedAt, Name: j.Name, Tests: j.Tests,
 		Failed: j.Failed, Lost: j.State == contract.JobLost}
-	if j.SessionID != nil {
-		r.SessionID = *j.SessionID
+	if !ok || !inside(spaces, r) {
+		return contract.JobRef{}, false
+	}
+	if j.SessionID != nil && !slices.ContainsFunc(spaces, func(s contract.LocalSpace) bool { return s.Kept != nil && s.Kept.Private(*j.SessionID, nil) }) {
+		r.SessionID = *j.SessionID // of one that is private the router hears nothing, whichever folder it works in now
 	}
 	if j.Total > 0 {
 		r.Done, r.Total = &j.Done, &j.Total
@@ -365,7 +370,7 @@ func (h *Host) ref(j contract.Job, roots map[string]string, now time.Time) (cont
 	if s, ok := h.Starts.Of(j.JobID); ok {
 		r.From, r.Notes = &s.From, s.Notes
 		if s.EndSeq > 0 && r.EndedAt != nil {
-			r.EndSeq = &s.EndSeq
+			r.EndSeq, r.Databases = &s.EndSeq, s.Databases
 		}
 	}
 	return r, true
@@ -457,8 +462,9 @@ func (h *Host) List() []contract.JobRef {
 	spaces := h.o.Spaces()
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	now := h.o.Clock.Now()
-	for _, r := range h.list {
+	now, list := h.o.Clock.Now(), slices.Clone(h.list)
+	list = slices.DeleteFunc(list, func(r contract.JobRef) bool { return !inside(spaces, r) }) // kept on one computer since the last look
+	for _, r := range list {
 		if _, ok := h.named[r.JobID]; !ok {
 			h.named[r.JobID] = now
 		}
@@ -467,7 +473,7 @@ func (h *Host) List() []contract.JobRef {
 	if h.untold || h.list != nil && !maps.Equal(rootsOf(spaces), rootsOf(h.spaces)) {
 		wake(h.poke)
 	}
-	return h.list
+	return list
 }
 
 // Look waits until the first look at the store is over, also when it failed. Whoever names what runs calls it before Runs, or

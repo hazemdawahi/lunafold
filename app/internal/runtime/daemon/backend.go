@@ -109,7 +109,7 @@ func (b *backend) Flush(ctx context.Context, r contract.FlushRequest) (contract.
 	}
 	out := contract.FlushResponse{Heads: map[string]int64{}, Applied: map[string]int64{}}
 	if r.Folder != nil {
-		err = b.flushProject(ctx, *r.Namespace, *r.Folder, r.Data, &out)
+		err = b.flushProject(contract.WithFlushFor(ctx, r.For), *r.Namespace, *r.Folder, r.Data, &out)
 		return out, err
 	}
 	for _, id := range ids {
@@ -147,24 +147,87 @@ func (b *backend) flushProject(ctx context.Context, ns, folder string, data bool
 	in := func(p string) bool {
 		return root == "" || p == root || strings.HasPrefix(p, root+"/") || strings.HasSuffix(p, "/") && strings.HasPrefix(root+"/", p)
 	}
-	files, err := b.behind(contract.WithFlushFolder(ctx, root), ns, space, in, out)
+	files, dbs, open, err := b.stays(ctx, ns, root, data, space, in, out)
+	if err == nil && open {
+		// Somebody who has just stopped the dev server starts the tests at once. Its database still closes then, or ends a change, and a
+		// moment later it goes along. So only what is open after that is named.
+		if err = b.wait(ctx, contract.RunFollowMs*time.Millisecond); err == nil {
+			files, dbs, _, err = b.stays(ctx, ns, root, data, space, in, out)
+		}
+	}
 	if err != nil {
 		return err
 	}
+	kind := func(f contract.FlushFile) int { // the open ones first, the folders of servers last
+		switch {
+		case strings.HasSuffix(f.Path, "/"):
+			return 2
+		case f.Unfinished:
+			return 1
+		}
+		return 0
+	}
+	slices.SortFunc(dbs, func(a, b contract.FlushFile) int {
+		return cmp.Or(cmp.Compare(kind(a), kind(b)), cmp.Compare(a.Path, b.Path))
+	})
+	out.Pending, out.Databases = firstOf(files), firstOf(dbs)
+	out.Conflicts = b.conflicts(ns, before, space, in) // the last, since what an answer named is not named again
+	return nil
+}
+
+// wait lets d go by.
+func (b *backend) wait(ctx context.Context, d time.Duration) error {
+	clock := b.d.opts.Clock
+	if clock == nil {
+		clock = contract.SystemClock
+	}
+	t := clock.NewTimer(d)
+	defer t.Stop()
+	select {
+	case <-t.C():
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+// stays sends the project at root and lists what the router does not have as it is here, with data the big files too. open: one of dbs
+// is a database that changed here and that a program has open.
+func (b *backend) stays(ctx context.Context, ns, root string, data bool, space *os.Root, in func(string) bool, out *contract.FlushResponse) (files, dbs []contract.FlushFile, open bool, err error) {
+	if files, dbs, open, err = b.behind(contract.WithFlushFolder(ctx, root), ns, space, in, out); err != nil {
+		return nil, nil, false, err
+	}
+	out.BigDatabases = nil
 	if fresh := b.d.freshData(); data && fresh != nil {
 		big, err := fresh.Said(ctx, ns, root)
 		if contract.IsCode(err, contract.CodeUnavailable) {
-			return err // it says why
+			return nil, nil, false, err // it says why
 		} else if err != nil {
-			return contract.Errorf(contract.CodeUnavailable, "the big files could not be looked at: %v", err)
+			return nil, nil, false, contract.Errorf(contract.CodeUnavailable, "the big files could not be looked at: %v", err)
 		}
 		// The Syncer lists a big file too until the router has heard of it. A list that another flush has begun anew says nothing.
-		unsent, whole := b.unsent(ns)
+		unsent, _, whole := contract.StaysHere(b.d.Node.Syncer, ns)
 		files = slices.DeleteFunc(files, func(f contract.FlushFile) bool {
 			_, still := unsent[f.Path]
 			return whole && !still || slices.ContainsFunc(big, func(b contract.FreshFile) bool { return b.Path == f.Path })
 		})
 		for _, f := range big {
+			if f.Left && f.Database {
+				db := contract.FlushFile{Path: f.Path, Unfinished: f.Unfinished}
+				if st, err := space.Lstat(filepath.FromSlash(f.Path)); err == nil && st.IsDir() {
+					db.Path += "/"
+				} else if set, has := b.d.data.Has(ns, f.Path); has {
+					db.Router = contract.DatabaseOlder
+					if set.Path == f.Path && len(out.BigDatabases) < contract.PendingPathsMax { // else it is one file of a pack
+						out.BigDatabases = append(out.BigDatabases, f.Path)
+					}
+				}
+				if !slices.ContainsFunc(dbs, func(o contract.FlushFile) bool { return o.Path == db.Path }) {
+					dbs = append(dbs, db)
+				}
+				open = open || !f.Unfinished && !strings.HasSuffix(db.Path, "/")
+				continue
+			}
 			at := f.ChangedAt
 			if f.Left {
 				at = 0
@@ -173,11 +236,14 @@ func (b *backend) flushProject(ctx context.Context, ns, folder string, data bool
 		}
 		out.Data = true
 	}
-	if len(files) > 0 {
-		out.Pending = &contract.FlushPending{Count: int64(len(files)), Files: files[:min(len(files), contract.FlushPendingMax)]}
+	return files, dbs, open, nil
+}
+
+func firstOf(files []contract.FlushFile) *contract.FlushPending {
+	if len(files) == 0 {
+		return nil
 	}
-	out.Conflicts = b.conflicts(ns, before, space, in) // the last, since what an answer named is not named again
-	return nil
+	return &contract.FlushPending{Count: int64(len(files)), Files: files[:min(len(files), contract.FlushPendingMax)]}
 }
 
 func (b *backend) open(ns string) (*os.Root, error) {
@@ -195,58 +261,57 @@ func (b *backend) open(ns string) (*os.Root, error) {
 
 // behind sends what is here and lists the ordinary files of a project that the router does not have as they are on this disk: those
 // that only wait for a long way are the last ones. What was saved meanwhile, and what another flush cut short, gets a second look.
-func (b *backend) behind(ctx context.Context, ns string, space *os.Root, in func(string) bool, out *contract.FlushResponse) ([]contract.FlushFile, error) {
+// dbs are the databases that a program here has open, and the folders of database servers: they go when that program ends, if at all.
+// open: one of them changed here, and is no folder of a server.
+func (b *backend) behind(ctx context.Context, ns string, space *os.Root, in func(string) bool, out *contract.FlushResponse) (files, dbs []contract.FlushFile, open bool, err error) {
 	b.listing.Lock()
 	defer b.listing.Unlock()
 	for last := false; ; last = true {
 		if err := b.flush(ctx, ns, out); err != nil {
-			return nil, err
+			return nil, nil, false, err
 		}
-		unsent, whole := b.unsent(ns)
-		var files, large []contract.FlushFile
-		changed, open := map[string]int64{}, false
-		for p, held := range unsent {
+		unsent, inUse, whole := contract.StaysHere(b.d.Node.Syncer, ns)
+		var large []contract.FlushFile
+		files, dbs, open = nil, nil, false
+		for p, f := range inUse {
+			if in(p) {
+				dbs = append(dbs, contract.FlushFile{Path: p, Router: f.Router, Unfinished: f.Unfinished})
+				open = open || f.Moving && !f.Unfinished // else only another device's version waits for it, or no program has it open
+			}
+		}
+		changed, again := map[string]int64{}, false
+		for p, f := range unsent {
 			if !in(p) {
+				continue
+			}
+			if f.Database {
+				dbs = append(dbs, contract.FlushFile{Path: p})
 				continue
 			}
 			st, err := space.Lstat(filepath.FromSlash(strings.TrimSuffix(p, "/")))
 			if err == nil {
 				changed[p] = st.ModTime().UnixMilli()
 			}
-			if err == nil && !held && st.Mode().IsRegular() && st.Size() >= contract.DataMinBytes {
+			if err == nil && !f.Held && st.Mode().IsRegular() && st.Size() >= contract.DataMinBytes {
 				n := st.Size()
 				large = append(large, contract.FlushFile{Path: p, Size: &n})
 				continue
 			}
-			open = open || !held
+			again = again || !f.Held
 			files = append(files, contract.FlushFile{Path: p})
 		}
-		if whole && (last || !open) {
+		if whole && (last || !again) {
 			newest := func(a, b contract.FlushFile) int {
 				return cmp.Or(cmp.Compare(changed[b.Path], changed[a.Path]), cmp.Compare(a.Path, b.Path))
 			}
 			slices.SortFunc(files, newest)
 			slices.SortFunc(large, newest)
-			return append(files, large...), nil
+			return append(files, large...), dbs, open, nil
 		}
 		if last {
-			return nil, contract.NewError(contract.CodeUnavailable, "the folder changed while it was looked through").WithDetails(map[string]any{"reason": "changed"})
+			return nil, nil, false, contract.NewError(contract.CodeUnavailable, "the folder changed while it was looked through").WithDetails(map[string]any{"reason": "changed"})
 		}
 	}
-}
-
-// unsent are the ordinary files that the router does not have as they are here, true for one that does not go up by itself. whole
-// is false when nobody has seen all of them.
-func (b *backend) unsent(ns string) (held map[string]bool, whole bool) {
-	files, whole := b.d.Node.Syncer.Unsent(ns)
-	held = map[string]bool{}
-	for _, p := range b.d.Node.Syncer.PendingPaths(ns) {
-		held[p] = false
-	}
-	for _, f := range files {
-		held[f.Path] = f.Held
-	}
-	return held, whole
 }
 
 // conflicts are the files of a project whose version from here has lost its name to another machine's. An answer names each one
@@ -302,6 +367,11 @@ func (b *backend) Applied(_ context.Context, ns, folder string) (contract.Applie
 	if s, ok := b.d.Node.Syncer.(contract.SyncerRefused); ok {
 		if p, rule := s.RefusedIn(ns, folder); p != "" {
 			at.Refused = &contract.RefusedFile{Path: p, Rule: rule}
+		}
+	}
+	if s, ok := b.d.Node.Syncer.(contract.SyncerInUse); ok && at.Refused == nil {
+		if dbs := s.InUseIn(ns, folder); len(dbs) > 0 {
+			at.Refused = &contract.RefusedFile{Path: dbs[0], Rule: "in_use", Database: true}
 		}
 	}
 	return at, nil

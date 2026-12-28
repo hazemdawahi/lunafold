@@ -128,6 +128,8 @@ type LocalSpace struct {
 	// NeverSyncOverrides are project-file globs this laptop syncs despite the never-synced list
 	// (state.md §10.3); laptop-local, never set from the web.
 	NeverSyncOverrides []string `json:"neverSyncOverrides,omitempty"`
+	// Kept are the folders in it that stay on one computer (keephere.go); nil: none does.
+	Kept KeptFolders `json:"-"`
 }
 
 // DefaultRemoteSessionModes is the default of LaptopConfig.RemoteSessionModes (config.md §1) and the list of a
@@ -464,6 +466,8 @@ type FlushRequest struct {
 	Folder *string `json:"folder,omitempty"`
 	// Data asks for the big files of that project too: they are looked at and said to the router before the answer.
 	Data bool `json:"data,omitempty"`
+	// For is the device on which a command of that project starts next (WithFlushFor).
+	For string `json:"for,omitempty"`
 }
 
 // FlushResponse maps namespaces to the seq committed by the flush.
@@ -474,10 +478,17 @@ type FlushResponse struct {
 	Applied map[string]int64 `json:"applied,omitempty"`
 	// Pending are the files of the project of Folder that the router does not have as they are here; nil with none.
 	Pending *FlushPending `json:"pending,omitempty"`
+	// Databases are those of the project that stay here while a program has them open, and the folders of database servers. They
+	// are not in Pending, since nothing waits for them.
+	Databases *FlushPending `json:"databases,omitempty"`
+	// BigDatabases are those of Databases that are big files and of which the router has an older version, at most pendingPathsMax: a
+	// start names them (JobStartRequest.Databases).
+	BigDatabases []string `json:"bigDatabases,omitempty"`
 	// Data: this computer has big files, and Pending names those too. False: what git ignores does not leave it.
 	Data bool `json:"data,omitempty"`
-	// Conflicts are versions of this computer that lost their name to another device's and lie beside it: the newest
-	// flushPendingMax of the project of Folder. Each is named once, to every flush that began before the first answer with it.
+	// Conflicts are versions of this computer that lost their name to another device's and lie beside it, and those that kept it
+	// (Kept): the newest flushPendingMax of the project of Folder. Each is named once, to every flush that began before the first
+	// answer with it.
 	Conflicts []FlushConflict `json:"conflicts,omitempty"`
 }
 
@@ -498,19 +509,26 @@ type FlushFile struct {
 	// ChangedAt is 0 for one that does not go by itself, since nobody can read it or its name does not sync.
 	ChangedAt *int64 `json:"changedAt,omitempty"`
 	Input     bool   `json:"input,omitempty"`
+	// Router is only set for one of Databases: the version that the others have, "" for none. So is Unfinished: no program has it open,
+	// but one was killed in the middle of a change to it.
+	Router     DatabaseVersion `json:"router,omitempty"`
+	Unfinished bool            `json:"unfinished,omitempty"`
 }
 
-// FlushConflict is a file of which two machines made a version: another machine's has the name, this computer's own is Copy.
+// FlushConflict is a file of which two machines made a version: another machine's has the name, and this computer's own is Copy.
 type FlushConflict struct {
 	Path string `json:"path"`
 	Copy string `json:"copy"`
+	// Kept: this computer's own version kept the name, and Copy is the other machine's: a database, of which a command that was started
+	// from here made that one (state.md §8.3).
+	Kept bool `json:"kept,omitempty"`
 }
 
-// SyncerConflicts is implemented by a Syncer that remembers which versions of this device lost their name. It is asked for by a
-// type assertion.
+// SyncerConflicts is implemented by a Syncer that remembers which files two devices changed. It is asked for by a type assertion.
 type SyncerConflicts interface {
-	// Conflicts are the files of ns whose version from here became a conflict copy (state.md §8) since this program began, the
-	// newest first, at most pendingPathsMax. The copy need not be there any more.
+	// Conflicts are the files of ns whose version from here became a conflict copy (state.md §8) since this program began, and the
+	// databases beside which another device's version lies as one (Kept), the newest first, at most pendingPathsMax. The copy need
+	// not be there any more.
 	Conflicts(ns string) []FlushConflict
 }
 
@@ -529,6 +547,9 @@ type AppliedResponse struct {
 type RefusedFile struct {
 	Path string `json:"path"`
 	Rule string `json:"rule"`
+	// Database: a program here has this database open, and the new one comes when it closes it (SyncerInUse). It is only named
+	// when there is no other file.
+	Database bool `json:"database,omitempty"`
 }
 
 // SpaceScopeRequest is POST /v1/sync/resume and /rescan: one space, or nil for all.

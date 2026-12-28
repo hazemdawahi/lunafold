@@ -1,0 +1,28 @@
+{
+  "heads": {
+    "spc_01m4ct3ve8hmpcbsmmqz5y9jyz": 4180
+  },
+  "applied": {
+    "spc_01m4ct3ve8hmpcbsmmqz5y9jyz": 4182
+  },
+  "databases": {
+    "count": 3,
+    "files": [
+      {
+        "path": "shop/dev.db",
+        "router": "older"
+      },
+      {
+        "path": "shop/test.db",
+        "unfinished": true
+      },
+      {
+        "path": "shop/pgdata/"
+      }
+    ]
+  },
+  "bigDatabases": [
+    "shop/dev.db"
+  ],
+  "data": true
+}

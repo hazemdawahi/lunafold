@@ -33,11 +33,11 @@ const exitNoToken = 4
 // runFirstLook is `lunafold first-look`, which only setup calls (architecture.md §4.2). It writes nothing, and prints one
 // JSON document or nothing.
 func runFirstLook(ctx context.Context, e *Env, args []string) error {
-	f, pos, err := flags(args, "cwd", "folder", "size", "max-bytes", "signed-in", "program")
+	f, pos, err := flags(args, "cwd", "folder", "size", "max-bytes", "signed-in", "program", "projects")
 	if err != nil {
 		return err
 	}
-	for _, name := range []string{"cwd", "folder", "size", "program"} {
+	for _, name := range []string{"cwd", "folder", "size", "program", "projects"} {
 		if p, ok := f[name]; ok && !filepath.IsAbs(p) {
 			return usageError{"--" + name + " needs an absolute path"}
 		}
@@ -47,6 +47,15 @@ func runFirstLook(ctx context.Context, e *Env, args []string) error {
 	case len(pos) > 0:
 	case form == "cwd", form == "cwd folder":
 		return e.firstLook(ctx, f["cwd"], f["folder"])
+	case form == "projects":
+		if !filepath.IsAbs(e.Home) {
+			return errNoHome
+		}
+		list, err := firstlook.Projects(ctx, e.lookOptions(f["projects"]))
+		if err != nil {
+			return err
+		}
+		return e.printJSON(list)
 	case form == "max-bytes size":
 		most, err := strconv.ParseInt(f["max-bytes"], 10, 64)
 		if err != nil || most < 0 {
@@ -76,7 +85,7 @@ func runFirstLook(ctx context.Context, e *Env, args []string) error {
 	case form == "program signed-in":
 		return e.agentSignedIn(ctx, f["signed-in"], f["program"])
 	}
-	return usageError{"expected --cwd, --size with --max-bytes, or --hub"}
+	return usageError{"expected --cwd, --projects, --size with --max-bytes, or --hub"}
 }
 
 // agentProfiles are the shipped agents and the person's own.
@@ -85,9 +94,16 @@ func (e *Env) agentProfiles() []contract.AgentProfile {
 	return ps
 }
 
+var errNoHome = errors.New("HOME is not an absolute path")
+
+func (e *Env) lookOptions(folder string) firstlook.Options {
+	return firstlook.Options{Folder: folder, Home: e.Home, Environ: e.Environ, Goos: runtime.GOOS, Profiles: e.agentProfiles(),
+		Disk: func(folder string) bool { return len(daemon.SpaceRefusals([]contract.LocalSpace{{Path: folder}})) > 0 }}
+}
+
 func (e *Env) firstLook(ctx context.Context, cwd, folder string) error {
 	if !filepath.IsAbs(e.Home) {
-		return errors.New("HOME is not an absolute path")
+		return errNoHome
 	}
 	// In a process of its own, which goes on when this one ends: an agent that is stopped while it renews its sign-in can lose
 	// it (agent-profiles.md §2.2). It ends by itself after agentProbeTimeoutMs.
@@ -104,9 +120,9 @@ func (e *Env) firstLook(ctx context.Context, cwd, folder string) error {
 	if e.backgroundOnly() {
 		signedIn = nil // Lunafold starts no agent, so it asks none
 	}
-	l, err := firstlook.Look(ctx, firstlook.Options{Cwd: cwd, Folder: folder, Home: e.Home, Environ: e.Environ, Goos: runtime.GOOS,
-		Profiles: e.agentProfiles(), SignedIn: signedIn,
-		Disk: func(folder string) bool { return len(daemon.SpaceRefusals([]contract.LocalSpace{{Path: folder}})) > 0 }})
+	o := e.lookOptions(folder)
+	o.Cwd, o.SignedIn = cwd, signedIn
+	l, err := firstlook.Look(ctx, o)
 	if err != nil {
 		return err
 	}

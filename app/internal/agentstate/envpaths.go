@@ -145,7 +145,7 @@ func (k *keeping) learn(dir string) {
 func (k *keeping) stat(p string) fs.FileInfo {
 	st, known := k.stats[p]
 	if !known {
-		if _, _, in := SpaceOf(k.s.tok.Profile().Spaces, p); in {
+		if _, _, in := LinkedOf(k.s.tok.Profile().Spaces, p); in { // also in a folder that is kept on one computer
 			st, _ = os.Stat(p)
 		}
 		k.stats[p] = st

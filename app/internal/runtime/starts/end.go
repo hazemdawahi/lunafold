@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -175,11 +176,16 @@ func (s *Starts) prove(j *one) {
 			s.mu.Unlock()
 		}()
 		for {
-			seq, left, err := s.sent(ctx, j)
+			seq, stay, err := s.sent(ctx, j)
 			if err == nil {
 				s.mu.Lock()
-				if j.EndSeq = max(seq, 1); left {
+				if j.EndSeq = max(seq, 1); stay.files || len(stay.dbs) > 0 {
 					j.setNotes("end", []string{"left"})
+				}
+				if n := len(stay.dbs); n > 0 {
+					files := stay.dbs[:min(n, contract.FlushPendingMax)]
+					j.Databases = &contract.JobDatabases{Count: int64(n), Files: files, Others: stay.files,
+						Unfinished: slices.DeleteFunc(slices.Clone(files), func(p string) bool { return !stay.killed[p] })}
 				}
 				s.changed()
 				s.mu.Unlock()
@@ -187,7 +193,11 @@ func (s *Starts) prove(j *one) {
 				return
 			}
 			s.o.Logger.Debug("the results of a job are not all sent", "job", j.JobID, "err", err)
-			if !s.wait(ctx, settle()) || !s.has(j) {
+			pause := settle()
+			if errors.Is(err, errOpen) {
+				pause = min(pause, contract.RunFollowMs*time.Millisecond)
+			}
+			if !s.wait(ctx, pause) || !s.has(j) {
 				return
 			}
 		}
@@ -200,15 +210,41 @@ func (s *Starts) has(j *one) bool {
 	return s.all[j.JobID] == j
 }
 
-// errAway: the router did not answer, so nobody knows what is missing there.
-var errAway = errors.New("the router is not there")
+var (
+	// errAway: the router did not answer, so nobody knows what is missing there.
+	errAway = errors.New("the router is not there")
+	// errOpen: nothing is missing there but a database that a program here has open.
+	errOpen = errors.New("a program has a database open")
+)
+
+// stays is what changed since a job began and does not go with its results.
+type stays struct {
+	files bool // some that nobody can read, or whose name or size does not sync
+	// dbs are the databases that a program here has open, then those of killed, then the folders of database servers, which end in "/".
+	dbs []string
+	// killed are the databases that no program has open, but the command was killed in the middle of a change to them.
+	killed map[string]bool
+}
+
+// add takes a database that changed since the job began.
+func (s *stays) add(db string, killed bool) {
+	if !slices.Contains(s.dbs, db) {
+		s.dbs = append(s.dbs, db)
+	}
+	if killed {
+		if s.killed == nil {
+			s.killed = map[string]bool{}
+		}
+		s.killed[db] = true
+	}
+}
 
 // sent sends what the project has after the end of a job. Without an error the router knows all of it, up to the commit seq, but
-// for what never goes by itself: left reports whether some of that changed since the job began.
-func (s *Starts) sent(ctx context.Context, j *one) (seq int64, left bool, err error) {
+// for what stays.
+func (s *Starts) sent(ctx context.Context, j *one) (seq int64, stay stays, err error) {
 	root := s.project(j.SpaceID, j.Cwd)
 	if s.o.PC && s.runsIn(j.SpaceID, root) { // nothing is opened there now
-		return 0, false, errors.New("another command runs in the project")
+		return 0, stays{}, errors.New("another command runs in the project")
 	}
 	defer func() {
 		if err != nil && !errors.Is(err, errAway) {
@@ -217,28 +253,81 @@ func (s *Starts) sent(ctx context.Context, j *one) (seq int64, left bool, err er
 			s.mu.Unlock()
 		}
 	}()
-	seq, behind, left, err := s.flushed(ctx, j, root)
+	seq, behind, stay, err := s.flushed(ctx, j, root)
 	if err != nil {
-		return 0, false, err
+		return 0, stays{}, err
 	}
 	ctx, cancel := context.WithTimeout(ctx, contract.RunResultsSendMs*time.Millisecond)
 	defer cancel()
 	fresh, err := s.o.Place.Said(ctx, j.SpaceID, root)
 	if err != nil {
-		return 0, false, err
+		return 0, stays{}, err
 	}
+	unsettled := false
 	for _, f := range fresh {
 		delete(behind, f.Path) // the file sync names a big one too until the router has heard of it
-		if f.Left {
-			left = left || f.ChangedAt >= j.StartedAt
-		} else if s.fromBefore(j.EndedAt, f.ChangedAt) {
-			return 0, false, errors.New("a big file did not settle yet")
+		switch {
+		case f.Left && f.Database:
+			if db := s.wroteDB(j, f.Path); db != "" {
+				stay.add(db, f.Unfinished)
+			}
+		case f.Left:
+			stay.files = stay.files || f.ChangedAt >= j.StartedAt
+		case s.fromBefore(j.EndedAt, f.ChangedAt):
+			unsettled = true
 		}
 	}
-	if len(behind) > 0 {
-		return 0, false, errors.New("a file was not sent yet")
+	var dbs, killed, servers []string
+	for _, p := range slices.Sorted(slices.Values(stay.dbs)) {
+		switch {
+		case strings.HasSuffix(p, "/"):
+			servers = append(servers, p)
+		case stay.killed[p]:
+			killed = append(killed, p)
+		default:
+			dbs = append(dbs, p)
+		}
 	}
-	return seq, left, nil
+	stay.dbs = slices.Concat(dbs, killed, servers)
+	// A program that the command left behind can be about to end, and then its database goes with the rest. So only the second look
+	// that finds one open goes on without it.
+	open := len(dbs) > 0
+	s.mu.Lock()
+	first := open && !j.open
+	j.open = j.open || open
+	s.mu.Unlock()
+	switch {
+	case unsettled:
+		return 0, stays{}, errors.New("a big file did not settle yet")
+	case len(behind) > 0:
+		return 0, stays{}, errors.New("a file was not sent yet")
+	case first:
+		return 0, stays{}, errOpen
+	}
+	return seq, stay, nil
+}
+
+// wroteDB is the name of a database when it changed since a job began, else "": its -wal or its -journal can be all that did. The
+// folder of a database server gets a "/".
+func (s *Starts) wroteDB(j *one, db string) string {
+	space, here := s.space(j.SpaceID)
+	if !here {
+		return ""
+	}
+	db = strings.TrimSuffix(db, "/")
+	parts, _ := contract.DatabaseParts(db)
+	for _, p := range append(parts, db) {
+		at := filepath.Join(space, filepath.FromSlash(p))
+		written, changed, err := timesOf(at)
+		if err != nil || cmp.Or(changed, written) < j.StartedAt {
+			continue
+		}
+		if st, err := os.Lstat(at); p == db && err == nil && st.IsDir() {
+			return db + "/"
+		}
+		return db
+	}
+	return ""
 }
 
 // fromBefore reports whether a file that changed at a time is one from before the end of a job. A time that is still to come says
@@ -248,33 +337,41 @@ func (s *Starts) fromBefore(end, at int64) bool { return at <= end || at > s.now
 // flushed is the part of sent for ordinary files. behind are those from before the end that are still on their way, such as a large
 // one or while the hub is full. On a PC one can wait for days, since a program has it open: when nothing changed it since the
 // command began, it is none of its results.
-func (s *Starts) flushed(ctx context.Context, j *one, root string) (seq int64, behind map[string]bool, left bool, err error) {
+func (s *Starts) flushed(ctx context.Context, j *one, root string) (seq int64, behind map[string]bool, stay stays, err error) {
 	select {
 	case s.sending <- struct{}{}: // the next flush begins the list of Unsent anew
 		defer func() { <-s.sending }()
 	case <-ctx.Done():
-		return 0, nil, false, errors.Join(errAway, ctx.Err())
+		return 0, nil, stay, errors.Join(errAway, ctx.Err())
 	}
 	ctx, cancel := context.WithTimeout(ctx, contract.RunResultsSendMs*time.Millisecond)
 	defer cancel()
 	if seq, err = s.o.Sync.Flush(contract.WithFlushFolder(ctx, root), j.SpaceID); err != nil { // no other project holds the end up
-		return 0, nil, false, errors.Join(errAway, err)
+		return 0, nil, stay, errors.Join(errAway, err)
 	}
 	space, here := s.space(j.SpaceID)
 	if !here {
-		return seq, nil, false, nil
+		return seq, nil, stay, nil
 	}
-	unsent, whole := s.o.Sync.Unsent(j.SpaceID)
+	waiting, dbs, whole := contract.StaysHere(s.o.Sync, j.SpaceID)
 	if !whole {
-		return 0, nil, false, errors.New("not every file was looked at")
+		return 0, nil, stay, errors.New("not every file was looked at")
 	}
 	behind = map[string]bool{}
-	waiting, held := s.o.Sync.PendingPaths(j.SpaceID), map[string]bool{}
-	for _, f := range unsent {
-		waiting, held[f.Path] = append(waiting, f.Path), f.Held
+	for p, f := range waiting {
+		if f.Database {
+			dbs[p] = f // the folder of a server
+		}
 	}
-	for _, p := range waiting {
-		if !concerns(p, root) {
+	for p, f := range dbs {
+		if concerns(p, root) {
+			if db := s.wroteDB(j, p); db != "" {
+				stay.add(db, f.Unfinished)
+			}
+		}
+	}
+	for p, f := range waiting {
+		if f.Database || !concerns(p, root) {
 			continue
 		}
 		written, changed, err := timesOf(filepath.Join(space, filepath.FromSlash(p)))
@@ -282,14 +379,14 @@ func (s *Starts) flushed(ctx context.Context, j *one, root string) (seq int64, b
 		changed = cmp.Or(changed, written)
 		switch {
 		case err != nil: // it is not here any more
-		case held[p]:
-			left = left || changed >= j.StartedAt
+		case f.Held:
+			stay.files = stay.files || changed >= j.StartedAt
 		case s.o.PC && known && max(written, changed) < j.StartedAt:
 		case s.fromBefore(j.EndedAt, min(written, changed)):
 			behind[p] = true
 		}
 	}
-	return seq, behind, left, nil
+	return seq, behind, stay, nil
 }
 
 // concerns reports whether a path that was not sent is in the project at root. One that ends in "/" is a whole folder.

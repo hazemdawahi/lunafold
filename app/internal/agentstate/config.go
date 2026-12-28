@@ -73,6 +73,10 @@ func (s *Sync) syncSharedAndConfig(ctx context.Context, first bool) error {
 		s.partly = s.indexed // an agent that nobody uses here has no index, and nothing to look at
 		return nil
 	}
+	if !s.heard() {
+		return errUnheard
+	}
+	s.lookAgain()
 	files, err := s.adapter.SharedAndConfigMap(ctx, s.spaces())
 	if err != nil || len(files) == 0 && s.onNews() {
 		return err // an agent whose own setup stays on its device: only its records sync (agent-profiles.md §3)
@@ -116,10 +120,11 @@ func (s *Sync) syncShared(ctx context.Context, local []contract.StateFile) error
 	}
 	s.forgetReplaced(homes)
 	defer s.noteHomes()
+	look := foldersOf(s.tok.Profile())
 	byLP := map[string]contract.StateFile{}
 	var puts []put
 	for _, f := range local {
-		if f.DevicePath == "" {
+		if f.DevicePath == "" || look.sharedState(f.LogicalPath) != contract.KeepNone {
 			continue
 		}
 		byLP[f.LogicalPath] = f
@@ -145,7 +150,10 @@ func (s *Sync) syncShared(ctx context.Context, local []contract.StateFile) error
 			continue
 		}
 		e, has := s.remote[lp]
-		switch {
+		switch st := look.sharedState(lp); {
+		case st == contract.KeepKept:
+			delete(s.st.Files, lp) // deleted here while it stays here: no router hears of it, also not later
+		case st == contract.KeepStopping:
 		case !has || e.ContentID != rec.ContentID:
 			// the remote changed or is gone: the remote state wins below
 		case s.deps.Role == contract.DeviceMachine && !s.seen[lp]:
@@ -182,7 +190,7 @@ func (s *Sync) syncShared(ctx context.Context, local []contract.StateFile) error
 			errs = append(errs, err)
 		}
 	}
-	if err := s.applyShared(ctx, byLP, copied); err != nil {
+	if err := s.applyShared(ctx, byLP, copied, look); err != nil {
 		errs = append(errs, err)
 	}
 	return errors.Join(errs...)
@@ -279,10 +287,10 @@ func (s *Sync) commitShared(ctx context.Context, puts []put, copied map[string]b
 // applyShared applies remote shared deletes, then materializes remote changes (a delete and a put
 // below it in one commit: the put never meets the deleted symlink). A local file changed since its
 // record is committed as a conflict copy before it is replaced (CR-12).
-func (s *Sync) applyShared(ctx context.Context, byLP map[string]contract.StateFile, copied map[string]bool) error {
+func (s *Sync) applyShared(ctx context.Context, byLP map[string]contract.StateFile, copied map[string]bool, look *folders) error {
 	var errs []error
 	for lp, rec := range s.st.Files {
-		if !sharedDeletes(lp) || rec.DevicePath == "" || rec.Version == 0 {
+		if !sharedDeletes(lp) || rec.DevicePath == "" || rec.Version == 0 || look.sharedState(lp) == contract.KeepKept {
 			continue
 		}
 		if e, ok := s.remote[lp]; ok && isContent(e) {
@@ -308,9 +316,14 @@ func (s *Sync) applyShared(ctx context.Context, byLP map[string]contract.StateFi
 	var changed []contract.Entry
 	var dps []string
 	held := s.held() != nil
+	// A file that may not go up is not replaced either while it has something of its own: no copy of it could go to conflicts/.
+	own := func(lp string) bool {
+		_, listed := byLP[lp]
+		return !listed && (strings.HasPrefix(lp, "plans/") || strings.HasPrefix(lp, "tasks/") || look.sharedState(lp) != contract.KeepNone)
+	}
 	for _, lp := range sortedRemote(s.remote, sharedPath) {
 		e := s.remote[lp]
-		if !isContent(e) {
+		if !isContent(e) || look.sharedState(lp) == contract.KeepKept {
 			continue
 		}
 		rec := s.st.Files[lp]
@@ -332,7 +345,7 @@ func (s *Sync) applyShared(ctx context.Context, byLP map[string]contract.StateFi
 		if unsafePath(err) {
 			continue // refused, such as a name that Windows cannot hold: nothing is fetched for it
 		}
-		if held && err == nil && !copied[lp] && !sameStat(info, rec, dp) {
+		if (held || own(lp)) && err == nil && !copied[lp] && !sameStat(info, rec, dp) {
 			continue // its conflict copy finds no room now: the stored version is not fetched before that
 		}
 		changed, dps = append(changed, e), append(dps, dp)
@@ -348,6 +361,9 @@ func (s *Sync) applyShared(ctx context.Context, byLP map[string]contract.StateFi
 			return nil
 		}
 		if err == nil && !copied[lp] && !sameStat(info, rec, dp) {
+			if own(lp) {
+				return nil
+			}
 			f := contract.StateFile{LogicalPath: lp, DevicePath: dp, Class: contract.ClassShared}
 			p, _, err := s.filePut(f, contract.BaseAbsent())
 			if err != nil {
@@ -766,7 +782,7 @@ func (s *Sync) configPut(f contract.StateFile) (*put, []contract.Redaction, *con
 	switch {
 	case info.Mode()&os.ModeSymlink != 0:
 		target, err := s.devReadlink(f.DevicePath)
-		if err != nil {
+		if err != nil || s.leadsToKept(f.DevicePath, target) {
 			return nil, nil, nil, err
 		}
 		ch = contract.PutSymlink(lp, nil, s.tok.TokenizeString(target), mtime)
@@ -787,7 +803,7 @@ func (s *Sync) configPut(f contract.StateFile) (*put, []contract.Redaction, *con
 			}
 			if m := s.setupMerger(); m != nil { // beside an older computer too, and at an older router
 				var places []contract.Redaction
-				if data, places, err = m.SetupKeys(lp, data, s.spaceIDs(), s.ownValue); err != nil {
+				if data, places, err = m.SetupKeys(lp, data, s.setupSpaces(lp), s.ownValue); err != nil {
 					return nil, nil, nil, err
 				}
 				red = withPlaces(red, places)

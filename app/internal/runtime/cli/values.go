@@ -17,6 +17,7 @@ import (
 
 	"github.com/hazemdawahi/lunafold/app/internal/contract"
 	"github.com/hazemdawahi/lunafold/app/internal/envfile"
+	"github.com/hazemdawahi/lunafold/app/internal/runtime/node"
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/restore"
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/runner"
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/values"
@@ -99,6 +100,9 @@ func runValuesSend(ctx context.Context, e *Env, args []string) error {
 	if err != nil {
 		return err
 	}
+	if stays := node.Stays(space, folder); stays != "" {
+		return errors.New(stays)
+	}
 	rep, err := c.Send(ctx, space, folder)
 	project := rep.Project.Root
 	if project == "" {
@@ -169,6 +173,9 @@ func runValuesForget(ctx context.Context, e *Env, args []string) error {
 		return err
 	}
 	folder = norm.NFC.String(folder)
+	if stays := node.Stays(space, folder); stays != "" {
+		return errors.New(stays)
+	}
 	if err := c.Forget(ctx, contract.ValuesProject{SpaceID: space.SpaceID, Root: folder}); err != nil {
 		return err
 	}

@@ -5,6 +5,8 @@
   "anyOf": [
     { "$ref": "#/$defs/SpacesResponse" }, { "$ref": "#/$defs/Space" }, { "$ref": "#/$defs/CreateSpaceRequest" }, { "$ref": "#/$defs/UpdateSpaceRequest" },
     { "$ref": "#/$defs/Project" }, { "$ref": "#/$defs/ProjectsResponse" }, { "$ref": "#/$defs/UpdateProjectRequest" },
+    { "$ref": "#/$defs/KeptFolder" }, { "$ref": "#/$defs/KeepRequest" }, { "$ref": "#/$defs/KeepResponse" },
+    { "$ref": "#/$defs/KeepProjectRequest" }, { "$ref": "#/$defs/KeepAnswer" },
     { "$ref": "#/$defs/BlobsMissingRequest" }, { "$ref": "#/$defs/BlobsMissingResponse" }, { "$ref": "#/$defs/BlobPutResponse" },
     { "$ref": "#/$defs/BlobBatchManifest" }, { "$ref": "#/$defs/BlobBatchResponse" },
     { "$ref": "#/$defs/IndexPage" }, { "$ref": "#/$defs/EntriesPage" }, { "$ref": "#/$defs/LocksResponse" },
@@ -92,10 +94,63 @@
       ],
       "unevaluatedProperties": false
     },
-    "ProjectsResponse": { "type": "object", "required": ["projects"], "properties": { "projects": { "type": "array", "items": { "$ref": "#/$defs/Project" } } }, "unevaluatedProperties": false },
+    "ProjectsResponse": { "type": "object", "required": ["projects"], "properties": { "projects": { "type": "array", "items": { "$ref": "#/$defs/Project" } }, "kept": { "type": "array", "items": { "$ref": "#/$defs/KeptFolder" }, "description": "the closed folders (keep-here.md §5); nothing at or below one is in projects" } }, "unevaluatedProperties": false },
     "UpdateProjectRequest": {
       "type": "object",
       "properties": { "name": { "anyOf": [ { "$ref": "common.json#/$defs/DisplayName" }, { "type": "null" } ], "description": "null: the folder's name again" } },
+      "unevaluatedProperties": false
+    },
+
+    "KeptFolder": {
+      "description": "a folder that the router has closed since one computer keeps it (keep-here.md §5)",
+      "type": "object", "required": ["id", "spaceId", "path", "name", "deviceId", "deviceName", "since"],
+      "properties": {
+        "id": { "$ref": "common.json#/$defs/KeptId" },
+        "spaceId": { "$ref": "common.json#/$defs/SpaceId" },
+        "path": { "$ref": "common.json#/$defs/RelPath" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 255, "description": "the last part of path" },
+        "deviceId": { "$ref": "common.json#/$defs/DeviceId" },
+        "deviceName": { "$ref": "common.json#/$defs/DeviceName", "description": "of the computer that keeps it, also after it was removed" },
+        "since": { "$ref": "common.json#/$defs/TimestampMs", "description": "when it was closed" }
+      },
+      "unevaluatedProperties": false
+    },
+    "KeepRequest": {
+      "description": "PUT /v1/ns/{ns}/keep/{id}",
+      "type": "object", "required": ["path", "seenSeq"],
+      "properties": {
+        "path": { "$ref": "common.json#/$defs/RelPath" },
+        "seenSeq": { "$ref": "common.json#/$defs/Seq", "description": "the position of the namespace that this computer has seen" }
+      },
+      "unevaluatedProperties": false
+    },
+    "KeepResponse": {
+      "type": "object", "required": ["rev"],
+      "properties": { "rev": { "$ref": "common.json#/$defs/Seq", "description": "of the list of closed folders with this change in it" } },
+      "unevaluatedProperties": false
+    },
+    "KeepProjectRequest": {
+      "description": "POST /v1/projects/{projectId}/keep, from a page",
+      "type": "object", "required": ["deviceId"],
+      "properties": { "deviceId": { "$ref": "common.json#/$defs/DeviceId", "description": "the computer that is to keep it" } },
+      "unevaluatedProperties": false
+    },
+    "KeepReason": { "enum": ["session", "command", "results", "review"] },
+    "KeepAnswer": {
+      "description": "the computer's own word on the click (keep-here.md §4); also the ack result of folder.keep",
+      "type": "object", "required": ["state"],
+      "properties": {
+        "state": { "enum": ["kept", "stopping", "refused"] },
+        "reason": { "$ref": "#/$defs/KeepReason", "description": "with stopping: why it is not at its end" },
+        "deviceName": { "$ref": "common.json#/$defs/DeviceName", "description": "the device of the reason" },
+        "hubCopy": { "const": true, "description": "the router has something of the folder" },
+        "others": { "const": true, "description": "another device of the owner has the space" }
+      },
+      "allOf": [
+        { "if": { "properties": { "state": { "const": "refused" } }, "required": ["state"] }, "then": { "required": ["reason"] } },
+        { "if": { "properties": { "state": { "const": "kept" } }, "required": ["state"] }, "then": { "properties": { "reason": false } } }
+      ],
+      "dependentRequired": { "deviceName": ["reason"] },
       "unevaluatedProperties": false
     },
 
@@ -559,7 +614,8 @@
         "capabilities": { "type": "array", "uniqueItems": true, "items": { "type": "string", "minLength": 1, "maxLength": 64 }, "description": "of its last hello (stream.md §5), also one that the router does not know; absent from a router that does not tell" },
         "restore": { "$ref": "stream.json#/$defs/RestoreReport", "description": "of its last device.status; absent for a computer that has everything" },
         "asleep": { "const": true, "description": "its last word was that it sleeps, also when its connection has ended since; absent after a shutdown" },
-        "fileSync": { "$ref": "#/$defs/DeviceSync", "description": "absent for a device that never reported and for a removed one" }
+        "fileSync": { "$ref": "#/$defs/DeviceSync", "description": "absent for a device that never reported and for a removed one" },
+        "keptHere": { "type": "integer", "minimum": 1, "description": "folders that this computer keeps and the router never had; absent for none" }
       },
       "unevaluatedProperties": false
     },

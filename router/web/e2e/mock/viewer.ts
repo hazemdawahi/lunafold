@@ -2,6 +2,7 @@ import type { IncomingMessage } from "node:http";
 import type { Duplex } from "node:stream";
 import { WebSocketServer, type WebSocket } from "ws";
 import { D, type CanonicalEvent, type DeploymentStatus, type SessionDetail } from "../../src/contract.ts";
+import { keptOf } from "./keep.ts";
 import { projectsOf, stampProject } from "./projects.ts";
 import type { State, WebSessionRec } from "./state.ts";
 import { currentStatus } from "./status.ts";
@@ -178,7 +179,7 @@ export class Viewers {
       const namespace = topic.slice("files:".length);
       return this.send(conn, { type: "files.changed", namespace, seq: st.ns.get(namespace)?.seq ?? 0 });
     }
-    for (const { spaceId } of st.spaces) this.send(conn, { type: "projects.changed", spaceId, projects: projectsOf(st, spaceId) });
+    for (const { spaceId } of st.spaces) this.send(conn, { type: "projects.changed", spaceId, projects: projectsOf(st, spaceId), kept: keptOf(st, spaceId) });
     const list = [...(st.status.agentSessions ? st.sessions.values() : [])].filter((s) => !s.archived).sort((a, b) => b.lastActivityAt - a.lastActivityAt);
     for (let i = 0; i < Math.max(list.length, 1); i += D.sessionsChangedPageMax) {
       const done = i + D.sessionsChangedPageMax >= list.length;
@@ -217,7 +218,7 @@ export class Viewers {
 
   /** All projects of a space, whenever one of them changed (stream.md §6). */
   projectsChanged(spaceId: string): void {
-    this.topic("sessions", { type: "projects.changed", spaceId, projects: projectsOf(this.state(), spaceId) });
+    this.topic("sessions", { type: "projects.changed", spaceId, projects: projectsOf(this.state(), spaceId), kept: keptOf(this.state(), spaceId) });
   }
 
   sessionsRemoved(ids: string[]): void {

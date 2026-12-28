@@ -23,7 +23,7 @@ The harness builds `lunafold` (`go build -tags lunafold_wire ./cmd/lunafold`; no
 
 | Variable | Default | Effect |
 |---|---|---|
-| `LUNAFOLD_E2E_PORT_BASE` | 18900 | Ports base+0 to base+29: router 0, router inspector 1, provider 2, push service 3, the stand-in for AWS 4, the stand-in for npm's registry 5, the slow line 6; the unit test provider 20, a spare router 21/22 |
+| `LUNAFOLD_E2E_PORT_BASE` | 18900 | Ports base+0 to base+29: router 0, router inspector 1, provider 2, push service 3, the stand-in for AWS 4, the stand-in for npm's registry 5, the slow line 6, the line that writes down what the devices send 7; the unit test provider 20, a spare router 21/22 |
 | `LUNAFOLD_E2E_STATE_DIR` | `e2e/.state` | Run directories and built binaries. Keep it short: the daemon socket path must fit in 103 bytes on macOS |
 | `LUNAFOLD_E2E_BIN_DIR` | — | Use prebuilt `lunafold` and `fake-acp-agent` instead of building them |
 | `LUNAFOLD_E2E_GO_TAGS` | `lunafold_wire` | Build tags for `lunafold` |
@@ -284,6 +284,20 @@ Each step runs through `step(name, dependsOn, fn)`. A failure names the step and
 
 `chaos/new-computer.test.ts` does the same while the new laptop's daemon is killed twenty times, its line is cut for a minute and the hub starts again. `LUNAFOLD_E2E_MEASURE=1` with `stress/new-computer-speed.test.ts` measures it: 1 GB and 18 sessions at 50 Mbit/s, with the hub's requests and rows.
 
+**A project that stays on one computer** (`test/keep-here.test.ts`, keep-here.md). Without sessions of our own. What the hub got and holds is searched for the words, names and hashes of the project.
+
+| # | Step | Depends on |
+|---|---|---|
+| 1 | A project is kept with the command before the daemon starts for the first time, as setup does it. It gets files, commits, conversations of Claude and Codex, a plan, a task list, memory, a value and a port, and a second project gets the same. The hub has every word of the second one and none of the first | keep-here.md §1, §2, §9 |
+| 2 | It gets another name while the daemon is off: still nothing. "Sync again": the hub has all of it | keep-here.md §3, §7 |
+| 3 | Two computers and a server have a project, and one computer keeps it. No file changes on a disk or at the hub, and nobody sends what is written then | keep-here.md §4 to §6 |
+| 4 | "Sync again" an hour later with edits on both sides, with one copy cleared away, on the other computer, with the other computer off, and with a server that was off for two days. Every file is there, and only what a person deleted is gone | keep-here.md §7; D-1041 |
+| 5 | A folder without git: its mark is a folder that git leaves out of a repository made there later | keep-here.md §3 |
+| 6 | A computer that was off when it happened, and two projects of one name on two computers | keep-here.md §6 |
+| 7 | A computer that is removed, or where Lunafold is taken away, also with `--purge`, keeps it when it joins again | keep-here.md §3 |
+
+`chaos/keep-here.test.ts` does the two clicks while the hub, a computer or the server's runner is killed.
+
 ## Needs from components
 
 Each need has an owner and a test that shows it. N1–N5 are what the scenario gate checks (`lunafold version --json`).
@@ -353,6 +367,8 @@ Test: CLI test for both cases. The harness side is `test/unit/binaries.test.ts`.
 
 uv needs no variable: `e2e/src/uv-stand-in.ts` lies where a computer keeps the uv that Lunafold brought, so none is fetched.
 `e2e/test/new-computer-ready.test.ts` uses all of them.
+
+**What a hub got and holds.** With `recorded` in `StackOptions` every device talks to the hub through a line that writes down each request and message (`Wire` in `e2e/src/markers.ts`). `find` looks for words in that, in every table, blob and checkpoint of the hub and in its logs, also inside of what git packs. With `clock` the hub can go on hours or days later (`router.later`): its clock alone moves, and its alarms with it. `e2e/test/keep-here.test.ts` uses both.
 
 **N6 (app-runtime, not blocking E2E): release wiring.** Release binaries need A1/A2 wired. Remove `cmd/lunafold/wire_stub.go` and the `lunafold_wire` tag once they build, or build releases with the tag. The harness passes the tag by default (`LUNAFOLD_E2E_GO_TAGS`).
 

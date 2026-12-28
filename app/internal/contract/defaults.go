@@ -292,6 +292,9 @@ const (
 	ToolFileMaxBytes    = 5242880
 	ToolFileTries       = 5
 
+	// Added by a start beside an open database (DECISIONS.md §119).
+	DatabaseOfCommandHours = 24
+
 	// Added by jobs (DECISIONS.md §48).
 	JobMinMs            = 10000
 	JobStopGraceMs      = 10000
@@ -391,6 +394,9 @@ const (
 	SetupLookMs               = 2000
 	SetupLookSessions         = 500
 	SetupLookHeadBytes        = 65536
+	SetupNamesShown           = 4
+	SetupNamesWaitMs          = 1000
+	SetupKeepListMax          = 40
 	SetupSignOutTimeoutMs     = 10000
 	SetupR2PollMs             = 5000
 	SetupR2WaitMs             = 1200000
@@ -627,6 +633,14 @@ const (
 	ProjectsPerSpaceMax   = 1000
 	ProjectListMaxBytes   = 1048576
 	ProjectFormerRootsMax = 5
+	KeepHereFoldersMax    = 200
+	KeepHereWaitMs        = 10000
+	KeepHereAskMs         = 15000
+	KeepHereAgainMs       = 60000
+	KeepHereLookMs        = 1000
+	TrayProjectsMax       = 15
+	TrayProjectsLookMs    = 5000
+	TrayProjectsOrderMs   = 600000
 	ProjectActiveDays     = 30
 	GitFileMaxBytes       = 4096
 	// Added by the setup of a server's GPU (DECISIONS.md §55).
@@ -1197,6 +1211,8 @@ var Defaults = map[string]any{
 	"toolFileMaxBytes":    int64(ToolFileMaxBytes),
 	"toolFileTries":       int64(ToolFileTries),
 
+	"databaseOfCommandHours": int64(DatabaseOfCommandHours),
+
 	"jobMinMs":            int64(JobMinMs),
 	"jobStopGraceMs":      int64(JobStopGraceMs),
 	"machineJobsStopS":    int64(MachineJobsStopS),
@@ -1295,6 +1311,9 @@ var Defaults = map[string]any{
 	"setupLookMs":               int64(SetupLookMs),
 	"setupLookSessions":         int64(SetupLookSessions),
 	"setupLookHeadBytes":        int64(SetupLookHeadBytes),
+	"setupNamesShown":           int64(SetupNamesShown),
+	"setupNamesWaitMs":          int64(SetupNamesWaitMs),
+	"setupKeepListMax":          int64(SetupKeepListMax),
 	"setupSignOutTimeoutMs":     int64(SetupSignOutTimeoutMs),
 	"setupR2PollMs":             int64(SetupR2PollMs),
 	"setupR2WaitMs":             int64(SetupR2WaitMs),
@@ -1515,6 +1534,14 @@ var Defaults = map[string]any{
 	"projectsPerSpaceMax":      int64(ProjectsPerSpaceMax),
 	"projectListMaxBytes":      int64(ProjectListMaxBytes),
 	"projectFormerRootsMax":    int64(ProjectFormerRootsMax),
+	"keepHereFoldersMax":       int64(KeepHereFoldersMax),
+	"keepHereWaitMs":           int64(KeepHereWaitMs),
+	"keepHereAskMs":            int64(KeepHereAskMs),
+	"keepHereAgainMs":          int64(KeepHereAgainMs),
+	"keepHereLookMs":           int64(KeepHereLookMs),
+	"trayProjectsMax":          int64(TrayProjectsMax),
+	"trayProjectsLookMs":       int64(TrayProjectsLookMs),
+	"trayProjectsOrderMs":      int64(TrayProjectsOrderMs),
 	"projectActiveDays":        int64(ProjectActiveDays),
 	"gitFileMaxBytes":          int64(GitFileMaxBytes),
 	"gpuDriverBranches":        GpuDriverBranches,

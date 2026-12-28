@@ -25,20 +25,26 @@ func (e *engine) deviceID() string {
 // noteConflictCopy remembers that copy is a conflict copy of orig: its put carries conflictOf
 // (state.md §8).
 func (e *engine) noteConflictCopy(copyPath, orig string) {
+	e.noteCopyFrom(copyPath, orig, e.deviceName())
+}
+
+// noteCopyFrom is noteConflictCopy for the version that device wrote.
+func (e *engine) noteCopyFrom(copyPath, orig, device string) {
 	if e.meta.ConflictOf == nil {
 		e.meta.ConflictOf = map[string]contract.ConflictOf{}
 	}
-	e.meta.ConflictOf[copyPath] = contract.ConflictOf{Path: orig, DeviceName: e.deviceName(), At: e.s.id.now().UnixMilli()}
+	e.meta.ConflictOf[copyPath] = contract.ConflictOf{Path: orig, DeviceName: device, At: e.s.id.now().UnixMilli()}
 	e.metaDirty = true
 	e.markDirty(copyPath)
 	e.owe(copyPath)
 }
 
-// noteAside remembers that another device's version has the name orig now, and this one's is copyPath (Syncer.Conflicts).
-func (e *engine) noteAside(orig, copyPath string) {
+// noteAside remembers that another device's version has the name orig now, and this one's is copyPath (Syncer.Conflicts). kept: it is
+// the other way round (placeBeside).
+func (e *engine) noteAside(orig, copyPath string, kept bool) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	e.asides = append(e.asides, contract.FlushConflict{Path: orig, Copy: copyPath})
+	e.asides = append(e.asides, contract.FlushConflict{Path: orig, Copy: copyPath, Kept: kept})
 	e.asides = e.asides[max(0, len(e.asides)-contract.PendingPathsMax):]
 }
 
@@ -108,7 +114,7 @@ func (e *engine) setAside(p string, leaves func(p, cp string) error) (string, er
 	}
 	e.noteConflictCopy(cp, p)
 	e.paid(p)
-	e.noteAside(p, cp)
+	e.noteAside(p, cp, false)
 	if r := e.recs[p]; r != nil && r.observed() {
 		c := *r
 		c.Local, c.LocalName = localStat{}, ""
@@ -285,7 +291,7 @@ func (e *engine) ownVersion(p string) (own, override bool, err error) {
 // with such a file inside, or with an entry the never-synced list or the ignore files exclude. Only
 // the built-in defaults, which match a name at any depth, still hold inside a renamed folder.
 func (e *engine) keptLocal(p, local string, kind fileKind) bool {
-	if e.upRules.decide(p, kind == kindDir).excluded {
+	if e.sideRules(p).decide(p, kind == kindDir).excluded {
 		return true
 	}
 	switch kind {
@@ -317,7 +323,7 @@ func (e *engine) keptInside(dir, local string) bool {
 	}
 	for i, n := range names {
 		p, l := joinPath(dir, nfc(n)), joinPath(local, n)
-		switch d := e.upRules.decide(p, kinds[i] == kindDir); {
+		switch d := e.sideRules(dir).decide(p, kinds[i] == kindDir); {
 		case d.excluded && d.reason == "builtin":
 		case d.excluded:
 			return true

@@ -1,5 +1,5 @@
 import { useMemo } from "react";
-import type { DeploymentStatus, Project, ProjectKind, SessionSummary } from "../contract.ts";
+import type { DeploymentStatus, KeptFolder, Project, ProjectKind, SessionSummary } from "../contract.ts";
 import { projectsApi } from "../api/routes.ts";
 import { baseName } from "../files/paths.ts";
 import { href } from "../ui/addresses.ts";
@@ -14,6 +14,8 @@ import { useStore } from "./store.ts";
 
 /** The hub's list of each linked folder. */
 export type HubProjects = Readonly<Record<string, readonly Project[]>>;
+/** The folders of each linked folder that the hub has closed, since one computer keeps them for itself (contracts/keep-here.md §5). */
+export type HubKept = Readonly<Record<string, readonly KeptFolder[]>>;
 
 export interface ProjectView {
   id: string;
@@ -29,6 +31,10 @@ export interface ProjectView {
   lastActivityAt: number | null;
   /** The servers that have its files; null: the hub names none, and every server holds the whole folder (state/places.ts). */
   servers: readonly string[] | null;
+  /** The computer that keeps it for itself: the hub has closed it, and it is in no list but `useListed`. */
+  keptOn?: string;
+  /** What a computer said of a click that it has not finished yet (`keeping` in state/app.ts), only in `useListed`. */
+  note?: string | undefined;
   /** Its page. */
   href: string;
 }
@@ -121,4 +127,20 @@ export function useProjects(): ProjectView[] {
   const sessions = useStore(app, (s) => s.sessions);
   const fromHub = useStore(app, (s) => s.projects);
   return useMemo(() => projectsOf(spaces ? { spaces } : null, sessions, fromHub), [spaces, sessions, fromHub]);
+}
+
+/** The projects as a list of them shows them: with the closed ones, whose old copy can be read. No session starts there and nothing is put there. */
+export function useListed(): ProjectView[] {
+  const projects = useProjects();
+  const kept = useStore(app, (s) => s.kept);
+  const keeping = useStore(app, (s) => s.keeping);
+  return useMemo(
+    () => [
+      ...projects.map((p) => ({ ...p, note: keeping[`${p.spaceId}:${p.root}`] })),
+      ...Object.values(kept)
+        .flat()
+        .map((k): ProjectView => ({ ...found(k.spaceId, k.path, k.name, k.since), href: href(["files", k.spaceId], { path: k.path }), keptOn: k.deviceName })),
+    ],
+    [projects, kept, keeping],
+  );
 }

@@ -2,6 +2,7 @@ package sync
 
 import (
 	"context"
+	"slices"
 	"sort"
 
 	"github.com/hazemdawahi/lunafold/app/internal/contract"
@@ -164,6 +165,10 @@ func (e *engine) rejectReview(ctx context.Context, p, message string) error {
 		e.markDirty(p)
 		return e.scanAndUpload(ctx, false, nil, stepRescan)
 	}
+	if e.keepAgain(); e.keptPath(p) {
+		e.dropReview(p) // nothing of a kept folder goes up, and its own version is on this disk: "Sync again" asks once more
+		return nil
+	}
 	held := r.Entry
 	base := contract.BaseAbsent()
 	if held != nil {
@@ -285,7 +290,7 @@ func (e *engine) localVersion(p string, st localStat, override bool) (change, er
 // commitExact commits one change as it is, its blobs first, without the conflict copies, retries
 // and adoptions of an upload round: a review decision reaches the router as decided, or fails.
 func (e *engine) commitExact(ctx context.Context, c change) error {
-	batch, err := e.uploadBlobs(ctx, []change{c})
+	batch, err := e.sendBlobs(ctx, []change{c})
 	if err != nil {
 		return err
 	}
@@ -331,6 +336,11 @@ func (e *engine) restoreVersion(ctx context.Context, p string, rec *record, base
 		return e.commitExact(ctx, change{path: p, name: e.localPath(p), op: contract.OpMkdir, kind: contract.EntryDir,
 			st: rec.Local, base: base, phase: phaseMain})
 	}
+	done, err := e.mayName(ctx, []change{{op: contract.OpPut, path: p, kind: rec.Kind}})
+	if err != nil {
+		return err
+	}
+	defer done()
 	cctx, cancel := context.WithTimeout(ctx, opTimeout)
 	defer cancel()
 	res, err := e.s.deps.Storage.Restore(cctx, e.ns, contract.RestoreRequest{IdempotencyKey: contract.NewULID(e.s.id.now()),
@@ -370,9 +380,23 @@ func (e *engine) restoreOwnRule(p string, own ownRule) error {
 // Reviews lists the remote changes of ns waiting for `lunafold review`.
 func (s *Syncer) Reviews(ns string) []ReviewItem {
 	if e := s.engine(ns); e != nil {
-		return e.report().Reviews
+		return e.shownReport(e.report()).Reviews
 	}
 	return nil
+}
+
+// ReviewIn says whether a change at or below path waits for the owner's answer on this computer, also while a click on the folder
+// is on its way: the click waits for the answer.
+func (s *Syncer) ReviewIn(ns, path string) bool {
+	e := s.engine(ns)
+	if e == nil || path == "" {
+		return false
+	}
+	in := e.below(path)
+	e.mu.Lock()
+	wait := e.st.reviews
+	e.mu.Unlock()
+	return slices.ContainsFunc(wait, func(r ReviewItem) bool { return in(r.Path) })
 }
 
 // AcceptReview applies a held change of ns at path.

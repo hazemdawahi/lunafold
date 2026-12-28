@@ -71,6 +71,8 @@ export interface DataRecord {
   /** Where data sets went that were moved away from here, the last ones: a copy that has not followed is still here. */
   to?: RelPath[];
   failed?: Record<DeviceId, Failure>;
+  /** A program on this computer, which asked for a start, has this database open (`opened`). The next version is a whole one again. */
+  open?: DeviceId;
   /** It is deleted only because no other device was known to have a copy: one that turns up brings it back (§4.4). */
   alone?: true;
 }
@@ -123,7 +125,7 @@ export class DataRecords {
   private depth = 0;
 
   constructor(
-    private readonly host: Pick<DataHost, "db" | "now" | "devices" | "projects" | "removed" | "ordinaryFiles" | "ordinaryDeletes" | "entryAt" | "checkReserve">,
+    private readonly host: Pick<DataHost, "closed" | "mayTouch" | "db" | "now" | "devices" | "projects" | "removed" | "ordinaryFiles" | "ordinaryDeletes" | "entryAt" | "checkReserve">,
     private readonly limits: () => LossLimits = () => DEFAULTS,
     /** No other device that has the file or wants it has a straight path to this one. */
     private readonly alone: (deviceId: DeviceId, rec: DataRecord) => boolean = () => false,
@@ -321,6 +323,7 @@ export class DataRecords {
           try {
             const c = takeChange(raw);
             this.open(me, c.spaceId);
+            this.mayChange(c);
             if ((c.op === "put" || c.op === "move") && !(this.picked(me, c.spaceId, c.path) && (c.op === "put" || this.picked(me, c.spaceId, c.from)))) throw new FilesError("forbidden", "this server is not picked for the project");
             return this.tx(() => this.change(me, c));
           } catch (err) {
@@ -607,6 +610,18 @@ export class DataRecords {
     this.tx(() => this.save({ ...rec, failed }));
   }
 
+  /**
+   * A computer asks for a start, and a program there has these databases open, and no other one of the project (`ours`). SQLite writes
+   * into the file, so on a disk that keeps no copy of its own this version is whole nowhere any more. A file of a pack is no data set
+   * here, and is left out.
+   */
+  opened(spaceId: SpaceId, by: DeviceId, paths: RelPath[], ours: (set: DataSet) => boolean): void {
+    for (const { open, ...rec } of [...this.all(spaceId)]) {
+      const is = paths.includes(rec.set.path) && rec.set.kind === "file" && rec.set.deletedAt === undefined;
+      if (is ? open === undefined : open === by && ours(rec.set)) this.tx(() => this.save(is ? { ...rec, open: by } : rec));
+    }
+  }
+
   // -- what a device holds (data-moves.md §3.3) ---------------------------------------------------------
 
   /** `done`: nothing more of this device is to come. */
@@ -639,7 +654,7 @@ export class DataRecords {
         else this.setCopy(this.get(spaceId, rec.set.path)!, deviceId, undefined);
         if (same && !newer && this.isNewest(rec, deviceId)) again(h);
       }
-      for (const h of said.values()) if (!this.holds(me, spaceId, h)) again(h);
+      for (const h of said.values()) if (!this.host.closed(spaceId, h.path) && !this.holds(me, spaceId, h)) again(h);
     });
     if (paths.length > 0) this.rounds.set(round, { since, unknown });
     return { result: { more: !last, ...(paths.length > 0 && { unknown: paths }) }, spaceId, first: false, done: last === true };
@@ -669,7 +684,7 @@ export class DataRecords {
     const mine: (DataHeldVersion & { rec: DataRecord })[] = [];
     for (const rec of this.all(spaceId)) {
       const copy = rec.held[deviceId];
-      if (copy !== undefined && isCopy(copy) && !waits.has(rec.set.path)) mine.push({ path: copy.from ?? rec.set.path, version: copy.v, manifestId: copy.m ?? rec.set.manifestId, rec });
+      if (copy !== undefined && isCopy(copy) && !waits.has(rec.set.path) && ![rec.set.path, copy.from ?? rec.set.path].some((p) => this.host.closed(spaceId, p))) mine.push({ path: copy.from ?? rec.set.path, version: copy.v, manifestId: copy.m ?? rec.set.manifestId, rec });
     }
     return mine;
   }
@@ -775,6 +790,15 @@ export class DataRecords {
   private stands({ spaceId, path, change }: Held): boolean {
     const set = this.get(spaceId, path)?.set;
     return set !== undefined && set.deletedAt === undefined && set.version === change.base;
+  }
+
+  /** A folder that is kept on one computer takes no change (keep-here.md §5). */
+  private mayChange(c: DataChange): void {
+    for (const path of c.op === "move" ? [c.path, c.from] : [c.path]) this.host.mayTouch(c.spaceId, path);
+  }
+
+  mayConfirm(id: string): void {
+    for (const h of this.pending(id)) this.mayChange(h.change);
   }
 
   confirmHeld(id: string): GuardConfirmation {
@@ -956,6 +980,7 @@ export class DataRecords {
   forget({ spaceId, path }: DataPlace): void {
     const recs = [...this.all(spaceId)].filter((r) => r.set.deletedAt === undefined && isIn(r.set.path, path));
     if (recs.length === 0) throw noSuch();
+    for (const r of recs) this.host.mayTouch(spaceId, r.set.path);
     if (recs.some((r) => this.others(r, "") > 0)) throw new FilesError("conflict", "a device still has it");
     if (recs.some((r) => this.lastOn(r) === null)) throw noSuch();
     this.tx(() => {

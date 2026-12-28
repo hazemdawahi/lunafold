@@ -75,6 +75,8 @@ type Project struct {
 // ProjectsResponse is GET /v1/projects.
 type ProjectsResponse struct {
 	Projects []Project `json:"projects"`
+	// Kept are the closed folders; nothing at or below one is in Projects (keep-here.md §5).
+	Kept []KeptFolder `json:"kept,omitempty"`
 }
 
 // UpdateProjectRequest is PATCH /v1/projects/{projectId}; a null name gives the folder's name back.
@@ -444,6 +446,8 @@ type Device struct {
 	Asleep bool `json:"asleep,omitempty"`
 	// FileSync is how far it is behind and why; nil for a device that never reported and for a removed one.
 	FileSync *DeviceSync `json:"fileSync,omitempty"`
+	// KeptHere is how many folders this computer keeps that the router never had (keep-here.md §5).
+	KeptHere *int `json:"keptHere,omitempty"`
 }
 
 // DeviceSyncState is DeviceSync.State. A reader takes one that it does not know as DeviceUnknown.

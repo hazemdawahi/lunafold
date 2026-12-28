@@ -10,7 +10,7 @@ export interface Terminal {
   output: NodeJS.WriteStream;
 }
 
-const KEYS: Record<string, Key> = { "\r": "enter", "\n": "enter", f: "f", F: "f" };
+const KEYS: Record<string, Key> = { "\r": "enter", "\n": "enter", f: "f", F: "f", k: "k", K: "k" };
 const CTRL_C = "\u0003";
 const CTRL_Z = "\u001a";
 /** The two pieces of a cut escape sequence come closer together than this; Escape alone is a key of its own. */

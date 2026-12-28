@@ -292,6 +292,11 @@ time of the folders that hold one, of the projects' own folders and of the folde
 `.git` that the router does not list yet counts as a project. It reads nothing else, and asks the router nothing. A folder
 whose time changed is looked through for a new environment file only when it lists one by name.
 
+A project that is kept on one computer (keep-here.md §1) is none of them, on any side: its files are not sent, not asked for,
+not written and not named in a request. Their values stay on the list that is kept out of chats (§6.7), since a
+session elsewhere could still show one. The daemon asks nothing before the `welcome` of its connection has brought the list
+of closed folders.
+
 - A file goes out when it has stood unchanged for `valuesLookIntervalMs`, by its own time, or since it was first seen when
   that time is ahead of the clock, and it is not empty: a program that writes one empties it first. When it was replaced
   while it was read, it waits for the next look. A file that was written anew with the same text is no reason to look.

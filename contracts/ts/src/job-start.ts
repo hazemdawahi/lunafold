@@ -1,5 +1,5 @@
 // The start of a command on another device of the owner (contracts/jobs.md §13, contracts/schema/job-start.json).
-import type { RelPathOrRoot, Seq, SpaceId, TimestampMs } from "./index.ts";
+import type { RelPath, RelPathOrRoot, Seq, SpaceId, TimestampMs } from "./index.ts";
 import type { JobId, JobNote, JobWait } from "./jobs.ts";
 
 /** The author that git uses in the folder on the computer that asks. One that breaks the rules is left out and refuses nothing. */
@@ -24,6 +24,8 @@ export interface JobStartRequest {
   withoutEnv?: true;
   /** Only for a server. */
   git?: JobGitAuthor;
+  /** `FlushResponse.bigDatabases`: for the router alone, which does not have the start wait for them (data-moves.md §8.1). */
+  databases?: RelPath[];
 }
 
 /** Why the device refused (jobs.md §13.2). */

@@ -8,7 +8,7 @@ import { backoffDelay } from "../lib/backoff.ts";
 import { serverClock } from "../lib/clock.ts";
 import { noteOwnAgents } from "./agents.ts";
 import { withoutAnswered } from "./onWay.ts";
-import type { HubProjects } from "./projects.ts";
+import type { HubKept, HubProjects } from "./projects.ts";
 import type { Above, Remembered } from "./remember.ts";
 import { applySessionsChanged, mergeSessionsPage, requestNeedsOwner, SessionsSnapshot, type SessionMap } from "./sessions.ts";
 import { hubWaits, LEAVING_KEY, noteBack, noteLeaving, tellHub } from "./signOut.ts";
@@ -70,6 +70,10 @@ export interface AppState {
   rests: string | null;
   /** The projects of each linked folder (state/projects.ts). */
   projects: HubProjects;
+  /** The closed folders of each: a computer keeps them for itself (contracts/keep-here.md §5). */
+  kept: HubKept;
+  /** What a computer said when it had not finished a click, by `<space>:<folder>`: the project's row says it until the hub has closed the folder. */
+  keeping: Readonly<Record<string, string>>;
   /** The live connection has sent the sessions: a linked folder whose list is not here by then has none (ui/projects/known.ts). */
   projectsCame: boolean;
   /** The New session sheet, which the shell shows over any screen; null while it is closed. */
@@ -133,6 +137,8 @@ export const app = createStore<AppState>({
   unreached: false,
   rests: null,
   projects: {},
+  kept: {},
+  keeping: {},
   projectsCame: false,
   newSession: null,
   requests: [],
@@ -273,7 +279,7 @@ export function showLastLook(last: Remembered): void {
   heardAt = last.savedAt;
   noteOwnAgents(last.status.devices, last.status.settings?.agents);
   // A copy from before the hub's sessions were turned off still has some.
-  app.set({ status: last.status, sessions: app.get().ourSessions ? last.sessions : {}, sessionsLoaded: true, projects: last.projects, lastNeeds: last.needs, lastJobs: last.jobs, lastAbove: last.above, heardAt, stale: true });
+  app.set({ status: last.status, sessions: app.get().ourSessions ? last.sessions : {}, sessionsLoaded: true, projects: last.projects, kept: last.kept, lastNeeds: last.needs, lastJobs: last.jobs, lastAbove: last.above, heardAt, stale: true });
 }
 
 /** One part of the hub's answer is here; with all three the page is fresh. */
@@ -303,7 +309,7 @@ function statusCame(status: DeploymentStatus): void {
       status,
       ourSessions,
       lastJobs: 0,
-      ...(other ? { sessions: withoutCopied(s.sessions), projects: {} } : {}),
+      ...(other ? { sessions: withoutCopied(s.sessions), projects: {}, kept: {} } : {}),
       // Without sessions of our own none are on their way: the status is all that a screen of machines waits for.
       ...(ourSessions ? {} : { sessionsLoaded: true, ...settled(s, "sessions") }),
       ...(turned ? { sessions: {}, sessionsLoaded: !ourSessions, requests: [], openRequest: null, newSession: null } : {}),
@@ -336,7 +342,12 @@ export function onViewerMessage(msg: RouterToViewerMsg | DataViewChangedMsg): vo
   switch (msg.type) {
     case "projects.changed":
       // The whole list of one space, ahead of its sessions (D-386).
-      if (Array.isArray(msg.projects)) app.set((s) => ({ projects: { ...s.projects, [msg.spaceId]: msg.projects } }));
+      if (Array.isArray(msg.projects))
+        app.set((s) => {
+          const keeping = { ...s.keeping };
+          for (const k of msg.kept ?? []) delete keeping[`${k.spaceId}:${k.path}`];
+          return { projects: { ...s.projects, [msg.spaceId]: msg.projects }, kept: { ...s.kept, [msg.spaceId]: msg.kept ?? [] }, keeping };
+        });
       return;
     case "sessions.changed":
       // Without sessions of our own this message only says that the list of projects is whole (stream.md §6).
@@ -450,6 +461,8 @@ export function signedOut(): void {
     lastAbove: null,
     heardAt: null,
     projects: {},
+    kept: {},
+    keeping: {},
     projectsCame: false,
     newSession: null,
     requests: [],

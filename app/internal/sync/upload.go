@@ -655,7 +655,7 @@ func (e *engine) commitBatch(ctx context.Context, batch []change, guard bool, ki
 			return err
 		}
 		var err error
-		if batch, err = e.uploadBlobs(ctx, batch); err != nil {
+		if batch, err = e.sendBlobs(ctx, batch); err != nil {
 			if rest := e.withoutBig(batch, err); len(rest) < len(batch) {
 				batch = rest
 				continue
@@ -726,6 +726,7 @@ func (e *engine) withoutStuck(batch []change, err error) []change {
 // devices lack, and git may have packed into it what it deleted (D-424).
 func (e *engine) stillIncluded(batch []change) []change {
 	e.upRules.reset()
+	batch = e.leaveKept(batch)
 	waits := map[string]bool{}
 	for p := range e.inUse {
 		if g, inner, _ := gitDirOf(p); strings.Contains("/"+inner, "/objects/") { // a submodule has its own
@@ -762,6 +763,11 @@ func (e *engine) staysNow(c change) bool {
 
 func (e *engine) commit(ctx context.Context, batch []change, guard bool) (contract.CommitResult, error) {
 	e.nameWriters(batch)
+	done, err := e.mayName(ctx, batch)
+	if err != nil {
+		return contract.CommitResult{}, err
+	}
+	defer done()
 	changes := make([]contract.Change, len(batch))
 	for i, c := range batch {
 		changes[i] = c.contract()
@@ -898,6 +904,8 @@ func (e *engine) committed(batch []change, res contract.CommitResult) {
 			}
 		}
 		delete(e.meta.ConflictOf, c.path)
+		delete(e.meta.HalfDBs, e.dbFor(c.path)) // the router has the one here
+		delete(e.meta.BesideDBs, e.dbFor(c.path))
 		delete(e.refused, c.path)
 		delete(e.urgentLater, c.path) // what it waited for is over
 		if isRuleFile(c.path) {
@@ -922,6 +930,9 @@ func (e *engine) committed(batch []change, res contract.CommitResult) {
 
 // commitFailed handles a commit error that names paths and returns the changes to send again.
 func (e *engine) commitFailed(ctx context.Context, batch []change, err error, kind stepKind) ([]change, error) {
+	if errors.Is(err, errKeptNow) {
+		return e.stillIncluded(batch), nil
+	}
 	d := errDetails(err)
 	p := detailString(d, "path")
 	idx := func(p string) int {
@@ -1220,7 +1231,7 @@ func (e *engine) adoptEntry(c change, en *contract.Entry) {
 // (commitFailed); those below p, and what is below them, stay as they are.
 func (e *engine) restoreTree(p string, again map[string]bool) {
 	for q, r := range e.recs {
-		if !isUnder(q, p) || !r.observed() || sentAgain(q, p, again) {
+		if !isUnder(q, p) || !r.observed() || sentAgain(q, p, again) || e.keptPath(q) {
 			continue
 		}
 		if st, err := e.lstatPath(q); err == nil && st.Kind != kindNone {
@@ -1322,6 +1333,7 @@ func (e *engine) keptBelow(p string) (newer, unsynced []string) {
 			group[q] = true
 		}
 	}
+	maps.DeleteFunc(group, func(q string, _ bool) bool { return e.keptPath(q) })
 	for q, off := range group {
 		if off {
 			unsynced = append(unsynced, q)

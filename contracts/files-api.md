@@ -59,6 +59,8 @@ config.md §9 names. WebDAV (`/dav/…`) is in webdav.md.
 | `POST /v1/ns/{ns}/purge`, `DELETE /v1/sessions/{id}?purge=1` | web (step-up; never admin) | 8.9 |
 | `GET /v1/spaces`, `POST /v1/spaces`, `PATCH /v1/spaces/{spaceId}` | GET owner, device; else owner | 6 |
 | `GET /v1/projects`, `PATCH /v1/projects/{projectId}` | GET owner, device; PATCH owner | 6.1 |
+| `PUT /v1/ns/{ns}/keep/{id}`, `DELETE /v1/ns/{ns}/keep/{id}` | laptop | 6.2 |
+| `POST /v1/projects/{projectId}/keep` | web | 6.2 |
 | `GET /v1/ns/{ns}/index` | device | 7.1 |
 | `GET /v1/ns/{ns}/entries`, `GET /v1/ns/{ns}/entry` | device, web | 7.2, 7.3 |
 | `POST /v1/ns/{ns}/commit` | device, web (space namespaces only) | 8.1 |
@@ -195,7 +197,7 @@ that the route always answers with is no answer either.
 | `not_found` | 404 | no | unknown namespace, path, id, route | `{path?}` |
 | `session_not_found` | 404 | no | unknown session (also agent `-32002` after retries) | `{sessionId}` |
 | `method_not_allowed` | 405 | no | | `{allow: [string]}` |
-| `conflict` | 409 | no | CAS base mismatch, or a file/dir kind clash | `{conflicts: [{path, expected: Base, current: Entry\|null, authorityDeviceId?}]}`; `authorityDeviceId` for a device's change inside `.git`, objects apart: the repository's git authority (state.md §12), or the device that asks when the repository has none |
+| `conflict` | 409 | no | CAS base mismatch, or a file/dir kind clash | `{conflicts: [{path, expected: Base, current: Entry\|null, authorityDeviceId?}]}`; `authorityDeviceId` for a device's change inside `.git`, objects apart: the repository's git authority (state.md §12), or the device that asks when the repository has none. For `PUT /v1/ns/{ns}/keep/{id}` `{headSeq}` (§6.2) |
 | `stale_epoch` | 409 | no | fencing (modes.md §5.3) | `{sessionId, currentEpoch, holderDeviceId}` |
 | `lease_held` | 409 | yes | another device holds the lease, or may still run the session (modes.md §5.6), or another agent has the conversation (handoff.md §13) | `{holderDeviceId, holderKind, agent?, sessionId?, why?}`: `agent` and `sessionId` name that agent and the session that goes on; `why` is `running` or `behind` (stream.md §5, `lease.request`) |
 | `mode_forbids` | 409 | no | only from a router older than D-451: the mode does not allow it | `{mode}` |
@@ -209,7 +211,7 @@ that the route always answers with is no answer either.
 | `already_exists` | 409 | no | target exists (space `davName`, MKCOL), or another device has this name (§12) | `{path?}`; `{name}`: the name that is taken |
 | `already_bootstrapped` | 409 | no | `POST /v1/bootstrap` after success | — |
 | `already_resolved` | 409 | no | permission/elicitation/guard, or a new server's word, already answered | `{resolvedBy?}`; for a permission or an elicitation `{same: bool}`, whether the answer that counted is the one of this request (§10.8) |
-| `invalid_state` | 409 | no | action not allowed in the current state | `{state}`; with `too_many` also `{limit}` (§12) |
+| `invalid_state` | 409 | no | action not allowed in the current state | `{state}`; with `too_many` also `{limit}` (§12); for a folder that cannot be closed also `deviceName` (§6.2) |
 | `open_in_terminal` | 409 | no | session attached to an unwrapped (or non-injecting) terminal | `{deviceId}` |
 | `folder_moved` | 409 | no | the session's folder was renamed or moved, so its agent would start in an empty folder (state.md §17.4) | `{projectId, from, to}`: the session's project, and the former and present root of the folder that moved, which is the project's or that of a folder in it |
 | `queue_full` | 409 | no | `promptQueueMax` reached | `{limit}` |
@@ -239,7 +241,7 @@ that the route always answers with is no answer either.
 | `never_synced_path` | 422 | no | state.md §10.3 | `{path, pattern}` |
 | `invalid_agent_path` | 422 | no | outside the agent layout (state.md §13.2) | `{path}` |
 | `start_key_refused` | 422 | no | the start key may do more than start and stop its server, or that server is not there; nothing is stored (power.md §8.4) | PowerError |
-| `locked` | 423 | yes | an enforced lock covers the path | `{path, lock: Lock}` |
+| `locked` | 423 | yes; no with `lock.kept` | an enforced lock covers the path. With `lock.kept` the folder stays on one computer (keep-here.md §5): the same request finds the same until its owner syncs it again | `{path, lock: Lock}` |
 | `rate_limited` | 429 | yes | auth.md §10, stream.md §8.8, `locksPerPrincipalMax` | `{retryAfterMs}` |
 | `upload_budget_exceeded` | 429 | no | daily upload budget of the principal used up (§3.3) | `{limitName, limit, resetAt}` |
 | `internal` | 500 | yes | unexpected router error | `{ref}` |
@@ -389,8 +391,9 @@ agent-state `unsafe_path` carries `details.path`, the device path in tokenized f
   it on any other day: `DELETE` of `/v1/devices/{id}`, `/v1/web-sessions/{id}`, `/v1/passkeys/{id}`,
   `/v1/app-passwords/{id}`, `/v1/owner-yes` and `/v1/values/yes/{id}`; `POST` to `/v1/auth/logout`, `/v1/bootstrap`,
   `/v1/machine/stop`, `/v1/machines/{id}/stop`, `/v1/sessions/{id}/cancel` and
-  `/v1/devices/{deviceId}/jobs/{jobId}/stop`; and `POST` to `/v1/auth/login/options` and `/v1/auth/login/verify` with a web
-  session, whose unlock they are. Without one these two answer this error like every other write.
+  `/v1/devices/{deviceId}/jobs/{jobId}/stop`; `PUT /v1/ns/{ns}/keep/{id}` and `POST /v1/projects/{projectId}/keep`, which
+  close a folder (§6.2); and `POST` to `/v1/auth/login/options` and `/v1/auth/login/verify` with a web session, whose unlock
+  they are. Without one these two answer this error like every other write.
 - **Past Cloudflare's own limit** nothing goes on, reading neither. Cloudflare starts no object of the account until 00:00
   UTC (developers.cloudflare.com/durable-objects/platform/pricing), and every route answers this error. The Worker makes
   it from Cloudflare's words, among them `Exceeded allowed rows read or written in Durable Objects free tier.`, which is
@@ -496,7 +499,7 @@ string|null, "state": "present"|"missing", "lastActivityAt": int|null }`.
 
 | Route | Request | Response |
 |---|---|---|
-| `GET /v1/projects?spaceId=` | — | `{ "projects": [Project] }`: the list of state.md §17.5, of one space or of all, ordered by space and root, in one answer; an unknown `spaceId` gives an empty list |
+| `GET /v1/projects?spaceId=` | — | `{ "projects": [Project], "kept"?: [KeptFolder] }`: the list of state.md §17.5, of one space or of all, ordered by space and root, in one answer; an unknown `spaceId` gives an empty list. `kept`: the closed folders (§6.2), in the same order |
 | `PATCH /v1/projects/{projectId}` | `{ "name"?: string (1–64) \| null }` | `200 Project`; `null` gives the folder's name back; `404 not_found` for an id that is not in the list |
 
 To start a session in a project, `POST /v1/sessions` (§10.3) takes its `spaceId` and its `root` as `cwd`.
@@ -506,7 +509,38 @@ per project with its name, its folder and when it was last used, the newest firs
 the projects inside it. A project whose folder is gone says so, and the linked folder itself is there when a session was
 started in it. Projects with nothing in the last `projectActiveDays` are one line with their number, unless `--all`, or
 when that is all of them, as in a folder that was just linked. A router from before projects answers `404`: the command
-then says that the hub needs an update. `--json` prints the `ProjectsResponse`.
+then says that the hub needs an update. `--json` prints the `ProjectsResponse`. Each line also says where the project is
+(keep-here.md §8), and the projects that this computer keeps are there too: those come from the daemon (config.md §3), and
+`--json` leaves out the ones that the router never had. `--keep-here <name or path>` and `--sync-again <name or path>` are the
+two clicks of keep-here.md §4 and §7; the second asks its question on a terminal and changes nothing without one.
+
+### 6.2 Keep on one computer
+
+What it means is in keep-here.md. `KeptFolder` = `{ "id": "kep_…", "spaceId": "spc_…", "path": string, "name": string, "deviceId":
+"dev_…", "deviceName": string, "since": int }`: a folder that the router has closed for the computer `deviceId`.
+
+| Route | Request | Response |
+|---|---|---|
+| `PUT /v1/ns/{ns}/keep/{id}` | `KeepRequest` `{ "path": string, "seenSeq": int }` | `200 KeepResponse` `{ "rev": int }`: the folder is closed. The same when it, or a folder around it, was closed already, and then the row that is there stays |
+| `DELETE /v1/ns/{ns}/keep/{id}` | — | `200 KeepResponse`: the folder is open, also when there was no such row |
+| `POST /v1/projects/{projectId}/keep` | `KeepProjectRequest` `{ "deviceId": "dev_…" }` | `200 KeepAnswer` |
+
+- `rev` is the one of the list that every device gets with this change (stream.md §5, `folder.kept`).
+- **`PUT`** takes a computer's token only, for the namespace of a space. Checked in this order: the shape, `422
+  invalid_request {field}` (`path` for the linked folder itself or a path that breaks state.md §5; `id` with `reason: "taken"`
+  when another folder has this id); `413 too_large {limitName: "keepHereFoldersMax", limit}` when so many folders are
+  closed; `409 conflict {headSeq}` when something at or below the path is newer than `seenSeq`; `409 invalid_state {state:
+  "session"|"command"|"results", deviceName}` (keep-here.md §5). `deviceName` of a row follows a new name of its computer.
+- **`DELETE`** takes the token of any computer of the owner.
+- **`POST`** is for a page. The router asks that computer with `folder.keep` and waits at most `keepHereAskMs`. `404 not_found` for
+  a project that is not in the list or a device that is not there; `422 invalid_request {field}` for the linked folder itself
+  (`projectId`) and for a server (`deviceId`), and without details when the folder is only a part of a repository on that
+  computer (keep-here.md §1); `501 not_supported {capability: "keep_here"}` for a computer without it; `503 unavailable` when it
+  is not connected or does not answer in time. No step-up: it only stops something, and the computer can take it back.
+- **`KeepAnswer`** = `{ "state": "kept"|"stopping"|"refused", "reason"?: "session"|"command"|"results"|"review", "deviceName"?: string,
+  "hubCopy"?: true, "others"?: true }`, the computer's own word. `reason` stands with `refused`, and with `stopping` when that
+  is why it is not at its end; `deviceName` is the device of the reason. `hubCopy`: the router has something of the
+  folder. `others`: another device of the owner has the space. Any other no of the computer is such an answer, never an error.
 
 ## 7. Index and entries
 
@@ -977,7 +1011,8 @@ Worker answers `303` to `/#/share?error=no_service_worker` without reading the b
 "presence": "online"|"sleeping"|"offline", "appVersion": string|null, "os": string|null, "arch": string|null,
 "agents": [AgentAuthStatus], "claudeCodeVersion": string|null, "revokedAt": int|null, "sealKey"?: string, "hardware"?:
 Hardware, "diskFreeBytes"?: int, "gpu"?: GpuReport, "addedBy"?: deviceId, "addedVia"?: "ssh"|"line", "capabilities"?: [string], "restore"?:
-RestoreReport, "asleep"?: true, "fileSync"?: DeviceSync }`; `sealKey` is the public half of the
+RestoreReport, "asleep"?: true, "fileSync"?: DeviceSync, "keptHere"?: int }`; `keptHere` is the number of folders that this computer
+keeps and the router never had (stream.md §7.6), absent for none; `sealKey` is the public half of the
 device's seal key (values.md §3, §10.1), absent for one that has none. `addedVia` is how a new server came in (auth.md
 §3.1), and `addedBy` the computer that let it in over SSH, also after that computer was removed; one that joins again is
 there with its new id (auth.md §4.7). A server that came by a line has no computer that reaches it: its sign-in opens on
@@ -1127,11 +1162,12 @@ checks in this order and asks the target once, for at most `runAskMs`:
 | What | Error |
 |---|---|
 | the day is used up | `503 platform_quota_exceeded`, as every request that writes (§3.3) |
-| the shape and the lengths. A `git` that breaks its rule is left out | `422 invalid_request {field}` |
+| the shape and the lengths. A `git` that breaks its rule is left out, and so is a name in `databases` that is no path | `422 invalid_request {field}` |
 | the target is the caller | `422 invalid_request {field: "deviceId", reason: "itself"}` |
 | no such device of the owner, or a removed one; the target does not have the space | `404 not_found`; `409 invalid_state {state: "no_space"}` |
 | a server that is off, that stops, or that is not connected | `409 machine_unavailable {deviceId, reason: "off"\|"stopping"\|"offline", since?}` |
 | a computer that sleeps, or that is not connected | `409 machine_unavailable {deviceId, reason: "asleep"\|"offline", since?}` |
+| the folder is at or below one that is kept on one computer (keep-here.md §5) | `423 locked {path, lock}` |
 | the target has no `job_start` | `501 not_supported {capability: "job_start", reason}`: `windows` when the computer's `os` is `windows`, else `update` |
 | no answer in time, the connection ended, or the target answered with an `error` | `503 unavailable` |
 
@@ -1384,6 +1420,8 @@ Error bodies are `common.json` `ErrorResponse`; `{}` bodies are `common.json` `E
 | `POST /v1/spaces`, `PATCH /v1/spaces/{spaceId}` | `CreateSpaceRequest`, `UpdateSpaceRequest` | `Space` |
 | `GET /v1/projects` | — | `ProjectsResponse` |
 | `PATCH /v1/projects/{projectId}` | `UpdateProjectRequest` | `Project` |
+| `PUT`, `DELETE /v1/ns/{ns}/keep/{id}` | `KeepRequest` | `KeepResponse` |
+| `POST /v1/projects/{projectId}/keep` | `KeepProjectRequest` | `KeepAnswer` |
 | `GET /v1/ns/{ns}/index` | — | `IndexPage` |
 | `GET /v1/ns/{ns}/entries` | — | `EntriesPage` |
 | `GET /v1/ns/{ns}/entry` | — | `state.json` `Entry` |

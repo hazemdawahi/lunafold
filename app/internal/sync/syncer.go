@@ -176,6 +176,7 @@ func (s *Syncer) Start(ctx context.Context, spaces []contract.LocalSpace, profil
 			root = p
 		}
 		e := newEngine(s, sp.SpaceID, root)
+		e.space.Kept = sp.Kept
 		s.engines[sp.SpaceID] = e
 		r := make(chan struct{})
 		ready = append(ready, r)
@@ -349,18 +350,36 @@ func (s *Syncer) RefusedIn(ns, folder string) (path, rule string) {
 		return "", ""
 	}
 	for p, c := range e.skippedChanges() {
-		if slices.Contains(staleRules, c.Rule) && !settingsFile(p) && (isUnder(p, folder) || isUnder(folder, p)) && (path == "" || p < path) {
+		if slices.Contains(staleRules, c.Rule) && !c.Database && !settingsFile(p) && (isUnder(p, folder) || isUnder(folder, p)) && (path == "" || p < path) {
 			path, rule = p, c.Rule
 		}
 	}
 	return path, rule
 }
 
+// InUseIn is contract.SyncerInUse.
+func (s *Syncer) InUseIn(ns, folder string) []string {
+	e := s.engine(ns)
+	if e == nil {
+		return nil
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	var out []string
+	for db := range e.theirDBs {
+		if isUnder(db, folder) {
+			out = append(out, db)
+		}
+	}
+	slices.Sort(out)
+	return out
+}
+
 // Status is the per-namespace state for device.status and the control socket.
 func (s *Syncer) Status() []contract.NamespaceSyncStatus {
 	out := []contract.NamespaceSyncStatus{}
 	for _, e := range s.sortedEngines() {
-		out = append(out, e.status())
+		out = append(out, e.shownStatus(e.status()))
 	}
 	return out
 }

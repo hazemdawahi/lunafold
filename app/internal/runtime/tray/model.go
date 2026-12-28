@@ -24,6 +24,9 @@ type Daemon interface {
 	Status(ctx context.Context) (contract.DaemonStatus, error)
 	Stream(ctx context.Context, path string, fn func(event string, data []byte) error) error
 	SyncControl(ctx context.Context, action string, spaceID *string) error
+	Projects(ctx context.Context) ([]contract.LocalProject, error)
+	KeepProject(ctx context.Context, r contract.LocalProjectRequest) (contract.KeepAnswer, error)
+	SyncAgain(ctx context.Context, r contract.LocalProjectRequest) error
 }
 
 var _ Daemon = (*control.Client)(nil)

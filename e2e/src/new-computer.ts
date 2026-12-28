@@ -20,6 +20,9 @@ export interface Around {
   setupFrom?: string;
 }
 
+/** Every run packs the release first (join-program.ts): two seconds, or a minute on a computer that has too much to do. */
+const PATIENCE_MS = 150_000;
+
 /** One `npx lunafold join` that runs. */
 export class JoinRun {
   readonly process: ManagedProcess;
@@ -43,11 +46,11 @@ export class JoinRun {
       seen.value = this.screen;
       if (shown[n - 1] === undefined && !this.process.running) throw new Error(`join ended before its number ${n}:\n${this.screen}`);
       return shown[n - 1];
-    }, { timeoutMs: 60_000, intervalMs: 50 });
+    }, { timeoutMs: PATIENCE_MS, intervalMs: 50 });
   }
 
   /** Its exit status, once it has ended. */
-  async end(timeoutMs = 90_000): Promise<number | null> {
+  async end(timeoutMs = PATIENCE_MS): Promise<number | null> {
     const exit = await this.process.waitFor(timeoutMs);
     if (exit === null) throw new Error(`join did not end within ${timeoutMs} ms:\n${this.screen}`);
     await this.process.stop();
@@ -93,6 +96,11 @@ export class NewComputer extends Laptop {
   /** `npx lunafold join <args>` in a terminal of this computer. */
   join(...args: string[]): JoinRun {
     return this.setup("join", ...args);
+  }
+
+  /** `npx lunafold uninstall <args>`: Lunafold is taken away from this computer. */
+  leave(...args: string[]): JoinRun {
+    return this.setup("uninstall", ...args);
   }
 
   /** `npx lunafold <args>` there: `join`, or `uninstall`, to whose question it says yes. */

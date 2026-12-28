@@ -18,6 +18,11 @@
     {
       "path": "search-model/train.py",
       "copy": "search-model/train (conflict 2026-12-26 09-12-40 MacBook Air).py"
+    },
+    {
+      "path": "search-model/dev.db",
+      "copy": "search-model/dev (conflict from gpu-box 2026-12-28 091240).db",
+      "kept": true
     }
   ]
 }

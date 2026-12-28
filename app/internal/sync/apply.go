@@ -231,6 +231,9 @@ func (e *engine) relist(ctx context.Context, initial bool) error {
 			delete(e.noSpace, p)
 		}
 	}
+	e.meta.Twins, e.metaDirty = nil, true // the index tells it anew
+	e.noteTwins(items)
+	items = slices.DeleteFunc(slices.Clone(items), e.skip)
 	items = e.takeMarked(items)
 	if initial {
 		e.setLastError(nil) // the router just answered, so an error from before is over
@@ -336,6 +339,7 @@ func (e *engine) entriesOf(ctx context.Context, paths []string) (map[string]*con
 // fetchPaths materializes the current remote version of paths queued in refetch (conflict copies
 // made, deletes the router did not take, rejected guards, lease-lost edits).
 func (e *engine) fetchPaths(ctx context.Context) error {
+	maps.DeleteFunc(e.refetch, func(p string, _ bool) bool { return e.private(p) })
 	paths := slices.Sorted(maps.Keys(e.refetch))
 	entries, err := e.entriesOf(ctx, paths)
 	if err != nil {
@@ -542,8 +546,11 @@ func (e *engine) comes(it applyItem) bool {
 
 // applyItems applies remote changes: the last change per path, in .git phase order.
 func (e *engine) applyItems(ctx context.Context, items []applyItem) error {
-	if items = e.takeMarked(items); len(items) == 0 {
-		return nil
+	e.noteTwins(items)
+	items = slices.DeleteFunc(slices.Clone(items), e.skip)
+	items, err := e.dropStopping(ctx, e.takeMarked(items))
+	if err != nil || len(items) == 0 {
+		return err
 	}
 	e.inHand = items
 	defer func() { e.inHand = nil }()

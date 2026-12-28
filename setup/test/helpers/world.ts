@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import { gzipSync } from "node:zlib";
 import { parseOptions } from "../../src/args.ts";
 import { type Ctx, exitWork, pathsFor, sessionsOn } from "../../src/context.ts";
-import { DEFAULTS, type FirstLook, type FolderSize } from "../../src/contract.ts";
+import { DEFAULTS, type FirstLook, type FolderProjects, type FolderSize } from "../../src/contract.ts";
 import type { ApiError } from "../../src/errors.ts";
 import { dryRunIo } from "../../src/io/dry-run.ts";
 import type { Choice, ExecResult, Io, Key, Prompter, RunningJob, SystemInfo, TextOptions } from "../../src/io/types.ts";
@@ -211,6 +211,11 @@ export class World {
   firstLook: FirstLook | null = null;
   /** The same for `--size`, by folder; a small one where the test names none. */
   folderSizes = new Map<string, FolderSize | null>();
+  /** And for `--projects`, by folder: nothing where the test names none. */
+  projects = new Map<string, FolderProjects | null>();
+  /** What `lunafold projects --keep-here` wrote into the program's list, and why it does not. */
+  keptHere: string[] = [];
+  keepFails: string | Error | null = null;
   /** What was asked of `first-look`. */
   looks: string[] = [];
   /** false: a run over SSH, or Linux without a display. */
@@ -436,6 +441,10 @@ export class World {
           const size = w.folderSizes.get(folder);
           return size === undefined ? { files: 3, folders: 2, bytes: 4_096, over: false } : size;
         },
+        projects: async (_bin, folder) => {
+          w.looks.push(`--projects ${folder}`);
+          return w.projects.get(folder) ?? null;
+        },
         hub: async (bin) => {
           w.looks.push("--hub");
           const host = (w.state().router as { host?: string } | undefined)?.host;
@@ -497,6 +506,14 @@ export class World {
         },
         joinCheck: async () => {
           throw new Error("this world has no join (test/join/world.ts)");
+        },
+        keepHere: async (bin, path) => {
+          if (w.fs.files.get(bin) === undefined) throw new Error("binary missing");
+          // The program looks for the project in the folder that its settings name.
+          const spaces = JSON.parse(w.fs.text(`${HOME}/.lunafold/config.json`) ?? "{}").spaces as { path: string }[] | undefined;
+          if (spaces?.some((s) => path.startsWith(`${s.path}/`)) !== true) throw new Error(`There is no project ${path} in your workspace.`);
+          if (w.keepFails !== null) throw typeof w.keepFails === "string" ? new Error(w.keepFails) : w.keepFails;
+          if (!w.keptHere.includes(path)) w.keptHere.push(path);
         },
         hooksInstall: async () => {
           if (w.hooksFailures > 0) {
@@ -653,6 +670,8 @@ export class World {
       clock: {
         now: () => w.t,
         sleep: async (ms) => {
+          // The names of the projects come sooner than setup stops to wait for them, as on a computer.
+          if (ms === DEFAULTS.setupNamesWaitMs) await new Promise((r) => setImmediate(r));
           w.t += ms;
         },
       },

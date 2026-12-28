@@ -64,7 +64,7 @@ func (d *Daemon) makeFound(clock contract.Clock) {
 		},
 		inside: func(cwd string) bool {
 			for _, s := range d.spaces() {
-				if _, _, ok := agentstate.SpaceOf(map[string]string{s.SpaceID: s.Path}, cwd); ok {
+				if _, rel, ok := agentstate.LinkedOf(map[string]string{s.SpaceID: s.Path}, cwd); ok && !s.Outside(rel) {
 					return true
 				}
 			}

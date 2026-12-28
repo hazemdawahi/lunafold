@@ -1,5 +1,5 @@
-import { freeDayWords } from "../lib/format.ts";
-import { ERROR_CODES, type ErrorBody, type ErrorCode, type JsonObject } from "../contract.ts";
+import { formatTime, freeDayWords } from "../lib/format.ts";
+import { ERROR_CODES, type ErrorBody, type ErrorCode, type JsonObject, type Lock } from "../contract.ts";
 import { removedWords } from "../state/agents.ts";
 import { onFirstScreen, withSessions } from "../state/side.ts";
 
@@ -87,8 +87,11 @@ export function describeError(e: unknown, agent = "This agent"): string {
       return `“${String(d.path ?? "")}” is protected (hooks, settings, git config). Confirm it is you to change it.`;
     case "never_synced_path":
       return `“${String(d.path ?? "")}” never syncs: secrets stay on their machine.`;
-    case "locked":
+    case "locked": {
+      const { kept, holder } = (d.lock ?? {}) as Partial<Lock>;
+      if (kept) return `This project stays on ${holder?.name} only.`;
       return "Another app is using this file.";
+    }
     case "queue_full":
       return `The queue is full (${String(d.limit ?? "")} messages).`;
     case "open_in_terminal":

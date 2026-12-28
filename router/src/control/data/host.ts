@@ -1,6 +1,6 @@
 // Big files in the router (contracts/data-moves.md): what their records need of the rest of it (DataHost), and what the rest
 // calls. No path is logged here.
-import { DEFAULTS, FREE_PLAN_DEFAULTS, dataFolderIn, type DeviceId, type Entry, type RelPathOrRoot, type SpaceId, type TimestampMs } from "../../../../contracts/ts/src/index.ts";
+import { DEFAULTS, FREE_PLAN_DEFAULTS, dataFolderIn, type DeviceId, type Entry, type RelPath, type RelPathOrRoot, type SpaceId, type TimestampMs } from "../../../../contracts/ts/src/index.ts";
 import { FilesError } from "../../../../contracts/ts/src/files-service.ts";
 import { now } from "../../lib/clock.ts";
 import type { App } from "../app.ts";
@@ -102,6 +102,8 @@ export class Data {
         app.hub.toViewers(topic, { type: "data.view_changed", spaceId });
         return true;
       },
+      closed: (spaceId, path) => app.keep.closed(spaceId, path),
+      mayTouch: (spaceId, path) => app.keep.check(spaceId, [{ path, recursive: false }], now()),
       removed: (id) => {
         const d = app.devices.get(id);
         return d === null || d.revokedAt === null ? null : d.name;
@@ -231,7 +233,7 @@ export class Data {
    * The computer `by` asks a device for a command in a folder (jobs.md §13.2): the row of `data_start`, for a server that of a
    * session, and what it deleted itself comes again (§8.1). In the caller's transaction, before the device is asked.
    */
-  startOn(d: StoredDevice, by: DeviceId, spaceId: SpaceId, cwd: RelPathOrRoot, at: TimestampMs, jobId: string): void {
+  startOn(d: StoredDevice, by: DeviceId, spaceId: SpaceId, cwd: RelPathOrRoot, at: TimestampMs, jobId: string, databases: RelPath[] = []): void {
     const place = { spaceId, cwd };
     this.use(place, d, at, jobId);
     const { projectId, root } = this.app.projects.folderOf(place, at);
@@ -246,12 +248,13 @@ export class Data {
       this.app.db.run('DELETE FROM data_start WHERE space = ? AND project = ? AND root = ? AND device = ? AND "by" = ?', spaceId, projectId, root, device, by);
       this.begun = null;
     });
+    const projects = this.projects(spaceId);
     if (d.kind === "machine") {
       this.facts = null;
-      const projects = this.projects(spaceId);
       const undo = this.desk.records.comeAgain(device, spaceId, (set) => projectRoot(projects, set) === root && (set.home !== device || dataFolderIn(root, set)?.is === "inputs"));
       this.needs(["deleted", device, spaceId, root], jobId, undo !== null, undo ?? (() => {}));
     }
+    this.desk.records.opened(spaceId, by, databases, (set) => projectRoot(projects, set) === root);
     // Its next question is a first one: what the last plan said can be from before this start.
     for (const [key, w] of this.waiting) if (w.device === device && w.spaceId === spaceId) this.waiting.delete(key);
     this.changed();

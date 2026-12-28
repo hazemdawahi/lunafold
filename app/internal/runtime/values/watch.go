@@ -34,8 +34,14 @@ type Watch struct {
 	// Logger must take file paths out of the lines at info and above (logsafe.Handler).
 	Logger *slog.Logger
 
-	wake chan struct{}
-	do   chan func(ctx context.Context)
+	// Welcomed says whether the router has said on this connection which folders are kept on another computer (keep-here.md §2):
+	// before that nothing goes out. nil: nobody has to wait.
+	Welcomed func() bool
+
+	// looks is held while a look runs, and by those who wait for its end.
+	looks chan struct{}
+	wake  chan struct{}
+	do    chan func(ctx context.Context)
 	// wait is how long a file has to stand unchanged before it goes out.
 	wait time.Duration
 	// files are the environment files of the projects, roots the projects' folders, by path on this disk.
@@ -55,7 +61,7 @@ type Watch struct {
 
 // NewWatch is a Watch for c, whose fields may still be set until Run.
 func NewWatch(c *Computer, spaces func() []contract.LocalSpace, clock contract.Clock, log *slog.Logger) *Watch {
-	w := &Watch{Computer: c, Spaces: spaces, Clock: clock, Logger: log, wake: make(chan struct{}, 1), do: make(chan func(context.Context)),
+	w := &Watch{Computer: c, Spaces: spaces, Clock: clock, Logger: log, looks: make(chan struct{}, 1), wake: make(chan struct{}, 1), do: make(chan func(context.Context)),
 		wait: lookInterval, said: map[any]bool{}, files: map[string]*watched{}, roots: map[string]*watched{}, folders: map[string]*folder{}}
 	c.ready = w.ready
 	c.readHere()
@@ -158,6 +164,12 @@ func (w *Watch) tick(ctx context.Context) {
 // look sends what the router does not have yet. What failed and may work later is tried again after a pause that doubles
 // each time. It returns what bring does.
 func (w *Watch) look(ctx context.Context) (came []Came, failed error) {
+	w.looks <- struct{}{}
+	defer func() { <-w.looks }()
+	if w.Welcomed != nil && !w.Welcomed() {
+		w.rest = 1 // the next tick asks again
+		return nil, contract.NewError(contract.CodeUnavailable, "your hub does not answer")
+	}
 	again := false // for what did not come
 	projects, err := w.Projects(ctx)
 	if failed = err; err == nil {

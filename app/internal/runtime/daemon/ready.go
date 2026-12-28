@@ -510,7 +510,7 @@ func (r *ready) look(ctx context.Context) {
 	if !ok {
 		return
 	}
-	all, whole := teller.RestoreProjects()
+	all, whole := r.d.syncs(teller)
 	if !whole {
 		return
 	}

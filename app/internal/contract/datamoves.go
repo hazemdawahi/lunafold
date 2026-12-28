@@ -1,6 +1,7 @@
 package contract
 
 import (
+	"io"
 	"path"
 	"slices"
 	"strconv"
@@ -33,6 +34,16 @@ const (
 	DataLeftDatabaseOpen = "database_open" // changes of it are still in a file beside it (DatabasePart)
 	DataLeftUnreadable   = "unreadable"
 )
+
+// DatabaseHeader is how every SQLite database begins (https://www.sqlite.org/fileformat2.html).
+const DatabaseHeader = "SQLite format 3\x00"
+
+// IsDatabase reports whether the file that r reads from its start is a SQLite database. It reads those 16 bytes.
+func IsDatabase(r io.Reader) bool {
+	head := make([]byte, len(DatabaseHeader))
+	_, err := io.ReadFull(r, head)
+	return err == nil && string(head) == DatabaseHeader
+}
 
 // databaseParts are what SQLite adds to the name of a database for the files that are a part of it (https://sqlite.org/tempfiles.html).
 var databaseParts = []string{"-wal", "-journal", "-shm"}

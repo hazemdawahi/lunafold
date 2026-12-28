@@ -275,6 +275,10 @@ func (e *engine) handleLosses(ctx context.Context) error {
 			i++
 			continue
 		}
+		if e.lossKept(l) {
+			e.meta.Losses, e.metaDirty = slices.Delete(e.meta.Losses, i, i+1), true
+			continue
+		}
 		e.copies = nil
 		paths, held, err := e.handleLoss(ctx, *l)
 		if errors.Is(err, errInUse) {
@@ -428,7 +432,7 @@ func (e *engine) handleLoss(ctx context.Context, l loss) (paths, held []string, 
 			// Made for this loss by a process that was killed before it saved that.
 			e.noteConflictCopy(c.path, orig)
 			e.copies = append(e.copies, c.path)
-			e.noteAside(orig, c.path)
+			e.noteAside(orig, c.path, false)
 			if e.missing(orig) { // and before the router's version was back
 				e.fetchAgain(orig)
 			}
@@ -495,7 +499,7 @@ func (e *engine) handleLoss(ctx context.Context, l loss) (paths, held []string, 
 func (e *engine) knownRules(ctx context.Context, root string) (map[string][]byte, error) {
 	changed := map[string][]byte{}
 	for p, r := range e.recs {
-		if !isRuleFile(p) || !isUnder(p, root) || !r.observed() || !r.remote() || r.Kind != contract.EntryFile {
+		if !isRuleFile(p) || !isUnder(p, root) || !r.observed() || !r.remote() || r.Kind != contract.EntryFile || e.keptPath(p) {
 			continue
 		}
 		l := e.ruleLooks[p]

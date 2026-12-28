@@ -41,8 +41,10 @@ type listSyncer struct {
 
 	mu        sync.Mutex
 	files     []contract.UnsentFile
+	inUse     []string // open databases for which another device's version waits: PendingPaths names them too
 	conflicts []contract.FlushConflict
 	folders   []string // of each flush, "*" for one that sends every project
+	started   []string // the devices that the flushes name
 	flushing  int
 	reads     int
 	fails     error // what a flush says at its end
@@ -55,6 +57,9 @@ func (s *listSyncer) Flush(ctx context.Context, _ string, _ ...string) (int64, e
 	}
 	s.mu.Lock()
 	s.folders, s.flushing = append(s.folders, folder), s.flushing+1
+	if device := contract.FlushFor(ctx); device != "" {
+		s.started = append(s.started, device+" "+folder)
+	}
 	n := len(s.folders)
 	s.mu.Unlock()
 	time.Sleep(100 * time.Millisecond)
@@ -77,7 +82,16 @@ func (s *listSyncer) Unsent(string) ([]contract.UnsentFile, bool) {
 	return slices.Clone(s.files), s.flushing == 0
 }
 
-func (s *listSyncer) PendingPaths(string) []string { return nil }
+func (s *listSyncer) PendingPaths(string) []string { return s.inUse }
+
+func (s *listSyncer) InUseIn(_, folder string) (out []string) {
+	for _, db := range s.inUse {
+		if folder == "" || strings.HasPrefix(db, folder+"/") {
+			out = append(out, db)
+		}
+	}
+	return out
+}
 
 func (s *listSyncer) Conflicts(string) []contract.FlushConflict {
 	s.mu.Lock()
@@ -118,9 +132,31 @@ func flushing(t *testing.T) (s *listSyncer, d *Daemon, file func(rel string, siz
 	}
 }
 
+// soon is a clock whose timers are over at once. waited is what they were asked for.
+type soon struct {
+	contract.Clock
+	mu     sync.Mutex
+	waited []time.Duration
+}
+
+func (c *soon) NewTimer(d time.Duration) contract.Timer {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.waited = append(c.waited, d)
+	return c.Clock.NewTimer(0)
+}
+
+func (c *soon) times() (waited []time.Duration) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	waited, c.waited = c.waited, nil
+	return waited
+}
+
 // freshFiles are the big files that the router does not know yet.
 type freshFiles struct {
 	node.BigFiles
+	heard  []string // those that the router knows
 	files  []contract.FreshFile
 	err    error
 	folder string
@@ -254,6 +290,18 @@ func TestTwoFlushesOfAProjectAtOnce(t *testing.T) {
 	}
 }
 
+// The file sync hears on which device a command of the project starts: what that one makes of a database takes no name here (state.md §8.3).
+func TestAFlushSaysWhereTheCommandStarts(t *testing.T) {
+	s, d, _, _ := flushing(t)
+	ns, folder := d.cfg.Spaces[0].SpaceID, "model/src"
+	if _, err := (&backend{d: d}).Flush(t.Context(), contract.FlushRequest{Namespace: &ns, Folder: &folder, Data: true, For: askerID}); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(s.started, []string{askerID + " model"}) {
+		t.Errorf("it heard %q", s.started)
+	}
+}
+
 // Others flush too, such as the end of a command, and a file can be saved while the list is made. One more look tells that from a
 // folder that does not come to rest.
 func TestFlushOfAProjectLooksAgain(t *testing.T) {
@@ -298,6 +346,132 @@ func TestFlushOfAProjectLooksAgain(t *testing.T) {
 	if res, err := flush("model"); err != nil || res.Pending == nil || res.Pending.Count != 1 || len(s.flushed()) != before+1 {
 		t.Errorf("a file that waits for the owner: %+v %v", res.Pending, err)
 	}
+}
+
+// has says which big files the router knows.
+func (f *freshFiles) Has(_, path string) (contract.DataSet, bool) {
+	return contract.DataSet{Path: path}, slices.Contains(f.heard, path)
+}
+
+// The databases that a program has open, and the folders of database servers, are not among what is pending: they are named beside
+// it, each once under its own name, with what the others have of it. Nothing looks a second time for them.
+func TestFlushOfAProjectWithOpenDatabases(t *testing.T) {
+	s, d, file, flush := flushing(t)
+	clock := &soon{Clock: contract.SystemClock}
+	d.opts.Clock = clock
+	for _, p := range []string{"model/dev.db", "model/dev.db-wal", "model/data/app.db", "model/pgdata/PG_VERSION", "model/big/a.db", "model/big/b.db", "model/big/pg/PG_VERSION", "model/a.txt"} {
+		file(p, 512)
+	}
+	s.files = []contract.UnsentFile{{Path: "model/dev.db", Moving: true, Database: true, Router: contract.DatabaseOlder},
+		{Path: "model/dev.db-wal", Moving: true, Database: true, Router: contract.DatabaseOlder},
+		{Path: "model/data/app.db-wal", Moving: true, Database: true},
+		{Path: "model/pgdata/", Held: true, Database: true}, {Path: "model2/dev.db", Moving: true, Database: true}}
+	check := func(what string, count int64, pending string, changed bool, want ...contract.FlushFile) {
+		t.Helper()
+		before := len(s.flushed())
+		res, err := flush("model/src")
+		if err != nil || res.Databases == nil {
+			t.Fatalf("%s: %+v %v", what, res, err)
+		}
+		if res.Databases.Count != count || !slices.Equal(res.Databases.Files, want) {
+			t.Errorf("%s: %+v, want %d %+v", what, res.Databases, count, want)
+		}
+		var big []string // the hub is told of those whose older version it has: a start does not wait for them
+		for _, f := range want {
+			if strings.HasPrefix(f.Path, "model/big/") && f.Router != "" {
+				big = append(big, f.Path)
+			}
+		}
+		if !slices.Equal(res.BigDatabases, big) {
+			t.Errorf("%s: big ones that the hub has are %q, want %q", what, res.BigDatabases, big)
+		}
+		if got := res.Pending; (got == nil) != (pending == "") || got != nil && (got.Count != 1 || got.Files[0].Path != pending) {
+			t.Errorf("%s: pending are %+v", what, got)
+		}
+		// What changed here can go in the next moment: its program may be ending right now.
+		looks, waits := 1, []time.Duration(nil)
+		if changed {
+			looks, waits = 2, []time.Duration{contract.RunFollowMs * time.Millisecond}
+		}
+		if got := len(s.flushed()) - before; pending == "" && got != looks {
+			t.Errorf("%s: %d looks", what, got)
+		}
+		if got := clock.times(); !slices.Equal(got, waits) {
+			t.Errorf("%s: it waited %v", what, got)
+		}
+	}
+	app, dev, server := contract.FlushFile{Path: "model/data/app.db"}, contract.FlushFile{Path: "model/dev.db", Router: contract.DatabaseOlder}, contract.FlushFile{Path: "model/pgdata/"}
+	check("open here", 3, "", true, app, dev, server)
+
+	s.files = append(s.files, contract.UnsentFile{Path: "model/a.txt"})
+	check("beside a file that was not sent", 3, "model/a.txt", true, app, dev, server)
+	s.files = append(s.files[:4:4], contract.UnsentFile{Path: "model/a.db", Moving: true, Database: true, Unfinished: true})
+	check("one that a killed program left, behind the open ones", 4, "", true, app, dev, contract.FlushFile{Path: "model/a.db", Unfinished: true})
+	s.files = s.files[4:]
+	check("only the one that a killed program left", 1, "", false, contract.FlushFile{Path: "model/a.db", Unfinished: true})
+	s.files = []contract.UnsentFile{{Path: "model/pgdata/", Held: true, Database: true}, {Path: "model2/dev.db", Moving: true, Database: true}}
+	check("the folder of a server, which never goes", 1, "", false, server)
+
+	// Another device's version waits for the program, and nothing changed here.
+	s.files, s.inUse = nil, []string{"model/dev.db"}
+	check("another one waits", 1, "", false, contract.FlushFile{Path: "model/dev.db", Router: contract.DatabaseOther})
+	b, ns := &backend{d: d}, d.cfg.Spaces[0].SpaceID
+	if at, err := b.Applied(t.Context(), ns, "model/src"); err != nil || at.Refused == nil || *at.Refused != (contract.RefusedFile{Path: "model/dev.db", Rule: "in_use", Database: true}) {
+		t.Errorf("what has arrived: %+v %v", at, err)
+	}
+	if at, err := b.Applied(t.Context(), ns, "model2"); err != nil || at.Refused != nil {
+		t.Errorf("in another project: %+v %v", at, err)
+	}
+
+	if onPC { // it says nothing of its big files
+		return
+	}
+	s.inUse = nil
+	d.data = &freshFiles{heard: []string{"model/big/b.db"}, files: []contract.FreshFile{{Path: "model/big/a.db", ChangedAt: 5, Left: true, Database: true},
+		{Path: "model/big/b.db", ChangedAt: 5, Left: true, Database: true}, {Path: "model/big/pg", ChangedAt: 5, Left: true, Database: true}}}
+	check("big ones", 3, "", true, contract.FlushFile{Path: "model/big/a.db"}, contract.FlushFile{Path: "model/big/b.db", Router: contract.DatabaseOlder},
+		contract.FlushFile{Path: "model/big/pg/"})
+}
+
+// Somebody stops the dev server and starts the tests at once. Its database is still open at the first look, or in the middle of a change,
+// and goes along with the second one: no answer calls it an older one (jobs.md §14.3).
+func TestFlushWhileADatabaseCloses(t *testing.T) {
+	s, d, file, flush := flushing(t)
+	clock := &soon{Clock: contract.SystemClock}
+	d.opts.Clock = clock
+	file("model/dev.db", 512)
+	file("model/data/app.db", 512)
+	check := func(what string) {
+		t.Helper()
+		res, err := flush("model")
+		if err != nil || res.Databases != nil || res.Pending != nil {
+			t.Errorf("%s: %+v %+v %v", what, res.Databases, res.Pending, err)
+		}
+		if got := clock.times(); len(got) != 1 {
+			t.Errorf("%s: it waited %v", what, got)
+		}
+	}
+	s.files = []contract.UnsentFile{{Path: "model/dev.db", Moving: true, Database: true, Router: contract.DatabaseOlder}}
+	s.reading = func(n int) {
+		if n > 1 {
+			s.mu.Lock()
+			defer s.mu.Unlock()
+			s.files = nil
+		}
+	}
+	check("one of the file sync")
+	if onPC { // it says nothing of its big files
+		return
+	}
+	big := &freshFiles{files: []contract.FreshFile{{Path: "model/data/app.db", ChangedAt: 5, Left: true, Database: true}}}
+	asks := 0
+	big.asked = func() {
+		if asks++; asks > 1 {
+			big.files = nil
+		}
+	}
+	d.data = big
+	check("a big one")
 }
 
 // A large ordinary file is hours on its way: it has its size, behind those that do not go at all. A big file is on both lists

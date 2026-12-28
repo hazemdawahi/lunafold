@@ -34,6 +34,8 @@ type Look struct {
 	// youngest of them has rested, or after dataSettleMs when that does not say.
 	Waiting int
 	Next    time.Time
+	// Open: a program has a database open, and its end is no change on the disk: the loop looks again after dataSettleMs.
+	Open bool
 	// Again are paths that the next look goes to as well (How.Paths).
 	Again []string
 	// Fresh are the files and data sets that this look has seen and that Changes does not say: they still change (data.Look).
@@ -81,6 +83,9 @@ type Store interface {
 	// Restore puts the newest version of set's path with set's manifest back out of the trash: not_found.
 	Restore(ctx context.Context, set contract.DataSet) error
 	ReadManifest(set contract.DataSet, fn func(contract.DataFile) error) error
+	// OpenDatabase says of the file at path whether it is a SQLite database (Database), and a newer version of it waits: a program here has
+	// it open, or a killed one left it in the middle of a change (Unfinished).
+	OpenDatabase(ctx context.Context, spaceID, path string) (f contract.UnsentFile, waits bool)
 	// Disks are the disks with these spaces on them, one entry for each disk. A space whose folder is not there is left out.
 	Disks(spaceIDs []string) ([]contract.DataDisk, error)
 }

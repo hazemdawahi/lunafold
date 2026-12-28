@@ -122,7 +122,7 @@ export class DataTransfers {
   relayEnded: (to: DeviceId, from: DeviceId) => void = () => {};
 
   constructor(
-    private readonly host: Pick<DataHost, "db" | "now" | "devices" | "projects" | "starts" | "pausedUntil" | "ask" | "tell" | "checkReserve">,
+    private readonly host: Pick<DataHost, "closed" | "db" | "now" | "devices" | "projects" | "starts" | "pausedUntil" | "ask" | "tell" | "checkReserve">,
     private readonly records: DataRecords,
     private readonly plan: Plan,
     /** The devices answered, or did not: a fact changed while nobody called. */
@@ -594,8 +594,8 @@ export class DataTransfers {
       const open = new Set<Wish>();
       for (const rec of this.records.all(spaceId)) {
         const { set, held } = rec;
-        if (set.deletedAt !== undefined) continue;
         const { path, version } = set;
+        if (set.deletedAt !== undefined || this.host.closed(spaceId, path)) continue;
         input.sets.push(set);
         if (rec.made !== undefined) made.set(keyOf(set), rec.made);
         const last = only === undefined ? null : this.records.lastOn(rec);
@@ -623,7 +623,7 @@ export class DataTransfers {
         }
       }
       for (const w of here) {
-        if (open.has(w)) continue;
+        if (open.has(w) || this.host.closed(spaceId, w.path)) continue;
         wishes.delete(wishKey(w));
         db.note(() => db.run("DELETE FROM data_want WHERE space = ? AND path = ? AND device = ? AND owner = ?", spaceId, w.path, w.device, Number(w.owner)));
       }

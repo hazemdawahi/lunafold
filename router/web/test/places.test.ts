@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { Device } from "../src/contract.ts";
 import { machinesOf, type Machine } from "../src/state/machines.ts";
-import { emptyServer, placeOf, serversOf } from "../src/state/places.ts";
+import { canBeKept, emptyServer, placeOf, serversOf } from "../src/state/places.ts";
 import type { ProjectView } from "../src/state/projects.ts";
 import { device, power, serverDevice, status } from "./helpers/hub.ts";
 
@@ -82,5 +82,21 @@ describe("a server without a project", () => {
   it("is never one that has not said yet how its files stand: the hub names a server once it has", () => {
     const [, just] = all(mac(), box("nas", { fileSync: undefined }));
     expect(emptyServer(just!, [project([])])).toBe(false);
+  });
+});
+
+describe("a project that one computer keeps", () => {
+  it("is on that computer, whatever machines there are", () => {
+    expect(placeOf({ ...every, keptOn: "MacBook Air" }, all(mac(), PC, box("gpu-box")))).toBe("Only on MacBook Air");
+    // The computer was removed: its name stays.
+    expect(placeOf({ ...every, keptOn: "Old Mac" }, [])).toBe("Only on Old Mac");
+  });
+
+  it("can be a repository or a folder of the hub's list, never the linked folder, a worktree or one that this page found", () => {
+    expect(canBeKept(every)).toBe(true);
+    expect(canBeKept({ ...every, kind: "folder" })).toBe(true);
+    expect(canBeKept({ ...every, kind: "worktree" })).toBe(false);
+    expect(canBeKept({ ...every, kind: "workspace", root: "" })).toBe(false);
+    expect(canBeKept({ ...every, hubId: null })).toBe(false);
   });
 });

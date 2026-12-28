@@ -132,6 +132,7 @@ func (e *engine) publish() {
 		guards = append(guards, contract.LocalGuard{SpaceID: e.ns, Reason: reason, DeleteCount: g.DeleteCount, ConfirmationID: &id})
 	}
 	reviews, waiting := e.reviewList(), e.waiting()
+	e.noteKept()
 	var inUse []string
 	for _, p := range e.warnedKeys(contract.WarnUnsafePath) {
 		if e.unsafeRule(p) == "in_use" { // another device's version of it is not on this disk (D-424)
@@ -303,6 +304,9 @@ const diskFullKey = "\x00disk_full"
 type skippedChange struct {
 	Rule    string `json:"rule,omitempty"`
 	Message string `json:"message"`
+	// Database: a program has this database open. Own: only a change of this device waits for that, and no version of another.
+	Database bool `json:"database,omitempty"`
+	Own      bool `json:"own,omitempty"`
 }
 
 // skippedChanges are the unsafe_path warnings keyed by a valid path.
@@ -320,7 +324,8 @@ func (e *engine) skippedChanges() map[string]skippedChange {
 			out = map[string]skippedChange{}
 		}
 		rule, _ := w.Details["rule"].(string)
-		out[p] = skippedChange{Rule: rule, Message: w.Message}
+		db := w.Details["database"] == true
+		out[p] = skippedChange{Rule: rule, Message: w.Message, Database: db, Own: db && !e.theirDBs[p]}
 	}
 	return out
 }
@@ -331,6 +336,9 @@ func (e *engine) restoreSkipped() {
 		details := map[string]any{"path": p}
 		if s.Rule != "" {
 			details["rule"] = s.Rule
+		}
+		if s.Database {
+			details["database"] = true
 		}
 		e.warn(contract.WarnUnsafePath, p, s.Message, details)
 	}
@@ -569,7 +577,7 @@ func (s *Syncer) sortedEngines() []*engine {
 func (s *Syncer) Report() []SpaceReport {
 	out := []SpaceReport{}
 	for _, e := range s.sortedEngines() {
-		out = append(out, e.report())
+		out = append(out, e.shownReport(e.report()))
 	}
 	return out
 }
@@ -579,7 +587,7 @@ func (s *Syncer) Report() []SpaceReport {
 func (s *Syncer) Warnings() []contract.Warning {
 	out := []contract.Warning{}
 	for _, e := range s.sortedEngines() {
-		for _, w := range e.report().Warnings {
+		for _, w := range e.shownReport(e.report()).Warnings {
 			if _, ok := w.Details["spaceId"]; !ok {
 				d := make(map[string]any, len(w.Details)+1)
 				maps.Copy(d, w.Details)
@@ -628,7 +636,7 @@ func (s *Syncer) Behind(ns, rel string) bool {
 // lock-blocked changes, and UnsentPaths (handoff.md §2.1 R4/R6 continuation.pendingPaths, CR-16).
 func (s *Syncer) PendingPaths(ns string) []string {
 	if e := s.engine(ns); e != nil {
-		out := append(e.unsentPaths(), e.pendingPaths()...)
+		out := e.shown(append(e.unsentPaths(), e.pendingPaths()...))
 		sort.Strings(out)
 		return slices.Compact(out)
 	}
@@ -638,7 +646,7 @@ func (s *Syncer) PendingPaths(ns string) []string {
 // UnsentPaths lists the first paths of ns whose latest bytes are nowhere but here (contract.Syncer, D-608).
 func (s *Syncer) UnsentPaths(ns string) []string {
 	if e := s.engine(ns); e != nil {
-		return e.unsentPaths()
+		return e.shown(e.unsentPaths())
 	}
 	return nil
 }

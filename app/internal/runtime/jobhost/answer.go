@@ -54,7 +54,7 @@ func (h *Host) find(ctx context.Context, id, who string) (j *contract.Job, r con
 		return nil, r, contract.NewError(contract.CodeForbidden, "this command is not one of the session's")
 	}
 	if at >= 0 {
-		r, ok := h.ref(jobs[at], rootsOf(h.o.Spaces()), h.o.Clock.Now())
+		r, ok := h.ref(jobs[at], h.o.Spaces(), h.o.Clock.Now())
 		if !ok {
 			return nil, r, errNoJob
 		}
@@ -62,7 +62,7 @@ func (h *Host) find(ctx context.Context, id, who string) (j *contract.Job, r con
 	}
 	if h.Starts != nil {
 		for _, r := range h.Starts.List() {
-			if r.JobID == id {
+			if r.JobID == id && inside(h.o.Spaces(), r) {
 				return nil, r, nil
 			}
 		}

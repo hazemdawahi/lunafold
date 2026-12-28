@@ -22,6 +22,11 @@ export interface SetupState {
   folder?: { path: string; name: string; caseInsensitive: boolean; made?: true; named?: true; id?: string };
   /** The folder that this computer had in the hub it left: `join` takes it again while it is that very folder (D-725). */
   hadFolder?: { path: string; id?: string; deploymentId: string };
+  /**
+   * What the person picked to stay on this computer only (keep-here.md §9), by its paths in that folder. The program's own list
+   * has it from right before the program starts for the first time, and then it is gone from here.
+   */
+  keepHere?: { folder: string; paths: string[] };
   deviceName?: string;
   cloudflare?: {
     plan: Plan;

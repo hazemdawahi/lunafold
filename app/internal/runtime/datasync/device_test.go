@@ -43,6 +43,7 @@ type desk struct {
 	router *deskRouter
 	dev    *Device
 	log    *lockedLog
+	kept   fakes.Kept
 
 	mu   sync.Mutex
 	root string // of the workspace
@@ -264,7 +265,7 @@ func (d *desk) host() Host {
 		Spaces: func() []contract.LocalSpace {
 			d.mu.Lock()
 			defer d.mu.Unlock()
-			return []contract.LocalSpace{{SpaceID: spaceID, Path: d.root}}
+			return []contract.LocalSpace{{SpaceID: spaceID, Path: d.root, Kept: &d.kept}}
 		}}
 }
 

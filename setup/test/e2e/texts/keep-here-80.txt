@@ -1,0 +1,33 @@
+
+  ☾ Lunafold 0.4.0
+
+  ✓ This Mac: macOS 26.1, Apple silicon
+  ✓ Claude Code, signed in
+  ✓ Your folder: ~/dev, 12 projects. Another folder? Press f
+    backend, dashboard, ml-training, personal and 1 more will
+    sync.
+    Keep one on this computer only? Press k
+
+  ◔ 1 of 2  Cloudflare
+    Your hub runs in your own account there. Your browser opens
+    now: sign in or sign up, then choose Allow.
+    1 backend         4 personal
+    2 dashboard       5 search-model
+    3 ml-training
+  ✓ personal stays on this computer only.
+  ✓ Signed in: Sam's Account.
+  ✓ Your hub: https://lunafold-5cjqx4.you.workers.dev
+
+  ◑ 2 of 2  Your dashboard
+    It opens in your browser now. Confirm there with your
+    fingerprint, face, screen lock or security key.
+  ✓ Connected: MacBook Pro, just now.
+    Not you? Run `npx lunafold --recover`
+
+  ○ ◔ ◑ ●  Full moon: setup is done.
+  Added here: a program in the background, hooks for Claude Code
+  and one line in ~/.zprofile. `npx lunafold uninstall` removes
+  them.
+  Your other computers can run commands here.
+  Next: type `claude` here and ask something. Your dashboard shows
+  the reply.

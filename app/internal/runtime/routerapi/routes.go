@@ -45,9 +45,14 @@ func (c *Client) ListSessions(ctx context.Context) ([]contract.SessionSummary, e
 
 // Projects is GET /v1/projects: the projects of every space, by space and folder.
 func (c *Client) Projects(ctx context.Context) ([]contract.Project, error) {
-	var out contract.ProjectsResponse
-	_, err := c.Do(ctx, Request{Method: http.MethodGet, Path: "/v1/projects", Retry: true}, &out)
+	out, err := c.ProjectList(ctx)
 	return out.Projects, err
+}
+
+// ProjectList is the whole answer of the same route, with the folders that the router has closed.
+func (c *Client) ProjectList(ctx context.Context) (out contract.ProjectsResponse, err error) {
+	_, err = c.Do(ctx, Request{Method: http.MethodGet, Path: "/v1/projects", Retry: true}, &out)
+	return out, err
 }
 
 // EventKeys reads every page of GET /v1/sessions/{id}/event-keys (lease holder only).

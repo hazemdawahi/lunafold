@@ -35,7 +35,7 @@ import { DataRecords, type DataRecord, type LossLimits } from "./records.ts";
 import { DataTransfers } from "./transfers.ts";
 
 /** Whoever waits for one of these stops waiting (jobs.md §13.4), so none of them is said from a plan that is not the last word. */
-const ENDS: readonly (DataWhy | undefined)[] = ["refused", "no_path", "no_room", "month_limit"];
+export const ENDS: readonly (DataWhy | undefined)[] = ["refused", "no_path", "no_room", "month_limit"];
 /** What waits longest first. What moves, or waits for its turn, comes behind all of them. */
 const LONGEST: readonly (DataWhy | undefined)[] = [...ENDS, "asleep", "costly", "in_use", "day", "paced", undefined];
 
@@ -120,6 +120,10 @@ export class Desk implements DataDesk {
     this.replan(this.host.devices().flatMap((d) => d.spaces));
   }
 
+  opened(spaceId: SpaceId): void {
+    for (const d of this.host.devices()) if (d.capable && d.online && d.spaces.includes(spaceId)) this.tellNews(d.deviceId, this.records.all(spaceId));
+  }
+
   tick(): void {
     this.armed = null;
     this.plan();
@@ -183,6 +187,10 @@ export class Desk implements DataDesk {
     return this.records.guards().some((g) => g.confirmationId === confirmationId);
   }
 
+  mayConfirm(confirmationId: string): void {
+    this.records.mayConfirm(confirmationId);
+  }
+
   resolve(confirmationId: string, confirmed: boolean): GuardConfirmation {
     const guard = confirmed ? this.records.confirmHeld(confirmationId) : this.records.rejectHeld(confirmationId);
     this.news(guard.principal.id);
@@ -237,7 +245,7 @@ export class Desk implements DataDesk {
     const projects = this.host.projects(spaceId);
     /** A machine gets by it only what is of its own projects (§5.1). */
     const mine = (at: DataPlace) => by === null || projects.some((p) => p.root === projectRoot(projects, at) && p.on.some((o) => o.deviceId === by));
-    const wanted = (s: DataSet) => (s.path === path || s.path.startsWith(`${path}/`)) && mine(s);
+    const wanted = (s: DataSet) => (s.path === path || s.path.startsWith(`${path}/`)) && !this.host.closed(spaceId, s.path) && mine(s);
     const sets = [...this.records.all(spaceId)].map((r) => r.set).filter((s) => s.deletedAt === undefined && wanted(s));
     if (sets.length === 0) {
       if (!mine(request)) throw new FilesError("forbidden", "this machine does not have the project");
@@ -334,9 +342,11 @@ export class Desk implements DataDesk {
         elsewhere.set(at, { files: (so?.files ?? 0) + 1, bytes: (so?.bytes ?? 0) + need, ...(from !== undefined && { from }) });
         continue;
       }
+      const { why, againAt } = wait ?? {};
+      // Its next version comes when that program closes it, which can take days. The one before it is waited for only while it can come.
+      if (start === undefined && move === undefined && (why !== undefined || againAt !== undefined) && this.records.get(spaceId, path)?.open) continue;
       out.files += 1;
       out.bytes += need;
-      const { why, againAt } = wait ?? {};
       if (why !== "no_path" && me?.laptop && !has.some((d) => straight.has(d))) relayed += need;
       const rank = LONGEST.indexOf(why);
       const longer = worst === undefined || rank < worst.rank || (rank === worst.rank && ((againAt ?? 0) > (worst.againAt ?? 0) || ((againAt ?? 0) === (worst.againAt ?? 0) && need > worst.need)));
@@ -382,6 +392,7 @@ export class Desk implements DataDesk {
   private tellNews(deviceId: DeviceId, recs: Iterable<DataRecord>): void {
     const sets: DataNews[] = [];
     for (const rec of recs) {
+      if (this.host.closed(rec.set.spaceId, rec.set.path)) continue;
       const news = this.records.newsFor(deviceId, rec);
       if (news !== null) sets.push(news);
     }

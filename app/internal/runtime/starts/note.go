@@ -73,6 +73,8 @@ type note struct {
 	Text      string              `json:"text,omitempty"`
 	StoppedBy contract.JobStopper `json:"stoppedBy,omitempty"`
 	EndSeq    int64               `json:"endSeq,omitempty"`
+	// Databases are those that did not go with the results, with EndSeq.
+	Databases *contract.JobDatabases `json:"databases,omitempty"`
 }
 
 func (n *note) isOver(step string) bool { return slices.Contains(n.Over, step) }

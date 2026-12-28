@@ -1,0 +1,16 @@
+{
+  "projects": [
+    {
+      "path": "backend",
+      "name": "backend",
+      "lastUsedAt": 1797431400000
+    },
+    {
+      "path": "shop/site",
+      "name": "site",
+      "lastUsedAt": null
+    }
+  ],
+  "more": 3,
+  "complete": true
+}

@@ -209,8 +209,10 @@ func (e *engine) dataRound(ctx context.Context) error {
 		delete(e.asked, p)
 		en, r := entries[p], e.recs[p]
 		_, waits := e.deferred[p]
+		_, has := e.s.deps.Data.Has(e.ns, p)
 		switch {
 		case gone[p] || waits: // another device was first, and what it did comes
+		case en == nil && !has && !r.big() && r.observed(): // asked by a look from before the file sync had it, and it was deleted elsewhere since
 		case e.upRules.decide(p, false).excluded: // it would go nowhere, so it stays where it is known
 		case en != nil && !en.Data && r != nil && !r.Data && r.Version == en.Version && r.observed():
 			set, _ := e.hasBig(p)
@@ -260,10 +262,14 @@ func (e *engine) hear(p string, set contract.DataSet, en *contract.Entry) (gone 
 // letGo has the data layer let go of the files that the file sync has by now. One that a step or a transfer holds is tried again, and
 // one that is a big file once more stays.
 func (e *engine) letGo(ctx context.Context) {
-	if !e.wasKnown && len(e.frees) > 0 {
+	if len(e.frees) == 0 {
+		return
+	}
+	if !e.wasKnown {
 		e.awaitRecords()
 		return
 	}
+	e.persist() // a program that is stopped right behind a release knows by then what the file sync has in its place
 	for p, ended := range e.frees {
 		was, err := e.s.deps.Data.Release(ctx, e.ns, p, ended)
 		if err != nil && !contract.IsCode(err, contract.CodeConflict) {
@@ -399,7 +405,7 @@ func (e *engine) dataFacts(p string, size int64, known bool) (contract.DataFacts
 
 func (e *engine) dataTreeOptions() DataTreeOptions {
 	o := DataTreeOptions{Root: e.fs.root, Strict: !e.laptop(), CaseInsensitive: e.s.id.caseInsensitive(e.ns),
-		Leaves: func(string, int64) bool { return true }} // isBig asks what follows from it
+		Kept: e.space.Look, Leaves: func(string, int64) bool { return true }} // isBig asks what follows from it
 	if e.laptop() {
 		o.OwnRule = func(p string) ([]byte, bool) {
 			r, ok := e.ownRule(p)

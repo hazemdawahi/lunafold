@@ -45,6 +45,21 @@ func (e *engine) dbHeld(ctx context.Context, db string, age time.Duration) bool 
 	return held || err != nil && !contract.IsCode(err, contract.CodeNotSupported)
 }
 
+// dbKilled reports whether a change to db is unfinished although no program has it open: the one that began it was killed. Only the next
+// one that opens the database puts that right. wal: its filled -wal does not travel, so it stands for such a change too.
+func (e *engine) dbKilled(db string, wal bool) bool {
+	name := e.localPath(db)
+	unfinished := func() bool {
+		st, err := e.fs.lstat(walOf(name))
+		return wal && err == nil && filled(st) || e.dbUnfinished(name)
+	}
+	if !unfinished() {
+		return false
+	}
+	locked, err := e.dbLocked(name)
+	return !locked && err == nil && !e.dbHeld(e.runCtx, db, gitRetry) && unfinished() // else its program ended both meanwhile
+}
+
 // whoHolds is what the system says (SyncDeps.InUse). A look goes over all processes, so one stands for every database until it is
 // older than age. On Windows the file itself answers (dbLocked).
 func (e *engine) whoHolds(ctx context.Context, db string, age time.Duration) (bool, error) {
@@ -86,6 +101,9 @@ type dbSet struct {
 	cur, curW   localStat
 	same, sameW bool
 	copies      []string
+	// stays: the database here changed and keeps its name (state.md §8.3). What comes lies beside it as a conflict copy (placeBeside),
+	// and when it is empty, nowhere.
+	stays bool
 
 	load, loadW *dlJob // the downloads of x and w, under temporary names beside their places
 }
@@ -109,6 +127,9 @@ func (s *dbSet) failed(err error) (jobs []*dlJob) {
 	s.each(func(it applyItem) { jobs = append(jobs, &dlJob{it: it, err: err}) })
 	return jobs
 }
+
+// empty reports whether a database without any row comes: SQLite leaves such a file when a program only looks for one.
+func (s *dbSet) empty() bool { return s.x.entry.Size == 0 && s.w == nil }
 
 // ordinary are the files that came, when they are no database. What only pair asked for stays as it is here.
 func (s *dbSet) ordinary() (files []applyItem) {
@@ -273,7 +294,8 @@ func (e *engine) landSet(ctx context.Context, s *dbSet) (jobs []*dlJob, files []
 
 	tried := false
 	s.each(func(it applyItem) { tried = tried || it.tries > 0 })
-	if e.isDB(db) && (e.dbRests(db) || e.dbBusy(db) || tried && e.dbHeld(ctx, db, gitRetry)) {
+	open := e.isDB(db) && (e.dbRests(db) || e.dbBusy(db) || tried && e.dbHeld(ctx, db, gitRetry))
+	if open && (s.x == nil || s.x.entry.Size > 0) { // else it may be one that gives way, and that waits for nobody
 		s.each(e.dbWaits) // before the download: the program can stay open all day
 		return nil, nil
 	}
@@ -284,6 +306,14 @@ func (e *engine) landSet(ctx context.Context, s *dbSet) (jobs []*dlJob, files []
 	}
 	if files, s.ready = e.whose(s); !s.ready {
 		return nil, files
+	}
+	if s.ready = !open && !(s.stays && s.empty()); !s.ready {
+		if s.stays && s.empty() {
+			e.ownStays(s)
+		} else {
+			s.each(e.dbWaits)
+		}
+		return nil, nil
 	}
 	if s.same && len(s.copies) == 0 && (s.sameW || s.w == nil && !filled(s.curW)) {
 		s.ready = false
@@ -448,7 +478,7 @@ func (e *engine) whose(s *dbSet) (files []applyItem, ready bool) {
 	if e.heldByAnother(x, cur) {
 		return nil, false
 	}
-	s.here, s.cur, s.curW, s.copies = e.isDB(db), cur, curW, nil
+	s.here, s.cur, s.curW, s.copies, s.stays = e.isDB(db), cur, curW, nil, false
 	if !s.here && s.wal == nil && curW.Kind == kindNone {
 		return s.ordinary(), false // one file
 	}
@@ -486,6 +516,10 @@ func (e *engine) whose(s *dbSet) (files []applyItem, ready bool) {
 	if inGit(db) {
 		return nil, x.force || clean && cleanW
 	}
+	if s.here && (!clean || !cleanW) && e.keepsName(s) {
+		s.stays, s.same, s.sameW = true, false, false
+		return nil, true
+	}
 	if !clean || !cleanW && s.here {
 		s.copies = append(s.copies, db) // and its -wal goes along (copySet)
 		s.same, s.sameW = false, s.sameW && !s.here
@@ -494,6 +528,29 @@ func (e *engine) whose(s *dbSet) (files []applyItem, ready bool) {
 		s.copies = append(s.copies, wal)
 	}
 	return nil, true
+}
+
+// keepsName reports whether the database here, which changed, stays where it is: what comes is what a command of this device made of it
+// elsewhere (ofCommand), the rows of a test, say, or it is empty. Every other version takes the name (D-1076), also one of a person on the
+// web page or with a WebDAV client: they want to work with that one. So it is as well with one of which a part lies here already: what a
+// program made of that part is no database that somebody worked with. And when a rule would keep the copy on this device, the other one's
+// rows would be nowhere on its own disk.
+func (e *engine) keepsName(s *dbSet) bool {
+	by := s.x.entry // its -wal went up with it (D-1074)
+	if !strings.HasPrefix(by.DeviceID, contract.IDPrefixDevice) {
+		return false
+	}
+	if s.empty() {
+		return s.cur.Size > 0 || filled(s.curW)
+	}
+	if e.meta.HalfDBs[s.db] || !e.ofCommand(s.db, by) {
+		return false
+	}
+	cp := e.copyName(s.db, by.DeviceName)
+	kept := func(p string) bool {
+		return e.upRules.decide(p, false).excluded || e.downRules.decide(p, false).excluded
+	}
+	return !kept(cp) && !(s.w != nil && kept(walOf(cp)))
 }
 
 // stands reports whether what whose saw is still here, and no program has it open by SQLite's locks.
@@ -519,6 +576,9 @@ func (e *engine) place(ctx context.Context, s *dbSet) (jobs []*dlJob, files []ap
 			return s.failed(j.err), nil
 		}
 	}
+	if s.stays {
+		return e.placeBeside(s), nil // also under a program that opened the one here again
+	}
 	plain := false // what comes is no database
 	if s.load != nil && !(s.x.entry.Size == 0 && s.w != nil) {
 		head, _ := e.dbHead(s.load.name, len(dbHeader))
@@ -537,17 +597,37 @@ func (e *engine) place(ctx context.Context, s *dbSet) (jobs []*dlJob, files []ap
 		if files, ready = e.whose(s); !ready {
 			return nil, files
 		}
+		if s.stays && s.empty() {
+			e.ownStays(s)
+			return nil, nil
+		}
 		waits = s.here && !was || !s.same && s.load == nil || s.w != nil && !s.sameW && s.loadW == nil || !e.stands(s)
 	}
 	if waits {
 		s.each(e.dbWaits)
 		return nil, nil
 	}
-	gone := s.cur
+	if s.stays {
+		return e.placeBeside(s), nil
+	}
+	gone, goes := s.cur, s.curW.Kind == kindFile && !s.sameW
+	comes, half := s.w != nil && !s.sameW, e.meta.HalfDBs[db]
+	if !half && (len(s.copies) > 0 || !s.same && (goes || comes) || goes && comes) {
+		e.halfDB(db) // it takes more than one step, and a program can come after the first
+		e.persist()
+	}
+	failed := func(err error) ([]*dlJob, []applyItem) {
+		if !half {
+			delete(e.meta.HalfDBs, db) // what was here is whole
+			e.metaDirty = true
+		}
+		return e.notPlaced(s, err), nil
+	}
 	for _, p := range s.copies {
 		if _, err := e.conflictCopyLocal(p); err != nil {
-			return e.notPlaced(s, err), nil
+			return failed(err)
 		}
+		half = true
 		if p == db {
 			gone = localStat{}
 		}
@@ -557,9 +637,9 @@ func (e *engine) place(ctx context.Context, s *dbSet) (jobs []*dlJob, files []ap
 	}
 	if s.curW.Kind == kindFile && !s.sameW {
 		if err := e.fs.removeSame(walOf(name), s.curW); err != nil {
-			return e.notPlaced(s, err), nil
+			return failed(err)
 		}
-		s.curW = localStat{}
+		half, s.curW = true, localStat{}
 		if rw := e.recs[wal]; rw.observed() {
 			n := *rw
 			n.Local, n.LocalName = localStat{}, ""
@@ -568,7 +648,7 @@ func (e *engine) place(ctx context.Context, s *dbSet) (jobs []*dlJob, files []ap
 	}
 	if !s.same {
 		if err := e.dbReplace(s, name, gone); err != nil {
-			return e.notPlaced(s, err), nil
+			return failed(err)
 		}
 		s.cur = e.placedAt(name, s.load.st)
 	}
@@ -594,10 +674,99 @@ func (e *engine) place(ctx context.Context, s *dbSet) (jobs []*dlJob, files []ap
 	}
 	jobs = e.inPlace(s, name)
 	if late != nil {
+		e.halfDB(db)
 		late.refetch = true
 		e.dbWaits(*late)
 	}
 	return jobs, files
+}
+
+func (e *engine) halfDB(db string) {
+	if e.meta.HalfDBs == nil {
+		e.meta.HalfDBs = map[string]bool{}
+	}
+	e.meta.HalfDBs[db], e.metaDirty = true, true
+}
+
+// placeBeside gives the version that came a conflict copy's name, after the device that wrote it: the database here keeps the name
+// (keepsName). No file of the one here is touched. The -wal gets its name first, so the copy is never there without its last rows. What is
+// about to happen is saved before that, and a device that was stopped in between does the rest at its next start, under the same name.
+func (e *engine) placeBeside(s *dbSet) []*dlJob {
+	db := s.db
+	is := func(p string, en *contract.Entry) bool {
+		st, err := e.lstatPath(p)
+		if err != nil || en == nil {
+			return err == nil && st.Kind == kindNone
+		}
+		same, _ := e.localMatches(e.localPath(p), st, en)
+		return same
+	}
+	var w *contract.Entry
+	if s.w != nil {
+		w = s.w.entry
+	}
+	cp := e.meta.BesideDBs[db]
+	there := cp != "" && is(cp, s.x.entry) && is(walOf(cp), w)
+	if !there {
+		cp = e.copyName(db, s.x.entry.DeviceName)
+	}
+	e.noteCopyFrom(cp, db, s.x.entry.DeviceName)
+	if e.meta.BesideDBs == nil {
+		e.meta.BesideDBs = map[string]string{}
+	}
+	e.meta.BesideDBs[db] = cp
+	e.askBoth(&dbSet{db: db})
+	defer func() {
+		delete(e.refetch, db)
+		delete(e.refetch, walOf(db))
+	}()
+	if e.persist(); e.metaDirty { // a full disk
+		s.each(e.deferItem)
+		return nil
+	}
+	if !there {
+		var err error
+		if s.w != nil {
+			err = e.fs.rename(s.loadW.name, e.localPath(walOf(cp))) // never over another one
+		}
+		if err == nil {
+			if err = e.fs.rename(s.load.name, e.localPath(cp)); err != nil && s.w != nil {
+				err = errors.Join(err, e.fs.remove(e.localPath(walOf(cp)), false))
+			}
+		}
+		if err != nil {
+			delete(e.meta.ConflictOf, cp)
+			delete(e.meta.BesideDBs, db)
+			e.metaDirty = true
+			return e.notPlaced(s, err)
+		}
+	}
+	e.dbs.seen[cp] = true
+	if s.w != nil {
+		e.markDirty(walOf(cp))
+		e.owe(walOf(cp))
+	}
+	e.noteAside(db, cp, true)
+	e.ownStays(s)
+	return nil
+}
+
+// ownStays notes that the router has the version of s, and that what stands here is a change of it: the next scan sends it on top.
+func (e *engine) ownStays(s *dbSet) {
+	wal, name, changed := walOf(s.db), e.localPath(s.db), localStat{Kind: kindFile}
+	e.recordEntry(s.db, s.x.entry, changed, name)
+	if s.w != nil {
+		e.recordEntry(wal, s.w.entry, changed, walOf(name))
+	} else if s.wal != nil {
+		e.leaveWal(s)
+	}
+	if delete(e.refetch, s.db); s.wal != nil {
+		delete(e.refetch, wal)
+	}
+	e.dbs.seen[s.db] = true
+	e.dbWent(s.db)
+	e.markDirty(s.db, wal)
+	s.each(func(it applyItem) { e.isBack(it.path, true) })
 }
 
 // placedAt is the stat of a downloaded file, st, once it has its name: the rename moved the time of its last change (D-712). It is
@@ -654,6 +823,9 @@ func (e *engine) inPlace(s *dbSet, name string) []*dlJob {
 	}
 	e.dbs.seen[s.db] = true
 	e.dbWent(s.db)
+	delete(e.meta.HalfDBs, s.db)
+	delete(e.meta.BesideDBs, s.db)
+	e.metaDirty = true
 	return jobs
 }
 
@@ -754,17 +926,7 @@ func (e *engine) copySet(p string) (cp string, done bool, err error) {
 		e.warn(contract.WarnUnsafePath, db, keepMessages[rule], map[string]any{"path": db, "rule": rule})
 		return "", true, &keepLocalError{path: db, rule: rule}
 	}
-	taken := func(q string) bool {
-		return slices.ContainsFunc([]string{q, walOf(q)}, func(q string) bool {
-			st, _ := e.lstatPath(q)
-			return e.recs[q] != nil || st.Kind != kindNone
-		})
-	}
-	cp = conflictPath(db, e.deviceName(), e.s.id.now(), taken)
-	if len(baseOf(cp))+len(dbSuffixes[dbJournal]) > contract.SegmentMaxBytes { // room for SQLite's endings
-		stem, ext := splitExt(baseOf(db))
-		cp = conflictPath(joinPath(parentOf(db), truncateUTF8(stem, contract.SegmentMaxBytes/3)+ext), e.deviceName(), e.s.id.now(), taken)
-	}
+	cp = e.copyName(db, e.deviceName())
 	if e.noteConflictCopy(cp, db); filled(w) {
 		e.noteConflictCopy(walOf(cp), wal)
 		e.persist()
@@ -798,13 +960,29 @@ func (e *engine) copySet(p string) (cp string, done bool, err error) {
 	if filled(w) {
 		e.dbs.copied[wal] = walOf(cp)
 	}
-	if part == dbMain {
+	if e.noteAside(db, cp, false); part == dbMain {
 		return cp, true, nil
 	}
 	if e.recs[db].remote() {
 		e.refetch[db] = false
 	}
 	return walOf(cp), true, nil
+}
+
+// copyName is the name for a conflict copy of the database at db, of which device wrote the version.
+func (e *engine) copyName(db, device string) string {
+	taken := func(q string) bool {
+		return slices.ContainsFunc([]string{q, walOf(q)}, func(q string) bool {
+			st, _ := e.lstatPath(q)
+			return e.recs[q] != nil || st.Kind != kindNone
+		})
+	}
+	cp := conflictPath(db, device, e.s.id.now(), taken)
+	if len(baseOf(cp))+len(dbSuffixes[dbJournal]) > contract.SegmentMaxBytes { // room for SQLite's endings
+		stem, ext := splitExt(baseOf(db))
+		cp = conflictPath(joinPath(parentOf(db), truncateUTF8(stem, contract.SegmentMaxBytes/3)+ext), device, e.s.id.now(), taken)
+	}
+	return cp
 }
 
 // oldWals are the deletes of each -wal that the router has beside another version of its database, and that nobody wrote for it

@@ -15,6 +15,7 @@ import (
 
 	"github.com/hazemdawahi/lunafold/app/internal/agents/manager"
 	"github.com/hazemdawahi/lunafold/app/internal/contract"
+	"github.com/hazemdawahi/lunafold/app/internal/keephere"
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/engine"
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/internal/logsafe"
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/jobhost"
@@ -118,7 +119,8 @@ type runner struct {
 	mu        sync.Mutex
 	mode      *contract.PathMode // nil until known (first start: provisional rewrite)
 	layout    layout
-	changed   bool // the layout changed since sync started
+	kept      *keephere.Store // the folders that a computer keeps for itself; every space and the profile have it
+	changed   bool            // the layout changed since sync started
 	syncedUp  bool
 	cur       *node.Node // the node whose welcomes count (nil while it is replaced)
 	built     agentPaths // the agent paths the current node's adapter was built with
@@ -497,7 +499,13 @@ func (r *runner) initLayout() error {
 			return fmt.Errorf("runner: %w", err)
 		}
 	}
-	r.layout = r.keepHome(computeLayout(mode, ws.LaptopPaths, ws.Spaces, r.base))
+	if r.kept, err = keephere.Open(r.stateDir()); err != nil {
+		return fmt.Errorf("runner: %w", err)
+	}
+	r.layout = r.layoutFor(mode, ws.LaptopPaths, ws.Spaces)
+	if err := r.kept.Find(r.layout.Spaces); err != nil { // the marks hold without the list
+		r.log.Warn("the list of folders that stay on one computer was not written", "err", logsafe.Err(err))
+	}
 	return nil
 }
 
@@ -546,7 +554,7 @@ func (r *runner) build(ctx context.Context, tok *tokens) error {
 	if o.BackgroundOnly {
 		caps = []contract.Capability{contract.CapabilityPower, contract.CapabilityPorts, contract.CapabilityData}
 	}
-	caps = append(caps, contract.CapabilityJobs)
+	caps = append(caps, contract.CapabilityJobs, contract.CapabilityKeepHere)
 	data, hints := r.bigFiles(caps), NewQuiet(ctx, r.clock)
 	caps = r.commands.caps(caps)
 	var n *node.Node
@@ -558,7 +566,7 @@ func (r *runner) build(ctx context.Context, tok *tokens) error {
 		SealKey: r.values.PublicKey, OnValuesChanged: r.values.Changed, MoreTrust: r.moreTrust, Ready: r.projects.ready(),
 		OnSettings:  func(contract.Settings, contract.Caps) { r.values.OwnerChanged() }, // the owner's passkeys are in by then
 		AgentLogDir: filepath.Join(r.data, "logs", "agents"), Profile: l.Profile, PathMode: &mode, ConfigDir: l.Profile.ClaudeConfigDir,
-		DataDir: r.data, Capabilities: caps, Data: data,
+		DataDir: r.data, Capabilities: caps, Data: data, KeepHere: &node.KeepConfig{Store: r.kept, Changed: r.jobs.Changed},
 		BackgroundOnly: o.BackgroundOnly, Power: r.report.Load, GPU: r.gpu.said.Load, Jobs: r.jobs, Setup: r.setupState, Ports: r.watcher.List, Spaces: r.spaces, Spawn: r.spawn,
 		Values:  engine.Values{Ready: r.values.Ready, Missing: r.values.Missing},
 		Prepare: r.versions.Prepare, AcceptWelcome: func(w contract.DeviceWelcomeMsg) bool { return r.acceptWelcome(n, w) },
@@ -731,7 +739,7 @@ func (r *runner) acceptWelcome(n *node.Node, w contract.DeviceWelcomeMsg) bool {
 		r.mode = &m
 	}
 	mode := *r.mode
-	next := r.keepHome(computeLayout(mode, w.LaptopPaths, w.Spaces, r.base))
+	next := r.layoutFor(mode, w.LaptopPaths, w.Spaces)
 	if left := len(w.Spaces) - len(next.Spaces); left > 0 {
 		r.log.Warn("spaces left out: the router names no folder below /work for them", "spaces", left)
 	}

@@ -78,7 +78,7 @@ app/go.mod) is ignored.
   `permissions: contents: read` for the whole workflow; no secrets; checkout with `persist-credentials: false`.
   Concurrency group `${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}` with
   `cancel-in-progress: true`. Every job has `timeout-minutes`.
-- Jobs (each runs its Makefile target): `contracts`, `app-linux` (`make app binaries`), `app-macos` on four
+- Jobs (each runs its Makefile target): `contracts`, `app-linux` (`make app binaries`), `app-macos` on five
   `macos-26-intel` machines (`make app-test` with `APP_PART`, and on one of them `app-fmt app-vet app-build
   binaries-darwin`: FSEvents, IOKit and tray cgo code, darwin vet with the tray tag, darwin/amd64 cgo cross build;
   `app-vet-windows` says the same on every host, so only Linux runs it), `router`, `web`, `providers`, `machine`

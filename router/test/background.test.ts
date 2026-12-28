@@ -273,7 +273,7 @@ describe("a server", () => {
         const path = pattern.replace("{ns}", ns).replace("{lockId}", "lck_x");
         const res = await call(method, `${path}?path=sessions&since=0`, who.machine, method === "GET" ? undefined : { idempotencyKey: key(++n), changes: [] });
         const { error } = (await res.json()) as Json;
-        if (name.endsWith("/purge") || name.endsWith("/zip")) expect(res.status, name).toBe(403);
+        if (name.endsWith("/purge") || name.endsWith("/zip") || name.includes("/keep/")) expect(res.status, name).toBe(403);
         else expect(error, name).toEqual(NO);
       }
     }

@@ -83,6 +83,7 @@ export const ID_PREFIXES = {
   serverAdd: "add_",
   joinRequest: "jrq_",
   forward: "fwd_",
+  kept: "kep_",
 } as const;
 
 /** Path tokens written into synced agent state instead of machine-specific absolute paths. */
@@ -480,6 +481,7 @@ export const DEFAULTS = {
   runApartAskMs: 86400000,
   toolFileMaxBytes: 5242880,
   toolFileTries: 5,
+  databaseOfCommandHours: 24,
   jobMinMs: 10000,
   jobStopGraceMs: 10000,
   machineJobsStopS: 15,
@@ -588,6 +590,14 @@ export const DEFAULTS = {
   handoverLineMaxBytes: 300,
   projectsPerSpaceMax: 1000,
   projectListMaxBytes: 1048576,
+  keepHereFoldersMax: 200,
+  keepHereWaitMs: 10000,
+  keepHereAskMs: 15000,
+  keepHereAgainMs: 60000,
+  keepHereLookMs: 1000,
+  trayProjectsMax: 15,
+  trayProjectsLookMs: 5000,
+  trayProjectsOrderMs: 600000,
   projectFormerRootsMax: 5,
   projectActiveDays: 30,
   gitFileMaxBytes: 4096,
@@ -734,6 +744,9 @@ export const DEFAULTS = {
   setupLookMs: 2000,
   setupLookSessions: 500,
   setupLookHeadBytes: 65536,
+  setupNamesShown: 4,
+  setupNamesWaitMs: 1000,
+  setupKeepListMax: 40,
   setupSignOutTimeoutMs: 10000,
   setupR2PollMs: 5000,
   setupR2WaitMs: 1200000,
@@ -1151,6 +1164,7 @@ export type WrapperId = string;
 export type CeremonyId = string;
 export type AddId = string;
 export type ForwardId = string;
+export type KeptId = string;
 /** 1–65535 */
 export type Port = number;
 /** `spc_<ulid>` or `agt_<agent kind>`. */
@@ -1573,6 +1587,8 @@ export interface Lock {
   expiresAt: TimestampMs;
   lockNull: boolean;
   baseEtag: Etag | null;
+  /** Made by the router for a folder that is kept on one computer: in no list of locks, and no token opens it (state.md §11.3). */
+  kept?: true;
 }
 export type GuardReason = "server_threshold" | "client_batch_threshold" | "mass_change" | "recent_other_writer";
 export type GuardState = "pending" | "confirmed" | "rejected" | "expired" | "failed";
@@ -2443,6 +2459,8 @@ export interface FlushRequest {
   folder?: RelPathOrRoot;
   /** The big files of that project too. Only with `folder`. */
   data?: true;
+  /** The device on which a command of that project starts next (state.md §8.3). Only with `folder`. */
+  for?: DeviceId;
 }
 export interface FlushResponse {
   heads: SeqMap;
@@ -2450,15 +2468,21 @@ export interface FlushResponse {
   applied?: Record<SpaceId, Seq>;
   /** The files of the project that the router does not have as they are here. */
   pending?: FlushPending;
+  /** SQLite databases that a program here has open, then the folders of database servers, which end in `/`: nothing waits for them. */
+  databases?: FlushPending;
+  /** Those of `databases` that are big files and of which the router has an older version, at most `pendingPathsMax`: a start names them. */
+  bigDatabases?: RelPath[];
   /** This computer has big files, and `pending` names those too. */
   data?: true;
-  /** Files of the project that this computer changed and that lost against another version: at most `flushPendingMax`, each told once. */
+  /** Files of the project that this computer and another device changed: at most `flushPendingMax`, each told once. */
   conflicts?: FlushConflict[];
 }
 /** The own version of `path` stands in `copy` now. */
 export interface FlushConflict {
   path: RelPath;
   copy: RelPath;
+  /** The other way round: a database kept its name, and `copy` is what a command that was started here made of it there. */
+  kept?: true;
 }
 /** Control `GET /v1/sync/applied?namespace=&folder=` (config.md §3): what of the project of a folder has arrived here. */
 export interface AppliedResponse {
@@ -2473,6 +2497,8 @@ export interface AppliedResponse {
 export interface RefusedFile {
   path: RelPath;
   rule: string;
+  /** A program here has this database open, and the newer one comes when it closes it. */
+  database?: true;
 }
 export interface FlushPending {
   count: number;
@@ -2489,6 +2515,10 @@ export interface FlushFile {
   input?: true;
   /** Of an ordinary file of `dataMinBytes` or more that is still on its way. */
   size?: Bytes;
+  /** Of one of `databases`: the version that the others have, from before what changed here or another device's. Absent: none. */
+  router?: "older" | "other";
+  /** Of one of `databases`: no program has it open, but one was killed in the middle of a change to it. */
+  unfinished?: true;
 }
 export interface SpaceScopeRequest {
   spaceId: SpaceId | null;
@@ -2505,6 +2535,35 @@ export interface GuardRejectRequest {
 /** Control `POST /v1/ports/open` (answered with Forward) and `POST /v1/ports/close` (config.md §3). */
 export interface PortRequest {
   port: Port;
+}
+/** A project on this computer, or one that another computer keeps (keep-here.md §8). */
+export interface LocalProject {
+  spaceId: SpaceId;
+  path: RelPath;
+  name: string;
+  place: "all" | "coming" | "here" | "elsewhere";
+  lastActivityAt: TimestampMs | null;
+  /** The servers that have it, with place `all`. */
+  servers?: string[];
+  /** The computer that keeps it, with place `elsewhere`. */
+  deviceName?: string;
+  /** The click is not at its end; `reason` and `reasonDevice` say why, when the router said no. */
+  stopping?: true;
+  reason?: KeepReason;
+  reasonDevice?: string;
+  /** The router has something of it. */
+  hubCopy?: true;
+  /** Another computer syncs a project of this path. */
+  sameName?: true;
+  /** Its folder is not on this disk: another computer keeps it, or it is a former name of a kept folder that the router has a project at. */
+  missing?: true;
+}
+export interface LocalProjects {
+  projects: LocalProject[];
+}
+export interface LocalProjectRequest {
+  spaceId: SpaceId;
+  path: RelPath;
 }
 export interface DoctorCheck {
   id: string;
@@ -2572,7 +2631,7 @@ export interface LookFolder {
   /** As it was named or found; whether it may be linked is asked of the place it leads to. */
   path: AbsPath;
   why: FolderWhy;
-  /** Repositories (worktrees count with theirs, submodules do not) and folders where a session ran. */
+  /** What syncs as one in it (`FolderProjects`), and the folder itself when it is a repository. */
   projects: number;
   /** The project in it where an agent worked last. */
   lastProject: AbsPath | null;
@@ -2600,6 +2659,17 @@ export interface FolderSize {
   bytes: number;
   /** More than the limit would sync: the count stopped there. */
   over: boolean;
+}
+/**
+ * `lunafold first-look --projects`: what syncs as one in a folder that setup may link, the last used first: repositories
+ * (worktrees with theirs), and folders directly below it with a file or a session outside of one.
+ */
+export interface FolderProjects {
+  projects: { path: RelPath; name: string; lastUsedAt: TimestampMs | null }[];
+  /** Projects that are not in the list. */
+  more: number;
+  /** Absent: the time was over before the whole folder was seen, so there can be more. */
+  complete?: true;
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -2704,7 +2774,8 @@ export type Capability =
   | "values"
   | "jobs"
   | "job_start"
-  | "data_relay";
+  | "data_relay"
+  | "keep_here";
 /** `hello.setup` of a machine: `running` until the runner's start-up set-up has ended (machine.md §1.5, D-133). */
 export type SetupState = "running" | "done";
 /** `sessions`, `status` or `files:<namespace>`. */
@@ -3039,6 +3110,8 @@ export interface DeviceRuntimeStatus {
   restore?: RestoreReport;
   /** From a machine with capability `ports`; absent while the runner has not read them yet (machine.md §1.9). */
   ports?: ListeningPort[];
+  /** From a computer with capability `keep_here`: how many folders it keeps that the router has no row of (keep-here.md §5). */
+  keptHere?: number;
 }
 /** How many are here, of how many, and the bytes still to come. */
 export interface RestoreCount {
@@ -3171,6 +3244,8 @@ export type DeviceWelcomeMsg = Unacked<"welcome"> & {
   data?: true;
   /** Absent from an older router: the device keeps what it holds (auth.md §4.5). */
   owner?: OwnerProof;
+  /** Only for a device with capability `keep_here`; handled before it sends anything (keep-here.md §6). */
+  kept?: KeptList;
 };
 export type PresenceSleepingMsg = Acked<"presence.sleeping"> & {
   reason: "system_sleep" | "shutdown" | "user";
@@ -3353,6 +3428,14 @@ export type DevicePoweroffMsg = Acked<"device.poweroff"> & { order: OffOrder };
 export type DevicePoweroffStateMsg = Acked<"device.poweroff_state"> & { state: OffState };
 /** Every forward that names this device; it replaces the device's list (stream.md §12.1). */
 export type ForwardsChangedMsg = Unacked<"forwards.changed"> & { forwards: Forward[]; pausedUntil: TimestampMs | null };
+/** All closed folders for this device (keep-here.md §6). `rev` only grows. */
+export interface KeptList {
+  rev: number;
+  folders: KeptFolder[];
+}
+export type FolderKeptMsg = Unacked<"folder.kept"> & KeptList;
+/** A page asks this computer to keep a project; the ack's result is a KeepAnswer (files-api.md §6.2). */
+export type FolderKeepMsg = Acked<"folder.keep"> & { spaceId: SpaceId; path: RelPath };
 /** The forward's laptop listens on `localPort` for it (stream.md §12.4). */
 export type ForwardListeningMsg = Acked<"forward.listening"> & { forwardId: ForwardId; localPort: Port };
 // Big files (data-moves.md §3): the fields of each are in data-moves.ts. The answers are DataSaid, DataHoldResult and DataTransferResult.
@@ -3407,8 +3490,8 @@ export type SessionsChangedMsg = Unacked<"sessions.changed"> & {
    */
   requests?: SessionRequest[];
 };
-/** All projects of one space, after a subscribe to `sessions` and after every change: it replaces what the page holds. */
-export type ProjectsChangedMsg = Unacked<"projects.changed"> & { spaceId: SpaceId; projects: Project[] };
+/** All projects of one space, after a subscribe to `sessions` and after every change: it replaces what the page holds. `kept`: its closed folders (keep-here.md §5). */
+export type ProjectsChangedMsg = Unacked<"projects.changed"> & { spaceId: SpaceId; projects: Project[]; kept?: KeptFolder[] };
 export type StatusChangedMsg = Unacked<"status.changed"> & { status: DeploymentStatus };
 export type FilesChangedMsg = Unacked<"files.changed"> & { namespace: NamespaceId; seq: Seq };
 export type FilesConflictMsg = Unacked<"files.conflict"> & {
@@ -3514,6 +3597,8 @@ export const MESSAGE_TYPES = {
   DevicePoweroffMsg: "device.poweroff",
   DevicePoweroffStateMsg: "device.poweroff_state",
   ForwardsChangedMsg: "forwards.changed",
+  FolderKeptMsg: "folder.kept",
+  FolderKeepMsg: "folder.keep",
   ForwardListeningMsg: "forward.listening",
   DataSayMsg: "data.say",
   DataHoldMsg: "data.hold",
@@ -3607,6 +3692,8 @@ export type RouterToDeviceMsg =
   | MachineKeyMsg
   | DevicePoweroffMsg
   | ForwardsChangedMsg
+  | FolderKeptMsg
+  | FolderKeepMsg
   | DataChangedMsg
   | DataTransferMsg
   | DataCancelMsg
@@ -3849,6 +3936,47 @@ export interface Project {
 }
 export interface ProjectsResponse {
   projects: Project[];
+  /** The closed folders (keep-here.md §5); nothing at or below one is in `projects`. */
+  kept?: KeptFolder[];
+}
+/** A folder that the router has closed since one computer keeps it (keep-here.md §5). */
+export interface KeptFolder {
+  id: KeptId;
+  spaceId: SpaceId;
+  path: RelPath;
+  /** The last part of `path`. */
+  name: string;
+  deviceId: DeviceId;
+  /** Of the computer that keeps it, also after it was removed. */
+  deviceName: string;
+  /** When it was closed. */
+  since: TimestampMs;
+}
+/** `PUT /v1/ns/{ns}/keep/{id}`. */
+export interface KeepRequest {
+  path: RelPath;
+  /** The position of the namespace that this computer has seen. */
+  seenSeq: Seq;
+}
+export interface KeepResponse {
+  rev: number;
+}
+/** `POST /v1/projects/{projectId}/keep`, from a page. */
+export interface KeepProjectRequest {
+  deviceId: DeviceId;
+}
+export type KeepReason = "session" | "command" | "results" | "review";
+/** The computer's own word on the click (keep-here.md §4). */
+export interface KeepAnswer {
+  state: "kept" | "stopping" | "refused";
+  /** With `refused`; with `stopping` when that is why it is not at its end. */
+  reason?: KeepReason;
+  /** The device of the reason. */
+  deviceName?: string;
+  /** The router has something of the folder. */
+  hubCopy?: true;
+  /** Another device of the owner has the space. */
+  others?: true;
 }
 export interface UpdateProjectRequest {
   /** null: the folder's name again. */
@@ -4196,6 +4324,8 @@ export interface Device {
   asleep?: true;
   /** Absent for a device that never reported, for a removed one and from an older router. */
   fileSync?: DeviceSync;
+  /** Folders that this computer keeps and the router never had; absent for none (keep-here.md §5). */
+  keptHere?: number;
 }
 export interface DevicesResponse {
   devices: Device[];

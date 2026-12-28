@@ -159,6 +159,9 @@ func TestAwakeForResults(t *testing.T) {
 			r.jobs[0].State, r.jobs[0].End, r.jobs[0].WorkedAt = contract.JobLost, nil, time.Now().UnixMilli()
 		}, 1},
 		"one that runs and is quiet": {func(r *reasons) { r.jobs[0].State = contract.JobRunning }, 0},
+		"one that runs and works, and was not counted": {func(r *reasons) {
+			r.jobs[0].State, r.jobs[0].End, r.jobs[0].WorkedAt = contract.JobRunning, nil, time.Now().Add(contract.RunResultsAwakeMs*time.Millisecond-contract.JobQuietMs*time.Millisecond).UnixMilli()
+		}, 1},
 		"one is there, one is not yet": {func(r *reasons) {
 			r.lacks = 0
 			r.starts[jobA] = contract.JobStart{EndSeq: 1}

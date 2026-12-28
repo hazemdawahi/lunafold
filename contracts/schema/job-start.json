@@ -26,7 +26,8 @@
         "seq": { "$ref": "common.json#/$defs/Seq", "description": "the commit of the space that the device needs first: FlushResponse.applied" },
         "agent": { "type": "string", "minLength": 1, "maxLength": 64, "description": "the name that the caller's agent gave; absent when a person typed the command" },
         "withoutEnv": { "const": true, "description": "do not wait for a yes for the project's .env values" },
-        "git": { "$ref": "#/$defs/JobGitAuthor", "description": "only for a server" }
+        "git": { "$ref": "#/$defs/JobGitAuthor", "description": "only for a server" },
+        "databases": { "type": "array", "minItems": 1, "maxItems": 100, "uniqueItems": true, "items": { "$ref": "common.json#/$defs/RelPath" }, "description": "FlushResponse.bigDatabases, at most pendingPathsMax: for the router alone, which does not have the start wait for them (data-moves.md §8.1). One that breaks these rules is left out and refuses nothing" }
       },
       "unevaluatedProperties": false
     },

@@ -66,6 +66,8 @@ type world struct {
 	flush   func() (int64, error)
 	fresh   func() ([]contract.FreshFile, error)
 	pending []string
+	inUse   []string                                        // the databases for which another device's version waits
+	placing func() (dbs []contract.UnsentFile, others bool) // of the big files, those whose version waits here for a program
 	unsent  []contract.UnsentFile
 	unsure  bool // Unsent did not look at everything
 	values  Step
@@ -100,11 +102,13 @@ func worldIn(t testing.TB, root string) *world {
 	w.devices = func() ([]contract.Device, error) { return w.both(), nil }
 	w.flush = func() (int64, error) { return 9, nil }
 	w.fresh = func() ([]contract.FreshFile, error) { return nil, nil }
+	w.placing = func() ([]contract.UnsentFile, bool) { return nil, false }
 	ready := func(context.Context, Start, func(State)) ([]string, error) { return nil, nil }
 	w.values, w.setup = ready, ready
 	self, err := os.Executable()
 	must(t, err)
 	w.o = Options{Notes: w.notes, DeviceID: func() string { return here }, BootID: "boot-1", Sync: w, Hub: hub{w}, Moved: func(string, string) int64 { return get(w, &w.big) },
+		InUse: func(context.Context, string, string) ([]contract.UnsentFile, bool) { return get(w, &w.placing)() },
 		Spaces: func() []contract.LocalSpace {
 			return []contract.LocalSpace{{SpaceID: space, Path: w.space, Name: "dev"}}
 		},
@@ -194,8 +198,9 @@ func (w *world) RefusedIn(_, folder string) (path, rule string) {
 func (w *world) Unsent(string) ([]contract.UnsentFile, bool) {
 	return get(w, &w.unsent), !get(w, &w.unsure)
 }
-func (w *world) DownloadedBytes(string) int64 { return get(w, &w.loaded) }
-func (w *world) PendingPaths(string) []string { return get(w, &w.pending) }
+func (w *world) DownloadedBytes(string) int64    { return get(w, &w.loaded) }
+func (w *world) PendingPaths(string) []string    { return get(w, &w.pending) }
+func (w *world) InUseIn(string, string) []string { return get(w, &w.inUse) }
 func (w *world) Flush(ctx context.Context, _ string, _ ...string) (int64, error) {
 	if _, ok := contract.FlushFolder(ctx); !ok {
 		w.t.Error("a flush for every project that was never sent")

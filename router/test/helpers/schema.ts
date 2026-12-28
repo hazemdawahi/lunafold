@@ -4,6 +4,7 @@ import { expect } from "vitest";
 import agents from "../../../contracts/schema/agents.json";
 import auth from "../../../contracts/schema/auth.json";
 import common from "../../../contracts/schema/common.json";
+import config from "../../../contracts/schema/config.json";
 import dataMoves from "../../../contracts/schema/data-moves.json";
 import data from "../../../contracts/schema/data.json";
 import filesApi from "../../../contracts/schema/files-api.json";
@@ -11,11 +12,12 @@ import jobs from "../../../contracts/schema/jobs.json";
 import machine from "../../../contracts/schema/machine.json";
 import power from "../../../contracts/schema/power.json";
 import push from "../../../contracts/schema/push.json";
+import state from "../../../contracts/schema/state.json";
 import stream from "../../../contracts/schema/stream.json";
 import values from "../../../contracts/schema/values.json";
 import type { Json } from "./client.ts";
 
-const FILES: Record<string, Json> = { "agents.json": agents.$defs, "auth.json": auth.$defs, "common.json": common.$defs, "data.json": data.$defs, "data-moves.json": dataMoves.$defs, "files-api.json": filesApi.$defs, "jobs.json": jobs.$defs, "machine.json": machine.$defs, "power.json": power.$defs, "push.json": push.$defs, "stream.json": stream.$defs, "values.json": values.$defs };
+const FILES: Record<string, Json> = { "agents.json": agents.$defs, "auth.json": auth.$defs, "common.json": common.$defs, "config.json": config.$defs, "data.json": data.$defs, "data-moves.json": dataMoves.$defs, "files-api.json": filesApi.$defs, "jobs.json": jobs.$defs, "machine.json": machine.$defs, "power.json": power.$defs, "push.json": push.$defs, "state.json": state.$defs, "stream.json": stream.$defs, "values.json": values.$defs };
 const KNOWN = new Set([
   "$ref", "description", "const", "enum", "anyOf", "oneOf", "allOf", "dependentRequired", "not", "if", "then", "else", "type", "pattern", "minLength", "maxLength", "minimum", "maximum", "items", "minItems", "maxItems",
   "uniqueItems", "required", "properties", "propertyNames", "minProperties", "additionalProperties", "unevaluatedProperties",

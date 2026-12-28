@@ -788,6 +788,9 @@ func (e *Engine) sendDeviceStatus(ctx context.Context, due func() bool) {
 	if e.d.Ports != nil {
 		st.Ports = e.d.Ports()
 	}
+	if e.d.KeptHere != nil {
+		st.KeptHere = e.d.KeptHere()
+	}
 	sent := warningsKey(st.Warnings)
 	e.partsStatus(&st)
 	news, counts := syncKeys(st.Sync)

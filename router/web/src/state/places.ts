@@ -7,12 +7,20 @@ import { plural } from "./words.ts";
 /** So many servers are named, and more are counted. */
 const NAMED_MAX = 2;
 
+/** Where a private project is. */
+export const onlyOn = (computer: string): string => `Only on ${computer}`;
+
 /** A machine that has connected: one that is still being added has no files yet. */
-const cameIn = (m: Machine): boolean => m.device !== null && m.device.lastSeenAt !== null && m.state !== "not_set_up";
+export const cameIn = (m: Machine): boolean => m.device !== null && m.device.lastSeenAt !== null && m.state !== "not_set_up";
 const serversIn = (machines: readonly Machine[]) => machines.filter((m) => m.kind === "server" && cameIn(m));
 
-/** "All computers + gpu-box", or the name of the one computer there is. Names from outside: draw it as remote text. */
-export function placeOf(project: Pick<ProjectView, "servers">, machines: readonly Machine[]): string {
+/**
+ * "Only on MacBook Air" for one that the hub has closed. "All computers + gpu-box", or the name of the one computer there is.
+ * While a computer works on a click, what it said stands there instead. Names from outside: draw it as remote text.
+ */
+export function placeOf(project: Pick<ProjectView, "servers" | "keptOn" | "note">, machines: readonly Machine[]): string {
+  if (project.keptOn !== undefined) return onlyOn(project.keptOn);
+  if (project.note) return project.note;
   const all = machines.filter((m) => m.kind === "computer");
   // Before the first computer has said hello, the one that is set up is the place.
   const computers = all.some(cameIn) ? all.filter(cameIn) : all;
@@ -36,3 +44,9 @@ export function emptyServer(machine: Machine, projects: readonly ProjectView[]):
   const named = projects.flatMap((p) => (p.servers === null ? [] : [p.servers]));
   return serversIn([machine]).length > 0 && Boolean(machine.device?.fileSync) && named.length > 0 && !named.some((servers) => servers.includes(machine.id));
 }
+
+/**
+ * Whether one computer can keep a project for itself (contracts/keep-here.md §1): a repository or a folder of the hub's own
+ * list. The linked folder itself cannot, a worktree goes with its repository, and one click at a time is enough.
+ */
+export const canBeKept = ({ hubId, root, kind, note }: Pick<ProjectView, "hubId" | "root" | "kind" | "note">): boolean => !note && hubId !== null && root !== "" && (kind === "repository" || kind === "folder");

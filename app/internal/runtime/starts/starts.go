@@ -70,6 +70,8 @@ type Options struct {
 	// Refused is the file that this device could not keep under its name, of the data set or below the folder at a space path; ""
 	// or nil: nobody knows. link: the name is that of a link, which stands where a folder has to be.
 	Refused func(spaceID, path string) (name string, link bool)
+	// InUse is contract.DataInUse.DatabasesInUse for this device; nil: nobody knows.
+	InUse func(ctx context.Context, spaceID, project string) (dbs []contract.UnsentFile, others bool)
 
 	// At is for tests: called before each step, with files, env, setup, data, last, launching, started or ended, and after each
 	// write of a note, with "noted".
@@ -163,6 +165,7 @@ type one struct {
 	feed    int64                 // the commit that it waits for now, 0 for none
 	missing *contract.DataMissing // the last answer
 	proving bool                  // somebody looks after its endSeq
+	open    bool                  // a look after its end found a database that a program has open
 	disk    string                // the state that the note has on the disk, "" without a note there
 	triedAt time.Time             // when the router was there and its results were not all sent yet
 	looked  bool                  // Place.Look was here
@@ -302,7 +305,7 @@ func (s *Starts) Handle(ctx context.Context, m *contract.JobStartMsg) (contract.
 	if !ok {
 		return refuse(contract.JobStartSpace)
 	}
-	if _, err := folderIn(space, m.Cwd); err != nil {
+	if _, err := folderIn(space, m.Cwd); err != nil || s.outside(m.SpaceID, m.Cwd) {
 		return refuse(contract.JobStartFolder)
 	}
 	if !runs(m.Command) || s.o.PC && strings.Contains(m.Command, "\n") { // cmd.exe takes one line
@@ -429,6 +432,11 @@ func (s *Starts) space(id string) (path string, ok bool) {
 		}
 	}
 	return "", false
+}
+
+// outside reports whether a folder is kept on one computer: no start works there, and no request names it.
+func (s *Starts) outside(spaceID, cwd string) bool {
+	return slices.ContainsFunc(s.o.Spaces(), func(l contract.LocalSpace) bool { return l.SpaceID == spaceID && l.Outside(cwd) })
 }
 
 // folderIn reports whether the folder cwd of a space is there. An error: it is no folder, or a link leads out of the space.
@@ -560,7 +568,7 @@ func (s *Starts) Of(id string) (contract.JobStart, bool) {
 	if j == nil || j.State != started && j.State != launching {
 		return contract.JobStart{}, false
 	}
-	return contract.JobStart{From: j.From, Notes: s.notes(j), EndSeq: j.EndSeq}, true
+	return contract.JobStart{From: j.From, Notes: s.notes(j), EndSeq: j.EndSeq, Databases: j.Databases}, true
 }
 
 // notes are the JobNotes of a start, in their order. The caller holds mu.

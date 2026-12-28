@@ -55,6 +55,8 @@ const (
 	TypeAgentSignIn                = "agent.sign_in"
 	TypeAgentSignInCancel          = "agent.sign_in_cancel"
 	TypeForwardsChanged            = "forwards.changed"
+	TypeFolderKept                 = "folder.kept"
+	TypeFolderKeep                 = "folder.keep"
 	TypeForwardListening           = "forward.listening"
 	TypeJobRead                    = "job.read"
 	TypeJobStop                    = "job.stop"
@@ -175,6 +177,8 @@ var channelMessages = map[Channel]map[string]func() Message{
 		TypeAgentSignIn:                func() Message { return new(AgentSignInMsg) },
 		TypeAgentSignInCancel:          func() Message { return new(AgentSignInCancelMsg) },
 		TypeForwardsChanged:            func() Message { return new(ForwardsChangedMsg) },
+		TypeFolderKept:                 func() Message { return new(FolderKeptMsg) },
+		TypeFolderKeep:                 func() Message { return new(FolderKeepMsg) },
 		TypeForwardListening:           func() Message { return new(ForwardListeningMsg) },
 		DataMsgSay:                     func() Message { return new(DataSayMsg) },
 		DataMsgHold:                    func() Message { return new(DataHoldMsg) },
@@ -330,6 +334,8 @@ type DeviceWelcomeMsg struct {
 	Data bool `json:"data,omitempty"`
 	// Owner is nil from an older router: the device keeps what it holds (auth.md §4.5).
 	Owner *OwnerProof `json:"owner,omitempty"`
+	// Kept comes to a device with CapabilityKeepHere, which takes it before it sends anything (keep-here.md §6).
+	Kept *KeptList `json:"kept,omitempty"`
 }
 
 // DeviceCopiedMsg answers DeviceHelloMsg in place of a welcome, before close 4403: another computer
@@ -684,6 +690,19 @@ type AgentSignInCancelMsg struct {
 	ForDevice *AgentSignInFor `json:"forDevice,omitempty"`
 }
 
+// FolderKeptMsg is the whole list of closed folders, each time it changes (stream.md §5). Rev only grows.
+type FolderKeptMsg struct {
+	Header
+	KeptList
+}
+
+// FolderKeepMsg: a page asks this computer to keep a project. The ack's result is a KeepAnswer, a no too.
+type FolderKeepMsg struct {
+	Envelope
+	SpaceID string `json:"spaceId"`
+	Path    string `json:"path"`
+}
+
 // ForwardsChangedMsg is every forward that names this device; it replaces the device's list, so a forward that is not in
 // it is gone. Until PausedUntil (Free plan) no device asks for a tunnel (stream.md §12.1, §12.5).
 type ForwardsChangedMsg struct {
@@ -822,6 +841,8 @@ type ProjectsChangedMsg struct {
 	Header
 	SpaceID  string    `json:"spaceId"`
 	Projects []Project `json:"projects"`
+	// Kept are the closed folders of the space (keep-here.md §5).
+	Kept []KeptFolder `json:"kept,omitempty"`
 }
 
 // StatusChangedMsg pushes the deployment status.
@@ -917,6 +938,8 @@ func (*DevicePoweroffStateMsg) MsgType() string        { return TypeDevicePowero
 func (*AgentSignInMsg) MsgType() string                { return TypeAgentSignIn }
 func (*AgentSignInCancelMsg) MsgType() string          { return TypeAgentSignInCancel }
 func (*ForwardsChangedMsg) MsgType() string            { return TypeForwardsChanged }
+func (*FolderKeptMsg) MsgType() string                 { return TypeFolderKept }
+func (*FolderKeepMsg) MsgType() string                 { return TypeFolderKeep }
 func (*ForwardListeningMsg) MsgType() string           { return TypeForwardListening }
 func (*DataSayMsg) MsgType() string                    { return DataMsgSay }
 func (*DataHoldMsg) MsgType() string                   { return DataMsgHold }

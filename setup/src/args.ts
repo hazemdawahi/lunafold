@@ -19,6 +19,8 @@ export interface Options {
   /** False with init --no-modify-path: setup prints the PATH line instead of adding it to the shell profile (D-126). */
   modifyPath: boolean;
   folder?: string;
+  /** What stays on this computer only, a project each, by its name or its path in the folder. */
+  keepHere?: string[];
   spaceName?: string;
   deviceName?: string;
   plan?: Plan;
@@ -56,6 +58,7 @@ ${sessions ? "  npx lunafold init --adapter        install or repair only Claude
 
 Options:
   --folder <path>        the folder to link (default: setup finds it)
+  --keep-here <name>     a project that stays on this computer only
   --space-name <name>    the workspace's name (default: the folder's name)
   --device-name <name>   this computer's name (default: its host name)
   --account-id <id>      the Cloudflare account, when you have several
@@ -105,6 +108,7 @@ export function parseOptions(argv: readonly string[], sessions = true): Options 
         adapter: { type: "boolean" },
         "no-modify-path": { type: "boolean" },
         folder: { type: "string" },
+        "keep-here": { type: "string", multiple: true },
         "space-name": { type: "string" },
         "device-name": { type: "string" },
         plan: { type: "string" },
@@ -166,6 +170,12 @@ export function parseOptions(argv: readonly string[], sessions = true): Options 
   if (v["no-modify-path"] && (v.adapter || cmd === "uninstall")) {
     throw new SetupError("usage", "--no-modify-path goes with init without --adapter: `npx lunafold@<version> init --no-modify-path`.");
   }
+  if (v["keep-here"] !== undefined) {
+    if (v.recover || v.adapter || cmd === "uninstall") {
+      throw new SetupError("usage", "--keep-here goes with init alone: `npx lunafold init --keep-here <name>`.");
+    }
+    if (v["keep-here"].some((name) => name.trim() === "")) throw new SetupError("usage", "--keep-here needs the name of a project.");
+  }
   if (v["own-host"] !== undefined && v["own-one-liner"]) {
     throw new SetupError("usage", "Use either --own-host or --own-one-liner.");
   }
@@ -188,6 +198,7 @@ export function parseOptions(argv: readonly string[], sessions = true): Options 
   set("ownOneLiner", v["own-one-liner"]);
   set("purge", v.purge);
   set("folder", v.folder);
+  set("keepHere", v["keep-here"]);
   set("spaceName", v["space-name"]);
   set("deviceName", v["device-name"]);
   set("plan", oneOf("plan", v.plan, ["free", "paid"] as const));

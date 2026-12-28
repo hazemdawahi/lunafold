@@ -1,7 +1,7 @@
-import { D, PROTOCOL_VERSION, type DeploymentStatus, type Device, type Hardware, type MachinePower, type MachineStatus, type Project, type SessionSummary, type Space } from "../contract.ts";
+import { D, PROTOCOL_VERSION, type DeploymentStatus, type Device, type Hardware, type KeptFolder, type MachinePower, type MachineStatus, type Project, type SessionSummary, type Space } from "../contract.ts";
 import { app, LAST_LOOK_KEY, mayRemember, whenSignedOut, type AppState } from "./app.ts";
 import { needsNow, twoVersions } from "./needs.ts";
-import type { HubProjects } from "./projects.ts";
+import type { HubKept, HubProjects } from "./projects.ts";
 import type { SessionMap } from "./sessions.ts";
 
 // The last look (contracts/DECISIONS.md D-412): a small copy of what the page showed, so that it opens at once the next
@@ -37,18 +37,20 @@ export interface Remembered {
   status: DeploymentStatus;
   sessions: SessionMap;
   projects: HubProjects;
+  kept: HubKept;
   models: Record<string, string>;
 }
 
 // What is copied, by name.
 
 const SESSION = ["sessionId", "title", "spaceId", "cwd", "projectId", "agent", "state", "pausedReason", "errorReason", "where", "kind", "runnerDeviceId", "lastHolderDeviceId", "registeredByDeviceId", "createdAt", "updatedAt", "lastActivityAt", "archived", "pinned", "usage"] as const;
-const DEVICE = ["deviceId", "kind", "name", "primary", "createdAt", "lastSeenAt", "presence", "asleep", "appVersion", "claudeCodeVersion"] as const;
+const DEVICE = ["deviceId", "kind", "name", "primary", "createdAt", "lastSeenAt", "presence", "asleep", "appVersion", "claudeCodeVersion", "keptHere"] as const;
 const MACHINE = ["provider", "state", "deviceId", "claudeCodeVersion", "startedAt", "alwaysOn"] as const;
 /** A server's power: its card has its lines from the start, and no button works before the hub has answered. */
 const POWER = ["state", "since", "can", "provider", "noPlan"] as const;
 const SPACE = ["spaceId", "name", "davName", "caseInsensitive", "createdAt", "headSeq", "trackedFiles", "totalBytes"] as const;
 const PROJECT = ["projectId", "spaceId", "root", "kind", "name", "mainProjectId", "parentProjectId", "state", "lastActivityAt", "servers"] as const;
+const KEPT = ["id", "spaceId", "path", "name", "deviceId", "deviceName", "since"] as const;
 
 const pick = (from: object, keys: readonly string[]) => Object.fromEntries(keys.flatMap((k) => ((from as Record<string, unknown>)[k] === undefined ? [] : [[k, (from as Record<string, unknown>)[k]]])));
 
@@ -99,6 +101,7 @@ export function lastLook(s: AppState, needs: number, seen: Readonly<Record<strin
       },
       sessions: sessions.map((x) => ({ ...pick(x, SESSION), title: x.title?.slice(0, TITLE_MAX) ?? null })),
       projects: Object.values(s.projects).flatMap((list) => list.map((p) => pick(p, PROJECT))),
+      kept: Object.values(s.kept).flatMap((list) => list.map((k) => pick(k, KEPT))),
       models: Object.fromEntries(sessions.flatMap((x) => (seen[x.sessionId] ? [[x.sessionId, seen[x.sessionId]]] : []))),
     });
     // Its size as the browser counts it, two bytes for each character at most.
@@ -214,6 +217,7 @@ function readStatus(o: Raw, deploymentId: string, savedAt: number): DeploymentSt
         ...(d.asleep === true ? { asleep: true } : {}),
         appVersion: maybe(d.appVersion, (v) => text(v, 64)),
         claudeCodeVersion: maybe(d.claudeCodeVersion, (v) => text(v, 64)),
+        keptHere: amount(d.keptHere),
         os: null,
         arch: null,
         agents: [],
@@ -281,6 +285,10 @@ function readAbove(v: unknown): Above | null {
   return fits(width, Infinity) && fits(line, LINE_MAX) && fits(asks, ASKS_MAX) ? { width, line, asks } : null;
 }
 
+function readKept(k: Raw): KeptFolder {
+  return { id: id("kep")(k.id), spaceId: id("spc")(k.spaceId), path: text(k.path), name: text(k.name, 256), deviceId: id("dev")(k.deviceId), deviceName: text(k.deviceName, 128), since: number(k.since) };
+}
+
 /** Reads a copy; null for one that has ended, is of another version, or is not as expected. */
 export function readLastLook(raw: string | null, now: number = Date.now()): Remembered | null {
   if (!raw || raw.length > D.webLastLookMaxBytes) return null;
@@ -290,6 +298,8 @@ export function readLastLook(raw: string | null, now: number = Date.now()): Reme
     if (o.v !== VERSION || now >= expiresAt || expiresAt > savedAt + D.webLastLookMaxAgeMs || savedAt > now + 60_000) return null;
     const projects: Record<string, Project[]> = {};
     for (const p of items(o.projects).map(readProject)) (projects[p.spaceId] ??= []).push(p);
+    const kept: Record<string, KeptFolder[]> = {};
+    for (const k of items(o.kept).map(readKept)) (kept[k.spaceId] ??= []).push(k);
     return {
       savedAt,
       needs: Math.max(0, Math.floor(number(o.needs))),
@@ -298,6 +308,7 @@ export function readLastLook(raw: string | null, now: number = Date.now()): Reme
       status: readStatus(object(o.status), id("dep")(o.deploymentId), savedAt),
       sessions: Object.fromEntries(items(o.sessions).map(readSession).map((s) => [s.sessionId, s])),
       projects,
+      kept,
       models: Object.fromEntries(Object.entries(object(o.models)).map(([k, v]) => [sessionId(k), text(v, 256)])),
     };
   } catch {
@@ -363,7 +374,7 @@ export function keepLastLook(): () => void {
   };
   let before = app.get();
   const offApp = app.subscribe((s) => {
-    if (s.sessions !== before.sessions || s.status !== before.status || s.projects !== before.projects || s.lastAbove !== before.lastAbove) soon();
+    if (s.sessions !== before.sessions || s.status !== before.status || s.projects !== before.projects || s.kept !== before.kept || s.lastAbove !== before.lastAbove) soon();
     before = s;
   });
   modelNews = soon;

@@ -22,6 +22,18 @@ type Placer interface {
 	TranscriptCwd(transcript []byte) string
 }
 
+// SessionLooker is ListLocal for one session, without its size; not_found when it is not on this device. It is asked before
+// each send of a session (keep-here.md §2).
+type SessionLooker interface {
+	LocalSession(ctx context.Context, sessionID string) (contract.LocalSession, error)
+}
+
+// WorkLister is an agent that has to read all of its files to say in which folders the sessions worked. ListLocal leaves
+// that out, and while something is kept on one computer it is asked like this instead (keep-here.md §2).
+type WorkLister interface {
+	ListWorked(ctx context.Context) ([]contract.LocalSession, error)
+}
+
 // OpenChecker reports live local processes that have a session open (state.md §13.3).
 type OpenChecker interface {
 	SessionOpen(sessionID string) (bool, []int)
@@ -54,9 +66,10 @@ type ConfigMerger interface {
 type SetupMerger interface {
 	// SetupMerge is how the config file lp merges by its parts; nil: the whole file is one value. own finds a value of
 	// this computer's .env files in a text: the part with it stays here, as one with a key does.
-	SetupMerge(lp string, spaces []string, own func(string) bool) *setupmerge.Spec
+	// The entry of a project that is kept on one computer stays here too, and nobody hears of it (keep-here.md §2).
+	SetupMerge(lp string, spaces []contract.LocalSpace, own func(string) bool) *setupmerge.Spec
 	// SetupKeys is the file lp without the places that stay here for a key or for such a value, and those places.
-	SetupKeys(lp string, file []byte, spaces []string, own func(string) bool) (rest []byte, places []contract.Redaction, err error)
+	SetupKeys(lp string, file []byte, spaces []contract.LocalSpace, own func(string) bool) (rest []byte, places []contract.Redaction, err error)
 	// SetupNamed is what the place r of another computer is called for a person, and "" for one that nobody has to miss.
 	SetupNamed(r contract.Redaction) string
 	// SetupPlugin: a program of the agent wrote the whole file lp and can get it again. Its delete does not travel, and

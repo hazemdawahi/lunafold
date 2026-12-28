@@ -13,6 +13,7 @@ file, no message and no reply got lost or came twice. GitHub runs all of them
 | A new computer is killed twenty times while your work comes back, and its line is cut | It ends with everything, whole, and never says more than is there | [new computer](../../e2e/chaos/new-computer.test.ts) |
 | Two machines and a phone change, rename or delete the same file | Every version stays | [files](../../e2e/chaos/files.test.ts), [folders](../../e2e/chaos/folders.test.ts) |
 | An agent deletes more than 50 files at once | They stay until you say yes, and you can bring them back | [files](../../e2e/chaos/files.test.ts) |
+| A program is killed while a project stops to sync, or starts again | Nothing of the project goes up any more, or every file is everywhere: never something between | [keep here](../../e2e/chaos/keep-here.test.ts) |
 | A machine stands still, and wakes up after another one took over its session | It stops, and the session goes on at one place | [sessions](../../e2e/chaos/sessions.test.ts), [terminal](../../e2e/chaos/terminal.test.ts) |
 | A machine loses its connection while you pick another one | Only one of them runs the session at any time | [one machine](../../e2e/chaos/one-machine.test.ts) |
 | Two machines commit on one branch while they can't see each other | Both commits stay | [git](../../e2e/chaos/git.test.ts) |

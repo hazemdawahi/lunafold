@@ -11,6 +11,7 @@ import (
 
 	"github.com/hazemdawahi/lunafold/app/internal/contract"
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/internal/logsafe"
+	"github.com/hazemdawahi/lunafold/app/internal/runtime/statustext"
 )
 
 // errAgain: the note could not be written, so nothing was started, and everything is looked at once more.
@@ -138,10 +139,16 @@ func (s *Starts) last(ctx context.Context, j *one) (b begin, err error) {
 	s.mu.Lock()
 	m := j.missing
 	s.mu.Unlock()
-	if m != nil {
-		if text := s.elsewhere(*m, s.start(j).Project, "did not come here"); text != "" {
+	st, tell := s.start(j), func(text string) {
+		if text != "" {
 			b.first = strings.TrimPrefix(b.first+"\n[Lunafold: "+s.line(j, text)+".]", "\n")
 		}
+	}
+	if m != nil {
+		tell(s.elsewhere(*m, st.Project, "did not come here"))
+	}
+	for _, text := range s.inUse(ctx, st) {
+		tell(text)
 	}
 	return b, nil
 }
@@ -383,6 +390,9 @@ func (s *Starts) isThere(st Start) (bool, error) {
 	return folderIn(space, st.Cwd)
 }
 
+// keptHere ends a start whose project is kept on one computer since it was asked for.
+func keptHere() error { return &Ended{Why: files, Text: statustext.StaysHere} }
+
 func (s *Starts) notThere(st Start) error {
 	if st.Cwd == "" {
 		return &Ended{Why: files, Text: "The workspace is not on " + s.name(s.o.DeviceID()) + "."}
@@ -402,6 +412,9 @@ func (s *Starts) data(ctx context.Context, st Start, say func(State)) ([]string,
 	var asked, noWay time.Time // the last answer, and the first of those in a row that nothing can come
 	// A file can be here between two looks, and then nothing is seen coming: so the first questions come soon after each other.
 	for pause := lookEvery; ; {
+		if s.outside(st.SpaceID, st.Cwd) {
+			return nil, keptHere()
+		}
 		m, err := s.o.Hub.DataMissing(ctx, st.SpaceID, st.Cwd, "")
 		if err != nil {
 			return nil, err
@@ -410,7 +423,7 @@ func (s *Starts) data(ctx context.Context, st Start, say func(State)) ([]string,
 		slept := now.Sub(asked) > pause+contract.RunAskMs*time.Millisecond
 		asked, pause = now, min(2*pause, contract.RunDataAskMs*time.Millisecond)
 		counted := s.answered(st.JobID, m)
-		if m.Files == 0 {
+		if m.Files == 0 || s.onlyDatabases(ctx, st, m) {
 			if !counted { // else a file that is no big one any more can be among those that still come
 				return nil, nil
 			}
@@ -451,6 +464,17 @@ func (s *Starts) data(ctx context.Context, st Start, say func(State)) ([]string,
 	}
 }
 
+// onlyDatabases reports whether each big file that is missing is a database that a program here has open. The program can run for days,
+// so the command does not wait for it: it finds the database as that program has it, like one of the file sync, and its output says so
+// first. The router only knows that the files are here and in use. Whose they are, this device looks up itself.
+func (s *Starts) onlyDatabases(ctx context.Context, st Start, m contract.DataMissing) bool {
+	if m.Why != contract.DataWhyInUse || s.o.InUse == nil {
+		return false
+	}
+	dbs, others := s.o.InUse(ctx, st.SpaceID, st.Project)
+	return !others && len(dbs) > 0 && int64(len(dbs)) == m.Files // else another file is still on its way
+}
+
 // answered takes what the router said of the big files, and reports whether it counted one before.
 func (s *Starts) answered(id string, m contract.DataMissing) (counted bool) {
 	s.mu.Lock()
@@ -460,7 +484,8 @@ func (s *Starts) answered(id string, m contract.DataMissing) (counted bool) {
 		return false
 	}
 	// Without a reason it moves or waits for its turn.
-	if before := j.missing; before != nil && before.Bytes != m.Bytes || m.Files > 0 && m.Why == "" {
+	// Only another number is a movement. An answer without a reason is none: such a file can fail at each try.
+	if before := j.missing; before != nil && (before.Bytes != m.Bytes || before.Files != m.Files) {
 		j.moved(s.now())
 	}
 	counted = j.Counted
@@ -581,6 +606,9 @@ func (l *look) once(ctx context.Context) error {
 	}
 	space, cwd, feed := j.SpaceID, j.Cwd, j.feed
 	s.mu.Unlock()
+	if s.outside(space, cwd) {
+		return keptHere()
+	}
 	if !s.o.Place.Allowed(ctx) && ctx.Err() == nil {
 		return s.offHere()
 	}

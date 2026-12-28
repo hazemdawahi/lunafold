@@ -21,6 +21,7 @@
     { "$ref": "#/$defs/MachineKeyMsg" }, { "$ref": "#/$defs/MachineKeyResultMsg" },
     { "$ref": "#/$defs/DevicePoweroffMsg" }, { "$ref": "#/$defs/DevicePoweroffStateMsg" },
     { "$ref": "#/$defs/ForwardsChangedMsg" }, { "$ref": "#/$defs/ForwardListeningMsg" },
+    { "$ref": "#/$defs/FolderKeptMsg" }, { "$ref": "#/$defs/FolderKeepMsg" },
     { "$ref": "#/$defs/DataSayMsg" }, { "$ref": "#/$defs/DataHoldMsg" }, { "$ref": "#/$defs/DataReportMsg" }, { "$ref": "#/$defs/DataMovedMsg" },
     { "$ref": "#/$defs/DataChangedMsg" }, { "$ref": "#/$defs/DataTransferMsg" }, { "$ref": "#/$defs/DataCancelMsg" }, { "$ref": "#/$defs/DataOnlyMsg" },
     { "$ref": "#/$defs/JobReadMsg" }, { "$ref": "#/$defs/JobStopMsg" }, { "$ref": "#/$defs/JobEndedMsg" },
@@ -96,7 +97,7 @@
     "TurnState": { "enum": ["idle", "mid_turn", "awaiting_permission", "unknown"] },
     "ContinuationReason": { "enum": ["sleep", "lease_expired", "mode_change", "bring_back", "return_to_laptop", "self_fence", "resize", "shutdown", "owner", "agent_restarted", "input_timeout", "none"] },
     "TurnEndReason": { "enum": ["end_turn", "max_tokens", "max_turn_requests", "refusal", "cancelled", "error", "interrupted", "handoff", "lease_lost", "unknown"] },
-    "Capability": { "enum": ["acp", "tui_hooks", "wrapper", "prompt_injection", "sleep_events", "agent_mode", "owner_yes", "power", "agents", "setup_sync", "ports", "forwards", "data", "values", "jobs", "job_start", "data_relay"] },
+    "Capability": { "enum": ["acp", "tui_hooks", "wrapper", "prompt_injection", "sleep_events", "agent_mode", "owner_yes", "power", "agents", "setup_sync", "ports", "forwards", "data", "values", "jobs", "job_start", "data_relay", "keep_here"] },
     "Topic": { "type": "string", "pattern": "^(sessions|status|files:(spc_[0-7][0-9a-hjkmnp-tv-z]{25}|agt_[a-z][a-z0-9]{1,31}))$" },
     "SeqMap": {
       "type": "object",
@@ -462,7 +463,8 @@
         "ports": {
           "type": "array", "items": { "$ref": "#/$defs/ListeningPort" },
           "description": "from a machine with capability ports: what listens there now, at most portsListMax; absent while the runner has not read it yet (machine.md §1.9)"
-        }
+        },
+        "keptHere": { "type": "integer", "minimum": 0, "description": "from a computer with capability keep_here: how many folders it keeps that the router has no row of (keep-here.md §5)" }
       },
       "unevaluatedProperties": false
     },
@@ -646,7 +648,8 @@
         "heads": { "$ref": "#/$defs/SeqMap" },
         "laptopPaths": { "anyOf": [ { "$ref": "#/$defs/PathProfile" }, { "type": "null" } ] },
         "data": { "const": true, "description": "this router keeps the records of big files (data-moves.md §2); absent: every file is an ordinary one" },
-        "owner": { "$ref": "auth.json#/$defs/OwnerProof", "description": "absent from an older router: the device keeps what it holds (auth.md §4.5)" }
+        "owner": { "$ref": "auth.json#/$defs/OwnerProof", "description": "absent from an older router: the device keeps what it holds (auth.md §4.5)" },
+        "kept": { "$ref": "#/$defs/KeptList", "description": "only for a device with capability keep_here; handled before it sends anything" }
       },
       "unevaluatedProperties": false
     },
@@ -1061,6 +1064,35 @@
       },
       "unevaluatedProperties": false
     },
+    "KeptList": {
+      "description": "all closed folders for this device (keep-here.md §6)",
+      "type": "object", "required": ["rev", "folders"],
+      "properties": {
+        "rev": { "$ref": "common.json#/$defs/Seq", "description": "only grows" },
+        "folders": { "type": "array", "items": { "$ref": "files-api.json#/$defs/KeptFolder" } }
+      },
+      "unevaluatedProperties": false
+    },
+    "FolderKeptMsg": {
+      "description": "router -> device: the whole list of closed folders, each time it changes (keep-here.md §6)",
+      "$ref": "#/$defs/Envelope", "required": ["rev", "folders"],
+      "properties": {
+        "type": { "const": "folder.kept" }, "id": false,
+        "rev": { "$ref": "common.json#/$defs/Seq" },
+        "folders": { "type": "array", "items": { "$ref": "files-api.json#/$defs/KeptFolder" } }
+      },
+      "unevaluatedProperties": false
+    },
+    "FolderKeepMsg": {
+      "description": "router -> computer: a page asks to keep this project here (files-api.md §6.2); the ack's result is a files-api.json KeepAnswer",
+      "$ref": "#/$defs/Envelope", "required": ["id", "spaceId", "path"],
+      "properties": {
+        "type": { "const": "folder.keep" },
+        "spaceId": { "$ref": "common.json#/$defs/SpaceId" },
+        "path": { "$ref": "common.json#/$defs/RelPath" }
+      },
+      "unevaluatedProperties": false
+    },
     "ForwardListeningMsg": {
       "description": "stream.md §12.4: the forward's laptop listens on localPort for it",
       "$ref": "#/$defs/Envelope", "required": ["id", "forwardId", "localPort"],
@@ -1292,7 +1324,8 @@
       "properties": {
         "type": { "const": "projects.changed" }, "id": false,
         "spaceId": { "$ref": "common.json#/$defs/SpaceId" },
-        "projects": { "type": "array", "items": { "$ref": "files-api.json#/$defs/Project" } }
+        "projects": { "type": "array", "items": { "$ref": "files-api.json#/$defs/Project" } },
+        "kept": { "type": "array", "items": { "$ref": "files-api.json#/$defs/KeptFolder" }, "description": "the closed folders of the space" }
       },
       "unevaluatedProperties": false
     },

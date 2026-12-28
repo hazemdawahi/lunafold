@@ -126,6 +126,38 @@ describe("what is missing for a start", () => {
       expect(ask(d, "air")).toEqual({ files: 1, bytes: 6 * GB, folder: "train/data", from: DEVICES.mac });
     }));
 
+  // On a disk without clones the only copy of what the hub knows is the very file that SQLite writes into.
+  it("counts a database that a program has open on the computer that asked only while its older version can come", () =>
+    inWorld(async (w) => {
+      const [db, set] = ["train/data/app.db", "train/data/set.bin"];
+      const d = await world(w);
+      say(d, "mac", file(db, "yesterday"), file(set, "s"));
+      const transfer = (path: string) => w.take("data.transfer").map((o) => o.msg as { transfer: { transferId: string; set: { path: string } } }).findLast((m) => m.transfer.set.path === path)!.transfer.transferId;
+      const fails = async (path: string) => {
+        d.moved(DEVICES.mac, { transferId: transfer(path), state: "failed", code: "conflict", pieces: 0, bytes: 0, left: GB });
+        await settle();
+      };
+      await settle();
+      const opened = (...paths: string[]) => { d.records.opened(SPACE, DEVICES.mac, paths, () => true); };
+      opened(db, "train/nowhere.db");
+      expect(ask(d, "air")).toMatchObject({ files: 2 });
+      await fails(db);
+      expect(ask(d, "air")).toEqual({ files: 1, bytes: GB, folder: "train/data", from: DEVICES.mac });
+      say(d, "air", file(set, "s"));
+      expect(ask(d, "air")).toEqual(NOTHING);
+      // The next start from there finds it closed: it is waited for like any file.
+      opened();
+      expect(ask(d, "air")).toMatchObject({ files: 1, bytes: GB });
+      opened(db);
+      expect(ask(d, "air")).toEqual(NOTHING);
+      // Its program closed it, so there is a whole version again. That one is waited for, also after a try that failed.
+      say(d, "mac", put(db, 1, "today", { size: GB }));
+      expect(ask(d, "air")).toMatchObject({ files: 1, bytes: GB });
+      await settle();
+      await fails(db);
+      expect(ask(d, "air")).toMatchObject({ files: 1, bytes: GB });
+    }));
+
   it("makes a plan at the first question of a start, so its room is the one that a start has", () =>
     inWorld(async (w) => {
       const waits = new Set<string>();

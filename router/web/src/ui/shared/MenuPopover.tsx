@@ -1,6 +1,6 @@
 import type { ReactNode, RefObject } from "react";
 import { focusIsLost } from "../focus.ts";
-import { useOpener } from "../dialogFrame.ts";
+import { focusBack, useOpener } from "../dialogFrame.ts";
 import { Popover, PopoverAnchor, PopoverContent } from "@/components/ui/popover";
 
 /** The panel of a Menu (Menu.tsx) from 768 px: at its three dots. What it is about stands beside it on the page. */
@@ -23,7 +23,7 @@ export function MenuPopover({
   onClose: () => void;
   children: ReactNode;
 }) {
-  const { frame } = useOpener();
+  const { opener, frame } = useOpener();
   return (
     <Popover open={open} onOpenChange={(now) => !now && onClose()}>
       <PopoverAnchor virtualRef={button as RefObject<HTMLButtonElement>} />
@@ -41,7 +41,8 @@ export function MenuPopover({
         }}
         onCloseAutoFocus={(e) => {
           e.preventDefault();
-          if (focusIsLost()) button.current?.focus({ preventScroll: true });
+          // Its dots can have gone with their row: then the list has it.
+          if (focusIsLost()) focusBack(button.current ?? opener);
         }}
         className="max-h-(--radix-popover-content-available-height) w-[320px] overflow-y-auto overscroll-contain p-2 ease-out-soft data-[state=closed]:duration-(--motion-fast) data-[state=closed]:zoom-out-97 data-[state=open]:duration-(--motion-base) data-[state=open]:zoom-in-97"
       >

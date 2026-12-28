@@ -3,12 +3,12 @@ import { Folder } from "lucide-react";
 import { DOT, formatBytes, oneLine } from "../../lib/format.ts";
 import { useMachines } from "../../state/machines.ts";
 import { placeOf } from "../../state/places.ts";
-import { projectAt, projectName, useProjects, type ProjectView } from "../../state/projects.ts";
+import { projectAt, projectName, useListed, type ProjectView } from "../../state/projects.ts";
 import { files } from "../../state/syncWords.ts";
 import { usePlacedWarnings } from "../../state/warnings.ts";
 import { EMPTY, OPEN_WITH, putWords } from "../../state/words.ts";
 import { escapeRemote, RemoteText } from "../../render/remoteText.tsx";
-import { ProjectRow, projectRows } from "../dashboard/Projects.tsx";
+import { END, PrivateRows, ProjectEnd, ProjectRow, projectRows } from "../dashboard/Projects.tsx";
 import { useNow, useSpaces } from "../hooks.ts";
 import { buttonClass } from "../kit.tsx";
 import { href } from "../router.ts";
@@ -34,7 +34,7 @@ export function AllProjects() {
   const spaces = useSpaces();
   // With the hub's own list: the rows are drawn once, and "No projects yet" is said only when that is so.
   const loaded = useProjectsLoaded();
-  const projects = useProjects();
+  const projects = useListed();
   const machines = useMachines();
   // What the hub says of a folder that is no project here: no page of its own would show it.
   const placed = usePlacedWarnings(useNow());
@@ -42,7 +42,7 @@ export function AllProjects() {
   const [typed, setTyped] = useState("");
 
   const own = projectRows(projects);
-  const row = (p: ProjectView) => <ProjectRow key={p.id} project={p} place={placeOf(p, machines)} />;
+  const row = (p: ProjectView) => <ProjectRow key={p.id} project={p} place={placeOf(p, machines)} end={<ProjectEnd project={p} machines={machines} />} />;
   /** The linked folder itself, after its projects: it is no project of its own. */
   const allOf = (space: (typeof spaces)[number]) => (
     <li key={space.spaceId} data-slot="space-row" className={cn(HEAD, "min-h-14 @2xl/page:min-h-[54px]")}>
@@ -57,10 +57,12 @@ export function AllProjects() {
           {oneLine(formatBytes(space.totalBytes))}
         </span>
       </span>
+      <span className={cn(END, "max-md:hidden")} />
     </li>
   );
 
-  if (loaded && own.length === 0) {
+  const privates = <PrivateRows machines={machines} />;
+  if (loaded && own.length === 0 && !machines.some((m) => m.device?.keptHere)) {
     return (
       <Page slot="projects-screen" title="Projects" backHref="#/">
         <EmptyState whole title="No projects yet." hint={`${putWords(spaces[0] ? escapeRemote(spaces[0].name) : null)} ${OPEN_WITH}.`} />
@@ -108,6 +110,8 @@ export function AllProjects() {
                   ) : null}
                   <ul role="list" aria-label={escapeRemote(space.name)} className={ROWS}>
                     {own.filter((p) => p.spaceId === space.spaceId).map(row)}
+                    {/* The hub does not say in which folder they are. */}
+                    {space === spaces.at(-1) ? privates : null}
                     {allOf(space)}
                   </ul>
                 </div>

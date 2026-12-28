@@ -1,4 +1,5 @@
 import type { Project } from "../../src/contract.ts";
+import { keepRoutes, keptOf } from "./keep.ts";
 import type { State } from "./state.ts";
 import { fail, ok, ulid, type ApiReq, type Out } from "./util.ts";
 import type { Viewers } from "./viewer.ts";
@@ -64,9 +65,9 @@ export function projectIdOf(st: State, viewers: Viewers, spaceId: string, cwd: s
 }
 
 export function projectsRoutes(st: State, r: ApiReq, viewers: Viewers): Out | null {
-  if (r.method === "GET" && r.path === "/v1/projects") return ok({ projects: projectsOf(st, r.query.get("spaceId")) });
+  if (r.method === "GET" && r.path === "/v1/projects") return ok({ projects: projectsOf(st, r.query.get("spaceId")), kept: keptOf(st, r.query.get("spaceId")) });
   const m = /^\/v1\/projects\/([^/]+)$/.exec(r.path);
-  if (!m || r.method !== "PATCH") return null;
+  if (!m || r.method !== "PATCH") return keepRoutes(st, r, viewers);
   const { name } = (r.body ?? {}) as { name?: string | null };
   if (name != null && (typeof name !== "string" || name.trim() === "" || [...name].length > NAME_MAX)) fail(422, "invalid_request", { field: "name" });
   const p = st.projects.find((x) => x.projectId === decodeURIComponent(m[1]!));

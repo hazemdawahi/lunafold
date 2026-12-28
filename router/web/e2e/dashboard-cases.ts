@@ -368,7 +368,7 @@ export async function everyWay(page: Page, mock: MockClient): Promise<void> {
 
 /** The keyboard reaches all, every text reads in both themes, and a window of 320 px holds it. */
 export async function forEverybody(page: Page, mock: MockClient, browserName: string): Promise<void> {
-  for (const scene of ["five-jobs", "servers", "many"] as const) {
+  for (const scene of ["five-jobs", "servers", "many", "kept"] as const) {
     await open(page, mock, scene);
     await stands(page);
     await named(screen(page));

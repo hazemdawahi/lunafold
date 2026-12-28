@@ -49,6 +49,7 @@ export const ROUTES = {
     "GET /v1/data", "GET /v1/data/only", "GET /v1/data/missing", "POST /v1/data/bring", "POST /v1/data/forget",
     "GET /v1/jobs", "PUT /v1/devices/{deviceId}/jobs/{jobId}", "GET /v1/devices/{deviceId}/jobs/{jobId}/output",
     "POST /v1/devices/{deviceId}/jobs/{jobId}/stop",
+    "PUT /v1/ns/{ns}/keep/{id}", "DELETE /v1/ns/{ns}/keep/{id}", "POST /v1/projects/{projectId}/keep",
   ],
 };
 
@@ -69,7 +70,7 @@ export const MESSAGES = {
     "ping", "pong", "ack", "error", "hello", "welcome", "device.copied", "presence.sleeping", "presence.awake", "presence.owner", "device.status", "settings.changed",
     "sync.head", "lock.changed", "guard.resolved", "lease.revoke", "lease.revoke_cancel", "lease.lost", "session.upload_request", "device.drain", "values.changed",
     "machine.plans", "machine.power", "machine.power_result", "machine.key", "machine.key_result", "device.poweroff", "device.poweroff_state",
-    "forwards.changed", "forward.listening",
+    "forwards.changed", "forward.listening", "folder.kept", "folder.keep",
     "data.say", "data.hold", "data.report", "data.only", "data.moved", "data.changed", "data.transfer", "data.cancel", "data.view_changed",
     "job.start", "job.read", "job.stop", "job.ended",
     "subscribe", "unsubscribe", "session.unsubscribe", "viewer.screen", "sessions.changed", "projects.changed", "status.changed", "files.changed", "files.conflict",

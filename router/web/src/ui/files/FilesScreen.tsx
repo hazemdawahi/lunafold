@@ -11,10 +11,10 @@ import { formatStored } from "../../lib/format.ts";
 import { useBigFiles } from "../../state/bigFiles.ts";
 import { useMachines } from "../../state/machines.ts";
 import { placeOf } from "../../state/places.ts";
-import { projectAt, projectName, useProjects, type ProjectView } from "../../state/projects.ts";
+import { projectAt, projectName, useListed, type ProjectView } from "../../state/projects.ts";
 import { parseDocParam } from "../../state/docLinks.ts";
 import { usePlacedWarnings } from "../../state/warnings.ts";
-import { EMPTY } from "../../state/words.ts";
+import { EMPTY, OLD_COPY } from "../../state/words.ts";
 import { escapeRemote, RemoteText } from "../../render/remoteText.tsx";
 import { useSlide } from "../home/motion.tsx";
 import { useNow, useSlow, useSpaces } from "../hooks.ts";
@@ -22,9 +22,10 @@ import { ActionButton, Button, buttonClass, Field, Input, Modal, ModalActions, r
 import { QUIET, ROWS } from "../projects/look.ts";
 import { useProjectsLoaded } from "../projects/known.ts";
 import { projectNotes } from "../projects/notes.ts";
+import { KeepRows } from "../projects/KeepRows.tsx";
 import { canRename, RenameSheet } from "../projects/Rename.tsx";
 import { Arriving, SkeletonFiles } from "../projects/skeletons.tsx";
-import { href, useRoute } from "../router.ts";
+import { href, navigate, useRoute } from "../router.ts";
 import { moveWithArrows } from "../shared/arrows.ts";
 import { EmptyState } from "../shared/EmptyState.tsx";
 import { LoneFiles } from "../shared/LoneFiles.tsx";
@@ -102,7 +103,7 @@ export type FolderTabs = ComponentType<{ p: ProjectView | null; active: "files";
 export function FilesScreen({ ns, dir, show = null, Tabs }: { ns: string; dir: string; show?: "locks" | "deleted" | null; Tabs?: FolderTabs }) {
   const spaces = useSpaces();
   const space = spaces.find((s) => s.spaceId === ns);
-  const projects = useProjects();
+  const projects = useListed();
   const phone = useLayout() === "phone";
   const machines = useMachines();
   const now = useNow();
@@ -124,6 +125,8 @@ export function FilesScreen({ ns, dir, show = null, Tabs }: { ns: string; dir: s
   const atTop = project ? project.root === dir : !dir.includes("/");
   /** The project whose page this folder is. */
   const top = !Tabs && atTop && project?.root ? project : null;
+  /** One computer keeps it for itself: the hub has the old copy, which nobody can change. */
+  const closed = project?.keptOn !== undefined;
   const projectsLoaded = useProjectsLoaded();
   const outer = atTop && dir !== "" ? projectAt(ns, parentOf(dir), projects) : null;
   const up = dir === "" || (atTop && (outer === null || outer.root === "")) ? "#/projects" : href(["files", ns], { path: parentOf(dir) || undefined });
@@ -175,17 +178,21 @@ export function FilesScreen({ ns, dir, show = null, Tabs }: { ns: string; dir: s
     e.currentTarget.value = "";
   };
 
-  const menu = (
-    <Menu label="Folder actions" title={escapeRemote((atTop && project ? projectName(project) : baseName(dir)) || (space?.name ?? "Folder"))} disabled={gone}>
-      <MenuRow icon={Upload} onClick={() => fileInput.current?.click()}>
-        Upload files
-      </MenuRow>
-      <MenuRow icon={FolderUp} onClick={() => folderInput.current?.click()}>
-        Upload a folder
-      </MenuRow>
-      <MenuRow icon={FolderPlus} opens onClick={() => setNewFolder(true)}>
-        New folder
-      </MenuRow>
+  const menuRows = (
+    <>
+      {closed ? null : (
+        <>
+          <MenuRow icon={Upload} onClick={() => fileInput.current?.click()}>
+            Upload files
+          </MenuRow>
+          <MenuRow icon={FolderUp} onClick={() => folderInput.current?.click()}>
+            Upload a folder
+          </MenuRow>
+          <MenuRow icon={FolderPlus} opens onClick={() => setNewFolder(true)}>
+            New folder
+          </MenuRow>
+        </>
+      )}
       {onlyBig ? null : (
         <MenuRow icon={Download} waits onClick={() => downloadZip(ns, dir, dir ? baseName(dir) : (space?.davName ?? "files"))}>
           Download as zip
@@ -203,6 +210,18 @@ export function FilesScreen({ ns, dir, show = null, Tabs }: { ns: string; dir: s
       <MenuRow icon={all ? EyeOff : Eye} onClick={() => setAll((v) => !v)}>
         {all ? "Hide system files" : "Show system files"}
       </MenuRow>
+    </>
+  );
+  const menu = (
+    <Menu label="Folder actions" title={escapeRemote((atTop && project ? projectName(project) : baseName(dir)) || (space?.name ?? "Folder"))} disabled={gone}>
+      {top ? (
+        // A project that is closed is in no list by its number any more: its page goes on at the address of its folder.
+        <KeepRows project={top} machines={machines} before={() => route.parts[0] === "p" && navigate(href(["files", ns], { path: dir }), true)}>
+          {menuRows}
+        </KeepRows>
+      ) : (
+        menuRows
+      )}
     </Menu>
   );
   const uploadButton = phone ? (
@@ -233,7 +252,7 @@ export function FilesScreen({ ns, dir, show = null, Tabs }: { ns: string; dir: s
   // folder that is one line the page has not got all the files, so it says its size and counts none.
   const count = rows && ownLine ? formatStored(ownLine.size) : rows ? `${n.toLocaleString()}${more ? "+" : ""} ${n === 1 && !more ? "item" : "items"}` : gone || folder.error ? null : <SkeletonSub />;
   // On its page a project says where it is. Until the hub has said what is a project, nothing stands there that would go.
-  const place = !Tabs && atTop && dir !== "" && !projectsLoaded ? <SkeletonSub /> : top && !gone ? <RemoteText className="truncate" text={placeOf(top, machines)} /> : null;
+  const place = !Tabs && atTop && dir !== "" && !projectsLoaded ? <SkeletonSub /> : top && !gone ? <RemoteText className={top.note ? "text-pretty" : "truncate"} text={placeOf(top, machines)} /> : null;
   return (
     <Page
       slot="files-screen"
@@ -242,7 +261,7 @@ export function FilesScreen({ ns, dir, show = null, Tabs }: { ns: string; dir: s
       backHref={up}
       actions={
         <>
-          {uploadButton}
+          {closed ? null : uploadButton}
           {menu}
         </>
       }
@@ -260,6 +279,7 @@ export function FilesScreen({ ns, dir, show = null, Tabs }: { ns: string; dir: s
           </div>
         )}
       </div>
+      {closed ? <p className={QUIET}>{OLD_COPY}</p> : null}
       <Notices warnings={warnings} />
       {onFolder ? <LockLine ns={ns} lock={onFolder} now={now} whole={onFolder.depth === "infinity"} onReleased={folder.reload} /> : null}
       {inUse ? <InUse ns={ns} dir={dir} now={now} onClose={() => setInUse(false)} onReleased={folder.reload} /> : null}
@@ -289,10 +309,12 @@ export function FilesScreen({ ns, dir, show = null, Tabs }: { ns: string; dir: s
               <EmptyState
                 title={EMPTY.folder}
                 action={
-                  <Button variant="outline" onClick={() => fileInput.current?.click()}>
-                    <Upload aria-hidden="true" className="size-[18px]" />
-                    Add files
-                  </Button>
+                  closed ? null : (
+                    <Button variant="outline" onClick={() => fileInput.current?.click()}>
+                      <Upload aria-hidden="true" className="size-[18px]" />
+                      Add files
+                    </Button>
+                  )
                 }
               />
             ) : (

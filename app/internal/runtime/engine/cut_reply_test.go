@@ -125,7 +125,6 @@ func (w *cutWorld) machine(t *testing.T, mod ...func(*Deps)) *cutMachine {
 			if hold {
 				m.open = append(m.open, end)
 			}
-			m.mu2.Unlock()
 			if !mute {
 				var texts []string
 				for _, b := range params.Prompt {
@@ -136,6 +135,7 @@ func (w *cutWorld) machine(t *testing.T, mod ...func(*Deps)) *cutMachine {
 				w.say(fmt.Sprintf("%p-%d", m, n), texts...)
 				w.turnIs(contract.TurnMidTurn)
 			}
+			m.mu2.Unlock() // only now: who sees the prompt in texts finds it in the conversation too, in a reply that goes on
 			if !hold {
 				w.turnIs(contract.TurnIdle)
 				end()

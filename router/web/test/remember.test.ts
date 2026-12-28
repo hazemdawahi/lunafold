@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import closed from "../../../contracts/examples/files-api/KeptFolder.json";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { D, type MeResponse, type SessionDetail } from "../src/contract.ts";
 import { http, onReached, onUnauthorized, setFetch, setSleep } from "../src/api/http.ts";
@@ -38,8 +39,9 @@ afterEach(() => {
 describe("the copy", () => {
   it("holds the names, states and times of what the page shows, and reads back as such", () => {
     const projects = { [NS]: [{ projectId: "prj_01m4ct3ve8hmpcbsmmqz5y9jyz", spaceId: NS, root: "shop", kind: "repository" as const, name: "shop", mainProjectId: null, parentProjectId: null, state: "present" as const, lastActivityAt: 7 }] };
-    signedInWith({ projects, status: status({ devices: [device({ presence: "offline", asleep: true }), device({ deviceId: "dev_01m4ct3ve8hmpcbsmmqz5y9jyz", name: "Mac mini", presence: "offline" })], jobs: [{}, {}] as never }) });
+    signedInWith({ projects, kept: { [NS]: [{ ...closed, secret: SECRET }] }, status: status({ devices: [device({ presence: "offline", asleep: true }), device({ deviceId: "dev_01m4ct3ve8hmpcbsmmqz5y9jyz", name: "Mac mini", presence: "offline" })], jobs: [{}, {}] as never }) });
     const s = app.get();
+    s.status!.devices[0]!.keptHere = 2;
     const back = readLastLook(lastLook(s, 3, { a: "Opus 5.6", gone: "x" }))!;
     expect(back.needs).toBe(3);
     // Of the jobs only how many there were.
@@ -48,6 +50,8 @@ describe("the copy", () => {
     expect(back.savedAt).toBe(NOW);
     expect(back.models).toEqual({ a: "Opus 5.6" });
     expect(back.projects).toEqual(projects);
+    expect(back.kept).toEqual({ [NS]: [closed] });
+    expect(back.status.devices.map((d) => d.keptHere)).toEqual(s.status!.devices.map((d) => d.keptHere));
     const keep = ["sessionId", "title", "spaceId", "cwd", "agent", "state", "where", "runnerDeviceId", "updatedAt", "lastActivityAt", "archived", "pinned", "usage"] as const;
     for (const k of keep) expect([k, back.sessions.a![k]]).toEqual([k, s.sessions.a![k]]);
     expect(back.status.devices.map((d) => [d.name, d.presence, d.lastSeenAt])).toEqual(s.status!.devices.map((d) => [d.name, d.presence, d.lastSeenAt]));

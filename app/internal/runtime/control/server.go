@@ -62,6 +62,11 @@ type Backend interface {
 	BackLook(ctx context.Context) []LookItem
 	BackLookYes(ctx context.Context, id string) error
 	BackLookNot(ctx context.Context, id string) error
+	// Projects are this computer's own list of projects, each with its place (keep-here.md §8). KeepProject is the click "Keep on
+	// this computer only", and SyncAgain the way back after its question was asked.
+	Projects(ctx context.Context) contract.LocalProjects
+	KeepProject(ctx context.Context, r contract.LocalProjectRequest) (contract.KeepAnswer, error)
+	SyncAgain(ctx context.Context, r contract.LocalProjectRequest) error
 	// Shutdown starts the graceful stop (flush, release, exit 0) and returns at once.
 	Shutdown()
 }
@@ -347,8 +352,8 @@ func (s *Server) Handler() http.Handler {
 		if !readJSON(w, r, &req) {
 			return
 		}
-		if (req.Folder != nil && req.Namespace == nil) || (req.Data && req.Folder == nil) {
-			reply(w, 0, nil, contract.NewError(contract.CodeBadRequest, "folder needs namespace, and data needs folder"))
+		if (req.Folder != nil && req.Namespace == nil) || (req.Folder == nil && (req.Data || req.For != "")) {
+			reply(w, 0, nil, contract.NewError(contract.CodeBadRequest, "folder needs namespace, and data and for need folder"))
 			return
 		}
 		res, err := b.Flush(r.Context(), req)
@@ -412,6 +417,20 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /v1/values/bring", func(w http.ResponseWriter, r *http.Request) {
 		came, err := b.BringValues(r.Context())
 		reply(w, http.StatusOK, came, err)
+	})
+	mux.HandleFunc("GET /v1/projects", func(w http.ResponseWriter, r *http.Request) { writeJSON(w, http.StatusOK, b.Projects(r.Context())) })
+	mux.HandleFunc("POST /v1/projects/keep", func(w http.ResponseWriter, r *http.Request) {
+		var req contract.LocalProjectRequest
+		if readJSON(w, r, &req) {
+			a, err := b.KeepProject(r.Context(), req)
+			reply(w, http.StatusOK, a, err)
+		}
+	})
+	mux.HandleFunc("POST /v1/projects/sync-again", func(w http.ResponseWriter, r *http.Request) {
+		var req contract.LocalProjectRequest
+		if readJSON(w, r, &req) {
+			noContent(w, b.SyncAgain(r.Context(), req))
+		}
 	})
 	mux.HandleFunc("GET /v1/ports", func(w http.ResponseWriter, r *http.Request) {
 		st, err := b.Ports(r.Context())

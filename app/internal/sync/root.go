@@ -198,7 +198,7 @@ func (e *engine) resetTree() {
 	clear(e.unreadRules)
 	e.deferred = map[string]applyItem{}
 	e.meta.Materialized, e.meta.Tree, e.meta.HadFiles = false, nil, false
-	e.meta.ConflictOf = nil
+	e.meta.ConflictOf, e.meta.HalfDBs, e.meta.BesideDBs = nil, nil, nil
 	// A laptop's own rules and their reviews stay: another folder makes no other principal's rules its own.
 	maps.DeleteFunc(e.meta.Reviews, func(_ string, r reviewItem) bool { return r.Kind != reviewRules })
 	e.metaDirty = true
@@ -316,6 +316,7 @@ func (e *engine) refreshRules() {
 		}
 	}
 	e.rules = newRules(overrides, e.laptop())
+	e.rules.kept = e.keptOut
 	e.rules.fold = e.ruleFold
 	e.upRules.reset()
 	e.downRules.reset()
@@ -357,11 +358,15 @@ func (e *engine) diskFold() contract.RuleFold {
 type ruleView struct {
 	e      *engine
 	own    bool
+	down   bool // what comes down: of a folder that is stopping, what is missing here still does (engine.keptOut)
 	frames map[string]*frame
 	excl   map[string]bool
 }
 
-func (v *ruleView) reset() { v.frames, v.excl, v.e.trees.stays = nil, nil, nil }
+func (v *ruleView) reset() {
+	v.frames, v.excl, v.e.trees.stays = nil, nil, nil
+	v.e.keepAgain()
+}
 
 func (v *ruleView) init() {
 	if v.frames == nil {
@@ -380,6 +385,7 @@ func (v *ruleView) frame(dir string) (f *frame, excluded bool) {
 		return nil, true
 	}
 	parent := v.e.rootFrame()
+	parent.down = v.down
 	if dir != "" {
 		pf, ex := v.frame(parentOf(dir))
 		if ex || v.e.rules.decide(pf, dir, true).excluded {

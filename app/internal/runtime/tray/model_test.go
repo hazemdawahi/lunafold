@@ -110,6 +110,11 @@ func TestMenuSaysThatTheHubRests(t *testing.T) {
 }
 
 type fakeDaemon struct {
+	projects []contract.LocalProject
+	clicks   []string
+	answer   contract.KeepAnswer
+	fails    error
+
 	mu      sync.Mutex
 	down    bool
 	pushes  []contract.DaemonStatus
@@ -140,6 +145,20 @@ func (f *fakeDaemon) Stream(ctx context.Context, path string, fn func(string, []
 	}
 	<-ctx.Done()
 	return ctx.Err()
+}
+
+func (f *fakeDaemon) Projects(context.Context) ([]contract.LocalProject, error) {
+	return f.projects, nil
+}
+
+func (f *fakeDaemon) KeepProject(_ context.Context, r contract.LocalProjectRequest) (contract.KeepAnswer, error) {
+	f.clicks = append(f.clicks, "keep "+r.Path)
+	return f.answer, f.fails
+}
+
+func (f *fakeDaemon) SyncAgain(_ context.Context, r contract.LocalProjectRequest) error {
+	f.clicks = append(f.clicks, "sync "+r.Path)
+	return f.fails
 }
 
 func (f *fakeDaemon) SyncControl(_ context.Context, action string, spaceID *string) error {

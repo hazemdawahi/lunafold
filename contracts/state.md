@@ -282,6 +282,10 @@ its registration (stream.md §7.5, `behind`). On a server it is in the `pendingP
 new folder as one path. A router from before this section tells no `room`: then everything goes, and only a refusal
 makes a first copy wait.
 
+**The unit is a project** also for what a person keeps on one computer (keep-here.md §1): the outermost folder with a
+`.git`, else the folder directly below the linked one. A folder that is kept is no first copy: it is looked for its mark
+before its first name goes up, and then nothing of it counts, waits or goes.
+
 ## 3. Index entry
 
 | Field | Type | Req | Values / notes |
@@ -952,6 +956,17 @@ On Windows, besides:
   (`symlink_unsupported`, D-425).
 - **A folder that goes away while a scan walks it**, or that lists nothing, not even itself, ends the scan: nothing is
   taken for a delete (D-421).
+- **A kept folder** (keep-here.md §4) takes no change of others: nothing at or below it is written, moved or deleted, and
+  its records stay as they are. A delete or a move of a folder around it leaves it, and the folders on the way to it, where
+  they are. While its click is on its way (`stopping`), changes still come. But once the router does not have the folder
+  itself any more, since another device moved or deleted it, a delete at or below it takes only the record: the folder
+  stays here with its mark, and a new name comes as a project of its own.
+- **When the rule is taken away** (keep-here.md §7), the device first compares the router's index there with its records.
+  What the router's list of deleted paths has with a `deletedSeq` above the record's version is a delete like any other. Its
+  writer is the one that the change feed names for that `seq`, and an unknown one counts as a machine (§10.4). Of what
+  else is gone at the router only the record goes, and the file goes up again. What is gone here loses its record and
+  comes again, but in the folder that this very "Sync again" opened: there it is the owner's delete or move. What both
+  sides changed stays on both, as above.
 
 ### 8.2 Edits after an involuntary lease loss (CR-7, D-407, D-450)
 
@@ -1065,13 +1080,32 @@ written.
   (`pendingPaths` names it), and is reported the same way after `gitLockMaxWaitMs`. The device looks at the lock at each
   round, at the latest after `rootLookIntervalMs`, and asks the router for nothing meanwhile. When the program closed the
   database or was stopped, the change goes on and the warning goes, also after a restart of the device. The pause between
-  two tries grows from `gitLockRetryMs` to `rootLookIntervalMs`. `Syncer.Unsent` marks the files of such a database, so
-  that what must not wait for a program that is open all day, such as the start of a job, can go on without them and say
-  so. When a rule leaves the database out meanwhile, the wait and the warning end.
+  two tries grows from `gitLockRetryMs` to `rootLookIntervalMs`. `Syncer.Unsent` marks the files of such a database, with
+  what the router has of it, and `InUseIn` names the databases for which a version of another device waits. `unfinished`
+  says that no program has it open: one was killed in the middle of a change, and its `x-journal`, or an `x-wal` that a
+  rule leaves out, waits for the next one that opens `x`. So the start of a command on another machine, and its end, go
+  on without them and say so (jobs.md §13.4, §13.9). When a rule leaves the database out meanwhile, the wait and the
+  warning end.
 - **Both sides changed** (D-1076), `x` or its `x-wal`: both stay, each as a whole. The conflict copy is made of `x` and its
   `x-wal` together. Its name is made for `x`, and `-wal` is added to it. There is never a copy of an `x-wal` alone. The
   copy is made right before the other version takes the place, not before it is downloaded, so a program finds a database
   there all the time but for that moment.
+- **Both sides changed, and the other version is a command's** (D-1170): the one here keeps its name. A version is a
+  command's when a device wrote it on which this one started a command in that project, from the first start on until
+  `databaseOfCommandHours` after the last one. The flush before a start names that device (`for`, config.md §3), and the
+  time is the router's, of the commit. The version that came gets the conflict copy's name, after the device that wrote it,
+  and the one here goes up as the next version on top of it. No file of the one here is touched, so a program finds its
+  database there at every moment. The `x-wal` of the copy gets its name before its `x`. The device saves the name before
+  that, and after a stop between two steps it goes on with the same one. The next flush names the two with `kept`
+  (config.md §3). Every other version goes by D-1076, whatever program had the one here open: one that a person put there,
+  and one of a device on which this one started nothing. So does a command's in two cases: when a rule (§10.1) keeps files
+  with the copy's name on this device, and while only a part of a version has the name here. A landing takes more than one
+  step, and what a program makes of a part, or of a name where nothing is, was nobody's work. The device saves that a
+  landing began, until all of it is in place.
+- **An empty database gives way** (D-1170), on a server too. A device's version that is empty, an `x` of 0 bytes without
+  a filled `x-wal`, never takes the place of a database with content that changed here, open or not, and becomes no
+  conflict copy: the one here goes up on top of it. SQLite leaves such a file when a program only looks for a database.
+  When nothing changed here, it lands like every newer version.
 - **Two carriers.** When one of `x` and `x-wal` is a big file (data-moves.md §4.5), the other one is not sent alone: it
   waits here until the `x-wal` is empty. A filled `x-wal` that a rule leaves out has the same effect on an `x` that
   changed.
@@ -1202,6 +1236,10 @@ held paths stay as they are locally.
 
 ### 10.1 Order (later steps win)
 
+**Before all of them:** a folder that is kept on one computer (keep-here.md §3) is outside the space, in both directions.
+No step below is asked for it, and none brings anything of it back: no `!` line, no force-include, no
+`neverSyncOverrides`.
+
 1. Built-in defaults (§10.2).
 2. `.gitignore` files at every level of the space plus `.git/info/exclude`, with git semantics (not the user's global
    `core.excludesFile`).
@@ -1279,7 +1317,8 @@ an `open_in_app` lock on `<name>` while they exist (§11).
 `*.tfvars`, `*.tfstate`, `*.tfstate.backup`, `.terraform/`, `.kube/`, `kubeconfig*`, `*.ppk`, `*.p8`,
 `*.mobileprovision`, `.pgpass`, `.my.cnf`, `.yarnrc.yml`, `.cargo/credentials*`, `.gem/credentials`, `.htpasswd`,
 `.vercel/`, `.netlify/`, `firebase-adminsdk*.json`, `local.settings.json`, `secrets.yml`, `secrets.yaml`,
-`secrets.json` (SEC-2); `.git/hooks/` (SEC-1); and the files in which a tool keeps its login (D-560), which get into a
+`secrets.json` (SEC-2); `.git/hooks/` (SEC-1); `.git/lunafold-keep-here` and `.lunafold-keep-here`, the marks of a folder that
+is kept on one computer (keep-here.md §3); and the files in which a tool keeps its login (D-560), which get into a
 folder with dotfiles, with an agent's home folder inside a project, or with a container's home folder:
 
 | Pattern | What it holds |
@@ -1495,6 +1534,7 @@ it, and the machine goes on by its version. So:
 | `createdAt`, `expiresAt` | integer | yes | refresh moves `expiresAt` |
 | `lockNull` | boolean | yes | WebDAV LOCK on an unmapped URL (webdav.md §7.3) |
 | `baseEtag` | string \| null | yes | the entry's `etag` when the lock was taken, moved to the new `etag` by each commit that changes the lock root with this lock's token in `options.lockTokens` (implied base for WebDAV PUTs, webdav.md §6; D-70); null for lock-null and directories |
+| `kept` | `true` | no | the router's own answer for a folder that is kept on one computer (§11.3); in no list of locks |
 
 ### 11.2 Compatibility
 
@@ -1518,6 +1558,16 @@ locks and lock-null records in the same transaction (CR-25, SEC-15).
 
 Lock reason `agent_writing` and holder kind `admin` are reserved: no v1 component sends them (IM-19); readers accept
 them.
+
+**The router's own lock** (D-1039). Every changed path at or below a closed folder (keep-here.md §5), and every recursive op
+that has one inside its subtree, is blocked for every principal: neither the holder, a token nor `options.force` opens it.
+The answer is `423 locked {path, lock}` with a lock made from the row of the folder: `path` = the closed folder, `depth`
+`infinity`, `scope` `exclusive`, `kind` `advisory`, `reason` `user`, `informational` `false`, `holder` = the computer that keeps
+it, `lockId` `lck_` with the ULID of the row's id, `timeoutS` `fileLockMaxTtlS`, `expiresAt` a day ahead, `token`, `owner` and
+`baseEtag` `null`, `lockNull` `false`, and `kept: true`. It is no lock of the table: no route lists, refreshes or deletes it. A
+device keeps such a change back and sends the rest of the commit, and it makes no conflict copy of it. When the folder
+opens, `lock.changed` goes out for its path with `lock` `null`, right after the new list of closed folders, so that a device
+that met the lock does not wait for `expiresAt`. None goes out when a folder closes.
 
 ## 12. `.git` handling
 
@@ -1756,8 +1806,8 @@ of `agent-memory/**` to that folder. The device records the folder's identity (�
 | `sessions/<sid>/dev-mods/**` | `<cfg>/dev-mods/<sid>/**` | session | no | COULD |
 | `memory/<spaceId>/<projectKey>/**` | `<cfg>/projects/<enc(repoRoot)>/memory/**` (or `autoMemoryDirectory`) | shared | as tool results | always |
 | `agent-memory/**` | `<cfg>/agent-memory/**` | shared | as tool results | always |
-| `plans/**` | `<cfg>/plans/**` | shared | as tool results | always |
-| `tasks/<listId>/**` | `<cfg>/tasks/<listId>/**` | shared | as tool results | always |
+| `plans/**` | `<cfg>/plans/**` | shared | as tool results | of a session that syncs (§13.3) |
+| `tasks/<listId>/**` | `<cfg>/tasks/<listId>/**` | shared | as tool results | the same |
 | `config/CLAUDE.md` | `<cfg>/CLAUDE.md`, from a laptop with a placeholder for each key (§13.7) | config | no | always |
 | `config/settings.json` | `<cfg>/settings.json`, sanitized (§14.1) | config | yes | always |
 | `config/claude.json` | allowlisted subset of `~/.claude.json` (§14.2) | config | yes | always |
@@ -1804,7 +1854,15 @@ without files beside its transcript:
 
 ### 13.3 Which sessions sync (DESIGN §16 item 7)
 
-- Only sessions whose cwd is inside a space are registered (stream.md §7.5) and synced.
+- Only sessions whose cwd is inside a space are registered (stream.md §7.5) and synced. A folder that is kept on one
+  computer is not inside it, and a session that worked in one is private (keep-here.md §2). The memory of such a folder is
+  neither sent nor written nor deleted.
+- **Plans and task lists belong to a session** (D-1044). One goes up only when the transcript of a session that syncs names
+  it, and no private session on this device does. A plan is named by the transcript's `slug`, which is the file's name without
+  `.md`, or by `plans/<file>` in its text. A list is named by its folder, which is the session's id, or by `tasks/<listId>` in
+  the text. All others stay on this device: those of a session outside every space, those that no session names, and those of a
+  private session that was deleted since (keep-here.md §3, `sessions`). One that is stored already and that nothing names any
+  more stays as it is, and what other devices store is taken as ever.
 - **resume set** (`stateSync: partial`): uploaded at once for sessions with activity within `sessionRecentDays` or
   `pinned`, in this order: transcript, `tool-results/`, `file-history/`, `mcp-tasks/`. **lazy set** (`full`): the rest
   of the session rows above, uploaded after the resume set when idle, with a size warning (`device.status` warning
@@ -2066,6 +2124,17 @@ The single files (`config/CLAUDE.md`, `config/settings.json`, `config/claude.jso
 
 Every laptop sends its own changes to the config class and takes those of the others, merged by the rules under "The
 merge between laptops" below. The machines take what is stored (§13.6).
+
+The entry of a project that is kept on one computer (keep-here.md §1) is left out on every side: a laptop neither sends it nor
+takes one, and that it does not send it is no delete. The stored one and the one on each disk stay as they are. So it is with
+what else of the setup is about such a project, or a copy from it:
+
+- **In the two plugin lists**, and in `enabledPlugins`, `extraKnownMarketplaces` and `additionalMarketplaces` of
+  `config/settings.json`: a marketplace or a plugin whose entry names a place in a kept folder (`projectPath`, `source.path`,
+  `source.url`, `installLocation`), and every plugin of such a marketplace.
+- **The files of such a marketplace** in `config/plugins/{cache,marketplaces}/<marketplace>/`. While a laptop keeps any folder, it
+  does not send the files of a marketplace that its list does not name either: nobody can tell where they came from.
+- **A link** whose target, or the place that it leads to, is in a kept folder. It is not sent.
 
 **While a laptop from before D-874 is at work, no laptop takes anything** (D-875). Such a laptop puts whole files and
 deletes what it does not know, so a merge beside it would come back as a delete. A laptop that merges announces the
@@ -2422,7 +2491,8 @@ hasClaudeMdExternalIncludesApproved, hasClaudeMdExternalIncludesWarningShown} } 
 (reason `url_credentials`), and each removal is recorded in `redactions.json` (SEC-2). The machine merges this into its own
 `~/.claude.json` (machine-owned keys untouched). It joins a project's `allowedTools`, `enabledMcpjsonServers` and
 `disabledMcpjsonServers` with its own entries, and takes the other keys above as the laptop has them. A project that is
-gone from the laptop's file counts as an empty one (§14.6).
+gone from the laptop's file counts as an empty one (§14.6). A project that is kept on one computer is not "inside a space":
+its path and its entry are not in this file for as long, unless they were stored before (§13.7).
 
 **An MCP server whose command is Lunafold's own never leaves a computer and never arrives,** for the user, for a project and
 in every agent's settings (`mcp_servers` of Codex too): the last part of the command's path is `lunafold` or `lunafold.exe`, in
@@ -2769,6 +2839,8 @@ root of the project. A folder project that lies in a repository now (§17.1) cou
   nothing: sessions there belong to the project around, and the status carries the warning `projects_too_many`. When
   moves alone make the stored list too large, the former places go, and no project that is there: the list can be larger
   than `projectListMaxBytes` then.
+- **Closed folders** (keep-here.md §5): nothing at or below one is in the list. They stand beside it, in `kept`, with the
+  computer that keeps each. The stored rows stay, so a project has the same id when it opens again.
 - **Cost:** a space's list is one stored row. It is written once by a commit that changes it, however many projects that
   commit brings. It is read when it is first needed after the router woke, or after a request that it refused.
 

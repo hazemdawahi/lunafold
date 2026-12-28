@@ -76,7 +76,9 @@ func (s *Sync) backfill(ctx context.Context) (more bool, err error) {
 		return false, err
 	}
 	// It is of this session, so the others go on.
-	s.logf().Warn("an older session does not go up", "sessionId", sid, "code", string(contract.CodeOf(err)), "err", err)
+	if !errors.Is(err, errPrivate) {
+		s.logf().Warn("an older session does not go up", "sessionId", sid, "code", string(contract.CodeOf(err)), "err", err)
+	}
 	if err := s.lockOlder(ctx); err != nil {
 		return false, err
 	}
@@ -305,6 +307,9 @@ func (s *Sync) locked(ctx context.Context, sid string, fn func(epoch int64) erro
 	if _, held := s.leases.Held(sid); !writer || held || s.session(sid).Fenced {
 		return contract.Errorf(contract.CodeInvalidState, "session %s went on meanwhile", sid)
 	}
+	if err := s.maySend(ctx, transcriptLP(sid)); err != nil {
+		return err
+	}
 	return fn(epoch)
 }
 
@@ -359,7 +364,7 @@ func (s *Sync) sendTranscript(ctx context.Context, sid, cwd string, f contract.S
 	if err := s.locked(ctx, sid, func(int64) error { mirror = s.mirrorContent(sid); return nil }); err != nil {
 		return err
 	}
-	if err := s.sendBlobs(ctx, mirror.blobs()); err != nil {
+	if err := s.sendBlobs(ctx, sid, mirror.blobs()); err != nil {
 		return err
 	}
 	return s.locked(ctx, sid, func(epoch int64) error {
@@ -406,7 +411,7 @@ func (s *Sync) sendFiles(ctx context.Context, sid string, files []contract.State
 			blobs = append(blobs, m.content.blobs()...)
 		}
 	}
-	if err := s.sendBlobs(ctx, blobs); err != nil {
+	if err := s.sendBlobs(ctx, sid, blobs); err != nil {
 		return err
 	}
 	return s.locked(ctx, sid, func(epoch int64) error {
@@ -425,7 +430,7 @@ func (s *Sync) sendFiles(ctx context.Context, sid string, files []contract.State
 }
 
 // sendBlobs stores the blobs that the router lacks, about olderPutBytes at a time, and counts them for the day.
-func (s *Sync) sendBlobs(ctx context.Context, blobs []contract.BlobSource) error {
+func (s *Sync) sendBlobs(ctx context.Context, sid string, blobs []contract.BlobSource) error {
 	if len(blobs) == 0 {
 		return nil
 	}
@@ -455,6 +460,9 @@ func (s *Sync) sendBlobs(ctx context.Context, blobs []contract.BlobSource) error
 		}
 		if ctx.Err() != nil {
 			return ctxError(ctx)
+		}
+		if err := s.locked(ctx, sid, func(int64) error { return nil }); err != nil {
+			return err // the session went on, or became private
 		}
 		if err := s.deps.Storage.PutBlobs(ctx, group); err != nil {
 			return err

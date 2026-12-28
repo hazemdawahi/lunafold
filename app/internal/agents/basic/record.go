@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -201,9 +202,10 @@ type facts struct {
 	size, mtimeNs int64
 	start, cwd    string // of the first start, and of the last one
 	createdAt     int64
-	title, first  string // the agent's title for it, and the owner's first words
-	prompt, mode  string // the last prompt's id, and the mode it ran in
-	stop          string // how the last reply ended; "" while it has not
+	title, first  string           // the agent's title for it, and the owner's first words
+	prompt, mode  string           // the last prompt's id, and the mode it ran in
+	stop          string           // how the last reply ended; "" while it has not
+	worked        map[string]int64 // by folder, the time of the last line that was written while the session was in it
 }
 
 func (f *facts) add(l *contract.AgentRecordLine) {
@@ -236,6 +238,12 @@ func (f *facts) add(l *contract.AgentRecordLine) {
 			f.title = u.Title
 		}
 	}
+	if f.cwd != "" {
+		if f.worked == nil {
+			f.worked = map[string]int64{}
+		}
+		f.worked[f.cwd] = max(f.worked[f.cwd], l.At)
+	}
 }
 
 // cut reports whether the last reply did not end by itself.
@@ -264,6 +272,7 @@ func (a *Adapter) scan(sid string) (facts, error) {
 		if got = *old; got.size == st.Size() && got.mtimeNs == st.ModTime().UnixNano() {
 			return got, nil
 		}
+		got.worked = maps.Clone(old.worked) // the one before is in use
 	}
 	got.cp, _, err = lines(f, st.Size(), got.cp, func() { got = facts{} }, func(line []byte) error {
 		var l contract.AgentRecordLine
@@ -295,10 +304,23 @@ func (a *Adapter) ListLocal(ctx context.Context) ([]contract.LocalSession, error
 		if err != nil {
 			continue // not a session, or one that went meanwhile
 		}
-		out = append(out, contract.LocalSession{SessionID: e.Name(), CwdAbs: f.cwd, StartAbs: f.start, TranscriptPath: a.recordPath(e.Name()),
-			CreatedAt: f.createdAt, UpdatedAt: f.mtimeNs / 1e6, Title: f.name(), StateBytes: f.size})
+		out = append(out, a.local(e.Name(), f))
 	}
 	return out, nil
+}
+
+func (a *Adapter) local(sid string, f facts) contract.LocalSession {
+	return contract.LocalSession{SessionID: sid, CwdAbs: f.cwd, StartAbs: f.start, WorkedIn: f.worked, TranscriptPath: a.recordPath(sid),
+		CreatedAt: f.createdAt, UpdatedAt: f.mtimeNs / 1e6, Title: f.name(), StateBytes: f.size}
+}
+
+// LocalSession is ListLocal of one session.
+func (a *Adapter) LocalSession(_ context.Context, sid string) (contract.LocalSession, error) {
+	f, err := a.scan(sid)
+	if err != nil {
+		return contract.LocalSession{}, err
+	}
+	return a.local(sid, f), nil
 }
 
 // Locate finds a session's record, its only file.

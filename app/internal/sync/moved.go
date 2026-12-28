@@ -103,6 +103,9 @@ func (e *engine) findMoved(out *scanOut) {
 		}
 	}
 	for q, r := range e.recs {
+		if e.keptPath(q) {
+			continue
+		}
 		if p := at[r.Local.Ino]; p != "" && p != q && r.Local.Kind == kindDir {
 			if st := e.seenAt(out, q); st.Ino != r.Local.Ino {
 				if r.remote() && !heir(q) {
@@ -127,6 +130,9 @@ func (e *engine) findMoved(out *scanOut) {
 		noteGit(p)
 	}
 	for q, f := range e.former { // p too: it can be back where it was before
+		if e.keptPath(q) {
+			continue
+		}
 		if p := at[f.Local.Ino]; p != "" && f.Local.Kind == kindDir && f.remote() {
 			was[p] = append(was[p], place{q, f.record})
 		}

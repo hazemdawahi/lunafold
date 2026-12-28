@@ -122,6 +122,16 @@ export class CommitLog {
     return this.db.one<{ s: number | null }>("SELECT min(seq) AS s FROM log WHERE ns = ?", ns)?.s ?? head + 1;
   }
 
+  /** Whether a commit after `since` changed a path of those that `about` names, or the log no longer reaches back to it. */
+  changedSince(ns: string, since: number, about: (path: string) => boolean): boolean {
+    let last = since;
+    for (const r of this.db.each<{ seq: number; items: string }>("SELECT seq, items FROM log WHERE ns = ? AND seq > ? ORDER BY seq, part", ns, since)) {
+      if (r.seq > last + 1 || (JSON.parse(r.items) as LogItem[]).some((i) => about(i.p))) return true;
+      last = r.seq;
+    }
+    return false;
+  }
+
   /** Records with seq > since, stopping at roughly `maxBytes` of items or `limit` records. */
   after(ns: string, since: number, limit: number, maxBytes: number): { records: LogRecord[]; more: boolean } {
     const rows = this.db.all<LogRow>(

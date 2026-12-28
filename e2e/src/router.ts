@@ -40,6 +40,8 @@ export interface RouterOptions {
    * them are at one place, as wrangler dev has it.
    */
   places?: Record<string, Place>;
+  /** The Worker's clock is this Mac's until `later` sets it ahead. */
+  clock?: true;
   /** The hub of an earlier release (`releaseSource`), in the place of this checkout's. */
   source?: string;
   startTimeoutMs?: number;
@@ -68,6 +70,8 @@ export interface RouterInstance {
   kill(): Promise<void>;
   /** Starts a hub that was stopped or killed again, on the same storage; resolves when it answers. */
   start(): Promise<void>;
+  /** With `clock`: stops the hub and starts it `ms` later by its own clock, on the same storage. */
+  later(ms: number): Promise<void>;
 }
 
 const ROUTER_DIR = join(REPO_ROOT, "router");
@@ -143,6 +147,11 @@ export function snapshotRouter(dir: string, source?: string): { routerRoot: stri
   return { routerRoot, assetsDir };
 }
 
+/** The end of an entry of the harness: the Worker as always. */
+const EXPORTS = `export * from "./index.ts";
+export { default } from "./index.ts";
+`;
+
 /**
  * An entry of its own for the Worker, in the run's folder: it puts the stand-in in the place of the fetch that start keys
  * are used with (`setCloudFetch`), then it is the Worker as always. So the Worker itself has no switch that could send a
@@ -156,8 +165,6 @@ setCloudFetch(async (url, init) => {
   const body = JSON.stringify({ method: r.method, url: r.url, headers: [...r.headers], body: await r.text() });
   return fetch("${cloudUrl}/", { method: "POST", body, signal: init?.signal, redirect: "manual" });
 });
-export * from "./index.ts";
-export { default } from "./index.ts";
 `;
 }
 
@@ -176,6 +183,30 @@ export default {
 `;
 }
 
+/**
+ * The same for `clock`: the time of the Worker's own seam for tests (src/lib/clock.ts), `ahead` of this Mac's. The runtime
+ * rings the hub's alarms by this Mac's clock, so their times are carried over.
+ */
+export function clockEntry(ahead: number): string {
+  return `import { setClock } from "./lib/clock.ts";
+import { Control as Real } from "./index.ts";
+const ahead = ${ahead};
+setClock(() => Date.now() + ahead);
+export class Control extends Real {
+  constructor(ctx, env) {
+    const s = ctx.storage;
+    const [set, get] = [s.setAlarm.bind(s), s.getAlarm.bind(s)];
+    s.setAlarm = (at, o) => set(Number(at) - ahead, o);
+    s.getAlarm = async (o) => {
+      const at = await get(o);
+      return at === null ? null : at + ahead;
+    };
+    super(ctx, env);
+  }
+}
+`;
+}
+
 export async function startRouter(o: RouterOptions): Promise<RouterInstance> {
   const url = `https://${o.host}:${o.port}`;
   const origin = o.vars.LUNAFOLD_ORIGIN ?? url;
@@ -186,10 +217,16 @@ export async function startRouter(o: RouterOptions): Promise<RouterInstance> {
   // Local secrets for wrangler dev; the values are hashes, but they are Worker secrets, so they stay out of argv.
   const secrets: Record<string, string> = { LUNAFOLD_BOOTSTRAP_SHA256: o.bootstrapSha256 };
   const entry = join(routerRoot, "src", "e2e-entry.ts");
-  if (o.cloudUrl !== undefined && o.places !== undefined) throw new Error("a hub has one entry of the harness: cloudUrl or places");
+  if (o.places !== undefined && (o.cloudUrl !== undefined || o.clock !== undefined)) throw new Error("a hub with places has no other part of the harness: no cloudUrl and no clock");
+  let ahead = 0;
+  /** A clock and the stand-in for AWS go together: one entry names the exports. */
+  const writeEntry = (): void => {
+    const parts = [...(o.cloudUrl === undefined ? [] : [cloudEntry(o.cloudUrl)]), ...(o.clock === undefined ? [] : [clockEntry(ahead)])];
+    if (parts.length > 0) writeFileSync(entry, `${parts.join("")}${EXPORTS}`);
+  };
+  writeEntry();
   if (o.places !== undefined) writeFileSync(entry, placesEntry(o.places));
   if (o.cloudUrl !== undefined) {
-    writeFileSync(entry, cloudEntry(o.cloudUrl));
     secrets.LUNAFOLD_START_KEY_SECRET = randomBytes(32).toString("base64url");
   }
   const writeSetUp = (): void => {
@@ -198,7 +235,7 @@ export async function startRouter(o: RouterOptions): Promise<RouterInstance> {
     // wrangler dev gives the Worker only the secrets that the config names; Cloudflare gives it all that it has.
     const config = { ...deriveWranglerConfig(origin, o.host, o.vars, routerRoot, assetsDir, o.hadOwnStorage), secrets: { required: Object.keys(secrets) } };
     if (o.sessions === "off") delete (config as unknown as { vars: Record<string, string> }).vars.LUNAFOLD_SESSIONS;
-    writeFileSync(configPath, JSON.stringify({ ...config, ...((o.cloudUrl !== undefined || o.places !== undefined) && { main: entry }) }, null, 2));
+    writeFileSync(configPath, JSON.stringify({ ...config, ...(existsSync(entry) && { main: entry }) }, null, 2));
   };
   writeSetUp();
   const wranglerLogs = join(o.dir, "wrangler-logs");
@@ -266,6 +303,13 @@ export async function startRouter(o: RouterOptions): Promise<RouterInstance> {
     async start() {
       instance.process = new ManagedProcess("router", spec);
       await healthy();
+    },
+    async later(ms) {
+      if (o.clock === undefined) throw new Error("this hub has the clock of this Mac: RouterOptions.clock");
+      await instance.stop();
+      ahead += ms;
+      writeEntry();
+      await instance.start();
     },
     async putSecret(name, value) {
       const starts = (): number => readdirSync(wranglerLogs).map((f) => readFileSync(join(wranglerLogs, f), "utf8")).join("").split(STARTED_ANEW).length;

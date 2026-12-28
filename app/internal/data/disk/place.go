@@ -206,7 +206,7 @@ func (s *Store) carryOut(ctx context.Context, steps []contract.DataStep, again b
 		if s.o.Runs != nil {
 			return r.held(ctx)
 		}
-		return slices.ContainsFunc(steps, func(st contract.DataStep) bool { return s.busy(ctx, sp, st) })
+		return slices.ContainsFunc(steps, func(st contract.DataStep) bool { return s.busy(ctx, sp, st) }) || r.moves(ctx)
 	}
 	locked := errLocked()
 	if inUse() { // asked before the work and after it, which can take minutes
@@ -824,6 +824,9 @@ func (r *run) fill(ctx context.Context, j *job, to string) (going bool, err erro
 			going = msOf(st.mtimeNs) == j.mtimeMs && st.exec == j.exec
 		}
 		link := err == nil && (st.links == 1 || going)
+		if link && writesInPlace(from, j.size) { // else the next change in the space would be in the kept one too
+			link, going = false, false
+		}
 		if link {
 			err = os.Link(from, to)
 		}
@@ -935,6 +938,23 @@ func (r *run) databases(ctx context.Context) (inUse bool) {
 	return false
 }
 
+// moves reports whether this run would move a database aside that a program has open: one that is no part of the version here, so
+// busy does not know it. In its default mode SQLite leaves nothing beside a database while nobody writes, so its first bytes tell.
+func (r *run) moves(ctx context.Context) bool {
+	return slices.ContainsFunc(r.jobs, func(j job) bool {
+		if !j.over {
+			return false
+		}
+		file, _, err := r.sp.dir.Open(j.path)
+		if err != nil {
+			return false
+		}
+		is := contract.IsDatabase(file)
+		file.Close()
+		return is && r.s.opened(ctx, r.sp, j.path)
+	})
+}
+
 // opened reports whether a program has the file at p open, or nobody knows. A Windows PC answers for one file at a time.
 func (s *Store) opened(ctx context.Context, sp *space, p string) bool {
 	at := filepath.Join(sp.dir.Root(), p)
@@ -948,6 +968,36 @@ func (s *Store) opened(ctx context.Context, sp *space, p string) bool {
 	}
 	at = contract.WideKey(at)
 	return slices.ContainsFunc(open, func(o contract.DataOpen) bool { return !o.Folder && contract.WideKey(o.Path) == at })
+}
+
+// OpenDatabase reports whether the file at p is a SQLite database, and whether a program here has it open or changes of it are in the
+// file beside it: a newer version waits for that, and no command does (contracts/jobs.md §13.4). Without a program that has it open,
+// one was killed in the middle of those changes. Nothing is opened where a command runs on a PC.
+func (s *Store) OpenDatabase(ctx context.Context, spaceID, p string) (f contract.UnsentFile, waits bool) {
+	f.Path = p
+	sp, err := s.space(spaceID)
+	if err != nil {
+		return f, false
+	}
+	defer sp.Close()
+	if s.runs(spaceID, p) {
+		return f, false
+	}
+	file, _, err := sp.dir.Open(p)
+	if err != nil {
+		return f, false
+	}
+	f.Database = contract.IsDatabase(file)
+	if file.Close(); !f.Database {
+		return f, false
+	}
+	open := s.opened(ctx, sp, p)
+	changes, _ := contract.DatabaseParts(p)
+	f.Unfinished = !open && slices.ContainsFunc(changes, func(c string) bool {
+		st, err := sp.dir.Stat(c)
+		return err == nil && st.Size > 0
+	})
+	return f, open || f.Unfinished
 }
 
 // held is busy on a Windows PC, which cannot list what programs have open. Each file that this run replaces, removes or gives

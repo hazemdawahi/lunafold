@@ -533,8 +533,11 @@ func (m *Machine) fetch(ctx context.Context, store records, deviceID string, rea
 	}
 	deploymentID := filepath.Base(store.dir)
 	var failed error
-	refused, waived := false, map[contract.ValuesProject]bool{}
+	refused, waived, spaces := false, map[contract.ValuesProject]bool{}, m.d.Spaces()
 	for _, f := range mine.Files {
+		if outside(spaces, f.ValuesFileRef) {
+			continue
+		}
 		log := m.d.Logger.With("spaceId", f.SpaceID, "path", f.Root+"/"+f.Name)
 		place := m.isPlace(f.ValuesFileRef)
 		if !place || !allowed(mine.Yeses, deploymentID, m.d.Check, f.ValuesProject, deviceID, public) {
@@ -584,6 +587,9 @@ func (m *Machine) fetch(ctx context.Context, store records, deviceID string, rea
 		}
 	}
 	for _, f := range mine.Ended {
+		if outside(spaces, f) {
+			continue
+		}
 		if err := m.change(store, f, func(r *record) bool {
 			ends := !r.Ended && r.holds()
 			r.Ended = r.Ended || ends
@@ -673,8 +679,8 @@ func (m *Machine) isPlace(f contract.ValuesFileRef) bool {
 
 // settle brings each file in line with its record. Two projects can name one path: the longer root counts.
 func (m *Machine) settle(store records, recs map[contract.ValuesFileRef]*record) {
-	folders := map[string]string{}
-	for _, s := range m.d.Spaces() {
+	folders, spaces := map[string]string{}, m.d.Spaces()
+	for _, s := range spaces {
 		folders[s.SpaceID] = s.Path
 	}
 	at, failed := map[string][]*record{}, map[string]unwritten{}
@@ -684,6 +690,9 @@ func (m *Machine) settle(store records, recs map[contract.ValuesFileRef]*record)
 	}
 	for _, k := range slices.Sorted(maps.Keys(at)) {
 		same := at[k]
+		if outside(spaces, same[0].ValuesFileRef) {
+			continue // the file stays as it is
+		}
 		slices.SortFunc(same, func(a, b *record) int { return cmp.Compare(len(b.Root), len(a.Root)) })
 		var live []*record
 		var err error

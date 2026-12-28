@@ -617,6 +617,20 @@ describe("the big files of a start, through the whole hub", () => {
     expect(await running()).toBe(false);
   });
 
+  it("a start names the databases that a program has open on the caller, for the hub alone, and a bad name refuses nothing", async () => {
+    await says(mac, big("train/data/app.db", "yesterday"), big("train/data/other.db", "o"));
+    const asked = await runs(gpu, id.gpu, { databases: ["train/data/app.db", "../out.db", 7, "train/nowhere.db"] });
+    expect(asked).not.toHaveProperty("databases");
+    const open = () => withApp((app) => [...app.data.desk.records.all(space)].filter((r) => r.open).map((r) => r.set.path));
+    expect(await open()).toEqual(["train/data/app.db"]);
+    await runs(gpu, id.gpu, { databases: "train/data/other.db" }); // names none: the one from before is closed by now
+    expect(await open()).toEqual([]);
+    await runs(gpu, id.gpu, { databases: ["train/data/app.db"] });
+    expect(await open()).toEqual(["train/data/app.db"]);
+    await says(mac, put("train/data/app.db", 1, "today", { spaceId: space, size: GB }));
+    expect(await open()).toEqual([]);
+  });
+
   it("a server that only asks gets no project", async () => {
     await says(mac, big("train/data/a.bin", "a"));
     expect(await missing(dep.machine.token, "cwd=train")).toMatchObject({ files: 1 });

@@ -31,6 +31,7 @@ type localItem struct {
 	link     bool  // a small file that stands for a symlink on a Windows PC (windowsFile)
 	unknown  bool  // a small file that could not be asked whether it stands for one (windowsFile), or an entry that could not be looked at (walk)
 	held     bool  // another program keeps it from being read (errInUse), or from being looked at
+	killed   bool  // of a database that is held: the program that changed it was killed in the middle, and none has it open (dbKilled)
 	asksRoom bool  // a big file that is an ordinary one while the router has room for it (giveRoom)
 	edited   bool  // such a file with other content, which never replaces the link (D-425)
 }
@@ -67,6 +68,7 @@ type scanOut struct {
 	alone    []string              // folders the scan leaves alone (lostRoots)
 	peek     bool                  // of a scan after which nothing is sent: no record goes to what is there (diff)
 	late     []*localItem          // what is recorded after the upload (diff)
+	kept     []string              // the kept folders that the walk met (settleKept)
 	never    []contract.UnsentFile // what does not sync for its name or its size, and the folders of database servers
 	rootSeen bool
 	rootLen  int
@@ -227,6 +229,7 @@ func (e *engine) look(full bool, dirs []string) (*scanOut, error) {
 		e.mu.Unlock()
 	}
 	e.findMoved(out)
+	e.settleKept(out)
 	e.takeRules(out.moved)
 	if e.fs.windows {
 		e.comesAlong(out)
@@ -436,6 +439,9 @@ func (e *engine) walk(dir, dirName string, parent *frame, recursive bool, out *s
 			}
 			if st.Kind == kindDir && e.fs.windows {
 				out.ruledOut[p] = true
+			}
+			if d.reason == reasonKept && st.Kind == kindDir {
+				out.kept = append(out.kept, p)
 			}
 			if st.Kind == kindFile { // the lock names its document: none for one that stays here
 				if target := ownerTarget(de.nfc, present); target != "" && !e.upRules.decideIn(fr, joinPath(dir, target), false).excluded {

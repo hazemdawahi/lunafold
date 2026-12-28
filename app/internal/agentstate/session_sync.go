@@ -2,6 +2,7 @@ package agentstate
 
 import (
 	"context"
+	"errors"
 	"os"
 	"time"
 
@@ -118,12 +119,12 @@ func (s *Sync) goesOn(sid string, epoch int64) bool {
 func (s *Sync) uploadSession(ctx context.Context, sid string, epoch int64, scope string, lazyBudget int64,
 	flush bool) (aside bool, err error) {
 	defer func() {
-		if !isOlder(ctx) && (scope != "" || aside) {
+		if !isOlder(ctx) && (scope != "" || aside || errors.Is(err, errPrivate)) {
 			s.setUnsent(sid, false) // Behind says it now
 		}
 		switch r := s.session(sid); {
 		case isOlder(ctx): // nobody waits for it
-		case aside: // the session is what is stored, and this copy is none of it
+		case aside, errors.Is(err, errPrivate): // the session is what is stored, and this copy is none of it
 			r.Behind = false
 		case err != nil:
 			r.Behind = !isStale(err) || s.typed() // nothing keeps a typed copy that was refused but this disk
@@ -161,6 +162,9 @@ func (s *Sync) sendSession(ctx context.Context, sid string, epoch int64, scope s
 			err = s.flushMirror(ctx, sid, f.DevicePath)
 		} else {
 			_, err = s.updateMirror(sid, f.DevicePath)
+		}
+		if err == nil {
+			err = s.maySend(ctx, f.LogicalPath)
 		}
 		if err != nil {
 			return false, err
@@ -375,6 +379,9 @@ func (s *Sync) branchLocalChanges(ctx context.Context, sid, transcript string) e
 		return nil // a new local session waits for its registration or lease
 	}
 	if _, err := s.updateMirror(sid, transcript); err != nil {
+		return err
+	}
+	if err := s.maySend(ctx, e.Path); err != nil {
 		return err
 	}
 	if r.Branched == contract.ContentID(r.Transcript.Chunks) {

@@ -14,6 +14,7 @@ type blockedLock struct {
 	path      string
 	infinity  bool
 	expiresAt int64
+	kept      bool // the folder is kept on one computer (contract.Lock.Kept)
 }
 
 // ownerLock is the open_in_app lock taken while an office owner file exists (state.md §10.2).
@@ -32,14 +33,14 @@ func lockKey(l contract.Lock) string {
 
 // block remembers a lock reported by 423 locked or lock.changed.
 func (e *engine) block(l contract.Lock) {
-	if l.Informational || (l.Holder.Kind == contract.HolderDevice && l.Holder.ID == e.deviceID() && l.Holder.ID != "") {
+	if l.Informational || (!l.Kept && l.Holder.Kind == contract.HolderDevice && l.Holder.ID == e.deviceID() && l.Holder.ID != "") {
 		return
 	}
 	exp := l.ExpiresAt
 	if exp == 0 {
 		exp = e.s.id.now().Add(contract.FileLockDefaultTtlS * time.Second).UnixMilli()
 	}
-	e.blocked[lockKey(l)] = blockedLock{lockID: l.LockID, path: l.Path, infinity: l.Depth == contract.DepthInfinity, expiresAt: exp}
+	e.blocked[lockKey(l)] = blockedLock{lockID: l.LockID, path: l.Path, infinity: l.Depth == contract.DepthInfinity, expiresAt: exp, kept: l.Kept}
 }
 
 // blockedBy returns the lock covering a change of p (recursive: p's whole subtree), if any.
@@ -128,10 +129,15 @@ func (e *engine) syncOwnerLocks(ctx context.Context, out *scanOut) {
 			continue
 		}
 		ttl := int64(contract.FileLockDefaultTtlS)
+		done, err := e.mayName(ctx, []change{{op: contract.OpPut, path: target, kind: contract.EntryFile}})
+		if err != nil {
+			continue
+		}
 		cctx, cancel := context.WithTimeout(ctx, opTimeout)
 		l, err := e.s.deps.Storage.AcquireLock(cctx, e.ns, contract.CreateLockRequest{Path: target,
 			Reason: contract.LockReasonOpenInApp, TimeoutS: &ttl})
 		cancel()
+		done()
 		if err != nil {
 			e.log.Debug("open_in_app lock not taken", "path", target, "err", err)
 			continue
@@ -170,6 +176,10 @@ func (e *engine) releaseOwnerLocks() {
 // flushConflictCopy turns a put blocked by another principal's lock into a conflict copy at flush
 // (handoff.md §2.1 R4, CR-16); the copy is listed in continuation.pendingPaths.
 func (e *engine) flushConflictCopy(c change) {
+	if b := e.blockedBy(c.path, c.recursive); b != nil && b.kept {
+		e.putBack(c) // the folder is closed for everybody, and the list that says so is on its way here
+		return
+	}
 	cp, err := e.conflictCopyLocal(c.path)
 	if err != nil {
 		e.log.Warn("conflict copy of a locked path", "path", c.path, "err", err)

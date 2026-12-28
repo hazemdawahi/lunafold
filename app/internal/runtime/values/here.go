@@ -180,6 +180,8 @@ func (c *Computer) take(ctx context.Context, projects []contract.Project, spaces
 	if apart {
 		mine.Files = nil
 	}
+	mine.Files = slices.DeleteFunc(mine.Files, func(f contract.MyValuesFile) bool { return outside(spaces, f.ValuesFileRef) })
+	mine.Ended = slices.DeleteFunc(mine.Ended, func(f contract.ValuesFileRef) bool { return outside(spaces, f) })
 	if err != nil || len(mine.Files)+len(mine.Ended) == 0 {
 		return nil, err
 	}

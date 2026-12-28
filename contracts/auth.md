@@ -762,6 +762,9 @@ lunafold init` on the computer that made the deployment updates it.
 | Full index listing, event keys | yes | yes | no | no | no |
 | Projects: list (files-api.md §6.1) | yes | yes | yes | yes | no |
 | Projects: rename | no | no | yes | yes | no |
+| Projects: close or open a folder that is kept on one computer (files-api.md §6.2) | yes, any computer | no | no | no | no |
+| Projects: ask a computer to keep one (files-api.md §6.2) | no | no | yes | no | no |
+| Files at or below a closed folder: change (state.md §11.3) | no | no | no | no | no |
 | Sessions: list, read, events | yes | yes | yes | yes | no |
 | Sessions: new, prompt, cancel, answers, retry, agent mode, PATCH | no | no | yes (on a laptop, `allow_*` answers and a mode that approves by itself: step-up, or the owner's yes; `OWNER_YES_MODES` anywhere: the owner's yes, §4.5; a prompt that changes plugins or Claude's settings: step-up) | yes (`OWNER_YES_MODES`: only while the owner's yes stands) | no |
 | Sessions and session requests: trust the folder | no | no | yes (step-up) | no | no |

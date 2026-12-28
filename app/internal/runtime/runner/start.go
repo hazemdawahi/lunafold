@@ -15,6 +15,7 @@ import (
 	"github.com/hazemdawahi/lunafold/app/internal/projectenv"
 	"github.com/hazemdawahi/lunafold/app/internal/projectenv/machine"
 	"github.com/hazemdawahi/lunafold/app/internal/projectenv/needs"
+	"github.com/hazemdawahi/lunafold/app/internal/runtime/datasync"
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/engine"
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/node"
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/starts"
@@ -45,7 +46,7 @@ func (r *runner) newCommands(h starts.Host) error {
 	c := &commands{r: r, heads: map[string]int64{}, without: map[string]string{}}
 	var err error
 	c.starts, err = starts.New(starts.Options{Host: h, Notes: filepath.Join(r.stateDir(), "starts"), DeviceID: func() string { return c.node().DeviceID() },
-		BootID: node.BootID(contract.DeviceMachine), Server: true, Spaces: r.spaces, Place: c.place(), Sync: c, Hub: c, Moved: c.moved, At: starts.TestKillAt(),
+		BootID: node.BootID(contract.DeviceMachine), Server: true, Spaces: r.spaces, Place: c.place(), Sync: c, Hub: c, Moved: c.moved, InUse: c.inUse, At: starts.TestKillAt(),
 		Clock: r.clock, Logger: r.log.With("component", "starts")})
 	if err != nil {
 		return err
@@ -127,6 +128,16 @@ func (c *commands) moved(spaceID, project string) (n int64) {
 	return n
 }
 
+// inUse is contract.DataInUse.DatabasesInUse for this server.
+func (c *commands) inUse(ctx context.Context, spaceID, project string) (dbs []contract.UnsentFile, others bool) {
+	if d, ok := c.bigFiles().(contract.DataInUse); ok {
+		return d.DatabasesInUse(ctx, spaceID, project)
+	}
+	return nil, true
+}
+
+var _ contract.DataInUse = (*datasync.Device)(nil)
+
 // ---------------------------------------------------------------------------------------------
 // The file sync and the router of the node that is there now
 // ---------------------------------------------------------------------------------------------
@@ -147,6 +158,13 @@ func (c *commands) RefusedIn(ns, folder string) (path, rule string) {
 		return s.RefusedIn(ns, folder)
 	}
 	return "", ""
+}
+
+func (c *commands) InUseIn(ns, folder string) []string {
+	if s, ok := c.files().(contract.SyncerInUse); ok {
+		return s.InUseIn(ns, folder)
+	}
+	return nil
 }
 
 func (c *commands) Flush(ctx context.Context, ns string, first ...string) (int64, error) {

@@ -502,7 +502,7 @@ describe("the hub's status", () => {
   it("takes any answer over the copy of last time, whose time is this browser's", async () => {
     signedOut();
     app.set({ auth: "unknown" });
-    showLastLook({ savedAt: 9000, needs: 0, jobs: 0, above: null, status: says(9000, "copy"), sessions: {}, projects: {}, models: {} });
+    showLastLook({ savedAt: 9000, needs: 0, jobs: 0, above: null, status: says(9000, "copy"), sessions: {}, projects: {}, kept: {}, models: {} });
     setFetch(async () => json(200, says(1000, "hub")));
     await refreshStatus();
     expect(shown()).toBe("hub");

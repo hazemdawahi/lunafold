@@ -23,6 +23,7 @@ export type {
   EnrollmentCodeResponse,
   ErrorResponse,
   FirstLook,
+  FolderProjects,
   FolderRefusal,
   FolderSize,
   FolderWhy,

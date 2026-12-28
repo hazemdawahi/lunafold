@@ -114,13 +114,10 @@ func (a *Adapter) terminalPID(sessionID string) (int64, bool) {
 
 // Terminals are the pids of the processes that have a session in one of spaces open in a terminal here (push.md §4).
 func (a *Adapter) Terminals(spaces []contract.LocalSpace) []int64 {
-	roots := map[string]string{}
-	for _, s := range spaces {
-		roots[s.SpaceID] = s.Path
-	}
+	profile := agentstate.ProfileOf(spaces)
 	var pids []int64
 	for _, l := range a.LiveSessions() {
-		if _, _, in := agentstate.SpaceOf(roots, l.Cwd); in && !strings.HasPrefix(l.Entrypoint, "sdk-") {
+		if _, _, in := agentstate.SpaceOf(profile, l.Cwd); in && !strings.HasPrefix(l.Entrypoint, "sdk-") {
 			pids = append(pids, int64(l.PID))
 		}
 	}

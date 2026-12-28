@@ -276,6 +276,109 @@ func TestBigFilesElsewhere(t *testing.T) {
 	}
 }
 
+// A program on the target has a database open, such as its own dev server. The version of the others is not placed there, and the
+// start goes on: the output says first whose database the command finds.
+func TestADatabaseThatIsOpenOnTheTarget(t *testing.T) {
+	db := func(p string) contract.UnsentFile {
+		return contract.UnsentFile{Path: "search-model/" + p, Moving: true, Database: true}
+	}
+	for name, c := range map[string]struct {
+		waits  []string // another device's version of it waits
+		unsent []contract.UnsentFile
+		line   string
+	}{
+		"another version waits for it": {waits: []string{"search-model/dev.db"}, line: "dev.db is in use on gpu-box, so its own one stays there."},
+		"it changed there":             {unsent: []contract.UnsentFile{db("dev.db"), db("dev.db-wal")}, line: "dev.db is in use on gpu-box, so its own one stays there."},
+		"only its -wal is on the list": {unsent: []contract.UnsentFile{db("data/dev.db-wal")}, line: "data/dev.db is in use on gpu-box, so its own one stays there."},
+		"two": {waits: []string{"search-model/dev.db"}, unsent: []contract.UnsentFile{db("app.db"), db("dev.db")},
+			line: "app.db and dev.db are in use on gpu-box, so its own ones stay there."},
+		"many": {waits: []string{"search-model/a.db", "search-model/b.db", "search-model/c.db", "search-model/d.db"},
+			line: "a.db, b.db and 2 more are in use on gpu-box, so its own ones stay there."},
+		"a command there was killed": {waits: []string{"search-model/a.db", "search-model/b.db"}, unsent: []contract.UnsentFile{
+			{Path: "search-model/a.db", Moving: true, Database: true, Unfinished: true}, {Path: "search-model/a.db-wal", Moving: true, Database: true}},
+			line: "b.db is in use on gpu-box, so its own one stays there.]\n[Lunafold: a.db stays as it is on gpu-box until a program opens it once."},
+		"of another project":              {waits: []string{"shop/dev.db"}, unsent: []contract.UnsentFile{{Path: "shop/app.db", Database: true}}},
+		"the folder of a database server": {unsent: []contract.UnsentFile{{Path: "search-model/pgdata/", Held: true, Database: true}}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var first string
+			in(t, func(w *world) {
+				w.inUse, w.unsent, w.first = c.waits, c.unsent, &first
+				w.pending = c.waits // the file sync names it there too
+			}, func(t *testing.T, w *world) {
+				id := w.starts()
+				after(5 * time.Second)
+				w.began(id)
+			})
+			want := ""
+			if c.line != "" {
+				want = "[Lunafold: " + c.line + "]"
+			}
+			if first != want {
+				t.Fatalf("the output begins with %q, want %q", first, want)
+			}
+		})
+	}
+}
+
+// The same with a big database, or one in a folder that git ignores. Every other file that a program there has open still holds the
+// start, and so does a database beside a file that is on its way.
+func TestABigDatabaseThatIsOpenOnTheTarget(t *testing.T) {
+	const db = "search-model/data/app.db"
+	inUse := func(files int64) func() (contract.DataMissing, error) {
+		return func() (contract.DataMissing, error) {
+			return contract.DataMissing{Files: files, Bytes: 8192, Folder: "search-model/data", From: laptop, Why: contract.DataWhyInUse}, nil
+		}
+	}
+	for name, c := range map[string]struct {
+		files  int64
+		dbs    []string
+		killed bool // no program has them open
+		others bool
+		waits  []string // of the file sync
+		line   string   // "": it does not start
+	}{
+		"only the database":              {files: 1, dbs: []string{db}, line: "data/app.db is in use on gpu-box, so its own one stays there."},
+		"a killed command left it":       {files: 1, dbs: []string{db}, killed: true, line: "data/app.db stays as it is on gpu-box until a program opens it once."},
+		"with one of the file sync":      {files: 1, dbs: []string{db}, waits: []string{"search-model/dev.db"}, line: "data/app.db and dev.db are in use on gpu-box, so its own ones stay there."},
+		"and another file waits there":   {files: 2, dbs: []string{db}, others: true},
+		"and another file is still away": {files: 2, dbs: []string{db}},
+		"a file that is no database":     {files: 1, others: true},
+		"nobody knows":                   {files: 1},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var first string
+			in(t, func(w *world) {
+				w.missing, w.first, w.inUse = inUse(c.files), &first, c.waits
+				w.placing = func() (dbs []contract.UnsentFile, _ bool) {
+					for _, p := range c.dbs {
+						dbs = append(dbs, contract.UnsentFile{Path: p, Database: true, Unfinished: c.killed})
+					}
+					return dbs, c.others
+				}
+			}, func(t *testing.T, w *world) {
+				id := w.starts()
+				after(10 * time.Second)
+				if c.line != "" {
+					w.began(id)
+					return
+				}
+				w.waits(id, data, "waiting for data/ (8 KB left) from MacBook Air. It goes on when nothing uses it on gpu-box any more", false)
+				set(w, &w.missing, inUse(0)) // everything is there
+				after(time.Minute)
+				w.began(id)
+			})
+			want := ""
+			if c.line != "" {
+				want = "[Lunafold: " + c.line + "]"
+			}
+			if c.line != "" && first != want {
+				t.Fatalf("the output begins with %q, want %q", first, want)
+			}
+		})
+	}
+}
+
 // A big file that became an ordinary one is not in the router's answer any more, and still on its way through the file sync.
 func TestABigFileThatBecomesAnOrdinaryOne(t *testing.T) {
 	ordinary := func() (contract.DataMissing, error) { return contract.DataMissing{Seq: new(int64(9))}, nil }
@@ -345,11 +448,18 @@ func TestTheOneClock(t *testing.T) {
 			w.notStarted(id, files, "Nothing moved for 24 hours. It was waiting for your files.")
 		})
 	})
-	t.Run("data that waits for its turn", func(t *testing.T) {
+	// Such as one that the laptop's program writes over all day: each try to send it fails, and the router names no reason.
+	t.Run("data that does not come, without a reason", func(t *testing.T) {
+		const waits = "waiting for data/ (28 GB left) from MacBook Air, which has to stay on"
 		in(t, func(w *world) { w.missing = lacks("", 28<<30) }, func(t *testing.T, w *world) {
 			id := w.starts()
-			after(2 * day)
-			w.waits(id, data, "waiting for data/ (28 GB left) from MacBook Air, which has to stay on", false)
+			after(day - time.Hour)
+			w.waits(id, data, waits, false)
+			set(w, &w.missing, lacks("", 27<<30)) // a part of it came
+			after(day - time.Hour)
+			w.waits(id, data, strings.Replace(waits, "28", "27", 1), false)
+			after(2 * time.Hour)
+			w.notStarted(id, data, "Nothing moved for 24 hours. It was "+strings.Replace(waits, "28", "27", 1)+".")
 		})
 	})
 	t.Run("data that comes slowly for three days, with restarts", func(t *testing.T) {

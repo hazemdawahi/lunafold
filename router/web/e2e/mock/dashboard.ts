@@ -1,5 +1,6 @@
 import { D, type Device, type DeviceSync, type GuardConfirmation, type JobView, type Project } from "../../src/contract.ts";
 import type { Write } from "./home.ts";
+import { close } from "./keep.ts";
 import { setProjects } from "./projects.ts";
 import { createState, type State } from "./state.ts";
 import { devicesOf } from "./story.ts";
@@ -24,6 +25,7 @@ export const DASHBOARD_SCENES = [
   "five-jobs",
   "jobs-over",
   "delete",
+  "kept",
 ] as const;
 export type DashboardScene = (typeof DASHBOARD_SCENES)[number];
 
@@ -114,6 +116,8 @@ export function setDashboard(st: State, write: Write, scene: DashboardScene): vo
   for (const seeded of [st.sessions, st.events, st.requests, st.retainedFrom]) seeded.clear();
   let roots = ["ml-training", "backend", "dashboard", "website"];
   let servers: Record<string, string[]> | null = null;
+  st.kept = [];
+  delete st.keepSays;
   if (scene === "empty") roots = [];
   if (scene === "many") roots = [...HARD_NAMES, ...Array.from({ length: 54 }, (_, i) => `project-${String(i + 1).padStart(2, "0")}`)];
   const ns = folder(st, write, roots);
@@ -169,4 +173,10 @@ export function setDashboard(st: State, write: Write, scene: DashboardScene): vo
   if (scene === "five-jobs") setValues(st, { files: [{ spaceId: ns, root: "dashboard", name: ".env", names: ["DATABASE_URL", "STRIPE_KEY", "SESSION_SECRET"], by: m.mac.deviceId, at: 1, copies: [] }] });
   // The first one was used last.
   setProjects(st, roots.map((root, i): Partial<Project> & { root: string } => ({ root, lastActivityAt: now - (i + 1) * HOUR, ...(servers ? { servers: servers[root] ?? [] } : {}) })));
+  // One that the hub had and has closed, and two that it never had.
+  if (scene === "kept") {
+    close(st, ns, "website", m.mac.deviceId, now - 5 * HOUR);
+    m.mac.keptHere = 1;
+    m.pc.keptHere = 2;
+  }
 }

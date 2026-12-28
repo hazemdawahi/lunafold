@@ -127,7 +127,12 @@ func (s *Sync) placeTranscript(ctx context.Context, sid string) error {
 		return err
 	}
 	cwd := placer.TranscriptCwd(device)
-	if _, _, inSpace := SpaceOf(s.tok.Profile().Spaces, cwd); !inSpace {
+	at := foldersOf(s.tok.Profile()).of(cwd)
+	if at.state == contract.KeepKept {
+		s.session(sid).Cwd = cwd // from now on it is left out before the download (comes)
+		return errPrivate
+	}
+	if !at.linked {
 		return refuse(contract.Errorf(contract.CodeInvalidState, "session %s: its cwd %q is not in a space on this device", sid, cwd))
 	}
 	target, ok := placer.SessionDevicePath(sid, cwd, "transcript.jsonl")
@@ -607,13 +612,23 @@ func (s *Sync) materializeRecent(ctx context.Context, unsaved map[string]bool) e
 	}
 	cutoff := s.clock.Now().Add(-contract.SessionRecentDays * 24 * time.Hour).UnixMilli()
 	var errs []error
+	if s.tok.Profile().Kept != nil && s.wantsPlaces() {
+		if l, ok := s.deps.Storage.(sessionLister); ok {
+			list, err := l.ListSessions(ctx)
+			if err != nil {
+				return err
+			}
+			s.tookPlaces(list)
+		}
+	}
+	look := foldersOf(s.tok.Profile())
 	pending := int64(0)
 	for p, e := range s.remote {
 		sid, rest, ok := strings.Cut(strings.TrimPrefix(p, "sessions/"), "/")
 		if !strings.HasPrefix(p, "sessions/") || !ok || rest != "transcript.jsonl" || e.MtimeMs < cutoff {
 			continue
 		}
-		if _, held := s.leases.Held(sid); held || unsaved[sid] || !s.sessionNeedsMaterialize(sid) {
+		if _, held := s.leases.Held(sid); held || unsaved[sid] || s.keptAway(look, sid) || !s.sessionNeedsMaterialize(sid) {
 			continue
 		}
 		if s.localAhead(sid) {

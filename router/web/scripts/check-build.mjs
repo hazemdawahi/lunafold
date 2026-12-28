@@ -37,10 +37,11 @@ const HEADERS = [
  * our own, and everything that this screen shows is in it. The other side loads the rest on top of it: its shell with
  * Home ("ours"), and the chat and the sidebar, its heaviest ordinary first screen. That came to 246.3 KB as one start-up,
  * and to 263.7 KB as two: more and smaller files compress less, and the start-up holds the
- * first screen that this side does not show.
+ * first screen that this side does not show. Nobody gets this side now, so its number follows the words that the first
+ * one gains: 267.1 KB with the projects that stay on one computer.
  */
 const START_BUDGET_GZ = 170 * 1024;
-const OURS_BUDGET_GZ = 266.4 * 1024;
+const OURS_BUDGET_GZ = 268 * 1024;
 /** The download of the side with sessions (src/ui/shell/parts/ours.ts), and what its first screen loads beside it. */
 const OURS = "ours";
 const FIRST_SCREEN_PARTS = [OURS, "chat", "sidebar"];

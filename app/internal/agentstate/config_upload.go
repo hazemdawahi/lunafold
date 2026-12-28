@@ -244,9 +244,14 @@ func (s *Sync) configDeletes(listed, skipped map[string]bool) []put {
 			}
 			continue
 		}
-		if listed[lp] || tokenizedPath(lp) {
+		own := false
+		if m := s.setupMerger(); m != nil && !listed[lp] {
+			stays, sent := m.SetupHere(lp, rec.DevicePath)
+			own = stays && !sent
+		}
+		if listed[lp] || tokenizedPath(lp) || own {
 			delete(s.cfgGone, lp)
-			continue // there, or a file that Claude makes again by itself
+			continue // there, a file that Claude makes again by itself, or one that is this computer's own by now
 		}
 		if folded == nil {
 			folded = make(map[string]bool, len(listed))

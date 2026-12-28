@@ -77,6 +77,9 @@ func (l *Loop) OnTransfer(_ context.Context, o contract.DataTransferOrder) (cont
 	if !slices.Contains(l.o.Spaces(), t.Set.SpaceID) {
 		return contract.DataTransferResult{}, contract.NewError(contract.CodeNotFound, "this device does not have the workspace")
 	}
+	if l.staysOut(t.Set, t.To == l.o.Self) {
+		return contract.DataTransferResult{}, contract.NewError(contract.CodeUnavailable, "this folder stays on one computer")
+	}
 	m := &move{id: t.TransferID, order: o, set: t.Set, takes: t.To == l.o.Self, state: contract.DataMoving, left: t.Set.Size}
 	m.needed = m.takes && l.needed(t.Set)
 
@@ -189,6 +192,7 @@ func (l *Loop) OnCancel(transferID string) {
 
 // OnChanged follows deletes and moves of other devices (data-moves.md §3.6), and lets go what is an ordinary file by now.
 func (l *Loop) OnChanged(c contract.DataChanged) {
+	c.Sets = slices.DeleteFunc(slices.Clone(c.Sets), func(n contract.DataNews) bool { return l.leavesOut(n.Set.SpaceID, n.Set.Path, n.From) })
 	for _, n := range c.Sets {
 		if n.Set.DeletedAt == nil {
 			continue

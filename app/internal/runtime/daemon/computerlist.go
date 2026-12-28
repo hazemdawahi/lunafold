@@ -151,7 +151,7 @@ func (l *computerList) tell() {
 	}
 	m := contract.ToolingManifest{Homebrew: l.mem.Homebrew, Runtimes: l.mem.Runtimes}
 	for _, u := range l.mem.Units {
-		if u.Entry != nil {
+		if u.Entry != nil && !l.d.outside(u.SpaceID, u.Lock) {
 			m.Installed = append(m.Installed, *u.Entry)
 		}
 	}
@@ -161,6 +161,7 @@ func (l *computerList) tell() {
 	m.Databases = slices.SortedFunc(maps.Values(l.mem.Databases), func(a, b contract.ListedDatabase) int {
 		return cmp.Or(cmp.Compare(b.At, a.At), cmp.Compare(wishKey(a.SpaceID, a), wishKey(b.SpaceID, b)))
 	})
+	m.Databases = slices.DeleteFunc(m.Databases, l.staysHere)
 	m.Clean() // the oldest go first
 	k.SetComputer(m)
 }
@@ -171,7 +172,7 @@ func (l *computerList) projects(ctx context.Context) {
 	if !ok {
 		return
 	}
-	all, whole := teller.RestoreProjects()
+	all, whole := l.d.syncs(teller)
 	if !whole {
 		l.next = contract.ComputerLookMs * time.Millisecond
 		return
@@ -194,7 +195,7 @@ func (l *computerList) projects(ctx context.Context) {
 		if _, err := os.Stat(root); here && err != nil {
 			continue // a disk that is not there now
 		}
-		if _, err := os.Lstat(filepath.Join(root, filepath.FromSlash(u.Lock))); !here || errors.Is(err, fs.ErrNotExist) {
+		if _, err := os.Lstat(filepath.Join(root, filepath.FromSlash(u.Lock))); !here || errors.Is(err, fs.ErrNotExist) || l.d.outside(u.SpaceID, u.Lock) {
 			delete(l.mem.Units, key)
 		}
 	}

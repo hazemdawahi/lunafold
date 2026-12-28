@@ -2,6 +2,7 @@ import type { Arch } from "../contract.ts";
 import { type Ctx, routerUrl } from "../context.ts";
 import { SetupError } from "../errors.ts";
 import type { Problem, RouterClient, Wrangler } from "../io/types.ts";
+import { asCommand } from "../lib/shell-path.ts";
 import { platformOf } from "../platform/index.ts";
 
 /** A value an earlier step must have produced; a missing one is a bug, not an owner error. */
@@ -87,6 +88,15 @@ export const during = <T>({ io }: Ctx, words: string, work: Promise<T>): Promise
   const wait = io.out.wait(words);
   return work.finally(() => wait.clear());
 };
+
+/**
+ * Lunafold's own command with `args`, as it is typed. With its folder: whether a new window finds it without depends on the
+ * shell and on `--no-modify-path`. On a PC a new window does (D-861).
+ */
+export function ours({ io, paths, state }: Ctx, args: string): string {
+  if (platformOf(io).os !== "windows") return `\`~/.lunafold/bin/lunafold ${args}\``;
+  return state.noModifyPath === true ? `\`${asCommand(io.sys.home, paths.bin)} ${args}\`` : `\`lunafold ${args}\` in a new window`;
+}
 
 /** What went well and nobody has to read: `--verbose` shows it. */
 export const inPassing = (ctx: Ctx, text: string): void => ctx.io.out.program("Lunafold", text);

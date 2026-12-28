@@ -165,6 +165,8 @@ type Config struct {
 	SyncSpaces func() []contract.LocalSpace
 	// SpaceCheck refuses a grant whose space this device cannot hold (engine.Deps.SpaceCheck).
 	SpaceCheck func(spaceID string) error
+	// KeepHere keeps folders on one computer; nil: this device does not, and has no capability for it.
+	KeepHere *KeepConfig
 	// Data is the data layer of this device; nil: every file is an ordinary one.
 	Data BigFiles
 	// Overrides are config.json's overrides for A1 and A2 (zero on the machine).
@@ -253,6 +255,7 @@ type Node struct {
 	welcomed chan struct{}
 	welcOnce sync.Once
 	owner    *owner.Record
+	keeps    *Keeper // nil without Config.KeepHere
 
 	mu       sync.Mutex
 	profile  contract.PathProfile
@@ -312,6 +315,13 @@ func New(cfg Config) (*Node, error) {
 	}
 	n.WS = wsclient.New(wsCfg)
 	n.API = &routerapi.Client{BaseURL: cfg.RouterURL, UserAgent: ua, HTTP: cfg.HTTPClient, Token: cfg.Token}
+	var keptHere func() *int
+	if cfg.KeepHere != nil {
+		n.keeps = newKeeper(n, *cfg.KeepHere)
+		if cfg.Role == contract.DeviceLaptop {
+			keptHere = n.keeps.Count
+		}
+	}
 	n.Leases = leases.New(leases.Config{Router: n.WS, Clock: cfg.Clock, StateDir: cfg.StateDir, Logger: cfg.Logger.With("component", "leases")})
 
 	var err error
@@ -370,8 +380,9 @@ func New(cfg Config) (*Node, error) {
 		RemoteModes: cfg.RemoteModes, Covers: n.covers, YesUnknown: n.yesUnknown,
 		Settings: n.Settings, SetOnline: setOnline, Storage: n.Storage, HolderOf: n.holderOf, TerminalTurn: n.terminalTurn, Offset: n.Offset,
 		Sessions: n.API.ListSessions, Session: n.API.Session, OwnerIdle: cfg.OwnerIdle, Warnings: n.warnings, AgentWarnings: cfg.AgentWarnings, AgentStates: n.agentStates, Timing: cfg.Timing,
-		RedactText: n.redactText, Handovers: n.handovers(), BigFiles: bigFiles, MovingBig: n.movingBig, Hints: cfg.Hints, Power: cfg.Power, Powers: cfg.Powers, Restore: cfg.Restore, GPU: cfg.GPU, Jobs: jobs, Ports: cfg.Ports, Hardware: n.hardware.Load, DiskFree: func() *int64 { return hardware.FreeDisk(n.diskFolder()) }})
+		RedactText: n.redactText, Handovers: n.handovers(), BigFiles: bigFiles, MovingBig: n.movingBig, Hints: cfg.Hints, Power: cfg.Power, Powers: cfg.Powers, Restore: cfg.Restore, GPU: cfg.GPU, Jobs: jobs, KeptHere: keptHere, Ports: cfg.Ports, Hardware: n.hardware.Load, DiskFree: func() *int64 { return hardware.FreeDisk(n.diskFolder()) }})
 	n.handleData()
+	n.handleKept()
 	if h := cfg.Jobs; h != nil {
 		n.WS.Handle(contract.TypeJobRead, h.Take)
 		n.WS.Handle(contract.TypeJobStop, h.Take)

@@ -234,6 +234,22 @@ END all but what went into an input folder
     The results are in your folder. What git ignores outside of checkpoints/, outputs/, results/ and runs/ stays on My PC. What it wrote into data/ (3 GB) stays on My PC.
 END all but what cannot be read there
     The results are in your folder. What git ignores outside of checkpoints/, outputs/, results/ and runs/ stays on My PC. Some files that it wrote cannot be read there, or have a name that does not sync: they stay on My PC.
+END all but a database that a killed command left
+    The results are in your folder. What git ignores outside of checkpoints/, outputs/, results/ and runs/ stays on My PC. results.db did not come. Open it once on My PC, then it comes.
+END all but five of those, behind one that is open
+    The results are in your folder. What git ignores outside of checkpoints/, outputs/, results/ and runs/ stays on My PC. dev.db was still open on My PC when the command ended. It comes after that program closes it. a.db, b.db and 3 more did not come. Open them once on My PC, then they come.
+END all but a database that is open there
+    The results are in your folder. What git ignores outside of checkpoints/, outputs/, results/ and runs/ stays on My PC. dev.db was still open on My PC when the command ended. It comes after that program closes it.
+END all but two of them
+    The results are in your folder. What git ignores outside of checkpoints/, outputs/, results/ and runs/ stays on My PC. app.db and data/dev.db were still open on My PC when the command ended. They come after that program closes them.
+END all but five of them, and a file that cannot be read there
+    The results are in your folder. What git ignores outside of checkpoints/, outputs/, results/ and runs/ stays on My PC. a.db, b.db and 3 more were still open on My PC when the command ended. They come after that program closes them. Some files that it wrote cannot be read there, or have a name that does not sync: they stay on My PC.
+END all but the folder of a database server
+    The results are in your folder. What git ignores outside of checkpoints/, outputs/, results/ and runs/ stays on My PC. dev.db was still open on My PC when the command ended. It comes after that program closes it. pgdata/ belongs to a database server on My PC and stays there.
+END all but two databases and two folders of database servers
+    The results are in your folder. What git ignores outside of checkpoints/, outputs/, results/ and runs/ stays on My PC. a.db and b.db were still open on My PC when the command ended. They come after that program closes them. mysql/ and 1 more belong to a database server on My PC and stay there.
+END all but a database that is open here
+    The results are in your folder. What git ignores outside of checkpoints/, outputs/, results/ and runs/ stays on My PC. My PC has a newer dev.db. It comes when the program that has yours open here closes it. If yours changed too, both stay, and one of them gets another name.
 END a file that cannot be written here
     The new search-model/common/lib.py cannot be written here, so you have the older one. What git ignores outside of checkpoints/, outputs/, results/ and runs/ stays on My PC.
 END a file that cannot be written here, and more on its way

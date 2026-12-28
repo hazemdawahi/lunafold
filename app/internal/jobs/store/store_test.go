@@ -381,4 +381,23 @@ func TestAPassingFailure(t *testing.T) {
 		t.Fatal(err)
 	}
 	job(t, s, id)
+
+	// One that runs would be over for that moment, and nothing would hold the computer for it.
+	runs := storetest.Start(t, s.jobs, command("npm test"))
+	job(t, s, runs.ID)
+	at := filepath.Join(s.jobs, runs.ID)
+	defer os.Chmod(at, 0o700)
+	if err := os.Chmod(at, 0); err != nil {
+		t.Fatal(err)
+	}
+	if j := job(t, s, runs.ID); j.State != contract.JobRunning {
+		t.Errorf("nobody can read it now, and it is %s", j.State)
+	}
+	if err := os.Chmod(at, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	runs.End(0)
+	if j := job(t, s, runs.ID); j.State != contract.JobEnded {
+		t.Errorf("it ended, and is %s", j.State)
+	}
 }

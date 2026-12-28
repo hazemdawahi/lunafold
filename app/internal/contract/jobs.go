@@ -221,6 +221,21 @@ type JobRef struct {
 	From       *JobFrom `json:"from,omitempty"`
 	// EndSeq is the device's last commit of the job's space after the end, nil until the router was told every result.
 	EndSeq *int64 `json:"endSeq,omitempty"`
+	// Databases are those that were still open when the results were sent, with the note left.
+	Databases *JobDatabases `json:"databases,omitempty"`
+}
+
+// JobDatabases are the databases of a job's project that changed while it ran and that a program on its device still had open when
+// its results were sent (jobs.md §13.9). They come when that program closes them, and stay on this list then.
+type JobDatabases struct {
+	Count int64 `json:"count"`
+	// Files are the first flushPendingMax. One that ends in "/" is the folder of a database server, which stays there.
+	Files []string `json:"files"`
+	// Unfinished are those of Files that no program had open: the command was killed in the middle of a change to them, and they come
+	// after a program has opened them once.
+	Unfinished []string `json:"unfinished,omitempty"`
+	// Others: files that are no database stay there too, for the reasons of the note left.
+	Others bool `json:"others,omitempty"`
 }
 
 // JobReadMsg asks for a part of a job's output (jobs.md §12). Exactly one of Tail, From and Find is there. For is

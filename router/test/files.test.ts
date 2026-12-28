@@ -210,7 +210,7 @@ describe("commits in the order of state.md §4.2", () => {
     expect(lock.token).toMatch(/^urn:uuid:/);
     const listed = await ok(call("GET", `/v1/ns/${ns}/locks`, { cookie: web.cookie }));
     expect(listed.locks[0].token).toBeNull();
-    await fails(commit(machine, [await fileChange(machine, "locked.txt", "v2", { any: true })]), 423, "locked");
+    expect((await fails(commit(machine, [await fileChange(machine, "locked.txt", "v2", { any: true })]), 423, "locked")).retryable).toBe(true); // it ends by itself
     await fails(commit(machine, [await fileChange(machine, "locked.txt", "v2", { any: true })], { options: { force: true } }), 403, "forbidden");
     await ok(commit({ cookie: web.cookie }, [await fileChange(laptop, "locked.txt", "v2", { any: true })], { options: { force: true } }));
     await ok(call("DELETE", `/v1/ns/${ns}/locks/${lock.lockId}`, laptop), 204);

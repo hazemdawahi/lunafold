@@ -43,6 +43,9 @@ type engine struct {
 	ns   string
 	root string
 	log  *slog.Logger
+	// outside is what of the folder is not for this disk (outside.go).
+	outside outside
+	keeping
 
 	// Owned by the run goroutine.
 	fs        *localFS
@@ -193,8 +196,10 @@ type engine struct {
 	// everything since the last Flush began.
 	unsent map[string]contract.UnsentFile
 	looked bool
-	asides []contract.FlushConflict // this device's versions that lost their name, the newest last (Syncer.Conflicts)
-	back   backCounts               // restore.go
+	asides []contract.FlushConflict // the versions that lie beside another one, the newest last (Syncer.Conflicts)
+	// theirDBs are the open databases for which another device's version waits: those of dbs.waits, for Syncer.InUseIn.
+	theirDBs map[string]bool
+	back     backCounts // restore.go
 	// While a retry round runs (retryRound): retryCut ends it, retryWaits ends the Storage client's
 	// waits between the failed attempts of an operation in it. pulled: the running round got past
 	// its pull, which read the feed up to pulledTo.
@@ -219,7 +224,8 @@ func newEngine(s *Syncer, ns, root string) *engine {
 	e.owed, e.refusals, e.unreadOwed, e.lossCopies = map[string]*owedChange{}, map[string]*refusedUpload{}, map[string]bool{}, map[string][]string{}
 	e.online = s.deps.Router.State() == contract.ConnReady
 	e.upRules = &ruleView{e: e, own: true}
-	e.downRules = &ruleView{e: e}
+	e.downRules = &ruleView{e: e, down: true}
+	e.keeping, e.outside.private = newKeeping(contract.LocalSpace{SpaceID: ns, Path: root}), e.private
 	e.left, e.busy, e.wentUp = map[string]bool{}, map[string]bool{}, map[string]time.Time{}
 	e.dataHand = newDataHand()
 	e.ruleLooks, e.onWay = map[string]ruleLook{}, map[origin]map[string]ruleLook{}
@@ -542,6 +548,7 @@ const (
 // scan leaves it to the round after the backoff (changes the watcher did not report too).
 func (e *engine) step(ctx context.Context, kind stepKind) error {
 	e.inRound = true
+	e.keepAgain()
 	defer func() { e.inRound = false }()
 	explicit := kind == stepFlush || kind == stepRescan
 	if explicit {
@@ -1178,6 +1185,10 @@ func (e *engine) flush(ctx context.Context, first []string) (int64, error) {
 	e.mu.Lock()
 	e.st.flushCopies = nil
 	e.mu.Unlock()
+	if device := contract.FlushFor(ctx); device != "" {
+		folder, _ := contract.FlushFolder(ctx)
+		e.commandOn(device, folder)
+	}
 	e.first = cleanFirstPaths(first)
 	defer func() { e.first = nil }()
 	return e.flushed(ctx, e.step(ctx, stepFlush))

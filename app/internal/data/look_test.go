@@ -1642,6 +1642,77 @@ func TestLookSameDatasetTwice(t *testing.T) {
 	}
 }
 
+// SQLite's default mode leaves nothing beside a database while its program writes nothing, also when that one has it open for days. It
+// is named as an open one all the same, at once and as long as it lasts, and holds back no other file (contracts/jobs.md §14.3).
+func TestLookDatabaseThatIsOpen(t *testing.T) {
+	page := contract.DatabaseHeader + strings.Repeat("x", 4096-len(contract.DatabaseHeader))
+	for _, c := range []struct {
+		path string
+		role contract.DeviceKind
+	}{{"data/app.db", contract.DeviceLaptop}, {"runs/exp.db", contract.DeviceLaptop}, {"runs/exp.db", contract.DeviceMachine}} {
+		t.Run(string(c.role)+" "+c.path, func(t *testing.T) {
+			d := newLaptop(t)
+			if c.role == contract.DeviceMachine {
+				d = d.beside("dev_server", c.role)
+			}
+			d.write(c.path, page)
+			d.sync()
+			before := d.record("closed", c.path, 1, d.id)
+			d.write(c.path, page+page)
+			d.use = func() ([]contract.DataOpen, error) {
+				return []contract.DataOpen{{Path: d.path(c.path), Writing: true}}, nil
+			}
+			for _, later := range []time.Duration{0, 10 * time.Minute, 72 * time.Hour} {
+				d.clock.Advance(later)
+				l := d.look()
+				d.said("a program has it open", l)
+				if len(l.Fresh) != 1 || !l.Fresh[0].Left || !l.Fresh[0].Database || l.Left[c.path] != contract.DataLeftDatabaseOpen {
+					t.Errorf("%v later it is not told as an open database: %+v, %v", later, l.Fresh, l.Left)
+				}
+				if !l.Open || l.Waiting != 0 {
+					t.Errorf("%v later: somebody looks again: %v, and %d files wait", later, l.Open, l.Waiting)
+				}
+			}
+			d.use = nil // the program ends, which changes nothing on the disk
+			l := d.look()
+			if len(l.Fresh)+len(l.Left) != 0 || l.Open {
+				t.Errorf("it is closed: %+v, %v, %v", l.Fresh, l.Left, l.Open)
+			}
+			d.say(l)
+			if now := d.record("the program closed it", c.path, 2, d.id); now.ManifestID == before.ManifestID {
+				t.Error("the change is missing")
+			}
+		})
+	}
+}
+
+// A command that was killed in the middle of a change leaves its -wal or its -journal, and nobody has the database open. When nobody can
+// say who has it open, it counts as open.
+func TestLookDatabaseOfAKilledCommand(t *testing.T) {
+	const db = "runs/exp.db"
+	for _, rest := range []string{"-wal", "-journal"} {
+		d := newLaptop(t)
+		d.write(db, contract.DatabaseHeader+"pages")
+		d.write(db+rest, "changes")
+		for name, c := range map[string]struct {
+			open   []contract.DataOpen
+			err    error
+			killed bool
+		}{
+			"nobody has it open":    {killed: true},
+			"a program has it open": {open: []contract.DataOpen{{Path: d.path(db), Writing: true}}},
+			"nobody can say":        {err: errors.New("denied")},
+		} {
+			d.use = func() ([]contract.DataOpen, error) { return c.open, c.err }
+			l := d.everywhere()
+			if len(l.Fresh) != 1 || !l.Fresh[0].Left || !l.Fresh[0].Database || l.Fresh[0].Unfinished != c.killed {
+				t.Errorf("%s, %s: %+v", rest, name, l.Fresh)
+			}
+			d.clock.Advance(settle)
+		}
+	}
+}
+
 // A database and the files that SQLite keeps beside it are one thing (data-moves.md §11): the database goes only while it is whole by
 // itself, and the others never.
 func TestLookDatabase(t *testing.T) {

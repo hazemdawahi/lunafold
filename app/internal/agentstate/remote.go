@@ -227,21 +227,26 @@ func (s *Sync) waitFor(ctx context.Context, cond func() bool) error {
 			return contract.Errorf(contract.CodeSyncTimeout, "agent namespace made no progress for %d ms",
 				contract.HandoffSyncStallMs)
 		}
-		t := s.clock.NewTimer(s.debounce)
-		err = nil
-		s.unlocked(func() {
-			select {
-			case <-ctx.Done():
-				err = ctxError(ctx)
-			case <-t.C():
-			case <-s.wake:
-			}
-		})
-		t.Stop()
-		if err != nil {
+		if err := s.pause(ctx); err != nil {
 			return err
 		}
 	}
+}
+
+// pause is the wait between two tries of a start, with the lock free: a moment, or until something new is known.
+func (s *Sync) pause(ctx context.Context) error {
+	t := s.clock.NewTimer(s.debounce)
+	defer t.Stop()
+	var err error
+	s.unlocked(func() {
+		select {
+		case <-ctx.Done():
+			err = ctxError(ctx)
+		case <-t.C():
+		case <-s.wake:
+		}
+	})
+	return err
 }
 
 // downloadReusing reads a file entry, taking its leading chunks that equal the local copy's chunks at

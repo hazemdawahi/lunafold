@@ -1,0 +1,23 @@
+{
+  "lockId": "lck_01m9vpv580rhem3e2msh4dmdzs",
+  "token": null,
+  "namespace": "spc_01m4ct3ve8hmpcbsmmqz5y9jyz",
+  "path": "ml-training",
+  "depth": "infinity",
+  "scope": "exclusive",
+  "kind": "advisory",
+  "reason": "user",
+  "informational": false,
+  "holder": {
+    "kind": "device",
+    "id": "dev_01m2h6rpe8nq3q1hhw4qwhkr9d",
+    "name": "MacBook Air"
+  },
+  "owner": null,
+  "timeoutS": 3600,
+  "createdAt": 1797431404000,
+  "expiresAt": 1797517804000,
+  "lockNull": false,
+  "baseEtag": null,
+  "kept": true
+}

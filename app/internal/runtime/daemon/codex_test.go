@@ -88,8 +88,12 @@ func TestCodexComesAlongByItself(t *testing.T) {
 		before.Store(int64(len(e.router.Received())))
 		return agentSync(d)
 	}
-	codexIn(t, e.opts.Home, filepath.Join(e.opts.Home, "work", "app"), codexOne, "")
-	codexIn(t, e.opts.Home, filepath.Join(e.opts.Home, "work", "app"), codexForked, `,"history_base":{"thread_id":"`+codexOne+`"}`)
+	app := filepath.Join(e.opts.Home, "work", "app")
+	if err := os.MkdirAll(app, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	codexIn(t, e.opts.Home, app, codexOne, "")
+	codexIn(t, e.opts.Home, app, codexForked, `,"history_base":{"thread_id":"`+codexOne+`"}`)
 	c, _ := e.start(t)
 	waitFor(t, func() bool { return slices.Contains(kinds(), codex.Kind) })
 	var st contract.DaemonStatus

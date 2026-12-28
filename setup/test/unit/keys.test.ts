@@ -59,6 +59,8 @@ describe("keys while something runs", () => {
   it.each<[string, string[], Key[]]>([
     ["f", ["f"], ["f"]],
     ["a capital F", ["F"], ["f"]],
+    ["k", ["k", "K"], ["k", "k"]],
+    ["a pasted word with a k", ["make\r", "kf"], []],
     ["Enter", ["\r"], ["enter"]],
     ["one key after the other", ["f", "\r", "f"], ["f", "enter", "f"]],
     ["a key that is held down", ["ffff"], ["f"]],

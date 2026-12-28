@@ -126,7 +126,7 @@ func (c *commands) join() contract.JobStarts {
 		c.awake.hold = func() func() { return func() {} }
 	}
 	s, err := starts.New(starts.Options{Host: h, Notes: filepath.Join(c.d.opts.Paths.StateDir, "starts"), DeviceID: n.DeviceID,
-		BootID: lifeID(), PC: onPC, Spaces: c.d.spaces, Place: c.place(), Sync: c.sync, Hub: n.API, Moved: c.moved, Refused: c.refused,
+		BootID: lifeID(), PC: onPC, Spaces: c.d.spaces, Place: c.place(), Sync: c.sync, Hub: n.API, Moved: c.moved, Refused: c.refused, InUse: c.inUse,
 		At: starts.TestKillAt(), Clock: c.clock, Logger: c.log})
 	if err != nil {
 		c.log.Error("the starts of commands cannot be read: no command starts here", "error", logsafe.Err(err))
@@ -228,6 +228,7 @@ type (
 
 var _ interface {
 	contract.FreshData
+	contract.DataInUse
 	refuser
 	unseer
 } = (*datasync.Device)(nil)
@@ -529,6 +530,14 @@ func (c *commands) refused(spaceID, path string) (name string, link bool) {
 		return of.Refused(spaceID, path)
 	}
 	return "", false
+}
+
+// inUse is contract.DataInUse.DatabasesInUse for this computer.
+func (c *commands) inUse(ctx context.Context, spaceID, project string) (dbs []contract.UnsentFile, others bool) {
+	if of, ok := c.d.data.(contract.DataInUse); ok {
+		return of.DatabasesInUse(ctx, spaceID, project)
+	}
+	return nil, true
 }
 
 func (c *commands) notes() []string {

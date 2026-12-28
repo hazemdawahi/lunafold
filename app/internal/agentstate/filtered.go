@@ -40,6 +40,16 @@ func (s *Sync) noteOld(sid string, updated, created int64) error {
 	if s.deps.Role != contract.DeviceLaptop || r.Filtered || r.Transcript.RemoteVersion > 0 || !s.old(updated, created) {
 		return nil
 	}
+	return s.filterFromNow(sid)
+}
+
+// filterFromNow marks sid, and forgets the mirror of one that nobody stored yet.
+func (s *Sync) filterFromNow(sid string) error {
+	r := s.session(sid)
+	if r.Transcript.RemoteVersion > 0 {
+		r.Filtered = true
+		return nil
+	}
 	if err := os.Remove(s.mirrorPath(sid)); err != nil && !os.IsNotExist(err) {
 		return contract.Errorf(contract.CodeInternal, "transcript mirror: %v", err)
 	}

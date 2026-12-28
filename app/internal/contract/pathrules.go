@@ -27,6 +27,7 @@ var (
 		"*.ppk", "*.p8", "*.mobileprovision", ".pgpass", ".my.cnf", ".yarnrc.yml", ".cargo/credentials*",
 		".gem/credentials", ".htpasswd", ".vercel/", ".netlify/", "firebase-adminsdk*.json", "local.settings.json",
 		"secrets.yml", "secrets.yaml", "secrets.json", ".git/hooks/",
+		".git/lunafold-keep-here", ".lunafold-keep-here", // the marks of a kept folder (keep-here.md §3)
 		// Login files of tools (D-560): what each holds is in state.md §10.3. Those that an agent's profile names come from there.
 		".credentials.json*", ".device-keys.json*",
 		".claude*/.claude.json*", ".claude*/backups/.claude.json*", ".config/anthropic/credentials/", ".codex/.auth-*",

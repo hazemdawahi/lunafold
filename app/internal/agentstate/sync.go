@@ -88,6 +88,9 @@ type Sync struct {
 	// rewritten are the config files whose stored copy this process has made or checked. One that goes up sanitized
 	// (settings.json) is read once more after a start, changed or not: a newer build may drop more from it (state.md §14).
 	rewritten map[string]bool
+	// keptParts are the folders that the setup files have parts for, "<file> <space>/<folder>", and whether each was kept
+	// at the last look (lookAgain).
+	keptParts sync.Map
 
 	mu        sync.Mutex
 	head      int64
@@ -355,7 +358,13 @@ func (s *Sync) pass(ctx context.Context, all bool) error {
 		}
 		s.forgetLost()
 	}
-	locals, err := s.adapter.ListLocal(ctx)
+	if !s.heard() {
+		if all {
+			errs = append(errs, errUnheard)
+		}
+		return s.fail(errors.Join(append(errs, s.save())...))
+	}
+	locals, err := locals(ctx, s.adapter, KeepsAny(s.tok.Profile()))
 	if err != nil {
 		errs = append(errs, err)
 	}
@@ -366,8 +375,15 @@ func (s *Sync) pass(ctx context.Context, all bool) error {
 	for _, ls := range locals { // the setup can hold a value of any of them, and any text can name the folder of any
 		s.addFolder(ls.StartAbs)
 		s.addFolder(ls.CwdAbs)
-		if _, _, ok := SpaceOf(s.tok.Profile().Spaces, ls.CwdAbs); ok {
+		if _, _, ok := LinkedOf(s.tok.Profile().Spaces, ls.CwdAbs); ok { // a kept project's values stay out of chats too
 			s.keepOut(ctx, ls.CwdAbs)
+		}
+	}
+	look, stays := foldersOf(s.tok.Profile()), map[string]bool{}
+	stay := func(ls contract.LocalSession, lasting bool) {
+		unsaved[ls.SessionID], stays[ls.SessionID] = lasting, lasting
+		if err := s.staysHere(ls, lasting); err != nil {
+			errs = append(errs, err)
 		}
 	}
 	for _, ls := range locals {
@@ -376,11 +392,18 @@ func (s *Sync) pass(ctx context.Context, all bool) error {
 			break
 		}
 		unsaved[ls.SessionID] = false
-		if _, _, ok := SpaceOf(s.tok.Profile().Spaces, ls.CwdAbs); !ok {
+		if yes, lasting := look.private(ls); yes {
+			stay(ls, lasting)
+			continue
+		}
+		if _, _, ok := SpaceOf(s.tok.Profile(), ls.CwdAbs); !ok {
 			continue
 		}
 		welcome := s.lastWelcome().ServerTime
-		if err := s.syncLocalSession(ctx, ls, scanFiles); err != nil {
+		if err := s.syncLocalSession(ctx, ls, scanFiles); errors.Is(err, errPrivate) {
+			stay(ls, true) // it became so in the middle of the pass
+			continue
+		} else if err != nil {
 			unsaved[ls.SessionID] = true
 			if !s.typed() || !isStale(err) { // else a reply runs on another computer, which is no failure
 				errs = append(errs, err)
@@ -396,7 +419,7 @@ func (s *Sync) pass(ctx context.Context, all bool) error {
 		slices.SortFunc(older, func(a, b contract.LocalSession) int {
 			return cmp.Or(cmp.Compare(b.UpdatedAt, a.UpdatedAt), cmp.Compare(a.SessionID, b.SessionID))
 		})
-		s.older.list, s.older.unsaved, s.older.folders = older, unsaved, nil
+		s.older.list, s.older.unsaved, s.older.stays, s.older.folders = older, unsaved, stays, nil
 		s.countUp()
 	}
 	if !all && ctx.Err() == nil && !s.older.runs {
@@ -582,20 +605,23 @@ func (s *Sync) Registrations(ctx context.Context) ([]contract.SessionRegistratio
 	if err != nil {
 		return nil, err
 	}
-	locals, err := adapter.ListLocal(ctx)
+	locals, err := locals(ctx, adapter, KeepsAny(tok.Profile()))
 	if err != nil {
 		return nil, err
 	}
 	var out []contract.SessionRegistration
+	look := foldersOf(tok.Profile())
 	for _, ls := range locals {
-		spaceID, rel, ok := SpaceOf(tok.Profile().Spaces, ls.CwdAbs)
-		if !ok {
+		at := look.of(ls.CwdAbs)
+		if private, _ := look.private(ls); private || !at.linked {
 			continue
 		}
+		spaceID, rel := at.space, at.rel
 		reg := contract.SessionRegistration{SessionID: ls.SessionID, Agent: adapter.Kind(), SpaceID: spaceID, Cwd: rel,
 			UpdatedAt: ls.UpdatedAt, Kind: contract.RunnerACP, StateSync: contract.StateSyncMetadata}
 		// Only the folder around cwd: the router uses no other one, and that one may be a folder that does not sync.
-		if id, start, ok := SpaceOf(tok.Profile().Spaces, ls.StartAbs); ok && id == spaceID && start != rel && (start == "" || strings.HasPrefix(rel, start+"/")) {
+		if from := look.of(ls.StartAbs); from.linked && from.space == spaceID && from.rel != rel && (from.rel == "" || strings.HasPrefix(rel, from.rel+"/")) {
+			start := from.rel
 			reg.StartCwd = &start
 		}
 		if ls.Title != "" {
@@ -705,8 +731,9 @@ func (s *Sync) noteSyncs() {
 // spaces are the local spaces of the path profile.
 func (s *Sync) spaces() []contract.LocalSpace {
 	var out []contract.LocalSpace
-	for id, p := range s.tok.Profile().Spaces {
-		out = append(out, contract.LocalSpace{SpaceID: id, Path: p})
+	profile := s.tok.Profile()
+	for id, p := range profile.Spaces {
+		out = append(out, contract.LocalSpace{SpaceID: id, Path: p, Kept: profile.Kept})
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].SpaceID < out[j].SpaceID })
 	return out

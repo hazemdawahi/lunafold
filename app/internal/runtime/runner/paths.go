@@ -143,6 +143,16 @@ func computeLayout(mode contract.PathMode, laptop *contract.PathProfile, spaces 
 	return l
 }
 
+// layoutFor is the layout of this server, whose spaces and profile know the folders that a computer keeps for itself.
+func (r *runner) layoutFor(mode contract.PathMode, laptop *contract.PathProfile, spaces []contract.Space) layout {
+	l := r.keepHome(computeLayout(mode, laptop, spaces, r.base))
+	l.Profile.Kept = r.kept
+	for i := range l.Spaces {
+		l.Spaces[i].Kept = r.kept
+	}
+	return l
+}
+
 // keepHome keeps the agents' home of the run before this one while Claude's login is there and not in the home of l, or
 // while an added agent works there (machine.md §1.3, D-356, D-985): nothing moves or copies a login, so a home that moved
 // away from it would sign the agent out. The local runner has one home only.

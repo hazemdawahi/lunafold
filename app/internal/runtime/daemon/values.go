@@ -46,7 +46,7 @@ func (d *Daemon) keepOut(ctx context.Context, folder string) {
 		return
 	}
 	for _, s := range d.spaces() {
-		if _, rel, ok := agentstate.SpaceOf(map[string]string{s.SpaceID: s.Path}, folder); ok {
+		if _, rel, ok := agentstate.LinkedOf(map[string]string{s.SpaceID: s.Path}, folder); ok {
 			tell(d.values.Computer.Learn(ctx, s, rel))
 			if d.opts.BackgroundOnly {
 				tell(d.values.Computer.LearnHere(ctx, s, rel))
@@ -80,7 +80,8 @@ func (d *Daemon) joinValues() {
 			d.log.Error("the values of environment files are not kept out of chats", "err", logsafe.Err(err))
 		}
 	}
-	d.values.Projects = api.Projects
+	d.values.Projects = d.Node.Keeps().Projects
+	d.values.Welcomed = func() bool { _, ok := d.Node.WS.Welcome(); return ok }
 	d.sealKey()
 	c.Known(d.spaces())
 }

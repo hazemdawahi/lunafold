@@ -361,13 +361,10 @@ func (e *engine) keepCommit(p, id, device string, at time.Time, n int) error {
 		}
 		_, err := e.newRef(kept, content, 0)
 		if err == nil {
-			e.noteConflictCopy(kept, p)
-			co := e.meta.ConflictOf[kept]
-			co.DeviceName = device
-			e.meta.ConflictOf[kept] = co
+			e.noteCopyFrom(kept, p, device)
 			e.warnBranch(kept, p, device)
 			if device == e.deviceName() && (strings.HasPrefix(inner, "refs/heads/") || isHead(inner)) {
-				e.noteAside(p, kept)
+				e.noteAside(p, kept, false)
 			}
 			return nil
 		}

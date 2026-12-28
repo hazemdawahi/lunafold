@@ -135,13 +135,15 @@ func (s *Store) see(ctx context.Context, id string, k *known) bool {
 		return true
 	}
 	before := time.Now()
-	k.job, err = s.look(ctx, id, k)
+	job, err := s.look(ctx, id, k)
 	if errors.Is(err, fs.ErrNotExist) {
 		return false
 	}
 	k.at = st.ModTime()
 	if err != nil {
-		k.still = !passing(err)
+		if k.still = !passing(err); k.still {
+			k.job = nil
+		} // else what is known of it stands: a job that runs would be over for a moment, and a computer that is held for it falls asleep
 		if !k.logged {
 			s.o.Log.Warn("a job's folder does not count", "err", err)
 			k.logged = true
@@ -149,6 +151,7 @@ func (s *Store) see(ctx context.Context, id string, k *known) bool {
 		return true
 	}
 	// Two changes that follow each other at once can have the same time, so a folder that changed just now is opened again.
+	k.job = job
 	k.still = k.job.State != contract.JobRunning && before.Sub(k.at) > contract.JobScanMs*time.Millisecond && ctx.Err() == nil
 	return true
 }

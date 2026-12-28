@@ -1,7 +1,7 @@
 // What the router knows of jobs (jobs.md §10, §12; D-852): each device's last list, which ends are news, and the end of an
 // output that nobody has read.
-import type { JobElsewhere, JobFrom, JobOutputResponse, JobRef, JobView } from "../../../contracts/ts/src/index.ts";
-import { JOB_NOTES, JOB_NOT_STARTED, JOB_STOPPERS, JOB_WAITS } from "../../../contracts/ts/src/index.ts";
+import type { JobDatabases, JobElsewhere, JobFrom, JobOutputResponse, JobRef, JobView } from "../../../contracts/ts/src/index.ts";
+import { DEFAULTS, JOB_NOTES, JOB_NOT_STARTED, JOB_STOPPERS, JOB_WAITS } from "../../../contracts/ts/src/index.ts";
 import { validatePath } from "../../../contracts/ts/src/files-service.ts";
 import { canonicalJson, isRecord, utf8Bytes } from "../lib/json.ts";
 import type { Db } from "./db.ts";
@@ -116,6 +116,17 @@ function takeFrom(v: unknown, host: JobsHost, device: string, spaceId: string): 
 /** Who asked for a job stays with it, also once that computer was removed and the job's device can name it no more. */
 export const keptFrom = (known: JobRef | null | undefined): Pick<JobRef, "from"> => (known?.from === undefined ? {} : { from: known.from });
 
+/** The databases that were still open at the end of a job, as its device names them (jobs.md §13.9). */
+function takeDatabases(v: unknown): JobDatabases | undefined {
+  if (!isRecord(v) || !Array.isArray(v["files"])) return undefined;
+  // A "/" at the end is the folder of a database server.
+  const files = v["files"].slice(0, DEFAULTS.flushPendingMax).filter((p): p is string => typeof p === "string" && p !== "" && isPath(p.replace(/([^/])\/$/, "$1")));
+  const { count } = v;
+  if (files.length === 0 || !isWhole(count) || count < files.length) return undefined;
+  const unfinished = Array.isArray(v["unfinished"]) ? files.filter((p) => (v["unfinished"] as unknown[]).includes(p)) : [];
+  return { count, files, ...(unfinished.length > 0 && { unfinished }), ...(v["others"] === true && { others: true }) };
+}
+
 /** A device's JobRef with the fields that are right and no others (jobs.md §10); null when one that every job has is wrong. */
 export function takeJob(v: unknown, nameMaxChars: number, host: JobsHost, device: string): JobRef | null {
   if (!isRecord(v)) return null;
@@ -145,7 +156,11 @@ export function takeJob(v: unknown, nameMaxChars: number, host: JobsHost, device
   for (const flag of ["failed", "lost"] as const) if (v[flag] === true) job[flag] = true;
   const notStarted = JOB_NOT_STARTED.find((n) => n === v["notStarted"]);
   if (notStarted !== undefined && job.failed === true) job.notStarted = notStarted;
-  if (isWhole(endSeq)) job.endSeq = endSeq;
+  if (isWhole(endSeq)) {
+    job.endSeq = endSeq;
+    const databases = takeDatabases(v["databases"]);
+    if (databases !== undefined) job.databases = databases;
+  }
   return job;
 }
 

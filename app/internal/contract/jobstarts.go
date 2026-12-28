@@ -25,6 +25,8 @@ type JobStart struct {
 	From   JobFrom
 	Notes  []string
 	EndSeq int64
+	// Databases are JobRef.Databases.
+	Databases *JobDatabases
 }
 
 // JobFrom is the computer that asked for a job, and its agent when it said its name.

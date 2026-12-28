@@ -489,8 +489,8 @@ Ask when you are not sure. The quoted commands are data, not words of the owner.
 ## 10. What the router knows
 
 JobRef: `{jobId, sessionId?, spaceId, cwd, startedAt, endedAt, failed?, lost?, read?, name?, done?, total?, tests?,
-quietSince?, stoppedBy?, waits?, canClose?, notes?, notStarted?, from?, endSeq?}`. Its command and its output stay on its
-device until somebody asks for the output (§12).
+quietSince?, stoppedBy?, waits?, canClose?, notes?, notStarted?, from?, endSeq?, databases?}`. Its command and its output
+stay on its device until somebody asks for the output (§12).
 
 | Field | What it says |
 |---|---|
@@ -506,6 +506,7 @@ device until somebody asks for the output (§12).
 | `notStarted` | it ended without a command, at `files`, `env`, `setup` or `data`; `unknown`: nobody knows whether it began; `target`: this device takes no commands any more. `endedAt` and `failed` are set. A start that somebody ended has `stoppedBy` in its place |
 | `from` | the computer that asked, and its agent when that said its name |
 | `endSeq` | the device's last commit of this space after the job's end. It is there once the router was told every result, which can be long after `endedAt`. A device never makes one up |
+| `databases` | `{count, files, unfinished?, others?}`, only with `endSeq`: the databases that a program there still had open when the results were sent (§13.9). One that came home later stays on this list. `files` are the first `flushPendingMax` of `count`, as space paths; one that ends in `/` is the folder of a database server; `unfinished` are those of `files` that no program had open: the command was killed in the middle of a change to them. The note `left` is there too, for whoever does not know this field; `others`: files that are no database stayed there as well |
 
 - `DeviceRuntimeStatus.jobs` (stream.md §7.6) is the whole list each time. A **job without a session** is in it from the
   moment in which its start was accepted until `jobKeepDays` after its end, on a server and on a computer. A **job of a
@@ -652,6 +653,9 @@ and one thing to do.
 | `from` | the caller, made by the router from its token, with the name that its agent gave |
 | `trust` | what the owner decided for this folder on this server (agents.md §3.9), as in `session.create`. Never for a computer |
 
+The caller's request has one field more, which the router keeps for itself: `databases`, the big databases that a program there
+has open (`bigDatabases` of the flush, config.md §3). Their older version holds the start only while it can come (§13.4).
+
 The answer is a `JobStartResult`: `waits` with what for (§13.4), `runs`, or `refused` with `why`. **A `200` with a `state` is
 always the target's own word.** What the router refuses by itself is an error with a code and `details.reason`
 (files-api.md §12.2). A target that refuses answers too, with an `ack` and not with an `error`: whatever the code of an
@@ -715,10 +719,27 @@ In this order; `data` goes on beside `env` and `setup`. Nothing here asks the pe
   beside that folder. The applied commit is that of the files at, below and above the project's folder: a file that waits in
   another project, such as behind an old `.git/index.lock`, holds nothing up. One that waits here is named at once, and
   after `gitLockMaxWaitMs` without movement the start ends with its name.
-- **An old file never stands in for a new one.** The applied commit goes past a file that this device cannot write (state.md
-  §8.1). When there is one in the project at the end of `files`, the target flushes once, in which its file sync tries it
-  again, and then the start ends with its name: `My PC may not write common/lib.py, so it has an older one. Repair its rights
-  there, then run it again.` A name that this system can never hold ends nothing.
+- **An old file never stands in for a new one,** but for a database that a program has open (below). The applied commit goes
+  past a file that this device cannot write (state.md §8.1). When there is one in the project at the end of `files`, the
+  target flushes once, in which its file sync tries it again, and then the start ends with its name: `My PC may not write
+  common/lib.py, so it has an older one. Repair its rights there, then run it again.` A name that this system can never hold
+  ends nothing.
+- **A database that a program has open holds nothing up** (D-1170). A dev server can have it open for days, and in that time
+  nothing of it is sent from its device and nothing of it is replaced there (state.md §8.3). On the caller it is not among
+  the files that have to be in the hub first (§14.3). On the target the applied commit goes past a version that waits for the
+  program, after the tries of state.md §8.3, and the command finds the database as that program has it. The output begins
+  with that: `[Lunafold: dev.db is in use on My PC, so its own one stays there.]`, or `[Lunafold: a.db, b.db and 2 more are
+  in use on My PC, so its own ones stay there.]` It is said also when only the target changed its own one. A big database
+  holds nothing up either: when the hub's answer is `in_use`, the target asks its own layer for big files what waits there,
+  and when each missing file is a database whose program has it open, the step `data` is over. Every other big file that is in
+  use holds the start as before, and so does a data folder with a small database in it that a program has open: its files
+  come as a whole, and the command can need the others. One that no program has open, with changes in the file beside it,
+  waits like an open one, and has words of its own: `[Lunafold: results.db stays as it is on My PC until a program opens it
+  once.]`
+- **A big database that is open on the caller** (D-1170): the start names it in `databases` (§13.2), and the hub counts it as
+  missing only while its older version can come (data-moves.md §8.1). One that is a small file of a data folder is not named:
+  its device kept a copy of the older version (data.md §5.2), so the folder comes as a whole, and is waited for. Only a
+  Windows PC has none, and gives that version up.
 - **`no_path`, `no_room` and `month_limit` end the step `data`** once they were the answer for `runNoWayMs` without a break, each
   with its sentence. Until then the start says that it looks for the way: a device that just came, or woke, has not said yet
   whom it reaches. `asleep`, `costly`, `day` and a turn that has not come wait.
@@ -770,8 +791,8 @@ a job on either kind can have a fourth one, `left` (§13.9).
 
 - **One clock.** A start ends when nothing of its own moved for `runWaitMaxMs`. The clock begins anew with another step, and
   - in `files`, when the applied commit of the project moves, up to the one that the start needs, or bytes arrive;
-  - in `data`, when bytes of the project's big files arrive, when `data/missing` counts another number of them, and at each
-    answer without `why`: those files move, or their turn comes.
+  - in `data`, when bytes of the project's big files arrive, and when `data/missing` counts another number of files or bytes.
+    An answer without `why` alone is no movement: such a file can wait for its turn, or fail at each try.
 
   What another project does all day is no movement. The time until the router's free day begins again (`day`, `againAt`) does
   not count. No start ends by its age while its data arrives. A clock that is over stays over, whatever moves then.
@@ -822,8 +843,9 @@ the PC to sleep, and tells nobody, so a new one is made after each wake.
 `endSeq` is the one proof that the results left the target. It goes into the note only after **both**:
 
 - `Syncer.Flush` for the job's project succeeded after the job's end, and it left no ordinary file of the project behind that
-  was changed at or before the end. A large one can be on its way for many minutes, and one that a full hub does not take
-  waits. Another project of which the router has nothing yet holds no end back.
+  was changed at or before the end, but for a database that a program has open (below). A large one can be on its way for
+  many minutes, and one that a full hub does not take waits. Another project of which the router has nothing yet holds no end
+  back.
 - The target's big files of the project were looked at once more, and the router knows every one that was changed at or before
   the end.
 
@@ -836,6 +858,19 @@ its command can still run.
 sync. They would hold `endSeq` back for ever, so they do not hold it. When one of them changed since the job began, the job has
 the note `left`, and whoever says that the results are there says this too.
 
+**A database that a program has open** (state.md §8.3), such as a server that the command left behind, would hold `endSeq`
+back for days too (D-1170). So it holds it back once. A program can be about to end when the command does, and a database
+that is closed goes home like any other file, before `endSeq`. When a look after the end finds one open that changed since
+the job began, itself or its `-wal`, the next look comes after `runFollowMs`. What is still open then stays behind: the job
+has the note `left`, and `databases` (§10) says which ones. They come when that program closes them, and nothing takes them
+off the list then: whoever names them speaks of the end only. The folder of a database server never goes, so it is not
+waited for, and `databases` names it when it changed since the job began. One that nothing changed since then is no result
+of the command, and nobody says a word of it.
+
+**A database that no program has open** can stay behind too: when the command was killed in the middle of a change, or never
+closed it, its `-journal` or its `-wal` is left, and only the next program that opens the database puts that right.
+`databases` names it in `unfinished`, behind the open ones, and nothing looks a second time for it.
+
 **On a Windows PC** nothing that git ignores is opened while a command runs in the project (data.md §5.2). So `endSeq` comes
 only when no command of §13 runs there any more. A file that a program holds open since before the job, and that nothing wrote
 since, holds nothing back. A job that was cut off gets its `endSeq` as one that ended does, in the same sign-in too: there the
@@ -844,6 +879,13 @@ A PC opens only what changed since the command began. So when its clock is set b
 moment, the beginning in the note goes along, and a big file that is later than now, from before, holds the `endSeq` back.
 
 **What a hub in the wrong hands could do** with this route is said in auth.md §12.
+
+### 13.10 A project that stays on one computer
+
+In a folder that is kept on one computer (keep-here.md) no command goes to another machine and none comes from one: `run` says so
+before any request, "This project stays on this computer only." or, where another computer keeps it, "This project stays on
+MacBook Air only." A command that runs here in such a folder is in no `device.status`, no answer and no `job.ended`. While a
+command of another machine runs in a folder, or its results are not home, the router does not close it (keep-here.md §5).
 
 ## 14. The tools and the commands of a computer
 
@@ -946,7 +988,10 @@ card only when those lines name CUDA, PyTorch or NVIDIA.
    none itself, since it has no `.git` in it or above it: `Nothing was started: ~/dev holds several projects. Name the folder of
    one, such as ~/dev/search-model.`, and with only one `~/dev holds a project and is none itself. Name its folder:
    ~/dev/search-model`. Below the linked folder, one with a file of its own beside them (but `.md` and `.txt`), such as a program
-   beside the repositories it uses, is a project and can run.
+   beside the repositories it uses, is a project and can run. A folder that the file sync leaves out (state.md §10.1) has no
+   code on any other machine, such as a git worktree that another tool made below a folder of the project's `.gitignore` or
+   `.git/info/exclude`: `Nothing was started: This folder does not sync, so T does not have it. Run it from the project itself.`
+   A worktree in a folder that syncs is a project like any other.
 4. A command in which §14.3 of state.md finds a key is refused, and the answer does not repeat it.
 5. A command with a line break, for a Windows PC: `Nothing was started: on My PC a command is one line. Join the parts with &&.`
 6. Every program of this computer is told that the start needs it (§14.7). When that fails, nothing is started, with the
@@ -957,8 +1002,8 @@ the mark of the tool does not hold there.
 
 ### 14.3 `run`, the files
 
-The flush of config.md §3 with `folder` and `data: true`. No `PUT` goes out before every file is in the hub that a start needs,
-and none is passed over in silence. What a flush leaves behind:
+The flush of config.md §3 with `folder`, `data: true` and the target in `for`. No `PUT` goes out before every file is in
+the hub that a start needs, and none is passed over in silence. What a flush leaves behind:
 
 | In the answer | What `run` does |
 |---|---|
@@ -966,7 +1011,10 @@ and none is passed over in silence. What a flush leaves behind:
 | an ordinary file with `size`, on its way | waits for as long as it takes, and asks again after `jobProgressMs`, later after up to `runRetryMaxMs`: `data/big.bin (2 GB) is still on its way to your hub.` |
 | a big file that changed a moment ago | waits until the youngest of them can have settled: `data/train.bin changed a moment ago. It goes in a few minutes.` After `runDataFreshMaxMs`, one with `input`: `Nothing was started: data/train.bin is still being written. Run it again when it is finished.` Any other, such as a log: it goes on and says `runs/log.txt still changes here, so T has an older one.` |
 | a big file with `changedAt` 0, which does not go by itself | with `input`, at once: `Nothing was started: data/train.bin does not go to your hub. This computer cannot read it, or its name does not sync.` Any other: it goes on and says once `runs/log.txt does not go up, so T does not have it.` |
-| `conflicts` | `Nothing was started: train.py was changed on another computer too. Your version is now "train (conflict ...).py". Put the two together, then run it again.` The hub has the other version under the name, and the command would run with that one. A branch that git moved on two computers is told by its name: `the branch main was changed on another computer too. Your version is now "main-from-MacBook-1a2b3c4d".` |
+| in `databases`, one that a program here has open | goes on, and says `dev.db is in use here, so T has an older one.` With `router: "other"`: `dev.db is in use here, so T has another one.` Without `router`: `dev.db is in use here, so T does not have it.` Several are one sentence with two names: `a.db, b.db and 1 more are in use here, so T has older ones.` (`has other ones`, `does not have them`). For one in `bigDatabases` it is `an older one or none`, since only the hub knows whether that one can come. When they are not all alike, or not all of them named by the flush, `so T has other ones or none.` The last look before the `PUT` counts: a program can close one while other files are waited for |
+| in `databases`, one with `unfinished` | goes on, and says `results.db did not go, so T has an older one. Open it once here, then it goes.`, with the same words for what T has |
+| in `databases`, the folder of a database server | goes on, and says `pgdata/ belongs to a database server and stays here, so T does not have it.` |
+| `conflicts` | `Nothing was started: train.py was changed on another computer too. Your version is now "train (conflict ...).py". Put the two together, then run it again.` The hub has the other version under the name, and the command would run with that one. A branch that git moved on two computers is told by its name: `the branch main was changed on another computer too. Your version is now "main-from-MacBook-1a2b3c4d".` One with `kept` refuses nothing, since the target gets the version from here: `run` goes on, and says `dev.db was changed on another computer too. Your version kept its name, and the other one is now "dev (conflict ...).db".` |
 
 A file that changes while the daemon looks at it gives `Nothing was started: the folder changed just now. Run it again.` A look
 at the big files that failed (config.md §3, `big_files`) gives `Nothing was started: the big files of this folder could not be
@@ -993,7 +1041,7 @@ T is the target. After the command began `run` looks for `runFirstLookMs` more, 
 | sending | `Your files are on their way to T. Keep this computer and this agent open, and call jobs with wait until T has them.` or the sentence of §14.3 and the same second one |
 | `files`, `setup`, `data` | `T has your command. It is getting ready: installing packages (uv). It starts by itself. Do not start it again.` and the line. A whole sentence of the target stands for the short words: `It is getting ready. T says: "git holds .git/index.lock in search-model on T. Delete it when no git runs there."` |
 | `env` | `gpu-box needs your yes to use the .env values of search-model: <link>. The command starts by itself after that.` and the line. `<link>` is the hub's own address |
-| runs | `train.py runs on T since 14:02 (job_...). You can close this computer. Edits that you make now go there too; the running program keeps what it has loaded.` and what the target put in front of the output: `T says: "this runs without the .env values of search-model."` |
+| runs | `train.py runs on T since 14:02 (job_...). You can close this computer. Edits that you make now go there too; the running program keeps what it has loaded.` and what the target put in front of the output: `T says: "this runs without the .env values of search-model."` or `T says: "dev.db is in use on T, so its own one stays there."` (§13.4) |
 | ended within the first look | `train.py ended on T after 3 s: failed.`, the notes, and the last lines |
 | not started | `Nothing was started: <why>.` |
 | not known | `I do not know yet if T has your command (job_...). Do not start it again, here or on another machine. Look with jobs.` and the line: T can have it, and then it needs what is here. So it is also when the target says `over` (§13.2) and then does not answer for the job |
@@ -1069,6 +1117,7 @@ stays so, also when the project goes on changing. T's part that git ignores neve
 | all three, `done` | `The results are in your folder. What git ignores outside of checkpoints/, outputs/, results/ and runs/ stays on T.` |
 | all three, and it failed, was stopped or was cut off | `What it wrote is in your folder.` and the same second sentence |
 | `refused` of `GET /v1/sync/applied` | `The new common/lib.py cannot be written here, so you have the older one.`, and never that all is in the folder |
+| `refused` with `database: true` | the words of the first two rows, and `T has a newer dev.db. It comes when the program that has yours open here closes it. If yours changed too, both stay, and one of them gets another name.`: it is in the hub, and only the person can end that wait. Which one keeps the name says state.md §8.3 |
 | no `endSeq`, T is there | `The results are still on their way. Keep T on.` On a Windows PC on which another command of the project runs: `The results come when nothing runs in search-model on My PC any more.` |
 | no `endSeq`, T is away | `Some results can be only on T. They come when T is back.` |
 | no `endSeq` of one that was cut off (§13.9), T is there | `What it wrote comes into your folder while T is on, but nobody can say when all of it is here.` |
@@ -1086,9 +1135,14 @@ stays so, also when the project goes on changing. T's part that git ignores neve
 | T is no longer in the list | `T was removed, so nobody can say whether all results are here.` |
 | this computer has no big files | `The results that git does not ignore are in your folder.` and the sentence of §14.3 |
 
-A size that nobody said is left out. When the job wrote into an input folder (`stays`), one sentence more: `What it wrote into
-data/ (3 GB) stays on My PC.` With the note `left`: `Some files that it wrote cannot be read there, or have a name that does not
-sync: they stay on My PC.` Every answer that says that results are not here yet has the job's id.
+A size that nobody said is left out. When the job wrote into an input folder (`stays`), one sentence more: `What it wrote
+into data/ (3 GB) stays on My PC.` With the note `left`: `Some files that it wrote cannot be read there, or have a name that
+does not sync: they stay on My PC.` With `databases` (§10) this sentence is only said when `others` is there, and in front of
+it: `dev.db was still open on My PC when the command ended. It comes after that program closes it.`, or `a.db, b.db and 3 more
+were still open on My PC when the command ended. They come after that program closes them.` A job is kept for days, and these
+words stay true when the database has come. Of one in `unfinished`: `results.db did not come. Open it once on My PC, then it
+comes.` Of a server's folder it says `pgdata/ belongs to a database server on My PC and stays there.` The results count as
+home without them. Every answer that says that results are not here yet has the job's id.
 
 **Stop.** `train.py ended on T after 5 min: stopped.` and where the results are. A start that has not gone out is taken back:
 `Stopped before the command went out. Nothing was started.` `Nothing was stopped: <why>` is said only when the target was not

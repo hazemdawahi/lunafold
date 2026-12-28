@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/hazemdawahi/lunafold/app/internal/contract"
+	"github.com/hazemdawahi/lunafold/app/internal/keephere"
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/config"
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/control"
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/node"
@@ -103,12 +104,12 @@ func commands() map[string]command {
 		"start":      {startUsage, powerCommand(runStart)},
 		"at-home":    {atHomeUsage, runAtHome},
 		"sessions":   {"sessions [--json]", runSessions},
-		"projects":   {"projects [--all] [--json]", runProjects},
+		"projects":   {projectsUsage, runProjects},
 		"ports":      {"ports [--json] | ports open|close <port>", runPorts},
 		"hooks":      {"hooks install|uninstall", runHooks},
 		"hook":       {"hook <Event>", runHook},
 		"doctor":     {"doctor [--json]", runDoctor},
-		"first-look": {"first-look --cwd <dir> [--folder <dir>] | --size <dir> --max-bytes <n> | --hub", runFirstLook},
+		"first-look": {"first-look --cwd <dir> [--folder <dir>] | --projects <dir> | --size <dir> --max-bytes <n> | --hub", runFirstLook},
 		"keychain":   {"keychain set device-token", runKeychain},
 		"join-check": {"join-check (one JSON object on stdin)", runJoinCheck},
 		"agent":      {"agent list | agent login|key|logout <agent> [--on <[user@]host> [--dir <dir>]] [--with <way>] | agent add|remove <agent> | agent login claude --on <[user@]host> [--dir <dir>] [--if-needed] | agent logout claude | agent auth set (--app <fly app> --machine <machine id> [--mint] | --ssh <[user@]host> [--dir <dir>]) [--now]", runAgent},
@@ -282,7 +283,17 @@ func (e *Env) loadConfig() (contract.LaptopConfig, error) {
 		return contract.LaptopConfig{}, errors.New("lunafold is not set up on this laptop: run " + contract.SetupCommand("init"))
 	}
 	cfg, _, err := config.Load(p)
-	return cfg, err
+	if err != nil {
+		return cfg, err
+	}
+	kept, err := keephere.OpenToRead(e.paths().Root) // each command leaves out what the daemon leaves out
+	if err != nil {
+		return cfg, err
+	}
+	for i := range cfg.Spaces {
+		cfg.Spaces[i].Kept = kept
+	}
+	return cfg, nil
 }
 
 var errNoToken = errors.New("no device token")

@@ -175,7 +175,7 @@ func (e *engine) diff(out *scanOut) []change {
 	sort.Strings(paths)
 	for _, p := range paths {
 		it := out.items[p]
-		if it.unstable || e.reviewHeld(p) || underAny(p, out.torn) || out.leftAlone(p) {
+		if it.unstable || e.reviewHeld(p) || underAny(p, out.torn) || out.leftAlone(p) || it.st.Kind != kindDir && e.aboveKept(p) {
 			continue
 		}
 		rec := e.recs[p]
@@ -312,6 +312,9 @@ func (e *engine) diff(out *scanOut) []change {
 		if aboveAny(p, out.torn) {
 			continue // it goes with what is in it: the router refuses it before, and all of it would come back (restoreTree)
 		}
+		if e.recordStays(p) {
+			continue
+		}
 		if rec.left() {
 			if !out.excluded[p] || !e.bigBelow(p) { // else it still waits, beside its new name (normalizeNames)
 				e.delRec(p)
@@ -360,7 +363,7 @@ func (e *engine) diff(out *scanOut) []change {
 	}
 	e.nameMoved(out, changes)
 	markFolders(out, changes)
-	return changes
+	return e.leaveKept(changes)
 }
 
 // refsTogether has a branch that went go up with the one that took its place and the HEAD that left it. A folder, or a branch,

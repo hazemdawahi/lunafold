@@ -50,6 +50,7 @@ type transcriptMeta struct {
 	// historyPaths are the absolute or cwd-relative paths of file-history records, each with a NUL and the hash in its
 	// backup's name, deduplicated.
 	historyPaths map[string]bool
+	worked       workedIn
 }
 
 var (
@@ -75,12 +76,14 @@ func (a *Adapter) scanTranscript(p string) (*transcriptMeta, error) {
 	if prev != nil && prev.size == st.Size() && prev.mtimeNs == st.ModTime().UnixNano() {
 		return prev, nil
 	}
-	m := &transcriptMeta{neverSynced: map[string]bool{}, historyPaths: map[string]bool{}}
+	m := &transcriptMeta{neverSynced: map[string]bool{}, historyPaths: map[string]bool{},
+		worked: workedIn{last: map[string]int64{}, names: map[string]bool{}}}
 	from := int64(0)
 	if prev != nil && st.Size() >= prev.size && prev.size > 0 {
 		if h, err := TailHash(f, prev.size); err == nil && h == prev.tailHash {
 			cp := *prev
 			cp.neverSynced, cp.historyPaths = clone(prev.neverSynced), clone(prev.historyPaths)
+			cp.worked = prev.worked.copy()
 			m, from = &cp, prev.size
 		}
 	}
@@ -100,6 +103,7 @@ func (a *Adapter) scanTranscript(p string) (*transcriptMeta, error) {
 		}
 		if len(line) > 0 && line[len(line)-1] == '\n' {
 			m.observe(line[:len(line)-1], off)
+			m.worked.observe(line[:len(line)-1], st.ModTime().UnixMilli())
 			off += int64(len(line))
 			end = off
 		}
@@ -340,22 +344,15 @@ func (a *Adapter) ListLocal(ctx context.Context) ([]contract.LocalSession, error
 }
 
 func (a *Adapter) localSession(p string) (contract.LocalSession, error) {
-	m, err := a.scanTranscript(p)
+	ls, m, _, err := a.lookAt(p)
 	if err != nil {
 		return contract.LocalSession{}, err
 	}
-	st, err := os.Stat(p)
-	if err != nil {
-		return contract.LocalSession{}, err
-	}
-	sid := strings.TrimSuffix(filepath.Base(p), ".jsonl")
-	files := a.sessionFiles(p, sid, m.cwd)
-	size := st.Size()
+	files := a.sessionFiles(p, ls.SessionID, m.cwd)
 	for _, dir := range []string{files.SessionDir, files.FileHistoryDir, files.UploadsDir, files.ScratchpadDir} {
-		size += dirSize(dir)
+		ls.StateBytes += dirSize(dir)
 	}
-	return contract.LocalSession{SessionID: sid, CwdAbs: m.cwd, StartAbs: m.start, TranscriptPath: p, CreatedAt: m.createdAt,
-		UpdatedAt: st.ModTime().UnixMilli(), Title: m.title(), StateBytes: size}, nil
+	return ls, nil
 }
 
 // SessionMeta is the cached transcript scan of a session (title sources, entrypoint, permission mode).

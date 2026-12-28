@@ -33,6 +33,7 @@ type Syncer struct {
 	downloaded    map[string]int64
 	pending       map[string][]string
 	unsent        map[string][]string
+	databases     map[string][]contract.UnsentFile
 	heads         map[string]int64
 	flushed       []string
 	// FlushFirst records the first paths of every Flush call, in call order.
@@ -48,6 +49,8 @@ type Syncer struct {
 	LeaseLost []contract.LostLease
 	settled   []SettledLoss
 	left      []contract.LostLease
+	// Folders is what the five of a kept folder answer (keephere.go).
+	Folders KeepRecord
 }
 
 var _ contract.Syncer = (*Syncer)(nil)
@@ -55,7 +58,8 @@ var _ contract.Syncer = (*Syncer)(nil)
 // NewSyncer returns a stopped recorder.
 func NewSyncer() *Syncer {
 	return &Syncer{changed: make(chan struct{}), FlushSeqs: map[string]int64{}, applied: map[string]int64{},
-		downloaded: map[string]int64{}, pending: map[string][]string{}, unsent: map[string][]string{}, heads: map[string]int64{}}
+		downloaded: map[string]int64{}, pending: map[string][]string{}, unsent: map[string][]string{}, databases: map[string][]contract.UnsentFile{},
+		heads: map[string]int64{}}
 }
 
 // Start records the spaces and profile.
@@ -133,13 +137,22 @@ func (s *Syncer) PendingPaths(ns string) []string {
 	return slices.Compact(out)
 }
 
-// Unsent returns PendingPaths(ns) as files.
+// SetDatabases sets the databases of Unsent(ns), such as {Path: "shop/dev.db", Moving: true, Database: true}.
+func (s *Syncer) SetDatabases(ns string, files ...contract.UnsentFile) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.databases[ns] = slices.Clone(files)
+}
+
+// Unsent returns PendingPaths(ns) as files, and the SetDatabases value of ns.
 func (s *Syncer) Unsent(ns string) ([]contract.UnsentFile, bool) {
 	var out []contract.UnsentFile
 	for _, p := range s.PendingPaths(ns) {
 		out = append(out, contract.UnsentFile{Path: p})
 	}
-	return out, true
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return append(out, s.databases[ns]...), true
 }
 
 // SetDownloaded sets DownloadedBytes(ns).
@@ -384,6 +397,7 @@ type AgentState struct {
 	calls         []AgentCall
 	heads         map[string]int64
 	stopped       chan struct{}
+	Folders       KeepRecord // what InFolder answers
 }
 
 var _ contract.AgentStateSync = (*AgentState)(nil)

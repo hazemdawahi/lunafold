@@ -140,6 +140,8 @@ open, its size and time decide alone.
   after it.
 - **A look now** takes each file as it is, whatever its age, such as before a server stops. One that a program has open for
   writing still waits.
+- **A database that a program has open** is no file that will settle soon: a look names it at once as one that stays here
+  (`database_open`, data-moves.md §11), and nothing waits for it.
 - `changedAt` of a change is when the file itself last changed on this disk, of a pack the youngest one of what is new in it,
   and never a time that is still to come. It says which result is the newest (data-moves.md §3.2).
 - The next version of a pack takes what is settled. A file that is not keeps the line it had, and a new one is left out
@@ -300,6 +302,9 @@ A file that a device settles (§2.4) or places (§5.4) is also kept in `keep/`:
   while the disk has that much free above the reserve (§5.5): else the program would meet a full disk for Lunafold's copy.
   All clones count together, since a program can write over all of them. When the room for that is short, the biggest
   go first;
+- where it has hard links only, a SQLite database under `dataMinBytes` as a copy, when the disk has that room above its
+  reserve: its program writes in place, so a link would have those changes too, and nobody could send the version that the
+  router knows (D-1170);
 - else as a hard link, which survives a delete and a rename over the file, but not a rewrite in place. The device drops
   a link whose size or time is not the recorded one once it has read other bytes in it. No link is ever shared by two
   files in a space, and a kept link that is whole stays when another file with the same bytes comes;

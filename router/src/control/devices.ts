@@ -101,6 +101,10 @@ export class Devices {
     const stored = d.sync?.at ?? 0;
     if (info === null || info.statusAt === 0 || info.statusAt < stored || (info.sync === undefined && info.statusAt === stored)) return;
     d.lastSeenAt = Math.max(d.lastSeenAt ?? 0, info.statusAt);
+    if (d.report?.keptHere !== info.keptHere) {
+      const { keptHere: _was, ...report } = d.report ?? {};
+      d.report = { ...report, ...(info.keptHere !== undefined && { keptHere: info.keptHere }) };
+    }
     const before = d.sync?.namespaces ?? [];
     d.sync = {
       at: info.statusAt,

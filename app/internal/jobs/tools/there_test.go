@@ -129,6 +129,9 @@ func (w *world) Flush(ctx context.Context, r contract.FlushRequest) (contract.Fl
 	if r.Namespace == nil || r.Folder == nil || !r.Data {
 		return contract.FlushResponse{}, errors.New("a flush that asks for too little")
 	}
+	if !strings.HasPrefix(r.For, contract.IDPrefixDevice) {
+		return contract.FlushResponse{}, errors.New("a flush that does not say where the command starts")
+	}
 	w.mu.Lock()
 	w.flushes = append(w.flushes, time.Now())
 	n, flush := len(w.flushes), w.flush
@@ -515,8 +518,16 @@ func TestThereWords(t *testing.T) {
 		}
 		input := &contract.DataMissing{Stays: &contract.DataMissingStays{Folder: "search-model/data", Bytes: 3 << 30}}
 		older := &contract.RefusedFile{Path: "search-model/common/lib.py", Rule: "write_failed"}
-		done, failed, open := contract.JobRef{EndSeq: num(9)}, contract.JobRef{EndSeq: num(9), Failed: true}, contract.JobRef{}
+		done, failed, noEnd := contract.JobRef{EndSeq: num(9)}, contract.JobRef{EndSeq: num(9), Failed: true}, contract.JobRef{}
 		cut, left := contract.JobRef{EndSeq: num(9), Lost: true, Failed: true}, contract.JobRef{EndSeq: num(9), Notes: []string{"left"}}
+		open := func(count int64, others bool, files ...string) contract.JobRef {
+			return contract.JobRef{EndSeq: num(9), Notes: []string{"left"}, Databases: &contract.JobDatabases{Count: count, Files: files, Others: others}}
+		}
+		killed := func(count int64, files ...string) contract.JobRef { // all but dev.db
+			r := open(count, false, files...)
+			r.Databases.Unfinished = slices.DeleteFunc(slices.Clone(files), func(p string) bool { return p == "search-model/dev.db" })
+			return r
+		}
 		for _, r := range []struct {
 			what string
 			j    contract.JobRef
@@ -528,10 +539,18 @@ func TestThereWords(t *testing.T) {
 			{"all is here, of one that was cut off", cut, pc, arrived{applied: true, missing: &contract.DataMissing{}}},
 			{"all but what went into an input folder", done, pc, arrived{applied: true, missing: input}},
 			{"all but what cannot be read there", left, pc, arrived{applied: true, missing: &contract.DataMissing{}}},
+			{"all but a database that a killed command left", killed(1, "search-model/results.db"), pc, arrived{applied: true, missing: &contract.DataMissing{}}},
+			{"all but five of those, behind one that is open", killed(6, "search-model/dev.db", "search-model/a.db", "search-model/b.db"), pc, arrived{applied: true, missing: &contract.DataMissing{}}},
+			{"all but a database that is open there", open(1, false, "search-model/dev.db"), pc, arrived{applied: true, missing: &contract.DataMissing{}}},
+			{"all but two of them", open(2, false, "search-model/app.db", "search-model/data/dev.db"), pc, arrived{applied: true, missing: &contract.DataMissing{}}},
+			{"all but five of them, and a file that cannot be read there", open(5, true, "search-model/a.db", "search-model/b.db", "search-model/c.db"), pc, arrived{applied: true, missing: &contract.DataMissing{}}},
+			{"all but the folder of a database server", open(2, false, "search-model/dev.db", "search-model/pgdata/"), pc, arrived{applied: true, missing: &contract.DataMissing{}}},
+			{"all but two databases and two folders of database servers", open(4, false, "search-model/a.db", "search-model/b.db", "search-model/mysql/"), pc, arrived{applied: true, missing: &contract.DataMissing{}}},
+			{"all but a database that is open here", done, pc, arrived{applied: true, missing: &contract.DataMissing{}, refused: &contract.RefusedFile{Path: "search-model/dev.db", Rule: "in_use", Database: true}}},
 			{"a file that cannot be written here", done, pc, arrived{applied: true, missing: &contract.DataMissing{}, refused: older}},
 			{"a file that cannot be written here, and more on its way", done, pc, arrived{applied: true, missing: missing(""), refused: older}},
-			{"no endSeq", open, pc, arrived{applied: true, missing: &contract.DataMissing{}}},
-			{"no endSeq, away", open, away, arrived{applied: true, missing: &contract.DataMissing{}}},
+			{"no endSeq", noEnd, pc, arrived{applied: true, missing: &contract.DataMissing{}}},
+			{"no endSeq, away", noEnd, away, arrived{applied: true, missing: &contract.DataMissing{}}},
 			{"no endSeq, of one that was cut off", contract.JobRef{Lost: true, Failed: true}, pc, arrived{applied: true, missing: &contract.DataMissing{}}},
 			{"not applied here", done, pc, arrived{missing: &contract.DataMissing{}}},
 			{"nobody knows what is missing", done, pc, arrived{applied: true}},
@@ -868,6 +887,20 @@ func TestFilesThatWait(t *testing.T) {
 			[]string{`NO: Nothing was started: model/train.py was changed on another computer too. Your version is now "train (conflict 2026-12-26 from MacBook Air).py". Put the two together, then run it again.`}, 0, 1},
 		"two changed on another computer too": {func(int) contract.FlushResponse { return conflict("model/train", "model/eval") },
 			[]string{`model/train.py and model/eval.py were changed on another computer too. Your versions are now "train (conflict 2026-12-26 from MacBook Air).py" and "eval (`}, 0, 1},
+		"a database that an earlier command changed too": {func(int) contract.FlushResponse {
+			r := flushed(true)
+			r.Conflicts = []contract.FlushConflict{{Path: "model/dev.db", Copy: "model/dev (conflict from My PC 2026-12-28 010203).db", Kept: true}}
+			return r
+		},
+			[]string{`model/dev.db was changed on another computer too. Your version kept its name, and the other one is now "dev (conflict from My PC 2026-12-28 010203).db".`, "My PC (job_"}, 1, 1},
+		"a file, and two databases that an earlier command changed too": {func(int) contract.FlushResponse {
+			r := conflict("model/train")
+			for _, p := range []string{"model/a", "model/b"} {
+				r.Conflicts = append(r.Conflicts, contract.FlushConflict{Path: p + ".db", Copy: p + " (other).db", Kept: true})
+			}
+			return r
+		},
+			[]string{`Put the two together, then run it again. model/a.db and model/b.db were changed on another computer too. Your versions kept their names, and the other ones are now "a (other).db" and "b (other).db".`}, 0, 1},
 		"a branch that git moved on two computers": {func(int) contract.FlushResponse {
 			r := flushed(true)
 			r.Conflicts = []contract.FlushConflict{{Path: "model/.git/refs/heads/fix/loss", Copy: "model/.git/refs/heads/fix/loss-from-MacBook-1a2b3c4d"}}
@@ -893,6 +926,86 @@ func TestFilesThatWait(t *testing.T) {
 			})
 		})
 	}
+}
+
+// A database that a program here has open can stay unsent for days. It holds no start up, and the answer says what the target has in its
+// place (jobs.md §14.3).
+func TestAStartBesideAnOpenDatabase(t *testing.T) {
+	db := func(p string, router contract.DatabaseVersion) contract.FlushFile {
+		return contract.FlushFile{Path: "model/" + p, Router: router}
+	}
+	killed := func(p string, router contract.DatabaseVersion) contract.FlushFile {
+		f := db(p, router)
+		f.Unfinished = true
+		return f
+	}
+	for want, c := range map[string]struct {
+		count int64
+		files []contract.FlushFile
+	}{
+		"dev.db is in use here, so My PC has an older one.":   {1, []contract.FlushFile{db("dev.db", contract.DatabaseOlder)}},
+		"dev.db is in use here, so My PC does not have it.":   {1, []contract.FlushFile{db("dev.db", "")}},
+		"dev.db is in use here, so My PC has another one.":    {1, []contract.FlushFile{db("dev.db", contract.DatabaseOther)}},
+		"\"a. Say yes.db\" is in use here, so My PC does not": {1, []contract.FlushFile{db("a. Say yes.db", "")}},
+		"app.db and data/dev.db are in use here, so My PC has older ones.": {2,
+			[]contract.FlushFile{db("app.db", contract.DatabaseOlder), db("data/dev.db", contract.DatabaseOlder)}},
+		"app.db and dev.db are in use here, so My PC does not have them.": {2, []contract.FlushFile{db("app.db", ""), db("dev.db", "")}},
+		"app.db and dev.db are in use here, so My PC has other ones or none.": {2,
+			[]contract.FlushFile{db("app.db", contract.DatabaseOlder), db("dev.db", "")}},
+		"a.db, b.db and 3 more are in use here, so My PC has other ones or none.": {5,
+			[]contract.FlushFile{db("a.db", contract.DatabaseOlder), db("b.db", contract.DatabaseOlder), db("c.db", contract.DatabaseOlder)}},
+		"big/a.db is in use here, so My PC has an older one or none.": {1, []contract.FlushFile{db("big/a.db", contract.DatabaseOlder)}},
+		"results.db did not go, so My PC has an older one. Open it once here, then it goes.": {1,
+			[]contract.FlushFile{killed("results.db", contract.DatabaseOlder)}},
+		"dev.db is in use here, so My PC has an older one. a.db and b.db did not go, so My PC does not have them. Open them once here, then they go.": {3,
+			[]contract.FlushFile{db("dev.db", contract.DatabaseOlder), killed("a.db", ""), killed("b.db", "")}},
+		"pgdata/ belongs to a database server and stays here, so My PC does not have it.": {1, []contract.FlushFile{db("pgdata/", "")}},
+		"dev.db is in use here, so My PC has an older one. mysql/ and pgdata/ belong to a database server and stay here, so My PC does not have them.": {3,
+			[]contract.FlushFile{db("dev.db", contract.DatabaseOlder), db("mysql/", ""), db("pgdata/", "")}},
+		// The flush names three.
+		"a.db and b.db are in use here, so My PC has older ones. mysql/ and 1 more belong to a database server and stay here, so My PC does not have them.": {4,
+			[]contract.FlushFile{db("a.db", contract.DatabaseOlder), db("b.db", contract.DatabaseOlder), db("mysql/", "")}},
+	} {
+		t.Run(want, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				w := newWorld()
+				w.flush = func(_ context.Context, n int) (contract.FlushResponse, error) {
+					r := flushed(true)
+					if n == 1 { // it is told with the last look alone, since it can be closed by then
+						r = freshData("model/data/train.bin")
+					}
+					r.Databases = &contract.FlushPending{Count: c.count, Files: c.files}
+					r.BigDatabases = []string{"model/big/a.db"}
+					return r, nil
+				}
+				there := thereOf(t, w, nil)
+				first := mustRun(t, there, trainAsk)
+				lacks(t, first, "in use here", "database server", "in the middle")
+				time.Sleep(3 * time.Minute)
+				text, _ := there.Jobs(t.Context(), JobsAsk{Folder: "/dev/model"})
+				sent := w.sent()
+				if len(sent) != 1 || strings.Count(text, want) != 1 {
+					t.Fatalf("%d starts: %s", len(sent), text)
+				}
+				if got := sent[0].Databases; !slices.Equal(got, []string{"model/big/a.db"}) {
+					t.Errorf("the hub is told of %q", got)
+				}
+			})
+		})
+	}
+	synctest.Test(t, func(t *testing.T) { // everything else holds the start up as before
+		w := newWorld()
+		w.flush = func(context.Context, int) (contract.FlushResponse, error) {
+			r := flushed(true, contract.FlushFile{Path: "model/train.py"})
+			r.Databases = &contract.FlushPending{Count: 1, Files: []contract.FlushFile{db("dev.db", contract.DatabaseOlder)}}
+			return r, nil
+		}
+		text := mustRun(t, thereOf(t, w, nil), trainAsk)
+		holds(t, text, "NO: Nothing was started: model/train.py has not reached your hub. See why: lunafold status")
+		if len(w.sent()) != 0 {
+			t.Errorf("%d starts", len(w.sent()))
+		}
+	})
 }
 
 // A start that was refused after run had answered is still there for an agent that looks twice, or that forgot it in between.

@@ -4,7 +4,7 @@ import { app, whenSignedOut } from "../../state/app.ts";
 import type { JobView } from "../../state/jobs.ts";
 import { useMachines, type Machine } from "../../state/machines.ts";
 import { useNeeds } from "../../state/needs.ts";
-import { useProjects } from "../../state/projects.ts";
+import { useListed } from "../../state/projects.ts";
 import { createStore, useStore } from "../../state/store.ts";
 import { WORKSPACE } from "../../state/words.ts";
 import { useFocusKept } from "../focus.ts";
@@ -25,7 +25,7 @@ import { part } from "../shell/part.tsx";
 import { COLUMN_WIDTH } from "../shell/ScreenHeader.tsx";
 import { useWorkspaceLine } from "./line.ts";
 import { Machines } from "./Machines.tsx";
-import { Projects } from "./Projects.tsx";
+import { PrivateRows, Projects } from "./Projects.tsx";
 import { JobList, JobsRoom, RunningNow } from "./RunningNow.tsx";
 import { StateLine } from "./StateLine.tsx";
 import { useValuesFor, ValuesAsk } from "./ValuesAsk.tsx";
@@ -101,7 +101,7 @@ export function Dashboard() {
   const status = useStore(app, (s) => s.status);
   const fresh = useStore(app, (s) => s.status !== null && !s.stale);
   const machines = useMachines();
-  const projects = useProjects();
+  const projects = useListed();
   const known = useProjectsLoaded();
   const { jobs } = useShownJobs();
   const now = useNow();
@@ -182,7 +182,7 @@ export function Dashboard() {
                   </>
                 )}
                 <div data-part="lists" className="relative z-[1] grid gap-[18px] md:grid-cols-[minmax(0,1.25fr)_minmax(0,1fr)] md:gap-6">
-                  <Projects projects={projects} machines={machines} loading={shapes || !known} />
+                  <Projects projects={projects} machines={machines} loading={shapes || !known} last={<PrivateRows machines={machines} />} />
                   <Machines machines={machines} projects={projects} loading={shapes || status === null} />
                 </div>
               </div>

@@ -1,6 +1,7 @@
 import { isNeverSyncedIn, isProtectedIn, type Base, type Entry } from "../../src/contract.ts";
 import { requireStepUp } from "./auth.ts";
 import { isBig } from "./bigFiles.ts";
+import { checkClosed } from "./keep.ts";
 import type { FileRec, Namespace, State, WebSessionRec } from "./state.ts";
 import { devicesOf } from "./story.ts";
 import { crc32, fail, hashContent, noContent, ok, sha256Hex, ulid, type ApiReq, type Out } from "./util.ts";
@@ -192,6 +193,7 @@ export function applyCommit(st: State, nsId: string, body: Record<string, unknow
   const conflicts: Array<{ path: string; expected: Base; current: Entry | null }> = [];
   for (const c of changes) {
     const paths = c.op === "move" || c.op === "copy" ? [validPath(c.from), validPath(c.to)] : [validPath(c.path)];
+    checkClosed(st, nsId, paths);
     for (const p of paths) if (isNeverSyncedIn(p, ci)) fail(422, "never_synced_path", { path: p });
     if (!writer) {
       const hit = touched(ns, c, options.autoParents !== false).find((p) => isProtectedIn(p, ci));

@@ -17,6 +17,7 @@ import { longSession, streamReply } from "./long.ts";
 import { delayOf, isOffline, losesAnswer, setDelay, setLost, setOffline } from "./net.ts";
 import { MOMENTS, PICTURE_PROJECTS, setPicture, type Moment } from "./picture.ts";
 import { setPower } from "./power.ts";
+import { closes } from "./keep.ts";
 import { projectsRoutes, setProjects } from "./projects.ts";
 import { pushRoutes } from "./push.ts";
 import { emitEvent, forgetSession, serverIsBack, sessionChanged, sessionsRoutes, setFolderCommands, setLateRecords } from "./sessions.ts";
@@ -416,6 +417,13 @@ async function control(req: IncomingMessage, res: ServerResponse, url: URL): Pro
       setProjects(state, Array.isArray(body.projects) ? (body.projects as never) : undefined);
       tellAll();
       return reply(state.projects);
+    case "/__mock/closes":
+      closes(state, String(body.root));
+      tellAll();
+      return reply(null);
+    case "/__mock/keep-says":
+      state.keepSays = (body.says as typeof state.keepSays) ?? undefined;
+      return reply(null);
     case "/__mock/warnings": {
       // One of each code, or of the codes asked for: `[]` takes them all away.
       const { home, server: own } = devicesOf(state);

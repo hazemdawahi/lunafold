@@ -1,0 +1,17 @@
+{
+  "v": 1,
+  "type": "folder.kept",
+  "ts": 1797431405000,
+  "rev": 1797431404000,
+  "folders": [
+    {
+      "id": "kep_01m9vpv580rhem3e2msh4dmdzs",
+      "spaceId": "spc_01m4ct3ve8hmpcbsmmqz5y9jyz",
+      "path": "ml-training",
+      "name": "ml-training",
+      "deviceId": "dev_01m2h6rpe8nq3q1hhw4qwhkr9d",
+      "deviceName": "MacBook Air",
+      "since": 1797431404000
+    }
+  ]
+}

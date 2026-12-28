@@ -95,7 +95,7 @@ function updateSpace(req: Req) {
 function listProjects(req: Req) {
   const only = req.query["spaceId"] ?? "";
   const spaces = req.app.files.spaces().filter((s) => only === "" || s.spaceId === only);
-  return reply(200, { projects: spaces.flatMap((s) => req.app.projects.view(s.spaceId, req.at)) });
+  return reply(200, { projects: spaces.flatMap((s) => req.app.projects.view(s.spaceId, req.at)), ...req.app.keep.shown(spaces.map((s) => s.spaceId)) });
 }
 
 function updateProject(req: Req) {

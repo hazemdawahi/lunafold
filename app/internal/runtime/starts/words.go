@@ -4,10 +4,12 @@ import (
 	"cmp"
 	"context"
 	"fmt"
+	"maps"
 	"os"
 	"path"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -117,6 +119,44 @@ func (s *Starts) notWritten(st Start, p, rule string) string {
 		has = "has an older one"
 	}
 	return fmt.Sprintf("%s %s %s, so it %s. %s, then run it again.", T, may, name, has, repair)
+}
+
+// inUse names the databases of the project that a program here has open, big ones too, and those that nobody has open and whose last
+// changes are in the file beside them: the command finds them as they are here, whatever the others have.
+func (s *Starts) inUse(ctx context.Context, st Start) (texts []string) {
+	_, dbs, _ := contract.StaysHere(s.o.Sync, st.SpaceID)
+	if s.o.InUse != nil {
+		big, _ := s.o.InUse(ctx, st.SpaceID, st.Project)
+		for _, db := range big {
+			dbs[db.Path] = db
+		}
+	}
+	var open, killed []string
+	for _, p := range slices.Sorted(maps.Keys(dbs)) {
+		if name := strings.TrimPrefix(p, st.Project+"/"); concerns(p, st.Project) && dbs[p].Unfinished {
+			killed = append(killed, name)
+		} else if concerns(p, st.Project) {
+			open = append(open, name)
+		}
+	}
+	T := s.name(s.o.DeviceID())
+	own := func(names []string, one, more string) string {
+		if len(names) == 1 {
+			return one + "on " + T + ", so its own one stays there"
+		}
+		return more + "on " + T + ", so its own ones stay there"
+	}
+	if len(open) > 0 {
+		texts = append(texts, contract.FirstNames(open, len(open))+own(open, " is in use ", " are in use "))
+	}
+	if len(killed) > 0 {
+		stays := " stays as it is on " + T + " until a program opens it once"
+		if len(killed) > 1 {
+			stays = " stay as they are on " + T + " until a program opens them once"
+		}
+		texts = append(texts, contract.FirstNames(killed, len(killed))+stays)
+	}
+	return texts
 }
 
 func projectName(root, space string) string {

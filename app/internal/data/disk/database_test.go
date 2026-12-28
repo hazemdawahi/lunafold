@@ -2,6 +2,7 @@ package disk
 
 import (
 	stdcontext "context"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -109,5 +110,127 @@ func TestADatabaseThatIsOpenStays(t *testing.T) {
 	wantCode(t, d.s.Place(ctx, set), contract.CodeLocked)
 	if d.read("data/dev.db") != "mine" {
 		t.Error("the open database was moved")
+	}
+}
+
+// In its default mode SQLite leaves nothing beside a database while nobody writes, so only its first bytes tell what a program has
+// open. It stays until it is closed, also where no version was before. No other file causes a look at what is open, but on a PC, which
+// asks for each one.
+func TestAnOpenDatabaseWithNothingBesideItStays(t *testing.T) {
+	for _, kind := range []contract.DeviceKind{laptop, machine} {
+		for _, known := range []bool{false, true} {
+			for _, is := range []bool{true, false} {
+				head := map[bool]string{true: contract.DatabaseHeader, false: "a table of numbers"}[is]
+				src := newDevice(t, "mac-a", machine, 0)
+				d := newDevice(t, map[contract.DeviceKind]string{laptop: "lap-c", machine: "mac-b"}[kind], kind, 0)
+				version := int64(1)
+				if known {
+					src.write("data/dev.db", []byte(head+"from before"))
+					d.get(src, src.settle("data/dev.db", version))
+					version++
+				}
+				src.write("data/dev.db", []byte(head+"rows of a test"))
+				set := src.settle("data/dev.db", version)
+				d.write("data/dev.db", []byte(head+"my rows"))
+				if _, err := d.pull(src, set, -1); err != nil {
+					t.Fatal(err)
+				}
+				what := fmt.Sprintf("%s, a version was here: %v, a database: %v", kind, known, is)
+				d.asked, d.open = 0, []contract.DataOpen{{Path: d.abs("data/dev.db"), Writing: true}}
+				if is || known || onPC {
+					wantCode(t, d.s.Place(ctx, set), contract.CodeLocked)
+					if got := d.read("data/dev.db"); got != head+"my rows" {
+						t.Errorf("%s: it was moved away under its program: %q", what, got)
+					}
+					if d.asked != 1 {
+						t.Errorf("%s: %d looks at what is open", what, d.asked)
+					}
+					d.open = nil
+				}
+				must(t, d.s.Place(ctx, set))
+				if copies, _ := filepath.Glob(d.abs("data/dev (conflict*")); d.read("data/dev.db") != head+"rows of a test" || len(copies) != 1 {
+					t.Errorf("%s, closed: %q, copies %q", what, d.read("data/dev.db"), copies)
+				}
+				if !is && !known && !onPC && d.asked != 0 {
+					t.Errorf("%s: %d looks at what is open", what, d.asked)
+				}
+			}
+		}
+	}
+}
+
+// SQLite writes into its file in place. The version from before, which the hub knows, can still be sent then: a kept one is a file of its
+// own, also where the disk has only links. So a start elsewhere gets it, and so does a folder of small files with a database in it.
+func TestTheVersionBeforeAnOpenDatabaseCanBeSent(t *testing.T) {
+	old, now := []byte(contract.DatabaseHeader+"from yesterday"), []byte(contract.DatabaseHeader+"rows of today")
+	for name, by := range map[string]keeping{"clones": byClone, "links": byLink} {
+		t.Run(name, func(t *testing.T) {
+			if onPC {
+				t.Skip("a PC keeps one copy only")
+			}
+			if by == byClone && !clones(t) {
+				t.Skip("this disk has no clones")
+			}
+			src, other, d := newDevice(t, "lap-a", laptop, by), newDevice(t, "lap-c", laptop, by), newDevice(t, "mac-b", machine, 0)
+			src.write("data/dev.db", old)
+			src.write("runs/a.txt", []byte("one"))
+			src.write("runs/dev.db", old)
+			one, folder := src.settle("data/dev.db", 1), src.settle("runs", 1, "runs/a.txt", "runs/dev.db")
+			other.get(src, one)
+			src.overwrite("data/dev.db", now)
+			src.overwrite("runs/dev.db", now)
+			other.overwrite("data/dev.db", now)
+			d.get(src, folder)
+			if d.read("runs/dev.db") != string(old) {
+				t.Errorf("the folder has %q", d.read("runs/dev.db"))
+			}
+			d.get(other, one) // where it came from elsewhere
+			must(t, os.Remove(d.abs("data/dev.db")))
+			again := newDevice(t, "mac-d", machine, 0)
+			again.get(src, one) // and where it was made
+			for _, x := range []*device{src, other} {
+				if x.read("data/dev.db") != string(now) {
+					t.Errorf("the program has %q", x.read("data/dev.db"))
+				}
+			}
+		})
+	}
+}
+
+// A command that starts here waits for no open database, so the disk has to tell one from every other file that is in use. In its
+// default mode SQLite leaves nothing beside the file while nobody writes.
+func TestWhichFileIsAnOpenDatabase(t *testing.T) {
+	db := contract.DatabaseHeader + "rows"
+	for name, c := range map[string]struct {
+		file, wal string
+		open      bool
+		is, waits bool // a database, and a newer version waits
+		killed    bool
+	}{
+		"open":                           {file: db, open: true, is: true, waits: true},
+		"closed":                         {file: db, is: true},
+		"with changes beside it":         {file: db, wal: "rows", open: true, is: true, waits: true},
+		"left in the middle of a change": {file: db, wal: "rows", is: true, waits: true, killed: true},
+		"an open file of another kind":   {file: "a film", open: true},
+		"an empty one":                   {open: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			d := newDevice(t, "lap-c", laptop, 0)
+			d.write("data/dev.db", []byte(c.file))
+			d.write("data/dev.db-wal", []byte(c.wal))
+			d.s.o.Use = func(stdcontext.Context, string) ([]contract.DataOpen, error) {
+				if !c.open {
+					return nil, nil
+				}
+				return []contract.DataOpen{{Path: d.abs("data/dev.db"), Writing: true}}, nil
+			}
+			want := contract.UnsentFile{Path: "data/dev.db", Database: c.is, Unfinished: c.killed}
+			if f, waits := d.s.OpenDatabase(ctx, spaceID, "data/dev.db"); f != want || waits != c.waits {
+				t.Errorf("%+v, and a newer version waits: %v", f, waits)
+			}
+			if f, waits := d.s.OpenDatabase(ctx, spaceID, "data/other.db"); f.Database || waits {
+				t.Error("it knows a file that is not there")
+			}
+		})
 	}
 }

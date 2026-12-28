@@ -191,6 +191,25 @@ func TestHelperThatHangs(t *testing.T) {
 	}
 }
 
+// suspend stops a helper as any program of its user can, and returns once it stands still: for a moment after the signal it can
+// still answer a question.
+func suspend(t *testing.T, helper *exec.Cmd) {
+	t.Helper()
+	if err := helper.Process.Signal(syscall.SIGSTOP); err != nil {
+		t.Fatal(err)
+	}
+	for {
+		var is syscall.WaitStatus
+		switch _, err := syscall.Wait4(helper.Process.Pid, &is, syscall.WUNTRACED, nil); {
+		case errors.Is(err, syscall.EINTR):
+		case err != nil || is&0x7f != 0x7f: // is.Stopped() says no to a SIGSTOP on a Mac
+			t.Fatalf("the helper is not suspended: %v, %v", is, err)
+		default:
+			return
+		}
+	}
+}
+
 // A helper that somebody suspended is ended once it lets a question wait, and the next question gets another one.
 func TestHelperThatIsSuspended(t *testing.T) {
 	s, _ := put(t, "ok 1\n", nil)
@@ -198,9 +217,7 @@ func TestHelperThatIsSuspended(t *testing.T) {
 	if _, err := r.List(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	if err := helper.Load().Process.Signal(syscall.SIGSTOP); err != nil {
-		t.Fatal(err)
-	}
+	suspend(t, helper.Load())
 	ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
 	defer cancel()
 	if _, err := r.List(ctx); !errors.Is(err, context.DeadlineExceeded) {
@@ -218,9 +235,7 @@ func TestTheFirstStopBesideASuspendedHelper(t *testing.T) {
 	if _, err := r.List(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	if err := helper.Load().Process.Signal(syscall.SIGSTOP); err != nil {
-		t.Fatal(err)
-	}
+	suspend(t, helper.Load())
 	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
 	defer cancel()
 	if err := r.Stop(ctx, []string{id}, contract.JobStopperOwner, time.Second); err != nil || starts.Load() != 2 {
@@ -239,9 +254,7 @@ func TestHelperThatIsSuspendedWhileSomebodyWatches(t *testing.T) {
 	changed, over := make(chan bool, 10), make(chan bool)
 	go func() { defer close(over); _ = r.Watch(watching, func() { changed <- true }) }()
 	<-changed // each new helper says this first
-	if err := helper.Load().Process.Signal(syscall.SIGSTOP); err != nil {
-		t.Fatal(err)
-	}
+	suspend(t, helper.Load())
 	select {
 	case <-changed:
 	case <-time.After(time.Minute):

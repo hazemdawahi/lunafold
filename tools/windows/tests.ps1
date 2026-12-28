@@ -15,7 +15,7 @@ $ErrorActionPreference = 'Stop'
 if ($What -notin 'round', 'day-round' -and -not $env:GITHUB_ACTIONS) { throw 'this changes the machine: it runs on GitHub only' }
 
 $work = 'C:\lunafold-tests'
-$packages = 'sync', 'proc', 'ownfile', 'envfile', 'agents/claude', 'agents/codex', 'agents/basic', 'runtime/power', 'runtime/daemon', 'runtime/control', 'runtime/config', 'runtime/secrets', 'runtime/values',
+$packages = 'sync', 'proc', 'ownfile', 'envfile', 'keephere', 'agents/claude', 'agents/codex', 'agents/basic', 'runtime/power', 'runtime/daemon', 'runtime/control', 'runtime/config', 'runtime/secrets', 'runtime/values',
     'agentstate', 'runtime/engine', 'runtime/cli', 'runtime/wrapper', 'runtime/node', 'runtime/tray', 'runtime/winstart', 'firstlook'
 # A command on a PC and its big files (D-1140 to D-1145).
 $ofJobs = 'jobs', 'jobs/keeper', 'jobs/store', 'jobs/tools', 'runtime/jobhost', 'runtime/starts', 'runtime/keepawake', 'runtime/hardware', 'data', 'data/disk', 'data/inuse', 'runtime/datasync', 'runtime/datapipe'

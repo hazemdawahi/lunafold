@@ -3,6 +3,7 @@ package cli
 import (
 	"cmp"
 	"context"
+	"errors"
 	"fmt"
 	"path/filepath"
 	"slices"
@@ -11,45 +12,78 @@ import (
 	"time"
 
 	"github.com/hazemdawahi/lunafold/app/internal/contract"
+	"github.com/hazemdawahi/lunafold/app/internal/runtime/control"
+	"github.com/hazemdawahi/lunafold/app/internal/runtime/statustext"
 )
 
-// runProjects is `lunafold projects [--all] [--json]`: the projects that the router found in the linked folder
-// (files-api.md §6.1), read with the laptop's device token.
+const projectsUsage = "projects [--all] [--json] | projects --keep-here <name or path> | projects --sync-again <name or path>"
+
+// runProjects is `lunafold projects`: the projects that the router found in the linked folder (files-api.md §6.1), read with the
+// laptop's device token, with the place of each and those that are kept here, which the daemon knows (keep-here.md §8).
 func runProjects(ctx context.Context, e *Env, args []string) error {
-	f, pos, err := flags(args)
+	f, pos, err := flags(args, "keep-here", "sync-again")
 	if err != nil {
 		return err
 	}
-	if err := onlyFlags(f, "all", "json"); err != nil {
+	if err := onlyFlags(f, "all", "json", "keep-here", "sync-again"); err != nil {
 		return err
 	}
-	if len(pos) != 0 {
+	keep, keeps := f["keep-here"]
+	again, syncs := f["sync-again"]
+	switch {
+	case len(pos) != 0, (keeps || syncs) && len(f) != 1:
 		return usageError{"unexpected arguments"}
+	case keeps:
+		return e.keepHere(ctx, keep)
+	case syncs:
+		return e.syncAgain(ctx, again)
 	}
+	_, asJSON := f["json"]
+	local, down := e.client().Projects(ctx) // a daemon that does not run knows no places
 	api, cfg, err := e.api(ctx)
 	if err != nil {
 		return err
 	}
 	rctx, cancel := context.WithTimeout(ctx, requestTimeout)
 	defer cancel()
-	list, err := api.Projects(rctx)
+	res, err := api.ProjectList(rctx)
 	if contract.IsCode(err, contract.CodeNotFound) {
 		return fmt.Errorf("your hub does not know projects yet: update it with `%s`", contract.SetupCommand("init"))
 	}
-	if err != nil {
+	if err != nil && (asJSON || len(local) == 0) {
 		return err
 	}
-	if _, ok := f["json"]; ok {
-		return e.printJSON(contract.ProjectsResponse{Projects: list})
+	if asJSON {
+		return e.printJSON(res)
 	}
 	_, all := f["all"]
-	printProjects(e, cfg.Spaces, list, all)
+	printProjects(e, cfg.Spaces, res.Projects, local, all)
+	if errors.Is(down, control.ErrDaemonDown) { // why nothing says where a project goes
+		fmt.Fprintf(e.Stderr, "lunafold: %s\n", message(down))
+	}
 	return nil
 }
 
 // printProjects prints a line per project, the last used first, and under each its worktrees and the projects inside
-// it. Without all, the ones that were not used in projectActiveDays are a number, unless that is all of them.
-func printProjects(e *Env, spaces []contract.LocalSpace, list []contract.Project, all bool) {
+// it. Without all, the ones that were not used in projectActiveDays are a number, unless that is all of them. local has the
+// places, and the projects that the router does not list; nil: nobody knows them.
+func printProjects(e *Env, spaces []contract.LocalSpace, list []contract.Project, local []contract.LocalProject, all bool) {
+	places := map[string]contract.LocalProject{}
+	list = slices.Clone(list)
+	for _, p := range local {
+		id := "" // the router's own row, which has more to say
+		if i := slices.IndexFunc(list, func(o contract.Project) bool { return o.SpaceID == p.SpaceID && o.Root == p.Path }); i >= 0 {
+			id = list[i].ProjectID
+			if at := list[i].LastActivityAt; at == nil || p.LastActivityAt != nil && *p.LastActivityAt > *at { // the router knows only sessions
+				list[i].LastActivityAt = p.LastActivityAt
+			}
+		} else {
+			id = p.SpaceID + "/" + p.Path
+			list = append(list, contract.Project{ProjectID: id, SpaceID: p.SpaceID, Root: p.Path, Name: p.Name, Kind: contract.ProjectFolder,
+				State: contract.ProjectPresent, LastActivityAt: p.LastActivityAt})
+		}
+		places[id] = p
+	}
 	home := map[string]string{} // each space's folder on this computer, or its name
 	owner, under, listed := map[string]string{}, map[string][]contract.Project{}, map[string]bool{}
 	for _, p := range list {
@@ -96,11 +130,25 @@ func printProjects(e *Env, spaces []contract.LocalSpace, list []contract.Project
 			done[p.ProjectID] = true
 			switch {
 			case p.Kind == contract.ProjectWorkspace && p.LastActivityAt == nil: // no session was started at the top
-			case !all && used[p.ProjectID] < since:
+			case !all && used[p.ProjectID] < since && !apart(places[p.ProjectID]):
 				hidden++
 			default:
 				rows++
-				fmt.Fprintf(w, "%s%s\t%s\t%s\n", indent, p.Name, filepath.Join(home[p.SpaceID], filepath.FromSlash(p.Root)), projectNote(p, now))
+				at, known := places[p.ProjectID]
+				cells := []string{indent + p.Name, "", projectNote(p, now)}
+				if !at.Missing {
+					cells[1] = filepath.Join(home[p.SpaceID], filepath.FromSlash(p.Root))
+				}
+				if local != nil {
+					cells = slices.Insert(cells, 2, "")
+				}
+				if known {
+					cells[2] = statustext.Place(at)
+					if notes := statustext.PlaceNotes(at); len(notes) > 0 {
+						cells = append(cells, strings.Join(notes, " "))
+					}
+				}
+				fmt.Fprintln(w, strings.Join(cells, "\t"))
 			}
 			show(under[p.ProjectID], indent+"  ")
 		}
@@ -116,6 +164,11 @@ func printProjects(e *Env, spaces []contract.LocalSpace, list []contract.Project
 	case rows == 0:
 		e.printf("no projects yet: a git repository in your linked folder shows up here by itself\n")
 	}
+}
+
+// apart reports whether a project does not go to all computers: it is listed however long ago it was used.
+func apart(p contract.LocalProject) bool {
+	return p.Place == contract.PlaceHere || p.Place == contract.PlaceElsewhere
 }
 
 // projectNote says when a project was last used, and what is special about it.

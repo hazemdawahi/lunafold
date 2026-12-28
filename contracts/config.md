@@ -57,6 +57,7 @@ Other files in `~/.lunafold/` (all 0600 unless noted):
 | `state/back.json` | A3 | How far this laptop is with getting everything back: `new`, `coming` or `done` (state.md §13.8). A laptop that had a state before this file came is `done`. |
 | `state/tools.json` | A3 | The npm tools that were on this laptop, so that one its owner removes does not come back, and the tries of those that are not here yet (agents.md §5.1). |
 | `state/ready.json` | A3 | On a laptop that joined: its projects, their databases and Homebrew's tools, how far each is, the tries, which kinds of database the owner had here before, and his yes or no to what waited, by its digest (environment.md §11). Without this file nothing is installed or started. |
+| `keep-here.json` | A1 | The folders that are kept on one computer (keep-here.md §3). `lunafold uninstall` keeps it, unless with `--purge`. A machine has it in its state folder. Losing it loses the former places of these folders; the marks in the folders hold. |
 | `state/installed.json` | A3 | The proofs of installs on this laptop, with the size and time of what was read, so that only a change is read again, and the databases of its projects that ran in Docker (environment.md §11.1, §11.2). Losing it costs one more look, and the notes of databases that do not run any more. |
 | `state/project/` (0700), `logs/project/` (0700) | A3 | Records, locks and logs of the projects that this laptop got ready (environment.md §3.1, §11.4). |
 | `ready/<random>/<project>` (0700) | A3 | The copy of a project that an install works in, deleted after it (environment.md §11.3). The folder is emptied at each start. |
@@ -148,8 +149,8 @@ as with the Keychain. Who signs in to the PC over SSH has no credentials there: 
 | `GET /v1/wrapper/{wrapperId}/events` | wrapper | — | `text/event-stream` of WrapperEvent (below) | Long-lived; the wrapper reconnects on EOF. |
 | `POST /v1/wrapper/{wrapperId}/state` | wrapper | `{ "sessionId": string\|null, "childPid": int, "state": "started"\|"exited", "exitCode": int\|null }` | `204` | Child `claude` lifecycle. |
 | `DELETE /v1/wrapper/{wrapperId}` | wrapper | — | `204` | Wrapper exiting. |
-| `POST /v1/sync/flush` | CLI, `lunafold mcp`, A3 internal tests | `{ "namespace": string\|null, "folder"?: string, "data"?: true }` | `{ "heads": { "<ns>": seq }, "applied"?: { "<spaceId>": seq }, "pending"?: { "count": int, "files": [ { "path", "size"?, "data"?, "changedAt"?, "input"? } ] }, "data"?: true, "conflicts"?: [ { "path", "copy" } ] }` | Uploads everything pending, returns the reached commit seqs. `applied` is, for each space, the later of this computer's last commit and what it has applied: `heads` alone can be older than what the person sees in the folder. "What a flush leaves behind" below. |
-| `GET /v1/sync/applied?namespace=<spaceId>&folder=<path>` | CLI, `lunafold mcp` | — | `{ "seq": int, "holds"?: string, "refused"?: { "path", "rule" } }` | What has arrived here of the project of `folder`: the last commit of which every file is on this disk, and in `holds` the first file that waits. It counts no commit of this computer, as `applied` of a flush does: an own commit 100 does not prove that another device's commit 90 is here. `refused` is the first file of the project whose version of the router could not be written, so an older one is here, with the `rule` of its warning (files-api.md §3.2): such a file is not waited for. `404 not_found` for a space that is not linked here. |
+| `POST /v1/sync/flush` | CLI, `lunafold mcp`, A3 internal tests | `{ "namespace": string\|null, "folder"?: string, "data"?: true, "for"?: string }` | `{ "heads": { "<ns>": seq }, "applied"?: { "<spaceId>": seq }, "pending"?: { "count": int, "files": [ { "path", "size"?, "data"?, "changedAt"?, "input"? } ] }, "databases"?: { "count": int, "files": [ { "path", "router"?, "unfinished"? } ] }, "bigDatabases"?: [string], "data"?: true, "conflicts"?: [ { "path", "copy", "kept"? } ] }` | Uploads everything pending, returns the reached commit seqs. `applied` is, for each space, the later of this computer's last commit and what it has applied: `heads` alone can be older than what the person sees in the folder. "What a flush leaves behind" below. |
+| `GET /v1/sync/applied?namespace=<spaceId>&folder=<path>` | CLI, `lunafold mcp` | — | `{ "seq": int, "holds"?: string, "refused"?: { "path", "rule", "database"? } }` | What has arrived here of the project of `folder`: the last commit of which every file is on this disk, and in `holds` the first file that waits. It counts no commit of this computer, as `applied` of a flush does: an own commit 100 does not prove that another device's commit 90 is here. `refused` is the first file of the project whose version of the router could not be written, so an older one is here, with the `rule` of its warning (files-api.md §3.2): such a file is not waited for. With `database: true` it is a SQLite database that a program here has open while a version of another device waits for it (state.md §8.3), which is only named when there is no other file. `404 not_found` for a space that is not linked here. |
 | `POST /v1/sync/pause` | CLI, tray | `SyncPauseRequest { "spaceId": string\|null, "forMs"?: int }` | `204` | Pause syncing (all spaces when null) until `forMs` from now; the end is in `pausedUntil` (below). `422 invalid_request` (`field: forMs`) under 1 or over `syncPauseMaxMs`. |
 | `POST /v1/sync/resume` | CLI, tray | `{ "spaceId": string\|null }` | `204` | Resume syncing (all spaces when null). |
 | `POST /v1/sync/rescan` | CLI | `{ "spaceId": string\|null }` | `204` | Full rescan now. |
@@ -158,6 +159,9 @@ as with the Keychain. Who signs in to the PC over SSH has no credentials there: 
 | `POST /v1/review` | CLI `lunafold review accept\|reject <namespace> <path>` | `ReviewDecision { "namespace", "path", "accept": bool }` | `204` | `accept` applies the held change; otherwise this laptop's version is committed over it. `404 not_found` when nothing is held for the path. |
 | `GET /v1/servers/{id}/whose` | CLI `lunafold start\|stop <name>` | — | `{ "name": string, "place": string }`: the name that the server has at its provider (its id where it has none) and where it is; both empty when this laptop has adopted it | Adopts the server when this laptop can show that it is the owner's (power.md §13), else the command asks with these two. `404 not_found`: no server of that id has a plan. `501 not_supported`: a Windows PC (D-762). A PowerError comes as `422 invalid_request` with it in `details` |
 | `POST /v1/servers/{id}/whose` | the same | `{ "name": string, "place": string }`, the two that the owner saw and said yes to | `204` once the router has the report with it | The owner's yes on this laptop. A server that has another name or place by now is class `not_adopted`. Errors as above |
+| `GET /v1/projects` | tray, CLI `lunafold projects` | none | `LocalProjects` `{ "projects": [LocalProject] }` | The projects on this computer, last used first, each with its place (keep-here.md §8), and those that another computer keeps. Never asks the router: it answers from the last list that came |
+| `POST /v1/projects/keep` | tray, CLI `lunafold projects --keep-here` | `LocalProjectRequest { "spaceId", "path" }` | `KeepAnswer` (files-api.md §6.2) | The click of keep-here.md §4; one on a worktree is about its repository. Answers at its end, or after `keepHereWaitMs` with `stopping`. `400 invalid_request` (`path`): the folder is a part of a repository. `404 not_found`: it is not on this computer; the text says when another computer keeps it. The same again goes on with the click that is there |
+| `POST /v1/projects/sync-again` | tray, CLI `lunafold projects --sync-again` | `LocalProjectRequest` | `204` | keep-here.md §7; the caller has asked its question. Answers at its end, or after `keepHereWaitMs`: from the router's yes on the rest follows by itself. `503 unavailable`: the router has to open the folder and gave no yes; nothing changed. `404 not_found`: not a kept folder |
 | `GET /v1/ports` | CLI `lunafold ports` | none | `PortsStatus` (stream.md §7.8) | The router's `GET /v1/ports`, asked with the device token. `501 not_supported` when the router has no such route yet. |
 | `POST /v1/ports/open` | CLI `lunafold ports open <port>` | `PortRequest { "port": 1–65535 }` | `Forward` (stream.md §7.8) | Creates the forward for this laptop (`POST /v1/forwards`) and answers once the laptop listens for it, at the latest after `ackTimeoutMs`; at once when its state is `waiting` (while forwarding is paused it listens as ever). The one that exists is answered the same way, after it moved to the machine's own port number if that is free here by now. `501 not_supported` when the router has no such route yet. |
 | `POST /v1/ports/close` | CLI `lunafold ports close <port>` | `PortRequest` | `204` | Ends this laptop's forward to that port (`DELETE /v1/forwards/{id}`). `404 not_found` when there is none. |
@@ -173,24 +177,46 @@ many, and at most `flushPendingMax` of them. A path with `/` at its end is a fol
 
 - **Ordinary files** stand first. One of `dataMinBytes` or more that is on its way has its `size`, since it can take many
   minutes, and stands behind those that have none. One that needs the owner, such as one that nobody can read, has no `size`.
-- **Big files** follow with `data: true`, when the call asks with `data: true`. The daemon looks at the project's big files
-  after the flush and tells the router (data-moves.md §9, "Said"), so the answer can take as long as a look through the
-  folder. Those that the router was not told yet have the time of their last change in `changedAt`, or 0 when they do not go
-  by themselves, since nobody can read them, their name does not sync, or they belong to a database (data-moves.md §11).
-  `input: true`: a start cannot do without it, since it is in an input folder or a big file by itself, and it belongs to no
-  database. Those stand before the rest. The answer has `data: true` when this computer looked at its big files. A Windows PC
-  looks at none for this (data.md §5.2) and leaves it out. When the look cannot be finished, the whole call is an error,
-  never an empty list: `503 unavailable`, with `details.reason: "big_files"` when that is a matter of this computer, such as
-  a folder that cannot be read, and without a reason when the router is away.
+- **Big files** follow with `data: true`, when the call asks with `data: true`. The daemon looks at the project's big
+  files after the flush and tells the router (data-moves.md §9, "Said"), so the answer can take as long as a look through
+  the folder. Those that the router was not told yet have the time of their last change in `changedAt`, or 0 when they do
+  not go by themselves, since nobody can read them or their name does not sync (data-moves.md §11). `input: true`: a start
+  cannot do without it, since it is in an input folder or a big file by itself. Those stand before the rest. The answer
+  has `data: true` when this computer looked at its big files. A Windows PC looks at none for this (data.md §5.2) and
+  leaves it out. When the look cannot be finished, the whole call is an error, never an empty list: `503 unavailable`,
+  with `details.reason: "big_files"` when that is a matter of this computer, such as a folder that cannot be read, and
+  without a reason when the router is away.
 - Inside these groups the newest stands first.
+- **`databases`** are in none of these groups, and nothing waits for them (D-1170): the SQLite databases of the project
+  that a program here has open, a big one too, each once under its own name also when only its `-wal` waits. `router` says
+  which version the others have: `older`, the one from before what changed here, or `other`, one that another device made
+  and that waits here for the program. Without it they have none. When one is open that changed here, the daemon sends and
+  looks once more after `runFollowMs`, and names only what is open then: its program can be about to end. Behind them stand
+  those with `unfinished: true`, which no program has open: one was killed or never closed them, and they go after the next
+  one that opens them. Last are the folders of database servers, which end in `/` and never go. `bigDatabases` has the paths
+  of the big ones among them that the hub has an older version of, for the start (jobs.md §13.2): at most `pendingPathsMax`,
+  and none that is a file of a data folder.
 - **`conflicts`:** another device was first with a new version of a file, so that one has the name now (`path`), and this
-  computer's own lies beside it as a conflict copy (`copy`, state.md §8). For a commit that lost its branch the two are the
-  branches' files below `.git` (state.md §12.3). The newest `flushPendingMax` of the project are named, each one once: to every
-  call that began before the first answer with it, and only while the copy is there. The daemon remembers them since it began.
+  computer's own lies beside it as a conflict copy (`copy`, state.md §8). For a commit that lost its branch the two are
+  the branches' files below `.git` (state.md §12.3). With `kept: true` it is the other way round: this computer's own
+  version kept the name, and `copy` is the other device's. That is a database, of which a command that was started from
+  here made that one (state.md §8.3). The newest `flushPendingMax` of the project are named, each one once: to every call
+  that began before the first answer with it, and only while the copy is there. The daemon remembers them since it began.
+
+`for`, only with `folder`, is the device on which a command of the project starts after this flush. The file sync saves it: what
+that device makes of a database takes no name from one that changed here (state.md §8.3).
 
 One flush of a project follows the other, each with its list. When a file was saved meanwhile, or another flush of the daemon
 came in between, it sends and looks once more. When the folder, or its big files, do not come to rest, the call is `503
 unavailable` with `details.reason: "changed"`.
+
+**A project on this computer** (keep-here.md §8). `LocalProject` = `{ "spaceId", "path", "name", "place": "all"\|"coming"\|"here"\|
+"elsewhere", "lastActivityAt": int\|null, "servers"?: [string], "deviceName"?: string, "stopping"?: true, "reason"?:
+KeepReason, "reasonDevice"?: string, "hubCopy"?: true, "sameName"?: true, "missing"?: true }`. `servers`: the names of the
+servers that have it, with `all`. `deviceName`: the computer that keeps it, with `elsewhere`. `stopping`: the click is not at
+its end; `reason` and `reasonDevice` say why, when the router said no. `hubCopy`: the router has something of it. `sameName`:
+another computer syncs a project of this path. `missing`: its folder is not on this disk: another computer keeps it, or it
+is a former name of a kept folder (keep-here.md §3) at which the router has a project; the second has no place to say.
 
 Test hooks (the E2E harness only; setup never sets them): with `LUNAFOLD_TEST_HOOKS=1` the binary keeps its secrets in
 files under the absolute directory `LUNAFOLD_TEST_SECRETS_DIR` instead of the login Keychain (the runner reads no secret
@@ -856,7 +882,8 @@ deployment that this computer set up, then this rule, which `lunafold first-look
 A project here is a repository, or a folder outside of one where a session was started. A submodule counts with the
 repository around it, and a worktree with its own: when the two lie beside each other, the folder that holds both stands
 for the repository, since git needs both. A repository whose root is the home folder counts as none. When it is not the
-folder the owner is in, the line that names the folder also says why.
+folder the owner is in, the line that names the folder also says why. The number in that line counts what syncs as one,
+plain folders too (`first-look --projects`, architecture.md §4.2).
 
 **Another folder** (D-642). In a terminal the key `f` takes another path, from that line on until a passkey exists: the
 program that sends files does not run before (architecture.md §3.5). When the hub is there already, setup gives its
@@ -1363,12 +1390,13 @@ the value is the same on both plans.
 | starts | `runNoWayMs` | 30000 | | L | A3 | `no_path`, `no_room` and `month_limit` end a start only when they were the answer for this long without a break (jobs.md §13.4) |
 | starts | `runLaunchMs` | 30000 | | L | A3 | `lunafold-sh` has this long to say whether the command began (jobs.md §13.5) |
 | starts | `runLaunchLeaveMs` | 5000 | | L | A3 | and this long of it the end of Lunafold's program waits for that word |
-| starts | `runFollowMs` | 5000 | | L | A3 | between two looks at the jobs that starts made (jobs.md §13.5) |
+| starts | `runFollowMs` | 5000 | | L | A3 | between two looks at the jobs that starts made (jobs.md §13.5), and before the second look at a database that a program has open, at a start (§3) and at an end (jobs.md §13.9) |
 | starts | `runUnknownLookMs` | 600000 | | L | A3 | a start of which nobody knows whether it began is looked at every `runFollowMs` for this long, since its command can begin late (jobs.md §13.5) |
 | starts | `runResultsSendMs` | 60000 | | L | A3 | the longest that one flush of a target may take: after the end of a job, before it is tried again (jobs.md §13.9), and once for a file that it could not write (jobs.md §13.4) |
 | starts | `runSmallAskMs` | 2000 | | L | A3 | what the caller asks git and the project's files for a start; without an answer it goes on without it (jobs.md §14.3) |
 | starts | `runApartAskMs` | 86400000 | | L | A3 | how often a computer looks whether a company or another person looks after it, which decides `runJobs` when it is absent (§1) |
 | starts | `toolFileMaxBytes` | 5242880 | | L | A3 | the largest settings file of an agent into which Lunafold writes its tools (jobs.md §14) |
+| starts | `databaseOfCommandHours` | 24 | | L | A1 | so long after a start its device's versions of a database count as the command's (state.md §8.3) |
 | starts | `toolFileTries` | 5 | | L | A3 | so often that file is read anew when another program writes it meanwhile |
 | jobs | `jobMinMs` | 10000 | | L | A3 | a shorter command that was followed to its end leaves nothing (jobs.md §4) |
 | jobs | `jobStopGraceMs` | 10000 | | L | A3 | SIGTERM, then SIGKILL (jobs.md §4); whoever waits for the end gives up so long after the job's time is over (jobs.md §8) |
@@ -1478,6 +1506,14 @@ the value is the same on both plans.
 | agents | `handoverLineMaxBytes` | 300 | | L | A2 | the line of a tool call in a handover (agent-profiles.md §7) |
 | projects | `projectsPerSpaceMax` | 1000 | | L | B1 | projects of a space, those whose folder is gone too; past it the router adds none (state.md §17.5) |
 | projects | `projectListMaxBytes` | 1048576 | | L | B1 | the stored list of a space's projects, one row; past it, as past `projectsPerSpaceMax`, the router adds none (state.md §17.5) |
+| projects | `keepHereFoldersMax` | 200 | | L | A1, B1 | folders kept on one computer: in the list of a device, and closed at the router (keep-here.md) |
+| projects | `keepHereWaitMs` | 10000 | | L | A3 | how long a click waits for its end before it says that the rest follows (keep-here.md §4) |
+| projects | `keepHereAskMs` | 15000 | | L | B1 | how long the router waits for the computer that a page asked (files-api.md §6.2) |
+| projects | `keepHereAgainMs` | 60000 | | L | A3 | a click that is not at its end is tried again after this long |
+| projects | `keepHereLookMs` | 1000 | | L | A3 | and this often while it only waits for something that is on its way here |
+| projects | `trayProjectsMax` | 15 | | L | A3 | projects in the menu bar, last used first |
+| projects | `trayProjectsLookMs` | 5000 | | L | A3 | the menu asks for the projects at most this often: a status comes far more often than they change |
+| projects | `trayProjectsOrderMs` | 600000 | | L | A3 | and puts them in order again this often on a system that does not say when its menu opens |
 | projects | `projectFormerRootsMax` | 5 | | L | B1 | former places kept per project, newest first, each with the time it was left, for the sessions that were started there; an older one stays too while such a session is there (state.md §17.4) |
 | projects | `projectActiveDays` | 30 | | L | A3, B2 | lists show the projects used this recently first, and only count the others until asked |
 | projects | `gitFileMaxBytes` | 4096 | | L | B1 | the router reads at most this much of a `.git` file (state.md §17.3) |
@@ -1662,6 +1698,9 @@ the value is the same on both plans.
 | setup | `setupLookMs` | 2000 | | L | A3, C2 | all of `lunafold first-look` but the size of a folder (architecture.md §4.2, D-640): what was not seen by then does not count, and the answer says so; setup waits twice as long for the answer, then goes on without it |
 | setup | `setupLookSessions` | 500 | | L | A3 | the newest session files of all agents that the first look opens, for the folder a session was started in |
 | setup | `setupLookHeadBytes` | 65536 | | L | A3 | it reads the first this many bytes of each |
+| setup | `setupNamesShown` | 4 | | L | C2 | names of projects that setup shows before the first upload; the others are a number (keep-here.md §9) |
+| setup | `setupNamesWaitMs` | 1000 | | L | C2 | the step after the folder waits at most this long for these names, so that they stand on the screen before a browser covers it (keep-here.md §9) |
+| setup | `setupKeepListMax` | 40 | | L | A3, C2 | projects in setup's list to choose from, last used first (keep-here.md §9) |
 | setup | `setupSignOutTimeoutMs` | 10000 | | L | C2 | the end of setup's own Cloudflare sign-in waits this long for `wrangler logout`; then its folder goes (§4, D-635) |
 | setup | `setupR2PollMs` | 5000 | | L | C2 | while R2 is off, setup asks Cloudflare this often whether it is on (§4) |
 | setup | `setupR2WaitMs` | 1200000 | | L | C2 | and stops after this long |

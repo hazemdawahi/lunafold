@@ -12,6 +12,7 @@ import { platformOf } from "../platform/index.ts";
 import { agentLines, agentSignIn, agentStart, FIRST_AGENT, sayWsl, withKeys } from "../run/agents.ts";
 import { type Background, background } from "../run/background.ts";
 import { firstLook, makeFolder, nameWorkspace, type Pick, pickFolder, wasSent } from "../run/folder.ts";
+import { keepChosen } from "../run/projects.ts";
 import { connectPhone, nobodyConfirmed } from "../run/phone.ts";
 import { isSetUp } from "../state.ts";
 import { again, hubHere, olderPackage } from "./again.ts";
@@ -19,7 +20,7 @@ import { getProgram, loadProgram } from "./binary.ts";
 import { bootstrapOrRecover, serverPending } from "./bootstrap.ts";
 import { cloudflareSignIn, endLeftSignIns, endSignIn } from "./cloudflare.ts";
 import { loadTool, needsCloudflare } from "./cloudflare-tool.ts";
-import { during, inPassing } from "./common.ts";
+import { during, inPassing, ours } from "./common.ts";
 import { alwaysUseHttps, checkRouterVersion, deployRouter, waitForRouter } from "./deploy.ts";
 import { commandOnPath, endOfSetup, flyLogout, helloOf, type LastFacts } from "./finish.ts";
 import { flyFirstStart, flyResources, flySecrets } from "./fly.ts";
@@ -80,6 +81,9 @@ export async function runInit(ctx: Ctx): Promise<number> {
     }
   }
   try {
+    if (isSetUp(state) && opts.keepHere !== undefined) {
+      throw new SetupError("set_up_already", "Lunafold is set up here already.", `keep the project with ${ours(ctx, "projects --keep-here <name>")}.`, { changedNothing: true });
+    }
     if (isSetUp(state) && !opts.recover && !opts.newHub) return await again(ctx, await hubHere(ctx));
     return await firstSetup(ctx);
   } finally {
@@ -161,7 +165,8 @@ async function firstSetup(ctx: Ctx): Promise<number> {
     await named(nameWorkspace(ctx));
     await writeConfig(ctx);
 
-    // From here on files go to the hub.
+    // From here on files go to the hub, but for what the person keeps here.
+    await keepChosen(ctx);
     state.lastLines = true;
     await persist(ctx);
     await launchAgent(ctx, { binaryChanged: state.binary?.sha256 !== binaryBefore });

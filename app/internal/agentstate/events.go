@@ -92,6 +92,9 @@ func (s *Sync) emitEvents(ctx context.Context, sid string, epoch int64) error {
 		r.Tail = res.Checkpoint
 		return nil
 	}
+	if err := s.maySend(ctx, transcriptLP(sid)); err != nil {
+		return err
+	}
 	prep := &eventPrep{never: map[string]bool{}}
 	if sr, ok := s.tok.(SecretRedactor); ok {
 		prep.secrets = sr

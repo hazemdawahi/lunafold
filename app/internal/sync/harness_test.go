@@ -16,6 +16,7 @@ import (
 
 	"github.com/hazemdawahi/lunafold/app/internal/contract"
 	"github.com/hazemdawahi/lunafold/app/internal/contract/fakes"
+	"github.com/hazemdawahi/lunafold/app/internal/keephere"
 )
 
 const testNS = "spc_test"
@@ -153,6 +154,9 @@ type testStorage struct {
 	onAsk func() error
 	// indexes, missingCalls and olderReads count the index page requests, the missing checks and the reads of an older entry.
 	indexes, missingCalls, olderReads int
+	// prefixes are the folders of which the index or the deleted paths were asked. forgets: the history has no delete any more.
+	prefixes []string
+	forgets  bool
 }
 
 func (s *testStorage) EntryAt(ctx context.Context, ns, p string, atSeq int64) (contract.Entry, error) {
@@ -334,6 +338,7 @@ func (s *testStorage) Changes(ctx context.Context, ns string, since int64, opts 
 func (s *testStorage) Index(ctx context.Context, ns string, opts contract.IndexOptions) (contract.IndexPage, error) {
 	s.mu.Lock()
 	s.indexes++
+	s.prefixes = append(s.prefixes, opts.Prefix)
 	s.mu.Unlock()
 	if err := s.ask(); err != nil {
 		return contract.IndexPage{}, err
@@ -341,6 +346,21 @@ func (s *testStorage) Index(ctx context.Context, ns string, opts contract.IndexO
 	page, err := s.Storage.Index(ctx, ns, opts)
 	for i := range page.Entries {
 		page.Entries[i].Path = s.c.served(page.Entries[i].Path)
+	}
+	return page, err
+}
+
+func (s *testStorage) Deleted(ctx context.Context, ns string, opts contract.DeletedOptions) (contract.DeletedPage, error) {
+	s.mu.Lock()
+	s.prefixes = append(s.prefixes, opts.Prefix)
+	forgets := s.forgets
+	s.mu.Unlock()
+	if err := s.ask(); err != nil {
+		return contract.DeletedPage{}, err
+	}
+	page, err := s.Storage.Deleted(ctx, ns, opts)
+	if forgets {
+		page.Items = nil
 	}
 	return page, err
 }
@@ -399,6 +419,8 @@ type deviceConfig struct {
 	root          string               // the space's folder ("": one of the test's)
 	onStatus      func(ns string)      // SyncDeps.OnStatus
 	data          contract.SyncData    // SyncDeps.Data
+	keeping       bool                 // the device has a list of kept folders
+	asked         func()               // called before each look at that list
 }
 
 // onWindowsDisk gives the device the rules of a Windows PC's disk (D-423, D-425).
@@ -516,6 +538,7 @@ type device struct {
 	stopped  bool
 	// onLook, when set, runs ahead of every walk of the whole tree.
 	onLook func()
+	kept   *keephere.Store // the folders that this device keeps (withKeeping); nil: a device that knows of none
 }
 
 // lost reports a lost lease of a session in cwd as the runtime does when another device had the session
@@ -550,6 +573,9 @@ func (c *cluster) device(name string, kind contract.DeviceKind, opts ...deviceOp
 	for p, content := range cfg.files {
 		d.write(p, content)
 	}
+	if cfg.keeping {
+		d.openKept()
+	}
 	if cfg.before != nil {
 		cfg.before(d)
 	}
@@ -566,7 +592,11 @@ func (c *cluster) device(name string, kind contract.DeviceKind, opts ...deviceOp
 }
 
 func (d *device) localSpace() contract.LocalSpace {
-	return contract.LocalSpace{SpaceID: testNS, Path: d.root, Name: "test", NeverSyncOverrides: d.cfg.overrides}
+	sp := contract.LocalSpace{SpaceID: testNS, Path: d.root, Name: "test", NeverSyncOverrides: d.cfg.overrides}
+	if d.kept != nil {
+		sp.Kept = asking{d.kept, d.cfg.asked}
+	}
+	return sp
 }
 
 func (d *device) start() {

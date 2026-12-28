@@ -78,12 +78,14 @@ var (
 	_ contract.TranscriptChecker = (*Adapter)(nil)
 	_ contract.NewAgentAdapter   = NewAdapter
 	// what the agent state sync asks beside them
-	_ agentstate.Placer       = (*Adapter)(nil)
-	_ agentstate.OpenChecker  = (*Adapter)(nil)
-	_ agentstate.Attacher     = (*Adapter)(nil)
-	_ agentstate.KindReporter = (*Adapter)(nil)
-	_ agentstate.DeviceRooter = (*Adapter)(nil)
-	_ agentstate.SaidChecker  = (*Adapter)(nil)
+	_ agentstate.Placer        = (*Adapter)(nil)
+	_ agentstate.SessionLooker = (*Adapter)(nil)
+	_ agentstate.WorkLister    = (*Adapter)(nil)
+	_ agentstate.OpenChecker   = (*Adapter)(nil)
+	_ agentstate.Attacher      = (*Adapter)(nil)
+	_ agentstate.KindReporter  = (*Adapter)(nil)
+	_ agentstate.DeviceRooter  = (*Adapter)(nil)
+	_ agentstate.SaidChecker   = (*Adapter)(nil)
 )
 
 // NewAdapter is the contract.NewAgentAdapter of Codex; codexHome is CODEX_HOME when it was set, else "".

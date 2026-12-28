@@ -93,6 +93,8 @@ func TestFirstLookCommandLine(t *testing.T) {
 		{"--size", "/x", "--max-bytes", "5", "--cwd", "/x"},
 		{"--signed-in", "nobody", "--program", "/x"},
 		{"--signed-in", "nobody"},
+		{"--projects", "dev"},
+		{"--projects", "/x", "--cwd", "/x"},
 		{"--what"},
 	} {
 		if code, out, errOut := r.run(t, "", append([]string{"first-look"}, args...)...); code != exitUsage || out != "" || !strings.Contains(errOut, "usage: lunafold first-look") {
@@ -116,6 +118,7 @@ func TestFirstLookWithoutConfig(t *testing.T) {
 	put(t, home+"/dev/app/.git/HEAD", "ref: refs/heads/main\n", 0o644)
 	put(t, home+"/dev/app/main.go", "package main\n", 0o644)
 	put(t, home+"/dev/app/.env", "A=1\n", 0o644)
+	put(t, home+"/somewhere/papers/tax.txt", "1\n", 0o644)
 	before := listing(t, home)
 
 	code, out, errOut := r.run(t, "", "first-look", "--cwd", home+"/dev/app")
@@ -136,6 +139,11 @@ func TestFirstLookWithoutConfig(t *testing.T) {
 		if code, out, _ := r.run(t, "", "first-look", "--size", home+"/dev", "--max-bytes", max); code != 0 || !strings.HasSuffix(out, want) {
 			t.Errorf("--max-bytes %s: exit %d, %s, want %s", max, code, out, want)
 		}
+	}
+	var list contract.FolderProjects
+	code, out, _ = r.run(t, "", "first-look", "--projects", home+"/somewhere")
+	if err := json.Unmarshal([]byte(out), &list); err != nil || code != 0 || !list.Complete || len(list.Projects) != 1 || list.Projects[0].Path != "papers" || list.Projects[0].LastUsedAt == nil {
+		t.Errorf("--projects: exit %d, %s", code, out)
 	}
 	for _, args := range [][]string{{"--size", home + "/gone", "--max-bytes", "5"}, {"--hub"}} {
 		if code, out, errOut := r.run(t, "", append([]string{"first-look"}, args...)...); code != exitError || out != "" || errOut == "" {

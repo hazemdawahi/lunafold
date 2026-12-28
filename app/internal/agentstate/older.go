@@ -23,6 +23,7 @@ import (
 type olderState struct {
 	list    []contract.LocalSession // this computer's older sessions, the newest first, as the last pass listed them
 	unsaved map[string]bool         // by session listed, as in materializeRecent
+	stays   map[string]bool         // those of a kept folder: nothing comes for them
 	skip    map[string]time.Time    // sessions whose step failed on this computer, and until when
 	places  map[string]string       // session → "<spaceId>/<folder>", as the router says it; "" when it does not
 	asked   time.Time               // when places was read
@@ -110,7 +111,7 @@ func (s *Sync) olderLoop(ctx context.Context) {
 // Older is one step for the sessions that nobody waits for: a part of one comes, or, when none is left to come, a part of
 // one goes up. more: it did something, so another step may follow at once.
 func (s *Sync) Older(ctx context.Context) (more bool, err error) {
-	if s.deps.Role != contract.DeviceLaptop {
+	if s.deps.Role != contract.DeviceLaptop || s.tok == nil || !s.heard() {
 		return false, nil
 	}
 	step, end := context.WithCancel(context.WithValue(ctx, olderKey{}, true))
@@ -361,11 +362,11 @@ func (s *Sync) comes(ctx context.Context) []restore.Session {
 			b.Here, b.Left = false, b.Left+e.Size
 		}
 	}
-	keeps, now := s.keepsFor(ctx), s.clock.Now()
+	keeps, now, look := s.keepsFor(ctx), s.clock.Now(), foldersOf(s.tok.Profile())
 	out := make([]restore.Session, 0, len(by))
 	for _, sid := range slices.Sorted(maps.Keys(by)) {
 		b := by[sid]
-		if b.Active.IsZero() || !b.Here && keeps > 0 && now.Sub(b.Active) >= keeps || (!b.Here || b.LeftRest > 0) && s.sweptHere(ctx, sid, b.Active) ||
+		if b.Active.IsZero() || s.keptAway(look, sid) || !b.Here && keeps > 0 && now.Sub(b.Active) >= keeps || (!b.Here || b.LeftRest > 0) && s.sweptHere(ctx, sid, b.Active) ||
 			b.Here && s.gonePast(ctx, sid) {
 			continue
 		}
@@ -373,6 +374,21 @@ func (s *Sync) comes(ctx context.Context) []restore.Session {
 		out = append(out, *b)
 	}
 	return out
+}
+
+// keptAway reports whether the stored session sid is of a kept folder: it is left out before anything of it is fetched.
+func (s *Sync) keptAway(look *folders, sid string) bool {
+	if look.p.Kept == nil {
+		return false
+	}
+	if s.older.stays[sid] {
+		return true
+	}
+	if r := s.st.Sessions[sid]; r != nil && r.Cwd != "" && look.of(r.Cwd).state == contract.KeepKept {
+		return true
+	}
+	space, rel, ok := strings.Cut(s.older.places[sid], "/")
+	return ok && look.p.Spaces[space] != "" && look.state(space, rel) == contract.KeepKept
 }
 
 // sweptHere reports whether sid was on this disk and its transcript is gone, while nobody went on with it lately.
@@ -433,7 +449,7 @@ func (s *Sync) placeOf(sid string) string {
 	if r := s.st.Sessions[sid]; r != nil && r.Cwd != "" {
 		p, ok := s.older.folders[r.Cwd]
 		if !ok {
-			if id, rel, in := SpaceOf(s.tok.Profile().Spaces, r.Cwd); in {
+			if id, rel, in := LinkedOf(s.tok.Profile().Spaces, r.Cwd); in {
 				p = id + "/" + rel
 			}
 			if s.older.folders == nil {
@@ -460,17 +476,7 @@ func (s *Sync) askPlaces(ctx context.Context) error {
 	if err := s.lockOlder(ctx); err != nil {
 		return err
 	}
-	ask := false
-	if s.adapter != nil && s.tok != nil && s.indexed && (s.older.asked.IsZero() || s.clock.Now().Sub(s.older.asked) >= time.Minute) {
-		for lp := range s.remote {
-			sid, rest, _ := strings.Cut(strings.TrimPrefix(lp, "sessions/"), "/")
-			_, asked := s.older.places[sid]
-			ask = ask || strings.HasPrefix(lp, "sessions/") && rest == "transcript.jsonl" && !asked && s.placeOf(sid) == ""
-		}
-	}
-	if ask {
-		s.older.asked = s.clock.Now()
-	}
+	ask := s.wantsPlaces()
 	s.work.Unlock()
 	if !ask {
 		return nil
@@ -483,6 +489,27 @@ func (s *Sync) askPlaces(ctx context.Context) error {
 		return err
 	}
 	defer s.work.Unlock()
+	s.tookPlaces(list)
+	return nil
+}
+
+// wantsPlaces reports whether to ask the router for them now, at most once a minute. The caller holds work.
+func (s *Sync) wantsPlaces() (ask bool) {
+	if s.adapter != nil && s.tok != nil && s.indexed && (s.older.asked.IsZero() || s.clock.Now().Sub(s.older.asked) >= time.Minute) {
+		for lp := range s.remote {
+			sid, rest, _ := strings.Cut(strings.TrimPrefix(lp, "sessions/"), "/")
+			_, asked := s.older.places[sid]
+			ask = ask || strings.HasPrefix(lp, "sessions/") && rest == "transcript.jsonl" && !asked && s.placeOf(sid) == ""
+		}
+	}
+	if ask {
+		s.older.asked = s.clock.Now()
+	}
+	return ask
+}
+
+// tookPlaces takes the answer. The caller holds work.
+func (s *Sync) tookPlaces(list []contract.SessionSummary) {
 	s.older.places = make(map[string]string, len(list))
 	for lp := range s.remote {
 		if sid, _, ok := strings.Cut(strings.TrimPrefix(lp, "sessions/"), "/"); ok && strings.HasPrefix(lp, "sessions/") {
@@ -492,5 +519,4 @@ func (s *Sync) askPlaces(ctx context.Context) error {
 	for _, x := range list {
 		s.older.places[x.SessionID] = x.SpaceID + "/" + x.Cwd
 	}
-	return nil
 }

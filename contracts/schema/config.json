@@ -13,6 +13,7 @@
     { "$ref": "#/$defs/DoctorResponse" },
     { "$ref": "#/$defs/LocalSessionsResponse" }, { "$ref": "#/$defs/GuardRejectRequest" },
     { "$ref": "#/$defs/FirstLook" }, { "$ref": "#/$defs/FolderSize" },
+    { "$ref": "#/$defs/FolderProjects" }, { "$ref": "#/$defs/LocalProjects" }, { "$ref": "#/$defs/LocalProjectRequest" },
     { "$ref": "#/$defs/PortRequest" }
   ],
   "$defs": {
@@ -335,9 +336,10 @@
       "properties": {
         "namespace": { "anyOf": [ { "$ref": "common.json#/$defs/NamespaceId" }, { "type": "null" } ] },
         "folder": { "$ref": "common.json#/$defs/RelPathOrRoot", "description": "a folder of the space of namespace: the answer names what of its project stays behind" },
-        "data": { "const": true, "description": "the big files of that project too" }
+        "data": { "const": true, "description": "the big files of that project too" },
+        "for": { "$ref": "common.json#/$defs/DeviceId", "description": "the device on which a command of that project starts next (state.md §8.3)" }
       },
-      "dependentRequired": { "data": ["folder"] },
+      "dependentRequired": { "data": ["folder"], "for": ["folder"] },
       "if": { "required": ["folder"] }, "then": { "properties": { "namespace": { "type": "string" } } },
       "unevaluatedProperties": false
     },
@@ -347,15 +349,20 @@
         "heads": { "$ref": "stream.json#/$defs/SeqMap" },
         "applied": { "type": "object", "propertyNames": { "$ref": "common.json#/$defs/SpaceId" }, "additionalProperties": { "$ref": "common.json#/$defs/Seq" }, "description": "for each space flushed, the later of this computer's last commit and what it has applied" },
         "pending": { "$ref": "#/$defs/FlushPending" },
+        "databases": { "$ref": "#/$defs/FlushPending", "description": "SQLite databases that a program here has open, then those that a killed program left in the middle of a change (unfinished), then the folders of database servers, which end in /: nothing waits for them, and pending does not count them" },
+        "bigDatabases": { "type": "array", "minItems": 1, "maxItems": 100, "uniqueItems": true, "items": { "$ref": "common.json#/$defs/RelPath" }, "description": "those of databases that are big files and of which the router has an older version, at most pendingPathsMax: a start names them (job-start.json, databases)" },
         "data": { "const": true, "description": "this computer has big files, and pending names those too" },
-        "conflicts": { "type": "array", "minItems": 1, "maxItems": 3, "items": { "$ref": "#/$defs/FlushConflict" }, "description": "versions from here that lost their name to another device's: the newest flushPendingMax of the project, each named once" }
+        "conflicts": { "type": "array", "minItems": 1, "maxItems": 3, "items": { "$ref": "#/$defs/FlushConflict" }, "description": "versions from here that lost their name to another device's, and databases that kept it (kept): the newest flushPendingMax of the project, each named once" }
       },
       "unevaluatedProperties": false
     },
     "FlushConflict": {
       "description": "another machine's version has the name path, and this computer's own is copy",
       "type": "object", "required": ["path", "copy"],
-      "properties": { "path": { "$ref": "common.json#/$defs/RelPath" }, "copy": { "$ref": "common.json#/$defs/RelPath" } },
+      "properties": {
+        "path": { "$ref": "common.json#/$defs/RelPath" }, "copy": { "$ref": "common.json#/$defs/RelPath" },
+        "kept": { "const": true, "description": "the other way round: a database kept its name, and copy is what a command that was started here made of it on the other machine (state.md §8.3)" }
+      },
       "unevaluatedProperties": false
     },
     "AppliedResponse": {
@@ -370,7 +377,8 @@
     },
     "RefusedFile": {
       "type": "object", "required": ["path", "rule"],
-      "properties": { "path": { "$ref": "common.json#/$defs/RelPath" }, "rule": { "type": "string", "minLength": 1, "description": "the rule of the warning about it (files-api.md §3.2)" } },
+      "properties": { "path": { "$ref": "common.json#/$defs/RelPath" }, "rule": { "type": "string", "minLength": 1, "description": "the rule of the warning about it (files-api.md §3.2)" },
+        "database": { "const": true, "description": "a program here has this database open, and the newer one comes when it closes it" } },
       "unevaluatedProperties": false
     },
     "FlushPending": {
@@ -389,7 +397,9 @@
         "size": { "type": "integer", "minimum": 1, "description": "only of an ordinary file of dataMinBytes or more that is on its way" },
         "data": { "const": true, "description": "a big file that the router was not told yet" },
         "changedAt": { "$ref": "common.json#/$defs/TimestampMs", "description": "0: it does not go by itself, since nobody can read it or its name does not sync" },
-        "input": { "const": true, "description": "a start cannot do without it: it is in an input folder, or a big file by itself" }
+        "input": { "const": true, "description": "a start cannot do without it: it is in an input folder, or a big file by itself" },
+        "router": { "enum": ["older", "other"], "description": "only of databases: the version of it that the others have, one from before what changed here or one of another device that waits here; absent: none" },
+        "unfinished": { "const": true, "description": "only of databases: no program has it open, but one was killed in the middle of a change to it" }
       },
       "dependentRequired": { "data": ["changedAt"], "changedAt": ["data"], "input": ["data"] },
       "not": { "required": ["size", "data"] },
@@ -417,6 +427,39 @@
       "description": "control socket POST /v1/ports/open and /v1/ports/close: a port of the machine (config.md §3)",
       "type": "object", "required": ["port"],
       "properties": { "port": { "$ref": "common.json#/$defs/Port" } },
+      "unevaluatedProperties": false
+    },
+    "LocalProject": {
+      "description": "a project on this computer, or one that another computer keeps (keep-here.md §8)",
+      "type": "object", "required": ["spaceId", "path", "name", "place", "lastActivityAt"],
+      "properties": {
+        "spaceId": { "$ref": "common.json#/$defs/SpaceId" },
+        "path": { "$ref": "common.json#/$defs/RelPath" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 255 },
+        "place": { "enum": ["all", "coming", "here", "elsewhere"] },
+        "lastActivityAt": { "anyOf": [ { "$ref": "common.json#/$defs/TimestampMs" }, { "type": "null" } ] },
+        "servers": { "type": "array", "items": { "$ref": "common.json#/$defs/DeviceName" }, "description": "the servers that have it, with place all" },
+        "deviceName": { "$ref": "common.json#/$defs/DeviceName", "description": "the computer that keeps it, with place elsewhere" },
+        "stopping": { "const": true, "description": "the click is not at its end (keep-here.md §4)" },
+        "reason": { "$ref": "files-api.json#/$defs/KeepReason", "description": "why, when the router said no" },
+        "reasonDevice": { "$ref": "common.json#/$defs/DeviceName" },
+        "hubCopy": { "const": true, "description": "the router has something of it" },
+        "sameName": { "const": true, "description": "another computer syncs a project of this path" },
+        "missing": { "const": true, "description": "its folder is not on this disk" }
+      },
+      "dependentRequired": { "reason": ["stopping"], "reasonDevice": ["reason"] },
+      "unevaluatedProperties": false
+    },
+    "LocalProjects": {
+      "description": "control socket GET /v1/projects (config.md §3)",
+      "type": "object", "required": ["projects"],
+      "properties": { "projects": { "type": "array", "items": { "$ref": "#/$defs/LocalProject" } } },
+      "unevaluatedProperties": false
+    },
+    "LocalProjectRequest": {
+      "description": "control socket POST /v1/projects/keep and /v1/projects/sync-again (config.md §3)",
+      "type": "object", "required": ["spaceId", "path"],
+      "properties": { "spaceId": { "$ref": "common.json#/$defs/SpaceId" }, "path": { "$ref": "common.json#/$defs/RelPath" } },
       "unevaluatedProperties": false
     },
     "DoctorCheck": {
@@ -465,7 +508,7 @@
       "properties": {
         "path": { "$ref": "common.json#/$defs/AbsPath" },
         "why": { "$ref": "#/$defs/FolderWhy" },
-        "projects": { "type": "integer", "minimum": 0 },
+        "projects": { "type": "integer", "minimum": 0, "description": "what syncs as one in it, and the folder itself when it is a repository" },
         "lastProject": { "anyOf": [ { "$ref": "common.json#/$defs/AbsPath" }, { "type": "null" } ], "description": "the project in it where an agent worked last" }
       },
       "unevaluatedProperties": false
@@ -494,6 +537,27 @@
         "folders": { "type": "integer", "minimum": 0, "description": "Linux watches each of them" },
         "bytes": { "type": "integer", "minimum": 0 },
         "over": { "type": "boolean", "description": "more than the limit would sync: the count stopped there" }
+      },
+      "unevaluatedProperties": false
+    },
+    "FolderProjects": {
+      "type": "object", "required": ["projects", "more"],
+      "description": "`lunafold first-look --projects`: what syncs as one in a folder that setup may link, the last used first",
+      "properties": {
+        "projects": {
+          "type": "array", "maxItems": 40,
+          "items": {
+            "type": "object", "required": ["path", "name", "lastUsedAt"],
+            "properties": {
+              "path": { "$ref": "common.json#/$defs/RelPath" },
+              "name": { "type": "string", "minLength": 1, "maxLength": 255 },
+              "lastUsedAt": { "anyOf": [ { "$ref": "common.json#/$defs/TimestampMs" }, { "type": "null" } ], "description": "when an agent last worked there, else when the folder itself last changed" }
+            },
+            "unevaluatedProperties": false
+          }
+        },
+        "more": { "type": "integer", "minimum": 0, "description": "projects that are not in the list" },
+        "complete": { "const": true, "description": "absent: the time was over before the whole folder was seen, so there can be more" }
       },
       "unevaluatedProperties": false
     }

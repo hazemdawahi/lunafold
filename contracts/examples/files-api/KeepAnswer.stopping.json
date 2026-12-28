@@ -1,0 +1,7 @@
+{
+  "state": "stopping",
+  "reason": "command",
+  "deviceName": "gpu-box",
+  "hubCopy": true,
+  "others": true
+}

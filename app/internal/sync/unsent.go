@@ -28,7 +28,7 @@ func (e *engine) noteUnsent(out *scanOut, changes []change) {
 		case it.denied():
 			e.unsent[p] = contract.UnsentFile{Path: p, Bytes: it.st.Size, Held: true}
 		case it.unstable, underAny(p, out.torn) && !e.recs[p].has(it):
-			e.unsent[p] = contract.UnsentFile{Path: p, Bytes: it.st.Size, Moving: true, Database: e.ofDB(p)}
+			e.unsent[p] = contract.UnsentFile{Path: p, Bytes: it.st.Size, Moving: true, Database: e.ofDB(p), Unfinished: it.killed, Router: e.dbThere(p)}
 		}
 	}
 	for p, it := range out.big {
@@ -64,7 +64,7 @@ func (e *engine) movedOn(c change) {
 		delete(e.unsent, c.path)
 		return
 	}
-	e.unsent[c.path] = contract.UnsentFile{Path: c.path, Bytes: st.Size, Moving: true, Database: e.ofDB(c.path)}
+	e.unsent[c.path] = contract.UnsentFile{Path: c.path, Bytes: st.Size, Moving: true, Database: e.ofDB(c.path), Router: e.dbThere(c.path)}
 }
 
 // sent is a version that the router has now.
@@ -83,6 +83,7 @@ func (s *Syncer) Unsent(ns string) ([]contract.UnsentFile, bool) {
 	e.mu.Lock()
 	files, whole := slices.Collect(maps.Values(e.unsent)), e.st.whole
 	e.mu.Unlock()
+	files = e.shownFiles(files)
 	if d := s.deps.Data; d != nil {
 		files = slices.DeleteFunc(files, func(f contract.UnsentFile) bool {
 			_, big := d.Has(ns, f.Path) // the router has heard of it since

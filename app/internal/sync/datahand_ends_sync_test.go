@@ -403,6 +403,10 @@ func TestHandOrders(t *testing.T) {
 			}
 		})
 	}
+	// Orders that went wrong once: a look took a file that was let go of for a new one, and a look from before that brought a deleted file back.
+	for _, at := range []uint64{2319790824892822875, 700200219} {
+		t.Run(fmt.Sprint("once wrong, seed ", at), func(t *testing.T) { t.Parallel(); hearsInPieces(t, at) })
+	}
 }
 
 func hearsInPieces(t *testing.T, seed uint64) {

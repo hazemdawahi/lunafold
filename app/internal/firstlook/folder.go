@@ -154,13 +154,15 @@ type finder struct {
 	mine   *project // the repository you are in, when it may be linked
 	spaces []string // the folders whose programs are not the person's
 
-	// Only find changes these.
+	// Only find and Projects change these.
 	used   []project          // where the person used an agent, the newest first
 	places map[string]project // all projects that were seen, by their place
+	tucked []project          // the repositories in hidden folders right below one that was walked: they go up, and count nowhere else
+	loose  map[string]bool    // the folders outside of a repository with a file in them
 }
 
 func newFinder(o Options) *finder {
-	f := &finder{o: o, home: filepath.Clean(o.Home), uid: uint32(os.Getuid()), open: os.Open, places: map[string]project{}}
+	f := &finder{o: o, home: filepath.Clean(o.Home), uid: uint32(os.Getuid()), open: os.Open, places: map[string]project{}, loose: map[string]bool{}}
 	f.realHome = real(f.home)
 	f.above = append(up(f.home), up(f.realHome)...)
 	temporary := []string{o.env("TMPDIR"), "/tmp", "/var/tmp", "/var/folders"}
@@ -284,7 +286,7 @@ func (f *finder) find(ctx context.Context) contract.FirstLook {
 		f.walk(ctx, append(append(f.offered(out), usual...), asked, fresh))
 		best, most := "", 0
 		for _, dir := range usual {
-			if n := f.projects(dir, true); n > most {
+			if n := f.repositories(dir); n > most {
 				best, most = dir, n
 			}
 		}
@@ -294,7 +296,9 @@ func (f *finder) find(ctx context.Context) contract.FirstLook {
 	}
 	for i, dir := range f.offered(out) {
 		l := &out.Folders[i]
-		l.Projects = f.projects(dir, false)
+		if l.Projects = len(f.units(dir)); f.places[dir].repo {
+			l.Projects++
+		}
 		if n := slices.IndexFunc(f.used, func(p project) bool { return within(p.root, dir) }); n >= 0 {
 			l.LastProject = &f.used[n].root
 		}
@@ -386,15 +390,49 @@ func (f *finder) fresh() string {
 	}
 }
 
-// projects counts the projects that were seen in the folder dir, with dir itself when it is a repository.
-func (f *finder) projects(dir string, onlyRepos bool) int {
+// repositories counts those that were seen in the folder dir, with dir itself when it is one.
+func (f *finder) repositories(dir string) int {
 	roots := map[string]bool{}
 	for place, p := range f.places {
-		if within(place, dir) && (p.repo || !onlyRepos && place != dir) {
+		if within(place, dir) && p.repo {
 			roots[p.root] = true
 		}
 	}
 	return len(roots)
+}
+
+// units are what syncs as one in the folder dir, each with the time of the newest session in it, 0 for none: the repositories
+// that were seen, a worktree with its own, and the folders directly below dir with a file or a session outside of one.
+func (f *finder) units(dir string, more ...project) map[string]int64 {
+	found, used := map[string]int64{}, map[string]int64{}
+	for _, p := range f.used {
+		used[p.root] = p.used
+	}
+	add := func(p project) {
+		at := p.root
+		switch {
+		case p.place == dir || !within(p.place, dir):
+			return
+		case !p.repo:
+			name, _, _ := strings.Cut(strings.TrimPrefix(p.place[len(dir):], separator), separator)
+			at = filepath.Join(dir, name)
+		case !within(at, dir): // a worktree whose repository lies elsewhere
+			at = p.place
+		}
+		if at != dir {
+			found[at] = max(found[at], used[p.root])
+		}
+	}
+	for _, p := range f.places {
+		add(p)
+	}
+	for _, p := range more {
+		add(p)
+	}
+	for p := range f.loose {
+		add(project{root: p, place: p})
+	}
+	return found
 }
 
 func (f *finder) saw(p project) {
@@ -405,25 +443,31 @@ func (f *finder) saw(p project) {
 	}
 }
 
-// folder is one that the walk goes to, on the disk that it must be on; 0 is any.
+// folder is one that the walk goes to, on the disk that it must be on; 0 is any, which only those have where it begins.
 type folder struct {
-	path string
-	disk uint64
+	path   string
+	disk   uint64
+	tucked bool // in a hidden folder
 }
 
-// walk looks for repositories in dirs, the nearest ones first. It goes into no repository, hidden folder or node_modules, and
-// not to another disk.
+// walk looks for repositories in dirs, the nearest ones first, and for files outside of them. It goes into no repository or
+// node_modules and not to another disk. Of the hidden folders it goes into those right below dirs, after all others.
 func (f *finder) walk(ctx context.Context, dirs []string) {
 	type seen struct {
-		repo *project
-		in   []folder
+		folder
+		repo  *project
+		loose bool
+		in    []folder
 	}
-	var todo []folder
+	var todo, last []folder
 	for _, dir := range dirs {
 		todo = append(todo, folder{path: dir})
 	}
 	been := map[string]bool{}
-	for len(todo) > 0 {
+	for len(todo)+len(last) > 0 {
+		if len(todo) == 0 {
+			todo, last = last, nil
+		}
 		todo = slices.DeleteFunc(todo, func(d folder) bool {
 			again := been[d.path]
 			been[d.path] = true
@@ -431,6 +475,7 @@ func (f *finder) walk(ctx context.Context, dirs []string) {
 		})
 		var next []folder
 		all := each(ctx, todo, func(d folder) (s seen) {
+			s.folder = d
 			info, entries := f.list(d.path)
 			if info == nil || d.disk != 0 && d.disk != disk(d.path, info) {
 				return s
@@ -443,22 +488,42 @@ func (f *finder) walk(ctx context.Context, dirs []string) {
 			}
 			here := disk(d.path, info)
 			for _, e := range entries {
-				if e.IsDir() && !strings.HasPrefix(e.Name(), ".") && e.Name() != "node_modules" {
-					s.in = append(s.in, folder{filepath.Join(d.path, e.Name()), here})
+				hidden := strings.HasPrefix(e.Name(), ".")
+				switch {
+				case !e.IsDir():
+					s.loose = s.loose || !litter(e.Name())
+				case e.Name() != "node_modules" && (!hidden || d.disk == 0):
+					s.in = append(s.in, folder{filepath.Join(d.path, e.Name()), here, d.tucked || hidden})
 				}
 			}
 			return s
 		}, func(s seen) {
-			if s.repo != nil {
+			switch {
+			case s.repo != nil && s.tucked:
+				f.tucked = append(f.tucked, *s.repo)
+			case s.repo != nil:
 				f.saw(*s.repo)
+			case s.loose:
+				f.loose[s.path] = true
 			}
-			next = append(next, s.in...)
+			for _, d := range s.in {
+				if d.tucked && !s.tucked {
+					last = append(last, d)
+				} else {
+					next = append(next, d)
+				}
+			}
 		})
 		if !all {
 			return
 		}
 		todo = next
 	}
+}
+
+// litter reports whether a system leaves a file of this name behind by itself.
+func litter(name string) bool {
+	return name == ".DS_Store" || name == "Thumbs.db" || name == "desktop.ini" || strings.HasPrefix(name, "._")
 }
 
 // list opens the folder dir; info is nil when that does not work.

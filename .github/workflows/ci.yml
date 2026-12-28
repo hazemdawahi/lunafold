@@ -83,14 +83,14 @@ jobs:
   app-macos:
     name: app (macos, ${{ matrix.part }})
     # GitHub's Apple silicon machines can have a queue of hours; the Intel ones run the same tests. They are slow, so the
-    # race detector runs on Linux only, and four of them share the work: the file sync and big files in two halves, what
+    # race detector runs on Linux only, and five of them share the work: the file sync and big files in three parts, what
     # works with git and gets projects ready, and the rest.
     runs-on: macos-26-intel
     timeout-minutes: 60 # more than Go's own limit for a package after the longest one, so that a test that hangs is named
     strategy:
       fail-fast: false
       matrix:
-        part: [files-1, files-2, projects, rest]
+        part: [files-1, files-2, files-3, projects, rest]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -307,7 +307,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # `rest` is everything that no other part names, so a new test file runs without a change here.
+        # `rest` is everything that no other part names, so a new test file runs without a change here. The two parts of
+        # `keep here` share one file: the second takes every test that the first does not name.
         include:
           - part: terminal
             tests: test/tui-return.test.ts test/two-computers.test.ts
@@ -326,9 +327,13 @@ jobs:
             tests: test/run-there.test.ts -t '(two commands at once|on a computer)'
           - part: jobs 2
             tests: test/run-there.test.ts -t '^(?!.*(two commands at once|on a computer))'
+          - part: keep here 1
+            tests: test/keep-here.test.ts -t 'synced again'
+          - part: keep here 2
+            tests: test/keep-here.test.ts -t '^(?!.*synced again)'
           - part: rest
             tests: >-
-              --exclude test/tui-return.test.ts --exclude test/two-computers.test.ts
+              --exclude test/keep-here.test.ts --exclude test/tui-return.test.ts --exclude test/two-computers.test.ts
               --exclude test/big-files.test.ts --exclude test/big-files-room.test.ts --exclude test/big-files-stop.test.ts
               --exclude test/join.test.ts --exclude test/new-computer.test.ts
               --exclude test/new-computer-ready.test.ts --exclude test/new-computer-values.test.ts
@@ -390,7 +395,8 @@ jobs:
       fail-fast: false
       matrix:
         # The two network parts share one file: the second takes every test that the first does not name. So do the two
-        # server parts. `rest` is every file that no other part names, so a new test or file runs without a change here.
+        # server parts and the two of `keep here`. `rest` is every file that no other part names, so a new test or file
+        # runs without a change here.
         include:
           - part: network 1
             tests: chaos/network.test.ts -t '(setup. the phone|N1:|N3:|N4:|N7:|N11:)'
@@ -412,9 +418,13 @@ jobs:
             tests: chaos/server-power.test.ts -t '^(?!.*goes in the step)'
           - part: big files
             tests: chaos/big-files.test.ts
+          - part: keep here 1
+            tests: chaos/keep-here.test.ts -t 'place ([1-9]|10):'
+          - part: keep here 2
+            tests: chaos/keep-here.test.ts -t '^(?!.*place ([1-9]|10):)'
           - part: rest
             tests: >-
-              --exclude chaos/big-files.test.ts
+              --exclude chaos/big-files.test.ts --exclude chaos/keep-here.test.ts
               --exclude chaos/network.test.ts --exclude chaos/power.test.ts --exclude chaos/terminal.test.ts
               --exclude chaos/sessions.test.ts --exclude chaos/sign-in.test.ts --exclude chaos/modes.test.ts
               --exclude chaos/cut-reply.test.ts --exclude chaos/old-terminal.test.ts --exclude chaos/last-flush.test.ts

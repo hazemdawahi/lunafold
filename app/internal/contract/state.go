@@ -439,6 +439,8 @@ type Lock struct {
 	ExpiresAt     int64      `json:"expiresAt"`
 	LockNull      bool       `json:"lockNull"`
 	BaseEtag      *string    `json:"baseEtag"`
+	// Kept: the router made it for a folder that is kept on one computer; no list has it and no token opens it (§11.3).
+	Kept bool `json:"kept,omitempty"`
 }
 
 // GuardReason (state.json GuardReason).

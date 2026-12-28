@@ -117,9 +117,24 @@ type UnsentFile struct {
 	Held bool
 	// Database: it is a SQLite database that a program has open, or that waits for its -wal, or it is that -wal (state.md §8.3).
 	// It goes up by itself when the program closes it, which can be days from now. With Held it is the folder of a database
-	// server, which stays here.
+	// server, which stays here. No start and no end of a command waits for one (jobs.md §13.4, §13.9).
 	Database bool
+	// Unfinished: of such a database, no program has it open, but one was killed in the middle of a change to it. It goes up after the
+	// next program that opens it has put that right.
+	Unfinished bool
+	// Router is which version of that database the router has.
+	Router DatabaseVersion
 }
+
+// DatabaseVersion is what the others have of a SQLite database that a program on this device has open. "": none of it.
+type DatabaseVersion string
+
+const (
+	// DatabaseOlder: the one from before what changed here.
+	DatabaseOlder DatabaseVersion = "older"
+	// DatabaseOther: another device made one meanwhile, which waits here for the program.
+	DatabaseOther DatabaseVersion = "other"
+)
 
 // LostLease is a session lease that this device lost while a turn ran under it (state.md §8.2).
 type LostLease struct {
@@ -220,6 +235,22 @@ type Syncer interface {
 	// answers, with warning lease_lost_edits {spaceId, cwd, paths}; everything later is ordinary (inside
 	// .git the §12.3 rules apply instead). It never blocks.
 	SettleLoss(sessionID string, epoch int64, kept bool)
+
+	// The five of a folder that is kept on one computer (keep-here.md §4, §7). The rule itself is the space's Kept.
+
+	// Keep takes the rule for path, which the entry in Kept has by now: with KeepStopping nothing of it goes up from here on,
+	// with KeepKept nothing comes either. It returns once no commit with a name of it is on its way any more.
+	Keep(ctx context.Context, ns, path string, phase KeepState) error
+	// Settle ends the doubt about a commit whose answer was lost and pulls ns to the router's head; seq is that position.
+	Settle(ctx context.Context, ns string) (seq int64, err error)
+	// AtRouter says whether the router has a file at or below path, by what this device has seen of the feed.
+	AtRouter(ns, path string) bool
+	// Coming says whether something at or below path is still on its way here. What this disk cannot hold and a big file that
+	// the router has only the record of do not count.
+	Coming(ns, path string) bool
+	// Lift takes the rule away: it compares the router's index at the places of l with the records, calls l.Drop and lets the
+	// folder sync. Only what somebody deleted at the router leaves this disk.
+	Lift(ctx context.Context, ns string, l Lift) error
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -284,6 +315,13 @@ type AgentStateSync interface {
 	// Warnings are the current agent-state warnings (session_large, conflict_branch, …) for
 	// device.status warnings.
 	Warnings() []Warning
+	// InFolder pulls the agent namespace to the router's head and says what it has of a folder of a space: known is a
+	// conversation that worked in it, its memory or its entry in the stored settings; coming is one of them that is still on
+	// its way here (keep-here.md §4). What the agent of this device no longer keeps is not coming.
+	InFolder(ctx context.Context, spaceID, path string) (known, coming bool, err error)
+	// Opens is called before a folder syncs again, while it is still kept: the records of its memory files that are not on this
+	// disk are forgotten, so that a file that went meanwhile comes again and is no delete (keep-here.md §7).
+	Opens(ctx context.Context, spaceID, folder string) error
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -342,6 +380,10 @@ type LocalSession struct {
 	UpdatedAt      int64
 	Title          string
 	StateBytes     int64
+	// WorkedIn are the folders that lines of the transcript name, its subagents' too, as they stand there, each with the time
+	// of its newest line (keep-here.md §2). Nil: the agent's record names one folder, and that is CwdAbs. Nil too in ListLocal of
+	// an agent that is an agentstate.WorkLister: only ListWorked and LocalSession read a session to its end.
+	WorkedIn map[string]int64
 }
 
 // SessionFiles are a session's device paths, found by scanning (never by computing enc).

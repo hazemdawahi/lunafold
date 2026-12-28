@@ -139,7 +139,7 @@ func TestAServerWithoutSessionsHasNothingOfAnAgent(t *testing.T) {
 			for _, h := range p.router.Hellos() {
 				if h.Agents == nil || len(h.Agents) > 0 || slices.ContainsFunc(keys(h.Heads), namesAnAgent) ||
 					!slices.Equal(h.Capabilities, []contract.Capability{contract.CapabilitySetupSync, contract.CapabilityPower, contract.CapabilityPorts, contract.CapabilityData, contract.CapabilityJobs,
-						contract.CapabilityJobStart}) {
+						contract.CapabilityKeepHere, contract.CapabilityJobStart}) {
 					t.Fatalf("hello %+v", h)
 				}
 			}

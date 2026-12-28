@@ -87,7 +87,14 @@ func (s *Sync) commitStored(ctx context.Context, puts []put, epochs map[string]i
 			return nil
 		}
 		var res contract.CommitResult
+		var paths []string
+		for _, p := range batch {
+			paths = append(paths, p.change.Path)
+		}
 		for try := 1; ; try++ {
+			if err := s.maySend(ctx, paths...); err != nil {
+				return err // asked here, after the lines were read: over all of what goes now
+			}
 			check := batch
 			if stored && try == 1 {
 				check = slices.DeleteFunc(slices.Clone(batch), func(p put) bool {

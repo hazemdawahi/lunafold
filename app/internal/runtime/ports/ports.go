@@ -324,8 +324,8 @@ func (w *Watcher) listLocked(spaces []contract.LocalSpace) []contract.ListeningP
 
 var programName = regexp.MustCompile(`^[A-Za-z0-9._+-]{1,32}$`)
 
-// folder finds dir in the spaces of this machine: the one with the longest root, and the path in it. Nil outside of them,
-// and for a path that no file of ours can have.
+// folder finds dir in the spaces of this machine: the one with the longest root, and the path in it. Nil outside of them, in a
+// project that is kept on one computer, and for a path that no file of ours can have.
 func folder(dir string, spaces []contract.LocalSpace) (spaceID, cwd *string) {
 	longest := 0
 	for _, s := range spaces {
@@ -337,7 +337,7 @@ func folder(dir string, spaces []contract.LocalSpace) (spaceID, cwd *string) {
 		longest = len(root)
 		rel = norm.NFC.String(strings.TrimSuffix(rel, "/"))
 		spaceID, cwd = nil, nil
-		if rel == "" || validPath(rel) {
+		if rel == "" || validPath(rel) && !s.Outside(rel) {
 			spaceID, cwd = &s.SpaceID, &rel
 		}
 	}

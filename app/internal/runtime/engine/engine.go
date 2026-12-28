@@ -135,6 +135,8 @@ type Deps struct {
 	YesUnknown func(mode string) bool
 	// Hints is the gate of a machine without work; nil: every hint leads to a pull at once.
 	Hints Hints
+	// KeptHere is how many folders this computer keeps that the router has no row of (keep-here.md §5); nil: it keeps none.
+	KeptHere func() *int
 	// Hardware is what this device is made of, nil until it is read; DiskFree is what is free on the linked folder's disk, nil
 	// when nobody knows, and can take diskReadTimeoutMs. nil: device.status says neither (tests).
 	Hardware func() *contract.Hardware

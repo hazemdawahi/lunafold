@@ -45,6 +45,24 @@ type fakeBackend struct {
 	pausedTo  time.Time
 	look      []LookItem
 	nots      []string // ids
+	asked     []string // of projects
+}
+
+func (b *fakeBackend) Projects(context.Context) contract.LocalProjects {
+	return contract.LocalProjects{Projects: []contract.LocalProject{{SpaceID: "spc_1", Path: "shop/site", Name: "site", Place: contract.PlaceHere}}}
+}
+
+func (b *fakeBackend) KeepProject(_ context.Context, r contract.LocalProjectRequest) (contract.KeepAnswer, error) {
+	if r.Path != "shop/site" {
+		return contract.KeepAnswer{}, contract.NewError(contract.CodeNotFound, "no such project")
+	}
+	b.asked = append(b.asked, "keep "+r.SpaceID+" "+r.Path)
+	return contract.KeepAnswer{State: contract.KeepRefused, Reason: contract.KeepReasonSession, DeviceName: "gpu-box"}, nil
+}
+
+func (b *fakeBackend) SyncAgain(_ context.Context, r contract.LocalProjectRequest) error {
+	b.asked = append(b.asked, "sync "+r.SpaceID+" "+r.Path)
+	return contract.NewError(contract.CodeUnavailable, "Your hub does not answer. Try again.")
 }
 
 func (b *fakeBackend) Status(context.Context) contract.DaemonStatus {
@@ -569,7 +587,7 @@ func TestRoutes(t *testing.T) {
 		res.Applied["spc_A"] != 14 || !res.Data || res.Pending == nil || res.Pending.Files[0].Path != "app & co/a" {
 		t.Fatalf("flush of a folder: %+v %v", res, err)
 	}
-	for _, r := range []contract.FlushRequest{{Folder: &folder}, {Namespace: &ns, Data: true}} {
+	for _, r := range []contract.FlushRequest{{Folder: &folder}, {Namespace: &ns, Data: true}, {Namespace: &ns, For: "dev_01m2h6rpe8nq3q1hhw4qwhkr9d"}} {
 		if _, err := e.client.FlushFolder(ctx, r); !contract.IsCode(err, contract.CodeBadRequest) {
 			t.Fatalf("a flush that does not fit together: %+v %v", r, err)
 		}

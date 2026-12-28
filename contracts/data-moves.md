@@ -101,7 +101,11 @@ file itself last changed, by the device's own clock (data.md §2.4). It decides 
 | `last` | `true` | no | nothing comes after this page |
 
 A device holds a version when it is in place there. What it has not said yet, what is deleted, and what is on its way do
-not count. The first message has no page. The router compares it with its own list of that device's copies. When both
+not count. Nothing in a folder that is kept on one computer counts either, on the device and on the router's side: no `data.say`
+names it, and the router leaves the records below a closed folder as they are, with their holders, plans no transfer for
+them and sends no `data.changed` about them (keep-here.md §5). What a device says of such a path all the same, a delete that
+waited for the owner's yes, and an order to forget a copy there get the error `locked`; `POST /v1/data/bring` for one is `404
+not_found`. The first message has no page. The router compares it with its own list of that device's copies. When both
 are the same, the answer is `{more: false}`, which is nearly always so. Else, and when one of them is a copy that the
 router wants to hear again, `{more: true}`, and the device sends every page.
 
@@ -729,6 +733,10 @@ deleted itself.
   changed after `since` of its row in `data_start`, that are in no input folder, and that the caller has not. Its conflict
   copies count. `404 not_found` when `on` has no row for the project, also when its folder had the name `cwd` before and has
   another one now: nothing is known.
+- **A database that is open where the start was asked for** (D-1170): the start names it (jobs.md §13.2), and the router keeps
+  that with its record until the next version is said, or that computer asks for a start in the project without naming it.
+  Without `on` it is counted only while its older version moves or has its turn before it. It is not when the last try
+  failed or something keeps it (`why`): on a disk without clones the bytes of that version are gone once the program writes.
 - **A computer with `noReach`** (§3.4) that asks for a start on a server does not count as one that has a file: a file that
   only such computers have holds no start up and ends none, since nobody could open a way for it.
 - **With `on`, the caller itself:** the same for each computer in `by` of its own rows, and the answer is that of the one
@@ -847,7 +855,14 @@ The files sync has the same rule for such a folder that it would carry itself, w
 - A `<name>-wal`, `<name>-journal` or `<name>-shm` beside a file `<name>` is a part of it (`contract.DatabasePart`). It is never
   said and never placed. Without `<name>` beside it, it is a file like any other.
 - While the first or the second is there and not empty, changes of the database are in it that the file lacks. The database
-  waits, and the device names it (`database_open`), until a program opens and closes it once.
-- A version is placed over a database only when no program has it open and nothing is in those two files: else `423 locked`. Empty
+  waits, and the device names it (`database_open`), until a program opens and closes it once. When no program has it open, the
+  one that made those changes was killed, and a start and an end say so (jobs.md §13.9).
+- One that a program has open for writing waits and is named in the same way with nothing beside it (D-1170): in SQLite's
+  default mode it looks so while nobody writes. It is known by the 16 bytes that each such database begins with. It holds back
+  no other file of its pack. That program closes it without a change on the disk, so the device looks again after
+  `dataSettleMs`. A Windows PC cannot tell who has a file open (data.md §5.7), so there it goes once it is settled.
+- A version is placed over a database only when no program has it open and nothing is in those two files: else `423 locked`. That
+  holds also for the first version that comes, and with nothing beside the database (D-1170). When the program has closed it and
+  it had changed, the version that comes gets the name and the own one becomes the conflict copy, as for every big file. Empty
   ones and `-shm` go with the old version. Where the database is gone and one with changes was left, that one gets the name of
   a conflict copy, since the next program would read it into the new database.

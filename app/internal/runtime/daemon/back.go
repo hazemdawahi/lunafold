@@ -269,7 +269,7 @@ func (b *comeback) facts(ctx context.Context, now time.Time, before restore.View
 	if !ok || !ok2 || n.WS.State() != contract.ConnReady {
 		return f, false
 	}
-	projects, listed := files.RestoreProjects()
+	projects, listed := b.d.syncs(files)
 	back := agent.Restore()
 	b.ask(ctx, now, before.State)
 	devices := b.heard.devices

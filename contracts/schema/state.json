@@ -389,9 +389,11 @@
         "createdAt": { "$ref": "common.json#/$defs/TimestampMs" },
         "expiresAt": { "$ref": "common.json#/$defs/TimestampMs" },
         "lockNull": { "type": "boolean" },
-        "baseEtag": { "anyOf": [ { "$ref": "common.json#/$defs/Etag" }, { "type": "null" } ] }
+        "baseEtag": { "anyOf": [ { "$ref": "common.json#/$defs/Etag" }, { "type": "null" } ] },
+        "kept": { "const": true, "description": "made by the router for a folder that is kept on one computer: in no list of locks, and no token opens it (state.md §11.3)" }
       },
       "allOf": [
+        { "if": { "required": ["kept"] }, "then": { "properties": { "token": { "type": "null" }, "depth": { "const": "infinity" }, "scope": { "const": "exclusive" }, "kind": { "const": "advisory" }, "reason": { "const": "user" }, "informational": { "const": false }, "lockNull": { "const": false }, "path": { "$ref": "common.json#/$defs/RelPath" } } } },
         { "if": { "properties": { "reason": { "const": "editing" } }, "required": ["reason"] }, "then": { "properties": { "informational": { "const": true } } } },
         { "if": { "properties": { "kind": { "const": "webdav" } }, "required": ["kind"] }, "then": { "properties": { "reason": { "const": "webdav" }, "informational": { "const": false } } } },
         { "if": { "properties": { "lockNull": { "const": true } }, "required": ["lockNull"] }, "then": { "properties": { "baseEtag": { "type": "null" } } } }

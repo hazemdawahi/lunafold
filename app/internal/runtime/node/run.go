@@ -30,7 +30,11 @@ func (n *Node) Run(ctx context.Context) error {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	var wg sync.WaitGroup
-	for _, run := range []func(context.Context){n.Leases.Run, n.Events.Run, n.Engine.Run} {
+	runs := []func(context.Context){n.Leases.Run, n.Events.Run, n.Engine.Run}
+	if n.keeps != nil {
+		runs = append(runs, n.keeps.run)
+	}
+	for _, run := range runs {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
@@ -212,6 +216,9 @@ func (n *Node) onWelcome(ctx context.Context, w contract.DeviceWelcomeMsg) {
 	n.clock = &clock
 	n.mu.Unlock()
 	n.applyOwner(w.DeploymentID, w.Owner)
+	if n.keeps != nil && w.Kept != nil { // before anything goes out on this connection
+		n.keeps.hear(ctx, *w.Kept)
+	}
 	if n.cfg.Data != nil {
 		n.cfg.Data.Welcome(w)
 	}

@@ -1,0 +1,8 @@
+{
+  "seq": 4182,
+  "refused": {
+    "path": "shop/dev.db",
+    "rule": "in_use",
+    "database": true
+  }
+}

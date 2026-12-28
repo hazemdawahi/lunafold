@@ -48,15 +48,16 @@ type SetupRule struct {
 
 // SetupRuleFor is the rule of the config path lp. spaces are the ids of this computer's spaces: a project outside them
 // is none of this computer's. The Spec wants tokenized files (state.md §15).
-func SetupRuleFor(lp string, spaces []string) SetupRule { return setupRule(lp, spaces, nil) }
+func SetupRuleFor(lp string, spaces []string) SetupRule {
+	return setupRule(lp, newSetupFile(lp, spaces))
+}
 
-// setupRule is SetupRuleFor where own knows the values of this computer's .env files: a text with one stays here.
-func setupRule(lp string, spaces []string, own func(string) bool) SetupRule {
+// setupRule is SetupRuleFor with f for the file, nil when it is none of the JSON files.
+func setupRule(lp string, f *setupFile) SetupRule {
 	if lp == setupMemory {
 		return SetupRule{Merge: &setupmerge.Spec{Text: true}}
 	}
-	if f := newSetupFile(lp, spaces); f != nil {
-		f.own = own
+	if f != nil {
 		return SetupRule{Merge: &setupmerge.Spec{Sets: f.sets, Units: f.units, Routine: f.routine, Keeps: f.keeps,
 			Own: func(p []string, v any) bool { return f.stays(p, v) != nil }, Secret: f.secret}}
 	}
@@ -64,8 +65,8 @@ func setupRule(lp string, spaces []string, own func(string) bool) SetupRule {
 }
 
 // SetupMerge implements agentstate.SetupMerger.
-func (a *Adapter) SetupMerge(lp string, spaces []string, own func(string) bool) *setupmerge.Spec {
-	return setupRule(lp, spaces, own).Merge
+func (a *Adapter) SetupMerge(lp string, spaces []contract.LocalSpace, own func(string) bool) *setupmerge.Spec {
+	return setupRule(lp, a.ownSetupFile(lp, spaces, own)).Merge
 }
 
 // SetupPlugin implements agentstate.SetupMerger.
@@ -103,7 +104,8 @@ func (a *Adapter) SetupHeld(lp string) bool {
 }
 
 // CleanSetup implements agentstate.SetupMerger. The Spec keeps every key on its computer already: for this computer's own
-// form it is the second look, and in a stored one an older version may have left something.
+// form it is the second look, and in a stored one an older version may have left something. What the hub has of a kept folder
+// stays in it.
 func (a *Adapter) CleanSetup(lp string, form []byte, spaces []string) ([]byte, error) {
 	if len(bytes.TrimSpace(form)) == 0 || newSetupFile(lp, nil) == nil {
 		return form, nil
@@ -124,8 +126,10 @@ func (a *Adapter) CleanSetup(lp string, form []byte, spaces []string) ([]byte, e
 			}
 		}
 		clean, _, err = SanitizeClaudeJSON(form, roots)
+	} else if lp == setupSettings {
+		clean, _, err = SanitizeSettings(form)
 	} else {
-		clean, _, err = a.Sanitize(lp, form)
+		clean, err = sanitizePlugins(lp, form, nil)
 	}
 	if err != nil {
 		return nil, err
@@ -213,12 +217,11 @@ func SetupStays(lp string, file []byte, spaces []string) ([]Stay, error) {
 }
 
 // SetupKeys implements agentstate.SetupMerger.
-func (a *Adapter) SetupKeys(lp string, file []byte, spaces []string, own func(string) bool) ([]byte, []contract.Redaction, error) {
+func (a *Adapter) SetupKeys(lp string, file []byte, spaces []contract.LocalSpace, own func(string) bool) ([]byte, []contract.Redaction, error) {
 	if lp != setupSettings && lp != setupClaudeJSON {
 		return file, nil, nil
 	}
-	f := newSetupFile(lp, spaces)
-	f.own = own
+	f := a.ownSetupFile(lp, spaces, own)
 	r := &redactor{file: path.Base(lp)}
 	found := false
 	err := f.eachStay(file, func(p []string, ptr string, _ any, c *cause) {
@@ -299,12 +302,15 @@ func (f *setupFile) eachStay(file []byte, each func(p []string, ptr string, v an
 }
 
 // SetupFileStays reports why nothing is written over the file at lp on this computer, or nil. dp is its path here. A
-// linked file or tree is this computer's own and is not sent either. A marketplace folder with a .git of its own is a
-// clone that Claude keeps up to date: its files are sent (Sent).
+// linked file or tree is this computer's own and is not sent either, and so is a plugin of a kept folder. A marketplace
+// folder with a .git of its own is a clone that Claude keeps up to date: its files are sent (Sent).
 func (a *Adapter) SetupFileStays(lp, dp string) *Stay {
 	rel, ok := strings.CutPrefix(lp, "config/")
 	if !ok {
 		return nil
+	}
+	if a.keptPluginFile(lp) {
+		return &Stay{}
 	}
 	if lp == setupMemory || newSetupFile(lp, nil) != nil {
 		if isLink(dp) {
@@ -340,6 +346,29 @@ type setupFile struct {
 	sets   map[string]func(any) string
 	units  map[string]func(mine, theirs any) bool
 	own    func(string) bool // a text has a value of this computer's .env files in it; nil: none is known
+	// kept: the project, the plugin or the marketplace of this key is kept on one computer; nil: none is.
+	kept func(key string) bool
+}
+
+// ownSetupFile is newSetupFile with what only this computer knows: the values of its .env files, and its kept folders.
+func (a *Adapter) ownSetupFile(lp string, spaces []contract.LocalSpace, own func(string) bool) *setupFile {
+	ids, looks := make([]string, len(spaces)), map[string]func(string, bool) contract.KeepState{}
+	for i, sp := range spaces {
+		ids[i] = sp.SpaceID
+		looks[contract.PathTokenSpace(sp.SpaceID)] = sp.Look()
+	}
+	f := newSetupFile(lp, ids)
+	if f != nil {
+		f.own, f.kept = own, func(key string) bool {
+			tok, rel, _ := strings.Cut(key, "/")
+			look := looks[tok]
+			return look != nil && look(rel, true) != contract.KeepNone
+		}
+	}
+	if f != nil && lp != setupClaudeJSON {
+		f.kept, _ = a.keptPlugins(spaces)
+	}
+	return f
 }
 
 func (f *setupFile) owns(s string) bool { return f.own != nil && f.own(s) }
@@ -470,11 +499,14 @@ func (f *setupFile) stays(p []string, v any) *cause {
 		// what §14.2 lets through
 		switch {
 		case len(p) == 1 && (last != "mcpServers" && last != "projects" || !isObj),
-			len(p) == 2 && p[0] == "projects" && (!isObj || !f.inSpace(last)),
+			len(p) == 2 && p[0] == "projects" && (!isObj || !f.inSpace(last) || f.kept != nil && f.kept(last)),
 			len(p) == 3 && p[0] == "projects" && !slices.Contains(projectKeys, last),
 			v == false && f.routine(p):
 			return silent
 		}
+	}
+	if f.kept != nil && f.namesPlugin(p) && f.kept(last) {
+		return silent
 	}
 	if f.lp == setupSettings && len(p) == 1 && slices.Contains(droppedSettingsKeys, last) {
 		return getsKeys
@@ -530,6 +562,17 @@ func (f *setupFile) stays(p []string, v any) *cause {
 		c.scan(f, "", v)
 	}
 	return c.first()
+}
+
+// namesPlugin: the key at p is the name of a plugin or of a marketplace.
+func (f *setupFile) namesPlugin(p []string) bool {
+	switch f.lp {
+	case setupMarketplaces:
+		return len(p) == 1
+	case setupPlugins:
+		return len(p) == 2 && p[0] == "plugins"
+	}
+	return f.lp == setupSettings && len(p) == 2 && slices.Contains(settingsPlugins, p[0])
 }
 
 // secret: v stays here for a key or for a value of a .env file (setupmerge.Spec.Secret).

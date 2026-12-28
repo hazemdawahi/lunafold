@@ -1,0 +1,7 @@
+{
+  "state": "refused",
+  "reason": "session",
+  "deviceName": "gpu-box",
+  "hubCopy": true,
+  "others": true
+}

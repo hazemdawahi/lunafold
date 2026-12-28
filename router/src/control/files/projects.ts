@@ -520,8 +520,8 @@ export class ProjectList {
     return [...this.unread.values()];
   }
 
-  /** What `GET /v1/projects` and `projects.changed` carry, ordered by root. */
-  view(spaceName: string): Project[] {
+  /** What `GET /v1/projects` and `projects.changed` carry, ordered by root. `closed`: kept on one computer (state.md §17.5). */
+  view(spaceName: string, closed: (path: string) => boolean = () => false): Project[] {
     const last = new Map<ProjectRec, number>();
     const live = new Set<ProjectRec>();
     for (const h of this.sessions()) {
@@ -531,6 +531,7 @@ export class ProjectList {
     }
     const shown = new Map<string, ProjectRec>();
     for (const [key, p] of this.byRoot) {
+      if (closed(p.root)) continue;
       if (p.gone === undefined ? p.kind !== "folder" || this.repositoryAbove(p.root) === undefined : live.has(p)) shown.set(key, p);
     }
     const ids = new Set([...shown.values()].map((p) => p.id));
@@ -573,6 +574,7 @@ export class Projects {
     private readonly warnings: Warnings,
     private readonly sessions: () => SessionRec[],
     private readonly sessionsOn = true,
+    private readonly closed: (ns: string, path: string) => boolean = () => false,
   ) {}
 
   reset(): void {
@@ -757,8 +759,13 @@ export class Projects {
     this.changed.add(ns);
   }
 
+  /** A folder of the space is kept on one computer from now on, or no more. */
+  shownAnew(ns: string): void {
+    this.changed.add(ns);
+  }
+
   view(ns: string, at: number): Project[] {
-    return this.list(ns, at).view(this.files.nsRow(ns)?.name ?? ns);
+    return this.list(ns, at).view(this.files.nsRow(ns)?.name ?? ns, (path) => this.closed(ns, path));
   }
 
   /** What viewers are sent; null while the list is not to be had, which costs them nothing else. */

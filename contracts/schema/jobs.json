@@ -177,14 +177,27 @@
         "notes": { "type": "array", "minItems": 1, "maxItems": 4, "uniqueItems": true, "items": { "$ref": "#/$defs/JobNote" } },
         "notStarted": { "$ref": "#/$defs/JobNotStarted", "description": "it ended without a command" },
         "from": { "$ref": "#/$defs/JobFrom" },
-        "endSeq": { "$ref": "common.json#/$defs/Seq", "description": "the device's last commit of this space after the end, once every result was told to the router" }
+        "endSeq": { "$ref": "common.json#/$defs/Seq", "description": "the device's last commit of this space after the end, once every result was told to the router" },
+        "databases": { "$ref": "#/$defs/JobDatabases" }
       },
-      "dependentRequired": { "done": ["total"], "total": ["done"], "tests": ["total"], "canClose": ["waits"], "notStarted": ["failed"] },
+      "dependentRequired": { "done": ["total"], "total": ["done"], "tests": ["total"], "canClose": ["waits"], "notStarted": ["failed"], "databases": ["endSeq"] },
       "allOf": [
         { "if": { "properties": { "endedAt": { "type": "null" } } },
           "then": { "properties": { "failed": false, "lost": false, "notStarted": false, "endSeq": false } },
           "else": { "properties": { "waits": false, "quietSince": false } } }
       ]
+    },
+    "JobDatabases": {
+      "description": "the databases that were still open when the results were sent: they changed while the command ran, and a program had them open at its end, or the command was killed in the middle of a change (jobs.md §13.9); files are the first of count",
+      "type": "object", "required": ["count", "files"],
+      "properties": {
+        "count": { "type": "integer", "minimum": 1 },
+        "files": { "type": "array", "minItems": 1, "maxItems": 3, "description": "at most flushPendingMax",
+          "items": { "anyOf": [ { "$ref": "common.json#/$defs/RelPath" }, { "type": "string", "maxLength": 1025, "pattern": "^[^/].*[^/]/$|^[^/]/$" } ], "description": "with / at its end: the folder of a database server" } },
+        "unfinished": { "type": "array", "minItems": 1, "maxItems": 3, "items": { "$ref": "common.json#/$defs/RelPath" }, "description": "those of files that no program had open: the command was killed in the middle of a change to them" },
+        "others": { "const": true, "description": "files that are no database stayed there too, for the reasons of the note left" }
+      },
+      "unevaluatedProperties": false
     },
     "JobRef": {
       "description": "what the router knows of a job by itself (jobs.md §10): never its command or output",

@@ -7,6 +7,7 @@ import { join } from "node:path";
 import type { Binaries } from "./binaries.ts";
 import { Laptop, Runner, type LaptopOptions, type RunnerOptions } from "./instances.ts";
 import { roomFor } from "./disk-image.ts";
+import { Wire } from "./markers.ts";
 import { E2E_ROOT, harnessEnv, newRunDir, port, WINDOWS, type HarnessEnv } from "./paths.ts";
 import { newBootstrapToken, Phone, type BootstrapResult, type Device, type Space } from "./phone.ts";
 import { liveProcesses, ManagedProcess, type SpawnSpec } from "./proc.ts";
@@ -71,6 +72,12 @@ export interface StackOptions {
   routerVars?: Record<string, string>;
   /** RouterOptions.places: where a computer is, by the host name of its `routerUrl`. */
   places?: Record<string, Place>;
+  /** Everything that the devices send to the hub goes through `wire`, which writes it down. */
+  recorded?: true;
+  /** RouterOptions.clock: the hub's clock can be set ahead. */
+  clock?: true;
+  /** What the owner does on the laptop between setup and the first start of its background program. */
+  beforeLaptop?: (laptop: Laptop) => Promise<void>;
   /** RouterOptions.numbers: small limits for a scenario that fills the hub. */
   routerNumbers?: Record<string, number>;
 }
@@ -135,6 +142,8 @@ export class Stack {
   readonly logsDir: string;
   certs!: Certificates;
   router!: RouterInstance;
+  /** With `recorded`. */
+  wire: Wire | null = null;
   phone!: Phone;
   /** The used bootstrap token (a second bootstrap must answer 409). */
   bootstrapToken!: string;
@@ -271,6 +280,7 @@ export class Stack {
     if (this.provider !== null) await attempt(() => (this.provider as LocalProviderServer).close());
     if (this.server !== null) await attempt(() => (this.server as StandInServer).close());
     await Promise.all(this.moreServers.map((m) => attempt(() => m.stop())));
+    if (this.wire !== null) await attempt(() => (this.wire as Wire).close());
     if (this.router !== undefined) await attempt(() => this.router.stop());
     const left = liveProcesses();
     for (const p of left) await attempt(async () => void (await p.stop({ graceMs: 2_000, group: true })));
@@ -331,9 +341,13 @@ export async function startStack(o: StackOptions = {}): Promise<Stack> {
       },
       ...(o.routerNumbers === undefined ? {} : { numbers: o.routerNumbers }),
       ...(o.places === undefined ? {} : { places: o.places }),
+      ...(o.clock === undefined ? {} : { clock: o.clock }),
       ...(o.hubSource ? { source: o.hubSource } : o.ownServer === undefined ? {} : { cloudUrl: `http://127.0.0.1:${cloudPort}` }),
     });
     if (s.router.url !== routerUrl) throw new Error(`router URL ${s.router.url} differs from ${routerUrl}`);
+
+    if (o.recorded) s.wire = await Wire.start({ port: port(env.portBase, "wire"), hubPort: routerPort, host: ROUTER_HOST, key: s.certs.keyPath, cert: s.certs.certPath });
+    const deviceUrl = s.wire?.url ?? s.router.url;
 
     // Owner setup through the real flows (auth.md §6, §3, §2, §4.4, §7).
     s.phone = new Phone(s.router.url, s.router.origin);
@@ -355,7 +369,7 @@ export async function startStack(o: StackOptions = {}): Promise<Stack> {
         logFile: join(s.logsDir, "runner.log"),
         binaries: o.runnerBinaries ?? b,
         stubs: s.stubs,
-        routerUrl: o.runnerRouterUrl ?? s.router.url,
+        routerUrl: o.runnerRouterUrl ?? deviceUrl,
         caFile: s.certs.caCertPath,
         machineToken: s.machine.token,
         ...off,
@@ -378,7 +392,7 @@ export async function startStack(o: StackOptions = {}): Promise<Stack> {
         logFile: join(s.logsDir, "daemon.log"),
         binaries: o.laptopBinaries ?? b,
         stubs: s.stubs,
-        routerUrl: o.laptopRouterUrl ?? s.router.url,
+        routerUrl: o.laptopRouterUrl ?? deviceUrl,
         caFile: s.certs.caCertPath,
         boot: s.boot,
         deviceName: LAPTOP_NAME,
@@ -388,6 +402,7 @@ export async function startStack(o: StackOptions = {}): Promise<Stack> {
       });
       s.laptop.writeConfig();
       await s.laptop.storeToken(s.boot.laptop.token);
+      await o.beforeLaptop?.(s.laptop);
       await s.laptop.start();
     }
     writeFileSync(

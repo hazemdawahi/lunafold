@@ -1,0 +1,28 @@
+{
+  "jobId": "job_01m9z998r0ffa39t9h8rma8j9r",
+  "spaceId": "spc_01m4ct3ve8hmpcbsmmqz5y9jyz",
+  "cwd": "shop",
+  "startedAt": 1797420000000,
+  "endedAt": 1797431340000,
+  "name": "npm run seed",
+  "notes": [
+    "left"
+  ],
+  "from": {
+    "deviceId": "dev_01m2h6rpe8nq3q1hhw4qwhkr9d",
+    "agent": "claude-code"
+  },
+  "endSeq": 4182,
+  "databases": {
+    "count": 3,
+    "files": [
+      "shop/dev.db",
+      "shop/results.db",
+      "shop/pgdata/"
+    ],
+    "unfinished": [
+      "shop/results.db"
+    ],
+    "others": true
+  }
+}

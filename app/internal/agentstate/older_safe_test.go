@@ -104,7 +104,7 @@ func TestAProjectsValuesAreReadBeforeItsTextGoesUp(t *testing.T) {
 	}
 	lap.restart(t)
 	lap.session(t, numbered(1), 40, prompt(t, "u1", lap.space, 1, "the value is "+envValue))
-	lap.session(t, numbered(2), 1, prompt(t, "u1", lap.space, 1, "the value is "+envValue))
+	lap.session(t, numbered(2), 1, prompt(t, "u1", lap.space, 1, "the value is "+envValue+", as plans/p.md says"))
 	writeFile(t, filepath.Join(lap.cfg, "plans", "p.md"), "with "+envValue+"\n")
 	for range 3 {
 		lap.sync(t)

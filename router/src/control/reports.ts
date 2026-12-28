@@ -54,6 +54,8 @@ export interface Report {
   gpu?: GpuReport;
   /** Of a server: what its programs listen on (stream.md §7.8); absent when it does not say. */
   ports?: ListeningPort[];
+  /** Of a computer: how many folders it keeps that the hub has no row of (keep-here.md §5); absent for none. */
+  keptHere?: number;
 }
 
 /** How the files of a device stood in its newest report, and when that came. */
@@ -257,13 +259,13 @@ const RESTORE: Checks<RestoreReport> = {
 };
 const restore = (v: unknown) => exact(v, RESTORE, ["state"]);
 
-const REPORT: Checks<Omit<Report, "waiting" | "restoredAt">> = { hardware, diskFreeBytes: whole(0, DEFAULTS.hardwareBytesMax), warnings, power: takePower, powers: takePowers, gpu: takeGpu, restore, ports };
+const REPORT: Checks<Omit<Report, "waiting" | "restoredAt">> = { hardware, diskFreeBytes: whole(0, DEFAULTS.hardwareBytesMax), warnings, power: takePower, powers: takePowers, gpu: takeGpu, restore, ports, keptHere: whole(1, DEFAULTS.keepHereFoldersMax) };
 
 /**
  * What is right in a `device.status`. A wrong field is left out and costs no other one. The hardware and the power of the
  * `last` report stay while this one names none: a device that has just started has not read them yet. A graphics card's
- * setup and the ports do not: a report without them says that nobody knows them now. A computer says once that everything
- * is back, and it stays for `restoredShownMs`.
+ * setup, the ports and `keptHere` do not: a report without them says that nobody knows them now, or that there are none.
+ * A computer says once that everything is back, and it stays for `restoredShownMs`.
  */
 export function takeReport(status: Record<string, unknown>, last?: Report | null, at = 0): Report {
   const report: Report = take(status, REPORT);
@@ -352,9 +354,9 @@ export function newsIn(before: { report?: Report; sync?: SyncReport }, now: { re
 }
 
 /** What pages and other devices see of a report on its device: only what is named here. */
-export function showReport(report: Report | null | undefined): Pick<Device, "hardware" | "diskFreeBytes" | "gpu"> {
-  const { hardware, diskFreeBytes, gpu } = report ?? {};
-  return { ...(hardware !== undefined && { hardware }), ...(diskFreeBytes !== undefined && { diskFreeBytes }), ...(gpu !== undefined && { gpu }) };
+export function showReport(report: Report | null | undefined): Pick<Device, "hardware" | "diskFreeBytes" | "gpu" | "keptHere"> {
+  const { hardware, diskFreeBytes, gpu, keptHere } = report ?? {};
+  return { ...(hardware !== undefined && { hardware }), ...(diskFreeBytes !== undefined && { diskFreeBytes }), ...(gpu !== undefined && { gpu }), ...(keptHere !== undefined && { keptHere }) };
 }
 
 /**

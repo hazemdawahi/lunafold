@@ -34,6 +34,19 @@ function gitOf(v: unknown): JobGitAuthor | undefined {
   return good(name) && good(email) ? { name, email } : undefined;
 }
 
+/** The big databases that a program on the computer has open. A name that breaks the rules is left out, and refuses nothing. */
+function openOnes(v: unknown): string[] {
+  const good = (p: unknown): p is string => {
+    try {
+      if (typeof p === "string") validatePath(p, false);
+      return typeof p === "string";
+    } catch {
+      return false;
+    }
+  };
+  return Array.isArray(v) ? v.slice(0, DEFAULTS.pendingPathsMax).filter(good) : [];
+}
+
 function takeStart(b: Record<string, unknown>): JobStartRequest {
   const cwd = b["cwd"];
   try {
@@ -46,6 +59,7 @@ function takeStart(b: Record<string, unknown>): JobStartRequest {
   if (withoutEnv !== undefined && withoutEnv !== true) throw invalid("withoutEnv", "value");
   const agent = optStr(b, "agent", { max: AGENT_MAX_CHARS });
   const git = gitOf(b["git"]);
+  const databases = openOnes(b["databases"]);
   return {
     spaceId: str(b, "spaceId", { pattern: SPACE_ID }),
     cwd,
@@ -54,6 +68,7 @@ function takeStart(b: Record<string, unknown>): JobStartRequest {
     ...(agent !== undefined && { agent }),
     ...(withoutEnv && { withoutEnv }),
     ...(git !== undefined && { git }),
+    ...(databases.length > 0 && { databases }),
   };
 }
 
@@ -100,7 +115,7 @@ function prepare(req: Req): { deviceId: string; jobId: string; msg: OutMsg } {
   app.quota.check(at);
   const { jobId, deviceId } = req.params as { jobId: string; deviceId: string };
   if (!JOB_ID.test(jobId)) throw invalid("jobId", "format");
-  const { git, agent, ...ask } = takeStart(bodyOf(req));
+  const { git, agent, databases = [], ...ask } = takeStart(bodyOf(req));
   const { spaceId, cwd } = ask;
   const by = req.principal!.id;
   if (deviceId === by) throw invalid("deviceId", "itself");
@@ -114,7 +129,9 @@ function prepare(req: Req): { deviceId: string; jobId: string; msg: OutMsg } {
   if (!d.capabilities.includes("job_start")) {
     throw new FilesError("not_supported", "the device cannot run commands for other computers", { capability: "job_start", reason: d.os === "windows" ? "windows" : "update" });
   }
-  app.run(() => app.data.startOn(d, by, spaceId, cwd, at, jobId));
+  app.keep.check(spaceId, [{ path: cwd, recursive: false }], at);
+  app.run(() => app.data.startOn(d, by, spaceId, cwd, at, jobId, databases));
+  app.keep.asked({ deviceId, jobId, spaceId, cwd, at });
   // No agent's name: what counts for every agent are the server's own items, its values and its packages.
   const trust = d.kind === "machine" ? app.sessions.trust.grant(spaceId, cwd, "", "machine") : undefined;
   const msg = {
@@ -144,6 +161,7 @@ async function start(req: Req) {
   // With `same` and `over` the device has a job of this project. On a day without rows the device's word still goes out.
   const taken = said.state !== "refused" || said.why === "same" || said.why === "over";
   app.db.note(() => app.run(() => app.data.startSaid(jobId, taken)));
+  if (said.state === "refused") app.keep.refused(jobId);
   return reply(200, said);
 }
 

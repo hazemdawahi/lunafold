@@ -74,6 +74,7 @@ type Adapter struct {
 
 	mu          sync.Mutex
 	spaces      []contract.LocalSpace
+	keptMarket  func(name string) bool     // the marketplaces of kept folders, as of the last SharedAndConfigMap
 	meta        map[string]*transcriptMeta // by transcript path
 	attachments map[string]attachment
 	versionMemo map[string]string // executable@size@mtime → version
@@ -98,6 +99,7 @@ var (
 	_ contract.AgentSignIn  = (*Adapter)(nil)
 	// the optional capabilities AgentStateSync uses
 	_ agentstate.Placer           = (*Adapter)(nil)
+	_ agentstate.SessionLooker    = (*Adapter)(nil)
 	_ agentstate.OpenChecker      = (*Adapter)(nil)
 	_ agentstate.SaidChecker      = (*Adapter)(nil)
 	_ agentstate.TranscriptCopier = (*Adapter)(nil)

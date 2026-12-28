@@ -255,6 +255,17 @@ func rolloutTime(s string) int64 {
 	return t.UnixMilli()
 }
 
+// rolloutAt is when a line was written, 0 when it does not say. It spares the decoding of the line: a text has its quotes
+// escaped, and Codex writes the time first.
+func rolloutAt(line []byte) int64 {
+	_, rest, _ := bytes.Cut(line, []byte(`"timestamp":"`))
+	at, _, ok := bytes.Cut(rest[:min(len(rest), 64)], []byte(`"`))
+	if !ok {
+		return 0
+	}
+	return rolloutTime(string(at))
+}
+
 // rolloutPath is the path of a file:// address, as Codex writes the folder of a command. Anything else is a path already.
 func rolloutPath(s string) string {
 	rest, ok := strings.CutPrefix(s, "file://")

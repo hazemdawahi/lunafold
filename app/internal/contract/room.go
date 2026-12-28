@@ -49,6 +49,20 @@ func FlushFolder(ctx context.Context) (string, bool) {
 	return *rel, true
 }
 
+type flushForKey struct{} // string
+
+// WithFlushFor marks a Syncer.Flush of the project of WithFlushFolder after which a command starts on another device. What that one makes
+// of a database of the project does not take the name from a database that changed here (state.md §8.3).
+func WithFlushFor(ctx context.Context, device string) context.Context {
+	return context.WithValue(ctx, flushForKey{}, device)
+}
+
+// FlushFor is the device that WithFlushFor named, "" for none.
+func FlushFor(ctx context.Context) string {
+	device, _ := ctx.Value(flushForKey{}).(string)
+	return device
+}
+
 // FlushesAll reports whether a Syncer.Flush of ctx sends every project that waits: it has none of the two marks.
 func FlushesAll(ctx context.Context) bool {
 	_, marked := ctx.Value(flushFirstKey{}).(*string)

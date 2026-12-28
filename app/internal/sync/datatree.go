@@ -52,6 +52,9 @@ type DataTreeOptions struct {
 	OwnRule func(path string) (data []byte, ok bool)
 	// Leaves says which files are data only since the router has no room for them (contract.SyncerData.Leaves). nil: none.
 	Leaves func(path string, size int64) bool
+	// Kept is contract.LocalSpace.Look: each walk takes a new look. Nothing of a folder that is kept on one computer is data, and
+	// of one that is stopping only what was before. nil: none is kept.
+	Kept func() func(rel string, dir bool) contract.KeepState
 }
 
 // DataEntry is a data file that a walk found.
@@ -112,6 +115,16 @@ func (t *DataTree) Key(p string) string {
 		return p
 	}
 	return ignoreKey(p, t.fold)
+}
+
+// IsDatabase reports whether the file at a space path is a SQLite database.
+func (t *DataTree) IsDatabase(p string) bool {
+	f, _, err := t.fs.openFile(p)
+	if err != nil {
+		return false
+	}
+	defer f.Close()
+	return contract.IsDatabase(f)
 }
 
 // Empty reports whether the last walk found nothing at all in the root: then the disk may only not be there (state.md §9).
@@ -335,6 +348,7 @@ func (t *DataTree) walk(ctx context.Context, known func(path string) bool, fn fu
 		fold = contract.FoldSpace
 	}
 	w.rules.fold = func() contract.RuleFold { return fold }
+	w.takeKept()
 	return w
 }
 
@@ -346,6 +360,7 @@ type dataWalk struct {
 	fn      func(DataEntry) error
 	rules   *rules
 	indexes map[string]readIndex
+	kept    func(rel string, dir bool) contract.KeepState // nil: none is
 }
 
 // dataDir is a folder on the way, and what the folders above it say about it.
@@ -441,6 +456,9 @@ func (w *dataWalk) dir(d dataDir) error {
 	}
 	d = w.ruled(d, names)
 	if d.stays {
+		if w.stopping(d.nfc) {
+			return nil
+		}
 		return w.fn(DataEntry{Path: d.path(), Rule: contract.DataLeftDatabase}) // the page names it
 	}
 	if !d.ignored && d.name != "" && w.known != nil && w.known(d.nfc) {
@@ -585,6 +603,9 @@ func (w *dataWalk) file(fd dirHandle, d, c dataDir, name string, st localStat) e
 	}
 	lfs := w.isLFS(d, c)
 	known := w.known(e.Path) || e.Own != e.Path && w.known(e.Own)
+	if !known && w.stopping(c.nfc) {
+		return nil
+	}
 	if d.folder == "" && !lfs && !known && contract.IsSmallDataFile(name, st.Size) {
 		return nil // no row makes it data: most files end here
 	}

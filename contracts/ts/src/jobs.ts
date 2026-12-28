@@ -1,6 +1,6 @@
 // Jobs: commands that Lunafold keeps and that outlive what started them (contracts/jobs.md, contracts/schema/jobs.json).
 // The records come first and stay in files of the device that runs the job; what the router knows comes behind them.
-import type { AbsPath, AgentKind, Bytes, DeviceId, DeviceName, RelPathOrRoot, Seq, SessionId, SpaceId, TimestampMs } from "./index.ts";
+import type { AbsPath, AgentKind, Bytes, DeviceId, DeviceName, RelPath, RelPathOrRoot, Seq, SessionId, SpaceId, TimestampMs } from "./index.ts";
 
 /** `job_<ulid>` */
 export type JobId = string;
@@ -165,6 +165,19 @@ export interface JobRef {
   from?: JobFrom;
   /** The device's last commit of this space after the end, once every result was told to the router. */
   endSeq?: Seq;
+  /** Those that were still open when the results were sent. Only with `endSeq`. */
+  databases?: JobDatabases;
+}
+
+/** The databases that changed while a command ran and that a program on its machine had open at its end (jobs.md §13.9). */
+export interface JobDatabases {
+  count: number;
+  /** The first of them, at most `flushPendingMax`. One that ends in `/` is the folder of a database server. */
+  files: RelPath[];
+  /** Those of `files` that no program had open: the command was killed in the middle of a change to them. */
+  unfinished?: RelPath[];
+  /** Files that are no database stayed there too, for the reasons of the note `left`. */
+  others?: true;
 }
 
 /** A job as the router shows it (jobs.md §12): `asOf` is when its device was last heard of with it. */

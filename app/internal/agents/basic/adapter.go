@@ -67,9 +67,10 @@ type Adapter struct {
 }
 
 var (
-	_ contract.AgentAdapter   = (*Adapter)(nil)
-	_ agentstate.Placer       = (*Adapter)(nil)
-	_ agentstate.DeviceRooter = (*Adapter)(nil)
+	_ contract.AgentAdapter    = (*Adapter)(nil)
+	_ agentstate.Placer        = (*Adapter)(nil)
+	_ agentstate.SessionLooker = (*Adapter)(nil)
+	_ agentstate.DeviceRooter  = (*Adapter)(nil)
 )
 
 // New returns the adapter of o.Profile's kind. It refuses options without redaction: the record is synced.

@@ -33,6 +33,8 @@ import type {
   HistoryPage,
   JobOutputResponse,
   JobStopResponse,
+  KeepAnswer,
+  KeepProjectRequest,
   Lock,
   LocksResponse,
   LoginOptionsRequest,
@@ -76,6 +78,7 @@ import type {
   WebSessionsResponse,
   AuthenticationResponseJSON,
 } from "../contract.ts";
+import { D } from "../contract.ts";
 import { http, send, seg, url, type Query } from "./http.ts";
 
 const ns = (n: string) => `/v1/ns/${seg(n)}`;
@@ -203,6 +206,8 @@ export const sessionsApi = {
 export const projectsApi = {
   /** null gives the project its folder's name again. */
   rename: (id: string, name: string | null) => http.patch<Project>(`/v1/projects/${seg(id)}`, { name } satisfies UpdateProjectRequest),
+  /** Asks a computer to keep a project for itself. The hub waits for its word so long. */
+  keep: (id: string, deviceId: string) => http.post<KeepAnswer>(`/v1/projects/${seg(id)}/keep`, { deviceId } satisfies KeepProjectRequest, { limitMs: D.keepHereAskMs + D.webRequestTimeoutMs, has: "state" }),
 };
 
 // Files (files-api.md §5, §7–§9)

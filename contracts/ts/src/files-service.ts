@@ -61,7 +61,8 @@ export class FilesError extends Error {
     this.name = "FilesError";
     this.code = code;
     this.status = ERROR_CODES[code].status ?? 500;
-    this.retryable = ERROR_CODES[code].retryable;
+    // A lock ends by itself. A folder that is kept on one computer does not open (files-api.md §3.2).
+    this.retryable = ERROR_CODES[code].retryable && (details?.["lock"] as Partial<Lock> | undefined)?.kept !== true;
     if (details !== undefined) this.details = details;
   }
 

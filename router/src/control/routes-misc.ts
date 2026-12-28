@@ -56,6 +56,7 @@ function renameDevice(req: Req) {
     if (req.app.devices.active().some((o) => o !== d && o.name.toLowerCase() === name.toLowerCase())) throw new FilesError("already_exists", "another device has this name", { name });
     d.name = name;
     req.app.devices.save(d);
+    req.app.keep.renamed(d);
     if (d.kind === "machine") sendPlans(req.app);
     req.app.statusChanged();
   }

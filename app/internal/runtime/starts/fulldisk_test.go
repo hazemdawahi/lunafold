@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -55,12 +56,11 @@ func smallDisk(t *testing.T) string {
 	return on
 }
 
-// fill fills a disk until it stays full.
-func fill(t *testing.T, path string) {
+// fill fills a disk and keeps it full until the test lets go of it.
+func fill(t *testing.T, path string) (letGo func()) {
 	t.Helper()
 	f, err := os.Create(path)
 	must(t, err)
-	defer f.Close()
 	// APFS gives room back a moment later than it says that there is none: full is what stays full.
 	for full := 0; full < 3; full++ {
 		for size := 1 << 16; size >= 1<<9; size >>= 1 {
@@ -77,6 +77,26 @@ func fill(t *testing.T, path string) {
 		unix.Sync()
 		time.Sleep(200 * time.Millisecond)
 	}
+	// And now and then it does so once more, much later.
+	done, over := make(chan struct{}), make(chan struct{})
+	go func() {
+		defer close(over)
+		for {
+			select {
+			case <-done:
+				return
+			case <-time.After(time.Millisecond):
+				for err := error(nil); err == nil; {
+					_, err = f.Write(make([]byte, 1<<9))
+				}
+			}
+		}
+	}()
+	return sync.OnceFunc(func() {
+		close(done)
+		<-over
+		f.Close()
+	})
 }
 
 // A yes stands on the disk or is none.
@@ -89,7 +109,8 @@ func TestAFullDisk(t *testing.T) {
 	must(t, err)
 	w.s = s
 	filler := filepath.Join(disk, "filler")
-	fill(t, filler)
+	letGo := fill(t, filler)
+	defer letGo()
 	m := w.msg()
 	m.Command = "echo " + strings.Repeat("x", 7000)
 	if r := w.ask(m); r.State != contract.JobStartRefused || r.Why != contract.JobStartDisk {
@@ -98,6 +119,7 @@ func TestAFullDisk(t *testing.T) {
 	if left, err := os.ReadDir(w.notes); err != nil || len(left) != 0 || s.Waiting() != 0 {
 		t.Fatalf("left: %v, %v", left, err)
 	}
+	letGo()
 	must(t, os.Remove(filler))
 	eventually(t, "a yes with room again", func() bool { return w.ask(m).State == contract.JobStartWaits })
 }

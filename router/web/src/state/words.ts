@@ -34,6 +34,8 @@ export const OPEN_WITH = "Open with any tool";
 export const putWords = (folder: string | null): string => `Put a project into ${folder ?? "your folder"}.`;
 /** Before the first word of the computer that was just set up; `late` once it should have come. */
 export const helloWords = (name: string, late: boolean): string => `${name} ${late ? "has not connected yet. The terminal there says what to do." : "is connecting. That takes a few seconds."}`;
+/** Under a project that one computer keeps for itself, while the hub has something of it from before. */
+export const OLD_COPY = "Your hub still has the old copy.";
 /** A server that no project has. */
 export const NO_PROJECT_ON = "No projects yet. One comes with its first job.";
 

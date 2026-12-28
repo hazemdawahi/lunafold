@@ -397,6 +397,11 @@ func (d *Device) open(r *run, h Host) (err error) {
 		}
 		t := lfsync.DataTreeOptions{Root: root, Strict: o.Role == contract.DeviceMachine, CaseInsensitive: d.folds(spaceID),
 			Leaves: func(path string, size int64) bool { return syncer.Leaves(spaceID, path, size) }}
+		for _, s := range h.Spaces() {
+			if s.SpaceID == spaceID && s.Kept != nil {
+				t.Kept = s.Look
+			}
+		}
 		if ownRule != nil {
 			t.OwnRule = func(path string) ([]byte, bool) { return ownRule(spaceID, path) }
 		}
@@ -415,6 +420,7 @@ func (d *Device) open(r *run, h Host) (err error) {
 			}
 			return ids
 		},
+		Kept: h.keeps,
 		Busy: func() []contract.DataProject { return d.busy(h) },
 		Free: func() int64 {
 			dirs := []string{o.StateDir}
@@ -546,7 +552,8 @@ func (d *Device) busy(h Host) []contract.DataProject {
 	if d.o.Working == nil {
 		return nil
 	}
-	in := d.o.Working()
+	kept := func(p contract.DataProject) bool { return h.keeps(p.SpaceID, p.Root) != contract.KeepNone }
+	in := slices.DeleteFunc(d.o.Working(), kept)
 	for i := range in {
 		in[i].Root = project(h, in[i].SpaceID, in[i].Root)
 	}
@@ -593,6 +600,15 @@ func (d *Device) Refused(spaceID, path string) (name string, link bool) {
 		return "", false
 	}
 	return loop.refused(spaceID, path)
+}
+
+// DatabasesInUse is contract.DataInUse.
+func (d *Device) DatabasesInUse(ctx context.Context, spaceID, folder string) (dbs []contract.UnsentFile, others bool) {
+	l, h := d.works()
+	if l == nil {
+		return nil, true
+	}
+	return l.databasesInUse(ctx, spaceID, project(*h, spaceID, folder))
 }
 
 func (d *Device) On() (on, known bool) {
@@ -766,6 +782,9 @@ func (d *Device) Warnings() (out []contract.Warning) {
 			continue
 		}
 		paths := slices.Sorted(maps.Keys(d.left[id]))
+		if h := d.host; h != nil {
+			paths = slices.DeleteFunc(paths, func(p string) bool { return h.keeps(id, p) != contract.KeepNone })
+		}
 		for _, p := range paths[:min(len(paths), contract.DataLeftMax)] {
 			out = append(out, contract.Warning{Code: contract.WarnInvalidName, Message: "a big file or a folder stays on this device",
 				Details: map[string]any{"path": strings.ToValidUTF8(p, "\uFFFD"), "rule": d.left[id][p], "spaceId": id}})
@@ -911,3 +930,11 @@ var (
 	_ contract.SyncDataRuns = (*Device)(nil)
 	_ contract.FreshData    = (*Device)(nil)
 )
+
+// Keep is Loop.Keep; nothing is under way while the records are not open.
+func (d *Device) Keep(ctx context.Context, spaceID string) error {
+	if l, _ := d.works(); l != nil {
+		return l.Keep(ctx, spaceID)
+	}
+	return nil
+}

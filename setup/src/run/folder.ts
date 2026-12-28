@@ -14,6 +14,7 @@ import { platformOf } from "../platform/index.ts";
 import { routerFor } from "../steps/common.ts";
 import { oneLine } from "../ui/look.ts";
 import type { Background } from "./background.ts";
+import { projectsOf } from "./projects.ts";
 
 export interface Chosen {
   path: string;
@@ -330,20 +331,34 @@ export interface Pick {
   now(): Chosen;
   /** Once no question about it is open and its folders are counted, before anything is made in the account. */
   settled(): Promise<Chosen>;
-  /** `f` is off: the folder is final. */
+  /** `f` and `k` are off: the folder is final, and what of it stays on this computer. */
   close(): Promise<Chosen>;
 }
 
 /**
  * The folder of this run: found or named, said in a line, written down, and counted behind the screen. `f` takes another
- * one from now on until `close`. A question that is open then holds both others up, and what went wrong in it comes there.
+ * one from now on until `close`, and `k` keeps projects of it on this computer (run/projects.ts). A question that is open
+ * then holds both others up, and what went wrong in it comes there.
  */
 export async function pickFolder(ctx: Ctx, look: FirstLook | null, behind: Background, stays?: boolean): Promise<Pick> {
   const { io } = ctx;
   const fixed = (stays ?? wasSent(ctx.state)) && ctx.state.folder !== undefined;
   let chosen = await chooseFolder(ctx, look, fixed);
-  if (fixed) return { now: () => chosen, settled: async () => chosen, close: async () => chosen };
+  /** The question after `f` or `k`. */
+  let asking: Promise<void> | undefined;
+  const projects = projectsOf(ctx, behind, {
+    offers: !fixed && !ctx.opts.recover,
+    key: canChange(ctx),
+    idle: async () => {
+      while (asking !== undefined) await asking;
+    },
+  });
+  if (fixed) {
+    await projects.folder(chosen.path);
+    return { now: () => chosen, settled: async () => chosen, close: async () => chosen };
+  }
   await record(ctx, chosen);
+  await projects.folder(chosen.path);
 
   const count = () => {
     const folder = chosen;
@@ -352,8 +367,6 @@ export async function pickFolder(ctx: Ctx, look: FirstLook | null, behind: Backg
   };
   let counting = count();
   let settled = false;
-  /** The question after `f`. */
-  let asking: Promise<void> | undefined;
   let wrong: { error: unknown } | undefined;
   const change = async () => {
     const other = await otherFolder(ctx, chosen);
@@ -362,6 +375,7 @@ export async function pickFolder(ctx: Ctx, look: FirstLook | null, behind: Backg
     chosen = other;
     await record(ctx, chosen);
     if (!settled) counting = count();
+    await projects.folder(chosen.path, ({ message }) => io.out.fail({ what: message }));
   };
   const answered = async () => {
     await asking;
@@ -369,12 +383,14 @@ export async function pickFolder(ctx: Ctx, look: FirstLook | null, behind: Backg
   };
   const deaf = canChange(ctx)
     ? io.keys.listen((key) => {
-        if (key !== "f") return false;
-        asking ??= change()
-          .catch((error: unknown) => void (wrong = { error }))
+        if (key !== "f" && key !== "k") return false;
+        if (asking !== undefined) return;
+        asking = (key === "f" ? change() : projects.pressed())
+          ?.catch((error: unknown) => void (wrong = { error }))
           .finally(() => (asking = undefined));
       })
     : () => undefined;
+  await projects.shown();
 
   return {
     now: () => chosen,
@@ -396,6 +412,7 @@ export async function pickFolder(ctx: Ctx, look: FirstLook | null, behind: Backg
       await answered();
       if (canChange(ctx)) {
         const quiet = io.keys.listen((key) => {
+          if (key === "k") return projects.late();
           if (key !== "f") return false;
           quiet();
           io.out.info(`${tilde(io.sys.home, chosen.path)} is your folder now, and it stays there. ${anotherHub("<path>")}`);

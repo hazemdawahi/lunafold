@@ -6,7 +6,7 @@
     ".dev.vars", ".envrc", "*.tfvars", "*.tfstate", "*.tfstate.backup", ".terraform/", ".kube/", "kubeconfig*",
     "*.ppk", "*.p8", "*.mobileprovision", ".pgpass", ".my.cnf", ".yarnrc.yml", ".cargo/credentials*",
     ".gem/credentials", ".htpasswd", ".vercel/", ".netlify/", "firebase-adminsdk*.json", "local.settings.json",
-    "secrets.yml", "secrets.yaml", "secrets.json", ".git/hooks/",
+    "secrets.yml", "secrets.yaml", "secrets.json", ".git/hooks/", ".git/lunafold-keep-here", ".lunafold-keep-here",
     ".credentials.json*", ".device-keys.json*",
     ".claude*/.claude.json*", ".claude*/backups/.claude.json*", ".config/anthropic/credentials/", ".codex/.auth-*",
     ".codex/secrets/", ".gemini/*-oauth-tokens*.json", ".gemini/antigravity*/*oauth*token*",

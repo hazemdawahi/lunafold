@@ -12,7 +12,7 @@ const ROW =
 /**
  * One action. `href` leads somewhere; `opens` marks one that shows a sheet in the menu's place; `waits` keeps the menu
  * with a busy row until the action is done, for one that may fail before anything shows, and for good when it answers
- * false: nothing was done.
+ * false: nothing was done. `off` says why a row cannot be pressed now, under its name.
  */
 export function MenuRow({
   icon: Icon,
@@ -21,7 +21,8 @@ export function MenuRow({
   opens = false,
   waits = false,
   note,
-  hint,
+  off,
+  hint = off,
   onClick,
   children,
 }: {
@@ -32,6 +33,7 @@ export function MenuRow({
   waits?: boolean;
   /** A word at the right of the row. */
   note?: ReactNode;
+  off?: string;
   /** A line under its name, for what the name does not say. */
   hint?: string;
   onClick?: () => Promise<unknown> | unknown;
@@ -66,7 +68,7 @@ export function MenuRow({
     );
   }
   const run = async () => {
-    if (busy) return;
+    if (busy || off) return;
     if (opens) swap();
     else if (!waits) close();
     else setBusy(true);
@@ -80,7 +82,7 @@ export function MenuRow({
     }
   };
   return (
-    <button type="button" data-slot="menu-row" aria-busy={busy || undefined} aria-disabled={busy || undefined} onClick={() => void run()} className={look} {...named}>
+    <button type="button" data-slot="menu-row" aria-busy={busy || undefined} aria-disabled={busy || off !== undefined || undefined} onClick={() => void run()} className={look} {...named}>
       {inside}
     </button>
   );

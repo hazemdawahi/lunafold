@@ -155,12 +155,12 @@ func TestControlSocketRoutes(t *testing.T) {
 	if err != nil || st.Version != "0.1.0" || st.DeviceID != "dev_01test" || len(st.Spaces) != 1 || !st.Awake {
 		t.Fatalf("status %+v %v", st, err)
 	}
-	h, caps, tmp := e.router.Hellos()[0], 15, "claude-"+strconv.Itoa(os.Getuid())
+	h, caps, tmp := e.router.Hellos()[0], 16, "claude-"+strconv.Itoa(os.Getuid())
 	if contract.HostOS() == contract.OSWindows {
-		caps, tmp = 13, "claude" // without `power` and `forwards` (D-762, D-529), and there is no uid
+		caps, tmp = 14, "claude" // without `power` and `forwards` (D-762, D-529), and there is no uid
 	}
-	if h.Paths.Spaces[e.spaceID] == "" || filepath.Base(h.Paths.TmpRoot) != tmp || len(h.Capabilities) != caps || slices.Contains(h.Capabilities, contract.CapabilityPower) != (caps == 15) || slices.Contains(h.Capabilities, contract.CapabilityForwards) != (caps == 15) || !slices.Contains(h.Capabilities, contract.CapabilityData) || !slices.Contains(h.Capabilities, contract.CapabilityDataRelay) || !slices.Contains(h.Capabilities, contract.CapabilityJobs) || !slices.Contains(h.Capabilities, contract.CapabilityJobStart) || !slices.Contains(h.Capabilities, contract.CapabilitySetupSync) ||
-		!slices.Contains(h.Capabilities, contract.CapabilityAgents) || !slices.Contains(h.Capabilities, contract.CapabilityAgentMode) || !slices.Contains(h.Capabilities, contract.CapabilityOwnerYes) || !slices.Contains(h.Capabilities, contract.CapabilityValues) {
+	if h.Paths.Spaces[e.spaceID] == "" || filepath.Base(h.Paths.TmpRoot) != tmp || len(h.Capabilities) != caps || slices.Contains(h.Capabilities, contract.CapabilityPower) != (caps == 16) || slices.Contains(h.Capabilities, contract.CapabilityForwards) != (caps == 16) || !slices.Contains(h.Capabilities, contract.CapabilityData) || !slices.Contains(h.Capabilities, contract.CapabilityDataRelay) || !slices.Contains(h.Capabilities, contract.CapabilityJobs) || !slices.Contains(h.Capabilities, contract.CapabilityJobStart) || !slices.Contains(h.Capabilities, contract.CapabilitySetupSync) ||
+		!slices.Contains(h.Capabilities, contract.CapabilityAgents) || !slices.Contains(h.Capabilities, contract.CapabilityAgentMode) || !slices.Contains(h.Capabilities, contract.CapabilityOwnerYes) || !slices.Contains(h.Capabilities, contract.CapabilityValues) || !slices.Contains(h.Capabilities, contract.CapabilityKeepHere) {
 		t.Fatalf("hello %+v", h)
 	}
 	if s, err := c.Sessions(ctx); err != nil || len(s) != 1 {

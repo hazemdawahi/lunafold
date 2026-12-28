@@ -676,11 +676,11 @@ func TestDBLockedForAnHour(t *testing.T) {
 // A landing that is cut off after each of its steps: the folder and what the device knows are kept as they are right then,
 // the device reaches the router no more, and when it starts from there it ends where the others do.
 func TestDBKilledInALanding(t *testing.T) {
-	for _, own := range []bool{false, true} { // own: this device changed it too
-		t.Run(fmt.Sprintf("own change %v", own), func(t *testing.T) {
+	for _, tc := range []struct{ own, command bool }{{}, {own: true}, {own: true, command: true}} {
+		t.Run(fmt.Sprintf("own change %v, the other version is a command's %v", tc.own, tc.command), func(t *testing.T) {
 			steps := 1
 			for i := 0; i < steps; i++ {
-				t.Run(fmt.Sprintf("step %d", i), func(t *testing.T) { steps = max(steps, killedAt(t, i, own)) })
+				t.Run(fmt.Sprintf("step %d", i), func(t *testing.T) { steps = max(steps, killedAt(t, i, tc.own, tc.command)) })
 			}
 			if steps < 4 {
 				t.Fatalf("only %d steps", steps)
@@ -689,8 +689,9 @@ func TestDBKilledInALanding(t *testing.T) {
 	}
 }
 
-// killedAt cuts a landing off after its step at (0 is the first) and returns how many steps it took.
-func killedAt(t *testing.T, at int, own bool) (steps int) {
+// killedAt cuts a landing off after its step at (0 is the first) and returns how many steps it took. own: this device changed the
+// database too. command: it started the command that made the other version, so the one here keeps its name.
+func killedAt(t *testing.T, at int, own, command bool) (steps int) {
 	sees := trace(t)
 	c := newCluster(t)
 	a := c.device("Alpha", contract.DeviceLaptop)
@@ -698,6 +699,9 @@ func killedAt(t *testing.T, at int, own bool) (steps int) {
 	a.flush()
 	b := c.device("Beta", contract.DeviceLaptop)
 	b.flush()
+	if command {
+		b.startsOn(a.id, "")
+	}
 	a.putDB("app.db", "1, 2", "3")
 	a.flush()
 	a.stop() // what it does would count, too
@@ -746,7 +750,7 @@ func killedAt(t *testing.T, at int, own bool) (steps int) {
 	d.st.mu.Lock()
 	d.st.onAsk = nil
 	d.st.mu.Unlock()
-	d.noMixtureOrGone(own)
+	d.noMixtureOrGone(own && !command)
 	x0, _ := d.read("app.db")
 	w0, _ := d.read("app.db-wal")
 	t.Logf("names %q, rows %q, -wal %q", d.names(""), rowsOf(x0), w0)
@@ -756,7 +760,11 @@ func killedAt(t *testing.T, at int, own bool) (steps int) {
 	d.flush()
 	d.rescan()
 	d.noMixture()
-	d.holdsDB("app.db", "1, 2", "3")
+	mine, theirs, writer := [2]string{"1, 2, own", "own more"}, [2]string{"1, 2", "3"}, "Beta"
+	if command {
+		mine, theirs, writer = theirs, mine, "Alpha" // theirs is what has the name in the end, and mine lies beside it
+	}
+	d.holdsDB("app.db", theirs[0], theirs[1])
 	copies := slices.DeleteFunc(d.names(""), func(n string) bool { return !strings.Contains(n, "(conflict from") })
 	if want := map[bool]int{false: 0, true: 2}[own]; len(copies) != want {
 		x, _ := d.read(copies[0])
@@ -764,12 +772,16 @@ func killedAt(t *testing.T, at int, own bool) (steps int) {
 		t.Fatalf("copies %q: %q and %q", copies, rowsOf(x), w)
 	}
 	if own {
-		d.holdsDB(copies[0], "1, 2, own", "own more")
+		d.holdsDB(copies[0], mine[0], mine[1])
+		if !strings.Contains(copies[0], "(conflict from "+writer+" ") {
+			t.Errorf("the copy is %q", copies[0])
+		}
 	}
 	a.start()
 	a.apply()
+	a.holdsDB("app.db", theirs[0], theirs[1])
 	if a.noMixture(); own {
-		a.holdsDB(copies[0], "1, 2, own", "own more")
+		a.holdsDB(copies[0], mine[0], mine[1])
 	}
 	return steps
 }
@@ -890,6 +902,9 @@ func TestDBBothChanged(t *testing.T) {
 							t.Fatalf("%s: copies %q of %q", d.name, copies, d.names(""))
 						}
 						d.holdsDB(copies[0], "from b", wals[1])
+						if got, want := b.s.Conflicts(testNS), (contract.FlushConflict{Path: name, Copy: copies[0]}); len(got) != 1 || got[0] != want {
+							t.Fatalf("the next flush names %+v, want %+v", got, want)
+						}
 					}
 					if got := append(b.warnings(contract.WarnUnsafePath), b.warnings(contract.WarnDeleteKept)...); len(got) != 0 {
 						t.Fatalf("warnings %+v", got)

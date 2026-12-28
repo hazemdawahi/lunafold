@@ -92,7 +92,11 @@ func (a *awake) results(ctx context.Context) (wait bool) {
 	now, there := a.clock.Now(), map[string]bool{}
 	for _, j := range a.jobs {
 		there[j.JobID] = true
-		if j.State == contract.JobRunning || a.home[j.JobID] {
+		if a.home[j.JobID] {
+			continue
+		}
+		if j.State == contract.JobRunning {
+			wait = wait || !j.Quiet(now) // busy is from another look, which can have missed it
 			continue
 		}
 		ended := j.WorkedAt // lost
@@ -105,7 +109,7 @@ func (a *awake) results(ctx context.Context) (wait bool) {
 			continue
 		}
 		start, ok := a.starts.Of(j.JobID)
-		space, cwd, in := agentstate.SpaceOf(roots, j.Cwd)
+		space, cwd, in := agentstate.LinkedOf(roots, j.Cwd)
 		if !ok || !in {
 			continue
 		}

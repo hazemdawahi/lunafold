@@ -539,13 +539,13 @@ func (s *start) slept() bool {
 
 // send brings the files up and then asks the target. ctx ends only what comes before the PUT.
 func (t *There) send(ctx context.Context, s *start) {
-	seq, why := t.files(ctx, s)
+	seq, databases, why := t.files(ctx, s)
 	if ctx.Err() != nil {
 		s.takeBack(cancelled)
 		return
 	}
 	v, _, _ := s.look()
-	r := contract.JobStartRequest{SpaceID: s.folder.SpaceID, Cwd: s.folder.Cwd, Command: s.ask.Command, Seq: seq, Agent: s.ask.Agent, WithoutEnv: s.ask.WithoutEnv}
+	r := contract.JobStartRequest{SpaceID: s.folder.SpaceID, Cwd: s.folder.Cwd, Command: s.ask.Command, Seq: seq, Agent: s.ask.Agent, WithoutEnv: s.ask.WithoutEnv, Databases: databases}
 	if why == "" && v.machine.Kind == contract.DeviceMachine {
 		r.Git = t.Here.Git(ctx, s.folder.Dir)
 	}
@@ -570,19 +570,23 @@ func (t *There) send(ctx context.Context, s *start) {
 	t.put(s, v.machine, r)
 }
 
-// files returns once every file of the project is in the hub (jobs.md §14.3), with the commit that holds them, or why nothing
-// can be started.
-func (t *There) files(ctx context.Context, s *start) (seq int64, why string) {
+// files returns once every file of the project is in the hub (jobs.md §14.3), with the commit that holds them and the big databases of
+// which the hub keeps an older version, since a program here has them open; or why nothing can be started.
+func (t *There) files(ctx context.Context, s *start) (seq int64, databases []string, why string) {
 	ns, T := s.folder.SpaceID, s.v.machine.Name
-	r := contract.FlushRequest{Namespace: &ns, Folder: &s.folder.Cwd, Data: true}
+	r := contract.FlushRequest{Namespace: &ns, Folder: &s.folder.Cwd, Data: true, For: s.v.machine.ID}
 	fresh, often := time.Now(), contract.JobProgressMs*time.Millisecond
 	for {
 		got, err := t.Here.Flush(ctx, r)
 		if err != nil {
-			return 0, trouble(err, Machine{})
+			return 0, nil, trouble(err, Machine{})
 		}
-		if len(got.Conflicts) > 0 {
-			return 0, conflicts(got.Conflicts)
+		refuse, beside := conflicts(got.Conflicts)
+		if refuse != "" {
+			return 0, nil, strings.TrimSpace(refuse + " " + beside)
+		}
+		if beside != "" {
+			s.mention(beside)
 		}
 		p := cmp.Or(got.Pending, &contract.FlushPending{})
 		// of are those of one kind. When all that are named are of it, the others count as such too.
@@ -595,10 +599,10 @@ func (t *There) files(ctx context.Context, s *start) (seq int64, why string) {
 		}
 		never := func(f contract.FlushFile) bool { return f.Data && f.ChangedAt != nil && *f.ChangedAt == 0 }
 		if list, n := of(func(f contract.FlushFile) bool { return !f.Data && f.Size == nil }); n > 0 {
-			return 0, files(list, n) + many(n, " has", " have") + " not reached your hub. See why: lunafold status"
+			return 0, nil, files(list, n) + many(n, " has", " have") + " not reached your hub. See why: lunafold status"
 		}
 		if list, n := of(func(f contract.FlushFile) bool { return never(f) && f.Input }); n > 0 {
-			return 0, files(list, n) + many(n, " does not go to your hub. This computer cannot read it, or its name does not sync.",
+			return 0, nil, files(list, n) + many(n, " does not go to your hub. This computer cannot read it, or its name does not sync.",
 				" do not go to your hub. This computer cannot read them, or their names do not sync.")
 		}
 		if !got.Data {
@@ -616,23 +620,30 @@ func (t *There) files(ctx context.Context, s *start) (seq int64, why string) {
 				v.text = files(list, n) + many(n, " is", " are") + " still on " + many(n, "its", "their") + " way to your hub."
 			})
 			if !pause(ctx, often) {
-				return 0, cancelled
+				return 0, nil, cancelled
 			}
 			fresh, often = time.Now(), min(2*often, contract.RunRetryMaxMs*time.Millisecond)
 			continue
 		}
+		// The last word, since a program can close its database while the others are waited for.
+		ready := func() (int64, []string, string) {
+			for _, text := range databasesHere(got.Databases, got.BigDatabases, s.folder.Project, T) {
+				s.mention(text)
+			}
+			return got.Applied[ns], got.BigDatabases, ""
+		}
 		young, n := of(func(f contract.FlushFile) bool { return f.Data && !never(f) })
 		if n == 0 {
-			return got.Applied[ns], ""
+			return ready()
 		}
 		// The youngest of them says when the next look can find all of them still.
 		left := contract.RunDataFreshMaxMs*time.Millisecond - time.Since(fresh)
 		if left <= 0 {
 			if i := slices.IndexFunc(young, func(f contract.FlushFile) bool { return f.Input }); i >= 0 {
-				return 0, nameOf(young[i].Path) + " is still being written. Run it again when it is finished."
+				return 0, nil, nameOf(young[i].Path) + " is still being written. Run it again when it is finished."
 			}
 			s.mention(files(young, n) + many(n, " still changes here, so "+T+" has an older one.", " still change here, so "+T+" has older ones."))
-			return got.Applied[ns], ""
+			return ready()
 		}
 		youngest := int64(0)
 		for _, f := range young {
@@ -645,7 +656,7 @@ func (t *There) files(ctx context.Context, s *start) (seq int64, why string) {
 		})
 		again := time.Until(time.UnixMilli(youngest).Add(t.Settle))
 		if !pause(ctx, min(max(again, t.Settle/12), left)) {
-			return 0, cancelled
+			return 0, nil, cancelled
 		}
 	}
 }
@@ -1109,7 +1120,8 @@ func (t *There) results(ctx context.Context, j contract.JobView, m Machine, list
 			a.applied, a.refused = at.Seq >= last, at.Refused
 		}
 	}
-	if text, home = results(j, m, project, a); home {
+	// A database that waits here for its program comes in a moment that nobody tells this process.
+	if text, home = results(j, m, project, a); home && a.refused == nil {
 		t.mu.Lock()
 		t.home[j.JobID] = text
 		t.mu.Unlock()

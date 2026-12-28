@@ -26,6 +26,8 @@ import {
   type Device,
   type Entry,
   type GuardConfirmation,
+  type KeepAnswer,
+  type KeptFolder,
   type Lock,
   type MachineStatus,
   type Project,
@@ -34,6 +36,7 @@ import {
   type Space,
 } from "../../src/contract.ts";
 import { makePdf, makePng, makeXlsx } from "./content.ts";
+import { CAN_KEEP } from "./keep.ts";
 import { createPush, type PushState } from "./push.ts";
 import { MOCK_T0, S_ELICIT, S_ERROR, S_LAPTOP, S_LONG, S_MAIN, S_PAUSED, SETUP_CODE, TEST_CREDENTIAL_ID } from "./ids.ts";
 import { clone, hashContent, NS, NS2 } from "./util.ts";
@@ -117,6 +120,9 @@ export interface State {
   guards: GuardConfirmation[];
   spaces: Space[];
   projects: Project[];
+  /** The folders that the hub has closed, and what the next computers that a page asks answer (keep.ts). */
+  kept: KeptFolder[];
+  keepSays?: KeepAnswer | "silent";
   sessions: Map<string, SessionDetail>;
   events: Map<string, CanonicalEvent[]>;
   /** Oldest seq still retained per session (older pages answer events_purged). */
@@ -358,6 +364,7 @@ export function createState(opts: { fresh?: boolean; ourSessions?: boolean } = {
   status.spaces = clone(spacesExample.spaces) as unknown as Space[];
   // The socket's first status has the same machines as GET /v1/status.
   status.devices = clone(devicesExample.devices) as unknown as Device[];
+  for (const d of status.devices) if (d.kind === "laptop") d.capabilities = [...(d.capabilities ?? []), CAN_KEEP];
   // One warning that needs the owner, and a bucket with the limit that a hub has without a choice of his.
   status.warnings = [{ code: "multiple_credentials", message: "Two sign-ins are set.", details: { agent: "claude" }, deviceId: status.devices[0]!.deviceId }];
   status.settings.storageBudgetBytes = D.storageBudgetBytes;
@@ -407,6 +414,7 @@ export function createState(opts: { fresh?: boolean; ourSessions?: boolean } = {
     guards: status.guards,
     spaces: status.spaces,
     projects: clone(projectsExample.projects) as unknown as Project[],
+    kept: [],
     sessions: all,
     events,
     retainedFrom: new Map([[S_MAIN, 101]]),

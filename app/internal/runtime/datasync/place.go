@@ -190,6 +190,9 @@ func (l *Loop) ready() (what []todo, due time.Time) {
 		if j.idle || j.looks || l.paused[t.spaceID] || l.saying[t.key] || l.saying[key{t.spaceID, j.from}] {
 			continue // a look, or an answer, wakes this
 		}
+		if l.leavesOut(t.spaceID, t.path, j.from) {
+			continue // it is there again once the folder syncs again
+		}
 		if j.at.After(now) {
 			due = earlier(due, j.at)
 			continue
@@ -298,6 +301,41 @@ func (l *Loop) followed(t todo, j *job) {
 			delete(n.want, t.path)
 		}
 	}
+}
+
+// databasesInUse is Device.DatabasesInUse for the project at root. The disk is asked anew, since the last try can be minutes old: what a
+// program has closed by now is tried again at once, and counts as something else until it is in place.
+func (l *Loop) databasesInUse(ctx context.Context, spaceID, root string) (dbs []contract.UnsentFile, others bool) {
+	var locked []string
+	l.mu.Lock()
+	for t, j := range l.jobs {
+		switch {
+		case t.spaceID != spaceID || j.idle || !concerns(j.set, root):
+		case t.op == opPlace && j.code == contract.CodeLocked && j.together() == nil:
+			locked = append(locked, t.path)
+		default:
+			others = true
+		}
+	}
+	l.mu.Unlock()
+	slices.Sort(locked)
+	for _, path := range locked {
+		f, waits := l.o.Store.OpenDatabase(ctx, spaceID, path)
+		if waits {
+			dbs = append(dbs, f)
+			continue
+		}
+		if others = true; !f.Database {
+			continue
+		}
+		l.mu.Lock()
+		if j := l.jobs[todo{key{spaceID, path}, opPlace}]; j != nil && j.code == contract.CodeLocked {
+			j.at = time.Time{}
+			l.tell()
+		}
+		l.mu.Unlock()
+	}
+	return dbs, others
 }
 
 // freed lets what waited for a program try again: some program ended. l.mu is held.

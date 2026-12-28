@@ -25,6 +25,8 @@ export interface SocketInfo {
   savedAt: number;
   /** What the hub needs of that report after a sleep; absent when it has no room here. */
   sync?: NsReport[];
+  /** Computers: how many folders it keeps that the hub has no row of (`device.status.keptHere`). */
+  keptHere?: number;
   /** Laptops: where it connected from (`networkOf`). */
   network?: string;
   /** Viewers: the web session's expiry as last read (it slides with HTTP use); unset = read it before the next push. */
@@ -215,10 +217,13 @@ export class Hub {
   /**
    * D-683: the newest report stays with its connection and is not lost when the object sleeps, which costs no row. The
    * platform gives an attachment little room, so names of files stay out, and with too many namespaces all of it does.
+   * `keptHere`: of that report, null for none; absent when no report came.
    */
-  keepReport(deviceId: string, report: SyncReport): void {
+  keepReport(deviceId: string, report: SyncReport, keptHere?: number | null): void {
     for (const ws of this.deviceSockets(deviceId)) {
       const { sync: _old, ...info } = this.info(ws)!;
+      if (keptHere === null) delete info.keptHere;
+      else if (keptHere !== undefined) info.keptHere = keptHere;
       if (!info.welcomed) continue;
       const next: SocketInfo = { ...info, statusAt: report.at, sync: report.namespaces.map(withoutNames) };
       this.setInfo(ws, JSON.stringify(next).length <= DEFAULTS.doAttachmentMaxBytes ? next : { ...info, statusAt: report.at });

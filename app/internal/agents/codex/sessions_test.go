@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -38,7 +39,7 @@ func TestSessionsAreListed(t *testing.T) {
 	}
 	want := contract.LocalSession{SessionID: testFilesSid, CwdAbs: testFilesCwd, StartAbs: testFilesCwd, TranscriptPath: path, CreatedAt: testFilesStart.UnixMilli(),
 		UpdatedAt: st.ModTime().UnixMilli(), Title: "Fix the cart, please", StateBytes: int64(len(l.String()))}
-	if list, err := h.a.ListLocal(t.Context()); err != nil || len(list) != 1 || list[0] != want {
+	if list, err := h.a.ListLocal(t.Context()); err != nil || len(list) != 1 || !reflect.DeepEqual(list[0], want) {
 		t.Errorf("listed %+v %v\n  want %+v", list, err, want)
 	}
 	if c, ok := h.a.find(testFilesSid); !ok || c.Mode != "read-only" || !c.open || !c.asked || c.Version != "0.171.0" || c.Originator != "lunafold" || c.Provider != "openai" {

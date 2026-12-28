@@ -20,6 +20,7 @@ import (
 	"github.com/hazemdawahi/lunafold/app/internal/agents/claude"
 	"github.com/hazemdawahi/lunafold/app/internal/agents/manager"
 	"github.com/hazemdawahi/lunafold/app/internal/contract"
+	"github.com/hazemdawahi/lunafold/app/internal/keephere"
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/config"
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/control"
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/engine"
@@ -118,6 +119,7 @@ type Daemon struct {
 	cfgMod  time.Time
 	cfgSize int64
 	refused map[string]string // spaceId → why its folder is not synced (D-190)
+	kept    *keephere.Store   // the folders that are kept on one computer; every space and the profile have it
 
 	keep sync.Once // onSettings
 }
@@ -179,6 +181,9 @@ func Run(ctx context.Context, opts Options) error {
 
 // build assembles the runtime stack.
 func (d *Daemon) build() error {
+	if err := d.openKept(); err != nil {
+		return err
+	}
 	o, c := d.opts, d.cfg
 	clock := o.Clock
 	if clock == nil {
@@ -231,7 +236,7 @@ func (d *Daemon) build() error {
 	d.jobs = d.newJobs(clock)
 	d.commands = d.newCommands(d.jobs.ForStarts(), d.forStarts(), clock)
 	take, why := d.takes()
-	caps, d.takesWhy = append(caps, take...), why
+	caps, d.takesWhy = append(append(caps, contract.CapabilityKeepHere), take...), why
 	d.makeValues(clock)
 	d.back, d.tools = openBack(d, clock), newTools(d, clock)
 	d.list, d.ready = newComputerList(d, clock), newReady(d, clock)
@@ -250,6 +255,7 @@ func (d *Daemon) build() error {
 		Powers:  func() []contract.PowerAdopted { return d.servers.powers() },
 		Restore: d.back.forRouter, Spawn: d.ready.spawn,
 		Jobs:       d.jobs,
+		KeepHere:   d.keepHere(),
 		HTTPClient: httpClient, OwnerIdle: ownerIdle, Timing: timing, TuneWS: o.TuneWS})
 	if err != nil {
 		return err
@@ -509,6 +515,7 @@ func (d *Daemon) reloadSpaces() {
 	}
 	d.checkSpaces(cfg.Spaces)
 	d.cmu.Lock()
+	cfg.Spaces = withKept(cfg.Spaces, d.kept)
 	modes := !slices.Equal(d.cfg.RemoteSessionModes, cfg.RemoteSessionModes) || (d.cfg.RemoteSessionModes == nil) != (cfg.RemoteSessionModes == nil)
 	d.cfg.Spaces, d.cfg.RemoteSessionModes = cfg.Spaces, cfg.RemoteSessionModes
 	d.cmu.Unlock()
@@ -525,7 +532,7 @@ func (d *Daemon) reloadSpaces() {
 // profile is this laptop's PathProfile (stream.md §5).
 func (d *Daemon) profile() contract.PathProfile {
 	p := contract.PathProfile{Home: d.opts.Home, Spaces: map[string]string{}, ClaudeConfigDir: config.ClaudeConfigDir(d.cfg, d.opts.Home),
-		UID: int64(max(d.opts.UID, 0)), TmpRoot: claude.TmpRoot(d.env(), d.opts.UID)} // Windows has no uid: os.Getuid gives -1 (D-420)
+		UID: int64(max(d.opts.UID, 0)), TmpRoot: claude.TmpRoot(d.env(), d.opts.UID), Kept: d.kept} // Windows has no uid: os.Getuid gives -1 (D-420)
 	for _, s := range d.cfg.Spaces {
 		p.Spaces[s.SpaceID] = s.Path
 	}

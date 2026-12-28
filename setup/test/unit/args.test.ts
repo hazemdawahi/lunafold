@@ -24,6 +24,14 @@ describe("command line", () => {
     expect(parseOptions(["uninstall", "--purge"])).toMatchObject({ command: "uninstall", purge: true });
   });
 
+  it("--keep-here: once for each project, with init alone", () => {
+    expect(parseOptions(["--keep-here", "personal", "--keep-here", "shop/site"])).toEqual({ ...parseOptions([]), keepHere: ["personal", "shop/site"] });
+    for (const wrong of [["--keep-here", " "], ["--keep-here"], ["--recover", "--keep-here", "a"], ["init", "--adapter", "--keep-here", "a"], ["uninstall", "--keep-here", "a"]]) {
+      expect(() => parseOptions(wrong), wrong.join(" ")).toThrow();
+    }
+    expect(usage(false)).toContain("--keep-here <name>");
+  });
+
   it("options", () => {
     expect(
       parseOptions([

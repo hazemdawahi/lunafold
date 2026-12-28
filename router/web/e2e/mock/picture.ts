@@ -101,6 +101,7 @@ export const PICTURE_PROJECTS = [{ root: "demo" }, { root: "search-model" }];
 export function setPicture(st: State, write: Write, moment: Moment, ourSessions = true): void {
   const now = Date.now();
   const { mac, pc, server } = machines(st, now);
+  st.kept = [];
   const ns = folder(st, write);
   st.status.warnings = [];
   if (ourSessions) st.status.agentSessions = true;

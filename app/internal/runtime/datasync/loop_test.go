@@ -52,6 +52,7 @@ type stage struct {
 	moved    func(contract.DataMoved) error
 	words    []string
 	place    func(sets []contract.DataSet) error
+	open     []string // the databases that a program has open
 	did      []string
 	run      func(ctx context.Context, s contract.DataStore, t contract.DataTransfer) error
 	runs     []string
@@ -275,6 +276,11 @@ func (r stageStore) GiveUp(_, path string) error {
 	r.s.note(&r.s.did, "give up %s", path)
 	return nil
 }
+func (r stageStore) OpenDatabase(_ context.Context, _, path string) (f contract.UnsentFile, waits bool) {
+	r.s.mu.Lock()
+	defer r.s.mu.Unlock()
+	return contract.UnsentFile{Path: path, Database: strings.HasSuffix(path, ".db")}, slices.Contains(r.s.open, path)
+}
 func (r stageStore) Tidy(context.Context) error {
 	r.s.mu.Lock()
 	defer r.s.mu.Unlock()
@@ -426,6 +432,15 @@ func TestLooks(t *testing.T) {
 		s.look = func(context.Context, string) (Look, error) { waiting--; return Look{Waiting: max(waiting, 0)}, nil }
 		s.start()
 		s.want(s.after(oneLook/2, &s.looks), "0 0", "120 0")
+	})
+	bubble(t, "a database that a program has open", contract.DeviceLaptop, func(t *testing.T, s *stage) {
+		looks := 0
+		s.look = func(context.Context, string) (Look, error) {
+			looks++
+			return Look{Open: looks < 3, Again: []string{"data/app.db"}}, nil
+		}
+		s.start()
+		s.want(s.after(oneLook/2, &s.looks), "0 0", "120 0", "240 0")
 	})
 	bubble(t, "only where something changed", contract.DeviceLaptop, func(t *testing.T, s *stage) {
 		var says atomic.Pointer[Look] // nil: the look fails
@@ -1241,6 +1256,46 @@ func TestATransferToThisDevice(t *testing.T) {
 		if n := len(s.words); !strings.HasSuffix(s.words[n-1], "placed") || !strings.HasSuffix(s.words[n-2], "later locked") {
 			t.Errorf("%q", s.words)
 		}
+	})
+	// A command does not wait for the program that has a database open, and for everything else that is in use it does.
+	bubble(t, "databases in use", contract.DeviceLaptop, func(t *testing.T, s *stage) {
+		s.place = func(sets []contract.DataSet) error {
+			s.mu.Lock()
+			defer s.mu.Unlock()
+			if p := sets[0].Path; slices.Contains(s.open, p) || p == "p/film.mp4" {
+				return contract.NewError(contract.CodeLocked, "")
+			}
+			return nil
+		}
+		is := func(want string, others bool) {
+			t.Helper()
+			dbs, more := s.loop.databasesInUse(t.Context(), aSpace, "p")
+			var names []string
+			for _, f := range dbs {
+				names = append(names, f.Path)
+			}
+			if strings.Join(names, " ") != want || more != others {
+				t.Fatalf("%q, and others: %v; want %q, %v", names, more, want, others)
+			}
+		}
+		s.open = []string{"p/b.db", "p/a.db", "q/other.db"}
+		s.start()
+		s.loop.Connected()
+		is("", false)
+		for i, p := range []string{"p/b.db", "p/a.db", "q/other.db"} {
+			s.order(fmt.Sprint("db", i), p, 1)
+		}
+		s.after(time.Second, &s.did)
+		is("p/a.db p/b.db", false)
+		s.order("film", "p/film.mp4", 1)
+		s.after(time.Second, &s.did)
+		is("p/a.db p/b.db", true)
+
+		s.mu.Lock()
+		s.open = []string{"p/a.db"}
+		s.mu.Unlock()
+		is("p/a.db", true) // the other one was closed: it does not wait for its next try
+		s.want(s.after(time.Second, &s.did), "2 place p/b.db")
 	})
 	for _, c := range []struct {
 		code      contract.ErrorCode

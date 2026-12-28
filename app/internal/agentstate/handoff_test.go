@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -303,5 +304,59 @@ func TestGoesOnFromItsOwnCopyWhenTheAnswerWasLost(t *testing.T) {
 			lap.wantNoBranch(t)
 			lap.wantStored(t, "prepared", first+second+third)
 		})
+	}
+}
+
+// lostAnswers is an event sink whose questions for the known keys get no answer, so many times.
+type lostAnswers struct {
+	contract.EventSink
+	left atomic.Int32
+}
+
+func (l *lostAnswers) KnownKeys(ctx context.Context, sid string) (map[string]contract.EventKeyInfo, error) {
+	if l.left.Add(-1) >= 0 {
+		return nil, contract.NewError(contract.CodeUnavailable, "connection reset by peer")
+	}
+	return l.EventSink.KnownKeys(ctx, sid)
+}
+
+// The line breaks while a session comes to its next machine. Its start waits for the line, as it does for the files before: a
+// reply that moves does not end over it. Without an end to that, the start fails in handoffSyncStallMs.
+func TestPrepareGoesOnOnceTheLineIsBack(t *testing.T) {
+	for _, times := range []int32{1, 5, 1 << 20} {
+		ctx := context.Background()
+		w := newWorld()
+		lap := w.device(t, contract.DeviceLaptop, laptopID, "MacBook", "dev/app")
+		lost := &lostAnswers{EventSink: w.events}
+		mac := w.device(t, contract.DeviceMachine, machineID, "cloud", "work/app", func(d *contract.AgentDeps) { d.Events = lost })
+		w.storage.SetSessionLease(sid, 1, laptopID, "", "")
+		lap.leases.Grant(sid, 1)
+		lines := prompt(t, "u1", lap.space, 1, "build it")
+		lap.writeTranscript(t, lines)
+		res, err := lap.s.FlushSession(ctx, sid, 1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		w.storage.SetSessionLease(sid, 2, machineID, laptopID, "")
+		lap.leases.Release(sid)
+		mac.leases.Grant(sid, 2)
+		lost.left.Store(times)
+		done, start := make(chan error, 1), w.clock.Now()
+		go func() {
+			done <- mac.s.PrepareSession(ctx, sid, 2, contract.ResumeFrom{AgentSeq: res.AgentSeq, Transcript: res.Transcript}, false)
+		}()
+		err = advanceUntil(t, w, time.Second, 1000, done)
+		if times == 1<<20 {
+			if took := w.clock.Now().Sub(start); !contract.IsCode(err, contract.CodeUnavailable) || took < contract.HandoffSyncStallMs*time.Millisecond {
+				t.Errorf("a line that stays away: %v after %v", err, took)
+			}
+			continue
+		}
+		if err != nil || lost.left.Load() >= 0 {
+			t.Errorf("%d answers got lost: %v, %d of them never asked for", times, err, lost.left.Load()+1)
+		}
+		if got := mac.readTranscript(t); got != onDevice(lines, lap, mac) {
+			t.Errorf("the conversation there: %q", got)
+		}
 	}
 }

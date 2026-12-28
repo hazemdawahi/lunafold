@@ -138,7 +138,13 @@ type spaceMeta struct {
 	Reviews      map[string]reviewItem          `json:"reviews,omitempty"`
 	OwnRules     map[string]ownRule             `json:"ownRules,omitempty"`
 	ConflictOf   map[string]contract.ConflictOf `json:"conflictOf,omitempty"`
-	Retry        map[string]int64               `json:"retry,omitempty"`
+	// Commands is when this device had commands started on other ones, by "<device> <project folder>" (commandOn).
+	Commands map[string]commandSpan `json:"commands,omitempty"`
+	// HalfDBs are the databases at whose names a version is only in part, since a program came in the middle of its landing (place).
+	HalfDBs map[string]bool `json:"halfDBs,omitempty"`
+	// BesideDBs are the names that another device's versions of databases get beside the ones here (placeBeside).
+	BesideDBs map[string]string `json:"besideDBs,omitempty"`
+	Retry     map[string]int64  `json:"retry,omitempty"`
 	// Skipped are the remote changes not written here that full rescans try again (skippedChange).
 	Skipped map[string]skippedChange `json:"skipped,omitempty"`
 	// Losses are the session folders that stay as they are after a lost lease (loss).
@@ -156,6 +162,8 @@ type spaceMeta struct {
 	// Inside are the projects that the router has in the folder of one of First: they moved there or went up before it, and
 	// nothing of them waits (D-994).
 	Inside map[string]bool `json:"inside,omitempty"`
+	// Twins are the kept folders of whose name others have a project at the router, by contract.WideKey (noteTwins).
+	Twins map[string]bool `json:"twins,omitempty"`
 	// Marks: the records know which entries are big files (dataRound). An older program drops it.
 	Marks bool `json:"marks,omitempty"`
 	// Pause is the owner's pause of this folder, nil without one, and LastSync the lastSyncAt of the status when this was saved.

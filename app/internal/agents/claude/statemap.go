@@ -226,13 +226,27 @@ func (a *Adapter) SharedAndConfigMap(ctx context.Context, spaces []contract.Loca
 			})
 		}
 	}
-	for _, d := range []string{"agent-memory", "plans", "tasks"} {
+	walkFiles(filepath.Join(cfg, "agent-memory"), nil, func(rel, p string) {
+		add("agent-memory/"+rel, p, contract.ClassShared, false)
+	})
+	plans := map[string]string{}
+	for _, d := range []string{"plans", "tasks"} {
 		walkFiles(filepath.Join(cfg, d), nil, func(rel, p string) {
-			if d == "tasks" && !strings.Contains(rel, "/") {
-				return // tasks/<listId>/** only
+			if d == "plans" || strings.Contains(rel, "/") { // tasks/<listId>/** only
+				plans[d+"/"+rel] = p
 			}
-			add(d+"/"+rel, p, contract.ClassShared, false)
 		})
+	}
+	if len(plans) > 0 { // the walk is before the look at the transcripts, so each one is of a line that they have
+		named, err := a.planNames(ctx, spaces, plans)
+		if err != nil {
+			return nil, err
+		}
+		for lp, p := range plans {
+			if named(lp) {
+				add(lp, p, contract.ClassShared, false)
+			}
+		}
 	}
 	if fileExists(filepath.Join(cfg, "CLAUDE.md")) {
 		add("config/CLAUDE.md", filepath.Join(cfg, "CLAUDE.md"), contract.ClassConfig, false)
@@ -257,10 +271,25 @@ func (a *Adapter) SharedAndConfigMap(ctx context.Context, spaces []contract.Loca
 			add("config/plugins/"+f, p, contract.ClassConfig, true)
 		}
 	}
+	kept, known := a.keptPlugins(spaces)
+	a.mu.Lock()
+	a.keptMarket = kept
+	a.mu.Unlock()
+	some := agentstate.KeepsAny(agentstate.ProfileOf(spaces))
+	stays := func(rel string) bool {
+		market, _, _ := strings.Cut(rel, "/")
+		return kept(market) || some && !known[market] // of one that was taken away nobody can tell where its files came from
+	}
 	for _, d := range configPluginDirs {
 		walkTree(filepath.Join(cfg, "plugins", d), excludedDirs, func(rel, p string) {
-			add("config/plugins/"+d+"/"+rel, p, contract.ClassConfig, false)
-		}, func(rel string, reason contract.SkipReason) { skip("config/plugins/"+d+"/"+rel, reason) })
+			if !stays(rel) {
+				add("config/plugins/"+d+"/"+rel, p, contract.ClassConfig, false)
+			}
+		}, func(rel string, reason contract.SkipReason) {
+			if !stays(rel) {
+				skip("config/plugins/"+d+"/"+rel, reason)
+			}
+		})
 	}
 	add("config/redactions.json", "", contract.ClassConfig, false)
 	add("config/skipped.json", "", contract.ClassConfig, false)

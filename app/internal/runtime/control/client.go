@@ -281,6 +281,25 @@ func (c *Client) BringValues(ctx context.Context) (Brought, error) {
 	return came, err
 }
 
+// Projects is GET /v1/projects.
+func (c *Client) Projects(ctx context.Context) ([]contract.LocalProject, error) {
+	var res contract.LocalProjects
+	err := c.Do(ctx, http.MethodGet, "/v1/projects", nil, &res)
+	return res.Projects, err
+}
+
+// KeepProject is POST /v1/projects/keep.
+func (c *Client) KeepProject(ctx context.Context, r contract.LocalProjectRequest) (contract.KeepAnswer, error) {
+	var a contract.KeepAnswer
+	err := c.Do(ctx, http.MethodPost, "/v1/projects/keep", r, &a)
+	return a, err
+}
+
+// SyncAgain is POST /v1/projects/sync-again.
+func (c *Client) SyncAgain(ctx context.Context, r contract.LocalProjectRequest) error {
+	return c.Do(ctx, http.MethodPost, "/v1/projects/sync-again", r, nil)
+}
+
 // Shutdown is POST /v1/shutdown.
 func (c *Client) Shutdown(ctx context.Context) error {
 	return c.Do(ctx, http.MethodPost, "/v1/shutdown", nil, nil)

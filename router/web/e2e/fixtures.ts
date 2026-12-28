@@ -9,7 +9,7 @@ import { TEST_CREDENTIAL_ID, TEST_USER_HANDLE } from "./mock/ids.ts";
 import type { Moment } from "./mock/picture.ts";
 import type { PushState } from "./mock/push.ts";
 import type { GivenValues, valuesSaid } from "./mock/values.ts";
-import type { JobView, MachinePower } from "../src/contract.ts";
+import type { JobView, KeepAnswer, MachinePower } from "../src/contract.ts";
 
 // Shared fixtures: a mock-router client, a signed-in page and a WebAuthn authenticator.
 // Chromium gets a real virtual authenticator (CDP WebAuthn domain); WebKit has none that Playwright can drive, so it gets a
@@ -112,6 +112,10 @@ export interface MockClient {
   startsAgain(ms: number): Promise<void>;
   /** The hub has these projects from now on, or one for each top folder in which a session ran (mock/projects.ts). */
   projects(projects?: Array<Record<string, unknown> & { root: string }>): Promise<void>;
+  /** What a computer answers from now on when a page asks it to keep a project; "silent": nothing. Without it: done, and the hub had it. */
+  keepSays(says?: KeepAnswer | "silent"): Promise<void>;
+  /** The first computer has finished a click on this project: the hub closes it now. */
+  closes(root: string): Promise<void>;
   /** One warning of each code, or of these codes (mock/warnings.ts); `[]` takes them all away. */
   warnings(codes?: string[]): Promise<void>;
   /** Every answer comes `ms` later, or only those of a method and a path; 0 makes the hub fast again. */
@@ -187,6 +191,8 @@ function mockClient(request: APIRequestContext, baseURL: string, ourSessions: bo
     lateFirst: async (ms) => void (await post("late-first", { ms })),
     startsAgain: async (ms) => void (await post("starts-again", { ms })),
     projects: async (projects) => void (await post("projects", projects ? { projects } : {})),
+    keepSays: async (says) => void (await post("keep-says", { says })),
+    closes: async (root) => void (await post("closes", { root })),
     warnings: async (codes) => void (await post("warnings", codes ? { codes } : {})),
     delay: async (ms, only = {}) => void (await post("delay", { ms, ...only })),
     offline: async (on) => void (await post("offline", { on })),

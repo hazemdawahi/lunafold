@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import closed from "../../../contracts/examples/files-api/KeptFolder.json";
 import guardExample from "../../../contracts/examples/state/GuardConfirmation.json";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { valuesYesText, type ValuesView } from "../../../contracts/ts/src/values.ts";
@@ -16,6 +17,7 @@ import { ProjectRow, Projects } from "../src/ui/dashboard/Projects.tsx";
 import { JobList } from "../src/ui/dashboard/RunningNow.tsx";
 import { showValuesAsk, ValuesAsk } from "../src/ui/dashboard/ValuesAsk.tsx";
 import { NeedsPanel } from "../src/ui/home/needs.tsx";
+import { KeepRows } from "../src/ui/projects/KeepRows.tsx";
 import { WorkspaceShell } from "../src/ui/shell/WorkspaceShell.tsx";
 import { apiError, json } from "./helpers/fakeRouter.ts";
 import { device, LAPTOP, NS, power, SERVER, serverDevice, status } from "./helpers/hub.ts";
@@ -78,7 +80,7 @@ const all = (selector: string) => [...(root?.querySelectorAll<HTMLElement>(selec
 const slot = (name: string) => all(`[data-slot="${name}"]`);
 const texts = (name: string) => slot(name).map((el) => el.textContent!.replace(/\s+/g, " ").trim());
 
-beforeAll(async () => void (await Promise.all([NeedsPanel.preload(), ValuesAsk.preload(), JobList.preload(), import("../src/ui/dashboard/bigLine.ts"), import("../src/ui/shell/parts/storage.ts")])));
+beforeAll(async () => void (await Promise.all([NeedsPanel.preload(), ValuesAsk.preload(), JobList.preload(), import("../src/ui/dashboard/bigLine.ts"), import("../src/ui/shell/parts/projectMenu.ts"), import("../src/ui/shell/parts/storage.ts")])));
 beforeEach(() => {
   asked = [];
   gives.length = 0;
@@ -471,6 +473,42 @@ describe("the projects", () => {
     render(<Projects projects={views} machines={machines} loading={false} last={<li>1 private project</li>} />, root);
     expect(all("li").map((li) => li.textContent)).toEqual(["demoAll computers + gpu-box", "1 private project"]);
   });
+
+  it("show the ones that a computer keeps: a closed one by its name and without a menu, the others as a number", async () => {
+    hub({ devices: [mac({ keptHere: 1 }), pc(), box()] }, [project("demo", { lastActivityAt: closed.since - 1 }), project("old", { lastActivityAt: 1 })]);
+    app.set({ kept: { [NS]: [closed] } });
+    await show();
+    expect(texts("project-row")).toEqual(["ml-trainingOnly on MacBook AirYour hub still has the old copy.", "demoAll computers + gpu-box", "oldAll computers + gpu-box"]);
+    expect(texts("private-row")).toEqual(["1 private projectOnly on MacBook Air"]);
+    expect(slot("project-row").map((li) => li.querySelector("button")?.getAttribute("aria-label") ?? null)).toEqual([null, "Actions for demo", "Actions for old"]);
+    expect(slot("project-row")[0]!.querySelector("a")!.getAttribute("href")).toBe(`#/files/${NS}?path=ml-training`);
+  });
+
+  it("say what a computer said of a click that it has not finished, and offer no second one", async () => {
+    const said = "A session is working in demo on gpu-box. Stop it first.";
+    hub({}, [project("demo", { lastActivityAt: 2 }), project("old", { lastActivityAt: 1 })]);
+    app.set({ keeping: { [`${NS}:demo`]: said } });
+    await show();
+    expect(texts("project-row")).toEqual([`demo${said}`, "oldAll computers + gpu-box"]);
+    expect(slot("project-row").map((li) => li.querySelector("button")?.getAttribute("aria-label") ?? null)).toEqual([null, "Actions for old"]);
+  });
+
+  it("speak of the other copies under the way to keep one, where there are some", async () => {
+    root = document.createElement("div");
+    document.body.appendChild(root);
+    const rows = (devices: Device[], servers?: string[]) => {
+      const view = projectsOf(status(), {}, { [NS]: [{ ...project("demo"), servers } as Project] }).find((p) => p.root === "demo")!;
+      render(<KeepRows project={view} machines={machinesOf(status({ devices, machine: power({ deviceId: SERVER }) }))}>{null}</KeepRows>, root!);
+      return all("button").map((b) => b.textContent);
+    };
+    const able = { capabilities: ["keep_here"] };
+    const copies = "The copies on your other machines stay there and stop syncing.";
+    expect(rows([mac(able)])).toEqual(["Keep on MacBook Air only"]);
+    expect(rows([mac(able), box()])).toEqual([`Keep on MacBook Air only${copies}`]);
+    expect(rows([mac(able), box()], [])).toEqual(["Keep on MacBook Air only"]);
+    expect(rows([mac(able), pc(able)])).toEqual([`Keep on one computer only${copies}`]);
+    expect(rows([mac({ ...able, presence: "offline" }), box()])).toEqual(["Keep on MacBook Air onlyOff now"]);
+  });
 });
 
 describe("the first day", () => {
@@ -481,6 +519,13 @@ describe("the first day", () => {
     // The same words stand there once.
     expect(root!.textContent!.match(/Open with any tool/g)).toHaveLength(1);
     expect(texts("workspace-state")).toEqual(["Everything is up to date."]);
+  });
+
+  it("asks for no project where a computer keeps some for itself", async () => {
+    hub({ devices: [mac({ keptHere: 3 })] }, []);
+    await show();
+    expect(texts("no-project")).toEqual([]);
+    expect(texts("private-row")).toEqual(["3 private projectsOnly on MacBook Air"]);
   });
 
   it("says that a computer is on its way until it has said hello, and later that it did not come", async () => {

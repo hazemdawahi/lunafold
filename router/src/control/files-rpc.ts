@@ -136,6 +136,7 @@ function filesCallSync(app: App, call: Exclude<FilesCall, { op: "commit" }>, at:
       validatePath(call.path, true);
       const lockNull = files.locks.active(call.ns, at).some((l) => l.lockNull && l.path === call.path);
       if (files.stat(n, call.path) === null && !lockNull) throw new FilesError("not_found", "no such resource", { path: call.path });
+      app.keep.check(call.ns, [{ path: call.path, recursive: false }], at);
       files.locks.check(p, call.ns, [{ path: call.path, recursive: false }], call.lockTokens, false, at);
       return files.props.patch(call.ns, call.path, call.ops) satisfies PropPatchResult;
     }

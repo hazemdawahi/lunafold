@@ -361,6 +361,10 @@ export class JoinWorld extends World {
           return { ...look, folders: [{ path: folder, why: "named", projects: 0, lastProject: null }] };
         },
         size: async () => null,
+        projects: async (_bin, folder) => {
+          w.looks.push(`--projects ${folder}`);
+          return w.projects.get(folder) ?? null;
+        },
         hub: async () => {
           const token = w.keychain.get("device-token");
           if (token === undefined) return "no_key";

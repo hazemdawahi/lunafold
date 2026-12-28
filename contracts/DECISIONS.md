@@ -8352,6 +8352,115 @@ the group `starts` in config.md §9 are proposals: nobody measured them on real 
   without a word it does nothing, since it would turn off the only server. Cost: one more word to type for who has one
   server. Source: stream.md §5; jobs.md §13.1, §14.6; files-api.md §13.
 
+## 106. A project that stays on one computer (2026-12-26)
+
+One linked folder, and everything in it syncs by itself unless its owner says otherwise. The one thing he can say is "Keep
+on this computer only", for a project (keep-here.md).
+
+- **D-1035 A kept folder counts as outside the linked folder, for everything.** The file sync, conversations, memory, environment
+  values, big files, ports, commands, lists of packages and the agent's setup for all projects (plugins that lie in the folder,
+  the copies of their files, and links into it) ask one question about a path, and a kept folder gets the answer of a folder
+  that was never linked. Why: a list of switches, one for each kind of thing, has a hole wherever the next kind is
+  added; everything that Lunafold has leaves alone what is outside already. Cost: all or nothing, for a whole project. A
+  session in another project can still read a file of it. Source: keep-here.md §1; state.md §10.1, §13.7.
+- **D-1036 The click only stops the sync, and the hub's old copy stays.** It deletes nothing, on no machine and not at the
+  router, asks nothing, and "Sync again" takes it back. The router closes the folder: it can be read, and nobody changes it.
+  Why: a click that deletes needs a question, and a wrong one loses work; one that only stops can be one tap. Cost: what
+  was in the hub before is still there and takes its room, and the project's line says so. Source: keep-here.md §4, §5.
+- **D-1037 The choice stands on the computer, in a list and in a mark inside the folder, and either one is enough.** Why: a list
+  alone loses a folder that is renamed while the program is off, and its new name would go up; a mark alone is lost with a
+  `git clean -fdx`, or with a folder that is deleted and made again. The mark lies in `.git` where there is one, so that it is
+  in no commit. Elsewhere it is a folder of its own with a `.gitignore` of `*` in it: git leaves out all of it, so a repository
+  that is made there later has it in no commit either, and no clone takes it to another machine. When the list is lost and the
+  linked folder cannot be read, because its drive is away, everything in it is held back until somebody could look for the
+  marks. Cost: a copy of the folder is kept as well, and a `git clone` of it is not. The list is a file of its own, since setup
+  writes the config anew for another hub. One process writes it, the daemon or the runner, and a command beside it only reads
+  it: else a command that runs for long would write the list of its start over a newer click. Source: keep-here.md §3;
+  https://git-scm.com/docs/git-clean; https://git-scm.com/docs/gitignore; https://git-scm.com/docs/gitrepository-layout.
+- **D-1038 The click has two states, and each is written down before the next.** `stopping`: nothing goes up, what is missing still
+  comes. `kept`: neither. In between the computer waits for the commit on its way and reads the feeds to their heads, and only
+  then asks what the router has. Why: an answer that was lost would make a folder that is in the hub look as if it had never
+  been there, and a computer that closes a folder before it has everything of it would keep an old version. Without a
+  connection the click still stops the uploads at once. While a click is on its way the changes of others come as always, but
+  for one: when another device moved or deleted the folder itself, or one around it, only the records go. Else the folder would
+  leave this disk together with its mark, and its new name would sync. A click that was made without a net can meet days of
+  others' work, so the deletes and renames inside the folder are done: with their records gone each such file would be
+  there twice. "Sync again" is written down in the same way. After the router's yes, or at once for a folder that it never
+  had, the entry carries this computer's own id in `by`: it ends by itself, without a time limit and after a restart too.
+  Only a router that gave no yes is a no for the person. Cost: a click can say "The rest follows by itself." and end later, and
+  a project that was renamed elsewhere in that time is there under both names, the old one private. Source: keep-here.md §4,
+  §7.
+- **D-1039 The router says no with a lock.** A change below a closed folder is `423 locked` with a `Lock` made from the row and
+  `kept: true`; there is no error code of its own. Why: a device has this case already: it keeps back what is below the locked
+  path and sends the rest of the commit. A code that it does not know would stop the uploads of all its projects. WebDAV clients
+  know `423` as well. Cost: a lock that no list shows and no token opens. Source: state.md §11.3;
+  https://www.rfc-editor.org/rfc/rfc4918#section-11.3.
+- **D-1040 Every device gets the whole list, and the router waits for nobody.** It is in each `welcome` and sent again with every
+  change, with no answer and no outbox. Why: a list that is always whole cannot miss a step, and a machine that was off for
+  a month needs no other way than one that was off for a minute. The lock holds for as long as a device has not heard. Cost: up
+  to `keepHereFoldersMax` rows in each `welcome`. A machine learns the names of closed folders that it never had. Source:
+  keep-here.md §6; stream.md §5.
+- **D-1041 Taking the rule away is no delete.** Each device compares the router's index below the folder with its own records before
+  the rule goes, and a file goes from a disk only when somebody deleted or moved it on another device. The router's list of
+  deleted paths tells: what it has with a `deletedSeq` above the version in the device's record was deleted while this device
+  did not listen, and goes here as ever; a file that changed here stays. What is gone there without that loses only its record
+  and goes up again. What is missing here comes again. It counts as the owner's own delete only on the computer that keeps
+  the folder, only where this very click opened it, and never at a former place. Why: the folders on the other machines stood
+  still for weeks, and their owner may have cleared them away; read as a delete, that would empty the project everywhere.
+  And a computer that was off when the folder was opened must not bring back what was deleted since. The two numbers need
+  no clock. Cost: a file that he deleted on another machine meanwhile is there again. So is one that a computer brings which was
+  off for longer than `historyRetentionDays`, and one that he deleted here when the program died right after the router's
+  yes. Whoever lets the router delete the old copy of a closed folder one day must keep those deletes apart. Source:
+  keep-here.md §7; state.md §8, §8.1; files-api.md §8.5.
+- **D-1042 Who made an entry ends it.** One that came with the router's list ends when its folder is no longer in the list. One that
+  was clicked on a computer ends only by a click on that computer. Any computer can open the folder at the router. Why: a
+  computer that is lost must not hold a project for ever, and a server cannot be asked; but no message of a hub, and nobody at
+  another machine, may send up what a person chose to keep here. Cost: after "Sync again" elsewhere the project is in two
+  places that do not sync with each other, and the computer that keeps it says so. Source: keep-here.md §6, §7; auth.md §12.
+- **D-1043 A conversation is private when it started in a kept folder, is in one now, or has a line in one since the click.** A folder
+  that the router never had counts from the first line on. From then on nothing of the session leaves, also when it goes back to
+  another project. A Codex session names a folder with each turn, so each turn is asked and not the start alone. Why: a
+  conversation holds what the agent read there, and its file is one piece: it cannot go up without those lines. Cost: a
+  session that went into a private folder for one command stays on this computer from then on. What the router had of it
+  before stays there. Source: keep-here.md §2; agents.md §8.5.
+- **D-1044 A plan or a task list goes up only when a session that syncs names it.** Until now all of the agent's went up, those of
+  sessions outside the linked folder too. Why: they lie in one folder for all projects, with no word in them about whose they
+  are, and nothing that we have shows for certain how the agent ties them to a session. So a file that cannot be shown to
+  belong to a session that syncs stays. The names of a private session's plans and lists are written into the folder's entry:
+  once its conversation is deleted, nothing else says whose they were. Cost: a list whose name only the environment variable
+  `CLAUDE_CODE_TASK_LIST_ID` tells stays on its computer. What was stored before is not deleted. Source: state.md §13.3; docs/research/claude-state.md 1.4;
+  https://code.claude.com/docs/en/env-vars.
+- **D-1045 The router guards files alone; a device holds everything else back itself.** It sends no conversation, memory or
+  environment value before the `welcome` of its connection has brought the list. Why: these ways carry no project's path that the
+  router could check: a memory folder has a key, a session has a folder that changes. Cost: a device with a fault in its own
+  rule meets no second check for them. Source: keep-here.md §5, §6; stream.md §5.
+- **D-1046 A page can ask a computer to keep a project, and cannot order one up.** The answer is the computer's own word, a no
+  too. It needs no step-up. Why: the wish to stop comes also when only the phone is at hand, and stopping gives nobody
+  anything; sending a private folder up does. Cost: the computer has to be on. Source: files-api.md §6.2; auth.md §12.
+- **D-1047 An opened folder ends its lock with `lock.changed`, and a closed one takes no start of a command.** The message goes out
+  for the path with `lock` `null` after the new list. Why: a device that met the lock would hold the folder back for a day; and a
+  command that starts between the click and the news of it would work in a copy that has stopped. A folder is not closed while
+  a device was asked for a command there and has not listed it. Cost: a computer whose folder is closed cannot start one there
+  from another machine. Source: state.md §11.3; files-api.md §12.2; keep-here.md §5.
+- **D-1048 A former place of a kept folder stays kept, and so does each worktree beside it.** The entry names in `was` every other
+  path that the folder had on this disk since the click, and the worktrees of its repository. What lies there is private like
+  the folder itself, files and conversations, until "Sync again" there. That opens this one place, and the folder that moved on
+  stays private; a new folder that stands at the old name when the moved one is opened gets an entry of its own. A change of
+  letter case is no move. Why: the router and the other machines still have the project at its old name. Without the rule a
+  folder that got a new name would count there as deleted, and empty the project on all of them; and conversations name the
+  path where they were held. Cost: a new project under an old name stays on this computer until somebody says "Sync again",
+  and the list says so in a row of its own. When the list is lost the former places are lost with it, since a mark holds only
+  its own folder. Source: keep-here.md §3, §7; https://git-scm.com/docs/git-worktree.
+- **D-1049 Only a folder with its whole git store in it can be kept alone.** That is a repository, also one inside another
+  repository, or one whose store lies outside the linked folder; and a folder that is in no repository. A click on a worktree
+  is about its repository, since the store is there. A submodule, an inner folder of a repository (also when the linked folder
+  is that repository), and a folder whose `.git` names a store elsewhere in the linked folder are refused, and nothing changes. The
+  terminal names the repository, a page gets `invalid_request`. Why: the store holds the text of every file that was committed.
+  With the store in a project that syncs, the files would go up inside it while their owner reads that they stay.
+  Cost: a part of a repository cannot be kept back this way. `.lunafoldignore` leaves files out on every machine, and what git
+  has of them still syncs. Source: keep-here.md §1; files-api.md §6.2; https://git-scm.com/docs/gitrepository-layout;
+  https://git-scm.com/docs/gitsubmodules.
+
 ## 108. The first screen of a workspace (2026-12-26)
 
 The web app without sessions of our own (`agentSessions` absent, D-1081): what there is, whether all of it is level, and
@@ -8521,8 +8630,9 @@ So did the apps that keep a SQLite file in the project. Another warning gets one
 - **D-1076 Both sides changed a database: both stay, each as a whole.** The copy has the name of the database, and its
   `-wal` that name with `-wal`. Why: SQLite finds a `-wal` only by the name of its database, so a copy of a `-wal`
   alone, or one with the mark behind `-wal`, was rows that nobody could open. The copy is made right before the other
-  version takes the place: made before the download, it left an app without its database for as long as that took. Cost:
-  the rows of two copies are not put together; a person has to do that. Source: state.md §8, §8.3.
+  version takes the place: made before the download, it left an app without its database for as long as that took. When the
+  other version is what a command made that was started from here, it is the other way round: the one here keeps its name
+  (D-1170). Cost: the rows of two copies are not put together; a person has to do that. Source: state.md §8, §8.3.
 - **D-1077 The folder of a database server stays on its device, where the files sync carries it.** Why: a server writes
   many files that only fit together, and a copy of them while it runs is torn. Told by files that only a server makes,
   never by the name of a folder, and never by files that git tracks: a repository can hold such a folder as test data,
@@ -8860,7 +8970,8 @@ measured there, but for the hub's rows an hour of work, which its tests count.
 - **D-1129 After the hub's own day access can still be taken away, and work be stopped.** The count of the day (D-1126)
   is not asked for these: `DELETE` of a device, a web session, a passkey, an app password, the owner's yes and a yes to
   values; signing out; the unlock that these ask for, from a page that is signed in; `POST /v1/bootstrap`, with which
-  `npx lunafold --recover` takes the hub back; and the stop of a server, of a reply and of a job. Nobody may do more
+  `npx lunafold --recover` takes the hub back; the stop of a server, of a reply and of a job; and "Keep on this computer
+  only", which takes a folder from the other machines (keep-here.md §5), but not "Sync again". Nobody may do more
   than on any other day: only the count is skipped. A sign-in without a session stays refused, for a stranger would
   write rows with every call. Why: reading goes on after the hub's own day, so a stolen laptop could read every file and
   conversation for up to 23 hours, while "Remove this computer" and the recovery were refused. Before D-1126 that was an
@@ -9101,6 +9212,92 @@ D-1165 to D-1167: stream.md §7.6, jobs.md §14.1, power.md §1.2. The wire stay
   https://learn.microsoft.com/en-us/windows-hardware/drivers/display/registering-hardware-information;
   https://github.com/oshi/oshi/issues/2907.
 
+## 119. A start beside an open database (2026-12-27)
+
+- **D-1170 A database that a program has open holds no command up, neither its start nor its end, and whoever asked
+  hears which one.** Before a start, a SQLite database that a program on the caller has open is not among the files
+  that have to be in the hub, and the answer says what the target has in its place: an older one, another one, or
+  none. When one of them changed here, the caller looks twice, `runFollowMs` apart, and names what is open then. When
+  a program on the target has it open, the start goes on after the tries of the file sync, and the output of the
+  command begins with the sentence that its own one stays there. The folder of a database server is named and holds
+  nothing up either. After the end, such a database holds `endSeq` back for one more look, `runFollowMs` after the
+  first one that found it open. What is still open then is named in `databases` of the JobRef, beside the note `left`,
+  and the results count as home without it. The sentence about it speaks of the end only, since a job is kept for days
+  and the database can be home a minute later: nothing has to look again. On the caller, a new version that waits for
+  a program there is named too, and is no reason to say that the results are not here. Every other file that was not
+  sent holds a start and an end up as before. Why: a developer's dev server runs all day, and nothing of its database
+  is sent in that time (D-1075). So no command of that project began anywhere, and on a machine whose own server had
+  changed its database no end was ever proved. Waiting would not help: the person would have to stop the server that
+  he works with. To copy an open database was no way: only SQLite itself can do that, and Lunafold opens none
+  (D-1075). The second look is there for a program that ends a moment after the command: what it wrote comes home with
+  the rest, before anybody hears that all is there. At a start it is there for the person who stops the dev server and
+  starts the tests at once: without it they ran with the rows from before, and the answer called a closed database
+  open. Cost: a command can run with an older database than the one here, and only a sentence says so; a test that
+  needs the rows of the dev server has to be started after that was stopped. When only another device's version waits
+  on the target, the first start is about half a minute later, the time of the five tries. A job that leaves a
+  database open gets its end 5 seconds later, and a start beside one that changed goes out 5 seconds later. A hub from
+  before this decision drops the names, so there the person reads only that some files stay on the machine. After a
+  restart of the target the first look is forgotten, and there is one more. When another device deleted a database
+  that is open here, the sentence says "another one" although there is none. Source: jobs.md §10, §13.4, §13.9, §14.3
+  to §14.5; config.md §3; state.md §8.3; app/internal/contract/jobstart.go `StaysHere`;
+  app/internal/runtime/starts/end.go; https://www.sqlite.org/howtocorrupt.html (a copy while a transaction is open).
+
+  **What a command makes elsewhere takes no name here.** The tests on a server write into their own `dev.db` while the
+  person works with the one on the laptop. By D-1076 the rows of the laptop would have got the conflict copy's name as
+  soon as the dev server stopped or only restarted, and it would have found the rows of a test, or an empty file. So a
+  database that changed here stays where it is when the other version is a command's, and that one lies beside it. The next
+  start only says so: the target gets the one from here, and nothing waits for a person. An empty version gives way without
+  a copy, since nothing is in it to keep.
+
+  Why the start decides, and not who had the database open: a training on the desktop has `dev.db` open as well, and so has
+  a dev server that somebody left running there, and each of them took the name from the laptop where the person worked.
+  Who started the command is the one thing that says who works for whom, and it is known on every kind of machine, also for
+  a database that the dev server made a minute ago. A day after the start, since a command mostly ends within it and its
+  last rows can wait for a program; and only from the start on, since before it somebody else worked there. When a rule
+  keeps files with the copy's name here, D-1076 holds: the other rows would be nowhere on this device. It holds too for what
+  a program made of a landing that was not done: half of a version, or a new and empty database, had the name on every
+  device then, and the whole one was the copy. Cost: every other device gets the rows of this one as the next version, and
+  its own ones are only in the copy. A command that was started from another computer of the same person is not known here,
+  so its rows can still take the name. Whoever works at the target itself on the day of a command finds their own rows in
+  the copy when both changed. Each run of the tests that changes a database which changed here too makes a copy. Source:
+  state.md §8.3; config.md §3; app/internal/sync/sqlite.go `ofCommand`; app/internal/sync/sqlite_land.go `keepsName`,
+  `place`, `placeBeside`.
+
+  **Nobody has it open, and it stays all the same.** A command that is killed in the middle of a change leaves its
+  `-journal` or its `-wal`, and only the next program that opens the database puts that right. The words of an open one
+  sent the person to look for a program that did not exist. So `unfinished` tells the two apart, and the sentence says
+  that it did not come, and what helps: to open it once. Nobody else can end the change, since Lunafold opens no database
+  (D-1075). It does not say that a command was cut off: a program that never closes its database leaves a filled `-wal`
+  as well, with nothing unfinished in it. Cost: when nobody can say who has it open, as on a Windows PC for a big file,
+  it counts as open. Source: state.md §8.3; jobs.md §10, §13.9; app/internal/sync/sqlite_land.go `dbKilled`;
+  https://www.sqlite.org/tempfiles.html (rollback journals).
+
+  **A big database holds nothing up either, and has a rule of its own for the name.** The hub says of a big file that
+  waits on the target only that it is in use. The target asks its own layer for big files whose files these are, and when
+  only databases wait for their program there, the command begins like beside one of the file sync. Every other file in
+  use holds the start. A version never takes the place of a big database that a program has open, also when nothing lies
+  beside it and none was here before. When both changed, the version that comes gets the name, and the own one becomes
+  the copy, as for every big file (data.md §5.4).
+
+  The version that the hub knows of an open database could be nowhere any more: on a disk without clones, as Linux and
+  Windows often have them, the only copy was a link to the file that the program writes into, or none. The target waited
+  for it for days. So a disk with links keeps a small database (under `dataMinBytes`) as a copy of its own, and a data
+  folder with one in it comes whole from there. A Windows PC has one copy of each file (D-1144) and gives up a version
+  that is torn. Of a big database a second copy would take too much room. There the start tells the hub which ones stay
+  behind, and the hub counts such a one only while its older version can come. The hub alone needs to know, since it is
+  the one that counts: a server with an older program begins as well. And the 24 hours of a start in `data` begin anew
+  only when the number of files or bytes changes or a file moves, no longer at each answer without a reason. Cost: a
+  small database takes its room twice there, and a start whose files only wait for their turn for a whole day ends.
+
+  A look at the big files names a database that a program has open for writing also when nothing lies beside it. In
+  SQLite's default mode that is how it looks while nobody writes, and it counted as a file that still changes: a start
+  waited ten minutes for it and then ended, and an end waited for days. Cost: one more look every `dataSettleMs` while
+  such a database has changes, and on a Windows PC, where nobody can say who has a file open, it goes like any file that
+  rests. Source: jobs.md §13.2, §13.4, §13.6; data-moves.md §4.5, §8.1, §11; data.md §2.4, §5.2;
+  app/internal/runtime/starts/prepare.go `onlyDatabases`, `answered`; app/internal/data/disk/place.go `moves`;
+  app/internal/data/disk/keep.go `inPlace`; router/src/control/data/messages.ts `count`; app/internal/data/look.go
+  `settle`; https://www.sqlite.org/pragma.html#pragma_journal_mode.
+
 ## 120. What the joined parts showed (2026-12-28)
 
 - **D-1171 On Linux the folder of a repository is also known by its birth time.** A look notes when that folder and its
@@ -9141,3 +9338,8 @@ D-1165 to D-1167: stream.md §7.6, jobs.md §14.1, power.md §1.2. The wire stay
   until the other version comes a review can say that this laptop deleted the file. A folder with an own copy in it that
   Lunafold puts aside as a whole takes no rules along, as before. Source: state.md §10.1; app/internal/sync/apply.go,
   root.go, blobput.go.
+- **D-1177 A line that breaks while a session is prepared ends no start.** Step A3 of a hand-over does again what failed
+  because the hub was away, for at most `handoffSyncStallMs`. Why: a second without network in the moment in which a
+  session of our own moved gave it the error `internal`, and it stopped. Step A2 beside it has always waited. Cost: when
+  the hub stays away the session says so later, by that time. Source: handoff.md §2.2;
+  app/internal/agentstate/api.go `PrepareSession`.

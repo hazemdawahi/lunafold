@@ -912,6 +912,7 @@ func (e *engine) waiting() *contract.SyncWaiting {
 func (e *engine) sendUnit(ctx context.Context, u *firstUnit, kind stepKind, again bool) error {
 	e.sending, u.yields = u, kind == stepBackground
 	defer func() { e.sending = nil }()
+	e.unitStays(u)
 	if err := e.check(ctx, u, again); err != nil {
 		return err
 	}
@@ -965,7 +966,7 @@ func (e *engine) sendUnit(ctx context.Context, u *firstUnit, kind stepKind, agai
 	for i := range groups {
 		for {
 			var err error
-			groups[i].changes, err = e.uploadBlobs(ctx, e.stillIncluded(groups[i].changes)) // before its first byte, as commitBatch does
+			groups[i].changes, err = e.sendBlobs(ctx, e.stillIncluded(groups[i].changes)) // before its first byte, as commitBatch does
 			if err == nil {
 				break
 			}

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"sync/atomic"
 	"testing"
@@ -204,6 +205,127 @@ func TestOrdinaryFilesAtTheEnd(t *testing.T) {
 		}
 		set(w, &back, 0)
 		eventually(t, "the proof", func() bool { return w.note(m.JobID).EndSeq != 0 })
+	})
+}
+
+// A database that a program on the target has open does not hold the proof back for ever: the job says which one did not come. The
+// first look that finds one open waits for a second one, since that program can be about to end, and then all of it comes.
+func TestDatabasesAtTheEnd(t *testing.T) {
+	t.Setenv("LUNAFOLD_TEST_HOOKS", "1")
+	t.Setenv(testQuietEnv, "200")
+	open := func(names ...string) (out []contract.UnsentFile) {
+		for _, n := range names {
+			out = append(out, contract.UnsentFile{Path: "search-model/" + n, Moving: true, Database: true})
+		}
+		return out
+	}
+	big := func(name string) func() ([]contract.FreshFile, error) {
+		return func() ([]contract.FreshFile, error) {
+			return []contract.FreshFile{{Path: "search-model/" + name, Size: 2 << 30, Left: true, Database: true}}, nil // its -wal is newer
+		}
+	}
+	before := func(w *world, names ...string) {
+		for _, n := range names {
+			must(w.t, os.WriteFile(filepath.Join(w.space, "search-model", n), []byte("x"), 0o600))
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	for name, c := range map[string]struct {
+		change  func(*world)
+		command string
+		closes  bool // before the second look
+		looks   int64
+		dbs     *contract.JobDatabases
+		left    bool
+	}{
+		"a program that was left behind has it open": {change: func(w *world) { w.unsent = open("dev.db", "dev.db-wal") },
+			command: "echo x > dev.db; echo x > dev.db-wal", looks: 2, dbs: &contract.JobDatabases{Count: 1, Files: []string{"search-model/dev.db"}}, left: true},
+		"only its -wal changed": {change: func(w *world) { before(w, "dev.db"); w.unsent = open("dev.db-wal") },
+			command: "echo x > dev.db-wal", looks: 2, dbs: &contract.JobDatabases{Count: 1, Files: []string{"search-model/dev.db"}}, left: true},
+		"many": {change: func(w *world) { w.unsent = open("d.db", "c.db", "b.db", "a.db") }, command: "touch a.db b.db c.db d.db", looks: 2,
+			dbs: &contract.JobDatabases{Count: 4, Files: []string{"search-model/a.db", "search-model/b.db", "search-model/c.db"}}, left: true},
+		"a big one": {change: func(w *world) { before(w, "big.db"); w.fresh = big("big.db") }, command: "echo x > big.db-wal", looks: 2,
+			dbs: &contract.JobDatabases{Count: 1, Files: []string{"search-model/big.db"}}, left: true},
+		"a big one with nothing beside it": {change: func(w *world) { w.fresh = big("big.db") }, command: "echo x > big.db", looks: 2,
+			dbs: &contract.JobDatabases{Count: 1, Files: []string{"search-model/big.db"}}, left: true},
+		"a big one that is written after the end too": {change: func(w *world) {
+			w.fresh = func() ([]contract.FreshFile, error) {
+				list, err := big("big.db")()
+				list[0].ChangedAt = time.Now().UnixMilli()
+				return list, err
+			}
+		}, command: "echo x > big.db", looks: 2, dbs: &contract.JobDatabases{Count: 1, Files: []string{"search-model/big.db"}}, left: true},
+		"it closes right after the end": {change: func(w *world) { w.unsent = open("dev.db", "dev.db-wal") },
+			command: "echo x > dev.db", closes: true, looks: 2},
+		"the target's own, which nothing changed": {change: func(w *world) {
+			before(w, "dev.db", "dev.db-wal")
+			w.unsent, w.pending, w.inUse = open("dev.db", "dev.db-wal"), []string{"search-model/dev.db"}, []string{"search-model/dev.db"}
+		}, command: "true", looks: 1},
+		"the command was killed in the middle of a change": {change: func(w *world) {
+			w.unsent = []contract.UnsentFile{{Path: "search-model/a.db", Moving: true, Database: true, Unfinished: true}}
+			w.fresh = func() ([]contract.FreshFile, error) {
+				return []contract.FreshFile{{Path: "search-model/big.db", Left: true, Database: true, Unfinished: true}}, nil
+			}
+		}, command: "echo x > a.db; echo x > big.db", looks: 1, left: true,
+			dbs: &contract.JobDatabases{Count: 2, Files: []string{"search-model/a.db", "search-model/big.db"}, Unfinished: []string{"search-model/a.db", "search-model/big.db"}}},
+		"one beside others that are open": {change: func(w *world) {
+			w.unsent = append(open("b.db", "c.db"), contract.UnsentFile{Path: "search-model/a.db", Moving: true, Database: true, Unfinished: true},
+				contract.UnsentFile{Path: "search-model/pg/", Held: true, Database: true})
+		}, command: "mkdir pg; touch a.db b.db c.db", looks: 2, left: true,
+			dbs: &contract.JobDatabases{Count: 4, Files: []string{"search-model/b.db", "search-model/c.db", "search-model/a.db"}, Unfinished: []string{"search-model/a.db"}}},
+		"of another project": {change: func(w *world) {
+			w.unsent = []contract.UnsentFile{{Path: "other/dev.db", Database: true}}
+			must(w.t, os.Mkdir(filepath.Join(w.space, "other"), 0o755))
+		}, command: "echo x > ../other/dev.db", looks: 1},
+		"the folder of a database server": {change: func(w *world) {
+			w.unsent = []contract.UnsentFile{{Path: "search-model/pgdata/", Held: true, Database: true}}
+		}, command: "mkdir pgdata", looks: 1, dbs: &contract.JobDatabases{Count: 1, Files: []string{"search-model/pgdata/"}}, left: true},
+		"beside a file that nobody can read": {change: func(w *world) {
+			w.unsent = append(open("dev.db"), contract.UnsentFile{Path: "search-model/last.pt", Held: true}, contract.UnsentFile{Path: "search-model/a/", Held: true, Database: true})
+		}, command: "mkdir a; echo x > dev.db; echo x > last.pt; chmod 0 last.pt", looks: 2,
+			dbs: &contract.JobDatabases{Count: 2, Files: []string{"search-model/dev.db", "search-model/a/"}, Others: true}, left: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			w := newWorld(t)
+			var looks atomic.Int64
+			w.flush = func() (int64, error) {
+				if looks.Add(1) == 2 && c.closes {
+					set(w, &w.unsent, nil)
+				}
+				return 9, nil
+			}
+			c.change(w)
+			w.begin()
+			defer func() { w.end() }()
+			m := w.msg()
+			m.Command = c.command
+			w.ask(m)
+			eventually(t, "the proof", func() bool { return w.note(m.JobID).EndSeq != 0 })
+			w.again()
+			s, _ := w.s.Of(m.JobID)
+			if s.EndSeq != 9 || !reflect.DeepEqual(s.Databases, c.dbs) || slices.Contains(s.Notes, "left") != c.left || looks.Load() != c.looks {
+				t.Fatalf("the end says %+v %+v after %d looks", s, s.Databases, looks.Load())
+			}
+		})
+	}
+	t.Run("an ordinary file beside it holds the proof back", func(t *testing.T) {
+		w := newWorld(t)
+		w.unsent = append(open("dev.db"), contract.UnsentFile{Path: "search-model/model.bin"})
+		w.begin()
+		defer w.end()
+		m := w.msg()
+		m.Command = "echo x > dev.db; echo x > model.bin"
+		w.ask(m)
+		eventually(t, "its end", func() bool { return w.note(m.JobID).EndedAt != 0 })
+		time.Sleep(time.Second)
+		if w.note(m.JobID).EndSeq != 0 {
+			t.Fatal("proved although a file is only here")
+		}
+		set(w, &w.unsent, open("dev.db"))
+		eventually(t, "the proof", func() bool { return w.note(m.JobID).EndSeq != 0 })
+		if s, _ := w.s.Of(m.JobID); s.Databases == nil || s.Databases.Files[0] != "search-model/dev.db" {
+			t.Fatalf("the end says %+v", s)
+		}
 	})
 }
 

@@ -27,6 +27,7 @@
     "AddId": { "type": "string", "pattern": "^add_[0-7][0-9a-hjkmnp-tv-z]{25}$" },
     "JoinRequestId": { "type": "string", "pattern": "^jrq_[0-7][0-9a-hjkmnp-tv-z]{25}$" },
     "ForwardId": { "type": "string", "pattern": "^fwd_[0-7][0-9a-hjkmnp-tv-z]{25}$" },
+    "KeptId": { "type": "string", "pattern": "^kep_[0-7][0-9a-hjkmnp-tv-z]{25}$" },
     "Port": { "type": "integer", "minimum": 1, "maximum": 65535 },
     "CopyId": { "type": "string", "pattern": "^cpy_[0-7][0-9a-hjkmnp-tv-z]{25}$" },
     "NamespaceId": { "type": "string", "pattern": "^(spc_[0-7][0-9a-hjkmnp-tv-z]{25}|agt_[a-z][a-z0-9]{1,31})$", "description": "a space id, or agt_<agent> (state.md §1)" },

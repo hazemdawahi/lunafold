@@ -47,6 +47,8 @@ export interface CommitEnv {
   settings(): Settings;
   /** Lunafold's own sessions are switched on (config.md §3). While they are off a server gets this far with no agent's namespace. */
   sessionsOn: boolean;
+  /** Throws `423 locked` for a change in a folder that is kept on one computer, or of one around it (keep-here.md §5). */
+  closed(ns: string, targets: readonly LockTarget[], at: number): void;
   fence(sessionId: string): FenceInfo;
   gitAuthority(spaceId: string, repoRoot: string): string | null;
   /** True when the stored bytes reached storageBudgetBytes (files-api.md §3.3). */
@@ -351,6 +353,7 @@ export function evaluateCommit(env: CommitEnv, call: CommitCall): Outcome {
     else if (c.op === "copy") targets.push({ path: c.to, recursive: true });
     else targets.push({ path: c.path, recursive: c.op === "delete" });
   }
+  env.closed(ns, targets, at);
   engine.locks.check(p, ns, targets, options.lockTokens, options.force, at);
 
   // Step 6: bases, all failures collected; git authority.

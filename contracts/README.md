@@ -28,6 +28,7 @@ Go/TypeScript types. Scope comes from the owner's plan, which is private; decisi
 | environment.md | a project's environment on a machine: what it needs, its tools, packages and databases, when they are made ready, what the chat, the card and the agent are told; the same on a person's computer, with his Homebrew tools | A3, A2, C1 |
 | agents.md | `AgentAdapter`, the Claude adapter, TUI hooks and wrapper, tool setup, fake ACP agent, the Codex adapter | A2, A3 |
 | config.md | laptop config, Keychain, control socket, Worker config, machine env, settings, setup outputs, caps, **all defaults** | all |
+| keep-here.md | keep a project on one computer only: what is private, the list and the marks, the click, the closed folders at the router, sync again | all |
 | copies.md | own copies: several sessions on one project, the check, the merge, undo, what is kept (not switched on) | A3 |
 | DECISIONS.md | decisions `D-n`, deviations from DESIGN and PLAN, open questions | all |
 
@@ -123,6 +124,7 @@ no other file holds a number for it. Every error is a code from files-api.md §3
 | `dtr_` | data transfer | `prj_` | project |
 | `yes_` | yes for environment values | `add_` | add of a new server |
 | `fwd_` | forward | `cpy_` | own copy of a project |
+| `kep_` | folder kept on one computer | | |
 
   Not ULIDs: agent namespaces `agt_<agent>` (`agt_claude`); session ids are the agent's own (Claude: UUID), for a basic
   agent a UUID of Lunafold's (agent-profiles.md §6.1); WebDAV lock tokens `urn:uuid:<uuid>`; secrets use the formats of

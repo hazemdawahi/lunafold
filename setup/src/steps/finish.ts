@@ -5,7 +5,6 @@ import { DEFAULTS, type FirstLook, type LookAgent } from "../contract.ts";
 import { restsUntil } from "../errors.ts";
 import { pathOf } from "../lib/clean-path.ts";
 import {
-  asCommand,
   PATH_EXPORT,
   PATH_LINE,
   hasPathLine,
@@ -22,7 +21,7 @@ import { platformOf } from "../platform/index.ts";
 import { agentStart, FIRST_AGENT, FIRST_COMMAND, signInOf } from "../run/agents.ts";
 import { listed } from "../run/background.ts";
 import { within } from "../run/folder.ts";
-import { need, routerFor } from "./common.ts";
+import { need, ours, routerFor } from "./common.ts";
 import { agentsWithTools, takesCommands } from "./laptop.ts";
 
 // ---- the `lunafold` command -------------------------------------------------------------------------------------------
@@ -111,15 +110,6 @@ function agentThere({ look, signedIn }: Pick<LastFacts, "look" | "signedIn">): L
   return (
     agents.find((a) => a.state === "signed_in" || a.state === "unknown") ?? (signedIn ? agents.find((a) => a.state === "signed_out") : undefined)
   );
-}
-
-/**
- * Lunafold's own command with `args`, as it is typed. With its folder: whether a new window finds it without depends on the
- * shell and on `--no-modify-path`. On a PC a new window does (D-861).
- */
-function ours({ io, paths, state }: Ctx, args: string): string {
-  if (platformOf(io).os !== "windows") return `\`~/.lunafold/bin/lunafold ${args}\``;
-  return state.noModifyPath === true ? `\`${asCommand(io.sys.home, paths.bin)} ${args}\`` : `\`lunafold ${args}\` in a new window`;
 }
 
 /** What is missing while the hub does not show this computer; null: it does. */

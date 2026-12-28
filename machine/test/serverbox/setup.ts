@@ -98,6 +98,7 @@ function makeIo(req: Request, calls: string[]): Io {
     lunafold: {
       keychainSetDeviceToken: never("lunafold keychain set"),
       joinCheck: never("lunafold join-check"),
+      keepHere: never("lunafold projects --keep-here"),
       // It reads the server's key over SSH: the own-server test has a step of its own for that.
       valuesTrust: async (_bin, host) => {
         calls.push(`lunafold values trust --ssh ${host}`);
@@ -114,6 +115,7 @@ function makeIo(req: Request, calls: string[]): Io {
     look: {
       first: never("lunafold first-look"),
       size: never("lunafold first-look --size"),
+      projects: never("lunafold first-look --projects"),
       // No device token is in this test's home, so uninstall cannot ask the hub what its server has at a provider.
       hub: async () => (req.argv[0] === "uninstall" ? "no_key" : router(req.routerUrl).status(req.adminToken)),
     },

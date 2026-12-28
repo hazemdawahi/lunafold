@@ -180,7 +180,7 @@ func (l *Loop) hold(ctx context.Context, spaceID string) error {
 	var held []contract.DataHeldVersion
 	sets := map[string]contract.DataSet{}
 	for s := range l.o.Layer.Held() {
-		if s.SpaceID != spaceID || s.Version == 0 || s.DeletedAt != nil {
+		if s.SpaceID != spaceID || s.Version == 0 || s.DeletedAt != nil || l.leavesOut(spaceID, s.Path) {
 			continue
 		}
 		if h, ok := l.o.Layer.Here(spaceID, s.Path); ok && h.Version == s.Version && !l.stays(s) && !l.isTorn(s) { // else a move or a delete is still to be said
@@ -233,6 +233,7 @@ func (l *Loop) sayAgain(ctx context.Context, copies []contract.DataChange) error
 	copies = slices.DeleteFunc(copies, func(c contract.DataChange) bool {
 		k := key{c.SpaceID, c.Path}
 		switch {
+		case l.keptAs(k.spaceID, k.path) != contract.KeepNone:
 		case l.stands(c):
 			l.saying[k] = true
 			return false
@@ -289,8 +290,11 @@ func (l *Loop) say(ctx context.Context) error {
 	drops := l.drops[:min(len(l.drops), contract.DataSayMax)]
 	l.mu.Unlock()
 	if len(drops) > 0 {
-		if err := l.changes(ctx, drops, false); err != nil {
-			return err
+		say := slices.DeleteFunc(slices.Clone(drops), func(c contract.DataChange) bool { return l.keptAs(c.SpaceID, c.Path) != contract.KeepNone })
+		if len(say) > 0 {
+			if err := l.changes(ctx, say, false); err != nil {
+				return err
+			}
 		}
 		l.mu.Lock()
 		l.drops = slices.Clone(l.drops[len(drops):])
@@ -313,8 +317,14 @@ func (l *Loop) say(ctx context.Context) error {
 	}
 	var said []contract.DataChange
 	for _, c := range page {
-		if _, back := l.o.Layer.Here(c.SpaceID, c.From); back && c.Op == contract.DataMove && !l.putting[key{c.SpaceID, c.From}] {
-			// The router sent the version to the old path meanwhile, so nothing was moved: what is at the new one is new there.
+		if l.keptAs(c.SpaceID, c.Path) != contract.KeepNone {
+			l.answered(c, true)
+			continue
+		}
+		_, back := l.o.Layer.Here(c.SpaceID, c.From)
+		if c.Op == contract.DataMove && (back && !l.putting[key{c.SpaceID, c.From}] || l.keptAs(c.SpaceID, c.From) != contract.KeepNone) {
+			// The router sent the version to the old path meanwhile, so nothing was moved: what is at the new one is new there. So
+			// is what came out of a folder that is kept on one computer: nobody hears where it was.
 			if err := l.o.Layer.Answer(c, contract.DataSet{}); err == nil {
 				c.Op, c.From, c.Base = contract.DataPut, "", 0
 			}

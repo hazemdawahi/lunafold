@@ -789,6 +789,7 @@ describe("a job without a session", () => {
   it("keeps each field that is right, and loses a wrong one alone", () =>
     world((w) => {
       const ended = { endedAt: T };
+      const done = { ...ended, endSeq: 7 };
       const from = { deviceId: LAPTOP, agent: "claude-code" };
       const cases: [Json, Json][] = [
         ...["files", "setup", "data"].map((waits): [Json, Json] => [{ waits }, { waits }]), [{ waits: "env", from }, { waits: "env", from }],
@@ -801,6 +802,14 @@ describe("a job without a session", () => {
         ...["", "a".repeat(65), "a\nb", "a\u202eb", "\u001b[31m", 7, null].map((agent): [Json, Json] => [{ from: { ...from, agent } }, { from: { deviceId: LAPTOP } }]),
         [{ from: { deviceId: SERVER } }, {}], [{ from: { deviceId: id("dev_", 9) } }, {}], [{ from: { agent: "x" } }, {}], [{ from: LAPTOP }, {}], [{ from: null }, {}],
         [{ ...ended, endSeq: 7 }, { endSeq: 7 }], [{ ...ended, endSeq: 0 }, { endSeq: 0 }], [{ ...ended, endSeq: -1 }, {}], [{ ...ended, endSeq: 1.5 }, {}], [{ ...ended, endSeq: "7" }, {}], [{ endSeq: 7 }, {}],
+        [{ ...done, databases: { count: 1, files: ["shop/dev.db"] } }, { endSeq: 7, databases: { count: 1, files: ["shop/dev.db"] } }],
+        [{ ...done, databases: { count: 9, files: ["a.db", "b.db", "pgdata/"], others: true, more: MARKED } }, { endSeq: 7, databases: { count: 9, files: ["a.db", "b.db", "pgdata/"], others: true } }],
+        [{ ...done, databases: { count: 5, files: ["1", "2", "3", "4", "5"] } }, { endSeq: 7, databases: { count: 5, files: ["1", "2", "3"] } }],
+        [{ ...done, databases: { count: 4, files: ["1", "2", "3", "4"], unfinished: ["3", "4", 7, "x"] } }, { endSeq: 7, databases: { count: 4, files: ["1", "2", "3"], unfinished: ["3"] } }],
+        ...[["x"], [], "a.db", {}].map((unfinished): [Json, Json] => [{ ...done, databases: { count: 1, files: ["a.db"], unfinished } }, { endSeq: 7, databases: { count: 1, files: ["a.db"] } }]),
+        [{ ...done, databases: { count: 3, files: ["../x", "/etc", "a.db", 7, ""] } }, { endSeq: 7, databases: { count: 3, files: ["a.db"] } }],
+        ...[{ count: 1, files: [] }, { count: 0, files: ["a.db"] }, { count: 1, files: "a.db" }, { files: ["a.db"] }, { count: 1, files: ["/"] }, ["a.db"], "a.db", null].map((databases): [Json, Json] => [{ ...done, databases }, { endSeq: 7 }]),
+        [{ ...ended, databases: { count: 1, files: ["a.db"] } }, {}], [{ databases: { count: 1, files: ["a.db"] } }, {}],
         [{ quietSince: T, ...ended }, {}], [{ stoppedBy: "owner" }, { stoppedBy: "owner" }],
       ];
       for (const [said, stays] of cases) expect(kept(w, said), JSON.stringify(said)).toEqual(stays);

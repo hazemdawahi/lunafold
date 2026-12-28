@@ -72,6 +72,8 @@ export const isApiError = (e: unknown, service?: Service): e is ApiError =>
 const WHO: Record<Service, string> = { cloudflare: "Cloudflare", fly: "Fly.io", router: "Your hub", download: "github.com" };
 const AGAIN = "run the same command again.";
 export const GOES_ON = `${AGAIN} It goes on from here.`;
+/** A folder was named that is only a part of a repository (keep-here.md §1). */
+export const KEEP_WHOLE = "run the same command again with the whole repository behind `--keep-here`, or without it.";
 const ROOM = `make some room, then ${GOES_ON}`;
 const DAY_MS = 86_400_000;
 const CLOCK = new Intl.DateTimeFormat("en-US", { hour: "2-digit", minute: "2-digit", hourCycle: "h23" });

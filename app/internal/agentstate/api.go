@@ -188,6 +188,9 @@ func (s *Sync) flush(ctx context.Context, sessionID string, epoch int64, scope s
 	case err == nil && !aside:
 		err = s.emitEvents(ctx, sessionID, epoch)
 	}
+	if errors.Is(err, errPrivate) {
+		err = nil // its folder was closed meanwhile: the result names what was stored before
+	}
 	if err == nil && scope == scopeFull && s.deps.Role == contract.DeviceLaptop {
 		// A rule taken back a moment ago goes along: this computer may sleep from here on. The session does not wait for it.
 		if _, jerr := s.sendJoined(ctx); jerr != nil {
@@ -277,10 +280,20 @@ func (s *Sync) PrepareSession(ctx context.Context, sessionID string, epoch int64
 	if err != nil {
 		return s.fail(err)
 	}
-	for try := 1; ; try++ {
+	since := s.clock.Now()
+	for try := 1; ; {
 		err = s.prepare(ctx, sessionID, epoch, lastHolder)
-		if try == commitTries || !errors.Is(err, errAhead) {
-			break // else a terminal that closes wrote its last lines meanwhile: they are looked at too
+		if errors.Is(err, errAhead) && try < commitTries {
+			try++ // a terminal that closes wrote its last lines meanwhile: they are looked at too
+			continue
+		}
+		// A line that breaks in the middle comes back: only a wait without an end ends the start.
+		if !tryAgain(err) || s.clock.Now().Sub(since) >= contract.HandoffSyncStallMs*time.Millisecond {
+			break
+		}
+		if werr := s.pause(ctx); werr != nil {
+			err = werr
+			break
 		}
 	}
 	s.mu.Lock()
@@ -301,6 +314,9 @@ func (s *Sync) prepare(ctx context.Context, sid string, epoch int64, lastHolder 
 	r := s.session(sid)
 	r.Fenced = false
 	delete(s.refused, sid)
+	if s.private(ctx, sid) || s.keptAway(foldersOf(s.tok.Profile()), sid) {
+		return errPrivate
+	}
 	s.tryNow()
 	e, stored := s.remote[transcriptLP(sid)]
 	local := s.localTranscript(ctx, sid)
@@ -435,7 +451,7 @@ func (s *Sync) placedHere(local string) bool {
 	if cwd == "" {
 		return true
 	}
-	_, _, in := SpaceOf(s.tok.Profile().Spaces, cwd)
+	_, _, in := LinkedOf(s.tok.Profile().Spaces, cwd)
 	return in
 }
 
@@ -488,6 +504,9 @@ func (s *Sync) OnStaleEpoch(ctx context.Context, sessionID string, currentEpoch 
 	}
 	if e, held := s.leases.Held(sessionID); held && e >= currentEpoch {
 		return nil // the refusal predates the lease this device holds now
+	}
+	if s.private(ctx, sessionID) {
+		return nil
 	}
 	r := s.session(sessionID)
 	epoch, _ := s.writerEpoch(sessionID)

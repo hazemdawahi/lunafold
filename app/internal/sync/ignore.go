@@ -73,13 +73,15 @@ type frame struct {
 	// was is the frame as the rule files made it when they last stood still, while one of them changes
 	// (ruleView.decideIn); else nil.
 	was *frame
+	// down: the rules are for what comes down (ruleView.down).
+	down bool
 }
 
 func (f *frame) child(gitignore, lunafoldignore, exclude []byte, dir string) *frame {
 	if gitignore == nil && lunafoldignore == nil && exclude == nil {
 		return f
 	}
-	n := &frame{fold: f.fold}
+	n := &frame{fold: f.fold, down: f.down}
 	keyed := func(data []byte) (ps, diff []pattern) {
 		if n.fold == contract.FoldNone || data == nil {
 			return nil, nil
@@ -156,6 +158,9 @@ type rules struct {
 	// fold is how the never-synced list compares paths (engine.ruleFold: ".ENV" is ".env" in a
 	// caseInsensitive space, and "credentialſ.json" is "credentials.json" on APFS). nil = as spelled.
 	fold func() contract.RuleFold
+	// kept is the rule that comes before all others, and that no line and no owner's permission takes back: the folder is kept
+	// on one computer (engine.keptOut). nil: none is.
+	kept func(p string, isDir, down bool) bool
 }
 
 func newRules(overrides []string, laptop bool) *rules {
@@ -211,6 +216,9 @@ func (r *rules) keptHome(p string, nso bool) bool {
 // itself excluded (callers prune excluded directories, the git rule). What does not keep p here is
 // asked about the file that p is a copy of as well (state.md §10.3).
 func (r *rules) decide(f *frame, p string, isDir bool) decision {
+	if r.kept != nil && r.kept(p, isDir, f.down) {
+		return decision{excluded: true, reason: reasonKept}
+	}
 	d, o := r.decideName(f, p, isDir), p
 	for _, mark := range []*regexp.Regexp{copyMark, backupMark} {
 		where := o

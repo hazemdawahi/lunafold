@@ -10,6 +10,7 @@ import type {
   DeviceTokenResponse,
   EnrollmentCodeResponse,
   FirstLook,
+  FolderProjects,
   FolderSize,
   JoinYes,
   MachineProvider,
@@ -379,6 +380,11 @@ export interface LunafoldCli {
    */
   joinCheck(bin: string, yes: JoinCheck): Promise<JoinChecked>;
   /**
+   * `lunafold projects --keep-here <path>` (keep-here.md §9): it is in the program's list, or this fails with the reason. With a
+   * `SetupError` when that folder cannot stay alone, whatever is tried.
+   */
+  keepHere(bin: string, path: string): Promise<void>;
+  /**
    * `lunafold hooks install`: the hooks, and Lunafold's tools in the agents that take them (config.md §7). One line for each
    * agent whose settings could not be changed; the hooks are there all the same.
    */
@@ -408,6 +414,8 @@ export interface Look {
   first(bin: string, q: { cwd: string; folder?: string }): Promise<FirstLook | null>;
   /** `first-look --size <dir> --max-bytes <n>` */
   size(bin: string, folder: string, maxBytes: number): Promise<FolderSize | null>;
+  /** `first-look --projects <dir>`: at most `setupKeepListMax`, the last used first. */
+  projects(bin: string, folder: string): Promise<FolderProjects | null>;
   /**
    * `first-look --hub`: `GET /v1/status` with the token this computer keeps, for a run that no longer holds it. `refused`:
    * the hub does not take that token any more, so this computer may join again. `no_key`: it is not there or cannot be read.
@@ -513,7 +521,7 @@ export interface Browser {
 }
 
 /** `end`: the input is over. `interrupt`: Ctrl-C, which ends the run by its signal as well, whoever listens. */
-export type Key = "enter" | "f" | "interrupt" | "end";
+export type Key = "enter" | "f" | "k" | "interrupt" | "end";
 /** Keys while something runs. All others, and a pasted text, are swallowed. Without a terminal none comes. */
 export interface Keys {
   /**

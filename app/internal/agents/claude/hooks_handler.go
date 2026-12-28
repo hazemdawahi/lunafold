@@ -246,7 +246,7 @@ func (h *HookHandler) leaseForAsk(sid string, s *hookSession) {
 		h.mu.Lock()
 		asks, never := h.sessions[sid] == s && s.terminalAsk() != "", s.attachEpoch == 0 // never: no lease was here yet
 		h.mu.Unlock()
-		if _, held := h.d.Oracle.Held(sid); held || !asks {
+		if _, held := h.d.Oracle.Held(sid); held || !asks || h.private(ctx, sid, "") {
 			return // onLease tells what is asked under a lease that came
 		}
 		if _, ended := h.d.Oracle.LastHolder(sid); ended || never {
@@ -296,6 +296,10 @@ func (h *HookHandler) Handle(ctx context.Context, event string, input json.RawMe
 	}
 	if in.PermissionMode != "" {
 		h.d.Adapter.sawTerminalMode(in.SessionID, in.PermissionMode)
+	}
+	if h.private(ctx, in.SessionID, in.Cwd) {
+		h.leave(in.SessionID)
+		return contract.HookReply{}, nil
 	}
 	switch event {
 	case "SessionStart":
@@ -357,14 +361,14 @@ func (h *HookHandler) session(id string, create bool) *hookSession {
 	return s
 }
 
-// managed: the session's cwd is inside a space (only those are registered and leased).
+// managed: the session's cwd is inside a space, and it is not private (only those are registered and leased).
 func (h *HookHandler) managed(ctx context.Context, in *hookInput) bool {
 	cwd := in.Cwd
 	if m, err := h.d.Adapter.Meta(ctx, in.SessionID); err == nil && m.Cwd != "" {
 		cwd = m.Cwd
 	}
-	_, _, ok := agentstate.SpaceOf(h.d.Profile().Spaces, cwd)
-	return ok
+	_, _, ok := agentstate.SpaceOf(h.d.Profile(), cwd)
+	return ok && !h.private(ctx, in.SessionID, in.Cwd)
 }
 
 func (h *HookHandler) sessionStart(ctx context.Context, in *hookInput) contract.HookReply {
@@ -663,6 +667,9 @@ func (h *HookHandler) register(ctx context.Context, in *hookInput, att *contract
 }
 
 func (h *HookHandler) registration(ctx context.Context, in *hookInput) *contract.SessionRegistration {
+	if h.private(ctx, in.SessionID, in.Cwd) {
+		return nil
+	}
 	if h.d.Registration != nil {
 		if r, err := h.d.Registration(ctx, in.SessionID); err == nil && r != nil {
 			c := *r
@@ -674,7 +681,7 @@ func (h *HookHandler) registration(ctx context.Context, in *hookInput) *contract
 	if metaErr == nil && meta.Cwd != "" {
 		cwd = meta.Cwd
 	}
-	spaceID, rel, ok := agentstate.SpaceOf(h.d.Profile().Spaces, cwd)
+	spaceID, rel, ok := agentstate.SpaceOf(h.d.Profile(), cwd)
 	if !ok {
 		return nil
 	}

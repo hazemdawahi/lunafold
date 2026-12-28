@@ -544,6 +544,22 @@ messages answered once, one machine at a time for the session, and the same file
   that there is no answer and offers Start, and the start brings the rest.
 - **The line dies while it saves:** the server stays on and the card says so. Stop works once the line is back.
 
+## A project that stays on one computer (D-1035 to D-1049)
+
+`e2e/chaos/keep-here.test.ts` has two computers and a server. "Keep on this computer only" and "Sync again" are done to
+twenty projects, and each time the hub, one of the computers or the server's runner is killed: within 0.4 seconds of
+"Keep", which is through that fast, or within four seconds of "Sync again", while files come and go. It stays away for
+longer than a click waits for its end. A seed picks the moment, and who syncs the project again; a run prints it.
+Whatever the moment, this must hold:
+
+- the click ends by itself, or a second one ends it, and it changes no file on any disk;
+- what is written then on the three machines gets to no hub: its words are in no request, no table, no blob and no log;
+- after "Sync again" the three have the same files, with every edit, and no conflict copy of a file that one side changed;
+- after "Sync again" on the other computer the folder of the first one is as it was, and still private.
+
+One thing depends on the moment. A file that was deleted in the kept folder is there again when the hub or that computer
+died in "Sync again": nobody knows any more that this very click opened the folder, so the file is no delete (D-1041).
+
 ## How to run
 
 ```sh

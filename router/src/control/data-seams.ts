@@ -87,6 +87,10 @@ export interface DataHost extends DataIndexHost {
   tell(deviceId: DeviceId, msg: OutMsg): boolean;
   /** False: no page shows the workspace now. */
   viewChanged(spaceId: SpaceId): boolean;
+  /** The path is in a folder that is kept on one computer: its records stay as they are, and nobody hears of them (§3.3). */
+  closed(spaceId: SpaceId, path: RelPath): boolean;
+  /** Throws `locked`, with the lock of such a folder, when the path is in one. */
+  mayTouch(spaceId: SpaceId, path: RelPath): void;
   /** The name of a device that the owner removed; null for any other. */
   removed(deviceId: DeviceId): string | null;
   /** Calls `DataDesk.tick` at that time or earlier. Only the last one counts; null: no more. */
@@ -109,6 +113,8 @@ export interface DataDesk extends DataHandOver {
   moved(deviceId: DeviceId, body: unknown): void;
   /** A device's connection opened or ended, or a fact of `devices()` or `projects()` changed. */
   changed(): void;
+  /** A folder of the workspace is kept on one computer no more: the devices hear what they missed of it. */
+  opened(spaceId: SpaceId): void;
   view(spaceId: SpaceId): DataView;
   /** What only this device has, and whether it is on its way to another one (§7). */
   only(deviceId: DeviceId): DataOnly;
@@ -116,6 +122,8 @@ export interface DataDesk extends DataHandOver {
   forget(at: DataPlace): void;
   /** `by`: the machine that asks, or null for the owner and a laptop. */
   bring(by: DeviceId | null, request: DataBringRequest): DataLine;
+  /** Throws `423 locked` when something that waits under this id is in a folder that is kept on one computer. */
+  mayConfirm(confirmationId: string): void;
   /** Those of ordinary files, with the many deletes of big ones that wait for the owner (§4.3). */
   guards(ordinary: readonly GuardConfirmation[]): GuardConfirmation[];
   /** Whether deletes of big files wait under this id. */

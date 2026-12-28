@@ -60,6 +60,12 @@ export class World implements DataHost {
   pausedUntil = () => this.paused;
   head = () => HEAD;
   ordinaryFiles = () => this.ordinary;
+  /** Folders that are kept on one computer. */
+  kept: string[] = [];
+  closed = (_spaceId: string, path: string): boolean => this.kept.some((k) => path === k || path.startsWith(`${k}/`));
+  mayTouch = (spaceId: string, path: string): void => {
+    if (this.closed(spaceId, path)) throw new FilesError("locked");
+  };
   /** Throws on a day of which only the reserve is left. */
   checkReserve: () => void = () => {};
   ask(to: DeviceId, msg: OutMsg): Promise<Record<string, unknown>> {

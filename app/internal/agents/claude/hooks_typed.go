@@ -466,6 +466,9 @@ func (h *HookHandler) askTyped(in *hookInput, pid int64) {
 				}
 				return
 			}
+			if h.private(ctx, sid, "") {
+				return
+			}
 			if h.epochNow(sid) == 0 {
 				res, err := h.askLease(ctx, &at, false)
 				switch {
@@ -579,6 +582,9 @@ func (h *HookHandler) typedRests(ctx context.Context, sid string, ts *typedSessi
 	if turn == nil || !turn.refused { // else a lease that is here now is another reply's
 		epoch = h.confirmedEpoch(ctx, sid)
 	}
+	if h.private(ctx, sid, "") {
+		return // watchTyped gives the lease back
+	}
 	if turn != nil && turn.id != "" && turn.epoch > 0 && epoch > 0 {
 		ev, err := contract.NewEvent(contract.TurnEndEventKey(turn.id), h.d.Clock.Now().UnixMilli(),
 			contract.TurnEndedData{TurnID: turn.id, StopReason: turn.reason, Error: turn.err})
@@ -687,6 +693,10 @@ func (h *HookHandler) watchTyped(sid string, ts *typedSession) {
 		h.mu.Unlock()
 		if !held {
 			continue // the connection is away: nothing goes back before it is there
+		}
+		if h.private(h.exits, sid, "") {
+			h.leave(sid)
+			continue
 		}
 		now := stampOf(h.transcriptOf(h.exits, sid, transcript))
 		if now != last {

@@ -11,6 +11,7 @@ import type { StoredDevice } from "./devices.ts";
 import type { NsRow } from "./files/engine.ts";
 import type { OutMsg, Screen, SocketInfo } from "./hub.ts";
 import { knowsJobs } from "./jobs.ts";
+import { knowsKeep } from "./keep.ts";
 import { ownerProof } from "./owner-yes.ts";
 import { takeKeyResult, takeOffState, takeResult } from "./power/checks.ts";
 import { isOwnServer, sendPlans } from "./power/host.ts";
@@ -409,6 +410,7 @@ function deviceHello(app: App, ws: WebSocket, info: SocketInfo, m: Record<string
     const heads: Record<string, number> = {};
     for (const n of heardOf(app, d)) heads[n.id] = n.head_seq;
     const primary = app.devices.primaryLaptop();
+    const kept = app.keep.keptFor(d);
     return {
       type: "welcome",
       replyTo: id,
@@ -427,6 +429,7 @@ function deviceHello(app: App, ws: WebSocket, info: SocketInfo, m: Record<string
       laptopPaths: d.kind === "machine" ? (primary?.paths ?? null) : null,
       owner: ownerProof(app, at),
       ...(knowsData(d) && { data: true }),
+      ...(kept !== undefined && { kept }),
     } satisfies OutMsg;
   });
   app.hub.send(ws, welcome);
@@ -508,6 +511,7 @@ function deviceStatus(app: App, ws: WebSocket, d: StoredDevice, status: unknown,
   const { report, sync, agents } = d;
   const shown = syncShown(app, d);
   const next = takeReport(status, report, at);
+  if (d.kind !== "laptop" || !knowsKeep(d)) delete next.keptHere;
   const same = sameReport(report, next);
   if (!same) d.report = next;
   const heads = new Map(heardOf(app, d).map((n) => [n.id, n]));
@@ -515,7 +519,7 @@ function deviceStatus(app: App, ws: WebSocket, d: StoredDevice, status: unknown,
   d.runtime = null;
   d.lastSeenAt = at;
   if (Array.isArray(status["agents"])) setAgents(app, d, status["agents"], at);
-  app.hub.keepReport(d.deviceId, d.sync);
+  app.hub.keepReport(d.deviceId, d.sync, next.keptHere ?? null);
   const news = sameAgents(agents, d.agents) ? newsIn({ report, sync }, d) : "news";
   const wait = { news: 0, counts: DEFAULTS.deviceReportSaveIntervalMs, none: DEFAULTS.deviceSeenSaveIntervalMs }[news];
   // Nothing rings at the end of a job (D-833): the `rings` of this answer would go to `notify.jobEnded`. On a day without
@@ -565,7 +569,7 @@ function subscribe(app: App, ws: WebSocket, info: SocketInfo, topics: unknown, a
     if (t === "sessions") {
       for (const { spaceId } of app.files.spaces()) {
         const projects = app.projects.pushed(spaceId, at);
-        if (projects !== null) app.hub.send(ws, { type: "projects.changed", spaceId, projects });
+        if (projects !== null) app.hub.send(ws, { type: "projects.changed", spaceId, projects, ...app.keep.shown([spaceId]) });
       }
       for (const msg of app.sessions.snapshot(at)) app.hub.send(ws, msg);
     } else if (t === "status") app.hub.send(ws, { type: "status.changed", status: app.status(at, true) });
