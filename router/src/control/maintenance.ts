@@ -249,6 +249,7 @@ export class Maintenance {
       app.hub.closeViewer(s.session.webSessionId, 4401, "unauthorized");
     }
     app.notify.prune(at);
+    app.jobs.prune(at);
     const cutoff = at - app.settings().historyRetentionDays * DAY_MS;
     for (const n of app.files.namespaces()) app.files.log.prune(n.id, cutoff);
     app.projects.prune(at, cutoff);

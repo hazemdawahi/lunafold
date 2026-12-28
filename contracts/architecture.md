@@ -174,9 +174,11 @@ what stands before it:
 2. **Cloudflare:** setup's own sign-in, the account and what is in it → the folder's size (config.md §7) → bucket,
    address, Worker with secrets and vars → `GET /v1/health` → `POST /v1/bootstrap` → this computer's token, the folder
    when it is new, `config.json`. Nothing is made in the account before the first two have looked at it.
-3. **The phone:** the link and the code (auth.md §3), until a passkey exists.
+3. **The dashboard:** the link, in this computer's browser or with a code for the phone (auth.md §3), until a passkey exists.
 4. **After the passkey:** the program in the background, the line in the shell's profile, a server that was named with a
    flag or is there from before (machine.md §3.3, §6), the end of the Cloudflare sign-in, and the last lines.
+
+Without sessions of our own (config.md §3) the agents' sign-ins and Claude's adapter are left out (config.md §7).
 
 Behind the screen, and silent, go Cloudflare's tool, from the first moment of a run that needs it (config.md §7),
 Claude's adapter, right after it and Lunafold's program, and the agent's hooks, once `config.json` is there:
@@ -251,7 +253,7 @@ step.
 | `app/internal/pace/` | A1, A2 | which first copies go now, which wait, and when to ask again (state.md §2.5) |
 | `app/internal/data/` | A1; `inuse/`: A3 | big files (data.md): what is data, versions and records; `disk/` its bytes, room and trash; `inuse/` who uses a file |
 | `app/internal/agentstate/` | A2 | state capture, sanitizer, tokenizer, agent-state sync |
-| `app/internal/jobs/` | A3 | the wrapper, the keeper, the store and the tools of jobs.md (not switched on) |
+| `app/internal/jobs/` | A3 | the wrapper, the keeper, the store and the tools of jobs.md |
 | `app/internal/agents/claude/` | A2 | Claude adapter, transcript tailer, hooks, tool setup |
 | `app/internal/proc/` | A3 | how each system starts, asks about and ends other programs; A2 uses it too |
 | `app/internal/runtime/` | A3 | router client, ACP client, session runner, leases, handoff, power events, control socket, wrapper, tray, Keychain, config, the data pipe, environment values (`values/`), listening ports (`ports/`), the port tunnel (`tunnel/`), forwards (`forwards/`) and the process that holds them on a computer (`portproc/`) |
@@ -502,7 +504,9 @@ types; D-74) and these, each with semantics, concurrency and errors in doc comme
 | `ACPClient` and `ACPHandler`: the hand-written ACP client and the callbacks it makes (agents.md §2) | A3 | A3 |
 | `AgentProcess` (`Stdin`, `Stdout`, `Pid`, `Wait`, `Signal`, `Kill`): what `AgentAdapter.Spawn` returns | A2 | A3 |
 | `AgentSignIn` (`SignIn`, `SignOut`), optional: an adapter whose agent signs in by itself on a machine (agents.md §3.10) | A2 | A3 |
-| `CutReplier` (`CutReply`), `SessionGuard` (`WhileClosed`), `TranscriptChecker` (`CheckTranscript`): what an adapter also has when its agent needs it (agents.md §1), found by a type assertion; each in a file of its own | A2 | A2, A3 |
+| `CutReplier` (`CutReply`), `SessionGuard` (`WhileClosed`), `TranscriptChecker` (`CheckTranscript`), `SessionSplitter` (`Split`): what an adapter also has when its agent needs it (agents.md §1), found by a type assertion; each in a file of its own | A2 | A2, A3 |
+| `StoredAhead` (`StoredAhead`), `SessionPlaced` (`PlacedAt`, `GoesOwnWay`), `SessionResting` (`FlushConversation`): what the agent state sync also has for a person's own terminals (agents.md §4.1, modes.md §5.7), found by a type assertion | A2 | A2, A3 |
+| `WakeTeller` (`WokeAt`): what the engine's `LeaseRequester` also has for them (agents.md §4.1), found by a type assertion | A3 | A2 |
 | `PortTunnel` (`Connect`) and `PortConn`: a laptop's connections to a machine's ports, stream.md §12.2 | A3 | A3 |
 | `PowerEvents` (`will_sleep`, `did_wake`, `will_shutdown`) | A3 | A3 |
 | `SecretStore` (Keychain accounts, config.md §2) | A3 | A1, A3 |
@@ -526,6 +530,7 @@ it and the Syncer hand a file over (data-moves.md §4.5), `SyncData` and `Syncer
 transcripts (IM-9), and end to end against A2's `app/cmd/fake-acp-agent`. The storage fake enforces the commit order of
 state.md §4.2 (`As`, `SetSessionLease`, `Guards`, `ResolveGuard`).
 
-Two more seams are in `app/internal/contract/jobs.go` (jobs.md; not switched on): `CommandKeeper`, an optional interface
-of an `AgentAdapter` (A2 implements, A3 uses; agents.md §1), and `JobStore`, the jobs of one device (A3 implements and
-uses).
+Three more seams are for jobs (jobs.md). In `app/internal/contract/jobs.go`: `CommandKeeper`, an optional interface of an
+`AgentAdapter` (A2 implements, A3 uses; agents.md §1; not switched on), and `JobStore`, the jobs of one device (A3
+implements and uses). In `app/internal/contract/jobstarts.go`: `JobStarts`, the starts of one device that wait or ended
+without a command. `app/internal/runtime/jobhost` brings the two together for the daemon and for the runner.

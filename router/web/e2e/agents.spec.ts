@@ -1,6 +1,8 @@
 import { addsAndSignsIn, aLongList, anOldHub, aServerThatLacksIt, changesAndChangesBack, itsServerGoesOff, notReadyThere, onAServerThatIsOff, saysWhatWentWrong, signsInForAServer, signsInOnTheWay, startsFromItsPage, startsWithIt, theOldOneIsStillThere, trustNamesTheAgent, whenThisReplyEnds } from "./agents-cases.ts";
-import { test } from "./fixtures.ts";
+import { leaveApp, test } from "./fixtures.ts";
 import { LAPTOP } from "./look.ts";
+
+test.use({ ourSessions: true });
 
 // Any agent switched on, in both phone browsers. agents.laptop.spec.ts has it on a laptop.
 
@@ -75,6 +77,7 @@ test.describe("at laptop size", () => {
   test("an agent is added, and goes on with a conversation", async ({ page, mock, authenticator: _ }) => {
     test.slow();
     await addsAndSignsIn(page, mock);
+    await leaveApp(page);
     await mock.reset();
     await changesAndChangesBack(page, mock);
   });

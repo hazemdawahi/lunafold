@@ -1,5 +1,5 @@
 import type { Page } from "@playwright/test";
-import { expect, openSignedIn, signInButton, signOut, test, unlock, unlockOf, type MockClient } from "./fixtures.ts";
+import { expect, onBothSides, openSignedIn, signInButton, signOut, test, unlock, unlockOf, type MockClient } from "./fixtures.ts";
 import { PHONE } from "./look.ts";
 import { copied, waitsInItsShape } from "./machines-cases.ts";
 import { aRowGoes, backToTheRow, datesKeepTheirTime, emptyListSaysSo, mainActions, rows, SETTINGS_ON_THEIR_WAY, SETTINGS_SCREENS, settingsScreen, settingsSheets, theSlowLineMovesNothing } from "./settings-cases.ts";
@@ -232,15 +232,17 @@ test("a list that does not come says so with a way to ask again, and Settings op
 test.describe(() => {
   test.use({ viewport: PHONE });
 
-  for (const screen of SETTINGS_SCREENS) {
-    test(`phone: ${screen.title} in the new look, readable and reachable by keyboard`, async ({ page, mock, browserName }) => {
-      await settingsScreen(page, mock, screen, browserName);
-    });
-  }
+  onBothSides(() => {
+    for (const screen of SETTINGS_SCREENS) {
+      test(`phone: ${screen.title} in the new look, readable and reachable by keyboard`, async ({ page, mock, browserName }) => {
+        await settingsScreen(page, mock, screen, browserName);
+      });
+    }
 
-  test("phone: what stands in for Settings and its pages has their shape, and they fade in", async ({ page, mock, browserName }) => {
-    test.slow();
-    await waitsInItsShape(page, mock, SETTINGS_ON_THEIR_WAY, browserName);
+    test("phone: what stands in for Settings and its pages has their shape, and they fade in", async ({ page, mock, browserName }) => {
+      test.slow();
+      await waitsInItsShape(page, mock, SETTINGS_ON_THEIR_WAY(mock.ourSessions), browserName);
+    });
   });
 
   test("phone: a list that the hub is slow with says so where it moves nothing", async ({ page, mock }) => {

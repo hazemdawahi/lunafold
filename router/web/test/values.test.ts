@@ -1,7 +1,8 @@
+// @vitest-environment happy-dom
 import { describe, expect, it } from "vitest";
 import { valuesYesText, type ValuesFile, type ValuesProject, type ValuesView, type ValuesYes } from "../../../contracts/ts/src/values.ts";
 import type { ProjectView } from "../src/state/projects.ts";
-import { takeBackText, valuesOn, valuesProjectName } from "../src/state/values.ts";
+import { askValuesFor, startedIn, takeBackText, valuesAskedFor, valuesOn, valuesProjectName } from "../src/state/values.ts";
 
 // The values on a server's page (values.md §5.4, §5.6, §6.1): which projects have a row, whether they were given, and
 // which computer has to wake up first.
@@ -88,5 +89,69 @@ describe("values on a server", () => {
     // Another project with that name: then its path says which one it is.
     const twins = ["work/api", "play/api"].map((root) => ({ spaceId: SPACE, root, name: "api" })) as unknown as ProjectView[];
     expect(valuesProjectName(api, twins)).toBe("work/api");
+  });
+
+  it('calls the linked folder itself "dev" in a sentence, and "All of dev" only where a project has that name too', () => {
+    const top = { spaceId: SPACE, root: "" };
+    const all = [{ ...top, name: "dev" }, { spaceId: SPACE, root: "shop", name: "shop" }] as unknown as ProjectView[];
+    expect(valuesProjectName(top, all)).toBe("dev");
+    const twin = { spaceId: SPACE, root: "tools/dev", name: "dev" };
+    const both = [...all, twin as unknown as ProjectView];
+    expect([valuesProjectName(top, both), valuesProjectName(twin, both)]).toEqual(["All of dev", "tools/dev"]);
+  });
+});
+
+describe("the projects that a job brings to a server's page", () => {
+  const view = (root: string): ProjectView => ({ id: root, hubId: root, spaceId: SPACE, root, name: root || "dev", kind: "folder", missing: false, lastActivityAt: null, servers: null, href: "" });
+  const projects = [view("shop"), view("work/api"), view("")];
+  const job = (cwd: string, deviceId = SERVER.deviceId) => ({ jobId: "job_1", spaceId: SPACE, cwd, deviceId, startedAt: 1, endedAt: null, asOf: 1, waits: "env" as const });
+
+  it("are those of its folder, on this server only", () => {
+    const worked = startedIn([job("shop/web"), job("work/api", "dev_other")], SERVER.deviceId, projects);
+    expect(worked).toEqual([expect.objectContaining(shop)]);
+    const values: ValuesView = { files: [file(shop, ".env", ["A"], null), file(api, ".env", ["B"], null)], yeses: [] };
+    expect(valuesOn(values, SERVER, [], () => true)).toEqual([]);
+    expect(valuesOn(values, SERVER, worked, () => true).map((v) => [v.project.root, v.yeses])).toEqual([["shop", []]]);
+  });
+
+  it("are asked for once, by the tap on the line that needs the yes", () => {
+    const all = valuesOn({ files: [file(shop, ".env", ["A"], null)], yeses: [] }, SERVER, [shop], () => true);
+    const asked = (deviceId = SERVER.deviceId, of = all) => valuesAskedFor(of, deviceId, projects)?.project.root ?? null;
+    expect(asked()).toBeNull();
+    askValuesFor(job("shop/web"));
+    // Another server's page, and one whose values have not come yet, leave it.
+    expect(asked("dev_other")).toBeNull();
+    expect(asked(SERVER.deviceId, [])).toBeNull();
+    expect(asked()).toBe("shop");
+    expect(asked()).toBeNull();
+    // They were given meanwhile.
+    askValuesFor(job("shop"));
+    expect(asked(SERVER.deviceId, valuesOn({ files: [file(shop, ".env", ["A"])], yeses: [yes(shop, SERVER.deviceId)] }, SERVER, [], () => true))).toBeNull();
+    expect(asked()).toBeNull();
+  });
+
+  it("are asked for on the page that the tap opened, and on no later visit", () => {
+    const all = valuesOn({ files: [file(shop, ".env", ["A"], null)], yeses: [] }, SERVER, [shop], () => true);
+    const asked = (of = all) => valuesAskedFor(of, SERVER.deviceId, projects)?.project.root ?? null;
+    const visit = (hash: string) => {
+      location.hash = hash;
+      window.dispatchEvent(new Event("hashchange"));
+    };
+    const page = `#/machines/${SERVER.deviceId}`;
+    visit("#/");
+    // While the hub knows no values of the project nothing is asked. They come while he is there: then it is.
+    askValuesFor(job("shop"));
+    visit(page);
+    expect(asked([])).toBeNull();
+    visit(`${page}?doc=shop`);
+    expect(asked()).toBe("shop");
+    // He has left: the next visit is for another reason.
+    visit("#/");
+    askValuesFor(job("shop"));
+    visit(page);
+    expect(asked([])).toBeNull();
+    visit("#/machines");
+    visit(page);
+    expect(asked()).toBeNull();
   });
 });

@@ -156,6 +156,11 @@ func (s *Sync) Apply(ctx context.Context) (int64, error) {
 // laptop the settings that a machine joins with its own (state.md §14.6). A copy that is put aside (mayGoUp)
 // is no error: the result names the stored conversation. It ends a pass that has the lock.
 func (s *Sync) FlushSession(ctx context.Context, sessionID string, epoch int64) (contract.FlushResult, error) {
+	return s.flush(ctx, sessionID, epoch, scopeFull)
+}
+
+// flush is FlushSession, or with scopeResume the conversation and what belongs to it alone (FlushConversation).
+func (s *Sync) flush(ctx context.Context, sessionID string, epoch int64, scope string) (contract.FlushResult, error) {
 	if err := s.lockNow(ctx); err != nil {
 		s.setUnsent(sessionID, true) // nobody could look
 		return contract.FlushResult{}, err
@@ -171,7 +176,7 @@ func (s *Sync) FlushSession(ctx context.Context, sessionID string, epoch int64) 
 	err := s.pull(ctx, false)
 	aside := false
 	if err == nil {
-		aside, err = s.uploadSession(ctx, sessionID, epoch, scopeFull, contract.SessionLazyWarnBytes, true)
+		aside, err = s.uploadSession(ctx, sessionID, epoch, scope, contract.SessionLazyWarnBytes, true)
 	} else if s.hasMore(sessionID) {
 		s.session(sessionID).Behind = true
 	}
@@ -183,7 +188,7 @@ func (s *Sync) FlushSession(ctx context.Context, sessionID string, epoch int64) 
 	case err == nil && !aside:
 		err = s.emitEvents(ctx, sessionID, epoch)
 	}
-	if err == nil && s.deps.Role == contract.DeviceLaptop {
+	if err == nil && scope == scopeFull && s.deps.Role == contract.DeviceLaptop {
 		// A rule taken back a moment ago goes along: this computer may sleep from here on. The session does not wait for it.
 		if _, jerr := s.sendJoined(ctx); jerr != nil {
 			s.logf().Warn("settings at a release", "namespace", s.ns, "err", jerr)
@@ -295,6 +300,7 @@ func (s *Sync) PrepareSession(ctx context.Context, sessionID string, epoch int64
 func (s *Sync) prepare(ctx context.Context, sid string, epoch int64, lastHolder bool) error {
 	r := s.session(sid)
 	r.Fenced = false
+	delete(s.refused, sid)
 	s.tryNow()
 	e, stored := s.remote[transcriptLP(sid)]
 	local := s.localTranscript(ctx, sid)
@@ -370,6 +376,9 @@ func (s *Sync) keepCut(ctx context.Context, sid string, data []byte) error {
 	}
 	if spoken, err := s.spoken(lines[off:]); err != nil || !spoken {
 		return err
+	}
+	if s.typed() {
+		s.keepOutNamed(ctx, s.session(sid).Cwd, lines)
 	}
 	cut := false
 	logical, err := s.logical(transcriptLP(sid), lines, &cut)
@@ -461,8 +470,12 @@ func (s *Sync) Upload(ctx context.Context, sessionID, scope string) error {
 }
 
 // OnStaleEpoch sends this device's divergent session state to a conflict branch and re-materializes
-// the stored state once no local process has the session open (state.md §13.4).
+// the stored state once no local process has the session open (state.md §13.4). Of a typed session it says only that a
+// reply runs elsewhere: the next pass looks at the text.
 func (s *Sync) OnStaleEpoch(ctx context.Context, sessionID string, currentEpoch int64) error {
+	if s.typed() {
+		return nil
+	}
 	if err := s.lockCtx(ctx); err != nil {
 		return err
 	}

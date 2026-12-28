@@ -8,9 +8,13 @@ import { takeKeys, takePrograms } from "../io/windows.ts";
 import { PATH_MARKER, profiles, takeLineOut, terminalProfiles, tilde } from "../lib/shell-path.ts";
 import { platformOf } from "../platform/index.ts";
 import { FIRST_AGENT } from "../run/agents.ts";
+import { listed } from "../run/background.ts";
 import { hasHub } from "../state.ts";
+import { oneLine } from "../ui/look.ts";
 import { endLeftSignIns } from "./cloudflare.ts";
 import { bigFilesKeysGone } from "./data-key.ts";
+import { toolsOf } from "./finish.ts";
+import { agentsWithTools } from "./laptop.ts";
 import { checkPlatform, clearLeft, runningSetup } from "./preflight.ts";
 
 /** What install.sh keeps in ~/.lunafold, where this computer is a server too. */
@@ -129,9 +133,11 @@ export async function runUninstall(ctx: Ctx): Promise<void> {
   await checkPlatform(ctx, { anyRelease: true });
   const here = platformOf(io);
   io.out.step(`Remove Lunafold from ${here.thisComputer}`);
+  const tools = await agentsWithTools(ctx);
+  const things = ["Lunafold's program", "what starts it", `the hooks for ${FIRST_AGENT.name}`, ...(tools.length === 0 ? [] : [toolsOf(tools)])];
   const others = await onOtherDisks(ctx);
   const all = ["all of ~/.lunafold", ...others.map(({ top }) => tilde(io.sys.home, top))].join(", ");
-  const what = `Lunafold's program, what starts it and the hooks for ${FIRST_AGENT.name}${opts.purge ? `, and ${all}` : ""}`;
+  const what = `${listed(things)}${opts.purge ? `, and ${all}` : ""}`;
   const running = await runningSetup(ctx);
   if (running !== null) throw new SetupError("setup_running", `Setup is running here (pid ${running}).`, "end it with Ctrl-C there, then run the same command again.");
   const yes = await io.prompt.confirm(`Remove ${what}? Your folder and your hub stay.`, false).catch((e: unknown) => {
@@ -153,15 +159,25 @@ export async function runUninstall(ctx: Ctx): Promise<void> {
   let took = started;
 
   const byHand = 'Remove the lunafold entries from the "hooks" section of ~/.claude/settings.json by hand.';
-  if ((await io.fs.stat(paths.bin))?.isFile === true) {
+  // Without its settings the program has written no hook, and its own word for that is an error.
+  const mayHaveHooks = damaged || started || state.done.hooks !== undefined || (await io.fs.stat(paths.config)) !== null;
+  if (mayHaveHooks && (await io.fs.stat(paths.bin))?.isFile === true) {
     try {
-      await io.lunafold.hooksUninstall(paths.bin);
+      const notes = await io.lunafold.hooksUninstall(paths.bin);
       if (state.done.hooks !== undefined || damaged) io.out.success(`Removed the hooks for ${FIRST_AGENT.name}.`);
       delete state.done.hooks;
+      for (const line of notes) io.out.warn(line);
     } catch (e) {
       io.out.warn(`${(e as Error).message}\n${byHand}`);
     }
-  } else if (state.done.hooks !== undefined) io.out.warn(`Lunafold's program is gone, so the hooks for ${FIRST_AGENT.name} stay.\n${byHand}`);
+  } else if (state.done.hooks !== undefined || tools.length > 0) {
+    const stay = [...(state.done.hooks === undefined ? [] : [`the hooks for ${FIRST_AGENT.name}`]), ...(tools.length === 0 ? [] : [toolsOf(tools)])];
+    const ways = [...(state.done.hooks === undefined ? [] : [byHand]), ...(tools.length === 0 ? [] : [`Remove lunafold from the MCP servers of ${listed(tools)} by hand.`])];
+    io.out.warn(`Lunafold's program is gone, so ${listed(stay)} stay.\n${ways.join("\n")}`);
+  }
+  const left = await agentsWithTools(ctx);
+  const out = tools.filter((agent) => !left.includes(agent));
+  if (out.length > 0) io.out.success(`Removed ${toolsOf(out)}.`);
   // The daemon has ended, and the program is still here to reach the servers.
   const onServers = await bigFilesKeysGone(ctx);
   // Only the program can ask the hub. A computer that joined names none of it.
@@ -198,8 +214,15 @@ export async function runUninstall(ctx: Ctx): Promise<void> {
   if (!took) io.out.info(`There was nothing of Lunafold to remove on ${here.thisComputer}.`);
 
   const lines = keyStored && !keyGone ? here.keyStays(opts.purge) : [];
+  // Nothing here tells the hub: it goes on to take this computer's key, and the dashboard goes on to show the computer.
+  // Before the first passkey nobody can open the dashboard. A computer that joined was let in by one.
+  if (keyStored && state.bootstrap !== undefined && (state.done.passkey ?? state.joined) !== undefined) {
+    const still = keyGone ? "still lists this PC" : `still lets ${here.thisComputer} in`;
+    lines.push(`Your hub ${still}. To end that, open your dashboard: Machines → ${oneLine(state.deviceName ?? here.thisComputer)} → Remove this computer.`);
+  }
   if (stored.stay) lines.push("A key that you gave an agent stays in Windows Credential Manager. `npx lunafold uninstall --purge` removes it too.");
   if (stays.length > 0) lines.push("Windows did not let setup take this away. It does nothing without the program:", ...stays.map((what) => `  ${what}`));
+  lines.push(...cutUploads(ctx));
   if (damaged) lines.push("Setup could not read what it had noted about your hub. If you have one, it is still in your Cloudflare account.");
   else if (state.joined !== undefined) {
     lines.push("Your hub stays, with everything in it: this computer only joined it.");
@@ -210,6 +233,27 @@ export async function runUninstall(ctx: Ctx): Promise<void> {
   if (runs !== null) {
     throw new SetupError("program_runs", `${runs} still runs, so it is still here.`, "end Lunafold in every open window, or sign out of Windows and in again. Then run the same command again.");
   }
+}
+
+/** The line that deletes a Worker, after the sentence on what Cloudflare does then. */
+function deletes({ io }: Ctx, accountId: string | undefined, name: string): string[] {
+  // No shell of Windows sets a variable in front of a command. wrangler asks there which account it is.
+  const account = platformOf(io).os === "windows" ? "" : `CLOUDFLARE_ACCOUNT_ID=${accountId} `;
+  return [
+    "Cloudflare asks you to sign in again for it. It may warn of containers: Lunafold made none.",
+    `  ${account}npx wrangler delete --name ${name}`,
+  ];
+}
+
+/** Each first upload that this computer began and never heard to end can have left its name, in the account that it went into. */
+function cutUploads(ctx: Ctx): string[] {
+  const cut = "The upload of your hub was cut.";
+  return (ctx.state.begun ?? []).flatMap(({ name, accountId, typed }) =>
+    // Somebody else can have typed that name too, and the line deletes whatever has it. Nobody else draws the same one.
+    typed
+      ? [`${cut} The name ${name} can still be in your Cloudflare account. Look at what it is before you delete it.`]
+      : [`${cut} Its name can still be in your Cloudflare account. If no other computer uses it, delete it:`, ...deletes(ctx, accountId, name)],
+  );
 }
 
 /** How the owner deletes what lies in the cloud and on the server: only what the record says that setup made. */
@@ -225,13 +269,12 @@ function cloudSide(ctx: Ctx): string[] {
   if (hub !== undefined || files !== undefined) {
     lines.push(`To delete the cloud side too, in your Cloudflare account ${cloudflare?.accountName} (this deletes your synced files and history there):`);
   }
-  // No shell of Windows sets a variable in front of a command. wrangler asks there which account it is.
-  const account = platformOf(ctx.io).os === "windows" ? "" : `CLOUDFLARE_ACCOUNT_ID=${cloudflare?.accountId} `;
-  if (hub !== undefined) lines.push(`  ${account}npx wrangler delete --name ${hub.workerName}`);
+  if (hub !== undefined) lines.push(...deletes(ctx, cloudflare?.accountId, hub.workerName));
   if (hub !== undefined && cloudflare?.ownStorage) lines.push("  That deletes the files, conversations and history in it too, at once.");
   if (files !== undefined) lines.push(`  Cloudflare dashboard → R2 → ${files.name} → empty it, then delete it`);
   if (state.fly?.app !== undefined) lines.push(`  fly apps destroy ${state.fly.app}`);
   if (state.machine?.provider === "own") lines.push(...serverSide(ctx));
+  if (cloudflare?.addressName !== undefined) lines.push(`Your account keeps its address ${cloudflare.addressName}.workers.dev. It is free.`);
   return lines;
 }
 

@@ -49,6 +49,8 @@ type Options struct {
 	// Entry is what the file sync has of an ordinary file (contract.SyncerData). A version takes the place of a file that is still
 	// the one of its index entry: the router keeps that one, so there is no conflict copy. nil: nobody knows.
 	Entry func(spaceID, path string, now contract.DataStat) *contract.DataEntryRef
+	// Known reports a path that the file sync leaves to the data layer (contract.SyncerData). nil: none.
+	Known func(spaceID, path string) bool
 	Use   contract.DataUse
 	Clock contract.Clock
 	// Logger gets paths at debug only; nil discards.

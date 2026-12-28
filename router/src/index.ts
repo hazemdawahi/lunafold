@@ -20,6 +20,21 @@ function shareTarget(request: Request): Response {
   return emptyResponse(303, { Location: "/#/share?error=no_service_worker" });
 }
 
+/** Where the web app has its scripts, fonts and pictures. */
+const FILE = /^\/(?:assets|fonts|icons)\/|^\/theme\.js$/;
+
+/**
+ * A path of the web app (config.md §4, D-1128): Cloudflare hands the Worker only one without a file. The page answers it,
+ * but never in the place of a file that this version does not have: a browser would keep it under that name for a year.
+ */
+async function asset(request: Request, env: Env): Promise<Response> {
+  const url = new URL(request.url);
+  if (!FILE.test(url.pathname)) return env.ASSETS.fetch(new Request(new URL("/", url), request));
+  const file = await env.ASSETS.fetch(request);
+  const gone = file.status === 404 || file.headers.get("Content-Type")?.startsWith("text/html") === true;
+  return gone ? emptyResponse(404) : file;
+}
+
 export default {
   async fetch(request, env, ctx): Promise<Response> {
     const path = new URL(request.url).pathname;
@@ -35,7 +50,7 @@ export default {
       }
       if (path === "/share-target") return shareTarget(request);
       if (path === "/v1" || path.startsWith("/v1/")) return await handleApi(request, env, ctx);
-      return await env.ASSETS.fetch(request);
+      return await asset(request, env);
     } catch (err) {
       return errorResponse(err);
     }

@@ -198,12 +198,12 @@ func (b *comeback) answer(ctx context.Context) control.Back {
 		// Nobody looks any more. What gets ready here goes on, and values can still come: a computer that was off for a week
 		// seals them at its next start.
 		f := &v.Facts
-		f.Ready, f.Coming, f.Notes, f.Terminal = restore.Count{}, false, nil, nil
+		f.Ready, f.Coming, f.Notes, f.Told, f.Terminal = restore.Count{}, false, nil, nil, nil
 		f.Tools, _ = b.d.tools.count()
 		b.d.ready.fill(f)
 		f.Values, f.ValuesOff = b.values(ctx, *f)
 	}
-	out := control.Back{Tools: b.d.tools.line(), Notes: v.Facts.Notes, Terminal: v.Facts.Terminal, Terminals: b.d.ready.terminals(),
+	out := control.Back{Tools: b.d.tools.line(), Notes: v.Facts.Notes, Told: v.Facts.Told, Terminal: v.Facts.Terminal, Terminals: b.d.ready.terminals(),
 		Now: b.d.ready.working()}
 	if state == backDone && !v.Facts.Listed {
 		out.Values = v.Facts.Values

@@ -3,6 +3,7 @@ package sync
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	gosync "sync"
 	"testing"
@@ -87,6 +88,35 @@ func TestSyncConflictOnApply(t *testing.T) {
 	a.apply()
 	a.mustRead(cp, "beta edit")
 	a.mustRead("notes/plan.md", "alpha edit")
+}
+
+// A flush can find another device's newer version in the hub: that one has the name then. Whoever starts a command elsewhere with
+// this folder can ask which versions from here lost theirs.
+func TestConflictsNamesTheVersionFromHere(t *testing.T) {
+	c, a, b := syncedPair(t, map[string]string{"shop/train.py": "lr = 1", "shop/eval.py": "one"})
+	want := func(d *device, all ...contract.FlushConflict) {
+		t.Helper()
+		if got := d.s.Conflicts(testNS); !slices.Equal(got, all) {
+			t.Errorf("%s: %+v, want %+v", d.name, got, all)
+		}
+	}
+	want(a)
+	var all []contract.FlushConflict
+	for _, p := range []string{"shop/train.py", "shop/eval.py"} {
+		b.write(p, "from Beta")
+		b.flush()
+		a.write(p, "from Alpha")
+		a.flush()
+		a.mustRead(p, "from Beta")
+		copied, _ := c.conflictCopy(p, "Alpha")
+		all = append([]contract.FlushConflict{{Path: p, Copy: copied}}, all...) // the newest first
+		want(a, all...)
+	}
+	b.apply()
+	want(b) // its versions have the names, and the copies are not its own
+	if got := a.s.Conflicts("spc_other"); len(got) != 0 {
+		t.Errorf("a space that is not here: %+v", got)
+	}
 }
 
 func TestSyncDeleteAndEditRaces(t *testing.T) {

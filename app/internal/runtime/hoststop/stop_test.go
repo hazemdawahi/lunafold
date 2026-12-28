@@ -175,7 +175,6 @@ func TestStop(t *testing.T) {
 		s.step(order1, contract.OffOff) // a runner that started anew after "saved"
 		s.want(time.Second, "off not_saved")
 		s.step(order1, contract.OffSave)
-		s.step(order1, contract.OffSave)
 		s.want(time.Second, "save saved")
 		s.step(order1, contract.OffSave)
 		s.want(time.Second, "save saved")
@@ -308,7 +307,8 @@ func TestOff(t *testing.T) {
 	bubble(t, "taken back while apt installs", func(t *testing.T) {
 		s := newServer(t, "busy shutdown_lock")
 		s.step(order1, contract.OffSave)
-		s.step(order1, contract.OffSave)
+		s.want(time.Second, "save saved")
+		s.step(order1, contract.OffSave) // the same step again tells its state again
 		s.want(time.Second, "save saved")
 		s.step(order1, contract.OffOff)
 		s.step(order1, contract.OffOff)

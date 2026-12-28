@@ -85,6 +85,7 @@ Image tests (`machine/test/imagetest`, last full run.sh run with `-race`, 2026-1
 | TestHealthCommand, TestDockerHealthcheck | healthy once connected to the router, unhealthy without; missing/stale/fresh file | pass |
 | TestIdleExit | `LUNAFOLD_IDLE_EXIT=2`: router acks `presence.sleeping`, exit 0, ≥ 2 s after ready (runner log times) | pass (also 3/3 alone after the fix below) |
 | TestStopSignal | `docker stop`: exit 0 in < 10 s, `runner stopping` reason shutdown | pass |
+| TestAServerKeepsItsJobs (new, 2026-12-26) | a server's two processes (machine.md §1.5) and one job: without a job it stops as before; the inner one killed: the container and the job go on, also behind a proxy that says 403; `docker stop` gives a job its time (3 s of saving; 15 s for one that ignores the signal), also while no runner is there; `docker kill`: the job is lost; a server that was removed stops its jobs and asks nobody | pass (107.6 s) |
 | TestRunnerNeedsItsEnvironment | no router URL / provider / idle exit / token or code, a non-`lfd_` token, an http router: exit 1 | pass |
 | TestOwnMachineInstall (new) | step 3 below | pass |
 | TestSourceBuildWiring, TestWorkflowsAgreeOnTheImageDigest, TestReleaseSmokeStep | unchanged | pass |

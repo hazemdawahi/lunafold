@@ -17,10 +17,12 @@ import (
 	"github.com/hazemdawahi/lunafold/app/internal/contract"
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/engine"
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/internal/logsafe"
+	"github.com/hazemdawahi/lunafold/app/internal/runtime/jobhost"
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/node"
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/ports"
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/routerapi"
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/secrets"
+	"github.com/hazemdawahi/lunafold/app/internal/runtime/starts"
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/tunnel"
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/values"
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/wsclient"
@@ -74,6 +76,8 @@ type Options struct {
 	Exit func(status int)
 	// Project stands in for a server that makes projects ready (tests only).
 	Project *ProjectOptions
+	// commands stands in for what keeps commands on a server (tests only).
+	commands func(*runner) starts.Host
 }
 
 // ErrStopped wraps a terminal stop by the router (revoked token, another instance): the process
@@ -89,10 +93,12 @@ type runner struct {
 	n        *node.Node
 	tok      *tokens
 	versions *claudeVersions
-	agents   *manager.Manager
+	agents   *manager.Manager // nil without sessions of our own (machine.md §1.10)
 	values   *values.Machine
 	projects *projects
+	jobs     *jobhost.Host // the kept commands (jobs.go)
 	author   gitAuthor
+	commands *commands // of the owner's computers; nil: none starts here
 	health   *healthFile
 	watcher  *ports.Watcher
 	tunnels  *tunnel.Tunnels
@@ -185,10 +191,10 @@ func Run(ctx context.Context, o Options) error {
 	api := &routerapi.Client{BaseURL: r.env.RouterURL, UserAgent: contract.UserAgent(o.Version, contract.OSLinux, hostArch(), contract.DeviceMachine), HTTP: o.HTTPClient}
 	tok := newTokens(secrets.FileStore{Dir: r.stateDir()}, r.env, r.enrollment(api), r.log)
 	switch err := tok.resolve(ctx); {
-	case errors.Is(err, ErrRefused), errors.Is(err, ErrExpired): // another code comes with another container (machine.md §6.5)
-		r.log.Error("this server waits for another code", "error", err.Error())
-		<-ctx.Done()
-		return nil
+	case errors.Is(err, ErrRefused), errors.Is(err, ErrExpired):
+		// Another code comes with another container (machine.md §6.5). Until then the outer process stays up, and it ends the jobs
+		// that a removed server still has.
+		return fmt.Errorf("%w: %v", ErrGone, err)
 	case err != nil && ctx.Err() != nil: // stopped while it asked
 		return nil
 	case err != nil:
@@ -204,9 +210,15 @@ func Run(ctx context.Context, o Options) error {
 	r.health = &healthFile{path: r.healthPath(), version: o.Version, clock: r.clock, probe: r.probe, quiet: r.quiet, sync: r.syncNow}
 	r.gpu = r.newCard()
 	r.newPorts()
+	r.jobs = r.newJobs()
+	if err := r.newCommands(r.jobs.ForStarts()); err != nil {
+		return err
+	}
+	r.jobs.Starts = r.commands.jobStarts()
 	if err := r.build(ctx, tok); err != nil {
 		return err
 	}
+	defer r.startJobs(ctx)()
 	r.gpu.start(r.node())
 	defer r.installAtStart(ctx)()
 	for {
@@ -293,6 +305,9 @@ func (r *runner) stoppedBy(err error) error {
 	if errors.As(err, &st) && st.Copied != nil && st.Copied.EnrollmentCode != nil {
 		return copiedError{of: st.Copied.DeviceName, code: *st.Copied.EnrollmentCode}
 	}
+	if r.tok.isGone() {
+		return fmt.Errorf("%w: %v", ErrGone, err)
+	}
 	return fmt.Errorf("%w: %v", ErrStopped, err)
 }
 
@@ -322,10 +337,10 @@ func (r *runner) enrollAsNew(ctx context.Context, c copiedError) error {
 }
 
 // installAtStart installs the agent software in the background from the start on (machine.md §1.5), never with the
-// test agent; tool setup waits for its first attempt (installTried), and once it succeeds claude is linked on PATH.
-// The returned func stops it and waits.
+// test agent and never without sessions of our own (§1.10); tool setup waits for its first attempt (installTried), and
+// once it succeeds claude is linked on PATH. The returned func stops it and waits.
 func (r *runner) installAtStart(ctx context.Context) (stop func()) {
-	if r.env.TestAgentCommand != nil {
+	if r.env.TestAgentCommand != nil || r.o.BackgroundOnly {
 		return func() {}
 	}
 	ctx, cancel := context.WithCancel(ctx)
@@ -392,7 +407,8 @@ func (r *runner) makeDataDirs() error {
 		{filepath.Join(r.data, "agents"), 0o755, 0, 0}, {filepath.Join(r.data, "agent-records"), 0o711, 0, 0}, {keysDir(r.data), 0o700, 0, 0},
 		{filepath.Join(r.data, "handovers"), 0o711, 0, 0},
 		{filepath.Join(r.data, "acp"), 0o755, 0, 0}, {filepath.Join(r.data, "logs"), 0o700, 0, 0},
-		{filepath.Join(r.data, "logs", "agents"), 0o700, 0, 0}, {filepath.Join(r.data, "npm-global"), 0o755, LunaUID, LunaGID}}
+		{filepath.Join(r.data, "logs", "agents"), 0o700, 0, 0}, {filepath.Join(r.data, "npm-global"), 0o755, LunaUID, LunaGID},
+		{filepath.Dir(jobsDir(r.data)), 0o755, 0, 0}, {jobsDir(r.data), 0o700, LunaUID, LunaGID}}
 	if r.env.Provider == "fly" {
 		// The trees mountTrees binds to /Users, /work and /home/luna, with those directories' owners and modes in the
 		// image; luna cannot enter them from this side (§1.3, D-132).
@@ -485,7 +501,7 @@ func (r *runner) initLayout() error {
 }
 
 // newVersions installs the agent software and aligns the agents' Claude Code (machine.md §1.7); never with the test
-// agent (§1.4).
+// agent (§1.4) and never without sessions of our own (§1.10).
 func (r *runner) newVersions() *claudeVersions {
 	manifests := r.o.ManifestDir
 	if manifests == "" {
@@ -506,7 +522,7 @@ func (r *runner) newVersions() *claudeVersions {
 	return &claudeVersions{dir: filepath.Join(r.data, "claude"), acpDir: filepath.Join(r.data, "acp"), manifests: manifests,
 		image: image, install: install, installLocked: locked, primary: r.primaryVersion,
 		timeout: time.Duration(contract.ClaudeInstallTimeoutMs) * time.Millisecond, log: r.log.With("component", "claude"),
-		skip: r.env.TestAgentCommand != nil, rests: r.resting}
+		skip: r.env.TestAgentCommand != nil || r.o.BackgroundOnly, rests: r.resting}
 }
 
 // build makes the node for the current layout; the adapter and agent state get the agent's paths.
@@ -526,6 +542,12 @@ func (r *runner) build(ctx context.Context, tok *tokens) error {
 		agentHome = l.Profile.Home // the local runner has no /home/luna (machine.md §5)
 	}
 	caps := []contract.Capability{contract.CapabilityACP, contract.CapabilityAgentMode, contract.CapabilityOwnerYes, contract.CapabilityPower, contract.CapabilityAgents, contract.CapabilityPorts, contract.CapabilityData}
+	if o.BackgroundOnly {
+		caps = []contract.Capability{contract.CapabilityPower, contract.CapabilityPorts, contract.CapabilityData}
+	}
+	caps = append(caps, contract.CapabilityJobs)
+	data, hints := r.bigFiles(caps), NewQuiet(ctx, r.clock)
+	caps = r.commands.caps(caps)
 	var n *node.Node
 	var err error
 	n, err = node.New(node.Config{Role: contract.DeviceMachine, Version: o.Version, RouterURL: r.env.RouterURL, Components: o.Components, AgentHome: agentHome,
@@ -535,12 +557,12 @@ func (r *runner) build(ctx context.Context, tok *tokens) error {
 		SealKey: r.values.PublicKey, OnValuesChanged: r.values.Changed, MoreTrust: r.moreTrust, Ready: r.projects.ready(),
 		OnSettings:  func(contract.Settings, contract.Caps) { r.values.OwnerChanged() }, // the owner's passkeys are in by then
 		AgentLogDir: filepath.Join(r.data, "logs", "agents"), Profile: l.Profile, PathMode: &mode, ConfigDir: l.Profile.ClaudeConfigDir,
-		DataDir: r.data, Capabilities: caps, Data: r.bigFiles(caps),
-		BackgroundOnly: o.BackgroundOnly, Power: r.report.Load, GPU: r.gpu.said.Load, Setup: r.setupState, Ports: r.watcher.List, Spaces: r.spaces, Spawn: r.spawn,
+		DataDir: r.data, Capabilities: caps, Data: data,
+		BackgroundOnly: o.BackgroundOnly, Power: r.report.Load, GPU: r.gpu.said.Load, Jobs: r.jobs, Setup: r.setupState, Ports: r.watcher.List, Spaces: r.spaces, Spawn: r.spawn,
 		Values:  engine.Values{Ready: r.values.Ready, Missing: r.values.Missing},
 		Prepare: r.versions.Prepare, AcceptWelcome: func(w contract.DeviceWelcomeMsg) bool { return r.acceptWelcome(n, w) },
 		SpaceCheck: func(id string) error { r.waitMove(); return spaceTooLarge(n, id) }, Warnings: r.warnings, AgentWarnings: r.agentWarnings,
-		Hints: NewQuiet(ctx, r.clock), Clock: r.clock, Logger: r.log, HTTPClient: o.HTTPClient, Timing: o.Timing, TuneWS: o.TuneWS})
+		Hints: hints, Clock: r.clock, Logger: r.log, HTTPClient: o.HTTPClient, Timing: o.Timing, TuneWS: o.TuneWS})
 	if err != nil {
 		return err
 	}
@@ -549,9 +571,12 @@ func (r *runner) build(ctx context.Context, tok *tokens) error {
 	r.mu.Lock()
 	r.n, r.cur, r.built, r.power = n, n, agentPathsOf(l.Profile), power
 	r.mu.Unlock()
+	r.commands.on(n, hints, data)
 	r.projects.resume()            // a stop that the last node was told of ended with it
 	r.keepSecret(r.values.Given()) // before it uploads anything
-	r.keepAgents(n, l.Profile.Home)
+	if !o.BackgroundOnly {
+		r.keepAgents(n, l.Profile.Home)
+	}
 	return nil
 }
 
@@ -582,14 +607,15 @@ func (r *runner) syncNow() *contract.RunnerSync {
 	return &contract.RunnerSync{Spaces: st.Spaces, Guards: st.Guards, Warnings: st.Warnings, AgentFiles: st.AgentFiles}
 }
 
-// quiet reports whether nothing of an agent is under way here (machine.md §7.9): no session at work, no program that an
-// agent left running, and no agent that is being installed. A sign-in is a command in the container, which the unit sees.
+// quiet reports whether nothing of an agent is under way here (machine.md §7.9): no session at work, no command that runs or
+// waits to start, also none that nobody has looked for yet, no program that an agent left running, and no agent that is being
+// installed. A sign-in is a command in the container, which the unit sees.
 func (r *runner) quiet() bool {
 	n := r.node()
 	r.mu.Lock()
 	agents := r.agents
 	r.mu.Unlock()
-	return n.Engine.Quiet() && len(r.programs(n)) == 0 && (agents == nil || !agents.Busy())
+	return n.Engine.Quiet() && !r.jobsBusy() && len(r.programs(n)) == 0 && (agents == nil || !agents.Busy())
 }
 
 // spaceTooLarge reports a space A1 does not materialize because it exceeds machineSpaceMaxPercent

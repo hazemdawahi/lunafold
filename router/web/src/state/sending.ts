@@ -190,6 +190,8 @@ export function installSending(): void {
     was = s;
     if (back) lookAgain();
   });
+  // The page may be signed in before this download is there.
+  if (was.auth === "signed_in") lookAgain();
   window.addEventListener("online", lookAgain);
   // One last try when it goes: what has a small body gets out even if the page is closed now.
   document.addEventListener("visibilitychange", () => (document.hidden ? wake() : lookAgain()));

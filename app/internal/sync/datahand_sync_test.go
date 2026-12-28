@@ -4,6 +4,7 @@ package sync_test
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -67,6 +68,10 @@ type town struct {
 	way func(from, to *hand) bool
 	// pack, when set, stands in for dataPackMinFiles: a folder with more small files than that is a pack.
 	pack int
+	// reads: a program can be killed at each look at the router too. late: at a start the records of the big files open after the first
+	// rounds of the file sync. heads: the welcome says how far the feed is, so a start reads the feed before it scans, and not after.
+	reads, late, heads bool
+	folderWait         time.Duration // BigFolderWait; 0: short
 }
 
 // roomBig is what the router has for the contents of big files; the owner made it so by his budget.
@@ -128,9 +133,14 @@ type hand struct {
 	back      []string         // what the last look gave back
 	waiting   int              // the files that it left for the next one
 	heard     map[string]int64 // the versions of the records that the router told of (Told)
+	said      map[string]int64 // those that it had when this device said last what it holds (data.hold)
+	shut      atomic.Bool      // the records of the big files are not open yet
+	saying    string           // the file that this device says a word of, until it has the answer
 	late      map[string]bool  // what was deleted or renamed, and the router heard it after another device had made it an ordinary file
 	unheard   map[string]bool  // the files of noteUnheard
 	looked    bool             // since the program started
+	// asks runs once, right before the data layer lets go of a file.
+	asks atomic.Pointer[func()]
 }
 
 // at is a step at which a program can be killed: then the device knows afterwards what its disk had at that moment.
@@ -225,30 +235,50 @@ type cutStorage struct {
 	// fullSize: contents of that size are refused for want of room. silent: no check is answered.
 	fullSize int64
 	silent   atomic.Bool
-	// refuse: a put of this path is always a conflict that says nothing more.
+	// refuse: a put of this path is always a conflict that says nothing more. before: the router is an older one, which says of a put with
+	// fromData that the path is a big file's, also where a folder or a link took the place of that file.
 	refuse string
+	before bool
 	// first runs once, before the router has the next commit: another device is quicker.
 	first func()
+	// after runs once, right after the feed said something. asked counts the questions about one path.
+	after atomic.Pointer[func()]
+	asked atomic.Int64
 }
 
 // A program that was killed hears nothing more from the router.
 
 func (s *cutStorage) Changes(ctx context.Context, ns string, since int64, o contract.ChangesOptions) (contract.ChangesPage, error) {
+	if s.d.w.reads {
+		s.d.step("a look at the feed")
+	}
 	if s.d.isDead() {
 		return contract.ChangesPage{}, errGone
 	}
-	return s.Storage.Changes(ctx, ns, since, o)
+	page, err := s.Storage.Changes(ctx, ns, since, o)
+	if len(page.Changes) > 0 {
+		if after := s.after.Swap(nil); after != nil {
+			(*after)()
+		}
+	}
+	return page, err
 }
 
 func (s *cutStorage) Index(ctx context.Context, ns string, o contract.IndexOptions) (contract.IndexPage, error) {
+	if s.d.w.reads {
+		s.d.step("a look at the index")
+	}
 	if s.d.isDead() {
 		return contract.IndexPage{}, errGone
+	}
+	if o.Prefix != "" {
+		s.asked.Add(1)
 	}
 	return s.Storage.Index(ctx, ns, o)
 }
 
 func (s *cutStorage) GetBlob(ctx context.Context, sha string, r *contract.ByteRange) (io.ReadCloser, error) {
-	if s.d.isDead() {
+	if s.d.isDead() || s.d.w.reads && s.d.at("a download") != nil {
 		return nil, errGone
 	}
 	return s.Storage.GetBlob(ctx, sha, r)
@@ -282,6 +312,12 @@ func (s *cutStorage) Commit(ctx context.Context, ns string, req contract.CommitR
 	if slices.ContainsFunc(req.Changes, func(c contract.Change) bool { return s.refuse != "" && c.Path == s.refuse }) {
 		return contract.CommitResult{}, contract.NewError(contract.CodeConflict, "refused").WithDetails(map[string]any{
 			"conflicts": []map[string]any{{"path": s.refuse, "expected": nil, "current": nil}}})
+	}
+	for _, c := range req.Changes {
+		if en, has := s.Storage.Entry(ns, c.Path); s.before && c.FromData != nil && has && en.Kind != contract.EntryFile {
+			return contract.CommitResult{}, contract.NewError(contract.CodeConflict, "refused").WithDetails(map[string]any{
+				"conflicts": []map[string]any{{"path": c.Path, "expected": nil, "current": en, "data": true}}})
+		}
 	}
 	r, err := s.Storage.Commit(ctx, ns, req)
 	for _, c := range req.Changes {
@@ -338,21 +374,27 @@ func (d *hand) spaces() []contract.LocalSpace {
 func (d *hand) start() {
 	d.t.Helper()
 	d.looked = false
+	d.connects()
 	state := filepath.Join(d.dir, "state")
 	log := slog.New(slog.DiscardHandler)
 	if os.Getenv("LUNAFOLD_SYNC_TEST_LOG") != "" {
 		log = slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelDebug})).With("device", d.id)
 	}
 	router := fakes.NewRouter()
-	router.SetWelcome(contract.DeviceWelcomeMsg{DeviceID: d.id, DeviceName: d.id, Kind: d.kind, ServerTime: time.Now().UnixMilli(),
-		Spaces: []contract.Space{{SpaceID: handNS, Name: "space", CaseInsensitive: true}}})
+	welcome := contract.DeviceWelcomeMsg{DeviceID: d.id, DeviceName: d.id, Kind: d.kind, ServerTime: time.Now().UnixMilli(),
+		Spaces: []contract.Space{{SpaceID: handNS, Name: "space", CaseInsensitive: true}}}
+	if d.w.heads {
+		welcome.Heads = map[string]int64{handNS: d.w.st.Head(handNS)}
+	}
+	router.SetWelcome(welcome)
 	deps := contract.SyncDeps{Storage: d.st, Router: router, Clock: contract.SystemClock, Role: d.kind, StateDir: state,
 		Settings: func() contract.Settings { return contract.Settings{StorageBudgetBytes: d.w.budget.Load()} }, Spaces: d.spaces}
 	if !d.old {
 		d.w.st.KnowsData(d.id, d.kind)
 		deps.Data = d
 	}
-	s, err := lfsync.NewWithOptions(deps, lfsync.Options{FileSyncDebounce: 20 * time.Millisecond, FullRescanInterval: time.Hour, NoWatcher: true, BigFolderWait: 3 * time.Second, Logger: log})
+	s, err := lfsync.NewWithOptions(deps, lfsync.Options{FileSyncDebounce: 20 * time.Millisecond, FullRescanInterval: time.Hour, NoWatcher: true,
+		BigFolderWait: cmp.Or(d.w.folderWait, 3*time.Second), Logger: log})
 	ok(d.t, err)
 	d.s = s
 	if !d.old {
@@ -370,7 +412,7 @@ func (d *hand) start() {
 				}
 				return contract.DeviceLaptop
 			},
-			DeviceName: self, Spaces: d.spaces, OwnRule: s.OwnRule, Records: layer, Use: use, Logger: log, Clock: contract.SystemClock, Entry: s.Entry,
+			DeviceName: self, Spaces: d.spaces, OwnRule: s.OwnRule, Records: layer, Use: use, Logger: log, Clock: contract.SystemClock, Entry: s.Entry, Known: s.Known,
 			Retention: func() time.Duration { return contract.HistoryRetentionDays * 24 * time.Hour }}
 		if d.kind == contract.DeviceMachine {
 			o.OwnRule = nil
@@ -381,8 +423,21 @@ func (d *hand) start() {
 		d.layer, d.store = layer, store
 		d.mu.Unlock()
 	}
+	if d.w.late {
+		d.shut.Store(true)
+	}
 	ok(d.t, s.Start(handCtx, d.spaces(), contract.PathProfile{}))
 	_ = s.Rescan(handCtx, handNS)
+}
+
+// connects is a new connection to the router. The device says what it holds (data.hold), and the router says each word again that this
+// one has not followed.
+func (d *hand) connects() {
+	clear(d.heard)
+	d.said = map[string]int64{}
+	for _, set := range d.w.hub.All(handNS) {
+		d.said[set.Path] = set.Version
+	}
 }
 
 func (d *hand) stop() {
@@ -408,13 +463,18 @@ func (d *hand) restart() { d.stop(); d.start() }
 
 // contract.SyncData, as the device of the program answers it.
 
-func (d *hand) On() (on, known bool) { return d.w.on.Load(), true }
+func (d *hand) On() (on, known bool) {
+	if d.shut.Load() {
+		return false, false
+	}
+	return d.w.on.Load(), true
+}
 
 func (d *hand) Has(ns, p string) (contract.DataSet, bool) {
 	d.mu.Lock()
 	l := d.layer
 	d.mu.Unlock()
-	if l == nil {
+	if l == nil || d.shut.Load() {
 		return contract.DataSet{}, false
 	}
 	set, has := l.Here(ns, p)
@@ -426,15 +486,18 @@ func (d *hand) Has(ns, p string) (contract.DataSet, bool) {
 	return set, has && set.Version > 0 && set.DeletedAt == nil
 }
 
-func (d *hand) Release(ctx context.Context, ns, p string) (contract.DataStat, error) {
+func (d *hand) Release(ctx context.Context, ns, p string, ended int64) (contract.DataStat, error) {
+	if asks := d.asks.Swap(nil); asks != nil {
+		(*asks)()
+	}
 	d.mu.Lock()
-	l, locked := d.layer, d.locked[p]
+	l, locked := d.layer, d.locked[p] || d.saying == p
 	d.mu.Unlock()
-	if l == nil || locked {
+	if l == nil || locked || d.shut.Load() {
 		return contract.DataStat{}, contract.NewError(contract.CodeLocked, "a transfer has it")
 	}
 	d.step("a release")
-	was, err := l.Release(ctx, ns, p)
+	was, err := l.Release(ctx, ns, p, ended)
 	if err == nil {
 		d.step("the end of a release")
 	}
@@ -464,6 +527,7 @@ func (d *hand) scan() {
 // look says what changed of the big files, and takes the answers. It returns how many changes it said.
 func (d *hand) look() (said int) {
 	d.t.Helper()
+	d.shut.Store(false)
 	if d.old || !d.w.on.Load() || !d.s.DataReady(handNS) {
 		return 0
 	}
@@ -500,6 +564,9 @@ func (d *hand) look() (said int) {
 // say tells the router one change, as datasync does.
 func (d *hand) say(c contract.DataChange) bool {
 	d.t.Helper()
+	says := func(p string) { d.mu.Lock(); d.saying = p; d.mu.Unlock() }
+	says(c.Path)
+	defer says("")
 	if c.Op == contract.DataPut && c.Kind == contract.DataFileSet {
 		now, _ := lfsync.DataStatAt(d.abs(c.Path))
 		c.Entry = d.s.Entry(handNS, c.Path, now)
@@ -550,10 +617,35 @@ func (d *hand) say(c contract.DataChange) bool {
 	return false
 }
 
+// told says the word of a big file that was deleted or has ended to the file sync (data.changed), once in a connection. Of an end the
+// router tells only who has a copy of before, and the one that ended it nothing until its next connection.
+func (d *hand) told(set contract.DataSet) bool {
+	here, has := d.layer.Here(handNS, set.Path)
+	if set.DeletedAt == nil || d.heard[set.Path] >= set.Version || has && here.Version >= set.Version ||
+		set.Entry != nil && (!has || set.Home == d.id && d.said[set.Path] < set.Version) {
+		return false
+	}
+	d.heard[set.Path] = set.Version
+	d.w.trace("  %s hears of %s: %d, ended %v", d.id, set.Path, set.Version, set.Entry != nil)
+	d.s.Told(handNS, []contract.DataSet{set})
+	return true
+}
+
+// hears is data.changed alone: nothing is brought and nothing is taken away.
+func (d *hand) hears() {
+	if d.shut.Store(false); d.s == nil || d.old || !d.w.on.Load() {
+		return
+	}
+	for _, set := range d.w.hub.All(handNS) {
+		d.told(set)
+	}
+}
+
 // takes brings the versions that this device lacks, and follows the deletes. It returns how many it took. As in datasync, nothing
 // is placed before the first look of a program.
 func (d *hand) takes() (took int) {
 	d.t.Helper()
+	d.shut.Store(false)
 	if d.old || !d.w.on.Load() || !d.s.DataReady(handNS) {
 		return 0
 	}
@@ -564,10 +656,8 @@ func (d *hand) takes() (took int) {
 	}
 	for _, set := range d.w.hub.All(handNS) {
 		here, has := d.layer.Here(handNS, set.Path)
-		news := set.DeletedAt != nil && (!has || here.Version < set.Version) && d.heard[set.Path] < set.Version
-		if news { // data.changed
-			d.heard[set.Path] = set.Version
-			d.s.Told(handNS, []contract.DataSet{set})
+		news := d.told(set)
+		if news {
 			took++
 		}
 		switch {
@@ -1259,6 +1349,70 @@ func TestHandGivenBackAndGoneBeforeWeHeard(t *testing.T) {
 	}
 }
 
+// The server gives a big file to the file sync and deletes it. This computer hears of both in two ways, from the feed and by the word that
+// the big file ended, in any order, and a transfer can hold the file until then. When nobody wrote the file here, it goes. What a
+// program wrote here before it heard of all that is a new big file for the router, and nothing that is said late takes it away.
+func TestHandHearsOfTheEndInAnyOrder(t *testing.T) {
+	feed, word := func(d *hand) { d.scan() }, func(d *hand) { d.takes() }
+	ways := map[string][]func(*hand){"nothing": nil, "the feed": {feed}, "the word": {word}, "the feed, the word": {feed, word}, "the word, the feed": {word, feed}}
+	for _, held := range []bool{false, true} {
+		for _, edited := range []bool{false, true} {
+			for first, hearsFirst := range ways {
+				for then, hearsThen := range ways {
+					for last, hearsLast := range ways {
+						if os.Getenv("LUNAFOLD_TEST_ALL_ORDERS") == "" && (len(hearsFirst) > 1 || len(hearsThen) > 1 || len(hearsLast) != 1) {
+							continue
+						}
+						t.Run(fmt.Sprintf("held %v, edited %v: given back, %s; deleted, %s; edited, %s", held, edited, first, then, last), func(t *testing.T) {
+							t.Parallel()
+							w, lap, gpu := pair(t)
+							hear := func(steps []func(*hand)) {
+								for _, step := range steps {
+									step(lap)
+								}
+							}
+							w.repo(lap)
+							lap.write("p/m.pt", weights("one"))
+							w.settle()
+							if held {
+								lap.hold("p/m.pt", true)
+							}
+							w.roomBig(int64(len(weights("one"))) * 10)
+							gpu.scan()
+							w.isOrdinary("p/m.pt")
+							hear(hearsFirst)
+							gpu.remove("p/m.pt")
+							gpu.scan()
+							hear(hearsThen)
+							w.roomBig(0)
+							if edited {
+								lap.write("p/m.pt", weights("EDIT"))
+								lap.look()
+							}
+							hear(hearsLast)
+							if held {
+								lap.hold("p/m.pt", false)
+								time.Sleep(contract.GitLockRetryMs * time.Millisecond) // what waits is tried again then
+								hear(hearsLast)
+							}
+							w.settle()
+							w.same()
+							want := "(none)"
+							if edited {
+								want = "EDIT"
+							}
+							for _, d := range w.devs {
+								d.has("p/m.pt", want)
+								d.noCopies()
+							}
+						})
+					}
+				}
+			}
+		}
+	}
+}
+
 // The file sync of this computer has the file as an ordinary one, and does not know that it is a big one by now. It sends an edit of it
 // while the server gives it back: that is an edit of the version that the server sent.
 func TestHandEditedWhileAnotherGivesItBack(t *testing.T) {
@@ -1299,8 +1453,8 @@ func TestHandEditedWhileAnotherGivesItBack(t *testing.T) {
 // The server gives the file back while git ignores it here by now, so the file sync would not take it: it changes hands all the same,
 // and is a big one again on both. When the server deletes the ordinary one in that moment, the big one stays (as above).
 func TestHandGivenBackWhereItIsIgnored(t *testing.T) {
-	for _, deleted := range []bool{false, true} {
-		t.Run(fmt.Sprint("deleted there ", deleted), func(t *testing.T) {
+	for _, c := range []struct{ deleted, late bool }{{false, false}, {true, false}, {true, true}} {
+		t.Run(fmt.Sprintf("deleted there %v, heard late %v", c.deleted, c.late), func(t *testing.T) {
 			w, lap, gpu := pair(t)
 			w.repo(lap)
 			lap.write("p/m.pt", weights("one"))
@@ -1308,13 +1462,19 @@ func TestHandGivenBackWhereItIsIgnored(t *testing.T) {
 			w.roomBig(int64(len(weights("one"))) * 10)
 			gpu.scan()
 			w.isOrdinary("p/m.pt")
+			given, _ := w.hub.Get(handNS, "p/m.pt")
 			lap.write("p/.gitignore", "*.pt\n")
 			lap.scan()
-			lap.takes()
-			if deleted {
+			if !c.late {
+				lap.takes()
+			}
+			if c.deleted {
 				gpu.remove("p/m.pt")
 			}
 			gpu.scan()
+			if c.late { // its file sync was in the middle of a round when the word came
+				lap.s.Told(handNS, []contract.DataSet{given})
+			}
 			w.settle()
 			w.same()
 			w.isData("p/m.pt")

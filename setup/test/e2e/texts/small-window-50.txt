@@ -8,16 +8,20 @@
 
   ◔ 1 of 2  Cloudflare
     Your hub runs in your own account there.
-    Your browser opens now: sign in or sign up,
-    then choose Allow.
+    Check that Cloudflare's page shows
+    WXYZ-1234. It works for 5 minutes.
+    Open this link on any device:
+    https://code
+    Make this window larger (47 x 24) and a code
+    to scan appears.
   ✓ Signed in: Sam's Account.
   ✓ Your hub:
     https://lunafold-5cjqx4.you.workers.dev
 
-  ◑ 2 of 2  Your phone
-    Open this link on your phone, then use your
-    face, fingerprint or screen lock:
-    https://code
+  ◑ 2 of 2  Your dashboard
+    Open this link on any device. Then confirm
+    with your fingerprint, face or screen lock.
+    https://lunafold-5cjqx4.you.workers.dev/setup#code=<code>
     Make this window larger (47 x 24) and a code
     to scan appears.
   ✓ Your phone is connected: iPhone, just now.
@@ -27,5 +31,6 @@
   Added here: a program in the background, hooks
   for Claude Code and one line in ~/.zprofile.
   `npx lunafold uninstall` removes them.
+  Your other computers can run commands here.
   Next: type `claude` here and ask something.
-  Your phone shows the reply.
+  Your dashboard shows the reply.

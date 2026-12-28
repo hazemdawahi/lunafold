@@ -1,0 +1,25 @@
+
+  ☾ Lunafold 0.4.0
+
+  ! This takes your hub back: every phone, browser and other
+    device has to be connected again.
+  ✓ This Mac: macOS 26.1, Apple silicon
+  ✓ Your folder: ~/dev, 12 projects.
+
+  ◔ 1 of 2  Cloudflare
+    Your hub runs in your own account there. Your browser opens
+    now: sign in, then choose Allow.
+  ✓ Signed in: Sam's Account.
+
+  ◑ 2 of 2  Your dashboard
+    It opens in your browser now. Confirm there with your
+    fingerprint, face, screen lock or security key.
+  ✓ Connected: MacBook Pro, just now.
+    Not you? Run `npx lunafold --recover`
+
+  ○ ◔ ◑ ●  Full moon: setup is done.
+  Added here: a program in the background, hooks for Claude Code
+  and one line in ~/.zprofile. `npx lunafold uninstall` removes
+  them.
+  Your other computers can run commands here.
+  Next: work in ~/dev as always. It syncs by itself.

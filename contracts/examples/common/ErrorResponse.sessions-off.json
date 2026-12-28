@@ -1,0 +1,8 @@
+{
+  "error": {
+    "code": "forbidden",
+    "message": "Lunafold runs no sessions of its own here. Use your agent in its own window.",
+    "retryable": false,
+    "details": { "reason": "sessions_off" }
+  }
+}

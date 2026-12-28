@@ -398,6 +398,69 @@ func (w *world) empty() {
 	})
 }
 
+// keeperSays is what a keeper says to its reader, line by line, of a command that this shell would run. It can say nothing before
+// first is over; keeper is the process, 0 while there is none.
+func (w *world) keeperSays(shell string, as *syscall.Credential, first func(keeper func() int)) (lines []string) {
+	w.t.Helper()
+	rec := contract.JobRecord{V: 1, JobID: contract.NewID(contract.IDPrefixJob, time.Now()), Command: "true", Line: "true", Shell: shell,
+		Cwd: "/", StartedAt: time.Now().UnixMilli()}
+	reader, err := jobs.Create(w.jobs, rec)
+	if err != nil {
+		w.t.Fatal(err)
+	}
+	defer reader.Close()
+	pair, err := syscall.Socketpair(syscall.AF_UNIX, syscall.SOCK_STREAM, 0)
+	if err != nil {
+		w.t.Fatal(err)
+	}
+	hears, says := os.NewFile(uintptr(pair[0]), "keeper"), os.NewFile(uintptr(pair[1]), "reader")
+	defer hears.Close()
+	const full = "nobody has read yet\n" // its end of the connection takes no more
+	if err := syscall.SetNonblock(pair[1], true); err != nil {
+		w.t.Fatal(err)
+	}
+	for err == nil {
+		_, err = syscall.Write(pair[1], []byte(full))
+	}
+	if err := errors.Join(syscall.SetNonblock(pair[1], false), w.give(filepath.Dir(w.jobs), as)); err != nil {
+		w.t.Fatal(err)
+	}
+	c := exec.Command(w.sh, keepCall, w.jobs, rec.JobID, machineArg)
+	c.Env, c.ExtraFiles, c.SysProcAttr = w.env, []*os.File{says}, &syscall.SysProcAttr{Setsid: true, Credential: as}
+	if err := c.Start(); err != nil {
+		w.t.Fatal(err)
+	}
+	says.Close()
+	first(func() int {
+		if f, err := jobs.Open(w.jobs, rec.JobID); err == nil {
+			defer f.Close()
+			pid, _, _ := f.Keeper()
+			return pid
+		}
+		return 0
+	})
+	all, err := io.ReadAll(hears)
+	_ = c.Wait()
+	if err != nil {
+		w.t.Fatal(err)
+	}
+	text := strings.ReplaceAll(string(all), full, "")
+	if i := strings.Index(text, ready); i >= 0 {
+		text = text[i:] // behind what is left of a line that only half went in
+	}
+	return strings.Split(strings.TrimSuffix(text, "\n"), "\n")
+}
+
+// give gives a folder and all that is in it to another user.
+func (w *world) give(dir string, to *syscall.Credential) error {
+	if to == nil {
+		return nil
+	}
+	return filepath.WalkDir(dir, func(path string, _ os.DirEntry, err error) error {
+		return errors.Join(err, os.Lchown(path, int(to.Uid), int(to.Gid)))
+	})
+}
+
 func (w *world) look(id string) (contract.Job, error) {
 	f, err := jobs.Open(w.jobs, id)
 	if err != nil {

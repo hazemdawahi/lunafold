@@ -32,7 +32,7 @@ func TestStorageBigFiles(t *testing.T) {
 		big := false
 		if errors.As(err, &e) && e.Code == contract.CodeConflict {
 			item := e.Details["conflicts"].([]any)[0].(map[string]any)
-			big = item["data"] == true && item["current"].(*contract.Entry).Data
+			big = item["data"] == true
 		}
 		return res.Seq, big, err
 	}
@@ -86,5 +86,76 @@ func TestStorageBigFiles(t *testing.T) {
 	}
 	if _, _, err := put(mac, contract.BaseVersion(back), 0); err != nil {
 		t.Errorf("an ordinary file again: %v", err)
+	}
+}
+
+// A link or a folder is never marked. One that took the place of a big file counts as an ordinary file does (data-moves.md §4.5).
+func TestStorageLinksAndFoldersAreNoBigFiles(t *testing.T) {
+	const ns = "spc_1"
+	ctx, from := context.Background(), int64(1)
+	for name, there := range map[string]contract.Change{
+		"link":   contract.PutSymlink("m.pt", contract.BaseAbsent(), "2.pt", t0.UnixMilli()),
+		"folder": contract.Mkdir("m.pt", contract.BaseAbsent(), t0.UnixMilli()),
+	} {
+		hub := NewDataHub(nil)
+		mac := NewStorage("mac", "MacBook Air", func() time.Time { return t0 })
+		old := mac.As("old", "an older program")
+		mac.SetData(hub)
+		mac.KnowsData("mac", contract.DeviceLaptop)
+		keys := 0
+		commit := func(s *Storage, c contract.Change) (seq int64, item map[string]any) {
+			keys++
+			res, err := s.Commit(ctx, ns, contract.CommitRequest{IdempotencyKey: fmt.Sprintf("key-%016d", keys), Changes: []contract.Change{c}})
+			var e *contract.Error
+			if errors.As(err, &e) && e.Code == contract.CodeConflict {
+				item = e.Details["conflicts"].([]any)[0].(map[string]any)
+			} else if err != nil {
+				t.Fatalf("%s: %s: %v", name, c.Path, err)
+			}
+			return res.Seq, item
+		}
+		entry := func(p string) contract.Entry {
+			page, err := mac.Index(ctx, ns, contract.IndexOptions{Prefix: p})
+			if err != nil || len(page.Entries) != 1 {
+				t.Fatal(name, page, err)
+			}
+			return page.Entries[0]
+		}
+		size, files := int64(1), int64(1)
+		say := func(p string, base int64) error {
+			_, err := hub.Say("mac", contract.DeviceLaptop, contract.DataChange{SpaceID: ns, Path: p, Kind: contract.DataFileSet, Op: contract.DataPut, Base: base,
+				ManifestID: fmt.Sprint("m", base), Size: &size, Files: &files})
+			return err
+		}
+
+		for _, p := range []string{"m.pt", "other.pt"} {
+			if err := say(p, 0); err != nil {
+				t.Fatal(name, err)
+			}
+		}
+		ends := there
+		ends.FromData = &from
+		seq, _ := commit(mac, ends)
+		if e := entry("m.pt"); e.Data || e.WasData == nil || *e.WasData != 2 {
+			t.Errorf("%s: the entry is %+v", name, e)
+		}
+		if err := say("m.pt", 1); !contract.IsCode(err, contract.CodeConflict) {
+			t.Errorf("%s: an edit of the version before it: %v", name, err)
+		}
+		late := contract.PutFile("m.pt", contract.BaseAbsent(), nil, "00000000", t0.UnixMilli(), false)
+		late.FromData = &from
+		if _, item := commit(mac, late); item == nil || item["data"] != nil || item["current"].(*contract.Entry).Version != seq {
+			t.Errorf("%s: a small file that did not hear of it: %v", name, item)
+		}
+		commit(mac, contract.Delete("m.pt", contract.BaseVersion(seq), false))
+		if _, item := commit(mac, late); item == nil || item["data"] != true {
+			t.Errorf("%s: a small file once that is deleted too: %v", name, item)
+		}
+		// A program that knows no big files puts one where a big file is.
+		there.Path = "other.pt"
+		commit(old, there)
+		if e := entry("other.pt"); e.Data || !hub.live(ns, "other.pt") {
+			t.Errorf("%s of an older program: %+v", name, e)
+		}
 	}
 }

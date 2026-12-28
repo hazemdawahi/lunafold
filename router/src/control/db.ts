@@ -1,4 +1,4 @@
-import { FREE_PLAN_DEFAULTS } from "../../../contracts/ts/src/index.ts";
+import { DEFAULTS, FREE_PLAN_DEFAULTS } from "../../../contracts/ts/src/index.ts";
 import { FilesError } from "../../../contracts/ts/src/files-service.ts";
 import { DAY_MS, nextUtcMidnight, now, utcDay } from "../lib/clock.ts";
 import { platformLimit } from "../lib/platform.ts";
@@ -87,11 +87,16 @@ export class Db {
 
   private depth = 0;
 
+  /** Whether the hub's own day is over; `RowQuota` answers it. */
+  dayOver = (): boolean => false;
+
   /**
    * A write that only notes a time. On a day whose free rows are used up it is left out, and the request goes on (D-504);
-   * then the answer is false.
+   * then the answer is false. The hub's own day ends first (D-1126), and from there on only the count of the day is
+   * written (`always`): an object that wakes up has to know that its day is over.
    */
-  note(write: () => void): boolean {
+  note(write: () => void, always = false): boolean {
+    if (!always && this.dayOver()) return false;
     try {
       write();
       return true;
@@ -137,6 +142,9 @@ const SAVE_EVERY = 100;
 /** Messages of a socket that are one request (files-api.md §3.3). */
 const MESSAGES_A_REQUEST = 20;
 
+/** The hub's own part of a daily quota. It ends its day before Cloudflare does, which then refuses reading too (D-1126). */
+export const ownDay = (quota: number): number => Math.floor((quota * (100 - DEFAULTS.doDayMarginPercent)) / 100);
+
 /**
  * What the hub used of the Free plan's UTC day (config.md §9 `doRowsWrittenPerDay`, `doRequestsPerDay`), saved in `meta`
  * now and then. Cloudflare does not say how much is left, so this is the hub's own count.
@@ -149,14 +157,18 @@ export class RowQuota {
   private unsaved = 0;
   /** The count as it was saved when the object woke up, until it saves one itself. */
   private woken: { used: number; requests: number; messages: number } | null = null;
+  /** Whether the saved count says that the day is over. */
+  private ended = false;
 
   /** `forwarded`: the tunnels' messages of the day, which have a count of their own (daycount.ts). */
   constructor(
     private readonly db: Db,
     private readonly limit: number | null,
-    private readonly requestLimit: number = FREE_PLAN_DEFAULTS.doRequestsPerDay,
+    private readonly requestLimit: number = ownDay(FREE_PLAN_DEFAULTS.doRequestsPerDay),
     private readonly forwarded: (at: number) => number = () => 0,
-  ) {}
+  ) {
+    db.dayOver = () => this.percent(now()) >= 100;
+  }
 
   private load(at: number): void {
     const day = utcDay(at);
@@ -169,13 +181,12 @@ export class RowQuota {
     this.messages = today?.messages ?? 0;
     this.woken = { used: this.used, requests: this.requests, messages: this.messages };
     this.unsaved = Math.random() * SAVE_EVERY; // see record
+    this.ended = this.percent(at) >= 100;
   }
 
-  /** Throws `platform_quota_exceeded` when today's rows are spent: writes are refused before they start. */
+  /** Throws `platform_quota_exceeded` when the hub's day is over: writes are refused before they start. */
   check(at: number): void {
-    if (this.limit === null) return;
-    this.load(at);
-    if (this.used >= this.limit) throw this.exceeded(at, "doRowsWrittenPerDay");
+    this.checkReserve(at, 0);
   }
 
   /** Throws it already when only this share of the day is left: uploads leave it to the rest of the hub (D-504, D-805). */
@@ -192,7 +203,8 @@ export class RowQuota {
   /**
    * Adds the rows that the DB wrote, requests, and messages of sockets. `Control` sleeps after ten quiet seconds and
    * forgets what it has not saved: with one person at work, nearly all. So its first save comes at a random point, and what
-   * is added right then counts for a hundred. That makes up for what was forgotten: over a day the count is right.
+   * is added right then counts for a hundred. That makes up for what was forgotten: over a day the count is right. The end
+   * of the day is saved at once, as it is: an object that wakes up after it has to know.
    */
   record(at: number, requests = 0, messages = 0): void {
     const rows = this.db.takeRowsWritten();
@@ -203,17 +215,19 @@ export class RowQuota {
     this.requests += requests;
     this.messages += messages;
     this.unsaved += n;
-    if (this.unsaved < SAVE_EVERY) return;
+    const ends = !this.ended && this.percent(at) >= 100;
+    if (this.unsaved < SAVE_EVERY && !ends) return;
     this.unsaved = 0;
-    if (this.woken !== null) {
+    if (this.woken !== null && !ends) {
       const times = Math.max(1, SAVE_EVERY / n);
       this.used = this.woken.used + Math.round(rows * times);
       this.requests = this.woken.requests + requests * times;
       this.messages = this.woken.messages + messages * times;
-      this.woken = null;
     }
+    this.woken = null;
     this.used += 1; // this save
-    this.db.note(() => this.db.setMeta("rows_written", { day: this.day, used: this.used, requests: Math.ceil(this.requests), messages: Math.ceil(this.messages) }));
+    this.ended = this.percent(at) >= 100;
+    this.db.note(() => this.db.setMeta("rows_written", { day: this.day, used: this.used, requests: Math.ceil(this.requests), messages: Math.ceil(this.messages) }), true);
     this.db.takeRowsWritten();
   }
 

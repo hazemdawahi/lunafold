@@ -7,20 +7,24 @@ import { aBusyButtonKeepsTheFocus, confirmIsAnAlertDialog, dialogsOpenWithoutMot
 // Playwright project "chromium-laptop" runs this file; kit.spec.ts has the phone, auth.laptop.spec.ts the screens
 // before sign-in.
 
-test("laptop: a dialog plays its way out and is gone at once with reduced motion", async ({ page, mock }) => {
-  await sheetPlaysItsWayOut(page, mock, "laptop");
-});
+test.describe("with sessions of our own", () => {
+  test.use({ ourSessions: true });
 
-test("laptop: Undo in a toast does back what was done with one click", async ({ page, mock }) => {
-  await undoInAToast(page, mock);
-});
+  test("laptop: a dialog plays its way out and is gone at once with reduced motion", async ({ page, mock }) => {
+    await sheetPlaysItsWayOut(page, mock, "laptop");
+  });
 
-test("laptop: a sheet is a dialog in the middle without the phone's handle; it keeps the focus, closes on Escape and gives the focus back", async ({ page, mock, browserName }) => {
-  await sheetKeepsTheFocus(page, mock, "laptop", browserName);
-});
+  test("laptop: Undo in a toast does back what was done with one click", async ({ page, mock }) => {
+    await undoInAToast(page, mock);
+  });
 
-test("laptop: a confirm is an alert dialog that starts on Cancel", async ({ page, mock, browserName }) => {
-  await confirmIsAnAlertDialog(page, mock, "laptop", browserName);
+  test("laptop: a sheet is a dialog in the middle without the phone's handle; it keeps the focus, closes on Escape and gives the focus back", async ({ page, mock, browserName }) => {
+    await sheetKeepsTheFocus(page, mock, "laptop", browserName);
+  });
+
+  test("laptop: a confirm is an alert dialog that starts on Cancel", async ({ page, mock, browserName }) => {
+    await confirmIsAnAlertDialog(page, mock, "laptop", browserName);
+  });
 });
 
 test("laptop: answers that do not fit in one row of a question stand under each other", async ({ page, mock }) => {
@@ -31,24 +35,32 @@ test("laptop: a busy button keeps the focus, and a passkey dialog in the middle 
   await aBusyButtonKeepsTheFocus(page, mock);
 });
 
-test("laptop: a toast is announced to a screen reader and takes no taps", async ({ page, mock }) => {
-  await toastsAreAnnounced(page, mock);
+test.describe("with sessions of our own", () => {
+  test.use({ ourSessions: true });
+
+  test("laptop: a toast is announced to a screen reader and takes no taps", async ({ page, mock }) => {
+    await toastsAreAnnounced(page, mock);
+  });
 });
 
 test("laptop: the main button is the brand's violet with white text, light and dark", async ({ page, mock }) => {
   await mainButtonLook(page, mock, "laptop");
 });
 
-test("laptop: a passkey dialog that follows a confirm gives the focus back to what opened the confirm", async ({ page, mock }) => {
-  await focusBackAfterConfirmAndPasskey(page, mock, "laptop");
-});
+test.describe("with sessions of our own", () => {
+  test.use({ ourSessions: true });
 
-test("laptop: with reduced motion a busy button's spinner stands still", async ({ page, mock }) => {
-  await spinnerStandsStill(page, mock, "laptop");
-});
+  test("laptop: a passkey dialog that follows a confirm gives the focus back to what opened the confirm", async ({ page, mock }) => {
+    await focusBackAfterConfirmAndPasskey(page, mock, "laptop");
+  });
 
-test("laptop: with reduced motion a dialog opens at once", async ({ page, mock }) => {
-  await dialogsOpenWithoutMotion(page, mock, "laptop");
+  test("laptop: with reduced motion a busy button's spinner stands still", async ({ page, mock }) => {
+    await spinnerStandsStill(page, mock, "laptop");
+  });
+
+  test("laptop: with reduced motion a dialog opens at once", async ({ page, mock }) => {
+    await dialogsOpenWithoutMotion(page, mock, "laptop");
+  });
 });
 
 test("laptop: a sheet waits under the question it asks, and is as it was after a no", async ({ page, mock }) => {
@@ -58,8 +70,12 @@ test("laptop: a sheet waits under the question it asks, and is as it was after a
 test.describe("tablet", () => {
   test.use({ viewport: { width: 820, height: 1180 } });
 
-  test("a confirm is a dialog in the middle", async ({ page, mock, browserName }) => {
-    await confirmIsAnAlertDialog(page, mock, "laptop", browserName);
+  test.describe("with sessions of our own", () => {
+    test.use({ ourSessions: true });
+
+    test("a confirm is a dialog in the middle", async ({ page, mock, browserName }) => {
+      await confirmIsAnAlertDialog(page, mock, "laptop", browserName);
+    });
   });
 
   test("answers that do not fit in one row of a question stand under each other", async ({ page, mock }) => {

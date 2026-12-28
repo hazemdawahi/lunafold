@@ -200,8 +200,8 @@
 
   ○ ●  Full moon: build-box is connected, in 1
        min 30 s.
-  Next: start a session on your phone and pick
-  build-box.
+  It is on your dashboard now.
+  A project goes there with its first job.
 (0)
 
 == docker_by_hand
@@ -234,8 +234,8 @@
 
   ○ ●  Full moon: build-box is connected, in 1
        min 14 s.
-  Next: start a session on your phone and pick
-  build-box.
+  It is on your dashboard now.
+  A project goes there with its first job.
 (0)
 
 == docker_stopped
@@ -269,8 +269,8 @@
 
   ○ ●  Full moon: build-box is connected, in 52
        s.
-  Next: start a session on your phone and pick
-  build-box.
+  It is on your dashboard now.
+  A project goes there with its first job.
 (0)
 
 == docker_password
@@ -299,8 +299,8 @@
 
   ○ ●  Full moon: build-box is connected, in 48
        s.
-  Next: start a session on your phone and pick
-  build-box.
+  It is on your dashboard now.
+  A project goes there with its first job.
 (0)
 
 == older
@@ -327,8 +327,8 @@
 
   ○ ●  Full moon: build-box is connected, in 49
        s.
-  Next: start a session on your phone and pick
-  build-box.
+  It is on your dashboard now.
+  A project goes there with its first job.
 (0)
 
 == stopped
@@ -355,8 +355,8 @@
 
   ○ ●  Full moon: build-box is connected, in 49
        s.
-  Next: start a session on your phone and pick
-  build-box.
+  It is on your dashboard now.
+  A project goes there with its first job.
 (0)
 
 == not_connected
@@ -384,8 +384,8 @@
 
   ○ ●  Full moon: build-box is connected, in 49
        s.
-  Next: start a session on your phone and pick
-  build-box.
+  It is on your dashboard now.
+  A project goes there with its first job.
 (0)
 
 == ready
@@ -396,8 +396,8 @@
     memory. Ready for Lunafold.
   ! 11 GB are free. That is enough to start, but
     little for big projects.
-  ! This server has 2 GB of memory. Agents ask
-    for 4.
+  ! This server has 2 GB of memory. Big jobs may
+    need more.
     Preparing build-box, a few seconds
     Downloading Lunafold to build-box. This
     takes about 1 min
@@ -416,7 +416,7 @@
 
   ○ ●  Full moon: build-box is connected, in 49
        s.
-  Next: start a session on your phone and pick
-  build-box.
+  It is on your dashboard now.
+  A project goes there with its first job.
 (0)
 

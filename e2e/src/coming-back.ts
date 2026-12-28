@@ -17,6 +17,8 @@ export const EVERYTHING = /Everything (that can come )?is back/;
 export interface Wanted {
   /** The old laptop's folder: path → bytes (`work`). */
   files: Map<string, string>;
+  /** Its projects, when they are not those of `makeProjects`. */
+  folders?: string[];
   /** Every session, the newest first. */
   sessions: Pick<OldSession, "id" | "project" | "more">[];
   tools: string[];
@@ -48,7 +50,7 @@ export function here(c: Laptop, npm: HasTools | null, want: Wanted): Here {
   const at = (s: Wanted["sessions"][number], path: string): boolean => existsSync(join((transcriptAt(c.claudeConfigDir, c.spacePath, s) ?? "/none.jsonl").replace(/\.jsonl$/, ""), path));
   const setup = SETUP_ENTRIES.filter((p) => existsSync(p === "claude.json" ? join(c.home, ".claude.json") : join(c.claudeConfigDir, p)));
   return {
-    projects: PROJECT_FOLDERS.filter((p) => !missing.has(p)),
+    projects: (want.folders ?? PROJECT_FOLDERS).filter((p) => !missing.has(p)),
     sessions: want.sessions.filter((s) => transcriptAt(c.claudeConfigDir, c.spacePath, s) !== null && s.more.filter((p) => p.startsWith("tool-results/")).every((p) => at(s, p))).map((s) => s.id),
     setup,
     tools: npm === null ? [] : want.tools.filter((t) => npm.tools()[t] !== undefined),
@@ -66,8 +68,9 @@ export function untrue(text: string, now: Here, want: Wanted): string[] {
       if (all !== null && Number(of) > all) wrong.push(`"${label} ${n} of ${of}": there are ${all}`);
     }
   };
+  const folders = (want.folders ?? PROJECT_FOLDERS).length;
   // The files outside every project can count as one more.
-  count("Projects", now.projects.length + 1, PROJECT_FOLDERS.length + 1);
+  count("Projects", now.projects.length + 1, folders + 1);
   count("Sessions", now.sessions.length, want.sessions.length);
   count("setup", now.setup.length, null);
   count("Tools", now.tools.length, want.tools.length + (want.unasked ?? 0));
@@ -77,7 +80,7 @@ export function untrue(text: string, now: Here, want: Wanted): string[] {
   };
   const last = want.sessions[0];
   const goOn = last === undefined || (now.projects.includes(last.project) && now.sessions.includes(last.id));
-  const all = now.projects.length === PROJECT_FOLDERS.length && now.sessions.length === want.sessions.length && now.setup.length === SETUP_ENTRIES.length;
+  const all = now.projects.length === folders && now.sessions.length === want.sessions.length && now.setup.length === SETUP_ENTRIES.length;
   claims(GO_ON, "said too early that you can go on", goOn);
   claims(WORK_HERE, "said too early that the work is here", all);
   const tools = now.tools.length === want.tools.length && now.ready.length === (want.ready?.projects.length ?? 0);

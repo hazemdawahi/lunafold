@@ -75,6 +75,11 @@ func (s *Sync) updateMirror(sessionID, localPath string) (open bool, err error) 
 			return false, err
 		}
 	}
+	defer func() {
+		if err == nil {
+			r.LookSize, r.LookTime = st.Size(), st.ModTime().UnixNano()
+		}
+	}()
 	s.keepOut(context.Background(), r.Cwd)
 	size := st.Size()
 	mirror := s.mirrorPath(sessionID)
@@ -92,6 +97,7 @@ func (s *Sync) updateMirror(sessionID, localPath string) (open bool, err error) 
 				return open, nil
 			}
 			s.addFolder(s.cwdOf(fresh)) // a session can move to another folder
+			s.keepOutNamed(context.Background(), r.Cwd, fresh)
 			logical, err := s.logical(transcriptLP(sessionID), fresh, &r.Cut)
 			if err != nil {
 				return false, err
@@ -113,6 +119,7 @@ func (s *Sync) updateMirror(sessionID, localPath string) (open bool, err error) 
 	data, open = takeable(data)
 	cut := false
 	s.addFolder(s.cwdOf(data)) // no pass may have seen the session yet
+	s.keepOutNamed(context.Background(), r.Cwd, data)
 	logical, err := s.logical(transcriptLP(sessionID), data, &cut)
 	if err != nil {
 		return false, err

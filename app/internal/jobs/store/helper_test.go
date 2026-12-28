@@ -191,7 +191,140 @@ func TestHelperThatHangs(t *testing.T) {
 	}
 }
 
+// A helper that somebody suspended is ended once it lets a question wait, and the next question gets another one.
+func TestHelperThatIsSuspended(t *testing.T) {
+	s, _ := put(t, "ok 1\n", nil)
+	r, helper, starts := remote(t, s.jobs, s.o)
+	if _, err := r.List(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if err := helper.Load().Process.Signal(syscall.SIGSTOP); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
+	defer cancel()
+	if _, err := r.List(ctx); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("a suspended helper: %v", err)
+	}
+	if got, err := r.List(t.Context()); err != nil || len(got) != 1 || starts.Load() != 2 {
+		t.Errorf("%d jobs, %v, %d helpers", len(got), err, starts.Load())
+	}
+}
+
+// The first Stop of the owner finds the helper suspended, and still ends the job.
+func TestTheFirstStopBesideASuspendedHelper(t *testing.T) {
+	s, id := put(t, "ok 1\n", nil)
+	r, helper, starts := remote(t, s.jobs, s.o)
+	if _, err := r.List(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if err := helper.Load().Process.Signal(syscall.SIGSTOP); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+	defer cancel()
+	if err := r.Stop(ctx, []string{id}, contract.JobStopperOwner, time.Second); err != nil || starts.Load() != 2 {
+		t.Errorf("%v, %d helpers", err, starts.Load())
+	}
+}
+
+// While somebody only watches, no question with a time limit would find out that the helper is suspended, and the jobs would stay
+// as they were.
+func TestHelperThatIsSuspendedWhileSomebodyWatches(t *testing.T) {
+	s, _ := put(t, "ok 1\n", nil)
+	r, helper, starts := remote(t, s.jobs, s.o)
+	r.answer = time.Second
+	watching, stop := context.WithCancel(t.Context())
+	defer stop()
+	changed, over := make(chan bool, 10), make(chan bool)
+	go func() { defer close(over); _ = r.Watch(watching, func() { changed <- true }) }()
+	<-changed // each new helper says this first
+	if err := helper.Load().Process.Signal(syscall.SIGSTOP); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-changed:
+	case <-time.After(time.Minute):
+		t.Fatalf("a suspended helper still watches, and it is number %d", starts.Load())
+	}
+	stop()
+	<-over
+	if r.Rest(); r.h != nil {
+		t.Error("a watch that is over still asks its helper")
+	}
+}
+
+// Without a job there is no helper. The next one gets the secrets of its own time.
+func TestHelperRests(t *testing.T) {
+	s, id := put(t, "the token is second-token-of-this-device\n", nil)
+	var secret atomic.Pointer[string]
+	secret.Store(ptr("first-token-of-this-device"))
+	r, helper, starts := remote(t, s.jobs, Options{Fresh: func() ([]string, []string) { return []string{*secret.Load()}, nil }})
+	r.Rest() // there is none
+	watching, stop := context.WithCancel(t.Context())
+	defer stop()
+	changed, over := make(chan bool, 10), make(chan bool)
+	go func() { defer close(over); _ = r.Watch(watching, func() { changed <- true }) }()
+	<-changed
+	if r.Rest(); helper.Load() == nil || starts.Load() != 1 {
+		t.Fatalf("%d helpers", starts.Load())
+	}
+	if _, err := r.List(t.Context()); err != nil || starts.Load() != 1 {
+		t.Fatalf("somebody watches, and the helper went: %v", err)
+	}
+	stop()
+	<-over
+	r.Rest()
+	secret.Store(ptr("second-token-of-this-device"))
+	if out, err := r.Read(t.Context(), id, contract.JobRead{}); err != nil || out.Text != "the token is [redacted]\n" || starts.Load() != 2 {
+		t.Errorf("%q, %v, %d helpers", out.Text, err, starts.Load())
+	}
+}
+
 // An update can put another version beside a runner that lives: the helper says so and ends, and hangs nobody.
+// A new helper reads no old output again to say what the last one counted. It believes no counts that cannot be, and none of
+// another size.
+func TestCountsStay(t *testing.T) {
+	const failures = "error: one\nerror: two\n"
+	long := failures
+	for i := range 700 {
+		long += fmt.Sprintf("step %d/1000 loss 0.5\n", i+1)
+	}
+	dir := filepath.Join(t.TempDir(), "jobs")
+	id := storetest.Put(t, dir, command("python3 train.py | tail"), long, storetest.Ended(time.Now().Add(-time.Hour), 0))
+	r, _, starts := remote(t, dir, Options{})
+	list := func() string {
+		t.Helper()
+		r.Rest() // what a device does while no job runs
+		all, err := r.List(t.Context())
+		if err != nil || len(all) != 1 {
+			t.Fatalf("%d jobs, %v", len(all), err)
+		}
+		return fmt.Sprint(all[0].Bytes, all[0].Lines, all[0].FailLines, all[0].FailEnd, all[0].Done, all[0].Total, all[0].Failed)
+	}
+	write := func(name, text string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(dir, id, name), []byte(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	counted := fmt.Sprint(len(long), 702, []int64{1, 2}, len(failures), 700, 1000, true)
+	if got := list(); got != counted {
+		t.Fatalf("%s, want %s", got, counted)
+	}
+	write("out.log", strings.Repeat("x", len(long))) // whoever reads it says something else
+	if got := list(); got != counted || starts.Load() != 2 {
+		t.Errorf("helper %d has read the old output: %s", starts.Load(), got)
+	}
+	record := `{"v":1,"size":%d,"lines":%d,"first":0,"last":0,"end":0,"done":%d,"total":%d,"tests":false}`
+	for _, planted := range []string{"{", fmt.Sprintf(record, len(long), -1, 0, 0), fmt.Sprintf(record, len(long), 7, 3, 2), fmt.Sprintf(record, 7, 7, 0, 0)} {
+		write("counts.json", planted)
+		if got, want := list(), fmt.Sprint(len(long), 1, []int64{}, 0, 0, 0, false); got != want {
+			t.Errorf("with %s: %s, want %s", planted, got, want)
+		}
+	}
+}
+
 func TestHelperOfAnotherVersion(t *testing.T) {
 	in, runner := io.Pipe()
 	answers, out := io.Pipe()

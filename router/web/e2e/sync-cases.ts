@@ -91,7 +91,7 @@ export async function onlyWhatDoesNotPass(page: Page, mock: MockClient): Promise
   await mock.home("quiet");
   await mock.patchDevice("laptop", says({ state: "moving", up: 40, down: 212 }));
   await openSignedIn(page, mock);
-  const { machines } = homeParts(page);
+  const machines = mock.ourSessions ? homeParts(page).machines : page.getByRole("region", { name: "Machines", exact: true });
   await expect(machines).toContainText("Studio MacBook");
   await expect(machines).not.toContainText(/212|40 files|sync/i);
   await mock.patchDevice("laptop", says({ state: "folder_missing", spaceId: NS }));

@@ -21,12 +21,25 @@ import (
 	"github.com/hazemdawahi/lunafold/app/internal/jobs/store/storetest"
 )
 
+// onServer runs a command line as the user of the agents of a server does.
+func onServer(t *testing.T, r *rig, data string, args ...string) (int, string, string) {
+	t.Helper()
+	e, out, errOut := r.env("", args...)
+	e.Environ = append(e.Environ, "LUNAFOLD_DATA="+data)
+	code := Run(context.Background(), e)
+	return code, out.String(), errOut.String()
+}
+
 func TestJobsCommand(t *testing.T) {
-	r := newRig(t, true)
-	if code, out, errOut := r.run(t, "", "jobs"); code != 0 || out != "no commands\n" || errOut != "" {
+	me, err := user.Current()
+	if err != nil || me.Uid == "0" {
+		t.Skip("the commands of a server belong to the user of its agents")
+	}
+	r, data := newRig(t, true), t.TempDir()
+	if code, out, errOut := onServer(t, r, data, "jobs"); code != 0 || out != "no commands\n" || errOut != "" {
 		t.Fatalf("no folder yet: %d %q %q", code, out, errOut)
 	}
-	dir, app := filepath.Join(r.home, ".lunafold", "jobs"), filepath.Join(r.home, "work", "app")
+	dir, app := filepath.Join(data, "jobs", me.Username), filepath.Join(r.home, "work", "app")
 	if err := os.MkdirAll(app, 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -41,7 +54,7 @@ func TestJobsCommand(t *testing.T) {
 	dev := storetest.Start(t, dir, command(`npm run dev -- --name "my shop"`, 5*time.Hour)) // it runs, so it comes first
 	dev.Print("listening\n")
 
-	code, out, _ := r.run(t, "", "jobs")
+	code, out, _ := onServer(t, r, data, "jobs")
 	lines := strings.Split(strings.TrimSpace(out), "\n")
 	if code != 0 || len(lines) != 3 || !strings.HasPrefix(lines[0], dev.ID+": running since ") ||
 		!strings.HasSuffix(lines[0], `1 line. Command: "npm run dev -- --name \"my shop\"" in "~/work/app"`) ||
@@ -58,7 +71,7 @@ func TestJobsCommand(t *testing.T) {
 			Failed                bool
 		}
 	}
-	if code, out, _ = r.run(t, "", "jobs", "--json"); code != 0 || json.Unmarshal([]byte(out), &list) != nil || len(list.Jobs) != 3 {
+	if code, out, _ = onServer(t, r, data, "jobs", "--json"); code != 0 || json.Unmarshal([]byte(out), &list) != nil || len(list.Jobs) != 3 {
 		t.Fatalf("as JSON: %d %s", code, out)
 	}
 	if j := list.Jobs[0]; j.JobID != dev.ID || j.State != "running" || j.EndedAt != nil || j.ExitCode != nil || j.Command != `npm run dev -- --name "my shop"` {
@@ -69,40 +82,40 @@ func TestJobsCommand(t *testing.T) {
 	}
 
 	// The newest of a name: a project's tests have run many times. The owner's shell has taken his quotes away.
-	if code, out, _ = r.run(t, "", "jobs", "read", "npm", "test"); code != 0 || !strings.HasPrefix(out, newer+": ") ||
+	if code, out, _ = onServer(t, r, data, "jobs", "read", "npm", "test"); code != 0 || !strings.HasPrefix(out, newer+": ") ||
 		!strings.HasSuffix(out, "\nsigned in with [redacted]\nnot ok 2\n") {
 		t.Errorf("read by its name: %d\n%s", code, out)
 	}
-	if code, out, _ = r.run(t, "", "jobs", "read", older); code != 0 || !strings.HasSuffix(out, "\nthe older run\n") {
+	if code, out, _ = onServer(t, r, data, "jobs", "read", older); code != 0 || !strings.HasSuffix(out, "\nthe older run\n") {
 		t.Errorf("read by its id: %d\n%s", code, out)
 	}
 	long := storetest.Put(t, dir, command("make", time.Hour), strings.Repeat("a line\n", 5000), storetest.Ended(time.Now(), 0))
-	if code, out, _ = r.run(t, "", "jobs", "read", "make"); code != 0 ||
+	if code, out, _ = onServer(t, r, data, "jobs", "read", "make"); code != 0 ||
 		!strings.HasSuffix(out, "a line\n(the last part of 35000 bytes: all of it, as it was printed, is in "+filepath.Join(dir, long, "out.log")+")\n") {
 		t.Errorf("a long output: %d\n…%s", code, out[max(0, len(out)-300):])
 	}
-	if code, out, _ = r.run(t, "", "jobs", "stop", "npm test"); code != 0 || !strings.HasPrefix(out, newer+": ended at ") {
+	if code, out, _ = onServer(t, r, data, "jobs", "stop", "npm test"); code != 0 || !strings.HasPrefix(out, newer+": ended at ") {
 		t.Errorf("stop one that is over: %d\n%s", code, out)
 	}
-	if code, out, errOut := r.run(t, "", "jobs", "stop", "npm"); code != exitError || out != "" || !strings.Contains(errOut, "no command is called \"npm\" here") {
+	if code, out, errOut := onServer(t, r, data, "jobs", "stop", "npm"); code != exitError || out != "" || !strings.Contains(errOut, "no command is called \"npm\" here") {
 		t.Errorf("a part of a name: %d %q %q", code, out, errOut)
 	}
 	second := storetest.Start(t, dir, command(`npm run dev -- --name 'my shop'`, time.Second))
-	if code, out, errOut := r.run(t, "", "jobs", "stop", "npm run dev -- --name my shop"); code != exitError || !strings.Contains(errOut, "nothing was ended") ||
+	if code, out, errOut := onServer(t, r, data, "jobs", "stop", "npm run dev -- --name my shop"); code != exitError || !strings.Contains(errOut, "nothing was ended") ||
 		!strings.Contains(out, dev.ID+": running") || !strings.Contains(out, second.ID+": running") {
 		t.Errorf("a name of two that run: %d %q %q", code, out, errOut)
 	}
 	second.End(0)
-	if code, out, _ = r.run(t, "", "jobs", "stop", "npm", "run", "dev", "--", "--name", "my shop"); code != 0 || !strings.HasPrefix(out, dev.ID+": stopped by the owner at ") {
+	if code, out, _ = onServer(t, r, data, "jobs", "stop", "npm", "run", "dev", "--", "--name", "my shop"); code != 0 || !strings.HasPrefix(out, dev.ID+": stopped by the owner at ") {
 		t.Errorf("stop by its name: %d\n%s", code, out)
 	}
 	for _, args := range [][]string{{"jobs", "read"}, {"jobs", "stop"}, {"jobs", "start", "x"}, {"jobs", "--json", "x"}, {"jobs", "npm test"}} {
-		if code, _, errOut := r.run(t, "", args...); code != exitUsage || !strings.Contains(errOut, "usage: lunafold jobs [--json | read <name> | stop <name>]") {
+		if code, _, errOut := onServer(t, r, data, args...); code != exitUsage || !strings.Contains(errOut, "usage: lunafold jobs [--json | read <id or name> | stop <id or name> | on | off]") {
 			t.Errorf("%q: %d %s", args, code, errOut)
 		}
 	}
-	if _, _, errOut := r.run(t, "", "help"); strings.Contains(errOut, "lunafold jobs") || strings.Contains(errOut, "lunafold mcp") {
-		t.Errorf("the help names what is not switched on:\n%s", errOut)
+	if _, _, errOut := r.run(t, "", "help"); !strings.Contains(errOut, "lunafold jobs [") || !strings.Contains(errOut, "lunafold run <machine>") || strings.Contains(errOut, "lunafold mcp") {
+		t.Errorf("the help names what a person types, and not the tool server:\n%s", errOut)
 	}
 }
 
@@ -133,8 +146,9 @@ func TestJobsCommandOnAServer(t *testing.T) {
 func TestMCPOverStdio(t *testing.T) {
 	r := newRig(t, false)
 	e, _, errOut := r.env("", "mcp")
+	e.Environ = append(e.Environ, "LUNAFOLD_DATA="+t.TempDir())
 	if code := Run(context.Background(), e); code != exitError || !strings.Contains(errOut.String(), "LUNAFOLD_RUN is not set") {
-		t.Errorf("without a run: %d %q", code, errOut)
+		t.Errorf("without a run on a server: %d %q", code, errOut)
 	}
 	e, _, errOut = r.env("", "mcp")
 	e.Environ = append(e.Environ, contract.JobRunEnv+"="+filepath.Join(r.home, "none"))

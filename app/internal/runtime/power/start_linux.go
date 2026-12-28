@@ -22,9 +22,7 @@ func Start(h *Hub, limit time.Duration, log *slog.Logger) (Source, error) {
 	}
 	ctx := context.Background()
 	startFreezeWatch(ctx, h, log)
-	osRelease, _ := os.ReadFile("/proc/sys/kernel/osrelease")
-	_, interopErr := os.Stat("/proc/sys/fs/binfmt_misc/WSLInterop")
-	if isWSL(os.Getenv("WSL_DISTRO_NAME"), string(osRelease), interopErr == nil) {
+	if InWSL() {
 		log.Info("WSL 2: Windows gives this Linux no warning before sleep; sessions move by lease expiry")
 		return Source{Name: "none"}, nil
 	}
@@ -34,6 +32,13 @@ func Start(h *Hub, limit time.Duration, log *slog.Logger) (Source, error) {
 		return Source{Name: "none"}, nil
 	}
 	return Source{Name: "logind", Announces: true, Budget: budget}, nil
+}
+
+// InWSL tells whether this Linux runs inside WSL.
+func InWSL() bool {
+	osRelease, _ := os.ReadFile("/proc/sys/kernel/osrelease")
+	_, err := os.Stat("/proc/sys/fs/binfmt_misc/WSLInterop")
+	return isWSL(os.Getenv("WSL_DISTRO_NAME"), string(osRelease), err == nil)
 }
 
 func readClocks() clockReading {

@@ -188,7 +188,7 @@ export async function recoverDeployment(ctx: Ctx, passkeys: "none" | "delete"): 
     const devices = ctx.dryRun ? null : await withRetry(io.clock, () => client.listDevices(admin));
     if (devices !== null && serverRemoved(ctx, devices)) {
       const now = devices.find((d) => d.kind === "machine" && d.revokedAt === null);
-      if (now !== undefined) io.out.info(`To use ${now.name} again, remove it on your phone, then add it: \`npx lunafold add user@server\`.`);
+      if (now !== undefined) io.out.info(`To use ${now.name} again, remove it on your dashboard, then add it: \`npx lunafold add user@server\`.`);
     } else {
       const code = await withRetry(io.clock, () => client.createEnrollmentCode(admin, { kind: "machine", name: machine.name }));
       session.enrollment = { code: code.code, expiresAt: code.expiresAt };

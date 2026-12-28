@@ -1,10 +1,12 @@
 // What the tests of a new computer share (test/new-computer.test.ts, chaos/new-computer.test.ts, stress/): the first
 // laptop gets its past, the hub is asked what it has, and the next computer joins with the phone's one yes.
-import { readdirSync, readFileSync } from "node:fs";
-import { join } from "node:path";
+import { mkdirSync, readdirSync, readFileSync, renameSync, utimesSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { expect, onTestFinished } from "vitest";
-import { BackWatch, type HasTools, type Wanted } from "./coming-back.ts";
-import type { Laptop } from "./instances.ts";
+import { BackWatch, here, untrue, type HasTools, type Wanted } from "./coming-back.ts";
+import { NPM, type Downloads } from "./downloads.ts";
+import type { Homebrew } from "./homebrew-stand-in.ts";
+import { runOnce, type Laptop } from "./instances.ts";
 import type { NewComputer } from "./new-computer.ts";
 import { PublicRegistry, type Npm } from "./npm-stand-in.ts";
 import { KEPT_DAYS, makeProjects, makeSessions, makeSetup, SETUP_ENTRIES, work, type OldSession } from "./old-laptop.ts";
@@ -105,14 +107,17 @@ export class Hub {
     await old.control.flush();
   }
 
-  /** `npx lunafold join` on that computer with the phone's one yes. `lunafold back` watches from the first moment. */
-  async join(c: NewComputer, npm: HasTools | null, want: Wanted): Promise<{ screen: Promise<string>; back: BackWatch }> {
+  /**
+   * `npx lunafold join` on that computer with the phone's one yes, which `letIn` gives. `lunafold back` watches from the first
+   * moment.
+   */
+  async join(c: NewComputer, npm: HasTools | null, want: Wanted, letIn: (requestId: string, number: string) => Promise<unknown> = (id, n) => this.s.phone.letIn(id, n)): Promise<{ screen: Promise<string>; back: BackWatch }> {
     const { phone, logsDir } = this.s;
     const line = await phone.addComputer();
     const run = c.join(line.command.replace("npx lunafold join ", ""));
     const number = await run.number();
     const asks = await waitFor("the card on the phone", async () => (await phone.joins()).find((j) => j.state === "asks"), { timeoutMs: 30_000 });
-    await phone.letIn(asks.requestId, number);
+    await letIn(asks.requestId, number);
     // It ends only when everything is back or somebody leaves its screen.
     const screen = run.end(600_000).then((code) => {
       if (code !== 0) throw new Error(`join ended with ${code}:\n${run.screen}`);
@@ -176,3 +181,64 @@ export async function hubText(s: Stack, by: Laptop, path: string): Promise<strin
   if (res.status !== 200) throw new Error(`${path}: ${res.status} ${await res.text()}`);
   return res.text();
 }
+
+// ---- A new computer that gets ready (environment.md §11): new-computer-ready.test.ts, new-computer-databases.test.ts ----
+
+/** The switches of a daemon that gets projects ready in a test. `counts`: how many bytes each byte of its disk counts for. */
+export const switches = (downloads: Downloads, brew: Homebrew | null, counts = 1): Record<string, string> => ({
+  LUNAFOLD_TEST_PROJECT_URL: downloads.url,
+  LUNAFOLD_TEST_PROJECT_DISK: String(counts),
+  ...(brew && { LUNAFOLD_TEST_HOMEBREW: brew.prefix }),
+});
+
+/** Nobody touched a file or a folder below `dir` since then. The folders are last: packages are younger than their lock file. */
+export function lastTouched(dir: string, days: number): void {
+  const at = (Date.now() - days * 24 * 60 * 60 * 1000) / 1000;
+  const all = readdirSync(dir, { withFileTypes: true, recursive: true });
+  for (const e of [...all.filter((x) => x.isFile()), ...all.filter((x) => x.isDirectory())]) utimesSync(join(e.parentPath, e.name), at, at);
+}
+
+/** The owner's own `npm ci` in a project, long before the new computer. Its registry answers in this process. */
+export async function installs(c: Laptop, project: string): Promise<void> {
+  const r = await runOnce(process.execPath, [NPM, "ci", "--no-audit", "--no-fund"], { ...c.env(), PATH: `${dirname(process.execPath)}:/usr/bin:/bin` }, "", join(c.spacePath, project));
+  if (r.code !== 0) throw new Error(`npm ci in ${project} ended with ${r.code}: ${r.stderr}`);
+}
+
+/**
+ * The first computer starts with its projects, and once more when the hub has them: its list is made of the projects that it
+ * knows at its start, and then every five minutes.
+ */
+export async function startsWithProjects(s: Stack, old: Laptop): Promise<void> {
+  await old.start();
+  await new Hub(s).hasFiles(old);
+  await old.stop();
+  await old.start();
+}
+
+/** The hub has all of these sessions, and the first computer said so: from now on it may be gone. */
+export async function toldAll(s: Stack, sessions: Pick<OldSession, "id">[]): Promise<void> {
+  await waitFor("the first computer keeps no part of a session for itself", async (seen) => {
+    const all = await Promise.all(sessions.map(async (x) => (await s.phone.session(x.id)) as unknown as { stateSync: string }));
+    seen.value = all.map((x) => x.stateSync);
+    return all.every((x) => x.stateSync !== "metadata") ? true : undefined;
+  }, { timeoutMs: 120_000, intervalMs: 500 });
+}
+
+/** Ends the first computer for good. The next one belongs to the same person: its folders have the same names. */
+export async function gone(s: Stack): Promise<string> {
+  const old = s.laptop as Laptop;
+  await old.stop();
+  renameSync(old.o.dir, `${old.o.dir}-gone`);
+  mkdirSync(old.o.dir);
+  return old.o.dir;
+}
+
+/** What `lunafold back` says now, on one line and without its breaks, which has to be true, and once it says `what`. */
+export const saying = (c: NewComputer, tools: HasTools | null, want: Wanted, what: string | RegExp, timeoutMs = 240_000): Promise<string> =>
+  waitFor(`lunafold back says ${what}`, async (seen) => {
+    const said = await c.cliOk("back");
+    seen.value = said;
+    expect(untrue(said, here(c, tools, want), want), said).toEqual([]);
+    const text = said.replace(/\s+/g, " ");
+    return (typeof what === "string" ? text.includes(what) : what.test(text)) ? text : undefined;
+  }, { timeoutMs, intervalMs: 1_000 });

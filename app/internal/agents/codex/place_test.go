@@ -3,6 +3,7 @@ package codex
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 
 	"github.com/hazemdawahi/lunafold/app/internal/agentstate"
@@ -91,6 +92,9 @@ func TestPlaceWithoutALook(t *testing.T) {
 	}
 	if err := os.RemoveAll(filepath.Join(h.dir, "sessions")); err != nil {
 		t.Fatal(err)
+	}
+	if runtime.GOOS == "windows" { // a file in its place is no folder there, and nothing is hidden in one
+		return
 	}
 	h.write("sessions", "x")
 	if got, ok := h.a.SessionDevicePath(testFilesSid, "/anywhere", "transcript.jsonl"); ok {

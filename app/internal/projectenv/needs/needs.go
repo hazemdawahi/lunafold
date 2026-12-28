@@ -115,6 +115,9 @@ type Service struct {
 	// Extensions are those that the Compose file's image is made for: "vector", "postgis", "timescaledb".
 	Extensions []string
 	From       string // where the address stands, without its value: "DATABASE_URL in .env"
+	// Guessed: only an example file names it, or a Compose service without a port on this machine. A server starts it at its
+	// usual port, a computer leaves it out.
+	Guessed bool
 }
 
 // Secret is a value that no log, error or JSON shows.

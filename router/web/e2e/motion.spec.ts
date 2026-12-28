@@ -7,7 +7,7 @@ import { NS } from "./mock/ids.ts";
 // What moves between two screens, under a finger (contracts/DECISIONS.md D-411), and the phone's keyboard, in both phone
 // browsers. motion.laptop.spec.ts has the mouse.
 
-test.use({ viewport: PHONE });
+test.use({ ourSessions: true, viewport: PHONE });
 
 const tabs = (page: Page) => page.getByRole("navigation", { name: "Main" });
 const slot = (page: Page, name: string) => page.locator(`[data-slot="${name}"]`);

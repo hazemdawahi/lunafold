@@ -3,7 +3,11 @@
 package data
 
 import (
+	"bytes"
+	"errors"
 	"maps"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -291,4 +295,64 @@ func TestRecordsOneProcess(t *testing.T) {
 	if err != nil || len(steps) != 4 || steps[0].Set.Path != "a" || steps[3].Set.Path != "d" {
 		t.Errorf("%+v, %v", steps, err)
 	}
+}
+
+// The file of the records is broken: it is put aside, new ones begin, and the next look finds what is here again. One that this user may
+// not open is not broken, and stays where it is.
+func TestRecordsBroken(t *testing.T) {
+	page := int64(os.Getpagesize())
+	for name, breaks := range map[string]func(file string) error{
+		"other bytes":    func(file string) error { return os.WriteFile(file, bytes.Repeat([]byte("other"), 1<<14), 0o600) },
+		"cut off":        func(file string) error { return os.Truncate(file, 2*page) },
+		"one page left":  func(file string) error { return os.Truncate(file, page) },
+		"a line of text": func(file string) error { return os.WriteFile(file, []byte("text"), 0o600) },
+		"no JSON in it": func(file string) error {
+			db, err := bolt.Open(file, 0o600, nil)
+			if err != nil {
+				return err
+			}
+			return errors.Join(db.Update(func(tx *bolt.Tx) error {
+				return tx.Bucket([]byte(testSpace)).Bucket([]byte("sets")).Put([]byte("data/a.bin"), []byte("{"))
+			}), db.Close())
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			d := newLaptop(t)
+			d.big("data/a.bin", 2*mib)
+			d.sync()
+			d.close()
+			file := filepath.Join(d.state, "data.db")
+			if err := breaks(file); err != nil {
+				t.Fatal(err)
+			}
+			broken, err := os.ReadFile(file)
+			if err != nil {
+				t.Fatal(err)
+			}
+			d.open()
+			if aside, err := os.ReadFile(file + ".broken"); err != nil || !bytes.Equal(aside, broken) {
+				t.Errorf("the broken file is not kept: %d bytes, %v", len(aside), err)
+			}
+			d.said("with new records", d.settled(), "put data/a.bin 0 1")
+		})
+	}
+	if os.Getuid() == 0 {
+		return
+	}
+	d := newLaptop(t)
+	d.close()
+	file := filepath.Join(d.state, "data.db")
+	if err := os.Chmod(file, 0); err != nil {
+		t.Fatal(err)
+	}
+	if l, err := Open(d.layer.o); !errors.Is(err, os.ErrPermission) {
+		t.Errorf("%v, %v", l, err)
+	}
+	if _, err := os.Stat(file + ".broken"); err == nil {
+		t.Error("a file that this user may not open was put aside")
+	}
+	if err := os.Chmod(file, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	d.open()
 }

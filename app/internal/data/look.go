@@ -33,7 +33,11 @@ type Look struct {
 	Again []string
 	// Part are the data sets whose next version lacks files that could not be read yet.
 	Part []string
-	// Left are the files that no manifest can hold, with the rule their name breaks, and those that cannot be read.
+	// Fresh are the files and the data sets of which this look cannot say how they are: those that Waiting counts, those that
+	// Lunafold itself changes now, and those of Left that it went to.
+	Fresh []contract.FreshFile
+	// Left are the files that no manifest can hold, with the rule their name breaks, and those that cannot be read. A folder that
+	// cannot be read ends in "/".
 	Left map[string]string
 	// Ordinary are the files of data sets here that the rule does not call data any more. The records keep them, so nobody
 	// takes them for deleted: the file sync has to have them first, and the answer to a drop then ends the record.
@@ -44,6 +48,7 @@ type Look struct {
 // they are settled, and since when each file that is not settled has been waiting.
 type sight struct {
 	at    time.Time
+	whole time.Time // when the last one began that went everywhere
 	waits map[uint64]wait
 	late  map[uint64]time.Time
 	// left and needed are those of the Look.
@@ -51,10 +56,11 @@ type sight struct {
 	needed []string
 }
 
-// wait is how such a file looked, and since when.
+// wait is how such a file looked, and since when. unseen is when the last look at everything began that did not see it like this, the
+// zero value when this process had none: a look at some paths says nothing of the others.
 type wait struct {
-	stat  uint64
-	since time.Time
+	stat          uint64
+	since, unseen time.Time
 }
 
 var seed = maphash.MakeSeed()
@@ -179,6 +185,9 @@ func (l *Layer) LookAs(ctx context.Context, spaceID string, t *lfsync.DataTree, 
 	if err != nil {
 		return Look{}, err
 	}
+	for _, st := range v.steps {
+		v.unsaid(st.Set.Path, st.Set.Size, v.now.UnixNano())
+	}
 	if err := v.missing(ctx); err != nil {
 		return Look{}, err
 	}
@@ -210,6 +219,7 @@ func (l *Layer) LookAs(ctx context.Context, spaceID string, t *lfsync.DataTree, 
 
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	now := l.o.Clock.Now()
 	if v.other {
 		clear(l.steps[spaceID]) // as finish did
 	}
@@ -218,7 +228,7 @@ func (l *Layer) LookAs(ctx context.Context, spaceID string, t *lfsync.DataTree, 
 			if moves && l.sets[spaceID][path].Part {
 				v.look.Part = append(v.look.Part, path)
 			}
-			c, ok := l.sets[spaceID][path].change(spaceID, path)
+			c, ok := l.sets[spaceID][path].change(spaceID, path, now)
 			if ok && (c.Op == contract.DataMove) == moves && !stepAt(l.steps[spaceID], path) {
 				v.look.Changes = append(v.look.Changes, c)
 			}
@@ -229,8 +239,9 @@ func (l *Layer) LookAs(ctx context.Context, spaceID string, t *lfsync.DataTree, 
 
 // saw notes what a look found, for the next one. One that went only to some paths says nothing of the others.
 func (l *Layer) saw(v *view) {
-	s := &sight{at: v.now, waits: v.waits, late: v.late, left: v.look.Left}
+	s := &sight{at: v.now, whole: v.now, waits: v.waits, late: v.late, left: v.look.Left}
 	if last := l.seen[v.id]; v.scope != nil {
+		s.whole = last.whole
 		s.waits, s.late, s.left = maps.Clone(last.waits), maps.Clone(last.late), maps.Clone(last.left)
 		maps.Copy(s.waits, v.waits)
 		maps.Copy(s.late, v.late)
@@ -472,9 +483,14 @@ func (v *view) entry(e lfsync.DataEntry) error {
 	switch {
 	case e.Unknown:
 		v.unknown = append(v.unknown, e.Path)
+		if e.CtimeNs != 0 { // a folder that cannot be read
+			v.stays(e, e.Path+"/", contract.DataLeftUnreadable)
+		}
 		return nil
 	case e.Rule != "":
-		v.look.Left[e.Path] = e.Rule
+		if !strings.HasSuffix(e.Path, "Icon\r") { // the picture that a Mac gave a folder is no data
+			v.stays(e, e.Path, e.Rule)
+		}
 		return nil
 	case stepAt(v.steps, e.Path):
 		return nil
@@ -537,7 +553,7 @@ func (v *view) full(path string) bool {
 // own makes a file a data set of its own.
 func (v *view) own(e lfsync.DataEntry) {
 	if e.Own == "" {
-		v.look.Left[e.Path] = "nfc"
+		v.stays(e, e.Path, "nfc")
 		return
 	}
 	s := v.have(e.Own, contract.DataFileSet)
@@ -667,7 +683,7 @@ func (v *view) split() error {
 			continue
 		}
 		n := *s.rec
-		n.anew(path, v.l.o.Self())
+		n.anew(path, v.l.o.Self(), v.now)
 		n.Said = []string{here.ManifestID}
 		v.save([]string{path, from}, func(r *records) error {
 			return errors.Join(r.settled(path), r.save(path, &n),
@@ -798,7 +814,7 @@ func (v *view) move(s *found, to string) {
 		n.Op, n.From = contract.DataMove, s.path
 	} else {
 		old = &set{Kind: s.kind, Here: n.Here, Op: contract.DataDelete, Said: n.heard(), Old: n.whole().ManifestID}
-		if n.anew(to, v.l.o.Self()); was != nil {
+		if n.anew(to, v.l.o.Self(), v.now); was != nil {
 			n.Here, n.Was, n.Said = was.Here, was.Was, was.heard()
 		}
 	}
@@ -817,10 +833,11 @@ func (v *view) settle(ctx context.Context, s *found) error {
 	// training writes to for a week holds back no other result. Nobody wants half of a dataset, so an input folder waits for
 	// all of its files, a day at most for one that never rests.
 	waiting, hold := 0, false
-	unsettled := func(path string, settled bool) bool {
+	unsettled := func(path string, size, changedNs int64, settled bool) bool {
 		if !settled {
 			waiting++
 			v.again(path)
+			v.unsaid(path, size, changedNs)
 			hold = hold || s.kind == contract.DataFileSet || contract.IsInputFolder(s.path) && !v.restless(path)
 		}
 		return !settled
@@ -830,9 +847,10 @@ func (v *view) settle(ctx context.Context, s *found) error {
 		if !settled && v.how.Now {
 			waiting++ // it holds nothing back
 			v.again(f.path)
+			v.unsaid(f.path, f.st.Size, v.now.UnixNano())
 			return true
 		}
-		return unsettled(f.path, settled)
+		return unsettled(f.path, f.st.Size, v.now.UnixNano(), settled)
 	}
 	all := s.allGone()
 	if !all && !v.goneCounts(s) {
@@ -858,6 +876,7 @@ func (v *view) settle(ctx context.Context, s *found) error {
 		if pack := v.sets[was.set]; pack == nil || !pack.saved {
 			v.look.Waiting++ // its line in the pack has to go first
 			v.again(s.path, was.set)
+			v.unsaidAll(s, was.st.Size)
 			return nil
 		}
 	}
@@ -866,13 +885,16 @@ func (v *view) settle(ctx context.Context, s *found) error {
 		if changes, _ := contract.DatabaseParts(e.Path); slices.ContainsFunc(changes, v.full) {
 			// A program that ended without closing the database left a part of it beside it. What changes that is an event, so
 			// nobody looks again before.
-			v.look.Left[e.Path] = contract.DataLeftDatabaseOpen
+			v.stays(e, e.Path, contract.DataLeftDatabaseOpen)
 			v.again(e.Path)
 			return true
 		}
-		return unsettled(e.Path, v.settled(e.Path, &e.Stat, !isSmall(e) || v.file(e.Path) != nil) && !v.written(ctx, e))
+		return unsettled(e.Path, e.Stat.Size, e.CtimeNs, v.settled(e.Path, &e.Stat, !isSmall(e) || v.file(e.Path) != nil) && !v.written(ctx, e))
 	})
 	if v.look.Waiting += waiting; hold {
+		if len(s.changed) > 0 {
+			v.unsaidAll(s, 0)
+		}
 		s.changed, s.gone = nil, nil // but a file that left the pack leaves it now: no file is in two data sets
 		v.again(s.path)
 	}
@@ -880,6 +902,29 @@ func (v *view) settle(ctx context.Context, s *found) error {
 		return nil
 	}
 	return v.version(ctx, s)
+}
+
+func (v *view) unsaid(path string, size, changedNs int64) {
+	v.look.Fresh = append(v.look.Fresh, contract.FreshFile{Path: path, Size: size, ChangedAt: changedNs / 1e6})
+}
+
+// stays names a file that never goes by itself.
+func (v *view) stays(e lfsync.DataEntry, path, rule string) {
+	v.look.Left[path] = rule
+	v.look.Fresh = append(v.look.Fresh, contract.FreshFile{Path: path, Size: e.Stat.Size, ChangedAt: e.CtimeNs / 1e6, Left: true,
+		Database: rule == contract.DataLeftDatabase || rule == contract.DataLeftDatabaseOpen})
+}
+
+// unsaidAll is unsaid for what changed in a data set, with the time of the file that changed first: whoever asks what was there
+// at a moment has to hear of it.
+func (v *view) unsaidAll(s *found, size int64) {
+	first := v.now.UnixNano()
+	for i, e := range s.changed {
+		if i == 0 || e.CtimeNs < first {
+			first = e.CtimeNs
+		}
+	}
+	v.unsaid(s.path, size, first)
 }
 
 // restless reports whether a file that is not settled has not been for dataShortLivedMs, as far as this process knows.
@@ -906,28 +951,51 @@ func (v *view) settled(path string, st *contract.DataStat, dated bool) bool {
 		return true
 	}
 	quiet := func(at time.Time) bool { return v.now.Sub(at) >= v.l.o.Settle }
-	w := wait{since: v.now}
+	w, itself := wait{since: v.now}, false
 	if st != nil {
 		w.stat = maphash.Comparable(seed, *st)
 		written := time.Unix(0, st.MtimeNs)
-		if quiet(written) && dated {
-			return true
-		}
-		if !written.After(v.now) && (dated || v.last != nil && !written.Before(v.last.at)) {
+		itself = quiet(written) && dated
+		if !itself && !written.After(v.now) && (dated || v.last != nil && !written.Before(v.last.at)) {
 			w.since = written
 		}
 	}
 	key := maphash.String(seed, path)
 	if v.last != nil {
+		w.unseen = v.last.whole
 		if old, ok := v.last.waits[key]; ok && old.stat == w.stat {
 			w = old
 		}
 	}
 	v.waits[key] = w // also of one that settled: the others of its pack may not have
+	if itself {
+		return true
+	}
 	if rested := w.since.Add(v.l.o.Settle); rested.After(v.look.Next) {
 		v.look.Next = rested
 	}
 	return quiet(w.since)
+}
+
+// changedAt is when the youngest of these files changed on the disk, now with none. The disk's own time says it, which no program
+// can set back. The clock can have been set since, so it is never later than now, nor before the last look that did not see the file.
+func (v *view) changedAt(files []stat) int64 {
+	now, at := v.l.o.Clock.Now(), time.Time{}
+	for _, f := range files {
+		changed := time.Unix(0, f.ctime)
+		if unseen := v.waits[maphash.String(seed, f.path)].unseen; !unseen.IsZero() {
+			if since := now.Add(-now.Sub(unseen)); since.After(changed) { // now.Sub does not see that the clock was set
+				changed = since
+			}
+		}
+		if changed.After(at) {
+			at = changed
+		}
+	}
+	if at.IsZero() || at.After(now) {
+		at = now
+	}
+	return at.UnixMilli()
 }
 
 // written reports whether a program has a file open for writing. When nobody can say, its rest is enough: a version that was read too
@@ -1023,6 +1091,7 @@ func (v *view) past(ctx context.Context, s *found, old *contract.DataSet, delete
 	}
 	v.l.o.Logger.Warn("a version of a big file did not get into the trash", "err", err)
 	v.again(s.path)
+	v.unsaidAll(s, old.Size)
 	return false
 }
 
@@ -1032,6 +1101,7 @@ func (v *view) version(ctx context.Context, s *found) error {
 	if part {
 		v.look.Waiting++
 		v.again(s.path)
+		v.unsaidAll(s, m.Size)
 	}
 	if err == nil && m.Files == 0 && !part && s.allGone() { // every file of the pack was a data set of its own here, and is gone now
 		v.vanish(ctx, s)
@@ -1081,22 +1151,15 @@ func (v *view) version(ctx context.Context, s *found) error {
 	case n.Next != nil && !n.Part && n.Next.ManifestID == m.ID:
 	default:
 		next := contract.DataSet{SpaceID: v.id, Path: s.path, Kind: s.kind, ManifestID: m.ID, Size: m.Size, Files: m.Files,
-			Origin: v.l.o.Self(), Home: v.l.o.Self(), ChangedAt: v.now.UnixMilli()}
-		if len(read) > 0 { // the time of the youngest file, so the newest result comes home first
-			next.ChangedAt = 0
-			for _, f := range read {
-				next.ChangedAt = max(next.ChangedAt, f.st.MtimeNs/1e6)
-			}
+			Origin: v.l.o.Self(), Home: v.l.o.Self(), ChangedAt: v.changedAt(read)}
+		if n.Next != nil { // nobody heard of that one, or its answer did not come
+			next.ChangedAt = max(next.ChangedAt, n.Next.ChangedAt)
 		}
 		if last := cmp.Or(n.Next, here, n.Was); last != nil {
 			next.Origin, next.ConflictOf = last.Origin, last.ConflictOf
-			if s.kind == contract.DataPack {
-				next.ChangedAt = max(next.ChangedAt, last.ChangedAt)
-			}
 		} else if of, ok := v.copies[s.path]; ok {
 			next.ConflictOf = &of
 		}
-		next.ChangedAt = min(next.ChangedAt, v.now.UnixMilli())
 		n.Next, n.Part = &next, part
 	}
 	s.saved = true
@@ -1156,10 +1219,11 @@ func (v *view) manifest(ctx context.Context, s *found) (m contract.DataManifest,
 			f.Path = s.rel(at)
 			return &f
 		case errors.Is(err, fs.ErrPermission), errors.Is(err, syscall.EIO):
-			v.look.Left[at] = contract.DataLeftUnreadable
+			v.stays(e, at, contract.DataLeftUnreadable)
 		case s.kind == contract.DataPack && !contract.IsInputFolder(s.path) && ctx.Err() == nil && (err == nil || contract.IsCode(err, contract.CodeConflict)):
 			v.look.Waiting++ // it changed as it was read: one more that is not settled
 			v.again(at)
+			v.unsaid(at, st.Size, v.now.UnixNano())
 		default:
 			part = true
 			if err != nil && ctx.Err() == nil && !contract.IsCode(err, contract.CodeConflict) {

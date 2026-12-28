@@ -256,8 +256,12 @@ func (s *session) workingLocked() bool {
 
 // terminalLoss is onLeaseLoss for a session that a terminal runs (D-408). The reply of a wrapped terminal
 // is interrupted, at the self-fence already (D-402): another machine may run the session once the lease
-// ends. An unwrapped one cannot be: the hook guard holds it.
+// ends. An unwrapped one cannot be: the hook guard holds it. Without sessions of our own a person's
+// terminal is never stopped, and its edits are ordinary work (D-1099).
 func (e *Engine) terminalLoss(l leases.Loss) {
+	if e.d.BackgroundOnly {
+		return
+	}
 	sid := l.SessionID
 	running, ended := e.terminalTurn(sid)
 	e.mu.Lock()

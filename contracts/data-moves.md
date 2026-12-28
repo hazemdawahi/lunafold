@@ -19,11 +19,12 @@ and what git ignores in a data folder. Every other file goes through the router,
 the server, and one that comes when the first is off.
 
 The router keeps who has what and decides who gets what. It never sees a byte of a big file, a manifest, or a file's
-name inside a pack. The bytes go straight between a computer and a server that it reached over SSH (data.md §6).
+name inside a pack. The bytes go straight between a computer and a server that it reached over SSH (data.md §6), and
+between two computers through the router's tunnel, for a start alone (§5.8): the router passes them on and keeps none.
 
-**Where there is no straight path there is no transfer yet:** between two computers, between two servers, and between a
-server and a computer that has no key to it, such as every computer when the server was added with the pasted line. The
-file stays where it is, and the page says where (`no_path`, §7).
+**Where there is no path there is no transfer yet:** between two computers without such a start, between two servers, and
+between a server and a computer that has no key to it, such as every computer when the server was added with the pasted
+line. The file stays where it is, and the page says where (`no_path`, §7).
 
 ## 2. Old and new versions side by side
 
@@ -65,8 +66,8 @@ A page that shows files gets `data.view_changed {spaceId}` (`DataViewChanged`), 
 ### 3.2 `data.say`
 
 `changes` are 1 to `dataSayMax` `DataChange`s (data.md §4.1), in the order in which they happened. `answers` has one
-`DataAnswer` for each, in the same order. One that is refused stops no other. `changedAt` of a `put` or a `move` is the time of
-the file itself (data.md §2.4). It decides which result comes home first, and nothing else.
+`DataAnswer` for each, in the same order. One that is refused stops no other. `changedAt` of a `put` or a `move` is when the
+file itself last changed, by the device's own clock (data.md §2.4). It decides which result comes home first, and nothing else.
 
 | Field | Type | Meaning |
 |---|---|---|
@@ -78,6 +79,12 @@ the file itself (data.md §2.4). It decides which result comes home first, and n
 | `error` | {`code`, `message`} | `conflict`: take the version of `set` first (data.md §4.2); with an `entry` in `set`, the file is an ordinary one by now (§4.5). `not_found`: no such data set. `invalid_state`: the index has a newer version of this file, or one that the device did not name. It applies that first, and says the file again after the next look (§4.5). `invalid_request`, `invalid_path`, `never_synced_path`, `protected_path`: a record that no device could act on. `forbidden`: a server is not picked for this project (§5.1); the file stays where it is. `platform_quota_exceeded`, for the whole message: say it again after the next look |
 
 - A change is said until an answer comes. The same change twice changes nothing.
+- **`ageMs` of a `put`** is how long ago the youngest file of the version last changed on that disk. The disk's own time says
+  it (`ctime`), which `cp -p` and `touch` do not set back. Absent or 0: just now, or nobody knows, as when files only went.
+  The router takes it from its own time of the message, and that is `changedAt`, never earlier than that of the version
+  before. So a file is as old as it is, however late a first look finds it: an old checkpoint is no result of a command that
+  began meanwhile (§5.8). A device whose clock was set ahead says at most the time since its last look that did not see the
+  file as it is now.
 - **A device also says what Lunafold did:** a `drop` once a version that was deleted elsewhere is gone here, and a
   `data.hold` once it followed a move. Both only correct the list of holders (data.md §4.2). Not a `put` after a move:
   that would bring back what was deleted meanwhile.
@@ -140,7 +147,8 @@ lacks after the receiver said `whole` or `later` has not ended: the sender is do
 ### 3.5 `data.transfer`, `data.moved`, `data.cancel`
 
 `DataTransferOrder`: `transfer` (data.md §6.5, with its `secret`), `background` (nobody waits for it, data.md §6.2),
-`asked: true` when the owner asked for it (§8), and `together` for a folder that has to appear whole (§6).
+`asked: true` when the owner asked for it (§8), `relay: true` between two computers (§5.8), and `together` for a folder that
+has to appear whole (§6).
 
 **A device follows the router in what it sends where.** It does not hold a list of its own of the projects that the owner
 picked, so whoever takes the router over can send any big file to any server that this computer has a key for (security.md).
@@ -148,6 +156,7 @@ It can send none to a server of its own.
 
 **A device takes no transfer with another side that it does not know:** the id of the other side is a device's id, and on
 a laptop one of its own `reach`, else it answers `unavailable`. The id names a folder with a key and settings of ssh.
+With `relay` nothing of the kind is opened, so the other side can be any device but itself.
 
 **The router tells the machine first, and the laptop only after the machine's `ack`.** The laptop is the one that calls,
 and a machine that has not heard of the transfer would refuse it. Each has `dataAnswerMs` to answer. When the receiver
@@ -220,6 +229,14 @@ A new version is never told this way: it comes with a transfer.
   his act. The project is the innermost one of state.md §17.3 above the folder that he named, else that folder itself; for a
   file that he brought, the folder that its data folder (data.md §2.2) is in, else its own. A row ends when its server is
   removed or has the workspace no more.
+- For each project in which a device runs commands that a computer asked for (jobs.md §13), a row of `data_start`: the space,
+  the project, the device that runs them (`device`), the computer that asked (`by`), and `since`, the router's own time of
+  the first one. It is written before the device is asked, and ends with the space, with `device` and with `by`. A server gets
+  the row above as well.
+- **A device that refuses a start gets no files for it.** With `refused`, but for `same` and `over` (jobs.md §13.2), what the
+  router wrote for this start goes again: both rows, and what came again by §8.1. A transfer that began for it ends. What was
+  there before stays, and so does what another start needs that was taken or has no answer yet. When no answer came, the device
+  may have the start, so everything stays until it says no to the same `jobId`.
 - For each copy: the device, the version and its manifest, since when, whether it came by a transfer, and after a move
   the path where that device still has it. A device that was removed, or that has the workspace no more, has no copy.
 - For each device its last report, and for each server the bytes that went out of it in this month (UTC).
@@ -234,6 +251,10 @@ A deleted data set of which no device has a copy is forgotten after `historyRete
 are more than `dataDeletedMax`, the oldest first. One whose index entry is marked (§4.5) is never forgotten: without the
 record the entry would count again, and bring back what was deleted. A path that data sets were moved away from keeps the last
 `dataMovedToMax` of their new ones.
+
+**No path gets a version twice,** also when its record was forgotten: a device that was away for longer still has the old
+number, and compares it. So the router keeps one number for each workspace, the highest version of a record that it forgot.
+The first version of a path without a record is the next one after it, and 1 as long as nothing was forgotten.
 
 ### 4.2 Limits of what a device may say
 
@@ -279,18 +300,23 @@ state. Then a file must not go, and none may wait for ever.
 - **A delete counted only because no other device was known to have a copy.** A device that turns up with one hears no
   delete. It says its copy (§3.3), the data set is there again with the next version, and that does not go back to the
   server that deleted it. A `placed` that comes after such a delete does the same.
-- **The router's storage went back.** A `base` above the record's version was the router's own once. A copy that is said
-  again after `unknown` keeps its number, so the newest one counts, whichever device comes first. Any other `put` makes the
-  version after its `base`. A `base` counts up to `dataVersionMax`, or to the record's version when that is higher. When
-  a number was given twice, the router's version gets the next number, and the device takes it over its own. What goes is
-  in the trash of its device (data.md §5.6).
+- **The router's storage went back.** A `base` above the record's version, or without a record above the highest one that was
+  forgotten (§4.1), was the router's own once. A copy that is said again after `unknown` keeps its number, so the newest one
+  counts, whichever device comes first. Any other `put` makes the version after its `base`. A `base` counts up to
+  `dataVersionMax`, or to the record's version when that is higher. When a number was given twice, the router's version gets
+  the next number, and the device takes it over its own. What goes is in the trash of its device (data.md §5.6).
+- **Such a `base` is newer than what the index had then** (§4.5). Without a record the `put` is taken whatever entry there
+  is: its device can have noted that entry as a marked one, and would never take it. After an end it counts as one that
+  names the entry of that end. When the path has a newer entry than that, it is a `conflict` as any other, and the end
+  gets the `base` as its version: else the device would take its own for the newer one, and never let go.
 - **Somebody changed a file and changed it back.** A copy with the same bytes under an older number is the current
   version: a change on top of it is no conflict.
 - **A `put` met a `conflict`.** Its device wants the version that it met, also where §5.1 would not give it: it cannot
   say its own before.
 - **A version that nobody could fetch never becomes the one that the others wait for.** While another device has the current
   version, a `put` is done only when its device has a straight path (§5.2), also to one that sleeps, to some device that has
-  the file or wants it. Else the answer has the record as it is and `waits: "no_path"`, and nothing is done. So what the others
+  the file or wants it. Between two computers the way through the router counts too, where a start gives it in that direction
+  (§5.8, D-998). Else the answer has the record as it is and `waits: "no_path"`, and nothing is done. So what the others
   make goes on between them. A delete and a move need no bytes and are done.
 - **The first time that a computer and a server meet in an input folder** (data.md §2.2), the computer's file has the name on
   both. While only servers made and have the file, a computer's `put` with `base` 0 and other bytes is the next version, with
@@ -305,25 +331,38 @@ A file grows, git begins to track it, a rule changes: then an ordinary file beco
 file is with exactly one side at any time, the index of state.md or the records of this file. The router has both in one
 database, so it says who has a file, and no device compares two lists.
 
-**An entry is marked.** Each index entry that the router sends, in the index, in the feed, alone, or as `current` in a
-conflict, has `data: true` when the path has a record of `kind` `file` without `entry`, a deleted one too. The entry itself
-stays as it was. A device that knows big files does not apply it, and does not delete, move or replace the file for it. Any
-other device knows no such field and sees the ordinary file as before.
+**An entry is marked.** Each index entry of a file that the router sends, in the index, in the feed or alone, has
+`data: true` when the path has a record of `kind` `file` without `entry`, a deleted one too. The entry itself stays as it
+was. A device that knows big files does not apply it, and does not delete, move or replace the file for it. Any other
+device knows no such field and sees the ordinary file as before. A folder or a link is never marked. An entry that is
+`current` in a conflict has neither `data` nor `wasData`: the item says `data: true` beside it when the path is a big
+file's.
+
+**And an entry says where a big file ended.** When the record of the path has `entry`, the entry with that version and each
+newer one have `wasData`: the version of the record. So has each delete in the feed that is newer than that entry, in its item.
 
 **From ordinary to big.** The `put` of a file that the index has, or had here, names that entry: `entry: {version, same}`.
 `version` is the last one that this device applied or sent, and `same` is `true` while the file still has its bytes. `E` is
-the version of the index entry now, and `F` the one from which the record's first version came. The first row that fits:
+the version of the index entry now, whether that is a file, a folder or a link, and `F` the one from which the record's first
+version came. The first row that fits:
 
 | The record | The `put` has | What happens |
 |---|---|---|
-| none, or an ordinary file again whose `set.entry` the `put` names | `base` 0 and an entry older than `E`, or none while there is `E` | `invalid_state` |
-| none | else | version 1, with `F` = `E` |
+| none | an entry older than `E`, or none while there is `E`, with any `base` but that of §4.4 | `invalid_state` |
+| none | else | the first version (§4.1), with `F` = `E` |
+| an ordinary file again whose `set.entry` the `put` names, or a newer one | `base` 0 and an entry older than `E` | `invalid_state` |
 | live | the bytes of the current version | the device has it |
 | live, or deleted by a device | `base` 0, `same`, and an entry not newer than `F` | `conflict` with `older` |
 | live, still the version that came from `F` | `base` 0 and an entry newer than `F`, or `F` itself when that version was said with `same` | the next version: it was made on the same file |
-| an ordinary file again | an entry older than `set.entry`, or none, while there is `E` or with `same` | `conflict`, with `entry` in the `set` |
+| an ordinary file again | an entry older than `set.entry`, or none, while there is `E` or with `same`; or a `base` above 0 and an entry older than `E` | `conflict`, with `entry` in the `set` |
 | any other | | the table of data.md §4.2, and §4.4 |
 
+- **What the index has counts, whatever it is.** A folder or a link that took the place of a big file is as new as a file
+  there. A device names the entry of a file, and that of a folder or a link when it is not on its own disk: a rule that came
+  later leaves such an entry in the index, and no device deletes it there. A folder or a link that was on the disk until now is
+  deleted first, and the `put` waits for that.
+- **Without a record the `base` says nothing:** the router forgot the end, and what came after it is in the entry. The device
+  takes that first. Its own file goes, or becomes a conflict copy when somebody changed it here.
 - **On top of a deleted record a `put` is the next version,** also from a device that never had the file. Nobody applies its
   marked entry, so no device is told to take that first. The same when the ordinary file was deleted too: there is no `E`.
 - **`older` never hides work.** `same` says that nobody changed the file here since it came. A device that has a change of
@@ -336,16 +375,46 @@ the version of the index entry now, and `F` the one from which the record's firs
 entry that is there, with `fromData`: the record's version. In the same transaction the record ends: it gets the next
 version, `deletedAt`, and `entry`, the version of the new entry, and nobody holds it any more. So there is no moment without
 the file, and no second message that could get lost. Every other device hears it by `data.changed` or finds the unmarked
-entry, whichever comes first. It lets its copy go and applies the entry, or the delete of it when both came together. A copy
+entry, or its delete in the feed. It lets its copy go and applies the entry, or the delete of it. A copy
 that was changed there since becomes a conflict copy as any other (state.md §8), and one that was deleted there is a delete of
 the new entry, unless that is another version. Only a delete that the router heard in between, on the version that ended,
 deletes nothing: the file comes back. So does one that was renamed then, at its old path, beside the one at the new path.
 
+- **The version of the end decides, not the order of the news** (D-997). An entry or a delete can come late or twice, or
+  wait here while a transfer holds the file. The device compares its `wasData` with the version that its data layer has.
+  That one, or an older one: the big file is over, the data layer lets go, and the entry or the delete is applied. A newer
+  one: a program wrote the file here since and the router took it, so the file stays with the data layer, and the news is
+  left out. The data layer compares again in the moment in which it lets go: the answer for such a file can come just
+  then. A folder or a link that is left out like this is not noted as a marked entry, and nothing is sent for it: what
+  came after it follows in the feed. `data.changed` has the device ask the index at once, and with no entry there it
+  counts as the delete, with the version that it names.
+  When the data layer has nothing at the path yet and the file sync has the ordinary file, a delete is applied to that file, also when
+  the entry is marked again: the mark speaks of the big file that came there later, and that one the data layer takes by itself.
+- **That it let go, and of which file, is the data layer's to remember.** The file sync saves which file it is about to
+  ask for before it asks. So a program that was stopped in between asks again, and gets the same answer.
+- **Without `wasData`** the router is an older one, or it has forgotten the end. For an entry the device asks the index, and takes the
+  end from there. A delete takes nothing away then: `data.changed` does. Until that came, a deleted file can come back with an
+  older router: a device for which it is no data any more gives it back (`fromData`), and only a router with `wasData` refuses
+  that. So the router is updated first, as ever (D-567).
+- **While the records of the data layer are not open,** what has `wasData` waits, and nobody guesses what they say. So does a
+  file of `dataMinBytes` or more, and a weights file, that the file sync has no record of: the data layer may have it, and
+  another device may have deleted it meanwhile. An entry without `wasData` that would take the place of such a file waits too: the
+  router can have forgotten where the big file ended. All of them are looked at again as soon as the records are open. When they do not
+  open, such a change holds AppliedSeq for as many tries as that of a file in use (state.md §8.1). After that what came
+  later counts as applied. The change waits alone, also over a restart, its own project does not count as complete here, and
+  the device reports `unsafe_path {path, rule: big_files_closed}` until the records open.
+- **A records file that is broken,** so that the database cannot read it, is put aside as `data.db.broken` in the same
+  folder, and new records begin: the next look finds the files that are here. A full disk, a missing right or another
+  process that has the file is not that: the device tries again. With new records a big file that another device deleted in
+  the meantime counts as a new one, so it can come back.
+
 - A put without `fromData`, or with another version than the record has, is `409 conflict` with `data: true` in the item,
   when a device that knows big files, the page or WebDAV sent it. The file is a big one, and the device lets its data layer
   have it.
-- The same for another version than the record's when that is deleted, unless it has `entry`: the file was deleted since the
-  device had it, and the device follows that. And for anything below the path of a big file.
+- The same for another version than the record's when that is deleted, unless it has `entry` and the index has an entry
+  there, a file, a folder or a link: the file was deleted since the device had it, as a big one or as the ordinary one
+  that it became, and the device follows that. With such an entry the `base` decides as for any other commit. And the same
+  for anything below the path of a big file.
 - **A link or a folder at the path of a big file** goes up in the same way: the `put` or the `mkdir` has `fromData`, and the record
   ends with it. On a server the big file's `delete` would only drop its own copy (data.md §4.2), and the folder could never
   go up. What is in the folder follows in a later commit.
@@ -360,18 +429,23 @@ deletes nothing: the file comes back. So does one that was renamed then, at its 
   A big file without an entry, such as one that git ignores, is not in the index. A copy or a delete of its folder leaves it
   where it is, as it does with every file that git ignores.
 - **A device that does not know big files** may still write such an entry. It stays marked, and that device's version comes
-  to the others when its program is new: it then says the file with that entry (the fifth row, else a conflict).
+  to the others when its program is new: it then says the file with that entry (the sixth row, else a conflict). A folder or a
+  link that it puts there instead is not marked, so it takes the place of the big file on every device. The big file is in the
+  trash of each of them then (data.md §5.6), and its record stays as it was.
 - A commit that makes an entry at a path without one, while the record there is deleted, makes the path an ordinary one,
   whoever sent it: the record gets the next version and `entry`. So does a write of the page or a drive on top of a marked entry
   whose big file is deleted. A device that the router does not know any more counts as one that knows no big files.
 - A line leaves a pack for the file sync only when git tracks the file by now and no rule file ignores it any more. The file sync
   puts the file, on top of the entry that it can have from before, and the pack's next version has no such line. The order of the
-  two does not matter. The `put` has no `fromData`: a pack does not end with one file.
+  two does not matter: a version of the pack without the line, and the pack's delete, take away no file that the file sync has as
+  an ordinary one by then. The `put` has no `fromData`: a pack does not end with one file.
 - **An old entry under a line.** A folder that was synced can be ignored later. Its small files go into a pack then, and their
   entries stay in the index as they were, without `data`: the router marks only what has a record of `kind` `file`. A device takes
   such an entry for a marked one while a pack that is here has the file. So the old text never replaces the line, which is newer.
   A program that deletes the file where no rule leaves it out deletes the entry too. Where a rule does, no device sends that
   delete, as for any file that git ignores: the file comes back from the entry when the rule goes, and on a computer that joins.
+  The delete of such an entry, on the page, over a network drive or by an older program, takes only the entry away: the file
+  here is the line of the pack by now, which is newer, and it stays on every device.
 
 **On a device.** The file sync and the data layer use the same rule for what is data (data.md §2.1), and:
 
@@ -394,7 +468,8 @@ deletes nothing: the file comes back. So does one that was renamed then, at its 
 - **"As it was" is the data layer's own word:** a file counts as unchanged when it has the size, time and number that the data
   layer noted when it put or read the version there. A file that is only there when the news comes can be a change.
 - **A file at the place of a folder with big files** waits until those are deleted here, at most `uploadHoldRetryMs`. Then the
-  folder becomes a conflict copy. Marked entries go with a folder that something else replaces.
+  folder becomes a conflict copy. Marked entries go with a folder that something else replaces, each path once in that
+  commit: the router refuses the whole of one that names a path twice (`overlapping_changes`).
 - **What belongs to a database at this moment** (`-wal`, `-shm` and `-journal` beside a file, §11) stays on its device while the
   database is a big file. One that the router has from before goes up when it is empty or gone.
 - **Names.** On a disk that tells two spellings apart, a big file's name is a known one, so the newcomer is renamed (state.md §5.3).
@@ -428,17 +503,22 @@ all records.
 - **What a server says counts only there too.** Its `put` or `move` in a project that it is not picked for is `forbidden`,
   and what it says it holds there counts for nothing, unless the file came to it by a transfer. A project inside the folder of
   a picked one is picked for this. What it made elsewhere stays where it is.
+- **A device in which a computer started a command** (jobs.md §13) wants the data sets of that project from its first start
+  there, as a server does that the owner picked: all of them, also what another server made in an input folder.
 - **Whoever is asked for** (§8) gets it: a path that the owner wants on a device, or a server for itself, in the
   projects that it has.
-- A conflict copy stays on the device that made it until somebody asks for it.
+- A conflict copy stays on the device that made it until somebody asks for it. One that a device made after a computer's
+  first start there (§5.8) goes to that computer: two machines can make one file at the same time, and nothing that a job
+  made is lost without a word.
 - **A server that deleted its copy does not get that version again by itself:** a training that clears its old
-  checkpoints would find them back. A newer version comes. A copy that Lunafold itself removed, or that a container made
-  anew lacks, comes again.
+  checkpoints would find them back. A newer version comes, and with a new start there what the project needs (§8.1). A copy that
+  Lunafold itself removed, or that a container made anew lacks, comes again.
 
 ### 5.2 From where
 
 From a device that has the current version, is connected, and has a straight path: one of the two is a laptop whose
-`reach` names the other. A version that is on its way is not ended by a newer one: the sender keeps its bytes (data.md
+`reach` names the other. Two computers have the path of §5.8, and a server with a straight path to the receiver comes
+before it. A version that is on its way is not ended by a newer one: the sender keeps its bytes (data.md
 §5.2), and a file that is written faster than the line is would never arrive. A delete and a move end it.
 
 ### 5.3 In which order, and how many
@@ -466,6 +546,7 @@ on a server never spends the owner's money or his disk by asking.
 | `costly` | the laptop's network costs money, and the owner did not ask for this one | it does not |
 | `paced` | §5.6 | that long |
 | `month_limit` | §5.7 | the next month |
+| `day` | §5.8: the router's free day has no messages left for it | `againAt`, 00:00 UTC |
 
 A transfer that failed is planned again after `dataRetryMs`, twice as long after each further time, at most
 `dataRetryMaxMs`. The wait ends at once when one of the two devices connects, when its report has another path or
@@ -478,8 +559,10 @@ version.
 - **By itself** Lunafold fills a device only up to `machineSpaceMaxPercent` of what is free there, together with what it
   brought there already and the trash, but for the part of the trash that gives way (`yields`), and not with the copy
   that the new version replaces.
-- **Down to the reserve,** and never below, goes what somebody asked for, and on a server the data of a project in which
-  a session runs there now.
+- **Down to the reserve,** and never below, goes what somebody asked for, on a server the data of a project in which a
+  session runs there now, and on every device that of a project in which a start waits there (jobs.md §13.4): one about
+  which it asked (§8.1, without `on`) within the last two `runDataAskMs`. Such a project also counts as one in which a session
+  runs there now, for the order (§5.3). What comes home from a job keeps the share above.
 - What runs already and what this plan starts count with what is still to come: what came is in the free bytes already.
   The receiver has the last word: it looks at its disk before and during each transfer (data.md §5.5), and
   `failed {insufficient_storage}` reads as `no_room`.
@@ -512,6 +595,41 @@ say. It saves the sum every `dataOutSaveBytes`, when a receiver goes away and wh
 started anew has forgotten its numbers, and a router that slept the last of its own: what is missing of `left` since the last
 number that is known came over the line as well, and counts with the first word of the next transfer. A server that was removed
 and added again starts at zero.
+
+### 5.8 Between two computers
+
+Both have the capability `data_relay`, which a computer says beside `data`. Their transfers go through `GET
+/v1/ws/tunnel?peer=<deviceId>&for=data` (stream.md §12.2). The router passes the bytes on unread and stores none, so both
+computers have to be on at the same time.
+
+**The way has a direction,** and `data_start` (§4.1) gives it. For a row (project, `device`, `by`, `since`) there is a path only
+
+1. **to `device`,** for the data sets of that project, from every computer that has them;
+2. **from `device` to `by`,** for the data sets of that project that `device` made, that changed after `since` and that are in
+   no input folder (data.md §2.2): checkpoints, runs, weights beside the code, and its conflict copies. Not while something
+   works in the project on `device` (`busy`): until then they are `paced`, so a checkpoint of each hour does not use up the
+   day before the last one. The newest goes first.
+
+Everything else between two computers stays `no_path`: the target's own data sets, its old checkpoints, a third computer. For
+a server as `device` the plan is that of §5.1 to §5.7, and only the conflict copies of §5.1 are new.
+
+- **No file goes twice.** What the file sync carries between computers is not planned here.
+- **To `device` nothing goes in the background** (`background`, §3.5): its command waits for it from the first file on. What
+  goes away from there is `paced` while something works, also on its way to a second `device`.
+- **Two machines write one name.** The first version that the router hears of has it. The other machine keeps its own beside it
+  as a conflict copy, says that one and sends it to the computer that asked. Until it is said, `Said` names it (§9), so the end
+  of a job waits for it. The small ignored files of one folder are one pack, which becomes the union of both, with conflict
+  copies for equal names only. For that a pack whose `put` met a conflict (its copy says version 0) has a way between the
+  computer that asked and `device`, in both directions and whatever its age. A single file has none: each side keeps its own.
+- **One transfer through the router at a time,** for all pairs together. The order is that of §5.3.
+- **The receiver starts, the giver serves.** The receiver is the `laptop` of data.md §6.5 and the giver the `machine`, and the
+  router tells the giver first (§3.5). A piece, a cut, a proof and "whole or not at all" are as on the straight path. The
+  receiver asks for `dataRelayBatchBytes` at a time in the place of `dataBatchBytes`: the router closes a tunnel behind which
+  more than `tunnelBufferBytes` wait.
+- **The day.** Each message through the router counts, and a free router stops passing on at `forwardDaySharePercent` of the
+  day's requests (stream.md §12.5): about 14 GB. While it is paused no relay is planned, one that runs ends, and what waits
+  for it has `day`. A new plan is made when the day begins. A router on a paid plan has no such stop.
+- **A network that costs money** on either side: `costly`, as in §5.4.
 
 ## 6. A folder that appears whole
 
@@ -587,6 +705,44 @@ other copy.
 list that has `wasOn`. `409 conflict` while a device has the version, `404 not_found` when there is no such line. No
 file is deleted: where the path has a marked entry, that small file from before is an ordinary one again.
 
+### 8.1 What is missing
+
+`GET /v1/data/missing?spaceId=<id>&cwd=<folder>[&on=<deviceId>]` → `DataMissing`. For a computer or a server, about itself, in
+a space that it has. The project is the innermost one above `cwd` (§4.1). It is counted from the records, with no plan in
+between, so right after a `data.say` it counts what was said. Never counted: deleted data sets, and what this device
+deleted itself.
+
+- **Without `on`:** what the caller still needs for a start there: the current versions of all data sets of the project that
+  it has not, also in an input folder that a server made. No conflict copies.
+- **What a server deleted itself comes again with a start.** Before the router asks the server, it forgets that the server
+  deleted a data set of the project, while another device still has it: `rm -rf data` at the end of one job does not leave the
+  next one without its data. Not so for what that server made itself outside of an input folder: a training clears its old
+  checkpoints, and no start waits for them. What is deleted there after the start stays deleted.
+- **What only a device without a path to the caller has holds no start up.** When a computer asked for a start there (a row of
+  `data_start` with the caller as `device`) and has not got the current version itself, it is not counted, but told in
+  `elsewhere`. What a computer in `by` has is counted, also with `no_path`: that is what the person can repair.
+- **With `on`, another device:** what of its results is not here: the current versions that `on` made (their `home`), that
+  changed after `since` of its row in `data_start`, that are in no input folder, and that the caller has not. Its conflict
+  copies count. `404 not_found` when `on` has no row for the project, also when its folder had the name `cwd` before and has
+  another one now: nothing is known.
+- **With `on`, the caller itself:** the same for each computer in `by` of its own rows, and the answer is that of the one
+  that lacks the most bytes. So a computer knows when it may sleep.
+
+| Field | Type | Meaning |
+|---|---|---|
+| `files`, `bytes` | integer | how many data sets, and what is still to come of them. 0 and 0: nothing is missing |
+| `folder` | string | the input or results folder, or the file itself, that waits longest |
+| `from` | deviceId | the device that it comes from |
+| `why` | §5.4 | absent while it moves or waits for its turn. Before every device has said whom it reaches, `no_path` can be the answer for some seconds: no start ends for that alone (jobs.md §13.4) |
+| `againAt` | integer | when it goes on: always with `day`, with `paced` when it is known |
+| `atLeastDays` | integer | from 2 on: the days that a free router needs to pass `bytes` on, by the count of §5.8. Only for what has no straight path |
+| `stays` | {`folder`, `bytes`} | with `on`: what `on` made in input folders after `since`, and the largest of them. Not counted: nobody brings it home |
+| `elsewhere` | {`files`, `bytes`, `folder`, `from`} | without `on`: what is only on devices without a path to the caller, all of it. `folder` is the largest of it, and `from` the device that has that, absent when none has it any more |
+| `seq` | integer | the last commit of the space at the answer. A data set that is counted no more can have become an ordinary file (§4.5), and that came with a commit up to `seq`: whoever waits for it is not done before it has applied that one |
+
+`422 invalid_request`: `cwd` is no folder of a space. `404 not_found`: the caller does not have the space. `501 not_supported`:
+it has no capability `data`.
+
 ## 9. On a device
 
 `app/internal/runtime/datasync/` is one loop for a laptop and a server. It knows the layer, the store and the pipe of
@@ -594,7 +750,8 @@ data.md only by small interfaces, so it builds on every system.
 
 - **Look** at a workspace `dataLookAfterEventMs` after something changed in it, when the youngest unsettled file of the
   last look has rested (data.md §2.4), and at least every `dataLookEveryMs`; and before a workspace is served for the first
-  time. Then **say**, then **tidy** (data.md §5.6). One look at a time for all workspaces.
+  time. It looks at once when an answer left something to say or a version came back out of the trash, but three times in a
+  row at most. Then **say**, then **tidy** (data.md §5.6). One look at a time for all workspaces.
 - **A look goes only where something changed.** The events of the file system name the paths, and the look reads those, with
   the folder that a changed rule file or index is about. The first look, one each `dataLookEveryMs`, a look now, and one
   after events were lost read the whole workspace. A folder with 100,000 files is so read once an hour and not at each event.
@@ -609,6 +766,13 @@ data.md only by small interfaces, so it builds on every system.
   pack waits while the delete of a file in its folder still has to be done here: it can have a new file of that name.
 - **At a wake** the laptop closes its pipes, since their lines are dead, and the transfers go on over new ones.
 - Without the router a transfer that runs goes on, and nothing new starts.
+- **Said:** one look at a project that began after somebody asked, back when the router has answered every change of it. It
+  gives the files that the router does not know yet as they are, each with the time of its own last change: those that have
+  not settled, those of an input folder that is held back as a whole, and, marked as such, those that never go by themselves,
+  since nobody can read them or their name breaks a rule. A folder that nobody can read stands there as one, with a `/` at its
+  end, and no start waits for it: often a database keeps its files there. No connection, a look that failed or an answer that
+  did not come is an error, never an empty list. The caller of a start and the end of a job ask it (jobs.md §13.4, §13.9).
+- **A folder in which a job of jobs.md §13 runs** counts as one where a program works (`busy`), on a computer too.
 - **A laptop on power stays awake** while a session on a server waits for a file that comes from this laptop, and bytes
   of it move: when none moved for `dataStandstillMs` it may sleep, until one moves again. On battery it does not stay
   awake. Where the system offers nothing for it, the transfer goes on after the next wake.

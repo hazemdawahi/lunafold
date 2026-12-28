@@ -27,7 +27,7 @@ func TestDataHubTellsTheStories(t *testing.T) {
 		}
 		all.Stories = append(all.Stories, some.Stories...)
 	}
-	if len(all.Stories) < 38 {
+	if len(all.Stories) < 42 {
 		t.Fatalf("%d stories", len(all.Stories))
 	}
 	for _, story := range all.Stories {
@@ -38,12 +38,11 @@ func TestDataHubTellsTheStories(t *testing.T) {
 				if s.Placed != "" {
 					set, _ := h.Get("s", s.Placed)
 					h.Holds(s.By, set)
-				} else if s.Index != "" {
-					h.Index("s", s.Index, *s.Entry)
-					entries = append(entries, s.Index)
-				} else if s.Back != "" {
-					h.Back(s.By, kindOf(s.By), "s", s.Back, *s.Entry)
-					entries = append(entries, s.Back)
+				} else if p := s.Index + s.Back; p != "" {
+					h.commit(s.By, kindOf(s.By), "s", p, dataEntry{*s.Entry, s.Is == ""})
+					if s.Is == "" { // the router asks whether a file is marked, and nothing else
+						entries = append(entries, p)
+					}
 				} else if got := sayStep(h, s); got != answerOf(*s.Answer) {
 					t.Fatalf("step %d, %s %s %s: the answer is %+v, want %+v", i, s.By, s.Op, s.Path, got, answerOf(*s.Answer))
 				}

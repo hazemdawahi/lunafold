@@ -37,6 +37,7 @@ type Options struct {
 	// Profiles are all agents: only those that are on are asked, but no agent's settings folder is ever linked.
 	Profiles []contract.AgentProfile
 	// SignedIn asks the agent at program whether it is signed in. It may take longer than the look, which does not wait then.
+	// nil: no agent is asked.
 	SignedIn func(p contract.AgentProfile, program string) (bool, error)
 	// Disk reports whether the folder is on a disk that cannot hold a workspace (D-190).
 	Disk func(folder string) bool

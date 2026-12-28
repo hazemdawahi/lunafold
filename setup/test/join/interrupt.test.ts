@@ -36,17 +36,18 @@ async function hub(withdraw: boolean) {
   return { calls, url: `http://127.0.0.1:${(server.address() as AddressInfo).port}` };
 }
 
-it.each([
+it.each<[string, boolean, Record<string, string>?]>([
   ["and the hub hears it", true],
+  ["and so it does without sessions of our own", true, {}],
   ["and the end does not wait for a hub that is silent", false],
-])("Ctrl-C while the number stands takes the request back, %s", async (_, answers) => {
+])("Ctrl-C while the number stands takes the request back, %s", async (_, answers, sessions = { LUNAFOLD_SESSIONS: "on" }) => {
   const { calls, url } = await hub(answers);
   const dir = mkdtempSync(join(tmpdir(), "lunafold-join-stop-"));
   ends.push(() => rmSync(dir, { recursive: true, force: true }));
   writeFileSync(join(dir, "package.json"), JSON.stringify({ version: "1.2.3" }));
   const home = join(dir, "home");
   const child = spawn(process.execPath, ["--experimental-transform-types", "--disable-warning=ExperimentalWarning", join(here, "program.ts")], {
-    env: { PATH: "/usr/bin:/bin", HOME: home, ROOT: dir, HUB: url, LINE: "hub.example.com/K7QM-4XWP", TMPDIR: dir, LUNAFOLD_SESSIONS: "on" },
+    env: { PATH: "/usr/bin:/bin", HOME: home, ROOT: dir, HUB: url, LINE: "hub.example.com/K7QM-4XWP", TMPDIR: dir, ...sessions },
     stdio: ["ignore", "pipe", "pipe"],
   });
   ends.push(() => child.kill("SIGKILL"));

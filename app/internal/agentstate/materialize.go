@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"io/fs"
 	"os"
@@ -98,6 +99,16 @@ func (s *Sync) placeTranscript(ctx context.Context, sid string) error {
 	if !ok {
 		return contract.Errorf(contract.CodeNotFound, "no stored transcript for session %s", sid)
 	}
+	// One that cannot be here is not downloaded again in every pass, while it and the folders stay as they are.
+	about := fmt.Sprint(te.ContentID, s.tok.Profile().Spaces)
+	if no := s.refused[sid]; no.about == about {
+		return no.err
+	}
+	refuse := func(err error) error {
+		note(&s.refused, sid, noPlace{about, err})
+		s.dropKept(sid, nil)
+		return err
+	}
 	logical, err := s.downloadReusing(ctx, te, s.mirrorPath(sid), s.session(sid).Transcript.Chunks)
 	if err != nil {
 		return err
@@ -117,42 +128,179 @@ func (s *Sync) placeTranscript(ctx context.Context, sid string) error {
 	}
 	cwd := placer.TranscriptCwd(device)
 	if _, _, inSpace := SpaceOf(s.tok.Profile().Spaces, cwd); !inSpace {
-		return contract.Errorf(contract.CodeInvalidState, "session %s: its cwd %q is not in a space on this device", sid, cwd)
+		return refuse(contract.Errorf(contract.CodeInvalidState, "session %s: its cwd %q is not in a space on this device", sid, cwd))
 	}
 	target, ok := placer.SessionDevicePath(sid, cwd, "transcript.jsonl")
 	if !ok {
-		return contract.Errorf(contract.CodeInvalidState, "session %s: no transcript path for cwd %q", sid, cwd)
+		return refuse(contract.Errorf(contract.CodeInvalidState, "session %s: no transcript path for cwd %q", sid, cwd))
+	}
+	if c, ok := s.adapter.(contract.TranscriptChecker); ok {
+		// The router takes no conversation from a server while sessions are typed (§13.4). With sessions of our own nobody says
+		// here who wrote it, so it is taken as one's.
+		if err := c.CheckTranscript(sid, device, !s.typed()); err != nil {
+			return refuse(err)
+		}
 	}
 	// The download took its time: a terminal can have the session open again, or have written its last lines and closed.
 	if open, pids := s.openLocally(sid); open {
 		return openErr(sid, pids)
 	}
-	if s.localAhead(sid) {
-		return errAhead
-	}
 	r := s.session(sid)
-	if r.Transcript.LocalPath != "" {
-		if data, err := s.devReadFile(r.Transcript.LocalPath); err == nil {
-			if err := s.keepCut(ctx, sid, data); err != nil {
+	copied, err := s.copyHere(ctx, sid)
+	if err != nil {
+		return err
+	}
+	if copied != nil {
+		if err := s.keepCut(ctx, sid, copied); err != nil {
+			return err
+		}
+	}
+	own, err := s.ownWords(ctx, sid, te, logical, copied)
+	if err != nil {
+		return err
+	}
+	wrote := false
+	write := func() error {
+		if err := s.sameCopy(sid, target, copied); err != nil {
+			return err
+		}
+		if own != nil {
+			made, err := s.splitOff(ctx, sid, r.Transcript.LocalPath, copied, own)
+			if err != nil {
+				return err
+			}
+			if !made {
+				return errNoSplit
+			}
+			s.clearSessionWarn(contract.WarnConflictBranch, sid)
+			if _, wait := s.adapter.(contract.SessionGuard); !wait { // else no program opens it meanwhile, and the answer needs that lock
+				if open, pids := s.openLocally(sid); open { // making the second session took its time too
+					return openErr(sid, pids)
+				}
+			}
+			if err := s.sameCopy(sid, target, copied); err != nil {
 				return err
 			}
 		}
+		if err := s.displaceCopies(sid, target); err != nil {
+			return err
+		}
+		if err := s.writeTranscript(sid, target, device, s.transcriptTime(ctx, te)); err != nil {
+			return materializeErr(target, err)
+		}
+		wrote = true
+		return nil
 	}
-	if err := s.displaceCopies(sid, target); err != nil {
+	if err = s.whileClosed(sid, write); errors.Is(err, errNoSplit) {
+		// It stays one session: the words of this copy go to conflicts/ before the copy does.
+		if cid := contract.ContentID(r.Transcript.Chunks); r.Branched != cid {
+			if err := s.branch(ctx, sid, map[string]*content{lp: s.mirrorContent(sid)}); err != nil {
+				return err
+			}
+			r.Branched = cid
+		}
+		own = nil
+		err = s.whileClosed(sid, write)
+	}
+	if err != nil || !wrote {
 		return err
-	}
-	if err := s.writeTranscript(sid, target, device, s.transcriptTime(ctx, te)); err != nil {
-		return materializeErr(target, err)
 	}
 	if err := s.setMirror(sid, logical); err != nil {
 		return contract.Errorf(contract.CodeInternal, "mirror: %v", err)
 	}
 	t := &r.Transcript
 	t.LocalPath, t.LocalSize, t.LocalTailHash = target, int64(len(device)), bytesTailHash(device)
-	t.RemoteVersion, t.RemoteCID, r.whole = te.Version, te.ContentID, te.ContentID
+	s.backOnTrack(sid)
+	s.goesOnFrom(sid, te.Version, te.ContentID)
 	r.Branched = contract.ContentID(t.Chunks)
 	r.Cwd = cwd
+	if info, err := s.devLstat(target); err == nil {
+		r.LookSize, r.LookTime = info.Size(), info.ModTime().UnixNano()
+	}
 	return nil
+}
+
+// noPlace is why a stored conversation cannot be put here, and what that was about.
+type noPlace struct {
+	about string
+	err   error
+}
+
+// errNoSplit: the copy cannot become a session of its own.
+var errNoSplit = errors.New("the copy cannot become a session of its own")
+
+// whileClosed runs write under the lock that every program of the agent takes before it opens the session, when the
+// agent has one (contract.SessionGuard). It says open_in_terminal also when nobody can tell in time.
+func (s *Sync) whileClosed(sid string, write func() error) error {
+	g, ok := s.adapter.(contract.SessionGuard)
+	if !ok {
+		return write()
+	}
+	ran := false
+	err := g.WhileClosed(sid, func() error {
+		ran = true
+		return write()
+	})
+	if err != nil && !ran {
+		return openErr(sid, nil)
+	}
+	return err
+}
+
+// copyHere reads the transcript of sid that the stored one is to replace, nil when there is none. Every line of it is in
+// the mirror, but for an open compaction, or it says errAhead.
+func (s *Sync) copyHere(ctx context.Context, sid string) ([]byte, error) {
+	p := s.session(sid).Transcript.LocalPath
+	if p == "" {
+		if s.typed() && s.transcriptHere(ctx, sid) {
+			return nil, errAhead // nobody has looked at it yet
+		}
+		return nil, nil
+	}
+	data, err := s.devReadFile(p)
+	if s.localAhead(sid) { // asked after the read, so that no line comes between
+		return nil, errAhead
+	}
+	if err != nil {
+		return nil, nil
+	}
+	return data, nil
+}
+
+// sameCopy says errAhead when the transcript here is another one than copied, right before it is replaced: what a program
+// wrote since then is in no mirror.
+func (s *Sync) sameCopy(sid, target string, copied []byte) error {
+	p := s.session(sid).Transcript.LocalPath
+	if p == "" {
+		if !s.typed() {
+			return nil
+		}
+		p = target
+	}
+	now, err := s.devReadFile(p)
+	if err == nil && !bytes.Equal(now, copied) || err != nil && copied != nil {
+		return errAhead
+	}
+	return nil
+}
+
+// ownWords are the lines of copied that only this copy has, when somebody said something in them; nil: nobody did, or the
+// session is not typed, and its copy went to conflicts/ when it was put aside. A copy that is to go up is not replaced.
+func (s *Sync) ownWords(ctx context.Context, sid string, stored contract.Entry, text, copied []byte) ([]byte, error) {
+	if !s.typed() || copied == nil {
+		return nil, nil
+	}
+	l, err := s.compareText(ctx, sid, stored, text)
+	if err != nil {
+		return nil, err
+	}
+	switch {
+	case l.goesUp():
+		return nil, errAhead
+	case !l.spoken:
+		return nil, nil
+	}
+	return linesAt(copied, l.at), nil
 }
 
 // deviceText is the stored conversation logical as it stands on this device. Where the own copy has what was taken out of
@@ -252,7 +400,7 @@ func (s *Sync) placeFiles(ctx context.Context, cwd string, list []contract.Entry
 
 // writeTranscript appends only the new lines when the local file is the previously materialized
 // content (state.md §15.4), else replaces it through a temp file and a rename. The file appended
-// to is opened without following symlinks and has no other hard links (§5.4).
+// to is opened without following symlinks and has no other hard links (§5.4). It notes when it wrote (PlacedAt).
 func (s *Sync) writeTranscript(sid, target string, device []byte, mtimeMs int64) error {
 	t := s.session(sid).Transcript
 	if t.LocalPath == target && t.LocalSize > 0 && int64(len(device)) > t.LocalSize {
@@ -262,17 +410,11 @@ func (s *Sync) writeTranscript(sid, target string, device []byte, mtimeMs int64)
 			same := serr == nil && herr == nil && st.Size() == t.LocalSize && h == t.LocalTailHash &&
 				bytesTailHash(device[:t.LocalSize]) == t.LocalTailHash
 			if same {
-				_, err = f.WriteAt(device[t.LocalSize:], t.LocalSize)
-				if err == nil && mtimeMs > 0 {
-					err = lfsync.SetMtime(f, time.UnixMilli(mtimeMs))
-				}
-				if err == nil {
-					err = f.Sync()
-				}
+				err = appendWhole(f, t.LocalSize, device[t.LocalSize:], mtimeMs)
 				if cerr := f.Close(); err == nil {
 					err = cerr
 				}
-				return err
+				return s.notePlaced(sid, err)
 			}
 			f.Close()
 		}
@@ -280,7 +422,37 @@ func (s *Sync) writeTranscript(sid, target string, device []byte, mtimeMs int64)
 	if cur, err := s.devReadFile(target); err == nil && bytes.Equal(cur, device) {
 		return nil
 	}
-	return s.devWriteAt(target, device, false, mtimeMs)
+	return s.notePlaced(sid, s.devWriteAt(target, device, false, mtimeMs))
+}
+
+// notePlaced notes that the stored conversation of sid was written here just now, unless err says that it was not (PlacedAt).
+func (s *Sync) notePlaced(sid string, err error) error {
+	if err == nil {
+		s.mu.Lock()
+		note(&s.placed, sid, s.clock.Now())
+		s.mu.Unlock()
+	}
+	return err
+}
+
+// appendWhole writes more behind the first size bytes of f, which are all of it, and gives f the time mtimeMs (0: now). When
+// that fails, as on a full disk, f is as it was: no agent reads half a line, and it writes its next one behind that.
+func appendWhole(f *os.File, size int64, more []byte, mtimeMs int64) error {
+	_, err := f.WriteAt(more, size)
+	if err == nil && mtimeMs > 0 {
+		err = lfsync.SetMtime(f, time.UnixMilli(mtimeMs))
+	}
+	if err == nil {
+		err = f.Sync()
+	}
+	if err == nil {
+		return nil
+	}
+	behind, rerr := io.ReadAll(io.NewSectionReader(f, size, int64(len(more))+1))
+	if rerr == nil && bytes.HasPrefix(more, behind) { // else a program wrote behind it meanwhile
+		err = errors.Join(err, f.Truncate(size))
+	}
+	return err
 }
 
 // displaceCopies moves every other <sid>.jsonl to <StateDir>/displaced/ (exactly one copy stays).
@@ -454,7 +626,10 @@ func (s *Sync) materializeRecent(ctx context.Context, unsaved map[string]bool) e
 			pending++
 			continue
 		}
-		if err := s.materializeSession(ctx, sid); err != nil && !contract.IsCode(err, contract.CodeInvalidState) {
+		switch err := s.materializeSession(ctx, sid); {
+		case contract.IsCode(err, contract.CodeOpenInTerminal):
+			pending++ // opened since the question above
+		case err != nil && !contract.IsCode(err, contract.CodeInvalidState):
 			errs = append(errs, err)
 		}
 	}

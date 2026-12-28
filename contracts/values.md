@@ -198,10 +198,12 @@ transaction:
    `stale` when `replaces` is not the version held (0: none), when `version` is not above it, or when it brings nothing
    to a computer that has the file (§10.5); else `stored`. The answer's `version` is what the router holds now;
 4. takes the names, or `left`, with `by` and `at`, when the request has no copies or one was stored that was not held
-   already, unless it holds those of another computer, that was not removed, from a later edit. The names of a file that is
-   gone from its computer, or that stays there, never take the place of another computer's. It keeps them sorted, each
-   once, and `edited` with the names and with each stored copy. When all of that is what it holds already, it writes no
-   row. In the same cases it notes what the sender itself has (§10.5), also when another computer's names stand.
+   already, unless it holds those of another computer, that was not removed, from a later edit or from the same one. The
+   names of a file that is gone from its computer, or that stays there, never take the place of another computer's. It
+   keeps them sorted, each once, and `edited` with the names and with each stored copy. When all of that is what it holds
+   already, it writes no row. One edit that is sent again can have a time that is up to `valuesLookIntervalMs` off (§4.4):
+   with the same names it is the same edit, also when a computer that took the whole text passes it on. In the same cases
+   it notes what the sender itself has (§10.5), also when another computer's names stand.
 
 The version is a counter, not a time, and never goes back, also not when the bytes were dropped (§3.2, §5.4). It can
 skip numbers (§4.4).
@@ -434,6 +436,11 @@ it: a machine cannot ask for another project under this session's card. Its two 
 2. **Start without them.** The page posts the trust alone. Its record holds the digest, so nobody is asked again for this
    project on this server, with any agent; the machine's page offers the yes later.
 
+**A start on a server** (jobs.md §13.4) is the second place that waits for this yes. It adds no question of its own: while
+`asks` has its project it waits, and the page's offer of the yes answers it. The same digest in the start's `trust`, from an
+earlier "Start without them", counts, and so does `withoutEnv` for that one start. Then the command runs without the values,
+and the answer says so.
+
 ## 6. On the machine
 
 ### 6.1 Asking (`GET /v1/values/mine`)
@@ -451,6 +458,10 @@ missing; both are absent from an older router, and empty for a machine without a
   the machine's present key: `files` counts those that have a name. `soon` says that the computer that sent the names of
   one of them can seal it now: it is `online` (stream.md §3), not asleep and not silent, or the router itself was away
   since it saw that computer last. When it is false nobody should wait.
+
+A start (jobs.md §13.4) reads the last of these answers: with `asks` it waits for the yes, with `waiting` and `soon` for the
+copies, and with `waiting` alone it ends with that reason, since no computer can send them now. It looks again after every
+pass that ended.
 
 For each file the runner looks for a yes in the answer that is in its one form, names this deployment, covers the file's
 project for this device id and key, and passes the check of §5.5. Without one it leaves the file alone, as it does when
@@ -595,6 +606,23 @@ The list follows the files while the device runs. An upload that began with one 
 the list stays there until the process ends, also when it was taken back: the conversation still holds it. A computer
 reads the environment files of a project before the first text of a conversation in it goes up. The router names a new
 project only once its files are stored, and its first conversation goes up long before.
+
+**While Lunafold's own sessions are off** (config.md §3) every conversation of a computer goes to all others, and an agent
+can print a file of any project. So before text of a conversation goes up, or of a file that belongs to it, the computer
+looks for what is new since the text before, and asks nobody (D-1106). It reads:
+
+- **The environment files of the projects around:** every project in the folder of a space, in the plain folders right in
+  that one, and beside a project that it knows. What lies right in these folders counts too, in a project or not. So does a
+  file that it read before, once it changed.
+- **Those where the conversation was at work:** right in each folder that its lines name as `cwd` or `workdir`, also in a
+  tool's input that is JSON in a text, and in each one that a command went to with `cd`; right in the plain folders in
+  such a folder; and each file that the lines name. A command can make a file that only its result shows, so each such
+  folder itself is looked at again for the lines after it.
+- **The key and the tokens of Codex's sign-in** (agents.md §8.8), also where Codex's own sessions do not sync.
+
+An older session (state.md §13.3) and a tool's result in a file of its own are looked through in the same way. An
+environment file that is a link counts here as the file that it leads to, wherever that is, and one that git or a rule
+file leaves out counts too. What goes to a server stays as §4.1 says.
 
 ### 6.8 Git on a machine
 
@@ -825,22 +853,26 @@ The owner's file is his. So a computer adds and never replaces:
 
 **Its own write is no edit.** The computer remembers a text that it wrote whole with the `edited` of the copy. One that it
 added to has a time before the copy's, or that of its own file when that is later (§4.4). So what was merged here never wins
-over the file that it came from, and an edit of the owner does.
+over the file that it came from, and an edit of the owner does. What it brings to others is as new as its newest part: for that
+the computer names the time just before the copy's, or that of its own file when that is later, and the router takes no earlier
+one for the file afterwards.
 
 **What it says when a file is done** (`POST /v1/values/mine/have`), also of one that it left as it was: the version, the names
 in the file now with those of the copy that were to come (one that stands there empty is there), and when it got that text
 (`edited`). A text with the `edited` of the copy is exactly that copy's. Without names the file stays as it is there, or is
 gone, and nothing more comes for it. That holds until the file gets another text there, also when the computer sends the
-names and the text that it has to the others (§4.2). The router notes it and deletes the copy.
+names and the text that it has to the others (§4.2). The names that the router had of it stay, since nobody took one out:
+that a file is gone the computer says by itself (§4.4). The router notes it and deletes the copy.
 The computer also names there, without a version, each environment file of its own of which another one sent the names. When
 the router sees by such a word that another computer still has something for this one, it tells the others (§4.3).
 
-**What a file lacks.** The router notes of each computer that has a file: since when (`at`), the latest `edited` of the
-copies that it took or compared its own file with, the names in the file, and the names that were in it before. The last
-ones were taken out there, and do not come back there. The names that a text replaced whole had, and that the new text has
-not, were taken out by nobody. A computer lacks each name that another computer's file has now and that its own never had, but
-for those that were taken out on the computer of the latest edit (`ValuesOn.lacks`; of a file with `valueNamesMax` names
-nobody knows it). A copy brings something to a computer that has the file
+**What a file lacks.** The router notes of each computer that has a file: since when (`at`, which no edit there moves), the
+latest `edited` of the copies that it took or compared its own file with, the names in the file, and the names that were in it
+before. The last ones were taken out there, and do not come back there. The names that a text replaced whole had, and that the
+new text has not, were taken out by nobody. A computer lacks each name that another computer's file has now and that its own
+never had, but for those that were taken out on the computer of the latest edit (`ValuesOn.lacks`; of a file with
+`valueNamesMax` names nobody knows it). One whose file stays as it is lacks nothing, and has `asIs`: names that it does not have
+were not taken out there. A copy brings something to a computer that has the file
 
 - when that computer compared its own file with none yet; or
 - when the text is from before it got the file (`edited` of the copy is not after `at`), and has a name that the computer
@@ -905,7 +937,7 @@ hour, a yes, a company or another person's rights stand only while something can
 
 A computer that joins 40 projects with two environment files each writes about 80 rows for the copies and 80 for what it has,
 and deletes the copies again: some 240 of the 100,000 rows that a free account may write in a day. It makes about 170
-requests. Where several computers have a file, an edit of it costs one row more, and a day without an edit costs none. An
+requests. Each edit of a file costs one row more, also with one computer, and a day without an edit costs none. An
 owner's key costs 80 rows once, and then one for each change of a file. A computer writes one row a day for each place that
 it is at.
 

@@ -399,6 +399,23 @@ func TestAStopLeavesOutNoFiles(t *testing.T) {
 	want("a file, and the disk is full", 1)
 }
 
+// A server without sessions of its own never started the state of its agents. A stop saves the files and asks no agent.
+func TestAStopWithoutSessionsAsksNoAgent(t *testing.T) {
+	p := newPowerRig(t)
+	p.opts.BackgroundOnly = true
+	p.agent.refused.Store(true) // one that is asked would hold the stop up
+	stop := p.start()
+	p.write(3)
+	p.order(contract.OffOrder{Step: contract.OffSave, LeftOK: contract.LeftAny})
+	if st := p.want(0, contract.OffSave, contract.OffSaved); st.Left != nil || len(p.missing(3)) > 0 {
+		t.Errorf("saved with %+v left, the hub misses %v", st.Left, p.missing(3))
+	}
+	stop() // a signal in the middle of a stop saves what is left
+	if n := p.agent.flushed.Load(); n != 0 {
+		t.Errorf("the state of an agent was asked %d times", n)
+	}
+}
+
 // The conversations of every agent go up with a stop, not only those of the one that is always here, and an agent whose
 // conversations the hub refuses is named.
 func TestAStopSavesEveryAgent(t *testing.T) {

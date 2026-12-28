@@ -144,6 +144,8 @@ type ValuesOn struct {
 	At       int64    `json:"at"`
 	Edited   *int64   `json:"edited,omitempty"`
 	Lacks    []string `json:"lacks,omitempty"`
+	// AsIs: its file stays as it is, so nothing comes for it. That it lacks nothing says not that a name was taken out there.
+	AsIs bool `json:"asIs,omitempty"`
 }
 
 // ValuesView is GET /v1/values.

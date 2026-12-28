@@ -303,7 +303,7 @@ describe.skipIf(gate.binaries === null)("a server gets a project ready before th
       from.hold();
       await phone.prompt(sessionId, "fake:echo the words that matter");
       const waits = await waiting(sessionId, "the words that matter");
-      s.provider!.current!.signal("SIGKILL");
+      s.provider!.current!.killGroup("SIGKILL");
       await phone.runOn(sessionId, laptopId, "now");
       const reply = await event(sessionId, "the reply on the computer", (e) => e.type === "turn.started" && e.deviceId === laptopId && e.seq > waits.seq);
       expect(reply.data.source, "the message itself, and not a reply to go on with").toBe("viewer");

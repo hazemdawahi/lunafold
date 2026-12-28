@@ -1,0 +1,17 @@
+{
+  "deviceId": "dev_01m2h6rpe8nq3q1hhw4qwhkr9d",
+  "kind": "laptop",
+  "name": "My PC",
+  "primary": false,
+  "createdAt": 1797431000000,
+  "lastSeenAt": 1797461005000,
+  "presence": "offline",
+  "appVersion": "0.2.0",
+  "os": "linux",
+  "arch": "amd64",
+  "agents": [],
+  "claudeCodeVersion": null,
+  "revokedAt": null,
+  "capabilities": ["setup_sync", "jobs"],
+  "asleep": true
+}

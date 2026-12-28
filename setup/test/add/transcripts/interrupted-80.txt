@@ -73,6 +73,6 @@
   Sign in to Claude on build-box
     (the agent's own sign-in)
   × Stopped. build-box is connected to your hub. The same command
-    opens the sign-in that is left.
+    does the rest.
 (130)
 

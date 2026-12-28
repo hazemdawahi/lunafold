@@ -86,6 +86,10 @@ type Machine struct {
 	// refused: a yes did not count at the last answer; owners counts how often the owner's passkeys were taken in.
 	refused bool
 	owners  int
+	// unsure: the last ask failed on the way, or a file was not fetched, so nobody knows here what is missing. waived are the
+	// projects of which a yes did not count.
+	unsure bool
+	waived map[contract.ValuesProject]bool
 }
 
 // unwritten is a file whose values are not in it, and why: "tracked", "link", "too_large" or "failed" (values.md §6.2).
@@ -258,6 +262,48 @@ func (m *Machine) Missing(spaceID, cwd string) string {
 	return ""
 }
 
+// What a start (jobs.md §13.4) hears of the values of its project (Asked).
+const (
+	AskedNothing = ""        // all that the owner allowed is here, or he allowed nothing and is asked nothing
+	AskedYes     = "yes"     // the hub asks for his yes
+	AskedSoon    = "soon"    // copies come by themselves: a computer that is on seals them, or this machine writes them again
+	AskedNone    = "none"    // no computer can send them now, or their file cannot be written here (Missing says why)
+	AskedUnknown = "unknown" // the last ask did not get an answer that says it
+)
+
+// Asked is what is known of the values of the project of the folder cwd in a space, after Ready, and next closes when a later
+// pass has asked the router: then it can be another answer. Only a pass of Ready says of which projects he is asked. A file that git tracks here is there already, and stops nothing.
+func (m *Machine) Asked(spaceID, cwd string) (state string, next <-chan struct{}) {
+	project, err := m.projectIn(spaceID, cwd)
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	next = m.done
+	if m.unsure || err != nil || m.ended == 0 || m.waived[project] {
+		return AskedUnknown, next
+	}
+	if _, asks := m.asks[project]; asks {
+		return AskedYes, next
+	}
+	for _, w := range m.waiting {
+		if w.ValuesProject == project {
+			if w.Soon {
+				return AskedSoon, next
+			}
+			state = AskedNone
+		}
+	}
+	for _, u := range m.unwritten {
+		switch {
+		case u.ValuesProject != project || u.reason == "tracked":
+		case u.reason == "failed":
+			return AskedSoon, next
+		default:
+			state = AskedNone
+		}
+	}
+	return state, next
+}
+
 // unwrittenWords say of a file that it cannot be written, and what helps.
 var unwrittenWords = map[string]string{
 	"tracked":   "Git tracks %s on this machine, so it stays as it is. Take it out of git there, and the values come.",
@@ -374,7 +420,7 @@ func (m *Machine) Run(ctx context.Context) {
 		err := m.pass(ctx, ask, ready)
 		if ask {
 			m.mu.Lock()
-			m.ended = m.begun
+			m.ended, m.unsure = m.begun, err != nil && passing(err)
 			close(m.done)
 			m.done = make(chan struct{})
 			m.mu.Unlock()
@@ -487,13 +533,13 @@ func (m *Machine) fetch(ctx context.Context, store records, deviceID string, rea
 	}
 	deploymentID := filepath.Base(store.dir)
 	var failed error
-	refused := false
+	refused, waived := false, map[contract.ValuesProject]bool{}
 	for _, f := range mine.Files {
 		log := m.d.Logger.With("spaceId", f.SpaceID, "path", f.Root+"/"+f.Name)
 		place := m.isPlace(f.ValuesFileRef)
 		if !place || !allowed(mine.Yeses, deploymentID, m.d.Check, f.ValuesProject, deviceID, public) {
 			log.Warn("the router named an environment file that has no place here or no yes of the owner")
-			refused = refused || place
+			refused, waived[f.ValuesProject] = refused || place, place
 			continue
 		}
 		fresh, taken, err := m.wants(store, f, deviceID)
@@ -547,7 +593,7 @@ func (m *Machine) fetch(ctx context.Context, store records, deviceID string, rea
 		}
 	}
 	m.mu.Lock()
-	m.refused = refused
+	m.refused, m.waived = refused, waived
 	late := refused && m.owners != owners // the passkeys came while the yes was looked at
 	m.mu.Unlock()
 	if late {

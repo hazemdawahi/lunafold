@@ -7,21 +7,28 @@ import common from "../../../contracts/schema/common.json";
 import dataMoves from "../../../contracts/schema/data-moves.json";
 import data from "../../../contracts/schema/data.json";
 import filesApi from "../../../contracts/schema/files-api.json";
+import jobs from "../../../contracts/schema/jobs.json";
 import push from "../../../contracts/schema/push.json";
 import stream from "../../../contracts/schema/stream.json";
 import values from "../../../contracts/schema/values.json";
 import type { Json } from "./client.ts";
 
-const FILES: Record<string, Json> = { "agents.json": agents.$defs, "auth.json": auth.$defs, "common.json": common.$defs, "data.json": data.$defs, "data-moves.json": dataMoves.$defs, "files-api.json": filesApi.$defs, "push.json": push.$defs, "stream.json": stream.$defs, "values.json": values.$defs };
+const FILES: Record<string, Json> = { "agents.json": agents.$defs, "auth.json": auth.$defs, "common.json": common.$defs, "data.json": data.$defs, "data-moves.json": dataMoves.$defs, "files-api.json": filesApi.$defs, "jobs.json": jobs.$defs, "push.json": push.$defs, "stream.json": stream.$defs, "values.json": values.$defs };
 const KNOWN = new Set([
   "$ref", "description", "const", "enum", "anyOf", "oneOf", "allOf", "dependentRequired", "if", "then", "else", "type", "pattern", "minLength", "maxLength", "minimum", "maximum", "items", "minItems", "maxItems",
   "uniqueItems", "required", "properties", "propertyNames", "minProperties", "additionalProperties", "unevaluatedProperties",
 ]);
 
-/** The fields that a schema with a `$ref` beside its own `properties` knows, for `unevaluatedProperties`. */
-function evaluated(s: Json, file: string): Set<string> {
-  const [other, name] = (s.$ref ?? "").split("#/$defs/");
-  return new Set([...Object.keys(s.properties ?? {}), ...(name === undefined ? [] : evaluated(FILES[other || file][name], other || file))]);
+const resolve = (ref: string, file: string): { def: Json; file: string } => {
+  const [other, name] = ref.split("#/$defs/") as [string, string];
+  return { def: name.split("/").reduce((o: Json, step: string) => o[step], FILES[other || file]), file: other || file };
+};
+
+/** The names of the properties that the schema which `s` refers to knows: `unevaluatedProperties` leaves those alone. */
+function referred(s: Json, file: string): string[] {
+  if (s.$ref === undefined) return [];
+  const to = resolve(s.$ref, file);
+  return [...Object.keys(to.def.properties ?? {}), ...referred(to.def, to.file)];
 }
 
 /** What of `v` does not fit; a `$ref` without a file is in `file`. */
@@ -32,9 +39,8 @@ function problems(v: Json, s: Json, at: string, file: string): string[] {
   if (typeof s === "boolean") return out;
   for (const word of Object.keys(s)) if (!KNOWN.has(word)) throw new Error(`the test does not know the schema word ${word}`);
   if (s.$ref !== undefined) {
-    const [other, name] = s.$ref.split("#/$defs/");
-    const def = name.split("/").reduce((o: Json, step: string) => o[step], FILES[other || file]);
-    out.push(...problems(v, def, at, other || file));
+    const to = resolve(s.$ref, file);
+    out.push(...problems(v, to.def, at, to.file));
   }
   const type = v === null ? "null" : Array.isArray(v) ? "array" : Number.isInteger(v) ? "integer" : typeof v;
   if (s.type !== undefined && ![s.type].flat().some((t) => t === type || (t === "number" && type === "integer"))) bad(`is ${type}`);
@@ -58,11 +64,10 @@ function problems(v: Json, s: Json, at: string, file: string): string[] {
     for (const k of s.required ?? []) if (!(k in v)) bad(`has no ${k}`);
     for (const [has, needs] of Object.entries<string[]>(s.dependentRequired ?? {})) for (const k of needs) if (has in v && !(k in v)) bad(`has ${has} and no ${k}`);
     if (Object.keys(v).length < (s.minProperties ?? 0)) bad("is empty");
-    const known = s.unevaluatedProperties === false ? evaluated(s, file) : new Set<string>();
     for (const [k, x] of Object.entries(v)) {
       if (s.propertyNames !== undefined) out.push(...problems(k as unknown as Json, s.propertyNames, `${at} "${k}"`, file));
       if (s.properties?.[k] !== undefined) out.push(...problems(x, s.properties[k], `${at}.${k}`, file));
-      else if ((s.unevaluatedProperties === false && !known.has(k)) || s.additionalProperties === false) bad(`has ${k}`);
+      else if ((s.unevaluatedProperties === false && !referred(s, file).includes(k)) || s.additionalProperties === false) bad(`has ${k}`);
       else if (typeof s.additionalProperties === "object") out.push(...problems(x, s.additionalProperties, `${at}.${k}`, file));
     }
   }

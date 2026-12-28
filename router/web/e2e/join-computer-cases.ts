@@ -1,5 +1,6 @@
 import type { Page } from "@playwright/test";
 import { expect, openSignedIn, shiftOf, unlockOf, type Authenticator, type MockClient } from "./fixtures.ts";
+import { file } from "./files-cases.ts";
 import { settled } from "./kit-cases.ts";
 import { keyboardReachesAll, named, noSidewaysScroll, readable } from "./look.ts";
 import { chat } from "./shell-cases.ts";
@@ -35,12 +36,15 @@ export async function type(page: Page, text: string, name = "MacBook-Air"): Prom
 export async function byItself(page: Page, mock: MockClient, authenticator: Authenticator): Promise<void> {
   const said: string[] = [];
   page.on("console", (m) => said.push(m.text()));
-  await openSignedIn(page, mock, chat(S_LONG));
+  // Over what one reads: a session, or a file.
+  await openSignedIn(page, mock, mock.ourSessions ? chat(S_LONG) : file("docs/plan.md", true));
   const id = { of: "" };
   const shift = await shiftOf(page, async () => {
     await page.reload();
-    await expect(page.locator('[data-slot="chat"]')).toBeVisible();
-    await expect(page.locator('[data-slot="passage"]').last()).toBeInViewport();
+    if (mock.ourSessions) {
+      await expect(page.locator('[data-slot="chat"]')).toBeVisible();
+      await expect(page.locator('[data-slot="passage"]').last()).toBeInViewport();
+    } else await expect(page.locator('[data-slot="file-body"]')).toContainText("Ship the web page");
     await page.waitForTimeout(1500);
     // Only what moves from here on is the card's.
     await page.evaluate(() => (window as unknown as { __shifts?: unknown[] }).__shifts?.splice(0));

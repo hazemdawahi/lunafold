@@ -54,6 +54,8 @@ any path that works. No size limit but the disk, and no disk is filled for it.
   of it, and nothing of it counts as deleted.
 - **Ignored by git** means excluded by step 2 of state.md §10.1 and not brought back by steps 3 and 4. A laptop reads
   its own copy of the rule files, as for uploads (state.md §10.1): a rule another writer changed sends nothing new out.
+  The lines of another of the owner's laptops that wait for the review count too (D-591): the file sync leaves out what they
+  ignore, so what is in a data folder has to be data.
 - **A file that git tracks while a rule file ignores it** (`git add -f`) is judged by its folder and its name, as if git did
   not track it. The file sync goes by the rule file alone (state.md §10.1) and leaves it. So one file of a data folder that
   is added to git stays with its folder, and any other stays on its device.
@@ -132,8 +134,8 @@ open, its size and time decide alone.
   after it.
 - **A look now** takes each file as it is, whatever its age, such as before a server stops. One that a program has open for
   writing still waits.
-- `changedAt` of a change is the time of the file itself, of a pack the youngest one of what is new in it, and never later than
-  the look. It says which result is the newest (data-moves.md §3.2).
+- `changedAt` of a change is when the file itself last changed on this disk, of a pack the youngest one of what is new in it,
+  and never a time that is still to come. It says which result is the newest (data-moves.md §3.2).
 - The next version of a pack takes what is settled. A file that is not keeps the line it had, and a new one is left out
   until it is. So a log that a training keeps open for a week holds back no other result.
 - A pack in a folder with an input name (§2.2) waits for all of its files, since half a dataset is of no use. A file that
@@ -194,18 +196,20 @@ and before a manifest or a piece leaves. An index that is not certain refuses no
 | `version` | integer ≥ 1 | yes | grows by 1 with each change of the record and never goes back |
 | `manifestId`, `size`, `files` | string, integer, integer | yes | §3; `size` is the sum of the files |
 | `origin`, `home` | deviceId | yes | §1 |
-| `changedAt` | integer | yes | when the version settled |
+| `changedAt` | integer | yes | when the youngest file of this version last changed, by the router's clock (data-moves.md §3.2) |
 | `goneIn` | integer ≥ 1 | yes | the last version that a laptop or the origin made. Only such a version takes files out of a pack (§4.3) |
 | `deletedAt` | integer | no | deleted everywhere |
 | `entry` | integer ≥ 1 | no | with `deletedAt`: the file was not deleted. It is an ordinary one again since this version of its index entry (data-moves.md §4.5) |
-| `conflictOf` | {`path`, `deviceName`, `at`} | no | a conflict copy (state.md §8). It stays on the device that made it until somebody asks for it |
+| `conflictOf` | {`path`, `deviceName`, `at`} | no | a conflict copy (state.md §8). It stays on the device that made it until somebody asks for it, or a start does (data-moves.md §5.8) |
 
 A device checks a record before it does anything with it, since its ids become names of files: `422 invalid_request` for
 one that is not of this form, and the codes of §3 for its path. Go: `contract.DataSet.Check`.
 
 `DataChange` is what a device says about its copy: `spaceId`, `path`, `kind`, `op`, `base` (the version its copy was, 0
 for none), for a `put` and a `move` also `manifestId`, `size` and `files`, for a `move` also `from`, for a `put` of a
-conflict copy also `conflictOf`, and for a `put` of a file that the index has, or had here, `entry` (data-moves.md §4.5).
+conflict copy also `conflictOf`, for a `put` of a file that the index has, or had here, `entry` (data-moves.md §4.5), and
+for a `put` that is older than a moment `ageMs`, how long ago the youngest of its files changed on this disk
+(data-moves.md §3.2).
 
 ### 4.2 What a change does
 
@@ -233,7 +237,8 @@ W is the device that made it.
 
 - **Only a laptop deletes a data set for everyone.** On a machine a delete removes the machine's copy and nothing else,
   also of a file that was made there. So neither `rm -rf data/` in a session nor a training that clears its old
-  checkpoints takes a big file from the laptop.
+  checkpoints takes a big file from the laptop. That version comes back to the machine with a new start of a command there
+  (data-moves.md §8.1), and not by itself.
 - A move, and a small file that goes from a pack, count for everyone when a laptop or the origin made them: a rename
   loses nothing, and the small file waits in the trash of each device. Any other device keeps the lines of a file that
   is gone there in the manifest it sends. The receiver checks it: a version that lacks files of the one here is refused
@@ -432,6 +437,12 @@ the start, with the same result.
 
 The straight path between a laptop and an own machine (machine.md §6): `ssh`, started by the laptop's daemon, with a key
 that can do nothing else. The laptop pushes and pulls. A machine never holds a key to anything.
+
+**Between two laptops** the same frames, messages and proof (§6.4 to §6.6) go through the router's tunnel (data-moves.md §5.8,
+stream.md §12.2) in the place of `ssh`: the receiver has the part of the laptop here, the giver that of the machine. There is
+no key, and §6.1 to §6.3 do not apply. The router could read what it passes on, as it can read every file that it stores. And
+the router alone orders these transfers. One in the wrong hands could have a laptop's big files sent this way, also from a
+laptop that starts no commands for others (`runJobs`, auth.md §12).
 
 ### 6.1 The key, and what it may do
 

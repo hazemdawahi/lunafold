@@ -8,7 +8,9 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/hazemdawahi/lunafold/app/internal/contract"
@@ -213,6 +215,9 @@ func (e *Env) spawnDaemon(exited chan<- int) error {
 	defer out.Close()
 	cmd := exec.Command(e.Executable, "daemon")
 	cmd.Stdout, cmd.Stderr, cmd.Dir, cmd.Env = out, out, e.Home, e.Environ
+	if e.getenv(control.TestHooksEnv) != "1" { // a project can fill this environment, and no project turns sessions on (config.md §3)
+		cmd.Env = slices.DeleteFunc(slices.Clone(e.Environ), func(kv string) bool { return strings.HasPrefix(kv, contract.EnvSessions+"=") })
+	}
 	cmd.SysProcAttr = detached()
 	if err := cmd.Start(); err != nil {
 		return err
@@ -337,22 +342,35 @@ func runRunner(ctx context.Context, e *Env, args []string) error {
 	if len(args) == 1 && args[0] == "port-labels" { // the runner starts it as the agents' user (machine.md §1.9)
 		return ports.LabelsMain(e.Stdin, e.Stdout)
 	}
-	if len(args) != 0 {
+	work := len(args) == 1 && args[0] == "work" // the inner of the two processes (machine.md §1.5)
+	if len(args) != 0 && !work {
 		return usageError{"unexpected arguments"}
 	}
 	env, err := runner.ParseEnv(e.Environ)
 	if err != nil {
 		return err
 	}
-	// The process keeps no copy of the enrollment secrets it no longer needs.
+	// No program that this one starts gets the enrollment secrets, but for the inner process, which the outer one gives them.
 	_ = os.Unsetenv(runner.EnvMachineToken)
 	_ = os.Unsetenv(runner.EnvEnrollCode)
+	if !work {
+		status, err := runner.Stay(ctx, runner.StayOptions{Env: env, Executable: e.Executable, Environ: e.Environ})
+		if err != nil || status == 0 {
+			return err
+		}
+		return exitStatus(status) // the inner one said why
+	}
 	project, err := testProject(e, env.Data)
 	if err != nil {
 		return err
 	}
-	return runner.Run(ctx, runner.Options{Env: env, Version: e.Version, Components: e.Components, HTTPClient: e.HTTPClient, Executable: e.Executable, Project: project,
+	err = runner.Run(ctx, runner.Options{Env: env, Version: e.Version, Components: e.Components, HTTPClient: e.HTTPClient, Executable: e.Executable, Project: project,
 		BackgroundOnly: e.backgroundOnly()})
+	if errors.Is(err, runner.ErrGone) {
+		fmt.Fprintf(e.Stderr, "lunafold: %s\n", message(err))
+		return exitStatus(runner.StatusGone)
+	}
+	return err
 }
 
 func hostArch() contract.Arch {

@@ -3,6 +3,7 @@ package codex
 import (
 	"encoding/json"
 	"fmt"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -371,6 +372,9 @@ func testFilesTalk(older bool, cwd string) *testFilesLog {
 
 // Two computers with other folders give the same keys and the same hashes, and no path of theirs.
 func TestTailOnTwoDevices(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the two have paths of a Mac and of a server")
+	}
 	for _, older := range []bool{false, true} {
 		var first []contract.CanonicalEventInput
 		for _, home := range []string{"/Users/sam", "/data/home/luna"} {

@@ -6,7 +6,8 @@ import type { Machine } from "./machines.ts";
 import { projectAt, type ProjectView } from "./projects.ts";
 
 // Every sentence of the page about big files (contracts/data-moves.md §7), and when it is said. No percentage, no speed
-// and no warning: where a file is, that it comes, and about how long that takes.
+// and no warning: where a file is, that it comes, and about how long that takes. The first screen without sessions of our
+// own has one of its own (ui/dashboard/bigLine.ts).
 
 /** A sentence. The names in it come from a repository or a machine and are drawn as such (ui/shared/BigWords.tsx). */
 export type Said = ReadonlyArray<string | { name: string }>;
@@ -173,7 +174,7 @@ function namesOf(lines: readonly DataLine[], root: string): Said {
 }
 
 type OnItsWay = { line: DataLine; c: DataComing };
-const comingTo = (lines: readonly DataLine[], id: DeviceId): OnItsWay[] => lines.flatMap((line) => line.coming.filter((c) => c.to === id).map((c) => ({ line, c })));
+export const comingTo = (lines: readonly DataLine[], id: DeviceId): OnItsWay[] => lines.flatMap((line) => line.coming.filter((c) => c.to === id).map((c) => ({ line, c })));
 
 /** How long `left` takes over the line on which something comes to a machine now; null while nobody knows. */
 function secondsFor(left: number, coming: readonly OnItsWay[]): number | null {
@@ -181,6 +182,8 @@ function secondsFor(left: number, coming: readonly OnItsWay[]): number | null {
   const speed = sum(now.map((x) => x.left / x.seconds));
   return speed > 0 ? left / speed : null;
 }
+/** ", about 25 min" for all of it, or nothing. */
+export const timeFor = (coming: readonly OnItsWay[]): string => inTime(secondsFor(sum(coming.map(({ c }) => c.left)), coming));
 
 /** What comes in a moment needs no words. */
 const short = (left: number, seconds: number | null): boolean => left < D.dataMinBytes && (seconds ?? 0) < 60;

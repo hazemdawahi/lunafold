@@ -129,8 +129,10 @@ type Facts struct {
 	Ready Count
 	// Coming says that tools or projects still get ready by themselves. With Notes it alone says so: a count that stays
 	// below its end then has its reason in a line.
-	Coming   bool
-	Notes    []Note
+	Coming bool
+	Notes  []Note
+	// Told are lines that wait for nobody. They come after Notes, count nowhere and change no state.
+	Told     []Note
 	Terminal *Terminal // for a project, once Lunafold brought its tools
 	Rest     int64     // bytes of subagent files still to come
 	Speed    int64     // bytes a second, measured by the caller; 0: not steady, so no time is shown
@@ -156,7 +158,7 @@ type View struct {
 	State State
 	Facts Facts
 	Left  time.Duration // until all files are here; 0: not known, or only installs may be left
-	Still bool          // the screen ends with these lines, so they name no key
+	Still bool          // no key does anything, so the lines name none
 
 	said State // the furthest state so far, so that a pipe says each one once
 }

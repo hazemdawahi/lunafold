@@ -1,6 +1,7 @@
-import { formatTime, nextFreeDay } from "../lib/format.ts";
+import { freeDayWords } from "../lib/format.ts";
 import { ERROR_CODES, type ErrorBody, type ErrorCode, type JsonObject } from "../contract.ts";
 import { removedWords } from "../state/agents.ts";
+import { onFirstScreen, withSessions } from "../state/side.ts";
 
 /** A router error (files-api.md §3) or a local failure mapped to the closest code. */
 export class ApiError extends Error {
@@ -97,7 +98,7 @@ export function describeError(e: unknown, agent = "This agent"): string {
     case "state_unavailable":
       return "The newest part of this session is still on a computer that is offline.";
     case "machine_busy":
-      return "Sessions are working on this server.";
+      return withSessions() ? "Sessions are working on this server." : "Something is running on this server.";
     case "machine_not_configured":
       return "No server is set up.";
     case "machine_always_on":
@@ -125,7 +126,7 @@ export function describeError(e: unknown, agent = "This agent"): string {
       return "The code is wrong, used or expired.";
     case "platform_quota_exceeded":
       if (d.quota === "spendingCap") return "The spending limit that you set at Cloudflare is reached.";
-      return `Cloudflare's limit for today is reached. It goes on at ${formatTime(typeof d.resetAt === "number" ? d.resetAt : nextFreeDay(Date.now()))}.`;
+      return `Cloudflare's limit for today is reached. It goes on ${freeDayWords(d.resetAt, Date.now())}.`;
     case "invalid_state":
       if (d.state === "no_way" || d.state === "no_laptop") return "Wake one of your computers, then try again.";
       return "Not possible right now.";
@@ -134,7 +135,7 @@ export function describeError(e: unknown, agent = "This agent"): string {
     case "parent_not_dir":
       return `“${String(d.blockingPath ?? "")}” is a file, not a folder.`;
     case "mass_delete_guard":
-      return "Held until you decide on Home: this would delete or change many files.";
+      return `Held until you decide ${onFirstScreen()}: this would delete or change many files.`;
     case "agent_not_available":
       return d.reason === "not_added" ? removedWords(agent) : `${agent} cannot start there now.`;
     case "agent_not_signed_in":

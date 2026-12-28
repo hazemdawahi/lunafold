@@ -2,7 +2,9 @@ import { useEffect, useMemo, useState } from "react";
 import { describeError, isApiError } from "../../api/errors.ts";
 import { createSignIn, fetchMe, PasskeyCancelled, webAuthnAvailable } from "../../auth/passkeys.ts";
 import { unlockName } from "../../auth/unlock.ts";
-import { bootAuth, signedIn } from "../../state/app.ts";
+import { app, bootAuth, signedIn } from "../../state/app.ts";
+import { withSessions } from "../../state/side.ts";
+import { useStore } from "../../state/store.ts";
 import { Button, Notice, Spinner } from "../kit.tsx";
 import { AuthHeader, AuthLayout, AuthMessage, AuthNote } from "./AuthLayout.tsx";
 
@@ -10,6 +12,7 @@ export function SignInScreen({ offline }: { offline: boolean }) {
   const signIn = useMemo(() => createSignIn(false), []);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
+  const rests = useStore(app, (s) => s.rests);
   const supported = webAuthnAvailable();
 
   useEffect(() => {
@@ -34,10 +37,10 @@ export function SignInScreen({ offline }: { offline: boolean }) {
 
   return (
     <AuthLayout>
-      <AuthHeader title="Lunafold" page="Sign in">Your sessions and files, on every machine you use.</AuthHeader>
+      <AuthHeader title="Lunafold" page="Sign in">{withSessions() ? "Your sessions and files, on every machine you use." : "Your projects, on every computer and server you use."}</AuthHeader>
       {offline ? (
         <Notice role="alert" className="relative z-[1] flex w-full items-center justify-between gap-4 bg-(--panel) py-2.5">
-          Your hub could not be reached.
+          {rests ?? "Your hub could not be reached."}
           <Button variant="outline" size="sm" className="min-h-9 shrink-0" onClick={() => void bootAuth()}>
             Try again
           </Button>
@@ -55,7 +58,7 @@ export function SignInScreen({ offline }: { offline: boolean }) {
       )}
       {message ? <AuthMessage>{message}</AuthMessage> : null}
       <AuthNote>
-        First time here? Run <code>npx lunafold init</code> on your computer and scan the code it shows.
+        First time here? Run <code>npx lunafold init</code> on your computer and {withSessions() ? "scan the code it shows" : "follow what it says"}.
       </AuthNote>
       <AuthNote>Signed in on another device? Open Settings, Passkeys there, and choose Get a setup link.</AuthNote>
     </AuthLayout>

@@ -1,6 +1,8 @@
 import { aLongFolder, aServerStopsInPlace, theFocusComesBackAfterATap, theFolderMakesRoom, theListsComeFirst, theSidebarStandsStill, theTabsOfAProject } from "./calm-cases.ts";
 import { test } from "./fixtures.ts";
 
+test.use({ ourSessions: true });
+
 // What comes first and what keeps its place, beside the sidebar at 1440x900.
 
 test("laptop: the lists and the first question come before the code of the other screens", async ({ page, mock }) => {

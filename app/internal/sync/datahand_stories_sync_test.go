@@ -61,6 +61,9 @@ type story struct {
 	cut   map[string]bool
 	room  bool // the router's room for big files comes and goes
 	paths []string
+	// held are the files that a transfer holds on a device, in a story with transfers that take their time.
+	holds bool
+	held  map[*hand]map[string]bool
 }
 
 var (
@@ -72,10 +75,11 @@ var (
 func tell(t *testing.T, seed uint64) {
 	w := newTown(t)
 	s := &story{town: w, r: rand.New(rand.NewPCG(seed, 7)), alive: map[string]bool{}, last: map[string]map[*hand]string{}, loose: map[string]bool{}, fresh: map[*hand]bool{}, cut: map[string]bool{}, room: seed%2 == 1,
-		paths: storyPaths}
+		paths: storyPaths, holds: seed%8 >= 6, held: map[*hand]map[string]bool{}}
 	if seed%4 >= 2 {
 		s.paths, w.pack = packPaths, 1
 	}
+	w.reads, w.late = seed%3 == 0, seed%5 >= 3
 	defer func() {
 		if t.Failed() {
 			t.Logf("LUNAFOLD_TEST_SEED=%d LUNAFOLD_TEST_STORIES=1, killed at %q", seed, w.died)
@@ -105,6 +109,14 @@ func (s *story) step(lap *hand) {
 		files := s.r.IntN(5)
 		s.say("the router has room for %d big files", files)
 		s.roomBig(int64(files) * (int64(len(weights(""))) + contract.BlobOverheadBytes*2))
+	}
+	if s.holds && s.r.IntN(6) == 0 {
+		yes := s.r.IntN(3) > 0
+		s.say("a transfer holds %s on %s: %v", p, d.id, yes)
+		s.hold(d, p, yes)
+	}
+	if s.r.IntN(12) == 0 {
+		d.hears()
 	}
 	what := s.r.IntN(20)
 	if s.pack > 0 && s.r.IntN(4) == 0 {
@@ -175,6 +187,14 @@ func (s *story) step(lap *hand) {
 	}
 }
 
+func (s *story) hold(d *hand, p string, yes bool) {
+	if s.held[d] == nil {
+		s.held[d] = map[string]bool{}
+	}
+	s.held[d][p] = yes
+	d.hold(p, yes)
+}
+
 // writesOver says that a person puts another file at p on d.
 func (s *story) writesOver(d *hand, p string) {
 	if had := s.takesAway(d, p); !had && s.fresh[d] && slices.ContainsFunc(s.devs, func(o *hand) bool { return o.read(p) != "(none)" }) {
@@ -216,7 +236,16 @@ func (s *story) did(d *hand, p, text string) {
 func (s *story) rest() {
 	s.t.Helper()
 	s.say("rest")
-	s.settle()
+	for d, paths := range s.held {
+		for p := range paths {
+			d.hold(p, false)
+		}
+	}
+	if s.settle(); len(s.held) > 0 {
+		clear(s.held)
+		waits()
+		s.settle()
+	}
 	s.keepsAll()
 	if s.accept() {
 		s.settle()

@@ -23,7 +23,7 @@ const WAYS = `Two ways to add a server to your hub:
   npx lunafold add user@server
   Over SSH, from this computer.
 
-  Or without SSH: on your phone, Connect a machine, then No SSH?
+  Or without SSH: on your dashboard, Connect a machine, then No SSH?
   It shows one line to paste on the server.
 `;
 
@@ -31,7 +31,6 @@ export const USAGE = `${WAYS}
 Options:
   --name <name>    what the server is called (default: the name in its address)
   --yes            agree to what changes on the server, without a question
-  --key            give the agent an API key, and open no sign-in
   --gpu            set up the server's GPU, also after a no
   --no-gpu         leave the server's GPU alone
   --verbose        show what the other programs say
@@ -41,8 +40,11 @@ Options:
 
 const NAME = new RegExp(`^[A-Za-z0-9_-](?:[A-Za-z0-9 _-]{0,${DEFAULTS.deviceNameMaxChars - 2}}[A-Za-z0-9_-])?$`);
 
-/** What stands after `add`. Without options there is a text to print and the status to end with. */
-export function parseAdd(argv: readonly string[]): AddOptions | { text: string; status: 0 | 2 } {
+/**
+ * What stands after `add`. Without options there is a text to print and the status to end with. `--key` is there only with
+ * `sessions` of our own, and stands in no help.
+ */
+export function parseAdd(argv: readonly string[], sessions: boolean): AddOptions | { text: string; status: 0 | 2 } {
   const wrong = (why: string) => ({ text: `${why}\n`, status: 2 as const });
   const inConfig = (what: string, line: string) => wrong(`${what} goes into ~/.ssh/config, as ${line} line under the server's Host line.`);
   let parsed;
@@ -53,7 +55,7 @@ export function parseAdd(argv: readonly string[]): AddOptions | { text: string; 
       options: {
         name: { type: "string" },
         yes: { type: "boolean", short: "y" },
-        key: { type: "boolean" },
+        ...((sessions ? { key: { type: "boolean" } } : {}) as { key: { type: "boolean" } }),
         gpu: { type: "boolean" },
         "no-gpu": { type: "boolean" },
         verbose: { type: "boolean" },
@@ -80,7 +82,7 @@ export function parseAdd(argv: readonly string[]): AddOptions | { text: string; 
   // ssh knows an IPv6 address only without its brackets.
   const address = typed.replace(/\[(.*)\]$/, "$1");
   if (!SERVER_ADDRESS.test(address) || hostOf(address) === "") return wrong("That is not an address of a server. It looks like user@server.");
-  // As it stands on the phone and on the website.
+  // As it stands on the dashboard and on the website.
   if (address === "user@server") return wrong("Put your own server's user and address in place of user@server.");
   if (name !== undefined && !NAME.test(name)) {
     return wrong(`--name takes letters, digits, spaces, _ and -, at most ${DEFAULTS.deviceNameMaxChars} of them.`);

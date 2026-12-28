@@ -38,6 +38,8 @@ import {
 } from "./session-cases.ts";
 import { chat, permission } from "./shell-cases.ts";
 
+test.use({ ourSessions: true });
+
 // A session over the viewer WebSocket (stream.md §3, §4 and §8 to §10; files-api.md §10), in both phone browsers.
 // session.laptop.spec.ts has the parts that look different on a laptop and a tablet, long.spec.ts a session of days.
 

@@ -63,13 +63,15 @@ The package is Node and TypeScript in strict mode, tested with vitest 5.1.2. Dep
 | `src/provider-tools.ts`, `src/own-server.ts` | A server of the owner's own with its provider, as a stand-in (see below), and what the tests of its Stop and Start wait for |
 | `src/stubs.ts` | Stand-in `claude` and `npm` on the instances' PATH, each call logged |
 | `src/instances.ts` | The laptop (`lunafold daemon`) and the runner (`lunafold runner`, started by the provider) |
+| `src/typed.ts` | What a person types in Claude Code (the `Terminal` of `chaos/lib/terminal.ts`) or in Codex (`fake-acp-agent codex-typed`) on a computer, and every conversation that a computer or the hub holds. With `sessions: "off"` of `src/stack.ts` Lunafold runs none of its own, as people have it |
 | `src/binaries.ts`, `src/use-stack.ts` | Builds and probes the binaries, also those of an earlier release from its tag, gates the scenarios, and runs one stack per test file |
 | `src/new-computer.ts`, `src/join-program.ts` | A computer that joins: setup's own `npx lunafold join` in a process of its own (see "A computer that joins") |
 | `src/old-laptop.ts`, `src/new-laptop.ts`, `src/coming-back.ts` | What somebody has on a laptop after months, how the next one gets it, and a checker that holds every word of `lunafold back` against the disk |
 | `src/npm-stand-in.ts` | An npm of its own for a computer, and npm's public registry on 127.0.0.1. The programs find it through npm's own settings `https-proxy` and `cafile`, so they need no switch for tests |
 | `src/disk-image.ts` | On a Mac, a small disk of its own for a computer. A test that fills a disk uses one under 100 MB. Every further computer also gets one when the Mac's own disk is nearly full (`roomFor`), since Lunafold keeps 10 GB of a big disk free and would take no session there. The first one gets it with `laptopRoom` |
 | `src/slow-line.ts` | A TCP proxy whose connections share one speed, for `stress/new-computer-speed.test.ts` |
-| `src/stack.ts` | One run: certificates, provider, router, owner setup, laptop and runner, teardown |
+| `src/stack.ts` | One run: certificates, provider, router, owner setup, laptop and runner, teardown. `sessions: "off"` makes a run as people get it, without sessions of our own (config.md §3); by default they are on |
+| `src/no-agent.sh` | Stands where an agent would start in a run without sessions of our own, and leaves a line for each start |
 | `src/scenario.ts`, `src/wait.ts` | Named steps that say what they depend on; file trees and hashes per side; transcript comparison; polling with the last seen value in timeout errors |
 
 **Router.** `wrangler dev` runs from a derived config in the run directory:
@@ -123,7 +125,7 @@ The harness writes `config.json` as setup would (config.md §1, executable = the
 
 Setup writes the hub's address without a port into `config.json`; the harness adds the port before the program starts. The file has a type check of its own (`tsconfig.setup.json`), because setup's code is written with other compiler settings.
 
-**Runner instance.** The local provider spawns `lunafold runner` with the environment of machine.md §5:
+**Runner instance.** It is two processes in one process group (machine.md §1.5), so a test that freezes or kills a server signals the group (`killGroup`), never one process. The local provider spawns `lunafold runner` with the environment of machine.md §5:
 - `LUNAFOLD_ROUTER_URL`;
 - `LUNAFOLD_MACHINE_TOKEN` from the bootstrap with `machine.provider: "fly"`;
 - `LUNAFOLD_PROVIDER=local`;
@@ -212,6 +214,7 @@ real card is in it.
 | `test/unit/instances.test.ts` (2) | ✓ The runner's environment is exactly machine.md §5 plus the test switches. The daemon's environment holds only run directories, and its `config.json` matches config.md §1 |
 | `test/unit/router-snapshot.test.ts` (1) | ✓ The Worker is built from the copy; node_modules and assets are in place |
 | `test/router.test.ts` (8) | ✓ 7, ✗ 1. Passing: bootstrap (and 409 on a second); passkey, and setup codes closed to admin; sign-in, `step_up_required`, `csrf_required`, `origin_mismatch`, logout; viewer socket (welcome, `status.changed`, `sessions.changed`, 403 bad Origin, 401 bad cookie); **machine start and stop through the router, `LocalProvider` and this provider server**; machine-token hello, enrollment code used once (401 `code_invalid` on reuse, old token revoked); WebDAV (OPTIONS `DAV: 1, 2`, 401 Basic, PROPFIND, MKCOL, PUT `If-None-Match`/`If-Match` 201/412/204, LOCK token, 423 without it, `If: (<token>)`, UNLOCK, MOVE, `files.changed` on the viewer, tree and download through the phone). Failing: WebDAV GET (R2) |
+| `test/background.test.ts` (8) | ✓ On 2026-12-26, alone. Without sessions of our own (config.md §3), with two computers and an own server: files go both ways; a conversation typed on one computer goes on on the other, with every message; the server gets ready, holds the files and nothing of the conversation, and saves its last file at a stop; the hub refuses a page every session, message and mode; no agent was started or installed |
 | `test/demo-loop.test.ts`, `test/webdav-edit.test.ts` | When `app/` builds (checked at 07:21), they skip with "waits for: N5 …; N1 …; N2 …; N3 …; N4 …". At 07:23 `go build` failed again mid-edit (`cmd/lunafold/main.go:34: unknown field Guards in struct literal of type cli.Env`), so both files fail to load |
 
 ## Scenarios
@@ -330,9 +333,13 @@ Test: CLI test for both cases. The harness side is `test/unit/binaries.test.ts`.
 
 **Big files (app-runtime): a disk and a pace of the test's own.** With `LUNAFOLD_TEST_HOOKS=1`, `LUNAFOLD_TEST_DATA_DISK=<file>` names a file with `<free> <total>` in bytes: what the daemon or the runner believes of its disk each time it asks. So a disk is full, or takes 40 GB, and no real one fills up. `LUNAFOLD_TEST_DATA_QUIET_MS=<n>` replaces `dataLookAfterEventMs` and `dataSettleMs`. `e2e/src/big-files.ts` has the helpers, and the way to a server through the stand-in ssh. `testHooks` reports `data`.
 
-**A new computer that gets ready (app-runtime).** With `LUNAFOLD_TEST_HOOKS=1` the same variable switches environment.md §11 on for a laptop's daemon, with the same stand-in for every download of a tool. With the hooks alone it is off, so that no test fetches a tool or a package from the internet. Two more variables count only beside it:
+**A start on another machine (app-runtime): a program that dies at a step of it.** With `LUNAFOLD_TEST_HOOKS=1`, `LUNAFOLD_TEST_START_KILL=<file>` names a file that can hold one step of a start (jobs.md §13): `noted`, `files`, `env`, `setup`, `data`, `last`, `launching`, `started` or `ended`. The daemon or the runner that comes to it renames the file to `<file>.hit` and kills itself, so the next one goes on. After `LUNAFOLD_TEST_DATA_QUIET_MS` the results of a job are looked at again too. `e2e/src/mcp-client.ts` stands in for the agent, `e2e/test/run-there.test.ts` uses them.
+
+**A new computer that gets ready (app-runtime).** With `LUNAFOLD_TEST_HOOKS=1` the same variable switches environment.md §11 on for a laptop's daemon, with the same stand-in for every download of a tool. With the hooks alone it is off, so that no test fetches a tool or a package from the internet. Three more variables count only beside it, and one is for a Go test alone:
 
 - `LUNAFOLD_TEST_HOMEBREW=<folder>` is the one place where the daemon looks for Homebrew (`e2e/src/homebrew-stand-in.ts`). With the hooks and without this variable there is no Homebrew at all, so that no test meets the real one of the computer that it runs on.
+- `LUNAFOLD_TEST_DOCKER=<file>` is the one program that the daemon takes for Docker; `<file>.app` stands for Docker Desktop. With the hooks and without this variable there is no Docker at all, whatever the `PATH` says. With the hooks the daemon also finds nobody at the usual ports of databases (5432, 6379, 3306, 27017, 54322), and does not ask there: a test takes a free port. So no test meets the containers or the databases of the computer that it runs on. The Go tests of the daemon have the same switch, `databases.Apart`, and their stand-in is `databases/dockertest`.
+- `LUNAFOLD_TEST_REAL_DOCKER=1` is the one way to the real Docker, for one Go test that a person starts by hand: `go test -run TestRealDocker ./internal/runtime/databases/` in `app/`. It needs a Docker that runs, sees and removes only containers, volumes and networks of its own (`lunafold-svctest-<number>`), and takes the images away again that it fetched. No other test and no nightly run sets it.
 - `LUNAFOLD_TEST_PROJECT_DISK=<n>` makes each byte of the disk count as `n`, for the room that an install needs and leaves. A tool wants 1 GB of room, and a disk that a test fills has at most 100 MB.
 
 uv needs no variable: `e2e/src/uv-stand-in.ts` lies where a computer keeps the uv that Lunafold brought, so none is fetched.

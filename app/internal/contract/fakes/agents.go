@@ -615,6 +615,7 @@ func (h *HookHandler) Handle(_ context.Context, event string, _ json.RawMessage)
 type LeaseRequester struct {
 	mu       sync.Mutex
 	Grant    contract.Lease
+	Stored   *contract.TranscriptRef // what AskLease says is stored
 	Err      error
 	Requests []string // "<sessionId>:<reason>"
 	Released []string // session ids
@@ -630,6 +631,12 @@ func (l *LeaseRequester) RequestLease(_ context.Context, sessionID string, kind 
 	g := l.Grant
 	g.SessionID, g.Kind = sessionID, kind
 	return g, l.Err
+}
+
+// AskLease is RequestLease with Stored.
+func (l *LeaseRequester) AskLease(ctx context.Context, sessionID string, kind contract.RunnerKind, reason string, _ bool) (contract.LeaseRequestResult, error) {
+	g, err := l.RequestLease(ctx, sessionID, kind, reason)
+	return contract.LeaseRequestResult{Lease: g, Transcript: l.Stored}, err
 }
 
 // ReleaseLease records the release.

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"runtime"
 	"strings"
@@ -15,6 +16,7 @@ import (
 	"github.com/coder/websocket"
 
 	"github.com/hazemdawahi/lunafold/app/internal/contract"
+	"github.com/hazemdawahi/lunafold/app/internal/contract/fakes"
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/internal/testnet"
 )
 
@@ -64,6 +66,7 @@ type fakeRouter struct {
 	url     string
 	conns   chan *routerConn
 	reject  atomic.Int32 // HTTP status to answer the next upgrades with (0 = accept)
+	page    atomic.Value // what a gateway answers in the router's place with that status, a string
 	noPong  atomic.Bool
 	welcome func(h contract.DeviceHelloMsg) *contract.DeviceWelcomeMsg
 	headers chan http.Header
@@ -80,6 +83,11 @@ func (fr *fakeRouter) serve(w http.ResponseWriter, r *http.Request) {
 	select {
 	case fr.headers <- r.Header.Clone():
 	default:
+	}
+	if page, _ := fr.page.Load().(string); page != "" && fr.reject.Load() != 0 {
+		w.WriteHeader(int(fr.reject.Load()))
+		_, _ = io.WriteString(w, page)
+		return
 	}
 	if st := fr.reject.Load(); st != 0 {
 		w.Header().Set("Content-Type", "application/json")
@@ -288,6 +296,36 @@ func TestHelloWelcomeCallsAndPushes(t *testing.T) {
 	}
 	if f := rc.next(t); f["type"] != contract.TypeDeviceStatus {
 		t.Fatalf("send %v", f)
+	}
+}
+
+// A handler learns how long its message was on its way, also when the router's clock is another one than this computer's.
+func TestOnWay(t *testing.T) {
+	fr := newFakeRouter(t)
+	cfg := testConfig(fr)
+	cfg.Clock = fakes.NewClock(time.Now().Add(-time.Hour))
+	c := New(cfg)
+	took := make(chan time.Duration, 10)
+	c.Handle(contract.TypeSessionCancel, func(ctx context.Context, _ contract.Message) (any, error) {
+		took <- OnWay(ctx)
+		return nil, nil
+	})
+	start(t, c)
+	rc := fr.accept(t)
+	waitState(t, c, contract.ConnReady)
+	for _, late := range []time.Duration{0, time.Minute, 0, 3 * time.Second} {
+		data, err := contract.EncodeMessage(&contract.SessionCancelMsg{SessionID: "s1", Epoch: 1}, "c", time.Now().Add(-late).UnixMilli())
+		if err != nil {
+			t.Fatal(err)
+		}
+		rc.sendRaw(string(data))
+		// The clock of this computer stands, so what the messages wait here is no part of it: never more than late.
+		if got := <-took; got > late || late > 0 && got < late-20*time.Second && late > 20*time.Second {
+			t.Errorf("a message of %v ago was on its way for %v", late, got)
+		}
+	}
+	if OnWay(t.Context()) != 0 {
+		t.Error("no message, and it was on its way")
 	}
 }
 
@@ -725,6 +763,67 @@ func TestUpgradeFailures(t *testing.T) {
 	fr.accept(t)
 	if fallbacks.Load() != 1 {
 		t.Fatalf("fallbacks %d", fallbacks.Load())
+	}
+}
+
+// The page of a gateway between this device and the router, such as the login of a hotel, is not the router's word: the
+// client tries again, as after a lost connection, and gives no token up for it. It stops at the router's own answer.
+func TestAGatewaysPageStopsNothing(t *testing.T) {
+	pages := map[int32]string{
+		403: "<html>Please sign in to the hotel's network</html>", 401: `{"message":"Unauthorized"}`,
+		400: `{"error":{"code":"bad_thing","message":"no"}}`, 426: "",
+	}
+	for status, page := range pages {
+		fr := newFakeRouter(t)
+		fr.page.Store(page + " ") // an empty one is a page too
+		fr.reject.Store(status)
+		cfg := testConfig(fr)
+		var asked atomic.Int32 // for another token
+		cfg.OnUnauthorized = func(context.Context) bool { asked.Add(1); return false }
+		c := New(cfg)
+		_, done := start(t, c)
+		for range 3 { // it was asked, refused and asked again
+			select {
+			case <-fr.headers:
+			case err := <-done:
+				t.Fatalf("%d: a gateway's page ended the connection: %v", status, err)
+			case <-time.After(5 * time.Second):
+				t.Fatalf("%d: no more tries", status)
+			}
+		}
+		if st := c.Status(); st.Stopped != "" || asked.Load() != 0 {
+			t.Errorf("%d: stopped as %q, and the token was given up %d times", status, st.Stopped, asked.Load())
+		}
+		fr.reject.Store(0)
+		rc := fr.accept(t)
+		waitState(t, c, contract.ConnReady)
+
+		fr.page.Store("")
+		fr.reject.Store(401)
+		_ = rc.ws.CloseNow()
+		select {
+		case err := <-done:
+			var se *StopError
+			if !errors.As(err, &se) || se.Reason != StopUnauthorized || asked.Load() != 1 {
+				t.Fatalf("%d: then the router's own 401: %v, asked %d times", status, err, asked.Load())
+			}
+			done <- nil
+		case <-time.After(5 * time.Second):
+			t.Fatalf("%d: the router's own 401 did not stop it", status)
+		}
+	}
+}
+
+// Cloudflare stopped the hub for the day: its answer stays whole, for the status names the time that stands in it.
+func TestAUsedUpDayKeepsItsTime(t *testing.T) {
+	const body = `{"error":{"code":"platform_quota_exceeded","message":"a Cloudflare daily quota is used up","retryable":true,"retryAfterMs":62484000,` +
+		`"details":{"quota":"doRowsWrittenPerDay","resetAt":1798329600000}}}`
+	e := UpgradeError(&http.Response{StatusCode: http.StatusServiceUnavailable, Body: io.NopCloser(strings.NewReader(body))}, errors.New("no upgrade"))
+	c := New(Config{})
+	c.setLastError(e)
+	got := c.Status().LastError
+	if got == nil || got.Code != contract.CodePlatformQuotaExceeded || got.Details["resetAt"] != float64(1798329600000) || got.Details["quota"] != "doRowsWrittenPerDay" {
+		t.Fatalf("%+v", got)
 	}
 }
 

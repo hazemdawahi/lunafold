@@ -51,9 +51,10 @@ type ToolManifest struct {
 	// Git is the author of commits on this computer, nil when its name or its address is not set.
 	Git *contract.GitAuthor `json:"git,omitempty"`
 	// What a new computer gets ready with (SetComputer).
-	Homebrew  *contract.HomebrewList   `json:"homebrew,omitempty"`
-	Runtimes  []contract.Runtime       `json:"runtimes,omitempty"`
-	Installed []contract.InstalledLock `json:"installed,omitempty"`
+	Homebrew  *contract.HomebrewList    `json:"homebrew,omitempty"`
+	Runtimes  []contract.Runtime        `json:"runtimes,omitempty"`
+	Installed []contract.InstalledLock  `json:"installed,omitempty"`
+	Databases []contract.ListedDatabase `json:"databases,omitempty"`
 }
 
 // noNode is the version of a computer without Node.
@@ -222,7 +223,7 @@ func (a *Adapter) withComputer(list []byte) ([]byte, bool, error) {
 	if err := json.Unmarshal(list, &m); err != nil {
 		return nil, false, contract.Errorf(contract.CodeInternal, "manifest: %v", err)
 	}
-	m.Homebrew, m.Runtimes, m.Installed = c.Homebrew, c.Runtimes, c.Installed
+	m.Homebrew, m.Runtimes, m.Installed, m.Databases = c.Homebrew, c.Runtimes, c.Installed, c.Databases
 	data, err := contract.Marshal(m)
 	if err != nil {
 		return nil, false, contract.Errorf(contract.CodeInternal, "manifest: %v", err)

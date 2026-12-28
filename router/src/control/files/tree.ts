@@ -9,6 +9,10 @@ import type { Db } from "../db.ts";
 export const DIR_ROW_MAX_BYTES = 512 * 1024;
 const CACHE_MAX_ENTRIES = 200_000;
 
+/** The rows of a folder and all below it. As one search with OR, SQLite reads every row of the namespace (D-1127). */
+const FOLDER = "SELECT dir, data FROM dirent WHERE ns = ? AND dir = ? UNION ALL SELECT dir, data FROM dirent WHERE ns = ? AND dir >= ? AND dir < ?";
+const folder = (ns: string, root: string) => [ns, root, ns, root + "/", root + "0"] as const;
+
 type Stored = Omit<Entry, "path">;
 interface DirCache {
   nshards: number;
@@ -144,13 +148,7 @@ export class Tree {
     const rows =
       root === ""
         ? this.db.all<{ dir: string; data: string }>("SELECT dir, data FROM dirent WHERE ns = ?", ns)
-        : this.db.all<{ dir: string; data: string }>(
-            "SELECT dir, data FROM dirent WHERE ns = ? AND (dir = ? OR (dir >= ? AND dir < ?))",
-            ns,
-            root,
-            root + "/",
-            root + "0",
-          );
+        : this.db.all<{ dir: string; data: string }>(FOLDER, ...folder(ns, root));
     const out: Entry[] = [];
     for (const r of rows) {
       for (const [name, s] of Object.entries(JSON.parse(r.data) as Record<string, Stored>)) {
@@ -176,7 +174,7 @@ export class Tree {
 
   /** The first path strictly below `root` that `match` takes. It holds one row at a time, so any size will do. */
   find(ns: string, root: string, match: (path: string) => boolean): string | null {
-    const rows = this.db.sql.exec<{ dir: string; data: string }>("SELECT dir, data FROM dirent WHERE ns = ? AND (dir = ? OR (dir >= ? AND dir < ?))", ns, root, root + "/", root + "0");
+    const rows = this.db.sql.exec<{ dir: string; data: string }>(FOLDER, ...folder(ns, root));
     for (const r of rows) {
       for (const name of Object.keys(JSON.parse(r.data) as Record<string, Stored>)) if (match(joinPath(r.dir, name))) return joinPath(r.dir, name);
     }

@@ -111,6 +111,7 @@ type Step struct {
 	Folder string // of the unit, "" for the project's own
 	State  State
 	Why    string // of a failure: one line, at most ProjectWordsMax characters
+	Old    bool   // packages that are older than the project's files, since something works there (deps.Done)
 	Took   time.Duration
 	// Err is the failure itself, on a computer only: who asks tells a full disk from a program that failed.
 	Err error

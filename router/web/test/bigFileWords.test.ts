@@ -5,9 +5,11 @@ import { folderRows } from "../src/files/folder.ts";
 import { about, bringsTo, comingWords, onlyThere, pickHint, placeWords, plain, sessionLine, wayFrom, whereWords, workPlace, type Said } from "../src/state/bigFileWords.ts";
 import { machinesOf } from "../src/state/machines.ts";
 import type { ProjectView } from "../src/state/projects.ts";
+import { bigNews } from "../src/ui/dashboard/bigLine.ts";
 import { device, LAPTOP, NS, power, SERVER, serverDevice, status } from "./helpers/hub.ts";
 
-// What the page says of big files (src/state/bigFileWords.ts), and the rows they have in a folder (src/files/bigRows.ts).
+// What the page says of big files (src/state/bigFileWords.ts, src/ui/dashboard/bigLine.ts), and the rows they have in a folder
+// (src/files/bigRows.ts).
 
 const GB = 1e9;
 const AIR = "dev_01m6b1qk4t7zc2n8r5vw3xhj9a";
@@ -20,7 +22,7 @@ const [mac, , box] = machines as [(typeof machines)[0], (typeof machines)[0], (t
 const line = (path: string, more: Partial<DataLine> = {}): DataLine => ({ path, size: 40 * GB, on: [LAPTOP], coming: [], ...more });
 const to = (more: Partial<DataComing> & Pick<DataComing, "state">): DataComing => ({ to: SERVER, left: 40 * GB, device: LAPTOP, ...more }) as DataComing;
 const view = (...lines: DataLine[]): DataView => ({ spaceId: NS, lines });
-const project = (root: string, more: Partial<ProjectView> = {}): ProjectView => ({ id: root, hubId: root, spaceId: NS, root, name: root, kind: root ? "repository" : "workspace", missing: false, lastActivityAt: null, href: "", ...more });
+const project = (root: string, more: Partial<ProjectView> = {}): ProjectView => ({ id: root, hubId: root, spaceId: NS, root, name: root, kind: root ? "repository" : "workspace", missing: false, lastActivityAt: null, servers: null, href: "", ...more });
 const projects = [project("train"), project("train/tools"), project("shop"), project("")];
 const train = workPlace(NS, "train/src", projects[0]!, projects);
 const words = (s: Said | null) => s && plain(s);
@@ -39,6 +41,68 @@ describe("a time", () => {
       "about 5 h",
       "about 2 days",
     ]);
+  });
+});
+
+describe("the one sentence of the first screen", () => {
+  const says = (lines: DataLine[], more = false, of = machines) => bigNews(lines, more, of, "en-US");
+  const text = (...lines: DataLine[]) => says(lines)?.text;
+  const ALL = [LAPTOP, SERVER];
+
+  it("has nothing to say when more than one machine has each of them, and none that is on lacks one", () => {
+    expect(says([])).toEqual({ text: "", moves: false });
+    expect(says([line("a.pt", { on: ALL }), line("data", { on: [AIR, SERVER] })])).toEqual({ text: "", moves: false });
+    // The Mac mini is away: what it lacks comes when it is back, as every other file.
+    expect(text(line("a.pt", { on: ALL, coming: [to({ to: AIR, state: "waits", why: "asleep" })] }))).toBe("");
+  });
+
+  it("says what is on its way, where to, and for about how long where somebody knows", () => {
+    const last = line("train/runs/last.pt", { coming: [to({ state: "moving", secondsLeft: 1500 })] });
+    expect(says([last])).toEqual({ text: "Everything else is up to date. last.pt is coming to build-box, about 25 min.", moves: true });
+    expect(text(line("a.pt", { coming: [to({ state: "moving" })] }))).toBe("Everything else is up to date. a.pt is coming to build-box.");
+    // The largest by its name. What waits for its turn comes over the same line, what waits for something else does not.
+    const turn = line("train/data", { size: 90 * GB, coming: [to({ state: "waits", left: 40 * GB })] });
+    expect(text(last, turn)).toBe("Everything else is up to date. data/ and 1 more are coming to build-box, about 50 min.");
+    expect(text(last, line("b.pt", { size: 90 * GB, coming: [to({ state: "waits", why: "no_room" })] }))).toBe("last.pt is coming to build-box, about 25 min.");
+    // Of a machine that was removed nobody says anything.
+    expect(text(line("a.pt", { on: ALL, coming: [to({ to: "dev_gone", state: "moving" })] }))).toBe("");
+  });
+
+  it("does not say that everything else is level while another one is only on one machine, or lacks somewhere", () => {
+    const moving = line("last.pt", { coming: [to({ state: "moving", secondsLeft: 1500 })] });
+    for (const other of [line("a.pt"), line("a.pt", { on: [AIR, SERVER], coming: [to({ to: LAPTOP, state: "waits", why: "costly" })] }), line("a.pt", { on: [AIR, SERVER], coming: [to({ to: LAPTOP, state: "moving" })] })]) {
+      expect(text(moving, other)).toBe("last.pt is coming to build-box, about 25 min.");
+    }
+    expect(text(line("a.pt"), line("b.pt", { on: [AIR, SERVER], coming: [to({ to: LAPTOP, state: "waits", why: "costly" })] }))).toBe("a.pt is only on MacBook.");
+  });
+
+  it("says what one machine has alone", () => {
+    expect(says([line("train/runs/last.pt")])).toEqual({ text: "Everything else is up to date. last.pt is only on MacBook.", moves: false });
+    expect(text(line("a.pt"), line("b.pt"), line("c.pt"), line("d.pt", { on: ALL }))).toBe("Everything else is up to date. 3 big files are only on MacBook.");
+    expect(text(line("a.pt"), line("b.pt"), line("train/data"))).toBe("Everything else is up to date. 3 big files and folders are only on MacBook.");
+    expect(text(line("a.pt"), line("b.pt"), line("c.pt", { on: [SERVER] }))).toBe("Everything else is up to date. 3 big files are only on one machine each.");
+    // It waits for something: it is only there all the same.
+    expect(text(line("a.pt", { coming: [to({ state: "waits", why: "no_room" })] }))).toBe("Everything else is up to date. a.pt is only on MacBook.");
+  });
+
+  it("says what no machine has whole, or none has any more", () => {
+    expect(text(line("train/data", { on: [] }))).toBe("Everything else is up to date. No machine has all of data/.");
+    expect(text(line("a.pt", { on: ["dev_gone"] }))).toBe("Everything else is up to date. No machine has a.pt.");
+    expect(text(line("a.pt", { on: [] }), line("b.pt"))).toBe("Everything else is up to date. 2 big files are on one machine at most.");
+  });
+
+  it("says what a machine that is on lacks, whatever it waits for", () => {
+    const lacks = (path: string, why?: string, id = LAPTOP) => line(path, { on: [LAPTOP, AIR, SERVER].filter((x) => x !== id), coming: [to({ to: id, state: "waits", why: why as never })] });
+    for (const why of ["no_path", "no_room", "costly", "paced", "month_limit", "in_use", "asleep", undefined, "moonrise"]) expect(says([lacks("a.pt", why)])).toEqual({ text: "Everything else is up to date. a.pt is not on MacBook.", moves: false });
+    expect(text(lacks("a.pt", "no_path"), lacks("b.pt", "paced"))).toBe("Everything else is up to date. 2 big files are not on MacBook.");
+    expect(text(lacks("a.pt", "no_path"), lacks("b.pt", "in_use", SERVER))).toBe("Everything else is up to date. 2 big files are not on every machine.");
+  });
+
+  it("does not know the rest when the hub did not name them all", () => {
+    const many = Array.from({ length: 1000 }, (_, i) => line(`${i}.pt`));
+    expect(says(many, true)).toEqual({ text: "1,000+ big files are only on MacBook.", moves: false });
+    expect(says([line("last.pt", { coming: [to({ state: "moving" })] })], true)).toEqual({ text: "last.pt is coming to build-box.", moves: true });
+    expect(says([line("a.pt", { on: ALL })], true)).toBeNull();
   });
 });
 

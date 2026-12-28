@@ -67,7 +67,7 @@ describe("the stories of the contract", () => {
   });
 
   it("has all of them", () => {
-    expect(all.length).toBeGreaterThanOrEqual(47);
+    expect(all.length).toBeGreaterThanOrEqual(51);
   });
 
   it.each(all.map((s) => [s.name, s] as const))("%s", (_name, story) =>
@@ -92,13 +92,14 @@ describe("the stories of the contract", () => {
           expect(r.refused(by, SPACE, [{ path, ...(fromData && { fromData }) }])).toEqual([]);
           r.committed(by, SPACE, [{ path, entry: step.entry, ...(fromData && { fromData }) }]);
           w.entries.set(path, step.entry);
+          if (step.is !== undefined) w.others.set(path, step.is);
         } else {
           const a = one(r, step.by, change(step));
           expect({ path: a.set?.path, version: a.set?.version, says: code(a) }).toEqual({ path: step.answer.path, version: step.answer.version, says: step.answer.says ?? "ok" });
         }
         Object.assign(want, step.records);
         marked = step.marked ?? marked;
-        expect([...r.marked(SPACE, [...w.entries.keys()])]).toEqual(marked);
+        expect([...r.marked(SPACE, [...w.entries.keys()].filter((p) => !w.others.has(p)))]).toEqual(marked);
         expect(Object.fromEntries([...r.all(SPACE)].map((rec) => [rec.set.path, recordOf(r, rec)]))).toEqual(
           Object.fromEntries(Object.entries(want).map(([p, x]) => [p, { ...x, ...(x.manifest !== undefined && { manifest: manifest(x.manifest) }) }])),
         );
@@ -116,6 +117,8 @@ describe("what a device may say", () => {
     ["no file", "invalid_request", put("a", 0, "m", { kind: "pack", files: 0 })],
     ["one file that is three", "invalid_request", put("a", 0, "m", { files: 3 })],
     ["no base", "invalid_request", put("a", 0, "m", { base: undefined })],
+    ["a file from the future", "invalid_request", put("a", 0, "m", { ageMs: -1 })],
+    ["an age that is no number", "invalid_request", put("a", 0, "m", { ageMs: "a week" })],
     ["another op", "invalid_request", { ...put("a", 0, "m"), op: "copy" }],
     ["no change at all", "invalid_request", null],
     ["a move without its old path", "invalid_request", { ...put("a", 0, "m"), op: "move" }],
@@ -152,6 +155,24 @@ describe("what a device may say", () => {
       const said = say(r, "mac", put(pack, 0, "a"), put(lfs, 0, "b"), put("app/.git/lfs/objects", 0, "c", { kind: "pack", files: 9 }), put("data/e\u0301.bin", 0, "d"));
       expect(said.map(code)).toEqual(["ok", "ok", "ok", "ok"]);
       expect(r.get(SPACE, "data/e\u0301.bin")!.set.version).toBe(1);
+    }));
+
+  it("a version is as old as the device says, but never older than the one before it", () =>
+    inWorld((w) => {
+      const r = new DataRecords(w);
+      const at = (ago: number) => w.t - ago;
+      const changed = (path: string, base: number, word: string, over: Record<string, unknown> = {}) => one(r, "gpu", put(path, base, word, over)).set?.changedAt;
+      expect(changed("a", 0, "m1")).toBe(at(0));
+      expect(changed("b", 0, "m1", { ageMs: 5000 })).toBe(at(5000));
+      expect(changed("c", 0, "m1", { ageMs: Number.MAX_SAFE_INTEGER })).toBe(0);
+      w.t += 1000;
+      expect(changed("a", 1, "m2", { ageMs: 5000 })).toBe(at(1000));
+      expect(changed("b", 1, "m2", { ageMs: 2000 })).toBe(at(2000));
+      // What was deleted is no version before it: a file from an older time can come to its place.
+      one(r, "mac", put("d", 0, "m1"));
+      one(r, "mac", gone("delete", "d", 1));
+      expect(changed("d", 0, "m2", { ageMs: 5000 })).toBe(at(5000));
+      expect(r.get(SPACE, "d")!.set.version).toBe(3);
     }));
 
   it("refuses a message that is no list of 1 to 100 changes", () =>
@@ -467,6 +488,33 @@ describe("where the index has a file of that path", () => {
     }));
 });
 
+describe("where the index has a link or a folder", () => {
+  it.each(["file", "dir", "symlink"] as const)("a %s that took the place of a big file is no delete of it", (kind) =>
+    inWorld((w) => {
+      const r = new DataRecords(w);
+      one(r, "mac", put("a", 0, "m1"));
+      r.committed(DEVICES.mac, SPACE, [{ path: "a", entry: 5, fromData: 1 }]);
+      const late = () => r.refused(DEVICES.gpu, SPACE, [{ path: "a", fromData: 1 }]);
+      w.entries.set("a", 5);
+      if (kind !== "file") w.others.set("a", kind);
+      expect(late()).toEqual([]);
+      w.entries.delete("a");
+      expect(late()).toEqual(["a"]);
+    }));
+
+  it("it is never the entry of a big file: the page may delete it, nobody hears of it as of one, and a new big file waits", () =>
+    inWorld((w) => {
+      const r = new DataRecords(w);
+      say(r, "mac", put("w/file", 0, "m1"), put("w/link", 0, "m1"), put("w/gone", 0, "m1"), gone("delete", "w/gone", 1));
+      // A computer that knows no big files put them there.
+      for (const [i, path] of ["w/file", "w/link", "w/gone"].entries()) w.entries.set(path, i + 5);
+      for (const path of ["w/link", "w/gone"]) w.others.set(path, "symlink");
+      expect(r.refused(null, SPACE, [], [{ op: "delete", path: "w" }])).toEqual(["w/file"]);
+      expect(r.newsFor(DEVICES.gpu, r.get(SPACE, "w/gone")!)).toBeNull();
+      expect(code(one(r, "gpu", put("w/gone", 0, "x")))).toBe("invalid_state");
+    }));
+});
+
 describe("who hears of a delete", () => {
   it("who waits for the version that is gone, and who can still have the small file of its entry", () =>
     inWorld((w) => {
@@ -700,6 +748,45 @@ describe("what is there no more", () => {
       work(DEFAULTS.dataLogMaxRows + 1);
       expect(names()).toEqual(["live"]);
       expect([...new DataRecords(w).all(SPACE)]).toEqual([...r.all(SPACE)]);
+    }));
+});
+
+describe("when the hub has forgotten a record", () => {
+  /** Thirty-one days with enough work that the hub writes its pages. */
+  const month = (w: World, r: DataRecords) => {
+    w.t += (DEFAULTS.historyRetentionDays + 1) * 86_400_000;
+    for (let i = 0; i <= DEFAULTS.dataLogMaxRows; i++) one(r, "mac", put("live", r.get(SPACE, "live")?.set.version ?? 0, `v${i}`));
+  };
+
+  it("no path of the workspace gets a number that a forgotten record had, also from a hub that starts anew", () =>
+    inWorld((w) => {
+      let r = new DataRecords(w);
+      w.entries.set("w/deleted", 4);
+      say(r, "mac", put("w/deleted", 0, "m", { entry: { version: 4, same: true } }), gone("delete", "w/deleted", 1), put("w/moved", 0, "m"));
+      say(r, "mac", put("old", 0, "m1"), put("old", 1, "m2"), gone("delete", "old", 2));
+      expect(r.get(SPACE, "old")!.set.version).toBe(3);
+      month(w, r);
+      expect(r.get(SPACE, "old")).toBeNull();
+      r = new DataRecords(w);
+      expect(say(r, "gpu", put("old", 0, "x"), put("new", 0, "x")).map((a) => a.set?.version)).toEqual([4, 4]);
+      expect(one(r, "mac", move("w/moved", "there", 1, "m")).set?.version).toBe(4);
+      r.committed(null, SPACE, [{ path: "v/deleted", entry: 9 }], [{ op: "move", from: "w", to: "v" }]);
+      expect(r.get(SPACE, "v/deleted")!.set).toMatchObject({ version: 4, deletedAt: expect.any(Number) });
+      r.forgetSpace(SPACE);
+      expect(one(r, "mac", put("old", 0, "m")).set?.version).toBe(1);
+      expect(w.db.all("SELECT 1 FROM data_forgot")).toEqual([]);
+    }));
+
+  it("a version of before does not take the place of the file that it became, whoever was away for so long", () =>
+    inWorld((w) => {
+      const r = new DataRecords(w);
+      say(r, "mac", put("a", 0, "m1"));
+      r.committed(DEVICES.mac, SPACE, [{ path: "a", entry: 5, fromData: 1 }]);
+      w.entries.set("a", 9); // somebody worked on it since
+      month(w, r);
+      expect(r.get(SPACE, "a")).toBeNull();
+      expect(say(r, "gpu", put("a", 1, "m1"), put("a", 2, "edit"), put("a", 1, "edit", { entry: { version: 5 } })).map(code)).toEqual(Array(3).fill("invalid_state"));
+      expect(one(r, "gpu", put("a", 1, "edit", { entry: { version: 9 } })).set?.version).toBe(3);
     }));
 });
 
@@ -1070,7 +1157,7 @@ class Story {
 }
 
 describe("random stories of three devices", () => {
-  const TABLES = ["data_page", "data_log", "data_lost"];
+  const TABLES = ["data_page", "data_log", "data_lost", "data_forgot"];
   const begin = (w: World, seed: number): Story => {
     for (const table of TABLES) w.db.run(`DELETE FROM ${table}`);
     const s = new Story(w, new DataRecords(w), random(seed));

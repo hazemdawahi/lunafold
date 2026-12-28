@@ -310,11 +310,7 @@ func (p *projects) ready() func(context.Context, engine.ReadyRequest, func(engin
 // job's begin: a session that comes later goes on at once.
 func (p *projects) Ready(ctx context.Context, r engine.ReadyRequest, say func(engine.ReadyStep)) error {
 	began := p.clock.Now()
-	i := slices.IndexFunc(p.spaces(), func(s contract.LocalSpace) bool { return s.SpaceID == r.SpaceID })
-	if i < 0 {
-		return contract.NewError(contract.CodeNotFound, "the space is not here")
-	}
-	at, ok, err := p.projectAt(r.SpaceID, p.spaces()[i].Path, r.Cwd)
+	at, ok, err := p.projectIn(r)
 	if err != nil || !ok {
 		return err
 	}
@@ -359,6 +355,80 @@ func (p *projects) Ready(ctx context.Context, r engine.ReadyRequest, say func(en
 	return nil
 }
 
+// projectIn is the project of a request; ok is false when there is none.
+func (p *projects) projectIn(r engine.ReadyRequest) (_ project, ok bool, err error) {
+	spaces := p.spaces()
+	i := slices.IndexFunc(spaces, func(s contract.LocalSpace) bool { return s.SpaceID == r.SpaceID })
+	if i < 0 {
+		return project{}, false, contract.NewError(contract.CodeNotFound, "the space is not here")
+	}
+	return p.projectAt(r.SpaceID, spaces[i].Path, r.Cwd)
+}
+
+// ReadyFor is Ready for the start of a command (jobs.md §13.4): r.SessionID is the job's id, and what it gives is the last
+// state of each step. engine.ErrNotYet: the work goes on, or files of the project are still on their way, and it is to be asked
+// again. What failed before since, when the start was asked for, or was left older than the project's files then, is tried once
+// more first. That files can be missing here is no step: a start waits for its own commit.
+func (p *projects) ReadyFor(ctx context.Context, r engine.ReadyRequest, since time.Time) ([]projectenv.Step, error) {
+	if !p.on {
+		return nil, nil
+	}
+	at, ok, err := p.projectIn(r)
+	if err != nil || !ok {
+		return nil, err
+	}
+	defer p.waits(at.root, r.SessionID, p.clock.Now())()
+	for look := 1; ; look++ {
+		n, _, err := p.look(ctx, at)
+		if err != nil || !something(n) {
+			return nil, err
+		}
+		f := p.known(at, n)
+		if f != nil && !f.half() && !(f.at.Before(since) && (f.failed() || f.old())) {
+			return f.result.Steps, nil
+		}
+		if look > contract.ProjectLooksMax { // its files change all the time
+			return nil, engine.ErrNotYet
+		}
+		if err := p.made(ctx, at, n, r.Trusted); err != nil {
+			return nil, err
+		}
+		p.mu.Lock()
+		f = p.found[at.root]
+		p.mu.Unlock()
+		if f != nil && f.half() {
+			return nil, engine.ErrNotYet
+		}
+	}
+}
+
+// half says that the job began before the project's files were here, and old that packages are older than those files, since
+// something works in the project.
+func (f *found) half() bool {
+	return slices.ContainsFunc(f.result.Steps, func(s projectenv.Step) bool { return s.What == filesStep && s.State == machine.Failed })
+}
+
+func (f *found) old() bool {
+	return slices.ContainsFunc(f.result.Steps, func(s projectenv.Step) bool { return s.Old })
+}
+
+// filesStep is the step of a project whose files did not come.
+const filesStep = "Files"
+
+// now is the step that runs in the project of a request, "" for none.
+func (p *projects) now(r engine.ReadyRequest) string {
+	at, ok, err := p.projectIn(r)
+	if err != nil || !ok {
+		return ""
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if j := p.running[at.root]; j != nil {
+		return j.now
+	}
+	return ""
+}
+
 // without is f for a session whose cut reply came without the newest changes to old, paths of the space: those of the project
 // are a step that failed. Its agent hears of them with the reply (handoff.md §11 rule 8).
 func (f *found) without(old []string) *found {
@@ -387,7 +457,7 @@ func (f *found) missing(why string) *found {
 		return f
 	}
 	out := *f
-	out.result.Steps = append(slices.Clone(f.result.Steps), projectenv.Step{What: "Files", State: machine.Failed, Why: why})
+	out.result.Steps = append(slices.Clone(f.result.Steps), projectenv.Step{What: filesStep, State: machine.Failed, Why: why})
 	return &out
 }
 
@@ -600,7 +670,7 @@ func (p *projects) makeReady(j *job) (*found, error) {
 	if err := p.arrived(j.ctx, j.spaceID); j.ctx.Err() != nil {
 		return nil, context.Cause(j.ctx)
 	} else if err != nil {
-		return fail("Files", errNotHere), nil
+		return fail(filesStep, errNotHere), nil
 	}
 	n, secrets, err := p.look(j.ctx, j.project) // the files that came meanwhile
 	if err != nil {

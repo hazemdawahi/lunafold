@@ -150,9 +150,10 @@ func (s *Store) answer(ctx context.Context, q question, a *answer, changed func(
 
 // Remote is a contract.JobStore over a helper, which it starts at the first question, and again when it has ended.
 type Remote struct {
-	start func() *exec.Cmd
-	hello hello
-	log   *slog.Logger
+	start  func() *exec.Cmd
+	o      Options
+	log    *slog.Logger
+	answer time.Duration // how often a watch checks its helper, which has half of it to answer; a test sets it lower
 
 	mu     sync.Mutex
 	h      *helper // the last one
@@ -169,7 +170,25 @@ func Connect(start func() *exec.Cmd, o Options) *Remote {
 	if o.Log == nil {
 		o.Log = slog.New(slog.DiscardHandler)
 	}
-	return &Remote{start: start, hello: hello{V: linesVersion, Owner: o.Owner, Secrets: o.Secrets, Spaces: o.Spaces}, log: o.Log}
+	return &Remote{start: start, o: o, log: o.Log, answer: contract.JobAnswerMs * time.Millisecond}
+}
+
+// Rest ends a helper that nobody asks anything now: the next question starts another one. So it costs no memory while no job
+// runs.
+func (r *Remote) Rest() {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.h == nil {
+		return
+	}
+	r.h.mu.Lock()
+	asked := len(r.h.open) > 0
+	r.h.mu.Unlock()
+	if !asked { // who asks just now hears that it has ended, and asks the next one
+		_ = r.h.cmd.Process.Kill()
+		<-r.h.ended
+		r.h = nil
+	}
 }
 
 // Close ends the helper. What it was writing is whole or not there, so nobody waits for it.
@@ -239,7 +258,8 @@ func (r *Remote) launch() (*helper, error) {
 		return nil, err
 	}
 	go h.listen(out)
-	go h.say(r.hello)
+	secrets, spaces := r.o.fresh()
+	go h.say(hello{V: linesVersion, Owner: r.o.Owner, Secrets: secrets, Spaces: spaces})
 	return h, nil
 }
 
@@ -334,11 +354,41 @@ func (r *Remote) ask(ctx context.Context, q question, changed func()) (a answer,
 		if h, err = r.running(); err != nil {
 			return a, err
 		}
-		if a, err = h.ask(ctx, q, changed); !errors.Is(err, errEnded) {
+		// A suspended one would use up the time of the question, and the owner's first Stop would end nothing.
+		look := time.AfterFunc(r.answer/10, func() {
+			select {
+			case <-h.ready:
+				r.check(context.Background(), r.answer/10)
+			default: // it only begins
+			}
+		})
+		a, err = h.ask(ctx, q, changed)
+		look.Stop()
+		if !errors.Is(err, errEnded) {
 			break
 		}
 	}
+	if errors.Is(err, context.DeadlineExceeded) {
+		go r.check(context.Background(), r.answer/2)
+	}
 	return a, err
+}
+
+// check ends a helper that answers nothing any more: a program of its user can have suspended it, and then no question would
+// ever get an answer again. One that only takes long for a question answers this one, to which it knows no answer, at once.
+func (r *Remote) check(ctx context.Context, limit time.Duration) {
+	r.mu.Lock()
+	h := r.h
+	r.mu.Unlock()
+	if h == nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(ctx, limit)
+	defer cancel()
+	if _, err := h.ask(ctx, question{Op: "Lives"}, nil); errors.Is(err, context.DeadlineExceeded) {
+		r.log.Warn("the helper of the jobs answers nothing, so it is ended")
+		_ = h.cmd.Process.Kill()
+	}
 }
 
 func (r *Remote) List(ctx context.Context) ([]contract.Job, error) {
@@ -378,8 +428,25 @@ func (r *Remote) Clean(ctx context.Context) error {
 	return err
 }
 
-// Watch goes on with a new helper when one ends. A new one calls changed first, as Store.Watch does.
+// Watch goes on with a new helper when one ends. A new one calls changed first, as Store.Watch does. The question itself has no
+// time limit, so nothing else would find out that its helper is suspended, and a job that is over would run for ever.
 func (r *Remote) Watch(ctx context.Context, changed func()) error {
+	ctx, stop := context.WithCancel(ctx)
+	var checks sync.WaitGroup
+	defer checks.Wait() // else Rest finds a question that nobody asks any more
+	defer stop()
+	checks.Go(func() {
+		tick := time.NewTicker(r.answer)
+		defer tick.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-tick.C:
+				r.check(ctx, r.answer/2)
+			}
+		}
+	})
 	for {
 		_, err := r.ask(ctx, question{Op: "Watch"}, changed)
 		if ctx.Err() != nil || errors.Is(err, errClosed) {

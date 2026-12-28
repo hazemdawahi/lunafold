@@ -246,6 +246,9 @@ func TestWhatLinesSay(t *testing.T) {
 		return line(t, map[string]any{"type": "queue-operation", "operation": operation, "sessionId": testSID, "timestamp": ts(1), "content": content})
 	}
 	user := func(text string) string { return userPrompt(t, "u1", "/w", text, 1) }
+	// What Claude Code adds when a reply that was stopped is opened again, or when a request fails.
+	noAnswer := line(t, map[string]any{"type": "assistant", "uuid": "a0", "timestamp": ts(1), "message": map[string]any{"id": "msg_0",
+		"role": "assistant", "model": "<synthetic>", "stop_reason": "stop_sequence", "content": []any{textBlk("No response requested.")}}})
 	for name, c := range map[string]struct {
 		lines string
 		said  bool
@@ -255,6 +258,8 @@ func TestWhatLinesSay(t *testing.T) {
 		"a prompt":                          {user("go on"), true},
 		"an answer":                         {assistant(t, "a1", "msg_1", 1, "end_turn", textBlk("ok")), true},
 		"a tool call":                       {assistant(t, "a1", "msg_1", 1, "tool_use", toolUse("t1", "Bash", map[string]any{"command": "ls"})), true},
+		"an answer that no model gave":      {noAnswer, false},
+		"it, and an answer":                 {noAnswer + assistant(t, "a1", "msg_1", 1, "end_turn", textBlk("ok")), true},
 		"a tool's result":                   {toolResult(t, "u2", "t1", "ok", 1), true},
 		"the notice of a stop":              {user("[Request interrupted by user]"), false},
 		"a note of the agent":               {line(t, map[string]any{"type": "user", "uuid": "m", "isMeta": true, "timestamp": ts(0), "message": map[string]any{"role": "user", "content": "note"}}), false},

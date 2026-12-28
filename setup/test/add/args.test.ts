@@ -1,8 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { hostOf, nameIn, parseAdd, USAGE } from "../../src/add/args.ts";
+import { hostOf, nameIn, parseAdd as parse, USAGE } from "../../src/add/args.ts";
 import { DEFAULTS } from "../../src/add/io.ts";
 import { IMAGE } from "./world.ts";
 
+/** With sessions of our own, as every test from before the switch (config.md §3). */
+const parseAdd = (argv: string[], sessions = true) => parse(argv, sessions);
 const PLAIN = { address: "sam@build-box", name: undefined, yes: false, key: false, verbose: false, dev: undefined, image: undefined };
 
 describe("the command line", () => {
@@ -13,11 +15,21 @@ describe("the command line", () => {
     [["sam@[2001:db8::7]"], { ...PLAIN, address: "sam@2001:db8::7" }],
     [["2001:db8::7"], { ...PLAIN, address: "2001:db8::7" }],
     [["sam@build-box", "--dev", "/src/lunafold", "--image", IMAGE], { ...PLAIN, dev: "/src/lunafold", image: IMAGE }],
-  ])("%j", (argv, options) => expect(parseAdd(argv)).toEqual(options));
+  ])("%j", (argv, options) => {
+    expect(parseAdd(argv)).toEqual(options);
+    if (!argv.includes("--key")) expect(parseAdd(argv, false)).toEqual(options);
+  });
+
+  it("knows no --key without sessions of our own, and no help names it", () => {
+    for (const argv of [["--key"], ["--key", "sk-ant-api03-secret"], ["--key=sk-ant-api03-secret"], ["-y", "--key"]]) {
+      expect(parseAdd(["sam@build-box", ...argv], false)).toEqual({ status: 2, text: "Unknown option '--key'. This shows every option: npx lunafold add --help\n" });
+    }
+    expect(USAGE).not.toContain("--key");
+  });
 
   it("names the two ways when there is no address", () => {
     const answer = parseAdd([]);
-    expect(answer).toMatchObject({ status: 2, text: expect.stringMatching(/npx lunafold add user@server\n[\s\S]*on your phone/) });
+    expect(answer).toMatchObject({ status: 2, text: expect.stringMatching(/npx lunafold add user@server\n[\s\S]*on your dashboard/) });
     expect(parseAdd(["--help"])).toEqual({ text: USAGE, status: 0 });
     expect(USAGE.split("\n").every((line) => line.length <= 80)).toBe(true);
   });
@@ -41,7 +53,7 @@ describe("the command line", () => {
     ["an image without its digest", ["build-box", "--dev", ".", "--image", "ghcr.io/lunafold/machine:1.0.0"], /^--image needs a digest/],
     ["an option that nobody knows", ["build-box", "--no-hub"], /^Unknown option '--no-hub'\. This shows every option/],
     ["an option without its value", ["build-box", "--name"], /--help\n$/],
-    ["the example as it stands on the phone", ["user@server"], /^Put your own server's user and address in place of user@server\.\n$/],
+    ["the example as it stands on the dashboard", ["user@server"], /^Put your own server's user and address in place of user@server\.\n$/],
   ])("refuses %s", (_, argv, why) => {
     const answer = parseAdd(argv);
     expect(answer).toMatchObject({ status: 2, text: expect.stringMatching(why) });

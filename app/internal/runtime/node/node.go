@@ -21,6 +21,7 @@ import (
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/hardware"
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/hoststop"
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/internal/logsafe"
+	"github.com/hazemdawahi/lunafold/app/internal/runtime/jobhost"
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/leases"
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/owner"
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/routerapi"
@@ -105,7 +106,9 @@ type HookDeps struct {
 	OnAuthFailed func(sessionID string)
 	// OnReply is told when a terminal turn that ended by itself began.
 	OnReply func(began time.Time)
-	Clock   contract.Clock
+	// Ahead knows whether another computer said more in a session than the copy here has; nil: nobody does.
+	Ahead contract.StoredAhead
+	Clock contract.Clock
 }
 
 // HookHandler answers one `lunafold hook <Event>` call; tuiPID is the claude process that ran the
@@ -210,6 +213,8 @@ type Config struct {
 	Restore func() *contract.RestoreReport
 	// GPU is engine.Deps.GPU.
 	GPU func() *contract.GPUReport
+	// Jobs are the kept commands of this device (jobs.md §12); nil: it keeps none.
+	Jobs *jobhost.Host
 	// Ports are the machine's listening ports for device.status; nil on laptops.
 	Ports func() []contract.ListeningPort
 	// Warnings (device.status) and AgentWarnings (agent auth status) of this device; nil: none.
@@ -257,6 +262,8 @@ type Node struct {
 	deviceID string
 	names    map[string]contract.Device
 	namesAt  time.Time
+	asked    chan struct{} // closed once the last question for the names ended (askDevices)
+	askedAt  time.Time
 	syncing  bool
 	// deployment is the deploymentId of the last welcome.
 	deployment string
@@ -335,7 +342,7 @@ func New(cfg Config) (*Node, error) {
 	n.Redactor = events.NewRedactor(cfg.Profile.Home, cfg.Spaces())
 	n.Redactor.Text, n.Redactor.Open = n.redactText, n.Tokenizer.OpenSecret
 	n.Events = events.New(events.Config{Router: n.WS, Leases: n.Leases, Storage: n.Storage, Keys: n.API, Clock: cfg.Clock,
-		Redact: n.Redactor, Logger: cfg.Logger.With("component", "events"), StateDir: cfg.StateDir})
+		Redact: n.Redactor, Logger: cfg.Logger.With("component", "events"), StateDir: cfg.StateDir, BackgroundOnly: cfg.BackgroundOnly})
 	rules, _ := n.Adapter.(contract.RuleFiles)
 	syncData, bigFiles := n.data()
 	if n.Syncer, err = cfg.Components.Syncer(contract.SyncDeps{Storage: n.Storage, Router: n.WS, Clock: cfg.Clock, Leases: n.Leases,
@@ -346,17 +353,36 @@ func New(cfg Config) (*Node, error) {
 	if n.Agent, err = cfg.Components.AgentSync(n.agentDeps(n.Adapter, cfg.StateDir)); err != nil {
 		return nil, wrap("agent state sync", err)
 	}
-	n.Engine = engine.New(engine.Deps{Role: cfg.Role, Version: cfg.Version, DeviceID: n.DeviceID, Router: n.WS, Leases: n.Leases,
+	var jobs func() []contract.JobRef
+	if cfg.Jobs != nil {
+		jobs = cfg.Jobs.List
+	}
+	setOnline := func(on bool) {
+		if !on {
+			cfg.Jobs.Said()
+		}
+		n.WS.SetOnline(on)
+	}
+	n.Engine = engine.New(engine.Deps{Role: cfg.Role, BackgroundOnly: cfg.BackgroundOnly, Version: cfg.Version, DeviceID: n.DeviceID, Router: n.WS, Leases: n.Leases,
 		Events: n.Events, Syncer: n.Syncer, Agent: n.Agent, Adapter: withMoreTrust(n.Adapter, cfg.MoreTrust), Clock: cfg.Clock, Logger: cfg.Logger.With("component", "engine"),
 		StateDir: cfg.StateDir, Spaces: cfg.Spaces, SpawnOptions: n.spawnOptions, Prepare: cfg.Prepare, Values: cfg.Values, Ready: cfg.Ready, SpaceCheck: cfg.SpaceCheck,
 		RemoteModes: cfg.RemoteModes, Covers: n.covers, YesUnknown: n.yesUnknown,
-		Settings: n.Settings, SetOnline: n.WS.SetOnline, Storage: n.Storage, HolderOf: n.holderOf, TerminalTurn: n.terminalTurn, Offset: n.Offset,
+		Settings: n.Settings, SetOnline: setOnline, Storage: n.Storage, HolderOf: n.holderOf, TerminalTurn: n.terminalTurn, Offset: n.Offset,
 		Sessions: n.API.ListSessions, Session: n.API.Session, OwnerIdle: cfg.OwnerIdle, Warnings: n.warnings, AgentWarnings: cfg.AgentWarnings, AgentStates: n.agentStates, Timing: cfg.Timing,
-		RedactText: n.redactText, Handovers: n.handovers(), BigFiles: bigFiles, MovingBig: n.movingBig, Hints: cfg.Hints, Power: cfg.Power, Powers: cfg.Powers, Restore: cfg.Restore, GPU: cfg.GPU, Ports: cfg.Ports, Hardware: n.hardware.Load, DiskFree: func() *int64 { return hardware.FreeDisk(n.diskFolder()) }})
+		RedactText: n.redactText, Handovers: n.handovers(), BigFiles: bigFiles, MovingBig: n.movingBig, Hints: cfg.Hints, Power: cfg.Power, Powers: cfg.Powers, Restore: cfg.Restore, GPU: cfg.GPU, Jobs: jobs, Ports: cfg.Ports, Hardware: n.hardware.Load, DiskFree: func() *int64 { return hardware.FreeDisk(n.diskFolder()) }})
 	n.handleData()
+	if h := cfg.Jobs; h != nil {
+		n.WS.Handle(contract.TypeJobRead, h.Take)
+		n.WS.Handle(contract.TypeJobStop, h.Take)
+	}
 	n.WS.Handle(contract.TypeSettingsChanged, n.onSettingsChanged)
-	n.WS.Handle(contract.TypeAgentSignIn, n.onAgentSignIn)
-	n.WS.Handle(contract.TypeAgentSignInCancel, n.onAgentSignInCancel)
+	if cfg.BackgroundOnly {
+		n.WS.Handle(contract.TypeAgentSignIn, engine.RefuseOrder)
+		n.WS.Handle(contract.TypeAgentSignInCancel, engine.RefuseOrder)
+	} else {
+		n.WS.Handle(contract.TypeAgentSignIn, n.onAgentSignIn)
+		n.WS.Handle(contract.TypeAgentSignInCancel, n.onAgentSignInCancel)
+	}
 	if changed := cfg.OnValuesChanged; changed != nil {
 		n.WS.Handle(contract.TypeValuesChanged, func(context.Context, contract.Message) (any, error) {
 			changed()
@@ -378,10 +404,11 @@ func New(cfg Config) (*Node, error) {
 		}
 	})
 	if cfg.Components.Hooks != nil {
+		ahead, _ := n.Agent.(contract.StoredAhead)
 		if n.Hooks, err = cfg.Components.Hooks(HookDeps{Adapter: n.Adapter, Leases: n.Engine, Oracle: n.Leases, Events: n.Events,
 			Permissions: n.Engine, Router: n.WS, Registration: n.registration, Profile: n.Profile, DeviceName: n.DeviceName,
 			Wrapped: n.Engine.Wrappers().IsChild, Returning: n.Engine.Wrappers().Returning, Waiting: n.Engine.Wrappers().Waiting,
-			Closed: n.Engine.TerminalExited, OnAuthFailed: n.onTUIAuthFailed, OnReply: n.Engine.AuthWorked, Clock: cfg.Clock}); err != nil {
+			Closed: n.Engine.TerminalExited, OnAuthFailed: n.onTUIAuthFailed, OnReply: n.Engine.AuthWorked, Ahead: ahead, Clock: cfg.Clock}); err != nil {
 			return nil, wrap("hook handler", err)
 		}
 	}

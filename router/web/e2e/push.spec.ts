@@ -7,6 +7,8 @@ import { S_LAPTOP, S_LONG, S_MAIN } from "./mock/ids.ts";
 import { chat, workingLine } from "./shell-cases.ts";
 import { keyboardReachesAll, LAPTOP, noSidewaysScroll, PHONE, readable, shot, SHOTS_DIR, type Size } from "./look.ts";
 
+test.use({ ourSessions: true });
+
 // Notifications (push.md §4, §8) in the two phone browsers. Chromium has the Push API: the tests give the permission and
 // stand in for its push service, and hand a push to the service worker as that service would. WebKit here is a tab on an
 // iPhone, as it is there: without the Push API, so with the Home Screen step.

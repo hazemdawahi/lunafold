@@ -1,0 +1,78 @@
+{
+  "v": 1,
+  "type": "device.status",
+  "ts": 1797431405000,
+  "status": {
+    "sync": {
+      "state": "idle",
+      "namespaces": [],
+      "guards": []
+    },
+    "agents": [],
+    "diskFreeBytes": 120000000000,
+    "uptimeS": 86400,
+    "jobs": [
+      {
+        "jobId": "job_01m9zkt2v4c8w6n1x5r9d3f7hb",
+        "spaceId": "spc_01m4ct3ve8hmpcbsmmqz5y9jyz",
+        "cwd": "search-model",
+        "startedAt": 1797431300000,
+        "endedAt": null,
+        "name": "pytest",
+        "waits": "data",
+        "from": {
+          "deviceId": "dev_01m2h6rpe8nq3q1hhw4qwhkr9d"
+        }
+      },
+      {
+        "jobId": "job_01m9zkryy0ys2p98t5whwhykhk",
+        "spaceId": "spc_01m4ct3ve8hmpcbsmmqz5y9jyz",
+        "cwd": "search-model",
+        "startedAt": 1797431000000,
+        "endedAt": null,
+        "name": "python train.py",
+        "done": 12,
+        "total": 40,
+        "from": {
+          "deviceId": "dev_01m2h6rpe8nq3q1hhw4qwhkr9d",
+          "agent": "claude-code"
+        }
+      },
+      {
+        "jobId": "job_01m9z998r0ffa39t9h8rma8j9r",
+        "spaceId": "spc_01m4ct3ve8hmpcbsmmqz5y9jyz",
+        "cwd": "search-model",
+        "startedAt": 1797420000000,
+        "endedAt": 1797431340000,
+        "failed": true,
+        "name": "pytest",
+        "done": 500,
+        "total": 500,
+        "tests": true,
+        "from": {
+          "deviceId": "dev_01m2h6rpe8nq3q1hhw4qwhkr9d",
+          "agent": "claude-code"
+        },
+        "endSeq": 4182
+      },
+      {
+        "jobId": "job_01m9zkv8q2m4k6t8b0d2f4h6ja",
+        "spaceId": "spc_01m4ct3ve8hmpcbsmmqz5y9jyz",
+        "cwd": "demo",
+        "startedAt": 1797431100000,
+        "endedAt": 1797431200000,
+        "failed": true,
+        "name": "npm test",
+        "notStarted": "setup",
+        "notes": [
+          "sleeps",
+          "packages"
+        ],
+        "from": {
+          "deviceId": "dev_01m2h6rpe8nq3q1hhw4qwhkr9d"
+        }
+      }
+    ],
+    "warnings": []
+  }
+}

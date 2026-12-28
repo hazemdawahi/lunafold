@@ -46,7 +46,10 @@ export interface Bottom {
 export const lineEnd = (stream: NodeJS.WriteStream): string => (stream.isTTY ? "\r\n" : "\n");
 export const linesTo = (stream: NodeJS.WriteStream, lines: string[]): string => lines.map((line) => line + lineEnd(stream)).join("");
 
-/** The line of a wait in one row. In a small window its last sentences are left out, then its words are cut. */
+/**
+ * The line of a wait in one row. In a small window its last sentences are left out, but one that no-break spaces hold
+ * together goes last of all: it names a key. Then a size at its end goes, then its words are cut.
+ */
 export function waitLine(look: Look, words: string, ms: number): string {
   const s = Math.floor(ms / 1000);
   const time = ms < TOLD_MS ? "" : ` (${s < 60 ? "" : `${Math.floor(s / 60)} min `}${s % 60} s)`;
@@ -54,8 +57,9 @@ export function waitLine(look: Look, words: string, ms: number): string {
   const timed = (line: string) => line.replace(/(?=\.(?: |$))|$/, time);
   const fits = (line: string) => widthOf(timed(line)) <= look.columns() - 5;
   const sentences = plain(words).replaceAll("\n", " ").split(/(?<=[.?!]) /);
-  while (sentences.length > 1 && !fits(sentences.join(" "))) sentences.pop();
-  const line = [...sentences.join(" ")];
+  while (sentences.length > 1 && !fits(sentences.join(" "))) sentences.splice(sentences.findLastIndex((sentence) => !sentence.includes("\u00a0")), 1);
+  const all = sentences.join(" ");
+  const line = [...(fits(all) ? all : all.replace(/ \([^()]*\)(?=\.?$)/, ""))];
   while (line.length > 0 && !fits(line.join(""))) line.pop();
   const frames = look.unicode ? FRAMES : ASCII_FRAMES;
   const frame = frames[Math.floor(ms / FRAME_MS) % frames.length] ?? "";

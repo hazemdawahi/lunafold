@@ -80,6 +80,8 @@ interface Space {
   /** The number of the last row of its log, and of the last one that its pages have. */
   last: number;
   paged: number;
+  /** The highest version of a record that is forgotten: a path without a record begins above it, so no path gets a number twice. */
+  forgot: number;
 }
 
 interface Held {
@@ -121,7 +123,7 @@ export class DataRecords {
   private depth = 0;
 
   constructor(
-    private readonly host: Pick<DataHost, "db" | "now" | "devices" | "projects" | "removed" | "ordinaryFiles" | "ordinaryDeletes" | "entryVersion" | "checkReserve">,
+    private readonly host: Pick<DataHost, "db" | "now" | "devices" | "projects" | "removed" | "ordinaryFiles" | "ordinaryDeletes" | "entryAt" | "checkReserve">,
     private readonly limits: () => LossLimits = () => DEFAULTS,
     /** No other device that has the file or wants it has a straight path to this one. */
     private readonly alone: (deviceId: DeviceId, rec: DataRecord) => boolean = () => false,
@@ -133,7 +135,7 @@ export class DataRecords {
     let space = this.loaded.get(spaceId);
     if (space !== undefined) return space;
     const { db } = this.host;
-    space = { recs: new Map(), last: 0, paged: 0 };
+    space = { recs: new Map(), last: 0, paged: 0, forgot: db.one<{ version: number }>("SELECT version FROM data_forgot WHERE space = ?", spaceId)?.version ?? 0 };
     const take = (data: string): void => {
       for (const rec of JSON.parse(data) as DataRecord[]) space!.recs.set(rec.set.path, rec);
     };
@@ -183,8 +185,8 @@ export class DataRecords {
    * deleted now. No feed says so, since the entry is as it was.
    */
   private leftover(deviceId: DeviceId, rec: DataRecord): boolean {
-    const { spaceId, path, home, deletedAt } = rec.set;
-    return this.isMarked(rec) && home !== deviceId && deletedAt! > this.host.now() - DEFAULTS.historyRetentionDays * DAY_MS && this.host.entryVersion(spaceId, path) !== null;
+    const { home, deletedAt } = rec.set;
+    return home !== deviceId && deletedAt! > this.host.now() - DEFAULTS.historyRetentionDays * DAY_MS && this.hasMarked(rec);
   }
 
   /** The transaction around all this failed: the tables are as before it, and so is what is read from them again. */
@@ -269,7 +271,8 @@ export class DataRecords {
   }
 
   /** Lets go of deleted data sets that no device has a copy of, the oldest ones (§4.1). */
-  private forgetDeleted(spaceId: SpaceId, { recs }: Space): void {
+  private forgetDeleted(spaceId: SpaceId, space: Space): void {
+    const { recs, forgot } = space;
     const there = this.there(spaceId);
     const waits = new Set<RelPath>(); // a copy that has not followed a move is found by its old path
     const deleted: DataRecord[] = [];
@@ -284,12 +287,15 @@ export class DataRecords {
     }
     const since = this.host.now() - DEFAULTS.historyRetentionDays * DAY_MS;
     deleted.sort((a, b) => b.set.deletedAt! - a.set.deletedAt!);
-    for (const [i, { set }] of deleted.entries()) {
-      if ((i < DEFAULTS.dataDeletedMax && set.deletedAt! >= since) || waits.has(set.path)) continue;
+    for (const [i, rec] of deleted.entries()) {
+      const { path, version, deletedAt } = rec.set;
+      if ((i < DEFAULTS.dataDeletedMax && deletedAt! >= since) || waits.has(path)) continue;
       // Without the record the entry would count again, and bring back what was deleted.
-      if (set.entry === undefined && this.host.entryVersion(spaceId, set.path) !== null) continue;
-      recs.delete(set.path);
+      if (this.hasMarked(rec)) continue;
+      recs.delete(path);
+      space.forgot = Math.max(space.forgot, version);
     }
+    if (space.forgot > forgot) this.host.db.run("INSERT INTO data_forgot (space, version) VALUES (?, ?) ON CONFLICT (space) DO UPDATE SET version = excluded.version", spaceId, space.forgot);
   }
 
   private setCopy(rec: DataRecord, deviceId: DeviceId, copy: Copy | undefined): void {
@@ -370,7 +376,7 @@ export class DataRecords {
     const current = live && c.base === rec.set.version;
     if (c.op === "move") {
       const to = this.get(c.spaceId, c.path);
-      const free = (to === null || to.set.deletedAt !== undefined) && (this.isMarked(to) || this.host.entryVersion(c.spaceId, c.path) === null);
+      const free = (to === null || to.set.deletedAt !== undefined) && this.ordinary(c.spaceId, c.path) === null;
       if (current && free && (me.laptop || rec.set.origin === deviceId)) return this.move(me, rec, to, c.path, at);
       this.leave(me, rec, c.base, true, at);
       return this.put(me, { ...c, op: "put", base: 0 }, at);
@@ -389,7 +395,7 @@ export class DataRecords {
 
   private put(me: DataDevice, c: Extract<DataChange, { op: "put" }>, at: TimestampMs): DataAnswer {
     const { deviceId } = me;
-    const { spaceId, path, kind, manifestId, size, files, base } = c;
+    const { spaceId, path, kind, manifestId, size, files, base, ageMs = 0 } = c;
     this.leaveMoved(me, spaceId, path, false);
     const now = this.get(spaceId, path);
     const had = now?.held[deviceId];
@@ -397,10 +403,13 @@ export class DataRecords {
     // One that did not follow a move says another file at the new path.
     const rec = now !== null && had?.from !== undefined && !follows ? this.stayBehind(now, deviceId, at) : now;
     const live = rec !== null && rec.set.deletedAt === undefined;
-    const version = rec?.set.version ?? 0;
+    const version = rec?.set.version ?? this.space(spaceId).forgot;
+    // The router gave this number, and its storage went back since: what the device has is newer (§4.4).
+    const back = base > version;
+    if (back && base > DEFAULTS.dataVersionMax) throw invalid("base", "number");
     // What the index has of this path (§4.5). Nobody asks for the bytes that a device would give up for them (§4.4).
-    const entry = kind === "file" ? this.host.entryVersion(spaceId, path) : null;
-    const known = c.entry?.version ?? 0;
+    // A version that came after the end came after its entry too, and without a record nothing says that the entry is newer.
+    const known = Math.max(c.entry?.version ?? 0, back ? (rec?.set.entry ?? Infinity) : 0);
     if (!(live && rec.set.manifestId === manifestId)) {
       if (rec !== null && base === 0 && c.entry?.same && known <= (rec.from?.entry ?? 0) && !rec.alone && !(live && this.lost(rec))) {
         if (live) this.wants(rec, now, deviceId, at);
@@ -408,13 +417,15 @@ export class DataRecords {
       }
       const first = rec?.from;
       if (live && base === 0 && first && Math.abs(first.v) === version && (known > first.entry || (known === first.entry && first.v > 0))) return this.put(me, { ...c, base: version }, at);
-      if (!live && rec?.set.entry !== undefined && known < rec.set.entry && (entry !== null || c.entry?.same)) return { set: rec.set, error: { code: "conflict", message: "it is an ordinary file by now" } };
-      // Nobody applies a marked entry: on top of a deleted record the file is the next version.
-      if (!live && base === 0 && known < (entry ?? 0) && !this.isMarked(rec)) return { error: { code: "invalid_state", message: "the index has a newer version of this file: take that first" } };
+      const newer = !live && kind === "file" && known < (this.ordinary(spaceId, path) ?? 0);
+      const end = rec?.set.entry;
+      if (end !== undefined && (known < end ? newer || c.entry?.same : newer && base > 0)) {
+        const set = { ...rec!.set, version: Math.max(version, base) }; // no version of the big file is newer than its end
+        if (back) this.save({ ...rec!, set });
+        return { set, error: { code: "conflict", message: "it is an ordinary file by now" } };
+      }
+      if (newer) return { error: { code: "invalid_state", message: "the index has a newer version of this file: take that first" } };
     }
-    // The router gave this number, and its storage went back since: what the device has is newer (§4.4).
-    const back = base > version;
-    if (back && base > DEFAULTS.dataVersionMax) throw invalid("base", "number");
     const again = this.rounds.get(`${deviceId} ${spaceId}`)?.unknown.get(path);
     const kept = back && again?.version === base && again.manifestId === manifestId;
     if (live && rec.set.manifestId === manifestId && !back) {
@@ -434,7 +445,8 @@ export class DataRecords {
       ...(live && !ours ? rec.set : { spaceId, path, origin: deviceId, home: deviceId, changedAt: at, goneIn: 1, ...(c.conflictOf && { conflictOf: c.conflictOf }) }),
       ...{ kind, manifestId, size, files, version: kept ? base - 1 : Math.max(version, base) },
     };
-    const set = this.next(me, before, at);
+    // What a device finds in its first look can be from last week, and is no result of a command that began since (data-moves.md §3.2).
+    const set = { ...this.next(me, before, at), changedAt: Math.max(live ? rec.set.changedAt : 0, at - ageMs) };
     const held: DataRecord["held"] = {};
     for (const [d, copy] of Object.entries(rec?.held ?? {})) {
       if (!copy.gone) held[d] = beside(copy, rec!.set.manifestId, manifestId);
@@ -442,7 +454,8 @@ export class DataRecords {
     }
     held[deviceId] = { v: set.version, at };
     // Of two edits of one entry at the same time, the second one is a conflict (§4.5).
-    const from = live ? rec.from : entry === null ? undefined : { entry, v: c.entry?.same ? set.version : -set.version };
+    const entry = kind === "file" ? this.host.entryAt(spaceId, path)?.version : undefined;
+    const from = live ? rec.from : entry && { entry, v: c.entry?.same ? set.version : -set.version };
     this.save({ set, held, born: live ? rec.born : at, ...(c.changedAt !== undefined && { made: Math.min(c.changedAt, at) }), ...(from && { from }), ...(rec?.to && { to: rec.to }) });
     return { set };
   }
@@ -469,7 +482,7 @@ export class DataRecords {
   /** A new version at the new path. The others have its bytes at the old one. `me` null: the page or a drive moved it, and `entry` went along. */
   private move(me: DataDevice | null, rec: DataRecord, there: DataRecord | null, path: RelPath, at: TimestampMs, entry: number | null = null): DataAnswer {
     const { conflictOf: _, ...old } = rec.set; // with a name of its own it is a file like any other (§4.4)
-    const set = this.next(me, { ...old, path, version: Math.max(old.version, there?.set.version ?? 0) }, at);
+    const set = this.next(me, { ...old, path, version: Math.max(old.version, there?.set.version ?? this.space(old.spaceId).forgot) }, at);
     const held: DataRecord["held"] = {};
     for (const [d, copy] of Object.entries(there?.held ?? {})) if (!copy.gone) held[d] = beside(copy, there!.set.manifestId, set.manifestId);
     for (const [d, copy] of Object.entries(rec.held)) {
@@ -517,6 +530,25 @@ export class DataRecords {
       if (rec !== null && copy?.from === path) return this.leave(me, rec, copy.m === undefined ? rec.set.version : copy.v, deleted, this.host.now());
       next.push(...(rec?.to ?? []));
     }
+  }
+
+  /**
+   * What a server deleted itself comes to it again, as far as it is `wanted` and another device has it: a new start needs it
+   * (§8.1). Gives what takes this back; null: there is nothing of the kind.
+   */
+  comeAgain(deviceId: DeviceId, spaceId: SpaceId, wanted: (set: DataSet) => boolean): (() => void) | null {
+    const marks = [...this.all(spaceId)].filter((rec) => rec.set.deletedAt === undefined && rec.held[deviceId]?.gone && wanted(rec.set) && !this.lost(rec));
+    if (marks.length === 0) return null;
+    this.tx(() => {
+      for (const rec of marks) this.setCopy(rec, deviceId, undefined);
+    });
+    return () =>
+      this.tx(() => {
+        for (const { set, held } of marks) {
+          const rec = this.get(spaceId, set.path);
+          if (rec !== null && rec.held[deviceId] === undefined) this.setCopy(rec, deviceId, held[deviceId]);
+        }
+      });
   }
 
   /** A copy that waited to follow a move counts at its old path again, since another one is at the new path. */
@@ -795,8 +827,24 @@ export class DataRecords {
     return rec !== null && rec.set.kind === "file" && rec.set.entry === undefined;
   }
 
+  /** There is one. A link or a folder is never marked. */
+  private hasMarked(rec: DataRecord): boolean {
+    return this.isMarked(rec) && this.host.entryAt(rec.set.spaceId, rec.set.path)?.kind === "file";
+  }
+
+  /** The version of the index entry at a path, a file, a folder or a link; null: there is none, or a marked one, which no device applies. */
+  private ordinary(spaceId: SpaceId, path: RelPath): number | null {
+    const rec = this.get(spaceId, path);
+    return rec !== null && this.hasMarked(rec) ? null : (this.host.entryAt(spaceId, path)?.version ?? null);
+  }
+
   marked(spaceId: SpaceId, paths: readonly RelPath[]): Set<RelPath> {
     return new Set(paths.filter((p) => this.isMarked(this.get(spaceId, p))));
+  }
+
+  endOf(spaceId: SpaceId, path: RelPath): { version: number; entry: number } | null {
+    const set = this.get(spaceId, path)?.set;
+    return set?.kind === "file" && set.deletedAt !== undefined && set.entry !== undefined ? { version: set.version, entry: set.entry } : null;
   }
 
   /** `by`: null is a page or WebDAV, which may write no big file. */
@@ -809,7 +857,8 @@ export class DataRecords {
     const paths = puts.flatMap(({ path, fromData }) => {
       const rec = this.get(spaceId, path);
       if (big(path)) return by === null || fromData !== rec!.set.version ? [path] : [];
-      if (fromData !== undefined && this.isMarked(rec)) return [path]; // it was deleted since the device had that version
+      // It was deleted since the device had that version, as a big file or as the ordinary one that it became.
+      if (fromData !== undefined && rec?.set.kind === "file" && this.ordinary(spaceId, path) === null) return [path];
       for (let end = path.indexOf("/"); end >= 0; end = path.indexOf("/", end + 1)) if (big(path.slice(0, end))) return [path];
       return [];
     });
@@ -820,9 +869,10 @@ export class DataRecords {
     for (const t of tree) {
       const from = t.op === "delete" ? t.path : t.from;
       if (!above.has(from) && !(t.op !== "delete" && above.has(t.to))) continue;
-      for (const { set } of live) {
-        const taken = t.op !== "delete" && isIn(set.path, t.to);
-        if (taken || (t.op !== "move" && isIn(set.path, from) && set.kind === "file" && this.host.entryVersion(spaceId, set.path) !== null)) paths.push(set.path);
+      for (const rec of live) {
+        const { path } = rec.set;
+        const taken = t.op !== "delete" && isIn(path, t.to);
+        if (taken || (t.op !== "move" && isIn(path, from) && this.hasMarked(rec))) paths.push(path);
       }
     }
     return paths;
@@ -844,7 +894,7 @@ export class DataRecords {
         const { set, held } = rec;
         if (set.deletedAt === undefined && (me === null || fromData !== set.version)) continue;
         // A device that does not know big files writes on top of the entry that it has. Its version comes when its program is new.
-        if (by !== null && me === null && this.host.entryVersion(spaceId, path) !== null) continue;
+        if (by !== null && me === null && this.hasMarked(rec)) continue;
         const at = this.host.now();
         const ended: DataSet = { ...this.next(me, set, at), deletedAt: at, entry };
         this.save({ set: ended, held: {}, born: rec.born, ...(rec.to && { to: rec.to }) });
@@ -864,12 +914,12 @@ export class DataRecords {
     for (const rec of [...this.all(spaceId)]) {
       const { set } = rec;
       const live = set.deletedAt === undefined;
-      if (!isIn(set.path, from) || (live ? op === "copy" : !this.isMarked(rec) || this.host.entryVersion(spaceId, set.path) === null)) continue;
+      if (!isIn(set.path, from) || (live ? op === "copy" : !this.hasMarked(rec))) continue;
       const path = to + set.path.slice(from.length);
       const there = this.get(spaceId, path);
       const entry = entries.get(path) ?? null;
       if (live) this.move(null, rec, there, path, at, entry);
-      else this.save({ set: { ...this.next(null, { ...set, path, version: Math.max(set.version, there?.set.version ?? 0) }, at), deletedAt: at }, held: {}, born: at, ...(entry !== null && { from: { entry, v: 0 } }), ...(there?.to && { to: there.to }) });
+      else this.save({ set: { ...this.next(null, { ...set, path, version: Math.max(set.version, there?.set.version ?? this.space(spaceId).forgot) }, at), deletedAt: at }, held: {}, born: at, ...(entry !== null && { from: { entry, v: 0 } }), ...(there?.to && { to: there.to }) });
       out.push(path);
     }
     return out;
@@ -911,7 +961,7 @@ export class DataRecords {
     this.tx(() => {
       const at = this.host.now();
       for (const rec of recs) {
-        const entry = rec.set.kind === "file" ? this.host.entryVersion(spaceId, rec.set.path) : null;
+        const entry = rec.set.kind === "file" ? (this.host.entryAt(spaceId, rec.set.path)?.version ?? null) : null;
         const set: DataSet = { ...this.next(null, rec.set, at), deletedAt: at, ...(entry !== null && { entry }) };
         const waits = Object.fromEntries(Object.entries(rec.held).filter(([, c]) => c.v === 0));
         this.save({ set, held: entry === null ? waits : {}, born: rec.born, ...(rec.to && { to: rec.to }) });
@@ -931,7 +981,7 @@ export class DataRecords {
   forgetSpace(spaceId: SpaceId): void {
     const { db } = this.host;
     db.tx(() => {
-      for (const table of ["data_page", "data_log", "data_held", "data_lost"]) db.run(`DELETE FROM ${table} WHERE space = ?`, spaceId);
+      for (const table of ["data_page", "data_log", "data_held", "data_lost", "data_forgot"]) db.run(`DELETE FROM ${table} WHERE space = ?`, spaceId);
     });
     this.loaded.delete(spaceId);
   }

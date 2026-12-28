@@ -132,6 +132,7 @@ var registry = map[string]func() any{
 	"config/WrapperStopEvent":         ctor[WrapperStopEvent](),
 	"config/FlushRequest":             ctor[FlushRequest](),
 	"config/FlushResponse":            ctor[FlushResponse](),
+	"config/AppliedResponse":          ctor[AppliedResponse](),
 	"config/SpaceScopeRequest":        ctor[SpaceScopeRequest](),
 	"config/SyncPauseRequest":         ctor[SyncPauseRequest](),
 	"config/GuardRejectRequest":       ctor[GuardRejectRequest](),

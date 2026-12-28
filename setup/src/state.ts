@@ -37,6 +37,12 @@ export interface SetupState {
     addressName?: string;
   };
   bucket?: { name: string; privateCheckedAt?: number };
+  /**
+   * The first uploads that this computer began and never heard to end: each can have left its name in that account, with
+   * nothing in it (config.md §7). They outlive the record of the hub below. `typed`: `--worker-name` gave the name, so
+   * somebody else can have it by now.
+   */
+  begun?: { name: string; accountId: string; typed?: true }[];
   router?: {
     workerName: string;
     host: string;
@@ -112,8 +118,8 @@ export interface SetupState {
   joined?: { plan: Plan; place: string | null };
   /** init --no-modify-path ran: later runs leave the shell profile alone too and print the PATH line (D-126). */
   noModifyPath?: true;
-  /** The last lines of the first setup are still to come: a run was cut after the phone. `here`: the passkey is this computer's. */
-  lastLines?: { here: boolean };
+  /** The last lines of the first setup are still to come: a run was cut after the dashboard. */
+  lastLines?: true;
   /** Completion times of the post-bootstrap steps. */
   done: {
     keychain?: number;
@@ -131,10 +137,21 @@ export const emptyState = (): SetupState => ({ version: 1, done: {} });
 export const hasHub = ({ bootstrap, router }: SetupState): boolean =>
   bootstrap !== undefined || (router?.deployedAt !== undefined && router.recovering !== true);
 
+/** This computer began the upload of a hub under this name there, so what has it with nothing in it is its own. */
+export const begunHere = ({ begun }: SetupState, accountId: string, name: string): boolean =>
+  begun?.some((b) => b.accountId === accountId && b.name === name) === true;
+
+/** That hub is whole: nothing of a cut upload is there any more. */
+export function uploadEnded(state: SetupState, accountId: string, name: string): void {
+  const left = state.begun?.filter((b) => b.accountId !== accountId || b.name !== name) ?? [];
+  if (left.length > 0) state.begun = left;
+  else delete state.begun;
+}
+
 /**
- * This computer was set up to its end: a run of today only looks after it. One that was cut between the phone and the
+ * This computer was set up to its end: a run of today only looks after it. One that was cut between the dashboard and the
  * program, or that `uninstall` left with its hub, is not: its next run ends as a first one does. One that joined waited for
- * no phone of its own, only for its key.
+ * no passkey of its own, only for its key.
  */
 export const isSetUp = ({ bootstrap, done, joined }: SetupState): boolean =>
   bootstrap !== undefined && (joined === undefined ? done.passkey : done.keychain) !== undefined && done.launchd !== undefined;

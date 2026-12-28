@@ -11,21 +11,24 @@
   ✓ Signed in: Sam's Account.
   ✓ Your hub: https://lunafold-5cjqx4.you.workers.dev
 
-  ◑ 2 of 2  Your phone
-    Scan this with your camera, then use your face, fingerprint or
-    screen lock.
+  ◑ 2 of 2  Your dashboard
+    It opens in your browser now. Confirm there with your
+    fingerprint, face, screen lock or security key.
+    That link ran out. Here is a new one.
+    Open this link on any device. Then confirm with your
+    fingerprint, face or screen lock.
+    https://lunafold-5cjqx4.you.workers.dev/setup#code=<code>
+    Or scan this with your phone:
   [the code to scan]
-    That code ran out. Here is a new one.
-    Scan this with your camera, then use your face, fingerprint or
-    screen lock.
-  [the code to scan]
-    That code ran out. Here is a new one.
-    Scan this with your camera, then use your face, fingerprint or
-    screen lock.
+    That link ran out. Here is a new one.
+    Open this link on any device. Then confirm with your
+    fingerprint, face or screen lock.
+    https://lunafold-5cjqx4.you.workers.dev/setup#code=<code>
+    Or scan this with your phone:
   [the code to scan]
 
-  ○ ◔ ◑ ◕  Almost full: nobody scanned the code.
-  Run the same command again with your phone at hand.
+  ○ ◔ ◑ ◕  Almost full: nobody confirmed in the browser.
+  Run the same command again. It goes on from here.
   What exists now: Lunafold's program and settings in ~/.lunafold,
   this computer's key in the Keychain, hooks for Claude Code, and
   in your Cloudflare account the storage lunafold-07elsz and your

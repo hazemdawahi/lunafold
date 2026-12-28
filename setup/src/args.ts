@@ -44,13 +44,15 @@ export interface Options {
   purge: boolean;
 }
 
-/** What this version has, and the flags that a person may need; the others work for whoever knows them. */
-export const USAGE = `Usage:
+/**
+ * What this version has, and the flags that a person may need; the others work for whoever knows them. `sessions`: with
+ * sessions of our own (config.md §3).
+ */
+export const usage = (sessions: boolean): string => `Usage:
   npx lunafold [init] [options]      set up this computer (safe to run again)
 ${HAS.join ? "  npx lunafold join <workspace>      add this computer to a workspace\n" : ""}${HAS.add ? "  npx lunafold add <user@server>     add a server\n" : ""}  npx lunafold --recover             take your hub back; connect devices again
   npx lunafold init --new            make a second hub, separate from the first
-  npx lunafold init --adapter        install or repair only Claude's part here
-  npx lunafold uninstall [--purge]   remove Lunafold from this computer
+${sessions ? "  npx lunafold init --adapter        install or repair only Claude's part here\n" : ""}  npx lunafold uninstall [--purge]   remove Lunafold from this computer
 
 Options:
   --folder <path>        the folder to link (default: setup finds it)
@@ -87,7 +89,8 @@ const oneOf = <T extends string>(flag: string, value: string | undefined, allowe
   return value as T;
 };
 
-export function parseOptions(argv: readonly string[]): Options {
+/** `--adapter` is there only with `sessions` of our own. */
+export function parseOptions(argv: readonly string[], sessions = true): Options {
   let parsed;
   try {
     parsed = parseArgs({
@@ -126,6 +129,7 @@ export function parseOptions(argv: readonly string[]): Options {
     throw new SetupError("usage", (e as Error).message, "run `npx lunafold --help`.");
   }
   const v = parsed.values;
+  if (v.adapter && !sessions) throw new SetupError("usage", "Unknown option '--adapter'", "run `npx lunafold --help`.");
   const [command, ...rest] = parsed.positionals;
   if (rest.length > 0) throw new SetupError("usage", `Unexpected argument: ${rest[0]}`);
   let cmd: Options["command"];

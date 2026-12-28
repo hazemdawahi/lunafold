@@ -422,6 +422,7 @@ func TestPiecesWithSudoAtATerminal(t *testing.T) {
 	s.remove(t, "root")
 	s.write(t, "docker-denied", "", 0o644)
 	s.write(t, "sudo-mode", "password\n", 0o644)
+	s.env = []string{withSessions}
 	cmd := s.command(s.script, s.installArgs()...)
 	screen, code := onTerminal(t, cmd, signInQuestion, "\n")
 	if code != 0 || !strings.Contains(s.read("install/machine.env"), "LUNAFOLD_HOST_POWEROFF=yes\n") || strings.Contains(screen, "without root") {

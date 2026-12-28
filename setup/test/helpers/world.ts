@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { gzipSync } from "node:zlib";
 import { parseOptions } from "../../src/args.ts";
-import { type Ctx, exitWork, pathsFor } from "../../src/context.ts";
+import { type Ctx, exitWork, pathsFor, sessionsOn } from "../../src/context.ts";
 import { DEFAULTS, type FirstLook, type FolderSize } from "../../src/contract.ts";
 import type { ApiError } from "../../src/errors.ts";
 import { dryRunIo } from "../../src/io/dry-run.ts";
@@ -220,6 +220,9 @@ export class World {
   hooksInstalled = 0;
   hooksFailures = 0;
   hooksUninstalled = 0;
+  /** What `lunafold hooks install` and `uninstall` do with the agents' own settings: nothing, as the list ships. */
+  withTools = (): string[] => [];
+  withoutTools = (): string[] => [];
   loaded = new Set<string>();
   /** The program runs in the background, and the hub sees this computer online. */
   online: () => boolean = () => this.loaded.size > 0;
@@ -257,6 +260,8 @@ export class World {
   downloaded: string[] = [];
   downloadLimits: number[] = [];
   browserOpened: string[] = [];
+  /** The links that let in whoever has them: the dashboard's. */
+  dashboards: string[] = [];
   /**
    * The fake flyctl (installed when `flyctlAvailable`) and Homebrew: whether flyctl is signed in, answers of
    * `fly auth whoami` that come before that ("unknown": it failed for another reason than a missing login), what
@@ -317,6 +322,8 @@ export class World {
     this.publish("1.2.3");
     // How Claude signs in on the machine: Enter, the owner's Claude plan, on an own server; Fly takes a key.
     this.prompt.on(/^Sign in to Claude on /, "").on(/^Paste an Anthropic API key/, API_KEY).on(/^Fly organization token$/, FLY_TOKEN);
+    // The person confirms in this computer's browser, or with the phone where it has none.
+    this.router.onSetupCode = (d) => this.router.register(d, this.browserHere && this.browserWorks ? "MacBook Pro" : "iPhone", "Safari");
     this.router.laptopOnline = () => this.online();
     this.router.onMachineStop = () => {
       for (const app of this.fly.apps.values()) for (const m of app.machines) m.state = "stopped";
@@ -485,9 +492,11 @@ export class World {
             throw new Error("lunafold hooks install failed (exit 1).");
           }
           w.hooksInstalled++;
+          return w.withTools();
         },
         hooksUninstall: async () => {
           w.hooksUninstalled++;
+          return w.withoutTools();
         },
         machineStatus: async (bin) => (w.fs.files.get(bin) === undefined ? null : w.router.machineView()),
         atHome: async (_bin, ip, gateway) => w.atHome.has(`${ip} ${gateway}`),
@@ -621,7 +630,7 @@ export class World {
           return w.browserHere && w.browserWorks;
         },
         openSecret: async (u) => {
-          w.browserOpened.push(u);
+          (u.includes("/setup#code=") ? w.dashboards : w.browserOpened).push(u);
           return w.browserHere && w.browserWorks;
         },
       },
@@ -659,7 +668,7 @@ export class World {
   }
 
   async ctx(args: string[] = []): Promise<Ctx> {
-    const opts = parseOptions(["init", ...args]);
+    const opts = parseOptions(["init", ...args], sessionsOn({ io: { sys: this } }));
     const io = opts.dryRun ? dryRunIo(this.io()) : this.io();
     const paths = pathsFor(io.sys.home, io.sys.platform);
     return {

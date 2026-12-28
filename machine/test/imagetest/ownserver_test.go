@@ -29,7 +29,7 @@ const (
 	hintSSHFailed  = "Fix the problem shown above and re-run setup; it continues from here."
 	msgSSHConnect  = "Could not connect to %s over SSH (ssh exit 255)."
 	hintSSHConnect = "ssh's own message is above. Check that `ssh %s true` works from this Mac, then re-run setup."
-	msgRunThis     = "Run this on your Linux machine (it asks there how Claude signs in):"
+	msgRunThis     = "Run this on your Linux machine:"
 	msgPressEnter  = "Press Enter after the command has finished on the machine."
 	msgPastedToken = "serverbox still uses the Claude token you pasted. Sign in to Claude there now, with your plan? (Y/n)"
 	// deploy/install.sh
@@ -373,15 +373,16 @@ func TestOwnServer(t *testing.T) {
 		if agent["HOME"] != laptopHome {
 			t.Errorf("the agent's HOME is %q, want %s", agent["HOME"], laptopHome)
 		}
-		// Lunafold passed the terminal on and looked at nothing: the login is in Claude's own file and nowhere else, and the
-		// code the owner typed and the page Claude showed are nowhere.
-		w.wantTraces(t, mac, map[string][]string{fakeLogin: {"container " + login}, fakeCode: nil, "oauth/authorize": nil}, res)
+		// The agent goes after leaseIdleReleaseMs without a turn, so this comes before the long search below.
 		// Claude runs with user id 1000 there, which is also the id of this server's first user. He is not in the docker
 		// group and can still read what an agent's process holds, its login too: the head of compose.yaml says so.
 		if got := w.mustConsole(t, w.server, "ubuntu", "id -u; id -nG | grep -cw docker; pid=$(pgrep -nx fake-acp-agent); head -c 1 /proc/$pid/environ > /dev/null && echo environment; "+
 			"grep -q "+fakeLogin+" /proc/$pid/root"+login+" && echo login"); got != "1000\n0\nenvironment\nlogin" {
 			t.Errorf("what the server's user with id 1000 can read of an agent changed: %q; the head of compose.yaml and machine.md §6 say that he may read both", got)
 		}
+		// Lunafold passed the terminal on and looked at nothing: the login is in Claude's own file and nowhere else, and the
+		// code the owner typed and the page Claude showed are nowhere.
+		w.wantTraces(t, mac, map[string][]string{fakeLogin: {"container " + login}, fakeCode: nil, "oauth/authorize": nil}, res)
 
 		// The boxes' network has no way out: the machine reached the router and nothing else, and installed nothing.
 		for _, url := range []string{"https://registry.npmjs.org/", "http://1.1.1.1/"} {
@@ -578,8 +579,9 @@ echo "images=$(docker image ls --format '{{.Repository}}' | sort | paste -sd, -)
 
 		// A claude setup-token token at the question: install.sh says why it takes none, never shows it and asks again in
 		// place, so the line is pasted once. Then Enter, for the owner's Claude plan. machine.env, below, has no credential.
+		// Only with sessions of our own does install.sh ask (machine.md §6.1).
 		start := time.Now()
-		out := w.paste(t, "root@"+serverAlias, line, fmt.Sprintf(msgSignedIn, "this server"),
+		out := w.paste(t, "root@"+serverAlias, "export LUNAFOLD_SESSIONS=on; "+line, fmt.Sprintf(msgSignedIn, "this server"),
 			typed{msgSignIn, fakeOAuth + "\n"}, typed{msgNoToken, answerPlan}, typed{msgPasteCode, fakeCode + "\n"})
 		t.Logf("the line and Claude's sign-in took %s on the server's terminal", time.Since(start).Round(time.Millisecond))
 		if strings.Contains(out, fakeOAuth) {

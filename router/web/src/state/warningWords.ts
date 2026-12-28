@@ -1,9 +1,10 @@
 import { D, type JsonObject, type Warning, type WarningCode } from "../contract.ts";
-import { formatDateTime, formatTime, nextFreeDay, relativeTime } from "../lib/format.ts";
+import { formatDateTime, freeDayWords, relativeTime } from "../lib/format.ts";
 import { displayTokens } from "../render/tokens.ts";
 import { href } from "../ui/addresses.ts";
 import { agentName, FIRST_AGENT } from "./agents.ts";
 import { bucketRefuses } from "./hubRoom.ts";
+import { withSessions } from "./side.ts";
 import { diskFull, gitFolder, imageMismatch, spaceOf, str, type PlacedWarning, type SeenWarning } from "./warnings.ts";
 import { plural, refusedWords, signInWords } from "./words.ts";
 
@@ -45,6 +46,7 @@ const NOT_WRITTEN: Record<string, string> = {
   no_permission: "Lunafold may not write there",
   blob_missing: "its contents have not arrived",
   write_failed: "the disk refused it",
+  big_files_closed: "big files do not work there now",
 };
 
 /** Why a server does not write an environment file (values.md §6.2), and what helps. */
@@ -110,10 +112,16 @@ export const WARNING_WORDS: Record<WarningCode, Say> = {
     text: "It syncs with the file to your hub and every machine, and it stays in the file's versions. Change the password: what you erase can stay at Cloudflare for 30 more days.",
     links: secretLinks(s, true),
   }),
-  free_plan_quota: ({ d, ctx }) => ({
-    title: percent(d) === null ? "Cloudflare's free day is almost used up" : `${percent(d)}% of Cloudflare's free day is used`,
-    text: `The next one starts at ${formatTime(nextFreeDay(ctx.now))}. If this one is used up before that, your hub rests until then, and new work waits on your machines.`,
-  }),
+  free_plan_quota: ({ d, ctx }) => {
+    const used = percent(d);
+    const next = `The next one starts ${freeDayWords(null, ctx.now)}.`;
+    // From 100 on the hub has ended its own day (files-api.md §3.3).
+    if (used !== null && used >= 100) return { title: "Cloudflare's free day is used up", text: `${next} Until then your hub takes nothing new. Changes wait on your machines and go up by themselves.` };
+    return {
+      title: used === null ? "Cloudflare's free day is almost used up" : `${used}% of Cloudflare's free day is used`,
+      text: `${next} If this one is used up before that, your hub rests until then, and new work waits on your machines.`,
+    };
+  },
   multiple_credentials: ({ on, d }) => ({ title: `${agentName(agentIn(d))} has two sign-ins on ${on}`, text: "A subscription and an API key are both set. Lunafold uses the subscription. Take one of them away." }),
   lease_lost_edits: (s) => {
     const n = list(s.d.paths).length;
@@ -235,6 +243,20 @@ export const WARNING_WORDS: Record<WarningCode, Say> = {
   bic_blocked: () => ({ title: "Cloudflare blocks file apps", text: "Turn Browser Integrity Check off for your hub's address in the Cloudflare dashboard." }),
 };
 
+/** The same without sessions of our own: what a warning says must be true of files, jobs and an agent's own conversations. */
+const WORKSPACE_WORDS: Partial<Record<WarningCode, Say>> = {
+  lease_lost_edits: (s) => {
+    const n = list(s.d.paths).length;
+    return { ...WARNING_WORDS.lease_lost_edits(s), title: `${n > 0 ? plural(n, "file") : "Files"} changed on ${s.on} while the work went on somewhere else` };
+  },
+  hooks_disabled: (s) => ({ ...WARNING_WORDS.hooks_disabled(s), text: "Lunafold does not hear from it in the terminal here until they are on again." }),
+  machine_setup_slow: () => ({ title: "The server is still setting up", text: "It can be used all the same." }),
+  projects_too_many: () => ({ title: "Lunafold cannot list more projects", text: "New ones work all the same, as a part of the project around them." }),
+  session_large: () => ({ title: "A long conversation takes a while to sync" }),
+  conflict_branch: (s) => (str(s.d.sessionId) ? { title: "A conversation went on in two places at once", text: `What ${s.on} wrote is kept beside it.` } : WARNING_WORDS.conflict_branch(s)),
+  api_key_billing: ({ d }) => ({ title: `${agentName(agentIn(d))} uses an API key here`, text: "What it does is billed to that key, not to a subscription." }),
+};
+
 /**
  * What the details of `cleanup_failing` add to its message (files-api.md §3.2, D-336): the hub's reason, where the
  * message does not hold it already, and how long the cleanup has failed and when it tries again.
@@ -257,7 +279,8 @@ export function cleanupFacts(w: Warning, now: number): { reason: string | null; 
 
 /** The words of a placed warning. */
 export function warningWords(p: Pick<PlacedWarning, "warning" | "seen">): WarningWords {
-  const say = (WARNING_WORDS as Record<string, Say | undefined>)[p.warning.code];
+  const code = p.warning.code as WarningCode;
+  const say = (withSessions() ? undefined : WORKSPACE_WORDS[code]) ?? (WARNING_WORDS as Partial<Record<WarningCode, Say>>)[code];
   return say ? say(p.seen) : { title: p.warning.message.replace(/\.$/, "") || "Your hub has something to say that this page does not know yet" };
 }
 

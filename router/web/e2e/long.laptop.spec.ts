@@ -1,6 +1,8 @@
 import { expect, test } from "./fixtures.ts";
 import { anotherWidthKeepsTheLine, aReplyLeavesTheReaderAlone, aSlowProcessorKeepsUp, olderPagesKeepThePlace, onlyTheReplyIsDrawn, opensAtTheEnd } from "./long-cases.ts";
 
+test.use({ ourSessions: true });
+
 // A very long session at laptop size, 1440x900 (long-cases.ts).
 
 test("laptop: 5,000 records open at the end, with one page of them", async ({ page, mock }) => {

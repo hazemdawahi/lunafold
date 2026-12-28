@@ -15,17 +15,20 @@ import { part } from "../shell/part.tsx";
 import { Leaves, useGlide, useSlide } from "./motion.tsx";
 import { NeedsPanel, useWordsOf } from "./needs.tsx";
 import { MoonFrame } from "./MoonFrame.tsx";
-import { SkeletonAsk } from "./skeletons.tsx";
+import { SkeletonAsk, SkeletonJobs } from "./skeletons.tsx";
 import { MachineLines, ProjectTree, SkeletonTree } from "./Tree.tsx";
 
-// Home, "My workspace": the one panel that asks, then the projects with what goes on in each and what was done last,
-// then the machines. One column at every width, under the big line with the moon. Beside these it shows one card at a
-// time at most, and none before the first reply.
+// Home, "My workspace": the one panel that asks, then what runs on the machines (ui/jobs), then the projects with what goes
+// on in each and what was done last, then the machines. One column at every width, under the big line with the moon. Beside
+// these it shows one card at a time at most, and none before the first reply.
 
 /** Whoever has sessions never loads it. The page that makes the first passkey has it ready for Home (auth/SetupScreen.tsx). */
 export const FirstDay = part(() => import("./FirstDay.tsx"), (m) => m.FirstDay, () => null);
 const StorageCard = part(() => import("../shell/parts/storage.ts"), (m) => m.StorageCard, () => null);
 const PhoneCard = part(() => import("../shell/parts/notifications.ts"), (m) => m.PhoneCard, () => null);
+
+/** The commands that run on the owner's machines; whoever has none never loads it. */
+const JobList = part(() => import("../shell/parts/jobs.ts"), (m) => m.JobList, SkeletonJobs);
 
 /** So many cards, then the way to all of them. */
 const NEEDS_SHOWN = 3;
@@ -49,6 +52,8 @@ function Cards({ waiting, children }: { waiting: boolean; children: ReactNode })
 export function HomeScreen() {
   const sessions = useStore(app, (s) => s.sessions);
   const loaded = useStore(app, (s) => s.sessionsLoaded && s.status !== null);
+  // Until the hub has answered as many as last time, so that what stands under them is at its place from the start.
+  const jobs = useStore(app, (s) => s.status?.jobs?.length || s.lastJobs);
   const { needs, count, loading } = useNeeds();
   const machines = useMachines();
   const now = useNow();
@@ -60,7 +65,7 @@ export function HomeScreen() {
   const rest = useSlide<HTMLDivElement>();
   const { list } = useGlide<HTMLDivElement>();
   useWordsOf(loading ? [] : needs);
-  const firstDay = loaded && all.length === 0 && count === 0;
+  const firstDay = loaded && all.length === 0 && count === 0 && jobs === 0;
   useFirstSession(firstDay, loaded && Object.keys(sessions).length > 0);
 
   if (!loaded) {
@@ -98,6 +103,7 @@ export function HomeScreen() {
             <div ref={card} data-part="card" className="empty:hidden *:not-first:hidden">
               {asksForRoom ? <StorageCard /> : offers && all.some((s) => s.state === "idle") ? <PhoneCard /> : null}
             </div>
+            {jobs > 0 ? <JobList count={jobs} /> : null}
             <ProjectTree machines={machines} />
             <MachineLines machines={machines} />
           </div>

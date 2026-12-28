@@ -4,11 +4,12 @@ import type { ValuesView } from "../../../../../contracts/ts/src/values.ts";
 import { isApiError } from "../../api/errors.ts";
 import { valuesApi } from "../../api/values.ts";
 import { escapeRemote, RemoteText } from "../../render/remoteText.tsx";
-import { toast } from "../../state/app.ts";
+import { app, toast } from "../../state/app.ts";
 import { machineOf, useMachines, type Machine } from "../../state/machines.ts";
 import { projectOf, useProjects } from "../../state/projects.ts";
+import { useStore } from "../../state/store.ts";
 import { canRead, countOfValues } from "../../state/trustCard.ts";
-import { takeBackText, valuesOn, valuesProjectName, type ServerValues } from "../../state/values.ts";
+import { startedIn, takeBackText, valuesAskedFor, valuesOn, valuesProjectName, type ServerValues } from "../../state/values.ts";
 import { ActionButton, Modal, ModalActions } from "../kit.tsx";
 import { QUIET_TEXT, Rows, WordButton } from "../shared/Rack.tsx";
 import { Section } from "../shared/Section.tsx";
@@ -33,13 +34,18 @@ export function useValuesView(m: Machine) {
 export function ValuesRow({ m, sessions, view, reload }: { m: Machine; sessions: readonly SessionSummary[]; view: ValuesView | null; reload: () => void }) {
   const projects = useProjects();
   const machines = useMachines();
+  const jobs = useStore(app, (s) => s.status?.jobs);
   const [open, setOpen] = useState<{ what: "names" | "give" | "back"; of: ServerValues } | null>(null);
   const sealKey = m.kind === "server" && m.device?.sealKey;
   const all = useMemo(() => {
     if (!view || !sealKey) return [];
-    const worked = sessions.filter((s) => machineOf(s, machines)?.id === m.id).flatMap((s) => projectOf(s, projects) ?? []);
+    const worked = [...sessions.filter((s) => machineOf(s, machines)?.id === m.id).flatMap((s) => projectOf(s, projects) ?? []), ...startedIn(jobs ?? [], m.id, projects)];
     return valuesOn(view, { deviceId: m.id, sealKey }, worked, (id) => machines.some((x) => x.id === id && x.state === "online"));
-  }, [view, sealKey, sessions, machines, projects, m.id]);
+  }, [view, sealKey, sessions, jobs, machines, projects, m.id]);
+  useEffect(() => {
+    const of = valuesAskedFor(all, m.id, projects);
+    if (of) setOpen({ what: "give", of });
+  }, [all, m.id, projects]);
   // A computer that is awake sends them within seconds of the yes: the page looks again until then, each time later.
   const looks = useRef(0);
   const coming = all.some((v) => v.waitsFor?.awake === true);

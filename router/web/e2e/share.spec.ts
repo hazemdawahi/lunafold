@@ -89,7 +89,7 @@ test("a discarded share is gone", async ({ page, mock }) => {
   await share(page, [{ name: "a.txt", text: "a\n" }]);
   const url = page.url();
   await page.getByRole("button", { name: "Discard" }).click();
-  await expect(page.getByRole("navigation", { name: "Main" })).toBeVisible();
+  await expect(page.locator('[data-slot="workspace-screen"]')).toBeVisible();
   await page.goto(url);
   await expect(page.getByText("This share has expired. Share the files again.")).toBeVisible();
 });

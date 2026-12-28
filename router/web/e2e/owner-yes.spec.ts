@@ -26,7 +26,7 @@ import { chat } from "./shell-cases.ts";
 // The five permission modes and the owner's yes at phone size, 390x844, in both phone browsers. owner-yes.laptop.spec.ts
 // has the laptop.
 
-test.use({ viewport: { width: 390, height: 844 } });
+test.use({ ourSessions: true, viewport: { width: 390, height: 844 } });
 
 test("phone: the picker has five modes, by the names every screen uses", async ({ page, mock }) => {
   await fiveModes(page, mock);

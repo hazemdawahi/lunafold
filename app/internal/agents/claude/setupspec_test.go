@@ -704,6 +704,7 @@ func TestSetupBetweenAMacAndLinux(t *testing.T) {
 `},
 		{setupClaudeJSON, `{"numStartups": 3, "userID": "mac", "mcpServers": {
   "figma": {"command": "/Applications/Figma.app/mcp"},
+  "lunafold": {"type": "stdio", "command": "/Users/sam/.lunafold/bin/lunafold", "args": ["mcp"]},
   "db": {"command": "npx", "args": ["db", "/Users/sam/dev/app/x.db"], "env": {"DB_PASSWORD": "fake", "DB_HOST": "localhost"}}},
  "projects": {"/Users/sam/dev/app/web": {"allowedTools": ["Bash(ls)"], "hasTrustDialogAccepted": true, "lastCost": 2}, "/Users/sam/other": {"allowedTools": ["x"]}}}`,
 			`{"userID": "linux", "mcpServers": {"git": {"command": "/home/sam/.local/bin/uvx", "args": ["mcp-server-git"]},
@@ -740,11 +741,14 @@ func TestSetupBetweenAMacAndLinux(t *testing.T) {
 			want := map[string][2][]string{
 				setupSettings: {{"/Users/sam/bin/key", `"fake"`, "starship", "open:*", "/Volumes/disk", "afplay", "lunafold", "Bash(make *)", "less", "dark"},
 					{"OTHER_TOKEN", "statusline.sh", "xclip", "notify-send", "/home/sam/.claude/hooks/format.sh", "/home/sam/notes", "opus", "Bash(ls)"}},
-				setupClaudeJSON: {{"numStartups", "Figma.app", `"fake"`, "/Users/sam/other", "lastCost", "/Users/sam/.local/bin/uvx", "Edit", "/Users/sam/dev/app/api"},
+				setupClaudeJSON: {{"numStartups", "Figma.app", "/Users/sam/.lunafold/bin/lunafold", `"fake"`, "/Users/sam/other", "lastCost", "/Users/sam/.local/bin/uvx", "Edit", "/Users/sam/dev/app/api"},
 					{`"linux"`, "figma-mcp", "/home/sam/dev/app/x.db", "Bash(ls)", "lastCost"}},
 				setupPlugins:      {{"/Users/sam/.claude/plugins/cache/b/a/2", "/Users/sam/.claude/plugins/cache/b/c/1"}, {"/home/sam/.claude/plugins/cache/b/a/2", "b/c/1"}},
 				setupMarketplaces: {{"x/b"}, {"/opt/own", "/home/sam/.claude/plugins/marketplaces/b"}},
 			}[tc.lp]
+			if tc.lp == setupClaudeJSON && strings.Contains(linux.file, "lunafold") {
+				t.Errorf("Lunafold's tools came to a computer without them: %s", linux.file)
+			}
 			for i, c := range []*side{mac, linux} {
 				for _, s := range want[i] {
 					if !strings.Contains(c.file, s) {

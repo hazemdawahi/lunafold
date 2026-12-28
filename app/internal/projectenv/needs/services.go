@@ -119,8 +119,13 @@ func (l *look) services(ctx context.Context) {
 	}
 	s.take(written(false))
 	s.take(published)
-	s.take(written(true))
+	examples := written(true)
+	for i := range examples {
+		examples[i].Guessed = examples[i].example
+	}
+	s.take(examples)
 	for _, a := range closed {
+		a.Guessed = true
 		if !s.held[a.Kind] {
 			s.say(a.in, "The service "+shown(a.name)+" is a "+a.Kind.Title()+" without a port on this machine, and no file says where the "+
 				"project looks for it, so Lunafold starts it at the usual port "+strconv.Itoa(a.Port)+".")
@@ -625,6 +630,7 @@ func (s *servicesLook) finish() {
 		if same >= 0 {
 			b := &s.n.Services[same]
 			b.Password = cmp.Or(b.Password, a.Password)
+			b.Guessed = b.Guessed && a.Guessed
 			continue
 		}
 		if len(s.n.Services) == machine.ProjectServicesMax {

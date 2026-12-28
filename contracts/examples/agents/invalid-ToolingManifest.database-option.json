@@ -1,0 +1,9 @@
+{
+  "generatedAt": 1797431405000,
+  "claudeCodeVersion": null,
+  "node": { "version": "22.22.1" },
+  "npmGlobals": [],
+  "databases": [
+    { "spaceId": "spc_01m4ct3ve8hmpcbsmmqz5y9jyz", "files": ["shop/compose.yaml"], "service": "--build", "kind": "postgres", "at": 1797431100000 }
+  ]
+}

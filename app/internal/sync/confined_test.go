@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"slices"
 	"testing"
+
+	"github.com/hazemdawahi/lunafold/app/internal/contract"
 )
 
 // What a cut write left goes, files and links, but no folder, nothing that a link names, and nothing in another folder.
@@ -38,6 +40,28 @@ func TestRemoveTemps(t *testing.T) {
 	}
 	if err := d.RemoveTemps("gone"); !errors.Is(err, os.ErrNotExist) {
 		t.Errorf("a folder that is gone: %v", err)
+	}
+}
+
+// A look makes no folder, and works in one that is there.
+func TestFindConfinedDir(t *testing.T) {
+	top := filepath.Join(t.TempDir(), "agent")
+	dir := filepath.Join(top, "sessions")
+	if _, err := FindConfinedDir(dir, true, nil); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("a folder that is not there: %v", err)
+	}
+	if _, err := os.Lstat(top); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("a look made a folder: %v", err)
+	}
+	for _, open := range []func(string, bool, *contract.FileOwner) (*ConfinedDir, error){OpenConfinedDir, FindConfinedDir} {
+		d, err := open(dir, true, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := d.WriteFile("a.json", nil, false); err != nil {
+			t.Error(err)
+		}
+		d.Close()
 	}
 }
 

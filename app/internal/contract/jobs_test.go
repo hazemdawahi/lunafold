@@ -12,10 +12,20 @@ func init() {
 	registry["jobs/JobStop"] = ctor[JobStop]()
 	registry["jobs/JobSeen"] = ctor[JobSeen]()
 	registry["jobs/JobEnd"] = ctor[JobEnd]()
+	registry["jobs/JobCounts"] = ctor[JobCounts]()
 	registry["jobs/JobRunRecord"] = ctor[JobRunRecord]()
 	registry["jobs/JobWord"] = ctor[JobWord]()
 	registry["jobs/JobRef"] = ctor[JobRef]()
 	registry["jobs/JobElsewhere"] = ctor[JobElsewhere]()
+	registry["jobs/JobView"] = ctor[JobView]()
+	registry["jobs/JobReadResult"] = ctor[JobReadResult]()
+	registry["jobs/JobStopResult"] = ctor[JobStopResult]()
+	registry["jobs/JobsResponse"] = ctor[JobsResponse]()
+	registry["jobs/JobOutputResponse"] = ctor[JobOutputResponse]()
+	registry["jobs/JobStopResponse"] = ctor[JobStopResponse]()
+	registry["stream/JobReadMsg"] = ctor[JobReadMsg]()
+	registry["stream/JobStopMsg"] = ctor[JobStopMsg]()
+	registry["stream/JobEndedMsg"] = ctor[JobEndedMsg]()
 }
 
 func TestJobEnumsMatchSchema(t *testing.T) {
@@ -30,8 +40,10 @@ func TestJobEnumsMatchSchema(t *testing.T) {
 	if got := enumOf(t, s.def("jobs/JobWord")); !slices.Equal(got, words) {
 		t.Errorf("JobWords %v, schema %v", words, got)
 	}
-	if got := enumOf(t, s.def("jobs/JobStopper")); !slices.Equal(got, stoppers) {
-		t.Errorf("JobStoppers %v, schema %v", stoppers, got)
+	for def, list := range map[string][]string{"JobStopper": stoppers, "JobWait": JobWaits, "JobNotStarted": JobNotStartedWhys, "JobNote": JobNotes} {
+		if got := enumOf(t, s.def("jobs/"+def)); !slices.Equal(got, list) {
+			t.Errorf("%s: %v, schema %v", def, list, got)
+		}
 	}
 }
 

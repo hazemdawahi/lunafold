@@ -240,7 +240,7 @@ it("counts the calls of a large file in what one download may read on the Free p
 });
 
 it("knows the messages of the platform", () => {
-  for (const [what, quota] of [["rows written", "doRowsWrittenPerDay"], ["volume of requests", "doRequestsPerDay"], ["duration", "duration"], ["rows read", "rows read"]] as const) {
+  for (const [what, quota] of [["rows read or written", "doRowsWrittenPerDay"], ["rows written", "doRowsWrittenPerDay"], ["volume of requests", "doRequestsPerDay"], ["duration", "doRowsWrittenPerDay"], ["rows read", "doRowsWrittenPerDay"]] as const) {
     expect(platformLimit(new Error(`Exceeded allowed ${what} in Durable Objects free tier.`))).toMatchObject({ code: "platform_quota_exceeded", details: { quota } });
   }
   // A new version cannot make its tables on such a day, so the object does not start: every call gets the message alone.

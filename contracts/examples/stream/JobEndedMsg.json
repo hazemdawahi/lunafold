@@ -1,0 +1,10 @@
+{
+  "v": 1,
+  "type": "job.ended",
+  "id": "r01m9zkryy0ys2p98t5whwhykhk",
+  "ts": 1797431405000,
+  "jobId": "job_01m9z998r0ffa39t9h8rma8j9r",
+  "from": 120000,
+  "size": 120042,
+  "text": "FAILED test_load.py::test_rows - KeyError\n"
+}

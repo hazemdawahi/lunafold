@@ -87,6 +87,29 @@ func TestServices(t *testing.T) {
 	}
 }
 
+// A computer leaves out what is only guessed. A server starts it all the same: the tests above see no difference.
+func TestGuessedServices(t *testing.T) {
+	const db = "services:\n  db:\n    image: postgres:17\n    ports: ['5433:5432']\n  cache:\n    image: redis:8\n"
+	for name, c := range map[string]struct {
+		files map[string]string
+		want  []string
+	}{
+		"in .env":                        {map[string]string{".env": "DATABASE_URL=postgres://a@localhost/x"}, []string{"postgres:5432 false"}},
+		"only in an example":             {map[string]string{".env.example": "DATABASE_URL=postgres://a@localhost/x"}, []string{"postgres:5432 true"}},
+		"in an example beside .env":      {map[string]string{".env.example": "DATABASE_URL=postgres://a@localhost/x\nREDIS_URL=redis://localhost", ".env": "DATABASE_URL=postgres://a@localhost/x"}, []string{"postgres:5432 false", "redis:6379 true"}},
+		"with and without a port":        {map[string]string{"compose.yaml": db}, []string{"postgres:5433 false", "redis:6379 true"}},
+		"without a port, but in .env":    {map[string]string{"compose.yaml": db, ".env": "REDIS_URL=redis://localhost:6379"}, []string{"redis:6379 false", "postgres:5433 false"}},
+		"without a port, in an example":  {map[string]string{"compose.yaml": db, ".env.example": "REDIS_URL=redis://localhost:6379"}, []string{"postgres:5433 false", "redis:6379 true"}},
+		"the example names another port": {map[string]string{"compose.yaml": db, ".env.example": "DATABASE_URL=postgres://a@localhost:5432/x"}, []string{"postgres:5433 false", "redis:6379 true"}},
+	} {
+		var got []string
+		for _, s := range lookAt(t, c.files).Services {
+			got = append(got, fmt.Sprintf("%s:%d %v", s.Kind, s.Port, s.Guessed))
+		}
+		same(t, name, got, c.want)
+	}
+}
+
 func TestCompose(t *testing.T) {
 	for _, c := range []struct {
 		name, yaml string

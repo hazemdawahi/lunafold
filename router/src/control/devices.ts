@@ -21,6 +21,8 @@ export interface StoredDevice {
   revokedAt: number | null;
   /** Laptop awake flag (presence.sleeping / presence.awake / hello). */
   awake: boolean;
+  /** Laptop: its last word was that it falls asleep, and no shutdown or stop: it is there again when somebody wakes it (D-837). */
+  sleeps?: true;
   /**
    * Laptop: the end of the sleep it announced (`sleepDeadline`, D-185); its leases end then at the latest. Set by
    * `presence.sleeping`, cleared by `presence.awake` and `hello`; null or absent when none.
@@ -213,6 +215,7 @@ export class Devices {
       ...showReport(d.report),
     };
     if (d.revokedAt === null && d.report?.restore !== undefined) view.restore = d.report.restore;
+    if (d.revokedAt === null && d.sleeps !== undefined) view.asleep = d.sleeps;
     if (d.sealKey !== undefined) view.sealKey = d.sealKey;
     if (d.addedBy !== undefined) view.addedBy = d.addedBy as Device["deviceId"];
     if (d.addedVia !== undefined) view.addedVia = d.addedVia;

@@ -87,7 +87,7 @@ beforeEach(() => {
 });
 afterEach(() => rmSync(home, { recursive: true, force: true }));
 
-const environment = (more: Record<string, string> = {}) => ({
+const environment = (more: Record<string, string> = {}): Record<string, string> => ({
   PATH: `${at("bin")}:${dirname(process.execPath)}:/usr/bin:/bin`,
   HOME: home,
   TERM: "xterm-256color",
@@ -100,7 +100,7 @@ const environment = (more: Record<string, string> = {}) => ({
 const argv = (args: string[]) => [process.execPath, join(here, "program.ts"), "add", ...args];
 
 /** Without a terminal, as a coding agent runs it. */
-function piped(args: string[], env = environment()) {
+function piped(args: string[], env: Record<string, string> = environment()) {
   const [node = "", ...rest] = argv(args);
   const { status, stdout, stderr } = spawnSync(node, rest, { env, cwd: home, encoding: "utf8", timeout: 30_000 });
   return { status, stdout, stderr };
@@ -144,7 +144,7 @@ it("refuses a second server after the look and before any change there", () => {
   hubSays(1, { hub: HUB, connects: [], server: { deviceId: "dev_9", name: "attic", state: "ready" } });
   const { status, stderr } = piped(["sam@build-box", "--yes", ...FROM]);
   expect(status).toBe(1);
-  expect(stderr).toBe("  × Your hub has a server already, attic, and takes one for now. Remove it on your phone to add this one.\n");
+  expect(stderr).toBe("  × Your hub has a server already, attic, and takes one for now. Remove it on your dashboard to add this one.\n");
   expect(calls("lunafold").every((call) => call === "add --hub")).toBe(true);
   expect(calls("ssh")).not.toContain("install");
   expect(calls("ssh").filter((call) => call.endsWith("sh -s"))).toHaveLength(1);
@@ -165,6 +165,23 @@ it("starts no ssh of a project", () => {
   expect([status, existsSync(at("wrong"))]).toEqual([0, false]);
 });
 
+it("without sessions of our own it knows no --key and opens no sign-in, also for a coding agent", () => {
+  const { LUNAFOLD_SESSIONS: _, ...env } = environment();
+  expect(piped(["sam@build-box", "--key", ...FROM], env)).toEqual({
+    status: 2,
+    stdout: "",
+    stderr: "Unknown option '--key'. This shows every option: npx lunafold add --help\n",
+  });
+  expect(calls("lunafold")).toEqual([]);
+  const { status, stdout, stderr } = piped(["sam@build-box", "--yes", ...FROM], env);
+  expect([status, stderr]).toEqual([0, ""]);
+  expect(stdout).toMatch(/Full moon: build-box is connected, in \d+ s\.\n {2}It is on your dashboard now\.\n {2}A project goes there with its first job\.\n$/);
+  expect(stdout).not.toMatch(/sign|session|reply|Claude/i);
+  expect(calls("lunafold").filter((call) => call.startsWith("agent"))).toEqual([]);
+  expect(JSON.parse(read(".lunafold/setup-state.json")).own).not.toHaveProperty("signIn");
+  clean();
+});
+
 describe.skipIf(!python)("in a terminal", () => {
   it("adds a server: ssh asks once, one agreement, the sign-in through the same connection, and the record of init", async () => {
     writeFileSync(at("password"), "");
@@ -182,7 +199,7 @@ describe.skipIf(!python)("in a terminal", () => {
     expect(all).not.toContain(CODE.slice(0, 20));
     const text = lines.join("\n");
     expect(text).toContain("  ✓ build-box is connected to your hub.\n\n  Sign in to Claude on build-box\n");
-    expect(text).toMatch(/\n {2}○ ● {2}Full moon: build-box is connected, in \d+ s\.\n {2}Next: start a session on your phone and pick build-box\.\n/);
+    expect(text).toMatch(/\n {2}○ ● {2}Full moon: build-box is connected, in \d+ s\.\n {2}It is on your dashboard now\.\n {2}A project goes there with its first job\.\n/);
     expect(text).not.toMatch(/a few seconds|This takes/);
     clean();
     // One connection for all of it.
@@ -201,7 +218,7 @@ describe.skipIf(!python)("in a terminal", () => {
     ["at the question", [], [{ after: "every change: ", send: CTRL_C }], "Stopped. Nothing changed on build-box. The same command starts again."],
     ["while a key is pasted, which does not show", ["--key", "--yes"], [{ after: "not show: ", send: `${KEY.slice(0, 20)}${CTRL_C}` }], "Stopped. Nothing changed on build-box. The same command starts again."],
     ["while Docker is set up", ["--yes"], [{ after: "Setting up Docker", send: CTRL_C }], "Stopped here. What has begun on build-box goes on there. The same command shows how it ended."],
-    ["while the agent signs in", ["--yes"], [{ after: "your sign-in: ", send: CTRL_C }], "Stopped. build-box is connected to your hub. The same command opens the sign-in that is left."],
+    ["while the agent signs in", ["--yes"], [{ after: "your sign-in: ", send: CTRL_C }], "Stopped. build-box is connected to your hub. The same command does the rest."],
   ])("ends at Ctrl-C %s, with add's words", async (where, args, steps, words) => {
     if (where.startsWith("while Docker")) writeFileSync(at("slow"), "");
     const { status, lines, all } = await inTerminal(["sam@build-box", ...args, ...FROM], steps);

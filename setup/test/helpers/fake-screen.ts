@@ -42,12 +42,14 @@ export class FakeScreen {
 
   /** The same lines on the real screen, in a window without color that is `columns` wide. */
   shown(columns: number): string[] {
+    const { NO_COLOR, TERM, LC_ALL } = process.env;
     vi.stubEnv("NO_COLOR", "1").stubEnv("TERM", "xterm").stubEnv("LC_ALL", "en_US.UTF-8");
     let text = "";
     const stream = { isTTY: true, columns, rows: 24, on: () => stream, write: (s: string) => ((text += s), true) };
     const out = consoleOutput(stream as unknown as NodeJS.WriteStream, stream as unknown as NodeJS.WriteStream);
     for (const call of this.calls) call(out);
-    vi.unstubAllEnvs();
+    // As it was: a saved text (saved.ts) goes on in its own window without color.
+    vi.stubEnv("NO_COLOR", NO_COLOR).stubEnv("TERM", TERM).stubEnv("LC_ALL", LC_ALL);
     return text.split("\r\n");
   }
 
@@ -152,11 +154,13 @@ export class FakeScreen {
           this.codes.push((last = l));
           line(l);
         };
-        if (over !== undefined) line(this.codeFits ? over.scan : over.open);
-        show(link);
+        const said = this.codeFits ? over?.scan : over?.open;
+        if (said !== undefined) line(said);
+        // No code and no words for the link: it stands above already.
+        if (this.codeFits || over === undefined || said !== undefined) show(link);
         again((out) => out.code(link, words, over).clear());
         const bare = () => {
-          if (over !== undefined) line(over.open);
+          if (over?.open !== undefined) line(over.open);
           line(last);
         };
         return { ...wait(words), renew: show, bare };

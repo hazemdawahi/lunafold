@@ -26,6 +26,7 @@ type tokens struct {
 	rejected map[string]bool
 	enrolled bool
 	rotated  bool
+	gone     bool // the router refused this server for good: no token is left, and no code (ErrGone)
 }
 
 func newTokens(store secrets.FileStore, env Env, enroll func(context.Context, string) (string, error), log *slog.Logger) *tokens {
@@ -88,7 +89,13 @@ func (t *tokens) get(context.Context) (string, error) {
 	return t.cur, nil
 }
 
-// onUnauthorized moves to the next token source after a 401 or close 4401; true retries now.
+func (t *tokens) isGone() bool {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.gone
+}
+
+// onUnauthorized moves to the next token source after the router's 401 or close 4401; true retries now.
 func (t *tokens) onUnauthorized(ctx context.Context) bool {
 	t.mu.Lock()
 	defer t.mu.Unlock()
@@ -104,8 +111,11 @@ func (t *tokens) onUnauthorized(ctx context.Context) bool {
 	}
 	if t.env.EnrollCode != "" && !t.enrolled {
 		t.log.Warn("device token rejected; trying the enrollment code")
-		return t.enrollLocked(ctx, t.env.EnrollCode) == nil
+		err := t.enrollLocked(ctx, t.env.EnrollCode)
+		t.gone = errors.Is(err, ErrRefused) || errors.Is(err, ErrExpired)
+		return err == nil
 	}
+	t.gone = true
 	if err := SaveWho(t.store.Dir, WhoRefused, "", t.env.EnrollCode); err != nil {
 		t.log.Warn("who not saved", "error", logsafe.Err(err))
 	}

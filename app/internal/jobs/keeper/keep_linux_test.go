@@ -7,6 +7,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -90,6 +91,29 @@ func (w *world) processes() (n int) {
 	return n
 }
 
+// saysLimit prints how many processes the command may have, once that is its hard limit too: the keeper sets this one right
+// behind the start.
+const saysLimit = `until [ "$(ulimit -Hu)" = "$(ulimit -u)" ]; do sleep 0.01; done; ulimit -Hu; `
+
+func (s *started) limit() int {
+	s.t.Helper()
+	eventually(s.t, "the command's limit", func() bool { return strings.Contains(s.output(), "\n") })
+	line, _, _ := strings.Cut(s.output(), "\n")
+	n, err := strconv.Atoi(line)
+	if err != nil {
+		s.t.Errorf("its limit is %q", line)
+	}
+	return n
+}
+
+// fewPids is how many processes and threads this container may have, when that is few enough for a test to use them up, and how
+// many are free now. It needs a container with such a limit: docker run --pids-limit 600.
+func fewPids() (most, free int, few bool) {
+	most, limited := count("pids.max")
+	now, _ := count("pids.current")
+	return most, most - now, limited && most <= 1000
+}
+
 func TestKeeperIsPrivate(t *testing.T) {
 	w := onMachine(t, "ANTHROPIC_API_KEY=sk-ant-1")
 	s := w.start("cat /proc/self/oom_score_adj; sleep 600")
@@ -148,16 +172,23 @@ func TestLeftNamesProgramsOfTheirOwn(t *testing.T) {
 	}
 }
 
-// A command that starts processes without an end reaches its limit, and a Stop still gets through.
+// A command that starts processes without an end reaches its limit, and a Stop still gets through: it may have as many more as
+// there are free, but for a quarter.
 func TestForkBombLeavesRoomForAStop(t *testing.T) {
-	const limit = 150
-	w := onMachine(t, fmt.Sprintf("%sPROCESSES=%d", jobTest, limit), keepsShort)
-	s := w.start("ulimit -Hu; bomb() { bomb | bomb & }; bomb; sleep 600")
-	eventually(t, "a bomb at its limit", func() bool { return w.processes() >= limit*3/4 })
-	if out := s.output(); !strings.HasPrefix(out, strconv.Itoa(limit)+"\n") {
-		t.Errorf("its limit is %.60q", out)
+	more, env := 150, []string{keepsShort, jobTest + "PROCESSES=150"}
+	if _, free, few := fewPids(); few {
+		more, env = free/4*3, env[:1]
 	}
+	w := onMachine(t, env...)
+	s := w.start(saysLimit + "bomb() { bomb | bomb & }; bomb; sleep 600")
+	limit := s.limit()
+	if limit <= more || limit > more+100 { // its reader and its keeper count too, with all their threads
+		t.Errorf("its limit is %d, want a little more than %d", limit, more)
+	}
+	eventually(t, "a bomb at its limit", func() bool { return w.processes() >= limit*3/4 })
 	for i := range 20 {
+		// The keeper of the start before this one goes slowly beside a bomb, and with it all of its threads.
+		eventually(t, "room for one more", func() bool { _, free, few := fewPids(); return !few || free > 80 })
 		if out, err := w.asUser(w.sh, checkCall, w.jobs); err != nil || out != "ok\n" {
 			t.Errorf("start %d beside it: %v %.200s", i, err, out)
 		}
@@ -166,12 +197,57 @@ func TestForkBombLeavesRoomForAStop(t *testing.T) {
 	if out, err := w.asUser(w.sh, stopCall, w.jobs, "owner", "500"); err != nil {
 		t.Errorf("the Stop: %v %s", err, out)
 	}
-	t.Logf("ended after %v", time.Since(began).Round(time.Millisecond))
+	t.Logf("a limit of %d, ended after %v", limit, time.Since(began).Round(time.Millisecond))
 	if l := s.end(); l.State != contract.JobStopped || l.End.StoppedBy != contract.JobStopperOwner {
 		t.Errorf("%s %+v", l.State, l.End)
 	}
 	s.code()
 	eventually(t, "the end of every process", func() bool { return w.processes() == 0 })
+}
+
+// The system counts a user's programs on the whole host, so those of other containers count as well. With more of them than three
+// quarters of what this container may have, a command is kept all the same. It needs a container: docker run --pids-limit 600.
+func TestACommandBesideManyPrograms(t *testing.T) {
+	const others = 460
+	most, _, few := fewPids()
+	if !few || most > others*4/3 {
+		t.Skip("no limit on the processes that is small enough")
+	}
+	w := onMachine(t)
+	many := exec.Command("/bin/sh", "-c", fmt.Sprintf("i=0; while [ $i -lt %d ]; do sleep 600 & i=$((i + 1)); done; wait", others))
+	many.SysProcAttr = &syscall.SysProcAttr{Credential: w.as, Setpgid: true}
+	if err := many.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = syscall.Kill(-many.Process.Pid, syscall.SIGKILL); _ = many.Wait() })
+	eventually(t, "the other programs", func() bool { return w.processes() > others })
+	_, free, _ := fewPids()
+	s := w.start(saysLimit + "sleep 600")
+	id := s.running().JobID
+	if limit := s.limit(); limit <= others+free/2 || limit >= others+free {
+		t.Errorf("%d programs and room for %d more: its limit is %d", others, free, limit)
+	}
+	if err := jobs.StopJobs(t.Context(), w.jobs, []string{id}, contract.JobStopperOwner, time.Second); err != nil {
+		t.Error(err)
+	}
+	s.code()
+}
+
+// A command that the system starts neither with our limit nor without it: whoever asked hears why.
+func TestNoProgramIsLeftForTheCommand(t *testing.T) {
+	w := onMachine(t)
+	// The keeper cannot say ready before somebody reads: until then it is told that it has reached its limit.
+	lines := w.keeperSays("/bin/sh", w.as, func(keeper func() int) {
+		pid := 0
+		eventually(t, "a keeper", func() bool { pid = keeper(); return pid > 0 })
+		if out, err := w.asUser("prlimit", "--nproc=1:1", "--pid", strconv.Itoa(pid)); err != nil { // root in a container may not
+			t.Fatal(err, out)
+		}
+	})
+	if want := []string{ready, notStarted, "this machine has reached its limit of programs for one user"}; !slices.Equal(lines, want) {
+		t.Errorf("the keeper says %q, want %q", lines, want)
+	}
+	w.empty()
 }
 
 // Where the wrapper has no room for its threads the command alone still has some, and runs. It needs a container with a limit
@@ -229,22 +305,36 @@ func TestOutOfMemory(t *testing.T) {
 	}
 }
 
-// It needs a small disk of its own: docker run --tmpfs /small:size=1m,mode=1777.
-func TestAFullDisk(t *testing.T) {
+// homeOnASmallDisk is a home folder on a disk of its own, and fill leaves no more than so many bytes free there. It needs that
+// disk: docker run --tmpfs /small:size=1m,mode=1777.
+func homeOnASmallDisk(t *testing.T) (home string, fill func(but int64)) {
+	t.Helper()
 	const small = "/small"
 	var disk syscall.Statfs_t
 	if err := syscall.Statfs(small, &disk); err != nil || disk.Blocks*uint64(disk.Bsize) > 1<<20 {
 		t.Skip("no small disk")
 	}
-	w := newWorld(t)
-	home := filepath.Join(small, "home")
+	home = filepath.Join(small, "home")
 	if err := os.MkdirAll(filepath.Join(home, ".lunafold", "jobs", "open"), 0o700); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { os.RemoveAll(home) })
-	if b := make([]byte, 2<<20); os.WriteFile(filepath.Join(home, "fills"), b, 0o600) == nil {
-		t.Fatal("the disk is not full")
+	return home, func(but int64) {
+		t.Helper()
+		fills := filepath.Join(home, "fills")
+		if b := make([]byte, 2<<20); os.WriteFile(fills, b, 0o600) == nil {
+			t.Fatal("the disk is not full")
+		}
+		if st, err := os.Stat(fills); err != nil || os.Truncate(fills, st.Size()-but) != nil {
+			t.Fatal("no room was given back", err)
+		}
 	}
+}
+
+func TestAFullDisk(t *testing.T) {
+	home, fill := homeOnASmallDisk(t)
+	w := newWorld(t)
+	fill(0)
 	w.run, w.env = nil, append(w.env, "HOME="+home)
 	if s := w.start("echo out; echo err >&2; exit 5"); s.code() != 5 || s.output() != "out\nerr\n" {
 		t.Errorf("code %d, output %q", s.code(), s.output())
@@ -254,5 +344,48 @@ func TestAFullDisk(t *testing.T) {
 	}
 	if left, err := filepath.Glob(filepath.Join(home, ".lunafold", "jobs", ".*")); err != nil || len(left) != 0 {
 		t.Errorf("left behind: %v %v", left, err)
+	}
+}
+
+// The end of a job has its room on the disk from the start. Where there was none, the machine that goes down does not wait for it.
+func TestTheMachineStopsOnAFullDisk(t *testing.T) {
+	home, fill := homeOnASmallDisk(t)
+	w := newWorld(t, "HOME="+home, keepsShort)
+	w.run, w.jobs = nil, filepath.Join(home, ".lunafold", "jobs")
+	for _, c := range []struct {
+		name   string
+		before int64 // so many bytes are free when the job starts, as much as there is with -1
+		want   contract.JobState
+	}{{"room for the end", -1, contract.JobStopped}, {"room for the record alone", int64(os.Getpagesize()), contract.JobLost}} {
+		if c.before >= 0 {
+			fill(c.before)
+		}
+		up := filepath.Join(w.work, "up")
+		s := w.start("trap 'exit 3' TERM; touch " + up + "; while :; do sleep 0.05; done")
+		eventually(t, c.name+": the command", func() bool { _, err := os.Stat(up); return err == nil })
+		l, ok := s.job()
+		if !ok || l.State != contract.JobRunning {
+			t.Fatalf("%s: no running job: %+v", c.name, l)
+		}
+		keeper := w.keeper(l.JobID)
+		fill(0)
+		began := time.Now()
+		stop := exec.Command(w.sh, stopCall, w.jobs, "machine", strconv.Itoa(contract.MachineJobsStopS*1000))
+		stop.Env = w.env
+		if out, err := stop.CombinedOutput(); err != nil {
+			t.Errorf("%s: %v %s", c.name, err, out)
+		}
+		took := time.Since(began).Round(time.Millisecond)
+		if t.Logf("%s: over after %v", c.name, took); took > 10*time.Second || alive(keeper) {
+			t.Errorf("%s: %v, and the keeper is there: %v", c.name, took, alive(keeper))
+		}
+		l, _ = s.job()
+		if l.State != c.want || c.want == contract.JobStopped && (l.End.StoppedBy != contract.JobStopperMachine || *l.End.ExitCode != 3 || l.Main != nil) {
+			t.Errorf("%s: %s %+v, main.json %+v", c.name, l.State, l.End, l.Main)
+		}
+		s.code()
+		if err := os.Remove(up); err != nil {
+			t.Fatal(err)
+		}
 	}
 }

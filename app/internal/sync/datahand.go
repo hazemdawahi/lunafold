@@ -36,16 +36,17 @@ type dataHand struct {
 	// asked are the files that the data layer gives back; backs those of them whose entry was read, with its version (0: none).
 	asked map[string]bool
 	backs map[string]int64
-	// news are the big files of which the router said something that the index has to answer (Told); ended those of them that are
-	// ordinary files since, and gone.
-	news  map[string]contract.DataSet
-	ended map[string]bool
-	// frees are the files that the file sync has by now, and that the data layer has still to let go.
-	frees map[string]bool
+	// news are the big files of which the router said that they ended (Told): the index says what is there now.
+	news map[string]contract.DataSet
+	// frees are the files that the file sync has by now, and that the data layer has still to let go: with the version up to which it
+	// does (SyncData.Release).
+	frees map[string]int64
 	// refusedBig are files that the router takes for big ones although this device does not have that version, as they were then.
 	refusedBig map[string]localStat
-	// wasOn and wasKnown are what On said at the last round.
+	// wasOn and wasKnown are what On said at the last round. closedAt is since when something waits for the records of the big files
+	// (awaitRecords).
 	wasOn, wasKnown bool
+	closedAt        time.Time
 
 	// recMu guards the map recs, for those who ask from another goroutine: only setRec and delRec, init and resetTree write it.
 	recMu gosync.RWMutex
@@ -60,8 +61,11 @@ type dataHand struct {
 	dataRoom
 }
 
+// ruleBigFilesClosed is the unsafe_path rule of a change that waits since the records of the big files do not open here.
+const ruleBigFilesClosed = "big_files_closed"
+
 func newDataHand() dataHand {
-	return dataHand{lfs: map[string]bool{}, inPacks: map[string]bool{}, asked: map[string]bool{}, backs: map[string]int64{}, frees: map[string]bool{}, news: map[string]contract.DataSet{}, ended: map[string]bool{},
+	return dataHand{lfs: map[string]bool{}, inPacks: map[string]bool{}, asked: map[string]bool{}, backs: map[string]int64{}, frees: map[string]int64{}, news: map[string]contract.DataSet{},
 		refusedBig: map[string]localStat{}, bigs: map[string]bool{}, dataRoom: newDataRoom()}
 }
 
@@ -69,6 +73,11 @@ func newDataHand() dataHand {
 
 // big reports a record of an entry whose file is the data layer's.
 func (r *record) big() bool { return r != nil && r.Data }
+
+// unseen reports whether a file that this device has no record of can be the data layer's: it is a big one whatever else is so.
+func (r *record) unseen(p string, st localStat) bool {
+	return !r.observed() && st.Kind == kindFile && (st.Size >= contract.DataMinBytes || contract.IsWeightsFile(p, st.Size))
+}
 
 // hasBig reports whether the router has answered for the file at p as a data set of its own.
 func (e *engine) hasBig(p string) (contract.DataSet, bool) {
@@ -94,8 +103,8 @@ func (e *engine) belongsToData(p string) bool {
 	if e.recs[p].big() || e.bigs[p] {
 		return true
 	}
-	_, ok := e.hasBig(p)
-	return ok
+	set, ok := e.hasBig(p)
+	return ok && set.Version > e.frees[p]
 }
 
 // sameData reports whether a file is as the data layer names it.
@@ -110,13 +119,40 @@ func (e *engine) askData() {
 	if d := e.s.deps.Data; d != nil {
 		on, known := d.On()
 		if e.handing = on || !known; on != e.wasOn || known != e.wasKnown {
-			e.wasOn, e.wasKnown, e.fullDue = on, known, true
+			if e.wasOn, e.wasKnown, e.fullDue = on, known, true; known {
+				e.recordsOpen()
+			}
 		}
 		if !e.handing {
 			for p := range e.words {
 				e.setWord(p, nil)
 			}
 			clear(e.couldGo)
+		}
+	}
+}
+
+// awaitRecords notes that something waits for the records of the big files. Nobody tells when they open, so the loop asks (nextWake).
+func (e *engine) awaitRecords() {
+	if e.closedAt.IsZero() {
+		e.closedAt = e.clock().Now()
+	}
+}
+
+// recordsOpen has another go at what waited for the records of the big files. The files that isBig let wait are looked at by the full
+// scan that is due.
+func (e *engine) recordsOpen() {
+	e.closedAt = time.Time{}
+	for p, it := range e.deferred {
+		if it.closed {
+			it.tries, it.next, it.closed = 0, time.Time{}, false
+			e.deferred[p] = it
+			e.deferAt = e.clock().Now()
+		}
+	}
+	for _, p := range e.warnedKeys(contract.WarnUnsafePath) {
+		if e.unsafeRule(p) == ruleBigFilesClosed {
+			e.clearWarn(contract.WarnUnsafePath, p)
 		}
 	}
 }
@@ -158,9 +194,13 @@ func (e *engine) dataRound(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	gone := map[string]bool{}
+	var deletes []applyItem
 	for p, set := range e.news {
 		delete(e.news, p)
-		e.hear(p, set, entries[p])
+		if gone[p] = e.hear(p, set, entries[p]); gone[p] {
+			deletes = append(deletes, applyItem{path: p, op: contract.OpDelete, refetch: true, end: set.Version})
+		}
 	}
 	for _, p := range paths {
 		if !e.asked[p] {
@@ -168,11 +208,13 @@ func (e *engine) dataRound(ctx context.Context) error {
 		}
 		delete(e.asked, p)
 		en, r := entries[p], e.recs[p]
+		_, waits := e.deferred[p]
 		switch {
-		case e.ended[p]:
+		case gone[p] || waits: // another device was first, and what it did comes
 		case e.upRules.decide(p, false).excluded: // it would go nowhere, so it stays where it is known
 		case en != nil && !en.Data && r != nil && !r.Data && r.Version == en.Version && r.observed():
-			e.frees[p] = true // it was sent before, and only the word that it was is lost
+			set, _ := e.hasBig(p)
+			e.frees[p] = cmp.Or(versionOf(en.WasData), set.Version) // it was sent before, and only the word that it was is lost
 		case en != nil && !en.Data && (r == nil || r.Version != en.Version || r.Never):
 			e.refetch[p] = false // another device made it an ordinary file, and this one never had that version
 		default:
@@ -188,53 +230,43 @@ func (e *engine) dataRound(ctx context.Context) error {
 		}
 	}
 	e.letGo(ctx)
+	if err := e.applyItems(ctx, deletes); err != nil {
+		e.keepWaiting(deletes)
+		return err
+	}
 	if len(e.refetch) > 0 {
 		return e.fetchPaths(ctx)
 	}
 	return nil
 }
 
-// hear takes what the router said of the big file at p, whose entry is en by now.
-func (e *engine) hear(p string, set contract.DataSet, en *contract.Entry) {
+// hear takes the router's word that the big file at p ended as set; en is the entry by now. gone: the ordinary file that it became is
+// deleted, and the data layer still has a version of before.
+func (e *engine) hear(p string, set contract.DataSet, en *contract.Entry) (gone bool) {
 	r := e.recs[p]
+	here, has := e.hasBig(p)
+	has = has && here.Version <= set.Version
 	switch {
 	case en != nil && en.Data:
 		e.noteMarked(en)
-	case en != nil:
-		_, has := e.hasBig(p)
-		switch {
-		case r == nil || r.Data || r.Version != en.Version || r.Never || has && !r.observed():
-			e.refetch[p] = false
-		case has:
-			e.frees[p] = true // a transfer of the big file ended after that
-		}
-	case set.Entry == nil: // it never had one
-	default: // it was an ordinary file, and somebody deleted that
-		if cur, err := e.lstatPath(p); err != nil || cur.Kind != kindFile {
-			e.frees[p] = true
-			return
-		}
-		e.endedAs(p, *set.Entry)
+	case en != nil && (r == nil || r.Data || r.Version != en.Version || r.Never || has && !r.observed()):
 		e.refetch[p] = false
+	case en != nil && has:
+		e.frees[p] = set.Version // a transfer of the big file ended after that
 	}
+	return en == nil && set.Entry != nil && has
 }
 
-// endedAs notes that the big file at p became the ordinary one of version at, which is deleted by now. Whether the file here is that
-// one, stillHeld finds out: a program can have written it since.
-func (e *engine) endedAs(p string, at int64) {
-	n := &record{Kind: contract.EntryFile, Version: at, Never: true}
-	if r := e.recs[p]; r != nil {
-		*n = *r
-	}
-	n.Data = true
-	e.setRec(p, n)
-	e.ended[p] = true
-}
-
-// letGo has the data layer let go of the files that the file sync has by now. One that a step or a transfer holds is tried again.
+// letGo has the data layer let go of the files that the file sync has by now. One that a step or a transfer holds is tried again, and
+// one that is a big file once more stays.
 func (e *engine) letGo(ctx context.Context) {
-	for p := range e.frees {
-		if _, err := e.s.deps.Data.Release(ctx, e.ns, p); err != nil {
+	if !e.wasKnown && len(e.frees) > 0 {
+		e.awaitRecords()
+		return
+	}
+	for p, ended := range e.frees {
+		was, err := e.s.deps.Data.Release(ctx, e.ns, p, ended)
+		if err != nil && !contract.IsCode(err, contract.CodeConflict) {
 			if !contract.IsCode(err, contract.CodeLocked) {
 				e.log.Warn("the data layer does not let go of a file", "path", p, "err", err)
 			}
@@ -242,6 +274,14 @@ func (e *engine) letGo(ctx context.Context) {
 			continue
 		}
 		delete(e.frees, p)
+		if e.recs[p] != nil {
+			continue
+		}
+		if cur, err := e.lstatPath(p); err == nil && cur.sameData(was) {
+			// The program was stopped in the middle of stillHeld: the index says what takes the place of the file.
+			e.setRec(p, &record{Kind: contract.EntryFile, Local: cur, Exec: cur.exec()})
+			e.refetch[p] = false
+		}
 	}
 }
 
@@ -255,9 +295,10 @@ func (e *engine) isBig(p, name string, st localStat) (big, asks bool) {
 		return false, false
 	}
 	_, back := e.backs[p]
+	_, freed := e.frees[p]
 	r := e.recs[p]
 	known := r.big() || e.bigs[p]
-	if !known && (!r.observed() || !e.frees[p] && e.inPack(parentOf(p))) {
+	if !known && (!r.observed() || !freed && e.inPack(parentOf(p))) {
 		_, known = e.s.deps.Data.Has(e.ns, p) // a line of a pack, or one whose record is lost
 	}
 	if name != p && !known && !e.opens(p) {
@@ -267,6 +308,12 @@ func (e *engine) isBig(p, name string, st localStat) (big, asks bool) {
 	if !back && !known && st.Size < contract.DataMinBytes && !contract.IsWeightsFile(p, st.Size) && !e.lfs[parentOf(p)] &&
 		!strings.Contains(p, "/lfs/objects/") {
 		return false, false // no row of the rule makes it data: most files end here
+	}
+	if known || r.unseen(p, st) {
+		if _, open := e.s.deps.Data.On(); !open || !e.wasKnown {
+			e.awaitRecords()
+			return true, false // the data layer can have it, and its records are not open: sent now, it could undo a delete of another device
+		}
 	}
 	home := back && e.homes[p]
 	f, ok, err := e.dataFacts(p, st.Size, (back || known) && !home)
@@ -494,8 +541,12 @@ func (e *engine) unobserve(p string) {
 func (e *engine) keepBigFolders(deletes []change, swapped []string) []change {
 	above := e.aboveBig()
 	if len(above) > 0 && len(swapped) > 0 {
+		goes := make(map[string]bool, len(deletes))
+		for _, c := range deletes {
+			goes[c.path] = true
+		}
 		for p, r := range e.recs {
-			if r.big() && r.remote() && underAny(p, swapped) {
+			if r.big() && r.remote() && !goes[p] && underAny(p, swapped) {
 				c := deleteChange(p, r, phasePre)
 				c.counted = 0 // the data layer's delete counts
 				deletes = append(deletes, c)
@@ -618,7 +669,7 @@ func (e *engine) giveBack(p string, it *localItem, r *record, base int64) (c cha
 	if !has && r.observed() && !r.big() && r.Version == base && sameContent(it, r) {
 		e.adopt(p, it)
 		e.noBack(p)
-		e.frees[p] = true
+		e.frees[p] = 0
 		return c, false
 	}
 	at := contract.BaseAbsent()
@@ -632,13 +683,14 @@ func (e *engine) giveBack(p string, it *localItem, r *record, base int64) (c cha
 }
 
 // sentBack notes that the router has the file of c as an ordinary one now.
-func (e *engine) sentBack(p string) {
+func (e *engine) sentBack(c change) {
+	p := c.path
 	if _, back := e.backs[p]; back {
 		if e.homes[p] {
 			e.homeAt = time.Time{} // the next one can go at once
 		}
 		e.noBack(p)
-		e.frees[p] = true
+		e.frees[p] = versionOf(c.fromData)
 	}
 	delete(e.couldGo, p)
 	e.setWord(p, nil)
@@ -724,8 +776,12 @@ func (e *engine) bigConflict(c change, ci conflictItem) (next change, again, han
 
 // What comes from the router.
 
-// noteMarked notes an entry that says data. This device keeps the version that it had.
+// noteMarked notes an entry that says data. This device keeps the version that it had. A folder or a link is no big file, whatever is
+// said of its path: taken for one, it would be deleted for everyone as soon as a scan finds the file here (seeBig).
 func (e *engine) noteMarked(en *contract.Entry) {
+	if en.Kind != contract.EntryFile {
+		return
+	}
 	delete(e.deferred, en.Path)
 	delete(e.refetch, en.Path)
 	delete(e.noSpace, en.Path)
@@ -748,32 +804,37 @@ func (e *engine) takeMarked(items []applyItem) []applyItem {
 	if !e.handing {
 		return items
 	}
-	ordinary := map[string]*contract.Entry{} // by path, among these items: the big file ended with it
 	return slices.DeleteFunc(slices.Clone(items), func(it applyItem) bool {
-		switch {
-		case it.entry != nil:
-			ordinary[it.path] = it.entry
+		if it.entry != nil {
 			if it.entry.Data && it.entry.Kind == contract.EntryFile {
-				delete(ordinary, it.path)
 				e.noteMarked(it.entry)
 				return true
 			}
-		case it.op == contract.OpDelete:
-			if r := e.recs[it.path]; (r == nil || r.Kind == contract.EntryFile) && e.belongsToData(it.path) && !e.ended[it.path] {
-				if en := cmp.Or(ordinary[it.path], e.deferred[it.path].entry); en != nil {
-					e.endedAs(it.path, en.Version) // and this is the delete of that one
-					return false
-				}
-				delete(e.deferred, it.path)
-				delete(e.refetch, it.path)
-				if r != nil {
-					e.delRec(it.path)
-					e.setBig(it.path, !r.Line)
-				}
-				return true
-			}
+			return false
 		}
-		return false
+		r := e.recs[it.path]
+		if r != nil && (r.Kind != contract.EntryFile || r.Version >= it.seq && !it.refetch) || !e.belongsToData(it.path) {
+			return false
+		}
+		here, has := e.hasBig(it.path)
+		if it.end > 0 && here.Version <= it.end {
+			return false // the delete of what the big file became
+		}
+		if !has && r.observed() && !r.Edited && !r.Never && !e.isLine(it.path) {
+			// The file here is the ordinary one that is deleted. The mark speaks of the big file that came there after that, and the data
+			// layer has not taken it yet.
+			n := *r
+			n.Data = false
+			e.setRec(it.path, &n)
+			return false
+		}
+		delete(e.deferred, it.path)
+		delete(e.refetch, it.path)
+		if r != nil {
+			e.delRec(it.path)
+			e.setBig(it.path, !r.Line)
+		}
+		return true
 	})
 }
 
@@ -815,7 +876,7 @@ func (e *engine) onlyBig(items []applyItem) map[string]bool {
 // changed since becomes a conflict copy, as any other. true: the change waits, or there is none.
 func (e *engine) stillHeld(ctx context.Context, it applyItem) bool {
 	p, r := it.path, e.recs[it.path]
-	if !e.handing || it.entry == nil && !e.ended[p] {
+	if !e.handing || r != nil && r.Version >= it.seq && !it.refetch {
 		return false
 	}
 	if it.entry != nil && it.entry.DeviceID == e.deviceID() && e.words[p].big && (r == nil || !r.observed() && !r.Never) {
@@ -826,35 +887,89 @@ func (e *engine) stillHeld(ctx context.Context, it applyItem) bool {
 		e.markDirty(p)
 		return true
 	}
-	if _, has := e.s.deps.Data.Has(e.ns, p); !has && !r.big() && !e.bigs[p] {
+	closed := !e.wasKnown && it.end > 0
+	if !e.wasKnown && it.entry != nil && !closed { // the router does not say it, or has forgotten the big file
+		cur, err := e.lstatPath(p)
+		closed = err == nil && r.unseen(p, cur)
+	}
+	if closed {
+		// The data layer can have the file, and its records are not open: what they know is not guessed. After as many tries as for a file in
+		// use the change no longer holds back what came after it.
+		if it = e.tryLater(it); it.tries >= applyTriesMax {
+			it.block = false
+			e.warnName(p, ruleBigFilesClosed)
+		}
+		if it.closed = true; it.entry == nil {
+			e.frees[p] = max(e.frees[p], it.end) // after a restart the index says nothing of it (fetchPaths)
+		}
+		e.deferItem(it)
+		return true
+	}
+	owed, owes := e.frees[p]
+	if _, has := e.s.deps.Data.Has(e.ns, p); !has && !r.big() && !e.bigs[p] && (r != nil || !owes) {
 		return false
 	}
-	if it.entry != nil && r.big() && r.Version >= it.entry.Version && !r.Never {
+	if it.entry == nil && (!r.observed() || r.Data) && e.isLine(p) {
+		e.delRec(p) // the old entry under a line of a pack: the file here is the line, which is newer
+		return true
+	}
+	if it.entry != nil && it.end == 0 && r.big() && r.Version >= it.entry.Version && !r.Never {
 		return true // the router's storage went back to an older state, or it is the entry that the big file came from
+	}
+	set, had := e.hasBig(p)
+	if had && it.end == 0 && it.entry != nil {
+		// The router does not say it: an older one, or it has forgotten the big file. The index knows whether there is one now.
+		en, err := e.indexEntry(ctx, p)
+		switch {
+		case err != nil:
+			e.deferItem(it)
+			return true
+		case en != nil && en.Data:
+			e.noteMarked(en)
+			return true
+		case en == nil || en.Version != it.entry.Version:
+			return true // what came after it follows in the feed
+		}
+		it.end = cmp.Or(versionOf(en.WasData), set.Version)
+	}
+	ended := max(it.end, owed)
+	if had && set.Version > ended {
+		// A program wrote the file here after that end, and the router took it: a big file again. Where the news is a folder or a link, the
+		// feed has its delete next.
+		if it.entry != nil {
+			e.noteMarked(it.entry)
+		} else {
+			e.delRec(p)
+			e.setBig(p, true)
+		}
+		return true
 	}
 	n := &record{Kind: contract.EntryFile}
 	if r != nil {
 		*n = *r
 	}
 	n.Data, n.Line, n.Edited, n.Never, n.Was = false, false, false, false, nil
-	set, had := e.hasBig(p)
 	same := had && it.entry != nil && isVersion(set, it.entry)
 	if same {
-		// Saved first, for a program that is stopped before the round is: what is at p then is this version, or a change of it.
-		first := *n
+		first := *n // what is at p after a stop is this version, or a change of it
 		first.setRemote(it.entry)
 		first.Local = localStat{Kind: kindFile, Size: it.entry.Size, MtimeNs: it.entry.MtimeMs * 1e6}
 		e.setRec(p, &first)
-		e.frees[p] = true
+	}
+	if had {
+		e.frees[p] = ended // saved first, for a program that is stopped before the round is through: it asks the data layer again
 		e.persist()
 	}
-	was, err := e.s.deps.Data.Release(ctx, e.ns, p)
+	was, err := e.s.deps.Data.Release(ctx, e.ns, p, ended)
 	if err != nil {
-		if !contract.IsCode(err, contract.CodeLocked) {
+		if !contract.IsCode(err, contract.CodeLocked) && !contract.IsCode(err, contract.CodeConflict) { // a newer one came in this moment
 			e.log.Warn("the data layer does not let go of a file", "path", p, "err", err)
 		}
-		if same {
-			if delete(e.frees, p); r != nil {
+		if had {
+			if e.frees[p] = owed; !owes {
+				delete(e.frees, p)
+			}
+			if r != nil {
 				e.setRec(p, r)
 			} else {
 				e.delRec(p)
@@ -866,7 +981,6 @@ func (e *engine) stillHeld(ctx context.Context, it applyItem) bool {
 	}
 	delete(e.frees, p)
 	e.noBack(p)
-	delete(e.ended, p)
 	e.setBig(p, false)
 	e.setWord(p, nil) // the router had no room for it once, but has it now
 	cur, err := e.lstatPath(p)
@@ -884,8 +998,8 @@ func (e *engine) stillHeld(ctx context.Context, it applyItem) bool {
 		return true
 	}
 	switch {
-	case cur.sameData(was):
-		n.Kind, n.Local, n.ContentID = contract.EntryFile, cur, ""
+	case cur.sameData(was): // a scan before the change is through takes it for no new file
+		n.Kind, n.Local, n.ContentID, n.Exec = contract.EntryFile, cur, "", cur.exec()
 	case r == nil:
 		return false
 	case !e.stillEntry(r, cur):
@@ -896,6 +1010,14 @@ func (e *engine) stillHeld(ctx context.Context, it applyItem) bool {
 	}
 	e.setRec(p, n)
 	return false
+}
+
+// versionOf is the version that a wasData or a fromData names, 0 for none.
+func versionOf(named *int64) int64 {
+	if named == nil {
+		return 0
+	}
+	return *named
 }
 
 // isVersion reports whether the entry of a file is the version of a big file.
@@ -911,7 +1033,12 @@ func isVersion(set contract.DataSet, en *contract.Entry) bool {
 
 // What the data layer asks, from any goroutine.
 
-var _ contract.SyncerData = (*Syncer)(nil)
+var (
+	_ contract.SyncerData      = (*Syncer)(nil)
+	_ contract.SyncerIn        = (*Syncer)(nil)
+	_ contract.SyncerRefused   = (*Syncer)(nil)
+	_ contract.SyncerConflicts = (*Syncer)(nil)
+)
 
 // recordOf is a copy of the record of p.
 func (s *Syncer) recordOf(ns, p string) (r record, big, ok bool) {
@@ -933,7 +1060,7 @@ func (s *Syncer) recordOf(ns, p string) (r record, big, ok bool) {
 // Entry is contract.SyncerData.
 func (s *Syncer) Entry(ns, p string, now contract.DataStat) *contract.DataEntryRef {
 	r, _, ok := s.recordOf(ns, p)
-	if !ok || !r.remote() || r.Never || r.Kind != contract.EntryFile {
+	if !ok || !r.remote() || r.Never || r.Kind != contract.EntryFile && r.observed() {
 		return nil
 	}
 	return &contract.DataEntryRef{Version: r.Version, Same: !r.Edited && (r.Local.sameData(now) || r.Was != nil && r.Was.sameData(now))}
@@ -953,7 +1080,8 @@ func (s *Syncer) TakeBack(ns string, paths []string) {
 	}
 	e.post(func(context.Context) {
 		for _, p := range paths {
-			if _, back := e.backs[p]; !back && !e.frees[p] {
+			_, back := e.backs[p]
+			if _, freed := e.frees[p]; !back && !freed {
 				e.asked[p] = true
 			}
 		}
@@ -970,7 +1098,7 @@ func (s *Syncer) Told(ns string, sets []contract.DataSet) {
 	}
 	e.post(func(context.Context) {
 		for _, set := range sets {
-			if set.Kind == contract.DataFileSet && set.DeletedAt != nil {
+			if set.Kind == contract.DataFileSet && set.DeletedAt != nil && set.Version >= e.news[set.Path].Version {
 				e.news[set.Path] = set
 			}
 		}
@@ -990,7 +1118,7 @@ func (s *Syncer) DataReady(ns string) bool {
 }
 
 // OwnRule is this laptop's own copy of a rule file that another writer changed (DataTreeOptions.OwnRule), as the last round left
-// it. ok is false when there is none, and while the space does not run.
+// it, with the lines of another laptop of the owner. ok is false when there is none, and while the space does not run.
 func (s *Syncer) OwnRule(ns, p string) (data []byte, ok bool) {
 	e := s.engine(ns)
 	if e == nil {
@@ -1013,6 +1141,11 @@ func (e *engine) shareOwnRules() {
 	fold, own := e.diskFold(), map[string]ownRule{}
 	for q := range e.meta.OwnRules {
 		r, _ := e.ownCopy(q)
+		if r.More != "" {
+			// The file sync leaves out what another laptop of the owner ignores (ruleData), so it is data here too, or nobody would take
+			// it. The own lines stand last: a line with ! of the other one takes nothing out of them.
+			r = ownRule{Data: r.More + "\n" + strings.TrimPrefix(string(r.bytes()), "\ufeff")}
+		}
 		if fold != contract.FoldNone {
 			q = ignoreKey(q, fold)
 		}

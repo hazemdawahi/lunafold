@@ -11,7 +11,7 @@ import { captureSetupLink, normalizeUserCode, parseApproveId } from "../src/auth
 import { guessPasskeyName, PasskeyCancelled, passkeyError, unlockName } from "../src/auth/passkeys.ts";
 import { completeStepUp, requestStepUp, StepUpCancelled, stepUpFresh, stepUpState, withOwnerYes, withStepUp } from "../src/auth/stepUp.ts";
 import { serverClock } from "../src/lib/clock.ts";
-import { app, leaveRequest, onViewerMessage, onViewerState } from "../src/state/app.ts";
+import { app, leaveRequest, onViewerMessage, onViewerState, refreshStatus, showLastLook, signedOut } from "../src/state/app.ts";
 import { buildContent, initialValues, parseSchema, typedIn } from "../src/state/elicitation.ts";
 import { forgetFirstWords, noteFirstWords } from "../src/state/firstWords.ts";
 import { nearLimit, promptBytes, promptPreview, textPrompt } from "../src/state/prompt.ts";
@@ -474,6 +474,40 @@ describe("sessions snapshot marker (stream.md §6)", () => {
     onViewerState({ kind: "connecting" });
     page(["b"], { done: true });
     expect(held()).toEqual(["b"]);
+  });
+});
+
+describe("the hub's status", () => {
+  const says = (serverTime: number, name: string, patch: Partial<DeploymentStatus> = {}) => ({ ...(statusYes as unknown as DeploymentStatus), serverTime, routerVersion: name, ...patch });
+  const push = (status: DeploymentStatus) => onViewerMessage({ v: 1, type: "status.changed", ts: 1, status } as never);
+  const shown = () => app.get().status?.routerVersion;
+
+  it("keeps what the live connection has said when an older answer comes after it", async () => {
+    let give!: (s: DeploymentStatus) => void;
+    setFetch(async () => json(200, await new Promise<DeploymentStatus>((resolve) => (give = resolve))));
+    const asked = refreshStatus();
+    await flush();
+    push(says(2000, "newer"));
+    give(says(1000, "older"));
+    await asked;
+    expect(shown()).toBe("newer");
+    // One that is as new, or newer, takes its place, and so does one of another deployment, whose clock says nothing here.
+    for (const next of [says(2000, "as new"), says(3000, "newest"), says(1, "another", { deploymentId: "dep_01m1kd33y8hkhye7qrcdejqwkt" })]) {
+      setFetch(async () => json(200, next));
+      await refreshStatus();
+      expect(shown()).toBe(next.routerVersion);
+    }
+  });
+
+  it("takes any answer over the copy of last time, whose time is this browser's", async () => {
+    signedOut();
+    app.set({ auth: "unknown" });
+    showLastLook({ savedAt: 9000, needs: 0, jobs: 0, above: null, status: says(9000, "copy"), sessions: {}, projects: {}, models: {} });
+    setFetch(async () => json(200, says(1000, "hub")));
+    await refreshStatus();
+    expect(shown()).toBe("hub");
+    signedOut();
+    app.set({ auth: "unknown" });
   });
 });
 

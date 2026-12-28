@@ -13,9 +13,9 @@ export interface JoinArgs {
 const WAYS = `Two ways to add this computer to a workspace:
 
   npx lunafold join my-workspace
-  You sign in to Cloudflare, and your phone asks for a number.
+  You sign in to Cloudflare, and your dashboard asks for a number.
 
-  Or without Cloudflare: open Lunafold on your phone and choose Add a computer.
+  Or without Cloudflare: open your dashboard and choose Add a computer.
   It shows a line to type here.
 `;
 

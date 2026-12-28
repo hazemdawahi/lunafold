@@ -6,7 +6,7 @@ import { ApiError, describeError, isApiError } from "../src/api/errors.ts";
 import { buildQuery, http, json as jsonCall, onReached, onUnauthorized, send, setFetch, setSleep } from "../src/api/http.ts";
 import { filesApi, sessionsApi } from "../src/api/routes.ts";
 import { downloadZip } from "../src/files/download.ts";
-import { formatTime, nextFreeDay } from "../src/lib/format.ts";
+import { freeDayWords } from "../src/lib/format.ts";
 import { apiError, json, type Recorded } from "./helpers/fakeRouter.ts";
 
 // The HTTP layer (files-api.md §1–§3, auth.md §8).
@@ -273,9 +273,15 @@ describe("describeError", () => {
     for (const limitName of ["storageBudgetBytes", "doStorage"]) expect(full({ limitName })).toBe("Your hub is full, so this was not added. Your hub's page under Machines shows what helps.");
     for (const other of [full({ limitName: "machineSpaceMaxPercent" }), full()]) expect(other).toBe("The disk of that machine has no room for this.");
     const day = (details: Record<string, unknown>) => describeError(new ApiError(503, { code: "platform_quota_exceeded", details }));
-    const resetAt = 1_797_465_600_000;
-    expect(day({ quota: "doRowsWrittenPerDay", resetAt })).toBe(`Cloudflare's limit for today is reached. It goes on at ${formatTime(resetAt)}.`);
-    expect(day({ quota: "doRequestsPerDay" })).toBe(`Cloudflare's limit for today is reached. It goes on at ${formatTime(nextFreeDay(Date.now()))}.`);
+    const now = Date.now();
+    const clock = vi.spyOn(Date, "now").mockReturnValue(now);
+    try {
+      const resetAt = now + 3_600_000;
+      expect(day({ quota: "doRowsWrittenPerDay", resetAt })).toBe(`Cloudflare's limit for today is reached. It goes on ${freeDayWords(resetAt, now)}.`);
+      expect(day({ quota: "doRequestsPerDay" })).toBe(`Cloudflare's limit for today is reached. It goes on ${freeDayWords(null, now)}.`);
+    } finally {
+      clock.mockRestore();
+    }
     expect(day({ quota: "spendingCap" })).toBe("The spending limit that you set at Cloudflare is reached.");
   });
 

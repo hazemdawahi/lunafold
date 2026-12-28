@@ -1,5 +1,5 @@
 import { useEffect, useMemo } from "react";
-import { D, type DeploymentStatus, type Entry, type GuardConfirmation, type JoinRequest, type PendingElicitation, type PendingPermission, type ServerAdd, type SessionDetail, type SessionRequest, type SessionSummary, type TrustCard } from "../contract.ts";
+import { D, type DeploymentStatus, type Entry, type GuardConfirmation, type JoinRequest, type PendingElicitation, type PendingPermission, type ServerAdd, type SessionDetail, type SessionRequest, type SessionSummary, type TrustCard, type WarningCode } from "../contract.ts";
 import { isApiError } from "../api/errors.ts";
 import { filesApi } from "../api/routes.ts";
 import { backoffDelay } from "../lib/backoff.ts";
@@ -56,6 +56,9 @@ export type NeedKind = Need["kind"];
 const RANK: Record<NeedKind, number> = { join: -1, asleep: 0, permission: 1, question: 1, asks: 1, asks_in_terminal: 1, trust: 2, server_asks: 2, stopped: 3, start_waits: 3, not_started: 3, server_stopped: 3, held_delete: 4, two_versions: 5, many_versions: 5, warning: 6 };
 /** What only a machine can set going again comes after what a tap here can. */
 const rankOf = (n: Need): number => ((n.kind === "asleep" && n.to === null) || (n.kind === "start_waits" && !requestNeedsOwner(n.request)) ? RANK.stopped + 0.5 : RANK[n.kind]);
+
+/** The sign-in of an agent: the page without sessions of our own starts none, and asks nothing about it. */
+const ABOUT_SIGN_IN: ReadonlySet<string> = new Set<WarningCode>(["multiple_credentials", "agent_auth_failed"]);
 
 /** More files than this that changed on two machines are one card. */
 const COPIES_MAX = 3;
@@ -288,13 +291,14 @@ export function useNeeds(): { needs: Need[]; count: number; loading: boolean; co
   const status = useStore(app, (s) => s.status);
   const sessions = useStore(app, (s) => s.sessions);
   const requests = useStore(app, (s) => s.requests);
+  const ours = useStore(app, (s) => s.ourSessions);
   const loading = useStore(app, (s) => s.stale || !s.sessionsLoaded || s.status === null);
   const last = useStore(app, (s) => s.lastNeeds);
   const details = useStore(openRequests, (s) => s.byId);
   const copies = useStore(twoVersions, (s) => s.byNs);
   const asking = useStore(joins, (s) => s.list);
   const adds = useAdds();
-  const needs = useMemo(() => listOf(status, sessions, requests, details, copies, asking, adds), [status, sessions, requests, details, copies, asking, adds]);
+  const needs = useMemo(() => listOf(ours, status, sessions, requests, details, copies, asking, adds), [ours, status, sessions, requests, details, copies, asking, adds]);
   const copiesKnown = status !== null && status.spaces.every((s) => copies[s.spaceId] !== undefined);
   return { needs, count: countOf(needs.length, last, loading, copiesKnown), loading, copiesKnown };
 }
@@ -302,10 +306,11 @@ export function useNeeds(): { needs: Need[]; count: number; loading: boolean; co
 /** The same list outside of a component. */
 export function needsNow(): Need[] {
   const s = app.get();
-  return listOf(s.status, s.sessions, s.requests, openRequests.get().byId, twoVersions.get().byNs, joins.get().list, addsOf(s.status));
+  return listOf(s.ourSessions, s.status, s.sessions, s.requests, openRequests.get().byId, twoVersions.get().byNs, joins.get().list, addsOf(s.status));
 }
 
-function listOf(status: DeploymentStatus | null, sessions: SessionMap, requests: readonly SessionRequest[], details: NeedsInput["details"], copies: NeedsInput["copies"], asking: readonly JoinRequest[], adds: NeedsInput["adds"]): Need[] {
+function listOf(ours: boolean, status: DeploymentStatus | null, sessions: SessionMap, requests: readonly SessionRequest[], details: NeedsInput["details"], copies: NeedsInput["copies"], asking: readonly JoinRequest[], adds: NeedsInput["adds"]): Need[] {
   const machines = machinesOf(status, sessions);
-  return needsOf({ sessions, requests, details, copies, joins: asking, adds, machines, guards: status?.guards ?? NO_GUARDS, warnings: placeWarnings(status, { machines, sessions, now: Date.now() }) });
+  const warnings = placeWarnings(status, { machines, sessions, now: Date.now() }).filter((w) => ours || !ABOUT_SIGN_IN.has(w.warning.code));
+  return needsOf({ sessions, requests, details, copies, joins: asking, adds, machines, guards: status?.guards ?? NO_GUARDS, warnings });
 }

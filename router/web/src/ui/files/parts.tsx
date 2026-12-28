@@ -4,8 +4,8 @@ import type { Entry } from "../../contract.ts";
 import { fileKind, isCode } from "../../files/fileTypes.ts";
 import { baseName } from "../../files/paths.ts";
 import { RemoteText } from "../../render/remoteText.tsx";
-import { COVER, ROW } from "../home/Tree.tsx";
 import { LABEL, QUIET, ROW_SIDES, ROW_TEXT } from "../projects/look.ts";
+import { COVER, ROW } from "../shared/rows.tsx";
 import { SkeletonValue } from "../shared/Skeletons.tsx";
 import { cn } from "@/lib/utils";
 
@@ -55,6 +55,8 @@ export function Crumbs({ items, label = "Path" }: { items: Crumb[]; label?: stri
       ref={line}
       aria-label={label}
       data-slot="crumbs"
+      // A browser leaves a link that it focuses where it is when a part of it is in view.
+      onFocus={(e) => e.target.scrollIntoView({ block: "nearest", inline: "nearest" })}
       className="-ml-1.5 flex min-h-11 min-w-0 flex-1 items-center overflow-x-auto [mask-image:linear-gradient(90deg,transparent,#000_var(--cut,0px),#000_calc(100%_-_var(--more,0px)),transparent)] [scrollbar-width:none] md:min-h-10 [&::-webkit-scrollbar]:hidden"
     >
       {items.map((c, i) => {

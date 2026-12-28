@@ -178,6 +178,8 @@ func TestHold(t *testing.T) {
 		{"the platform's new day begins a little later", []refusal{{ReasonDay, "02 10:00:00", "03 00:00:00"}, {ReasonDay, "03 00:00:20", "04 00:00:00"}}, ReasonDay, "03 00:10:20"},
 		{"two parts hear it", []refusal{{ReasonDay, "02 10:00:00", "03 00:00:00"}, {ReasonDay, "03 00:00:20", "04 00:00:00"}, {ReasonDay, "03 00:00:25", "04 00:00:00"}}, ReasonDay, "03 00:10:25"},
 		{"the second no of a new day counts", []refusal{{ReasonDay, "02 10:00:00", "03 00:00:00"}, {ReasonDay, "03 00:00:20", "04 00:00:00"}, {ReasonDay, "03 00:10:20", "04 00:00:00"}}, ReasonDay, "04 00:00:20"},
+		{"the first no of all comes while the platform's new day is late", []refusal{{ReasonDay, "03 00:02:00", "04 00:00:00"}}, ReasonDay, "03 00:12:00"},
+		{"and the second one counts", []refusal{{ReasonDay, "03 00:02:00", "04 00:00:00"}, {ReasonDay, "03 00:12:00", "04 00:00:00"}}, ReasonDay, "04 00:00:20"},
 		{"a new day that is used up after retry", []refusal{{ReasonDay, "02 10:00:00", "03 00:00:00"}, {ReasonDay, "03 00:28:00", "04 00:00:00"}}, ReasonDay, "04 00:00:20"},
 		{"a refusal after the clock was set back is a new hold", []refusal{{ReasonDay, "02 16:00:00", "03 06:00:00"}, {ReasonDay, "02 10:00:00", "03 00:00:00"}}, ReasonDay, "03 00:00:20"},
 		{"the last refusal tells that the clock was set back, not the first", []refusal{{ReasonDay, "02 10:00:00", "03 00:00:00"}, {ReasonRoom, "02 16:00:00", ""}, {ReasonRoom, "02 15:00:00", ""}}, ReasonRoom, "02 15:10:00"},
@@ -283,8 +285,8 @@ func TestHoldWhenADayBeginsLate(t *testing.T) {
 
 // A router that says no for two weeks, and a device that looks every few seconds. Its clock is up to 12 hours wrong and is
 // set now and then, and it sleeps for hours. It asks too early only once for each time the clock was set, and when asking
-// is right it waits no longer than the clock was set back. Right after the end of a used-up day asking is right again after
-// retry.
+// is right it waits no longer than the clock was set back. Right after the end of a used-up day, and in the first minutes of
+// each day, asking is right again after retry.
 func TestHoldRandom(t *testing.T) {
 	const retry, spread = 10 * time.Minute, 25 * time.Second
 	wrong := func(rng *rand.Rand) time.Duration { return time.Duration(rng.Int64N(int64(day))) - 12*time.Hour }
@@ -333,7 +335,8 @@ func TestHoldRandom(t *testing.T) {
 			set, back = false, 0
 			right = utc.Add(retry)
 			must = right
-			if reason == ReasonRoom || !now.Before(newDay) && now.Before(newDay.Add(retry)) {
+			left := until.Sub(now)
+			if reason == ReasonRoom || !now.Before(newDay) && now.Before(newDay.Add(retry)) || left > day-retry && left <= day {
 				continue
 			}
 			newDay = h.Next()

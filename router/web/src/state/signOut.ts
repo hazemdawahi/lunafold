@@ -1,6 +1,5 @@
 import { isApiError } from "../api/errors.ts";
 import { authApi } from "../api/routes.ts";
-import { signOutPush } from "./push.ts";
 
 // A sign-out that the owner asked for holds at once, here and in the other tabs of this browser (state/app.ts leave).
 // The hub hears of it as soon as it can be reached; until then a mark in the browser says that it has not. While the mark
@@ -47,10 +46,16 @@ export function noteBack(): void {
   unmark();
 }
 
+let first: () => Promise<void> = () => Promise.resolve();
+/** What this browser ends before its sign-in does: its notifications, where the page has any (state/ours.ts). */
+export function beforeLogout(end: () => Promise<void>): void {
+  first = end;
+}
+
 let telling: Promise<boolean> | null = null;
 /** Ends the sign-in at the hub, and before it this browser's notifications (push.md §8). False when the hub could not be reached. */
 export function tellHub(): Promise<boolean> {
-  telling ??= signOutPush()
+  telling ??= first()
     .then(() => authApi.logout())
     .then(
       () => true,

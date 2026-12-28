@@ -24,6 +24,8 @@ type waiting struct {
 	p     *readyProject // nil for a tool of Homebrew
 	token string        // of p; "" when nobody can say what a yes would be for
 	item  homebrew.Item
+	// database: of p's databases, which the owner starts himself.
+	database bool
 }
 
 // lookAt looks now. The projects come first, then Homebrew's tools.
@@ -38,6 +40,12 @@ func (r *ready) lookAt(ctx context.Context) (all []waiting) {
 	for _, p := range seen {
 		if p.trouble != nil && !p.not {
 			all = append(all, r.lookOf(ctx, p))
+		}
+		for _, t := range p.lines {
+			if !p.not {
+				all = append(all, waiting{p: p, token: "database", database: true,
+					LookItem: control.LookItem{Project: t.Project, Why: t.Why(), Command: t.Fix, Yours: true}})
+			}
 		}
 	}
 	for _, i := range slices.Concat(brew.Failed, brew.Left) {
@@ -164,10 +172,17 @@ func (r *ready) refuse(ctx context.Context, id string) error {
 	r.mu.Lock()
 	if w.p == nil {
 		r.mem.Homebrew.Refuse(w.item)
+		if is := r.mem.Formulae[w.item.Name]; !w.item.Cask && is.State == isWaiting { // also when he installs it himself later
+			r.mem.Formulae[w.item.Name] = start{State: isOver}
+		}
 	} else {
 		mem := r.mem.Projects[w.p.key]
-		mem.Not = w.token
+		if !w.database {
+			mem.Not = w.token
+		}
+		mem.NoDatabases = true
 		r.mem.Projects[w.p.key] = mem
+		r.endWishes(w.p.key)
 	}
 	r.mu.Unlock()
 	r.save()

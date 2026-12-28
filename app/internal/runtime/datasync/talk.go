@@ -42,6 +42,7 @@ func (l *Loop) talk(ctx context.Context) {
 				l.mu.Lock()
 				if l.hello == epoch {
 					l.quiet = l.o.Clock.Now().Add(retry)
+					l.deaf()
 				}
 				l.mu.Unlock()
 			}
@@ -155,7 +156,10 @@ func (l *Loop) speak(ctx context.Context) error {
 			return err
 		}
 		l.mu.Lock()
-		l.greeted = hello
+		if l.greeted != hello {
+			l.greeted = hello
+			l.tell()
+		}
 		more := len(l.drops)+len(l.holds) > 0
 		for id, c := range l.pending {
 			more = more || len(c) > 0 && !l.paused[id]
@@ -202,7 +206,7 @@ func (l *Loop) hold(ctx context.Context, spaceID string) error {
 		}
 		for _, path := range r.Unknown {
 			if s, ok := sets[path]; ok {
-				unknown = append(unknown, putOf(s, s.Version))
+				unknown = append(unknown, putOf(s, s.Version, l.o.Clock.Now()))
 			}
 		}
 		if !r.More || h.Last {
@@ -264,9 +268,9 @@ func (l *Loop) stays(s contract.DataSet) bool {
 }
 
 // putOf says that this device has a version of the router's, after base.
-func putOf(set contract.DataSet, base int64) contract.DataChange {
+func putOf(set contract.DataSet, base int64, now time.Time) contract.DataChange {
 	return contract.DataChange{SpaceID: set.SpaceID, Path: set.Path, Kind: set.Kind, Op: contract.DataPut, Base: base,
-		ManifestID: set.ManifestID, Size: &set.Size, Files: &set.Files, ConflictOf: set.ConflictOf, ChangedAt: &set.ChangedAt}
+		ManifestID: set.ManifestID, Size: &set.Size, Files: &set.Files, ConflictOf: set.ConflictOf, ChangedAt: &set.ChangedAt, AgeMs: new(set.AgeMs(now))}
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -315,6 +319,7 @@ func (l *Loop) say(ctx context.Context) error {
 		} else {
 			l.lookBy(space, l.o.quiet(contract.DataLookAfterEventMs), c.Path)
 			l.spot(space).failed = contract.NewError(contract.CodeLocked, "a big file is being replaced") // for LookNow
+			l.touch(space, c.Path)
 		}
 	}
 	l.mu.Unlock()
@@ -366,21 +371,27 @@ func (l *Loop) changes(ctx context.Context, said []contract.DataChange, ours boo
 		if err != nil {
 			l.o.Logger.Debug("an answer of the router was not taken", "path", c.Path, "op", c.Op, "err", err)
 		}
-		if more[c.SpaceID] = append(more[c.SpaceID], ""); again {
+		if again {
 			more[c.SpaceID] = append(more[c.SpaceID], c.Path)
+		}
+		if e := answers[i].Error; e == nil || e.Code != contract.CodeNotFound || c.Op != contract.DataMove { // that one was said as another change
+			l.mu.Lock()
+			l.answered(c, err == nil && !again && knows(c, answers[i]))
+			l.mu.Unlock()
 		}
 	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	for id, paths := range more {
-		paths = slices.DeleteFunc(paths, func(p string) bool { return p == "" })
-		if s := l.spot(id); len(paths) == 0 {
-			s.repeat = 0
-		} else if s.repeat++; s.repeat <= 3 { // what comes of this answer is said soon, but it never goes round and round
-			l.lookBy(id, 0, paths...)
-		}
+		l.lookNow(id, paths...)
 	}
 	return nil
+}
+
+// knows reports whether an answer means that the router has what is on this disk: an older version that nobody changed here counts,
+// since a transfer brings the newer one.
+func knows(c contract.DataChange, a contract.DataAnswer) bool {
+	return a.Held == "" && a.Waits == "" && !a.Rejected && (a.Error == nil || a.Older && c.Op == contract.DataPut || a.Error.Code == contract.CodeNotFound && c.Op != contract.DataPut)
 }
 
 // answer takes the answer to a change. again: the next look has more to say about it.

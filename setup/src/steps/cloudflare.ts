@@ -6,13 +6,13 @@ import { type Ctx, persist } from "../context.ts";
 import { aborted, ApiError, SetupError } from "../errors.ts";
 import { CF } from "../io/cloudflare-api.ts";
 import type { CloudflareAccount, CloudflareApi, SignInEnd, Wait, WranglerWhoami } from "../io/types.ts";
-import { withRetry } from "../lib/retry.ts";
+import { backoffMs, withRetry } from "../lib/retry.ts";
 import { dropTempDir, openTempDir, SIGN_IN_PREFIX, staleTempDirs } from "../lib/temp.ts";
 import { platformOf } from "../platform/index.ts";
 import type { Background } from "../run/background.ts";
 import { hasHub } from "../state.ts";
 import { loadTool, toolIsHere, toolLoaded } from "./cloudflare-tool.ts";
-import { during, need, type Trouble, untilEnter, wranglerFor } from "./common.ts";
+import { during, need, PAGE_CLOSED, type Trouble, untilEnter, wranglerFor } from "./common.ts";
 
 // ---- one sign-in --------------------------------------------------------------------------------------------------
 
@@ -43,7 +43,7 @@ async function askForAllow(ctx: Ctx): Promise<SignInEnd> {
     });
     // Not at once: most people are on Cloudflare's page by then.
     void io.clock.sleep(DEFAULTS.setupHelpAfterMs).then(() => {
-      if (!asking.signal.aborted) wait?.say("Waiting for Allow in your browser. Page closed? Press Enter");
+      if (!asking.signal.aborted) wait?.say(`Waiting for Allow in your browser. ${PAGE_CLOSED}`);
     });
   };
   const onAnyDevice = (link: string, code: string) => {
@@ -76,6 +76,17 @@ const didNotWork = (why: string | null = null): Trouble => ({
   what: "The Cloudflare sign-in did not work.",
   ...(why === null ? {} : { why }),
   fix: "press Enter to try again.",
+});
+
+/** The code of Cloudflare's in what its tool says went wrong; null: Cloudflare gave no answer. */
+const codeIn = (said = ""): string | null => /\[code: (\d+)\]/.exec(said)?.[1] ?? null;
+
+/** After Allow nothing came from Cloudflare: the sign-in is there, and the network is not. */
+const silent = (why?: string): Trouble => ({
+  code: "cloudflare_silent",
+  what: "Cloudflare did not answer.",
+  ...(why === undefined ? {} : { why }),
+  fix: "look at your network, then press Enter.",
 });
 
 function troubleOf(ctx: Ctx, end: SignInEnd): Trouble {
@@ -127,18 +138,24 @@ function leftOut({ session }: Ctx): string[] {
   return given === undefined ? [] : SIGN_IN_PERMISSIONS.filter((p) => !given.includes(p));
 }
 
-/** Who is signed in and what they may open, with the token for setup's own calls. */
-async function whoIsIn(ctx: Ctx): Promise<WranglerWhoami | Trouble> {
+/** Who is signed in and what they may open, with the token for setup's own calls. A network that is away makes it slow. */
+const whoIsIn = (ctx: Ctx): Promise<WranglerWhoami | Trouble> => during(ctx, "Looking at your account", askWho(ctx));
+
+async function askWho(ctx: Ctx): Promise<WranglerWhoami | Trouble> {
   const { session } = ctx;
-  try {
-    const who = await wranglerFor(ctx).whoami();
-    if (!who.loggedIn) return didNotWork();
-    session.cloudflarePermissions = who.permissions;
-    session.cloudflareToken = await wranglerFor(ctx).authToken();
-    return who;
-  } catch (e) {
-    if (!(e instanceof SetupError)) throw e;
-    return didNotWork(e.why ?? null);
+  for (let n = 1; ; n++) {
+    try {
+      const who = await wranglerFor(ctx).whoami();
+      if (!who.loggedIn) return didNotWork();
+      session.cloudflarePermissions = who.permissions;
+      session.cloudflareToken = await wranglerFor(ctx).authToken();
+      return who;
+    } catch (e) {
+      if (!(e instanceof SetupError)) throw e;
+      // Allow was chosen. A network that fails for a moment right after it costs nobody a second click.
+      if (n >= DEFAULTS.setupHttpAttempts) return codeIn(e.why) === null ? silent(e.why) : didNotWork(e.why);
+      await ctx.io.clock.sleep(backoffMs(n));
+    }
   }
 }
 
@@ -146,10 +163,19 @@ async function whoIsIn(ctx: Ctx): Promise<WranglerWhoami | Trouble> {
 async function signInOnce(ctx: Ctx): Promise<WranglerWhoami | Trouble> {
   await endSignIn(ctx);
   const end = await askForAllow(ctx);
-  if (end.end === "signed_in") return during(ctx, "Looking at your account", whoIsIn(ctx));
+  if (end.end === "signed_in") return whoIsIn(ctx);
   await endSignIn(ctx);
   if (end.end === "stopped") throw aborted();
   return troubleOf(ctx, end);
+}
+
+/** After Enter: where Allow was chosen, the sign-in that is there is asked first. A page opens only where that cannot help. */
+async function onceMore(ctx: Ctx, { code }: Trouble): Promise<WranglerWhoami | Trouble> {
+  if (code !== "cloudflare_silent" && code !== "cloudflare_no_account") return signInOnce(ctx);
+  const again = await whoIsIn(ctx);
+  // An account that was made meanwhile can belong to another login.
+  const useless = "code" in again ? again.code !== "cloudflare_silent" : code === "cloudflare_no_account" && again.accounts.length === 0;
+  return useless ? signInOnce(ctx) : again;
 }
 
 /**
@@ -172,10 +198,8 @@ async function signIn(ctx: Ctx, midway: boolean, tool?: () => Promise<void>): Pr
   for (let who = await signInOnce(ctx); ; ) {
     const trouble = "code" in who ? who : await takeAccount(ctx, who, midway);
     if (trouble === null) return;
-    await untilEnter(ctx, trouble);
-    // An account that was made meanwhile: the sign-in that is there may open it already.
-    const again = trouble.code === "cloudflare_no_account" ? await whoIsIn(ctx) : null;
-    who = again !== null && !("code" in again) && again.accounts.length > 0 ? again : await signInOnce(ctx);
+    await untilEnter(ctx, trouble, trouble.code === "cloudflare_silent" ? "look at your network, then run the same command again." : undefined);
+    who = await onceMore(ctx, trouble);
   }
 }
 
@@ -365,7 +389,7 @@ async function mended(ctx: Ctx, e: unknown, first: boolean): Promise<boolean> {
     });
     return true;
   }
-  const code = byApi ? e.code : (/\[code: (\d+)\]/.exec(said)?.[1] ?? null);
+  const code = byApi ? e.code : codeIn(said);
   const ranOut = byApi && e.status === 401;
   // 403 with the code of a storage that is off is an answer, no refusal.
   if (!ranOut && code !== CF.unauthorized && !(byApi && e.status === 403 && code !== CF.r2NotEntitled)) return false;

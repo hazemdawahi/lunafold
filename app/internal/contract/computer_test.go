@@ -47,6 +47,10 @@ func TestFormsOfAComputersList(t *testing.T) {
 		{"the most casks", list(in("HomebrewList", "casks").MaxItems), list(ComputerListNamesMax)},
 		{"the most taps", list(in("HomebrewList", "taps").MaxItems), list(ComputerListNamesMax)},
 		{"the most lock files", list(in("ToolingManifest", "installed").MaxItems), list(ComputerRecordsMax)},
+		{"the most databases", list(in("ToolingManifest", "databases").MaxItems), list(ComputerRecordsMax)},
+		{"the kinds of a database", plain(in("ListedDatabase", "kind")), list(listedDatabases)},
+		{"a service", in("ListedDatabase", "service").Pattern, listedServiceRe.String()},
+		{"the most Compose files", list(in("ListedDatabase", "files").MaxItems), list(DatabaseFilesMax)},
 	} {
 		if c.schema != c.own {
 			t.Errorf("%s: the schema has %s, Go %s", c.what, c.schema, c.own)
@@ -77,6 +81,18 @@ func TestCleanLeavesOutWhatHasNotTheForm(t *testing.T) {
 	}
 	if len(m.Runtimes) != 1 || len(m.Installed) != 1 || m.Installed[0] != good {
 		t.Errorf("after Clean: runtimes %+v, installed %+v", m.Runtimes, m.Installed)
+	}
+
+	ran := ListedDatabase{SpaceID: good.SpaceID, Files: []string{"shop/compose.yaml"}, Service: "db", Kind: DatabasePostgres, At: 1}
+	supabase := ListedDatabase{SpaceID: good.SpaceID, Files: []string{"site/supabase/config.toml"}, Kind: DatabaseSupabase, At: 1}
+	but := func(change func(*ListedDatabase)) ListedDatabase { l := ran; change(&l); return l }
+	d := ToolingManifest{Databases: []ListedDatabase{
+		but(func(l *ListedDatabase) { l.Service = "--build" }), but(func(l *ListedDatabase) { l.Service = "" }),
+		but(func(l *ListedDatabase) { l.Files = nil }), but(func(l *ListedDatabase) { l.Files = []string{"../compose.yaml"} }),
+		but(func(l *ListedDatabase) { l.Files = []string{"a", "b", "c", "d", "e"} }), but(func(l *ListedDatabase) { l.Kind = "oracle" }),
+		but(func(l *ListedDatabase) { l.Kind = DatabaseSupabase }), but(func(l *ListedDatabase) { l.SpaceID = "x" }), ran, supabase}}
+	if d.Clean(); len(d.Databases) != 2 || d.Databases[0].Service != "db" || d.Databases[1].Kind != DatabaseSupabase {
+		t.Errorf("databases after Clean: %+v", d.Databases)
 	}
 
 	many := ToolingManifest{Installed: make([]InstalledLock, ComputerRecordsMax+5)}

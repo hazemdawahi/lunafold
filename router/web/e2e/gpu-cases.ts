@@ -47,7 +47,7 @@ export async function fromSetupToReady(page: Page, mock: MockClient): Promise<vo
   await expect(row(page)).toHaveCount(0);
   await set(mock, gpu({ state: "setting_up", line: FOUND }));
   await expect(title(page)).toHaveText("Setting up the GPU, about 5 minutes");
-  await expect(row(page)).toContainText("Sessions can start meanwhile.");
+  await expect(row(page)).toContainText(mock.ourSessions ? "Sessions can start meanwhile." : "The server works all the same.");
   await expect(says(page)).toHaveText(FOUND);
   await set(mock, gpu({ state: "setting_up", reason: "waits_for_quiet", line: lineOf("waits_for_quiet") }));
   await expect(title(page)).toHaveText("The GPU waits for a quiet moment");

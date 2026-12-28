@@ -229,14 +229,34 @@ const stopped: Case[] = [
 ];
 const interrupted = stopped.map((c) => ({ status: 130, ...c }));
 
+/** Without sessions of our own (config.md §3): what a person gets. */
+const named = (cases: Case[], is: string): Case => cases.find((c) => c.is === is) ?? expect.fail(is);
+const cut = (what: string, n?: number) => ({ set: (w: World) => (yes(w), stopAt(w, what, n)) });
+const alone: Case[] = [
+  ...["a new server without Docker", "the same, and the owner wants to see every change first", "a server where Docker runs: nobody is asked"].map((is) => named(runs, is)),
+  ...["sudo asks for a password", "nobody at the terminal, and --yes", "the same command again: nothing is missing", "a server that another computer added"].map((is) => named(runs, is)),
+  named(stops, "needs_yes"),
+  { is: "Ctrl-C at the question", set: (w) => stopAt(w, "ask"), status: 130 },
+  { is: "the same command again", first: [{ set: (w) => stopAt(w, "ask") }], set: yes },
+  { is: "Ctrl-C while Docker is set up", ...cut("line", 2), status: 130 },
+  { is: "the same command again", first: [cut("line", 2)] },
+  { is: "Ctrl-C while the hub waits for the server", ...cut("hub", 3), status: 130 },
+  { is: "the same command again", first: [cut("hub", 3)] },
+  { is: "Ctrl-C once the hub shows it", ...cut("record", 2), status: 130 },
+  { is: "the same command again", first: [cut("record", 2)] },
+];
+
 const screens: World[] = [];
-async function saved(cases: Case[], columns: number): Promise<string> {
+async function saved(cases: Case[], columns: number, sessions = true): Promise<string> {
   let text = "";
   for (const { is, set, options = {}, first = [], status = 0 } of cases) {
     const w = new World();
+    w.sessions = sessions;
     for (const run of first) {
       run.set?.(w);
       await w.add(run.options);
+      // What was under way at Ctrl-C comes to its end.
+      await w.clock.turn();
       w.before = null;
       w.answers = [];
     }
@@ -254,6 +274,40 @@ describe.each([80, 50])("the screens at %i columns", (columns) => {
   it.each(Object.keys(all))("%s", async (name) => {
     await expect(await saved(all[name] ?? [], columns)).toMatchFileSnapshot(`transcripts/${name}-${columns}.txt`);
   });
+  it("without sessions of our own", async () => {
+    await expect(await saved(alone, columns, false)).toMatchFileSnapshot(`transcripts/alone-${columns}.txt`);
+  });
+});
+
+it("says the same without sessions of our own, but for the agent's part", async () => {
+  // Those are about a key, or end with a sign-in that is still missing there.
+  const theirs = /API key|sign-in|nobody at the terminal|that another computer added$|follows it$|^(no|bad)_key$/;
+  const both = [...runs, ...looks, ...ends, ...stops, ...interrupted].filter((c) => !theirs.test(c.is));
+  expect(both.length).toBeGreaterThan(60);
+  for (const { is, set, options, first = [] } of both) {
+    const [on, off] = await Promise.all(
+      [true, false].map(async (sessions) => {
+        const w = new World();
+        w.sessions = sessions;
+        for (const run of first) {
+          run.set?.(w);
+          await w.add(run.options);
+          await w.clock.turn();
+          Object.assign(w, { before: null, answers: [] });
+        }
+        set?.(w);
+        const status = await w.add(options);
+        // With a sign-in in the call of the install, the time ends where that opened.
+        return { w, status, said: w.lines().map((line) => line.replace(/, in (\d+ min )?\d+ s\.$/, ", in a while.")) };
+      }),
+    );
+    if (on === undefined || off === undefined) throw new Error(is);
+    expect([off.status, off.said], is).toEqual([on.status, on.said.filter((line) => !line.startsWith("Sign in to Claude on "))]);
+    // The table names what an earlier Lunafold left on a server.
+    expect(off.w.text().replaceAll("files and sign-ins", ""), is).not.toMatch(/sign[- ]?in|session|reply|Claude|\bagent/i);
+    expect([off.w.logins, off.w.record.own?.signIn], is).toEqual([[], is === "key_lost" ? "confirmed" : undefined]);
+    expect(JSON.stringify(off.w.calls), is).not.toContain("--sign-in");
+  }
 });
 
 it("has a screen for every outcome, end and stop", () => {
@@ -298,7 +352,7 @@ afterAll(() => {
 it("explains itself where the address is missing, and where it is wrong", async () => {
   const said = [[], ["--help"], ["sam@build box"], ["build-box:2222"], ["-oProxyCommand=x"], ["--key", "sk-ant-api03-x", "build-box"], ["build-box", "--name", "a/b"], ["build-box", "--image", "x"]].map(
     (argv) => {
-      const answer = parseAdd(argv);
+      const answer = parseAdd(argv, true);
       return `$ npx lunafold add ${argv.join(" ")}\n${"text" in answer ? `${answer.text}(${answer.status})` : "no text"}\n`;
     },
   );

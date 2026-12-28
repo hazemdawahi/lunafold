@@ -112,6 +112,7 @@ export class ProjectList {
     private readonly sessions: () => Home[],
     stored: StoredList | null,
     private readonly max: Record<LimitName, number> = DEFAULTS,
+    private readonly sessionsOn = true,
   ) {
     this.get = index;
     for (const p of stored?.list ?? [{ id: `prj_${spaceId.slice(4)}`, root: "", kind: "workspace" as const }]) this.put(p);
@@ -526,7 +527,7 @@ export class ProjectList {
     for (const h of this.sessions()) {
       const p = this.of(h);
       last.set(p, Math.max(last.get(p) ?? 0, h.lastActivityAt));
-      if (!h.archived) live.add(p);
+      if (this.sessionsOn && !h.archived) live.add(p); // while they are off nobody can archive one (files-api.md §6.1)
     }
     const shown = new Map<string, ProjectRec>();
     for (const [key, p] of this.byRoot) {
@@ -571,6 +572,7 @@ export class Projects {
     private readonly files: FilesEngine,
     private readonly warnings: Warnings,
     private readonly sessions: () => SessionRec[],
+    private readonly sessionsOn = true,
   ) {}
 
   reset(): void {
@@ -588,7 +590,7 @@ export class Projects {
     const fold = n?.case_insensitive === 0 ? (p: string) => p : foldPath;
     const homes = () => this.sessions().filter((s) => s.spaceId === ns).map((s): Home => ({ ...homeOf(s), archived: s.archived, lastActivityAt: s.lastActivityAt }));
     const row = this.db.one<{ data: string }>("SELECT data FROM proj WHERE ns = ?", ns);
-    const list = new ProjectList(ns, fold, this.index(ns), homes, row === null ? null : (JSON.parse(row.data) as StoredList));
+    const list = new ProjectList(ns, fold, this.index(ns), homes, row === null ? null : (JSON.parse(row.data) as StoredList), undefined, this.sessionsOn);
     const missed = n !== null && n.proj_seq !== n.head_seq;
     if (row === null || missed) {
       // state.md §17.3: a space without a list gets it from the index (one query) and the sessions, and one that is there

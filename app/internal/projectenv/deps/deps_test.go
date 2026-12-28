@@ -418,7 +418,7 @@ func TestAChangedLockFile(t *testing.T) {
 	for _, busy := range []func() bool{nil, func() bool { return true }} {
 		p.Machine.Busy = busy
 		done, calls, err := p.install()
-		if err != nil || done.State != machine.There || len(calls) > 0 || len(done.Notes) != 1 || !p.Has("project/node_modules/old") {
+		if err != nil || done.State != machine.There || len(calls) > 0 || len(done.Notes) != 1 || !done.Old || !p.Has("project/node_modules/old") {
 			t.Errorf("busy: %+v %v %v", done, calls, err)
 		}
 	}

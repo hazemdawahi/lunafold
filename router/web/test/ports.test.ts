@@ -161,7 +161,7 @@ describe("whose port it is", () => {
 
 describe("what is one app", () => {
   const project = (root: string, kind: ProjectView["kind"] = "repository", spaceId = "sp1"): ProjectView => ({
-    ...{ id: `${spaceId}:${root}`, hubId: null, spaceId, root, name: root, kind, missing: false, lastActivityAt: null, href: "" },
+    ...{ id: `${spaceId}:${root}`, hubId: null, spaceId, root, name: root, kind, missing: false, lastActivityAt: null, servers: null, href: "" },
   });
   const projects = [project("shop"), project("shop/.copies/fix", "worktree"), project("", "workspace")];
   /** The apps of a session as the page finds them, each as its ports; the first number is where a tap goes. */

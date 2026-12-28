@@ -2,7 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { D, type MeResponse, type SessionDetail } from "../src/contract.ts";
 import { http, onReached, onUnauthorized, setFetch, setSleep } from "../src/api/http.ts";
-import { app, askAgain, bootAuth, installGlobalHandlers, LAST_LOOK_KEY, loadSessions, onViewerMessage, refreshStatus, showLastLook, signedIn, signedOut } from "../src/state/app.ts";
+import { app, askAgain, bootAuth, installGlobalHandlers, LAST_LOOK_KEY, loadSessions, onViewerMessage, onViewerPong, refreshStatus, showLastLook, signedIn, signedOut } from "../src/state/app.ts";
 import { kept } from "../src/state/kept.ts";
 import { models } from "../src/state/models.ts";
 import { keepLastLook, lastLook, readLastLook, recall, remember } from "../src/state/remember.ts";
@@ -38,10 +38,13 @@ afterEach(() => {
 describe("the copy", () => {
   it("holds the names, states and times of what the page shows, and reads back as such", () => {
     const projects = { [NS]: [{ projectId: "prj_01m4ct3ve8hmpcbsmmqz5y9jyz", spaceId: NS, root: "shop", kind: "repository" as const, name: "shop", mainProjectId: null, parentProjectId: null, state: "present" as const, lastActivityAt: 7 }] };
-    signedInWith({ projects });
+    signedInWith({ projects, status: status({ devices: [device({ presence: "offline", asleep: true }), device({ deviceId: "dev_01m4ct3ve8hmpcbsmmqz5y9jyz", name: "Mac mini", presence: "offline" })], jobs: [{}, {}] as never }) });
     const s = app.get();
     const back = readLastLook(lastLook(s, 3, { a: "Opus 5.6", gone: "x" }))!;
     expect(back.needs).toBe(3);
+    // Of the jobs only how many there were.
+    expect([back.jobs, back.status.jobs]).toEqual([2, undefined]);
+    expect(back.status.devices.map((d) => d.asleep)).toEqual([true, undefined]);
     expect(back.savedAt).toBe(NOW);
     expect(back.models).toEqual({ a: "Opus 5.6" });
     expect(back.projects).toEqual(projects);
@@ -74,6 +77,37 @@ describe("the copy", () => {
       ["level", { reportedAt: expect.any(Number), state: "unknown", up: 0, down: 0, problemCount: 0 }],
       ["behind", { reportedAt: expect.any(Number), state: "unknown", up: 0, down: 0, problemCount: 3 }],
     ]);
+  });
+
+  it("holds how much room the first screen had over its lists: three whole numbers, and only ones that can be", () => {
+    const above = { width: 390, line: 44, asks: 231 };
+    signedInWith({ lastAbove: above });
+    const written = JSON.parse(lastLook(app.get(), 0, {})!) as Record<string, unknown>;
+    expect(written.above).toEqual(above);
+    const read = (v: unknown) => readLastLook(JSON.stringify({ ...written, above: v }));
+    expect(read({ ...above, title: SECRET })!.above).toEqual(above);
+    expect(read({ width: 1440, line: 400, asks: 4000 })!.above).toEqual({ width: 1440, line: 400, asks: 4000 });
+    // Without them, or with ones that no screen has, the rest of the copy holds.
+    for (const bad of [undefined, null, 44, [], {}, { ...above, line: 401 }, { ...above, asks: 4001 }, { ...above, line: -1 }, { ...above, asks: 1.5 }, { ...above, asks: "231" }, { line: 44, asks: 231 }]) {
+      const back = read(bad)!;
+      expect([bad, back.above, back.status.devices.length]).toEqual([bad, null, 2]);
+    }
+    const laptop = { width: 1440, line: 21, asks: 0 };
+    showLastLook(read(laptop)!);
+    expect(app.get().lastAbove).toEqual(laptop);
+    signedOut();
+    expect(app.get().lastAbove).toBeNull();
+  });
+
+  it("is written again when only that room has changed", () => {
+    vi.useFakeTimers({ now: NOW, toFake: ["Date", "setTimeout", "clearTimeout"] });
+    signedInWith();
+    const stop = keepLastLook();
+    const above = { width: 390, line: 22, asks: 248 };
+    app.set({ lastAbove: above });
+    vi.advanceTimersByTime(D.webLastLookWriteAfterMs);
+    expect(recall()?.above).toEqual(above);
+    stop();
   });
 
   it("never holds a message, a command, a path, a detail, an error, a browser or a token", () => {
@@ -234,6 +268,18 @@ describe("a start with the copy", () => {
     expect(Object.values(app.get().sessions).map((s) => [s.sessionId, s.title])).toEqual([["a", "Newer"]]);
   });
 
+  it("without sessions of our own is fresh with the status and the word of who is signed in, before the live connection is there", async () => {
+    const { agentSessions: _, ...without } = status();
+    startWith();
+    app.set({ ourSessions: false });
+    setFetch(async (url) => (url.startsWith("/v1/sessions") ? apiError(403, "forbidden") : json(200, without)));
+    await refreshStatus();
+    expect(app.get().stale).toBe(true);
+    signedIn(me());
+    expect(app.get()).toMatchObject({ stale: false, projectsCame: false });
+    app.set({ ourSessions: true });
+  });
+
   it("is fresh too with what the live connection says; a session it changed meanwhile stays", async () => {
     startWith();
     signedIn(me());
@@ -244,6 +290,24 @@ describe("a start with the copy", () => {
     live([session({ sessionId: "a" })], true);
     expect(app.get().stale).toBe(false);
     expect(Object.keys(app.get().sessions)).toEqual(["a"]);
+  });
+
+  it("holds until the hub was last there, also when that had no news; the copy only until it was kept", async () => {
+    const heardAt = (ms: number) => {
+      vi.setSystemTime(NOW + ms);
+      onViewerPong();
+      return app.get().heardAt;
+    };
+    startWith();
+    expect(heardAt(HOUR)).toBe(NOW);
+    setFetch(async (url) => (url.startsWith("/v1/sessions") ? json(200, { sessions: [], nextCursor: null }) : json(200, status())));
+    await refreshStatus();
+    await loadSessions();
+    signedIn(me());
+    expect(heardAt(2 * HOUR)).toBe(NOW + 2 * HOUR);
+    // Before the hub's first word there is nothing that could hold.
+    signedOut();
+    expect(heardAt(3 * HOUR)).toBeNull();
   });
 
   it("drops the copy of another deployment at the same address", async () => {

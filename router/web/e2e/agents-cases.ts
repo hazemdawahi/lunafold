@@ -1,5 +1,5 @@
 import type { Page } from "@playwright/test";
-import { expect, idOf, openSignedIn, unlock, type MockClient } from "./fixtures.ts";
+import { expect, idOf, leaveApp, openSignedIn, unlock, type MockClient } from "./fixtures.ts";
 import { settled } from "./kit-cases.ts";
 import { cutNames, keyboardReachesAll, noSidewaysScroll } from "./look.ts";
 import { NS, S_LONG, S_MAIN } from "./mock/ids.ts";
@@ -257,6 +257,7 @@ export async function trustNamesTheAgent(page: Page, mock: MockClient): Promise<
   await unlock(page, () => question.getByRole("button", { name: /^Trust with / }).click());
   await expect(page).toHaveURL(SESSION);
 
+  await leaveApp(page);
   await mock.reset();
   await mock.signIn(page.context());
   await hubWith(mock, ["goose"]);

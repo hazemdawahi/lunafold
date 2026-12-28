@@ -87,8 +87,10 @@ type BigFiles interface {
 
 // Deps are the engine's collaborators; every one is injected.
 type Deps struct {
-	Role    contract.DeviceKind
-	Version string
+	Role contract.DeviceKind
+	// BackgroundOnly: no sessions of our own (config.md §3); the zero value is with them.
+	BackgroundOnly bool
+	Version        string
 	// DeviceID returns this device's id (from config or welcome).
 	DeviceID func() string
 	Router   contract.RouterClient
@@ -146,6 +148,9 @@ type Deps struct {
 	Restore func() *contract.RestoreReport
 	// GPU is how far the setup of a server's graphics card is, nil while nobody knows (machine.md §7.11). As Power.
 	GPU func() *contract.GPUReport
+	// Jobs are the kept commands of this device, nil while nobody knows them (jobs.md §10). As Power, and it must not wait
+	// for a disk. A nil Jobs: this device keeps none.
+	Jobs func() []contract.JobRef
 	// Settings returns the deployment settings (welcome, settings.changed).
 	Settings func() contract.Settings
 	// SetOnline closes or reopens the router socket (dark wake); nil when unsupported.
@@ -249,7 +254,13 @@ type Engine struct {
 	regSent    map[string]string
 	regForgot  int                   // counts what was taken out of regSent
 	tuiClosed  map[string]int64      // the epoch whose terminal lease terminalClosed gave back last, by session
+	rests      map[string]rested     // by session: the last upload at the rest of a terminal's reply (typed.go)
+	clean      map[string]int64      // by session: the epoch that giveBack ends now, with nothing left to say
 	hookIns    map[string]*hookInput // terminal permission prompts relayed to viewers
+
+	// asks are the questions of terminals' hooks that are on their way, wokeAt is the last full wake (typed.go).
+	asks   map[leaseQuestion]*typedAsk
+	wokeAt time.Time
 
 	// starting are the session.create requests that read their folder and have not registered yet (startIn).
 	starting map[string]*createStart
@@ -291,12 +302,15 @@ func New(d Deps) *Engine {
 		kinds: []Agent{{Adapter: d.Adapter, State: d.Agent}}, authFail: map[string]*contract.AgentAuthStatus{}, authSince: map[string]time.Time{}, outAtStart: map[string]bool{}, retired: map[string]bool{},
 		agents: map[*agentProc]struct{}{}, terminals: map[string]*terminal{}, handedOver: map[string]error{}, unnamed: map[string]bool{}, lossTold: map[string]int64{},
 		answered: map[string]error{}, startedAt: d.Clock.Now(), kickReg: make(chan struct{}, 1), kickStat: make(chan struct{}, 1), kickSync: make(chan struct{}, 1),
-		kickOwn: make(chan struct{}, 1), regSent: map[string]string{}, tuiClosed: map[string]int64{}, hookIns: map[string]*hookInput{}}
+		kickOwn: make(chan struct{}, 1), regSent: map[string]string{}, tuiClosed: map[string]int64{}, rests: map[string]rested{}, clean: map[string]int64{}, asks: map[leaseQuestion]*typedAsk{}, hookIns: map[string]*hookInput{}}
 	e.wrappers = newWrappers(e)
 	e.parts = allParts()
 	e.register()
 	d.Leases.Watch(e.onLeaseChange)
 	d.Leases.OnLoss(e.onLeaseLoss)
+	if d.BackgroundOnly {
+		d.Leases.Watch(e.typedLeaseEnds)
+	}
 	return e
 }
 

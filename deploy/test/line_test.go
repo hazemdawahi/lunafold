@@ -19,8 +19,12 @@ import (
 const (
 	goesOn  = "    The setup goes on here. Paste the same line again to see how it ended.\n"
 	stopped = "x   The setup stopped in the middle. Paste the same line again to go on.\n"
-	next    = "    Next: start a session on your phone and pick this server.\n"
+	next    = "    It is on your dashboard now. A project goes there with its first job.\n"
 )
+
+// sessions gives this server the switch that opens the agents' sign-ins (contracts/config.md §3). The other tests run
+// install.sh as it comes, without one.
+func (s *server) sessions() { s.env = append(s.env, withSessions) }
 
 // pasted is the line of the contract, for this hub, this code and this install.sh.
 func pasted(t *testing.T, script string) string {
@@ -59,9 +63,14 @@ func (s *server) add(t *testing.T, prompt string, answers ...string) (string, in
 // until he has answered.
 func TestAddLine(t *testing.T) {
 	eachShell(t, func(t *testing.T, sh addShell) {
-		for _, program := range []string{"curl", "wget"} {
+		for _, program := range []string{"curl", "wget", "curl, with sessions"} {
 			s := newServer(t, sh)
 			s.noDocker()
+			signIn, login := "", ""
+			if program == "curl, with sessions" {
+				s.sessions()
+				signIn, login = "SIGN-IN SCREEN\n", "\ndocker exec -it lunafold-machine lunafold agent login claude --if-needed"
+			}
 			if program == "wget" {
 				s.without("bin/curl")
 			}
@@ -73,12 +82,11 @@ ok  build-box: Ubuntu 24.04, 2 CPUs, 4 GB memory. Docker is missing.
     Downloading Lunafold. This can take a few minutes.
     Starting Lunafold.
 ok  Lunafold runs on this server.
-    Now answer on your phone. It asks about this word:
+    Now answer on your dashboard. It asks about this word:
 
 K7QM
 ok  Lunafold runs here and is connected to your hub.
-SIGN-IN SCREEN
-` + next
+` + signIn + next
 			if screen != want {
 				t.Errorf("%s: the console shows\n%s\ninstead of\n%s", program, screen, want)
 			}
@@ -87,8 +95,8 @@ SIGN-IN SCREEN
 			if has(s.dir(), "install.lock/made") {
 				t.Errorf("%s: the hub let the server in, and a later no would still take it away", program)
 			}
-			if !strings.HasSuffix(s.calls(), "\ndocker exec -it lunafold-machine lunafold agent login claude --if-needed\nrm -f "+s.temporary(t)+"\n") {
-				t.Errorf("%s: the last calls are not the sign-in:\n%s", program, s.calls())
+			if !strings.HasSuffix(s.calls(), login+"\nrm -f "+s.temporary(t)+"\n") || strings.Contains(s.calls(), "agent login") != (login != "") {
+				t.Errorf("%s: the last calls, want the sign-in %q:\n%s", program, login, s.calls())
 			}
 		}
 
@@ -222,7 +230,7 @@ func TestAddLineWithAnotherWord(t *testing.T) {
 		s := newServer(t, sh)
 		s.write("who", "asks W2XY -\nasks W2XY -\nasks K7QM -\nconnected - dev_0a1b2c3d4e5f6071\n")
 		screen, code := s.add(t, "")
-		const asks = "    Now answer on your phone. It asks about this word:\n\n"
+		const asks = "    Now answer on your dashboard. It asks about this word:\n\n"
 		if want := asks + "W2XY\n" + asks + "K7QM\nok  Lunafold runs here and is connected to your hub.\n"; code != 0 || !strings.Contains(screen, want) {
 			t.Errorf("status %d\n%s", code, screen)
 		}
@@ -234,6 +242,7 @@ func TestAddLineWithAnotherWord(t *testing.T) {
 func TestAddLineWhileTheHubDoesNotAnswer(t *testing.T) {
 	eachShell(t, func(t *testing.T, sh addShell) {
 		s := newServer(t, sh)
+		s.sessions()
 		s.number("setupOwnMachineOnlineMs", "6000")
 		s.write("who", "nothing\nconnecting - -\nconnecting - -\nconnecting - -\nasks K7QM -\nconnected - dev_0a1b2c3d4e5f6071\n")
 		screen, code := s.add(t, "")
@@ -241,7 +250,7 @@ func TestAddLineWhileTheHubDoesNotAnswer(t *testing.T) {
 ok  Lunafold runs on this server.
 !   Lunafold runs here but does not reach your hub yet. This shows why:
 sudo docker logs --tail 20 lunafold-machine
-    Now answer on your phone. It asks about this word:
+    Now answer on your dashboard. It asks about this word:
 
 K7QM
 ok  Lunafold runs here and is connected to your hub.
@@ -256,6 +265,7 @@ SIGN-IN SCREEN
 func TestAddLineWithAnImageFromBefore(t *testing.T) {
 	eachShell(t, func(t *testing.T, sh addShell) {
 		s := newServer(t, sh)
+		s.sessions()
 		s.write("who", "old\n")
 		screen, code := s.add(t, "")
 		if code != 0 || !strings.HasSuffix(screen, "\nok  Lunafold runs on this server.\nSIGN-IN SCREEN\n"+next) || has(s.dir(), "install.lock/made") {
@@ -271,6 +281,7 @@ func TestAddLineAgain(t *testing.T) {
 	eachShell(t, func(t *testing.T, sh addShell) {
 		// The console was closed before the hub asked.
 		s := newServer(t, sh)
+		s.sessions()
 		s.write("who", "old\n")
 		if r := s.line(); r.code != 0 {
 			t.Fatalf("%+v", r)
@@ -289,7 +300,7 @@ func TestAddLineAgain(t *testing.T) {
 ok  build-box: Ubuntu 24.04, 2 CPUs, 4 GB memory. Lunafold is here. This
     connects it to your hub.
 ok  Lunafold runs on this server.
-    Now answer on your phone. It asks about this word:
+    Now answer on your dashboard. It asks about this word:
 
 K7QM
 ok  Lunafold runs here and is connected to your hub.
@@ -316,6 +327,28 @@ SIGN-IN SCREEN
 		s.file("home/.lunafold/machine.env", machineEnv("ANTHROPIC_API_KEY="+apiKey, "LUNAFOLD_AGENT_CREDENTIAL_SET_AT=1797431405000"))
 		if screen, code = s.add(t, ""); code != 0 || strings.Contains(screen, "SIGN-IN SCREEN") || !strings.HasSuffix(screen, next) {
 			t.Errorf("a server with an API key: status %d\n%s", code, screen)
+		}
+	})
+}
+
+// Without sessions of our own a line that is pasted again opens nothing on a connected server, whatever its agent has: it
+// says the last line, and the server keeps its token and its settings.
+func TestAddLineAgainWithoutSessions(t *testing.T) {
+	eachShell(t, func(t *testing.T, sh addShell) {
+		for name, env := range map[string]string{
+			"no credential": machineEnv(),
+			"an API key":    machineEnv("ANTHROPIC_API_KEY="+apiKey, "LUNAFOLD_AGENT_CREDENTIAL_SET_AT=1797431405000"),
+		} {
+			s := newServer(t, sh)
+			looks["connected"](s)
+			s.file("home/.lunafold/machine.env", env)
+			s.write("login", "1\n") // a sign-in that was opened would say that it did not finish
+			before := s.snapshot()
+			screen, code := s.add(t, "")
+			if code != 0 || !strings.HasSuffix(screen, " Lunafold runs here and is\n    connected to your hub.\n"+next) || strings.Contains(s.calls(), "agent login") {
+				t.Errorf("%s: status %d\n%s\n%s", name, code, screen, s.calls())
+			}
+			sameServer(t, before, s.snapshot())
 		}
 	})
 }
@@ -360,6 +393,7 @@ func TestAddLineIsOver(t *testing.T) {
 			"a sudo password": func(s *server) { s.file("home/.lunafold/machine.env", other); s.write("sudo", "opensesame\n") },
 		} {
 			s := newServer(t, sh)
+			s.sessions()
 			looks["connected"](s)
 			prepare(s)
 			s.write("net/line", "409\n")
@@ -377,6 +411,7 @@ func TestAddLineIsOver(t *testing.T) {
 
 		// The line that is here already goes on from what is here, and is not asked about: with its server the hub had ended it.
 		s := newServer(t, sh)
+		s.sessions()
 		s.lunafold("exited", image, hub, true)
 		s.file("home/.lunafold/machine.env", machineEnv())
 		s.write("net/line", "401\n")

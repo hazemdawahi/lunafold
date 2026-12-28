@@ -21,7 +21,8 @@
     Waiting for your hub to see the sign-in, a few seconds
 
   ○ ●  Full moon: build-box is connected, in 1 min 30 s.
-  Next: start a session on your phone and pick build-box.
+  It is on your dashboard now.
+  A project goes there with its first job.
 (0)
 
 == the same, and the owner wants to see every change first
@@ -59,7 +60,8 @@
     Waiting for your hub to see the sign-in, a few seconds
 
   ○ ●  Full moon: build-box is connected, in 1 min 30 s.
-  Next: start a session on your phone and pick build-box.
+  It is on your dashboard now.
+  A project goes there with its first job.
 (0)
 
 == a server where Docker runs: nobody is asked
@@ -80,7 +82,8 @@
     Waiting for your hub to see the sign-in, a few seconds
 
   ○ ●  Full moon: build-box is connected, in 49 s.
-  Next: start a session on your phone and pick build-box.
+  It is on your dashboard now.
+  A project goes there with its first job.
 (0)
 
 == a server where Docker stands still
@@ -106,7 +109,8 @@
     Waiting for your hub to see the sign-in, a few seconds
 
   ○ ●  Full moon: build-box is connected, in 52 s.
-  Next: start a session on your phone and pick build-box.
+  It is on your dashboard now.
+  A project goes there with its first job.
 (0)
 
 == root at an IP address, and --yes
@@ -130,7 +134,8 @@
     Waiting for your hub to see the sign-in, a few seconds
 
   ○ ●  Full moon: web-1 is connected, in 1 min 30 s.
-  Next: start a session on your phone and pick web-1.
+  It is on your dashboard now.
+  A project goes there with its first job.
 (0)
 
 == a name of its own
@@ -156,7 +161,8 @@
     Waiting for your hub to see the sign-in, a few seconds
 
   ○ ●  Full moon: Build box 2 is connected, in 1 min 30 s.
-  Next: start a session on your phone and pick Build box 2.
+  It is on your dashboard now.
+  A project goes there with its first job.
 (0)
 
 == ssh asks for a password
@@ -183,7 +189,8 @@ sam@203.0.113.7's password:
     Waiting for your hub to see the sign-in, a few seconds
 
   ○ ●  Full moon: build-box is connected, in 1 min 30 s.
-  Next: start a session on your phone and pick build-box.
+  It is on your dashboard now.
+  A project goes there with its first job.
 (0)
 
 == sudo asks for a password
@@ -211,7 +218,8 @@ sam@203.0.113.7's password:
     Waiting for your hub to see the sign-in, a few seconds
 
   ○ ●  Full moon: build-box is connected, in 1 min 29 s.
-  Next: start a session on your phone and pick build-box.
+  It is on your dashboard now.
+  A project goes there with its first job.
 (0)
 
 == sudo asks for a password, and Docker is there
@@ -233,7 +241,8 @@ sam@203.0.113.7's password:
     Waiting for your hub to see the sign-in, a few seconds
 
   ○ ●  Full moon: build-box is connected, in 48 s.
-  Next: start a session on your phone and pick build-box.
+  It is on your dashboard now.
+  A project goes there with its first job.
 (0)
 
 == an API key from the environment
@@ -257,7 +266,8 @@ sam@203.0.113.7's password:
     Getting build-box ready for big files, a few seconds
 
   ○ ●  Full moon: build-box is connected, in 1 min 30 s.
-  Next: start a session on your phone and pick build-box.
+  It is on your dashboard now.
+  A project goes there with its first job.
 (0)
 
 == an API key that is pasted, after a token of a sign-in
@@ -286,7 +296,8 @@ sam@203.0.113.7's password:
     Getting build-box ready for big files, a few seconds
 
   ○ ●  Full moon: build-box is connected, in 1 min 30 s.
-  Next: start a session on your phone and pick build-box.
+  It is on your dashboard now.
+  A project goes there with its first job.
 (0)
 
 == nobody at the terminal, and --yes
@@ -350,7 +361,8 @@ sam@203.0.113.7's password:
     Waiting for your hub to see the sign-in, a few seconds
 
   ○ ●  Full moon: build-box is connected.
-  Next: start a session on your phone and pick build-box.
+  It is on your dashboard now.
+  A project goes there with its first job.
 (0)
 
 == the same command again: nothing is missing
@@ -375,7 +387,8 @@ sam@203.0.113.7's password:
     Waiting for your hub to see the sign-in, a few seconds
 
   ○ ●  Full moon: build-box is connected.
-  Next: start a session on your phone and pick build-box.
+  It is on your dashboard now.
+  A project goes there with its first job.
 (0)
 
 == an older Lunafold on the server
@@ -392,7 +405,8 @@ sam@203.0.113.7's password:
     Getting build-box ready for big files, a few seconds
 
   ○ ●  Full moon: build-box is connected, in 49 s.
-  Next: start a session on your phone and pick build-box.
+  It is on your dashboard now.
+  A project goes there with its first job.
 (0)
 
 == Lunafold there does not run
@@ -409,7 +423,8 @@ sam@203.0.113.7's password:
     Getting build-box ready for big files, a few seconds
 
   ○ ●  Full moon: build-box is connected, in 49 s.
-  Next: start a session on your phone and pick build-box.
+  It is on your dashboard now.
+  A project goes there with its first job.
 (0)
 
 == a server that another computer added, and sudo asks for a password there
@@ -429,7 +444,8 @@ sam@203.0.113.7's password:
     Waiting for your hub to see the sign-in, a few seconds
 
   ○ ●  Full moon: build-box is connected, in 4 s.
-  Next: start a session on your phone and pick build-box.
+  It is on your dashboard now.
+  A project goes there with its first job.
 (0)
 
 == Lunafold runs there, and the hub does not have it any more
@@ -450,7 +466,8 @@ sam@203.0.113.7's password:
     Waiting for your hub to see the sign-in, a few seconds
 
   ○ ●  Full moon: build-box is connected, in 49 s.
-  Next: start a session on your phone and pick build-box.
+  It is on your dashboard now.
+  A project goes there with its first job.
 (0)
 
 == Lunafold runs there, and is on its way to the hub
@@ -464,7 +481,8 @@ sam@203.0.113.7's password:
     Getting build-box ready for big files, a few seconds
 
   ○ ●  Full moon: build-box is connected.
-  Next: start a session on your phone and pick build-box.
+  It is on your dashboard now.
+  A project goes there with its first job.
 (0)
 
 == the owner installs Docker himself
@@ -489,7 +507,8 @@ sam@203.0.113.7's password:
     Waiting for your hub to see the sign-in, a few seconds
 
   ○ ●  Full moon: build-box is connected, in 1 min 30 s.
-  Next: start a session on your phone and pick build-box.
+  It is on your dashboard now.
+  A project goes there with its first job.
 (0)
 
 == the same, and that Docker needs a moment to start
@@ -514,7 +533,8 @@ sam@203.0.113.7's password:
     Waiting for your hub to see the sign-in, a few seconds
 
   ○ ●  Full moon: build-box is connected, in 1 min 39 s.
-  Next: start a session on your phone and pick build-box.
+  It is on your dashboard now.
+  A project goes there with its first job.
 (0)
 
 == somebody else ended its code: it makes another one
@@ -544,7 +564,8 @@ sam@203.0.113.7's password:
     Waiting for your hub to see the sign-in, a few seconds
 
   ○ ●  Full moon: build-box is connected, in 2 min 17 s.
-  Next: start a session on your phone and pick build-box.
+  It is on your dashboard now.
+  A project goes there with its first job.
 (0)
 
 == another add is at work there: this one follows it
@@ -563,7 +584,8 @@ sam@203.0.113.7's password:
     Waiting for your hub to see the sign-in, a few seconds
 
   ○ ●  Full moon: build-box is connected.
-  Next: start a session on your phone and pick build-box.
+  It is on your dashboard now.
+  A project goes there with its first job.
 (0)
 
 == the connection breaks three times
@@ -594,7 +616,8 @@ sam@203.0.113.7's password:
     Waiting for your hub to see the sign-in, a few seconds
 
   ○ ●  Full moon: build-box is connected, in 1 min 39 s.
-  Next: start a session on your phone and pick build-box.
+  It is on your dashboard now.
+  A project goes there with its first job.
 (0)
 
 == the computer slept in between
@@ -620,7 +643,8 @@ sam@203.0.113.7's password:
     Waiting for your hub to see the sign-in, a few seconds
 
   ○ ●  Full moon: build-box is connected.
-  Next: start a session on your phone and pick build-box.
+  It is on your dashboard now.
+  A project goes there with its first job.
 (0)
 
 == the hub gives it another name
@@ -646,7 +670,8 @@ sam@203.0.113.7's password:
     Waiting for your hub to see the sign-in, a few seconds
 
   ○ ●  Full moon: build-box-2 is connected, in 1 min 30 s.
-  Next: start a session on your phone and pick build-box-2.
+  It is on your dashboard now.
+  A project goes there with its first job.
 (0)
 
 == --verbose
@@ -675,6 +700,7 @@ sam@203.0.113.7's password:
     Waiting for your hub to see the sign-in, a few seconds
 
   ○ ●  Full moon: build-box is connected, in 1 min 30 s.
-  Next: start a session on your phone and pick build-box.
+  It is on your dashboard now.
+  A project goes there with its first job.
 (0)
 

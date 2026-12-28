@@ -38,14 +38,15 @@ says went into the background, else empty. What every adapter has:
 | `SessionMode(ctx, sessionId)` | string or empty | the permission mode of the transcript's last prompt (§2.4) |
 | `FolderTrust(ctx, rootAbs, cwdAbs, picked)` | `FolderTrust {items: [TrustItem {group, name, digest}], agentTrusted}` | what the session folder's own files can make the agent run, read from this device's disk only (never by running git), and whether the agent itself trusts the folder there (§3.9); `rootAbs` is the space's folder, which the digests are relative to, `picked` the owner's pick as in `SessionMeta`. Required: a device without it does not build |
 
-An adapter also has these three, when its agent needs them (Go: `contract.CutReplier`, `contract.SessionGuard`,
-`contract.TranscriptChecker`; Claude's has none, Codex's has all, §8):
+An adapter also has these four, when its agent needs them (Go: `contract.CutReplier`, `contract.SessionGuard`,
+`contract.TranscriptChecker`, `contract.SessionSplitter`; Claude's has only the last, Codex's has all, §8):
 
 | Method | Returns | Semantics |
 |---|---|---|
 | `CutReply(sessionId)` | message id, text, ok | what the session's last reply said last and the agent keeps in no file: a message that was cut, or an answer that the agent gave by itself. The runner asks when a reply has ended and its transcript is sent, keeps the text as the event `cut:<messageId>` (stream.md §8.4), and hands it to the next agent when the reply goes on (`cutText`, handoff.md §11 rule 12). While the agent still runs the answer can take up to `agentExitWaitMs`: the agent's file has to hold the end of the reply first |
 | `WhileClosed(sessionId, write)` | error | runs `write` while no program of the agent can open the session on this device; `open_in_terminal`, without running `write`, when one has it open |
 | `CheckTranscript(sessionId, transcript, fromServer)` | error | whether a stored transcript, in this device's form, may be put on this device; asked before anything of the session is written. For an agent that takes more from the file than the conversation, such as programs that it starts or what it may do unasked. `invalid_state` with a sentence for the owner when it may not (§8.5). `fromServer`: a machine, or a device that nobody knows, wrote it last |
+| `Split(sessionId, text, seed, suffix)` | new id, text | a second session out of a copy that went its own way (state.md §13.9): the whole session text, in this device's form, under a new id and with `suffix`, the computer's name, in its title. The same session and seed always give the same id, also for a longer text; no clock. `not_supported` for a session that cannot be split. **Claude:** the new id stands in the `sessionId` of every line, and one `custom-title` line at the end has the title; `forkedFrom` and every `thinking` block stay as they are. **Codex:** the new id stands wherever the file names its own session, always as a whole string: in the first line `id` and `session_id`, and further down `thread_id` and `session_id` of the events that repeat it. It is a UUIDv7, since the file's name and folder come from it, and its time is that of the old id, or of the first line when the old id has none. Codex keeps a session's name in no session file (§8.5), so `suffix` is not used and Codex's list shows the first words of the old session for both |
 
 ## 2. Claude adapter: process, environment, ACP
 
@@ -756,6 +757,14 @@ A person sees the exact model with its version, in the model's own name: "Opus 5
 
 ### 4.1 Hooks
 
+**Seven or ten** (D-1087). Without sessions of our own (config.md §3) Lunafold installs seven of these events:
+`SessionStart`, `UserPromptSubmit`, `PreToolUse`, `Stop`, `StopFailure`, `Interrupt` and `SessionEnd`. They register a
+conversation, take and give back the right to write it, and say that a reply runs. `PermissionRequest`, `Notification`
+and `MessageDisplay` tell a page what a terminal asks and shows, so they come only with `on`. Whoever calls one of the
+three all the same gets exit 0 and no output at once, before anything is asked or waited for: no question of an agent
+waits for a person at a page. `PreToolUse` runs before a question as before any tool, within its limit of §4.3. Of a
+reply the daemon then sends no event and no live text, only `session.state`.
+
 | Event | Daemon action | Reply (`HookReply`, config.md §3) |
 |---|---|---|
 | `SessionStart` (`source` startup/resume/clear/compact/fork) | register the session, record the attachment (TUI pid = the hook's parent pid; matched to a wrapper by child pid), `lease.request {reason: tui_started}` | exit 0; if the lease is elsewhere: `{"systemMessage": <guard text>}` |
@@ -770,10 +779,47 @@ A person sees the exact model with its version, in the model's own name: "Opus 5
 | `Notification` (matcher `permission_prompt\|elicitation_dialog\|elicitation_url_dialog\|elicitation_response\|elicitation_complete`, D-367) | `permission_prompt` → state `awaiting_permission` with `terminalAsk: permission`, unless an ask of `PermissionRequest` is open, or the list of live sessions (§3.4) says `busy` or `idle`: then it comes after its answer; the two dialogs (a form or a page that an MCP server asks for) → the same with `terminalAsk: question`; the last two → `running` (§3.4) | exit 0 |
 | `MessageDisplay` (D-145) | Claude Code runs it for each batch of completed lines of an assistant message it is about to show (input `message_id`, `index`, `final`, `delta`). While this laptop holds the session's lease the daemon relays `delta` as live text: an ephemeral `terminal_message_chunk {messageId: <message_id>}` (stream.md §8.6). A batch with an empty `delta` (the last one of a message that ends on a newline) sends nothing | exit 0, no output: the terminal shows the text unchanged |
 
+**While Lunafold's own sessions are off** (config.md §3; D-1097, D-1100), seven of these hooks do this instead:
+
+| Event | Daemon action | Reply |
+|---|---|---|
+| `SessionStart` | register the session with its attachment, which the answer does not wait for, and ask for no lease; is this terminal old (steps 4 and 5), by what this device knows, within `hookFastPathMs`? | exit 0; when it is: `{"systemMessage": <old text>}`, without its last sentence |
+| `UserPromptSubmit` | the steps below, at most `hookPromptMs` together | allowed: exit 0, no output; held back: `{"decision": "block", "reason": <text>, "hookSpecificOutput": {"hookEventName": "UserPromptSubmit"}}`, which leaves the words of the prompt on the screen |
+| `PreToolUse` | when this terminal's reply runs without a lease, since it ran out or never came: `lease.request {reason: tui_prompt}`, not again in this reply once it was refused | always exit 0, no output, at once: it stops no tool |
+| `Stop`, `StopFailure`, `Interrupt` | the reply ends as above; the conversation goes up, then `idle`, then the lease goes back (modes.md §5.7) | exit 0 |
+| `SessionEnd` | detach; once the process is gone and no other one has the session open, also without a lease: the lease goes back, and a pass of the agent state runs at once, which puts a newer conversation in place | fire-and-forget |
+
+**A prompt** (`UserPromptSubmit`) goes these steps:
+
+1. A terminal that goes its own way (§4.4) takes the same steps, but where they would hold the prompt back it is allowed,
+   and a lease that it got goes back at once. It waits for no connection, and its steps take at most `hookFastPathMs`.
+2. The connection is away: after a sleep wait for it at most `hookComeBackMs`, after any other break at most
+   `hookFastPathMs`, once for each break. Away for more than `reconnectMaxMs`: wait for nothing. A hub that is away holds
+   nobody back.
+3. `lease.request {reason: tui_prompt}`, with `anyway` when the message is sent again after the text for `behind` (§4.4).
+   Refused: held back with the text for its `why`. `session_not_found`: register the session and ask once more. No answer
+   within `hookFastPathMs` over a connection that is there: held back with the old text when this device knows itself that
+   the terminal is old, as at `SessionStart`, else allowed. A grant that comes later is the reply's all the same, and goes
+   back when none runs.
+4. Granted: is the `transcript` of the answer the version that the copy here goes on from, or is none stored: allowed at
+   once, without waiting for the state sync. Else the two texts are compared, and only lines that somebody said count
+   (state.md §13.4). The stored one is not ahead: allowed. It is ahead: the lease goes back at once, and the prompt is
+   held back with the old text. No time left to compare: held back when another device wrote the stored one last, else
+   allowed.
+5. **A window older than its file** (D-1109) is held back with the old text too, whatever the comparison says and also
+   while the hub is away, since the newer messages are here. Claude Code reads the file of a session before its list of
+   live sessions names it, so newer messages can take the file's place in between: the file has every word, and the window
+   shows the text from before. So it is when they were put in place after this `claude` began, and after the last hook
+   that it ran before it opened the session (`/resume`). When the system does not tell when it began, nothing is said.
+   What such a window writes after its message was sent again becomes a session of its own (state.md §13.9).
+
+A device that has no connection, a daemon that is down or late, and an error that is not named here all let the prompt
+through: the text decides later, and no word is lost (state.md §13.4, §13.9).
+
 `UserPromptSubmit` fires with `source` `user`, `sdk`, `system`, `loop_wakeup`, `schedule_wakeup` or `poll_event`
 (claude-state.md): in a terminal's `claude` every source requests the lease and emits `turn.started {source:
-terminal}`, and a refusal blocks every source the same way (IM-21). In the `claude` an ACP adapter runs, the hooks do
-nothing (§4.3).
+terminal}`, and a refusal blocks every source the same way (IM-21), but for the prompts that nobody typed while Lunafold's
+own sessions are off (§4.4). In the `claude` an ACP adapter runs, the hooks do nothing (§4.3).
 
 If the terminal answers a relayed permission first ("whichever decides first applies"), the daemon resolves the pending
 request with `by: terminal` as soon as §3.4 shows it, or at `Stop`, and sends the state of §3.4. A hook that is gone
@@ -797,12 +843,15 @@ the hook waits must be tested before "approve from phone" is promised for termin
 - Write a temp file in the same directory, fsync, rename; keep `settings.json.lunafold-backup-<UTC YYYYMMDDTHHMMSSZ>`
   (newest 3). Running terminals pick the change up (hooks are hot-reloaded).
 - Never written into project settings; stripped from the synced config (state.md §14.1).
+- Only this command writes the hooks, and setup runs it in every run. The daemon never does. Since a re-install takes
+  every group of Lunafold's out first, a run with fewer events (§4.1) leaves none of the others behind.
 
 ### 4.3 Hook handler `lunafold hook <Event>`
 
 Reads the hook input from stdin, `POST /v1/hooks/<Event>` to the daemon (config.md §3), writes `HookReply`. Budgets:
 `UserPromptSubmit`, `PreToolUse` `hookFastPathMs` (the daemon answers from memory; a lease request that needs the router
-waits at most this long, then fails open); `PermissionRequest` up to `hookPermissionTimeoutS`; `SessionEnd`
+waits at most this long, then fails open), but `UserPromptSubmit` `hookPromptMs` while Lunafold's own sessions are off;
+`PermissionRequest` up to `hookPermissionTimeoutS`; `SessionEnd`
 `hookSessionEndBudgetMs`, no reply awaited; `MessageDisplay` 200 ms (Claude Code shows each batch of lines only once
 the hook returned, so the terminal never waits longer; when the daemon is late the lines are shown and not relayed);
 others 2000 ms. Daemon down or late → exit 0, no output (fail-open); malformed
@@ -820,6 +869,38 @@ session, which blocked the agent's own prompt, and granted while it is idle, whi
 D-131).
 
 ### 4.4 Stale terminals and guard messages
+
+**While Lunafold's own sessions are off** (D-1100) there are three reasons to hold a prompt back, with these texts and no
+other. Each has the same way on, so nobody is ever stuck, also when the other computer is off (`<device>` = its name,
+`<id>` = the session id):
+
+| When | Text |
+|---|---|
+| running: `lease_held` with `why: running` | `Lunafold: <device> is still answering in this session, or waits for your answer there. When it is done, close the session here and open it again: claude --resume <id>. To go on here now, send your message again.` |
+| behind: `lease_held` with `why: behind` | `Lunafold: the newest messages of this session are still on <device>. They come by themselves once it is on and online. Then close the session here and open it again: claude --resume <id>. To go on without them, send your message again.` |
+| old: the stored conversation is ahead of this terminal's, or the window is older than its file (§4.1) | `Lunafold: this session has newer messages from <device>. Close it here and open it again: claude --resume <id>. To go on without them, send your message again.` |
+| old, and another `claude` of this computer has the session open too: no file is replaced while one has it open | `Lunafold: this session has newer messages from <device>. It is open in another window on this computer too. Close both, then open it again: claude --resume <id>. To go on without them, send your message again.` |
+
+- **Each reason holds back once.** A prompt that a person sends at least `hookAgainMs` after its reason held one back for
+  the first time is sent again, and goes through, whatever held prompts back in between. One that goes through because
+  nothing holds it back ends that: the next reason is a first one.
+- **Whose count that is.** Each terminal has its own, a new one each time that it opens the session (`SessionStart` with
+  any `source` but `compact`). A program that starts a `claude` for each message has no window that a person could close
+  and open again: its entry in the list of live sessions has an `entrypoint` that begins with `sdk-`, or there is none.
+  There the session has one count for all of them, also for what the next two points say.
+- **After `running` and old the terminal goes its own way.** It keeps no lease, so it holds no other computer up, and none
+  of its prompts is held back any more. That ends when its text is the session's again: a prompt gets the lease, and the
+  stored conversation is not ahead. What it says becomes a session of its own once it is closed (state.md §13.9).
+- **After `behind`** the message asks with `anyway` (modes.md §6) and gets the lease as in any terminal: nobody waits for
+  what is missing any more.
+- **A prompt that nobody typed** (`source` `loop_wakeup`, `schedule_wakeup`, `poll_event` or `system`) is never held back,
+  since nobody reads the text there and a loop or a helper would end without a word. Where a typed one would be held back
+  its reply runs without a lease, and what a person sends after it is held back all the same.
+- The start of a session shows only the old text, as a notice, without its last sentence.
+- Without a name for the device the text says `another computer`.
+- No terminal is interrupted and no tool is denied. The rest of this section is for sessions with Lunafold's own agents.
+
+With them on:
 
 - Each attached TUI process has `attachEpoch` (the session epoch when it attached or last held the lease). It is
   **stale** when the session's lease moved to another device after `attachEpoch` (DESIGN §16.9).
@@ -876,6 +957,11 @@ D-131).
 
 ### 4.5 `lunafold claude [args]` (PTY wrapper, SHOULD)
 
+Without sessions of our own (config.md §3) there is no wrapper: the command starts `claude`, the program that a typed one
+would be, with the same arguments on the same terminal, and ends with its status. On macOS and Linux `claude` takes the
+command's place, so Ctrl+Z and every signal are its own. It stands in no help. The hooks do the rest, as for a typed
+`claude`. What follows holds with `on`.
+
 - Runs `claude` with the same args in a PTY (raw mode, `SIGWINCH` forwarding, exit code passthrough), registers with
   `POST /v1/wrapper`, follows `WrapperEvent`s (config.md §3). On Windows the PTY is a pseudoconsole, the console's size
   is read every `wrapperResizePollMs`, and a Ctrl+C that a person types goes to `claude` (D-428).
@@ -930,8 +1016,9 @@ router called removed and lists again (warning), and each machine that gets valu
 is there (`git`), that Lunafold's scheduled task is (`startup`, D-860), and, by name, the files that this PC cannot hold
 (`names`, D-423) and the scripts with CRLF that fail on Linux (`line_ends`, D-859): warnings, each with one step that
 helps. For each added agent `agent.<kind>` says where it stands (§3.12): fine when it is ready or being set up, else a
-warning, with the command when it needs a sign-in. `agent_file` is a file in `~/.lunafold/agents` that Lunafold cannot
-take, with the reason (warning, agent-profiles.md §8).
+warning, with the command when it needs a sign-in. Without sessions of our own (config.md §3) doctor looks at neither the
+adapter, Node, a sign-in nor added agents, and wants the seven hooks of §4.1. `agent_file` is a file in
+`~/.lunafold/agents` that Lunafold cannot take, with the reason (warning, agent-profiles.md §8).
 
 ### 4.7 Old conversations stay on a computer (D-809)
 
@@ -951,10 +1038,13 @@ that does not parse is left alone, with a warning, and tried again at the next s
 
 ## 5. Tool setup on the cloud machine (DESIGN §5 "tool setup")
 
+Without sessions of our own (config.md §3) none of this runs: it all comes through the agents' namespaces, which a
+machine does not have then (machine.md §1.10). So there the npm tools, `machine-setup.sh` and git's author are missing.
+
 | Level | What | How |
 |---|---|---|
 | MUST | Claude Code version alignment (§3.8) and the synced user config (`config` class) | runner |
-| SHOULD | the tool list of each laptop, `config/devices/<deviceId>/manifest.json` (state.md §13.7): `{generatedAt, claudeCodeVersion, node: {version}, npmGlobals: [{name, version, source?}], homebrew?, runtimes?, installed?}` (the last three are for the next computer, environment.md §11; no machine reads them) (`npm ls -g --depth=0 --json --no-update-notifier`, excluding `npm`, `corepack`, `lunafold`, `@anthropic-ai/claude-code`) | each of the laptop's calls ends after `toolListTimeoutMs`, and when one fails the last list stays (state.md §13.6); the laptop leaves out linked packages (a symlink under `npm root -g`); the origin of other globals cannot be checked (verified: `npm ls -g --json --long` on npm 10.9.4 reports no `resolved` for global packages), so the runner installs missing globals as `luna` with `npm_config_prefix=/data/npm-global npm install -g --ignore-scripts --registry=https://registry.npmjs.org/ --no-update-notifier --userconfig /dev/null --globalconfig /opt/lunafold/empty.npmrc <name>@<version>` (Go: `contract.MachineNpmConfigArgs()`; npm refuses `/dev/null` for both) into `/data/npm-global` (on the agent's `PATH`, §2.2); the manifest is written through the laptop adapter's optional generator, the runner reads the lists of all laptops together and installs each tool at its highest version; it leaves out one whose `source` is `other` (§5.1), with the same warning, since by its name the registry would give what somebody else published; it reads `tooling/manifest.json` while no laptop has a list of its own; what its laptop cannot say stays as it stood in its own list (state.md §13.7); a package that needs install scripts belongs in the owner's `machine-setup.sh` (SEC-13); failures → warning `tool_install_failed {name}`; `lunafold doctor` lists the left-out names |
+| SHOULD | the tool list of each laptop, `config/devices/<deviceId>/manifest.json` (state.md §13.7): `{generatedAt, claudeCodeVersion, node: {version}, npmGlobals: [{name, version, source?}], homebrew?, runtimes?, installed?, databases?}` (the last four are for the next computer, environment.md §11; no machine reads them) (`npm ls -g --depth=0 --json --no-update-notifier`, excluding `npm`, `corepack`, `lunafold`, `@anthropic-ai/claude-code`) | each of the laptop's calls ends after `toolListTimeoutMs`, and when one fails the last list stays (state.md §13.6); the laptop leaves out linked packages (a symlink under `npm root -g`); the origin of other globals cannot be checked (verified: `npm ls -g --json --long` on npm 10.9.4 reports no `resolved` for global packages), so the runner installs missing globals as `luna` with `npm_config_prefix=/data/npm-global npm install -g --ignore-scripts --registry=https://registry.npmjs.org/ --no-update-notifier --userconfig /dev/null --globalconfig /opt/lunafold/empty.npmrc <name>@<version>` (Go: `contract.MachineNpmConfigArgs()`; npm refuses `/dev/null` for both) into `/data/npm-global` (on the agent's `PATH`, §2.2); the manifest is written through the laptop adapter's optional generator, the runner reads the lists of all laptops together and installs each tool at its highest version; it leaves out one whose `source` is `other` (§5.1), with the same warning, since by its name the registry would give what somebody else published; it reads `tooling/manifest.json` while no laptop has a list of its own; what its laptop cannot say stays as it stood in its own list (state.md §13.7); a package that needs install scripts belongs in the owner's `machine-setup.sh` (SEC-13); failures → warning `tool_install_failed {name}`; `lunafold doctor` lists the left-out names |
 | SHOULD | `tooling/machine-setup.sh` (the owner's `~/.lunafold/machine-setup.sh`) | runs once at every runner start (D-118), after the npm globals, as user `luna`, cwd `/data`, in a process group of its own, timeout 15 min (at the timeout or the runner's stop the group gets SIGTERM, then what is left of it SIGKILL after 2 s, or after 4 s when the shell itself ignores SIGTERM; a process that leaves the group, with `setsid` or `set -m`, is not stopped), log `/data/logs/machine-setup.log` (each run starts with a line `=== machine-setup.sh start <UTC time, RFC 3339> sha256:<hex of the script>`; a log over `logMaxBytes` becomes `machine-setup.log.1`, replacing the one before, when the script next starts). What it installs under `/home/luna` stays (the home folder is on a volume, machine.md §1.3); what it installs elsewhere on the root filesystem is gone at every start of a Fly machine and at every image update of an own machine (machine.md §6). So the script must be safe to run again (check before installing), and no marker skips it (older runners' `/data/state/machine-setup.<sha256>.done` files are ignored); failure → warning `machine_setup_failed`, the runner continues |
 | COULD | Python tools (`pipx`/`uv tool` lists) | same pattern |
 | MUST | git's author (D-795): `git: {name, email}` in the same manifest, from `git config --global` `user.name` and `user.email` | the computer leaves `git` out when one of them is not set, is longer than `gitAuthorMaxBytes` or is not one line of printable text. A computer without npm still sends the manifest for it. What a computer cannot say stays as another one stored it (state.md §13.7): `npmGlobals` without npm, `node` without Node, `git` without an author. When nothing is stored, `npmGlobals` is empty and `node` is version `0.0.0`. After each config sync that brought another manifest, not only at its start, the runner writes the author as root to `/run/lunafold/gitconfig` (0644), which the image's `/etc/gitconfig` includes. With several computers the manifest that changed last counts (state.md §13.7). Without `git` the file is left out and git's own message stands. The owner's or a repository's own setting on the machine still wins, by git's order of files |
@@ -1098,8 +1188,9 @@ published packages `@openai/codex` 0.171.0, 0.178.0 and 0.179.0 and `@agentclien
 source at the tags of those versions. What this section says Codex does was seen in runs of those packages with a
 scripted model, or read in that source. Decisions: DECISIONS.md §59.
 
-Nothing starts this adapter yet: the engine, the agent state and the router still know one kind, `claude`. What is not
-said here is as for Claude (§2, §3).
+Two parts use this adapter. A computer syncs the conversations that a person types with Codex, and adds the adapter by
+itself where Codex is (§8.5): that part starts no program of Codex but `codex --version`. Sessions that Lunafold runs with
+Codex exist only while its own sessions are on (config.md §3). What is not said here is as for Claude (§2, §3).
 
 ### 8.1 Programs
 
@@ -1183,10 +1274,32 @@ first lock the try alone could make a Codex fail that opens the session at that 
   one of its own that is just ending, `WhileClosed` waits for that, at most `agentExitWaitMs`: it is no terminal.
 - When `.coordination.lock` cannot be had in time, `WhileClosed` fails with `unavailable` and writes nothing, and the
   session is not reported as open: that report guards no file.
+- **A Codex that takes no lock** (D-1105). A version below `codexMinVersion` locks nothing, and an editor can bring one
+  along. So a session whose first line names such a version counts as open until its file was not written for
+  `codexOldQuietMs`. An old Codex that goes on with a session that a newer one made cannot be told from a closed one.
+- **No lease** (D-1097). Codex has no hook of Lunafold's, so nobody asks for a lease when a person types in it. A session
+  that nobody holds goes up with the version it goes on from (`seen`, state.md §13.4), and two copies that both went on
+  become two sessions (§13.9 there). While Codex has a session open its file is not replaced: the newer words are placed
+  once it is closed, up to about a minute later for the background server of a terminal.
 - The folder and the lock files that a machine's runner makes belong to the agent's user.
 
 ### 8.5 Sessions and their files
 
+- **Its conversations need no Add on a computer** (D-1104). Where Codex is, those that people type with it go to the hub
+  and come from there as Claude's do. Nobody turns it on, and no sign-in, adapter or setup is needed for it.
+- **Where Codex is.** A computer syncs Codex's sessions when a `codex` of at least `codexMinVersion` is on it, or, with
+  no `codex` that a terminal finds, when `<CODEX_HOME>/thread-writer-locks` exists: then an app or an editor brought one
+  that locks. An older `codex` locks nothing, so nothing here could tell whether a session is open: such a computer
+  reads and writes none, and `lunafold status` says `Codex on this computer is too old, so its sessions stay here. Update
+  Codex.` It looks again every `agentScanMs`. No `<CODEX_HOME>` is ever made on a computer.
+- **Whoever made it.** A session counts the same when a terminal made it, `codex exec`, the Codex app, an editor, or
+  another program that runs Codex: `originator` and `source` leave nothing out. On the other computer `codex resume`
+  lists it when the person typed it in a terminal, an app or an editor. Codex itself leaves out those of `codex exec`
+  (`--include-non-interactive` shows them) and those that another ChatGPT account made, and `codex resume <id>` opens
+  each one. `codex resume --last` takes the newest that Codex has listed on that computer before, so there the list
+  comes first.
+- **Archived is per computer.** `codex archive` moves the file out of `sessions/`. The session stays in the hub and on
+  the other computers, nothing is written on the one that archived it, and `codex unarchive` takes up from there.
 - A session is one file, `<CODEX_HOME>/sessions/<YYYY>/<MM>/<DD>/rollout-<YYYY-MM-DDTHH-MM-SS>-<id>.jsonl`, and `<id>`,
   a UUID, is the session id. Its first line (`session_meta`) holds the id, the cwd, the version, the program that made
   it (`originator`) and the model provider; a later `session_meta` counts for nothing. `archived_sessions/` and `*.zst`
@@ -1203,8 +1316,10 @@ first lock the try alone could make a Codex fail that opens the session at that 
   session (`parent_thread_id`, or a `source` that is `subagent` or `internal`); one that needs more than one file, which
   is an edited or forked one (`history_base` in the first line, or a second file `rollout-<time>-<id>_<other
   id>.jsonl`); and one that starts servers of its own (`selected_capability_roots`), which Codex does with no question.
-  What the hub had of a session before the owner edited it stays there, and another device would go on from that point:
-  before Codex is switched on, the hub has to learn that such a session stays.
+  What the hub had of a session before the owner edited it stays there, and another device goes on from that point:
+  that changes nothing on the computer where it was edited. `lunafold status` counts the edited and forked ones, only
+  when there are some: `2 Codex sessions stay on this computer. They were edited or forked.` (`1 Codex session stays on
+  this computer. It was edited or forked.`)
 - **A file from another device** is put in place only when it is this session's and none of those above
   (`CheckTranscript`, D-583). `codex resume` in a terminal names no limits of its own: it goes on with the approval, the
   reviewer, the sandbox and the writable folders of the file. So a computer takes one that a machine wrote last only
@@ -1312,6 +1427,8 @@ So the adapter keeps the text of the last message that it sent live.
 
 ### 8.8 Sign-in
 
+- **While Lunafold's own sessions are off** (config.md §3) nobody asks for it: conversations need no sign-in. `AuthStatus`
+  answers with `not_supported` and runs no program, so `hello` and `device.status` leave Codex out of `agentAuth`.
 - `codex login status`, with the environment of §8.2: exit 0 is signed in, any other is not, unless a machine has a key
   for Codex. It says that a sign-in is stored, not that it works. Its text can show a part of a key: it is never kept or
   logged. `kind` (`subscription`, `api_key`) and `method` (`chatgpt`, `api_key`) come from `auth_mode` in
@@ -1404,3 +1521,20 @@ prompt, nothing of a message that was cut, a `session/resume` that says OK witho
 status` and `sandbox [-P <profile>] -- <command>`. What a test can set is in `<CODEX_HOME>/fake.json`: `Version`, `Mode`
 (of a new session), `Legacy` (the older form of a file) and `NoSandbox`. It is a file because a machine passes only its
 own list of variables on to an agent.
+
+**A typed Codex.** `fake-acp-agent codex-typed --home <CODEX_HOME> --cwd <folder> [--resume <id>]` plays a person's own
+Codex in a terminal: no ACP, no hook, no hub. It takes the session's lock like Codex and keeps it until it closes. It
+reads one command a line from its input and answers each with one JSON line, `{"ok": true, "sessionId", "file",
+"known"}`, or `{"ok": false, "error"}`. `known` has every text of the conversation, the person's and the agent's, in
+order, as Codex would give it to the model. The first such line comes before any command, once the session is open.
+`Version` and `Legacy` of `fake.json` count for it too.
+
+| Line | What it does |
+|---|---|
+| `say <text>` | one whole turn: the person's `<text>`, and the reply `heard <text>` |
+| `leave open` | a turn that began and does not end: the person's words are in the file, the reply is not |
+| `close` | the lock goes, and the program ends with 0; the end of the input does the same |
+| `close <ms>` | answers at once and keeps the session's lock for that long, as the background server of a real Codex does (§8.4); then as `close` |
+
+Killed, it leaves what a killed Codex leaves: the file as it is, and a lock file that nobody holds. `--resume` of a
+session without a file answers `{"ok": false}` and ends with 1.

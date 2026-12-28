@@ -3,13 +3,16 @@ package store
 import (
 	"cmp"
 	"fmt"
+	"path"
 	"regexp"
 	"slices"
 	"strings"
 	"time"
 	"unicode"
+	"unicode/utf8"
 
 	"github.com/hazemdawahi/lunafold/app/internal/contract"
+	"github.com/hazemdawahi/lunafold/app/internal/jobs"
 )
 
 // Words says what a job is, to agents and to the owner. It reads no file of a job, so a machine's runner may call it as
@@ -141,6 +144,40 @@ func (w Words) name(j contract.Job) string {
 		}
 	}
 	return cmp.Or(strings.TrimSpace(line), noName)
+}
+
+var (
+	// openWord is a word that may leave the device in a job's name (D-852): it can hold no option, quote, assignment, variable or
+	// operator, and no mark in the place of a secret. The router takes no others.
+	openWord = regexp.MustCompile(`^[\p{L}\p{N}._/+:][\p{L}\p{N}._/+:-]*$`)
+	assigned = regexp.MustCompile(`^[A-Za-z_]\w*=`)
+)
+
+// publicName is the short name of a masked command, which the router may know: its words before the first one that is more than
+// a word, at most JobNameMaxChars. A `cd <folder> &&` and assignments in front of it are no part of it. A name with a word that
+// ends with a colon would read like something that Lunafold says, and what echo and printf print can be a secret. "" when
+// nothing is left.
+func publicName(masked string) string {
+	words := jobs.Words(strings.TrimSpace(masked))
+	if len(words) > 3 && words[0] == "cd" && words[2] == "&&" {
+		words = words[3:]
+	}
+	for len(words) > 0 && assigned.MatchString(words[0]) {
+		words = words[1:]
+	}
+	name := ""
+	for _, w := range words {
+		next := strings.TrimPrefix(name+" "+w, " ")
+		if !openWord.MatchString(w) || strings.HasSuffix(w, ":") || strings.Contains(w, "://") ||
+			utf8.RuneCountInString(next) > contract.JobNameMaxChars {
+			break
+		}
+		name = next
+		if program := path.Base(w); program == "echo" || program == "printf" {
+			break
+		}
+	}
+	return name
 }
 
 // Session is one that is told of jobs. A session that nothing joined is its own conversation, also without its id there.

@@ -65,7 +65,7 @@ func testProfile(t *testing.T) contract.PathProfile {
 	t.Helper()
 	return contract.PathProfile{
 		Home:            "/Users/sam",
-		Spaces:          map[string]string{"spc_a": "/Users/sam/Projects/app", "spc_b": "/Users/sam/Projects/app-two"},
+		Spaces:          map[string]string{"spc_a": "/Users/sam/Projects/app", "spc_b": "/Users/sam/Projects/app-two", "spc_c": "/Users/sam/My café"},
 		TmpRoot:         "/private/tmp/claude-501",
 		ClaudeConfigDir: "/Users/sam/.claude",
 		UID:             501,
@@ -172,6 +172,7 @@ func TestAValueInThePathOfASpace(t *testing.T) {
 
 // fragments mix paths, tokens, escapes and non-ASCII text for the property tests.
 var fragments = []string{
+	"file://", "/Users/sam/My%20caf%C3%A9", "/Users/sam/My café",
 	"/Users/sam", "/Users/sam/Projects/app", "/Users/sam/Projects/app-two", "/Users/sam/.claude", "/private/tmp/claude-501",
 	"/", "x", "-", ".", "@", "@@", "@@LF_", "@@LF_HOME@@", "@@LF_ESC@@", "@@LF_SPACE:spc_a@@", "@@LF_SPACE:zzz@@",
 	"@@LF_SECRET:", "@@LF_TMP@@", "LF_", "ESC@@", "é", "😀", " ", "\"", "\\", "\n", "\t", "\x01", "sk-ant-oat01-FAKE",

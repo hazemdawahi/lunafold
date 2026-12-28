@@ -108,11 +108,13 @@ func (l *Loop) place(ctx context.Context) {
 
 		l.mu.Lock()
 		l.replaced(paths...)
+		l.putOver()
 		if ctx.Err() == nil {
 			l.done(what, jobs, err)
 		}
 		if err == nil { // what a look found at these paths before is of a copy that is gone: the next look says what is new
 			for _, k := range paths {
+				l.touch(k.spaceID, k.path)
 				l.pending[k.spaceID] = slices.DeleteFunc(slices.Clone(l.pending[k.spaceID]), func(c contract.DataChange) bool {
 					return c.Path == k.path || c.From == k.path
 				})
@@ -226,12 +228,12 @@ func (l *Loop) done(what []todo, jobs []*job, err error) {
 		if set.Entry != nil {
 			return // nothing changed on the disk
 		}
-		// A copy that another version met has another name now, and the change that waited for this one can be said.
-		d := l.o.quiet(contract.DataLookAfterEventMs)
 		if what[0].op == opRestore {
-			d = 0
+			l.lookNow(set.SpaceID, set.Path)
+			return
 		}
-		l.lookBy(set.SpaceID, d, set.Path)
+		// A copy that another version met has another name now, and the change that waited for this one can be said.
+		l.lookBy(set.SpaceID, l.o.quiet(contract.DataLookAfterEventMs), set.Path)
 		return
 	case code == contract.CodeConflict && !jobs[0].met:
 		for _, j := range jobs {

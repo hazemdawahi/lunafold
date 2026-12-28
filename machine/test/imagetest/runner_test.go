@@ -32,16 +32,16 @@ func TestRunnerRootAgentLuna(t *testing.T) {
 	if got := strings.TrimSpace(mustDocker(t, "exec", name, "ps", "-o", "args=", "-p", "1")); got != "/usr/bin/tini -s -g -- lunafold runner" {
 		t.Errorf("PID 1: %q", got)
 	}
-	if ps := strings.Fields(mustDocker(t, "exec", name, "ps", "-o", "user=,args=", "-C", "lunafold")); !slices.Equal(ps, []string{"root", "lunafold", "runner"}) {
-		t.Errorf("runner process: %q", ps)
+	if ps := runnerProcesses(t, name); !slices.Equal(ps, twoRunners) {
+		t.Errorf("runner processes: %q", ps)
 	}
 	// Root in the container has no CAP_SYS_PTRACE, so it reads the environment of a dumpable root process but not the
 	// runner's (PR_SET_DUMPABLE 0).
 	out := mustDocker(t, "exec", name, "sh", "-c", `sleep 60 & d=$!
 cat /proc/$d/environ > /dev/null && echo "dumpable process: readable" || echo "dumpable process: denied"
-cat /proc/$(pgrep -xo lunafold)/environ > /dev/null 2>&1 && echo "runner: readable" || echo "runner: denied"
+for r in $(pgrep -f '^[^ ]*lunafold runner'); do cat /proc/$r/environ > /dev/null 2>&1 && echo "runner: readable" || echo "runner: denied"; done
 kill $d`)
-	if !strings.Contains(out, "dumpable process: readable") || !strings.Contains(out, "runner: denied") {
+	if !strings.Contains(out, "dumpable process: readable") || strings.Count(out, "runner: denied") != 2 || strings.Contains(out, "runner: readable") {
 		t.Errorf("runner environment from root:\n%s", out)
 	}
 

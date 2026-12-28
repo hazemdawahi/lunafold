@@ -6,7 +6,7 @@ import { sha256HexSync } from "../../src/lib/sha256.ts";
 import type { DataChange, DataReport, DeviceId } from "../../../contracts/ts/src/index.ts";
 import { FilesError } from "../../../contracts/ts/src/files-service.ts";
 import { migrateData } from "../../src/control/data/tables.ts";
-import type { DataDevice, DataHost, DataProjectUse } from "../../src/control/data-seams.ts";
+import type { DataDevice, DataHost, DataProjectUse, DataStart } from "../../src/control/data-seams.ts";
 import { Db } from "../../src/control/db.ts";
 import type { OutMsg } from "../../src/control/hub.ts";
 
@@ -17,6 +17,8 @@ export type Name = keyof typeof DEVICES;
 export const nameOf = (d: DeviceId): Name => (Object.keys(DEVICES) as Name[]).find((n) => DEVICES[n] === d)!;
 export const manifest = (word: string) => sha256HexSync(word);
 export const GB = 1e9;
+/** The last commit of the workspace. */
+export const HEAD = 41;
 
 export class World implements DataHost {
   readonly db: Db;
@@ -24,6 +26,8 @@ export class World implements DataHost {
   readonly list: DataDevice[] = (["mac", "air", "gpu", "box"] as const).map((n) => ({ deviceId: DEVICES[n], name: n, laptop: n === "mac" || n === "air", online: true, capable: true, spaces: [SPACE] }));
   /** Both servers are picked for the whole workspace, which has no project. */
   use: DataProjectUse[] = [{ spaceId: SPACE, root: "", on: [DEVICES.gpu, DEVICES.box].map((deviceId) => ({ deviceId, running: false })) }];
+  rows: DataStart[] = [];
+  paused: number | null = null;
   ordinary = 0;
   /** What was sent, in order; `asked` waits for an answer. */
   readonly sent: { to: Name; asked: boolean; msg: OutMsg }[] = [];
@@ -52,6 +56,9 @@ export class World implements DataHost {
   }
   /** A device that a test takes out of `list` was removed by the owner. */
   removed = (deviceId: DeviceId): string | null => (this.list.some((d) => d.deviceId === deviceId) ? null : nameOf(deviceId));
+  starts = (spaceId: string) => this.rows.filter((r) => r.spaceId === spaceId);
+  pausedUntil = () => this.paused;
+  head = () => HEAD;
   ordinaryFiles = () => this.ordinary;
   /** Throws on a day of which only the reserve is left. */
   checkReserve: () => void = () => {};
@@ -65,9 +72,13 @@ export class World implements DataHost {
     if (there) this.sent.push({ to: nameOf(to), asked: false, msg });
     return there;
   }
-  /** The ordinary files of the index by their path: the version of the entry. */
+  /** The index by its paths: the version of each entry, and those that are no files. */
   readonly entries = new Map<string, number>();
-  entryVersion = (_spaceId: string, path: string) => this.entries.get(path) ?? null;
+  readonly others = new Map<string, "dir" | "symlink">();
+  entryAt = (_spaceId: string, path: string) => {
+    const version = this.entries.get(path);
+    return version === undefined ? null : { version, kind: this.others.get(path) ?? ("file" as const) };
+  };
   /** The ordinary files that a device deleted in the window, and the id under which its deletes wait. */
   deletes: { count: number; held: string | null } = { count: 0, held: null };
   ordinaryDeletes = () => this.deletes;

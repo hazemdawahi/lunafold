@@ -5,7 +5,6 @@ import (
 	"errors"
 	"io/fs"
 	"maps"
-	"os"
 	"path"
 	"path/filepath"
 	"slices"
@@ -334,10 +333,7 @@ func (s *Sync) configDir() (string, error) {
 
 // identity names the folder dir itself (state.md §9); one that is missing is fs.ErrNotExist, and is not made.
 func (s *Sync) identity(dir string) (string, error) {
-	if _, err := os.Stat(dir); err != nil {
-		return "", err
-	}
-	d, err := lfsync.OpenConfinedDir(dir, false, nil)
+	d, err := lfsync.FindConfinedDir(dir, false, nil)
 	if err != nil {
 		return "", err
 	}

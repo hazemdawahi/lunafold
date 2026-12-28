@@ -1,0 +1,14 @@
+{
+  "heads": {
+    "spc_01m4ct3ve8hmpcbsmmqz5y9jyz": 1
+  },
+  "pending": {
+    "count": 1,
+    "files": [
+      {
+        "path": "a.bin",
+        "data": true
+      }
+    ]
+  }
+}

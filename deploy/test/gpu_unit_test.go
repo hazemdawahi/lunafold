@@ -109,7 +109,7 @@ func TestGPUUnitWaitsForQuiet(t *testing.T) {
 				s.runs(t, c.card, c.made)
 				return
 			}
-			if s.Luna.Box != nil || got["line"] != "The GPU on build-box works: NVIDIA L4. Sessions get it as soon as nothing runs there." {
+			if s.Luna.Box != nil || got["line"] != "The GPU on build-box works: NVIDIA L4. Jobs get it as soon as nothing runs there." {
 				t.Errorf("the container %+v; it says %s", s.Luna.Box, got["line"])
 			}
 		})

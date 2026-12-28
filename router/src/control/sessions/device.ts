@@ -11,6 +11,7 @@ import {
   type ErrorBody,
   type Lease,
   type LeaseRenewal,
+  type LeaseRequestResult,
   type ResumeFrom,
 } from "../../../../contracts/ts/src/index.ts";
 import { FilesError, validatePath } from "../../../../contracts/ts/src/files-service.ts";
@@ -18,6 +19,7 @@ import { isRecord } from "../../lib/json.ts";
 import type { StoredDevice } from "../devices.ts";
 import type { OutMsg } from "../hub.ts";
 import { ownerAnswers } from "../agents.ts";
+import { agentNs } from "../files/engine.ts";
 import { needsYes } from "../owner-yes.ts";
 import { parseFolderTrust } from "../trust.ts";
 import { changeDone, clockOfChange, currentOf, endChange, failChange, newOneRuns, saysNothing } from "./conversation.ts";
@@ -401,7 +403,7 @@ export function onEphemeral(ss: Sessions, c: Conn, m: Record<string, unknown>, a
 
 // -- leases -------------------------------------------------------------------------------------
 
-export function onLeaseRequest(ss: Sessions, c: Conn, m: Record<string, unknown>, at: number, holderKind: (id: string) => string | null): { lease: Lease } {
+export function onLeaseRequest(ss: Sessions, c: Conn, m: Record<string, unknown>, at: number, holderKind: (id: string) => string | null): LeaseRequestResult {
   const id = sid(m);
   const kind = m["kind"];
   if (kind !== "tui" && kind !== "acp") throw badMessage("kind");
@@ -411,34 +413,47 @@ export function onLeaseRequest(ss: Sessions, c: Conn, m: Record<string, unknown>
   const d = c.device;
   const tui = reason === "tui_prompt" || reason === "tui_started";
   if (tui && d.kind !== "laptop") throw new FilesError("forbidden", "only a laptop's terminal asks for a session", { required: ["laptop"] });
-  if (s.continuedBy !== undefined || s.changing || s.changeOver === true || newOneRuns(ss, s, at)) {
+  if (ss.host.sessionsOn && (s.continuedBy !== undefined || s.changing || s.changeOver === true || newOneRuns(ss, s, at))) {
     // Another agent has the conversation, or is about to (handoff.md §13): the terminal says which.
     const now = currentOf(ss, s);
     const holds = now.lease?.holderDeviceId ?? ss.place(now)?.deviceId ?? d.deviceId;
     throw new FilesError("lease_held", "another agent goes on with this conversation", { holderDeviceId: holds, holderKind: holderKind(holds), agent: s.agentChange?.agent ?? now.agent, sessionId: now.sessionId });
   }
+  // While Lunafold's own sessions are off, only a reply that runs elsewhere and messages that are not here yet refuse a
+  // terminal (modes.md §6, D-1097): the text of the conversation says which copy is newer.
+  const typed = tui && !ss.host.sessionsOn;
+  const held = (why: "running" | "behind", message: string, deviceId: string) =>
+    new FilesError("lease_held", message, { holderDeviceId: deviceId, holderKind: holderKind(deviceId), ...(typed ? { why } : {}) });
   const l = s.lease;
+  const theirs = l !== null && l.holderDeviceId !== d.deviceId;
   // Its holder, or the device whose process may still run it (modes.md §5.6).
-  const holder = l !== null && l.holderDeviceId !== d.deviceId ? l.holderDeviceId : ss.waitsFor(s, d.deviceId, c.instanceId, at);
-  if (holder !== null) throw new FilesError("lease_held", "another device holds the session", { holderDeviceId: holder, holderKind: holderKind(holder) });
+  const holder = theirs ? (typed && ss.rests(s) ? null : l.holderDeviceId) : typed ? null : ss.waitsFor(s, d.deviceId, c.instanceId, at);
+  if (holder !== null) throw held("running", "another device holds the session", holder);
+  const answer = (): LeaseRequestResult => {
+    const t = typed ? ss.host.files.tree.get(agentNs(s.agent), `sessions/${id}/transcript.jsonl`) : null;
+    return { lease: leaseView(s)!, ...(t === null ? {} : { transcript: { version: t.version, size: t.size, contentId: t.contentId ?? "", deviceId: t.deviceId } }) };
+  };
   const sameInstance = s.holderInstanceId === null || s.holderInstanceId === c.instanceId;
-  if (l !== null && l.kind === kind && l.status !== "granted" && sameInstance) return { lease: leaseView(s)! };
+  if (l !== null && !theirs && l.kind === kind && l.status !== "granted" && sameInstance) return answer();
   // modes.md §6: only a pick moves a session between laptop and machine, and no request undoes one that is on its way. A
   // laptop takes a session of another laptop, since the owner sits at it; no server takes one of another server (§2).
   const place = ss.place(s);
-  if (place !== null && place.deviceId !== d.deviceId && !(place.kind === "laptop" && d.kind === "laptop")) {
+  if (!typed && place !== null && place.deviceId !== d.deviceId && !(place.kind === "laptop" && d.kind === "laptop")) {
     throw new FilesError("lease_held", "the session stays where the owner put it", { holderDeviceId: place.deviceId, holderKind: place.kind });
   }
-  if (s.behind != null && s.behind !== d.deviceId) {
-    throw new FilesError("lease_held", "another device has a part of the session that is not in the hub yet", { holderDeviceId: s.behind, holderKind: holderKind(s.behind) });
-  }
-  if (l !== null) {
+  const missing = s.behind != null && s.behind !== d.deviceId && !(typed && s.filesOnly === true);
+  // The person sent the message again: he goes on without what is missing, and nobody waits for it any more (D-1098).
+  const anyway = typed && reason === "tui_prompt" && m["anyway"] === true;
+  if (missing && !anyway) throw held("behind", "another device has a part of the session that is not in the hub yet", s.behind!);
+  if (theirs) ss.expire(s, at, "superseded", "lease_expired", true); // its reply rests, and somebody types here
+  else if (l !== null) {
     if (l.kind !== kind && ss.busy(s)) throw new FilesError("lease_held", "the session is busy under another runner kind", { holderDeviceId: d.deviceId, holderKind: d.kind });
     // Kind switch while idle (or a stale grant): end the old lease, grant a new epoch (modes.md §5.2 item 7).
     ss.withdrawGrant(s, at, false);
   }
+  if (missing) s.behind = null;
   ss.grant(s, d, tui ? "tui_request" : "prompt", at, { kind, activeInstance: c.instanceId });
-  return { lease: leaseView(s)! };
+  return answer();
 }
 
 export function onRenew(ss: Sessions, c: Conn, m: Record<string, unknown>, at: number): { leases: LeaseRenewal[] } {
@@ -517,7 +532,10 @@ export function onRelease(ss: Sessions, c: Conn, m: Record<string, unknown>, at:
   if (s.holderReported && resumeFrom.transcript != null) s.turnPrompts = ss.openMessages(s);
   // A terminal that asked for the session, and closed again, was never told of the cut reply that still waits.
   if (nothingLeft && l.asked !== true) s.pendingContinuation = null;
-  if (!nothingLeft && !stopped && ((s.holderReported && needed && !putBack) || ss.holdsMessage(s))) {
+  const typed = ss.typed(l.kind);
+  if (typed) {
+    if (needed) ss.leavesBehind(s, c.device.deviceId); // it went to sleep, or stopped, in its reply
+  } else if (!nothingLeft && !stopped && ((s.holderReported && needed && !putBack) || ss.holdsMessage(s))) {
     ss.cutReply(s, turnId, needed ? how : { reason: how.reason, turnState: "mid_turn", cutAt: at, fromDeviceId: c.device.deviceId }, at);
   } else if (ss.unsaved(s).length > 0) ss.cutReply(s, null, { reason: how.reason, turnState: "unknown", cutAt: at, fromDeviceId: c.device.deviceId }, at);
   if (s.holderReported) ss.missingFiles(s, how, c.device.deviceId);
@@ -529,7 +547,7 @@ export function onRelease(ss: Sessions, c: Conn, m: Record<string, unknown>, at:
     if (continuation.reason === "input_timeout") s.stickyPause = "input_timeout";
   } else {
     s.resumeFrom = maxResume(s.resumeFrom ?? ss.heads(s), ss.heads(s));
-    if (l.revoke === null) ss.gaveBack(s, c.device, at);
+    if (l.revoke === null && !typed) ss.gaveBack(s, c.device, at);
   }
   for (const p of ss.parts) p.releases?.(ss, s, c.device, m, at);
   if (l.kind === "acp" && s.currentTurn !== null) {

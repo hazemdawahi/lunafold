@@ -157,8 +157,20 @@ func (d *device) remove(rel string) {
 // look is one look; what it read is in d.keep.reads until the next one.
 func (d *device) look() Look {
 	d.t.Helper()
+	return d.lookAt(d.events())
+}
+
+// everywhere is a look at all of the space, in both ways of TestMain: whoever asks at the end of a command gets such a one.
+func (d *device) everywhere() Look {
+	d.t.Helper()
+	d.events()
+	return d.lookAt(nil)
+}
+
+func (d *device) lookAt(paths []string) Look {
+	d.t.Helper()
 	d.keep.reads = nil
-	l, err := d.layer.LookAs(context.Background(), testSpace, d.tree, d.keep, How{Paths: d.events()})
+	l, err := d.layer.LookAs(context.Background(), testSpace, d.tree, d.keep, How{Paths: paths})
 	if err != nil {
 		d.t.Fatalf("%s: %v", d.id, err)
 	}

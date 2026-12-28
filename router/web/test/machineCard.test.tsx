@@ -4,12 +4,15 @@ import { afterEach, describe, expect, it } from "vitest";
 import running from "../../../contracts/examples/files-api/MachineStatus.json";
 import notConfigured from "../../../contracts/examples/files-api/MachineStatus.not-configured.json";
 import statusExample from "../../../contracts/examples/files-api/DeploymentStatus.json";
-import type { AgentAuthStatus, DeploymentStatus, Device, MachineStatus } from "../src/contract.ts";
+import type { AgentAuthStatus, DeploymentStatus, Device, MachineStatus, Project } from "../src/contract.ts";
 import { app } from "../src/state/app.ts";
-import { SERVER_ID } from "../src/state/machines.ts";
+import { SERVER_ID, useMachines } from "../src/state/machines.ts";
+import { useProjects } from "../src/state/projects.ts";
+import { Machines } from "../src/ui/dashboard/Machines.tsx";
 import { MachinePage } from "../src/ui/machines/MachinePage.tsx";
 import { MachinesScreen } from "../src/ui/machines/MachinesScreen.tsx";
-import { device, serverDevice } from "./helpers/hub.ts";
+import { OurMachinePage, OurMachinesScreen } from "../src/ui/machines/OurMachines.tsx";
+import { device, SERVER, serverDevice } from "./helpers/hub.ts";
 import { render } from "./helpers/render.ts";
 
 // A server's page (files-api.md §13): a server the hub counts as not set up gets a hint that names the command on the
@@ -36,7 +39,7 @@ function show(node: React.ReactNode, m: MachineStatus, devices: DeploymentStatus
 }
 
 /** The page of a server that has no device of its own yet. */
-const page = (m: MachineStatus) => show(<MachinePage id={SERVER_ID} />, m);
+const page = (m: MachineStatus) => show(<OurMachinePage id={SERVER_ID} />, m);
 
 describe("a server's page", () => {
   it("sends the owner of a server without a device to `npx lunafold init --recover`, and says what recovery costs", () => {
@@ -78,7 +81,7 @@ describe("a server's page", () => {
   });
 
   it("says how an agent that is not signed in gets in", () => {
-    const agents = (at: Device) => show(<MachinePage id={at.deviceId} />, running as MachineStatus, [at]).querySelector('[data-slot="machine-agents"]')!;
+    const agents = (at: Device) => show(<OurMachinePage id={at.deviceId} />, running as MachineStatus, [at]).querySelector('[data-slot="machine-agents"]')!;
     const out: AgentAuthStatus = { agent: "claude", kind: "none", method: null, ok: false, cliVersion: null, adapterVersion: null, credentialSetAt: null, loginExpiresAt: null, warnings: [], checkedAt: 1 };
     const server = agents(serverDevice({ agents: [out, { ...out, agent: "codex" }] }));
     expect([...server.querySelectorAll('[data-slot="agent"] > :last-child')].map((x) => x.textContent)).toEqual([
@@ -94,7 +97,7 @@ describe("a server's page", () => {
   });
 
   it("names the computer that added a server, also once that one is gone", () => {
-    const facts = (server: Device, more: Device[] = []) => show(<MachinePage id={server.deviceId} />, running as MachineStatus, [...more, server]).querySelector('[data-slot="facts"]')!.textContent;
+    const facts = (server: Device, more: Device[] = []) => show(<OurMachinePage id={server.deviceId} />, running as MachineStatus, [...more, server]).querySelector('[data-slot="facts"]')!.textContent;
     const mac = device();
     expect(facts(serverDevice(), [mac])).not.toContain("Added by");
     expect(facts(serverDevice({ addedBy: mac.deviceId }), [mac])).toContain(`Added by${mac.name}`);
@@ -102,7 +105,7 @@ describe("a server's page", () => {
   });
 
   it("an address of a machine that is gone says so, with the way to the others", () => {
-    const el = show(<MachinePage id="dev_gone" />, running as MachineStatus);
+    const el = show(<OurMachinePage id="dev_gone" />, running as MachineStatus);
     expect(el.textContent).toContain("This machine is gone.");
     expect([...el.querySelectorAll("a")].map((a) => a.getAttribute("href"))).toContain("#/machines");
   });
@@ -111,7 +114,7 @@ describe("a server's page", () => {
 describe("before the hub has named its sessions", () => {
   it("no machine is called ready: the list and a machine's page wait for both halves of its answer", () => {
     const devices = (statusExample as unknown as DeploymentStatus).devices;
-    for (const node of [<MachinesScreen />, <MachinePage id={devices[0]!.deviceId} />]) {
+    for (const node of [<OurMachinesScreen />, <OurMachinePage id={devices[0]!.deviceId} />]) {
       const el = show(node, running as MachineStatus, devices);
       expect(el.textContent).toContain("Ready");
       flushSync(() => app.set({ sessionsLoaded: false }));
@@ -121,9 +124,36 @@ describe("before the hub has named its sessions", () => {
   });
 });
 
+describe("a server without a project", () => {
+  const [dev] = (statusExample as unknown as DeploymentStatus).spaces;
+  const spaces = [dev!, { ...dev!, spaceId: "spc_2" }];
+  /** A project that no server has, in the list of this linked folder. */
+  const listOf = (spaceId: string) => ({ [spaceId]: [{ projectId: `prj_${spaceId}`, spaceId, root: "shop", kind: "repository", name: "shop", state: "present", lastActivityAt: 1, servers: [] } as unknown as Project] });
+  const First = () => <Machines machines={useMachines()} projects={useProjects()} loading={false} />;
+  afterEach(() => app.set({ ourSessions: true, stale: false, projects: {} }));
+
+  it("says so in its three places once the list of every linked folder is here, and never over the copy of last time", () => {
+    const box = serverDevice({ presence: "online", lastSeenAt: 1, fileSync: { reportedAt: 1, state: "in_sync", up: 0, down: 0 } });
+    const said = (patch: Partial<ReturnType<typeof app.get>>) => {
+      app.set({ ourSessions: false, stale: false, projectsCame: true, projects: { ...listOf(dev!.spaceId), ...listOf("spc_2") }, ...patch });
+      return [<First />, <MachinesScreen />, <MachinePage id={SERVER} />].map((node) => {
+        const el = show(node, running as MachineStatus, [box]);
+        flushSync(() => app.set((s) => ({ status: { ...s.status!, spaces } })));
+        return el.textContent!.includes("No projects yet. One comes with its first job.");
+      });
+    };
+    expect(said({})).toEqual([true, true, true]);
+    // The second list may name it, also where the hub has sent all that it could.
+    expect(said({ projects: listOf(dev!.spaceId) })).toEqual([false, false, false]);
+    expect(said({ stale: true })).toEqual([false, false, false]);
+    // The page with sessions of our own is as it was.
+    expect(said({ ourSessions: true })).toEqual([false, false, false]);
+  });
+});
+
 describe("the list of machines", () => {
   it("tells a deployment set up without a server that it has none, and names no command", () => {
-    const el = show(<MachinesScreen />, notConfigured as MachineStatus, (statusExample as unknown as DeploymentStatus).devices);
+    const el = show(<OurMachinesScreen />, notConfigured as MachineStatus, (statusExample as unknown as DeploymentStatus).devices);
     expect(el.querySelector('[data-slot="no-server"]')?.textContent).toBe("No server is set up. Sessions wait while your computer sleeps.");
     expect([...el.querySelectorAll('[data-slot="machine-row"] section')].map((r) => r.getAttribute("aria-label"))).toEqual(["Studio MacBook"]);
     expect(el.querySelector('[data-slot="limits-row"]')).toBeNull();
@@ -131,7 +161,7 @@ describe("the list of machines", () => {
   });
 
   it("with no machine at all says so once, and what brings one here", () => {
-    const el = show(<MachinesScreen />, notConfigured as MachineStatus);
+    const el = show(<OurMachinesScreen />, notConfigured as MachineStatus);
     const empty = el.querySelector('[data-slot="empty-state"]')!;
     expect(empty.textContent).toContain("No computer is connected.");
     expect(empty.textContent).toContain("Start Lunafold on the computer where your folders are");

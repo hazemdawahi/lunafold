@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"io"
 	"io/fs"
 	"maps"
 	"os"
@@ -56,6 +57,9 @@ type Computer struct {
 	Signed SignedCheck
 	// Secrets takes the values that stay out of chats (values.md §6.7), all of them each time there is a new one.
 	Secrets func([]string)
+	// Typed: every conversation goes to all of the owner's computers (config.md §3), so what stays out of them is looked for
+	// further: a link counts as the file that it leads to. What goes to a server stays the same.
+	Typed bool
 
 	// ready says for SendAll whether the file at a path of this disk may go out as it was read, or with nil whether it left
 	// the project for good; nil: each may.
@@ -77,13 +81,17 @@ type Computer struct {
 // readHere is what this process read of the environment files.
 type readHere struct {
 	mu       sync.Mutex
-	values   map[string]bool // and whether Secrets has them
-	projects map[contract.ValuesProject]bool
+	values   map[string]bool                 // and whether Secrets has them
+	projects map[contract.ValuesProject]bool // while Typed also those that a rule file leaves out
+	files    map[string]stamp                // the files as they were read last
+	folders  map[string]listing              // the folders as learnIn listed them last
+	work     map[string]contract.LocalSpace  // the folders that LearnHere was given
 }
 
 func (c *Computer) readHere() *readHere {
 	if c.secrets == nil {
-		c.secrets = &readHere{values: map[string]bool{}, projects: map[contract.ValuesProject]bool{}}
+		c.secrets = &readHere{values: map[string]bool{}, projects: map[contract.ValuesProject]bool{}, files: map[string]stamp{},
+			folders: map[string]listing{}, work: map[string]contract.LocalSpace{}}
 	}
 	return c.secrets
 }
@@ -245,7 +253,7 @@ func (c *Computer) find(ctx context.Context, space contract.LocalSpace, folder s
 	past := c.cameHere()
 	p.found = slices.DeleteFunc(p.found, func(f envfile.Found) bool {
 		ref := contract.ValuesFileRef{ValuesProject: p.Project, Name: f.Name}
-		c.keep(onDisk(space, ref), f.Text)
+		c.keep(onDisk(space, ref), f.Stat, f.Text)
 		if past.of(ref).Past == sumOf(f.Text) {
 			p.Left = append(p.Left, envfile.Left{Name: f.Name, Why: WhyPast})
 			return true
@@ -253,7 +261,12 @@ func (c *Computer) find(ctx context.Context, space contract.LocalSpace, folder s
 		p.Names = append(p.Names, f.Name)
 		return false
 	})
-	if own := c.readHere(); err == nil {
+	for _, l := range p.Left {
+		if l.Why == envfile.WhyLink {
+			c.read(onDisk(space, contract.ValuesFileRef{ValuesProject: p.Project, Name: l.Name}))
+		}
+	}
+	if own := c.readHere(); err == nil || c.Typed && errors.Is(err, envfile.ErrLeftOut) {
 		own.mu.Lock()
 		own.projects[p.Project] = true
 		own.mu.Unlock()
@@ -372,13 +385,13 @@ func (s *seenFile) has(sum string, at, now int64) {
 	switch {
 	case s.Text == sum:
 	case s.Comes != nil && s.Comes.Text == sum: // this computer wrote it itself, and that is no edit (values.md §10.5)
-		s.Text, s.Edited, s.Came, s.New, s.Comes = sum, s.Comes.Edited, s.Comes.Came, false, nil
+		s.Text, s.Edited, s.Came, s.Newest, s.New, s.Comes = sum, s.Comes.Edited, s.Comes.Came, s.Comes.Newest, false, nil
 	case s.Text == "":
 		s.Text, s.Edited, s.New = sum, at, true
 	case at <= s.Edited: // moved here with its old time, or put back: it is the text since now
-		s.Text, s.Edited, s.Came = sum, now, 0
+		s.Text, s.Edited, s.Came, s.Newest = sum, now, 0, 0
 	default:
-		s.Text, s.Edited, s.Came = sum, at, 0
+		s.Text, s.Edited, s.Came, s.Newest = sum, at, 0, 0
 	}
 }
 
@@ -418,6 +431,12 @@ func (l *look) edited(ref contract.ValuesFileRef) int64 {
 		return 0
 	}
 	return max(at, 1)
+}
+
+// newest is when the newest part of the file's text was written: what a merge brings to others is as new as that (values.md
+// §10.5), though the merge has an earlier time itself (expect).
+func (l *look) newest(ref contract.ValuesFileRef) int64 {
+	return max(l.edited(ref), l.seen.file(ref).Newest)
 }
 
 // ask gets what the router has and which machines there are.
@@ -648,23 +667,52 @@ func (c *Computer) Known(spaces []contract.LocalSpace) {
 
 // read keeps the values of one file out of chats. sum is that of its text, "" without one.
 func (c *Computer) read(file string) (sum string) {
-	if text, st := c.text(file); st != nil {
+	if text, st := c.text(file, c.Typed); st != nil {
 		return sumOf(text)
 	}
 	return ""
 }
 
 // text is what an environment file has now, whose values stay out of chats. st is nil without one, or when it is too large.
-func (c *Computer) text(file string) (text []byte, st fs.FileInfo) {
-	st, err := os.Lstat(file)
-	if err != nil || !st.Mode().IsRegular() || st.Size() > contract.ValueFileMaxBytes {
+// links: also of one behind a link.
+func (c *Computer) text(file string, links bool) (text []byte, st fs.FileInfo) {
+	if !readable(file, links, nil) { // a pipe is not even opened: its other end would hear of it
 		return nil, nil
 	}
-	if text, err = ownfile.Read(file); err != nil { // an editor may save it meanwhile
+	f, err := ownfile.Open(file, syscall.O_NONBLOCK) // an editor may save it meanwhile
+	if err != nil {
 		return nil, nil
 	}
-	c.keep(file, text)
+	defer f.Close()
+	if st, err = f.Stat(); err != nil || !st.Mode().IsRegular() {
+		return nil, nil
+	}
+	if text, err = io.ReadAll(io.LimitReader(f, contract.ValueFileMaxBytes+1)); err != nil || len(text) > contract.ValueFileMaxBytes {
+		return nil, nil
+	}
+	c.keep(file, st, text)
 	return text, st
+}
+
+// readable reports whether file is one that counts, with links also one behind a link, and with last none that is as it was then.
+func readable(file string, links bool, last *stamp) bool {
+	look := os.Lstat
+	if links {
+		look = os.Stat
+	}
+	st, err := look(file)
+	return err == nil && st.Mode().IsRegular() && st.Size() <= contract.ValueFileMaxBytes && (last == nil || stampIn(st) != *last)
+}
+
+// readAgain reads file unless it is as it was when it was read last.
+func (c *Computer) readAgain(file string) {
+	own := c.readHere()
+	own.mu.Lock()
+	last := own.files[file]
+	own.mu.Unlock()
+	if readable(file, c.Typed, &last) {
+		c.read(file)
+	}
 }
 
 func sumOf(text []byte) string {
@@ -672,7 +720,16 @@ func sumOf(text []byte) string {
 	return hex.EncodeToString(sum[:])
 }
 
-func (c *Computer) keep(file string, text []byte) { c.keepOut(envfile.SecretValues(file, text)...) }
+// keep takes the values of a file's text, and st, which is from right before it was read.
+func (c *Computer) keep(file string, st fs.FileInfo, text []byte) {
+	own := c.readHere()
+	own.mu.Lock()
+	if own.files[file] = stampIn(st); own.files[file].young() {
+		own.files[file] = stamp{} // something newer can have the same time
+	}
+	own.mu.Unlock()
+	c.keepOut(envfile.SecretValues(file, text)...)
+}
 
 // keepOut takes values into the list that stays out of chats, and tell says it when it is another one.
 func (c *Computer) keepOut(values ...string) {
@@ -750,7 +807,7 @@ func (c *Computer) sendFile(ctx context.Context, s *seen, view contract.ValuesVi
 				held.Version = hidden[d.DeviceID]
 			}
 			waits := held.SealKey != nil && *held.SealKey == d.SealKey
-			if !(waits && held.By == c.DeviceID) && there(file, d.DeviceID, names, edited) { // what still waits is as the file here
+			if !(waits && held.By == c.DeviceID) && there(file, d.DeviceID, names, edited, max(edited, s.file(ref).Newest)) { // what still waits is as the file here
 				out[d.DeviceID] = There
 				continue
 			}
@@ -822,9 +879,9 @@ func (c *Computer) sendFile(ctx context.Context, s *seen, view contract.ValuesVi
 }
 
 // there reports whether one of the owner's computers has the file and this text brings it nothing, so that none is sealed for
-// it (values.md §10.2): it took one that is no older and lacks none of these names, or this one is an edit from after it had
-// the file. When its own file was never compared with another one, it gets a copy for that.
-func there(file contract.ValuesFile, id string, names []string, edited int64) bool {
+// it (values.md §10.2): it took one that is no older and lacks none of these names, or this one, or its newest part, is an edit
+// from after it had the file. When its own file was never compared with another one, it gets a copy for that.
+func there(file contract.ValuesFile, id string, names []string, edited, newest int64) bool {
 	on := onOf(file, id)
 	if on == nil {
 		if file.By != id || len(file.Names) == 0 && file.Left == "" {
@@ -837,7 +894,7 @@ func there(file contract.ValuesFile, id string, names []string, edited int64) bo
 		}
 	}
 	lacks := slices.ContainsFunc(names, func(n string) bool { return slices.Contains(on.Lacks, n) })
-	return on.Edited != nil && (edited > on.At || !lacks && edited <= *on.Edited+contract.ValuesLookIntervalMs)
+	return on.Edited != nil && (newest > on.At || !lacks && edited <= *on.Edited+contract.ValuesLookIntervalMs)
 }
 
 // within reports whether every name of a is in b.
@@ -871,6 +928,8 @@ type seenFile struct {
 	// Came is when another computer's text that this one wrote here was edited there, by the router's clock; 0: it is this
 	// computer's own (values.md §10.5).
 	Came int64 `json:"came,omitempty"`
+	// Newest is when the newest part of a text that was merged here was written, by the router's clock; 0: it is no merge.
+	Newest int64 `json:"newest,omitempty"`
 	// Comes is a text that is about to be written here, known before the file has it: a stop in between makes it no edit.
 	Comes *comes `json:"comes,omitempty"`
 	// Told is the SHA-256 of the names in it that the router heard last (values.md §4.4).
@@ -882,6 +941,7 @@ type comes struct {
 	Text   string      `json:"sha256"`
 	Edited int64       `json:"edited"`
 	Came   int64       `json:"came,omitempty"`
+	Newest int64       `json:"newest,omitempty"`
 	Mode   fs.FileMode `json:"mode,omitempty"`
 }
 

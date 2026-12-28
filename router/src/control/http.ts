@@ -26,6 +26,8 @@ export interface Route {
   pattern: string[];
   allow: Allow[];
   handler: Handler;
+  /** The handler itself refuses on a day whose rows are used up (`RowQuota.check`). */
+  ownDay?: true;
 }
 
 export function route(method: string, pattern: string, allow: Allow[], handler: Handler): Route {
@@ -67,6 +69,35 @@ export function checkAllowed(allow: Allow[], p: Principal | null): void {
   const kind: Allow = p.kind === "device" ? p.deviceKind : p.kind === "web_session" ? "web" : p.kind === "admin" ? "admin" : "none";
   if (allow.includes(kind) || allow.includes("none")) return;
   throw new FilesError("forbidden", "this credential may not use this route", { required: allow });
+}
+
+/**
+ * What goes on when the hub's own day is over, though it writes (files-api.md §3.3, D-1129): it takes access away or stops
+ * something, or it is the way there, an unlock or a recovery. Reading goes on then, for a stolen computer too.
+ */
+export const LATE: ReadonlySet<string> = new Set([
+  "DELETE /v1/devices/{id}",
+  "DELETE /v1/web-sessions/{id}",
+  "DELETE /v1/passkeys/{id}",
+  "DELETE /v1/app-passwords/{id}",
+  "DELETE /v1/owner-yes",
+  "DELETE /v1/values/yes/{id}",
+  "POST /v1/auth/logout",
+  "POST /v1/auth/login/options",
+  "POST /v1/auth/login/verify",
+  "POST /v1/bootstrap",
+  "POST /v1/machine/stop",
+  "POST /v1/machines/{id}/stop",
+  "POST /v1/sessions/{id}/cancel",
+  "POST /v1/devices/{deviceId}/jobs/{jobId}/stop",
+]);
+
+/**
+ * Whether this request is of that list. A route that anybody may call goes on only for a page that is signed in: a stranger
+ * would write rows with every call. Never ask for `bootstrapToken` here: nobody has checked it (auth.ts).
+ */
+export function goesOnLate(r: Route, p: Principal | null): boolean {
+  return LATE.has(`${r.method} /${r.pattern.join("/")}`) && (!r.allow.includes("none") || isWeb(p));
 }
 
 export const reply = (status: number, body?: unknown, extra: Partial<ApiReply> = {}): ApiReply =>

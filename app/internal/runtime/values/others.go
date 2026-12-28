@@ -111,7 +111,7 @@ func (l *look) have(ctx context.Context, found []project) error {
 				continue
 			}
 			if i := slices.IndexFunc(p.found, func(f envfile.Found) bool { return f.Name == v.Name }); i >= 0 && len(v.Names) > 0 {
-				edited := l.edited(v.ValuesFileRef)
+				edited := l.newest(v.ValuesFileRef)
 				files = append(files, contract.ValuesHere{ValuesFileRef: v.ValuesFileRef, Names: envfile.Listed(p.found[i].Names), Edited: &edited})
 			} else if v.Left != "" && slices.ContainsFunc(p.Left, func(f envfile.Left) bool { return f.Name == v.Name && f.Why != WhyPast && f.Why != WhyWriting }) {
 				files = append(files, contract.ValuesHere{ValuesFileRef: v.ValuesFileRef})

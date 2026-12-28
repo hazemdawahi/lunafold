@@ -1,4 +1,4 @@
-import { expect, test, openSignedIn } from "./fixtures.ts";
+import { expect, onBothSides, openSignedIn, test } from "./fixtures.ts";
 import { shot, SHOTS_DIR } from "./kit-cases.ts";
 import { COMPUTER, SERVER } from "./machines-cases.ts";
 import { NS } from "./mock/ids.ts";
@@ -7,20 +7,26 @@ import { asksInTheChat, KEY, oneTapDoesBoth, startsWithout, theServersPage } fro
 // A project's values on a server at laptop size, 1440x900. The Playwright project "chromium-laptop" runs this file;
 // values.spec.ts has the phone and the cases that do not depend on the size.
 
-test("laptop: one tap and one prompt give a project its values and start the session", async ({ page, mock, authenticator }) => {
-  await oneTapDoesBoth(page, mock, authenticator);
+test.describe("with sessions of our own", () => {
+  test.use({ ourSessions: true });
+
+  test("laptop: one tap and one prompt give a project its values and start the session", async ({ page, mock, authenticator }) => {
+    await oneTapDoesBoth(page, mock, authenticator);
+  });
+
+  test("laptop: Start without them gives no yes", async ({ page, mock, authenticator }) => {
+    await startsWithout(page, mock, authenticator);
+  });
+
+  test("laptop: a prompt in a session waits for the same yes", async ({ page, mock, authenticator }) => {
+    await asksInTheChat(page, mock, authenticator);
+  });
 });
 
-test("laptop: Start without them gives no yes", async ({ page, mock, authenticator }) => {
-  await startsWithout(page, mock, authenticator);
-});
-
-test("laptop: a prompt in a session waits for the same yes", async ({ page, mock, authenticator }) => {
-  await asksInTheChat(page, mock, authenticator);
-});
-
-test("laptop: a server's page gives the values, takes them back and shows their names", async ({ page, mock, authenticator }) => {
-  await theServersPage(page, mock, authenticator);
+onBothSides(() => {
+  test("laptop: a server's page gives the values, takes them back and shows their names", async ({ page, mock, authenticator }) => {
+    await theServersPage(page, mock, authenticator);
+  });
 });
 
 // `LF_SHOTS_DIR=<dir> npx playwright test e2e/values.laptop.spec.ts -g pictures` writes it.

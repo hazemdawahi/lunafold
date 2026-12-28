@@ -2,7 +2,7 @@
 // setup got to its end before. That one repairs and updates without a question, and Cloudflare's page opens only when the
 // hub needs an upload.
 import { FLY_TOKEN_WARN_MS } from "../constants.ts";
-import { type Ctx, routerUrl } from "../context.ts";
+import { type Ctx, routerUrl, sessionsOn } from "../context.ts";
 import { DEFAULTS, type DeploymentStatus } from "../contract.ts";
 import { SetupError } from "../errors.ts";
 import { AT_IT } from "../io/tools.ts";
@@ -19,7 +19,7 @@ import { cloudflareSignIn, endSignIn } from "./cloudflare.ts";
 import { loadTool } from "./cloudflare-tool.ts";
 import { during, need, routerFor } from "./common.ts";
 import { alwaysUseHttps, deployRouter, waitForRouter } from "./deploy.ts";
-import { commandOnPath, endOfSetup, folderThere, helloOf, missingOf } from "./finish.ts";
+import { commandOnPath, endOfSetup, folderThere, helloOf, missingOf, sayTools } from "./finish.ts";
 import { flyFirstStart, flyResources, flySecrets } from "./fly.ts";
 import { acpAdapter, hooks, launchAgent, writeConfig } from "./laptop.ts";
 import { agentCredential, machineChoice } from "./machine-choice.ts";
@@ -180,10 +180,10 @@ async function uploadHub(ctx: Ctx, hub: HubHere): Promise<void> {
 }
 
 /**
- * All of a run on a computer that is set up: the program, the agent's part, the hooks, the settings, the background
- * program and the line in the profile, each put right without a word, then the hub and a server from before when this
- * package is newer. One line says that all is there, or the first thing that is not; where the first setup was cut before
- * its last lines, they are the end.
+ * All of a run on a computer that is set up: the program, the agent's part for sessions of our own, the hooks, the
+ * settings, the background program and the line in the profile, each put right without a word, then the hub and a server
+ * from before when this package is newer. One line says that all is there, or the first thing that is not; where the first
+ * setup was cut before its last lines, they are the end.
  */
 export async function again(ctx: Ctx, hub: HubHere): Promise<number> {
   const { io, opts, paths, pkg, state } = ctx;
@@ -197,18 +197,21 @@ export async function again(ctx: Ctx, hub: HubHere): Promise<number> {
   if (hub.status !== null) serverRemoved(ctx, hub.status.devices);
   await machineChoice(ctx);
   if (hub.from !== undefined) out.info(`Updating from ${hub.from} to ${pkg.version}.`);
-  const look = withKeys(await during(ctx, "Looking at your agents", firstLook(ctx)), io.sys.env);
+  const sessions = sessionsOn(ctx);
+  const look = sessions ? withKeys(await during(ctx, "Looking at your agents", firstLook(ctx)), io.sys.env) : null;
   const signedOut = signedOutOf(look);
   const signedIn = signedOut !== null && (await agentSignIn(ctx, signedOut));
 
   const partName = `${FIRST_AGENT.name}'s part`;
-  const adapter = behind
-    .start(partName, `${partName} could not be installed.`, async (own) => {
-      await tool?.result();
-      return acpAdapter(own, hub.programBefore);
-    })
-    .result()
-    .catch(() => false);
+  const adapter =
+    !sessions ||
+    behind
+      .start(partName, `${partName} could not be installed.`, async (own) => {
+        await tool?.result();
+        return acpAdapter(own, hub.programBefore);
+      })
+      .result()
+      .catch(() => false);
   if (hub.needs !== "nothing") {
     out.step("Cloudflare", { n: 1, of: 1 });
     await cloudflareSignIn(ctx, behind);
@@ -226,7 +229,7 @@ export async function again(ctx: Ctx, hub: HubHere): Promise<number> {
   await launchAgent(ctx, { binaryChanged: hub.repaired === true || older(runs ?? undefined, pkg.version) });
   await commandOnPath(ctx);
   if (serverPending(ctx)) {
-    // A run that was cut between the phone and the server, or a recovery that did not reach it: this one holds no key that
+    // A run that was cut between the dashboard and the server, or a recovery that did not reach it: this one holds no key that
     // could let a server in. `add` does, and says what it needs for that.
     const byAdd = `\`npx lunafold add ${state.own?.host ?? "user@server"}\`.`;
     const next = state.machine?.provider === "own" ? byAdd : "`npx lunafold --recover`. Every other device then has to be connected again.";
@@ -245,6 +248,7 @@ export async function again(ctx: Ctx, hub: HubHere): Promise<number> {
     await endOfSetup(ctx, facts);
     return 0;
   }
+  sayTools(ctx, null);
   const missing = missingOf(ctx, { ...facts, folder: await folderThere(ctx) });
   if (missing !== null) {
     out.fail({ what: `${missing.what[0]?.toUpperCase()}${missing.what.slice(1)}`, fix: missing.next });

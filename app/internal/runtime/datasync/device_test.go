@@ -57,11 +57,21 @@ type deskSyncer struct {
 	entry *contract.DataEntryRef
 	asked []contract.DataStat
 	taken []string
-	early bool // the first scan is not through
+	early bool   // the first scan is not through
+	look  func() // called when a look asks for that, before it gets the answer
 }
 
 func (s *deskSyncer) Told(string, []contract.DataSet) {}
-func (s *deskSyncer) DataReady(string) bool           { return !s.is(nil) }
+func (s *deskSyncer) DataReady(string) bool {
+	early := s.is(nil)
+	s.mu.Lock()
+	look := s.look
+	s.mu.Unlock()
+	if look != nil {
+		look()
+	}
+	return !early
+}
 
 // is reports whether the first scan is not through, after set.
 func (s *deskSyncer) is(early *bool) bool {
@@ -296,9 +306,10 @@ func (d *desk) stop() {
 	}
 }
 
+// until has much patience: a dataset of 300 files waits 300 times for the disk, which took a busy Mac at GitHub over two minutes.
 func (h *house) until(what string, fn func() bool) {
 	h.t.Helper()
-	for end := time.Now().Add(2 * time.Minute); !fn(); time.Sleep(time.Millisecond) {
+	for end := time.Now().Add(6 * time.Minute); !fn(); time.Sleep(time.Millisecond) {
 		if time.Now().After(end) {
 			h.t.Fatalf("it never happened: %s\nmac: %s\ngpu: %s", what, h.mac.log, h.gpu.log)
 		}
@@ -667,7 +678,7 @@ func TestDeviceWithoutBigFiles(t *testing.T) {
 		if _, err := (ordered{d.dev}).OnTransfer(t.Context(), contract.DataTransferOrder{}); !contract.IsCode(err, contract.CodeUnavailable) {
 			t.Errorf("%s: it takes a transfer: %v", what, err)
 		}
-		if _, err := d.dev.Release(t.Context(), spaceID, "a"); !contract.IsCode(err, contract.CodeLocked) {
+		if _, err := d.dev.Release(t.Context(), spaceID, "a", 0); !contract.IsCode(err, contract.CodeLocked) {
 			t.Errorf("%s: it lets go: %v", what, err)
 		}
 		d.dev.Scanned(spaceID)
@@ -694,8 +705,8 @@ func TestDeviceWithoutBigFiles(t *testing.T) {
 func TestDeviceWithBrokenRecords(t *testing.T) {
 	h := newHouse(t)
 	d := h.gpu
-	db := filepath.Join(d.state, "data.db")
-	if err := errors.Join(os.MkdirAll(d.state, 0o700), os.WriteFile(db, bytes.Repeat([]byte("no database "), 9000), 0o600)); err != nil {
+	db := filepath.Join(d.state, "data", "disk.db")
+	if err := errors.Join(os.MkdirAll(filepath.Dir(db), 0o700), os.WriteFile(db, bytes.Repeat([]byte("no database "), 9000), 0o600)); err != nil {
 		t.Fatal(err)
 	}
 	d.dev.Start(d.host())
@@ -719,6 +730,22 @@ func TestDeviceWithBrokenRecords(t *testing.T) {
 		t.Fatal(err)
 	}
 	h.until("it works", works(d))
+}
+
+// The list of the big files is broken: new records begin at once, and one line says so, without a path.
+func TestDeviceBeginsNewRecords(t *testing.T) {
+	h := newHouse(t)
+	d := h.gpu
+	db := filepath.Join(d.state, "data.db")
+	if err := errors.Join(os.MkdirAll(d.state, 0o700), os.WriteFile(db, bytes.Repeat([]byte("no database "), 9000), 0o600)); err != nil {
+		t.Fatal(err)
+	}
+	d.dev.Start(d.host())
+	d.online(true)
+	h.until("it works", works(d))
+	if s := d.log.String(); strings.Count(s, "level=WARN") != 1 || !strings.Contains(s, "data.db.broken") || strings.Contains(s, d.state) {
+		t.Errorf("the log:\n%s", s)
+	}
 }
 
 // A laptop whose file sync cannot say which rules are its own takes no big file: a server could change them.
@@ -823,6 +850,32 @@ func TestDeviceWaitsForTheFirstScan(t *testing.T) {
 	h.mac.syncer.is(&through)
 	h.mac.dev.Scanned(spaceID)
 	h.until("the router knows it", func() bool { _, ok := h.hub.Hub.Get(spaceID, "data/a.bin"); return ok })
+}
+
+// A scan that ends while the first look asks for it is heard: the next look comes at once, and not after the minute of a look that failed.
+func TestDeviceHearsAScanDuringItsFirstLook(t *testing.T) {
+	early, through := true, false
+	for range 25 { // of two that begin in one moment
+		h := newHouse(t)
+		d := h.mac
+		d.syncer.is(&early)
+		var looks atomic.Int32
+		d.syncer.look = func() {
+			if looks.Add(1) == 1 {
+				d.syncer.is(&through)
+				d.dev.Scanned(spaceID)
+			}
+		}
+		d.dev.Start(d.host())
+		d.online(true)
+		h.until("it looks", func() bool { return looks.Load() > 0 })
+		for end := time.Now().Add(time.Minute); looks.Load() < 2; time.Sleep(time.Millisecond) { // its clock stands still
+			if time.Now().After(end) {
+				t.Fatal("the word of the scan was lost")
+			}
+		}
+		d.stop()
+	}
 }
 
 // A workspace that is not here any more is forgotten. Its files stay.

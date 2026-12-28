@@ -3,18 +3,21 @@ import type { SetupLink } from "../auth/links.ts";
 import { completeStepUp, stepUpState } from "../auth/stepUp.ts";
 import { app, toast, type Theme } from "../state/app.ts";
 import { joins, joinShown, watchJoins } from "../state/joins.ts";
+import type { Remembered } from "../state/remember.ts";
 import { useStore } from "../state/store.ts";
 import { Splash } from "./auth/Splash.tsx";
 import { DialogHost } from "./dialogs.tsx";
 import { Toasts } from "./kit.tsx";
 import { endOpening } from "./opening.ts";
-import { AppShell } from "./shell/AppShell.tsx";
+import type { Route } from "./router.ts";
 import { part } from "./shell/part.tsx";
 import { ScreenBoundary } from "./shell/ScreenBoundary.tsx";
+import { WorkspaceShell } from "./shell/WorkspaceShell.tsx";
 import { Button } from "@/components/ui/button";
 
-// The page: the screen that signs in, or the signed-in app (shell/AppShell.tsx, which has the screens), and over
-// either the toasts, the dialogs and the passkey sheet. Each of these parts has its own error boundary: an error
+// The page: the screen that signs in, or the signed-in app, and over either the toasts, the dialogs and the passkey sheet.
+// The signed-in app has two sides, and this is the only place that chooses: shell/WorkspaceShell.tsx, or
+// shell/AppShell.tsx where Lunafold runs sessions of its own (`app.ourSessions`). Each of these parts has its own error boundary: an error
 // thrown while one renders leaves the others working.
 
 // Signing in, setting up and the unlock are one download of their own: a page that is signed in starts without it, and
@@ -24,6 +27,35 @@ export const SignInScreen = part(auth, (m) => m.SignInScreen, Splash);
 const SetupScreen = part(auth, (m) => m.SetupScreen, Splash);
 const ApproveScreen = part(auth, (m) => m.ApproveScreen, Splash);
 const StepUpSheet = part(auth, (m) => m.StepUpSheet, () => null);
+/**
+ * The side with sessions of our own is one download with what it starts with (shell/parts/ours.ts), which runs once and
+ * before that side is drawn: for main.tsx when the browser knows that side from last time, else when the hub's status says it.
+ */
+let starts: Promise<typeof import("./shell/parts/ours.ts")> | null = null;
+let copy: Remembered | null = null;
+const ours = () =>
+  (starts ??= import("./shell/parts/ours.ts").then(
+    (m) => {
+      m.installOurs(copy);
+      return m;
+    },
+    (error: unknown) => {
+      starts = null;
+      throw error;
+    },
+  ));
+const OurShell = part(ours, (m) => m.AppShell, Splash);
+
+/**
+ * Starts that download for the page's first picture, and then what the address shows; `last` is the copy of last time. Ends
+ * when that side can be drawn, or could not be loaded.
+ */
+export async function startOurs(last: Remembered | null, route: Route, wide: boolean): Promise<void> {
+  copy = last;
+  await OurShell.preload();
+  (await starts)?.preloadFor(route, wide);
+}
+
 const JoinCard = part(() => import("./machines/JoinCard.tsx"), (m) => m.JoinCard, () => null);
 
 /** A toast that cannot be shown is dropped; the next change of the list shows the toasts again. */
@@ -121,6 +153,7 @@ export function App({ setup }: { setup: SetupLink | null }) {
   // The copy of last time is on the screen while the hub has not answered, and stays there while it cannot be reached.
   const stale = useStore(app, (s) => s.stale);
   const theme = useStore(app, (s) => s.theme);
+  const ourSessions = useStore(app, (s) => s.ourSessions);
   useEffect(() => applyTheme(theme), [theme]);
   // What index.html shows until a screen stands ends with the first one, before it is painted.
   useLayoutEffect(endOpening, []);
@@ -135,9 +168,9 @@ export function App({ setup }: { setup: SetupLink | null }) {
   return (
     <>
       {/* Another sign-in state is another page: a page that failed gets a fresh start with it. The answer of the hub to
-          a page that shows its copy of last time is not one. */}
-      <ScreenBoundary resetKey={`${shown ? "signed_in" : state}:${setup ? "setup" : location.pathname}`} fallback={<PageFailed />}>
-        {body ?? <AppShell />}
+          a page that shows its copy of last time is not one. The other side of the app is another page too. */}
+      <ScreenBoundary resetKey={`${shown ? "signed_in" : state}:${setup ? "setup" : location.pathname}:${ourSessions}`} fallback={<PageFailed />}>
+        {body ?? (ourSessions ? <OurShell /> : <WorkspaceShell />)}
       </ScreenBoundary>
       <ToastsPart />
       <DialogsPart />

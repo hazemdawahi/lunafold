@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/hazemdawahi/lunafold/app/internal/contract"
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/config"
@@ -138,7 +139,7 @@ func TestStopSaysWhatTheFilesWaitFor(t *testing.T) {
 	} {
 		w := newPowerWorld(t, &whoseDaemon{}, serverPower(on), serverPower(off, at(contract.HostHome), left(contract.PowerLeft{Files: c.files, Bytes: 2 * gb})))
 		w.storage, w.budget = c.storage, 9*gb
-		if code, out, errs := w.command("", "stop"); code != 0 || out != "gpu-box is off.\n"+c.want || errs != "" {
+		if code, out, errs := w.command("", "stop", "gpu-box"); code != 0 || out != "gpu-box is off.\n"+c.want || errs != "" {
 			t.Errorf("%s: %d %q %q", name, code, out, errs)
 		}
 	}
@@ -149,8 +150,33 @@ func TestStopSaysThatTheHubHasNoRoom(t *testing.T) {
 	for used, want := range map[int64]string{1: "  and 3 more\nNothing was stopped.", 9: "  and 3 more\nYour hub has no room for them.\nNothing was stopped."} {
 		w := newPowerWorld(t, &whoseDaemon{}, serverPower(notStopped, result(contract.PowerWouldErase, ""), left(contract.PowerLeft{Files: 3, Bytes: 5, Digest: "d1"})))
 		w.storage, w.budget = &contract.StorageStatus{Kind: contract.StorageR2, UsedBytes: used * 1e9}, 9e9
-		if code, _, errs := w.command("", "stop", "--yes"); code == 0 || !strings.Contains(errs, want) {
+		if code, _, errs := w.command("", "stop", "gpu-box", "--yes"); code == 0 || !strings.Contains(errs, want) {
 			t.Errorf("with %d of 9 GB used: %d %q, want %q", used, code, errs, want)
+		}
+	}
+}
+
+// Without a server's name nothing is stopped, and the way to end a command that runs is named with the hub's own list.
+func TestStopWithoutAServerStopsNothing(t *testing.T) {
+	id := contract.NewID(contract.IDPrefixJob, time.Now())
+	for name, c := range map[string]struct {
+		args []string
+		code int
+		want string
+	}{
+		"no word":               {[]string{"stop"}, exitUsage, "Which one? A server: lunafold stop gpu-box\nA command: lunafold jobs stop \"python train.py\"\n"},
+		"the name of a command": {[]string{"stop", "python", "train.py"}, exitError, "No server is called python train.py. Yours: gpu-box\nA command: lunafold jobs stop \"python train.py\"\n"},
+	} {
+		w := newPowerWorld(t, nil, serverPower(on))
+		w.router.Handle("GET /v1/jobs", func(rw http.ResponseWriter, _ *http.Request) {
+			view := contract.JobView{DeviceID: "dev_box", AsOf: 1, JobRef: contract.JobRef{JobID: id, SpaceID: w.spaceID, Cwd: "model", Name: "python train.py", StartedAt: 5}}
+			ended := view
+			ended.Name, ended.StartedAt, ended.EndedAt = "npm test", 9, new(int64(10))
+			rw.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(rw).Encode(contract.JobsResponse{Jobs: []contract.JobView{ended, view}})
+		})
+		if code, out, errs := w.command("", c.args...); code != c.code || out != "" || errs != c.want || len(w.asked) != 0 {
+			t.Errorf("%s: %d %q %q, asked %q", name, code, out, errs, w.asked)
 		}
 	}
 }

@@ -16,9 +16,11 @@ import type {
   DataView,
   DataWhy,
   DeviceId,
+  Entry,
   GuardConfirmation,
   RelPath,
   RelPathOrRoot,
+  Seq,
   SpaceId,
   TimestampMs,
 } from "../../../contracts/ts/src/index.ts";
@@ -36,12 +38,26 @@ export interface DataDevice {
   since?: TimestampMs;
   /** It has the capability `data`. The others get nothing, and what they wait for is no line of the page. */
   capable: boolean;
+  /** A computer with the capability `data_relay` (§5.8). */
+  relay?: true;
   /** The workspaces that it has. */
   spaces: SpaceId[];
 }
 /** A project folder and the servers that the owner picked for it (§5.1). */
 export interface DataProjectUse extends DataProject {
-  on: { deviceId: DeviceId; /** A session of it runs there now. */ running: boolean }[];
+  on: {
+    deviceId: DeviceId;
+    /** A session of it runs there now, or a start waits there: it asked for what is missing within the last two `runDataAskMs`. */
+    running: boolean;
+    /** A start waits there: also a computer may be filled down to the reserve for it (§5.5). */
+    waits?: true;
+  }[];
+}
+/** A row of `data_start` (§4.1): `device` runs commands of the project that the computer `by` asked for, first at `since`. */
+export interface DataStart extends DataProject {
+  device: DeviceId;
+  by: DeviceId;
+  since: TimestampMs;
 }
 
 /** What the records need of the router. */
@@ -53,6 +69,12 @@ export interface DataHost extends DataIndexHost {
   projects(spaceId: SpaceId): DataProjectUse[];
   /** The owner brought a file of this project to the server: it is picked for the project from now on (§5.1). */
   pick(deviceId: DeviceId, spaceId: SpaceId, root: RelPathOrRoot): void;
+  /** With the project's present folder as `root`. Rows of a device or a computer that is gone are not given. */
+  starts(spaceId: SpaceId): DataStart[];
+  /** Until then the router passes no bytes on, since its free day is used up for that (§5.8); null: it does. */
+  pausedUntil(): TimestampMs | null;
+  /** The last commit of the workspace. */
+  head(spaceId: SpaceId): Seq;
   /** Files of the workspace that are no big files, for the guard (§4.3). */
   ordinaryFiles(spaceId: SpaceId): number;
   /** Those of them that the device deleted since then, and the id under which more of its deletes wait for the owner (§4.3). */
@@ -112,8 +134,8 @@ export interface DataDesk extends DataHandOver {
  * changes hands in one transaction (§4.5).
  */
 export interface DataIndexHost {
-  /** The version of the index entry of a file at a path; null: there is none. */
-  entryVersion(spaceId: SpaceId, path: RelPath): number | null;
+  /** The index entry at a path, of a file, a folder or a link; null: there is none. */
+  entryAt(spaceId: SpaceId, path: RelPath): Pick<Entry, "version" | "kind"> | null;
 }
 /** A path that a commit writes, or moves away from. `fromData` is what a put said. */
 export interface DataPut {
@@ -134,6 +156,8 @@ export interface DataCommitted {
 export interface DataHandOver {
   /** Of these paths, those whose index entry says `data` (§4.5 rule 6). Asked for each page of the index and of the feed. */
   marked(spaceId: SpaceId, paths: readonly RelPath[]): ReadonlySet<RelPath>;
+  /** The version with which the big file at a path ended, and the first ordinary entry after it. null: no file there ended so. */
+  ended(spaceId: SpaceId, path: RelPath): { version: number; entry: number } | null;
   /**
    * Before a commit is applied: the big files in its way, which this writer may not replace, copy or delete. A device without
    * the capability may, a page and WebDAV may not. `tree` is what those two do to whole folders.
@@ -220,6 +244,10 @@ export interface PlanInput {
   /** Those that are capable, with the last report; one that never sent any has none. */
   devices: (Omit<DataDevice, "name"> & { report?: DataReport; /** Bytes that left this server in this month. */ sent: Bytes })[];
   projects: DataProjectUse[];
+  /** Absent: none. */
+  starts?: DataStart[];
+  /** `DataHost.pausedUntil`; absent: relays go. */
+  pausedUntil?: TimestampMs;
   /** The records that are not deleted. */
   sets: DataSet[];
   /** The files' own times, where a device said them, by `keyOf`: the clock of the router says only when it heard of them. */
@@ -251,6 +279,8 @@ export interface PlanStart {
   background: boolean;
   /** By the owner. */
   asked?: true;
+  /** Through the router's tunnel (§5.8). */
+  relay?: true;
   together?: DataTogether;
   /** The results folder whose pace this one takes, of a small one its project: it becomes a `PlanPace` once it is whole. */
   pace?: RelPathOrRoot;
@@ -262,6 +292,8 @@ export interface PlanWait extends DataPlace {
   why?: DataWhy;
   /** The device that sleeps, or that it would come from. */
   device?: DeviceId;
+  /** When it goes on, where that is known: with `day`, `month_limit` and `paced`. */
+  againAt?: TimestampMs;
 }
 export interface PlanOutput {
   /** In the order in which they are told. */

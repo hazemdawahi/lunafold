@@ -36,6 +36,8 @@ type DeviceOptions struct {
 	// Pipe opens a laptop's line to a machine, and Reach are the machines that it has a key for; nil on a machine.
 	Pipe  func(self, machineID string, background bool, s contract.DataStore) (Pipe, error)
 	Reach func() []contract.DataReach
+	// Relay does a computer's side of a transfer with another one (Options.Relay); nil: it has no such line.
+	Relay func(ctx context.Context, self string, t contract.DataTransfer, s contract.DataStore) error
 	// Serve is a machine's end of the pipe, until ctx ends; nil on a laptop. It begins with the router's welcome, before the records
 	// are open: a new key is tried as soon as the machine is online.
 	Serve func(ctx context.Context, self string, s contract.DataStore, transfer func(id string) (contract.DataTransfer, bool))
@@ -371,7 +373,7 @@ func (d *Device) open(r *run, h Host) (err error) {
 	}
 	defer layer.Close()
 	store, err := disk.Open(r.ctx, disk.Options{StateDir: o.StateDir, Folder: o.Folder, Role: o.Role, Self: h.Self, Kind: h.Kind, DeviceName: h.DeviceName,
-		Spaces: h.Spaces, OwnRule: ownRule, Entry: syncer.Entry, Owner: o.Owner, Retention: func() time.Duration { return contract.HistoryRetentionDays * 24 * time.Hour },
+		Spaces: h.Spaces, OwnRule: ownRule, Entry: syncer.Entry, Known: syncer.Known, Owner: o.Owner, Retention: func() time.Duration { return contract.HistoryRetentionDays * 24 * time.Hour },
 		Records: layer, Use: o.Use, Clock: o.Clock, Logger: d.log, Disk: o.Disk, Read: func(n int64) { d.bytes.Add(n) }})
 	if err != nil {
 		return err
@@ -424,7 +426,15 @@ func (d *Device) open(r *run, h Host) (err error) {
 			return o.Pipe(self, machineID, background, s)
 		}
 	}
-	loop := New(opts)
+	if o.Relay != nil {
+		opts.Relay = func(ctx context.Context, t contract.DataTransfer, s contract.DataStore) error {
+			return o.Relay(ctx, self, t, s)
+		}
+	}
+	var loop *Loop
+	var door *run
+	opts.Began = func() { door = d.opened(r, layer, loop) }
+	loop = New(opts)
 	d.mu.Lock()
 	loop.Pause(slices.Collect(maps.Keys(d.paused))) // before its first look
 	d.mu.Unlock()
@@ -445,7 +455,7 @@ func (d *Device) open(r *run, h Host) (err error) {
 			}
 		}
 	})
-	if door := d.opened(r, layer, loop); door != nil {
+	if door != nil {
 		defer func() { <-door.done }() // what came of its transfers is saved before the records close
 	}
 	<-r.ctx.Done()
@@ -585,12 +595,12 @@ func (d *Device) Has(spaceID, path string) (contract.DataSet, bool) {
 	return set, ok && set.Version > 0 && set.DeletedAt == nil
 }
 
-func (d *Device) Release(ctx context.Context, spaceID, path string) (contract.DataStat, error) {
+func (d *Device) Release(ctx context.Context, spaceID, path string, ended int64) (contract.DataStat, error) {
 	l, _ := d.works()
 	if l == nil {
 		return contract.DataStat{}, contract.NewError(contract.CodeLocked, "the records of the big files are not open")
 	}
-	return l.Release(ctx, spaceID, path)
+	return l.Release(ctx, spaceID, path, ended)
 }
 
 func (d *Device) Scanned(spaceID string) {
@@ -615,6 +625,33 @@ func (d *Device) works() (*Loop, *Host) {
 // ---------------------------------------------------------------------------------------------
 // What a session asks (engine.BigFiles)
 // ---------------------------------------------------------------------------------------------
+
+// Said is contract.FreshData. It waits for the records too while they are being opened. Where the router keeps no big files,
+// nothing of one ever goes anywhere, and nobody has to wait for it.
+func (d *Device) Said(ctx context.Context, spaceID, folder string) ([]contract.FreshFile, error) {
+	for {
+		d.mu.Lock()
+		loop, r, host, failed, news := d.loop, d.run, d.host, d.failed, d.news
+		none := d.welcomed && !d.keeps
+		d.mu.Unlock()
+		switch {
+		case none:
+			return nil, nil
+		case r == nil || failed:
+			return nil, unanswered("big_files", "their records are not open")
+		case loop != nil:
+			one, stop := context.WithCancel(ctx)
+			defer context.AfterFunc(r.ctx, stop)()
+			defer stop()
+			return loop.Said(one, spaceID, project(*host, spaceID, folder))
+		}
+		select {
+		case <-news:
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}
+}
 
 // Needed waits for the records too while they are being opened, and for nothing where big files do not work.
 func (d *Device) Needed(ctx context.Context, spaceID, cwd string) error {
@@ -844,6 +881,7 @@ func (r router) Moved(ctx context.Context, m contract.DataMoved) error {
 }
 
 var (
-	_ Hub               = router{}
-	_ contract.SyncData = (*Device)(nil)
+	_ Hub                = router{}
+	_ contract.SyncData  = (*Device)(nil)
+	_ contract.FreshData = (*Device)(nil)
 )

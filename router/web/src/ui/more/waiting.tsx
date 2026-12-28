@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import { Page } from "../shared/Page.tsx";
 import { BONE, QUIET_TEXT, SkeletonRack } from "../shared/RackWaiting.tsx";
 import { Shape, Waiting } from "../shared/Skeletons.tsx";
@@ -28,10 +29,10 @@ const Sentence = () => (
 
 const BOX = "rounded-2xl bg-(--bone)";
 
-/** Settings: what a new session starts with and its mode, and the three pages. */
-export function SettingsWaiting() {
+/** With sessions of our own, over the rest of Settings: what a new one starts with, and its mode. */
+export function OurSettingsWaiting() {
   return (
-    <Page slot="screen-waiting" title="Settings" backHref="#/" className={PARTS}>
+    <SettingsWaiting>
       <Waiting className="flex flex-col gap-3">
         <Title />
         <Skeleton className={cn(BOX, "h-14")} />
@@ -39,6 +40,15 @@ export function SettingsWaiting() {
         <Skeleton className={cn(BOX, "mt-2 h-14")} />
         <Sentence />
       </Waiting>
+    </SettingsWaiting>
+  );
+}
+
+/** Settings: its three pages, under what one side of the page has over them. */
+export function SettingsWaiting({ children }: { children?: ReactNode }) {
+  return (
+    <Page slot="screen-waiting" title="Settings" backHref="#/" className={PARTS}>
+      {children}
       <div className="flex flex-col gap-1.5">
         <Shape>
           <Title />

@@ -36,6 +36,8 @@ export interface Machine {
 export const SERVER_ID = "server";
 
 const PRESENCE: Record<Presence, MachineStateName> = { online: "online", sleeping: "asleep", offline: "offline" };
+/** The connection of a computer that fell asleep ends soon after: from then on `asleep` says why nobody hears of it. */
+const presenceOf = (d: Device): MachineStateName => (d.presence === "offline" && d.asleep ? "asleep" : (PRESENCE[d.presence] ?? "offline"));
 
 /** Also for a server whose `power` the hub knows; while that is on, its connection says the rest. */
 const POWER: Record<MachineState, MachineStateName> & Partial<Record<MachinePowerState, MachineStateName>> = {
@@ -102,7 +104,7 @@ export function machinesOf(status: Pick<DeploymentStatus, "devices" | "machine" 
     kind,
     name: d.name,
     fact: factOf(d),
-    state: PRESENCE[d.presence] ?? "offline",
+    state: presenceOf(d),
     since: d.lastSeenAt,
     startsNew: false,
     can: NOTHING,

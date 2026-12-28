@@ -130,15 +130,29 @@ func (a *Adapter) Terminals(spaces []contract.LocalSpace) []int64 {
 // terminalStatus is what the registry says the process pid does, in the words of `claude agents --json`: busy, waiting
 // (for its user) or idle; "" when it says nothing.
 func (a *Adapter) terminalStatus(pid int64) string {
+	status, _, _ := a.registered(pid)
+	return status
+}
+
+// inWindow reports whether the process pid runs in a window that a person can close and open again: the registry lists it,
+// and no program of an SDK started it (agents.md §4.4).
+func (a *Adapter) inWindow(pid int64) bool {
+	_, entrypoint, listed := a.registered(pid)
+	return listed && !strings.HasPrefix(entrypoint, "sdk-")
+}
+
+// registered reads the registry's entry of the process pid; false: it has none.
+func (a *Adapter) registered(pid int64) (status, entrypoint string, ok bool) {
 	data, err := ownfile.Read(filepath.Join(a.opts.ConfigDir, "sessions", strconv.FormatInt(pid, 10)+".json"))
 	if err != nil {
-		return ""
+		return "", "", false
 	}
 	var rec struct {
-		Status string `json:"status"`
+		Status     string `json:"status"`
+		Entrypoint string `json:"entrypoint"`
 	}
 	_ = json.Unmarshal(data, &rec)
-	return rec.Status
+	return rec.Status, rec.Entrypoint, true
 }
 
 // WrapperControl reaches wrapped TUIs (`lunafold claude`, A5).

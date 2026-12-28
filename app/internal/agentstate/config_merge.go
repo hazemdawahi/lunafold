@@ -928,7 +928,7 @@ func (s *Sync) writeMerged(st *mergeStep) (fs.FileInfo, error) {
 	}
 	trace("mergewrite", st.lp)
 	ok := false
-	err := s.onDevice(st.dp, func(d *lfsync.ConfinedDir, rel string) (err error) {
+	err := s.writeOnDevice(st.dp, func(d *lfsync.ConfinedDir, rel string) (err error) {
 		ok, err = d.WriteFileOver(rel, data, false, st.info)
 		return err
 	})

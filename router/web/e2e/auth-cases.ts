@@ -116,7 +116,7 @@ export async function setsUp(page: Page, mock: MockClient, authenticator: Authen
   await setupButton(page).click();
   // The page leaves /setup with location.replace("/#/") once signed in.
   await expect(page).toHaveURL(/\/#\/$/);
-  await expect(page.getByRole("heading", { level: 1 })).toHaveText("No sessions yet.");
+  await isIn(page, mock);
   expect((await authenticator.calls()).create).toBe(1);
   const state = await mock.state();
   expect([state.passkeys, state.setupCode.startsWith("used-")]).toEqual([1, true]);
@@ -181,4 +181,111 @@ export async function openTheUnlockSheet(page: Page): Promise<Locator> {
   const sheet = page.getByRole("dialog", { name: "Confirm it is you" });
   await settled(sheet);
   return sheet;
+}
+
+/** The hub gets the next request of this path, and its answer never comes to the page. */
+async function losesNext(page: Page, path: string): Promise<void> {
+  await page.route(`**${path}`, async (route) => {
+    await route.fetch();
+    await page.context().clearCookies();
+    await route.abort("connectionreset");
+  }, { times: 1 });
+}
+
+/** One tap with a code that nobody has used: the passkey reaches the hub, and the page hears nothing of it. */
+async function tapUnheard(page: Page, mock: MockClient, says: string | RegExp = "did not answer"): Promise<void> {
+  await setupButton(page).click();
+  await expect(page.getByRole("status")).toContainText(says);
+  expect((await mock.state()).passkeys).toBe(1);
+}
+
+/** The next tap finds the code used: the page says where the passkey may be, and what to do when it was somebody else. */
+async function mayBeThere(page: Page, mock: MockClient, passkeys = 1): Promise<void> {
+  await setupButton(page).click();
+  const said = page.getByRole("alert");
+  await expect(said).toContainText("Your passkey may be there already. Sign in with it.");
+  await expect(said).toContainText("Does that not work? Somebody else may have used the code.");
+  await expect(said.locator("code")).toHaveText("npx lunafold --recover");
+  await expect(setupButton(page)).toHaveCount(0);
+  expect((await mock.state()).passkeys).toBe(passkeys);
+}
+
+/** How often the hub was asked for the options of a new passkey. Each time with a used code counts there as a failed try. */
+const optionsAsked = async (mock: MockClient): Promise<number> => (await mock.log()).filter((r) => r.path === "/v1/auth/register/options").length;
+
+/** The first screen of a hub that has nothing yet, on either side. */
+const isIn = (page: Page, mock: MockClient): Promise<void> => expect(page.getByRole("heading", { level: 1 })).toHaveText(mock.ourSessions ? "No sessions yet." : "My workspace");
+
+async function signsInHere(page: Page, mock: MockClient): Promise<void> {
+  await page.getByRole("button", { name: "Sign in on this device", exact: true }).click();
+  await signInButton(page).click();
+  await isIn(page, mock);
+}
+
+/** The answer to the new passkey gets lost once. After a reload, when the code is gone from the address, the same way in is there. */
+export async function lostAnswer(page: Page, mock: MockClient): Promise<void> {
+  await mock.reset({ fresh: true });
+  await losesNext(page, "/v1/auth/register/verify");
+  await page.goto(`/setup#code=${SETUP_CODE}`);
+  await tapUnheard(page, mock);
+  await mayBeThere(page, mock);
+  // Once ahead of the first tap and once for the second one.
+  expect(await optionsAsked(mock)).toBe(2);
+  await readsOnTheGround(page, page.locator('[data-slot="auth-screen"]'), "a passkey that may be there");
+  await page.reload();
+  await expect(page.getByRole("alert")).toContainText("This setup link has no code.");
+  await signsInHere(page, mock);
+}
+
+/** Lost twice: the answer to the passkey, then the one to the next question. */
+export async function lostTwice(page: Page, mock: MockClient): Promise<void> {
+  await mock.reset({ fresh: true });
+  await losesNext(page, "/v1/auth/register/verify");
+  await page.goto(`/setup#code=${SETUP_CODE}`);
+  await tapUnheard(page, mock);
+  await losesNext(page, "/v1/auth/register/options");
+  await setupButton(page).click();
+  await expect.poll(() => optionsAsked(mock)).toBe(2);
+  await expect(page.getByRole("status")).toContainText("did not answer");
+  await mayBeThere(page, mock);
+  expect(await optionsAsked(mock)).toBe(3);
+  await signsInHere(page, mock);
+}
+
+/** The connection breaks under the answer. A browser may send the passkey a second time by itself, which the hub refuses. */
+export async function connectionBreaks(page: Page, mock: MockClient): Promise<void> {
+  await mock.reset({ fresh: true });
+  await page.goto(`/setup#code=${SETUP_CODE}`);
+  await mock.lose({ method: "POST", path: "/v1/auth/register/verify" });
+  await tapUnheard(page, mock, /did not answer|the connection broke/);
+  await mayBeThere(page, mock);
+  await signsInHere(page, mock);
+}
+
+/** The hub has the passkey, and what comes back is no word of it: it was busy, or something on the way answers in its place. */
+export async function unsureAnswer(page: Page, mock: MockClient, status: 502 | 503): Promise<void> {
+  await mock.reset({ fresh: true });
+  await page.route("**/v1/auth/register/verify", async (route) => {
+    await route.fetch();
+    await page.context().clearCookies();
+    if (status === 503) await route.fulfill({ status, json: { error: { code: "unavailable", message: "busy", retryable: true } } });
+    else await route.fulfill({ status, contentType: "text/html", body: "<h1>Bad gateway</h1>" });
+  }, { times: 1 });
+  await page.goto(`/setup#code=${SETUP_CODE}`);
+  await tapUnheard(page, mock, "Try again in a moment.");
+  await mayBeThere(page, mock);
+  await signsInHere(page, mock);
+}
+
+/** The passkey never left the phone, or came too late, and somebody else was faster: the page says that this can be, too. */
+export async function neverArrived(page: Page, mock: MockClient, why: "no network" | "too late"): Promise<void> {
+  await mock.reset({ fresh: true });
+  const verify = "/v1/auth/register/verify";
+  if (why === "no network") await page.route(`**${verify}`, (route) => route.abort("internetdisconnected"), { times: 1 });
+  else await mock.fail({ method: "POST", path: verify, status: 400, code: "invalid_request", details: { field: "ceremonyId" } });
+  await page.goto(`/setup#code=${SETUP_CODE}`);
+  await setupButton(page).click();
+  await expect(page.getByRole("status")).toContainText(why === "no network" ? "did not answer" : "That took too long, or the connection broke.");
+  await mock.useCode();
+  await mayBeThere(page, mock, 0);
 }

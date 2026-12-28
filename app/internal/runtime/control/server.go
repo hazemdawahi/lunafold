@@ -33,7 +33,9 @@ type Backend interface {
 	// claude), 0 when unknown.
 	Hook(ctx context.Context, event string, input json.RawMessage, tuiPID int64) (contract.HookReply, error)
 	Wrappers() WrapperRegistry
-	Flush(ctx context.Context, namespace *string) (map[string]int64, error)
+	// Flush uploads everything pending of one space or of all. With a folder it names what of its project stays behind.
+	Flush(ctx context.Context, r contract.FlushRequest) (contract.FlushResponse, error)
+	Applied(ctx context.Context, namespace, folder string) (contract.AppliedResponse, error)
 	// Pause ends by itself at until.
 	Pause(ctx context.Context, spaceID *string, until time.Time) error
 	Resume(ctx context.Context, spaceID *string) error
@@ -83,6 +85,7 @@ type Back struct {
 	// (environment.md §11.6). Facts have them too; here they stand also once everything was back. Terminals are the lines of
 	// all projects that have one, and Now is what installs.
 	Notes     []restore.Note     `json:"notes,omitempty"`
+	Told      []restore.Note     `json:"told,omitempty"` // restore.Facts.Told, as Notes
 	Terminal  *restore.Terminal  `json:"terminal,omitempty"`
 	Terminals []restore.Terminal `json:"terminals,omitempty"`
 	Now       []restore.Work     `json:"now,omitempty"`
@@ -344,11 +347,19 @@ func (s *Server) Handler() http.Handler {
 		if !readJSON(w, r, &req) {
 			return
 		}
-		heads, err := b.Flush(r.Context(), req.Namespace)
-		if heads == nil {
-			heads = map[string]int64{}
+		if (req.Folder != nil && req.Namespace == nil) || (req.Data && req.Folder == nil) {
+			reply(w, 0, nil, contract.NewError(contract.CodeBadRequest, "folder needs namespace, and data needs folder"))
+			return
 		}
-		reply(w, http.StatusOK, contract.FlushResponse{Heads: heads}, err)
+		res, err := b.Flush(r.Context(), req)
+		if res.Heads == nil {
+			res.Heads = map[string]int64{}
+		}
+		reply(w, http.StatusOK, res, err)
+	})
+	mux.HandleFunc("GET /v1/sync/applied", func(w http.ResponseWriter, r *http.Request) {
+		at, err := b.Applied(r.Context(), r.URL.Query().Get("namespace"), r.URL.Query().Get("folder"))
+		reply(w, http.StatusOK, at, err)
 	})
 	scope := func(fn func(context.Context, *string) error) http.HandlerFunc {
 		return func(w http.ResponseWriter, r *http.Request) {

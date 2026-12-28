@@ -185,7 +185,7 @@ func (e *engine) closeRoot() {
 // right after a machine's space folder moved waits for the new folder, D-337).
 func (e *engine) resetTree() {
 	e.mu.Lock()
-	e.applied, e.known = 0, 0
+	e.applied, e.known, e.feedSaid, e.heldAt = 0, 0, 0, nil
 	e.mu.Unlock()
 	e.recMu.Lock()
 	e.recs, e.former, e.ready = map[string]*record{}, map[string]formerRecord{}, false

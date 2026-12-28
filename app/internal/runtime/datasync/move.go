@@ -37,6 +37,7 @@ type move struct {
 	last, flowed  time.Time
 	still         int                // Runs that ended because nothing moved
 	cancel        context.CancelFunc // ends what carries it, on a laptop
+	hangUp        func()             // of a relay: closes its tunnel
 }
 
 // over reports a transfer of which nothing more comes.
@@ -63,7 +64,11 @@ func (l *Loop) OnTransfer(_ context.Context, o contract.DataTransferOrder) (cont
 	if !contract.IsDeviceID(other) {
 		return contract.DataTransferResult{}, contract.NewError(contract.CodeInvalidRequest, "the other side is no device")
 	}
-	if l.o.Pipe != nil && !slices.ContainsFunc(l.o.Reach(), func(r contract.DataReach) bool { return r.DeviceID == other }) {
+	if o.Relay {
+		if l.o.Relay == nil {
+			return contract.DataTransferResult{}, contract.NewError(contract.CodeUnavailable, "this device has no way to another computer")
+		}
+	} else if l.o.Pipe != nil && !slices.ContainsFunc(l.o.Reach(), func(r contract.DataReach) bool { return r.DeviceID == other }) {
 		return contract.DataTransferResult{}, contract.NewError(contract.CodeUnavailable, "this laptop has no key for the machine")
 	}
 	if err := t.Set.Check(); err != nil {
@@ -101,12 +106,15 @@ func (l *Loop) OnTransfer(_ context.Context, o contract.DataTransferOrder) (cont
 			return contract.DataTransferResult{Whole: true}, nil
 		}
 	}
-	if l.o.Pipe != nil {
+	if carry := l.carry; o.Relay || l.o.Pipe != nil {
 		ctx, cancel := context.WithCancel(l.ctx)
 		m.cancel = cancel
+		if o.Relay {
+			carry = l.relay
+		}
 		l.wg.Go(func() {
 			defer cancel()
-			l.carry(ctx, m)
+			carry(ctx, m)
 		})
 	}
 	return contract.DataTransferResult{}, nil
@@ -215,7 +223,7 @@ func (l *Loop) ordinary(set contract.DataSet) {
 }
 
 // Release is SyncData.Release: locked while something of the file goes on here.
-func (l *Loop) Release(ctx context.Context, spaceID, path string) (contract.DataStat, error) {
+func (l *Loop) Release(ctx context.Context, spaceID, path string, ended int64) (contract.DataStat, error) {
 	k := key{spaceID, path}
 	l.mu.Lock()
 	if l.ctx == nil || l.has(k) {
@@ -224,11 +232,13 @@ func (l *Loop) Release(ctx context.Context, spaceID, path string) (contract.Data
 	}
 	l.putting[k] = true
 	l.mu.Unlock()
-	was, err := l.o.Layer.Release(ctx, spaceID, path)
+	was, err := l.o.Layer.Release(ctx, spaceID, path, ended)
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	l.replaced(k)
+	l.putOver()
 	if err == nil { // what a look found there before is no change any more
+		l.touch(spaceID, path)
 		l.pending[spaceID] = slices.DeleteFunc(slices.Clone(l.pending[spaceID]), func(c contract.DataChange) bool { return c.Path == path || c.From == path })
 		delete(l.stuck, k)
 	}
@@ -300,10 +310,7 @@ func (l *Loop) carry(ctx context.Context, m *move) {
 		l.lines[at] = ln
 	}
 	l.mu.Unlock()
-	if !m.takes && !m.order.Background && l.o.Awake != nil { // a session waits for what only this laptop has
-		release := l.o.Awake()
-		l.wg.Go(func() { l.keepAwake(ctx, m, release) })
-	}
+	l.staysAwake(ctx, m)
 	var pause time.Duration
 	var until time.Time // it does not go on before then, but for a wake or a new connection
 	again := -1
@@ -366,6 +373,63 @@ func (l *Loop) carry(ctx context.Context, m *move) {
 // for the file. The laptop sees to that by itself, since the router can be out of reach there (data-moves.md §3.5). l.mu is held.
 func (l *Loop) halts(m *move) bool {
 	return l.paused[m.set.SpaceID] || l.facts.costly && !m.order.Asked
+}
+
+// relay does this side of a transfer between two computers, once: after a cut the router tells a new one, from the last whole
+// piece (data-moves.md §5.8). Only the receiver says that it ended, since the router knows from it alone what came.
+func (l *Loop) relay(ctx context.Context, m *move) {
+	l.staysAwake(ctx, m)
+	ctx, stop := context.WithCancelCause(ctx)
+	defer stop(nil)
+	limit := contract.DataStandstillMs * time.Millisecond
+	if !m.takes {
+		limit <<= 10 // the receiver reads its disk; when it is gone, the router ends the transfer
+	}
+	l.mu.Lock()
+	if m.hangUp = func() { stop(nil) }; l.asleep {
+		stop(nil)
+	}
+	l.mu.Unlock()
+	watched := make(chan struct{})
+	go func() {
+		defer close(watched)
+		l.watch(ctx, m, limit, stop)
+	}()
+	err := l.o.Relay(ctx, m.order.Transfer, l.Served())
+	stop(nil)
+	<-watched
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if m.hangUp = nil; !m.takes {
+		m.given = l.o.Clock.Now()
+		return
+	}
+	if err == nil || m.state != contract.DataMoving {
+		return
+	}
+	code := contract.CodeOf(err)
+	if !slices.Contains(final, code) {
+		code = contract.CodeUnavailable
+	}
+	l.o.Logger.Debug("a transfer from another computer ended", "transferId", m.id, "code", contract.CodeOf(err))
+	l.word(m, contract.DataFailed, code)
+}
+
+// endRelays closes the tunnels to other computers. l.mu is held.
+func (l *Loop) endRelays() {
+	for _, m := range l.moves {
+		if m.hangUp != nil {
+			m.hangUp()
+		}
+	}
+}
+
+// staysAwake holds this computer awake while it gives what a session or a start waits for.
+func (l *Loop) staysAwake(ctx context.Context, m *move) {
+	if !m.takes && !m.order.Background && l.o.Awake != nil { // only this laptop has it
+		release := l.o.Awake()
+		l.wg.Go(func() { l.keepAwake(ctx, m, release) })
+	}
 }
 
 // keepAwake keeps this laptop, which is held awake until release, from going to sleep by itself while pieces of m move

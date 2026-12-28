@@ -48,8 +48,10 @@ func (s *Sync) noteOld(sid string, updated, created int64) error {
 }
 
 // keepOut has the values of the project at cwd replaced, once for each folder in a run: the router lists a new project, and
-// the daemon reads the environment files of those, only long after its first conversation went up.
+// the daemon reads the environment files of those, only long after its first conversation went up. What the conversation says
+// from here on has a look of its own at the projects around (keepOutAround).
 func (s *Sync) keepOut(ctx context.Context, cwd string) {
+	s.keptAll = false
 	if s.deps.KeepOut == nil || cwd == "" || s.keptOut[cwd] || ctx.Err() != nil {
 		return
 	}
@@ -76,11 +78,16 @@ func firstTime(r io.Reader) int64 {
 }
 
 // filtered reports whether the file at lp is of a session that goes up filtered, one of its tasks too.
-func (s *Sync) filtered(lp string) bool {
+func (s *Sync) filtered(lp string) bool { return s.sessionOf(lp).Filtered }
+
+// sessionOf is the record of the session that the file at lp belongs to, one of its tasks too; an empty one for a file of none.
+func (s *Sync) sessionOf(lp string) sessRec {
 	class, rest, _ := strings.Cut(lp, "/")
 	sid, _, ok := strings.Cut(rest, "/")
-	r := s.st.Sessions[sid]
-	return ok && (class == "sessions" || class == "tasks") && r != nil && r.Filtered
+	if r := s.st.Sessions[sid]; ok && (class == "sessions" || class == "tasks") && r != nil {
+		return *r
+	}
+	return sessRec{}
 }
 
 // filter is data in its stored form without what looks like a key. cut says that a value before data was replaced, and
@@ -140,8 +147,8 @@ func (s *Sync) logical(lp string, data []byte, cut *bool) ([]byte, error) {
 
 // contentOf is the file f of a session, which info is about, in its stored form. nil: the session goes up filtered, and f, no
 // file that the agent writes for itself, has a key in it or in its name. So it stays here (state.md §13.3): with a
-// placeholder in it, a copy of a file from before an edit would be put back broken.
-func (s *Sync) contentOf(ctx context.Context, f contract.StateFile, info fs.FileInfo, filtered bool) (*content, error) {
+// placeholder in it, a copy of a file from before an edit would be put back broken. cwd is the folder of the session.
+func (s *Sync) contentOf(ctx context.Context, f contract.StateFile, info fs.FileInfo, cwd string, filtered bool) (*content, error) {
 	if filtered && s.hasKeyText([]byte(f.LogicalPath)) {
 		return nil, nil
 	}
@@ -150,6 +157,7 @@ func (s *Sync) contentOf(ctx context.Context, f contract.StateFile, info fs.File
 		if err != nil {
 			return nil, err
 		}
+		s.keepOutIn(ctx, cwd, data, path.Ext(f.LogicalPath) == ".jsonl" && !IsToolResult(f.LogicalPath)) // a helper reads files too
 		if cut := false; filtered {
 			data, err = s.filter(ctx, f.LogicalPath, data, &cut)
 		} else {

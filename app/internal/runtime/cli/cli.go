@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"time"
 
@@ -23,6 +24,7 @@ import (
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/power"
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/routerapi"
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/secrets"
+	"github.com/hazemdawahi/lunafold/app/internal/runtime/statustext"
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/winstart"
 )
 
@@ -97,7 +99,7 @@ func commands() map[string]command {
 		"mode":       {"mode [laptop|cloud]", runMode},
 		"machine":    {"machine [status|start|stop|size [small|medium|large]] [--yes] [--json]", runMachine},
 		"machines":   {"machines [--json]", runMachines},
-		"stop":       {stopUsage, powerCommand(runStop)},
+		"stop":       {stopUsage + " | stop <job id>", stopWord},
 		"start":      {startUsage, powerCommand(runStart)},
 		"at-home":    {atHomeUsage, runAtHome},
 		"sessions":   {"sessions [--json]", runSessions},
@@ -115,7 +117,8 @@ func commands() map[string]command {
 		"bring-back": {"bring-back <sessionId> [--now]", runBringBack},
 		"claude":     {"claude [claude args]", runClaude},
 		"copies":     {copiesUsage, runCopies},
-		"jobs":       {"jobs [--json | read <name> | stop <name>]", runJobs},
+		"run":        {runUsage, runRun},
+		"jobs":       {jobsUsage, runJobs},
 		"mcp":        {"mcp [--not-kept]", runMCP},
 		"tray":       {"tray", runTray},
 		"sync":       {"sync flush|pause|resume|rescan [id] | sync confirm|reject <confirmationId> | sync pause --for 30m", runSync},
@@ -128,6 +131,11 @@ func commands() map[string]command {
 		"version":    {"version [--json]", runVersion},
 	}
 }
+
+// sessionCommands serve only sessions of our own: without them (config.md §3) each answers with noSessions.
+var sessionCommands = []string{"mode", "sessions", "agent", "bring-back"}
+
+const noSessions = "This version runs no sessions of its own. Use your agent in its own window."
 
 // testHookSwitches are the harness switches this binary honours under LUNAFOLD_TEST_HOOKS=1
 // (docs/integration/harness.md N1-N5).
@@ -183,6 +191,10 @@ func Run(ctx context.Context, e Env) int {
 		e.usage(cmds)
 		return exitUsage
 	}
+	if e.backgroundOnly() && slices.Contains(sessionCommands, e.Args[0]) {
+		fmt.Fprintln(e.Stderr, noSessions)
+		return exitError
+	}
 	err := c.run(ctx, &e, e.Args[1:])
 	var ue usageError
 	var es exitStatus
@@ -204,12 +216,19 @@ func Run(ctx context.Context, e Env) int {
 // errSilent ends a command with exit 1 after it printed its own report.
 var errSilent = errors.New("failed")
 
+// onItsOwn is what the words say once the end of a used-up day has passed. The program does that, a command does not.
+const onItsOwn = " It tries again."
+
 func message(err error) string {
 	if errors.Is(err, control.ErrDaemonDown) {
 		return "the daemon is not running (start it with `lunafold daemon start`)"
 	}
 	var ce *contract.Error
 	if errors.As(err, &ce) {
+		body := ce.Body()
+		if rests := (statustext.Words{Now: time.Now()}).RestsLine(&body); rests != "" {
+			return strings.TrimSuffix(rests, onItsOwn)
+		}
 		return fmt.Sprintf("%s (%s)", ce.Message, ce.Code)
 	}
 	return err.Error()
@@ -217,8 +236,11 @@ func message(err error) string {
 
 func (e *Env) usage(cmds map[string]command) {
 	fmt.Fprintln(e.Stderr, "usage: lunafold <command>")
-	for _, name := range []string{"daemon", "runner", "status", "mode", "machine", "machines", "stop", "start", "sessions", "projects", "ports", "hooks", "hook", "doctor", "keychain", "agent",
+	for _, name := range []string{"daemon", "runner", "status", "mode", "machine", "machines", "run", "jobs", "stop", "start", "sessions", "projects", "ports", "hooks", "hook", "doctor", "keychain", "agent",
 		"review", "spaces", "bring-back", "claude", "tray", "sync", "devices", "setup", "add", "version"} {
+		if e.backgroundOnly() && (name == "claude" || slices.Contains(sessionCommands, name)) {
+			continue
+		}
 		fmt.Fprintf(e.Stderr, "  lunafold %s\n", cmds[name].usage)
 	}
 }

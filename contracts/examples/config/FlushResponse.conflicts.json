@@ -1,0 +1,23 @@
+{
+  "heads": {
+    "spc_01m4ct3ve8hmpcbsmmqz5y9jyz": 4180
+  },
+  "applied": {
+    "spc_01m4ct3ve8hmpcbsmmqz5y9jyz": 4182
+  },
+  "pending": {
+    "count": 1,
+    "files": [
+      {
+        "path": "search-model/data/words.parquet",
+        "size": 2147483648
+      }
+    ]
+  },
+  "conflicts": [
+    {
+      "path": "search-model/train.py",
+      "copy": "search-model/train (conflict 2026-12-26 09-12-40 MacBook Air).py"
+    }
+  ]
+}

@@ -2,34 +2,52 @@
 // plan after each fact that changed (data-moves.md §3, §7, §8). host.ts connects it with the rest.
 import {
   DEFAULTS,
+  dataFolderIn,
+  type Bytes,
   type DataBringRequest,
   type DataComing,
   type DataHoldResult,
   type DataLine,
+  type DataMissing,
   type DataNews,
   type DataOnly,
   type DataOnlyFile,
   type DataSaid,
   type DataSet,
   type DataView,
+  type DataWhy,
   type DeviceId,
   type GuardConfirmation,
   type RelPath,
   type RelPathOrRoot,
   type SpaceId,
-  dataFolderIn,
 } from "../../../../contracts/ts/src/index.ts";
-import { FilesError } from "../../../../contracts/ts/src/files-service.ts";
+import { FilesError, validatePath } from "../../../../contracts/ts/src/files-service.ts";
 import { newId } from "../../lib/ids.ts";
 import { isRecord, utf8Bytes } from "../../lib/json.ts";
 import { WHY, dataLines } from "../data-lines.ts";
 import { plan as planner } from "../data-plan.ts";
-import { keyOf, projectRoot, type DataCommitted, type DataDesk, type DataHost, type DataPlace, type DataPut, type DataTreeOp, type Plan, type PlanLimits } from "../data-seams.ts";
+import { keyOf, projectRoot, type DataCommitted, type DataDesk, type DataHost, type DataPlace, type DataPut, type DataStart, type DataTreeOp, type Plan, type PlanLimits } from "../data-seams.ts";
 import { cmpCodePoints } from "../files/tree.ts";
 import { bodyOf, invalid, isDevice, reply, route, str, type Req, type Route } from "../http.ts";
 import { takeBring, takeForget } from "./checks.ts";
 import { DataRecords, type DataRecord, type LossLimits } from "./records.ts";
 import { DataTransfers } from "./transfers.ts";
+
+/** Whoever waits for one of these stops waiting (jobs.md §13.4), so none of them is said from a plan that is not the last word. */
+const ENDS: readonly (DataWhy | undefined)[] = ["no_path", "no_room", "month_limit"];
+/** What waits longest first. What moves, or waits for its turn, comes behind all of them. */
+const LONGEST: readonly (DataWhy | undefined)[] = [...ENDS, "asleep", "costly", "in_use", "day", "paced", undefined];
+
+interface DeskOptions {
+  plan?: Plan;
+  limits?: PlanLimits;
+  losses?: () => LossLimits;
+  /** A device asks what is missing for a start in a project (§5.5); true when it did not wait there so far. */
+  asks?: (deviceId: DeviceId, spaceId: SpaceId, root: RelPathOrRoot) => boolean;
+  /** What the router passes on between computers in a day, on a free plan (§5.8). Absent: there is no such limit. */
+  dayBytes?: Bytes;
+}
 
 export class Desk implements DataDesk {
   readonly records: DataRecords;
@@ -45,7 +63,7 @@ export class Desk implements DataDesk {
 
   constructor(
     private readonly host: DataHost,
-    options: { plan?: Plan; limits?: PlanLimits; losses?: () => LossLimits } = {},
+    private readonly options: DeskOptions = {},
   ) {
     this.records = new DataRecords(host, options.losses, (deviceId, rec) => this.alone(deviceId, rec));
     this.transfers = new DataTransfers(host, this.records, options.plan ?? planner, (spaceId) => this.replan([spaceId]), options.limits);
@@ -62,8 +80,13 @@ export class Desk implements DataDesk {
     const projects = this.host.projects(set.spaceId);
     const root = projectRoot(projects, set);
     const uses = projects.find((p) => p.root === root)?.on ?? [];
-    return !this.host.devices().some(
-      (d) => d.deviceId !== deviceId && d.capable && d.spaces.includes(set.spaceId) && (d.laptop || (held[d.deviceId] && !held[d.deviceId]!.gone) || uses.some((u) => u.deviceId === d.deviceId)) && this.transfers.way(deviceId, d.deviceId),
+    const devices = this.host.devices();
+    // Two computers have the way through the hub that a start gives them, in its direction (data-moves.md §5.8).
+    const rows = devices.some((d) => d.deviceId === deviceId && d.laptop) ? this.host.starts(set.spaceId).filter((r) => r.root === root) : [];
+    const result = dataFolderIn(root, set)?.is !== "inputs";
+    const relayed = (to: DeviceId): boolean => rows.some((r) => r.device === to || (result && r.device === deviceId && r.by === to));
+    return !devices.some(
+      (d) => d.deviceId !== deviceId && d.capable && d.spaces.includes(set.spaceId) && (d.laptop || (held[d.deviceId] && !held[d.deviceId]!.gone) || uses.some((u) => u.deviceId === d.deviceId)) && (this.transfers.way(deviceId, d.deviceId) || (d.laptop && relayed(d.deviceId))),
     );
   }
 
@@ -117,6 +140,10 @@ export class Desk implements DataDesk {
 
   marked(spaceId: SpaceId, paths: readonly RelPath[]): ReadonlySet<RelPath> {
     return this.records.marked(spaceId, paths);
+  }
+
+  ended(spaceId: SpaceId, path: RelPath): { version: number; entry: number } | null {
+    return this.records.endOf(spaceId, path);
   }
 
   refused(by: DeviceId | null, spaceId: SpaceId, puts: readonly DataPut[], tree?: readonly DataTreeOp[]): RelPath[] {
@@ -224,6 +251,116 @@ export class Desk implements DataDesk {
     this.due.add(spaceId);
     this.plan(); // the answer has what comes of it
     return oneLine(path, this.lines(spaceId, wanted, Infinity).lines);
+  }
+
+  // -- for a start on another device (§8.1) ----------------------------------------------------------------------
+
+  /** What the device lacks of the project of `cwd`; with `on`, what that one made there since its start. */
+  missing(deviceId: DeviceId, about: { spaceId: SpaceId; cwd: RelPathOrRoot; on?: DeviceId }): DataMissing {
+    // What became an ordinary file is counted no more, and came with a commit up to this one.
+    return { ...this.lacking(deviceId, about), seq: this.host.head(about.spaceId) };
+  }
+
+  private lacking(deviceId: DeviceId, { spaceId, cwd, on }: { spaceId: SpaceId; cwd: RelPathOrRoot; on?: DeviceId }): DataMissing {
+    const device = (id: DeviceId) => this.host.devices().find((d) => d.deviceId === id && d.spaces.includes(spaceId));
+    const me = device(deviceId);
+    if (me === undefined) throw new FilesError("not_found", "this device does not have the workspace");
+    if (!me.capable) throw new FilesError("not_supported", "this device needs a newer version of Lunafold for this");
+    const root = projectRoot(this.host.projects(spaceId), { spaceId, path: `${cwd}/.` });
+    if (on === undefined) {
+      if (this.options.asks?.(deviceId, spaceId, root)) this.plan(); // its room and its turn are other ones from now on
+      return this.lacks(spaceId, root, deviceId);
+    }
+    const rows = this.host.starts(spaceId).filter((r) => r.root === root && r.device === on);
+    if (rows.length === 0) throw new FilesError("not_found", "no start of this project is known there");
+    if (on !== deviceId) {
+      const row = rows.find((r) => r.by === deviceId) ?? rows.reduce((a, b) => (b.since < a.since ? b : a));
+      return this.lacks(spaceId, root, deviceId, row);
+    }
+    // One that knows no big files gets none, so nothing waits for it.
+    const all = rows.filter((r) => device(r.by)?.capable).map((r) => this.lacks(spaceId, root, r.by, r));
+    return all.reduce((a, b) => (b.bytes > a.bytes || (b.bytes === a.bytes && b.files > a.files) ? b : a), { files: 0, bytes: 0 });
+  }
+
+  private lacks(spaceId: SpaceId, root: RelPathOrRoot, to: DeviceId, start?: DataStart): DataMissing {
+    if (this.transfers.waits === null) this.plan();
+    const said = this.count(spaceId, root, to, start);
+    if ((!ENDS.includes(said.why) && said.elsewhere === undefined) || !this.due.has(spaceId)) return said;
+    this.plan();
+    return this.count(spaceId, root, to, start);
+  }
+
+  /** From the records as they are now. Only why something waits, and what it comes from, are the last plan's. */
+  private count(spaceId: SpaceId, root: RelPathOrRoot, to: DeviceId, start?: DataStart): DataMissing {
+    const facts = this.transfers.facts(spaceId);
+    const mine = <T extends DataPlace & { to: DeviceId }>(list: T[]) => new Map(list.filter((x) => x.to === to && x.spaceId === spaceId).map((x) => [x.path, x]));
+    const [waits, moving] = [mine(this.transfers.waits ?? []), mine(facts.transfers)];
+    const left = new Map(facts.left.filter((l) => l.to === to).map((l) => [`${l.version} ${l.path}`, l.left]));
+    const having = Map.groupBy(facts.copies.filter((c) => !c.gone && !c.moves), (c) => c.path);
+    const own = new Map(facts.copies.filter((c) => c.deviceId === to).map((c) => [c.path, c]));
+    const me = facts.devices.find((d) => d.deviceId === to);
+    const straight = new Set(me?.laptop ? me.report?.reach.map((r) => r.deviceId) : []);
+
+    // A start gets the project of the computers that asked for it.
+    const askers = start === undefined ? this.host.starts(spaceId).filter((r) => r.device === to && r.root === root).map((r) => r.by) : [];
+
+    const out: DataMissing = { files: 0, bytes: 0 };
+    let worst: { set: DataSet; need: Bytes; rank: number; why?: DataWhy; againAt?: number; from?: DeviceId } | undefined;
+    let relayed = 0;
+    const stays = new Map<RelPath, Bytes>();
+    const elsewhere = new Map<RelPath, { files: number; bytes: Bytes; from?: DeviceId }>();
+    for (const set of facts.sets) {
+      const { path, version } = set;
+      if (root !== "" && !path.startsWith(`${root}/`)) continue;
+      if (start === undefined ? set.conflictOf !== undefined : set.home !== start.device || set.changedAt <= start.since) continue;
+      const copy = own.get(path);
+      if (copy !== undefined && copy.version >= version && !copy.moves) continue; // it is here, or this device deleted it
+      if (projectRoot(facts.projects, set) !== root) continue;
+      const wait = waits.get(path);
+      const move = moving.get(path);
+      const folder = dataFolderIn(root, set);
+      if (start !== undefined && folder?.is === "inputs") {
+        const comes = move !== undefined || (wait !== undefined && wait.why !== "no_path"); // a server's version of a file that a computer made
+        if (!comes) stays.set(folder.path, (stays.get(folder.path) ?? 0) + set.size);
+        continue;
+      }
+      const need = copy?.moves ? 0 : Math.min(set.size, left.get(`${version} ${path}`) ?? set.size);
+      const has = (having.get(path) ?? []).filter((c) => c.version === version).map((c) => c.deviceId);
+      if (askers.length > 0 && wait?.why === "no_path" && !has.some((d) => askers.includes(d))) {
+        const at = folder?.path ?? path;
+        const so = elsewhere.get(at);
+        const from = so?.from ?? has[0];
+        elsewhere.set(at, { files: (so?.files ?? 0) + 1, bytes: (so?.bytes ?? 0) + need, ...(from !== undefined && { from }) });
+        continue;
+      }
+      out.files += 1;
+      out.bytes += need;
+      const { why, againAt } = wait ?? {};
+      if (why !== "no_path" && me?.laptop && !has.some((d) => straight.has(d))) relayed += need;
+      const rank = LONGEST.indexOf(why);
+      const longer = worst === undefined || rank < worst.rank || (rank === worst.rank && ((againAt ?? 0) > (worst.againAt ?? 0) || ((againAt ?? 0) === (worst.againAt ?? 0) && need > worst.need)));
+      if (longer) worst = { set, need, rank, why, againAt, from: wait?.device ?? move?.from ?? has.find((d) => d === set.home) ?? has[0] };
+    }
+    if (worst !== undefined) {
+      const { set, why, againAt, from } = worst;
+      out.folder = dataFolderIn(root, set)?.path ?? set.path;
+      if (from !== undefined && from !== to) out.from = from;
+      if (why !== undefined) out.why = why;
+      if (why !== undefined && againAt !== undefined) out.againAt = againAt;
+    }
+    const days = this.options.dayBytes === undefined ? 0 : Math.ceil(relayed / this.options.dayBytes);
+    if (days >= 2) out.atLeastDays = days;
+    if (stays.size > 0) {
+      const [folder] = [...stays].reduce((a, b) => (b[1] > a[1] ? b : a));
+      out.stays = { folder, bytes: [...stays.values()].reduce((n, b) => n + b, 0) };
+    }
+    if (elsewhere.size > 0) {
+      const all = [...elsewhere];
+      const [folder, { from }] = all.reduce((a, b) => (b[1].bytes > a[1].bytes ? b : a));
+      const sum = (n: "files" | "bytes") => all.reduce((m, [, x]) => m + x[n], 0);
+      out.elsewhere = { files: sum("files"), bytes: sum("bytes"), folder, ...(from !== undefined && { from }) };
+    }
+    return out;
   }
 
   // -- after a fact changed -------------------------------------------------------------------------------------
@@ -348,8 +485,10 @@ export function onDataMessage(desk: DataDesk, deviceId: DeviceId, msg: Record<st
   }
 }
 
+const ID = /^[a-z]{3}_[0-7][0-9a-hjkmnp-tv-z]{25}$/;
+
 /** The routes of `/v1/data` (data-moves.md §7, §8). */
-export function dataRoutes(desk: DataDesk, hasSpace: (spaceId: SpaceId) => boolean): Route[] {
+export function dataRoutes(desk: Desk, hasSpace: (spaceId: SpaceId) => boolean): Route[] {
   const machine = (req: Req): DeviceId | null => (isDevice(req.principal) && req.principal.deviceKind === "machine" ? req.principal.id : null);
   return [
     route("GET", "/v1/data", ["laptop", "web"], (req) => {
@@ -365,5 +504,16 @@ export function dataRoutes(desk: DataDesk, hasSpace: (spaceId: SpaceId) => boole
       return reply(204);
     }),
     route("POST", "/v1/data/bring", ["laptop", "machine", "web"], (req) => reply(200, desk.bring(machine(req), takeBring(bodyOf(req))))),
+    route("GET", "/v1/data/missing", ["laptop", "machine"], (req) => {
+      const { cwd, on } = req.query;
+      try {
+        validatePath(cwd!, true);
+      } catch {
+        throw invalid("cwd", "path");
+      }
+      const spaceId = str(req.query, "spaceId", { pattern: ID });
+      if (on !== undefined && !ID.test(on)) throw invalid("on", "format");
+      return reply(200, desk.missing(req.principal!.id, { spaceId, cwd: cwd!, ...(on !== undefined && { on }) }));
+    }),
   ];
 }

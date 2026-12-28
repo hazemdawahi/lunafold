@@ -251,6 +251,7 @@ func (j *job) folder(ctx context.Context, name string, whole func() bool, below 
 			if !r.Made {
 				why = "is not complete"
 			}
+			there.Old = true
 			there.Notes = []string{fmt.Sprintf("%s %s. It is made again when nothing runs in the project.", j.shown(name), why)}
 			return there, nil
 		}

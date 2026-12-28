@@ -15,9 +15,15 @@
     Any key that you gave an agent is there too:
     in Keychain Access, delete the other entries
     named lunafold.
+    Your hub still lets this Mac in. To end
+    that, open your dashboard: Machines →
+    Owners-MacBook-Pro → Remove this computer.
     To delete the cloud side too, in your
     Cloudflare account Sam's Account (this
     deletes your synced files and history
     there):
+    Cloudflare asks you to sign in again for it.
+    It may warn of containers: Lunafold made
+    none.
       CLOUDFLARE_ACCOUNT_ID=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa npx wrangler delete --name lunafold-5cjqx4
       Cloudflare dashboard → R2 → lunafold-07elsz → empty it, then delete it

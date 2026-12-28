@@ -129,7 +129,7 @@ describe.skipIf(!on)("chaos: big files on their way", () => {
     disk.has(2_000 * GIB);
     way?.goOn();
     way?.mend();
-    parts().provider.current?.signal("SIGCONT");
+    parts().provider.current?.killGroup("SIGCONT");
   });
 
   Object.entries(faults).forEach(([name, fault], n) => {
@@ -168,10 +168,10 @@ describe.skipIf(!on)("chaos: big files on their way", () => {
           if (Date.now() > deadline) throw new Error("the server never began");
           await new Promise((resolve) => setImmediate(resolve));
         }
-        provider.current!.signal("SIGSTOP");
+        provider.current!.killGroup("SIGSTOP");
       });
       const good = await fault();
-      parts().provider.current?.signal("SIGCONT");
+      parts().provider.current?.killGroup("SIGCONT");
       await good();
       await arrived(`${PROJECT}/data`);
       await tidy();

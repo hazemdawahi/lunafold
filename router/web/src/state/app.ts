@@ -1,16 +1,15 @@
 import type { DataViewChangedMsg, DeploymentStatus, MeResponse, OwnerYesStatus, RouterToViewerMsg, SessionRequest, SessionSummary, Topic } from "../contract.ts";
-import { isApiError } from "../api/errors.ts";
+import { describeError, isApiError } from "../api/errors.ts";
 import { onReached, onUnauthorized } from "../api/http.ts";
 import { authApi, sessionsApi, statusApi } from "../api/routes.ts";
-import { browserEnv, viewerUrl, ViewerClient, type ConnState } from "../api/viewer.ts";
+import { browserEnv, viewerUrl, ViewerClient, type ConnState, type PageScreen } from "../api/viewer.ts";
 import { baseName } from "../files/paths.ts";
 import { backoffDelay } from "../lib/backoff.ts";
 import { serverClock } from "../lib/clock.ts";
 import { noteOwnAgents } from "./agents.ts";
 import { withoutAnswered } from "./onWay.ts";
 import type { HubProjects } from "./projects.ts";
-import { installPush, look, screenNow } from "./push.ts";
-import type { Remembered } from "./remember.ts";
+import type { Above, Remembered } from "./remember.ts";
 import { applySessionsChanged, mergeSessionsPage, requestNeedsOwner, SessionsSnapshot, type SessionMap } from "./sessions.ts";
 import { hubWaits, LEAVING_KEY, noteBack, noteLeaving, tellHub } from "./signOut.ts";
 import { createStore, Emitter } from "./store.ts";
@@ -43,6 +42,12 @@ export interface AppState {
   /** Router time of the last step-up in this web session (auth.md §4.4). */
   stepUpAt: number | null;
   conn: ConnState;
+  /**
+   * Whether Lunafold runs sessions of its own here (`agentSessions` of the status, D-1081). It is the one question that the
+   * page asks about that: with `true` it is the page with sessions (ui/shell/AppShell.tsx), else the workspace
+   * (ui/shell/WorkspaceShell.tsx). Until the hub has answered it is what the last status in this browser said.
+   */
+  ourSessions: boolean;
   status: DeploymentStatus | null;
   sessions: SessionMap;
   sessionsLoaded: boolean;
@@ -53,10 +58,16 @@ export interface AppState {
   stale: boolean;
   /** How many things needed the owner last time: the count until the hub has answered. */
   lastNeeds: number;
-  /** When the hub was last heard, for the offline line; null before the first time. */
+  /** How many jobs there were last time: their list has that room until the hub has said how many there are. */
+  lastJobs: number;
+  /** How much room the first screen had over its lists when all of it was there last, for the next start. */
+  lastAbove: Above | null;
+  /** When the hub was last heard, with news or without: how old the page is while it is away. Null before the first time. */
   heardAt: number | null;
   /** The last request never got through to the hub (api/http.ts). */
   unreached: boolean;
+  /** Cloudflare's limit is reached and the hub answers nothing else: the sentence for that, with its time. */
+  rests: string | null;
   /** The projects of each linked folder (state/projects.ts). */
   projects: HubProjects;
   /** The live connection has sent the sessions: a linked folder whose list is not here by then has none (ui/projects/known.ts). */
@@ -82,18 +93,45 @@ function initialTheme(): Theme {
   }
 }
 
+/**
+ * The side of the page that this browser showed last, "on" with sessions of our own and no entry without them: it is known
+ * before anything is drawn, so nobody sees the other side for a moment (D-1061).
+ */
+export const OUR_SESSIONS_KEY = "lunafold.sessions";
+
+function sessionsLastTime(): boolean {
+  try {
+    return localStorage.getItem(OUR_SESSIONS_KEY) === "on";
+  } catch {
+    return false;
+  }
+}
+
+function keepSide(on: boolean): void {
+  try {
+    if (on) localStorage.setItem(OUR_SESSIONS_KEY, "on");
+    else localStorage.removeItem(OUR_SESSIONS_KEY);
+  } catch {
+    // private mode
+  }
+}
+
 export const app = createStore<AppState>({
   auth: "unknown",
   me: null,
   stepUpAt: null,
   conn: { kind: "idle" },
+  ourSessions: sessionsLastTime(),
   status: null,
   sessions: {},
   sessionsLoaded: false,
   stale: false,
   lastNeeds: 0,
+  lastJobs: 0,
+  lastAbove: null,
   heardAt: null,
   unreached: false,
+  rests: null,
   projects: {},
   projectsCame: false,
   newSession: null,
@@ -178,6 +216,31 @@ export function getViewer(): ViewerClient | null {
   return viewer;
 }
 
+/** What the start of the page does for sessions of our own only (state/ours.ts): what the page shows, for the rings, and what rang. */
+export interface OurStart {
+  screenNow(): PageScreen;
+  look(): Promise<void>;
+}
+
+/** Null until the part of the page with sessions is there: a page without them loads none of it. */
+let ours: OurStart | null = null;
+
+/** Called once by state/ours.ts, when its download is there. */
+export function withOurs(start: OurStart): void {
+  ours = start;
+  tellScreen();
+  if (app.get().auth === "signed_in") void start.look();
+}
+
+/** Tells the hub what the page shows (push.md §4): only a page with sessions says it. */
+export function tellScreen(): void {
+  if (ours && app.get().ourSessions) viewer?.setScreen(ours.screenNow());
+}
+
+function lookAtRings(): void {
+  if (ours && app.get().ourSessions) void ours.look();
+}
+
 /** Requests whose sheet was closed while they were starting, or waited for their machine. */
 const left = new Set<string>();
 
@@ -209,7 +272,8 @@ export function showLastLook(last: Remembered): void {
   answered = { ...NOTHING_YET };
   heardAt = last.savedAt;
   noteOwnAgents(last.status.devices, last.status.settings?.agents);
-  app.set({ status: last.status, sessions: last.sessions, sessionsLoaded: true, projects: last.projects, lastNeeds: last.needs, heardAt, stale: true });
+  // A copy from before the hub's sessions were turned off still has some.
+  app.set({ status: last.status, sessions: app.get().ourSessions ? last.sessions : {}, sessionsLoaded: true, projects: last.projects, lastNeeds: last.needs, lastJobs: last.jobs, lastAbove: last.above, heardAt, stale: true });
 }
 
 /** One part of the hub's answer is here; with all three the page is fresh. */
@@ -229,11 +293,34 @@ function statusCame(status: DeploymentStatus): void {
   statusAt = Date.now();
   serverClock.sync(status.serverTime);
   noteOwnAgents(status.devices, status.settings?.agents);
+  const ourSessions = status.agentSessions === true;
+  const turned = ourSessions !== app.get().ourSessions;
+  keepSide(ourSessions);
   app.set((s) => {
     // The copy is of another deployment at the same address: nothing of it holds.
     const other = s.stale && s.status !== null && s.status.deploymentId !== status.deploymentId;
-    return { status, ...(other ? { sessions: withoutCopied(s.sessions), projects: {} } : {}), ...settled(s, "status") };
+    return {
+      status,
+      ourSessions,
+      lastJobs: 0,
+      ...(other ? { sessions: withoutCopied(s.sessions), projects: {} } : {}),
+      // Without sessions of our own none are on their way: the status is all that a screen of machines waits for.
+      ...(ourSessions ? {} : { sessionsLoaded: true, ...settled(s, "sessions") }),
+      ...(turned ? { sessions: {}, sessionsLoaded: !ourSessions, requests: [], openRequest: null, newSession: null } : {}),
+      ...settled(s, "status"),
+    };
   });
+  // The root draws the other side in place (ui/App.tsx). What the hub sent of its sessions until now was not kept.
+  if (turned && ourSessions) askSessionsAnew();
+}
+
+function askSessionsAnew(): void {
+  if (!viewer) return;
+  sessionsSnapshot.reset();
+  viewer.setTopics([]);
+  syncTopics();
+  tellScreen();
+  void loadSessions().catch(() => undefined);
 }
 
 function requestsChanged(requests: SessionRequest[]): void {
@@ -252,6 +339,11 @@ export function onViewerMessage(msg: RouterToViewerMsg | DataViewChangedMsg): vo
       if (Array.isArray(msg.projects)) app.set((s) => ({ projects: { ...s.projects, [msg.spaceId]: msg.projects } }));
       return;
     case "sessions.changed":
+      // Without sessions of our own this message only says that the list of projects is whole (stream.md §6).
+      if (!app.get().ourSessions) {
+        app.set({ projectsCame: true });
+        return;
+      }
       app.set((s) => ({
         sessions: sessionsSnapshot.apply(s.sessions, Array.isArray(msg.sessions) ? msg.sessions.map(withoutAnswered) : [], Array.isArray(msg.removed) ? msg.removed : [], msg.snapshot),
         sessionsLoaded: true,
@@ -271,7 +363,7 @@ export function onViewerMessage(msg: RouterToViewerMsg | DataViewChangedMsg): vo
       filesChanged.emit({ namespace: msg.namespace, seq: -1 });
       return;
     case "session.changed":
-      if (msg.session) app.set((s) => ({ sessions: applySessionsChanged(s.sessions, [withoutAnswered(msg.session as SessionSummary)], []) }));
+      if (msg.session && app.get().ourSessions) app.set((s) => ({ sessions: applySessionsChanged(s.sessions, [withoutAnswered(msg.session as SessionSummary)], []) }));
       sessionMessages.emit(msg);
       return;
     case "session.events":
@@ -286,11 +378,22 @@ export function onViewerMessage(msg: RouterToViewerMsg | DataViewChangedMsg): vo
   }
 }
 
+/** A hub without news is there too: what the page shows holds until now, unless it is still the copy of last time. */
+export function onViewerPong(): void {
+  if (heardAt === null || app.get().stale) return;
+  heardAt = Date.now();
+  app.set({ heardAt });
+}
+
+const restsWith = (e: unknown): string | null => (isApiError(e, "platform_quota_exceeded") ? describeError(e) : null);
+
 async function probeAuth(): Promise<"ok" | "unauthorized" | "unknown"> {
   try {
     await authApi.me();
+    app.set({ rests: null });
     return "ok";
   } catch (e) {
+    app.set({ rests: restsWith(e) });
     return isApiError(e, "unauthorized") ? "unauthorized" : "unknown";
   }
 }
@@ -298,13 +401,13 @@ async function probeAuth(): Promise<"ok" | "unauthorized" | "unknown"> {
 export function onViewerState(conn: ConnState): void {
   if (conn.kind !== "open") sessionsSnapshot.reset();
   else if (copyTaken) void askWho();
-  app.set({ conn, heardAt });
+  app.set({ conn, heardAt, ...(conn.kind === "open" ? { rests: null } : {}) });
 }
 
 function startViewer(): void {
   if (viewer) return;
-  viewer = new ViewerClient(viewerUrl(), { onMessage: onViewerMessage, onState: onViewerState, onUnauthorized: signedOut }, browserEnv(probeAuth));
-  viewer.setScreen(screenNow());
+  viewer = new ViewerClient(viewerUrl(), { onMessage: onViewerMessage, onPong: onViewerPong, onState: onViewerState, onUnauthorized: signedOut }, browserEnv(probeAuth));
+  tellScreen();
   syncTopics();
   viewer.start();
 }
@@ -343,6 +446,8 @@ export function signedOut(): void {
     sessionsLoaded: false,
     stale: false,
     lastNeeds: 0,
+    lastJobs: 0,
+    lastAbove: null,
     heardAt: null,
     projects: {},
     projectsCame: false,
@@ -384,7 +489,11 @@ async function askWho(): Promise<void> {
 
 export async function refreshStatus(): Promise<void> {
   try {
-    statusCame(await statusApi.status());
+    const status = await statusApi.status();
+    const had = app.get().status;
+    // What the live connection has said since is newer. The copy of last time has the time of this browser.
+    if (answered.status && had?.deploymentId === status.deploymentId && status.serverTime < had.serverTime) return;
+    statusCame(status);
   } catch (e) {
     if (!isApiError(e, "unauthorized")) throw e;
   }
@@ -398,6 +507,8 @@ export function askStored(): void {
 
 export async function loadSessions(): Promise<void> {
   const page = await sessionsApi.list({ limit: 200 });
+  // The status came first and said that there are none.
+  if (!app.get().ourSessions) return;
   app.set((s) => {
     const merged = mergeSessionsPage(s.sessions, page.sessions.map(withoutAnswered));
     return { sessions: s.stale && page.nextCursor === null ? withoutCopied(merged) : merged, sessionsLoaded: true, ...settled(s, "sessions") };
@@ -405,9 +516,12 @@ export async function loadSessions(): Promise<void> {
 }
 
 let lists: Promise<unknown> | null = null;
-/** Asks for the two lists that every page needs, each once at a time. */
+/**
+ * Asks for the lists that every page needs, each once at a time: the status, and the sessions where Lunafold runs some of
+ * its own. Without them the hub refuses to list any.
+ */
 function askLists(): void {
-  lists ??= Promise.allSettled([refreshStatus(), loadSessions()]).then(() => void (lists = null));
+  lists ??= Promise.allSettled([refreshStatus(), ...(app.get().ourSessions ? [loadSessions()] : [])]).then(() => void (lists = null));
 }
 
 let bootTimer: ReturnType<typeof setTimeout> | undefined;
@@ -419,10 +533,10 @@ export function signedIn(me: MeResponse): void {
   clearTimeout(bootTimer);
   bootTries = 0;
   noteBack();
-  app.set((s) => ({ auth: "signed_in", me, stepUpAt: me.webSession.stepUpAt ?? null, ...settled(s, "me") }));
+  app.set((s) => ({ auth: "signed_in", me, rests: null, stepUpAt: me.webSession.stepUpAt ?? null, ...settled(s, "me") }));
   startViewer();
   if (!answered.status || !answered.sessions) askLists();
-  void look();
+  lookAtRings();
 }
 
 /**
@@ -452,7 +566,7 @@ export async function bootAuth(): Promise<void> {
   } catch (e) {
     if (run !== bootRuns || since !== outs || app.get().auth === "signed_in") return;
     if (isApiError(e, "unauthorized")) return signedOut();
-    app.set({ auth: "offline", heardAt });
+    app.set({ auth: "offline", heardAt, rests: restsWith(e) });
     bootTimer = setTimeout(() => void bootAuth(), Math.max(1000, backoffDelay(++bootTries)));
   }
 }
@@ -474,7 +588,6 @@ export function installGlobalHandlers(): void {
   onUnauthorized(() => {
     if (app.get().auth === "signed_in") signedOut();
   });
-  installPush(() => viewer?.setScreen(screenNow()));
   onReached((there) => {
     if (app.get().unreached === there) {
       app.set({ unreached: !there });
@@ -486,7 +599,7 @@ export function installGlobalHandlers(): void {
   document.addEventListener("visibilitychange", () => {
     if (document.visibilityState !== "visible") return;
     viewer?.checkHealth();
-    if (app.get().auth === "signed_in") void look();
+    if (app.get().auth === "signed_in") lookAtRings();
   });
   window.addEventListener("online", () => {
     viewer?.checkHealth();

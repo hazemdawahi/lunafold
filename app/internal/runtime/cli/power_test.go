@@ -8,6 +8,7 @@ import (
 	"io"
 	"reflect"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -31,6 +32,7 @@ type fakePowerHub struct {
 	startErr error
 	listErrs map[int]error // by the number of the look
 	onLook   func(n int)
+	running  []contract.JobView
 
 	seen      int
 	stops     []contract.PowerStopRequest
@@ -70,9 +72,12 @@ func (h *fakePowerHub) Confirm(_ context.Context, _ string, saw powerAt) error {
 	return nil
 }
 
+func (h *fakePowerHub) Running(context.Context) []contract.JobView { return slices.Clone(h.running) }
+
 type powerCase struct {
 	hub     *fakePowerHub
-	args    []string
+	args    []string // without a word the server's name goes along
+	bare    bool     // but not here
 	answers []string // of a terminal; nil: there is none
 	live    bool
 }
@@ -93,7 +98,11 @@ func (c powerCase) run(ctx context.Context, cmd func(context.Context, powerHub, 
 			return c.answers[len(questions)-1], nil
 		}
 	}
-	code = cmd(ctx, c.hub, tio, c.args)
+	args := c.args
+	if !c.bare && !slices.ContainsFunc(args, func(a string) bool { return !strings.HasPrefix(a, "--") }) {
+		args = append([]string{c.hub.name}, args...)
+	}
+	code = cmd(ctx, c.hub, tio, args)
 	return code, o.String(), e.String(), questions
 }
 
@@ -164,7 +173,7 @@ func TestStopFollowsUntilItIsOff(t *testing.T) {
 		contract.HostHome:         "",
 	} {
 		h := &fakePowerHub{looks: looks(p)}
-		code, out, errs, _ := powerCase{hub: h}.run(t.Context(), runStop) // one server: no name
+		code, out, errs, _ := powerCase{hub: h}.run(t.Context(), runStop)
 		if code != exitOK || out != lines+bill || errs != "" {
 			t.Errorf("%s: exit %d\n%s%s", p, code, out, errs)
 		}
@@ -459,6 +468,13 @@ func TestPowerAsksWhoseServerItIs(t *testing.T) {
 func TestPowerFindsTheServer(t *testing.T) {
 	two := []powerMachine{{ID: "dev_2", Name: "gpu box", Power: serverPower(off, at(contract.HostHome))}}
 	twins := []powerMachine{{ID: "dev_2", Name: "build-box", Power: serverPower(off, at(contract.HostHome))}}
+	job := func(id, name string) contract.JobView {
+		return contract.JobView{JobRef: contract.JobRef{JobID: id, Name: name}}
+	}
+	train, odd := job("job_1", "python train.py"), job("job_2", "python a.py && rm b")
+	one := func(running ...contract.JobView) *fakePowerHub {
+		return &fakePowerHub{looks: []*contract.MachinePower{serverPower(on)}, running: running}
+	}
 	for _, c := range []struct {
 		name   string
 		hub    *fakePowerHub
@@ -469,21 +485,34 @@ func TestPowerFindsTheServer(t *testing.T) {
 		isStop bool
 	}{
 		{"none", &fakePowerHub{}, nil, 1, "", "No server is connected yet. Connect one: " + contract.SetupCommand("add user@server") + "\n", true},
-		{"several, no name", &fakePowerHub{looks: []*contract.MachinePower{serverPower(on)}, others: two}, nil, 2, "", "Which server? Say its name: lunafold stop build-box\nYours: build-box, gpu box\n", true},
+		{"none, and a command runs", &fakePowerHub{running: []contract.JobView{train}}, nil, 1, "", "No server is connected yet. Connect one: " + contract.SetupCommand("add user@server") + "\nA command: lunafold jobs stop \"python train.py\"\n", true},
+		{"a start of the only one, no name", one(), nil, 0, "build-box is already on.\n", "", false},
+		{"a start of several, no name", &fakePowerHub{looks: []*contract.MachinePower{serverPower(on)}, others: two}, nil, 2, "", "Which server? Say its name: lunafold start build-box\nYours: build-box, gpu box\n", false},
+		// Whoever wants to end a command would turn the only server off.
+		{"the only one, no name", one(), nil, 2, "", "Which one? A server: lunafold stop build-box\n", true},
+		{"only a flag, and a command runs", one(train, odd), []string{"--yes"}, 2, "", "Which one? A server: lunafold stop build-box\nA command: lunafold jobs stop \"python train.py\"\n", true},
+		{"several, no name", &fakePowerHub{looks: []*contract.MachinePower{serverPower(on)}, others: two}, nil, 2, "", "Which one? A server: lunafold stop build-box\nYours: build-box, gpu box\n", true},
+		{"a file of a command", one(odd, train), []string{"train.py"}, 1, "", "No server is called train.py. Yours: build-box\nA command: lunafold jobs stop \"python train.py\"\n", true},
+		{"a command in two words", one(odd, train), []string{"python", "train.py"}, 1, "", "No server is called python train.py. Yours: build-box\nA command: lunafold jobs stop \"python train.py\"\n", true},
+		{"a command that a shell takes apart", one(odd, train), []string{"a.py"}, 1, "", "No server is called a.py. Yours: build-box\nA command: lunafold jobs stop job_2\n", true},
+		{"half an id", one(train), []string{"job_01kd3v"}, 1, "", "No server is called job_01kd3v. Yours: build-box\nA command: lunafold jobs stop \"python train.py\"\n", true},
+		{"a server's name with a fault, and a command runs", one(train), []string{"build-bx"}, 1, "", "No server is called build-bx. Yours: build-box\n", true},
 		{"by name", &fakePowerHub{looks: []*contract.MachinePower{serverPower(on)}, others: two}, []string{"gpu box"}, 0, "gpu box is already off.\n", "", true},
 		{"by id", &fakePowerHub{looks: []*contract.MachinePower{serverPower(on)}, others: two}, []string{"dev_2"}, 0, "gpu box is already off.\n", "", true},
 		{"no such name", &fakePowerHub{looks: []*contract.MachinePower{serverPower(on)}, others: two}, []string{"web"}, 1, "", "No server is called web. Yours: build-box, gpu box\n", true},
 		{"two of one name", &fakePowerHub{looks: []*contract.MachinePower{serverPower(on)}, others: twins}, []string{"build-box"}, 2, "", "More than one server is called build-box. Use its id: dev_1, dev_2\n", true},
-		{"two names", &fakePowerHub{}, []string{"gpu", "box"}, 2, "", "lunafold: expected one name; put a name with spaces in quotes\nusage: lunafold stop [name] [--now] [--yes]\n", true},
+		{"by name, without quotes", &fakePowerHub{looks: []*contract.MachinePower{serverPower(on)}, others: two}, []string{"gpu", "box"}, 0, "gpu box is already off.\n", "", true},
+		{"two names", &fakePowerHub{}, []string{"gpu", "box"}, 2, "", "lunafold: expected one name; put a name with spaces in quotes\nusage: lunafold start [name]\n", false},
+		{"a flag that a stop does not have", &fakePowerHub{}, []string{"--force"}, 2, "", "lunafold: unknown flag --force\nusage: lunafold stop <server> [--now] [--yes]\n", true},
 		{"a flag it does not have", &fakePowerHub{}, []string{"--yes"}, 2, "", "lunafold: unknown flag --yes\nusage: lunafold start [name]\n", false},
-		{"an older hub", &fakePowerHub{looks: []*contract.MachinePower{nil}}, nil, 1, "", "Your hub or the Lunafold on build-box is older than this command, so it cannot stop it. Update them: " + contract.SetupCommand("init") + "\n", true},
+		{"an older hub", &fakePowerHub{looks: []*contract.MachinePower{nil}}, []string{"build-box"}, 1, "", "Your hub or the Lunafold on build-box is older than this command, so it cannot stop it. Update them: " + contract.SetupCommand("init") + "\n", true},
 		{"no answer", &fakePowerHub{listErrs: map[int]error{0: errors.New("no route")}}, nil, 1, "", "lunafold: no route\n", true},
 	} {
 		cmd := runStart
 		if c.isStop {
 			cmd = runStop
 		}
-		code, out, errs, _ := powerCase{hub: c.hub, args: c.args}.run(t.Context(), cmd)
+		code, out, errs, _ := powerCase{hub: c.hub, args: c.args, bare: true}.run(t.Context(), cmd)
 		if code != c.code || out != c.out || errs != c.errs || len(c.hub.stops)+c.hub.starts != 0 {
 			t.Errorf("%s: exit %d\n%s%s", c.name, code, out, errs)
 		}
@@ -559,7 +588,7 @@ func TestPowerCtrlCLeavesItRunning(t *testing.T) {
 	var out, errs bytes.Buffer
 	never := make(chan struct{})
 	defer close(never)
-	code := runStop(ctx, h, powerIO{Out: &out, Err: &errs, Every: time.Microsecond, Ask: func(string) (string, error) { cancel(); <-never; return "y", nil }}, nil)
+	code := runStop(ctx, h, powerIO{Out: &out, Err: &errs, Every: time.Microsecond, Ask: func(string) (string, error) { cancel(); <-never; return "y", nil }}, []string{"build-box"})
 	if code != exitInterrupted || len(h.stops) != 0 || !strings.HasSuffix(errs.String(), "\nNothing changed.\n") {
 		t.Errorf("exit %d, %d stops, %q", code, len(h.stops), errs.String())
 	}

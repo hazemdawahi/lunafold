@@ -263,7 +263,7 @@ describe("moving an open session", () => {
     ]);
     // A move goes through the hub.
     expect(await says("insufficient_storage", { limitName: "storageBudgetBytes" })).toBe("Not moved. Your hub is full, and a session moves through it. Your hub's page under Machines shows what helps.");
-    expect(await says("platform_quota_exceeded", { quota: "rowsWritten", resetAt: 0 })).toMatch(/^Not moved\. Cloudflare's limit for today is reached\. It goes on at /);
+    expect(await says("platform_quota_exceeded", { quota: "rowsWritten", resetAt: 0 })).toMatch(/^Not moved\. Cloudflare's limit for today is reached\. It goes on (tomorrow )?at /);
     // A folder that moved: the hub knows from where to where.
     expect(await says("folder_moved")).toBe("Not moved. The hub's own words.");
   });

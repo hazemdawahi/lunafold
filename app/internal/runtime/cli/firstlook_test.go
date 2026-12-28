@@ -13,6 +13,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -21,13 +22,16 @@ import (
 
 	"github.com/hazemdawahi/lunafold/app/internal/contract"
 	"github.com/hazemdawahi/lunafold/app/internal/jobs/store/storetest"
+	"github.com/hazemdawahi/lunafold/app/internal/runtime/databases"
 )
 
 // asCLI makes this test program stand for `lunafold`: it runs the command line that it gets.
 const asCLI = "LUNAFOLD_TEST_AS_CLI"
 
 func TestMain(m *testing.M) {
-	storetest.Main() // it stands for a kept command too
+	databases.Apart("") // no test meets the Docker or the databases of the computer that it runs on
+	storetest.Main()    // it stands for a kept command too
+	holdSending()
 	if os.Getenv(asCLI) == "" {
 		os.Exit(m.Run())
 	}
@@ -318,7 +322,7 @@ func TestTheSwitchReachesFirstLook(t *testing.T) {
 		if got := e.backgroundOnly(); got != want {
 			t.Errorf("%q: %v", value, got)
 		}
-		home, _, lunafold := computer(t, `printf '%s' "$LUNAFOLD_SESSIONS" > "$HOME/new"; /bin/mv "$HOME/new" "$HOME/told"; exit 0`)
+		home, p, lunafold := computer(t, `printf '%s' "$LUNAFOLD_SESSIONS" > "$HOME/new"; /bin/mv "$HOME/new" "$HOME/told"; exit 0`)
 		var b []byte
 		err := os.ErrNotExist
 		for try := 1; err != nil && try <= 5; try++ { // a machine that has too much to do may not come to the check
@@ -327,12 +331,29 @@ func TestTheSwitchReachesFirstLook(t *testing.T) {
 			if err := cmd.Run(); err != nil {
 				t.Fatalf("%q: %v %s", value, err, out)
 			}
+			if want {
+				var l contract.FirstLook
+				if err := json.Unmarshal(out.Bytes(), &l); err != nil {
+					t.Fatalf("%q: %v %s", value, err, out)
+				}
+				i := slices.IndexFunc(l.Agents, func(a contract.LookAgent) bool { return a.Kind == p.Kind })
+				if i < 0 || l.Agents[i].State != contract.LookUnknown || l.Agents[i].SignIn != nil {
+					t.Errorf("%q: the agent is not shown as one that nobody asked: %+v", value, l.Agents)
+				}
+				time.Sleep(2 * time.Second) // a check would go on in a process of its own
+				b, err = os.ReadFile(filepath.Join(home, "told"))
+				break
+			}
 			// A slow check goes on when the look has ended without it.
 			for end := time.Now().Add(5 * time.Second); err != nil && time.Now().Before(end); time.Sleep(20 * time.Millisecond) {
 				b, err = os.ReadFile(filepath.Join(home, "told"))
 			}
 		}
-		if err != nil || string(b) != value {
+		if want {
+			if !errors.Is(err, os.ErrNotExist) {
+				t.Errorf("%q: the agent was asked for its sign-in: %q, %v", value, b, err)
+			}
+		} else if err != nil || string(b) != value {
 			t.Errorf("%q: the agent's check has %q, %v", value, b, err)
 		}
 	}

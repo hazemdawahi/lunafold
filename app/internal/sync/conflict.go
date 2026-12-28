@@ -34,6 +34,27 @@ func (e *engine) noteConflictCopy(copyPath, orig string) {
 	e.owe(copyPath)
 }
 
+// noteAside remembers that another device's version has the name orig now, and this one's is copyPath (Syncer.Conflicts).
+func (e *engine) noteAside(orig, copyPath string) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.asides = append(e.asides, contract.FlushConflict{Path: orig, Copy: copyPath})
+	e.asides = e.asides[max(0, len(e.asides)-contract.PendingPathsMax):]
+}
+
+// Conflicts is contract.SyncerConflicts.
+func (s *Syncer) Conflicts(ns string) []contract.FlushConflict {
+	e := s.engine(ns)
+	if e == nil {
+		return nil
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	out := slices.Clone(e.asides)
+	slices.Reverse(out)
+	return out
+}
+
 // conflictCopyLocal renames local path p to its conflict-copy name, so the remote version can take
 // p; the next scan commits the copy with base absent and conflictOf (state.md §8, §8.1). When
 // keepRule names a reason to leave the local entry as it is, it warns unsafe_path {path, rule} and
@@ -61,6 +82,7 @@ func (e *engine) conflictCopyLocal(p string) (string, error) {
 	}
 	e.noteConflictCopy(cp, p)
 	e.paid(p)
+	e.noteAside(p, cp)
 	if r := e.recs[p]; r != nil && r.observed() {
 		c := *r
 		c.Local, c.LocalName = localStat{}, ""
@@ -288,7 +310,12 @@ func (e *engine) fileNames(p string) []string {
 
 // agentSettings reports whether p, or the file that p is a copy of, is an agent's settings file (state.md §10.3).
 func (e *engine) agentSettings(p string) bool {
-	return slices.ContainsFunc(e.fileNames(p), isClaudeSettings)
+	return settingsFile(e.fileNames(p)...)
+}
+
+// settingsFile is agentSettings for these spellings of a path.
+func settingsFile(names ...string) bool {
+	return slices.ContainsFunc(names, isClaudeSettings)
 }
 
 // settingsSecret reports a Claude settings file that secretsOK keeps local: it holds a secret, or nobody

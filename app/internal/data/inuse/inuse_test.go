@@ -100,6 +100,12 @@ func project(t *testing.T) string {
 func used(t *testing.T, root string) []contract.DataOpen {
 	t.Helper()
 	open, err := Look(agentUID, agentGID)(context.Background(), root)
+	for range 12 {
+		if !errors.Is(err, errLate) {
+			break
+		}
+		open, err = Look(agentUID, agentGID)(context.Background(), root) // a program that hangs holds up every look: ask again, as data does
+	}
 	if err != nil {
 		t.Fatalf("Look: %v", err)
 	}

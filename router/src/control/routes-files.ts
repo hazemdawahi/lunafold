@@ -6,6 +6,7 @@ import { chunkReads } from "../lib/caps.ts";
 import { canonicalJson, isRecord } from "../lib/json.ts";
 import { sha256Hex } from "../lib/crypto.ts";
 import type { App } from "./app.ts";
+import { guardsWhileOff } from "./background.ts";
 import { parseBase, parseCommitRequest } from "./files/commit-validate.ts";
 import { withoutChunks, type NsRow } from "./files/engine.ts";
 import { cmpCodePoints, inSubtree, isAncestor, nameOf, parentOf } from "./files/tree.ts";
@@ -143,7 +144,7 @@ function changes(req: Req) {
   const since = queryInt(req.query, "since", { min: 0 }) ?? 0;
   const page = req.app.files.changes(n, since, pageLimit(req.query), queryBool(req.query, "compact"));
   const { data } = req.app;
-  const changes = page.changes.map((c) => ({ ...c, items: c.items.map((it) => (it.entry === null ? it : { ...it, entry: data.marks(n.id, [it.entry])[0]! })) }));
+  const changes = page.changes.map((c) => ({ ...c, items: c.items.map((it) => (it.entry === null ? data.after(n.id, it.path, c.seq, it) : { ...it, entry: data.marks(n.id, [it.entry])[0]! })) }));
   return reply(200, { ...page, changes });
 }
 
@@ -289,7 +290,8 @@ function deleteLock(req: Req) {
 
 function listGuards(req: Req) {
   const state = req.query["state"] === "all" ? "all" : "pending";
-  return reply(200, { guards: req.app.data.desk.guards(req.app.guards.list(state, req.at)) });
+  const guards = req.app.data.desk.guards(req.app.guards.list(state, req.at));
+  return reply(200, { guards: req.app.sessionsOn ? guards : guardsWhileOff(guards, req.principal) });
 }
 
 async function confirmGuard(req: Req) {

@@ -22,11 +22,15 @@ func runHooks(ctx context.Context, e *Env, args []string) error {
 	if len(args) != 1 || (args[0] != "install" && args[0] != "uninstall") {
 		return usageError{"expected install or uninstall"}
 	}
+	install := args[0] == "install"
+	var ad contract.AgentAdapter
 	cfg, err := e.loadConfig()
-	if err != nil {
-		return err
+	if err == nil {
+		ad, err = e.adapter(cfg)
 	}
-	ad, err := e.adapter(cfg)
+	if !install { // first: the entries lead to a program that setup removes after this, whatever happens to the hooks
+		e.uninstallTools(ad)
+	}
 	if err != nil {
 		return err
 	}
@@ -34,7 +38,6 @@ func runHooks(ctx context.Context, e *Env, args []string) error {
 	if h == nil {
 		return errors.New("this agent has no terminal hooks")
 	}
-	install := args[0] == "install"
 	if install {
 		if e.Executable == "" {
 			return errors.New("cannot find the lunafold binary's path")
@@ -57,6 +60,7 @@ func runHooks(ctx context.Context, e *Env, args []string) error {
 	}
 	if install {
 		e.printf("hooks installed in Claude Code's settings.json\n")
+		e.installTools(ad)
 	} else {
 		e.printf("hooks removed from Claude Code's settings.json\n")
 	}
@@ -99,7 +103,11 @@ func runHookCommand(ctx context.Context, e *Env, args []string) int {
 	if len(input) == 0 {
 		input = []byte("{}")
 	}
-	hctx, cancel := context.WithTimeout(ctx, hookBudget(event))
+	budget := hookBudget(event)
+	if event == "UserPromptSubmit" && e.backgroundOnly() {
+		budget = contract.HookPromptMs * time.Millisecond // it may wait for the connection and compare two conversations
+	}
+	hctx, cancel := context.WithTimeout(ctx, budget)
 	defer cancel()
 	rep, err := e.client().Hook(hctx, event, input)
 	if errors.Is(err, control.ErrDaemonDown) && event == "SessionStart" && e.wakeDaemon(hctx) {

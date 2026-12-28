@@ -83,7 +83,8 @@ place or machine changes.
 - **present** (laptops) = online ∧ awake. A laptop that is not present is **away**. Whether somebody sits at it
   (`presence.owner`, push.md §4) is something else: it decides about push notifications and never about a runner.
 - The machine is **available** when `machine.state = ready` (§8).
-- Device record fields shown in status: `presence` = `online` \| `sleeping` (online, not awake) \| `offline`; `lastSeenAt`.
+- Device record fields shown in status: `presence` = `online` \| `sleeping` (online, not awake) \| `offline`; `lastSeenAt`;
+  `asleep`, for a laptop that fell asleep, also once it is `offline` (files-api.md §12).
 - **Home laptop** of a session = the laptop the owner picked for it or used it on last (its last lease there, §6), else the
   one that registered it first; for sessions created on the web page with no pick of a laptop, the **primary laptop** (the
   laptop enrolled by setup, `device.primary = true`; exactly one). A revoked home laptop is replaced by the primary
@@ -380,6 +381,11 @@ plain `claude` (`open_in_stale_terminal`).
     the lease count as such an answer. A device renews as soon as it takes a grant, so the answer is there long before
     the session is. `ok: false` is a lost lease: nothing starts. With no answer the device asks again until it gets one
     or fences itself (§5.5). So a grant that the router withdrew (§5.4) never runs anywhere.
+11. **A terminal's lease means that a reply runs** (D-1097). While Lunafold's own sessions are off (config.md §3), a
+    terminal has the lease from its prompt until its reply rests: then the conversation goes up, the state becomes
+    `idle`, and after `terminalRestMs` without a new prompt the lease goes back (§5.7). An open terminal at rest holds
+    nothing, so the session is whoever's types next. A lease whose holder already said `idle` refuses nobody: the router
+    ends it (`lease.lost {reason: superseded}`) and grants to the computer that asks.
 
 ### 5.3 Fencing
 
@@ -390,6 +396,9 @@ commit or `session.events` and `lease = null` and `lastHolderDeviceId = D` (late
 re-stamps, the flush that follows a release), or (c) **E = 0**, `lease = null`, the session was never leased, and
 `registeredByDeviceId = D` (the registering laptop uploads a terminal session's state before any lease exists, IM-1).
 Events of epoch E are refused after the router emitted `turn.ended {stopReason: lease_lost}` for E (CR-28).
+While Lunafold's own sessions are off (config.md §3), a commit of a computer for a session that nobody holds may name
+the stored version it goes on from (`seen`) in the place of an epoch: then only that version counts (state.md §13.4,
+D-1095). It is no way around a lease: while a reply runs, `lease ≠ null`.
 Otherwise:
 
 | Write | Rejection |
@@ -499,6 +508,24 @@ lists it, and the grant is not sent again.
   `4403`, the third `4409` in a row, `device.copied`, or the same refusals of the upgrade) loses every lease at once. It
   cancels every turn, also one that an agent began by itself after a resume, interrupts wrapped terminals and ends its
   agents. Only then do its lease clock and its file sync stop.
+- **A terminal on a computer while Lunafold's own sessions are off** (D-1098, D-1099). The bullets above hold for its
+  lease, but for this:
+  - **Nobody goes on with its reply.** Its lease ends in the middle of a reply when it runs out, when the daemon comes
+    back as another process, or when the computer goes to sleep and gives it back with `needed: true`. Then the router
+    notes no `pendingContinuation` and grants nobody. It sets `behind` for the holder, without `filesOnly`: that computer
+    has words that are not up yet. Not when the device was removed.
+  - **`behind` ends** in one of three ways: that computer commits `sessions/<sid>/transcript.jsonl`, or registers the
+    session without it (stream.md §7.5), or the person sends the message again on another computer (`anyway`, §6). A
+    commit of another computer ends nothing: it also sends lines that nobody said, as when a window closes there. After
+    such an end of a lease the computer always sends its registration once more, also when nothing in it changed: else a
+    mark that the router set last would stay.
+  - **The terminal is never stopped.** Neither a lost lease nor a hub that is away interrupts a reply, blocks a tool or ends
+    the program, and the self-fence only ends the use of the epoch. The daemon does not call `Syncer.OnLeaseLost` for it:
+    what a person's terminal edits is ordinary work (state.md §8.2).
+  - **A running reply asks again.** When its lease ran out, or never came since the connection was away, the next
+    `PreToolUse` or the next `welcome` asks for one (`tui_prompt`). A refusal ends that for this reply.
+  - **Only the router's own word counts** (D-1103). An answer that is no error of the router's, such as the page of a hotel's or a
+    company's network, is a connection that failed, whatever its status: the device tries again and never stops for good.
 - The holder restarting the agent process mid-turn (crash recovery) keeps the lease and continues with a continuation
   of reason `agent_restarted` (CR-24). A machine whose space folder moves releases the sessions it holds there with
   the same reason, cutting a running turn (stream.md §4.1, D-337).
@@ -559,6 +586,14 @@ and after an unwrapped `claude`'s `SessionEnd` once its process is gone and no o
 (D-128). The session is registered without the terminal first, then released as above after the final flush
 (handoff.md §10); a lease suspended at that moment goes back once confirmed (§5.5, D-120).
 
+**While Lunafold's own sessions are off** (D-1097) a terminal's lease goes back `terminalRestMs` after its reply rested,
+also while the terminal stays open. A reply rests when it ended, was interrupted, failed, or its process is gone, and also
+when a prompt never became a reply, since another hook of the person stopped it. Before it says `idle` the computer
+uploads the conversation alone, for at most `terminalFlushMs`: not the lazy set, and it does not wait for files. A file
+that changed after that upload goes up once more before the lease goes back: Claude Code can write a line late, and the
+other computer would go on without it. When that did not work in time it releases with `needed: true`, which sets
+`behind` (§5.5).
+
 ## 6. Device lease requests (`lease.request`)
 
 | `reason` | Sent by | Router decision (first match) |
@@ -577,6 +612,22 @@ Unregistered sessions must be registered first (`session.register`); unknown →
 request is `active` at once (the ack is the reply) and emits the `handoff` event (reason `prompt`, the GrantReason of every
 request grant) when the device changes. A device never
 takes a lease the router did not give it. Kind switches follow §5.2 item 7.
+
+**While Lunafold's own sessions are off** (config.md §3; D-1097, D-1100), `tui_prompt` and `tui_started` of a computer are
+refused for two reasons only, and `lease_held` says which one in `why`:
+
+| `why` | When |
+|---|---|
+| `running` | another computer holds the lease and its reply runs: `running` or `awaiting_permission`, or it said no state yet under this lease |
+| `behind` | nobody holds it, and another computer has messages of the session that the router lacks (`behind` without `filesOnly`) |
+
+A person who sends the message again goes on without what is missing: the request then says `anyway: true`, only with
+`tui_prompt`, and the router grants and forgets `behind`. A reply that runs refuses with `anyway` too.
+
+The place of the session, a wait for another process (`mayStillRun`) and files that wait (`filesOnly`) refuse nobody: the
+text of the conversation decides which copy is newer (state.md §13.4). A grant comes with `transcript`, the stored
+conversation and the device that wrote it last, so that the hook knows at once whether its terminal is old (agents.md
+§4.1). The router does not compare: it grants also to an old terminal.
 
 - **Terminal attachment** (CR-6): `409 open_in_terminal` (prompts, §7) applies only while the attaching laptop is
   present and either holds the lease or is the desired runner; otherwise the attachment is stale and ignored.

@@ -561,7 +561,7 @@ func (s *Sync) readyToWrite(it *cfgItem) bool {
 
 // writeItem writes it with the lock released.
 func (s *Sync) writeItem(roots []string, it *cfgItem) error {
-	return s.inRoots(roots, it.dp, func(d *lfsync.ConfinedDir, rel string) error {
+	return s.writeInRoots(roots, it.dp, func(d *lfsync.ConfinedDir, rel string) error {
 		now, err := d.Lstat(rel)
 		if it.was == nil && !errors.Is(err, fs.ErrNotExist) || it.was != nil && (err != nil || !now.ModTime().Equal(it.was.ModTime()) || now.Size() != it.was.Size()) {
 			return nil // it changed since the plan: the next pass decides

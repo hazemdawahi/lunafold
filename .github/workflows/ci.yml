@@ -313,16 +313,26 @@ jobs:
             tests: test/tui-return.test.ts test/two-computers.test.ts
           - part: server
             tests: test/power.test.ts test/project-ready.test.ts test/values-first-start.test.ts test/values.test.ts
+          - part: typed sessions
+            tests: test/typed-sessions.test.ts
           - part: big files
             tests: test/big-files.test.ts test/big-files-room.test.ts test/big-files-stop.test.ts
           - part: new computer
             tests: test/join.test.ts test/new-computer.test.ts test/new-computer-ready.test.ts test/new-computer-values.test.ts
+          - part: databases
+            tests: test/new-computer-databases.test.ts
+          # One file, about 22 minutes: the second part takes every test that the first does not name.
+          - part: jobs 1
+            tests: test/run-there.test.ts -t '(two commands at once|on a computer)'
+          - part: jobs 2
+            tests: test/run-there.test.ts -t '^(?!.*(two commands at once|on a computer))'
           - part: rest
             tests: >-
               --exclude test/tui-return.test.ts --exclude test/two-computers.test.ts
               --exclude test/big-files.test.ts --exclude test/big-files-room.test.ts --exclude test/big-files-stop.test.ts
               --exclude test/join.test.ts --exclude test/new-computer.test.ts
               --exclude test/new-computer-ready.test.ts --exclude test/new-computer-values.test.ts
+              --exclude test/new-computer-databases.test.ts --exclude test/run-there.test.ts --exclude test/typed-sessions.test.ts
               --exclude test/power.test.ts --exclude test/project-ready.test.ts --exclude test/values-first-start.test.ts --exclude test/values.test.ts
     env:
       # The demo loop scenarios fail instead of skipping when the binaries miss a need (e2e/src/paths.ts).

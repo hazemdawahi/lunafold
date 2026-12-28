@@ -46,6 +46,8 @@ type Config struct {
 	// StateDir keeps the delivered prompts whose transcript copy was not sent yet (prompts.json), so
 	// a process restarted after a crash still fills their ids in (IM-20); "" keeps them in memory.
 	StateDir string
+	// BackgroundOnly: no sessions of our own (config.md §3); the zero value is with them.
+	BackgroundOnly bool
 }
 
 // Sink is the device's contract.EventSink.
@@ -301,9 +303,9 @@ func (s *Sink) call(ctx context.Context, sid string, msg contract.Message) (json
 	}
 }
 
-// Canonical implements contract.EventSink.
+// Canonical implements contract.EventSink. Without sessions of our own nobody reads events: only State goes out.
 func (s *Sink) Canonical(ctx context.Context, sid string, epoch int64, evs []contract.CanonicalEventInput) ([]int64, error) {
-	if len(evs) == 0 {
+	if len(evs) == 0 || s.cfg.BackgroundOnly {
 		return nil, nil
 	}
 	prepared := make([]contract.CanonicalEventInput, 0, len(evs))

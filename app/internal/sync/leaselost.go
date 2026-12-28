@@ -428,6 +428,7 @@ func (e *engine) handleLoss(ctx context.Context, l loss) (paths, held []string, 
 			// Made for this loss by a process that was killed before it saved that.
 			e.noteConflictCopy(c.path, orig)
 			e.copies = append(e.copies, c.path)
+			e.noteAside(orig, c.path)
 			if e.missing(orig) { // and before the router's version was back
 				e.fetchAgain(orig)
 			}

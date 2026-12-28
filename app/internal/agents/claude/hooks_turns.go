@@ -103,17 +103,23 @@ func systemMessage(text string) contract.HookReply {
 // scheduledPrompt are the UserPromptSubmit sources of a prompt that a schedule or a loop sent, not the owner (push.md §1).
 var scheduledPrompt = map[string]bool{"loop_wakeup": true, "schedule_wakeup": true, "poll_event": true, "system": true}
 
-// startTurn emits turn.started {source: terminal} and state running (after the reply, in order).
+// startTurn emits turn.started {source: terminal} and state running (after the reply, in order). Epoch 0: no lease yet, so
+// they wait for one (typedGoesOn).
 func (h *HookHandler) startTurn(in *hookInput, epoch int64) {
 	now := h.d.Clock.Now()
 	turnID := contract.NewID("trn_", now)
 	scheduled := scheduledPrompt[in.Source]
 	if s := h.session(in.SessionID, true); s != nil {
 		h.mu.Lock()
-		s.turnID, s.turnEpoch, s.turnBegan, s.rests = turnID, epoch, now, false
+		s.turnID, s.turnEpoch, s.turnBegan, s.rests, s.scheduled = turnID, epoch, now, false, scheduled
 		h.mu.Unlock()
 	}
-	sid := in.SessionID
+	if epoch > 0 {
+		h.sayStarted(in.SessionID, turnID, now, scheduled, epoch)
+	}
+}
+
+func (h *HookHandler) sayStarted(sid, turnID string, now time.Time, scheduled bool, epoch int64) {
 	h.enqueue(sid, func(ctx context.Context) {
 		ev, err := contract.NewEvent(contract.TurnStartEventKey(turnID), now.UnixMilli(),
 			contract.TurnStartedData{TurnID: turnID, Source: "terminal", Scheduled: scheduled})
@@ -144,7 +150,11 @@ func (h *HookHandler) turnGoesOn(sessionID string, epoch int64) {
 }
 
 // endTurn emits turn.ended and state idle once the transcript is quiet (agents.md §3.4).
-func (h *HookHandler) endTurn(in *hookInput, reason contract.TurnEndReason, errBody *contract.ErrorBody) {
+func (h *HookHandler) endTurn(ctx context.Context, in *hookInput, reason contract.TurnEndReason, errBody *contract.ErrorBody) {
+	if h.backgroundOnly() {
+		h.typedEnd(ctx, in, reason, errBody)
+		return
+	}
 	sid := in.SessionID
 	h.resolveAsks(sid)
 	s := h.session(sid, false)

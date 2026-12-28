@@ -120,7 +120,8 @@ export async function filesHaveTheBigOnes(page: Page, mock: MockClient, size: "p
   await openSignedIn(page, mock, folder("shop"));
   const names = page.locator('[data-slot="file-name"]');
   await expect(names).toHaveText(["data", "runs", "src", "README.md", "base.pt"]);
-  await expect(page.locator('[data-slot="screen-header"]').first()).toContainText("5 items");
+  // A project's folder has its place under the name where there are no tabs beside it, and every other one what is in it.
+  await expect(page.locator('[data-slot="screen-header"]').first()).toContainText(mock.ourSessions ? "5 items" : "All computers");
   if (size === "phone") {
     await expect(rowLine(page, "data", size)).toHaveText("40 GB");
     await expect(rowLine(page, "base.pt", size)).toHaveText("4 GB");

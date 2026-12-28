@@ -558,6 +558,7 @@
         "addedVia": { "$ref": "#/$defs/AddVia", "description": "how this server came in (auth.md §3.1); absent for any other device" },
         "capabilities": { "type": "array", "uniqueItems": true, "items": { "type": "string", "minLength": 1, "maxLength": 64 }, "description": "of its last hello (stream.md §5), also one that the router does not know; absent from a router that does not tell" },
         "restore": { "$ref": "stream.json#/$defs/RestoreReport", "description": "of its last device.status; absent for a computer that has everything" },
+        "asleep": { "const": true, "description": "its last word was that it sleeps, also when its connection has ended since; absent after a shutdown" },
         "fileSync": { "$ref": "#/$defs/DeviceSync", "description": "absent for a device that never reported and for a removed one" }
       },
       "unevaluatedProperties": false
@@ -977,7 +978,8 @@
         "adds": { "type": "array", "items": { "$ref": "#/$defs/ServerAdd" }, "description": "new servers that are not there yet, the newest first; absent when there is none" },
         "joins": { "type": "array", "items": { "$ref": "#/$defs/JoinRequest" }, "description": "computers that ask to join, the newest first; absent when there is none" },
         "ports": { "$ref": "#/$defs/PortsStatus", "description": "absent from an older router (files-api.md §13.1)" },
-        "agentSessions": { "const": true, "description": "the router runs sessions of our own; absent = off (config.md §3)" }
+        "agentSessions": { "const": true, "description": "the router runs sessions of our own; absent = off (config.md §3)" },
+        "jobs": { "type": "array", "minItems": 1, "items": { "$ref": "jobs.json#/$defs/JobView" }, "description": "what waits or runs on the devices, or ended within jobReportMs; absent when there is none (jobs.md §10)" }
       },
       "unevaluatedProperties": false
     },

@@ -1,29 +1,26 @@
-import { useEffect, useMemo, useRef, useState } from "react";
-import { D, type DeploymentStatus, type Device, type SessionSummary } from "../../contract.ts";
+import { useEffect, useMemo, useRef, useState, type ComponentType } from "react";
+import { D, type DeploymentStatus, type Device, type SessionSummary, type WarningCode } from "../../contract.ts";
 import { bigFilesApi } from "../../api/bigFiles.ts";
 import { statusApi } from "../../api/routes.ts";
 import { escapeRemote, RemoteText } from "../../render/remoteText.tsx";
-import { useAdds } from "../../state/adds.ts";
-import { agentHref, FIRST_AGENT } from "../../state/agents.ts";
+import { addOf, useAdds } from "../../state/adds.ts";
 import { app, refreshStatus, toast } from "../../state/app.ts";
 import { onlyThere, type Said } from "../../state/bigFileWords.ts";
-import { machineOf, SERVER_ID, useMachines, type Machine } from "../../state/machines.ts";
+import { SERVER_ID, useMachines, type Machine } from "../../state/machines.ts";
 import { optimistic } from "../../state/optimistic.ts";
-import { projectName, projectOf, useProjects, type ProjectView } from "../../state/projects.ts";
+import { useProjects, type ProjectView } from "../../state/projects.ts";
 import type { PowerButton } from "../../state/serverPower.ts";
-import { sessionTitle, sortedSessions } from "../../state/sessions.ts";
+import { sortedSessions } from "../../state/sessions.ts";
+import { withSessions } from "../../state/side.ts";
 import { useStore } from "../../state/store.ts";
 import { heldBack, heldWords, isFileWarning, loneFiles, syncSentence } from "../../state/syncWords.ts";
-import { usePlacedWarnings } from "../../state/warnings.ts";
-import { signInWords, sinceWords } from "../../state/words.ts";
+import { usePlacedWarnings, type PlacedWarning } from "../../state/warnings.ts";
+import { NO_PROJECT_ON, ON, sinceWords } from "../../state/words.ts";
 import { notSetUpWords } from "../../state/startWords.ts";
-import { SOON, useJoined, useSlide } from "../home/motion.tsx";
-import { COVER, ROW } from "../home/Tree.tsx";
-import { goesOn, nowWords } from "../home/words.ts";
+import { useSlide } from "../home/motion.tsx";
 import { useNow, useOffline, useSettled } from "../hooks.ts";
 import { Button, buttonClass, Field, Input, Modal, ModalActions, useModalClose } from "../kit.tsx";
-import { inOrder } from "../projects/nowWords.ts";
-import { useSteady } from "../projects/steady.ts";
+import { useEmptyServer } from "../projects/known.ts";
 import { href, navigate } from "../router.ts";
 import { BigWords } from "../shared/BigWords.tsx";
 import { EmptyState } from "../shared/EmptyState.tsx";
@@ -32,15 +29,13 @@ import { Loaded } from "../shared/Loaded.tsx";
 import { LoneFiles } from "../shared/LoneFiles.tsx";
 import { machineIcon } from "../shared/machineIcon.ts";
 import { Notices } from "../shared/Notices.tsx";
-import { LINK, Page } from "../shared/Page.tsx";
-import { Disc, QUIET_TEXT, Rows, UnderRows, useRowPage, WordButton } from "../shared/Rack.tsx";
-import { Section } from "../shared/Section.tsx";
-import { agentWords } from "./agentWords.ts";
+import { Page } from "../shared/Page.tsx";
+import { Disc, QUIET_TEXT, UnderRows, useRowPage, WordButton } from "../shared/Rack.tsx";
 import { FactGrid } from "./FactGrid.tsx";
 import { factsOf } from "./facts.ts";
 import { todayFacts } from "./limits.ts";
 import { GpuLine } from "./GpuLine.tsx";
-import { addNow, addOf, countedByMachine, nowOf, powerNow, workByMachine } from "./now.ts";
+import { addNow, countedByMachine, nowOf, powerNow, workByMachine } from "./now.ts";
 import { NowLine } from "./NowLine.tsx";
 import { PowerChange } from "./PowerChange.tsx";
 import { startServer, stopServer, usePower, type PowerControl } from "./power.ts";
@@ -53,13 +48,21 @@ import { useValuesView, ValuesRow } from "./ValuesRow.tsx";
 import { MachineComing, PARTS, SLOW, useMachinesThere } from "./waiting.tsx";
 import { cn } from "@/lib/utils";
 
-// One machine (files-api.md §12, §13): what it does now, what it is, the sessions and the agents on it, and what the
-// owner can do with it: start it, stop it, give it a name, remove it (D-410). Removing one needs the unlock (auth.md §4.4).
+// One machine (files-api.md §12, §13): what it does now, what it is, and what the owner can do with it: start it, stop it,
+// give it a name, remove it (D-410). Removing one needs the unlock (auth.md §4.4). The page with sessions of our own adds
+// those that are here, and the agents that run them (OurMachines.tsx).
+
+/** What a machine's page has with sessions of our own. */
+export interface MachineParts {
+  Sessions: ComponentType<{ m: Machine; sessions: readonly SessionSummary[]; machines: readonly Machine[]; projects: readonly ProjectView[]; now: number }>;
+  /** `warnings`: what is to say about its agents and tools. */
+  Agents: ComponentType<{ m: Machine; warnings: readonly PlacedWarning[]; now: number }>;
+}
+
+/** About the sign-in of an agent that runs our own sessions: without them nothing here signs in. */
+const SIGN_IN: ReadonlySet<string> = new Set<WarningCode>(["agent_token_expiring", "agent_login_expiring", "api_key_billing"]);
 
 const PAGE_LINK = "rounded-sm underline decoration-1 underline-offset-[3px] outline-none hover:text-foreground focus-visible:ring-[3px] focus-visible:ring-ring/50";
-
-/** So many sessions that are done stand under the ones that go on. */
-const DONE_SHOWN = 3;
 
 /** Changes a machine on the page; null takes it away. */
 function patchDevice(id: string, patch: Partial<Device> | null): void {
@@ -150,7 +153,7 @@ function RemoveQuestion({ m, d, machines, sessions, onRemoving, onClose }: { m: 
         void refreshStatus().catch(() => undefined);
       }}
     >
-      <p>{server ? "It is signed out at once. Its files and the sign-ins of its agents stay on it. To use it again, add it again." : "It is signed out at once. Its files stay on it, and stop syncing until you set Lunafold up on it again."}</p>
+      <p>{server ? (withSessions() ? "It is signed out at once. Its files and the sign-ins of its agents stay on it. To use it again, add it again." : "It is signed out at once. A job that runs there stops. Its files stay on it. To use it again, add it again.") : "It is signed out at once. Its files stay on it, and stop syncing until you set Lunafold up on it again."}</p>
       {only ? (
         <p data-slot="only-there">
           <BigWords of={only} />
@@ -255,7 +258,7 @@ function PowerNotes({ control }: { control: PowerControl }) {
 }
 
 /** What it does now, since when, its power, and how far its files are (`sync`). `work` is what a stop would cut. */
-function Head({ m, sync, counted, work, control, now }: { m: Machine; sync: string | null; counted: readonly SessionSummary[]; work: readonly SessionSummary[]; control: PowerControl | null; now: number }) {
+function Head({ m, sync, empty, counted, work, control, now }: { m: Machine; sync: string | null; empty: boolean; counted: readonly SessionSummary[]; work: readonly SessionSummary[]; control: PowerControl | null; now: number }) {
   const add = addOf(m, useAdds());
   const does = add ? addNow(add) : powerNow(nowOf(m, counted, now), m, control?.card.line);
   // While it is on, what it works on says more than its power does.
@@ -264,10 +267,13 @@ function Head({ m, sync, counted, work, control, now }: { m: Machine; sync: stri
   const setUp = m.state !== "not_set_up";
   // The card of a server that is off has its own lines.
   const back = m.state === "online" ? backWords(m.device) : null;
+  const started = m.state === "online" && s?.startedAt ? `On ${sinceWords(s.startedAt, now)}` : null;
+  // Without sessions of our own "On" is all that its line says: since when stands there too, and not once more below.
+  const line = started && !withSessions() && does.text === ON ? { ...does, text: started } : does;
   const more = says ? [] : [
     back && back !== does.text ? `${back}.` : "",
     s?.lastError ? startErrorWords(s.lastError) : "",
-    m.state === "online" && s?.startedAt ? `On ${sinceWords(s.startedAt, now)}.` : "",
+    started && withSessions() ? `${started}.` : "",
     s?.alwaysOn && setUp && !m.power ? "It is always on: Lunafold does not start or stop it." : "",
   ].filter(Boolean);
   return (
@@ -282,11 +288,16 @@ function Head({ m, sync, counted, work, control, now }: { m: Machine; sync: stri
                 <RemoteText text={says.line} />
               </a>
             ) : (
-              <NowLine now={does} whole />
+              <NowLine now={line} whole />
             )}
           </div>
           {more.length > 0 ? <p className={cn(QUIET_TEXT, "mt-0.5")}>{more.join(" ")}</p> : null}
           {control?.card.note ? <PowerNotes control={control} /> : null}
+          {empty ? (
+            <p data-slot="no-projects" className={cn(QUIET_TEXT, "mt-0.5")}>
+              {NO_PROJECT_ON}
+            </p>
+          ) : null}
           {sync !== null ? (
             // Empty while nobody knows it: the line comes to its place.
             <p data-slot="machine-sync" className={cn(QUIET_TEXT, "mt-0.5 min-h-[1lh] tabular-nums [overflow-wrap:anywhere]")}>
@@ -302,45 +313,20 @@ function Head({ m, sync, counted, work, control, now }: { m: Machine; sync: stri
   );
 }
 
-/**
- * One session on this machine: its title, what it does now in Home's words, and its project, where Home's own row has the
- * machine. The row opens it.
- */
-function SessionLine({ s, machines, project, now }: { s: SessionSummary; machines: readonly Machine[]; project: ProjectView | null; now: number }) {
-  const words = nowWords(s, machines, now);
-  const joined = useJoined();
-  return (
-    <li
-      data-slot="session-row"
-      data-session={s.sessionId}
-      data-part={s.sessionId}
-      className={cn(ROW, joined && SOON, "-mx-2 grid min-h-11 grid-cols-[minmax(0,1fr)_auto] content-center items-baseline gap-x-3.5 px-2 py-2 md:-mx-3 md:px-3 @2xl/page:grid-cols-[minmax(0,1.15fr)_minmax(0,1fr)_minmax(0,9.5em)]")}
-    >
-      <a href={href(["s", s.sessionId])} data-row-link className={cn(COVER, "col-span-full line-clamp-2 type-row font-medium [overflow-wrap:anywhere] @2xl/page:col-span-1")}>
-        <RemoteText text={sessionTitle(s)} />
-      </a>
-      <span className={cn(QUIET_TEXT, "min-w-0 truncate tabular-nums", words.needsYou && "text-brand-text")}>
-        <Sentence text={words.text} />
-      </span>
-      <span className={cn(QUIET_TEXT, "max-w-[9.5em] min-w-0 justify-self-end truncate")}>{project ? <RemoteText text={projectName(project)} /> : null}</span>
-    </li>
-  );
-}
-
 /** All of its page under the title. */
-function Whole({ m, status, onRemoving }: { m: Machine; status: DeploymentStatus; onRemoving: () => void }) {
+function Whole({ m, status, ours, onRemoving }: { m: Machine; status: DeploymentStatus; ours?: MachineParts; onRemoving: () => void }) {
   const stale = useStore(app, (s) => s.stale);
   const away = useOffline();
   const sessions = useStore(app, (s) => s.sessions);
   const machines = useMachines();
   const projects = useProjects();
+  const empty = useEmptyServer(projects)(m);
   const now = useNow();
   const under = useSlide<HTMLDivElement>();
   const warnings = usePlacedWarnings(now);
   const [open, setOpen] = useState<"rename" | "remove" | null>(null);
   const values = useValuesView(m);
   const control = usePower(m, now);
-  const keep = useSteady();
   const all = useMemo(() => sortedSessions(sessions), [sessions]);
   const [counted, work] = useMemo(() => [countedByMachine(all, machines), workByMachine(all, machines)], [all, machines]);
   const { server: s, device: d } = m;
@@ -350,22 +336,15 @@ function Whole({ m, status, onRemoving }: { m: Machine; status: DeploymentStatus
   // What the hub said before it went away is no word about now. The line keeps its place until there is one.
   const says = stale || away ? null : syncSentence(d?.fileSync, { spaces: status.spaces, ...heldBack(m, warnings), now });
   const sync = d?.fileSync ? (says ?? "") : null;
-  // What needs the owner first, then what works or waits, then what was done last; each row where it was seen.
-  const here = inOrder(
-    all.filter((x) => machineOf(x, machines)?.id === m.id),
-    keep,
-  );
-  const shown = [...here.filter(goesOn), ...here.filter((x) => !goesOn(x)).slice(0, DONE_SHOWN)];
   // The server goes on also after that computer was removed.
   const by = d?.addedBy ? [{ label: "Added by", value: machines.find((x) => x.device?.deviceId === d.addedBy)?.name ?? "A computer that is gone" }] : [];
   const facts = [...factsOf(m, stale), ...by, ...(s ? todayFacts(s, status.settings) : [])];
-  const agents = (d?.agents ?? []).map((a) => ({ a, words: agentWords(a, now) }));
   const tools = mine("tools");
   const help = m.state === "not_set_up" && s ? notSetUpWords(s.provider) : null;
   const close = () => setOpen(null);
   return (
     <>
-      <Head m={m} sync={sync} counted={counted.get(m.id) ?? []} work={work.get(m.id) ?? []} control={control} now={now} />
+      <Head m={m} sync={sync} empty={empty} counted={counted.get(m.id) ?? []} work={work.get(m.id) ?? []} control={control} now={now} />
       {help ? (
         // A server that setup made and that never got its key: a plain re-run leaves it alone, and only recovery mints a
         // device or an enrollment code for one (setup bootstrap.ts). One that an add brings in is not in this state.
@@ -375,46 +354,13 @@ function Whole({ m, status, onRemoving }: { m: Machine; status: DeploymentStatus
       ) : null}
       <LoneFiles {...lone} held={held} coming={stale ? d?.fileSync?.problemCount : 0} />
       <div ref={under} className={cn("flex min-w-0 flex-col", PARTS)}>
-        <Notices warnings={mine("line")} />
+        <Notices warnings={ours ? mine("line") : [...mine("line"), ...tools.filter((w) => !SIGN_IN.has(w.warning.code))]} />
         <GpuLine m={m} control={control} />
         <FactGrid facts={facts} />
-        {shown.length > 0 ? (
-          <Section title="Sessions here" slot="machine-sessions">
-            <Rows>
-              {shown.map((x) => (
-                <SessionLine key={x.sessionId} s={x} machines={machines} project={projectOf(x, projects)} now={now} />
-              ))}
-            </Rows>
-          </Section>
-        ) : null}
-        {agents.length + tools.length > 0 || d ? (
+        {ours ? <ours.Sessions m={m} sessions={all} machines={machines} projects={projects} now={now} /> : null}
+        {(ours && tools.length > 0) || d ? (
           <UnderRows className={cn("flex flex-col", PARTS)}>
-            {agents.length + tools.length > 0 ? (
-              <Section title="Agents and tools" slot="machine-agents" className="gap-3">
-                <div className="flex flex-col gap-3.5">
-                  {agents.map(({ a, words }) => (
-                    <div key={a.agent} data-slot="agent" className="flex flex-wrap items-baseline gap-x-2.5">
-                      <RemoteText className="type-row font-medium" text={words.name} />
-                      {a.cliVersion ? <RemoteText className={QUIET_TEXT} text={a.cliVersion} /> : null}
-                      <span className="w-full type-quiet text-muted-foreground">
-                        <Sentence text={`${words.line}.`} className={words.out ? "text-destructive" : undefined} />
-                        {a.state && a.state !== "ready" && a.agent !== FIRST_AGENT ? (
-                          <>
-                            {" "}
-                            <a href={agentHref(a.agent)} className={LINK}>
-                              {a.state === "sign_in" ? "Sign in" : "See more"}
-                            </a>
-                          </>
-                        ) : words.out ? (
-                          <Sentence text={` ${signInWords(m, a.agent)}.`} />
-                        ) : null}
-                      </span>
-                    </div>
-                  ))}
-                  <Notices warnings={tools} />
-                </div>
-              </Section>
-            ) : null}
+            {ours ? <ours.Agents m={m} warnings={tools} now={now} /> : null}
             <ValuesRow m={m} sessions={all} view={values.view} reload={values.reload} />
             <ComputerValues m={m} view={values.view} reload={values.reload} />
             {/* Not over the copy of last time: what is above it (its agents, its values) comes with the hub's answer, and would push it down. */}
@@ -443,7 +389,7 @@ function Whole({ m, status, onRemoving }: { m: Machine; status: DeploymentStatus
   );
 }
 
-export function MachinePage({ id }: { id: string }) {
+export function MachinePage({ id, ours }: { id: string; ours?: MachineParts }) {
   const status = useStore(app, (s) => s.status);
   const stale = useStore(app, (s) => s.stale);
   const there = useMachinesThere();
@@ -471,7 +417,7 @@ export function MachinePage({ id }: { id: string }) {
   return (
     <Page slot="machine-page" title={m ? <RemoteText text={m.name} /> : "Machine"} backHref="#/machines">
       <Loaded loading={!there} skeleton={<MachineComing />} className={PARTS}>
-        {status && m ? <Whole m={m} status={status} onRemoving={() => void (removing.current = m)} /> : null}
+        {status && m ? <Whole m={m} status={status} ours={ours} onRemoving={() => void (removing.current = m)} /> : null}
       </Loaded>
       <SlowLine active={!there || stale} className={SLOW} />
     </Page>

@@ -2,6 +2,7 @@
 import { DEFAULTS, type ChangeRecord, type Entry, type Space } from "../../../../contracts/ts/src/index.ts";
 import { FilesError, validatePath, type FilesPrincipal } from "../../../../contracts/ts/src/files-service.ts";
 import { newId } from "../../lib/ids.ts";
+import { isAgentNs, sessionsOff } from "../background.ts";
 import type { Db } from "../db.ts";
 import { CommitLog } from "./log.ts";
 import { Locks } from "./locks.ts";
@@ -64,6 +65,7 @@ export class FilesEngine {
     readonly db: Db,
     onLockChanged: (ns: string, path: string, lock: import("../../../../contracts/ts/src/index.ts").Lock | null) => void,
     sessionVersionsMax?: number,
+    private readonly sessionsOn = true,
   ) {
     this.tree = new Tree(db);
     this.log = new CommitLog(db, sessionVersionsMax);
@@ -136,7 +138,7 @@ export class FilesEngine {
     );
   }
 
-  /** Scope (auth.md §12, webdav.md §12): admin reaches no files; only devices reach agent namespaces. */
+  /** Scope (auth.md §12, webdav.md §12): admin reaches no files; only devices reach agent namespaces, and a server only with sessions of our own. */
   access(p: FilesPrincipal, ns: string, write: boolean): NsRow {
     if (p.kind === "admin") throw new FilesError("forbidden", "admin tokens do not reach files (auth.md §12)");
     // state.md §4.2: scope (step 1) comes before "namespace exists" (step 2), so a restricted app password learns
@@ -145,6 +147,7 @@ export class FilesEngine {
       if (p.spaces !== null && !p.spaces.includes(ns)) throw new FilesError("space_not_allowed", "this app password cannot access the space", { spaceId: ns });
       if (write && p.readOnly) throw new FilesError("read_only", "read-only app password");
     }
+    if (!this.sessionsOn && isAgentNs(ns) && p.kind === "device" && p.deviceKind === "machine") throw sessionsOff();
     const n = this.nsRow(ns);
     if (n === null) throw new FilesError("not_found", "no such namespace", { namespace: ns });
     if (n.kind === "agent" && p.kind !== "device") throw new FilesError("forbidden", "only devices reach agent namespaces");

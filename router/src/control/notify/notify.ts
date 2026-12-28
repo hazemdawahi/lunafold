@@ -24,6 +24,7 @@ export interface NotifyHost {
   readonly sessions: Sessions;
   readonly files: FilesEngine;
   readonly projects: Projects;
+  readonly sessionsOn: boolean;
   settings(): Settings;
   run<T>(fn: () => T): T;
   afterEntry(at: number): Promise<void>;
@@ -142,8 +143,9 @@ export class Notify {
     this.rings().set(key, r);
   }
 
-  /** A key that is open stays as it is: one ring per question. */
+  /** A key that is open stays as it is: one ring per question. Without sessions of our own no reply rings (push.md §1). */
   private open(key: string, at: number, r: Omit<Ring, "came" | "due" | "until"> & Partial<Pick<Ring, "due" | "until">>): void {
+    if (!this.host.sessionsOn && r.kind !== "job_ended" && r.kind !== "device") return;
     if (!this.rings().has(key)) this.save(key, { came: at, due: at + DEFAULTS.notifyDelayMs, until: at + DEFAULTS.pushTtlS * 1000, ...r });
   }
 

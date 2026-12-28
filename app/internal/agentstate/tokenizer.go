@@ -16,6 +16,8 @@ import (
 	"sync/atomic"
 	"unicode/utf8"
 
+	"golang.org/x/text/unicode/norm"
+
 	"github.com/hazemdawahi/lunafold/app/internal/contract"
 )
 
@@ -25,6 +27,8 @@ const (
 	tokenPrefix    = "@@LF_"
 	secretTokenPre = "@@LF_SECRET:"
 	spaceTokenPre  = "@@LF_SPACE:"
+	// fileURL: a path right after it is percent-encoded (state.md §15.2).
+	fileURL = "file://"
 	// minSecretLen keeps short values (flags, regions) from being replaced everywhere.
 	minSecretLen = 8
 	// minEnvSecretLen applies to credential-variable values that no detector recognizes.
@@ -35,6 +39,7 @@ const (
 
 type prefixEntry struct {
 	path  string
+	url   string // path as it stands after file://
 	token string
 	rank  int // tie-break among equal lengths: spaces, config dir, tmp, home
 }
@@ -92,7 +97,9 @@ func NewTokenizer(profile contract.PathProfile, secrets ...string) (*Tokenizer, 
 			}
 		}
 		for _, c := range cands {
-			t.prefixes = append(t.prefixes, prefixEntry{path: c, token: token, rank: rank})
+			for _, c := range []string{c, norm.NFC.String(c), norm.NFD.String(c)} { // a disk can have the name in the other form
+				t.prefixes = append(t.prefixes, prefixEntry{path: c, url: urlPath(c), token: token, rank: rank})
+			}
 		}
 		return nil
 	}
@@ -204,8 +211,22 @@ func CredentialEnvSecrets(env []string) []string {
 // Profile returns the profile the tokenizer was built from.
 func (t *Tokenizer) Profile() contract.PathProfile { return t.profile }
 
-// knownToken returns the length of the token at s[0:] that this device would detokenize, or 0.
-func (t *Tokenizer) knownToken(s string) (int, string) {
+// urlPath is p, which begins with a slash, as it stands in a file:// address (state.md §15.2). A PC has inAddress.
+func urlPath(p string) string {
+	var b strings.Builder
+	for i := range len(p) {
+		if c := p[i]; c <= ' ' || c > '~' || strings.IndexByte("\"#%<>?\\`{}", c) >= 0 {
+			fmt.Fprintf(&b, "%%%02X", c)
+		} else {
+			b.WriteByte(c)
+		}
+	}
+	return b.String()
+}
+
+// knownToken returns the length of the token at s[0:] that this device would detokenize, or 0. inURL: it stands right
+// after file://.
+func (t *Tokenizer) knownToken(s string, inURL bool) (int, string) {
 	if !strings.HasPrefix(s, tokenPrefix) {
 		return 0, ""
 	}
@@ -223,6 +244,9 @@ func (t *Tokenizer) knownToken(s string) (int, string) {
 		}
 	default:
 		if p, ok := t.paths[tok]; ok {
+			if inURL {
+				p = urlPath(p)
+			}
 			return len(tok), p
 		}
 	}
@@ -254,9 +278,14 @@ func (t *Tokenizer) replacePaths(s string) string {
 	for i := strings.IndexByte(s, '/'); i >= 0 && i < len(s); {
 		matched := 0
 		if i == 0 || !isPathChar(s[i-1]) {
+			inURL := strings.HasSuffix(s[:i], fileURL)
 			for _, p := range t.prefixes {
-				n := len(p.path)
-				if strings.HasPrefix(s[i:], p.path) && (i+n == len(s) || s[i+n] == '/' || !isPathChar(s[i+n])) {
+				from := p.path
+				if inURL {
+					from = p.url
+				}
+				n := len(from)
+				if strings.HasPrefix(s[i:], from) && (i+n == len(s) || s[i+n] == '/' || !isPathChar(s[i+n])) {
 					if b == nil {
 						b = &strings.Builder{}
 						b.Grow(len(s))
@@ -340,7 +369,7 @@ func (t *Tokenizer) detokenize(s, logicalPath string, paths bool) string {
 	for i >= 0 {
 		b.WriteString(s[:i])
 		s = s[i:]
-		if n, repl := t.knownToken(s); n > 0 && (paths || t.paths[s[:n]] == "") {
+		if n, repl := t.knownToken(s, strings.HasSuffix(b.String(), fileURL)); n > 0 && (paths || t.paths[s[:n]] == "") {
 			if t.win != nil && t.paths[s[:n]] != "" {
 				var used int
 				repl, used = t.win.now.Load().write(s[:n], b.String(), s[n:], style)

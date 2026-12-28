@@ -118,6 +118,18 @@ func (a *Adapter) chats(ctx context.Context) ([]chat, error) {
 	return out, nil
 }
 
+// Stay counts the sessions that were edited or forked, of those in a folder that in takes: they stay on this computer
+// (agents.md §8.5).
+func (a *Adapter) Stay(ctx context.Context, in func(cwd string) bool) (n int64, err error) {
+	all, err := a.chats(ctx)
+	for _, c := range all {
+		if c.Chain && c.Parent == "" && in(c.Cwd) {
+			n++
+		}
+	}
+	return n, err
+}
+
 // find returns the session sid of this device.
 func (a *Adapter) find(sid string) (chat, bool) { return a.look(sid, true, true) }
 

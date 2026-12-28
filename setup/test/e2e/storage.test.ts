@@ -429,7 +429,7 @@ describe("Add storage", () => {
     const lines = w.out.slice(from).filter((l) => /storage|R2/i.test(l));
     expect(lines).toEqual([
       "Cloudflare's form opens: R2 is free up to 10 GB, then Cloudflare bills it.",
-      ".. Waiting for R2 to be on. Page closed? Press Enter",
+      ".. Waiting for R2 to be on. Page\u00a0closed?\u00a0Press\u00a0Enter",
       "ok R2 is on.",
       ADDED,
     ]);

@@ -1,0 +1,60 @@
+// The start of a command on another device of the owner (contracts/jobs.md §13, contracts/schema/job-start.json).
+import type { RelPathOrRoot, Seq, SpaceId, TimestampMs } from "./index.ts";
+import type { JobId, JobNote, JobWait } from "./jobs.ts";
+
+/** The author that git uses in the folder on the computer that asks. One that breaks the rules is left out and refuses nothing. */
+export interface JobGitAuthor {
+  /** One line, 1 to 256 bytes, as `email`. */
+  name: string;
+  email: string;
+}
+
+/** `PUT /v1/devices/{deviceId}/jobs/{jobId}`, from a computer. */
+export interface JobStartRequest {
+  spaceId: SpaceId;
+  /** Where the command runs. */
+  cwd: RelPathOrRoot;
+  /** At most `runCommandMaxChars`; no control character but tab and line feed. */
+  command: string;
+  /** The commit of the space that the device needs first: `FlushResponse.applied`. */
+  seq: Seq;
+  /** The name that the caller's agent gave; absent when a person typed the command. */
+  agent?: string;
+  /** Do not wait for a yes for the project's .env values. */
+  withoutEnv?: true;
+  /** Only for a server. */
+  git?: JobGitAuthor;
+}
+
+/** Why the device refused (jobs.md §13.2). */
+export const JOB_START_WHYS = ["off_here", "same", "full", "over", "itself", "space", "folder", "command", "disk", "stopping"] as const;
+export type JobStartWhy = (typeof JOB_START_WHYS)[number];
+
+/** The answer to `job.start` and to the PUT: always the device's own word. */
+export type JobStartResult =
+  | {
+      /** It is on the device's disk, and the command follows by itself. */
+      state: "waits";
+      jobId: JobId;
+      waits: JobWait;
+      /** The start needs no other computer any more. */
+      canClose?: true;
+      notes?: JobNote[];
+      /** When the device said yes. */
+      startedAt: TimestampMs;
+    }
+  | {
+      /** The command was started. It can have ended since: the job says so. */
+      state: "runs";
+      jobId: JobId;
+      notes?: JobNote[];
+      startedAt: TimestampMs;
+    }
+  | {
+      /** This start did nothing, and nothing of it is kept. */
+      state: "refused";
+      why: JobStartWhy;
+      /** With `same` the job that is there already, and what that one waits for. */
+      jobId: JobId;
+      waits?: JobWait;
+    };

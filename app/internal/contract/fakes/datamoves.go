@@ -120,12 +120,13 @@ func (m *DataMoves) Saved() (restore func()) {
 		sets[k] = &dataRecord{set: rec.set, held: maps.Clone(rec.held)}
 	}
 	was, made, cleared, wants := maps.Clone(m.was), maps.Clone(m.made), maps.Clone(m.cleared), maps.Clone(m.wants)
+	forgot := maps.Clone(m.Hub.forgot)
 	return func() {
 		m.mu.Lock()
 		defer m.mu.Unlock()
 		m.Hub.mu.Lock()
 		defer m.Hub.mu.Unlock()
-		m.Hub.sets, m.was, m.made, m.cleared, m.wants = sets, was, made, cleared, wants
+		m.Hub.sets, m.Hub.forgot, m.was, m.made, m.cleared, m.wants = sets, forgot, was, made, cleared, wants
 		clear(m.rows)
 		clear(m.after)
 	}
@@ -203,17 +204,11 @@ func (d *DataMember) say(c contract.DataChange) contract.DataAnswer {
 	}
 	was, _ := m.Hub.Get(c.SpaceID, at)
 	holders := m.Hub.Holders(c.SpaceID, at)
-	switch {
-	case c.Op != contract.DataPut:
-	case c.Base > was.Version: // the router gave that number, and its storage went back since
-		if again := d.unknown[dataKey{c.SpaceID, at}]; again.Version == c.Base && again.ManifestID == c.ManifestID {
-			c.Base-- // so its copy keeps the number
-		}
-		m.Hub.back(dataKey{c.SpaceID, at}, c.Base)
-	case m.lost(was):
+	if c.Op == contract.DataPut && c.Base <= was.Version && m.lost(was) {
 		c.Base = was.Version // nobody can take that version first
 	}
-	set, err := m.Hub.Say(d.id, d.kind, c)
+	u := d.unknown[dataKey{c.SpaceID, at}]
+	set, err := m.Hub.say(d.id, d.kind, c, u.Version == c.Base && u.ManifestID == c.ManifestID)
 	if set.DeletedAt == nil {
 		m.made[dataMade{dataKey{set.SpaceID, set.Path}, set.Version}] = set.ManifestID
 	}
@@ -340,18 +335,6 @@ func (d *DataMember) Hold(_ context.Context, h contract.DataHold) (r contract.Da
 		d.m.Hub.ended(h.SpaceID)
 	})
 	return r, err
-}
-
-// back makes version the last one that a data set had: the router gave the number, and its storage is older than that.
-func (h *DataHub) back(k dataKey, version int64) {
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	rec := h.sets[k]
-	if rec == nil {
-		rec = &dataRecord{set: contract.DataSet{DeletedAt: new(int64)}, held: map[string]int64{}}
-		h.sets[k] = rec
-	}
-	rec.set.Version, rec.set.ManifestID = version, ""
 }
 
 // renumber gives the current version of a data set the next number: its own was given to other bytes as well.

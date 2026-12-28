@@ -93,6 +93,7 @@ func TestWarning(t *testing.T) {
 		{contract.WarnUnsafePath, map[string]any{"path": ""}, "The linked folder, or one above it, is a link. Nothing in it syncs.", true},
 		{contract.WarnUnsafePath, map[string]any{"rule": "disk_full", "count": int64(3)}, "The disk is full: 3 files wait for room.", true},
 		{contract.WarnUnsafePath, map[string]any{"path": "a", "rule": "in_use"}, "~/dev/a is not here as on your other machines: another program is using it.", true},
+		{contract.WarnUnsafePath, map[string]any{"path": "a", "rule": "big_files_closed"}, "~/dev/a is not here as on your other machines: big files do not work there now.", true},
 		{contract.WarnGitLocked, map[string]any{"path": "app/.git/index.lock"}, "Git is busy in ~/dev/app, so its changes wait.", true},
 		{contract.WarnConflictBranch, map[string]any{"conflictRef": "refs/heads/main-mac"}, "Two machines moved a git branch at once. Both are kept: main-mac.", false},
 		{contract.WarnLeaseLostEdits, map[string]any{"paths": []any{"a", "b"}}, "2 files changed here after the session had moved. Each is kept as a copy beside the original.", false},

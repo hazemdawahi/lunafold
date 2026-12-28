@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"runtime"
 	"slices"
 	"strconv"
@@ -118,6 +119,22 @@ func TestTheManifestHasTheComputersTools(t *testing.T) {
 	e.a.SetComputer(contract.ToolingManifest{Installed: []contract.InstalledLock{{Lock: "shop/uv.lock", Manager: contract.LockUv}}})
 	if m, text := read(); m.Homebrew != nil || len(m.Installed) != 1 {
 		t.Errorf("after an install and without Homebrew: %s", text)
+	}
+
+	// All that the shared example says of a computer reaches the other ones, its databases too.
+	raw, err := os.ReadFile(filepath.Join("..", "..", "..", "..", "contracts", "examples", "agents", "ToolingManifest.computer.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var all contract.ToolingManifest
+	if err := json.Unmarshal(raw, &all); err != nil || len(all.Databases) == 0 {
+		t.Fatalf("the example has %d databases: %v", len(all.Databases), err)
+	}
+	e.a.SetComputer(all)
+	m, text := read()
+	m.GeneratedAt, m.ClaudeCodeVersion, m.Node, m.NpmGlobals = all.GeneratedAt, all.ClaudeCodeVersion, all.Node, all.NpmGlobals // of this computer
+	if !reflect.DeepEqual(m, all) {
+		t.Errorf("the list has\n%s\nand the computer gave\n%s", text, raw)
 	}
 }
 

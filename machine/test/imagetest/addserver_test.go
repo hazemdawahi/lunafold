@@ -31,13 +31,13 @@ const (
 	msgAgree      = "Press Enter to go on, or type ? to see every change"
 	msgInHub      = "build-box is connected to your hub."
 	msgNothing    = "build-box is connected, and nothing is missing."
-	msgOneServer  = "Your hub has a server already, build-box, and takes one for now. Remove it on your phone to add this one."
+	msgOneServer  = "Your hub has a server already, build-box, and takes one for now. Remove it on your dashboard to add this one."
 	msgLost       = "The connection to build-box was lost. The setup goes on there. Add the server again to see how it ended."
 	msgOtherHub   = "This server belongs to another hub, router.lunafold.test."
-	msgWord       = "Now answer on your phone. It asks about this word:"
+	msgWord       = "Now answer on your dashboard. It asks about this word:"
 	msgSignInTo   = "Sign in to Claude on"
-	msgNotLetIn   = "This server was not let in. Your phone shows why."
-	msgLineOver   = "This line does not work any more. Your phone shows what is next."
+	msgNotLetIn   = "This server was not let in. Your dashboard shows why."
+	msgLineOver   = "This line does not work any more. Your dashboard shows what is next."
 	msgHere       = "Lunafold runs here and is connected to your hub."
 	askLogin      = "'s password: "
 	askPassphrase = "Enter passphrase for key"
@@ -342,11 +342,11 @@ func TestAddServer(t *testing.T) {
 
 	w.newHub(t)
 	w.step(t, "a server that belongs to another hub", func(t *testing.T) {
-		// The hub under its address does not know it any more. The runner ends once at that, and Docker starts it again:
-		// from then on it stays up and asks nothing more.
+		// The hub under its address does not know it any more. The runner ends at that, and the outer process stays up and
+		// starts nothing more, so nobody asks this hub again.
 		poll(t, "the server to hear that", 2*time.Minute, func() (bool, error) {
 			out, _ := w.console(w.server, "root", "docker exec lunafold-machine lunafold runner who; docker logs lunafold-machine 2>&1")
-			return strings.HasPrefix(out, "state=refused\n") && strings.Contains(out, "this server waits for another code"), nil
+			return strings.HasPrefix(out, "state=refused\n") && strings.Contains(out, "refused this server for good"), nil
 		})
 		before := w.running(t)
 		out, asked := w.add(t, w.newMac(t, "https://"+otherHub), 1, root)
@@ -881,7 +881,7 @@ func (w *addWorld) enroll(t *testing.T, code string) enrollAnswer {
 	return a
 }
 
-// pasteLine pastes a line on the server's own console.
+// pasteLine pastes a line on the server's own console, whose environment has the switch that opens the sign-ins at the end.
 func (w *addWorld) pasteLine(t *testing.T, box, line string) *terminal {
 	t.Helper()
 	cmd := exec.Command("docker", "exec", "-it", "-u", "root", "-w", "/root", "-e", "HOME=/root", "-e", "HISTFILE=", "-e", "LUNAFOLD_SESSIONS=on", box, "bash", "-l")

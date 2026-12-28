@@ -255,6 +255,38 @@ func TestWatch(t *testing.T) {
 	}
 }
 
+// How far a job is stands in the list, and a watch says so once for each whole percent, not for each line.
+func TestCount(t *testing.T) {
+	s := New(filepath.Join(t.TempDir(), "jobs"), Options{})
+	j := storetest.Start(t, s.jobs, command("API=1 python3 train.py --lr 3"))
+	steps := func(from, to int) {
+		for i := from; i <= to; i++ {
+			j.Print(fmt.Sprintf("step %d/10000 loss 0.5\n", i))
+		}
+	}
+	steps(1, 200)
+	if got := job(t, s, j.ID); got.Name != "python3 train.py" || got.Done != 200 || got.Total != 10000 || got.Tests {
+		t.Fatalf("%q, %d of %d, tests %v", got.Name, got.Done, got.Total, got.Tests)
+	}
+	changes := make(chan bool, 100)
+	go func() { _ = s.Watch(t.Context(), func() { changes <- true }) }()
+	<-changes // what is there when it begins
+	steps(201, 299)
+	select {
+	case <-changes:
+		t.Error("half a percent is no news")
+	case <-time.After(3 * contract.JobScanMs * time.Millisecond):
+	}
+	steps(300, 300)
+	<-changes
+	if err := s.Stop(t.Context(), []string{j.ID}, contract.JobStopperOwner, time.Second); err != nil {
+		t.Fatal(err)
+	}
+	if got := job(t, s, j.ID); got.Done != 300 || got.State != contract.JobStopped {
+		t.Errorf("behind the end: %+v", got)
+	}
+}
+
 // Watch looks once a second, for months: a job that is over is opened again only when something new is in its folder.
 func TestOldJobsAreNotOpenedAgain(t *testing.T) {
 	s := New(t.TempDir(), Options{})
@@ -287,6 +319,45 @@ func TestOldJobsAreNotOpenedAgain(t *testing.T) {
 	}
 	if got := list(t, s); len(got) != many-1 {
 		t.Errorf("a folder with a new file was not opened again: %d jobs", len(got))
+	}
+}
+
+// The counts of an output are noted when the job is over and all of it was read, and once by each program: the command of a job
+// whose keeper is gone can go on for days, and then they are old at each look.
+func TestWhenCountsAreWritten(t *testing.T) {
+	s := New(filepath.Join(t.TempDir(), "jobs"), Options{})
+	j := storetest.Start(t, s.jobs, command("python3 train.py"))
+	folder := filepath.Join(s.jobs, j.ID)
+	counts := func() string { b, _ := os.ReadFile(filepath.Join(folder, "counts.json")); return string(b) }
+	text := strings.Repeat("a line of a log\n", 1000)
+	j.Print(text)
+	if job(t, s, j.ID); counts() != "" {
+		t.Errorf("the job runs: %s", counts())
+	}
+	j.Lose()
+	hurry, over := context.WithCancel(t.Context())
+	over()
+	if _, err := New(s.jobs, Options{}).List(hurry); err == nil || counts() != "" {
+		t.Errorf("nobody has read all of it: %v %s", err, counts())
+	}
+	first := job(t, s, j.ID)
+	was := counts()
+	if first.State != contract.JobLost || first.Lines != 1000 || !strings.Contains(was, `"lines":1000,`) {
+		t.Fatalf("%+v, counts %q", first, was)
+	}
+	out, err := os.OpenFile(filepath.Join(folder, "out.log"), os.O_WRONLY|os.O_APPEND, 0)
+	if err == nil {
+		_, err = out.WriteString(text)
+		err = errors.Join(err, out.Close(), os.Chtimes(folder, time.Now(), time.Now()))
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	if next := job(t, s, j.ID); next.Lines != 2000 || counts() != was {
+		t.Errorf("%d lines, counts %s", next.Lines, counts())
+	}
+	if next := job(t, New(s.jobs, Options{}), j.ID); next.Lines != 2000 || !strings.Contains(counts(), `"lines":2000,`) {
+		t.Errorf("another program says %d lines, counts %s", next.Lines, counts())
 	}
 }
 

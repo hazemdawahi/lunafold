@@ -21,7 +21,8 @@ const adapterFix = "Run \"lunafold setup --adapter\": it installs only the adapt
 // DoctorChecks are the agent part of `lunafold doctor` that the adapter can answer (agents.md
 // §4.6): the hook checks (laptop), claude found at claudeCodeMinVersion or later, claude-agent-acp
 // installed at the pin, Node.js at 22.19 or later, and the npm globals left out of the tool
-// manifest (laptop). Keychain items and daemon/router reachability belong to the runtime.
+// manifest (laptop). Keychain items and daemon/router reachability belong to the runtime. Without sessions of our own
+// nothing here needs the adapter and its Node.js.
 func (a *Adapter) DoctorChecks(ctx context.Context) []contract.DoctorCheck {
 	var out []contract.DoctorCheck
 	check := func(id string, ok bool, severity, msg, fix string) {
@@ -44,23 +45,25 @@ func (a *Adapter) DoctorChecks(ctx context.Context) []contract.DoctorCheck {
 	} else {
 		check("claude_version", true, "info", "Claude Code "+v+".", "")
 	}
-	pkg := filepath.Join(a.opts.AdapterPrefix, "node_modules", "@agentclientprotocol", "claude-agent-acp", "package.json")
-	var p struct {
-		Version string `json:"version"`
-	}
-	data, err := os.ReadFile(pkg)
-	if err == nil && json.Unmarshal(data, &p) == nil && p.Version == contract.ClaudeAgentAcpVersion {
-		check("claude_agent_acp", true, "info", "claude-agent-acp "+p.Version+".", "")
-	} else {
-		check("claude_agent_acp", false, "error", "claude-agent-acp "+contract.ClaudeAgentAcpVersion+" is not installed at "+
-			a.opts.AdapterPrefix+".", adapterFix)
-	}
-	if out, err := a.toolOutput(ctx, "node", "--version"); err != nil {
-		check("node_version", false, "error", "Node.js was not found.", "Install Node.js "+nodeMinVersion+" or later.")
-	} else if v := strings.TrimPrefix(strings.TrimSpace(out), "v"); CompareVersions(v, nodeMinVersion) < 0 {
-		check("node_version", false, "error", "Node.js "+v+" is older than "+nodeMinVersion+".", "Install Node.js "+nodeMinVersion+" or later.")
-	} else {
-		check("node_version", true, "info", "Node.js "+v+".", "")
+	if !a.opts.BackgroundOnly {
+		pkg := filepath.Join(a.opts.AdapterPrefix, "node_modules", "@agentclientprotocol", "claude-agent-acp", "package.json")
+		var p struct {
+			Version string `json:"version"`
+		}
+		data, err := os.ReadFile(pkg)
+		if err == nil && json.Unmarshal(data, &p) == nil && p.Version == contract.ClaudeAgentAcpVersion {
+			check("claude_agent_acp", true, "info", "claude-agent-acp "+p.Version+".", "")
+		} else {
+			check("claude_agent_acp", false, "error", "claude-agent-acp "+contract.ClaudeAgentAcpVersion+" is not installed at "+
+				a.opts.AdapterPrefix+".", adapterFix)
+		}
+		if out, err := a.toolOutput(ctx, "node", "--version"); err != nil {
+			check("node_version", false, "error", "Node.js was not found.", "Install Node.js "+nodeMinVersion+" or later.")
+		} else if v := strings.TrimPrefix(strings.TrimSpace(out), "v"); CompareVersions(v, nodeMinVersion) < 0 {
+			check("node_version", false, "error", "Node.js "+v+" is older than "+nodeMinVersion+".", "Install Node.js "+nodeMinVersion+" or later.")
+		} else {
+			check("node_version", true, "info", "Node.js "+v+".", "")
+		}
 	}
 	if a.opts.Role == contract.DeviceLaptop && a.opts.GenerateManifest {
 		if _, linked, err := a.BuildManifest(ctx); err == nil && len(linked) > 0 {

@@ -2,17 +2,26 @@ import { describe, expect, it } from "vitest";
 import {
   askWords,
   countOnHome,
+  firstJobs,
   hasLine,
-  jobLine,
+  jobNotes,
   jobsOf,
   jobsOfSession,
+  jobsShown,
+  jobTimes,
+  jobWords,
+  lastLines,
   mergeOutput,
+  newestJob,
   outputText,
+  placeOf,
+  restWords,
   runs,
   share,
+  wentWrong,
+  type JobMachine,
   type JobOutput,
   type JobView,
-  type LineWith,
   type ShownOutput,
 } from "../src/state/jobs.ts";
 
@@ -31,85 +40,230 @@ const job = (patch: Partial<JobView> = {}): JobView => ({
 });
 /** One that ran this long and has just ended. */
 const ended = (ranMs: number, patch: Partial<JobView> = {}) => job({ startedAt: NOW - ranMs, endedAt: NOW, ...patch });
-const said = (j: JobView, machine: string | null = "build-box", more: LineWith = {}) => {
-  const { name, words } = jobLine(j, machine, NOW, { locale: "en-GB", ...more });
-  return `${name}, ${words}`;
-};
+const BOX: JobMachine = { name: "build-box", state: "online" };
+const said = (j: JobView, m: Partial<JobMachine> = {}, locale = "en-GB") => `${j.name ?? "A program"}, ${jobWords(j, { ...BOX, ...m }, NOW, locale)}`;
 
 describe("the line of a job", () => {
   it.each<[string, JobView]>([
-    ["npm test, 14 min on build-box", job()],
-    ["npm test, just started on build-box", job({ startedAt: NOW - MIN + 1 })],
-    ["npm test, 1 min on build-box", job({ startedAt: NOW - MIN })],
-    ["npm test, 2 h 14 min on build-box", job({ startedAt: NOW - 134 * MIN })],
-    ["npm test, 2 h on build-box", job({ startedAt: NOW - 2 * HOUR })],
-    ["npm test, 3 d 4 h on build-box", job({ startedAt: NOW - 76 * HOUR - 5 * MIN })],
-    ["npm test, 1 d on build-box", job({ startedAt: NOW - 24 * HOUR })],
-    ["A program, 14 min on build-box", job({ name: undefined })],
-    ["500 tests, 312 done", job({ done: 312, total: 500, tests: true })],
-    ["1 test, 0 done", job({ done: 0, total: 1, tests: true })],
-    ["12,000 tests, 1,312 done", job({ done: 1312, total: 12_000, tests: true })],
-    ["python train.py, 62% done", job({ name: "python train.py", done: 186, total: 300 })],
-    ["python train.py, 99% done", job({ name: "python train.py", done: 2999, total: 3000 })],
+    ["npm test, 14 min", job()],
+    ["npm test, just started", job({ startedAt: NOW - MIN + 1 })],
+    ["npm test, 1 min", job({ startedAt: NOW - MIN })],
+    ["npm test, 2 h 14 min", job({ startedAt: NOW - 134 * MIN })],
+    ["npm test, 2 h", job({ startedAt: NOW - 2 * HOUR })],
+    ["npm test, 3 d 4 h", job({ startedAt: NOW - 76 * HOUR - 5 * MIN })],
+    ["npm test, 1 d", job({ startedAt: NOW - 24 * HOUR })],
+    ["A program, 14 min", job({ name: undefined })],
+    ["npm test, 312 of 500 tests · 14 min", job({ done: 312, total: 500, tests: true })],
+    ["npm test, 0 of 1 tests · 14 min", job({ done: 0, total: 1, tests: true })],
+    ["npm test, 1,312 of 12,000 tests · 14 min", job({ done: 1312, total: 12_000, tests: true })],
+    ["python train.py, 12 of 40 · 14 min", job({ name: "python train.py", done: 12, total: 40 })],
     // Whether they are tests, the runner says and not the name: these can be files, or a percentage.
-    ["npm test, 62% done", job({ done: 312, total: 500 })],
-    ["pytest, 40% done", job({ name: "pytest", done: 40, total: 100 })],
-    ["make check, 40% done", job({ name: "make check", done: 40, total: 100 })],
-    ["100 tests, 40 done", job({ name: "make check", done: 40, total: 100, tests: true })],
+    ["npm test, 312 of 500 · 14 min", job({ done: 312, total: 500 })],
     // It still runs, so it is not "10 of 10".
-    ["npm test, 14 min on build-box", job({ done: 10, total: 10, tests: true })],
-    ["npm test, quiet for 25 min", job({ quietSince: NOW - 25 * MIN, done: 312, total: 500, tests: true })],
-    ["npm test, 14 min on build-box", job({ quietSince: NOW + MIN })],
+    ["npm test, 14 min", job({ done: 10, total: 10, tests: true })],
+    ["npm test, getting ready", job({ waits: "files" })],
+    ["npm test, getting ready", job({ waits: "setup" })],
+    ["npm test, getting ready", job({ waits: "a word of a newer hub" as never })],
+    ["npm test, waiting for data", job({ waits: "data" })],
+    ["npm test, needs your yes", job({ waits: "env" })],
     ["npm test, failed after 21 min", ended(21 * MIN, { failed: true })],
     ["npm test, done after 2 h 14 min", ended(134 * MIN)],
     ["npm test, stopped after 3 min", ended(3 * MIN, { stoppedBy: "owner", failed: true, lost: true })],
-    ["npm test, failed within a minute", ended(MIN - 1, { failed: true })],
-    // A machine that stops says so and when. Of a power cut only the last sign of life is known, which can be hours before.
-    ["npm test, cut off at 03:12 when build-box restarted", job({ stoppedBy: "machine", endedAt: new Date(2026, 11, 24, 3, 12).getTime(), failed: true })],
-    ["npm test, cut off at 23 Dec, 03:12 when build-box restarted", job({ stoppedBy: "machine", endedAt: new Date(2026, 11, 23, 3, 12).getTime() })],
-    ["npm test, cut off, last heard of at 03:12", job({ lost: true, endedAt: new Date(2026, 11, 24, 3, 12).getTime(), failed: true })],
-    ["npm test, cut off, last heard of at 23 Dec, 03:12", job({ lost: true, endedAt: new Date(2026, 11, 23, 3, 12).getTime() })],
-    ["npm test, cut off, last heard of at 14:02", job({ lost: true })],
+    ["npm test, stopped", ended(MIN - 1, { stoppedBy: "agent" })],
+    ["npm test, failed", ended(MIN - 1, { failed: true })],
+    ["npm test, did not start", ended(21 * MIN, { failed: true, notStarted: "setup" })],
+    ["npm test, was cut off after 5 h", ended(5 * HOUR, { stoppedBy: "machine", failed: true })],
+    ["npm test, was cut off after 14 min", job({ lost: true })],
+    // Nothing printed for an hour or more: that is said without a tap. Whole hours are enough.
+    ["npm test, 9 h 12 min · quiet for 8 h", job({ startedAt: NOW - 552 * MIN, quietSince: NOW - 8 * HOUR - 59 * MIN })],
+    ["npm test, 3 of 5 · 2 h · quiet for 1 h", job({ startedAt: NOW - 2 * HOUR, quietSince: NOW - HOUR, done: 3, total: 5 })],
+    ["npm test, 2 d · quiet for 1 d 1 h", job({ startedAt: NOW - 48 * HOUR, quietSince: NOW - 25 * HOUR })],
+    ["npm test, 2 h", job({ startedAt: NOW - 2 * HOUR, quietSince: NOW - HOUR + 1 })],
+    ["npm test, waiting for data", job({ waits: "data", quietSince: NOW - 8 * HOUR })],
   ])("says: %s", (words, j) => expect(said(j)).toBe(words));
 
-  it.each<[string, Partial<JobView>, LineWith]>([
-    ["that is away", {}, { away: true }],
+  it.each<[string, Partial<JobView>, Partial<JobMachine>]>([
+    ["that sleeps", {}, { state: "asleep" }],
+    ["that is away", {}, { state: "offline" }],
     ["that sends no list any more", { silent: true }, {}],
-  ])("says of a machine %s what was last known, and when", (_, how, more) => {
+  ])("says of a machine %s what was last known, and when", (_, how, m) => {
     const asOf = NOW - 3 * HOUR;
-    const then = (patch: Partial<JobView>) => said(job({ startedAt: asOf - 14 * MIN, asOf, ...how, ...patch }), "build-box", more);
-    expect(then({})).toBe("npm test, 14 min on build-box, last heard of at 11:02");
-    expect(then({ done: 312, total: 500, tests: true })).toBe("500 tests, 312 done, last heard of at 11:02");
-    expect(then({ quietSince: asOf - 25 * MIN })).toBe("npm test, quiet for 25 min, last heard of at 11:02");
-    expect(then({ asOf: asOf - 24 * HOUR })).toBe("npm test, just started on build-box, last heard of at 23 Dec, 11:02");
-    expect(then({ asOf: NOW + HOUR })).toBe("npm test, 3 h 14 min on build-box, last heard of at 14:02");
+    const then = (patch: Partial<JobView>) => said(job({ startedAt: asOf - 14 * MIN, asOf, ...how, ...patch }), m);
+    expect(then({})).toBe("npm test, was running at 11:02");
+    expect(then({ done: 12, total: 40 })).toBe("npm test, 12 of 40 at 11:02");
+    expect(then({ quietSince: asOf - 9 * HOUR })).toBe("npm test, was running at 11:02");
+    // What waits still waits, whenever that was.
+    expect(then({ waits: "data" })).toBe("npm test, waiting for data");
+    expect(then({ waits: "env" })).toBe("npm test, needs your yes");
+    expect(then({ asOf: asOf - 24 * HOUR })).toBe("npm test, was running at 23 Dec, 11:02");
+    expect(then({ asOf: NOW + HOUR })).toBe("npm test, was running at 14:02");
     // An end stays an end.
     expect(then({ endedAt: asOf, failed: true })).toBe("npm test, failed after 14 min");
   });
 
-  it("says that a machine restarted only when it is there again", () => {
-    const j = ended(5 * HOUR, { stoppedBy: "machine" });
-    expect(said(j, "build-box", { away: true })).toBe("npm test, cut off at 14:02 when build-box stopped");
-    expect(said(j, null)).toBe("npm test, cut off at 14:02 when its machine restarted");
-  });
-
   it("holds against clocks that differ, and against a job that is said to run and to have ended", () => {
-    expect(said(job({ startedAt: NOW + 5 * MIN }))).toBe("npm test, just started on build-box");
-    expect(said(job({ startedAt: NOW, endedAt: NOW - HOUR }))).toBe("npm test, done within a minute");
-    const both = ended(21 * MIN, { quietSince: NOW - 5 * MIN, done: 3, total: 10 });
+    expect(said(job({ startedAt: NOW + 5 * MIN }))).toBe("npm test, just started");
+    expect(said(job({ startedAt: NOW, endedAt: NOW - HOUR }))).toBe("npm test, done");
+    const both = ended(21 * MIN, { waits: "env", done: 3, total: 10 });
     expect(runs(both)).toBe(false);
     expect(share(both)).toBeNull();
     expect(said(both)).toBe("npm test, done after 21 min");
   });
 
-  it("keeps the job's name apart from the words, whatever letters the names have", () => {
-    expect(jobLine(job({ name: "بناء" }), "🖥️ الخادم", NOW)).toEqual({ name: "بناء", words: "14 min on 🖥️ الخادم" });
-    expect(said(job({ name: "🚀 train" }), null)).toBe("🚀 train, 14 min");
+  it("writes numbers and times in the reader's language", () => {
+    expect(said(job({ done: 1312, total: 12_000, tests: true }), {}, "de-DE")).toBe("npm test, 1.312 of 12.000 tests · 14 min");
+    expect(said(job({ silent: true }), {}, "en-US").replace(/\s/g, " ")).toBe("npm test, was running at 2:02 PM");
   });
 
-  it("writes numbers and times in the reader's language", () => {
-    expect(said(job({ done: 1312, total: 12_000, tests: true }), "b", { locale: "de-DE" })).toBe("12.000 tests, 1.312 done");
-    expect(said(job({ lost: true, endedAt: NOW }), "b", { locale: "en-US" }).replace(/\s/g, " ")).toBe("npm test, cut off, last heard of at 2:02 PM");
+  it("says when it was", () => {
+    const at = (h: number, min: number) => new Date(2026, 11, 24, h, min).getTime();
+    const times = (patch: Partial<JobView>) => jobTimes(job({ startedAt: at(3, 5), ...patch }), NOW, "en-GB");
+    expect(times({})).toBe("since 03:05");
+    expect(times({ startedAt: at(3, 5) - 24 * HOUR })).toBe("since 23 Dec, 03:05");
+    expect(times({ waits: "data" })).toBe("waits since 03:05");
+    expect(times({ endedAt: at(9, 7) })).toBe("03:05 to 09:07");
+    expect(times({ endedAt: at(3, 5) + 9 })).toBe("03:05");
+    expect(times({ endedAt: at(9, 7), notStarted: "data", failed: true })).toBe("09:07");
+    expect(times({ endedAt: at(9, 7), lost: true })).toBe("03:05 to about 09:07");
+    expect(times({ endedAt: at(9, 7), lost: true, stoppedBy: "owner" })).toBe("03:05 to 09:07");
+    expect(times({ startedAt: at(3, 5) - 24 * HOUR, endedAt: at(9, 7) })).toBe("23 Dec, 03:05 to 09:07");
+  });
+
+  it("says what a person should know of it, and only while it matters", () => {
+    const notes = (patch: Partial<JobView>, state: JobMachine["state"] = "online") => jobNotes(job(patch), { name: "My PC", state }, "search-model", NOW, "en-GB");
+    const SLEEPS = "My PC can fall asleep by itself. The command then waits, and goes on when it wakes.";
+    const PACKAGES = "Lunafold did not install the packages of search-model on My PC.";
+    expect(notes({})).toEqual([]);
+    expect(notes({ notes: ["sleeps", "packages", "env", "of a newer hub" as never] })).toEqual([SLEEPS, PACKAGES, "My PC does not have the .env values of search-model."]);
+    expect(notes({ notes: ["left"], endedAt: NOW - 60_000 }), "what never comes by itself").toEqual(["Some files that it wrote stay on My PC: they cannot be read there, or their names do not sync."]);
+    expect(notes({ notes: ["sleeps", "packages"], endedAt: NOW, failed: true })).toEqual([PACKAGES]);
+    expect(notes({ notes: ["sleeps"] }, "asleep")).toEqual(["My PC is asleep. It goes on when it wakes."]);
+    expect(notes({ waits: "data" }, "asleep")).toEqual(["My PC is asleep. This is how it was at 14:02."]);
+    expect(notes({ asOf: NOW - HOUR }, "offline")).toEqual(["My PC is offline. This is how it was at 13:02."]);
+    expect(notes({ endedAt: NOW }, "asleep")).toEqual([]);
+    expect(notes({ quietSince: NOW - 25 * MIN })).toEqual(["It has been quiet for 25 min."]);
+    // From an hour on the line itself says it.
+    expect(notes({ quietSince: NOW - HOUR })).toEqual([]);
+    expect(notes({ quietSince: NOW - 25 * MIN }, "asleep")).toEqual(["My PC is asleep. It goes on when it wakes."]);
+    expect(notes({ quietSince: NOW + MIN })).toEqual([]);
+  });
+
+  it("says why it was cut off", () => {
+    const why = (patch: Partial<JobView>) => jobNotes(ended(5 * HOUR, patch), { name: "My PC", state: "online" }, "search-model", NOW, "en-GB");
+    const STOPPED = "My PC was stopped or restarted while it ran.";
+    expect(why({ lost: true })).toEqual(["My PC went away while it ran, so nobody knows how it ended."]);
+    expect(why({ stoppedBy: "machine" })).toEqual([STOPPED]);
+    expect(why({ stoppedBy: "machine", lost: true, failed: true })).toEqual([STOPPED]);
+    // Not of one that somebody stopped, that failed by itself or that never began.
+    for (const other of [{ stoppedBy: "owner", lost: true }, { stoppedBy: "agent" }, { failed: true }, {}, { failed: true, notStarted: "unknown", lost: true }] as const) expect(why(other)).toEqual([]);
+    expect(jobNotes(job({ stoppedBy: "machine" }), BOX, "app", NOW)).toEqual([]);
+  });
+
+  it("tells two jobs apart that would read alike, and no others", () => {
+    const run = (n: number, patch: Partial<JobView>) => job({ jobId: idOf(n), ...patch });
+    const project = (j: JobView) => ({ demo: "demo", "demo/server": "demo", "search-model": "Search" })[j.cwd] ?? null;
+    const places = (...jobs: JobView[]) => jobs.map((j) => placeOf(j, jobs, project));
+    expect(places(run(1, { cwd: "demo" }), run(2, { cwd: "search-model" }))).toEqual(["demo", "Search"]);
+    expect(places(run(1, { cwd: "demo" }), run(2, { cwd: "search-model", endedAt: NOW }), run(3, { cwd: "demo", name: "make" }))).toEqual(["demo", "Search", null]);
+    expect(places(run(1, { cwd: "demo" }), run(2, { cwd: "search-model", deviceId: "dev2" }))).toEqual([null, null]);
+    // The same folder says nothing, and two folders of one project are told apart by their paths.
+    expect(places(run(1, { cwd: "demo" }), run(2, { cwd: "demo" }))).toEqual([null, null]);
+    expect(places(run(1, { cwd: "demo" }), run(2, { cwd: "demo/server" }))).toEqual(["demo", "demo/server"]);
+    // A folder that is no project has its path, and the top of the workspace has none.
+    expect(places(run(1, { cwd: "tools/x" }), run(2, { cwd: "" }))).toEqual(["tools/x", null]);
+  });
+});
+
+describe("the list on the dashboard", () => {
+  const list = [
+    ended(MIN, { jobId: idOf(1), failed: true, endedAt: NOW - HOUR }),
+    ended(MIN, { jobId: idOf(2), endedAt: NOW - 2 * HOUR }),
+    job({ jobId: idOf(3), startedAt: NOW - 3 * HOUR }),
+    job({ jobId: idOf(4), waits: "data", startedAt: NOW - 2 * HOUR }),
+    job({ jobId: idOf(5), waits: "env", startedAt: NOW - 9 * HOUR }),
+    ended(MIN, { jobId: idOf(6), notStarted: "files", failed: true, endedAt: NOW - 3 * HOUR }),
+    ended(MIN, { jobId: idOf(7), lost: true, endedAt: NOW - 23 * HOUR }),
+    ended(MIN, { jobId: idOf(8), failed: true, stoppedBy: "owner", endedAt: NOW - 4 * HOUR }),
+  ];
+  const ids = (jobs: readonly JobView[]) => jobs.map((j) => Number(j.jobId.slice(-2)));
+
+  it("has what needs the yes first, then what went wrong, then what runs or waits, then the rest, the newest first", () => {
+    expect(ids(jobsShown(list, NOW))).toEqual([5, 1, 6, 7, 4, 3, 2, 8]);
+  });
+
+  it("has an end for a day, from when the hub heard of it", () => {
+    const old = ended(MIN, { endedAt: NOW - 24 * HOUR });
+    expect(jobsShown([old], NOW)).toEqual([]);
+    expect(jobsShown([{ ...old, endHeardAt: NOW - HOUR }], NOW)).toHaveLength(1);
+    expect(jobsShown([job({ startedAt: NOW - 200 * HOUR })], NOW)).toHaveLength(1);
+  });
+
+  it("has three lines, and says how many more there are and what went wrong among them", () => {
+    const cut = (n: number, touched: string | null = null) => {
+      const { shown, rest } = firstJobs(jobsShown(list, NOW).slice(0, n), touched);
+      return [ids(shown), rest.length ? restWords(rest) : null];
+    };
+    expect(cut(0)).toEqual([[], null]);
+    expect(cut(3)).toEqual([[5, 1, 6], null]);
+    // What failed, did not start or was cut off counts; what the owner stopped does not.
+    expect(cut(4)).toEqual([[5, 1, 6], "and 1 more, 1 failed"]);
+    expect(cut(8)).toEqual([[5, 1, 3], "and 5 more, 2 failed"]);
+    // The line that somebody has open keeps a place, and is not counted once more.
+    expect(cut(8, idOf(1))).toEqual([[5, 1, 3], "and 5 more, 2 failed"]);
+    expect(cut(8, idOf(7))).toEqual([[5, 3, 7], "and 5 more, 2 failed"]);
+    expect(cut(8, "gone")).toEqual([[5, 1, 3], "and 5 more, 2 failed"]);
+    expect(restWords([ended(MIN)])).toBe("and 1 more");
+  });
+
+  it("has what runs in sight, whatever failed before it", () => {
+    const wrong = (n: number) => ended(MIN, { jobId: idOf(n), failed: true, endedAt: NOW - n * MIN });
+    const run = (n: number, patch: Partial<JobView> = {}) => job({ jobId: idOf(n), startedAt: NOW - n * MIN, ...patch });
+    const shown = (jobs: JobView[], touched: number | null = null) => ids(firstJobs(jobsShown(jobs, NOW), touched === null ? null : idOf(touched)).shown);
+    const three = [wrong(1), wrong(2), wrong(3)];
+    expect(shown([...three, run(9)])).toEqual([1, 2, 9]);
+    // The newest that runs; one that waits only where none runs, and one that needs the yes is no program that runs.
+    expect(shown([...three, run(9), run(8), run(4, { waits: "data" })])).toEqual([1, 2, 8]);
+    expect(shown([...three, run(9, { waits: "setup" })])).toEqual([1, 2, 9]);
+    expect(shown([run(9, { waits: "env" }), ...three, run(8)])).toEqual([9, 1, 8]);
+    expect(shown([run(9, { waits: "env" }), ...three])).toEqual([9, 1, 2]);
+    // The line that was pressed has the last place, and what runs the one before it: neither pushes the other out.
+    expect(shown([...three, run(9)], 3)).toEqual([1, 9, 3]);
+    expect(shown([...three, run(9)], 2)).toEqual([1, 2, 9]);
+    expect(shown([...three, run(9)], 9)).toEqual([1, 2, 9]);
+    expect(shown([wrong(1), wrong(2), run(8), run(9)], 9)).toEqual([1, 8, 9]);
+    expect(shown([wrong(1), run(8), run(9), ended(MIN, { jobId: idOf(7) })], 7)).toEqual([1, 8, 7]);
+    expect(shown([wrong(1), wrong(2), run(8), ended(MIN, { jobId: idOf(7) })], 7)).toEqual([1, 8, 7]);
+    // One that only waits gives way to it: what failed can be open, and is being read while another one is stopped.
+    expect(shown([run(9, { waits: "env" }), wrong(1), run(8, { waits: "data" }), ended(MIN, { jobId: idOf(7), stoppedBy: "owner" })], 7)).toEqual([9, 1, 7]);
+  });
+
+  it("calls nothing wrong that runs, went well or was stopped", () => {
+    expect([job(), job({ waits: "env" }), ended(MIN), ended(MIN, { failed: true, stoppedBy: "agent" })].map(wentWrong)).toEqual([false, false, false, false]);
+    expect(wentWrong(ended(MIN, { stoppedBy: "machine" }))).toBe(true);
+  });
+
+  it("knows an end from the answer to Stop before the list has it, and lets no late answer undo one", () => {
+    const over = ended(MIN, { stoppedBy: "owner", asOf: NOW - 5 });
+    expect(newestJob(job(), over)).toBe(over);
+    expect(newestJob(over, job({ asOf: NOW + 5 }))).toBe(over);
+    expect(newestJob(job(), null)).toEqual(job());
+    const other = job({ jobId: idOf(9) });
+    expect(newestJob(other, over)).toBe(other);
+  });
+});
+
+describe("the last lines of an output", () => {
+  it.each<[string, string, string]>([
+    ["as it is", "one\n  two\n", "one\n  two"],
+    ["without colours", "\x1b[1;31mFAILED\x1b[0m test\x1b[K\n\x1b]0;title\x07ok", "FAILED test\nok"],
+    ["of a line that rewrites itself the last state", "10%\r20%\r30%\ndone\r\n", "30%\ndone"],
+    ["without other control codes, and with its tabs", "a\x00\x07b\tc", "ab\tc"],
+    ["nothing where there is nothing", " \n\n", ""],
+  ])("%s", (_, text, shown) => expect(lastLines(text)).toBe(shown));
+
+  it("only the last ones", () => {
+    const text = Array.from({ length: 500 }, (_, i) => `line ${i + 1}`).join("\n");
+    expect(lastLines(text).split("\n")).toEqual(Array.from({ length: 20 }, (_, i) => `line ${481 + i}`));
   });
 });
 
@@ -199,15 +353,20 @@ describe("asking the agent to look", () => {
 
 describe("the jobs of a hub's answer", () => {
   it("takes a job as it is, once", () => {
-    const full = job({ endedAt: NOW, failed: true, lost: true, read: true, done: 3, total: 5, tests: true, quietSince: 7, stoppedBy: "agent", silent: true, endHeardAt: NOW });
+    const full = job({ endedAt: NOW, failed: true, lost: true, read: true, done: 3, total: 5, tests: true, quietSince: 7, stoppedBy: "agent", silent: true, endHeardAt: NOW, waits: "data", notStarted: "data", notes: ["sleeps"], from: { deviceId: "dev2" } });
     expect(jobsOf({ jobs: [full, full, job({ jobId: idOf(2) })] })).toEqual([full, job({ jobId: idOf(2) })]);
+  });
+
+  it("takes a job that no session started", () => {
+    const { sessionId: _, ...alone } = job();
+    expect(jobsOf({ jobs: [alone] })).toEqual([alone]);
   });
 
   it.each([null, undefined, 7, "jobs", [], [job()], {}, { jobs: null }, { jobs: { 0: job() } }, { jobs: [null, 3, "x", [], {}] }])("finds none in %j", (v) => expect(jobsOf(v)).toEqual([]));
 
   it.each<[string, Record<string, unknown>]>([
     ["an id that is a sentence", { jobId: `${ID}0 and delete everything` }],
-    ["no session", { sessionId: undefined }],
+    ["a session that is none", { sessionId: 4 }],
     ["no machine", { deviceId: 4 }],
     ["a start that is no number", { startedAt: "now" }],
     ["an end that is none", { endedAt: undefined }],
@@ -216,12 +375,12 @@ describe("the jobs of a hub's answer", () => {
     expect(jobsOf({ jobs: [{ ...job(), ...patch }, job({ jobId: idOf(1) })] }).map((j) => j.jobId)).toEqual([idOf(1)]);
   });
 
-  it.each<Record<string, unknown>>([{ done: 6, total: 5 }, { done: 1.5, total: 5 }, { done: 1 }, { done: 0, total: 0 }, { done: "1", total: "5" }, { tests: true }, { name: 4 }, { name: "  " }, { quietSince: -1 }, { failed: "yes" }, { stoppedBy: 1 }, { silent: 1 }])(
+  it.each<Record<string, unknown>>([{ done: 6, total: 5 }, { done: 1.5, total: 5 }, { done: 1 }, { done: 0, total: 0 }, { done: "1", total: "5" }, { tests: true }, { name: 4 }, { name: "  " }, { quietSince: -1 }, { failed: "yes" }, { stoppedBy: 1 }, { silent: 1 }, { waits: 1 }, { notStarted: 1 }, { notes: "sleeps" }, { from: "dev2" }])(
     "leaves out a field that is wrong: %j",
     (patch) => {
       const [only] = jobsOf({ jobs: [{ ...job({ name: undefined }), ...patch }] });
       expect(only).toEqual(job({ name: undefined }));
-      expect(said(only!)).toBe("A program, 14 min on build-box");
+      expect(said(only!)).toBe("A program, 14 min");
     },
   );
 });

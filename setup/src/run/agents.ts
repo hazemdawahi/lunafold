@@ -1,6 +1,6 @@
 // What setup says of the agents on this computer, and an agent's own sign-in. Lunafold signs nobody in: it starts the
-// agent's own program in this terminal, unchanged, and reads nothing of it.
-import type { Ctx } from "../context.ts";
+// agent's own program in this terminal, unchanged, and reads nothing of it. Only sessions of our own need it (D-1090).
+import { type Ctx, sessionsOn } from "../context.ts";
 import { AGENT_PROFILES, type FirstLook, type LookAgent } from "../contract.ts";
 import type { Io, SystemInfo } from "../io/types.ts";
 import { hasWsl } from "../io/windows.ts";
@@ -53,6 +53,7 @@ export const signedOutOf = (look: FirstLook | null): LookAgent | null => {
  * an answer of the first look nothing is known, and nothing is said.
  */
 export function agentLines(look: FirstLook | null, { out, sys }: Pick<Io, "out" | "sys">): LookAgent | null {
+  if (!sessionsOn({ io: { sys } })) return null;
   const agents = look?.agents ?? [];
   if (look?.complete === true && agents.length === 0) {
     const { name, install } = FIRST_AGENT;
@@ -84,6 +85,7 @@ export async function sayWsl({ io }: Pick<Ctx, "io">, look: FirstLook | null): P
  * Without a terminal nobody can sign in, so only the way to do it later is said.
  */
 export async function agentSignIn(ctx: Ctx, agent: LookAgent): Promise<boolean> {
+  if (!sessionsOn(ctx)) return false;
   const { io } = ctx;
   if (agent.signIn !== undefined && io.prompt.interactive) {
     io.out.warn(`${agent.name} is not signed in yet. Its own sign-in opens here now.`);

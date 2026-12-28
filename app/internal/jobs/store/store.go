@@ -1,7 +1,5 @@
 // Package store reads and ends the jobs of a folder (contracts/jobs.md §5, §6, §11), in this process or through a helper
 // that runs as another user, and has the words for them (§7, §9).
-//
-// Not switched on: no agent's commands are kept yet.
 package store
 
 import (
@@ -20,21 +18,32 @@ import (
 
 	"github.com/hazemdawahi/lunafold/app/internal/contract"
 	"github.com/hazemdawahi/lunafold/app/internal/jobs"
+	"github.com/hazemdawahi/lunafold/app/internal/jobs/progress"
 )
 
 // Options are what a store has to know beside its folder.
 type Options struct {
-	Secrets []string         // the asking program's own: replaced in every text that leaves the folder
-	Spaces  []string         // the folders of the device's spaces, for the values of environment files
-	Now     func() time.Time // nil: time.Now
-	Log     *slog.Logger     // nil: none
+	Secrets []string // the asking program's own: replaced in every text that leaves the folder
+	Spaces  []string // the folders of the device's spaces, for the values of environment files
+	// Fresh gives Secrets and Spaces anew where they can change: New asks at each text, Connect at each new helper. nil: they
+	// stay as they are.
+	Fresh func() (secrets, spaces []string)
+	Now   func() time.Time // nil: time.Now
+	Log   *slog.Logger     // nil: none
 	// Owner is for Connect: whose the folder is. The helper is then started as root and becomes this user itself (become). nil:
 	// it stays who it is.
 	Owner *contract.FileOwner
 }
 
+func (o Options) fresh() (secrets, spaces []string) {
+	if o.Fresh != nil {
+		return o.Fresh()
+	}
+	return o.Secrets, o.Spaces
+}
+
 // Store is a contract.JobStore in this process, which runs as the folder's user. It writes nothing into the folder of a
-// job but what jobs.Folder does for Stop and Seen.
+// job but what jobs.Folder does for Stop, Seen and NoteCounts.
 type Store struct {
 	jobs string
 	o    Options
@@ -51,6 +60,8 @@ var _ contract.JobStore = (*Store)(nil)
 type known struct {
 	job    *contract.Job // nil when the folder does not count
 	looked looked
+	// name is the short name of command, which is masked once: the values of the environment files are read for that.
+	name, command string
 	// at is the time of the folder when it was opened. A job that is over changes only by a new file in its folder, so with
 	// still it is not opened again before that time changes: Watch looks once a second, for months.
 	at     time.Time
@@ -96,7 +107,8 @@ func (s *Store) List(ctx context.Context) ([]contract.Job, error) {
 	for _, id := range ids {
 		k := s.known[id]
 		if k == nil {
-			k = &known{}
+			k = &known{looked: looked{count: progress.New(contract.JobFormsMax)}}
+			s.known[id] = k // a look that ends too early goes on here the next time
 		}
 		if !s.see(ctx, id, k) {
 			continue
@@ -123,7 +135,7 @@ func (s *Store) see(ctx context.Context, id string, k *known) bool {
 		return true
 	}
 	before := time.Now()
-	k.job, err = s.look(ctx, id, &k.looked)
+	k.job, err = s.look(ctx, id, k)
 	if errors.Is(err, fs.ErrNotExist) {
 		return false
 	}
@@ -148,7 +160,7 @@ func passing(err error) bool {
 }
 
 // look opens a job and goes on through its output.
-func (s *Store) look(ctx context.Context, id string, l *looked) (*contract.Job, error) {
+func (s *Store) look(ctx context.Context, id string, k *known) (*contract.Job, error) {
 	f, err := jobs.Open(s.jobs, id)
 	if err != nil {
 		return nil, err
@@ -158,17 +170,38 @@ func (s *Store) look(ctx context.Context, id string, l *looked) (*contract.Job, 
 	if err != nil {
 		return nil, err
 	}
+	l := &k.looked
 	_, j.Filter = jobs.CutFilter(jobs.Words(j.Command))
+	if k.command != j.Command {
+		k.command, k.name = j.Command, publicName(s.Mask(j, j.Command))
+	}
+	j.Name = k.name
+	n := l.counts(0)
 	if o, err := openOutput(f); err == nil {
 		defer o.close()
-		l.look(ctx, o, j.State != contract.JobRunning, s.mask(j))
-		j.Bytes = o.size
+		over := j.State != contract.JobRunning
+		var noted *contract.JobCounts
+		if over {
+			noted = f.Counts()
+		}
+		if noted != nil && noted.Size == o.size {
+			n = *noted
+		} else {
+			l.look(ctx, o, over, s.mask(j))
+			n = l.counts(o.size)
+			// A short output is read as fast as its counts. The command of a lost job can go on, and is no reason to write each
+			// second.
+			if over && !l.noted && l.next == o.size && o.size > contract.JobToolChars {
+				l.noted = true
+				_ = f.NoteCounts(n) // on a full disk nobody has them, and the next store reads it all again
+			}
+		}
 	} else if passing(err) {
 		return nil, err
 	}
-	j.Lines, j.FailEnd = l.lines, l.end
-	if l.first > 0 {
-		j.FailLines = []int64{l.first, l.last}
+	j.Bytes, j.Lines, j.FailEnd, j.Done, j.Total, j.Tests = n.Size, n.Lines, n.End, n.Done, n.Total, n.Tests
+	if n.First > 0 {
+		j.FailLines = []int64{n.First, n.Last}
 	}
 	j.Failed = failed(j)
 	// Each record can be as long as jobRecordMaxBytes, and one list holds them all.
@@ -204,6 +237,14 @@ func (s *Store) Failure(ctx context.Context, jobID string, from int64) (int64, e
 	return l.at, err
 }
 
+// Percent is how many whole percent of total are done, -1 without a total: a count is news only when this moved (jobs.md §10).
+func Percent(done, total int64) int64 {
+	if total < 1 {
+		return -1
+	}
+	return 100 * done / total
+}
+
 func (s *Store) output(jobID string, do func(*output, contract.Job) error) error {
 	f, err := s.open(jobID)
 	if err != nil {
@@ -234,8 +275,10 @@ func Project(dir, space string) string {
 	}
 }
 
-// Mask takes what is secret out of a text that belongs to a job, such as its command.
-func (s *Store) Mask(j contract.Job, text string) string { return s.masker(j).mask(text) }
+// Mask takes the control codes and then what is secret out of a text that belongs to a job, such as its command.
+func (s *Store) Mask(j contract.Job, text string) string {
+	return s.masker(j).mask(uncoded([]byte(text)))
+}
 
 // mask is what masks the text of a job. It reads the environment files at its first call: most outputs have no failure, and
 // are never masked.
@@ -262,8 +305,8 @@ func (s *Store) Seen(_ context.Context, jobID, sessionID string, seen contract.J
 }
 
 // Watch calls changed when a job started, ended, went, was read or went quiet, at most once per JobScanMs, until ctx ends.
-// The end of the command itself is one too. The first time it does so for the jobs that are there: what changed since the
-// caller's last List is not lost.
+// The end of the command itself is one too, and so are somebody's wish for the job's end and each whole percent of its count.
+// The first time it does so for the jobs that are there: what changed since the caller's last List is not lost.
 func (s *Store) Watch(ctx context.Context, changed func()) error {
 	tick := time.NewTicker(contract.JobScanMs * time.Millisecond)
 	defer tick.Stop()
@@ -272,7 +315,7 @@ func (s *Store) Watch(ctx context.Context, changed func()) error {
 		list, err := s.List(ctx)
 		now := map[string]string{}
 		for _, j := range list {
-			now[j.JobID] = fmt.Sprint(j.State, j.Main != nil, j.Quiet(s.o.Now()), j.Seen)
+			now[j.JobID] = fmt.Sprint(j.State, j.Main != nil, j.Quiet(s.o.Now()), j.Seen, j.StopAsked, Percent(j.Done, j.Total))
 		}
 		switch {
 		case err != nil && !logged && ctx.Err() == nil:

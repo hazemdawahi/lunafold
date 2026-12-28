@@ -121,8 +121,9 @@ func TailTranscript(r io.ReaderAt, size int64, cp contract.TailCheckpoint) (cont
 }
 
 // Said reports whether somebody said something in lines of a transcript: a prompt, also one that was typed while the agent
-// worked and still waits, text or a thought of the agent, or a tool call. The agent notes other things by itself, and a
-// command that only the terminal ran, such as /exit, has its output behind it.
+// worked and still waits, text or a thought of the agent, or a tool call. The agent notes other things by itself, also an
+// answer that no model gave, for an error or for a stopped reply that somebody only looks at. A command that only the
+// terminal ran, such as /exit, has its output behind it.
 func (a *Adapter) Said(lines []byte) bool {
 	var waits []string
 	command := false
@@ -137,7 +138,9 @@ func (a *Adapter) Said(lines []byte) bool {
 		case rec.Type == "queue-operation" && len(waits) > 0:
 			waits = waits[1:]
 		case rec.Type == "assistant":
-			return true
+			if m, _ := decodeMessage(rec.Message); m.Model != "<synthetic>" {
+				return true
+			}
 		case rec.Type == "user" && !rec.IsMeta && !rec.IsCompactSummary && !isInterruptRecord(&rec):
 			text := promptText(rec.Message)
 			if command = strings.HasPrefix(text, "<command-"); !command && !strings.HasPrefix(text, "<local-command-") {

@@ -26,7 +26,10 @@ events and states that every agent has (stream.md §7, §8). Each ring has a key
 | `device` | a new computer asks to join (auth.md §4.7) | it is answered, or its time ends | `waits` |
 | `device` | a new server shows its word and waits for the owner's answer (auth.md §3.1) | it is answered, or its code ends | `waits` |
 | `finished` | a reply longer than `notifyLongReplyMs` ended | the next reply starts | `finished` |
-| `job_ended` | reserved: a program that an agent left running ended | the program's record goes | `finished` |
+| `job_ended` | reserved, not connected: a job ended (jobs.md §10) | the program's record goes | `finished` |
+
+**Without sessions of our own** (config.md §3, D-1086) only `job_ended` and `device` ring. No other kind opens a ring,
+whatever a computer says of a session in one of its terminals.
 
 - **One ring per key.** A key rings at most once until it closes, also after a restart of the router. A machine that is
   away for a while closes none that rang: once it is back, the session waits for the same thing. (What waits in a

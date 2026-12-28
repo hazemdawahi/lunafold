@@ -17,6 +17,7 @@ export const cfError = (status: number, code: string, msg = "error", retryable =
 export interface FakeWorker {
   config: Record<string, unknown>;
   secrets: Record<string, string>;
+  /** 0: an upload was cut when it had made the name, and there is nothing in it. */
   deploys: number;
   createdAt?: number;
   /** The deployed worker.js. */
@@ -69,8 +70,9 @@ export class FakeCloudflare {
   zones = new Map<string, { name: string; alwaysHttps: boolean }>();
   httpsWriteDenied = false;
   httpsReadDenied = false;
-  /** So many uploads fail before the Worker is there, or right after it is. */
+  /** So many uploads fail before the Worker is there, when it is no more than a name, or right after it is there. */
   failDeploys = 0;
+  emptyDeploys = 0;
   cutDeploys = 0;
   deployCalls: { configPath: string; secretsFile: string | null; upgrade: boolean; config: Record<string, unknown> }[] = [];
   secretsFiles: SecretsFileSeen[] = [];
@@ -190,7 +192,13 @@ export class FakeCloudflare {
           throw failed();
         }
         const name = String(config.name);
-        const existing = this.workers.get(name);
+        const workers = this.elsewhere.get(a.accountId) ?? this.workers;
+        const existing = workers.get(name);
+        if (this.emptyDeploys > 0) {
+          this.emptyDeploys--;
+          if (existing === undefined) workers.set(name, { config: { name, vars: {} }, secrets: {}, deploys: 0, createdAt: this.now() });
+          throw failed();
+        }
         const required = ((config.secrets as { required?: string[] } | undefined)?.required ?? []) as string[];
         const have = { ...(existing?.secrets ?? {}), ...secrets };
         const missing = required.filter((r) => !(r in have));
@@ -201,7 +209,7 @@ export class FakeCloudflare {
         const tags = (c: Record<string, unknown> | undefined) => ((c?.migrations as { tag: string }[] | undefined) ?? []).map((m) => m.tag);
         const last = tags(existing?.config).at(-1);
         if (last !== undefined && !tags(config).includes(last)) throw new SetupError("wrangler_failed", "Cannot apply new-sqlite-class migration to a class that is there.");
-        this.workers.set(name, {
+        workers.set(name, {
           createdAt: this.now(),
           ...existing,
           config,
@@ -220,7 +228,7 @@ export class FakeCloudflare {
       putSecrets: async (a) => {
         mayWork();
         this.putSecretsCalls.push(a.secrets);
-        const w = this.workers.get(a.workerName);
+        const w = (this.elsewhere.get(a.accountId) ?? this.workers).get(a.workerName);
         if (w === undefined) throw new SetupError("wrangler_failed", "worker not found");
         for (const [k, v] of Object.entries(a.secrets)) {
           if (v === null) delete w.secrets[k];
@@ -251,7 +259,7 @@ export class FakeCloudflare {
       listWorkers: async (a) => [...workersOf(a)].map(([name, w]) => ({ name, createdAt: w.createdAt ?? null })),
       workerSettings: async (a, n) => {
         const w = workersOf(a).get(n);
-        if (w === undefined || this.silent.has(n)) return null;
+        if (w === undefined || w.deploys === 0 || this.silent.has(n)) return null;
         const c = w.config as {
           vars?: Record<string, string>;
           r2_buckets?: { binding: string; bucket_name: string }[];
@@ -273,7 +281,7 @@ export class FakeCloudflare {
         if (this.subdomain !== null) throw new Error("fake Cloudflare: this account has its address name already");
         this.subdomain = n;
       },
-      workerExists: async (a, n) => workersOf(a).has(n),
+      workerExists: async (a, n) => (workersOf(a).get(n)?.deploys ?? 0) > 0,
       workerStorage: async (a, n) => {
         const its = await answers.workerSettings(a, n);
         return its === null ? null : storageOf(its);
@@ -373,6 +381,8 @@ const storageIn = (config: Record<string, unknown>) => {
 export class FakeRouter {
   deployments = new Map<string, FakeDeployment>();
   unhealthyChecks = 0;
+  /** The account's free day is used up: until when. The hub answers nothing else then. */
+  usedUpUntil = 0;
   bootstrapNetworkFailures = 0;
   /** Answers given by a Worker version that still holds the previous bootstrap secret. */
   staleBootstrapAnswers = 0;
@@ -404,7 +414,7 @@ export class FakeRouter {
   moves = true;
   /** What the router's drain does to the machine (the world stops the Fly machine). */
   onMachineStop: () => void = () => undefined;
-  /** Called when a setup code is minted: by default the owner registers a passkey from "Safari on iPhone". */
+  /** Called when a setup code is minted: by default the owner registers a passkey from an iPhone. */
   onSetupCode: (d: FakeDeployment, code: string) => void = (d) => this.register(d, "iPhone", "Mozilla/5.0 (iPhone) Safari");
   private seq = 0;
 
@@ -443,7 +453,7 @@ export class FakeRouter {
   }
 
   private workerFor(url: string) {
-    for (const [name, w] of this.cf.workers) {
+    for (const [name, w] of [this.cf.workers, ...this.cf.elsewhere.values()].flatMap((workers) => [...workers])) {
       if ((w.config.vars as Record<string, string>).LUNAFOLD_ORIGIN === url) return { name, w };
     }
     return null;
@@ -479,7 +489,11 @@ export class FakeRouter {
     const space = (d: FakeDeployment): Space => ({
       spaceId: d.spaceId, name: d.spaceName, davName: d.spaceDavName, caseInsensitive: true, createdAt: 0, headSeq: 0, trackedFiles: 0, totalBytes: 0,
     });
-    return {
+    const rests = () => {
+      if (this.now() >= this.usedUpUntil) return;
+      throw new ApiError("router", 503, "platform_quota_exceeded", "Router: used up", true, this.usedUpUntil - this.now(), { quota: "doRequestsPerDay", resetAt: this.usedUpUntil });
+    };
+    const answers: RouterClient = {
       clock: async () => (dep(), this.now()),
       status: async (token) => {
         const { name, w } = dep();
@@ -502,6 +516,7 @@ export class FakeRouter {
       call: async (method, path, token, body) => this.onCall({ url, method, path, token, body }),
       health: async () => {
         if (this.workerFor(url) === null) return false;
+        rests();
         if (this.unhealthyChecks > 0) {
           this.unhealthyChecks--;
           return false;
@@ -619,6 +634,9 @@ export class FakeRouter {
         return this.machineView();
       },
     };
+    const orRests = (answer: (...args: never[]) => Promise<unknown>) => async (...args: never[]) => (rests(), answer(...args));
+    // `health` says no first where there is no hub at all.
+    return Object.fromEntries(Object.entries(answers).map(([name, answer]) => [name, name === "health" ? answer : orRests(answer as never)])) as unknown as RouterClient;
   }
 
   /** GET /v1/machine of an own machine (files-api.md §13). */

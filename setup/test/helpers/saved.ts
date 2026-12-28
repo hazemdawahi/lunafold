@@ -144,6 +144,18 @@ export class Terminal extends World {
   }
 }
 
+/** The next 00:00 UTC: where Cloudflare's day ends. */
+export const midnight = (now: number): number => (Math.floor(now / 86_400_000) + 1) * 86_400_000;
+
+/** A run that ends with the day: one sentence, the time once, and no wait that goes on. */
+export function endsWithTheDay(t: Terminal): void {
+  const words = t.text.replace(/\s+/g, " ");
+  expect(words.match(/Your hub rests: Cloudflare's limit for today is reached\./g)).toHaveLength(1);
+  expect(words.match(/\d\d:\d\d/g)).toEqual(["00:00"]);
+  expect(words).toContain("after 00:00 tomorrow, run the same command again.");
+  t.screen.check();
+}
+
 /** Sam's Mac: signed in to Claude Code, with 12 projects in ~/dev. */
 function sam(t: Terminal): Terminal {
   t.publish("0.4.0");
@@ -170,7 +182,7 @@ export async function saved(name: string, scene: (t: Terminal) => Promise<unknow
       const terminal = sam(new Terminal(width));
       await scene(terminal);
       // The sum of deploy/install.sh changes with each change of that file, and says nothing of setup's words.
-      const text = terminal.text.replace(/(?<== ")[0-9a-f]{64}(?=")/g, "<sha256 of install.sh>");
+      const text = terminal.text.replace(/(?<== ")[0-9a-f]{64}(?=")/g, "<sha256 of install.sh>").replace(/(?<=\/setup#code=)lfs_\w+/g, "<code>");
       await expect(text).toMatchFileSnapshot(`../e2e/texts/${name}-${width}.txt`);
     }
   } finally {

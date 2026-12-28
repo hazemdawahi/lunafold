@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"golang.org/x/sys/unix"
@@ -75,21 +76,56 @@ func startLower(c *exec.Cmd, onMachine bool) error {
 			defer score.Write(own[:n])
 		}
 	}
-	most := processesMax
-	if n, limited := count("pids.max"); limited {
-		most = min(most, uint64(n)/4*3)
-	}
 	var own unix.Rlimit
-	limited := onMachine && os.Getuid() != 0 && unix.Getrlimit(unix.RLIMIT_NPROC, &own) == nil && own.Cur > most
-	if limited {
+	if !onMachine || os.Getuid() == 0 || unix.Getrlimit(unix.RLIMIT_NPROC, &own) != nil {
+		return c.Start()
+	}
+	defer unix.Setrlimit(unix.RLIMIT_NPROC, &own)
+	more := processesMax
+	if n, limited := count("pids.max"); limited {
+		now, _ := count("pids.current")
+		more = min(more, uint64(max(n-now, 0))/4*3)
+	}
+	if most := inUse(own) + more; most < own.Cur {
 		_ = unix.Setrlimit(unix.RLIMIT_NPROC, &unix.Rlimit{Cur: most, Max: own.Max})
-		defer unix.Setrlimit(unix.RLIMIT_NPROC, &own)
+		first := *c // a Cmd starts only once
+		err := first.Start()
+		if err == nil { // the hard limit as well, which the keeper itself could not take back
+			_ = unix.Prlimit(first.Process.Pid, unix.RLIMIT_NPROC, &unix.Rlimit{Cur: most, Max: most}, nil)
+		}
+		if c.Process = first.Process; !errors.Is(err, unix.EAGAIN) {
+			return err
+		}
 	}
-	err := c.Start()
-	if err == nil && limited { // the hard limit as well, which the keeper itself could not take back
-		_ = unix.Prlimit(c.Process.Pid, unix.RLIMIT_NPROC, &unix.Rlimit{Cur: most, Max: most}, nil)
+	_ = unix.Setrlimit(unix.RLIMIT_NPROC, &own) // others came in between: better without our limit than not at all
+	return c.Start()
+}
+
+// inUse is how many processes and threads this process's user has, at most 16 too many. The system counts them on the whole
+// host, in every container, and tells it to nobody. So the keeper tries: with a limit below that number it starts nothing. That
+// takes a few milliseconds, and a thread that Go itself needs meanwhile is tried again for 0.2 s.
+func inUse(own unix.Rlimit) uint64 {
+	room := func(limit uint64) bool {
+		_ = unix.Setrlimit(unix.RLIMIT_NPROC, &unix.Rlimit{Cur: limit, Max: own.Max})
+		_, err := syscall.ForkExec("", nil, nil) // no program has this name, so nothing ever runs
+		return err != unix.EAGAIN
 	}
-	return err
+	top := min(own.Cur, 1<<22) // no system has more numbers for processes
+	few, enough := uint64(0), min(16, top)
+	for !room(enough) {
+		if enough == top {
+			return top
+		}
+		few, enough = enough, min(2*enough, top)
+	}
+	for enough-few > 16 {
+		if half := (few + enough) / 2; room(half) {
+			enough = half
+		} else {
+			few = half
+		}
+	}
+	return enough
 }
 
 // ofGroup is a file of this process's control group, "" without it. On a computer the group has a folder of its own; in a

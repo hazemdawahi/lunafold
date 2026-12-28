@@ -28,6 +28,15 @@ export const plural = (n: number, one: string, many = `${one}s`): string => `${n
 
 /** The linked folder with its projects: the head of the sidebar's tree, of Home and of Projects. */
 export const WORKSPACE = "My workspace";
+/** Beside the projects of the first screen: Lunafold keeps files level, and any tool works on them. */
+export const OPEN_WITH = "Open with any tool";
+/** A linked folder without a project. */
+export const putWords = (folder: string | null): string => `Put a project into ${folder ?? "your folder"}.`;
+/** Before the first word of the computer that was just set up; `late` once it should have come. */
+export const helloWords = (name: string, late: boolean): string => `${name} ${late ? "has not connected yet. The terminal there says what to do." : "is connecting. That takes a few seconds."}`;
+/** A server that no project has. */
+export const NO_PROJECT_ON = "No projects yet. One comes with its first job.";
+
 /** Over the text of a new session. */
 export const ASK_TO_BUILD = "What would you like to build?";
 
@@ -224,6 +233,21 @@ export function sinceWords(at: number, now: number, locale?: string): string {
   const [then, today] = [new Date(at), new Date(now)];
   const text = then.toDateString() === today.toDateString() ? then.toLocaleTimeString(locale, { timeStyle: "short" }) : then.toLocaleDateString(locale, { month: "short", day: "numeric" });
   return `since ${text}`;
+}
+
+export const ON = "On";
+
+/**
+ * A machine's state without sessions of our own, in the same word on the first screen, in the list and on its page
+ * (D-1066). Its connection says it: a server whose power is on, and that is not there, may still run, and cost. So only
+ * its power says "Off". With `now` it says since when, as the list and the page do.
+ */
+export function stateWords(m: Machine, now?: number, locale?: string): string {
+  if (m.state !== "online" && m.state !== "offline" && m.state !== "asleep") return machineChip(m).text;
+  if (m.device?.presence === "online") return ON;
+  if (m.since === null) return m.kind === "server" ? "Not connected" : "Not seen yet";
+  const { text } = machineChip({ state: m.state === "asleep" ? "asleep" : "offline" });
+  return now === undefined ? text : `${text} ${sinceWords(m.since, now, locale)}`;
 }
 
 const DAY_MS = 86_400_000;

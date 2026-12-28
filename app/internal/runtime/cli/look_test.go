@@ -146,6 +146,55 @@ func TestNotesAfterEverythingWasBack(t *testing.T) {
 	}
 }
 
+// What waits for nobody comes last in `lunafold back`, is no "nothing", and `lunafold status` does not count it.
+func TestQuietLinesAreNotCounted(t *testing.T) {
+	r := newRig(t, true)
+	d := r.backDaemon(t, nil)
+	d.told = restore.Told(nil, []string{"shop"}, nil)
+	quiet := strings.Join(d.told[0].Lines(80), "\n") + "\n"
+	if code, out, _ := r.run(t, "", "back"); code != 0 || out != quiet {
+		t.Fatalf("%d %q", code, out)
+	}
+	if code, out, _ := r.run(t, "", "status"); code != 0 || strings.Contains(out, "for you") || strings.Contains(out, "empty") {
+		t.Fatalf("status %d %q", code, out)
+	}
+	d.notes = restore.Notes(nil, restore.Homebrew{Password: []string{"zoom"}})
+	if code, out, _ := r.run(t, "", "back"); code != 0 || !strings.HasSuffix(out, "--cask zoom\n"+quiet) {
+		t.Fatalf("%d %q", code, out)
+	}
+	if code, out, _ := r.run(t, "", "status"); code != 0 || !strings.HasSuffix(out, "\n1 thing waits for you: lunafold back\n") {
+		t.Fatalf("status %d %q", code, out)
+	}
+	f := workHere(backFacts(r, true))
+	f.Notes, f.Told = d.notes, d.told
+	d.set(f)
+	if code, out, _ := r.run(t, "", "back"); code != 0 || strings.Count(out, quiet) != 1 || !strings.HasSuffix(out, "--cask zoom\n"+quiet) {
+		t.Fatalf("%d %q", code, out)
+	}
+	if code, out, _ := r.run(t, "", "back", "--watch"); code != 0 || strings.Count(out, d.told[0].Text+"\n") != 1 {
+		t.Fatalf("in a pipe: %d %q", code, out)
+	}
+}
+
+// A database that Lunafold does not start is shown with the command for the owner's own terminal: Enter runs nothing.
+func TestLookShowsTheCommandOfADatabase(t *testing.T) {
+	r := newRig(t, true)
+	d := r.backDaemon(t, nil)
+	waits := restore.Trouble{Kind: restore.AsksMore, Name: "Postgres", File: "compose.yaml", What: restore.Mounts}
+	d.look = []control.LookItem{{ID: "db", Project: "lab", Why: waits.Why(), Command: "cd ~/dev/lab && docker compose up -d db", Yours: true}}
+	const want = "lab: its Postgres waits for you, since compose.yaml also mounts something from this computer.\n  Run it yourself: cd ~/dev/lab && docker compose up -d db\n"
+	if code, out, _ := r.run(t, "", "back", "--look"); code != 0 || out != want {
+		t.Fatalf("%d %q", code, out)
+	}
+	keys, out, _, done := r.terminal(t, 80, nil, "back", "--look")
+	see(t, out, "Enter goes on. n and Enter: not on this "+thisComputer()+". Ctrl+C ends.")
+	_, _ = io.WriteString(keys, "n\n")
+	see(t, out, "Not on this "+thisComputer()+".")
+	if code := ended(t, done); code != 0 || len(d.yes) != 0 || strings.Join(d.nots, " ") != "db" {
+		t.Fatalf("%d %v %v", code, d.yes, d.nots)
+	}
+}
+
 // The line for the terminal is that of the project in whose folder the command was started, and what installs now is said
 // with how to stop it.
 func TestBackSaysTheProjectOfThisFolderAndWhatRuns(t *testing.T) {

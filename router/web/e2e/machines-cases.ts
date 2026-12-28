@@ -19,11 +19,16 @@ const list = (page: Page) => page.locator('[data-slot="machines-screen"]');
 export const machineRow = (page: Page, name: string) => list(page).getByRole("region", { name, exact: true });
 /** The row of the seed's server. */
 export const serverRow = (page: Page) => machineRow(page, "cloud");
+/** What a row of the list says of its machine now. */
+export const lineOf = (row: Locator) => row.locator('[data-slot="row-line"]');
+/** The list's word for a machine that is there and works on nothing. Without sessions of our own it is the first screen's (D-1066). */
+export const on = (mock: MockClient): string => (mock.ourSessions ? "Ready" : "On");
 /**
  * What that row says while the server is on: "Fix the sync debounce" asks there, "Upgrade the dependencies" stopped there,
- * and "Add the WebDAV lock tests" waits there for what the computer still has of it.
+ * and "Add the WebDAV lock tests" waits there for what the computer still has of it. Without sessions of our own its
+ * connection says it (D-1066), and the seed's server has never connected.
  */
-export const SERVER_SAYS = "3 sessions, 3 need you";
+export const serverSays = (mock: MockClient): string => (mock.ourSessions ? "3 sessions, 3 need you" : "Not connected");
 export const limitsRow = (page: Page) => page.locator('[data-slot="limits-row"]');
 /** What the row says of the limits: the whole of it. */
 const limitsLine = (page: Page) => limitsRow(page).locator('[data-slot="row-line"]');
@@ -118,14 +123,16 @@ export function cleanupFailing(now: number): Record<string, unknown> {
 export async function machinesScreen(page: Page, mock: MockClient, browserName: string): Promise<void> {
   await openSignedIn(page, mock, "/#/machines");
   const screen = list(page);
-  await expect(serverRow(page).locator('[data-slot="row-line"]')).toHaveText(SERVER_SAYS);
+  await expect(lineOf(serverRow(page))).toHaveText(serverSays(mock));
   await newLook(page, screen, "Machines");
-  await expect(screen.getByRole("heading", { level: 2 })).toHaveText(["Studio MacBook", "cloud", "Your hub", "Daily limits"]);
+  await expect(screen.getByRole("heading", { level: 2 })).toHaveText(["Studio MacBook", "cloud", "Your hub", ...(mock.ourSessions ? ["Daily limits"] : [])]);
   await expect(screen.locator('[data-slot="machine-row"]')).toHaveCount(2);
   await expect(machineRow(page, "Your hub")).toContainText("MB of 9 GB");
-  await expect(limitsLine(page)).toHaveText("$25 of API spend");
-  // Whole, at a phone's width too: a limit is not cut.
-  expect(await limitsLine(page).evaluate((el) => (el.firstElementChild ?? el).scrollWidth - (el.firstElementChild ?? el).clientWidth)).toBeLessThanOrEqual(0);
+  if (mock.ourSessions) {
+    await expect(limitsLine(page)).toHaveText("$25 of API spend");
+    // Whole, at a phone's width too: a limit is not cut.
+    expect(await limitsLine(page).evaluate((el) => (el.firstElementChild ?? el).scrollWidth - (el.firstElementChild ?? el).clientWidth)).toBeLessThanOrEqual(0);
+  }
   await expect(screen.getByText("Online")).toHaveCount(0);
   await expect(screen.locator('[data-slot="badge"]')).toHaveCount(0);
   // Today's hub takes on no machine after it was set up: the page offers nothing that it could not do.
@@ -320,7 +327,7 @@ export async function nothingRented(page: Page, mock: MockClient): Promise<void>
   });
   await openSignedIn(page, mock, "/#/machines");
   const rented = /fly|iad|shared|4 GB|25\.39|\bh of\b|server time|\bsize\b/i;
-  await expect(serverRow(page)).toContainText(SERVER_SAYS);
+  await expect(lineOf(serverRow(page))).toHaveText(serverSays(mock));
   expect(await list(page).innerText()).not.toMatch(rented);
   await expect(limitsLine(page)).toHaveText("$25 of API spend");
   await limitsRow(page).getByRole("button", { name: "Daily limits" }).click();
@@ -380,7 +387,7 @@ export async function cleanupWarning(page: Page, mock: MockClient): Promise<void
     await noSidewaysScroll(page);
   };
   await noCode();
-  await expect(page.getByRole("navigation", { name: "Main" }).getByRole("link", { name: "Home, 7 need you" })).toBeVisible();
+  if (mock.ourSessions) await expect(page.getByRole("navigation", { name: "Main" }).getByRole("link", { name: "Home, 7 need you" })).toBeVisible();
 
   await row.getByRole("link", { name: "Your hub" }).click();
   const item = page.locator('[data-slot="hub-page"] [data-slot="warning"]');
@@ -439,7 +446,7 @@ export async function fieldsClearOfTheEdge(page: Page, mock: MockClient, browser
   await page.getByLabel("Keep file history").fill("31");
   const bar = page.locator('[data-slot="settings-actions"]');
   await expect(bar).toBeVisible();
-  for (const label of ["Storage limit", "Advanced", "Wait for an answer", "Longest reply on a server", "Big deletes: files", "Big deletes: share", "File app lock", "Paths on a server"]) {
+  for (const label of ["Storage limit", "Advanced", ...(mock.ourSessions ? ["Wait for an answer", "Longest reply on a server"] : []), "Big deletes: files", "Big deletes: share", "File app lock", "Paths on a server"]) {
     await page.keyboard.press(tabKey(browserName));
     if (label === "Advanced") continue;
     const field = page.getByLabel(label, { exact: true });
@@ -549,7 +556,7 @@ export async function settingsUnits(page: Page, mock: MockClient): Promise<void>
   const history = page.getByLabel("Keep file history");
   await expect(history).toHaveValue("30");
   const units = page.locator('[data-slot="hub-page"] [data-slot="field-unit"]');
-  await expect(units).toHaveText(["days", "GB", "minutes", "minutes", "files", "%", "seconds"]);
+  await expect(units).toHaveText(["days", "GB", ...(mock.ourSessions ? ["minutes", "minutes"] : []), "files", "%", "seconds"]);
   // For the eye only: a screen reader hears the unit with the hint.
   await expect(units.first()).toHaveAttribute("aria-hidden", "true");
   await expect(history).toHaveAccessibleDescription(/ In days\.$/);
@@ -640,8 +647,8 @@ export async function awayMachines(page: Page, mock: MockClient): Promise<void> 
   const row = (name: string) => machineRow(page, name);
   const line = (name: string) => row(name).locator('[data-slot="row-line"]');
   const color = (l: Locator) => css(l, "color");
-  await expect(line("Studio MacBook")).toHaveText("Rename a column of the orders needs you");
-  await expect(line("build-box")).toHaveText("5 sessions, 4 need you");
+  await expect(line("Studio MacBook")).toHaveText(mock.ourSessions ? "Rename a column of the orders needs you" : on(mock));
+  await expect(line("build-box")).toHaveText(mock.ourSessions ? "5 sessions, 4 need you" : on(mock));
   // A time of day, or a day when that was before midnight.
   await expect(line("MacBook Air")).toHaveText(/^Asleep since \w/);
   await expect(line("render-box")).toHaveText(/^Offline since \w/);
@@ -652,9 +659,9 @@ export async function awayMachines(page: Page, mock: MockClient): Promise<void> 
     await expect(row(name).locator('[data-slot="disc"]')).not.toHaveAttribute("data-on");
   }
   expect(await color(row("Studio MacBook").getByRole("heading"))).not.toBe(quiet);
-  // Gold is only where something is being made right now.
-  await expect(row("build-box").locator('[data-slot="disc"]')).toHaveAttribute("data-on", "true");
-  await expect(list(page).locator('[data-slot="making"]')).toHaveCount(1);
+  // Gold is only where something is being made right now: a reply of a session.
+  if (mock.ourSessions) await expect(row("build-box").locator('[data-slot="disc"]')).toHaveAttribute("data-on", "true");
+  await expect(list(page).locator('[data-slot="making"]')).toHaveCount(mock.ourSessions ? 1 : 0);
   // A machine that has never been there: the page hears of it at once.
   await mock.patchDevice("laptop", { presence: "offline", lastSeenAt: null });
   await expect(line("Studio MacBook")).toHaveText("Not seen yet");
@@ -715,20 +722,20 @@ export async function theCopyKeepsItsPlaces(page: Page, mock: MockClient): Promi
       ),
     );
   for (const [route, atLeast] of [
-    ["/#/machines", 6],
-    [`/#/machines/${SERVER}`, 12],
-    [`/#/machines/${COMPUTER}`, 6],
+    ["/#/machines", mock.ourSessions ? 6 : 5],
+    [`/#/machines/${SERVER}`, mock.ourSessions ? 12 : 5],
+    [`/#/machines/${COMPUTER}`, mock.ourSessions ? 6 : 3],
     [HUB, 6],
   ] as const) {
     await page.goto(route);
-    await expect(main.locator("h2").first()).toBeVisible();
+    await expect(main.locator("h2, dt").first()).toBeVisible();
     await expect(main.locator('[data-slot="skeleton"]')).toHaveCount(0);
     await expect.poll(() => page.evaluate(() => localStorage.getItem("lunafold.last"))).not.toBeNull();
     await leaveApp(page);
     await mock.delay(60_000, { path: "/v1/ws/view" });
     const release = await holdBack(page, /\/v1\/(status|sessions)(\?.*)?$/);
     await page.goto(route);
-    await expect(main.locator("h2").first()).toBeVisible();
+    await expect(main.locator("h2, dt").first()).toBeVisible();
     await expect(main.locator('[data-slot="skeleton"]').first()).toBeAttached();
     const before = await places();
     expect(Object.keys(before).length, route).toBeGreaterThanOrEqual(atLeast);
@@ -917,19 +924,20 @@ export async function comingBack(page: Page, mock: MockClient, pictures: string)
     expect(await at.evaluate((el) => [el, ...el.querySelectorAll("*")].filter((x) => x.scrollWidth > x.clientWidth + 1 && getComputedStyle(x).overflowX !== "visible").length)).toBe(0);
     await noSidewaysScroll(page);
   };
-  await expect(line).toHaveText("0 of 6 projects · 0 of 18 sessions");
+  const talks = mock.ourSessions ? "sessions" : "conversations";
+  await expect(line).toHaveText(`0 of 6 projects · 0 of 18 ${talks}`);
   await says({ state: "coming", projects: count(124, 300), sessions: count(812, 1840), leftMs: 7_500_000 });
-  await expect(line).toHaveText("124 of 300 projects · 812 of 1,840 sessions · about 2 h");
+  await expect(line).toHaveText(`124 of 300 projects · 812 of 1,840 ${talks} · about 2 h`);
   await whole(line);
   await says({ state: "go_on", projects: count(4, 6), sessions: count(12, 18), leftMs: 540_000 });
-  await expect(line).toHaveText("4 of 6 projects · 12 of 18 sessions · about 9 min");
+  await expect(line).toHaveText(`4 of 6 projects · 12 of 18 ${talks} · about 9 min`);
   await whole(line);
   await readable(page, list(page), "machines while one comes back");
   if (SHOTS_DIR) await shot(page, `${pictures}-back-list`);
 
   await page.goto(`/#/machines/${COMPUTER}`);
   const now = page.locator('[data-slot="machine-now"]');
-  await expect(now).toHaveText("4 of 6 projects · 12 of 18 sessions · about 9 min");
+  await expect(now).toHaveText(`4 of 6 projects · 12 of 18 ${talks} · about 9 min`);
   await whole(page.locator('[data-slot="machine-card"]'));
   await readable(page, page.locator('[data-slot="machine-card"]'), "a computer while it comes back");
   if (SHOTS_DIR) await shot(page, `${pictures}-back-page`);
@@ -1046,12 +1054,13 @@ export async function serverByLine(page: Page, mock: MockClient, browserName: st
   await expect(row).toContainText("Getting ready");
   await mock.server("hello");
   await expect(sheet.locator('[data-slot="connect-state"]')).toContainText("fsn1 is connected.");
-  await expect(sheet.locator('[data-slot="connect-state"]')).toContainText("Its console now opens the sign-in.");
+  // A server has a sign-in only where an agent runs on it.
+  await expect(sheet.locator('[data-slot="connect-state"]').getByText("Its console now opens the sign-in.")).toHaveCount(mock.ourSessions ? 1 : 0);
   await readable(page, sheet, "the server is there");
   await noSidewaysScroll(page);
   expect(await page.evaluate(() => (window as unknown as { __sheet: string[] }).__sheet)).toEqual(["ways", "asks", "ready", "there"]);
   await expect(row).toHaveCount(1);
-  await expect(row).toContainText("Ready");
+  await expect(lineOf(row)).toHaveText(on(mock));
   await sheet.getByRole("link", { name: "Open" }).click();
   await expect(page.locator('[data-slot="machine-page"] h1')).toHaveText("fsn1");
 }

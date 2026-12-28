@@ -1,6 +1,7 @@
 import type { Device, RestoreCount, SessionSummary } from "../../contract.ts";
 import { DOT } from "../../lib/format.ts";
 import { computerOf, type Machine } from "../../state/machines.ts";
+import { withSessions } from "../../state/side.ts";
 
 // A computer that joined gets everything back (contracts/state.md §13.8): how far it is, in one line. And the way out for
 // one that is lost: which sessions go on from another computer once it is removed (contracts/modes.md §2).
@@ -27,7 +28,7 @@ export function backWords(d: Pick<Device, "restore"> | null): string | null {
   if (r.state === "everything") return r.cannot ? "Everything that can come is here" : "Everything is here";
   // Once all projects are there, those that got their tools and packages are counted in their place.
   const ready = r.projects && r.projects.here >= r.projects.all ? counted(r.ready, "project", " ready") : [];
-  const counts = [...(ready.length > 0 ? ready : counted(r.projects, "project")), ...counted(r.sessions, "session")];
+  const counts = [...(ready.length > 0 ? ready : counted(r.projects, "project")), ...counted(r.sessions, withSessions() ? "session" : "conversation")];
   return counts.length === 0 ? "Getting everything back" : [...counts, ...left(r.leftMs)].map(unbroken).join(DOT);
 }
 

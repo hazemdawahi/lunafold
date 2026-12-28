@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { DataLine, DataView, Device } from "../src/contract.ts";
 import { setFetch, setSleep } from "../src/api/http.ts";
 import { app, onViewerMessage, onViewerState, signedOut } from "../src/state/app.ts";
-import { bring, useBigFiles, wasAsked } from "../src/state/bigFiles.ts";
+import { bigNow, bring, keepBigFiles, useBigFiles, views, wasAsked } from "../src/state/bigFiles.ts";
 import { BigPlace } from "../src/ui/files/BigFile.tsx";
 import { apiError, json } from "./helpers/fakeRouter.ts";
 import { device, LAPTOP, NS, SERVER, serverDevice, status } from "./helpers/hub.ts";
@@ -115,6 +115,113 @@ describe("the view of a linked folder", () => {
     open(json(200, view(line())));
     await settle();
     expect(root.textContent).toBe("waits");
+  });
+});
+
+describe("the hub's word of now, for a sentence that says that nothing is missing", () => {
+  const now = () => {
+    const v = bigNow(views.get(), NS);
+    return v && typeof v === "object" ? v.lines.map((l) => l.size).join() : v;
+  };
+  const reconnect = () => {
+    onViewerState({ kind: "waiting" } as never);
+    onViewerState({ kind: "open" } as never);
+  };
+  const look = (visible: boolean) => {
+    Object.defineProperty(document, "visibilityState", { configurable: true, get: () => (visible ? "visible" : "hidden") });
+    document.dispatchEvent(new Event("visibilitychange"));
+  };
+  afterEach(() => look(true));
+
+  it("tells a hub that has no big files from an answer that did not come", async () => {
+    keepBigFiles([NS]);
+    expect(now()).toBeUndefined();
+    await settle();
+    expect(now()).toBe("12000000000");
+    const answers: Array<[() => Response, unknown]> = [
+      [() => apiError(500, "internal"), "failed"],
+      [() => apiError(404, "not_found"), null],
+      [() => json(200, {}), "failed"],
+      [() => apiError(501, "not_supported"), null],
+      [() => { throw new TypeError("Failed to fetch"); }, "failed"],
+      [() => json(200, view(line({ size: 5 }))), "5"],
+    ];
+    for (const [says, is] of answers) {
+      answer = says;
+      news();
+      await settle();
+      expect(now()).toBe(is);
+    }
+  });
+
+  it("is on its way again when the connection was gone, and the answer to an earlier question is nobody's", async () => {
+    onViewerState({ kind: "open" } as never);
+    render(<Sizes />, root);
+    await settle();
+    let open: (r: Response) => void = () => undefined;
+    answer = () => new Promise<Response>((r) => (open = r));
+    news();
+    await settle();
+    const before = open;
+    reconnect();
+    await settle();
+    expect([now(), root.textContent]).toEqual([undefined, "12000000000"]);
+    before(json(200, view(line({ size: 1 }))));
+    await settle();
+    expect(now()).toBeUndefined();
+    open(json(200, view(line({ size: 2 }))));
+    await settle();
+    expect([now(), root.textContent]).toEqual(["2", "2"]);
+  });
+
+  it("is on its way while there was news and nobody looked", async () => {
+    keepBigFiles([NS]);
+    await settle();
+    look(false);
+    answer = () => json(200, view(line({ size: 3 })));
+    news();
+    await settle();
+    expect([asked.length, now()]).toEqual([1, undefined]);
+    look(true);
+    await settle();
+    expect([asked.length, now()]).toEqual([2, "3"]);
+  });
+
+  it("is asked for once more when somebody looks again and the last answer did not come", async () => {
+    answer = () => apiError(500, "internal");
+    keepBigFiles([NS]);
+    await settle();
+    expect(now()).toBe("failed");
+    answer = () => json(200, view(line({ size: 4 })));
+    look(false);
+    look(true);
+    await settle();
+    expect(now()).toBe("4");
+    const before = asked.length;
+    look(false);
+    look(true);
+    await settle();
+    expect(asked).toHaveLength(before);
+  });
+
+  it("is kept until the sign-out, whatever shows, and asked for once", async () => {
+    keepBigFiles([NS]);
+    keepBigFiles([NS, "spc_other"]);
+    await settle();
+    expect(asked).toEqual([`GET /v1/data?spaceId=${NS}`, "GET /v1/data?spaceId=spc_other"]);
+    // A screen that shows some of them came and went.
+    render(<Sizes />, root);
+    render(null, root);
+    news();
+    await settle();
+    expect(asked).toHaveLength(3);
+    signedOut();
+    news();
+    await settle();
+    expect([asked.length, now()]).toEqual([3, undefined]);
+    keepBigFiles([NS]);
+    await settle();
+    expect([asked.length, now()]).toEqual([4, "12000000000"]);
   });
 });
 

@@ -1,7 +1,7 @@
 {
   "name": "Lunafold",
   "short_name": "Lunafold",
-  "description": "Your Claude Code sessions and files, on every computer and server you use.",
+  "description": "Your projects, on every computer and server you use.",
   "id": "/",
   "start_url": "/",
   "scope": "/",

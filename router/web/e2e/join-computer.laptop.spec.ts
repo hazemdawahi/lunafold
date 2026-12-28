@@ -1,12 +1,14 @@
 import { devices } from "@playwright/test";
-import { openSignedIn, scriptedAuthenticator, test } from "./fixtures.ts";
+import { onBothSides, openSignedIn, scriptedAuthenticator, test } from "./fixtures.ts";
 import { addAComputer, byItself, byKeyboard, pictures, strangeNames, twoComputers, twoPages, waitsOnHome, wrongNumbers } from "./join-computer-cases.ts";
 import { shot, SHOTS_DIR } from "./kit-cases.ts";
 
 // A new computer joins, at laptop size, 1440x900 (the project "chromium-laptop"). join-computer.spec.ts has the phone.
 
-test("laptop: the card comes by itself, and the number lets the computer in", async ({ page, mock, authenticator }) => {
-  await byItself(page, mock, authenticator);
+onBothSides(() => {
+  test("laptop: the card comes by itself, and the number lets the computer in", async ({ page, mock, authenticator }) => {
+    await byItself(page, mock, authenticator);
+  });
 });
 
 test("laptop: a wrong number asks for the new one, three times at most", async ({ page, mock }) => {

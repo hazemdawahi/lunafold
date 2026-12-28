@@ -29,6 +29,7 @@ type backDaemon struct {
 	values []string
 	asked  int
 	notes  []restore.Note
+	told   []restore.Note
 	term   *restore.Terminal
 	terms  []restore.Terminal
 	now    []restore.Work
@@ -51,6 +52,17 @@ func (d *backDaemon) set(f restore.Facts) {
 	d.facts = &f
 }
 
+// askedAgain waits until the daemon was asked once more.
+func (d *backDaemon) askedAgain(t *testing.T) {
+	t.Helper()
+	asked := func() int { d.mu.Lock(); defer d.mu.Unlock(); return d.asked }
+	for from, end := asked(), time.Now().Add(20*time.Second); asked() == from; time.Sleep(20 * time.Millisecond) {
+		if time.Now().After(end) {
+			t.Fatal("nobody asks the daemon")
+		}
+	}
+}
+
 func (r *rig) backDaemon(t *testing.T, f *restore.Facts) *backDaemon {
 	t.Helper()
 	d := &backDaemon{facts: f}
@@ -66,7 +78,7 @@ func (r *rig) backDaemon(t *testing.T, f *restore.Facts) *backDaemon {
 		d.mu.Lock()
 		defer d.mu.Unlock()
 		d.asked++
-		b := control.Back{Tools: d.tools, Facts: d.facts, Values: d.values, Notes: d.notes, Terminal: d.term, Terminals: d.terms, Now: d.now}
+		b := control.Back{Tools: d.tools, Facts: d.facts, Values: d.values, Notes: d.notes, Told: d.told, Terminal: d.term, Terminals: d.terms, Now: d.now}
 		if d.facts != nil {
 			b.Restore = &contract.RestoreReport{State: contract.RestoreComing}
 		}
@@ -145,7 +157,7 @@ func (r *rig) terminal(t *testing.T, columns int, environ []string, args ...stri
 	out = &lockedOut{}
 	e, _, _ := r.env("", args...)
 	e.Stdin, e.Stdout, e.Stderr, e.Interactive, e.Live, e.columns = in, out, out, true, true, func() int { return columns }
-	e.Environ = append(e.Environ, environ...)
+	e.Environ = append(environ, e.Environ...) // the first entry of a name counts
 	ctx, stop := context.WithCancel(context.Background())
 	done = make(chan int, 1)
 	go func() { done <- Run(ctx, e) }()
@@ -363,6 +375,64 @@ func TestEnterGoesOnWithTheLastSession(t *testing.T) {
 	}
 	work, _ := filepath.EvalSymlinks(filepath.Join(r.home, "work"))
 	see(t, out, "started resume "+f.Session.ID+" in "+work)
+}
+
+// Without sessions of our own (config.md §3), as at the end of a join, it names no key, opens no agent and asks none for its
+// sign-in: it ends when the owner's work is here.
+func TestBackInATerminalWithoutSessions(t *testing.T) {
+	for _, c := range []struct{ name, agent, claude string }{
+		{"no agent on this computer", "claude", ""},
+		{"an agent that is signed out", "claude", `case "$1" in --version) echo "2.1.300 (Claude Code)" ;; *) exit 1 ;; esac`},
+		{"a session of another agent", "opencode", ""},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			if c.claude != "" && contract.HostOS() == contract.OSWindows {
+				t.Skip("the stand-in is a shell script")
+			}
+			r := newRig(t, true)
+			t.Setenv("HOME", r.home)
+			called, path := filepath.Join(r.home, "called"), t.TempDir()
+			if c.claude != "" {
+				path = program(t, "claude", "echo \"$*\" >> '"+called+"'\n"+c.claude)
+			}
+			facts := func(here bool) restore.Facts {
+				f := backFacts(r, here)
+				f.Session.Agent = c.agent
+				return f
+			}
+			d := r.backDaemon(t, nil)
+			watch := func() (keys io.Writer, out *lockedOut, stop context.CancelFunc, done chan int) {
+				d.set(facts(false))
+				keys, out, stop, done = r.terminal(t, 80, []string{"LUNAFOLD_SESSIONS=", "NO_COLOR=1", "PATH=" + path}, "back", "--watch")
+				see(t, out, "Your projects are coming.")
+				return keys, out, stop, done
+			}
+
+			keys, out, _, done := watch()
+			d.set(facts(true))
+			see(t, out, "You can go on now.\nshop is here: 4 branches, 12 changes not committed\nYour last session: Fix the cart total")
+			if _, err := io.WriteString(keys, "\n"); err != nil {
+				t.Fatal(err)
+			}
+			d.askedAgain(t)
+			d.set(workHere(facts(true)))
+			if code := ended(t, done); code != 0 {
+				t.Fatalf("exit %d: %s", code, out)
+			}
+			if s := out.String(); !strings.Contains(s, "Your work is here.") || strings.Contains(s, "Enter") || strings.Contains(s, "opens") {
+				t.Errorf("%q", s)
+			}
+			if b, err := os.ReadFile(called); err == nil {
+				t.Errorf("the agent was called: %q", b)
+			}
+
+			_, out, stop, done := watch()
+			stop()
+			if code := ended(t, done); code != 0 || !strings.HasSuffix(out.String(), "\nIt goes on by itself. See it again: lunafold back --watch\n") {
+				t.Errorf("Ctrl+C: exit %d, %q", code, out)
+			}
+		})
+	}
 }
 
 // Claude goes on as `lunafold claude --resume` does.

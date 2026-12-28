@@ -44,7 +44,7 @@
     Looking at build-box, a few seconds
   ✓ build-box: Ubuntu 24.04, 4 CPUs, 8 GB memory.
   × Your hub has a server already, attic, and takes one for now.
-    Remove it on your phone to add this one.
+    Remove it on your dashboard to add this one.
 (1)
 
 == key_lost
@@ -53,7 +53,7 @@
     Looking at build-box, a few seconds
   ✓ build-box: Ubuntu 24.04, 4 CPUs, 8 GB memory.
   × Your hub knows build-box, but this server lost its key. Remove
-    build-box on your phone, then add it again.
+    build-box on your dashboard, then add it again.
 (1)
 
 == no_name

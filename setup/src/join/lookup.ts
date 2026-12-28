@@ -2,8 +2,9 @@
 // typed, or the only one. When that is not clear the run stops and names each: it asks nothing and takes no second best.
 import type { Ctx } from "../context.ts";
 import { SetupError } from "../errors.ts";
+import { uploadEnded } from "../state.ts";
 import { guarded } from "../steps/cloudflare.ts";
-import { described, type Hub, joinWord, lookForHubs, nameOf, OUR_NAME, told } from "../steps/router-host.ts";
+import { beingFilled, described, type Hub, joinWord, lookForHubs, nameOf, OUR_NAME, told } from "../steps/router-host.ts";
 import { oneLine } from "../ui/look.ts";
 
 export const hostOf = (hub: Hub): string => hub.origin.replace(/^https:\/\//, "").toLowerCase();
@@ -26,10 +27,14 @@ function entry(ctx: Ctx, hub: Hub, all: Hub[]): string {
 
 /** The hub to join. `word`: what was typed. */
 export async function findHub(ctx: Ctx, word: string | undefined): Promise<Hub> {
-  const { hubs, silent } = await guarded(ctx, () => lookForHubs(ctx), "Looking for your hub");
+  const { hubs, silent, filling } = await guarded(ctx, () => lookForHubs(ctx), "Looking for your hub");
   const fits = word === undefined ? hubs : meant(hubs, word);
   const [hub] = fits;
-  if (hub !== undefined && fits.length === 1) return hub;
+  if (hub !== undefined && fits.length === 1) {
+    // A setup of its own that was cut can have made it: it is whole, and uninstall gives no line that deletes it.
+    uploadEnded(ctx.state, hub.account.id, hub.name);
+    return hub;
+  }
 
   const where = ctx.session.cloudflareGuess === undefined ? "This Cloudflare account has" : "Your Cloudflare accounts have";
   const unsaid = silent.find((name) => OUR_NAME.test(name));
@@ -38,6 +43,8 @@ export async function findHub(ctx: Ctx, word: string | undefined): Promise<Hub> 
       why: "it may be the hub you mean.",
     });
   }
+  const [empty] = filling;
+  if (hub === undefined && empty !== undefined) throw beingFilled(empty);
   const [first] = hubs;
   if (first === undefined) {
     throw new SetupError(

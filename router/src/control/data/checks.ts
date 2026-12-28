@@ -144,7 +144,11 @@ export function takeChange(v: unknown): DataChange {
     if (typeof from !== "string" || from === path) throw invalid("from", "path");
     return { ...base, ...version, ...made, op, from };
   }
-  return { ...base, ...version, ...made, op, ...(conflictOf !== undefined && { conflictOf: takeConflict(conflictOf) }), ...(c["entry"] !== undefined && { entry: takeEntry(c["entry"]) }) };
+  return {
+    ...{ ...base, ...version, ...made, op, ...(conflictOf !== undefined && { conflictOf: takeConflict(conflictOf) }) },
+    ...(c["entry"] !== undefined && { entry: takeEntry(c["entry"]) }),
+    ...(c["ageMs"] !== undefined && { ageMs: whole(c["ageMs"], "ageMs") }),
+  };
 }
 
 function takeEntry(v: unknown): DataEntryRef {

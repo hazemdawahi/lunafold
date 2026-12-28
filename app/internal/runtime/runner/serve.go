@@ -33,7 +33,9 @@ func (r *runner) serve(ctx context.Context) error {
 		cancel()
 		loops.Wait() // no health write after Run returns
 		r.bg.Wait()
-		r.agents.Close()
+		if r.agents != nil {
+			r.agents.Close()
+		}
 	}()
 	r.health.set(StateStarting)
 	loops.Add(1)
@@ -84,9 +86,16 @@ func (r *runner) serve(ctx context.Context) error {
 		return r.stop(stopNode, nodeDone, "shutdown")
 	}
 	r.setupDone.Store(true)
-	r.agents.Start()
+	if r.agents != nil {
+		r.agents.Start()
+	}
 	r.health.set(StateReady)
 	r.log.Info("runner ready")
+	loops.Add(1)
+	go func() {
+		defer loops.Done()
+		r.commands.run(runCtx)
+	}()
 	// A stop signal ends the announcing, and so does this function's return (before the loops are waited for).
 	awake, announced := context.WithCancel(ctx)
 	defer announced()
@@ -141,10 +150,9 @@ func (r *runner) startNode(ctx context.Context) (stop context.CancelFunc, done c
 	return stop, done
 }
 
-// setUp is step 2: mirror paths, sync, the agent config and shared classes, the tool setup, the Claude version, the end
-// of a login that an API key replaced, the token rotation. Sync runs under ctx until the node stops. The first config
-// sync, the waits for the agent software and the token rotation run under stop, which SIGTERM ends, so a stop never
-// waits behind them (D-135); a runner that is stopping starts no tool setup and does not rotate its token.
+// setUp is step 2: mirror paths, sync, values, the agent's own part (setUpAgent) and the token rotation. Sync runs under
+// ctx until the node stops. The token rotation runs under stop, which SIGTERM ends, so a stop never waits behind it
+// (D-135); a runner that is stopping does not rotate its token.
 func (r *runner) setUp(ctx, stop context.Context) {
 	if err := makeDirs(r.layoutNow(), r.pathRoot(), r.owner()); err != nil {
 		r.log.Error("mirror paths not created", "error", logsafe.Err(err))
@@ -157,6 +165,20 @@ func (r *runner) setUp(ctx, stop context.Context) {
 	r.syncedUp, r.changed = true, false
 	r.mu.Unlock()
 	r.startValues(ctx, stop)
+	if !r.o.BackgroundOnly { // else nothing of an agent is here (machine.md §1.10)
+		r.setUpAgent(ctx, stop)
+	}
+	if stop.Err() != nil {
+		return
+	}
+	r.rotateToken(stop)
+	r.n.Engine.RefreshStatus()
+}
+
+// setUpAgent brings the agent config and shared classes, the tool setup and the Claude version, and ends a login that an
+// API key replaced. The first config sync and the waits for the agent software run under stop as well (D-135); a runner
+// that is stopping starts no tool setup.
+func (r *runner) setUpAgent(ctx, stop context.Context) {
 	if err := r.n.Agent.SyncConfig(stop); err == nil {
 		r.writeGitAuthor()
 		r.setUpTools(ctx, stop)
@@ -173,8 +195,6 @@ func (r *runner) setUp(ctx, stop context.Context) {
 		return
 	}
 	r.keyEndsLogin(stop)
-	r.rotateToken(stop)
-	r.n.Engine.RefreshStatus()
 }
 
 // announceReady sends presence.awake until one is acked or ctx ends (a stop signal, serve's return): the runner's
@@ -262,17 +282,43 @@ func (r *runner) rotateToken(ctx context.Context) {
 // the whole server the rest of that time saves files (saveRest).
 func (r *runner) stop(cancel context.CancelFunc, nodeDone chan error, reason string) error {
 	r.log.Info("runner stopping", "reason", reason)
+	if reason == "shutdown" {
+		r.commands.stopping() // before anything slow: the next start of the server does not begin what waits now
+	}
 	r.health.set(StateDraining)
 	began := time.Now()
 	go r.n.StopData(context.Background())      // nor a big file
 	r.projects.rest(context.Background())      // no install takes time from the sessions
 	budget := r.projects.leave(r.stopBudget()) // the databases end last, once no agent is left
+	ctx, over := context.WithTimeout(context.Background(), budget)
+	defer over()
+	jobs := r.jobsAtStop(ctx, reason)
 	r.n.Engine.Sleep(contract.ContinuationShutdown, "shutdown", budget)
+	jobs.Wait() // what they wrote at their end is saved too
 	r.saveRest(budget - time.Since(began))
 	r.projects.Stop()
 	cancel()
 	<-nodeDone
 	return nil
+}
+
+// jobsAtStop is this process's part in the end of the jobs at a stop signal, beside that of the sessions. The outer process
+// asks them all at the same signal, as the machine. When the owner stops this server his word counts more, and it comes from
+// here: only this process knows of his order (jobs.md §8). After any other end of the runner the jobs go on.
+func (r *runner) jobsAtStop(ctx context.Context, reason string) *sync.WaitGroup {
+	parts := new(sync.WaitGroup)
+	if reason != "shutdown" {
+		return parts
+	}
+	parts.Go(func() { r.lastWords(ctx) })
+	if r.resting() && r.o.Executable != "" {
+		parts.Go(func() {
+			if err := stopJobs(ctx, r.o.Executable, jobsDir(r.data), r.fileOwner(), contract.JobStopperOwner); err != nil {
+				r.log.Warn("the jobs were not all stopped", "error", err)
+			}
+		})
+	}
+	return parts
 }
 
 // healthLoop rewrites health.json every runnerHealthIntervalMs. A sign-in since the last time ends the state of a failed
@@ -289,12 +335,14 @@ func (r *runner) healthLoop(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case <-t.C():
-			if r.signedIn() {
-				e := r.node().Engine
-				e.ClearAuthFailure()
-				e.RefreshStatus()
+			if !r.o.BackgroundOnly {
+				if r.signedIn() {
+					e := r.node().Engine
+					e.ClearAuthFailure()
+					e.RefreshStatus()
+				}
+				r.writeGitAuthor()
 			}
-			r.writeGitAuthor()
 			r.gpu.read()
 			r.health.write()
 		}
@@ -318,7 +366,7 @@ func (r *runner) idleLoop(ctx context.Context, exit chan<- struct{}) {
 		case <-t.C():
 		}
 		now := r.clock.Now()
-		if r.n.Engine.Busy() || r.projects.busy() || r.n.WS.State() != contract.ConnReady {
+		if r.n.Engine.Busy() || r.jobsBusy() || r.projects.busy() || r.n.WS.State() != contract.ConnReady {
 			since = now
 			continue
 		}

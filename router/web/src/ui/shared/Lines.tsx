@@ -82,6 +82,7 @@ export function SlowLine({ active, wait = WAIT.slow, onAgain = askAgain, classNa
 export function OfflineLine() {
   const way = useHubWay();
   const at = useStore(app, (s) => s.heardAt);
+  const rests = useStore(app, (s) => s.rests);
   const now = useNow();
   const fromStart = useRef(way !== "there");
   const makeRoom = useCallback((line: HTMLDivElement | null) => {
@@ -99,8 +100,9 @@ export function OfflineLine() {
         <span className="min-w-0">{WAIT.slow}</span>
       ) : (
         <>
-          <WifiOff aria-hidden="true" className="size-4 shrink-0" strokeWidth={1.8} />
-          <span className="min-w-0">{offlineWords(at, now)}</span>
+          {/* Nothing is wrong with the network of somebody whose hub rests until the next free day. */}
+          {rests === null ? <WifiOff aria-hidden="true" className="size-4 shrink-0" strokeWidth={1.8} /> : null}
+          <span className="min-w-0">{rests ?? offlineWords(at, now)}</span>
           <Button variant="link" className={LINK_BUTTON} onClick={askAgain}>
             Try again
           </Button>

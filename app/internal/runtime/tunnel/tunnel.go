@@ -1,6 +1,6 @@
 // Package tunnel carries forwarded connections between a laptop and a machine (stream.md §12.2): for each pair of devices
 // one HTTP/2 connection over one WebSocket through the router, the laptop its client and the machine its server. Each
-// forwarded TCP connection is one CONNECT stream.
+// forwarded TCP connection is one CONNECT stream. DialData opens a tunnel of its own for a big file between two computers.
 package tunnel
 
 import (
@@ -279,19 +279,40 @@ func (t *Tunnels) open(p *peer) (long bool, err error) {
 }
 
 func (t *Tunnels) dial(p *peer) (*conn, error) {
-	token, err := t.cfg.Token(p.ctx)
+	return dial(p.ctx, t.cfg, url.Values{"peer": {p.id}})
+}
+
+// DialData opens the tunnel for a big file between this computer and another one, and returns once the other one is there too
+// (stream.md §12.2, data-moves.md §5.8). ctx ends it at any time. The bytes in it are the data pipe's. Nothing opens it again.
+func DialData(ctx context.Context, cfg Config, peerID string) (net.Conn, error) {
+	if cfg.Clock == nil {
+		cfg.Clock = contract.SystemClock
+	}
+	c, err := dial(ctx, cfg, url.Values{"peer": {peerID}, "for": {"data"}})
+	if err != nil {
+		return nil, err
+	}
+	if err := c.ready(); err != nil {
+		return nil, contract.NewError(contract.CodeUnavailable, "the other computer did not come")
+	}
+	return c, nil
+}
+
+// dial opens the socket of a tunnel that lives as long as ctx.
+func dial(ctx context.Context, cfg Config, query url.Values) (*conn, error) {
+	token, err := cfg.Token(ctx)
 	if err != nil {
 		return nil, contract.NewError(contract.CodeUnauthorized, "no device token")
 	}
 	header := http.Header{"Authorization": {"Bearer " + token}}
-	if t.cfg.UserAgent != "" {
-		header.Set("User-Agent", t.cfg.UserAgent)
+	if cfg.UserAgent != "" {
+		header.Set("User-Agent", cfg.UserAgent)
 	}
-	c := newConn(p.ctx, t.cfg.Clock)
-	ctx, cancel := context.WithTimeout(p.ctx, ms(contract.AckTimeoutMs))
+	c := newConn(ctx, cfg.Clock)
+	ctx, cancel := context.WithTimeout(ctx, ms(contract.AckTimeoutMs))
 	defer cancel()
-	ws, resp, err := websocket.Dial(ctx, wsclient.URL(t.cfg.RouterURL, contract.TunnelWSPath)+"?peer="+url.QueryEscape(p.id), &websocket.DialOptions{
-		HTTPClient: t.cfg.HTTPClient, HTTPHeader: header, Subprotocols: []string{contract.TunnelSubprotocol},
+	ws, resp, err := websocket.Dial(ctx, wsclient.URL(cfg.RouterURL, contract.TunnelWSPath)+"?"+query.Encode(), &websocket.DialOptions{
+		HTTPClient: cfg.HTTPClient, HTTPHeader: header, Subprotocols: []string{contract.TunnelSubprotocol},
 		OnPongReceived: func(context.Context, []byte) { c.hear() }})
 	if err != nil {
 		c.end(err)

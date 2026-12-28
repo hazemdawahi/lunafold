@@ -44,4 +44,10 @@ describe("a PC that joins", () => {
     expect(pc.outsideFiles()).toEqual(outside);
     expect(w.fs.files.has(inside(`${PC_BIN}\\lunafold.exe`))).toBe(false);
   });
+
+  it("names the command of the other computer, and not its own, when nobody has confirmed the hub", async () => {
+    const { w, join } = newPc();
+    w.hub1.passkeys = false;
+    expect(await stop(join(LINE))).toMatchObject({ code: "no_passkey", hint: "run `npx\u00a0lunafold` again on the computer that made it. It goes on from there." });
+  });
 });

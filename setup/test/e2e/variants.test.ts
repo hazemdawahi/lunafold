@@ -598,7 +598,7 @@ describe("custom domain (D-47)", () => {
     expect((w.state().router as Record<string, unknown>).alwaysUseHttps).toBe("api");
     const cfg = JSON.parse(w.fs.text(`${HOME}/.lunafold/config.json`) ?? "");
     expect(cfg.routerUrl).toBe("https://files.example.com");
-    expect(w.output()).toContain("https://files.example.com/setup#code=");
+    expect(w.dashboards).toEqual([expect.stringMatching(/^https:\/\/files\.example\.com\/setup#code=/)]);
     expect(w.output()).toContain("turns off Browser Integrity Check for URI paths starting with /dav/: https://developers.cloudflare.com/waf/tools/browser-integrity-check/");
   });
 

@@ -1,0 +1,8 @@
+{
+  "spaceId": "spc_01m4ct3ve8hmpcbsmmqz5y9jyz",
+  "path": "train/checkpoints/old.pt",
+  "kind": "file",
+  "op": "delete",
+  "base": 3,
+  "ageMs": 604800000
+}

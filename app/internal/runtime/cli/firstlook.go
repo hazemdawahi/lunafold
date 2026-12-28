@@ -89,20 +89,23 @@ func (e *Env) firstLook(ctx context.Context, cwd, folder string) error {
 	if !filepath.IsAbs(e.Home) {
 		return errors.New("HOME is not an absolute path")
 	}
+	// In a process of its own, which goes on when this one ends: an agent that is stopped while it renews its sign-in can lose
+	// it (agent-profiles.md §2.2). It ends by itself after agentProbeTimeoutMs.
+	signedIn := func(p contract.AgentProfile, program string) (bool, error) {
+		cmd := exec.Command(e.Executable, "first-look", "--signed-in", p.Kind, "--program", program)
+		cmd.Env = e.Environ
+		cmd.SysProcAttr = detached()
+		err := cmd.Run()
+		if exit, ok := errors.AsType[*exec.ExitError](err); ok && exit.ExitCode() == exitSignedOut {
+			return false, nil
+		}
+		return err == nil, err
+	}
+	if e.backgroundOnly() {
+		signedIn = nil // Lunafold starts no agent, so it asks none
+	}
 	l, err := firstlook.Look(ctx, firstlook.Options{Cwd: cwd, Folder: folder, Home: e.Home, Environ: e.Environ, Goos: runtime.GOOS,
-		Profiles: e.agentProfiles(),
-		// In a process of its own, which goes on when this one ends: an agent that is stopped while it renews its sign-in can lose
-		// it (agent-profiles.md §2.2). It ends by itself after agentProbeTimeoutMs.
-		SignedIn: func(p contract.AgentProfile, program string) (bool, error) {
-			cmd := exec.Command(e.Executable, "first-look", "--signed-in", p.Kind, "--program", program)
-			cmd.Env = e.Environ
-			cmd.SysProcAttr = detached()
-			err := cmd.Run()
-			if exit, ok := errors.AsType[*exec.ExitError](err); ok && exit.ExitCode() == exitSignedOut {
-				return false, nil
-			}
-			return err == nil, err
-		},
+		Profiles: e.agentProfiles(), SignedIn: signedIn,
 		Disk: func(folder string) bool { return len(daemon.SpaceRefusals([]contract.LocalSpace{{Path: folder}})) > 0 }})
 	if err != nil {
 		return err

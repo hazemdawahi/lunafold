@@ -13,7 +13,7 @@ function setup(opts: { random?: number; probe?: "ok" | "unauthorized" | "unknown
   const sockets: FakeSocket[] = [];
   const states: ConnState[] = [];
   const messages: unknown[] = [];
-  const counts = { unauthorized: 0, probes: 0 };
+  const counts = { unauthorized: 0, probes: 0, pongs: 0 };
   const env: Env = {
     createSocket: (url, protocols) => {
       const s = new FakeSocket(url, protocols);
@@ -31,7 +31,7 @@ function setup(opts: { random?: number; probe?: "ok" | "unauthorized" | "unknown
   };
   const client = new ViewerClient(
     "wss://router.test/v1/ws/view",
-    { onMessage: (m) => messages.push(m), onState: (s) => states.push(s), onUnauthorized: () => counts.unauthorized++ },
+    { onMessage: (m) => messages.push(m), onPong: () => counts.pongs++, onState: (s) => states.push(s), onUnauthorized: () => counts.unauthorized++ },
     env,
   );
   const socket = () => sockets[sockets.length - 1]!;
@@ -220,7 +220,7 @@ describe("session.subscribe", () => {
 });
 
 describe("liveness", () => {
-  it("sends the exact ping frame every viewerHeartbeatIntervalMs and keeps pong internal", () => {
+  it("sends the exact ping frame every viewerHeartbeatIntervalMs, and its pong is a sign of life and no message", () => {
     const t = setup();
     t.client.start();
     const s = connect(t);
@@ -232,6 +232,7 @@ describe("liveness", () => {
     expect(PING_FRAME).toBe('{"v":1,"type":"ping"}');
     s.receive({ v: 1, type: "pong" });
     expect(t.messages).toEqual([]);
+    expect(t.counts.pongs).toBe(1);
     t.timers.advance(D.viewerHeartbeatIntervalMs);
     expect(s.pings()).toBe(2);
   });

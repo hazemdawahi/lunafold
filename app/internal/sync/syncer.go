@@ -327,6 +327,35 @@ func (s *Syncer) AppliedSeq(ns string) int64 {
 	return 0
 }
 
+// AppliedIn is AppliedSeq as if ns had only the files at, below and above folder, so that a file which waits in another project
+// holds nothing up; holds is the first of them that waits, "" with none (contract.SyncerIn).
+func (s *Syncer) AppliedIn(ns, folder string) (seq int64, holds string) {
+	if e := s.engine(ns); e != nil {
+		return e.appliedIn(folder)
+	}
+	return 0, ""
+}
+
+// staleRules are the unsafe_path rules of a version that this disk could have and does not. Not among them: a name or a link that
+// this system cannot hold at all, which would be there for good (disk_refused, name_collision, symlink_unsupported, windows_*),
+// and what the system keeps somewhere else (not_syncable).
+var staleRules = []string{"no_permission", "blob_missing", "write_failed", "in_use", "git_locked", "kept_local"}
+
+// RefusedIn is contract.SyncerRefused. An agent's settings that hold a secret stay as they are here by a rule of their own
+// (state.md §10.3), and no command needs them.
+func (s *Syncer) RefusedIn(ns, folder string) (path, rule string) {
+	e := s.engine(ns)
+	if e == nil {
+		return "", ""
+	}
+	for p, c := range e.skippedChanges() {
+		if slices.Contains(staleRules, c.Rule) && !settingsFile(p) && (isUnder(p, folder) || isUnder(folder, p)) && (path == "" || p < path) {
+			path, rule = p, c.Rule
+		}
+	}
+	return path, rule
+}
+
 // Status is the per-namespace state for device.status and the control socket.
 func (s *Syncer) Status() []contract.NamespaceSyncStatus {
 	out := []contract.NamespaceSyncStatus{}

@@ -11,7 +11,7 @@ import { HOME, TMP, TOOL_DIR, TOOL_FILES, TOOL_ROOT, World } from "../helpers/wo
 const V = DEFAULTS.wranglerVersion;
 const JS = `${TOOL_DIR}/node_modules/wrangler/bin/wrangler.js`;
 const STAGING = `${TOOL_ROOT}/.${V}.partial`;
-const WAIT = ".. Getting Cloudflare's sign-in ready";
+const WAIT = ".. Getting Cloudflare's sign-in ready (17 MB)";
 const AGAIN = "run the same command again.";
 const leftovers = (w: World) => [...w.fs.files.keys(), ...w.fs.dirs.keys()].filter((p) => p.includes(".partial") || p.startsWith(`${TMP}/lunafold-npm-`));
 const inAccount = (w: World) => [w.cf.workers.size, w.cf.buckets.size, w.cf.logins];
@@ -47,6 +47,7 @@ describe("Cloudflare's tool", () => {
       PATH: "/opt/homebrew/bin:/usr/bin:/bin",
       HOME,
       npm_config_cache: `${tmp}/cache`,
+      UV_THREADPOOL_SIZE: "16",
       HTTPS_PROXY: "http://proxy.example:3128",
       NPM_TOKEN: "secret-of-npm",
     });

@@ -14,7 +14,7 @@ Go/TypeScript types. Scope comes from the owner's plan, which is private; decisi
 | state.md | namespaces, blobs and chunks, index entries, commits, paths, change feed, history, conflicts, guard, ignore rules, locks, `.git`, agent namespace, sanitization, path tokens, `enc`, projects | A1, A2, B1, B3 |
 | modes.md | where a session runs, presence, session states, desired runner, leases and fencing, prompt queue, machine lifecycle | A3, B1, B2 |
 | handoff.md | release and acquire procedures, every handoff scenario, continuation, idempotency | A3, A2, B1 |
-| jobs.md | commands that outlive their agent: the wrapper, the keeper, the folder, the tools, what a session is told (not switched on) | A2, A3, B1 |
+| jobs.md | commands that outlive what started them: the keeper, the folder, the list, reading and stopping from outside; the wrapper and what a session is told (not switched on) | A2, A3, B1, B2 |
 | files-api.md | HTTP API: conventions, route index, error catalog, every route and shape | all |
 | webdav.md | the WebDAV endpoint and the `FilesService` interface | B3, B1 |
 | auth.md | principals, passkeys, codes, tokens, web sessions, bootstrap, app passwords, CSRF, headers, rate limits, rotation, scope matrix | B1, B2, B3, A3, C2 |
@@ -74,7 +74,7 @@ no other file holds a number for it. Every error is a code from files-api.md §3
 | Last holder | The device that held the lease most recently (`lastHolderDeviceId`). |
 | Fencing | Refusing writes from anyone but the current holder (or last holder, D-14) of an epoch. |
 | Handoff | Moving a session between devices: release, then acquire (handoff.md). |
-| Job, keeper, run | A command of an agent that Lunafold keeps / the process that owns it / one agent process (jobs.md §1). |
+| Job, keeper, run | A command that Lunafold keeps / the process that owns it / one agent process (jobs.md §1). |
 | ResumeFrom | What the new holder must have synced before resuming (stream.md §7.3). |
 | Continuation | Whether and how to continue a cut turn after a handoff (handoff.md §11). |
 | Ring | One push about one thing that waits or ended, to every browser with an address (push.md §1). |
@@ -241,8 +241,9 @@ COULD = only if time remains. Every item names the section that defines it; test
   the `/data` layout with owners and modes recreated at every start, `/.fly` locked, npm flags
   `contract.MachineNpmConfigArgs()`, device token sources in order (machine.md §1.2, §1.4); logging rules (machine.md
   §1.8); `LUNAFOLD_ACP_AGENT_COMMAND` for tests (config.md §5); `lunafold setup` (architecture.md §4.2).
-- MUST jobs, not switched on: the wrapper and the keeper (jobs.md §3, §4, §8); the store, the tools and `lunafold jobs`
-  (jobs.md §5 to §7, §9, §11).
+- MUST jobs: the keeper, the store and `lunafold jobs` (jobs.md §4 to §6, §8, §11); the list, `job.read`, `job.stop` and
+  `job.ended` of a server and of a computer (§10, §12); a server's outer process (machine.md §1.5). Not switched on: the
+  wrapper, the tools and the text for a session (§3, §7, §9).
 - MUST `LeaseOracle` and `EventSink` (architecture.md §5.6–§5.7); wiring of all seams (architecture.md §5.1).
 - MUST own copies on one device: the engine behind `Copies` and the command `lunafold copies`, tested with the real git
   (copies.md).

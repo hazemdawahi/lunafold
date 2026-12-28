@@ -29,6 +29,13 @@ describe("machinesOf", () => {
     ]);
   });
 
+  it("calls a computer asleep for the whole night, and not offline once its connection has ended", () => {
+    const states = (...devices: Device[]) => machinesOf(status({ devices })).flatMap((m) => (m.kind === "computer" ? [m.state] : []));
+    expect(states(device({ presence: "offline", asleep: true }), { ...mini, presence: "offline" })).toEqual(["asleep", "offline"]);
+    // Whoever is there again sleeps no more, whatever an old word says.
+    expect(states(device({ presence: "online", asleep: true }), { ...mini, presence: "sleeping" })).toEqual(["online", "asleep"]);
+  });
+
   it("has one word for each state the hub can say of its server", () => {
     const states = { not_configured: "not_set_up", stopped: "off", starting: "starting", ready: "online", draining: "stopping", stopping: "stopping", failed: "failed", offline: "offline" } as const;
     for (const [state, name] of Object.entries(states)) {

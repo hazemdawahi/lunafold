@@ -30,7 +30,7 @@ type Config struct {
 	// OnWelcome runs after welcome and before any pushed message is dispatched and before the
 	// state becomes ready. It must not wait for replies of Call.
 	OnWelcome func(ctx context.Context, w contract.DeviceWelcomeMsg)
-	// OnUnauthorized runs on an upgrade 401 or close 4401; returning true retries at once (the
+	// OnUnauthorized runs on the router's own upgrade 401 or close 4401; returning true retries at once (the
 	// runner falls back to another token, machine.md §1.5).
 	OnUnauthorized func(ctx context.Context) bool
 	// OnConnError receives connection-level error frames (no replyTo).
@@ -355,7 +355,8 @@ func (c *Client) Run(ctx context.Context) error {
 		if res.manual {
 			continue
 		}
-		refused := res.stop == StopUnauthorized || res.code == contract.CloseUnauthorized
+		// Not a 401 of a proxy in between, which has no error of the router: the token is as good as before (machine.md §1.5).
+		refused := res.stop == StopUnauthorized && res.err.Code == contract.CodeUnauthorized || res.code == contract.CloseUnauthorized
 		if refused && c.cfg.OnUnauthorized != nil && c.cfg.OnUnauthorized(ctx) {
 			continue
 		}

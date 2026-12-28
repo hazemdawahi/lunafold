@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -100,7 +101,7 @@ func (e *Env) printStatus(st contract.DaemonStatus) {
 	if !st.Router.Stopped {
 		first := "Connected."
 		if !st.Router.Connected {
-			first, level = "Not connected.", ""
+			first, level = cmp.Or(e.words().RestsLine(st.Router.LastError), "Not connected."), ""
 			if n := filesUp(st.Spaces); n > 0 {
 				first += " " + statustext.Count(n, "file waits", "files wait") + " to go up."
 			}
@@ -274,7 +275,7 @@ func folderLines(st contract.DaemonStatus, w statustext.Words, goos string) (lev
 		case contract.SyncError:
 			why := statustext.Stopped(s, st.Warnings, name(s))
 			if why != "" && st.Router.Connected {
-				lines = append(lines, f+": syncing stopped: "+why+". It tries again.")
+				lines = append(lines, f+": syncing stopped: "+why+". "+w.Again(s.LastError))
 			}
 			if refused > 0 && why == "" && up == 0 && s.PendingDownloads == 0 {
 				rest = append(rest, f)
@@ -297,7 +298,7 @@ func folderLines(st contract.DaemonStatus, w statustext.Words, goos string) (lev
 			}
 		}
 	}
-	if line := waitLine(st.Spaces, goos); line != "" {
+	if line := waitLine(st.Spaces, w, goos); line != "" {
 		lines = append(lines, line)
 	}
 	if n := int64(len(fileLines)); n > contract.SyncProblemsMax {
@@ -311,7 +312,7 @@ func folderLines(st contract.DaemonStatus, w statustext.Words, goos string) (lev
 	if n := int64(len(secrets)); n > 0 {
 		lines = append(lines, statustext.Count(n, "file waits", "files wait")+" for your answer in the app.")
 	}
-	lines = append(lines, agentLines(st)...)
+	lines = append(append(lines, agentLines(st, w)...), stayLines(st.Staying)...)
 	var is []string
 	if len(good) > 0 {
 		is = append(is, strings.Join(good, " and ")+" "+map[bool]string{true: "is", false: "are"}[len(good) == 1]+" in sync.")
@@ -323,7 +324,7 @@ func folderLines(st contract.DaemonStatus, w statustext.Words, goos string) (lev
 }
 
 // agentLines are the agents' own files that are not level. The first look has no line: it says nothing to act on.
-func agentLines(st contract.DaemonStatus) []string {
+func agentLines(st contract.DaemonStatus, w statustext.Words) []string {
 	var out []string
 	if !st.Router.Connected {
 		return nil
@@ -336,9 +337,10 @@ func agentLines(st contract.DaemonStatus) []string {
 		}
 		switch {
 		case ns.LastError != nil:
-			out = append(out, whose+statustext.Reason(ns.LastError.Code)+". It tries again.")
+			out = append(out, whose+statustext.Reason(ns.LastError.Code)+". "+w.Again(ns.LastError))
 		case ns.Waiting != nil && ns.Waiting.For == contract.WaitForDay:
-			out = append(out, whose+statustext.Reason(contract.CodePlatformQuotaExceeded)+". It tries again.")
+			day := statustext.DayError(ns.Waiting)
+			out = append(out, whose+statustext.Reason(day.Code)+". "+w.Again(day))
 		case ns.Waiting != nil:
 			out = append(out, whose+statustext.Reason(contract.CodeInsufficientStorage)+". It tries again.")
 		case up > 0:
@@ -350,8 +352,24 @@ func agentLines(st contract.DaemonStatus) []string {
 	return out
 }
 
+// stayLines are about the sessions of agents that stay on this computer (agents.md §8.5).
+func stayLines(staying []contract.DaemonStaying) (out []string) {
+	for _, s := range staying {
+		name := statustext.Safe(contract.PickedName(s.Agent))
+		switch {
+		case s.TooOld:
+			out = append(out, name+" on this computer is too old, so its sessions stay here. Update "+name+".")
+		case s.Sessions != nil && *s.Sessions == 1:
+			out = append(out, "1 "+name+" session stays on this computer. It was edited or forked.")
+		case s.Sessions != nil && *s.Sessions > 1:
+			out = append(out, statustext.Number(*s.Sessions)+" "+name+" sessions stay on this computer. They were edited or forked.")
+		}
+	}
+	return out
+}
+
 // waitLine says in one line what waits on this computer for the hub, and why; "" when nothing does (state.md §2.5).
-func waitLine(spaces []contract.DaemonSpaceStatus, goos string) string {
+func waitLine(spaces []contract.DaemonSpaceStatus, w statustext.Words, goos string) string {
 	var room int64
 	var day *contract.SyncWaiting
 	for _, s := range spaces {
@@ -370,10 +388,12 @@ func waitLine(spaces []contract.DaemonSpaceStatus, goos string) string {
 	switch {
 	case room > 0:
 		return fmt.Sprintf("Your hub is full. %s of older projects wait on this %s.", statustext.Size(room), here)
-	case day != nil && day.Until != nil:
-		return "The rest goes up after " + time.UnixMilli(*day.Until).Format("15:04") + ", when Cloudflare's free day starts again."
 	case day != nil:
-		return "The rest goes up when Cloudflare's free day starts again."
+		until, _ := w.Rests(statustext.DayError(day))
+		if until == "" {
+			return "The rest waits to go up. It tries again."
+		}
+		return "The rest goes up " + until + ", when Cloudflare's free day starts again."
 	}
 	return ""
 }
@@ -512,7 +532,7 @@ func runDoctor(ctx context.Context, e *Env, args []string) error {
 // localDoctor runs the checks from disk when the daemon is down.
 func (e *Env) localDoctor(ctx context.Context) []contract.DoctorCheck {
 	p := e.paths()
-	in := daemon.DoctorInput{Secrets: e.Secrets, Probes: daemon.DoctorProbes{Command: e.Command}, Agents: manager.OnComputer(p.Root, p.StateDir)}
+	in := daemon.DoctorInput{BackgroundOnly: e.backgroundOnly(), Secrets: e.Secrets, Probes: daemon.DoctorProbes{Command: e.Command}, Agents: manager.OnComputer(p.Root, p.StateDir)}
 	cfg, err := e.loadConfig()
 	in.ConfigErr = err
 	if err == nil {

@@ -25,52 +25,64 @@ import {
 
 test.use({ viewport: { width: 390, height: 844 } });
 
-test("phone: a sheet plays its way out and is gone at once with reduced motion", async ({ page, mock }) => {
-  await sheetPlaysItsWayOut(page, mock, "phone");
-});
+test.describe("with sessions of our own", () => {
+  test.use({ ourSessions: true });
 
-test("phone: a sheet follows the finger that pulls it down, comes back or goes away", async ({ page, mock }) => {
-  await sheetFollowsTheFinger(page, mock);
-});
+  test("phone: a sheet plays its way out and is gone at once with reduced motion", async ({ page, mock }) => {
+    await sheetPlaysItsWayOut(page, mock, "phone");
+  });
 
-test("phone: Undo in a toast does back what was done with one tap", async ({ page, mock }) => {
-  await undoInAToast(page, mock);
-});
+  test("phone: a sheet follows the finger that pulls it down, comes back or goes away", async ({ page, mock }) => {
+    await sheetFollowsTheFinger(page, mock);
+  });
 
-test("phone: a sheet keeps the focus inside, closes on Escape and gives the focus back", async ({ page, mock, browserName }) => {
-  await sheetKeepsTheFocus(page, mock, "phone", browserName);
-});
+  test("phone: Undo in a toast does back what was done with one tap", async ({ page, mock }) => {
+    await undoInAToast(page, mock);
+  });
 
-test("phone: a confirm is an alert dialog that starts on Cancel", async ({ page, mock, browserName }) => {
-  await confirmIsAnAlertDialog(page, mock, "phone", browserName);
+  test("phone: a sheet keeps the focus inside, closes on Escape and gives the focus back", async ({ page, mock, browserName }) => {
+    await sheetKeepsTheFocus(page, mock, "phone", browserName);
+  });
+
+  test("phone: a confirm is an alert dialog that starts on Cancel", async ({ page, mock, browserName }) => {
+    await confirmIsAnAlertDialog(page, mock, "phone", browserName);
+  });
 });
 
 test("phone: a busy button keeps the focus, and a passkey sheet in the middle of its action gives it back", async ({ page, mock }) => {
   await aBusyButtonKeepsTheFocus(page, mock);
 });
 
-test("phone: a toast is announced to a screen reader and takes no taps", async ({ page, mock }) => {
-  await toastsAreAnnounced(page, mock);
+test.describe("with sessions of our own", () => {
+  test.use({ ourSessions: true });
+
+  test("phone: a toast is announced to a screen reader and takes no taps", async ({ page, mock }) => {
+    await toastsAreAnnounced(page, mock);
+  });
 });
 
 test("phone: the main button is the brand's violet with white text, light and dark", async ({ page, mock }) => {
   await mainButtonLook(page, mock, "phone");
 });
 
-test("phone: a passkey sheet that follows a confirm gives the focus back to what opened the confirm", async ({ page, mock }) => {
-  await focusBackAfterConfirmAndPasskey(page, mock, "phone");
-});
+test.describe("with sessions of our own", () => {
+  test.use({ ourSessions: true });
 
-test("phone: the keyboard goes round inside a confirm and a sheet, Option+Tab in Safari too", async ({ page, mock, browserName }) => {
-  await tabStaysInDialogs(page, mock, browserName);
-});
+  test("phone: a passkey sheet that follows a confirm gives the focus back to what opened the confirm", async ({ page, mock }) => {
+    await focusBackAfterConfirmAndPasskey(page, mock, "phone");
+  });
 
-test("phone: with reduced motion a busy button's spinner stands still", async ({ page, mock }) => {
-  await spinnerStandsStill(page, mock, "phone");
-});
+  test("phone: the keyboard goes round inside a confirm and a sheet, Option+Tab in Safari too", async ({ page, mock, browserName }) => {
+    await tabStaysInDialogs(page, mock, browserName);
+  });
 
-test("phone: with reduced motion a dialog opens at once", async ({ page, mock }) => {
-  await dialogsOpenWithoutMotion(page, mock, "phone");
+  test("phone: with reduced motion a busy button's spinner stands still", async ({ page, mock }) => {
+    await spinnerStandsStill(page, mock, "phone");
+  });
+
+  test("phone: with reduced motion a dialog opens at once", async ({ page, mock }) => {
+    await dialogsOpenWithoutMotion(page, mock, "phone");
+  });
 });
 
 test("phone: a sheet waits under the question it asks, and is as it was after a no", async ({ page, mock }) => {

@@ -1,19 +1,17 @@
 import { readAhead } from "../../files/listed.ts";
-import { preloadFor } from "../shell/screens.tsx";
+import { EditorScreen } from "../shell/screenParts.tsx";
 
 // Where a tap leads is loaded a moment before it: when a pointer, a finger or the focus comes to its button.
 
-const at = (screen: string) => ({ parts: [screen], query: new URLSearchParams() });
-
-/** A folder: the code of Files, and what is in it. */
+/** A folder: the code of Files, and what is in it. Only the tabs of a project ask for it (projects/ProjectTabs.tsx). */
 export function warmFolder(ns: string, dir: string): void {
-  preloadFor(at("files"), false);
+  void import("../shell/parts/ours/files.ts").catch(() => undefined);
   readAhead(ns, dir);
 }
 
 /** The editor, with CodeMirror. */
 export function warmEditor(): void {
-  preloadFor(at("edit"), false);
+  void EditorScreen.preload();
   void import("../../editor/codemirror.ts").catch(() => undefined);
 }
 

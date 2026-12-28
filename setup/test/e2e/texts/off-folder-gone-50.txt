@@ -1,0 +1,5 @@
+
+  ☾ Lunafold 0.4.0
+
+  × Your folder ~/dev is gone.
+    Fix: put it back. Until then nothing syncs.

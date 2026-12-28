@@ -8,11 +8,12 @@ import { DEFAULTS, FREE_PLAN_DEFAULTS } from "../../contracts/ts/src/index.ts";
 import { FakeMachineProvider } from "../../contracts/ts/src/machine-provider.ts";
 import { App } from "../src/control/app.ts";
 import type { Control } from "../src/control/control.ts";
+import { ownDay } from "../src/control/db.ts";
 import { setProviderFactory } from "../src/control/provider.ts";
 import type { Env } from "../src/env.ts";
 import { DAY_MS, setClock, utcDay } from "../src/lib/clock.ts";
 import { sha256Hex } from "../src/lib/crypto.ts";
-import { BOOTSTRAP_TOKEN, bootstrap, call, device, key, ok, sleep, webLogin, type Deployment, type Json, type Web } from "./helpers/client.ts";
+import { bootstrap, call, device, key, ok, sleep, webLogin, type Deployment, type Json, type Web } from "./helpers/client.ts";
 
 const API_KEY_AGENT = { agent: "claude", kind: "api_key", method: "ANTHROPIC_API_KEY", ok: true, cliVersion: "2.1.0", adapterVersion: "0.1.0", credentialSetAt: null, loginExpiresAt: null };
 const clock = { t: Date.now() };
@@ -101,21 +102,21 @@ describe("machine budgets (modes.md §11)", () => {
 });
 
 describe("Free plan caps (config.md §8–§9)", () => {
-  const auth = { method: "POST", authorization: `Bearer ${BOOTSTRAP_TOKEN}`, cookie: null, origin: null, csrf: null, ip: "192.0.2.10", userAgent: null };
-  const laptop = { name: "Free MacBook", appVersion: "0.1.0", os: "darwin", arch: "arm64" };
+  const auth = { method: "POST", authorization: null, cookie: null, origin: null, csrf: null, ip: "192.0.2.10", userAgent: null };
 
   /** A router App on the Free plan over its own Durable Object storage, with `used` rows already written today. */
   async function freeApp<T>(name: string, used: number, fn: (app: App) => Promise<T>): Promise<T> {
     return runInDurableObject(env.CONTROL.getByName(name), async (_instance: Control, state: DurableObjectState) => {
       const app = new App(state, { ...(env as Env), LUNAFOLD_PLAN: "free" } as Env);
-      await app.init();
+      app.db.migrate();
       app.db.setMeta("rows_written", { day: utcDay(clock.t), used });
+      await app.init(); // it starts with the count that is saved
       return fn(app);
     });
   }
 
-  it("warns at 80 % of doRowsWrittenPerDay", async () => {
-    const limit = FREE_PLAN_DEFAULTS.doRowsWrittenPerDay;
+  it("warns at 80 % of the hub's own day", async () => {
+    const limit = ownDay(FREE_PLAN_DEFAULTS.doRowsWrittenPerDay);
     await freeApp("free-plan-warn", Math.ceil(limit * 0.8), async (app) => {
       const w = app.status(clock.t).warnings.find((x) => x.code === "free_plan_quota");
       expect(w?.details).toEqual({ percent: 80, quota: "doRowsWrittenPerDay" });
@@ -134,22 +135,22 @@ describe("Free plan caps (config.md §8–§9)", () => {
       };
       looks(clock.t);
       expect(looks(clock.t)).toBe(0);
-      app.quota.record(clock.t, FREE_PLAN_DEFAULTS.doRequestsPerDay * 0.8);
+      app.quota.record(clock.t, ownDay(FREE_PLAN_DEFAULTS.doRequestsPerDay) * 0.8);
       expect(looks(clock.t)).toBe(1);
       expect(looks(clock.t + DAY_MS)).toBe(1);
     });
   });
 
   it("refuses writes with platform_quota_exceeded until the next UTC day and keeps serving reads", async () => {
-    await freeApp("free-plan-spent", FREE_PLAN_DEFAULTS.doRowsWrittenPerDay, async (app) => {
-      const refused = await app.api({ method: "POST", path: "/v1/bootstrap", query: {}, auth, body: { laptop, space: { name: "Files" }, machine: { provider: "none" } } });
+    await freeApp("free-plan-spent", ownDay(FREE_PLAN_DEFAULTS.doRowsWrittenPerDay), async (app) => {
+      const refused = await app.api({ method: "POST", path: "/v1/enroll", query: {}, auth, body: { code: "lfe_x" } });
       expect(refused.status).toBe(503);
       const error = (refused.body as Json).error;
       expect(error.code).toBe("platform_quota_exceeded");
       const midnight = Math.ceil((clock.t + 1) / DAY_MS) * DAY_MS;
       expect(error.details).toEqual({ quota: "doRowsWrittenPerDay", resetAt: midnight, retryAfterMs: midnight - clock.t });
       expect(refused.headers).toContainEqual(["Retry-After", String(Math.ceil((midnight - clock.t) / 1000))]);
-      const health = await app.api({ method: "GET", path: "/v1/health", query: {}, auth: { ...auth, method: "GET", authorization: null } });
+      const health = await app.api({ method: "GET", path: "/v1/health", query: {}, auth: { ...auth, method: "GET" } });
       expect(health.status).toBe(200);
     });
   });

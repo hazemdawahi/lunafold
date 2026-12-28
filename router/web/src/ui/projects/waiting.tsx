@@ -1,6 +1,7 @@
+import type { ReactNode } from "react";
 import { baseName, parentOf } from "../../files/paths.ts";
 import type { DocRef } from "../../state/docLinks.ts";
-import { projectAt, projectByAddress, projectName, useProjects } from "../../state/projects.ts";
+import { projectAt, projectName, useProjects } from "../../state/projects.ts";
 import { RemoteText } from "../../render/remoteText.tsx";
 import { useSpaces } from "../hooks.ts";
 import { href } from "../router.ts";
@@ -9,8 +10,8 @@ import { COLUMN, Page, SCREEN } from "../shared/Page.tsx";
 import { SkeletonSub, SkeletonValue } from "../shared/Skeletons.tsx";
 import { useLayout } from "../shell/layout.ts";
 import { COLUMN_WIDTH, ScreenHeader } from "../shell/ScreenHeader.tsx";
-import { ROWS, TAB, TABS } from "./look.ts";
-import { SkeletonContent, SkeletonFile, SkeletonFiles, SkeletonSessions, SkeletonTree } from "./skeletons.tsx";
+import { ROWS } from "./look.ts";
+import { SkeletonContent, SkeletonFile, SkeletonFiles, SkeletonProjects } from "./skeletons.tsx";
 import { Skeleton } from "@/components/ui/skeleton";
 import { cn } from "@/lib/utils";
 
@@ -18,44 +19,18 @@ import { cn } from "@/lib/utils";
 // bar with what the page knows already, and under it the shapes these screens wait for the hub with, at the same places.
 // Each takes what its screen takes. All of it is in the first download, so nothing of a screen may be imported here.
 
-/** The two tabs of a project as they will stand (ProjectTabs.tsx), with their words: on the way from one to the other both stay. */
-const Tabs = ({ active, className }: { active: "Sessions" | "Files"; className?: string }) => (
-  <div aria-hidden="true" data-slot="project-tabs" className={cn(TABS, className)}>
-    {["Sessions", "Files"].map((label) => (
-      <span key={label} aria-current={label === active ? "page" : undefined} className={TAB}>
-        {label}
-      </span>
-    ))}
-  </div>
-);
-
-export function ProjectsWaiting() {
+/** The projects without their sessions: the search field, and a row for each (AllProjects.tsx). */
+export function AllProjectsWaiting() {
   return (
-    <Page slot="screen-waiting" title="Projects" place>
-      {/* The search field. */}
+    <Page slot="screen-waiting" title="Projects" backHref="#/">
       <Skeleton aria-hidden="true" className="h-12 rounded-full md:h-11" />
-      <SkeletonTree />
+      <SkeletonProjects />
     </Page>
   );
 }
 
-/** A project's page: its tabs, what the next session there starts with (not on a phone), its sessions. */
-export function ProjectWaiting({ id, root }: { id: string; root: string }) {
-  const p = projectByAddress(id, root, useProjects());
-  return (
-    <Page slot="screen-waiting" title={p ? <RemoteText text={projectName(p)} /> : root ? <RemoteText text={baseName(root)} /> : "Project"} sub={<SkeletonSub />} backHref="#/projects">
-      <Tabs active="Sessions" />
-      <div aria-hidden="true" className="flex items-center gap-3 max-md:hidden">
-        <Skeleton className="h-14 min-w-0 flex-1 rounded-2xl" />
-        <Skeleton className="h-11 w-47 shrink-0 rounded-full" />
-      </div>
-      <SkeletonSessions />
-    </Page>
-  );
-}
-
-/** A folder: the tabs at the top of a project, its path below that, and its rows (files/FilesScreen.tsx). */
-export function FolderWaiting({ ns, dir }: { ns: string; dir: string }) {
+/** A folder: its path, and its rows (files/FilesScreen.tsx). `tabs`: what stands over them with sessions of our own. */
+export function FolderWaiting({ ns, dir, tabs }: { ns: string; dir: string; tabs?: ReactNode }) {
   const space = useSpaces().find((s) => s.spaceId === ns);
   const p = projectAt(ns, dir, useProjects());
   const phone = useLayout() === "phone";
@@ -68,9 +43,9 @@ export function FolderWaiting({ ns, dir }: { ns: string; dir: string }) {
       backHref={dir === "" || atTop ? "#/projects" : href(["files", ns], { path: parentOf(dir) || undefined })}
     >
       <div className="flex min-w-0 items-center gap-4">
-        {phone && !atTop ? null : <Tabs active="Files" className="max-md:flex-1" />}
-        {atTop ? null : (
-          <div aria-hidden="true" className="flex h-13 items-center md:h-10">
+        {phone && !atTop ? null : tabs}
+        {tabs && atTop ? null : (
+          <div aria-hidden="true" className={cn("flex items-center", tabs ? "h-13 md:h-10" : "h-11 md:h-10")}>
             <Skeleton className="h-3 w-32 rounded-full" />
           </div>
         )}

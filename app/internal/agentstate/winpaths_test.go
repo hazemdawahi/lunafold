@@ -67,7 +67,7 @@ func (pc pcTokenizer) writePC(s string, style pathStyle) string {
 		}
 		b.WriteString(s[:i])
 		s = s[i:]
-		n, text := pc.knownToken(s)
+		n, text := pc.knownToken(s, false)
 		switch {
 		case n == 0:
 			n, text = len(tokenPrefix), tokenPrefix
@@ -107,7 +107,7 @@ func posixTokenizer(profile contract.PathProfile) *Tokenizer {
 	tok := &Tokenizer{profile: profile, paths: map[string]string{}, search: strings.NewReplacer()}
 	add := func(token, p string) {
 		tok.paths[token] = p
-		tok.prefixes = append(tok.prefixes, prefixEntry{path: p, token: token})
+		tok.prefixes = append(tok.prefixes, prefixEntry{path: p, url: urlPath(p), token: token})
 	}
 	for id, p := range profile.Spaces {
 		add(contract.PathTokenSpace(id), p)

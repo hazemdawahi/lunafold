@@ -4,13 +4,19 @@ import type { SetupLink } from "../../auth/links.ts";
 import { createRegistration, fetchMe, guessPasskeyName, PasskeyCancelled, webAuthnAvailable } from "../../auth/passkeys.ts";
 import { unlockName } from "../../auth/unlock.ts";
 import { signedIn } from "../../state/app.ts";
+import { withSessions } from "../../state/side.ts";
 import { noteFirstPasskey } from "../../state/firstSession.ts";
-import { FirstDay } from "../home/HomeScreen.tsx";
 import { Button, Notice, Spinner } from "../kit.tsx";
-import { AuthHeader, AuthLayout, AuthMessage } from "./AuthLayout.tsx";
+import { AuthHeader, AuthLayout, AuthMessage, AuthNote } from "./AuthLayout.tsx";
 
-// Passkey registration from the setup link (auth.md §2, §3): one button, and then Home. The passkey gets the device's
-// name; Passkeys renames it.
+// Passkey registration from the setup link (auth.md §2, §3): one button, and then the first screen. The passkey gets the
+// device's name; Passkeys renames it. Setup opens this page on the computer where it runs, so the words are about that
+// computer first; a phone can open the same link.
+
+const onPhone = () => /iPhone|iPad|Android/.test(navigator.userAgent) || (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1);
+
+/** With sessions of our own the first day waits for the first of them (home/HomeScreen.tsx), which opens by itself. */
+const waitForFirstSession = () => Promise.all([noteFirstPasskey(), import("../shell/parts/ours.ts").then((m) => m.FirstDay.preload())]);
 
 /** The hub does not say whether a code ran out or was used, by the owner or by somebody who was faster (auth.md §3). */
 function CodeGone() {
@@ -51,21 +57,24 @@ export function SetupScreen({ link }: { link: SetupLink }) {
       if (e instanceof PasskeyCancelled) setMessage("Cancelled. Tap the button to try again.");
       else if (isApiError(e, "rate_limited")) setMessage("Too many failed attempts. Wait a few minutes and try again.");
       else setMessage(describeError(e));
-      return registration.warm();
+      // Each try with a used code counts at the hub (auth.md §3): the page makes none by itself once the code may be used.
+      if (!registration.unheard) registration.warm();
+      return;
     }
     setStep("made");
     try {
-      const [me] = await Promise.all([fetchMe(), noteFirstPasskey(), FirstDay.preload()]);
+      const [me] = await Promise.all([fetchMe(), withSessions() ? waitForFirstSession() : null]);
       signedIn(me);
     } catch {
-      // The passkey is there and the code is used: Home asks the hub again.
+      // The passkey is there and the code is used: the first screen asks the hub again.
     }
     location.replace("/#/");
   };
 
+  const here = withSessions() || onPhone() ? "device" : "computer";
   return (
     <AuthLayout>
-      <AuthHeader title="Set up Lunafold">{works ? "Create a passkey on this device. You sign in with it: there is no password." : null}</AuthHeader>
+      <AuthHeader title="Set up Lunafold">{works ? `Create a passkey on this ${here}. You sign in with it: there is no password.` : null}</AuthHeader>
       {!link.code ? (
         <Notice role="alert" className={NOTICE}>
           {link.malformed ? "This setup link is damaged." : "This setup link has no code."} Scan the code again, or open the whole link. No code any more? Run{" "}
@@ -73,17 +82,33 @@ export function SetupScreen({ link }: { link: SetupLink }) {
         </Notice>
       ) : !supported ? (
         <Notice role="alert" className={NOTICE}>
-          This browser does not support passkeys. Use Safari on iPhone, or a current Chrome, Edge or Firefox.
+          This browser does not support passkeys. {here === "computer" ? "Use a current Chrome, Edge, Firefox or Safari." : "Use Safari on iPhone, or a current Chrome, Edge or Firefox."}
         </Notice>
       ) : step === "gone" ? (
-        <CodeGone />
+        registration?.unheard ? (
+          <Notice role="alert" className={NOTICE}>
+            <p>Your passkey may be there already. Sign in with it.</p>
+            <p className="mt-1.5">
+              Does that not work? Somebody else may have used the code. Run <code>npx lunafold --recover</code> on your computer.
+            </p>
+          </Notice>
+        ) : (
+          <CodeGone />
+        )
       ) : (
         <Button className="relative z-[1] w-full max-w-[20rem]" onClick={() => void run()} busy={step !== "ready"}>
           {step === "ready" ? null : <Spinner label="Creating your passkey" />}
           Use {unlockName()}
         </Button>
       )}
+      {/* The passkey can be on this device: only the hub's answer got lost, or the page was loaded again after it. */}
+      {supported && (!link.code || step === "gone") ? (
+        <Button variant="outline" className="relative z-[1] w-full max-w-[20rem]" onClick={() => location.replace("/#/")}>
+          Sign in on this device
+        </Button>
+      ) : null}
       {message ? <AuthMessage>{message}</AuthMessage> : null}
+      {works && here === "computer" ? <AuthNote>A security key or your phone works too: your browser asks which.</AuthNote> : null}
     </AuthLayout>
   );
 }

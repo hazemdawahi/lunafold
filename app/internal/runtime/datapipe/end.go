@@ -51,7 +51,8 @@ func (c *conn) transfer(ctx context.Context, t contract.DataTransfer, self strin
 	return c.give(ctx, t.Set, src, pr)
 }
 
-// take asks for what this device lacks, two batches ahead, and hands each piece to the sink as it comes.
+// take asks for what this device lacks, two batches ahead, and hands each piece to the sink as it comes. A batch is what the sink
+// names, or c.batch bytes of it.
 func (c *conn) take(ctx context.Context, sink contract.DataSink, pr *progress) error {
 	if sink.NeedsManifest() {
 		if err := c.send(contract.DataPipeMessage{Type: contract.DataPipeWant, Manifest: true}); err != nil {
@@ -62,14 +63,25 @@ func (c *conn) take(ctx context.Context, sink contract.DataSink, pr *progress) e
 		}
 	}
 	var ahead []int // how many pieces are still to come of each batch
-	ask := func() error {
-		from, pieces, err := sink.Next(ctx)
-		if err != nil || len(pieces) == 0 {
-			return err
+	var from int64
+	var pieces []contract.Chunk // of the sink's batch, those that were not asked for yet
+	ask := func() (err error) {
+		if len(pieces) == 0 {
+			if from, pieces, err = sink.Next(ctx); err != nil || len(pieces) == 0 {
+				return err
+			}
 		}
-		ahead = append(ahead, len(pieces))
-		n := int64(len(pieces))
-		return c.send(contract.DataPipeMessage{Type: contract.DataPipeWant, From: &from, Count: &n})
+		n := len(pieces)
+		if c.batch > 0 {
+			size := pieces[0].Size
+			for n = 1; n < len(pieces) && size+pieces[n].Size <= c.batch; n++ {
+				size += pieces[n].Size
+			}
+		}
+		first, count := from, int64(n)
+		ahead = append(ahead, n)
+		from, pieces = from+count, pieces[n:]
+		return c.send(contract.DataPipeMessage{Type: contract.DataPipeWant, From: &first, Count: &count})
 	}
 	for range 2 {
 		if err := ask(); err != nil {

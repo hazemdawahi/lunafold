@@ -7,7 +7,7 @@ import { join } from "node:path";
 import type { Binaries } from "./binaries.ts";
 import { Laptop, Runner, type LaptopOptions } from "./instances.ts";
 import { roomFor } from "./disk-image.ts";
-import { harnessEnv, newRunDir, port, WINDOWS, type HarnessEnv } from "./paths.ts";
+import { E2E_ROOT, harnessEnv, newRunDir, port, WINDOWS, type HarnessEnv } from "./paths.ts";
 import { newBootstrapToken, Phone, type BootstrapResult, type Device, type Space } from "./phone.ts";
 import { liveProcesses, type SpawnSpec } from "./proc.ts";
 import { NewComputer } from "./new-computer.ts";
@@ -28,6 +28,11 @@ export interface StackOptions {
   env?: HarnessEnv;
   /** Port slots (offsets from the base); the defaults are the main run's. */
   slots?: { router: number; inspector: number; provider: number };
+  /**
+   * Lunafold runs no sessions of its own, as people get it: LUNAFOLD_SESSIONS is nowhere, the server has no agent's key,
+   * and where an agent would start, no-agent.sh writes a line into `agentStarts`. By default they are on.
+   */
+  sessions?: "off";
   /** Start the laptop daemon and serve the runner with these binaries. */
   binaries?: Binaries | null;
   /** The laptop takes sessions of another computer, so its disk needs room (`roomFor`). */
@@ -96,6 +101,11 @@ export class Stack {
   readonly viewers: Viewer[] = [];
   private failed = false;
   private stopped = false;
+
+  /** With `sessions: "off"`: one line for each start of an agent, on any device. No file: none started. */
+  get agentStarts(): string {
+    return join(this.logsDir, "agent-started.log");
+  }
 
   constructor(env: HarnessEnv) {
     this.env = env;
@@ -202,6 +212,7 @@ export async function startStack(o: StackOptions = {}): Promise<Stack> {
   const env = o.env ?? harnessEnv();
   const slots = o.slots ?? { router: 0, inspector: 1, provider: 2 };
   const s = new Stack(env);
+  const off = o.sessions === "off" ? { noAgent: ["/bin/sh", join(E2E_ROOT, "src", "no-agent.sh"), s.agentStarts] } : {};
   try {
     s.certs = makeCertificates(join(s.runDir, "tls"));
     trustCa(s.certs.caPem);
@@ -238,6 +249,7 @@ export async function startStack(o: StackOptions = {}): Promise<Stack> {
       keyPath: s.certs.keyPath,
       certPath: s.certs.certPath,
       bootstrapSha256: bootstrap.sha256,
+      ...(o.sessions === undefined ? {} : { sessions: o.sessions }),
       vars: {
         ...(o.ownServer !== undefined ? { LUNAFOLD_MACHINE_PROVIDER: "own" } : s.provider === null ? { LUNAFOLD_MACHINE_PROVIDER: "none" } : { LUNAFOLD_MACHINE_PROVIDER: "local", LOCAL_PROVIDER_URL: s.provider.url }),
         ...o.routerVars,
@@ -271,6 +283,8 @@ export async function startStack(o: StackOptions = {}): Promise<Stack> {
         routerUrl: o.runnerRouterUrl ?? s.router.url,
         caFile: s.certs.caCertPath,
         machineToken: s.machine.token,
+        ...off,
+        ...(o.sessions === "off" ? { credential: {} } : {}),
         ...(o.idleExitS === undefined ? {} : { idleExitS: o.idleExitS }),
         ...(o.ownServer === undefined ? {} : { idleExitS: 0 }),
         ...(o.machineCredential === undefined ? {} : { credential: o.machineCredential }),
@@ -293,6 +307,7 @@ export async function startStack(o: StackOptions = {}): Promise<Stack> {
         caFile: s.certs.caCertPath,
         boot: s.boot,
         deviceName: LAPTOP_NAME,
+        ...off,
         ...(o.laptopFolder === undefined ? {} : { folder: o.laptopFolder }),
         ...(o.laptopEnv === undefined ? {} : { env: o.laptopEnv }),
       });

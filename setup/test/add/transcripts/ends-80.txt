@@ -130,7 +130,7 @@
   ✓ Docker runs on build-box.
     Downloading Lunafold to build-box. This takes about 1 min
     Starting Lunafold on build-box, a few seconds
-  × This line does not work any more. Your phone shows what is
+  × This line does not work any more. Your dashboard shows what is
     next.
 (1)
 
@@ -148,7 +148,7 @@
   ✓ Docker runs on build-box.
     Downloading Lunafold to build-box. This takes about 1 min
     Starting Lunafold on build-box, a few seconds
-  × This server was not let in. Your phone shows why.
+  × This server was not let in. Your dashboard shows why.
 (1)
 
 == expired
@@ -165,6 +165,7 @@
   ✓ Docker runs on build-box.
     Downloading Lunafold to build-box. This takes about 1 min
     Starting Lunafold on build-box, a few seconds
-  × The hour of this line is over. Make a new one on your phone.
+  × The hour of this line is over. Make a new one on your
+    dashboard.
 (1)
 

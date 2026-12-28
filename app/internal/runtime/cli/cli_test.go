@@ -10,10 +10,12 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -24,6 +26,7 @@ import (
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/internal/fakews"
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/internal/testnet"
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/node"
+	"github.com/hazemdawahi/lunafold/app/internal/runtime/statustext"
 )
 
 const cliToken = "lfd_FAKE-cli-token"
@@ -441,25 +444,64 @@ func TestHooksInstallAndUninstall(t *testing.T) {
 // What waits for the hub, in one line and in the person's own time (state.md §2.5).
 func TestWaitLine(t *testing.T) {
 	until := time.Date(2026, 12, 25, 0, 0, 0, 0, time.UTC).UnixMilli()
-	local := time.UnixMilli(until).Format("15:04")
+	here := time.FixedZone("here", -8*3600) // the free day ends at 16:00
+	noon, evening := time.Date(2026, 12, 24, 12, 0, 0, 0, here), time.Date(2026, 12, 23, 17, 0, 0, 0, here)
 	room := func(bytes int64) contract.DaemonSpaceStatus {
 		return contract.DaemonSpaceStatus{Waiting: &contract.SyncWaiting{Bytes: bytes, Files: 3, For: contract.WaitForRoom}}
 	}
 	day := contract.DaemonSpaceStatus{Waiting: &contract.SyncWaiting{Bytes: 5, Files: 1, For: contract.WaitForDay, Until: &until}}
+	noTime := contract.DaemonSpaceStatus{Waiting: &contract.SyncWaiting{Bytes: 5, Files: 1, For: contract.WaitForDay}}
 	for _, tc := range []struct {
 		goos   string
+		now    time.Time
 		spaces []contract.DaemonSpaceStatus
 		want   string
 	}{
-		{"darwin", nil, ""},
-		{"darwin", []contract.DaemonSpaceStatus{{PendingUploads: 4}}, ""},
-		{"darwin", []contract.DaemonSpaceStatus{room(4_700_000_000)}, "Your hub is full. 4.7 GB of older projects wait on this Mac."},
-		{"linux", []contract.DaemonSpaceStatus{room(200_000_000), {}, room(120_000_000)}, "Your hub is full. 320 MB of older projects wait on this computer."},
-		{"darwin", []contract.DaemonSpaceStatus{day}, "The rest goes up after " + local + ", when Cloudflare's free day starts again."},
-		{"darwin", []contract.DaemonSpaceStatus{day, room(1)}, "Your hub is full. 1 MB of older projects wait on this Mac."},
+		{"darwin", noon, nil, ""},
+		{"darwin", noon, []contract.DaemonSpaceStatus{{PendingUploads: 4}}, ""},
+		{"darwin", noon, []contract.DaemonSpaceStatus{room(4_700_000_000)}, "Your hub is full. 4.7 GB of older projects wait on this Mac."},
+		{"linux", noon, []contract.DaemonSpaceStatus{room(200_000_000), {}, room(120_000_000)}, "Your hub is full. 320 MB of older projects wait on this computer."},
+		{"darwin", noon, []contract.DaemonSpaceStatus{day}, "The rest goes up at 16:00, when Cloudflare's free day starts again."},
+		{"darwin", evening, []contract.DaemonSpaceStatus{day}, "The rest goes up tomorrow, 16:00, when Cloudflare's free day starts again."},
+		{"darwin", noon, []contract.DaemonSpaceStatus{noTime}, "The rest goes up at 16:00, when Cloudflare's free day starts again."},
+		{"darwin", noon.Add(4 * time.Hour), []contract.DaemonSpaceStatus{day}, "The rest waits to go up. It tries again."},
+		{"darwin", noon, []contract.DaemonSpaceStatus{day, room(1)}, "Your hub is full. 1 MB of older projects wait on this Mac."},
 	} {
-		if got := waitLine(tc.spaces, tc.goos); got != tc.want {
+		if got := waitLine(tc.spaces, statustext.Words{Now: tc.now}, tc.goos); got != tc.want {
 			t.Errorf("%q, want %q", got, tc.want)
+		}
+	}
+}
+
+// Whatever a person types on a day that is used up, the answer is the same sentence, with its time (D-1121).
+func TestEveryCommandSaysThatTheHubRests(t *testing.T) {
+	r := newRig(t, true)
+	var refusal atomic.Pointer[contract.ErrorResponse] // the daemon asks meanwhile too
+	refusal.Store(&contract.ErrorResponse{})
+	for _, route := range []string{"PUT /v1/mode", "GET /v1/devices", "GET /v1/sessions", "GET /v1/status"} {
+		r.router.Handle(route, func(w http.ResponseWriter, req *http.Request) { addAnswer(503, *refusal.Load())(w, req) })
+	}
+	r.startDaemon(t)
+	for _, tc := range []struct {
+		message string // of the hub, for a log
+		details map[string]any
+		want    string
+	}{
+		{"the Free plan's daily quota is used up", map[string]any{"quota": "doRowsWrittenPerDay", "resetAt": time.Now().Add(time.Hour).UnixMilli()},
+			`Cloudflare's limit for today is reached\. It goes on (at|tomorrow,) \d\d:\d\d\.`},
+		{"the Free plan's daily quota is used up", map[string]any{"quota": "doRowsWrittenPerDay", "resetAt": time.Now().Add(-time.Minute).UnixMilli()},
+			`Cloudflare's limit for today is reached\.`}, // by a clock that is ahead: no command tries again by itself
+		{"the Cloudflare account reached the spending limit that its owner set", map[string]any{"quota": "spendingCap"},
+			`the spending limit that you set at Cloudflare is reached\.`},
+	} {
+		e := contract.NewError(contract.CodePlatformQuotaExceeded, tc.message).WithDetails(tc.details)
+		e.RetryAfterMs = time.Hour.Milliseconds()
+		refusal.Store(&contract.ErrorResponse{Error: e.Body()})
+		want := regexp.MustCompile(`^lunafold: Your hub rests: ` + tc.want + `\n$`)
+		for _, args := range [][]string{{"mode", "cloud"}, {"devices"}, {"sessions"}} {
+			if code, out, errOut := r.run(t, "", args...); code != exitError || out != "" || !want.MatchString(errOut) {
+				t.Errorf("%q: exit %d, %s%s", args, code, out, errOut)
+			}
 		}
 	}
 }

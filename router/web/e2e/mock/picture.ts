@@ -28,7 +28,8 @@ export type Moment = (typeof MOMENTS)[number];
 /** The agents an owner can pick from, in the order of the list. */
 const AGENTS = ["claude", "codex", "opencode", "antigravity"];
 
-const PC = "dev_01m6b1qk4t7zc2n8r5vw3xhj9c";
+/** My PC. */
+export const PC = "dev_01m6b1qk4t7zc2n8r5vw3xhj9c";
 const SECOND = 1000;
 const MINUTE = 60 * SECOND;
 const GB = 1024 ** 3;
@@ -93,12 +94,17 @@ function training(on: Device, ns: string, now: number, ended: boolean): Story {
   return story.did({ ...train, output: "saved search-model/model.pt" }).say("The training is done. The model is saved as `model.pt`.").end();
 }
 
-/** Puts the scene in place of the seed. The server tells the pages that are open. */
-export function setPicture(st: State, write: Write, moment: Moment): void {
+/** Its two projects, for a workspace without a session to name them. */
+export const PICTURE_PROJECTS = [{ root: "demo" }, { root: "search-model" }];
+
+/** Puts the scene in place of the seed. The server tells the pages that are open. Without `ourSessions` it has the same machines and projects, and no session. */
+export function setPicture(st: State, write: Write, moment: Moment, ourSessions = true): void {
   const now = Date.now();
   const { mac, pc, server } = machines(st, now);
   const ns = folder(st, write);
   st.status.warnings = [];
+  if (ourSessions) st.status.agentSessions = true;
+  else delete st.status.agentSessions;
   st.guards = [];
   for (const seeded of [st.sessions, st.events, st.requests, st.retainedFrom]) seeded.clear();
 
@@ -123,7 +129,7 @@ export function setPicture(st: State, write: Write, moment: Moment): void {
     [data, "Prepare the test data", "search-model", "opencode"],
   ];
   if (moment === "ready") stories.push([ready, "Connect the demo page", "demo", "claude"]);
-  for (const [story, title, project, agent] of stories) {
+  for (const [story, title, project, agent] of ourSessions ? stories : []) {
     const session = sessionOf(story, title, project, { lastActivityAt: now - 5 * SECOND, updatedAt: now - 5 * SECOND });
     asAgent(session, agent);
     st.sessions.set(story.sessionId, session);

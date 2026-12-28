@@ -4,6 +4,7 @@ import { WebSocketServer, type WebSocket } from "ws";
 import { D, type CanonicalEvent, type DeploymentStatus, type SessionDetail } from "../../src/contract.ts";
 import { projectsOf, stampProject } from "./projects.ts";
 import type { State, WebSessionRec } from "./state.ts";
+import { currentStatus } from "./status.ts";
 
 // The viewer WebSocket of the mock router (stream.md §1, §3, §6, §9).
 
@@ -137,6 +138,7 @@ export class Viewers {
     const id = String(m.sessionId);
     const since = typeof m.sinceSeq === "number" && Number.isInteger(m.sinceSeq) && m.sinceSeq >= 0 ? m.sinceSeq : -1;
     if (since < 0) return this.error(conn, m.id, "invalid_message", "sinceSeq");
+    if (!st.status.agentSessions) return this.error(conn, m.id, "forbidden");
     if (!st.sessions.has(id)) return this.error(conn, m.id, "session_not_found");
     const events = st.events.get(id) ?? [];
     const lastSeq = events[events.length - 1]?.seq ?? 0;
@@ -167,17 +169,17 @@ export class Viewers {
 
   /**
    * stream.md §6: `sessions` = the projects of every space, then every non-archived session in pages of
-   * sessionsChangedPageMax, `snapshot: {done}` on each.
+   * sessionsChangedPageMax, `snapshot: {done}` on each. A hub without sessions of its own sends one page, and it is empty.
    */
   private snapshot(conn: Conn, topic: string): void {
     const st = this.state();
-    if (topic === "status") return this.send(conn, { type: "status.changed", status: st.status });
+    if (topic === "status") return this.send(conn, { type: "status.changed", status: currentStatus(st) });
     if (topic.startsWith("files:")) {
       const namespace = topic.slice("files:".length);
       return this.send(conn, { type: "files.changed", namespace, seq: st.ns.get(namespace)?.seq ?? 0 });
     }
     for (const { spaceId } of st.spaces) this.send(conn, { type: "projects.changed", spaceId, projects: projectsOf(st, spaceId) });
-    const list = [...st.sessions.values()].filter((s) => !s.archived).sort((a, b) => b.lastActivityAt - a.lastActivityAt);
+    const list = [...(st.status.agentSessions ? st.sessions.values() : [])].filter((s) => !s.archived).sort((a, b) => b.lastActivityAt - a.lastActivityAt);
     for (let i = 0; i < Math.max(list.length, 1); i += D.sessionsChangedPageMax) {
       const done = i + D.sessionsChangedPageMax >= list.length;
       this.send(conn, { type: "sessions.changed", sessions: list.slice(i, i + D.sessionsChangedPageMax).map(summary), removed: [], snapshot: { done }, ...(done ? { requests: waitingRequests(st) } : {}) });
@@ -202,12 +204,14 @@ export class Viewers {
 
   sessionChanged(detail: SessionDetail): void {
     stampProject(this.state(), detail);
+    if (!this.state().status.agentSessions) return;
     for (const c of this.conns) if (c.sessions.has(detail.sessionId)) this.send(c, { type: "session.changed", session: detail });
     this.topic("sessions", { type: "sessions.changed", sessions: [summary(detail)], removed: [] });
   }
 
   /** The requests that wait, whatever for, or that failed (start.ts), whenever that list changed (stream.md §6). */
   requestsChanged(): void {
+    if (!this.state().status.agentSessions) return;
     this.topic("sessions", { type: "sessions.changed", sessions: [], removed: [], requests: waitingRequests(this.state()) });
   }
 
@@ -220,8 +224,9 @@ export class Viewers {
     this.topic("sessions", { type: "sessions.changed", sessions: [], removed: ids });
   }
 
+  /** With the time at which it is sent, as the hub does it. */
   statusChanged(status: DeploymentStatus): void {
-    this.topic("status", { type: "status.changed", status });
+    this.topic("status", { type: "status.changed", status: { ...status, serverTime: Date.now() } });
   }
 
   filesChanged(namespace: string, seq: number): void {

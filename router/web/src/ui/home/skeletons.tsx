@@ -1,5 +1,6 @@
 import { ASK } from "../shared/Ask.tsx";
 import { PANEL } from "../shared/Ground.tsx";
+import { BONE } from "../shared/RackWaiting.tsx";
 import { Shape, Waiting } from "../shared/Skeletons.tsx";
 import { Skeleton } from "@/components/ui/skeleton";
 import { cn } from "@/lib/utils";
@@ -52,6 +53,15 @@ export function AskComing({ id, title }: { id: string; title: string }) {
   );
 }
 
+/** The room that all the cards of the first screen had last time, as one quiet panel: how many there are now nobody knows yet. */
+export function AsksRoom({ height }: { height: number }) {
+  return (
+    <div data-slot="asks-room" className={cn(ASK_PANEL, "overflow-hidden")} style={{ height }}>
+      <Bars />
+    </div>
+  );
+}
+
 /** The whole panel, for as many as needed the owner last time: the first is open, the others are a line each. */
 export function SkeletonAsk({ count, max = Infinity }: { count: number; max?: number }) {
   const lines = Math.min(8, max, count) - 1;
@@ -69,6 +79,29 @@ export function SkeletonAsk({ count, max = Infinity }: { count: number; max?: nu
           <Skeleton className={cn(BAR, "h-3 w-16")} />
         </Shape>
       ) : null}
+    </div>
+  );
+}
+
+/** The panel of the jobs (ui/jobs/JobList.tsx). */
+export const JOBS_PANEL = cn(PANEL, "min-w-0 p-2 @2xl/page:p-2.5");
+
+/** The jobs while their list is on its way, with the room for as many as there were last time: three lines, and one for the rest. */
+export function SkeletonJobs({ count }: { count: number }) {
+  return (
+    <div data-slot="home-jobs-coming" data-part="jobs" className={JOBS_PANEL}>
+      <Waiting>
+        {Array.from({ length: Math.min(3, count) }, (_, i) => (
+          <div key={i} className="flex h-18 items-center gap-4 px-2">
+            <Skeleton className="size-11 shrink-0 rounded-full bg-(--bone)" />
+            <div className="flex min-w-0 flex-1 flex-col gap-2.5">
+              <Skeleton className={cn(BONE, "h-3.5 w-36")} />
+              <Skeleton className={cn(BONE, "h-3 w-44")} />
+            </div>
+          </div>
+        ))}
+        {count > 3 ? <div className="h-11" /> : null}
+      </Waiting>
     </div>
   );
 }

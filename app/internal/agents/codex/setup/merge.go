@@ -85,6 +85,7 @@ func mergeConfig(synced, local, base []byte) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
+	maps.DeleteFunc(table(theirs, "mcp_servers"), func(_ string, server any) bool { return isLunafold(server) })
 	own, _ := parse(local) // one that nobody can read counts as none: Codex does not start with it either
 	var was map[string]any
 	if base != nil {

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io/fs"
+	"maps"
 	"os"
 	"os/exec"
 	"path"
@@ -49,6 +50,8 @@ type listMemory struct {
 	Homebrew *contract.HomebrewList `json:"homebrew,omitempty"`
 	Runtimes []contract.Runtime     `json:"runtimes,omitempty"`
 	Units    map[string]unitMemory  `json:"units"` // by the space, a blank and the lock file's path
+	// Databases are the notes of what ran in Docker, by wishKey.
+	Databases map[string]contract.ListedDatabase `json:"databases,omitempty"`
 }
 
 // unitMemory is a lock file, the state of its packages when they were last looked at, and the last proof.
@@ -64,6 +67,11 @@ type lookedAt struct {
 	files, used int64
 	units       []needs.Unit
 	also        []string // what the project needs beside its tools and packages
+
+	// Of the computer that gets ready (readydatabases.go): the databases that the files name here, those of them that a Compose
+	// file has, and the environment files that were asked, as they were then.
+	services, composed []needs.Service
+	values             map[string]string
 }
 
 func newComputerList(d *Daemon, clock contract.Clock) *computerList {
@@ -122,6 +130,7 @@ func (l *computerList) pass(ctx context.Context) (next time.Duration) {
 		l.mem.Changed, l.mem.Homebrew, l.mem.Runtimes = now, brew, runtimes
 	}
 	l.projects(ctx)
+	l.started()
 	if after, err := json.Marshal(l.mem); err != nil || string(after) != string(before) {
 		if err == nil {
 			err = config.WriteFileAtomic(l.file, after, 0o600)
@@ -149,7 +158,10 @@ func (l *computerList) tell() {
 	slices.SortFunc(m.Installed, func(a, b contract.InstalledLock) int {
 		return cmp.Or(cmp.Compare(b.At, a.At), cmp.Compare(a.SpaceID, b.SpaceID), cmp.Compare(a.Lock, b.Lock))
 	})
-	m.Clean() // the oldest installs go first
+	m.Databases = slices.SortedFunc(maps.Values(l.mem.Databases), func(a, b contract.ListedDatabase) int {
+		return cmp.Or(cmp.Compare(b.At, a.At), cmp.Compare(wishKey(a.SpaceID, a), wishKey(b.SpaceID, b)))
+	})
+	m.Clean() // the oldest go first
 	k.SetComputer(m)
 }
 
@@ -169,11 +181,14 @@ func (l *computerList) projects(ctx context.Context) {
 		roots[s.SpaceID] = s.Path
 	}
 	slices.SortStableFunc(all, func(a, b contract.ProjectRestore) int { return cmp.Compare(b.Used, a.Used) })
+	ran := l.d.ready.ran(ctx)
 	for _, p := range all {
 		if root, here := roots[p.SpaceID]; here && ctx.Err() == nil {
 			l.project(ctx, listed{p, root})
+			l.databases(listed{p, root}, all, ran)
 		}
 	}
+	l.forget(roots)
 	for key, u := range l.mem.Units {
 		root, here := roots[u.SpaceID]
 		if _, err := os.Stat(root); here && err != nil {

@@ -1,5 +1,5 @@
 // The server of a hub from before, or one that was named with a flag (machine.md §3, §6), and how Claude signs in there.
-import { type Ctx, persist } from "../context.ts";
+import { type Ctx, persist, sessionsOn } from "../context.ts";
 import { SetupError } from "../errors.ts";
 import { validateSshHost } from "../io/tools.ts";
 import { apiKeyProblem } from "../lib/remote-script.ts";
@@ -76,12 +76,13 @@ export async function machineChoice(ctx: Ctx): Promise<void> {
 }
 
 /**
- * How Claude signs in on the machine (D-355). On an own server Enter is the owner's Claude plan, whose sign-in
+ * How Claude signs in on the machine (D-355), for sessions of our own. On an own server Enter is the owner's Claude plan, whose sign-in
  * Claude itself does there at the end (serverSignIn), and a paste is an API key; Fly takes a key. The key is never
  * echoed and lives in memory until it is written into the machine's secrets (D-25). The question comes once: a server
  * whose answer setup knows keeps what it has, in a recovery too.
  */
 export async function agentCredential(ctx: Ctx): Promise<void> {
+  if (!sessionsOn(ctx)) return;
   const { io, state, session, opts } = ctx;
   const provider = state.machine?.provider;
   if (provider === undefined || provider === "none" || session.apiKey !== undefined) return;

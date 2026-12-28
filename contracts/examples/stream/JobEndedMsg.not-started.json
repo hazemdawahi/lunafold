@@ -1,0 +1,10 @@
+{
+  "v": 1,
+  "type": "job.ended",
+  "id": "r01m9zkryy0ys2p98t5whwhykhk",
+  "ts": 1797431405000,
+  "jobId": "job_01m9zkv8q2m4k6t8b0d2f4h6ja",
+  "from": 0,
+  "size": 0,
+  "text": "uv sync failed: no space left on device"
+}

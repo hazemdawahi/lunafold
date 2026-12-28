@@ -4,6 +4,7 @@ import { isApiError } from "../api/errors.ts";
 import { addsApi } from "../api/routes.ts";
 import { escapeRemote } from "../render/remoteText.tsx";
 import { app, whenSignedOut } from "./app.ts";
+import type { Machine } from "./machines.ts";
 import { optimistic } from "./optimistic.ts";
 import { createStore, useStore } from "./store.ts";
 
@@ -44,6 +45,14 @@ export const stoppedOnItsWay = (a: ServerAdd): boolean => a.state === "stopped" 
 export const getsReady = (a: ServerAdd): boolean => a.state === "waiting" && a.name !== null;
 /** A line that waits to be pasted. */
 export const unusedLine = (a: ServerAdd): boolean => a.state === "waiting" && a.name === null;
+
+/** The add of a server that the hub has let in and not heard from yet: it gets ready, or stopped on its way. */
+export const addOf = (m: Machine, adds: readonly ServerAdd[]): ServerAdd | undefined =>
+  m.device !== null && m.since === null ? adds.find((a) => a.deviceId === m.device!.deviceId && (getsReady(a) || stoppedOnItsWay(a))) : undefined;
+
+const ADD_WORDS: Record<ServerAdd["state"], string> = { waiting: "Getting ready", asks: "Waits for your answer", stopped: "Stopped before it was ready" };
+/** What is said of its server until that is there, on every screen. A state of a newer hub reads as on its way. */
+export const addWords = (a: ServerAdd): string => ADD_WORDS[a.state] ?? ADD_WORDS.waiting;
 
 /** The hub has one place for a server: when somebody else took it meanwhile, one line says who. */
 async function whileFree<T>(run: Promise<T>): Promise<T> {

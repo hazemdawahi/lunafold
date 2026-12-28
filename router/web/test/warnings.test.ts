@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import statusExample from "../../../contracts/examples/files-api/DeploymentStatus.json";
 import { warningSamples } from "../e2e/mock/warnings.ts";
 import { WARNING_CODES, type DeploymentStatus, type Warning, type WarningCode } from "../src/contract.ts";
-import { formatTime, nextFreeDay } from "../src/lib/format.ts";
+import { freeDayWords } from "../src/lib/format.ts";
 import { machinesOf } from "../src/state/machines.ts";
 import { placeWarnings, WARNING_PLACES } from "../src/state/warnings.ts";
 import { WARNING_WORDS, warningLine, warningWords } from "../src/state/warningWords.ts";
@@ -80,7 +80,14 @@ describe("the words of a warning", () => {
     expect(say(warning("agent_auth_failed"))).toBe("Claude's sign-in on build-box was refused. On your computer, run `lunafold agent login claude --on user@server`.");
     // A computer asks for it itself.
     expect(say(warning("agent_auth_failed", { deviceId: LAPTOP }))).toBe("Claude's sign-in on Studio MacBook was refused. Run `claude` there and sign in.");
-    expect(say(warning("free_plan_quota"))).toBe(`80% of Cloudflare's free day is used. The next one starts at ${formatTime(nextFreeDay(NOW))}. If this one is used up before that, your hub rests until then, and new work waits on your machines.`);
+    expect(say(warning("free_plan_quota"))).toBe(`80% of Cloudflare's free day is used. The next one starts ${freeDayWords(null, NOW)}. If this one is used up before that, your hub rests until then, and new work waits on your machines.`);
+    // The hub's own day is over: no "if", and nothing for the owner to do.
+    for (const percent of [100, 104]) {
+      expect(say(warning("free_plan_quota", { details: { percent, quota: "doRequestsPerDay" } }))).toBe(
+        `Cloudflare's free day is used up. The next one starts ${freeDayWords(null, NOW)}. Until then your hub takes nothing new. Changes wait on your machines and go up by themselves.`,
+      );
+    }
+    expect(say(warning("free_plan_quota", { details: { percent: 99 } }))).toContain("99% of Cloudflare's free day is used. ");
     expect(say(warning("git_locked"))).toBe("Git is busy in shop, so its changes wait.");
     expect(say(warning("unsafe_path", { details: { path: "a", rule: "disk_full", count: 1 } }))).toBe("The disk of build-box is full. 1 file waits for room there.");
     // One code, three reasons: only for a name does another name help.

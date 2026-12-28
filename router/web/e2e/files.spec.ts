@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import type { Page } from "@playwright/test";
 import { NS } from "./mock/ids.ts";
 import { deleted, deletedItem, earlierVersions, editor, file, folder, inUse, menuOf, PLAN_COPY, protectedWords, row, toasts, versionRows, WHILE_LOCKED } from "./files-cases.ts";
-import { confirmStepUp, expect, leaveApp, openSignedIn, test, type MockClient } from "./fixtures.ts";
+import { confirmStepUp, expect, leaveApp, onBothSides, openSignedIn, test, toPlace, type MockClient } from "./fixtures.ts";
 import { readable } from "./look.ts";
 
 // The files of a project: browse, previews, downloads, uploads with WebCrypto hashing, conflicts, protected paths,
@@ -42,22 +42,24 @@ async function typeInEditor(page: Page, typed: string): Promise<void> {
   await page.keyboard.type(typed);
 }
 
-test("browses spaces and folders; hidden characters in names are spelled out", async ({ page, mock }) => {
-  await openSignedIn(page, mock);
-  await page.getByRole("navigation", { name: "Main" }).getByRole("link", { name: "Projects" }).click();
-  await page.locator('[data-slot="space-row"]').getByRole("link", { name: "All of Projects" }).click();
-  await expect(page).toHaveURL(new RegExp(`#/files/${NS}$`));
-  await expect(row(page, "README.md")).toBeVisible();
-  await expect(row(page, ".DS_Store")).toHaveCount(0);
-  await row(page, "docs").click();
-  const bidi = row(page, "fdp.exe");
-  await expect(bidi).toContainText("invoiceU+202Efdp.exe");
-  expect(await bidi.locator('[data-slot="file-name"]').textContent()).not.toContain("\u202e");
-  await expect(page.getByRole("navigation", { name: "Folder path" })).toContainText("docs");
-  // The system's own files are there for who asks for them.
-  await page.goto(folder());
-  await (await menuOf(page, "Folder", "All of Projects")).getByRole("button", { name: "Show system files" }).click();
-  await expect(row(page, ".DS_Store")).toBeVisible();
+onBothSides(() => {
+  test("browses spaces and folders; hidden characters in names are spelled out", async ({ page, mock }) => {
+    await openSignedIn(page, mock);
+    await toPlace(page, mock, "Projects").click();
+    await page.locator('[data-slot="space-row"]').getByRole("link", { name: "All of Projects" }).click();
+    await expect(page).toHaveURL(new RegExp(`#/files/${NS}$`));
+    await expect(row(page, "README.md")).toBeVisible();
+    await expect(row(page, ".DS_Store")).toHaveCount(0);
+    await row(page, "docs").click();
+    const bidi = row(page, "fdp.exe");
+    await expect(bidi).toContainText("invoiceU+202Efdp.exe");
+    expect(await bidi.locator('[data-slot="file-name"]').textContent()).not.toContain("\u202e");
+    await expect(page.getByRole("navigation", { name: "Folder path" })).toContainText("docs");
+    // The system's own files are there for who asks for them.
+    await page.goto(folder());
+    await (await menuOf(page, "Folder", "All of Projects")).getByRole("button", { name: "Show system files" }).click();
+    await expect(row(page, ".DS_Store")).toBeVisible();
+  });
 });
 
 test("a folder read refused with a code the contract marks retryable is retried (files-api.md §3.2)", async ({ page, mock }) => {
@@ -103,17 +105,21 @@ test("a file opens from its folder without a wait for the hub's word about it", 
   await expect(page.getByRole("link", { name: "Edit" })).toBeVisible();
 });
 
-test("a project's files are read on the way to them: they show with the tap", async ({ page, mock }) => {
-  await mock.home("busy");
-  await openSignedIn(page, mock, `/#/p/${NS}?root=shop`);
-  const files = page.getByRole("navigation", { name: "Project" }).getByRole("link", { name: "Files" });
-  await expect(files).toBeVisible();
-  const read = page.waitForResponse((r) => new URL(r.url()).pathname === `/v1/ns/${NS}/entries`);
-  await files.focus();
-  await read;
-  await mock.delay(30_000, { path: `/v1/ns/${NS}/entries` });
-  await files.click();
-  await expect(row(page, "README.md")).toBeVisible({ timeout: 3000 });
+test.describe("with sessions of our own", () => {
+  test.use({ ourSessions: true });
+
+  test("a project's files are read on the way to them: they show with the tap", async ({ page, mock }) => {
+    await mock.home("busy");
+    await openSignedIn(page, mock, `/#/p/${NS}?root=shop`);
+    const files = page.getByRole("navigation", { name: "Project" }).getByRole("link", { name: "Files" });
+    await expect(files).toBeVisible();
+    const read = page.waitForResponse((r) => new URL(r.url()).pathname === `/v1/ns/${NS}/entries`);
+    await files.focus();
+    await read;
+    await mock.delay(30_000, { path: `/v1/ns/${NS}/entries` });
+    await files.click();
+    await expect(row(page, "README.md")).toBeVisible({ timeout: 3000 });
+  });
 });
 
 test("what the hub knows about a folder stands in it and beside it, and nowhere else", async ({ page, mock }) => {
@@ -380,7 +386,9 @@ test("an SVG previews from its bytes while the router serves it only as a text/p
 });
 
 test("the editor saves against the ETag it loaded", async ({ page, mock }) => {
-  await openSignedIn(page, mock, editor("docs/hello.txt"));
+  await openSignedIn(page, mock, file("docs/hello.txt", true));
+  await expect(page.locator('[data-slot="text-view"]')).toHaveText("hello world");
+  await page.goto(editor("docs/hello.txt"));
   await typeInEditor(page, " again");
   const header = page.locator('[data-slot="screen-header"]');
   await expect(header).toContainText("Unsaved changes");

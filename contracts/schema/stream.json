@@ -10,7 +10,7 @@
     { "$ref": "#/$defs/LeaseRenewMsg" }, { "$ref": "#/$defs/LeaseRevokeMsg" }, { "$ref": "#/$defs/LeaseReleaseMsg" },
     { "$ref": "#/$defs/LeaseLostMsg" }, { "$ref": "#/$defs/LeaseRevokeCancelMsg" },
     { "$ref": "#/$defs/SessionRegisterMsg" }, { "$ref": "#/$defs/SessionStateMsg" },
-    { "$ref": "#/$defs/SessionEventsMsg" }, { "$ref": "#/$defs/SessionEphemeralMsg" }, { "$ref": "#/$defs/SessionCreateMsg" },
+    { "$ref": "#/$defs/SessionEventsMsg" }, { "$ref": "#/$defs/SessionEphemeralMsg" }, { "$ref": "#/$defs/SessionCreateMsg" }, { "$ref": "#/$defs/JobStartMsg" },
     { "$ref": "#/$defs/SessionCreateFailedMsg" }, { "$ref": "#/$defs/SessionPromptMsg" }, { "$ref": "#/$defs/SessionCancelMsg" },
     { "$ref": "#/$defs/SessionSetModeMsg" }, { "$ref": "#/$defs/SessionTrustNeededMsg" }, { "$ref": "#/$defs/SessionTrustNeededResult" },
     { "$ref": "#/$defs/SessionPermissionResponseMsg" }, { "$ref": "#/$defs/SessionElicitationResponseMsg" },
@@ -23,6 +23,7 @@
     { "$ref": "#/$defs/ForwardsChangedMsg" }, { "$ref": "#/$defs/ForwardListeningMsg" },
     { "$ref": "#/$defs/DataSayMsg" }, { "$ref": "#/$defs/DataHoldMsg" }, { "$ref": "#/$defs/DataReportMsg" }, { "$ref": "#/$defs/DataMovedMsg" },
     { "$ref": "#/$defs/DataChangedMsg" }, { "$ref": "#/$defs/DataTransferMsg" }, { "$ref": "#/$defs/DataCancelMsg" }, { "$ref": "#/$defs/DataOnlyMsg" },
+    { "$ref": "#/$defs/JobReadMsg" }, { "$ref": "#/$defs/JobStopMsg" }, { "$ref": "#/$defs/JobEndedMsg" },
     { "$ref": "#/$defs/ViewerHelloMsg" }, { "$ref": "#/$defs/ViewerWelcomeMsg" }, { "$ref": "#/$defs/SubscribeMsg" },
     { "$ref": "#/$defs/UnsubscribeMsg" }, { "$ref": "#/$defs/SessionSubscribeMsg" }, { "$ref": "#/$defs/SessionUnsubscribeMsg" },
     { "$ref": "#/$defs/ViewerScreenMsg" },
@@ -95,7 +96,7 @@
     "TurnState": { "enum": ["idle", "mid_turn", "awaiting_permission", "unknown"] },
     "ContinuationReason": { "enum": ["sleep", "lease_expired", "mode_change", "bring_back", "return_to_laptop", "self_fence", "resize", "shutdown", "owner", "agent_restarted", "input_timeout", "none"] },
     "TurnEndReason": { "enum": ["end_turn", "max_tokens", "max_turn_requests", "refusal", "cancelled", "error", "interrupted", "handoff", "lease_lost", "unknown"] },
-    "Capability": { "enum": ["acp", "tui_hooks", "wrapper", "prompt_injection", "sleep_events", "agent_mode", "owner_yes", "power", "agents", "setup_sync", "ports", "forwards", "data", "values"] },
+    "Capability": { "enum": ["acp", "tui_hooks", "wrapper", "prompt_injection", "sleep_events", "agent_mode", "owner_yes", "power", "agents", "setup_sync", "ports", "forwards", "data", "values", "jobs", "job_start", "data_relay"] },
     "Topic": { "type": "string", "pattern": "^(sessions|status|files:(spc_[0-7][0-9a-hjkmnp-tv-z]{25}|agt_[a-z][a-z0-9]{1,31}))$" },
     "SeqMap": {
       "type": "object",
@@ -140,7 +141,8 @@
       "properties": {
         "version": { "type": "integer", "minimum": 1 },
         "size": { "$ref": "common.json#/$defs/Bytes" },
-        "contentId": { "$ref": "common.json#/$defs/Sha256" }
+        "contentId": { "$ref": "common.json#/$defs/Sha256" },
+        "deviceId": { "$ref": "common.json#/$defs/DeviceId" }
       },
       "unevaluatedProperties": false
     },
@@ -449,7 +451,7 @@
         "sync": { "$ref": "#/$defs/DeviceSyncStatus" },
         "agents": { "type": "array", "items": { "$ref": "agents.json#/$defs/AgentAuthStatus" } },
         "diskFreeBytes": { "type": ["integer", "null"], "minimum": 0 },
-        "jobs": { "type": "array", "maxItems": 50, "items": { "$ref": "jobs.json#/$defs/JobRef" }, "description": "jobs of sessions in a space that run here or ended lately, at most jobsReportMax (jobs.md §10); absent from a device that keeps none" },
+        "jobs": { "type": "array", "maxItems": 50, "items": { "$ref": "jobs.json#/$defs/JobRef" }, "description": "the jobs of this device, those that wait or run first, at most jobsReportMax (jobs.md §10); empty with none, absent from a device that did not read them yet or keeps none" },
         "uptimeS": { "type": "integer", "minimum": 0 },
         "warnings": { "type": "array", "items": { "$ref": "common.json#/$defs/Warning" } },
         "hardware": { "$ref": "#/$defs/Hardware" },
@@ -695,7 +697,8 @@
         "type": { "const": "lease.request" },
         "sessionId": { "$ref": "common.json#/$defs/SessionId" },
         "kind": { "$ref": "#/$defs/RunnerKind" },
-        "reason": { "enum": ["tui_prompt", "tui_started", "local_new", "local_resume"] }
+        "reason": { "enum": ["tui_prompt", "tui_started", "local_new", "local_resume"] },
+        "anyway": { "const": true, "description": "with tui_prompt: the person sent the message again after a refusal with why = behind (modes.md §6)" }
       },
       "unevaluatedProperties": false
     },
@@ -810,6 +813,23 @@
         "sessionId": { "$ref": "common.json#/$defs/SessionId" },
         "epoch": { "type": "integer", "minimum": 1 },
         "events": { "type": "array", "minItems": 1, "maxItems": 200, "items": { "$ref": "#/$defs/EphemeralEvent" } }
+      },
+      "unevaluatedProperties": false
+    },
+    "JobStartMsg": {
+      "description": "router -> device: start this command once its folder is ready (jobs.md §13); the ack's result is a job-start.json JobStartResult",
+      "$ref": "#/$defs/Envelope", "required": ["id", "jobId", "spaceId", "cwd", "command", "seq", "from"],
+      "properties": {
+        "type": { "const": "job.start" },
+        "jobId": { "$ref": "jobs.json#/$defs/JobId" },
+        "spaceId": { "$ref": "common.json#/$defs/SpaceId" },
+        "cwd": { "$ref": "common.json#/$defs/RelPathOrRoot" },
+        "command": { "$ref": "job-start.json#/$defs/JobCommand" },
+        "seq": { "$ref": "common.json#/$defs/Seq" },
+        "withoutEnv": { "const": true },
+        "git": { "$ref": "job-start.json#/$defs/JobGitAuthor", "description": "only to a server" },
+        "from": { "$ref": "jobs.json#/$defs/JobFrom", "description": "made by the router from the caller's token" },
+        "trust": { "$ref": "#/$defs/TrustGrant", "description": "only to a server, and absent when the router holds no record for it (agents.md §3.9)" }
       },
       "unevaluatedProperties": false
     },
@@ -1124,6 +1144,7 @@
         "transfer": { "$ref": "data-moves.json#/$defs/DataTransferOrder/properties/transfer" },
         "background": { "$ref": "data-moves.json#/$defs/DataTransferOrder/properties/background" },
         "asked": { "const": true },
+        "relay": { "const": true },
         "together": { "$ref": "data-moves.json#/$defs/DataTransferOrder/properties/together" }
       },
       "unevaluatedProperties": false
@@ -1143,6 +1164,44 @@
       },
       "unevaluatedProperties": false
     },
+    "JobReadMsg": {
+      "description": "router -> device: a part of a job's output (jobs.md §12); exactly one of tail, from and find",
+      "$ref": "#/$defs/Envelope", "required": ["id", "jobId", "for"],
+      "properties": {
+        "type": { "const": "job.read" },
+        "jobId": { "$ref": "jobs.json#/$defs/JobId" },
+        "for": { "$ref": "jobs.json#/$defs/JobFor" },
+        "tail": { "type": "integer", "minimum": 1, "maximum": 65536, "description": "the last bytes, at most jobReadMaxBytes" },
+        "from": { "$ref": "common.json#/$defs/Bytes", "description": "from this byte on" },
+        "find": { "type": "string", "minLength": 1, "maxLength": 100, "description": "the lines that hold this text, at most jobFindMaxChars" },
+        "waitMs": { "type": "integer", "minimum": 1, "maximum": 20000, "description": "the longest wait for news, at most jobRemoteWaitMs" }
+      },
+      "oneOf": [ { "required": ["tail"] }, { "required": ["from"] }, { "required": ["find"] } ],
+      "unevaluatedProperties": false
+    },
+    "JobStopMsg": {
+      "description": "router -> device: end this job (jobs.md §12)",
+      "$ref": "#/$defs/Envelope", "required": ["id", "jobId", "for"],
+      "properties": {
+        "type": { "const": "job.stop" },
+        "jobId": { "$ref": "jobs.json#/$defs/JobId" },
+        "for": { "$ref": "jobs.json#/$defs/JobFor" }
+      },
+      "unevaluatedProperties": false
+    },
+    "JobEndedMsg": {
+      "description": "device -> router: the masked end of a job's output, for the time when the device cannot be asked (jobs.md §12)",
+      "$ref": "#/$defs/Envelope", "required": ["id", "jobId", "from", "size", "text"],
+      "properties": {
+        "type": { "const": "job.ended" },
+        "jobId": { "$ref": "jobs.json#/$defs/JobId" },
+        "sessionId": { "$ref": "common.json#/$defs/SessionId", "description": "absent for a job that no session started" },
+        "from": { "$ref": "common.json#/$defs/Bytes", "description": "where text begins in the output" },
+        "size": { "$ref": "common.json#/$defs/Bytes" },
+        "text": { "type": "string" }
+      },
+      "unevaluatedProperties": false
+    },
     "DataViewChangedMsg": {
       "description": "router -> viewer: where the big files of a space are has changed; the page asks for the view again (data-moves.md §7)",
       "$ref": "#/$defs/Envelope", "required": ["spaceId"],
@@ -1153,7 +1212,7 @@
       "unevaluatedProperties": false
     },
 
-    "LeaseRequestResult": { "type": "object", "required": ["lease"], "properties": { "lease": { "$ref": "#/$defs/Lease" } }, "unevaluatedProperties": false },
+    "LeaseRequestResult": { "type": "object", "required": ["lease"], "properties": { "lease": { "$ref": "#/$defs/Lease" }, "transcript": { "$ref": "#/$defs/TranscriptRef" } }, "unevaluatedProperties": false },
     "LeaseRenewResult": { "type": "object", "required": ["leases"], "properties": { "leases": { "type": "array", "items": { "$ref": "#/$defs/LeaseRenewal" } } }, "unevaluatedProperties": false },
     "LeaseReleaseResult": { "description": "ack result of lease.release: {} for a release of the current epoch, {stale: true} for a release of an older epoch (nothing changed); a client treats a missing result as {}", "type": "object", "properties": { "stale": { "const": true } }, "unevaluatedProperties": false },
     "SessionRegisterResult": { "type": "object", "required": ["sessionId", "created"], "properties": { "sessionId": { "$ref": "common.json#/$defs/SessionId" }, "created": { "type": "boolean" } }, "unevaluatedProperties": false },

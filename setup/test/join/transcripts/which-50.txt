@@ -1,11 +1,67 @@
 == no hub
 $ npx lunafold join
-    Getting Cloudflare's sign-in ready
+    Getting Cloudflare's sign-in ready (17 MB)
     Cloudflare opens in your browser. Sign in
     with the account your hub is in.
     Waiting for Allow in your browser
-    Waiting for Allow in your browser. Page
-    closed? Press Enter
+    Waiting for Allow in your browser.
+    Page closed? Press Enter
+    Looking at your account
+    Looking for your hub
+  × This Cloudflare account has no hub yet.
+    Fix: make one on this computer:
+    `npx lunafold init`
+    Is it in another account? Run the same
+    command with `--account-id <id>`.
+    Setup ended the Cloudflare sign-in it made.
+(1)
+
+== another computer makes a hub right now
+$ npx lunafold join
+    Getting Cloudflare's sign-in ready (17 MB)
+    Cloudflare opens in your browser. Sign in
+    with the account your hub is in.
+    Waiting for Allow in your browser
+    Waiting for Allow in your browser.
+    Page closed? Press Enter
+    Looking at your account
+    Looking for your hub
+  × Another computer may be making a hub in this
+    account right now.
+    Why: lunafold-aaaaaa is there with nothing
+    in it yet.
+    Fix: wait 5 minutes, then run the same
+    command again.
+    Setup ended the Cloudflare sign-in it made.
+(1)
+
+== the same, a minute before it counts as cut
+$ npx lunafold join my-workspace
+    Getting Cloudflare's sign-in ready (17 MB)
+    Cloudflare opens in your browser. Sign in
+    with the account your hub is in.
+    Waiting for Allow in your browser
+    Waiting for Allow in your browser.
+    Page closed? Press Enter
+    Looking at your account
+    Looking for your hub
+  × Another computer may be making a hub in this
+    account right now.
+    Why: lunafold-aaaaaa is there with nothing
+    in it yet.
+    Fix: wait 1 minute, then run the same
+    command again.
+    Setup ended the Cloudflare sign-in it made.
+(1)
+
+== an upload was cut a while ago
+$ npx lunafold join
+    Getting Cloudflare's sign-in ready (17 MB)
+    Cloudflare opens in your browser. Sign in
+    with the account your hub is in.
+    Waiting for Allow in your browser
+    Waiting for Allow in your browser.
+    Page closed? Press Enter
     Looking at your account
     Looking for your hub
   × This Cloudflare account has no hub yet.
@@ -18,12 +74,12 @@ $ npx lunafold join
 
 == the name fits none, one hub
 $ npx lunafold join my-workspace
-    Getting Cloudflare's sign-in ready
+    Getting Cloudflare's sign-in ready (17 MB)
     Cloudflare opens in your browser. Sign in
     with the account your hub is in.
     Waiting for Allow in your browser
-    Waiting for Allow in your browser. Page
-    closed? Press Enter
+    Waiting for Allow in your browser.
+    Page closed? Press Enter
     Looking at your account
     Looking for your hub
   × There is no my-workspace in this account.
@@ -35,12 +91,12 @@ $ npx lunafold join my-workspace
 
 == the name fits none, two hubs
 $ npx lunafold join my-workspace
-    Getting Cloudflare's sign-in ready
+    Getting Cloudflare's sign-in ready (17 MB)
     Cloudflare opens in your browser. Sign in
     with the account your hub is in.
     Waiting for Allow in your browser
-    Waiting for Allow in your browser. Page
-    closed? Press Enter
+    Waiting for Allow in your browser.
+    Page closed? Press Enter
     Looking at your account
     Looking for your hub
   × There is no my-workspace in this account.
@@ -55,12 +111,12 @@ $ npx lunafold join my-workspace
 
 == no name, two hubs
 $ npx lunafold join
-    Getting Cloudflare's sign-in ready
+    Getting Cloudflare's sign-in ready (17 MB)
     Cloudflare opens in your browser. Sign in
     with the account your hub is in.
     Waiting for Allow in your browser
-    Waiting for Allow in your browser. Page
-    closed? Press Enter
+    Waiting for Allow in your browser.
+    Page closed? Press Enter
     Looking at your account
     Looking for your hub
   × This Cloudflare account has 2 hubs.
@@ -74,12 +130,12 @@ $ npx lunafold join
 
 == two hubs with one name
 $ npx lunafold join dev
-    Getting Cloudflare's sign-in ready
+    Getting Cloudflare's sign-in ready (17 MB)
     Cloudflare opens in your browser. Sign in
     with the account your hub is in.
     Waiting for Allow in your browser
-    Waiting for Allow in your browser. Page
-    closed? Press Enter
+    Waiting for Allow in your browser.
+    Page closed? Press Enter
     Looking at your account
     Looking for your hub
   × This Cloudflare account has 2 hubs named
@@ -94,12 +150,12 @@ $ npx lunafold join dev
 
 == a hub whose name is a command
 $ npx lunafold join my-workspace
-    Getting Cloudflare's sign-in ready
+    Getting Cloudflare's sign-in ready (17 MB)
     Cloudflare opens in your browser. Sign in
     with the account your hub is in.
     Waiting for Allow in your browser
-    Waiting for Allow in your browser. Page
-    closed? Press Enter
+    Waiting for Allow in your browser.
+    Page closed? Press Enter
     Looking at your account
     Looking for your hub
   × There is no my-workspace in this account.

@@ -1,6 +1,8 @@
 import { test } from "./fixtures.ts";
 import { aMessageOverAClosedPage, answeredInTheConversation, aSlowAnswer, allowInATunnel, anOldMessage, fifteenMinutes, noUnlockWithoutTheHub, signedOutInBetween, stopMeetsTheNextReply, theAnswerGotLost, theUnlockGotLost, twoTabsSendOnce } from "./sending-cases.ts";
 
+test.use({ ourSessions: true });
+
 // A tap that arrives, once (src/state/sending.ts), beside the sidebar at 1440x900.
 
 test("laptop: an Allow in a tunnel stays on its card and goes by itself when the hub is back", async ({ page, mock }) => {

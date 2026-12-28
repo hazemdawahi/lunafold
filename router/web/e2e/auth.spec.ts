@@ -1,6 +1,6 @@
 import { ADMIN_REQUEST_ID, ADMIN_USER_CODE, SETUP_CODE } from "./mock/ids.ts";
-import { approveAndStepUp, setsUp, setup, setupButton, signIn } from "./auth-cases.ts";
-import { confirmStepUp, expect, openSignedIn, signInButton, signOut, test, unlockOf } from "./fixtures.ts";
+import { approveAndStepUp, connectionBreaks, lostAnswer, lostTwice, neverArrived, setsUp, setup, setupButton, signIn, unsureAnswer } from "./auth-cases.ts";
+import { confirmStepUp, expect, onBothSides, openSignedIn, signInButton, signOut, test, unlockOf } from "./fixtures.ts";
 import { readsOnTheGround } from "./home-cases.ts";
 import { PHONE } from "./look.ts";
 
@@ -10,10 +10,12 @@ import { PHONE } from "./look.ts";
 test.describe("setup link", () => {
   test.use({ withCredential: false });
 
-  test("one tap makes the passkey, removes the code from the address and opens Home", async ({ page, mock, authenticator, browserName }) => {
-    await mock.reset({ fresh: true });
-    const [unlock, name] = browserName === "webkit" ? ["Face ID", "iPhone"] : ["your fingerprint or face", "Android phone"];
-    await setsUp(page, mock, authenticator, unlock!, name!);
+  onBothSides(() => {
+    test("one tap makes the passkey, removes the code from the address and opens Home", async ({ page, mock, authenticator, browserName }) => {
+      await mock.reset({ fresh: true });
+      const [unlock, name] = browserName === "webkit" ? ["Face ID", "iPhone"] : ["your fingerprint or face", "Android phone"];
+      await setsUp(page, mock, authenticator, unlock!, name!);
+    });
   });
 
   // The hub gives one answer for both (auth.md §3), so the page says what holds for each.
@@ -33,10 +35,64 @@ test.describe("setup link", () => {
       await expect(said.locator("code")).toHaveText("npx lunafold --recover");
       // Another tap would change nothing.
       await expect(setupButton(page)).toHaveCount(0);
+      await expect(said).not.toContainText("Your passkey may be there");
+      await expect(page.getByRole("button", { name: "Sign in on this device", exact: true })).toBeVisible();
       await readsOnTheGround(page, page.locator('[data-slot="auth-screen"]'), "what a used code says");
       expect((await mock.state()).passkeys).toBe(0);
     });
   }
+
+  // A phone that leaves the Wi-Fi in that second: the code is used, by this very phone.
+  test("the answer to the new passkey gets lost: the page says where the passkey may be, and it signs in, after a reload too", async ({ page, mock }) => {
+    await lostAnswer(page, mock);
+  });
+
+  test("it gets lost twice: the page asks nothing by itself, and says the same", async ({ page, mock }) => {
+    await lostTwice(page, mock);
+  });
+
+  test("the connection breaks under the answer, and the browser may send the passkey again: the page says the same", async ({ page, mock }) => {
+    await connectionBreaks(page, mock);
+  });
+
+  for (const status of [502, 503] as const) {
+    test(`the hub has the new passkey and a ${status} comes back: the page says the same`, async ({ page, mock }) => {
+      await unsureAnswer(page, mock, status);
+    });
+  }
+
+  for (const why of ["no network", "too late"] as const) {
+    test(`the new passkey never got there (${why}) and somebody else used the code: the page says that, too`, async ({ page, mock }) => {
+      await neverArrived(page, mock, why);
+    });
+  }
+
+  test("the hub's own no to the new passkey is an answer: a used code says what it always says", async ({ page, mock }) => {
+    await mock.reset({ fresh: true });
+    await mock.fail({ method: "POST", path: "/v1/auth/register/verify", status: 503, code: "platform_quota_exceeded" });
+    await page.goto(`/setup#code=${SETUP_CODE}`);
+    await expect.poll(async () => (await mock.log()).filter((r) => r.path === "/v1/auth/register/options").length).toBe(1);
+    await mock.useCode();
+    await setupButton(page).click();
+    await expect(page.getByRole("status")).toContainText("Cloudflare's limit for today is reached.");
+    await setupButton(page).click();
+    await expect(page.getByRole("alert")).toContainText("Was that not you?");
+    await expect(page.getByRole("alert")).not.toContainText("Your passkey may be there");
+  });
+
+  test("the question before the passkey gets no answer: that is no passkey that was sent, so a used code says what it always says", async ({ page, mock }) => {
+    await mock.reset({ fresh: true });
+    await page.route("**/v1/auth/register/options", (route) => route.abort("connectionreset"));
+    await page.goto(`/setup#code=${SETUP_CODE}`);
+    await setupButton(page).click();
+    await expect(page.getByRole("status")).toContainText("did not answer");
+    await mock.useCode();
+    await page.unrouteAll();
+    await setupButton(page).click();
+    await expect(page.getByRole("alert")).toContainText("This code was used already, or it ran out.");
+    await expect(page.getByRole("alert")).toContainText("Was that not you?");
+    await expect(page.getByRole("alert")).not.toContainText("Your passkey may be there");
+  });
 
   test("a cancelled unlock can be tried again", async ({ page, mock }) => {
     await mock.reset({ fresh: true });
@@ -54,7 +110,7 @@ test.describe("setup link", () => {
     await setupButton(page).click();
     await expect(page.getByRole("status")).toHaveText("Cancelled. Tap the button to try again.");
     await setupButton(page).click();
-    await expect(page.getByRole("heading", { level: 1 })).toHaveText("No sessions yet.");
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText("My workspace");
   });
 
   test("a new link in the tab of a used one works", async ({ page, mock }) => {
@@ -66,7 +122,7 @@ test.describe("setup link", () => {
     // The same page with another fragment: the browser loads nothing by itself.
     await page.evaluate((code) => void (location.href = `/setup#code=${code}`), SETUP_CODE);
     await setupButton(page).click();
-    await expect(page.getByRole("heading", { level: 1 })).toHaveText("No sessions yet.");
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText("My workspace");
     expect((await mock.state()).passkeys).toBe(1);
   });
 
@@ -76,6 +132,8 @@ test.describe("setup link", () => {
     await expect(page.getByRole("alert")).toContainText("Scan the code again, or open the whole link.");
     await expect(page.getByRole("alert").locator("code")).toHaveText("npx lunafold init");
     await expect(setupButton(page)).toHaveCount(0);
+    // It can be a phone that is set up already.
+    await expect(page.getByRole("button", { name: "Sign in on this device", exact: true })).toBeVisible();
     expect((await mock.log()).filter((r) => r.path.startsWith("/v1/auth/register"))).toEqual([]);
   });
 });
@@ -84,7 +142,7 @@ test("signs in with the passkey and signs out", async ({ page, mock, authenticat
   await page.goto("/");
   await expect(signInButton(page)).toHaveText(`Sign in with ${await unlockOf(page)}`);
   await signInButton(page).click();
-  await expect(page.getByRole("navigation", { name: "Main" })).toBeVisible();
+  await expect(page.locator('[data-slot="workspace-screen"]')).toBeVisible();
   expect((await authenticator.calls()).get).toBe(1);
   await expect.poll(async () => (await mock.state()).viewers).toBe(1);
   await page.getByRole("link", { name: "Settings" }).click();

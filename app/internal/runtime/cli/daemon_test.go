@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -10,9 +11,45 @@ import (
 	"testing"
 	"time"
 
+	"github.com/hazemdawahi/lunafold/app/internal/contract"
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/config"
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/daemon"
 )
+
+// Where no service manager starts the daemon, a command or a hook does. The daemon does not take the switch for sessions of
+// our own from them, since a project can fill the environment of both (config.md §3): only a test's daemon does.
+func TestNoShellTurnsSessionsOnInTheDaemon(t *testing.T) {
+	notOnAPC(t, "a shell script stands in for the daemon")
+	shell := []string{"daemon", "start", "--quiet"} // the line that setup writes into a shell's start file
+	for _, c := range []struct {
+		name  string
+		args  []string
+		task  func(context.Context) error
+		hooks string
+		on    bool
+	}{
+		{name: "a shell", args: shell},
+		{name: "the hook of a PC on which no task starts", args: []string{"hook", "SessionStart"}, task: func(context.Context) error { return errors.New("no task") }},
+		{name: "a test", args: shell, hooks: "1", on: true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			r := newRig(t, true)
+			said := filepath.Join(r.home, "environment")
+			e, _, _ := r.env(`{"session_id":"s"}`, c.args...)
+			e.Executable, e.startTask = filepath.Join(program(t, "lunafold", "env > '"+said+".new'; mv '"+said+".new' '"+said+"'\n"), "lunafold"), c.task
+			// Twice, as an environment can have a name: each entry goes.
+			e.Environ = []string{"PATH=/usr/bin:/bin", "MARK=mine", "LUNAFOLD_SESSIONS=on", "LUNAFOLD_SESSIONS=on", "LUNAFOLD_TEST_HOOKS=" + c.hooks}
+			Run(t.Context(), e) // the stand-in ends at once, so the start itself fails
+			b, err := os.ReadFile(said)
+			if err != nil {
+				t.Fatalf("no daemon was started: %v", err)
+			}
+			if got := strings.Split(string(b), "\n"); contract.SessionsOn(got) != c.on || !strings.Contains(string(b), "MARK=mine\n") {
+				t.Errorf("the daemon's environment: %q", got)
+			}
+		})
+	}
+}
 
 // On a PC a supervisor starts the daemon again and again, also one that cannot start, since a virus protection took the
 // program away. `lunafold daemon stop`, which uninstall runs, ends the supervisor too (D-869).

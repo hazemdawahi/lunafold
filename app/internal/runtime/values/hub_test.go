@@ -57,11 +57,11 @@ func newHub() *hub {
 	return &hub{sealed: map[copyOf]string{}, given: map[copyOf]bool{}, edited: map[contract.ValuesFileRef]int64{}, ended: map[copyOf]bool{}, in: map[copyOf]inFile{}, now: time.Now}
 }
 
-// inFile is what a computer has in its file: the names now, nil when it stays there as it is, those that it had before, and
-// when it got its text.
+// inFile is what a computer has in its file: the names now, nil when it is gone or nobody knows them, those that it had before,
+// when it got its text, and when it said that the file stays there as it is, 0 for never.
 type inFile struct {
 	names, past []string
-	own         int64
+	own, asIs   int64
 }
 
 // has is all that the router knows of a file on one computer (values.md §10.5).
@@ -76,7 +76,7 @@ func (o has) brings(more bool, when int64) bool {
 }
 
 func (o has) missing(names []string) []string {
-	if o.names == nil || len(o.names) >= contract.ValueNamesMax {
+	if o.names == nil || o.asIs > 0 || len(o.names) >= contract.ValueNamesMax {
 		return nil
 	}
 	return slices.DeleteFunc(slices.Clone(names), func(n string) bool { return slices.Contains(o.names, n) || slices.Contains(o.past, n) })
@@ -114,7 +114,7 @@ func (h *hub) shown(f contract.ValuesFile) contract.ValuesFile {
 	}
 	f.On = nil
 	for _, o := range all {
-		o.Lacks = o.missing(names)
+		o.Lacks, o.AsIs = o.missing(names), o.asIs > 0
 		f.On = append(f.On, o.ValuesOn)
 	}
 	return f
@@ -126,6 +126,7 @@ func (h *hub) says(f *contract.ValuesFile, id string, now inFile, compared *int6
 	all, _ := h.on(*f)
 	others := slices.ContainsFunc(all, func(o has) bool { return o.DeviceID != id && o.names != nil })
 	whole := compared != nil && *compared == now.own // the text of the copy, which replaced that of an earlier one
+	took := compared != nil
 	if compared == nil && (!others || now.names == nil) {
 		compared = &now.own
 	}
@@ -142,6 +143,15 @@ func (h *hub) says(f *contract.ValuesFile, id string, now inFile, compared *int6
 			is.past = append(is.past, was.names...)
 		}
 		is.past = slices.DeleteFunc(is.past, func(n string) bool { return slices.Contains(now.names, n) })
+		if onOf(*f, id) != nil {
+			is.own = max(is.own, was.own) // a merge is as new as its newest part (values.md §10.5)
+		}
+		switch {
+		case now.asIs > 0 && was.names != nil: // they are in it as before (values.md §10.5)
+			is.names, is.past, is.own = was.names, was.past, was.own
+		case now.asIs == 0 && !took && now.own <= was.asIs:
+			is.asIs = was.asIs
+		}
 	}
 	f.On = slices.Clone(f.On)
 	switch row := onOf(*f, id); {
@@ -234,7 +244,11 @@ func (h from) HaveValues(_ context.Context, req contract.ValuesHaveRequest) erro
 		if here.Edited != nil {
 			own = min(*here.Edited, now)
 		}
-		h.says(f, h.id, inFile{names: here.Names, own: own}, compared, false)
+		is := inFile{names: here.Names, own: own}
+		if here.Version != nil && here.Names == nil {
+			is.asIs = now
+		}
+		h.says(f, h.id, is, compared, false)
 	}
 	return nil
 }
@@ -319,15 +333,17 @@ func (h from) PutValuesFile(_ context.Context, req contract.PutValuesFileRequest
 	// Another computer's names stand when its edit is later, and one without the file says nothing of the one there (values.md
 	// §4.2).
 	was := f.By
+	// One edit that is sent again, also by a computer that took the whole text, can have a time that is a little off.
+	again := edited != nil && f.Edited != nil && slices.Equal(f.Names, req.Names) && max(*f.Edited-*edited, *edited-*f.Edited) <= contract.ValuesLookIntervalMs
 	none := len(req.Names) == 0 && (req.Left != "" || edited != nil)
-	stands := was != "" && was != h.id && (none && (len(f.Names) > 0 || f.Left != "") || !none && len(f.Names) > 0 && h.edited[req.ValuesFileRef] > when)
-	same := was == h.id && slices.Equal(f.Names, req.Names) && f.Left == req.Left && edited != nil && f.Edited != nil && *f.Edited == *edited
+	stands := was != "" && was != h.id && (none && (len(f.Names) > 0 || f.Left != "") || !none && len(f.Names) > 0 && (again || h.edited[req.ValuesFileRef] > when))
+	same := was == h.id && again && f.Left == req.Left
 	if is := (inFile{own: when}); stored {
 		if len(req.Names)+len(req.Copies) > 0 {
 			is.names = append([]string{}, req.Names...)
 		}
 		if is.names != nil || req.Left != "" || slices.ContainsFunc(all, func(o has) bool { return o.DeviceID == h.id }) {
-			h.says(f, h.id, is, nil, !stands)
+			h.says(f, h.id, is, nil, !stands && (same || was != h.id)) // an edit moves the time of the file's own entry
 		}
 		if !stands && !same {
 			if i := slices.IndexFunc(all, func(o has) bool { return o.DeviceID == was }); i >= 0 && was != h.id && onOf(*f, was) == nil {

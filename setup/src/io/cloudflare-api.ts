@@ -11,6 +11,8 @@ export const CF = {
   /** "not found" for the workers subdomain and for scripts/services. */
   notFound: "10007",
   workerNotFound: "10090",
+  /** "This Worker has no versions": an upload makes the name first, and one that was cut leaves it with nothing in it. */
+  noVersions: "10222",
   subdomainUnavailable: "10031",
   subdomainAvailable: "10032",
   r2NotEntitled: "10042",
@@ -64,10 +66,13 @@ export function cloudflareApi(fetchFn: FetchFn, token: string): CloudflareApi {
   const acct = (id: string) => `/accounts/${encodeURIComponent(id)}`;
 
   /** In Cloudflare's reference this call is "Legacy", with no end date; the pinned wrangler makes it at every deploy. */
+  const settingsOf = (accountId: string, name: string) =>
+    call("GET", `${acct(accountId)}/workers/scripts/${encodeURIComponent(name)}/settings`);
+
   async function workerSettings(accountId: string, name: string): Promise<WorkerSettings | null> {
     let bindings: Record<string, unknown>[];
     try {
-      const r = asObject(await call("GET", `${acct(accountId)}/workers/scripts/${encodeURIComponent(name)}/settings`));
+      const r = asObject(await settingsOf(accountId, name));
       bindings = Array.isArray(r.bindings) ? r.bindings.map(asObject) : [];
     } catch (e) {
       // No such Worker, or no such call any more. A credential that may not ask stops setup: the answer is there.
@@ -134,11 +139,17 @@ export function cloudflareApi(fetchFn: FetchFn, token: string): CloudflareApi {
     async workerExists(accountId, name) {
       try {
         await call("GET", `${acct(accountId)}/workers/services/${encodeURIComponent(name)}`);
-        return true;
       } catch (e) {
         if (codeIs(e, CF.notFound, CF.workerNotFound) || (e instanceof ApiError && e.status === 404)) return false;
         throw e;
       }
+      try {
+        await settingsOf(accountId, name);
+      } catch (e) {
+        if (codeIs(e, CF.noVersions)) return false;
+        if (!(e instanceof ApiError) || e.retryable || e.status === 401) throw e;
+      }
+      return true;
     },
     async workerStorage(accountId, name) {
       const its = await workerSettings(accountId, name);

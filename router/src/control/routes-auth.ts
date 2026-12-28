@@ -17,6 +17,7 @@ import { isRecord } from "../lib/json.ts";
 import { sha256HexSync } from "../lib/sha256.ts";
 import type { App } from "./app.ts";
 import { webSessionView, type StoredWebSession } from "./auth.ts";
+import { sessionsOff } from "./background.ts";
 import {
   bodyOf,
   DISPLAY_NAME,
@@ -447,6 +448,7 @@ async function loginOptions(req: Req) {
   if (opens && (!stepUp || offered !== undefined || b["ownerYes"] === true)) throw invalid("openOwnerKey", stepUp ? "alone" : "needs_step_up");
   if (b["ownerYes"] === true) {
     if (!stepUp) throw invalid("ownerYes", "needs_step_up");
+    if (!app.sessionsOn && currentSession(req)) throw sessionsOff(); // without a web session it is still 401
     return reply(200, await askForYes(req, "owner-yes", (by) => ownerYesStatement({ ...by, modes: { claude: [...OWNER_YES_MODES] } })));
   }
   const ceremony: Ceremony = { type: "login", challenge: "", createdAt: at };
@@ -590,7 +592,9 @@ function me(req: Req) {
 }
 
 function listPasskeys(req: Req) {
-  return reply(200, { passkeys: passkeys(req.app).map(passkeyView) });
+  const all = passkeys(req.app).map(passkeyView);
+  if (all.length === 0 && isAdmin(req.principal)) req.app.quota.check(req.at); // setup waits for the first one, and none can come today (D-1126)
+  return reply(200, { passkeys: all });
 }
 
 function renamePasskey(req: Req) {

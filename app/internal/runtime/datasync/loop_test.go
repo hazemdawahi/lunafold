@@ -154,7 +154,7 @@ func (l stageLayer) Older(c contract.DataChange, now contract.DataSet) error {
 	return nil
 }
 
-func (l stageLayer) Release(_ context.Context, _, path string) (contract.DataStat, error) {
+func (l stageLayer) Release(_ context.Context, _, path string, _ int64) (contract.DataStat, error) {
 	l.s.mu.Lock()
 	defer l.s.mu.Unlock()
 	l.s.note(&l.s.did, "release %s", path)
@@ -378,7 +378,9 @@ func aSet(path string, version int64) contract.DataSet {
 		Size: 315, Files: 1, Origin: here, Home: here, ChangedAt: 1, GoneIn: version}
 }
 
-func aPut(path string, base int64) contract.DataChange { return putOf(aSet(path, 0), base) }
+func aPut(path string, base int64) contract.DataChange {
+	return putOf(aSet(path, 0), base, time.Time{})
+}
 
 // order lets the router order a transfer to this device (or, with give, from it).
 func (s *stage) order(id, path string, version int64, change ...func(*contract.DataTransferOrder)) contract.DataTransferResult {
@@ -608,6 +610,23 @@ func TestWhatItSays(t *testing.T) {
 		set := aSet("data/a", 7)
 		return contract.DataAnswer{Set: &set, Error: &contract.DataAnswerError{Code: code}}
 	}
+	// rounds lets each look find these changes, and counts the looks of the first minute.
+	rounds := func(t *testing.T, s *stage, cs ...contract.DataChange) {
+		looks := 0
+		s.look = func(ctx context.Context, _ string) (Look, error) {
+			if looks++; looks > 50 { // or the test never ends
+				<-ctx.Done()
+			}
+			return Look{Changes: cs}, ctx.Err()
+		}
+		s.start()
+		s.loop.Connected()
+		time.Sleep(time.Minute)
+		synctest.Wait()
+		if looks < 2 || looks > 5 {
+			t.Errorf("%d looks one after another", looks)
+		}
+	}
 	for _, c := range []struct {
 		name     string
 		answer   contract.DataAnswer
@@ -647,6 +666,13 @@ func TestWhatItSays(t *testing.T) {
 		s.want(s.after(0, &s.answered), "delete data/a v7")
 		s.want(s.after(0, &s.looks), "0 0", "0 0") // the next one says that it is back
 	})
+	bubble(t, "the owner said no, and the version before is not in the trash", contract.DeviceLaptop, func(t *testing.T, s *stage) {
+		a := refused("")
+		a.Error, a.Rejected = nil, true
+		s.say = answer(a)
+		s.place = func([]contract.DataSet) error { return contract.NewError(contract.CodeNotFound, "") }
+		rounds(t, s, aPut("data/a", 7))
+	})
 	bubble(t, "a conflict is said again until the version is here", contract.DeviceLaptop, func(t *testing.T, s *stage) {
 		s.sets["data/a"] = aSet("data/a", 6)
 		s.look = func(context.Context, string) (Look, error) { // as the layer: until the version is here
@@ -671,6 +697,28 @@ func TestWhatItSays(t *testing.T) {
 			t.Errorf("said %d times after the version came", len(s.said))
 		}
 	})
+	for _, at := range []string{"first", "last"} {
+		bubble(t, "a conflict that stays "+at+" among more changes than go at once", contract.DeviceLaptop, func(t *testing.T, s *stage) {
+			changes := []contract.DataChange{aPut("data/a", 6)}
+			for i := range contract.DataSayMax {
+				changes = append(changes, aPut(fmt.Sprintf("data/held%d", i), 0))
+			}
+			if at == "last" {
+				slices.Reverse(changes)
+			}
+			s.say = func(cs []contract.DataChange) (out []contract.DataAnswer, _ error) {
+				for _, c := range cs {
+					if c.Path == "data/a" {
+						out = append(out, refused(contract.CodeConflict))
+					} else {
+						out = append(out, contract.DataAnswer{Held: "one"})
+					}
+				}
+				return out, nil
+			}
+			rounds(t, s, changes...)
+		})
+	}
 	bubble(t, "another data set is at the new path of a move", contract.DeviceLaptop, func(t *testing.T, s *stage) {
 		m := aPut("data/b", 3)
 		m.Op, m.From = contract.DataMove, "data/a"

@@ -38,7 +38,7 @@ func (b *bigFiles) noted() []string {
 
 func (b *bigFiles) On() (on, known bool)                        { return false, false }
 func (b *bigFiles) Has(string, string) (contract.DataSet, bool) { return contract.DataSet{}, false }
-func (b *bigFiles) Release(context.Context, string, string) (contract.DataStat, error) {
+func (b *bigFiles) Release(context.Context, string, string, int64) (contract.DataStat, error) {
 	return contract.DataStat{}, nil
 }
 func (b *bigFiles) Scanned(string)                               {}

@@ -38,7 +38,7 @@ describe("fresh install with a Fly machine (Cloudflare Paid)", () => {
       assets: {
         directory: "./web",
         binding: "ASSETS",
-        not_found_handling: "single-page-application",
+        not_found_handling: "none",
         run_worker_first: ["/v1/*", "/dav", "/dav/*", "/share-target"],
       },
       vars: {
@@ -136,8 +136,8 @@ describe("fresh install with a Fly machine (Cloudflare Paid)", () => {
     expect(w.loaded.has("com.github.hazemdawahi.lunafold")).toBe(true);
 
     // The link as a code, and who used it. Nobody is asked.
-    expect(w.screen.codes).toEqual([expect.stringMatching(new RegExp(`^${w.hubUrl.replaceAll(".", "\\.")}/setup#code=lfs_\\d+$`))]);
-    expect(w.out).toContain("ok Your phone is connected: iPhone, just now.");
+    expect(w.dashboards).toEqual([expect.stringMatching(new RegExp(`^${w.hubUrl.replaceAll(".", "\\.")}/setup#code=lfs_\\d+$`))]);
+    expect(w.out).toContain("ok Connected: MacBook Pro, just now.");
     expect(w.prompt.asked.filter((q) => !/Fly|Anthropic/.test(q))).toEqual([]);
     expect(w.out).toContain("(full) setup is done.");
 

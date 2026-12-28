@@ -80,8 +80,17 @@ describe("the last line of a stop", () => {
       done: { keychain: 1, config: 1, hooks: 1, launchd: 1 },
     });
     expect(recorded).toBe(all);
-    const made = await line({ ...names, folder, bucket: { name: "lunafold-x4t9b2" }, router: HUB }, ["folder", "program", "storage", "hub", "token", "config", "hooks", "background"]);
-    expect(made).toBe(all);
+    const made: Made[] = ["folder", "program", "storage", "hub", "token", "config", "hooks", "background"];
+    const run = { ...names, folder, bucket: { name: "lunafold-x4t9b2" } };
+    expect(await line({ ...run, router: { ...HUB, deployedAt: 1 } }, made)).toBe(all);
+    // Its upload has not ended: Cloudflare has the name by then, and maybe nothing in it.
+    expect(await line({ ...run, router: HUB }, made)).toBe(all.replace("your hub.", "a name for your hub."));
+  });
+
+  it("calls the name of an upload that was cut no hub, and a later run says nothing of it: the record alone does not prove that it is there", async () => {
+    const begun = [{ name: HUB.workerName, accountId: ACCOUNT.accountId }];
+    expect(await line({ cloudflare: ACCOUNT, router: HUB, begun }, ["hub"])).toBe(`What exists now: in your Cloudflare account a name for your hub. ${GO_ON}.`);
+    expect(await line({ cloudflare: ACCOUNT, router: HUB, begun })).toBe(NOTHING);
   });
 
   it("offers no uninstall for what uninstall leaves: the folder, the settings, the key, and all in the account", async () => {

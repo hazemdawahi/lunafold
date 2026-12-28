@@ -1,6 +1,7 @@
 import { EventEmitter } from "node:events";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { consoleOutput } from "../../src/io/output.ts";
+import { PAGE_CLOSED } from "../../src/steps/common.ts";
 import { bottomOf } from "../../src/ui/wait.ts";
 import { terminalEnv } from "../terminal/env.ts";
 import { terminalStream } from "../terminal/screen.ts";
@@ -41,6 +42,26 @@ describe("a wait on a terminal", () => {
       expect(screen.all()).toHaveLength(2);
     }
     expect(screen.cursor).toBe(false);
+  });
+
+  it("keeps the offer of a key where the window has no room for all of it, whatever time has passed", () => {
+    const offer = "Waiting for you in the browser. Use\u00a0your\u00a0phone?\u00a0Press\u00a0Enter";
+    for (const [columns, first, later] of [
+      [80, "Waiting for you in the browser. Use your phone? Press Enter", "Waiting for you in the browser (1 min 5 s). Use your phone? Press Enter"],
+      [50, "Use your phone? Press Enter", "Use your phone? Press Enter (1 min 5 s)"],
+    ] as const) {
+      const { out, last } = aTerminal(columns);
+      out.wait(offer);
+      expect(words(last())).toBe(first);
+      pass(65);
+      expect(words(last())).toBe(later);
+    }
+  });
+
+  it.each(["Waiting for Allow in your browser", "Waiting for R2 to be on", "Waiting for you to confirm"])("says at 50 columns too how a closed page comes back: %s", (first) => {
+    const { out, last } = aTerminal(50);
+    out.wait(`${first}. ${PAGE_CLOSED}`);
+    expect(words(last())).toBe("Page closed? Press Enter");
   });
 
   it.each([
@@ -97,6 +118,26 @@ describe("a wait on a terminal", () => {
     still.clear();
     expect(words(last())).toBe("Getting your hub ready (8 s)");
     expect(screen.cursor).toBe(false);
+  });
+
+  it.each([
+    [50, "Getting Cloudflare's sign-in ready (17 MB)", "Getting Cloudflare's sign-in ready (3 s)"],
+    [80, "Getting Cloudflare's sign-in ready (17 MB)", "Getting Cloudflare's sign-in ready (17 MB) (3 s)"],
+  ])("a size at its end goes as a whole when the seconds need its place, in %i columns", (columns, first, then) => {
+    const { out, last } = aTerminal(columns);
+    out.wait("Getting Cloudflare's sign-in ready (17 MB)");
+    pass(1);
+    expect(words(last())).toBe(first);
+    pass(2);
+    expect(words(last())).toBe(then);
+  });
+
+  it("a size before a full stop goes as a whole too: the sentence after it is the first to go", () => {
+    const { out, last } = aTerminal(50);
+    out.wait("Getting Cloudflare's sign-in ready (17 MB). registry.npmjs.org does not answer yet");
+    expect(words(last())).toBe("Getting Cloudflare's sign-in ready (17 MB).");
+    pass(12);
+    expect(words(last())).toBe("Getting Cloudflare's sign-in ready (12 s).");
   });
 
   it("stays one row in a small window: its last sentences go, then the end of its words, never its seconds", () => {

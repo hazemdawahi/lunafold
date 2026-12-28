@@ -254,8 +254,16 @@ func TestAddSaysWhyThereIsNoAnswer(t *testing.T) {
 	delete(older, "connects")
 	joinsOnly := addExample(t, "DeploymentStatus.adds")
 	joinsOnly["connects"] = []string{"computer"}
-	quota := contract.NewError(contract.CodePlatformQuotaExceeded, "Cloudflare's daily limit is reached until midnight UTC.")
-	quota.RetryAfterMs = (5 * time.Hour).Milliseconds()
+	noon := time.Date(2026, 12, 26, 12, 0, 0, 0, time.FixedZone("here", -8*3600))
+	quota := contract.NewError(contract.CodePlatformQuotaExceeded, "the Free plan's daily quota is used up").
+		WithDetails(map[string]any{"quota": "doRowsWrittenPerDay", "resetAt": time.Date(2026, 12, 27, 0, 0, 0, 0, time.UTC).UnixMilli()})
+	quota.RetryAfterMs = (4 * time.Hour).Milliseconds()
+	capped := contract.NewError(contract.CodePlatformQuotaExceeded, "the Cloudflare account reached the spending limit that its owner set").
+		WithDetails(map[string]any{"quota": "spendingCap"})
+	capped.RetryAfterMs = contract.UploadHoldRetryMs
+	ended := contract.NewError(contract.CodePlatformQuotaExceeded, "the Free plan's daily quota is used up").
+		WithDetails(map[string]any{"quota": "doRowsWrittenPerDay", "resetAt": noon.Add(-10 * time.Minute).UnixMilli()})
+	ended.RetryAfterMs = time.Minute.Milliseconds()
 	// Not a hub that closed: another test may have its port by now.
 	noWay := &http.Client{Transport: &http.Transport{DialContext: func(context.Context, string, string) (net.Conn, error) {
 		return nil, syscall.ENETUNREACH
@@ -268,6 +276,7 @@ func TestAddSaysWhyThereIsNoAnswer(t *testing.T) {
 		hub   http.HandlerFunc // nil: nothing reaches it
 		asked int32
 		want  string // the code of the failure, or its whole example
+		says  string // its message, where that counts
 	}{
 		"no hub in this computer":             {args: hub, rig: func(r *rig) { _ = os.RemoveAll(filepath.Join(r.home, ".lunafold")) }, want: "not_set_up"},
 		"no token in this computer":           {args: code, rig: func(r *rig) { _ = r.secrets.Delete(context.Background(), contract.KeychainDeviceToken) }, want: "not_set_up"},
@@ -277,10 +286,13 @@ func TestAddSaysWhyThereIsNoAnswer(t *testing.T) {
 		"an older hub gives no code":          {args: code, hub: refusal(contract.NewError(contract.CodeForbidden, "admin only")), asked: 1, want: "hub_too_old"},
 		"another server is there": {args: code, asked: 1, want: "AddFailure",
 			hub: refusal(contract.NewError(contract.CodeAlreadyExists, "This hub has a server already: build-box.").WithDetails(map[string]any{"name": "build-box"}))},
-		"the hub's own code": {args: code, hub: refusal(quota), asked: 1, want: "AddFailure.hub-code"},
-		"a page of somebody": {args: code, hub: page, asked: 3, want: "no_hub"},
-		"a lost answer":      {args: hub, hub: func(http.ResponseWriter, *http.Request) { panic(http.ErrAbortHandler) }, asked: 3, want: "no_hub"},
-		"no way to the hub":  {args: code, net: noWay, want: "no_hub"},
+		"the hub's own code":       {args: code, hub: refusal(quota), asked: 1, want: "AddFailure.hub-code"},
+		"a spending limit":         {args: code, hub: refusal(capped), asked: 1, want: "platform_quota_exceeded", says: "the spending limit that you set at Cloudflare is reached."},
+		"by a clock that is ahead": {args: code, hub: refusal(ended), asked: 1, want: "platform_quota_exceeded", says: "Cloudflare's limit for today is reached."},
+		"the hub's own words":      {args: code, hub: refusal(contract.NewError(contract.CodeInvalidRequest, "a name has 64 letters at most")), asked: 1, want: "invalid_request", says: "a name has 64 letters at most"},
+		"a page of somebody":       {args: code, hub: page, asked: 3, want: "no_hub"},
+		"a lost answer":            {args: hub, hub: func(http.ResponseWriter, *http.Request) { panic(http.ErrAbortHandler) }, asked: 3, want: "no_hub"},
+		"no way to the hub":        {args: code, net: noWay, want: "no_hub"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -297,7 +309,7 @@ func TestAddSaysWhyThereIsNoAnswer(t *testing.T) {
 				tc.rig(r)
 			}
 			e, out, errOut := r.env("")
-			e.HTTPClient = tc.net
+			e.HTTPClient, e.Now = tc.net, func() time.Time { return noon }
 			if status := addStatus(t, e, tc.args...); status != 1 || errOut.Len() != 0 || asked.Load() != tc.asked {
 				t.Fatalf("exit %d after %d requests, %s%s", status, asked.Load(), out, errOut)
 			}
@@ -308,7 +320,7 @@ func TestAddSaysWhyThereIsNoAnswer(t *testing.T) {
 				}
 				return
 			}
-			if why := got["error"].(map[string]any); why["code"] != tc.want || why["message"] == "" || strings.Contains(out.String(), cliToken) {
+			if why := got["error"].(map[string]any); why["code"] != tc.want || why["message"] == "" || tc.says != "" && why["message"] != tc.says || strings.Contains(out.String(), cliToken) {
 				t.Fatalf("%s, want %s", out, tc.want)
 			}
 		})

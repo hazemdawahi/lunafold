@@ -1,0 +1,18 @@
+
+  Remove Lunafold from this Mac
+  ✓ Removed Lunafold's program. The rest of
+    ~/.lunafold stays, for a setup that comes
+    later: `npx lunafold uninstall --purge`
+    removes it too.
+    The upload of your hub was cut. Its name can
+    still be in your Cloudflare account. If no
+    other computer uses it, delete it:
+    Cloudflare asks you to sign in again for it.
+    It may warn of containers: Lunafold made
+    none.
+      CLOUDFLARE_ACCOUNT_ID=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa npx wrangler delete --name lunafold-5cjqx4
+    To delete the cloud side too, in your
+    Cloudflare account Sam's Account (this
+    deletes your synced files and history
+    there):
+      Cloudflare dashboard → R2 → lunafold-07elsz → empty it, then delete it

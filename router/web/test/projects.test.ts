@@ -3,7 +3,7 @@ import type { Project } from "../src/contract.ts";
 import { onViewerMessage, app } from "../src/state/app.ts";
 import { machinesOf } from "../src/state/machines.ts";
 import { agentAndModel, modelGroups, modelOf, models, noteModel } from "../src/state/models.ts";
-import { projectAt, projectByAddress, projectName, projectOf, projectsOf, renameProject } from "../src/state/projects.ts";
+import { projectAt, projectByAddress, projectInWords, projectName, projectOf, projectsOf, renameProject } from "../src/state/projects.ts";
 import { startsWith } from "../src/state/start.ts";
 import { setFetch } from "../src/api/http.ts";
 import { json } from "./helpers/fakeRouter.ts";
@@ -27,6 +27,8 @@ describe("projectsOf", () => {
     ]);
     expect(list[1]!.lastActivityAt).toBe(5);
     expect(projectName(list[3]!)).toBe("All of dev");
+    // In a sentence: "the packages of dev".
+    expect([list[0]!, list[3]!, { name: "" }].map(projectInWords)).toEqual(["lunafold", "dev", "your folder"]);
   });
 
   it("gives a session's folder a place before the status has come", () => {

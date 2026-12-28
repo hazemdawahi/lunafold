@@ -335,6 +335,8 @@ export const DEFAULTS = {
   doRowsReservePercent: 10,
   doWaitReservePercent: 40,
   doNowReservePercent: 5,
+  doDayMarginPercent: 10,
+  restsClockSlackMs: 3600000,
   doMoveStepMaxBytes: 16777216,
   doMoveOverlapMs: 3600000,
   doBucketAnswerMs: 15000,
@@ -448,9 +450,36 @@ export const DEFAULTS = {
   turnMaxDurationS: 14400,
   machineDailyRunMaxS: 43200,
   apiSpendDailyMaxUsd: 25,
+  runAskMs: 10000,
+  runDataFreshMaxMs: 600000,
+  runAnswerMs: 45000,
+  runSendMaxMs: 60000,
+  runFirstLookMs: 10000,
+  runsWaitingMax: 8,
+  runWaitMaxMs: 86400000,
+  runSetupWaitMs: 900000,
+  runDataAskMs: 300000,
+  runCommandMaxChars: 8000,
+  runShellEnvMs: 10000,
+  runShellEnvKeepMs: 3600000,
+  runResultsAwakeMs: 43200000,
+  flushPendingMax: 3,
+  dataRelayBatchBytes: 8388608,
+  runLookMs: 1000,
+  runRetryMaxMs: 30000,
+  runNoWayMs: 30000,
+  runLaunchMs: 30000,
+  runLaunchLeaveMs: 5000,
+  runFollowMs: 5000,
+  runUnknownLookMs: 600000,
+  runResultsSendMs: 60000,
+  runSmallAskMs: 2000,
+  runApartAskMs: 86400000,
+  toolFileMaxBytes: 5242880,
+  toolFileTries: 5,
   jobMinMs: 10000,
   jobStopGraceMs: 10000,
-  machineJobsStopS: 20,
+  machineJobsStopS: 15,
   jobLastWordsMs: 1200,
   jobSignalWaitMs: 500,
   jobCheckMs: 2000,
@@ -481,9 +510,28 @@ export const DEFAULTS = {
   jobScanMs: 1000,
   jobsReportMax: 50,
   jobReportMs: 86400000,
+  runnerRestartDelaysMs: [1000, 5000, 15000, 60000],
+  runnerCalmMs: 600000,
+  runnerLeaveMs: 2000,
+  runnerAskMs: 10000,
+  jobsStopMaxMs: 28000,
+  jobReadMaxBytes: 65536,
+  jobFindMaxChars: 100,
+  jobEndKeepBytes: 65536,
+  jobAnswerMs: 10000,
+  jobRemoteWaitMs: 20000,
+  jobFormsMax: 16,
+  jobAsksMax: 8,
   hookFastPathMs: 1000,
   hookPermissionTimeoutS: 3600,
   hookSessionEndBudgetMs: 500,
+  hookPromptMs: 8000,
+  hookComeBackMs: 6000,
+  terminalRestMs: 5000,
+  terminalFlushMs: 10000,
+  hookAgainMs: 1000,
+  terminalWatchMs: 1000,
+  conversationKeepBytes: 67108864,
   claudeCodeMinVersion: "2.1.327",
   acpProtocolVersion: 1,
   claudeAgentAcpVersion: "0.118.1",
@@ -550,6 +598,7 @@ export const DEFAULTS = {
   valueCopiesPerRequestMax: 8,
   valuesPassIntervalMs: 30000,
   codexMinVersion: "0.171.0",
+  codexOldQuietMs: 3600000,
   codexAcpVersion: "2.16.1",
   codexInstallTimeoutMs: 1200000,
   agentLockWaitMs: 5000,
@@ -670,6 +719,8 @@ export const DEFAULTS = {
   wrapperBringBackPollMs: 1000,
   wrapperBringBackWaitMs: 120000,
   setupRouterHealthWaitMs: 300000,
+  setupNewAddressMs: 15000,
+  setupRouterHealthAskMs: 5000,
   setupHttpAttempts: 5,
   setupHttpTimeoutMs: 60000,
   setupArchiveMaxBytes: 209715200,
@@ -692,6 +743,8 @@ export const DEFAULTS = {
   setupHelloWaitMs: 20_000,
   setupWorkersAtOnce: 8,
   setupUploadAttempts: 2,
+  setupNpmThreads: 16,
+  setupUploadMs: 300000,
   setupProgramStopMs: 2000,
   setupSameSignalMs: 500,
   setupUserManagerMs: 5000,
@@ -880,6 +933,11 @@ export const PROJECT_DEFAULTS = {
   computerCopyFileMaxBytes: 52_428_800,
   homebrewInstallTimeoutMs: 1_800_000,
   homebrewIdleMs: 600_000,
+  // The databases of a project on a new computer (DECISIONS.md §117; environment.md §11.7).
+  databaseFilesMax: 4,
+  databaseReadMs: 5_000,
+  databaseReadTries: 3,
+  databaseRoomBytes: 2_500_000_000,
 } as const;
 
 export const FREE_PLAN_DEFAULTS = {
@@ -1311,6 +1369,8 @@ export interface Entry {
    * devices that do not know those. A device with the capability `data` leaves it alone.
    */
   data?: true;
+  /** Only in the router's answers: a big file had this path, and ended as this version, with this entry or before it (data-moves.md §4.5). */
+  wasData?: number;
   /** A laptop committed this never-synced-list path under its per-space override (state.md §10.3). */
   neverSyncOverride?: true;
   /** Whose bytes these are, when the writer only renamed, copied or touched the file (state.md §4.1). */
@@ -1395,6 +1455,8 @@ export interface CommitRequest {
   changes: Change[];
   /** sessionId → epoch, for writes into an agent namespace (fencing). */
   epochs?: { [sessionId: string]: number };
+  /** sessionId → the stored version of its transcript this copy goes on from, 0: none (state.md §13.4). */
+  seen?: { [sessionId: string]: number };
   options?: CommitOptions;
   message?: string;
 }
@@ -1428,6 +1490,8 @@ export interface ChangeItem {
   op: "put" | "mkdir" | "delete";
   entry: EntryWithChunks | null;
   movedFrom: RelPath | null;
+  /** Of a delete: as `wasData` of an entry. The big file ended before it. */
+  wasData?: number;
 }
 export interface ChangeRecord {
   seq: number;
@@ -1766,7 +1830,15 @@ export interface DataEntryRef {
   same?: true;
 }
 export type DataChange =
-  | (DataChangeBase & DataVersion & { op: "put"; conflictOf?: ConflictOf; entry?: DataEntryRef; /** The file's own time, of a pack its youngest one's: what is newest comes first. */ changedAt?: TimestampMs })
+  | (DataChangeBase & DataVersion & {
+      op: "put";
+      conflictOf?: ConflictOf;
+      entry?: DataEntryRef;
+      /** The file's own time, of a pack its youngest one's: what is newest comes first. */
+      changedAt?: TimestampMs;
+      /** How long ago the youngest file of this version last changed on that disk; absent when nobody knows. */
+      ageMs?: number;
+    })
   | (DataChangeBase & DataVersion & { op: "move"; from: RelPath; changedAt?: TimestampMs })
   | (DataChangeBase & { op: "delete" | "drop" });
 /** `dtr_<ulid>` */
@@ -1897,6 +1969,8 @@ export interface ToolingManifest {
   runtimes?: Runtime[];
   /** The lock files that this computer installed (environment.md §11.2); at most computerRecordsMax. */
   installed?: InstalledLock[];
+  /** The databases of projects that ran in Docker here (environment.md §11.1); at most computerRecordsMax. */
+  databases?: ListedDatabase[];
 }
 /** What the owner asked Homebrew for; each list has at most computerListNamesMax entries. `taps` are not Homebrew's own. */
 export interface HomebrewList {
@@ -1911,6 +1985,20 @@ export interface HomebrewPackage {
   tap?: string;
   /** On the disk, in whole megabytes; absent: not known. */
   bytes?: Bytes;
+  /** Homebrew starts it as a service at each sign-in; only a formula of Postgres, Redis or Valkey has it. */
+  started?: true;
+}
+/** A database of a project that ran in Docker on this computer (environment.md §11.1). A reader leaves out an entry whose
+ * kind it does not know. */
+export interface ListedDatabase {
+  spaceId: SpaceId;
+  /** Its Compose files in the space, 1 to databaseFilesMax in Compose's order; of Supabase its config.toml. */
+  files: RelPath[];
+  /** Its name in these files; absent for supabase, and only there. */
+  service?: string;
+  kind: "postgres" | "redis" | "mysql" | "mongodb" | "supabase";
+  /** When it was seen running last. */
+  at: TimestampMs;
 }
 /** One runtime in the home folder, and the program that keeps it there. Readers leave out names they do not know. */
 export interface Runtime {
@@ -2194,6 +2282,8 @@ export interface LaptopConfig {
   npmTools?: boolean;
   /** False: this laptop installs neither Homebrew's tools nor projects' tools and packages (environment.md §11); default true. */
   getReady?: boolean;
+  /** False: this computer takes no command from the owner's other computers (jobs.md §13); default true (config.md §1). */
+  runJobs?: boolean;
   /**
    * Agent modes remotely started or switched sessions may use here (config.md §1); default DEFAULT_REMOTE_SESSION_MODES.
    * DEFAULT_SESSION_MODE is always taken, and a mode of NEVER_REMOTE_SESSION_MODES never (D-342), but for OWNER_YES_MODES
@@ -2263,6 +2353,14 @@ export interface DaemonStatus {
   warnings?: Warning[];
   /** The agents' own files, one entry for each agent namespace. */
   agentFiles?: NamespaceSyncStatus[];
+  /** The agents of which sessions stay on this computer (agents.md §8.5). */
+  staying?: DaemonStaying[];
+}
+/** `sessions` of them were edited or forked, or the agent's program here is `tooOld` for any. */
+export interface DaemonStaying {
+  agent: AgentKind;
+  sessions?: number;
+  tooOld?: true;
 }
 export interface HookReply {
   exitCode: 0 | 2;
@@ -2338,9 +2436,56 @@ export interface WrapperEvents {
 }
 export interface FlushRequest {
   namespace: NamespaceId | null;
+  /** A folder of the space of `namespace`: the answer names what of its project stays behind. */
+  folder?: RelPathOrRoot;
+  /** The big files of that project too. Only with `folder`. */
+  data?: true;
 }
 export interface FlushResponse {
   heads: SeqMap;
+  /** For each space flushed, the later of this computer's last commit and what it has applied. */
+  applied?: Record<SpaceId, Seq>;
+  /** The files of the project that the router does not have as they are here. */
+  pending?: FlushPending;
+  /** This computer has big files, and `pending` names those too. */
+  data?: true;
+  /** Files of the project that this computer changed and that lost against another version: at most `flushPendingMax`, each told once. */
+  conflicts?: FlushConflict[];
+}
+/** The own version of `path` stands in `copy` now. */
+export interface FlushConflict {
+  path: RelPath;
+  copy: RelPath;
+}
+/** Control `GET /v1/sync/applied?namespace=&folder=` (config.md §3): what of the project of a folder has arrived here. */
+export interface AppliedResponse {
+  /** The last commit of which every file at, below and above the folder is here. No own commit that is newer counts. */
+  seq: Seq;
+  /** The first file that waits. */
+  holds?: RelPath;
+  /** The first file whose version of the router this computer could not write. */
+  refused?: RefusedFile;
+}
+/** `rule` is that of its warning, such as `no_permission`. */
+export interface RefusedFile {
+  path: RelPath;
+  rule: string;
+}
+export interface FlushPending {
+  count: number;
+  /** The first of them, at most `flushPendingMax`. */
+  files: FlushFile[];
+}
+export interface FlushFile {
+  path: RelPath;
+  /** A big file that the router was not told yet. */
+  data?: true;
+  /** Of a big file; 0 when it does not go by itself. */
+  changedAt?: TimestampMs;
+  /** A start cannot do without it: it is in an input folder, or a big file by itself. */
+  input?: true;
+  /** Of an ordinary file of `dataMinBytes` or more that is still on its way. */
+  size?: Bytes;
 }
 export interface SpaceScopeRequest {
   spaceId: SpaceId | null;
@@ -2458,9 +2603,11 @@ export interface FolderSize {
 // jobs.json
 // ---------------------------------------------------------------------------------------------
 
-import type { JobElsewhere, JobRef } from "./jobs.ts";
+import type { JobElsewhere, JobFrom, JobId, JobRef, JobView } from "./jobs.ts";
 import type { KeyOrder, KeyOrderResult, MachinePower, NoPlan, OffOrder, OffState, PowerAdopted, PowerOrder, PowerOrderResult, PowerReport, PowerServer } from "./power.ts";
 export * from "./jobs.ts";
+import type { JobStartRequest } from "./job-start.ts";
+export * from "./job-start.ts";
 
 // ---------------------------------------------------------------------------------------------
 // stream.json: shared shapes
@@ -2551,7 +2698,10 @@ export type Capability =
   | "ports"
   | "forwards"
   | "data"
-  | "values";
+  | "values"
+  | "jobs"
+  | "job_start"
+  | "data_relay";
 /** `hello.setup` of a machine: `running` until the runner's start-up set-up has ended (machine.md §1.5, D-133). */
 export type SetupState = "running" | "done";
 /** `sessions`, `status` or `files:<namespace>`. */
@@ -2582,6 +2732,8 @@ export interface TranscriptRef {
   version: number;
   size: Bytes;
   contentId: Sha256;
+  /** Who wrote this version; only in the answer to `lease.request`. */
+  deviceId?: DeviceId;
 }
 export interface ResumeFrom {
   agentSeq: Seq;
@@ -2870,7 +3022,7 @@ export interface DeviceRuntimeStatus {
   agents: AgentAuthStatus[];
   diskFreeBytes: Bytes | null;
   uptimeS: number;
-  /** The jobs of sessions in a space that run here or ended lately (jobs.md §10). No device sends it yet. */
+  /** The jobs of this device (jobs.md §10): empty with none, absent until it read them once. */
   jobs?: JobRef[];
   warnings: Warning[];
   hardware?: Hardware;
@@ -3032,6 +3184,8 @@ export type LeaseRequestMsg = Acked<"lease.request"> & {
   sessionId: SessionId;
   kind: RunnerKind;
   reason: "tui_prompt" | "tui_started" | "local_new" | "local_resume";
+  /** With `tui_prompt`: the person sent the message again after a refusal with `why: behind` (modes.md §6). */
+  anyway?: true;
 };
 export type LeaseGrantedMsg = Acked<"lease.granted"> & {
   lease: Lease;
@@ -3109,6 +3263,15 @@ export type SessionCreateMsg = Acked<"session.create"> & {
   /** The session goes on with the conversation of another one (handoff.md §13); absent for a new conversation. */
   handoverFrom?: HandoverFrom;
 };
+/** Start this command once its folder is ready (jobs.md §13). The answer is a JobStartResult. */
+export type JobStartMsg = Acked<"job.start"> &
+  Omit<JobStartRequest, "agent"> & {
+    jobId: JobId;
+    /** Made by the router from the caller's token. */
+    from: JobFrom;
+    /** Only to a server; absent when the router holds no record for it. */
+    trust?: TrustGrant;
+  };
 /** Begins every handover (agent-profiles.md §7): what starts with it in a transcript is not the owner's. */
 export const HANDOVER_START = "Lunafold, the program that runs you here, hands you ";
 /** One session of a conversation, for the agent that goes on with it. */
@@ -3198,6 +3361,12 @@ export type DataChangedMsg = Acked<"data.changed"> & DataChanged;
 export type DataTransferMsg = Acked<"data.transfer"> & DataTransferOrder;
 export type DataCancelMsg = Acked<"data.cancel"> & DataCancel;
 export type DataOnlyMsg = Acked<"data.only">;
+/** A part of a job's output (jobs.md §12): one of `tail`, `from` and `find`. `for`: "owner", or the session of a machine's question. The answer is a JobReadResult. */
+export type JobReadMsg = Acked<"job.read"> & { jobId: JobId; for: string; tail?: Bytes; from?: Bytes; find?: string; waitMs?: number };
+/** End this job. The answer is a JobStopResult. */
+export type JobStopMsg = Acked<"job.stop"> & { jobId: JobId; for: string };
+/** The masked end of a job's output, for the time when its device cannot be asked. */
+export type JobEndedMsg = Acked<"job.ended"> & { jobId: JobId; sessionId?: SessionId; from: Bytes; size: Bytes; text: string };
 /** Where the big files of a space are has changed: the page asks for the view again. */
 export type DataViewChangedMsg = Unacked<"data.view_changed"> & DataViewChanged;
 
@@ -3264,6 +3433,8 @@ export type SessionEphemeralViewerMsg = Unacked<"session.ephemeral"> & {
 /** Ack `result` bodies. */
 export interface LeaseRequestResult {
   lease: Lease;
+  /** The stored conversation, for a terminal on a computer (modes.md §6); absent when none is stored. */
+  transcript?: TranscriptRef;
 }
 export interface LeaseRenewResult {
   leases: LeaseRenewal[];
@@ -3317,6 +3488,7 @@ export const MESSAGE_TYPES = {
   SessionEventsMsg: "session.events",
   SessionEphemeralMsg: "session.ephemeral",
   SessionCreateMsg: "session.create",
+  JobStartMsg: "job.start",
   SessionCreateFailedMsg: "session.create_failed",
   SessionTrustNeededMsg: "session.trust_needed",
   SessionPromptMsg: "session.prompt",
@@ -3348,6 +3520,9 @@ export const MESSAGE_TYPES = {
   DataTransferMsg: "data.transfer",
   DataCancelMsg: "data.cancel",
   DataOnlyMsg: "data.only",
+  JobReadMsg: "job.read",
+  JobStopMsg: "job.stop",
+  JobEndedMsg: "job.ended",
   ViewerHelloMsg: "hello",
   ViewerWelcomeMsg: "welcome",
   SubscribeMsg: "subscribe",
@@ -3395,7 +3570,8 @@ export type DeviceToRouterMsg =
   | DataHoldMsg
   | DataReportMsg
   | DataOnlyMsg
-  | DataMovedMsg;
+  | DataMovedMsg
+  | JobEndedMsg;
 /** Router → device frames on `/v1/ws/device`. */
 export type RouterToDeviceMsg =
   | PongMsg
@@ -3410,6 +3586,7 @@ export type RouterToDeviceMsg =
   | LeaseLostMsg
   | LeaseRevokeCancelMsg
   | SessionCreateMsg
+  | JobStartMsg
   | SessionPromptMsg
   | SessionCancelMsg
   | SessionSetModeMsg
@@ -3429,7 +3606,9 @@ export type RouterToDeviceMsg =
   | ForwardsChangedMsg
   | DataChangedMsg
   | DataTransferMsg
-  | DataCancelMsg;
+  | DataCancelMsg
+  | JobReadMsg
+  | JobStopMsg;
 /** Viewer → router frames on `/v1/ws/view`. */
 export type ViewerToRouterMsg = PingMsg | ViewerHelloMsg | SubscribeMsg | UnsubscribeMsg | SessionSubscribeMsg | SessionUnsubscribeMsg | ViewerScreenMsg;
 /** Router → viewer frames on `/v1/ws/view`. */
@@ -4010,6 +4189,8 @@ export interface Device {
   capabilities?: string[];
   /** Of its last device.status (stream.md §7.6). */
   restore?: RestoreReport;
+  /** A computer whose last word was that it sleeps, also when its connection has ended since; absent after a shutdown. */
+  asleep?: true;
   /** Absent for a device that never reported, for a removed one and from an older router. */
   fileSync?: DeviceSync;
 }
@@ -4259,6 +4440,8 @@ export interface DeploymentStatus {
   ports?: PortsStatus;
   /** The router runs sessions of our own (`LUNAFOLD_SESSIONS=on`, config.md §3). Absent: off, also from an older router. */
   agentSessions?: true;
+  /** What waits or runs on the devices, or ended lately; absent when there is none (jobs.md §10). */
+  jobs?: JobView[];
 }
 /** The newest passkey, or null while there is none (auth.md §3). */
 export interface PasskeysStatus {

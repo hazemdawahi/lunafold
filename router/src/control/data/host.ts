@@ -1,10 +1,10 @@
 // Big files in the router (contracts/data-moves.md): what their records need of the rest of it (DataHost), and what the rest
 // calls. No path is logged here.
-import { DEFAULTS, type DeviceId, type Entry, type SpaceId, type TimestampMs } from "../../../../contracts/ts/src/index.ts";
+import { DEFAULTS, FREE_PLAN_DEFAULTS, dataFolderIn, type DeviceId, type Entry, type RelPathOrRoot, type SpaceId, type TimestampMs } from "../../../../contracts/ts/src/index.ts";
 import { FilesError } from "../../../../contracts/ts/src/files-service.ts";
 import { now } from "../../lib/clock.ts";
 import type { App } from "../app.ts";
-import type { DataDevice, DataHost, DataProjectUse } from "../data-seams.ts";
+import { projectRoot, type DataDevice, type DataHost, type DataProjectUse, type DataStart } from "../data-seams.ts";
 import type { StoredDevice } from "../devices.ts";
 import { deletesIn } from "../files/guards.ts";
 import type { Placed } from "../sessions/model.ts";
@@ -21,12 +21,31 @@ interface Use {
   root: string;
   device: DeviceId;
 }
+/** A row of `data_start`. */
+interface Start extends Use {
+  by: DeviceId;
+  since: TimestampMs;
+}
+/** What a start wrote before its device was asked, and the starts that need it and have no clear answer yet. */
+interface Unsure {
+  jobs: Set<string>;
+  undo(): void;
+}
+/** A start waits on a device that asked for what is missing within this time (§5.5). */
+const WAITS_MS = 2 * DEFAULTS.runDataAskMs;
+/** The bytes that a free router passes on between two computers in a day (§5.8, §8.1). */
+const DAY_BYTES = Math.floor((FREE_PLAN_DEFAULTS.doRequestsPerDay * DEFAULTS.forwardDaySharePercent) / 100) * DEFAULTS.tunnelMessageMaxBytes;
 
 export class Data {
   readonly desk: Desk;
   /** What each plan and each change asks for many times, until something changes or this turn of the router ends. */
   private facts: { devices?: DataDevice[]; projects: Map<SpaceId, DataProjectUse[]> } | null = null;
   private uses: Use[] | null = null;
+  private begun: Start[] | null = null;
+  /** The projects in which a start waits, by device and project folder. In memory alone: who waits asks again. */
+  private readonly waiting = new Map<string, { device: DeviceId; spaceId: SpaceId; root: RelPathOrRoot; at: TimestampMs }>();
+  /** By what was written. In memory alone: without it the rows stay, as after an answer that did not come. */
+  private readonly unsure = new Map<string, Unsure>();
   /** The plan that is due, and the timer that brings it when no entry does before. */
   private due: (() => void) | null = null;
   private timer: number | null = null;
@@ -37,7 +56,11 @@ export class Data {
   private wakeTime: TimestampMs | null = null;
 
   constructor(private readonly app: App) {
-    this.desk = new Desk(this.host(), { losses: () => app.settings() });
+    this.desk = new Desk(this.host(), {
+      losses: () => app.settings(),
+      asks: (device, spaceId, root) => this.asks(device, spaceId, root),
+      ...(app.plan === "free" && { dayBytes: DAY_BYTES }),
+    });
   }
 
   init(): void {
@@ -64,12 +87,12 @@ export class Data {
         const d = device(deviceId);
         if (d !== null) this.use({ spaceId, cwd: root }, d, now());
       },
+      starts: (spaceId) => this.starts(spaceId),
+      pausedUntil: () => app.day.pausedUntil(now()),
+      head: (spaceId) => app.files.nsRow(spaceId)?.head_seq ?? 0,
       ordinaryFiles: (spaceId) => app.files.nsRow(spaceId)?.tracked_files ?? 0,
       ordinaryDeletes: (spaceId, id, since) => ({ count: deletesIn(app.guards.window(spaceId, `device:${id}`, since)), held: app.guards.waiting(spaceId, id, since) }),
-      entryVersion: (spaceId, path) => {
-        const e = app.files.tree.get(spaceId, path);
-        return e?.kind === "file" ? e.version : null;
-      },
+      entryAt: (spaceId, path) => app.files.tree.get(spaceId, path),
       checkReserve: () => app.quota.checkReserve(now(), DEFAULTS.doRowsReservePercent),
       ask: (id, msg, ms) => (device(id) === null ? Promise.reject(new FilesError("unavailable", "the device does not answer")) : app.ask.ask(id, msg, ms, true)),
       tell: (id, msg) => device(id) !== null && app.hub.toDevice(id, msg),
@@ -118,6 +141,7 @@ export class Data {
         online: d.closedAt === null && app.hub.online(d.deviceId, null, at) && (!laptop || d.awake),
         since: Math.max(0, ...app.hub.deviceSockets(d.deviceId).map((ws) => app.hub.info(ws)?.openedAt ?? 0)),
         capable: knowsData(d),
+        ...(laptop && d.capabilities.includes("data_relay") && { relay: true as const }),
         // A server has every workspace, a computer those that it linked.
         spaces: laptop ? all.filter((id) => d.paths?.spaces?.[id] !== undefined) : all,
       };
@@ -128,15 +152,54 @@ export class Data {
     const { app } = this;
     const at = now();
     const uses = this.used().filter((u) => u.spaceId === spaceId);
-    if (uses.length === 0) return app.projects.roots(spaceId, at).map((root) => ({ spaceId, root, on: [] }));
     const running = new Set<string>();
-    for (const s of app.sessions.store.list()) if (s.spaceId === spaceId && s.lease !== null) running.add(`${s.lease.holderDeviceId} ${app.projects.folderOf(s, at).root}`);
+    if (uses.length > 0) for (const s of app.sessions.store.list()) if (s.spaceId === spaceId && s.lease !== null) running.add(`${s.lease.holderDeviceId} ${app.projects.folderOf(s, at).root}`);
     const on = new Map(app.projects.roots(spaceId, at).map((root) => [root, new Set<DeviceId>()]));
-    for (const u of uses) {
-      const root = (u.projectId === "" ? null : app.projects.rootOf(spaceId, u.projectId, at)) ?? u.root;
-      on.set(root, (on.get(root) ?? new Set()).add(u.device));
+    const of = (root: string) => on.get(root) ?? on.set(root, new Set()).get(root)!;
+    for (const u of uses) of(this.rootNow(u, at)).add(u.device);
+    for (const s of this.starts(spaceId)) of(s.root); // also where it is no project
+    const waits = new Set<string>();
+    for (const [key, w] of this.waiting) {
+      if (at - w.at > WAITS_MS) this.waiting.delete(key);
+      if (w.spaceId !== spaceId || at - w.at > WAITS_MS) continue;
+      // A server gets the files of a project by the owner's word alone, and not because it asked.
+      if (!of(w.root).has(w.device) && app.devices.get(w.device)?.kind !== "laptop") continue;
+      of(w.root).add(w.device);
+      waits.add(`${w.device} ${w.root}`);
     }
-    return [...on].map(([root, devices]) => ({ spaceId, root, on: [...devices].map((deviceId) => ({ deviceId, running: running.has(`${deviceId} ${root}`) })) }));
+    return [...on].map(([root, devices]) => ({
+      spaceId,
+      root,
+      on: [...devices].map((deviceId) => {
+        const start = waits.has(`${deviceId} ${root}`);
+        return { deviceId, running: start || running.has(`${deviceId} ${root}`), ...(start && { waits: true as const }) };
+      }),
+    }));
+  }
+
+  /** The folder of a project now. */
+  private rootNow({ spaceId, projectId, root }: Use, at: TimestampMs): string {
+    return (projectId === "" ? null : this.app.projects.rootOf(spaceId, projectId, at)) ?? root;
+  }
+
+  private starts(spaceId: SpaceId): DataStart[] {
+    const at = now();
+    const there = new Set(this.app.devices.active().map((d) => d.deviceId));
+    const rows = new Map<string, DataStart>(); // a folder that became a project has two
+    for (const s of this.allStarts()) {
+      const { device, by, since } = s;
+      if (s.spaceId !== spaceId || !there.has(device) || !there.has(by)) continue;
+      const root = this.rootNow(s, at);
+      const key = `${device} ${by} ${root}`;
+      rows.set(key, { spaceId, root, device, by, since: Math.min(since, rows.get(key)?.since ?? since) });
+    }
+    return [...rows.values()];
+  }
+
+  private allStarts(): Start[] {
+    return (this.begun ??= this.app.db
+      .all<{ space: string; project: string; root: string; device: string; by: string; since: number }>("SELECT * FROM data_start")
+      .map(({ space, project, ...r }) => ({ spaceId: space, projectId: project, ...r })));
   }
 
   private used(): Use[] {
@@ -165,23 +228,98 @@ export class Data {
   }
 
   /**
-   * A server has the big files of a project from now on (§5.1): only the owner's act does this. One that never connected has
-   * not said yet whether it knows them.
+   * The computer `by` asks a device for a command in a folder (jobs.md §13.2): the row of `data_start`, for a server that of a
+   * session, and what it deleted itself comes again (§8.1). In the caller's transaction, before the device is asked.
    */
-  private use(s: Placed, d: StoredDevice, at: TimestampMs): void {
+  startOn(d: StoredDevice, by: DeviceId, spaceId: SpaceId, cwd: RelPathOrRoot, at: TimestampMs, jobId: string): void {
+    const place = { spaceId, cwd };
+    this.use(place, d, at, jobId);
+    const { projectId, root } = this.app.projects.folderOf(place, at);
+    const { deviceId: device } = d;
+    const isRow = (s: Start) => s.device === device && s.by === by && s.spaceId === spaceId && s.projectId === projectId && s.root === root;
+    const first = !this.allStarts().some(isRow);
+    if (first) {
+      this.app.db.run('INSERT INTO data_start (space, project, root, device, "by", since) VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING', spaceId, projectId, root, device, by, at);
+      this.begun = null;
+    }
+    this.needs(["start", device, by, spaceId, projectId, root], jobId, first, () => {
+      this.app.db.run('DELETE FROM data_start WHERE space = ? AND project = ? AND root = ? AND device = ? AND "by" = ?', spaceId, projectId, root, device, by);
+      this.begun = null;
+    });
+    if (d.kind === "machine") {
+      this.facts = null;
+      const projects = this.projects(spaceId);
+      const undo = this.desk.records.comeAgain(device, spaceId, (set) => projectRoot(projects, set) === root && (set.home !== device || dataFolderIn(root, set)?.is === "inputs"));
+      this.needs(["deleted", device, spaceId, root], jobId, undo !== null, undo ?? (() => {}));
+    }
+    // Its next question is a first one: what the last plan said can be from before this start.
+    for (const [key, w] of this.waiting) if (w.device === device && w.spaceId === spaceId) this.waiting.delete(key);
+    this.changed();
+  }
+
+  /** Whether the computer `by` ever asked the device for a command in this space. */
+  started(device: DeviceId, by: DeviceId, spaceId: SpaceId): boolean {
+    return this.allStarts().some((s) => s.device === device && s.by === by && s.spaceId === spaceId);
+  }
+
+  /** What the start `jobId` needs under a key; `made`: it was not there before. Without a start somebody else needs it, so it stays. */
+  private needs(what: string[], jobId: string | undefined, made: boolean, undo: () => void): void {
+    const key = what.join("\n");
+    if (made && jobId !== undefined) this.unsure.set(key, { jobs: new Set([jobId]), undo });
+    else if (jobId === undefined) this.unsure.delete(key);
+    else this.unsure.get(key)?.jobs.add(jobId);
+  }
+
+  /**
+   * The device said yes or no to a start. With a no, what was written for this one goes again, unless another start needs it
+   * too: so a device that takes no commands gets no files for one. Without an answer nobody calls this: it may have the start.
+   */
+  startSaid(jobId: string, taken: boolean): void {
+    const mine = [...this.unsure].filter(([, u]) => u.jobs.delete(jobId) && (taken || u.jobs.size === 0));
+    for (const [key, { undo }] of mine) {
+      this.unsure.delete(key);
+      if (!taken) undo();
+    }
+    if (!taken && mine.length > 0) this.changed();
+  }
+
+  /** A device asks what is missing for a start in a project; true when none waited there so far, so the plan is an old one. */
+  private asks(device: DeviceId, spaceId: SpaceId, root: RelPathOrRoot): boolean {
+    const key = `${device} ${spaceId} ${root}`;
+    const at = now();
+    const last = this.waiting.get(key);
+    this.waiting.set(key, { device, spaceId, root, at });
+    if (last !== undefined && at - last.at <= WAITS_MS) return false;
+    this.facts = null;
+    return true;
+  }
+
+  /**
+   * A server has the big files of a project from now on (§5.1): only the owner's act does this, a session or the start `jobId`.
+   * One that never connected has not said yet whether it knows them.
+   */
+  private use(s: Placed, d: StoredDevice, at: TimestampMs, jobId?: string): void {
     if (d.kind !== "machine" || (d.instanceId !== null && !knowsData(d))) return;
     const { projectId, root } = this.app.projects.folderOf(s, at);
     const { spaceId } = s;
     const { deviceId } = d;
-    if (this.used().some((u) => u.device === deviceId && u.spaceId === spaceId && u.projectId === projectId && u.root === root)) return;
-    this.app.db.run("INSERT INTO data_use (space, project, root, device) VALUES (?, ?, ?, ?) ON CONFLICT DO NOTHING", spaceId, projectId, root, deviceId);
-    this.uses = null;
-    this.facts = null;
+    const first = !this.used().some((u) => u.device === deviceId && u.spaceId === spaceId && u.projectId === projectId && u.root === root);
+    if (first) {
+      this.app.db.run("INSERT INTO data_use (space, project, root, device) VALUES (?, ?, ?, ?) ON CONFLICT DO NOTHING", spaceId, projectId, root, deviceId);
+      this.uses = null;
+      this.facts = null;
+    }
+    this.needs(["use", deviceId, spaceId, projectId, root], jobId, first, () => {
+      this.app.db.run("DELETE FROM data_use WHERE space = ? AND project = ? AND root = ? AND device = ?", spaceId, projectId, root, deviceId);
+      this.uses = null;
+      this.facts = null;
+    });
   }
 
   forgetDevice(deviceId: DeviceId): void {
     this.app.db.run("DELETE FROM data_use WHERE device = ?", deviceId);
-    this.uses = null;
+    this.app.db.run('DELETE FROM data_start WHERE device = ? OR "by" = ?', deviceId, deviceId);
+    this.uses = this.begun = null;
     this.facts = null;
     this.desk.forgetDevice(deviceId);
   }
@@ -190,28 +328,34 @@ export class Data {
   prune(): void {
     const { db, files, devices } = this.app;
     const spaces = new Set(files.spaces().map((s) => s.spaceId));
-    for (const { space } of db.all<{ space: string }>("SELECT space FROM data_page UNION SELECT space FROM data_log UNION SELECT space FROM data_want UNION SELECT space FROM data_use")) {
+    for (const { space } of db.all<{ space: string }>("SELECT space FROM data_page UNION SELECT space FROM data_log UNION SELECT space FROM data_want UNION SELECT space FROM data_use UNION SELECT space FROM data_start")) {
       if (spaces.has(space)) continue;
       this.desk.forgetSpace(space);
-      db.run("DELETE FROM data_use WHERE space = ?", space);
-      this.uses = null;
+      for (const table of ["data_use", "data_start"]) db.run(`DELETE FROM ${table} WHERE space = ?`, space);
+      this.uses = this.begun = null;
     }
     const there = new Set(devices.active().map((d) => d.deviceId));
-    for (const { device } of db.all<{ device: string }>("SELECT device FROM data_device UNION SELECT device FROM data_want UNION SELECT device FROM data_use")) if (!there.has(device)) this.forgetDevice(device);
+    for (const { device } of db.all<{ device: string }>("SELECT device FROM data_device UNION SELECT device FROM data_want UNION SELECT device FROM data_use UNION SELECT device FROM data_start UNION SELECT \"by\" FROM data_start")) if (!there.has(device)) this.forgetDevice(device);
   }
 
   /** A transaction of the router failed: what is in memory of the tables may be ahead of them. */
   undone(): void {
-    this.uses = null;
+    this.uses = this.begun = null;
     this.facts = null;
     this.desk.undone();
   }
 
-  /** The entries of an answer, each with `data` where the file is a big one by now (§4.5). */
+  /** The entries of an answer, each with `data` where the file is a big one by now, and with `wasData` where it was one (§4.5). */
   marks<E extends Entry>(ns: string, entries: E[]): E[] {
     if (!ns.startsWith("spc_")) return entries;
     const big = this.desk.marked(ns, entries.filter((e) => e.kind === "file").map((e) => e.path));
-    return big.size === 0 ? entries : entries.map((e) => (e.kind === "file" && big.has(e.path) ? { ...e, data: true } : e));
+    return entries.map((e) => (e.kind === "file" && big.has(e.path) ? { ...e, data: true } : this.after(ns, e.path, e.version, e)));
+  }
+
+  /** The change `to` of a path with this version: with `wasData` when a big file ended there with it or before it (§4.5). */
+  after<T extends object>(ns: string, path: string, version: number, to: T): T {
+    const end = ns.startsWith("spc_") ? this.desk.ended(ns, path) : null;
+    return end === null || version < end.entry ? to : { ...to, wasData: end.version };
   }
 
   // -- when it plans ---------------------------------------------------------------------------------------------

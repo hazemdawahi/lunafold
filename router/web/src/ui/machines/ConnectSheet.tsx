@@ -1,15 +1,16 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type MouseEvent, type ReactNode } from "react";
 import { CircleCheck, Laptop, LoaderCircle, Server, type LucideIcon } from "lucide-react";
 import type { EnrollmentCodeResponse, ServerAdd } from "../../contract.ts";
 import { RemoteText } from "../../render/remoteText.tsx";
 import { asksOwner, createServerLine, getsReady, stoppedOnItsWay, unusedLine, useAdds } from "../../state/adds.ts";
 import { joins, joinShown } from "../../state/joins.ts";
 import type { Machine } from "../../state/machines.ts";
+import { withSessions } from "../../state/side.ts";
 import { useStore } from "../../state/store.ts";
 import { useSettled } from "../hooks.ts";
 import { buttonClass, Modal } from "../kit.tsx";
 import { CommandLine } from "../more/CopyLine.tsx";
-import { href } from "../router.ts";
+import { href, navigate } from "../router.ts";
 import { ASK } from "../shared/Ask.tsx";
 import { Answers, AskWords } from "../shared/Answers.tsx";
 import { Disc, QUIET_TEXT } from "../shared/Rack.tsx";
@@ -37,6 +38,20 @@ function Way({ icon, title, what, children }: { icon: LucideIcon; title: string;
 }
 
 const WHAT: Record<Connectable, string> = { computer: "A Mac or a Linux PC", server: "Any Linux server" };
+
+/** Without sessions of our own no agent runs on a server, and no conversation goes there. */
+function comesAlong(to: readonly Connectable[]): string {
+  if (withSessions() || !to.includes("server")) return "Your files and conversations come along.";
+  return to.includes("computer") ? "Your files come along, to a computer your conversations too." : "Your files come along.";
+}
+
+/** The page of a machine takes the place of the sheet's address: the way back does not open the sheet again. */
+function openInPlace(e: MouseEvent<HTMLAnchorElement>): void {
+  // A click that opens a tab or a window is the browser's.
+  if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+  e.preventDefault();
+  navigate(e.currentTarget.hash, true);
+}
 
 /** `children`: the line for a server without SSH, where the hub can make one. */
 function AddServer({ children }: { children: ReactNode }) {
@@ -121,7 +136,8 @@ export function ConnectSheet({ kinds, line: offersLine, machines, onClose }: { k
   const about = useRef(new Set<Connectable>());
   for (const kind of kinds) about.current.add(kind);
   if (adds.length > 0) for (const kind of ["computer", "server"] as const) about.current.add(kind);
-  const title = about.current.size === 0 ? connectWords(["computer", "server"]) : connectWords([...about.current]);
+  const kindsHere: readonly Connectable[] = about.current.size === 0 ? ["computer", "server"] : [...about.current];
+  const title = connectWords(kindsHere);
   // The one way that the title names already has no heading of its own.
   const alone = ways.length === 1 && connectWords(ways) === title;
   const answered = async (done: Promise<boolean>) => {
@@ -135,9 +151,9 @@ export function ConnectSheet({ kinds, line: offersLine, machines, onClose }: { k
         <span className="block [overflow-wrap:anywhere]">
           <RemoteText text={m.name} className="font-semibold" /> {m.kind === "computer" ? "is in. Your folder is on its way." : "is connected."}
         </span>
-        {m.device?.addedVia === "line" && !m.device.agents.some((a) => a.ok) ? "Its console now opens the sign-in." : null}
+        {withSessions() && m.device?.addedVia === "line" && !m.device.agents.some((a) => a.ok) ? "Its console now opens the sign-in." : null}
       </span>
-      <a href={href(["machines", m.id])} className={buttonClass({ variant: "outline" })}>
+      <a href={href(["machines", m.id])} onClick={openInPlace} className={buttonClass({ variant: "outline" })}>
         Open
       </a>
     </Line>
@@ -156,7 +172,7 @@ export function ConnectSheet({ kinds, line: offersLine, machines, onClose }: { k
     );
   }
   return (
-    <Modal title={title} description={`${alone ? `${WHAT[ways[0]!]}. ` : ""}One line in a terminal does it. Your files and conversations come along.`} slot="connect-sheet" onClose={onClose}>
+    <Modal title={title} description={`${alone ? `${WHAT[ways[0]!]}. ` : ""}One line in a terminal does it. ${comesAlong(kindsHere)}`} slot="connect-sheet" onClose={onClose}>
       <div className={cn("flex flex-col pt-3", alone ? "gap-5" : "gap-8")}>
         {adds.filter(stoppedOnItsWay).map((a) => (
           <AddCard

@@ -82,15 +82,16 @@ func NewHold(retry, spread time.Duration) *Hold {
 // a used-up day, and only ReasonDay looks at it. Take now plus the answer's retryAfterMs, which is right on a wrong
 // clock too, or zero when the answer has none. In a hold the later end wins: a full room does not shorten a day's hold.
 //
-// The platform can begin its new day a little later than this clock says. So a used-up day right after the end of the
-// last one holds for retry only, or the device would ask in the same second every night and never upload.
+// The platform can begin its new day a little later than the clocks say. So a used-up day right after the end of the last
+// one, or in the first minutes of a day, holds for retry only: else what is refused then waits for another whole day.
 func (h *Hold) Refused(reason Reason, now, until time.Time) {
 	now = now.Round(0) // drops the monotonic reading, which stands still while a computer sleeps
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	wait := h.retry
-	if early := !now.Before(h.newDay) && now.Before(h.newDay.Add(h.retry)); reason == ReasonDay && !early {
-		wait = max(wait, min(until.Sub(now), day)+h.spread)
+	wait, left := h.retry, until.Sub(now)
+	early := !now.Before(h.newDay) && now.Before(h.newDay.Add(h.retry)) || left > day-h.retry && left <= day
+	if reason == ReasonDay && !early {
+		wait = max(wait, min(left, day)+h.spread)
 		h.newDay = now.Add(wait)
 	}
 	next := now.Add(wait)

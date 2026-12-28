@@ -68,14 +68,29 @@ NIST SP 800-63B look-up secret rule: ≥ 112 bits may use a plain approved hash)
   the URL `https://<host>/setup#code=<code>` and a QR code in the terminal. The code sits in the URL fragment so it
   never reaches server logs; the page reads it, removes the fragment with `history.replaceState` before any request,
   and sends it in the JSON body.
+- **Where the first passkey is made** (D-1089): on this computer. Setup opens the link in its browser once, in a way
+  that puts the code into no list of processes, and waits; the owner confirms there with his fingerprint, face, screen
+  lock or security key. On Linux setup names a phone, a security key or a password manager. Enter at the terminal prints
+  the link as a line that stays, and shows it as a code for a phone; while the code stands, Enter opens the page again.
+  Where no browser is or opens, as over SSH, link and code are there at once. The page and the code are one: whichever is
+  used first counts, since a code works once. One that ran out is made anew, at most `setupCodesMax` in a run, and the new
+  one is only shown: the browser never opens a second time by itself.
 - **Who made the passkey** (SEC-16, D-643): setup polls `GET /v1/passkeys` until the first passkey appears, then says in
   one line of its terminal which device made it and when, and how to shut it out: `Not you? Run npx lunafold --recover`
   (§6). It asks nothing. The name comes from the page, so setup prints one line of it without control characters. A
-  code works once: when somebody else was faster, the owner's own scan is refused, and the page then says to look at
+  code works once: when somebody else was faster, the owner's own try is refused, and the page then says to look at
   that line. Every passkey registration raises `security_event`.
-- **What waits for the passkey** (D-642): setup shows a code only when this computer's token and settings are stored, and
-  starts the program in the background, which alone sends files, and installs a server only when a passkey exists. So a
-  first setup that nobody scanned has sent no file, and a run after a cut needs no new token once a passkey can exist.
+- **A code that is used, or a page without one** (D-1125): the page offers the sign-in of this device beside those words. The
+  answer to a passkey that was made can get lost on its way; the router has the passkey then, and that sign-in lets it in.
+  It is the ordinary one of §2: no new right and no new route. A page that sent a passkey and heard no yes and no no of the
+  router's own says in place of the words about a used code: "Your passkey may be there already. Sign in with it.", and
+  under it: "Does that not work? Somebody else may have used the code. Run `npx lunafold --recover` on your computer." No
+  answer counts so, every `5xx` but `platform_quota_exceeded`, and `400 invalid_request` with `field: "ceremonyId"`: a
+  browser may send one request twice by itself, and the router refuses the second.
+- **What waits for the passkey** (D-642): setup opens or shows the link only when this computer's token and settings are
+  stored, and starts the program in the background, which alone sends files, and installs a server only when a passkey
+  exists. So a first setup that nobody confirmed has sent no file, and a run after a cut needs no new token once a passkey
+  can exist.
 - **Whether there is one**: `DeploymentStatus.passkeys` (files-api.md §14.1) names the newest passkey and its time to
   whoever may read the status. A run of setup that holds no admin token any more asks with this computer's token.
 - **Enrollment code** (own machine, the copy-paste one-liner): minted by `POST /v1/enrollment-codes` (admin); valid
@@ -292,6 +307,9 @@ A step-up can also open the owner's copies of the environment values (values.md 
 that (`openOwnerKey`), and only the web session that made it reads those copies, while it is fresh.
 
 ### 4.5 The owner's yes (D-370 to D-379)
+
+Without sessions of our own (config.md §3) nobody can give one: `ownerYes: true` is refused (files-api.md §2.1), since no
+agent runs that it could be about. One that stands can still be taken back.
 
 Auto mode and Bypass permissions (`OWNER_YES_MODES`: a model or nothing answers the agent's permission questions) can be
 picked on the web only while the owner's **yes** stands. It is one passkey assertion, given once: it covers both modes,
@@ -557,7 +575,7 @@ lunafold init` on the computer that made the deployment updates it.
   and the code would give it the identity of the one that he has now. A server that he names in that run
   (`--own-host`, `--own-one-liner`) has no such id, and is his word. One that does not answer over SSH, as while it is
   off, stops no recovery (D-761): setup says that it did not get its new key and how it comes back, which is its removal
-  on the phone and then `npx lunafold add`, and goes on to its last lines. A later run names that `add`, and asks for no
+  on the dashboard and then `npx lunafold add`, and goes on to its last lines. A later run names that `add`, and asks for no
   second recovery. The router marks this admin
   token as a recovery token: until it expires it may also `DELETE /v1/passkeys/{id}` (`force=1` for the last one).
   With no passkey left the admin token may mint a setup code (§4.2), and setup shows it. With a Fly server it prints how to revoke Fly tokens (`fly tokens list`, `fly tokens revoke <id>`,
@@ -747,6 +765,8 @@ lunafold init` on the computer that made the deployment updates it.
 | Whether a passkey exists, with the name and time of the newest (in the status) | yes | yes | yes | yes | no |
 | Guard: confirm | no | no | yes | yes | no |
 | Guard: reject | the writing device | the writing device | yes | yes | no |
+| Jobs: start a command on another device of the owner (jobs.md §13, files-api.md §12.2) | yes, never on itself | no | no | no | no |
+| Jobs: ask what data is missing (data-moves.md §8.1) | for itself | for itself | no | no | no |
 | Environment values: names, sealed copies' versions, yeses (values.md §4.3) | yes | no | yes | yes | no |
 | Environment values: store names and sealed copies | yes | no | no | no | no |
 | Environment values: sealed bytes | its own copies, with a yes (values.md §10.5) | its own copies, with a yes | the owner's copies, after a step-up with a passkey that has a key (values.md §11.4) | no | no |
@@ -754,9 +774,21 @@ lunafold init` on the computer that made the deployment updates it.
 | Environment values: give a yes | no | no | yes (the passkey signs it) | no | no |
 | Environment values: take a yes back; ask for the computer's values again (values.md §6.6) | no | no | yes | yes | no |
 | Environment values: forget a project's files (values.md §4.6) | yes | no | yes | yes | no |
+| Jobs: list (jobs.md §12), also the one in the status | yes, of every device | those of the sessions it holds now | yes | yes | no |
+| Jobs: read an output | yes, of every device | the same | yes | no | no |
+| Jobs: stop | one without a session on every device; else its own and those of its home sessions | the same | yes, no step-up | yes | no |
+| Jobs: report, and the end of an output | its own | its own | no | no | no |
 | `/v1/ws/device` | yes | yes | no | no | no |
-| `/v1/ws/tunnel` | yes, to a device it shares a forward with | the same | no | no | no |
+| `/v1/ws/tunnel` | yes, to a device it shares a forward with; with `for=data` to a computer with which a transfer runs | to a device it shares a forward with | no | no | no |
 | `/v1/ws/view` | no | no | yes | no | no |
+
+**Without sessions of our own** (config.md §3, D-1082, D-1085) the table is narrower. What it says of sessions, session
+requests, the mode, added agents, event keys and the owner's yes is refused for every kind (files-api.md §2.1), but a
+laptop's list and read of sessions, the delete of a session by the web app, and taking the yes back. A **machine** has no
+agent namespace, neither read nor write, no lease and no session: its token reaches the files, and what the owner
+allowed there (values, big files, ports, power). It hears of no delete that waits for the owner in such a namespace
+(files-api.md §2.1). A **laptop** keeps its agent namespaces and the leases of its terminals: the conversations go on
+between computers with them.
 
 Device socket messages (stream.md §5) are checked against the sender: `presence.*` from both kinds (`shutdown` reason
 from machines only; `presence.owner` counts from laptops only); `lease.request` with `tui_*` reasons from laptops only;
@@ -764,3 +796,18 @@ from machines only; `presence.owner` counts from laptops only); `lease.request` 
 `behind` with a session (stream.md §7.5); session-scoped messages require the lease (modes.md §5.3);
 `machine.power_result` and `machine.key_result` from laptops only, and `powers` counts only in a laptop's
 `device.status`; `device.poweroff_state` from machines only, and `power` counts only in a machine's.
+
+A job without a session belongs to no session that a machine could hold, so a machine never sees, reads or stops one:
+an agent on a server must not reach what the owner runs on his own computers. A Stop needs no step-up: it is the way to
+end what should not run, and it starts nothing. An admin token reads no output, which can hold what the owner's programs
+print.
+
+**A start is the router's word alone** (jobs.md §13): the target believes the `from` that the router made. So a hub in the
+wrong hands, or whoever has the token of one of the owner's computers, can run commands on his other computers, as him and
+with his files and keys, unless `runJobs` is `false` there: that switch stands in the computer's own file, and no message of
+the hub changes it. The switch is about commands alone: with `data_relay` such a hub can also order the big files of a computer
+(data-moves.md §5.8), as it holds the other files of the workspace anyway.
+
+**An admin token starts nothing itself, but it can make the token of a new computer** (`POST /v1/devices`), and that one can.
+So whoever has one while it lives (`adminTokenTtlMs`, §4) can start commands until the owner removes that computer. Each device
+token that is made raises `security_event`.

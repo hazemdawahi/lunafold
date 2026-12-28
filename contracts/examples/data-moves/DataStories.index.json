@@ -93,6 +93,51 @@
         {"by": "mac", "op": "move", "from": "a", "path": "b", "base": 1, "manifest": "m1", "answer": {"says": "invalid_state"}, "records": {"a": {"version": 1, "manifest": "m1", "origin": "mac", "home": "mac", "goneIn": 1, "held": {"gpu": 1}}}},
         {"by": "mac", "op": "put", "path": "b", "base": 0, "manifest": "m1", "entry": 4, "answer": {"path": "b", "version": 1}, "records": {"b": {"version": 1, "manifest": "m1", "origin": "mac", "home": "mac", "goneIn": 1, "held": {"mac": 1}}}, "marked": ["b"]}
       ]
+    },
+    {
+      "name": "a link or a folder that takes the place of a big file counts as an ordinary file does",
+      "steps": [
+        {"by": "mac", "op": "put", "path": "a", "base": 0, "manifest": "m1", "answer": {"path": "a", "version": 1}, "records": {"a": {"version": 1, "manifest": "m1", "origin": "mac", "home": "mac", "goneIn": 1, "held": {"mac": 1}}}, "marked": []},
+        {"by": "mac", "op": "put", "path": "b", "base": 0, "manifest": "m1", "answer": {"path": "b", "version": 1}, "records": {"b": {"version": 1, "manifest": "m1", "origin": "mac", "home": "mac", "goneIn": 1, "held": {"mac": 1}}}},
+        {"by": "mac", "back": "a", "entry": 6, "is": "dir", "records": {"a": {"version": 2, "origin": "mac", "home": "mac", "goneIn": 2, "deleted": true, "entry": 6, "held": {}}}},
+        {"by": "mac", "back": "b", "entry": 7, "is": "symlink", "records": {"b": {"version": 2, "origin": "mac", "home": "mac", "goneIn": 2, "deleted": true, "entry": 7, "held": {}}}},
+        {"by": "gpu", "op": "put", "path": "a", "base": 1, "manifest": "m2", "answer": {"path": "a", "version": 2, "says": "conflict"}, "records": {}},
+        {"by": "gpu", "op": "put", "path": "b", "base": 1, "manifest": "m2", "answer": {"path": "b", "version": 2, "says": "conflict"}, "records": {}}
+      ]
+    },
+    {
+      "name": "a new big file waits while the index has a link or a folder there, unless the device names that entry",
+      "steps": [
+        {"index": "a", "entry": 4, "is": "symlink", "records": {}, "marked": []},
+        {"index": "b", "entry": 5, "is": "dir", "records": {}},
+        {"by": "mac", "op": "put", "path": "a", "base": 0, "manifest": "m1", "answer": {"says": "invalid_state"}, "records": {}},
+        {"by": "mac", "op": "put", "path": "b", "base": 0, "manifest": "m1", "answer": {"says": "invalid_state"}, "records": {}},
+        {"by": "mac", "op": "put", "path": "a", "base": 0, "manifest": "m1", "entry": 4, "answer": {"path": "a", "version": 1}, "records": {"a": {"version": 1, "manifest": "m1", "origin": "mac", "home": "mac", "goneIn": 1, "held": {"mac": 1}}}, "marked": []}
+      ]
+    },
+    {
+      "name": "an older big file does not take the place of what the ordinary one became since",
+      "steps": [
+        {"by": "mac", "op": "put", "path": "a", "base": 0, "manifest": "m1", "answer": {"path": "a", "version": 1}, "records": {"a": {"version": 1, "manifest": "m1", "origin": "mac", "home": "mac", "goneIn": 1, "held": {"mac": 1}}}, "marked": []},
+        {"by": "mac", "back": "a", "entry": 9, "records": {"a": {"version": 2, "origin": "mac", "home": "mac", "goneIn": 2, "deleted": true, "entry": 9, "held": {}}}},
+        {"index": "a", "entry": 12, "records": {}},
+        {"by": "gpu", "op": "put", "path": "a", "base": 1, "manifest": "m2", "answer": {"path": "a", "version": 2, "says": "conflict"}, "records": {}},
+        {"by": "gpu", "op": "put", "path": "a", "base": 1, "manifest": "m2", "entry": 9, "answer": {"path": "a", "version": 2, "says": "conflict"}, "records": {}},
+        {"by": "gpu", "op": "put", "path": "a", "base": 0, "manifest": "m2", "entry": 9, "answer": {"says": "invalid_state"}, "records": {}},
+        {"by": "gpu", "op": "put", "path": "a", "base": 0, "manifest": "m2", "entry": 12, "answer": {"path": "a", "version": 3}, "records": {"a": {"version": 3, "manifest": "m2", "origin": "gpu", "home": "gpu", "goneIn": 3, "held": {"gpu": 3}}}, "marked": ["a"]}
+      ]
+    },
+    {
+      "name": "the router's storage went back: a version above all that it knows is newer than its entry, but not than a later one",
+      "steps": [
+        {"index": "a", "entry": 5, "records": {}, "marked": []},
+        {"by": "gpu", "op": "put", "path": "a", "base": 3, "manifest": "m3", "answer": {"path": "a", "version": 4}, "records": {"a": {"version": 4, "manifest": "m3", "origin": "gpu", "home": "gpu", "goneIn": 4, "held": {"gpu": 4}}}, "marked": ["a"]},
+        {"by": "mac", "back": "a", "entry": 9, "records": {"a": {"version": 5, "origin": "gpu", "home": "mac", "goneIn": 5, "deleted": true, "entry": 9, "held": {}}}, "marked": []},
+        {"by": "gpu", "op": "put", "path": "a", "base": 7, "manifest": "m7", "answer": {"path": "a", "version": 8}, "records": {"a": {"version": 8, "manifest": "m7", "origin": "gpu", "home": "gpu", "goneIn": 8, "held": {"gpu": 8}}}, "marked": ["a"]},
+        {"by": "mac", "back": "a", "entry": 12, "records": {"a": {"version": 9, "origin": "gpu", "home": "mac", "goneIn": 9, "deleted": true, "entry": 12, "held": {}}}, "marked": []},
+        {"index": "a", "entry": 14, "records": {}},
+        {"by": "gpu", "op": "put", "path": "a", "base": 11, "manifest": "m11", "answer": {"path": "a", "version": 11, "says": "conflict"}, "records": {"a": {"version": 11, "origin": "gpu", "home": "mac", "goneIn": 9, "deleted": true, "entry": 12, "held": {}}}}
+      ]
     }
   ]
 }

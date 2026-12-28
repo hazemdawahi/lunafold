@@ -30,11 +30,15 @@ import (
 // readyProject is a project in use, and how it stood at the last look.
 type readyProject struct {
 	key, space, path string // the space, and the folder below it
-	dir              string
+	root, dir        string // the folders of both on this disk, as they were at the look
 	used             int64
 	version          int64 // of the space, before the look
 	units            []needs.Unit
-	also             []string // of beyond: what it needs too, and is not here
+	also             []string                  // of beyond: what it needs too, and is not here
+	services         []needs.Service           // the databases that its files name at a port of this computer
+	composed         []needs.Service           // those that its Compose file has there
+	noted            []contract.ListedDatabase // what the other computers noted of it, each database once
+	wishes           []string                  // their keys in ready.json
 
 	left     []needs.Unit // whose packages, or own part of their install, are to come
 	here     bool         // nothing is left to do, and nothing waits
@@ -43,6 +47,8 @@ type readyProject struct {
 	not      bool         // the owner does not want it here
 	managers []string     // whose installs are to come
 	trouble  *restore.Trouble
+	lines    []restore.Trouble // of its databases
+	watch    []string          // the environment files that they may wait for
 	terminal *restore.Terminal
 }
 

@@ -917,7 +917,8 @@ A stop tries these in their order, each once, and only the ones there are:
 
 **A server never goes off before it said that everything is with the router.** It ends its sessions first, so nothing of
 an agent writes any more. Then it takes rounds: every synced folder, and the agents' conversations and settings, are
-read and uploaded, and a round that finds new changes is followed by another one. So is a round that a large file left
+read and uploaded (without sessions of our own the folders alone, machine.md §1.10), and a round that finds new changes
+is followed by another one. So is a round that a large file left
 since it changed while it went up (state.md §4.1). While something writes all the time (a log, a database), the last
 round is one that began `powerSaveStallMs` or more after the first one ended: what came during a long upload still gets
 its look. Then the last whole version of a file that this stop sent counts as saved, and a file of which none got
@@ -996,6 +997,11 @@ start, never their arguments: those can hold a secret.
   before it says `busy`, so a report that comes after that word is newer than the word, and the page shows its programs.
 - A session that the owner continued in a terminal on the server is a program too, by the agent's own name: Lunafold
   did not start it and cannot tell when its reply ends. The Stop asks once.
+- **A job is one program** (jobs.md §1): with all that it started, under its own name and with its own start, as its JobRef
+  has it (jobs.md §10), for as long as it runs. Its keeper and the helper that reads the jobs are none, and a start that
+  still waits is none. With `endPrograms` the server ends its jobs at `save`, after its sessions and before the first
+  round of §11.3, as the owner's Stop with `machineJobsStopS` for each: so what a job saves at its end goes up with the
+  rest, and its record says that the owner ended it.
 - **Lunafold's own programs are none of them.** The databases that it started for the projects (environment.md §7) are known
   by the process ids in their files together with their names. No step ends them: they end with the runner, after the last
   agent, and the next message of their project starts them with their data. A database that an agent started counts. A

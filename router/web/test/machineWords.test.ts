@@ -1,12 +1,22 @@
-import { describe, expect, it } from "vitest";
-import type { AgentAuthStatus, DeploymentStatus, ServerAdd } from "../src/contract.ts";
+// @vitest-environment happy-dom
+import { createElement } from "react";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { setFetch } from "../src/api/http.ts";
+import type { AgentAuthStatus, DeploymentStatus, Device, MachinePower, MachineStatus, ServerAdd } from "../src/contract.ts";
+import { addOf } from "../src/state/adds.ts";
+import { app } from "../src/state/app.ts";
 import { machinesOf, type Machine } from "../src/state/machines.ts";
+import { Machines } from "../src/ui/dashboard/Machines.tsx";
 import { agentWords } from "../src/ui/machines/agentWords.ts";
 import { ADD_COMMAND, addCommand, connectsOf, joinCommand, offersLine } from "../src/ui/machines/connects.ts";
 import { barOf, hubFacts, storedOf, storedWords } from "../src/ui/machines/hub.ts";
 import { limitsWords, todayFacts } from "../src/ui/machines/limits.ts";
-import { addNow, addOf, countedByMachine, nowOf, workByMachine } from "../src/ui/machines/now.ts";
+import { MachinePage } from "../src/ui/machines/MachinePage.tsx";
+import { MachinesScreen } from "../src/ui/machines/MachinesScreen.tsx";
+import { addNow, countedByMachine, nowOf, workByMachine } from "../src/ui/machines/now.ts";
+import { apiError } from "./helpers/fakeRouter.ts";
 import { device, LAPTOP, power, SERVER, serverDevice, session, status } from "./helpers/hub.ts";
+import { render } from "./helpers/render.ts";
 
 // The words of Machines (src/ui/machines): what a machine does now, what its agents say, what a day may cost, what the
 // hub holds. A state is said only when it is not the normal one.
@@ -77,6 +87,116 @@ describe("what a machine does now", () => {
       [SERVER, ["a", "e", "f"]],
       [LAPTOP, ["b"]],
     ]);
+  });
+});
+
+// D-1066. The page with sessions of our own keeps its words: the tests above are about it.
+describe("without sessions of our own, one state has one word", () => {
+  const SEEN = Date.now() - 3 * HOUR;
+  const NEVER: Partial<Device> = { presence: "offline", lastSeenAt: null };
+  const NONE = { start: false, stop: false, restart: false };
+  const own = (state: MachinePower["state"]): Partial<MachineStatus> => ({ provider: "own", state: "ready", startedAt: null, power: { state, since: SEEN, can: NONE, by: [], provider: "aws", key: "none" } });
+  let root: HTMLElement;
+  beforeEach(() => {
+    setFetch(async () => apiError(404, "not_found"));
+    root = document.body.appendChild(document.createElement("div"));
+  });
+  afterEach(() => {
+    render(null, root);
+    root.remove();
+    app.set({ ourSessions: true, status: null, sessionsLoaded: false });
+  });
+
+  /** What the first screen, the list and the machine's own page say of it; null: no word. */
+  function places(d: Device, machine: Partial<MachineStatus> = { provider: "own", state: "ready", startedAt: null }, adds: ServerAdd[] = []): Array<string | null> {
+    const s = status({ devices: [d], machine: power(machine), adds });
+    app.set({ ourSessions: false, status: s, sessionsLoaded: true });
+    const all = machinesOf(s);
+    const says = (node: React.ReactNode, selector: string) => {
+      render(node, root);
+      return root.querySelector(selector)?.textContent?.replace(/\u00a0/g, " ") ?? null;
+    };
+    const row = `[data-slot="machine-row"][data-machine="${d.deviceId}"]`;
+    return [
+      says(createElement(Machines, { machines: all, projects: [], loading: false }), `${row} [data-slot="machine-word"]`),
+      says(createElement(MachinesScreen), `${row} [data-slot="row-line"]`),
+      says(createElement(MachinePage, { id: d.deviceId }), '[data-slot="machine-now"]'),
+    ];
+  }
+  const box = (patch: Partial<Device> = {}) => serverDevice({ presence: "online", lastSeenAt: SEEN, ...patch });
+  const mac = (patch: Partial<Device> = {}) => device({ presence: "online", lastSeenAt: SEEN, ...patch });
+  const since = (word: string) => expect.stringMatching(new RegExp(`^${word} since \\S.*$`));
+
+  it("a machine that is connected is on, and its server's page says since when in the same line", () => {
+    expect(places(mac())).toEqual(["On", "On", "On"]);
+    expect(places(box())).toEqual(["On", "On", "On"]);
+    expect(places(box(), own("on"))).toEqual(["On", "On", "On"]);
+    expect(places(box(), { ...own("on"), startedAt: SEEN })).toEqual(["On", "On", since("On")]);
+    expect(root.querySelector('[data-slot="machine-card"]')!.textContent!.match(/\bOn\b/g)).toHaveLength(1);
+  });
+
+  it("a computer that sleeps is asleep", () => {
+    expect(places(mac({ presence: "sleeping" }))).toEqual(["Asleep", since("Asleep"), since("Asleep")]);
+  });
+
+  it("one without a connection is offline, also a server whose power is on: it may run, and cost", () => {
+    const offline = ["Offline", since("Offline"), since("Offline")];
+    expect(places(mac({ presence: "offline" }))).toEqual(offline);
+    const gone = box({ presence: "offline" });
+    for (const m of [{ provider: "own", state: "offline" }, { state: "ready", startedAt: SEEN }, own("on"), { ...own("on"), startedAt: SEEN }] as Partial<MachineStatus>[]) {
+      expect(places(gone, m), JSON.stringify(m)).toEqual(offline);
+      expect(root.textContent).not.toMatch(/\bOn since\b/);
+    }
+  });
+
+  it("only its power says that a server is off", () => {
+    const gone = box({ presence: "offline" });
+    expect(places(gone, { state: "stopped" })).toEqual(["Off", "Off", "Off"]);
+    // Its card says since when.
+    expect(places(gone, own("off"))).toEqual(["Off", "Off · 3 h ago", "Off · 3 h ago"]);
+  });
+
+  it("one that never connected", () => {
+    expect(places(serverDevice(NEVER), { provider: "own", state: "offline" })).toEqual(["Not connected", "Not connected", "Not connected"]);
+    expect(places(serverDevice(NEVER), { state: "ready" })).toEqual(["Not connected", "Not connected", "Not connected"]);
+    // On the first screen the projects say that the first computer is on its way.
+    expect(places(device(NEVER))).toEqual([null, "Not seen yet", "Not seen yet"]);
+  });
+
+  it("a server that was let in gets ready until it is there, or has stopped on its way", () => {
+    const said = (state: ServerAdd["state"], d: Partial<Device> = NEVER) =>
+      places(serverDevice(d), { provider: "own", state: "offline" }, [{ addId: "add_1", via: "ssh", state, name: "fsn1", deviceId: SERVER } as ServerAdd]);
+    expect(said("waiting")).toEqual(["Getting ready", "Getting ready", "Getting ready"]);
+    expect(said("stopped")).toEqual(["Stopped before it was ready", "Stopped before it was ready", "Stopped before it was ready"]);
+    // Once it was there its connection says it, whatever the hub still lists.
+    expect(said("waiting", { presence: "online", lastSeenAt: SEEN })).toEqual(["On", "On", "On"]);
+    expect(said("waiting", { presence: "offline", lastSeenAt: SEEN })).toEqual(["Offline", since("Offline"), since("Offline")]);
+  });
+
+  it("one that starts or stops, did not, or has trouble with its files has its words as before", () => {
+    const gone = box({ presence: "offline" });
+    expect(places(gone, { state: "starting" })).toEqual(["Starting", "Starting", "Starting"]);
+    expect(places(gone, { state: "stopping" })).toEqual(["Stopping", "Stopping", "Stopping"]);
+    expect(places(gone, { state: "failed", retry: null })).toEqual(["Did not start", "Did not start", "Did not start"]);
+    expect(places(box(), own("not_stopped"))).toEqual(["Not stopped", "Not stopped, still on", "Not stopped, still on"]);
+    expect(places(mac({ fileSync: { reportedAt: SEEN, state: "paused", up: 0, down: 0 } }))).toEqual(["Sync paused", "On", "On"]);
+    expect(places(mac({ restore: { state: "everything" } }))).toEqual(["On", "Everything is here", "Everything is here"]);
+  });
+
+  it("a fact without room beside the name goes under it: the name is cut last", () => {
+    const s = status({ devices: [box({ hardware: { cpus: 8, memoryBytes: 32 * 1024 ** 3 } })] });
+    render(createElement(Machines, { machines: machinesOf(s), projects: [], loading: false }), root);
+    const fact = root.querySelector('[data-slot="machine-fact"]')!;
+    expect(fact.textContent).toBe("32 GB RAM");
+    expect(fact.parentElement!.classList.contains("flex-wrap")).toBe(true);
+    expect(fact.classList.contains("shrink-0")).toBe(false);
+  });
+
+  it("a machine that is not there steps back", () => {
+    app.set({ ourSessions: false });
+    expect(says(server({ state: "ready" }, { presence: "offline", lastSeenAt: at1820 }))).toMatchObject({ text: "Offline since 18:20", away: true, asleep: false });
+    expect(says(server({ state: "ready" }, { presence: "online", lastSeenAt: at1820 }))).toMatchObject({ text: "On", away: false });
+    expect(says(computer({ presence: "sleeping", lastSeenAt: at1820 }))).toMatchObject({ text: "Asleep since 18:20", away: true, asleep: true });
   });
 });
 

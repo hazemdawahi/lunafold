@@ -7,13 +7,15 @@ import { addedAgents, agentOn, agentsRoutes, endChanges, type Ending } from "./a
 import { authRoutes, COOKIE, createWebSession, reqSession } from "./auth.ts";
 import { bigFilesRoutes, setBigFiles } from "./bigFiles.ts";
 import { later, stopTimers } from "./clock.ts";
+import { DASHBOARD_SCENES, setDashboard, type DashboardScene } from "./dashboard.ts";
 import { seedDemo } from "./demo.ts";
 import { filesRoutes, remoteWrite } from "./files.ts";
 import { askInTerminal, FIRST, SCENES, secondAgent, setScene, type Scene } from "./home.ts";
+import { setJobs } from "./jobs.ts";
 import { joinControl, joinsRoutes } from "./joins.ts";
 import { longSession, streamReply } from "./long.ts";
 import { delayOf, isOffline, losesAnswer, setDelay, setLost, setOffline } from "./net.ts";
-import { MOMENTS, setPicture, type Moment } from "./picture.ts";
+import { MOMENTS, PICTURE_PROJECTS, setPicture, type Moment } from "./picture.ts";
 import { setPower } from "./power.ts";
 import { projectsRoutes, setProjects } from "./projects.ts";
 import { pushRoutes } from "./push.ts";
@@ -86,14 +88,20 @@ const viewers = new Viewers(
 /** Routes that work without a web session (auth.md §3, §5). */
 const PUBLIC = new Set(["POST /v1/auth/register/options", "POST /v1/auth/register/verify", "POST /v1/auth/login/options", "POST /v1/auth/login/verify", "GET /v1/health"]);
 
+/** After an update every script and style has another name (`__mock/update`): here another folder, with the same files. */
+const UPDATED = "/assets/updated/";
+let updated = false;
+
 function serveStatic(req: IncomingMessage, res: ServerResponse, path: string): void {
-  let file = resolve(DIST, `.${decodeURIComponent(path)}`);
+  let file = resolve(DIST, `.${decodeURIComponent(updated ? path.replace(UPDATED, "/assets/") : path)}`);
   const inside = file === DIST || file.startsWith(DIST + sep);
   const isFile = inside && existsSync(file) && statSync(file).isFile() && !file.endsWith(`${sep}_headers`);
-  // Single-page-application fallback (config.md §4): unknown paths get the shell.
+  // config.md §4: a file of the app that is not there is a 404 that nobody keeps, and any other path is the page.
+  if (!isFile && /^\/(?:assets|fonts|icons)\/|^\/theme\.js$/.test(path)) return void res.writeHead(404, { ...SECURITY, "Cache-Control": "no-store" }).end();
   if (!isFile) file = join(DIST, "index.html");
   const rulePath = isFile ? path : "/index.html";
-  const bytes = readFileSync(file);
+  let bytes = readFileSync(file);
+  if (updated && file === join(DIST, "index.html")) bytes = Buffer.from(bytes.toString().replaceAll('"/assets/', `"${UPDATED}`));
   res.writeHead(200, { ...headersFor(rulePath), "Content-Type": TYPES[extname(file)] ?? "application/octet-stream", "Content-Length": String(bytes.length) });
   res.end(req.method === "HEAD" ? undefined : bytes);
 }
@@ -189,7 +197,11 @@ async function control(req: IncomingMessage, res: ServerResponse, url: URL): Pro
     case "/__mock/reset":
       stopTimers();
       viewers.closeAll(1001, "reset");
-      state = createState({ fresh: body.fresh === true });
+      state = createState({ fresh: body.fresh === true, ourSessions: body.ourSessions === true });
+      updated = false;
+      return reply(null);
+    case "/__mock/update":
+      updated = true;
       return reply(null);
     case "/__mock/login": {
       const passkey = state.passkeys.find((p) => p.credentialId === TEST_CREDENTIAL_ID) ?? state.passkeys[0];
@@ -284,6 +296,12 @@ async function control(req: IncomingMessage, res: ServerResponse, url: URL): Pro
       setBigFiles(state, viewers, body as never);
       viewers.statusChanged(currentStatus(state));
       return reply(null);
+    case "/__mock/jobs": {
+      // The commands that run on the machines, and which of these are there (mock/jobs.ts).
+      const jobs = setJobs(state, body as never);
+      viewers.statusChanged(currentStatus(state));
+      return reply(jobs);
+    }
     case "/__mock/push":
       // What the router would know by itself: the last ring, other browsers, how a test push ends (mock/push.ts).
       return reply(Object.assign(state.push, body));
@@ -322,13 +340,22 @@ async function control(req: IncomingMessage, res: ServerResponse, url: URL): Pro
       tellAll(before.filter((id) => !state.sessions.has(id)));
       return reply(null);
     }
+    case "/__mock/dashboard": {
+      // A whole workspace for the first screen without sessions of our own.
+      const scene = String(body.scene ?? "well") as DashboardScene;
+      if (!DASHBOARD_SCENES.includes(scene)) return send(res, { status: 422, body: { error: "unknown scene" } }, {});
+      const before = [...state.sessions.keys()];
+      setDashboard(state, (ns, path, text) => remoteWrite(state, ns, path, text, viewers), scene);
+      tellAll(before);
+      return reply(null);
+    }
     case "/__mock/picture": {
       // The sample workspace of the public pictures, at one of its moments.
       const moment = String(body.moment ?? "work") as Moment;
       if (!MOMENTS.includes(moment)) return send(res, { status: 422, body: { error: "unknown moment" } }, {});
       const before = [...state.sessions.keys()];
-      setPicture(state, (ns, path, text) => remoteWrite(state, ns, path, text, viewers), moment);
-      setProjects(state);
+      setPicture(state, (ns, path, text) => remoteWrite(state, ns, path, text, viewers), moment, body.ourSessions !== false);
+      setProjects(state, body.ourSessions === false ? PICTURE_PROJECTS : undefined);
       tellAll(before.filter((id) => !state.sessions.has(id)));
       return reply(null);
     }
@@ -450,7 +477,9 @@ const server = createServer((req, res) => {
       if (isOffline(state)) return void req.socket.destroy();
       // Something else answers in the hub's place, such as the sign-in page of a hotel's network.
       const other = takeFailure("GET", url.pathname);
-      if (other) return void res.writeHead(other.status, { "Content-Type": "text/html; charset=utf-8" }).end(`<!doctype html><title>${other.code}</title><h1>${other.code}</h1>`);
+      // Under a name of /assets/ a page comes with the year of `_headers`, and what is missing with `no-store`.
+      const year = url.pathname.startsWith("/assets/") ? { ...headersFor(url.pathname), ...(other?.status === 404 ? { "Cache-Control": "no-store" } : {}) } : {};
+      if (other) return void res.writeHead(other.status, { ...year, "Content-Type": "text/html; charset=utf-8" }).end(`<!doctype html><title>${other.code}</title><h1>${other.code}</h1>`);
       serveStatic(req, res, url.pathname);
     })(),
   );

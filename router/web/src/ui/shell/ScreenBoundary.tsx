@@ -1,4 +1,5 @@
 import { Component, type ReactNode } from "react";
+import { withSessions } from "../../state/side.ts";
 import { Button, buttonVariants } from "@/components/ui/button";
 
 interface Props {
@@ -57,7 +58,7 @@ export class ScreenBoundary extends Component<Props, State> {
           <Button onClick={() => location.reload()}>Reload</Button>
           {homeHref ? (
             <a href={homeHref} className={buttonVariants({ variant: "outline" })}>
-              Home
+              {withSessions() ? "Home" : "My workspace"}
             </a>
           ) : null}
         </div>

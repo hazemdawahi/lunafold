@@ -118,7 +118,6 @@ func TestReadAcrossTheMissingMiddle(t *testing.T) {
 	if _, err := f.WriteString("of a line\nnot ok 7\nlast\n"); err != nil {
 		t.Fatal(err)
 	}
-	began := time.Now()
 	out := read(t, s, id, from(0))
 	if out.Gone == nil || out.Gone.From < 6 || out.Gone.To > 4<<30 || out.Gone.To < 3<<30 || out.From != 0 || out.To != out.Size {
 		t.Fatalf("%+v", out)
@@ -138,8 +137,26 @@ func TestReadAcrossTheMissingMiddle(t *testing.T) {
 	if j := job(t, s, id); len(j.FailLines) != 2 || j.FailEnd != j.Bytes-5 {
 		t.Errorf("a failure behind it: %+v", j)
 	}
-	if took := time.Since(began); took > 10*time.Second {
-		t.Errorf("it took %v: somebody read 4 GB of zeros", took)
+	// Whoever goes through all of it, for a text, a failure or a count, reads none of the zeros.
+	if err := s.output(id, func(o *output, _ contract.Job) error {
+		looked := int64(0)
+		o.blocks(t.Context(), 0, func(from, to int64, _ []byte) { looked += to - from })
+		if looked > 1<<20 {
+			t.Errorf("somebody reads %d bytes of 4 GB of zeros", looked)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// Who has read "10%\r" and asks from there on gets the line from its beginning, since its next state is written over it.
+func TestReadBehindARewrite(t *testing.T) {
+	s, id := put(t, "start\n10%\r20%\r30%\r\r\nnext\n", nil)
+	for at, want := range map[int64]int64{0: 0, 5: 0, 6: 6, 8: 6, 10: 6, 14: 10, 18: 14, 21: 20} {
+		if out := read(t, s, id, from(at)); out.From != want {
+			t.Errorf("asked from %d: it begins at %d, want %d: %q", at, out.From, want, out.Text)
+		}
 	}
 }
 
@@ -256,8 +273,81 @@ func TestMaskThenSearch(t *testing.T) {
 	if out := read(t, s, id, contract.JobRead{Find: "FAILED"}); out.Text != fmt.Sprintf("%d: FAILED: [redacted:github_token]\n", strings.Index(output, "FAILED")) {
 		t.Errorf("the line behind the key: %q", out.Text)
 	}
-	if got := s.Mask(contract.Job{JobRecord: contract.JobRecord{Cwd: job(t, s, id).Cwd}}, "mysql -p"+password); got != "mysql -p[redacted]" {
-		t.Errorf("a command: %q", got)
+	for _, command := range []string{"mysql -p" + password, "mysql -p" + password[:4] + "\x1b[31m" + password[4:]} {
+		if got := s.Mask(contract.Job{JobRecord: contract.JobRecord{Cwd: job(t, s, id).Cwd}}, command); got != "mysql -p[redacted]" {
+			t.Errorf("a command: %q", got)
+		}
+	}
+}
+
+// A program prints its output in blocks, and one can end in the middle of a secret. What is there of it is masked like all of
+// it: until the next block comes, for ever when the program was killed there, and at both edges of what the keeper gave back to
+// the disk.
+func TestAPieceOfASecret(t *testing.T) {
+	const value, other = "abcdefgh12345678", "geheimnis-für-heute"
+	env := map[string]string{".env": "API_TOKEN=" + value + "\nOTHER_TOKEN=" + other + "\nSHOP_TOKEN=postgres://shop:" + value + "@db/shop\n"}
+	for there, want := range map[string]string{
+		value[:3]: value[:3], value[:4]: "[redacted]", value[:15]: "[redacted]", value: "[redacted]", value[:15] + "\n": value[:15] + "\n",
+		"postgres://shop:" + value + "@d": "[redacted]", other[:len("geheimnis-f")+1]: "[redacted]", value + value[:7]: "[redacted][redacted]",
+	} {
+		if s, id := put(t, "the key is "+there, env); read(t, s, id, contract.JobRead{}).Text != "the key is "+want {
+			t.Errorf("%q: %q", there, read(t, s, id, contract.JobRead{}).Text)
+		}
+	}
+
+	s, id := put(t, "", env)
+	j := storetest.Start(t, s.jobs, contract.JobRecord{Command: "npm test", Cwd: job(t, s, id).Cwd})
+	j.Print("first line\nthe key is " + value[:9])
+	first := read(t, s, j.ID, contract.JobRead{})
+	j.Print(value[9:] + "\nlast line\n")
+	if next := read(t, s, j.ID, from(first.To)); first.Text != "first line\nthe key is [redacted]" || next.Text != "the key is [redacted]\nlast line\n" {
+		t.Errorf("while it is printed: %q, then %q", first.Text, next.Text)
+	}
+
+	// Of one line without an end, and of one with a missing middle, no read shows four letters of it, wherever it begins or ends.
+	const line, hole = 40_000, 1 << 30
+	s, long := put(t, strings.Repeat("w ", line/2)+value[:9], env)
+	before := strings.Repeat("x", 64<<10-len("\nthe key is ")-9) + "\nthe key is " + value[:9]
+	cut := storetest.Put(t, s.jobs, contract.JobRecord{Command: "npm test", Cwd: job(t, s, long).Cwd}, before, storetest.Ended(time.Now(), 0))
+	f, err := os.OpenFile(filepath.Join(s.jobs, cut, "out.log"), os.O_RDWR|os.O_APPEND, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	if err := f.Truncate(hole); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.WriteString(value[9:] + " behind it\nlast\n"); err != nil {
+		t.Fatal(err)
+	}
+	out := read(t, s, cut, from(int64(len(before)-1)))
+	if out.Gone == nil {
+		t.Fatalf("nothing is missing: %.200q", out.Text)
+	}
+	if want := fmt.Sprintf("the key is [redacted]\n[Lunafold: bytes %d to %d are left out here.]\n[redacted] behind it\nlast\n", out.Gone.From, out.Gone.To); out.Text != want {
+		t.Errorf("%q\nwant %q", out.Text, want)
+	}
+	for id, edges := range map[string][]int{long: {line + 9}, cut: {len(before), hole}} {
+		reads := []contract.JobRead{{Find: "w"}, {Find: "key"}, {Find: "behind"}}
+		for i := range len(value) - 3 {
+			reads = append(reads, contract.JobRead{Find: value[i : i+4]})
+		}
+		for _, max := range []int{0, 1, 7, 20, 60} {
+			reads = append(reads, contract.JobRead{Max: max})
+			for _, edge := range edges {
+				for at := edge - 12; at < edge+12; at++ {
+					reads = append(reads, contract.JobRead{From: ptr(int64(at)), Max: max})
+				}
+			}
+		}
+		for _, r := range reads {
+			out := read(t, s, id, r)
+			for i := range len(value) - 3 {
+				if strings.Contains(out.Text, value[i:i+4]) {
+					t.Fatalf("%+v gives %.200q", r, out.Text)
+				}
+			}
+		}
 	}
 }
 
@@ -442,6 +532,13 @@ func TestSecretsOfAProjectOutsideTheSpaces(t *testing.T) {
 	id := storetest.Put(t, s.jobs, contract.JobRecord{Command: "npm test", Cwd: app}, "secret-of-the-shop secret-of-another\n", storetest.Ended(time.Now(), 0))
 	if out := read(t, s, id, contract.JobRead{}); out.Text != "[redacted] secret-of-another\n" {
 		t.Errorf("%q", out.Text)
+	}
+	// Around a folder that is gone the values are known still. One that no program can have been in has none: else a record that
+	// somebody wrote with 48,000 levels would cost a look at each of them.
+	for dir, want := range map[string]int{filepath.Join(resolved(app), "gone", "too"): 2, filepath.Join(resolved(app), strings.Repeat("a/", 48_000)): 0} {
+		if got := fileSecrets(dir, []string{base}); len(got) != want {
+			t.Errorf("%d values around %.200s, want %d", len(got), dir, want)
+		}
 	}
 	for _, c := range []struct{ dir, space, want string }{
 		{app, "", filepath.Join(base, "shop")},

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -28,6 +29,9 @@ type testTrust struct {
 
 func testTrustOn(t *testing.T, role contract.DeviceKind) *testTrust {
 	t.Helper()
+	if runtime.GOOS == "windows" {
+		t.Skip("Lunafold starts no Codex on a PC, so nobody is asked there whether it trusts a folder (D-434)")
+	}
 	home := trustReal(t.TempDir())
 	e := &testTrust{t: t, home: home, codex: filepath.Join(home, ".codex"), space: filepath.Join(home, "dev")}
 	a, err := New(Options{Role: role, Executable: "/opt/test/codex", Home: home, CodexHome: e.codex, AdapterPrefix: filepath.Join(home, "acp"),
@@ -750,7 +754,7 @@ func TestTrustedProjectsNameTheFolderAndItsRoot(t *testing.T) {
 }
 
 func TestReadTOML(t *testing.T) {
-	e := testTrustOn(t, contract.DeviceLaptop)
+	e := &testTrust{t: t, home: t.TempDir()}
 	if _, err := readTOML(e.at("none.toml")); !errors.Is(err, os.ErrNotExist) {
 		t.Errorf("a missing file: %v", err)
 	}

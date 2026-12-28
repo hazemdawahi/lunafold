@@ -34,6 +34,8 @@ type Item struct {
 	Bytes int64  // what it takes on that computer; 0: not known
 	First bool   // it is one of those that Plan was asked for first
 	Is    string // of Todo.Left: Password, Unbuilt or Foreign
+	// Started: on another computer Homebrew starts it as a service, and Database has its kind.
+	Started bool
 }
 
 // ID names it in a command and in what is remembered: "hashicorp/tap/terraform".
@@ -73,9 +75,10 @@ type Todo struct {
 // has no Homebrew: then Install has what waits for it, and nothing else is said. The formulae that first names come first
 // and in its order, each also with an "@version", then the other formulae, then the casks.
 func Plan(all []contract.HomebrewList, here *contract.HomebrewList, first []string) Todo {
-	best := map[string]Item{}
+	best, started := map[string]Item{}, map[string]bool{}
 	for _, list := range all {
 		for _, i := range items(list) {
+			started[i.key()] = started[i.key()] || i.Started
 			old, seen := best[i.key()]
 			if own, was := i.Tap == "", old.Tap == ""; !seen || own && !was || own == was && i.Bytes > old.Bytes {
 				best[i.key()] = i
@@ -108,7 +111,9 @@ func Plan(all []contract.HomebrewList, here *contract.HomebrewList, first []stri
 	}
 	var todo Todo
 	for _, key := range slices.Sorted(maps.Keys(best)) {
-		switch i := best[key]; {
+		i := best[key]
+		i.Started = started[key]
+		switch {
 		case mine[key], other(i):
 			todo.Here++
 		case i.Tap == "":
@@ -130,7 +135,7 @@ func items(list contract.HomebrewList) (out []Item) {
 			if !p.Valid() || isAgent(p.Name, cask) {
 				continue
 			}
-			i := Item{Name: p.Name, Cask: cask, Tap: p.Tap}
+			i := Item{Name: p.Name, Cask: cask, Tap: p.Tap, Started: p.Started && !cask && p.Tap == "" && Database(p.Name) != ""}
 			if p.Bytes != nil {
 				i.Bytes = *p.Bytes
 			}

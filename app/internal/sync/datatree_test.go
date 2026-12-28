@@ -54,7 +54,9 @@ func (d *dataSpace) walkTree(tree *DataTree) map[string]string {
 	err := tree.Walk(context.Background(), func(p string) bool { return slices.Contains(d.known, p) }, func(e DataEntry) error {
 		switch {
 		case e.Unknown:
-			got[e.Path] = "unknown"
+			if got[e.Path] = "unknown"; e.CtimeNs != 0 {
+				got[e.Path] = "shut"
+			}
 			return nil
 		case e.Rule != "":
 			got[e.Path] = "left: " + e.Rule
@@ -616,7 +618,7 @@ func TestDataTreeUnreadableFolderAndIndexCache(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer tree.Close()
-	want := map[string]string{"p/closed": "unknown", "p/open.bin": "data"}
+	want := map[string]string{"p/closed": "shut", "p/open.bin": "data"}
 	if os.Geteuid() == 0 {
 		want = map[string]string{"p/closed/x.bin": "data", "p/open.bin": "data"}
 	}

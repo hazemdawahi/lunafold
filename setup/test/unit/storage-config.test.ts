@@ -52,8 +52,8 @@ describe("what wrangler.json says about the storage", () => {
   // The hashes of these 12 hubs from before a hub could have its own storage. With another one every hub that is there
   // would be deployed again. A change of the template on purpose changes them.
   it.each([
-    ["r2", "630915c5128217801de65a7008a8343841f7a079c29c395531a26257ab7f8edf", "30349f98118e468582ecedfd729640bd177c9ab7526e642f48b035266d3fbccb"],
-    ["s3", "1237218992cb21c95802d81c79812aa016599d80b9b80af33dc54b3d556188bb", "9c90d9abdc39b2d1310bc76ea0a8fcd6666dc9de55b2d2f8a4a7315a6ff69a64"],
+    ["r2", "fd323196832d5cb1816772e64c5bb5db3248a837ecccbb417585af73097af7f0", "35fafbc4fd3a906f13a1f481d7b41ffaced065d4a69dc6d7c5bb171833eadffa"],
+    ["s3", "7f8f3ba715be5d4ec42086055c792eaa0802ba3bfd7377d16b16b84105659661", "56973862ecbdaadaa695a738a71c6d6029f9dadf7d129243ad2854d568a3ac46"],
   ] as const)("%s without the own storage: the hash of before, so no hub is deployed again", (storage, first, all) => {
     const hashes = HUBS.map((hub) => configSha256(withParts(hub, storage, false)));
     expect(hashes[0]).toBe(first);

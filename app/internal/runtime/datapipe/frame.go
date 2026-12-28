@@ -53,6 +53,7 @@ func broken(why string) error {
 type conn struct {
 	rwc   io.ReadWriteCloser
 	clock contract.Clock
+	batch int64 // the most bytes in one want; 0: what the sink names
 
 	wmu sync.Mutex // held for one frame
 	w   *bufio.Writer

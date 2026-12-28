@@ -2,7 +2,7 @@
 // a job (§2.1), its lock and its states (§5), and the file of a run (§2.2). Everything here runs as the user of the agents,
 // never as root, but for the run's file.
 //
-// Not switched on: no agent's commands are kept yet.
+// A server and a computer list, read and stop these jobs (jobs.md §12). The commands of an agent's session are not kept yet.
 package jobs
 
 import (
@@ -36,9 +36,11 @@ const (
 	mainName   = "main.json"
 	stopName   = "stop.json"
 	endName    = "end.json"
+	roomName   = "end.room" // as long as endName, so that the rename needs no more room in the folder either
 	seenPrefix = "seen-"
 	seenSuffix = ".json"
 	toldPrefix = "told-"
+	countsName = "counts.json"
 )
 
 // Folder is a job's folder, open. Its files are opened by their names inside it, so a link or another folder that somebody
@@ -50,7 +52,12 @@ type Folder struct {
 	dir  *dir
 	// lock is the file whose lock this process holds: follow in the reader, alive in the keeper, nil in everybody else.
 	lock *os.File
+	// room is the keeper's place for the end, nil without one.
+	room *os.File
 }
+
+// roomBytes is one block of a disk: an end has a few hundred bytes.
+const roomBytes = 4096
 
 // holding keeps every Folder with a lock reachable: a file that nobody refers to is closed by the collector, and then its
 // lock is gone while the process still counts on it.
@@ -77,6 +84,7 @@ func OpenNew(jobs, id string) (*Folder, error) { return openFolder(jobs, newPref
 func (f *Folder) Close() {
 	holding.Delete(f)
 	f.lock.Close() // nil is no harm
+	f.room.Close()
 	f.dir.close()
 }
 
@@ -141,8 +149,8 @@ func (f *Folder) fill(rec contract.JobRecord) error {
 	return flock(l)
 }
 
-// Hold makes this process the keeper of a new job: it locks alive, puts the job on the list of those without an end, and
-// gives the folder its name. From then on everybody sees a running job, until this process ends.
+// Hold makes this process the keeper of a new job: it locks alive, takes room for the end, puts the job on the list of those
+// without an end, and gives the folder its name. From then on everybody sees a running job, until this process ends.
 //
 // The system takes the lock away as soon as this process closes any descriptor of alive. So a keeper never opens its own
 // job a second time, and from here on calls neither Look, Keeper nor Stop on it: it reads its record with Look before.
@@ -155,6 +163,7 @@ func (f *Folder) Hold() error {
 	if err := lockRecord(l); err != nil {
 		return err
 	}
+	f.takeRoom()
 	open, err := os.OpenFile(filepath.Join(f.jobs, openName, f.ID), os.O_CREATE|os.O_WRONLY|os.O_EXCL, 0o600)
 	if err != nil {
 		return err
@@ -165,6 +174,20 @@ func (f *Folder) Hold() error {
 	}
 	f.name = f.ID
 	return nil
+}
+
+// takeRoom keeps a block of the disk for the end: nobody knows how full it is by then. A job that gets none runs all the same.
+func (f *Folder) takeRoom() {
+	r, err := f.dir.create(roomName)
+	if err != nil {
+		return
+	}
+	if _, err := r.Write(make([]byte, roomBytes)); err != nil {
+		r.Close()
+		_ = f.dir.remove(roomName)
+		return
+	}
+	f.room = r
 }
 
 // Worked notes that the job works now.
@@ -190,11 +213,33 @@ func (f *Folder) MainEnded(m contract.JobMain) error {
 // stays there does no harm: it leads to a job that has ended.
 func (f *Folder) Finish(e contract.JobEnd) error {
 	e.V = 1
-	if err := f.write(endName, e, true); err != nil {
-		return err
+	if f.intoRoom(e) != nil {
+		if err := f.write(endName, e, true); err != nil {
+			return err
+		}
 	}
 	_ = f.unlist()
 	return nil
+}
+
+// intoRoom writes the end into the room that takeRoom took: a full disk has none for a new file. It fails without that room,
+// when the name leads to another file by now, and when the end is longer. Only a full disk that puts each change into a new
+// block, such as a Mac's or btrfs, can still refuse it.
+func (f *Folder) intoRoom(e contract.JobEnd) error {
+	b, err := f.encode(endName, e)
+	if err != nil {
+		return err
+	}
+	if f.room == nil || len(b) > roomBytes || !f.dir.is(roomName, f.room) {
+		return errNotPlain
+	}
+	if _, err = f.room.WriteAt(b, 0); err != nil {
+		return err
+	}
+	if err = errors.Join(f.room.Truncate(int64(len(b))), f.room.Sync()); err != nil {
+		return err
+	}
+	return errors.Join(f.dir.rename(roomName, endName), f.dir.sync())
 }
 
 // Guard sees to it that others find the job and can end it for as long as it runs: with rm, mv or ln a command can take its
@@ -311,6 +356,22 @@ func (f *Folder) Seen(sessionID string, s contract.JobSeen) error {
 		return nil
 	}
 	return f.write(name, now, false)
+}
+
+// Counts is what somebody counted in the output of the job once it was over, nil when nobody has. The command can write that
+// file too: what cannot be is none, and whoever asks looks whether the output still has this size.
+func (f *Folder) Counts() *contract.JobCounts {
+	c := read[contract.JobCounts](f, countsName)
+	if c == nil || min(c.Size, c.Lines, c.First, c.Last, c.End, c.Done, c.Total, c.Total-c.Done) < 0 {
+		return nil
+	}
+	return c
+}
+
+// NoteCounts writes that, so that nobody has to read the whole output again.
+func (f *Folder) NoteCounts(c contract.JobCounts) error {
+	c.V = 1
+	return f.write(countsName, c, false)
 }
 
 // TellOnce is true the first time for each state, so that the wrapper answers a command with a running or a lost job once
@@ -492,10 +553,20 @@ func StopJobs(ctx context.Context, jobs string, ids []string, by contract.JobSto
 		}
 		errs = errors.Join(errs, err)
 	}
+	// A keeper takes one signal of the machine's without its word for that of a machine that goes down, which signals the command
+	// itself (jobs.md §4 step 6). So where a full disk took no word it is asked again, later than it counts two signals as one.
+	again := time.NewTicker(250 * time.Millisecond)
+	defer again.Stop()
 	for _, f := range asked {
 		for f.awake() && ctx.Err() == nil {
 			select {
 			case <-ctx.Done():
+			case <-again.C:
+				for _, f := range asked {
+					if f.StopAsked() == nil {
+						_ = f.Stop(by, grace)
+					}
+				}
 			case <-time.After(20 * time.Millisecond):
 			}
 		}
@@ -585,14 +656,20 @@ func (f *Folder) read(name string, v any) error {
 	return nil
 }
 
+// encode is a record as it stands in its file.
+func (f *Folder) encode(name string, v any) ([]byte, error) {
+	b, err := contract.Marshal(v)
+	if err == nil && len(b) >= contract.JobRecordMaxBytes {
+		err = fmt.Errorf("%s/%s: %d bytes, more than a record may have", f.ID, name, len(b)+1)
+	}
+	return append(b, '\n'), err
+}
+
 // write puts a record in its place whole: a new file and a rename. With durable it is on the disk when write returns.
 func (f *Folder) write(name string, v any, durable bool) error {
-	b, err := contract.Marshal(v)
+	b, err := f.encode(name, v)
 	if err != nil {
 		return err
-	}
-	if b = append(b, '\n'); len(b) > contract.JobRecordMaxBytes {
-		return fmt.Errorf("%s/%s: %d bytes, more than a record may have", f.ID, name, len(b))
 	}
 	tmp := "." + name + "." + contract.NewULID(time.Now())
 	w, err := f.dir.create(tmp)

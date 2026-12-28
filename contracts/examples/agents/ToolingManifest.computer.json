@@ -7,7 +7,8 @@
     "formulae": [
       { "name": "git", "version": "2.54.0", "bytes": 61000000 },
       { "name": "python@3.13", "version": "3.13.9_1", "bytes": 70000000 },
-      { "name": "terraform", "version": "1.16.2", "tap": "hashicorp/tap" }
+      { "name": "terraform", "version": "1.16.2", "tap": "hashicorp/tap" },
+      { "name": "postgresql@18", "version": "18.4", "bytes": 72000000, "started": true }
     ],
     "casks": [{ "name": "rectangle", "version": "0.95,102", "bytes": 12000000 }],
     "taps": ["hashicorp/tap"]
@@ -41,5 +42,12 @@
       "seq": 18102,
       "at": 1797420000000
     }
+  ],
+  "databases": [
+    { "spaceId": "spc_01m4ct3ve8hmpcbsmmqz5y9jyz", "files": ["shop/compose.yaml"], "service": "db", "kind": "postgres", "at": 1797431100000 },
+    { "spaceId": "spc_01m4ct3ve8hmpcbsmmqz5y9jyz", "files": ["shop/compose.yaml"], "service": "cache", "kind": "redis", "at": 1797431100000 },
+    { "spaceId": "spc_01m4ct3ve8hmpcbsmmqz5y9jyz", "files": ["blog/docker/docker-compose.yml", "blog/docker/docker-compose.dev.yml"], "service": "mysql", "kind": "mysql", "at": 1797420000000 },
+    { "spaceId": "spc_01m4ct3ve8hmpcbsmmqz5y9jyz", "files": ["notes/docker-compose.yml"], "service": "mongo", "kind": "mongodb", "at": 1797420000000 },
+    { "spaceId": "spc_01m4ct3ve8hmpcbsmmqz5y9jyz", "files": ["site/supabase/config.toml"], "kind": "supabase", "at": 1797431100000 }
   ]
 }

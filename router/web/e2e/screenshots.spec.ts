@@ -5,6 +5,8 @@ import { PICTURE } from "./mock/picture.ts";
 import { expect, leaveApp, openSignedIn, signInButton, test } from "./fixtures.ts";
 import { choose, openRoom } from "./new-session-cases.ts";
 
+test.use({ ourSessions: true });
+
 // Phone-size screenshots of the main screens, light and dark, saved to router/web/screenshots/ (iPhone 15 viewport,
 // WebKit). They are documentation, not visual assertions. The first ones show the sample workspace of every public
 // picture (mock/picture.ts), the others what only the seed has: a form, files of every kind, the hub's own page.

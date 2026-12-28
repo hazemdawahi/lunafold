@@ -71,6 +71,8 @@ export interface PageScreen {
 
 export interface ViewerHandlers {
   onMessage(msg: RouterToViewerMsg): void;
+  /** The router has answered a heartbeat: it is there, and has no news. */
+  onPong(): void;
   onState(state: ConnState): void;
   onUnauthorized(): void;
 }
@@ -343,7 +345,7 @@ export class ViewerClient {
     }
     switch (m.type) {
       case "pong":
-        return;
+        return this.handlers.onPong();
       case "welcome":
         return this.onWelcome(msg as ViewerWelcomeMsg);
       case "ack":

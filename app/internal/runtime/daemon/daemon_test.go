@@ -61,22 +61,26 @@ func newEnv(t *testing.T) *env {
 	}
 	_ = e.secrets.Set(context.Background(), contract.KeychainDeviceToken, testToken)
 	e.syncer.FlushSeqs[e.spaceID] = 42
-	e.opts = Options{Paths: e.paths, Home: root, UID: os.Getuid(), Version: "0.1.0", Secrets: e.secrets, TestHooks: true,
-		Logger: slog.New(slog.DiscardHandler), Env: []string{"TEMP=" + root}, // every PC has it
+	e.opts = testOptions(e.paths, root, e.secrets, e.syncer, e.adapter)
+	return e
+}
+
+func testOptions(paths config.Paths, home string, secrets contract.SecretStore, syncer contract.Syncer, adapter contract.AgentAdapter) Options {
+	return Options{Paths: paths, Home: home, UID: os.Getuid(), Version: "0.1.0", Secrets: secrets, TestHooks: true,
+		Logger: slog.New(slog.DiscardHandler), Env: []string{"TEMP=" + home}, // every PC has it
 		Components: node.Components{
 			Storage: func(node.StorageOptions) (contract.Storage, error) {
 				return fakes.NewStorage("dev_01test", "t", nil), nil
 			},
-			Syncer:    func(contract.SyncDeps) (contract.Syncer, error) { return e.syncer, nil },
+			Syncer:    func(contract.SyncDeps) (contract.Syncer, error) { return syncer, nil },
 			AgentSync: func(contract.AgentDeps) (contract.AgentStateSync, error) { return fakes.NewAgentState(), nil },
-			Adapter:   func(contract.DeviceKind, string, string) (contract.AgentAdapter, error) { return e.adapter, nil },
+			Adapter:   func(contract.DeviceKind, string, string) (contract.AgentAdapter, error) { return adapter, nil },
 			Tokenizer: func(p contract.PathProfile, _ ...string) (contract.Tokenizer, error) {
 				return fakes.NewTokenizer(p), nil
 			},
 		},
 		Doctor: DoctorProbes{Command: func(context.Context, string, ...string) (string, error) { return "v22.22.0\n", nil }},
 		TuneWS: func(c *wsclient.Config) { c.ReconnectBase, c.ReconnectMax = 5*time.Millisecond, 20*time.Millisecond }}
-	return e
 }
 
 // start runs the daemon; done receives Run's result once.
@@ -151,11 +155,11 @@ func TestControlSocketRoutes(t *testing.T) {
 	if err != nil || st.Version != "0.1.0" || st.DeviceID != "dev_01test" || len(st.Spaces) != 1 || !st.Awake {
 		t.Fatalf("status %+v %v", st, err)
 	}
-	h, caps, tmp := e.router.Hellos()[0], 12, "claude-"+strconv.Itoa(os.Getuid())
+	h, caps, tmp := e.router.Hellos()[0], 15, "claude-"+strconv.Itoa(os.Getuid())
 	if contract.HostOS() == contract.OSWindows {
-		caps, tmp = 9, "claude" // without `power`, `forwards` and `data` (D-762, D-529, D-776), and there is no uid
+		caps, tmp = 9, "claude" // without `power`, `forwards`, `data` and `jobs` (D-762, D-529), and there is no uid
 	}
-	if h.Paths.Spaces[e.spaceID] == "" || filepath.Base(h.Paths.TmpRoot) != tmp || len(h.Capabilities) != caps || slices.Contains(h.Capabilities, contract.CapabilityPower) != (caps == 12) || slices.Contains(h.Capabilities, contract.CapabilityForwards) != (caps == 12) || slices.Contains(h.Capabilities, contract.CapabilityData) != (caps == 12) || !slices.Contains(h.Capabilities, contract.CapabilitySetupSync) ||
+	if h.Paths.Spaces[e.spaceID] == "" || filepath.Base(h.Paths.TmpRoot) != tmp || len(h.Capabilities) != caps || slices.Contains(h.Capabilities, contract.CapabilityPower) != (caps == 15) || slices.Contains(h.Capabilities, contract.CapabilityForwards) != (caps == 15) || slices.Contains(h.Capabilities, contract.CapabilityData) != (caps == 15) || slices.Contains(h.Capabilities, contract.CapabilityJobs) != (caps == 15) || slices.Contains(h.Capabilities, contract.CapabilityJobStart) != (caps == 15) || !slices.Contains(h.Capabilities, contract.CapabilitySetupSync) ||
 		!slices.Contains(h.Capabilities, contract.CapabilityAgents) || !slices.Contains(h.Capabilities, contract.CapabilityAgentMode) || !slices.Contains(h.Capabilities, contract.CapabilityOwnerYes) || !slices.Contains(h.Capabilities, contract.CapabilityValues) {
 		t.Fatalf("hello %+v", h)
 	}

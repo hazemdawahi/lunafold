@@ -1,3 +1,4 @@
+import { withSessions } from "./side.ts";
 import type { GpuReport } from "../contract.ts";
 import type { Machine } from "./machines.ts";
 
@@ -32,7 +33,7 @@ export function gpuCard(m: Pick<Machine, "name" | "state" | "device" | "power">)
       return { title: `${cardOf(g)}, ready`, ...(g.reason === "in_use" && { note: "Other programs use it now." }) };
     case "setting_up":
       if (g.reason === "waits_for_quiet") return { title: "The GPU waits for a quiet moment", line };
-      return { title: "Setting up the GPU, about 5 minutes", note: "Sessions can start meanwhile.", line };
+      return { title: "Setting up the GPU, about 5 minutes", note: withSessions() ? "Sessions can start meanwhile." : "The server works all the same.", line };
     case "restarting":
       return { title: `${m.name} restarts to use its GPU`, line };
     case "restart":

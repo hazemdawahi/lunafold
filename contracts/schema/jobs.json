@@ -1,11 +1,13 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://schema.lunafold.invalid/v1/jobs.json",
-  "title": "Lunafold jobs: the records of a kept command, the run of an agent, what the router knows of a job (jobs.md)",
+  "title": "Lunafold jobs: the records of a kept command, the run of an agent, what the router knows of a job and asks its device (jobs.md)",
   "anyOf": [
     { "$ref": "#/$defs/JobRecord" }, { "$ref": "#/$defs/JobMain" }, { "$ref": "#/$defs/JobStop" },
-    { "$ref": "#/$defs/JobSeen" }, { "$ref": "#/$defs/JobEnd" }, { "$ref": "#/$defs/JobRunRecord" },
-    { "$ref": "#/$defs/JobWord" }, { "$ref": "#/$defs/JobRef" }, { "$ref": "#/$defs/JobElsewhere" }
+    { "$ref": "#/$defs/JobSeen" }, { "$ref": "#/$defs/JobEnd" }, { "$ref": "#/$defs/JobCounts" },
+    { "$ref": "#/$defs/JobRunRecord" }, { "$ref": "#/$defs/JobWord" }, { "$ref": "#/$defs/JobRef" },
+    { "$ref": "#/$defs/JobElsewhere" }, { "$ref": "#/$defs/JobView" }, { "$ref": "#/$defs/JobReadResult" }, { "$ref": "#/$defs/JobStopResult" },
+    { "$ref": "#/$defs/JobsResponse" }, { "$ref": "#/$defs/JobOutputResponse" }, { "$ref": "#/$defs/JobStopResponse" }
   ],
   "$defs": {
     "JobId": { "type": "string", "pattern": "^job_[0-7][0-9a-hjkmnp-tv-z]{25}$" },
@@ -15,6 +17,24 @@
     "ExitCode": { "type": "integer", "minimum": 0, "description": "128 + n after signal n" },
     "JobStopper": { "description": "who ended a job (jobs.md §8)", "enum": ["owner", "agent", "machine"] },
     "JobWord": { "description": "the first field of a run's file (jobs.md §2.2)", "enum": ["rest", "reply", "tool", "stop", "leave"] },
+    "JobWait": { "description": "what a start waits for (jobs.md §13)", "enum": ["files", "env", "setup", "data"] },
+    "JobNotStarted": { "description": "why a start ended without a command (jobs.md §13)", "enum": ["files", "env", "setup", "data", "unknown", "target"] },
+    "JobNote": { "description": "what a person should know of a job (jobs.md §13): the first three of one on a computer, left once it ended", "enum": ["sleeps", "packages", "env", "left"] },
+    "JobFor": { "description": "for whom a device is asked: `owner`, or the session of a machine's question", "$ref": "common.json#/$defs/SessionId" },
+    "JobSpan": {
+      "type": "object", "required": ["from", "to"],
+      "properties": { "from": { "$ref": "common.json#/$defs/Bytes" }, "to": { "$ref": "common.json#/$defs/Bytes" } },
+      "unevaluatedProperties": false
+    },
+    "JobFrom": {
+      "description": "the computer that asked for a job, and its agent when it said its name",
+      "type": "object", "required": ["deviceId"],
+      "properties": {
+        "deviceId": { "$ref": "common.json#/$defs/DeviceId" },
+        "agent": { "type": "string", "minLength": 1, "maxLength": 64 }
+      },
+      "unevaluatedProperties": false
+    },
     "JobRecord": {
       "description": "job.json (jobs.md §2.1); runId, sessionId, conversationId and agent are null when no run is known",
       "type": "object",
@@ -98,6 +118,23 @@
       },
       "unevaluatedProperties": false
     },
+    "JobCounts": {
+      "description": "counts.json: what was counted in the output of a job that is over (jobs.md §2.1); 0 where there is none",
+      "type": "object",
+      "required": ["v", "size", "lines", "first", "last", "end", "done", "total", "tests"],
+      "properties": {
+        "v": { "const": 1 },
+        "size": { "$ref": "common.json#/$defs/Bytes", "description": "of the output when it was counted" },
+        "lines": { "$ref": "common.json#/$defs/Count" },
+        "first": { "$ref": "common.json#/$defs/Count", "description": "the first line with a failure, counted from 1" },
+        "last": { "$ref": "common.json#/$defs/Count", "description": "the last line with a failure" },
+        "end": { "$ref": "common.json#/$defs/Bytes", "description": "the byte behind the last failure" },
+        "done": { "$ref": "common.json#/$defs/Count" },
+        "total": { "$ref": "common.json#/$defs/Count", "description": "0 without a count" },
+        "tests": { "type": "boolean", "description": "done and total are tests" }
+      },
+      "unevaluatedProperties": false
+    },
     "JobRunRecord": {
       "description": "the second line of a run's file (jobs.md §2.2); sessionId and conversationId are null until a new session has its id",
       "type": "object",
@@ -118,24 +155,39 @@
     },
     "JobRefCore": {
       "type": "object",
-      "required": ["jobId", "sessionId", "spaceId", "cwd", "startedAt", "endedAt"],
+      "required": ["jobId", "spaceId", "cwd", "startedAt", "endedAt"],
       "properties": {
         "jobId": { "$ref": "#/$defs/JobId" },
-        "sessionId": { "$ref": "common.json#/$defs/SessionId" },
+        "sessionId": { "$ref": "common.json#/$defs/SessionId", "description": "absent for a job that no session started" },
         "spaceId": { "$ref": "common.json#/$defs/SpaceId" },
         "cwd": { "$ref": "common.json#/$defs/RelPathOrRoot" },
         "startedAt": { "$ref": "common.json#/$defs/TimestampMs" },
-        "endedAt": { "type": ["integer", "null"], "minimum": 0, "description": "null while it runs; for a lost job, when it was last heard of" },
+        "endedAt": { "type": ["integer", "null"], "minimum": 0, "description": "null while it waits or runs; for a lost job, when it was last heard of" },
         "failed": { "const": true },
         "lost": { "const": true },
-        "read": { "const": true, "description": "an agent of the conversation has read the end, or has read beyond the last failure" }
+        "read": { "const": true, "description": "an agent of the conversation has read the end, or has read beyond the last failure" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 60, "description": "the command's words before its first option or quote, without assignments (jobs.md §10)" },
+        "done": { "$ref": "common.json#/$defs/Count", "description": "never more than total" },
+        "total": { "type": "integer", "minimum": 1 },
+        "tests": { "const": true, "description": "done and total are tests, as the test runner itself said" },
+        "quietSince": { "$ref": "common.json#/$defs/TimestampMs", "description": "it runs, but gave no sign of life since then" },
+        "stoppedBy": { "$ref": "#/$defs/JobStopper", "description": "who ended it; while it runs, who asked for its end" },
+        "waits": { "$ref": "#/$defs/JobWait", "description": "its start waits; startedAt is the time of the yes" },
+        "canClose": { "const": true, "description": "the start needs no other computer any more" },
+        "notes": { "type": "array", "minItems": 1, "maxItems": 4, "uniqueItems": true, "items": { "$ref": "#/$defs/JobNote" } },
+        "notStarted": { "$ref": "#/$defs/JobNotStarted", "description": "it ended without a command" },
+        "from": { "$ref": "#/$defs/JobFrom" },
+        "endSeq": { "$ref": "common.json#/$defs/Seq", "description": "the device's last commit of this space after the end, once every result was told to the router" }
       },
+      "dependentRequired": { "done": ["total"], "total": ["done"], "tests": ["total"], "canClose": ["waits"], "notStarted": ["failed"] },
       "allOf": [
-        { "if": { "properties": { "endedAt": { "type": "null" } } }, "then": { "properties": { "failed": false, "lost": false } } }
+        { "if": { "properties": { "endedAt": { "type": "null" } } },
+          "then": { "properties": { "failed": false, "lost": false, "notStarted": false, "endSeq": false } },
+          "else": { "properties": { "waits": false, "quietSince": false } } }
       ]
     },
     "JobRef": {
-      "description": "all that the router knows of a job (jobs.md §10): never its command or output",
+      "description": "what the router knows of a job by itself (jobs.md §10): never its command or output",
       "$ref": "#/$defs/JobRefCore", "unevaluatedProperties": false
     },
     "JobElsewhere": {
@@ -146,6 +198,63 @@
         "deviceName": { "$ref": "common.json#/$defs/DeviceName" },
         "asOf": { "$ref": "common.json#/$defs/TimestampMs" }
       },
+      "unevaluatedProperties": false
+    },
+    "JobView": {
+      "description": "a job as the router shows it (jobs.md §12)",
+      "$ref": "#/$defs/JobRefCore",
+      "required": ["deviceId", "asOf"],
+      "properties": {
+        "deviceId": { "$ref": "common.json#/$defs/DeviceId" },
+        "asOf": { "$ref": "common.json#/$defs/TimestampMs", "description": "when its device was last heard of with it" },
+        "silent": { "const": true, "description": "the device sends no list now: it was so at asOf" },
+        "endHeardAt": { "$ref": "common.json#/$defs/TimestampMs", "description": "when the router first heard of the end" }
+      },
+      "unevaluatedProperties": false
+    },
+    "JobPart": {
+      "description": "a part of an output, masked: text stands for the bytes from to to of size; all three are 0 for a start without a job",
+      "type": "object",
+      "required": ["job", "from", "to", "size", "text"],
+      "properties": {
+        "from": { "$ref": "common.json#/$defs/Bytes" },
+        "to": { "$ref": "common.json#/$defs/Bytes" },
+        "size": { "$ref": "common.json#/$defs/Bytes" },
+        "text": { "type": "string" },
+        "gone": { "$ref": "#/$defs/JobSpan", "description": "what is kept no more of from to to" }
+      }
+    },
+    "JobReadResult": {
+      "description": "ack result of job.read",
+      "$ref": "#/$defs/JobPart",
+      "properties": { "job": { "$ref": "#/$defs/JobRef" } },
+      "unevaluatedProperties": false
+    },
+    "JobStopResult": {
+      "description": "ack result of job.stop; endedAt is still null when the job runs on after its time",
+      "type": "object", "required": ["job"],
+      "properties": { "job": { "$ref": "#/$defs/JobRef" } },
+      "unevaluatedProperties": false
+    },
+    "JobsResponse": {
+      "description": "GET /v1/jobs: what needs the owner's yes, what went wrong, what waits or runs, then the rest; in each the newest first",
+      "type": "object", "required": ["jobs"],
+      "properties": { "jobs": { "type": "array", "items": { "$ref": "#/$defs/JobView" } } },
+      "unevaluatedProperties": false
+    },
+    "JobOutputResponse": {
+      "description": "GET /v1/devices/{deviceId}/jobs/{jobId}/output",
+      "$ref": "#/$defs/JobPart",
+      "properties": {
+        "job": { "$ref": "#/$defs/JobView" },
+        "kept": { "const": true, "description": "the end that the router kept: the device could not be asked" }
+      },
+      "unevaluatedProperties": false
+    },
+    "JobStopResponse": {
+      "description": "POST /v1/devices/{deviceId}/jobs/{jobId}/stop",
+      "type": "object", "required": ["job"],
+      "properties": { "job": { "$ref": "#/$defs/JobView" } },
       "unevaluatedProperties": false
     }
   }

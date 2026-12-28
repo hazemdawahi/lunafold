@@ -285,7 +285,7 @@ func TestTheMachineGoesDown(t *testing.T) {
 		atOnce(many(12), 4, func(i int) {
 			s, pids := without(w, `bash -c 'trap "sleep 2; exit 0" TERM; while :; do sleep 0.1; done' & echo $!; echo $$; wait; true`, 2)
 			signal(pids, syscall.SIGTERM)
-			time.Sleep(time.Second)
+			eventually(t, "the machine's word on the disk", func() bool { l, ok := s.job(); return ok && l.StopAsked != nil })
 			session, _ := processes(pids[1])
 			signal(append(session, pids[2]), syscall.SIGKILL)
 			l := s.end()
@@ -299,10 +299,10 @@ func TestTheMachineGoesDown(t *testing.T) {
 		w := newWorld(t, keepsShort)
 		w.say(contract.JobWordRest)
 		atOnce(many(100), 10, func(i int) {
-			s, pids := without(w, "echo $$; trap 'exit 0' TERM; while :; do sleep 0.02; done", 1)
+			s, pids := without(w, "trap 'exit 0' TERM; echo $$; while :; do sleep 0.02; done", 1) // the number says that the trap is set
 			signal(pids, syscall.SIGTERM)
 			if l := s.end(); l.State != contract.JobStopped || l.End.StoppedBy != contract.JobStopperMachine || *l.End.ExitCode != 0 {
-				t.Errorf("%d: %s %+v", i, l.State, l.End)
+				t.Errorf("%d: %s %+v, code %d", i, l.State, l.End, *l.End.ExitCode)
 			}
 		})
 	})
@@ -310,7 +310,7 @@ func TestTheMachineGoesDown(t *testing.T) {
 	t.Run("one signal is enough", func(t *testing.T) {
 		w := newWorld(t, keepsShort)
 		w.say(contract.JobWordRest)
-		s, pids := without(w, "echo $$; n=0; trap 'echo SIGTERM; n=$((n + 1)); [ $n = 1 ] || exit 4' TERM; while :; do sleep 0.02; done", 1)
+		s, pids := without(w, "n=0; trap 'echo SIGTERM; n=$((n + 1)); [ $n = 1 ] || exit 4' TERM; echo $$; while :; do sleep 0.02; done", 1)
 		signal(pids, syscall.SIGTERM)
 		time.Sleep(time.Second)
 		l, _ := s.job()
@@ -606,4 +606,14 @@ func TestStopAll(t *testing.T) {
 			t.Errorf("%s: %s %+v", l.Command, l.State, l.End)
 		}
 	}
+}
+
+// Behind the line that nothing runs the keeper says why, for whoever has no agent's shell to try it again.
+func TestWhyACommandDidNotStart(t *testing.T) {
+	w := newWorld(t)
+	lines := w.keeperSays("/no/such/shell", nil, func(func() int) {})
+	if len(lines) != 3 || lines[0] != ready || lines[1] != notStarted || !strings.Contains(lines[2], "/no/such/shell") {
+		t.Errorf("the keeper says %q", lines)
+	}
+	w.empty()
 }

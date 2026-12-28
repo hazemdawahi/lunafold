@@ -1,6 +1,7 @@
 package codex
 
 import (
+	"path/filepath"
 	"testing"
 
 	"github.com/hazemdawahi/lunafold/app/internal/contract"
@@ -38,7 +39,8 @@ func TestContinuationPrompt(t *testing.T) {
 				"The reply you were writing is not in your history. You had written this much of it, and the user has seen it:\n<your_cut_reply>\nnineteen, tw\n</your_cut_reply>\n" +
 				"Check the current state of the files, then continue the task from where you left off. Do not repeat what you had already written. If it was already finished, say so briefly."},
 	} {
-		a, err := New(Options{Role: c.role, Home: t.TempDir(), Owner: &contract.FileOwner{}})
+		home := t.TempDir()
+		a, err := New(Options{Role: c.role, Home: home, CodexHome: filepath.Join(home, "codex"), AdapterPrefix: filepath.Join(home, "acp"), Owner: &contract.FileOwner{}})
 		if err != nil {
 			t.Fatal(err)
 		}

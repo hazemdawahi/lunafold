@@ -454,6 +454,108 @@ func TestDevicesAndHolderOf(t *testing.T) {
 	}
 }
 
+// A computer that was added a moment ago is on no list here yet, and its name stands in the first text about it (agents.md §4.4).
+func TestTheNameOfAComputerThatIsNew(t *testing.T) {
+	const token = testToken + "_names"
+	clock := fakes.NewClock(time.Unix(1_800_000_000, 0))
+	n, p := newNode(t, func(c *Config) {
+		c.Clock, c.BackgroundOnly = clock, true
+		c.Token = func(context.Context) (string, error) { return token, nil }
+	})
+	var list atomic.Pointer[[]contract.Device]
+	adds := func(name string) {
+		var all []contract.Device
+		if had := list.Load(); had != nil {
+			all = slices.Clone(*had)
+		}
+		all = append(all, contract.Device{DeviceID: "dev_" + name, Kind: contract.DeviceLaptop, Name: name})
+		list.Store(&all)
+	}
+	var asked atomic.Int32
+	var silent atomic.Bool
+	speaks := make(chan struct{})
+	p.router.Handle("GET /v1/devices", func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer "+token {
+			http.NotFound(w, r) // left over from another test, whose hub had this port before
+			return
+		}
+		asked.Add(1)
+		if silent.Load() {
+			<-speaks
+		}
+		_ = json.NewEncoder(w).Encode(contract.DevicesResponse{Devices: *list.Load()})
+	})
+	adds("mac")
+	n.Devices(context.Background())
+	adds("second")
+	if got := n.DeviceName("dev_second"); got != "second" {
+		t.Fatalf("the first text about it says %q", got)
+	}
+	for range 5 {
+		if got := n.DeviceName("dev_nobody"); got != "" {
+			t.Fatalf("a device that nobody knows has the name %q", got)
+		}
+	}
+	if got := asked.Load(); got != 2 {
+		t.Fatalf("asked %d times within a second", got-1)
+	}
+
+	// A hub that says nothing holds one text up for hookFastPathMs, and nothing else here. Its late answer counts.
+	adds("third")
+	silent.Store(true)
+	clock.Advance(time.Second)
+	first := make(chan string, 1)
+	began := time.Now()
+	go func() { first <- n.DeviceName("dev_third") }()
+	for asked.Load() < 3 && time.Since(began) < 5*time.Second {
+		time.Sleep(time.Millisecond)
+	}
+	for !n.mu.TryLock() {
+		if len(first) > 0 {
+			t.Fatal("it waits with the lock")
+		}
+		time.Sleep(time.Millisecond)
+	}
+	n.mu.Unlock()
+	if got := <-first; got != "" || time.Since(began) > (contract.HookFastPathMs+4000)*time.Millisecond {
+		t.Fatalf("a hub that says nothing: %q after %s", got, time.Since(began))
+	}
+	close(speaks)
+	for got := ""; got != "third"; got = n.DeviceName("dev_third") {
+		if time.Since(began) > 10*time.Second {
+			t.Fatal("the late answer is lost")
+		}
+	}
+	if got := asked.Load(); got != 3 {
+		t.Fatalf("asked %d times", got)
+	}
+}
+
+// With sessions of our own a hook has hookFastPathMs in all, and one that answers late lets its prompt through.
+func TestANewNameHoldsNoHookUpWithSessionsOfOurOwn(t *testing.T) {
+	n, p := newNode(t, nil)
+	speaks := make(chan struct{})
+	p.router.Handle("GET /v1/devices", func(w http.ResponseWriter, _ *http.Request) {
+		<-speaks
+		_ = json.NewEncoder(w).Encode(contract.DevicesResponse{})
+	})
+	defer func() { // the question ends before its hub does: else it goes to the next test's
+		close(speaks)
+		<-n.askDevices()
+	}()
+	least := time.Hour
+	for range 3 { // a busy machine can be slow once
+		began := time.Now()
+		if got := n.DeviceName("dev_new"); got != "" {
+			t.Fatalf("a computer that nobody told of has the name %q", got)
+		}
+		least = min(least, time.Since(began))
+	}
+	if least >= contract.HookFastPathMs*time.Millisecond {
+		t.Fatalf("a hub that says nothing holds a hook up for %s", least)
+	}
+}
+
 func TestUnwiredComponentsFail(t *testing.T) {
 	_, err := New(Config{RouterURL: "http://127.0.0.1:1", Token: func(context.Context) (string, error) { return testToken, nil }})
 	if !contract.IsCode(err, contract.CodeInvalidState) {

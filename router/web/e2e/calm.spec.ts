@@ -2,6 +2,8 @@ import { aLongFolder, anUprightPhoto, aServerStopsInPlace, aToastOverASheet, the
 import { test } from "./fixtures.ts";
 import { PHONE } from "./look.ts";
 
+test.use({ ourSessions: true });
+
 // What comes first and what keeps its place, in both phone browsers.
 
 test.describe(() => {

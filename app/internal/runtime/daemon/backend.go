@@ -1,22 +1,38 @@
 package daemon
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
+	"os"
+	"path/filepath"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
 	"github.com/hazemdawahi/lunafold/app/internal/contract"
+	"github.com/hazemdawahi/lunafold/app/internal/envfile"
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/control"
 )
 
 // backend serves the control socket (config.md §3).
-type backend struct{ d *Daemon }
+type backend struct {
+	d       *Daemon
+	listing sync.Mutex // from the flush of a project to its list: another flush begins the Syncer's list anew
+
+	mu      sync.Mutex
+	answers int            // how many flushes of a project were answered
+	told    map[string]int // the conflict copies that such an answer named, with the number of the first one that did
+}
 
 var _ control.Backend = (*backend)(nil)
 
-func (b *backend) Status(context.Context) contract.DaemonStatus { return b.d.Node.Status() }
+func (b *backend) Status(context.Context) contract.DaemonStatus {
+	st := b.d.Node.Status()
+	st.Staying = b.d.found.staying()
+	return st
+}
 
 func (b *backend) WatchStatus(fn func()) (cancel func()) { return b.d.watch.add(fn) }
 
@@ -84,21 +100,217 @@ func (b *backend) targets(id *string) ([]string, error) {
 	return []string{*id}, nil
 }
 
-// Flush uploads everything pending now and returns the committed seqs (POST /v1/sync/flush).
-func (b *backend) Flush(ctx context.Context, ns *string) (map[string]int64, error) {
-	ids, err := b.targets(ns)
+// Flush uploads everything pending now and returns the committed seqs (POST /v1/sync/flush). With a folder only its project has to
+// go up whole, and the answer says what stays behind.
+func (b *backend) Flush(ctx context.Context, r contract.FlushRequest) (contract.FlushResponse, error) {
+	ids, err := b.targets(r.Namespace)
 	if err != nil {
-		return nil, err
+		return contract.FlushResponse{}, err
 	}
-	out := map[string]int64{}
+	out := contract.FlushResponse{Heads: map[string]int64{}, Applied: map[string]int64{}}
+	if r.Folder != nil {
+		err = b.flushProject(ctx, *r.Namespace, *r.Folder, r.Data, &out)
+		return out, err
+	}
 	for _, id := range ids {
-		seq, err := b.d.Node.Syncer.Flush(ctx, id)
-		if err != nil {
-			return nil, err
+		if err := b.flush(ctx, id, &out); err != nil {
+			return contract.FlushResponse{}, err
 		}
-		out[id] = seq
 	}
 	return out, nil
+}
+
+// flush sends what is here of a space and notes in out how far that is.
+func (b *backend) flush(ctx context.Context, id string, out *contract.FlushResponse) error {
+	seq, err := b.d.Node.Syncer.Flush(ctx, id)
+	if err == nil {
+		out.Heads[id], out.Applied[id] = seq, max(seq, b.d.Node.Syncer.AppliedSeq(id))
+	}
+	return err
+}
+
+// flushProject sends the project of a folder and says in out what of it the router does not have as it is here (config.md §3).
+func (b *backend) flushProject(ctx context.Context, ns, folder string, data bool, out *contract.FlushResponse) error {
+	b.mu.Lock()
+	before := b.answers
+	b.mu.Unlock()
+	space, err := b.open(ns)
+	if err != nil {
+		return err
+	}
+	defer space.Close()
+	root, err := envfile.ProjectRoot(space, folder)
+	if err != nil {
+		return contract.NewError(contract.CodeBadRequest, "no such folder here")
+	}
+	// A folder that waits as a whole can stand above the project, and ends in "/".
+	in := func(p string) bool {
+		return root == "" || p == root || strings.HasPrefix(p, root+"/") || strings.HasSuffix(p, "/") && strings.HasPrefix(root+"/", p)
+	}
+	files, err := b.behind(contract.WithFlushFolder(ctx, root), ns, space, in, out)
+	if err != nil {
+		return err
+	}
+	if fresh := b.d.freshData(); data && fresh != nil {
+		big, err := fresh.Said(ctx, ns, root)
+		if contract.IsCode(err, contract.CodeUnavailable) {
+			return err // it says why
+		} else if err != nil {
+			return contract.Errorf(contract.CodeUnavailable, "the big files could not be looked at: %v", err)
+		}
+		// The Syncer lists a big file too until the router has heard of it. A list that another flush has begun anew says nothing.
+		unsent, whole := b.unsent(ns)
+		files = slices.DeleteFunc(files, func(f contract.FlushFile) bool {
+			_, still := unsent[f.Path]
+			return whole && !still || slices.ContainsFunc(big, func(b contract.FreshFile) bool { return b.Path == f.Path })
+		})
+		for _, f := range big {
+			at := f.ChangedAt
+			if f.Left {
+				at = 0
+			}
+			files = append(files, contract.FlushFile{Path: f.Path, Data: true, ChangedAt: &at, Input: f.Input})
+		}
+		out.Data = true
+	}
+	if len(files) > 0 {
+		out.Pending = &contract.FlushPending{Count: int64(len(files)), Files: files[:min(len(files), contract.FlushPendingMax)]}
+	}
+	out.Conflicts = b.conflicts(ns, before, space, in) // the last, since what an answer named is not named again
+	return nil
+}
+
+func (b *backend) open(ns string) (*os.Root, error) {
+	spaces := b.d.spaces()
+	at := slices.IndexFunc(spaces, func(s contract.LocalSpace) bool { return s.SpaceID == ns })
+	if at < 0 {
+		return nil, contract.NewError(contract.CodeNotFound, "no such space on this laptop")
+	}
+	space, err := os.OpenRoot(spaces[at].Path)
+	if err != nil {
+		return nil, contract.Errorf(contract.CodeUnavailable, "the folder cannot be read: %v", err)
+	}
+	return space, nil
+}
+
+// behind sends what is here and lists the ordinary files of a project that the router does not have as they are on this disk: those
+// that only wait for a long way are the last ones. What was saved meanwhile, and what another flush cut short, gets a second look.
+func (b *backend) behind(ctx context.Context, ns string, space *os.Root, in func(string) bool, out *contract.FlushResponse) ([]contract.FlushFile, error) {
+	b.listing.Lock()
+	defer b.listing.Unlock()
+	for last := false; ; last = true {
+		if err := b.flush(ctx, ns, out); err != nil {
+			return nil, err
+		}
+		unsent, whole := b.unsent(ns)
+		var files, large []contract.FlushFile
+		changed, open := map[string]int64{}, false
+		for p, held := range unsent {
+			if !in(p) {
+				continue
+			}
+			st, err := space.Lstat(filepath.FromSlash(strings.TrimSuffix(p, "/")))
+			if err == nil {
+				changed[p] = st.ModTime().UnixMilli()
+			}
+			if err == nil && !held && st.Mode().IsRegular() && st.Size() >= contract.DataMinBytes {
+				n := st.Size()
+				large = append(large, contract.FlushFile{Path: p, Size: &n})
+				continue
+			}
+			open = open || !held
+			files = append(files, contract.FlushFile{Path: p})
+		}
+		if whole && (last || !open) {
+			newest := func(a, b contract.FlushFile) int {
+				return cmp.Or(cmp.Compare(changed[b.Path], changed[a.Path]), cmp.Compare(a.Path, b.Path))
+			}
+			slices.SortFunc(files, newest)
+			slices.SortFunc(large, newest)
+			return append(files, large...), nil
+		}
+		if last {
+			return nil, contract.NewError(contract.CodeUnavailable, "the folder changed while it was looked through").WithDetails(map[string]any{"reason": "changed"})
+		}
+	}
+}
+
+// unsent are the ordinary files that the router does not have as they are here, true for one that does not go up by itself. whole
+// is false when nobody has seen all of them.
+func (b *backend) unsent(ns string) (held map[string]bool, whole bool) {
+	files, whole := b.d.Node.Syncer.Unsent(ns)
+	held = map[string]bool{}
+	for _, p := range b.d.Node.Syncer.PendingPaths(ns) {
+		held[p] = false
+	}
+	for _, f := range files {
+		held[f.Path] = f.Held
+	}
+	return held, whole
+}
+
+// conflicts are the files of a project whose version from here has lost its name to another machine's. An answer names each one
+// once, so that the next start goes on. before: the answers there were when this flush began, since two that wait together both
+// have to hear it.
+func (b *backend) conflicts(ns string, before int, space *os.Root, in func(string) bool) (out []contract.FlushConflict) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.answers++
+	s, ok := b.d.Node.Syncer.(contract.SyncerConflicts)
+	if !ok {
+		return nil
+	}
+	for _, c := range s.Conflicts(ns) {
+		n, told := b.told[ns+"/"+c.Copy]
+		if told && n <= before || !in(c.Path) {
+			continue
+		}
+		if _, err := space.Lstat(filepath.FromSlash(c.Copy)); err != nil {
+			continue // put right already
+		}
+		if !told {
+			if b.told == nil {
+				b.told = map[string]int{}
+			}
+			b.told[ns+"/"+c.Copy] = b.answers
+		}
+		if len(out) < contract.FlushPendingMax {
+			out = append(out, c)
+		}
+	}
+	return out
+}
+
+// Applied is what has arrived here of the project of a folder (GET /v1/sync/applied).
+func (b *backend) Applied(_ context.Context, ns, folder string) (contract.AppliedResponse, error) {
+	space, err := b.open(ns)
+	if contract.IsCode(err, contract.CodeNotFound) {
+		return contract.AppliedResponse{}, err
+	}
+	if err == nil {
+		if root, err := envfile.ProjectRoot(space, folder); err == nil { // else the folder is not here
+			folder = root
+		}
+		space.Close()
+	}
+	at := contract.AppliedResponse{}
+	if in, ok := b.d.Node.Syncer.(contract.SyncerIn); ok {
+		at.Seq, at.Holds = in.AppliedIn(ns, folder)
+	} else {
+		at.Seq = b.d.Node.Syncer.AppliedSeq(ns)
+	}
+	if s, ok := b.d.Node.Syncer.(contract.SyncerRefused); ok {
+		if p, rule := s.RefusedIn(ns, folder); p != "" {
+			at.Refused = &contract.RefusedFile{Path: p, Rule: rule}
+		}
+	}
+	return at, nil
+}
+
+// freshData is what says which big files the router does not know yet; nil where every file is an ordinary one.
+func (d *Daemon) freshData() contract.FreshData {
+	fresh, _ := d.data.(contract.FreshData)
+	return fresh
 }
 
 func (b *backend) Pause(_ context.Context, id *string, until time.Time) error {

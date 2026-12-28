@@ -354,6 +354,9 @@ func (e *engine) keepCommit(p, id, device string, at time.Time, n int) error {
 			co.DeviceName = device
 			e.meta.ConflictOf[kept] = co
 			e.warnBranch(kept, p, device)
+			if device == e.deviceName() && (strings.HasPrefix(inner, "refs/heads/") || isHead(inner)) {
+				e.noteAside(p, kept)
+			}
 			return nil
 		}
 		if !errors.Is(err, errLocalChanged) {

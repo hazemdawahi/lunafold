@@ -1,5 +1,4 @@
 // Package stay is the outer process of a server's runner: it keeps the container while a job runs (DECISIONS.md D-850).
-// Not switched on: nothing calls it yet.
 package stay
 
 import (

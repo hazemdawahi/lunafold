@@ -214,7 +214,9 @@ type DataTransferOrder struct {
 	// Background: nobody waits for it.
 	Background bool `json:"background"`
 	// Asked: the owner asked for it, so it goes on where the laptop's network costs money.
-	Asked    bool          `json:"asked,omitempty"`
+	Asked bool `json:"asked,omitempty"`
+	// Relay: between two computers, through the router's tunnel (data-moves.md §5.8).
+	Relay    bool          `json:"relay,omitempty"`
 	Together *DataTogether `json:"together,omitzero"`
 }
 
@@ -288,6 +290,8 @@ const (
 	DataWhyPaced      DataWhy = "paced"
 	DataWhyMonthLimit DataWhy = "month_limit"
 	DataWhyPaused     DataWhy = "paused"
+	// DataWhyDay: the router's free day has no messages left to pass bytes on.
+	DataWhyDay DataWhy = "day"
 )
 
 // DataComingState is moving or waits.
@@ -403,6 +407,7 @@ type DataStoryStep struct {
 	Same   bool             `json:"same,omitempty"`
 	Index  string           `json:"index,omitempty"`
 	Back   string           `json:"back,omitempty"`
+	Is     EntryKind        `json:"is,omitempty"` // of Index and Back; "": a file
 	Answer *DataStoryAnswer `json:"answer,omitzero"`
 	// Records are those that the step changed, by path.
 	Records map[string]DataStoryRecord `json:"records"`
@@ -430,4 +435,39 @@ type DataStoryRecord struct {
 	ConflictOf string           `json:"conflictOf,omitempty"`
 	Entry      *int64           `json:"entry,omitempty"`
 	Held       map[string]int64 `json:"held"`
+}
+
+// DataMissing is GET /v1/data/missing (data-moves.md §8.1): what a device still needs, or what of a job's results is not here
+// yet. Folder, From, Why and AgainAt are those of the one that waits longest.
+type DataMissing struct {
+	Files  int64  `json:"files"`
+	Bytes  int64  `json:"bytes"`
+	Folder string `json:"folder,omitempty"` // an input or results folder, or the file itself
+	From   string `json:"from,omitempty"`   // the device that it comes from
+	// Why it does not move, "" while it moves or waits for its turn. AgainAt is when it goes on, with DataWhyDay and DataWhyPaced.
+	Why     DataWhy `json:"why,omitempty"`
+	AgainAt *int64  `json:"againAt,omitempty"`
+	// AtLeastDays is how many days a free router needs to pass Bytes on, when that is two or more.
+	AtLeastDays *int64 `json:"atLeastDays,omitempty"`
+	// Stays is what the device made in an input folder: it is not counted, and nobody brings it.
+	Stays *DataMissingStays `json:"stays,omitempty"`
+	// Elsewhere is what only devices without a path to this one have. It is not counted: a start does not wait for it.
+	Elsewhere *DataMissingElsewhere `json:"elsewhere,omitempty"`
+	// Seq is the last commit of the space at the answer. A file that is no big one any more came with a commit up to it.
+	Seq *int64 `json:"seq,omitempty"`
+}
+
+// DataMissingStays is the largest input folder of DataMissing.Stays, and all of those bytes.
+type DataMissingStays struct {
+	Folder string `json:"folder"`
+	Bytes  int64  `json:"bytes"`
+}
+
+// DataMissingElsewhere is all of DataMissing.Elsewhere: its largest folder, or the file itself, and the device that has that,
+// "" when none has it any more.
+type DataMissingElsewhere struct {
+	Files  int64  `json:"files"`
+	Bytes  int64  `json:"bytes"`
+	Folder string `json:"folder"`
+	From   string `json:"from,omitempty"`
 }

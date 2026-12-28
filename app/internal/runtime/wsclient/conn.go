@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"math"
 	"net/http"
 	"sync"
 	"sync/atomic"
@@ -63,11 +64,36 @@ type conn struct {
 	qready chan struct{}
 
 	retryAfter atomic.Int64
+	// quickest is the smallest difference between this computer's clock and a frame's ts: what the clocks differ by, and the
+	// quickest way of a frame. Only the reading goroutine writes it.
+	quickest atomic.Int64
 }
 
 type inbound struct {
 	id  string
+	ts  int64
 	msg contract.Message
+}
+
+// came notes when a frame of the router arrived that was sent at ts by its clock.
+func (cn *conn) came(ts int64) {
+	if late := cn.now().UnixMilli() - ts; ts > 0 && late < cn.quickest.Load() {
+		cn.quickest.Store(late)
+	}
+}
+
+type onWay struct{}
+
+// OnWay is how long the message of a handler was on its way and waited here, more than the quickest frame of its
+// connection: the clocks of two computers can differ. It is 0 with another ctx.
+func OnWay(ctx context.Context) time.Duration {
+	d, _ := ctx.Value(onWay{}).(time.Duration)
+	return d
+}
+
+// WithOnWay is the ctx of a handler whose message took d (tests).
+func WithOnWay(ctx context.Context, d time.Duration) context.Context {
+	return context.WithValue(ctx, onWay{}, d)
 }
 
 func (c *Client) connectOnce(ctx context.Context) result {
@@ -104,6 +130,7 @@ func (c *Client) connectOnce(ctx context.Context) result {
 	ws.SetReadLimit(contract.WsReceiveMaxBytes)
 	cctx, cancel := context.WithCancel(ctx)
 	cn := &conn{c: c, ws: ws, ctx: cctx, cancel: cancel, pending: map[string]chan reply{}, closed: make(chan struct{}), qready: make(chan struct{}, 1)}
+	cn.quickest.Store(math.MaxInt64)
 	cn.touch()
 	c.mu.Lock()
 	c.cur = cn
@@ -136,12 +163,15 @@ func (c *Client) upgradeFailure(resp *http.Response, err error) result {
 		return res
 	}
 	switch resp.StatusCode {
-	case http.StatusUnauthorized:
-		res.stop = StopUnauthorized
-	case http.StatusForbidden:
-		res.stop = StopForbidden
-	case http.StatusBadRequest, http.StatusUpgradeRequired:
-		res.stop = StopUnsupportedVersion
+	case http.StatusUnauthorized, http.StatusForbidden, http.StatusBadRequest, http.StatusUpgradeRequired:
+		switch e.Code { // the router's own word; any other page, such as a hotel's login, is a lost connection
+		case contract.CodeUnauthorized:
+			res.stop = StopUnauthorized
+		case contract.CodeForbidden, contract.CodeOriginMismatch:
+			res.stop = StopForbidden
+		case contract.CodeUnsupportedVersion, contract.CodeUpgradeRequired:
+			res.stop = StopUnsupportedVersion
+		}
 	case http.StatusTooManyRequests:
 		res.code = contract.CloseRateLimited
 		res.retryAfter = ms(e.RetryAfterMs)
@@ -211,6 +241,7 @@ func (cn *conn) serve(hello *contract.DeviceHelloMsg) result {
 			helloTimer.Stop()
 			res.welcomed = true
 			welcomedAt = cn.now()
+			cn.came(w.TS)
 			cn.onWelcome(w)
 			continue
 		}
@@ -322,8 +353,10 @@ func (cn *conn) handleFrame(frame []byte) {
 	}
 	var head struct {
 		ID string `json:"id"`
+		TS int64  `json:"ts"`
 	}
 	_ = json.Unmarshal(frame, &head)
+	cn.came(head.TS)
 	msg, err := contract.DecodeMessage(contract.DeviceChannel, frame)
 	if err != nil {
 		cn.c.cfg.Logger.Warn("invalid router frame", "code", string(contract.CodeOf(err)))
@@ -356,7 +389,7 @@ func (cn *conn) handleFrame(frame []byte) {
 			}
 			return
 		}
-		cn.enqueue(inbound{id: head.ID, msg: msg})
+		cn.enqueue(inbound{id: head.ID, ts: head.TS, msg: msg})
 	}
 }
 
@@ -401,7 +434,11 @@ func (cn *conn) dispatch() {
 		cn.c.mu.Lock()
 		h := cn.c.handlers[in.msg.MsgType()]
 		cn.c.mu.Unlock()
-		res, err := h(cn.ctx, in.msg)
+		ctx := cn.ctx
+		if in.ts > 0 {
+			ctx = WithOnWay(ctx, ms(cn.now().UnixMilli()-in.ts-cn.quickest.Load()))
+		}
+		res, err := h(ctx, in.msg)
 		if in.id == "" {
 			continue
 		}

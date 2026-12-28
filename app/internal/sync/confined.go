@@ -27,13 +27,19 @@ type ConfinedDir struct{ l *localFS }
 // only through trusted symlinks, as for space roots. owner (nil: the process's) owns every file,
 // symlink and directory created there, dir and its missing parents included.
 func OpenConfinedDir(dir string, strict bool, owner *contract.FileOwner) (*ConfinedDir, error) {
-	l, err := openRoot(dir, strict)
-	if err != nil && isNotExist(err) {
-		if merr := makeConfinedDir(dir, strict, owner); merr != nil {
-			return nil, merr
-		}
-		l, err = openRoot(dir, strict)
+	d, err := FindConfinedDir(dir, strict, owner)
+	if err == nil || !isNotExist(err) {
+		return d, err
 	}
+	if err := makeConfinedDir(dir, strict, owner); err != nil {
+		return nil, err
+	}
+	return FindConfinedDir(dir, strict, owner)
+}
+
+// FindConfinedDir is OpenConfinedDir for a look: a missing dir is fs.ErrNotExist and stays missing.
+func FindConfinedDir(dir string, strict bool, owner *contract.FileOwner) (*ConfinedDir, error) {
+	l, err := openRoot(dir, strict)
 	if err != nil {
 		return nil, err
 	}

@@ -68,7 +68,8 @@ func TestAServerWaitsForTheYesAndIsHealthy(t *testing.T) {
 	}
 }
 
-// A refused server stays up and asks nothing more, also after a restart. It is not healthy, although the run before it was.
+// A refused server asks nothing more, also after a restart, and tells the outer process, which keeps it up (machine.md §1.5).
+// It is not healthy, although the run before it was.
 func TestARefusedServerStaysUpAndSilent(t *testing.T) {
 	g := newRig(t, func(e *Env) { e.MachineToken, e.EnrollCode = "", joinCode })
 	health := filepath.Join(g.data, "state", "health.json")
@@ -79,19 +80,23 @@ func TestARefusedServerStaysUpAndSilent(t *testing.T) {
 		hubJSON(w, 401, contract.ErrorResponse{Error: contract.NewError(contract.CodeCodeInvalid, "no").Body()})
 	})
 	for range 2 {
-		cancel, done := g.run(t)
-		eventually(t, "refused", whoIs(filepath.Join(g.data, "state"), WhoRefused))
+		_, done := g.run(t)
+		select {
+		case err := <-done:
+			if !errors.Is(err, ErrGone) {
+				t.Fatalf("it ended with %v", err)
+			}
+		case <-time.After(20 * time.Second):
+			t.Fatal("it does not say that it was refused")
+		}
+		if who, err := ReadWho(filepath.Join(g.data, "state")); err != nil || who.State != WhoRefused {
+			t.Fatalf("%+v %v", who, err)
+		}
 		if err := CheckHealth(health, time.Now()); err == nil || g.health(t).AgentHome != "/home/was" {
 			t.Fatalf("%v, %+v", err, g.health(t))
 		}
-		select {
-		case err := <-done:
-			t.Fatalf("it ended: %v", err)
-		case <-time.After(300 * time.Millisecond):
-		}
-		cancel()
-		if err := <-done; err != nil || asked.Load() != 1 || len(g.router.Hellos()) != 0 {
-			t.Fatalf("%v after %d requests", err, asked.Load())
+		if asked.Load() != 1 || len(g.router.Hellos()) != 0 {
+			t.Fatalf("%d requests, %d hellos", asked.Load(), len(g.router.Hellos()))
 		}
 	}
 }

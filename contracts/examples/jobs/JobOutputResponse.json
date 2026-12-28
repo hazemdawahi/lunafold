@@ -1,0 +1,22 @@
+{
+  "job": {
+    "jobId": "job_01m9zkryy0ys2p98t5whwhykhk",
+    "spaceId": "spc_01m4ct3ve8hmpcbsmmqz5y9jyz",
+    "cwd": "search-model",
+    "startedAt": 1797431000000,
+    "endedAt": null,
+    "name": "python train.py",
+    "done": 12,
+    "total": 40,
+    "from": {
+      "deviceId": "dev_01m2h6rpe8nq3q1hhw4qwhkr9d",
+      "agent": "claude-code"
+    },
+    "deviceId": "dev_01m3f0e8y8fyaaajtar921sh8d",
+    "asOf": 1797431405000
+  },
+  "from": 0,
+  "to": 58,
+  "size": 58,
+  "text": "epoch 11/40 loss 0.412\nepoch 12/40 loss 0.398 key [redacted]\n"
+}

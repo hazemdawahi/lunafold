@@ -1,0 +1,167 @@
+{
+  "deploymentId": "dep_01m1kd33y8hkhye7qrcdejqwks",
+  "routerVersion": "0.1.0",
+  "protocol": 1,
+  "serverTime": 1797431405000,
+  "mode": "laptop",
+  "settings": {
+    "mode": "laptop",
+    "pathMode": "mirror",
+    "sessionRecentDays": 14,
+    "massDeleteMinFiles": 50,
+    "massDeletePercent": 30,
+    "historyRetentionDays": 30,
+    "webdavLockTimeoutDefaultS": 600,
+    "storageBudgetBytes": 107374182400,
+    "awaitingInputMaxS": 3600,
+    "turnMaxDurationS": 14400,
+    "machineDailyRunMaxS": 43200,
+    "apiSpendDailyMaxUsd": 25,
+    "machineSize": "small",
+    "machineRegion": null
+  },
+  "caps": {
+    "plan": "free",
+    "webdavPutMaxBytes": 8388608,
+    "downloadMaxChunkReads": 900,
+    "zipMaxChunkReads": 900,
+    "blobBatchMaxCount": 256,
+    "blobMissingQueryMax": 900,
+    "workerCpuMs": 10
+  },
+  "devices": [
+    {
+      "deviceId": "dev_01m2h6rpe8nq3q1hhw4qwhkr9d",
+      "kind": "laptop",
+      "name": "Studio MacBook",
+      "primary": true,
+      "createdAt": 1797000000000,
+      "lastSeenAt": 1797431405000,
+      "presence": "online",
+      "appVersion": "0.1.0",
+      "os": "darwin",
+      "arch": "arm64",
+      "agents": [],
+      "claudeCodeVersion": "2.1.340",
+      "revokedAt": null
+    }
+  ],
+  "machine": {
+    "provider": "fly",
+    "state": "stopped",
+    "size": null,
+    "region": "iad",
+    "deviceId": "dev_01m3f0e8y8fyaaajtar921sh8d",
+    "image": "ghcr.io/hazemdawahi/lunafold-machine:0.1.0",
+    "claudeCodeVersion": "2.1.340",
+    "startedAt": null,
+    "lastError": null,
+    "retry": null,
+    "alwaysOn": false
+  },
+  "spaces": [
+    {
+      "spaceId": "spc_01m4ct3ve8hmpcbsmmqz5y9jyz",
+      "name": "Projects",
+      "davName": "Projects",
+      "caseInsensitive": true,
+      "createdAt": 1797000000000,
+      "headSeq": 43,
+      "trackedFiles": 1200,
+      "totalBytes": 734003200
+    }
+  ],
+  "sync": {
+    "namespaces": [
+      {
+        "namespace": "spc_01m4ct3ve8hmpcbsmmqz5y9jyz",
+        "headSeq": 43,
+        "trackedFiles": 1200,
+        "totalBytes": 734003200
+      },
+      {
+        "namespace": "agt_claude",
+        "headSeq": 118,
+        "trackedFiles": 340,
+        "totalBytes": 52428800
+      }
+    ]
+  },
+  "guards": [],
+  "sessions": {
+    "total": 12,
+    "running": 1,
+    "awaitingPermission": 0,
+    "paused": 1,
+    "error": 0
+  },
+  "warnings": [
+    {
+      "code": "free_plan_quota",
+      "message": "80% of today's Durable Object row writes are used",
+      "details": {
+        "quota": "doRowsWrittenPerDay",
+        "used": 80000
+      },
+      "deviceId": null
+    }
+  ],
+  "passkeys": {
+    "newest": {
+      "name": "iPhone",
+      "createdAt": 1797331465000
+    }
+  },
+  "ports": {
+    "machines": [
+      {
+        "deviceId": "dev_01m3f0e8y8fyaaajtar921sh8d",
+        "name": "cloud",
+        "online": false,
+        "ports": null
+      }
+    ],
+    "forwards": [],
+    "pausedUntil": null
+  },
+  "agentSessions": true,
+  "jobs": [
+    {
+      "jobId": "job_01m9zkryy0ys2p98t5whwhykhk",
+      "spaceId": "spc_01m4ct3ve8hmpcbsmmqz5y9jyz",
+      "cwd": "search-model",
+      "startedAt": 1797431000000,
+      "endedAt": null,
+      "name": "python train.py",
+      "done": 12,
+      "total": 40,
+      "from": {
+        "deviceId": "dev_01m2h6rpe8nq3q1hhw4qwhkr9d",
+        "agent": "claude-code"
+      },
+      "deviceId": "dev_01m3f0e8y8fyaaajtar921sh8d",
+      "asOf": 1797431405000
+    },
+    {
+      "jobId": "job_01m9z998r0ffa39t9h8rma8j9r",
+      "spaceId": "spc_01m4ct3ve8hmpcbsmmqz5y9jyz",
+      "cwd": "search-model",
+      "startedAt": 1797420000000,
+      "endedAt": 1797431340000,
+      "failed": true,
+      "name": "pytest",
+      "done": 500,
+      "total": 500,
+      "tests": true,
+      "from": {
+        "deviceId": "dev_01m2h6rpe8nq3q1hhw4qwhkr9d",
+        "agent": "claude-code"
+      },
+      "endSeq": 4182,
+      "deviceId": "dev_01m3f0e8y8fyaaajtar921sh8d",
+      "asOf": 1797431405000,
+      "silent": true,
+      "endHeardAt": 1797431345000
+    }
+  ]
+}

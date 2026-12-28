@@ -543,7 +543,7 @@ with_card() {
     echo "$maker $mode" > "$home/gpu.mode"
     see
     if [ "$card" != "$maker" ] || [ -n "$broken" ]; then
-      tell setting_up waits_for_quiet '' "The GPU on $server works: $(cards). Sessions get it as soon as nothing runs there."
+      tell setting_up waits_for_quiet '' "The GPU on $server works: $(cards). Jobs get it as soon as nothing runs there."
     fi
     give "$mode"
     case $? in

@@ -51,6 +51,9 @@ function subscribe(onChange: () => void): () => void {
   };
 }
 
+/** The layout now, for what asks once, on a tap. */
+export const layoutNow = (): Layout => layoutFor(width());
+
 /**
  * The layout for the window's width. A change renders before the browser paints the new width (a synchronous store
  * read), so the classes for the new width never show around the parts of the old one.

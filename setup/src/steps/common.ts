@@ -34,6 +34,9 @@ export async function untilEnter(ctx: Ctx, { code, ...problem }: Trouble, stopFi
   }).finally(() => still.clear());
 }
 
+/** Behind the first sentence of a wait for a page. It is held together: so it stays where that one has no room (ui/wait.ts). */
+export const PAGE_CLOSED = "Page\u00a0closed?\u00a0Press\u00a0Enter";
+
 export const wranglerFor = (ctx: Ctx): Wrangler =>
   ctx.io.wrangler({
     apiToken: ctx.session.cloudflareApiToken ?? null,

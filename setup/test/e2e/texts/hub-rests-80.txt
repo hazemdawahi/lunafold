@@ -1,0 +1,10 @@
+
+  ☾ Lunafold 0.4.0
+
+  × Your hub rests: Cloudflare's limit for today is reached.
+    Fix: after 00:00 tomorrow, run the same command again.
+  What exists now: Lunafold's program and settings in ~/.lunafold,
+  this computer's key in the Keychain, hooks for Claude Code, the
+  program in the background, a line in ~/.zprofile, and in your
+  Cloudflare account the storage lunafold-07elsz and your hub. To
+  take it off this computer: `npx lunafold uninstall`

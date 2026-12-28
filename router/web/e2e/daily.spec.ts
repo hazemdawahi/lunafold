@@ -12,7 +12,7 @@ import { chat } from "./shell-cases.ts";
 // The ten things that an owner does every day, on a phone of 390 px, each from Home and with its taps counted: two at
 // most, and the unlock of the device is one of them. What else there is to know about each is in the tests of its place.
 
-test.use({ viewport: PHONE });
+test.use({ ourSessions: true, viewport: PHONE });
 
 interface Task {
   name: string;

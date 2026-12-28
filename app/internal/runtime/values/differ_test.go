@@ -153,6 +153,36 @@ func TestNamesOfTwoComputers(t *testing.T) {
 	names("KEY", "NEW")
 }
 
+// A name is as new in a file that it was merged into as where the owner added it. So a file from before that edit does not get
+// it from there either, however soon after the file the edit was.
+func TestAMergeIsAsNewAsTheEdit(t *testing.T) {
+	const first, edit = "KEY=s3cret-key\n", "KEY=s3cret-key\nNEW=s3cret-new\n"
+	for soon := range 4 {
+		after := time.Duration(soon)*10*time.Second + time.Second
+		t.Run(after.String(), func(t *testing.T) {
+			o := newHome(t)
+			a, b := o.add(t, "dev_pro", "MacBook-Pro"), o.add(t, "dev_mini", "Mac-mini")
+			a.settled(t, "shop/.env", first)
+			a.welcome(t)
+			b.welcome(t)
+			b.has(t, "it came", "shop/.env", first)
+			b.clock.Advance(after)
+			b.edit(t, "shop/.env", edit)
+			b.ticks(t, 4)
+			c := o.add(t, "dev_air", "MacBook-Air")
+			c.settled(t, "shop/.env", "KEY=s3cret-own\n")
+			b.welcome(t)
+			c.welcome(t)
+			c.has(t, "the edit goes into its own file", "shop/.env", "KEY=s3cret-own\n# From Mac-mini (Lunafold)\nNEW=s3cret-new\n")
+			rounds(t, 2, c, a, b)
+			a.has(t, "the file from before the edit", "shop/.env", first)
+			if on := onOf(o.file("shop", ".env"), "dev_pro"); on == nil || !slices.Equal(on.Lacks, []string{"NEW"}) {
+				t.Errorf("the hub knows %+v of the file that did not get it", on)
+			}
+		})
+	}
+}
+
 // A change stays where it was made. The hub knows then that the file here lacks a name, and a computer that comes later gets
 // all of them.
 func TestANameThatComesLater(t *testing.T) {
@@ -295,6 +325,51 @@ func TestTheLaterEditTakesNothingAway(t *testing.T) {
 	}
 }
 
+// A file that stays as it is lacks nothing. That is no word that the owner took a name out there.
+func TestAFileThatStaysTookNothingOut(t *testing.T) {
+	const older, later = "KEY=s3cret-key\nOLD=s3cret-old\n", "KEY=s3cret-new\n"
+	o := newHome(t)
+	a, b := o.add(t, "dev_pro", "MacBook-Pro"), o.add(t, "dev_mini", "Mac-mini")
+	a.edited(t, 72*time.Hour, older)
+	b.edited(t, 24*time.Hour, later)
+	if err := os.Link(filepath.Join(b.space, "shop/.env"), filepath.Join(b.space, "twin")); err != nil {
+		t.Fatal(err)
+	}
+	rounds(t, 2, a, b)
+	b.has(t, "a file with another hard link", "shop/.env", later)
+	young := o.add(t, "dev_air", "MacBook-Air")
+	a.welcome(t)
+	young.welcome(t)
+	young.has(t, "the first that came", "shop/.env", older)
+	young.clock.Advance(time.Minute)
+	for range 3 { // the first computer is off from here on
+		b.welcome(t)
+		young.welcome(t)
+		young.has(t, "the later edit", "shop/.env", later+"# From MacBook-Pro (Lunafold)\nOLD=s3cret-old\n")
+	}
+}
+
+// What the owner took out stays out when a computer that got the whole text since is the first to pass it on.
+func TestATextThatIsPassedOnIsNoEdit(t *testing.T) {
+	const with, without = "KEY=s3cret-key\nOUT=s3cret-out\n", "KEY=s3cret-key\n"
+	o := newHome(t)
+	a, b := o.add(t, "dev_pro", "MacBook-Pro"), o.add(t, "dev_mini", "Mac-mini")
+	b.write(t, "shop/page.ts", "x")
+	a.settled(t, "shop/.env", with)
+	rounds(t, 2, a, b)
+	b.has(t, "it came", "shop/.env", with)
+	a.edit(t, "shop/.env", without)
+	rounds(t, 2, a, b)
+	c, d := o.add(t, "dev_air", "MacBook-Air"), o.add(t, "dev_box", "Mac-box")
+	c.write(t, "shop/page.ts", "x")
+	rounds(t, 2, a, c, b)
+	d.write(t, "shop/page.ts", "x")
+	rounds(t, 3, c, a, b, d)
+	for _, young := range []*desk{c, d} {
+		young.has(t, young.DeviceID, "shop/.env", without)
+	}
+}
+
 // `lunafold values bring`: the daemon takes what waits at once, says which files it wrote, and keeps their values out of
 // chats. A file that the owner made just now is no error: it gets the rest with a later look.
 func TestBringAtOnce(t *testing.T) {
@@ -346,7 +421,7 @@ func TestNamesOfThreeComputers(t *testing.T) {
 	young := o.add(t, "dev_air", "MacBook-Air")
 	rounds(t, 3, young, a, b, c)
 	for _, d := range []*desk{a, b, c, young} {
-		text, _ := d.text(filepath.Join(d.space, "shop/.env"))
+		text, _ := d.text(filepath.Join(d.space, "shop/.env"), false)
 		if got, want := envfile.Listed(envfile.Parse(text).Names()), []string{"A", "B", "C", "KEY"}; !slices.Equal(got, want) {
 			t.Errorf("%s has %q, want %q", d.DeviceID, got, want)
 		}

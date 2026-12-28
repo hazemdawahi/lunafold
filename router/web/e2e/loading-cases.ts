@@ -1,5 +1,5 @@
 import type { Page } from "@playwright/test";
-import { expect, leaveApp, openSignedIn, shiftOf, signInButton, signOut, type MockClient } from "./fixtures.ts";
+import { expect, leaveApp, openSignedIn, shiftOf, signInButton, signOut, toPlace, type MockClient } from "./fixtures.ts";
 import { SCENE, SECOND_COMPUTER } from "./mock/home.ts";
 import { NS, S_DEMO } from "./mock/ids.ts";
 
@@ -11,8 +11,11 @@ const LAST = "lunafold.last";
 const lastLook = (page: Page) => page.evaluate((key) => localStorage.getItem(key), LAST);
 
 const main = (page: Page) => page.getByRole("main");
-const recent = (page: Page) => main(page).locator('[data-slot="home-recent"] [data-row-link]');
-const cards = (page: Page) => main(page).locator('[data-slot="home-needs"] [data-slot="need-card"]').filter({ visible: true });
+/** The rows of the first screen: Home's sessions, or without them the projects of the workspace. */
+const recent = (page: Page, mock: MockClient) => main(page).locator(mock.ourSessions ? '[data-slot="home-recent"] [data-row-link]' : '[data-slot="workspace-projects"] [data-row-link]');
+/** What asks him for something on the first screen. */
+const cards = (page: Page, mock: MockClient) =>
+  main(page).locator(mock.ourSessions ? '[data-slot="home-needs"] [data-slot="need-card"]' : '[data-part="needs"] [data-slot="guard-card"]').filter({ visible: true });
 /** The one count: on the tab of a phone, in the sidebar of a laptop. */
 const count = (page: Page) => page.locator('[data-slot="nav-count"]');
 const slowLine = (page: Page) => page.locator('[data-slot="slow-line"]');
@@ -47,8 +50,37 @@ export const PLACES: ReadonlyArray<{ name: string; at: string; ready: (page: Pag
   })),
 ];
 
+/** The same without sessions of our own: the first screen is another one, a project's page has no list of them, and no session opens. */
+const placesOf = (mock: MockClient): typeof PLACES =>
+  mock.ourSessions
+    ? PLACES
+    : [
+        { name: "the first screen", at: "#/", ready: seen('[data-slot="workspace-screen"] [data-part="needs"] [data-slot="guard-card"]') },
+        ...PLACES.filter(({ at }) => at !== "#/" && !at.startsWith("#/s/")).map((p) => (p.at.startsWith("#/p/") ? { ...p, ready: seen('[data-slot="files-screen"] [data-slot="file-row"]') } : p)),
+      ];
+
 /** The most that a screen may move while it loads: a fifth of the browsers' own mark for a good page. */
-const SHIFT_MAX = 0.02;
+export const SHIFT_MAX = 0.02;
+
+/** How far the page moves while it opens with every answer of the hub 600 ms late, with this copy of the last look or none. */
+export async function openedLate(page: Page, mock: MockClient, at: string, ready: (page: Page) => Promise<void>, copy: string): Promise<{ sum: number; what: string[] } | null> {
+  return shiftOf(page, async () => {
+    await leaveApp(page);
+    await page.evaluate(([key, text]) => (text ? localStorage.setItem(key!, text) : localStorage.removeItem(key!)), [LAST, copy]);
+    await mock.delay(600);
+    await page.goto(`/${at}`);
+    await ready(page);
+    // What comes after the screen itself: the words of a request, a file's body, the sidebar's lists.
+    await page.waitForTimeout(1500);
+    await mock.delay(0);
+  });
+}
+
+/** The copy of the last look that the page has written now. */
+export async function copyOf(page: Page): Promise<string> {
+  await expect.poll(() => lastLook(page)).toBeTruthy();
+  return (await lastLook(page))!;
+}
 
 /**
  * Nothing jumps when it arrives: with every answer of the hub 600 ms late, what stands in for a screen has its shape.
@@ -59,22 +91,10 @@ export async function nothingJumps(page: Page, mock: MockClient): Promise<void> 
   await openSignedIn(page, mock);
   let copy = "";
   const jumped: Record<string, string[]> = {};
-  for (const { name, at, ready } of PLACES) {
+  for (const { name, at, ready } of placesOf(mock)) {
     for (const start of ["first time", "again"] as const) {
-      const shift = await shiftOf(page, async () => {
-        await leaveApp(page);
-        await page.evaluate(([key, text]) => (text ? localStorage.setItem(key!, text) : localStorage.removeItem(key!)), [LAST, start === "again" ? copy : ""]);
-        await mock.delay(600);
-        await page.goto(`/${at}`);
-        await ready(page);
-        // What comes after the screen itself: the words of a request, a file's body, the sidebar's lists.
-        await page.waitForTimeout(1500);
-        await mock.delay(0);
-      });
-      if (start === "first time") {
-        await expect.poll(() => lastLook(page)).toBeTruthy();
-        copy = (await lastLook(page))!;
-      }
+      const shift = await openedLate(page, mock, at, ready, start === "again" ? copy : "");
+      if (start === "first time") copy = await copyOf(page);
       if (shift && shift.sum >= SHIFT_MAX) jumped[`${name}, ${start}: ${shift.sum.toFixed(3)}`] = shift.what;
     }
   }
@@ -96,9 +116,10 @@ async function holdTheHub(page: Page, mock: MockClient): Promise<{ release: () =
 /** The app opens with what it showed last time before the hub has said a word, and takes the answer in its place. */
 export async function opensWithTheLastLook(page: Page, mock: MockClient): Promise<void> {
   await mock.home("busy");
+  if (!mock.ourSessions) return theWorkspaceOpensWithTheLastLook(page, mock);
   await openSignedIn(page, mock);
-  await expect(cards(page).first()).toBeVisible();
-  const before = await recent(page).allTextContents();
+  await expect(cards(page, mock).first()).toBeVisible();
+  const before = await recent(page, mock).allTextContents();
   expect(before).toContain("Explain the checkout");
   // Seven wait for him, and a file that two machines changed, which the page asks for once it is idle.
   await expect(count(page)).toHaveText("8");
@@ -117,31 +138,63 @@ export async function opensWithTheLastLook(page: Page, mock: MockClient): Promis
     }).observe(document, { childList: true, subtree: true, characterData: true });
   });
   await page.goto("/");
-  await expect(recent(page)).toHaveText(before);
+  await expect(recent(page, mock)).toHaveText(before);
   await expect(count(page)).toHaveText("8");
   // What needs the owner is not in the copy: only as many cards as there were, with no word and no button in them.
   await expect(main(page).locator('[data-slot="home-needs"] [data-slot="skeleton-region"]')).toBeVisible();
-  await expect(cards(page)).toHaveCount(0);
+  await expect(cards(page, mock)).toHaveCount(0);
   // A row opens, with its title at once.
-  await recent(page).filter({ hasText: "Explain the checkout" }).click();
+  await recent(page, mock).filter({ hasText: "Explain the checkout" }).click();
   await expect(page.locator('main [data-slot="screen-header"] h1')).toHaveText("Explain the checkout");
   await page.goBack();
-  await expect(recent(page)).toHaveText(before);
+  await expect(recent(page, mock)).toHaveText(before);
 
   const copies = page.waitForResponse((r) => new URL(r.url()).pathname === `/v1/ns/${NS}/conflicts`);
   hub.release();
-  await expect(cards(page).first()).toBeVisible();
-  await expect(recent(page).filter({ hasText: "Explain the new checkout" })).toBeVisible();
+  await expect(cards(page, mock).first()).toBeVisible();
+  await expect(recent(page, mock).filter({ hasText: "Explain the new checkout" })).toBeVisible();
   await copies;
   await expect(count(page)).toHaveText("8");
   expect(await page.evaluate(() => (window as unknown as { __counts: string[] }).__counts)).toEqual(["8"]);
+}
+
+/** The same without sessions of our own: the projects and the machines are there, and what asks him comes with the answer. */
+async function theWorkspaceOpensWithTheLastLook(page: Page, mock: MockClient): Promise<void> {
+  const machines = page.getByRole("region", { name: "Machines", exact: true });
+  await openSignedIn(page, mock);
+  await expect(cards(page, mock).first()).toBeVisible();
+  const before = await recent(page, mock).allTextContents();
+  expect(before).toContain("shop");
+  await expect(machines).toContainText("Studio MacBook");
+  await expect.poll(async () => (JSON.parse((await lastLook(page)) ?? "{}") as { above?: { asks: number } | null }).above?.asks ?? 0).toBeGreaterThan(0);
+
+  await leaveApp(page);
+  await mock.patchDevice("laptop", { name: "Renamed MacBook" });
+  const hub = await holdTheHub(page, mock);
+  await page.goto("/");
+  await expect(recent(page, mock)).toHaveText(before);
+  await expect(machines).toContainText("Studio MacBook");
+  // What asks him is not in the copy: only how much room it had, with no word and no button in it. Nor is a word about the files.
+  await expect(main(page).locator('[data-slot="asks-room"] [data-slot="skeleton-region"]')).toBeVisible();
+  await expect(cards(page, mock)).toHaveCount(0);
+  await expect(page.locator('[data-slot="workspace-state"]')).toHaveText("");
+  // A row opens, with its title at once.
+  await recent(page, mock).filter({ hasText: "shop" }).first().click();
+  await expect(page.locator('main [data-slot="screen-header"] h1')).toHaveText("shop");
+  await page.goBack();
+  await expect(recent(page, mock)).toHaveText(before);
+
+  hub.release();
+  await expect(cards(page, mock).first()).toBeVisible();
+  await expect(machines).toContainText("Renamed MacBook");
+  await expect(recent(page, mock)).toHaveText(before);
 }
 
 /** The copy ends with the web session: here, in the browser's other tabs, and when another device has ended it. */
 export async function theLastLookEnds(page: Page, mock: MockClient): Promise<void> {
   await mock.home("busy");
   await openSignedIn(page, mock);
-  await expect(recent(page).first()).toBeVisible();
+  await expect(recent(page, mock).first()).toBeVisible();
   await expect.poll(() => lastLook(page)).toBeTruthy();
   const other = await page.context().newPage();
   await other.goto("/#/machines");
@@ -156,7 +209,7 @@ export async function theLastLookEnds(page: Page, mock: MockClient): Promise<voi
   // The next start has nothing to show.
   await page.reload();
   await expect(signInButton(page)).toBeVisible();
-  await expect(page.getByText("Explain the checkout")).toHaveCount(0);
+  await expect(page.getByText(mock.ourSessions ? "Explain the checkout" : "Studio MacBook")).toHaveCount(0);
 
   // While the hub cannot be reached a sign-out holds all the same: here and in the other tab, which writes no copy when it
   // is left. The page says that the hub is told later, and tells it as soon as it answers.
@@ -185,13 +238,13 @@ export async function theLastLookEnds(page: Page, mock: MockClient): Promise<voi
 
   // Signed out from another device while this browser was closed: the copy shows until the hub says so, then it is gone.
   await openSignedIn(page, mock);
-  await expect(recent(page).first()).toBeVisible();
+  await expect(recent(page, mock).first()).toBeVisible();
   await expect.poll(() => lastLook(page)).toBeTruthy();
   await leaveApp(page);
   await mock.reset();
   await page.goto("/");
   await expect(signInButton(page)).toBeVisible();
-  await expect(page.getByText("Explain the checkout")).toHaveCount(0);
+  await expect(page.getByText(mock.ourSessions ? "Explain the checkout" : "Studio MacBook")).toHaveCount(0);
   expect(await lastLook(page)).toBeNull();
 }
 
@@ -208,23 +261,26 @@ export async function theLastLookHoldsNoWords(page: Page, mock: MockClient): Pro
   await mock.patchSession(SCENE.upgrade, { errorMessage: `${MARK} error` });
   await mock.patchSession(SCENE.sync, { queue: [{ promptId: "00000000-0000-4000-8000-000000000001", content: [{ type: "text", text: `${MARK} queued` }], createdAt: Date.now() }] });
   await openSignedIn(page, mock);
-  for (const { at, ready } of PLACES) {
+  for (const { at, ready } of placesOf(mock)) {
     await page.goto(`/${at}`);
     await ready(page);
   }
   await page.goto(`/#/files/${NS}?path=shop`);
   await expect(page.locator('a[data-slot="file-row"]', { hasText: MARK })).toBeVisible();
-  await page.goto(`/#/s/${SCENE.sync}`);
-  await expect(page.getByText(`${MARK} queued`)).toBeVisible();
-  await page.getByRole("textbox", { name: "Message" }).fill(`${MARK} draft`);
+  if (mock.ourSessions) {
+    await page.goto(`/#/s/${SCENE.sync}`);
+    await expect(page.getByText(`${MARK} queued`)).toBeVisible();
+    await page.getByRole("textbox", { name: "Message" }).fill(`${MARK} draft`);
+  }
   // One more change, so that what is written holds all that the page knows now; then the page goes, and writes it.
-  await mock.patchSession(SCENE.checkout, { title: "The last change" });
+  if (mock.ourSessions) await mock.patchSession(SCENE.checkout, { title: "The last change" });
+  else await mock.patchDevice("laptop", { name: "The last change" });
   await expect.poll(async () => (await lastLook(page))?.includes("The last change") ?? false).toBe(true);
   await leaveApp(page);
   const copy = (await lastLook(page))!;
   expect(copy.length).toBeLessThan(100_000);
   // It is what it is for.
-  for (const there of ["Speed up the product search", "MacBook Air", "build-box"]) expect(copy).toContain(there);
+  for (const there of [mock.ourSessions ? "Speed up the product search" : "shop", "MacBook Air", "build-box"]) expect(copy).toContain(there);
   const words = [
     MARK,
     "Make it fast and show me the numbers", // a message
@@ -253,7 +309,7 @@ export async function aLongWaitSaysSo(page: Page, mock: MockClient): Promise<voi
   await expect(opening.getByRole("status")).toBeVisible();
   await expect(opening.getByRole("status")).toHaveText("Reaching your hub…");
   await expect(slowLine(page)).toHaveCount(0);
-  await expect(recent(page).first()).toBeVisible();
+  await expect(recent(page, mock).first()).toBeVisible();
   await expect(opening).toHaveCount(0);
   await expect(slowLine(page)).toHaveCount(0);
 
@@ -275,21 +331,21 @@ export async function aLongWaitSaysSo(page: Page, mock: MockClient): Promise<voi
 export async function theHubGoesAway(page: Page, mock: MockClient): Promise<void> {
   await mock.home("busy");
   await openSignedIn(page, mock);
-  await expect(cards(page).first()).toBeVisible();
+  await expect(cards(page, mock).first()).toBeVisible();
   // Once it is idle the page has the code of the places (shell/screens.tsx `warm`).
   const has = (part: string) => page.evaluate((p) => performance.getEntriesByType("resource").some((e) => e.name.includes(`/assets/${p}-`)), part);
   for (const part of ["machines", "projects", "more"]) await expect.poll(() => has(part)).toBe(true);
-  const before = await recent(page).allTextContents();
+  const before = await recent(page, mock).allTextContents();
   await mock.offline(true);
   await expect(offlineLine(page)).toContainText(/^Offline\. This is how it was at .+\./, { timeout: 15_000 });
   await expect(offlineLine(page)).toHaveCount(1);
-  await expect(recent(page)).toHaveText(before);
-  await expect(cards(page).first()).toBeVisible();
+  await expect(recent(page, mock)).toHaveText(before);
+  await expect(cards(page, mock).first()).toBeVisible();
   await expect(page.getByRole("alert")).toHaveCount(0);
   await expect(page.locator('[data-slot="conn-banner"]')).toHaveCount(0);
-  const links = page.getByRole("navigation", { name: "Main" });
   for (const [link, slot] of [["Machines", "machines-screen"], ["Projects", "projects-screen"]] as const) {
-    await links.getByRole("link", { name: link }).click();
+    if (!mock.ourSessions) await page.goto("/#/");
+    await toPlace(page, mock, link).click();
     await expect(page.locator(`[data-slot="${slot}"]`)).toBeVisible();
     // It is there with the screen, not after another 2 seconds: nothing on the screen moves for it later.
     expect(await offlineLine(page).count(), link).toBe(1);

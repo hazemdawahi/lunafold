@@ -187,6 +187,13 @@ const (
 	HookFastPathMs               = 1000
 	HookPermissionTimeoutS       = 3600
 	HookSessionEndBudgetMs       = 500
+	HookPromptMs                 = 8000
+	HookComeBackMs               = 6000
+	TerminalRestMs               = 5000
+	TerminalFlushMs              = 10000
+	HookAgainMs                  = 1000
+	TerminalWatchMs              = 1000
+	ConversationKeepBytes        = 67108864
 	ClaudeCodeMinVersion         = "2.1.327"
 	AcpProtocolVersion           = 1
 	ClaudeAgentAcpVersion        = "0.118.1"
@@ -227,6 +234,8 @@ const (
 	DoRowsReservePercent          = 10
 	DoWaitReservePercent          = 40
 	DoNowReservePercent           = 5
+	DoDayMarginPercent            = 10
+	RestsClockSlackMs             = 3600000
 	DoMoveStepMaxBytes            = 16777216
 	DoMoveOverlapMs               = 3600000
 	DoBucketAnswerMs              = 15000
@@ -254,10 +263,39 @@ const (
 	MachineDailyRunMaxS           = 43200
 	ApiSpendDailyMaxUsd           = 25
 
+	// Added by a start on another device (DECISIONS.md §104).
+	RunAskMs            = 10000
+	RunDataFreshMaxMs   = 600000
+	RunAnswerMs         = 45000
+	RunSendMaxMs        = 60000
+	RunFirstLookMs      = 10000
+	RunsWaitingMax      = 8
+	RunWaitMaxMs        = 86400000
+	RunSetupWaitMs      = 900000
+	RunDataAskMs        = 300000
+	RunCommandMaxChars  = 8000
+	RunShellEnvMs       = 10000
+	RunShellEnvKeepMs   = 3600000
+	RunResultsAwakeMs   = 43200000
+	FlushPendingMax     = 3
+	DataRelayBatchBytes = 8388608
+	RunLookMs           = 1000
+	RunRetryMaxMs       = 30000
+	RunNoWayMs          = 30000
+	RunLaunchMs         = 30000
+	RunLaunchLeaveMs    = 5000
+	RunFollowMs         = 5000
+	RunUnknownLookMs    = 600000
+	RunResultsSendMs    = 60000
+	RunSmallAskMs       = 2000
+	RunApartAskMs       = 86400000
+	ToolFileMaxBytes    = 5242880
+	ToolFileTries       = 5
+
 	// Added by jobs (DECISIONS.md §48).
 	JobMinMs            = 10000
 	JobStopGraceMs      = 10000
-	MachineJobsStopS    = 20
+	MachineJobsStopS    = 15
 	JobLastWordsMs      = 1200
 	JobSignalWaitMs     = 500
 	JobCheckMs          = 2000
@@ -269,7 +307,7 @@ const (
 	JobKeepDays         = 7
 	JobCleanMs          = 3600000
 	JobsRunningMax      = 64
-	JobProcessesMax     = 12288
+	JobProcessesMax     = 12288 // so many more than the agents' user has when the command starts
 	JobMemoryScore      = 500
 	JobWorkedMs         = 60000
 	JobWorkCpuMs        = 1000
@@ -288,6 +326,18 @@ const (
 	JobScanMs           = 1000
 	JobsReportMax       = 50
 	JobReportMs         = 86400000
+	// Added by the jobs of a device (DECISIONS.md §83).
+	RunnerCalmMs    = 600000
+	RunnerLeaveMs   = 2000
+	RunnerAskMs     = 10000
+	JobsStopMaxMs   = 28000
+	JobReadMaxBytes = 65536
+	JobFindMaxChars = 100
+	JobEndKeepBytes = 65536
+	JobAnswerMs     = 10000
+	JobRemoteWaitMs = 20000
+	JobFormsMax     = 16
+	JobAsksMax      = 8
 
 	// Added by the integration settling round (docs/integration/decisions-router.md).
 	CliPollIntervalMs         = 2000
@@ -329,6 +379,8 @@ const (
 	WrapperBringBackPollMs    = 1000
 	WrapperBringBackWaitMs    = 120000
 	SetupRouterHealthWaitMs   = 300000
+	SetupNewAddressMs         = 15000
+	SetupRouterHealthAskMs    = 5000
 	SetupHttpAttempts         = 5
 	SetupHttpTimeoutMs        = 60000
 	SetupArchiveMaxBytes      = 209715200
@@ -351,6 +403,8 @@ const (
 	SetupHelloWaitMs          = 20000
 	SetupWorkersAtOnce        = 8
 	SetupUploadAttempts       = 2
+	SetupNpmThreads           = 16
+	SetupUploadMs             = 300000
 	SetupProgramStopMs        = 2000
 	SetupSameSignalMs         = 500
 	SetupUserManagerMs        = 5000
@@ -705,6 +759,12 @@ const (
 	HomebrewInstallTimeoutMs   = 1800000
 	HomebrewIdleMs             = 600000
 
+	// Added by the databases of a project on a new computer (DECISIONS.md §117, D-1150 to D-1159; environment.md §11.7).
+	DatabaseFilesMax  = 4
+	DatabaseReadMs    = 5000
+	DatabaseReadTries = 3
+	DatabaseRoomBytes = 2500000000
+
 	// Added by what a machine says about itself (DECISIONS.md §62, D-610 to D-612).
 	DeviceStatusIdleIntervalMs     = 300000
 	DeviceCountsIntervalMs         = 15000
@@ -727,6 +787,7 @@ const (
 	CutTextMaxBytes       = 32768
 	LiveOutputMaxBytes    = 8192
 	CodexMinVersion       = "0.171.0"
+	CodexOldQuietMs       = 3600000
 	CodexAcpVersion       = "2.16.1"
 	CodexInstallTimeoutMs = 1200000
 	AgentLockWaitMs       = 5000
@@ -804,6 +865,10 @@ const (
 
 // MachineStartRetryDelaysMs are the delays between machine start retries (config.md §9).
 var MachineStartRetryDelaysMs = []int64{5000, 15000, 45000}
+
+// RunnerRestartDelaysMs are the waits before the outer process of a server's runner starts the inner one again while a job
+// runs; the last one repeats (config.md §9).
+var RunnerRestartDelaysMs = []int64{1000, 5000, 15000, 60000}
 
 // GiveBackDelaysMs are the waits before a device that gave a session back without any session.state gets it
 // again, by how often it did; the last one repeats (config.md §9).
@@ -1023,6 +1088,13 @@ var Defaults = map[string]any{
 	"hookFastPathMs":               int64(HookFastPathMs),
 	"hookPermissionTimeoutS":       int64(HookPermissionTimeoutS),
 	"hookSessionEndBudgetMs":       int64(HookSessionEndBudgetMs),
+	"hookPromptMs":                 int64(HookPromptMs),
+	"hookComeBackMs":               int64(HookComeBackMs),
+	"terminalRestMs":               int64(TerminalRestMs),
+	"terminalFlushMs":              int64(TerminalFlushMs),
+	"hookAgainMs":                  int64(HookAgainMs),
+	"terminalWatchMs":              int64(TerminalWatchMs),
+	"conversationKeepBytes":        int64(ConversationKeepBytes),
 	"claudeCodeMinVersion":         ClaudeCodeMinVersion,
 	"acpProtocolVersion":           int64(AcpProtocolVersion),
 	"claudeAgentAcpVersion":        ClaudeAgentAcpVersion,
@@ -1064,6 +1136,8 @@ var Defaults = map[string]any{
 	"r2GbMonthMicrodollars":         int64(R2GbMonthMicrodollars),
 	"doWaitReservePercent":          int64(DoWaitReservePercent),
 	"doNowReservePercent":           int64(DoNowReservePercent),
+	"doDayMarginPercent":            int64(DoDayMarginPercent),
+	"restsClockSlackMs":             int64(RestsClockSlackMs),
 	"doMoveStepMaxBytes":            int64(DoMoveStepMaxBytes),
 	"doMoveOverlapMs":               int64(DoMoveOverlapMs),
 	"doBucketAnswerMs":              int64(DoBucketAnswerMs),
@@ -1090,6 +1164,34 @@ var Defaults = map[string]any{
 	"turnMaxDurationS":              int64(TurnMaxDurationS),
 	"machineDailyRunMaxS":           int64(MachineDailyRunMaxS),
 	"apiSpendDailyMaxUsd":           int64(ApiSpendDailyMaxUsd),
+
+	"runAskMs":            int64(RunAskMs),
+	"runDataFreshMaxMs":   int64(RunDataFreshMaxMs),
+	"runAnswerMs":         int64(RunAnswerMs),
+	"runSendMaxMs":        int64(RunSendMaxMs),
+	"runFirstLookMs":      int64(RunFirstLookMs),
+	"runsWaitingMax":      int64(RunsWaitingMax),
+	"runWaitMaxMs":        int64(RunWaitMaxMs),
+	"runSetupWaitMs":      int64(RunSetupWaitMs),
+	"runDataAskMs":        int64(RunDataAskMs),
+	"runCommandMaxChars":  int64(RunCommandMaxChars),
+	"runShellEnvMs":       int64(RunShellEnvMs),
+	"runShellEnvKeepMs":   int64(RunShellEnvKeepMs),
+	"runResultsAwakeMs":   int64(RunResultsAwakeMs),
+	"flushPendingMax":     int64(FlushPendingMax),
+	"dataRelayBatchBytes": int64(DataRelayBatchBytes),
+	"runLookMs":           int64(RunLookMs),
+	"runRetryMaxMs":       int64(RunRetryMaxMs),
+	"runNoWayMs":          int64(RunNoWayMs),
+	"runLaunchMs":         int64(RunLaunchMs),
+	"runLaunchLeaveMs":    int64(RunLaunchLeaveMs),
+	"runFollowMs":         int64(RunFollowMs),
+	"runUnknownLookMs":    int64(RunUnknownLookMs),
+	"runResultsSendMs":    int64(RunResultsSendMs),
+	"runSmallAskMs":       int64(RunSmallAskMs),
+	"runApartAskMs":       int64(RunApartAskMs),
+	"toolFileMaxBytes":    int64(ToolFileMaxBytes),
+	"toolFileTries":       int64(ToolFileTries),
 
 	"jobMinMs":            int64(JobMinMs),
 	"jobStopGraceMs":      int64(JobStopGraceMs),
@@ -1124,6 +1226,19 @@ var Defaults = map[string]any{
 	"jobScanMs":           int64(JobScanMs),
 	"jobsReportMax":       int64(JobsReportMax),
 	"jobReportMs":         int64(JobReportMs),
+
+	"runnerRestartDelaysMs": RunnerRestartDelaysMs,
+	"runnerCalmMs":          int64(RunnerCalmMs),
+	"runnerLeaveMs":         int64(RunnerLeaveMs),
+	"runnerAskMs":           int64(RunnerAskMs),
+	"jobsStopMaxMs":         int64(JobsStopMaxMs),
+	"jobReadMaxBytes":       int64(JobReadMaxBytes),
+	"jobFindMaxChars":       int64(JobFindMaxChars),
+	"jobEndKeepBytes":       int64(JobEndKeepBytes),
+	"jobAnswerMs":           int64(JobAnswerMs),
+	"jobRemoteWaitMs":       int64(JobRemoteWaitMs),
+	"jobFormsMax":           int64(JobFormsMax),
+	"jobAsksMax":            int64(JobAsksMax),
 
 	"cliPollIntervalMs":         int64(CliPollIntervalMs),
 	"localProviderPollMs":       int64(LocalProviderPollMs),
@@ -1164,6 +1279,8 @@ var Defaults = map[string]any{
 	"wrapperBringBackPollMs":    int64(WrapperBringBackPollMs),
 	"wrapperBringBackWaitMs":    int64(WrapperBringBackWaitMs),
 	"setupRouterHealthWaitMs":   int64(SetupRouterHealthWaitMs),
+	"setupNewAddressMs":         int64(SetupNewAddressMs),
+	"setupRouterHealthAskMs":    int64(SetupRouterHealthAskMs),
 	"setupHttpAttempts":         int64(SetupHttpAttempts),
 	"setupHttpTimeoutMs":        int64(SetupHttpTimeoutMs),
 	"setupArchiveMaxBytes":      int64(SetupArchiveMaxBytes),
@@ -1186,6 +1303,8 @@ var Defaults = map[string]any{
 	"setupHelloWaitMs":          int64(SetupHelloWaitMs),
 	"setupWorkersAtOnce":        int64(SetupWorkersAtOnce),
 	"setupUploadAttempts":       int64(SetupUploadAttempts),
+	"setupNpmThreads":           int64(SetupNpmThreads),
+	"setupUploadMs":             int64(SetupUploadMs),
 	"setupProgramStopMs":        int64(SetupProgramStopMs),
 	"setupSameSignalMs":         int64(SetupSameSignalMs),
 	"setupUserManagerMs":        int64(SetupUserManagerMs),
@@ -1520,6 +1639,11 @@ var Defaults = map[string]any{
 	"homebrewInstallTimeoutMs":   int64(HomebrewInstallTimeoutMs),
 	"homebrewIdleMs":             int64(HomebrewIdleMs),
 
+	"databaseFilesMax":  int64(DatabaseFilesMax),
+	"databaseReadMs":    int64(DatabaseReadMs),
+	"databaseReadTries": int64(DatabaseReadTries),
+	"databaseRoomBytes": int64(DatabaseRoomBytes),
+
 	"deviceStatusIdleIntervalMs":     int64(DeviceStatusIdleIntervalMs),
 	"deviceCountsIntervalMs":         int64(DeviceCountsIntervalMs),
 	"deviceReportStaleMs":            int64(DeviceReportStaleMs),
@@ -1541,6 +1665,7 @@ var Defaults = map[string]any{
 	"cutTextMaxBytes":       int64(CutTextMaxBytes),
 	"liveOutputMaxBytes":    int64(LiveOutputMaxBytes),
 	"codexMinVersion":       CodexMinVersion,
+	"codexOldQuietMs":       int64(CodexOldQuietMs),
 	"codexAcpVersion":       CodexAcpVersion,
 	"codexInstallTimeoutMs": int64(CodexInstallTimeoutMs),
 	"agentLockWaitMs":       int64(AgentLockWaitMs),

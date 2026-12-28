@@ -52,6 +52,10 @@ type applyItem struct {
 	need  int64
 	// since is when a file first found a folder with big files at its place (bigBelow).
 	since time.Time
+	// end is the version with which a big file at the path ended, with this change or before it (Entry.WasData). 0: the router says none.
+	end int64
+	// closed: it waits for the records of the big files to open (stillHeld).
+	closed bool
 }
 
 func (it applyItem) isDir() bool { return it.entry != nil && it.entry.Kind == contract.EntryDir }
@@ -95,7 +99,11 @@ func (e *engine) pull(ctx context.Context) (err error) {
 		for _, rec := range page.Changes {
 			e.answered(rec)
 			for _, it := range rec.Items {
-				items = append(items, applyItem{seq: rec.Seq, path: it.Path, op: it.Op, entry: it.Entry, writer: rec.DeviceID, block: true})
+				end := it.WasData
+				if it.Entry != nil {
+					end = it.Entry.WasData
+				}
+				items = append(items, applyItem{seq: rec.Seq, path: it.Path, op: it.Op, entry: it.Entry, writer: rec.DeviceID, block: true, end: versionOf(end)})
 			}
 			last = max(last, rec.Seq)
 		}
@@ -120,15 +128,39 @@ func (e *engine) pull(ctx context.Context) (err error) {
 	}
 }
 
-// advanceApplied moves AppliedSeq to the feed position, held below any waiting feed item.
+// advanceApplied moves AppliedSeq to the feed position, held below any waiting feed item. What waits and did not come by the feed, such
+// as a file of the first copy, is missing in its own project alone (appliedIn).
 func (e *engine) advanceApplied() {
 	target := e.feedPos
-	for _, it := range e.deferred {
-		if it.block && it.seq-1 < target {
-			target = it.seq - 1
+	held := make(map[string]int64, len(e.deferred)+len(e.refetch))
+	for p := range e.refetch {
+		held[p] = 0 // the index says which version it is
+	}
+	for p, it := range e.deferred {
+		if held[p] = it.seq; it.block {
+			target = min(target, it.seq-1)
 		}
 	}
+	e.mu.Lock()
+	e.feedSaid, e.heldAt = e.feedPos, held
+	e.mu.Unlock()
 	e.setApplied(target)
+}
+
+// appliedIn is appliedSeq as if only the files at, below and above folder counted, and the first of them that waits.
+func (e *engine) appliedIn(folder string) (seq int64, holds string) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	seq = max(e.applied, e.feedSaid)
+	for p, at := range e.heldAt {
+		if !isUnder(p, folder) && !isUnder(folder, p) {
+			continue
+		}
+		if seq = min(seq, max(0, at-1)); holds == "" || p < holds {
+			holds = p
+		}
+	}
+	return seq, holds
 }
 
 // materialize is the initial materialization (or the one after the tree identity changed): the
@@ -183,7 +215,7 @@ func (e *engine) relist(ctx context.Context, initial bool) error {
 		if en.Kind == contract.EntryDir {
 			op = contract.OpMkdir
 		}
-		items = append(items, applyItem{seq: en.Version, path: en.Path, op: op, entry: en, writer: en.DeviceID, initial: initial})
+		items = append(items, applyItem{seq: en.Version, path: en.Path, op: op, entry: en, writer: en.DeviceID, initial: initial, end: versionOf(en.WasData)})
 	}
 	// In a first copy that was cut too: what it wrote is recorded, what it could not write yet waits, and the hub may have
 	// neither any more.
@@ -314,8 +346,12 @@ func (e *engine) fetchPaths(ctx context.Context) error {
 		en := entries[p]
 		if en == nil {
 			r := e.recs[p]
-			if r.observed() || e.ended[p] { // git's lock was in the way of the delete, or the data layer has the file
-				items = append(items, applyItem{seq: r.Version, path: p, op: contract.OpDelete, refetch: true})
+			if end, owed := e.frees[p]; owed && r == nil { // the records of the big files were closed
+				items = append(items, applyItem{path: p, op: contract.OpDelete, refetch: true, end: end})
+				continue
+			}
+			if r.observed() { // git's lock was in the way of the delete
+				items = append(items, applyItem{seq: r.Version, path: p, op: contract.OpDelete, refetch: true, end: e.frees[p]})
 				continue
 			}
 			if r != nil {
@@ -334,13 +370,14 @@ func (e *engine) fetchPaths(ctx context.Context) error {
 			// still waits for review; the git-authority rule covers only the others (§10.4).
 			force = false
 		}
-		items = append(items, applyItem{seq: en.Version, path: p, op: op, entry: en, writer: en.DeviceID, force: force, refetch: true})
+		items = append(items, applyItem{seq: en.Version, path: p, op: op, entry: en, writer: en.DeviceID, force: force, refetch: true, end: versionOf(en.WasData)})
 	}
 	clear(e.refetch)
 	err = e.applyItems(ctx, items)
 	if err != nil {
 		e.keepWaiting(items)
 	}
+	e.advanceApplied()
 	return err
 }
 
@@ -508,6 +545,8 @@ func (e *engine) applyItems(ctx context.Context, items []applyItem) error {
 	if items = e.takeMarked(items); len(items) == 0 {
 		return nil
 	}
+	e.inHand = items
+	defer func() { e.inHand = nil }()
 	e.noFolders = e.onlyBig(items)
 	last := map[string]int{}
 	for i, it := range items {
@@ -734,8 +773,9 @@ func (e *engine) precheck(ctx context.Context, it applyItem) bool {
 	}
 	if en := it.entry; en != nil {
 		if d := e.downRules.decide(it.path, en.Kind == contract.EntryDir); d.excluded && !e.rules.overrideEntry(d, en.NeverSyncOverride) {
-			if set, has := e.hasBig(it.path); has && isVersion(set, en) && e.stillHeld(ctx, it) {
-				return true // the big file that is here changes hands, whatever the rules say of a new one
+			set, has := e.hasBig(it.path)
+			if (has && isVersion(set, en) || !e.wasKnown && it.end > 0) && e.stillHeld(ctx, it) {
+				return true // the big file that is here changes hands, whatever the rules say of a new one, or its records are not open
 			}
 			nr := &record{}
 			if e.handing && en.Kind == contract.EntryFile && r.remote() && r.Kind == contract.EntryFile && (r.observed() || r.Was != nil) {
@@ -744,7 +784,7 @@ func (e *engine) precheck(ctx context.Context, it applyItem) bool {
 				e.setRec(it.path, nr)
 				return true
 			}
-			if r.big() {
+			if r.big() && has {
 				*nr = *r // the data layer has the file
 			}
 			nr.setRemote(en)
@@ -932,6 +972,9 @@ func (e *engine) retryUnsafe() {
 		}
 		if e.unsafeRule(p) == "symlink_unsupported" && e.recs[p].observed() {
 			continue // git's small file stands for it here
+		}
+		if e.unsafeRule(p) == ruleBigFilesClosed {
+			continue // it waits by itself (stillHeld)
 		}
 		if _, rule := e.fs.refuses(p); rule != "" {
 			// Only a newer version could change it (D-423). One the space does not have was a local
@@ -1696,6 +1739,8 @@ var skipMessages = map[string]string{
 	"in_use":        "another program is using this file, so the remote change was not written; it is tried again with every full rescan. Close that program to have it now",
 	"disk_full":     "the disk is full; remote changes wait until there is room",
 	"git_locked":    "git has a lock on this file, so the remote change waits. When no git command runs here, one that was killed left the lock behind: delete ",
+
+	ruleBigFilesClosed: "big files do not work on this device now, and it can have this one; the remote change waits until they do",
 
 	"symlink_unsupported": "this symlink cannot be made on Windows; it stays a symlink on your other devices",
 

@@ -1,6 +1,6 @@
 // A clean computer of run.mjs, from the inside. Root is the world around it: Cloudflare's API, GitHub's downloads and npm's
 // registry at their own names on a real HTTPS port, the hub under `wrangler dev` at the address that it got, and the person's
-// phone. The person types one line into a terminal, and nothing else.
+// browser or phone. The person types one line into a terminal, and nothing else.
 //
 //   node --experimental-transform-types inside.ts <plain | server> <whole | cut>
 //
@@ -220,9 +220,11 @@ function signedIn(): string | null {
 // ---- The person ----
 
 const ENV = { HOME: SAM, USER: "sam", LOGNAME: "sam", SHELL: "/bin/bash", PATH: "/usr/local/bin:/usr/bin:/bin", TERM: "xterm-256color", LANG: "C.UTF-8" };
+/** Sessions of our own (config.md §3) only where the setup is cut: the whole way is what people get. */
+const SESSIONS = scene === "cut" ? " LUNAFOLD_SESSIONS=on" : "";
 /** A line that sam types: at the computer's own screen, or over SSH. */
 function typed(line: string): ChildProcess {
-  const words = `cd; export NODE_EXTRA_CA_CERTS=${WORLD}/ca.pem npm_config_update_notifier=false LUNAFOLD_SESSIONS=on; exec ${line}`;
+  const words = `cd; export NODE_EXTRA_CA_CERTS=${WORLD}/ca.pem npm_config_update_notifier=false${SESSIONS}; exec ${line}`;
   const [command = "", ...args] =
     computer === "server"
       ? ["ssh", "-tt", "-i", `${WORLD}/sam.key`, "-o", "StrictHostKeyChecking=no", "-o", "UserKnownHostsFile=/dev/null", "sam@127.0.0.1", words]
@@ -280,18 +282,28 @@ class Window {
   }
 }
 
-/** sam's phone: it reads the code on the screen, opens the page and makes a passkey. */
-async function phone(window: Window): Promise<Phone> {
-  await window.shows("Scan this with your camera, then use your face");
-  const link = await until("a code that a phone can read", 20, () => {
+/** The step where sam confirms: his browser is open at his own screen, and over SSH link and code are there at once. */
+const DASHBOARD = computer === "server" ? "Open this link on any device. Then confirm" : "Waiting for you in the browser";
+/** The link in the page that his browser got; undefined while none has one. A run that is over took its page away. */
+function opened(): string | undefined {
+  const file = `${SAM}/opened.txt`;
+  const page = existsSync(file) ? (readFileSync(file, "utf8").trim().split("\n").at(-1) ?? "") : "";
+  return page.startsWith("/") && existsSync(page) ? /url=([^"]+\/setup#code=[^"]+)"/.exec(readFileSync(page, "utf8"))?.[1] : undefined;
+}
+
+/** sam confirms with a passkey: in the browser of this computer, or with his phone, which reads the code on the screen. */
+async function confirm(window: Window): Promise<Phone> {
+  await window.shows(DASHBOARD);
+  const link = await until("a link to confirm with", 20, () => {
+    if (computer !== "server") return opened();
     const text = scan(window.screen.window().slice(-30));
     return text?.includes("/setup#code=") && text;
   });
   const { origin, hash } = new URL(link);
   const page = await fetch(link);
-  must("the phone gets the app's page", page.ok && (await page.text()).includes("<title>Lunafold</title>"));
+  must("it gets the app's page", page.ok && (await page.text()).includes("<title>Lunafold</title>"));
   const its = new Phone(origin, origin);
-  await its.registerPasskey(new URLSearchParams(hash.slice(1)).get("code") ?? "", "iPhone");
+  await its.registerPasskey(new URLSearchParams(hash.slice(1)).get("code") ?? "", computer === "server" ? "iPhone" : "Firefox");
   return its;
 }
 
@@ -339,17 +351,17 @@ const open = (name: string): Window => {
 /** From the first line to a file that is in the hub, and no key is pressed. */
 async function whole(name: string): Promise<void> {
   const window = open(name);
-  const its = await phone(window);
+  const its = await confirm(window);
   const connected = Date.now();
   const [space] = await its.spaces();
   const arrives = until(`${name}: the file is in the hub`, 120, async () => (await its.tree(space?.spaceId ?? "")).has("app/hello.txt")).then(() => {
-    measures.fileAfterPhone = (Date.now() - connected) / 1000;
+    measures.fileAfterPasskey = (Date.now() - connected) / 1000;
   });
   must(`${name}: it ends well`, (await window.ended) === 0);
   must(`${name}: the moon is full`, said(window).includes("Full moon: setup is done."));
   await nothingLeft(name);
   await arrives;
-  must(`${name}: the phone reads the file`, (await its.download(space?.spaceId ?? "", "app/hello.txt")).toString() === HELLO);
+  must(`${name}: the page reads the file`, (await its.download(space?.spaceId ?? "", "app/hello.txt")).toString() === HELLO);
   const rows = window.screen.all().filter((row) => !isCode(row));
   const lines = rows.slice(rows.findIndex((row) => row.includes("☾")), rows.findLastIndex((row) => row !== "") + 1);
   Object.assign(measures, { firstLine: window.first, setup: window.seconds, keys: window.keys, lines: lines.length, words: lines.join(" ").split(/\s+/).filter((word) => /[\p{L}\d]/u.test(word)).length });
@@ -402,7 +414,7 @@ async function main(): Promise<void> {
       await window.shows("Making your hub");
       window.close();
     } else {
-      await window.shows("Scan this with your camera, then use your face");
+      await window.shows(DASHBOARD);
       window.press("\u0003");
       must("cut: it does not end as if all were done", (await window.ended) !== 0);
       must("cut: it says how to go on", said(window).includes("npx lunafold"));

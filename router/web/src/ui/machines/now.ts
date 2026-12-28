@@ -1,9 +1,10 @@
 import type { ServerAdd, SessionSummary } from "../../contract.ts";
-import { getsReady, stoppedOnItsWay } from "../../state/adds.ts";
+import { addWords } from "../../state/adds.ts";
 import { machineOf, works, type Machine } from "../../state/machines.ts";
 import { sessionTitle } from "../../state/sessions.ts";
 import { sessionChip } from "../../state/sessionWords.ts";
-import { SESSION_CHIP, sinceWords } from "../../state/words.ts";
+import { withSessions } from "../../state/side.ts";
+import { SESSION_CHIP, sinceWords, stateWords } from "../../state/words.ts";
 import { startingWords } from "../../state/startWords.ts";
 import { backWords, comesBack } from "./restore.ts";
 
@@ -56,16 +57,8 @@ export function countedByMachine(sessions: readonly SessionSummary[], machines: 
 
 const QUIET: Omit<Now, "text"> = { needs: null, making: false, away: false, asleep: false, failed: false };
 
-const ADD_NOW: Record<ServerAdd["state"], Now> = {
-  waiting: { ...QUIET, text: "Getting ready", making: true },
-  asks: { ...QUIET, text: "Waits for your answer" },
-  stopped: { ...QUIET, text: "Stopped before it was ready", away: true },
-};
-/** The same line for a new server that is not there yet. A state of a newer hub reads as on its way. */
-export const addNow = (a: ServerAdd): Now => ADD_NOW[a.state] ?? ADD_NOW.waiting;
-/** The add of a server that the hub has let in and not heard from yet: it gets ready, or stopped on its way. */
-export const addOf = (m: Machine, adds: readonly ServerAdd[]): ServerAdd | undefined =>
-  m.device !== null && m.since === null ? adds.find((a) => a.deviceId === m.device!.deviceId && (getsReady(a) || stoppedOnItsWay(a))) : undefined;
+/** The same line for a new server that is not there yet. */
+export const addNow = (a: ServerAdd): Now => ({ ...QUIET, text: addWords(a), making: a.state !== "asks" && a.state !== "stopped", away: a.state === "stopped" });
 
 /**
  * The same for a server of the owner's own: while its power is not simply on, `line` of its card (state/serverPower.ts)
@@ -77,8 +70,16 @@ export function powerNow(does: Now, m: Machine, line: string | undefined): Now {
   return { ...does, text: line, needs: null, making: state === "starting", failed: state === "not_started" || state === "not_stopped" };
 }
 
+/** The same without sessions of our own, for a machine whose connection says it: there is no work to name (state/words.ts). */
+function standsNow(m: Machine, now: number, locale?: string): Now {
+  const on = m.device?.presence === "online";
+  const back = on ? backWords(m.device) : null;
+  return { ...QUIET, text: back ?? stateWords(m, now, locale), away: !on, asleep: m.state === "asleep", wraps: back !== null };
+}
+
 /** `counted` is what its line counts (countedByMachine). `locale` is for the tests; the page uses the browser's. */
 export function nowOf(m: Machine, counted: readonly SessionSummary[], now: number, locale?: string): Now {
+  if (!withSessions() && (m.state === "online" || m.state === "offline" || m.state === "asleep")) return standsNow(m, now, locale);
   const since = m.since === null ? "" : ` ${sinceWords(m.since, now, locale)}`;
   switch (m.state) {
     case "asleep":

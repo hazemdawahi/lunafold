@@ -1,8 +1,8 @@
 // The laptop side (config.md §1, §2, §7): Claude's ACP adapter, the device token through `lunafold keychain set`
 // (stdin), config.json, Claude Code hooks, the background program.
 import { join } from "node:path";
-import { type Ctx, type Made, persist, routerUrl } from "../context.ts";
-import { DEFAULTS } from "../contract.ts";
+import { type Ctx, type Made, persist, routerUrl, sessionsOn } from "../context.ts";
+import { AGENT_PROFILES, DEFAULTS } from "../contract.ts";
 import { SetupError } from "../errors.ts";
 import {
   ACP_SIZE,
@@ -53,7 +53,7 @@ export const acpManifestDir = (ctx: Ctx): string =>
   ctx.opts.dev !== undefined ? join(ctx.opts.dev, "machine", "acp") : join(ctx.pkg.root, "assets", "acp");
 
 /**
- * Claude's ACP adapter (agents.md §2.1, D-111), which runs the sessions started from the phone and those that come back
+ * Claude's ACP adapter (agents.md §2.1, D-111), which runs the sessions started from the dashboard and those that come back
  * from the cloud machine: npm ci of the machine's lockfile into `.<version>.partial`, checked, marked last, fsynced
  * (every file and folder) and renamed into the folder the daemon starts it from. A tree whose marker holds this
  * lockfile's key is kept; any other is replaced once the new one is complete. Versions no daemon may run any more go,
@@ -65,7 +65,7 @@ export async function acpAdapter(ctx: Ctx, binaryBefore: string | undefined): Pr
   const { io, paths, state } = ctx;
   const root = join(paths.agentsDir, "claude-agent-acp");
   const { staging } = partOf(root, ACP_VERSION);
-  const without = `Without it, sessions that you start from your phone do not run on ${platformOf(io).thisComputer}.`;
+  const without = `Without it, sessions that you start from your dashboard do not run on ${platformOf(io).thisComputer}.`;
   io.out.step(PART);
   // The record holds while the binary this run found is the one it was kept with: a setup that keeps none may have
   // installed another and restarted the daemon with it. From now on launchd may start the binary installed above,
@@ -148,7 +148,7 @@ async function installAdapter(ctx: Ctx, root: string, staging: string, without: 
     return true;
   }
   io.out.info(
-    `Installing ${PART} ${ACP_VERSION} with npm into ${shown} (${ACP_SIZE}). It runs the sessions that you start from your phone, with your own ${FIRST_AGENT.name}.`,
+    `Installing ${PART} ${ACP_VERSION} with npm into ${shown} (${ACP_SIZE}). It runs the sessions that you start from your dashboard, with your own ${FIRST_AGENT.name}.`,
   );
   if ((await io.npm.which()) === null) {
     io.out.warn(`npm is not on your PATH, so ${PART} is not installed. ${without}\nInstall Node from nodejs.org, it comes with npm, ${AGAIN}`);
@@ -232,7 +232,8 @@ export async function writeConfig(ctx: Ctx): Promise<void> {
 export async function hooks(ctx: Ctx): Promise<boolean> {
   const { io, state, paths } = ctx;
   try {
-    await making(ctx, "hooks", () => io.lunafold.hooksInstall(paths.bin));
+    // An agent's own settings file that is broken, or that another program holds, is no failure of setup.
+    ctx.session.toolNotes = await making(ctx, "hooks", () => io.lunafold.hooksInstall(paths.bin));
   } catch (e) {
     delete state.done.hooks;
     await persist(ctx);
@@ -241,6 +242,27 @@ export async function hooks(ctx: Ctx): Promise<boolean> {
   state.done.hooks = io.clock.now();
   await persist(ctx);
   return true;
+}
+
+/** The agents that have Lunafold's tools in their settings, as `lunafold hooks install` wrote it down (config.md §2). */
+export async function agentsWithTools({ io, paths }: Ctx): Promise<string[]> {
+  try {
+    const book = JSON.parse((await io.fs.readText(join(paths.dir, "state", "agent-tools.json"))) ?? "{}") as { entries?: { agent: string; deleted?: boolean }[] };
+    return [...new Set((book.entries ?? []).filter((e) => e.deleted !== true).map((e) => AGENT_PROFILES.find((p) => p.kind === e.agent)?.name ?? e.agent))];
+  } catch {
+    return []; // the program itself says what is wrong with it
+  }
+}
+
+/** Whether this computer takes commands of the others (`runJobs`, config.md §1); null: it cannot yet, on this system. */
+export async function takesCommands({ io, paths }: Ctx): Promise<boolean | null> {
+  const { os } = platformOf(io);
+  if (os !== "darwin" && os !== "linux") return null;
+  try {
+    return (JSON.parse((await io.fs.readText(paths.config)) ?? "") as { runJobs?: boolean }).runJobs !== false;
+  } catch {
+    return null;
+  }
 }
 
 /**
@@ -259,7 +281,7 @@ export async function launchAgent(ctx: Ctx, opts: { binaryChanged: boolean }): P
   await making(ctx, "background", () => service.restart());
   state.done.launchd = io.clock.now();
   // It runs the binary installed above: the other adapter versions go at the next run (acpAdapter).
-  if (state.binary !== undefined) state.adapterVersionsInUse = { binary: state.binary.sha256, versions: [ACP_VERSION] };
+  if (sessionsOn(ctx) && state.binary !== undefined) state.adapterVersionsInUse = { binary: state.binary.sha256, versions: [ACP_VERSION] };
   await persist(ctx);
   inPassing(ctx, `Lunafold runs in the background${(await service.startsAtLogin()) ? ", and starts when you log in" : ""}.`);
 }

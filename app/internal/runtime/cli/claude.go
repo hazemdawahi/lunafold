@@ -28,7 +28,8 @@ func (e *Env) adapter(cfg contract.LaptopConfig) (contract.AgentAdapter, error) 
 }
 
 // runClaude is `lunafold claude [args]` (agents.md §4.5): claude in a PTY attached to the daemon.
-// Without a config it still runs claude (the daemon is unreachable then anyway).
+// Without a config it still runs claude (the daemon is unreachable then anyway), and without sessions of our own claude
+// itself.
 func runClaude(ctx context.Context, e *Env, args []string) error {
 	cwd, err := os.Getwd()
 	if err != nil {
@@ -80,6 +81,12 @@ func runClaude(ctx context.Context, e *Env, args []string) error {
 			}
 			return ""
 		}
+	}
+	if e.backgroundOnly() {
+		if code := wrapper.Direct(o); code != 0 {
+			return exitStatus(code)
+		}
+		return nil
 	}
 	if e.Interactive {
 		o.Ask = e.ask

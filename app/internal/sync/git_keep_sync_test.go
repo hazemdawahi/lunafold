@@ -214,6 +214,13 @@ func TestGitTwoDevicesCommitOnOneBranch(t *testing.T) {
 			if got := r.c.remoteContent(".git/refs/heads/main"); got != mine+"\n" {
 				t.Fatalf("main is %s after the flushes", got)
 			}
+			var lost []contract.FlushConflict
+			if order[0] == 0 { // the server's own flush found the other commit there
+				lost = []contract.FlushConflict{{Path: ".git/refs/heads/main", Copy: ".git/refs/heads/" + from("main", "Server", theirs)}}
+			}
+			if got, none := server.s.Conflicts(testNS), mac.s.Conflicts(testNS); !slices.Equal(got, lost) || len(none) != 0 {
+				t.Errorf("the server's versions that lost their name: %+v, want %+v; the Mac's: %+v", got, lost, none)
+			}
 			r.settle()
 			r.want(map[string]string{"main": mine, from("main", "Server", theirs): theirs})
 			r.told(from("main", "Server", theirs))

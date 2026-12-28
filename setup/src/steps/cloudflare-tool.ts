@@ -18,7 +18,8 @@ import { installTree, type NpmTree, partOf } from "./npm-tree.ts";
 const VERSION = DEFAULTS.wranglerVersion;
 /** What setup/wrangler/ holds (scripts/lock-wrangler.mjs), packed as assets/wrangler/. */
 const FILES = ["package.json", "package-lock.json", "workerd/package.json", "workerd/index.js", "sharp/package.json"];
-const GETTING = "Getting Cloudflare's sign-in ready";
+/** With what npm loads for this `wranglerVersion`: a new one has another size. */
+const GETTING = "Getting Cloudflare's sign-in ready (17 MB)";
 const NOT_LOADED = "Cloudflare's sign-in could not be loaded.";
 const AGAIN = "run the same command again.";
 /** npm itself lets 10 and then 60 seconds pass before it asks again. */
@@ -87,8 +88,8 @@ export async function cloudflareTool(ctx: Ctx): Promise<void> {
       await making(ctx, "tool", () => installTree(ctx, tree));
       if (!(await starts())) {
         if (platformOf(io).os === "windows" && (await appControlOn({ exec: io.exec, env: io.sys.env }))) {
-          // One of its programs carries no signature. The line that a phone shows needs none of them.
-          const line = "set up Lunafold on another computer first. Then open it on your phone and choose Add a computer: it shows a line to type here.";
+          // One of its programs carries no signature. The line that the dashboard shows needs none of them.
+          const line = "set up Lunafold on another computer first. Then open your dashboard and choose Add a computer: it shows a line to type here.";
           throw new InstallError("Smart App Control of Windows is on and blocks a part of it.", "other", line);
         }
         throw new Error("it does not start on this computer.");

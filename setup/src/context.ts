@@ -9,6 +9,8 @@ import { saveState, type SetupState } from "./state.ts";
 
 /** Secrets of this run. Memory only: never written to disk, never logged, dropped at exit. */
 export interface Session {
+  /** One line for each agent whose own settings could not get Lunafold's tools, until the last lines say them. */
+  toolNotes?: string[];
   /** What the line says that waits for Cloudflare's tool, and that line once somebody waits (`toolLoaded`). */
   toolWords?: string;
   toolLine?: Wait;
@@ -29,6 +31,10 @@ export interface Session {
    * it took is named after the person's email.
    */
   cloudflareGuess?: { others: CloudflareAccount[]; own: boolean };
+  /** The Workers that this run has looked at, when none of them was a hub. */
+  workersKnown?: ReadonlySet<string>;
+  /** When this run gave the account its name at workers.dev. */
+  addressMadeAt?: number;
   /** The org token of this run (pasted or minted with flyctl); never stored (machine.md §3.1). */
   flyToken?: string;
   /**
@@ -51,8 +57,6 @@ export interface Session {
   s3?: { accessKeyId: string; secretAccessKey: string };
   bootstrapToken?: { token: string; sha256: string };
   adminToken?: string;
-  /** The passkey was made on this computer: there is no phone yet. */
-  connectedHere?: true;
   laptopToken?: string;
   machineToken?: string;
   enrollment?: { code: string; expiresAt: number };

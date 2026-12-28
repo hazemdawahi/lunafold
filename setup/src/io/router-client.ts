@@ -61,14 +61,19 @@ export function routerClient(fetchFn: FetchFn, routerUrl: string, userAgent: str
       try {
         const r = asObject(await call("GET", "/v1/health", null));
         return r.ok === true;
-      } catch {
+      } catch (e) {
+        // A used-up day is an answer: neither the address nor another upload brings the hub back before the next one.
+        if (e instanceof ApiError && e.code === "platform_quota_exceeded") throw e;
         return false;
       }
     },
     async clock() {
       const { status, headers, json } = await request(fetchFn, "router", "GET", `${routerUrl}/v1/health`, { headers: { "user-agent": userAgent } });
       const at = Date.parse(headers.get("date") ?? "");
-      if (isRetryableStatus(status)) throw new ApiError("router", status, null, `Router GET /v1/health: HTTP ${status}`, true);
+      if (isRetryableStatus(status)) {
+        const { code, details } = asObject(asObject(json).error);
+        throw new ApiError("router", status, asString(code), `Router GET /v1/health: HTTP ${status}`, true, undefined, asObject(details));
+      }
       if (status !== 200 || asObject(json).ok !== true) throw invalid("GET /v1/health");
       return Number.isNaN(at) ? Date.now() : at;
     },

@@ -255,7 +255,7 @@ func (c *Computer) take(ctx context.Context, projects []contract.Project, spaces
 				fail(contract.NewError(contract.CodeInvalidRequest, "a sealed environment file does not open here"))
 				continue
 			}
-			c.keep(onDisk(space, ref), text) // out of chats before any session can read it
+			c.keepOut(envfile.SecretValues(onDisk(space, ref), text)...) // out of chats before any session can read it
 			c.tell()
 			wrote := false
 			if done, wrote, err = l.bring(space, text, was, sealed); err != nil {
@@ -284,13 +284,13 @@ func (c *Computer) take(ctx context.Context, projects []contract.Project, spaces
 // neither.
 func (l *look) says(space contract.LocalSpace, f Came, version int64, text []byte) contract.ValuesHere {
 	h := contract.ValuesHere{ValuesFileRef: f.ValuesFileRef, Version: &version}
-	has, st := l.c.text(onDisk(space, f.ValuesFileRef))
+	has, st := l.c.text(onDisk(space, f.ValuesFileRef), false)
 	if f.Why != "" || st == nil {
 		return h
 	}
 	now := l.c.Now().UnixMilli()
 	l.seen.file(f.ValuesFileRef).has(sumOf(has), min(st.ModTime().UnixMilli(), now), now)
-	edited := l.edited(f.ValuesFileRef)
+	edited := l.newest(f.ValuesFileRef)
 	came := slices.DeleteFunc(envfile.Parse(text).Names(), l.takenOut(f.ValuesFileRef, l.c.DeviceID, has, text))
 	h.Names, h.Edited = envfile.Listed(slices.Concat(envfile.Parse(has).Names(), came)), &edited
 	return h
@@ -302,7 +302,7 @@ func (l *look) takenOut(ref contract.ValuesFileRef, id string, has, text []byte)
 	on, names := onOf(fileOf(l.view, ref), id), envfile.Listed(envfile.Parse(text).Names())
 	knows := on != nil && len(envfile.Listed(envfile.Parse(has).Names())) < contract.ValueNamesMax // else not all names there
 	if id != l.c.DeviceID {
-		knows = knows && l.seen.file(ref).Told == told(names) // text is the file here, and the router heard of it
+		knows = knows && !on.AsIs && l.seen.file(ref).Told == told(names) // text is the file here, and the router heard of it
 	}
 	return func(name string) bool {
 		return knows && slices.Contains(names, name) && !slices.Contains(on.Lacks, name)
@@ -498,13 +498,15 @@ func (l *look) bring(space contract.LocalSpace, text []byte, was Came, sealed co
 }
 
 // expect remembers the text that the file gets now with the time of the copy: this write is no edit of the owner. A merge has
-// the time of the file here when that is later, and else one before the copy's: it never wins over what it was made of.
+// the time of the file here when that is later, and else one before the copy's: it never wins over what it was made of. Its
+// newest part is just before the copy, which has that time alone.
 func (l *look) expect(ref contract.ValuesFileRef, out []byte, edited, own int64, mode fs.FileMode, whole bool) {
+	s, newest := l.seen.file(ref), int64(0)
 	if !whole {
+		newest = max(edited-1, own, s.Newest)
 		edited = max(edited-2*contract.ValuesLookIntervalMs, 1)
 	}
-	s := l.seen.file(ref)
-	s.Comes = &comes{Text: sumOf(out), Edited: min(edited-(l.now()-l.heard), l.c.Now().UnixMilli()), Came: edited, Mode: mode}
+	s.Comes = &comes{Text: sumOf(out), Edited: min(edited-(l.now()-l.heard), l.c.Now().UnixMilli()), Came: edited, Newest: newest, Mode: mode}
 	if !whole && own > edited {
 		s.Comes.Edited, s.Comes.Came = s.Edited, s.Came
 	}

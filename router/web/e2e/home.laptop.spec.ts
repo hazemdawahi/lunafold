@@ -2,6 +2,8 @@ import { expect, leaveApp, openSignedIn, test } from "./fixtures.ts";
 import { answeredOneByOne, dailyTasks, firstDay, firstSessionOpens, firstSessionStays, homeOverview, homeParts, nothingMovesUnderAFinger, readsOnTheGround, realRequests, rowsKeepTheirPlaces, sleepCard, titlesShowWhole, wakesTheComputer } from "./home-cases.ts";
 import { LAPTOP, PHONE, shot, SHOTS_DIR, TABLET, wantsWidth, wholeShot } from "./look.ts";
 
+test.use({ ourSessions: true });
+
 // Home beside the sidebar: one column in the middle of the room there is, at laptop size, 1440x900, on a tablet and in a
 // small window. The Playwright project "chromium-laptop" runs this file; home.spec.ts has the phone.
 

@@ -215,6 +215,9 @@ type LaptopConfig struct {
 	// GetReady false: this laptop installs neither Homebrew's tools nor projects' tools and packages (environment.md §11);
 	// nil is true.
 	GetReady *bool `json:"getReady,omitempty"`
+	// RunJobs false: this computer takes no command from the owner's other computers (jobs.md §13). nil is true, but on one that
+	// a company manages or another person administers.
+	RunJobs *bool `json:"runJobs,omitempty"`
 	// RemoteSessionModes are the agent modes remotely started or switched sessions may use on
 	// this laptop; nil means DefaultRemoteSessionModes. DefaultSessionMode is always taken, and a
 	// mode of NeverRemoteSessionModes never (D-342), but for OwnerYesModes once the owner's yes
@@ -322,6 +325,16 @@ type DaemonStatus struct {
 	// are absent from an older daemon.
 	Warnings   []Warning             `json:"warnings,omitzero"`
 	AgentFiles []NamespaceSyncStatus `json:"agentFiles,omitzero"`
+	// Staying are the agents of which sessions stay on this computer; absent: none.
+	Staying []DaemonStaying `json:"staying,omitzero"`
+}
+
+// DaemonStaying says why sessions of an agent stay on this computer (agents.md §8.5): Sessions of them were edited or
+// forked, or the agent's program here is TooOld for any.
+type DaemonStaying struct {
+	Agent    string `json:"agent"`
+	Sessions *int64 `json:"sessions,omitzero"`
+	TooOld   bool   `json:"tooOld,omitempty"`
 }
 
 // HookReply is the daemon's answer to `lunafold hook <Event>` (config.md §3).
@@ -447,11 +460,75 @@ type WrapperInjectPromptEvent struct {
 // FlushRequest is POST /v1/sync/flush on the control socket; Namespace nil = all.
 type FlushRequest struct {
 	Namespace *string `json:"namespace"`
+	// Folder is a folder of a space, Namespace's: the answer then names what of its project stays behind (Pending).
+	Folder *string `json:"folder,omitempty"`
+	// Data asks for the big files of that project too: they are looked at and said to the router before the answer.
+	Data bool `json:"data,omitempty"`
 }
 
 // FlushResponse maps namespaces to the seq committed by the flush.
 type FlushResponse struct {
 	Heads map[string]int64 `json:"heads"`
+	// Applied is, for each space flushed, the later of this computer's last commit and what it has applied: what the person
+	// sees in the folder. Heads can be older.
+	Applied map[string]int64 `json:"applied,omitempty"`
+	// Pending are the files of the project of Folder that the router does not have as they are here; nil with none.
+	Pending *FlushPending `json:"pending,omitempty"`
+	// Data: this computer has big files, and Pending names those too. False: what git ignores does not leave it.
+	Data bool `json:"data,omitempty"`
+	// Conflicts are versions of this computer that lost their name to another device's and lie beside it: the newest
+	// flushPendingMax of the project of Folder. Each is named once, to every flush that began before the first answer with it.
+	Conflicts []FlushConflict `json:"conflicts,omitempty"`
+}
+
+// FlushPending is what stays behind: Count files, of which Files are the first ones, at most flushPendingMax: ordinary files,
+// those with a Size last, then big ones that a start needs, then other big ones, each the newest first.
+type FlushPending struct {
+	Count int64       `json:"count"`
+	Files []FlushFile `json:"files"`
+}
+
+// FlushFile is a file that stays behind.
+type FlushFile struct {
+	Path string `json:"path"` // space path; one that ends in "/" is a folder of which nobody can say what is in it
+	// Size is only set for an ordinary file of dataMinBytes or more that is on its way: it can take many minutes.
+	Size *int64 `json:"size,omitempty"`
+	// Data: a big file (FreshFile). The next two are only set for one.
+	Data bool `json:"data,omitempty"`
+	// ChangedAt is 0 for one that does not go by itself, since nobody can read it or its name does not sync.
+	ChangedAt *int64 `json:"changedAt,omitempty"`
+	Input     bool   `json:"input,omitempty"`
+}
+
+// FlushConflict is a file of which two machines made a version: another machine's has the name, this computer's own is Copy.
+type FlushConflict struct {
+	Path string `json:"path"`
+	Copy string `json:"copy"`
+}
+
+// SyncerConflicts is implemented by a Syncer that remembers which versions of this device lost their name. It is asked for by a
+// type assertion.
+type SyncerConflicts interface {
+	// Conflicts are the files of ns whose version from here became a conflict copy (state.md §8) since this program began, the
+	// newest first, at most pendingPathsMax. The copy need not be there any more.
+	Conflicts(ns string) []FlushConflict
+}
+
+// AppliedResponse is GET /v1/sync/applied on the control socket (config.md §3): what has arrived here of a folder.
+type AppliedResponse struct {
+	// Seq is the last commit of which every file of the folder's project is here (SyncerIn). It counts no own commit, as
+	// FlushResponse.Applied does.
+	Seq   int64  `json:"seq"`
+	Holds string `json:"holds,omitempty"` // the first file that waits
+	// Refused is the first file of the folder's project of which this computer has an older version, since it could not write
+	// the router's (SyncerRefused).
+	Refused *RefusedFile `json:"refused,omitempty"`
+}
+
+// RefusedFile is a file that a device could not write, and the rule of its warning.
+type RefusedFile struct {
+	Path string `json:"path"`
+	Rule string `json:"rule"`
 }
 
 // SpaceScopeRequest is POST /v1/sync/resume and /rescan: one space, or nil for all.

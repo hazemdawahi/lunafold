@@ -1,0 +1,7 @@
+{
+  "idempotencyKey": "01m9zm4rdc8kqxw7m2v5t3h9jb",
+  "changes": [
+    { "op": "delete", "path": "sessions/5c8e2f1a-9b3d-4e7f-a6c2-0d1e4b8f9a73/files/a.txt", "base": { "any": true } }
+  ],
+  "seen": { "5c8e2f1a-9b3d-4e7f-a6c2-0d1e4b8f9a73": -1 }
+}

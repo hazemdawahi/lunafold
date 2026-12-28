@@ -59,6 +59,9 @@ type outEvent struct {
 // While the router has no room the events go out without the pictures and long outputs they name; those
 // are stored once it takes them (Owes, stream.md §8.7).
 func (s *Sync) emitEvents(ctx context.Context, sid string, epoch int64) error {
+	if s.deps.BackgroundOnly {
+		return nil // no page shows a session (config.md §3): nothing is read, uploaded or asked for one
+	}
 	r := s.session(sid)
 	f, err := os.Open(s.mirrorPath(sid))
 	if errors.Is(err, fs.ErrNotExist) {

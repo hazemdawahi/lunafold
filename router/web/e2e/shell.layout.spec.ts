@@ -8,7 +8,7 @@ import { brokenDownload, brokenScreen, chat, expectLayout, fileOverThePage, kept
 // WebKit: nothing is lost when the width changes or a document opens. shell.laptop.spec.ts runs the same cases in a
 // desktop browser.
 
-test.use({ viewport: PHONE });
+test.use({ ourSessions: true, viewport: PHONE });
 
 const doc = (page: Page) => page.locator('[data-slot="doc-view"]');
 const panel = (page: Page) => page.locator('[data-slot="doc-panel"]');

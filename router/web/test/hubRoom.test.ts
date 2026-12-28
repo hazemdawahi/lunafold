@@ -8,7 +8,7 @@ import waiting from "../../../contracts/examples/files-api/DeploymentStatus.wait
 import { ApiError } from "../src/api/errors.ts";
 import { statusApi } from "../src/api/routes.ts";
 import type { DeploymentStatus, Settings, Warning } from "../src/contract.ts";
-import { formatStored, formatTime, nextFreeDay } from "../src/lib/format.ts";
+import { formatStored, freeDayWords, nextFreeDay } from "../src/lib/format.ts";
 import { app } from "../src/state/app.ts";
 import { hubRoom, keepOnMachines, noRoomFor, type HubRoom, type RoomStatus } from "../src/state/hubRoom.ts";
 import { historyLine, roomLine } from "../src/ui/machines/hub.ts";
@@ -139,10 +139,11 @@ describe("the hub's page", () => {
 
   it("says when what waits goes on, in the reader's own zone, and not after that", () => {
     const until = NOW + HOUR;
-    expect(line({ show: "day", bytes: 1.2 * GB, until })).toBe(`1.2 GB more goes up after ${formatTime(until, "en-US")}, when Cloudflare's free day starts again.`);
-    expect(line({ show: "day", bytes: null, until })).toMatch(/^The rest goes up after /);
+    const then = freeDayWords(until, NOW, "en-US");
+    expect(line({ show: "day", bytes: 1.2 * GB, until })).toBe(`1.2 GB more goes up ${then}, when Cloudflare's free day starts again.`);
+    expect(line({ show: "day", bytes: null, until })).toBe(`The rest goes up ${then}, when Cloudflare's free day starts again.`);
     // The machine that has it is off: midnight alone brings nothing up.
-    expect(roomLine({ show: "day", bytes: 1.2 * GB, until }, NOW, "en-US", "build-box")).toBe(`1.2 GB more goes up after ${formatTime(until, "en-US")}, once build-box is online.`);
+    expect(roomLine({ show: "day", bytes: 1.2 * GB, until }, NOW, "en-US", "build-box")).toBe(`1.2 GB more goes up ${then}, once build-box is online.`);
     expect(line({ show: "day", bytes: 1, until }, until)).toBeNull();
   });
 

@@ -1,0 +1,17 @@
+{
+  "lease": {
+    "sessionId": "5c8e2f1a-9b3d-4e7f-a6c2-0d1e4b8f9a73",
+    "holderDeviceId": "dev_01m2h6rpe8nq3q1hhw4qwhkr9d",
+    "epoch": 6,
+    "kind": "tui",
+    "status": "active",
+    "grantedAt": 1797431405000,
+    "expiresAt": 1797431465000
+  },
+  "transcript": {
+    "version": 14,
+    "size": 48213,
+    "contentId": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
+    "deviceId": "dev_01m2h6s0zv4c8t9x7k3b5n6w2q"
+  }
+}

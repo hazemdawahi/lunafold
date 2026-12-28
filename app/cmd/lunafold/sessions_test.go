@@ -27,8 +27,8 @@ func told(t *testing.T, ad contract.AgentAdapter, err error) bool {
 	return reflect.ValueOf(a).Elem().FieldByName("opts").FieldByName("BackgroundOnly").Bool()
 }
 
-// LUNAFOLD_SESSIONS reaches the adapter by both ways that build one, and so far `hooks install` writes the same with it
-// and without (config.md §3, D-1080).
+// LUNAFOLD_SESSIONS reaches the adapter by both ways that build one, and `hooks install` writes the hooks that serve only
+// sessions of our own with on alone (config.md §3, agents.md §4.1).
 func TestTheSwitchReachesTheAdapter(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
@@ -47,7 +47,6 @@ func TestTheSwitchReachesTheAdapter(t *testing.T) {
 		Agents: contract.AgentsConfig{Claude: contract.ClaudeAgentConfig{Enabled: true, AcpAdapter: config.AcpAdapterSpec}}}); err != nil {
 		t.Fatal(err)
 	}
-	var written []string
 	for _, value := range []string{"on", "", "ON", "absent"} {
 		t.Setenv(contract.EnvSessions, value)
 		if value == "absent" {
@@ -82,11 +81,11 @@ func TestTheSwitchReachesTheAdapter(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		written = append(written, string(b))
-	}
-	for _, w := range written {
-		if w != written[0] || !strings.Contains(w, "UserPromptSubmit") {
-			t.Errorf("hooks install wrote\n%s\nand with on\n%s", w, written[0])
+		for event, always := range map[string]bool{"SessionStart": true, "UserPromptSubmit": true, "PreToolUse": true, "Stop": true, "StopFailure": true,
+			"SessionEnd": true, "Interrupt": true, "PermissionRequest": false, "Notification": false, "MessageDisplay": false} {
+			if got := strings.Contains(string(b), `"`+event+`"`); got != (always || value == "on") {
+				t.Errorf("%q: hooks install wrote %s: %v\n%s", value, event, got, b)
+			}
 		}
 	}
 }

@@ -242,7 +242,9 @@ func TestASignInWithoutLunafoldIsSeen(t *testing.T) {
 		h := newHarness(t)
 		ad := h.simple("build=Build")
 		if own {
-			ad.Auth = contract.AgentAuthStatus{Agent: "simple", Kind: contract.AuthNone}
+			if err := ad.SignOut(t.Context(), nil, nil, nil); err != nil { // the engine asks it already
+				t.Fatal(err)
+			}
 		}
 		h.script = func(p *fakes.Process) {
 			serveScripted(p, func(s *scripted, m rpcIn) {

@@ -155,9 +155,10 @@ func TestTheTestsOutliveTheirAgent(t *testing.T) {
 	if s := w.look(suite); s.SeenBy(claude.session).End || !s.SeenBy(codex.session).End {
 		t.Errorf("who has read the end: %+v", s.Seen)
 	}
-	owner := w.call("lunafold", "jobs")
-	if !strings.Contains(owner, suite) || !strings.Contains(owner, "exit code 1") {
-		t.Errorf("lunafold jobs says %q", owner)
+	// The owner reads it by its id: that needs no hub.
+	owner := w.call("lunafold", "jobs", "read", suite)
+	if !strings.HasPrefix(owner, suite+": ended at ") || !strings.Contains(owner, "exit code 1") || !strings.Contains(owner, "500 tests, 1 failed") {
+		t.Errorf("lunafold jobs read says %q", owner)
 	}
 	if left, err := jobs.Unended(w.jobs); err != nil || len(left) > 0 {
 		t.Errorf("still running: %v, %v", left, err)

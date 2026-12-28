@@ -35,6 +35,9 @@ func TestStatusPrintsFolderReasonAndWarnings(t *testing.T) {
 	fail := func(code contract.ErrorCode) *contract.ErrorBody {
 		return &contract.ErrorBody{Code: code, Message: "a text of the hub"}
 	}
+	day, capped := fail(contract.CodePlatformQuotaExceeded), fail(contract.CodePlatformQuotaExceeded)
+	day.Details = map[string]any{"quota": "doRowsWrittenPerDay", "resetAt": float64(*at(24, 0))} // as it comes over the wire
+	capped.Details = map[string]any{"quota": "spendingCap"}
 	guard := "cnf_123"
 	folder := func(sp contract.DaemonSpaceStatus) contract.DaemonStatus {
 		sp.SpaceID, sp.Path = "spc_1", "/Users/sam/dev"
@@ -104,10 +107,32 @@ func TestStatusPrintsFolderReasonAndWarnings(t *testing.T) {
 			st.AgentFiles = []contract.NamespaceSyncStatus{{Namespace: "agt_claude", State: contract.SyncError, LastError: fail(contract.CodeUnavailable)},
 				{Namespace: "agt_codex", State: contract.SyncSyncing, PendingDownloads: 3}, {Namespace: "agt_opencode", State: contract.SyncIdle}}
 		}), "Connected. ~/dev is in sync.\nClaude's files: your hub does not answer. It tries again.\nCodex's files: 3 are coming.\n"},
+		"edited sessions of an agent": {with(folder(idle), func(st *contract.DaemonStatus) {
+			st.Staying = []contract.DaemonStaying{{Agent: "codex", Sessions: n(2)}}
+		}), "Connected. ~/dev is in sync.\n2 Codex sessions stay on this computer. They were edited or forked.\n"},
+		"one edited session, and nobody connected": {with(folder(idle), func(st *contract.DaemonStatus) {
+			st.Router.Connected, st.Staying = false, []contract.DaemonStaying{{Agent: "codex", Sessions: n(1)}}
+		}), "Not connected.\n1 Codex session stays on this computer. It was edited or forked.\n"},
+		"an agent that is too old": {with(folder(idle), func(st *contract.DaemonStatus) {
+			st.Staying = []contract.DaemonStaying{{Agent: "codex", TooOld: true}}
+		}), "Connected. ~/dev is in sync.\nCodex on this computer is too old, so its sessions stay here. Update Codex.\n"},
 		"offline": {with(folder(contract.DaemonSpaceStatus{State: contract.SyncError, PendingUploads: 7, LastError: fail(contract.CodeUnavailable)}),
 			func(st *contract.DaemonStatus) { st.Router.Connected = false }), "Not connected. 7 files wait to go up.\n"},
 		"offline since yesterday": {with(folder(contract.DaemonSpaceStatus{State: contract.SyncIdle, LastSyncAt: at(-6, 20)}),
 			func(st *contract.DaemonStatus) { st.Router.Connected = false }), "Not connected. Last in sync: yesterday, 18:20.\n"},
+		"the hub's free day is used up": {with(folder(contract.DaemonSpaceStatus{State: contract.SyncError, PendingUploads: 7, LastError: day}),
+			func(st *contract.DaemonStatus) { st.Router = contract.DaemonRouterStatus{LastError: day} }),
+			"Your hub rests: Cloudflare's limit for today is reached. It goes on tomorrow, 00:00. 7 files wait to go up.\n"},
+		"his own spending limit": {with(folder(contract.DaemonSpaceStatus{State: contract.SyncIdle, LastSyncAt: at(13, 57)}),
+			func(st *contract.DaemonStatus) { st.Router = contract.DaemonRouterStatus{LastError: capped} }),
+			"Your hub rests: the spending limit that you set at Cloudflare is reached. Last in sync: 13:57.\n"},
+		"the hub's own day is over, and it still answers": {with(folder(contract.DaemonSpaceStatus{State: contract.SyncError, LastError: day}), func(st *contract.DaemonStatus) {
+			st.AgentFiles = []contract.NamespaceSyncStatus{{Namespace: "agt_claude", State: contract.SyncError, LastError: day},
+				{Namespace: "agt_codex", State: contract.SyncIdle, Waiting: &contract.SyncWaiting{Files: 2, For: contract.WaitForDay, Until: at(24, 0)}}}
+		}), "Connected.\n~/dev: syncing stopped: today's free limit is used up. It goes on tomorrow, 00:00.\n" +
+			"Claude's files: today's free limit is used up. It goes on tomorrow, 00:00.\nCodex's files: today's free limit is used up. It goes on tomorrow, 00:00.\n"},
+		"first copies wait for the day": {folder(contract.DaemonSpaceStatus{State: contract.SyncIdle, Waiting: &contract.SyncWaiting{Files: 9, Bytes: 5, For: contract.WaitForDay, Until: at(24, 0)}}),
+			"Connected.\nThe rest goes up tomorrow, 00:00, when Cloudflare's free day starts again.\n"},
 		"removed": {with(folder(contract.DaemonSpaceStatus{State: contract.SyncError, LastError: fail(contract.CodeUnauthorized)}), func(st *contract.DaemonStatus) {
 			st.Router = contract.DaemonRouterStatus{Stopped: true, LastError: fail(contract.CodeUnauthorized)}
 		}), "This computer was removed from your workspace. Nothing syncs until you set it up again: `npx lunafold init`.\n"},

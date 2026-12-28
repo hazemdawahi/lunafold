@@ -240,6 +240,8 @@ export function createRegistration(setupCode: string | null) {
   const pre = new Prefetch<RegisterOptionsResponse>(() => authApi.registerOptions(setupCode ?? undefined));
   return {
     warm: () => void pre.warm(),
+    /** The new passkey was sent, and the hub said neither yes nor no: it may have it, and its code is used then (auth.md §3). */
+    unheard: false,
     async run(name: string): Promise<RegisterVerifyResponse> {
       const opts = await pre.take();
       let response: RegistrationResponseJSON;
@@ -249,7 +251,15 @@ export function createRegistration(setupCode: string | null) {
         throw passkeyError(e);
       }
       await oldSignInEnded();
-      return authApi.registerVerify({ ceremonyId: opts.ceremonyId, response, name: name.slice(0, 64) || undefined });
+      try {
+        return await authApi.registerVerify({ ceremonyId: opts.ceremonyId, response, name: name.slice(0, 64) || undefined });
+      } catch (e) {
+        // A browser sends a request again by itself when its connection breaks. The hub has the passkey from the first time
+        // then, and to the second one it says that it does not know this ceremony any more. So it does when the answer is late.
+        const gone = isApiError(e, "invalid_request") && e.details.field === "ceremonyId";
+        if (gone || (isApiError(e) && (e.status === 0 || e.status >= 500) && !e.is("platform_quota_exceeded"))) this.unheard = true;
+        throw gone ? new Error("That took too long, or the connection broke. Tap the button to try again.") : e;
+      }
     },
   };
 }

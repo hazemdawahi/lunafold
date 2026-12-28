@@ -1,0 +1,10 @@
+{
+  "v": 1,
+  "type": "error",
+  "ts": 1797431405000,
+  "replyTo": "m-000045",
+  "code": "forbidden",
+  "message": "Lunafold runs no sessions of its own here. Use your agent in its own window.",
+  "retryable": false,
+  "details": { "reason": "sessions_off" }
+}

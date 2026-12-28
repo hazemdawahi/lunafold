@@ -20,27 +20,41 @@ const (
 
 func lockOf(sessionID string) string { return lockFolder + "/" + sessionID + ".lock" }
 
-// SessionOpen reports whether a program that Lunafold did not start has the session open here (agents.md §8.4). Codex's
-// lock names no process, so there are no pids.
+// SessionOpen reports whether a program that Lunafold did not start has the session open here, or could have it without a
+// lock (agents.md §8.4). Codex's lock names no process, so there are no pids.
 func (a *Adapter) SessionOpen(sessionID string) (bool, []int) {
+	return a.locked(sessionID) || a.unlockable(sessionID), nil
+}
+
+func (a *Adapter) locked(sessionID string) bool {
 	if a.runs.has(sessionID) {
-		return false, nil
+		return false
 	}
 	home, err := os.OpenRoot(a.o.CodexHome)
 	if err != nil {
-		return false, nil
+		return false
 	}
 	defer home.Close()
 	if _, err := home.Stat(lockOf(sessionID)); err != nil { // nobody has a session without its lock file
-		return false, nil
+		return false
 	}
 	open, _ := a.lockWhile(sessionID, func() error { return nil })
-	return open, nil
+	return open
 }
 
-// Attachment is the terminal, app or IDE that has the session open.
+// unlockable reports whether the Codex that made the session takes no lock and wrote to it a short while ago: it can be
+// open in an editor that brought that version along (D-1105).
+func (a *Adapter) unlockable(sessionID string) bool {
+	if !a.o.BackgroundOnly || a.o.Role != contract.DeviceLaptop {
+		return false
+	}
+	c, ok := a.look(sessionID, false, false)
+	return ok && tooOld(c.Version) && a.o.Clock.Now().UnixMilli()-c.UpdatedAt < contract.CodexOldQuietMs
+}
+
+// Attachment is the terminal, app or IDE that has the session open. Only a lock shows one.
 func (a *Adapter) Attachment(sessionID string) *contract.RegistrationAttached {
-	if open, _ := a.SessionOpen(sessionID); !open {
+	if !a.locked(sessionID) {
 		return nil
 	}
 	return &contract.RegistrationAttached{Kind: "tui"}
@@ -49,6 +63,12 @@ func (a *Adapter) Attachment(sessionID string) *contract.RegistrationAttached {
 // WhileClosed runs write while no Codex can open the session (contract.SessionGuard). It waits for a Codex of its own
 // that is just ending: that one is no terminal.
 func (a *Adapter) WhileClosed(sessionID string, write func() error) error {
+	if a.unlockable(sessionID) {
+		return contract.Errorf(contract.CodeOpenInTerminal, "session %s can be open in an older Codex on this device", sessionID)
+	}
+	if a.o.BackgroundOnly && !a.homeHere() { // the locks' folder would make one
+		return contract.NewError(contract.CodeUnavailable, "Codex has no home folder on this device")
+	}
 	for waited := false; ; waited = true {
 		own := a.runs.of(sessionID)
 		open, err := a.lockWhile(sessionID, write)

@@ -13,8 +13,10 @@ import type {
   ErrorCode,
   RelPath,
   RelPathOrRoot,
+  Seq,
   Sha256,
   SpaceId,
+  TimestampMs,
 } from "./index.ts";
 
 // -- from a device (data-moves.md §3) -----------------------------------------------------------------------------
@@ -151,6 +153,8 @@ export interface DataTransferOrder {
   background: boolean;
   /** The owner asked for it, so it goes on where the laptop's network costs money. */
   asked?: true;
+  /** Between two computers, through the router's tunnel (data-moves.md §5.8). */
+  relay?: true;
   together?: DataTogether;
 }
 /** The `ack` of `data.transfer`. */
@@ -189,7 +193,7 @@ export function dataFolderIn(root: RelPathOrRoot, set: { path: RelPath; kind: Da
 // -- for the page (data-moves.md §7, §8) ----------------------------------------------------------------------------
 
 /** What a file that somebody wants waits for (data-moves.md §5.4). */
-export type DataWhy = "asleep" | "no_path" | "no_room" | "in_use" | "costly" | "paced" | "month_limit" | "paused";
+export type DataWhy = "asleep" | "no_path" | "no_room" | "in_use" | "costly" | "paced" | "month_limit" | "paused" | "day";
 /** A device that wants a file and does not have its current version. */
 export type DataComing = {
   to: DeviceId;
@@ -305,10 +309,10 @@ export type StoryStep = {
     }
   | { by: StoryDevice; placed: RelPath }
   | { owner: "confirms" | "rejects" }
-  /** A device that knows no big files commits this file, which makes this version of its entry. */
-  | { index: RelPath; entry: number }
+  /** A device that knows no big files commits this file, which makes this version of its entry. `is`: what it is when it is no file. */
+  | { index: RelPath; entry: number; is?: "dir" | "symlink" }
   /** One that knows them commits it with `fromData`, or as a new file. */
-  | { by: StoryDevice; back: RelPath; entry: number }
+  | { by: StoryDevice; back: RelPath; entry: number; is?: "dir" | "symlink" }
 );
 /** Normative: the router and the fakes in Go both run them. */
 export interface DataStories {
@@ -318,4 +322,35 @@ export interface DataStories {
     ordinaryFiles?: number;
     steps: StoryStep[];
   }[];
+}
+
+/** `GET /v1/data/missing` (data-moves.md §8.1). `folder`, `from`, `why` and `againAt` are those of the one that waits longest. */
+export interface DataMissing {
+  files: number;
+  /** What is still to come of them. */
+  bytes: Bytes;
+  /** The input or results folder, or the file itself. */
+  folder?: RelPath;
+  from?: DeviceId;
+  /** Absent while it moves or waits for its turn. */
+  why?: DataWhy;
+  /** When it goes on: always with `day`, with `paced` when it is known. */
+  againAt?: TimestampMs;
+  /** The days that a free router needs to pass these bytes on, from two on. */
+  atLeastDays?: number;
+  /** With `on`: what that device made in input folders since its start. Not counted, and nobody brings it. */
+  stays?: { folder: RelPath; bytes: Bytes };
+  /** Without `on`: what only devices without a path to this one have. Not counted, so a start does not wait for it. */
+  elsewhere?: DataElsewhere;
+  /** The last commit of the space at the answer: a file that is no big one any more came with a commit up to it. */
+  seq?: Seq;
+}
+export interface DataElsewhere {
+  files: number;
+  /** Of all of it. */
+  bytes: Bytes;
+  /** The largest of it: an input or results folder, or the file itself. */
+  folder: RelPath;
+  /** The device that has the largest. Absent: none has it any more. */
+  from?: DeviceId;
 }

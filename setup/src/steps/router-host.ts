@@ -10,7 +10,7 @@ import type { AccountWorker, CloudflareAccount, WorkerSettings } from "../io/typ
 import { rand4, rand6 } from "../lib/names.ts";
 import { withRetry } from "../lib/retry.ts";
 import { platformOf } from "../platform/index.ts";
-import { hasHub } from "../state.ts";
+import { begunHere, hasHub, uploadEnded } from "../state.ts";
 import { oneLine } from "../ui/look.ts";
 import { ask, cloudflareFor, guarded } from "./cloudflare.ts";
 import { machineName, need } from "./common.ts";
@@ -28,10 +28,21 @@ export interface Hub extends AccountWorker {
 export interface Seen {
   hubs: Hub[];
   silent: string[];
+  /**
+   * Names of Lunafold's with nothing in them that this computer did not begin: another one may be uploading its hub there.
+   * `leftMs`: after that such an upload was cut.
+   */
+  filling: { name: string; leftMs: number }[];
+  /** Every Worker that was looked at and has something in it. */
+  names: Set<string>;
 }
 
 /** A name that setup gave: `lunafold`, and `lunafold-<rand6>`. */
 export const OUR_NAME = new RegExp(`^${DEFAULT_WORKER_NAME}(-[a-z0-9]{6})?$`);
+
+/** For how long a Worker with nothing in it can still be an upload that runs; 0: that one was cut, or its age is not known. */
+const uploadLeftMs = ({ io }: Ctx, { createdAt }: AccountWorker): number =>
+  createdAt === null ? 0 : Math.max(0, Math.min(createdAt + DEFAULTS.setupUploadMs - io.clock.now(), DEFAULTS.setupUploadMs));
 
 /** The address in a hub's settings. A Worker with none, or with something else there, is no hub. */
 const ADDRESS = /^https:\/\/[a-z\d](?:[a-z\d.-]*[a-z\d])?$/i;
@@ -39,14 +50,15 @@ const ADDRESS = /^https:\/\/[a-z\d](?:[a-z\d.-]*[a-z\d])?$/i;
 /**
  * The hubs of the account that setup took, whatever their names. Where that account was a guess, the others that this
  * sign-in opens are looked at too: `--recover` and `join` read all their Workers, `init` those with a name that setup gives.
+ * `known`: those that an earlier look of this run has read.
  */
-export async function lookForHubs(ctx: Ctx): Promise<Seen> {
+export async function lookForHubs(ctx: Ctx, known: ReadonlySet<string> = new Set()): Promise<Seen> {
   const { io, opts, session, state } = ctx;
   const cf = cloudflareFor(ctx);
-  const seen: Seen = { hubs: [], silent: [] };
+  const seen: Seen = { hubs: [], silent: [], filling: [], names: new Set(known) };
   const look = async (account: CloudflareAccount, all: boolean): Promise<void> => {
     const there = await withRetry(io.clock, () => cf.listWorkers(account.id));
-    const workers = all ? there : there.filter((w) => OUR_NAME.test(w.name));
+    const workers = there.filter((w) => (all || OUR_NAME.test(w.name)) && !known.has(w.name));
     const atOnce = DEFAULTS.setupWorkersAtOnce;
     for (let i = 0; i < workers.length; i += atOnce) {
       const some = workers.slice(i, i + atOnce);
@@ -54,8 +66,15 @@ export async function lookForHubs(ctx: Ctx): Promise<Seen> {
       for (const [n, w] of some.entries()) {
         const its = settings[n] ?? null;
         const origin = its?.vars.LUNAFOLD_ORIGIN ?? "";
-        if (its === null) seen.silent.push(w.name);
-        else if (ADDRESS.test(origin)) seen.hubs.push({ ...w, account, settings: its, origin });
+        if (its !== null || (await withRetry(io.clock, () => cf.workerExists(account.id, w.name)))) {
+          seen.names.add(w.name);
+          if (its === null) seen.silent.push(w.name);
+          else if (ADDRESS.test(origin)) seen.hubs.push({ ...w, account, settings: its, origin });
+          continue;
+        }
+        // An upload makes the name first. One with nothing in it was cut, or another computer fills it right now.
+        const leftMs = uploadLeftMs(ctx, w);
+        if (leftMs > 0 && OUR_NAME.test(w.name) && !begunHere(state, account.id, w.name)) seen.filling.push({ name: w.name, leftMs });
       }
     }
   };
@@ -129,10 +148,46 @@ const nobodySays = (name: string): SetupError =>
     { why: "it may be a hub, and setup never makes a second one by itself." },
   );
 
-export const nameTaken = (name: string): SetupError =>
-  new SetupError("worker_name_taken", `Your Cloudflare account has something else named ${name}.`, "choose another name, or leave --worker-name out.", {
-    why: "setup never touches what it did not make.",
-  });
+export function beingFilled({ name, leftMs }: Seen["filling"][number]): SetupError {
+  const minutes = Math.max(1, Math.ceil(leftMs / 60_000));
+  return new SetupError(
+    "hub_filling",
+    "Another computer may be making a hub in this account right now.",
+    `wait ${minutes === 1 ? "1 minute" : `${minutes} minutes`}, then run the same command again.`,
+    { why: `${name} is there with nothing in it yet.` },
+  );
+}
+
+/** Setup makes no hub beside one that is there, or that may be there. */
+export function noOtherHub(ctx: Ctx, { hubs, silent, filling }: Seen): void {
+  if (hubs.length > 0) throw hubsThere(ctx, hubs);
+  const maybe = silent.find((name) => OUR_NAME.test(name));
+  if (maybe !== undefined) throw nobodySays(maybe);
+  const [first] = filling;
+  if (first !== undefined) throw beingFilled(first);
+}
+
+/** `drawn`: setup drew the name, and it was free then. The next run goes on with an upload of its own that ended late, or draws again. */
+export const nameTaken = (name: string, drawn = false): SetupError =>
+  new SetupError(
+    "worker_name_taken",
+    `Your Cloudflare account has something else named ${name}.`,
+    drawn ? "run the same command again. It goes on from here." : "choose another name, or leave --worker-name out.",
+    { why: "setup never touches what it did not make." },
+  );
+
+/**
+ * Why a new hub cannot have this name; null: it can. Nobody else draws the same one, but somebody can have typed it too: then
+ * setup fills only what this computer began, and neither the upload of another one nor an empty Worker of the person's own.
+ */
+export async function nameRefused(ctx: Ctx, accountId: string, name: string, typed: boolean): Promise<SetupError | null> {
+  if (await ask(ctx, (cf) => cf.workerExists(accountId, name))) return nameTaken(name, !typed);
+  if (!typed || begunHere(ctx.state, accountId, name)) return null;
+  const there = (await ask(ctx, (cf) => cf.listWorkers(accountId))).find((w) => w.name === name);
+  if (there === undefined) return null;
+  const leftMs = uploadLeftMs(ctx, there);
+  return leftMs > 0 ? beingFilled({ name, leftMs }) : nameTaken(name);
+}
 
 /**
  * The hub that `--recover` takes back: the one that was named, else the only one. In an account that was a guess that is
@@ -256,6 +311,7 @@ export async function hubInAccount(ctx: Ctx): Promise<void> {
     if (its?.vars.LUNAFOLD_ORIGIN === `https://${record.host}` && drawn) {
       // A run that was cut has uploaded it: this is the answer that it did not get.
       record.deployedAt = io.clock.now();
+      uploadEnded(state, accountId, record.workerName);
       return persist(ctx);
     }
   }
@@ -278,6 +334,7 @@ export async function hubInAccount(ctx: Ctx): Promise<void> {
         recovering: true,
         ...(bindings.some((b) => b.name === "S3_SECRET_ACCESS_KEY") ? { s3SecretsSetAt: io.clock.now() } : {}),
       };
+      uploadEnded(state, hub.account.id, hub.name);
       // Its server, on a computer that knows nothing of it.
       const provider = vars.LUNAFOLD_MACHINE_PROVIDER;
       if (state.machine === undefined && (provider === "fly" || provider === "own")) state.machine = { provider, name: machineName(provider) };
@@ -292,13 +349,12 @@ export async function hubInAccount(ctx: Ctx): Promise<void> {
       io.out.success(`Found your hub: ${described(ctx, hub)}.`);
       return;
     }
-    if (seen.hubs.length > 0) throw hubsThere(ctx, seen.hubs);
-    const maybe = seen.silent.find((name) => OUR_NAME.test(name));
-    if (maybe !== undefined) throw nobodySays(maybe);
+    noOtherHub(ctx, seen);
+    session.workersKnown = seen.names;
   }
   // Said now, before setup makes anything.
-  const { workerName } = opts;
-  if (workerName !== undefined && (await ask(ctx, (cf) => cf.workerExists(accountId, workerName)))) throw nameTaken(workerName);
+  const no = opts.workerName === undefined ? null : await nameRefused(ctx, accountId, opts.workerName, true);
+  if (no !== null) throw no;
 }
 
 // ---- the names of a new hub -------------------------------------------------------------------------------------------
@@ -306,13 +362,17 @@ export async function hubInAccount(ctx: Ctx): Promise<void> {
 /** A name that nothing in the account has. What has it already is left alone, whatever it is. */
 async function freeWorkerName(ctx: Ctx, accountId: string): Promise<string> {
   const { io, opts, state } = ctx;
-  const free = async (name: string) => !(await ask(ctx, (cf) => cf.workerExists(accountId, name)));
-  if (opts.workerName !== undefined) {
-    if (await free(opts.workerName)) return opts.workerName;
-    throw nameTaken(opts.workerName);
+  const typed = opts.workerName;
+  const recorded = typed ?? state.router?.workerName;
+  if (recorded !== undefined) {
+    const no = await nameRefused(ctx, accountId, recorded, typed !== undefined || state.router?.chosen === true);
+    if (no === null) return recorded;
+    // One of an earlier run is drawn again, but not beside another computer that makes its hub under it right now.
+    if (typed !== undefined || (no.code === "hub_filling" && !opts.newHub)) throw no;
   }
-  const recorded = state.router?.workerName;
-  if (recorded !== undefined && (await free(recorded))) return recorded;
+  const free = async (name: string) => (await nameRefused(ctx, accountId, name, false)) === null;
+  // Drawn here, and its upload was cut: the record of the hub may have forgotten it, and a new name would leave it behind.
+  for (const cut of state.begun ?? []) if (cut.accountId === accountId && !cut.typed && (await free(cut.name))) return cut.name;
   return drawn(async () => {
     const name = `lunafold-${rand6(io.random.bytes)}`;
     return (await free(name)) ? name : null;
@@ -341,6 +401,7 @@ async function addressName(ctx: Ctx, accountId: string): Promise<string> {
     ctx.made?.add("address");
     try {
       await ask(ctx, (cf) => cf.createWorkersSubdomain(accountId, name));
+      ctx.session.addressMadeAt = io.clock.now();
       return true;
     } catch (e) {
       // An answer that is an error made nothing; without an answer nobody knows.

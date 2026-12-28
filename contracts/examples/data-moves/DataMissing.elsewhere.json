@@ -1,0 +1,11 @@
+{
+  "files": 0,
+  "bytes": 0,
+  "elsewhere": {
+    "files": 4,
+    "bytes": 2600000000,
+    "folder": "search-model/checkpoints",
+    "from": "dev_01m2h6rpe8nq3q1hhw4qwhkr9d"
+  },
+  "seq": 4711
+}

@@ -7,7 +7,6 @@ import { nextUtcMidnight, now } from "./clock.ts";
 /** Also what is left of these errors when one kept an object from starting: a call to that object gets the message alone. */
 const USED_UP = "a Cloudflare daily quota is used up";
 const CAPPED = "the Cloudflare account reached the spending limit that its owner set";
-const QUOTAS: Record<string, string> = { "rows written": "doRowsWrittenPerDay", "volume of requests": "doRequestsPerDay" };
 
 /** The error of a full database, a used-up free day or a spending limit that is reached; null for anything else. */
 export function platformLimit(err: unknown): FilesError | null {
@@ -23,7 +22,8 @@ export function platformLimit(err: unknown): FilesError | null {
   if (used === undefined && !text.includes(USED_UP) && !/exceeded.*(rows|quota)|quota.*exceeded/i.test(text)) return null;
   const at = now();
   return new FilesError("platform_quota_exceeded", USED_UP, {
-    quota: QUOTAS[used ?? "rows written"] ?? used!,
+    // Its rows come as "rows read or written". Words that nobody knows are not shown to anybody.
+    quota: used === "volume of requests" ? "doRequestsPerDay" : "doRowsWrittenPerDay",
     resetAt: nextUtcMidnight(at),
     retryAfterMs: nextUtcMidnight(at) - at,
   });

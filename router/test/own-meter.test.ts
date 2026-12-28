@@ -33,6 +33,15 @@ it("counts what Cloudflare counts: rows of contents, calls to its objects, reque
   expect((await used()).requests - many.requests).toBeGreaterThanOrEqual(400);
 });
 
+it("counts the row of an alarm with the entry that sets it, since the object may sleep right after", async () => {
+  await spend(0);
+  await status();
+  const start = await used();
+  await withApp((app) => void Object.assign(app, { alarmAt: null })); // it woke up, so the next entry sets the alarm
+  await status();
+  expect(await used()).toEqual({ rows: start.rows + 1, requests: start.requests + 1 });
+});
+
 it("reads a piece by its name with one call for each row: the object says how long it is", async () => {
   const small = await upload(1000);
   const large = await upload(4 * MIB);

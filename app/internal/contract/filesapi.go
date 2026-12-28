@@ -440,6 +440,8 @@ type Device struct {
 	Capabilities []Capability `json:"capabilities,omitzero"`
 	// Restore is what it said in its last device.status (stream.md §7.6).
 	Restore *RestoreReport `json:"restore,omitempty"`
+	// Asleep: a computer whose last word was that it sleeps, also when its connection has ended since; false after a shutdown.
+	Asleep bool `json:"asleep,omitempty"`
 	// FileSync is how far it is behind and why; nil for a device that never reported and for a removed one.
 	FileSync *DeviceSync `json:"fileSync,omitempty"`
 }
@@ -848,6 +850,8 @@ type DeploymentStatus struct {
 	Ports *PortsStatus `json:"ports,omitzero"`
 	// AgentSessions says that the router runs sessions of our own (config.md §3). False: off, or an older router.
 	AgentSessions bool `json:"agentSessions,omitempty"`
+	// Jobs are what waits or runs on the devices, or ended lately (jobs.md §10).
+	Jobs []JobView `json:"jobs,omitempty"`
 }
 
 // PasskeysStatus is DeploymentStatus.Passkeys; Newest is nil while there is no passkey (auth.md §3).

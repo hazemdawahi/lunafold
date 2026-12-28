@@ -24,10 +24,12 @@ import (
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/control"
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/engine"
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/internal/logsafe"
+	"github.com/hazemdawahi/lunafold/app/internal/runtime/jobhost"
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/node"
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/portproc"
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/power"
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/secrets"
+	"github.com/hazemdawahi/lunafold/app/internal/runtime/starts"
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/values"
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/wsclient"
 )
@@ -70,6 +72,8 @@ type Options struct {
 	// SpaceFS tells why a linked folder is not synced, "" when it is (D-190); nil: this system's
 	// mount table (Linux), none on macOS.
 	SpaceFS func(path string) string
+
+	commands func(*Daemon) (starts.Host, startOptions) // tests: what newCommands gets
 }
 
 // Daemon is one running laptop daemon.
@@ -86,6 +90,10 @@ type Daemon struct {
 	tools   *tools
 	list    *computerList // what the owner's next computer gets ready with
 	ready   *ready        // the projects and Homebrew's tools, on a computer that joined
+	jobs    *jobhost.Host // the kept commands (jobs.go); nil on Windows
+
+	data     node.BigFiles // nil: every file is an ordinary one
+	commands *commands     // of the owner's other computers (start.go); nil: none
 
 	ports *portproc.Ports // the forwarded ports
 	logs  io.Writer       // the file of log, nil: a test's
@@ -95,7 +103,8 @@ type Daemon struct {
 
 	watch   *broadcaster
 	values  *values.Watch
-	agents  *manager.Manager
+	agents  *manager.Manager // nil without sessions of our own
+	found   *foundAgent      // an agent that nobody adds; nil: with sessions of our own
 	stopReq chan string
 	stopped sync.Once
 
@@ -210,17 +219,28 @@ func (d *Daemon) build() error {
 	}
 	caps = append(caps, contract.CapabilityAgentMode, contract.CapabilityOwnerYes, contract.CapabilityAgents, contract.CapabilityValues)
 	if contract.HostOS() != contract.OSWindows { // D-762, D-529
-		caps = append(caps, contract.CapabilityPower, contract.CapabilityForwards, contract.CapabilityData)
+		caps = append(caps, contract.CapabilityPower, contract.CapabilityForwards, contract.CapabilityData, contract.CapabilityDataRelay)
 	}
+	if o.BackgroundOnly { // stream.md §5.1
+		caps = slices.DeleteFunc(caps, func(c contract.Capability) bool {
+			return c == contract.CapabilityACP || c == contract.CapabilityAgentMode || c == contract.CapabilityOwnerYes || c == contract.CapabilityAgents
+		})
+	}
+	if d.jobs = d.newJobs(clock); d.jobs != nil {
+		caps = append(caps, contract.CapabilityJobs)
+	}
+	d.commands = d.newCommands(d.jobs.ForStarts(), d.forStarts(), clock)
+	caps = d.commands.caps(caps)
 	d.makeValues(clock)
 	d.back, d.tools = openBack(d, clock), newTools(d, clock)
 	d.list, d.ready = newComputerList(d, clock), newReady(d, clock)
+	d.data = d.bigFiles(caps, clock)
 	n, err := node.New(node.Config{Role: contract.DeviceLaptop, Version: o.Version, RouterURL: c.RouterURL, Components: o.Components,
 		DeviceID: c.DeviceID, Token: d.currentToken, OnUnauthorized: d.reloadToken, Secrets: []string{d.token},
 		StateDir: o.Paths.StateDir, AgentLogDir: filepath.Join(o.Paths.LogDir, "agents"), Executable: exe, ConfigDir: cfgDir,
 		Profile: d.profile(), Capabilities: caps, BackgroundOnly: o.BackgroundOnly,
 		Spaces:      d.spaces,
-		Data:        d.bigFiles(caps, clock),
+		Data:        d.data,
 		RemoteModes: func() []string { return config.RemoteModes(d.modes()) },
 		OwnerModes:  func() []string { return config.OwnerModes(d.modes()) },
 		Overrides:   overrides(c), OnSettings: d.onSettings, Clock: clock, Logger: d.log, Warnings: d.warnings,
@@ -228,6 +248,7 @@ func (d *Daemon) build() error {
 		OnValuesChanged: d.values.Changed, Values: engine.Values{Send: d.values.Flush}, KeepOut: d.keepOut,
 		Powers:  func() []contract.PowerAdopted { return d.servers.powers() },
 		Restore: d.back.forRouter, Spawn: d.ready.spawn,
+		Jobs:       d.jobs,
 		HTTPClient: httpClient, OwnerIdle: ownerIdle, Timing: timing, TuneWS: o.TuneWS})
 	if err != nil {
 		return err
@@ -236,8 +257,13 @@ func (d *Daemon) build() error {
 		return fmt.Errorf("daemon: %w", err)
 	}
 	d.Node = n
+	if s := d.commands.join(); s != nil && d.jobs != nil {
+		d.jobs.Starts = s
+	}
 	d.joinValues()
-	d.keepAgents(clock)
+	if !o.BackgroundOnly {
+		d.keepAgents(clock)
+	}
 	start := portproc.Command(o.Executable, d.logs)
 	if o.Executable == "" {
 		start = portproc.Inside(portproc.ServeOptions{HTTPClient: httpClient, Clock: clock, Logger: d.log})
@@ -249,11 +275,12 @@ func (d *Daemon) build() error {
 			return err
 		}})
 	n.OnForwards(d.ports.Set, d.ports.Drop)
-	n.Engine.AttachPower(d.Hub)
+	n.Engine.AttachPower(d.jobs.Behind(d.Hub, d.sleepBudget())) // the jobs first: it ends the connection
 	d.servers = newServers(d)
 	d.watch = newBroadcaster()
 	n.Engine.OnStatusChange(d.watch.notify)
 	n.WS.OnState(func(contract.ConnState) { d.watch.notify() })
+	d.makeFound(clock)
 	return nil
 }
 
@@ -327,7 +354,9 @@ func (d *Daemon) serve(ctx context.Context, ln net.Listener) error {
 	// Its own context: a stop ends npm at once, beside the last sync.
 	toolsCtx, stopTools := context.WithCancel(runCtx)
 	defer stopTools()
-	backDone, toolsDone := make(chan struct{}), make(chan struct{})
+	backDone, toolsDone, commandsDone, jobsDone := make(chan struct{}), make(chan struct{}), make(chan struct{}), make(chan struct{})
+	go func() { defer close(commandsDone); d.commands.run(runCtx) }()
+	go func() { defer close(jobsDone); _ = d.jobs.Run(runCtx) }()
 	go func() { defer close(backDone); d.back.run(runCtx) }()
 	go func() { defer close(toolsDone); d.tools.run(toolsCtx) }()
 	listDone := make(chan struct{})
@@ -353,7 +382,10 @@ func (d *Daemon) serve(ctx context.Context, ln net.Listener) error {
 	if err := d.Node.StartSync(runCtx); err != nil {
 		d.log.Error("sync did not start", "code", string(contract.CodeOf(err)))
 	}
-	d.agents.Start()
+	if d.agents != nil {
+		d.agents.Start()
+	}
+	defer d.followFound(runCtx)()
 	d.log.Info("daemon started", "version", d.opts.Version)
 	var reason string
 	for reason == "" {
@@ -374,7 +406,9 @@ func (d *Daemon) serve(ctx context.Context, ln net.Listener) error {
 	stopReady()
 	go d.servers.endAll() // beside the last sync, which it must not hold up
 	go d.Node.StopData(context.Background())
+	d.jobs.Say(d.sleepBudget())
 	d.Node.Engine.Sleep(contract.ContinuationShutdown, reason, d.sleepBudget())
+	d.jobs.Said()
 	cancel()
 	if nodeDone != nil {
 		<-nodeDone
@@ -387,7 +421,11 @@ func (d *Daemon) serve(ctx context.Context, ln net.Listener) error {
 	<-toolsDone
 	<-listDone
 	<-readyDone
-	d.agents.Close()
+	<-commandsDone
+	<-jobsDone
+	if d.agents != nil {
+		d.agents.Close()
+	}
 	return nil
 }
 

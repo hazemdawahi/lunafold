@@ -344,8 +344,10 @@ function notes(): Namespace {
   return namespace(NS2, [file("todo.md", Buffer.from("- buy milk\n"), 3), file("journal/2026-12.md", Buffer.from("# December\n"), 4), dir("journal", 2)], 12);
 }
 
-export function createState(opts: { fresh?: boolean } = {}): State {
+/** `ourSessions`: a hub that runs sessions of its own (`agentSessions`). Without it no list and no request has one. */
+export function createState(opts: { fresh?: boolean; ourSessions?: boolean } = {}): State {
   const status = clone(statusExample) as unknown as DeploymentStatus;
+  if (!opts.ourSessions) delete status.agentSessions;
   // The machine runs (the cloud session is waiting on it), and is a server of the owner's own that the hub can start and
   // stop; the guard is still open whatever today's date is.
   status.machine = { ...(clone(machineExample) as unknown as DeploymentStatus["machine"]), provider: "own", size: null, region: null, image: null };

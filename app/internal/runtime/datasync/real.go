@@ -43,21 +43,31 @@ func (r RealLayer) Look(ctx context.Context, spaceID string, how How) (Look, err
 	}
 	l, err := r.Layer.LookAs(ctx, spaceID, t, r.Keeper, data.How(how))
 	if err == nil {
-		l.Changes = append(l.Changes, r.unheard(spaceID, l)...)
+		unheard, err := r.unheard(spaceID, l)
+		if err != nil {
+			return Look{}, err
+		}
+		if l.Waiting == 0 {
+			l.Changes = append(l.Changes, unheard...)
+		} else {
+			for _, c := range unheard {
+				l.Fresh = append(l.Fresh, contract.FreshFile{Path: c.Path, Size: *c.Size, ChangedAt: r.Now().UnixMilli() - *c.AgeMs})
+			}
+		}
 		if r.Left != nil {
 			r.Left(spaceID, l.Left)
 		}
 	}
-	return Look{Changes: l.Changes, Needed: l.Needed, Waiting: l.Waiting, Next: l.Next, Again: l.Again, Ordinary: l.Ordinary}, err
+	return Look{Changes: l.Changes, Needed: l.Needed, Waiting: l.Waiting, Next: l.Next, Again: l.Again, Fresh: l.Fresh, Ordinary: l.Ordinary}, err
 }
 
 // unheard are the versions that met a conflict. The layer waits with them until the version of the router is here, and nobody
 // brings that one when it was deleted meanwhile: so they are said again after each look. One that lacks files which could not
-// be read yet looks the same from here, but the look names it.
-func (r RealLayer) unheard(spaceID string, l data.Look) (out []contract.DataChange) {
+// be read yet looks the same from here, but the look names it (Look.Part). While anything waits, none is said.
+func (r RealLayer) unheard(spaceID string, l data.Look) (out []contract.DataChange, err error) {
 	steps, err := r.Steps()
-	if err != nil || l.Waiting > 0 {
-		return nil
+	if err != nil {
+		return nil, err
 	}
 	for s := range r.Held() {
 		if s.SpaceID != spaceID || s.Version != 0 || slices.Contains(l.Part, s.Path) || slices.ContainsFunc(l.Changes, func(c contract.DataChange) bool { return c.Path == s.Path }) ||
@@ -68,10 +78,10 @@ func (r RealLayer) unheard(spaceID string, l data.Look) (out []contract.DataChan
 		if ok && h.Version == 0 && h.ManifestID == s.ManifestID {
 			continue // an older version of what comes (Layer.Older), which nobody has to hear of
 		}
-		out = append(out, putOf(s, h.Version))
+		out = append(out, putOf(s, h.Version, r.Now()))
 	}
 	slices.SortFunc(out, func(a, b contract.DataChange) int { return strings.Compare(a.Path, b.Path) })
-	return out
+	return out, nil
 }
 
 // Tracked reports whether git tracks a file of size bytes that is, or would be, at a space path (Options.Tracked): this device's

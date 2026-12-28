@@ -1,5 +1,5 @@
 import { oneShapeForTwoWaits, shapesStandWhereTheWordsCome } from "./arriving-cases.ts";
-import { test } from "./fixtures.ts";
+import { onBothSides, test } from "./fixtures.ts";
 import {
   deleteIsRed,
   editorLook,
@@ -27,8 +27,10 @@ import { LAPTOP, TABLET } from "./look.ts";
 // project "chromium-laptop" runs this file; files.look.spec.ts has the phone, and the focus that comes back from a
 // sheet the folder menu opened (desktop Chrome gives it back by itself there, so the case proves nothing here).
 
-test("laptop: the folder stays beside the open file, its row marked and its list as wide as the room it has", async ({ page, mock }) => {
-  await folderBesideTheFile(page, mock, LAPTOP, TABLET);
+onBothSides(() => {
+  test("laptop: the folder stays beside the open file, its row marked and its list as wide as the room it has", async ({ page, mock }) => {
+    await folderBesideTheFile(page, mock, LAPTOP, TABLET);
+  });
 });
 
 test("laptop: the marked row of the folder beside its file reads at 4.5 to 1, a protected file's word too, light and dark", async ({ page, mock }) => {
@@ -58,13 +60,17 @@ for (const size of [LAPTOP, TABLET]) {
     await readableEverywhere(page, mock);
   });
 
-  for (const waitsFor of ["the hub", "its code"] as const) {
-    test(`${size.width} px: waiting for ${waitsFor}, what stands in for Projects and Files stands where their words come`, async ({ page, mock }) => {
-      test.setTimeout(90_000);
-      await page.setViewportSize(size);
-      await shapesStandWhereTheWordsCome(page, mock, waitsFor);
-    });
-  }
+  test.describe("with sessions of our own", () => {
+    test.use({ ourSessions: true });
+
+    for (const waitsFor of ["the hub", "its code"] as const) {
+      test(`${size.width} px: waiting for ${waitsFor}, what stands in for Projects and Files stands where their words come`, async ({ page, mock }) => {
+        test.setTimeout(90_000);
+        await page.setViewportSize(size);
+        await shapesStandWhereTheWordsCome(page, mock, waitsFor);
+      });
+    }
+  });
 }
 
 test("laptop: a folder's path stands beside the tabs and shows its end, and the rows start at the same place in every folder", async ({ page, mock }) => {

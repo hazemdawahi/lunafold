@@ -105,6 +105,9 @@ For each kind of service the first of these sources that names an address counts
    An `app.env` counts as one too.
 4. **A Postgres or Redis of the Compose file without a port on this machine:** it gets its usual port, and that is said.
 
+A service that only source 3 or 4 names is marked (`Service.Guessed`). A server starts it all the same, a person's own
+computer leaves it out (§11.7).
+
 - **Names.** Every name in the example files and in the Compose files, and the usual ones: `DATABASE_URL` and its like,
   `PGHOST` and its group, `POSTGRES_*`, `DB_*`, `REDIS_URL`, `REDIS_*`. A value counts when it is an address
   (`postgres`, `postgresql`, each also with a driver such as `+asyncpg`; `redis`, `rediss`, `mysql`, `mariadb`, `mongodb`)
@@ -345,7 +348,7 @@ They stand in config.md §9, in the rows of `project`. The code reads them in `a
 ## 10. When a machine does it (`contract.ProjectReady`)
 
 Only a machine does any of this, and only one whose runner is root and whose provider is not `local`. A computer has rules
-of its own (§11): there no message waits, no database starts, and no `.lunafold/setup.sh` runs.
+of its own (§11): there no message waits, a database starts only as §11.7 says, and no `.lunafold/setup.sh` runs.
 
 **The project of a session** is the git repository that holds its folder (values.md §1), else the folder itself. The
 space's own folder is a project only when it is a repository. A project for which `Look` finds no unit, no service and no
@@ -472,6 +475,10 @@ the remote `origin` in `.git/config`, without a user and a password, "" without 
   another server asks nothing. Another repository in a folder of the same name asks again.
 - It stands in the card that already asks for the folder and its values: one tap for all. The card names the script: "It
   installs its packages (npm) and runs its setup.sh."
+- **A start is a yes to it** (jobs.md §13). The owner, or his agent for him, asked for a command in this project on this
+  server. That command runs code of the same folder as the same user, in the same container, so there is nothing left to
+  ask: the project's packages are installed and its `setup.sh` runs first, without this item. The tool says so
+  (jobs.md §14). Nothing is written down for the folder, and the next session there asks as before.
 - **What comes in the wait.** The job looks at the folder's trust once more when the files are there, before it runs
   anything of the project. When something is not trusted then, only the databases are made. The rest is said as not
   allowed yet, and the next message asks.
@@ -527,34 +534,37 @@ file that an agent wrote on a server must not run where the owner's keys are.
 ## 11. On a person's own computer (`contract.ComputerReady`)
 
 A computer that joins (state.md §13.8) gets the owner's tools and makes his projects ready, by itself: the Node, Python
-or Go that a project asks for, the packages of exactly the lock file that another computer of his installed, and on a
-Mac his Homebrew tools. Every computer writes down what the next one needs (§11.1, §11.2). Six promises hold for all of
-it:
+or Go that a project asks for, the packages of exactly the lock file that another computer of his installed, the
+Postgres and Redis that ran for a project there, and on a Mac his Homebrew tools. Every computer writes down what the
+next one needs (§11.1, §11.2). Six promises hold for all of it:
 
 1. **Never as an administrator.** No `sudo`, no password. Lunafold does not install Homebrew either.
 2. **No lock file that none of his computers installed,** before he looked at it.
 3. **Nothing that a server wrote decides what comes, or runs,** before he looked at it. An install reads a copy that
    nothing else can change, and each file in it that a package manager or a package reads has, byte for byte, what a
    computer of his wrote (§11.3).
-4. **What is there stays,** until he says otherwise. Nothing is upgraded or removed, and no shell profile is changed.
+4. **What is there stays,** until he says otherwise. Nothing is upgraded or removed, and no shell profile is changed. A
+   database of his is never touched, running or closed, and neither is a container that he made.
 5. **The disk's reserve stays free** (data.md §5.5), also while an install runs.
 6. **It can be stopped at any moment,** and a stop leaves no half folder.
 
 A Linux computer gets projects ready and has no list of system packages. A Windows PC does neither yet: the parts of §3
-to §6 are not built for it. No database, no Docker and no `.lunafold/setup.sh` on any computer.
+to §6 are not built for it. Lunafold brings no database program and no Docker to a computer, and runs no
+`.lunafold/setup.sh` there: a database runs in the Docker or the Homebrew that is there (§11.7).
 
 **What no rule here can promise:** the install script of a package runs as the person, as it did on the computer that
 has the package. It can read what he can read.
 
 ### 11.1 The list of a computer
 
-Three optional fields of its tool list, `config/devices/<deviceId>/manifest.json` (agents.md §5, state.md §13.7):
+Four optional fields of its tool list, `config/devices/<deviceId>/manifest.json` (agents.md §5, state.md §13.7):
 
 | Field | What it has | Read from |
 |---|---|---|
 | `homebrew` | `formulae` and `casks` that the owner asked for, and `taps`, without Homebrew's own | Homebrew's folder on a Mac |
 | `runtimes` | the Node, Python, Bun and Rust in the home folder, each with its version and its manager | the managers' folders |
 | `installed` | the lock files that this computer installed | §11.2 |
+| `databases` | the databases of projects that ran in Docker, and each project's Supabase | Docker, when it runs |
 
 - **Names, versions and sizes, never a command,** a path of the home folder or a setting. The forms are in `agents.json`
   and `contract.ToolingManifest.Clean`. The writer and the reader both leave out what has another form and what is past
@@ -566,6 +576,24 @@ Three optional fields of its tool list, `config/devices/<deviceId>/manifest.json
   an `INSTALL_RECEIPT.json` with `installed_on_request`, which also names its tap. A cask is a folder in `Caskroom` with
   the same in `.metadata/INSTALL_RECEIPT.json`; a receipt that does not say it counts as asked for. A tap is a folder
   `Library/Taps/<user>/homebrew-<name>`, on an Intel Mac below `/usr/local/Homebrew`. What cannot be read is left out.
+  `started: true` stands at `postgresql`, `postgresql@N`, `redis` or `valkey` when `~/Library/LaunchAgents` has
+  `homebrew.mxcl.<formula>.plist` or `sh.brew.<formula>.plist`: Homebrew starts it at each sign-in. That is asked every
+  `computerListMs`, since no folder of Homebrew changes with it.
+- **A database** is `{spaceId, files, service, kind, at}`: its Compose files as paths in the space in Compose's order,
+  at most `databaseFilesMax`; its name in them; `postgres`, `redis`, `mysql`, `mongodb` or `supabase`; and when it was
+  seen running last. For `supabase` the file is the project's `supabase/config.toml`, and there is no `service`. Never a
+  port, an address, a user, a password, the name of a database or a volume, nor a digest of the settings, which a
+  password could be guessed from. A reader leaves out an entry whose kind it does not know.
+- **It is seen, not guessed:** every `computerListMs`, only when Docker's socket answers, `docker container ls -aq` and
+  one `docker container inspect` for all. A container counts when it ran, its image is in the table of §11.7, its
+  settings have a port of its kind on this computer, and its files, by Compose's own labels, lie in a project of the
+  owner that syncs. Supabase is known by the label `com.supabase.cli.workdir`, one note for all its containers. A
+  container that Lunafold started has no files in its labels: they come from `state/ready.json`.
+- **No note** when Compose was called in a way that its files do not tell, since the next computer would get another
+  name, password or volume: its working folder is not that of the first file, it was told another environment file
+  (`/dev/null` is one too, but for a start by Lunafold), or the name of the project is neither the folder's own nor
+  stands in the file or in the `.env` beside it.
+- **A note stays** `computerProjectDays` after `at`, so a `docker compose down` in the evening takes nothing away.
 - **The runtimes:** `versions/node/` of nvm (`NVM_DIR`, else `~/.nvm`); `node-versions/` of fnm (`FNM_DIR`, else its
   folder in `~/.local/share` or `~/Library/Application Support`); `~/.volta/tools/image/node/`; uv's Pythons;
   `~/.bun/bin/bun` and each `~/.rustup/toolchains/*/bin/rustc`, which are asked with `--version` when their file
@@ -692,7 +720,8 @@ it is nil on a server.
 | `<LUNAFOLD_DATA>` | the volume | `~/.lunafold`; `node_modules/` and `.venv/` are in the project |
 | stores and caches | in `tools/cache/`, emptied when room lacks | the managers' own, so that the person's own `pnpm install` goes on with the same folder; never emptied |
 | uv | the image's | `projectUv`, fetched from its maker's release and checked with the SHA-256 in the code |
-| services, `setup.sh` | yes | never |
+| services | §7 | never by `Make`; the daemon starts them by §11.7 |
+| `setup.sh` | yes | never |
 | which packages | every unit's | `Computer.Packages` says it once for each unit, and makes the copy: the packages alone or the whole install, and their size |
 | where an install works | in the project | in the copy, and nothing of Lunafold asks git about the project |
 | the command | §5, without the scripts of the project | what the owner would type: `npm ci`, `pnpm install --frozen-lockfile`, `yarn install --frozen-lockfile`, `uv sync --frozen`, and after his yes those of the other managers |
@@ -729,25 +758,28 @@ it is nil on a server.
   writes its list. `getReady: false` in config.json switches the installs off: `lunafold back --off` writes it and
   `lunafold back --on` takes it away.
 - **Which projects.** Those with a session or a change of a file within `computerProjectDays` (git writes the files in
-  `.git` at any time, so they do not count), the one used last first, as soon as all their files are here.
+  `.git` at any time, so they do not count), the one used last first, as soon as all their files are here. A project in which
+  a command of another computer waits (jobs.md §13.4) counts as used now, and the files that this command needs are enough.
 - **What for.** The lists of all other computers are read together, those of removed ones too. Of two entries that allow
   the same, the one with `runtime` counts, then the newer one.
 - **The environment files stay on the other computer** (values.md §4), and no copy has any. An install that wants a
   value of one fails, with its line.
-- **What the project needs beside its packages** is said, when it is not here: Rust, Ruby, PHP, Java, Postgres or Redis.
-  When one of the lists of Homebrew brings it, it comes from there. Who has Docker is told nothing of a database.
+- **What the project needs beside its packages** is said, when it is not here: Rust, Ruby, PHP or Java. When one of the
+  lists of Homebrew brings it, it comes from there. Its databases are §11.7.
 
 **The order.** Homebrew's `git` when git is not here; the project used last; its tools of Homebrew (`rust` and `rustup`
 for Rust, `ruby`, `php` and `composer`, `openjdk`, `maven` and `gradle`, `postgresql`, `redis`, each also with an
-`@version`); the other projects; the other formulae; the casks. One install at a time, on a computer with
-`computerInstallsCpus` processors or more and `computerInstallsMemory` or more `computerInstallsMax`: then one of them
-is a project's and one is Homebrew's. npm tools (agents.md §5.1) take their turn in the same line. All but the project
-used last run behind what the person does: `taskpolicy -b` on a Mac, `nice` on Linux.
+`@version`); the other projects; the other formulae; the casks. A database is one of the installs of Homebrew's line:
+those of the project used last come after its tools of Homebrew, those of the other projects before the other formulae.
+One install at a time, on a computer with `computerInstallsCpus` processors or more and `computerInstallsMemory` or more
+`computerInstallsMax`: then one of them is a project's and one is Homebrew's. npm tools (agents.md §5.1) take their turn
+in the same line. All but the project used last run behind what the person does: `taskpolicy -b` on a Mac, `nice` on
+Linux.
 
 **A look** finds what is left. It comes every `computerLookMs` while files or lists are on their way, after each
 install, when somebody asks with `lunafold back` (at most one in `computerLookMs`), after a change of the index, of a
-list, of Homebrew's folder, of Apple's tools or of the room that something waits for (at most one in
-`computerInstallQuietMs`), and else every `deviceStatusIdleIntervalMs`.
+list, of Homebrew's folder, of Apple's tools, of the room that something waits for, or of an environment file or Docker
+while a database waits for it (at most one in `computerInstallQuietMs`), and else every `deviceStatusIdleIntervalMs`.
 
 **Room.** An install needs its size on the other computer times `computerInstallRoomPercent`, or
 `projectPackagesRoomBytes` when nobody knows it, beside the reserve. The free room is looked at every
@@ -791,10 +823,11 @@ there, the rest goes on by itself at the next look.
 
 `Tools` counts Homebrew's tools beside the npm ones: those that are here, of those that come. An app that Homebrew was
 not asked about yet counts among them until it is known to want the password. `Projects ready` counts the projects of
-§11.5 that have at least one unit: here is one whose every unit has its tools, its packages and its own part, and that
-lacks nothing else. `RestoreReport.ready` has the same count, and `cannot` is true while there is a line of the table
-below. Everything is back once nothing of this comes by itself any more; with such a line it is "everything that can
-come". In the page the counts are "4 of 6 projects ready" once all projects are here.
+§11.5 that have at least one unit or a database: here is one whose every unit has its tools, its packages and its own
+part, whose databases count as §11.7 says, and that lacks nothing else. `RestoreReport.ready` has the same count, and
+`cannot` is true while there is a line of the table below. Everything is back once nothing of this comes by itself any
+more; with such a line it is "everything that can come". In the page the counts are "4 of 6 projects ready" once all
+projects are here.
 
 Each line has one fix, and names the log where there is one. Nothing of it is a question, a warning or a push. The words
 are in `app/internal/runtime/restore/notes.go`.
@@ -814,18 +847,51 @@ are in `app/internal/runtime/restore/notes.go`.
 | no room | `shop: not enough room (...). It goes on when there is room.` | |
 | a package has to be built, without Apple's tools | `shop: a package needs Apple's command line tools.` | `xcode-select --install` |
 | it needs more | `shop: it also needs Ruby, which Lunafold does not bring to a computer.` | |
+| Docker is not here, or closed | `shop: its Postgres starts by itself once Docker runs here. See it: lunafold back` | `open -a Docker` when Docker Desktop is here; on a Mac with Homebrew and without any Docker `brew install --cask docker-desktop && open -a Docker`, unless Homebrew's own lines have it; else none |
+| this person may not use Docker; it has no Compose; the `.env` is not here | `... once you may use Docker here.` `... once Docker Compose is here.` `... once its .env is here.` | |
+| the Compose file asks for more | `shop: its Postgres waits for you, since compose.yaml also mounts something from this computer.` | `Look at it first, then: cd ~/dev/shop && docker compose up -d db` |
+| its container or its volume is here | `shop: its Postgres waits for you, since one is here already and does not run.` | `cd ~/dev/shop && docker compose up -d db` |
+| another project has its name | `shop: its Postgres waits for you, since another project uses its name here.` | |
+| Compose cannot read the file | `shop: its Postgres waits for you, since Docker cannot read compose.yaml.` | `To see it: cd ~/dev/shop && docker compose config -q`, which starts nothing |
+| no file has its password | `shop: its Postgres waits for you, since its password is not here.` | |
+| a kind that Lunafold does not start | `shop: its Supabase waits for you.` and, when Docker does not run, ` Start Docker first.` | `cd ~/dev/shop && supabase start`; `npx supabase start` when it is among the project's packages; else, when the program is not here and Homebrew's list has it, `brew install supabase/tap/supabase && ` in front. MySQL and MongoDB: `cd ~/dev/shop && docker compose up -d db` |
+| its port is not free | `blog: its Postgres wants port 5432, which your own Postgres has here.` `... which another program has here.` | |
+| its image did not come | `shop: its Postgres did not come (Docker said "..."). It is tried again by itself.` From the second time without the last sentence | from the second time `To see it: cd ~/dev/shop && docker compose up -d db` |
+| it began and ended, or runs and says nothing | `shop: its Postgres did not start.` `shop: its Postgres does not answer.` | `To see it: cd ~/dev/shop && docker compose logs db` |
+| Docker did not start it, or the start was interrupted | `shop: its Postgres did not start (Docker said "...").`, without the brackets when it was interrupted | `To see it: cd ~/dev/shop && docker compose up -d db` |
+| no computer noted it, and nobody answers | `shop: it needs Postgres on port 5432, and nothing answers there.` | `cd ~/dev/shop && docker compose up -d db` when its Compose file has one |
+| a formula did not start | `postgresql@17 did not start (Homebrew said "...").` | `brew services start postgresql@17` |
 | no Homebrew | `38 of your tools come from Homebrew, which is not here.` | `/bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)"` |
 | formulae or casks failed | `2 tools did not install. The log: ~/.lunafold/logs/project/homebrew.log` | `brew install jq ripgrep` |
 | no finished build | `2 tools are not built for this Mac. Homebrew would build them here, which can take hours.` | `brew install jq ripgrep` |
 | casks want the password | `2 apps want your Mac's password.` | `brew install --cask temurin zoom` |
-| from another tap | `terraform comes from its maker, not from Homebrew.` | `brew install hashicorp/tap/terraform` |
+| from another tap, and no line above has its install in front | `terraform comes from its maker, not from Homebrew.` | `brew install hashicorp/tap/terraform` |
 
 - **Homebrew has at most one line of each kind,** with all its names in one command. Of more than two projects with the
   same line only their number is told, with the fix that they share, else `lunafold back --look`. The live screen of
   `lunafold back --watch` has at most three of these lines.
+- **What a Compose file asks for** is one of: `also mounts something from this computer`, `builds its own image`, `uses
+  an image that Lunafold does not know`, `gives it more rights`, `runs it with its own command`, `takes in another
+  file`, `was changed on a server`, `has a setting that Lunafold does not know`. The file stands there by its own name.
+- **A command never starts a server's file without a word.** Before each line whose command starts something from the
+  project's files, these are asked as in step 4 of §11.7. When a server wrote one, the line is `shop: its Postgres waits
+  for you, since compose.yaml was changed on a server.`, with `Look at it first, then: ` and the command of its kind,
+  for Supabase too. While the index is not read, there is no such line.
+- **A database's command** goes to the folder of the first Compose file, with `~` for the home folder and quotes where a
+  shell needs them. `-f` is left out only for one file with one of the four names that Compose finds by itself. Two
+  kinds of one project with the same line are `Postgres and Redis`. A project whose databases stop at different steps
+  has one line, that of the first step of §11.7; `--look` lists each. No line has a password, a user or the name of a
+  database, and nothing of a database's own log is ever quoted: it can have a password in it.
+- **Quiet lines** come after the others. They wait for nobody, are not counted, and change no state; the page does not
+  get them. `blog and shop use the same port. One of them can run at a time.` with `To change over: cd ~/dev/shop &&
+  docker compose stop db && cd ~/dev/blog && docker compose up -d db`. And for `computerProjectDays` after the start, of
+  a Postgres and of a Redis, `The database of shop started empty. Run its migrations, or bring the data from your other
+  computer.`, of a formula `postgresql@18 started empty. Bring its data from your other computer if you need it.` Two
+  projects are named, more are counted.
 - **A fix is a command that can be copied:** `To see it: `, `To fix it: ` or, for one more tool, `To have it here too: `
-  stands before it on its own line, nothing behind it, and it is never cut. Words of a program stand in quotation marks,
-  at most `projectWordsMax` characters. A letter that no screen shows is written out (`<U+200B>`).
+  stands before it, for a database also `Look at it first, then: ` or `To change over: `, on its own line, nothing
+  behind it, and it is never cut. Words of a program stand in quotation marks, at most `projectWordsMax` characters. A
+  letter that no screen shows is written out (`<U+200B>`).
 - **What runs now** has a line too: `Now: npm installs shop, 12 minutes.` Below it stands `To stop it: lunafold back
   --off`.
 - **The line for a terminal** stands under the last project once its tools are here and the person's `PATH` finds none
@@ -838,6 +904,165 @@ are in `app/internal/runtime/restore/notes.go`.
 stand, where the packages come from when that is not the usual registry, and the names of the files that a server
 changed, at most `projectNamesShownMax` and how many more, those that the install reads first. Enter runs it, `s` and
 Enter goes on to the next one, `n` and Enter means "not on this computer", and Ctrl+C ends. What he does not want here
-is not said again until something of it changes. When one of the project's files changed since it was shown, nothing
-runs, and it is shown again. A command that wants a password, or that Lunafold does not run, is only shown (`Run it
-yourself:`). In `lunafold back --watch` Enter opens the last session, as before. Without a terminal `--look` only lists.
+is not said again until something of it changes. His `n` also ends, for good, each database of that project that did not
+start yet, or the start of that formula (§11.7): a Docker that he opens later changes nothing. When one of the project's
+files changed since it was shown, nothing runs, and it is shown again. A command that wants a password, or that Lunafold
+does not run, is only shown (`Run it yourself:`). In `lunafold back --watch` Enter opens the last session, as before.
+Without a terminal `--look` only lists.
+
+### 11.7 The databases of a project
+
+On a computer that joined, the Postgres and the Redis that ran for a project on another computer of the owner start by
+themselves: the way they ran there, once, empty, and for this computer alone. Of what ran in another way (Supabase,
+MySQL, MongoDB, a Compose file that asks for more than a database) the owner gets one line with one command. Lunafold
+opens, installs and updates no Docker, signs in at no database, brings no data along and runs no migrations. The other
+programs of a Compose file are not said: his own `docker compose up -d` brings them.
+
+**The yes** is the join, as for packages: he ran exactly this himself. No second question is asked.
+
+**When.** New wishes are written only while the computer comes back: until one look had the lists of all computers and
+every file of the projects in use, for at most `computerProjectDays` after the join, and never once `back.json` is
+`done`. A session that cannot come does not hold that time open. In it each look writes one into `state/ready.json` for
+each noted database of a project in use, whatever its kind, and not everything is back before a look had the lists. A
+wish can wait for days, for Docker or for a `.env`. Once its database was up here, it is over for good: what the owner
+stops or removes stays so, and nothing is said. A project that comes later starts nothing by itself.
+
+**The way.** For each wish of a project in use, the one used last first. MySQL, MongoDB and Supabase have step 3 alone:
+their container runs, or there is a line.
+
+1. **The `.env`.** Another computer has one beside the first Compose file (`GET /v1/values`, values.md §10.5): it waits
+   while that file is not on this disk, and while this one lacks a name of the other's that a file of the note has or
+   that begins with `POSTGRES_`. With `${POSTGRES_PASSWORD:-postgres}` a database that starts earlier keeps the wrong
+   password for good. No other file holds it up. Without an answer of the hub nothing starts in that look, and no line
+   says so.
+2. **Docker:** the first program of the `PATH`, else of its usual places. `docker context inspect` names its address,
+   and only `unix://` is this computer. Each call after that has the address in `DOCKER_HOST`: a context that changes
+   meanwhile sends none to another machine. `GET /_ping` over that socket says whether it runs: a socket that may not be
+   opened is one line, every other failure is "does not run". Compose is asked for only when it runs, and is missing
+   only when two looks say so: Docker's first start brings it, and changes the address. So each look asks anew.
+3. **Its own container is here,** found by the folder and the service, whoever started it. It answers: it is up. It does
+   not run, or says nothing for `projectServiceStartMs` after its start: a line.
+4. **Compose reads** what Lunafold looked at first. Each file of the note is a plain file of the project, behind no
+   link, that the index has and that no server wrote (§11.3). Its text is UTF-8 and has, outside of its comments, no
+   `include`, `extends` or `label_file`, nor what could hide one from a search: a line end that is neither LF nor CR LF,
+   a byte order mark in the middle, a key with `\x` or `\u` in it, an alias or a `?` for a key, a tag that begins with
+   `!!`, `!name!` or `!<`, a `%TAG` line. Else a line, and nothing is read. Then `docker compose --profile '*'
+   --project-directory <folder> -f <file> ... config --format json`, without git and OCI includes, with `HOME`, `PATH`
+   and `DOCKER_HOST` alone in its environment, at most `databaseReadMs`. `<folder>` is always that of the first file, as
+   Compose itself has it. One that ran out of time is asked again at the next looks, `databaseReadTries` times in all.
+   Nothing that Compose says there is shown, kept or logged: its errors have values of the `.env` in them.
+
+   An environment file (`env_file`) is named before it is opened: `--no-env-resolution` does that from Compose 5 on, and
+   with an older one such a file is a line. Each one that any service names is a plain file of at most
+   `jsonBodyMaxBytes`, since Compose opens them all. Those of the database, and of all services when one of its
+   variables has no value of its own (`- POSTGRES_PASSWORD`), are asked like the files of the note, but one that never
+   syncs is this computer's own, and one that is not here is no fault. Then the call without that option has their
+   values too.
+
+5. **Lunafold checks** the answer by the table below. What does not pass gets a line, never half of a start. A service
+   that is gone from the files, or has no port on this computer any more, ends the wish without a line.
+6. **The port.** Another project in use has it here, by its wish or in a container, running or not: this wish is over,
+   and a quiet line says how to change over. It is the usual port of a kind that the owner has here himself, running or
+   not: a line. Which kinds were here is written down once, before anything is installed. What another installer brought
+   since then, and what Homebrew runs as a service without Lunafold, is looked for in each look and once more before
+   each start. Any other container has the port in its settings, or somebody answers: a line.
+7. **Its names.** Its container or its volume is here: that is the owner's, so a line. A container of its project's name
+   from another folder, one of its container's name that is not its own, or a volume that Compose made for another
+   project: a line without a command, since `up` could make the other project's container anew.
+8. **The image** is fetched when it is not here, for at most `homebrewInstallTimeoutMs` and with `databaseRoomBytes` of
+   room. It is tried again after the hours of `npmRetryHours`; an end because Docker closed is no failure. No sign of
+   work is asked for: Docker's own program does it, and the one that waits for it looks idle.
+9. **Steps 3, 6 and 7 once more,** and the files of step 4: he may have started his own meanwhile, or changed one.
+10. **The start.** `begun` is on the disk before it. When it cannot be written, nothing starts, and no database is tried
+    again for `computerInstallQuietMs`, as when another program has Homebrew's lock. `docker compose --project-directory
+    <folder> --env-file /dev/null -f - up -d --no-deps --no-build --pull never --no-recreate <service>` with Lunafold's
+    description on the standard input. Without `--env-file /dev/null` a name in the `.env` would win over the one that
+    was checked, and without `--no-recreate` a container that he made in the last second would be made anew. There is
+    one try. When it ends with an error, the container never ran and the description has `::1`, that container is
+    removed by its ID, which Docker refuses for one that runs, and the same goes out once more without that address:
+    some systems do not have it.
+11. **The answer,** by the server's first bytes, at most `projectServiceStartMs`: a port that takes a connection proves
+    nothing, since Docker's proxy does that while the database still starts. Then the container's state decides. When it
+    ended or was restarted, it is stopped by its ID, only when this start made it, and there is a line: its log stays.
+    When it runs, nothing is stopped, the line says that it does not answer, and each look asks again.
+
+A stop of the daemon or of Docker after `begun` leaves one of three: the container answers, and it is up; it is there
+and does not run, and the line has the command that starts it, not its log, which says nothing of that; or there is
+none, and the steps begin again.
+
+**Programs** run by §11.4, with the folder of Docker's real program first on the `PATH`, where its helpers lie. The log
+`databases.log` has only the calls that change something: `pull`, `up`, the removal and the stop by an ID, and `brew
+services start`.
+
+**What Compose gets.** Compose's own answer says what the project's file means. Lunafold makes a small description of it,
+with nothing but the following, and the file itself is never started. Each rule says what may pass.
+
+| | Postgres | Redis |
+|---|---|---|
+| Images, of Docker's own library or exactly these | `postgres`, `pgvector/pgvector`, `postgis/postgis`, `timescale/timescaledb` | `redis`, `valkey/valkey` |
+| Port in the container | 5432 | 6379 |
+| Variables | `POSTGRES_USER` and `POSTGRES_DB`: 1 to 63 letters, digits, `_` and `-`, no `-` first. `POSTGRES_PASSWORD`: any without `'` and control characters. `POSTGRES_HOST_AUTH_METHOD`: `trust`, `scram-sha-256`, `md5` or `password`. `PGDATA`: below `/var/lib/postgresql`. The settings of the first start (below) | none |
+| Its own program in `command` | `postgres` | `redis-server`, `valkey-server` |
+| Options in `command` | as `-c x=y` or `--x=y`: `max_connections`, `shared_buffers`, `work_mem`, `maintenance_work_mem`, `effective_cache_size`, `statement_timeout`, `shared_preload_libraries`, `auto_explain.*`, `fsync`, `full_page_writes`, `synchronous_commit`, `wal_level`, `max_wal_size`, `max_wal_senders`, `max_replication_slots`, `log_statement`, `log_min_duration_statement`, `timezone` | as `--x y`: `requirepass`, `appendonly`, `appendfsync`, `save`, `maxmemory`, `maxmemory-policy`, `databases`, `loglevel`, `port` |
+
+Noted, and only a line: `redis/redis-stack` and `redis/redis-stack-server` (Redis); `mysql` and `mariadb` (3306); `mongo`
+and `mongodb/mongodb-community-server` (27017).
+
+- **Taken over:** `image`, `command`, `container_name`, `environment` (the names above), `ports` (the one of its kind,
+  from 1024 up), `volumes` with a name, `restart`, `user`, `shm_size`, `platform`, and the project's `name`. Their
+  values are letters, digits and `_ . : / -`, of an image also `@`.
+- **It listens on this computer alone:** on `127.0.0.1`, and on `::1` where there is one, whatever the file says. The
+  owner's own `docker compose up -d` later brings the file's form back, and the rows stay.
+- **The password** has no `'` and no control character, since the start script of an old image puts it into a text for a
+  program that can start a shell.
+- **The settings of the first start** go in, since that start writes them into the volume, where the owner's own `up`
+  changes nothing any more: `TZ`, `LANG`, `LC_ALL`, `LC_COLLATE`, `LC_CTYPE`, `LC_MESSAGES`, `LC_MONETARY`,
+  `LC_NUMERIC`, `LC_TIME`, and for TimescaleDB `TIMESCALEDB_TELEMETRY`, `NO_TS_TUNE`, `TS_TUNE_MEMORY`,
+  `TS_TUNE_NUM_CPUS`, `TS_TUNE_MAX_CONNS` and `TS_TUNE_MAX_BG_WORKERS`. Their values are letters, digits and `_ . :
+  / @ + -`, with no sign but `_` in front.
+- **An option's name** is read as Postgres reads it: in small letters, `-` as `_`. Its value has letters, digits and `_
+  . , : % + -`, that of `requirepass` anything but a line end. A word that begins with `-` is a name, never a value.
+- **Left out without a word,** since his own `up` brings them back: `networks`, `healthcheck`, `expose`, `labels`,
+  `depends_on`, `profiles`, `logging`, `hostname`, `stop_grace_period`, `stop_signal`, `pull_policy`, `deploy`,
+  `mem_limit`, `cpus`, and every other variable. What is null or empty is passed over.
+- **Everything else is a line,** also a key that nobody knows yet: a folder or a file of the computer as a volume, a
+  volume with options, labels or `external` (`driver: local` alone is the usual one), `build`, `entrypoint`,
+  `network_mode`, `privileged`, `devices`, `cap_add`, `security_opt`, `secrets`, `configs`, `extra_hosts`, `provider`,
+  `post_start`; the variables `POSTGRES_INITDB_ARGS`, `POSTGRES_INITDB_WALDIR`, `POSTGRES_..._FILE` and
+  `VALKEY_EXTRA_FLAGS`; and a Postgres with neither a password nor `trust`.
+- **Why labels of a volume are a line:** Compose keeps a digest of a volume's name, driver, options and labels on the
+  volume. With others in his file the owner's own `up` would ask to delete the volume and make it anew.
+- **A service without a port on the computer** is no database here, and nothing is said.
+
+**What a project of a stranger can reach:** one image of the table, on this computer alone, with a new volume, and only
+where a computer of the owner noted that this service of this file ran there and no server wrote the file, nor an
+environment file of that service. No folder, no other container, no name that another project has here and no port of
+another program. The rules for names, values and options are strict because a container reaches the servers of its
+computer, and because old images give some of them to a shell. It can choose the version, and take `databaseReadMs` and
+Compose's memory `databaseReadTries` times for each version of its files.
+
+**Homebrew, on a Mac.** A formula with `started` (§11.1) is started once, with `<brew> services start <formula>`,
+whether a project names it or not, when Lunafold's own install brought it (§11.5) and a look had the lists of all
+computers. Only when no database of its kind is the owner's own (step 6), no computer noted this kind in Docker for a
+project that was used within `computerProjectDays`, here already or not, and nobody answers at its port: the line `port`
+of its settings, else the usual one. Its wish is written before the install, in the same time as those of the projects.
+One that is not started for such a reason stays closed for good, without a line. So does one that he installed himself
+or said no to, and one that did not come within `computerProjectDays` after the join.
+
+It starts empty. Lunafold signs in at no Postgres and makes no role and no database there, also when a project's address
+names some: that file can be a server's, and a role that may do everything can start programs as the owner. They come
+with his data.
+
+**Ready.** A project's databases count when each was up here once:
+
+- one with a note: its own container answered (Postgres, Redis) or runs (the others), its port is another project's, or
+  the owner said `n`;
+- a Postgres or Redis without a note that the project's files name at a port of this computer, on its own disk also in its
+  `.env`, but for `Service.Guessed` (§2.3): something of that kind answered there. A MySQL, MongoDB or Supabase without a
+  note is not said.
+
+A program such as `docker` or `psql` on the `PATH` is no sign of a database.
+
+**No test meets the owner's own.** Where Docker is looked for, and the way to a port, each stand in one variable. With
+`LUNAFOLD_TEST_HOOKS=1`, and in the Go tests that make a daemon, there is no Docker but the stand-in that
+`LUNAFOLD_TEST_DOCKER` names, and nobody is asked at the usual ports.

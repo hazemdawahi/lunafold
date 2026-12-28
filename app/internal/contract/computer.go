@@ -25,6 +25,30 @@ type HomebrewPackage struct {
 	Version string `json:"version"`
 	Tap     string `json:"tap,omitempty"`   // "" for Homebrew's own
 	Bytes   *int64 `json:"bytes,omitempty"` // on the disk, in whole megabytes; nil: not known
+	// Started: Homebrew starts it as a service at each sign-in. Only a formula of a database has it (environment.md §11.1).
+	Started bool `json:"started,omitempty"`
+}
+
+// DatabaseKind is a kind of database that a computer notes (environment.md §11.1).
+type DatabaseKind string
+
+const (
+	DatabasePostgres DatabaseKind = "postgres"
+	DatabaseRedis    DatabaseKind = "redis"
+	DatabaseMySQL    DatabaseKind = "mysql"
+	DatabaseMongoDB  DatabaseKind = "mongodb"
+	DatabaseSupabase DatabaseKind = "supabase"
+)
+
+// ListedDatabase is a database of a project that ran in Docker on this computer. Nothing here says where it answers, who may
+// use it or what is in it.
+type ListedDatabase struct {
+	SpaceID string `json:"spaceId"`
+	// Files are its Compose files in the space, at most DatabaseFilesMax in Compose's order; of Supabase its config.toml.
+	Files   []string     `json:"files"`
+	Service string       `json:"service,omitempty"` // its name in them; "" for Supabase, and only there
+	Kind    DatabaseKind `json:"kind"`
+	At      int64        `json:"at"` // ms: when it was seen running last
 }
 
 // RuntimeManager is a program that keeps runtimes in the home folder.
@@ -82,6 +106,8 @@ var (
 	lowerHex64Re      = regexp.MustCompile(`^[0-9a-f]{64}$`)
 	listedSystemRe    = regexp.MustCompile(`^[a-z0-9]{1,20}/[a-z0-9]{1,20}$`)
 	listedSpaceRe     = regexp.MustCompile(`^spc_[0-7][0-9a-hjkmnp-tv-z]{25}$`)
+	listedServiceRe   = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,62}$`)
+	listedDatabases   = []DatabaseKind{DatabasePostgres, DatabaseRedis, DatabaseMySQL, DatabaseMongoDB, DatabaseSupabase}
 	listedRuntimes    = []string{"node", "python", "bun", "rust"}
 	listedManagers    = []RuntimeManager{RuntimeNvm, RuntimeFnm, RuntimeVolta, RuntimeUv, RuntimeBun, RuntimeRustup}
 	listedLockManager = []LockManager{LockNpm, LockPnpm, LockYarn, LockUv}
@@ -103,6 +129,15 @@ func (l InstalledLock) Valid() bool {
 		slices.Contains(listedLockManager, l.Manager) && (l.Runtime == "" || runtimeVersionRe.MatchString(l.Runtime)) &&
 		(l.System == "" || listedSystemRe.MatchString(l.System)) &&
 		l.Bytes >= 0 && l.Seq >= 0 && l.At >= 0
+}
+
+func (l ListedDatabase) Valid() bool {
+	service := l.Service == ""
+	if l.Kind != DatabaseSupabase {
+		service = listedServiceRe.MatchString(l.Service)
+	}
+	return listedSpaceRe.MatchString(l.SpaceID) && len(l.Files) > 0 && len(l.Files) <= DatabaseFilesMax && !slices.ContainsFunc(l.Files, func(f string) bool { return !plainPath(f) }) &&
+		service && slices.Contains(listedDatabases, l.Kind) && l.At >= 0
 }
 
 // plainPath reports whether p is a path below a space's folder that leads nowhere else (state.md §5.1).
@@ -128,6 +163,7 @@ func (m *ToolingManifest) Clean() {
 	}
 	m.Runtimes = kept(m.Runtimes, Runtime.Valid, ComputerListNamesMax)
 	m.Installed = kept(m.Installed, InstalledLock.Valid, ComputerRecordsMax)
+	m.Databases = kept(m.Databases, ListedDatabase.Valid, ComputerRecordsMax)
 }
 
 // kept are the first most of list that are valid. An empty list stays one: a schema wants it.

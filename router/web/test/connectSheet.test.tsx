@@ -72,12 +72,39 @@ const joining = async (...list: Array<Partial<JoinRequest>>) => {
   await flush();
 };
 
+describe("without sessions of our own", () => {
+  const NONE = { agentSessions: undefined };
+  beforeEach(() => app.set({ ourSessions: false }));
+  afterEach(() => app.set({ ourSessions: true }));
+
+  it("says what comes along to each kind of machine: conversations go to a computer alone", async () => {
+    const line = "One line in a terminal does it.";
+    // The sheet stays open while the hub says more: what it is about grows with its title.
+    await open(hub({ connects: ["server"], ...NONE }));
+    expect(text()).toContain(`Any Linux server. ${line} Your files come along.`);
+    expect(text()).not.toMatch(/conversations/);
+    await says(hub({ connects: ["computer", "server"], ...NONE }));
+    expect(text()).toContain(`${line} Your files come along, to a computer your conversations too.`);
+    render(null, root);
+    await open(hub({ connects: ["computer"], ...NONE }));
+    expect(text()).toContain(`A Mac or a Linux PC. ${line} Your files and conversations come along.`);
+  });
+
+  it("does not send him to a sign-in when a server is there: nothing on it signs in", async () => {
+    await open(hub({ adds: [add({ name: "fsn1" })], ...NONE }));
+    await says({ ...withServer({ lastSeenAt: Date.now(), presence: "online", addedVia: "line", agents: [] }, []), ...NONE });
+    expect(text()).toContain("fsn1 is connected.Open");
+    expect(text()).not.toMatch(/console|sign-in/);
+  });
+});
+
 describe("Connect a machine", () => {
   it("offers no server where the hub does not, the command where it does, and the line only beside it", async () => {
     await open(hub({ connects: undefined }));
     expect(sheet()).toBeNull();
     await says(hub({ connects: ["server"] }));
     expect(text()).toContain("npx lunafold add user@server");
+    expect(text()).toContain("One line in a terminal does it. Your files and conversations come along.");
     expect(text()).not.toContain("No SSH?");
     expect(text()).not.toMatch(/with Docker|uses your SSH keys|graphics|admin rights|enrollment|router|device/i);
     await says(hub());
@@ -131,6 +158,14 @@ describe("Connect a machine", () => {
     expect(text()).toContain("fsn1 is connected.Its console now opens the sign-in.");
     await says(withServer({ ...there, agents: [{ ...out, kind: "subscription", ok: true }] }, []));
     expect(text()).toContain("fsn1 is connected.Open");
+    // Its page takes the place of the sheet's address: the way back does not open the sheet again.
+    const to = `#/machines/${SERVER}`;
+    const link = [...sheet()!.querySelectorAll("a")].find((a) => a.textContent === "Open")!;
+    expect(link.getAttribute("href")).toBe(to);
+    const replaced = vi.spyOn(location, "replace");
+    link.click();
+    expect(replaced.mock.calls).toEqual([[to]]);
+    expect(location.hash).toBe(to);
   });
 
   it("keeps its title and its words while a server takes the hub's one place", async () => {

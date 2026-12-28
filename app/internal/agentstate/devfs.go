@@ -48,9 +48,17 @@ func (s *Sync) devRoots() []string {
 	return out
 }
 
-// onDevice runs op on device path dp, relative to the directory it lives under.
+// onDevice runs op on device path dp, relative to the directory it lives under. Without that directory, dp is missing.
 func (s *Sync) onDevice(dp string, op func(d *lfsync.ConfinedDir, rel string) error) error {
-	err := s.inRoots(s.devRoots(), dp, op)
+	return s.warned(dp, s.inRoots(s.devRoots(), dp, op))
+}
+
+// writeOnDevice is onDevice for an op that writes: it makes the directory when it is missing, which no look does.
+func (s *Sync) writeOnDevice(dp string, op func(d *lfsync.ConfinedDir, rel string) error) error {
+	return s.warned(dp, s.writeInRoots(s.devRoots(), dp, op))
+}
+
+func (s *Sync) warned(dp string, err error) error {
 	if unsafePath(err) {
 		s.warn(contract.Warning{Code: contract.WarnUnsafePath, Message: "A local agent file was skipped: a symlink is in its path.",
 			Details: map[string]any{"path": s.tok.TokenizeString(dp)}})
@@ -61,6 +69,15 @@ func (s *Sync) onDevice(dp string, op func(d *lfsync.ConfinedDir, rel string) er
 // inRoots runs op on dp below the first of roots that holds it. It reads nothing the lock guards,
 // so a config materialization hashes local files with the roots it took under the lock.
 func (s *Sync) inRoots(roots []string, dp string, op func(d *lfsync.ConfinedDir, rel string) error) error {
+	return s.below(lfsync.FindConfinedDir, roots, dp, op)
+}
+
+func (s *Sync) writeInRoots(roots []string, dp string, op func(d *lfsync.ConfinedDir, rel string) error) error {
+	return s.below(lfsync.OpenConfinedDir, roots, dp, op)
+}
+
+func (s *Sync) below(open func(string, bool, *contract.FileOwner) (*lfsync.ConfinedDir, error), roots []string, dp string,
+	op func(d *lfsync.ConfinedDir, rel string) error) error {
 	err := errOutsideRoots
 	for _, root := range roots {
 		rel, rerr := filepath.Rel(root, filepath.Clean(dp))
@@ -68,7 +85,7 @@ func (s *Sync) inRoots(roots []string, dp string, op func(d *lfsync.ConfinedDir,
 			continue
 		}
 		var d *lfsync.ConfinedDir
-		if d, err = lfsync.OpenConfinedDir(root, s.deps.Role == contract.DeviceMachine, s.deps.Owner); err == nil {
+		if d, err = open(root, s.deps.Role == contract.DeviceMachine, s.deps.Owner); err == nil {
 			err = op(d, filepath.ToSlash(rel))
 			s.noteChanged(root, d.Changed())
 			d.Close()
@@ -107,12 +124,11 @@ func (s *Sync) flushChanged() {
 	s.changedDirs = nil
 	s.dirMu.Unlock()
 	for _, root := range slices.Sorted(maps.Keys(changed)) {
-		if _, err := os.Lstat(root); err != nil {
-			continue
-		}
-		d, err := lfsync.OpenConfinedDir(root, s.deps.Role == contract.DeviceMachine, s.deps.Owner)
+		d, err := lfsync.FindConfinedDir(root, s.deps.Role == contract.DeviceMachine, s.deps.Owner)
 		if err != nil {
-			s.logf().Warn("flushing changed folders to disk", "err", err)
+			if !errors.Is(err, fs.ErrNotExist) {
+				s.logf().Warn("flushing changed folders to disk", "err", err)
+			}
 			continue
 		}
 		for _, rel := range slices.Sorted(maps.Keys(changed[root])) {
@@ -210,7 +226,7 @@ func mayRun(info fs.FileInfo, was bool) bool {
 
 // devWriteAt is devWrite for a file that gets the modification time mtimeMs; 0: now.
 func (s *Sync) devWriteAt(dp string, data []byte, exec bool, mtimeMs int64) error {
-	return s.onDevice(dp, func(d *lfsync.ConfinedDir, rel string) error { return d.WriteFileAt(rel, data, exec, mtimeMs) })
+	return s.writeOnDevice(dp, func(d *lfsync.ConfinedDir, rel string) error { return d.WriteFileAt(rel, data, exec, mtimeMs) })
 }
 
 // devRewrite writes data over the regular file dp in place, which needs no room for a second copy: for a file that must
@@ -230,12 +246,16 @@ func (s *Sync) devRewrite(dp string, data []byte, cause error) error {
 }
 
 func (s *Sync) devSymlink(dp, target string) error {
-	return s.onDevice(dp, func(d *lfsync.ConfinedDir, rel string) error { return d.WriteSymlink(rel, target) })
+	return s.writeOnDevice(dp, func(d *lfsync.ConfinedDir, rel string) error { return d.WriteSymlink(rel, target) })
 }
 
 // devRemove deletes the file or symlink dp; a missing dp is no error.
 func (s *Sync) devRemove(dp string) error {
-	return s.onDevice(dp, func(d *lfsync.ConfinedDir, rel string) error { return d.Remove(rel) })
+	err := s.onDevice(dp, func(d *lfsync.ConfinedDir, rel string) error { return d.Remove(rel) })
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	return err
 }
 
 // devMoveOut moves dp to the absolute path to in a directory of the syncer's own. On a machine the agent's config

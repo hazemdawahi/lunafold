@@ -1,15 +1,15 @@
 // The whole of `npx lunafold join` (auth.md §4.7, config.md §7): what this computer has already, which hub, the owner's yes,
 // and then this computer's own part with init's steps. It asks no question. Before the yes nothing is written here but the
 // record of the run and Cloudflare's tool.
-import { type Ctx, persist } from "../context.ts";
-import { DEFAULTS, type LookAgent } from "../contract.ts";
-import { SetupError } from "../errors.ts";
+import { type Ctx, persist, sessionsOn } from "../context.ts";
+import { DEFAULTS } from "../contract.ts";
+import { atItsLimit, SetupError } from "../errors.ts";
 import { deviceNameFromHostname } from "../lib/names.ts";
 import { archiveUrl } from "../lib/release.ts";
 import { withRetry } from "../lib/retry.ts";
 import { tilde, typed } from "../lib/shell-path.ts";
 import { platformOf } from "../platform/index.ts";
-import { agentLines, agentSignIn, agentStart, withKeys } from "../run/agents.ts";
+import { agentLines, agentSignIn, withKeys } from "../run/agents.ts";
 import { type Background, background } from "../run/background.ts";
 import { sayICloud } from "../run/folder.ts";
 import { hasHub } from "../state.ts";
@@ -18,8 +18,8 @@ import { installBinary } from "../steps/binary.ts";
 import { cloudflareSignIn, endLeftSignIns, endSignIn, guarded } from "../steps/cloudflare.ts";
 import { loadTool, toolIsHere } from "../steps/cloudflare-tool.ts";
 import { laptopArch, need, wranglerFor } from "../steps/common.ts";
-import { commandOnPath } from "../steps/finish.ts";
-import { acpAdapter, hooks, keychain, launchAgent, writeConfig } from "../steps/laptop.ts";
+import { commandOnPath, helloOf, type Online, onlineIn, sayTools, unseen } from "../steps/finish.ts";
+import { acpAdapter, hooks, keychain, launchAgent, takesCommands, writeConfig } from "../steps/laptop.ts";
 import { acquireLock, checkPlatform, clearLeft } from "../steps/preflight.ts";
 import { day, described, forgetHub, told } from "../steps/router-host.ts";
 import { oneLine } from "../ui/look.ts";
@@ -32,7 +32,7 @@ const PROGRAM = "Lunafold's program";
 /** After Ctrl-C, but while a line that works once is used up (approve.ts). */
 export const SAME_AGAIN = "Run the same command again";
 
-/** false: this computer was in the workspace already. */
+/** true: this run brought the computer in, and its hub sees it. */
 export async function joinRun(given: Ctx, args: JoinArgs): Promise<boolean> {
   const ctx = aheadOf(given);
   const { io, paths } = ctx;
@@ -47,8 +47,12 @@ export async function joinRun(given: Ctx, args: JoinArgs): Promise<boolean> {
     const here = await standing(ctx, args);
     if (here === "in") return false;
     const size = here === "new" ? await letThisIn(ctx, args, work) : undefined;
-    await ownPart(ctx, work, size);
-    return true;
+    return await ownPart(ctx, work, size);
+  } catch (e) {
+    // The line works once and not for long: it is over when the hub goes on.
+    const limit = args.door === undefined ? null : atItsLimit(e, io.clock.now(), "make a new line on your dashboard, under Add a computer.");
+    if (limit === null) throw e;
+    throw new SetupError("hub_rests", limit.what, limit.fix, { cause: e });
   } finally {
     await clearLeft(ctx);
     await unlock();
@@ -81,11 +85,13 @@ const quietly = <T>(work: Background, name: string, failed: string, step: (ctx: 
 
 // ---- what this computer has already -----------------------------------------------------------------------------------
 
-/** What the hub says to the key that this computer has. A network that hangs holds it up for half a minute. */
-async function askHub({ io, paths }: Ctx): ReturnType<Ctx["io"]["look"]["hub"]> {
+/** What the hub says to the key that this computer has, and of this computer. A network that hangs holds it up for a minute and a half. */
+async function askHub(ctx: Ctx) {
+  const { io, paths } = ctx;
   const wait = io.out.wait("Asking your hub");
   try {
-    return await io.look.hub(paths.bin);
+    const status = await io.look.hub(paths.bin);
+    return { status, online: await onlineIn(ctx, status) };
   } finally {
     wait.clear();
   }
@@ -111,7 +117,7 @@ async function standing(ctx: Ctx, { word, door }: JoinArgs): Promise<"in" | "goe
   if (joined !== undefined && done.keychain === undefined) return anew();
 
   const { spaceId, spaceName } = need(bootstrap, "workspace");
-  const status = done.config === undefined ? null : await askHub(ctx);
+  const { status, online: seen } = done.config === undefined ? { status: null, online: null } : await askHub(ctx);
   // A locked Keychain gives no key, and a computer that asked for another would be in the workspace twice.
   if (status === "no_key") throw keyGone(ctx, true);
   if (status === "refused") {
@@ -135,7 +141,10 @@ async function standing(ctx: Ctx, { word, door }: JoinArgs): Promise<"in" | "goe
       `put it back, or make a new one and your files come again: \`mkdir ${typed(home, folder.path)}\``,
     );
   }
-  io.out.success(`This computer is in ${name} already. ${status === null ? "Its hub does not answer right now." : "Nothing to do."}`);
+  // A program that only lost its connection is back before anybody reads that something is wrong.
+  const online = seen === false ? await helloOf(ctx) : seen;
+  io.out.success(`This computer is in ${name} already.${online === null ? " Its hub does not answer right now." : online === true ? " Nothing to do." : ""}`);
+  if (online !== null) almost(ctx, online);
   return "in";
 }
 
@@ -219,29 +228,41 @@ async function letThisIn(ctx: Ctx, { word, door }: JoinArgs, work: Background): 
 
 // ---- this computer's own part ---------------------------------------------------------------------------------------------
 
+/** The last lines while the hub does not see this computer. false: it does. */
+function almost(ctx: Ctx, online: Online): boolean {
+  const missing = unseen(ctx, online);
+  if (missing === null) return false;
+  ctx.io.out.finish(false, missing.what);
+  ctx.io.out.info(`Next: ${missing.next}`);
+  return true;
+}
+
 const GB = 1e9;
 const MB = 1e6;
 const inWords = (bytes: number): string => (bytes >= GB ? `${(bytes / GB).toFixed(1)} GB` : `${Math.max(1, Math.round(bytes / MB))} MB`);
 
-async function ownPart(ctx: Ctx, work: Background, size: number | undefined): Promise<void> {
+/** false: the hub does not see this computer yet. */
+async function ownPart(ctx: Ctx, work: Background, size: number | undefined): Promise<boolean> {
   const { io, paths, state } = ctx;
   await quietly(work, PROGRAM, `${PROGRAM} did not download.`, installBinary);
   const name = oneLine(need(state.bootstrap, "workspace").spaceName);
-  const { path, empty, look: seen } = await takePlace(ctx);
-  const look = withKeys(seen, io.sys.env);
+  const { path, empty, look } = await takePlace(ctx);
+  const sessions = sessionsOn(ctx);
   const shown = tilde(io.sys.home, path);
   await quietly(work, "This computer's settings", "This computer's settings could not be written.", writeConfig);
   io.out.success(`Your folder is ${shown}. Your files and conversations download in the background.`);
   if (ctx.opts.folder !== undefined) await sayICloud(ctx, path);
 
   // It takes its time and nothing here waits for it: the background program looks for it when a session starts.
-  work.start("Your agent's part", "Your agent's part was not installed.", async (own) => {
-    if (await acpAdapter(own, state.binary?.sha256)) return;
-    throw new SetupError("adapter_not_installed", "Your agent's part was not installed, so sessions from your phone cannot run here yet.", "install it: `npx lunafold init --adapter`");
-  });
+  if (sessions) {
+    work.start("Your agent's part", "Your agent's part was not installed.", async (own) => {
+      if (await acpAdapter(own, state.binary?.sha256)) return;
+      throw new SetupError("adapter_not_installed", "Your agent's part was not installed, so sessions from your dashboard cannot run here yet.", "install it: `npx lunafold init --adapter`");
+    });
+  }
   await quietly(work, "Your agent's hooks", "Your agent's hooks were not installed.", hooks);
   if (state.done.hooks === undefined) io.out.warn("Your agent's hooks were not installed. Install them: `npx lunafold init`");
-  const opens = agentLines(look, io);
+  const opens = sessions ? agentLines(withKeys(look, io.sys.env), io) : null;
   await quietly(work, "Lunafold in the background", "Lunafold did not start in the background.", (own) => launchAgent(own, { binaryChanged: true }));
   const byItself = await (await platformOf(io).service(ctx)).startsAtLogin();
   io.out.success(`Lunafold runs on this computer now${byItself ? ", and starts by itself" : ""}.`);
@@ -250,10 +271,11 @@ async function ownPart(ctx: Ctx, work: Background, size: number | undefined): Pr
   else await quietly(work, "The lunafold command", "The lunafold command was not added.", commandOnPath);
   const all = await work.finish();
 
-  const signedIn = opens !== null && (await agentSignIn(ctx, opens));
+  if (opens !== null) await agentSignIn(ctx, opens);
+  if (almost(ctx, await helloOf(ctx))) return false;
   io.out.finish(all, `this computer is in ${name}.`);
   if (empty && size !== undefined && size > 0) io.out.info(`${shown} is still downloading (${inWords(size)}). It goes on by itself.`);
-  const agent = signedIn ? opens : look?.agents.find((a: LookAgent) => a.state === "signed_in" || a.state === "unknown");
-  const start = agent && (await agentStart(ctx, agent.command));
-  io.out.info(`Next: ${start?.newWindow ? "in a new window, " : ""}\`cd ${typed(io.sys.home, path)}\`${start ? `, then type \`${start.type}\`` : ""}.`);
+  sayTools(ctx, await takesCommands(ctx));
+  io.out.info(`Next: \`cd ${typed(io.sys.home, path)}\` and go on where you stopped.`);
+  return true;
 }

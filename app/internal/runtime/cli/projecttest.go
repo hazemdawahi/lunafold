@@ -9,6 +9,7 @@ import (
 	"github.com/hazemdawahi/lunafold/app/internal/projectenv"
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/control"
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/daemon"
+	"github.com/hazemdawahi/lunafold/app/internal/runtime/databases"
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/homebrew"
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/runner"
 )
@@ -33,20 +34,23 @@ func testProject(e *Env, data string) (*runner.ProjectOptions, error) {
 	}}, nil
 }
 
-// Beside envTestProjectURL, for a person's own computer: the one place where Homebrew is, and how many bytes each byte of the
-// disk counts for, since a disk that a test fills is smaller than the room that a tool needs.
+// Beside envTestProjectURL, for a person's own computer: the one place where Homebrew is, the one program that is Docker's, and
+// how many bytes each byte of the disk counts for, since a disk that a test fills is smaller than the room that a tool needs.
 const (
 	envTestHomebrew    = "LUNAFOLD_TEST_HOMEBREW"
+	envTestDocker      = "LUNAFOLD_TEST_DOCKER"
 	envTestProjectDisk = "LUNAFOLD_TEST_PROJECT_DISK"
 )
 
 // testComputer lets a daemon get this computer ready (environment.md §11) with the stand-ins of envTestProjectURL alone. With
-// the test hooks and without them it fetches nothing, and it never meets the Homebrew of the computer that runs the test.
+// the test hooks and without them it fetches nothing, and it never meets the Homebrew, the Docker or a database of the computer
+// that runs the test.
 func testComputer(e *Env) (*daemon.ReadyOptions, error) {
 	if e.getenv(control.TestHooksEnv) != "1" {
 		return nil, nil
 	}
 	homebrew.Places = nil
+	databases.Apart(e.getenv(envTestDocker))
 	at := e.getenv(envTestProjectURL)
 	if at == "" {
 		return &daemon.ReadyOptions{Off: true}, nil

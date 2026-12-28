@@ -2,7 +2,7 @@
 // went away, `--recover`, and the installs of versions before this one. The texts are in ./texts (stops.test.ts checks them).
 import { describe, expect, it } from "vitest";
 import { FakeFs } from "../helpers/fake-fs.ts";
-import { saved, type Terminal } from "../helpers/saved.ts";
+import { endsWithTheDay, midnight, saved, type Terminal } from "../helpers/saved.ts";
 import { CLAUDE_OUT, look } from "../helpers/sam.ts";
 import { ACP_DIR, freshFlyAnswers, HOME, type World } from "../helpers/world.ts";
 
@@ -43,7 +43,7 @@ describe("a run that was cut goes on", () => {
     ["in the first seconds", "goes-on", /^Getting Lunafold/],
     ["while Cloudflare's page is open", "goes-on", /^Waiting for Allow/, (t) => (t.cf.loginEnds = ["waits"])],
     ["while the hub is made", "goes-on-in-the-account", /^Making your hub/],
-    ["at the code for the phone", "goes-on-in-the-account", /^Waiting for your phone/, (t) => (t.router.onSetupCode = () => undefined)],
+    ["at the dashboard", "goes-on-in-the-account", /^Waiting for you in the browser/, (t) => (t.router.onSetupCode = () => undefined)],
   ];
   it.each(CUTS)("%s: the next run asks nothing, also from another folder, and ends as a first one does", async (_name, text, at, before) => {
     await saved(text, async (t) => {
@@ -65,7 +65,7 @@ describe("a run that was cut goes on", () => {
     saved("goes-on-connected", async (t) => {
       const { onSetupCode } = t.router;
       t.router.onSetupCode = () => undefined;
-      await t.cut(/^Waiting for your phone/);
+      await t.cut(/^Waiting for you in the browser/);
       const hub = t.deployment();
       if (hub === undefined) throw new Error("no hub");
       onSetupCode(hub, "");
@@ -92,7 +92,7 @@ describe("a run that was cut goes on", () => {
   it("cut in its last seconds, with the program started: the next run says the last lines, and the one after it a single line", () =>
     saved("goes-on-to-the-last-lines", async (t) => {
       await t.cut(/^Waiting for your hub to see/);
-      expect([t.loaded.size, t.state().lastLines]).toEqual([1, { here: false }]);
+      expect([t.loaded.size, t.state().lastLines]).toEqual([1, true]);
       expect(await quiet(t)).toBe(0);
       whole(t);
       const text = t.text;
@@ -107,7 +107,7 @@ describe("a run that was cut goes on", () => {
     saved("goes-on-new-tokens", async (t) => {
       const { onSetupCode } = t.router;
       t.router.onSetupCode = () => undefined;
-      await t.cut(/^Waiting for your phone/);
+      await t.cut(/^Waiting for you in the browser/);
       const before = t.liveToken("laptop");
       t.router.onSetupCode = onSetupCode;
       expect(await quiet(t)).toBe(0);
@@ -250,6 +250,22 @@ describe("a computer that is set up", () => {
     });
   });
 
+  it("a hub whose day is used up at Cloudflare is not uploaded again: the run says until when, and changes nothing", () =>
+    saved("hub-rests", async (t) => {
+      await t.run();
+      const { logins } = t.cf;
+      t.router.usedUpUntil = midnight(t.t);
+      expect(await quiet(t)).toBe(1);
+      expect([t.cf.deployCalls.length, t.cf.logins]).toEqual([1, logins]);
+      endsWithTheDay(t);
+      // The next day the same command has nothing to do.
+      const { text } = t;
+      t.t = t.router.usedUpUntil;
+      expect(await quiet(t)).toBe(0);
+      expect(t.text).toContain("Lunafold is set up here");
+      t.text = text;
+    }));
+
   it("another folder is a stop, and `--plan` uploads the hub with it", async () => {
     await saved("other-folder", async (t) => {
       await t.run();
@@ -340,7 +356,7 @@ describe("--recover", () => {
 
   const passkeyIds = (t: Terminal) => t.deployment()?.passkeys.map((p) => p.passkeyId);
 
-  it("asks nothing: every passkey goes with it, and one code connects the phone again", () =>
+  it("asks nothing: every passkey goes with it, and one link connects the owner again", () =>
     saved("recover", async (t) => {
       await t.run();
       const before = passkeyIds(t);
@@ -357,7 +373,7 @@ describe("--recover", () => {
       await t.run();
       const { onSetupCode } = t.router;
       t.router.onSetupCode = () => undefined;
-      await t.cut(/^Waiting for your phone/, "init", "--recover");
+      await t.cut(/^Waiting for you in the browser/, "init", "--recover");
       expect(passkeyIds(t)).toEqual([]);
       t.router.onSetupCode = onSetupCode;
       expect(await quiet(t)).toBe(0);

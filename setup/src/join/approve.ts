@@ -48,7 +48,8 @@ export async function meet(ctx: Ctx, host: string): Promise<Met> {
     return { host, hub, now: () => io.clock.now() + ahead };
   } catch (e) {
     if (!(e instanceof ApiError)) throw e;
-    if (e.retryable) throw silent(host, e);
+    if (isRetryable(e)) throw silent(host, e);
+    if (e.retryable) throw e;
     throw notAHub(host);
   } finally {
     wait.clear();
@@ -170,7 +171,7 @@ export async function approval(ctx: Ctx, at: Approval): Promise<Approved> {
   try {
     return await approved(ctx, at);
   } catch (e) {
-    if (e instanceof ApiError && e.service === "router" && e.retryable) throw silent(at.host, e);
+    if (e instanceof ApiError && e.service === "router" && isRetryable(e)) throw silent(at.host, e);
     throw e;
   }
 }
@@ -221,7 +222,7 @@ async function approved(ctx: Ctx, at: Approval): Promise<Approved> {
   let unanswered = 0;
   let wrong = 0;
   let shown: Drawn | undefined;
-  const TYPE_IT = "Type this number in Lunafold on your phone or your other computer:";
+  const TYPE_IT = "Type this number in Lunafold on your other computer or your phone:";
   io.out.info(TYPE_IT);
   for (;;) {
     if (shown !== now) io.out.block(`\n      ${[...now.number].join(" ")}\n`);
@@ -243,7 +244,7 @@ async function approved(ctx: Ctx, at: Approval): Promise<Approved> {
           throw new SetupError(
             "nobody_answered",
             "Nobody answered. Nothing was changed on this computer.",
-            byLine ? NEW_LINE : "run the same command again when you are at your phone.",
+            byLine ? NEW_LINE : "run the same command again when you are at your phone or other computer.",
           );
         }
         unanswered++;
@@ -332,20 +333,22 @@ async function ask(ctx: Ctx, at: Approval, now: Drawn, sealKey: string): Promise
       }
       throw new SetupError("proof_refused", "Your hub did not take the proof from Cloudflare.", "run the same command again in a minute.");
     }
+    const maker = at.madeOn || "the computer that made it";
+    // Typed at that computer, where no `npx.cmd` may be: this space keeps the word as it is (ui/look.ts).
+    const npx = `npx${onWindows() ? "\u00a0" : " "}lunafold`;
     // One from before D-863 knows no computer with Windows.
     const noPc = e.status === 422 && e.details.field === "os";
     if (e.status === 404 || noPc) {
-      // That computer has no Windows: a hub that a PC made is new enough. This space keeps the word `npx` (ui/look.ts).
-      const update = `npx${onWindows() ? "\u00a0" : " "}lunafold init`;
       throw new SetupError(
         "hub_too_old",
         `Your hub is an older version and cannot take a computer${noPc ? " with Windows" : ""} yet.`,
-        `update it on ${at.madeOn || "the computer that made it"}: \`${update}\`\nThen run this again.`,
+        `update it on ${maker}: \`${npx} init\`\nThen run this again.`,
       );
     }
     if (e.status === 429) throw new SetupError("too_many_ask", "Three computers ask already.", `answer them in Lunafold, or wait ${minutes(DEFAULTS.joinRequestTtlMs)}.`);
+    // Its page has nobody to sign in yet: only the setup that made it goes on to the passkey.
     if (e.state === "no_passkey") {
-      throw new SetupError("no_passkey", "Your hub has no signed-in phone or computer yet, so nobody can say yes.", `open https://${at.host} on your phone and sign in first.`);
+      throw new SetupError("no_passkey", "Nobody has confirmed your hub yet, so nobody can say yes.", `run \`${npx}\` again on ${maker}. It goes on from there.`);
     }
     if (e.state === "disk_too_small") {
       throw new SetupError(

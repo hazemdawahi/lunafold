@@ -1,4 +1,4 @@
-import { test } from "./fixtures.ts";
+import { onBothSides, test } from "./fixtures.ts";
 import { PHONE } from "./look.ts";
 import { fallsBehindAndCatchesUp, filesOfTheProject, filesOnlyThere, onlyWhatDoesNotPass, theLineHasItsPlace } from "./sync-cases.ts";
 
@@ -14,12 +14,18 @@ test("a file that is only on one machine has its line until it has arrived", asy
   await filesOnlyThere(page, mock);
 });
 
-test("a project names its own files, and no other", async ({ page, mock }) => {
-  await filesOfTheProject(page, mock);
+test.describe("with sessions of our own", () => {
+  test.use({ ourSessions: true });
+
+  test("a project names its own files, and no other", async ({ page, mock }) => {
+    await filesOfTheProject(page, mock);
+  });
 });
 
-test("the lists say only what does not pass by itself", async ({ page, mock }) => {
-  await onlyWhatDoesNotPass(page, mock);
+onBothSides(() => {
+  test("the lists say only what does not pass by itself", async ({ page, mock }) => {
+    await onlyWhatDoesNotPass(page, mock);
+  });
 });
 
 test("the sentence has its place before the hub has said it", async ({ page, mock }) => {

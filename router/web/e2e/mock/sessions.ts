@@ -407,6 +407,7 @@ function getSession(st: State, id: string): Detail {
 
 export function sessionsRoutes(st: State, r: ApiReq, ws: WebSessionRec | null, viewers: Viewers): Out | null {
   const body = (r.body ?? {}) as Record<string, unknown>;
+  if (!st.status.agentSessions && /^\/v1\/sessions(\/|$)/.test(r.path)) fail(403, "forbidden", { reason: "sessions_off" });
   if (r.path === "/v1/sessions" && r.method === "GET") {
     const archived = r.query.get("archived") === "1";
     const spaceId = r.query.get("spaceId");

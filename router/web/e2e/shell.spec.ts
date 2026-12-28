@@ -8,7 +8,7 @@ import { chat, messages, permission, shot, SHOTS_DIR, workingLine } from "./shel
 // is set once. shell.laptop.spec.ts has the sidebar layouts; shell.layout.spec.ts has what the one layout keeps when
 // the width changes or a document opens; session.spec.ts has what is in a session.
 
-test.use({ viewport: { width: 390, height: 844 } });
+test.use({ ourSessions: true, viewport: { width: 390, height: 844 } });
 
 const tabs = (page: Page) => page.getByRole("navigation", { name: "Main" });
 const rows = (page: Page) => page.locator('[data-slot="session-row"]');

@@ -177,6 +177,7 @@ type reader struct {
 	began   time.Time     // when the agent started it
 	run     *jobs.RunView // nil without one
 	limitMs int64         // the agent's own time limit for a command, 0 for none
+	begins  bool          // it leaves once the command began (begin.go)
 
 	rec    contract.JobRecord
 	job    *jobs.Folder // it holds the lock that says that somebody follows the job
@@ -301,6 +302,9 @@ func (r *reader) launch(dir string, onMachine bool) error {
 	args := []string{launchCall, dir, r.job.ID}
 	if onMachine {
 		args = append(args, machineArg)
+	}
+	if r.begins {
+		args = append(args, beginsArg)
 	}
 	helper, err := self(args...)
 	if err == nil {

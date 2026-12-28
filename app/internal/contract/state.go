@@ -50,6 +50,9 @@ type Entry struct {
 	// Data (only in the router's answers): the file is a big file by now, and this entry stays as it was for devices that do
 	// not know those (data-moves.md §4.5). A device with the capability data leaves it alone.
 	Data bool `json:"data,omitempty"`
+	// WasData (only in the router's answers): a big file had this path, and ended as this version, with this entry or before it
+	// (data-moves.md §4.5). nil: the router knows of none.
+	WasData *int64 `json:"wasData,omitempty"`
 	// NeverSyncOverride: a laptop committed this never-synced-list path under its per-space
 	// override (state.md §10.3).
 	NeverSyncOverride bool `json:"neverSyncOverride,omitempty"`
@@ -214,7 +217,10 @@ type CommitRequest struct {
 	IdempotencyKey string   `json:"idempotencyKey"`
 	Changes        []Change `json:"changes"`
 	// Epochs maps session ids to the epoch the writer holds (agent namespaces, state.md §13.4).
-	Epochs  map[string]int64 `json:"epochs,omitzero"`
+	Epochs map[string]int64 `json:"epochs,omitzero"`
+	// Seen maps the ids of sessions that this computer does not hold to the stored version of their transcript that its copy
+	// goes on from, 0: none is stored (state.md §13.4). It counts while sessions of our own are off.
+	Seen    map[string]int64 `json:"seen,omitzero"`
 	Options *CommitOptions   `json:"options,omitzero"`
 	Message *string          `json:"message,omitzero"`
 }
@@ -261,6 +267,8 @@ type ChangeItem struct {
 	Op        CommitOp `json:"op"`
 	Entry     *Entry   `json:"entry"`
 	MovedFrom *string  `json:"movedFrom"`
+	// WasData, of a delete, is as Entry.WasData: the big file ended before it.
+	WasData *int64 `json:"wasData,omitempty"`
 }
 
 // ChangeRecord is one commit in the change feed (state.md §6).

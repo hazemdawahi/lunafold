@@ -20,9 +20,10 @@ README.md §4); future agents get `agt_codex`, `agt_gemini`, `agt_opencode`. Eac
 
 The SQLite schema inside the DO is B1's choice, but it must stay compact (DESIGN §16.1): one commit-log row per commit
 (its changes as JSON), index entries packed per directory (or similar; a packed row holds at most 512 KiB, and a larger
-directory splits into `(dir, shard)` rows, so no row nears `doSqlRowMaxBytes`, CR-15), few secondary indexes, so that a first sync of
-about 100,000 files fits the Free plan's `doRowsWrittenPerDay`. Over a quota the router answers
-`503 platform_quota_exceeded`, never a silent failure.
+directory splits into `(dir, shard)` rows, so no row nears `doSqlRowMaxBytes`, CR-15), few secondary indexes, so that a
+first sync of about 100,000 files takes two days of the Free plan's `doRowsWrittenPerDay`, not more (D-805). Over a quota
+the router answers `503 platform_quota_exceeded`, never a silent failure. A folder is read by itself: a look at what is
+in it takes the rows of that folder and those below, never all of the namespace (D-1127).
 
 ## 2. Bucket layout, blobs and chunks
 
@@ -227,7 +228,8 @@ last part of both is kept for those that cannot.
 - a `Flush`: all of the above. For a session that goes to another device it is also the whole project around the
   session's folder, which the router may not have yet. Other projects that wait go on waiting, also with a path that the
   flush was given first, and the flush is complete without them. On a server it sends them too, and fails when the router
-  refuses one; for a session that goes to another device only when that is the session's own;
+  refuses one; for a session that goes to another device only when that is the session's own. The flush before a start on
+  another device (config.md §3, `folder`) is the same with the project of its folder;
 - settings files that take back a permission (§14.6).
 
 **What can wait** goes up with `Lunafold-Upload: wait`: the first copy of a project on a computer, and the first copy of
@@ -266,9 +268,11 @@ the round goes on, pulls and live edits too, and the status has no error. First 
 `uploadHoldRetryMs`, or at the end of the used-up day plus the device's own part of `uploadHoldSpreadMs`, and earlier
 when `room`, the setting `storageBudgetBytes` or the storage changes, or on a rescan that the owner asks for. A device
 that heard a `room` before asks for one content first: every answer tells the room. A refusal of any other upload is an
-error, and it is asked again after the same times, not at every pass. What was refused stays pending in both cases, and
-a delete keeps its place behind it: else a file that moved would be gone on the other machines. After a wait the check
-of §2.2 runs again before the commit (`blobRecheckAfterMs`).
+error, and it is asked again after the same times, not at every pass. The end of the used-up day is read by the clock on
+the wall in both cases: a device that slept over it goes on within `reconnectMaxMs` after it woke up, and a refusal right
+after the end, from a platform whose new day began a little later, holds for `uploadHoldRetryMs` and not for another day.
+What was refused stays pending in both cases, and a delete keeps its place behind it: else a file that moved would be gone
+on the other machines. After a wait the check of §2.2 runs again before the commit (`blobRecheckAfterMs`).
 
 **A `507` for a file that is data without room** (data.md §2.1) is its answer: that file goes to the data layer, and the other
 changes of its commit go on.
@@ -313,7 +317,8 @@ makes a first copy wait.
 |---|---|---|---|
 | `idempotencyKey` | string | yes | 16–128 chars `[A-Za-z0-9_-]`; a ULID per logical commit, its time by the router's clock (the offset of the latest `welcome`), in the space and the agent namespaces alike (D-602); reused verbatim on retries |
 | `changes` | [Change] | yes | 1..`commitMaxChanges`; each path appears in at most one change (as `path`, `from` or `to`), and recursive subtrees do not overlap other changes → `422 invalid_request`. A recursive subtree is that of a `delete` with `recursive: true`, of a `move`'s `from` and `to` and of a `copy`'s `to`; a `delete` without `recursive` covers only its own path (D-328) |
-| `epochs` | {sessionId: integer} | conditional | required when any change touches `sessions/<sid>/…` in an agent namespace (§13.4) |
+| `epochs` | {sessionId: integer} | conditional | required when any change touches `sessions/<sid>/…` in an agent namespace (§13.4), unless `seen` names the session |
+| `seen` | {sessionId: integer ≥ 0} | no | the version of the stored `sessions/<sid>/transcript.jsonl` that this computer's copy goes on from, 0 when none is stored. It stands for the epoch of a session that no other device holds, while Lunafold's own sessions are off (config.md §3); else it is ignored. Its holder may send `seen` in the place of its epoch too. Another version is stored → `409 conflict` with the path of the transcript; another device holds the session, or a grant is on its way → `409 stale_epoch`. A server's conversation is refused with that whatever it names (§13.4) |
 | `options` | CommitOptions | no | |
 | `message` | string ≤ 200 chars | no | shown in history (e.g. `WebDAV PUT`, `restore`, `web edit`); `setup` marks a laptop's own changes of the config class (§13.7), `permission removed, was version 123` its version of a project's settings file over a machine's, where 123 is the version it had (§10.4) |
 
@@ -498,14 +503,17 @@ or not at all. Order of checks and their errors:
    for a put, `null` for a delete): the writer cannot tell its own lost attempt from an identical write, and the result
    is the same.
 4. Fencing: every `epochs` entry and every touched `sessions/<sid>/` path (§13.4; a touched session without an `epochs`
-   entry fails too) → `409 stale_epoch`.
+   entry fails too) → `409 stale_epoch`. A session that `seen` names, and that nobody holds, is judged by that version
+   alone, whatever its epoch says, while Lunafold's own sessions are off: another one is stored → `409 conflict` with
+   the item of its `transcript.jsonl` as in step 6.
 5. Locks (§11.3) → `423 locked`.
 6. Base preconditions: every failing change is collected → `409 conflict` with `details.conflicts: [{path, expected:
-   Base, current: Entry|null}]` (all of them, not only the first; `current` has no `chunks`). For a device's change
-   inside `.git`, objects apart, an item also has `authorityDeviceId`, the repository's git authority (§12), or the
-   device that asks when the repository has none. An item has `data: true` when the file at the path is a big one and the
-   change does not say `fromData` with its version (data-moves.md §4.5): then it is one whatever its base. A `.git/**` change with `base: {any: true}` from a device that is not
-   the git authority → `409 not_git_authority` (§12).
+   Base, current: Entry|null}]` (all of them, not only the first; `current` has no `chunks`, no `data` and no
+   `wasData`). For a device's change inside `.git`, objects apart, an item also has `authorityDeviceId`, the
+   repository's git authority (§12), or the device that asks when the repository has none. An item has `data: true` when
+   the file at the path is a big one and the change does not say `fromData` with its version (data-moves.md §4.5): then
+   it is one whatever its base. A `.git/**` change with `base: {any: true}` from a device that is not the git authority
+   → `409 not_git_authority` (§12).
 7. Structure, with the changes applied in request order: parent missing without `autoParents` → `409 parent_missing`;
    an ancestor that is a file or symlink → `409 parent_not_dir` (§5.4); delete of a non-empty dir without `recursive`
    → `409 dir_not_empty` (a dir whose entries earlier changes of the same commit deleted is empty; a recursive delete
@@ -624,7 +632,8 @@ are `key.pem`). A space first linked on Windows has `caseInsensitive: true` (D-4
   syncer starts after the welcome.
 - `GET /v1/ns/{ns}/changes?since=<seq>&limit=<n>[&compact=1]` → `{ "head": int, "changes": [ChangeRecord], "nextSince":
   int, "hasMore": bool }`. `ChangeRecord` = `{ "seq", "committedAt", "deviceId", "deviceName", "message": string|null,
-  "items": [ { "path", "op": "put"|"mkdir"|"delete", "entry": Entry|null, "movedFrom": string|null } ] }`. Moves appear
+  "items": [ { "path", "op": "put"|"mkdir"|"delete", "entry": Entry|null, "movedFrom": string|null, "wasData"? } ] }`
+  (`wasData`: a big file had the path before, data-moves.md §4.5). Moves appear
   as `delete(from)` + `put/mkdir(to, movedFrom)` items under one seq; recursive operations list every affected path.
   `entry` includes `chunks`.
 - `compact=1` collapses to the latest item per path (devices catching up after a long gap).
@@ -874,7 +883,9 @@ A remote change whose write fails never makes a device ask the router for the sa
 - **Kept across a restart.** The changes reported under `unsafe_path` are kept with the device's sync state. A
   restarted device still reports them, and its first full scan tries them again. The paths whose remote version the
   device still has to put in place (after a conflict copy, a delete the router did not take, a lost lease) are kept
-  too.
+  too. So is every change that waits here and that the feed does not bring again: one that did not come by the feed, or
+  that no longer holds AppliedSeq. Until it is here, its project does not count as complete on this device, though
+  AppliedSeq has passed it.
 - **Nothing forgotten.** A retry of waiting changes that ends early (the router away, a caller that gave up) keeps
   every change it did not get to; AppliedSeq never passes one of them.
 
@@ -997,6 +1008,10 @@ text, and after a restart the router has it. When the next holder changed the fi
 more: then nothing new in its folder is set aside, and on a laptop nothing new there goes up before `lunafold review`.
 The lines that the run added stay in force on a laptop, as its own copy, until that review, since a secret that the run
 wrote may stay only because of them. A rule file in a folder that only the run has stays in its place.
+
+**Not for a terminal on a computer** while Lunafold's own sessions are off (D-1099). There a person sits at the agent, so
+what it edits after its session lost the lease is ordinary work of that computer: the device does not call
+`Syncer.OnLeaseLost`, nothing is undone or renamed, and the edits go up like any others.
 
 Six limits of step 4. A file that the lost run changed before `until` and a person after it goes up as the person's
 edit; one that he only moved is still the run's, a conflict copy at its new path. A program that the agent left running
@@ -1146,7 +1161,8 @@ itself: a rule-file change from another principal applies to downloads at once a
 `lunafold review` accepts it (same queue as §10.4, SEC-7). Until then the laptop keeps its own copy of the file from
 before the change; what the owner writes into the file since is the own copy from then on. The lines that a lost run
 added to a rule file are kept in an own copy too (§8.2). When the change came from another of the owner's laptops, a new
-file that it excludes stays here at once (D-591). Own copies and their reviews outlive a replaced folder (§9). On a disk
+file that it excludes stays here at once (D-591); one in a data folder is data here by those lines too, so it leaves as such
+(data.md §2.1). Own copies and their reviews outlive a replaced folder (§9). On a disk
 that folds names that own copy also governs the folder under every name the disk opens it by (`ioſ/` or, in a
 case-sensitive space, `IOS/` for `ios/`), and a rule file another principal writes under such a name is not materialized
 (§8.1, D-125). A rule file counts only under its exact name: a `.GITIGNORE`, which such a disk opens for `.gitignore`,
@@ -1751,6 +1767,48 @@ that copy while the stored version has moved on (another holder continued the se
 device materializes the newer version (§13.3) and makes no conflict branch. Nor does it make one when the refusal comes
 since the device itself has the session again under a newer epoch: its files go up under that one (D-450).
 
+**Between a person's computers, while Lunafold's own sessions are off** (config.md §3; D-1095, D-1096), three sentences
+say who may write:
+
+> While a reply runs, the session is that computer's. Else it is whoever types next.
+> Which copy is newer is read from the text: when one is the beginning of the other, the longer one counts.
+> When both have words that the other lacks, they become two sessions. No word is lost.
+
+- **A session that nobody holds** can be written by any computer that has it, also one that the router does not know yet
+  or that another computer registered: its commit carries `seen[<sid>]`, the stored
+  version that its copy goes on from (0: none is stored), in the place of the epoch. The router checks that no other
+  device holds the session, that no grant is on its way and that this version is still the stored one, and nothing else.
+  After `409 conflict` the computer pulls and compares again. After `409 stale_epoch` a reply runs elsewhere: the computer
+  waits for a later pass and makes no conflict branch. A computer that holds the lease sends its epoch, as always, or
+  `seen` in its place.
+- **No conversation comes from a server,** which reaches nothing of an agent's namespace (files-api.md §2.1). An agent
+  opens a conversation with the limits that stand in its file (agents.md §8.5), and such a file can say that it never
+  asks.
+- **Only lines in which somebody said something count**, on both sides: a prompt, text or a thought of the agent, or a tool
+  call. An agent writes others when somebody only opens a session, also an answer that no model gave. So a copy with words
+  of its own may replace a stored text whose own lines nobody said, and a stored text with words replaces a copy whose own
+  lines nobody said.
+- **Words that the agent took back** (D-1108). A line that stood in the version the copy goes on from, and that the stored
+  conversation has no more, was taken back by its agent: it is nobody's own. That happens after a broken stream, and when
+  somebody goes back to an earlier message. Such a line makes no second session, and it goes up again only when somebody
+  went on behind it. The computer knows this as long as its copy begins with all of that version. After a start of the
+  daemon a step back looks like a disk that lost the end of the file. So a rewritten copy that lacks words of the stored
+  text does not replace it then: with words of its own it becomes a session.
+- **A window that has not read the newer words** (D-1109). They can come to this disk while a window begins, and it shows
+  the text from before. When somebody goes on in it all the same (agents.md §4.1), his words stand behind others that he
+  never saw. The computer notes that in its state. From then on the copy went its own way, whatever the texts say, until
+  the stored text takes its place again, or the window closes and nobody said anything in it.
+- **The newer words are fetched ahead.** A request for a piece of a conversation goes on when its pass ends (§13.6). What
+  came stays in memory until the conversation is in place, at most `conversationKeepBytes` for all of them: past that the
+  oldest pieces of the others go first. The newer text of a session that is open here is fetched too. A pass puts what is
+  all here in place before it asks the router, so nobody who closes a session for its newer words and opens it again waits
+  for the router. New lines that do not fit on the disk are taken off again: no agent finds half a line.
+- **The comparison stays.** Cases 1 to 3 above still say when a copy may be sent, and the commit's `base` is the version
+  that was compared. A copy that is put aside becomes a session of its own (§13.9).
+- **An open copy** is never replaced. While its session is open, the words that only it has go to
+  `conflicts/sessions/<sid>/<deviceName>-<deviceId>/`, when its reply rests and not while it runs. This place is the same
+  each time and holds the newest text, so a long evening makes one copy and not hundreds (D-1102).
+
 ### 13.5 Config-class filters (D-138, D-139)
 
 The trees of the config class, `config/{rules,skills,commands,agents,output-styles,workflows,hooks}/**` and
@@ -2106,7 +2164,8 @@ merged version leaves them in the file. What stays is a whole unit: a hook group
 
 `app/internal/runtime/restore` holds these rules. `lunafold back` shows them on the laptop (`--json` for programs). With
 `--watch` it stays until the owner's work is here, and in a terminal then waits for Enter, which goes on with the last
-session, or for Ctrl+C, which ends the screen alone. The page shows the counts of
+session, or for Ctrl+C, which ends the screen alone. Without sessions of our own (config.md §3) it names no key, opens
+no agent and asks none for its sign-in: it ends when the work is here. The page shows the counts of
 `device.status.restore` (stream.md §7.6). A laptop reports it when its state was made at a hub that already had a
 project, a session or a setup, and until everything was back once. The first laptop of a hub never does.
 `npx lunafold join` ends with `lunafold back --watch` in a terminal, and with status 0 whatever that says.
@@ -2143,11 +2202,38 @@ project, a session or a setup, and until everything was back once. The first lap
   the third state alone: "your work is here" never waits for an install. `Tools` then has Homebrew's tools too, and
   `Projects ready` stands under it. A project whose install failed or waits for the owner's Enter stays in "all" and has
   its line, and so does not hold back "everything that can come". The time that is left is that of the downloads: with
-  only installs to come there is none, and a line says what installs now.
+  only installs to come there is none, and a line says what installs now. A project's databases count for its "ready"
+  (environment.md §11.7).
 - **The hub is asked beside the screen.** The names of sessions, the other devices and their environment files come from
   it at most every `restoreAskMs`. A view waits `restoreAskWaitMs` for that and then shows what it knows. `--watch` asks
   the daemon every `restoreScreenMs`. It waits `daemonStartingMs` for one that just started, and `daemonGoneMs` for one
   that is gone, as during an update.
+
+### 13.9 Two sessions out of one (D-1101)
+
+While Lunafold's own sessions are off, two computers can both have gone on with a session. Once the stored conversation
+is to replace a copy with words of its own (§13.4), and no program has that copy open, the computer does three things in
+this order:
+
+1. **The copy becomes a session of its own**, written beside the old one: a new id, the title with the computer's name
+   (`Fix the login (My PC)`) where the agent keeps titles in the session's file, and the session's `tool-results/` and
+   `file-history/`. The files of its helpers are not copied: they stay on this disk under the old id.
+2. The stored conversation takes the old place (§13.3). The first step takes its time, so the computer asks once more
+   before this one whether a program has the session open. A later pass does it then.
+3. The new session goes up like any new one and comes to every computer. It is in the agent's own list.
+
+Each step can be cut by a crash, so doing it again finds what is there:
+
+- **The id** is made from the old id, this computer's id and the first line that only the copy has: no clock, and not the
+  length of the text. A second try, also with a longer copy, therefore gives the same id. When a session of that id is
+  here that begins with the whole copy, it is that one, whoever went on in it. When it is neither that nor the beginning
+  of the new text, the id is made from the whole copy.
+- **The adapter writes it** (`SessionSplitter`, agents.md §1). It changes the id wherever the agent's files name their own
+  session, and adds the title in the agent's own way. A signed block (`thinking`) keeps every byte. A session of another
+  one that a line names stays as it is.
+- **A session that cannot be split**, because its adapter cannot or says `not_supported`: its lines go to a conflict
+  branch before anything replaces it (§13.4 step 1), as with Lunafold's own sessions on.
+- The files on the disk keep their values. What goes up passes the same filters as every session.
 
 ## 14. Sanitization and redaction (config class only)
 
@@ -2195,6 +2281,11 @@ hasClaudeMdExternalIncludesApproved, hasClaudeMdExternalIncludesWarningShown} } 
 `~/.claude.json` (machine-owned keys untouched). It joins a project's `allowedTools`, `enabledMcpjsonServers` and
 `disabledMcpjsonServers` with its own entries, and takes the other keys above as the laptop has them. A project that is
 gone from the laptop's file counts as an empty one (§14.6).
+
+**An MCP server whose command is Lunafold's own never leaves a computer and never arrives,** for the user, for a project and
+in every agent's settings (`mcp_servers` of Codex too): the last part of the command's path is `lunafold` or `lunafold.exe`, in
+any letters, behind `/` or `\`. Lunafold writes that entry on each computer itself (config.md §7), and on a server its tools
+are not there. What stands beside it goes on as before.
 
 ### 14.3 Secret detection
 
@@ -2281,7 +2372,8 @@ What a laptop's settings no longer allow, no machine allows. What was allowed on
 | `@@LF_SECRET:<8 hex>@@` | an exact occurrence of one of the uploading device's own secrets (its device token, the agent credential in its agent environment, values of the credential variables of §14.1 and of `signIn.secretEnv` of every agent's profile, the keys that the owner gave its added agents (agents.md §3.12), values of its environment files by values.md §6.7, the key and the tokens in Codex's `auth.json`, read again when that file changes), or text with the form of a token of Claude Code's own login, whose value no device knows: `sk-ant-oat` or `sk-ant-ort`, two digits, `-` and at least 40 of `[A-Za-z0-9_-]` (D-358). `<8 hex>` = the first 8 hex digits of `sha256(value)`; in the files of a session that are tokenized, in tool results (whatever bytes they have), and in the shared files `memory/**`, `agent-memory/**`, `plans/**` and `tasks/**`; restored on download only by a device holding a value with that digest, else left as is (SEC-2). In a session that a laptop sends as an older one (§13.3, D-878) also every other value with the form of a maker's key, or beside a secret name |
 
 Each device builds its **prefix table** from its PathProfile (stream.md §7.7): every token's path as configured and its
-`realpath`, plus `/tmp/…` and `/private/tmp/…` variants on macOS for `@@LF_TMP@@`, sorted by length, longest first.
+`realpath`, plus `/tmp/…` and `/private/tmp/…` variants on macOS for `@@LF_TMP@@`, each in NFC and in NFD (a disk can
+have the name in the other form), sorted by length, longest first.
 Detokenizing uses the device's configured (first) path per token; tokens it does not know are kept verbatim. Explicit
 secrets shorter than 8 bytes are not tokenized; a credential variable's value counts as a secret only when a §14.3
 detector matches it or it is at least 16 bytes. A string that is the path of a file or folder in a space keeps its

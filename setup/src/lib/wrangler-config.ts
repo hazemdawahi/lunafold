@@ -81,7 +81,8 @@ export function buildWranglerConfig(p: WorkerConfigParams): Record<string, unkno
   config.assets = {
     directory: `./${WORKER_ASSETS_DIR}`,
     binding: "ASSETS",
-    not_found_handling: "single-page-application",
+    // A name without a file goes to the Worker: a phone would keep a page that comes in the place of a script (D-1128).
+    not_found_handling: "none",
     run_worker_first: [...RUN_WORKER_FIRST],
   };
   config.vars = vars;

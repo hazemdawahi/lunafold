@@ -10,6 +10,7 @@ import (
 	"maps"
 	"slices"
 	"strings"
+	"time"
 
 	bolt "go.etcd.io/bbolt"
 
@@ -105,15 +106,16 @@ func (s *set) cameFrom(now contract.DataSet) bool {
 	return now.DeletedAt == nil && (s.Here != nil && s.Here.ManifestID == now.ManifestID || slices.Contains(s.heard(), now.ManifestID))
 }
 
-// anew makes what is here a data set of its own at path, which the record keeper does not know there. self is this device.
-func (s *set) anew(path, self string) {
+// anew makes what is here a data set of its own at path, which the record keeper does not know there. self is this device. It is as
+// new as the move that it takes the place of.
+func (s *set) anew(path, self string, now time.Time) {
 	v := *s.last()
-	v.Path, v.Version, v.Origin, v.Home = path, 0, self, self
+	v.Path, v.Version, v.Origin, v.Home, v.ChangedAt = path, 0, self, self, now.UnixMilli()
 	s.Next, s.Here, s.Was, s.Op, s.From, s.Behind, s.Said = &v, nil, nil, "", "", false, nil
 }
 
 // change is what the record keeper has not answered yet; ok is false when there is nothing to say.
-func (s *set) change(spaceID, path string) (c contract.DataChange, ok bool) {
+func (s *set) change(spaceID, path string, now time.Time) (c contract.DataChange, ok bool) {
 	c = contract.DataChange{SpaceID: spaceID, Path: path, Kind: s.Kind, Op: s.Op}
 	if from := cmp.Or(s.Here, s.Was); from != nil {
 		c.Base = from.Version
@@ -127,7 +129,7 @@ func (s *set) change(spaceID, path string) (c contract.DataChange, ok bool) {
 	case v == nil || s.Part || s.Behind:
 		return c, false
 	default:
-		c.Op, c.ConflictOf = contract.DataPut, v.ConflictOf
+		c.Op, c.ConflictOf, c.AgeMs = contract.DataPut, v.ConflictOf, new(v.AgeMs(now))
 	}
 	c.ManifestID, c.Size, c.Files, c.ChangedAt = v.ManifestID, &v.Size, &v.Files, &v.ChangedAt
 	return c, true

@@ -9,7 +9,8 @@
     { "$ref": "#/$defs/WrapperLeaseLostEvent" }, { "$ref": "#/$defs/WrapperRestartEvent" }, { "$ref": "#/$defs/WrapperInterruptEvent" },
     { "$ref": "#/$defs/WrapperBannerEvent" }, { "$ref": "#/$defs/WrapperInjectPromptEvent" }, { "$ref": "#/$defs/WrapperStopEvent" },
     { "$ref": "#/$defs/FlushRequest" },
-    { "$ref": "#/$defs/FlushResponse" }, { "$ref": "#/$defs/SpaceScopeRequest" }, { "$ref": "#/$defs/SyncPauseRequest" }, { "$ref": "#/$defs/DoctorResponse" },
+    { "$ref": "#/$defs/FlushResponse" }, { "$ref": "#/$defs/AppliedResponse" }, { "$ref": "#/$defs/SpaceScopeRequest" }, { "$ref": "#/$defs/SyncPauseRequest" },
+    { "$ref": "#/$defs/DoctorResponse" },
     { "$ref": "#/$defs/LocalSessionsResponse" }, { "$ref": "#/$defs/GuardRejectRequest" },
     { "$ref": "#/$defs/FirstLook" }, { "$ref": "#/$defs/FolderSize" },
     { "$ref": "#/$defs/PortRequest" }
@@ -150,6 +151,7 @@
         "overrides": { "$ref": "#/$defs/Overrides" },
         "npmTools": { "type": "boolean", "description": "false: this laptop installs no npm tool of the owner's other laptops (agents.md §5.1); default true" },
         "getReady": { "type": "boolean", "description": "false: this laptop installs neither Homebrew's tools nor projects' tools and packages (environment.md §11); default true" },
+        "runJobs": { "type": "boolean", "description": "false: this computer takes no command from the owner's other computers (jobs.md §13); default true, but false on one that a company manages or another person administers" },
         "remoteSessionModes": { "type": "array", "uniqueItems": true, "items": { "$ref": "#/$defs/AgentModeId" }, "description": "agent modes a remotely started or remotely switched session may use on this laptop; default [\"default\", \"acceptEdits\", \"plan\"] (config.md §1)" }
       },
       "unevaluatedProperties": false
@@ -217,7 +219,18 @@
         "leases": { "type": "array", "items": { "$ref": "#/$defs/DaemonLease" } },
         "guards": { "type": "array", "items": { "$ref": "#/$defs/LocalGuard" } },
         "warnings": { "type": "array", "items": { "$ref": "common.json#/$defs/Warning" }, "description": "those of device.status" },
-        "agentFiles": { "type": "array", "items": { "$ref": "stream.json#/$defs/NamespaceSyncStatus" }, "description": "the agents' own files, one entry for each agent namespace" }
+        "agentFiles": { "type": "array", "items": { "$ref": "stream.json#/$defs/NamespaceSyncStatus" }, "description": "the agents' own files, one entry for each agent namespace" },
+        "staying": { "type": "array", "items": { "$ref": "#/$defs/DaemonStaying" }, "description": "the agents of which sessions stay on this computer" }
+      },
+      "unevaluatedProperties": false
+    },
+    "DaemonStaying": {
+      "type": "object",
+      "required": ["agent"],
+      "properties": {
+        "agent": { "$ref": "common.json#/$defs/AgentKind" },
+        "sessions": { "type": "integer", "minimum": 1 },
+        "tooOld": { "const": true }
       },
       "unevaluatedProperties": false
     },
@@ -319,10 +332,69 @@
     },
     "FlushRequest": {
       "type": "object", "required": ["namespace"],
-      "properties": { "namespace": { "anyOf": [ { "$ref": "common.json#/$defs/NamespaceId" }, { "type": "null" } ] } },
+      "properties": {
+        "namespace": { "anyOf": [ { "$ref": "common.json#/$defs/NamespaceId" }, { "type": "null" } ] },
+        "folder": { "$ref": "common.json#/$defs/RelPathOrRoot", "description": "a folder of the space of namespace: the answer names what of its project stays behind" },
+        "data": { "const": true, "description": "the big files of that project too" }
+      },
+      "dependentRequired": { "data": ["folder"] },
+      "if": { "required": ["folder"] }, "then": { "properties": { "namespace": { "type": "string" } } },
       "unevaluatedProperties": false
     },
-    "FlushResponse": { "type": "object", "required": ["heads"], "properties": { "heads": { "$ref": "stream.json#/$defs/SeqMap" } }, "unevaluatedProperties": false },
+    "FlushResponse": {
+      "type": "object", "required": ["heads"],
+      "properties": {
+        "heads": { "$ref": "stream.json#/$defs/SeqMap" },
+        "applied": { "type": "object", "propertyNames": { "$ref": "common.json#/$defs/SpaceId" }, "additionalProperties": { "$ref": "common.json#/$defs/Seq" }, "description": "for each space flushed, the later of this computer's last commit and what it has applied" },
+        "pending": { "$ref": "#/$defs/FlushPending" },
+        "data": { "const": true, "description": "this computer has big files, and pending names those too" },
+        "conflicts": { "type": "array", "minItems": 1, "maxItems": 3, "items": { "$ref": "#/$defs/FlushConflict" }, "description": "versions from here that lost their name to another device's: the newest flushPendingMax of the project, each named once" }
+      },
+      "unevaluatedProperties": false
+    },
+    "FlushConflict": {
+      "description": "another machine's version has the name path, and this computer's own is copy",
+      "type": "object", "required": ["path", "copy"],
+      "properties": { "path": { "$ref": "common.json#/$defs/RelPath" }, "copy": { "$ref": "common.json#/$defs/RelPath" } },
+      "unevaluatedProperties": false
+    },
+    "AppliedResponse": {
+      "description": "GET /v1/sync/applied: what has arrived here of a folder's project (config.md §3)",
+      "type": "object", "required": ["seq"],
+      "properties": {
+        "seq": { "$ref": "common.json#/$defs/Seq", "description": "the last commit of which every file of the folder's project is here; it counts no commit of this computer" },
+        "holds": { "$ref": "common.json#/$defs/RelPath", "description": "the first file that waits" },
+        "refused": { "$ref": "#/$defs/RefusedFile", "description": "the first file of the folder's project of which this computer has an older version, since it could not write the newer one" }
+      },
+      "unevaluatedProperties": false
+    },
+    "RefusedFile": {
+      "type": "object", "required": ["path", "rule"],
+      "properties": { "path": { "$ref": "common.json#/$defs/RelPath" }, "rule": { "type": "string", "minLength": 1, "description": "the rule of the warning about it (files-api.md §3.2)" } },
+      "unevaluatedProperties": false
+    },
+    "FlushPending": {
+      "description": "the files of the project that the router does not have as they are here; files are the first of count",
+      "type": "object", "required": ["count", "files"],
+      "properties": {
+        "count": { "type": "integer", "minimum": 1 },
+        "files": { "type": "array", "minItems": 1, "maxItems": 3, "items": { "$ref": "#/$defs/FlushFile" }, "description": "at most flushPendingMax" }
+      },
+      "unevaluatedProperties": false
+    },
+    "FlushFile": {
+      "type": "object", "required": ["path"],
+      "properties": {
+        "path": { "anyOf": [ { "$ref": "common.json#/$defs/RelPath" }, { "type": "string", "maxLength": 1025, "pattern": "^[^/].*[^/]/$|^[^/]/$" } ], "description": "with / at its end: a folder of which nobody can say what is in it" },
+        "size": { "type": "integer", "minimum": 1, "description": "only of an ordinary file of dataMinBytes or more that is on its way" },
+        "data": { "const": true, "description": "a big file that the router was not told yet" },
+        "changedAt": { "$ref": "common.json#/$defs/TimestampMs", "description": "0: it does not go by itself, since nobody can read it or its name does not sync" },
+        "input": { "const": true, "description": "a start cannot do without it: it is in an input folder, or a big file by itself" }
+      },
+      "dependentRequired": { "data": ["changedAt"], "changedAt": ["data"], "input": ["data"] },
+      "not": { "required": ["size", "data"] },
+      "unevaluatedProperties": false
+    },
     "SpaceScopeRequest": {
       "type": "object", "required": ["spaceId"],
       "properties": { "spaceId": { "anyOf": [ { "$ref": "common.json#/$defs/SpaceId" }, { "type": "null" } ] } },

@@ -1,15 +1,14 @@
 import { createContext, useContext, useEffect, useRef, type ReactNode } from "react";
 import { Folder, History } from "lucide-react";
 import { contentKind, type ContentKind } from "../../files/fileTypes.ts";
-import { UNDER } from "../home/Tree.tsx";
 import { SlowLine } from "../shared/Lines.tsx";
 import { Shape, Waiting } from "../shared/Skeletons.tsx";
 import { BY, CHANGED, ColumnNames, ICON, SIZE } from "./columns.tsx";
-import { ARROW_ROOM, ROW_SIDES, ROWS } from "./look.ts";
+import { ROW_SIDES, ROWS } from "./look.ts";
 import { Skeleton } from "@/components/ui/skeleton";
 import { cn } from "@/lib/utils";
 
-// What stands where the projects, a project's sessions, a folder or a file are still on their way: the same rows at the
+// What stands where the projects, a folder or a file are still on their way (sessions: sessionSkeletons.tsx): the same rows at the
 // same places and of the same height, with bars instead of words. Nothing jumps when the words come.
 
 /** A shape shows itself so long after it took its room (index.css `appear-late`): before that nobody has seen one. */
@@ -56,54 +55,24 @@ export function Arriving({ waiting, shape, onAgain, className, children }: { wai
 }
 
 const TITLES = ["w-[46%]", "w-[34%]", "w-[52%]", "w-[28%]", "w-[41%]"];
-const at = (i: number) => TITLES[i % TITLES.length]!;
+export const at = (i: number) => TITLES[i % TITLES.length]!;
 
-function Bar({ className }: { className?: string }) {
+export function Bar({ className }: { className?: string }) {
   return <Skeleton className={cn("h-3 rounded-full", className)} />;
 }
 
-/** A session's row: two lines on a phone, one with columns where there is room (ui/home/Tree.tsx SessionLine). */
-function Line({ i, under }: { i: number; under: boolean }) {
+/** The projects without sessions of our own: a name, and where it is, under it on a phone and at the row's end from 768 px. */
+export function SkeletonProjects({ rows = 8 }: { rows?: number }) {
   return (
-    <div
-      className={cn(
-        "grid h-[61px] grid-cols-[minmax(0,1fr)_auto] content-center items-center gap-x-3.5 gap-y-2.5 @2xl/page:h-11 @2xl/page:grid-cols-[minmax(0,1.15fr)_minmax(0,1fr)_minmax(0,9.5em)]",
-        under ? UNDER : ROW_SIDES,
-        ARROW_ROOM,
-      )}
-    >
-      <Bar className={cn("col-span-full h-3.5 @2xl/page:col-span-1", at(i))} />
-      <Bar className="h-2.5 w-24 opacity-70" />
-      <Bar className="h-2.5 w-16 justify-self-end opacity-70" />
-    </div>
-  );
-}
-
-/** The workspace: projects with their sessions. */
-export function SkeletonTree({ projects = [2, 1, 2] }: { projects?: readonly number[] }) {
-  return (
-    <Waiting className={cn(ROWS, "gap-2.5")}>
-      {projects.map((rows, p) => (
-        <div key={p} className="flex flex-col">
-          <div className={cn("flex h-[46px] items-center gap-3 @2xl/page:h-11", ROW_SIDES)}>
-            <Folder strokeWidth={1.8} className="size-5 shrink-0 text-muted-foreground opacity-50" />
-            <Bar className="h-4 w-24" />
-          </div>
-          {Array.from({ length: rows }, (_, i) => (
-            <Line key={i} i={p + i} under />
-          ))}
-        </div>
-      ))}
-    </Waiting>
-  );
-}
-
-/** The sessions of one project; `inList` for a place inside a list of rows, whose sides it shares. */
-export function SkeletonSessions({ rows = 4, inList = false }: { rows?: number; inList?: boolean }) {
-  return (
-    <Waiting className={inList ? "flex flex-col" : ROWS}>
+    <Waiting className={ROWS}>
       {Array.from({ length: rows }, (_, i) => (
-        <Line key={i} i={i} under={false} />
+        <div key={i} className={cn("flex min-h-14 items-center gap-3 @2xl/page:min-h-[54px]", ROW_SIDES)}>
+          <Folder strokeWidth={1.8} className="size-5 shrink-0 text-muted-foreground opacity-50" />
+          <div className="flex min-w-0 flex-1 flex-col gap-2.5 md:flex-row md:items-center md:justify-between">
+            <Bar className={cn("h-3.5", at(i))} />
+            <Bar className="h-2.5 w-28 opacity-70" />
+          </div>
+        </div>
       ))}
     </Waiting>
   );

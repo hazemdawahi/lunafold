@@ -4,6 +4,7 @@ package jobs
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -73,6 +74,8 @@ func keeperMain(jobs, id string) error {
 			err = f.MainEnded(contract.JobMain{ExitCode: code, EndedAt: 1000})
 		case "finish":
 			err = f.Finish(contract.JobEnd{ExitCode: &code, EndedAt: 2000})
+		case "finish long":
+			err = f.Finish(contract.JobEnd{ExitCode: &code, EndedAt: 2000, Left: []string{strings.Repeat("x", roomBytes)}})
 		case "remove":
 			err = f.Remove()
 		case "guard":
@@ -272,6 +275,54 @@ func TestAFolderThatGoesIsNoJob(t *testing.T) {
 	}
 	if ids, err := All(filepath.Join(jobs, "none")); err != nil || len(ids) != 0 {
 		t.Errorf("no jobs folder: %v %v", ids, err)
+	}
+}
+
+// The keeper took the room for the end at the start, so the end needs none on a disk that is full by now. What the command puts
+// in the place of that room, or in a second place, is left alone.
+func TestTheEndHasItsRoom(t *testing.T) {
+	for _, c := range []struct {
+		name  string
+		does  func(room, aside string) error
+		says  string
+		moves bool // the room itself becomes the end
+	}{
+		{"nothing", func(_, _ string) error { return nil }, "finish", true},
+		{"an end that is longer than the room", func(_, _ string) error { return nil }, "finish long", false},
+		{"rm", func(room, _ string) error { return os.Remove(room) }, "finish", false},
+		{"mv", func(room, aside string) error { return os.Rename(room, aside) }, "finish", false},
+		{"ln", func(room, aside string) error { return os.Link(room, aside) }, "finish", false},
+		{"ln -s", func(room, aside string) error { return errors.Join(os.Rename(room, aside), os.Symlink(aside, room)) }, "finish", false},
+		{"another file", func(room, _ string) error {
+			return errors.Join(os.Remove(room), os.WriteFile(room, make([]byte, roomBytes), 0o600))
+		}, "finish", false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			jobs, reader := newJob(t)
+			k := keep(t, reader)
+			path := func(name string) string { return filepath.Join(jobs, reader.ID, name) }
+			before, err := os.Stat(path(roomName))
+			if err != nil || before.Size() != roomBytes {
+				t.Fatalf("the room at the start: %v, %v", before, err)
+			}
+			if err := c.does(path(roomName), path("aside")); err != nil {
+				t.Fatal(err)
+			}
+			k.do(c.says)
+			k.leave()
+			after, err := os.Stat(path(endName))
+			if err != nil || os.SameFile(before, after) != c.moves {
+				t.Errorf("the end is the room itself: %v, want %v, %v", os.SameFile(before, after), c.moves, err)
+			}
+			if l := look(t, jobs, reader.ID); l.State != contract.JobEnded || l.End == nil || *l.End.ExitCode != 3 || l.End.EndedAt != 2000 || (len(l.End.Left) == 1) != (c.says == "finish long") {
+				t.Errorf("%s: %+v", l.State, l.End)
+			}
+			for _, name := range []string{roomName, "aside"} { // what is left of it is as the command left it
+				if b, err := os.ReadFile(path(name)); err == nil && (c.moves || !bytes.Equal(b, make([]byte, roomBytes))) {
+					t.Errorf("%s has %.60q", name, b)
+				}
+			}
+		})
 	}
 }
 

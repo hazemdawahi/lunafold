@@ -1,5 +1,5 @@
 import type { Page } from "@playwright/test";
-import { expect, leaveApp, openSignedIn, unlock, unlockOf, type MockClient } from "./fixtures.ts";
+import { expect, firstScreen, leaveApp, openSignedIn, unlock, unlockOf, type MockClient } from "./fixtures.ts";
 import { inPlace } from "./home-cases.ts";
 import { keyboardReachesAll, named, noSidewaysScroll, readable, shot, type Size } from "./look.ts";
 import { COMPUTER, HUB, machineRow, save } from "./machines-cases.ts";
@@ -38,8 +38,10 @@ export async function theCard(page: Page, mock: MockClient, browserName: string)
   await expect(add(page)).toHaveText("Add storageCloudflare's R2, free up to 10 GB. One form with a payment method.");
   await expect(keep(page)).toHaveText("Keep it on my machinesFree. Only Studio MacBook has it, so a lost Studio MacBook loses it.");
   await expect(card(page).getByRole("button")).toHaveCount(2);
-  await expect(page.locator('[data-slot="home-needs"]')).toHaveCount(0);
-  await expect(page.getByRole("navigation", { name: "Main" }).getByRole("link", { name: "Home", exact: true })).toBeVisible();
+  await expect(page.locator('[data-slot="home-needs"], [data-part="needs"]')).toHaveCount(0);
+  // Nothing is counted: Home's tab has its name alone, and without tabs no line asks him for something.
+  if (mock.ourSessions) await expect(page.getByRole("navigation", { name: "Main" }).getByRole("link", { name: "Home", exact: true })).toBeVisible();
+  else await expect(page.locator('[data-slot="workspace-state"]')).not.toHaveAttribute("data-tone", "person");
   await inPlace(page);
   await named(card(page));
   await readable(page, card(page), "the storage card");
@@ -89,7 +91,7 @@ export async function keepsItWithOneTap(page: Page, mock: MockClient): Promise<v
 
   await leaveApp(page);
   await page.goto("/");
-  await expect(page.locator('[data-slot="home-recent"]')).toBeVisible();
+  await expect(firstScreen(page, mock)).toBeVisible();
   await expect(card(page)).toHaveCount(0);
   // The hub's page has it, with the way to change his mind.
   await page.goto(HUB);
@@ -136,10 +138,10 @@ export async function keepsTheFocus(page: Page, mock: MockClient): Promise<void>
 export async function neverForLess(page: Page, mock: MockClient): Promise<void> {
   await home(page, mock);
   await expect(card(page)).toBeVisible();
-  const quiet: Array<[string, Record<string, unknown> | null, string | null]> = [
+  const quiet: Array<[string, Record<string, unknown> | null, string | RegExp | null]> = [
     ["an older hub", null, null],
     ["a small hub", { kind: "do", usedBytes: 0.8 * GB }, null],
-    ["a used-up day", { kind: "do", usedBytes: 1 * GB, waiting: { ...WAITS, bytes: 1.2 * GB, for: "day", until: Date.now() + 3_600_000 } }, "1.2 GB more goes up after "],
+    ["a used-up day", { kind: "do", usedBytes: 1 * GB, waiting: { ...WAITS, bytes: 1.2 * GB, for: "day", until: Date.now() + 3_600_000 } }, /1\.2 GB more goes up (tomorrow )?at /],
     ["a move", { kind: "r2", own: true, usedBytes: 3.5 * GB, waiting: WAITS, move: { copiedBytes: 1.2 * GB, totalBytes: 3.4 * GB } }, "Moving to your new storage: 1.2 of 3.4 GB."],
   ];
   for (const [name, storage, line] of quiet) {
@@ -176,7 +178,7 @@ export async function almostFullAndRaise(page: Page, mock: MockClient): Promise<
 /** Nothing goes up any more, not even today's work: he is asked again though he keeps the rest on his machines, and only what helps is there. */
 export async function fullToTheEnd(page: Page, mock: MockClient): Promise<void> {
   await home(page, mock, FULL, { ...OWN, olderWork: "machines" });
-  await expect(page.locator('[data-slot="home-recent"]')).toBeVisible();
+  await expect(firstScreen(page, mock)).toBeVisible();
   await expect(card(page)).toHaveCount(0);
   await mock.storage({ ...FULL, usedBytes: 3.5 * GB, full: true });
   await expect(card(page).getByRole("heading", { level: 2 })).toHaveText("Your hub is full");

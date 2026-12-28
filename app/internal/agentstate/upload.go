@@ -22,11 +22,19 @@ type put struct {
 	done  func(e *contract.Entry)
 }
 
+// typed reports that people type their sessions in their own tools and Lunafold runs none (config.md §3): on this computer
+// the text says then who may write a conversation, not a lease (state.md §13.4, D-1095).
+func (s *Sync) typed() bool { return s.deps.BackgroundOnly && s.deps.Role == contract.DeviceLaptop }
+
 // writerEpoch is the epoch this device may commit a session's state under (modes.md §5.3):
-// the held epoch, else the epoch it last held, else 0 while it registered the never-leased session.
+// the held epoch, else the epoch it last held, else 0 while it registered the never-leased session. A typed session that
+// nobody holds needs none (seen).
 func (s *Sync) writerEpoch(sessionID string) (int64, bool) {
 	if e, ok := s.leases.Held(sessionID); ok {
 		return e, true
+	}
+	if s.typed() {
+		return 0, !s.suspended(sessionID)
 	}
 	if e, ok := s.leases.LastHolder(sessionID); ok {
 		return e, true
@@ -92,7 +100,8 @@ func (s *Sync) commitStored(ctx context.Context, puts []put, epochs map[string]i
 			if err := s.held(); contract.IsCode(err, contract.CodePlatformQuotaExceeded) {
 				return err // a day that is used up takes no commit either; a full storage takes one that deletes
 			}
-			req := contract.CommitRequest{IdempotencyKey: contract.NewULID(s.routerNow()), Epochs: epochs, Options: opts}
+			req := contract.CommitRequest{IdempotencyKey: contract.NewULID(s.routerNow()), Options: opts}
+			req.Epochs, req.Seen = s.mayWrite(epochs)
 			if message != "" {
 				m := message
 				req.Message = &m
@@ -153,6 +162,25 @@ func (s *Sync) commitStored(ctx context.Context, puts []put, epochs map[string]i
 		size += len(raw) + 1
 	}
 	return flush()
+}
+
+// mayWrite is what a commit for the sessions of epochs says about them. While sessions are typed, one that this computer
+// does not hold goes up as seen: its copy goes on from that stored version (state.md §4.1).
+func (s *Sync) mayWrite(epochs map[string]int64) (_, seen map[string]int64) {
+	if !s.typed() {
+		return epochs, nil
+	}
+	var held map[string]int64
+	for sid := range epochs {
+		if e, ok := s.leases.Held(sid); ok {
+			note(&held, sid, e)
+		} else if _, stored := s.remote[transcriptLP(sid)]; stored {
+			note(&seen, sid, s.session(sid).Transcript.RemoteVersion)
+		} else {
+			note(&seen, sid, 0)
+		}
+	}
+	return held, seen
 }
 
 // uploadBlobs stores the chunks of puts that the router lacks; with trust it does not ask for those in put.based.
@@ -273,13 +301,25 @@ func (s *Sync) conflictRoot(sessionID string) string {
 	return "conflicts/sessions/" + sessionID + "/" + s.safeDeviceName() + "-" + s.clock.Now().UTC().Format("20060102T150405Z")
 }
 
+// openRoot is the one place for the words of a copy that is open here (state.md §13.4, D-1102): the newest text replaces
+// the one before.
+func (s *Sync) openRoot(sessionID string) string {
+	if s.id == "" {
+		return s.conflictRoot(sessionID)
+	}
+	return "conflicts/sessions/" + sessionID + "/" + s.safeDeviceName() + "-" + s.id
+}
+
 // branch commits divergent session files to a conflict branch (no epoch needed) and reports
 // warning conflict_branch.
 func (s *Sync) branch(ctx context.Context, sessionID string, files map[string]*content) error {
+	return s.branchAt(ctx, sessionID, s.conflictRoot(sessionID), files)
+}
+
+func (s *Sync) branchAt(ctx context.Context, sessionID, root string, files map[string]*content) error {
 	if len(files) == 0 {
 		return nil
 	}
-	root := s.conflictRoot(sessionID)
 	prefix := "sessions/" + sessionID + "/"
 	now := s.clock.Now().UnixMilli()
 	var puts []put

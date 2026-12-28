@@ -78,6 +78,7 @@ type device struct {
 	reach  []string
 	start  func(name string, args ...string) (io.ReadWriteCloser, error) // of a laptop's lines; nil: to listen
 	listen func() (net.Listener, error)                                  // of a machine
+	dial   func(ctx context.Context, peerID string) (net.Conn, error)    // of a laptop's tunnels to other ones; nil: none
 	// taken is called after each piece that came.
 	taken func()
 	use   contract.DataUse // nil: what open says
@@ -210,6 +211,11 @@ func (d *device) up() {
 				return nil, errors.New("no key")
 			}
 			return datapipe.NewPipe(datapipe.PipeOptions{Host: datapipe.Host{Dir: "/nowhere"}, Self: d.id, Store: counted{s, d}, Start: d.start}), nil
+		}
+	}
+	if d.dial != nil {
+		o.Relay = func(ctx context.Context, t contract.DataTransfer, s contract.DataStore) error {
+			return datapipe.Between{Self: d.id, Store: counted{s, d}, Dial: d.dial}.Run(ctx, t)
 		}
 	}
 	if d.w.trace != nil {

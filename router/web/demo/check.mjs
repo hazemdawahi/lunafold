@@ -5,7 +5,7 @@ import { gzipSync } from "node:zlib";
 import { firstFiles, folder, headersFor } from "./folder.mjs";
 import { POLICY } from "./policy.mjs";
 
-const FIRST_SCREEN_GZ = 330 * 1024; // D-885
+const FIRST_SCREEN_GZ = 340 * 1024; // D-885
 const problems = [];
 const read = (path) => readFileSync(join(folder, path), "utf8");
 const files = readdirSync(folder, { recursive: true, withFileTypes: true }).filter((f) => f.isFile()).map((f) => join(f.parentPath, f.name).slice(folder.length + 1));

@@ -135,7 +135,7 @@ export class ManagedProcess {
     }
   }
 
-  /** Sends `signal` to the whole process group. */
+  /** Sends `signal` to the whole process group: a server's runner is two processes. */
   killGroup(signal: NodeJS.Signals): void {
     if (this.child.pid === undefined) return;
     if (WINDOWS) {

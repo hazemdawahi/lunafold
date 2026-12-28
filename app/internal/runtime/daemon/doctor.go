@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"context"
+	"crypto/tls"
 	"errors"
 	"os/exec"
 	"strings"
@@ -12,6 +13,7 @@ import (
 	"github.com/hazemdawahi/lunafold/app/internal/agents/manager"
 	"github.com/hazemdawahi/lunafold/app/internal/contract"
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/secrets"
+	"github.com/hazemdawahi/lunafold/app/internal/runtime/statustext"
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/values"
 )
 
@@ -35,9 +37,11 @@ type DoctorProbes struct {
 // DoctorInput is what the checks look at; the daemon fills it from its state and the CLI from
 // disk when the daemon is down.
 type DoctorInput struct {
-	ConfigErr  error
-	ConfigWarn []string
-	Secrets    contract.SecretStore
+	// BackgroundOnly: no sessions of our own (config.md §3): nothing that only those need is looked at.
+	BackgroundOnly bool
+	ConfigErr      error
+	ConfigWarn     []string
+	Secrets        contract.SecretStore
 	// Adapter is nil when it could not be built (the error is AdapterErr).
 	Adapter    contract.AgentAdapter
 	AdapterErr error
@@ -108,8 +112,8 @@ func Doctor(ctx context.Context, in DoctorInput) []contract.DoctorCheck {
 		add("keychain", true, "info", "the device-token Keychain item is present", "")
 	}
 	out = append(out, agentChecks(ctx, in)...)
-	if _, own := in.Adapter.(doctorChecker); own {
-		// The adapter checked Node.js itself.
+	if _, own := in.Adapter.(doctorChecker); own || in.BackgroundOnly {
+		// The adapter checked Node.js itself, or nothing here needs it.
 	} else if v, err := runProbe(ctx, in.Probes, "node", "--version"); err != nil {
 		add("node", false, "error", "node not found: the ACP adapter needs Node.js ≥ "+nodeMinVersion, "install Node.js "+nodeMinVersion+" or later")
 	} else if !versionAtLeast(v, nodeMinVersion) {
@@ -117,7 +121,7 @@ func Doctor(ctx context.Context, in DoctorInput) []contract.DoctorCheck {
 	} else {
 		add("node", true, "info", "node "+firstField(v), "")
 	}
-	if in.Agents.State != "" {
+	if in.Agents.State != "" && !in.BackgroundOnly {
 		for _, a := range manager.Standings(in.Agents.State) {
 			switch {
 			case a.Problem == contract.ProblemOwnFileWrong: // below, with what is wrong
@@ -142,7 +146,15 @@ func Doctor(ctx context.Context, in DoctorInput) []contract.DoctorCheck {
 		add("power", false, "error", in.Power, "run lunafold daemon stop, then lunafold daemon start")
 	}
 	out = append(out, in.PC.checks()...)
-	if in.RouterErr != nil {
+	now := time.Now()
+	if rests, day := restsLine(in.RouterErr, now); rests != "" {
+		if day {
+			rests += " There is nothing to do."
+		}
+		add("router", false, "warn", rests, "")
+	} else if clockWrong(in.RouterErr, now) {
+		add("router", false, "error", "this computer's clock looks wrong, so its secure connection to the hub fails", "set the clock")
+	} else if in.RouterErr != nil {
 		add("router", false, "error", "router unreachable: "+in.RouterErr.Error(), "check the network and routerUrl in ~/.lunafold/config.json")
 	} else {
 		add("router", true, "info", "the router is reachable", "")
@@ -168,6 +180,45 @@ func Doctor(ctx context.Context, in DoctorInput) []contract.DoctorCheck {
 		add("gpu", !wrong, map[bool]string{true: "warn", false: "info"}[wrong], g.Line, "")
 	}
 	return out
+}
+
+// restsLine says that Cloudflare stopped the hub, when err is that, and whether it is for the day: then it goes on by itself.
+func restsLine(err error, now time.Time) (line string, day bool) {
+	var e *contract.Error
+	if !errors.As(err, &e) {
+		return "", false
+	}
+	w, body := statustext.Words{Now: now}, e.Body()
+	_, day = w.Rests(&body)
+	return w.RestsLine(&body), day
+}
+
+// clockWrong reports whether err is a certificate of the hub that is not valid yet, or no more, at now. The dates tell: on a
+// Mac the system checks the certificate, and Go has no error of its own for each case.
+func clockWrong(err error, now time.Time) bool {
+	var bad *tls.CertificateVerificationError
+	if !errors.As(err, &bad) || len(bad.UnverifiedCertificates) == 0 {
+		return false
+	}
+	c := bad.UnverifiedCertificates[0]
+	return now.Before(c.NotBefore) || now.After(c.NotAfter)
+}
+
+// stoppedForTheDay is the error of a folder, or of an agent's files, that the connected hub refused for the used-up day.
+func stoppedForTheDay(st contract.DaemonStatus, w statustext.Words) error {
+	var all []*contract.ErrorBody
+	for _, s := range st.Spaces {
+		all = append(all, s.LastError)
+	}
+	for _, s := range st.AgentFiles {
+		all = append(all, s.LastError)
+	}
+	for _, e := range all {
+		if _, rests := w.Rests(e); rests {
+			return contract.ErrorFromBody(*e, 0)
+		}
+	}
+	return nil
 }
 
 // doctorChecker is an adapter that answers its part of `lunafold doctor` itself (A2's
@@ -197,6 +248,9 @@ func agentChecks(ctx context.Context, in DoctorInput) []contract.DoctorCheck {
 		dctx, cancel := context.WithTimeout(ctx, doctorStepTimeout)
 		out = append(out, dc.DoctorChecks(dctx)...)
 		cancel()
+		if in.BackgroundOnly {
+			return out
+		}
 		actx, cancel := context.WithTimeout(ctx, doctorStepTimeout)
 		st, err := in.Adapter.AuthStatus(actx)
 		cancel()
@@ -216,6 +270,9 @@ func agentChecks(ctx context.Context, in DoctorInput) []contract.DoctorCheck {
 			add("hooks", false, "error", "hook check failed: "+err.Error(), "lunafold hooks install")
 		}
 		out = append(out, checks...)
+	}
+	if in.BackgroundOnly {
+		return out
 	}
 	actx, cancel := context.WithTimeout(ctx, doctorStepTimeout)
 	st, err := in.Adapter.AuthStatus(actx)
@@ -282,7 +339,7 @@ func versionAtLeast(have, min string) bool {
 
 // doctor runs the checks with the daemon's own state.
 func (d *Daemon) doctor(ctx context.Context) []contract.DoctorCheck {
-	in := DoctorInput{ConfigWarn: d.warn, Secrets: d.opts.Secrets, Adapter: d.Node.Adapter, Probes: d.opts.Doctor, DaemonUp: true,
+	in := DoctorInput{BackgroundOnly: d.opts.BackgroundOnly, ConfigWarn: d.warn, Secrets: d.opts.Secrets, Adapter: d.Node.Adapter, Probes: d.opts.Doctor, DaemonUp: true,
 		SpaceFS: d.refusals(), SpaceWarn: SpaceWarnings(d.spaces(), d.longestPath(ctx)), Power: d.powerFault, PC: d.pcFacts(ctx),
 		Agents: manager.OnComputer(d.opts.Paths.Root, d.opts.Paths.StateDir)}
 	if d.Node.WS.State() != contract.ConnReady {
@@ -290,6 +347,8 @@ func (d *Daemon) doctor(ctx context.Context) []contract.DoctorCheck {
 		_, err := d.Node.API.GetMode(pctx)
 		cancel()
 		in.RouterErr = err
+	} else {
+		in.RouterErr = stoppedForTheDay(d.Node.Status(), statustext.Words{Now: time.Now()})
 	}
 	sctx, cancel := context.WithTimeout(ctx, doctorStepTimeout)
 	defer cancel()

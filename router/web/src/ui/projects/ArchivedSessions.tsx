@@ -10,7 +10,8 @@ import { useNow } from "../hooks.ts";
 import { Failed } from "../shared/Page.tsx";
 import { Fold } from "./Fold.tsx";
 import { ARROW_ROOM, QUIET, ROW_SIDES } from "./look.ts";
-import { Arriving, SkeletonSessions } from "./skeletons.tsx";
+import { SkeletonSessions } from "./sessionSkeletons.tsx";
+import { Arriving } from "./skeletons.tsx";
 import { SessionLines } from "./Tree.tsx";
 import { cn } from "@/lib/utils";
 

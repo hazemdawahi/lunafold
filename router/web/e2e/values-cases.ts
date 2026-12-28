@@ -268,10 +268,13 @@ export async function theServersPage(page: Page, mock: MockClient, authenticator
   const lunafold = { spaceId: NS, root: "lunafold" };
   await mock.projects([{ root: "docs", name: "docs" }, { root: "lunafold", name: "lunafold" }, { root: "never", name: "never" }]);
   await mock.patchDevice("machine", { sealKey: KEY });
-  await mock.values({ files: [...files(DOCS, false), ...files(lunafold), ...files({ spaceId: NS, root: "never" })], yeses: [{ project: DOCS, deviceId: SERVER }] });
+  // Only a session was started there without values: nothing else offers them on this page, so without sessions both are given.
+  const yeses = [DOCS, ...(mock.ourSessions ? [] : [lunafold])].map((project) => ({ project, deviceId: SERVER }));
+  await mock.values({ files: [...files(DOCS, false), ...files(lunafold, mock.ourSessions), ...files({ spaceId: NS, root: "never" })], yeses });
   await openSignedIn(page, mock, `/#/machines/${SERVER}`);
   const rows = values(page).getByRole("listitem");
-  await expect(rows).toHaveText([/^docs6 values, waiting until Studio MacBook is awakeTake back$/, /^lunafold6 values, not givenGive$/]);
+  const waiting = "6 values, waiting until Studio MacBook is awakeTake back";
+  await expect(rows).toHaveText([`docs${waiting}`, mock.ourSessions ? "lunafold6 values, not givenGive" : `lunafold${waiting}`]);
   await expect(values(page)).not.toContainText("STRIPE_KEY");
   for (const scheme of SCHEMES) {
     await page.emulateMedia({ colorScheme: scheme });
@@ -282,18 +285,21 @@ export async function theServersPage(page: Page, mock: MockClient, authenticator
   // The computer wakes up: the page says what is still missing, and looks again by itself until it is there.
   await mock.patchDevice("laptop", { presence: "online" });
   await expect(rows.first()).toHaveText("docs6 values, not there yetTake back");
-  await mock.values({ files: [...files(DOCS), ...files(lunafold), ...files({ spaceId: NS, root: "never" })], yeses: [{ project: DOCS, deviceId: SERVER }] });
+  await mock.values({ files: [...files(DOCS), ...files(lunafold), ...files({ spaceId: NS, root: "never" })], yeses });
   await expect(rows.first()).toHaveText("docs6 valuesTake back");
 
   // Give: one question and one prompt.
-  await rows.nth(1).getByRole("button", { name: "Give the values of lunafold" }).click();
-  const give = page.getByRole("alertdialog", { name: "Give lunafold its 6 values?" });
-  await expect(give).toContainText("Everything that runs on cloud can read them.");
   const before = (await authenticator.calls()).get;
-  await give.getByRole("button", { name: `Give with ${await unlockOf(page)}` }).click();
-  await expect(give).toHaveCount(0);
+  if (mock.ourSessions) {
+    await rows.nth(1).getByRole("button", { name: "Give the values of lunafold" }).click();
+    const give = page.getByRole("alertdialog", { name: "Give lunafold its 6 values?" });
+    await expect(give).toContainText("Everything that runs on cloud can read them.");
+    await give.getByRole("button", { name: `Give with ${await unlockOf(page)}` }).click();
+    await expect(give).toHaveCount(0);
+  }
   await expect(rows.nth(1)).toHaveText("lunafold6 valuesTake back");
-  expect((await authenticator.calls()).get).toBe(before + 1);
+  const prompts = before + (mock.ourSessions ? 1 : 0);
+  expect((await authenticator.calls()).get).toBe(prompts);
 
   // The names, and the computer's values once more.
   await rows.nth(1).getByRole("button", { name: "6 values" }).click();
@@ -315,7 +321,7 @@ export async function theServersPage(page: Page, mock: MockClient, authenticator
   await back.getByRole("button", { name: "Take back" }).click();
   await expect(rows).toHaveText(["lunafold6 valuesTake back"]);
   await expect(back).toHaveCount(0);
-  expect((await authenticator.calls()).get).toBe(before + 1);
+  expect((await authenticator.calls()).get).toBe(prompts);
 }
 
 /** Nothing stands there where no project has values, for a computer, and with a hub from before them. */

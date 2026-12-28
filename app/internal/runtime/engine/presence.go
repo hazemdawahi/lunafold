@@ -151,7 +151,7 @@ func (e *Engine) Wake(full bool) {
 		return
 	}
 	e.mu.Lock()
-	e.awake = true
+	e.awake, e.wokeAt = true, e.now()
 	e.mu.Unlock()
 	e.setOnline(true)
 	if e.d.Router.State() == contract.ConnReady {
@@ -226,7 +226,7 @@ func (e *Engine) OnWelcome(_ context.Context, w contract.DeviceWelcomeMsg) {
 	}
 	go func() {
 		for _, l := range res.Unknown {
-			if e.d.Leases.Grant(l) {
+			if e.d.Leases.Grant(l) && !e.d.BackgroundOnly { // there the hook handler has it: for its reply, else it goes back
 				e.releaseUnknown(l)
 			}
 		}
@@ -303,7 +303,7 @@ func (e *Engine) registrationLoop(ctx context.Context) {
 
 // syncRegistrations sends session.register for sessions whose registration changed.
 func (e *Engine) syncRegistrations(ctx context.Context) {
-	if e.d.Router.State() != contract.ConnReady {
+	if e.d.Router.State() != contract.ConnReady || e.noAgents() {
 		return
 	}
 	e.regPass.Lock()
@@ -564,6 +564,9 @@ func warningsKey(ws []contract.Warning) string {
 // not sign in. One from before the credential changed says nothing about the new one: then only the status goes out, and
 // its ok lets the router run the prompt again with a new agent. It reports whether the state is failed now.
 func (e *Engine) markAuthFailed(kind string, started time.Time) bool {
+	if e.d.BackgroundOnly {
+		return false // his own terminal shows it, and no agent is asked (AgentAuth)
+	}
 	failed := e.now()
 	e.mu.Lock()
 	old := !started.IsZero() && started.Before(e.authSince[kind])
@@ -593,9 +596,17 @@ func (e *Engine) markAuthFailed(kind string, started time.Time) bool {
 	return true
 }
 
+// noAgents: a machine without sessions of our own has nothing of an agent (machine.md §1.10). The state sync that it was
+// built with never starts, so it must not be asked how far it is.
+func (e *Engine) noAgents() bool { return e.d.BackgroundOnly && e.d.Role == contract.DeviceMachine }
+
 // AgentAuth returns the auth status of every agent (hello.agents, device.status); one that gives no answer is left out.
+// Without sessions of our own none is asked.
 func (e *Engine) AgentAuth(ctx context.Context) []contract.AgentAuthStatus {
 	out := []contract.AgentAuthStatus{}
+	if e.d.BackgroundOnly {
+		return out
+	}
 	for _, a := range e.Agents() {
 		if a.Adapter == nil {
 			continue
@@ -824,6 +835,9 @@ func (e *Engine) syncStatus() contract.DeviceSyncStatus {
 // AgentFiles is what the agents' state syncs say of the agents' own files.
 func (e *Engine) AgentFiles() []contract.NamespaceSyncStatus {
 	out := []contract.NamespaceSyncStatus{}
+	if e.noAgents() {
+		return out
+	}
 	for _, a := range e.Agents() {
 		if a.State != nil {
 			out = append(out, a.State.Status()...)

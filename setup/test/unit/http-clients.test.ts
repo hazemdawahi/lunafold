@@ -56,6 +56,11 @@ describe("Cloudflare API client", () => {
       ["/workers/subdomains/free", cfErr(400, 10032)],
       ["/workers/subdomains/taken", cfErr(409, 10031)],
       ["/workers/services/gone", cfErr(404, 10090)],
+      // An upload that was cut: the service is there, and its script has no version.
+      ["/workers/scripts/cut/settings", cfErr(404, 10222)],
+      ["/workers/scripts/odd/settings", cfErr(404, 10007)],
+      ["/workers/scripts/busy/settings", cfErr(503, 10013)],
+      ["/workers/scripts/out/settings", cfErr(401, 10000)],
       ["/r2/buckets", cfErr(409, 10073)],
       ["/r2/buckets/missing", cfErr(404, 10006)],
     ]);
@@ -65,6 +70,12 @@ describe("Cloudflare API client", () => {
     expect(await api.subdomainAvailable(ACCT, "free")).toBe(true);
     expect(await api.subdomainAvailable(ACCT, "taken")).toBe(false);
     expect(await api.workerExists(ACCT, "gone")).toBe(false);
+    expect(await api.workerExists(ACCT, "hub")).toBe(true);
+    expect(await api.workerExists(ACCT, "cut")).toBe(false);
+    // Only that one answer says that a name is empty.
+    expect(await api.workerExists(ACCT, "odd")).toBe(true);
+    await expect(api.workerExists(ACCT, "busy")).rejects.toMatchObject({ status: 503, retryable: true });
+    await expect(api.workerExists(ACCT, "out")).rejects.toMatchObject({ status: 401 });
     expect(await api.createBucket(ACCT, "lunafold-abc123")).toBe("exists");
     expect(f.calls.at(-1)?.body).toEqual({ name: "lunafold-abc123" });
     expect(await api.getBucket(ACCT, "missing")).toBeNull();
@@ -335,6 +346,16 @@ describe("router client", () => {
     expect(await routerClient(fakeFetch(() => ({ json: { ok: true } })).fetchFn, "https://r", UA).health()).toBe(true);
     expect(await routerClient(fakeFetch(() => new TypeError("dns")).fetchFn, "https://r", UA).health()).toBe(false);
     expect(await routerClient(fakeFetch(() => ({ status: 404, text: "" })).fetchFn, "https://r", UA).health()).toBe(false);
+    const says = (code: string) => fakeFetch(() => ({ status: 503, json: { error: { code, message: "no", retryable: true, details: { resetAt: 5 } } } })).fetchFn;
+    expect(await routerClient(says("internal"), "https://r", UA).health()).toBe(false);
+    // But a used-up day is not the hub's silence.
+    await expect(routerClient(says("platform_quota_exceeded"), "https://r", UA).health()).rejects.toMatchObject({ code: "platform_quota_exceeded", details: { resetAt: 5 } });
+  });
+
+  it("the first look at a hub keeps what its error says: a used-up day is no silence", async () => {
+    const error = { code: "platform_quota_exceeded", message: "used up", retryable: true, details: { resetAt: 5 } };
+    const f = fakeFetch(() => ({ status: 503, json: { error } }));
+    await expect(routerClient(f.fetchFn, "https://r", UA).clock()).rejects.toMatchObject({ status: 503, code: error.code, details: error.details, retryable: true });
   });
 
   it("codes are shape-checked", async () => {

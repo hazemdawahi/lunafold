@@ -74,7 +74,7 @@ func runBack(ctx context.Context, e *Env, args []string) error {
 	switch {
 	case b.Facts != nil:
 		e.printBack(b)
-	case b.Terminal != nil || len(b.Values)+len(b.Notes)+len(b.Now) > 0:
+	case b.Terminal != nil || len(b.Values)+len(b.Notes)+len(b.Told)+len(b.Now) > 0:
 		e.printNotes(b)
 	case !off:
 		e.printf("%s\n", nothingBack)
@@ -166,7 +166,7 @@ func (e *Env) printNotes(b control.Back) {
 		lines = t.Lines(width)
 	}
 	lines = append(lines, b.Values...)
-	for _, n := range b.Notes {
+	for _, n := range slices.Concat(b.Notes, b.Told) {
 		lines = append(lines, n.Lines(width)...)
 	}
 	for _, l := range append(lines, e.working(b)...) {
@@ -212,10 +212,11 @@ func (s *screen) rows() int {
 	return rows
 }
 
-// watchBack shows the view until the owner's work is here, and goes on with his last session at Enter. Ctrl+C ends the
-// screen alone: the daemon does the work. Without a terminal it writes a line for each news.
+// watchBack shows the view until the owner's work is here. With sessions of our own (config.md §3) Enter goes on with his
+// last session. Ctrl+C ends the screen alone: the daemon does the work. Without a terminal it writes a line for each news.
 func watchBack(ctx context.Context, e *Env) error {
-	keys := e.Live && e.Interactive
+	live := e.Live && e.Interactive
+	keys := live && !e.backgroundOnly()
 	scr := &screen{e: e, still: runtime.GOOS == "windows" || e.getenv("TERM") == "dumb"}
 	var entered, more chan struct{}
 	if keys {
@@ -228,7 +229,7 @@ func watchBack(ctx context.Context, e *Env) error {
 	var note string
 	var now []string
 	draw := func() {
-		if !keys {
+		if !live {
 			return
 		}
 		more := now
@@ -245,7 +246,7 @@ func watchBack(ctx context.Context, e *Env) error {
 		b, err := e.askBack(ctx)
 		switch {
 		case ctx.Err() != nil:
-			return e.leaveBack(keys)
+			return e.leaveBack(live)
 		case err != nil && (heard.IsZero() && e.Now().Sub(began) >= backStarts || !heard.IsZero() && e.Now().Sub(heard) > backLost):
 			return err // a daemon that starts again, as after an update, is waited for
 		case err != nil:
@@ -258,10 +259,11 @@ func watchBack(ctx context.Context, e *Env) error {
 				return nil
 			}
 			next := restore.Look(*b.Facts, v)
-			if line := next.Change(v); !keys && line != "" {
+			if line := next.Change(v); !live && line != "" {
 				e.printf("%s\n", line)
 			}
 			v, now = next, e.working(b)
+			v.Still = !keys
 			draw()
 			if v.State >= restore.WorkHere && !(keys && opens(v)) {
 				return nil
@@ -269,7 +271,7 @@ func watchBack(ctx context.Context, e *Env) error {
 		}
 		select {
 		case <-ctx.Done():
-			return e.leaveBack(keys)
+			return e.leaveBack(live)
 		case <-tick.C:
 		case <-entered:
 			scr.extra++
@@ -290,8 +292,8 @@ func opens(v restore.View) bool {
 	return v.State >= restore.GoOn && v.Facts.Session != nil && v.Facts.Session.Here
 }
 
-func (e *Env) leaveBack(keys bool) error {
-	if keys {
+func (e *Env) leaveBack(live bool) error {
+	if live {
 		e.printf("\nIt goes on by itself. See it again: lunafold back --watch\n")
 	}
 	return nil

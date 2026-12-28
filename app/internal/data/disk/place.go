@@ -374,7 +374,7 @@ func (r *run) leave(ctx context.Context, i int, set, p string, old contract.Data
 	if err != nil {
 		return err
 	}
-	if cur != none && !ok || cur.Size > 0 && !cur.SameFile(rec) {
+	if cur != none && !ok || cur.Size > 0 && !cur.SameFile(rec) || set != p && r.isOrdinary(p, cur) {
 		return nil
 	}
 	j := job{step: i, path: p}
@@ -496,6 +496,13 @@ func (r *run) ofEntry(p string, cur contract.DataStat) bool {
 	}
 	en := r.s.o.Entry(r.sp.id, p, cur)
 	return en != nil && en.Same
+}
+
+// isOrdinary reports whether the file sync has the file cur at p, a line of a pack, as an ordinary one by now. It takes the file first and
+// tells the data layer after that (data-moves.md §4.5), so the records can still have the line. Taken away, the file would count as
+// deleted by somebody here, and so go from every device.
+func (r *run) isOrdinary(p string, cur contract.DataStat) bool {
+	return cur != none && r.ofEntry(p, cur) && (r.s.o.Known == nil || !r.s.o.Known(r.sp.id, p))
 }
 
 // packReader reads the files of a pack once, for paths that come in their order.
@@ -943,6 +950,10 @@ func (r *run) takeOut() error {
 		}
 		r.empty[dirOf(j.path)] = struct{}{}
 		if j.left == none {
+			continue
+		}
+		if r.steps[j.step].Set.Kind == contract.DataPack && r.isOrdinary(j.path, j.left) {
+			j.stays = true // since a moment ago
 			continue
 		}
 		gone, err := r.out(j.path, j.left, j.old)

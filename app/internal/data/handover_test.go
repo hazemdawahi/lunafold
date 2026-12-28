@@ -250,16 +250,22 @@ func TestRelease(t *testing.T) {
 	if err := d.layer.Begin(step); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := d.layer.Release(ctx, testSpace, "data/train.bin"); !contract.IsCode(err, contract.CodeLocked) {
+	here, _ := d.layer.Here(testSpace, "data/train.bin")
+	if _, err := d.layer.Release(ctx, testSpace, "data/train.bin", here.Version); !contract.IsCode(err, contract.CodeLocked) {
 		t.Fatalf("while a step has it: %v", err)
 	}
-	here, _ := d.layer.Here(testSpace, "data/train.bin")
 	if err := d.layer.End(step, &here, nil, nil); err != nil {
 		t.Fatal(err)
 	}
+	if got, err := d.layer.Release(ctx, testSpace, "data/train.bin", here.Version-1); !contract.IsCode(err, contract.CodeConflict) || got != (contract.DataStat{}) {
+		t.Fatalf("with a newer version here than the one that ended: %+v, %v", got, err)
+	}
+	if set, ok := d.layer.Here(testSpace, "data/train.bin"); !ok || set.Version != here.Version {
+		t.Fatalf("then that one is gone: %+v", set)
+	}
 	d.write("data/train.bin", "changed since")
 	for i := range 3 {
-		if got, err := d.layer.Release(ctx, testSpace, "data/train.bin"); err != nil || got != want {
+		if got, err := d.layer.Release(ctx, testSpace, "data/train.bin", here.Version); err != nil || got != want {
 			t.Fatalf("release %d: %+v, %v; want %+v", i, got, err, want)
 		}
 		if i == 1 {
@@ -279,14 +285,14 @@ func TestRelease(t *testing.T) {
 	if held := slices.Collect(d.layer.Held()); len(held) != 1 {
 		t.Errorf("held after the trash has it: %+v", held)
 	}
-	if got, err := d.layer.Release(ctx, testSpace, "never/there.bin"); err != nil || got != (contract.DataStat{}) {
+	if got, err := d.layer.Release(ctx, testSpace, "never/there.bin", 0); err != nil || got != (contract.DataStat{}) {
 		t.Errorf("a file that never was here: %+v, %v", got, err)
 	}
 	// Another data set at the path ends it.
 	d.write(".gitignore", "data/\n")
 	d.settled()
-	if got, _ := d.layer.Release(ctx, testSpace, "data/train.bin"); got != (contract.DataStat{}) {
-		t.Errorf("a new file that nobody answered for: %+v", got)
+	if got, err := d.layer.Release(ctx, testSpace, "data/train.bin", 0); err != nil || got != (contract.DataStat{}) {
+		t.Errorf("a new file that nobody answered for: %+v, %v", got, err)
 	}
 }
 
@@ -304,7 +310,7 @@ func TestReleaseALineOfAPack(t *testing.T) {
 				}
 			}
 			want := statOf(t, d.path("data/0003.txt"))
-			if got, err := d.layer.Release(context.Background(), testSpace, "data/0003.txt"); err != nil || got != want {
+			if got, err := d.layer.Release(context.Background(), testSpace, "data/0003.txt", 0); err != nil || got != want {
 				t.Fatalf("%+v, %v", got, err)
 			}
 			d.write(".gitignore", "data/*\n!data/0003.txt\n") // what git add does here, for this test

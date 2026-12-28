@@ -7,7 +7,7 @@ import { slideFrom } from "../motion.ts";
 import { navigate } from "../router.ts";
 import type { DocMode } from "./layout.ts";
 import { ScreenBoundary } from "./ScreenBoundary.tsx";
-import { DocView } from "./screens.tsx";
+import { DocView } from "./screenParts.tsx";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 

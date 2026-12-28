@@ -3,17 +3,15 @@ import { Pencil, Plus } from "lucide-react";
 import { baseName } from "../../files/paths.ts";
 import { app, openNewSession } from "../../state/app.ts";
 import { useMachines } from "../../state/machines.ts";
-import { optimistic } from "../../state/optimistic.ts";
-import { projectAt, projectByAddress, projectName, projectOf, renameProject, useProjects, type ProjectView } from "../../state/projects.ts";
+import { projectByAddress, projectName, projectOf, useProjects } from "../../state/projects.ts";
 import { useStore } from "../../state/store.ts";
-import { loneFiles } from "../../state/syncWords.ts";
 import { usePlacedWarnings } from "../../state/warnings.ts";
 import { EMPTY } from "../../state/words.ts";
 import { escapeRemote, RemoteText } from "../../render/remoteText.tsx";
 import { useSlide } from "../home/motion.tsx";
 import { SessionLine } from "../home/Tree.tsx";
 import { useNow, useSpaces } from "../hooks.ts";
-import { Button, buttonClass, Field, Input, Modal, ModalActions, useModalClose } from "../kit.tsx";
+import { Button, buttonClass } from "../kit.tsx";
 import { atAddress, navigate } from "../router.ts";
 import { moveWithArrows } from "../shared/arrows.ts";
 import { Choices } from "../shared/Choices.tsx";
@@ -28,65 +26,15 @@ import { useLayout } from "../shell/layout.ts";
 import { ArchivedSessions } from "./ArchivedSessions.tsx";
 import { useProjectsLoaded } from "./known.ts";
 import { ARROW_ROOM, QUIET, ROWS } from "./look.ts";
+import { projectNotes } from "./notes.ts";
 import { inOrder } from "./nowWords.ts";
 import { ProjectTabs } from "./ProjectTabs.tsx";
 import { projectLine } from "./projectLine.ts";
-import { Arriving, SkeletonSessions } from "./skeletons.tsx";
+import { canRename, RenameSheet } from "./Rename.tsx";
+import { SkeletonSessions } from "./sessionSkeletons.tsx";
+import { Arriving } from "./skeletons.tsx";
 import { useSteady } from "./steady.ts";
 import { SessionLines } from "./Tree.tsx";
-
-/** The new name shows at once, and the old one is back when the hub refuses it (state/optimistic.ts). */
-function rename(p: ProjectView, name: string | null): Promise<boolean> {
-  const show = (to: string) =>
-    app.set((s) => {
-      const list = s.projects[p.spaceId];
-      return list ? { projects: { ...s.projects, [p.spaceId]: list.map((x) => (x.projectId === p.hubId ? { ...x, name: to } : x)) } } : {};
-    });
-  return optimistic(
-    () => {
-      show(name ?? baseName(p.root));
-      return () => show(p.name);
-    },
-    () => renameProject(p, name),
-    "Not renamed.",
-  );
-}
-
-const NAME_MAX = 64;
-
-function RenameForm({ p }: { p: ProjectView }) {
-  const close = useModalClose();
-  const [name, setName] = useState(p.name);
-  const folder = baseName(p.root);
-  const clean = name.trim();
-  const save = () => {
-    close();
-    // Its folder's own name is no name of the owner's: the project follows the folder again.
-    if (clean !== p.name) void rename(p, clean === "" || clean === folder ? null : clean);
-  };
-  return (
-    <form
-      onSubmit={(e) => {
-        e.preventDefault();
-        save();
-      }}
-    >
-      <Field
-        label="Name"
-        hint={
-          <>
-            Leave it empty to use the folder’s name, <RemoteText text={folder} />. The folder itself keeps its name.
-          </>
-        }
-      >
-        <Input autoFocus value={name} maxLength={NAME_MAX} onChange={(e) => setName(e.currentTarget.value)} autoCapitalize="off" autoCorrect="off" spellCheck={false} />
-      </Field>
-      <ModalActions>
-        <Button type="submit">Save</Button>
-      </ModalActions>
-    </form>
-  );
-}
 
 /** A project: what the next session there starts with, and its sessions, the ones that go on first. Its files are the other tab. */
 export function ProjectScreen({ id, root }: { id: string; root: string }) {
@@ -141,9 +89,7 @@ export function ProjectScreen({ id, root }: { id: string; root: string }) {
         keep,
       )
     : [];
-  const lone = there && there.root !== "" ? machines.flatMap((m) => loneFiles(m, warnings, now).files.map((f) => ({ ...f, key: `${m.id}:${f.key}` }))).filter((f) => projectAt(f.spaceId ?? there.spaceId, f.path, projects)?.id === there.id) : [];
-  // What belongs to no project of its own stands on Projects.
-  const said = there && there.root !== "" ? warnings.filter((w) => w.place.at === "project" && projectAt(w.place.ns, w.place.path, projects)?.id === there.id) : [];
+  const { said, lone } = projectNotes(there, projects, machines, warnings, now);
   return (
     <Page
       slot="project-screen"
@@ -153,8 +99,7 @@ export function ProjectScreen({ id, root }: { id: string; root: string }) {
       actions={
         there ? (
           <>
-            {/* Only a project the hub knows has a name of its own to give. */}
-            {there.hubId !== null && there.root !== "" ? (
+            {canRename(there) ? (
               <Menu label="Project actions" title={escapeRemote(projectName(there))}>
                 <MenuRow icon={Pencil} opens onClick={() => setRenaming(true)}>
                   Rename
@@ -203,9 +148,7 @@ export function ProjectScreen({ id, root }: { id: string; root: string }) {
         </div>
       </Arriving>
       {renaming && there ? (
-        <Modal title="Rename this project" onClose={() => setRenaming(false)}>
-          <RenameForm p={there} />
-        </Modal>
+        <RenameSheet p={there} onClose={() => setRenaming(false)} />
       ) : null}
     </Page>
   );

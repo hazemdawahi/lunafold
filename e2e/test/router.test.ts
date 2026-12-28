@@ -236,4 +236,21 @@ describe("router under wrangler dev (https, local mode)", () => {
     expect(range.body.toString()).toBe("streamed");
     expect((await s.dav.propfind("", 1)).length).toBeGreaterThan(1);
   });
+
+  it("serves the web app's files, a 404 for one that is gone, and the page for every other path (D-1128)", async () => {
+    const { url } = stack().router;
+    const get = async (path: string) => {
+      const res = await fetch(new URL(path, url));
+      return { status: res.status, type: res.headers.get("content-type") ?? "", cache: res.headers.get("cache-control") ?? "", body: await res.text() };
+    };
+    const page = await get("/");
+    expect(page).toMatchObject({ status: 200, type: expect.stringContaining("text/html") });
+    expect((await get("/setup")).body).toBe(page.body);
+
+    const script = /src="(\/assets\/[^"]+\.js)"/.exec(page.body)![1]!;
+    expect(await get(script)).toMatchObject({ status: 200, type: expect.stringContaining("javascript"), cache: expect.stringContaining("immutable") });
+    for (const gone of ["/assets/index-gone.js", "/fonts/gone.woff2", "/icons/gone.png"]) {
+      expect(await get(gone), gone).toMatchObject({ status: 404, cache: "no-store", body: "" });
+    }
+  });
 });

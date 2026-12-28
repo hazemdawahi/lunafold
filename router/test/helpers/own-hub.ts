@@ -4,12 +4,13 @@
 import { evictDurableObject, reset, runDurableObjectAlarm, runInDurableObject } from "cloudflare:test";
 import { env } from "cloudflare:workers";
 import { afterEach, beforeEach, expect } from "vitest";
-import { DEFAULTS } from "../../../contracts/ts/src/index.ts";
+import { DEFAULTS, FREE_PLAN_DEFAULTS } from "../../../contracts/ts/src/index.ts";
 import { contentIdOf, crc32, crc32Hex } from "../../../contracts/ts/src/files-service.ts";
 import { silence } from "../../src/blobs/moving.ts";
 import { OwnStore, shardOf } from "../../src/blobs/own.ts";
 import { App } from "../../src/control/app.ts";
 import type { Control } from "../../src/control/control.ts";
+import { ownDay } from "../../src/control/db.ts";
 import type { Env } from "../../src/env.ts";
 import { setClock } from "../../src/lib/clock.ts";
 import { sha256Hex } from "../../src/lib/crypto.ts";
@@ -144,7 +145,7 @@ export function between(p: Piece, method: "read" | "write" | "keep" | "remove", 
 }
 
 /**
- * Puts the hub on the Free plan, with this share of today's rows used, or of its requests. From here on it counts exactly,
+ * Puts the hub on the Free plan, with this share of its own day's rows used, or of its requests (D-1126). From here on it counts exactly,
  * until it sleeps: it is like one that has saved its count since it woke up.
  */
 export async function spend(percent: number, what: "used" | "requests" = "used"): Promise<void> {
@@ -152,7 +153,8 @@ export async function spend(percent: number, what: "used" | "requests" = "used")
     vars.LUNAFOLD_PLAN = "free";
     await restart();
   }
-  await withApp((app) => (app.quota.percent(hub.t), void Object.assign(app.quota, { [what]: percent * 1000, woken: null })));
+  const day = ownDay(what === "used" ? FREE_PLAN_DEFAULTS.doRowsWrittenPerDay : FREE_PLAN_DEFAULTS.doRequestsPerDay);
+  await withApp((app) => (app.quota.percent(hub.t), void Object.assign(app.quota, { [what]: (percent * day) / 100, woken: null })));
 }
 /** What the hub counted today. */
 export const used = () => withApp((app) => ({ ...(app.quota as unknown as { used: number; requests: number }) })).then((q) => ({ rows: q.used, requests: Math.round(q.requests) }));

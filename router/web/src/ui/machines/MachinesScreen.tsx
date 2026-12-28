@@ -1,17 +1,19 @@
-import { useEffect, useMemo, useRef, useState } from "react";
-import { Cloud, Gauge, Plus } from "lucide-react";
+import { useEffect, useMemo, useRef, useState, type ComponentType } from "react";
+import { Cloud, Plus } from "lucide-react";
 import type { DeploymentStatus, ServerAdd, SessionSummary } from "../../contract.ts";
 import { escapeRemote, RemoteText } from "../../render/remoteText.tsx";
-import { getsReady, useAdds } from "../../state/adds.ts";
+import { addOf, getsReady, useAdds } from "../../state/adds.ts";
 import { app, askStored } from "../../state/app.ts";
-import { hasServer, useMachines, type Machine } from "../../state/machines.ts";
+import { useMachines, type Machine } from "../../state/machines.ts";
+import { useProjects } from "../../state/projects.ts";
 import { sortedSessions } from "../../state/sessions.ts";
 import { useStore } from "../../state/store.ts";
 import { syncAlert } from "../../state/syncAlert.ts";
 import { isFileWarning } from "../../state/syncWords.ts";
 import { usePlacedWarnings, type PlacedWarning } from "../../state/warnings.ts";
-import { EMPTY } from "../../state/words.ts";
+import { EMPTY, NO_PROJECT_ON } from "../../state/words.ts";
 import { useNow, useSettled } from "../hooks.ts";
+import { useEmptyServer } from "../projects/known.ts";
 import { href, navigate, useRoute } from "../router.ts";
 import { EmptyState } from "../shared/EmptyState.tsx";
 import { SlowLine } from "../shared/Lines.tsx";
@@ -24,9 +26,7 @@ import { SkeletonValue } from "../shared/Skeletons.tsx";
 import { ConnectSheet } from "./ConnectSheet.tsx";
 import { CONNECT_HREF, connectWords, offersLine, useConnects } from "./connects.ts";
 import { storedWords } from "./hub.ts";
-import { limitsWords } from "./limits.ts";
-import { LimitsSheet } from "./LimitsSheet.tsx";
-import { addNow, addOf, countedByMachine, nowOf, powerNow, workByMachine, type Now } from "./now.ts";
+import { addNow, countedByMachine, nowOf, powerNow, workByMachine, type Now } from "./now.ts";
 import { NowLine } from "./NowLine.tsx";
 import { PowerChange } from "./PowerChange.tsx";
 import { startServer, stopServer, usePower } from "./power.ts";
@@ -35,7 +35,16 @@ import { StopSheet } from "./StopSheet.tsx";
 import { SLOW, useMachinesThere } from "./waiting.tsx";
 
 // Machines: every computer and every server in one list, each with what it does now. Below them the hub, which keeps
-// everything, and what an API key may cost a day. A row opens its page; Start and Stop are words in a server's row.
+// everything. A row opens its page; Start and Stop are words in a server's row. The page with sessions of our own adds
+// what they may cost a day (OurMachines.tsx).
+
+/** What the list has with sessions of our own. */
+export interface ListParts {
+  /** Said while there is no server. */
+  NoServer: ComponentType;
+  LimitsRow: ComponentType<{ status: DeploymentStatus; onOpen: () => void }>;
+  LimitsSheet: ComponentType<{ onClose: () => void }>;
+}
 
 const NOTHING: readonly SessionSummary[] = [];
 
@@ -50,7 +59,7 @@ const comingServer = (a: ServerAdd): Machine => ({ id: a.addId, kind: "server", 
  * stop would cut. `opens` is where the row leads: its own page, the sheet for a server that asks or whose add stopped, and
  * nowhere for one that only gets ready.
  */
-function MachineItem({ m, line, part, opens, work, warnings, now }: { m: Machine; line: Now; part: string; opens: string | undefined; work: readonly SessionSummary[]; warnings: readonly PlacedWarning[]; now: number }) {
+function MachineItem({ m, line, part, opens, work, warnings, empty = false, now }: { m: Machine; line: Now; part: string; opens: string | undefined; work: readonly SessionSummary[]; warnings: readonly PlacedWarning[]; empty?: boolean; now: number }) {
   // The copy of last time is not the hub's word: what a tap would do may be long done.
   const stale = useStore(app, (s) => s.stale);
   const name = escapeRemote(m.name);
@@ -82,7 +91,18 @@ function MachineItem({ m, line, part, opens, work, warnings, now }: { m: Machine
           {control?.sheet ? <StopSheet sheet={control.sheet} onYes={control.press} onClose={control.close} /> : null}
         </>
       }
-      below={warnings.length > 0 || files ? <Notices warnings={warnings} lead={files} first /> : null}
+      below={
+        warnings.length > 0 || files || empty ? (
+          <>
+            {warnings.length > 0 || files ? <Notices warnings={warnings} lead={files} first /> : null}
+            {empty ? (
+              <p data-slot="no-projects" className={QUIET_TEXT}>
+                {NO_PROJECT_ON}
+              </p>
+            ) : null}
+          </>
+        ) : null
+      }
       href={opens}
       action={
         control ? (
@@ -105,11 +125,12 @@ function MachineItem({ m, line, part, opens, work, warnings, now }: { m: Machine
   );
 }
 
-/** The list, and below it the hub with the limits. */
-function Machines({ status, onLimits }: { status: DeploymentStatus; onLimits: () => void }) {
+/** The list, and below it the hub. */
+function Machines({ status, ours, onLimits }: { status: DeploymentStatus; ours?: ListParts; onLimits: () => void }) {
   const stale = useStore(app, (s) => s.stale);
   const sessions = useStore(app, (s) => s.sessions);
   const machines = useMachines();
+  const empty = useEmptyServer(useProjects());
   const now = useNow();
   const warnings = usePlacedWarnings(now);
   const connects = useConnects();
@@ -134,6 +155,7 @@ function Machines({ status, onLimits }: { status: DeploymentStatus; onLimits: ()
         opens: href(["machines", m.id]),
         work: work.get(m.id) ?? NOTHING,
         warnings: warnings.filter((w) => w.place.at === "machine" && w.place.id === m.id && w.place.group === "line" && !isFileWarning(w)),
+        empty: empty(m),
         now,
       };
     }),
@@ -149,12 +171,8 @@ function Machines({ status, onLimits }: { status: DeploymentStatus; onLimits: ()
         {connects.length > 0 ? <RackRow slot="connect-row" part="connect" icon={Plus} empty name={connectWords(connects)} href={CONNECT_HREF} /> : null}
       </Rack>
       <UnderRows className="flex flex-col gap-4 md:gap-5">
-        {machines.length === 0 || coming.length > 0 || machines.some((m) => m.kind === "server") ? null : (
-          <p data-slot="no-server" className={QUIET_TEXT}>
-            {EMPTY.server}
-          </p>
-        )}
-        <Rack label="Your hub and its limits" className="mt-2 md:mt-4">
+        {!ours || machines.length === 0 || coming.length > 0 || machines.some((m) => m.kind === "server") ? null : <ours.NoServer />}
+        <Rack label={ours ? "Your hub and its limits" : "Your hub"} className="mt-2 md:mt-4">
           <RackRow
             slot="hub-row"
             part="hub"
@@ -172,30 +190,14 @@ function Machines({ status, onLimits }: { status: DeploymentStatus; onLimits: ()
             href={href(["machines", "hub"])}
             action={null}
           />
-          {hasServer(status.machine) ? (
-            <RackRow
-              slot="limits-row"
-              part="limits"
-              icon={Gauge}
-              name="Daily limits"
-              heading
-              line={
-                <Loaded loading={stale} skeleton={<SkeletonValue className="w-40" />}>
-                  {/* A limit is never cut: where it has no room on one line, it takes two. */}
-                  <span className="block text-balance">{limitsWords(status.settings)}</span>
-                </Loaded>
-              }
-              onOpen={onLimits}
-              action={null}
-            />
-          ) : null}
+          {ours ? <ours.LimitsRow status={status} onOpen={onLimits} /> : null}
         </Rack>
       </UnderRows>
     </>
   );
 }
 
-export function MachinesScreen() {
+export function MachinesScreen({ ours }: { ours?: ListParts }) {
   const status = useStore(app, (s) => s.status);
   const stale = useStore(app, (s) => s.stale);
   const there = useMachinesThere();
@@ -216,12 +218,12 @@ export function MachinesScreen() {
   const connecting = useRef(false);
   connecting.current = asked && (connecting.current || connects.length > 0 || adds.some((a) => a.name !== null));
   return (
-    <Page slot="machines-screen" title="Machines" place plus={false}>
+    <Page slot="machines-screen" title="Machines" {...(ours ? { place: true, plus: false } : { backHref: "#/" })}>
       <Loaded loading={!there} skeleton={<SkeletonRack rows={5} />} className="gap-4 md:gap-5">
-        {status ? <Machines status={status} onLimits={() => setLimits(true)} /> : null}
+        {status ? <Machines status={status} ours={ours} onLimits={() => setLimits(true)} /> : null}
       </Loaded>
       <SlowLine active={!there || stale} className={SLOW} />
-      {status && (limits || query.has("limits")) ? <LimitsSheet onClose={leave} /> : null}
+      {ours && status && (limits || query.has("limits")) ? <ours.LimitsSheet onClose={leave} /> : null}
       {connecting.current ? <ConnectSheet kinds={connects} line={offersLine(status)} machines={machines} onClose={leave} /> : null}
     </Page>
   );

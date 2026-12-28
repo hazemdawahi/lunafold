@@ -130,11 +130,21 @@ func (b *fakeBackend) BringValues(context.Context) (Brought, error) {
 
 func (b *fakeBackend) Wrappers() WrapperRegistry { return b.wr }
 
-func (b *fakeBackend) Flush(_ context.Context, ns *string) (map[string]int64, error) {
+func (b *fakeBackend) Flush(_ context.Context, r contract.FlushRequest) (contract.FlushResponse, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	b.flushNS = ns
-	return map[string]int64{"spc_A": 12}, nil
+	b.flushNS = r.Namespace
+	res := contract.FlushResponse{Heads: map[string]int64{"spc_A": 12}}
+	if r.Folder != nil {
+		res.Applied = map[string]int64{"spc_A": 14}
+		res.Pending = &contract.FlushPending{Count: 1, Files: []contract.FlushFile{{Path: *r.Folder + "/a"}}}
+		res.Data = r.Data
+	}
+	return res, nil
+}
+
+func (b *fakeBackend) Applied(_ context.Context, ns, folder string) (contract.AppliedResponse, error) {
+	return contract.AppliedResponse{Seq: 9, Holds: ns + ":" + folder, Refused: &contract.RefusedFile{Path: "app/lib.py", Rule: "no_permission"}}, nil
 }
 
 func (b *fakeBackend) scope(action string, id *string) error {
@@ -553,6 +563,19 @@ func TestRoutes(t *testing.T) {
 	heads, err := e.client.Flush(ctx, &ns)
 	if err != nil || heads["spc_A"] != 12 {
 		t.Fatalf("flush %v %v", heads, err)
+	}
+	folder := "app & co"
+	if res, err := e.client.FlushFolder(ctx, contract.FlushRequest{Namespace: &ns, Folder: &folder, Data: true}); err != nil ||
+		res.Applied["spc_A"] != 14 || !res.Data || res.Pending == nil || res.Pending.Files[0].Path != "app & co/a" {
+		t.Fatalf("flush of a folder: %+v %v", res, err)
+	}
+	for _, r := range []contract.FlushRequest{{Folder: &folder}, {Namespace: &ns, Data: true}} {
+		if _, err := e.client.FlushFolder(ctx, r); !contract.IsCode(err, contract.CodeBadRequest) {
+			t.Fatalf("a flush that does not fit together: %+v %v", r, err)
+		}
+	}
+	if at, err := e.client.Applied(ctx, ns, folder); err != nil || at.Seq != 9 || at.Holds != "spc_A:app & co" || at.Refused == nil || *at.Refused != (contract.RefusedFile{Path: "app/lib.py", Rule: "no_permission"}) {
+		t.Fatalf("applied: %+v %v", at, err)
 	}
 	for _, a := range []string{"pause", "resume", "rescan"} {
 		if err := e.client.SyncControl(ctx, a, nil); err != nil {

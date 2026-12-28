@@ -33,7 +33,7 @@ export const inPlace = (page: Page) =>
   expect
     .poll(() =>
       page
-        .locator('[data-slot="home-screen"], [data-slot="needs-screen"]')
+        .locator('[data-slot="home-screen"], [data-slot="workspace-screen"], [data-slot="needs-screen"]')
         .first()
         .evaluate((el) =>
           el

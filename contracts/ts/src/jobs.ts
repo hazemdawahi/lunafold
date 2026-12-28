@@ -1,6 +1,6 @@
-// Jobs: commands of an agent that outlive it (contracts/jobs.md, contracts/schema/jobs.json). Not switched on: no device
-// sends a JobRef and no router a JobElsewhere yet. The records below stay in files of the device that runs the job.
-import type { AbsPath, AgentKind, Bytes, DeviceName, RelPathOrRoot, SessionId, SpaceId, TimestampMs } from "./index.ts";
+// Jobs: commands that Lunafold keeps and that outlive what started them (contracts/jobs.md, contracts/schema/jobs.json).
+// The records come first and stay in files of the device that runs the job; what the router knows comes behind them.
+import type { AbsPath, AgentKind, Bytes, DeviceId, DeviceName, RelPathOrRoot, Seq, SessionId, SpaceId, TimestampMs } from "./index.ts";
 
 /** `job_<ulid>` */
 export type JobId = string;
@@ -75,6 +75,24 @@ export interface JobEnd {
   left?: string[];
 }
 
+/** `counts.json`: what was counted in the output of a job that is over, so that nobody reads it again (jobs.md §2.1). 0: none. */
+export interface JobCounts {
+  v: 1;
+  /** Of the output when it was counted. */
+  size: Bytes;
+  lines: number;
+  /** The first and the last line with a failure, counted from 1. */
+  first: number;
+  last: number;
+  /** The byte behind the last failure. */
+  end: Bytes;
+  /** How far the job got; `total` 0: it had no count. */
+  done: number;
+  total: number;
+  /** They are tests. */
+  tests: boolean;
+}
+
 /** The second line of a run's file (jobs.md §2.2). `sessionId` and `conversationId` are null until a new session has its id. */
 export interface JobRunRecord {
   v: 1;
@@ -93,20 +111,107 @@ export interface JobRunRecord {
   startedAt: TimestampMs;
 }
 
-/** All that the router knows of a job (jobs.md §10): no command, no output. */
+/** What a start waits for (jobs.md §13). */
+export const JOB_WAITS = ["files", "env", "setup", "data"] as const;
+export type JobWait = (typeof JOB_WAITS)[number];
+
+/** Why a start ended without a command (jobs.md §13). */
+export const JOB_NOT_STARTED = ["files", "env", "setup", "data", "unknown", "target"] as const;
+export type JobNotStarted = (typeof JOB_NOT_STARTED)[number];
+
+/** What a person should know of a job (jobs.md §13): the first three of one on a computer, `left` once it ended. */
+export const JOB_NOTES = ["sleeps", "packages", "env", "left"] as const;
+export type JobNote = (typeof JOB_NOTES)[number];
+
+/** The computer that asked for a job, and its agent when it said its name. */
+export interface JobFrom {
+  deviceId: DeviceId;
+  agent?: string;
+}
+
+/** What the router knows of a job by itself (jobs.md §10): no command, no output. */
 export interface JobRef {
   jobId: JobId;
-  sessionId: SessionId;
+  /** Absent for a job that no session started. */
+  sessionId?: SessionId;
   spaceId: SpaceId;
   cwd: RelPathOrRoot;
   startedAt: TimestampMs;
-  /** Null while it runs; for a lost job, when it was last heard of. */
+  /** Null while it waits or runs; for a lost job, when it was last heard of. */
   endedAt: TimestampMs | null;
   failed?: true;
   /** The machine or the keeper went away, and nobody knows whether the command finished. */
   lost?: true;
   /** An agent of the conversation has read the end, or has read beyond the last failure. */
   read?: true;
+  /** The command's words before its first option or quote, without assignments, at most `jobNameMaxChars`. Made by the device. */
+  name?: string;
+  /** How far it is: whole numbers, 0 <= done <= total, total >= 1; both or neither. */
+  done?: number;
+  total?: number;
+  /** They are tests, as the test runner itself said; else steps, or a percentage. Only with both numbers. */
+  tests?: true;
+  /** It runs, but gave no sign of life since then. */
+  quietSince?: TimestampMs;
+  /** Who ended it; while it runs, who asked for its end. */
+  stoppedBy?: JobStopper;
+  /** Its start waits for this; `startedAt` is the time of the yes. */
+  waits?: JobWait;
+  /** The start needs no other computer any more. */
+  canClose?: true;
+  notes?: JobNote[];
+  /** It ended without a command. */
+  notStarted?: JobNotStarted;
+  from?: JobFrom;
+  /** The device's last commit of this space after the end, once every result was told to the router. */
+  endSeq?: Seq;
+}
+
+/** A job as the router shows it (jobs.md §12): `asOf` is when its device was last heard of with it. */
+export interface JobView extends JobRef {
+  deviceId: DeviceId;
+  asOf: TimestampMs;
+  /** Its device sends no list now: it was so at `asOf`. */
+  silent?: true;
+  /** When the router first heard of the end: later than `endedAt` for a device that was away. */
+  endHeardAt?: TimestampMs;
+}
+
+export interface JobSpan {
+  from: Bytes;
+  to: Bytes;
+}
+
+/** A part of an output, masked: `text` stands for the bytes `from` to `to` of `size`. All three are 0 for a start without a job. */
+interface JobPart extends JobSpan {
+  size: Bytes;
+  text: string;
+  /** What is kept no more of `from` to `to`. */
+  gone?: JobSpan;
+}
+
+/** The answer of a device to `job.read`. */
+export interface JobReadResult extends JobPart {
+  job: JobRef;
+}
+/** The answer of a device to `job.stop`: `endedAt` is still null when the job runs on after its time. */
+export interface JobStopResult {
+  job: JobRef;
+}
+
+/** `GET /v1/jobs`: what needs the owner's yes, what went wrong, what waits or runs, then the rest; in each the newest first. */
+export interface JobsResponse {
+  jobs: JobView[];
+}
+/** `GET /v1/devices/{deviceId}/jobs/{jobId}/output` */
+export interface JobOutputResponse extends JobPart {
+  job: JobView;
+  /** The end that the router kept: the device could not be asked. */
+  kept?: true;
+}
+/** `POST /v1/devices/{deviceId}/jobs/{jobId}/stop` */
+export interface JobStopResponse {
+  job: JobView;
 }
 
 /** A job of the granted session on another device, from that device's last list of `asOf` (`lease.granted`). */

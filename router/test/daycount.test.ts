@@ -8,6 +8,7 @@ import { DEFAULTS, FREE_PLAN_DEFAULTS, TUNNEL_SUBPROTOCOL } from "../../contract
 import { FakeMachineProvider } from "../../contracts/ts/src/machine-provider.ts";
 import { App } from "../src/control/app.ts";
 import type { Control } from "../src/control/control.ts";
+import { ownDay } from "../src/control/db.ts";
 import { setProviderFactory } from "../src/control/provider.ts";
 import { HOUR_MS, nextUtcMidnight, setClock, utcDay } from "../src/lib/clock.ts";
 import { bootstrap, call, device, fails, key, node, ok, portReport, received, sleep, tunnel, upgrade, viewer, webLogin, type Deployment, type Peer } from "./helpers/client.ts";
@@ -41,7 +42,7 @@ const ask = () => upgrade(`/v1/ws/tunnel?peer=${machineId}`, { token: dep.laptop
 // number can stand beside.
 const { init } = App.prototype;
 App.prototype.init = function (this: App) {
-  Object.assign(this.quota, { limit: FREE_PLAN_DEFAULTS.doRowsWrittenPerDay });
+  Object.assign(this.quota, { limit: ownDay(FREE_PLAN_DEFAULTS.doRowsWrittenPerDay) });
   Object.defineProperty(this.quota, "woken", { get: () => null, set: () => {} });
   Object.assign(this.day, { limit: SHARE });
   return init.call(this);

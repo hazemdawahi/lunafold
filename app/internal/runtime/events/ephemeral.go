@@ -64,6 +64,9 @@ func (s *Sink) EphemeralDrops() map[string]int64 {
 // Ephemeral implements contract.EventSink: never blocks; dropped while offline, suspended or
 // fenced (counted, see dropped); sent coalesced by Run.
 func (s *Sink) Ephemeral(sid string, epoch int64, evs []contract.EphemeralEvent) {
+	if s.cfg.BackgroundOnly {
+		return
+	}
 	if evs = s.noteTerminal(sid, evs); len(evs) == 0 {
 		return
 	}

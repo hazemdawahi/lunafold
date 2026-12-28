@@ -15,7 +15,7 @@ const rules = JSON.parse(readFileSync(join(import.meta.dirname, "../../../site/v
 export const headersFor = (path) => rules.filter((rule) => rule.match.test(path)).flatMap((rule) => rule.headers);
 
 /** The parts of the app that its first screen, with Claude's question on it, loads by itself. A new one is added here. */
-const PARTS = ["unlock", "start", "NeedsPanel", "kitToasts", "kitDialogs"];
+const PARTS = ["unlock", "start", "ours", "NeedsPanel", "kitToasts", "kitDialogs"];
 
 /**
  * The files that load before the app's first screen shows (DECISIONS.md D-885): the check adds up their size, and a browser

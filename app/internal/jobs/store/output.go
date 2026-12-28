@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"slices"
 	"strings"
 
 	"github.com/hazemdawahi/lunafold/app/internal/contract"
@@ -71,13 +70,17 @@ func (o *output) piece(at int64) (from, to int64) {
 }
 
 // text is what the bytes from..to say, clean and masked. The bytes around them are looked at too, so that a secret that
-// runs over an end of the part is known as one.
+// runs over an end of the part is known as one. Where nothing is around them, at the end of the output and at an edge of what
+// the keeper gave back, a secret can be there only in part.
 func (o *output) text(from, to int64, m masker) string {
 	first, last := o.piece(from)
-	before := o.bytes(max(from-contract.JobMaskMarginBytes, first), from)
-	after := o.bytes(to, min(to+contract.JobMaskMarginBytes, last))
-	all := m.mask(uncoded(slices.Concat(before, o.bytes(from, to), after)))
-	head, tail := m.mask(uncoded(before)), m.mask(uncoded(after))
+	begin, end := max(from-contract.JobMaskMarginBytes, first), min(to+contract.JobMaskMarginBytes, last)
+	b := o.bytes(begin, end)
+	says := func(from, to int64) string {
+		text := uncoded(b[min(from-begin, int64(len(b))):min(to-begin, int64(len(b)))])
+		return m.mask(m.maskEdges(text, from == first && first > 0, to == last))
+	}
+	all, head, tail := says(begin, end), says(begin, from), says(to, end)
 	n := 0
 	for n < len(head) && n < len(all) && head[n] == all[n] {
 		n++
@@ -94,7 +97,8 @@ func (o *output) text(from, to int64, m masker) string {
 func (o *output) lineStart(at int64) int64 {
 	first, _ := o.piece(at)
 	from := max(at-contract.JobMaskMarginBytes, first)
-	if i := bytes.LastIndexAny(o.bytes(from, at), "\n\r"); i >= 0 {
+	// Behind a last state with its \r the next one begins, and whoever reads on puts it in the place of that one.
+	if i := bytes.LastIndexAny(bytes.TrimRight(o.bytes(from, at), "\r"), "\n\r"); i >= 0 {
 		return from + int64(i) + 1
 	}
 	if from == first {

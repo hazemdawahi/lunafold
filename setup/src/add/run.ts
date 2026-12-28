@@ -1,5 +1,6 @@
 // The whole of `npx lunafold add` over one interface (machine.md §6.7). No progress is saved: every run looks at the
 // server and at the hub, and does the first thing that is missing.
+import { sessionsOn } from "../context.ts";
 import { type AddOptions, hostOf, nameIn } from "./args.ts";
 import {
   cleaned,
@@ -123,6 +124,8 @@ class Add {
   readonly #options: AddOptions;
   readonly #io: AddIo;
   readonly #ssh: Connection;
+  /** For tests (config.md §3). Without sessions of our own no agent runs there, so none signs in and none is noted. */
+  readonly #sessions: boolean;
   readonly #interrupt: Promise<never>;
   readonly #started: number;
   /** How much of that time the owner took for his answers. */
@@ -163,6 +166,7 @@ class Add {
     const host = hostOf(options.address);
     this.#options = options;
     this.#io = io;
+    this.#sessions = sessionsOn({ io: { sys: io } });
     this.#ssh = connection(io, options.address, (errors) => this.#verbose(errors));
     this.#started = io.clock.now();
     this.#wantsGpu = options.gpu;
@@ -229,7 +233,8 @@ class Add {
     const online = !this.#installed && this.#hub?.server?.state === "ready";
     if (online && this.#toSignIn().length === 0) {
       // Another computer added it, or the run that did was cut off.
-      if (this.#record.own?.deviceId !== this.#hub?.server?.deviceId) {
+      const { own } = this.#record;
+      if (own?.onlineAt === undefined || own.deviceId !== this.#hub?.server?.deviceId) {
         await this.#readKey();
         await this.#signedIn();
       }
@@ -246,8 +251,9 @@ class Add {
     } else if (!told) this.#say("done", SAYS.connected);
     this.#here = "connected";
     const took = (this.#opened?.at ?? io.clock.now()) - this.#started - this.#asked;
-    await this.#remember({ onlineAt: io.clock.now(), deviceId: this.#hub?.server?.deviceId });
     await this.#readKey();
+    // A run that ends before this one reads that key again.
+    await this.#remember({ onlineAt: io.clock.now(), deviceId: this.#hub?.server?.deviceId });
     await this.#bigFiles();
 
     const agents = this.#toSignIn();
@@ -265,6 +271,7 @@ class Add {
     // More than an hour was a night in between.
     this.#say("full", this.#installed && took < DEFAULTS.enrollmentCodeTtlMs ? SAYS.full : SAYS.full_later, { time: duration(took) });
     this.#say("info", SAYS.next);
+    this.#say("info", SAYS.projects);
     await this.#follow();
   }
 
@@ -416,7 +423,7 @@ class Add {
     this.#record.credential = keys.length > 0 ? { kind: "api_key", setAt: now } : keeps;
     const hasKey = keys.length > 0 || (own?.signIn === undefined && keeps?.kind === "api_key");
     this.#record.done.machineSecrets = now;
-    await this.#remember({ onlineAt: undefined, signIn: hasKey ? undefined : "wanted", ...(device !== "" && { deviceId: device }) });
+    await this.#remember({ onlineAt: undefined, signIn: hasKey || !this.#sessions ? undefined : "wanted", ...(device !== "" && { deviceId: device }) });
     // Somebody else ended this code; nothing there says who it is; or it is the one, and its key comes with the next install.
     if (LET_GO.has(who) || (device === "" && (whose === "maybe" || end === "connected")) || keys.length < this.#keys.length) {
       if (again) return null;
@@ -525,7 +532,7 @@ class Add {
   /** The agents that are on and that the hub does not show as signed in there. An API key takes the place of a sign-in. */
   #toSignIn(): AgentProfile[] {
     const signedIn = this.#hub?.server?.signedIn ?? [];
-    return this.#options.key ? [] : agentsOn().filter(({ kind }) => !signedIn.includes(kind));
+    return !this.#sessions || this.#options.key ? [] : agentsOn().filter(({ kind }) => !signedIn.includes(kind));
   }
 
   /** Waits a moment until the hub knows of the sign-ins too: before that nobody can pick the server. */
@@ -796,7 +803,7 @@ class Add {
     const onKey = own?.signIn === undefined && credential?.kind === "api_key";
     if (!onKey) this.#record.credential = undefined;
     const onlineAt = own?.onlineAt ?? this.#io.clock.now();
-    await this.#remember({ onlineAt, deviceId: this.#hub?.server?.deviceId, signIn: onKey ? undefined : "confirmed" });
+    await this.#remember({ onlineAt, deviceId: this.#hub?.server?.deviceId, signIn: onKey || !this.#sessions ? undefined : "confirmed" });
   }
 
   /** What `init` records of a server, in the same fields, so that its update, `--recover` and uninstall know this one. */

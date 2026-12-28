@@ -2,7 +2,7 @@ import type { Locator, Page } from "@playwright/test";
 import { formatBytes } from "../src/lib/format.ts";
 import { expect, leaveApp, openSignedIn, shiftOf, unlockOf, type MockClient } from "./fixtures.ts";
 import { contrast, linesOf, settled, tabKey } from "./kit-cases.ts";
-import { css, named, noSidewaysScroll, readable, type Size } from "./look.ts";
+import { css, named, noSidewaysScroll, readable, stands, type Size } from "./look.ts";
 import { MOCK_T0, NS, S_DEMO } from "./mock/ids.ts";
 import { kept, mark } from "./shell-cases.ts";
 
@@ -186,7 +186,10 @@ export async function restoreSaysWhatCameBack(page: Page, mock: MockClient): Pro
 export async function editorLook(page: Page, mock: MockClient): Promise<void> {
   await page.emulateMedia({ colorScheme: "light" });
   await mock.demo();
-  await openSignedIn(page, mock, editor("shop/gateway/middleware/ratelimit.go"));
+  // As one gets there: from the open file, which Back returns to.
+  await openSignedIn(page, mock, file("shop/gateway/middleware/ratelimit.go", true));
+  await expect(page.locator('[data-slot="text-view"]')).toContainText("package middleware");
+  await page.goto(editor("shop/gateway/middleware/ratelimit.go"));
   const screen = page.locator('[data-slot="editor-screen"]');
   const header = screen.locator('[data-slot="screen-header"]');
   await expect(header.getByRole("heading", { name: "ratelimit.go" })).toBeVisible();
@@ -291,9 +294,17 @@ export async function folderBesideTheFile(page: Page, mock: MockClient, laptop: 
   await expect(panel).toHaveAttribute("data-mode", "beside");
   await expect(panel.locator('[data-slot="text-view"]')).toHaveText("hello world");
   await expect(row(page, "hello.txt")).toHaveAttribute("aria-current", "true");
-  // The list is the narrow one now: each row says its size and age on its second line.
-  await expect(head).toBeHidden();
-  await expect(row(page, "hello.txt")).toContainText("12 B · 4 d ago");
+  if (mock.ourSessions) {
+    // The list is the narrow one now: each row says its size and age on its second line.
+    await expect(head).toBeHidden();
+    await expect(row(page, "hello.txt")).toContainText("12 B · 4 d ago");
+  } else {
+    // Without the sessions at its left it has the room for its columns.
+    await expect(head).toBeVisible();
+    await expect(row(page, "hello.txt")).toContainText("4 d ago");
+  }
+  // Both glide to their places.
+  await stands(page);
   const list = (await page.locator('[data-slot="file-list"]').boundingBox())!;
   const beside = (await panel.boundingBox())!;
   expect(list.x + list.width).toBeLessThanOrEqual(beside.x);
@@ -395,8 +406,8 @@ export async function pathOfAFolder(page: Page, mock: MockClient): Promise<void>
   await expect(path.getByRole("link", { name: "international" })).toBeInViewport({ ratio: 0.99 });
   expect(await cut()).toEqual(["24px", "0px"]);
   // The way to its beginning, for a finger and for the keyboard.
-  await path.getByRole("link", { name: "shop" }).focus();
-  await expect(path.getByRole("link", { name: "shop" })).toBeInViewport({ ratio: 0.99 });
+  await path.getByRole("link").first().focus();
+  await expect(path.getByRole("link").first()).toBeInViewport({ ratio: 0.99 });
   await expect.poll(cut).toEqual(["0px", "24px"]);
   await noSidewaysScroll(page);
 }

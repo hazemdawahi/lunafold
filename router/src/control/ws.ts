@@ -5,9 +5,12 @@ import { errorBodyOf, errorResponse, networkOf, toFilesError } from "../lib/http
 import { canonicalJson, isRecord, utf8Bytes } from "../lib/json.ts";
 import type { App } from "./app.ts";
 import { sessionExpiresAt } from "./auth.ts";
+import { isAgentNs, takenWhileOff } from "./background.ts";
 import { knowsData } from "./data/host.ts";
 import type { StoredDevice } from "./devices.ts";
+import type { NsRow } from "./files/engine.ts";
 import type { OutMsg, Screen, SocketInfo } from "./hub.ts";
+import { knowsJobs } from "./jobs.ts";
 import { ownerProof } from "./owner-yes.ts";
 import { takeKeyResult, takeOffState, takeResult } from "./power/checks.ts";
 import { isOwnServer, sendPlans } from "./power/host.ts";
@@ -77,7 +80,7 @@ export async function upgrade(app: App, request: Request, at: number): Promise<R
     if (principal === null) throw new FilesError("unauthorized", "credentials are required", { reason: "missing" });
     if (tunnel) {
       const pair = new WebSocketPair();
-      app.tunnels.accept(pair[1], principal, searchParams.get("peer") ?? "", at);
+      app.tunnels.accept(pair[1], principal, searchParams.get("peer") ?? "", at, searchParams.get("for") === "data");
       return new Response(null, { status: 101, webSocket: pair[0], headers: { "Sec-WebSocket-Protocol": TUNNEL_SUBPROTOCOL } });
     }
     if (viewer) {
@@ -188,6 +191,7 @@ function deviceMessage(app: App, ws: WebSocket, info: SocketInfo, m: Record<stri
   const type = m["type"] as string;
   if (type === "hello") return deviceHello(app, ws, info, m, needId(id), at);
   const d = deviceOf(app, info);
+  if (!app.sessionsOn && !takenWhileOff(d.kind, m)) return;
   const c: Conn = { device: d, instanceId: info.instanceId };
   const ss = app.sessions;
   switch (type) {
@@ -215,6 +219,8 @@ function deviceMessage(app: App, ws: WebSocket, info: SocketInfo, m: Record<stri
           return;
         }
         d.awake = false;
+        delete d.sleeps;
+        if (reason === "system_sleep") d.sleeps = true;
         d.ownerActive = false;
         d.sleepDeadline = sleepDeadline(at, m["flushBudgetMs"]);
         app.devices.save(d);
@@ -229,6 +235,7 @@ function deviceMessage(app: App, ws: WebSocket, info: SocketInfo, m: Record<stri
       app.run(() => {
         if (d.kind === "laptop") {
           d.awake = true;
+          delete d.sleeps;
           d.sleepDeadline = null;
           d.lastSeenAt = at;
           app.devices.save(d);
@@ -311,6 +318,12 @@ function deviceMessage(app: App, ws: WebSocket, info: SocketInfo, m: Record<stri
       app.run(() => app.forwards.listening(d.deviceId, forwardId, localPort, info.openedAt));
       return ack(app, ws, needId(id));
     }
+    case "job.ended": {
+      if (!knowsJobs(d)) throw new FilesError("forbidden", `${type} does not come from this device`);
+      const msgId = needId(id);
+      app.run(() => app.jobs.keepEnd(d.deviceId, m, at));
+      return ack(app, ws, msgId);
+    }
     // data-moves.md §3. In no transaction around it: the records store each part themselves.
     case "data.say":
     case "data.hold":
@@ -375,6 +388,7 @@ function deviceHello(app: App, ws: WebSocket, info: SocketInfo, m: Record<string
     if (d.kind === "laptop") app.computers.hello(d, info.network, m["valuesApart"], at);
     d.instanceId = instanceId;
     d.awake = true;
+    delete d.sleeps;
     d.ownerActive = false;
     d.sleepDeadline = null;
     d.closedAt = null;
@@ -394,7 +408,7 @@ function deviceHello(app: App, ws: WebSocket, info: SocketInfo, m: Record<string
     info.savedAt = at;
     app.hub.setInfo(ws, info);
     const heads: Record<string, number> = {};
-    for (const n of app.files.namespaces()) heads[n.id] = n.head_seq;
+    for (const n of heardOf(app, d)) heads[n.id] = n.head_seq;
     const primary = app.devices.primaryLaptop();
     return {
       type: "welcome",
@@ -433,6 +447,9 @@ function deviceHello(app: App, ws: WebSocket, info: SocketInfo, m: Record<string
     app.statusChanged();
   });
 }
+
+/** The namespaces whose position `d` may know: without sessions of our own a server hears of no agent's (stream.md §5.1). */
+const heardOf = (app: App, d: StoredDevice): NsRow[] => app.files.namespaces().filter((n) => app.sessionsOn || d.kind === "laptop" || !isAgentNs(n.id));
 
 /** modes.md §8: the oldest server is the machine of the lifecycle; a copied one that enrolled (D-403) is not. */
 const isTheMachine = (app: App, d: StoredDevice): boolean => app.devices.machine()?.deviceId === d.deviceId;
@@ -494,7 +511,7 @@ function deviceStatus(app: App, ws: WebSocket, d: StoredDevice, status: unknown,
   const next = takeReport(status, report, at);
   const same = sameReport(report, next);
   if (!same) d.report = next;
-  const heads = new Map(app.files.namespaces().map((n) => [n.id, n]));
+  const heads = new Map(heardOf(app, d).map((n) => [n.id, n]));
   d.sync = takeSync(status["sync"], (ns) => heads.get(ns) ?? null, at);
   d.runtime = null;
   d.lastSeenAt = at;
@@ -502,6 +519,10 @@ function deviceStatus(app: App, ws: WebSocket, d: StoredDevice, status: unknown,
   app.hub.keepReport(d.deviceId, d.sync);
   const news = sameAgents(agents, d.agents) ? newsIn({ report, sync }, d) : "news";
   const wait = { news: 0, counts: DEFAULTS.deviceReportSaveIntervalMs, none: DEFAULTS.deviceSeenSaveIntervalMs }[news];
+  // Nothing rings at the end of a job (D-833): the `rings` of this answer would go to `notify.jobEnded`. On a day without
+  // free rows the list waits for the next status, as all that is stored does.
+  let listed = false;
+  if (knowsJobs(d)) app.db.note(() => void (listed = app.jobs.report(d.deviceId, status["jobs"], at).changed));
   const info = app.hub.info(ws)!;
   // On a day without free rows the report still counts: that its files cannot go up today is what it says (D-504).
   if (at - info.savedAt >= wait && app.db.note(() => app.devices.save(d))) app.hub.setInfo(ws, { ...info, savedAt: at });
@@ -519,7 +540,7 @@ function deviceStatus(app: App, ws: WebSocket, d: StoredDevice, status: unknown,
   filesCome(app.sessions, d, status["sync"], at);
   app.sessions.evaluateAll(at);
   app.lookAround(at);
-  if (!same || !sameAgents(agents, d.agents) || shown !== syncShown(app, d)) app.statusChanged();
+  if (!same || !sameAgents(agents, d.agents) || listed || shown !== syncShown(app, d)) app.statusChanged();
 }
 
 /** What a page sees of a device's files, without the times that every report moves. */
@@ -563,6 +584,7 @@ function viewerMessage(app: App, ws: WebSocket, info: SocketInfo, m: Record<stri
     if (session !== null) app.db.run("DELETE FROM websess WHERE hash = ?", session.hash);
     return app.hub.close(ws, 4401, "unauthorized");
   }
+  if (!app.sessionsOn && !takenWhileOff("view", m)) return;
   switch (m["type"]) {
     case "hello": {
       if (info.welcomed) throw badMessage("type", "second_hello");
@@ -671,6 +693,7 @@ export function onClose(app: App, ws: WebSocket, at: number): void {
   app.run(() => {
     d.closedAt = d.lastSeenAt = at - seen <= DEFAULTS.offlineAfterMs ? at : seen;
     app.devices.save(d);
+    app.jobs.report(d.deviceId, undefined, d.closedAt);
     onSocketClosed(app.sessions, d, at);
     if (isTheMachine(app, d)) app.machine.onRunnerClosed(at);
     app.statusChanged();

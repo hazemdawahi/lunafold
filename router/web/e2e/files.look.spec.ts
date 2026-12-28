@@ -30,8 +30,12 @@ import { keyboardReachesAll, PHONE } from "./look.ts";
 
 test.use({ viewport: PHONE });
 
-test("phone: a Markdown file opened from Files renders as it does from a link in the chat", async ({ page, mock }) => {
-  await markdownAsInChat(page, mock);
+test.describe("with sessions of our own", () => {
+  test.use({ ourSessions: true });
+
+  test("phone: a Markdown file opened from Files renders as it does from a link in the chat", async ({ page, mock }) => {
+    await markdownAsInChat(page, mock);
+  });
 });
 
 test("phone: an open file follows its file: the new text in place, at the place it was read; a delete says so", async ({ page, mock }) => {
@@ -80,15 +84,19 @@ test("phone: a folder's path shows its end however deep it is, and the rows star
   await pathOfAFolder(page, mock);
 });
 
-test("phone: what stands in for Projects and Files stands where their words come, and these fade in", async ({ page, mock }) => {
-  test.setTimeout(90_000);
-  await shapesStandWhereTheWordsCome(page, mock, "the hub");
-});
+test.describe("with sessions of our own", () => {
+  test.use({ ourSessions: true });
 
-test("phone: while the code of Projects and Files is on its way their shapes stand at the same places", async ({ page, mock, browserName }) => {
-  test.skip(browserName !== "chromium", "Safari keeps the code in its memory, where no test can hold it back");
-  test.setTimeout(90_000);
-  await shapesStandWhereTheWordsCome(page, mock, "its code");
+  test("phone: what stands in for Projects and Files stands where their words come, and these fade in", async ({ page, mock }) => {
+    test.setTimeout(90_000);
+    await shapesStandWhereTheWordsCome(page, mock, "the hub");
+  });
+
+  test("phone: while the code of Projects and Files is on its way their shapes stand at the same places", async ({ page, mock, browserName }) => {
+    test.skip(browserName !== "chromium", "Safari keeps the code in its memory, where no test can hold it back");
+    test.setTimeout(90_000);
+    await shapesStandWhereTheWordsCome(page, mock, "its code");
+  });
 });
 
 test("phone: an open file has one shape for both of its waits, without a blink between them", async ({ page, mock }) => {

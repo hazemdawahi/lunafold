@@ -4,12 +4,14 @@
 package tray
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/hazemdawahi/lunafold/app/internal/contract"
@@ -65,7 +67,7 @@ func menuFor(st *contract.DaemonStatus, err error, w statustext.Words) Menu {
 	case st.Router.Stopped:
 		m.Title, m.Status = "Lunafold (offline)", "Not connected any more"
 	case !st.Router.Connected:
-		m.Title, m.Status = "Lunafold (offline)", "Offline"
+		m.Title, m.Status = "Lunafold (offline)", cmp.Or(strings.TrimSuffix(w.RestsLine(st.Router.LastError), "."), "Offline")
 	}
 	if n := len(st.Leases); n > 0 {
 		m.Status += fmt.Sprintf(" · %d running here", n)
@@ -93,7 +95,11 @@ func menuFor(st *contract.DaemonStatus, err error, w statustext.Words) Menu {
 			syncing = true
 		case contract.SyncError:
 			if why := statustext.Stopped(sp, st.Warnings, statustext.Safe); why != "" && st.Router.Connected {
-				m.Notes = append(m.Notes, "Syncing stopped: "+why+".")
+				note := "Syncing stopped: " + why + "."
+				if _, rests := w.Rests(sp.LastError); rests {
+					note += " " + w.Again(sp.LastError)
+				}
+				m.Notes = append(m.Notes, note)
 			}
 		}
 		for _, p := range sp.Problems {
@@ -101,8 +107,8 @@ func menuFor(st *contract.DaemonStatus, err error, w statustext.Words) Menu {
 		}
 		if wait := sp.Waiting; wait != nil {
 			note := "Your hub is full."
-			if wait.For == contract.WaitForDay {
-				note = "Today's free limit is used up."
+			if day := statustext.DayError(wait); day != nil {
+				note = "Today's free limit is used up. " + w.Again(day)
 			}
 			if !slices.Contains(full, note) {
 				full = append(full, note)

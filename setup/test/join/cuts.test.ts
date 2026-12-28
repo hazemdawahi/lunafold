@@ -8,8 +8,9 @@ import { type Cut, JoinWorld, LINE } from "./world.ts";
 const DEV = `${HOME}/dev`;
 const mine = (w: JoinWorld) => [...w.fs.files.keys()].filter((f) => f.startsWith(`${DEV}/`)).map((f) => [f, w.fs.text(f)]);
 
-async function world(files: boolean): Promise<JoinWorld> {
+async function world(files: boolean, sessions: boolean): Promise<JoinWorld> {
   const w = new JoinWorld();
+  w.sessions = sessions;
   if (files) w.fs.writeSync(`${DEV}/old.txt`, "old work");
   return w;
 }
@@ -29,15 +30,17 @@ function whole(w: JoinWorld, files: boolean, what: string): void {
   expect(w.cf.live.size, what).toBe(0);
   expect(w.prompt.asked, what).toEqual([]);
   expect(mine(w), what).toEqual(files ? [[`${DEV}/old.txt`, "old work"]] : []);
+  if (w.env.LUNAFOLD_SESSIONS === undefined) expect(w.npmRuns, what).toEqual([]);
   w.noSecrets();
 }
 
 describe.each([
-  ["by name", "my-workspace"],
-  ["by the line", LINE],
-])("killed at every call, %s", (_, word) => {
+  ["by name", "my-workspace", true],
+  ["by the line", LINE, true],
+  ["by the line, without sessions of our own", LINE, false],
+])("killed at every call, %s", (_, word, sessions) => {
   it.each([false, true])("then run again; ~/dev has files: %s", async (files) => {
-    const straight = await world(files);
+    const straight = await world(files, sessions);
     expect(await straight.join([word])).toBe(0);
     whole(straight, files, "straight");
     const calls = straight.outs;
@@ -45,7 +48,7 @@ describe.each([
     const twice: string[] = [];
     for (let at = 1; at <= calls.length; at++) {
       for (const after of [false, true]) {
-        const w = await world(files);
+        const w = await world(files, sessions);
         const cut: Cut = { at, after };
         const what = `${at}/${calls.length} ${after ? "after" : "before"} ${calls[at - 1]}`;
         expect(await w.join([word], { cut }), what).toBeNull();

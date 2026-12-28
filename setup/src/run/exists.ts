@@ -38,7 +38,8 @@ export function whatExists({ io, session, state, made, dryRun }: Ctx, after: "st
   const inAccount = [
     is("address", cloudflare?.addressName) && (cloudflare?.addressName === undefined ? "an address name" : `the address name ${cloudflare.addressName}`),
     is("storage", bucket?.privateCheckedAt) && `the storage ${bucket?.name}`,
-    is("hub", router?.deployedAt) && "your hub",
+    // Cloudflare makes the name first and fills it after: until the upload has ended no more is sure.
+    is("hub", router?.deployedAt) && (router?.deployedAt === undefined ? "a name for your hub" : "your hub"),
   ].filter((it) => it !== false);
   const account = state.joined ? [] : inAccount;
 

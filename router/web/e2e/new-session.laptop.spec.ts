@@ -2,6 +2,8 @@ import { expect, openSignedIn, test } from "./fixtures.ts";
 import { cutNames, LAPTOP, PHONE, shot, SHOTS_DIR, TABLET, wantsWidth } from "./look.ts";
 import { agentsWithModels, answeredBeforeItsCode, awayMovesNothing, choose, field, modelsByTheirNames, namesAFile, neverWithoutTheWords, newSessionPictures, newSessionRoom, noLineThroughAnother, openRoom, pickEverything, pickWhereItRuns, room, SESSION, start, starts, takenBack, theFirstWordComesLate, theWaitInTheSameRoom, whatAProjectStartsWith, words } from "./new-session-cases.ts";
 
+test.use({ ourSessions: true });
+
 // New session at laptop size, 1440x900, and on a tablet, 820x1180: it fills the main column, beside the sidebar. The
 // Playwright project "chromium-laptop" runs this file; new-session.spec.ts has the phone. Its last test takes the
 // pictures of every state.

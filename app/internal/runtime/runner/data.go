@@ -62,10 +62,10 @@ func (r *runner) serveData(ctx context.Context, self string, s contract.DataStor
 	}
 }
 
-// working are the folders in which a reply runs, or a program that an agent left (data-moves.md §3.4).
+// working are the folders in which a reply runs, a command waits or runs, or a program that an agent left (data-moves.md §3.4).
 func (r *runner) working() []contract.DataProject {
 	n := r.node()
-	in := n.Engine.Working()
+	in := append(n.Engine.Working(), r.commands.folders()...)
 	if len(r.left(n)) == 0 {
 		return in
 	}

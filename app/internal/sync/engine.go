@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/hazemdawahi/lunafold/app/internal/contract"
+	"github.com/hazemdawahi/lunafold/app/internal/pace"
 )
 
 // opTimeout bounds one background router operation; the Storage client retries inside it. A round
@@ -64,6 +65,7 @@ type engine struct {
 	refused     map[string]refusal
 	onlyAdds    map[string]lookedAt // held rules files whose local copy takes nothing back (takeBack)
 	deferred    map[string]applyItem
+	inHand      []applyItem                // what applyItems is at: a save in the middle keeps those that wait nowhere else (persist)
 	coming      map[string]*contract.Entry // what the first copy that runs brings (restore.go)
 	noOwn       map[string]int64           // protected path → the machine's version for which no computer's was found (firstOwn)
 	gitWait     map[string]time.Time
@@ -179,14 +181,18 @@ type engine struct {
 	marked     chan struct{} // closed when it came
 	applied    int64
 	head       int64
-	paused     string
-	appliedCh  chan struct{}
-	st         statusData
+	// feedSaid is feedPos at the last advanceApplied, and heldAt what waited then: path to seq, 0 when nobody knows it (appliedIn).
+	feedSaid  int64
+	heldAt    map[string]int64
+	paused    string
+	appliedCh chan struct{}
+	st        statusData
 	// unsent are the files that the router does not have, by path (Syncer.Unsent). looked: a scan has looked at
 	// everything since the last Flush began.
 	unsent map[string]contract.UnsentFile
 	looked bool
-	back   backCounts // restore.go
+	asides []contract.FlushConflict // this device's versions that lost their name, the newest last (Syncer.Conflicts)
+	back   backCounts               // restore.go
 	// While a retry round runs (retryRound): retryCut ends it, retryWaits ends the Storage client's
 	// waits between the failed attempts of an operation in it. pulled: the running round got past
 	// its pull, which read the feed up to pulledTo.
@@ -207,6 +213,7 @@ func newEngine(s *Syncer, ns, root string) *engine {
 	e.st.warnings, e.gitOwn = map[string]contract.Warning{}, map[string]*gitOwn{}
 	e.firsts, e.told, e.there = map[waitKey]waitChange{}, map[string]bool{}, map[string]bool{}
 	e.firstSums = map[string]firstSum{}
+	e.edits = pace.NewHold(contract.UploadHoldRetryMs*time.Millisecond, s.spread)
 	e.owed, e.refusals, e.unreadOwed, e.lossCopies = map[string]*owedChange{}, map[string]*refusedUpload{}, map[string]bool{}, map[string][]string{}
 	e.online = s.deps.Router.State() == contract.ConnReady
 	e.upRules = &ruleView{e: e, own: true}
@@ -348,7 +355,7 @@ func (e *engine) init() {
 		e.former[p] = formerRecord{record: r}
 	}
 	maps.Copy(e.refetch, meta.Refetch)
-	maps.Copy(e.frees, meta.Frees)
+	maps.Copy(e.frees, meta.Ended)
 	e.restoreSkipped()
 	e.feedPos = meta.Applied
 	head := max(meta.Head, meta.Applied)
@@ -360,6 +367,7 @@ func (e *engine) init() {
 	e.mu.Lock()
 	e.applied, e.head, e.known, e.st.lastSyncAt = meta.Applied, head, max(meta.Applied, meta.Known), meta.LastSync
 	e.mu.Unlock()
+	e.advanceApplied()
 	e.loadPause()
 	e.fullDue = true
 	e.rescanAt = e.clock().Now().Add(e.s.opts.FullRescanInterval)
@@ -401,6 +409,7 @@ func (e *engine) work(ctx context.Context) {
 	}
 	e.goOn()
 	e.lookAtBudget()
+	e.lookAtDay()
 	if at := e.refusedDue(); !at.IsZero() && !e.clock().Now().Before(at) {
 		e.retryRefused(false)
 	}
@@ -801,8 +810,8 @@ func (e *engine) nextWake() time.Time {
 		return now // it ended since work looked
 	}
 	if at := e.retryTime(); at.After(now) { // work waits for it: an earlier wake (a debounce that passed) would spin
-		if next = minTime(next, at); e.full {
-			consider(now.Add(contract.ReconnectMaxMs * time.Millisecond)) // or once there is more room (lookAtBudget)
+		if next = minTime(next, at); e.denied {
+			consider(now.Add(contract.ReconnectMaxMs * time.Millisecond)) // or once there is more room, or the computer slept
 		}
 		return next
 	}
@@ -823,6 +832,9 @@ func (e *engine) nextWake() time.Time {
 	}
 	if len(e.deferred) > 0 || len(e.urgentLater) > 0 {
 		consider(e.deferAt)
+	}
+	if !e.closedAt.IsZero() {
+		consider(now.Add(max(gitRetry, now.Sub(e.closedAt)))) // after as long as it has waited so far
 	}
 	if e.rootIssue == "" {
 		for _, h := range e.inUse {
@@ -904,6 +916,9 @@ func (e *engine) noteResult(err error) {
 			e.backoff, e.hinted = wait, true
 		}
 		e.retryAt = e.clock().Now().Add(e.backoff)
+		if e.denied && !e.full {
+			e.retryAt = e.edits.Next() // a day ends by the clock on the wall: Go's own one stands still while a computer sleeps
+		}
 		e.mu.Lock()
 		e.pullsOn = e.pulled
 		e.mu.Unlock()
@@ -1001,16 +1016,22 @@ func (e *engine) persist() {
 		e.meta.Skipped, e.metaDirty = skipped, true
 	}
 	refetch := maps.Clone(e.refetch)
-	for p, it := range e.deferred {
-		if it.refetch {
+	keep := func(p string, it applyItem) {
+		if it.refetch || !it.block && e.meta.Materialized { // the feed brings it no more, nor does a first copy that is over
 			refetch[p] = it.force
 		}
+	}
+	for _, it := range e.inHand {
+		keep(it.path, it)
+	}
+	for p, it := range e.deferred {
+		keep(p, it)
 	}
 	if !maps.Equal(refetch, e.meta.Refetch) {
 		e.meta.Refetch, e.metaDirty = refetch, true
 	}
-	if !maps.Equal(e.frees, e.meta.Frees) {
-		e.meta.Frees, e.metaDirty = maps.Clone(e.frees), true
+	if !maps.Equal(e.frees, e.meta.Ended) {
+		e.meta.Ended, e.metaDirty = maps.Clone(e.frees), true
 	}
 	if len(e.dirtyRecs) == 0 && len(e.dirtyFormer) == 0 && !e.metaDirty {
 		return

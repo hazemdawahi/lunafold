@@ -69,7 +69,7 @@ export class WindowsPc<W extends World = World> {
 
   constructor(readonly w: W, { signed = true }: { signed?: boolean } = {}) {
     w.sys = { ...w.sys, home: PC_HOME, tmpdir: "C:\\tmp\\fake", platform: "win32", osRelease: "10.0.26100", arch: "amd64", hostname: "DESKTOP-7Q2" };
-    w.env = { SystemRoot: "C:\\Windows", Path: "C:\\Windows\\System32;C:\\Program Files\\nodejs", USERPROFILE: PC_HOME };
+    w.env = { LUNAFOLD_SESSIONS: "on", SystemRoot: "C:\\Windows", Path: "C:\\Windows\\System32;C:\\Program Files\\nodejs", USERPROFILE: PC_HOME };
     w.cwd = outside(w.cwd);
     w.onPath.claude = `${PC_HOME}\\.local\\bin\\claude.exe`;
     if (w.firstLook !== null) w.firstLook = lookOnPc(w.firstLook);

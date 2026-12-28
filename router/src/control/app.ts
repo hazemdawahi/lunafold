@@ -38,10 +38,11 @@ import { Adds } from "./adds.ts";
 import { agentRoutes } from "./agents.ts";
 import { Ask } from "./ask.ts";
 import { Auth } from "./auth.ts";
+import { refuseWhileOff } from "./background.ts";
 import { Data } from "./data/host.ts";
 import { dataRoutes } from "./data/messages.ts";
 import { DayCount } from "./daycount.ts";
-import { Db, RowQuota } from "./db.ts";
+import { Db, ownDay, RowQuota } from "./db.ts";
 import { Devices, type StoredDevice } from "./devices.ts";
 import { filesCall, type FilesCall } from "./files-rpc.ts";
 import { evaluateCommit, type CommitEnv, type Committed } from "./files/commit.ts";
@@ -51,10 +52,12 @@ import type { HistoryOp, LogItem } from "./files/log.ts";
 import { Projects } from "./files/projects.ts";
 import { inSubtree } from "./files/tree.ts";
 import { Forwards, portRoutes } from "./forwards.ts";
-import { checkAllowed, matchRoute, type Req, type Route } from "./http.ts";
+import { checkAllowed, goesOnLate, matchRoute, type Req, type Route } from "./http.ts";
 import { Hub } from "./hub.ts";
 import { idemLookup, idemStore } from "./idem.ts";
+import { Jobs, type JobsHost } from "./jobs.ts";
 import { Joins } from "./joins.ts";
+import { jobStartRoutes } from "./job-start.ts";
 import { Machine, type MachineHost } from "./machine.ts";
 import { Maintenance } from "./maintenance.ts";
 import { Notify, type NotifyHost } from "./notify/notify.ts";
@@ -67,6 +70,7 @@ import { Orders } from "./power/orders.ts";
 import { powerRoutes } from "./power/routes.ts";
 import { authRoutes, passkeys } from "./routes-auth.ts";
 import { filesRoutes } from "./routes-files.ts";
+import { jobRoutes } from "./routes-jobs.ts";
 import { joinRoutes } from "./routes-joins.ts";
 import { miscRoutes, removeDevice } from "./routes-misc.ts";
 import { sessionRoutes } from "./routes-sessions.ts";
@@ -113,6 +117,7 @@ export class App implements SessionsHost, MachineHost, NotifyHost {
   readonly guards: Guards;
   readonly hub: Hub;
   readonly ask: Ask;
+  readonly jobs: Jobs;
   readonly data: Data;
   readonly tunnels: Tunnels;
   readonly forwards: Forwards;
@@ -164,8 +169,8 @@ export class App implements SessionsHost, MachineHost, NotifyHost {
     this.rate = new RateLimiter(this.db, this.warnings);
     this.auth = new Auth(this.db, this.rate, this.origin);
     this.devices = new Devices(this.db, (deviceId) => this.hub.infoOf(deviceId));
-    this.files = new FilesEngine(this.db, (ns, path, lock) => this.lockChanged(ns, path, lock), env.BLOBS === undefined ? undefined : DEFAULTS.doSessionVersionsMax);
-    this.projects = new Projects(this.db, this.files, this.warnings, () => this.sessions.sessions());
+    this.files = new FilesEngine(this.db, (ns, path, lock) => this.lockChanged(ns, path, lock), env.BLOBS === undefined ? undefined : DEFAULTS.doSessionVersionsMax, this.sessionsOn);
+    this.projects = new Projects(this.db, this.files, this.warnings, () => this.sessions.sessions(), this.sessionsOn);
     this.guards = new Guards(
       this.db,
       (write) => {
@@ -175,8 +180,9 @@ export class App implements SessionsHost, MachineHost, NotifyHost {
       (row) => this.guardResolved(row.guard, row.principal),
       (p) => this.waitUntil(p),
     );
-    this.hub = new Hub(ctx, this.db, now);
-    this.ask = new Ask(this.hub, 0); // so far only big files ask, and that is urgent
+    this.hub = new Hub(ctx, this.db, now, this.sessionsOn);
+    this.ask = new Ask(this.hub, DEFAULTS.jobAsksMax);
+    this.jobs = this.makeJobs();
     this.data = new Data(this);
     this.tunnels = new Tunnels(ctx, this);
     this.forwards = new Forwards(this);
@@ -186,7 +192,7 @@ export class App implements SessionsHost, MachineHost, NotifyHost {
     this.computers = new ValuesComputers(this);
     this.ownerKeys = new OwnerKeys(this.db);
     const free = this.plan === "free";
-    this.quota = new RowQuota(this.db, free ? FREE_PLAN_DEFAULTS.doRowsWrittenPerDay : null, undefined, (at) => this.day.forwarded(at));
+    this.quota = new RowQuota(this.db, free ? ownDay(FREE_PLAN_DEFAULTS.doRowsWrittenPerDay) : null, undefined, (at) => this.day.forwarded(at));
     const share = Math.floor((FREE_PLAN_DEFAULTS.doRequestsPerDay * DEFAULTS.forwardDaySharePercent) / 100);
     this.day = new DayCount(this.db, free ? share : null, this.tunnels, (at) => this.quota.entries(at) + this.requests + this.messages);
     this.maintenance = new Maintenance(this);
@@ -207,15 +213,17 @@ export class App implements SessionsHost, MachineHost, NotifyHost {
       gone: (server, at) => removeDevice(this, server, at),
     });
     this.routes = [
-      ...miscRoutes(), ...authRoutes(), ...filesRoutes(), ...sessionRoutes(), ...agentRoutes(), ...pushRoutes(), ...startKeyRoutes(), ...valuesRoutes(),
+      ...miscRoutes(), ...authRoutes(), ...filesRoutes(), ...sessionRoutes(), ...agentRoutes(), ...pushRoutes(), ...startKeyRoutes(), ...valuesRoutes(), ...jobStartRoutes(),
       ...joinRoutes(), ...powerRoutes(this.orders, machineStatusOf), ...portRoutes(), ...dataRoutes(this.data.desk, (id) => this.files.nsRow(id)?.kind === "space"),
       ...computerValuesRoutes(), ...ownerKeyRoutes(),
+      ...jobRoutes(() => this),
     ];
     this.commitEnv = {
       engine: this.files,
       db: this.db,
       quota: this.quota,
       settings: () => this.settings(),
+      sessionsOn: this.sessionsOn,
       fence: (sid) => {
         const s = this.sessions.get(sid);
         if (s === null) return { epoch: 0, holderDeviceId: null, granted: false, lastHolderDeviceId: null };
@@ -244,6 +252,40 @@ export class App implements SessionsHost, MachineHost, NotifyHost {
       },
       committed: (ev) => this.onCommitted(ev),
     };
+  }
+
+  private makeJobs(): Jobs {
+    const host: JobsHost = {
+      db: this.db,
+      device: (id) => {
+        const d = this.devices.get(id);
+        return d === null || d.revokedAt !== null ? null : d;
+      },
+      // The one before the last holder is not known: a session that moved twice before its job was first listed loses it.
+      held: (id, sid) => {
+        const s = this.sessions.get(sid);
+        return s !== null && (s.lease?.holderDeviceId === id || s.lastHolderDeviceId === id);
+      },
+      holdsNow: (id, sid) => this.sessions.get(sid)?.lease?.holderDeviceId === id,
+      homes: (id, sid) => {
+        const s = this.sessions.get(sid);
+        return s !== null && this.sessions.homeLaptop(s)?.deviceId === id;
+      },
+      started: (id, by, spaceId) => this.data.started(id, by, spaceId),
+    };
+    return new Jobs(host, {
+      listMax: DEFAULTS.jobsReportMax,
+      nameMaxChars: DEFAULTS.jobNameMaxChars,
+      longMs: DEFAULTS.notifyLongReplyMs,
+      reportMs: DEFAULTS.jobReportMs,
+      keepMs: DEFAULTS.jobKeepDays * DAY_MS,
+      endMaxBytes: DEFAULTS.jobEndKeepBytes,
+      readMaxBytes: DEFAULTS.jobReadMaxBytes,
+      findMaxChars: DEFAULTS.jobFindMaxChars,
+      answerMs: DEFAULTS.jobAnswerMs,
+      stopMs: DEFAULTS.jobStopGraceMs,
+      waitMaxMs: DEFAULTS.jobRemoteWaitMs,
+    });
   }
 
   async init(): Promise<void> {
@@ -406,7 +448,10 @@ export class App implements SessionsHost, MachineHost, NotifyHost {
     return !seldom || age >= DEFAULTS.deviceStatusIdleIntervalMs + DEFAULTS.deviceReportStaleMs;
   }
 
-  /** While a page is open: when the next report gets too old. A device that stands still says nothing, and nobody else may. */
+  /**
+   * While a page is open: when time alone changes what it shows. A report gets too old, and a device that stands still says
+   * nothing, nor may anybody else; or the day ends about which there is a warning.
+   */
   private nextOld(at: number): number | null {
     if (!this.hub.hasViewers("status")) return null;
     const { deviceReportStaleMs: stale, deviceStatusIdleIntervalMs: seldom } = DEFAULTS;
@@ -414,6 +459,7 @@ export class App implements SessionsHost, MachineHost, NotifyHost {
       if (d.sync === undefined || !this.hub.connected(d.deviceId)) return [];
       return d.kind === "machine" ? [d.sync.at + stale, d.sync.at + seldom + stale] : [d.sync.at + stale];
     });
+    if (this.quotaStep(at) > 0) ends.push(nextUtcMidnight(at));
     const next = Math.min(...ends.filter((t) => t > at));
     return next === Infinity ? null : next;
   }
@@ -674,6 +720,7 @@ export class App implements SessionsHost, MachineHost, NotifyHost {
       if (own.applied === ev.seq - 1) own.applied = ev.seq;
       this.hub.keepReport(writer.deviceId, writer.sync!);
     }
+    if (writer != null) this.sessions.stored(ev.ns, ev.result.results.flatMap((r) => (r.entry === null ? [] : [r.path])), writer.deviceId, ev.at);
     this.hub.toDevices({ type: "sync.head", namespace: ev.ns, seq: ev.seq });
     this.hub.toViewers(`files:${ev.ns}`, { type: "files.changed", namespace: ev.ns, seq: ev.seq });
     for (const c of ev.conflicts) this.hub.toViewers("status", { type: "files.conflict", namespace: ev.ns, path: c.path, originalPath: c.originalPath, deviceName: c.deviceName, at: c.at });
@@ -938,10 +985,11 @@ export class App implements SessionsHost, MachineHost, NotifyHost {
       for (const w of d.report?.warnings ?? []) warnings.push({ ...w, ...(names ? {} : { message: "", details: null }), deviceId: d.deviceId });
     }
     const joins = this.joins.list(at);
-    if (this.quotaWarning(at)) {
+    const jobs = this.jobs.recent(at);
+    if (this.quotaStep(at) > 0) {
       const spent = this.quota.spent(at);
       const what = spent.quota === "doRequestsPerDay" ? "request" : "database write";
-      warnings.push({ code: "free_plan_quota", message: `The Free plan's daily ${what} quota is almost used`, details: { ...spent }, deviceId: null });
+      warnings.push({ code: "free_plan_quota", message: `The Free plan's daily ${what} quota is ${spent.percent < 100 ? "almost used" : "used up"}`, details: { ...spent }, deviceId: null });
     }
     return {
       deploymentId: this.deployment()?.deploymentId ?? "",
@@ -966,6 +1014,7 @@ export class App implements SessionsHost, MachineHost, NotifyHost {
       ...(adds.length === 0 ? {} : { adds }),
       ports: this.forwards.status(at),
       ...(this.sessionsOn ? { agentSessions: true as const } : {}),
+      ...(jobs.length === 0 ? {} : { jobs }),
     };
   }
 
@@ -991,6 +1040,7 @@ export class App implements SessionsHost, MachineHost, NotifyHost {
     return this.rpc((at) => {
       // The two calls after which the Worker reads or writes contents.
       if (call.op === "openRead" || call.op === "ingest") this.store(call.storage);
+      if (call.op === "ingest" || call.op === "locks.acquire" || call.op === "props.patch") this.quota.check(at); // a commit asks itself
       return filesCall(this, call, at);
     });
   }
@@ -1062,7 +1112,11 @@ export class App implements SessionsHost, MachineHost, NotifyHost {
       const resolved = await this.auth.resolve(call.auth, at, !lenient);
       if (resolved.setCookie !== undefined) cookies.push(resolved.setCookie);
       checkAllowed(m.route.allow, resolved.principal);
-      if (call.method !== "GET" && call.method !== "HEAD") this.quota.check(at);
+      if (!this.sessionsOn) refuseWhileOff(m.route, resolved.principal);
+      // Two things go on when the hub's day is over: `batch-get`, with which a device gets its files, only reads (D-1126), and
+      // access can always be taken away and work be stopped (D-1129). A route with `ownDay` answers that by itself.
+      const reads = call.method === "GET" || call.method === "HEAD" || call.path === "/v1/blobs/batch-get";
+      if (!reads && !m.route.ownDay && !goesOnLate(m.route, resolved.principal)) this.quota.check(at);
       const req: Req = { app: this, call, at, principal: resolved.principal, params: m.params, query: call.query, cookies };
       if (resolved.bootstrapToken !== undefined) req.bootstrapToken = resolved.bootstrapToken;
       out = await m.route.handler(req);
@@ -1166,14 +1220,16 @@ export class App implements SessionsHost, MachineHost, NotifyHost {
       const presence = this.hub.presence(d.deviceId, d.kind, d.awake, d.closedAt, at);
       return `${d.deviceId} ${presence}${presence === "online" && d.sync !== undefined && this.reportOld(d, at) ? " old" : ""}`;
     });
-    const seen = [...devices, `quota ${this.quotaWarning(at)}`].join(", ");
+    const seen = [...devices, `quota ${this.quotaStep(at)}`].join(", ");
     if (this.db.getMeta<string>("seen") === seen) return;
     this.db.setMeta("seen", seen);
     this.statusChanged();
   }
 
-  private quotaWarning(at: number): boolean {
-    return this.quota.percent(at) >= 80;
+  /** The warning about the day's quota: none (0), almost used (80), or used up (100). */
+  private quotaStep(at: number): 0 | 80 | 100 {
+    const percent = this.quota.percent(at);
+    return percent >= 100 ? 100 : percent >= 80 ? 80 : 0;
   }
 
   /**
@@ -1278,6 +1334,7 @@ export class App implements SessionsHost, MachineHost, NotifyHost {
       await this.ctx.storage.setAlarm(next);
       this.alarmAt = next;
       this.db.addRows(1);
+      this.quota.record(at); // `flush` has counted already, and the object may sleep now
     } catch (err) {
       // The free day's rows are used up, and an alarm is a row (D-504). The answer stands; the next entry tries again.
       console.error("the alarm was not set", err);

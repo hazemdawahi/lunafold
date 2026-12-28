@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { ChevronRight, Folder } from "lucide-react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { Folder } from "lucide-react";
 import type { SessionSummary } from "../../contract.ts";
 import { DOT } from "../../lib/format.ts";
 import { app } from "../../state/app.ts";
@@ -14,11 +14,11 @@ import { plural } from "../../state/words.ts";
 import { escapeRemote, RemoteSentence, RemoteText } from "../../render/remoteText.tsx";
 import { useNow } from "../hooks.ts";
 import { href } from "../router.ts";
-import { PANEL } from "../shared/Ground.tsx";
 import { Sentence } from "../shared/Lines.tsx";
 import { machineIcon } from "../shared/machineIcon.ts";
 import { Making } from "../shared/Making.tsx";
 import { MachineList, Pick } from "../shared/Pick.tsx";
+import { COVER, HEAD, LIST, More, NAME, QUIET, ROW, UNDER } from "../shared/rows.tsx";
 import { Waiting } from "../shared/Skeletons.tsx";
 import { Late, SOON, useGlide, useJoined } from "./motion.tsx";
 import { treeOf, type Branch, type Tree } from "./tree.ts";
@@ -26,22 +26,11 @@ import { goesOn, machineNow, nowWords } from "./words.ts";
 import { Skeleton } from "@/components/ui/skeleton";
 import { cn } from "@/lib/utils";
 
+export { COVER, HEAD, NAME, ROW } from "../shared/rows.tsx";
+
 // The workspace as a tree: its projects, under each what goes on there and what was done last. Rows without lines and
 // without icons of their own: space keeps them apart, and gold is only where something is being made right now. Home has
 // it on a panel, with the machines under it; the pages of the projects draw their sessions with the same row.
-
-/** A row: it lights up under a pointer and gives way under a finger, but not when something in it is pressed. */
-export const ROW = "relative rounded-2xl press-row hover:bg-accent";
-/** The link of a row's name covers the whole row; its ring is drawn inside. */
-export const COVER = "outline-none after:absolute after:inset-0 after:rounded-2xl focus-visible:after:ring-[3px] focus-visible:after:ring-ring/60 focus-visible:after:ring-inset";
-/** The row of a project or a machine: a mark and a name in one line, and nothing else to press. */
-export const HEAD = "relative flex min-h-[46px] items-center gap-3 rounded-2xl px-3 press hover:bg-accent active:bg-accent @2xl/page:min-h-11 @2xl/page:px-[18px]";
-/** What stands under a project's name starts where the name does. */
-export const UNDER = "pr-3 pl-11 @2xl/page:pr-[18px] @2xl/page:pl-[50px]";
-/** The name of a project, a machine. */
-export const NAME = "min-w-0 truncate type-title";
-/** A second line, a word at the right. */
-export const QUIET = "type-quiet text-muted-foreground";
 
 // On a phone what a session does keeps its words, and the machine's name gives way first: it is the name that ends in "…".
 const COLUMNS = "grid-cols-[auto_minmax(3.5em,1fr)] @2xl/page:grid-cols-[minmax(0,1.15fr)_minmax(0,1fr)_minmax(0,9.5em)]";
@@ -127,18 +116,6 @@ export function SessionLine({
     </li>
   );
 }
-
-/** The last row of a list: the way to what it does not show. */
-function More({ to, children }: { to: string; children: ReactNode }) {
-  return (
-    <a href={to} className={cn(UNDER, QUIET, "flex min-h-11 items-center justify-between gap-3 rounded-2xl font-medium outline-none press hover:bg-accent focus-visible:ring-[3px] focus-visible:ring-ring/60 focus-visible:ring-inset active:bg-accent")}>
-      {children}
-      <ChevronRight aria-hidden="true" className="size-4 shrink-0" />
-    </a>
-  );
-}
-
-const LIST = cn(PANEL, "min-w-0 p-2 @2xl/page:p-2.5");
 
 /** The tree, with each project and each row in its place for as long as the page is looked at. */
 function useTree(): Tree {

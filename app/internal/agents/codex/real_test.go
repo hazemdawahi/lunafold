@@ -134,6 +134,9 @@ func TestRealCodex(t *testing.T) {
 			t.Run("a project of its own", func(t *testing.T) { testRealProject(testRealNew(t, model, p, "dev"), model) })
 			t.Run("the owner's settings", func(t *testing.T) { testRealSettings(testRealNew(t, model, p, "dev")) })
 			t.Run("a file that names a server", func(t *testing.T) { testRealServer(testRealNew(t, model, p, "dev")) })
+			t.Run("a person's own Codex on two computers", func(t *testing.T) {
+				testRealTyped(testRealNew(t, model, p, "dev"), testRealNew(t, model, next, "a much longer/place"), model)
+			})
 			t.Run("recorded sessions", func(t *testing.T) { testRealSets(testRealNew(t, model, p, "dev")) })
 		})
 	}
@@ -220,6 +223,112 @@ func testRealMove(here, there *testReal, model *codextest.Model) {
 	run.chat(sid, nil, "fake:context")
 	if got := run.said(); !strings.Contains(got, "sesquipedalian") || !strings.Contains(got, "defenestration") || !strings.Contains(got, here.cwd) || strings.Contains(got, there.cwd) {
 		here.Errorf("back on the first computer the model gets %s", got)
+	}
+}
+
+// command is Codex as a person types it, without codex-acp.
+func (r *testReal) command(args ...string) *exec.Cmd {
+	cmd := exec.CommandContext(r.Context(), r.a.o.Executable, args...)
+	cmd.Dir, cmd.Env = r.cwd, append(r.a.o.Environ(), "HOME="+filepath.Dir(r.home), "CODEX_HOME="+r.home)
+	return cmd
+}
+
+// goOn goes on with sid by "codex exec resume", and returns what the model was asked.
+func (r *testReal) goOn(sid, prompt string, model *codextest.Model) string {
+	r.Helper()
+	before := len(model.Requests(r))
+	if out, err := r.command("exec", "--skip-git-repo-check", "resume", sid, prompt).CombinedOutput(); err != nil {
+		r.Fatalf("codex exec resume: %v, %s", err, out)
+	}
+	asked := model.Requests(r)[before:]
+	if len(asked) == 0 {
+		r.Fatal("the model was not asked")
+	}
+	return asked[len(asked)-1]
+}
+
+// listed are the sessions in the list of "codex resume", which it gets from Codex's app-server, with their folders.
+func (r *testReal) listed() map[string]string {
+	r.Helper()
+	cmd := r.command("app-server")
+	stdin, stdout := must(cmd.StdinPipe()), must(cmd.StdoutPipe())
+	if err := cmd.Start(); err != nil {
+		r.Fatal(err)
+	}
+	defer func() {
+		stdin.Close()
+		_ = cmd.Wait()
+	}()
+	if _, err := stdin.Write([]byte(`{"id":1,"method":"initialize","params":{"clientInfo":{"name":"check","version":"0"}}}
+{"method":"initialized"}
+{"id":2,"method":"thread/list","params":{}}
+`)); err != nil {
+		r.Fatal(err)
+	}
+	for d := json.NewDecoder(stdout); ; {
+		var m struct {
+			ID     int
+			Method string
+			Error  json.RawMessage
+			Result struct{ Data []struct{ ID, Cwd string } }
+		}
+		if err := d.Decode(&m); err != nil || m.Error != nil {
+			r.Fatalf("thread/list: %v %s", err, m.Error)
+		}
+		if m.ID != 2 || m.Method != "" {
+			continue
+		}
+		out := map[string]string{}
+		for _, s := range m.Result.Data {
+			out[s.ID] = s.Cwd
+		}
+		return out
+	}
+}
+
+// A session that a person has in Codex goes on in his own Codex on another computer. His copy there that went its own way
+// opens as a second session (state.md §13.9), and Codex lists both.
+func testRealTyped(here, there *testReal, model *codextest.Model) {
+	run, sid := here.open("")
+	run.chat(sid, nil, "a remarkable word: sesquipedalian", "fake:echo understood")
+	run.testRealEnd()
+	here.give(there, sid)
+	if at := there.listed(); at[sid] != there.cwd {
+		there.Errorf("the session from the other computer is listed in %q: %v", at[sid], at)
+	}
+	has := func(what, asked string, words ...string) {
+		there.Helper()
+		for _, w := range words {
+			if !strings.Contains(asked, w) {
+				there.Errorf("%s: the model does not get %q", what, w)
+			}
+		}
+	}
+	has("a file from another home", there.goOn(sid, "another one: defenestration\nfake:echo noted", model), "sesquipedalian", "understood", "defenestration")
+
+	text := must(os.ReadFile(must(there.a.Locate(there.Context(), sid)).Transcript))
+	second, out, err := there.a.Split(sid, text, [16]byte{1, 2, 3, 4, 5, 6, 7, 8, 9}, "My PC")
+	if err != nil {
+		there.Fatal(err)
+	}
+	path, ok := there.a.SessionDevicePath(second, there.cwd, "transcript.jsonl")
+	if !ok {
+		there.Fatal("the second session has no place")
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		there.Fatal(err)
+	}
+	if err := os.WriteFile(path, out, 0o644); err != nil {
+		there.Fatal(err)
+	}
+	if at := there.listed(); at[sid] != there.cwd || at[second] != there.cwd {
+		there.Errorf("one of %s and %s is not listed: %v", sid, second, at)
+	}
+	has("the second session", there.goOn(second, "a third: petrichor\nfake:echo kept", model), "sesquipedalian", "understood", "defenestration", "noted", "petrichor")
+	if asked := there.goOn(sid, "a last one: borborygmus\nfake:echo yes", model); strings.Contains(asked, "petrichor") {
+		there.Error("the first session has a word of the second")
+	} else {
+		has("the first session", asked, "sesquipedalian", "defenestration", "noted", "borborygmus")
 	}
 }
 

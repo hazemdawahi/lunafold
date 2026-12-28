@@ -184,6 +184,7 @@ describe("ACP adapter install (agents.md §2.1)", () => {
       PATH: "/opt/homebrew/bin:/usr/bin",
       HOME: "/h",
       npm_config_cache: "/c",
+      UV_THREADPOOL_SIZE: "16",
       HTTPS_PROXY: "http://proxy:3128",
       https_proxy: "http://proxy:3129",
       HTTP_PROXY: "http://proxy:8080",
@@ -192,7 +193,7 @@ describe("ACP adapter install (agents.md §2.1)", () => {
       no_proxy: ".internal",
       NODE_EXTRA_CA_CERTS: "/Users/o/ca.pem",
     });
-    expect(npmEnv({ HTTPS_PROXY: "", no_proxy: undefined }, "/h", "/c")).toEqual({ PATH: "/usr/bin:/bin", HOME: "/h", npm_config_cache: "/c" });
+    expect(npmEnv({ HTTPS_PROXY: "", no_proxy: undefined }, "/h", "/c")).toEqual({ PATH: "/usr/bin:/bin", HOME: "/h", npm_config_cache: "/c", UV_THREADPOOL_SIZE: "16" });
   });
 
   it("npm takes the certificates of the system when the owner's own Node does, and nothing else from NODE_OPTIONS", () => {

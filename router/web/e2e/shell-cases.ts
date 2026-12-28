@@ -1,6 +1,6 @@
 import { join } from "node:path";
 import type { Locator, Page } from "@playwright/test";
-import { expect, openSignedIn, type MockClient } from "./fixtures.ts";
+import { expect, leaveApp, openSignedIn, type MockClient } from "./fixtures.ts";
 import { readsOnTheGround } from "./home-cases.ts";
 import { drawnAt, noSidewaysScroll } from "./look.ts";
 import { NS, S_DEMO } from "./mock/ids.ts";
@@ -143,6 +143,7 @@ export async function theLineEndsBeforeTheMoon(page: Page, mock: MockClient): Pr
     { scene: "quiet", at: "#/", line: "What would you like to build?", open: "New session" },
   ] as const;
   for (const { scene, at, line, ...more } of screens) {
+    await leaveApp(page);
     await mock.reset();
     await mock.home(scene);
     await openSignedIn(page, mock, `/${at}`);

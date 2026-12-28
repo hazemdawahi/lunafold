@@ -14,6 +14,7 @@ import (
 	"syscall"
 
 	"github.com/hazemdawahi/lunafold/app/internal/contract"
+	"github.com/hazemdawahi/lunafold/app/internal/ownfile"
 )
 
 // key is this machine's key for Codex, "" for none. A laptop never has one: codex-acp would store it in the owner's own
@@ -26,8 +27,12 @@ func (a *Adapter) key(ctx context.Context) string {
 }
 
 // AuthStatus asks `codex login status` (agents.md §8.8). Its exit status says whether a sign-in is stored, not that it
-// works. What it prints is not even read, since that can be a part of a key.
+// works. What it prints is not even read, since that can be a part of a key. Without sessions of our own nobody needs a
+// sign-in: then it starts nothing and opens no file.
 func (a *Adapter) AuthStatus(ctx context.Context) (contract.AgentAuthStatus, error) {
+	if a.o.BackgroundOnly {
+		return contract.AgentAuthStatus{}, contract.NewError(contract.CodeNotSupported, "Codex's conversations need no sign-in here")
+	}
 	st := contract.AgentAuthStatus{Agent: Kind, Kind: contract.AuthNone, Warnings: []contract.WarningCode{}, CheckedAt: a.o.Clock.Now().UnixMilli()}
 	if v := contract.CodexAcpVersion; a.adapterInstalled() {
 		st.AdapterVersion = &v
@@ -92,7 +97,7 @@ func (a *Adapter) authMode() (kind contract.AuthKind, method string) {
 
 // authRead reads a file of the agent's user, which can be a pipe or a link by now.
 func authRead(path string) ([]byte, error) {
-	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NONBLOCK, 0)
+	f, err := ownfile.Open(path, syscall.O_NONBLOCK) // Codex may put a new one in its place meanwhile
 	if err != nil {
 		return nil, err
 	}

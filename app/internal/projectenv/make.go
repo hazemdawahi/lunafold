@@ -179,6 +179,7 @@ func (k *making) unit(ctx context.Context, root string, u needs.Unit) unit {
 		}
 		return deps.Install(ctx, k.m, root, u, with)
 	}
+	old := false
 	k.step(packages, u.Folder, func() (better string, state machine.State, err error) {
 		if err := k.silent[u.Manager]; err != nil {
 			return "", "", err
@@ -196,9 +197,10 @@ func (k *making) unit(ctx context.Context, root string, u needs.Unit) unit {
 			}
 		}
 		k.r.NotDone = append(k.r.NotDone, done.Notes...)
-		out.bin = done.Bin
+		out.bin, old = done.Bin, done.Old
 		return better, done.State, err
 	})
+	k.r.Steps[len(k.r.Steps)-1].Old = old
 	return out
 }
 

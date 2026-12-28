@@ -21,6 +21,9 @@ const version = "0.118.1-fake"
 
 func main() {
 	proc.StayAwake()
+	if len(os.Args) > 1 && os.Args[1] == "codex-typed" { // a person's own Codex (codex_typed.go)
+		os.Exit(runCodexTyped(os.Args[2:], os.Stdin, os.Stdout))
+	}
 	if name := os.Getenv("FAKE_ACP_PROFILE"); name != "" { // an agent that is not Claude (profiles.go)
 		os.Exit(runProfile(name, os.Args[1:]))
 	}

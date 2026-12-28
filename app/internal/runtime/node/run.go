@@ -73,7 +73,8 @@ func (n *Node) diskFolder() string {
 }
 
 // StartSync starts A1's Syncer and A2's AgentStateSync (laptop: at start; machine: after the first
-// welcome). Both keep working until Run returns.
+// welcome). Both keep working until Run returns. A machine without sessions of our own has nothing of an agent
+// (machine.md §1.10): there no agent's state sync ever starts, also not that of one that AddAgent brings later.
 func (n *Node) StartSync(ctx context.Context) error {
 	n.syncMu.Lock()
 	defer n.syncMu.Unlock()
@@ -95,6 +96,9 @@ func (n *Node) StartSync(ctx context.Context) error {
 	n.mu.Unlock()
 	n.startData()
 	n.Engine.SyncStarted()
+	if n.cfg.BackgroundOnly && n.cfg.Role == contract.DeviceMachine {
+		return nil
+	}
 	// Start returns at once (its loop runs until actx ends).
 	if err := n.Agent.Start(actx, n.Adapter, n.Tokenizer, n.Leases, n.Events); err != nil {
 		n.log.Error("agent state sync did not start", "code", string(contract.CodeOf(err)))
@@ -189,10 +193,8 @@ func (n *Node) heads() contract.SeqMap {
 	for _, ns := range n.Syncer.Status() {
 		out[ns.Namespace] = ns.AppliedSeq
 	}
-	for _, a := range n.Engine.Agents() {
-		for _, ns := range a.State.Status() {
-			out[ns.Namespace] = ns.AppliedSeq
-		}
+	for _, ns := range n.Engine.AgentFiles() {
+		out[ns.Namespace] = ns.AppliedSeq
 	}
 	return out
 }
@@ -391,19 +393,45 @@ func (n *Node) DeviceID() string {
 	return n.deviceID
 }
 
-// DeviceName is a device's display name for guard texts ("" when unknown).
+// DeviceName is a device's display name for guard texts ("" when unknown). While there are no sessions of our own, one that
+// is on no list yet, such as a computer that was added a moment ago, is asked for first, for at most hookFastPathMs. With
+// them a hook has only that long in all, and one that answers late lets its prompt through.
 func (n *Node) DeviceName(id string) string {
 	n.mu.Lock()
 	d, ok := n.names[id]
 	stale := n.clockNow().Sub(n.namesAt) > devicesRefresh
 	n.mu.Unlock()
-	if stale {
-		go n.refreshDevices(context.Background())
+	waits := !ok && n.cfg.BackgroundOnly
+	if !stale && !waits {
+		return d.Name
 	}
-	if !ok {
-		return ""
+	asked := n.askDevices()
+	if !waits {
+		return d.Name
 	}
-	return d.Name
+	select {
+	case <-asked:
+	case <-time.After(contract.HookFastPathMs * time.Millisecond):
+	}
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	return n.names[id].Name
+}
+
+// askDevices asks for the device list in the background, at most once a second. What it returns is closed at the end of
+// the last question.
+func (n *Node) askDevices() <-chan struct{} {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	if now := n.clockNow(); n.asked == nil || now.Sub(n.askedAt) >= time.Second {
+		asked := make(chan struct{})
+		n.asked, n.askedAt = asked, now
+		go func() {
+			defer close(asked)
+			n.refreshDevices(context.Background())
+		}()
+	}
+	return n.asked
 }
 
 func (n *Node) clockNow() time.Time { return n.cfg.Clock.Now() }

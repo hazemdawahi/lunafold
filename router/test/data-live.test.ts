@@ -548,6 +548,53 @@ describe("a file that changes hands", () => {
     expect(news.sets).toEqual([{ set: expect.objectContaining({ path: FILE, version: 2, deletedAt: expect.any(Number), entry: expect.any(Number) }) }]);
   });
 
+  it("each line of the feed and the index says with which version it ended, and nobody brings it back who did not hear of its delete", async () => {
+    const entry = await becomesBig();
+    const lines = async () => {
+      const { changes } = await ok(call("GET", `/v1/ns/${space}/changes?since=0`, MAC()));
+      const items = changes.flatMap((c: Json) => c.items).filter((it: Json) => it.path === FILE);
+      return items.map((it: Json) => `${it.op}${it.entry?.data ? " data" : ""} ${it.entry?.wasData ?? it.wasData ?? "-"}`);
+    };
+    const put = async (text: string, base: Json, over: Json = {}) => file(FILE, text, MAC(), base, over);
+    expect(await lines()).toEqual(["put data -"]);
+    const { seq } = await ok(commit(MAC(), [await put("small again", { version: entry }, { fromData: 1 })]));
+    expect(await lines()).toEqual(["put -", "put 2"]);
+    expect((await ok(call("GET", `/v1/ns/${space}/index?prefix=${FILE}`, MAC()))).entries[0].wasData).toBe(2);
+    await ok(commit(MAC(), [{ op: "delete", path: FILE, base: { version: seq } }]));
+    expect(await lines()).toEqual(["put -", "put 2", "delete 2"]);
+    const late = await fails(commit(MAC(), [await put("small again", { absent: true }, { fromData: 1 })]), 409, "conflict");
+    expect(late.details.conflicts).toEqual([expect.objectContaining({ path: FILE, data: true, current: null })]);
+    const again = await ok(commit(MAC(), [await put("a new one", { absent: true })]));
+    expect(await lines()).toEqual(["put -", "put 2", "delete 2", "put 2"]);
+    const [a] = await says(mac, big(FILE, 0, "m3", { entry: { version: again.seq, same: true } }));
+    expect(a!.set!.version).toBe(3);
+    expect(await lines()).toEqual(["put data -", "put data -", "delete -", "put data -"]);
+  });
+
+  it.each(["a link", "a folder"])("%s that takes its place counts as an ordinary file does", async (kind) => {
+    const mtimeMs = 1;
+    const there = kind === "a folder" ? { op: "mkdir", path: FILE, mtimeMs } : { op: "put", path: FILE, mtimeMs, kind: "symlink", target: "2.pt", contentId: await symlinkContentIdOf("2.pt") };
+    await pickGpu();
+    await says(mac, big(FILE, 0, "m1"));
+    await says(gpu, big(FILE, 0, "m1"));
+    const { seq } = await ok(commit(MAC(), [{ ...there, base: { absent: true }, fromData: 1 }]));
+    // The others did not hear of it: one says its edit, and one brings the file back as a small one.
+    const [edit] = await says(gpu, big(FILE, 1, "the edit"));
+    expect([edit!.error?.code, edit!.set?.entry]).toEqual(["conflict", seq]);
+    const { details } = await fails(commit(MAC(), [await file(FILE, "small", MAC(), { absent: true }, { fromData: 1 })]), 409, "conflict");
+    expect(details.conflicts).toEqual([expect.objectContaining({ path: FILE, current: expect.objectContaining({ version: seq }) })]);
+    expect(details.conflicts[0]).not.toHaveProperty("data");
+    const entry = await ok(call("GET", `/v1/ns/${space}/entry?path=${FILE}`, MAC()));
+    expect([entry.version, entry.wasData, entry.data]).toEqual([seq, 2, undefined]);
+  });
+
+  it("a conflict has the entry as it is, and says beside it that the file is a big one", async () => {
+    const version = await becomesBig();
+    const { details } = await fails(commit(MAC(), [await file(FILE, "typed", MAC(), { version })]), 409, "conflict");
+    expect(details.conflicts).toEqual([expect.objectContaining({ path: FILE, data: true, current: expect.objectContaining({ version }) })]);
+    expect(details.conflicts[0].current).not.toHaveProperty("data");
+  });
+
   it("neither the page nor a network drive writes over it, and an old computer may", async () => {
     const entry = await becomesBig();
     for (const [who, base] of [[owner(), { version: entry }], [MAC(), { version: entry }]] as const) {

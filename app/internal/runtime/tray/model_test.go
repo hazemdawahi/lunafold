@@ -62,7 +62,7 @@ func TestMenuNotes(t *testing.T) {
 		{sp: contract.DaemonSpaceStatus{State: contract.SyncError, PendingUploads: 2, LastError: &contract.ErrorBody{Code: contract.CodeInsufficientStorage},
 			SyncDetails: contract.SyncDetails{ProblemCount: &two, Problems: []contract.SyncProblem{{Path: "data/set.bin", Code: contract.CodeInsufficientStorage, RetryAt: at(14, 10)}, {Path: "b\x1b[2J", Code: contract.CodeLocked}}}},
 			title: "Lunafold", item: "Pause syncing for 2 hours", notes: []string{"data/set.bin is only here: your hub is full. It tries again at 14:10.", `b\x1b[2J is only here: another program has it locked.`}},
-		{sp: contract.DaemonSpaceStatus{State: contract.SyncIdle, Waiting: &contract.SyncWaiting{For: contract.WaitForDay}}, title: "Lunafold", item: "Pause syncing for 2 hours", notes: []string{"Today's free limit is used up."}},
+		{sp: contract.DaemonSpaceStatus{State: contract.SyncIdle, Waiting: &contract.SyncWaiting{For: contract.WaitForDay}}, title: "Lunafold", item: "Pause syncing for 2 hours", notes: []string{"Today's free limit is used up. It goes on tomorrow, 00:00."}},
 		{sp: contract.DaemonSpaceStatus{State: contract.SyncSyncing}, title: "Lunafold (offline)", item: "Pause syncing for 2 hours", stopped: true},
 	} {
 		c.sp.SpaceID, c.sp.Path = "spc_a", "/Users/sam/dev"
@@ -71,6 +71,41 @@ func TestMenuNotes(t *testing.T) {
 		if m.Title != c.title || m.PauseItem() != c.item || !slices.Equal(m.Notes, c.notes) || c.stopped != (m.Status == "Not connected any more") {
 			t.Errorf("%+v: %+v, %q", c.sp, m, m.PauseItem())
 		}
+	}
+}
+
+// Cloudflare stopped the hub: the menu says so in place of "Offline". The title stays, by which the picture is picked.
+func TestMenuSaysThatTheHubRests(t *testing.T) {
+	w := statustext.Words{Now: time.Date(2026, 3, 4, 13, 0, 0, 0, time.FixedZone("here", -8*3600))}
+	day := &contract.ErrorBody{Code: contract.CodePlatformQuotaExceeded,
+		Details: map[string]any{"quota": "doRequestsPerDay", "resetAt": float64(time.Date(2026, 3, 5, 0, 0, 0, 0, time.UTC).UnixMilli())}}
+	capped := &contract.ErrorBody{Code: contract.CodePlatformQuotaExceeded, Details: map[string]any{"quota": "spendingCap"}}
+	const rests = "Your hub rests: Cloudflare's limit for today is reached. It goes on at 16:00"
+	for _, c := range []struct {
+		router        contract.DaemonRouterStatus
+		title, status string
+		notes         []string
+	}{
+		{contract.DaemonRouterStatus{LastError: day}, "Lunafold (offline)", rests + " · 1 running here", nil},
+		{contract.DaemonRouterStatus{LastError: capped}, "Lunafold (offline)", "Your hub rests: the spending limit that you set at Cloudflare is reached · 1 running here", nil},
+		// The hub ended its own day and still answers: what stopped names the time.
+		{contract.DaemonRouterStatus{Connected: true}, "Lunafold", "Connected · 1 running here", []string{"Syncing stopped: today's free limit is used up. It goes on at 16:00."}},
+	} {
+		st := contract.DaemonStatus{Router: c.router, Leases: make([]contract.DaemonLease, 1),
+			Spaces: []contract.DaemonSpaceStatus{{SpaceID: "spc_a", Path: "/Users/sam/dev", State: contract.SyncError, LastError: day}}}
+		m := menuFor(&st, nil, w)
+		if m.Title != c.title || m.Status != c.status || !slices.Equal(m.Notes, c.notes) {
+			t.Errorf("%+v: %+v", c.router, m)
+		}
+		if want := map[bool]string{true: "connected", false: "offline"}[c.router.Connected]; iconName(m) != want {
+			t.Errorf("%+v: the picture is %s", c.router, iconName(m))
+		}
+	}
+	until := time.Date(2026, 3, 5, 0, 0, 0, 0, time.UTC).UnixMilli()
+	st := contract.DaemonStatus{Router: contract.DaemonRouterStatus{Connected: true},
+		Spaces: []contract.DaemonSpaceStatus{{SpaceID: "spc_a", Path: "/Users/sam/dev", State: contract.SyncIdle, Waiting: &contract.SyncWaiting{For: contract.WaitForDay, Until: &until}}}}
+	if m := menuFor(&st, nil, w); !slices.Equal(m.Notes, []string{"Today's free limit is used up. It goes on at 16:00."}) {
+		t.Errorf("first copies that wait: %q", m.Notes)
 	}
 }
 

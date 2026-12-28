@@ -27,6 +27,9 @@ type Options struct {
 	// its end. machineID is a device's id that Reach named. nil on a machine, whose runner serves the other end with Lookup and
 	// Served.
 	Pipe func(machineID string, background bool, s contract.DataStore) (Pipe, error)
+	// Relay does this side of a transfer between two computers, over one tunnel of the router's (data-moves.md §5.8), and ends with
+	// ctx; s is as with Pipe. nil: this device has no such line.
+	Relay func(ctx context.Context, t contract.DataTransfer, s contract.DataStore) error
 	// Reach, Busy and Costly are what data.report says of them. nil: none, and no.
 	Reach  func() []contract.DataReach
 	Busy   func() []contract.DataProject
@@ -46,6 +49,9 @@ type Options struct {
 	Told func(spaceID string, sets []contract.DataSet)
 	// Bytes counts what goes over a line, in both directions. nil: nobody wants to know.
 	Bytes *atomic.Int64
+	// Began is called once the loop takes what it is told, and before its first look: whoever hears of a change has to know it by then,
+	// or the word is lost and the next look comes a minute later, or an hour. nil: nobody waits for that.
+	Began func()
 	// Quiet takes the place of dataLookAfterEventMs and dataSettleMs in an end to end test. 0: they count.
 	Quiet  time.Duration
 	Clock  contract.Clock // nil: the real one
@@ -113,7 +119,8 @@ type Loop struct {
 	// asked are the ones of putting that the router wanted to hear again meanwhile.
 	asked map[key]bool
 
-	needs map[*need]bool
+	needs  map[*need]bool
+	askers map[*asker]bool
 }
 
 type key struct{ spaceID, path string }
@@ -128,7 +135,8 @@ type spot struct {
 
 	seen   int           // looks of this process that came to their end
 	wait   time.Duration // after a look that failed
-	repeat int           // looks one after another because an answer left something to say
+	again  bool          // something since the last look asked for the next one at once (lookNow)
+	repeat int           // looks one after another because of that
 	// asked counts the calls of LookNow, looked is the last one that had its look, and failed what came of that.
 	asked, looked int
 	failed        error
@@ -137,7 +145,7 @@ type spot struct {
 
 // whole leaves out the new files of an input folder until the small ones beside them had the time to settle. A big file needs one
 // look for that and a small one two, and what the router hears of alone, another device gets alone (data-moves.md §6).
-func (s *spot) whole(found Look, now time.Time, settle time.Duration) (said []contract.DataChange) {
+func (s *spot) whole(found Look, now time.Time, settle time.Duration) (said []contract.DataChange, held []contract.FreshFile) {
 	fresh := map[string]time.Time{}
 	for _, c := range found.Changes {
 		folder := contract.DataFolderIn("", contract.DataSet{Path: c.Path, Kind: c.Kind})
@@ -147,13 +155,14 @@ func (s *spot) whole(found Look, now time.Time, settle time.Duration) (said []co
 				since = now
 			}
 			if fresh[c.Path] = since; now.Sub(since) < settle {
+				held = append(held, contract.FreshFile{Path: c.Path, Size: *c.Size, ChangedAt: now.UnixMilli() - *c.AgeMs})
 				continue
 			}
 		}
 		said = append(said, c)
 	}
 	s.fresh = fresh
-	return said
+	return said, held
 }
 
 // need is a call of Needed. want are the versions that it waits for.
@@ -202,7 +211,7 @@ func New(o Options) *Loop {
 		o.Logger = slog.New(slog.DiscardHandler)
 	}
 	return &Loop{o: o, runs: make(chan struct{}), ended: make(chan struct{}), news: make(chan struct{}), spots: map[string]*spot{}, pending: map[string][]contract.DataChange{},
-		moves: map[string]*move{}, lines: map[lineOf]*line{}, jobs: map[todo]*job{}, saying: map[key]bool{}, putting: map[key]bool{}, asked: map[key]bool{}, needs: map[*need]bool{},
+		moves: map[string]*move{}, lines: map[lineOf]*line{}, jobs: map[todo]*job{}, saying: map[key]bool{}, putting: map[key]bool{}, asked: map[key]bool{}, needs: map[*need]bool{}, askers: map[*asker]bool{},
 		stuck: map[key]contract.DataSet{}, holds: map[string]bool{}, facts: facts{disks: true}, paused: map[string]bool{}, waits: map[key]time.Time{}}
 }
 
@@ -216,11 +225,14 @@ func (l *Loop) Run(ctx context.Context) error {
 		return contract.NewError(contract.CodeInvalidState, "the loop of the big files ran already")
 	}
 	l.ctx, l.cancel = ctx, cancel
+	l.mu.Unlock()
+	if l.o.Began != nil {
+		l.o.Began()
+	}
 	l.wg.Go(func() { l.look(ctx) })
 	l.wg.Go(func() { l.talk(ctx) })
 	l.wg.Go(func() { l.place(ctx) })
 	close(l.runs)
-	l.mu.Unlock()
 	<-ctx.Done()
 	l.mu.Lock()
 	l.ctx = nil // no transfer starts any more
@@ -322,6 +334,15 @@ func (s *spot) goTo(paths ...string) {
 	}
 }
 
+// lookNow looks at these paths at once, since what became of the last look left something to say. It never goes round and round:
+// after three looks like that the next one comes with an event or after dataLookEveryMs. l.mu is held.
+func (l *Loop) lookNow(spaceID string, paths ...string) {
+	s := l.spot(spaceID)
+	if s.again, s.repeat = true, s.repeat+1; s.repeat <= 3 {
+		l.lookBy(spaceID, 0, paths...)
+	}
+}
+
 // spot is what is known of a space. One that nobody looked at yet is due.
 func (l *Loop) spot(spaceID string) *spot {
 	s := l.spots[spaceID]
@@ -417,11 +438,14 @@ func (l *Loop) Disconnected() {
 	l.tell()
 }
 
-// Sleeping says that the computer goes to sleep: a look that runs stops, and none starts until Woke.
+// Sleeping says that the computer goes to sleep: a look that runs stops, and none starts until Woke. The transfers through the
+// router's tunnel end, so that the other computer does not wait for one that sleeps.
 func (l *Loop) Sleeping() {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	l.asleep = true
+	l.endRelays()
+	l.tell()
 	if l.stop != nil {
 		l.stop()
 	}
@@ -433,6 +457,7 @@ func (l *Loop) Woke() {
 	l.mu.Lock()
 	l.asleep, l.stale = false, true
 	l.again++
+	l.endRelays()
 	var lines []*line
 	for _, ln := range l.lines {
 		if lines = append(lines, ln); ln.stop != nil {
@@ -643,6 +668,9 @@ func (l *Loop) look(ctx context.Context) {
 		one, stop := context.WithCancel(ctx)
 		l.looking, l.stop, l.urgent = next, stop, urgent
 		asked := s.asked
+		if len(how.Paths) == 0 {
+			l.lookBegins(next)
+		}
 		l.mu.Unlock()
 
 		found, err := l.o.Layer.Look(one, next, how)
@@ -671,10 +699,15 @@ func (l *Loop) look(ctx context.Context) {
 		case err != nil:
 			s.wait = longer(s.wait)
 			l.lookBy(next, s.wait, how.Paths...)
+			l.lookEnds(next, nil, nil, err)
 			l.o.Logger.Debug("a look at the big files failed", "spaceId", next, "err", err)
 		default:
 			s.wait = 0
 			s.seen++
+			if !s.again {
+				s.repeat = 0
+			}
+			s.again = false
 			if found.Waiting > 0 {
 				d := l.o.quiet(contract.DataSettleMs)
 				if rested := found.Next.Sub(l.o.Clock.Now()); rested > 0 {
@@ -682,11 +715,19 @@ func (l *Loop) look(ctx context.Context) {
 				}
 				l.lookBy(next, d, found.Again...)
 			}
-			if l.pending[next] = found.Changes; !urgent {
-				l.pending[next] = slices.DeleteFunc(s.whole(found, l.o.Clock.Now(), l.o.quiet(contract.DataSettleMs)), func(c contract.DataChange) bool {
-					return l.o.Clock.Now().Before(l.waits[key{c.SpaceID, c.Path}])
+			said, held := found.Changes, []contract.FreshFile(nil)
+			if !urgent {
+				said, held = s.whole(found, l.o.Clock.Now(), l.o.quiet(contract.DataSettleMs))
+				said = slices.DeleteFunc(said, func(c contract.DataChange) bool {
+					waits := l.o.Clock.Now().Before(l.waits[key{c.SpaceID, c.Path}])
+					if waits {
+						held = append(held, freshOf(c))
+					}
+					return waits
 				})
 			}
+			l.pending[next] = said
+			l.lookEnds(next, slices.Concat(found.Fresh, held), said, nil)
 			for k, j := range l.jobs {
 				if k.spaceID == next && j.looks { // its version met something that the look may have settled
 					j.looks, j.at = false, time.Time{}

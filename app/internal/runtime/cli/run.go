@@ -1,0 +1,655 @@
+package cli
+
+import (
+	"cmp"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io/fs"
+	"net/http"
+	"os"
+	"os/exec"
+	"path"
+	"path/filepath"
+	"regexp"
+	"runtime"
+	"slices"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/hazemdawahi/lunafold/app/internal/contract"
+	"github.com/hazemdawahi/lunafold/app/internal/envfile"
+	"github.com/hazemdawahi/lunafold/app/internal/jobs/tools"
+	"github.com/hazemdawahi/lunafold/app/internal/projectenv/needs"
+	"github.com/hazemdawahi/lunafold/app/internal/runtime/config"
+	"github.com/hazemdawahi/lunafold/app/internal/runtime/control"
+	"github.com/hazemdawahi/lunafold/app/internal/runtime/routerapi"
+	"github.com/hazemdawahi/lunafold/app/internal/runtime/runner"
+)
+
+const (
+	runUsage  = "run <machine> [--without-env] -- <command>"
+	jobsUsage = "jobs [--json | read <id or name> | stop <id or name> | on | off]"
+
+	// testQuietEnv is how long a big file stands still in an end to end test (datasync.TestQuietEnv, which Windows does not have).
+	testQuietEnv = "LUNAFOLD_TEST_DATA_QUIET_MS"
+)
+
+// runRun is `lunafold run <machine> -- <command>` (jobs.md §14.6): it prints each new state, and leaves when the command runs
+// or did not start. Ctrl-C ends only the waiting.
+func runRun(ctx context.Context, e *Env, args []string) error {
+	ask := tools.RunAsk{}
+	cut := slices.Index(args, "--")
+	if cut < 0 {
+		return usageError{"the command stands behind --"}
+	}
+	for _, a := range args[:cut] {
+		switch {
+		case a == "--without-env":
+			ask.WithoutEnv = true
+		case strings.HasPrefix(a, "-"):
+			return usageError{"unknown flag " + a}
+		default: // a name with a blank in it, without quotes
+			ask.Machine = strings.TrimPrefix(ask.Machine+" "+a, " ")
+		}
+	}
+	if ask.Machine == "" || cut == len(args)-1 {
+		return usageError{"expected a machine, -- and a command"}
+	}
+	if e.getenv(runner.EnvData) != "" {
+		return errors.New("commands start from a computer, not from a server")
+	}
+	ask.Command = commandLine(args[cut+1:])
+	var err error
+	if ask.Folder, err = os.Getwd(); err != nil {
+		return err
+	}
+	there := e.there(ctx, true)
+	defer there.Close()
+	text, err := there.Run(ctx, ask, func(state string) { e.printf("%s\n", state) })
+	switch {
+	case ctx.Err() != nil:
+		e.printf("\n%s\n", text)
+		return exitStatus(exitInterrupted)
+	case errors.Is(err, tools.ErrUnsure):
+		return errSilent
+	case err != nil:
+		fmt.Fprintln(e.Stderr, err)
+		return errSilent
+	}
+	return nil
+}
+
+// plainWord needs no quotes in a shell.
+var plainWord = regexp.MustCompile(`^[A-Za-z0-9_@%+=:,./-]+$`)
+
+// commandLine is what the owner typed behind --: one word is a line as it is, several are quoted one by one.
+func commandLine(words []string) string {
+	if len(words) == 1 {
+		return words[0]
+	}
+	line := make([]string, len(words))
+	for i, w := range words {
+		if line[i] = w; !plainWord.MatchString(w) {
+			line[i] = "'" + strings.ReplaceAll(w, "'", `'\''`) + "'"
+		}
+	}
+	return strings.Join(line, " ")
+}
+
+// stopWord is `lunafold stop`: the id of a job ends that job, and every other word is the name of a server (power.md §11).
+func stopWord(ctx context.Context, e *Env, args []string) error {
+	if len(args) == 1 && contract.IsJobID(args[0]) {
+		return runJobs(ctx, e, []string{"stop", args[0]})
+	}
+	return powerCommand(runStop)(ctx, e, args)
+}
+
+// runJobs is `lunafold jobs`: on a computer the commands on all machines, from the router (jobs.md §14.6), on a server those of
+// its own folder.
+func runJobs(ctx context.Context, e *Env, args []string) error {
+	if e.getenv(runner.EnvData) != "" {
+		return runJobsHere(ctx, e, args)
+	}
+	do, name := "", ""
+	switch {
+	case len(args) == 1 && slices.Contains([]string{"--json", "on", "off"}, args[0]):
+		do = args[0]
+	case len(args) > 1 && (args[0] == "read" || args[0] == "stop"):
+		do, name = args[0], strings.Join(args[1:], " ")
+	case len(args) > 0:
+		return usageError{"expected nothing, --json, read <id or name>, stop <id or name>, on or off"}
+	}
+	if do == "on" || do == "off" {
+		return e.takeCommands(ctx, do == "on")
+	}
+	if name != "" && contract.IsJobID(name) && e.jobIsHere(ctx, name) {
+		return runJobsHere(ctx, e, args) // it needs no network
+	}
+	there := e.there(ctx, true)
+	defer there.Close()
+	var text string
+	var err error
+	switch do {
+	case "":
+		text, err = there.Jobs(ctx, tools.JobsAsk{})
+	case "--json":
+		list, err := there.Hub.Jobs(ctx)
+		if err != nil {
+			return tools.InWords(err)
+		}
+		if list == nil {
+			list = []contract.JobView{}
+		}
+		return e.printJSON(contract.JobsResponse{Jobs: list})
+	default:
+		if !contract.IsJobID(name) {
+			list, err := there.Hub.Jobs(ctx)
+			if err != nil {
+				return tools.InWords(err)
+			}
+			var why string
+			if name, why = jobNamed(list, name, do == "stop"); why != "" {
+				return errors.New(why)
+			}
+			if e.jobIsHere(ctx, name) {
+				return runJobsHere(ctx, e, []string{do, name})
+			}
+		}
+		if do == "read" {
+			text, err = there.Jobs(ctx, tools.JobsAsk{ID: name})
+		} else {
+			text, err = there.Stop(ctx, name)
+		}
+	}
+	if err != nil {
+		return err
+	}
+	e.printf("%s\n", text)
+	return nil
+}
+
+// jobNamed is the newest job of a name, or why there is none. running: one that goes on, and only when no other one does.
+func jobNamed(list []contract.JobView, name string, running bool) (id, why string) {
+	named := slices.DeleteFunc(slices.Clone(list), func(j contract.JobView) bool { return bare(j.Name) != bare(name) || running && j.EndedAt != nil })
+	slices.SortFunc(named, func(a, b contract.JobView) int { return cmp.Compare(b.StartedAt, a.StartedAt) })
+	switch {
+	case len(named) == 0 && running:
+		return "", fmt.Sprintf("nothing was stopped: no command that runs is called %q. `lunafold jobs` lists them", name)
+	case len(named) == 0:
+		return "", fmt.Sprintf("no command is called %q: `lunafold jobs` lists them", name)
+	case len(named) > 1 && running:
+		var ids []string
+		for _, j := range named {
+			ids = append(ids, j.JobID)
+		}
+		return "", "nothing was stopped: more than one command has this name. Say which one: " + strings.Join(ids, ", ")
+	}
+	return named[0].JobID, ""
+}
+
+// jobIsHere reports whether a job is in this computer's own folder.
+func (e *Env) jobIsHere(ctx context.Context, id string) bool {
+	st, _, err := e.jobStore()
+	if err != nil {
+		return false
+	}
+	list, err := st.List(ctx)
+	return err == nil && slices.ContainsFunc(list, func(j contract.Job) bool { return j.JobID == id })
+}
+
+// takeCommands is `lunafold jobs on` and `lunafold jobs off`: whether this computer takes commands from the owner's others. It
+// is only here, in config.json, and the hub cannot change it (config.md §1).
+func (e *Env) takeCommands(ctx context.Context, on bool) error {
+	if _, err := e.loadConfig(); err != nil {
+		return err
+	}
+	if err := config.Update(e.paths().ConfigFile, func(c *contract.LaptopConfig) error { c.RunJobs = &on; return nil }); err != nil {
+		return err
+	}
+	if on {
+		e.printf("Your other computers can run commands on this computer.\n")
+		return nil
+	}
+	e.printf("Your other computers cannot run commands on this computer any more.\n")
+	st, _, err := e.jobStore()
+	if err != nil {
+		return err
+	}
+	list, err := st.List(ctx)
+	if err != nil {
+		return fmt.Errorf("what still runs here cannot be read: %w", err)
+	}
+	words := e.jobWords(st)
+	for _, j := range list {
+		if j.State == contract.JobRunning && j.SessionID == nil {
+			e.printf("%q still runs here. To stop it: lunafold stop %s\n", words().Command(j), j.JobID)
+		}
+	}
+	return nil
+}
+
+// there are the tools of this computer. person: for one in a terminal, who waits as long as it takes and reads words of his own.
+func (e *Env) there(ctx context.Context, person bool) *tools.There {
+	c := &caller{e: e}
+	o := tools.ThereOptions{Hub: c, Here: c, StateDir: e.paths().StateDir, Patient: person}
+	if cfg, err := e.loadConfig(); err == nil {
+		o.HubURL = cfg.RouterURL
+	}
+	if e.getenv(control.TestHooksEnv) == "1" {
+		if ms, err := strconv.Atoi(e.getenv(testQuietEnv)); err == nil {
+			o.Settle = time.Duration(ms) * time.Millisecond
+		}
+	}
+	// A Ctrl-C ends the waiting, and what went out by then is told of truly: that takes a moment more.
+	return tools.NewThere(context.WithoutCancel(ctx), o)
+}
+
+// caller is the hub and this computer for the tools. An agent starts them before anybody needs them, so nothing is opened
+// before the first question.
+type caller struct {
+	e *Env
+
+	mu  sync.Mutex
+	api *routerapi.Client
+}
+
+var (
+	_ tools.Hub  = (*caller)(nil)
+	_ tools.Here = (*caller)(nil)
+)
+
+func (c *caller) hub(ctx context.Context) (*routerapi.Client, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.api != nil {
+		return c.api, nil
+	}
+	if _, err := c.config(); err != nil {
+		return nil, err
+	}
+	api, _, err := c.e.api(ctx)
+	if errors.Is(err, errNoToken) {
+		return nil, tools.Trouble("this computer is not in your workspace any more. To add it again: npx lunafold join")
+	} else if err != nil {
+		return nil, tools.Trouble("the key of this computer cannot be read: " + contract.OneLine(err.Error(), contract.JobToolChars/20))
+	}
+	c.api = api
+	return api, nil
+}
+
+func (c *caller) config() (contract.LaptopConfig, error) {
+	cfg, err := c.e.loadConfig()
+	if err != nil {
+		return cfg, tools.Trouble(err.Error())
+	}
+	return cfg, nil
+}
+
+func (c *caller) StartJob(ctx context.Context, deviceID, jobID string, r contract.JobStartRequest) (contract.JobStartResult, error) {
+	api, err := c.hub(ctx)
+	if err != nil {
+		return contract.JobStartResult{}, err
+	}
+	return api.StartJob(ctx, deviceID, jobID, r)
+}
+
+func (c *caller) Jobs(ctx context.Context) ([]contract.JobView, error) {
+	api, err := c.hub(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return api.Jobs(ctx)
+}
+
+func (c *caller) JobOutput(ctx context.Context, deviceID, jobID string, tail int64, wait time.Duration) (contract.JobOutputResponse, error) {
+	api, err := c.hub(ctx)
+	if err != nil {
+		return contract.JobOutputResponse{}, err
+	}
+	return api.JobOutput(ctx, deviceID, jobID, tail, wait)
+}
+
+func (c *caller) StopJob(ctx context.Context, deviceID, jobID string) (contract.JobView, error) {
+	api, err := c.hub(ctx)
+	if err != nil {
+		return contract.JobView{}, err
+	}
+	return api.StopJob(ctx, deviceID, jobID)
+}
+
+func (c *caller) DataMissing(ctx context.Context, spaceID, cwd, on string) (contract.DataMissing, error) {
+	api, err := c.hub(ctx)
+	if err != nil {
+		return contract.DataMissing{}, err
+	}
+	return api.DataMissing(ctx, spaceID, cwd, on)
+}
+
+// Machines are the rows of `lunafold machines`, with what a start needs beside them.
+func (c *caller) Machines(ctx context.Context) ([]tools.Machine, error) {
+	api, err := c.hub(ctx)
+	if err != nil {
+		return nil, err
+	}
+	cfg, err := c.config()
+	if err != nil {
+		return nil, err
+	}
+	var raw json.RawMessage
+	if _, err := api.Do(ctx, routerapi.Request{Method: http.MethodGet, Path: "/v1/status", Retry: true}, &raw); err != nil {
+		return nil, err
+	}
+	var status machinesStatus
+	var more struct {
+		Devices []struct {
+			DeviceID     string                `json:"deviceId"`
+			OS           contract.OS           `json:"os"`
+			LastSeenAt   int64                 `json:"lastSeenAt"`
+			Capabilities []contract.Capability `json:"capabilities"`
+		} `json:"devices"`
+		Machine struct {
+			DeviceID string `json:"deviceId"`
+			Power    struct {
+				Provider contract.HostProvider `json:"provider"`
+			} `json:"power"`
+		} `json:"machine"`
+	}
+	if err := errors.Join(json.Unmarshal(raw, &status), json.Unmarshal(raw, &more)); err != nil {
+		return nil, tools.Trouble("your hub's answer cannot be read.")
+	}
+	var out []tools.Machine
+	for _, r := range machineRows(status, nil, cfg.DeviceID) {
+		m := tools.Machine{ID: r.DeviceID, Name: r.Name, Kind: r.Kind, State: r.State, This: r.ThisComputer, Has: machineHas(r)}
+		for _, d := range more.Devices {
+			if d.DeviceID == r.DeviceID {
+				m.OS, m.Since, m.Starts = d.OS, d.LastSeenAt, slices.Contains(d.Capabilities, contract.CapabilityJobStart)
+			}
+		}
+		m.Rented = r.DeviceID == more.Machine.DeviceID && !slices.Contains([]contract.HostProvider{"", contract.HostHome, contract.HostOther}, more.Machine.Power.Provider)
+		out = append(out, m)
+	}
+	return out, nil
+}
+
+// machineHas is what a machine said that it has (jobs.md §14.1).
+func machineHas(r machineRow) (has []string) {
+	if h := r.Hardware; h != nil {
+		if h.CPUs != nil && *h.CPUs > 0 {
+			has = append(has, plural(*h.CPUs, "core"))
+		}
+		if h.MemoryBytes != nil && memoryText(*h.MemoryBytes) != "" {
+			has = append(has, memoryText(*h.MemoryBytes)+" memory")
+		}
+		if card := cardText(h.GPUs); card != "" {
+			if r.GPU != nil && gpuWords[r.GPU.State] != "" {
+				card += " (" + gpuWords[r.GPU.State] + ")"
+			}
+			has = append(has, card)
+		}
+		if h.Xcode {
+			has = append(has, "Xcode")
+		}
+	}
+	if r.DiskFreeBytes != nil && *r.DiskFreeBytes >= 0 {
+		has = append(has, diskText(*r.DiskFreeBytes)+" free")
+	}
+	return has
+}
+
+// cardName is a graphics card's name that reads as one. The machine says it, so any other is quoted: an agent reads this line.
+var cardName = regexp.MustCompile(`^[A-Za-z0-9 .()+/-]{1,48}$`)
+
+// cardText is the graphics card with the most memory, with its maker, its memory and how many of it are there.
+func cardText(gpus []contract.HardwareGPU) string {
+	if len(gpus) == 0 {
+		return ""
+	}
+	memory := func(g contract.HardwareGPU) int64 {
+		if g.VRAMBytes == nil {
+			return 0
+		}
+		return *g.VRAMBytes
+	}
+	most := slices.MaxFunc(gpus, func(a, b contract.HardwareGPU) int { return cmp.Compare(memory(a), memory(b)) })
+	text := strings.Replace(most.Model, "GeForce ", "", 1)
+	if !cardName.MatchString(text) {
+		text = fmt.Sprintf("%q", contract.HardwareText(text))
+	}
+	if m := memoryText(memory(most)); m != "" && !strings.Contains(text, "GB") {
+		text += " " + m
+	}
+	count := 0
+	for _, g := range gpus {
+		if g.Model == most.Model {
+			count++
+		}
+	}
+	if count > 1 {
+		return fmt.Sprintf("%d × %s", count, text)
+	}
+	return text
+}
+
+func (c *caller) Folder(dir string) (tools.Folder, error) {
+	cfg, err := c.config()
+	if err != nil {
+		return tools.Folder{}, err
+	}
+	if !filepath.IsAbs(dir) {
+		return tools.Folder{}, tools.Trouble("folder has to be an absolute path.")
+	}
+	real, err := filepath.EvalSymlinks(dir)
+	if err != nil {
+		return tools.Folder{}, tools.Trouble("there is no such folder here.")
+	}
+	if st, err := os.Stat(real); err != nil || !st.IsDir() {
+		return tools.Folder{}, tools.Trouble("there is no such folder here.")
+	}
+	var linked []string
+	for _, s := range cfg.Spaces {
+		linked = append(linked, c.short(s.Path))
+		root, err := os.Stat(s.Path)
+		if err != nil {
+			continue
+		}
+		for at := real; ; at = filepath.Dir(at) { // the disk says which folder it is, whatever its letters
+			if st, err := os.Stat(at); err == nil && os.SameFile(st, root) {
+				rel, err := filepath.Rel(at, real)
+				if err != nil {
+					return tools.Folder{}, err
+				}
+				return c.synced(s, real, filepath.ToSlash(rel))
+			}
+			if at == filepath.Dir(at) {
+				break
+			}
+		}
+	}
+	if len(linked) == 0 {
+		return tools.Folder{}, tools.Trouble("no folder of this computer is linked yet. To link one: npx lunafold init")
+	}
+	return tools.Folder{}, tools.Trouble("Only folders in " + strings.Join(linked, " and ") + " can run there.")
+}
+
+func (c *caller) synced(s contract.LocalSpace, dir, cwd string) (tools.Folder, error) {
+	if cwd == "." {
+		cwd = ""
+	}
+	space, err := os.OpenRoot(s.Path)
+	if err != nil {
+		return tools.Folder{}, err
+	}
+	defer space.Close()
+	if cwd, err = envfile.Synced(space, cwd); errors.Is(err, envfile.ErrLeftOut) {
+		return tools.Folder{}, tools.Trouble("This folder does not sync, so %T does not have it. Run it from the project itself.")
+	} else if err != nil {
+		return tools.Folder{}, err
+	}
+	f := c.Place(s.SpaceID, cwd)
+	f.Dir = dir
+	if one, more := projectsIn(space, f); one != "" {
+		here, one := c.folderText(filepath.Join(s.Path, filepath.FromSlash(cwd))), c.folderText(filepath.Join(s.Path, filepath.FromSlash(one)))
+		if more {
+			return tools.Folder{}, tools.Trouble(here + " holds several projects. Name the folder of one, such as " + one + ".")
+		}
+		return tools.Folder{}, tools.Trouble(here + " holds a project and is none itself. Name its folder: " + one)
+	}
+	return f, nil
+}
+
+// projectsIn looks for projects in a folder that is none itself, two levels down at most: the one that git worked in last, and
+// whether there are more. A folder below the linked one that has a file of its own beside them, such as a program beside the
+// repositories it uses, is a project too: "" then, as with none.
+func projectsIn(space *os.Root, f tools.Folder) (newest string, more bool) {
+	if _, err := space.Lstat(path.Join(f.Project, ".git")); err == nil || f.Project != f.Cwd {
+		return "", false
+	}
+	var at time.Time
+	end := time.Now().Add(contract.RunSmallAskMs * time.Millisecond)
+	var look func(dir string, deep int) (own bool)
+	look = func(dir string, deep int) (own bool) {
+		list, _ := fs.ReadDir(space.FS(), path.Join(".", dir))
+		for _, en := range list {
+			name := en.Name()
+			if strings.HasPrefix(name, ".") || name == "node_modules" || time.Now().After(end) {
+				continue
+			}
+			if !en.IsDir() {
+				own = own || en.Type().IsRegular() && !slices.Contains([]string{".md", ".txt"}, path.Ext(name))
+				continue
+			}
+			in := path.Join(dir, name)
+			if st, err := space.Lstat(path.Join(in, ".git")); err != nil {
+				if deep > 1 {
+					look(in, deep-1)
+				}
+			} else if more = newest != ""; !more || st.ModTime().After(at) {
+				newest, at = in, st.ModTime()
+			}
+		}
+		return own
+	}
+	if look(f.Cwd, 2) && f.Cwd != "" {
+		return "", false
+	}
+	return newest, more
+}
+
+// short is a folder as a person writes it.
+func (c *caller) short(dir string) string {
+	if rel, err := filepath.Rel(c.e.Home, dir); err == nil && filepath.IsLocal(rel) {
+		return path.Join("~", filepath.ToSlash(rel))
+	}
+	return dir
+}
+
+// folderName is a path without a blank or a sign that a sentence has.
+var folderName = regexp.MustCompile(`^[\p{L}\p{M}\p{N}._~+@:/\\-]+$`)
+
+// folderText is short in a sentence that an agent reads. Another machine can have made the folder, so any other name is quoted.
+func (c *caller) folderText(dir string) string {
+	if dir = c.short(dir); folderName.MatchString(dir) {
+		return dir
+	}
+	return fmt.Sprintf("%q", contract.OneLine(dir, contract.RunCommandMaxChars))
+}
+
+func (c *caller) Place(spaceID, cwd string) tools.Folder {
+	f := tools.Folder{SpaceID: spaceID, Cwd: cwd, Project: cwd}
+	cfg, _ := c.e.loadConfig()
+	i := slices.IndexFunc(cfg.Spaces, func(s contract.LocalSpace) bool { return s.SpaceID == spaceID })
+	if i >= 0 {
+		if space, err := os.OpenRoot(cfg.Spaces[i].Path); err == nil {
+			defer space.Close()
+			if root, err := envfile.ProjectRoot(space, cwd); err == nil {
+				f.Project = root
+			}
+		}
+	}
+	if f.Name = path.Base(f.Project); f.Project == "" {
+		f.Name = "this folder"
+		if i >= 0 {
+			f.Name = filepath.Base(cfg.Spaces[i].Path)
+		}
+	}
+	return f
+}
+
+func (c *caller) Flush(ctx context.Context, r contract.FlushRequest) (contract.FlushResponse, error) {
+	res, err := c.e.client().FlushFolder(ctx, r)
+	return res, daemonWords(ctx, err)
+}
+
+func (c *caller) Applied(ctx context.Context, spaceID, folder string) (contract.AppliedResponse, error) {
+	at, err := c.e.client().Applied(ctx, spaceID, folder)
+	return at, daemonWords(ctx, err)
+}
+
+// daemonWords says it when the daemon is the one that does not answer.
+func daemonWords(ctx context.Context, err error) error {
+	var ce *contract.Error
+	switch {
+	case err == nil || ctx.Err() != nil || errors.As(err, &ce):
+		return err
+	case errors.Is(err, control.ErrDaemonDown):
+		return tools.Trouble("Lunafold does not run on this computer. To start it: lunafold daemon start")
+	}
+	return tools.Trouble("Lunafold on this computer did not answer. Ask again in a minute.")
+}
+
+func (c *caller) Git(ctx context.Context, dir string) *contract.GitAuthor {
+	ctx, stop := context.WithTimeout(ctx, contract.RunSmallAskMs*time.Millisecond)
+	defer stop()
+	if at, err := exec.LookPath("git"); err != nil {
+		return nil
+	} else if runtime.GOOS == "darwin" && at == "/usr/bin/git" { // without Apple's tools this one opens a window
+		if _, err := c.e.Command(ctx, "/usr/bin/xcode-select", "-p"); err != nil {
+			return nil
+		}
+	}
+	get := func(key string) string {
+		out, err := c.e.Command(ctx, "git", "-C", dir, "config", "--get", key)
+		if err != nil {
+			return ""
+		}
+		return strings.TrimRight(out, "\r\n")
+	}
+	author := contract.GitAuthor{Name: get("user.name"), Email: get("user.email")}
+	if !author.Valid() {
+		return nil
+	}
+	return &author
+}
+
+func (c *caller) Packages(ctx context.Context, f tools.Folder) string {
+	cfg, err := c.config()
+	if err != nil {
+		return ""
+	}
+	i := slices.IndexFunc(cfg.Spaces, func(s contract.LocalSpace) bool { return s.SpaceID == f.SpaceID })
+	if i < 0 {
+		return ""
+	}
+	project, err := os.OpenRoot(filepath.Join(cfg.Spaces[i].Path, filepath.FromSlash(f.Project)))
+	if err != nil {
+		return ""
+	}
+	defer project.Close()
+	ctx, stop := context.WithTimeout(ctx, contract.RunSmallAskMs*time.Millisecond)
+	defer stop()
+	n, err := needs.Look(ctx, project, nil)
+	if err != nil {
+		return ""
+	}
+	var names []string
+	for _, u := range n.Units {
+		if name := string(u.Manager); name != "" && !slices.Contains(names, name) {
+			names = append(names, name)
+		}
+	}
+	return strings.Join(names, ", ")
+}

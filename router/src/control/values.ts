@@ -68,11 +68,11 @@ export interface Has {
   at: number;
   /** The latest `edited` of the copies that it took, or compared its own file with; null: it compared that with none yet. */
   edited: number | null;
-  /** The names in it; null: it stays there as it is, whatever the others have. */
+  /** The names in it; null: it is gone there, or it stays as it is and the hub never heard its names. */
   names: string[] | null;
   /** The names that it had before: the owner took them out there. */
   past: string[];
-  /** When it got its present text there. */
+  /** When its present text was written there; of a merge the newest part of it. */
   own: number;
   /** When it said that its file stays as it is, whatever comes: true of each text that it had by then. Null: it did not. */
   asIs: number | null;
@@ -144,7 +144,7 @@ function shown(on: readonly Has[], latest: string): { on?: ValuesOn[] } {
   return {
     on: on.map((o) => {
       const lacks = missing(o, names);
-      return { deviceId: o.device, at: o.at, ...(o.edited === null ? {} : { edited: o.edited }), ...(lacks.length === 0 ? {} : { lacks }) };
+      return { deviceId: o.device, at: o.at, ...(o.edited === null ? {} : { edited: o.edited }), ...(lacks.length === 0 ? {} : { lacks }), ...(o.asIs === null ? {} : { asIs: true as const }) };
     }),
   };
 }
@@ -225,17 +225,23 @@ export class Values {
     const had = known === null ? [] : (JSON.parse(known.names) as string[]);
     const stays = r.left ?? null;
     const others = known !== null && known.writer !== by && !gone(known.writer, known.at);
+    // A computer works the router's clock out anew at each look, so one edit comes again with a time that is a little off
+    // (§4.4), also from another computer, which took the whole text and passes it on. It is no new one.
+    const again = edited !== null && known?.edited != null && Math.abs(edited - known.edited) <= DEFAULTS.valuesLookIntervalMs && known.names === JSON.stringify(names);
     // What another computer sent stands when its edit is later. A file that is gone here, or stays here, says nothing of the
     // one there.
     const none = names.length === 0 && (stays !== null || edited !== null);
-    const stands = others && (none ? had.length > 0 || known.stays !== null : had.length > 0 && (known.edited ?? known.at) > (edited ?? at));
+    const stands = others && (none ? had.length > 0 || known.stays !== null : had.length > 0 && (again || (known.edited ?? known.at) > (edited ?? at)));
     // Without `edited` the row's own time counts, and one from before the folder went, or from before `since`, when another
     // computer got this id by a recovery, is not about the file that is there now.
-    const same = known?.writer === by && known.names === JSON.stringify(names) && known.stays === stays && edited !== null && known.edited === edited && known.at > Math.max(since, this.leftAt(r.spaceId, r.root) ?? -1);
+    const same = again && known.writer === by && known.stays === stays && known.at > Math.max(since, this.leftAt(r.spaceId, r.root) ?? -1);
     if (r.copies.length === 0 || fresh.length > 0) {
       const on = this.onFile(place);
       const here = names.length + r.copies.length > 0;
-      if (here || stays !== null || on.some((o) => o.device === by)) this.says(place, by, at, { names: here ? names : null, own: edited ?? at, compared: null }, !stands);
+      // The row's `at` is since when its writer has the file, and what another computer changed after that stays there (§10.5),
+      // whichever of the two speaks first. An edit moves it, so from the first one on the writer has a row of its own.
+      const file = !stands && (same || known?.writer !== by);
+      if (here || stays !== null || on.some((o) => o.device === by)) this.says(place, by, at, { names: here ? names : null, own: edited ?? at, compared: null }, file);
       if (!stands && !same) {
         // The one whose names those were still has its file.
         for (const o of on) if (!o.row && o.device !== by) this.keep(place, o);
@@ -262,7 +268,8 @@ export class Values {
   }
 
   /**
-   * What a computer says of its file (values.md §10.5). `names`: null for one that is gone there, or `left` there as it is.
+   * What a computer says of its file (values.md §10.5). `names`: null for one that is gone there, or `left` there as it is: that
+   * one has the names that it had, since a computer says by itself when its file is gone (§4.4).
    * `compared`: the `edited` of the copy that it took, or compared its own file with; null for none. `file`: `value_file` says
    * the same from now on.
    */
@@ -282,7 +289,9 @@ export class Values {
     // That it sends the same text for the others, or its names, takes nothing back.
     const same = compared === null && was !== undefined && was.asIs !== null && own <= was.asIs;
     const asIs = left === true ? at : same ? was.asIs : null;
-    const is: Has = { device, at: was === undefined || (was.edited === null && edited !== null) ? at : was.at, edited, names, past, own, asIs, row: was?.row ?? true };
+    // A merge has an earlier time as a text that is sent (§4.4) than as one that is here: what it brings is as new as its newest part.
+    const text = left === true && was !== undefined && was.names !== null ? { names: was.names, past: was.past, own: was.own } : { names, past, own: Math.max(own, was?.row === true ? was.own : 0) };
+    const is: Has = { device, at: was === undefined || (was.edited === null && edited !== null) ? at : was.at, edited, ...text, asIs, row: was?.row ?? true };
     if (JSON.stringify(is) !== JSON.stringify(was)) this.keep(place, is);
   }
 

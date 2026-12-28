@@ -1,0 +1,16 @@
+{
+  "jobId": "job_01m9zkv8q2m4k6t8b0d2f4h6ja",
+  "spaceId": "spc_01m4ct3ve8hmpcbsmmqz5y9jyz",
+  "cwd": "demo",
+  "startedAt": 1797431100000,
+  "endedAt": 1797431200000,
+  "name": "npm test",
+  "notStarted": "setup",
+  "notes": [
+    "sleeps",
+    "packages"
+  ],
+  "from": {
+    "deviceId": "dev_01m2h6rpe8nq3q1hhw4qwhkr9d"
+  }
+}

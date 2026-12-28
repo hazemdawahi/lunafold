@@ -269,8 +269,8 @@ export function dryRunIo(real: Io): Io {
     lunafold: {
       keychainSetDeviceToken: async () => would("run `lunafold keychain set device-token` (token on stdin)"),
       joinCheck: async () => (would("run `lunafold join-check` (the yes on stdin)"), { result: "ok" }),
-      hooksInstall: async () => would("run `lunafold hooks install`"),
-      hooksUninstall: async () => would("run `lunafold hooks uninstall`"),
+      hooksInstall: async () => (would("run `lunafold hooks install`"), []),
+      hooksUninstall: async () => (would("run `lunafold hooks uninstall`"), []),
       machineStatus: async () => (would("run `lunafold machine status --json`"), dryRunMachine),
       atHome: async () => false,
       agentLogin: async (_bin, host, ifNeeded) => (would(`run \`lunafold agent login claude --on ${host}${ifNeeded ? " --if-needed" : ""}\``), true),

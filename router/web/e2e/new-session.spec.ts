@@ -6,6 +6,8 @@ import { NS, S_DEMO } from "./mock/ids.ts";
 import { agentsWithModels, answeredBeforeItsCode, awayMovesNothing, bar, choose, field, modelsByTheirNames, namesAFile, neverWithoutTheWords, newSessionPictures, newSessionRoom, noLineThroughAnother, openRoom, pickEverything, pickWhereItRuns, room, runOn, roomOnItsColumn, SESSION, start, starts, takenBack, theFirstWordComesLate, theWaitInTheSameRoom, wait, whatAProjectStartsWith, words, workIn } from "./new-session-cases.ts";
 import { expectLayout } from "./shell-cases.ts";
 
+test.use({ ourSessions: true });
+
 // Starting a session (files-api.md §10.3): New session, the wait for a machine, and a folder whose own files can run
 // commands (D-344), in both phone browsers. new-session.laptop.spec.ts has it at laptop and tablet size.
 

@@ -24,6 +24,8 @@ export interface RouterOptions {
   bootstrapSha256: string;
   /** Extra or overriding vars (LUNAFOLD_MACHINE_PROVIDER, LOCAL_PROVIDER_URL, ..., also LUNAFOLD_ORIGIN). */
   vars: Record<string, string>;
+  /** The hub runs no sessions of our own: LUNAFOLD_SESSIONS is not there, as in every hub that setup makes. */
+  sessions?: "off";
   /** The router had storage of its own before this start: it stays bound beside the bucket (config.md §4). */
   hadOwnStorage?: boolean;
   /** Numbers of config.md §9 that this start has other values for, so that a scenario fills a hub with megabytes. */
@@ -195,6 +197,7 @@ export async function startRouter(o: RouterOptions): Promise<RouterInstance> {
     // After the secrets: a change of this file makes wrangler dev start the Worker anew, one of the secrets does not.
     // wrangler dev gives the Worker only the secrets that the config names; Cloudflare gives it all that it has.
     const config = { ...deriveWranglerConfig(origin, o.host, o.vars, routerRoot, assetsDir, o.hadOwnStorage), secrets: { required: Object.keys(secrets) } };
+    if (o.sessions === "off") delete (config as unknown as { vars: Record<string, string> }).vars.LUNAFOLD_SESSIONS;
     writeFileSync(configPath, JSON.stringify({ ...config, ...((o.cloudUrl !== undefined || o.places !== undefined) && { main: entry }) }, null, 2));
   };
   writeSetUp();

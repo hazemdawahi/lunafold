@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -16,9 +17,21 @@ import (
 	"github.com/hazemdawahi/lunafold/app/internal/ownfile"
 )
 
-// HookEvents are the Claude Code hook events Lunafold installs (D-24, agents.md §4.1).
-var HookEvents = []string{"SessionStart", "UserPromptSubmit", "PreToolUse", "PermissionRequest", "Stop",
-	"StopFailure", "Interrupt", "SessionEnd", "Notification", "MessageDisplay"}
+// HookEvents are the Claude Code hook events Lunafold installs (D-24, agents.md §4.1); without sessions of our own
+// (config.md §3) those that only tell a page something are not among them.
+func HookEvents(backgroundOnly bool) []string {
+	all := []string{"SessionStart", "UserPromptSubmit", "PreToolUse", "PermissionRequest", "Stop",
+		"StopFailure", "Interrupt", "SessionEnd", "Notification", "MessageDisplay"}
+	if backgroundOnly {
+		return slices.DeleteFunc(all, forPages)
+	}
+	return all
+}
+
+// forPages reports whether event only tells a page what a terminal asks and shows.
+func forPages(event string) bool {
+	return event == "PermissionRequest" || event == "Notification" || event == "MessageDisplay"
+}
 
 const (
 	backupInfix  = ".lunafold-backup-"
@@ -55,7 +68,9 @@ type HookInstaller struct {
 	clock        contract.Clock
 	// self is the running lunafold binary for the doctor check (default os.Executable).
 	self func() (string, error)
-	mu   sync.Mutex
+	// backgroundOnly: no sessions of our own (config.md §3).
+	backgroundOnly bool
+	mu             sync.Mutex
 }
 
 var _ contract.HookInstaller = (*HookInstaller)(nil)
@@ -95,15 +110,15 @@ func (h *HookInstaller) Install(ctx context.Context, executable string) error {
 	} else if !hooks.isObj() {
 		return contract.Errorf(contract.CodeInvalidState, "%s: \"hooks\" is not an object", h.settingsPath)
 	}
-	keep := map[string]bool{}
-	for _, ev := range HookEvents {
+	keep, events := map[string]bool{}, HookEvents(h.backgroundOnly)
+	for _, ev := range events {
 		keep[ev] = true
 		if v := hooks.get(ev); v != nil && !v.isArr() {
 			return contract.Errorf(contract.CodeInvalidState, "%s: \"hooks.%s\" is not an array", h.settingsPath, ev)
 		}
 	}
 	stripLunafold(hooks, keep)
-	for _, ev := range HookEvents {
+	for _, ev := range events {
 		arr := hooks.get(ev)
 		if arr == nil {
 			arr = jarr()
@@ -344,7 +359,7 @@ func (h *HookInstaller) installedCheck(root *jvalue, fix string) contract.Doctor
 	}
 	hooks := root.get("hooks")
 	var missing, elsewhere, old []string
-	for _, ev := range HookEvents {
+	for _, ev := range HookEvents(h.backgroundOnly) {
 		found, here, current := false, false, false
 		if arr := hooks.get(ev); arr.isArr() {
 			for _, g := range arr.arr {

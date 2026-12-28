@@ -2,19 +2,24 @@ import { generateKeyPairSync } from "node:crypto";
 import { test as base, expect, type APIRequestContext, type BrowserContext, type Locator, type Page } from "@playwright/test";
 import type { Ending } from "./mock/agents.ts";
 import type { BigFilesSaid } from "./mock/bigFiles.ts";
+import type { DashboardScene } from "./mock/dashboard.ts";
 import type { Scene } from "./mock/home.ts";
+import type { JobsSaid } from "./mock/jobs.ts";
 import { TEST_CREDENTIAL_ID, TEST_USER_HANDLE } from "./mock/ids.ts";
 import type { Moment } from "./mock/picture.ts";
 import type { PushState } from "./mock/push.ts";
 import type { GivenValues, valuesSaid } from "./mock/values.ts";
-import type { MachinePower } from "../src/contract.ts";
+import type { JobView, MachinePower } from "../src/contract.ts";
 
 // Shared fixtures: a mock-router client, a signed-in page and a WebAuthn authenticator.
 // Chromium gets a real virtual authenticator (CDP WebAuthn domain); WebKit has none that Playwright can drive, so it gets a
 // scripted navigator.credentials that answers with the challenge and origin the mock router checks.
 
 export interface MockClient {
-  reset(opts?: { fresh?: boolean }): Promise<void>;
+  /** What the test says of itself (the option below): whether this is the page with sessions of our own. */
+  readonly ourSessions: boolean;
+  /** `ourSessions`: whether the hub runs sessions of its own; without it, what the test says of itself (the option below). */
+  reset(opts?: { fresh?: boolean; ourSessions?: boolean }): Promise<void>;
   /** Signs in without a ceremony and puts the cookie into the browser context. */
   signIn(context: BrowserContext, opts?: { stepUp?: boolean }): Promise<void>;
   log(): Promise<Array<{ method: string; path: string; query: string; csrf: string | null; body: unknown }>>;
@@ -45,6 +50,8 @@ export interface MockClient {
   power(patch: Partial<MachinePower> | null): Promise<void>;
   /** Where the big files are and what comes, from now on (mock/bigFiles.ts); `{older: true}` for a hub that knows none. */
   bigFiles(said: BigFilesSaid): Promise<void>;
+  /** The commands that run on the machines from now on, what they printed, and which machines are there (mock/jobs.ts). */
+  jobs(said: JobsSaid): Promise<JobView[]>;
   /** Changes what the router knows about notifications (mock/push.ts), and says what it knows now. */
   push(patch?: Partial<PushState>): Promise<PushState>;
   /** Adds the demo session and its document (mock/demo.ts, ids `S_DEMO` and `DEMO_DOC`). */
@@ -70,13 +77,18 @@ export interface MockClient {
    * the minute in which setup ends: one computer that has not said hello, no server, no session.
    */
   home(scene?: Scene): Promise<void>;
+  /** A whole workspace without a session, for the first screen without sessions (mock/dashboard.ts): "well" has nothing wrong. */
+  dashboard(scene?: DashboardScene): Promise<void>;
   /** Somebody has used the open setup code. */
   useCode(): Promise<void>;
   /** What another hub would say in its status, and null for a field that it does not have. */
   status(patch: Record<string, unknown>): Promise<void>;
   /** The owner asks something in a terminal on his computer, now or `at` that time: the session's id. */
   terminal(sessionId?: string, at?: number): Promise<string>;
-  /** The sample workspace of the public pictures (mock/picture.ts, ids `PICTURE`): three machines, each at work with an agent of its own. */
+  /**
+   * The sample workspace of the public pictures (mock/picture.ts, ids `PICTURE`): three machines, each at work with an agent of its
+   * own. Without sessions of our own it has the same machines and projects.
+   */
   picture(moment?: Moment): Promise<void>;
   /** A second agent is signed in on the machines that are there, and can start sessions; `false` takes it away. */
   agents(second?: boolean): Promise<void>;
@@ -114,7 +126,7 @@ export interface MockClient {
   stream(sessionId: string, text: string, everyMs?: number): Promise<void>;
 }
 
-function mockClient(request: APIRequestContext, baseURL: string): MockClient {
+function mockClient(request: APIRequestContext, baseURL: string, ourSessions: boolean): MockClient {
   const post = async (path: string, data: unknown = {}) => {
     const res = await request.post(`${baseURL}/__mock/${path}`, { data });
     expect(res.ok(), `mock ${path}`).toBeTruthy();
@@ -122,7 +134,8 @@ function mockClient(request: APIRequestContext, baseURL: string): MockClient {
   };
   const get = async (path: string) => (await request.get(`${baseURL}/__mock/${path}`)).json() as Promise<unknown>;
   return {
-    reset: async (opts = {}) => void (await post("reset", opts)),
+    ourSessions,
+    reset: async (opts = {}) => void (await post("reset", { ourSessions, ...opts })),
     signIn: async (context, opts = {}) => {
       const c = (await post("login", opts)) as { name: string; value: string };
       await context.addCookies([{ name: c.name, value: c.value, url: baseURL, httpOnly: true, sameSite: "Strict" }]);
@@ -146,6 +159,7 @@ function mockClient(request: APIRequestContext, baseURL: string): MockClient {
     storage: async (storage, settings = {}) => void (await post("storage", { storage, settings })),
     power: async (power) => void (await post("power", { power })),
     bigFiles: async (said) => void (await post("big-files", said)),
+    jobs: (said) => post("jobs", said) as Promise<JobView[]>,
     push: (patch = {}) => post("push", patch) as Promise<PushState>,
     demo: async () => void (await post("demo")),
     forgetSession: async (sessionId) => void (await post("forget-session", { sessionId })),
@@ -157,10 +171,11 @@ function mockClient(request: APIRequestContext, baseURL: string): MockClient {
     values: async (given) => void (await post("values", given)),
     valuesSaid: () => get("values") as ReturnType<MockClient["valuesSaid"]>,
     home: async (scene = "busy") => void (await post("home", { scene })),
+    dashboard: async (scene = "well") => void (await post("dashboard", { scene })),
     useCode: async () => void (await post("use-code")),
     status: async (patch) => void (await post("status", patch)),
     terminal: async (sessionId, at) => ((await post("terminal", { sessionId, at })) as { sessionId: string }).sessionId,
-    picture: async (moment = "work") => void (await post("picture", { moment })),
+    picture: async (moment = "work") => void (await post("picture", { moment, ourSessions })),
     agents: async (second = true) => void (await post("agents", { second })),
     addedAgents: async (kinds) => void (await post("added-agents", { kinds })),
     agentOn: async (device, kind, patch) => void (await post("agent-on", { device, kind, patch })),
@@ -291,7 +306,18 @@ export async function scriptedAuthenticator(page: Page, withCredential = true, p
   return { calls: () => page.evaluate(() => (window as unknown as { __webauthnCalls: { create: number; get: number } }).__webauthnCalls) };
 }
 
-export const test = base.extend<{ mock: MockClient; withCredential: boolean; prf: boolean; authenticator: Authenticator; signedIn: boolean }>({
+/** Runs in the page before its scripts, once for each browser: what a visit before this one kept (state/app.ts OUR_SESSIONS_KEY). */
+function rememberSessions(): void {
+  try {
+    if (localStorage.getItem("e2e.sessions") !== null) return;
+    localStorage.setItem("e2e.sessions", "said");
+    localStorage.setItem("lunafold.sessions", "on");
+  } catch {
+    // A page without storage (about:blank).
+  }
+}
+
+export const test = base.extend<{ mock: MockClient; ourSessions: boolean; withCredential: boolean; prf: boolean; authenticator: Authenticator; signedIn: boolean }>({
   // WebKit sometimes cancels the first load of a page, the one that leaves about:blank (leaveApp below), and nothing is ever
   // asked for. That load is begun once more. One that anything answered is the test's own matter.
   page: async ({ page, browserName }, use) => {
@@ -311,10 +337,14 @@ export const test = base.extend<{ mock: MockClient; withCredential: boolean; prf
     }
     await use(page);
   },
+  // The page with sessions of our own (`agentSessions` of the hub's status) is the other side of the page. A file or a group of
+  // tests that is about them says `test.use({ ourSessions: true })`: the hub has them, and the browser knows it from last time.
+  ourSessions: [false, { option: true }],
   mock: [
-    async ({ request, baseURL }, use) => {
-      const m = mockClient(request, baseURL!);
+    async ({ request, baseURL, context, ourSessions }, use) => {
+      const m = mockClient(request, baseURL!, ourSessions);
       await m.reset();
+      if (ourSessions) await context.addInitScript(rememberSessions);
       await use(m);
     },
     { auto: true },
@@ -333,6 +363,29 @@ export const test = base.extend<{ mock: MockClient; withCredential: boolean; prf
 
 export { expect };
 
+/** The first screen of the side that the test is on, once it has its rows: Home, or the page without sessions of our own. */
+export const firstScreen = (page: Page, mock: MockClient): Locator =>
+  page.locator(mock.ourSessions ? '[data-slot="home-recent"]' : '[data-slot="workspace-screen"] [data-slot="project-row"]').first();
+
+/**
+ * From the first screen to Projects or Machines with a tap: the tabs or the sidebar have it, and without sessions of our own
+ * a heading, once the lists are there. They take the place of the shapes of a first visit, and a tap in that moment is lost.
+ */
+export const toPlace = (page: Page, mock: MockClient, name: "Projects" | "Machines"): Locator => {
+  const lists = page.locator('[data-slot="workspace-screen"]').filter({ hasNot: page.locator('[aria-busy="true"]') });
+  const place = mock.ourSessions ? page.getByRole("navigation", { name: "Main", exact: true }) : lists.getByRole("region", { name, exact: true });
+  return place.getByRole("link", { name, exact: true });
+};
+
+/** Cases that hold on both sides of the page, each once without and once with sessions of our own. */
+export function onBothSides(cases: () => void): void {
+  cases();
+  test.describe("with sessions of our own", () => {
+    test.use({ ourSessions: true });
+    cases();
+  });
+}
+
 /** The hub's own name for a machine. */
 export async function idOf(page: Page, name: string): Promise<string> {
   const { devices } = (await (await page.request.get("/v1/status")).json()) as { devices: Array<{ deviceId: string; name: string }> };
@@ -343,7 +396,8 @@ export async function idOf(page: Page, name: string): Promise<string> {
 export async function openSignedIn(page: Page, mock: MockClient, path = "/", opts: { stepUp?: boolean } = {}): Promise<void> {
   await mock.signIn(page.context(), opts);
   await page.goto(path);
-  // Full-screen routes (a session, the editor) have a top bar and no tab bar; the sign-in screen has neither.
+  // The page with sessions of our own has its tabs or its side list, and every other screen a top bar; the sign-in screen has
+  // neither.
   await expect(page.getByRole("navigation", { name: "Main" }).or(page.locator('[data-slot="screen-header"]')).first()).toBeVisible();
   await expect(signInButton(page)).toHaveCount(0);
 }

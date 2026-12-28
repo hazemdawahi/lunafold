@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io/fs"
 	"log/slog"
+	"maps"
 	"os"
 	"path"
 	"path/filepath"
@@ -16,6 +17,7 @@ import (
 
 	"github.com/hazemdawahi/lunafold/app/internal/contract"
 	"github.com/hazemdawahi/lunafold/app/internal/envfile"
+	lfsync "github.com/hazemdawahi/lunafold/app/internal/sync"
 )
 
 // Watch makes a computer send by itself (values.md §4.5). It looks at sizes and times on the disk every
@@ -204,7 +206,7 @@ func (w *Watch) send(ctx context.Context, projects []contract.Project) error {
 	// A repository that was just cloned is a project before the router lists it, and its folder is looked at already.
 	near := around(projects, spaces)
 	for dir, space := range near {
-		_, repos := entries(dir)
+		_, repos, _ := entries(dir)
 		for name := range repos {
 			root, err := filepath.Rel(space.Path, filepath.Join(dir, name))
 			if p := (contract.Project{SpaceID: space.SpaceID, Root: norm.NFC.String(filepath.ToSlash(root)), Kind: contract.ProjectRepository, State: contract.ProjectPresent}); err == nil &&
@@ -277,6 +279,129 @@ func around(projects []contract.Project, spaces []contract.LocalSpace) map[strin
 	return dirs
 }
 
+// LearnHere takes the values of the environment files that lie right in folder, a path in the space, and of what learnIn finds
+// there into the list that stays out of chats, as they are now, also those that go to no server: an agent has just read one,
+// which can be younger than the last look at its project, or was at work there. LearnAround looks at folder again from then on:
+// a command goes up before its result, and can make a file. A folder that is gone or lies behind a link out of the space has
+// none.
+func (c *Computer) LearnHere(ctx context.Context, space contract.LocalSpace, folder string) error {
+	root, err := os.OpenRoot(space.Path)
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	name := filepath.Clean(filepath.FromSlash(folder)) // "." for ""
+	if st, err := root.Stat(name); err != nil || !st.IsDir() {
+		return nil
+	}
+	dir := filepath.Join(space.Path, name)
+	own := c.readHere()
+	own.mu.Lock()
+	own.work[dir] = space
+	own.mu.Unlock()
+	err = c.learnIn(ctx, space, dir, true)
+	c.tell()
+	return err
+}
+
+// LearnAround takes what is new around the projects that this process knows into the list that stays out of chats, without
+// the router: an agent can read a file of any project (values.md §6.7). It is called before each text that goes up, so it only
+// looks at sizes and times where nothing changed.
+func (c *Computer) LearnAround(ctx context.Context, spaces []contract.LocalSpace) error {
+	own := c.readHere()
+	own.mu.Lock()
+	var projects []contract.Project
+	for p := range own.projects {
+		projects = append(projects, contract.Project{SpaceID: p.SpaceID, Root: p.Root, State: contract.ProjectPresent})
+	}
+	files, work := slices.Collect(maps.Keys(own.files)), maps.Clone(own.work)
+	own.mu.Unlock()
+	for _, file := range files {
+		c.readAgain(file)
+	}
+	dirs := around(projects, spaces)
+	for dir, space := range work {
+		if slices.ContainsFunc(spaces, func(s contract.LocalSpace) bool { return s.SpaceID == space.SpaceID && s.Path == space.Path }) {
+			dirs[dir] = space
+		}
+	}
+	var errs []error
+	for dir, space := range dirs {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		// A folder at work costs one look at its time from then on.
+		errs = append(errs, c.learnIn(ctx, space, dir, dir == filepath.Clean(space.Path)))
+	}
+	c.tell()
+	return errors.Join(errs...)
+}
+
+// learnIn reads what is new right in dir, a folder of the space: the environment files, the projects that this process did
+// not read yet, and with plain the same in the plain folders there.
+func (c *Computer) learnIn(ctx context.Context, space contract.LocalSpace, dir string, plain bool) error {
+	l := c.list(dir)
+	for _, name := range l.env {
+		c.readAgain(filepath.Join(dir, name))
+	}
+	own := c.readHere()
+	var errs []error
+	for name := range l.repos {
+		root, err := filepath.Rel(space.Path, filepath.Join(dir, name))
+		if err != nil {
+			continue
+		}
+		p := contract.ValuesProject{SpaceID: space.SpaceID, Root: norm.NFC.String(filepath.ToSlash(root))}
+		own.mu.Lock()
+		known := own.projects[p]
+		own.mu.Unlock()
+		if known {
+			continue
+		}
+		if err := c.Learn(ctx, space, p.Root); err != nil && !errors.Is(err, envfile.ErrLeftOut) {
+			errs = append(errs, err)
+		}
+		errs = append(errs, c.learnIn(ctx, space, filepath.Join(dir, name), false)) // projects in it, and one that is left out
+	}
+	if plain {
+		for _, name := range l.plain {
+			errs = append(errs, c.learnIn(ctx, space, filepath.Join(dir, name), false))
+		}
+	}
+	return errors.Join(errs...)
+}
+
+// listing is what stood in a folder at a time.
+type listing struct {
+	at    stamp
+	env   []string
+	repos map[string]bool
+	plain []string
+}
+
+// list lists a folder, again only once its own time changed.
+func (c *Computer) list(dir string) listing {
+	var at stamp
+	if st, err := os.Stat(dir); err == nil {
+		at = stampIn(st)
+	}
+	own := c.readHere()
+	own.mu.Lock()
+	l := own.folders[dir]
+	own.mu.Unlock()
+	if at == l.at {
+		return l
+	}
+	l.at = at
+	l.env, l.repos, l.plain = entries(dir)
+	if !at.young() { // else something newer can have the same time
+		own.mu.Lock()
+		own.folders[dir] = l
+		own.mu.Unlock()
+	}
+	return l
+}
+
 // follow says what the next looks at the disk are about, after one at everything that began at start.
 func (w *Watch) follow(start time.Time, spaces []contract.LocalSpace, near map[string]contract.LocalSpace, reports []Report) {
 	files, roots, folders := map[string]*watched{}, map[string]*watched{}, map[string]*folder{}
@@ -317,7 +442,7 @@ func (w *Watch) follow(start time.Time, spaces []contract.LocalSpace, near map[s
 	for dir, d := range folders {
 		d.at = stampOf(dir)
 		d.young = d.at.young()
-		env, repos := entries(dir)
+		env, repos, _ := entries(dir)
 		d.repos = repos
 		for _, name := range env {
 			p := filepath.Join(dir, name)
@@ -342,7 +467,7 @@ func (w *Watch) changed() (reason bool) {
 		} else {
 			continue
 		}
-		env, repos := entries(dir)
+		env, repos, _ := entries(dir)
 		for _, name := range env {
 			if p := filepath.Join(dir, name); w.files[p] == nil {
 				w.files[p] = &watched{}
@@ -469,8 +594,12 @@ type folder struct {
 	repos  map[string]bool
 }
 
-// entries are the names of the environment files in a folder, and of the folders there that are repositories.
-func entries(dir string) (env []string, repos map[string]bool) {
+// builtIn are the folders that never sync, such as node_modules.
+var builtIn = lfsync.NewFolderRules()
+
+// entries are the names of the environment files in a folder, of the folders there that are repositories, and of its plain
+// ones that can sync.
+func entries(dir string) (env []string, repos map[string]bool, plain []string) {
 	repos = map[string]bool{}
 	list, _ := os.ReadDir(dir)
 	for _, e := range list {
@@ -480,7 +609,9 @@ func entries(dir string) (env []string, repos map[string]bool) {
 			}
 		} else if _, err := os.Lstat(filepath.Join(dir, e.Name(), ".git")); err == nil {
 			repos[e.Name()] = true
+		} else if e.Name() != ".git" && !builtIn.LeavesOut(e.Name()) {
+			plain = append(plain, e.Name())
 		}
 	}
-	return env, repos
+	return env, repos, plain
 }

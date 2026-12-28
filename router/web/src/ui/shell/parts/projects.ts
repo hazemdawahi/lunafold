@@ -1,3 +1,2 @@
-// One download: Projects and a project's page. Its files are the part "files".
-export { ProjectScreen } from "../../projects/ProjectScreen.tsx";
-export { ProjectsScreen } from "../../projects/ProjectsScreen.tsx";
+// One download: Projects on the page without sessions of our own. A project's own page is its folder, the part "files".
+export { AllProjects, NoProject } from "../../projects/AllProjects.tsx";

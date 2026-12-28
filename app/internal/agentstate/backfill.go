@@ -254,7 +254,9 @@ func (s *Sync) sendOlder(ctx context.Context, sid, scope string) error {
 	}) {
 		scope = scopeFull // it has no lazy set, so nothing is left for a second step
 	}
+	cwd := ""
 	if err := s.locked(ctx, sid, func(int64) error {
+		cwd = s.session(sid).Cwd
 		files = slices.DeleteFunc(files, func(f contract.StateFile) bool {
 			if f.LogicalPath == transcriptLP(sid) {
 				return false
@@ -266,14 +268,17 @@ func (s *Sync) sendOlder(ctx context.Context, sid, scope string) error {
 	}); err != nil {
 		return err
 	}
+	if s.typed() && s.deps.KeepOut != nil {
+		s.deps.KeepOut(ctx, "")
+	}
 	if i := slices.IndexFunc(files, func(f contract.StateFile) bool { return f.LogicalPath == transcriptLP(sid) }); i >= 0 {
-		if err := s.sendTranscript(ctx, sid, files[i]); err != nil {
+		if err := s.sendTranscript(ctx, sid, cwd, files[i]); err != nil {
 			return err
 		}
 		files = slices.Delete(files, i, i+1)
 	}
 	for len(files) > 0 {
-		batch, n, err := s.makeFiles(ctx, files)
+		batch, n, err := s.makeFiles(ctx, cwd, files)
 		if err != nil {
 			return err
 		}
@@ -303,8 +308,9 @@ func (s *Sync) locked(ctx context.Context, sid string, fn func(epoch int64) erro
 	return fn(epoch)
 }
 
-// sendTranscript brings the mirror of an older session up to its transcript, stores its chunks and commits them.
-func (s *Sync) sendTranscript(ctx context.Context, sid string, f contract.StateFile) error {
+// sendTranscript brings the mirror of an older session, which ran in cwd, up to its transcript, stores its chunks and commits
+// them.
+func (s *Sync) sendTranscript(ctx context.Context, sid, cwd string, f contract.StateFile) error {
 	info, err := s.devLstat(f.DevicePath)
 	if err != nil {
 		return err
@@ -325,6 +331,7 @@ func (s *Sync) sendTranscript(ctx context.Context, sid string, f contract.StateF
 			return err
 		}
 		lines, _ := takeable(data)
+		s.keepOutIn(ctx, cwd, lines, true)
 		cut := false
 		logical, err := s.filter(ctx, f.LogicalPath, lines, &cut)
 		if err != nil {
@@ -364,8 +371,9 @@ func (s *Sync) sendTranscript(ctx context.Context, sid string, f contract.StateF
 	})
 }
 
-// makeFiles reads the next files up to sessionStepBytes, at least one, in their stored form. n is how many it looked at.
-func (s *Sync) makeFiles(ctx context.Context, files []contract.StateFile) (batch map[string]made, n int, err error) {
+// makeFiles reads the next files up to sessionStepBytes, at least one, in their stored form. n is how many it looked at, cwd
+// the folder of their session.
+func (s *Sync) makeFiles(ctx context.Context, cwd string, files []contract.StateFile) (batch map[string]made, n int, err error) {
 	batch = map[string]made{}
 	var bytes int64
 	for n < len(files) && (n == 0 || bytes < contract.SessionStepBytes && len(batch) < contract.CommitMaxChanges) {
@@ -379,7 +387,7 @@ func (s *Sync) makeFiles(ctx context.Context, files []contract.StateFile) (batch
 			continue // filePut looks at what is no file, and a file that is gone is none of the session
 		}
 		m := made{size: info.Size(), mtime: info.ModTime().UnixNano()}
-		if m.content, err = s.contentOf(ctx, f, info, true); err != nil {
+		if m.content, err = s.contentOf(ctx, f, info, cwd, true); err != nil {
 			if ctx.Err() != nil {
 				return nil, 0, ctxError(ctx)
 			}

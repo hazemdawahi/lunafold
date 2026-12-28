@@ -1,5 +1,5 @@
 import { devices } from "@playwright/test";
-import { openSignedIn, scriptedAuthenticator, test } from "./fixtures.ts";
+import { onBothSides, openSignedIn, scriptedAuthenticator, test } from "./fixtures.ts";
 import { addAComputer, byItself, byKeyboard, pictures, strangeNames, twoComputers, twoPages, waitsOnHome, wrongNumbers } from "./join-computer-cases.ts";
 import { shot, SHOTS_DIR } from "./kit-cases.ts";
 
@@ -7,8 +7,10 @@ import { shot, SHOTS_DIR } from "./kit-cases.ts";
 
 test.use({ viewport: { width: 390, height: 844 } });
 
-test("phone: the card comes by itself, and the number lets the computer in", async ({ page, mock, authenticator }) => {
-  await byItself(page, mock, authenticator);
+onBothSides(() => {
+  test("phone: the card comes by itself, and the number lets the computer in", async ({ page, mock, authenticator }) => {
+    await byItself(page, mock, authenticator);
+  });
 });
 
 test("phone: a wrong number asks for the new one, three times at most", async ({ page, mock }) => {

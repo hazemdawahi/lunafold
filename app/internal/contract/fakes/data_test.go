@@ -105,6 +105,45 @@ func TestDataHubTable(t *testing.T) {
 	}
 }
 
+// data-moves.md §4.1: no path of a space gets a number that a forgotten record had.
+func TestDataHubForgets(t *testing.T) {
+	h, size, files := NewDataHub(nil), int64(10), int64(1)
+	say := func(space, path string, op contract.DataOp, base, entry int64) string {
+		c := contract.DataChange{SpaceID: space, Path: path, Kind: contract.DataFileSet, Op: op, Base: base}
+		if op == contract.DataPut {
+			c.ManifestID, c.Size, c.Files = "m", &size, &files
+		}
+		if entry > 0 {
+			c.Entry = &contract.DataEntryRef{Version: entry}
+		}
+		set, err := h.Say("mac", contract.DeviceLaptop, c)
+		return fmt.Sprint(set.Version, " ", contract.CodeOf(err))
+	}
+	for _, c := range []struct {
+		space, path string
+		op          contract.DataOp
+		base, entry int64
+		want        string
+	}{
+		{"spc_1", "a", contract.DataPut, 0, 0, "1 "},
+		{"spc_1", "a", contract.DataDelete, 1, 0, "2 "},
+		{"", "a", "", 0, 0, ""}, // it is forgotten
+		{"spc_1", "a", contract.DataPut, 0, 0, "3 "},
+		{"spc_1", "b", contract.DataPut, 0, 0, "3 "},
+		{"spc_2", "b", contract.DataPut, 0, 0, "1 "},
+		{"spc_1", "small", contract.DataPut, 2, 0, "0 invalid_state"}, // what it became counts, whatever version a device still has
+		{"spc_1", "small", contract.DataPut, 2, 4, "0 invalid_state"},
+		{"spc_1", "small", contract.DataPut, 2, 7, "3 "},
+	} {
+		if c.space == "" {
+			h.Forget("spc_1", c.path)
+			h.Index("spc_1", "small", 7)
+		} else if got := say(c.space, c.path, c.op, c.base, c.entry); got != c.want {
+			t.Errorf("%s %s of %s on %d, entry %d: %q, want %q", c.op, c.path, c.space, c.base, c.entry, got, c.want)
+		}
+	}
+}
+
 // data.md §4.1: goneIn is the last version that a laptop or the origin made.
 func TestDataHubGoneIn(t *testing.T) {
 	h, size, files := NewDataHub(nil), int64(10), int64(2000)

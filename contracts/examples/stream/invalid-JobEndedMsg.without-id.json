@@ -1,0 +1,9 @@
+{
+  "v": 1,
+  "type": "job.ended",
+  "ts": 1797431405000,
+  "jobId": "job_01m9z998r0ffa39t9h8rma8j9r",
+  "from": 0,
+  "size": 2,
+  "text": "ok"
+}

@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { Download, Eye, EyeOff, FolderPlus, FolderUp, Lock as LockIcon, Upload } from "lucide-react";
+import { useEffect, useMemo, useRef, useState, type ComponentType, type ReactNode } from "react";
+import { Download, Eye, EyeOff, FolderPlus, FolderUp, Lock as LockIcon, Pencil, Upload } from "lucide-react";
 import { downloadZip } from "../../files/download.ts";
 import { commitOne } from "../../files/fileOps.ts";
 import { bigIn, lineOf, withBigFiles } from "../../files/bigRows.ts";
@@ -9,7 +9,9 @@ import { baseName, crumbs, joinPath, nameProblem, parentOf } from "../../files/p
 import { ruleText } from "../../files/ruleText.ts";
 import { formatStored } from "../../lib/format.ts";
 import { useBigFiles } from "../../state/bigFiles.ts";
-import { projectAt, projectName, useProjects } from "../../state/projects.ts";
+import { useMachines } from "../../state/machines.ts";
+import { placeOf } from "../../state/places.ts";
+import { projectAt, projectName, useProjects, type ProjectView } from "../../state/projects.ts";
 import { parseDocParam } from "../../state/docLinks.ts";
 import { usePlacedWarnings } from "../../state/warnings.ts";
 import { EMPTY } from "../../state/words.ts";
@@ -18,11 +20,14 @@ import { useSlide } from "../home/motion.tsx";
 import { useNow, useSlow, useSpaces } from "../hooks.ts";
 import { ActionButton, Button, buttonClass, Field, Input, Modal, ModalActions, reportError, useModalClose } from "../kit.tsx";
 import { QUIET, ROWS } from "../projects/look.ts";
-import { ProjectTabs } from "../projects/ProjectTabs.tsx";
+import { useProjectsLoaded } from "../projects/known.ts";
+import { projectNotes } from "../projects/notes.ts";
+import { canRename, RenameSheet } from "../projects/Rename.tsx";
 import { Arriving, SkeletonFiles } from "../projects/skeletons.tsx";
 import { href, useRoute } from "../router.ts";
 import { moveWithArrows } from "../shared/arrows.ts";
 import { EmptyState } from "../shared/EmptyState.tsx";
+import { LoneFiles } from "../shared/LoneFiles.tsx";
 import { Menu } from "../shared/Menu.tsx";
 import { MenuRow, MenuRule } from "../shared/MenuRow.tsx";
 import { Notices } from "../shared/Notices.tsx";
@@ -41,7 +46,8 @@ import { useFileDrop } from "./useFileDrop.ts";
 import { useFolder } from "./useFolder.ts";
 import { cn } from "@/lib/utils";
 
-// The files of a project, folder by folder (files-api.md §7): the other side of the project's page. What belongs to a
+// The files of a project, folder by folder (files-api.md §7). Without sessions of our own its top folder is the project's
+// page; with them it is the other side of that page, one tab away (ProjectTabs). What belongs to a
 // folder is in it and not on a screen of its own: what is on its way into it, what an app has in use, what was deleted
 // here. A file that two machines changed at once is one row with a word that says so.
 
@@ -89,18 +95,23 @@ const BIG_WAIT_MS = 600;
 /** So many of a folder's big files show at once, and so many more with each "Show more". */
 const BIG_ROWS = 200;
 
+/** What the page with sessions of our own has at the top of a project's folder: the way to its sessions (OurFiles.tsx). */
+export type FolderTabs = ComponentType<{ p: ProjectView | null; active: "files"; className?: string }>;
+
 /** `show` is a list of the folder that opens with it, by its address: the files in use, or what was deleted here. */
-export function FilesScreen({ ns, dir, show = null }: { ns: string; dir: string; show?: "locks" | "deleted" | null }) {
+export function FilesScreen({ ns, dir, show = null, Tabs }: { ns: string; dir: string; show?: "locks" | "deleted" | null; Tabs?: FolderTabs }) {
   const spaces = useSpaces();
   const space = spaces.find((s) => s.spaceId === ns);
   const projects = useProjects();
   const phone = useLayout() === "phone";
+  const machines = useMachines();
   const now = useNow();
   const route = useRoute();
   const me = useMe();
   const folder = useFolder(ns, dir);
   const [all, setAll] = useState(false);
   const [newFolder, setNewFolder] = useState(false);
+  const [renaming, setRenaming] = useState(false);
   const fileInput = useRef<HTMLInputElement>(null);
   const folderInput = useRef<HTMLInputElement>(null);
 
@@ -111,6 +122,9 @@ export function FilesScreen({ ns, dir, show = null }: { ns: string; dir: string;
   const project = projectAt(ns, dir, projects);
   // Until the hub has said which folders are projects, one right in the linked folder is taken for one: most are.
   const atTop = project ? project.root === dir : !dir.includes("/");
+  /** The project whose page this folder is. */
+  const top = !Tabs && atTop && project?.root ? project : null;
+  const projectsLoaded = useProjectsLoaded();
   const outer = atTop && dir !== "" ? projectAt(ns, parentOf(dir), projects) : null;
   const up = dir === "" || (atTop && (outer === null || outer.root === "")) ? "#/projects" : href(["files", ns], { path: parentOf(dir) || undefined });
   const own = atTop && project ? <RemoteText text={projectName(project)} /> : dir ? <RemoteText text={baseName(dir)} /> : <FolderName space={space} />;
@@ -134,7 +148,9 @@ export function FilesScreen({ ns, dir, show = null }: { ns: string; dir: string;
   const rows = listed?.rows ?? null;
   const more = listed?.more ? () => setBigMax((n) => n + BIG_ROWS) : page?.nextCursor ? folder.more : null;
   const onFolder = locks.find((l) => l.path === dir) ?? null;
-  const warnings = usePlacedWarnings(now).filter((w) => w.place.at === "folder" && w.place.ns === ns && (w.place.path === dir || parentOf(w.place.path) === dir));
+  const placed = usePlacedWarnings(now);
+  const notes = projectNotes(top, projects, machines, placed, now);
+  const warnings = [...notes.said, ...placed.filter((w) => w.place.at === "folder" && w.place.ns === ns && (w.place.path === dir || parentOf(w.place.path) === dir))];
 
   // Something went from the folder while it shows: the list of what was deleted here has one more.
   const [went, setWent] = useState(0);
@@ -176,6 +192,11 @@ export function FilesScreen({ ns, dir, show = null }: { ns: string; dir: string;
         </MenuRow>
       )}
       <MenuRule />
+      {top && canRename(top) ? (
+        <MenuRow icon={Pencil} opens onClick={() => setRenaming(true)}>
+          Rename
+        </MenuRow>
+      ) : null}
       <MenuRow icon={LockIcon} onClick={() => setInUse(true)}>
         Files in use
       </MenuRow>
@@ -194,25 +215,30 @@ export function FilesScreen({ ns, dir, show = null }: { ns: string; dir: string;
       Upload
     </Button>
   );
-  // The path starts at the project: its own top is where its files begin, and the title says that already.
-  const below = project ? crumbs(dir).filter((c) => c.path.length > project.root.length) : crumbs(dir);
+  // With tabs the path starts at the project: its own top is where its files begin, and the title says that already.
+  // Without them it starts at the linked folder and is there at the top too: it says where in that folder the project is.
+  const start = Tabs && project && project.root !== "" ? project : null;
+  const below = start ? crumbs(dir).filter((c) => c.path.length > start.root.length) : crumbs(dir);
   const path = (
     <Crumbs
       label="Folder path"
       items={[
-        { name: project && project.root !== "" ? <RemoteText text={projectName(project)} /> : <FolderName space={space} />, href: href(["files", ns], { path: project?.root || undefined }) },
+        { name: start ? <RemoteText text={projectName(start)} /> : <FolderName space={space} />, href: href(["files", ns], { path: start?.root }) },
         ...below.map((c) => ({ name: <RemoteText text={c.name} />, href: href(["files", ns], { path: c.path }) })),
       ]}
     />
   );
   const n = rows?.length ?? 0;
+  // Nothing stands in for a number that is not on its way: a folder that is gone or could not be read has none. In a
+  // folder that is one line the page has not got all the files, so it says its size and counts none.
+  const count = rows && ownLine ? formatStored(ownLine.size) : rows ? `${n.toLocaleString()}${more ? "+" : ""} ${n === 1 && !more ? "item" : "items"}` : gone || folder.error ? null : <SkeletonSub />;
+  // On its page a project says where it is. Until the hub has said what is a project, nothing stands there that would go.
+  const place = !Tabs && atTop && dir !== "" && !projectsLoaded ? <SkeletonSub /> : top && !gone ? <RemoteText className="truncate" text={placeOf(top, machines)} /> : null;
   return (
     <Page
       slot="files-screen"
       title={own}
-      // Nothing stands in for a number that is not on its way: a folder that is gone or could not be read has none. In a
-      // folder that is one line the page has not got all the files, so it says its size and counts none.
-      sub={rows && ownLine ? formatStored(ownLine.size) : rows ? `${n.toLocaleString()}${more ? "+" : ""} ${n === 1 && !more ? "item" : "items"}` : gone || folder.error ? null : <SkeletonSub />}
+      sub={place ?? count}
       backHref={up}
       actions={
         <>
@@ -227,9 +253,9 @@ export function FilesScreen({ ns, dir, show = null }: { ns: string; dir: string;
       {/* A phone has the tabs at the top of a project and its path below that, as high; a wider window has both in one row.
           So the rows under them start at the same place in every folder. */}
       <div data-slot="folder-nav" className="flex min-w-0 items-center gap-4">
-        {phone && !atTop ? null : <ProjectTabs p={project} active="files" className="max-md:flex-1" />}
-        {atTop ? null : (
-          <div data-slot="folder-path" className="flex min-h-13 min-w-0 flex-1 md:min-h-0">
+        {!Tabs || (phone && !atTop) ? null : <Tabs p={project} active="files" className="max-md:flex-1" />}
+        {Tabs && atTop ? null : (
+          <div data-slot="folder-path" className={cn("flex min-w-0 flex-1", Tabs && "min-h-13 md:min-h-0")}>
             {path}
           </div>
         )}
@@ -287,6 +313,7 @@ export function FilesScreen({ ns, dir, show = null }: { ns: string; dir: string;
             <DeletedHere ns={ns} dir={dir} now={now} gone={went} open={deleted} onOpen={setDeleted} />
           </div>
         ) : null}
+        <LoneFiles files={notes.lone} />
       </div>
       {over ? <p role="status" className={cn(QUIET, "sr-only")}>Drop the files to add them here</p> : null}
       {newFolder ? (
@@ -294,6 +321,7 @@ export function FilesScreen({ ns, dir, show = null }: { ns: string; dir: string;
           <NewFolderForm ns={ns} dir={dir} onDone={folder.reload} />
         </Modal>
       ) : null}
+      {renaming && top ? <RenameSheet p={top} onClose={() => setRenaming(false)} /> : null}
     </Page>
   );
 }

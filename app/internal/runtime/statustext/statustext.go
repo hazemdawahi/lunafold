@@ -179,14 +179,15 @@ func (w Words) Problem(name string, p contract.SyncProblem) string {
 
 // notHere is why a file of another machine is not on this disk, by the rule of unsafe_path; the page has the same words.
 var notHere = map[string]string{
-	"name_collision": "another file here has the same name",
-	"kept_local":     "this machine has its own version of it",
-	"disk_refused":   "the disk refused it",
-	"no_permission":  "Lunafold may not write there",
-	"blob_missing":   "its contents have not arrived",
-	"write_failed":   "the disk refused it",
-	"in_use":         "another program is using it",
-	"git_locked":     "Git is busy there",
+	"name_collision":   "another file here has the same name",
+	"kept_local":       "this machine has its own version of it",
+	"disk_refused":     "the disk refused it",
+	"no_permission":    "Lunafold may not write there",
+	"blob_missing":     "its contents have not arrived",
+	"write_failed":     "the disk refused it",
+	"in_use":           "another program is using it",
+	"git_locked":       "Git is busy there",
+	"big_files_closed": "big files do not work there now",
 }
 
 // Secret reports a warning of a file that waits because a password is in it. Such files are only counted. A project's own file

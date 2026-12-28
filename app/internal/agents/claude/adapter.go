@@ -183,6 +183,7 @@ func New(opts Options) (*Adapter, error) {
 		attachments: map[string]attachment{}, versionMemo: map[string]string{},
 		cwdScan: map[string]cwdScan{}, repoScan: map[string]repoScan{}}
 	a.hooks = NewHookInstaller(filepath.Join(opts.ConfigDir, "settings.json"), managedSettingsPath(opts.Environ()), opts.Clock, nil)
+	a.hooks.backgroundOnly = opts.BackgroundOnly
 	return a, nil
 }
 

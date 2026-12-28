@@ -2,27 +2,13 @@ import type { SessionSummary } from "../../contract.ts";
 import { escapeRemote } from "../../render/remoteText.tsx";
 import { projectName, type ProjectView } from "../../state/projects.ts";
 import { sessionTitle } from "../../state/sessions.ts";
+import { fits } from "./fits.ts";
 import { shortList } from "./nowWords.ts";
+
+export { fits } from "./fits.ts";
 
 // What a few typed letters find among the projects and the sessions the page holds. The field of Projects and the search
 // over the whole app (SearchDialog.tsx) use the same rule, and neither asks the hub.
-
-/**
- * How well a row fits what was typed: every word of it is in the row's name or its project's, best at the start of the
- * name, then of a word. 0 hides the row. A row's `value` is its id, a space and its name: the id is no name.
- */
-export function fits(value: string, typed: string, keywords: readonly string[] = []): number {
-  const name = value.slice(value.indexOf(" ") + 1).toLowerCase();
-  const around = keywords.join(" ").toLowerCase();
-  let worst = 1;
-  for (const word of typed.toLowerCase().split(/\s+/).filter(Boolean)) {
-    const at = name.indexOf(word);
-    const score = at === 0 ? 1 : at > 0 ? (/[\s/._-]/.test(name[at - 1]!) ? 0.8 : 0.5) : around.includes(word) ? 0.2 : 0;
-    if (score === 0) return 0;
-    worst = Math.min(worst, score);
-  }
-  return worst;
-}
 
 /** A row of the search over the whole app: where it leads, its name, and what else finds it (a session's project). */
 export interface SearchRow {

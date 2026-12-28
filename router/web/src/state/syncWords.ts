@@ -2,6 +2,7 @@ import { D, type DeviceSync, type DeviceSyncProblem, type WarningCode } from "..
 import { formatBytes } from "../lib/format.ts";
 import { agentName } from "./agents.ts";
 import type { Machine } from "./machines.ts";
+import { onFirstScreen, withSessions } from "./side.ts";
 import { countWords, DAY_MS, momentWords } from "./syncAlert.ts";
 import { diskFull, str, type PlacedWarning } from "./warnings.ts";
 
@@ -10,13 +11,13 @@ import { diskFull, str, type PlacedWarning } from "./warnings.ts";
 // never over a line that names a file. Names of files, folders and machines are remote text: draw them with Sentence.
 // `locale` is for the tests; the page uses the browser's.
 
-const files = (n: number, locale?: string) => `${countWords(n, locale)} ${n === 1 ? "file" : "files"}`;
+export const files = (n: number, locale?: string): string => `${countWords(n, locale)} ${n === 1 ? "file" : "files"}`;
 
 const SILENT = "your hub does not answer";
 const WRONG = "something went wrong";
 
 /** Why the hub did not take something; `internal` is the hub's or the machine's own. */
-function reasonOf(code = ""): string {
+export function reasonOf(code = ""): string {
   if (code === "insufficient_storage" || code === "upload_budget_exceeded") return "your hub is full";
   if (code === "platform_quota_exceeded") return "today's free limit is used up";
   if (code === "internal") return WRONG;
@@ -86,9 +87,10 @@ export function syncSentence(sync: DeviceSync | undefined, { spaces, named, noRo
       if (sync.pausedReason === "space_too_large") return `${the} is too big for its disk.`;
       return `Sync is paused there${pausedUntil ? ` until ${momentWords(pausedUntil, now, locale)}` : ""}.${last}`;
     case "folder_missing":
-      return `${the} is missing there.${last}`;
+      // His first screen leads here, so it says what to do.
+      return `${the} is missing there.${withSessions() ? "" : " Put it back there, and syncing goes on."}${last}`;
     case "waiting":
-      if (!waiting) return `Its files wait for your answer on Home.${last}`;
+      if (!waiting) return `Its files wait for your answer ${onFirstScreen()}.${last}`;
       if (waiting.for === "room") return `${wait(waiting.files)} for room in your hub.`;
       return `${wait(waiting.files)}${waiting.until ? ` until ${momentWords(waiting.until, now, locale)}` : ""}: today's free limit is used up.`;
     case "error": {
@@ -170,10 +172,10 @@ export function loneFiles(m: Pick<Machine, "id" | "name" | "device" | "state">, 
   return { files: [...refused, ...cannot], more: problems.length > 0 ? Math.max(0, (sync?.problemCount ?? 0) - problems.length) : 0 };
 }
 
-/** Files that hold a password, and protected ones, wait for the owner's yes: Home names them, so here they are only counted. */
+/** Files that hold a password, and protected ones, wait for the owner's yes: the first screen names them, so here they are only counted. */
 export function heldWords(m: Pick<Machine, "id">, warnings: readonly PlacedWarning[], locale?: string): string | null {
   const count = ({ warning: { code }, seen: { d } }: PlacedWarning) =>
     code === "settings_contains_secret" ? 1 : code !== "protected_change_pending" ? 0 : Array.isArray(d.paths) ? d.paths.length : 1;
   const n = warnings.reduce((sum, w) => (w.seen.at?.id === m.id ? sum + count(w) : sum), 0);
-  return n === 0 ? null : `${files(n, locale)} ${n === 1 ? "waits" : "wait"} for your answer on Home.`;
+  return n === 0 ? null : `${files(n, locale)} ${n === 1 ? "waits" : "wait"} for your answer ${onFirstScreen()}.`;
 }

@@ -6,6 +6,7 @@ import { statusApi } from "../../api/routes.ts";
 import { isCancelled, withStepUp } from "../../auth/stepUp.ts";
 import { escapeRemote } from "../../render/remoteText.tsx";
 import { app, toast } from "../../state/app.ts";
+import { withSessions } from "../../state/side.ts";
 import { noRoomFor } from "../../state/hubRoom.ts";
 import type { Machine } from "../../state/machines.ts";
 import { turnsOn } from "../../state/powerState.ts";
@@ -33,7 +34,7 @@ function show(patch: Partial<MachineStatus>): void {
 const askToCut = (name: string, who: string, one: boolean): Promise<boolean> =>
   confirm(
     `Stop ${name}?`,
-    one ? `${who} still works there. What it runs there ends now. The session goes on when ${name} is on again.` : `${who} still work there. What they run there ends now. The sessions go on when ${name} is on again.`,
+    !withSessions() ? "Something still runs there. It ends now." : one ? `${who} still works there. What it runs there ends now. The session goes on when ${name} is on again.` : `${who} still work there. What they run there ends now. The sessions go on when ${name} is on again.`,
     "Stop now",
     true,
   );

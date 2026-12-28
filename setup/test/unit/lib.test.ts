@@ -394,6 +394,14 @@ describe("retry", () => {
     );
   });
 
+  it("takes a hub's used-up day for an answer, and waits for no other day", async () => {
+    const sleeps: number[] = [];
+    const clock = { now: () => 0, sleep: async (ms: number) => void sleeps.push(ms) };
+    const usedUp = new ApiError("router", 503, "platform_quota_exceeded", "used up", true, 70_000_000);
+    await expect(withRetry(clock, async () => Promise.reject(usedUp))).rejects.toBe(usedUp);
+    expect(sleeps).toEqual([]);
+  });
+
   it("waits at least a provider's retryAfterMs (Fly 429)", async () => {
     const sleeps: number[] = [];
     const clock = { now: () => 0, sleep: async (ms: number) => void sleeps.push(ms) };

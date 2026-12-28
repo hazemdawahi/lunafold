@@ -34,6 +34,7 @@ import { agentNs, type FilesEngine } from "../files/engine.ts";
 import type { Projects } from "../files/projects.ts";
 import { inSubtree } from "../files/tree.ts";
 import type { Hub, OutMsg } from "../hub.ts";
+import type { Jobs } from "../jobs.ts";
 import type { Machine } from "../machine.ts";
 import type { Notify } from "../notify/notify.ts";
 import type { Orders } from "../power/orders.ts";
@@ -58,6 +59,9 @@ export interface SessionsHost {
   readonly warnings: Warnings;
   readonly notify: Notify;
   readonly values: Values;
+  readonly jobs: Pick<Jobs, "dropSession">;
+  /** Lunafold's own sessions are switched on (config.md §3). */
+  readonly sessionsOn: boolean;
   settings(): Settings;
   statusChanged(): void;
 }
@@ -169,6 +173,7 @@ export class Sessions {
     this.store.delete(id);
     this.events.deleteSession(id);
     this.host.notify.forget(id);
+    this.host.jobs.dropSession(id);
     this.ring.delete(id);
     this.removed.add(id);
     this.dirty.delete(id);
@@ -252,8 +257,9 @@ export class Sessions {
     return begins || (s.changeOf !== undefined && s.changeOver !== true) || this.busy(s) || s.currentTurn !== null || s.queue.some((q) => q.state === "delivering");
   }
 
+  /** Something waits for a device to run it. Every grant to an agent, delivery and start of a server hangs on it (D-1083). */
   needsRunner(s: SessionRec): boolean {
-    if (s.waitsForPerson) return false;
+    if (!this.host.sessionsOn || s.waitsForPerson) return false;
     if (s.changing || s.continuedBy !== undefined || s.changeOver === true) return false; // the new agent runs it, or is to
     // Its agent had no message yet, so there is no conversation to go on with: the change makes another one (handoff.md §13).
     if (s.changeOf !== undefined && s.wordless === true && s.lease === null) return false;
@@ -1019,9 +1025,10 @@ export class Sessions {
    * The one place that builds a cut reply (modes.md §5.2, §7): the message goes from the reply `turnId` into it, and `turnId`
    * is then the reply that first began with that message. One that no holder dealt with stays as it is. A message that is
    * done, but not stored, comes before it, for the next holder's look; what has no place in the cut reply goes first in the
-   * queue.
+   * queue. Without sessions of our own nobody goes on with one, so nothing is noted.
    */
   cutReply(s: SessionRec, turnId: string | null, how: Omit<Continuation, "needed" | "turnId" | "prompt">, at: number, done = this.unsaved(s)): void {
+    if (!this.host.sessionsOn) return;
     const held = this.held(s, turnId);
     const messages = [...done.map(([, p]) => p), ...(held === undefined ? [] : [held])];
     s.turnPrompts = {};
@@ -1370,6 +1377,36 @@ export class Sessions {
     return w.deviceId;
   }
 
+  // -- a person's own terminals while Lunafold's own sessions are off (modes.md §5.5, D-1097, D-1098) -----------------
+
+  /** A lease of this kind means that a reply runs in a terminal, and nobody goes on with one that was cut. */
+  typed(kind: RunnerKind): boolean {
+    return kind === "tui" && !this.host.sessionsOn;
+  }
+
+  /** The holder said that no reply runs; one that said nothing yet has just got its prompt. */
+  rests(s: SessionRec): boolean {
+    return s.holderReported && s.holderState === "idle";
+  }
+
+  /** A terminal's lease ended in its reply: `deviceId` has words that the router lacks. */
+  leavesBehind(s: SessionRec, deviceId: string): void {
+    s.behind = deviceId;
+    s.filesOnly = false;
+  }
+
+  /** `by` wrote these paths of `ns`. A conversation among them ends its own `behind`: the end is here now. Another computer
+   * also writes lines that nobody said, as when a window closes there. */
+  stored(ns: string, paths: string[], by: string, at: number): void {
+    if (this.host.sessionsOn) return;
+    for (const path of paths) {
+      const s = this.get(/^sessions\/([^/]+)\/transcript\.jsonl$/.exec(path)?.[1] ?? "");
+      if (s?.behind !== by || agentNs(s.agent) !== ns) continue;
+      s.behind = null;
+      this.touch(s, at);
+    }
+  }
+
   /**
    * Lease expiry (modes.md §5.5), also used for revoke deadlines, drains and device deletion. A lease that ends before
    * its time leaves `mayStillRun`, unless the holder's process is `gone`.
@@ -1384,24 +1421,27 @@ export class Sessions {
     // One that the holder cut itself counts until its release, for the message that it still has.
     const stopped = this.endStopped(s, at);
     const how = { reason, cutAt: at, fromDeviceId: holder };
+    const typed = this.typed(l.kind);
+    if (typed && lost !== "device_revoked" && !this.rests(s)) this.leavesBehind(s, holder);
+    const cutReply: Sessions["cutReply"] = (...args) => (typed ? undefined : this.cutReply(...args));
     if (!stopped && (this.busy(s) || (l.kind === "acp" && s.currentTurn !== null) || this.holdsMessage(s))) {
       const turnId = s.currentTurn?.turnId ?? null;
       const waits = s.currentTurn?.waits === true;
       if (turnId !== null) this.emit(s, "turn.ended", `turn:${turnId}:end`, { turnId, stopReason: "lease_lost", error: null }, at);
-      if (!waits) this.cutReply(s, turnId, { ...how, turnState: s.holderState === "awaiting_permission" ? "awaiting_permission" : "mid_turn" }, at);
+      if (!waits) cutReply(s, turnId, { ...how, turnState: s.holderState === "awaiting_permission" ? "awaiting_permission" : "mid_turn" }, at);
       // D-789: the next holder gets the message itself, which is in the queue, and no reply to go on with but an older one.
-      else if (this.holdsMessage(s) || this.unsaved(s).length > 0) this.cutReply(s, null, { ...how, turnState: "unknown" }, at);
+      else if (this.holdsMessage(s) || this.unsaved(s).length > 0) cutReply(s, null, { ...how, turnState: "unknown" }, at);
       s.lostEpochs = [...s.lostEpochs, l.epoch].slice(-20);
       s.currentTurn = null;
-      if (lost === "expired") this.host.notify.cut(holder, at + DEFAULTS.notifyDelayMs, at);
+      if (lost === "expired" && !typed) this.host.notify.cut(holder, at + DEFAULTS.notifyDelayMs, at);
     } else if (s.queue.some((q) => q.state === "delivering" && q.deliveredEpoch === l.epoch)) {
-      this.cutReply(s, null, { ...how, turnState: "unknown" }, at);
-      if (lost === "expired") this.host.notify.cut(holder, at + DEFAULTS.notifyDelayMs, at);
+      cutReply(s, null, { ...how, turnState: "unknown" }, at);
+      if (lost === "expired" && !typed) this.host.notify.cut(holder, at + DEFAULTS.notifyDelayMs, at);
     } else {
       // Its reply ended, so nobody is told. But only a holder sends the lines of a conversation: while the end of the last one
       // did not all come, there is one more, which looks for the message, finds it and has nothing to do (D-987).
       const done = this.unseen(s);
-      if (done.length > 0) this.cutReply(s, null, { ...how, turnState: "unknown" }, at, done);
+      if (done.length > 0) cutReply(s, null, { ...how, turnState: "unknown" }, at, done);
     }
     s.turnPrompts = {};
     this.endInputs(s, at);
@@ -1689,7 +1729,7 @@ export class Sessions {
       this.host.hub.toSessionViewers(id, { type: "session.changed", session: this.detail(s) });
     }
     const removed = [...this.removed];
-    if ((summaries.length > 0 || removed.length > 0 || this.waitsChanged) && this.host.hub.hasViewers("sessions")) {
+    if (this.host.sessionsOn && (summaries.length > 0 || removed.length > 0 || this.waitsChanged) && this.host.hub.hasViewers("sessions")) {
       const requests = this.waitsChanged ? { requests: this.waitingRequests(at) } : {};
       for (let i = 0; i < Math.max(summaries.length, 1); i += DEFAULTS.sessionsChangedPageMax) {
         this.host.hub.toViewers("sessions", { type: "sessions.changed", sessions: summaries.slice(i, i + DEFAULTS.sessionsChangedPageMax), removed: i === 0 ? removed : [], ...(i === 0 ? requests : {}) });
@@ -1734,6 +1774,7 @@ export class Sessions {
 
   /** First sessions.changed pages after a subscribe: all non-archived sessions (CR-27), and the requests that wait or failed. */
   snapshot(at: number): OutMsg[] {
+    if (!this.host.sessionsOn) return [{ type: "sessions.changed", sessions: [], removed: [], snapshot: { done: true } }]; // a page waits for it
     const list = this.sessions()
       .filter((s) => !s.archived)
       .map((s) => {

@@ -54,6 +54,8 @@ type sharedState struct {
 	now           map[string]bool         // UploadedNow
 	data          *DataHub                // SetData
 	knowsData     map[string]contract.DeviceKind
+	sessionsOff   bool     // SetSessionsOff
+	servers       []string // SetSessionsOff
 }
 
 type fakeLease struct {
@@ -122,10 +124,22 @@ func (s *Storage) KnowsData(deviceID string, kind contract.DeviceKind) {
 	s.shared.knowsData[deviceID] = kind
 }
 
-// marked is e as an answer has it now. s.mu is held.
+// marked is e as an answer has it now. Only the entry of a file says data. s.mu is held.
 func (s *Storage) marked(ns string, e contract.Entry) contract.Entry {
-	e.Data = s.shared.data != nil && s.shared.data.Marked(ns, e.Path)
+	e.Data = s.shared.data != nil && e.Kind == contract.EntryFile && s.shared.data.Marked(ns, e.Path)
+	e.WasData = s.wasData(ns, e.Path, e.Version)
 	return e
+}
+
+// wasData is the version with which a big file at p ended, when that was with version at of the path or before it; nil for none.
+// s.mu is held.
+func (s *Storage) wasData(ns, p string, at int64) *int64 {
+	if s.shared.data != nil {
+		if end, entry := s.shared.data.Ended(ns, p); end > 0 && at >= entry {
+			return &end
+		}
+	}
+	return nil
 }
 
 // bigFile reports a put of a device that knows big files where the current file is one, and the put does not say that it
@@ -137,8 +151,10 @@ func (s *Storage) bigFile(ns, p string, from *int64) bool {
 	switch set, _ := s.shared.data.Get(ns, p); {
 	case s.shared.data.live(ns, p):
 		return from == nil || *from != set.Version
-	case from != nil && s.shared.data.Marked(ns, p):
-		return true // it was deleted since the device had that version
+	case from != nil && set.Kind == contract.DataFileSet: // it was deleted since the device had that version
+		if e, there := s.ns(ns).entries[p]; !there || s.marked(ns, e).Data {
+			return true
+		}
 	}
 	for i := range p {
 		if p[i] == '/' && s.shared.data.live(ns, p[:i]) {
@@ -153,21 +169,16 @@ func (s *Storage) committed(ns string, rec contract.ChangeRecord) {
 	if s.shared.data == nil {
 		return
 	}
-	kind, knows := s.shared.knowsData[s.holder.ID]
+	by, kind := "", contract.DeviceKind("")
+	if k, knows := s.shared.knowsData[s.holder.ID]; knows {
+		by, kind = s.holder.ID, k
+	}
 	for _, item := range rec.Items {
-		switch {
-		case item.Entry == nil:
-			s.shared.data.Index(ns, item.Path, 0)
-		case item.Entry.Kind != contract.EntryFile: // it can end a big file, and is no entry that one came from
-			if knows && s.shared.data.Marked(ns, item.Path) {
-				s.shared.data.Back(s.holder.ID, kind, ns, item.Path, rec.Seq)
-			}
-			s.shared.data.Index(ns, item.Path, 0)
-		case knows:
-			s.shared.data.Back(s.holder.ID, kind, ns, item.Path, rec.Seq)
-		default:
-			s.shared.data.Index(ns, item.Path, rec.Seq)
+		now := dataEntry{}
+		if item.Entry != nil {
+			now = dataEntry{rec.Seq, item.Entry.Kind == contract.EntryFile}
 		}
+		s.shared.data.commit(by, kind, ns, item.Path, now)
 	}
 }
 
@@ -198,6 +209,14 @@ func (s *Storage) SetSessionLease(sessionID string, epoch int64, holder, lastHol
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.shared.leases[sessionID] = fakeLease{epoch: epoch, holder: holder, lastHolder: lastHolder, registrar: registrar}
+}
+
+// SetSessionsOff makes the store a router whose sessions of its own are off: CommitRequest.Seen counts then (state.md
+// §13.4). servers are the ids of the devices that are no computers.
+func (s *Storage) SetSessionsOff(servers ...string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.shared.sessionsOff, s.shared.servers = true, servers
 }
 
 // Guards returns every guard confirmation, held or resolved.
@@ -483,10 +502,12 @@ func (s *Storage) Changes(ctx context.Context, ns string, since int64, opts cont
 		}
 		rec.Items = slices.Clone(rec.Items)
 		for i, item := range rec.Items {
-			if item.Entry != nil {
-				e := s.marked(ns, *item.Entry)
-				rec.Items[i].Entry = &e
+			if item.Entry == nil {
+				rec.Items[i].WasData = s.wasData(ns, item.Path, rec.Seq)
+				continue
 			}
+			e := s.marked(ns, *item.Entry)
+			rec.Items[i].Entry = &e
 		}
 		page.Changes = append(page.Changes, rec)
 		page.NextSince = rec.Seq
@@ -593,7 +614,6 @@ func (s *Storage) commitLocked(ns string, req contract.CommitRequest, body strin
 		check := func(p string, b *contract.Base) {
 			var cur *contract.Entry
 			if e, ok := n.entries[p]; ok {
-				e = s.marked(ns, e)
 				cur = &e
 			}
 			big := (c.Op == contract.OpPut || c.Op == contract.OpMkdir) && s.bigFile(ns, p, c.FromData)
@@ -777,7 +797,7 @@ func checkOverlaps(changes []contract.Change) error {
 }
 
 // checkEpochs fences sessions/<sid>/** writes in agent namespaces (modes.md §5.3 rules a–c, without
-// instances).
+// instances; Seen, state.md §13.4).
 func (s *Storage) checkEpochs(ns string, req contract.CommitRequest) error {
 	if !strings.HasPrefix(ns, contract.IDPrefixAgentNamespace) {
 		return nil
@@ -790,6 +810,22 @@ func (s *Storage) checkEpochs(ns string, req contract.CommitRequest) error {
 				continue
 			}
 			l, ok := s.shared.leases[segs[1]]
+			if seen, says := req.Seen[segs[1]]; says && l.holder == "" && s.shared.sessionsOff && !slices.Contains(s.shared.servers, me) {
+				path := "sessions/" + segs[1] + "/transcript.jsonl"
+				var cur *contract.Entry
+				var stored int64
+				if e, here := s.ns(ns).entries[path]; here {
+					cur, stored = &e, e.Version
+				}
+				if stored != seen {
+					expected := contract.BaseVersion(seen)
+					if seen == 0 {
+						expected = contract.BaseAbsent()
+					}
+					return conflictErr([]map[string]any{{"path": path, "expected": expected, "current": withoutChunks(cur)}})
+				}
+				continue
+			}
 			if !ok {
 				continue
 			}

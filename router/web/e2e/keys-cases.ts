@@ -78,16 +78,18 @@ export async function theKeyboardGoesOn(page: Page, mock: MockClient, mouse: boo
 
 /** The same outside a session: older messages, the hub's numbers, the two versions of a file, an app's password. */
 export async function theKeyboardGoesOnElsewhere(page: Page, mock: MockClient): Promise<void> {
-  await openSignedIn(page, mock, chat(S_MAIN), { stepUp: true });
-  const earlier = page.getByRole("button", { name: "Load earlier messages" });
-  // The messages have come: only then does it say whether there are earlier ones.
-  await expect(earlier).toBeVisible();
-  while ((await earlier.count()) > 0) {
-    const all = await page.locator('[data-slot="chat"] > *').count();
-    await press(page, earlier);
-    await expect.poll(async () => (await earlier.count()) === 0 || (await page.locator('[data-slot="chat"] > *').count()) > all).toBe(true);
+  await openSignedIn(page, mock, mock.ourSessions ? chat(S_MAIN) : "/", { stepUp: true });
+  if (mock.ourSessions) {
+    const earlier = page.getByRole("button", { name: "Load earlier messages" });
+    // The messages have come: only then does it say whether there are earlier ones.
+    await expect(earlier).toBeVisible();
+    while ((await earlier.count()) > 0) {
+      const all = await page.locator('[data-slot="chat"] > *').count();
+      await press(page, earlier);
+      await expect.poll(async () => (await earlier.count()) === 0 || (await page.locator('[data-slot="chat"] > *').count()) > all).toBe(true);
+    }
+    await expect(page.locator('[data-slot="chat-scroll"]')).toBeFocused();
   }
-  await expect(page.locator('[data-slot="chat-scroll"]')).toBeFocused();
 
   await page.goto("/#/machines/hub");
   const form = page.getByRole("form", { name: "What it keeps" });
@@ -155,6 +157,8 @@ export async function theFocusIsSeen(page: Page, mock: MockClient, browserName: 
     await expect(page.locator('main [data-slot="skeleton"]')).toHaveCount(0);
     const list = page.locator('main [data-slot="page-scroll"]').filter({ visible: true });
     await expect(list).toHaveCount(1);
+    // What asks takes no tap in its first moment, and is not found under a finger until then.
+    await expect.poll(() => list.getByRole("button", { disabled: false }).evaluateAll((all) => all.filter((b) => getComputedStyle(b).pointerEvents === "none").length)).toBe(0);
     for (const key of [tabKey(browserName), `Shift+${tabKey(browserName)}`]) {
       let stops = 0;
       for (let i = 0; i < 80; i++) {
@@ -175,7 +179,8 @@ export async function theFocusIsSeen(page: Page, mock: MockClient, browserName: 
         if (seen.scrolls) stops++;
         if (seen.hidden) under.push(`${at} ${key}: ${seen.name}`);
       }
-      expect(stops, `${at} ${key}`).toBeGreaterThan(2);
+      // Without sessions a project's page has its way back and its files.
+      expect(stops, `${at} ${key}`).toBeGreaterThanOrEqual(name === "shop" && !mock.ourSessions ? 2 : 3);
     }
   }
   expect(under).toEqual([]);
@@ -194,15 +199,17 @@ export async function everyPageHasItsName(page: Page, mock: MockClient): Promise
     [`/#/machines/${SECOND_COMPUTER}`, "MacBook Air"],
     ["/#/settings", "Settings"],
     ["/#/settings/file-apps", "File apps"],
-    [chat(SCENE.search), "Speed up the product search"],
-  ] as const) {
+    ...(mock.ourSessions ? [[chat(SCENE.search), "Speed up the product search"]] : []),
+  ] as Array<[string, string]>) {
     await page.goto(at);
     await expect(page).toHaveTitle(`${name} · Lunafold`);
   }
   await page.goto("/#/");
   await expect(page).toHaveTitle("My workspace · Lunafold");
-  await page.getByRole("button", { name: "New session" }).filter({ visible: true }).first().click();
-  await expect(page.getByRole("dialog", { name: "New session" })).toBeVisible();
+  // A question that opens over it.
+  if (mock.ourSessions) await page.getByRole("button", { name: "New session" }).filter({ visible: true }).first().click();
+  else await mock.join();
+  await expect(page.getByRole("dialog", { name: mock.ourSessions ? "New session" : "Add MacBook-Air?" })).toBeVisible();
   await expect(page).toHaveTitle("My workspace · Lunafold");
 }
 
@@ -264,6 +271,7 @@ export async function forcedColours(page: Page, mock: MockClient): Promise<void>
   await page.keyboard.press("Tab");
   await out.focus();
   expect(await line(out)).toBe(3);
+  if (!mock.ourSessions) return;
   // The place that is open, in the tabs or the sidebar.
   await page.goto("/#/projects");
   const places = page.getByRole("navigation", { name: "Main" });

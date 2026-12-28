@@ -98,6 +98,41 @@ describe("a code to scan", () => {
     },
   );
 
+  // The words of a code that is a link for this computer too: the link stands under them.
+  it.each([
+    [80, 40, "M", true, true],
+    [80, 26, "L", true, true],
+    [80, 25, "L", false, true],
+    [80, 24, "L", false, true],
+    [80, 23, "L", false, false],
+    [50, 25, "L", false, true],
+    [50, 24, "M", false, false],
+  ] as const)("with its link under the words, in a window of %i x %i: level %s, the words: %s, the link: %s", (columns, rows, ecc, words, link) => {
+    const { out, read, screen } = aTerminal(columns, rows);
+    const scan = "Scan this with your phone, or open the link on any device. Then confirm with your fingerprint, face or screen lock.";
+    ends.push(out.code(LINK, WAITING, { ...OVER, scan: `${scan}\n${LINK}` }).clear);
+    // The code is whole: a line that takes two rows was counted as two.
+    expect(read()).toMatchObject({ code: drawnBy(LINK, ecc), last: WAITING });
+    expect([screen.written.includes("Scan this with your phone"), screen.written.includes(LINK)]).toEqual([words, link]);
+  });
+
+  // The dashboard's: its link stands above as lines that stay, since at 24 rows the code of a long one takes all but one.
+  it.each([
+    [80, 24, "L"],
+    [50, 24, "L"],
+    [80, 12, null],
+    [50, 12, null],
+  ] as const)("under its own link, in a window of %i x %i: level %s, and the link is not shown twice", (columns, rows, ecc) => {
+    const link = "https://lunafold-k3x9a2.lunafold-7q2m.workers.dev/setup#code=lfs_q3Zk9TnW8yLhR2vXbM5sJdPfG7aEuC4oKiQ1wNxYz6B";
+    const { out, read, screen } = aTerminal(columns, rows);
+    out.info(`Open this link on any device.\n${link}`);
+    ends.push(out.code(link, WAITING, { scan: "Or scan this with your phone:" }).clear);
+    expect(read()).toMatchObject({ code: ecc === null ? [] : drawnBy(link, ecc), last: WAITING });
+    expect(screen.window().length).toBeLessThanOrEqual(rows);
+    expect(screen.all().join("").split(link)).toHaveLength(2);
+    expect(screen.written.includes("Make this window larger (47 x 24)")).toBe(ecc === null);
+  });
+
   it("is black on white whatever the colors of the terminal are", () => {
     const { show, screen } = aTerminal(80, 25);
     show();

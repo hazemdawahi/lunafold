@@ -2,6 +2,7 @@
 import { DEFAULTS, type Presence } from "../../../contracts/ts/src/index.ts";
 import { ulid } from "../lib/ids.ts";
 import { sessionExpiresAt, type StoredWebSession } from "./auth.ts";
+import { isAgentNs, mayOrder } from "./background.ts";
 import type { Db } from "./db.ts";
 import { withoutNames, type NsReport, type SyncReport } from "./reports.ts";
 
@@ -59,6 +60,8 @@ export class Hub {
     private readonly ctx: DurableObjectState,
     private readonly db: Db,
     private readonly now: () => number,
+    /** Off: no order for a session is stored or sent, and no server or page hears of one (stream.md §5.1, §6). */
+    private readonly sessionsOn = true,
   ) {}
 
   info(ws: WebSocket): SocketInfo | null {
@@ -109,7 +112,7 @@ export class Hub {
   }
 
   toDevices(msg: OutMsg): void {
-    for (const kind of ["kind:laptop", "kind:machine"]) {
+    for (const kind of !this.sessionsOn && isAgentNs(msg["namespace"]) ? ["kind:laptop"] : ["kind:laptop", "kind:machine"]) {
       for (const ws of this.sockets(kind)) if (ws.readyState === WebSocket.OPEN && this.info(ws)?.welcomed === true) this.send(ws, msg);
     }
   }
@@ -123,6 +126,7 @@ export class Hub {
   }
 
   toSessionViewers(sessionId: string, msg: OutMsg): void {
+    if (!this.sessionsOn) return;
     const at = this.now();
     for (const ws of this.viewerSockets()) {
       const i = this.info(ws);
@@ -234,6 +238,7 @@ export class Hub {
 
   push(deviceId: string, msg: OutMsg): string {
     const id = typeof msg["id"] === "string" ? (msg["id"] as string) : `r${ulid(this.now())}`;
+    if (!this.sessionsOn && !mayOrder(msg.type)) return id;
     const full = { ...msg, id };
     this.db.run("INSERT INTO outbox (device, id, at, msg) VALUES (?, ?, ?, ?) ON CONFLICT (device, id) DO UPDATE SET msg = excluded.msg", deviceId, id, this.now(), JSON.stringify(full));
     this.toDevice(deviceId, full);
@@ -291,7 +296,7 @@ export class Hub {
   /** Unacked messages in the resend order of stream.md §4.1 step 4. */
   pending(deviceId: string): OutMsg[] {
     const rows = this.db.all<{ msg: string; at: number }>("SELECT msg, at FROM outbox WHERE device = ? ORDER BY at, id", deviceId);
-    const msgs = rows.map((r, i) => ({ m: JSON.parse(r.msg) as OutMsg, i })).filter((x) => x.m["retired"] !== true);
+    const msgs = rows.map((r, i) => ({ m: JSON.parse(r.msg) as OutMsg, i })).filter((x) => x.m["retired"] !== true && (this.sessionsOn || mayOrder(x.m.type)));
     msgs.sort((a, b) => (PRIORITY[a.m.type] ?? 9) - (PRIORITY[b.m.type] ?? 9) || a.i - b.i);
     return msgs.map((x) => x.m);
   }

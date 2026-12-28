@@ -7,8 +7,8 @@ import (
 	"time"
 )
 
-// Jobs (jobs.md, contracts/schema/jobs.json): commands of an agent that outlive it. Not switched on: no agent's commands
-// are kept yet.
+// Jobs (jobs.md, contracts/schema/jobs.json): commands that Lunafold keeps. They outlive what started them and Lunafold's
+// own program. The commands of an agent's session are not kept yet.
 
 const (
 	IDPrefixJob = "job_"
@@ -147,6 +147,21 @@ type JobEnd struct {
 	Left        []string   `json:"left,omitempty"`
 }
 
+// JobCounts is counts.json: what was counted in the output of a job that is over, so that nobody reads it again (jobs.md
+// §2.1). 0 where there is none. Size is the output's when it was counted; First and Last are the first and the last line
+// with a failure, counted from 1, and End is the byte behind the last one.
+type JobCounts struct {
+	V     int   `json:"v"`
+	Size  int64 `json:"size"`
+	Lines int64 `json:"lines"`
+	First int64 `json:"first"`
+	Last  int64 `json:"last"`
+	End   int64 `json:"end"`
+	Done  int64 `json:"done"`
+	Total int64 `json:"total"`
+	Tests bool  `json:"tests"`
+}
+
 // JobRunRecord is the second line of a run's file (jobs.md §2.2). SessionID and ConversationID are nil until a new
 // session has its id. Jobs is the folder with the run's jobs, Cwd the session's folder, Space the folder of its space,
 // LimitMs the agent's own time limit for a command (0: none).
@@ -163,12 +178,22 @@ type JobRunRecord struct {
 	StartedAt      int64   `json:"startedAt"`
 }
 
-// JobRef is all that the router knows of a job (jobs.md §10): never its command or its output. EndedAt is nil while it
-// runs, and for a lost job the time it was last heard of. Read: an agent of the conversation has read the end, or has read
-// beyond the last failure.
+// JobWaits are what a start can wait for (jobs.json JobWait), in the schema's order.
+var JobWaits = []string{"files", "env", "setup", "data"}
+
+// JobNotStartedWhys are why a start ended without a command (jobs.json JobNotStarted), in the schema's order.
+var JobNotStartedWhys = []string{"files", "env", "setup", "data", "unknown", "target"}
+
+// JobNotes are what a person should know of a job (jobs.json JobNote), in the schema's order: the first three of one on a
+// computer, and left once it ended, since some files that it wrote stay there.
+var JobNotes = []string{"sleeps", "packages", "env", "left"}
+
+// JobRef is what the router knows of a job by itself (jobs.md §10): its short name, but never its command or its output.
+// EndedAt is nil while it waits or runs, and for a lost job the time it was last heard of. Read: an agent of the
+// conversation has read the end, or has read beyond the last failure.
 type JobRef struct {
 	JobID     string `json:"jobId"`
-	SessionID string `json:"sessionId"`
+	SessionID string `json:"sessionId,omitempty"` // "" for a job that no session started
 	SpaceID   string `json:"spaceId"`
 	Cwd       string `json:"cwd"`
 	StartedAt int64  `json:"startedAt"`
@@ -176,6 +201,108 @@ type JobRef struct {
 	Failed    bool   `json:"failed,omitempty"`
 	Lost      bool   `json:"lost,omitempty"`
 	Read      bool   `json:"read,omitempty"`
+	// Name are the command's words before its first option or quote, without assignments (D-852).
+	Name string `json:"name,omitempty"`
+	// Done and Total are how far it is, 0 <= Done <= Total, Total at least 1; both nil without a count. Tests: they are tests.
+	Done  *int64 `json:"done,omitempty"`
+	Total *int64 `json:"total,omitempty"`
+	Tests bool   `json:"tests,omitempty"`
+	// QuietSince is the last sign of life of a job that runs and is quiet, nil for one that works.
+	QuietSince *int64 `json:"quietSince,omitempty"`
+	// StoppedBy is who ended it, and while it runs who asked for its end.
+	StoppedBy JobStopper `json:"stoppedBy,omitempty"`
+	// Waits is what its start waits for (JobWaits), "" once it runs. CanClose: it needs no other computer any more.
+	Waits    string `json:"waits,omitempty"`
+	CanClose bool   `json:"canClose,omitempty"`
+	// Notes are for the person (JobNotes).
+	Notes []string `json:"notes,omitempty"`
+	// NotStarted is why it ended without a command (JobNotStartedWhys); Failed is set then.
+	NotStarted string   `json:"notStarted,omitempty"`
+	From       *JobFrom `json:"from,omitempty"`
+	// EndSeq is the device's last commit of the job's space after the end, nil until the router was told every result.
+	EndSeq *int64 `json:"endSeq,omitempty"`
+}
+
+// JobReadMsg asks for a part of a job's output (jobs.md §12). Exactly one of Tail, From and Find is there. For is
+// JobForOwner or the session for which a machine asks. The answer is a JobReadResult.
+type JobReadMsg struct {
+	Envelope
+	JobID  string `json:"jobId"`
+	For    string `json:"for"`
+	Tail   *int64 `json:"tail,omitempty"`
+	From   *int64 `json:"from,omitempty"`
+	Find   string `json:"find,omitempty"`
+	WaitMs *int64 `json:"waitMs,omitempty"`
+}
+
+// JobForOwner is JobReadMsg.For and JobStopMsg.For of a question of the owner's.
+const JobForOwner = "owner"
+
+// JobReadResult answers job.read: Text stands for the bytes From to To of Size, masked. For a start without a job the
+// three are 0, and Text is what JobStarts.Said says.
+type JobReadResult struct {
+	Job  JobRef   `json:"job"`
+	From int64    `json:"from"`
+	To   int64    `json:"to"`
+	Size int64    `json:"size"`
+	Text string   `json:"text"`
+	Gone *JobSpan `json:"gone,omitempty"`
+}
+
+// JobStopMsg ends a job (jobs.md §12). The answer is a JobStopResult.
+type JobStopMsg struct {
+	Envelope
+	JobID string `json:"jobId"`
+	For   string `json:"for"`
+}
+
+// JobStopResult answers job.stop, once the job has ended or its time is over: then Job.EndedAt is still nil.
+type JobStopResult struct {
+	Job JobRef `json:"job"`
+}
+
+// JobEndedMsg is the end of a job's output, for the time when its device cannot be asked (jobs.md §12).
+type JobEndedMsg struct {
+	Envelope
+	JobID     string `json:"jobId"`
+	SessionID string `json:"sessionId,omitempty"`
+	From      int64  `json:"from"`
+	Size      int64  `json:"size"`
+	Text      string `json:"text"`
+}
+
+// JobView is a job as the router shows it (jobs.md §12). AsOf is when its device was last heard of with it.
+type JobView struct {
+	JobRef
+	DeviceID string `json:"deviceId"`
+	AsOf     int64  `json:"asOf"`
+	// Silent: the device sends no list now, so it was so at AsOf.
+	Silent bool `json:"silent,omitempty"`
+	// EndHeardAt is when the router first heard of the end, later than EndedAt for a device that was away; nil before that.
+	EndHeardAt *int64 `json:"endHeardAt,omitempty"`
+}
+
+// JobsResponse is GET /v1/jobs: what needs the owner's yes, what went wrong, what waits or runs, then the rest; in each the
+// newest first.
+type JobsResponse struct {
+	Jobs []JobView `json:"jobs"`
+}
+
+// JobOutputResponse is GET /v1/devices/{deviceId}/jobs/{jobId}/output. Kept: the end that the router kept, since the
+// device could not be asked.
+type JobOutputResponse struct {
+	Job  JobView  `json:"job"`
+	From int64    `json:"from"`
+	To   int64    `json:"to"`
+	Size int64    `json:"size"`
+	Text string   `json:"text"`
+	Gone *JobSpan `json:"gone,omitempty"`
+	Kept bool     `json:"kept,omitempty"`
+}
+
+// JobStopResponse is POST /v1/devices/{deviceId}/jobs/{jobId}/stop.
+type JobStopResponse struct {
+	Job JobView `json:"job"`
 }
 
 // JobElsewhere is a job of the granted session on another device, from that device's last list, of AsOf (lease.granted).
@@ -220,8 +347,9 @@ type JobStore interface {
 	Stop(ctx context.Context, jobIDs []string, by JobStopper, grace time.Duration) error
 	// Seen adds to what a session has read of a job. It never goes back.
 	Seen(ctx context.Context, jobID, sessionID string, seen JobSeen) error
-	// Watch calls changed when a job started, ended, went, was read or went quiet, at most once per JobScanMs, and for the
-	// jobs that are there when it begins. It returns when ctx ends.
+	// Watch calls changed when a job started, ended, went, was read or went quiet, when somebody asked for its end, and when
+	// its count moved by a whole percent; at most once per JobScanMs, and for the jobs that are there when it begins. It
+	// returns when ctx ends.
 	Watch(ctx context.Context, changed func()) error
 	// Clean is the clean-up of jobs.md §11.
 	Clean(ctx context.Context) error
@@ -247,6 +375,11 @@ type Job struct {
 	WorkedAt int64
 	Bytes    int64
 	Lines    int64
+	// Name is the command's short name as D-852 lets it out, from the masked command; "" when nothing of it may.
+	Name string
+	// Done of Total is how far it is by its own lines (jobs.md §6.4), Total 0 when nobody can tell. Tests: they are tests.
+	Done, Total int64
+	Tests       bool
 	// FailLines are the first and the last line of the output with a failure, empty with none. FailEnd is the byte behind
 	// the last one: a session that has read further has read them all.
 	FailLines []int64
@@ -310,6 +443,6 @@ type JobOutput struct {
 
 // JobSpan is the bytes From to To of an output.
 type JobSpan struct {
-	From int64
-	To   int64
+	From int64 `json:"from"`
+	To   int64 `json:"to"`
 }

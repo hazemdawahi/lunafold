@@ -1,6 +1,8 @@
 // SQLite schema of the DO `Control` (state.md §1: compact; DESIGN §16.1). WITHOUT ROWID tables keyed by what they are
 // looked up with, few secondary indexes, JSON columns for records that are always read whole. The index is packed per
 // directory (hash shards above dirRowMaxBytes), the commit log is one row per commit (parts above logPartMaxBytes).
+import { JOBS_SQL } from "./jobs.ts";
+
 export const SCHEMA_VERSION = 1;
 
 export const SCHEMA_SQL = `
@@ -94,4 +96,4 @@ CREATE TABLE IF NOT EXISTS value_refused (device TEXT NOT NULL, by TEXT NOT NULL
 CREATE TABLE IF NOT EXISTS value_place (device TEXT NOT NULL, place TEXT NOT NULL, at INTEGER NOT NULL, PRIMARY KEY (device, place)) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS value_owner_key (passkey TEXT PRIMARY KEY, data TEXT NOT NULL) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS forward (id TEXT PRIMARY KEY, data TEXT NOT NULL) WITHOUT ROWID;
-`;
+${JOBS_SQL}`;

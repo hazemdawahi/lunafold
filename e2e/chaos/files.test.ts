@@ -93,11 +93,11 @@ function copiesOf(t: Map<string, string>, dir: string, stem: string): string[] {
 async function whileCutOff(w: World, edit: () => Promise<void>): Promise<void> {
   await laptopOffline(w);
   const runner = runnerProcess(w);
-  runner.signal("SIGSTOP");
+  runner.killGroup("SIGSTOP");
   try {
     await edit();
   } finally {
-    runner.signal("SIGCONT");
+    runner.killGroup("SIGCONT");
     await laptopOnline(w);
   }
 }
@@ -723,7 +723,7 @@ describe.skipIf(gate.binaries === null)("big files around the size caps (config.
     const r = runnerProcess(w);
     const temp = await step("proven point: the machine writes b6/download.bin into a temp file; the runner is frozen there", "A1 download: temp file, then rename (state.md §5.4)", async () => {
       await downloadInFlight(w, "b6/download.bin");
-      r.signal("SIGSTOP");
+      r.killGroup("SIGSTOP");
       const t = tempFiles(w.machineRoot);
       expect(t.length).toBe(1);
       expect(t[0]?.size).toBeLessThan(big.length);
@@ -731,7 +731,7 @@ describe.skipIf(gate.binaries === null)("big files around the size caps (config.
       return t[0];
     });
     await step("SIGKILL the frozen runner; start the machine again", "machine crash (machine.md)", async () => {
-      r.signal("SIGKILL");
+      r.killGroup("SIGKILL");
       await r.wait();
       await machineAgain(w);
     });

@@ -2,12 +2,14 @@ package store
 
 import (
 	"bytes"
+	"errors"
 	"io"
 	"os"
 	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
+	"syscall"
 	"unicode"
 
 	"github.com/hazemdawahi/lunafold/app/internal/agentstate"
@@ -65,9 +67,12 @@ type masker []string
 // or it is a piece of what they know, and that is one word still.
 const hidden = "_lunafold_hidden_"
 
+// hide is what stands in the place of a value, or of a piece of one: it has as many lines.
+func hide(v string) string { return hidden + strings.Repeat("\n", strings.Count(v, "\n")) }
+
 func (m masker) mask(text string) string {
 	for _, v := range m {
-		text = strings.ReplaceAll(text, v, hidden+strings.Repeat("\n", strings.Count(v, "\n")))
+		text = strings.ReplaceAll(text, v, hide(v))
 	}
 	var out strings.Builder
 	for line := range strings.Lines(maskKeys(text)) {
@@ -75,6 +80,29 @@ func (m masker) mask(text string) string {
 		out.WriteString(line)
 	}
 	return strings.ReplaceAll(out.String(), hidden, "[redacted]")
+}
+
+// maskEdges hides the longest piece of a value with which a text ends, or begins: the other piece was not printed yet, or is there
+// no more. Less than half of what a value has at least can be anything. A character of which only a part is there reads as "?".
+func (m masker) maskEdges(text string, begins, ends bool) string {
+	from, to := 0, len(text)
+	for _, v := range m {
+		for n := contract.JobMaskMinChars / 2; n <= min(len(v), len(text)); n++ {
+			if begins && strings.HasSuffix(v, strings.TrimPrefix(text[:n], "?")) {
+				from = max(from, n)
+			}
+			if ends && strings.HasPrefix(v, strings.TrimSuffix(text[len(text)-n:], "?")) {
+				to = min(to, len(text)-n)
+			}
+		}
+	}
+	if to < len(text) {
+		text = text[:to] + hide(text[to:])
+	}
+	if from > 0 {
+		text = hide(text[:min(from, len(text))]) + text[min(from, len(text)):]
+	}
+	return text
 }
 
 var (
@@ -145,6 +173,9 @@ var assignment = regexp.MustCompile(`(?m)^[ \t]*(?:export[ \t]+)?([\w.-]+)[ \t]*
 // none of the spaces. A file that is a link, as in a second checkout of a repository, counts when it does not lead out of there.
 func fileSecrets(dir string, spaces []string) []string {
 	dir = resolved(dir)
+	if _, err := os.Lstat(dir); errors.Is(err, syscall.ENAMETOOLONG) {
+		return nil // no command ran in there. A program of the user can have written that record, with a folder of any depth
+	}
 	top := ""
 	for _, space := range spaces {
 		if space = resolved(space); len(space) > len(top) && Within(space, dir) {
@@ -188,15 +219,16 @@ func fileSecrets(dir string, spaces []string) []string {
 // masker is what is masked in the text of a job: the secrets of the folder it was started in and of the one that a
 // `cd <folder> &&` in front of its command names (jobs.md §3.1), as of a package in a repository, and the store's own.
 func (s *Store) masker(j contract.Job) masker {
-	m := masker(fileSecrets(j.Cwd, s.o.Spaces))
+	secrets, spaces := s.o.fresh()
+	m := masker(fileSecrets(j.Cwd, spaces))
 	if w := jobs.Words(j.Command); len(w) > 3 && w[0] == "cd" && w[2] == "&&" {
 		dir := strings.Trim(w[1], `"'`)
 		if !filepath.IsAbs(dir) {
 			dir = filepath.Join(j.Cwd, dir)
 		}
-		m = append(m, fileSecrets(dir, s.o.Spaces)...)
+		m = append(m, fileSecrets(dir, spaces)...)
 	}
-	for _, v := range s.o.Secrets {
+	for _, v := range secrets {
 		if len(v) >= contract.JobMaskMinChars {
 			m = append(m, v)
 		}

@@ -1,0 +1,59 @@
+{
+  "head": 62,
+  "changes": [
+    {
+      "seq": 61,
+      "committedAt": 1797431405000,
+      "deviceId": "dev_01m2h6rpe8nq3q1hhw4qwhkr9d",
+      "deviceName": "Studio MacBook",
+      "message": "Reorganize docs",
+      "items": [
+        {
+          "path": "docs/hello.txt",
+          "op": "put",
+          "entry": {
+            "path": "docs/hello.txt",
+            "kind": "file",
+            "version": 61,
+            "size": 12,
+            "mtimeMs": 1797431400000,
+            "exec": false,
+            "chunks": [
+              {
+                "sha256": "a948904f2f0f479b8f8197694b30184b0d2ed1c1cd2a1ec0fb85d299a192a447",
+                "size": 12
+              }
+            ],
+            "crc32": "af083b2d",
+            "contentId": "975a5942c66d362ee6e0203f053b726fb268a9fb800ab9f236a1467a0a2a0075",
+            "etag": "\"975a5942c66d362ee6e0203f053b726fb268a9fb800ab9f236a1467a0a2a0075\"",
+            "deviceId": "dev_01m2h6rpe8nq3q1hhw4qwhkr9d",
+            "deviceName": "Studio MacBook",
+            "committedAt": 1797431405000,
+            "conflictOf": null,
+            "wasData": 2
+          },
+          "movedFrom": null
+        }
+      ]
+    },
+    {
+      "seq": 62,
+      "committedAt": 1797431405000,
+      "deviceId": "dev_01m2h6rpe8nq3q1hhw4qwhkr9d",
+      "deviceName": "Studio MacBook",
+      "message": "Reorganize docs",
+      "items": [
+        {
+          "path": "docs/hello.txt",
+          "op": "delete",
+          "entry": null,
+          "movedFrom": null,
+          "wasData": 2
+        }
+      ]
+    }
+  ],
+  "nextSince": 62,
+  "hasMore": false
+}

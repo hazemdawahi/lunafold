@@ -293,6 +293,14 @@ const (
 	CapabilityData Capability = "data"
 	// CapabilityValues: a computer that seals environment files for the owner's other computers (values.md §10).
 	CapabilityValues Capability = "values"
+	// CapabilityJobs: the device lists its jobs and answers job.read and job.stop (jobs.md §12). It alone decides that, never
+	// the device's system.
+	CapabilityJobs Capability = "jobs"
+	// CapabilityJobStart: the device takes job.start (jobs.md §13). It alone decides that, never the device's system. Said only
+	// beside CapabilityData.
+	CapabilityJobStart Capability = "job_start"
+	// CapabilityDataRelay: a computer that sends and takes big files through the router's tunnel (data-moves.md §5.8).
+	CapabilityDataRelay Capability = "data_relay"
 )
 
 // SetupState is hello.setup of a machine: running until the runner's start-up set-up (machine.md §1.5 step 2) has
@@ -337,6 +345,8 @@ type TranscriptRef struct {
 	Version   int64  `json:"version"`
 	Size      int64  `json:"size"`
 	ContentID string `json:"contentId"`
+	// DeviceID wrote this version; only the answer to lease.request says it.
+	DeviceID string `json:"deviceId,omitempty"`
 }
 
 // ResumeFrom is what a new holder waits for before starting the agent (handoff.md §2.2).
@@ -634,7 +644,7 @@ type DeviceRuntimeStatus struct {
 	Agents        []AgentAuthStatus `json:"agents"`
 	DiskFreeBytes *int64            `json:"diskFreeBytes"`
 	UptimeS       int64             `json:"uptimeS"`
-	Jobs          []JobRef          `json:"jobs,omitempty"` // at most JobsReportMax (jobs.md §10); no device sends them yet
+	Jobs          []JobRef          `json:"jobs,omitzero"` // at most JobsReportMax (jobs.md §10); nil until they were read once, empty with none
 	Warnings      []Warning         `json:"warnings"`
 	Hardware      *Hardware         `json:"hardware,omitempty"`
 	GPU           *GPUReport        `json:"gpu,omitempty"` // of a server with a GPU; nil while nobody knows
@@ -678,6 +688,8 @@ type ReplayInfo struct {
 // LeaseRequestResult is the ack result of lease.request.
 type LeaseRequestResult struct {
 	Lease Lease `json:"lease"`
+	// Transcript is the stored conversation, for a terminal on a computer (modes.md §6); nil when none is stored.
+	Transcript *TranscriptRef `json:"transcript,omitzero"`
 }
 
 // LeaseRenewResult is the ack result of lease.renew.

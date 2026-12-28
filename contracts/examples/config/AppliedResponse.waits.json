@@ -1,0 +1,8 @@
+{
+  "seq": 4170,
+  "holds": "search-model/train.py",
+  "refused": {
+    "path": "search-model/common/lib.py",
+    "rule": "no_permission"
+  }
+}

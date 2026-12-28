@@ -236,6 +236,7 @@ export interface CloudflareApi {
   getWorkersSubdomain(accountId: string): Promise<string | null>;
   subdomainAvailable(accountId: string, name: string): Promise<boolean>;
   createWorkersSubdomain(accountId: string, name: string): Promise<void>;
+  /** false too for a name with nothing in it, which an upload that was cut leaves: the next upload fills it. */
   workerExists(accountId: string, name: string): Promise<boolean>;
   /** Where a deployed hub keeps its files; null: Cloudflare does not say. */
   workerStorage(accountId: string, name: string): Promise<WorkerStorage | null>;
@@ -311,7 +312,7 @@ export interface FlyCtl {
 
 /** The router's HTTP API as setup uses it (files-api.md §12, §13, §14.2, §15). */
 export interface RouterClient {
-  /** true when `GET /v1/health` answers 200 `{ok: true}`. */
+  /** true when `GET /v1/health` answers 200 `{ok: true}`. Cloudflare's limit for the day is an error: it holds until the next one. */
   health(): Promise<boolean>;
   /** The router's own time in ms: the `Date` of that answer. An `ApiError` where no router answers. */
   clock(): Promise<number>;
@@ -374,8 +375,12 @@ export interface LunafoldCli {
    * the number on its screen. After "ok" the program trusts the passkeys that came with it, until a new token is kept.
    */
   joinCheck(bin: string, yes: JoinCheck): Promise<JoinChecked>;
-  hooksInstall(bin: string): Promise<void>;
-  hooksUninstall(bin: string): Promise<void>;
+  /**
+   * `lunafold hooks install`: the hooks, and Lunafold's tools in the agents that take them (config.md §7). One line for each
+   * agent whose settings could not be changed; the hooks are there all the same.
+   */
+  hooksInstall(bin: string): Promise<string[]>;
+  hooksUninstall(bin: string): Promise<string[]>;
   /**
    * `lunafold machine status --json`: the machine as the router sees it, read with this Mac's device token (a run with
    * no admin token, D-339); null when the command fails or prints something else.
@@ -580,7 +585,7 @@ export interface Output {
    * `link` as a code to scan that fits the window, else the link itself, with `words` as the waiting line under it. Of
    * `over` one line stands above: `scan` over the code, `open` over the bare link.
    */
-  code(link: string, words: string, over?: { scan: string; open: string }): CodeWait;
+  code(link: string, words: string, over?: { scan: string; open?: string }): CodeWait;
   /** The row of moons with the last line. `full`: all is done; else the row ends one short of the full moon. */
   finish(full: boolean, line: string): void;
   /** What another program printed: shown only with `--verbose`, without what may be secret. */

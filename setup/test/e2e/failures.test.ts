@@ -988,15 +988,69 @@ describe("uninstall", () => {
     expect(w.output()).toContain("Removed /Volumes/Big/.lunafold-data, where Lunafold kept big files.");
   });
 
+  it("after a setup that stopped before the program had its settings, it sends nobody to look for hooks", async () => {
+    const w = new World();
+    w.prompt.on(/^Remove /, true);
+    w.cf.failDeploys = 2;
+    await expect(w.init()).rejects.toMatchObject({ code: "wrangler_failed" });
+    expect([w.fs.files.has(`${HOME}/.lunafold/bin/lunafold`), w.fs.files.has(`${HOME}/.lunafold/config.json`)]).toEqual([true, false]);
+    await w.uninstall();
+    // The program itself would answer "not set up on this laptop", and the person would look for entries that nobody made.
+    expect([w.fs.files.has(`${HOME}/.lunafold/bin/lunafold`), w.hooksUninstalled]).toEqual([false, 0]);
+  });
+
   it("names in the account only what the record says is there", async () => {
     const w = new World();
     w.prompt.on(/^Remove /, true);
-    // Stopped before its hub was made: the storage is there, and the name of the hub is only drawn.
-    w.cf.failDeploys = 2;
-    await expect(w.init()).rejects.toMatchObject({ code: "wrangler_failed" });
+    // Stopped right before its upload began: the storage is there, and the name of the hub is only drawn.
+    const api = w.cf.api.bind(w.cf);
+    w.cf.api = (token) => {
+      const cf = api(token);
+      return { ...cf, createBucket: async (id, name) => (w.cf.put("lunafold-k3x9a2", {}, { deploys: 0, createdAt: w.t }), cf.createBucket(id, name)) };
+    };
+    await expect(w.init()).rejects.toMatchObject({ code: "hub_filling" });
+    expect(w.state().router).toMatchObject({ workerName: w.hub });
     await w.uninstall();
     expect(w.output()).toContain(`Cloudflare dashboard → R2 → ${(w.state().bucket as { name: string }).name} → empty it, then delete it`);
-    expect(w.output()).not.toContain("wrangler delete");
+    expect(w.output()).not.toMatch(/wrangler delete|was cut|asks you to sign in/);
+  });
+
+  const DELETES = "Cloudflare asks you to sign in again for it. It may warn of containers: Lunafold made none.";
+  describe.each([[[]], [["--purge"]]])("%j, of the hub's name in the account", (args) => {
+    it.each<[string, (w: World) => void, number]>([
+      ["after an upload that was cut", (w) => (w.cf.emptyDeploys = 2), 0],
+      ["after a cut right behind the upload", (w) => (w.cf.cutDeploys = 2), 1],
+    ])("%s", async (_, cut, deploys) => {
+      const w = new World();
+      w.prompt.on(/^Remove /, true);
+      cut(w);
+      await expect(w.init()).rejects.toMatchObject({ code: "wrangler_failed" });
+      const { hub } = w;
+      expect(w.worker().deploys).toBeGreaterThanOrEqual(deploys);
+      await w.uninstall(args);
+      expect(w.output()).toContain(
+        `The upload of your hub was cut. Its name can still be in your Cloudflare account. If no other computer uses it, delete it:\n${DELETES}\n  CLOUDFLARE_ACCOUNT_ID=${ACCOUNT_ID} npx wrangler delete --name ${hub}\n`,
+      );
+      // The hub never heard of this computer.
+      expect(w.output()).not.toMatch(/still lets|Remove the lunafold entries/);
+      expect(w.hooksUninstalled).toBe(0);
+    });
+
+    it("of a whole setup", async () => {
+      const w = new World();
+      w.prompt.on(/^Remove /, true);
+      w.cf.subdomain = null;
+      await w.init();
+      expect(w.state()).not.toHaveProperty("begun");
+      const { hub } = w;
+      await w.uninstall(args);
+      const out = w.output();
+      expect(out).toContain(`(this deletes your synced files and history there):\n${DELETES}\n  CLOUDFLARE_ACCOUNT_ID=${ACCOUNT_ID} npx wrangler delete --name ${hub}\n`);
+      expect(out).toContain("Your hub still lets this Mac in. To end that, open your dashboard: Machines → ");
+      expect(out).toMatch(new RegExp(`Your account keeps its address ${w.cf.subdomain}\\.workers\\.dev\\. It is free\\.`));
+      expect(out).not.toContain("was cut");
+      expect(w.hooksUninstalled).toBe(1);
+    });
   });
 
   it("ends the sign-in that a killed run left, for there may be no next one; beside a setup that runs it stops before it takes anything", async () => {

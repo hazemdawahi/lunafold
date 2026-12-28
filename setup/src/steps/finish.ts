@@ -1,7 +1,8 @@
 // The end of a run: the `lunafold` command on PATH, the last lines, and whether what they say is true.
 import { DASHBOARD } from "../constants.ts";
-import { type Ctx, persist, routerUrl } from "../context.ts";
+import { type Ctx, persist, routerUrl, sessionsOn } from "../context.ts";
 import { DEFAULTS, type FirstLook, type LookAgent } from "../contract.ts";
+import { restsUntil } from "../errors.ts";
 import { pathOf } from "../lib/clean-path.ts";
 import {
   asCommand,
@@ -21,7 +22,8 @@ import { platformOf } from "../platform/index.ts";
 import { agentStart, FIRST_AGENT, FIRST_COMMAND, signInOf } from "../run/agents.ts";
 import { listed } from "../run/background.ts";
 import { within } from "../run/folder.ts";
-import { need } from "./common.ts";
+import { need, routerFor } from "./common.ts";
+import { agentsWithTools, takesCommands } from "./laptop.ts";
 
 // ---- the `lunafold` command -------------------------------------------------------------------------------------------
 
@@ -74,21 +76,26 @@ export async function commandOnPath(ctx: Ctx): Promise<void> {
 
 // ---- the last lines (config.md §7) ------------------------------------------------------------------------------------
 
+/** Whether the hub shows this computer online. `until`: it answers nobody today, and goes on then. */
+export type Online = boolean | { until: string };
+
 /** What a run knows at its end. That a passkey exists goes without saying: without one it ends in another way. */
 export interface LastFacts {
   look: FirstLook | null;
   /** The agent that was signed out has signed in since. */
   signedIn: boolean;
-  /** Claude's part for the sessions that the phone starts; "no npm": there is no npm that could install it. */
+  /** Claude's part for the sessions that the dashboard starts; "no npm": there is no npm that could install it. */
   adapter: boolean | "no npm";
   hooks: boolean;
-  online: boolean;
+  online: Online;
   /** The linked folder is where it was. */
   folder: boolean;
   /** The project that the person starts in when he stands outside the linked folder. */
   here: string;
-  /** The passkey was made on this computer, so the reply shows in its browser. */
-  onThisComputer?: true;
+  /** The agents that have Lunafold's tools. */
+  tools: string[];
+  /** Whether this computer takes commands of the others; null: not on this system. */
+  commands: boolean | null;
 }
 
 /** `what`: a sentence with a small letter. `next`: the one way on. `reply`: after it the first message can be sent. */
@@ -115,12 +122,19 @@ function ours({ io, paths, state }: Ctx, args: string): string {
   return state.noModifyPath === true ? `\`${asCommand(io.sys.home, paths.bin)} ${args}\`` : `\`lunafold ${args}\` in a new window`;
 }
 
-/** The first thing that is not as it has to be; null: all is. */
-export function missingOf(ctx: Ctx, facts: Omit<LastFacts, "here">): Missing | null {
-  const { io, state } = ctx;
-  const { look, adapter, hooks, online } = facts;
+/** What is missing while the hub does not show this computer; null: it does. */
+export function unseen(ctx: Ctx, online: Online): Missing | null {
+  if (online === true) return null;
+  if (online !== false) return { what: "your hub rests: Cloudflare's limit for today is reached.", next: `wait until ${online.until}. It goes on by itself then.` };
+  return { what: `your hub does not see ${platformOf(ctx.io).thisComputer} yet.`, next: `run ${ours(ctx, "doctor")}. It says what is wrong.` };
+}
+
+/** What sessions of our own need of the agent here. */
+function agentMissing(ctx: Ctx, facts: Pick<LastFacts, "look" | "signedIn" | "adapter">): Missing | null {
+  if (!sessionsOn(ctx)) return null;
+  const { io } = ctx;
+  const { look, adapter } = facts;
   const agents = look?.agents ?? [];
-  if (!facts.folder) return { what: `your folder ${tilde(io.sys.home, state.folder?.path ?? "")} is gone.`, next: "put it back. Until then nothing syncs." };
   if (agentThere(facts) === undefined) {
     const signedOut = agents.find((a) => a.state === "signed_out");
     if (signedOut !== undefined) return { what: `${signedOut.name} is not signed in yet.`, next: `run ${signInOf(signedOut, io.sys)}.`, reply: true };
@@ -132,21 +146,28 @@ export function missingOf(ctx: Ctx, facts: Omit<LastFacts, "here">): Missing | n
   if (adapter !== true) {
     const run = "`npx lunafold init --adapter`";
     return {
-      what: `${FIRST_AGENT.name}'s part for sessions from your phone is missing.`,
-      next: `${adapter === "no npm" ? `install Node from nodejs.org, it comes with npm. Then run ${run}.` : `run ${run}. It says what is in the way.`} Sessions that you start here show on your phone already.`,
+      what: `${FIRST_AGENT.name}'s part for sessions from your dashboard is missing.`,
+      next: `${adapter === "no npm" ? `install Node from nodejs.org, it comes with npm. Then run ${run}.` : `run ${run}. It says what is in the way.`} Sessions that you start here show on your dashboard already.`,
     };
-  }
-  if (!hooks) {
-    return { what: `the hooks for ${FIRST_AGENT.name} are missing.`, next: `run ${ours(ctx, "hooks install")}. It says what is in the way.` };
-  }
-  if (!online) {
-    return { what: `your hub does not see ${platformOf(io).thisComputer} yet.`, next: `run ${ours(ctx, "doctor")}. It says what is wrong.` };
   }
   return null;
 }
 
+/** The first thing that is not as it has to be; null: all is. */
+export function missingOf(ctx: Ctx, facts: Omit<LastFacts, "here" | "tools" | "commands">): Missing | null {
+  const { io, state } = ctx;
+  const { hooks, online } = facts;
+  if (!facts.folder) return { what: `your folder ${tilde(io.sys.home, state.folder?.path ?? "")} is gone.`, next: "put it back. Until then nothing syncs." };
+  const agent = agentMissing(ctx, facts);
+  if (agent !== null) return agent;
+  if (!hooks) {
+    return { what: `the hooks for ${FIRST_AGENT.name} are missing.`, next: `run ${ours(ctx, "hooks install")}. It says what is in the way.` };
+  }
+  return unseen(ctx, online);
+}
+
 /** "a program in the background, hooks for Claude Code and one line in ~/.zshrc": all that uninstall takes away again. */
-function addedHere({ io, state }: Ctx): string[] {
+function addedHere({ io, state }: Ctx, tools: string[]): string[] {
   const lines = [state.pathLine, state.startLine].flatMap((line) => (line === undefined ? [] : tilde(io.sys.home, line.profile)));
   const files = [...new Set(lines)].map((file) => `${lines.filter((f) => f === file).length === 1 ? "one line" : "two lines"} in ${file}`);
   return [
@@ -154,36 +175,58 @@ function addedHere({ io, state }: Ctx): string[] {
     ...(state.done.hooks === undefined ? [] : [`hooks for ${FIRST_AGENT.name}`]),
     ...files,
     ...(platformOf(io).os === "windows" && state.done.launchd !== undefined && !state.noModifyPath ? ["one folder in your `Path`"] : []),
+    ...(tools.length === 0 ? [] : [toolsOf(tools)]),
   ];
 }
 
-/** "Full moon" when nothing is missing, else the first thing that is; what was added here, and the first message. */
-async function lastLines(ctx: Ctx, facts: LastFacts): Promise<void> {
+/** Lunafold's tools in the settings of these agents. */
+export const toolsOf = (agents: string[]): string => `Lunafold's tools for ${listed(agents)}`;
+
+/** Which agent did not get the tools and why, and whether the other computers can start commands here (config.md §1); null: not a word of that. */
+export function sayTools(ctx: Ctx, on: boolean | null): void {
+  const { io, session } = ctx;
+  for (const line of session.toolNotes ?? []) io.out.warn(line);
+  delete session.toolNotes;
+  if (on === true) io.out.info("Your other computers can run commands here.");
+  if (on === false) io.out.info(`Your other computers cannot run commands here. To allow it: ${ours(ctx, "jobs on")}`);
+}
+
+/** What to do now that all is there: work as always, or the first message of sessions of our own. */
+async function firstStep(ctx: Ctx, facts: LastFacts): Promise<string> {
   const { io, state } = ctx;
   const { cwd, home } = io.sys;
+  const linked = state.folder?.path ?? facts.here;
+  if (!sessionsOn(ctx)) return `work in ${tilde(home, linked)} as always. It syncs by itself.`;
+  const { type, newWindow } = await agentStart(ctx, agentThere(facts)?.command ?? facts.look?.agents[0]?.command ?? FIRST_COMMAND);
+  const inside = within(linked, cwd);
+  const there = `run \`cd ${typed(home, inside ? cwd : facts.here)}\`, type \`${type}\` and ask something`;
+  const start = newWindow ? `open a new window, ${there}` : inside ? `type \`${type}\` here and ask something` : there;
+  return `${start}. Your dashboard shows the reply.`;
+}
+
+/** "Full moon" when nothing is missing, else the first thing that is; what was added here, and what comes next. */
+async function lastLines(ctx: Ctx, facts: LastFacts): Promise<void> {
+  const { io, state } = ctx;
   const missing = missingOf(ctx, facts);
   io.out.finish(missing === null, missing?.what ?? "setup is done.");
-  const added = addedHere(ctx);
+  const added = addedHere(ctx, facts.tools);
   // One line in one file is one thing, all else are several.
   const one = added.length === 1 && /^(?:a|one) /.test(added[0] ?? "");
   if (added.length > 0) io.out.info(`Added here: ${listed(added)}. \`npx lunafold uninstall\` removes ${one ? "it" : "them"}.`);
 
-  const { type, newWindow } = await agentStart(ctx, agentThere(facts)?.command ?? facts.look?.agents[0]?.command ?? FIRST_COMMAND);
-  const inside = within(state.folder?.path ?? facts.here, cwd);
-  const there = `run \`cd ${typed(home, inside ? cwd : facts.here)}\`, type \`${type}\` and ask something`;
-  const start = newWindow ? `open a new window, ${there}` : inside ? `type \`${type}\` here and ask something` : there;
-  const reply = facts.onThisComputer ? "The page in your browser shows the reply." : "Your phone shows the reply.";
-  if (missing === null) io.out.info(`Next: ${start}. ${reply}`);
-  else io.out.info(`Next: ${missing.next}${missing.reply ? ` Then ${start}. ${reply}` : ""}`);
+  sayTools(ctx, facts.commands);
+  if (missing === null) io.out.info(`Next: ${await firstStep(ctx, facts)}`);
+  else io.out.info(`Next: ${missing.next}${missing.reply ? ` Then ${await firstStep(ctx, facts)}` : ""}`);
   if (state.cloudflare?.plan === "paid") io.out.info(`Workers Paid bills by use. Set a limit for it:\n${DASHBOARD.spendLimitsGuide}`);
 }
 
 /** Says them, once for each first setup: where they were due and a run was cut, the next one says them (`again`). */
-export async function endOfSetup(ctx: Ctx, facts: Omit<LastFacts, "folder" | "here">): Promise<void> {
+export async function endOfSetup(ctx: Ctx, facts: Omit<LastFacts, "folder" | "here" | "tools" | "commands">): Promise<void> {
   const { io, state } = ctx;
   const { path } = need(state.folder, "folder");
   const here = facts.look?.folders.find((f) => f.path === path)?.lastProject ?? path;
-  await lastLines(ctx, { ...facts, folder: await folderThere(ctx), here, ...(state.lastLines?.here ? { onThisComputer: true } : {}) });
+  const more = { folder: await folderThere(ctx), here, tools: await agentsWithTools(ctx), commands: await takesCommands(ctx) };
+  await lastLines(ctx, { ...facts, ...more });
   delete state.lastLines;
   await persist(ctx);
   await platformOf(io).lastWords(ctx);
@@ -192,17 +235,27 @@ export async function endOfSetup(ctx: Ctx, facts: Omit<LastFacts, "folder" | "he
 export const folderThere = async ({ dryRun, io, state }: Ctx): Promise<boolean> =>
   dryRun || (await io.fs.stat(need(state.folder, "folder").path))?.isDirectory === true;
 
+/** What an answer of the hub says of this computer. null: there was none, and no used-up day is why. */
+export async function onlineIn(ctx: Ctx, status: Awaited<ReturnType<Ctx["io"]["look"]["hub"]>>): Promise<Online | null> {
+  const { io, state } = ctx;
+  if (status !== null) return typeof status !== "string" && status.devices.some((d) => d.deviceId === state.bootstrap?.laptopDeviceId && d.presence !== "offline");
+  // The program says only that the hub gave no answer. A used-up day is one, and nothing here is wrong then.
+  const until = await routerFor(ctx).health().then(() => null, (e: unknown) => restsUntil(e, io.clock.now()));
+  return until === null ? null : { until };
+}
+
 /** Waits until the hub shows this computer online, for at most setupHelloWaitMs after its program was started. */
-export async function helloOf(ctx: Ctx): Promise<boolean> {
-  const { io, paths, state } = ctx;
+export async function helloOf(ctx: Ctx): Promise<Online> {
+  const { io, paths } = ctx;
   if (ctx.dryRun) return true;
   const until = io.clock.now() + DEFAULTS.setupHelloWaitMs;
   const wait = io.out.wait(`Waiting for your hub to see ${platformOf(io).thisComputer}`);
   try {
     for (;;) {
       const status = await io.look.hub(paths.bin);
-      if (typeof status !== "string" && status?.devices.some((d) => d.deviceId === state.bootstrap?.laptopDeviceId && d.presence !== "offline")) return true;
-      if (io.clock.now() >= until) return false;
+      const last = io.clock.now() >= until;
+      const online = status === null && !last ? false : await onlineIn(ctx, status);
+      if (online === true || last) return online ?? false;
       await io.clock.sleep(DEFAULTS.cliPollIntervalMs);
     }
   } finally {

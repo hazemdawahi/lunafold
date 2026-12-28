@@ -38,9 +38,9 @@ config.md §9 names. WebDAV (`/dav/…`) is in webdav.md.
   that error; a request that makes progress is never given up. A missing check that is older than `blobRecheckAfterMs`
   by the wall clock once its uploads end (a device that slept in the middle of either) runs again before the commit
   (§5).
-- **A day that is used up (devices, web app).** `platform_quota_exceeded` holds until the next UTC day (`resetAt`), so
-  they do not send that request again within the same call. The caller gets the answer at once and tries again later
-  (§3.3): a call that waited for the next day would hold up everything that waits for it.
+- **A day that is used up (devices, web app, setup).** `platform_quota_exceeded` holds until the next UTC day
+  (`resetAt`), so they do not send that request again within the same call. The caller gets the answer at once and tries
+  again later (§3.3): a call that waited for the next day would hold up everything that waits for it.
 - **Pagination**: list routes take `limit` (default and max `pageMax` unless stated) and `cursor` (opaque string) and
   return `nextCursor` (null at the end). Feed-like routes use their own position fields (`since`, `beforeSeq`, `afterSeq`).
 - Every response carries `Cache-Control: no-store` unless stated, and the security headers of auth.md §9. No CORS
@@ -69,6 +69,8 @@ config.md §9 names. WebDAV (`/dav/…`) is in webdav.md.
 | `GET /v1/guards`, `POST /v1/guards/{id}/confirm`, `POST /v1/guards/{id}/reject` | GET owner, device; confirm owner (web: step-up); reject owner, writing device | 8.8 |
 | `GET /v1/ns/{ns}/file`, `GET /v1/ns/{ns}/zip` | device, web | 9 |
 | `GET /v1/data?spaceId=`, `GET /v1/data/only?deviceId=`, `POST /v1/data/bring`, `POST /v1/data/forget` | GET owner, laptop; bring owner, laptop, or a machine for itself; forget owner, laptop | data-moves.md §7, §8 |
+| `GET /v1/data/missing?spaceId=&cwd=[&on=]` | device, for itself | data-moves.md §8.1 |
+| `PUT /v1/devices/{deviceId}/jobs/{jobId}` | laptop, about another device | 12.2 |
 | `GET /v1/sessions`, `GET /v1/sessions/{id}`, `PATCH /v1/sessions/{id}` | GET owner, device; PATCH owner | 10.1, 10.2 |
 | `POST /v1/sessions`, `GET /v1/session-requests/{requestId}`, `DELETE /v1/session-requests/{requestId}` | owner (POST in a mode that approves by itself, for a session whose place is a laptop: web step-up within `stepUpApproveMaxAgeMs`, or the owner's yes) | 10.3 |
 | `POST /v1/session-requests/{requestId}/trust`, `POST /v1/sessions/{id}/trust` | web (step-up) | 10.3 |
@@ -100,6 +102,8 @@ config.md §9 names. WebDAV (`/dav/…`) is in webdav.md.
 | `GET /v1/machine`, `GET /v1/machine/sizes`, `POST /v1/machine/start`, `/stop`, `/resize` | GET owner, device; POST owner (start of an own machine: web step-up) | 13 |
 | `POST /v1/machines/{id}/stop`, `/start` | owner, or a laptop that has adopted the server (start: web step-up) | 13, power.md §14 |
 | `POST /v1/machines/{id}/restart`, `/start-key` | owner (start-key: web step-up) | 13, power.md §14 |
+| `GET /v1/jobs` | owner, device | 13.2 |
+| `GET /v1/devices/{deviceId}/jobs/{jobId}/output`, `POST /v1/devices/{deviceId}/jobs/{jobId}/stop` | output: device, web; stop: owner, device (auth.md §12) | 13.2 |
 | `GET /v1/ports`, `POST /v1/forwards`, `DELETE /v1/forwards/{id}` | GET owner, device; POST laptop, web; DELETE owner, the forward's laptop | 13.1 |
 | `POST /v1/bootstrap` | bootstrap | 15 |
 | `POST /v1/setup-codes` | web (step-up); admin only while no passkey exists | 15 |
@@ -115,6 +119,32 @@ config.md §9 names. WebDAV (`/dav/…`) is in webdav.md.
 | `GET /v1/app-passwords`, `POST /v1/app-passwords`, `DELETE /v1/app-passwords/{id}` | owner (web POST: step-up) | 15 |
 | `GET /v1/push`, `PATCH /v1/push`, `POST /v1/push/addresses`, `DELETE /v1/push/addresses/{pushId}`, `POST /v1/push/test` | web (no step-up) | push.md §7 |
 | `GET /v1/ws/device`, `GET /v1/ws/view`, `GET /v1/ws/tunnel` | device / web / device | stream.md §1, §12.2 |
+
+### 2.1 Without sessions of our own
+
+While the router runs no sessions of our own (config.md §3, D-1082) it refuses the routes of this table with `403
+forbidden`, `details` `{ "reason": "sessions_off" }` and the message "Lunafold runs no sessions of its own here. Use your
+agent in its own window." The answer comes after the check of who asks: without a credential it stays `401`, and for one
+that may not use the route anyway the plain `forbidden`.
+
+| Refused | For whom |
+|---|---|
+| `POST /v1/sessions`, `PATCH /v1/sessions/{id}`; `GET`, `DELETE /v1/session-requests/{requestId}` and its `/trust` | everybody |
+| below `/v1/sessions/{id}`: `/events`, `/event-keys`, `/trust`, `/resume`, `/prompt`, `/queue/{promptId}`, `/cancel`, `/bring-back`, `/run-on`, `/retry`, `/agent`, `/agent/cancel`, `/agent-mode`, `/permissions/{requestId}`, `/elicitations/{requestId}` | everybody |
+| `POST /v1/agents`, `DELETE /v1/agents/{kind}`, `POST /v1/devices/{id}/agents/{kind}/sign-in` and its `/cancel` | everybody |
+| `PUT /v1/mode` | everybody |
+| `POST /v1/auth/login/options` with `ownerYes: true` (auth.md §4.5) | everybody |
+| `GET /v1/sessions`, `GET /v1/sessions/{id}` | everybody but a laptop, which reads where the conversations of its own terminals stand |
+| every route of a namespace `agt_*` | a machine (auth.md §12) |
+
+- **Every other route of §2 stays as it is**, with who may use it. So do `DELETE /v1/sessions/{id}?purge=1` (§8.9), the
+  one way to take a conversation out of the hub, `DELETE /v1/owner-yes`, which only takes something back, `GET /v1/mode`
+  and `PATCH /v1/settings`: the settings that only sessions read then do nothing.
+- **A held delete of a namespace `agt_*` is left out for a machine,** in `GET /v1/guards` and in `guards` of `GET
+  /v1/status`: it names files.
+- **The router keeps the two lists itself**, of its routes and of the messages of stream.md §5 and §6. A route that
+  stands in neither is refused, so whoever adds one has to say which it is.
+- **A blob is read by its hash alone** (§5), as ever. A machine hears no hash of such a namespace.
 
 ## 3. Errors
 
@@ -153,7 +183,7 @@ that the route always answers with is no answer either.
 | `unsupported_version` | 400 | no | WS subprotocol or `v` unknown | `{supported: [1]}` |
 | `unauthorized` | 401 | no | missing, invalid, expired or revoked credential | `{reason?: "expired"\|"revoked"\|"missing"}` |
 | `code_invalid` | 401 | no | setup, enrollment or bootstrap code, or a new computer's door, proof or claim, unknown, used or expired | — |
-| `forbidden` | 403 | no | the principal's scope does not allow this (auth.md §12) | `{required?}` |
+| `forbidden` | 403 | no | the principal's scope does not allow this (auth.md §12), or it is about a session of our own and there are none (§2.1) | `{required?, reason?: "sessions_off"}` |
 | `origin_mismatch` | 403 | no | `Origin` missing or not `LUNAFOLD_ORIGIN` | — |
 | `csrf_required` | 403 | no | cookie request without `Lunafold-Request: 1` | — |
 | `space_not_allowed` | 403 | no | app password restricted to other spaces | `{spaceId}` |
@@ -167,7 +197,7 @@ that the route always answers with is no answer either.
 | `method_not_allowed` | 405 | no | | `{allow: [string]}` |
 | `conflict` | 409 | no | CAS base mismatch, or a file/dir kind clash | `{conflicts: [{path, expected: Base, current: Entry\|null, authorityDeviceId?}]}`; `authorityDeviceId` for a device's change inside `.git`, objects apart: the repository's git authority (state.md §12), or the device that asks when the repository has none |
 | `stale_epoch` | 409 | no | fencing (modes.md §5.3) | `{sessionId, currentEpoch, holderDeviceId}` |
-| `lease_held` | 409 | yes | another device holds the lease, or may still run the session (modes.md §5.6), or another agent has the conversation (handoff.md §13) | `{holderDeviceId, holderKind, agent?, sessionId?}`: the last two name that agent and the session that goes on |
+| `lease_held` | 409 | yes | another device holds the lease, or may still run the session (modes.md §5.6), or another agent has the conversation (handoff.md §13) | `{holderDeviceId, holderKind, agent?, sessionId?, why?}`: `agent` and `sessionId` name that agent and the session that goes on; `why` is `running` or `behind` (stream.md §5, `lease.request`) |
 | `mode_forbids` | 409 | no | only from a router older than D-451: the mode does not allow it | `{mode}` |
 | `mass_delete_guard` | 409 | no | commit stored for confirmation (state.md §9) | GuardConfirmation |
 | `case_conflict` | 409 | no | case-insensitive name collision (state.md §5.3) | `{path, existingPath}` |
@@ -185,7 +215,7 @@ that the route always answers with is no answer either.
 | `queue_full` | 409 | no | `promptQueueMax` reached | `{limit}` |
 | `start_key_unavailable` | 409 | no | the router cannot seal a start key: `LUNAFOLD_START_KEY_SECRET` is not set (power.md §8.2) | none |
 | `laptop_not_present` | 409 | yes | a pick of a laptop (`bring-back`, `run-on`, a new session's `deviceId`), or a forward from the web page, needs it present | — |
-| `machine_unavailable` | 409 | yes | a pick of the machine (`run-on`, a new session's `deviceId`) that it cannot take now; nothing changed | `{deviceId, reason: PausedReason}` |
+| `machine_unavailable` | 409 | yes | a start on a device that is not there (§12.2), or a pick of the machine (`run-on`, a new session's `deviceId`) that it cannot take now; nothing changed | `{deviceId, reason: PausedReason}`; for a start (§12.2) `{deviceId, reason: "off"\|"offline"\|"stopping"\|"asleep", since?, asked: false}` |
 | `state_unavailable` | 409 | yes | the conversation is not stored: it is only on an offline device, or on another one than the picked one (modes.md §4). Or a part of the session is only on an offline device (`behind`, stream.md §7.5) | `{deviceId}` (that device) |
 | `machine_not_configured` | 409 | no | no provider set up | — |
 | `machine_always_on` | 409 | no | own machine without a way to stop it and one to start it again (power.md §11.2) | — |
@@ -214,7 +244,7 @@ that the route always answers with is no answer either.
 | `upload_budget_exceeded` | 429 | no | daily upload budget of the principal used up (§3.3) | `{limitName, limit, resetAt}` |
 | `internal` | 500 | yes | unexpected router error | `{ref}` |
 | `blob_missing` | 500 | no | an entry references a blob that is not stored; a commit, a restore or a guard's confirmation that names a blob which GC deleted (nothing is applied; the writer checks its chunks, uploads and commits again under a new key, state.md §2.2) | `{sha256}` |
-| `not_supported` | 501 | no | the agent or provider lacks the capability | `{capability}` |
+| `not_supported` | 501 | no | the agent or provider lacks the capability | `{capability}`; for a start also `reason: "windows"\|"update"` (§12.2) |
 | `provider_error` | 502 | yes | unexpected provider answer | `{providerStatus, providerCode}` |
 | `provider_auth_failed` | 502 | no | provider token invalid or revoked | — |
 | `machine_not_found` | 502 | no | the provider machine no longer exists | — |
@@ -273,7 +303,8 @@ the file as it was here is kept for `setupKeptDays`, state.md §13.7; details `{
 the key paths or lines, never a value, and the folder of the kept files in tokenized form; it goes after
 `setupConflictShownMs`), `unsafe_path` (materialization refused a path, state.md §5.4, or a remote change was not
 written on the device, state.md §8.1; details `{path, rule}`: `rule` says why, such as `name_collision`, `kept_local`,
-`disk_refused`, `no_permission`, `blob_missing`, `git_locked`, `write_failed`, `not_syncable`, `refused_folder` (the
+`disk_refused`, `no_permission`, `blob_missing`, `git_locked`, `write_failed`, `not_syncable`, `big_files_closed` (a big
+file ended there, and the records that say whether this device has it do not open, data-moves.md §4.5), `refused_folder` (the
 linked folder itself was refused, so nothing of it syncs: without a path, and `lunafold doctor` says why there), on Windows `in_use`,
 `symlink_unsupported` or a `windows_…` name rule (state.md §8.1), or the path rule an invalid remote path breaks, and is
 absent for a path under a symlink; one warning per space has rule `disk_full`, the first path that waits for room and
@@ -342,10 +373,26 @@ agent-state `unsafe_path` carries `details.path`, the device path in tokenized f
   /v1/blobs/…`, a batch, a WebDAV `PUT`) answer `503 platform_quota_exceeded` with `resetAt` as soon as only a part of the
   day is left (D-805): `doWaitReservePercent` for what a device can wait with, `doNowReservePercent` for what it cannot,
   and `doRowsReservePercent` for web sessions and app passwords. Sign-in, leases, prompts and events live on the rest.
-  When the whole day is used up, on any storage, the router rests until 00:00 UTC. Cloudflare starts no object of the
-  account until then, also for a request that only reads (developers.cloudflare.com/durable-objects/platform/pricing), and
-  every route answers this error. One that still runs answers what only reads, until it sleeps. Sessions go on where they
-  are.
+  Sessions go on where they are. A commit takes a row for each entry that it changes, and a renamed or moved folder is one
+  for each file in it: 10,000 files are a tenth of the day.
+- **The router ends its day before Cloudflare does** (D-1126), on any storage. Its own day has `doDayMarginPercent` less
+  than `doRowsWrittenPerDay` and `doRequestsPerDay`. The reserves above, the warning `free_plan_quota` and its `percent`
+  count from there, so 100 is the end of the router's own day. After it every call that writes answers `503
+  platform_quota_exceeded` with `resetAt`, and reading goes on until the next day: `GET`, `HEAD`, and `POST
+  /v1/blobs/batch-get`, with which a device fetches files. Two reads only wait for what nobody can write any more, so they
+  answer this error too: `GET /v1/join-requests/{id}` while the request `asks`, and `GET /v1/passkeys` with an admin token
+  while there is none. What the router writes by itself (events, leases, alarms, the time of a report) lives on the margin.
+- **What goes on after the router's own day** (D-1129), since it takes access away or stops something, for whoever may call
+  it on any other day: `DELETE` of `/v1/devices/{id}`, `/v1/web-sessions/{id}`, `/v1/passkeys/{id}`,
+  `/v1/app-passwords/{id}`, `/v1/owner-yes` and `/v1/values/yes/{id}`; `POST` to `/v1/auth/logout`, `/v1/bootstrap`,
+  `/v1/machine/stop`, `/v1/machines/{id}/stop`, `/v1/sessions/{id}/cancel` and
+  `/v1/devices/{deviceId}/jobs/{jobId}/stop`; and `POST` to `/v1/auth/login/options` and `/v1/auth/login/verify` with a web
+  session, whose unlock they are. Without one these two answer this error like every other write.
+- **Past Cloudflare's own limit** nothing goes on, reading neither. Cloudflare starts no object of the account until 00:00
+  UTC (developers.cloudflare.com/durable-objects/platform/pricing), and every route answers this error. The Worker makes
+  it from Cloudflare's words, among them `Exceeded allowed rows read or written in Durable Objects free tier.`, which is
+  `quota: "doRowsWrittenPerDay"`. The router cannot know when Cloudflare stops it: that came between one and two hours
+  after the limit, and what other apps of the account use counts too.
 - **Requests** (D-504). The same holds for `doRequestsPerDay`, whichever of the two ends first; `quota` names it, in the
   error and in `free_plan_quota`. The router counts every call to `Control`, an incoming WebSocket message as a
   twentieth, each alarm, and every call to the objects of its own storage, which a Worker reports with its next request.
@@ -406,8 +453,8 @@ Rules:
   `blobBatchMaxBytes` with the framing), at most `uploadConcurrency` requests at a time; larger files use `GET
   /v1/blobs/{sha256}` per chunk. A hash missing from the manifest is absent: the file fails for that pass and is
   tried again with a wait that doubles, and after its fifth failure in a row reported and left to the full rescans (D-137,
-  D-320, state.md §8.1). A `batch-get` the router refuses with `platform_quota_exceeded` (it is a POST, and the
-  day's row budget is spent) ends the device's round, which comes again after `retryAfterMs` (D-320). One
+  D-320, state.md §8.1). A `batch-get` that is refused with `platform_quota_exceeded` (past Cloudflare's own limit, §3.3)
+  ends the device's round, which comes again after `retryAfterMs` (D-320). One
   `batch-get` is one Durable Object request and at most `blobBatchMaxCount` R2 reads, inside the Free plan's limits
   (config.md §9).
 - **The router's own storage** (state.md §2.4): the routes and their answers are the same. In place of one R2 request
@@ -441,6 +488,8 @@ string|null, "state": "present"|"missing", "lastActivityAt": int|null }`.
 - `parentProjectId`: the innermost project in the list around this one, other than the linked folder itself.
 - `lastActivityAt`: the newest `lastActivityAt` of its sessions, archived ones too, when the answer was made; a client
   that holds the sessions takes theirs when it is newer.
+- Without sessions of our own (§2.1) a project whose folder is gone is not in the list: it would stay for its sessions,
+  and nobody could archive them. Its state and its rows stay as they are.
 
 | Route | Request | Response |
 |---|---|---|
@@ -622,6 +671,9 @@ c h cpp sh rb php sql svg` → text types (text served inline as `text/plain`); 
   `Content-Length` (computed exactly from the entry list), `Accept-Ranges: none`.
 
 ## 10. Sessions
+
+Without sessions of our own (config.md §3) only a laptop's `GET` of §10.1 and the delete of §8.9 answer here; the rest is
+refused (§2.1).
 
 ### 10.1 List and read
 
@@ -922,7 +974,7 @@ Worker answers `303` to `/#/share?error=no_service_worker` without reading the b
 "presence": "online"|"sleeping"|"offline", "appVersion": string|null, "os": string|null, "arch": string|null,
 "agents": [AgentAuthStatus], "claudeCodeVersion": string|null, "revokedAt": int|null, "sealKey"?: string, "hardware"?:
 Hardware, "diskFreeBytes"?: int, "gpu"?: GpuReport, "addedBy"?: deviceId, "addedVia"?: "ssh"|"line", "capabilities"?: [string], "restore"?:
-RestoreReport, "fileSync"?: DeviceSync }`; `sealKey` is the public half of the
+RestoreReport, "asleep"?: true, "fileSync"?: DeviceSync }`; `sealKey` is the public half of the
 device's seal key (values.md §3, §10.1), absent for one that has none. `addedVia` is how a new server came in (auth.md
 §3.1), and `addedBy` the computer that let it in over SSH, also after that computer was removed; one that joins again is
 there with its new id (auth.md §4.7). A server that came by a line has no computer that reaches it: its sign-in opens on
@@ -939,6 +991,12 @@ without free disk takes that away. A reader draws the texts as text from outside
 know: other devices ask whether it has `setup_sync` (state.md §13.7). It is `[]` for a device that never connected and
 absent from an older router. `restore` is what is back on a computer that joined (stream.md §7.6). It goes with the
 report that no longer has it, one that says `everything` after `restoredShownMs`, and is absent for a removed computer.
+
+`asleep` says of a computer that its last word was that it sleeps: `presence.sleeping` with the reason `system_sleep`
+(stream.md §5). `presence` is `sleeping` only while its connection lives, which ends about half a minute later, and
+`offline` from then on; `asleep` stays until its next `hello` or `presence.awake` (D-837). It is absent after a shutdown
+and after a stop of Lunafold there, since neither ends when somebody opens the lid; and for a server, a removed computer
+and from an older router.
 
 `gpu` is the setup of a server's graphics card (stream.md §7.6). The router checks each field by the pattern of the
 schema. A wrong optional field is left out, and with a wrong or missing required one there is no `gpu`; a state that it
@@ -995,8 +1053,9 @@ A page hears of a report (`status.changed`) when something in it is news, not of
 less than `diskFreeChangeBytes` or `diskFreeChangePercent` percent, whichever is more, away from the value that the
 router shows, and the router goes on showing that one; a disk that gets full, or is full no longer, is always news. The
 time of an agent's check is none either. At every report of any device the router also looks at what only time changes
-in the status: that a device went silent, or is heard again (stream.md §3), and that the day's quota is almost used, or
-a new day began. That is news too. So on an open page `lastSeenAt` says something only of a device that is away: the web
+in the status: that a device went silent, or is heard again (stream.md §3), and that the day's quota is almost used, is
+used up, or began anew. That is news too. While a page is open and `free_plan_quota` stands, the router looks at 00:00 UTC
+by itself. So on an open page `lastSeenAt` says something only of a device that is away: the web
 app's status screen shows it only there. Files that come in are no news either, so that screen asks for the status again
 when it opens.
 
@@ -1038,7 +1097,8 @@ int, "hardware"?: Hardware, "diskFreeBytes"?: int, "gpu"?: GpuReport } ] }` in t
 
 ### 12.1 Agents (D-734, D-736)
 
-What a device does with an added agent, and what it says about it, is in agents.md §3.12.
+What a device does with an added agent, and what it says about it, is in agents.md §3.12. Without sessions of our own all
+of these routes are refused (§2.1).
 
 | Route | Request | Response |
 |---|---|---|
@@ -1053,6 +1113,33 @@ release. A device from an older release that does not know a kind says `unsuppor
 
 A step-up here is one within `stepUpMaxAgeMs` (auth.md §4.4): an added agent is a program that runs on every machine of
 the owner.
+
+### 12.2 A start on another device
+
+`PUT /v1/devices/{deviceId}/jobs/{jobId}` (`JobStartRequest`), with the token of a computer → `200 JobStartResult`. What it
+does, and what the answer means, is in jobs.md §13. `deviceId` is the target, `jobId` the id that the caller made. The router
+checks in this order and asks the target once, for at most `runAskMs`:
+
+| What | Error |
+|---|---|
+| the day is used up | `503 platform_quota_exceeded`, as every request that writes (§3.3) |
+| the shape and the lengths. A `git` that breaks its rule is left out | `422 invalid_request {field}` |
+| the target is the caller | `422 invalid_request {field: "deviceId", reason: "itself"}` |
+| no such device of the owner, or a removed one; the target does not have the space | `404 not_found`; `409 invalid_state {state: "no_space"}` |
+| a server that is off, that stops, or that is not connected | `409 machine_unavailable {deviceId, reason: "off"\|"stopping"\|"offline", since?}` |
+| a computer that sleeps, or that is not connected | `409 machine_unavailable {deviceId, reason: "asleep"\|"offline", since?}` |
+| the target has no `job_start` | `501 not_supported {capability: "job_start", reason}`: `windows` when the computer's `os` is `windows`, else `update` |
+| no answer in time, the connection ended, or the target answered with an `error` | `503 unavailable` |
+
+- **A `200` is always the target's own word**, a refusal too (`state: "refused"`). The router never makes one.
+- **What the router refuses before it asks has `asked: false` in its `details`:** every row of the table but the last. Then it
+  is certain that nothing was started. An error without it says nothing of that, also `platform_quota_exceeded`: Cloudflare can
+  end the router while it waits for the target.
+- Before it asks, the router writes the row of `data_start` (data-moves.md §4.1). `from` is the caller, with `agent` of the
+  request. `trust` is added for a server.
+- The same `jobId` again is asked again: the target knows whether it has it. The router keeps no list of starts, and
+  `command` and `git` stand in none of its tables, logs, events and error texts.
+- The other routes of a job (`GET /v1/jobs`, its output, its stop) are in jobs.md §12.
 
 ## 13. Machine
 
@@ -1075,10 +1162,12 @@ router keeps nothing about a machine in it that a reader could take for a yes: a
 | `POST /v1/machines/{id}/stop`, `/start`, `/restart`, `/start-key` | power.md §14 | `202 MachineStatus` and the refusals of power.md §14; `404 not_found` for an id that is not the machine of modes.md §8 |
 | `POST /v1/machine/resize` | `{ "size": string, "force"?: bool }` | `202 MachineStatus`; `409 machine_busy`; `422 invalid_request` (unknown or unavailable size); `501 not_supported` (own machine) |
 
-On a computer, `lunafold stop [name] [--now] [--yes]` and `lunafold start [name]` (A3, D-761) stop and start an own
+On a computer, `lunafold stop <server> [--now] [--yes]` and `lunafold start [name]` (A3, D-761) stop and start an own
 machine with the laptop's device token, so without an approval in a browser: this computer adopted the server with the
-owner's own sign-in at its provider. Without a name they take the only server. Each follows what happens in one line
-until its end, and Ctrl-C ends the line, not the order. They ask only what a page asks before a stop (power.md §14),
+owner's own sign-in at its provider. Without a name `start` takes the only server. `stop` takes none then and changes
+nothing (exit 2): `lunafold stop` with a job's id ends a command, and whoever forgets the id would turn the server off. It
+says how to name a server and, while a command runs, how to end that one (jobs.md §14.6). Each follows what happens in one
+line until its end, and Ctrl-C ends the line, not the order. They ask only what a page asks before a stop (power.md §14),
 and once whose server it is, where only the owner knows (power.md §13). `--now` cuts the replies; `--yes` agrees to the
 end of programs and of what is on local disks, never to the loss of files that could not be saved. Without a terminal
 nothing is answered for the owner. Exit 0: it is off, or on; 1: it is not, and one line says why.
@@ -1128,6 +1217,17 @@ listens there yet, and until when forwarding is paused. A port that waits and is
 yet, only the words that `lunafold ports` shows it then. `lunafold ports close <port>` ends it. They go through the daemon
 (config.md §3), whose list and listeners they are.
 
+### 13.2 Jobs
+
+The commands that Lunafold keeps on the owner's devices (jobs.md §10, §12). A machine sees and reaches only jobs of the
+sessions that it holds, and never one without a session.
+
+| Route | Request | Response |
+|---|---|---|
+| `GET /v1/jobs?sessionId=&deviceId=` | none | `JobsResponse`, in the order of jobs.md §12; with a filter only those |
+| `GET /v1/devices/{deviceId}/jobs/{jobId}/output` | exactly one of `tail` (1 to `jobReadMaxBytes`), `from` (a byte), `find` (1 to `jobFindMaxChars` characters); `waitMs` (at most `jobRemoteWaitMs`) | `JobOutputResponse`, `Cache-Control: no-store`; `403 forbidden`, `404 not_found` (no such job; for a computer the device's own word, jobs.md §12), `422 invalid_request {field: "tail", reason: "one_of_tail_from_find"}`, `429 rate_limited {retryAfterMs}`, `501 not_supported` (the device keeps no jobs), `503 unavailable` (it did not answer, and no end is kept) |
+| `POST /v1/devices/{deviceId}/jobs/{jobId}/stop` | none | `JobStopResponse`, once the job has ended or its time is over: then `endedAt` is null; `403 forbidden`, `404 not_found`, `501 not_supported`, `503 unavailable` (nothing was stopped, or the answer was lost: the next list says which) |
+
 ## 14. Settings, mode, status, health
 
 - `GET /v1/settings` → `Settings` (config.md §6). `PATCH /v1/settings` (partial) → `Settings`; invalid values →
@@ -1146,6 +1246,7 @@ yet, only the words that `lunafold ports` shows it then. `lunafold ports close <
 - `GET /v1/mode` → `{ "mode", "changedAt" }`. `PUT /v1/mode` `{ "mode": "auto"|"laptop"|"cloud" }` → `{ "mode",
   "changedAt" }`. It moves no session: the owner picks the device of each (`deviceId` in §10.3, `run-on` in §10.7). The
   mode is only where a new session starts that names none; `auto` is stored and answered as `laptop` (modes.md §1).
+  Without sessions of our own the `PUT` is refused (§2.1).
 
 ### 14.1 DeploymentStatus
 
@@ -1155,7 +1256,7 @@ yet, only the words that `lunafold ports` shows it then. `lunafold ports close <
 "sessions": { "total", "running", "awaitingPermission", "paused", "error" }, "warnings": [Warning], "ownerYes"?: { "at":
 int, "modes": { <agent kind>: [mode id] }, "refusedBy"?: [deviceId] }, "passkeys"?: { "newest": { "name", "createdAt" } |
 null }, "connects"?: [string], "adds"?: [ServerAdd], "joins"?: [JoinRequest], "ports"?: PortsStatus (§13.1; absent from
-an older router), "agentSessions"?: true }`. Pushed to viewers as `status.changed`.
+an older router), "agentSessions"?: true, "jobs"?: [JobView] }`. Pushed to viewers as `status.changed`.
 `ownerYes` is there while the owner's yes stands (auth.md §4.5); `refusedBy` names the devices that answered
 `mode_not_allowed` to one of its modes since it was given and took none after: there the two modes are not on.
 
@@ -1166,7 +1267,13 @@ own: the web app lists its passkeys with `GET /v1/passkeys`.
 
 `agentSessions` is `true` while the router runs sessions of our own (`LUNAFOLD_SESSIONS=on`, config.md §3) and absent
 otherwise, never `false`. Absent means off, also from a router older than D-1081. It says nothing about the counts in
-`sessions`, which are there in both cases. A page reads this field alone, and no route changes it.
+`sessions`, which are there in both cases. A page reads this field alone, and no route changes it. While it is absent the
+router refuses what §2.1 names. Until the first answer a page shows the side that it showed last, and turns in place when
+an answer says the other (D-1061).
+
+`jobs` is what waits or runs on the devices, and what ended lately, ordered as in `GET /v1/jobs` (jobs.md §10): enough for
+a page to show it, without a request of its own. Absent when there is none. A machine gets here too only those of the
+sessions that it holds (§13.2).
 
 `"storage": StorageStatus` (optional; absent from a router older than D-505, which has a bucket) says where the contents
 of files are: `{ "kind": "do"|"r2"|"s3", "usedBytes", "own"?: true, "move"?: { "copiedBytes", "totalBytes" },
@@ -1243,7 +1350,7 @@ a valid device, admin or web credential; `503` with the error body when the DO i
 ## 16. Schema names
 
 Every JSON body in this file is a def in `contracts/schema/files-api.json` unless another file is named (`state.json`,
-`stream.json`, `config.json`, `auth.json`, `power.json`, `push.json`; `$id` base `https://schema.lunafold.invalid/v1/`, D-65). TypeScript
+`stream.json`, `config.json`, `auth.json`, `power.json`, `push.json`, `jobs.json`; `$id` base `https://schema.lunafold.invalid/v1/`, D-65). TypeScript
 (`contracts/ts/src/index.ts`) and Go (`app/internal/contract`) use the same names (Go spells initialisms `ID`, `URL`).
 The bodies of `/v1/data…` are defs in `data-moves.json`: `DataView`, `DataOnly`, `DataForgetRequest`, and `DataBringRequest` with a `DataLine`
 as the answer. The bodies of `/v1/values…` are defs in `values.json` (values.md §4.3) and types in `contracts/ts/src/values.ts`.
@@ -1315,11 +1422,16 @@ Error bodies are `common.json` `ErrorResponse`; `{}` bodies are `common.json` `E
 | `POST /v1/join-requests/{id}/yes/options` | `JoinYesOptionsRequest` | `LoginOptionsResponse` |
 | `POST /v1/join-requests/{id}/yes` | `LoginVerifyRequest` | `JoinRequest` |
 | `PUT`, `GET /v1/devices/{id}/start-key` | `power.json` `StartKeyRequest` (PUT) | `power.json` `StartKeyStatus` |
+| `PUT /v1/devices/{id}/jobs/{jobId}` | `job-start.json` `JobStartRequest` | `job-start.json` `JobStartResult` |
+| `GET /v1/data/missing` | — | `data-moves.json` `DataMissing` |
 | `GET /v1/machine`, `POST /v1/machine/start` | — / `{}` | `MachineStatus` |
 | `GET /v1/machine/sizes` | — | `MachineSizesResponse` |
 | `POST /v1/machine/stop`, `/resize` | `MachineStopRequest`, `MachineResizeRequest` | `MachineStatus` |
 | `POST /v1/machines/{id}/stop`, `/restart` | `power.json` `PowerStopRequest` | `MachineStatus` |
 | `POST /v1/machines/{id}/start`, `/start-key` | `{}` | `MachineStatus` |
+| `GET /v1/jobs` | none | `jobs.json` `JobsResponse` |
+| `GET /v1/devices/{deviceId}/jobs/{jobId}/output` | none | `jobs.json` `JobOutputResponse` |
+| `POST /v1/devices/{deviceId}/jobs/{jobId}/stop` | none | `jobs.json` `JobStopResponse` |
 | `GET /v1/ports` | none | `PortsStatus` |
 | `POST /v1/forwards` | `CreateForwardRequest` | `Forward` |
 | `POST /v1/bootstrap` | `BootstrapRequest` | `BootstrapResponse` |

@@ -1,6 +1,8 @@
 import { addsAndSignsIn, aLongList, anOldHub, aServerThatLacksIt, byKeyboard, changesAndChangesBack, itsServerGoesOff, notReadyThere, onAServerThatIsOff, saysWhatWentWrong, signsInForAServer, signsInOnTheWay, startsFromItsPage, startsWithIt, theOldOneIsStillThere, trustNamesTheAgent, whenThisReplyEnds } from "./agents-cases.ts";
 import { test } from "./fixtures.ts";
 
+test.use({ ourSessions: true });
+
 // Any agent switched on, at laptop size, 1440x900. The Playwright project "chromium-laptop" runs this file; agents.spec.ts
 // has the phone, and the same size in WebKit.
 

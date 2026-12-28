@@ -1,0 +1,25 @@
+{
+  "v": 1,
+  "type": "hello",
+  "id": "h-1",
+  "ts": 1797431405000,
+  "instanceId": "01mb2k7q4r8s9t0v1w2x3y4z5b",
+  "bootId": "55ec63c4846a0c7e56e136ba556f1c11",
+  "role": "machine",
+  "appVersion": "0.1.0",
+  "os": "linux",
+  "arch": "amd64",
+  "agents": [],
+  "paths": {
+    "home": "/Users/sam",
+    "spaces": { "spc_01m4ct3ve8hmpcbsmmqz5y9jyz": "/Users/sam/Projects" },
+    "tmpRoot": "/private/tmp/claude-1000",
+    "claudeConfigDir": "/Users/sam/.claude",
+    "uid": 1000
+  },
+  "pathMode": "mirror",
+  "capabilities": ["setup_sync", "power", "ports", "data", "jobs", "job_start"],
+  "held": [],
+  "heads": { "spc_01m4ct3ve8hmpcbsmmqz5y9jyz": 43 },
+  "sealKey": "BCkpP9ogP_UaQb4mxVsLceMyKjco0VyQB2vOrboAK_VbhRGUH5UTyfsIh-KJCfuPw2JdSWkzOd97xJRez6SPZPA"
+}

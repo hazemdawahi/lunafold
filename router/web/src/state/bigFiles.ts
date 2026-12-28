@@ -11,8 +11,23 @@ import { createStore, useStore } from "./store.ts";
 /** The hub's answer; null where it knows no big files, being an older one, or did not say; undefined until it has answered. */
 export type BigFiles = DataView | null | undefined;
 
-const views = createStore<{ by: Readonly<Record<string, DataView | null>> }>({ by: {} });
+/** `late`: why an answer in `by` is not the hub's word of now. A newer one is on its way, or did not come. */
+export interface BigViews {
+  by: Readonly<Record<string, DataView | null>>;
+  late: Readonly<Record<string, "waits" | "failed" | undefined>>;
+}
+
+export const views = createStore<BigViews>({ by: {}, late: {} });
 const put = (ns: string, view: DataView | null) => views.set((s) => ({ by: { ...s.by, [ns]: view } }));
+const mark = (ns: string, late: BigViews["late"][string]) => views.set((s) => ({ late: { ...s.late, [ns]: late } }));
+
+/**
+ * As `BigFiles`, for a sentence that says that nothing is missing: undefined also while what the page has is older than
+ * the last news, and "failed" where the hub's word of now did not come.
+ */
+export function bigNow({ by, late }: BigViews, ns: string): BigFiles | "failed" {
+  return late[ns] === "waits" ? undefined : (late[ns] ?? by[ns]);
+}
 
 /** The folders that a screen shows now, by how many of them do. */
 const watched = new Map<string, number>();
@@ -27,20 +42,25 @@ const keyOf = (ns: string, path: string, deviceId: string) => `${ns}\n${path}\n$
 async function ask(ns: string): Promise<void> {
   const before = asking.get(ns);
   if (before) return void (before.again = true);
-  if (document.visibilityState === "hidden" && ns in views.get().by) return void later.add(ns);
+  if (document.visibilityState === "hidden" && ns in views.get().by) {
+    later.add(ns);
+    return mark(ns, "waits");
+  }
   const mine = { again: false };
   asking.set(ns, mine);
-  let view: DataView | null;
+  let said: DataView | null | undefined;
   try {
-    const said = await bigFilesApi.view(ns);
-    view = Array.isArray(said?.lines) ? said : null;
+    said = await bigFilesApi.view(ns);
   } catch (e) {
-    view = isApiError(e, "not_found", "not_supported") ? null : (views.get().by[ns] ?? null);
+    if (isApiError(e, "not_found", "not_supported")) said = null;
   }
-  // Signed out meanwhile: it is nobody's answer any more.
+  // Signed out meanwhile, or asked again on a new connection: it is nobody's answer any more.
   if (asking.get(ns) !== mine) return;
   asking.delete(ns);
+  // No answer leaves the one before it.
+  const view = said === undefined ? (views.get().by[ns] ?? null) : Array.isArray(said?.lines) ? said : null;
   put(ns, view);
+  mark(ns, view === said ? undefined : "failed");
   if (mine.again && watched.has(ns)) void ask(ns);
 }
 
@@ -59,13 +79,18 @@ function listen(): () => void {
     // What changed before the connection was there, or while it was gone, was told to nobody.
     app.subscribe((s) => {
       const now = s.conn.kind === "open";
-      if (now && !open) askAll();
+      if (now && !open) {
+        asking.clear();
+        for (const ns of watched.keys()) mark(ns, "waits");
+        askAll();
+      }
       open = now;
     }),
   ];
   const seen = () => {
     if (document.visibilityState === "hidden") return;
-    for (const ns of later) if (watched.has(ns)) void ask(ns);
+    // Also where the last answer did not come.
+    for (const ns of watched.keys()) if (later.has(ns) || views.get().late[ns] === "failed") void ask(ns);
     later.clear();
   };
   document.addEventListener("visibilitychange", seen);
@@ -80,7 +105,11 @@ function watch(ns: string): () => void {
   const n = watched.get(ns) ?? 0;
   watched.set(ns, n + 1);
   stop ??= listen();
-  if (n === 0) void ask(ns);
+  if (n === 0) {
+    // Nobody heard the news since it was watched last.
+    mark(ns, "waits");
+    void ask(ns);
+  }
   return () => {
     release();
     const left = watched.get(ns)! - 1;
@@ -90,6 +119,13 @@ function watch(ns: string): () => void {
     stop?.();
     stop = null;
   };
+}
+
+/** Folders that are watched until the sign-out. */
+const kept = new Map<string, () => void>();
+/** Keeps the big files of these folders fresh from now on, whatever shows: who comes back to the first screen finds its sentence there. */
+export function keepBigFiles(ids: readonly string[]): void {
+  for (const ns of ids) if (!kept.has(ns)) kept.set(ns, watch(ns));
 }
 
 /** The big files of a linked folder, kept fresh while the component shows; null for no folder. */
@@ -127,8 +163,10 @@ export async function forget(ns: string, path: string): Promise<void> {
 const withLine = (lines: readonly DataLine[], line: DataLine): DataLine[] => (lines.some((l) => l.path === line.path) ? lines.map((l) => (l.path === line.path ? line : l)) : [line, ...lines]);
 
 whenSignedOut(() => {
+  for (const release of kept.values()) release();
+  kept.clear();
   asking.clear();
   later.clear();
   asked = new Set();
-  views.set({ by: {} });
+  views.set({ by: {}, late: {} });
 });

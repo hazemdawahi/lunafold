@@ -121,7 +121,7 @@ func TestDockerThroughSudo(t *testing.T) {
 
 		t.Run(shell+"/sudo at a terminal, with the owner's Claude plan", func(t *testing.T) {
 			home, dir, bin, log := setup(t)
-			cmd := terminalShells(t)[shell](home, bin, []string{"DOCKER_LOG=" + log, "SUDO_NOPASSWD=1"}, "--router-url", router, "--enroll-code", enrollCode, "--image", image, "--dir", dir)
+			cmd := terminalShells(t)[shell](home, bin, []string{withSessions, "DOCKER_LOG=" + log, "SUDO_NOPASSWD=1"}, "--router-url", router, "--enroll-code", enrollCode, "--image", image, "--dir", dir)
 			screen, code := onTerminal(t, cmd, signInQuestion, "\n")
 			signIn := "docker exec -it lunafold-machine lunafold agent login claude"
 			if want := "Claude is not signed in on this server yet. To sign in, run: sudo " + signIn + "\r\n"; code != 0 || !strings.Contains(screen, want) {

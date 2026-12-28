@@ -15,7 +15,7 @@ import (
 )
 
 const (
-	stopUsage  = "stop [name] [--now] [--yes]"
+	stopUsage  = "stop <server> [--now] [--yes]"
 	startUsage = "start [name]"
 	// exitInterrupted is what a shell expects after Ctrl-C (128 + SIGINT).
 	exitInterrupted = 130
@@ -46,6 +46,8 @@ type powerHub interface {
 	// Confirm is the owner's yes to what Ask showed. It returns once the router knows that this computer has adopted the
 	// server.
 	Confirm(ctx context.Context, id string, saw powerAt) error
+	// Running are the commands that run on the owner's machines, the newest first; none when nobody can say.
+	Running(ctx context.Context) []contract.JobView
 }
 
 // powerAt is a server at its provider. Place, its id and region, tells it from another one of the same name.
@@ -62,13 +64,16 @@ type powerIO struct {
 	Every time.Duration
 }
 
-// runStop is `lunafold stop [name] [--now] [--yes]` (power.md §11). It follows the stop until it ends. --now cuts the
+// runStop is `lunafold stop <server> [--now] [--yes]` (power.md §11). It follows the stop until it ends. --now cuts the
 // replies that run. --yes agrees to the end of programs and of what is on local disks; whose server it is, and files that
 // could not be saved, it never answers.
 func runStop(ctx context.Context, h powerHub, io powerIO, args []string) int {
 	f, pos, err := flags(args)
 	if err == nil {
 		err = onlyFlags(f, "now", "yes")
+	}
+	if len(pos) > 1 { // a name with a blank in it, without quotes
+		pos = []string{strings.Join(pos, " ")}
 	}
 	r, m, code := pickServer(ctx, h, io, contract.PowerStop, stopUsage, pos, err)
 	if r == nil {
@@ -111,7 +116,8 @@ type powerRun struct {
 	noRoom bool
 }
 
-// pickServer finds the server that the owner names, or the only one. Without one the run is nil, and the code says how it ends.
+// pickServer finds the server that the owner names, and for a start also the only one. Without one the run is nil, and the code
+// says how it ends.
 func pickServer(ctx context.Context, h powerHub, io powerIO, verb contract.PowerAction, usage string, pos []string, err error) (*powerRun, powerMachine, int) {
 	none := func(code int, format string, a ...any) (*powerRun, powerMachine, int) {
 		fmt.Fprintf(io.Err, format+"\n", a...)
@@ -130,12 +136,33 @@ func pickServer(ctx context.Context, h powerHub, io powerIO, verb contract.Power
 	if err != nil {
 		return none(exitError, "lunafold: %s", message(err))
 	}
+	// orCommand names the way to end a command, for who takes `lunafold stop` for that.
+	orCommand := func() string {
+		if verb != contract.PowerStop {
+			return ""
+		}
+		run := h.Running(ctx)
+		if len(pos) > 0 && !strings.HasPrefix(pos[0], contract.IDPrefixJob) {
+			run = slices.DeleteFunc(run, func(j contract.JobView) bool { return !strings.Contains(j.Name, pos[0]) })
+		}
+		if len(run) == 0 {
+			return ""
+		}
+		return "\nA command: lunafold jobs stop " + commandArg(run[0])
+	}
 	if len(list) == 0 {
-		return none(exitError, "No server is connected yet. Connect one: %s", contract.SetupCommand("add user@server"))
+		return none(exitError, "No server is connected yet. Connect one: %s%s", contract.SetupCommand("add user@server"), orCommand())
 	}
 	var names []string
 	for _, m := range list {
 		names = append(names, shownText(m.Name))
+	}
+	if verb == contract.PowerStop && len(pos) == 0 {
+		yours := ""
+		if len(names) > 1 {
+			yours = "\nYours: " + strings.Join(names, ", ")
+		}
+		return none(exitUsage, "Which one? A server: lunafold stop %s%s%s", asArg(names[0]), yours, orCommand())
 	}
 	found := list
 	if len(pos) == 1 {
@@ -151,7 +178,7 @@ func pickServer(ctx context.Context, h powerHub, io powerIO, verb contract.Power
 	}
 	switch {
 	case len(found) == 0:
-		return none(exitError, "No server is called %s. Yours: %s", shownText(pos[0]), strings.Join(names, ", "))
+		return none(exitError, "No server is called %s. Yours: %s%s", shownText(pos[0]), strings.Join(names, ", "), orCommand())
 	case len(found) > 1 && len(pos) == 0:
 		return none(exitUsage, "Which server? Say its name: lunafold %s %s\nYours: %s", verb, asArg(names[0]), strings.Join(names, ", "))
 	case len(found) > 1:
@@ -738,6 +765,15 @@ func countLeft(l *contract.PowerLeft) string {
 
 // shownText is a name or a message from elsewhere as one line that cannot steer the terminal.
 func shownText(s string) string { return strings.Join(strings.Fields(handover.Clean(s)), " ") }
+
+// commandArg is a job as an argument of a command: its name, or its id when a shell would take the name for something else.
+func commandArg(j contract.JobView) string {
+	name := shownText(j.Name)
+	if words := strings.Fields(name); len(words) == 0 || slices.ContainsFunc(words, func(w string) bool { return !plainWord.MatchString(w) }) {
+		return j.JobID
+	}
+	return asArg(name)
+}
 
 // asArg is a server's name as an argument of a command.
 func asArg(name string) string {

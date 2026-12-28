@@ -78,10 +78,10 @@ func TestHookInstallKeepsOtherHooks(t *testing.T) {
 		t.Fatal("key order changed")
 	}
 	ours := lunafoldHandlers(t, got)
-	if len(ours) != len(HookEvents) {
+	if len(ours) != len(HookEvents(false)) {
 		t.Fatalf("installed %v", ours)
 	}
-	for _, ev := range HookEvents {
+	for _, ev := range HookEvents(false) {
 		if len(ours[ev]) != 1 || ours[ev][0] != self+"|"+ev+"|"+hookMatcher(ev) {
 			t.Fatalf("%s: %v", ev, ours[ev])
 		}
@@ -132,7 +132,7 @@ func TestHookInstallKeepsOtherHooks(t *testing.T) {
 	}
 	raw, _ = os.ReadFile(path)
 	ours = lunafoldHandlers(t, mustJSON(t, raw))
-	for _, ev := range HookEvents {
+	for _, ev := range HookEvents(false) {
 		if len(ours[ev]) != 1 || !strings.HasPrefix(ours[ev][0], self+"|") {
 			t.Fatalf("%s after re-install: %v", ev, ours[ev])
 		}

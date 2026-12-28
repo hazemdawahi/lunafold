@@ -20,15 +20,21 @@ func waitFor(t *testing.T, what string, so func() bool) {
 
 func hold(t *testing.T) (end context.CancelFunc, over <-chan struct{}) {
 	t.Helper()
-	old := lookEvery
-	lookEvery = 50 * time.Millisecond
+	const often = 50 * time.Millisecond
+	if old := lookEvery; old != often { // a second one leaves it alone: the first one reads it
+		lookEvery = often
+		t.Cleanup(func() { lookEvery, cut = old, false })
+	}
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
 		Hold(ctx)
 	}()
-	t.Cleanup(func() { cancel(); <-done; lookEvery = old })
+	t.Cleanup(func() {
+		cancel()
+		<-done
+	})
 	return cancel, done
 }
 
@@ -78,4 +84,67 @@ func TestHoldEnds(t *testing.T) {
 	}
 	without(t)
 	Hold(context.Background())
+}
+
+// Two reasons are one lock, and the last one lets go.
+func TestTwoReasons(t *testing.T) {
+	set := power(t)
+	endFirst, first := hold(t)
+	waitFor(t, "the lock", func() bool { return len(holders(t)) == 1 })
+	was := holders(t)
+	endSecond, second := hold(t)
+	waitFor(t, "the second reason", func() bool { mu.Lock(); defer mu.Unlock(); return now != nil && now.users == 2 })
+	if is := holders(t); len(is) != 1 || is[0] != was[0] {
+		t.Errorf("held by %v, then by %v", was, is)
+	}
+	endFirst()
+	<-first
+	if is := holders(t); len(is) != 1 || !Holds(t.Context()) {
+		t.Errorf("after the end of the first one %v hold", is)
+	}
+	set(false) // both let go, and both hold again
+	waitFor(t, "the end on battery", func() bool { return len(holders(t)) == 0 && !Holds(t.Context()) })
+	set(true)
+	waitFor(t, "the lock again", func() bool { return len(holders(t)) == 1 })
+	endSecond()
+	<-second
+	if left := holders(t); len(left) != 0 {
+		t.Errorf("%v still hold", left)
+	}
+}
+
+// Holds says beforehand whether a reason would be enough.
+func TestHolds(t *testing.T) {
+	set := power(t)
+	old := lookEvery
+	lookEvery = 0
+	t.Cleanup(func() { lookEvery = old })
+	if !Holds(t.Context()) {
+		t.Error("nothing would hold on mains power")
+	}
+	set(false)
+	if Holds(t.Context()) {
+		t.Error("it would hold on battery")
+	}
+	set(true)
+	_, over := hold(t)
+	waitFor(t, "the lock", func() bool { return len(holders(t)) == 1 })
+	kill(t)
+	<-over
+	if Holds(t.Context()) {
+		t.Error("it holds although somebody ended the lock")
+	}
+	end, again := hold(t) // a new reason asks once more
+	waitFor(t, "the lock again", func() bool { return len(holders(t)) == 1 })
+	if !Holds(t.Context()) {
+		t.Error("it does not hold with a new lock")
+	}
+	end()
+	<-again
+	without(t)
+	_, over = hold(t)
+	<-over
+	if Holds(t.Context()) {
+		t.Error("it holds with nothing to hold it")
+	}
 }

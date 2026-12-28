@@ -3,8 +3,8 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpath
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { buildSync } from "esbuild";
-import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
-import { USAGE } from "../../src/args.ts";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { usage } from "../../src/args.ts";
 import { DEFAULTS } from "../../src/contract.ts";
 import { ApiError, SetupError } from "../../src/errors.ts";
 import { main, report } from "../../src/main.ts";
@@ -14,7 +14,10 @@ const temps: string[] = [];
 afterEach(() => {
   for (const d of temps.splice(0)) rmSync(d, { recursive: true, force: true });
   vi.restoreAllMocks();
+  vi.unstubAllEnvs();
 });
+/** Sessions of our own (config.md §3): `main` reads this process's environment before there is a run. */
+beforeEach(() => void vi.stubEnv("LUNAFOLD_SESSIONS", "on"));
 
 /** A package root on disk (package.json, release-digests.json) whose assets live in the world's filesystem. */
 function packageRoot(w: World, digests: string | null): string {
@@ -64,7 +67,20 @@ describe("main", () => {
     const out = vi.spyOn(process.stdout, "write").mockImplementation(() => true);
     expect((await run(["--help"], w, root)).code).toBe(0);
     expect((await run(["--version"], w, root)).code).toBe(0);
-    expect(out.mock.calls.map((c) => c[0])).toEqual([USAGE, "1.2.3\n"]);
+    expect(out.mock.calls.map((c) => c[0])).toEqual([usage(true), "1.2.3\n"]);
+  });
+
+  it("without sessions of our own there is no --adapter, not in the help either", async () => {
+    vi.stubEnv("LUNAFOLD_SESSIONS", undefined);
+    const w = new World();
+    const root = packageRoot(w, null);
+    const out = vi.spyOn(process.stdout, "write").mockImplementation(() => true);
+    expect(await run(["init", "--adapter"], w, root)).toEqual({ code: 2, errors: "  × Unknown option '--adapter'\n    Fix: run `npx lunafold --help`.\n" });
+    expect(w.calls).toEqual([]);
+    expect((await run(["--help"], w, root)).code).toBe(0);
+    expect(out.mock.calls.map((c) => c[0])).toEqual([usage(false)]);
+    expect(usage(false)).toBe(usage(true).replace(/.*--adapter.*\n/, ""));
+    expect(usage(false)).not.toMatch(/adapter|agent|session|phone/i);
   });
 
   it("init --adapter runs only the adapter step; exit 1 when it is not installed", async () => {

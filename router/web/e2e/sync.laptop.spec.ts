@@ -1,4 +1,4 @@
-import { test } from "./fixtures.ts";
+import { onBothSides, test } from "./fixtures.ts";
 import { fallsBehindAndCatchesUp, filesOfTheProject, filesOnlyThere, onlyWhatDoesNotPass, theLineHasItsPlace } from "./sync-cases.ts";
 
 // How far a machine's files are, beside the sidebar at 1440x900.
@@ -11,12 +11,18 @@ test("laptop: a file that is only on one machine has its line until it has arriv
   await filesOnlyThere(page, mock);
 });
 
-test("laptop: a project names its own files, and no other", async ({ page, mock }) => {
-  await filesOfTheProject(page, mock);
+test.describe("with sessions of our own", () => {
+  test.use({ ourSessions: true });
+
+  test("laptop: a project names its own files, and no other", async ({ page, mock }) => {
+    await filesOfTheProject(page, mock);
+  });
 });
 
-test("laptop: the lists say only what does not pass by itself", async ({ page, mock }) => {
-  await onlyWhatDoesNotPass(page, mock);
+onBothSides(() => {
+  test("laptop: the lists say only what does not pass by itself", async ({ page, mock }) => {
+    await onlyWhatDoesNotPass(page, mock);
+  });
 });
 
 test("laptop: the sentence has its place before the hub has said it", async ({ page, mock }) => {

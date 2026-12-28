@@ -8,7 +8,7 @@ import { unlockName } from "../../auth/unlock.ts";
 import { escapeRemote } from "../../render/remoteText.tsx";
 import { app, toast } from "../../state/app.ts";
 import { homeOf, useMachines } from "../../state/machines.ts";
-import { ADVANCED_FIELDS, draftFrom, KEEP_FIELDS, keepFields, patchFrom, rebased, shownValue, type DraftKey, type NumberField, type SettingsDraft } from "../../state/settings.ts";
+import { advancedFields, draftFrom, KEEP_FIELDS, keepFields, patchFrom, rebased, shownValue, type DraftKey, type NumberField, type SettingsDraft } from "../../state/settings.ts";
 import { WAIT } from "../../state/words.ts";
 import { useFocusKept } from "../focus.ts";
 import { Button, Field, Input, Select } from "../kit.tsx";
@@ -214,17 +214,17 @@ export function SaveSettings({ form, className, children }: { form: SettingsEdit
   );
 }
 
-const ADVANCED_KEYS: readonly DraftKey[] = [...ADVANCED_FIELDS.map((f) => f.key), "pathMode"];
 /** How many of the settings that work by themselves the owner has changed. */
-const ownChanges = (s: Settings) => ADVANCED_FIELDS.filter((f) => s[f.key] !== D[f.key as keyof typeof D]).length + (s.pathMode === "mirror" ? 0 : 1);
+const ownChanges = (s: Settings, advanced: readonly NumberField[]) => advanced.filter((f) => s[f.key] !== D[f.key as keyof typeof D]).length + (s.pathMode === "mirror" ? 0 : 1);
 
 /** `late`: the numbers come after the page, which has shown NumbersComing in their place. */
 export function SettingsForm({ settings, storage, late = false }: { settings: Settings; storage?: StorageStatus; late?: boolean }) {
   const form = useSettingsEdit(settings, storage);
   const [open, setOpen] = useState(false);
   // A value in there that cannot be saved is never out of sight.
-  const problem = ADVANCED_KEYS.some((k) => form.errorFor(k) !== undefined);
-  const changes = ownChanges(settings);
+  const advanced = advancedFields();
+  const problem = [...advanced.map((f) => f.key), "pathMode" as const].some((k) => form.errorFor(k) !== undefined);
+  const changes = ownChanges(settings, advanced);
   // A server has the paths of the computer that made the hub: with a second one it is named.
   const machines = useMachines();
   const home = machines.filter((m) => m.kind === "computer").length > 1 ? homeOf(machines)!.name : null;
@@ -258,7 +258,7 @@ export function SettingsForm({ settings, storage, late = false }: { settings: Se
         </CollapsibleTrigger>
         <CollapsibleContent className="-mx-1 overflow-hidden px-1 data-[state=closed]:animate-collapsible-up data-[state=open]:animate-collapsible-down">
           <div data-slot="settings-advanced" className="flex flex-col gap-6 pt-3 pb-1">
-            {ADVANCED_FIELDS.map((f) => (
+            {advanced.map((f) => (
               <NumberSetting key={f.key} field={f} form={form} />
             ))}
             <Field label="Paths on a server" className="sm:max-w-[22rem]" hint="Where your folders are there. It counts from the server's next start." error={form.errorFor("pathMode")}>

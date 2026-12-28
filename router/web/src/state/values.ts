@@ -1,6 +1,8 @@
 import { parseValuesYes, valuesYesCovers, type ValuesFile, type ValuesProject, type ValuesView, type ValuesYesStatement } from "../../../../contracts/ts/src/values.ts";
 import { baseName } from "../files/paths.ts";
-import { projectName, type ProjectView } from "./projects.ts";
+import type { JobView } from "../contract.ts";
+import { parseHash } from "../ui/addresses.ts";
+import { projectAt, projectInWords, projectName, type ProjectView } from "./projects.ts";
 
 // The values of the projects on one server (values.md §5, §6.1), as its page shows them: which project has the owner's
 // yes, which was started without it, and which computer has to wake up before they come. Names and places, never a value.
@@ -31,8 +33,8 @@ export function filesOf(view: ValuesView, project: ValuesProject): ValuesFile[] 
 
 /**
  * The projects with values that the owner gave this server, and those of `worked` that he did not give it: the ones a
- * session ran in there. A yes that vouches for no key of this server (values.md §3.3) counts once a copy for its key is
- * there, as it does for the server itself (§6.1).
+ * session or a job (`startedIn`) ran in there, or waits to. A yes that vouches for no key of this server (values.md §3.3)
+ * counts once a copy for its key is there, as it does for the server itself (§6.1).
  */
 export function valuesOn(view: ValuesView, server: { deviceId: string; sealKey: string }, worked: readonly ValuesProject[], awake: (deviceId: string) => boolean): ServerValues[] {
   const yeses = view.yeses.flatMap(({ yesId, statement }): ServerYes[] => {
@@ -56,12 +58,37 @@ export function valuesOn(view: ValuesView, server: { deviceId: string; sealKey: 
     .sort((a, b) => (a.project.root < b.project.root ? -1 : 1));
 }
 
+/** The projects of the jobs on one server, also of those that still wait: the owner can give their values there. */
+export const startedIn = (jobs: readonly JobView[], deviceId: string, projects: readonly ProjectView[]): ValuesProject[] =>
+  jobs.filter((j) => j.deviceId === deviceId).flatMap((j) => projectAt(j.spaceId, j.cwd, projects) ?? []);
+
+/** The start whose line was pressed because it needs the owner's yes, for as long as he is on the page of its server. */
+let pressed: JobView | null = null;
+export function askValuesFor(job: JobView): void {
+  pressed = job;
+  window.addEventListener("hashchange", forgetOnLeaving);
+}
+/** By the address and not by the page's own end: a page that is drawn anew has not closed. */
+function forgetOnLeaving(): void {
+  if (pressed && parseHash(location.hash).parts[1] === pressed.deviceId) return;
+  pressed = null;
+  window.removeEventListener("hashchange", forgetOnLeaving);
+}
+
+/** The values that this start waits for: the server's page opens with their question, once. */
+export function valuesAskedFor(all: readonly ServerValues[], deviceId: string, projects: readonly ProjectView[]): ServerValues | null {
+  if (pressed?.deviceId !== deviceId || all.length === 0) return null;
+  const [project] = startedIn([pressed], deviceId, projects);
+  pressed = null;
+  return all.find((v) => project && same(v.project, project) && v.yeses.length === 0) ?? null;
+}
+
 /** What a project is called where its values are spoken of: by its folder's path when another project has the same name. */
 export function valuesProjectName(project: ValuesProject, projects: readonly ProjectView[]): string {
   const known = projects.find((p) => same(p, project));
-  const name = known ? projectName(known) : baseName(project.root) || "This folder";
-  const twin = projects.some((p) => !same(p, project) && projectName(p) === name);
-  return twin ? project.root || name : name;
+  const name = known ? projectInWords(known) : baseName(project.root) || "This folder";
+  const twin = projects.some((p) => !same(p, project) && projectInWords(p) === name);
+  return twin ? project.root || projectName({ root: "", name }) : name;
 }
 
 /** What "Take back" does, before the owner says yes to it: also that a yes for more than this ends for all of it. */

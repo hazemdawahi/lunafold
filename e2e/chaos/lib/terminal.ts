@@ -4,7 +4,7 @@
 // never started, and the real Claude Code never runs. Each terminal has its own process, so several can be open at once.
 import { spawn, type ChildProcess } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { appendFileSync, mkdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { createInterface } from "node:readline";
 import { expect } from "vitest";
@@ -30,7 +30,7 @@ require("node:readline").createInterface({ input: process.stdin }).on("line", (l
 });`;
 
 export class Terminal {
-  readonly sid = randomUUID();
+  readonly sid: string;
   readonly cwd: string;
   readonly transcript: string;
   private readonly process: ChildProcess;
@@ -38,11 +38,14 @@ export class Terminal {
   private readonly waiting = new Map<string, (a: HookAnswer) => void>();
   private parent: string | null = null;
 
+  /** `resumes`: the id of a conversation that is on this computer, which this terminal goes on with (`claude --resume`). */
   constructor(
     private readonly laptop: Laptop,
     private readonly lunafold: string,
     folder = "",
+    private readonly resumes?: string,
   ) {
+    this.sid = resumes ?? randomUUID();
     this.cwd = realpathSync(join(laptop.spacePath, folder));
     // state.md §16: every UTF-16 code unit of the folder outside [A-Za-z0-9] becomes "-".
     this.transcript = join(laptop.claudeConfigDir, "projects", this.cwd.normalize("NFC").replace(/[^A-Za-z0-9]/g, "-"), `${this.sid}.jsonl`);
@@ -69,7 +72,11 @@ export class Terminal {
   async start(): Promise<void> {
     mkdirSync(dirname(this.registry), { recursive: true, mode: 0o700 });
     writeFileSync(this.registry, `${JSON.stringify({ pid: this.process.pid, sessionId: this.sid, cwd: this.cwd, entrypoint: "cli" })}\n`, { mode: 0o600 });
-    const r = await this.hook("SessionStart", { source: "startup" });
+    if (this.resumes !== undefined) {
+      const said = readFileSync(this.transcript, "utf8").split("\n").filter((l) => l !== "").map((l) => JSON.parse(l) as { uuid?: string });
+      this.parent = said.findLast((r) => r.uuid !== undefined)?.uuid ?? null;
+    }
+    const r = await this.hook("SessionStart", { source: this.resumes === undefined ? "startup" : "resume" });
     expect(r.code, `SessionStart hook: ${r.stderr}`).toBe(0);
   }
 

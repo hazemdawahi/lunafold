@@ -54,14 +54,15 @@ func (v View) Lines(width int, color bool) []string {
 			add(fmt.Sprintf("And %d more.", more))
 		}
 	}
-	notes := v.Facts.Notes
+	all := v.Facts.lines()
+	notes := all
 	if !v.Still { // a screen that is written again and again has to fit
 		notes = notes[:min(len(notes), maxNotes)]
 	}
 	for _, n := range notes {
 		lines = append(lines, n.Lines(width)...)
 	}
-	if more := len(v.Facts.Notes) - len(notes); more > 0 {
+	if more := len(all) - len(notes); more > 0 {
 		add(fmt.Sprintf("And %d more. See them: lunafold back", more))
 	}
 	return lines
@@ -123,13 +124,17 @@ func (v View) Change(before View) string {
 	if len(news) > 0 {
 		lines = append(lines, strings.Join(news, " "))
 	}
-	for _, n := range f.Notes {
-		if !slices.Contains(b.Notes, n) {
+	said := b.lines()
+	for _, n := range f.lines() {
+		if !slices.Contains(said, n) {
 			lines = append(lines, n.Lines(math.MaxInt)...)
 		}
 	}
 	return strings.Join(lines, "\n")
 }
+
+// lines are the notes, then those that wait for nobody.
+func (f Facts) lines() []Note { return slices.Concat(f.Notes, f.Told) }
 
 // headline is the first line in sentences. keys: with what a key does.
 func (v View) headline(keys bool) []string {

@@ -2,8 +2,9 @@
 # Lunafold on your own Linux machine (contracts/machine.md §6): writes compose.yaml and machine.env (mode 0600) into a
 # directory and starts the lunafold-machine container with Docker. Run it again to change the image or a setting.
 #
-# On the host, the printed one-liner holds only the router URL and the enrollment code. How Claude signs in is asked on
-# the terminal: Enter for the owner's Claude plan, whose sign-in opens at the end, or an API key, which is not echoed:
+# On the host, the printed one-liner holds only the router URL and the enrollment code. It asks nothing. Only with
+# LUNAFOLD_SESSIONS=on in its environment, which tests set, it asks how Claude signs in: Enter for the owner's Claude
+# plan, whose sign-in opens at the end, or an API key, which is not echoed:
 #   curl -fsSL <url of this file> | sh -s -- --router-url https://<router> --enroll-code lfe_... --image <image>
 #
 # Over SSH, secrets travel on stdin, never on a command line: ssh user@host 'sh -s' reads LUNAFOLD_INSTALL_DEFER=1, this
@@ -68,8 +69,7 @@ LUNAFOLD_INSTALL_USAGE='usage: install.sh [options]
   --report             for a program that runs this: look first, tell each step as a line, ask nothing
   --sign-in AGENT      with --report: where sudo asked for its password, open the sign-in of AGENT at the end too
   -h, --help           show this text
-Settings given replace those of an earlier install in DIR; settings not given are kept. A first install at a terminal
-asks how Claude signs in on this server: with your Claude plan or with an API key.'
+Settings given replace those of an earlier install in DIR; settings not given are kept.'
 
 LF_TOKEN_REFUSED='that is a token from claude setup-token, which Lunafold does not take any more: Anthropic does not let other programs collect or store one. Run this again at a terminal and press Enter to use your Claude plan, or give an Anthropic API key (sk-ant-api...)'
 
@@ -942,7 +942,7 @@ lf_words() {
     not_connected) words='Lunafold is here. This connects it to your hub.' ;;
     ready) words='Ready for Lunafold.' ;;
     low_disk) words="$((fact_disk_free_mb / 1024)) GB are free. That is enough to start, but little for big projects." ;;
-    low_memory) words="This server has $(((fact_memory_mb + 1023) / 1024)) GB of memory. Agents ask for 4." ;;
+    low_memory) words="This server has $(((fact_memory_mb + 1023) / 1024)) GB of memory. Big jobs may need more." ;;
     sudo_password) words='sudo on this server asks for your password.' ;;
     'done') words='Lunafold runs on this server.' ;;
     sudo_again) words='sudo on this server asks for the password each time, which this setup cannot answer. Add the server with root.' ;;
@@ -969,9 +969,9 @@ lf_words() {
       words='Lunafold runs here but does not reach your hub yet. This shows why:'
       command="sudo docker logs --tail 20 $name"
       ;;
-    line_over) words='This line does not work any more. Your phone shows what is next.' ;;
-    refused) words='This server was not let in. Your phone shows why.' ;;
-    expired) words='The hour of this line is over. Make a new one on your phone.' ;;
+    line_over) words='This line does not work any more. Your dashboard shows what is next.' ;;
+    refused) words='This server was not let in. Your dashboard shows why.' ;;
+    expired) words='The hour of this line is over. Make a new one on your dashboard.' ;;
   esac
   # Who pasted a line does that again. Who runs a program of ours adds the server again.
   if [ "$report" = 0 ]; then
@@ -1573,10 +1573,10 @@ lf_step_look() {
   fi
 }
 
-# Only a first install asks, where somebody can answer. Without a credential the server waits for Claude's own sign-in,
-# which an add opens by itself at its end.
+# Only a first install asks, where an agent is on and somebody can answer. Without a credential the server waits for
+# Claude's own sign-in, which an add opens by itself at its end.
 lf_step_question() {
-  if [ "$add" = 0 ] && [ -z "$oauth_token$api_key" ] && lf_terminal &&
+  if [ "$add" = 0 ] && [ -n "$(lf_agents_on)" ] && [ -z "$oauth_token$api_key" ] && lf_terminal &&
     ! lf_docker container inspect "$name" > /dev/null 2>&1; then lf_ask_sign_in; fi
   case $credential_set_at in *[!0-9]*) lf_die "LUNAFOLD_AGENT_CREDENTIAL_SET_AT must be epoch milliseconds" ;; esac
 }
@@ -1738,7 +1738,7 @@ lf_step_word() {
     case $who:$asked in
       asks:*)
         if [ "$shown" != "$word" ]; then
-          lf_show '' 'Now answer on your phone. It asks about this word:'
+          lf_show '' 'Now answer on your dashboard. It asks about this word:'
           printf '\n%s\n' "$word"
           shown=$word
         fi
@@ -1787,9 +1787,9 @@ lf_take_back() {
   rmdir "$dir/install.lock" "$dir" || :
 } > /dev/null 2>&1
 
-# The agents that are on.
+# The agents that are on: none without sessions of our own (contracts/machine.md §1.10).
 lf_agents_on() {
-  echo claude
+  if [ "${LUNAFOLD_SESSIONS:-}" = on ]; then echo claude; fi
 }
 
 # After Enter at the question the owner chose his plan just now, so a login that the volumes may still hold does not
@@ -1802,7 +1802,7 @@ lf_step_sign_in() {
   elif [ "$add" = 1 ] && [ "$report" = 0 ] && lf_terminal; then
     left=0
     if [ -z "$api_key" ]; then for key in $(lf_agents_on); do lf_sign_in "$key" --if-needed; done; fi
-    [ "$left" = 1 ] || lf_show '' 'Next: start a session on your phone and pick this server.'
+    [ "$left" = 1 ] || lf_show '' 'It is on your dashboard now. A project goes there with its first job.'
   elif [ "$asked_password" = 1 ] && [ -n "$sign_in_agent" ] && [ -z "$oauth_token$api_key" ] && lf_ask_runner && [ "$who" = connected ]; then
     lf_tell "sign_in=$sign_in_agent"
     lf_sign_in "$sign_in_agent" --if-needed

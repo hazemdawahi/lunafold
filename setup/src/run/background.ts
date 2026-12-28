@@ -1,4 +1,4 @@
-// Work that goes on behind the screen while setup signs in and waits for the phone: the program, an agent's part, the size
+// Work that goes on behind the screen while setup signs in and waits for the dashboard: the program, an agent's part, the size
 // of a folder. It prints nothing and asks nothing. What went wrong is told where its answer is needed, or at the end.
 import { AsyncLocalStorage } from "node:async_hooks";
 import type { Ctx } from "../context.ts";
@@ -31,9 +31,9 @@ export interface Background {
 }
 
 /** The error of a job: what did not work, why, and one way on. A step's own error says that already. */
-function told(failed: string, e: unknown): SetupError {
+function told(failed: string, e: unknown, now: number): SetupError {
   if (e instanceof SetupError && e.hint !== undefined) return e;
-  const plain = plainly(e);
+  const plain = plainly(e, now);
   const why = plain?.what ?? cleaned(e instanceof Error ? e.message : String(e)).split("\n")[0];
   return new SetupError("background_failed", failed, plain?.fix ?? GOES_ON, { why, cause: e });
 }
@@ -146,7 +146,7 @@ export function background(ctx: Ctx): Background {
         },
         (e: unknown) => {
           state = "failed";
-          error = told(failed, e);
+          error = told(failed, e, io.clock.now());
           if (!stopped) io.out.program(name, e instanceof Error ? (e.stack ?? e.message) : String(e));
           throw error;
         },

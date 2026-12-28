@@ -162,6 +162,9 @@ func (w *World) Project(files map[string]string) {
 	}
 	if _, err := os.Stat(filepath.Join(w.Root, ".git")); err != nil {
 		w.Git("init", "-q")
+		for _, tidies := range []string{"maintenance.autoDetach", "gc.autoDetach"} { // git tidies up while its command runs, not while a test copies the folder
+			w.Git("config", tidies, "false")
+		}
 	}
 	w.Git("add", "-A")
 	w.Git("-c", "user.name=t", "-c", "user.email=t@localhost", "commit", "-q", "--allow-empty", "-m", "all")

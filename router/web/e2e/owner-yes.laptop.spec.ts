@@ -7,6 +7,8 @@ import { aNoChangesNothing, appliesWhenItCan, card, cardByKeyboard, fiveModes, n
 import { modeList, picker, pickMode } from "./session-cases.ts";
 import { chat } from "./shell-cases.ts";
 
+test.use({ ourSessions: true });
+
 // The five permission modes and the owner's yes at laptop size, 1440x900. The Playwright project "chromium-laptop" runs
 // this file; owner-yes.spec.ts has the phone and the cases that do not depend on the size.
 

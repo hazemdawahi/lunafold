@@ -25,6 +25,8 @@ import (
 type Done struct {
 	State machine.State // Made or There
 	Bin   string        // the .venv/bin of a Python unit, "" for the others
+	// Old: they are older than the project's files, or half made, since something works in the project (Machine.Busy).
+	Old bool
 	// Notes are sentences for the agent: the project's own install script that did not run, a folder that somebody else made
 	// from another lock file.
 	Notes []string

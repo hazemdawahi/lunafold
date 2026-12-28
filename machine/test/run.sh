@@ -21,8 +21,9 @@
 #                                       TestOwnServerLatePaths alone, and =add TestAddServer: `npx lunafold add` and
 #                                       the line from the phone, on a hub of its own at LUNAFOLD_TEST_ROUTER_PORT + 2.
 #   sh machine/test/run.sh --projects   build the same, then run only TestProjectsAreReady, which the other forms skip: a
-#                                       server makes four real projects ready. It fetches from the public registries, so
-#                                       it must not guard a merge or a release.
+#                                       server makes four real projects ready; and TestAComputerStartsACommandOnAServer
+#                                       with its packages, which the other forms run without. Both fetch from the public
+#                                       registries, so this must not guard a merge or a release.
 #   sh machine/test/run.sh --gpu        build the same, then run only TestGPUServer: the same add to a server that plays an
 #                                       NVIDIA card, with NVIDIA's own packages (Docker Desktop only). It runs with the rest
 #                                       too when LUNAFOLD_TEST_OWN_SERVER=1 is set.
@@ -93,7 +94,7 @@ if [ "${1:-}" = "--own-server" ]; then
     go test -race -count=1 -timeout 30m -v -run "$tests" ./imagetest/
 elif [ "${1:-}" = "--projects" ]; then
   LUNAFOLD_TEST_READY_PROJECTS=1 LUNAFOLD_TEST_IMAGE=$image LUNAFOLD_TEST_TOOLS="$here/.tools/linux-$arch" \
-    go test -race -count=1 -timeout 40m -v -run '^TestProjectsAreReady$' ./imagetest/
+    go test -race -count=1 -timeout 40m -v -run '^TestProjectsAreReady$|^TestAComputerStartsACommandOnAServer$' ./imagetest/
 elif [ "${1:-}" = "--gpu" ]; then
   LUNAFOLD_TEST_OWN_SERVER=gpu LUNAFOLD_TEST_IMAGE=$image LUNAFOLD_TEST_TOOLS="$here/.tools/linux-$arch" \
     go test -race -count=1 -timeout 30m -v -run '^TestGPUServer$' ./imagetest/

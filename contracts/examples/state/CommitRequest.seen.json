@@ -1,0 +1,19 @@
+{
+  "idempotencyKey": "01m9zm4rdc8kqxw7m2v5t3h9jb",
+  "changes": [
+    {
+      "op": "put",
+      "path": "sessions/5c8e2f1a-9b3d-4e7f-a6c2-0d1e4b8f9a73/transcript.jsonl",
+      "base": { "version": 14 },
+      "kind": "file",
+      "size": 12,
+      "chunks": [
+        { "sha256": "a948904f2f0f479b8f8197694b30184b0d2ed1c1cd2a1ec0fb85d299a192a447", "size": 12 }
+      ],
+      "crc32": "af083b2d",
+      "contentId": "975a5942c66d362ee6e0203f053b726fb268a9fb800ab9f236a1467a0a2a0075",
+      "mtimeMs": 1797431400000
+    }
+  ],
+  "seen": { "5c8e2f1a-9b3d-4e7f-a6c2-0d1e4b8f9a73": 14 }
+}

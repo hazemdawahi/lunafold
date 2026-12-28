@@ -1,8 +1,8 @@
 import { useRef, type ReactNode } from "react";
 import { ChevronDown } from "lucide-react";
 import { Late } from "../home/motion.tsx";
-import { UNDER } from "../home/Tree.tsx";
 import { lessMotion } from "../motion.ts";
+import { UNDER } from "../shared/rows.tsx";
 import { PRESS_ROW, ROW_SIDES, ROW_TEXT } from "./look.ts";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { cn } from "@/lib/utils";

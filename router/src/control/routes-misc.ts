@@ -6,12 +6,14 @@ import { newServerRequest } from "./adds.ts";
 import { DEVICE_NAME, bodyOf, forbid, invalid, isAdmin, isDevice, isWeb, notFound, optBool, optStr, queryInt, reply, requireStepUp, route, str, type Req, type Route } from "./http.ts";
 import { ownerAnswers, startsIn } from "./agents.ts";
 import type { App } from "./app.ts";
+import { guardsWhileOff } from "./background.ts";
 import type { StoredDevice } from "./devices.ts";
 import { asksFirst, yesCovers } from "./owner-yes.ts";
 import { forgetServer, machineStatusOf, ownServers, sendPlans } from "./power/host.ts";
 import { startServer, stopServer } from "./power/routes.ts";
 import { withoutWords } from "./power/view.ts";
 import { currentSession, endCodesOf, findCode, mintEnrollmentCode } from "./routes-auth.ts";
+import { jobsSeenBy } from "./routes-jobs.ts";
 import { onDeviceRevoked } from "./sessions/device.ts";
 import { isAdded, isOwn, parseSettingsPatch } from "./settings.ts";
 import { tellValuesChanged } from "./values.ts";
@@ -81,6 +83,7 @@ export function removeDevice(app: App, d: StoredDevice, at: number): void {
     app.tunnels.closeDevice(d.deviceId, 4401, "unauthorized");
     app.forwards.dropDevice(d.deviceId);
     app.ask.gone(d.deviceId);
+    app.jobs.dropDevice(d.deviceId);
     app.data.forgetDevice(d.deviceId);
     app.hub.clearOutbox(d.deviceId);
     onDeviceRevoked(app.sessions, d, at);
@@ -310,8 +313,10 @@ function putMode(req: Req) {
 }
 
 function status(req: Req) {
-  const all = req.app.status(req.at, seesNames(req));
-  return reply(200, { ...all, machine: seenBy(req, all.machine) });
+  const { jobs = [], ...all } = req.app.status(req.at, seesNames(req));
+  const guards = req.app.sessionsOn ? all.guards : guardsWhileOff(all.guards, req.principal);
+  const seen = jobsSeenBy(req, req.app.jobs, jobs);
+  return reply(200, { ...all, guards, machine: seenBy(req, all.machine), ...(seen.length > 0 && { jobs: seen }) });
 }
 
 function health(req: Req) {

@@ -716,6 +716,29 @@ describe("two computers that seal, and a computer that has a file (§10.2, §10.
     expect(await says(b, all)).toEqual([1]);
   });
 
+  it("a file that a computer left as it is keeps the names that it had; one that is deleted there has none", async () => {
+    await hello(first);
+    const [b, c] = [await join("B"), await join("C")];
+    const f = file("shop");
+    const all = { first, b, c };
+    await put(first, f, ["A"], [copy(b)]);
+    clock.t += 10_000;
+    const edited = clock.t;
+    await put(b, f, ["MINE"], [copy(c)], edited);
+    await ok(have(c, { ...f, version: 1, names: ["MINE"], edited }), 204); // the text of B, as it is
+    expect(await says(first, all)).toEqual([0, "later b 1"]);
+
+    clock.t += 1000;
+    await ok(have(b, { ...f, version: 1, names: undefined, edited: undefined }), 204); // it has a second hard link
+    expect([await says(first, all), await says(b, all)], "nobody took out what is still in it").toEqual([[0, "later b 1"], [1]]);
+    expect((await said(f)).filter((o) => o.asIs).map((o) => o.deviceId), "which says so").toEqual([b.id]);
+    expect(await lacks(f)).toEqual({ [first.id]: "MINE", [b.id]: "", [c.id]: "A" });
+
+    clock.t += 1000;
+    await put(b, f, [], []); // the owner deleted it
+    expect(await lacks(f), "the latest edit took it out").toEqual({ [first.id]: "", [b.id]: "", [c.id]: "A" });
+  });
+
   it("a name that only an older file has goes to every computer; one that a later edit adds stays where it was written", async () => {
     await hello(first);
     await bring(first);
@@ -749,6 +772,99 @@ describe("two computers that seal, and a computer that has a file (§10.2, §10.
     expect(await lacks(f)).toEqual({ [first.id]: "NEW", [b.id]: "NEW", [c.id]: "" });
     expect([await says(first, all), await says(b, all)]).toEqual([[0, "later c 1"], [0, "later c 1"]]);
     expect((await put(c, f, ["A", "NEW", "ONLY"], [copy(b, "with it", 2)])).copies[0].status, "to bring a change is not this part").toBe("stale");
+  });
+
+  it("a text that goes out once more is no new one: what was changed elsewhere since stays there, whoever speaks first", async () => {
+    await hello(first);
+    const [one, two] = [file("one"), file("two")];
+    const t = clock.t;
+    for (const f of [one, two]) await put(first, f, ["A"], [], t);
+
+    // The owner adds a name to both on B, which comes in later. The first computer seals both for it then, and works the time
+    // of its own edit out anew: it is a few milliseconds off (§4.4).
+    clock.t += 60_000;
+    const edited = clock.t;
+    clock.t += 5000;
+    const b = await join("B");
+    await hello(first);
+    const seals = async (f: Json) => expect((await put(first, f, ["A"], [copy(b)], t + 3)).copies[0].status).toBe("stored");
+    const speaks = (f: Json) => ok(have(b, { ...f, names: ["A", "NEW"], edited }), 204);
+    await seals(one);
+    await speaks(one);
+    await speaks(two);
+    await seals(two);
+    expect(await says(first, { first, b })).toEqual([0, "later b 2"]);
+    const { files } = await view();
+    expect(files.map((f: Json) => f.on.find((o: Json) => o.deviceId === first.id).at)).toEqual([t, t]);
+    expect(files.map((f: Json) => f.at), "by which a new computer knows that its own file is the younger one (§4.4)").toEqual([t, t]);
+    expect(await rows(() => put(first, file("three"), ["A"], [], t)), "names that are new here").toBe(1);
+    for (const off of [-3, 3]) expect(await rows(() => put(first, file("three"), ["A"], [], t + off)), "and once more").toBe(0);
+  });
+
+  it("a merge elsewhere is as new as the edit in it, however soon that was after the file came here", async () => {
+    await hello(first);
+    const [one, two] = [file("one"), file("two")];
+    for (const f of [one, two]) await put(first, f, ["A"], [], clock.t);
+    clock.t += 5000;
+    const edited = clock.t;
+    clock.t += 60_000;
+    const [b, c] = [await join("B"), await join("C")];
+    for (const f of [one, two]) await put(b, f, ["A", "NEW"], [copy(c)], edited);
+
+    // C merges it into a file of its own. That text has a time from before the edit, so that it never wins over it (§10.5).
+    const has = (f: Json) => ok(have(c, { ...f, version: 1, names: ["A", "NEW"], edited: edited - 1 }), 204);
+    const sends = (f: Json) => put(c, f, ["A", "NEW"], [], edited - 30_000);
+    await has(one);
+    await sends(one);
+    await sends(two);
+    await has(two);
+    expect(await says(first, { first, b, c })).toEqual([0, "later b 2"]);
+    expect((await view()).files.map((f: Json) => f.by), "whose edit it is").toEqual([b.id, b.id]);
+  });
+
+  it("an edit on both: what was changed elsewhere since stays there, whoever speaks first", async () => {
+    await hello(first);
+    const [one, two] = [file("one"), file("two")];
+    const t = clock.t;
+    for (const f of [one, two]) await put(first, f, ["A"], [], t);
+    clock.t += 60_000;
+    const edited = clock.t; // the owner adds a name to both on B, which comes in later
+    clock.t += 20_000;
+    const own = clock.t; // and changes a value of both on the first computer
+    clock.t += 20_000;
+    const b = await join("B");
+    await hello(first);
+    const seals = async (f: Json) => expect((await put(first, f, ["A"], [copy(b)], own)).copies[0].status).toBe("stored");
+    const speaks = (f: Json) => ok(have(b, { ...f, names: ["A", "NEW"], edited }), 204);
+    await seals(one);
+    await speaks(one);
+    await speaks(two);
+    await seals(two);
+    expect(await says(first, { first, b })).toEqual([0, "later b 2"]);
+    for (const f of [one, two]) expect((await said(f)).find((o) => o.deviceId === first.id), "since when it has the file").toMatchObject({ at: t });
+  });
+
+  it("what the owner took out stays out when a computer that got the whole text passes it on", async () => {
+    await hello(first);
+    const [b, c] = [await join("B"), await join("C")];
+    const all = { first, b, c };
+    for (const [i, off] of [-3, 0, 3].entries()) {
+      for (const who of [first, b, c]) await hello(who);
+      const f = file(`shop-${i}`);
+      await put(first, f, ["A", "OUT"], [copy(b)]);
+      await ok(have(b, { ...f, version: 1, names: ["A", "OUT"], edited: clock.t }), 204);
+      clock.t += 60_000;
+      const out = clock.t;
+      await put(first, f, ["A"], [copy(c)], out);
+      await ok(have(c, { ...f, version: 1, names: ["A"], edited: out }), 204);
+      clock.t += 60_000;
+      const d = await join(`D${i}`);
+      for (const who of [first, b, c]) await hello(who);
+      expect((await put(c, f, ["A"], [copy(d)], out + off)).copies[0].status).toBe("stored");
+      expect((await view()).files.find((x: Json) => x.root === f.root).by, "whose edit it is").toBe(first.id);
+      expect(await lacks(f), `${off} ms off`).toEqual({ [first.id]: "", [b.id]: "", [c.id]: "" });
+    }
+    expect(await says(c, all)).toEqual([3]);
   });
 
   it("a copy that replaces the whole text of an earlier one takes no name out; only the owner does", async () => {
@@ -1151,6 +1267,6 @@ describe("what it costs (§10.7)", () => {
       await ok(have(c, ...taken), 204);
       await later(DAY / 2);
     });
-    expect(quiet, "but for the alarm that the day has anyway").toBeLessThanOrEqual(3);
+    expect(quiet, "but for the alarms that the day has anyway, and the last one's row counts too").toBeLessThanOrEqual(4);
   });
 });

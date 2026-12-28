@@ -43,11 +43,11 @@ func (d *hand) tree() map[string]string {
 func (w *town) sameTree(want map[string]string) {
 	w.t.Helper()
 	for _, d := range w.devs {
-		got := d.tree()
-		for end := time.Now().Add(20 * time.Second); d.away(want) && time.Now().Before(end); got = d.tree() {
+		for end := time.Now().Add(20 * time.Second); d.away(want) && time.Now().Before(end); {
 			time.Sleep(200 * time.Millisecond) // a change that waits is tried again after gitLockRetryMs
 			w.settle()
 		}
+		got := d.tree()
 		for p := range got {
 			if p == ".gitignore" || filepath.Base(p) == ".gitignore" {
 				delete(got, p)
@@ -147,7 +147,11 @@ func TestHandAnotherKindAtItsPath(t *testing.T) {
 					again := first == "restart"
 					t.Run(fmt.Sprintf("%s, born %s, on %s, %s", kind, born, at, first), func(t *testing.T) {
 						t.Parallel()
-						w, lap, gpu := pair(t)
+						w := newTown(t)
+						if at == "lap" {
+							w.folderWait = time.Minute // the big file's delete comes, however busy this computer is
+						}
+						lap, gpu := w.device("lap", contract.DeviceLaptop), w.device("gpu", contract.DeviceMachine)
 						w.repo(lap)
 						if born == "ordinary" {
 							lap.write("p/w/m.pt", "small")
@@ -191,6 +195,86 @@ func TestHandAnotherKindAtItsPath(t *testing.T) {
 					})
 				}
 			}
+		}
+	}
+}
+
+// Two devices replace one big file: the first puts a folder or a link there, and the second makes a small file of it before it hears of
+// that. The folder or the link stays, the small file lies beside it, and nothing else of the second one waits, whatever the router says
+// of the path.
+func TestHandAFolderInItsPlaceIsNoBigFile(t *testing.T) {
+	const p = "p/m.pt"
+	for kind, c := range map[string]struct {
+		play func(d *hand)
+		at   string
+		want string
+	}{
+		"a folder": {func(d *hand) { d.remove(p); d.write(p+"/part.txt", "part") }, p + "/part.txt", "part"},
+		"a link":   {func(d *hand) { d.remove(p); ok(d.t, os.Symlink("main.py", d.abs(p))) }, p, "-> main.py"},
+	} {
+		for _, second := range []string{"mac", "gpu"} {
+			for _, before := range []bool{false, true} {
+				t.Run(fmt.Sprintf("%s, then %s, a router of before %v", kind, second, before), func(t *testing.T) {
+					t.Parallel()
+					w := newTown(t)
+					lap := w.device("lap", contract.DeviceLaptop)
+					far := w.device(second, map[string]contract.DeviceKind{"mac": contract.DeviceLaptop, "gpu": contract.DeviceMachine}[second])
+					far.st.before = before
+					w.repo(lap)
+					lap.write(p, weights("one"))
+					w.settle()
+					w.isData(p)
+					far.has(p, "one")
+					w.roomBig(int64(len(weights("one"))) * 10)
+					far.write(p, "small")
+					far.write("p/other.txt", "other")
+					far.st.first = func() { c.play(lap); lap.scan() }
+					far.scan()
+					w.rests()
+					w.rests()
+					for _, d := range w.devs {
+						got := d.tree()
+						if got[c.at] != c.want || got["p/other.txt"] != "other" {
+							t.Errorf("%s has %v", d.id, got)
+						}
+						if small := slices.Collect(maps.Values(got)); !slices.Contains(small, "small") {
+							t.Errorf("%s has the small file nowhere: %v", d.id, got)
+						}
+					}
+				})
+			}
+		}
+	}
+}
+
+// A folder of small files was a pack, and their old entries are still in the index, one of them of a file that syncs no more. Something
+// else takes the place of the folder: no entry goes twice in one commit, which the router would refuse with all that is in it.
+func TestHandAFileForAFolderOfLines(t *testing.T) {
+	w := newTown(t)
+	w.pack = 1
+	lap, gpu := w.device("lap", contract.DeviceLaptop), w.device("gpu", contract.DeviceMachine)
+	w.repo(lap)
+	lap.write("p/w/m.pt", "small")
+	for _, n := range []string{"a.txt", "b.txt", "c.txt", "d.log"} {
+		lap.write("p/data/"+n, n)
+	}
+	w.settle()
+	lap.write("p/w/m.pt", weights("one")) // a marked entry somewhere else
+	lap.write("p/.gitignore", "data/\n")
+	w.settle()
+	if set := w.isData("p/data"); set.Kind != contract.DataPack {
+		t.Fatalf("no pack: %+v", set)
+	}
+	lap.write("p/.gitignore", "*.log\n")
+	w.settle()
+	lap.remove("p/data")
+	lap.write("p/data", "a file")
+	lap.write("p/notes.txt", "beside it")
+	w.settle()
+	for _, d := range []*hand{lap, gpu} {
+		d.has("p/notes.txt", "beside it")
+		if got := d.texts("p/data"); !slices.Contains(got, "a file") { // under another name: the router has something in the folder
+			t.Errorf("%s has the file nowhere: %v", d.id, got)
 		}
 	}
 }

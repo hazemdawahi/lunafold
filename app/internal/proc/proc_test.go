@@ -83,6 +83,26 @@ func TestAlive(t *testing.T) {
 	}
 }
 
+// A process began between the moments before and after its start, as far as the clocks of the systems tell it.
+func TestStarted(t *testing.T) {
+	const near = 100 * time.Millisecond
+	before := time.Now()
+	cmd, end := startWaiting(t)
+	after := time.Now()
+	if at, ok := Started(cmd.Process.Pid); !ok || at.Before(before.Add(-near)) || at.After(after.Add(near)) {
+		t.Errorf("it began at %s (%v), want between %s and %s", at, ok, before, after)
+	}
+	if at, ok := Started(os.Getpid()); !ok || at.After(before) {
+		t.Errorf("this process began at %s (%v), before %s", at, ok, before)
+	}
+	end()
+	for _, pid := range []int{cmd.Process.Pid, 0, -1} {
+		if at, ok := Started(pid); ok {
+			t.Errorf("pid %d, that nobody has, began at %s", pid, at)
+		}
+	}
+}
+
 func TestSortedEnv(t *testing.T) {
 	env := []string{"PATH=b", "ComSpec=c", `=D:=D:\y`, "A_B=3", "path2=x=y", `=C:=C:\x`, "AB=1", "a=2"}
 	want := []string{`=D:=D:\y`, `=C:=C:\x`, "a=2", "AB=1", "A_B=3", "ComSpec=c", "PATH=b", "path2=x=y"}

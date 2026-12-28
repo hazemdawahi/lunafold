@@ -41,13 +41,36 @@ func toolCallIDOf(tc contract.AcpToolCallUpdate) string {
 // holds comes back with the requested kind; the device then stops its ACP agent for the session
 // (handoff.md §10).
 func (e *Engine) RequestLease(ctx context.Context, sid string, kind contract.RunnerKind, reason string) (contract.Lease, error) {
+	res, err := e.AskLease(ctx, sid, kind, reason, false)
+	return res.Lease, err
+}
+
+// AskLease implements contract.LeaseRequester.
+func (e *Engine) AskLease(ctx context.Context, sid string, kind contract.RunnerKind, reason string, anyway bool) (contract.LeaseRequestResult, error) {
+	if e.d.BackgroundOnly {
+		return e.askOn(ctx, leaseQuestion{sid, kind, reason, anyway})
+	}
+	return e.askRouter(ctx, leaseQuestion{sid, kind, reason, anyway})
+}
+
+// leaseQuestion is a lease.request.
+type leaseQuestion struct {
+	sid    string
+	kind   contract.RunnerKind
+	reason string
+	anyway bool
+}
+
+// askRouter asks q, takes the lease of the answer, and returns what it says.
+func (e *Engine) askRouter(ctx context.Context, q leaseQuestion) (contract.LeaseRequestResult, error) {
+	sid, kind, reason := q.sid, q.kind, q.reason
 	at := e.d.Leases.Now()
 	known := e.hasOther(sid)
 	ask, cancel := ctx, context.CancelFunc(func() {})
 	if end, ok := ctx.Deadline(); ok && known != nil { // the answer is here when the router gives none
 		ask, cancel = context.WithTimeout(ctx, time.Until(end)*3/4)
 	}
-	res, err := contract.CallResult[contract.LeaseRequestResult](ask, e.d.Router, &contract.LeaseRequestMsg{SessionID: sid, Kind: kind, Reason: reason})
+	res, err := contract.CallResult[contract.LeaseRequestResult](ask, e.d.Router, &contract.LeaseRequestMsg{SessionID: sid, Kind: kind, Reason: reason, Anyway: q.anyway})
 	if contract.HeldByAgent(err, "") != "" {
 		e.goesOnWith(sid, err)
 	} else if err != nil && known != nil && (ask.Err() != nil || contract.IsCode(err, contract.CodeUnavailable)) {
@@ -55,10 +78,10 @@ func (e *Engine) RequestLease(ctx context.Context, sid string, kind contract.Run
 	}
 	cancel()
 	if err != nil {
-		if l, ok := e.d.Leases.Lease(sid); ok && l.Kind == contract.RunnerTUI && reason == "tui_prompt" && (ctx.Err() != nil || contract.IsCode(err, contract.CodeUnavailable)) {
-			e.setTerminal(sid, place{}, true) // the reply begins all the same, under the lease that waits for the connection
+		if ctx.Err() != nil || contract.IsCode(err, contract.CodeUnavailable) {
+			e.beginsUnanswered(q)
 		}
-		return contract.Lease{}, err
+		return contract.LeaseRequestResult{}, err
 	}
 	l := res.Lease
 	if kind == contract.RunnerTUI {
@@ -84,7 +107,15 @@ func (e *Engine) RequestLease(ctx context.Context, sid string, kind contract.Run
 		e.agentsGone(sid, nil, end)
 	}
 	e.kickStatus()
-	return l, nil
+	return res, nil
+}
+
+// beginsUnanswered notes the reply of a prompt that nobody answered: it begins all the same, under the lease that waits
+// for the connection.
+func (e *Engine) beginsUnanswered(q leaseQuestion) {
+	if l, ok := e.d.Leases.Lease(q.sid); ok && l.Kind == contract.RunnerTUI && q.reason == "tui_prompt" {
+		e.setTerminal(q.sid, place{}, true)
+	}
 }
 
 // goesOnWith keeps why no terminal of sid gets it any more; nil: it is back.
@@ -113,6 +144,10 @@ func (e *Engine) ReleaseLease(ctx context.Context, sid string, epoch int64) erro
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
+		if e.d.BackgroundOnly {
+			e.giveBack(l)
+			return
+		}
 		if s := e.session(sid); s != nil {
 			s.release(contract.ContinuationNone, 0, false)
 			return
@@ -138,6 +173,9 @@ func (e *Engine) ReleaseLease(ctx context.Context, sid string, epoch int64) erro
 // suspended when its terminal closed (offline) is checked again once confirmed (onLeaseChange). It
 // gives back each epoch once: a wrapper's close and its claude's SessionEnd hook can both get here.
 func (e *Engine) terminalClosed(sid string) {
+	if e.d.BackgroundOnly {
+		return // its lease goes back when its reply rests, open or not (typed.go)
+	}
 	l, ok := e.d.Leases.Lease(sid)
 	if _, held := e.d.Leases.Held(sid); !ok || !held || l.Kind != contract.RunnerTUI || l.Status != contract.LeaseActive {
 		return
@@ -164,8 +202,16 @@ func (e *Engine) terminalClosed(sid string) {
 // TerminalExited gives back the terminal lease of sid at epoch after an unwrapped claude that had the
 // session exited while online and no process has it open any more (its SessionEnd hook, D-128), as
 // at a wrapped terminal's close: a lease of another epoch, or one a wrapper, an ACP agent, a terminal
-// turn or a return still has, stays; a suspended one goes back once confirmed (onLeaseChange).
+// turn or a return still has, stays; a suspended one goes back once confirmed (onLeaseChange). Without sessions of our own
+// the lease is back already, and the agent state looks at the session at once: the file is closed, so that a newer
+// conversation can take its place.
 func (e *Engine) TerminalExited(sid string, epoch int64) {
+	if e.d.BackgroundOnly {
+		if ag := e.agentOf(sid); ag.State != nil {
+			ag.State.OnHead(contract.AgentNamespace(ag.Kind()), 0)
+		}
+		return
+	}
 	if l, ok := e.d.Leases.Lease(sid); !ok || l.Epoch != epoch {
 		return
 	}

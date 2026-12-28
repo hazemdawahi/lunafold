@@ -195,3 +195,16 @@ func TestMemoryOfFailures(t *testing.T) {
 		t.Errorf("another reason: %+v", todo)
 	}
 }
+
+// One computer where a database ran as a service is enough, also when the list of another one counts for the rest.
+func TestPlanSaysWhatRanAsAService(t *testing.T) {
+	there, bigger := list("postgresql@17 10", "jq", "redis of a/tap"), list("postgresql@17 20", "valkey")
+	for i := range there.Formulae {
+		there.Formulae[i].Started = true
+	}
+	got := ""
+	for _, i := range Plan([]contract.HomebrewList{there, bigger}, &contract.HomebrewList{}, nil).Install {
+		got += fmt.Sprint(i.Name, " ", i.Bytes, " ", i.Started, "; ")
+	}
+	same(t, "started", got, "jq 0 false; postgresql@17 20000000 true; valkey 0 false; ")
+}

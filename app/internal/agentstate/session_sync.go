@@ -16,7 +16,8 @@ const (
 
 // syncLocalSession uploads what changed of a local session this device may write (resume set;
 // lazy set too once the turn is idle), emits its events while the lease is held here, and sends
-// local divergence to a conflict branch when another device holds the session.
+// local divergence to a conflict branch when another device holds the session. A typed session needs no lease: its text
+// decides, and a reply that runs elsewhere (errElsewhere) puts nothing aside.
 func (s *Sync) syncLocalSession(ctx context.Context, ls contract.LocalSession, scanFiles bool) error {
 	sid := ls.SessionID
 	r := s.session(sid)
@@ -32,6 +33,8 @@ func (s *Sync) syncLocalSession(ctx context.Context, ls contract.LocalSession, s
 	}
 	if _, held := s.leases.Held(sid); held && s.awaitsPreparation(sid, epoch) {
 		return nil
+	} else if !held && s.typed() && s.clock.Now().Sub(r.refusedAt) < contract.TerminalRestMs*time.Millisecond && s.remote[transcriptLP(sid)].Version == r.refusedOn {
+		return errElsewhere
 	}
 	if writer && r.Fenced && r.FencedEpoch != epoch {
 		r.Fenced = false // a newer lease than the one that was refused
@@ -75,6 +78,10 @@ func (s *Sync) syncLocalSession(ctx context.Context, ls contract.LocalSession, s
 	return err
 }
 
+// errElsewhere: a reply of a typed session runs on another computer, and this copy goes on from the same version. It waits
+// here until that one said more or rests.
+var errElsewhere = contract.NewError(contract.CodeStaleEpoch, "agent state: a reply runs on another computer")
+
 // awaitsPreparation: this device holds sid at epoch, a transcript is stored, and this device's copy
 // has not become its basis under that epoch (PrepareSession, or a pass of its own). A newly granted
 // session's copy is current only after A2–A3 of handoff.md §2.2, and this device's view of the store
@@ -89,9 +96,11 @@ func (s *Sync) syncLocalSession(ctx context.Context, ls contract.LocalSession, s
 // the device took itself with lease.request (a terminal opened on the session its agent ran, a
 // terminal's next prompt after a sleep), which nothing prepares: waiting, the terminal's messages
 // left the device only when it closed.
+//
+// A typed session never waits: the gate looks at the text of the copy itself (mayGoUp).
 func (s *Sync) awaitsPreparation(sid string, epoch int64) bool {
 	_, stored := s.remote[transcriptLP(sid)]
-	return stored && !s.goesOn(sid, epoch)
+	return stored && !s.typed() && !s.goesOn(sid, epoch)
 }
 
 // goesOn reports that this device's copy of sid already is the basis under epoch (awaitsPreparation).
@@ -117,7 +126,7 @@ func (s *Sync) uploadSession(ctx context.Context, sid string, epoch int64, scope
 		case aside: // the session is what is stored, and this copy is none of it
 			r.Behind = false
 		case err != nil:
-			r.Behind = !isStale(err)
+			r.Behind = !isStale(err) || s.typed() // nothing keeps a typed copy that was refused but this disk
 		case scope != "": // without one only the transcript went
 			r.Behind = false
 		}
@@ -207,6 +216,10 @@ func (s *Sync) sendSession(ctx context.Context, sid string, epoch int64, scope s
 	}
 	auto := true
 	err = s.commit(ctx, puts, map[string]int64{sid: epoch}, &contract.CommitOptions{AutoParents: &auto}, "")
+	if isStale(err) && s.typed() {
+		r.refusedAt, r.refusedOn = s.clock.Now(), s.remote[transcriptLP(sid)].Version
+		return false, err // a later pass looks again: the copy still goes on from what is stored, or it became another one
+	}
 	if isStale(err) && s.hasAgain(sid, epoch, err) {
 		return false, err // the files go up under the new lease (PrepareSession or the next pass)
 	}
@@ -236,7 +249,7 @@ func (s *Sync) sendSession(ctx context.Context, sid string, epoch int64, scope s
 	if err != nil {
 		return false, err
 	}
-	if epoch == 0 {
+	if epoch == 0 && !s.typed() {
 		// Only the device whose registration created the session writes before its first lease
 		// (modes.md §5.3 rule c): its copy is the basis under that lease too (awaitsPreparation).
 		r.Registered = true
@@ -274,7 +287,7 @@ func (s *Sync) transcriptPut(sid string, g gate, all bool) *put {
 	return &put{change: contract.PutFile(lp, &g.base, t.Chunks, contract.CRC32Hex(t.CRC), mtime, false),
 		content: s.mirrorContent(sid), based: based, done: func(e *contract.Entry) {
 			if e != nil {
-				t.RemoteVersion, t.RemoteCID, r.whole = e.Version, e.ContentID, e.ContentID
+				s.goesOnFrom(sid, e.Version, e.ContentID)
 			}
 		}}
 }
@@ -326,8 +339,12 @@ func (s *Sync) filePut(f contract.StateFile, base *contract.Base) (*put, int64, 
 	var c *content
 	if m, ok := s.made[f.LogicalPath]; ok && m.size == info.Size() && m.mtime == mt {
 		c = m.content
-	} else if c, err = s.contentOf(context.Background(), f, info, s.filtered(f.LogicalPath)); err != nil {
-		return nil, 0, err
+	} else {
+		s.keepOutAround(context.Background())
+		r := s.sessionOf(f.LogicalPath)
+		if c, err = s.contentOf(context.Background(), f, info, r.Cwd, r.Filtered); err != nil {
+			return nil, 0, err
+		}
 	}
 	if c == nil { // it stays here, and is not read again until it changes
 		record("")(nil)

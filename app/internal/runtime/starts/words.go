@@ -1,0 +1,215 @@
+package starts
+
+import (
+	"context"
+	"fmt"
+	"os"
+	"path"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"time"
+	"unicode/utf8"
+
+	"github.com/hazemdawahi/lunafold/app/internal/contract"
+	"github.com/hazemdawahi/lunafold/app/internal/jobs"
+)
+
+var (
+	openWord = regexp.MustCompile(`^[\p{L}\p{N}._/+:][\p{L}\p{N}._/+:-]*$`)
+	assigned = regexp.MustCompile(`^[A-Za-z_]\w*=`)
+)
+
+// nameOf is the short name of a masked command, which the router may know (D-852): its words before the first one that is more
+// than a word; "" for none.
+func nameOf(command string) (name string) {
+	words := jobs.Words(strings.TrimSpace(command))
+	if len(words) > 3 && words[0] == "cd" && words[2] == "&&" {
+		words = words[3:]
+	}
+	for len(words) > 0 && assigned.MatchString(words[0]) {
+		words = words[1:]
+	}
+	for _, w := range words {
+		next := strings.TrimPrefix(name+" "+w, " ")
+		if !openWord.MatchString(w) || strings.Contains(w, "://") || utf8.RuneCountInString(next) > contract.JobNameMaxChars {
+			break
+		}
+		name = next
+	}
+	return name
+}
+
+// learnNames asks for the names of the devices when this process does not know its own yet. Without an answer the words say
+// "this machine".
+func (s *Starts) learnNames(ctx context.Context) {
+	s.mu.Lock()
+	_, known := s.names[s.o.DeviceID()]
+	s.mu.Unlock()
+	if known {
+		return
+	}
+	ctx, cancel := context.WithTimeout(ctx, contract.RunAskMs*time.Millisecond)
+	defer cancel()
+	if devices, err := s.o.Hub.Devices(ctx); err == nil {
+		s.setNames(devices)
+	}
+}
+
+func (s *Starts) setNames(devices []contract.Device) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, d := range devices {
+		s.names[d.DeviceID] = contract.OneLine(d.Name, contract.JobNameMaxChars)
+	}
+}
+
+// Name is what this device is called.
+func (s *Starts) Name() string { return s.name(s.o.DeviceID()) }
+
+// name is a device's name. The caller does not hold mu.
+func (s *Starts) name(id string) string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if n := s.names[id]; n != "" {
+		return n
+	}
+	if id == s.o.DeviceID() {
+		return "This machine"
+	}
+	return "another machine"
+}
+
+// saidOf is the text of a state as a sentence about what was.
+func saidOf(text string) string {
+	if strings.HasSuffix(text, ".") {
+		return text
+	}
+	return "It was " + text + "."
+}
+
+// held says which file cannot be written here.
+func (s *Starts) held(st Start, holds string) string {
+	T := s.name(s.o.DeviceID())
+	space, _ := s.space(st.SpaceID)
+	root := s.project(st.SpaceID, st.Cwd)
+	repo, _, inGit := strings.Cut(holds+"/", ".git/")
+	if there, _ := exists(filepath.Join(space, filepath.FromSlash(repo), ".git", "index.lock")); inGit && there {
+		return fmt.Sprintf("git holds .git/index.lock in %s on %s. Delete it when no git runs there.", projectName(repo, space), T)
+	}
+	return fmt.Sprintf("%s cannot be written in %s on %s now.", strings.TrimPrefix(holds, root+"/"), projectName(root, space), T)
+}
+
+// notWritten says which file this device could not write, so that an older one or none is here.
+func (s *Starts) notWritten(st Start, p, rule string) string {
+	T, name := s.name(s.o.DeviceID()), strings.TrimPrefix(p, st.Project+"/")
+	if rule == "kept_local" {
+		return fmt.Sprintf("%s keeps its own %s, which git ignores there. Rename that one, then run it again.", T, name)
+	}
+	may, repair := "could not write", "Repair that there"
+	if rule == "no_permission" {
+		may, repair = "may not write", "Repair its rights there"
+	}
+	space, _ := s.space(st.SpaceID)
+	has := "does not have it"
+	if there, _ := exists(filepath.Join(space, filepath.FromSlash(p))); there {
+		has = "has an older one"
+	}
+	return fmt.Sprintf("%s %s %s, so it %s. %s, then run it again.", T, may, name, has, repair)
+}
+
+func projectName(root, space string) string {
+	if root = strings.Trim(root, "/"); root != "" {
+		return path.Base(root)
+	}
+	return filepath.Base(space)
+}
+
+// what is a big file or a folder with them, as the project calls it.
+func what(folder, root string) string {
+	p := strings.TrimPrefix(folder, root+"/")
+	switch {
+	case p == "":
+		return "big files"
+	case path.Ext(p) == "" && !strings.HasSuffix(p, "/"):
+		return p + "/"
+	}
+	return p
+}
+
+// missing says what a start waits for. It stands behind "It is getting ready: ".
+func (s *Starts) missing(m contract.DataMissing, root string) string {
+	text := fmt.Sprintf("waiting for %s (%s left)", what(m.Folder, root), size(m.Bytes))
+	from := "another machine"
+	if m.From != "" {
+		from = s.name(m.From)
+	}
+	switch m.Why {
+	case contract.DataWhyAsleep:
+		text += " from " + from + ", which is asleep or off. It goes on when " + from + " is awake"
+	case contract.DataWhyCostly:
+		text += " from " + from + ". It waits, because the network costs money now"
+	case contract.DataWhyInUse:
+		text += " from " + from + ". It goes on when nothing uses it on " + s.name(s.o.DeviceID()) + " any more"
+	case contract.DataWhyPaced:
+		text += " from " + from + ". It goes on when nothing runs in the project there any more"
+	default:
+		text += " from " + from + ", which has to stay on"
+	}
+	if m.AtLeastDays != nil && *m.AtLeastDays > 1 {
+		text += fmt.Sprintf(". Your free hub passes on only a part of that each day, so it takes at least %d days", *m.AtLeastDays)
+	}
+	if m.Why == contract.DataWhyDay {
+		text += ". The rest comes after 00:00 UTC"
+	}
+	return text
+}
+
+// never says why a big file does not come here at all.
+func (s *Starts) never(m contract.DataMissing, root string) string {
+	T, it, from := s.name(s.o.DeviceID()), fmt.Sprintf("%s (%s)", what(m.Folder, root), size(m.Bytes)), "another machine"
+	if m.From != "" {
+		from = s.name(m.From)
+	}
+	switch m.Why {
+	case contract.DataWhyNoRoom:
+		return fmt.Sprintf("%s has too little free space for %s. Make room there, then start it again.", T, it)
+	case contract.DataWhyMonthLimit:
+		return fmt.Sprintf("%s is on %s, which sent as much as it may this month.", it, from)
+	}
+	return fmt.Sprintf("%s is on %s, and does not come to %s by itself.", it, from, T)
+}
+
+// elsewhere says which big files only a machine without a way to this one has, and that they come or came not; "" for none.
+func (s *Starts) elsewhere(m contract.DataMissing, root, not string) string {
+	e := m.Elsewhere
+	if e == nil || e.Files == 0 {
+		return ""
+	}
+	it, where := what(e.Folder, root), "is on no machine any more"
+	if e.From != "" {
+		where = "is only on " + s.name(e.From)
+	}
+	if e.Files > 1 { // they can be on other machines each
+		return fmt.Sprintf("%d big files (%s) %s, such as %s, which %s", e.Files, size(e.Bytes), not, it, where)
+	}
+	return fmt.Sprintf("%s (%s) %s and %s", it, size(e.Bytes), where, not)
+}
+
+func size(bytes int64) string {
+	units, v := []string{"B", "KB", "MB", "GB", "TB"}, float64(max(bytes, 0))
+	for v >= 1024 && len(units) > 1 {
+		v, units = v/1024, units[1:]
+	}
+	if v >= 10 || v == float64(int64(v)) {
+		return fmt.Sprintf("%.0f %s", v, units[0])
+	}
+	return fmt.Sprintf("%.1f %s", v, units[0])
+}
+
+func isBelow(p, folder string) bool { return strings.HasPrefix(p, folder+"/") }
+
+func exists(path string) (bool, error) {
+	_, err := os.Lstat(path)
+	return err == nil, err
+}

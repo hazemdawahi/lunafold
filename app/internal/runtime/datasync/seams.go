@@ -36,6 +36,8 @@ type Look struct {
 	Next    time.Time
 	// Again are paths that the next look goes to as well (How.Paths).
 	Again []string
+	// Fresh are the files and data sets that this look has seen and that Changes does not say: they still change (data.Look).
+	Fresh []contract.FreshFile
 	// Ordinary are files of data sets that are ordinary files now, for whoever syncs those.
 	Ordinary []string
 }
@@ -55,7 +57,7 @@ type Layer interface {
 	// place, or nothing when that is deleted, and there is no conflict copy (data-moves.md §4.5).
 	Older(c contract.DataChange, now contract.DataSet) error
 	// Release forgets a file that is an ordinary one now (contract.SyncData).
-	Release(ctx context.Context, spaceID, path string) (was contract.DataStat, err error)
+	Release(ctx context.Context, spaceID, path string, ended int64) (was contract.DataStat, err error)
 	Here(spaceID, path string) (contract.DataSet, bool)
 	// Held are the data sets in place here, of all spaces.
 	Held() iter.Seq[contract.DataSet]

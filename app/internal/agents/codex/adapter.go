@@ -1,6 +1,6 @@
 // Package codex is the contract.AgentAdapter of OpenAI's Codex (agents.md §8): its session files, its process behind
-// codex-acp, its lock, its sign-in state, and what a folder can make it do. Nothing starts it yet: the engine, the agent
-// state and the router know one kind.
+// codex-acp, its lock, its sign-in state, and what a folder can make it do. A computer syncs the sessions that a person types
+// with Codex, and starts nothing of it but "codex --version" (§8.5).
 package codex
 
 import (
@@ -22,6 +22,8 @@ const Kind = "codex"
 // Options are what the adapter gets from its device. Empty fields get defaults.
 type Options struct {
 	Role contract.DeviceKind
+	// BackgroundOnly: no sessions of our own (config.md §3); the zero value is with them.
+	BackgroundOnly bool
 	// Executable is the absolute path of the codex program, or of a link to it. Default: the first codex on PATH. On a
 	// machine it is the program inside Lunafold's own copy, never the package's codex.js, which can update itself.
 	Executable string
@@ -55,6 +57,7 @@ type Adapter struct {
 	files   files // the sessions on this device's disk (sessions.go)
 	runs    runs  // the sessions whose Codex this adapter started (cut.go)
 	cli     spawnVersion
+	where   whereAsked // where.go
 	secrets authSecrets
 	disk    proxyDisk
 	// exitWait and lockWait are agentExitWaitMs and agentLockWaitMs.
@@ -80,6 +83,7 @@ var (
 	_ agentstate.Attacher     = (*Adapter)(nil)
 	_ agentstate.KindReporter = (*Adapter)(nil)
 	_ agentstate.DeviceRooter = (*Adapter)(nil)
+	_ agentstate.SaidChecker  = (*Adapter)(nil)
 )
 
 // NewAdapter is the contract.NewAgentAdapter of Codex; codexHome is CODEX_HOME when it was set, else "".

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"log/slog"
+	"time"
 )
 
 // Wiring between builders (architecture.md §5): A3 constructs every component through these
@@ -81,8 +82,11 @@ type AgentDeps struct {
 	Overrides Overrides
 	// Owner as in SyncDeps, for what agent state materializes on the device.
 	Owner *FileOwner
-	// KeepOut has Tokenizer replace the values of the environment files of the project that folder, an absolute path, is in
-	// from then on (values.md §6.7). It is called before the first text of that project goes up. nil: nobody reads them here.
+	// KeepOut has Tokenizer replace the values of environment files from then on (values.md §6.7): those of the project that
+	// folder, an absolute path, is in, and those right in folder. It is called before the first text of that project goes up,
+	// and before the text of a typed conversation for each folder in which it was at work. "" is what is new around the
+	// projects of the linked folders, also in one that the router does not list, and the sign-in of Codex: an agent can read
+	// any of these files. Any goroutine may call it. nil: nobody reads them here.
 	KeepOut func(ctx context.Context, folder string)
 	// Logger as in SyncDeps, for the agent state sync's log lines (codes and logical paths).
 	Logger *slog.Logger
@@ -110,7 +114,16 @@ type HookHandler interface {
 // handler and the wrapper use it). reason is tui_started, tui_prompt, local_new or local_resume.
 type LeaseRequester interface {
 	RequestLease(ctx context.Context, sessionID string, kind RunnerKind, reason string) (Lease, error)
+	// AskLease is RequestLease with the whole answer: with the lease comes what is stored of the conversation. anyway: the
+	// person sent the message again after why = behind (modes.md §6).
+	AskLease(ctx context.Context, sessionID string, kind RunnerKind, reason string, anyway bool) (LeaseRequestResult, error)
 	ReleaseLease(ctx context.Context, sessionID string, epoch int64) error
+}
+
+// WakeTeller is a LeaseRequester that knows when this computer last woke from a sleep, zero: not since the start. Callers
+// find it with a type assertion.
+type WakeTeller interface {
+	WokeAt() time.Time
 }
 
 // PermissionRelay relays a terminal permission prompt to viewers and waits for the first answer

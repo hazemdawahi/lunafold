@@ -4,9 +4,12 @@ import { DEFAULTS, parseJoin } from "../../src/contract.ts";
 import { BIN, LinuxPc, UNIT } from "../helpers/linux-pc.ts";
 import { HOME } from "../helpers/world.ts";
 import { laptopConfigValidator } from "../helpers/schema.ts";
-import { type Answer, HOST, JoinWorld, LINE, publicOf } from "./world.ts";
+import { ApiError } from "../../src/errors.ts";
+import { type Answer, HOST, JoinWorld, LINE, publicOf, TODAY } from "./world.ts";
 
 const DEV = `${HOME}/dev`;
+/** What stands at the end of the screen. */
+const last = (w: JoinWorld, words: string): string => w.said.trim().slice(-words.length);
 /** `npx lunafold uninstall`, and the page's next line. */
 async function takeOff(w: JoinWorld): Promise<void> {
   w.prompt.on(/^Remove /, true);
@@ -36,7 +39,7 @@ describe("a new computer", () => {
       expect([w.hooksInstalled, w.launchdBootstraps, w.loaded.size]).toEqual([1, 1, 1]);
       expect(w.fs.text(`${HOME}/.zprofile`)).toContain(".lunafold/bin");
       expect(w.said).toContain("Full moon: this computer is in my-workspace.");
-      expect(w.said).toContain("Next: `cd ~/dev`, then type `claude`.");
+      expect(w.said).toContain("Next: `cd ~/dev` and go on where you stopped.");
       const record = w.state() as { joined?: unknown; cloudflare?: unknown };
       expect(record.joined).toEqual({ plan: "free", place: "dev" });
       expect(record.cloudflare).toBeUndefined();
@@ -147,6 +150,146 @@ describe("a new computer", () => {
   });
 });
 
+describe("the last lines", () => {
+  const MB20 = { name: "dev", totalBytes: 2e7 };
+  const ending = async (takes: number) => {
+    const w = new JoinWorld();
+    w.hub1.space = MB20;
+    w.hub1.helloTakes = takes;
+    expect(await w.join([LINE])).toBe(0);
+    w.screen.check();
+    return w;
+  };
+
+  it.each([0, 10_000])("say Full moon once the hub sees this computer, %i ms after its program was started", async (takes) => {
+    const w = await ending(takes);
+    expect(w.said).toContain("Full moon: this computer is in dev. ~/dev is still downloading (20 MB). It goes on by itself. Your other computers can run commands here. Next: `cd ~/dev` and go on where you stopped.");
+    expect(w.said).not.toContain("Almost full");
+  });
+
+  const UNSEEN = "Almost full: your hub does not see this Mac yet. Next: run `~/.lunafold/bin/lunafold doctor`. It says what is wrong.";
+
+  it("say what is wrong when it never does, and not that something comes; so does the same command later, until the hub sees it", async () => {
+    const w = await ending(Number.POSITIVE_INFINITY);
+    expect(last(w, UNSEEN)).toBe(UNSEEN);
+    expect(w.said).not.toMatch(/Full moon|still downloading/);
+    const [here] = w.hub1.joined();
+    for (const argv of [[LINE], []]) {
+      const files = w.fs.allText();
+      expect(await w.join(argv)).toBe(0);
+      expect(w.said).toContain("✓ This computer is in dev already. ○ ◕ Almost full: ");
+      expect(last(w, UNSEEN)).toBe(UNSEEN);
+      expect(w.said).not.toContain("Nothing to do");
+      expect(w.fs.allText()).toBe(files);
+      w.screen.check();
+    }
+    // Its program only lost the connection: it is back while the run looks.
+    Object.assign(here!, { helloAt: w.t + DEFAULTS.setupHelloWaitMs / 2 });
+    expect(await w.join([LINE])).toBe(0);
+    const IN = "This computer is in dev already. Nothing to do.";
+    expect(last(w, IN)).toBe(IN);
+  });
+});
+
+describe("a day that is used up", () => {
+  it("before the hub sees this computer: the last lines name the time, and so does the same command on that day", async () => {
+    const w = new JoinWorld();
+    let until = 0;
+    w.hub1.before = () => {
+      if (until === 0 && w.loaded.size > 0) until = TODAY + 4 * 3_600_000;
+      if (w.t < until) throw new ApiError("router", 503, "platform_quota_exceeded", "Router: used up", true, until - w.t, { quota: "doRequestsPerDay", resetAt: until });
+    };
+    const RESTS = "Almost full: your hub rests: Cloudflare's limit for today is reached. Next: wait until 00:00 tomorrow. It goes on by itself then.";
+    for (const argv of [[LINE], [LINE], ["my-workspace"], []]) {
+      const before = w.t;
+      expect(await w.join(argv)).toBe(0);
+      expect(last(w, RESTS)).toBe(RESTS);
+      expect(w.said).not.toMatch(/doctor|does not answer|Nothing to do/);
+      expect(w.t - before).toBeLessThan(DEFAULTS.joinRequestTtlMs / 2);
+      w.screen.check();
+    }
+    expect(w.said).toContain("This computer is in my-workspace already. ");
+    w.t = until;
+    expect(await w.join([])).toBe(0);
+    expect(w.said).toContain("This computer is in my-workspace already. Nothing to do.");
+  });
+
+  const ends = (w: JoinWorld, at: string) => {
+    let until = 0;
+    w.hub1.before = (call) => {
+      if (until === 0 && call === at) until = TODAY + 4 * 3_600_000;
+      if (w.t < until) throw new ApiError("router", 503, "platform_quota_exceeded", "Router: used up", true, until - w.t, { quota: "doRequestsPerDay", resetAt: until });
+    };
+    return () => (w.t = until);
+  };
+  const NEW_LINE = "make a new line on your dashboard, under Add a computer.";
+  const RESTS = "Your hub rests: Cloudflare's limit for today is reached. Fix: after 00:00 tomorrow, ";
+
+  it.each(["GET /v1/health", "POST /v1/join-requests", "GET /v1/join-requests/{id}", "POST /v1/join-requests/{id}/device"])(
+    "at %s ends the run at once, and the next day the same command comes through, or a new line",
+    async (at) => {
+      for (const [argv, fix] of [
+        [["my-workspace"], "run the same command again."],
+        [[LINE], NEW_LINE],
+      ] as const) {
+        const w = new JoinWorld();
+        const nextDay = ends(w, at);
+        expect(await w.join([...argv])).toBe(1);
+        expect(w.t - TODAY).toBeLessThan(DEFAULTS.joinRequestTtlMs / 2);
+        expect(w.said).toContain(RESTS + fix);
+        expect(w.said.match(/Your hub rests/g)).toHaveLength(1);
+        expect([w.keychain.size, w.fs.isDir(DEV)]).toEqual([0, false]);
+        w.screen.check();
+        nextDay();
+        w.hub1.doors.set("K7QM-4XWP", 0);
+        expect(await w.join([...argv])).toBe(0);
+        expect(w.said).toContain("Full moon: this computer is in my-workspace.");
+        expect(w.hub1.joined()).toHaveLength(1);
+      }
+    },
+  );
+
+  it.each(["GET /v1/health", "POST /v1/join-requests", "GET /v1/join-requests/{id}", "POST /v1/join-requests/{id}/device"])(
+    "is no spending limit: at %s that one has no time, and the way on that it names comes through once the limit is raised",
+    async (at) => {
+      for (const [argv, fix] of [
+        [["my-workspace"], "run the same command again. It goes on from here."],
+        [[LINE], NEW_LINE],
+      ] as const) {
+        const w = new JoinWorld();
+        w.hub1.before = (call) => {
+          if (call === at) throw new ApiError("router", 503, "platform_quota_exceeded", "Router: used up", true, undefined, { quota: "spendingCap" });
+        };
+        expect(await w.join([...argv])).toBe(1);
+        expect(w.said).toContain(`The spending limit that you set at Cloudflare is reached. Fix: raise it there, then ${fix}`);
+        w.screen.check();
+        w.hub1.before = () => undefined;
+        if (fix === NEW_LINE) w.hub1.doors = new Map([["7WXP-2M4K", 0]]);
+        expect(await w.join(fix === NEW_LINE ? [`${HOST}/7WXP-2M4K`] : [...argv])).toBe(0);
+        expect(w.said).toContain("Full moon: this computer is in my-workspace.");
+      }
+    },
+  );
+});
+
+describe("an upload of another computer that was cut", () => {
+  it("is one to wait for at first, and six minutes later there is no hub; a hub that fits is taken all the same", async () => {
+    const w = new JoinWorld();
+    w.cf.workers.clear();
+    w.cf.put("lunafold-aaaaaa", {}, { deploys: 0, createdAt: TODAY });
+    for (const argv of [[], ["my-workspace"]]) {
+      expect(await w.join(argv)).toBe(1);
+      expect(w.said).toContain("Another computer may be making a hub in this account right now. Why: lunafold-aaaaaa is there with nothing in it yet. Fix: wait 5 minutes, then run the same command again.");
+    }
+    w.t += 6 * 60_000;
+    expect(await w.join([])).toBe(1);
+    expect(w.said).toContain("This Cloudflare account has no hub yet.");
+    w.put();
+    w.cf.put("lunafold-bbbbbb", {}, { deploys: 0, createdAt: w.t });
+    expect(await w.join(["my-workspace"])).toBe(0);
+  });
+});
+
 describe("the number", () => {
   it("that was wrong lets nothing in, and the next one does", async () => {
     const w = new JoinWorld();
@@ -254,6 +397,18 @@ describe("this computer's seal key", () => {
     expect(await w.join([LINE])).toBe(0);
     expect(w.checks.at(-1)?.sealPrivate).toBe(w.checks[0]!.sealPrivate);
   });
+});
+
+// Its page has nobody to sign in, and `init` on this computer sends him to join: only the first one's setup goes on.
+it.each([
+  ["by name", "my-workspace", "MacBook-Pro"],
+  ["by the line, which knows no computer", LINE, "the computer that made it"],
+])("a hub that nobody has confirmed sends him back to the computer that made it, %s", async (_, asked, maker) => {
+  const w = new JoinWorld();
+  w.hub1.passkeys = false;
+  expect(await w.join([asked])).toBe(1);
+  expect(w.said).toContain(`Nobody has confirmed your hub yet, so nobody can say yes. Fix: run \`npx lunafold\` again on ${maker}. It goes on from there.`);
+  expect([w.hub1.joined(), w.folders(), w.hooksInstalled]).toEqual([[], [], 0]);
 });
 
 describe("a hub that lies", () => {
@@ -570,6 +725,13 @@ describe("what comes to the new computer (state.md §13.8)", () => {
     expect(await w.join([LINE])).toBe(0);
     expect(w.exec.ran).toEqual([view]);
   });
+  it("is not counted while the hub does not see this computer: nothing comes then", async () => {
+    Object.assign(process.stdout, { isTTY: true });
+    const w = new JoinWorld();
+    w.hub1.helloTakes = Number.POSITIVE_INFINITY;
+    expect(await w.join([LINE])).toBe(0);
+    expect(w.exec.ran).toEqual([]);
+  });
   it("is not counted without a terminal, or for nobody who can press a key", async () => {
     const piped = new JoinWorld();
     Object.assign(process.stdout, { isTTY: false });
@@ -590,14 +752,13 @@ describe("the agents", () => {
     expect(await w.join([LINE])).toBe(0);
     expect(w.exec.ran).toMatchObject([{ cmd: "/bin/claude", args: ["auth", "login"], opts: { inherit: true } }]);
     expect(w.launchdBootstraps).toBe(1);
-    expect(w.said).toContain("then type `claude`");
+    expect(w.said).toContain("Next: `cd ~/dev` and go on where you stopped.");
   });
-  it("none: one line, and the last one names none", async () => {
+  it("none: one line says so", async () => {
     const w = new JoinWorld();
     w.firstLook = { complete: true, agents: [], folders: [] };
     expect(await w.join([LINE])).toBe(0);
     expect(w.said).toContain("Claude Code is not here yet. Install it (");
-    expect(w.said).toContain("Next: `cd ~/dev`.");
   });
   it("its part that does not install is said, with the command for it", async () => {
     const w = new JoinWorld();

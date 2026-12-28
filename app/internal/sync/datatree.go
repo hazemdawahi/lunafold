@@ -54,7 +54,8 @@ type DataEntry struct {
 	Folder string
 	Class  contract.DataClass // DataYes or DataNeeded
 	Stat   contract.DataStat
-	// CtimeNs is when the disk last changed the file (DataTree.WentBack).
+	// CtimeNs is when the disk last changed the file (DataTree.WentBack). With Unknown it is set only for a folder that cannot be
+	// read.
 	CtimeNs int64
 	// Rule is the rule of state.md §5.1 that its name breaks, so that no manifest can hold it.
 	Rule string
@@ -278,7 +279,8 @@ func (w *dataWalk) dir(d dataDir) error {
 		case isNotExist(err), errors.As(err, &up), errors.As(err, &nd):
 			return nil // removed or replaced since its folder was read
 		}
-		return w.fn(DataEntry{Path: d.path(), Unknown: true})
+		st, _ := w.t.fs.lstat(d.name)
+		return w.fn(DataEntry{Path: d.path(), CtimeNs: st.CtimeNs, Unknown: true})
 	}
 	if d.name == "" {
 		w.t.empty = len(names) == 0

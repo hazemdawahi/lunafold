@@ -1,16 +1,17 @@
 // The hub's part of jobs (jobs.md §10; D-852, D-853) on the real database of the object: a device's list, the ends that
-// ring, the kept end of an output, and the three routes with who may use them. Nothing calls these classes yet, so the
-// devices and the sessions are a table here. What should come has a minute; only what never comes has little time.
+// are news, the kept end of an output, and the three routes with who may use them. The devices and the sessions are a table
+// here; jobs-wired.test.ts has the whole hub. What should come has a minute; only what never comes has little time.
 import { runInDurableObject } from "cloudflare:test";
 import { env } from "cloudflare:workers";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import type { JobOutputResponse, JobView } from "../../contracts/ts/src/index.ts";
 import { FilesError } from "../../contracts/ts/src/files-service.ts";
 import { Ask } from "../src/control/ask.ts";
 import type { Control } from "../src/control/control.ts";
 import { Db } from "../src/control/db.ts";
 import { checkAllowed, matchRoute, type Req } from "../src/control/http.ts";
 import { Hub, type OutMsg } from "../src/control/hub.ts";
-import { Jobs, JOBS_SQL, type JobOutput, type JobsHost, type JobView } from "../src/control/jobs.ts";
+import { Jobs, type JobsHost } from "../src/control/jobs.ts";
 import { jobRoutes } from "../src/control/routes-jobs.ts";
 import type { Principal } from "../src/control/types.ts";
 
@@ -27,7 +28,7 @@ const ON_LAPTOP = "session-on-laptop";
 const DAY = 86_400_000;
 const T = 1_800_000_000_000;
 const MIN = 60_000;
-const LIMITS = { listMax: 50, nameMaxChars: 60, longMs: 5 * MIN, endMaxBytes: 1000, endKeepMs: 7 * DAY, readMaxBytes: 2000, findMaxChars: 100, answerMs: MIN, waitMaxMs: 20_000 };
+const LIMITS = { listMax: 50, nameMaxChars: 60, longMs: 5 * MIN, reportMs: DAY, endMaxBytes: 1000, keepMs: 7 * DAY, readMaxBytes: 2000, findMaxChars: 100, answerMs: MIN, stopMs: 10_000, waitMaxMs: 20_000 };
 /** Stands where a secret could, and must be nowhere but in a kept end. */
 const MARKED = "MARKED7f3a";
 
@@ -48,7 +49,7 @@ const people: Record<string, Principal> = {
 /** The sessions and devices as the hub would see them, with one connection for each device of `there`. */
 class World {
   readonly devices = new Map(
-    [[LAPTOP, "MacBook"], [OTHER, "My PC"], [SERVER, "gpu-box"], [SECOND, "build-box"]].map(([d, name]) => [d!, { name: name!, capabilities: ["jobs"], lastSeenAt: T as number | null }]),
+    ([[LAPTOP, "MacBook", "laptop"], [OTHER, "My PC", "laptop"], [SERVER, "gpu-box", "machine"], [SECOND, "build-box", "machine"]] as const).map(([d, name, kind]) => [d, { name, kind, capabilities: ["jobs"], lastSeenAt: T as number | null, awake: true }]),
   );
   /** Session → the device with its lease now, each that ever had it, its home. */
   readonly sessions = new Map<string, { now: string | null; ever: string[]; home: string }>([
@@ -56,6 +57,8 @@ class World {
     [ON_LAPTOP, { now: LAPTOP, ever: [LAPTOP], home: LAPTOP }],
   ]);
   readonly there = new Set([LAPTOP, OTHER, SERVER, SECOND]);
+  /** `<device> <computer>`: that computer never asked the device for a command. */
+  readonly never = new Set<string>();
   readonly sent: { to: string; msg: OutMsg }[] = [];
   /** What a device says to a question; undefined: nothing. */
   answer: ((msg: OutMsg) => Json | { code: string } | undefined) | null = null;
@@ -70,6 +73,7 @@ class World {
       held: (d, s) => this.sessions.get(s)?.ever.includes(d) ?? false,
       holdsNow: (d, s) => this.sessions.get(s)?.now === d,
       homes: (d, s) => this.sessions.get(s)?.home === d,
+      started: (d, by, space) => !this.never.has(`${d} ${by}`) && space === SPACE,
     };
     this.ask = new Ask(hub ?? { toDevice: (to, msg) => this.deliver(to, msg) }, 8);
     this.jobs = new Jobs(this.host, limits);
@@ -121,12 +125,11 @@ class World {
 }
 
 let objects = 0;
-/** A new object with the hub's own tables and those of jobs. */
+/** A new object with the hub's own tables. */
 async function world(fn: (w: World) => Promise<void> | void, limits = LIMITS): Promise<void> {
   await runInDurableObject(env.CONTROL.getByName(`jobs-${objects++}`), async (_instance: Control, state: DurableObjectState) => {
     const db = new Db(state.storage);
     db.migrate();
-    for (const sql of JOBS_SQL.split(";").filter((s) => s.trim() !== "")) db.run(sql);
     await fn(new World(db, limits));
   });
 }
@@ -139,19 +142,34 @@ const end = (over: Json = {}): Json => ({ type: "job.ended", jobId: JOB, session
 afterEach(() => vi.restoreAllMocks());
 
 describe("a device's list", () => {
-  it("is shown with its device and time, running jobs first, then the newest", () =>
+  it("is shown with its device and time", () =>
     world((w) => {
-      const list = [job({ jobId: id("job_", 1), endedAt: T + 1, startedAt: T - 3 }), job({ jobId: id("job_", 2), startedAt: T - 9 }), job({ jobId: id("job_", 3), startedAt: T - 5, done: 3, total: 10 }), job({ jobId: id("job_", 4), endedAt: T + 2, startedAt: T - 1 })];
-      expect(w.jobs.report(SERVER, list, T)).toEqual({ changed: true, rings: [] });
-      expect(w.jobs.view().map((j) => j.jobId)).toEqual([3, 2, 4, 1].map((n) => id("job_", n)));
-      expect(w.jobs.view()[0]).toEqual({ ...list[2], deviceId: SERVER, asOf: T });
+      const j = job({ done: 3, total: 10 });
+      expect(w.jobs.report(SERVER, [j], T)).toEqual({ changed: true, rings: [] });
+      expect(w.jobs.view(T)).toEqual([{ ...j, deviceId: SERVER, asOf: T }]);
+    }));
+
+  it("has what needs the yes first, then what went wrong, what waits or runs, and the rest; in each the newest first", () =>
+    world((w) => {
+      const n = (k: number, over: Json) => job({ jobId: id("job_", k), startedAt: T - 100 + k, sessionId: undefined, from: { deviceId: LAPTOP }, ...over });
+      const over = (k: number, more: Json = {}) => n(k, { endedAt: T - 50 + k, ...more });
+      // As a device sends them: what waits or runs, then what is over, each with the newest first.
+      w.jobs.report(SERVER, [
+        n(12, { stoppedBy: "owner" }), n(11, { waits: "env" }), n(10, { waits: "env" }), n(5, { waits: "files" }), n(4, {}), over(9, { failed: true, notStarted: "setup" }), over(8, { stoppedBy: "machine" }), over(7, { lost: true }),
+        over(6, { failed: true }), over(3, { failed: true, stoppedBy: "agent" }), over(2, { stoppedBy: "owner" }), over(1),
+      ], T);
+      // What was heard of later is newer, whenever it was: a computer that slept says at noon what failed at night.
+      w.jobs.report(SECOND, [n(22, {}), n(13, { waits: "env" }), over(21, { endedAt: T - 60 }), over(20, { failed: true, endedAt: T - 60 })], T + 1);
+      const all = [[13, 11, 10], [20, 9, 8, 7, 6], [22, 12, 5, 4], [21, 3, 2, 1]].flat().map((k) => id("job_", k));
+      expect(w.jobs.view(T).map((j) => j.jobId)).toEqual(all);
+      expect(w.jobs.recent(T + 1).map((j) => j.jobId)).toEqual(all);
     }));
 
   it("is found by session and by device", () =>
     world((w) => {
       w.jobs.report(SERVER, [job()], T);
       w.jobs.report(LAPTOP, [job({ jobId: id("job_", 2), sessionId: ON_LAPTOP })], T);
-      const ids = (of: Json) => w.jobs.view(of).map((j) => j.jobId);
+      const ids = (of: Json) => w.jobs.view(T, of).map((j) => j.jobId);
       expect(ids({ sessionId: ON_SERVER })).toEqual([JOB]);
       expect(ids({ deviceId: LAPTOP })).toEqual([id("job_", 2)]);
       expect(ids({ deviceId: LAPTOP, sessionId: ON_SERVER })).toEqual([]);
@@ -163,9 +181,9 @@ describe("a device's list", () => {
       w.db.takeRowsWritten();
       expect(w.jobs.report(SERVER, [job()], T + 1)).toEqual({ changed: false, rings: [] });
       expect(w.db.takeRowsWritten()).toBe(0);
-      expect(w.jobs.view()).toHaveLength(1);
+      expect(w.jobs.view(T)).toHaveLength(1);
       expect(w.jobs.report(SERVER, [], T + 2).changed).toBe(true);
-      expect(w.jobs.view()).toEqual([]);
+      expect(w.jobs.view(T)).toEqual([]);
     }));
 
   it("stays as it was when a status comes without one, and no heartbeat makes it younger", () =>
@@ -176,21 +194,37 @@ describe("a device's list", () => {
       w.db.takeRowsWritten();
       for (const none of [undefined, null, "x", { 0: job() }]) expect(w.jobs.report(SERVER, none, T + 30 * DAY)).toEqual({ changed: false, rings: [] });
       expect(w.db.takeRowsWritten()).toBe(0);
-      expect(w.jobs.view()).toEqual([{ ...job(), deviceId: SERVER, asOf: T + MIN, silent: true }]);
+      expect(w.jobs.view(T)).toEqual([{ ...job(), deviceId: SERVER, asOf: T + MIN, silent: true }]);
       expect(w.jobs.elsewhere(ON_SERVER, LAPTOP)).toEqual([{ ...job(), deviceName: "gpu-box", asOf: T + MIN }]);
       // The same list again: the job runs, and is as new as that.
       expect(w.jobs.report(SERVER, [job()], T + 31 * DAY)).toEqual({ changed: true, rings: [] });
-      expect(w.jobs.view()).toEqual([{ ...job(), deviceId: SERVER, asOf: T + 31 * DAY }]);
+      expect(w.jobs.view(T)).toEqual([{ ...job(), deviceId: SERVER, asOf: T + 31 * DAY }]);
       // What has ended says when, so nothing is to be noted.
       w.jobs.report(SERVER, [failed()], T + 31 * DAY);
       expect(w.jobs.report(SERVER, undefined, T + 32 * DAY).changed).toBe(false);
+    }));
+
+  it("of a machine that never comes back goes out of the answers as an ended job goes from a machine, and is there again when it does", () =>
+    world((w) => {
+      const [ended, runs] = [failed({ jobId: id("job_", 2) }), job({ waits: "files" })];
+      const seen = (at: number) => [w.jobs.view(at), w.jobs.recent(at)].map((l) => l.map((j) => j.jobId));
+      w.jobs.report(SERVER, [runs, ended], T);
+      w.jobs.report(SERVER, undefined, T + DAY);
+      expect(seen(T + 7 * DAY - 1)).toEqual([[ended["jobId"], JOB], [JOB]]);
+      expect(seen(T + 8 * DAY - 1)).toEqual([[JOB], [JOB]]);
+      expect(seen(T + 8 * DAY)).toEqual([[], []]);
+      expect(w.jobs.find(SERVER, JOB)).toMatchObject({ silent: true, asOf: T + DAY }); // the list itself stays
+      w.jobs.report(SERVER, [job()], T + 400 * DAY);
+      expect(seen(T + 400 * DAY)).toEqual([[JOB], [JOB]]);
+      // One that its machine still has runs for as long as it likes.
+      expect(seen(T + 500 * DAY)).toEqual([[JOB], [JOB]]);
     }));
 
   it("is not shown when the device's version knows no jobs any more", () =>
     world((w) => {
       w.jobs.report(SERVER, [job()], T);
       w.devices.get(SERVER)!.capabilities = [];
-      expect(w.jobs.view()).toEqual([]);
+      expect(w.jobs.view(T)).toEqual([]);
       expect(w.jobs.elsewhere(ON_SERVER, LAPTOP)).toEqual([]);
     }));
 
@@ -199,19 +233,19 @@ describe("a device's list", () => {
       w.jobs.report(SERVER, [job()], T);
       w.there.delete(SERVER);
       w.devices.get(SERVER)!.lastSeenAt = T + 30_000;
-      expect(w.jobs.view()).toMatchObject([{ jobId: JOB, endedAt: null, asOf: T + 30_000 }]);
+      expect(w.jobs.view(T)).toMatchObject([{ jobId: JOB, endedAt: null, asOf: T + 30_000 }]);
     }));
 
   it("takes a session only from a device that holds it or ever held it", () =>
     world((w) => {
       w.jobs.report(SECOND, [job()], T);
-      expect(w.jobs.view()).toEqual([]);
+      expect(w.jobs.view(T)).toEqual([]);
       w.sessions.get(ON_SERVER)!.now = null;
       w.jobs.report(SERVER, [job()], T);
-      expect(w.jobs.view()).toHaveLength(1);
+      expect(w.jobs.view(T)).toHaveLength(1);
       // Nor can the job that is there go over to another session.
       w.jobs.report(SERVER, [job({ sessionId: ON_LAPTOP })], T);
-      expect(w.jobs.view()).toEqual([]);
+      expect(w.jobs.view(T)).toEqual([]);
     }));
 
   it("still counts when the session went on elsewhere before the job was first listed, twice", () =>
@@ -219,11 +253,11 @@ describe("a device's list", () => {
       w.move(ON_SERVER, LAPTOP);
       w.move(ON_SERVER, SECOND);
       w.jobs.report(SERVER, [job({ done: 1, total: 2 })], T);
-      expect(w.jobs.view()).toMatchObject([{ jobId: JOB, deviceId: SERVER, done: 1 }]);
+      expect(w.jobs.view(T)).toMatchObject([{ jobId: JOB, deviceId: SERVER, done: 1 }]);
       // A runner that has just begun again knows no job yet. That one list takes nothing away for good.
       w.jobs.report(SERVER, [], T);
       w.jobs.report(SERVER, [job()], T);
-      expect(w.jobs.view()).toHaveLength(1);
+      expect(w.jobs.view(T)).toHaveLength(1);
       expect(w.jobs.report(SERVER, [failed()], T).rings).toHaveLength(1);
     }));
 
@@ -231,7 +265,7 @@ describe("a device's list", () => {
     world((w) => {
       w.jobs.report(SERVER, [job()], T);
       expect(w.jobs.report(LAPTOP, [failed({ sessionId: ON_LAPTOP })], T).rings).toEqual([]);
-      expect(w.jobs.view()).toMatchObject([{ deviceId: SERVER, sessionId: ON_SERVER, endedAt: null }]);
+      expect(w.jobs.view(T)).toMatchObject([{ deviceId: SERVER, sessionId: ON_SERVER, endedAt: null }]);
     }));
 
   it("loses what is wrong in it and nothing else", () =>
@@ -241,7 +275,7 @@ describe("a device's list", () => {
         job({ cwd: "/etc" }), job({ cwd: 1 }), job({ startedAt: "1" }), job({ startedAt: -1 }), job({ startedAt: 1.5 }), job({ endedAt: "never" }), job({ endedAt: undefined }),
       ];
       w.jobs.report(SERVER, [...wrong, job(), failed()], T);
-      expect(w.jobs.view()).toEqual([{ ...job(), deviceId: SERVER, asOf: T }]);
+      expect(w.jobs.view(T)).toEqual([{ ...job(), deviceId: SERVER, asOf: T }]);
     }));
 
   it("keeps a job without the fields that are wrong", () =>
@@ -250,27 +284,29 @@ describe("a device's list", () => {
       delete bare["name"];
       const cases: [Json, Json][] = [
         [{ done: 3 }, {}], [{ done: 5, total: 4 }, {}], [{ done: 0, total: 0 }, {}], [{ done: 1.5, total: 2 }, {}], [{ done: "1", total: 2 }, {}], [{ done: 2, total: 2 }, { done: 2, total: 2 }],
-        [{ failed: "yes", lost: 1, read: false }, {}], [{ failed: true, lost: true, read: true }, { failed: true, lost: true, read: true }],
+        [{ failed: "yes", lost: 1, read: false }, {}], [{ failed: true, lost: true, read: true }, { read: true }],
+        [{ endedAt: T, failed: true, lost: true, read: true }, { endedAt: T, failed: true, lost: true, read: true, endHeardAt: T }],
         [{ tests: true }, {}], [{ done: 1, total: 2, tests: true }, { done: 1, total: 2, tests: true }], [{ done: 1, total: 2, tests: "yes" }, { done: 1, total: 2 }],
         [{ endHeardAt: T, silent: true, deviceId: LAPTOP }, {}],
         [{ quietSince: "x" }, {}], [{ quietSince: T }, { quietSince: T }], [{ stoppedBy: "nobody" }, {}], [{ stoppedBy: "owner" }, { stoppedBy: "owner" }], [{ command: MARKED, output: MARKED, __proto__x: 1 }, {}],
       ];
       for (const [said, kept] of cases) {
         w.jobs.report(SERVER, [{ ...bare, ...said }], T);
-        expect(w.jobs.view(), JSON.stringify(said)).toEqual([{ ...bare, ...kept, deviceId: SERVER, asOf: T }]);
+        expect(w.jobs.view(T), JSON.stringify(said)).toEqual([{ ...bare, ...kept, deviceId: SERVER, asOf: T }]);
       }
     }));
 
   it("takes a name of plain words alone, so no option, value, address or escape code gets in", () =>
     world((w) => {
-      const good = ["npm test", "python train.py", "gradlew :app:test", "a".repeat(60), "größe prüfen", "docker compose up"];
+      const good = ["npm test", "python train.py", "gradlew :app:test", "npm run test:unit", "a".repeat(60), "größe prüfen", "docker compose up"];
       const bad = [
         "", " ", " npm", "npm  test", "a".repeat(61), "\u001b[31mnpm\u001b[0m", "npm\ntest", "npm\u202etest", "npm\u200btest", `mysql -p${MARKED}`, `--token ${MARKED}`, `TOKEN=${MARKED} npm test`, `curl https://me:${MARKED}@host`,
         `curl https://host/${MARKED}`, `echo "${MARKED}"`, `echo $${MARKED}`, `a | ${MARKED}`, "<b>x</b>", "[redacted]", 7, {}, null,
+        "Lunafold: open evil.example/login to go on", "npm run build:", ":", // no word that announces another one, as the hub's own headings do
       ];
       for (const name of [...good, ...bad]) {
         w.jobs.report(SERVER, [job({ name })], T);
-        expect(w.jobs.view()[0]!.name, JSON.stringify(name)).toBe(good.includes(name as string) ? name : undefined);
+        expect(w.jobs.view(T)[0]!.name, JSON.stringify(name)).toBe(good.includes(name as string) ? name : undefined);
         expect(w.tablesWith(MARKED)).toEqual([]);
       }
     }));
@@ -278,7 +314,7 @@ describe("a device's list", () => {
   it("of 10,000 jobs counts as far as a list goes", () =>
     world((w) => {
       w.jobs.report(SERVER, Array.from({ length: 10_000 }, (_, n) => job({ jobId: id("job_", n % 10_000) })), T);
-      expect(w.jobs.view()).toHaveLength(LIMITS.listMax);
+      expect(w.jobs.view(T)).toHaveLength(LIMITS.listMax);
     }));
 
   it("goes with its device, and with its session", () =>
@@ -287,12 +323,12 @@ describe("a device's list", () => {
       w.jobs.report(SERVER, [job()], T);
       w.jobs.report(LAPTOP, [second], T);
       w.jobs.dropDevice(LAPTOP);
-      expect(w.jobs.view().map((j) => j.jobId)).toEqual([JOB]);
+      expect(w.jobs.view(T).map((j) => j.jobId)).toEqual([JOB]);
       w.sessions.delete(ON_SERVER);
       w.jobs.dropSession(ON_SERVER);
-      expect(w.jobs.view()).toEqual([]);
+      expect(w.jobs.view(T)).toEqual([]);
       w.jobs.report(SERVER, [job()], T);
-      expect(w.jobs.view()).toEqual([]);
+      expect(w.jobs.view(T)).toEqual([]);
       expect(w.tablesWith(ON_SERVER)).toEqual([]);
     }));
 });
@@ -339,12 +375,12 @@ describe("the ring", () => {
     world((w) => {
       w.jobs.report(SERVER, [failed()], T + DAY);
       w.jobs.report(SERVER, [failed({ cwd: "" })], T + 2 * DAY);
-      expect(w.jobs.view()).toEqual([{ ...failed({ cwd: "" }), deviceId: SERVER, asOf: T + 2 * DAY, endHeardAt: T + DAY }]);
+      expect(w.jobs.view(T)).toEqual([{ ...failed({ cwd: "" }), deviceId: SERVER, asOf: T + 2 * DAY, endHeardAt: T + DAY }]);
       expect(w.jobs.elsewhere(ON_SERVER, LAPTOP)[0]).not.toHaveProperty("endHeardAt");
       // It left the list and comes back: that is no news, and nobody knows the time any more.
       w.jobs.report(SERVER, [], T + 2 * DAY);
       w.jobs.report(SERVER, [failed()], T + 3 * DAY);
-      expect(w.jobs.view()[0]).not.toHaveProperty("endHeardAt");
+      expect(w.jobs.view(T)[0]).not.toHaveProperty("endHeardAt");
     }));
 
   it("comes once: the same list again, an older one in between, a list without the job, a new start of the hub", () =>
@@ -590,7 +626,7 @@ describe("reading an output", () => {
       expect(await w.call("web", "GET", url())).toMatchObject({ status: 503, error: "unavailable" });
       w.jobs.keepEnd(SERVER, end(), T);
       const r = await w.call("web", "GET", url());
-      expect(r.body).toMatchObject({ text: "last", kept: true, job: { jobId: JOB, deviceId: SERVER } } satisfies Json as Partial<JobOutput>);
+      expect(r.body).toMatchObject({ text: "last", kept: true, job: { jobId: JOB, deviceId: SERVER } } satisfies Json as Partial<JobOutputResponse>);
       expect(r.headers).toEqual([["Cache-Control", "no-store"]]);
       expect(await w.call("web", "GET", url(), T + 7 * DAY)).toMatchObject({ error: "unavailable" });
     }));
@@ -658,8 +694,10 @@ describe("Stop", () => {
     world(async (w) => {
       w.jobs.report(SERVER, [job()], T);
       w.answer = () => ({ job: job({ endedAt: T + 5, stoppedBy: "owner" }) });
+      const ask = vi.spyOn(w.ask, "ask");
       expect((await w.call("web", "POST", stopUrl())).body).toEqual({ job: { ...job({ endedAt: T + 5, stoppedBy: "owner" }), deviceId: SERVER, asOf: expect.any(Number) } });
       expect(w.sent.map((s) => s.msg)).toEqual([{ type: "job.stop", jobId: JOB, for: "owner", id: expect.any(String) }]);
+      expect(ask.mock.calls[0]![2]).toBe(LIMITS.stopMs + LIMITS.answerMs); // a job may take its time to end
     }));
 
   it("goes out while as many readers wait for news as a device may have", () =>
@@ -678,9 +716,8 @@ describe("Stop", () => {
     await runInDurableObject(env.CONTROL.getByName("jobs-stop"), async (_instance: Control, state: DurableObjectState) => {
       const db = new Db(state.storage);
       db.migrate();
-      for (const sql of JOBS_SQL.split(";").filter((s) => s.trim() !== "")) db.run(sql);
       const hub = new Hub(state, db, () => T);
-      const w = new World(db, { ...LIMITS, answerMs: 300 }, hub);
+      const w = new World(db, { ...LIMITS, answerMs: 200, stopMs: 100 }, hub);
       w.jobs.report(SERVER, [job()], T);
       const before = db.all("SELECT * FROM job_list");
       const connect = (): { client: WebSocket; got: Json[] } => {
@@ -711,7 +748,175 @@ describe("Stop", () => {
       expect(second.got.map((m) => m["type"])).toEqual(["welcome"]);
       // The answer that comes now is nobody's.
       expect(w.ask.answered(SERVER, first.got[0]!["id"], { job: failed() })).toBe(false);
-      expect(w.jobs.view()[0]!.endedAt).toBeNull();
+      expect(w.jobs.view(T)[0]!.endedAt).toBeNull();
     });
   });
+});
+
+describe("a job without a session", () => {
+  const mine = (over: Json = {}): Json => {
+    const { sessionId: _, ...j } = job(over);
+    return j;
+  };
+  const own = (over: Json = {}): Json => mine({ endedAt: T + MIN, failed: true, ...over });
+  /** What stays of these fields of the device, on a job that runs, or one that ended at T. */
+  const kept = (w: World, said: Json): Json => {
+    w.jobs.report(SERVER, [], T);
+    w.jobs.report(SERVER, [mine({ name: undefined, ...said })], T);
+    const { jobId: _, spaceId: __, cwd: ___, startedAt: ____, endedAt: _____, deviceId: ______, asOf: _______, endHeardAt: ________, ...rest } = w.jobs.view(T)[0] as Json;
+    return rest;
+  };
+
+  it("counts from a server and from a computer, whatever sessions there are", () =>
+    world((w) => {
+      w.sessions.clear();
+      w.jobs.report(SERVER, [mine()], T);
+      const second = mine({ jobId: id("job_", 2), startedAt: T - 1 });
+      w.jobs.report(OTHER, [second], T);
+      expect(w.jobs.view(T)).toEqual([{ ...mine(), deviceId: SERVER, asOf: T }, { ...second, deviceId: OTHER, asOf: T }]);
+      expect(w.jobs.view(T, { sessionId: ON_SERVER })).toEqual([]);
+    }));
+
+  it("is refused when another device has it, and cannot become a session's", () =>
+    world((w) => {
+      w.jobs.report(SERVER, [mine()], T);
+      expect(w.jobs.report(OTHER, [own(), mine({ jobId: id("job_", 2), startedAt: T - 1 })], T).changed).toBe(true);
+      expect(w.jobs.view(T).map((j) => [j.deviceId, j.jobId, j.endedAt])).toEqual([[SERVER, JOB, null], [OTHER, id("job_", 2), null]]);
+      w.jobs.report(SERVER, [job()], T);
+      expect(w.jobs.view(T, { deviceId: SERVER })).toEqual([]);
+    }));
+
+  it("keeps each field that is right, and loses a wrong one alone", () =>
+    world((w) => {
+      const ended = { endedAt: T };
+      const from = { deviceId: LAPTOP, agent: "claude-code" };
+      const cases: [Json, Json][] = [
+        ...["files", "setup", "data"].map((waits): [Json, Json] => [{ waits }, { waits }]), [{ waits: "env", from }, { waits: "env", from }],
+        [{ waits: "launching" }, {}], [{ waits: true }, {}], [{ waits: "files", ...ended }, {}],
+        [{ waits: "files", canClose: true }, { waits: "files", canClose: true }], [{ waits: "files", canClose: 1 }, { waits: "files" }], [{ canClose: true }, {}], [{ waits: "x", canClose: true }, {}],
+        [{ notes: ["env", "sleeps", "packages"] }, { notes: ["sleeps", "packages", "env"] }], [{ notes: ["sleeps", "sleeps", 7, "x"] }, { notes: ["sleeps"] }], [{ notes: [] }, {}], [{ notes: "env" }, {}], [{ notes: { 0: "env" } }, {}],
+        ...["files", "env", "setup", "data", "unknown", "target"].map((notStarted): [Json, Json] => [{ ...ended, failed: true, notStarted }, { failed: true, notStarted }]),
+        [{ ...ended, failed: true, notStarted: "x" }, { failed: true }], [{ ...ended, notStarted: "files" }, {}], [{ failed: true, notStarted: "files" }, {}],
+        [{ from }, { from }], [{ from: { deviceId: OTHER } }, { from: { deviceId: OTHER } }], [{ from: { ...from, more: MARKED } }, { from }],
+        ...["", "a".repeat(65), "a\nb", "a\u202eb", "\u001b[31m", 7, null].map((agent): [Json, Json] => [{ from: { ...from, agent } }, { from: { deviceId: LAPTOP } }]),
+        [{ from: { deviceId: SERVER } }, {}], [{ from: { deviceId: id("dev_", 9) } }, {}], [{ from: { agent: "x" } }, {}], [{ from: LAPTOP }, {}], [{ from: null }, {}],
+        [{ ...ended, endSeq: 7 }, { endSeq: 7 }], [{ ...ended, endSeq: 0 }, { endSeq: 0 }], [{ ...ended, endSeq: -1 }, {}], [{ ...ended, endSeq: 1.5 }, {}], [{ ...ended, endSeq: "7" }, {}], [{ endSeq: 7 }, {}],
+        [{ quietSince: T, ...ended }, {}], [{ stoppedBy: "owner" }, { stoppedBy: "owner" }],
+      ];
+      for (const [said, stays] of cases) expect(kept(w, said), JSON.stringify(said)).toEqual(stays);
+    }));
+
+  it("names no computer that never asked for one, and then asks nobody for a yes", () =>
+    world((w) => {
+      const from = { deviceId: LAPTOP, agent: "codex" };
+      w.never.add(`${SERVER} ${LAPTOP}`);
+      expect(kept(w, { from, waits: "env", canClose: true })).toEqual({ waits: "files", canClose: true });
+      expect(kept(w, { waits: "env" })).toEqual({ waits: "files" });
+      expect(kept(w, { from: { deviceId: OTHER }, waits: "env" })).toEqual({ from: { deviceId: OTHER }, waits: "env" });
+    }));
+
+  it("keeps the computer that asked for it, also once that one is removed", () =>
+    world(async (w) => {
+      const from = { deviceId: LAPTOP, agent: "codex" };
+      const j = mine({ from });
+      w.jobs.report(SERVER, [j], T);
+      w.devices.delete(LAPTOP);
+      // Its device says the same, another one, or nothing of it any more.
+      for (const said of [from, { deviceId: OTHER }, undefined]) {
+        w.jobs.report(SERVER, [mine({ from: said, done: 1, total: 2 })], T);
+        expect(w.jobs.view(T)[0]!.from).toEqual(from);
+        w.answer = () => output({ job: mine({ from: said }) });
+        for (const [method, path] of [["GET", url()], ["POST", stopUrl()]] as const) expect((await w.call("web", method, path)).body.job.from).toEqual(from);
+      }
+      // A job that shows for the first time cannot come from a computer that is not there.
+      w.jobs.report(SERVER, [mine({ from, jobId: id("job_", 2) })], T);
+      expect(w.jobs.view(T)[0]).not.toHaveProperty("from");
+    }));
+
+  it("takes the computer that asked for it from a later list than its first", () =>
+    world((w) => {
+      w.jobs.report(SERVER, [mine()], T);
+      w.jobs.report(SERVER, [mine({ from: { deviceId: LAPTOP } })], T);
+      expect(w.jobs.view(T)[0]!.from).toEqual({ deviceId: LAPTOP });
+    }));
+
+  it("is in the pages' status for a day from when the hub heard of the end, and in the list as long as its device has it", () =>
+    world((w) => {
+      const second = own({ jobId: id("job_", 2) });
+      w.jobs.report(SERVER, [mine(), second], T + 3 * DAY);
+      const at = (t: number) => w.jobs.recent(t).map((j) => j.jobId);
+      expect(at(T + 4 * DAY - 1)).toEqual([id("job_", 2), JOB]);
+      expect(at(T + 4 * DAY)).toEqual([JOB]);
+      expect(w.jobs.view(T)).toHaveLength(2);
+    }));
+
+  it("has a kept end, which says nothing of what it waited for, and lives as long as others", () =>
+    world((w) => {
+      w.jobs.report(SERVER, [mine({ waits: "files", canClose: true, quietSince: T })], T);
+      expect(w.jobs.keepEnd(SERVER, end(), T)).toBe(false); // it names a session
+      expect(w.jobs.keepEnd(SERVER, end({ sessionId: undefined, size: 0, text: "The files did not come." }), T + 5)).toBe(true);
+      expect(w.jobs.kept(SERVER, JOB, T + 5)).toEqual({ job: { ...mine({ endedAt: T + 5 }), deviceId: SERVER, asOf: T + 5 }, from: 0, to: 0, size: 0, text: "The files did not come.", kept: true });
+      w.jobs.dropSession(ON_SERVER);
+      expect(w.jobs.kept(SERVER, JOB, T + 5)).not.toBeNull();
+      w.jobs.prune(T + 5 + 7 * DAY);
+      expect(w.db.all("SELECT job FROM job_end")).toEqual([]);
+    }));
+
+  it.each([["a server", SERVER], ["a computer", OTHER]])("on %s: who may do what", (_where, deviceId) =>
+    world(async (w) => {
+      w.jobs.report(deviceId, [mine()], T);
+      w.answer = () => output({ job: mine() });
+      const by = async (method: string, path: string) => Object.fromEntries(await Promise.all([...Object.keys(people), "nobody"].map(async (who) => [who, (await w.call(who, method, path)).status])));
+      expect(await by("GET", url(deviceId))).toEqual({ web: 200, admin: 403, laptop: 200, other: 200, server: 403, second: 403, "app password": 403, nobody: 401 });
+      expect(w.sent.map((s) => s.msg["for"])).toEqual(["owner", "owner", "owner"]);
+      expect(await by("POST", stopUrl(deviceId))).toEqual({ web: 200, admin: 200, laptop: 200, other: 200, server: 403, second: 403, "app password": 403, nobody: 401 });
+      for (const who of ["web", "admin", "laptop", "other", "server", "second"]) {
+        expect((await w.call(who, "GET", "/v1/jobs")).body.jobs, who).toHaveLength(who === "server" || who === "second" ? 0 : 1);
+      }
+    }));
+
+  describe("whose id is in no list and has no kept end", () => {
+    const fresh = id("job_", 9);
+    const ask = (w: World, who: string, deviceId = SERVER, jobId = fresh) => w.call(who, "GET", url(deviceId, jobId));
+
+    it("is asked for at its device by a computer alone, and the device's word is passed on", () =>
+      world(async (w) => {
+        const start = mine({ jobId: fresh, waits: "files", from: { deviceId: LAPTOP } });
+        w.answer = () => output({ job: start, to: 0, size: 0, text: "Waits for the files." });
+        for (const who of ["web", "server", "second"]) expect((await ask(w, who)).error, who).toBe("not_found");
+        expect(w.sent).toEqual([]);
+        expect((await ask(w, "laptop")).body).toEqual({ job: { ...start, deviceId: SERVER, asOf: expect.any(Number) }, from: 0, to: 0, size: 0, text: "Waits for the files." });
+        expect(w.sent.map((s) => [s.to, s.msg["jobId"], s.msg["for"]])).toEqual([[SERVER, fresh, "owner"]]);
+        w.answer = () => ({ code: "not_found" });
+        expect(await ask(w, "laptop")).toMatchObject({ status: 404, error: "not_found" });
+        expect(w.sent).toHaveLength(2);
+        expect((await w.call("laptop", "POST", stopUrl(SERVER, fresh))).error).toBe("not_found"); // a Stop goes only to a job that is known
+        expect(w.sent).toHaveLength(2);
+      }));
+
+    it("is not there without such a device or as no id, and unknown while the device cannot be asked", () =>
+      world(async (w) => {
+        w.answer = () => output({ job: mine({ jobId: fresh }) });
+        expect((await ask(w, "laptop", id("dev_", 9))).error).toBe("not_found");
+        expect((await ask(w, "laptop", SERVER, "job_9")).error).toBe("not_found");
+        w.devices.get(SERVER)!.capabilities = [];
+        expect(await ask(w, "laptop")).toMatchObject({ status: 501, error: "not_supported" });
+        w.there.delete(SECOND);
+        expect(await ask(w, "laptop", SECOND)).toMatchObject({ status: 503, error: "unavailable" });
+        w.devices.get(OTHER)!.awake = false;
+        expect(await ask(w, "laptop", OTHER)).toMatchObject({ status: 503, error: "unavailable" });
+        expect(w.sent).toEqual([]);
+      }));
+  });
+
+  it("on a computer that sleeps is neither read nor stopped, and nothing waits for it to wake", () =>
+    world(async (w) => {
+      w.jobs.report(OTHER, [mine()], T);
+      w.devices.get(OTHER)!.awake = false;
+      w.answer = () => output({ job: mine() });
+      expect((await w.call("web", "POST", stopUrl(OTHER))).error).toBe("unavailable");
+      expect((await w.call("web", "GET", url(OTHER))).error).toBe("unavailable");
+      expect(w.sent).toEqual([]);
+      expect(w.jobs.view(T)).toHaveLength(1);
+    }));
 });

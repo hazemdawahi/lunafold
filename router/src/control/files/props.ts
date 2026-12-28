@@ -72,9 +72,11 @@ export class Props {
       root === ""
         ? this.db.all<{ path: string; data: string }>("SELECT path, data FROM prop WHERE ns = ?", ns)
         : this.db.all<{ path: string; data: string }>(
-            "SELECT path, data FROM prop WHERE ns = ? AND (path = ? OR (path >= ? AND path < ?))",
+            // Two searches (D-1127): as one with OR, SQLite reads every row of the namespace.
+            "SELECT path, data FROM prop WHERE ns = ? AND path = ? UNION ALL SELECT path, data FROM prop WHERE ns = ? AND path >= ? AND path < ?",
             ns,
             root,
+            ns,
             root + "/",
             root + "0",
           );

@@ -155,6 +155,8 @@ export interface ValuesOn {
   edited?: TimestampMs;
   /** The names in the other computers' files that this one never had (§10.5); absent for none. */
   lacks?: string[];
+  /** Its file stays as it is, so nothing comes for it: that it lacks nothing says not that a name was taken out there (§10.5). */
+  asIs?: true;
 }
 export interface ValuesView {
   files: ValuesFile[];

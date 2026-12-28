@@ -37,6 +37,7 @@ integration: docs/integration/decisions-machine.md.
   compiles it in a `--platform=$BUILDPLATFORM` Go 1.27.5 stage (release builds, `image.yml`; flags in
   `LUNAFOLD_GO_LDFLAGS`), `LUNAFOLD_BINARY=context` (default) copies `machine/dist/linux-<arch>/lunafold` from the build
   context (local builds and tests). `lunafold version` in the image prints `lunafold <version>`, the image tag.
+- `/usr/local/bin/lunafold-sh`: a link to `lunafold`. Under that name it is the keeper of a job (jobs.md §3).
 - `/opt/lunafold/empty.npmrc`: an empty file, root, 0444 (the global npm config of every npm call, §1.2).
 - `/etc/claude-code/managed-settings.json` (0644 in a 0755 directory): `cleanupPeriodDays: 3650` (Claude's own sweep
   must not delete synced state on the machine), and what guards a login or key there (D-358):
@@ -144,6 +145,7 @@ integration: docs/integration/decisions-machine.md.
 | `/data/handovers/` | root 0711 | the whole text of a conversation that another agent goes on with, when it was too long to send (agent-profiles.md §7): 0600, of the user that the agent runs as |
 | `/data/npm-global/` | luna 0755 | npm globals from the tool manifest (agents.md §5) |
 | `/data/tools/` | luna 0755 | tools of projects and the stores of their managers (environment.md §3.1) |
+| `/data/jobs/` | root 0755 | `luna/` (luna 0700): the commands that Lunafold keeps for this server, one folder each (jobs.md §2.1). Root never opens anything in it: a helper that runs as `luna` does (jobs.md §6) |
 | `/data/services/` | luna 0700 | the data of projects' databases (environment.md §3.1, §7). It is not in the hub: losing `/data` loses it |
 | `/data/trees/` | root 0700 | Fly only (§1.3, D-132): `Users/` and `work/` (root 0755), `home/` (root 0755) with `home/luna/` (luna 0700, as the image's `/home/luna`), bind-mounted at `/Users`, `/work` and `/home/luna`: the agent's HOME, Claude config dir and space files; `luna` cannot enter it through `/data` |
 | `/data/logs/` | root 0700 | runner and agent logs (JSON lines, rotated at `logMaxBytes`, `logFilesKept` files kept); `agents/` (root 0700) agent stderr; `machine-setup.log` and the one before it, `machine-setup.log.1` (agents.md §5) |
@@ -224,7 +226,7 @@ integration: docs/integration/decisions-machine.md.
 | `HOME` | no | `local` only | absolute; the rewrite HOME of a local-provider runner (§1.3) |
 | `FLY_APP_NAME`, `FLY_MACHINE_ID`, `FLY_REGION` | no | — | injected by Fly; logged only |
 | `LUNAFOLD_ACP_AGENT_COMMAND` | no | no | **tests only** (IM-16): JSON argv replacing the adapter command (agents.md §2.2); the local provider sets it to the fake ACP agent. While it is set the runner skips the Claude Code alignment (§1.7) and the tool setup (agents.md §5) |
-| `LUNAFOLD_SESSIONS` | no | no | **tests only**: `on` = sessions of our own; anything else, or none = off (config.md §3, D-1080). Neither setup nor install.sh writes it |
+| `LUNAFOLD_SESSIONS` | no | no | **tests only**: `on` = sessions of our own; anything else, or none = off (config.md §3, D-1080), and then §1.10 holds. Neither setup nor install.sh writes it |
 
 - Device token sources, in order: `/data/state/device-token` (enrolled or rotated earlier), then
   `LUNAFOLD_MACHINE_TOKEN`, then `LUNAFOLD_ENROLL_CODE` (exchanged once with `POST /v1/enroll`, the token kept in
@@ -232,7 +234,7 @@ integration: docs/integration/decisions-machine.md.
   the environment token is tried, then the enrollment code (once). So a new enrollment code or Fly secret takes effect
   as soon as the old token is revoked (recovery revokes every device token, auth.md §6). The runner asks
   again with its claim until a code gives a token or is refused for good (auth.md §3.1). Then it stays up and asks
-  nothing more until it is started with another code (§6.5).
+  nothing more until it is started with another code (§1.5, status 3; §6.5).
 - The runner rotates a token that came from the environment or an enrollment once after it connects and keeps the new
   one only in `/data/state/device-token` (auth.md §11).
 - **A copied server** (D-403): a runner that gets `device.copied` runs on a copy of another server's `/data`, while that
@@ -259,7 +261,29 @@ integration: docs/integration/decisions-machine.md.
 ### 1.5 Entrypoint and runner lifecycle
 
 `ENTRYPOINT ["/usr/bin/tini", "-s", "-g", "--", "lunafold", "runner"]` (`-s`: Fly's init is PID 1; `-g`: signals reach
-the agents' process groups). No `CMD`. Steps:
+the agents' process groups). No `CMD`.
+
+**Two processes** (D-850). `lunafold runner` is the outer one. It starts the inner one, `lunafold runner work`, which does
+all of the steps below, and waits. It has no connection, runs no agent and starts nothing else but the helper that says
+whether a job runs and the call that stops the jobs. It marks itself not dumpable before anything else, as the inner one
+does, and keeps `LUNAFOLD_MACHINE_TOKEN` and `LUNAFOLD_ENROLL_CODE` for the next start; every variable of the container
+reaches the inner one as it is.
+
+- **The inner one ended and no job runs:** the outer one ends what is left of the agents, for `runnerLeaveMs`, and then
+  ends itself with the same exit status, 128 + n after signal n. Docker or Fly starts a clean container, as ever.
+- **It ended while a job runs,** or nobody could say within `runnerAskMs` and a keeper is there: the container stays. The
+  outer one ends what is left of the agents, never a keeper or what a keeper started, and starts the inner one again
+  after the next of `runnerRestartDelaysMs`; one that ran for `runnerCalmMs` begins them anew.
+- **It ended with status 3:** the router itself refused this server for good, by close `4401`, or by a `401` with the
+  router's own error body when no token is left to try. A server that finds no token at its start, and whose code is over
+  or refused, was refused for good too: the owner can have removed it in the moment in which its inner process died, with
+  a job at work. A `401` or `403` of a proxy in between is not that. The outer one asks every job to stop, again and
+  again until that worked, starts nothing more and stays, since its end would make Docker start it all again.
+- **SIGTERM/SIGINT:** both hear it. The outer one asks every job to stop at once (jobs.md §8), waits for the inner one,
+  asks once more, and ends with 0 at the latest `jobsStopMaxMs` after the signal, or when the inner one ends, whichever is
+  later.
+
+The steps of the inner one:
 
 1. Mark itself not dumpable, recreate the `/data` layout, mount the trees (Fly, §1.3) and lock `/.fly` (§1.2), read
    env, resolve the device token (§1.4; enroll if needed), read or make the seal key (values.md §3.1; its public half
@@ -278,7 +302,8 @@ the agents' process groups). No `CMD`. Steps:
    `setup: "done"`. Only then does the router grant it sessions (modes.md §8, D-133).
 3. Serve grants (handoff.md §2.2), `device.drain`, renewals, prompts.
 4. SIGTERM/SIGINT: release every lease within `machineStopTimeoutS` − 5 s (turns cut → continuation `{needed: true,
-   reason: shutdown}`), then exit 0. An agent software install in progress stops at once (its npm run is killed and
+   reason: shutdown}`), then exit 0. While jobs end (jobs.md §8) it stays connected within the same time and sends their
+   ends (`job.ended`, jobs.md §12) and its last list; without a job it waits for nothing. An agent software install in progress stops at once (its npm run is killed and
    nothing half installed is kept); a runner still in step 2 ends its start-up sync at once: the calls of step 2 run
    under a context the signal ends and return within 5 s, and what they wrote is recorded in `/data/state` (state.md
    §13.6 says when); it starts no install and no tool setup, does not rotate its token and sends no `presence.awake`
@@ -286,8 +311,8 @@ the agents' process groups). No `CMD`. Steps:
 
 ### 1.6 Idle exit
 
-With `LUNAFOLD_IDLE_EXIT` > 0: when the runner has held no lease, run no agent and had no grant or drain for that many
-seconds, it sends `presence.sleeping {reason: shutdown}`; on `ack` it exits 0 (Fly `restart.policy: on-failure` → the
+With `LUNAFOLD_IDLE_EXIT` > 0: when the runner has held no lease, run no agent, had no job that runs or waits (jobs.md
+§10) and had no grant or drain for that many seconds, it sends `presence.sleeping {reason: shutdown}`; on `ack` it exits 0 (Fly `restart.policy: on-failure` → the
 machine stops and bills only storage); on `error machine_busy` it stays and starts counting again. Crashes (non-zero
 exit) are restarted by Fly up to `flyRestartMaxRetries` times.
 
@@ -395,6 +420,26 @@ announces capability `ports`. For this it listens on nothing itself, and the con
   per `portReportWindowMs`, which bounds what a server that crashes in a loop costs. Every other change waits for the
   regular one: tests and tools open ports without end and would use up what an app needs.
 - Without `/proc` (the local provider on a Mac, tests only) the runner reads the same from `lsof`.
+
+### 1.10 A machine without sessions of our own
+
+While its runner has none (config.md §3, D-1091), a machine has nothing of an agent, and what §1.4 to §1.7 say of one does
+not run:
+
+- **It does not install or start:** no Claude Code, adapter or other agent, no link `/usr/local/bin/claude`, no tool
+  setup (agents.md §5), no sign-in and no look at one. A key of an agent in its environment is used for nothing. Neither
+  `npm` nor `claude` is ever called.
+- **It does not sync:** no `agt_*` namespace is read or written, so no conversation, memory, history or setting reaches
+  the machine; the router would refuse it (auth.md §12). `hello` and `device.status` name no such namespace: one that is
+  listed and never read would look for ever as if it were behind.
+- **Ready** (`setup: "done"`, `presence.awake`) comes after the token's rotation, and waits for no install.
+- **The rest is as ever:** the container, the user `luna`, whom jobs and environments run as, files, values (values.md),
+  environments of projects (environment.md), the graphics card, power, big files, ports, health and the rotation of its
+  token.
+- **A stop** (§1.5 step 4, power.md §10.3) saves the workspaces alone. No agent is asked whether it saved, so the end is
+  `saved` once the files are.
+- **What a job misses there:** the author of a `git commit` and the owner's `machine-setup.sh`, which both came with the
+  agent's files (agents.md §5).
 
 ## 2. MachineProvider (TypeScript, `providers/`)
 
@@ -648,7 +693,8 @@ volume and machine elsewhere is not done in v1 (CR-38, DECISIONS.md).
   environment as `LUNAFOLD_ENROLL_CODE`, where a list of processes does not show it: install.sh takes it out of its
   environment before it starts another program. Settings not given are kept from an earlier install in `--dir` (`--name`
   and `--volume` are read back from `<dir>/compose.yaml`).
-- Claude's sign-in in install.sh (D-355): a server without an API key signs in to Claude itself (agents.md §3.10), so
+- Claude's sign-in in install.sh (D-355), only with sessions of our own (§6.1): a server without an API key signs in to
+  Claude itself (agents.md §3.10), so
   install.sh never stops for a missing credential, and then writes neither a credential line nor
   `LUNAFOLD_AGENT_CREDENTIAL_SET_AT`. At a terminal, on a first install (no container of that name) with no key on
   stdin or in `--dir`, it asks on `/dev/tty`, after it found Docker: Enter for the owner's Claude plan, or a pasted API
@@ -733,8 +779,8 @@ volume and machine elsewhere is not done in v1 (CR-38, DECISIONS.md).
   lines out: every update puts the old value into the container's environment again, where the runner drops it at its
   start, until the owner deletes the lines himself, as that command tells him.
 
-  Setup runs the command at the end of `init`, after the phone is connected, for a server over SSH whose owner chose the
-  plan: when this run installed or updated the server, and as long as no sign-in was confirmed. It passes `--if-needed`,
+  With sessions of our own (config.md §3) setup runs the command at the end of `init`, once a passkey exists, for a
+  server over SSH whose owner chose the plan: when this run installed or updated the server, and as long as no sign-in was confirmed. It passes `--if-needed`,
   except in the run in which the owner chose the plan: then a key that an earlier install left on the server does not
   count. For a server that still has a pasted token it asks once per run, at a terminal, whether to sign in now. It opens
   nothing while the router does not show the server online. A sign-in that did not happen never fails setup: the summary
@@ -779,7 +825,7 @@ One short main function calls one function for each step, in this order:
 | `start` | starts the container. An add leaves one alone that runs with these settings and this image |
 | `join` | only with `--report`: waits until the hub let this server in or will not, for at most `serverJoinWaitS`, and tells what the runner says then (`who=` and `device=` below) |
 | `word` | only in an add without `--report`, which is a pasted line (§6.6): shows the word and waits for the owner's answer (§6.5) |
-| `sign-in` | opens the agents' sign-ins (today Claude's, §6 above) |
+| `sign-in` | opens the agents' sign-ins (today Claude's, §6 above); only with sessions of our own (below) |
 
 - The host's own pieces (§6.9) run right before `files`, since both files hold what they say, and right after `start`.
   When a line changed there (`again`), `files`, `start` and the pieces run once more.
@@ -789,6 +835,10 @@ One short main function calls one function for each step, in this order:
   only after the image, so after a download that stopped an older server runs on as it was, with its old settings.
 - The question about the sign-in (a first install at a terminal, without a key) comes right after the look and before
   the first change. An add has no such question: nobody is needed until the word or the sign-in.
+- **Without sessions of our own** (config.md §3; install.sh reads `LUNAFOLD_SESSIONS` from its own environment) the
+  question about the sign-in is left out, and so are the sign-ins at the end of a pasted line: it asks nothing at all.
+  `--sign-in` works as below in both cases, since only an `add` with such sessions passes it, and ssh takes no variable
+  along.
 - **An add** is a run with `--install-docker` or `--report`. Only an add stops at the outcomes of §6.3, takes the lock
   and keeps a log. Every other run, such as an install or an update by `init`, stops only where §6 above says so.
 - `--install-docker`: the owner agreed to the change of his server (§6.8). Where Docker answers it does nothing.
@@ -807,9 +857,10 @@ One short main function calls one function for each step, in this order:
 
 - Without `--report` an add says the same on the console. Behind `ok`: "{hostname}: {system}, {cpus} CPUs, {memory} GB
   memory. {line}", with the line of §6.3. Plain: "Looking at this server.", "Setting up Docker. This takes about a
-  minute.", "Downloading Lunafold. This can take a few minutes.", "Starting Lunafold.", "Now answer on your phone. It
-  asks about this word:", after the sign-ins "Next: start a session on your phone and pick this server.", and after
-  Ctrl-C (status 130) "The setup goes on here. Paste the same line again to see how it ended." Behind `x`, where the work
+  minute.", "Downloading Lunafold. This can take a few minutes.", "Starting Lunafold.", "Now answer on your dashboard.
+  It asks about this word:", at the end, after any sign-ins, "It is on your dashboard now. A project goes there with its
+  first job.", and after Ctrl-C (status 130) "The setup goes on here. Paste the same line again to see how it ended."
+  Behind `x`, where the work
   did not go on, also after Ctrl-C: "The setup stopped in the middle. Paste the same line again to go on." Behind `!`:
   "That sign-in did not finish. This opens it again:", with `sudo docker exec -it {container} lunafold agent login
   <agent>`.
@@ -946,7 +997,7 @@ A note stops nothing. It is told once, before an install:
 | Note | When | Line |
 |---|---|---|
 | `low_disk` | `disk_free_mb` is under `serverDiskLowMb`, `image` is not `yes`, `container` is not `older` | {disk} GB are free. That is enough to start, but little for big projects. |
-| `low_memory` | `memory_mb` is under `serverMemoryLowMb` | This server has {memory} GB of memory. Agents ask for 4. |
+| `low_memory` | `memory_mb` is under `serverMemoryLowMb` | This server has {memory} GB of memory. Big jobs may need more. |
 | `sudo_password` | `root` is `password`, `docker` is `missing` or `stopped` | sudo on this server asks for your password. |
 
 A run that started to work ends with one of these. `no_root` ends it too, when sudo says no on the terminal, and
@@ -962,9 +1013,9 @@ A run that started to work ends with one of these. `no_root` ends it too, when s
 | `image_failed` | the image did not come: `{reason}` is the last part of the `reason` here, such as `connection refused` | The download of Lunafold stopped: {reason}. Add the server again to go on. | |
 | `files_failed` | the folder or a file cannot be written | Lunafold cannot write its settings to {dir}: {reason}. Repair that, then add the server again. | |
 | `start_failed` | the container does not start, or does not run `dockerAgainS` later: `{reason}` is the last error in its log then, or the last line that is none of the runner's own | Lunafold did not start: {reason}. This shows more: | `sudo docker logs --tail 20 {container}` |
-| `line_over` | §6.6 | This line does not work any more. Your phone shows what is next. | |
-| `refused` | §6.5 | This server was not let in. Your phone shows why. | |
-| `expired` | §6.5 | The hour of this line is over. Make a new one on your phone. | |
+| `line_over` | §6.6 | This line does not work any more. Your dashboard shows what is next. | |
+| `refused` | §6.5 | This server was not let in. Your dashboard shows why. | |
+| `expired` | §6.5 | The hour of this line is over. Make a new one on your dashboard. | |
 
 ### 6.4 Docker on the server
 
@@ -1044,13 +1095,15 @@ line each, empty where there is nothing to say, and `online=yes` or `online=no`:
   word. With an image from before, install.sh goes on without a word.
 - After `setupOwnMachineOnlineMs` without a word one note says so, and the wait goes on: "Lunafold runs here but does not
   reach your hub yet. This shows why:", with `sudo docker logs --tail 20 {container}`.
-- After `connected` the sign-ins open. After `refused` and `expired` there is one line, and what a pasted line made on
+- After `connected` the sign-ins open, where there are any (§6.1). After `refused` and `expired` there is one line, and
+  what a pasted line made on
   this server goes again: the container, the volumes, `machine.env` and `compose.yaml`, and the folder where nothing else
   is in it. Before it makes them it notes them in `<dir>/install.lock/made`, so the line that is pasted again after a
   console closed knows them too. The note goes once the hub let the server in. A server with a `device` loses nothing,
   and Docker and the image stay.
 - When the console closes, the container waits on, and the owner's yes counts all the same. The runner of a server that
-  was refused stays up and asks the hub nothing more, also after a restart, until it is started with another code.
+  was refused stays up and asks the hub nothing more, also after a restart, until it is started with another code. Jobs
+  that still run there end (§1.5, status 3).
 
 ### 6.6 The line for a server without SSH
 
@@ -1064,7 +1117,7 @@ lacks one of them, or that is no release, offers no line. This is its form:
   starts only install.sh gets it.
 - `sh -c` runs it, since the owner's own shell can be fish, which has no `f=…`. With `trap : 1 2` the downloaded file goes
   also after Ctrl-C and when the console closes.
-- The agreement (§6.8) stands above the line on the phone, so the line has `--install-docker` and `--gpu` (§7.9) and
+- The agreement (§6.8) stands above the line in the web app, so the line has `--install-docker` and `--gpu` (§7.9) and
   asks nothing about either.
 - **A line that is over changes nothing.** Before the first change install.sh asks the hub whether the line still counts
   (`POST /v1/enroll/check`, auth.md §3.1), with the code in the body alone. On `401` and `409` the line ends with
@@ -1093,7 +1146,7 @@ lacks one of them, or that is no release, offers no line. This is its form:
 7. It waits until the hub shows the server `ready`, as setup does (D-339), and the server says so too. Then this computer
    reads the server's key, for the owner's environment values (values.md §3.3). It does so too for a server that another
    computer added and where nothing else is missing. When that fails, one line says so, with the command.
-8. The sign-in of each agent that is on (`agentsOn`, contracts/ts/src/agent-profiles.ts: those that every machine has
+8. With sessions of our own (config.md §3): the sign-in of each agent that is on (`agentsOn`, contracts/ts/src/agent-profiles.ts: those that every machine has
    without an Add, today Claude) and that the hub does not show as signed in there (`signedIn`), one after the other:
    `lunafold agent login <agent> --on <address> --if-needed`. An agent that the owner added is set up on the new server
    by itself, and he signs in to it from its page (agents.md §3.12). Then
@@ -1105,6 +1158,8 @@ lacks one of them, or that is no release, offers no line. This is its form:
    line. After an install that went to its end, for a GPU that the look found, it waits up to `addLookTimeoutMs` for the
    hub's first word on it. A server that is away for the restart is waited for within the whole time. Ctrl-C and a lost
    connection end only the words. The GPU never changes the status of an add.
+10. The last lines, after an add that connected the server: "It is on your dashboard now." and "A project goes there with
+   its first job." The second one says why the list of projects on a new server is empty.
 
 - **No to the driver alone** is no end of the add: where only the driver needs the yes, the server is added without it.
 - **No saved progress.** Every run looks again and does the first thing that is missing. Where nothing is missing it
@@ -1113,7 +1168,8 @@ lacks one of them, or that is no release, offers no line. This is its form:
   sign-in is left out because of that record: the server can have been made new since. A later `init` keeps
   the recorded name, and `--machine none` there means only that `init` adds none: the server that was added stays.
   `init --own-host` on a hub that was made without a server names `npx lunafold add` and changes nothing.
-- **The sign-in goes through the same connection.** `add` hands its `ControlPath` to `lunafold agent login` in the
+- **The sign-in**, only with sessions of our own (config.md §3; else `--key` is an unknown option and none opens), **goes
+  through the same connection.** `add` hands its `ControlPath` to `lunafold agent login` in the
   variable `LUNAFOLD_SSH_SOCKET`. That command then uses it, and opens a connection of its own where nothing answers
   there. A program from before does not know the variable and connects by itself. `sudo` remembers a password for one
   terminal only. So where it asked for one, the first sign-in opens in the call of the install (`--sign-in`, §6.1), and
@@ -1139,7 +1195,7 @@ lacks one of them, or that is no release, offers no line. This is its form:
   `addReconnectMax` times. An image from before §6.5 can never say it: where Docker shows it running and it stays silent
   for `addReconnectMax` looks, the hub's `ready` counts alone.
 - **When an add stops** and it had made a code, it says so to the hub (`lunafold add --stopped <addId>`, auth.md §3.1), so
-  the phone shows it at once, with Try again. It does not after Ctrl-C, `lost` and `not_online`: there the work goes on.
+  the web app shows it at once, with Try again. It does not after Ctrl-C, `lost` and `not_online`: there the work goes on.
 - **One SSH connection.** The first call opens it, with `ControlMaster=auto`, `ControlPersist` of `addShareIdleMs` and an
   absolute `ControlPath` below `~/.lunafold/ssh` (0700). It asks nothing (`BatchMode=yes`), so the screen can go on.
   Only after `Permission denied`, or where ssh ends without a word, as behind a jump host, it is made once more at a
@@ -1191,8 +1247,8 @@ key (contracts/ts/src/agent-profiles.ts):
 | `hub_too_old` | `hub_too_old`: the hub's status has no `connects`, or none with `server` while it has no server and its provider is `own` or `none` | Your hub is an older version. Run this, then add the server again: | `npx lunafold init` |
 | `hub_away` | `no_hub`: the hub does not answer this computer | This computer cannot reach your hub. Check its internet, then add the server again. | |
 | `hub_refused` | the hub's own code | Your hub did not take this server: {reason}. | |
-| `server_there` | `server_there`, or the hub has another server, also one that was quicker | Your hub has a server already, {server}, and takes one for now. Remove it on your phone to add this one. | |
-| `key_lost` | the hub's server is this one, and the look finds no volume or no Docker here, or no `machine.env` where Docker tells it nothing; or its `who` is `refused` or `expired`, also after an install | Your hub knows {server}, but this server lost its key. Remove {server} on your phone, then add it again. | |
+| `server_there` | `server_there`, or the hub has another server, also one that was quicker | Your hub has a server already, {server}, and takes one for now. Remove it on your dashboard to add this one. | |
+| `key_lost` | the hub's server is this one, and the look finds no volume or no Docker here, or no `machine.env` where Docker tells it nothing; or its `who` is `refused` or `expired`, also after an install | Your hub knows {server}, but this server lost its key. Remove {server} on your dashboard, then add it again. | |
 | `no_name` | ssh finds no address for the name | There is no server named {typed}. Check the name, then add the server again. | |
 | `no_reply` | ssh waits in vain or finds no way there | {typed} does not answer. Check that it is on and lets SSH in, then add it again. | |
 | `ssh_closed` | ssh's `Connection refused` | {typed} is on, but SSH does not run there. When this works, add the server again: | `ssh {address}` |
@@ -1219,7 +1275,7 @@ After Ctrl-C the last line says what is so on the server then:
 | before the install | Stopped. Nothing changed on {name}. The same command starts again. |
 | during it | Stopped here. What has begun on {name} goes on there. The same command shows how it ended. |
 | after it | Stopped. Lunafold runs on {name} and connects to your hub by itself. The same command goes on from there. |
-| once the hub shows the server | Stopped. {name} is connected to your hub. The same command opens the sign-in that is left. |
+| once the hub shows the server | Stopped. {name} is connected to your hub. The same command does the rest. |
 
 ### 6.8 The agreement
 
@@ -1674,10 +1730,10 @@ dead has to go down too. In this order:
 
 **Quiet** means both: `docker exec <container> lunafold runner quiet` ends with 0, and nobody has a command open in the
 container (`docker container inspect`, `ExecIDs`), as the sign-in of an agent has. `runner quiet` reads `quiet` in
-`health.json`: no reply runs, no session starts, no program of an agent is left (power.md §11.5), and no added agent is
-being installed or taken away (agents.md §3.12). It ends with 1 where that is not so, or not known. The unit asks every
-`gpuQuietEveryS`, for as long as it takes, and starts from the top when an install asks for a setup meanwhile. The
-runner's SIGTERM handling (§1.5) keeps a reply that begins in the last moment.
+`health.json`: no reply runs, no session starts, no job runs or waits (jobs.md §10), no program of an agent is left
+(power.md §11.5), and no added agent is being installed or taken away (agents.md §3.12). It ends with 1 where that is
+not so, or not known. The unit asks every `gpuQuietEveryS`, for as long as it takes, and starts from the top when an
+install asks for a setup meanwhile. The runner's SIGTERM handling (§1.5) keeps a reply that begins in the last moment.
 
 The container that is made again has the image, the ports, the volumes, the environment and the labels of the one
 before. `compose.yaml` and `host.lines` get the card's lines at the next install.
@@ -1727,7 +1783,7 @@ The line is the one of §7.2, and of `look` for `setting_up` and `not_agreed`. T
 
 | Reason | Line |
 |---|---|
-| `waits_for_quiet` | The GPU on {name} works: {card}. Sessions get it as soon as nothing runs there. |
+| `waits_for_quiet` | The GPU on {name} works: {card}. Jobs get it as soon as nothing runs there. |
 | `start_failed` | Lunafold did not start on {name} with the GPU, so it runs without it: {detail}. |
 | `turned_off` | Found on {name}: {card}. Lunafold leaves it alone, as you asked. |
 | `lost` | The GPU on {name} does not answer any more: {card}. A restart of {name} can bring it back. |

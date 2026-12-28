@@ -99,7 +99,7 @@ const FAMILIES: Record<string, string> = {
 /** They stop nothing and are told once, before an install. */
 const NOTES: Record<string, string> = {
   low_disk: "{disk} GB are free. That is enough to start, but little for big projects.",
-  low_memory: "This server has {memory} GB of memory. Agents ask for 4.",
+  low_memory: "This server has {memory} GB of memory. Big jobs may need more.",
   sudo_password: "sudo on this server asks for your password.",
 };
 
@@ -119,9 +119,9 @@ export const ENDS = {
   image_failed: { line: "The download of Lunafold stopped: {reason}. Add the server again to go on." },
   files_failed: { line: "Lunafold cannot write its settings to {dir}: {reason}. Repair that, then add the server again." },
   start_failed: { line: "Lunafold did not start: {reason}. This shows more:", command: "sudo docker logs --tail 20 {container}" },
-  line_over: { line: "This line does not work any more. Your phone shows what is next." },
-  refused: { line: "This server was not let in. Your phone shows why." },
-  expired: { line: "The hour of this line is over. Make a new one on your phone." },
+  line_over: { line: "This line does not work any more. Your dashboard shows what is next." },
+  refused: { line: "This server was not let in. Your dashboard shows why." },
+  expired: { line: "The hour of this line is over. Make a new one on your dashboard." },
 } satisfies Record<string, Row>;
 
 /** The ends of an add where no outcome says more. */
@@ -134,8 +134,8 @@ export const STOPS = {
   hub_too_old: { line: "Your hub is an older version. Run this, then add the server again:", command: "npx lunafold init" },
   hub_away: { line: "This computer cannot reach your hub. Check its internet, then add the server again." },
   hub_refused: { line: "Your hub did not take this server: {reason}." },
-  server_there: { line: "Your hub has a server already, {server}, and takes one for now. Remove it on your phone to add this one." },
-  key_lost: { line: "Your hub knows {server}, but this server lost its key. Remove {server} on your phone, then add it again." },
+  server_there: { line: "Your hub has a server already, {server}, and takes one for now. Remove it on your dashboard to add this one." },
+  key_lost: { line: "Your hub knows {server}, but this server lost its key. Remove {server} on your dashboard, then add it again." },
   no_name: { line: "There is no server named {typed}. Check the name, then add the server again." },
   no_reply: { line: "{typed} does not answer. Check that it is on and lets SSH in, then add it again." },
   ssh_closed: { line: "{typed} is on, but SSH does not run there. When this works, add the server again:", command: "ssh {address}" },
@@ -182,7 +182,7 @@ export const WAITS = {
   sign_in: "Waiting for your hub to see the sign-in, a few seconds",
   big_files: "Getting {name} ready for big files, a few seconds",
   gpu: "Setting up the GPU on {name}. This takes about 5 min",
-  gpu_quiet: "The GPU on {name} works. Sessions get it once nothing runs there",
+  gpu_quiet: "The GPU on {name} works. Jobs get it once nothing runs there",
   gpu_restart: "Restarting {name} for its GPU. This takes about 2 min",
 };
 
@@ -191,7 +191,7 @@ export const LEFT = {
   untouched: "Stopped. Nothing changed on {name}. The same command starts again.",
   working: "Stopped here. What has begun on {name} goes on there. The same command shows how it ended.",
   installed: "Stopped. Lunafold runs on {name} and connects to your hub by itself. The same command goes on from there.",
-  connected: "Stopped. {name} is connected to your hub. The same command opens the sign-in that is left.",
+  connected: "Stopped. {name} is connected to your hub. The same command does the rest.",
 };
 
 export const SAYS = {
@@ -200,7 +200,7 @@ export const SAYS = {
   agree_driver: "Press Enter to go on, no to leave the GPU alone, or ? to see every change.",
   no_driver: "{name} is added without its GPU. To set that up later:",
   no_gpu: "{name} has no NVIDIA or AMD GPU.",
-  gpu_goes_on: "The GPU on {name} is not ready yet. Its setup goes on there, and your phone shows how far it is.",
+  gpu_goes_on: "The GPU on {name} is not ready yet. Its setup goes on there, and your dashboard shows how far it is.",
   docker_runs: "Docker runs on {name}.",
   connected: "{name} is connected to your hub.",
   no_key: "This computer could not read the key of {name}, which it seals your .env values for. To try again:",
@@ -215,7 +215,9 @@ export const SAYS = {
   full_later: "{name} is connected.",
   nothing: "{name} is connected, and nothing is missing.",
   almost: "{name} is connected. One thing is left, the sign-in to {agent}. This opens it:",
-  next: "Next: start a session on your phone and pick {name}.",
+  next: "It is on your dashboard now.",
+  /** Why the list of projects on a new server is empty. */
+  projects: "A project goes there with its first job.",
 };
 
 export type Values = Record<string, string | undefined>;

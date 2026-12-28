@@ -14,6 +14,7 @@ import (
 	"github.com/hazemdawahi/lunafold/app/internal/contract"
 	"github.com/hazemdawahi/lunafold/app/internal/proc"
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/config"
+	"github.com/hazemdawahi/lunafold/app/internal/runtime/databases"
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/homebrew"
 )
 
@@ -21,6 +22,12 @@ import (
 const programEnv = "LUNAFOLD_DAEMON_TEST_PROGRAM"
 
 func TestMain(m *testing.M) {
+	if EnvCall(os.Args[1:], os.Stdout) {
+		return
+	}
+	if startsProgram() {
+		return
+	}
 	if dir := os.Getenv(programEnv); dir != "" {
 		switch os.Args[1] {
 		case "lock":
@@ -30,7 +37,8 @@ func TestMain(m *testing.M) {
 		}
 		supervised(dir, os.Args[1])
 	}
-	homebrew.Places = nil // no test meets the Homebrew of the computer that it runs on
+	homebrew.Places = nil // no test meets the Homebrew of the computer that it runs on,
+	databases.Apart("")   // nor its Docker and its databases
 	os.Exit(m.Run())
 }
 

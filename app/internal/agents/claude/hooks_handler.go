@@ -1,6 +1,7 @@
 package claude
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -48,7 +49,9 @@ type HookDeps struct {
 	OnAuthFailed func(sessionID string)
 	// OnReply is called with the time a terminal turn began when it ended by itself: the sign-in worked (agents.md §3.6).
 	OnReply func(began time.Time)
-	Clock   contract.Clock
+	// Ahead knows whether another computer said more in a session than the copy here has. nil: nobody does.
+	Ahead contract.StoredAhead
+	Clock contract.Clock
 }
 
 // HookCaller describes the `lunafold hook` process: PID is the claude process that ran it (the
@@ -85,9 +88,18 @@ type HookHandler struct {
 	goneMax   time.Duration
 	exits     context.Context
 	stopExits context.CancelFunc
+	// The terminals without sessions of our own (hooks_typed.go): all steps of a prompt, the wait for one answer, for a
+	// connection that comes back after a sleep, a rest before the lease goes back, the looks at it, and the least time
+	// before a prompt counts as sent again.
+	promptMax, fast, comeBack, rest, watchEvery, again time.Duration
 
 	mu       sync.Mutex
 	sessions map[string]*hookSession
+	typed    map[string]*typedSession
+	hooked   map[int64]time.Time // by the pid of a person's claude: when it ran a hook last
+	// ready is when the connection was ready last, away since when it is gone, zero while it is here; backBy is until when
+	// prompts wait for it, in the break that began at breakOf.
+	ready, away, breakOf, backBy time.Time
 
 	qmu    sync.Mutex
 	queues map[string]*taskQueue
@@ -105,6 +117,7 @@ type hookSession struct {
 	rests       bool // the last reply was seen to end, and none began since
 	turnEpoch   int64
 	turnBegan   time.Time
+	scheduled   bool          // no person sent that reply's prompt
 	tools       []toolSeen    // recent PreToolUse calls (permission correlation)
 	asks        []*pendingAsk // what waits for an answer now, the oldest first
 	askedUnder  int64         // the epoch under which the session said last that it waits
@@ -136,8 +149,18 @@ func NewHookHandler(deps HookDeps) (*HookHandler, error) {
 	exits, stopExits := context.WithCancel(base)
 	h := &HookHandler{d: deps, base: base, stop: stop, exits: exits, stopExits: stopExits, sessions: map[string]*hookSession{},
 		queues: map[string]*taskQueue{}, quiet: contract.TranscriptSyncDebounceMs * time.Millisecond,
-		quietMax: turnEndWaitMax, pollEvery: 100 * time.Millisecond, closeMax: 2 * turnEndWaitMax, exitMax: 5 * time.Second, goneMax: time.Second}
+		quietMax: turnEndWaitMax, pollEvery: 100 * time.Millisecond, closeMax: 2 * turnEndWaitMax, exitMax: 5 * time.Second, goneMax: time.Second,
+		typed: map[string]*typedSession{}, hooked: map[int64]time.Time{}, comeBack: contract.HookComeBackMs * time.Millisecond,
+		rest:       contract.TerminalRestMs * time.Millisecond,
+		promptMax:  contract.HookPromptMs * time.Millisecond * 15 / 16, // what is left is the way of the answer
+		fast:       contract.HookFastPathMs * time.Millisecond,
+		watchEvery: contract.TerminalWatchMs * time.Millisecond, again: contract.HookAgainMs * time.Millisecond}
 	h.unwatch = deps.Oracle.Watch(h.onLease)
+	if h.backgroundOnly() && deps.Router != nil {
+		h.onConn(deps.Router.State())
+		lease, conn := h.unwatch, deps.Router.OnState(h.onConn)
+		h.unwatch = func() { lease(); conn() }
+	}
 	return h, nil
 }
 
@@ -147,7 +170,9 @@ func NewHookHandler(deps HookDeps) (*HookHandler, error) {
 // lease it had stays (closed).
 func (h *HookHandler) Close() error {
 	h.unwatch()
+	h.mu.Lock() // no watcher of a lease begins after this (typedLeased)
 	h.stopExits()
+	h.mu.Unlock()
 	h.watchers.Wait()
 	done := make(chan struct{})
 	go func() {
@@ -168,10 +193,25 @@ func (h *HookHandler) onLease(c contract.LeaseChange) {
 	case contract.LeaseChangeGranted, contract.LeaseChangeResumed:
 		h.mu.Lock()
 		defer h.mu.Unlock()
+		typed := h.backgroundOnly() && c.Kind == contract.LeaseChangeGranted
+		if typed {
+			h.watchLocked(c.SessionID, "") // also one that came after its hook stopped waiting
+		}
 		if s := h.sessions[c.SessionID]; s != nil {
 			s.ours[c.Epoch] = true
+			if typed {
+				s.attachEpoch = c.Epoch
+			}
 			if s.terminalAsk() != "" && !s.staleAt(c.Epoch) { // what waits in the terminal outlives a lease (modes.md §5.5)
 				h.sayAskedLocked(c.SessionID, s, c.Epoch)
+			}
+		}
+	case contract.LeaseChangeLost, contract.LeaseChangeReleased:
+		if h.backgroundOnly() { // another computer's lease in between makes no terminal old: the text says it
+			h.mu.Lock()
+			defer h.mu.Unlock()
+			if s := h.sessions[c.SessionID]; s != nil && s.attachEpoch <= c.Epoch {
+				s.attachEpoch = 0
 			}
 		}
 	}
@@ -180,6 +220,10 @@ func (h *HookHandler) onLease(c contract.LeaseChange) {
 // Ready is called once the connection to the router is back. A question that its terminal asks alone by then lost its lease,
 // or never had one: the session gets a lease again, with which the router hears of the question (modes.md §5.5).
 func (h *HookHandler) Ready() {
+	if h.backgroundOnly() {
+		h.typedReady()
+		return
+	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	for sid, s := range h.sessions {
@@ -243,6 +287,9 @@ type hookInput struct {
 // Handle answers one hook call. Malformed input and unknown events get exit 0 with no output
 // (fail-open), never an error.
 func (h *HookHandler) Handle(ctx context.Context, event string, input json.RawMessage) (contract.HookReply, error) {
+	if h.d.Adapter.opts.BackgroundOnly && forPages(event) {
+		return contract.HookReply{}, nil // whoever calls it: no page waits, so no terminal does (agents.md §4.1)
+	}
 	var in hookInput
 	if json.Unmarshal(input, &in) != nil || !SessionIDRe.MatchString(in.SessionID) {
 		return contract.HookReply{}, nil
@@ -260,11 +307,11 @@ func (h *HookHandler) Handle(ctx context.Context, event string, input json.RawMe
 	case "PermissionRequest":
 		return h.permissionRequest(ctx, &in), nil
 	case "Stop":
-		h.endTurn(&in, contract.TurnEndEndTurn, nil)
+		h.endTurn(ctx, &in, contract.TurnEndEndTurn, nil)
 	case "StopFailure":
-		h.endTurn(&in, contract.TurnEndError, turnError(in.Error, in.ErrorDetails))
+		h.endTurn(ctx, &in, contract.TurnEndError, turnError(in.Error, in.ErrorDetails))
 	case "Interrupt":
-		h.endTurn(&in, contract.TurnEndInterrupted, nil)
+		h.endTurn(ctx, &in, contract.TurnEndInterrupted, nil)
 	case "SessionEnd":
 		h.sessionEnd(ctx, &in)
 	case "Notification":
@@ -321,6 +368,9 @@ func (h *HookHandler) managed(ctx context.Context, in *hookInput) bool {
 }
 
 func (h *HookHandler) sessionStart(ctx context.Context, in *hookInput) contract.HookReply {
+	if h.backgroundOnly() {
+		return h.typedStart(ctx, in)
+	}
 	h.resolveAsks(in.SessionID)
 	if !h.managed(ctx, in) {
 		return contract.HookReply{}
@@ -328,7 +378,7 @@ func (h *HookHandler) sessionStart(ctx context.Context, in *hookInput) contract.
 	att := h.attachment(ctx, in.SessionID)
 	h.d.Adapter.SetAttachment(in.SessionID, att)
 	s := h.session(in.SessionID, true)
-	h.register(ctx, in, att)
+	_ = h.register(ctx, in, att)
 	lease, err := h.requestLease(ctx, in.SessionID, "tui_started")
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -355,6 +405,9 @@ func (h *HookHandler) sessionStart(ctx context.Context, in *hookInput) contract.
 }
 
 func (h *HookHandler) userPromptSubmit(ctx context.Context, in *hookInput) contract.HookReply {
+	if h.backgroundOnly() {
+		return h.typedPrompt(ctx, in)
+	}
 	h.resolveAsks(in.SessionID)
 	if !h.managed(ctx, in) {
 		return contract.HookReply{}
@@ -387,6 +440,9 @@ func (h *HookHandler) stale(s *hookSession, epoch int64) bool {
 }
 
 func (h *HookHandler) preToolUse(ctx context.Context, in *hookInput) contract.HookReply {
+	if h.backgroundOnly() {
+		return h.typedTool(ctx, in)
+	}
 	h.rememberTool(in)
 	if !h.managed(ctx, in) {
 		return contract.HookReply{}
@@ -553,13 +609,14 @@ func (h *HookHandler) heldGuard(err error, holder, sessionID string) string {
 	return GuardElsewhere(h.deviceName(holder), sessionID)
 }
 
-func (h *HookHandler) deviceName(id string) string {
-	if id != "" && h.d.DeviceName != nil {
-		if n := h.d.DeviceName(id); n != "" {
-			return n
-		}
+func (h *HookHandler) deviceName(id string) string { return h.nameOf(id, "another device") }
+
+// nameOf is the name of a device for a text that Claude reads. That device chose it, so it is one line, whatever it holds.
+func (h *HookHandler) nameOf(id, unknown string) string {
+	if id == "" || h.d.DeviceName == nil {
+		return unknown
 	}
-	return "another device"
+	return cmp.Or(contract.OneLine(h.d.DeviceName(id), contract.DisplayNameMaxChars), unknown)
 }
 
 // attachment is the terminal attachment: the claude pid from the caller or the live registry.
@@ -590,18 +647,19 @@ func (h *HookHandler) listedPID(ctx context.Context, sessionID string) int64 {
 	return 0
 }
 
-// register sends session.register with the attachment (nil detaches).
-func (h *HookHandler) register(ctx context.Context, in *hookInput, att *contract.RegistrationAttached) {
+// register sends session.register with the attachment (nil detaches). nil: the router said yes, or there is nothing to say.
+func (h *HookHandler) register(ctx context.Context, in *hookInput, att *contract.RegistrationAttached) error {
 	if h.d.Router == nil {
-		return
+		return nil
 	}
 	reg := h.registration(ctx, in)
 	if reg == nil {
-		return
+		return nil
 	}
 	reg.Kind = contract.RunnerTUI
 	reg.Attached = att
-	_, _ = h.d.Router.Call(ctx, &contract.SessionRegisterMsg{Session: *reg})
+	_, err := h.d.Router.Call(ctx, &contract.SessionRegisterMsg{Session: *reg})
+	return err
 }
 
 func (h *HookHandler) registration(ctx context.Context, in *hookInput) *contract.SessionRegistration {
@@ -643,6 +701,10 @@ func (h *HookHandler) registration(ctx context.Context, in *hookInput) *contract
 }
 
 func (h *HookHandler) sessionEnd(ctx context.Context, in *hookInput) {
+	if h.backgroundOnly() {
+		h.typedClose(ctx, in)
+		return
+	}
 	h.resolveAsks(in.SessionID)
 	h.d.Adapter.SetAttachment(in.SessionID, nil)
 	h.mu.Lock()
@@ -660,7 +722,7 @@ func (h *HookHandler) sessionEnd(ctx context.Context, in *hookInput) {
 			if h.d.Waiting != nil {
 				waiting = h.d.Waiting(inCopy.SessionID)
 			}
-			h.register(ctx, &inCopy, waiting)
+			_ = h.register(ctx, &inCopy, waiting)
 			if !wrapped {
 				h.closed(inCopy.SessionID, pid)
 			}

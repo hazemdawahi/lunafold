@@ -45,6 +45,8 @@ export interface CommitEnv {
   db: Db;
   quota: RowQuota;
   settings(): Settings;
+  /** Lunafold's own sessions are switched on (config.md §3). While they are off a server gets this far with no agent's namespace. */
+  sessionsOn: boolean;
   fence(sessionId: string): FenceInfo;
   gitAuthority(spaceId: string, repoRoot: string): string | null;
   /** True when the stored bytes reached storageBudgetBytes (files-api.md §3.3). */
@@ -323,6 +325,17 @@ export function evaluateCommit(env: CommitEnv, call: CommitCall): Outcome {
     for (const sid of sessions) {
       const f = env.fence(sid);
       const given = req.epochs?.[sid];
+      // D-1095: a computer names the stored version that its copy goes on from, and that alone counts, whatever its epoch
+      // says. Not while somebody holds the session; its own holder may leave the epoch out.
+      const nobodys = f.holderDeviceId === null || (f.holderDeviceId === p.id && !f.granted && given === undefined);
+      if (!env.sessionsOn && nobodys && Object.hasOwn(req.seen ?? {}, sid)) {
+        const seen = req.seen![sid]!;
+        const path = `sessions/${sid}/transcript.jsonl`;
+        const stored = engine.tree.get(ns, path);
+        if ((stored?.version ?? 0) === seen) continue;
+        const item: JsonObject = { path, expected: seen === 0 ? { absent: true } : { version: seen }, current: stored === null ? null : (withoutChunks(stored) as unknown as JsonObject) };
+        throw new FilesError("conflict", "the stored conversation is another version", { conflicts: [item] });
+      }
       const mayWrite = f.holderDeviceId ?? f.lastHolderDeviceId ?? p.id;
       const holderOk = p.kind === "device" && !f.granted && mayWrite === p.id;
       if (given !== f.epoch || !holderOk) {
@@ -592,14 +605,13 @@ function stage(
     put(parent, stamp({ path: parent, kind: "dir", size: 0, mtimeMs: ctx.at, exec: false, etag: null, conflictOf: null }), "mkdir", "mkdir", null);
   };
   const counted = (e: Entry) => e.kind !== "dir" && !gitPath(e.path);
-  const remove = (root: string, h: HistoryOp, countDeletes: boolean) => {
-    const tree = w.subtree(root);
+  /** `tree`: `root` and everything below it, as the caller has read it already. */
+  const remove = (root: string, tree: Entry[], h: HistoryOp, countDeletes: boolean) => {
     for (const e of [...tree].reverse()) {
       if (countDeletes && counted(e)) plan.deleted.push({ path: e.path, contentId: e.contentId ?? "" });
       put(e.path, null, "delete", h, null);
     }
     plan.propOps.push({ type: "drop", from: root, to: root });
-    return tree;
   };
 
   for (const c of changes) {
@@ -640,7 +652,7 @@ function stage(
       if (tree.length > 1) plan.wideRoots.push(c.path);
       const kept = c.recursive === true && c.seenSeq !== undefined ? unseenBy(tree, c.path, c.seenSeq) : null;
       if (kept === null) {
-        remove(c.path, "delete", true);
+        remove(c.path, tree, "delete", true);
         plan.droppedLockRoots.push(c.path);
         plan.results.push({ op: "delete", path: c.path, entry: null, previous: withoutChunks(previous), affected: tree.length });
         affected += tree.length;
@@ -669,8 +681,9 @@ function stage(
       const caseOnly = c.op === "move" && ctx.caseInsensitive && foldPath(c.from) === foldPath(c.to);
       const tree = w.subtree(c.from);
       if (replaced !== null && !caseOnly) {
-        if (replaced.kind === "dir" && w.subtree(c.to).length > 1) plan.wideRoots.push(c.to);
-        remove(c.to, "delete", true);
+        const there = w.subtree(c.to);
+        if (replaced.kind === "dir" && there.length > 1) plan.wideRoots.push(c.to);
+        remove(c.to, there, "delete", true);
       }
       ensureParent(c.to);
       caseCheck(c.to, caseOnly ? c.from : undefined);

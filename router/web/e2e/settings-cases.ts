@@ -50,9 +50,9 @@ export const SETTINGS_SCREENS: ReadonlyArray<{ route: string; slot: string; titl
   { route: "/#/settings/file-apps", slot: "app-passwords-screen", title: "File apps", ready: (s) => s.locator('[data-slot="list-row"]').first() },
 ];
 
-/** The two bars and the three rows of Settings; one passkey and one browser; what a file app asks for, the button and one password. */
-export const SETTINGS_ON_THEIR_WAY: readonly OnItsWay[] = [
-  { at: "/#/settings", waitsFor: "its code", sure: 5 },
+/** The two bars of what the next session starts with and the three rows of Settings; one passkey and one browser; what a file app asks for, the button and one password. */
+export const SETTINGS_ON_THEIR_WAY = (ourSessions: boolean): readonly OnItsWay[] => [
+  { at: "/#/settings", waitsFor: "its code", sure: ourSessions ? 5 : 3 },
   { at: "/#/settings/passkeys", waitsFor: "its code", sure: 1 },
   { at: "/#/settings/passkeys", waitsFor: "the hub", sure: 1 },
   { at: "/#/settings/browsers", waitsFor: "its code", sure: 1 },
@@ -78,7 +78,9 @@ export async function settingsScreen(page: Page, mock: MockClient, which: (typeo
     await expect(pages.getByRole("link")).toHaveText(["Passkeys", "Signed-in browsers", "File apps"]);
     await expect(pages.locator('[data-slot="row-line"]')).toHaveText(["iPhone", "Only this one", "Files app"]);
     // What a new session starts with, where a project has none yet.
-    await expect(screen.getByRole("group", { name: "What the next session starts with" })).toContainText("Claude");
+    const starts = screen.getByRole("group", { name: "What the next session starts with" });
+    if (mock.ourSessions) await expect(starts).toContainText("Claude");
+    else await expect(starts).toHaveCount(0);
   }
   const room = (await screen.boundingBox())!;
   const scroll = (await screen.locator('[data-slot="page-column"]').boundingBox())!;

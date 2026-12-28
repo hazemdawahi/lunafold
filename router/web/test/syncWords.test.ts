@@ -1,5 +1,6 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 import { D, type Device, type DeviceSync, type DeviceSyncProblem, type Warning, type WarningCode } from "../src/contract.ts";
+import { app } from "../src/state/app.ts";
 import { machinesOf } from "../src/state/machines.ts";
 import { behindWords, syncAlert } from "../src/state/syncAlert.ts";
 import { heldBack, heldWords, isFileWarning, loneFiles, syncSentence } from "../src/state/syncWords.ts";
@@ -87,6 +88,15 @@ describe("how far a machine's files are", () => {
     // The next midnight is tomorrow, and needs no date.
     expect(say({ state: "waiting", waiting: { files: 8100, bytes: 1, for: "day", until: at(1, 0, 23) } })).toBe("8,100 files wait until 1:00 AM: today's free limit is used up.");
     expect(say({ state: "waiting", waiting: { files: 1, bytes: 1, for: "day", until: at(1, 0, 23) } }, false, "de-DE")).toBe("1 file waits until 01:00: today's free limit is used up.");
+  });
+
+  describe("without sessions of our own", () => {
+    afterEach(() => app.set({ ourSessions: true }));
+    it("says of a missing folder what to do, on the page where the first screen leads", () => {
+      app.set({ ourSessions: false });
+      expect(say({ state: "folder_missing", spaceId: NS })).toBe("The folder dev is missing there. Put it back there, and syncing goes on.");
+      expect(say({ state: "folder_missing", spaceId: "spc_gone", lastSyncAt: at(18, 20, 21) })).toBe("Its folder is missing there. Put it back there, and syncing goes on. Last in sync: yesterday, 6:20 PM.");
+    });
   });
 
   it("says why it stopped, in one of five ways", () => {
@@ -213,6 +223,7 @@ describe("a warning about the folder itself", () => {
     expect(words("unsafe_path", { spaceId: NS })).toBe(`The folder ${name} does not sync on MacBook. It, or a folder above it, is a link there.`);
     expect(words("unsafe_path", { spaceId: "spc_gone", rule: "refused_folder" })).toMatch(/^A linked folder does not sync on MacBook\./);
     expect(words("unsafe_path", { spaceId: NS, path: "a", rule: "no_permission" })).toBe("a is not on MacBook: Lunafold may not write there.");
+    expect(words("unsafe_path", { spaceId: NS, path: "a", rule: "big_files_closed" })).toBe("a is not on MacBook: big files do not work there now.");
     expect(words("invalid_name", { spaceId: NS, path: "db", rule: "unreadable" })).toBe("Lunafold may not read db on MacBook, so it does not sync.");
   });
 });

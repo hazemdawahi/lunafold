@@ -1,5 +1,5 @@
 import type { DeploymentStatus, StorageStatus } from "../../contract.ts";
-import { formatStored, formatTime } from "../../lib/format.ts";
+import { formatStored, freeDayWords } from "../../lib/format.ts";
 import { roomLimit, type HubRoom } from "../../state/hubRoom.ts";
 import type { Fact } from "./facts.ts";
 
@@ -50,7 +50,7 @@ export function roomLine(room: HubRoom, now: number, locale?: string, away?: str
     case "move":
       return room.total > 0 ? `Moving to your new storage: ${part(room.copied, room.total)}.` : "Moving to your new storage.";
     case "day":
-      return room.until > now ? `${room.bytes ? `${formatStored(room.bytes)} more` : "The rest"} goes up after ${formatTime(room.until, locale)}, ${away ? `once ${away} is online` : "when Cloudflare's free day starts again"}.` : null;
+      return room.until > now ? `${room.bytes ? `${formatStored(room.bytes)} more` : "The rest"} goes up ${freeDayWords(room.until, now, locale)}, ${away ? `once ${away} is online` : "when Cloudflare's free day starts again"}.` : null;
     case "kept":
       return `What has no room here stays on your machines.${room.more === "raise" ? " A higher storage limit brings it in." : ""}`;
     case "ask": {

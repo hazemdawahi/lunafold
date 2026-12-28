@@ -114,7 +114,7 @@ export function sayCut(io: Pick<Io, "keys">, ctx: Ctx | undefined, { write }: Pi
 export async function stopRun(ctx: Ctx, e: unknown, { write }: Pick<MainDeps, "write">): Promise<void> {
   if (signalled) return never();
   ctx.io.keys.close();
-  report(e, write, ctx.opts.verbose);
+  report(e, write, ctx.opts.verbose, ctx.io.clock.now());
   await closeRun(ctx);
   // A system that setup does not know is told that, and no more.
   if (e instanceof SetupError && e.code === "unsupported_platform") return;

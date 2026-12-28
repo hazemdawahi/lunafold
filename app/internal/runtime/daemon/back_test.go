@@ -38,6 +38,7 @@ type backWorld struct {
 	// computers is what a hub says that brings values to computers.
 	computers []contract.ValuesComputer
 	hangs     chan struct{} // not nil: the router answers no question about its lists until it is closed
+	silent    bool          // the router does not say what it knows of the environment files
 }
 
 type countingSyncer struct {
@@ -81,6 +82,10 @@ func newBackWorld(t *testing.T) *backWorld {
 	w.router.Handle("GET /v1/values", func(rw http.ResponseWriter, _ *http.Request) {
 		w.mu.Lock()
 		defer w.mu.Unlock()
+		if w.silent {
+			http.Error(rw, "", http.StatusInternalServerError)
+			return
+		}
 		_ = json.NewEncoder(rw).Encode(contract.ValuesView{Files: w.envFiles, Yeses: []contract.ValuesYes{}, Computers: w.computers})
 	})
 	w.router.Handle("GET /v1/sessions", func(rw http.ResponseWriter, _ *http.Request) {

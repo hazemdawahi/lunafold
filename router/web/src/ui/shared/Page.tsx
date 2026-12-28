@@ -34,10 +34,10 @@ export const COLUMN = cn(COLUMN_WIDTH, "flex flex-col gap-4 pt-2 pb-[calc(var(--
 /** A round button at the top of a phone's place: a quiet ground and a thin edge. */
 export const ROUND = "grid size-11 shrink-0 place-items-center rounded-full bg-(--bar) text-foreground shadow-[inset_0_0_0_1px_var(--border)] press outline-none focus-visible:ring-[3px] focus-visible:ring-ring/60 [&_svg]:size-5";
 
-/** The gear of a place, on a phone: what is set once. From 768 px it is in the sidebar. */
-export function Gear() {
+/** The gear: what is set once. The page with sessions has it in its sidebar from 768 px; the first screen of the other one shows it at every width (`wide`). */
+export function Gear({ wide = false }: { wide?: boolean }) {
   return (
-    <a href="#/settings" aria-label="Settings" data-slot="gear" className={cn(ROUND, "md:hidden")}>
+    <a href="#/settings" aria-label="Settings" data-slot="gear" className={cn(ROUND, !wide && "md:hidden")}>
       <Settings aria-hidden="true" strokeWidth={1.8} />
     </a>
   );

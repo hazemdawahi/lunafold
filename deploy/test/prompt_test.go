@@ -20,6 +20,8 @@ const (
 		"Press Enter to use your Claude plan: Claude's own sign-in opens at the end.\r\n" +
 		"Or paste an Anthropic API key (it stays hidden): "
 	signInScreen = "<the sign-in of Claude>"
+	// withSessions is the switch of sessions of our own. install.sh asks about an agent only with it.
+	withSessions = "LUNAFOLD_SESSIONS=on"
 )
 
 // sttyStandIn goes first on PATH. It says on the terminal when install.sh calls stty, then does what was asked with
@@ -218,7 +220,7 @@ func TestSignInQuestionOnATerminal(t *testing.T) {
 			t.Run(shell+"/"+c.name, func(t *testing.T) {
 				home, dir := workspace(t)
 				bin, log := standIns(t, home, map[string]string{"stty": sttyStandIn, "docker": dockerOnTerminal})
-				cmd := start(home, bin, append([]string{"DOCKER_LOG=" + log}, c.env...), "--router-url", router, "--enroll-code", enrollCode, "--image", image, "--dir", dir)
+				cmd := start(home, bin, append([]string{withSessions, "DOCKER_LOG=" + log}, c.env...), "--router-url", router, "--enroll-code", enrollCode, "--image", image, "--dir", dir)
 				screen, code := onTerminal(t, cmd, signInQuestion, c.answers...)
 				if code != c.code || !strings.Contains(screen, c.says) {
 					t.Fatalf("exit %d, want %d; the terminal showed %q, want it to say %q", code, c.code, screen, c.says)
@@ -271,7 +273,7 @@ func TestSignInQuestionInADryRun(t *testing.T) {
 		t.Run(shell, func(t *testing.T) {
 			home, dir := workspace(t)
 			bin, log := standIns(t, home, map[string]string{"docker": dockerOnTerminal})
-			cmd := start(home, bin, []string{"DOCKER_LOG=" + log}, "--dry-run", "--router-url", router, "--enroll-code", enrollCode, "--image", image, "--dir", dir)
+			cmd := start(home, bin, []string{withSessions, "DOCKER_LOG=" + log}, "--dry-run", "--router-url", router, "--enroll-code", enrollCode, "--image", image, "--dir", dir)
 			screen, code := onTerminal(t, cmd, signInQuestion, "\n")
 			if want := "compose.yaml up -d\r\n+ docker exec -it lunafold-machine lunafold agent login claude\r\n"; code != 0 || !strings.HasSuffix(screen, want) {
 				t.Errorf("exit %d, the terminal showed %q, want %q at the end", code, screen, want)
@@ -287,7 +289,7 @@ func TestSignInQuestionInADryRun(t *testing.T) {
 func TestSignInScreenIsNotInTheOutput(t *testing.T) {
 	home, dir := workspace(t)
 	bin, log := standIns(t, home, map[string]string{"docker": dockerOnTerminal})
-	cmd := terminalShells(t)["sh"](home, bin, []string{"DOCKER_LOG=" + log}, "--router-url", router, "--enroll-code", enrollCode, "--image", image, "--dir", dir)
+	cmd := terminalShells(t)["sh"](home, bin, []string{withSessions, "DOCKER_LOG=" + log}, "--router-url", router, "--enroll-code", enrollCode, "--image", image, "--dir", dir)
 	var out bytes.Buffer
 	cmd.Stdout = &out
 	screen, code := onTerminal(t, cmd, signInQuestion, "\n")
@@ -304,7 +306,7 @@ func TestUpdateAsksNothingOnATerminal(t *testing.T) {
 				home, dir := workspace(t)
 				env := olderInstall(t, dir, "lunafold-machine", "lunafold-data", credential)
 				bin, log := standIns(t, home, map[string]string{"stty": sttyStandIn, "docker": dockerOnTerminal})
-				cmd := start(home, bin, []string{"DOCKER_LOG=" + log, "CONTAINER_THERE=lunafold-machine"}, "--image", image, "--dir", dir)
+				cmd := start(home, bin, []string{withSessions, "DOCKER_LOG=" + log, "CONTAINER_THERE=lunafold-machine"}, "--image", image, "--dir", dir)
 				screen, code := onTerminal(t, cmd, "", "")
 				if code != 0 || strings.Contains(screen, "<stty") || strings.Contains(screen, "Sign in to Claude") || strings.Contains(screen, signInScreen) {
 					t.Errorf("exit %d, the terminal showed %q; want an update without a question", code, screen)
@@ -314,6 +316,32 @@ func TestUpdateAsksNothingOnATerminal(t *testing.T) {
 				}
 				if got := readFile(t, filepath.Join(dir, "machine.env")); got != env {
 					t.Errorf("machine.env changed:\n%s\nwas:\n%s", got, env)
+				}
+			})
+		}
+	}
+}
+
+// Without sessions of our own nobody is asked about an agent, also at a terminal: a first install starts the container and
+// ends, and nothing of an agent is in machine.env.
+func TestFirstInstallAsksNothingWithoutSessions(t *testing.T) {
+	for shell, start := range terminalShells(t) {
+		for name, env := range map[string][]string{"no switch": nil, "off": {"LUNAFOLD_SESSIONS=off"}, "empty": {"LUNAFOLD_SESSIONS="}} {
+			t.Run(shell+"/"+name, func(t *testing.T) {
+				home, dir := workspace(t)
+				bin, log := standIns(t, home, map[string]string{"stty": sttyStandIn, "docker": dockerOnTerminal})
+				cmd := start(home, bin, append(env, "DOCKER_LOG="+log), "--router-url", router, "--enroll-code", enrollCode, "--image", image, "--dir", dir)
+				screen, code := onTerminal(t, cmd, "", "")
+				if code != 0 || !strings.Contains(screen, "is starting") || strings.Contains(screen, "<stty") || strings.Contains(screen, "Claude") {
+					t.Errorf("exit %d, the terminal showed %q; want an install without a question", code, screen)
+				}
+				if calls := readFile(t, log); !strings.HasSuffix(calls, "compose.yaml up -d\n") || strings.Contains(calls, " exec ") {
+					t.Errorf("docker was called with:\n%s", calls)
+				}
+				for name := range readEnv(t, filepath.Join(dir, "machine.env")) {
+					if name == "LUNAFOLD_SESSIONS" || strings.Contains(name, "ANTHROPIC") || strings.Contains(name, "CLAUDE") || strings.Contains(name, "CREDENTIAL") {
+						t.Errorf("machine.env has %s", name)
+					}
 				}
 			})
 		}

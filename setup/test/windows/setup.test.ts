@@ -69,9 +69,11 @@ describe("the first run", () => {
     };
     const unknown = (pc: WindowsPc) => void delete pc.w.onPath.claude;
     const silent = (pc: WindowsPc) => void (pc.w.online = () => false);
+    const without = (pc: WindowsPc) => (delete pc.w.env.LUNAFOLD_SESSIONS, unknown(pc));
+    expect(await last(without)).toBe("Next: work in C:\\Users\\owner\\dev as always. It syncs by itself.");
     const meanwhile = ".. Making your hub. You can use `claude` in another window.\n";
-    expect(await last(() => undefined)).toBe(`${meanwhile}Next: type \`claude\` here and ask something. Your phone shows the reply.`);
-    expect(await last(unknown)).toBe("Next: open a new window, run `cd C:\\Users\\owner\\dev`, type `lunafold claude` and ask something. Your phone shows the reply.");
+    expect(await last(() => undefined)).toBe(`${meanwhile}Next: type \`claude\` here and ask something. Your dashboard shows the reply.`);
+    expect(await last(unknown)).toBe("Next: open a new window, run `cd C:\\Users\\owner\\dev`, type `lunafold claude` and ask something. Your dashboard shows the reply.");
     expect(await last(unknown, ["--no-modify-path"])).toContain(`type \`${PC_BIN}\\lunafold.exe claude\` and ask`);
     expect(await last(silent)).toBe(`${meanwhile}Next: run \`lunafold doctor\` in a new window. It says what is wrong.`);
     expect(await last(silent, ["--no-modify-path"])).toBe(`${meanwhile}Next: run \`${PC_BIN}\\lunafold.exe doctor\`. It says what is wrong.`);
@@ -270,6 +272,9 @@ describe("the uninstall", () => {
     expect([pc.runs, pc.w.fs.isDir(inside(PC_DIR))]).toEqual([false, false]);
     expect(pc.w.output()).toContain("npx wrangler delete --name");
     expect(pc.w.output()).not.toMatch(/CLOUDFLARE_ACCOUNT_ID=|stays in Windows Credential Manager/);
+    // Its key is gone, and the dashboard shows it all the same.
+    expect(pc.w.output()).toContain("Your hub still lists this PC. To end that, open your dashboard: Machines → ");
+    expect(pc.w.output()).not.toContain("still lets");
     await pc.w.uninstall(["--purge"]);
     expect(pc.w.output()).toContain("There was nothing of Lunafold to remove on this computer.");
   });

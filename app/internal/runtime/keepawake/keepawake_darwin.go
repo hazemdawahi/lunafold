@@ -20,6 +20,8 @@ func onMains(ctx context.Context) bool {
 	return err == nil && strings.Contains(string(out), "'AC Power'")
 }
 
+func offered() bool { return true }
+
 // lock prevents idle sleep (caffeinate(8)): -i, and -w to end with this process, however that ends.
 func lock() (release func(), over <-chan struct{}, err error) {
 	return start(exec.Command(caffeinate, "-i", "-w", strconv.Itoa(os.Getpid())))

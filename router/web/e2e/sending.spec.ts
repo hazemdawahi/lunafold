@@ -4,7 +4,7 @@ import { aMessageOverAClosedPage, answeredInTheConversation, aSlowAnswer, allowI
 
 // A tap that arrives, once (src/state/sending.ts), at phone size, 390x844, in both phone browsers.
 
-test.use({ viewport: PHONE });
+test.use({ ourSessions: true, viewport: PHONE });
 
 test("an Allow in a tunnel stays on its card and goes by itself when the hub is back", async ({ page, mock }) => {
   test.setTimeout(90_000);

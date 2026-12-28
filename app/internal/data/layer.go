@@ -5,9 +5,11 @@ package data
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"os"
 	"path/filepath"
+	"runtime/debug"
 	"strings"
 	"sync"
 	"time"
@@ -64,7 +66,8 @@ func (l *Layer) touch(spaceID string, paths ...string) {
 	}
 }
 
-// Open opens the records, which one process at a time may have.
+// Open opens the records, which one process at a time may have. A file that is broken is put aside, and new ones begin: the next look
+// finds what is here again.
 func Open(o Options) (*Layer, error) {
 	if o.Settle == 0 {
 		o.Settle = contract.DataSettleMs * time.Millisecond
@@ -78,24 +81,61 @@ func Open(o Options) (*Layer, error) {
 	if err := os.MkdirAll(o.StateDir, 0o700); err != nil {
 		return nil, err
 	}
-	db, err := bolt.Open(filepath.Join(o.StateDir, "data.db"), 0o600, &bolt.Options{Timeout: time.Second})
+	file := filepath.Join(o.StateDir, "data.db")
+	l, err := open(o, file)
+	if !errors.Is(err, errBroken) {
+		return l, err
+	}
+	if err := os.Rename(file, file+".broken"); err != nil {
+		return nil, err
+	}
+	o.Logger.Warn("the records of the big files were broken: new ones begin, and the old file is data.db.broken", "err", err)
+	return open(o, file)
+}
+
+// errBroken: the database cannot read its own file. A full disk, a missing right or another process that has the file is not that.
+var errBroken = errors.New("the records of the big files are broken")
+
+func open(o Options, file string) (l *Layer, err error) {
+	var f *os.File
+	defer debug.SetPanicOnFault(debug.SetPanicOnFault(true)) // a file that was cut off is mapped beyond its end
+	defer func() {
+		if p := recover(); p != nil {
+			l, err = nil, fmt.Errorf("%w: %v", errBroken, p)
+		}
+		if err != nil && f != nil {
+			f.Close() // after a panic nobody else does, and a PC renames no open file
+		}
+	}()
+	db, err := bolt.Open(file, 0o600, &bolt.Options{Timeout: time.Second, OpenFile: func(name string, flag int, perm os.FileMode) (_ *os.File, err error) {
+		f, err = os.OpenFile(name, flag, perm)
+		return f, err
+	}})
 	if errors.Is(err, bolt.ErrTimeout) {
 		return nil, contract.NewError(contract.CodeInvalidState, "the database of the big files is in use by another process")
 	}
 	if err != nil {
+		st, _ := os.Stat(file)
+		if errors.Is(err, bolt.ErrInvalid) || errors.Is(err, bolt.ErrVersionMismatch) || errors.Is(err, bolt.ErrChecksum) ||
+			st != nil && st.Size() > 0 && st.Size() < 2*int64(os.Getpagesize()) { // its first two pages say what it is
+			err = fmt.Errorf("%w: %w", errBroken, err)
+		}
 		return nil, err
 	}
-	l := &Layer{o: o, db: db, packMin: contract.DataPackMinFiles, seen: map[string]*sight{}, sets: map[string]map[string]*set{},
+	l = &Layer{o: o, db: db, packMin: contract.DataPackMinFiles, seen: map[string]*sight{}, sets: map[string]map[string]*set{},
 		steps: map[string]map[string]contract.DataStep{}, let: map[string]map[string]letGo{}, touched: map[string][]string{}}
 	if err := l.load(); err != nil {
 		db.Close()
-		return nil, err
+		return nil, fmt.Errorf("%w: %w", errBroken, err)
 	}
 	return l, nil
 }
 
 // Close closes the records.
 func (l *Layer) Close() error { return l.db.Close() }
+
+// Now is the time that the versions here have (DataSet.ChangedAt).
+func (l *Layer) Now() time.Time { return l.o.Clock.Now() }
 
 // Answer closes a change of a Look. now is the record as its keeper has it after c, also when c met a conflict, and the zero
 // value when there is none. An answer can be late or lost: a change is said until one comes, and an answer that something
@@ -131,7 +171,7 @@ func (l *Layer) Answer(c contract.DataChange, now contract.DataSet) error {
 		case c.Op == contract.DataMove:
 			// What is here is new at the new path. It waits until the data set there is placed, and for none when that is an
 			// ordinary file (data-moves.md §4.5).
-			n.anew(c.Path, l.o.Self())
+			n.anew(c.Path, l.o.Self(), l.o.Clock.Now())
 			n.Behind = now.Version > 0 && now.Entry == nil
 			if err := r.settled(c.Path); err != nil {
 				return err
@@ -182,8 +222,9 @@ type letGo struct {
 
 // Release ends what the records have of the file at a space path, which the file sync has from now on (data-moves.md §4.5). was is
 // the file as the version here left it, the zero value when there was none. It can be asked again, also after a crash. The line
-// of a file in a pack goes with the pack's next version, where a file that is gone counts. locked while a step has the path.
-func (l *Layer) Release(_ context.Context, spaceID, path string) (was contract.DataStat, err error) {
+// of a file in a pack goes with the pack's next version, where a file that is gone counts. locked while a step has the path, and
+// conflict when the version here is newer than ended.
+func (l *Layer) Release(_ context.Context, spaceID, path string, ended int64) (was contract.DataStat, err error) {
 	st, at, ok := l.Stat(spaceID, path)
 	l.mu.Lock()
 	defer l.mu.Unlock()
@@ -193,6 +234,9 @@ func (l *Layer) Release(_ context.Context, spaceID, path string) (was contract.D
 	s := l.sets[spaceID][path]
 	if s != nil && s.Kind != contract.DataFileSet {
 		s = nil
+	}
+	if s != nil && s.Here != nil && s.Here.DeletedAt == nil && s.Here.Version > ended {
+		return was, contract.NewError(contract.CodeConflict, "there is a newer version of the big file here")
 	}
 	if s == nil && l.packOf(spaceID, path) == "" {
 		return l.let[spaceID][path].Stat, nil

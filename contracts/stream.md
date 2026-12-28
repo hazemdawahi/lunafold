@@ -147,16 +147,16 @@ D→R = device to router, R→D = router to device. "Id" = the message carries `
 
 | Type | Dir | Id | Fields (beyond the envelope) | Reply / semantics |
 |---|---|---|---|---|
-| `hello` | D→R | yes | `instanceId`: ULID per process start; `bootId`: string, optional (16–64 chars `[A-Za-z0-9_-]`, §4.1): the running system this process is on; `role`: `laptop`\|`machine`; `appVersion`: semver; `os`: `darwin`\|`linux`\|`windows` (D-420); `arch`: `arm64`\|`amd64`; `agents`: [AgentAuthStatus] (agents.md §3.6); `paths`: PathProfile; `pathMode`: `mirror`\|`rewrite` from machines, null from laptops; `capabilities`: [string] from {`acp`, `tui_hooks`, `wrapper`, `prompt_injection`, `sleep_events` (only from a laptop whose system announces sleep: IOKit on a Mac, logind on Linux; never in WSL 2, D-186), `agent_mode` (the device applies `session.set_mode`, D-143), `owner_yes` (the device checks the owner's yes itself, auth.md §4.5; the router gives a mode of `OWNER_YES_MODES` to no other, modes.md §6.1), `power` (it knows the messages of a stop and a start, power.md §10; a server without it stays always on), `agents` (the device runs the agents of `settings.agents` and says how each stands, agents.md §3.12; the router gives a session of an agent other than Claude to no other), `setup_sync` (a computer merges the setup of the others, and any device reads the lists of each computer, state.md §13.7), `ports` (a machine that reports its listening ports and answers forwarded connections, §12), `forwards` (a laptop that listens for forwards, §12; never on Windows, D-529), `data` (it keeps big files, data-moves.md §2), `values` (a laptop that seals environment files for the owner's other computers and takes them, values.md §10)}; `held`: [{`sessionId`, `epoch`}]; `heads`: {namespace: seq}; `setup`: `running`\|`done`, from machines, optional (absent = `done`): `running` until the runner's start-up set-up has ended (machine.md §1.5); `sealKey`: string, optional: the public half of the device's seal key (values.md §3.1, §10.1); `valuesApart`: `managed`\|`shared`, from laptops, optional: why this computer takes no environment values by itself (values.md §10.4) | `welcome`; `device.copied` when another computer uses this identity; `error unavailable {retryAfterMs}` while the router finds that out (modes.md §2) |
+| `hello` | D→R | yes | `instanceId`: ULID per process start; `bootId`: string, optional (16–64 chars `[A-Za-z0-9_-]`, §4.1): the running system this process is on; `role`: `laptop`\|`machine`; `appVersion`: semver; `os`: `darwin`\|`linux`\|`windows` (D-420); `arch`: `arm64`\|`amd64`; `agents`: [AgentAuthStatus] (agents.md §3.6); `paths`: PathProfile; `pathMode`: `mirror`\|`rewrite` from machines, null from laptops; `capabilities`: [string] from {`acp`, `tui_hooks`, `wrapper`, `prompt_injection`, `sleep_events` (only from a laptop whose system announces sleep: IOKit on a Mac, logind on Linux; never in WSL 2, D-186), `agent_mode` (the device applies `session.set_mode`, D-143), `owner_yes` (the device checks the owner's yes itself, auth.md §4.5; the router gives a mode of `OWNER_YES_MODES` to no other, modes.md §6.1), `power` (it knows the messages of a stop and a start, power.md §10; a server without it stays always on), `agents` (the device runs the agents of `settings.agents` and says how each stands, agents.md §3.12; the router gives a session of an agent other than Claude to no other), `setup_sync` (a computer merges the setup of the others, and any device reads the lists of each computer, state.md §13.7), `ports` (a machine that reports its listening ports and answers forwarded connections, §12), `forwards` (a laptop that listens for forwards, §12; never on Windows, D-529), `data` (it keeps big files, data-moves.md §2), `values` (a laptop that seals environment files for the owner's other computers and takes them, values.md §10), `jobs` (it keeps commands, lists them and answers for them, jobs.md §12; never on Windows), `job_start` (it takes `job.start`, jobs.md §13; only beside `data`; it alone decides, never `os`), `data_relay` (a computer that sends and takes big files through the router's tunnel, data-moves.md §5.8; only beside `data`)}; `held`: [{`sessionId`, `epoch`}]; `heads`: {namespace: seq}; `setup`: `running`\|`done`, from machines, optional (absent = `done`): `running` until the runner's start-up set-up has ended (machine.md §1.5); `sealKey`: string, optional: the public half of the device's seal key (values.md §3.1, §10.1); `valuesApart`: `managed`\|`shared`, from laptops, optional: why this computer takes no environment values by itself (values.md §10.4) | `welcome`; `device.copied` when another computer uses this identity; `error unavailable {retryAfterMs}` while the router finds that out (modes.md §2) |
 | `device.copied` | R→D | — | `replyTo`; `deviceName`: the name of the device whose identity this is; `enrollmentCode`: `lfe_…`\|null; `expiresAt`: int\|null (null with no code) | In place of `welcome`, then close `4403` (D-403). This device is a copy of `deviceName`, which is connected and keeps the identity. It ends all it runs (modes.md §5.5). A machine exchanges the code with `POST /v1/enroll` for an identity of its own (machine.md §1.4); a laptop gets no code, stops and reports `duplicate_instance`. |
 | `welcome` | R→D | — | `replyTo`; `deviceId`; `deviceName`; `kind`; `deploymentId`; `serverTime`: int; `protocol`: 1; `routerVersion`: string; `settings`: Settings (config.md §6); `caps`: Caps (config.md §8); `spaces`: [Space] (files-api.md §6); `leases`: [Lease] held by this device; `heads`: {namespace: seq}; `laptopPaths`: PathProfile\|null (sent to machines: the primary laptop's profile for `mirror`); `owner`?: OwnerProof (auth.md §4.5; absent from an older router); `data`?: `true` (this router keeps the records of big files, data-moves.md §2) | Device drops every lease not in `leases`. It checks `owner` before it handles anything the router sends next, and keeps what it holds when there is none. Each `heads` entry is handled like a `sync.head` for that namespace (a syncer that starts after the welcome takes it from the latest welcome): the device pulls a namespace whose head is beyond its applied seq, since commits made while it was away sent it no `sync.head` (state.md §6). |
-| `presence.sleeping` | D→R | yes | `reason`: `system_sleep`\|`shutdown`\|`user`; `flushBudgetMs`: int | ack. Every reason is valid from a laptop; `shutdown` (the laptop shuts down or the daemon gets SIGTERM) is handled like `system_sleep`. Router marks the laptop not awake; its sessions with work wait for it as `paused(laptop_away)` (handoff.md §3). `flushBudgetMs` also bounds a laptop's leases: they end at the sleep deadline of modes.md §5.5 (D-185). The laptop writes it before any frame of its releases, outside the in-flight limit (§8.8). |
+| `presence.sleeping` | D→R | yes | `reason`: `system_sleep`\|`shutdown`\|`user`; `flushBudgetMs`: int | ack. Every reason is valid from a laptop; `shutdown` (the laptop shuts down or the daemon gets SIGTERM) is handled like `system_sleep`, but only `system_sleep` makes the laptop's `asleep` true (files-api.md §12). Router marks the laptop not awake; its sessions with work wait for it as `paused(laptop_away)` (handoff.md §3). `flushBudgetMs` also bounds a laptop's leases: they end at the sleep deadline of modes.md §5.5 (D-185). The laptop writes it before any frame of its releases, outside the in-flight limit (§8.8). |
 | `presence.awake` | D→R | yes | — | ack. From a laptop: awake again. From a machine: its start-up set-up has ended; the router marks the machine ready (modes.md §8). A machine sends it again until it is acked. |
 | `presence.owner` | D→R | yes | `active`: bool | ack. From laptops only: whether somebody used the computer within `notifyTouchedMs` (push.md §4). Sent while a session is open in a terminal there, when it changes, and after a `welcome` when `true`. It moves no session: only push notifications read it. |
 | `device.status` | D→R | no | `status`: DeviceRuntimeStatus (§7.6) | Stored; what is right in it is shown in `status.changed` (files-api.md §12). The device sends at most one per `deviceStatusMinIntervalMs`; the router takes each one, and §7.6 says which are stored (D-683). For a machine without a lease one per `deviceStatusIdleIntervalMs` will do (§7.6). |
 | `settings.changed` | R→D | no | `settings`: Settings; `caps`: Caps; `owner`?: OwnerProof, as in `welcome` | A setting changed; the files went to another storage, or began to (state.md §2.4); a passkey was added or deleted; the owner's yes was given or ended (auth.md §4.5). The device checks `owner` before it handles the next message, so a `session.set_mode` that follows a new yes finds it. |
 | `sync.head` | R→D | no | `namespace`; `seq`: int | A commit landed; pull `changes?since=` (state.md §6); a machine without work may wait (§7.6). Also sent to viewers subscribed to `files:<namespace>` as `files.changed`. |
-| `lease.request` | D→R | yes | `sessionId`; `kind`: `tui`\|`acp`; `reason`: `tui_prompt`\|`tui_started`\|`local_new`\|`local_resume` | ack `result: {lease: Lease}`, or `error` `lease_held` (details `{holderDeviceId, holderKind}`; also when no device holds the session and its place is the other kind of device, naming that one, modes.md §1, and while another process may still run the session, §5.6 there; while another agent has the conversation, or is about to, also `agent` and `sessionId`: that agent and the session that goes on, handoff.md §13), `session_not_found`; from an older router also `mode_forbids` (details `{mode}`). modes.md §6. |
+| `lease.request` | D→R | yes | `sessionId`; `kind`: `tui`\|`acp`; `reason`: `tui_prompt`\|`tui_started`\|`local_new`\|`local_resume`; `anyway`?: `true`, only with `tui_prompt`: the person sent the message again after `why: behind`, so the router waits no longer for the messages that it lacks (modes.md §6) | ack `result: {lease: Lease, transcript?: TranscriptRef}`, or `error` `lease_held` (details `{holderDeviceId, holderKind, why?}`; `why` is `running`, a reply runs there, or `behind`, that computer has messages of the session that the router lacks, and it comes only while Lunafold's own sessions are off; also when no device holds the session and its place is the other kind of device, naming that one, modes.md §1, and while another process may still run the session, §5.6 there; while another agent has the conversation, or is about to, also `agent` and `sessionId`: that agent and the session that goes on, handoff.md §13), `session_not_found`; from an older router also `mode_forbids` (details `{mode}`). modes.md §6. |
 | `lease.granted` | R→D | yes | `lease`: Lease; `reason`: GrantReason; `resumeFrom`: ResumeFrom\|null; `continuation`: Continuation\|null; `session`: SessionSummary; `trust`?: TrustGrant (§7.5); `pickedModeId`?: string, the owner's pick for this session among `OWNER_YES_MODES` (modes.md §6.1) | Device acks when it has accepted the work (before syncing). One it does not take, for an epoch it has ended already, it answers with `error stale_epoch`: the router withdraws the grant (D-404). Not acked within `leaseGrantAckTimeoutMs` → the router re-evaluates (modes.md §5.4). A grant whose `continuation` is needed goes on with a cut reply and never waits for folder trust: the holder names what is new in the folder in one canonical `notice` (key §8.4; agents.md §3.9 item 4, D-345). Any other grant, and one whose continuation has the reason `agent_restarted`, starts a new agent, so the holder starts it only where a `session.create` would start (agents.md §3.9 item 3); else it sends `session.trust_needed` (D-348). A `pickedModeId` that the owner's yes does not cover there is ignored: the session goes on in a mode that needs no yes (agents.md §2.4), and the holder's `current_mode_update` says which. When `session.wantedAgentModeId` is a mode in which the agent asks first, the holder sets it before any reply goes on (auth.md §4.4); so it does for `plan` as the session's mode beside a `pickedModeId`. Where its own list leaves `plan` out it sets `default` instead. |
 | `lease.renew` | D→R | yes | `leases`: [{`sessionId`, `epoch`}] (all leases held) | ack `result: {leases: [{sessionId, epoch, ok: bool, expiresAt: int\|null}]}`. `ok: false` → lease lost: stop driving at once. Sent every `leaseRenewIntervalMs` while holding ≥ 1 lease. |
 | `lease.revoke` | R→D | yes | `sessionId` (of a session that still starts, once the owner cancelled it or a change of agent gave it up: its `requestId`); `epoch`; `reason`: RevokeReason; `when`: `now`\|`turn_end`; `deadlineMs`: int for `now` (a budget in ms counted from receipt: `revokeDeadlineMs`), null for `turn_end`; `agent`?: the agent that goes on with the conversation, for the words of a terminal (agents.md §4.4); the reason is then `stop` where that agent starts on the same device (handoff.md §13) | Ack at once; then (now: cancel the turn; turn_end: wait for it) flush and send `lease.release`. |
@@ -168,6 +168,7 @@ D→R = device to router, R→D = router to device. "Id" = the message carries `
 | `session.events` | D→R | yes | `sessionId`; `epoch`; `events`: [CanonicalEventInput] (1–200) | ack `result: {seqs: [int], lastSeq: int}` in input order (existing seq for duplicates). §8. |
 | `session.ephemeral` | D→R | no | `sessionId`; `epoch`; `events`: [EphemeralEvent] (1–200) | Relayed to subscribed viewers; never persisted. Dropped silently on a stale epoch. |
 | `session.create` | R→D | yes | `requestId`: `req_<ulid>`; `agent`; `spaceId`; `cwd` (relative); `agentModeId`: string\|null (from `POST /v1/sessions`; the router always names one, `default` when the request named none; `null`, from an older router, means `default`, D-341); `lease`: Lease (granted with this message; its `sessionId` is the `requestId` until the register below); `prompt`: QueuedPrompt\|null; `trust`?: TrustGrant (§7.5, D-344); `handoverFrom`?: {`agent`, `sessionId`, `transcript`: as in ResumeFrom, `spaceSeqs`?: as in ResumeFrom, `cut`?: bool, `pendingPaths`?: as in Continuation, `earlier`?: [{`agent`, `sessionId`, `transcript`}]}: the session goes on with that conversation (handoff.md §13); with `prompt: null` the device then tells the agent to go on | Device acks, starts the agent with ACP `session/new`, then ACP `session/set_mode` with that mode, then sends `session.register` with `requestId` and delivers `prompt`. That register re-keys the lease from `requestId` to the agent's `sessionId`, keeping `epoch` and `expiresAt`. Until the router acked it, the device names the lease by both ids in `hello.held` and `lease.renew`, since a dropped connection can take the register with it: the router answers `ok: false` for the id it does not know, and an `ok`, or a listed lease, for either id counts. A `session.register` with this `requestId` that arrives before the ack also activates the lease. Before it starts the agent, and before it delivers the prompt, the device has the request's lease confirmed (modes.md §5.2 item 10); without one, or with one that goes back while the agent starts (a sleep, a move, a stop), it starts nothing and answers nothing, since the request goes to another device (D-405). A message whose lease this device has ended already is answered with `error stale_epoch`, as a grant is (modes.md §5.4). A repeat with the same `requestId` carries the newest lease: the device goes on under that one, for the attempt that still runs or the session it already made, and the prompt runs once. On failure: `session.create_failed`. Refused before any agent starts: a mode the device does not take from the web (modes.md §6), with `mode_not_allowed`; a folder whose own files list something nobody trusted (agents.md §3.9 item 3), with `trust_required` (next row). |
+| `job.start` | R→D | yes | `jobId`; `spaceId`; `cwd`: path relative to the space root; `command`: string; `seq`: int; `withoutEnv`?: `true`; `git`?: {`name`, `email`}, only to a server; `from`: {`deviceId`, `agent`?}, made by the router from the caller's token; `trust`?: TrustGrant (§7.5), only to a server | ack `result`: JobStartResult (jobs.md §13.2), within `runAskMs`. Sent once, on an open connection, to a device with the capability `job_start`, and never stored. A device that refuses answers with an `ack` too: `state: "refused"`. An `error` or no answer in time: the router says `503 unavailable` to the caller, who asks again with the same `jobId`. Neither side logs `command` or `git`. |
 | `session.create_failed` | D→R | yes | `requestId`; `error`: ErrorBody | ack. Router marks the request failed (files-api.md §10.3). `trust_required` with `details`: FolderTrust `{items: [TrustItem {group, name, digest}], agentTrusted}` (agents.md §3.9) is no failure: the request stays `pending`, derived as `paused(trust_needed)`, until the owner trusts the folder (files-api.md §10.3). |
 | `session.trust_needed` | D→R | yes | `sessionId`; `epoch`; `trust`: FolderTrust (agents.md §3.9) | ack `result: {paused: true}`. Only the lease holder; else `error stale_epoch`. The holder started no agent for a granted session, or ended it before its first message, since its folder lists something nobody trusted (D-348, D-889): the session waits as `paused(trust_needed)` for the owner (files-api.md §10.3), and the holder sends `lease.release` with the continuation it was granted. A router older than this message acks it with no `result`; the holder then emits `session.error` (`internal`, `details.cause: trust_required`), so that the session stops with the reason instead of being granted again. |
 | `session.prompt` | R→D | yes | `sessionId`; `epoch`; `prompt`: QueuedPrompt | Device acks after it wrote ACP `session/prompt` (or terminal input) for it, or, for a message that waits until its project is ready, once its first `turn.started` (`waits`) is accepted (environment.md §10.1); dedupe by `promptId`. Sent only for an `acp` lease, or a `tui` lease whose wrapper has `prompt_injection` (modes.md §7). |
@@ -197,9 +198,15 @@ D→R = device to router, R→D = router to device. "Id" = the message carries `
 | `data.changed` | R→D | yes | DataChanged | Deletes and moves that this device's copies have not followed (data-moves.md §3.6). |
 | `data.transfer` | R→D | yes | DataTransferOrder | A transfer that this device gives or takes. The `ack` has a DataTransferResult. It has a secret: never logged (data-moves.md §3.5). |
 | `data.cancel` | R→D | yes | `transferId` | A transfer that nobody wants any more. |
+| `job.read` | R→D | yes | `jobId`; `for`: `owner`\|session id; one of `tail`, `from`, `find`; `waitMs`?: int | ack `result`: JobReadResult: a part of the job's output, masked (jobs.md §12). |
+| `job.stop` | R→D | yes | `jobId`; `for`, as above | ack `result`: JobStopResult, once the job has ended or its time is over (jobs.md §12). |
+| `job.ended` | D→R | yes | `jobId`; `sessionId`?; `from`; `size`; `text` | ack. The masked end of an output, for the time when nobody can ask this device (jobs.md §12). |
 
 The `data.` messages go only to a device whose `hello` has the capability `data`, and come only from one whose `welcome` had
 `data`. The router keeps none of them in the outbox either: each is said again from the facts after a reconnect.
+
+`job.read` and `job.stop` go only to a device whose `hello` has the capability `jobs`, and `job.ended` comes only from
+one. The first two are questions that somebody waits for: sent once, never in the outbox (D-853).
 
 The seven from `machine.plans` on go only to a device whose `hello` has the capability `power`, and come only from one. The router never
 keeps one in the outbox (§4.1): the record of the stop or start says what goes out again after a reconnect, so an old
@@ -208,6 +215,36 @@ order never arrives late (power.md §11.1).
 Enumerations: `GrantReason` = `prompt`\|`new_session`\|`handoff`\|`return_to_laptop`\|`bring_back`\|`mode_change`\|
 `tui_request`\|`retry`. `RevokeReason` = `mode_change`\|`bring_back`\|`return_to_laptop`\|`resize`\|`stop`\|`owner`.
 `mode_change` and `return_to_laptop` come only from a router older than D-450.
+
+### 5.1 Without sessions of our own
+
+A device without sessions of our own (config.md §3) says so in its `hello`, whatever the router has: `agents` is `[]`,
+and `capabilities` names none of `acp`, `agent_mode`, `owner_yes`, `agents` and `prompt_injection`. A machine names no
+position of an `agt_*` namespace, and `device.status` has none either (§7.6). What files need is there in both cases:
+`setup_sync`, `data`, `ports`, `forwards`, `power`, `sleep_events`, and a laptop's `tui_hooks` and `wrapper`.
+
+While the router runs none (D-1082, D-1083), it answers these messages with `error forbidden`, `details` `{ "reason":
+"sessions_off" }` and the words of files-api.md §2.1, before anything of the session is read. The connection stays.
+
+| Message | From a laptop | From a machine |
+|---|---|---|
+| `lease.request` | as ever with `kind: tui`; `acp` is refused | refused |
+| `lease.renew`, `lease.release`, `session.state`, `session.register` | as ever | refused |
+| `session.events`, `session.create_failed`, `session.trust_needed` | refused | refused |
+| `session.ephemeral` | dropped, since it has no `id` | dropped |
+| every other one | as ever | as ever |
+
+- **A terminal's lease** comes in the `ack` of its `lease.request`. A session that another agent once went on with
+  (handoff.md §13) does not hold it back: no such agent runs.
+- **No order for a session leaves the router.** Its list is `session.create`, `lease.granted`, `session.prompt`,
+  `session.set_mode`, `session.permission_response`, `session.elicitation_response`, `session.cancel`, `agent.sign_in`
+  and `agent.sign_in_cancel`: it neither stores nor sends one, and one that is in a device's outbox already stays there
+  after a `hello`. `lease.revoke`, `lease.revoke_cancel`, `lease.lost`, `session.upload_request` and `device.drain` go
+  out as ever: a terminal's session needs them.
+- **A device refuses these orders from any router**, a grant of `kind: tui` among them, with `error not_supported` and
+  before anything on it changes: it stops, starts and signs in nothing. An `ack` would say that the work was accepted.
+- **A machine hears nothing of an `agt_*` namespace:** no position in `welcome.heads`, no `sync.head` and no
+  `lock.changed` (auth.md §12).
 
 ## 6. Viewer messages
 
@@ -231,6 +268,11 @@ Enumerations: `GrantReason` = `prompt`\|`new_session`\|`handoff`\|`return_to_lap
 
 `Topic` = `sessions` \| `status` \| `files:<namespace>`. Viewers send no state-changing messages: prompts, approvals,
 cancel, mode and machine actions use the HTTP API (files-api.md), which enforces Origin/CSRF.
+
+**Without sessions of our own** (config.md §3) no title and no event of a session goes to a page. `session.subscribe` is
+refused as in §5.1. The topic `sessions` still brings `projects.changed`, and after a subscribe one `sessions.changed`
+with empty lists and `snapshot: {done: true}`, since a page waits for it; none comes after that. `session.changed`,
+`session.events` and `session.ephemeral` never go out.
 
 ## 7. Shared shapes
 
@@ -311,6 +353,8 @@ SessionSummary plus:
 | ResumeFrom | `agentSeq` | integer | yes | commit seq of the agent namespace (`agt_claude`) the new runner must have applied |
 | | `spaceSeqs` | {spaceId: integer} | yes | commit seqs of the space namespaces the runner must have applied |
 | | `transcript` | {`version`: int, `size`: int, `contentId`: string}\|null | yes | entry of `sessions/<sid>/transcript.jsonl` at release; null = not in storage |
+| TranscriptRef | `version`, `size`, `contentId` | int, int, string | yes | the stored `sessions/<sid>/transcript.jsonl`; the shape of `resumeFrom.transcript` too |
+| | `deviceId` | string | no | who wrote this version. Only in the `transcript` of an answer to `lease.request`, which comes only to a computer, while Lunafold's own sessions are off and a conversation is stored (modes.md §6) |
 | Continuation | `needed` | boolean | yes | true when a turn was cut and must continue |
 | | `reason` | string | yes | `sleep`\|`lease_expired`\|`mode_change`\|`bring_back`\|`return_to_laptop`\|`self_fence`\|`resize`\|`shutdown`\|`owner`\|`agent_restarted`\|`input_timeout`\|`none` |
 | | `turnState` | string | yes | `idle`\|`mid_turn`\|`awaiting_permission`\|`unknown` |
@@ -349,8 +393,8 @@ by `current_mode_update` and by the modes the runner sets (`session.create`, `se
 | `attached` | {`kind`: `tui`, `wrapped`: bool, `pid`: int\|null}\|null | yes | null clears attachment. After each `welcome` a device registers again every session that a terminal has open there, also when nothing changed, and only those (D-606): the router may have cleared the attachment since |
 | `stateSync` | `metadata`\|`partial`\|`full` | yes | what this device has uploaded. A session it just made registers as `full` before anything is up; the router looks in its index before it relies on it (modes.md §4, D-605) |
 | `stateBytes` | integer\|null | yes | |
-| `behind` | boolean | no | only `true`: this device has a part of the session that the router lacks, the end of its conversation or files of its project (state.md §2.5). The router takes it from the device that ran the session last, or registered one that never ran, and asks that device before another one gets the session (modes.md §4). A registration of that device without it says that everything is there. A device does not say it of a session whose `stateSync` is `metadata`: that already says that the rest is on its computer alone |
-| `filesOnly` | boolean | no | only `true`, and only beside `behind`: what the router lacks is files of the project alone, and it has the whole conversation. Another agent that starts on this device then reads the conversation at once (handoff.md §13); any other device waits as for `behind` |
+| `behind` | boolean | no | only `true`: this device has a part of the session that the router lacks, the end of its conversation or files of its project (state.md §2.5). The router takes it from the device that ran the session last, or registered one that never ran, and asks that device before another one gets the session (modes.md §4). A registration of that device without it says that everything is there, and it says so only after it looked at the session's file: until a pass has looked, a file that is another one than at the last look is `behind` (after a start, a wake or a break in the connection). The router also sets it by itself when a terminal's lease ends in the middle of a reply. A commit of the conversation by that device ends it, and so does a person who sends the message again on another computer (`anyway`, modes.md §5.5, §6). A device does not say it of a session whose `stateSync` is `metadata`: that already says that the rest is on its computer alone |
+| `filesOnly` | boolean | no | only `true`, and only beside `behind`: what the router lacks is files of the project alone, and it has the whole conversation. Another agent that starts on this device then reads the conversation at once (handoff.md §13); any other device waits as for `behind`. While Lunafold's own sessions are off it refuses no terminal (modes.md §6) |
 | `requestId` | string\|null | no | answers `session.create` |
 | `startCwd` | string | no | relative as `cwd`: the folder the session was started in, when `cwd` is in a folder below it (agents.md §3.1) |
 | `trust` | FolderTrust | no | what the folder's own files can run (agents.md §3.9): the list that a `session.create` started with, an empty one too, on its `requestId`'s registration; on a laptop also the list of a folder the agent itself trusts there, on the newest session of that folder (D-345). The router takes no other list (files-api.md §10.3, D-349). |
@@ -455,8 +499,9 @@ for it but `nvidia-smi`, from a folder of the system, for at most `hardwareReadT
 to say its size, and what is free. The router checks every field again (files-api.md §12).
 
 A machine that holds no lease may send `device.status` every `deviceStatusIdleIntervalMs`, and at once when it finds other
-warnings, sign-ins, leases or programs (power.md §11.5), or another plan, when something begins or ends to wait
-(`waiting`), and when its file sync has other news than a count (above): after a pull it is level again at once. It goes on looking at the sign-ins as often as with a lease: a sign-out there tells it nothing.
+warnings, sign-ins, leases, programs (power.md §11.5) or jobs (jobs.md §10), or another plan, when something begins or
+ends to wait (`waiting`), and when its file sync has other news than a count (above): after a pull it is level again at
+once. It goes on looking at the sign-ins as often as with a lease: a sign-out there tells it nothing.
 
 **A machine without work** (D-612) may also let hints wait, `sync.head` and the entries of `welcome.heads`. A space's
 hints lead to a pull at most every `machineSpaceIdlePullIntervalMs` while no session of that space has a lease or starts
@@ -471,9 +516,12 @@ folder that its agent does not trust by itself waits on while files come, and on
 its wait: the owner is asked about all of them, once (environment.md §10.4, D-968). What programs on the machine write
 goes up at once, as always. Computers let no hint wait.
 
-Jobs (jobs.md §10; not switched on) add two optional fields, which no device and no router sends yet: `jobs`: [JobRef]
-here, the commands of its sessions that run on the device or ended there lately, and `jobs`: [JobElsewhere] in
-`lease.granted` (§5), those of the granted session on other devices.
+`"jobs"?: [JobRef]` comes from a device with the capability `jobs`: the whole list of the commands that it keeps, those
+that wait or run and those that ended, at most `jobsReportMax` (jobs.md §10). An empty list says that there is none. It
+is absent until the device read its jobs once: the router then keeps the last list and says that it is an old one.
+
+`jobs`: [JobElsewhere] in `lease.granted` (§5), those of the granted session on other devices, is not switched on: no
+router sends it yet.
 
 ### 7.7 PathProfile
 
@@ -767,7 +815,7 @@ Codes in `error` frames, in addition to files-api.md §3:
 | `unsupported_version` | no | `v` ≠ 1 or subprotocol unknown |
 | `not_lease_holder` | no | message requires the lease |
 | `stale_epoch` | no | epoch older than current (details `{sessionId, currentEpoch, holderDeviceId}`; `holderDeviceId` null when no lease) |
-| `lease_held` | yes | another device holds the lease |
+| `lease_held` | yes | another device holds the lease, or has what the router lacks (`why`, §5) |
 | `mode_forbids` | no | only from a router older than D-451: its deployment mode does not allow this device to run the session |
 | `replay_too_large` | no | use HTTP pages |
 | `too_large` | no | frame over `wsMessageMaxBytes` or `data` over `eventPayloadMaxBytes` |
@@ -838,6 +886,16 @@ other device>` and the DO joins the two sockets. All forwards between the two us
 - Each end sends a WebSocket ping every `tunnelPingIntervalMs`, and closes a tunnel on which it got nothing, no message
   and no pong, for `offlineAfterMs`. The runtime answers pings without waking the DO.
 - Tags: `kind:tunnel`, `tdev:<deviceId>`, `tun:<laptop's id>.<machine's id>`.
+
+**For big files between two computers** (data-moves.md §5.8) each opens `GET /v1/ws/tunnel?peer=<deviceId>&for=data`. It is the
+same tunnel but for this:
+
+- It is joined only while the router has told both of a transfer between them, with `relay: true`: else `403 forbidden`.
+  Both are computers. When the transfer ends the router closes both sockets with `1000`.
+- The bytes are the frames of data.md §6.4, no HTTP/2 connection. The receiver of the transfer begins.
+- `tunnelBufferBytes`, `tunnelMessageMaxBytes`, the count of the day (§12.5) and every close code hold here too. Its tag is
+  `rel:<receiver's id>.<giver's id>`, so it never meets a tunnel for forwards.
+- Nobody comes back by himself: after a cut the router tells a new transfer, and what arrived stays (data-moves.md §3.5).
 
 ### 12.3 The machine's end
 

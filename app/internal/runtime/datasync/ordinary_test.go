@@ -110,7 +110,7 @@ func TestChangesHands(t *testing.T) {
 		for _, c := range said(s, 0) {
 			t.Errorf("it says %+v", c) // no drop: nobody holds it, as the router knows
 		}
-		if was, err := s.loop.Release(t.Context(), aSpace, "data/a"); err != nil || was.Size != 7 {
+		if was, err := s.loop.Release(t.Context(), aSpace, "data/a", 7); err != nil || was.Size != 7 {
 			t.Errorf("released as %+v, %v", was, err)
 		}
 		s.want(s.after(0, &s.did), "2 release data/a")
@@ -142,17 +142,17 @@ func TestChangesHands(t *testing.T) {
 		s.after(time.Second, &s.did)
 		locked := func(path string) {
 			t.Helper()
-			if _, err := s.loop.Release(t.Context(), aSpace, path); !contract.IsCode(err, contract.CodeLocked) {
+			if _, err := s.loop.Release(t.Context(), aSpace, path, 7); !contract.IsCode(err, contract.CodeLocked) {
 				t.Errorf("%s: %v", path, err)
 			}
 		}
 		locked("data/a")
 		close(held)
 		s.after(time.Second, &s.did)
-		if _, err := s.loop.Release(t.Context(), aSpace, "data/a"); err != nil {
+		if _, err := s.loop.Release(t.Context(), aSpace, "data/a", 7); err != nil {
 			t.Error(err)
 		}
-		if _, err := s.loop.Release(t.Context(), aSpace, "data/b"); err != nil { // the router has not heard of it, and does not any more
+		if _, err := s.loop.Release(t.Context(), aSpace, "data/b", 0); err != nil { // the router has not heard of it, and does not any more
 			t.Error(err)
 		}
 		s.loop.Connected()

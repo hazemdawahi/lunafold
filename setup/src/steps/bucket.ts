@@ -9,6 +9,7 @@ import type { CloudflareApi } from "../io/types.ts";
 import { withRetry } from "../lib/retry.ts";
 import { platformOf } from "../platform/index.ts";
 import { ask, cloudflareFor, guarded } from "./cloudflare.ts";
+import { PAGE_CLOSED } from "./common.ts";
 
 export const isOff = (e: unknown): boolean => e instanceof ApiError && e.code === CF.r2NotEntitled;
 
@@ -52,7 +53,7 @@ async function onceR2IsOn<T>(ctx: Ctx, accountId: string, wanted: boolean, first
     }
   };
   try {
-    const answer = await guarded(ctx, waiting, `Waiting for R2 to be on${again ? ". Page closed? Press Enter" : ""}`);
+    const answer = await guarded(ctx, waiting, `Waiting for R2 to be on${again ? `. ${PAGE_CLOSED}` : ""}`);
     io.out.success("R2 is on.");
     return answer;
   } finally {

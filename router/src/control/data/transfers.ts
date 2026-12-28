@@ -37,6 +37,8 @@ interface Row extends DataPlace {
   began: TimestampMs;
   background: boolean;
   asked?: true;
+  /** Between two computers, through the router's tunnel (§5.8). */
+  relay?: true;
   together?: DataTogether["id"];
   /** The results folder, or of a small result the project, whose pace it takes, until it is whole. */
   pace?: RelPathOrRoot;
@@ -114,9 +116,11 @@ export class DataTransfers {
   private next: TimestampMs | null = null;
   /** The day's rows are spent until then, and nothing new starts. */
   private spentUntil = 0;
+  /** Hears that a transfer through the tunnel is over, whose sockets nobody needs any more (tunnel.ts). */
+  relayEnded: (to: DeviceId, from: DeviceId) => void = () => {};
 
   constructor(
-    private readonly host: Pick<DataHost, "db" | "now" | "devices" | "projects" | "ask" | "tell" | "checkReserve">,
+    private readonly host: Pick<DataHost, "db" | "now" | "devices" | "projects" | "starts" | "pausedUntil" | "ask" | "tell" | "checkReserve">,
     private readonly records: DataRecords,
     private readonly plan: Plan,
     /** The devices answered, or did not: a fact changed while nobody called. */
@@ -191,14 +195,15 @@ export class DataTransfers {
     const device = (id: DeviceId) => this.host.devices().find((d) => d.deviceId === id);
     const from = device(s.from);
     const to = device(s.to);
-    if (from === undefined || to === undefined || from.laptop === to.laptop) return; // the planner starts none without a straight path
-    const { set, background, asked, together, pace } = s;
+    if (from === undefined || to === undefined || (from.laptop === to.laptop && !s.relay)) return; // the planner starts none without a path
+    const { set, background, asked, relay, together, pace } = s;
     const { spaceId, path, kind, version, manifestId, size } = set;
     const at = this.host.now();
     const cut = this.cut.get(cutKey({ spaceId, path, version, to: s.to })) ?? this.records.get(spaceId, path)?.failed?.[s.to];
     const m: Move = {
       ...{ spaceId, path, kind, version, manifestId, size, from: s.from, to: s.to, began: at, background, bytes: 0 },
       ...(asked && { asked }),
+      ...(relay && { relay }),
       ...(together && { together: together.id }),
       ...(pace !== undefined && { pace }),
       ...(!from.laptop && { out: {} }),
@@ -207,10 +212,18 @@ export class DataTransfers {
     };
     this.state.moves.set(m.id, m);
     const secret = hex(crypto.getRandomValues(new Uint8Array(32)));
-    void this.tell(m, { transfer: { transferId: m.id, set, from: s.from, to: s.to, secret }, background, ...(asked && { asked }), ...(together && { together }) }, from.laptop ? [s.to, s.from] : [s.from, s.to]);
+    void this.tell(m, { transfer: { transferId: m.id, set, from: s.from, to: s.to, secret }, background, ...(asked && { asked }), ...(relay && { relay }), ...(together && { together }) }, from.laptop && !relay ? [s.to, s.from] : [s.from, s.to]);
   }
 
-  /** The machine first: the laptop calls it, and one that knows nothing would refuse. */
+  /** The transfer of two computers that uses the router's tunnel now, whichever of the two asks. */
+  relay(a: DeviceId, b: DeviceId): { from: DeviceId; to: DeviceId } | null {
+    for (const m of this.state.moves.values()) {
+      if (m.relay && comes(m) && ((m.from === a && m.to === b) || (m.from === b && m.to === a))) return { from: m.from, to: m.to };
+    }
+    return null;
+  }
+
+  /** The machine first, or the computer that gives: the other side calls it, and one that knows nothing would refuse. */
   private async tell(m: Move, order: DataTransferOrder, sides: DeviceId[]): Promise<void> {
     const ended = () => this.state.moves.get(m.id) !== m;
     try {
@@ -262,7 +275,9 @@ export class DataTransfers {
     this.records.tx(() => {
       if (how.placed) this.records.placed(m.to, m, m.version, m.manifestId, m.began);
       if (how.placed) this.paced(m);
-      if (how.failed !== undefined) this.records.failed(m.to, m, m.version, m.from, how.failed, m.left);
+      // A cut of the tunnel after some bytes is no failure: nobody else comes back to it (§5.8), so it goes on at once.
+      const cut = m.relay && how.failed === "unavailable" && m.bytes > 0;
+      if (how.failed !== undefined && !cut) this.records.failed(m.to, m, m.version, m.from, how.failed, m.left);
       if (m.saved !== undefined) this.host.db.run("DELETE FROM data_move WHERE id = ?", m.id);
       for (const { sum, bytes } of sums) this.saveSum(sum, sum.bytes + bytes);
     });
@@ -279,6 +294,8 @@ export class DataTransfers {
     this.ended.set(m.id, m);
     if (this.ended.size > DEFAULTS.dataEndedMax) this.ended.delete(this.ended.keys().next().value!);
     for (const [month, bytes] of Object.entries(m.out ?? {})) this.add(m.from, month, bytes);
+    // The next one of the two can have begun already, when this one was whole and waited for its place.
+    if (m.relay && ![...this.state.moves.values()].some((o) => o.relay && comes(o) && o.to === m.to && o.from === m.from)) this.relayEnded(m.to, m.from);
   }
 
   private add(device: DeviceId, month: string, bytes: Bytes): void {
@@ -542,6 +559,7 @@ export class DataTransfers {
     const { db } = this.host;
     const now = this.host.now();
     const { moves, reports, wishes, paces } = this.state;
+    const pausedUntil = this.host.pausedUntil();
     const devices = this.host.devices().filter((d) => d.capable);
     const byId = new Map(devices.map((d) => [d.deviceId, d]));
     const spaces = only === undefined ? [...new Set(devices.flatMap((d) => d.spaces))] : [only];
@@ -554,6 +572,8 @@ export class DataTransfers {
       now,
       devices: devices.map((d) => ({ ...d, ...(reports.has(d.deviceId) && { report: reports.get(d.deviceId)! }), sent: d.laptop ? 0 : this.sent(d.deviceId, now) })),
       projects: spaces.flatMap((s) => this.host.projects(s)),
+      starts: spaces.flatMap((s) => this.host.starts(s)),
+      ...(pausedUntil !== null && { pausedUntil }),
       sets: [],
       made,
       copies: [],
@@ -642,8 +662,10 @@ const wishKey = (w: Omit<Wish, "at">): string => `${w.spaceId}\n${w.path}\n${w.d
 const paceKey = (p: Omit<PlanPace, "at">): string => `${p.spaceId}\n${p.path}\n${p.to}\n${p.kind}`;
 const cutKey = (l: Omit<PlanLeft, "left">): string => `${l.spaceId}\n${l.path}\n${l.to}\n${l.version}`;
 
+/** Its bytes are not all there yet. */
+const comes = (m: Move): boolean => m.state === undefined || m.state === "moving";
 /** The receiver has to say something again and again. */
-const silent = (m: Move): boolean => m.told && (m.state === undefined || m.state === "moving");
+const silent = (m: Move): boolean => m.told && comes(m);
 
 const same = (a: unknown, b: unknown): boolean => JSON.stringify(a) === JSON.stringify(b);
 const facts = ({ reach, busy, costly, paused = [] }: DataReport): unknown[] => [reach, busy, costly, paused];

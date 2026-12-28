@@ -875,7 +875,7 @@ func (e *engine) committed(batch []change, res contract.CommitResult) {
 				}
 			}
 			e.setRec(c.path, r)
-			e.sentBack(c.path)
+			e.sentBack(c)
 			e.sent(c.path)
 			if c.kind == contract.EntryFile {
 				e.wentUp[c.path] = e.clock().Now()
@@ -1187,7 +1187,7 @@ func (e *engine) adoptEntry(c change, en *contract.Entry) {
 	}
 	r.setRemote(en)
 	e.setRec(c.path, r)
-	e.sentBack(c.path)
+	e.sentBack(c)
 	e.sent(c.path)
 	delete(e.meta.ConflictOf, c.path)
 	e.metaDirty = true

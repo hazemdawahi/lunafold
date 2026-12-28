@@ -53,6 +53,8 @@ interface Computer {
   token: string;
   tokenAt: number;
   hello: boolean;
+  /** When its program says hello after it was started; without it that has happened. */
+  helloAt?: number;
   revoked: boolean;
 }
 
@@ -78,6 +80,8 @@ export class Hub {
   noSealKeys = false;
   /** Its clock, before or behind this computer's. */
   ahead = 0;
+  /** How long a computer's program needs until the hub shows it online. Infinity: it never connects. */
+  helloTakes = 0;
   space = { name: "my-workspace", totalBytes: 1.3e9 };
   place: string | null = "dev";
   /** What the person does with each number, in order; after them `yes`. */
@@ -247,7 +251,18 @@ export class Hub {
       status: async (token: string) => {
         reach("GET /v1/status");
         known(token);
-        return { deploymentId: id("dep", 1), devices: [], spaces: [{ spaceId: id("spc", 1), name: this.space.name }] };
+        const online = (c: Computer) => c.hello && this.w.t >= (c.helloAt ?? 0);
+        const devices = this.computers.filter((c) => !c.revoked).map((c) => ({ deviceId: c.id, name: c.name, presence: online(c) ? "online" : "offline" }));
+        return { deploymentId: id("dep", 1), devices, spaces: [{ spaceId: id("spc", 1), name: this.space.name }] };
+      },
+      health: async () => {
+        try {
+          reach("GET /v1/health");
+        } catch (e) {
+          if ((e as ApiError).code === "platform_quota_exceeded") throw e;
+          return false;
+        }
+        return true;
       },
       call: async (method: string, path: string, token: string | null, body?: unknown) => {
         const call = `${method} ${path.replace(/jrq_\w+/, "{id}")}`;
@@ -281,6 +296,11 @@ export class JoinWorld extends World {
   checks: JoinCheck[] = [];
   hostname = "MacBook-Air.local";
   override cwd = HOME;
+  /** Sessions of our own, as in every test from before the switch (config.md §3). */
+  set sessions(on: boolean) {
+    const { LUNAFOLD_SESSIONS: _, ...env } = this.env;
+    this.env = on ? { ...env, LUNAFOLD_SESSIONS: "on" } : env;
+  }
   /** How often the system says no to the background program. */
   launchdFails = 0;
   private trusts = false;
@@ -344,6 +364,8 @@ export class JoinWorld extends World {
         hub: async () => {
           const token = w.keychain.get("device-token");
           if (token === undefined) return "no_key";
+          // On Linux another program starts it.
+          if (w.online()) w.greets();
           return hub.client(`https://${w.record().router?.host}`).status(token).catch((e: ApiError) => (e.status === 401 ? "refused" : null));
         },
       },
@@ -374,12 +396,16 @@ export class JoinWorld extends World {
         bootstrap: async (plist) => {
           if (w.launchdFails-- > 0) throw new Error("Bootstrap failed: 5: Input/output error");
           await io.launchd.bootstrap(plist);
-          const c = hub.computers.find((one) => one.token === w.keychain.get("device-token") && !one.revoked);
-          if (c !== undefined) c.hello = true;
+          w.greets();
         },
       },
       sys: { ...io.sys, hostname: this.hostname, cwd: this.cwd },
     };
+  }
+  /** The background program runs, and says hello to the hub once. */
+  private greets(): void {
+    const c = this.hub1.computers.find((one) => one.token === this.keychain.get("device-token") && !one.revoked);
+    if (c !== undefined && !c.hello) Object.assign(c, { hello: true, helloAt: this.t + this.hub1.helloTakes });
   }
   record(): { router?: { host: string }; joined?: unknown; done?: Record<string, number>; folder?: { path: string; made?: true } } {
     return this.state();

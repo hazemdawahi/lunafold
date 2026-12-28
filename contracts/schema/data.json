@@ -85,13 +85,14 @@
           },
           "unevaluatedProperties": false
         },
-        "changedAt": { "$ref": "common.json#/$defs/TimestampMs", "description": "the file's own time, of a pack its youngest one's: what is newest comes first (data-moves.md §5.3)" }
+        "changedAt": { "$ref": "common.json#/$defs/TimestampMs", "description": "the file's own time, of a pack its youngest one's: what is newest comes first (data-moves.md §5.3)" },
+        "ageMs": { "type": "integer", "minimum": 0, "description": "how long ago the youngest file of this version last changed on this device's disk; absent: just now, or nobody knows it" }
       },
       "allOf": [
         {
           "if": { "properties": { "op": { "enum": ["put", "move"] } } },
           "then": { "required": ["manifestId", "size", "files"] },
-          "else": { "properties": { "manifestId": false, "size": false, "files": false, "changedAt": false } }
+          "else": { "properties": { "manifestId": false, "size": false, "files": false, "changedAt": false, "ageMs": false } }
         },
         {
           "if": { "properties": { "op": { "const": "move" } } },
@@ -100,7 +101,7 @@
         },
         {
           "if": { "properties": { "op": { "const": "put" } } },
-          "else": { "properties": { "conflictOf": false, "entry": false } }
+          "else": { "properties": { "conflictOf": false, "entry": false, "ageMs": false } }
         }
       ],
       "unevaluatedProperties": false

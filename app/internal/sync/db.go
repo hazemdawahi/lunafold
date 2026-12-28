@@ -67,7 +67,8 @@ func (r *record) observed() bool { return r != nil && r.Local.Kind != kindNone }
 
 func (r *record) remote() bool { return r != nil && r.Version > 0 }
 
-// left is a folder that another device deleted and that stays on this disk for what is in it (applyDelete).
+// left is a folder that another device deleted and that stays on this disk for what is in it (applyDelete), or a file that the data layer
+// let go of, until what takes its place is here (stillHeld).
 func (r *record) left() bool { return r.observed() && !r.remote() }
 
 // setRemote copies an entry into the remote side of the record.
@@ -135,11 +136,11 @@ type spaceMeta struct {
 	Skipped map[string]skippedChange `json:"skipped,omitempty"`
 	// Losses are the session folders that stay as they are after a lost lease (loss).
 	Losses []loss `json:"losses,omitempty"`
-	// Refetch are the paths of engine.refetch and those of them that wait (deferred): a restart in
+	// Refetch are the paths of engine.refetch, and those that wait (deferred) and that the feed brings no more: a restart in
 	// between would leave them without a file here.
 	Refetch map[string]bool `json:"refetch,omitempty"`
-	// Frees are the paths of engine.frees: after a restart in between, the data layer lets go of them before anything looks at them.
-	Frees map[string]bool `json:"frees,omitempty"`
+	// Ended are the files of engine.frees: after a restart in between, the data layer lets go of them before anything looks at them.
+	Ended map[string]int64 `json:"ended,omitempty"`
 	// First are the projects whose first copy is not whole in the router (state.md §2.5); true: it has begun. nil: a
 	// version from before D-806 wrote this. Fresh: no full scan was sent since the index came, so what this disk has beside
 	// it belongs to first copies, whatever the router has of those projects.

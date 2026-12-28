@@ -20,6 +20,7 @@ import (
 	"github.com/hazemdawahi/lunafold/app/internal/proc"
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/cli"
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/config"
+	"github.com/hazemdawahi/lunafold/app/internal/runtime/daemon"
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/power"
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/secrets"
 )
@@ -31,6 +32,9 @@ func main() {
 	proc.StayAwake()
 	if filepath.Base(os.Args[0]) == contract.JobShellName { // the wrapper of an agent's commands: nothing else is set up
 		os.Exit(keeper.Main(os.Args[1:]))
+	}
+	if daemon.EnvCall(os.Args[1:], os.Stdout) { // the owner's shell called it, for his environment
+		return
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
 	home, _ := os.UserHomeDir()

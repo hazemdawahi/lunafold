@@ -6,7 +6,9 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"os"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/hazemdawahi/lunafold/app/internal/agentstate"
@@ -137,4 +139,50 @@ func TestEventsAreRedactedAndOffloaded(t *testing.T) {
 	if !ok || int64(len(full)) != d.Truncated.OriginalBytes || !strings.Contains(string(full), huge) {
 		t.Fatal("full data blob missing or wrong")
 	}
+}
+
+// Without sessions of our own (config.md §3) the conversation is kept as ever, and nothing is made of it for a page: no
+// event, no picture and no long text of one, and no question for what the hub has.
+func TestNoEventsWithoutSessions(t *testing.T) {
+	w := newWorld()
+	asked := &askedKeys{EventSink: w.events}
+	lap := w.device(t, contract.DeviceLaptop, laptopID, "MacBook", "dev/app", func(d *contract.AgentDeps) { d.BackgroundOnly, d.Events = true, asked })
+	w.storage.SetSessionLease(sid, 1, laptopID, "", "")
+	lap.leases.Grant(sid, 1)
+	picture := []byte("\x89PNG fake image bytes")
+	want, err := os.ReadFile(lap.writeTranscript(t, prompt(t, "u1", lap.space, 1, []map[string]any{text("look at this"),
+		{"type": "image", "source": map[string]any{"type": "base64", "media_type": "image/png", "data": base64.StdEncoding.EncodeToString(picture)}}}),
+		reply(t, "a1", "msg_1", lap.space, 2, text(strings.Repeat("a long answer ", 40000)))))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := lap.s.FlushSession(t.Context(), sid, 1); err != nil {
+		t.Fatal(err)
+	}
+	if evs := w.events.Stored(sid); len(evs) != 0 || asked.n.Load() != 0 {
+		t.Errorf("%d events, and the hub was asked %d times for its keys", len(evs), asked.n.Load())
+	}
+	sum := sha256.Sum256(picture)
+	if _, ok := w.storage.Blob(hex.EncodeToString(sum[:])); ok {
+		t.Error("the picture was uploaded by itself")
+	}
+
+	// The conversation is there: a second computer gets it whole.
+	other := w.device(t, contract.DeviceLaptop, machineID, "Mac mini", "dev/app", func(d *contract.AgentDeps) { d.BackgroundOnly = true })
+	other.run(t)
+	got, err := os.ReadFile(other.transcriptPath())
+	if err != nil || strings.ReplaceAll(string(got), inJSON(other.home), inJSON(lap.home)) != string(want) {
+		t.Errorf("the second computer has %d bytes of %d, %v", len(got), len(want), err)
+	}
+}
+
+// askedKeys counts the questions for the keys of the events that the hub has.
+type askedKeys struct {
+	contract.EventSink
+	n atomic.Int32
+}
+
+func (a *askedKeys) KnownKeys(ctx context.Context, sid string) (map[string]contract.EventKeyInfo, error) {
+	a.n.Add(1)
+	return a.EventSink.KnownKeys(ctx, sid)
 }

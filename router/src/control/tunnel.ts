@@ -1,4 +1,5 @@
-// The tunnel of two devices (stream.md §12.2): the object joins their two sockets and passes every message on unread.
+// The tunnel of two devices (stream.md §12.2): the object joins their two sockets and passes every message on unread. One kind
+// is for the forwarded ports of a computer and a server, the other for a big file between two computers.
 // What it knows of a socket is in the socket's attachment, which survives a hibernation and an update of the hub.
 import { DEFAULTS, TUNNEL_READY } from "../../../contracts/ts/src/index.ts";
 import { FilesError } from "../../../contracts/ts/src/files-service.ts";
@@ -12,7 +13,7 @@ const RATE_MAX = (DEFAULTS.tunnelMessagesPerSecondMax * RATE_WINDOW_MS) / 1000;
 interface TunnelInfo {
   kind: "tunnel";
   deviceId: string;
-  /** The tag that the sockets of both sides have: `tun:<laptop's id>.<machine's id>`. */
+  /** The tag that the sockets of both sides have: `tun:<laptop's id>.<machine's id>`, or `rel:<receiver's id>.<giver's id>`. */
   pair: string;
   /** Null while it waits; then an id that it shares with the one socket it was joined to, and never with a later one. */
   joined: string | null;
@@ -23,11 +24,15 @@ interface TunnelInfo {
   rateCount: number;
 }
 
+const relayTag = (to: string, from: string): string => `rel:${to}.${from}`;
+
 export class Tunnels {
   constructor(
     private readonly ctx: DurableObjectState,
     private readonly app: App,
-  ) {}
+  ) {
+    app.data.desk.transfers.relayEnded = (to, from) => this.closeTag(relayTag(to, from));
+  }
 
   /** Null for a socket that is not a tunnel's. */
   info(ws: WebSocket): TunnelInfo | null {
@@ -43,18 +48,29 @@ export class Tunnels {
     return (t.joined !== null && this.open(t.pair).find((o) => o !== ws && this.info(o)?.joined === t.joined)) || null;
   }
 
+  /** The tag of the pair, or a refusal. `data`: for a big file, which is there while the two have a transfer (data-moves.md §5.8). */
+  private pairOf(deviceId: string, laptop: boolean, peer: string, data: boolean): string {
+    const { app } = this;
+    if (data) {
+      const relay = laptop ? app.data.desk.transfers.relay(deviceId, peer) : null;
+      if (relay === null) throw new FilesError("forbidden", "the two computers have no transfer");
+      return relayTag(relay.to, relay.from);
+    }
+    if (!app.forwards.shares(deviceId, peer)) throw new FilesError("forbidden", "the two devices share no forwarded port");
+    return `tun:${laptop ? `${deviceId}.${peer}` : `${peer}.${deviceId}`}`;
+  }
+
   /** The last checks before an upgrade; then the socket is joined to the other side's, if that waits already. */
-  accept(ws: WebSocket, principal: Principal, peer: string, at: number): void {
+  accept(ws: WebSocket, principal: Principal, peer: string, at: number, data = false): void {
     const { app } = this;
     if (principal.kind !== "device") throw new FilesError("forbidden", "a device token is required", { required: ["laptop", "machine"] });
     const deviceId = principal.id;
-    if (!app.forwards.shares(deviceId, peer)) throw new FilesError("forbidden", "the two devices share no forwarded port");
+    const pair = this.pairOf(deviceId, principal.deviceKind === "laptop", peer, data);
     if (!app.hub.connected(deviceId)) throw new FilesError("invalid_state", "the device's own connection comes first", { state: "not_connected" });
     const resetAt = app.day.pausedUntil(at);
     if (resetAt !== null) {
       throw new FilesError("platform_quota_exceeded", "the rest of today's free requests is for sync and sessions", { quota: "doRequestsPerDay", resetAt, retryAfterMs: resetAt - at });
     }
-    const pair = `tun:${principal.deviceKind === "laptop" ? `${deviceId}.${peer}` : `${peer}.${deviceId}`}`;
     for (const o of this.open(pair)) if (this.info(o)!.deviceId === deviceId) this.end(o, 4409, "replaced");
     // A side that was joined before never meets a new one: its end is in the middle of the old connection.
     for (const o of this.open(pair)) if (this.info(o)!.joined !== null) this.end(o, 1001, "peer_gone");
@@ -106,7 +122,11 @@ export class Tunnels {
 
   /** The last forward between the two was deleted. */
   closePair(laptop: string, machine: string): void {
-    for (const ws of this.open(`tun:${laptop}.${machine}`)) this.app.hub.close(ws, 1000, "normal");
+    this.closeTag(`tun:${laptop}.${machine}`);
+  }
+
+  private closeTag(tag: string): void {
+    for (const ws of this.open(tag)) this.app.hub.close(ws, 1000, "normal");
   }
 
   closeAll(code: number, reason: string): void {

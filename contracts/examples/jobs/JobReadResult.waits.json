@@ -1,0 +1,18 @@
+{
+  "job": {
+    "jobId": "job_01m9zkt2v4c8w6n1x5r9d3f7hb",
+    "spaceId": "spc_01m4ct3ve8hmpcbsmmqz5y9jyz",
+    "cwd": "search-model",
+    "startedAt": 1797431300000,
+    "endedAt": null,
+    "name": "pytest",
+    "waits": "data",
+    "from": {
+      "deviceId": "dev_01m2h6rpe8nq3q1hhw4qwhkr9d"
+    }
+  },
+  "from": 0,
+  "to": 0,
+  "size": 0,
+  "text": "It waits for data/ (28 GB left) from MacBook Air."
+}

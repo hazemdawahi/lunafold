@@ -2,11 +2,14 @@
 import { describe, expect, it } from "vitest";
 import type { AddOptions } from "../../src/add/args.ts";
 import { DEFAULTS } from "../../src/add/io.ts";
-import { fill, LEFT, STOPS } from "../../src/add/words.ts";
+import { fill, LEFT, SAYS, STOPS } from "../../src/add/words.ts";
 import { HUB, KEY, World } from "./world.ts";
 
 const left = (here: keyof typeof LEFT): string => fill(LEFT[here], { name: "build-box" });
 const halfWay = fill(STOPS.half_way.line, { name: "build-box" });
+
+/** No agent there, so the record says nothing of a sign-in. */
+const ALONE = "without sessions of our own";
 
 interface Way {
   way: string;
@@ -27,6 +30,8 @@ const ways: Way[] = [
   { way: "an older Lunafold", set: (w) => known(w, { container: "older" }) },
   { way: "a stopped Lunafold", set: (w) => known(w, { container: "stopped" }) },
   { way: "sudo asks for a password", set: (w) => void (w.server.facts.root = "password"), tied: true },
+  { way: `a new server, ${ALONE}`, set: (w) => void (w.sessions = false) },
+  { way: `sudo asks for a password, ${ALONE}`, set: (w) => void ((w.sessions = false), (w.server.facts.root = "password")), tied: true },
 ];
 function world({ set }: Way): World {
   const w = new World();
@@ -45,12 +50,15 @@ function whole(w: World, { way }: Way): void {
   expect(w.server.facts.container, way).toBe("running");
   expect(w.hub.server?.state, way).toBe("ready");
   expect(w.record.own?.host, way).toBe("sam@build-box");
-  expect(w.record.own?.signIn, way).toBe(way.includes("key") ? undefined : "confirmed");
+  expect(w.record.own?.signIn, way).toBe(way.includes("key") || way.includes(ALONE) ? undefined : "confirmed");
+  if (way.includes(ALONE)) expect([w.logins, w.server.signedIn, w.calls.filter((c) => JSON.stringify(c).includes("--sign-in"))], way).toEqual([[], [], []]);
   expect(w.record.credential?.kind, way).toBe(way.includes("key") ? "api_key" : undefined);
   expect(w.record.machine, way).toEqual({ provider: "own", name: "build-box" });
   expect(w.locked, way).toBe(false);
   expect(w.shared, way).toBe(false);
   expect(w.server.envFile, way).toBeNull();
+  // Of all the runs together, for the owner's .env values.
+  expect(w.trusted.length, way).toBeGreaterThan(0);
 }
 
 describe.each(ways)("$way", (way) => {
@@ -238,7 +246,7 @@ describe("the server that the hub shows", () => {
     // It comes in while this one starts, and the hub refuses this one's code.
     w.before = () => void (w.server.started > 0 && (w.hub.server ??= { ...other }));
     expect(await w.add()).toBe(1);
-    expect(w.lines().at(-1)).toBe("Your hub has a server already, build-box, and takes one for now. Remove it on your phone to add this one.");
+    expect(w.lines().at(-1)).toBe("Your hub has a server already, build-box, and takes one for now. Remove it on your dashboard to add this one.");
     expect(w.text()).not.toContain("is connected to your hub");
     expect(w.logins).toEqual([]);
     expect(w.trusted).toEqual([]);
@@ -328,7 +336,7 @@ describe("a server whose id a look cannot tell", () => {
   });
 
   it("has lost its key when the hub does not know it any more, and when its settings are gone", async () => {
-    const lost = "Your hub knows build-box, but this server lost its key. Remove build-box on your phone, then add it again.";
+    const lost = "Your hub knows build-box, but this server lost its key. Remove build-box on your dashboard, then add it again.";
     for (const [files, installs] of [["yes", true], ["no", false]] as const) {
       const w = blind("", { files });
       w.server.id = null;
@@ -360,7 +368,7 @@ describe("the sign-in where sudo asks for a password", () => {
       // That command, now that the hub has the server: the look cannot tell the id there, the install does.
       expect(await w.add(), w.drawn(80)).toBe(0);
       expect([passwords(w), w.logins.length, w.server.started]).toEqual([1, 2, 1]);
-      expect(w.lines().at(-1)).toBe("Next: start a session on your phone and pick build-box.");
+      expect(w.lines().at(-1)).toBe(SAYS.projects);
       whole(w, ways[0] as Way);
     }
   });
@@ -385,7 +393,7 @@ describe("the sign-in", () => {
     const w = world(ways[0] as Way);
     await w.add();
     expect(w.record.own).toMatchObject({ deviceId: "dev_1", signIn: "confirmed" });
-    // Removed on the phone, and made new.
+    // Removed on the dashboard, and made new.
     const again = world(ways[0] as Way);
     again.record = w.record;
     let lines = 0;
@@ -418,7 +426,7 @@ describe("the sign-in", () => {
       const took = w.clock.time - (w.server.signedIn[0]?.at ?? 0);
       expect(took).toBeGreaterThanOrEqual(at);
       expect(took).toBeLessThan(most);
-      expect(w.lines().at(-1)).toBe("Next: start a session on your phone and pick build-box.");
+      expect(w.lines().at(-1)).toBe(SAYS.projects);
     }
   });
 });
@@ -446,7 +454,7 @@ describe("the hub", () => {
     const w = world(ways[0] as Way);
     w.hub.server = { deviceId: "dev_9", name: "gpu\u001b[2J\u202e`box`", state: "ready" };
     expect(await w.add()).toBe(1);
-    expect(w.lines().at(-1)).toBe("Your hub has a server already, gpubox, and takes one for now. Remove it on your phone to add this one.");
+    expect(w.lines().at(-1)).toBe("Your hub has a server already, gpubox, and takes one for now. Remove it on your dashboard to add this one.");
   });
 });
 

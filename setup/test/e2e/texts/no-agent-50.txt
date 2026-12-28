@@ -16,11 +16,11 @@
   ✓ Your hub:
     https://lunafold-5cjqx4.you.workers.dev
 
-  ◑ 2 of 2  Your phone
-    Scan this with your camera, then use your
-    face, fingerprint or screen lock.
-  [the code to scan]
-  ✓ Your phone is connected: iPhone, just now.
+  ◑ 2 of 2  Your dashboard
+    It opens in your browser now. Confirm there
+    with your fingerprint, face, screen lock or
+    security key.
+  ✓ Connected: MacBook Pro, just now.
     Not you? Run `npx lunafold --recover`
 
   ○ ◔ ◑ ◕  Almost full: a coding agent is
@@ -28,7 +28,8 @@
   Added here: a program in the background, hooks
   for Claude Code and one line in ~/.zprofile.
   `npx lunafold uninstall` removes them.
+  Your other computers can run commands here.
   Next: install Claude Code
   (https://code.claude.com/docs/en/quickstart).
   Then type `claude` here and ask something.
-  Your phone shows the reply.
+  Your dashboard shows the reply.

@@ -59,15 +59,17 @@ type ready struct {
 	projectLane, toolsLane chan struct{}
 	jobs                   sync.WaitGroup
 
-	looking sync.Mutex // one look at a time; it guards what follows
-	looked  map[string]lookedAt
-	used    map[string]int64 // when a session was active last, by the project
-	newest  string           // the project of the newest session
-	asked   time.Time        // the router, for used and newest
-	brewAt  string           // homebrew.Changed at the last read
-	mine    *contract.HomebrewList
-	at      time.Time // of the last look
-	stamp   string    // then
+	looking   sync.Mutex // one look at a time; it guards what follows
+	looked    map[string]lookedAt
+	used      map[string]int64       // when a session was active last, by the project
+	newest    string                 // the project of the newest session
+	asked     time.Time              // the router, for used and newest
+	brewAt    string                 // homebrew.Changed at the last read
+	mine      *contract.HomebrewList // written under mu too: a start reads it
+	at        time.Time              // of the last look
+	stamp     string                 // then
+	watched   dockerSeen
+	noCompose bool // the last look found a Docker without Compose
 
 	mu       sync.Mutex
 	began    bool // the file is there
@@ -85,23 +87,32 @@ type ready struct {
 	short    int64           // and the room that they lack
 	hasBrew,
 	hasApple bool // Homebrew, and Apple's command line tools, are here
-	rests    map[string]time.Time     // what waits a while before it is begun again: a project, a manager, or "homebrew"
-	now      map[string]*restore.Work // what runs, by the lane
-	brewSaid string                   // how the last tool of Homebrew failed
-	work     context.Context          // of all jobs; nil: none may run
-	stop     context.CancelFunc
+	making    string                   // the key of the project whose install runs; "" is none
+	awaited   map[[2]string]int        // the space and the folder of each command that waits for an install (installed)
+	startable []databaseStart          // the databases that can start now, in the order of the projects
+	starting  map[string]int           // those that a job works on, by wishKey or the formula, and their ports
+	rests     map[string]time.Time     // what waits a while before it is begun again: a project, a manager, "homebrew" or "databases"
+	now       map[string]*restore.Work // what runs, by the lane
+	brewSaid  string                   // how the last tool of Homebrew failed
+	work      context.Context          // of all jobs; nil: none may run
+	stop      context.CancelFunc
 }
 
 // readyMemory is state/ready.json.
 type readyMemory struct {
 	Projects map[string]projectMemory `json:"projects"`
 	Homebrew homebrew.Memory          `json:"homebrew"`
+	readyDatabases
 }
 
 type projectMemory struct {
 	Yes   string              `json:"yes,omitempty"` // the token of what the owner looked at and allowed
 	Not   string              `json:"not,omitempty"` // the token of what he does not want here
 	Units map[string]unitDone `json:"units,omitempty"`
+	// Of its databases (readydatabases.go): the owner wants none of them here, and those without a note that answered here once,
+	// by kind and port.
+	NoDatabases bool     `json:"noDatabases,omitempty"`
+	Answered    []string `json:"answered,omitempty"`
 }
 
 // unitDone is what this computer did for a unit.
@@ -139,7 +150,7 @@ func newReady(d *Daemon, clock contract.Clock) *ready {
 	root := d.opts.Paths.Root
 	r := &ready{d: d, clock: clock, file: filepath.Join(d.opts.Paths.StateDir, "ready.json"), data: root, links: filepath.Join(root, "tools"),
 		boxes: filepath.Join(root, "ready"), home: d.opts.Home, woken: make(chan struct{}, 1), projectLane: make(chan struct{}, 1), looked: map[string]lookedAt{},
-		used: map[string]int64{}, stood: map[string]stood{}, cameWith: map[string]folderCame{}, rests: map[string]time.Time{}, now: map[string]*restore.Work{}}
+		used: map[string]int64{}, stood: map[string]stood{}, cameWith: map[string]folderCame{}, awaited: map[[2]string]int{}, rests: map[string]time.Time{}, now: map[string]*restore.Work{}, starting: map[string]int{}}
 	r.toolsLane = r.projectLane
 	if contract.ComputerInstallsMax > 1 && runtime.NumCPU() >= contract.ComputerInstallsCpus && memory() >= contract.ComputerInstallsMemory {
 		r.toolsLane = make(chan struct{}, 1)
@@ -171,8 +182,9 @@ func (r *ready) begin() {
 	if !r.d.getsReady() || contract.HostOS() == contract.OSWindows {
 		return
 	}
+	own := r.had()
 	r.mu.Lock()
-	r.began = true
+	r.began, r.mem.Own, r.mem.Began = true, own, r.clock.Now()
 	r.mu.Unlock()
 	r.save()
 	r.wake()
@@ -213,7 +225,7 @@ func (r *ready) run(ctx context.Context) {
 			r.end()
 			woken = true // once it is on again
 		} else {
-			if woken || r.news() {
+			if woken || r.news(ctx) {
 				r.look(ctx)
 				woken = false
 			}
@@ -231,7 +243,7 @@ func (r *ready) run(ctx context.Context) {
 
 // news reports whether a look may find something: while files or lists are on their way, when what it reads changed, and now
 // and then. An install that ends wakes the loop.
-func (r *ready) news() bool {
+func (r *ready) news(ctx context.Context) bool {
 	r.looking.Lock()
 	defer r.looking.Unlock()
 	r.mu.Lock()
@@ -239,7 +251,7 @@ func (r *ready) news() bool {
 	r.mu.Unlock()
 	since := r.clock.Now().Sub(r.at)
 	return open || since < 0 || since >= contract.DeviceStatusIdleIntervalMs*time.Millisecond ||
-		since >= contract.ComputerInstallQuietMs*time.Millisecond && r.reads() != r.stamp
+		since >= contract.ComputerInstallQuietMs*time.Millisecond && r.reads(ctx) != r.stamp
 }
 
 // glance has the loop look again when somebody asks and its last look is not of now: he may have done himself what a line says.
@@ -255,10 +267,13 @@ func (r *ready) glance() {
 
 // reads is another text when something changed that a look reads: a file of a space, a list of another computer, Homebrew or
 // Apple's tools, and the room when something waits for it.
-func (r *ready) reads() string {
+func (r *ready) reads(ctx context.Context) string {
 	var b strings.Builder
 	r.mu.Lock()
-	room := r.short > 0 || slices.ContainsFunc(r.seen, func(p *readyProject) bool { return p.trouble != nil && p.trouble.Kind == restore.NoRoom })
+	noRoom := func(t restore.Trouble) bool { return t.Kind == restore.NoRoom }
+	room := r.short > 0 || slices.ContainsFunc(r.seen, func(p *readyProject) bool {
+		return p.trouble != nil && noRoom(*p.trouble) || slices.ContainsFunc(p.lines, noRoom)
+	})
 	r.mu.Unlock()
 	if room {
 		free, _, _ := r.machine(true).Free(r.data)
@@ -267,6 +282,7 @@ func (r *ready) reads() string {
 	for _, s := range r.d.spaces() {
 		fmt.Fprintln(&b, s.SpaceID, r.d.Node.Syncer.AppliedSeq(s.SpaceID))
 	}
+	r.readsDatabases(ctx, &b)
 	prefix, _ := homebrew.Find()
 	fmt.Fprintln(&b, prefix)
 	lists, _ := filepath.Glob(filepath.Join(r.d.tools.lists, "*.json"))
@@ -302,12 +318,13 @@ func (r *ready) turn(ctx context.Context) (done func(), ok bool) {
 }
 
 type readyJob struct {
-	lane chan struct{}
-	run  func(context.Context)
+	lane  chan struct{}
+	run   func(context.Context)
+	begin func() // nil, or what the next look has to see, also when it comes before run. Its caller has r.mu
 }
 
-// start begins what comes next in each lane that is free (§11.5): git, the project used last, its tools of Homebrew, the
-// other projects, the other tools.
+// start begins what comes next in each lane that is free (§11.5): git, the project used last, its tools of Homebrew, its
+// databases, the other projects, their databases, the other tools.
 func (r *ready) start(ctx context.Context) {
 	if !r.online() || ctx.Err() != nil {
 		return
@@ -318,7 +335,7 @@ func (r *ready) start(ctx context.Context) {
 	var git, first, rest, projects []readyJob
 	if r.hasBrew && r.hasApple && !now.Before(r.rests["homebrew"]) {
 		for _, i := range r.brew.Install {
-			j := readyJob{r.toolsLane, func(ctx context.Context) { r.install(ctx, i) }}
+			j := readyJob{lane: r.toolsLane, run: func(ctx context.Context) { r.install(ctx, i) }}
 			switch {
 			case i.Name == "git" && i.First:
 				git = append(git, j)
@@ -331,15 +348,15 @@ func (r *ready) start(ctx context.Context) {
 	}
 	last := 0
 	for i, p := range r.seen {
-		waits := func(name string) bool { return now.Before(r.rests[name]) }
-		if p.work && !waits(p.key) && !slices.ContainsFunc(p.managers, waits) {
+		if r.isNext(p, now) {
 			if i == 0 {
 				last = 1
 			}
-			projects = append(projects, readyJob{r.projectLane, func(ctx context.Context) { r.make(ctx, p, i > 0) }})
+			projects = append(projects, readyJob{lane: r.projectLane, run: func(ctx context.Context) { r.make(ctx, p, i > 0) }})
 		}
 	}
-	for _, j := range slices.Concat(git, projects[:last], first, projects[last:], rest) {
+	his, others := r.databaseJobs()
+	for _, j := range slices.Concat(git, projects[:last], first, his, projects[last:], others, rest) {
 		select {
 		case j.lane <- struct{}{}:
 		default:
@@ -348,6 +365,9 @@ func (r *ready) start(ctx context.Context) {
 		if r.work == nil || r.work.Err() != nil {
 			r.work, r.stop = context.WithCancel(ctx)
 		}
+		if j.begin != nil {
+			j.begin()
+		}
 		work := r.work
 		r.jobs.Go(func() {
 			j.run(work)
@@ -355,6 +375,64 @@ func (r *ready) start(ctx context.Context) {
 			r.wake()
 		})
 	}
+}
+
+// isNext reports whether an install of a project begins as soon as its lane is free. r.mu is held.
+func (r *ready) isNext(p *readyProject, now time.Time) bool {
+	waits := func(name string) bool { return now.Before(r.rests[name]) }
+	return p.work && !waits(p.key) && !slices.ContainsFunc(p.managers, waits)
+}
+
+// installed returns when no install of a folder's project runs here or is next, for a command that another computer started in
+// that folder (jobs.md §13.4). Meanwhile the project counts as the one used last, whose install comes first.
+func (r *ready) installed(ctx context.Context, spaceID, folder string) error {
+	if !r.on() {
+		return nil
+	}
+	await := func(by int) {
+		r.mu.Lock()
+		defer r.mu.Unlock()
+		at := [2]string{spaceID, folder}
+		if r.awaited[at] += by; r.awaited[at] == 0 {
+			delete(r.awaited, at)
+		}
+	}
+	await(1)
+	defer await(-1)
+	r.look(ctx) // what the loop knows can be from before the files of the start came
+	r.wake()
+	tick := r.clock.NewTicker(contract.RunLookMs * time.Millisecond)
+	defer tick.Stop()
+	for r.installsFor(spaceID, folder) {
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-tick.C():
+		}
+	}
+	return ctx.Err()
+}
+
+// installsFor reports whether an install of a folder's project runs or is next. Without the network none begins.
+func (r *ready) installsFor(spaceID, folder string) bool {
+	teller, ok := r.d.Node.Syncer.(contract.RestoreTeller)
+	if !ok || !r.on() {
+		return false
+	}
+	online := r.online()
+	all, whole := teller.RestoreProjects()
+	p := projectOf(all, spaceID, folder)
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if !whole || r.seen == nil {
+		return online // nobody knows yet
+	}
+	if p == nil {
+		return false
+	}
+	key := projectKey(p.SpaceID, p.Path)
+	i := slices.IndexFunc(r.seen, func(p *readyProject) bool { return p.key == key })
+	return r.making == key || online && i >= 0 && r.isNext(r.seen[i], r.clock.Now())
 }
 
 // doing says what runs in a lane, for `lunafold back`; "" is nothing.
@@ -437,9 +515,15 @@ func (r *ready) look(ctx context.Context) {
 		return
 	}
 	now := r.clock.Now()
-	r.at, r.stamp = now, r.reads()
+	r.at, r.stamp = now, r.reads(ctx)
 	r.sessions(ctx, now, all)
 	apple := r.appleTools(ctx)
+	state, _, _ := r.d.back.now()
+	listed := state == backDone // asked before the lists are read: one that lands in between is in them or this is false
+	if agent, ok := r.d.Node.Agent.(backTeller); ok && !listed {
+		b := agent.Restore()
+		listed = b.Listed && b.Setup.Here >= b.Setup.All
+	}
 	proofs := map[string][]contract.InstalledLock{}
 	var brews []contract.HomebrewList
 	lists := r.d.tools.manifests()
@@ -464,19 +548,18 @@ func (r *ready) look(ctx context.Context) {
 			return cmp.Compare(b.At, a.At)
 		})
 	}
-	state, _, _ := r.d.back.now()
-	listed := state == backDone
-	if agent, ok := r.d.Node.Agent.(backTeller); ok && !listed {
-		b := agent.Restore()
-		listed = b.Listed && b.Setup.Here >= b.Setup.All
-	}
 	r.mu.Lock()
 	r.hasApple, r.proofs, r.listed = apple, proofs, listed
 	r.mu.Unlock()
 
 	seen := []*readyProject{}
 	use, late := r.inUse(ctx, now, all)
+	door := r.door(state != backDone, now)
+	inDocker := r.wishes(now, use, all, lists, door)
 	for _, p := range use {
+		if len(p.units)+len(p.also)+len(p.services)+len(p.wishes) == 0 {
+			continue
+		}
 		if r.judge(ctx, p); ctx.Err() != nil {
 			return
 		}
@@ -488,15 +571,25 @@ func (r *ready) look(ctx context.Context) {
 	}
 	if len(seen) > 0 {
 		first = append(first, brewOf(seen[0].also)...)
+		for _, s := range seen[0].services {
+			first = append(first, brewOf([]string{s.Kind.Title()})...)
+		}
 	}
 	r.lookBrew(ctx, brews, first, now)
+	startable, more := r.lookDatabases(ctx, seen, brews, door, inDocker)
+	if ctx.Err() != nil {
+		return
+	}
 	r.mu.Lock()
-	r.seen, r.open, r.coming = seen, late, late || r.hasBrew && r.hasApple && len(r.brew.Install) > 0
+	r.mem.Whole = r.mem.Whole || listed && !late
+	// Until all lists are here, a database of one can still come: back.json is not "done" before its wish is written.
+	late = late || door && !listed || more
+	r.seen, r.startable = seen, startable
+	r.open, r.coming = late, late || r.hasBrew && r.hasApple && len(r.brew.Install) > 0 || len(r.starting) > 0
 	for _, p := range seen {
 		// Homebrew brings what this one needs beside its packages, or a line of its own says that it is not here.
-		if t := p.trouble; t != nil && t.Kind == restore.Also &&
-			slices.ContainsFunc(r.brew.Install, func(i homebrew.Item) bool { return slices.Contains(brewOf(p.also), i.Name) }) {
-			p.trouble, p.waits = nil, r.hasBrew && r.hasApple
+		if t := p.trouble; t != nil && t.Kind == restore.Also && r.brings(p.also) {
+			p.trouble, p.waits = nil, p.waits || r.hasBrew && r.hasApple
 		}
 		r.open, r.coming = r.open || p.waits, r.coming || p.work || p.waits
 	}
@@ -535,6 +628,14 @@ func projectKey(spaceID, at string) string { return spaceID + " " + at }
 
 // inUse are the projects to make ready whose files are here, the one used last first. late: files of others are on their way.
 func (r *ready) inUse(ctx context.Context, now time.Time, all []contract.ProjectRestore) (out []*readyProject, late bool) {
+	awaited := map[string]bool{} // by projectKey
+	r.mu.Lock()
+	for at := range r.awaited {
+		if p := projectOf(all, at[0], at[1]); p != nil {
+			awaited[projectKey(p.SpaceID, p.Path)] = true
+		}
+	}
+	r.mu.Unlock()
 	roots, seq := map[string]string{}, map[string]int64{}
 	for _, s := range r.d.spaces() {
 		roots[s.SpaceID], seq[s.SpaceID] = s.Path, r.d.Node.Syncer.AppliedSeq(s.SpaceID)
@@ -546,10 +647,13 @@ func (r *ready) inUse(ctx context.Context, now time.Time, all []contract.Project
 		if key == r.newest {
 			used = max(used, now.UnixMilli()+1)
 		}
-		if space == "" || max(p.Used, r.used[key]) < since {
+		if awaited[key] {
+			used = now.UnixMilli() + 2
+		}
+		if space == "" || max(p.Used, r.used[key]) < since && !awaited[key] {
 			continue
 		}
-		if p.Here < p.Files || p.Left > 0 {
+		if (p.Here < p.Files || p.Left > 0) && !awaited[key] { // the files that a command needs are here
 			late = true
 			continue
 		}
@@ -558,42 +662,35 @@ func (r *ready) inUse(ctx context.Context, now time.Time, all []contract.Project
 			continue
 		}
 		at, ok := r.looked[dir]
-		if !ok || at.files != p.Files || at.used != p.Used {
+		if !ok || at.files != p.Files || at.used != p.Used || at.valuesChanged(dir) {
 			root, err := os.OpenRoot(dir)
 			if err != nil {
 				continue
 			}
-			n, err := needs.Look(ctx, root, nil)
+			at, err = lookWithValues(ctx, root)
 			root.Close()
 			if err != nil {
 				continue
 			}
-			at = lookedAt{files: p.Files, used: p.Used, units: n.Units, also: n.Also}
-			for _, s := range n.Services {
-				if name := s.Kind.Title(); !slices.Contains(at.also, name) {
-					at.also = append(at.also, name)
-				}
-			}
+			at.files, at.used = p.Files, p.Used
 			r.looked[dir] = at
 		}
-		also := slices.DeleteFunc(slices.Clone(at.also), r.has)
-		if len(at.units)+len(also) > 0 {
-			out = append(out, &readyProject{key: key, space: p.SpaceID, path: p.Path, dir: dir, used: used, version: seq[p.SpaceID], units: at.units, also: also})
-		}
+		out = append(out, &readyProject{key: key, space: p.SpaceID, path: p.Path, root: space, dir: dir, used: used, version: seq[p.SpaceID], units: at.units,
+			also: slices.DeleteFunc(slices.Clone(at.also), r.has), services: at.services, composed: at.composed})
 	}
 	slices.SortStableFunc(out, func(a, b *readyProject) int { return cmp.Or(cmp.Compare(b.used, a.used), cmp.Compare(a.dir, b.dir)) })
 	return out, late
 }
 
 // beyond is what a project can need beside its tools and packages: a program that shows that it is here, and what Homebrew calls
-// it. Who has Docker starts databases as before.
+// it. No program shows that a database is here: lookDatabases asks the database itself.
 var beyond = map[string]struct{ programs, brew []string }{
 	"Rust":     {[]string{"cargo"}, []string{"rust", "rustup"}},
 	"Ruby":     {[]string{"ruby"}, []string{"ruby"}},
 	"PHP":      {[]string{"php"}, []string{"php", "composer"}},
 	"Java":     {[]string{"java"}, []string{"openjdk", "maven", "gradle"}},
-	"Postgres": {[]string{"docker", "postgres", "psql"}, []string{"postgresql"}},
-	"Redis":    {[]string{"docker", "redis-server"}, []string{"redis"}},
+	"Postgres": {nil, []string{"postgresql"}},
+	"Redis":    {nil, []string{"redis"}},
 }
 
 // brewOf are Homebrew's tools for these.
@@ -602,6 +699,14 @@ func brewOf(also []string) (names []string) {
 		names = append(names, beyond[one].brew...)
 	}
 	return names
+}
+
+// brings reports whether Homebrew still brings one of these. The caller has r.mu.
+func (r *ready) brings(also []string) bool {
+	return slices.ContainsFunc(r.brew.Install, func(i homebrew.Item) bool {
+		base, _, _ := strings.Cut(i.Name, "@")
+		return !i.Cask && (slices.Contains(brewOf(also), i.Name) || slices.Contains(brewOf(also), base))
+	})
 }
 
 // has reports whether one of beyond is here. Those in a Mac's /usr/bin are old, or only open a window.
@@ -649,14 +754,18 @@ func (r *ready) lookBrew(ctx context.Context, others []contract.HomebrewList, fi
 		return
 	}
 	prefix, has := homebrew.Find()
+	mine := r.mine
 	if at := homebrew.Changed(prefix, r.home); !has {
-		r.brewAt, r.mine = "", nil
+		r.brewAt, mine = "", nil
 	} else if at != r.brewAt {
-		if r.mine = homebrew.Read(ctx, prefix, false); r.mine == nil {
+		if mine = homebrew.Read(ctx, prefix, false); mine == nil {
 			return // the end of ctx
 		}
 		r.brewAt = at
 	}
+	r.mu.Lock()
+	r.mine = mine
+	r.mu.Unlock()
 	todo := homebrew.Plan(others, r.mine, first)
 	todo.Install = slices.DeleteFunc(todo.Install, func(i homebrew.Item) bool {
 		his := !i.Cask && r.elsewhere(i.Name)
@@ -697,7 +806,9 @@ func (r *ready) elsewhere(formula string) bool {
 // install brings one tool of Homebrew.
 func (r *ready) install(ctx context.Context, i homebrew.Item) {
 	r.doing("tools", "Homebrew installs "+i.Name)
+	r.installs(i)
 	err := homebrew.Install(ctx, r.machine(true), i.Name, i.Cask)
+	r.brought(i, err == nil)
 	r.doing("tools", "")
 	if ctx.Err() != nil || err != nil && !r.online() {
 		return // the next start, or the network, goes on
@@ -775,6 +886,13 @@ func (r *ready) save() (changed bool) {
 
 // make makes a project ready, as far as it may now.
 func (r *ready) make(ctx context.Context, p *readyProject, gently bool) {
+	runs := func(key string) {
+		r.mu.Lock()
+		defer r.mu.Unlock()
+		r.making = key
+	}
+	runs(p.key)
+	defer runs("")
 	root, err := os.OpenRoot(p.dir)
 	if err != nil {
 		return
@@ -931,6 +1049,7 @@ func (r *ready) fill(f *restore.Facts) {
 		if p.trouble != nil {
 			troubles = append(troubles, *p.trouble)
 		}
+		troubles = append(troubles, p.lines...)
 	}
 	b := restore.Homebrew{Said: r.brew.Said, RoomNeed: r.short}
 	for _, i := range r.brew.Failed {
@@ -952,6 +1071,7 @@ func (r *ready) fill(f *restore.Facts) {
 		f.Tools.Here += r.brew.Here
 		f.Tools.All += r.brew.Here + len(r.brew.Install)
 	}
+	r.fillDatabases(f, &b)
 	f.Notes = restore.Notes(troubles, b)
 	if len(r.seen) > 0 {
 		f.Terminal = r.seen[0].terminal
@@ -994,6 +1114,24 @@ func (r *ready) spawn(o contract.SpawnOptions) (contract.SpawnOptions, error) {
 		o.ExtraEnv = append(slices.Clone(o.ExtraEnv), path)
 	}
 	return o, nil
+}
+
+// programs are the folders in which a command that another computer starts in dir finds the programs of its project first: the
+// project's own .venv, as on a server, and the tools that Lunafold made ready for it (§11.4).
+func (r *ready) programs(dir string) (dirs []string) {
+	on, venv := r.on(), ""
+	for dir = filepath.Clean(dir); dir != filepath.Dir(dir) && len(dirs) == 0; dir = filepath.Dir(dir) {
+		if venv == "" {
+			venv = r.venv(dir)
+		}
+		if on {
+			dirs, _ = projectenv.Linked(r.links, dir)
+		}
+	}
+	if venv != "" {
+		dirs = append([]string{venv}, dirs...)
+	}
+	return dirs
 }
 
 // venv is the folder with the programs of the project's own .venv, "" when it has none that was made on this computer: no part

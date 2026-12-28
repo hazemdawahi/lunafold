@@ -10,12 +10,15 @@ import (
 	"time"
 
 	"github.com/hazemdawahi/lunafold/app/internal/proc"
+	"github.com/hazemdawahi/lunafold/app/internal/runtime/databases"
 )
 
 // inATerminal makes this test program a terminal, or the daemon that was started in it: its value is a folder of the test.
 const inATerminal = "LUNAFOLD_TEST_IN_A_TERMINAL"
 
 func TestMain(m *testing.M) {
+	databases.Apart("") // no test meets the Docker or the databases of the computer that it runs on
+	holdSending()
 	if os.Getenv(asClaude) != "" {
 		fmt.Println("fake claude", strings.Join(os.Args[1:], " "))
 		os.Exit(4)

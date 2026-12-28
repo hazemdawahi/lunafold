@@ -1,5 +1,5 @@
 // `npx lunafold add <[user@]host>` (machine.md §6.7): the run of run.ts on setup's own screen.
-import { pathsFor } from "../context.ts";
+import { pathsFor, sessionsOn } from "../context.ts";
 import { aborted, SetupError } from "../errors.ts";
 import type { Io } from "../io/types.ts";
 import { cleanPath, pathOf, withPath } from "../lib/clean-path.ts";
@@ -12,7 +12,7 @@ import { run } from "./run.ts";
 
 /** `argv`: what stands after `add`. Answers the exit status. */
 export async function runAdd(argv: readonly string[], deps: MainDeps): Promise<number> {
-  const options = parseAdd(argv);
+  const options = parseAdd(argv, sessionsOn({ io: { sys: process } }));
   if ("text" in options) {
     if (options.status === 0) process.stdout.write(forHere(options.text));
     else deps.write(forHere(options.text));

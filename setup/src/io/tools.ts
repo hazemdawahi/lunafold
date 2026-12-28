@@ -30,6 +30,7 @@ import type {
 } from "./types.ts";
 
 export const tail = (r: ExecResult) => `${r.stderr}\n${r.stdout}`.trim().split("\n").slice(-8).join("\n");
+const linesOf = (text: string): string[] => text.split("\n").map((line) => line.trim()).filter((line) => line !== "");
 /** The last thing that a program said, for a "Why:". */
 const saidBy = (command: string, r: ExecResult): string => lastUsefulLine(`${r.stdout}\n${r.stderr}`) ?? `\`${command}\` ended with status ${r.code}.`;
 /** Over SSH a Mac keeps its Keychain locked, and nobody logged in there means no place for a background program. */
@@ -58,10 +59,12 @@ export function lunafoldCli(exec: Exec): LunafoldCli {
     async hooksInstall(bin) {
       const r = await exec.run(bin, ["hooks", "install"]);
       if (r.code !== 0) throw new SetupError("hooks_failed", `lunafold hooks install failed (exit ${r.code}).\n${tail(r)}`);
+      return linesOf(r.stderr);
     },
     async hooksUninstall(bin) {
       const r = await exec.run(bin, ["hooks", "uninstall"]);
       if (r.code !== 0) throw new SetupError("hooks_failed", `lunafold hooks uninstall failed (exit ${r.code}).\n${tail(r)}`);
+      return linesOf(r.stderr);
     },
     async machineStatus(bin) {
       // Bounded like setup's own requests: setup waits for the machine in a loop that must end (D-339).

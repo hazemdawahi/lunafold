@@ -42,6 +42,57 @@ func (l *lockedBuffer) String() string {
 	return l.b.String()
 }
 
+// values.md §6.7: before a conversation goes up, the values of projects that nobody listed yet are in the list that stays
+// out of chats: of all the repositories around with no folder given, and of a folder that is no repository when it is named.
+func TestNewProjectsStayOutOfChats(t *testing.T) {
+	e := newEnv(t)
+	cfg, _, err := config.Load(e.paths.ConfigFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var secrets []string
+	e.opts.Components.Tokenizer = func(p contract.PathProfile, list ...string) (contract.Tokenizer, error) {
+		secrets = slices.Clone(list)
+		return fakes.NewTokenizer(p), nil
+	}
+	d := &Daemon{opts: e.opts, cfg: cfg, log: slog.New(slog.DiscardHandler)}
+	if err := d.build(); err != nil {
+		t.Fatal(err)
+	}
+	write := func(folder, value string, repository bool) string {
+		t.Helper()
+		dir := filepath.Join(cfg.Spaces[0].Path, folder)
+		if repository {
+			if err := os.MkdirAll(filepath.Join(dir, ".git"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, ".env"), []byte("KEY="+value+"\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return dir
+	}
+	write("cloned", "value-of-the-clone", true)
+	plain := write("plain/folder", "value-of-a-plain-folder", false)
+	d.keepOut(context.Background(), "")
+	if !slices.Contains(secrets, "value-of-the-clone") {
+		t.Errorf("the new project's value is not kept out: %q", secrets)
+	}
+	d.keepOut(context.Background(), plain)
+	if !slices.Contains(secrets, "value-of-a-plain-folder") || !slices.Contains(secrets, "value-of-the-clone") {
+		t.Errorf("the named folder's value is not kept out: %q", secrets)
+	}
+	n := len(secrets)
+	d.keepOut(context.Background(), filepath.Dir(cfg.Spaces[0].Path))
+	d.keepOut(context.Background(), filepath.Join(cfg.Spaces[0].Path, "gone"))
+	if len(secrets) != n {
+		t.Errorf("a folder outside, or one that is not there, changed the list: %q", secrets)
+	}
+}
+
 // values.md §4.5, §3.3: the daemon sends at a welcome and after values.changed, for a server whose key nobody read from it
 // once the owner's passkey signed that key. The values are in the list that stays out of chats before any of it goes out,
 // at the next start before the router answers, and in no log.

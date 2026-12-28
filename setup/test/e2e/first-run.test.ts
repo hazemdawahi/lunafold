@@ -53,9 +53,9 @@ describe("the usual run", () => {
       "hub.bootstrap",
       "lunafold.keychainSetDeviceToken",
       "lunafold.hooksInstall",
-      "> == 2 of 2 Your phone",
+      "> == 2 of 2 Your dashboard",
       "hub.createSetupCode",
-      "> ok Your phone is connected: iPhone, just now.",
+      "> ok Connected: MacBook Pro, just now.",
       "launchd.bootstrap",
       "wrangler.logout",
       "look.hub",
@@ -70,7 +70,7 @@ describe("the usual run", () => {
     expect([w.fly.calls, w.sshScripts, w.agentLogins]).toEqual([[], [], []]);
   });
 
-  it("keeps the link for the phone and the keys on the screen and in the Keychain: in no file, and not in what --verbose shows", async () => {
+  it("keeps the link of the dashboard and the keys on the screen and in the Keychain: in no file, and not in what --verbose shows", async () => {
     const w = sam();
     await w.init(["--verbose"]);
     const kept = `${w.fs.allText("/pkg")}\n${JSON.stringify(w.screen.programs)}`;
@@ -78,7 +78,7 @@ describe("the usual run", () => {
     expect(kept).not.toMatch(/lfs_|lfa_|lfd_|lfb_|cf-oauth/);
   });
 
-  it("shows the code while Claude's part still installs, and waits for it at the end", async () => {
+  it("opens the dashboard while Claude's part still installs, and waits for it at the end", async () => {
     const w = await sam().haveTool();
     let installed = () => undefined as void;
     const done = new Promise<void>((resolve) => (installed = resolve));
@@ -127,21 +127,21 @@ describe("what a person can meet on the way", () => {
     ["in the home folder", "home-folder", { cwd: "~", seen: home([found("~/dev", "most_used", 12, "~/dev/app"), NEW]) }],
     ["in a project in ~/Downloads", "one-project", { cwd: "~/Downloads/app", seen: look([CLAUDE], [found("~/Downloads/app", "repository", 1), NEW]) }],
     ["no project was found", "new-folder", { cwd: "~", seen: home([NEW]) }],
-    ["no phone: Enter", "this-computer", {}, (w) => {
+    ["with the phone: Enter", "with-the-phone", {}, (w) => {
       let hub: Parameters<typeof w.router.onSetupCode>[0];
       w.router.onSetupCode = (d) => void (hub = d);
       w.screen.onWait = (words) => {
-        if (!words.startsWith("Waiting for your phone")) return;
-        w.screen.press("enter");
-        w.router.register(hub, "MacBook Pro", "Safari");
+        if (words.startsWith("Waiting for you in the browser")) w.screen.press("enter");
+        if (words.startsWith("Waiting for you to confirm")) w.router.register(hub, "iPhone", "Safari");
       };
     }],
     ["the code is renewed", "code-renewed", {}, (w) => {
       let codes = 0;
       w.router.onSetupCode = (d) => void (++codes === 2 && w.router.register(d, "iPhone", "Safari"));
     }],
-    ["the window is too small for a code", "small-window", {}, (w) => void (w.screen.codeFits = false)],
+    ["the window is too small for a code", "small-window", {}, (w) => void (w.browserHere = w.screen.codeFits = false)],
     ["a browser that is not here", "no-browser", {}, (w) => void (w.browserHere = false)],
+    ["a browser that does not open", "browser-does-not-open", {}, (w) => void (w.browserWorks = false)],
   ])("%s", (_, name, person, change) =>
     saved(name, async (t) => {
       sam(t, person);
@@ -179,8 +179,8 @@ describe("nothing leaves before its time", () => {
     expect(w.status).toBe(1);
     expect(checked).toBeGreaterThan(100);
     untouched(w);
-    expect(w.screen.codes).toHaveLength(DEFAULTS.setupCodesMax);
-    // The next run has a phone, and starts it.
+    expect(w.deployment()?.setupCodes).toHaveLength(DEFAULTS.setupCodesMax);
+    // In the next run somebody confirms, and it starts.
     w.router.onSetupCode = (d) => {
       untouched(w);
       w.router.register(d, "iPhone", "Safari");
@@ -265,7 +265,7 @@ describe("another folder: f", () => {
 
   it.each([
     ["Cloudflare's page is open", /^Waiting for Allow in your browser$/, 1],
-    ["the phone is waited for", /^Waiting for your phone/, 2],
+    ["the dashboard is waited for", /^Waiting for you in the browser/, 2],
   ])("while %s: that folder is linked, and the hub has its name", async (_, words, uploads) => {
     const w = sam();
     change(w, words);
@@ -278,12 +278,12 @@ describe("another folder: f", () => {
     expect(w.cf.deployCalls).toHaveLength(uploads);
     // Its settings are written before the program reads them.
     expect(w.launchdBootstraps).toBe(1);
-    expect(w.out.at(-1)).toBe("Next: run `cd ~/other`, type `claude` and ask something. Your phone shows the reply.");
+    expect(w.out.at(-1)).toBe("Next: run `cd ~/other`, type `claude` and ask something. Your dashboard shows the reply.");
   });
 
   it("the answer is waited for: neither the account nor the program hears of the folder before", async () => {
     const w = sam();
-    change(w, /^Waiting for your phone/);
+    change(w, /^Waiting for you in the browser/);
     const text = w.prompt.text.bind(w.prompt);
     w.prompt.text = async (q, opts) => {
       for (let i = 0; i < 50; i++) await new Promise((r) => setImmediate(r));
@@ -316,7 +316,7 @@ describe("another folder: f", () => {
     const w = sam();
     w.cwd = HOME;
     w.firstLook = look([CLAUDE], [NEW], { refused: { path: HOME, why: "home" } });
-    change(w, /^Waiting for your phone/);
+    change(w, /^Waiting for you in the browser/);
     const text = w.prompt.text.bind(w.prompt);
     w.prompt.text = async (q, opts) => {
       expect(await w.fs.stat(at("~/my-workspace"))).toMatchObject({ isDirectory: true });
@@ -362,7 +362,7 @@ describe("work behind the screen that fails", () => {
 
   it.each([
     ["early", 0],
-    ["late, after the phone", 1],
+    ["late, after the dashboard", 1],
   ])("Claude's part, twice and %s: the end says it, and one command", async (_, when) => {
     const w = await sam().haveTool();
     const io = w.io();
@@ -385,8 +385,8 @@ describe("work behind the screen that fails", () => {
     };
     expect(await runInit(ctx)).toBe(0);
     expect(tries).toBe(2);
-    expect(last(w)[0]).toBe("(almost full) Claude Code's part for sessions from your phone is missing.");
-    expect(last(w).at(-1)).toBe("Next: run `npx lunafold init --adapter`. It says what is in the way. Sessions that you start here show on your phone already.");
+    expect(last(w)[0]).toBe("(almost full) Claude Code's part for sessions from your dashboard is missing.");
+    expect(last(w).at(-1)).toBe("Next: run `npx lunafold init --adapter`. It says what is in the way. Sessions that you start here show on your dashboard already.");
     await ctx.exit?.run();
   });
 
@@ -410,7 +410,7 @@ describe("work behind the screen that fails", () => {
 });
 
 describe("a run that goes on", () => {
-  it("after nobody scanned: Allow once more, a new code, and nothing is made a second time", async () => {
+  it("after nobody confirmed: Allow once more, a new link, and nothing is made a second time", async () => {
     const w = sam();
     const register = w.router.onSetupCode;
     nobody(w);
@@ -421,9 +421,9 @@ describe("a run that goes on", () => {
     expect(w.status).toBe(0);
     expect(w.prompt.asked).toEqual([]);
     expect([w.cf.workers.size, w.cf.buckets.size, w.cf.logins]).toEqual([1, 1, 2]);
-    expect(w.out.slice(from).filter((l) => l.startsWith("== "))).toEqual(["== 1 of 2 Cloudflare", "== 2 of 2 Your phone"]);
+    expect(w.out.slice(from).filter((l) => l.startsWith("== "))).toEqual(["== 1 of 2 Cloudflare", "== 2 of 2 Your dashboard"]);
     expect(w.keychain.get("device-token")).toBe(w.liveToken("laptop"));
-    expect(w.out.at(-1)).toBe("Next: type `claude` here and ask something. Your phone shows the reply.");
+    expect(w.out.at(-1)).toBe("Next: type `claude` here and ask something. Your dashboard shows the reply.");
   });
 
   it("when the phone was connected after the run was cut: no page of Cloudflare, no step", async () => {
@@ -447,7 +447,8 @@ describe("a run that goes on", () => {
       "Not you? Run `npx lunafold --recover`",
       "(full) setup is done.",
       "Added here: a program in the background, hooks for Claude Code and one line in ~/.zprofile. `npx lunafold uninstall` removes them.",
-      "Next: type `claude` here and ask something. Your phone shows the reply.",
+      "Your other computers can run commands here.",
+      "Next: type `claude` here and ask something. Your dashboard shows the reply.",
     ]);
   });
 });
@@ -476,7 +477,7 @@ describe("a run that must not do anything", () => {
     expect(w.calls.filter((c) => !c.startsWith("> "))).toEqual([]);
     expect(w.fs.writes).toEqual([]);
     expect(w.output()).toBe(
-      "  Setup needs a terminal: it opens your browser and shows a code\n  to scan.\n\n  npx lunafold init        set up this computer\n  npx lunafold join        add this computer to a workspace\n  npx lunafold add         add a server\n  npx lunafold --help      all commands\n\n  Nothing was created or changed.",
+      "  Setup needs a terminal: it opens your browser and waits for you\n  there.\n\n  npx lunafold init        set up this computer\n  npx lunafold join        add this computer to a workspace\n  npx lunafold add         add a server\n  npx lunafold --help      all commands\n\n  Nothing was created or changed.",
     );
     await w.init(["--verbose"]);
     expect(w.status).toBe(2);

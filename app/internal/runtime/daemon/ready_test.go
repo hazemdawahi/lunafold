@@ -350,7 +350,7 @@ func TestAProjectWhoseFilesComeLater(t *testing.T) {
 	w.until(c, in(contract.RestoreComing))
 	d.ready.look(context.Background())
 	w.change(func() { w.projects[0].Here, w.projects[0].Left = 2, 0 })
-	if b := w.until(c, func(b control.Back) bool { return b.Facts != nil && b.Facts.Projects.Here == 1 }); !b.Facts.Coming {
+	if b := w.until(c, func(b control.Back) bool { return b.Facts != nil && b.Facts.Projects.Here == 1 }); !b.Facts.Coming && b.Facts.Ready.Here == 0 {
 		t.Errorf("nothing comes any more: %+v", b.Facts)
 	}
 	d.ready.wake()
@@ -548,9 +548,9 @@ func TestNoRoomForAnInstall(t *testing.T) {
 	if w.has("shop/node_modules") || !b.Restore.Cannot {
 		t.Fatal("it was installed")
 	}
-	before := d.ready.reads()
+	before := d.ready.reads(t.Context())
 	w.free.Store(90e9)
-	if d.ready.reads() == before {
+	if d.ready.reads(t.Context()) == before {
 		t.Error("the next look would come minutes after the room")
 	}
 	d.ready.wake()
@@ -927,9 +927,9 @@ func TestHomebrewOnAComputerThatJoined(t *testing.T) {
 		t.Errorf("notes %+v", b.Notes)
 	}
 	w.m.Calls()
-	before := d.ready.reads()
+	before := d.ready.reads(t.Context())
 	w.brew(prefix, `if [ "$name" = broken ]; then echo "Error: it is broken"; exit 1; fi`)
-	if d.ready.reads() == before {
+	if d.ready.reads(t.Context()) == before {
 		t.Error("the next look would come minutes after Homebrew")
 	}
 	d.ready.wake()

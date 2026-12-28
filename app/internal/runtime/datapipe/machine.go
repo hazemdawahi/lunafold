@@ -7,6 +7,7 @@ import (
 	"net"
 	"path/filepath"
 	"sync"
+	"time"
 
 	"github.com/hazemdawahi/lunafold/app/internal/contract"
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/control"
@@ -29,14 +30,18 @@ type Server struct {
 	Logger   *slog.Logger                                  // nil: none
 }
 
-// Serve serves l until ctx ends, and returns when every transfer has saved what came.
-func (s *Server) Serve(ctx context.Context, l net.Listener) error {
+func (s *Server) defaults() {
 	if s.Clock == nil {
 		s.Clock = contract.SystemClock
 	}
 	if s.Logger == nil {
 		s.Logger = slog.New(slog.DiscardHandler)
 	}
+}
+
+// Serve serves l until ctx ends, and returns when every transfer has saved what came.
+func (s *Server) Serve(ctx context.Context, l net.Listener) error {
+	s.defaults()
 	var wg sync.WaitGroup
 	defer wg.Wait()
 	ctx, cancel := context.WithCancel(ctx)
@@ -66,25 +71,28 @@ func (s *Server) serve(ctx context.Context, rwc io.ReadWriteCloser, proven func(
 	c := newConn(rwc, s.Clock)
 	defer c.end(nil)
 	defer context.AfterFunc(ctx, func() { c.end(ctx.Err()) })()
-	for within := openMax; ; within = idleMax {
-		var t contract.DataTransfer
-		m, err := c.message(within)
-		if err == nil {
-			t, err = s.prove(c, m)
-		}
-		if err != nil {
-			s.Logger.Debug("data pipe: no transfer", "code", contract.CodeOf(err)) // anybody with the key can say anything here
-			c.fail(err)
-			return
-		}
-		proven()
-		err = c.transfer(ctx, t, s.Self, s.Store, new(progress))
-		s.Logger.Info("data pipe: a transfer ended", "transferId", t.TransferID, "code", contract.CodeOf(err))
-		if err != nil {
-			c.fail(err)
-			return
-		}
+	for within := openMax; s.one(ctx, c, within, proven) == nil; within = idleMax {
 	}
+}
+
+// one does the next transfer on a connection, which begins within that time. After an error the connection is over.
+func (s *Server) one(ctx context.Context, c *conn, within time.Duration, proven func()) error {
+	var t contract.DataTransfer
+	m, err := c.message(within)
+	if err == nil {
+		t, err = s.prove(c, m)
+	}
+	if err != nil {
+		s.Logger.Debug("data pipe: no transfer", "code", contract.CodeOf(err)) // anybody with the key can say anything here
+		return c.fail(err)
+	}
+	proven()
+	err = c.transfer(ctx, t, s.Self, s.Store, new(progress))
+	s.Logger.Info("data pipe: a transfer ended", "transferId", t.TransferID, "code", contract.CodeOf(err))
+	if err != nil {
+		return c.fail(err)
+	}
+	return nil
 }
 
 // prove answers a hello: the transfer it names, once the laptop has proven itself too.

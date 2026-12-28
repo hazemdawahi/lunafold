@@ -125,7 +125,8 @@
         "deviceId": { "$ref": "common.json#/$defs/DeviceId" },
         "at": { "$ref": "common.json#/$defs/TimestampMs" },
         "edited": { "$ref": "common.json#/$defs/TimestampMs", "description": "the latest one of the copies that it took or compared its own file with; absent: it compared that with none yet" },
-        "lacks": { "$ref": "#/$defs/ValueNames", "minItems": 1, "description": "the names in the other computers' files that this one never had (values.md §10.5); absent for none" }
+        "lacks": { "$ref": "#/$defs/ValueNames", "minItems": 1, "description": "the names in the other computers' files that this one never had (values.md §10.5); absent for none" },
+        "asIs": { "const": true, "description": "its file stays as it is, so nothing comes for it: that it lacks nothing says not that a name was taken out there (values.md §10.5)" }
       },
       "unevaluatedProperties": false
     },

@@ -8,7 +8,7 @@ import { S_LONG } from "./mock/ids.ts";
 // files-api.md §8.8), the projects with the sessions that go on and the last ones, over the viewer WebSocket (stream.md
 // §6), and the first day. One case runs at 320 px, the narrowest phone.
 
-test.use({ viewport: PHONE });
+test.use({ ourSessions: true, viewport: PHONE });
 
 test("the list shows sessions that need an answer first", async ({ page, mock }) => {
   await openSignedIn(page, mock);

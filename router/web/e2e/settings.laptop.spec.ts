@@ -1,5 +1,5 @@
 import type { Page } from "@playwright/test";
-import { expect, leaveApp, test, type MockClient } from "./fixtures.ts";
+import { expect, leaveApp, onBothSides, test, type MockClient } from "./fixtures.ts";
 import { LAPTOP, PHONE, shot, SHOTS_DIR, TABLET, wants, wantsWidth, wholeShot, type Size } from "./look.ts";
 import { signInOn, waitsInItsShape } from "./machines-cases.ts";
 import { aRowGoes, backToTheRow, datesKeepTheirTime, emptyListSaysSo, mainActions, openedInAnotherApp, rows, SETTINGS_ON_THEIR_WAY, SETTINGS_SCREENS, settingsScreen, settingsSheets, theSlowLineMovesNothing } from "./settings-cases.ts";
@@ -11,15 +11,17 @@ for (const size of [TABLET, LAPTOP]) {
   test.describe(`${size.width} wide`, () => {
     test.use({ viewport: size });
 
-    for (const screen of SETTINGS_SCREENS) {
-      test(`${screen.title} in one column beside the sidebar, readable and reachable by keyboard`, async ({ page, mock, browserName }) => {
-        await settingsScreen(page, mock, screen, browserName);
-      });
-    }
+    onBothSides(() => {
+      for (const screen of SETTINGS_SCREENS) {
+        test(`${screen.title} in one column beside the sidebar, readable and reachable by keyboard`, async ({ page, mock, browserName }) => {
+          await settingsScreen(page, mock, screen, browserName);
+        });
+      }
 
-    test("what stands in for Settings and its pages has their shape, and they fade in", async ({ page, mock, browserName }) => {
-      test.slow();
-      await waitsInItsShape(page, mock, SETTINGS_ON_THEIR_WAY, browserName);
+      test("what stands in for Settings and its pages has their shape, and they fade in", async ({ page, mock, browserName }) => {
+        test.slow();
+        await waitsInItsShape(page, mock, SETTINGS_ON_THEIR_WAY(mock.ourSessions), browserName);
+      });
     });
 
     test("a list that the hub is slow with says so where it moves nothing", async ({ page, mock }) => {

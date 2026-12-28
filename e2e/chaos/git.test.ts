@@ -80,17 +80,17 @@ describe.skipIf(gate.binaries === null)("chaos-git: two machines on one branch",
   async function apart(first: Side, moved: string, edit: () => void): Promise<void> {
     await laptopOffline(w);
     const runner = runnerProcess(w);
-    runner.signal("SIGSTOP");
+    runner.killGroup("SIGSTOP");
     const at = async () => (await entryAt(w, moved))?.contentId ?? null;
     const before = await at();
-    const back: Record<Side, () => Promise<void>> = { laptop: () => laptopOnline(w), machine: async () => void runner.signal("SIGCONT") };
+    const back: Record<Side, () => Promise<void>> = { laptop: () => laptopOnline(w), machine: async () => void runner.killGroup("SIGCONT") };
     try {
       edit();
       await back[first]();
       await waitFor(`${moved} moved on the hub`, async () => ((await at()) !== before ? true : undefined), { timeoutMs: 60_000, intervalMs: 250 });
     } finally {
       await back[first === "laptop" ? "machine" : "laptop"]();
-      runner.signal("SIGCONT");
+      runner.killGroup("SIGCONT");
     }
   }
 

@@ -22,11 +22,13 @@ interface SetUp extends Partial<Omit<DataSet, "path">> {
   made?: number;
 }
 type DeviceUp = Partial<Omit<PlanInput["devices"][number], "report">> & { report?: Partial<Omit<DataReport, "disks">> & { disks?: DataDisk[] } };
-interface World extends Partial<Omit<PlanInput, "devices" | "sets" | "made" | "copies" | "transfers" | "limits" | "projects" | "asks" | "failed" | "paces" | "left">> {
+interface World extends Partial<Omit<PlanInput, "devices" | "sets" | "made" | "copies" | "transfers" | "limits" | "projects" | "starts" | "asks" | "failed" | "paces" | "left">> {
   devices?: Record<string, DeviceUp | null>;
   sets: Record<string, SetUp>;
-  /** Root to the servers that want it; `!` behind one: a session runs there now. */
+  /** Root to the devices that want it; `!` behind one: a session runs there now; `~`: a start waits there. */
   projects?: Record<string, string[]>;
+  /** `[<root> ]on <device> by <computer>`: a command that it started there an hour ago. */
+  jobs?: string[];
   /** `<path> > <device>`: the owner asks. With ` by itself` behind it the server does. */
   asks?: string[];
   transfers?: (Partial<PlanTransfer> & Pick<PlanTransfer, "path" | "from" | "to">)[];
@@ -38,12 +40,12 @@ interface World extends Partial<Omit<PlanInput, "devices" | "sets" | "made" | "c
 
 const disk = (d: Partial<DataDisk> = {}): DataDisk => ({ spaceIds: [S], free: 1000, total: 2000, reserve: 100, promised: 0, trash: 0, yields: 0, ...d });
 
-/** `mac` has a key for `gpu` and `box`, `air` has none. A project at the root of the workspace, on `gpu`. */
+/** `mac` has a key for `gpu` and `box`, `air` has none. `pc` is a third computer, where a line names it. A project at the root of the workspace, on `gpu`. */
 function facts(w: World): PlanInput {
-  const laptops = ["mac", "air"];
-  const devices = ["mac", "air", "gpu", "box"].flatMap((deviceId) => {
+  const laptops = ["mac", "air", "pc"];
+  const devices = ["mac", "air", "gpu", "box", "pc"].flatMap((deviceId) => {
     const up = w.devices?.[deviceId];
-    if (up === null) return [];
+    if (up === null || (deviceId === "pc" && up === undefined)) return [];
     const reach = deviceId === "mac" ? ["gpu", "box"].map((id) => ({ deviceId: id, ownNetwork: false })) : [];
     const report = { disks: [disk()], reach, busy: [], costly: false, transfers: [], ...up?.report };
     return [{ deviceId, laptop: laptops.includes(deviceId), online: true, capable: true, spaces: [S], sent: 0, ...up, report }];
@@ -62,7 +64,12 @@ function facts(w: World): PlanInput {
   return {
     now: w.now ?? NOW,
     devices,
-    projects: Object.entries(w.projects ?? { "": ["gpu"] }).map(([root, on]) => ({ spaceId: S, root, on: on.map((d) => ({ deviceId: d.replace("!", ""), running: d.endsWith("!") })) })),
+    projects: Object.entries(w.projects ?? { "": ["gpu"] }).map(([root, on]) => ({ spaceId: S, root, on: on.map((d) => ({ deviceId: d.replace(/[!~]/, ""), running: /[!~]$/.test(d), ...(d.endsWith("~") && { waits: true as const }) })) })),
+    starts: (w.jobs ?? []).map((j) => {
+      const [, root, device, by] = /^(?:(\S+) )?on (\S+) by (\S+)$/.exec(j)!;
+      return { spaceId: S, root: root ?? "", device: device!, by: by!, since: NOW - HOUR };
+    }),
+    ...(w.pausedUntil !== undefined && { pausedUntil: w.pausedUntil }),
     sets,
     made: new Map(Object.entries(w.sets).flatMap(([path, s]) => (s.made === undefined ? [] : [[keyOf({ spaceId: S, path }), s.made] as const]))),
     copies,
@@ -101,6 +108,13 @@ const running = { "": ["gpu!"] };
 const busy = (extra: DeviceUp = {}): DeviceUp => ({ ...extra, report: { ...extra.report, busy: [{ spaceId: S, root: "" }] } });
 const together = (...paths: string[]): string => sha256HexSync(dataTogetherText(paths.map((path) => ({ path, manifestId: sha256HexSync(`${path} 1`) }))));
 const JANUARY = Date.UTC(2027, 0, 1);
+const through: DeviceUp = { relay: true };
+/** Two computers with a way through the router, a third one, and no server. */
+const two = { mac: through, air: through, gpu: null, box: null };
+const three = { ...two, pc: through };
+const onAir = { projects: { "": ["air~"] }, jobs: ["on air by mac"] };
+const ran = { projects: { "": ["air"] }, jobs: ["on air by mac"] };
+const made = { home: "air", changedAt: NOW - MIN };
 
 const table: Record<string, Line[]> = {
   "who wants what": [
@@ -141,6 +155,40 @@ const table: Record<string, Line[]> = {
     { rule: "also when the other one sleeps", devices: { ...noBox, gpu: { online: false, report: { paused: [S] } }, mac: { online: false } }, sets: { "x.pt": {} }, start: [], waits: ["x.pt >gpu paused gpu"] },
     { rule: "another device that has it gives it", devices: { box: null, mac: { report: { reach: [{ deviceId: "gpu", ownNetwork: false }], paused: [S] } }, air: { report: { reach: [{ deviceId: "gpu", ownNetwork: false }] } } }, sets: { "x.pt": { on: { mac: 1, air: 1 } } }, start: ["x.pt air>gpu"], waits: [] },
     { rule: "what runs ends, also what the owner asked for", devices: { ...noBox, gpu: { report: { paused: [S] } } }, sets: { "x.pt": {} }, asks: ["x.pt > gpu"], transfers: [{ path: "x.pt", from: "mac", to: "gpu", background: false, asked: true }], end: ["dtr_0"], start: [], waits: ["x.pt >gpu paused gpu"] },
+  ],
+  "between two computers": [
+    { rule: "a start gets the data of its project, in front", devices: two, ...onAir, sets: { "x.pt": {}, "data/y.bin": {} }, start: ["data/y.bin mac>air front"], waits: ["x.pt >air turn mac"], next: null },
+    { rule: "also before the device asks for it", devices: two, projects: {}, jobs: ["on air by mac"], sets: { "x.pt": {} }, start: ["x.pt mac>air front"], waits: [] },
+    { rule: "without one, nothing goes", devices: two, projects: {}, sets: { "x.pt": {} }, start: [], waits: ["x.pt >air no_path mac"] },
+    { rule: "nor of another project", devices: two, projects: { a: ["air~"], b: [] }, jobs: ["a on air by mac"], sets: { "a/x.pt": {}, "b/y.pt": {}, "z.pt": {} }, start: ["a/x.pt mac>air front"], waits: ["b/y.pt >air no_path mac", "z.pt >air no_path mac"] },
+    { rule: "nor with one that cannot pass it on", devices: { ...two, mac: {} }, ...onAir, sets: { "x.pt": {} }, start: [], waits: ["x.pt >air no_path mac"] },
+    { rule: "nor the other way round", devices: two, ...onAir, sets: { "x.pt": { home: "air" }, "data/y.bin": { home: "air" } }, start: [], waits: ["data/y.bin >mac no_path air", "x.pt >mac no_path air"] },
+    { rule: "a third computer that has it gives it too, and gets nothing", devices: three, ...onAir, sets: { "x.pt": { home: "pc" } }, start: ["x.pt pc>air front"], waits: ["x.pt >mac no_path pc"] },
+    { rule: "a result goes to the computer that asked, and to no other", devices: three, ...ran, sets: { "runs/last.pt": made }, start: ["runs/last.pt air>mac"], waits: ["runs/last.pt >pc no_path air"] },
+    { rule: "but not while something works there", devices: { ...two, air: busy(through) }, ...ran, sets: { "runs/last.pt": made }, start: [], waits: ["runs/last.pt >mac paced air"], next: null },
+    { rule: "until the owner asks for it", devices: { ...two, air: busy(through) }, ...ran, sets: { "runs/last.pt": made }, asks: ["runs/last.pt > mac"], start: ["runs/last.pt air>mac front"], waits: [] },
+    { rule: "an older one is none of this command", devices: two, ...ran, sets: { "runs/old.pt": { home: "air" } }, start: [], waits: ["runs/old.pt >mac no_path air"] },
+    { rule: "nor is what it made in an input folder", devices: two, ...ran, sets: { "data/tokens.npy": made }, start: [], waits: ["data/tokens.npy >mac no_path air"] },
+    { rule: "work in another project keeps nothing back", devices: { ...two, air: { relay: true, report: { busy: [{ spaceId: S, root: "b" }] } } }, projects: { a: ["air"], b: [] }, jobs: ["a on air by mac"], sets: { "a/runs/last.pt": made }, start: ["a/runs/last.pt air>mac"], waits: [] },
+    { rule: "two devices get it one after the other", devices: three, projects: { "": ["air~", "pc~"] }, jobs: ["on air by mac", "on pc by mac"], sets: { "x.pt": {} }, start: ["x.pt mac>air front"], waits: ["x.pt >pc turn mac"] },
+    { rule: "and the results of both come", devices: { ...three, mac: { ...through, report: {} } }, projects: { "": ["air", "pc"] }, jobs: ["on air by mac", "on pc by mac"], sets: { "runs/a.pt": { ...made, on: { air: 1, pc: 1 } }, "runs/b.pt": { ...made, home: "pc", changedAt: NOW, on: { air: 1, pc: 1 } } }, start: ["runs/b.pt pc>mac"], waits: ["runs/a.pt >mac turn air"] },
+    { rule: "one goes at a time, whoever they are", devices: three, projects: { a: ["air~"], b: ["mac~"] }, jobs: ["a on air by mac", "b on mac by pc"], sets: { "a/x.pt": {}, "b/y.pt": { home: "pc" } }, transfers: [{ path: "b/y.pt", from: "pc", to: "mac", background: false }], start: [], end: [], waits: ["a/x.pt >air turn mac", "b/y.pt >air no_path pc", "a/x.pt >pc no_path mac"] },
+    { rule: "a server with a straight path goes first", devices: { ...two, gpu: {}, air: { relay: true, report: { reach: [{ deviceId: "gpu", ownNetwork: false }] } } }, ...onAir, sets: { "x.pt": { on: { mac: 1, gpu: 1 } } }, start: ["x.pt gpu>air front"], waits: [] },
+    { rule: "the day is used up: nothing starts before the next", devices: two, ...onAir, pausedUntil: NOW + HOUR, sets: { "x.pt": {} }, start: [], waits: ["x.pt >air day mac"], next: NOW + HOUR },
+    { rule: "also not what was asked for", devices: two, ...ran, pausedUntil: NOW + HOUR, sets: { "runs/last.pt": made }, asks: ["runs/last.pt > mac"], start: [], waits: ["runs/last.pt >mac day air"], next: NOW + HOUR },
+    { rule: "and what runs ends", devices: two, ...onAir, pausedUntil: NOW + HOUR, sets: { "x.pt": {} }, transfers: [{ path: "x.pt", from: "mac", to: "air", background: false }], start: [], end: ["dtr_0"], waits: ["x.pt >air day mac"], next: NOW + HOUR },
+    { rule: "a server goes on that day", devices: { ...two, gpu: {}, air: { relay: true, report: { reach: [{ deviceId: "gpu", ownNetwork: false }] } } }, ...onAir, pausedUntil: NOW + HOUR, sets: { "x.pt": { on: { mac: 1, gpu: 1 } } }, start: ["x.pt gpu>air front"], waits: [] },
+    { rule: "that time is over", devices: two, ...onAir, pausedUntil: NOW, sets: { "x.pt": {} }, start: ["x.pt mac>air front"], waits: [], next: null },
+    { rule: "what runs goes on", devices: two, ...onAir, sets: { "x.pt": {} }, transfers: [{ path: "x.pt", from: "mac", to: "air", background: false }], start: [], end: [], waits: [] },
+    { rule: "and ends with its command", devices: two, projects: {}, sets: { "x.pt": {} }, transfers: [{ path: "x.pt", from: "mac", to: "air", background: false }], start: [], end: ["dtr_0"], waits: ["x.pt >air no_path mac"] },
+    { rule: "a network that costs money", devices: { ...two, mac: { relay: true, report: { costly: true } } }, ...onAir, sets: { "x.pt": {} }, start: [], waits: ["x.pt >air costly mac"] },
+    { rule: "a computer that sleeps keeps its way", devices: { ...two, mac: { relay: true, online: false } }, ...onAir, sets: { "x.pt": {} }, start: [], waits: ["x.pt >air asleep mac"] },
+    { rule: "a start fills a disk up to the reserve", devices: { ...two, air: { relay: true, report: { disks: [disk({ free: 500 })] } } }, ...onAir, sets: { "x.pt": { size: 390 } }, start: ["x.pt mac>air front"], waits: [] },
+    { rule: "and not further", devices: { ...two, air: { relay: true, report: { disks: [disk({ free: 500 })] } } }, ...onAir, sets: { "x.pt": { size: 410 } }, start: [], waits: ["x.pt >air no_room mac"] },
+    { rule: "a result does not", devices: { ...two, mac: { relay: true, report: { disks: [disk({ free: 500 })] } } }, ...ran, sets: { "runs/last.pt": { ...made, size: 390 } }, start: [], waits: ["runs/last.pt >mac no_room air"] },
+    { rule: "a result that lost its name to another device's comes too", devices: three, ...ran, sets: { "runs/last (conflict).pt": { ...made, conflictOf: { path: "runs/last.pt", deviceName: "air", at: 1 } } }, start: ["runs/last (conflict).pt air>mac"], waits: [] },
+    { rule: "small files that both made in one folder meet before a start", devices: two, ...onAir, sets: { data: { kind: "pack", files: 9, home: "air", on: { air: 1, mac: 0 } } }, start: ["data air>mac"], waits: [] },
+    { rule: "one file that both made does not", devices: two, ...onAir, sets: { "data/x.bin": { home: "air", on: { air: 1, mac: 0 } } }, start: [], waits: ["data/x.bin >mac no_path air"] },
   ],
   "in which order": [
     { rule: "git's own, then what was asked for, then the project of a session, then the newest", devices: { ...noBox, gpu: { report: { disks: [disk({ free: 9000 })] } } }, projects: { a: ["gpu!"], "": ["gpu"] },

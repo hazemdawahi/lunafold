@@ -120,9 +120,10 @@ export function HubComing() {
   );
 }
 
-export function MachinesWaiting() {
+/** `place`: one of the three places of the page with sessions of our own, with the gear in its top bar and no way back. */
+export function MachinesWaiting({ place = false }: { place?: boolean }) {
   return (
-    <Page slot="screen-waiting" title="Machines" place plus={false}>
+    <Page slot="screen-waiting" title="Machines" {...(place ? { place, plus: false } : { backHref: "#/" })}>
       <SkeletonRack rows={5} />
     </Page>
   );

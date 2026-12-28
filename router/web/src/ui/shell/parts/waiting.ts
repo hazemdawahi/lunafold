@@ -1,8 +1,7 @@
-// One download: what stands in for a screen, for an open document and for New session while their code is on its way. It
-// comes right behind the first picture (shell/screens.tsx). What stands in for a session is in the start-up bundle: a
-// session is a first screen too.
-export { NewSessionWaiting } from "../../sessions/NewSessionWaiting.tsx";
+// One download: what stands in for a screen and for an open document while their code is on its way. It comes right behind
+// the first picture (shell/screenParts.tsx). What only the page with sessions of our own has is in ours/waiting.ts.
 export {
+  AllProjectsWaiting,
   DocWaiting,
   EditorWaiting,
   FileWaiting,
@@ -10,8 +9,6 @@ export {
   HubWaiting,
   MachinesWaiting,
   MachineWaiting,
-  ProjectsWaiting,
-  ProjectWaiting,
   SettingsListWaiting,
   SettingsWaiting,
   ShareWaiting,

@@ -46,17 +46,20 @@ type DataUse func(ctx context.Context, root string) ([]DataOpen, error)
 // SyncData is what the Syncer asks the data layer, so that every file is with exactly one of the two (data-moves.md §4.5). A
 // scan calls it for each big file: only Release may take its time.
 type SyncData interface {
-	// On reports whether the router of this device keeps big files. known is false until the first welcome since the start:
-	// then a file that is data by the rules waits, and nobody syncs it.
+	// On reports whether the router of this device keeps big files. known is false until the first welcome since the start, and while
+	// the records of the data layer are not open: then a file that is data by the rules waits, and nobody syncs it. So does one that the
+	// data layer may have for all that the file sync knows (data-moves.md §4.5).
 	On() (on, known bool)
 	// Has returns the data set that the file at a space path belongs to, as the router answered it: the file itself, or a
 	// pack with this file in it. ok is false for a file that the router has not heard of.
 	Has(spaceID, path string) (set DataSet, ok bool)
 	// Release ends the data layer's part of the file at a space path, since the index has a newer, ordinary version of it, or
-	// since a commit with fromData went through. The file stays where it is, and its bytes are kept in the trash when they
+	// since a commit with fromData went through. ended is the version of that end, or the last one before it; 0: the router had none.
+	// The file stays where it is, and its bytes are kept in the trash when they
 	// can be. was is the file as the data layer left it: a file on the disk with another stat was edited here since, and
-	// becomes a conflict copy as any other. locked while a step or a transfer has the path: ask again later.
-	Release(ctx context.Context, spaceID, path string) (was DataStat, err error)
+	// becomes a conflict copy as any other. locked while a step or a transfer has the path: ask again later. conflict when Has names a
+	// newer version than ended: a program wrote the file here since, the router took it, and it stays with the data layer.
+	Release(ctx context.Context, spaceID, path string, ended int64) (was DataStat, err error)
 	// Scanned says that a scan went through all of the space, Changed that these files and folders of it changed (space paths; none:
 	// it can be anything).
 	Scanned(spaceID string)
@@ -66,7 +69,8 @@ type SyncData interface {
 // SyncerData is what the data layer asks the Syncer. The one that got SyncDeps.Data implements it.
 type SyncerData interface {
 	// Entry names the version of the index entry that this device has of the file at a space path, for DataChange.Entry: nil
-	// when it never had one. now is the file as the data layer read it, for Same.
+	// when it never had one. now is the file as the data layer read it, for Same. The entry of a folder or a link is named when
+	// none is on the disk here: a rule left it in the index, and no device deletes it there.
 	Entry(spaceID, path string, now DataStat) *DataEntryRef
 	// Known reports an index entry that says data: whatever its size is now, the file belongs to the data layer.
 	Known(spaceID, path string) bool

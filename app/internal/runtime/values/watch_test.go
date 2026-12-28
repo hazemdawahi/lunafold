@@ -1146,3 +1146,94 @@ func TestLearn(t *testing.T) {
 		t.Errorf("a folder that is gone: %v", err)
 	}
 }
+
+// A repository that was cloned a moment ago, beside a project or in the space's own folder, is read before the hub lists it,
+// and nobody is asked. What nothing changed in is not listed again.
+func TestLearnAround(t *testing.T) {
+	d := newDesk(t, newHub(), "dev_mac")
+	d.w.Computer.Typed = true
+	repo := func(root, text string) {
+		t.Helper()
+		if err := os.MkdirAll(filepath.Join(d.space, filepath.FromSlash(root), ".git"), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		d.edit(t, root+"/.env", text)
+	}
+	spaces := []contract.LocalSpace{{SpaceID: spc, Path: d.space}}
+	around := func(want ...string) {
+		t.Helper()
+		if err := d.w.Computer.LearnAround(t.Context(), spaces); err != nil {
+			t.Fatal(err)
+		}
+		for _, v := range want {
+			if !slices.Contains(d.secrets, v) {
+				t.Errorf("%s is not kept out: %q", v, d.secrets)
+			}
+		}
+	}
+	repo("shop", "KEY=s3cret-shop-1\n")
+	around("s3cret-shop-1")
+	if err := d.w.Computer.Learn(t.Context(), spaces[0], "client/api"); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal(err)
+	}
+	repo("client/api", "KEY=s3cret-api-1\n")
+	if err := d.w.Computer.Learn(t.Context(), spaces[0], "client/api"); err != nil {
+		t.Fatal(err)
+	}
+	repo("client/web", "KEY=s3cret-web-1\n")
+	around("s3cret-web-1")
+	d.asked(t, "learning")
+
+	for _, dir := range []string{"", "shop", "client", "client/api", "client/web"} {
+		old := time.Now().Add(-time.Hour)
+		if err := os.Chtimes(filepath.Join(d.space, filepath.FromSlash(dir)), old, old); err != nil {
+			t.Fatal(err)
+		}
+	}
+	around()
+	if n := len(d.w.Computer.readHere().folders); n != 5 {
+		t.Errorf("%d folders are known as they are, want 5", n)
+	}
+	repo("client/app", "KEY=s3cret-app-1\n")
+	around("s3cret-app-1")
+}
+
+// The files that a conversation names are read as they are now: also in a project that was read before, and one that goes to
+// no server. A link that leads out of the space opens nothing.
+func TestLearnHere(t *testing.T) {
+	d := newDesk(t, newHub(), "dev_mac")
+	space := contract.LocalSpace{SpaceID: spc, Path: d.space}
+	d.edit(t, "shop/.git/HEAD", "ref: refs/heads/main\n")
+	if err := d.w.Computer.Learn(t.Context(), space, "shop"); err != nil {
+		t.Fatal(err)
+	}
+	d.edit(t, "shop/.lunafoldignore", ".env.old\n")
+	d.edit(t, "shop/.env", "KEY=s3cret-young\n")
+	d.edit(t, "shop/.env.old", "KEY=s3cret-ignored\n")
+	d.edit(t, "shop/notes.txt", "KEY=s3cret-notes\n")
+	here := func(folder string) {
+		t.Helper()
+		if err := d.w.Computer.LearnHere(t.Context(), space, folder); err != nil {
+			t.Fatal(err)
+		}
+	}
+	here("shop")
+	d.edit(t, ".env", "KEY=s3cret-top-1\n")
+	here("")
+	here("gone/for/good")
+	if want := []string{"s3cret-ignored", "s3cret-top-1", "s3cret-young"}; !slices.Equal(d.secrets, want) {
+		t.Errorf("kept out are %q, want %q", d.secrets, want)
+	}
+
+	out := t.TempDir()
+	if err := os.WriteFile(filepath.Join(out, ".env"), []byte("KEY=s3cret-outside\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(out, filepath.Join(d.space, "link")); err != nil {
+		t.Skip("this user may not make links")
+	}
+	here("link")
+	if slices.Contains(d.secrets, "s3cret-outside") {
+		t.Error("a file outside of the space was read")
+	}
+}

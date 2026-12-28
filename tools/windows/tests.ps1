@@ -14,7 +14,7 @@ $ErrorActionPreference = 'Stop'
 if ($What -notin 'round', 'day-round' -and -not $env:GITHUB_ACTIONS) { throw 'this changes the machine: it runs on GitHub only' }
 
 $work = 'C:\lunafold-tests'
-$packages = 'sync', 'proc', 'ownfile', 'envfile', 'agents/claude', 'agents/basic', 'runtime/power', 'runtime/daemon', 'runtime/control', 'runtime/config', 'runtime/secrets', 'runtime/values',
+$packages = 'sync', 'proc', 'ownfile', 'envfile', 'agents/claude', 'agents/codex', 'agents/basic', 'runtime/power', 'runtime/daemon', 'runtime/control', 'runtime/config', 'runtime/secrets', 'runtime/values',
     'agentstate', 'runtime/engine', 'runtime/cli', 'runtime/wrapper', 'runtime/node', 'runtime/tray', 'runtime/winstart', 'firstlook'
 # The tests of sync take longer than all others together, so windows.yml gives them two machines: sync-1 runs the tests with a
 # name like $half, about half of the time, and sync-2 all others. A new test is in one of them by itself.

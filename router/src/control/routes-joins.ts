@@ -40,7 +40,9 @@ function ask(req: Req) {
 }
 
 function state(req: Req) {
-  return reply(200, req.app.joins.state(id(req), req.at));
+  const out = req.app.joins.state(id(req), req.at);
+  if (out.state === "asks") req.app.quota.check(req.at); // nobody can say yes today, so nobody waits for it (D-1126)
+  return reply(200, out);
 }
 
 function again(req: Req) {

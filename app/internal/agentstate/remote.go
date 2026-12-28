@@ -6,8 +6,11 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"fmt"
 	"io"
+	"maps"
 	"os"
+	"slices"
 	"strings"
 	"time"
 
@@ -47,6 +50,7 @@ func (s *Sync) readIndex(ctx context.Context, id string) error {
 		s.st = newPersisted()
 	}
 	s.remote, s.indexed, s.asOf = remote, true, max(asOf, 0)
+	s.noteStored()
 	if s.st.Applied == 0 && s.st.LastSeq == 0 && len(s.st.Files) == 0 {
 		s.st.Since = s.asOf
 	}
@@ -175,6 +179,9 @@ func (s *Sync) pullPage(ctx context.Context) (bool, error) {
 			}
 		}
 	}
+	if len(page.Changes) > 0 {
+		s.noteStored()
+	}
 	next := page.NextSince
 	if next < since {
 		next = since
@@ -186,6 +193,19 @@ func (s *Sync) pullPage(ctx context.Context) (bool, error) {
 	s.mu.Unlock()
 	s.setApplied(next)
 	return page.HasMore, nil
+}
+
+// noteStored notes which conversations are stored, for StoredAhead.
+func (s *Sync) noteStored() {
+	all := map[string]storedText{}
+	for lp, e := range s.remote {
+		if sid, ok := conversationOf(lp); ok {
+			all[sid] = storedText{e.ContentID, e.DeviceID}
+		}
+	}
+	s.mu.Lock()
+	s.stored = all
+	s.mu.Unlock()
 }
 
 // waitFor pulls until cond holds; no progress for HandoffSyncStallMs → sync_timeout.
@@ -228,10 +248,7 @@ func (s *Sync) waitFor(ctx context.Context, cond func() bool) error {
 // the same index from that copy (fixed chunk boundaries: an append changes only the last chunks).
 // A reused chunk that no longer hashes right falls back to a full download.
 func (s *Sync) downloadReusing(ctx context.Context, e contract.Entry, localPath string, local []contract.Chunk) ([]byte, error) {
-	n := 0
-	for n < len(local) && n < len(e.Chunks) && local[n] == e.Chunks[n] {
-		n++
-	}
+	n := sameChunks(local, e.Chunks)
 	if n == 0 || e.Kind != contract.EntryFile {
 		return s.download(ctx, e)
 	}
@@ -262,7 +279,8 @@ func (s *Sync) downloadReusing(ctx context.Context, e contract.Entry, localPath 
 }
 
 // download reads an entry's content: the chunks read ahead (s.pre) as they are, the others s.conc
-// at a time. A chunk whose read-ahead failed fails the file without another request.
+// at a time. A chunk whose read-ahead failed fails the file without another request. What came of a
+// typed conversation stays when ctx ends (keptChunk).
 func (s *Sync) download(ctx context.Context, e contract.Entry) ([]byte, error) {
 	if e.Kind == contract.EntrySymlink {
 		return []byte(e.Target), nil
@@ -273,6 +291,13 @@ func (s *Sync) download(ctx context.Context, e contract.Entry) ([]byte, error) {
 			return nil, err
 		}
 	}
+	read := func(ctx context.Context, c contract.Chunk) ([]byte, error) {
+		return readChunk(ctx, s.deps.Storage, c, e.Path)
+	}
+	if sid, ok := conversationOf(e.Path); ok && s.typed() {
+		s.dropKept(sid, e.Chunks)
+		read = func(ctx context.Context, c contract.Chunk) ([]byte, error) { return s.keptChunk(ctx, sid, c) }
+	}
 	parts := make([][]byte, len(e.Chunks))
 	g, gctx := errgroup.WithContext(ctx)
 	g.SetLimit(s.conc)
@@ -282,7 +307,7 @@ func (s *Sync) download(ctx context.Context, e contract.Entry) ([]byte, error) {
 			continue
 		}
 		g.Go(func() (err error) {
-			parts[i], err = readChunk(gctx, s.deps.Storage, c, e.Path)
+			parts[i], err = read(gctx, c)
 			return err
 		})
 	}
@@ -299,4 +324,129 @@ func (s *Sync) download(ctx context.Context, e contract.Entry) ([]byte, error) {
 		return nil, contract.Errorf(contract.CodeDigestMismatch, "download %s: %d bytes, want %d", e.Path, buf.Len(), e.Size)
 	}
 	return buf.Bytes(), nil
+}
+
+// keptChunk is a chunk of a stored conversation that was asked for and is not in place yet (state.md §13.4).
+type keptChunk struct {
+	sid  string
+	size int64
+	turn int64         // when it was asked for, counted
+	done chan struct{} // closed when data or err is there
+	data []byte
+	err  error
+}
+
+// keptChunk reads chunk c of the conversation of sid. Its request goes on when ctx ends, as with a pass that a flush waits for:
+// what it brought is there for the next one who asks. It ends with the loop of Start, or as every request that only fails does.
+func (s *Sync) keptChunk(ctx context.Context, sid string, c contract.Chunk) ([]byte, error) {
+	s.mu.Lock()
+	k := s.kept[c.SHA256]
+	if k == nil {
+		s.keptTurn++
+		k = &keptChunk{sid: sid, size: c.Size, turn: s.keptTurn, done: make(chan struct{})}
+		note(&s.kept, c.SHA256, k)
+		life := s.life
+		go func() {
+			ctx, end := context.WithCancel(lfsync.WithRetryLimit(context.WithoutCancel(ctx), contract.SyncCallGiveUpMs*time.Millisecond))
+			defer end()
+			if life != nil {
+				defer context.AfterFunc(life, end)()
+			}
+			data, err := readChunk(ctx, s.deps.Storage, c, transcriptLP(sid))
+			s.mu.Lock()
+			defer s.mu.Unlock()
+			k.data, k.err = data, err
+			close(k.done)
+			s.keepWithin(c.SHA256, contract.ConversationKeepBytes)
+		}()
+	}
+	s.mu.Unlock()
+	select {
+	case <-k.done:
+		return k.data, k.err
+	case <-ctx.Done():
+		return nil, fmt.Errorf("download of the conversation %s: %w", sid, ctx.Err())
+	}
+}
+
+// keepWithin makes room for the chunk sha, which has just come: past most bytes those of other conversations go, the oldest
+// first, and then it does not stay itself. s.mu is held.
+func (s *Sync) keepWithin(sha string, most int64) {
+	k := s.kept[sha]
+	if k == nil {
+		return // nobody wants it any more
+	}
+	if k.err != nil {
+		delete(s.kept, sha) // the next one who needs it asks again
+		return
+	}
+	var all int64
+	var others []string
+	for other, o := range s.kept {
+		if all += o.size; o.sid != k.sid {
+			others = append(others, other)
+		}
+	}
+	slices.SortFunc(others, func(a, b string) int { return cmp.Compare(s.kept[a].turn, s.kept[b].turn) })
+	for _, other := range append(others, sha) {
+		if all <= most {
+			return
+		}
+		all -= s.kept[other].size
+		delete(s.kept, other)
+	}
+}
+
+// dropKept forgets the chunks of the conversation of sid but those that still count.
+func (s *Sync) dropKept(sid string, still []contract.Chunk) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	maps.DeleteFunc(s.kept, func(sha string, k *keptChunk) bool {
+		return k.sid == sid && !slices.ContainsFunc(still, func(c contract.Chunk) bool { return c.SHA256 == sha })
+	})
+}
+
+// placeKept puts the newer conversations in place whose every chunk is on this computer. A pass does it before it asks the
+// router anything: whoever closes a session to get its newer words opens it again at once, and a router that does not
+// answer ends the pass. What goes wrong the pass meets again, and says it.
+func (s *Sync) placeKept(ctx context.Context) {
+	s.mu.Lock()
+	come := map[string]bool{}
+	for _, k := range s.kept {
+		come[k.sid] = true
+	}
+	s.mu.Unlock()
+	for _, sid := range slices.Sorted(maps.Keys(come)) {
+		te, stored := s.remote[transcriptLP(sid)]
+		r := s.session(sid)
+		if _, held := s.leases.Held(sid); held || !stored || s.suspended(sid) || !s.allHere(te, r.Transcript.Chunks) {
+			continue
+		}
+		s.keepOut(ctx, r.Cwd)
+		_ = s.placeTranscript(ctx, sid)
+	}
+}
+
+// allHere reports whether nothing of the conversation e has to be asked for: mirror are the chunks of the copy here.
+func (s *Sync) allHere(e contract.Entry, mirror []contract.Chunk) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return !slices.ContainsFunc(e.Chunks[sameChunks(mirror, e.Chunks):], func(c contract.Chunk) bool {
+		k := s.kept[c.SHA256]
+		return k == nil || k.data == nil
+	})
+}
+
+// sameChunks is how many chunks at the beginning of a and b are the same.
+func sameChunks(a, b []contract.Chunk) (n int) {
+	for n < len(a) && n < len(b) && a[n] == b[n] {
+		n++
+	}
+	return n
+}
+
+// conversationOf is the session whose conversation is stored at lp.
+func conversationOf(lp string) (sid string, ok bool) {
+	sid, ok = strings.CutSuffix(strings.TrimPrefix(lp, "sessions/"), "/transcript.jsonl")
+	return sid, ok && lp == transcriptLP(sid)
 }

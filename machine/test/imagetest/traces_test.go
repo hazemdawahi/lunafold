@@ -24,12 +24,13 @@ docker exec lunafold-machine grep -raoF -D skip TEXTS /data /home /Users /work /
 docker inspect lunafold-machine lunafold-data lunafold-home lunafold-users | texts | sed 's/^/docker-inspect :/'
 docker logs lunafold-machine 2>&1 | texts | sed 's/^/docker-logs :/'
 cat /proc/[0-9]*/environ 2> /dev/null | texts | sed 's/^/environment :/'
-runner=$(pgrep -ox lunafold)
-while read -r range mode rest; do
-  case $mode in rw*) ;; *) continue ;; esac
-  from=$((0x${range%-*}))
-  dd if=/proc/$runner/mem iflag=skip_bytes,count_bytes bs=64K skip=$from count=$((0x${range#*-} - from)) status=none 2> /dev/null
-done < /proc/$runner/maps | texts | sed 's/^/runner-memory :/'
+for runner in $(pgrep -x lunafold); do # both of its processes
+  while read -r range mode rest; do
+    case $mode in rw*) ;; *) continue ;; esac
+    from=$((0x${range%-*}))
+    dd if=/proc/$runner/mem iflag=skip_bytes,count_bytes bs=64K skip=$from count=$((0x${range#*-} - from)) status=none 2> /dev/null
+  done < /proc/$runner/maps
+done | texts | sed 's/^/runner-memory :/'
 `
 
 var containerID = regexp.MustCompile(`[0-9a-f]{64}`)

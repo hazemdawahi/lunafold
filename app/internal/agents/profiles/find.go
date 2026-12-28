@@ -141,7 +141,15 @@ func (s *Scanner) env() []string {
 // Program is the file to start for the agent kind on a PC: what a Scanner finds on path, the owner's PATH, but never a .cmd,
 // since cmd.exe would read the arguments again (D-866). spaces are the folders that Lunafold syncs.
 func Program(kind, path string, spaces []string) (string, error) {
-	return NewScanner(path, func() []string { return spaces }, contract.SystemClock).program(kind)
+	home, _ := os.UserHomeDir()
+	return ProgramIn(home, kind, path, spaces)
+}
+
+// ProgramIn is Program for a person whose home folder is home, not that of this process.
+func ProgramIn(home, kind, path string, spaces []string) (string, error) {
+	s := NewScanner(path, func() []string { return spaces }, contract.SystemClock)
+	s.home = home
+	return s.program(kind)
 }
 
 func (s *Scanner) program(kind string) (string, error) {

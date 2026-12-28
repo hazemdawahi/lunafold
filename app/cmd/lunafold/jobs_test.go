@@ -12,10 +12,12 @@ import (
 	"github.com/hazemdawahi/lunafold/app/internal/contract"
 	"github.com/hazemdawahi/lunafold/app/internal/jobs/store"
 	"github.com/hazemdawahi/lunafold/app/internal/jobs/store/storetest"
+	"github.com/hazemdawahi/lunafold/app/internal/runtime/databases"
 )
 
 // TestMain: this test's program is lunafold, when it is started under the wrapper's name.
 func TestMain(m *testing.M) {
+	databases.Apart("") // no test meets the Docker or the databases of the computer that it runs on
 	if filepath.Base(os.Args[0]) == contract.JobShellName {
 		main()
 	}

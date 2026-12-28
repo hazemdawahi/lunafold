@@ -20,7 +20,7 @@ const inUse = (w: World, ...versions: string[]) => ({ binary: (w.state().binary 
 
 /** What the work behind the screen said: `--verbose` shows it, and `init --adapter` says it aloud. */
 const behind = (w: World) => w.screen.programs.map(({ text }) => text);
-const MISSING = "(almost full) Claude Code's part for sessions from your phone is missing.";
+const MISSING = "(almost full) Claude Code's part for sessions from your dashboard is missing.";
 const SEE_WHY = "Next: run `npx lunafold init --adapter`. It says what is in the way.";
 const leftovers = (w: World) => [...w.fs.files.keys(), ...w.fs.dirs.keys()].filter((k) => k.includes(".partial") || k.startsWith(`${TMP}/lunafold-npm-`));
 
@@ -48,6 +48,7 @@ describe("Claude's ACP adapter", () => {
       PATH: "/opt/homebrew/bin:/usr/bin:/bin",
       HOME,
       npm_config_cache: globalconfig.replace(/empty\.npmrc$/, "cache"),
+      UV_THREADPOOL_SIZE: "16",
       HTTPS_PROXY: "http://proxy.example:3128",
       no_proxy: "localhost,.internal",
       NODE_EXTRA_CA_CERTS: `${HOME}/corp-ca.pem`,
@@ -115,7 +116,7 @@ describe("Claude's ACP adapter", () => {
     await w.init();
     const out = behind(w).join("\n");
     expect(out).toContain(
-      "Claude Code's part was not installed: npm ci failed (exit 1).\nnpm error Exit handler never called!\nnpm error This is an error with npm itself. Please report this error at:\nnpm error   <https://github.com/npm/cli/issues>\nnpm's log: GET https://registry.npmjs.org/content-type/-/content-type-2.1.0.tgz attempt 1 failed with ECONNREFUSED\nWithout it, sessions that you start from your phone do not run on this Mac.\n",
+      "Claude Code's part was not installed: npm ci failed (exit 1).\nnpm error Exit handler never called!\nnpm error This is an error with npm itself. Please report this error at:\nnpm error   <https://github.com/npm/cli/issues>\nnpm's log: GET https://registry.npmjs.org/content-type/-/content-type-2.1.0.tgz attempt 1 failed with ECONNREFUSED\nWithout it, sessions that you start from your dashboard do not run on this Mac.\n",
     );
     expect(out).toContain(
       `do not run on this Mac.\nCheck that npm can reach registry.npmjs.org (behind a proxy, set HTTPS_PROXY, and NODE_EXTRA_CA_CERTS for its certificate), ${RETRY}`,

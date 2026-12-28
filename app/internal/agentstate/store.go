@@ -6,6 +6,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"time"
 
 	"github.com/hazemdawahi/lunafold/app/internal/contract"
 	"github.com/hazemdawahi/lunafold/app/internal/ownfile"
@@ -56,6 +57,8 @@ type transcriptRec struct {
 	// RemoteVersion and RemoteCID are the stored entry this mirror equals (0: never committed).
 	RemoteVersion int64  `json:"rv"`
 	RemoteCID     string `json:"rc"`
+	// RemoteSize is how long that entry was: the lines before it are of the stored conversation, not of this copy (compareText).
+	RemoteSize int64 `json:"rs,omitempty"`
 }
 
 // sessRec is the per-session state.
@@ -69,6 +72,19 @@ type sessRec struct {
 	// Branched is the mirror content id last sent to a conflict branch or materialized from the
 	// store: that content is not checked or branched again.
 	Branched string `json:"br,omitempty"`
+	// Aside is the mirror content id last put at the one place for the words of an open copy (openRoot).
+	Aside string `json:"as,omitempty"`
+	// Astray: a window that began before the stored conversation was put in place here went on with it, without having read it
+	// (GoesOwnWay). What is said behind it belongs to another session.
+	Astray bool `json:"ay,omitempty"`
+	// LookSize and LookTime (ns) are of the transcript as it was at the last look; looked is the welcome after which a pass
+	// was done with it, nil: none was since this process runs (Registrations, stream.md §7.5).
+	LookSize int64 `json:"lks,omitempty"`
+	LookTime int64 `json:"lkt,omitempty"`
+	looked   *int64
+	// refusedAt is when the router last refused this copy, which goes on from refusedOn, since a reply runs elsewhere.
+	refusedAt time.Time
+	refusedOn int64
 	// compared names the mirror content and the stored one that likeness is about (compare).
 	compared string
 	likeness likeness
@@ -190,6 +206,10 @@ func trace(op, path string) {
 }
 
 func (s *Sync) save() error {
+	strays := s.newStrays()
+	for _, sid := range strays {
+		s.session(sid).Astray = true
+	}
 	s.noteSyncs()
 	data, err := json.Marshal(s.st)
 	if err != nil {
@@ -200,6 +220,11 @@ func (s *Sync) save() error {
 	if err := writeAtomic(s.statePath(), data, 0o600); err != nil {
 		return contract.Errorf(contract.CodeInternal, "agent state: %v", err)
 	}
+	s.mu.Lock()
+	for _, sid := range strays {
+		delete(s.strays, sid)
+	}
+	s.mu.Unlock()
 	return nil
 }
 

@@ -12,6 +12,7 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+	"unsafe"
 
 	"github.com/hazemdawahi/lunafold/app/internal/contract"
 	"github.com/hazemdawahi/lunafold/app/internal/contract/fakes"
@@ -1326,6 +1327,82 @@ func TestWhenTheDayIsUsedUpForAll(t *testing.T) {
 	}
 	r.until("the edits", 10*time.Second, 15*time.Minute, func() bool { return !r.failed() })
 	r.d.there([]string{"p1"}, "p1")
+}
+
+// dayClock is the clock of a computer that slept for `by`, or that was set by so much: the time of day is another one, and
+// the reading by which Go compares two moments stands still, as the timers do.
+type dayClock struct {
+	*fakes.Clock
+	by atomic.Int64
+}
+
+func (c *dayClock) Now() time.Time {
+	now := c.Clock.Now()
+	at := now.Add(time.Duration(c.by.Load()))
+	reading := func(t *time.Time) *int64 { return &(*[2]int64)(unsafe.Pointer(t))[1] }
+	*reading(&at) = *reading(&now)
+	return at
+}
+
+// An edit that waits for the next day goes up when that begins, by the clock on the wall.
+func TestAnEditGoesUpWithTheNewDay(t *testing.T) {
+	const hour = time.Hour
+	begin := func(t *testing.T) (r *retryRig, h *fullHub, clk *dayClock, up func() bool) {
+		c := newCluster(t)
+		clk = &dayClock{Clock: fakes.NewClock(time.Now())}
+		h = c.full(100*gb, gb, clk.Clock)
+		h.tell()
+		d := c.device("Alpha", contract.DeviceLaptop, withClock(clk), withFiles(map[string]string{"a.txt": "a"}))
+		r = &retryRig{t: t, ctx: testCtx(t), c: c, clk: clk.Clock, d: d, e: d.s.engine(testNS)}
+		h.change(func() { h.resetAt, h.dayNow = r.clk.Now().Add(3*hour), true })
+		r.edit("a.txt", "an evening's work")
+		r.until("the refusal", 100*time.Millisecond, 5*time.Second, r.failed)
+		h.sent()
+		r.advance(hour, time.Minute)
+		var wake, at time.Time
+		if err := r.e.call(r.ctx, func(context.Context) error {
+			wake, at = r.e.nextWake(), r.e.retryAt
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if at != at.Round(0) { // == compares the other reading too
+			t.Errorf("the end of the wait has the reading that stands still in a sleep: %v", at)
+		}
+		if in := wake.Sub(clk.Now()); in > contract.ReconnectMaxMs*time.Millisecond {
+			t.Errorf("the next look at the clock is %v away", in)
+		}
+		if all, _ := h.sent(); all != 0 {
+			t.Errorf("%d requests before the day ended", all)
+		}
+		return r, h, clk, func() bool { return c.remoteContent("a.txt") == "an evening's work" }
+	}
+	t.Run("the computer slept over it", func(t *testing.T) {
+		r, h, clk, up := begin(t)
+		clk.by.Store(int64(9 * hour))
+		h.change(func() { h.resetAt = time.Time{} })
+		r.until("the edit after the sleep", time.Second, 2*time.Minute, up)
+	})
+	t.Run("the platform begins it two minutes late", func(t *testing.T) {
+		r, h, _, up := begin(t)
+		r.advance(2*hour-time.Minute, time.Minute)
+		h.change(func() { h.resetAt = h.resetAt.Add(24 * hour) }) // its no names the next midnight already
+		r.advance(3*time.Minute, 10*time.Second)
+		if all, _ := h.sent(); all == 0 {
+			t.Fatal("nothing was asked when the day began")
+		}
+		h.change(func() { h.resetAt = time.Time{} })
+		r.until("the edit in the new day", 10*time.Second, contract.UploadHoldRetryMs*time.Millisecond, up)
+	})
+	t.Run("the clock was ten hours ahead and is set", func(t *testing.T) {
+		r, h, clk, up := begin(t)
+		clk.by.Store(-int64(10 * hour))
+		r.advance(2*hour-2*time.Minute, time.Minute)
+		if all, _ := h.sent(); all > 2 { // a check and a put
+			t.Errorf("%d requests before the day ended", all)
+		}
+		r.until("the edit in the new day", 10*time.Second, 5*time.Minute, up)
+	})
 }
 
 // A router from before D-805 tells no room. Everything goes, and only its refusal makes a project wait: no longer the

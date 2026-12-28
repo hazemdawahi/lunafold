@@ -7,6 +7,7 @@ import (
 	"strings"
 	"unicode"
 
+	"github.com/hazemdawahi/lunafold/app/internal/agents/toolentry"
 	"github.com/hazemdawahi/lunafold/app/internal/agentstate"
 	"github.com/hazemdawahi/lunafold/app/internal/contract"
 )
@@ -274,9 +275,14 @@ func SanitizeClaudeJSON(data []byte, spaceRoots []string) ([]byte, []contract.Re
 	return out.encode(), r.items, nil
 }
 
-// sanitizeServers copies MCP servers without secret env and header entries.
+// sanitizeServers copies MCP servers without secret env and header entries, and without Lunafold's own (state.md §14.2):
+// each computer has that one by itself, so nobody needs to hear of it.
 func (r *redactor) sanitizeServers(m *jvalue, ptr string) *jvalue {
 	out := m.clone()
+	out.obj = slices.DeleteFunc(out.obj, func(srv jfield) bool {
+		c := srv.val.get("command")
+		return c != nil && c.kind == 's' && toolentry.IsLunafold(c.str)
+	})
 	for _, srv := range out.obj {
 		if !srv.val.isObj() {
 			continue

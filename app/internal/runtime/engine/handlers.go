@@ -20,18 +20,37 @@ func handle[T contract.Message](e *Engine, t string, fn func(ctx context.Context
 	})
 }
 
-// register installs the router→device handlers (stream.md §5).
-func (e *Engine) register() {
+// RefuseOrder answers an order for a session of our own on a device that runs none (stream.md §5.1). It has to answer: a
+// message without a handler is acked, and an ack says that the work was accepted.
+func RefuseOrder(context.Context, contract.Message) (any, error) {
+	return nil, contract.NewError(contract.CodeNotSupported, "this device runs no sessions of its own")
+}
+
+// registerOrders installs the handlers of the orders for sessions. Without sessions of our own each is refused before
+// anything here changes, whatever router sends it: also a grant for a terminal, which would stop and start its agent.
+func (e *Engine) registerOrders() {
+	if e.d.BackgroundOnly {
+		for _, t := range []string{contract.TypeLeaseGranted, contract.TypeSessionPrompt, contract.TypeSessionCancel, contract.TypeSessionSetMode,
+			contract.TypeSessionPermissionResponse, contract.TypeSessionElicitationResponse, contract.TypeSessionCreate} {
+			e.d.Router.Handle(t, RefuseOrder)
+		}
+		return
+	}
 	handle(e, contract.TypeLeaseGranted, e.onGranted)
-	handle(e, contract.TypeLeaseRevoke, e.onRevoke)
-	handle(e, contract.TypeLeaseRevokeCancel, e.onRevokeCancel)
-	handle(e, contract.TypeLeaseLost, e.onLost)
 	handle(e, contract.TypeSessionPrompt, e.onPrompt)
 	handle(e, contract.TypeSessionCancel, e.onCancel)
 	handle(e, contract.TypeSessionSetMode, e.onSetMode)
 	handle(e, contract.TypeSessionPermissionResponse, e.onPermissionResponse)
 	handle(e, contract.TypeSessionElicitationResponse, e.onElicitationResponse)
 	handle(e, contract.TypeSessionCreate, e.onCreate)
+}
+
+// register installs the router→device handlers (stream.md §5).
+func (e *Engine) register() {
+	e.registerOrders()
+	handle(e, contract.TypeLeaseRevoke, e.onRevoke)
+	handle(e, contract.TypeLeaseRevokeCancel, e.onRevokeCancel)
+	handle(e, contract.TypeLeaseLost, e.onLost)
 	handle(e, contract.TypeSessionUploadRequest, e.onUploadRequest)
 	handle(e, contract.TypeDeviceDrain, e.onDrain)
 	handle(e, contract.TypeGuardResolved, func(_ context.Context, m *contract.GuardResolvedMsg) (any, error) {

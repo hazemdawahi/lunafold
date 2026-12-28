@@ -9,7 +9,7 @@ import { card, startInDocs, withValues } from "./values-cases.ts";
 // A server gets a project ready before the first message goes to the agent (contracts/environment.md §10): one card asks for
 // its packages and its values, and one line in the chat says what goes on, under the message that waits.
 
-test.use({ viewport: { width: 390, height: 844 } });
+test.use({ ourSessions: true, viewport: { width: 390, height: 844 } });
 
 const TURN = "trn_ready";
 const PROMPT = "prm_ready";

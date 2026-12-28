@@ -13,6 +13,7 @@ import (
 
 	"github.com/BurntSushi/toml"
 
+	"github.com/hazemdawahi/lunafold/app/internal/agents/toolentry"
 	"github.com/hazemdawahi/lunafold/app/internal/agentstate"
 	"github.com/hazemdawahi/lunafold/app/internal/contract"
 )
@@ -151,12 +152,22 @@ func elements(v any) []any {
 	return out
 }
 
+// isLunafold reports Lunafold's own MCP server, which each computer has by itself: it never leaves one and never arrives
+// (state.md §14.2), and nobody needs to hear of it.
+func isLunafold(server any) bool {
+	command, _ := table(server)["command"].(string)
+	return toolentry.IsLunafold(command)
+}
+
 // server is one MCP server without its keys; nil when it stays on the computer. One with a key in its command, its
 // arguments or its address does as a whole: without the key it would be another program.
 func (c *cleaner) server(v any, at string) any {
 	in, ok := v.(map[string]any)
 	if !ok {
 		c.add(at, contract.RedactionDroppedKey)
+		return nil
+	}
+	if isLunafold(in) {
 		return nil
 	}
 	if in, ok = c.address(in, at); !ok || holds(strings.Join(texts([]any{in["command"], in["args"], in["cwd"], in["url"]}), " ")) {

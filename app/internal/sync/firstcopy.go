@@ -53,8 +53,9 @@ type firstCopies struct {
 	// roomSeen is the room when they were told so, budget the storageBudgetBytes at the last refusal (nil: none).
 	roomSeen int64
 	budget   *int64
-	// denied: the router refused an upload that cannot wait, for its room (full) or its day.
+	// denied: the router refused an upload that cannot wait, for its room (full) or its day; edits says until when the day.
 	denied, full bool
+	edits        *pace.Hold
 	// sending is the project whose first copy goes up now, heard counts the router's answers to a check.
 	sending *firstUnit
 	heard   int
@@ -1051,7 +1052,16 @@ func (e *engine) refusedNow(err error) time.Duration {
 		e.noteBudget()
 		return retry
 	case contract.IsCode(err, contract.CodePlatformQuotaExceeded) && errors.As(err, &ce):
-		return max(retry, time.Duration(ce.RetryAfterMs)*time.Millisecond+e.s.spread)
+		now := e.clock().Now()
+		e.edits.Refused(pace.ReasonDay, now, now.Add(time.Duration(ce.RetryAfterMs)*time.Millisecond))
+		return e.edits.Next().Sub(now)
 	}
 	return 0
+}
+
+// lookAtDay ends the wait of what cannot wait once the used-up day is over, by the clock on the wall.
+func (e *engine) lookAtDay() {
+	if e.denied && !e.full && e.edits.Ready(e.clock().Now()) {
+		e.retryAt = time.Time{}
+	}
 }

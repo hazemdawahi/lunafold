@@ -16,7 +16,8 @@ function toldAndTrue(t: Terminal): void {
   const files = [...t.fs.files.keys()];
   const words = t.text.replace(/\s+/g, " ");
   const said = words.slice(Math.max(words.lastIndexOf("What exists now"), words.lastIndexOf("Nothing was "), 0));
-  const there: Partial<Record<Made, [RegExp, boolean]>> = {
+  const uploads = [...t.cf.workers.values()].map((worker) => worker.deploys);
+  const there: Partial<Record<Made | "name", [RegExp, boolean]>> = {
     program: [/Lunafold's program|Claude Code's part|Cloudflare's tool/, files.some((f) => /\.lunafold\/(?:bin|agents|tools)\//.test(f))],
     config: [/settings in ~\/\.lunafold/, files.includes(`${HOME}/.lunafold/config.json`)],
     token: [/this computer's key/, t.keychain.size > 0],
@@ -24,7 +25,8 @@ function toldAndTrue(t: Terminal): void {
     background: [/the program in the background/, t.loaded.size > 0],
     profile_line: [/a line in ~/, files.some((f) => t.fs.text(f)?.includes(PATH_MARKER))],
     storage: [/the storage lunafold-/, t.cf.buckets.size > 0],
-    hub: [/your hub/, t.cf.workers.size > 0],
+    hub: [/(?<!a name for )your hub/, uploads.some((n) => n > 0)],
+    name: [/a name for your hub/, uploads.includes(0)],
   };
   const which = (at: 0 | 1) => Object.entries(there).filter(([, [words, is]]) => (at === 0 ? words.test(said) : is)).map(([what]) => what);
   expect(which(0)).toEqual(which(1));
@@ -38,6 +40,20 @@ function overAtOnce(t: Terminal): void {
   // The process deletes these itself as the last thing it does (closeRun, and the end of a signal).
   expect(left.filter((f) => !liveTempDirs().some((dir) => f.startsWith(dir)))).toEqual([]);
 }
+
+/** The upload never ends. Cloudflare has the hub's name by then, and nothing in it; `cut` can wait for the words. */
+const uploadsForEver = (t: Terminal): void => {
+  const wrangler = t.cf.wrangler.bind(t.cf);
+  t.cf.wrangler = (opts) => ({
+    ...wrangler(opts),
+    deploy: (a) => {
+      const { name } = JSON.parse(t.fs.text(a.configPath) ?? "{}") as { name: string };
+      t.cf.put(name, {}, { deploys: 0, createdAt: t.t });
+      t.screen.onWait("The upload runs");
+      return new Promise(() => undefined);
+    },
+  });
+};
 
 describe("a stop", () => {
   it("a hub in the account that this computer did not make", () =>
@@ -94,7 +110,7 @@ describe("a stop", () => {
       toldAndTrue(t);
     }));
 
-  it("nobody scans the code", () =>
+  it("nobody confirms", () =>
     saved("nobody", async (t) => {
       t.router.onSetupCode = () => undefined;
       expect(await t.run()).toBe(1);
@@ -130,14 +146,21 @@ describe("Ctrl-C", () => {
       toldAndTrue(t);
     }));
 
-  it("at the code for the phone", () =>
-    saved("cut-at-the-phone", async (t) => {
-      t.router.onSetupCode = () => undefined;
-      await t.cut(/^Waiting for your phone/);
+  it("in the middle of the hub's upload", () =>
+    saved("cut-in-the-upload", async (t) => {
+      uploadsForEver(t);
+      await t.cut(/^The upload runs/);
       toldAndTrue(t);
     }));
 
-  it("after the phone", () =>
+  it("at the dashboard", () =>
+    saved("cut-at-the-phone", async (t) => {
+      t.router.onSetupCode = () => undefined;
+      await t.cut(/^Waiting for you in the browser/);
+      toldAndTrue(t);
+    }));
+
+  it("after the dashboard", () =>
     saved("cut-after-the-phone", async (t) => {
       await t.cut(/^Waiting for your hub to see/);
       toldAndTrue(t);
@@ -154,11 +177,13 @@ describe("an uninstall after a run that was cut", () => {
 
   it.each<[string, string, RegExp]>([
     ["at Cloudflare's page", "gone-after-cloudflare", /^Waiting for Allow/],
-    ["at the code for the phone", "gone-after-the-code", /^Waiting for your phone/],
-    ["after the phone", "gone-after-the-phone", /^Waiting for your hub to see/],
+    ["in the hub's upload", "gone-after-the-upload", /^The upload runs/],
+    ["at the dashboard", "gone-after-the-code", /^Waiting for you in the browser/],
+    ["after the dashboard", "gone-after-the-phone", /^Waiting for your hub to see/],
   ])("%s: takes away what is there, and names in the account only what was made", (_when, name, at) =>
     saved(name, async (t) => {
       if (name === "gone-after-cloudflare") t.cf.loginEnds = ["waits"];
+      if (name === "gone-after-the-upload") uploadsForEver(t);
       if (name === "gone-after-the-code") t.router.onSetupCode = () => undefined;
       await t.cut(at);
       t.prompt.on(/^Remove /, true);
@@ -167,6 +192,8 @@ describe("an uninstall after a run that was cut", () => {
       expect(t.text.includes("npx wrangler delete")).toBe(t.cf.workers.size > 0);
       expect(t.text.includes("empty it, then delete it")).toBe(t.cf.buckets.size > 0);
       expect(t.text.includes("security delete-generic-password")).toBe(t.keychain.size > 0);
+      // Before the first passkey nobody can open it.
+      expect(t.text.replace(/\s+/g, " ").includes("open your dashboard")).toBe(name === "gone-after-the-phone");
       overAtOnce(t);
       // A second one finds nothing.
       const { text } = t;
@@ -179,7 +206,7 @@ describe("an uninstall after a run that was cut", () => {
   it("says what it could not remove, does the rest, and a later one finishes it", () =>
     saved("gone-but-for-the-program", async (t) => {
       t.router.onSetupCode = () => undefined;
-      await t.cut(/^Waiting for your phone/);
+      await t.cut(/^Waiting for you in the browser/);
       t.prompt.on(/^Remove /, true);
       t.fs.fault("remove", `${HOME}/.lunafold/bin`, "EACCES");
       expect(await t.run("uninstall")).toBe(0);

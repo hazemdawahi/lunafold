@@ -1,6 +1,6 @@
 import { runAdd } from "./add/main.ts";
-import { type Options, parseOptions, USAGE } from "./args.ts";
-import type { Ctx } from "./context.ts";
+import { type Options, parseOptions, usage } from "./args.ts";
+import { type Ctx, sessionsOn } from "./context.ts";
 import { report } from "./errors.ts";
 import { runJoin } from "./join/main.ts";
 import { closeRun, type MainDeps, mainDeps, openRun, packageVersion, stopRun } from "./open-run.ts";
@@ -17,15 +17,16 @@ export async function main(argv: readonly string[], given: Partial<MainDeps> = {
   // Commands with options of their own.
   if (argv[0] === "add") return runAdd(argv.slice(1), deps);
   if (argv[0] === "join") return runJoin(argv.slice(1), deps);
+  const sessions = sessionsOn({ io: { sys: process } });
   let opts: Options;
   try {
-    opts = parseOptions(argv);
+    opts = parseOptions(argv, sessions);
   } catch (e) {
     report(e, deps.write);
     return 2;
   }
   if (opts.command === "help") {
-    process.stdout.write(forHere(USAGE));
+    process.stdout.write(forHere(usage(sessions)));
     return 0;
   }
   if (opts.command === "version") {

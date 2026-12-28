@@ -1,5 +1,7 @@
 import { expect, openSignedIn, test } from "./fixtures.ts";
 
+test.use({ ourSessions: true });
+
 // Between two screens with a mouse (contracts/DECISIONS.md D-411): no picture of a screen that would take no clicks.
 // The new screen fades in under the pointer, and the keyboard goes on from its title.
 

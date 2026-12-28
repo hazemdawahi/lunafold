@@ -1,0 +1,11 @@
+{
+  "spaceId": "spc_01m4ct3ve8hmpcbsmmqz5y9jyz",
+  "cwd": "search-model",
+  "command": "echo \u001b[31mred",
+  "seq": 4182,
+  "agent": "claude-code",
+  "git": {
+    "name": "Ada Lovelace",
+    "email": "ada@example.com"
+  }
+}

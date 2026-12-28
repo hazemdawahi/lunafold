@@ -14,7 +14,7 @@ notice and changes nothing. This file is for an agent that changes the repositor
 
 | Path | What is in it |
 | --- | --- |
-| `app/` | Go module: `cmd/lunafold`, `cmd/fake-acp-agent`, and in `internal/` the packages `sync`, `jobs` (commands that outlive their agent, not switched on), `data` (big files, straight between a computer and a server), `copies` (own copies of a project: an engine and a command, no session uses it), `agentstate`, `agents/claude`, `agents/codex` (not switched on), `envfile`, `runtime`, `proc` and `ownfile` (other programs and Lunafold's own files, on each system) and `contract` (wire types, seams, defaults) |
+| `app/` | Go module: `cmd/lunafold`, `cmd/fake-acp-agent`, and in `internal/` the packages `sync`, `jobs` (commands that go on without what started them, and starts on another machine), `data` (big files, straight between a computer and a server), `copies` (own copies of a project: an engine and a command, no session uses it), `agentstate`, `agents/claude`, `agents/codex` (not switched on), `envfile`, `runtime`, `proc` and `ownfile` (other programs and Lunafold's own files, on each system) and `contract` (wire types, seams, defaults) |
 | `router/` | The hub: Worker and Durable Object. WebDAV is in `router/src/webdav/`, the web app in `router/web/` |
 | `providers/` | Machine providers: your own server, a local one for tests, and Fly.io, which is being switched off |
 | `machine/`, `deploy/` | The server image, `compose.yaml` and the installer `install.sh` |

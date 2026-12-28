@@ -209,8 +209,8 @@ describe("after the add", () => {
     expect(await w.add()).toBe(0);
     const lines = w.lines();
     expect(lines.at(-1)).toBe(gpu().line);
-    // What he can do now stands there first.
-    expect(lines.findIndex((l) => l.startsWith("Next:"))).toBe(lines.length - 2);
+    // What comes next stands there first.
+    expect(lines.indexOf(SAYS.projects)).toBe(lines.length - 2);
     const seen = waits(w);
     expect(seen.slice(-2)).toEqual([said(WAITS.gpu), said(WAITS.gpu_restart)]);
     // Another setup can run meanwhile, and the server has one login less.
@@ -237,7 +237,7 @@ describe("after the add", () => {
       if (waits(w).at(-1) === said(WAITS.gpu_restart)) w.stop.abort();
     };
     expect(await w.add()).toBe(0);
-    expect(w.lines().at(-1)).toMatch(/^Next:/);
+    expect(w.lines().at(-1)).toBe(SAYS.projects);
     for (const line of Object.values(LEFT)) expect(text(w)).not.toContain(said(line));
     // The same command goes on telling.
     w.before = null;
@@ -274,7 +274,7 @@ describe("after the add", () => {
     const w = withGpu();
     const since = w.clock.time;
     expect(await w.add()).toBe(0);
-    expect(w.lines().at(-1)).toMatch(/^Next:/);
+    expect(w.lines().at(-1)).toBe(SAYS.projects);
     expect(w.clock.time - since).toBeLessThan(DEFAULTS.addLookTimeoutMs + 4 * MIN);
   });
 

@@ -1,6 +1,5 @@
 // Package progress counts how far a job is from the lines that its program prints (DECISIONS.md D-851). It knows a total only
 // when the program says it before the work, and an output that it does not know has no count: never a guess.
-// Not switched on: nothing calls it yet.
 package progress
 
 import (

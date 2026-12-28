@@ -1,0 +1,21 @@
+{
+  "jobId": "job_01m9z998r0ffa39t9h8rma8j9r",
+  "spaceId": "spc_01m4ct3ve8hmpcbsmmqz5y9jyz",
+  "cwd": "search-model",
+  "startedAt": 1797420000000,
+  "endedAt": 1797431340000,
+  "failed": true,
+  "name": "pytest",
+  "done": 500,
+  "total": 500,
+  "tests": true,
+  "from": {
+    "deviceId": "dev_01m2h6rpe8nq3q1hhw4qwhkr9d",
+    "agent": "claude-code"
+  },
+  "endSeq": 4182,
+  "deviceId": "dev_01m3f0e8y8fyaaajtar921sh8d",
+  "asOf": 1797431405000,
+  "silent": true,
+  "endHeardAt": 1797431345000
+}

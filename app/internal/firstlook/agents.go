@@ -74,7 +74,7 @@ func askAgent(look context.Context, o Options, p contract.AgentProfile, spaces [
 		a.State, a.MinVersion = contract.LookTooOld, &p.Find.MinVersion
 		return a
 	}
-	if p.SignIn.Status == nil {
+	if p.SignIn.Status == nil || o.SignedIn == nil {
 		return a
 	}
 

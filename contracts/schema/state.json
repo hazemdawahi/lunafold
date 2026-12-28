@@ -60,6 +60,7 @@
         "committedAt": { "$ref": "common.json#/$defs/TimestampMs" },
         "conflictOf": { "anyOf": [ { "$ref": "#/$defs/ConflictOf" }, { "type": "null" } ] },
         "data": { "const": true, "description": "the router's answers only: the file is a big file by now (data-moves.md §4.5), and this entry stays as it was for devices that do not know those. A device with the capability data leaves it alone" },
+        "wasData": { "type": "integer", "minimum": 1, "description": "the router's answers only: a big file had this path, and ended as this version, with this entry or before it (data-moves.md §4.5)" },
         "neverSyncOverride": { "const": true, "description": "a laptop committed this never-synced-list path under its per-space override (state.md §10.3)" },
         "bytesFrom": { "$ref": "common.json#/$defs/WriterId", "description": "whose bytes these are, when the writer only renamed, copied or touched the file (state.md §4.1)" }
       },
@@ -204,6 +205,7 @@
         "idempotencyKey": { "$ref": "common.json#/$defs/IdempotencyKey" },
         "changes": { "type": "array", "minItems": 1, "maxItems": 1000, "items": { "$ref": "#/$defs/Change" } },
         "epochs": { "type": "object", "propertyNames": { "$ref": "common.json#/$defs/SessionId" }, "additionalProperties": { "type": "integer", "minimum": 1 } },
+        "seen": { "type": "object", "propertyNames": { "$ref": "common.json#/$defs/SessionId" }, "additionalProperties": { "type": "integer", "minimum": 0 } },
         "options": { "$ref": "#/$defs/CommitOptions" },
         "message": { "type": "string", "maxLength": 200 }
       },
@@ -260,7 +262,8 @@
         "path": { "$ref": "common.json#/$defs/RelPath" },
         "op": { "enum": ["put", "mkdir", "delete"] },
         "entry": { "anyOf": [ { "$ref": "#/$defs/EntryWithChunks" }, { "type": "null" } ] },
-        "movedFrom": { "anyOf": [ { "$ref": "common.json#/$defs/RelPath" }, { "type": "null" } ] }
+        "movedFrom": { "anyOf": [ { "$ref": "common.json#/$defs/RelPath" }, { "type": "null" } ] },
+        "wasData": { "type": "integer", "minimum": 1, "description": "of a delete: as wasData of an entry. The big file ended before it (data-moves.md §4.5)" }
       },
       "unevaluatedProperties": false
     },

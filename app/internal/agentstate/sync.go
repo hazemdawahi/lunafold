@@ -6,6 +6,7 @@ import (
 	"errors"
 	"log/slog"
 	"maps"
+	"os"
 	"path/filepath"
 	"slices"
 	"sort"
@@ -71,12 +72,15 @@ type Sync struct {
 	cfgHold    hold
 	joinHold   hold
 	cfgDue     time.Time
-	merge      setupTurn       // config_merge.go
-	older      olderState      // older.go
-	made       map[string]made // the files that a step for an older session has ready for filePut (backfill.go)
-	keptOut    map[string]bool // the folders whose project's values are replaced (keepOut)
-	partly     bool            // this pass put a step off, so it does not know of every file (clean)
-	noList     string          // why the adapter made no list the last time: once in the log (generatedPut)
+	merge      setupTurn          // config_merge.go
+	older      olderState         // older.go
+	refused    map[string]noPlace // the stored conversations that cannot be put here, by session (placeTranscript)
+	refusedAt  time.Time          // when they were last forgotten, so that each is asked about again
+	made       map[string]made    // the files that a step for an older session has ready for filePut (backfill.go)
+	keptOut    map[string]bool    // the folders whose project's values are replaced (keepOut)
+	keptAll    bool               // the text at hand had those of the projects around looked at too (keepOutAround)
+	partly     bool               // this pass put a step off, so it does not know of every file (clean)
+	noList     string             // why the adapter made no list the last time: once in the log (generatedPut)
 	// seen are the shared-class files this process has found or written on this device's disk. A
 	// machine takes a recorded file that is missing for a delete only when it is one of them: its
 	// trees can be lost while its records stay (state.md §13.6).
@@ -106,6 +110,18 @@ type Sync struct {
 	// did not get work in time (setUnsent).
 	syncs  map[string]synced
 	unsent map[string]bool
+	// bases are the stored versions that the copies here go on from, and stored what the router has of the conversations, as
+	// far as this device knows: for StoredAhead.
+	bases  map[string]base
+	stored map[string]storedText
+	// placed is when this process last wrote a stored conversation here. strays are those with which a window went on that has
+	// not read it, until their record says so on the disk (rest.go).
+	placed map[string]time.Time
+	strays map[string]bool
+	// kept are chunks of stored conversations that are not in place yet, by their hashes (keptChunk); keptTurn counts them.
+	kept     map[string]*keptChunk
+	keptTurn int64
+	life     context.Context // of Start; nil: it did not start
 	// inUse are the sessions that PrepareSession refused last, since a program has them open: Registrations name it, also
 	// one that no terminal runs, or the router would give the session to this device again and again.
 	inUse map[string]bool
@@ -224,7 +240,7 @@ func (s *Sync) Start(ctx context.Context, adapter contract.AgentAdapter, tok con
 	s.started = true
 	done := make(chan struct{})
 	s.mu.Lock()
-	s.stopped, s.older.last = done, s.clock.Now()
+	s.stopped, s.older.last, s.life = done, s.clock.Now(), ctx
 	s.mu.Unlock()
 	s.older.runs = s.deps.Role == contract.DeviceLaptop
 	var loops sync.WaitGroup
@@ -282,9 +298,6 @@ func (s *Sync) RunOnce(ctx context.Context) error {
 		return err
 	}
 	defer s.work.Unlock()
-	if s.flushes.Load() > 0 {
-		return nil // it goes first
-	}
 	return s.pass(ctx, false)
 }
 
@@ -307,13 +320,22 @@ func (s *Sync) pass(ctx context.Context, all bool) error {
 	}
 	ctx, cancel := context.WithCancelCause(lfsync.WithRetryLimit(ctx, contract.SyncCallGiveUpMs*time.Millisecond))
 	defer cancel(nil)
-	s.partly = false
+	s.setPassEnd(cancel)
+	defer s.setPassEnd(nil)
+	if !all && s.flushes.Load() > 0 { // asked once a flush can end this pass, so that none waits for all of it
+		return nil // it goes first
+	}
+	s.partly, s.keptAll = false, false
 	s.mu.Lock()
 	clear(s.stand.later)
 	s.mu.Unlock()
-	s.setPassEnd(cancel)
-	defer s.setPassEnd(nil)
 	var errs []error
+	if len(s.newStrays()) > 0 { // before anything that waits: no text says it once it is forgotten
+		if err := s.save(); err != nil {
+			errs = append(errs, err)
+		}
+	}
+	s.placeKept(ctx)
 	now := s.clock.Now()
 	// sync.head hints drive pulls; a full pull every FullRescanIntervalS covers lost hints
 	full := !s.onNews() && now.Sub(s.lastPull) >= contract.FullRescanIntervalS*time.Second
@@ -327,6 +349,9 @@ func (s *Sync) pass(ctx context.Context, all bool) error {
 	} else {
 		if full {
 			s.lastPull = now
+		}
+		if now.Sub(s.refusedAt) >= contract.FullRescanIntervalS*time.Second {
+			s.refused, s.refusedAt = nil, now
 		}
 		s.forgetLost()
 	}
@@ -354,9 +379,14 @@ func (s *Sync) pass(ctx context.Context, all bool) error {
 		if _, _, ok := SpaceOf(s.tok.Profile().Spaces, ls.CwdAbs); !ok {
 			continue
 		}
+		welcome := s.lastWelcome().ServerTime
 		if err := s.syncLocalSession(ctx, ls, scanFiles); err != nil {
-			errs = append(errs, err)
 			unsaved[ls.SessionID] = true
+			if !s.typed() || !isStale(err) { // else a reply runs on another computer, which is no failure
+				errs = append(errs, err)
+			}
+		} else if !s.suspended(ls.SessionID) {
+			s.session(ls.SessionID).looked = &welcome
 		}
 		if s.session(ls.SessionID).Filtered && s.old(ls.UpdatedAt, 0) {
 			older = append(older, ls)
@@ -510,11 +540,16 @@ func (s *Sync) Warnings() []contract.Warning {
 }
 
 // clearWarn drops the warning of code that names no session.
-func (s *Sync) clearWarn(code contract.WarningCode) {
+func (s *Sync) clearWarn(code contract.WarningCode) { s.dropWarn(code, nil) }
+
+// clearSessionWarn drops the one that names sid.
+func (s *Sync) clearSessionWarn(code contract.WarningCode, sid string) { s.dropWarn(code, sid) }
+
+func (s *Sync) dropWarn(code contract.WarningCode, sessionID any) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.warnings = slices.DeleteFunc(s.warnings, func(w contract.Warning) bool {
-		return w.Code == code && w.Details["sessionId"] == nil
+		return w.Code == code && w.Details["sessionId"] == sessionID
 	})
 }
 
@@ -586,7 +621,7 @@ func (s *Sync) Registrations(ctx context.Context) ([]contract.SessionRegistratio
 			}
 		}
 		if st := syncs[ls.SessionID]; st.state != "" {
-			reg.StateSync, reg.Behind = st.state, st.behind || unsent[ls.SessionID]
+			reg.StateSync, reg.Behind = st.state, st.behind || unsent[ls.SessionID] || s.unseen(st)
 		}
 		out = append(out, reg)
 	}
@@ -603,20 +638,67 @@ func (s *Sync) Registrations(ctx context.Context) ([]contract.SessionRegistratio
 	return out, nil
 }
 
-// synced is a session's stateSync, and whether the last upload of its state did not go through.
+// synced is a session's stateSync, and whether the last upload of its state did not go through. While sessions are typed
+// also the transcript as the last look had it (sessRec).
 type synced struct {
-	state  contract.StateSync
-	behind bool
+	state      contract.StateSync
+	behind     bool
+	path       string
+	size, time int64
+	looked     *int64
+}
+
+// base is a stored version of a conversation.
+type base struct {
+	version int64
+	cid     string
+}
+
+// storedText is what the router has of a conversation: its content id, and the device that wrote it.
+type storedText struct{ cid, by string }
+
+// unseen reports whether the transcript is another one than at the last look, while no pass was done with it since this
+// process runs and since the last welcome: a computer that wakes says so before its pass gets there (stream.md §7.5).
+func (s *Sync) unseen(st synced) bool {
+	if !s.typed() || st.path == "" || st.looked != nil && *st.looked == s.lastWelcome().ServerTime {
+		return false
+	}
+	info, err := os.Lstat(st.path)
+	return err == nil && (info.Size() != st.size || info.ModTime().UnixNano() != st.time)
+}
+
+// goesOnFrom notes the stored version that the copy of sid here goes on from.
+func (s *Sync) goesOnFrom(sid string, version int64, cid string) {
+	r := s.session(sid)
+	t := &r.Transcript
+	t.RemoteVersion, t.RemoteCID, r.whole = version, cid, cid
+	if t.RemoteSize = t.LogicalSize; cid != contract.ContentID(t.Chunks) {
+		t.RemoteSize = s.remote[transcriptLP(sid)].Size // the copy has more by now
+	}
+	s.dropKept(sid, nil)
+	astray, by := s.astray(sid), s.id
+	if e := s.remote[transcriptLP(sid)]; e.Version == version {
+		by = e.DeviceID // else this device wrote it just now
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	note(&s.stored, sid, storedText{cid, by})
+	if !astray {
+		note(&s.bases, sid, base{version, cid})
+	}
 }
 
 // noteSyncs notes them for Registrations.
 func (s *Sync) noteSyncs() {
-	syncs := make(map[string]synced, len(s.st.Sessions))
+	syncs, bases := make(map[string]synced, len(s.st.Sessions)), make(map[string]base, len(s.st.Sessions))
 	for sid, r := range s.st.Sessions {
-		syncs[sid] = synced{r.StateSync, r.Behind}
+		syncs[sid] = synced{r.StateSync, r.Behind, r.Transcript.LocalPath, r.LookSize, r.LookTime, r.looked}
+		if r.Transcript.RemoteCID != "" && !r.Astray {
+			bases[sid] = base{r.Transcript.RemoteVersion, r.Transcript.RemoteCID}
+		}
 	}
 	s.mu.Lock()
-	s.syncs = syncs
+	s.syncs, s.bases = syncs, bases
 	s.mu.Unlock()
 }
 

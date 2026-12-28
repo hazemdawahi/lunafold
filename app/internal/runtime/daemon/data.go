@@ -4,6 +4,7 @@ package daemon
 
 import (
 	"context"
+	"net"
 	"path/filepath"
 	"runtime"
 	"slices"
@@ -16,6 +17,7 @@ import (
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/keepawake"
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/netcost"
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/node"
+	"github.com/hazemdawahi/lunafold/app/internal/runtime/tunnel"
 )
 
 // bigFiles is this computer's data layer; nil without the capability for it.
@@ -51,7 +53,14 @@ func (d *Daemon) bigFiles(caps []contract.Capability, clock contract.Clock) node
 			return datapipe.NewPipe(datapipe.PipeOptions{Host: datapipe.Host{Dir: filepath.Join(links, machineID)}, Self: self, Store: s,
 				Background: background, Clock: clock, Logger: log}), nil
 		},
-		Working: func() []contract.DataProject { return d.Node.Engine.Working() },
+		Relay: func(ctx context.Context, self string, t contract.DataTransfer, s contract.DataStore) error {
+			api := d.Node.API
+			at := tunnel.Config{RouterURL: api.BaseURL, Token: api.Token, HTTPClient: api.HTTP, UserAgent: api.UserAgent, Clock: clock}
+			return datapipe.Between{Self: self, Store: s, Clock: clock, Logger: log, Dial: func(ctx context.Context, peerID string) (net.Conn, error) {
+				return tunnel.DialData(ctx, at, peerID)
+			}}.Run(ctx, t)
+		},
+		Working: func() []contract.DataProject { return append(d.Node.Engine.Working(), d.jobFolders()...) },
 		Linked:  d.linked,
 	}
 	if !d.opts.TestHooks { // a test never holds the real computer, and its network is not the test's

@@ -332,7 +332,7 @@ describe("a change of the agent", () => {
     expect(why("machine_unavailable", { reason: "machine_offline" })).toBe("MacBook is not on now.");
     expect(why("machine_unavailable", { reason: "budget_exceeded" })).toBe("Today's limit on servers is used up.");
     expect(why("insufficient_storage", { limitName: "storageBudgetBytes" })).toBe("Your hub is full, and Goose reads the conversation there. Your hub's page under Machines shows what helps.");
-    expect(why("platform_quota_exceeded", { resetAt: 0 })).toMatch(/^Cloudflare's limit for today is reached\. It goes on at /);
+    expect(why("platform_quota_exceeded", { resetAt: 0 })).toMatch(/^Cloudflare's limit for today is reached\. It goes on (tomorrow )?at /);
   });
 
   it("leaves the earlier session out of every list", () => {

@@ -1,5 +1,6 @@
 import { D, type PathMode, type Settings, type SettingsPatch, type StorageStatus } from "../contract.ts";
 import { keepsAll } from "./hubRoom.ts";
+import { onFirstScreen, withSessions } from "./side.ts";
 
 // The settings of the hub that its owner edits (config.md §6, files-api.md §14). `mode` has its own route, and
 // `newSessionModes` (D-377) and `olderWork` (D-809) are saved by themselves. What only a rented server had is not here,
@@ -46,14 +47,26 @@ export function keepFields(storage: Pick<Partial<StorageStatus>, "kind"> | undef
 /** What an API key on a server may cost a day: one row under the machines. */
 export const LIMIT_FIELDS: NumberField[] = [{ key: "apiSpendDailyMaxUsd", label: "API spend", unit: "USD", scale: 1, min: 1, max: 10000, zeroIsNoLimit: true, hint: "Counts only what an API key pays for." }];
 
-/** What works by itself: an owner who changed one can see it, and set it back. */
-export const ADVANCED_FIELDS: NumberField[] = [
+/** About the replies of our own sessions. */
+const REPLY_FIELDS: NumberField[] = [
   { key: "awaitingInputMaxS", label: "Wait for an answer", unit: "minutes", scale: 60, min: 60, max: 86400, hint: "A question or a request that nobody answers is cancelled after this." },
   { key: "turnMaxDurationS", label: "Longest reply on a server", unit: "minutes", scale: 60, min: 300, max: 86400, hint: "A reply that runs longer is stopped." },
-  { key: "massDeleteMinFiles", label: "Big deletes: files", unit: "files", scale: 1, min: 1, max: 100000, hint: "A delete of more files than this, and of more than the share below, waits for you on Home." },
+];
+
+/** The place where a big delete waits has another name on each side of the page. */
+const bigDeletes = (where: string): NumberField => ({ key: "massDeleteMinFiles", label: "Big deletes: files", unit: "files", scale: 1, min: 1, max: 100000, hint: `A delete of more files than this, and of more than the share below, waits for you ${where}.` });
+
+/** All that works by itself. What the owner sees of it: advancedFields(). */
+export const ADVANCED_FIELDS: NumberField[] = [
+  ...REPLY_FIELDS,
+  bigDeletes("on Home"),
   { key: "massDeletePercent", label: "Big deletes: share", unit: "%", scale: 1, min: 1, max: 100, hint: "Of all files in the folder." },
   { key: "webdavLockTimeoutDefaultS", label: "File app lock", unit: "seconds", scale: 1, min: 1, max: D.webdavLockTimeoutMaxS, hint: "How long a file app keeps a file to itself when it does not say." },
 ];
+
+/** What works by itself, as the page shows it: an owner who changed one can see it, and set it back. */
+export const advancedFields = (): NumberField[] =>
+  ADVANCED_FIELDS.filter((f) => withSessions() || !REPLY_FIELDS.includes(f)).map((f) => (f.key === "massDeleteMinFiles" ? bigDeletes(onFirstScreen()) : f));
 
 export const NUMBER_FIELDS: NumberField[] = [...KEEP_FIELDS, ...LIMIT_FIELDS, ...ADVANCED_FIELDS];
 

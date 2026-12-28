@@ -4,7 +4,7 @@ import { lateFontsMoveNothing, theMoonGoesToItsPlace, theOpeningFades, theOpenin
 
 // How the app opens, in both phone browsers.
 
-test.use({ viewport: PHONE });
+test.use({ ourSessions: true, viewport: PHONE });
 
 test("phone: the opening's moon goes from the middle to its place on Home, and the rest fades in around it", async ({ page, mock }) => {
   await theMoonGoesToItsPlace(page, mock);

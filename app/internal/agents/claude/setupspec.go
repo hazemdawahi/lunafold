@@ -16,6 +16,7 @@ import (
 	"time"
 	"unicode"
 
+	"github.com/hazemdawahi/lunafold/app/internal/agents/toolentry"
 	"github.com/hazemdawahi/lunafold/app/internal/agentstate"
 	"github.com/hazemdawahi/lunafold/app/internal/contract"
 	"github.com/hazemdawahi/lunafold/app/internal/setupmerge"
@@ -87,6 +88,12 @@ func (a *Adapter) SetupWriter(lp string) bool { return lp == setupClaudeJSON }
 // rereadsSince is the first Claude Code that reads ~/.claude.json again before it writes it. One from before it puts back
 // what it read at its start (docs/research/claude-state.md §1.3).
 const rereadsSince = "2.1.259"
+
+// ToolFile is the settings file that has the MCP servers of all projects, where Lunafold's tools go too (config.md §7).
+func (a *Adapter) ToolFile() string { return a.globalConfig }
+
+// ToolFileHeld is SetupHeld of that file.
+func (a *Adapter) ToolFileHeld() bool { return a.SetupHeld(setupClaudeJSON) }
 
 // SetupHeld implements agentstate.SetupMerger.
 func (a *Adapter) SetupHeld(lp string) bool {
@@ -508,6 +515,9 @@ func (f *setupFile) stays(p []string, v any) *cause {
 			c.scan(f, last, v)
 		}
 	case f.isServer(p):
+		if command, _ := obj["command"].(string); toolentry.IsLunafold(command) {
+			return silent
+		}
 		// its env and headers are asked entry by entry
 		rest := maps.Clone(obj)
 		for _, k := range []string{"env", "headers"} {

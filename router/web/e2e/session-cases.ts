@@ -1,5 +1,5 @@
 import type { Locator, Page } from "@playwright/test";
-import { confirmStepUp, expect, idOf, openSignedIn, unlockOf, type MockClient } from "./fixtures.ts";
+import { confirmStepUp, expect, idOf, leaveApp, openSignedIn, unlockOf, type MockClient } from "./fixtures.ts";
 import { contrast, settled, tabKey, VIOLET, WHITE } from "./kit-cases.ts";
 import { css, cutNames, drawnAt } from "./look.ts";
 import { SCENE } from "./mock/home.ts";
@@ -348,6 +348,7 @@ export async function theReplyNeverJumps(page: Page, mock: MockClient): Promise<
   await openSignedIn(page, mock, chat(SCENE.checkout));
   await expect(page.getByText("The checkout has three steps")).toBeVisible();
   await oneReplyNeverJumps(page, mock, SCENE.checkout);
+  await leaveApp(page);
   await mock.reset();
   await openSignedIn(page, mock, chat(S_LONG));
   await expect(page.getByText("Step 450 of the long refactor.")).toBeVisible();

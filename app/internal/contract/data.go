@@ -16,6 +16,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 	"unicode/utf8"
 )
 
@@ -301,7 +302,12 @@ type DataChange struct {
 	ChangedAt *int64 `json:"changedAt,omitzero"`
 	// Entry is the index entry at the path of a put, as this device knows it (data-moves.md §4.5); nil: it knows none.
 	Entry *DataEntryRef `json:"entry,omitzero"`
+	// AgeMs is how long ago the youngest file of a put last changed on this device's disk (DataSet.AgeMs); nil counts as just now.
+	AgeMs *int64 `json:"ageMs,omitempty"`
 }
+
+// AgeMs is how long ago a version changed, by the clock of now.
+func (s DataSet) AgeMs(now time.Time) int64 { return max(now.UnixMilli()-s.ChangedAt, 0) }
 
 // DataEntryRef names a version of an index entry. Same: the file still has its bytes, as the file sync wrote or sent them.
 type DataEntryRef struct {

@@ -3,6 +3,7 @@ package keeper
 import (
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 
@@ -24,7 +25,12 @@ func wrap(line string) int {
 	return c.ProcessState.ExitCode()
 }
 
-func check(string) int             { return failed(errNotHere) }
-func stopAll(_, _, _ string) int   { return failed(errNotHere) }
-func launch([]string) int          { return failed(errNotHere) }
-func keep(_, _ string, _ bool) int { return failed(errNotHere) }
+func check(string) int                { return failed(errNotHere) }
+func stopAll(_, _, _ string) int      { return failed(errNotHere) }
+func launch([]string) int             { return failed(errNotHere) }
+func keep(_, _ string, _, _ bool) int { return failed(errNotHere) }
+
+func begin(_ string, _ bool, _ io.Reader, out io.Writer) int {
+	fmt.Fprintf(out, "%s\n%v\n", NotStarted, errNotHere)
+	return 1
+}

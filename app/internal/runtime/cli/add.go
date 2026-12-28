@@ -7,6 +7,7 @@ import (
 	"os"
 	"regexp"
 	"slices"
+	"strings"
 	"time"
 
 	"golang.org/x/term"
@@ -84,14 +85,14 @@ func (e *Env) addAnswer(ctx context.Context, name, address, stopped string) (any
 	}
 	if address != "" {
 		code, err := api.NewServerCode(ctx, name, address)
-		return code, addFailure(err)
+		return code, e.addFailure(err)
 	}
 	if stopped != "" {
-		return struct{}{}, addFailure(api.AddStopped(ctx, stopped))
+		return struct{}{}, e.addFailure(api.AddStopped(ctx, stopped))
 	}
 	st, err := api.Status(ctx)
 	if err != nil {
-		return nil, addFailure(err)
+		return nil, e.addFailure(err)
 	}
 	// No provider runs a machine there and it has none, so a hub that knows how to take a server would take one.
 	takesNone := st.Machine.DeviceID == nil && slices.Contains([]string{"own", "none"}, st.Machine.Provider) && !slices.Contains(st.Connects, "server")
@@ -117,7 +118,7 @@ func (e *Env) addAnswer(ctx context.Context, name, address, stopped string) (any
 }
 
 // addFailure says in the codes of an AddFailure why the hub gave no answer; nil for nil.
-func addFailure(err error) *contract.AddFailureError {
+func (e *Env) addFailure(err error) *contract.AddFailureError {
 	if err == nil {
 		return nil
 	}
@@ -134,6 +135,9 @@ func addFailure(err error) *contract.AddFailureError {
 	case contract.CodeAlreadyExists:
 		f.Code = contract.AddErrServerThere
 		f.Server, _ = ce.Details["name"].(string)
+	case contract.CodePlatformQuotaExceeded: // setup puts it behind "Your hub did not take this server:"
+		body := ce.Body()
+		f.Message = strings.TrimSuffix(e.words().Limit(&body), onItsOwn)
 	}
 	return f
 }

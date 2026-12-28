@@ -53,6 +53,7 @@ type codex struct {
 	codexOptions
 	home   string
 	client string                // the program its session files name as their maker
+	source string                // and where that ran; "" is codex-acp
 	chats  map[string]*codexChat // read's goroutine only
 	life   context.Context       // done when the process ends, and with it what still runs
 	die    context.CancelFunc
@@ -114,13 +115,11 @@ func runCodex(args []string) int {
 	if c.home == "" {
 		c.home = filepath.Join(os.Getenv("HOME"), ".codex")
 	}
-	if raw, err := os.ReadFile(filepath.Join(c.home, "fake.json")); err == nil {
-		if err := json.Unmarshal(raw, &c.codexOptions); err != nil {
-			fmt.Fprintf(os.Stderr, "fake.json: %v\n", err)
-			return 2
-		}
+	var err error
+	if c.codexOptions, err = codexOptionsOf(c.home); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		return 2
 	}
-	c.Version, c.Mode = cmp.Or(c.Version, "0.171.0"), cmp.Or(c.Mode, "agent")
 	if len(args) > 0 {
 		return c.command(args)
 	}
@@ -144,6 +143,17 @@ func runCodex(args []string) int {
 		c.close(s)
 	}
 	return code
+}
+
+// codexOptionsOf are the options in a home's fake.json, and the defaults of the others.
+func codexOptionsOf(home string) (o codexOptions, err error) {
+	if raw, no := os.ReadFile(filepath.Join(home, "fake.json")); no == nil {
+		if err = json.Unmarshal(raw, &o); err != nil {
+			return o, fmt.Errorf("fake.json: %w", err)
+		}
+	}
+	o.Version, o.Mode = cmp.Or(o.Version, "0.171.0"), cmp.Or(o.Mode, "agent")
+	return o, nil
 }
 
 // command is what `codex <args>` does in a shell.
@@ -530,7 +540,7 @@ func (s *codexChat) write(typ string, payload any) {
 			history = "legacy"
 		}
 		s.line("session_meta", map[string]any{"session_id": s.id, "id": s.id, "timestamp": now(), "cwd": s.cwd, "runtime_workspace_roots": []string{s.cwd},
-			"originator": s.c.client, "cli_version": s.c.Version, "source": "vscode", "model_provider": "openai",
+			"originator": s.c.client, "cli_version": s.c.Version, "source": cmp.Or(s.c.source, "vscode"), "model_provider": "openai",
 			"base_instructions": map[string]any{"text": strings.Repeat("You are Codex. ", 1200)}, "history_mode": history, "git": map[string]any{}})
 	}
 	if typ != "" {

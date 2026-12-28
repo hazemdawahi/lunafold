@@ -1,7 +1,6 @@
-// Package tools is `lunafold mcp`: the tool server over stdio with which any agent lists, reads, waits for and ends the
-// commands that Lunafold keeps (contracts/jobs.md §7).
-//
-// Not switched on: no agent is started with it yet.
+// Package tools is `lunafold mcp`, a tool server over stdio. In a run of Lunafold's own an agent lists, reads, waits for and
+// ends the commands that Lunafold keeps with it (contracts/jobs.md §7); no run gets it yet. On a computer it starts commands on
+// the owner's other machines (§14).
 package tools
 
 import (
@@ -23,6 +22,10 @@ import (
 
 // Options are what the tool server works with.
 type Options struct {
+	// There serves the four tools of a computer (jobs.md §14) in the place of those of a session; Version is all that they need
+	// beside it.
+	There Source
+
 	Store contract.JobStore
 	// Failure is the byte at which the first line begins that has a failure behind the byte from (store.Store.Failure).
 	// nil: new output that is too long to show is shown from its first byte.
@@ -71,6 +74,7 @@ type server struct {
 	// gave is when jobs_wait last came back with output, ranOut how many of its calls ran out in this reply.
 	gave   time.Time
 	ranOut int
+	client string // the name that the agent gave
 }
 
 // Serve answers what an agent asks on in, until in ends or ctx does.
@@ -165,7 +169,7 @@ func (s *server) handle(line []byte) {
 	case "ping":
 		s.send(message{ID: m.ID, Result: struct{}{}})
 	case "tools/list":
-		s.send(message{ID: m.ID, Result: map[string]any{"tools": json.RawMessage(tools)}})
+		s.send(message{ID: m.ID, Result: map[string]any{"tools": json.RawMessage(s.tools())}})
 	case "tools/call":
 		s.call(m)
 	case "": // an answer, and this server asks nothing
@@ -174,27 +178,48 @@ func (s *server) handle(line []byte) {
 	}
 }
 
+func (s *server) tools() string {
+	if s.There != nil {
+		return thereTools
+	}
+	return tools
+}
+
 func (s *server) initialize(params json.RawMessage) any {
 	var p struct {
 		ProtocolVersion string `json:"protocolVersion"`
+		ClientInfo      struct {
+			Name string `json:"name"`
+		} `json:"clientInfo"`
 	}
 	_ = json.Unmarshal(params, &p)
+	s.mu.Lock()
+	s.client = contract.HardwareText(p.ClientInfo.Name)
+	s.mu.Unlock()
 	if !slices.Contains(versions, p.ProtocolVersion) {
 		p.ProtocolVersion = versions[len(versions)-1]
 	}
 	text := kept + instructions
-	if s.NotKept {
+	if s.There != nil {
+		text = thereInstructions
+	} else if s.NotKept {
 		text = notKept + instructions
 	}
 	return map[string]any{"protocolVersion": p.ProtocolVersion, "capabilities": map[string]any{"tools": struct{}{}},
 		"serverInfo": map[string]string{"name": "lunafold", "version": s.Version}, "instructions": text}
 }
 
-// arguments are those of all four tools.
+// arguments are those of all tools.
 type arguments struct {
 	ID   string `json:"id"`
 	From *int64 `json:"from"`
 	Find string `json:"find"`
+
+	Machine    string `json:"machine"`
+	Command    string `json:"command"`
+	Folder     string `json:"folder"`
+	WithoutEnv bool   `json:"without_env"`
+	Wait       bool   `json:"wait"`
 }
 
 // call runs a tool beside the others, so that it can be cancelled.
@@ -214,23 +239,26 @@ func (s *server) call(m message) {
 		}
 	}
 	var tool func(context.Context) (result, error)
-	switch p.Name {
-	case "jobs_list":
+	fits := "id and find are texts, from is a whole number."
+	switch {
+	case s.There != nil:
+		fits = "machine, command, folder and id are texts, without_env and wait are true or false."
+		tool = s.thereTool(p.Name, p.Arguments, p.Meta.ProgressToken)
+	case p.Name == "jobs_list":
 		tool = s.list
-	case "jobs_read":
+	case p.Name == "jobs_read":
 		tool = func(ctx context.Context) (result, error) { return s.read(ctx, p.Arguments) }
-	case "jobs_wait":
+	case p.Name == "jobs_wait":
 		tool = func(ctx context.Context) (result, error) { return s.wait(ctx, p.Arguments.ID, alive) }
-	case "jobs_stop":
+	case p.Name == "jobs_stop":
 		tool = func(ctx context.Context) (result, error) { return s.stop(ctx, p.Arguments.ID) }
-	default:
+	}
+	if tool == nil {
 		s.send(message{ID: m.ID, Error: &rpcError{-32602, "Unknown tool: " + p.Name}})
 		return
 	}
 	if bad != nil {
-		tool = func(context.Context) (result, error) {
-			return result{}, refusal("These arguments do not fit: id and find are texts, from is a whole number.")
-		}
+		tool = func(context.Context) (result, error) { return result{}, refusal("These arguments do not fit: " + fits) }
 	}
 
 	id := string(m.ID)

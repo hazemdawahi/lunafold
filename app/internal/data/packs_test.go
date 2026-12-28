@@ -180,7 +180,7 @@ func TestPacksMeet(t *testing.T) {
 // The file sync takes a file that has a data set of its own, and the pack's line of it goes as well.
 func TestReleaseAFileInAPackAndAlone(t *testing.T) {
 	_, other := met(t, contract.DeviceLaptop)
-	if _, err := other.layer.Release(t.Context(), testSpace, "data/0000.txt"); err != nil {
+	if _, err := other.layer.Release(t.Context(), testSpace, "data/0000.txt", 1); err != nil {
 		t.Fatal(err)
 	}
 	other.remove("data/0000.txt")

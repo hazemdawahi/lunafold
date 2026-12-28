@@ -471,7 +471,7 @@ const at = Date.UTC(2026, 5, 1, 20, 30);
 const LIMITS = [
   ["database or disk is full: SQLITE_FULL", 507, "insufficient_storage", { limitName: "doStorage" }],
   ...(
-    [["rows written", "doRowsWrittenPerDay"], ["rows read", "rows read"], ["duration", "duration"], ["volume of requests", "doRequestsPerDay"]] as const
+    [["rows read or written", "doRowsWrittenPerDay"], ["rows written", "doRowsWrittenPerDay"], ["rows read", "doRowsWrittenPerDay"], ["duration", "doRowsWrittenPerDay"], ["volume of requests", "doRequestsPerDay"]] as const
   ).map(([what, quota]) => [`Exceeded allowed ${what} in Durable Objects free tier.`, 503, "platform_quota_exceeded", { quota, resetAt: nextUtcMidnight(at), retryAfterMs: 3.5 * 3_600_000 }] as const),
 ] as const;
 

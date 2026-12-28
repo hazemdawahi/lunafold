@@ -12,6 +12,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"syscall"
 	"time"
 
@@ -24,17 +25,15 @@ import (
 // What the keeper and its reader say to each other over the one connection between them, a line each. Behind ready the keeper
 // says the command's exit code.
 const (
-	ready      = "ready"       // the job has its lock and its place, and the command comes next
-	stopped    = "stopped"     // in the place of ready: somebody ended the job before it began, and nothing runs
-	notStarted = "not started" // behind ready: the system refused to start the command, and nothing runs
-	passedOn   = "passed on"   // the reader: the agent has the end, and all of the output
-	heldBack   = "held back"   // the reader: the agent gets the end later, or not all of the output (jobs.md §3 step 5)
+	ready      = "ready"     // the job has its lock and its place, and the command comes next
+	began      = Began       // behind ready, only for a job of __start: the command runs
+	stopped    = "stopped"   // in the place of ready: somebody ended the job before it began, and nothing runs
+	notStarted = NotStarted  // behind ready: the system refused to start the command, and nothing runs. The next line says why
+	passedOn   = "passed on" // the reader: the agent has the end, and all of the output
+	heldBack   = "held back" // the reader: the agent gets the end later, or not all of the output (jobs.md §3 step 5)
 )
 
-const (
-	readerFd   = 3 // that connection, in the helper and in the keeper
-	machineArg = "machine"
-)
+const readerFd = 3 // that connection, in the helper and in the keeper
 
 // launch starts the keeper in a session of its own and leaves at once. From then on the keeper is nobody's child, and no
 // agent that ends its commands finds it below itself.
@@ -108,7 +107,7 @@ type keeper struct {
 }
 
 // keep is the keeper. Nobody reads its exit code or its errors but a person who starts it by hand.
-func keep(dir, id string, onMachine bool) int {
+func keep(dir, id string, onMachine, begins bool) int {
 	dir = hide(dir)
 	renameSelf("job-keeper")
 	k := &keeper{folder: filepath.Join(dir, id), reader: os.NewFile(readerFd, "reader"), said: make(chan string, 3),
@@ -144,9 +143,15 @@ func keep(dir, id string, onMachine bool) int {
 		return failed(k.job.Remove())
 	}
 	if err := k.start(l.JobRecord, onMachine); err != nil {
+		if errors.Is(err, unix.EAGAIN) {
+			err = errors.New("this machine has reached its limit of programs for one user")
+		}
 		_ = k.job.Remove()
-		_ = k.say(notStarted)
+		_ = k.say(notStarted + "\n" + strings.ReplaceAll(err.Error(), "\n", " "))
 		return failed(err)
+	}
+	if begins {
+		_ = k.say(began)
 	}
 	go func() {
 		for lines := bufio.NewScanner(k.reader); lines.Scan(); {
@@ -222,6 +227,11 @@ func (k *keeper) watch() {
 					continue
 				}
 			case c.pid == k.sid:
+				// A machine that goes down signals the command and this keeper in one moment. What this one was told comes to the disk
+				// before the end does: when it is killed between the two, the command seems to have ended by itself.
+				if len(k.signals) > 0 {
+					k.stopNow(jobs.StopSignals[<-k.signals])
+				}
 				k.mainEnded(&c)
 			case k.behind[c.pid]:
 				k.behindAt = time.Now()
@@ -452,8 +462,8 @@ func (k *keeper) finish() error {
 	for { // on a full disk it goes on, with its lock: else the job would be lost for ever, although it is known how it ended
 		k.noteMain(ranOn)
 		err := k.job.Finish(end)
-		if err == nil || errors.Is(err, fs.ErrNotExist) { // somebody took the folder away
-			return err
+		if err == nil || errors.Is(err, fs.ErrNotExist) || end.StoppedBy == contract.JobStopperMachine {
+			return err // somebody took the folder away, or the machine goes down and waits for this keeper
 		}
 		select {
 		case <-k.signals:

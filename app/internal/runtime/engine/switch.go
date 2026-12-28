@@ -18,7 +18,7 @@ const offerWait = 30 * time.Second
 // It runs after each welcome, and when a terminal's claude starts (or is matched to its session) for
 // a session not held here, which covers a daemon restart.
 func (e *Engine) OfferSwitches(ctx context.Context) {
-	if e.d.Role != contract.DeviceLaptop || e.d.Sessions == nil {
+	if e.d.Role != contract.DeviceLaptop || e.d.Sessions == nil || e.d.BackgroundOnly {
 		return
 	}
 	open := e.wrappers.runningSessions()

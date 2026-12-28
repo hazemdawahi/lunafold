@@ -33,7 +33,7 @@ export class Ask {
 
   /**
    * The device's answer, or a FilesError: what the device refused, `unavailable` after `ms`, `rate_limited`. One that is
-   * `urgent` goes out however many others are open, and is none of them.
+   * `urgent` (a Stop of a job, all that big files ask) goes out however many others are open, and is none of them.
    */
   async ask(deviceId: string, msg: OutMsg, ms: number, urgent = false): Promise<Record<string, unknown>> {
     const others = [...this.open.values()].filter((q) => q.counts && q.deviceId === deviceId);

@@ -36,6 +36,13 @@ func AliveSince(pid int, written time.Time) bool {
 	return err != nil || sameProcess(start, written, time.Now())
 }
 
+// Started is when pid began, by this PC's clock; false for a pid that nobody has, and for a process that has ended: Windows
+// goes on naming its times while another program, such as the virus scanner, still has it open.
+func Started(pid int) (time.Time, bool) {
+	at, err := started(pid)
+	return at, err == nil && pid > 0 && Alive(pid)
+}
+
 func started(pid int) (time.Time, error) {
 	h, err := windows.OpenProcess(windows.PROCESS_QUERY_LIMITED_INFORMATION, false, uint32(pid))
 	if err != nil {

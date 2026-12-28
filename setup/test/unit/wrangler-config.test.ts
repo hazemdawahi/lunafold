@@ -67,7 +67,7 @@ describe("wrangler.json (config.md §4)", () => {
       assets: {
         directory: "./web",
         binding: "ASSETS",
-        not_found_handling: "single-page-application",
+        not_found_handling: "none",
         run_worker_first: ["/v1/*", "/dav", "/dav/*", "/share-target"],
       },
       vars: {

@@ -160,6 +160,13 @@ export async function parseCommitRequest(body: unknown): Promise<CommitRequest> 
     for (const [sid, v] of Object.entries(e)) epochs[sid] = int(v, `epochs.${sid}`);
     req.epochs = epochs;
   }
+  if (body["seen"] !== undefined) {
+    const e = body["seen"];
+    if (!isRecord(e)) throw bad("seen", "type");
+    const list = Object.entries(e);
+    if (list.length > changes.length) throw bad("seen", "count");
+    req.seen = Object.fromEntries(list.map(([sid, v]) => [sid, int(v, `seen.${sid}`)]));
+  }
   if (body["options"] !== undefined) {
     const o = body["options"];
     if (!isRecord(o)) throw bad("options", "type");

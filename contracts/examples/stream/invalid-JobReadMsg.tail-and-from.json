@@ -1,0 +1,10 @@
+{
+  "v": 1,
+  "type": "job.read",
+  "id": "r01m9zkryy0ys2p98t5whwhykhk",
+  "ts": 1797431405000,
+  "jobId": "job_01m9zkryy0ys2p98t5whwhykhk",
+  "for": "owner",
+  "tail": 100,
+  "from": 0
+}

@@ -2,17 +2,33 @@ package daemon
 
 import (
 	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/tls"
+	"crypto/x509"
 	"errors"
+	"fmt"
+	"io"
+	"log"
+	"math/big"
+	"net"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/hazemdawahi/lunafold/app/internal/contract"
 	"github.com/hazemdawahi/lunafold/app/internal/contract/fakes"
+	"github.com/hazemdawahi/lunafold/app/internal/runtime/routerapi"
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/secrets"
+	"github.com/hazemdawahi/lunafold/app/internal/runtime/statustext"
 )
 
 func checksByID(cs []contract.DoctorCheck) map[string]contract.DoctorCheck {
@@ -49,6 +65,88 @@ func TestDoctorReportsEveryProblem(t *testing.T) {
 	for _, c := range got {
 		if strings.Contains(c.Message, "lfd_") {
 			t.Fatalf("doctor printed a token: %s", c.Message)
+		}
+	}
+}
+
+// Cloudflare stopped the hub: nothing on this computer is wrong, and nobody is sent to his network.
+func TestDoctorSaysWhenTheRouterRests(t *testing.T) {
+	// The body that a hub at its limit answers with.
+	hub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		at := time.Now().UTC().Truncate(24 * time.Hour).Add(24 * time.Hour).UnixMilli()
+		w.WriteHeader(http.StatusServiceUnavailable)
+		fmt.Fprintf(w, `{"error":{"code":"platform_quota_exceeded","message":"a Cloudflare daily quota is used up","retryable":true,"retryAfterMs":%d,`+
+			`"details":{"quota":"doRowsWrittenPerDay","resetAt":%d}}}`, at-time.Now().UnixMilli(), at)
+	}))
+	defer hub.Close()
+	api := &routerapi.Client{BaseURL: hub.URL, Token: func(context.Context) (string, error) { return "a token", nil }}
+	_, err := api.GetMode(context.Background())
+	const day = `^Your hub rests: Cloudflare's limit for today is reached\. It goes on (at|tomorrow,) \d\d:\d\d\. There is nothing to do\.$`
+	capped := contract.NewError(contract.CodePlatformQuotaExceeded, "the Cloudflare account reached the spending limit that its owner set")
+	capped.Details = map[string]any{"quota": "spendingCap"}
+	stopped := contract.DaemonStatus{Spaces: []contract.DaemonSpaceStatus{{LastError: &contract.ErrorBody{Code: contract.CodeUnavailable}}, {}},
+		AgentFiles: []contract.NamespaceSyncStatus{{LastError: &contract.ErrorBody{Code: contract.CodePlatformQuotaExceeded}}}}
+	words := statustext.Words{Now: time.Now()}
+	for _, c := range []struct {
+		name string
+		err  error
+		want string
+	}{
+		{"not connected", fmt.Errorf("mode: %w", err), day},
+		{"connected, and the hub takes nothing new", stoppedForTheDay(stopped, words), day},
+		{"his own spending limit", capped, `^Your hub rests: the spending limit that you set at Cloudflare is reached\.$`},
+	} {
+		in := DoctorInput{Secrets: fakes.NewSecrets(), Adapter: fakes.NewAdapter(), RouterErr: c.err}
+		got := checksByID(Doctor(context.Background(), in))["router"]
+		if got.OK || got.Severity != "warn" || got.Fix != nil || !regexp.MustCompile(c.want).MatchString(got.Message) {
+			t.Errorf("%s: %+v", c.name, got)
+		}
+	}
+	if err := stoppedForTheDay(contract.DaemonStatus{Spaces: stopped.Spaces}, words); err != nil {
+		t.Errorf("a hub that does not answer a folder: %v", err)
+	}
+}
+
+// The hub's certificate is good only between two dates. When this computer's day is not between them, its clock is named.
+func TestDoctorNamesAWrongClock(t *testing.T) {
+	const wrong = "this computer's clock looks wrong, so its secure connection to the hub fails"
+	hour, day := time.Hour, 24*time.Hour
+	for _, c := range []struct {
+		name     string
+		from, to time.Duration
+		clock    bool
+	}{
+		{"begins in an hour", hour, 90 * day, true},
+		{"ended yesterday", -90 * day, -day, true},
+		{"signed by nobody known", -day, 90 * day, false},
+	} {
+		key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+		if err != nil {
+			t.Fatal(err)
+		}
+		cert := &x509.Certificate{SerialNumber: big.NewInt(1), IPAddresses: []net.IP{net.IPv4(127, 0, 0, 1)},
+			NotBefore: time.Now().Add(c.from), NotAfter: time.Now().Add(c.to), ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth}}
+		der, err := x509.CreateCertificate(rand.Reader, cert, cert, &key.PublicKey, key)
+		if err != nil {
+			t.Fatal(err)
+		}
+		hub := httptest.NewUnstartedServer(http.NotFoundHandler())
+		hub.TLS = &tls.Config{Certificates: []tls.Certificate{{Certificate: [][]byte{der}, PrivateKey: key}}}
+		hub.Config.ErrorLog = log.New(io.Discard, "", 0)
+		hub.StartTLS()
+		api := &routerapi.Client{BaseURL: hub.URL, Attempts: 1, Token: func(context.Context) (string, error) { return "a token", nil }}
+		_, err = api.GetMode(context.Background())
+		hub.Close()
+		got := checksByID(Doctor(context.Background(), DoctorInput{Secrets: fakes.NewSecrets(), Adapter: fakes.NewAdapter(), RouterErr: err}))["router"]
+		if got.OK || got.Severity != "error" || got.Fix == nil {
+			t.Errorf("%s: %+v", c.name, got)
+			continue
+		}
+		if c.clock && (got.Message != wrong || *got.Fix != "set the clock") {
+			t.Errorf("%s: %s; fix: %s", c.name, got.Message, *got.Fix)
+		}
+		if !c.clock && (!strings.HasPrefix(got.Message, "router unreachable: ") || !strings.HasPrefix(*got.Fix, "check the network")) {
+			t.Errorf("%s: %s; fix: %s", c.name, got.Message, *got.Fix)
 		}
 	}
 }

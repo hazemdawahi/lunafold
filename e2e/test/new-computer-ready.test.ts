@@ -11,16 +11,16 @@
 // Then a new computer whose small disk gets full in the middle of an install, and one whose old computer runs Lunafold
 // without all of this: it left no list, so one line says it, and everything else works.
 import { execFileSync } from "node:child_process";
-import { appendFileSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, renameSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { appendFileSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
-import { untrue, here, WORK_HERE, type HasTools, type Wanted } from "../src/coming-back.ts";
+import { WORK_HERE, type Wanted } from "../src/coming-back.ts";
 import { DiskImage, DISK_IMAGES, roomFor, space } from "../src/disk-image.ts";
-import { Downloads, NPM } from "../src/downloads.ts";
+import { Downloads } from "../src/downloads.ts";
 import { Homebrew, type Brewed } from "../src/homebrew-stand-in.ts";
-import { runOnce, type Laptop } from "../src/instances.ts";
+import type { Laptop } from "../src/instances.ts";
 import type { NewComputer } from "../src/new-computer.ts";
-import { Hub, hubText, newestFirst } from "../src/new-laptop.ts";
+import { gone, Hub, hubText, installs, lastTouched, newestFirst, saying, startsWithProjects, switches, toldAll } from "../src/new-laptop.ts";
 import { atAnotherPath, makeProjects, makeSetup, put, work, writeSession, type OldSession } from "../src/old-laptop.ts";
 import { harnessEnv } from "../src/paths.ts";
 import { step } from "../src/scenario.ts";
@@ -56,70 +56,11 @@ if (gate.binaries === null) {
   it.skip(`projects that are ready on a new computer wait for: ${gate.missing.join("; ")}`, () => {});
 }
 
-/** The switches of a daemon that gets projects ready in a test. `counts`: how many bytes each byte of its disk counts for. */
-const switches = (downloads: Downloads, brew: Homebrew | null, counts = 1): Record<string, string> => ({
-  LUNAFOLD_TEST_PROJECT_URL: downloads.url,
-  LUNAFOLD_TEST_PROJECT_DISK: String(counts),
-  ...(brew && { LUNAFOLD_TEST_HOMEBREW: brew.prefix }),
-});
-
-/** Nobody touched a file or a folder below `dir` since then. The folders are last: packages are younger than their lock file. */
-function lastTouched(dir: string, days: number): void {
-  const at = (Date.now() - days * 24 * 60 * 60 * 1000) / 1000;
-  const all = readdirSync(dir, { withFileTypes: true, recursive: true });
-  for (const e of [...all.filter((x) => x.isFile()), ...all.filter((x) => x.isDirectory())]) utimesSync(join(e.parentPath, e.name), at, at);
-}
-
-/** The owner's own `npm ci` in a project, long before the new computer. Its registry answers in this process. */
-async function installs(c: Laptop, project: string): Promise<void> {
-  const r = await runOnce(process.execPath, [NPM, "ci", "--no-audit", "--no-fund"], { ...c.env(), PATH: `${dirname(process.execPath)}:/usr/bin:/bin` }, "", join(c.spacePath, project));
-  if (r.code !== 0) throw new Error(`npm ci in ${project} ended with ${r.code}: ${r.stderr}`);
-}
-
-/**
- * The first computer starts with its projects, and once more when the hub has them: its list is made of the projects that it
- * knows at its start, and then every five minutes.
- */
-async function startsWithProjects(s: Stack, old: Laptop): Promise<void> {
-  await old.start();
-  await new Hub(s).hasFiles(old);
-  await old.stop();
-  await old.start();
-}
-
-/** The hub has all of these sessions, and the first computer said so: from now on it may be gone. */
-async function toldAll(s: Stack, sessions: Pick<OldSession, "id">[]): Promise<void> {
-  await waitFor("the first computer keeps no part of a session for itself", async (seen) => {
-    const all = await Promise.all(sessions.map(async (x) => (await s.phone.session(x.id)) as unknown as { stateSync: string }));
-    seen.value = all.map((x) => x.stateSync);
-    return all.every((x) => x.stateSync !== "metadata") ? true : undefined;
-  }, { timeoutMs: 120_000, intervalMs: 500 });
-}
-
 /** Its packages are on the disk. */
 const packed = (c: Laptop, project: string): boolean =>
   project === "notes" ? Uv.ready(join(c.spacePath, project)) : existsSync(join(c.spacePath, project, "node_modules", `${project}-kit`, "index.js"));
 /** When its folder of packages was made. */
 const madeAt = (c: Laptop, project: string): number => statSync(join(c.spacePath, project, project === "notes" ? ".venv" : "node_modules")).birthtimeMs;
-
-/** Ends the first computer for good. The next one belongs to the same person: its folders have the same names. */
-async function gone(s: Stack): Promise<string> {
-  const old = s.laptop as Laptop;
-  await old.stop();
-  renameSync(old.o.dir, `${old.o.dir}-gone`);
-  mkdirSync(old.o.dir);
-  return old.o.dir;
-}
-
-/** What `lunafold back` says now, on one line and without its breaks, which has to be true, and once it says `what`. */
-const saying = (c: NewComputer, tools: HasTools | null, want: Wanted, what: string | RegExp, timeoutMs = READY_MS): Promise<string> =>
-  waitFor(`lunafold back says ${what}`, async (seen) => {
-    const said = await c.cliOk("back");
-    seen.value = said;
-    expect(untrue(said, here(c, tools, want), want), said).toEqual([]);
-    const text = said.replace(/\s+/g, " ");
-    return (typeof what === "string" ? text.includes(what) : what.test(text)) ? text : undefined;
-  }, { timeoutMs, intervalMs: 1_000 });
 
 /** The session goes on there, and its agent's shell finds the project's Node, which this computer has nowhere else. */
 async function goesOnWithNode(s: Stack, hub: Hub, c: NewComputer, id: string, project: string | null): Promise<void> {

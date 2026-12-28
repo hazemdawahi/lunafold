@@ -83,6 +83,138 @@ func TestLookOneFile(t *testing.T) {
 	d.trash("changed after all", "replaced data/train.bin 2")
 }
 
+// data-moves.md §3.2: a version says how long ago the youngest of its files changed on the disk. A first look can find what is there
+// since a week, and a copy that keeps the time of the old file (cp -p) is new all the same.
+func TestLookSaysTheAgeOfAVersion(t *testing.T) {
+	const day = 24 * time.Hour
+	began := time.Now()
+	d := newLaptop(t)
+	// The disk has the time of the computer, and the clock of the layer is a week ahead of it.
+	d.clock.Advance(began.Add(7 * day).Sub(d.clock.Now()))
+	old := func(when string, l Look, path string, want time.Duration) {
+		t.Helper()
+		i := slices.IndexFunc(l.Changes, func(c contract.DataChange) bool { return c.Path == path })
+		if i < 0 {
+			t.Fatalf("%s: nothing is said of %s: %q", when, path, changes(l))
+		}
+		// The files of this test are younger than its begin by the time that it runs.
+		if got := time.Duration(*l.Changes[i].AgeMs) * time.Millisecond; got > want || got < want-time.Since(began)-time.Second {
+			t.Errorf("%s: %s is %v old, want %v", when, path, got, want)
+		}
+	}
+	d.big("runs/old.pt", 2*mib)
+	for _, p := range names("runs/", ".txt", 11) {
+		d.write(p, p)
+	}
+	old("the first look", d.look(), "runs/old.pt", 7*day)
+	l := d.settled()
+	old("not answered yet", l, "runs/old.pt", 7*day+settle)
+	old("a pack that needed two looks", l, "runs", 7*day+settle)
+	d.say(l)
+	if set := d.record("said", "runs/old.pt", 1, d.id); set.ChangedAt < began.Add(-time.Second).UnixMilli() || set.ChangedAt > time.Now().UnixMilli() {
+		t.Errorf("the router has %v for a file of %v", time.UnixMilli(set.ChangedAt), began)
+	}
+
+	d.restart()
+	d.clock.Advance(day)
+	d.write("runs/0001.txt", "one of them changed")
+	l = d.look()
+	old("one file of a pack", l, "runs", 8*day+settle)
+	d.say(l)
+	d.remove("runs/0003.txt")
+	l = d.settled()
+	d.said("nothing but a delete", l, "put runs 2 10")
+	old("nothing but a delete", l, "runs", 0)
+	d.say(l)
+
+	// The clock was set ahead since the last look at everything: the time of the file is from before that look, which did not see it.
+	d.everywhere()
+	d.big("runs/new.pt", 3*mib)
+	d.clock.Advance(time.Hour)
+	old("a file that the last look did not see", d.look(), "runs/new.pt", time.Hour)
+	d.everywhere()
+	d.big("runs/busy.pt", 3*mib)
+	d.use = func() ([]contract.DataOpen, error) {
+		return []contract.DataOpen{{Path: d.path("runs/busy.pt"), Writing: true}}, nil
+	}
+	d.look()
+	d.use = nil
+	d.clock.Advance(time.Hour)
+	old("one that a look saw while it was written", d.look(), "runs/busy.pt", time.Hour)
+}
+
+// What a look cannot say yet has the time of its own change, and not that of the look: who asks at the end of a command has to know
+// what of it is from before that end.
+func TestLookGivesWhatWaitsItsOwnTime(t *testing.T) {
+	d := newLaptop(t)
+	d.clock.Advance(time.Now().Add(7 * 24 * time.Hour).Sub(d.clock.Now())) // so the time of a look is never one of the disk
+	for _, p := range names("data/", ".txt", 13) {
+		d.write(p, p)
+	}
+	d.big("runs/last.pt", 2*mib)
+	d.sync()
+	waits := func(when string, want ...string) {
+		t.Helper()
+		d.clock.Advance(time.Hour)
+		l := d.look()
+		d.said(when, l)
+		var got []string
+		for _, f := range l.Fresh {
+			got = append(got, f.Path)
+			if f.ChangedAt > time.Now().UnixMilli() {
+				t.Errorf("%s: %s has the time of the look", when, f.Path)
+			}
+		}
+		if slices.Sort(got); !slices.Equal(got, want) {
+			t.Errorf("%s: %q waits, want %q", when, got, want)
+		}
+	}
+	d.write("data/0001.txt", "it settled")
+	d.write("data/new.txt", "nobody knows whether more comes")
+	waits("an input folder waits for all of its files", "data", "data/new.txt")
+	d.keep.fail["data/0001.txt"] = errors.New("the disk is busy")
+	waits("a file could not be read", "data")
+	clear(d.keep.fail)
+	d.sync()
+	d.big("runs/last.pt", 3*mib)
+	d.big("data/0002.txt", contract.DataMinBytes)
+	d.write("data/0003.txt", "changed too")
+	d.keep.pastErr = errors.New("no room")
+	waits("the version before does not get into the trash", "data", "data/0002.txt", "runs/last.pt")
+}
+
+// What never goes by itself is named with its own time too: who asks at the end of a command has to know whether the command wrote it.
+func TestLookNamesWhatNeverGoes(t *testing.T) {
+	d := newLaptop(t)
+	d.clock.Advance(time.Now().Add(7 * 24 * time.Hour).Sub(d.clock.Now())) // so the time of a look is never one of the disk
+	d.big("runs/last.pt", 2*mib)
+	d.keep.fail["runs/last.pt"] = fs.ErrPermission
+	d.write("runs/a\\b.txt", "123")
+	d.write("runs/Icon\r", "") // a Mac keeps the picture of the folder in it
+	files, rules := []string{"runs/a\\b.txt 3", "runs/last.pt 2097152"}, map[string]string{"runs/a\\b.txt": "backslash", "runs/last.pt": "unreadable"}
+	if os.Geteuid() != 0 { // root reads every folder
+		d.big("runs/closed/best.pt", 2*mib)
+		if err := os.Chmod(d.path("runs/closed"), 0); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = os.Chmod(d.path("runs/closed"), 0o755) })
+		files, rules["runs/closed/"] = slices.Insert(files, 1, "runs/closed/ 0"), "unreadable"
+	}
+	d.settled()
+	l := d.everywhere()
+	d.said("nothing of it goes", l)
+	var got []string
+	for _, f := range l.Fresh {
+		got = append(got, fmt.Sprintf("%s %d", f.Path, f.Size))
+		if at := time.UnixMilli(f.ChangedAt); !f.Left || time.Since(at) < 0 || time.Since(at) > time.Hour {
+			t.Errorf("%+v is not left with its own time", f)
+		}
+	}
+	if slices.Sort(got); !slices.Equal(got, files) || !maps.Equal(l.Left, rules) || l.Waiting != 0 {
+		t.Errorf("left are %q and %q with %d that wait, want %q and %q", got, l.Left, l.Waiting, files, rules)
+	}
+}
+
 // data.md §2.4: when a file is settled.
 func TestLookWaitsUntilAFileSettled(t *testing.T) {
 	open := func(rel string, writing bool) func(*device) {
@@ -1157,12 +1289,14 @@ func TestLookMeetsAStep(t *testing.T) {
 	e.quiet("a pack came")
 }
 
-// data-moves.md §3.2: a change has the time of the file itself, a pack's the youngest one's, and never one that is still to come.
+// data-moves.md §3.2: a change has the time of the file itself, as the disk's own clock says it: not one that a program gave the file,
+// and never one that is still to come. So what came last is the newest, and comes home first.
 func TestLookSaysWhenAFileChanged(t *testing.T) {
+	began := time.Now()
 	d := newLaptop(t)
-	at := func(h int) time.Time { return d.clock.Now().Add(time.Duration(h) * time.Hour) }
-	now := at(0)
-	for h, p := range map[int]string{-3: "runs/three.pt", -2: "runs/two.pt", 5: "runs/later.pt"} {
+	d.clock.Advance(began.Sub(d.clock.Now())) // the disk has the time of the computer
+	at := func(h int) time.Time { return began.Add(time.Duration(h) * time.Hour) }
+	for h, p := range map[int]string{-99: "runs/past.pt", 5: "runs/later.pt"} {
 		d.big(p, 2*mib)
 		if err := os.Chtimes(d.path(p), at(h), at(h)); err != nil {
 			t.Fatal(err)
@@ -1171,30 +1305,38 @@ func TestLookSaysWhenAFileChanged(t *testing.T) {
 	for i, p := range names("data/", ".txt", 11) {
 		d.writeAt(p, p, at(-10-i))
 	}
-	got := map[string]time.Duration{}
 	l := d.settled()
 	for l.Waiting > 0 { // the one from the future
 		d.clock.Advance(time.Hour)
 		l = d.look()
 	}
+	got := map[string]int64{}
 	for _, c := range l.Changes {
-		got[c.Path] = time.UnixMilli(*c.ChangedAt).Sub(now)
+		got[c.Path] = *c.ChangedAt
+		if age := d.clock.Now().UnixMilli() - *c.ChangedAt; *c.AgeMs != age {
+			t.Errorf("%s is %d ms old, and changed %d ms ago", c.Path, *c.AgeMs, age)
+		}
 	}
-	want := map[string]time.Duration{"runs/three.pt": -3 * time.Hour, "runs/two.pt": -2 * time.Hour, "data": -10 * time.Hour}
-	if later := got["runs/later.pt"]; later > d.clock.Now().Sub(now) || later <= 0 {
-		t.Errorf("a file from the future: %v", later)
-	}
-	delete(got, "runs/later.pt")
-	if !maps.Equal(got, want) {
-		t.Errorf("got %v, want %v", got, want)
+	for _, p := range []string{"runs/past.pt", "runs/later.pt", "data"} {
+		if changed := time.UnixMilli(got[p]); changed.Before(began.Add(-time.Second)) || changed.After(time.Now().Add(settle)) {
+			t.Errorf("%s changed at %v, and the test began at %v", p, changed, began)
+		}
 	}
 	d.sync()
+	d.clock.Advance(time.Hour)
 	d.write("data/old.txt", "old")
-	if err := os.Chtimes(d.path("data/old.txt"), now.Add(-99*time.Hour), now.Add(-99*time.Hour)); err != nil {
-		t.Fatal(err)
+	d.big("runs/last.pt", 3*mib)
+	for _, p := range []string{"data/old.txt", "runs/last.pt"} {
+		if err := os.Chtimes(d.path(p), at(-99), at(-99)); err != nil {
+			t.Fatal(err)
+		}
 	}
-	if l := d.settled(); len(l.Changes) != 1 || *l.Changes[0].ChangedAt < now.Add(-10*time.Hour).UnixMilli() {
-		t.Errorf("an old file came to a pack: %+v", l.Changes)
+	l = d.settled()
+	d.said("what came last", l, "put data 1 12", "put runs/last.pt 0 1")
+	for _, c := range l.Changes {
+		if *c.ChangedAt <= max(got["data"], got["runs/past.pt"]) {
+			t.Errorf("%s came last, and is no newer than the others", c.Path)
+		}
 	}
 }
 
@@ -1384,7 +1526,11 @@ func TestLookTrashFails(t *testing.T) {
 	d.big("data/a.bin", 3*mib)
 	d.remove("data/b.bin")
 	d.keep.pastErr = errors.New("no room")
-	d.said("no trash", d.settled())
+	none := d.settled()
+	d.said("no trash", none)
+	if len(none.Fresh) != 2 {
+		t.Errorf("%+v is not what the router does not know", none.Fresh)
+	}
 	d.keep.pastErr = nil
 	d.said("the trash works", d.look(), "put data/a.bin 1 1", "delete data/b.bin 1")
 	d.trash("the trash works", "deleted data/b.bin 1", "replaced data/a.bin 1")

@@ -44,7 +44,9 @@ func power(t *testing.T) (set func(mains bool)) {
 	write("systemd-inhibit", "#!/bin/sh\n[ \"$1 $2 $4 $5\" = '--what=idle --who=Lunafold --mode=block cat' ] || exit 1\necho $$ > '"+lockFile+"'\ncat\n", 0o755)
 	oldInhibit, oldSupplies := inhibit, supplies
 	inhibit, supplies = dir+"/systemd-inhibit", dir+"/supply"
-	t.Cleanup(func() { inhibit, supplies = oldInhibit, oldSupplies })
+	oldWSL := inWSL
+	inWSL = func() bool { return false }
+	t.Cleanup(func() { inhibit, supplies, inWSL = oldInhibit, oldSupplies, oldWSL })
 	return set
 }
 
@@ -69,3 +71,14 @@ func kill(t *testing.T) {
 }
 
 func without(*testing.T) { inhibit = "/nowhere/systemd-inhibit" }
+
+// Windows decides about the sleep of a PC, whatever a program in its WSL 2 holds.
+func TestNothingHoldsInWSL(t *testing.T) {
+	power(t)
+	inWSL = func() bool { return true }
+	_, over := hold(t)
+	<-over
+	if Holds(t.Context()) || len(holders(t)) != 0 {
+		t.Error("it says that it holds")
+	}
+}

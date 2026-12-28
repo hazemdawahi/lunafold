@@ -2876,10 +2876,10 @@ shadcn/ui's own parts.
   `localStorage`, names, states and times: the newest sessions (`webLastLookSessionsMax`) with title, folder, project,
   agent, model, machine and how full the context is, the machines with the processors, memory, graphics cards and disk
   they report and how many files only they had (D-682), the linked folders with their sizes, the projects, the
-  deployment's mode, and how many things needed the owner. Never a message, a prompt, a draft, the words of a request or
-  a question, a command, a file's name or content, a path of a held delete, a warning, an error message, a passkey, a
-  browser, an app password or a token: what is copied is named field by field (`router/web/src/state/remember.ts`), so
-  anything new stays out. At most
+  deployment's mode, how many things needed the owner, and how many jobs there were. Never a message, a prompt, a draft,
+  the words of a request or a question, a command, a file's name or content, a path of a held delete, a warning, an error
+  message, a passkey, a browser, an app password or a token: what is copied is named field by field
+  (`router/web/src/state/remember.ts`), so anything new stays out. At most
   `webLastLookMaxBytes`; it ends with the web session, after `webLastLookMaxAgeMs` at the latest, and is gone at
   sign-out, in every tab of that browser at once, at a `401` and with another deployment. It is read back as text from
   outside, checked field by field, and gives no right to anything: the hub is asked at the same moment, and its answer
@@ -6256,6 +6256,42 @@ Inputs: data.md and its decisions (§51); the code that is there since then (`ap
   until then the page says where the file is. Source: data.md
   §6.1; data-moves.md §10; state.md §10.4; https://github.com/git-lfs/git-lfs/blob/main/docs/spec.md (the OID is the
   SHA-256 of the content).
+- **D-997 The router says with every line where a big file ended, and that version decides.** A big file becomes an
+  ordinary one, and that is deleted or written again. Two ways tell a device of it: `data.changed`, and the entries
+  and deletes of the feed. They come in any order, late, twice, or wait for a transfer, and a restart can lie between
+  them. In the meantime a program can write a new big file at the path, which must not go for old news. So each entry
+  and each delete that came with the end or after it has `wasData`, the version of that end, and the device compares
+  it with the version that its data layer has: the same or older goes, a newer one stays (data-moves.md §4.5). It
+  compares in one step with letting go, since the router's answer for a new file can come between the two. And after a
+  start it waits with all this until the records of the data layer are open. When they never open, it waits with that
+  one file alone, after a few tries, and says so. A records file that the database cannot read is put aside, and new
+  ones begin: a deleted big file can come back then, a smaller harm than a device without big files. The router has
+  the records and the index in one database, so what it says of both in one answer is true of one moment. Three rules
+  make the comparison sure. **An entry of any kind counts:** a folder or a link that took the place of a big file is
+  as new as a file there. A `put` of an older version meets it as a conflict, and a commit with `fromData` counts as
+  one of a deleted file only when the index has nothing there. A device names such an entry when no folder or link is
+  on its own disk: one from before a rule stays in the index, and the file would wait for ever for somebody to delete
+  it. **No path gets a number twice:** when the router
+  forgets records, it keeps the highest version among them, one number for each workspace, and a path without a record
+  begins above it. **Without a record the entry wins:** a `put` has to name it, whatever its `base` is. Only a number
+  above all that the router knows is newer than the entry, since then its storage went back (§4.4). Why: the first way
+  was to remember what the feed had said until the word came, and the word until the feed had said it. Two hostile
+  reviews found eight orders in which such a memory was stale, lost with a restart, or stopped the program: a deleted
+  file stayed on one computer, or came back on all. Two more found what the three rules mend: an edit that was in no
+  folder any more, devices that never agreed, and an old big file in the place of a month of work. What it costs: one
+  number in the lines of paths that had a big file, and one row for each workspace of which records were forgotten. A
+  router of before does not say it: then the index is asked for an entry, and a delete waits for `data.changed`. Until
+  that came the file can come back, so the router is updated first (D-567). The router forgets an end after
+  `historyRetentionDays`. A computer that was away for longer takes the ordinary file that is there by then, and its
+  own goes to the trash, or becomes a conflict copy when it was edited. Where that file was deleted too, it says its
+  old big file again, as a new one. A program that knows no big files and puts a folder or a link at the path sends
+  the big file to the trash of every device: such an entry is not marked. Source: the reviews of December 26 and 27,
+  2026; data-moves.md §4.1, §4.4, §4.5.
+- **D-998 The way that a start gives through the router carries the next versions too.** Whether a new version of a file is taken or
+  waits (`no_path`) asks for a straight way, and between two computers also for the way of their start, in its direction: what
+  the command reads goes there, what it makes comes home. Why: the first training came home, and the second one into the same
+  folder never did, nor did data that was changed after the first. Cost: none; the day's limits count each version as before.
+  Source: data-moves.md §4.4, §5.8.
 - **D-1160 Stop, Pause and Remove count the big files too.** A server that stops looks for new big files at once, waits
   while they go to a computer, and names those that stay; bytes that go straight are progress like an upload. A workspace
   that the owner paused sends and takes no big file on that device. The question before a removal names the big files
@@ -6632,8 +6668,10 @@ Counts of rows and requests are those of workerd with the router's own storage.
   Beside a bucket the second copy in the own storage ends at 40 % and at 10 % too, and only what that storage took
   counts: else the day on which a bucket is added would use itself up. Extends D-504. Why these numbers: an edit that is
   sent alone takes 7 rows and 6 requests, and a new version of a conversation 7 to 10 rows and 6 to 9 requests. An
-  ordinary day of hard work takes 22,000 to 38,000 of the 100,000 rows, so it fits into what first copies leave. With 10 % the same day would end after two to four hours. A first copy
-  of 3 GB in 47,000 files took 53,000 rows, so it still goes in one day. The last 5,000 rows are one to five hours of
+  ordinary day of hard work takes 22,000 to 38,000 of the 100,000 rows. Since D-1126 a first copy that takes its whole
+  share leaves 31,500 for it, so the hardest of those days ends early then. With 10 % the same day would end after two to
+  four hours. A first copy of 3 GB in 47,000 files took 53,000 rows, so it still goes in one day, and with a larger
+  reserve it would not. The last 5,000 rows are one to five hours of
   sessions that run. Cost: a first copy of 100,000 small files takes two days; the hardest days alone (5,000 edits, each
   sent alone, 100 MB of conversations and ten moves are 60,000 to 90,000 rows) do not fit beside a first copy, and then
   edits wait on their computer until 00:00 UTC; a session that moves out of a project of many small files that the router
@@ -6820,12 +6858,12 @@ trials with git 2.38.0, 2.54.0 and 2.56.1, npm 10.9.4 and CocoaPods.
   (not movable or copyable); https://github.com/npm/cli (`workspaces/arborist/lib/shrinkwrap.js`, `assertNoNewer`);
   https://github.com/yarnpkg/berry (`packages/yarnpkg-core/sources/Project.ts`, `linkEverything`); environment.md §6.
 
-## 83. A job seen from outside its machine (2026-12-24)
+## 83. A job seen from outside its machine (2026-12-24, 2026-12-26)
 
-Not switched on. The four parts below are packages, classes and functions that nothing calls yet: a server's runner is one
-process as before, no device sends a job, no router has a route for one, and no page shows one. jobs.md §10 and machine.md
-§1.5 say what holds today, and they change together with the code that calls these parts. D-850 takes the place kept for
-D-447. Inputs: the parts of section 48; the outputs of ten test runners in `app/internal/jobs/store/testdata/runners/`.
+D-850 to D-853 describe parts that were built before anything called them; D-830 to D-839 connect them, for a server and
+for a computer, and change jobs.md §1, §2, §4, §6, §8, §10 and §12, files-api.md §12 and machine.md §1.5 with them. How a
+job starts is another section's. D-850 takes the place kept for D-447. Inputs: the parts of section 48; the outputs of
+ten test runners in `app/internal/jobs/store/testdata/runners/`.
 
 - **D-850 A server's container stays while a job runs.** `lunafold runner` becomes two processes. The outer one starts
   the inner one, which does all that the runner does today; it holds no connection and runs no agent. When the inner one
@@ -6877,6 +6915,86 @@ D-447. Inputs: the parts of section 48; the outputs of ten test runners in `app/
   only a few open questions at a time; a Stop goes out beside them and is never refused for their number. Why: a Stop
   for a laptop that just fell asleep must not end a job the next morning. Cost: the owner taps again; a Stop whose
   answer got lost can have worked, and the next list shows it. Source: stream.md §2, §4; modes.md §7.
+- **D-830 A computer keeps jobs as a server does.** One package, `runtime/jobhost`, knows the folder, the store and the
+  list of the jobs, and the daemon and the runner both use it. On a computer the store is read in the daemon itself,
+  since the folder is the owner's and so is the daemon; on a server a helper reads it as the agents' user (jobs.md §6).
+  No stop, restart or update of the daemon ends a job: its keeper is nobody's child. Whether a device keeps jobs is
+  said by the capability `jobs` alone, never by its system, so a computer with Windows is asked for nothing today and
+  needs no change of the router or the page on the day it keeps some. Why: "train it on my desktop" has to survive the
+  desktop's own Lunafold, which is updated and restarted more often than a server's. Cost: a shutdown, and on Linux a log
+  out without lingering, still ends a job; nobody can hold that off without a service of the system. Source: jobs.md §2,
+  §4, §8; config.md §7; systemd "KillMode=process"; launchd.plist(5) "AbandonProcessGroup"; loginctl(1) "enable-linger".
+- **D-831 A job needs no session.** `sessionId` in JobRef becomes optional, and such a job counts from a server and from a
+  computer. README.md §2 forbids to change a required field, because an older reader could rely on it. There is none: no
+  device ever sent a JobRef, no router passed one on, and section 83 said so until now. Every other field that comes
+  with it is new and optional. Why: a computer of the owner's asks for a job without any session of Lunafold's, and an
+  invented session id would show up wherever sessions are counted. Cost: a reader has to look before it uses the field.
+  Source: README.md §2; stream.md §7.6 before this change ("which no device and no router sends yet").
+- **D-832 The list says a job from the yes on, and for a week.** A job without a session is in its device's list from the
+  moment in which its start was accepted, so a start that waits for files, packages, data or the owner's yes is seen,
+  and it stays for `jobKeepDays` after its end: "how did it go?" on Monday has an answer for Friday's job, and the
+  device keeps the output for as long. The status for the pages has only what waits, runs or ended within a day,
+  counted from when the router heard of the end, because a computer can fall asleep between a failure and the word of
+  it. An empty list and no list are two things: no job, and not known. A count makes a new list only when its whole
+  percent moved. Why: a job of nine hours that counts each second would send a message every 5 seconds and use up a good
+  part of a free day's writes; now it is about 100. Cost: a count on the page can be up to one percent old. Source:
+  jobs.md §10; config.md §9 `deviceStatusMinIntervalMs`; Cloudflare Durable Objects "Pricing" (rows written on the Free
+  plan).
+- **D-833 Nothing rings at the end of a job.** The router works out which ends are news (D-852) and leaves them there; the
+  push kind `job_ended` stays reserved. A job that failed, did not start or waits for a yes is seen on the page for a day
+  and in the answer of the tool for a week. Why: Lunafold's first job is to work in the background and not to call. Cost:
+  a job that fails after an hour is seen when somebody looks. Source: push.md §1; jobs.md §10.
+- **D-834 A server's stop, counted.** Docker gives a container 30 s (`machineStopTimeoutS`). Whoever stops a job waits for
+  the time that the job has and `jobStopGraceMs` (10 s) more, for a keeper that is slow or was suspended. With the 20 s
+  that `machineJobsStopS` had, that is 30 s: a job that ignores its signal would take the runner's last words and the
+  leases with it. So a job has 15 s, whoever asks gives up after 25 s, and all calls together, the one after the runner's
+  end included, are over after `jobsStopMaxMs` (28 s). The sessions are given back beside it, within the 25 s that they
+  have always had, not after it. Why: every part of a stop has to be over before Docker's end, which leaves jobs `lost`
+  and leases to run out. Cost: a job that needs more than 15 s to save does not get it. Source: jobs.md §8; machine.md
+  §1.5; Docker "docker container stop" (`--timeout`).
+- **D-835 What a device answers for a start, a slow end and an id that nobody knows.** Extends D-853. A start that waits has
+  no output, so a read gives the start's own words with 0 bytes, and a Stop ends the start: the page and the tools need
+  no second pair of questions. A Stop is answered when the job has ended, not when it was asked to: its question may take
+  the job's `jobStopGraceMs` longer than others, and an answer without an end says that the job still runs. When a
+  computer asks for an id that is in no list, the router asks the device all the same, since a start may have been
+  accepted a moment ago or its answer lost; only the device can say `not_found`. A page has no such id and gets the 404 at
+  once. Why: "stopped" that is not true, and "not there" for a job that begins just then, would both lead to a second
+  start. Cost: one question to a device for an id with a typing error. Source: jobs.md §12.
+- **D-836 A job without a session is the owner's.** His computers and his page list, read and stop it on every device; an
+  admin token lists and stops, and reads no output; a machine does nothing of the three. A Stop needs no step-up. Where
+  the owner stops a server and agreed to end what runs, its jobs end before the last saving, as his own Stop, so what a
+  job writes at its end is saved with the rest. Why: agents on a server run commands that nobody watches, and must not
+  read or end what runs on his computers; and a Stop has to be the easiest thing on the page. Cost: a job that an agent
+  on a server would like to follow is out of its reach; whoever holds a page's session can end a job; and a program that
+  was started at the top of a repository can show its owner a value of an environment file further down, since a mask
+  looks only between the job's folder and that of its space. Source: auth.md §12; power.md §11.5; modes.md §5; jobs.md
+  §6.
+- **D-837 A computer that sleeps is said to sleep until it is back.** `presence` says `sleeping` only while the
+  connection of the computer lives, which is about half a minute, and then `offline`, as of one that broke. So
+  `Device.asleep` keeps the computer's last word: it is there after `presence.sleeping` with the reason `system_sleep`,
+  also once the connection has ended, until the next `hello` or `presence.awake`. After a shutdown, or a stop of
+  Lunafold there, it is absent. Why: a job on a computer that sleeps stands still and goes on when that wakes, and in
+  the morning its owner has to read that, and not that the computer cannot be reached. After a shutdown the same words
+  would be wrong, because the job is over. Cost: a computer whose battery ran out in its sleep is said to sleep until it
+  starts again. Source: stream.md §3, §5; files-api.md §12; jobs.md §8.
+- **D-838 A keeper takes what it needs before the command does.** Before its "ready" it takes one block of the disk for
+  the end of the job, and writes the end into that: a disk that the command has filled does not keep it out. When the
+  machine goes down it tries this once and leaves, because the machine waits for it. The limit on processes for a
+  command on a machine is counted from now: what the user of the agents has when the command starts, and so many more;
+  and a command that does not start with it is tried once more without it. Why: a job whose end was not written counts
+  as `lost`, although it was known how it ended, and a server's stop waited its whole time for it. And Linux counts the
+  processes of a user on the whole host: where other containers had programs under the same user number, a fixed limit
+  was used up, and no command could start any more. Cost: 4 KB for each job that runs; and a full disk that puts each
+  change into a new block, such as a Mac's, can still refuse the end. Source: jobs.md §2.1, §4; getrlimit(2)
+  `RLIMIT_NPROC`.
+- **D-839 A job that is over costs nothing more.** What was counted in its output stands in `counts.json`, so a new
+  helper, a new daemon and a new runner read no old output again to say how many lines and failures it had. And the
+  router has a job in its answers for `jobKeepDays` at the longest: one that ended from when it heard of the end, and
+  one whose device went away while it ran from when that was last heard of. What the device sent stays, so its next list
+  brings the job back. Why: beside 573 MB of old outputs a server that started again said only after 18 seconds what
+  runs on it (measured); and a job of a computer that was sold stood on the page for ever, with a Stop that could stop
+  nothing. Cost: one more small file for each job with a long output; and a job on a computer that was away for more than
+  a week is out of sight until that is back. Source: jobs.md §2.1, §10, §11; config.md §9 `jobKeepDays`.
 
 ## 84. A picture of a server's web app, and which port has one (2026-12-24)
 
@@ -7387,13 +7505,15 @@ message, route or number of the protocol changes, and the app itself does not ch
   before that release only somebody who builds it can try it, and later it is as old as the last release. Source:
   modes.md §3.2, §4.1; router/web/e2e/mock/picture.ts; docs/guide/early-version.md;
   https://vercel.com/docs/deployments/vercel-ignore.
-- **D-885 The first screen takes at most 330 KB, gzipped.** Counted are the HTML, the scripts and the styles of both
+- **D-885 The first screen takes at most 340 KB, gzipped.** Counted are the HTML, the scripts and the styles of both
   pages that load before the app's first screen shows. The letters and the moon's picture are not: they are compressed
   already, and the website has the same letters. Measured on the day of this decision: 274 KB. The app keeps its own
   budget. `make demo` fails above the number, which is a limit of a build and no setting of a device, so it stands in
   the check beside the build and not in config.md §9. Why: people open it from a link on a phone, and the whole hub
-  comes with it. Cost: the check names the parts of the first screen, and a new one is added there. Source:
-  router/web/scripts/check-build.mjs (`START_BUDGET_GZ`).
+  comes with it. Cost: the check names the parts of the first screen, and a new one is added there. The limit was
+  330 KB until December 26, 2026, when the app got a second side (D-1060). The demo shows the side with sessions, which
+  is a part of its own since then, so it loads the start of both: 334 KB. Source: router/web/scripts/check-build.mjs
+  (`START_BUDGET_GZ`).
 
 ## 88. Folder trust: nothing of a folder hides from its list (2026-12-23)
 
@@ -7531,6 +7651,21 @@ passkey was tried: that is why D-895 stays switched off.
   value; one row for each file and computer, some 240 rows for a computer that joins 40 projects with two files each, of
   100,000 a day on a free account. Source: values.md §10.5, §10.7,
   <https://developers.cloudflare.com/durable-objects/platform/pricing/>.
+- **D-999 Whose edit it is, and since when a computer has a file, hang on no millisecond.** (1) A text that comes again
+  with the same names and with a time at most `valuesLookIntervalMs` off is the same edit, also when a computer that got
+  the whole text passes it on: the entry stays as it is, with its writer. (2) An edit does not move `at`: from the first
+  one on, the writer has a row of its own. (3) A file that stays as it is on its computer keeps its names at the router,
+  and `asIs` says why it lacks nothing. (4) A text that was merged is as new as its newest part when the question is
+  what it brings to others; to win over another edit it keeps its time from before the copy. Why: a computer works the
+  router's clock out anew at each look, so the time of one edit comes out a few milliseconds off. Whether an edit on
+  another computer was told as on its way or as a later one, and whether a name that the owner took out came back on a
+  new computer, hung on who spoke first. And with three computers, the value that only the first one had went from the
+  third one's file when the file of the second one has another hard link. A name that was added elsewhere within 30 s
+  after a computer got its file came into that file by way of a third computer that merged it, and one that was added
+  later did not. Cost: a second edit within 15 s that changes only a value keeps the time of the first in the list; one
+  row more for a file that the owner edits; and a fourth computer that takes a merged text whole has the time from
+  before the copy, so by way of it a name that was added within those 30 s can still come into the file. Source:
+  values.md §4.2, §10.5; an end to end test that was red once at GitHub, December 27, 2026.
 
 ## 90. Projects that a new computer gets ready (2026-12-25)
 
@@ -8002,10 +8137,207 @@ Nothing changes for a person, and no message changes: protocol v1 stays as it is
   error anywhere. A router from before this keeps the first 16 as ever, so what is new there does not start, and what
   works today goes on. Cost: none. Source: stream.md §5; router/src/control/ws.ts.
 
+## 104. A command on another machine (2026-12-26)
+
+A computer's agent, or the owner in a terminal, starts a command on another of his machines (jobs.md §13, §14). The numbers of
+the group `starts` in config.md §9 are proposals: nobody measured them on real machines yet.
+
+- **D-1010 The caller makes the id, and the target writes the start down before it says yes.** A target never starts one
+  id twice, and a start that was being made when the program died is not made again: it says that nobody knows. Why: an
+  answer can get lost at every step, and a training that runs twice spoils its own checkpoints. So the only safe question
+  after a lost answer is the same one again. A stop counts by the same rule: only when the disk has it, or has no note of
+  the start any more, since the next program would begin what the disk still says. A command of which nobody knew, and
+  that begins late, loses the end that was none. Cost: a crash in one short moment leaves a start that a person has to
+  repeat. Source: jobs.md §13.3, §13.5, §13.6; https://pubs.opengroup.org/onlinepubs/9799919799/functions/fsync.html.
+- **D-1011 A `200` is the target's own word, an error is the router's.** Once one try of an id ended without a clear
+  answer, only the first counts. A target that refuses answers with an `ack`. Why: "gpu-box is offline" after a lost
+  answer does not say that the first try did not arrive, and "nothing was started" would then be false. A device's `error`
+  becomes `unavailable`, whatever its code was. So `over` without a word of the job, and a machine that was removed
+  meanwhile, mean "not known" too. Cost: two places say why a start did not happen, and sometimes nobody can say it.
+  Source: jobs.md §13.2; files-api.md §12.2.
+- **D-1012 The router stores no command, and nothing waits in it.** It asks once, on an open connection. A machine that is
+  not there is refused at once. Why: a command can hold what nobody should keep, and a start that comes an hour later,
+  when the machine wakes, is one that nobody expects any more. The same holds on the way: a start that lay in the
+  connection of a computer that slept is not taken. And a start waits for nobody who was not asked: a big file that only a
+  third computer has, with no way to this machine, is told, in the output too, and never waited for. Cost: who wants a
+  machine that sleeps has to wake it and ask again, and a command can miss such a file. Source: jobs.md §13.1, §13.2,
+  §13.4.
+- **D-1013 A computer runs a command of another one without a question of its own.** The agent on the caller asks before
+  its tool, and a typed command is the yes of whoever typed it, also of an agent that works without questions. On a server
+  the project's packages and its `setup.sh` run first, by the same yes. `runJobs` in the target's own file turns it off,
+  and no message changes that. It is off by itself on a computer that a company manages or that another person
+  administers. Why: who holds a linked computer changes the files, git hooks and agent settings of the others already; a
+  second question at a machine where nobody sits would only stop the work. Cost: a hub in the wrong hands, a stolen device
+  token, or an admin token, which can make one, can run commands on the owner's computers. A start that the caller signs
+  would close the first of the three and is not built. Source: auth.md §12; config.md §1; environment.md §10.4.
+- **D-1014 A start waits until the folder is ready, and its one clock measures movement and not age.** It ends when
+  nothing moved for `runWaitMaxMs`, at a new start of the system, and on a server that is told to stop. Only what this
+  project waits for counts as movement: with the whole workspace a person at work in another project kept a forgotten
+  start alive for ever. "Nothing can come" ends a start only after `runNoWayMs`, since a device that just came has not
+  said yet whom it reaches. A file of the project that could not be written here ends it too, with its name: the command
+  would use yesterday's. Why: 28 GB can take two days over a free router and are worth the wait, but a training that
+  begins by itself two days after everybody forgot it is not. Cost: a start whose data trickles can wait for long, and one
+  file with wrong rights stops all commands of its project there. Source: jobs.md §13.4, §13.6; state.md §8.1.
+- **D-1015 A start on a computer installs nothing.** It waits for an install that runs, and says what is missing. On a
+  computer that gets projects ready it is a use of its project like any other, so an install that may come there comes first.
+  Why: a computer is the owner's own place, and many have a conda environment beside a `requirements.txt` that nobody
+  installs; a refusal, or an install into it, would be wrong there. Cost: the command can fail for a missing package, which the
+  first look tells within seconds. Source: jobs.md §13.4; environment.md §10, §11.5.
+- **D-1016 `run` carries the mark that makes Claude Code ask before every call.** `"anthropic/requiresUserInteraction":
+  true` in the tool's `_meta`, beside `destructiveHint` and `openWorldHint`. No other tool has it. Lunafold's entry goes
+  only into the settings of an agent that a person saw ask. Why: Claude Code can work in a mode in which nobody is asked
+  before a tool, and this command runs outside of every sandbox, on another machine. Its maker made the mark for a tool
+  whose question is the point of it: it holds in every mode and against a rule that allows the tool. The tool takes only
+  the whole name of a machine, so that the question names the one that is meant. Cost: no "do not ask again", so ten
+  starts are ten questions, and a run of Claude Code without a person cannot start anything with the tool. That does not
+  hold for `lunafold run` in an agent's shell: only the agent's own rule for shell commands asks there. A client that does
+  not know the mark ignores it. Source: https://code.claude.com/docs/en/mcp ("Require approval for a specific tool").
+- **D-1017 The tools speak the revisions of MCP with `initialize`.** `server/discover` of the revision 2026-07-28 is answered with
+  "Method not found". Why: the specification lets a client of both kinds ask `server/discover` first over stdio and fall back to
+  `initialize` on such an error, and the clients that we read do that or begin with `initialize`. Cost: a client that speaks
+  only the new revision gets no tools; none is known. Source:
+  https://modelcontextprotocol.io/specification/2026-07-28/basic/versioning; https://github.com/openai/codex
+  (`codex-rs/rmcp-client`); https://github.com/modelcontextprotocol/typescript-sdk (`src/types.ts` of 1.x).
+- **D-1018 Two computers pass big files through the router's tunnel, live.** It is the data pipe with its own proof, and the
+  router keeps none of it. Why: a data folder that git ignores never left its computer, so a training on the desktop had no
+  data and its checkpoint stayed there. The hub's free storage is too small for either. Cost: both computers have to be on
+  at once, every byte crosses the internet even between two machines on one desk, and a free router passes on about 14 GB a
+  day. Source: data-moves.md §5.8; stream.md §12.2, §12.5; https://developers.cloudflare.com/durable-objects/platform/limits/.
+- **D-1019 That way has a direction, and a start opens it.** A project's data goes to the device that runs a command of
+  it, and what that device made goes to the computer that asked, once nothing works there any more. Everything else
+  between two computers stays where it is. Why: a computer wants every big file of its workspaces, so an open way would
+  copy the desktop's 300 GB of data sets to each laptop. A start that the device refuses opens nothing: the router takes
+  back what it wrote for it. Data that a server deleted there earlier comes again for a new start, when another device
+  still has it; what it made and deleted itself stays away, such as old checkpoints. Whether something is a result is the
+  age of the file and not the moment in which the router heard of it: an old checkpoint that is looked at late is none.
+  Cost: a third computer does not get the results by itself. Source: data-moves.md §4.1, §5.1, §5.8, §8.1.
+- **D-1020 A conflict copy that a job made comes home like any result.** Every other one stays on its device until somebody
+  asks. Why: two machines can write `results/same.txt` in the same minute. The first one that the router hears of has the name,
+  and the second would otherwise lie on a server where nobody looks. Cost: two files where the person expects one. Source:
+  data-moves.md §5.1, §8.1; data.md §5.4.
+- **D-1021 "The results are in your folder" needs three proofs.** `endSeq` of the target, the same commit applied here,
+  and nothing in `GET /v1/data/missing`. `endSeq` is written only after everything that was changed up to the job's end
+  was told to the router, big files too. The sentence always names its limit: what git ignores outside of the folders for
+  results stays there. And files that never go, since nobody can read them there or their name does not sync, do not hold
+  it back: the job has the note `left`, and that is said with it. Why: the sentence makes a person turn the machine off,
+  and nearly every build writes into a `dist/` or `target/` that git ignores. A big file counts only two minutes after its
+  last change, so a job that writes a checkpoint and ends would else look finished before anybody knew of the file. Cost:
+  the sentence comes some minutes after the end, with one more behind it after every job. Source: jobs.md §13.9, §14.5;
+  data.md §2.1, §2.4.
+- **D-1022 The caller sends only when its own big files are known.** The flush names those that changed a moment ago, and
+  the start waits for them. Why: the target would find nothing missing and train on the older file. A log that never rests
+  is no reason to wait: only an input folder and a big file by itself hold a start up. A large ordinary file on its way to
+  the hub is waited for like a big one. When the file sync made a conflict copy of a file of this computer, because
+  another machine was first, the next start is refused once with both names: the command would run the other version.
+  Cost: a start right after a download waits about two minutes more. Source: config.md §3; jobs.md §14.3.
+- **D-1023 On a computer the command gets the environment of the owner's shell, asked once and kept in memory.** Why: the
+  daemon has the `PATH` of setup time, without conda, nvm or `CUDA_HOME`, and "python: not found" is no way to train a
+  model. The shell has to be interactive: Ubuntu's `.bashrc` returns at once in one that is not, and conda and nvm write
+  behind that line. What looks like a secret in that environment is masked in every output, since an output goes to the
+  router and to an agent. Cost: a start file that never ends costs `runShellEnvMs` once and gives the plain environment,
+  which the output says. Source: config.md §7; jobs.md §6; https://www.gnu.org/software/bash/manual/bash.html (Bash
+  Startup Files).
+- **D-1024 One capability for each thing, and the system only chooses words.** `job_start` says that a device takes
+  commands, `data_relay` that a computer passes big files on. Neither the router nor the tools ask for macOS, Linux or
+  Windows. Why: a Windows PC takes none today, and on the day when it does, only its own `hello` changes. `job_start` is
+  said only beside `data`: a device that cannot tell which data it lacks would start a command without it. The words of a
+  person stay apart in the same way: `lunafold stop` ends a command by its id and turns a server off by its name, and
+  without a word it does nothing, since it would turn off the only server. Cost: one more word to type for who has one
+  server. Source: stream.md §5; jobs.md §13.1, §14.6; files-api.md §13.
+
+## 108. The first screen of a workspace (2026-12-26)
+
+The web app without sessions of our own (`agentSessions` absent, D-1081): what there is, whether all of it is level, and
+what waits for the owner. It has one root, `#/`, and no tabs and no side list.
+
+- **D-1060 The page has two sides, and one line at its root chooses.** With `agentSessions` it is the page with its shell,
+  Home, sessions and agents as it was. Without it, it is the workspace: the first screen, the projects, the machines, the
+  files, the hub and the settings. Screens that both need are the same code. The side with sessions is a download of its
+  own with everything that only it starts (the taps that are sent again, the rings), so a page without them loads and
+  runs none of it. Why: a test of the field in every screen would be forgotten in one of them, and the first screen has
+  to be there fast on a phone. Each side has its own size limit in `check-build.mjs`: 170 KB for the workspace's first
+  screen, and 266.4 KB for the heaviest ordinary one of the other side, which measured 246.3 KB as one start-up and 263.7
+  KB as two. Cost: an address of the other side shows the first screen; the page with sessions starts one request later.
+  Source: files-api.md §14.1; router/web/src/ui/App.tsx; router/web/scripts/check-build.mjs.
+- **D-1061 The browser remembers which side it showed.** One entry in `localStorage`, written with each status: `on`, or
+  no entry. It is read before anything is drawn, so nobody sees the other side for a moment, and a browser that knows
+  nothing shows the workspace. A status that says otherwise turns the page in place, without a reload, and drops what
+  was only the other side's. The entry says nothing about the owner and stays after a sign-out. Why not the copy of last
+  time (D-412): that ends with the session, after seven days and with each new version, and the side would be guessed
+  again. Cost: the first visit after a change of the switch draws one side and then the other. Source: files-api.md
+  §14.1; router/web/src/state/app.ts.
+- **D-1062 Without sessions the page asks for the status alone.** The projects come with `projects.changed`, and the
+  `sessions.changed` with `done` says that all of them are there. The page never sends `GET /v1/sessions`, keeps no
+  session that a message has, and says "no project" only when the list of each linked folder is there. Why: a hub without
+  sessions refuses them, and a page that waited for their answer would never have loaded. Cost: none. Source: stream.md
+  §6; router/web/src/ui/projects/known.ts.
+- **D-1063 "Everything is up to date" is said only when the page knows it.** One place makes the one sentence under the
+  title, from the status and the lists of big files, and the first rule that fits wins. It says nothing while an answer
+  is on its way or did not come: without the live connection, with a status whose `serverTime` is before that of
+  `welcome`, without the list of big files of each linked folder (a hub that has no such route has none), and while a
+  machine that is on has not said `in_sync` or git holds a lock there. Else it says the worst there is. First what needs
+  a person: a linked folder that is missing or too big, a full disk, a delete or a change that the hub holds (from
+  `guards`, not from the machine's report), files that are only on one machine, what may not be read, changes that a
+  machine could not write, a file that waits for a yes, syncing that stopped. Then what goes on by itself: files that
+  are only on a machine that is away, files that wait for the hub, what moves, a pause. Then a machine without a
+  connection that has a job without an end, since what that job writes is only there. Then big files: one that is on its
+  way to a machine, one that only one machine has, one that a machine that is on lacks. "Everything else is up to date."
+  stands with one of these only while it is true of all the others. A machine that is away and only lacks changes is
+  normal and no news. Its count is that of its last report, however old: only somebody at that machine can make it
+  wrong. Why: a person closes a laptop on this sentence, so it may be missing and never be false. Cost: a hub that was
+  started again while no machine is connected has only the reports that it stored, which can be older than the last ones
+  by `deviceReportSaveIntervalMs`: it can call all of it up to date although a machine had said more. After a yes to a
+  delete, a machine that is away still counts those files in its last report, and one that was closed between an upload
+  and its next report counts what went up: both are said to be only there until it is on again. An agent at work on a
+  computer without a net is not seen, only a job is. News of big files come at most every `dataProgressMs`. A status
+  that the hub began before a new connection and sent on it counts as an older one, so the sentence comes with the next.
+  All that makes the sentence is a download of its own, for the size of the start (D-1060): while that is lost, nothing
+  is said. Source: files-api.md §12, D-682; data-moves.md §7; router/web/src/state/upToDate.ts;
+  router/web/src/ui/dashboard/line.ts, bigLine.ts.
+- **D-1064 A project says where its files are, by the hub's word alone.** One computer and no server: its name. Else "All
+  computers", then the servers, two by name and the rest as a number. A hub that names no servers for a project gives each
+  server the whole folder, so all of them are named; only a hub that names them can say that a server has none, and the
+  page says it only when the list of every linked folder is here. Why: a guess from the jobs or the sessions would be
+  wrong on the day a server is new. Cost: the hub does not say which computer has a project, so one that was made while
+  another computer was off is said to be on all computers until that one is on. Source: state.md §13, §17;
+  router/web/src/state/places.ts; router/web/src/ui/projects/known.ts.
+- **D-1065 The lists of the first screen stand still.** What stands above them, the sentence, what needs a yes and the
+  jobs, comes with more than one answer. So the copy of last time (D-412) also keeps the width of the window, how high
+  the first two were, in pixels, and how many jobs there were, and nothing of what any of them said. The heights count
+  only within bounds and in a window of the same width. Until the answer is whole, the sentence keeps its height, one
+  quiet shape has the room of what needs a yes, and each job has a quiet line, three at most. Without a copy there are
+  shapes under the title, and then all of it comes at once. The answer is whole when the status is here, the sentence is
+  known, the files with two versions are counted, and the cards and the jobs that show have their download and their
+  names. After `webSlowAfterMs` the page shows what it has. While the hub cannot be reached nothing has a shape in its
+  place, and what is known stands there. Why: a list that moves under a finger opens the wrong project. Cost: a first
+  visit shows its lists one or two answers later, and in a window of another width they move once. Source:
+  router/web/src/state/remember.ts; router/web/src/ui/dashboard/Dashboard.tsx.
+- **D-1066 Without sessions a machine's state has one word, and "Off" is said only by its power.** The first screen,
+  the list of machines and the page of one take it from one function. A machine with a connection is "On", and a
+  computer that sleeps is "Asleep". "Off" is a server whose power says so. One that was here and has no connection is
+  "Offline", also when its power says that it runs. One that never connected is "Not connected" as a server and "Not
+  seen yet" as a computer; of that computer the first screen says nothing. A server that was let in and is not there
+  yet has the word of its add (auth.md §3.1): "Getting ready", or "Stopped before it was ready". The list and the page
+  add since when. Starting, stopping, what failed and a word about its files stay as they were. Why: the same server
+  was "Off" on one screen and offline on the next, and a person who reads "Off" of one that runs goes and starts it, or
+  believes that it costs nothing. Cost: a server without a power of its own that somebody switched off is "Offline".
+  With sessions the words stay as they were, "Ready" too. Source: power.md §14; router/web/src/state/words.ts.
+- **D-1067 One visit keeps the page, and a download that got lost is asked for again.** When the service worker takes
+  over on a first visit, the page asks once more for the files that it has loaded by then, so that it opens without a
+  net after that one visit. A part of the page whose download failed is tried once more after 2 s before it counts as
+  a fault. In the page's build an `import()` waits for all files of its part: Safari never asks again for a lost file
+  that a part imports, and that part stayed dead until the page was loaded anew. The downloads for the next taps wait
+  until the first screen stands, on another screen for the hub's answer, and no longer than `webSlowAfterMs`: sooner
+  they take the line from what a first visit waits for. Cost: a first visit asks for its files twice, the second time
+  from the browser's own cache (a private window of Safari has none: 208 requests for 135 files). A part that cannot
+  come says so 2 s later. The build changes two places of Vite's own helper, and stops with a clear error when Vite
+  changes them. Source: router/web/scripts/files-first.ts; router/web/src/ui/shell/part.tsx;
+  router/web/src/ui/shell/WorkspaceShell.tsx; router/web/src/main.tsx; measured in Playwright's Chromium and WebKit.
+
 ## 110. One switch for sessions of our own (2026-12-25)
 
 A session of our own is one that Lunafold starts and shows itself, as against an agent that a person runs in his own
-window. So far the switch decides nothing but the field of D-1081.
+window. D-1080 and D-1081 are the switch, D-1082 to D-1092 what is different while it is off.
 
 - **D-1080 One variable says whether there are sessions of our own, and each program reads its own.**
   `LUNAFOLD_SESSIONS=on` turns them on; any other value, or none, means off. The router, the program (daemon, runner and
@@ -8025,3 +8357,391 @@ window. So far the switch decides nothing but the field of D-1081.
   read as off, and a reader needs no third case. The name says nothing of one agent, since it is about all of them.
   Cost: a page beside such a router shows no sessions although that router runs them. Source: files-api.md §14.1;
   README.md §2.
+- **D-1082 While off, the router refuses by a list, and what stands in no list is refused.** Every route and every
+  message has its place in one of two lists: refused, or stays as it is. The answer is `403 forbidden` with
+  `details.reason: "sessions_off"`, given after the check of who asks. Why a list that is complete: a new route for
+  sessions that nobody thought of would be a way to an agent, and a test that walks through all routes makes whoever
+  adds one choose. Why not `mode_forbids`: a terminal reads that code as the cloud mode and says so. Why a computer
+  still reads the list of sessions: it settles there what became of its own terminals' leases. Cost: each new route and
+  message needs a line in the list, also one that has nothing to do with sessions. Source: files-api.md §2.1; stream.md
+  §5.1; router/src/control/background.ts.
+- **D-1083 No order for a session leaves the router while off, by two locks.** `needsRunner()` says no for every session,
+  so nothing is granted to an agent, delivered or started for one. Behind it the outbox takes none of nine message types
+  and gives none out after a `hello`. Why two: each way into an agent today goes through the first, and the second holds
+  also for one that somebody adds later or a row from a time with `on`. Taking a lease back, asking for a conversation's
+  files and draining a device stay out of that list: a terminal's session needs them. The lease of a terminal is the
+  answer to its own question, so it needs no order. Cost: an order that is kept back leaves no trace but a test's.
+  Source: stream.md §5.1; router/src/control/hub.ts.
+- **D-1084 A start with another value of the switch clears nothing up.** Neither the router nor a program looks for what
+  an earlier start with `on` left: a queue, a request, a picked mode, a session whose place is a server. Why: these come
+  only from routes and grants that are refused while off, so where the switch was never on there is nothing, and a
+  clean-up that runs in every hub for the sake of a test could delete what a person made. Cost: with the switch turned
+  back on, what stood there goes on. If sessions ever come to people, that change has to say what a first start with them
+  does. Source: config.md §3.
+- **D-1085 While off, a server's token reaches no conversation.** Every route of an `agt_*` namespace is refused for a
+  machine, to read and to write, and it hears no position of one, neither in `welcome` nor as a hint, and a delete held
+  in one is left out of the guards that it reads. Leases and session messages of a machine are refused too. Why: a
+  server is the part of a person's setup that stands in the open; it runs no agent then, so it needs neither his
+  conversations, nor his memory files, nor his settings, and a stolen token should not bring them. What stays: a blob is
+  read by its hash alone, which nobody guesses, and the status names each namespace with its size, which says how much
+  there is and nothing of what. Cost: what came to a server through the agent's files is missing there (D-1091). Source:
+  auth.md §12; files-api.md §2.1, §5; router/src/control/files/engine.ts.
+- **D-1086 While off, two kinds of push are left.** Only `job_ended` and `device` open a ring. Why: all others are about a
+  reply that a person would answer in a page that shows no session. A terminal still says that a reply runs, since other
+  parts ask whether a computer is busy, and without this rule that would ring. Cost: none. Source: push.md §1;
+  router/src/control/notify/notify.ts.
+- **D-1087 While off, Claude Code gets seven hooks, and none of them waits for a person.** `PermissionRequest`,
+  `Notification` and `MessageDisplay` are left out: they only told a page what a terminal asks and shows. When one of
+  them comes all the same, as from an install with `on`, it is answered at once with nothing. `PreToolUse` stays: it
+  takes the right to write again in the middle of a long reply. It runs before a question of the agent too, and can take
+  `hookFastPathMs` there while the router is silent. `lunafold claude` starts `claude` itself, which takes its place on
+  macOS and Linux, so Ctrl+Z works as in a typed one. Why no wrapper: it lives on a grant and on "bring back", which are
+  both refused, and would wait without end after a reply that was cut. Why the daemon sends no events of a reply: nobody
+  reads them, and it would upload the pictures of a conversation for them. Cost: a terminal that has been overtaken by
+  another computer is told so by its hooks and is not restarted by itself. Source: agents.md §4.1, §4.2, §4.3, §4.5;
+  https://code.claude.com/docs/en/hooks.
+- **D-1088 While off, the program on a computer starts no agent, whoever asks.** It has no adapter, no list of added
+  agents and no sign-in. `lunafold back --watch`, with which a join ends, opens none either. A daemon that a shell or a
+  hook starts does not get the switch from there, since a project can fill the environment of both. Only with
+  `LUNAFOLD_TEST_HOOKS=1` it does: so the harness starts it on a PC where nobody is signed in (D-869), and such a daemon
+  has a test's secrets and never the person's. The `hello` names no capability for sessions and no sign-in. Each order
+  for a session is answered with `not_supported` before anything changes, a grant for an open terminal among them. Why it
+  answers and does not stay silent: a message without a handler is acknowledged, which would say that the work was
+  accepted. Why it does not trust its hub: a hub in the wrong hands is the one that would send such an order, and it
+  would run commands on every computer. Cost: a hub with the switch on and a computer with it off do not work together,
+  and only tests can bring that about. Source: stream.md §5.1; auth.md §4.5; state.md §13.8; config.md §3;
+  app/internal/runtime/engine/handlers.go.
+- **D-1089 The first passkey is made in this computer's browser.** Setup opens the page once and waits; Enter shows the
+  code for a phone, with its link as a line that stays, and Enter again opens the page once more. Where no browser opens,
+  link and code are there at once. Why: the first screen is a dashboard on this computer, and a person who has to find
+  his phone in the middle of a setup may not come back. A passkey is made by the finger, the face, the screen lock or a
+  security key of the computer, or by the browser's own way over a phone: the page asks for no kind of device. The
+  browser gets the link so that it stands in no list of processes. It never opens twice by itself, since a page that pops
+  up again behind a person's work looks like an attack. There is no password in its place. Cost: a computer without any
+  of these ways, a phone or a security key cannot finish. Source: auth.md §2, §3;
+  https://www.w3.org/TR/webauthn-3/#dictionary-authenticatorSelection.
+- **D-1090 While off, setup leaves out the agent's steps, and only skips them.** Each step asks the switch once at its top,
+  in `init`, `join`, `add` and install.sh. The moon is full without an agent on the computer, since Lunafold starts none;
+  the hooks are written also where Claude Code is not there yet, so a later install works at once. Why skip and not
+  delete: tests run the other position, and a step that is gone cannot come back by a variable. Cost: setup does not say
+  any more that an agent is missing or signed out. Source: config.md §7; machine.md §6.1, §6.7.
+- **D-1091 While off, a server has nothing of an agent.** No program, sign-in, conversation, memory or setting; it is
+  ready without waiting for an install, and a stop saves the workspaces alone. Why: such a server runs jobs, and what it
+  does not have can neither fail, nor fill its disk, nor be stolen there. A state of an agent that never starts is left
+  out of its status and of its stop as well: listed, it would say "behind" for ever, and every stop would end with "not
+  everything is saved". Cost: the author of a commit and `machine-setup.sh`, which came with the agent's files, are
+  missing on it until they have a way of their own. Source: machine.md §1.10; agents.md §5; power.md §11.3.
+- **D-1092 The words of setup hold with the switch on and off.** What sent a person to his phone says "dashboard", and an
+  `add` ends with two lines: the server is on the dashboard, and a project goes there with its first job. Why one set of
+  words: two versions of a screen drift apart, and nobody reads the one that only tests see. Cost: with the switch on, an
+  `add` no longer says that a session can start on the server. Source: machine.md §6.1, §6.3, §6.7.
+
+## 111. One conversation on all of a person's computers (2026-12-26)
+
+A person types with Claude Code or Codex on one computer and goes on with the same session on another one. Everything here
+holds while sessions of our own are off (D-1080), and only between computers. With them on, all is as before.
+
+- **D-1095 The text says who may write, not a lease.** A computer commits a session that no other device holds with
+  `seen`, the stored version its copy goes on from, in the place of the epoch. The router checks that nobody else holds
+  the session, or is about to, and that this version is still stored. The holder may send `seen` too. Why: the epoch let
+  only the last holder write, so the second computer's words became a conflict branch that no agent shows. The comparison
+  of D-600 already knows which copy goes on, and Codex has no hook that could ask for a lease. `seen` beats an epoch that
+  is right by chance, so that one rule holds. From a server the router takes no conversation at all, whatever the commit
+  names: an agent opens one with the limits that stand in its file, and such a file can say that it never asks. Cost: one
+  more field, a refusal that a computer answers by pulling and comparing again, and a session that somebody typed on a
+  server stays there. Source: state.md §4.1, §13.4; D-600; agents.md §8.5.
+- **D-1096 Only lines in which somebody said something count.** On both sides: stored lines that nobody said give way to a
+  copy with words. Why: Claude Code writes lines of its own when somebody only opens a session, so a look on one computer
+  would make two sessions out of the next prompt on the other. Cost: a title that was given on one computer while the
+  session was open on another can be lost, never a word. Source: state.md §13.4; app/internal/agentstate/gate.go.
+- **D-1097 A terminal's lease means that a reply runs, and nothing else.** It comes with the prompt and goes back
+  `terminalRestMs` after the reply rested. One whose holder said `idle` refuses nobody. Before, an open terminal kept
+  its session for hours, and the other computer was told to exit there first. Only the conversation goes up before the
+  lease goes back. Why: with the files of the project it would hold the session as long as a big upload runs. The router
+  can grant after the hook that asked stopped waiting. The computer takes that lease all the same, for the reply that
+  runs by then, and gives it back when none runs: else the other computer would hear that a reply runs here for as long
+  as the lease lasts. Cost: a request and a release for each prompt. Source: modes.md §5.2, §5.7, §6.
+- **D-1098 A reply that was cut leaves `behind`, and nobody goes on with it.** The router sets it when a terminal's lease
+  ends in a reply. Three things end it: a commit of the conversation by that computer, its registration without the mark,
+  which it sends only after it looked at the file, and a person who sends the message again on another computer (`anyway`
+  in `lease.request`). Why: the other computer can say that newer messages are still over there, and a continuation would
+  start an agent that nobody asked for. A commit of another computer ends nothing: it also sends lines that nobody said,
+  as when a window closes there, and the messages are missing as before. `filesOnly` refuses nobody, since the text about
+  messages would be false. Cost: a computer that never comes back leaves the mark until somebody goes on elsewhere, and
+  that person sends one message twice. Source: modes.md §5.5, §6; stream.md §5, §7.5.
+- **D-1099 A person's terminal is never stopped, and its edits are ordinary work.** No interrupt, no denied tool, no
+  conflict copies after a lost lease. Why: the person sits at it, and a lost lease no longer means that another agent
+  works in the same folder. With the rule of state.md §8.2 every edit since the loss became a conflict copy, also of
+  files that nobody else touched. Cost: two replies on two computers can run at once, and end as two sessions. Source:
+  modes.md §5.5; state.md §8.2.
+- **D-1100 Three texts, and the same way on in each: send it again.** A prompt is held back only when a reply runs
+  elsewhere, when messages are not up yet, or when the terminal is old, and by each of the three once, until a prompt
+  goes through because nothing holds it back. The same message, sent again by a person, goes through. A program that
+  starts its agent anew for each message has no window that a person could close and open: there the hold belongs to the
+  session. A prompt that nobody typed, such as one of a loop, is not held back, since nobody reads the text there and
+  the loop would end without a word. The answer to `lease.request` names the stored conversation and who wrote it last,
+  so that the hook knows without another request, and `lease_held` says `why`. Only after a sleep does a prompt wait
+  some seconds for the connection. Any other break costs its first prompt a second at most, and a terminal that goes its
+  own way waits for nothing. A router that is only slow makes no second session by its silence: what the computer has read
+  itself says that the terminal is old, and the newer messages come without that answer too. Why: a computer that is off,
+  lost or broken must never lock a person out. Cost: ten prompts in an old terminal are held once. What is said there
+  becomes a second session. Codex has no hook and shows nothing. Source: agents.md §4.1, §4.4; Claude Code's hooks page
+  (`UserPromptSubmit`, exit codes and `decision: block`).
+- **D-1101 Two copies with words of their own become two sessions.** The computer whose copy gives way writes it as a
+  session with a new id, before the stored one takes its place. Why: both are in the agent's own list, where a person
+  looks. A conflict branch is a file that no agent opens. The id comes from the old id, the computer and its first own
+  line, so a try that a crash cut finds its own file. A session of that id that begins with the whole copy is the one,
+  whoever went on in it meanwhile. Cost: an adapter has to know where its agent writes a session's id. Codex keeps a name
+  outside of the session's file, so both have the same first words in its list. Source: state.md §13.9; agents.md §1,
+  §8.5.
+- **D-1102 The words of an open copy have one place in the hub.** `conflicts/sessions/<sid>/<deviceName>-<deviceId>/`,
+  written when its reply rests. Why: an open file cannot be replaced, so the second session comes only after it closed,
+  and until then the words are on one disk. A place with the time in its name gave a new copy each second of a reply. The
+  id is in it since two computers can have the same name. Cost: one more write for each reply in a terminal that goes its
+  own way. Source: state.md §13.4.
+- **D-1103 Only the hub's own word ends a connection for good.** A status such as 401 or 403 counts when the body is an
+  error of the router's. Why: the page of a hotel's or a company's network answers with the same numbers, and the daemon
+  then stopped until somebody started it again. Cost: a hub that answers without a body is asked again and again, with
+  the usual pauses. Source: modes.md §5.5; stream.md §4.3.
+- **D-1104 Codex's conversations need no Add on a computer.** The daemon looks every `agentScanMs` for a `codex` of at
+  least `codexMinVersion`, or for the folder of its locks, and takes the adapter in by itself. It runs `codex --version`
+  and nothing else of Codex. Why: they are the person's own files, as Claude's are, and a question about a sign-in would
+  start a program that nobody asked for. Cost: a look at the disk each time. Source: agents.md §8.5, §8.8; the source of
+  `@openai/codex` 0.171.0 and 0.179.0 (`thread-writer-locks`).
+- **D-1105 A session of a Codex that takes no lock counts as open for an hour after its last line.** Why: an editor can
+  bring a version below `codexMinVersion`, and a file that is replaced under an open Codex loses all that is typed later.
+  The first line of the file says who made it. Cost: such a session comes an hour later (`codexOldQuietMs`). An old Codex
+  that goes on with a session that a newer one made is not seen. Source: agents.md §8.4; the source of `@openai/codex`
+  0.171.0.
+- **D-1106 The values of every project stay out of every conversation.** While Lunafold's own sessions are off
+  (config.md §3), before text of a conversation goes up, the computer reads the environment files of all repositories
+  beside its projects that it has not read yet, without the router, and those in every folder in which the new lines
+  were at work, whatever the lines say of a file. For this list alone it follows a link. The tokens of Codex's sign-in
+  stay out in the same way. Why: an agent can read a file of another project, also of one that was cloned a minute ago,
+  and the router lists a project only once it is stored. The lines do not always name the file: a pattern, a script or a
+  link prints its values too, and so does a look at the agent's own sign-in. Cost: a look at some folders in each pass
+  that sends something. Source: values.md §6.7; state.md §15.1; agents.md §8.8.
+- **D-1107 Edited and forked sessions of Codex stay on their computer.** `lunafold status` says how many. Why: Codex keeps
+  them in several files that lean on each other, and one of them alone shows an old state. Cost: the other computer goes on
+  from the point before the edit. Source: agents.md §8.5.
+- **D-1108 Words that an agent took back are nobody's.** A line that stood in the version the copy goes on from, and that
+  the stored conversation has no more, was taken back by its agent. It makes no second session and does not go up again.
+  Why: Claude Code cuts a half answer out of its file when the stream breaks, and an editor can go back to an earlier
+  message. Both looked like words that only the other computer has. Cost: one more number in the record of a session.
+  After a start of the daemon a step back cannot be told from a disk that lost the end of the file, so both texts stay
+  then, as two sessions. Source: state.md §13.4; docs/research/claude-state.md.
+- **D-1109 A window that began before its file was written is old.** When the computer puts newer messages in place
+  while a Claude Code is starting in that session, or goes back to it with `/resume`, the window shows the text from
+  before: it counts as old, whatever the comparison says, and also while the router is away, since the newer messages
+  are here. A Claude Code that ran before counts from the last hook that it ran, not from its start. Why: Claude Code
+  reads the file before its list of live sessions names it, so the file did not look open. The next message stood behind
+  words that this window never showed. Cost: a notice without a need when the two meet within milliseconds. A daemon
+  that started in between does not know it. Source: agents.md §4.1; state.md §13.9.
+
+## 113. The first setup in a real, empty account (2026-12-26)
+
+What a new, free Cloudflare account showed when setup ran in it from its first line to its last. The numbers here were
+measured there, but for the hub's rows an hour of work, which its tests count.
+
+- **D-1120 A name with nothing in it is no hub, and setup looks twice.** Cloudflare makes a Worker's name first and
+  fills it afterwards. An upload that is cut leaves the name with no version (its code 10222). `init` fills only one
+  that this computer began: its record keeps the name and the account of each first upload until that hub is found
+  whole, also when the computer then joins a hub, takes another account or is given another name. `init` and `join` pass
+  every other one, and one younger than `setupUploadMs` that was not begun here is a stop that says so and names the
+  minutes. A name that was typed (`--worker-name`), has nothing in it and was not begun here is a stop at any age.
+  `init` looks for a hub a second time right before its first upload. Why: a window that was closed in those seconds
+  stopped every later `init` and `join` for good, with the advice to run the same command again, and only `--new`
+  helped. Two computers that began in the same second made two hubs of one name and neither said so: the only look was
+  about 35 s before the end of the upload. A typed name with nothing in it can be the upload of another computer that
+  was given the same name, or somebody's own empty Worker, and a hub is written over neither. Cost: one more list of the
+  account's Workers in a first setup; two computers that start within about 6 s of each other still make two hubs, since
+  Cloudflare shows a new name only that long after the last look, and so does an upload that takes longer than
+  `setupUploadMs` while another computer is set up; the age of a name is counted by this computer's clock, so one that
+  is minutes wrong waits longer or not at all. Claiming the name first and looking then would close that gap: later.
+  Source: config.md §7, §9; setup/src/steps/router-host.ts; wrangler's `NO_VERSIONS_ERR_CODE`
+  (github.com/cloudflare/workers-sdk).
+- **D-1121 A used-up day ends a wait, and says when it goes on.** `platform_quota_exceeded` for the day is an answer and
+  no silence: setup repeats no call for it, not in a health check, in the wait for the yes or in the one for the first
+  passkey. The program, the menu bar, doctor and the app call it by one name, with the time by the reader's own clock,
+  and with the day when it is not today. A `resetAt` that is missing, is no time or is further ahead than a day and
+  `restsClockSlackMs` counts as the next 00:00 UTC. One that has passed is still named by setup and by the app for
+  `restsClockSlackMs`, since the clock there can be fast, and counts as the next 00:00 UTC after that; the program tries
+  again by itself and says so, and the answer to a command, which does not, then names no time. An edit that waits for
+  the new day goes by the clock on the wall, as a first copy does, since a computer can sleep over 00:00 UTC. A spending
+  limit that the owner set has no time and keeps its own words. Why: the hub says "again in 19 hours", and a `join`
+  slept for that without a word; an `init` on a computer that was set up took the answer for a silent hub, uploaded it
+  again and blamed a new address; doctor sent people to their network, and the page said "Offline". Nothing is broken on
+  such a day, and nobody can do anything but wait. West of Greenwich the new day begins in the afternoon: in the evening
+  "at 16:00" alone reads like a time that has passed. Cost: a run that began a minute before the day's end stops too,
+  and has to be started again. Source: files-api.md §1, §3.3; config.md §3, §7, §9; state.md §2.5.
+- **D-1122 A new address is asked for late and often, and a call after Allow more than once.** The first question comes
+  `setupNewAddressMs` after the account got its name at workers.dev, and from then on one comes at least every
+  `setupRouterHealthAskMs`. The call that asks who signed in is made up to `setupHttpAttempts` times. After the last one
+  setup says that Cloudflare did not answer; Enter asks again, and Cloudflare's page opens anew only when Cloudflare
+  says that the sign-in is missing or wrong. An error with a code of Cloudflare's is such an answer. Why: for 5 to 8 s
+  one or another of Cloudflare's name servers said "no such name", and a home router may keep that answer for the zone's
+  half hour. The certificate came 62 to 92 s after the upload, from one second to the next, while the backoff had grown
+  to 30 s. In 2 of about 14 runs the one call right after Allow failed for a moment, and the person had to choose Allow
+  again, though the sign-in had worked. Cost: up to 15 s for an account whose name answers sooner; with no network at
+  all the sign-in needs about a minute until it says so. Source: config.md §7, §9; RFC 2308 (negative answers in DNS).
+- **D-1123 The last words of uninstall and of `join` are true.** Uninstall says that the hub still lets this computer
+  in, or still lists it where the key is gone, but only where somebody can open the dashboard that it names. It speaks
+  of hooks only where some can be. It names what a cut upload may have left, with the line that deletes it only when
+  setup drew that name: one that was typed can be somebody else's by now. And it says before the line that deletes the
+  hub that Cloudflare asks for a sign-in and may warn of containers. `join` says "Full moon" only when the hub shows the
+  computer online, as `init` does (D-646), and a `join` that is run again looks for the same before it says that there
+  is nothing to do. Why: a key that stays valid after "removed" is a matter of access; after each unfinished setup a
+  person was sent to look for hooks that nobody had made; Cloudflare's tool warns of containers that "will keep running
+  and billing", which frightens and is not about Lunafold; and `join` said that all was well while its program could not
+  connect. Uninstall tells the hub nothing itself: only a person at the dashboard takes a computer off, and an uninstall
+  often runs without a network. Cost: up to 20 s more at the end of a `join` on a slow line; three more lines in some
+  uninstalls. Source: config.md §7; auth.md §11; setup/src/steps/uninstall.ts; setup/src/join/run.ts.
+- **D-1124 npm gets sixteen threads, and the line says how much it loads.** `UV_THREADPOOL_SIZE` is `setupNpmThreads`
+  for both installs, and the line reads "Getting Cloudflare's sign-in ready (17 MB)". Why: this load is the longest part
+  of a first setup. With an empty store it took 147 to 245 s in seven runs at one home and 28 s with a full one, so it
+  waits for the registry and not for the processor. Names are looked up and files written on Node's pool of four
+  threads. In four pairs of runs sixteen took 149 s together and four took 217 s. A person who waits three minutes wants
+  to know for what. Cost: a little more memory while npm runs; the size stands in the words, so a new version of the
+  tool changes them. Extends D-918 and D-920. Source: config.md §7, §9;
+  https://nodejs.org/api/cli.html#uv_threadpool_sizesize.
+- **D-1125 A lost answer leaves a way in.** The setup page offers "Sign in on this device" when its code was used and
+  when it has none. Once it has sent a passkey, only the hub's own no counts as one. No answer, a proxy's error page, a
+  hub that cannot answer right now and the word that it does not know this try any more count as lost: the page says
+  that the passkey may be there already, and below it what to do when the sign-in does not work, since somebody else may
+  have used the code: `npx lunafold --recover`. Why: the hub takes the passkey, and the answer gets lost when a phone
+  leaves its Wi-Fi in that second. A browser may also send the same request again by itself, and the hub then knows the
+  try no more. The next tap said that the code was used and asked whether that was somebody else, while the terminal
+  said that this very phone was connected. The passkey is on the device, so the ordinary sign-in opens the hub. It gives
+  nobody more: without a passkey of this hub it ends as every sign-in without one. And the page cannot know which of the
+  two it was, so it says both. Cost: whoever scans an old code on a new phone meets a sign-in that cannot work there;
+  the words above the button say where a new code comes from. Source: auth.md §2, §3.
+- **D-1126 The hub's day ends before Cloudflare's.** Its own day has `doDayMarginPercent` (10) less than the rows and
+  the requests of the free day, and the reserves of D-504 and D-805, the warning and its percent count from there. After
+  it what writes is refused and what only reads goes on, `POST /v1/blobs/batch-get` too. What takes access away or stops
+  something is the exception (D-1129). Two reads that wait for a yes nobody can give are refused with the writes, so
+  that setup ends (D-1121). Why: past its limit Cloudflare refuses every call to the account's objects, reading too, so
+  files, projects and the page are gone until 00:00 UTC. In one account that came 1 h 46 min after row 100,000; before
+  that nothing had said so. The hub's own count was 1 to 2 % low: at its 96 % Cloudflare had counted 98,192 rows, at its
+  100 % 101,257. So the hub ended its day after Cloudflare's. It counts an alarm with the entry that sets it now: a hub
+  that slept right after had missed that row, about one in ten with two agents at work. A quiet hub with two computers
+  and an open page writes 2 rows a minute, 3 % of a day. Two computers with an agent at work on each write about 1,250
+  rows an hour, mostly for their leases. After uploads took all they may, 10 % holds seven hours of that. Cost: a first
+  copy gets 54,000 rows of a day in place of 60,000, and edits 85,500 in place of 95,000. The margin holds no longer day
+  of work than that, and no busy day of sessions: their events are written without a question, 700 to 3,600 rows an hour
+  (D-504). After the hub's own day a write that only notes a time is left out, but for the count itself. Another app in
+  the account, or a hub that was deleted that day, uses rows of which this hub knows nothing, and then Cloudflare's end
+  can still come first. Extends D-504 and D-805. Source: files-api.md §3.3; config.md §9; router/src/control/db.ts
+  `RowQuota`; developers.cloudflare.com/durable-objects/platform/limits.
+- **D-1127 A folder is read by itself.** What asks for a folder and all below it uses two searches of the primary key,
+  one for the folder's own rows and one for the range below it, joined with `UNION ALL`. Why: as one statement with `OR`
+  SQLite uses only the namespace of the key and reads every row of it. One commit asks for a folder several times, so
+  the rename of a folder with 10,000 files kept the hub's one object busy for 6 to 7 s, and everything else waited.
+  2,000 files had taken 0.1 s in a smaller workspace. Cost: none in rows or on disk. Source: state.md §1;
+  router/src/control/files/tree.ts; sqlite.org/optoverview.html (the OR optimization), `EXPLAIN QUERY PLAN` of both
+  forms.
+- **D-1128 A file of the app that is gone is a 404, and no phone keeps a page under its name.** `not_found_handling` is
+  `none`, so Cloudflare hands the Worker each name without a file. It answers `404` with `no-store` below `/assets/`,
+  `/fonts/` and `/icons/` and for `/theme.js`, and the page for every other path. The service worker keeps, and uses, no
+  page under a file's name. Why: for 5.8 s of a real update 3 of 22 connections got the new page and, for its script,
+  the page again, with the year of `_headers` in its cache. The phone kept it, and said "Reaching your hub..." until the
+  next update or until its data was deleted; reloading did not help. The 404 alone is not enough: a place that still has
+  the version of before can answer with the page while the first update from an older hub is on its way. Files that are
+  there never reach the Worker, as before. `run_worker_first` with these folders would cost a request of the free day
+  for every file. Cost: a path such as `/setup` is one request to the Worker. Source: config.md §4; router/src/index.ts;
+  router/web/src/sw/sw.ts; https://developers.cloudflare.com/workers/static-assets/routing/worker-script/.
+- **D-1129 After the hub's own day access can still be taken away, and work be stopped.** The count of the day (D-1126)
+  is not asked for these: `DELETE` of a device, a web session, a passkey, an app password, the owner's yes and a yes to
+  values; signing out; the unlock that these ask for, from a page that is signed in; `POST /v1/bootstrap`, with which
+  `npx lunafold --recover` takes the hub back; and the stop of a server, of a reply and of a job. Nobody may do more
+  than on any other day: only the count is skipped. A sign-in without a session stays refused, for a stranger would
+  write rows with every call. Why: reading goes on after the hub's own day, so a stolen laptop could read every file and
+  conversation for up to 23 hours, while "Remove this computer" and the recovery were refused. Before D-1126 that was an
+  hour or two. And a server that nobody can stop costs money. Cost: each of these takes some rows of the margin. An
+  owner whose only signed-in device was stolen signs in nowhere before 00:00 UTC and needs `npx lunafold --recover`.
+  Past Cloudflare's own limit nothing answers: nobody can be shut out then, and nobody can read. A new route that takes
+  access away has to be put into the list. Extends D-1126. Source: files-api.md §3.3; router/src/control/http.ts `LATE`.
+
+## 117. The databases of a project on a new computer (2026-12-26)
+
+A project that is "ready" without its database does not run. These rules say which database starts by itself on a
+computer that joined, and which only gets a line.
+
+- **D-1150 The note of a computer and the join are the yes.** What starts is what ran for the same project on another
+  computer of the owner, as that computer noted it, and he let the new one join. There is no second question. Why: he
+  ran exactly this himself, a rested Postgres or Redis takes some megabytes of memory, and a question that has one
+  answer is noise. Only a computer can write into its own list, so no server, web page or app password can make a note.
+  Cost: a database that he only tried a few days ago comes along; `n` in `lunafold back --look` ends it. Source:
+  environment.md §11.1, §11.7; router/src/control/files/commit.ts `checkAgentRules`.
+- **D-1151 A note says what ran, and never where, for whom or with what.** It has the Compose files, the service and the
+  kind, and comes from the containers that Docker has, not from a guess by a file. No port, user, password, name of a
+  database or volume, and no digest of the settings: a password could be guessed from it. There is no note when Compose
+  was called in a way that its files do not tell (another project folder, environment file or project name). Why: the
+  next computer would get another name, password or volume, and so another database. Cost: who calls Compose like that
+  gets the line of a project without a note. Source: environment.md §11.1;
+  https://docs.docker.com/compose/how-tos/project-name/;
+  https://docs.docker.com/compose/how-tos/environment-variables/envvars/.
+- **D-1152 Compose reads the file, Lunafold checks what it means, and Compose gets a small description of Lunafold's
+  own.** The project's file is never started as it is. Every table says what may pass: images, variables, options and
+  values. Before Compose reads, Lunafold asks who wrote each file of the note and each environment file of the service,
+  and how big these are. Why: a Compose file can mount any folder, take any right and run any program, and a second
+  reader of its language would differ from Compose's own. A list of what is forbidden is never complete: Postgres reads
+  `--archive-command` as `archive_command`, and the start scripts of old images put a password into a text that a shell
+  can come out of. An `env_file` says who may sign in, and one that never ends would fill the memory. Cost: an unusual
+  file gets a line and one command, and so does any `env_file` with a Compose before 5, which opens it at once. Source:
+  environment.md §11.7; https://docs.docker.com/reference/cli/docker/compose/config/;
+  https://github.com/docker-library/postgres/blob/master/docker-entrypoint.sh;
+  https://github.com/docker-library/postgres/commit/36294f464a42.
+- **D-1153 A database that Lunafold starts listens on this computer only, and the owner's own `up` goes on with it.** On
+  `127.0.0.1`, and on `::1` where there is one, whatever the file says. Why: a port without an address is open to the
+  whole network, with the password of an example. His own `docker compose up -d` later brings the file's form back and
+  keeps the rows. So nothing is left out that he would miss then: the settings which count only at the first start go
+  in, and a volume with labels is a line, since Compose would find another digest on Lunafold's volume and ask to delete
+  it. Cost: another device reaches the database only after his own `up`. Source: environment.md §11.7;
+  https://docs.docker.com/engine/network/port-publishing/;
+  https://github.com/docker/compose/blob/v2.40.0/pkg/compose/hash.go `VolumeHash`.
+- **D-1154 Once, and only while the computer comes back.** A wish is written from the join until the first look that had
+  the lists of all computers and the files of all projects, for at most `computerProjectDays`. It can wait for days, and
+  is over for good when its database was up once. Lunafold never starts, stops or removes it after that. A project that
+  comes later starts nothing by itself. Why: what the owner stops has to stay stopped, and each new project would else
+  start databases on all his computers. `done` in back.json alone is no end: one old session that nobody can read would
+  keep the door open for ever. Everything is back no sooner than one look had the lists of all computers. Cost: a
+  project that comes a week later gets a line with its command. Source: environment.md §11.7; state.md §13.8.
+- **D-1155 What is there stays.** A start has `--no-recreate`, and what is here is looked for once more right before it.
+  What Lunafold removes or stops, it names by the ID of the container that its own start made, and every call names the
+  Docker that was asked. A port that a database of his own has keeps it, also while that is closed; which kinds he had
+  is written down before anything is installed, and what he installed since then is looked for at each start. A volume,
+  a name or a container of the same name is his or another project's. Why: a fetch takes minutes in which he can start
+  his own, and an `up` without that option makes a container of another form anew and drops its networks. Compose finds
+  containers by the project's name alone, so a folder of the same name would lose its own. Cost: two projects that want
+  one port do not run at the same time; a quiet line has the command to change over. Source: environment.md §11.7;
+  https://docs.docker.com/reference/cli/docker/compose/up/; https://docs.docker.com/engine/manage-resources/contexts/.
+- **D-1156 The `.env` first.** While another computer has a `.env` beside the first Compose file, and this one has none
+  or one that lacks a name which the database can want, the database waits. No other environment file holds it up. Why:
+  the image writes the password into the database at the first start and never again, so one that starts with the
+  default of `${POSTGRES_PASSWORD:-postgres}` refuses the app for good. Cost: a project whose computer is off for days
+  waits with its line. Source: environment.md §11.7; values.md §4.1, §10.5; https://hub.docker.com/_/postgres.
+- **D-1157 Only Postgres and Redis start by themselves, and Homebrew's start empty.** MySQL, MariaDB, MongoDB, Redis
+  Stack and Supabase are noted and get one line with one command. Why: MySQL's start script gives its values to a client
+  that can run a shell; Redis Stack takes its password from a variable of options; and `supabase start` fetches more
+  than a gigabyte, prints keys and shows how far it is, which is right in the owner's own terminal. A server starts the
+  same two kinds. In a Postgres of Homebrew's Lunafold makes no role and no database, unlike in its own on a server.
+  Why: the names would come from the files of a project, which a server or a pull request can change, and such a role
+  has every right. Outside of Docker that is enough to start a program as the owner. Only a formula that Lunafold's own
+  install brought is started, and none while one of its kind is his. Cost: one paste for each project of the other
+  kinds, and a role comes only with his data. Source: environment.md §7, §11.7;
+  https://github.com/docker-library/mysql/blob/master/template/docker-entrypoint.sh;
+  https://supabase.com/docs/reference/cli/supabase-start; https://www.postgresql.org/docs/current/sql-copy.html
+  (`PROGRAM`).
+- **D-1158 A project is ready when each of its databases was up here once.** A server's first bytes say so, not an open
+  port: Docker's own proxy accepts a connection while the database still starts. A `docker` or a `psql` on the `PATH` is
+  no sign of a database any more. Without a note, a Postgres or Redis that the files name counts when something of its
+  kind answers; what only an example file names does not count. Why: "ready" said so for a project that could not start.
+  Cost: a project can wait with a line although its owner needs no database today; `n` ends that. Source: environment.md
+  §11.6, §11.7; https://www.postgresql.org/docs/current/protocol-flow.html; https://redis.io/docs/latest/commands/ping/.
+- **D-1159 Lunafold never opens or installs Docker, and no test meets the real one.** A database that needs Docker waits
+  with a line until it runs, and starts by itself then. Lunafold brings no database program either. Why: Docker Desktop
+  asks for a password and has terms of its own, so its first start is the owner's. For tests the places of Docker and
+  the way to a port each stand in one variable: with `LUNAFOLD_TEST_HOOKS=1` there is no Docker but a named stand-in,
+  and nobody is asked at the usual ports of databases, since a developer's own run there. Cost: that Docker understands
+  Lunafold's description is shown by one test alone, which a person starts by hand. Source: environment.md §11.7;
+  config.md §3; docs/integration/harness.md; https://docs.docker.com/desktop/setup/install/mac-install/.

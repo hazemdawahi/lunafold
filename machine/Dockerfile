@@ -147,5 +147,8 @@ ENTRYPOINT ["/usr/bin/tini", "-s", "-g", "--", "lunafold", "runner"]
 RUN install -d -m 0755 /opt/lunafold/host
 COPY --chmod=0644 deploy/host/ deploy/gpu.sh deploy/gpu-check.py /opt/lunafold/host/
 
+# Under this name it is the keeper of a job (jobs.md §3).
+RUN ln -s lunafold /usr/local/bin/lunafold-sh
+
 ARG TARGETARCH
 COPY --from=lunafold --chmod=0755 /out/linux-${TARGETARCH}/lunafold /usr/local/bin/lunafold

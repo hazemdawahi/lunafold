@@ -198,11 +198,24 @@ func (c *Client) Hook(ctx context.Context, event string, input []byte) (contract
 	return res, err
 }
 
-// Flush is POST /v1/sync/flush.
+// Flush is POST /v1/sync/flush of one space, or of all.
 func (c *Client) Flush(ctx context.Context, namespace *string) (map[string]int64, error) {
-	var res contract.FlushResponse
-	err := c.Do(ctx, http.MethodPost, "/v1/sync/flush", contract.FlushRequest{Namespace: namespace}, &res)
+	res, err := c.FlushFolder(ctx, contract.FlushRequest{Namespace: namespace})
 	return res.Heads, err
+}
+
+// FlushFolder is POST /v1/sync/flush with all that it can ask.
+func (c *Client) FlushFolder(ctx context.Context, r contract.FlushRequest) (contract.FlushResponse, error) {
+	var res contract.FlushResponse
+	err := c.Do(ctx, http.MethodPost, "/v1/sync/flush", r, &res)
+	return res, err
+}
+
+// Applied is GET /v1/sync/applied.
+func (c *Client) Applied(ctx context.Context, namespace, folder string) (contract.AppliedResponse, error) {
+	var res contract.AppliedResponse
+	err := c.Do(ctx, http.MethodGet, "/v1/sync/applied?"+url.Values{"namespace": {namespace}, "folder": {folder}}.Encode(), nil, &res)
+	return res, err
 }
 
 // Pause is POST /v1/sync/pause for a time of its own.

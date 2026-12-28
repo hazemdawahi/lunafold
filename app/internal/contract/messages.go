@@ -32,6 +32,7 @@ const (
 	TypeSessionEvents              = "session.events"
 	TypeSessionEphemeral           = "session.ephemeral"
 	TypeSessionCreate              = "session.create"
+	TypeJobStart                   = "job.start"
 	TypeSessionCreateFailed        = "session.create_failed"
 	TypeSessionTrustNeeded         = "session.trust_needed"
 	TypeSessionPrompt              = "session.prompt"
@@ -55,6 +56,9 @@ const (
 	TypeAgentSignInCancel          = "agent.sign_in_cancel"
 	TypeForwardsChanged            = "forwards.changed"
 	TypeForwardListening           = "forward.listening"
+	TypeJobRead                    = "job.read"
+	TypeJobStop                    = "job.stop"
+	TypeJobEnded                   = "job.ended"
 	TypeSubscribe                  = "subscribe"
 	TypeUnsubscribe                = "unsubscribe"
 	TypeSessionSubscribe           = "session.subscribe"
@@ -148,6 +152,7 @@ var channelMessages = map[Channel]map[string]func() Message{
 		TypeSessionEvents:              func() Message { return new(SessionEventsMsg) },
 		TypeSessionEphemeral:           func() Message { return new(SessionEphemeralMsg) },
 		TypeSessionCreate:              func() Message { return new(SessionCreateMsg) },
+		TypeJobStart:                   func() Message { return new(JobStartMsg) },
 		TypeSessionCreateFailed:        func() Message { return new(SessionCreateFailedMsg) },
 		TypeSessionTrustNeeded:         func() Message { return new(SessionTrustNeededMsg) },
 		TypeSessionPrompt:              func() Message { return new(SessionPromptMsg) },
@@ -179,6 +184,9 @@ var channelMessages = map[Channel]map[string]func() Message{
 		DataMsgTransfer:                func() Message { return new(DataTransferMsg) },
 		DataMsgCancel:                  func() Message { return new(DataCancelMsg) },
 		DataMsgOnly:                    func() Message { return new(DataOnlyMsg) },
+		TypeJobRead:                    func() Message { return new(JobReadMsg) },
+		TypeJobStop:                    func() Message { return new(JobStopMsg) },
+		TypeJobEnded:                   func() Message { return new(JobEndedMsg) },
 	},
 	ViewerChannel: {
 		TypeHello:              func() Message { return new(ViewerHelloMsg) },
@@ -383,7 +391,8 @@ type LeaseRequestMsg struct {
 	Envelope
 	SessionID string     `json:"sessionId"`
 	Kind      RunnerKind `json:"kind"`
-	Reason    string     `json:"reason"` // tui_prompt, tui_started, local_new, local_resume
+	Reason    string     `json:"reason"`           // tui_prompt, tui_started, local_new, local_resume
+	Anyway    bool       `json:"anyway,omitempty"` // with tui_prompt: sent again after why = behind (modes.md §6)
 }
 
 // LeaseGrantedMsg grants a lease (stream.md §5).
@@ -885,6 +894,7 @@ func (*SessionStateMsg) MsgType() string               { return TypeSessionState
 func (*SessionEventsMsg) MsgType() string              { return TypeSessionEvents }
 func (*SessionEphemeralMsg) MsgType() string           { return TypeSessionEphemeral }
 func (*SessionCreateMsg) MsgType() string              { return TypeSessionCreate }
+func (*JobStartMsg) MsgType() string                   { return TypeJobStart }
 func (*SessionCreateFailedMsg) MsgType() string        { return TypeSessionCreateFailed }
 func (*SessionTrustNeededMsg) MsgType() string         { return TypeSessionTrustNeeded }
 func (*SessionPromptMsg) MsgType() string              { return TypeSessionPrompt }
@@ -916,6 +926,9 @@ func (*DataChangedMsg) MsgType() string                { return DataMsgChanged }
 func (*DataTransferMsg) MsgType() string               { return DataMsgTransfer }
 func (*DataCancelMsg) MsgType() string                 { return DataMsgCancel }
 func (*DataOnlyMsg) MsgType() string                   { return DataMsgOnly }
+func (*JobReadMsg) MsgType() string                    { return TypeJobRead }
+func (*JobStopMsg) MsgType() string                    { return TypeJobStop }
+func (*JobEndedMsg) MsgType() string                   { return TypeJobEnded }
 func (*DataViewChangedMsg) MsgType() string            { return DataMsgViewChanged }
 func (*ViewerHelloMsg) MsgType() string                { return TypeHello }
 func (*ViewerWelcomeMsg) MsgType() string              { return TypeWelcome }

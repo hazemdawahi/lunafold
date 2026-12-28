@@ -21,6 +21,8 @@ import {
   workingLine,
 } from "./shell-cases.ts";
 
+test.use({ ourSessions: true });
+
 // The app shell at laptop size, 1440x900: a sidebar with the three places and the workspace as a tree of projects and
 // their sessions, the open session in the middle, a panel on the right for a file or a document. The tablet layout
 // (the sidebar collapsed) is at the end. The Playwright project "chromium-laptop" runs this file.

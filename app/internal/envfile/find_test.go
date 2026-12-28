@@ -555,3 +555,21 @@ func TestErrorsHoldNoValue(t *testing.T) {
 		}
 	}
 }
+
+// A folder that the file sync leaves out is on no other machine.
+func TestSynced(t *testing.T) {
+	space, _ := tree(t, map[string]string{"shop/src/a.py": "x", "shop/node_modules/x/a.js": "x", "shop/.git/HEAD": "x", "shop/my data/a": "x"})
+	for folder, want := range map[string]string{"": "", "shop": "shop", "shop/src": "shop/src", "shop/my data": "shop/my data"} {
+		if got, err := Synced(space, folder); err != nil || got != want {
+			t.Errorf("%q: %q %v", folder, got, err)
+		}
+	}
+	for _, folder := range []string{"shop/node_modules", "shop/node_modules/x"} {
+		if _, err := Synced(space, folder); !errors.Is(err, ErrLeftOut) {
+			t.Errorf("%q: %v", folder, err)
+		}
+	}
+	if _, err := Synced(space, "../x"); err == nil {
+		t.Error("a folder outside")
+	}
+}

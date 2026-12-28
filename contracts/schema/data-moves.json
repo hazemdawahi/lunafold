@@ -18,6 +18,7 @@
     { "$ref": "#/$defs/DataBringRequest" },
     { "$ref": "#/$defs/DataOnly" },
     { "$ref": "#/$defs/DataForgetRequest" },
+    { "$ref": "#/$defs/DataMissing" },
     { "$ref": "#/$defs/DataViewChanged" },
     { "$ref": "#/$defs/DataStories" }
   ],
@@ -197,6 +198,7 @@
         "transfer": { "$ref": "data.json#/$defs/DataTransfer" },
         "background": { "type": "boolean", "description": "nobody waits for it" },
         "asked": { "const": true, "description": "the owner asked for it, so it goes on where the laptop's network costs money" },
+        "relay": { "const": true, "description": "between two computers, through the router's tunnel (data-moves.md §5.8)" },
         "together": { "$ref": "#/$defs/DataTogether" }
       },
       "unevaluatedProperties": false
@@ -214,7 +216,7 @@
       "properties": { "transferId": { "$ref": "#/$defs/DataTransferId" } },
       "unevaluatedProperties": false
     },
-    "DataWhy": { "enum": ["asleep", "no_path", "no_room", "in_use", "costly", "paced", "month_limit", "paused"] },
+    "DataWhy": { "enum": ["asleep", "no_path", "no_room", "in_use", "costly", "paced", "month_limit", "paused", "day"] },
     "DataComing": {
       "description": "a device that wants a file and does not have its current version (data-moves.md §7)",
       "type": "object",
@@ -293,6 +295,46 @@
       "properties": { "spaceId": { "$ref": "common.json#/$defs/SpaceId" }, "path": { "$ref": "common.json#/$defs/RelPath" } },
       "unevaluatedProperties": false
     },
+    "DataMissing": {
+      "description": "GET /v1/data/missing (data-moves.md §8.1); folder, from, why and againAt are those of the one that waits longest",
+      "type": "object",
+      "required": ["files", "bytes"],
+      "properties": {
+        "files": { "$ref": "common.json#/$defs/Count" },
+        "bytes": { "$ref": "common.json#/$defs/Bytes", "description": "what is still to come of them" },
+        "folder": { "$ref": "common.json#/$defs/RelPath", "description": "the input or results folder, or the file itself" },
+        "from": { "$ref": "common.json#/$defs/DeviceId", "description": "the device that it comes from" },
+        "why": { "$ref": "#/$defs/DataWhy", "description": "absent while it moves or waits for its turn" },
+        "againAt": { "$ref": "common.json#/$defs/TimestampMs", "description": "when it goes on: always with day, with paced when it is known" },
+        "atLeastDays": { "type": "integer", "minimum": 2, "description": "the days that a free router needs to pass these bytes on" },
+        "stays": {
+          "description": "with on: what that device made in input folders since its start. Not counted, and nobody brings it",
+          "type": "object",
+          "required": ["folder", "bytes"],
+          "properties": { "folder": { "$ref": "common.json#/$defs/RelPath", "description": "the largest" }, "bytes": { "$ref": "common.json#/$defs/Bytes" } },
+          "unevaluatedProperties": false
+        },
+        "elsewhere": {
+          "description": "without on: what only devices without a path to this one have. Not counted, so a start does not wait for it",
+          "type": "object",
+          "required": ["files", "bytes", "folder"],
+          "properties": {
+            "files": { "type": "integer", "minimum": 1 },
+            "bytes": { "$ref": "common.json#/$defs/Bytes", "description": "of all of it" },
+            "folder": { "$ref": "common.json#/$defs/RelPath", "description": "the largest of it: an input or results folder, or the file itself" },
+            "from": { "$ref": "common.json#/$defs/DeviceId", "description": "the device that has the largest; absent: none has it any more" }
+          },
+          "unevaluatedProperties": false
+        },
+        "seq": { "$ref": "common.json#/$defs/Seq", "description": "the last commit of the space at the answer: a file that is no big one any more came with a commit up to it" }
+      },
+      "dependentRequired": { "againAt": ["why"], "why": ["folder"], "from": ["folder"] },
+      "allOf": [
+        { "if": { "properties": { "files": { "const": 0 } } }, "then": { "properties": { "bytes": { "const": 0 }, "folder": false, "atLeastDays": false } } },
+        { "if": { "required": ["why"], "properties": { "why": { "const": "day" } } }, "then": { "required": ["againAt"] } }
+      ],
+      "unevaluatedProperties": false
+    },
     "DataBringRequest": {
       "description": "POST /v1/data/bring (data-moves.md §8)",
       "type": "object",
@@ -356,6 +398,7 @@
         "same": { "const": true, "description": "of a put: the file has the bytes of that entry" },
         "index": { "$ref": "common.json#/$defs/RelPath" },
         "back": { "$ref": "common.json#/$defs/RelPath" },
+        "is": { "enum": ["dir", "symlink"], "description": "of `index` and `back`: what the commit puts there, by the entry's `kind`; absent: a file" },
         "marked": { "type": "array", "items": { "$ref": "common.json#/$defs/RelPath" }, "description": "every entry of the index that says `data` after the step; absent: as before" },
         "answer": {
           "description": "what the device is told: the path and the version of `set`, and one word when it was not simply done",

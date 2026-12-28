@@ -72,7 +72,7 @@ const texts = (el: HTMLElement, selector: string) => [...el.querySelectorAll(sel
 
 // The first download of a part takes as long as the computer is busy: it is there before a test counts on it.
 beforeAll(async () => {
-  await Promise.all([import("../src/ui/shell/parts/auth.ts"), import("../src/ui/shell/parts/sidebar.ts")]);
+  await Promise.all([import("../src/ui/shell/parts/auth.ts"), import("../src/ui/shell/parts/ours.ts"), import("../src/ui/shell/parts/sidebar.ts")]);
 });
 
 beforeEach(() => {

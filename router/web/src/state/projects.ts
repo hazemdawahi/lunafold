@@ -27,15 +27,20 @@ export interface ProjectView {
   /** Its folder is gone, and sessions still belong to it. */
   missing: boolean;
   lastActivityAt: number | null;
+  /** The servers that have its files; null: the hub names none, and every server holds the whole folder (state/places.ts). */
+  servers: readonly string[] | null;
   /** Its page. */
   href: string;
 }
+
+/** The servers that the hub names for a project. Its own type, until the contract has the field. */
+export const serversNamed = (p: Project & { servers?: readonly string[] | null }): readonly string[] | null => p.servers ?? null;
 
 const inside = (path: string, root: string) => root === "" || path === root || path.startsWith(`${root}/`);
 
 /** A project of the page's own, while the hub's list is not here. */
 function found(spaceId: string, root: string, name: string, lastActivityAt: number | null): ProjectView {
-  return { id: `${spaceId}:${root}`, hubId: null, spaceId, root, name, kind: root ? "folder" : "workspace", missing: false, lastActivityAt, href: href(["p", spaceId], { root: root || undefined }) };
+  return { id: `${spaceId}:${root}`, hubId: null, spaceId, root, name, kind: root ? "folder" : "workspace", missing: false, lastActivityAt, servers: null, href: href(["p", spaceId], { root: root || undefined }) };
 }
 
 function fromSessions(spaceId: string, spaceName: string, sessions: readonly SessionSummary[]): ProjectView[] {
@@ -66,7 +71,7 @@ export function projectsOf(status: Pick<DeploymentStatus, "spaces"> | null, sess
     for (const s of own) newest.set(s.projectId, Math.max(newest.get(s.projectId) ?? 0, s.lastActivityAt));
     const views = given.map((p): ProjectView => {
       const last = Math.max(p.lastActivityAt ?? 0, newest.get(p.projectId) ?? 0);
-      return { id: p.projectId, hubId: p.projectId, spaceId, root: p.root, name: p.name, kind: p.kind, missing: p.state === "missing", lastActivityAt: last || null, href: href(["p", p.projectId]) };
+      return { id: p.projectId, hubId: p.projectId, spaceId, root: p.root, name: p.name, kind: p.kind, missing: p.state === "missing", lastActivityAt: last || null, servers: serversNamed(p), href: href(["p", p.projectId]) };
     });
     if (!views.some((v) => v.root === "")) views.push(found(spaceId, "", spaceName, null));
     return inOrder(views);
@@ -93,7 +98,12 @@ export function projectByAddress(id: string, root: string, all: readonly Project
 
 /** "shop", or "All of dev" for the linked folder itself. */
 export function projectName(p: Pick<ProjectView, "root" | "name">): string {
-  return p.root === "" ? `All of ${p.name || "your folder"}` : p.name;
+  return p.root === "" ? `All of ${projectInWords(p)}` : p.name;
+}
+
+/** The same in a sentence: "the packages of shop", and "of dev" for the linked folder itself. */
+export function projectInWords(p: Pick<ProjectView, "name">): string {
+  return p.name || "your folder";
 }
 
 /** Gives a project the owner's name, or its folder's name again (null). Only the hub's own projects can have one. */

@@ -21,7 +21,7 @@ function added(w: World, deviceId?: string): void {
   w.fs.writeSync(STATE, JSON.stringify({ ...state, machine: { provider: "own", name: "Build box 2" }, own, done: { ...state.done, machineSecrets: w.t } }), 0o600);
 }
 const inHub = (w: World, deviceId: string, name: string) => void w.deployment()?.devices.push({ deviceId, kind: "machine", name, primary: false, token: `lfd_${deviceId}`, revoked: false });
-/** The owner removed the server on his phone, and another one came in by a line or from another computer. */
+/** The owner removed the server on his dashboard, and another one came in by a line or from another computer. */
 function anotherOne(w: World): void {
   added(w, "dev_first");
   for (const d of w.deployment()?.devices ?? []) if (d.deviceId === "dev_first") d.revoked = true;
@@ -72,7 +72,7 @@ it("--recover puts nothing on a server that the owner removed: its code would gi
   expect(record(w)).toEqual({ machine: { provider: "none", name: "No machine" }, own: undefined });
   const said = w.out.join("\n");
   expect(said).toContain("build-box is not in your hub any more, so nothing was installed there.");
-  expect(said).toContain("To use gpu-box again, remove it on your phone, then add it: `npx lunafold add user@server`.");
+  expect(said).toContain("To use gpu-box again, remove it on your dashboard, then add it: `npx lunafold add user@server`.");
 });
 
 it("--recover --own-host is the owner's word, also for another server than the one he removed", async () => {

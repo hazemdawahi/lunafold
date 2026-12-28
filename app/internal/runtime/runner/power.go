@@ -1,10 +1,12 @@
 package runner
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"io"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -35,12 +37,18 @@ func (r *runner) newPowerStop(n *node.Node) *powerStop {
 	if n.Meter == nil {
 		return nil
 	}
-	p := &powerStop{folders: &synced{n: n, big: newLastFiles(n), spaces: r.spaces, agents: n.Engine.Agents}, tell: make(chan contract.OffState, 16)}
+	agents := n.Engine.Agents
+	if r.o.BackgroundOnly { // their state never started here, and one that is asked to save itself would hold every stop up
+		agents = func() []engine.Agent { return nil }
+	}
+	p := &powerStop{folders: &synced{n: n, big: newLastFiles(n), spaces: r.spaces, agents: agents}, tell: make(chan contract.OffState, 16)}
 	p.Stopper = hoststop.New(hoststop.Options{Folders: p.folders, Meter: n.Meter, ControlDir: r.controlDir(), Offset: n.Offset,
 		Tell: p.queue,
 		Drain: func(ctx context.Context) {
 			over := r.projects.rest(ctx)
+			runs, _ := r.jobs.Runs() // no job that a session starts on its way out: Programs names it
 			n.Engine.EndSessions(ctx, contract.ContinuationShutdown, contract.RevokeDeadlineMs*time.Millisecond)
+			r.endJobs(ctx, runs)
 			over()
 		},
 		Resume: func() {
@@ -142,10 +150,16 @@ func (r *runner) watchPower(ctx context.Context) {
 	}
 }
 
-// left are the programs that an agent left running. The databases that Lunafold started for a project are none of them: they
-// end with the runner, and the next session finds them again (environment.md §7).
+// left are the programs that an agent left running, and the jobs. The databases that Lunafold started for a project are none
+// of them: they end with the runner, and the next session finds them again (environment.md §7).
 func (r *runner) left(n *node.Node) []contract.PowerProgram {
-	return hoststop.Programs(n.Engine.Replies(), n.Engine.Told(), projectenv.Databases(r.data))
+	jobs, own := r.jobPrograms()
+	maps.Copy(own, projectenv.Databases(r.data))
+	found := append(hoststop.Programs(n.Engine.Replies(), n.Engine.Told(), own), jobs...)
+	slices.SortFunc(found, func(a, b contract.PowerProgram) int {
+		return cmp.Or(cmp.Compare(a.Since, b.Since), cmp.Compare(a.Name, b.Name))
+	})
+	return found[:min(len(found), contract.PowerProgramsMax)]
 }
 
 // programs looks at what an agent left running. device.status says it from here on, so that no report is older than the
@@ -188,7 +202,7 @@ func (r *runner) saveRest(budget time.Duration) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), budget)
 	defer cancel()
-	rest := &synced{n: r.node(), big: &lastFiles{}, spaces: r.spaces, agents: r.node().Engine.Agents}
+	rest := &synced{n: r.node(), big: &lastFiles{}, spaces: r.spaces, agents: p.folders.agents}
 	word, left, err := hoststop.Save(ctx, rest, r.node().Meter, nil)
 	if err != nil {
 		word = contract.OffStalled // the time ended

@@ -1,5 +1,5 @@
 import type { Locator, Page } from "@playwright/test";
-import { expect, leaveApp, openSignedIn, test, type MockClient } from "./fixtures.ts";
+import { expect, leaveApp, onBothSides, openSignedIn, test, type MockClient } from "./fixtures.ts";
 import { LAPTOP, PHONE, shot, SHOTS_DIR, TABLET, wants, wantsWidth, wholeShot, type Size } from "./look.ts";
 import {
   addPictures,
@@ -16,6 +16,7 @@ import {
   HUB,
   limitsSheet,
   lineAndListAgree,
+  lineOf,
   liveShot,
   lostComputer,
   MACHINE_PAGES,
@@ -25,6 +26,7 @@ import {
   machinesScreen,
   nothingRented,
   noticesAtTheirPlace,
+  on,
   openAdvanced,
   save,
   SERVER,
@@ -47,8 +49,10 @@ for (const size of [TABLET, LAPTOP]) {
   test.describe(`${size.width} wide`, () => {
     test.use({ viewport: size });
 
-    test("the machines and the hub in one readable column beside the sidebar", async ({ page, mock, browserName }) => {
-      await machinesScreen(page, mock, browserName);
+    onBothSides(() => {
+      test("the machines and the hub in one readable column beside the sidebar", async ({ page, mock, browserName }) => {
+        await machinesScreen(page, mock, browserName);
+      });
     });
 
     for (const which of MACHINE_PAGES) {
@@ -62,52 +66,76 @@ for (const size of [TABLET, LAPTOP]) {
       await waitsInItsShape(page, mock, MACHINES_ON_THEIR_WAY, browserName);
     });
 
-    test("opened with last time's copy, nothing on Machines and its pages moves when the hub answers", async ({ page, mock }) => {
-      await theCopyKeepsItsPlaces(page, mock);
+    onBothSides(() => {
+      test("opened with last time's copy, nothing on Machines and its pages moves when the hub answers", async ({ page, mock }) => {
+        await theCopyKeepsItsPlaces(page, mock);
+      });
     });
 
-    test("a sheet is as high while its content comes as it is in the end", async ({ page, mock }) => {
-      await sheetsKeepTheirHeight(page, mock);
+    test.describe("with sessions of our own", () => {
+      test.use({ ourSessions: true });
+
+      test("a sheet is as high while its content comes as it is in the end", async ({ page, mock }) => {
+        await sheetsKeepTheirHeight(page, mock);
+      });
     });
 
-    test("a computer that joined says how much is back, in its row and on its page, then that everything is there", async ({ page, mock }) => {
-      await comingBack(page, mock, `w${size.width}`);
+    onBothSides(() => {
+      test("a computer that joined says how much is back, in its row and on its page, then that everything is there", async ({ page, mock }) => {
+        await comingBack(page, mock, `w${size.width}`);
+      });
     });
 
-    test("the question before a lost computer is removed says which sessions go on, and where", async ({ page, mock }) => {
-      await lostComputer(page, mock, `w${size.width}`);
+    test.describe("with sessions of our own", () => {
+      test.use({ ourSessions: true });
+
+      test("the question before a lost computer is removed says which sessions go on, and where", async ({ page, mock }) => {
+        await lostComputer(page, mock, `w${size.width}`);
+      });
     });
 
     test("a row opens its page, and the way back gives it the focus again", async ({ page, mock }) => {
       await backToTheRow(page, mock);
     });
 
-    test("a failing cleanup shows on the hub's row in short, and on its page with its reason, its first failure and its next try", async ({ page, mock }) => {
-      await cleanupWarning(page, mock);
+    onBothSides(() => {
+      test("a failing cleanup shows on the hub's row in short, and on its page with its reason, its first failure and its next try", async ({ page, mock }) => {
+        await cleanupWarning(page, mock);
+      });
     });
 
-    test("every other warning stands in words at its one place, on a machine or in Settings", async ({ page, mock }) => {
-      await noticesAtTheirPlace(page, mock);
+    test.describe("with sessions of our own", () => {
+      test.use({ ourSessions: true });
+
+      test("every other warning stands in words at its one place, on a machine or in Settings", async ({ page, mock }) => {
+        await noticesAtTheirPlace(page, mock);
+      });
     });
 
     test("a lower Keep file history asks first; only Delete older history sends the confirmation", async ({ page, mock, browserName }) => {
       await historyQuestion(page, mock, browserName);
     });
 
-    test("each setting shows its unit inside its box, as wide as a number needs", async ({ page, mock }) => {
-      await settingsUnits(page, mock);
+    onBothSides(() => {
+      test("each setting shows its unit inside its box, as wide as a number needs", async ({ page, mock }) => {
+        await settingsUnits(page, mock);
+      });
     });
 
     test("what a machine reports of its hardware stands beside its name, and whole on its page", async ({ page, mock }) => {
       await hardware(page, mock);
     });
 
-    test("a machine is started, stopped, renamed and removed, and nothing of what a hub rents is said or changed", async ({ page, mock }) => {
-      await nothingRented(page, mock);
-    });
+    test.describe("with sessions of our own", () => {
+      test.use({ ourSessions: true });
 
-    test("the daily limits open from their row and by their address, and are saved from their sheet", async ({ page, mock, browserName }) => {
-      await limitsSheet(page, mock, browserName);
+      test("a machine is started, stopped, renamed and removed, and nothing of what a hub rents is said or changed", async ({ page, mock }) => {
+        await nothingRented(page, mock);
+      });
+
+      test("the daily limits open from their row and by their address, and are saved from their sheet", async ({ page, mock, browserName }) => {
+        await limitsSheet(page, mock, browserName);
+      });
     });
 
     test("a hub that can take on a machine says how, until the machine is there", async ({ page, mock, browserName }) => {
@@ -124,12 +152,16 @@ for (const size of [TABLET, LAPTOP]) {
       await stoppedAdds(page, mock, browserName);
     });
 
-    test("a machine's line counts what its page lists, and a stop asks only about what works there", async ({ page, mock }) => {
-      await lineAndListAgree(page, mock);
-    });
+    test.describe("with sessions of our own", () => {
+      test.use({ ourSessions: true });
 
-    test("the sessions on a machine's page keep their places, and one that asks is seen to go to the top", async ({ page, mock }) => {
-      await sessionsKeepTheirPlaces(page, mock);
+      test("a machine's line counts what its page lists, and a stop asks only about what works there", async ({ page, mock }) => {
+        await lineAndListAgree(page, mock);
+      });
+
+      test("the sessions on a machine's page keep their places, and one that asks is seen to go to the top", async ({ page, mock }) => {
+        await sessionsKeepTheirPlaces(page, mock);
+      });
     });
   });
 }
@@ -150,39 +182,41 @@ const baseline = (l: Locator) =>
 test.describe("1440 wide, in English", () => {
   test.use({ viewport: LAPTOP, locale: "en-US" });
 
-  test("a sleeping laptop and an offline machine are said quietly; a device never seen is not seen yet", async ({ page, mock }) => {
-    await awayMachines(page, mock);
-  });
+  onBothSides(() => {
+    test("a sleeping laptop and an offline machine are said quietly; a device never seen is not seen yet", async ({ page, mock }) => {
+      await awayMachines(page, mock);
+    });
 
-  test("what each machine does now stands in a column of its own, on the line of the name", async ({ page, mock }) => {
-    await mock.home("busy");
-    await openSignedIn(page, mock, "/#/machines");
-    await expect(machineRow(page, "build-box")).toContainText("4 need you");
-    const lines = page.locator('[data-slot="machines-screen"] [data-slot="row-line"]');
-    await expect(lines).toHaveCount(6);
-    const [names, says] = await Promise.all([page.locator('[data-slot="machines-screen"] [data-slot="row-name"]').all(), lines.all()]);
-    const starts = await Promise.all(says.map(async (l) => Math.round((await l.boundingBox())!.x)));
-    expect(new Set(starts).size).toBe(1);
-    const apart: string[] = [];
-    const sameLine = async (name: Locator, words: Locator) => {
-      const by = (await baseline(words)) - (await baseline(name));
-      if (Math.abs(by) > 0.6) apart.push(`${await name.textContent()}: ${by}`);
-    };
-    // One of them is asleep: its words stand on the line, whatever the moon before them does.
-    await expect(lines.filter({ hasText: "Asleep" })).toHaveCount(1);
-    for (const [i, line] of says.entries()) await sameLine(names[i]!, line);
+    test("what each machine does now stands in a column of its own, on the line of the name", async ({ page, mock }) => {
+      await mock.home("busy");
+      await openSignedIn(page, mock, "/#/machines");
+      await expect(lineOf(machineRow(page, "build-box"))).toHaveText(mock.ourSessions ? "5 sessions, 4 need you" : on(mock));
+      const lines = page.locator('[data-slot="machines-screen"] [data-slot="row-line"]');
+      await expect(lines).toHaveCount(mock.ourSessions ? 6 : 5);
+      const [names, says] = await Promise.all([page.locator('[data-slot="machines-screen"] [data-slot="row-name"]').all(), lines.all()]);
+      const starts = await Promise.all(says.map(async (l) => Math.round((await l.boundingBox())!.x)));
+      expect(new Set(starts).size).toBe(1);
+      const apart: string[] = [];
+      const sameLine = async (name: Locator, words: Locator) => {
+        const by = (await baseline(words)) - (await baseline(name));
+        if (Math.abs(by) > 0.6) apart.push(`${await name.textContent()}: ${by}`);
+      };
+      // One of them is asleep: its words stand on the line, whatever the moon before them does.
+      await expect(lines.filter({ hasText: "Asleep" })).toHaveCount(1);
+      for (const [i, line] of says.entries()) await sameLine(names[i]!, line);
 
-    // The sessions on a machine's page: the title, what goes on there, the project.
-    await machineRow(page, "build-box").getByRole("link", { name: "build-box" }).click();
-    const sessions = page.locator('[data-slot="machine-sessions"] [data-slot="session-row"]');
-    await expect(sessions).toHaveCount(6);
-    for (const row of await sessions.all()) for (const words of await row.locator(":scope > span").all()) await sameLine(row.getByRole("link"), words);
+      // The sessions on a machine's page: the title, what goes on there, the project.
+      await machineRow(page, "build-box").getByRole("link", { name: "build-box" }).click();
+      const sessions = page.locator('[data-slot="machine-sessions"] [data-slot="session-row"]');
+      await expect(sessions).toHaveCount(mock.ourSessions ? 6 : 0);
+      for (const row of await sessions.all()) for (const words of await row.locator(":scope > span").all()) await sameLine(row.getByRole("link"), words);
 
-    // What the hub does by itself, beside its name.
-    await page.goto(HUB);
-    const advanced = page.getByRole("button", { name: /^Advanced/ });
-    await sameLine(advanced.getByText("Advanced", { exact: true }), advanced.getByText("Works by itself", { exact: true }));
-    expect(apart).toEqual([]);
+      // What the hub does by itself, beside its name.
+      await page.goto(HUB);
+      const advanced = page.getByRole("button", { name: /^Advanced/ });
+      await sameLine(advanced.getByText("Advanced", { exact: true }), advanced.getByText("Works by itself", { exact: true }));
+      expect(apart).toEqual([]);
+    });
   });
 });
 

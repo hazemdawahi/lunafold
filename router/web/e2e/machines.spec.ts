@@ -1,4 +1,4 @@
-import { expect, leaveApp, openSignedIn, test, unlock, unlockOf, type MockClient } from "./fixtures.ts";
+import { expect, leaveApp, onBothSides, openSignedIn, test, toPlace, unlock, unlockOf, type MockClient } from "./fixtures.ts";
 import { PHONE, shot, SHOTS_DIR } from "./look.ts";
 import {
   awayMachines,
@@ -15,6 +15,7 @@ import {
   HUB,
   limitsSheet,
   lineAndListAgree,
+  lineOf,
   lostComputer,
   MACHINE_PAGES,
   MACHINES_ON_THEIR_WAY,
@@ -23,13 +24,14 @@ import {
   machinesScreen,
   nothingRented,
   noticesAtTheirPlace,
+  on,
   openAdvanced,
   save,
   SERVER,
-  SERVER_SAYS,
   serverAsksOnHome,
   serverByLine,
   serverRow,
+  serverSays,
   serverWhileAway,
   sessionsKeepTheirPlaces,
   settingsUnits,
@@ -60,48 +62,56 @@ test("no screen offers a switch for where every session runs, and the page never
   expect(await posts(mock, "/v1/mode")).toEqual([]);
 });
 
-test("a server stops in two taps from Home; what works there is asked about first, and Start brings it back", async ({ page, mock }) => {
-  await openSignedIn(page, mock);
-  await page.getByRole("navigation", { name: "Main" }).getByRole("link", { name: "Machines" }).click();
-  const row = serverRow(page);
-  const stop = row.getByRole("button", { name: "Stop cloud" });
-  await stop.click();
-  const question = page.getByRole("alertdialog", { name: "Stop cloud?" });
-  await expect(question).toContainText("“Fix the sync debounce” still works there. What it runs there ends now. The session goes on when cloud is on again.");
-  // No leaves the server alone.
-  await question.getByRole("button", { name: "Cancel" }).click();
-  await expect(question).toHaveCount(0);
-  await expect(row).toContainText(SERVER_SAYS);
-  expect(await posts(mock, "/v1/machine/stop")).toEqual([]);
+onBothSides(() => {
+  test("a server stops in two taps from Home; what works there is asked about first, and Start brings it back", async ({ page, mock }) => {
+    await openSignedIn(page, mock);
+    await toPlace(page, mock, "Machines").click();
+    const row = serverRow(page);
+    const stop = row.getByRole("button", { name: "Stop cloud" });
+    await stop.click();
+    const question = page.getByRole("alertdialog", { name: "Stop cloud?" });
+    await expect(question).toContainText(
+      mock.ourSessions ? "“Fix the sync debounce” still works there. What it runs there ends now. The session goes on when cloud is on again." : "Something still runs there. It ends now.",
+    );
+    // No leaves the server alone.
+    await question.getByRole("button", { name: "Cancel" }).click();
+    await expect(question).toHaveCount(0);
+    await expect(lineOf(row)).toHaveText(serverSays(mock));
+    // Without sessions of our own the page asks the hub first, which stops nothing that is at work without another word.
+    const asked = mock.ourSessions ? [] : [{}];
+    expect((await posts(mock, "/v1/machine/stop")).map((r) => r.body)).toEqual(asked);
 
-  await stop.click();
-  await question.getByRole("button", { name: "Stop now" }).click();
-  // The tap answers at once, before the hub has.
-  await expect(row).toContainText("Stopping");
-  await expect(row).toContainText("Off", { timeout: 10_000 });
-  expect((await posts(mock, "/v1/machine/stop")).map((r) => r.body)).toEqual([{ force: true }]);
-  await row.getByRole("button", { name: "Start cloud" }).click();
-  await expect(row).toContainText("Starting");
-  await expect(row).toContainText(SERVER_SAYS, { timeout: 10_000 });
-  await expect(stop).toBeVisible();
-  expect(await posts(mock, "/v1/machine/start")).toHaveLength(1);
+    await stop.click();
+    await question.getByRole("button", { name: "Stop now" }).click();
+    // The tap answers at once, before the hub has.
+    await expect(row).toContainText("Stopping");
+    await expect(lineOf(row)).toHaveText("Off", { timeout: 10_000 });
+    expect((await posts(mock, "/v1/machine/stop")).map((r) => r.body)).toEqual([...asked, ...asked, { force: true }]);
+    await row.getByRole("button", { name: "Start cloud" }).click();
+    await expect(row).toContainText("Starting");
+    await expect(lineOf(row)).toHaveText(serverSays(mock), { timeout: 10_000 });
+    await expect(stop).toBeVisible();
+    expect(await posts(mock, "/v1/machine/start")).toHaveLength(1);
+  });
 });
 
-test("work that only the hub knows of is asked about as well, before it is cut", async ({ page, mock }) => {
-  // The page sees nothing on it, so the first request goes out without force.
-  await mock.home("first");
-  await openSignedIn(page, mock, "/#/machines");
-  const row = machineRow(page, "build-box");
-  await expect(row).toContainText("Ready");
-  await mock.fail({ method: "POST", path: "/v1/machine/stop", status: 409, code: "machine_busy", details: { sessions: ["a", "b"] }, times: 1 });
-  await row.getByRole("button", { name: "Stop build-box" }).click();
-  // Behind the question, out of a screen reader's reach, the row says already what was tapped.
-  await expect(page.locator('[data-slot="machine-row"]', { hasText: "build-box" })).toContainText("Stopping");
-  const question = page.getByRole("alertdialog", { name: "Stop build-box?" });
-  await expect(question).toContainText("2 sessions still work there.");
-  await question.getByRole("button", { name: "Stop now" }).click();
-  await expect(row).toContainText("Off", { timeout: 10_000 });
-  expect((await posts(mock, "/v1/machine/stop")).map((r) => r.body)).toEqual([{}, { force: true }]);
+onBothSides(() => {
+  test("work that only the hub knows of is asked about as well, before it is cut", async ({ page, mock }) => {
+    // The page sees nothing on it, so the first request goes out without force.
+    await mock.home("first");
+    await openSignedIn(page, mock, "/#/machines");
+    const row = machineRow(page, "build-box");
+    await expect(lineOf(row)).toHaveText(on(mock));
+    await mock.fail({ method: "POST", path: "/v1/machine/stop", status: 409, code: "machine_busy", details: { sessions: ["a", "b"] }, times: 1 });
+    await row.getByRole("button", { name: "Stop build-box" }).click();
+    // Behind the question, out of a screen reader's reach, the row says already what was tapped.
+    await expect(page.locator('[data-slot="machine-row"]', { hasText: "build-box" })).toContainText("Stopping");
+    const question = page.getByRole("alertdialog", { name: "Stop build-box?" });
+    await expect(question).toContainText(mock.ourSessions ? "2 sessions still work there." : "Something still runs there. It ends now.");
+    await question.getByRole("button", { name: "Stop now" }).click();
+    await expect(lineOf(row)).toHaveText("Off", { timeout: 10_000 });
+    expect((await posts(mock, "/v1/machine/stop")).map((r) => r.body)).toEqual([{}, { force: true }]);
+  });
 });
 
 test("a server that does not stop is as it was, and one line says why; the keyboard stays in its row", async ({ page, mock }) => {
@@ -115,22 +125,26 @@ test("a server that does not stop is as it was, and one line says why; the keybo
   await stop.focus();
   await page.keyboard.press("Enter");
   await expect(page.getByText(/^Not stopped\. /)).toHaveCount(1);
-  await expect(row).toContainText("Ready");
+  await expect(lineOf(row)).toHaveText(on(mock));
   await expect(stop).toBeVisible();
   // "Stop" went with the tap, and came back: the keyboard goes on from the row's link.
   await expect(row.getByRole("link", { name: "build-box" })).toBeFocused();
 });
 
-test("a machine is started, stopped, renamed and removed, and nothing of what a hub rents is said or changed", async ({ page, mock }) => {
-  await nothingRented(page, mock);
-});
+test.describe("with sessions of our own", () => {
+  test.use({ ourSessions: true });
 
-test("status follows status.changed pushes", async ({ page, mock, baseURL }) => {
-  await openSignedIn(page, mock, "/#/machines");
-  await expect(serverRow(page)).toContainText(SERVER_SAYS);
-  // Another client stops the machine: the page hears it over the viewer socket.
-  await page.request.post("/v1/machine/stop", { data: { force: true }, headers: { "Lunafold-Request": "1", Origin: baseURL! } });
-  await expect(serverRow(page)).toContainText("Off", { timeout: 10_000 });
+  test("a machine is started, stopped, renamed and removed, and nothing of what a hub rents is said or changed", async ({ page, mock }) => {
+    await nothingRented(page, mock);
+  });
+
+  test("status follows status.changed pushes", async ({ page, mock, baseURL }) => {
+    await openSignedIn(page, mock, "/#/machines");
+    await expect(lineOf(serverRow(page))).toHaveText(serverSays(mock));
+    // Another client stops the machine: the page hears it over the viewer socket.
+    await page.request.post("/v1/machine/stop", { data: { force: true }, headers: { "Lunafold-Request": "1", Origin: baseURL! } });
+    await expect(lineOf(serverRow(page))).toHaveText("Off", { timeout: 10_000 });
+  });
 });
 
 test("a machine is renamed at once, put back when the hub does not take the name, and removed with the unlock", async ({ page, mock }) => {
@@ -183,53 +197,58 @@ test("a machine that is not removed after all stays where it is", async ({ page,
   expect((await mock.log()).filter((r) => r.method === "DELETE" || r.path === "/v1/auth/login/verify")).toEqual([]);
 });
 
-test("settings: range checks, a save of only the changed fields with one unlock, and the router's 422 on its field", async ({ page, mock }) => {
-  await openSignedIn(page, mock, "/#/machines");
-  await machineRow(page, "Your hub").getByRole("link", { name: "Your hub" }).click();
-  await openAdvanced(page);
-  await expect(page.getByLabel("Sessions that sync")).toHaveCount(0);
-  const share = page.getByLabel("Big deletes: share");
-  await expect(share).toHaveValue("30");
-  // Nothing is changed, so there is nothing to save.
-  await expect(save(page)).toHaveCount(0);
-  await share.fill("0");
-  await expect(page.getByText("Allowed: 1–100%.")).toBeVisible();
-  await expect(share).toHaveAttribute("aria-invalid", "true");
-  await expect(save(page)).toBeDisabled();
-  await share.fill("40");
-  await page.getByLabel("Wait for an answer").fill("90");
-  await expect(page.locator('[data-slot="settings-actions"]')).toContainText(`Asks for ${await unlockOf(page)}.`);
-  await unlock(page, () => save(page).click());
-  await expect(page.getByRole("status").filter({ hasText: "Settings saved." })).toBeVisible();
-  const patches = await calls(mock, "PATCH", "/v1/settings");
-  expect(patches.map((r) => [r.csrf, r.body])).toEqual([["1", { massDeletePercent: 40, awaitingInputMaxS: 5400 }]]);
-  await expect(save(page)).toHaveCount(0);
+onBothSides(() => {
+  test("settings: range checks, a save of only the changed fields with one unlock, and the router's 422 on its field", async ({ page, mock }) => {
+    await openSignedIn(page, mock, "/#/machines");
+    await machineRow(page, "Your hub").getByRole("link", { name: "Your hub" }).click();
+    await openAdvanced(page);
+    await expect(page.getByLabel("Sessions that sync")).toHaveCount(0);
+    const share = page.getByLabel("Big deletes: share");
+    await expect(share).toHaveValue("30");
+    // Nothing is changed, so there is nothing to save.
+    await expect(save(page)).toHaveCount(0);
+    await share.fill("0");
+    await expect(page.getByText("Allowed: 1–100%.")).toBeVisible();
+    await expect(share).toHaveAttribute("aria-invalid", "true");
+    await expect(save(page)).toBeDisabled();
+    await share.fill("40");
+    if (mock.ourSessions) await page.getByLabel("Wait for an answer").fill("90");
+    else await page.getByLabel("File app lock").fill("90");
+    await expect(page.locator('[data-slot="settings-actions"]')).toContainText(`Asks for ${await unlockOf(page)}.`);
+    await unlock(page, () => save(page).click());
+    await expect(page.getByRole("status").filter({ hasText: "Settings saved." })).toBeVisible();
+    const patches = await calls(mock, "PATCH", "/v1/settings");
+    expect(patches.map((r) => [r.csrf, r.body])).toEqual([["1", { massDeletePercent: 40, ...(mock.ourSessions ? { awaitingInputMaxS: 5400 } : { webdavLockTimeoutDefaultS: 90 }) }]]);
+    await expect(save(page)).toHaveCount(0);
 
-  await mock.fail({ method: "PATCH", path: "/v1/settings", status: 422, code: "invalid_request", details: { field: "turnMaxDurationS" } });
-  const turn = page.getByLabel("Longest reply on a server");
-  await turn.fill("600");
-  await save(page).click();
-  await expect(page.getByText("Your hub did not accept this value.")).toBeVisible();
-  await expect(turn).toHaveAttribute("aria-invalid", "true");
-  await turn.fill("601");
-  await expect(page.getByText("Your hub did not accept this value.")).toHaveCount(0);
-  // What is not saved is gone with one tap.
-  await page.getByRole("button", { name: "Discard changes" }).click();
-  await expect(turn).toHaveValue("240");
-  await expect(save(page)).toHaveCount(0);
+    await mock.fail({ method: "PATCH", path: "/v1/settings", status: 422, code: "invalid_request", details: { field: mock.ourSessions ? "turnMaxDurationS" : "massDeleteMinFiles" } });
+    const turn = page.getByLabel(mock.ourSessions ? "Longest reply on a server" : "Big deletes: files");
+    await turn.fill("600");
+    await save(page).click();
+    await expect(page.getByText("Your hub did not accept this value.")).toBeVisible();
+    await expect(turn).toHaveAttribute("aria-invalid", "true");
+    await turn.fill("601");
+    await expect(page.getByText("Your hub did not accept this value.")).toHaveCount(0);
+    // What is not saved is gone with one tap.
+    await page.getByRole("button", { name: "Discard changes" }).click();
+    await expect(turn).toHaveValue(mock.ourSessions ? "240" : "50");
+    await expect(save(page)).toHaveCount(0);
 
-  await page.reload();
-  await openAdvanced(page);
-  await expect(page.getByLabel("Big deletes: share")).toHaveValue("40");
-  await expect(page.getByLabel("Wait for an answer")).toHaveValue("90");
-  await expect(page.getByLabel("Longest reply on a server")).toHaveValue("240");
+    await page.reload();
+    await openAdvanced(page);
+    await expect(page.getByLabel("Big deletes: share")).toHaveValue("40");
+    await expect(page.getByLabel(mock.ourSessions ? "Wait for an answer" : "File app lock")).toHaveValue("90");
+    await expect(turn).toHaveValue(mock.ourSessions ? "240" : "50");
+  });
 });
 
 test.describe(() => {
   test.use({ viewport: PHONE });
 
-  test("phone: the machines in one column, readable and reachable by keyboard", async ({ page, mock, browserName }) => {
-    await machinesScreen(page, mock, browserName);
+  onBothSides(() => {
+    test("phone: the machines in one column, readable and reachable by keyboard", async ({ page, mock, browserName }) => {
+      await machinesScreen(page, mock, browserName);
+    });
   });
 
   for (const which of MACHINE_PAGES) {
@@ -243,32 +262,50 @@ test.describe(() => {
     await waitsInItsShape(page, mock, MACHINES_ON_THEIR_WAY, browserName);
   });
 
-  test("phone: opened with last time's copy, nothing on Machines and its pages moves when the hub answers", async ({ page, mock }) => {
-    await theCopyKeepsItsPlaces(page, mock);
+  onBothSides(() => {
+    test("phone: opened with last time's copy, nothing on Machines and its pages moves when the hub answers", async ({ page, mock }) => {
+      await theCopyKeepsItsPlaces(page, mock);
+    });
   });
 
-  test("phone: a sheet is as high while its content comes as it is in the end", async ({ page, mock }) => {
-    await sheetsKeepTheirHeight(page, mock);
+  test.describe("with sessions of our own", () => {
+    test.use({ ourSessions: true });
+
+    test("phone: a sheet is as high while its content comes as it is in the end", async ({ page, mock }) => {
+      await sheetsKeepTheirHeight(page, mock);
+    });
   });
 
-  test("phone: a computer that joined says how much is back, in its row and on its page, then that everything is there", async ({ page, mock }) => {
-    await comingBack(page, mock, "phone");
+  onBothSides(() => {
+    test("phone: a computer that joined says how much is back, in its row and on its page, then that everything is there", async ({ page, mock }) => {
+      await comingBack(page, mock, "phone");
+    });
   });
 
-  test("phone: the question before a lost computer is removed says which sessions go on, and where", async ({ page, mock }) => {
-    await lostComputer(page, mock, "phone");
+  test.describe("with sessions of our own", () => {
+    test.use({ ourSessions: true });
+
+    test("phone: the question before a lost computer is removed says which sessions go on, and where", async ({ page, mock }) => {
+      await lostComputer(page, mock, "phone");
+    });
   });
 
   test("phone: a row opens its page, and the way back gives it the focus again", async ({ page, mock }) => {
     await backToTheRow(page, mock);
   });
 
-  test("phone: a failing cleanup shows on the hub's row in short, and on its page with its reason, its first failure and its next try", async ({ page, mock }) => {
-    await cleanupWarning(page, mock);
+  onBothSides(() => {
+    test("phone: a failing cleanup shows on the hub's row in short, and on its page with its reason, its first failure and its next try", async ({ page, mock }) => {
+      await cleanupWarning(page, mock);
+    });
   });
 
-  test("phone: every other warning stands in words at its one place, on a machine or in Settings", async ({ page, mock }) => {
-    await noticesAtTheirPlace(page, mock);
+  test.describe("with sessions of our own", () => {
+    test.use({ ourSessions: true });
+
+    test("phone: every other warning stands in words at its one place, on a machine or in Settings", async ({ page, mock }) => {
+      await noticesAtTheirPlace(page, mock);
+    });
   });
 
   test("phone: a lower Keep file history asks first; only Delete older history sends the confirmation", async ({ page, mock, browserName }) => {
@@ -279,24 +316,30 @@ test.describe(() => {
     await historyQuestionKeys(page, mock, browserName);
   });
 
-  test("phone: a field the keyboard reaches at the foot of the screen shows whole, clear of its edge", async ({ page, mock, browserName }) => {
-    await fieldsClearOfTheEdge(page, mock, browserName);
-  });
+  onBothSides(() => {
+    test("phone: a field the keyboard reaches at the foot of the screen shows whole, clear of its edge", async ({ page, mock, browserName }) => {
+      await fieldsClearOfTheEdge(page, mock, browserName);
+    });
 
-  test("phone: each setting shows its unit inside its box, beside its name", async ({ page, mock }) => {
-    await settingsUnits(page, mock);
-  });
+    test("phone: each setting shows its unit inside its box, beside its name", async ({ page, mock }) => {
+      await settingsUnits(page, mock);
+    });
 
-  test("phone: a sleeping laptop and an offline machine are said quietly; a device never seen is not seen yet", async ({ page, mock }) => {
-    await awayMachines(page, mock);
+    test("phone: a sleeping laptop and an offline machine are said quietly; a device never seen is not seen yet", async ({ page, mock }) => {
+      await awayMachines(page, mock);
+    });
   });
 
   test("phone: what a machine reports of its hardware stands beside its name, and whole on its page", async ({ page, mock }) => {
     await hardware(page, mock);
   });
 
-  test("phone: the daily limits open from their row and by their address, and are saved from their sheet", async ({ page, mock, browserName }) => {
-    await limitsSheet(page, mock, browserName);
+  test.describe("with sessions of our own", () => {
+    test.use({ ourSessions: true });
+
+    test("phone: the daily limits open from their row and by their address, and are saved from their sheet", async ({ page, mock, browserName }) => {
+      await limitsSheet(page, mock, browserName);
+    });
   });
 
   test("phone: a hub that can take on a machine says how, until the machine is there", async ({ page, mock, browserName }) => {
@@ -323,12 +366,16 @@ test.describe(() => {
     await stoppedAdds(page, mock, browserName);
   });
 
-  test("phone: a machine's line counts what its page lists, and a stop asks only about what works there", async ({ page, mock }) => {
-    await lineAndListAgree(page, mock);
-  });
+  test.describe("with sessions of our own", () => {
+    test.use({ ourSessions: true });
 
-  test("phone: the sessions on a machine's page keep their places, and one that asks is seen to go to the top", async ({ page, mock }) => {
-    await sessionsKeepTheirPlaces(page, mock);
+    test("phone: a machine's line counts what its page lists, and a stop asks only about what works there", async ({ page, mock }) => {
+      await lineAndListAgree(page, mock);
+    });
+
+    test("phone: the sessions on a machine's page keep their places, and one that asks is seen to go to the top", async ({ page, mock }) => {
+      await sessionsKeepTheirPlaces(page, mock);
+    });
   });
 });
 
@@ -350,7 +397,7 @@ test.describe("pictures in Safari", () => {
       await page.context().clearCookies();
       await page.evaluate(() => localStorage.clear());
       await openSignedIn(page, mock, "/#/machines", { stepUp: true });
-      await expect(serverRow(page)).toContainText(SERVER_SAYS);
+      await expect(lineOf(serverRow(page))).toHaveText(serverSays(mock));
       await shot(page, name("machines"));
       await page.goto(`/#/machines/${SERVER}`);
       await expect(page.getByRole("button", { name: "Remove this server" })).toBeVisible();

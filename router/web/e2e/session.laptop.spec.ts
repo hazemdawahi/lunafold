@@ -33,6 +33,8 @@ import {
 } from "./session-cases.ts";
 import { chat, messages, permission } from "./shell-cases.ts";
 
+test.use({ ourSessions: true });
+
 // A session at laptop size, 1440x900, and on a tablet: its messages, the question card, the session menu, the mode
 // picker, the prompt box with a keyboard and a mouse, and the questions a session asks before it is deleted. The
 // Playwright project "chromium-laptop" runs this file; session.spec.ts has the phone.

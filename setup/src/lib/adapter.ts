@@ -65,12 +65,13 @@ export function networkEnv(owner: Readonly<Record<string, string | undefined>>):
   return env;
 }
 
-/** npm's whole environment: `PATH`, `HOME`, its temporary cache and the owner's way to the network. */
+/** npm's whole environment: `PATH`, `HOME`, its temporary cache, more threads than Node's four, and the owner's way to the network. */
 export const npmEnv = (owner: Readonly<Record<string, string | undefined>>, home: string, cache: string): Record<string, string> => ({
   ...(onWindows() ? windowsEnv(owner, home) : {}),
   PATH: pathOf(owner) ?? "/usr/bin:/bin",
   HOME: home,
   npm_config_cache: cache,
+  UV_THREADPOOL_SIZE: String(DEFAULTS.setupNpmThreads),
   ...networkEnv(owner),
 });
 

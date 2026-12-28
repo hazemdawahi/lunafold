@@ -25,6 +25,12 @@ const NO_DOWNLOADS = { HTTPS_PROXY: "http://127.0.0.1:9", HTTP_PROXY: "http://12
 /** What the laptop's stand-in login holds. */
 export const LAPTOP_LOGIN = "login-of-the-e2e-laptop";
 
+/** The agent of a device's sessions: the fake one, or `noAgent` where Lunafold runs no sessions of its own. */
+const agentEnv = (o: { binaries: Binaries; noAgent?: string[] }): Record<string, string> =>
+  o.noAgent === undefined
+    ? { LUNAFOLD_ACP_AGENT_COMMAND: JSON.stringify([o.binaries.fakeAgent]), LUNAFOLD_SESSIONS: "on" }
+    : { LUNAFOLD_ACP_AGENT_COMMAND: JSON.stringify(o.noAgent) };
+
 /** agents.claude.acpAdapter (config.md §1): the exact pinned spec the daemon requires. */
 const ACP_ADAPTER_SPEC = "@agentclientprotocol/claude-agent-acp@0.118.1";
 
@@ -43,6 +49,8 @@ export interface LaptopOptions {
   folder?: string | null;
   /** An npm of its own, before the stand-ins on its PATH. Its downloads go through the proxy of that npm's registry. */
   npm?: Npm;
+  /** Lunafold runs no sessions of its own here, and this command stands where an agent would start (no-agent.sh). */
+  noAgent?: string[];
   /** More of the daemon's environment, such as a test switch. */
   env?: Record<string, string>;
 }
@@ -96,8 +104,7 @@ export class Laptop {
       LUNAFOLD_TEST_HOOKS: "1",
       LUNAFOLD_TEST_SECRETS_DIR: this.secretsDir,
       LUNAFOLD_TEST_CA_FILE: this.o.caFile,
-      LUNAFOLD_ACP_AGENT_COMMAND: JSON.stringify([this.o.binaries.fakeAgent]),
-      LUNAFOLD_SESSIONS: "on",
+      ...agentEnv(this.o),
       ...this.o.env,
     };
   }
@@ -240,6 +247,8 @@ export interface RunnerOptions {
   credential?: Record<string, string>;
   /** Each start of an agent waits this long first, as for an `npm install` (LUNAFOLD_TEST_SLOW_INSTALL_MS). */
   slowInstallMs?: number;
+  /** As on a computer (LaptopOptions). */
+  noAgent?: string[];
   /** More of its environment, such as a test switch. */
   env?: Record<string, string>;
 }
@@ -283,8 +292,7 @@ export class Runner {
       LUNAFOLD_DATA: this.data,
       LUNAFOLD_PATH_MODE: "rewrite",
       LUNAFOLD_LOG_LEVEL: "debug",
-      LUNAFOLD_ACP_AGENT_COMMAND: JSON.stringify([this.o.binaries.fakeAgent]),
-      LUNAFOLD_SESSIONS: "on",
+      ...agentEnv(this.o),
       LUNAFOLD_TEST_HOOKS: "1",
       LUNAFOLD_TEST_CA_FILE: this.o.caFile,
       LUNAFOLD_TEST_IDLE_PULL_MS: "1000", // not a minute: the scenarios wait for an idle server's files many times

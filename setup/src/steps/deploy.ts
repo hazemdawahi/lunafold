@@ -13,11 +13,11 @@ import { startKeySecret } from "../lib/start-key-secret.ts";
 import { TEMP_PREFIXES, withSecretsFile, withTempDir } from "../lib/temp.ts";
 import { newBootstrapToken, sha256Hex } from "../lib/tokens.ts";
 import { buildWranglerConfig, configSha256, WORKER_ASSETS_DIR, WORKER_MAIN, type WorkerMachine } from "../lib/wrangler-config.ts";
-import { hasHub } from "../state.ts";
+import { begunHere, hasHub, uploadEnded } from "../state.ts";
 import { ask, cloudflareFor, guarded } from "./cloudflare.ts";
 import { machineImage, need, routerFor, type Trouble, untilEnter, wranglerFor } from "./common.ts";
 import { installShPath } from "./own-machine.ts";
-import { nameTaken } from "./router-host.ts";
+import { lookForHubs, nameRefused, nameTaken, noOtherHub } from "./router-host.ts";
 import { recordStorage, sayMove } from "./storage.ts";
 
 export const assetsDir = (ctx: Ctx): string => join(ctx.pkg.root, "assets", "router");
@@ -116,7 +116,10 @@ export async function deployRouter(ctx: Ctx, meanwhile = ""): Promise<void> {
   const uploaded = () => ask(ctx, (cf) => cf.workerExists(accountId, router.workerName));
   const exists = hasHub(state) || recover;
   // Nothing had this name when it was chosen. Whatever has it by now is not ours.
-  if (!exists && (await uploaded())) throw nameTaken(router.workerName);
+  const no = exists ? null : await nameRefused(ctx, accountId, router.workerName, router.chosen === true);
+  if (no !== null) throw no;
+  // Somebody who sets up two computers at once would get two hubs: the first look was before the storage and the address.
+  if (!exists && !ctx.opts.newHub) noOtherHub(ctx, await guarded(ctx, () => lookForHubs(ctx, session.workersKnown)));
   // An upload replaces every plain variable, so the two that belong to the hub are read before each.
   const there = exists ? await ask(ctx, (cf) => cf.workerSettings(accountId, router.workerName)) : null;
   const bound = there === null ? null : bucketOf(there);
@@ -143,6 +146,11 @@ export async function deployRouter(ctx: Ctx, meanwhile = ""): Promise<void> {
         ? withSecretsFile(io.fs, io.sys.tmpdir, secrets, (file) => deploy(file))
         : deploy(null);
     });
+  // Written down first: an upload that is cut can leave the name.
+  if (!exists && !begunHere(state, accountId, router.workerName)) {
+    state.begun = [...(state.begun ?? []), { name: router.workerName, accountId, ...(router.chosen ? { typed: true } : {}) }];
+    await persist(ctx);
+  }
   let result: WranglerDeployResult;
   for (let n = 1; ; n++) {
     try {
@@ -166,6 +174,7 @@ export async function deployRouter(ctx: Ctx, meanwhile = ""): Promise<void> {
   router.deployedVersion = pkg.version;
   router.deployedConfigSha256 = configSha256(config);
   router.deployedAt = now;
+  uploadEnded(state, accountId, router.workerName);
   if (flyToken !== undefined) {
     router.flyTokenSetAt = now;
     need(state.fly, "Fly state").deployTokenExpiresAt = flyToken.expiresAt;
@@ -255,13 +264,20 @@ export async function waitForRouter(ctx: Ctx): Promise<void> {
   if (!ctx.opts.recover) io.out.success(`Your hub: ${url}`);
 }
 
-async function answersInTime({ io }: Ctx, health: () => Promise<boolean>): Promise<boolean> {
-  if (await health()) return true;
+async function answersInTime({ io, session }: Ctx, health: () => Promise<boolean>): Promise<boolean> {
+  // For 8 s one or another of Cloudflare's name servers did not know a new account's name, and on a fast line the upload ends sooner.
+  const early = (session.addressMadeAt ?? 0) + DEFAULTS.setupNewAddressMs - io.clock.now();
+  if (early <= 0 && (await health())) return true;
   const wait = io.out.wait("Waiting for your hub's address. A new one can take a few minutes.");
   const deadline = io.clock.now() + DEFAULTS.setupRouterHealthWaitMs;
   try {
+    if (early > 0) {
+      await io.clock.sleep(early);
+      if (await health()) return true;
+    }
     for (let n = 1; io.clock.now() < deadline; n++) {
-      await io.clock.sleep(backoffMs(n));
+      // The certificate of a new address comes after one to two minutes: with the backoff alone up to half a minute more was lost then.
+      await io.clock.sleep(Math.min(backoffMs(n), DEFAULTS.setupRouterHealthAskMs));
       if (await health()) return true;
     }
     return false;

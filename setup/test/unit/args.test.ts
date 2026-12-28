@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { parseOptions, USAGE } from "../../src/args.ts";
+import { parseOptions, usage } from "../../src/args.ts";
 import { HAS } from "../../src/commands.ts";
 
 describe("command line", () => {
@@ -81,9 +81,9 @@ describe("command line", () => {
   });
 
   it("the help names add and join only when this version has them", () => {
-    expect(USAGE.includes("npx lunafold add")).toBe(HAS.add);
-    expect(USAGE.includes("npx lunafold join")).toBe(HAS.join);
-    expect(USAGE.split("\n").filter((line) => line.length > 80)).toEqual([]);
+    expect(usage(true).includes("npx lunafold add")).toBe(HAS.add);
+    expect(usage(true).includes("npx lunafold join")).toBe(HAS.join);
+    expect(usage(true).split("\n").filter((line) => line.length > 80)).toEqual([]);
   });
 
   it.each([

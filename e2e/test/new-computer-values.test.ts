@@ -249,16 +249,20 @@ describe.skipIf(gate.binaries === null)("the values of six projects on another c
     makeValueProjects(third, more);
     await namesAtHub(s, more);
     await waitFor("the project on the first computer", () => (existsSync(join(old.spacePath, "fresh", "README.md")) ? true : undefined), { timeoutMs: SYNC_MS });
-    await says(old, "5 projects have values on your other computers"); // with the four whose files were edited elsewhere
+    // Not those whose files were edited elsewhere since (V3): the first computer had its own by then, and keeps them (§10.5).
+    await says(old, "1 project has values on your other computers");
     await sleep(5_000);
     expect(existsSync(join(old.spacePath, "fresh", ".env")), "not before the yes").toBe(false);
     const yes = await s.phone.allowValues(null, itsOwn(old));
     expect(JSON.parse(yes.statement)).toMatchObject({ project: null, deviceId: itsOwn(old), keys: [{ deviceId: itsOwn(old) }] });
     await arrive(old, more);
     await allRight(old, more);
-    await says(old, `${VALUE_PROJECTS + 1} of ${VALUE_PROJECTS + 1} projects have their values`);
-    expect(shop().startsWith(own), "its own file stays as it was").toBe(true);
-    expect(shop().slice(own.length), "and gets the name that it lacked").toMatch(/^# From (MacBook-Air|My-PC) \(Lunafold\)\nONLY_HERE=1\n$/);
+    // Two files got a name there since, and the terminal says so.
+    const said = await says(old, `${VALUE_PROJECTS - 1} of ${VALUE_PROJECTS + 1} projects have their values`);
+    expect(said).toMatch(/newer values? on (MacBook-Air|My-PC)/);
+    const { waits } = (await computerView(s, itsOwn(old)))!;
+    expect([new Set(waits.map((w) => w.why)), waits.reduce((n, w) => n + w.projects, 0)]).toEqual([new Set(["later"]), 2]);
+    expect(shop(), "its own file stays as it was").toBe(own);
   }, 300_000);
 
   it("a computer that a company manages takes none, until the owner says so there", async () => {

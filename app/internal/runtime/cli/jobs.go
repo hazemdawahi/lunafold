@@ -10,16 +10,14 @@ import (
 	"time"
 
 	"github.com/hazemdawahi/lunafold/app/internal/contract"
-	"github.com/hazemdawahi/lunafold/app/internal/jobs"
 	"github.com/hazemdawahi/lunafold/app/internal/jobs/store"
-	"github.com/hazemdawahi/lunafold/app/internal/jobs/tools"
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/runner"
 )
 
-// runJobs is `lunafold jobs`, `lunafold jobs read <name>` and `lunafold jobs stop <name>` (jobs.md §7): the commands of
-// agents that Lunafold keeps on this machine, over all projects. It reads their folder itself, so it needs no daemon.
-// Not switched on, and not in the list of `lunafold help`.
-func runJobs(ctx context.Context, e *Env, args []string) error {
+// runJobsHere is `lunafold jobs`, `lunafold jobs read <name>` and `lunafold jobs stop <name>` on a server (jobs.md §7): the
+// commands that Lunafold keeps on this machine, over all projects. It reads their folder itself, so it needs no daemon. On a
+// computer it reads and stops one by its id (run.go).
+func runJobsHere(ctx context.Context, e *Env, args []string) error {
 	do, name := "", ""
 	switch {
 	case len(args) == 1 && args[0] == "--json":
@@ -29,17 +27,10 @@ func runJobs(ctx context.Context, e *Env, args []string) error {
 	case len(args) > 0:
 		return usageError{"expected nothing, --json, read <name> or stop <name>"}
 	}
-	dir, err := e.jobsFolder()
+	st, dir, err := e.jobStore()
 	if err != nil {
 		return err
 	}
-	o := store.Options{Secrets: store.EnvSecrets(e.Environ), Now: e.Now}
-	if cfg, err := e.loadConfig(); err == nil {
-		for _, s := range cfg.Spaces {
-			o.Spaces = append(o.Spaces, s.Path)
-		}
-	}
-	st := store.New(dir, o)
 	list, err := st.List(ctx)
 	if err != nil {
 		return err
@@ -123,6 +114,21 @@ func bare(command string) string {
 	return strings.Join(strings.Fields(strings.NewReplacer(`"`, "", `'`, "").Replace(command)), " ")
 }
 
+// jobStore reads the commands that the owner sees here, in dir.
+func (e *Env) jobStore() (_ *store.Store, dir string, _ error) {
+	dir, err := e.jobsFolder()
+	if err != nil {
+		return nil, "", err
+	}
+	o := store.Options{Secrets: store.EnvSecrets(e.Environ), Now: e.Now}
+	if cfg, err := e.loadConfig(); err == nil {
+		for _, s := range cfg.Spaces {
+			o.Spaces = append(o.Spaces, s.Path)
+		}
+	}
+	return store.New(dir, o), dir, nil
+}
+
 // jobsFolder is where the commands are that the owner sees here (jobs.md §2.1).
 func (e *Env) jobsFolder() (string, error) {
 	data := e.getenv(runner.EnvData)
@@ -183,28 +189,4 @@ func (e *Env) printJobs(words store.Words, list []contract.Job) error {
 		out = append(out, o)
 	}
 	return e.printJSON(map[string]any{"jobs": out})
-}
-
-// runMCP is `lunafold mcp`, the tool server that an agent starts beside itself (jobs.md §7). It opens no Keychain and
-// knows its session only from the file of its run.
-func runMCP(ctx context.Context, e *Env, args []string) error {
-	if len(args) > 1 || len(args) == 1 && args[0] != "--not-kept" {
-		return usageError{"expected nothing or --not-kept"}
-	}
-	path := e.getenv(contract.JobRunEnv)
-	if path == "" {
-		return errors.New("only an agent that Lunafold runs starts this: " + contract.JobRunEnv + " is not set")
-	}
-	run, err := jobs.OpenRun(path)
-	if err != nil {
-		return fmt.Errorf("the run of this agent: %w", err)
-	}
-	defer run.Close()
-	rec, err := run.Record()
-	if err != nil {
-		return err
-	}
-	st := store.New(rec.Jobs, store.Options{Secrets: store.EnvSecrets(e.Environ), Spaces: []string{rec.Space}, Now: e.Now})
-	return tools.Serve(ctx, e.Stdin, e.Stdout, tools.Options{Store: st, Failure: st.Failure, Run: run, NotKept: len(args) == 1,
-		Words: e.jobWords(st), Version: e.Version})
 }

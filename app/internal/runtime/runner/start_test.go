@@ -1,0 +1,320 @@
+//go:build darwin || linux
+
+package runner
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"net/http"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/hazemdawahi/lunafold/app/internal/contract"
+	"github.com/hazemdawahi/lunafold/app/internal/contract/fakes"
+	"github.com/hazemdawahi/lunafold/app/internal/jobs/keeper"
+	"github.com/hazemdawahi/lunafold/app/internal/jobs/store"
+	"github.com/hazemdawahi/lunafold/app/internal/projectenv"
+	"github.com/hazemdawahi/lunafold/app/internal/projectenv/machine"
+	"github.com/hazemdawahi/lunafold/app/internal/runtime/engine"
+	"github.com/hazemdawahi/lunafold/app/internal/runtime/node"
+	"github.com/hazemdawahi/lunafold/app/internal/runtime/starts"
+)
+
+const theLaptop = "dev_01laptop"
+
+// startSyncer says of a folder what the fake says of its space.
+type startSyncer struct{ *fakes.Syncer }
+
+func (s startSyncer) AppliedIn(ns, _ string) (int64, string) { return s.AppliedSeq(ns), "" }
+func (startSyncer) DownloadedBytes(string) int64             { return 0 }
+
+// startRig is a server that takes commands, with the project shop in its space and the values of valuesRig. What lunafold-sh gets
+// on its input is written to begin.
+type startRig struct {
+	g     *rig
+	h     *valuesHub
+	shop  string
+	begin string
+	args  atomic.Value
+	r     *runner
+}
+
+func newStartRig(t *testing.T) *startRig {
+	t.Helper()
+	g, h, shop, _ := valuesRig(t)
+	s := &startRig{g: g, h: h, shop: shop, begin: filepath.Join(t.TempDir(), "begin.json")}
+	g.syncer.SetApplied("spc_1", 7)
+	g.opts.Components.Syncer = func(contract.SyncDeps) (contract.Syncer, error) { return startSyncer{g.syncer}, nil }
+	g.router.Handle("GET /v1/data/missing", func(w http.ResponseWriter, _ *http.Request) { _ = json.NewEncoder(w).Encode(contract.DataMissing{}) })
+	g.router.Handle("GET /v1/devices", func(w http.ResponseWriter, _ *http.Request) {
+		_ = json.NewEncoder(w).Encode(contract.DevicesResponse{Devices: []contract.Device{{DeviceID: "dev_01test", Name: "gpu-box"}, {DeviceID: theLaptop, Name: "MacBook Air"}}})
+	})
+	jobs := filepath.Join(g.data, "jobs")
+	g.opts.commands = func(r *runner) starts.Host {
+		s.r = r
+		return starts.Host{Dir: jobs, Store: store.New(jobs, store.Options{}), Shell: func(ctx context.Context, in io.Reader, args ...string) *exec.Cmd {
+			s.args.Store(args)
+			c := exec.CommandContext(ctx, "/bin/sh", "-c", `cat > "$0.new" && mv "$0.new" "$0" && echo `+keeper.Began, s.begin)
+			c.Stdin = in
+			return c
+		}}
+	}
+	return s
+}
+
+func (s *startRig) msg() *contract.JobStartMsg {
+	return &contract.JobStartMsg{JobID: contract.NewID(contract.IDPrefixJob, time.Now()), SpaceID: "spc_1", Cwd: "shop", Command: "make train", Seq: 5,
+		From: contract.JobFrom{DeviceID: theLaptop}}
+}
+
+func (s *startRig) ask(t *testing.T, m *contract.JobStartMsg) {
+	t.Helper()
+	if a, err := s.r.commands.starts.Handle(context.Background(), m); err != nil || a.State != contract.JobStartWaits {
+		t.Fatalf("the answer is %+v, %v", a, err)
+	}
+}
+
+func (s *startRig) says(id string) string {
+	text, _ := s.r.commands.starts.Said(context.Background(), id, 0)
+	return text
+}
+
+// given is what the command got.
+func (s *startRig) given(t *testing.T) (b keeper.Begin) {
+	t.Helper()
+	eventually(t, "the command", func() bool {
+		data, err := os.ReadFile(s.begin)
+		return err == nil && json.Unmarshal(data, &b) == nil
+	})
+	return b
+}
+
+// A project that never had a session here: its values wait for the owner's yes, however long, and the command gets the
+// environment of an agent there.
+func TestAStartWaitsForTheYes(t *testing.T) {
+	s := newStartRig(t)
+	s.h.unasked = true
+	s.g.run(t)
+	eventually(t, "ready", func() bool { return s.g.health(t).State == StateReady })
+	if caps := s.g.router.Hellos()[0].Capabilities; caps[len(caps)-1] != contract.CapabilityJobStart {
+		t.Fatalf("hello says %v", caps)
+	}
+	m := s.msg()
+	m.Git = &contract.GitAuthor{Name: "Mona Lisa", Email: "mona@example.com"}
+	if err := s.g.router.Push(m); err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, "the question", func() bool { return s.says(m.JobID) == "waiting for your yes to use the .env values of shop" })
+	if f := s.r.working(); !slices.Contains(f, contract.DataProject{SpaceID: "spc_1", Root: "shop"}) {
+		t.Fatalf("the server works in %v", f)
+	}
+	if l := s.r.commands.starts.List(); len(l) != 1 || l[0].Waits != "env" {
+		t.Fatalf("no page can ask for the yes: %+v", l)
+	}
+	s.h.mu.Lock()
+	s.h.unasked = false
+	s.h.mu.Unlock()
+	if err := s.g.router.Push(&contract.ValuesChangedMsg{}); err != nil {
+		t.Fatal(err)
+	}
+	b := s.given(t)
+	if !fileIs(filepath.Join(s.shop, ".env"), "A=s3cret-1\n")() {
+		t.Error("the command began without the values")
+	}
+	if b.Record.Command != "make train" || b.Record.Cwd != s.shop || b.Record.RunID != nil || b.First != "" {
+		t.Errorf("the job is %+v, %q", b.Record, b.First)
+	}
+	for _, kv := range []string{"GIT_AUTHOR_NAME=Mona Lisa", "GIT_AUTHOR_EMAIL=mona@example.com", "GIT_COMMITTER_NAME=Mona Lisa", "GIT_COMMITTER_EMAIL=mona@example.com"} {
+		if !slices.Contains(b.Env, kv) {
+			t.Errorf("no %s in the environment", kv)
+		}
+	}
+	all := strings.Join(b.Env, "\n")
+	if !strings.Contains(all, "PATH=") || !strings.Contains(all, "HOME=") || strings.Contains(all, "s3cret") || strings.Contains(all, "FAKE") {
+		t.Errorf("the environment: %s", all)
+	}
+	if args := s.args.Load().([]string); len(args) != 3 || args[0] != "__start" || args[2] != "machine" {
+		t.Errorf("lunafold-sh gets %v", args)
+	}
+}
+
+func TestAStartWithoutTheValues(t *testing.T) {
+	for name, change := range map[string]func(*testing.T, *startRig, *contract.JobStartMsg){
+		"said now": func(_ *testing.T, _ *startRig, m *contract.JobStartMsg) { m.WithoutEnv = true },
+		"in a folder of the project": func(t *testing.T, s *startRig, m *contract.JobStartMsg) {
+			if err := errors.Join(os.MkdirAll(filepath.Join(s.shop, "web"), 0o755), os.MkdirAll(filepath.Join(s.shop, ".git"), 0o755),
+				os.WriteFile(filepath.Join(s.shop, ".git", "HEAD"), []byte("ref: refs/heads/main\n"), 0o644)); err != nil {
+				t.Fatal(err)
+			}
+			m.WithoutEnv, m.Cwd = true, "shop/web"
+		},
+		"said earlier for a session": func(t *testing.T, s *startRig, m *contract.JobStartMsg) {
+			s.r.values.Ready(context.Background(), "spc_1", "shop") // as before a session
+			asks := s.r.values.MoreTrust(context.Background(), filepath.Dir(s.shop), s.shop)
+			if len(asks) != 1 {
+				t.Fatalf("the owner is asked %v", asks)
+			}
+			m.Trust = &contract.TrustGrant{Items: []string{"other", asks[0].Digest}}
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := newStartRig(t)
+			s.h.unasked = true
+			s.g.run(t)
+			eventually(t, "ready", func() bool { return s.g.health(t).State == StateReady })
+			m := s.msg()
+			change(t, s, m)
+			s.ask(t, m)
+			b := s.given(t)
+			if b.First != "[Lunafold: this runs without the .env values of shop.]" || slices.ContainsFunc(b.Env, func(kv string) bool { return strings.HasPrefix(kv, "GIT_") }) {
+				t.Errorf("it begins with %q and %v", b.First, b.Env)
+			}
+		})
+	}
+}
+
+// comes are big files on their way here, by project.
+type comes struct {
+	node.BigFiles
+	files map[string][]contract.ComingFile
+}
+
+func (c comes) Coming(spaceID, project string) []contract.ComingFile {
+	return c.files[spaceID+" "+project]
+}
+
+// Only the big files of its own project move the clock of a start.
+func TestBigFilesOnTheirWay(t *testing.T) {
+	c := &commands{}
+	if got := c.moved("spc_1", "shop"); got != 0 {
+		t.Errorf("a server without big files: %d", got)
+	}
+	c.data = comes{files: map[string][]contract.ComingFile{"spc_1 shop": {{Left: 5}, {Left: 7}}, "spc_1 other": {{Left: 100}}}}
+	if got := c.moved("spc_1", "shop"); got != -12 {
+		t.Errorf("two files, and one of another project: %d", got)
+	}
+}
+
+// A stop of the server ends what waits, and the next runner does not begin it.
+func TestAStopEndsWhatWaits(t *testing.T) {
+	s := newStartRig(t)
+	s.h.unasked = true
+	cancel, done := s.g.run(t)
+	eventually(t, "ready", func() bool { return s.g.health(t).State == StateReady })
+	m := s.msg()
+	s.ask(t, m)
+	eventually(t, "the question", func() bool { return strings.Contains(s.says(m.JobID), "your yes") })
+	cancel()
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	s.h.mu.Lock()
+	s.h.unasked = false
+	s.h.mu.Unlock()
+	hellos := len(s.g.router.Hellos())
+	s.g.run(t)
+	eventually(t, "ready again", func() bool { return len(s.g.router.Hellos()) > hellos && s.g.health(t).State == StateReady })
+	if got := s.says(m.JobID); got != "gpu-box was told to stop." {
+		t.Fatalf("it says %q", got)
+	}
+	if _, err := os.Stat(s.begin); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("the command began")
+	}
+}
+
+// The zero Host is no commands at all.
+func TestNoCommandsWithoutAKeeper(t *testing.T) {
+	r := &runner{}
+	if err := r.newCommands(starts.Host{}); err != nil || r.commands != nil || r.commands.jobStarts() != nil {
+		t.Fatal("there are some", err)
+	}
+	said := []contract.Capability{contract.CapabilityData}
+	if got := r.commands.caps(said); len(got) != 1 || len(r.commands.folders()) != 0 {
+		t.Fatalf("they say %v", got)
+	}
+	r.commands.on(nil, nil, nil)
+	r.commands.run(context.Background())
+	r.commands.stopping()
+	if got := (&commands{}).caps(nil); len(got) != 0 {
+		t.Fatalf("a device without big files says %v", got)
+	}
+}
+
+func (y *yard) forStart(since time.Time) ([]projectenv.Step, error) {
+	return y.ReadyFor(context.Background(), engine.ReadyRequest{SpaceID: "spc_1", Cwd: "shop", SessionID: "job_1", Trusted: func(context.Context) bool { return true }}, since)
+}
+
+// What failed before the start was asked for is tried once more, and the second failure is the answer. Packages that stay older
+// than the project's files are too.
+func TestReadyForAStart(t *testing.T) {
+	for name, bad := range map[string]projectenv.Step{
+		"a failure":    {What: "Packages (npm)", State: machine.Failed, Why: "no such package"},
+		"old packages": {What: "Packages (npm)", State: machine.There, Old: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			y := newYard(t)
+			y.set(func() { y.result.Steps[1] = bad })
+			if steps, err := y.forStart(y.clock.Now()); err != nil || y.runs() != 1 || len(steps) != 2 || steps[1].State != bad.State || steps[1].Old != bad.Old {
+				t.Fatalf("%d runs: %+v, %v", y.runs(), steps, err)
+			}
+			since := y.clock.Now()
+			y.clock.Advance(time.Second)
+			if _, err := y.forStart(since); err != nil || y.runs() != 1 { // it is of this start
+				t.Fatalf("%d runs, %v", y.runs(), err)
+			}
+			since = y.clock.Now()
+			y.clock.Advance(time.Second)
+			if steps, err := y.forStart(since); err != nil || y.runs() != 2 || steps[1].Why != bad.Why { // it is from before this one
+				t.Fatalf("%d runs, %v", y.runs(), err)
+			}
+			good := newYard(t).result
+			y.set(func() { y.result = good })
+			y.clock.Advance(time.Second)
+			since = y.clock.Now()
+			y.clock.Advance(time.Second)
+			if steps, err := y.forStart(since); err != nil || y.runs() != 3 || slices.ContainsFunc(steps, func(s projectenv.Step) bool { return s.State == machine.Failed || s.Old }) {
+				t.Fatalf("%d runs: %+v, %v", y.runs(), steps, err)
+			}
+			if _, err := y.forStart(y.clock.Now().Add(time.Hour)); err != nil || y.runs() != 3 {
+				t.Fatalf("what is good is made again: %d runs, %v", y.runs(), err)
+			}
+		})
+	}
+	t.Run("files on their way", func(t *testing.T) {
+		y := newYard(t)
+		y.projects.arrived = func(context.Context, string) error { return errNotHere }
+		if steps, err := y.forStart(y.clock.Now()); !errors.Is(err, engine.ErrNotYet) {
+			t.Fatalf("%+v, %v", steps, err)
+		}
+		y.projects.arrived = func(context.Context, string) error { return nil }
+		eventually(t, "the packages", func() bool {
+			y.clock.Advance(time.Minute)
+			steps, err := y.forStart(y.clock.Now())
+			return err == nil && len(steps) == 2
+		})
+	})
+	t.Run("files that the hub says are missing", func(t *testing.T) {
+		y := newYard(t)
+		y.projects.lacks = func(context.Context, project) string { return "some can be missing here" }
+		if steps, err := y.forStart(y.clock.Now()); err != nil || slices.ContainsFunc(steps, func(s projectenv.Step) bool { return s.State == machine.Failed }) {
+			t.Fatalf("%+v, %v", steps, err)
+		}
+	})
+}
+
+func TestDoing(t *testing.T) {
+	for what, want := range map[string]string{"": "looking at the packages", "Packages (uv)": "installing packages (uv)", "Node 22": "installing Node 22", "Postgres": "starting Postgres",
+		"Setup script": "running .lunafold/setup.sh"} {
+		if got := doing(what); got != want {
+			t.Errorf("%q: %q", what, got)
+		}
+	}
+}

@@ -3,7 +3,7 @@
 // install.sh with only `--image` (SEC-12/S-3): the host keeps its machine.env.
 import { join } from "node:path";
 import { lookReader, lookScript } from "../add/facts.ts";
-import { type Ctx, persist, routerUrl } from "../context.ts";
+import { type Ctx, persist, routerUrl, sessionsOn } from "../context.ts";
 import { DEFAULTS, type Device, type MachineStatus } from "../contract.ts";
 import { SetupError } from "../errors.ts";
 import { devInstallInstructions, type Installer, oneLiner, sshInstallStream } from "../lib/remote-script.ts";
@@ -103,7 +103,7 @@ export async function ownMachine(ctx: Ctx): Promise<void> {
     io.out.info(`Installing the machine on ${host} over SSH with install.sh (Docker image ${image}).`);
     const stream = sshInstallStream(inst, image, { routerUrl: url, enrollmentCode: enrollment.code, apiKey }, await atHomeOf(ctx, host, inst, image));
     if (!(await runOverSsh(ctx, host, stream))) {
-      const next = `Once it is on, remove it on your phone, then run \`npx lunafold add ${host}\`.`;
+      const next = `Once it is on, remove it on your dashboard, then run \`npx lunafold add ${host}\`.`;
       return io.out.warn(`${serverName(host)} does not answer over SSH, so it did not get its new key.\n${next}`);
     }
     if (apiKey !== undefined) {
@@ -113,7 +113,7 @@ export async function ownMachine(ctx: Ctx): Promise<void> {
     } else if (session.claudePlan || own.signIn !== undefined) own.signIn = "wanted";
     // Else the server keeps the key it has: a reinstall after `--recover`.
   } else {
-    io.out.info("Run this on your Linux machine (it asks there how Claude signs in):");
+    io.out.info("Run this on your Linux machine:");
     await printForHost(ctx, inst, { image, routerUrl: url, enrollmentCode: enrollment.code });
     io.out.info(`The code in it works once and expires ${fmtTime(enrollment.expiresAt)}.`);
     await io.prompt.pause("Press Enter after the command has finished on the machine.");
@@ -256,13 +256,14 @@ async function waitOnline(ctx: Ctx, replaced: boolean, codeExpiresAt?: number): 
 }
 
 /**
- * Claude's own sign-in on a server over SSH (D-355, agents.md §3.10), once the phone is connected: the installed lunafold
+ * Claude's own sign-in on a server over SSH (D-355, agents.md §3.10), once a passkey exists, for sessions of our own: the installed lunafold
  * opens it on this terminal, or finds that the server needs none, and setup learns only from its exit status whether
  * Claude can work there. After an update it looks again, so that a login that did not survive is found while the owner
  * is here. A server that still has a pasted token is asked about first, and keeps it until a sign-in is confirmed. A
  * sign-in that did not happen never fails setup: a line names the command, and the next run offers it again.
  */
 export async function serverSignIn(ctx: Ctx): Promise<void> {
+  if (!sessionsOn(ctx)) return;
   const { io, state, session } = ctx;
   const own = state.own;
   if (state.machine?.provider !== "own" || own?.mode !== "ssh" || own.host === undefined || state.done.machineSecrets === undefined) return;

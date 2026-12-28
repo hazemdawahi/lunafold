@@ -54,21 +54,9 @@ func Find(ctx context.Context, space *os.Root, root string) (found []Found, left
 	if err != nil {
 		return nil, nil, nil, false, err
 	}
-	rules := lfsync.NewFolderRules()
-	for at := ""; at != disk; { // the rules of the folders above the project
-		dir, err := openPath(space, at)
-		if err != nil {
-			return nil, nil, nil, false, err
-		}
-		rules, err = rulesIn(rules, dir, nfc(at))
-		dir.Close()
-		if err != nil {
-			return nil, nil, nil, false, err
-		}
-		next, _, _ := strings.Cut(strings.TrimPrefix(disk[len(at):], "/"), "/")
-		if at = join(at, next); rules.LeavesOut(nfc(at)) {
-			return nil, nil, nil, false, ErrLeftOut
-		}
+	rules, err := rulesAbove(space, disk)
+	if err != nil {
+		return nil, nil, nil, false, err
 	}
 	type folder struct {
 		disk  string
@@ -142,6 +130,36 @@ func whyNot(space *os.Root, dir, name string, found int) string {
 		return WhyTooMany
 	}
 	return ""
+}
+
+// Synced is a folder of the space as the disk spells it, in NFC; ErrLeftOut for one that the file sync leaves out.
+func Synced(space *os.Root, folder string) (string, error) {
+	disk, err := onDisk(space, folder)
+	if err == nil {
+		_, err = rulesAbove(space, disk)
+	}
+	return nfc(disk), err
+}
+
+// rulesAbove are the rules of the folders above disk, as the disk spells it; ErrLeftOut when they leave it out.
+func rulesAbove(space *os.Root, disk string) (lfsync.FolderRules, error) {
+	rules := lfsync.NewFolderRules()
+	for at := ""; at != disk; {
+		dir, err := openPath(space, at)
+		if err != nil {
+			return rules, err
+		}
+		rules, err = rulesIn(rules, dir, nfc(at))
+		dir.Close()
+		if err != nil {
+			return rules, err
+		}
+		next, _, _ := strings.Cut(strings.TrimPrefix(disk[len(at):], "/"), "/")
+		if at = join(at, next); rules.LeavesOut(nfc(at)) {
+			return rules, ErrLeftOut
+		}
+	}
+	return rules, nil
 }
 
 // ProjectRoot is the project of a folder (values.md §1): the closest folder at or above it, inside the space, with a .git,

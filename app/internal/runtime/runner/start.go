@@ -1,0 +1,354 @@
+package runner
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"path"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/hazemdawahi/lunafold/app/internal/contract"
+	"github.com/hazemdawahi/lunafold/app/internal/projectenv"
+	"github.com/hazemdawahi/lunafold/app/internal/projectenv/machine"
+	"github.com/hazemdawahi/lunafold/app/internal/projectenv/needs"
+	"github.com/hazemdawahi/lunafold/app/internal/runtime/engine"
+	"github.com/hazemdawahi/lunafold/app/internal/runtime/node"
+	"github.com/hazemdawahi/lunafold/app/internal/runtime/starts"
+	"github.com/hazemdawahi/lunafold/app/internal/runtime/values"
+)
+
+// commands are the commands that the owner's computers start on this server (jobs.md §13). A nil one takes none.
+type commands struct {
+	r      *runner
+	starts *starts.Starts
+
+	mu      sync.Mutex
+	n       *node.Node
+	hints   *Quiet
+	data    node.BigFiles
+	heads   map[string]int64  // by job: the commit that its space has to have here
+	without map[string]string // by job: the project without whose values it starts
+}
+
+// newCommands reads the starts that wait. The zero Host keeps no commands: then there are none, and hello says so.
+func (r *runner) newCommands(h starts.Host) error {
+	if r.o.commands != nil {
+		h = r.o.commands(r)
+	}
+	if !h.Keeps() {
+		return nil
+	}
+	c := &commands{r: r, heads: map[string]int64{}, without: map[string]string{}}
+	var err error
+	c.starts, err = starts.New(starts.Options{Host: h, Notes: filepath.Join(r.stateDir(), "starts"), DeviceID: func() string { return c.node().DeviceID() },
+		BootID: node.BootID(contract.DeviceMachine), Server: true, Spaces: r.spaces, Place: c.place(), Sync: c, Hub: c, Moved: c.moved, At: starts.TestKillAt(),
+		Clock: r.clock, Logger: r.log.With("component", "starts")})
+	if err != nil {
+		return err
+	}
+	r.commands = c
+	return nil
+}
+
+// jobStarts is what the jobs of this server show of them; nil for none.
+func (c *commands) jobStarts() contract.JobStarts {
+	if c == nil {
+		return nil
+	}
+	return c.starts
+}
+
+// caps adds the capability for starts, only beside big files: without them nobody could tell what is missing here.
+func (c *commands) caps(said []contract.Capability) []contract.Capability {
+	if c == nil || !slices.Contains(said, contract.CapabilityData) {
+		return said
+	}
+	return append(slices.Clone(said), contract.CapabilityJobStart)
+}
+
+// on gives them a new node.
+func (c *commands) on(n *node.Node, hints *Quiet, data node.BigFiles) {
+	if c == nil {
+		return
+	}
+	c.mu.Lock()
+	c.n, c.hints, c.data = n, hints, data
+	c.mu.Unlock()
+	n.WS.Handle(contract.TypeJobStart, c.starts.Take)
+}
+
+func (c *commands) run(ctx context.Context) {
+	if c == nil {
+		return
+	}
+	if err := c.starts.Run(ctx); err != nil && ctx.Err() == nil {
+		c.r.log.Error("no command starts here any more", "err", err)
+	}
+}
+
+func (c *commands) stopping() {
+	if c != nil {
+		c.starts.Stopping()
+	}
+}
+
+func (c *commands) folders() []contract.DataProject {
+	if c == nil {
+		return nil
+	}
+	return c.starts.Folders()
+}
+
+func (c *commands) node() *node.Node {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.n
+}
+
+func (c *commands) bigFiles() node.BigFiles {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.data
+}
+
+// moved is another number while big files of a project come here.
+func (c *commands) moved(spaceID, project string) (n int64) {
+	d := c.bigFiles()
+	if d == nil {
+		return 0
+	}
+	for _, f := range d.Coming(spaceID, project) {
+		n -= f.Left
+	}
+	return n
+}
+
+// ---------------------------------------------------------------------------------------------
+// The file sync and the router of the node that is there now
+// ---------------------------------------------------------------------------------------------
+
+func (c *commands) files() starts.Syncer { return c.node().Syncer.(starts.Syncer) }
+
+func (c *commands) AppliedIn(ns, folder string) (int64, string) {
+	return c.files().AppliedIn(ns, folder)
+}
+func (c *commands) DownloadedBytes(ns string) int64 { return c.files().DownloadedBytes(ns) }
+func (c *commands) PendingPaths(ns string) []string { return c.files().PendingPaths(ns) }
+func (c *commands) Unsent(ns string) ([]contract.UnsentFile, bool) {
+	return c.files().Unsent(ns)
+}
+
+func (c *commands) RefusedIn(ns, folder string) (path, rule string) {
+	if s, ok := c.files().(contract.SyncerRefused); ok {
+		return s.RefusedIn(ns, folder)
+	}
+	return "", ""
+}
+
+func (c *commands) Flush(ctx context.Context, ns string, first ...string) (int64, error) {
+	return c.files().Flush(ctx, ns, first...)
+}
+
+func (c *commands) DataMissing(ctx context.Context, spaceID, cwd, on string) (contract.DataMissing, error) {
+	return c.node().API.DataMissing(ctx, spaceID, cwd, on)
+}
+
+func (c *commands) Devices(ctx context.Context) ([]contract.Device, error) {
+	return c.node().API.Devices(ctx)
+}
+
+// ---------------------------------------------------------------------------------------------
+// The place
+// ---------------------------------------------------------------------------------------------
+
+func (c *commands) place() starts.Place {
+	return starts.Place{Allowed: func(context.Context) bool { return true }, Files: c.applied, Values: c.values, Packages: c.packages, Env: c.env, Said: c.said}
+}
+
+// applied: the server needs the start's own commit, and what it let go by while nothing worked here (stream.md §7.6).
+func (c *commands) applied(_ context.Context, s starts.Start) (int64, error) {
+	if !slices.ContainsFunc(c.r.spaces(), func(l contract.LocalSpace) bool { return l.SpaceID == s.SpaceID }) {
+		return 0, &starts.Ended{Why: "files", Text: "The workspace is not on " + c.starts.Name() + " any more."}
+	}
+	n := c.node()
+	if err := spaceTooLarge(n, s.SpaceID); err != nil {
+		return 0, &starts.Ended{Why: "files", Text: c.starts.Name() + " has too little free space for the files."}
+	}
+	c.mu.Lock()
+	hints, seq := c.hints, c.heads[s.JobID]
+	c.mu.Unlock()
+	if seq == 0 {
+		seq = max(s.Seq, hints.Release(s.SpaceID))
+		c.mu.Lock()
+		c.heads[s.JobID] = seq
+		c.mu.Unlock()
+		n.Syncer.OnHead(s.SpaceID, seq)
+	}
+	return seq, nil
+}
+
+// values: what the owner allowed is placed, and what he is asked waits for his answer (values.md §5.6). A "start without them"
+// counts, whether he said it now or for a session here.
+func (c *commands) values(ctx context.Context, s starts.Start, say func(starts.State)) ([]string, error) {
+	root := ""
+	for _, l := range c.r.spaces() {
+		if l.SpaceID == s.SpaceID {
+			root = l.Path
+		}
+	}
+	project := path.Base(filepath.ToSlash(filepath.Join(root, filepath.FromSlash(s.Project))))
+	done := func(without bool) ([]string, error) {
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		if without {
+			c.without[s.JobID] = project
+		}
+		return nil, nil
+	}
+	// Only a pass that Ready asked for says of what the owner is asked. So a good answer after another pass is looked at once more.
+	c.r.values.Ready(ctx, s.SpaceID, s.Cwd)
+	for sure := true; ; {
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		asks := c.r.values.MoreTrust(ctx, root, s.Dir)
+		if len(asks) > 0 && (s.WithoutEnv || s.Trust != nil && !slices.ContainsFunc(asks, func(i contract.TrustItem) bool { return !slices.Contains(s.Trust.Items, i.Digest) })) {
+			return done(true)
+		}
+		state, next := c.r.values.Asked(s.SpaceID, s.Cwd)
+		switch {
+		case len(asks) > 0 || state == values.AskedYes:
+			if s.WithoutEnv {
+				return done(true)
+			}
+			say(starts.State{Text: "waiting for your yes to use the .env values of " + project, Asks: true})
+		case !sure && (state == values.AskedNothing || state == values.AskedNone):
+			c.r.values.Ready(ctx, s.SpaceID, s.Cwd)
+			sure = true
+			continue
+		case state == values.AskedNothing:
+			return done(false)
+		case s.WithoutEnv:
+			return done(true)
+		case state == values.AskedNone:
+			why := c.r.values.Missing(s.SpaceID, s.Cwd)
+			if why == "" {
+				why = "No computer that is on can send them."
+			}
+			return nil, &starts.Ended{Why: "env", Text: c.starts.Name() + " does not have the .env values of " + project + ". " + why}
+		default:
+			say(starts.State{Text: "waiting for the .env values of " + project})
+		}
+		t := c.r.clock.NewTimer(contract.RunDataAskMs * time.Millisecond)
+		select {
+		case <-next:
+			sure = false
+		case <-t.C():
+			c.r.values.Ready(ctx, s.SpaceID, s.Cwd)
+			sure = true
+		case <-ctx.Done():
+		}
+		t.Stop()
+	}
+}
+
+// packages makes the project ready, as for a session (environment.md §10). What fails there ends the start with its reason.
+func (c *commands) packages(ctx context.Context, s starts.Start, say func(starts.State)) ([]string, error) {
+	p, ask := c.r.projects, engine.ReadyRequest{SpaceID: s.SpaceID, Cwd: s.Cwd, SessionID: s.JobID, Trusted: func(context.Context) bool { return true }}
+	type answer struct {
+		steps []projectenv.Step
+		err   error
+	}
+	got := make(chan answer, 1)
+	go func() {
+		for {
+			steps, err := p.ReadyFor(ctx, ask, s.AskedAt)
+			if errors.Is(err, engine.ErrNotYet) && c.r.pause(ctx, time.Second) {
+				continue
+			}
+			got <- answer{steps, err}
+			return
+		}
+	}()
+	tick := c.r.clock.NewTicker(time.Second)
+	defer tick.Stop()
+	for {
+		select {
+		case <-tick.C():
+			now := p.now(ask)
+			say(starts.State{Text: doing(now), Mark: now})
+		case a := <-got:
+			if a.err != nil {
+				return nil, a.err
+			}
+			for _, step := range a.steps {
+				if step.State == machine.Failed {
+					return nil, &starts.Ended{Why: "setup", Text: fmt.Sprintf("%s%s did not work on %s: %s.", step.What, projectenv.In(step), c.starts.Name(), strings.TrimSuffix(step.Why, "."))}
+				}
+			}
+			if slices.ContainsFunc(a.steps, func(s projectenv.Step) bool { return s.Old }) {
+				return nil, &starts.Ended{Why: "setup", Text: "Something still runs in this project on " + c.starts.Name() + ", and the packages changed. Stop it first, or wait."}
+			}
+			return nil, nil
+		}
+	}
+}
+
+// doing is the step of a project that runs now, behind "It is getting ready: ".
+func doing(what string) string {
+	switch {
+	case what == "":
+		return "looking at the packages"
+	case strings.HasPrefix(what, "Packages "):
+		return "installing packages " + strings.TrimPrefix(what, "Packages ")
+	case what == "Setup script":
+		return "running .lunafold/setup.sh"
+	}
+	for _, k := range []needs.Kind{needs.Postgres, needs.Redis, needs.MySQL, needs.MongoDB} {
+		if what == k.Title() {
+			return "starting " + what
+		}
+	}
+	return "installing " + what
+}
+
+// pause waits for d and reports whether ctx goes on.
+func (r *runner) pause(ctx context.Context, d time.Duration) bool {
+	t := r.clock.NewTimer(d)
+	defer t.Stop()
+	select {
+	case <-t.C():
+		return ctx.Err() == nil
+	case <-ctx.Done():
+		return false
+	}
+}
+
+// env is that of an agent in this folder (environment.md §10.5), with the author that git has on the computer that asked.
+func (c *commands) env(_ context.Context, s starts.Start) (env []string, first string, err error) {
+	c.mu.Lock()
+	if project := c.without[s.JobID]; project != "" {
+		first = "[Lunafold: this runs without the .env values of " + project + ".]"
+	}
+	delete(c.without, s.JobID)
+	delete(c.heads, s.JobID)
+	c.mu.Unlock()
+	env = append(c.r.programEnv(c.r.projects.path), c.r.projects.agentEnv(s.Dir, true)...)
+	if s.Git != nil {
+		env = append(env, "GIT_AUTHOR_NAME="+s.Git.Name, "GIT_AUTHOR_EMAIL="+s.Git.Email, "GIT_COMMITTER_NAME="+s.Git.Name, "GIT_COMMITTER_EMAIL="+s.Git.Email)
+	}
+	return env, first, nil
+}
+
+// said is what the router does not know yet of the big files here (contract.FreshData).
+func (c *commands) said(ctx context.Context, spaceID, folder string) ([]contract.FreshFile, error) {
+	d, ok := c.bigFiles().(contract.FreshData)
+	if !ok {
+		return nil, contract.NewError(contract.CodeUnavailable, "nobody here knows the big files")
+	}
+	return d.Said(ctx, spaceID, folder)
+}

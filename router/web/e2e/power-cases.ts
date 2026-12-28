@@ -106,14 +106,14 @@ export async function aStartIsOneTapAndTheUnlock(page: Page, mock: MockClient): 
   expect(await taps()).toBe(1);
   expect(await starts(mock)).toEqual([{}]);
   await mock.power({ state: "on" });
-  await expect(line(page)).toHaveText("Ready");
+  await expect(line(page)).toHaveText(mock.ourSessions ? "Ready" : /^On since \S/);
   await expect(button(card(page), "Stop")).toBeEnabled();
 
   // The list has the same two words.
   await mock.power({ state: "off" });
   await page.goto("/#/machines");
   const row = page.getByRole("region", { name: "build-box", exact: true });
-  await expect(row).toContainText("Off");
+  await expect(row).toContainText(/Off(?!line)/);
   await button(row, "Start build-box").click();
   await expect(row).toContainText("Starting");
   expect(await starts(mock)).toEqual([{}, {}]);
@@ -206,7 +206,7 @@ export async function aFailedStopIsSeen(page: Page, mock: MockClient): Promise<v
   await expect(row).toContainText("Not stopped, still on");
   await expect(button(row, "Stop build-box")).toBeEnabled();
   await page.goto("/#/");
-  await expect(page.getByRole("region", { name: "Your machines", exact: true })).toContainText("build-boxNot stopped");
+  await expect(page.getByRole("region", { name: mock.ourSessions ? "Your machines" : "Machines", exact: true })).toContainText(/build-box.*Not stopped/);
 }
 
 /** The start key is one line with one tap, and one more takes it back; where the provider has none nothing hints at it. */
@@ -473,7 +473,7 @@ export async function pictures(page: Page, mock: MockClient, size: Size): Promis
     await shot(page, `${size.width}-${scheme}-start-and-send`);
     await field(page).fill("");
     await page.goto("/#/machines");
-    await expect(page.getByRole("region", { name: "build-box", exact: true })).toContainText("Off");
+    await expect(page.getByRole("region", { name: "build-box", exact: true })).toContainText(/Off(?!line)/);
     await shot(page, `${size.width}-${scheme}-list`);
     await page.goto(`/#/machines/${SERVER}`);
   }

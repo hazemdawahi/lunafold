@@ -38,18 +38,38 @@ function bypass(path: string): boolean {
 /** What a page starts with: its scripts, its styles, its fonts. */
 const startFiles = (html: string): string[] => [...new Set([...html.matchAll(/(?:src|href)="(\/(?:assets|fonts)\/[^"]+|\/theme\.js)"/g)].map((m) => m[1]!))];
 const isAsset = (file: string): boolean => file.startsWith("/assets/");
+/** The hub's page, which can stand in for a file that the hub does not have: never kept under the file's name. */
+const isPage = (res: Response): boolean => (res.headers.get("Content-Type") ?? "").includes("text/html");
+
+/** What is kept of a file. A page there, which the worker of an earlier version could keep, is not the file. */
+async function keptFile(cache: Cache, file: RequestInfo): Promise<Response | undefined> {
+  const hit = await cache.match(file);
+  return hit && !isPage(hit) ? hit : undefined;
+}
+
+/**
+ * Fetches a file and keeps it. A page is asked for once more, past the browser's own copy. When it comes again the file is
+ * missing: an error, for the browser would keep the page under this name for a year.
+ */
+async function fetchFile(cache: Cache, file: RequestInfo): Promise<Response> {
+  let res = await fetch(file);
+  if (res.ok && isPage(res)) res = await fetch(file, { cache: "reload" });
+  if (res.ok && isPage(res)) return Response.error();
+  if (res.ok) await cache.put(file, res.clone());
+  return res;
+}
 
 /**
  * Keeps a page for the next time, once all it starts with is kept beside it. One that names no script of ours is another
  * page, of whatever stands in front of the hub: the last one stays.
  */
 async function keep(cache: Cache, page: Response): Promise<void> {
-  if (!page.ok || page.redirected || !(page.headers.get("Content-Type") ?? "").includes("text/html")) return;
+  if (!page.ok || page.redirected || !isPage(page)) return;
   const files = startFiles(await page.clone().text());
   if (!files.some(isAsset)) return;
-  const have = await Promise.all(files.map((file) => cache.match(file)));
-  await cache.addAll(files.filter((_, i) => !have[i]));
-  await cache.put(SHELL_KEY, page);
+  const have = await Promise.all(files.map(async (file) => (await keptFile(cache, file)) ?? fetchFile(cache, file)));
+  // One is missing while an update of the hub is on its way: the page before this one stays.
+  if (have.every((res) => res.ok)) await cache.put(SHELL_KEY, page);
 }
 
 /**
@@ -60,7 +80,7 @@ async function keptShell(cache: Cache): Promise<Response | null> {
   const shell = await cache.match(SHELL_KEY);
   if (!shell) return null;
   const files = startFiles(await shell.clone().text()).filter(isAsset);
-  const have = await Promise.all(files.map((file) => cache.match(file)));
+  const have = await Promise.all(files.map((file) => keptFile(cache, file)));
   return files.length > 0 && have.every(Boolean) ? shell : null;
 }
 
@@ -84,11 +104,7 @@ async function networkFirstShell(event: FetchEvent): Promise<Response> {
 
 async function cacheFirst(request: Request): Promise<Response> {
   const cache = await caches.open(CACHE);
-  const hit = await cache.match(request);
-  if (hit) return hit;
-  const res = await fetch(request);
-  if (res.ok) await cache.put(request, res.clone());
-  return res;
+  return (await keptFile(cache, request)) ?? fetchFile(cache, request);
 }
 
 self.addEventListener("fetch", (event) => {
