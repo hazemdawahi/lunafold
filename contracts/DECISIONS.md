@@ -8799,8 +8799,8 @@ So did the apps that keep a SQLite file in the project. Another warning gets one
   renamed elsewhere goes to the newest `.git` folder here that has the commits of its worktree, and its branch: nothing
   else says where a project went, since a rename goes up as a new folder in many commits. Cost: one request to the
   router before a worktree gets its new branch, which is rare; the worktree of a deleted project keeps its files and is
-  no repository any more, as with git alone; for ten minutes after a new clone took the place, a worktree of it gets no
-  name and no new branch. `git worktree repair` is needed once after a project was renamed elsewhere, as with git alone.
+  no repository any more, as with git alone (since D-1175 it goes on when the project is cloned again at once); for ten
+  minutes after a new clone took the place, a worktree of it gets no name and no new branch. `git worktree repair` is needed once after a project was renamed elsewhere, as with git alone.
   A project that was deleted by mistake and put back, beside a second clone with the same commits: a worktree without a
   branch belongs to the second clone then, and `git worktree repair <its folder>` there connects it. Source: state.md
   §4.1, §12.3; router/src/control/files/commit.ts `ensureParent`; app/internal/sync/worktree.go.
@@ -9622,6 +9622,21 @@ D-1165 to D-1167: stream.md §7.6, jobs.md §14.1, power.md §1.2. The wire stay
   session of our own moved gave it the error `internal`, and it stopped. Step A2 beside it has always waited. Cost: when
   the hub stays away the session says so later, by that time. Source: handoff.md §2.2;
   app/internal/agentstate/api.go `PrepareSession`.
+- **D-1178 A settings file with a key holds no command up.** A Claude settings file that holds a secret never leaves
+  its computer (§10.3 of state.md), so the flush before a command does not count it among the files that are missing:
+  it names it in `secretSettings`, and `run` says once that it stays here. Why: `lunafold run` refused every command in
+  such a project for good, since that file never reached the hub. A key in one approved command was enough. The key
+  stays where it is, and the person reads why the other machine does not have the file. A file that does not parse
+  still ends the start: nobody knows what it holds, and it can be put right. Cost: one optional field. Source:
+  config.md §3, jobs.md §14.3; app/internal/sync/upload.go `mayLeave`, app/internal/runtime/daemon/backend.go `behind`.
+- **D-1179 A command waits for a new project that looks like a copy of a private one.** A new folder with a file of a
+  kept one waits for `busyFileSyncMs` without a write, since the mark of a copy can come last (keep-here.md §3). The
+  flush says of its files that they are on their way, and `run` waits with them. Why: whoever keeps one project private
+  and begins a second one from the same template read for a minute that its files had not reached the hub, and nothing
+  was started. When the wait is over, `run` asks once
+  more whether the project stays here, since the mark can have come in that minute: without that question the hub and the other
+  machine heard the command, the folder and the git name of a private project. Cost: that first command starts up to a minute later. Source: config.md §3, jobs.md §14.3;
+  app/internal/sync/unsent.go, app/internal/runtime/daemon/backend.go `behind`.
 - **D-1180 On Linux a new file with the number of a deleted one is another file.** On a server, what a program took out of
   a project to a place that stays out keeps its delete back, and the device knows it there by its number on the disk.
   What was made after the device last saw the file is not that file, whatever its number says. Why: ext4 gives the
@@ -9631,3 +9646,79 @@ D-1165 to D-1167: stream.md §7.6, jobs.md §14.1, power.md §1.2. The wire stay
   file that is gone while its number is there. A clock that was set back after the file was made can call the same file
   another one: only when a program also wrote on in it, and its last version is in the history then. Source:
   server-projects.md §4; app/internal/sync/used_kept.go `madeSince`.
+- **D-1181 A version that took the place of a big file is not applied twice.** When a big file becomes an ordinary one, the file
+  sync saves that version before the data layer lets go of the file (D-997). A program that was stopped in between looks at the
+  path once more after its start, and takes what lies there for that version or for a change of it. Why: it applied the same
+  version again, and a newer text that somebody had written there meanwhile went into a conflict copy, so the older one won on
+  every computer. Nothing was lost. A story of random steps found it, and a test stops the program at every step now. Cost:
+  none. Source: data-moves.md §4.5; app/internal/sync/datahand.go `stillHeld`.
+- **D-1182 On a Windows PC a look at a file does not open it.** The file sync asks Windows for the size, the times and the ID of
+  a file by its name (`NtQueryInformationByName`). Only what Windows does not say in that way is opened for it as before: a link, a
+  cloud program's file, a short name such as `GIT~1`, and what lies on a disk that is not NTFS. Why: a program that saves by a
+  rename over the last file is refused while anybody has that one open (D-1144), and each look had it open for a moment. In the
+  tests of a PC's day one save of some hundred failed over that, and many trainings end then. D-1144 had kept the looks away from
+  what git ignores only. Measured on GitHub's two kinds of Windows machines, 3,000 saves beside two programs that look without a pause:
+  about 2,000 to 2,500 were refused when the look opens the file, and none by the name, with three times as many looks. What is left: a
+  file up to `singleChunkMaxBytes` is read while a command runs, and a save of such a small one can still meet that moment. Cost:
+  none known; a look is two calls in place of five. Source: data.md §5.2; app/internal/sync/localfs_windows.go `statByName`;
+  https://learn.microsoft.com/windows-hardware/drivers/ddi/ntifs/nf-ntifs-ntqueryinformationbyname.
+- **D-1183 The folder of a database server is known before the first look at the disk.** After a start the news of the other computers
+  come before this device has looked at its own files. It asks each folder that they name, up to the linked folder, whether a database
+  server's files are in it (state.md §8.3), and leaves such a one alone. Why: until the first look it knew only the folders of which
+  the hub has a file, so it wrote another computer's file into the folder of a server that was made here while Lunafold was off, or
+  deleted one there. A test showed it on a slow Windows machine. Cost: one list of names for each new folder, once until the next
+  look at everything. Source: D-1077; app/internal/sync/sqlite.go `comesToServer`.
+- **D-1184 A copy of a private project waits with all that is in it.** A new folder that can be a copy of a kept one waits until nobody
+  has written there for `busyFileSyncMs` (D-1179). Its big files wait too, and the look for them comes again when that time is over. And
+  a file that git ignores, or a big one, counts as a write there while it is copied: the kept folder has a file at the same place, no
+  shorter and with the same first 4096 bytes. Why: only the ordinary files counted and only they waited. A copy whose training data
+  takes longer than a minute went to the hub before its mark was there, and a big file with an old date went at once. A training or
+  a development server that writes into a new project of its own holds nothing up, since the kept folder has no such file. When the
+  clock was put back, a write counts from the first look that saw it. Cost: a new folder that looks like a copy is walked once more in
+  each round until its minute is over. A copy that stands still for longer than a minute, such as over a sleep, can still go before its mark
+  comes. Source: keep-here.md §3; app/internal/sync/keep.go `halfCopies`, `lastCopied` and `copying`.
+- **D-1185 A lock that a killed git left holds no delete up.** A change of a ref that finds such a lock is reported after five tries and
+  given up (state.md §12.2). From then on it decides nothing for the objects either: the deletes of a `git gc` elsewhere go on. Why: they
+  waited for that change without end, and each command in the project ended after ten minutes with the name of an object. Nothing is
+  lost by it: what the refs, logs and indexes on this disk name still stays (D-1175). Cost: none. Source: app/internal/sync/apply.go
+  `tryAgain`, app/internal/sync/gitreach.go.
+
+## 121. A repository that is begun anew (2026-12-28)
+
+- **D-1175 An object of git goes only where nothing leads to it.** A device looks for itself, from all that names
+  commits in a repository through the commits and their trees, as `git gc` does: before it deletes objects that another
+  device deleted, and right before the router loses what git here deleted. What something leads to stays, or comes back.
+  What cannot be known yet waits: a branch on its way counts as one more place to start from, and an object on its way
+  that leads on is waited for. And a file of git that names commits comes in only when all it leads to is here, as far
+  as the router has it: else a folder that gets another name in that moment takes a branch without its history along. So
+  no commit that a ref leads to is without its history, in whatever order the changes come. Each part of a `.git` with a
+  `HEAD` of its own, a submodule's repository or the notes of a linked worktree, stays or goes as a whole (D-1133). When
+  another repository comes to this place, a worktree on this disk keeps its notes, its branch and its commits: D-1073
+  let them go, since the new clone was without those commits. Why: on one computer a person began a repository anew
+  (`rm -rf .git`, `git init` and a commit) while another one committed in the old one. The new commit stayed, on `main`
+  or on `main-from-<device>`, but the commits before it went everywhere, and git said "broken link" and "missing
+  commit". The deletes were worked out before the device met the other one's commit and went out after it, and the
+  receiver applied them although its own branch led there. D-996 spared only a loose object that another device wrote.
+  The new repository has a `HEAD` and a `config`, so it did not count as deleted either (D-1133). Also found: the
+  branches of a new repository that stood in `packed-refs` alone hid the other one's. A `packed-refs` of an older state
+  did the same where the file of the branch was gone. `shallow` of a clone with `--depth` ended the history on every
+  device. And packs of `git maintenance` (`loose-<hash>`) did not count as packs. Cost: one walk when something would go
+  that no other pack has, or when git here deleted a pack: 0.3 to 0.4 s for 125,000 objects, where git itself takes 0.15
+  s. The time grows with the commits times the entries of the folders that changed in each. A round without such a
+  delete costs nothing, and neither does a `git gc` that only packs loose objects. What git deleted goes from the router
+  up to `gitLockRetryMs` later when some of it may come back. The objects of the old repository come back whole to the
+  one who began anew, until git there deletes what nothing names. A commit that only a log of one device names stays on
+  all of them: after an amend and `git gc --prune=now` on one device, the old pack stays beside the new one while the
+  log of a worktree elsewhere names the old commit. A clone with `--depth` becomes whole where another device has the
+  whole. When the other one's branch reaches the router in the moment between the last look and the deletes, the router
+  is without that history until a device that has it hears of the deletes and sends it again. A repository in the
+  reftable format and what is staged in one with SHA-256 are as before. Also: a log that `git gc` wrote again with the
+  same bytes stayed on one device alone after its delete, and does no more. Rejected: a mark that a ref here is newer
+  than the delete. A delete does not say what its writer had read, so a ref that went out before it unseen looks like
+  one that the writer knew, and what git had cleaned up would go back and forth between two devices. A new field for
+  that, which every router and device needs first. To hold the deletes back once when the router has something new: the
+  next round knows no more. To bring back at once what went: `rm -rf` finds its folder full again. Git's own `rev-list`:
+  the sync never runs git, which can run a program that the repository names. Source: state.md §12 (2., 3.);
+  app/internal/sync/gitreach.go, git.go, gitkeep.go, apply.go, upload.go; https://git-scm.com/docs/gitformat-pack;
+  https://git-scm.com/docs/git-gc; https://git-scm.com/docs/git-prune; https://git-scm.com/docs/gitformat-index;
+  https://git-scm.com/docs/git-clone.

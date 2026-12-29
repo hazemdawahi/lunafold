@@ -291,8 +291,8 @@ func (l *localFS) madeAt(rel string) int64 {
 	return madeAt(pfd, baseOf(rel))
 }
 
-// openTrace, when set, sees the path below the root of each entry that is about to be opened: on Windows, to ask what it is
-// is to open it too.
+// openTrace, when set, sees the path below the root of each entry that is about to be opened, or asked what it is: on Windows that
+// can open it too (statByName).
 var openTrace atomic.Pointer[func(root, rel string)]
 
 // TraceOpens has fn see them; only tests do that. nil: nobody does.
@@ -629,7 +629,7 @@ func readDirNames(d dirHandle) ([]string, error) {
 }
 
 // list is readDirNames for a scan. On a Windows PC it also says what each plain file and folder is, by the list alone: to ask
-// the entry itself is to open it. What is not plain (a link, a place for files elsewhere) has to be asked.
+// each entry itself takes far longer. What is not plain (a link, a place for files elsewhere) has to be asked.
 func (l *localFS) list(d dirHandle) (names []string, kinds map[string]fileKind, err error) {
 	if !l.windows {
 		names, err = readDirNames(d)

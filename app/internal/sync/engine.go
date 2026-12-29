@@ -79,6 +79,17 @@ type engine struct {
 	// gitGoes are the deletes inside .git of the changes that are being applied, and gitStays what repoStays found for a
 	// .git folder in the phase that runs.
 	gitGoes, gitStays map[string]bool
+	// gitLed is what stays in the phase that runs of the objects that another device deleted, by repository, and gitLooks what the last
+	// look said where the disk did not let some of them go (objectsLedTo).
+	gitLed, gitLooks map[string]ledTo
+	// By repository: gitMissing are the files of objects that git here deleted (pruned), gitAwaits is a file on its way without which nobody
+	// knows what leads to them, and gitNews counts the refs, logs and indexes that came from the router (lastLook). gitNewer are the versions
+	// of those files, by path (unsettled).
+	gitMissing map[string]*missing
+	gitAwaits  map[string]string
+	gitNews    map[string]int
+	gitNewer   map[string]newerGit
+	gitEnds    map[string][]string // what the file shallow said before the one of another device takes its place (mendShallow)
 	// gitOwn are git's three keys of the stored configs that have no record with them yet: of one whose folder moved
 	// (comesAlong), and of one that this device meets (learnGitOwn). The next record takes them (setRec).
 	gitOwn map[string]*gitOwn
@@ -216,6 +227,7 @@ type engine struct {
 	retryWaits context.CancelFunc
 	pulled     bool
 	pulledTo   int64
+	halves     map[string]lastWrite // the new folders that may be copies of a kept one (halfCopies)
 }
 
 func newEngine(s *Syncer, ns, root string) *engine {
@@ -223,12 +235,14 @@ func newEngine(s *Syncer, ns, root string) *engine {
 		recs: map[string]*record{}, dirtyRecs: map[string]bool{}, blocked: map[string]blockedLock{},
 		owners: map[string]*ownerLock{}, refused: map[string]refusal{}, onlyAdds: map[string]lookedAt{}, deferred: map[string]applyItem{},
 		gitWait: map[string]time.Time{}, refetch: map[string]bool{}, urgent: map[string]bool{}, urgentLater: map[string]bool{},
+		gitLooks: map[string]ledTo{}, gitMissing: map[string]*missing{}, gitAwaits: map[string]string{}, gitNews: map[string]int{},
+		gitEnds: map[string][]string{}, gitNewer: map[string]newerGit{},
 		noSpace: map[string]bool{}, inUse: map[string]heldFile{}, heldUp: map[string]bool{}, shut: map[string]bool{}, unreadRules: map[string]string{}, former: map[string]formerRecord{}, dirtyFormer: map[string]bool{}, packed: map[string]packedFile{},
 		wakeCh: make(chan struct{}, 1), done: make(chan struct{}), dirty: map[string]bool{}, ruledOut: map[string]bool{}, wentAt: map[string]time.Time{}, settledLosses: map[lossKey]bool{},
 		appliedCh: make(chan struct{}), unsent: map[string]contract.UnsentFile{}, volumes: mountsBelow}
 	e.st.warnings, e.gitOwn = map[string]contract.Warning{}, map[string]*gitOwn{}
 	e.firsts, e.told, e.there = map[waitKey]waitChange{}, map[string]bool{}, map[string]bool{}
-	e.firstSums = map[string]firstSum{}
+	e.firstSums, e.halves = map[string]firstSum{}, map[string]lastWrite{}
 	e.edits = pace.NewHold(contract.UploadHoldRetryMs*time.Millisecond, s.spread)
 	e.owed, e.refusals, e.unreadOwed, e.lossCopies = map[string]*owedChange{}, map[string]*refusedUpload{}, map[string]bool{}, map[string][]string{}
 	e.online = s.deps.Router.State() == contract.ConnReady
@@ -1042,6 +1056,9 @@ func (e *engine) fetchAgain(p string) {
 	r.Local, r.LocalName = localStat{}, ""
 	e.setRec(p, &r)
 	e.refetch[p] = false
+	if repo, _ := objectFile(p); e.gitMissing[repo] != nil {
+		delete(e.gitMissing[repo].files, p)
+	}
 }
 
 // delTree drops the records of p and everything below it.

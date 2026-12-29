@@ -188,8 +188,15 @@ func (e *engine) upload(ctx context.Context, changes []change, kind stepKind) er
 		e.persist() // a new project whose bare folder goes up now is still one after a kill (noteInside)
 	}
 	e.publish() // before the first byte moves
-	for i, g := range groups {
-		if err := e.commitBatch(ctx, g.changes, g.guard, kind); err != nil {
+	looked := map[string]int{}
+	for i := range groups {
+		err := e.lastLook(ctx, groups[i:], looked)
+		if err != nil {
+			e.putBack(groups[i].changes...)
+		} else {
+			err = e.commitBatch(ctx, groups[i].changes, groups[i].guard, kind)
+		}
+		if err != nil {
 			for _, rest := range groups[i+1:] {
 				e.putBack(rest.changes...)
 			}
@@ -333,6 +340,9 @@ func (e *engine) mayLeave(c change, data []byte) bool {
 		if !whole && e.clock().Now().Sub(time.Unix(0, c.st.MtimeNs)) >= e.s.opts.FileSyncDebounce { // nobody is saving it
 			e.warn(contract.WarnInvalidName, c.path, c.path+" is not valid JSON and is not synced",
 				map[string]any{"path": c.path, "rule": "invalid_json"})
+		}
+		if len(keys) > 0 {
+			e.holdSecret(c.path)
 		}
 		if !whole || len(keys) > 0 {
 			return false

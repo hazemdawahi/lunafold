@@ -172,7 +172,7 @@ func (e *engine) publish() {
 		}
 		maps.Copy(behind, e.behindOf)
 	}
-	level, down := e.level(), int64(len(e.deferred)+len(e.refetch))
+	level, down := e.level(), int64(len(e.deferred)+len(e.refetch)+e.soonBack())
 	e.mu.Lock()
 	up, oldest := int64(len(e.owed)), e.oldest()
 	// A name that changed while something was on its way may be the next one to send: no idle before it was looked at.

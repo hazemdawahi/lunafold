@@ -5,6 +5,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"time"
@@ -112,6 +114,25 @@ func (e *engine) synced(g, ref, id string) bool {
 	return r != nil && (r.Refs == nil || r.Refs[ref] == id)
 }
 
+// asItCame reports whether the packed-refs f of .git directory g is the one that this device synced last, and names commit
+// id for ref: then that is no move of git's here, whatever the file of the ref said.
+func (e *engine) asItCame(g string, f packedFile, ref, id string) bool {
+	r := e.recs[joinPath(g, "packed-refs")]
+	return r.observed() && unchanged(f.st, r.Local) && r.Refs[ref] == id
+}
+
+// olderPacked reports a ref whose file is gone here while the packed-refs of another device names another commit for it, one
+// that it had before: git here would show that one, and the next commit would leave out what the router has.
+func (e *engine) olderPacked(p string) bool {
+	g, inner, _ := gitDirOf(p)
+	if !strings.HasPrefix(inner, "refs/") || remoteRef(inner) {
+		return false
+	}
+	f, err := e.packedRefs(g)
+	id := f.refs[inner]
+	return err == nil && id != "" && !e.synced(g, inner, id) && e.asItCame(g, f, inner, id)
+}
+
 // packedAway reports a ref, or a folder of refs, that git still has although its files are gone: gc
 // and pack-refs moved them into packed-refs. That is no delete.
 func (e *engine) packedAway(p string) bool {
@@ -125,7 +146,7 @@ func (e *engine) packedAway(p string) bool {
 	}
 	still := func(ref, id string) bool { return !remoteRef(ref) || e.synced(g, ref, id) }
 	if id, ok := f.refs[inner]; ok {
-		return still(inner, id)
+		return still(inner, id) && !e.olderPacked(p)
 	}
 	for ref, id := range f.refs {
 		if isUnder(ref, inner) && still(ref, id) {
@@ -136,8 +157,8 @@ func (e *engine) packedAway(p string) bool {
 }
 
 // unpackScanned gives the refs that moved since the last sync their files back where a scan found a
-// packed-refs, and puts the files into the scan. In a repository that is new to the router nothing
-// moved yet.
+// packed-refs, and puts the files into the scan. In a repository that is new to the router these are its
+// branches: another device may have a file for one of them, which would hide this one's commit.
 func (e *engine) unpackScanned(out *scanOut) {
 	for p, it := range out.items {
 		if !isPackedRefs(p) {
@@ -146,12 +167,10 @@ func (e *engine) unpackScanned(out *scanOut) {
 		if r := e.recs[p]; r != nil && r.Refs == nil && it.digest == nil { // from before record.Refs
 			cp := *r
 			e.setRec(p, &cp)
-		} else if r != nil || e.recs[joinPath(parentOf(p), "HEAD")] != nil {
-			if err := e.unpack(parentOf(p), nil, out); err != nil {
-				e.log.Warn("giving a packed ref its file back", "path", p, "err", err)
-				it.unstable = true // it goes up with those files or not at all
-				e.retryLater(p)
-			}
+		} else if err := e.unpack(parentOf(p), nil, out); err != nil {
+			e.log.Warn("giving a packed ref its file back", "path", p, "err", err)
+			it.unstable = true // it goes up with those files or not at all
+			e.retryLater(p)
 		}
 	}
 }
@@ -172,7 +191,8 @@ func (e *engine) unpack(g string, stored map[string]string, out *scanOut) error 
 		case stored != nil && stored[ref] == id: // git shows the same commit then
 		case synced && (stored == nil || !e.recs[joinPath(g, ref)].observed()): // in packed-refs all along
 		case !synced && remoteRef(ref):
-		case r == nil && stored == nil && !strings.HasPrefix(ref, "refs/heads/") && e.recs[joinPath(g, ref)] == nil: // the tags of a clone
+		case r == nil && stored == nil && !strings.HasPrefix(ref, "refs/heads/") && ref != "refs/stash" && e.recs[joinPath(g, ref)] == nil:
+			// the tags of a clone
 		default:
 			if err := e.giveFile(g, ref, f, out); err != nil {
 				return err
@@ -236,6 +256,11 @@ func (e *engine) beforeGit(ctx context.Context, j *dlJob) error {
 		return err
 	}
 	switch {
+	case e.isShallow(j.it.path):
+		w := &gitWalk{e: e, git: parentOf(j.it.path)}
+		had, err := w.read("shallow")
+		e.gitEnds[w.git] = hexIDs(had)
+		return err
 	case inner == "packed-refs":
 		stored := parsePackedRefs(j.data)
 		if err := e.letPackedGo(ctx, g, stored, j.it); err != nil {
@@ -245,7 +270,8 @@ func (e *engine) beforeGit(ctx context.Context, j *dlJob) error {
 	case strings.HasPrefix(inner, "refs/") && j.expect.Kind == kindNone:
 		// The file would hide a commit of this device that stands in packed-refs.
 		f, err := e.packedRefs(g)
-		if id := f.refs[inner]; id != "" && !remoteRef(inner) && !e.synced(g, inner, id) && id != strings.TrimSpace(string(j.data)) {
+		if id := f.refs[inner]; id != "" && !remoteRef(inner) && !e.synced(g, inner, id) && !e.asItCame(g, f, inner, id) &&
+			id != strings.TrimSpace(string(j.data)) {
 			return e.giveFile(g, inner, f, nil)
 		}
 		return err
@@ -379,39 +405,87 @@ func (e *engine) keepCommit(p, id, device string, at time.Time, n int) error {
 }
 
 // staysWhole reports whether the delete it of another device, of what r has inside a .git folder, does not count here, because
-// the repository stays (repoStays). Nor does any later one of what the router had in it by then: a delete that comes in
-// several commits, its objects last (state.md §12.2).
+// the repository stays, or the submodule or the worktree in it that has the file (repoStays). Nor does any later one of what the router had
+// in it by then: a delete that comes in several commits, its objects last (state.md §12.2).
 func (e *engine) staysWhole(it applyItem, r *record) bool {
 	g, inner, _ := gitDirOf(it.path)
 	if inner == "" || it.writer == e.deviceID() {
 		return false
 	}
-	stays := e.repoStays(g)
-	if stays && it.seq > e.meta.Stays[g] {
-		if e.meta.Stays == nil {
-			e.meta.Stays = map[string]int64{}
+	for _, part := range e.gitParts(it.path) {
+		stays := e.repoStays(part)
+		if stays && it.seq > e.meta.Stays[part] {
+			if e.meta.Stays == nil {
+				e.meta.Stays = map[string]int64{}
+			}
+			e.meta.Stays[part], e.metaDirty = it.seq, true
 		}
-		e.meta.Stays[g], e.metaDirty = it.seq, true
+		if at, marked := e.meta.Stays[part]; stays || marked && r.Version <= at {
+			return true
+		}
 	}
-	at, marked := e.meta.Stays[g]
-	return stays || marked && r.Version <= at
+	if !e.treeNeeds(g, inner) {
+		return false
+	}
+	if f, err := e.packedRefs(g); err == nil && f.refs[inner] != "" { // else it goes with this packed-refs, for that of the other repository
+		if err := e.giveFile(g, inner, f, nil); err != nil {
+			e.log.Warn("giving a packed branch of a worktree its file back", "path", it.path, "err", err)
+		}
+	}
+	return true
 }
 
-// repoStays reports whether the repository in the .git folder g, which another device deletes now, stays here as a whole
-// (state.md §12.3, D-1133): that device deleted it, or gave it another place, while a branch moved in it that it had not
-// seen. File by file only what changed would stay, a commit without a HEAD and without the ones before it. It looks once in
-// each phase, since somebody can commit while the files of the new name arrive.
-func (e *engine) repoStays(g string) bool {
-	stays, looked := e.gitStays[g]
-	if !looked && (e.goes(joinPath(g, "HEAD")) || e.goes(joinPath(g, "config"))) {
+// treeNeeds reports whether the ref whose file, or log, inner is in the .git folder g has to stay for a worktree here. That one stays
+// though another repository came to this place, and stands on that branch, or, without one, at the commit to which this device gave the
+// name.
+func (e *engine) treeNeeds(g, inner string) bool {
+	ref := strings.TrimPrefix(inner, "logs/")
+	if !strings.HasPrefix(ref, "refs/heads/") && !isUnder(ref, treeRefs) {
+		return false
+	}
+	return slices.ContainsFunc(e.dirNames(joinPath(g, "worktrees")), func(n string) bool {
+		entry := joinPath(g, "worktrees/"+nfc(n))
+		return (e.headOf(entry) == "ref: "+ref || ref == joinPath(treeRefs, e.deviceID()+"/"+treeRefName(n))) &&
+			(e.repoStays(entry) || !e.goes(joinPath(entry, "HEAD")) && e.ofFormer(entry) && e.treeIsHere(entry))
+	})
+}
+
+// repoStays reports whether part of a .git folder (gitParts), which another device deletes now, stays here as a whole (state.md §12.3,
+// D-1133): that device deleted it, or gave it another place, while a branch moved in it that it had not seen. File by file only what
+// changed would stay, a commit without a HEAD and without the ones before it. And what git keeps about a worktree that is on this disk
+// stays when another repository came to the place of its own: nobody removed that worktree. It looks once in each phase, since somebody
+// can commit while the files of the new name arrive.
+func (e *engine) repoStays(part string) bool {
+	stays, looked := e.gitStays[part]
+	tree := treeEntry(part) == part || baseOf(parentOf(part)) == "worktrees"
+	if !looked && (e.goes(joinPath(part, "HEAD")) || e.goes(joinPath(part, "config")) || tree && e.goes(joinPath(part, "gitdir"))) {
 		e.upRules.reset()
-		if stays = e.refStays(g); !stays {
-			delete(e.meta.Stays, g)
+		if stays = e.refStays(part) || tree && e.ofFormer(part) && e.treeIsHere(part); !stays {
+			delete(e.meta.Stays, part)
 			e.metaDirty = true
 		}
 	}
-	e.gitStays[g] = stays
+	e.gitStays[part] = stays
 	return stays
+}
+
+// ofFormer reports whether entry is from before another repository came to this place: with that one the router gives the folder around it
+// a new version (§4.1). The entry of a worktree outside the linked folder does not sync, and has none.
+func (e *engine) ofFormer(entry string) bool {
+	in := parentOf(parentOf(entry))
+	r, around := e.recs[joinPath(entry, "HEAD")], e.recs[in]
+	return around.remote() && (r == nil && e.justCame(in) || r != nil && r.Version < around.Version)
+}
+
+// treeIsHere reports whether the worktree of entry is on this disk: the file .git in its folder, to which the file gitdir leads.
+func (e *engine) treeIsHere(entry string) bool {
+	text, err := e.fs.readFile(e.localPath(joinPath(entry, "gitdir")), maxRuleBytes)
+	dir, _, _ := treeFolder(e.fs, e.localPath(entry), text, false, true)
+	if err != nil || dir == "" {
+		return false
+	}
+	st, err := os.Lstat(filepath.Join(dir, ".git"))
+	return err == nil && st.Mode().IsRegular()
 }
 
 // refStays reports whether a file that names commits, or an index with something staged, in dir of a .git folder on this disk
@@ -454,12 +528,17 @@ func (e *engine) goes(p string) bool {
 	return e.gitGoes[p] || waits && it.op == contract.OpDelete
 }
 
-// goWhole ends the delete of the repositories that do not stay (repoStays), so that no half of one is left in the router.
+// goWhole ends the delete of the repositories that do not stay (repoStays), and of those of submodules, so that no half of one is left in
+// the router.
 func (e *engine) goWhole() {
 	for p := range e.gitGoes {
-		if g, _, _ := gitDirOf(p); gitCore(p) && !e.indexLocked(g) && !e.repoStays(g) {
-			e.clearGit(g)
-			for d := g; (d == g || e.recs[d].left()) && e.removeDir(e.localPath(d)) == nil; d = parentOf(d) {
+		part := parentOf(p)
+		if b := baseOf(p); b != "HEAD" && b != "config" || !slices.Contains(e.gitParts(p), part) {
+			continue
+		}
+		if !e.indexLocked(part) && !e.repoStays(part) {
+			e.clearGit(part)
+			for d := part; (d == part || e.recs[d].left()) && e.removeDir(e.localPath(d)) == nil; d = parentOf(d) {
 				e.markDirty(d)
 			}
 		}
@@ -493,16 +572,26 @@ func (e *engine) clearGit(dir string) {
 }
 
 // deletedHere takes the change it of another device in a repository that was deleted here, or got another place, before the
-// router knows of that (state.md §12.3, D-1133). A branch that moved, or something staged, brings all of the repository back.
+// router knows of that (state.md §12.3, D-1133). A branch that moved, or something staged, brings all of the repository back. The same
+// holds for a submodule and a worktree inside a repository that is another one by now.
 // Any other file of git, such as the index that a git status wrote anew, goes with the repository: then its version is noted,
 // and that is all.
 func (e *engine) deletedHere(ctx context.Context, it applyItem) (bool, error) {
-	g, inner, _ := gitDirOf(it.path)
-	head, r := joinPath(g, "HEAD"), e.recs[it.path]
-	if it.entry == nil || !gitMeta(it.path) || it.writer == e.deviceID() || r != nil && r.Version >= it.seq || !e.recs[head].observed() {
+	_, inner, _ := gitDirOf(it.path)
+	r := e.recs[it.path]
+	if it.entry == nil || !gitMeta(it.path) || it.writer == e.deviceID() || r != nil && r.Version >= it.seq {
 		return false, nil
 	}
-	if st, err := e.lstatPath(head); err != nil || st.Kind != kindNone {
+	parts := e.gitParts(it.path)
+	gone := slices.IndexFunc(parts, func(part string) bool {
+		head := joinPath(part, "HEAD")
+		if !e.recs[head].observed() {
+			return false
+		}
+		st, err := e.lstatPath(head)
+		return err == nil && st.Kind == kindNone
+	})
+	if gone < 0 {
 		return false, nil
 	}
 	work := namesCommit(inner)
@@ -515,7 +604,7 @@ func (e *engine) deletedHere(ctx context.Context, it applyItem) (bool, error) {
 		work = err != nil || indexStaged(index.Bytes())
 	}
 	if work {
-		e.restoreTree(g, nil)
+		e.restoreTree(parts[gone], nil)
 	}
 	if work || !r.observed() {
 		return false, nil

@@ -149,7 +149,7 @@ as with the Keychain. Who signs in to the PC over SSH has no credentials there: 
 | `GET /v1/wrapper/{wrapperId}/events` | wrapper | — | `text/event-stream` of WrapperEvent (below) | Long-lived; the wrapper reconnects on EOF. |
 | `POST /v1/wrapper/{wrapperId}/state` | wrapper | `{ "sessionId": string\|null, "childPid": int, "state": "started"\|"exited", "exitCode": int\|null }` | `204` | Child `claude` lifecycle. |
 | `DELETE /v1/wrapper/{wrapperId}` | wrapper | — | `204` | Wrapper exiting. |
-| `POST /v1/sync/flush` | CLI, `lunafold mcp`, A3 internal tests | `{ "namespace": string\|null, "folder"?: string, "data"?: true, "for"?: string }` | `{ "heads": { "<ns>": seq }, "applied"?: { "<spaceId>": seq }, "pending"?: { "count": int, "files": [ { "path", "size"?, "data"?, "changedAt"?, "input"? } ] }, "databases"?: { "count": int, "files": [ { "path", "router"?, "unfinished"? } ] }, "bigDatabases"?: [string], "data"?: true, "conflicts"?: [ { "path", "copy", "kept"? } ] }` | Uploads everything pending, returns the reached commit seqs. `applied` is, for each space, the later of this computer's last commit and what it has applied: `heads` alone can be older than what the person sees in the folder. "What a flush leaves behind" below. |
+| `POST /v1/sync/flush` | CLI, `lunafold mcp`, A3 internal tests | `{ "namespace": string\|null, "folder"?: string, "data"?: true, "for"?: string }` | `{ "heads": { "<ns>": seq }, "applied"?: { "<spaceId>": seq }, "pending"?: { "count": int, "files": [ { "path", "size"?, "data"?, "changedAt"?, "input"? } ] }, "databases"?: { "count": int, "files": [ { "path", "router"?, "unfinished"? } ] }, "bigDatabases"?: [string], "secretSettings"?: [string], "data"?: true, "conflicts"?: [ { "path", "copy", "kept"? } ] }` | Uploads everything pending, returns the reached commit seqs. `applied` is, for each space, the later of this computer's last commit and what it has applied: `heads` alone can be older than what the person sees in the folder. "What a flush leaves behind" below. |
 | `GET /v1/sync/applied?namespace=<spaceId>&folder=<path>` | CLI, `lunafold mcp` | — | `{ "seq": int, "holds"?: string, "refused"?: { "path", "rule", "database"? } }` | What has arrived here of the project of `folder`: the last commit of which every file is on this disk, and in `holds` the first file that waits. It counts no commit of this computer, as `applied` of a flush does: an own commit 100 does not prove that another device's commit 90 is here. `refused` is the first file of the project whose version of the router could not be written, so an older one is here, with the `rule` of its warning (files-api.md §3.2): such a file is not waited for. With `database: true` it is a SQLite database that a program here has open while a version of another device waits for it (state.md §8.3), which is only named when there is no other file. `404 not_found` for a space that is not linked here. |
 | `POST /v1/sync/pause` | CLI, tray | `SyncPauseRequest { "spaceId": string\|null, "forMs"?: int }` | `204` | Pause syncing (all spaces when null) until `forMs` from now; the end is in `pausedUntil` (below). `422 invalid_request` (`field: forMs`) under 1 or over `syncPauseMaxMs`. |
 | `POST /v1/sync/resume` | CLI, tray | `{ "spaceId": string\|null }` | `204` | Resume syncing (all spaces when null). |
@@ -175,8 +175,10 @@ wait for the first copies of other projects (state.md §2.5). When the router ha
 router's error. The answer names in `pending` the files of the project that the router does not have as they are here: how
 many, and at most `flushPendingMax` of them. A path with `/` at its end is a folder of which nobody can say what is in it.
 
-- **Ordinary files** stand first. One of `dataMinBytes` or more that is on its way has its `size`, since it can take many
-  minutes, and stands behind those that have none. One that needs the owner, such as one that nobody can read, has no `size`.
+- **Ordinary files** stand first. One of `dataMinBytes` or more that is on its way has its `size`, since it can take
+  many minutes, and stands behind those that have none. So does each file of a new folder that can be a copy of a
+  private project: it goes once nobody has written there for a moment (keep-here.md §3). One that needs the owner, such
+  as one that nobody can read, has no `size`.
 - **Big files** follow with `data: true`, when the call asks with `data: true`. The daemon looks at the project's big
   files after the flush and tells the router (data-moves.md §9, "Said"), so the answer can take as long as a look through
   the folder. Those that the router was not told yet have the time of their last change in `changedAt`, or 0 when they do
@@ -196,6 +198,9 @@ many, and at most `flushPendingMax` of them. A path with `/` at its end is a fol
   one that opens them. Last are the folders of database servers, which end in `/` and never go. `bigDatabases` has the paths
   of the big ones among them that the hub has an older version of, for the start (jobs.md §13.2): at most `pendingPathsMax`,
   and none that is a file of a data folder.
+- **`secretSettings`** are in none of these groups either, and nothing waits for them (D-1178): the Claude settings
+  files of the project that hold a secret and so never leave this computer (state.md §10.3), sorted by name, at most
+  `pendingPathsMax`. One that does not parse is an ordinary file without `size`: somebody can put it right.
 - **`conflicts`:** another device was first with a new version of a file, so that one has the name now (`path`), and this
   computer's own lies beside it as a conflict copy (`copy`, state.md §8). For a commit that lost its branch the two are
   the branches' files below `.git` (state.md §12.3). With `kept: true` it is the other way round: this computer's own

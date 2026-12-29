@@ -133,7 +133,7 @@ func TestTreeSetBack(t *testing.T) {
 }
 
 // After a clone or git gc a branch stands in packed-refs alone, and only that file says that somebody deleted or renamed it. The
-// worktree on it goes on at its commit all the same. In a repository that was cloned again there is nothing to go on with.
+// worktree on it goes on at its commit all the same. In a repository that was cloned again it keeps its branch (D-1175).
 func TestTreePackedBranch(t *testing.T) {
 	t.Parallel()
 	for _, does := range []string{"branch -q -D task1", "branch -m task1 other", "cloned again"} {
@@ -147,7 +147,10 @@ func TestTreePackedBranch(t *testing.T) {
 			w.a.gitIn("old", "switch", "-q", "main")
 			w.a.gitIn("old", "gc", "-q")
 			w.settle()
-			w.c.noEntry("old/.git/refs/heads/task1")
+			const file = "old/.git/refs/heads/task1" // a version from before D-1175 gave it none
+			w.c.commitAs("dev_mac", "Mac", contract.Change{Op: contract.OpDelete, Path: file, Base: contract.BaseVersion(w.c.mustEntry(file).Version)})
+			w.settle()
+			w.c.noEntry(file)
 			dir := filepath.Join(w.outs[w.b], "one")
 			w.must(w.b, "old", "worktree", "add", "-q", dir, "task1")
 			treePut(t, filepath.Join(dir, "open.txt"), "open\n")
@@ -158,9 +161,12 @@ func TestTreePackedBranch(t *testing.T) {
 					contract.BaseVersion(w.c.mustEntry(p).Version)))
 				w.c.commitAs("dev_mac", "Mac", contract.Change{Op: contract.OpMkdir, Path: "old/.git", Base: contract.BaseVersion(w.c.mustEntry("old/.git").Version)})
 				w.settle()
-				if refs := w.must(w.b, "old", "for-each-ref", "--format=%(refname)"); refs != "refs/heads/main" {
-					t.Errorf("Linux wrote into the new repository:\n%s", refs)
+				for _, d := range []*device{w.a, w.b} {
+					if refs := w.must(d, "old", "for-each-ref", "--format=%(refname)"); refs != "refs/heads/main\nrefs/heads/task1" {
+						t.Errorf("%s has the refs\n%s", d.name, refs)
+					}
 				}
+				w.is(w.b, dir, id, "rev-parse", "HEAD")
 				return
 			}
 			w.must(w.a, "old", strings.Fields(does)...)

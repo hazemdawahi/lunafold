@@ -104,6 +104,7 @@ func (s *deskSyncer) Elsewhere(_, path string, dir bool) bool {
 	return !contract.NewWithin(s.used, false).Has(path, dir)
 }
 func (s *deskSyncer) Waits(string, string) bool { return false }
+func (s *deskSyncer) New(_, path string) bool   { return path != "ml" && path != "app" }
 func (s *deskSyncer) TakeBack(_ string, paths []string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()

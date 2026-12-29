@@ -118,6 +118,12 @@ type SyncerRefused interface {
 	RefusedIn(ns, folder string) (path, rule string)
 }
 
+// SyncerNew is implemented by a Syncer that says which folders are new to it. It is asked for by a type assertion.
+type SyncerNew interface {
+	// New reports a folder that ns has no record of here, so that it can be a copy of a kept one whose mark comes last (keep-here.md §3).
+	New(ns, path string) bool
+}
+
 // SyncerInUse is implemented by a Syncer that knows which databases keep a program's version here. It is asked for by a type
 // assertion.
 type SyncerInUse interface {

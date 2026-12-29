@@ -47,7 +47,8 @@ func (r *retryRig) here(fn func()) {
 	}
 }
 
-// unwatched takes the watcher out of r and has the system give no other one until the function it returns was called.
+// unwatched takes the watcher out of r and has the system give no other one until the function it returns was called. (Close waits
+// for the last word of the old one.)
 func (r *retryRig) unwatched() (again func()) {
 	r.t.Helper()
 	start := watchAfter
@@ -66,6 +67,7 @@ func (r *retryRig) unwatched() (again func()) {
 		r.d.stop()
 		watchAfter = start
 	})
+	r.d.flush() // what the old one told in its last moments is done
 	return func() { works.Store(true) }
 }
 

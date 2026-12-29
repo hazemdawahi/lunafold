@@ -146,7 +146,7 @@ func (e *engine) letPackedGo(ctx context.Context, g string, stored map[string]st
 			continue // its file counts
 		}
 		it.path = p
-		if e.openedHere(it) {
+		if e.openedHere(it) || e.treeNeeds(g, ref) {
 			err = e.giveFile(g, ref, f, nil)
 		} else {
 			err = e.letBranchGo(ctx, p, stored[ref], it.writer)

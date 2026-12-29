@@ -4,7 +4,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
+	"os/exec"
+	"path/filepath"
 	"runtime"
 	"slices"
 	"strings"
@@ -744,21 +747,81 @@ func (r *retryRig) commitOf(op contract.CommitOp, p string) int {
 	return n
 }
 
+// twoCommits is what git writes for two commits of a file: the objects of each by path, with those of the ids that have a name here,
+// and a pack of all of them (its path without the end, and its files by the end).
+type twoCommits struct {
+	first, second, tree, pack string // tree: that of the second commit
+	of1, of2, packed          map[string]string
+}
+
+func newTwoCommits(t *testing.T) (w twoCommits) {
+	t.Helper()
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("no git here")
+	}
+	dir := t.TempDir()
+	run := func(args ...string) string {
+		t.Helper()
+		cmd := exec.Command("git", append([]string{"-C", dir, "-c", "user.name=T", "-c", "user.email=t@example.com", "-c", "core.autocrlf=false", "-c", "gc.auto=0"}, args...)...)
+		cmd.Env = append(os.Environ(), "GIT_CONFIG_GLOBAL="+os.DevNull, "GIT_CONFIG_NOSYSTEM=1")
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("git %q: %v\n%s", args, err, out)
+		}
+		return strings.TrimSpace(string(out))
+	}
+	read := func(p string) string {
+		t.Helper()
+		b, err := os.ReadFile(filepath.Join(dir, filepath.FromSlash(p)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(b)
+	}
+	commit := func(text string) (id string, objects map[string]string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(dir, "a.txt"), []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		run("add", ".")
+		run("commit", "-q", "-m", text)
+		objects = map[string]string{}
+		for _, of := range []string{"HEAD", "HEAD^{tree}", "HEAD:a.txt"} {
+			p := objectPath(run("rev-parse", of))
+			objects[p] = read(p)
+		}
+		return run("rev-parse", "HEAD"), objects
+	}
+	run("init", "-q", "-b", "main")
+	w.first, w.of1 = commit("a")
+	w.second, w.of2 = commit("a, edited")
+	w.tree = run("rev-parse", "HEAD^{tree}")
+	run("repack", "-a", "-d", "-q")
+	found, err := filepath.Glob(filepath.Join(dir, ".git", "objects", "pack", "*.pack"))
+	if err != nil || len(found) != 1 {
+		t.Fatalf("the packs are %q, %v", found, err)
+	}
+	w.pack = ".git/objects/pack/" + strings.TrimSuffix(filepath.Base(found[0]), ".pack")
+	w.packed = map[string]string{".pack": read(w.pack + ".pack"), ".idx": read(w.pack + ".idx")}
+	return w
+}
+
 // git on the PC makes a commit, or packs what the other devices know as single objects, while a program keeps one of
 // the new objects from being read: at the first look, or once it is to be sent. The other objects go up, and the
 // branch, the index and the deletes wait for that one: no other device gets a branch whose commit it does not have.
 func TestWindowsDiskSendsARepositoryAfterItsObjects(t *testing.T) {
-	first, commit, tree := strings.Repeat("1a", 20), strings.Repeat("2b", 20), strings.Repeat("3c", 20)
-	pack := ".git/objects/pack/pack-" + strings.Repeat("4d", 20)
-	ref := ".git/refs/heads/main"
+	w := newTwoCommits(t)
+	first, commit, tree, pack, ref := w.first, w.second, w.tree, w.pack, ".git/refs/heads/main"
 	for from := range 2 {
 		h := holdEntries(t)
-		r := newRetryRig(t, contract.DeviceLaptop, onWindowsDisk(), withFiles(map[string]string{".git/HEAD": "ref: refs/heads/main\n",
-			ref: first + "\n", objectPath(first): "a commit", ".git/index": string(gitIndexOf(2, nil)), "a.txt": "a"}))
+		files := map[string]string{".git/HEAD": "ref: refs/heads/main\n", ref: first + "\n", ".git/index": string(gitIndexOf(2, nil)), "a.txt": "a"}
+		maps.Copy(files, w.of1)
+		r := newRetryRig(t, contract.DeviceLaptop, onWindowsDisk(), withFiles(files))
 		r.pause()
 		h.keep(from+1, always, objectPath(tree))
-		r.edit(objectPath(tree), "a tree")
-		r.edit(objectPath(commit), "a commit")
+		for p, content := range w.of2 {
+			r.edit(p, content)
+		}
 		r.edit(ref, commit+"\n")
 		r.edit("a.txt", "a, edited")
 		r.advance(10*time.Second, 500*time.Millisecond)
@@ -775,11 +838,13 @@ func TestWindowsDiskSendsARepositoryAfterItsObjects(t *testing.T) {
 		}
 
 		h.keep(from+1, always, pack+".pack")
-		r.edit(pack+".pack", "all three")
-		r.edit(pack+".idx", "where")
-		for _, id := range []string{first, commit, tree} {
-			r.d.remove(objectPath(id))
-			r.e.notify([]string{objectPath(id)}, false)
+		r.edit(pack+".pack", w.packed[".pack"])
+		r.edit(pack+".idx", w.packed[".idx"])
+		for _, objects := range []map[string]string{w.of1, w.of2} {
+			for p := range objects {
+				r.d.remove(p)
+				r.e.notify([]string{p}, false)
+			}
 		}
 		r.advance(10*time.Second, 500*time.Millisecond)
 		for _, id := range []string{first, commit, tree} {

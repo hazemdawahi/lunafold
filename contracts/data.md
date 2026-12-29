@@ -326,8 +326,9 @@ the kept file is damaged it goes, and the file in place is read. A device takes 
 disk names both the hole and the next data: a file that macOS keeps compressed has neither, and its bytes all the same.
 
 **When a Windows PC opens a file.** Windows puts no file in the place of one that any program has open, also when that program
-shares everything (D-424, D-433), and many trainings save in just that way. So what git ignores in a project is opened there
-only for a job of jobs.md §13:
+shares everything (D-424, D-433), and many trainings save in just that way. A look at a file, its size, its times and its ID, opens
+nothing: the PC asks for them by the name (D-1182). For its content a file has to be open. So what git ignores in a project is
+opened there only for a job of jobs.md §13:
 
 | In that project | What the PC does |
 |---|---|

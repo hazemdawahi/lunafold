@@ -1102,6 +1102,42 @@ func TestDBServerFolder(t *testing.T) {
 	}
 }
 
+// What another computer did meanwhile is here before the first look after a start. Nothing of it is written into the folder of a server or
+// deleted there, neither in one that was known before nor in one where the server began while Lunafold was off.
+func TestDBServerFolderBeforeTheFirstLook(t *testing.T) {
+	_, a, b := two(t, map[string]string{"known/readme.txt": "r", "known/base/x": "x", "new/readme.txt": "r", "new/base/x": "x"})
+	serves := func(dir string) {
+		a.write(dir+"/PG_VERSION", "17")
+		a.write(dir+"/global/pg_control", "c")
+	}
+	serves("known")
+	a.flush()
+	a.stop()
+	serves("new")
+	for _, dir := range []string{"known", "new"} {
+		b.write(dir+"/readme.txt", "r, from b")
+		b.write(dir+"/base/y", "y, from b")
+		b.remove(dir + "/base/x")
+	}
+	welcome, _ := a.router.Welcome()
+	welcome.Heads = map[string]int64{testNS: b.flush()}
+	a.router.SetWelcome(welcome)
+	a.begin()
+	a.apply()
+	for _, dir := range []string{"known", "new"} {
+		a.mustRead(dir+"/readme.txt", "r")
+		a.mustRead(dir+"/base/x", "x")
+		if a.exists(dir+"/base/y") || len(a.conflictCopies(dir, "readme.txt")) != 0 {
+			t.Errorf("%s: a file of another computer in the folder of a server", dir)
+		}
+	}
+	a.flush()
+	a.wantUnsent("known/ 0 held database, new/ 0 held database")
+	b.apply()
+	b.mustRead("new/readme.txt", "r, from b")
+	b.mustRead("known/base/y", "y, from b")
+}
+
 // A repository can hold the folder of a server as test data. It syncs like the rest of it, else git would say on every other computer that
 // the files were deleted.
 func TestDBServerFolderInGit(t *testing.T) {

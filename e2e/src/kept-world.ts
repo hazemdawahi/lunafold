@@ -101,16 +101,13 @@ export class Keeping {
     }, { timeoutMs: SYNC_MS });
   }
 
-  /** `makeProject`, with more files, and the server has it too. Its `.env` comes last: a first command would wait for a yes to use it. */
+  /**
+   * `makeProject`, with more files, and the server has it too. It has files of the projects that are kept already, so it can be a copy of
+   * one, and that first command waits until nobody writes in it (keep-here.md §3). Its `.env` comes last: the command would wait for a yes.
+   */
   async makeShared(l: Laptop, word: string, more: Record<string, string>): Promise<string> {
     const path = makeRepository(l, word);
     for (const [name, text] of Object.entries(more)) put(l.spacePath, `${path}/${name}`, text);
-    // It has files of the projects that are kept already, so it may be a copy of one: it waits until nobody writes in it (keep-here.md §4).
-    await waitFor(`the hub has ${path}`, async (seen) => {
-      const there = await this.hub(path);
-      seen.value = Object.keys(there);
-      return ["README.md", ".git/HEAD", ...Object.keys(more)].every((name) => there[name] !== undefined) ? true : undefined;
-    }, { timeoutMs: SYNC_MS });
     await this.brought(l, path);
     makeValues(l, word);
     return path;

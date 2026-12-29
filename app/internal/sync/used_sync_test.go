@@ -204,6 +204,8 @@ func (r *usedRig) settle() {
 		r.a.flush()
 		r.a.apply()
 		r.s.apply()
+		r.s.looksAgain()
+		r.a.looksAgain()
 	}
 }
 

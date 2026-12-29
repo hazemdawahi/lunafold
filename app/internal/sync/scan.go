@@ -65,6 +65,7 @@ type scanOut struct {
 	left     map[string]bool       // places that another folder has now, which the router has to hear of (replaced)
 	unclear  map[string]bool       // places where one end of a move may be missing
 	torn     []string              // those of them that wait for the next scan (scan)
+	copies   []string              // new folders of torn that can be copies of a kept one (halfCopies)
 	alone    []string              // folders the scan leaves alone (lostRoots)
 	peek     bool                  // of a scan after which nothing is sent: no record goes to what is there (diff)
 	late     []*localItem          // what is recorded after the upload (diff)
@@ -202,6 +203,7 @@ func (e *engine) look(full bool, dirs []string) (*scanOut, error) {
 	e.beginBig(full)
 	defer e.endBig()
 	if full {
+		clear(e.dbs.asked)
 		e.refreshRules()
 		e.clearWarn(contract.WarnInvalidName, "")
 		if !e.quiet {

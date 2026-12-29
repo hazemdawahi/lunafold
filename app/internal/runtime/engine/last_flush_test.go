@@ -492,7 +492,7 @@ func TestATerminalsFolderIsNotFlushedWithoutItsLease(t *testing.T) {
 	h.on(contract.TypeLeaseRenew, func(contract.Message) (any, error) {
 		return nil, contract.NewError(contract.CodeNotLeaseHolder, "gone")
 	})
-	h.advance(20*time.Second, time.Second) // the last word is old
+	h.advance(21*time.Second, time.Second) // the last word is older than one renew
 	h.syncer.SetUnsent(spaceID, "proj/big.bin")
 	flushed := len(flushes(h))
 	go h.e.Sleep(contract.ContinuationSleep, "system_sleep", 20*time.Second)

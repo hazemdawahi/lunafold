@@ -311,6 +311,9 @@ func (e *engine) isBig(p, name string, st localStat) (big, asks bool) {
 		_, line := e.s.deps.Data.Has(e.ns, name) // a pack names its files as the disk does
 		return line, false                       // no data set of its own can have the name, so the file goes up as any other
 	}
+	if _, waits := e.deferred[p]; waits && freed && r == nil {
+		return true, false // the data layer let go of it, and what came in its place is not applied yet (stillHeld): sent now, it would undo that
+	}
 	if !back && !known && st.Size < contract.DataMinBytes && !contract.IsWeightsFile(p, st.Size) && !e.lfs[parentOf(p)] &&
 		!strings.Contains(p, "/lfs/objects/") {
 		return false, false // no row of the rule makes it data: most files end here
@@ -926,7 +929,9 @@ func (e *engine) stillHeld(ctx context.Context, it applyItem) bool {
 	}
 	owed, owes := e.frees[p]
 	if _, has := e.s.deps.Data.Has(e.ns, p); !has && !r.big() && !e.bigs[p] && (r != nil || !owes) {
-		return false
+		// A program that was stopped behind the release (below) looks at this version once more. The record has it, and what is at p is the
+		// version or a change of it.
+		return owes && it.entry != nil && r.observed() && r.Version == it.entry.Version
 	}
 	if it.entry == nil && (!r.observed() || r.Data) && e.isLine(p) {
 		e.delRec(p) // the old entry under a line of a pack: the file here is the line, which is newer
@@ -1057,6 +1062,7 @@ var (
 	_ contract.SyncerIn        = (*Syncer)(nil)
 	_ contract.SyncerRefused   = (*Syncer)(nil)
 	_ contract.SyncerConflicts = (*Syncer)(nil)
+	_ contract.SyncerNew       = (*Syncer)(nil)
 )
 
 // recordOf is a copy of the record of p.
@@ -1089,6 +1095,12 @@ func (s *Syncer) Entry(ns, p string, now contract.DataStat) *contract.DataEntryR
 func (s *Syncer) Known(ns, p string) bool {
 	_, big, _ := s.recordOf(ns, p)
 	return big
+}
+
+// New is contract.SyncerNew.
+func (s *Syncer) New(ns, p string) bool {
+	_, _, ok := s.recordOf(ns, p)
+	return !ok
 }
 
 // TakeBack is contract.SyncerData.

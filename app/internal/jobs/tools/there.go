@@ -424,13 +424,9 @@ func (t *There) begin(ctx context.Context, a RunAsk, end time.Time) (_ *start, o
 	if why != "" {
 		return no(why)
 	}
-	folder, err := t.Here.Folder(a.Folder)
-	if err != nil {
-		var words Trouble
-		if errors.As(err, &words) {
-			return no(strings.ReplaceAll(string(words), "%T", m.Name))
-		}
-		return no("this folder cannot be read.")
+	folder, why := t.folder(a.Folder, m)
+	if why != "" {
+		return no(why)
 	}
 	folder.Name = nameOf(folder.Name)
 	if m.pc() && strings.Contains(a.Command+strings.Join(a.Words, " "), "\n") {
@@ -480,6 +476,19 @@ func (t *There) begin(ctx context.Context, a RunAsk, end time.Time) (_ *start, o
 		t.send(before, s)
 	})
 	return s, true, nil
+}
+
+// folder is the folder of a start on m, or why nothing starts there: a project can be one that stays on this computer only.
+func (t *There) folder(name string, m Machine) (_ Folder, why string) {
+	f, err := t.Here.Folder(name)
+	var words Trouble
+	switch {
+	case err == nil:
+		return f, ""
+	case errors.As(err, &words):
+		return f, strings.ReplaceAll(string(words), "%T", m.Name)
+	}
+	return f, "this folder cannot be read."
 }
 
 // probe writes and removes a small file: a sandbox that writes only in the project does not let it.
@@ -588,6 +597,13 @@ func (t *There) files(ctx context.Context, s *start) (seq int64, databases []str
 		if beside != "" {
 			s.mention(beside)
 		}
+		if n := int64(len(got.SecretSettings)); n > 0 {
+			var list []contract.FlushFile
+			for _, p := range got.SecretSettings {
+				list = append(list, contract.FlushFile{Path: p})
+			}
+			s.mention(files(list, n) + many(n, " holds a key, so it stays on this computer.", " hold keys, so they stay on this computer."))
+		}
 		p := cmp.Or(got.Pending, &contract.FlushPending{})
 		// of are those of one kind. When all that are named are of it, the others count as such too.
 		of := func(is func(contract.FlushFile) bool) ([]contract.FlushFile, int64) {
@@ -625,8 +641,13 @@ func (t *There) files(ctx context.Context, s *start) (seq int64, databases []str
 			fresh, often = time.Now(), min(2*often, contract.RunRetryMaxMs*time.Millisecond)
 			continue
 		}
-		// The last word, since a program can close its database while the others are waited for.
+		// The last word, since a program can close its database while the others are waited for. And the project can stay on this
+		// computer by now: the mark of a copy of a private one comes last (D-1179), and somebody can choose it meanwhile. Nothing is on
+		// its way any more then, and nobody may hear of the command.
 		ready := func() (int64, []string, string) {
+			if _, why := t.folder(s.ask.Folder, s.v.machine); why != "" {
+				return 0, nil, why
+			}
 			for _, text := range databasesHere(got.Databases, got.BigDatabases, s.folder.Project, T) {
 				s.mention(text)
 			}

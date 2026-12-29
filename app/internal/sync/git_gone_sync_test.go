@@ -1,6 +1,7 @@
 package sync
 
 import (
+	"context"
 	"fmt"
 	"io/fs"
 	"path/filepath"
@@ -126,12 +127,35 @@ func (r *repo) whole(dir, ref, want string) {
 	r.rests()
 }
 
-// rests fails unless nothing waits on any device.
+// looksAgain has d take the second look at objects that git deleted there, which comes a moment later (stillGoing).
+func (d *device) looksAgain() {
+	d.t.Helper()
+	for end := time.Now().Add(3 * gitRetry); time.Now().Before(end); time.Sleep(50 * time.Millisecond) {
+		soon := 0
+		d.onEngine(func(_ context.Context, e *engine) error { soon = e.soonBack(); return nil })
+		if soon == 0 {
+			return
+		}
+		d.flush()
+	}
+	d.t.Errorf("%s: what git deleted there does not come back", d.name)
+}
+
+// rests fails unless nothing waits on any device, at the latest after the second look at what git deleted.
 func (r *repo) rests() {
 	r.t.Helper()
+	deadline := time.Now().Add(3 * gitRetry)
 	for _, d := range r.devs {
-		if st := d.s.Status()[0]; st.State != contract.SyncIdle || st.PendingUploads+st.PendingDownloads > 0 {
-			r.t.Errorf("%s does not rest: %+v", d.name, st)
+		for {
+			st := d.s.Status()[0]
+			if st.State == contract.SyncIdle && st.PendingUploads+st.PendingDownloads == 0 {
+				break
+			} else if time.Now().After(deadline) {
+				r.t.Errorf("%s does not rest: %+v", d.name, st)
+				break
+			}
+			time.Sleep(50 * time.Millisecond)
+			d.flush()
 		}
 	}
 }

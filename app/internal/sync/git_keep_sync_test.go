@@ -1832,6 +1832,7 @@ type gitWorld struct {
 	rnd           *rand.Rand
 	made, dropped map[string]string
 	log           []string
+	anew          bool // somebody also begins the repository anew (state.md §12.2)
 }
 
 func (w *gitWorld) pick(n int) int {
@@ -1871,6 +1872,12 @@ func (w *gitWorld) act(d *device) {
 	}
 	cmd := cmds[w.rnd.IntN(len(cmds))]
 	before := w.has(d)
+	if w.anew && w.rnd.IntN(5) == 0 {
+		d.rmRepo(".git")
+		d.git("init", "-q", "-b", "main")
+		cmd = cmds[0]
+		w.log = append(w.log, d.name+": begins anew")
+	}
 	out, err := d.tryGit("", cmd...)
 	if err != nil {
 		_, _ = d.tryGit("", "rebase", "--abort")
@@ -1950,6 +1957,10 @@ func (w *gitWorld) catchUp(d *device) {
 // who had it dropped it. When only one device works at a time, no branch is kept.
 // LUNAFOLD_GIT_TEST_SEEDS=<from>-<to> runs more than the few of every run.
 func TestGitAnyOrderLosesNoCommit(t *testing.T) {
+	gitStories(t, false)
+}
+
+func gitStories(t *testing.T, anew bool) {
 	t.Parallel()
 	first, last := uint64(1), uint64(2)
 	if v := os.Getenv("LUNAFOLD_GIT_TEST_SEEDS"); v != "" {
@@ -1959,48 +1970,61 @@ func TestGitAnyOrderLosesNoCommit(t *testing.T) {
 	}
 	for seed := first; seed <= last; seed++ {
 		for _, alone := range []bool{false, true} {
-			t.Run(fmt.Sprintf("%d alone %v", seed, alone), func(t *testing.T) {
-				names := []string{"Mac", "Server", "Laptop"}[:2+seed%2]
-				w := &gitWorld{repo: newRepo(t, names[seed%uint64(len(names))], names...), rnd: rand.New(rand.NewPCG(seed, 0)),
-					made: map[string]string{}, dropped: map[string]string{}}
-				for range 14 {
-					d := w.devs[w.pick(len(w.devs))]
-					switch {
-					case alone:
-						w.catchUp(d)
-						w.act(d)
-						w.act(d)
-						w.sync(d, alone)
-						w.catchUp(d)
-					case w.pick(3) < 2:
-						w.act(d)
-					default:
-						w.sync(d, alone)
-					}
-				}
-				w.settle()
-				refs := map[string]bool{}
-				for _, d := range w.devs {
-					out := d.git("for-each-ref", "--format=%(refname) %(objectname)")
-					head, _ := d.read(".git/HEAD")
-					refs[out+"\nHEAD "+head] = true
-					has, tagged := w.has(d), w.has(d, "--tags")
-					for id, how := range w.made {
-						if w.dropped[id] == "" && !has[id] && !(how == "without a branch" && tagged[id]) {
-							t.Errorf("%s lost %s, made %s", d.name, id, how)
-						}
-					}
-					if alone && (strings.Contains(out, "-from-") || strings.Contains(out, "refs/lunafold/") || len(d.warnings(contract.WarnConflictBranch)) > 0) {
-						t.Errorf("%s keeps something after ordinary moves:\n%s", d.name, out)
-					}
-				}
-				if len(refs) != 1 {
-					t.Errorf("the devices differ: %v", refs)
-				}
-				if t.Failed() {
-					t.Log(strings.Join(w.log, "\n"))
-				}
-			})
+			t.Run(fmt.Sprintf("%d alone %v", seed, alone), func(t *testing.T) { gitStory(t, seed, alone, anew) })
 		}
+	}
+}
+
+// gitStory is one story of a gitWorld; anew: in which somebody also begins the repository anew. Then a device comes at the end that has
+// only what the router has.
+func gitStory(t *testing.T, seed uint64, alone, anew bool) {
+	names := []string{"Mac", "Server", "Laptop"}[:2+seed%2]
+	w := &gitWorld{repo: newRepo(t, names[seed%uint64(len(names))], names...), rnd: rand.New(rand.NewPCG(seed, 0)),
+		made: map[string]string{}, dropped: map[string]string{}, anew: anew}
+	defer func() {
+		if t.Failed() {
+			t.Log(strings.Join(w.log, "\n"))
+		}
+	}()
+	for range 14 {
+		d := w.devs[w.pick(len(w.devs))]
+		switch {
+		case alone:
+			w.catchUp(d)
+			w.act(d)
+			w.act(d)
+			w.sync(d, alone)
+			w.catchUp(d)
+		case w.pick(3) < 2:
+			w.act(d)
+		default:
+			w.sync(d, alone)
+		}
+	}
+	w.settle()
+	if anew {
+		w.devs = append(w.devs, w.c.device("Late", contract.DeviceLaptop))
+		w.settle()
+	}
+	refs := map[string]bool{}
+	for _, d := range w.devs {
+		if out, err := d.fsck(d.root); anew && err != nil {
+			t.Errorf("%s: the repository is not whole: %v\n%s", d.name, err, out)
+		}
+		out := d.git("for-each-ref", "--format=%(refname) %(objectname)")
+		head, _ := d.read(".git/HEAD")
+		refs[out+"\nHEAD "+head] = true
+		has, tagged := w.has(d), w.has(d, "--tags")
+		for id, how := range w.made {
+			if w.dropped[id] == "" && !has[id] && !(how == "without a branch" && tagged[id]) {
+				t.Errorf("%s lost %s, made %s", d.name, id, how)
+			}
+		}
+		if alone && (strings.Contains(out, "-from-") || strings.Contains(out, "refs/lunafold/") || len(d.warnings(contract.WarnConflictBranch)) > 0) {
+			t.Errorf("%s keeps something after ordinary moves:\n%s", d.name, out)
+		}
+	}
+	if len(refs) != 1 {
+		t.Errorf("the devices differ: %v", refs)
 	}
 }

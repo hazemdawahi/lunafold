@@ -99,20 +99,12 @@ func gitMeta(p string) bool {
 	return ok && inner != "" && inner != "objects" && !strings.HasPrefix(inner, "objects/")
 }
 
-// gitObject reports a content-addressed file in .git/objects (a loose object or a pack-<hash>.*
-// file): two versions of one hold the same objects, so they never conflict (state.md §12.3).
+// gitObject reports a content-addressed file in .git/objects (a loose object, or a file of a pack, whose
+// name ends with a hash of what is in it): two versions of one hold the same objects, so they never
+// conflict (state.md §12.3).
 func gitObject(p string) bool {
-	_, inner, ok := gitDirOf(p)
-	rest, isObj := strings.CutPrefix(inner, "objects/")
-	dir, name, isFile := strings.Cut(rest, "/")
-	if !ok || !isObj || !isFile || strings.Contains(name, "/") {
-		return false
-	}
-	if dir == "pack" {
-		hash, _, ok := strings.Cut(strings.TrimPrefix(name, "pack-"), ".")
-		return strings.HasPrefix(name, "pack-") && ok && isObjectID(hash)
-	}
-	return len(dir) == 2 && isObjectID(dir+name)
+	repo, _ := objectFile(p)
+	return baseOf(repo) == ".git"
 }
 
 // createChange makes the put or mkdir that uploads a local item.
@@ -351,7 +343,10 @@ func (e *engine) diff(out *scanOut) []change {
 		if e.away(p, rec.Local) || e.goneBig(p, rec) {
 			continue
 		}
-		if pruned[p] {
+		if back, ok := pruned[p]; ok && !back {
+			e.retryLater(p)
+			continue
+		} else if ok || e.olderPacked(p) {
 			e.fetchAgain(p)
 			continue
 		}
@@ -360,10 +355,10 @@ func (e *engine) diff(out *scanOut) []change {
 			continue
 		}
 		phase := phaseMain
-		switch {
+		switch repo, _ := objectsOf(p); {
 		case inSwapped:
 			phase = phasePre
-		case inGit(p) && !gitMeta(p):
+		case repo != "":
 			phase = phaseGone
 		}
 		deletes = append(deletes, deleteChange(p, rec, phase))

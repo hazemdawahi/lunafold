@@ -484,6 +484,9 @@ type FlushResponse struct {
 	// BigDatabases are those of Databases that are big files and of which the router has an older version, at most pendingPathsMax: a
 	// start names them (JobStartRequest.Databases).
 	BigDatabases []string `json:"bigDatabases,omitempty"`
+	// SecretSettings are the Claude settings files of the project that hold a secret and so never leave this computer (state.md §10.3), at
+	// most pendingPathsMax. They are not in Pending, since nothing waits for them.
+	SecretSettings []string `json:"secretSettings,omitempty"`
 	// Data: this computer has big files, and Pending names those too. False: what git ignores does not leave it.
 	Data bool `json:"data,omitempty"`
 	// Conflicts are versions of this computer that lost their name to another device's and lie beside it, and those that kept it
@@ -502,7 +505,8 @@ type FlushPending struct {
 // FlushFile is a file that stays behind.
 type FlushFile struct {
 	Path string `json:"path"` // space path; one that ends in "/" is a folder of which nobody can say what is in it
-	// Size is only set for an ordinary file of dataMinBytes or more that is on its way: it can take many minutes.
+	// Size is only set for an ordinary file that goes by itself, later: one of dataMinBytes or more is on its way, which can take many
+	// minutes, and a smaller one is in a new folder that waits for a moment without a write (UnsentFile.Waits).
 	Size *int64 `json:"size,omitempty"`
 	// Data: a big file (FreshFile). The next two are only set for one.
 	Data bool `json:"data,omitempty"`

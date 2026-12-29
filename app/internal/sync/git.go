@@ -30,6 +30,9 @@ const (
 )
 
 func gitApplyPhase(it applyItem) int {
+	if repo, _ := objectsOf(it.path); it.op == contract.OpDelete && repo != "" {
+		return applyGone
+	}
 	if it.op == contract.OpDelete && isGitHead(it.path) {
 		return applyRefs // before the branches: git makes no commit without a HEAD, and one without a branch would have no history
 	}
@@ -41,9 +44,6 @@ func gitApplyPhase(it applyItem) int {
 	case phaseIndex:
 		return applyIndex
 	}
-	if it.op == contract.OpDelete && inGit(it.path) {
-		return applyGone
-	}
 	return applyMain
 }
 
@@ -52,6 +52,54 @@ func isGitHead(p string) bool { _, inner, _ := gitDirOf(p); return inner == "HEA
 
 // gitCore reports a repository's HEAD or config. Git deletes neither: a device that does deleted the repository.
 func gitCore(p string) bool { _, inner, _ := gitDirOf(p); return inner == "HEAD" || inner == "config" }
+
+// gitParts are the folders around p in which git keeps something that goes or stays as a whole, from the outside in: the .git, the
+// repository of a submodule inside it (modules/<name>, which can have slashes in its name), and what git keeps about a linked worktree of
+// one of them (worktrees/<name>). Each has a HEAD.
+func (e *engine) gitParts(p string) []string {
+	at, inner, _ := gitDirOf(p)
+	parts := []string{at}
+	for {
+		kind, rest, _ := strings.Cut(inner, "/")
+		if rest == "" || kind != "modules" && kind != "worktrees" {
+			return parts
+		}
+		part, more := at+"/"+kind, true
+		for name := ""; ; {
+			if name, rest, more = strings.Cut(rest, "/"); name == "" {
+				return parts
+			}
+			if part += "/" + name; kind == "worktrees" || e.hadHead(part) {
+				break
+			} else if !more {
+				return parts
+			}
+		}
+		if parts = append(parts, part); kind == "worktrees" {
+			return parts
+		}
+		at, inner = part, rest
+	}
+}
+
+// hadHead reports whether the folder dir in a .git is a repository: here, at the router, or until the changes that are being applied.
+func (e *engine) hadHead(dir string) bool {
+	head := joinPath(dir, "HEAD")
+	if e.recs[head] != nil || e.gitGoes[head] {
+		return true
+	}
+	st, err := e.lstatPath(head)
+	return err == nil && st.Kind == kindFile
+}
+
+// repoIn is the repository that p is in: a .git, or that of a submodule inside one.
+func (e *engine) repoIn(p string) string {
+	parts := e.gitParts(p)
+	if last := parts[len(parts)-1]; len(parts) > 1 && baseOf(parentOf(last)) == "worktrees" {
+		return parts[len(parts)-2]
+	}
+	return parts[len(parts)-1]
+}
 
 // indexLocked reports whether the .git directory g has an index.lock (a git command is running).
 func (e *engine) indexLocked(g string) bool {
@@ -300,16 +348,10 @@ func isObjectID(s string) bool {
 	return err == nil
 }
 
-// namedObjects returns the object ids a ref, packed-refs or index file names (state.md §12.2:
-// receivers defer such a change until the objects exist locally).
+// namedObjects returns the object ids a ref or index file names (state.md §12.2: receivers defer such
+// a change until the objects exist locally). Those of a packed-refs are packedNames.
 func namedObjects(inner string, data []byte) []string {
 	switch {
-	case inner == "packed-refs":
-		var ids []string
-		for _, id := range parsePackedRefs(data) {
-			ids = append(ids, id)
-		}
-		return ids
 	case strings.HasPrefix(inner, "refs/"):
 		id := strings.TrimSpace(string(data))
 		if isObjectID(id) {
@@ -517,18 +559,30 @@ func packsHave(packs [][]byte, ids []string) bool {
 // kept too, and the loose objects that this one wrote (D-996). The same holds where a worktree is on
 // another device only (treesElsewhere). A pack that this server made goes there too, but not when the
 // commit on which such a worktree stands is in no pack here: git made the next one without it.
+//
+// A path is true when it is fetched again now, and false when it waits for a second look a moment later, since somebody may be at work
+// there (stillGoing). All else that git deleted here is noted too: whether the router loses it is found out right before that (lastLook).
 func (e *engine) pruned(out *scanOut) map[string]bool {
-	kept := map[string]bool{}
+	kept, missed := map[string]bool{}, map[string]map[string]bool{}
 	if !e.s.id.known() {
 		return kept // nothing is sent yet, and who this device is not known
 	}
 	packs, nameless, far, short := map[string][][]byte{}, map[string]bool{}, map[string]bool{}, map[string]bool{}
+	note := func(g, p string, goes bool) {
+		if missed[g] == nil {
+			missed[g] = map[string]bool{}
+		}
+		missed[g][p] = goes
+	}
 	for p, r := range e.recs {
 		if !r.observed() || out.items[p] != nil || !out.covers(p) {
 			continue
 		}
 		g, name := e.objectOf(p)
 		if g == "" {
+			if repo, _ := objectFile(p); repo != "" { // of a submodule
+				note(repo, p, true)
+			}
 			continue
 		}
 		id, err := hex.DecodeString(strings.ReplaceAll(name, "/", ""))
@@ -542,6 +596,7 @@ func (e *engine) pruned(out *scanOut) map[string]bool {
 			own = r.maker() == e.deviceID() && !(pack && short[g])
 		}
 		if pack && own || (pack || own) && !nameless[g] {
+			note(g, p, true)
 			continue
 		}
 		if _, ok := packs[g]; !ok {
@@ -553,8 +608,17 @@ func (e *engine) pruned(out *scanOut) map[string]bool {
 		if st, err := e.lstatPath(joinPath(g, "HEAD")); err != nil || st.Kind != kindFile {
 			continue // the whole repository is gone
 		}
-		for a := p; a != g && !kept[a]; a = parentOf(a) {
-			kept[a] = true
+		note(g, p, false)
+	}
+	if !out.peek {
+		e.noteMissing(out, missed)
+	}
+	for g, files := range missed {
+		still := e.stillGoing(g)
+		for p, goes := range files {
+			for a := p; !goes && a != g; a = parentOf(a) {
+				kept[a] = !still
+			}
 		}
 	}
 	return kept
@@ -614,11 +678,14 @@ func (e *engine) packIndexes(g string) [][]byte {
 	return out
 }
 
-// packHas looks id up in a version-2 pack index (fan-out table, then sorted ids).
-func packHas(idx, id []byte) bool {
+// packHas looks id up in a version-2 pack index.
+func packHas(idx, id []byte) bool { return packFind(idx, id) >= 0 }
+
+// packFind is the place of id in the list of a version-2 pack index (fan-out table, then sorted ids), -1 when it is not there.
+func packFind(idx, id []byte) int {
 	const header = 8
 	if len(idx) < header+256*4 || !bytes.Equal(idx[:4], []byte{0xff, 't', 'O', 'c'}) || binary.BigEndian.Uint32(idx[4:8]) != 2 {
-		return false
+		return -1
 	}
 	n := len(id)
 	fan := func(i int) int {
@@ -629,9 +696,12 @@ func packHas(idx, id []byte) bool {
 	}
 	lo, hi := fan(int(id[0])-1), fan(int(id[0]))
 	base := header + 256*4
-	if base+fan(255)*n > len(idx) {
-		return false
+	if lo > hi || base+hi*n > len(idx) || base+fan(255)*n > len(idx) {
+		return -1
 	}
-	i := sort.Search(hi-lo, func(k int) bool { return bytes.Compare(idx[base+(lo+k)*n:base+(lo+k+1)*n], id) >= 0 })
-	return lo+i < hi && bytes.Equal(idx[base+(lo+i)*n:base+(lo+i+1)*n], id)
+	i := lo + sort.Search(hi-lo, func(k int) bool { return bytes.Compare(idx[base+(lo+k)*n:base+(lo+k+1)*n], id) >= 0 })
+	if i < hi && bytes.Equal(idx[base+i*n:base+(i+1)*n], id) {
+		return i
+	}
+	return -1
 }

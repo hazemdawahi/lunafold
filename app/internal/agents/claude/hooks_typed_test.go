@@ -1183,10 +1183,11 @@ func TestTypedExitAndOpenAgain(t *testing.T) {
 			time.Sleep(50 * time.Millisecond) // claude takes a moment to end
 			a.term.exit()
 			time.Sleep(250 * time.Millisecond)
-			has = a.text() == a.hub.text()
+			before := a.text() == a.hub.text()
 			out := a.open(t)
-			if has != (out == "") {
-				t.Fatalf("round %d: it has the words: %v, and shows %q", i, has, out)
+			has = out == ""
+			if after := a.text() == a.hub.text(); before && !has || has && !after { // they can come while it opens
+				t.Fatalf("round %d: it has the words before %v and after %v, and shows %q", i, before, after, out)
 			}
 		}
 		if tries > 2 {

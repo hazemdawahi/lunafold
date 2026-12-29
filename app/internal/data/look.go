@@ -670,6 +670,13 @@ func (v *view) entry(e lfsync.DataEntry) error {
 		if e.CtimeNs != 0 { // a folder that cannot be read
 			v.stays(e, e.Path+"/", contract.DataLeftUnreadable)
 		}
+		if !e.Waits.IsZero() { // also when nothing is written there any more, so that no event asks for the next look
+			v.look.Waiting++
+			v.again(e.Path)
+			if e.Waits.After(v.look.Next) {
+				v.look.Next = e.Waits
+			}
+		}
 		return nil
 	case e.Rule != "":
 		if !strings.HasSuffix(e.Path, "Icon\r") { // the picture that a Mac gave a folder is no data

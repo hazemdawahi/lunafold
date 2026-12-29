@@ -96,7 +96,10 @@ func (w *dataWalk) toward(d dataDir, to *way) error {
 		} else if k.name == ".git" || k.to.all {
 			err = w.sub(d, c, k.name)
 		} else if c, ok := w.into(d, c, k.name); ok {
-			err = w.toward(c, k.to)
+			var waits bool
+			if waits, err = w.copying(d, c, k.name); !waits {
+				err = w.toward(c, k.to)
+			}
 		}
 		if err != nil {
 			return err

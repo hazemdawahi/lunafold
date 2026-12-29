@@ -36,6 +36,13 @@ func (c *Clock) Due(at time.Time) bool {
 	return slices.ContainsFunc(c.timers, func(t *fakeTimer) bool { return t.active && t.at.Equal(at) })
 }
 
+// Waits reports whether a timer or a ticker runs: while none does, nobody waits for this clock.
+func (c *Clock) Waits() bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return slices.ContainsFunc(c.timers, func(t *fakeTimer) bool { return t.active })
+}
+
 // Advance moves time forward by d, firing due timers and tickers.
 func (c *Clock) Advance(d time.Duration) {
 	c.mu.Lock()

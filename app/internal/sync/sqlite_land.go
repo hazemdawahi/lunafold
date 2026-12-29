@@ -880,7 +880,7 @@ func (e *engine) dropNotes(name string, w localStat) {
 // leaves out, or a file in the folder of a database server. It is recorded and not written.
 func (e *engine) neverLands(p string) bool {
 	db, part := dbOf(p)
-	return part > dbWal && e.isDB(db) || part == dbWal && e.dbLeftOut(db) || e.inServer(p)
+	return part > dbWal && e.isDB(db) || part == dbWal && e.dbLeftOut(db) || e.comesToServer(p)
 }
 
 // dbLeftOut reports whether a rule leaves out the database at db, one that is here or that the router has: many .gitignore files name

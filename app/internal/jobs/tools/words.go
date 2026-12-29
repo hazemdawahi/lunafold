@@ -697,7 +697,7 @@ func files(list []contract.FlushFile, count int64) string {
 	var names []string
 	for _, f := range list[:min(len(list), contract.FlushPendingMax)] {
 		name := nameOf(f.Path)
-		if f.Size != nil {
+		if f.Size != nil && *f.Size >= contract.DataMinBytes {
 			name += " (" + size(*f.Size) + ")"
 		}
 		names = append(names, name)

@@ -260,7 +260,7 @@ func (b *backend) open(ns string) (*os.Root, error) {
 }
 
 // behind sends what is here and lists the ordinary files of a project that the router does not have as they are on this disk: those
-// that only wait for a long way are the last ones. What was saved meanwhile, and what another flush cut short, gets a second look.
+// that only wait for a long way, or for a moment without a write, are the last ones. Settings files with a secret are in out alone. What was saved meanwhile, and what another flush cut short, gets a second look.
 // dbs are the databases that a program here has open, and the folders of database servers: they go when that program ends, if at all.
 // open: one of them changed here, and is no folder of a server.
 func (b *backend) behind(ctx context.Context, ns string, space *os.Root, in func(string) bool, out *contract.FlushResponse) (files, dbs []contract.FlushFile, open bool, err error) {
@@ -272,7 +272,7 @@ func (b *backend) behind(ctx context.Context, ns string, space *os.Root, in func
 		}
 		unsent, inUse, whole := contract.StaysHere(b.d.Node.Syncer, ns)
 		var large []contract.FlushFile
-		files, dbs, open = nil, nil, false
+		files, dbs, open, out.SecretSettings = nil, nil, false, nil
 		for p, f := range inUse {
 			if in(p) {
 				dbs = append(dbs, contract.FlushFile{Path: p, Router: f.Router, Unfinished: f.Unfinished})
@@ -288,11 +288,15 @@ func (b *backend) behind(ctx context.Context, ns string, space *os.Root, in func
 				dbs = append(dbs, contract.FlushFile{Path: p})
 				continue
 			}
+			if f.Secret {
+				out.SecretSettings = append(out.SecretSettings, p)
+				continue
+			}
 			st, err := space.Lstat(filepath.FromSlash(strings.TrimSuffix(p, "/")))
 			if err == nil {
 				changed[p] = st.ModTime().UnixMilli()
 			}
-			if err == nil && !f.Held && st.Mode().IsRegular() && st.Size() >= contract.DataMinBytes {
+			if err == nil && !f.Held && (f.Waits || st.Mode().IsRegular() && st.Size() >= contract.DataMinBytes) {
 				n := st.Size()
 				large = append(large, contract.FlushFile{Path: p, Size: &n})
 				continue
@@ -306,6 +310,8 @@ func (b *backend) behind(ctx context.Context, ns string, space *os.Root, in func
 			}
 			slices.SortFunc(files, newest)
 			slices.SortFunc(large, newest)
+			slices.Sort(out.SecretSettings)
+			out.SecretSettings = out.SecretSettings[:min(len(out.SecretSettings), contract.PendingPathsMax)]
 			return append(files, large...), dbs, open, nil
 		}
 		if last {

@@ -4,6 +4,7 @@ package datasync
 
 import (
 	"context"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -12,6 +13,7 @@ import (
 	"time"
 
 	"github.com/hazemdawahi/lunafold/app/internal/contract"
+	"github.com/hazemdawahi/lunafold/app/internal/keephere"
 )
 
 func (d *desk) saidOf(folder string) (out []string) {
@@ -246,4 +248,77 @@ func TestTheLoopAndAKeptFolder(t *testing.T) {
 			t.Errorf("it says %q", got)
 		}
 	})
+}
+
+// A private project is copied inside the workspace with its old times (cp -Rp). Its big file has come, the mark of the copy has not:
+// keep-here.md §3 "Copied" lets such a folder wait. The marks are read by the real store, the hub and the server are played.
+func TestBigFilesOfACopyOfAKeptFolder(t *testing.T) {
+	for name, tell := range map[string]func(h *house){
+		"the watcher tells of it": func(h *house) {
+			h.mac.dev.Changed(spaceID, []string{"ml copy", "ml copy/notes.txt", "ml copy/data", "ml copy/data/train.bin"})
+		},
+		// What each flush of `lunafold run` in the copy asks (daemon/backend.go behind -> fresh.Said).
+		"a command starts there": func(h *house) {
+			go func() {
+				for range 20 {
+					h.mac.dev.Said(h.t.Context(), spaceID, "ml copy")
+					time.Sleep(20 * time.Millisecond)
+				}
+			}()
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			h := newHouse(t)
+			store, err := keephere.Open(filepath.Join(filepath.Dir(h.mac.state), "kept"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			const mark = "kep_01k8zq3v5r7t9w1x3y5z7a9bcd\n"
+			text := noise(1, 2*mib)
+			h.mac.write("ml/"+keephere.MarkID, mark)
+			if _, err := store.Keep(h.mac.root, keephere.Folder{SpaceID: spaceID, Path: "ml", State: contract.KeepKept}); err != nil {
+				t.Fatal(err)
+			}
+			h.mac.write("ml/notes.txt", "mine")
+			h.mac.write("ml/data/train.bin", text)
+			h.mac.write("app/data/a.bin", noise(2, 2*mib))
+			for _, d := range []*desk{h.gpu, h.mac} {
+				d.write(".gitignore", "data/\n")
+				host := d.host()
+				if d == h.mac {
+					spaces := host.Spaces
+					host.Spaces = func() []contract.LocalSpace {
+						l := spaces()
+						l[0].Kept = store
+						return l
+					}
+				}
+				d.dev.Start(host)
+				d.online(true)
+			}
+			h.until("the server has the open project", func() bool { return h.gpu.read("app/data/a.bin") != "" })
+			if got := h.mac.saidOf("ml"); len(got) != 0 {
+				t.Fatalf("said of the private project itself: %q", got)
+			}
+
+			h.mac.write("ml copy/notes.txt", "mine")
+			h.mac.write("ml copy/data/train.bin", text)
+			tell(h)
+			for range 5 * 60 * 4 { // five minutes of this clock, and a few seconds of the one that the disk writes down
+				h.clock.Advance(250 * time.Millisecond)
+				time.Sleep(2 * time.Millisecond)
+			}
+			h.mac.write("ml copy/"+keephere.MarkID, mark) // the last file of the copy
+			for range 5 * 60 * 4 {
+				h.clock.Advance(250 * time.Millisecond)
+				time.Sleep(time.Millisecond)
+			}
+			if got := h.mac.saidOf("ml copy"); len(got) != 0 {
+				t.Errorf("the hub was told of a copy of a private project: %q", got)
+			}
+			if h.gpu.read("ml copy/data/train.bin") != "" {
+				t.Error("the server has the private file")
+			}
+		})
+	}
 }

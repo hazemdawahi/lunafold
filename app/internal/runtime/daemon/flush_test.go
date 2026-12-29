@@ -540,6 +540,33 @@ func TestFlushOfAProjectWithLargeFiles(t *testing.T) {
 	}
 }
 
+// A settings file with a secret never goes, so no start waits for it: it is named beside the others. A new folder that can be a copy of a
+// private one goes in a moment: its files are on their way, whatever their size and kind.
+func TestFlushOfAProjectWithSecretsAndACopy(t *testing.T) {
+	s, _, file, flush := flushing(t)
+	for _, p := range []string{"model/.claude/settings.local.json", "model/.claude/settings.json", "model2/.claude/settings.json", "model/a.txt", "model/b.txt"} {
+		file(p, 3)
+	}
+	secret := func(p string) contract.UnsentFile { return contract.UnsentFile{Path: p, Held: true, Secret: true} }
+	s.files = []contract.UnsentFile{secret("model/.claude/settings.local.json"), secret("model2/.claude/settings.json"), secret("model/.claude/settings.json")}
+	res, err := flush("model")
+	if want := []string{"model/.claude/settings.json", "model/.claude/settings.local.json"}; err != nil || res.Pending != nil || !slices.Equal(res.SecretSettings, want) {
+		t.Errorf("only settings that stay: %+v %v", res, err)
+	}
+
+	s.files = append(s.files, contract.UnsentFile{Path: "model/a.txt", Moving: true, Waits: true}, contract.UnsentFile{Path: "model/b.txt"})
+	if res, err = flush("model"); err != nil || res.Pending == nil || res.Pending.Count != 2 || len(res.SecretSettings) != 2 {
+		t.Fatalf("%+v %v", res, err)
+	}
+	if f := res.Pending.Files; f[0].Path != "model/b.txt" || f[0].Size != nil || f[1].Path != "model/a.txt" || f[1].Size == nil || *f[1].Size != 3 {
+		t.Errorf("one that waits is on its way: %+v", f)
+	}
+	s.files = nil
+	if res, err = flush("model"); err != nil || res.Pending != nil || res.SecretSettings != nil {
+		t.Errorf("nothing stays: %+v %v", res, err)
+	}
+}
+
 // The version from here lost its name to another machine's: a start that goes on would run the other one. It is said once, to
 // everybody who asked before that, and the next start goes on.
 func TestFlushOfAProjectNamesConflictsOnce(t *testing.T) {

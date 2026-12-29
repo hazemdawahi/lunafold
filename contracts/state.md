@@ -1185,7 +1185,9 @@ written.
   `global/pg_control`), MySQL and MariaDB (`ibdata1`), MongoDB (`WiredTiger` and `WiredTiger.wt`) or Redis (a folder
   `appendonlydir` with a `*.manifest` in it) counts like an ignored path (§10.1), with all that is in it: each a file, and
   none that git tracks. `Syncer.Unsent` names the folder. Never the linked folder itself, nor a folder with a `.git` in it.
-  This holds for what this sync carries. A data folder that git ignores belongs to big files (data-moves.md §11).
+  This holds for what this sync carries. A data folder that git ignores belongs to big files (data-moves.md §11). What came
+  from another computer is asked too, before it is written into such a folder or deleted there: after a start it comes
+  before the first look at the disk (D-1183).
 
 ## 9. Mass-delete guard
 
@@ -1508,7 +1510,7 @@ a count), or a secret-looking text anywhere, such as a key in an approved comman
 It reports warning `settings_contains_secret {path, keyPath}`. A file that does not parse waits too, since what it
 holds cannot be told: a program is saving it (empty at first, then cut off) or it has a typo. Once it stands still for
 `fileSyncDebounceMs` it is named in a warning `invalid_name {path, rule: "invalid_json"}`. Only the bytes that were
-checked go up. A file that waits here is no pending upload.
+checked go up. A file that waits here is no pending upload, and no command waits for one that holds a secret (D-1178).
 
 `.mcp.json`, the other agents' settings files that their profiles name (`opencode.json`, `opencode.jsonc`,
 `.gemini/settings.json`, `.codex/config.toml`) and the git configuration (`config` and `config.worktree` in a `.git`
@@ -1706,11 +1708,15 @@ that met the lock does not wait for `expiresAt`. None goes out when a folder clo
    delete of a ref, unless something new is in its folder. So a device sees in one step that a branch moved and in
    which worktree (D-1071). Of a deleted repository, writers delete `HEAD` and `config` after the rest that lies beside
    them: a branch that the router has without them is work that the delete had not seen (3., D-1133). Receivers defer a
-   ref or `index` change until the objects it names exist locally (CR-13). A device replaces or removes a ref, `HEAD`
-   or `packed-refs` only while it holds git's own lock on that file (`<file>.lock`, taken for the instant of the check
-   and the write), so that no commit of git's lands between the two (D-400). When git has the lock, the change waits
-   like one whose write failed (§8.1). After the fifth try it is reported with rule `git_locked`, whose text names the
-   lock file, and AppliedSeq moves past it: a git that was killed leaves its lock behind.
+   ref or `index` change until the objects it names exist locally (CR-13), for at most `gitLockMaxWaitMs`. Where the
+   router has objects of the repository that are not here, such as right after `rm -rf .git`, a ref, a `HEAD`, a log or
+   an `index` waits as long for all it leads to, also for the commits before the one it names (D-1175). The line of
+   `packed-refs` for a ref that has a file of its own here counts for nothing: git does not read it. A device replaces
+   or removes a ref, `HEAD` or `packed-refs` only while it holds git's own lock on that file (`<file>.lock`, taken for
+   the instant of the check and the write), so that no commit of git's lands between the two (D-400). When git has the
+   lock, the change waits like one whose write failed (§8.1). After the fifth try it is reported with rule
+   `git_locked`, whose text names the lock file, and AppliedSeq moves past it: a git that was killed leaves its lock
+   behind.
    A lock that the device takes says so from its first moment (D-709): it holds `lunafold <pid> <start of that
    process>`, is written under a temp name and gets git's name with `linkat`, so an empty one is never the device's. On
    a disk without hard links it is made in its place and written at once. A device removes a lock with these words when
@@ -1726,6 +1732,30 @@ that met the lock does not wait for `expiresAt`. None goes out when a folder clo
    pack of this server that such a worktree still needs. On a PC, git does not know a branch or a tag whose name Windows
    refuses (§8.1). While the repository has one, the same holds there for a loose object that the PC itself wrote and for a
    pack of another device (D-996).
+   **An object goes only where nothing leads to it** (D-1175). git deletes what nothing names on its own computer, and
+   who begins a repository anew (`rm -rf .git`, `git init`) deletes all that the one before had. Neither knows of a
+   commit that another computer made meanwhile, and that commit needs the ones before it. So a device looks for itself,
+   as `git gc` does: from the refs, every `HEAD`, a merge or a rebase that is open, the logs and the indexes, those of
+   linked worktrees too, through the commits and their trees. The repository of a submodule (`.git/modules/<name>`) is
+   one of its own in this. A device looks only when something would go that no pack that stays has, or when git here
+   deleted a pack, of which nobody knows any more what it had.
+   - **Of what another device deleted**, a loose object or a pack stays when something here leads to it, and this device
+     sends it again. All of them stay when that cannot be read. While another change of a ref, a log or an index in that
+     repository waits or is not settled (3.), only what a ref leads to is sure to stay, at once, and the rest waits. A
+     file beside a pack, such as the `.keep` of a `git fetch`, goes alone. For a pack that the disk does not let go,
+     the device does not look again before something else names commits there.
+   - **What git deleted here** is looked at once, right before the router would lose it: these deletes are the last
+     commits of a round, and before each of them the device reads what is new at the router. They go out when nothing
+     leads there, neither here nor in a ref, a log or an index of another device that still waits here. All of them come
+     back when something does. They wait while it cannot be known: an `index.lock` is there, a change of this device's
+     own refs in that repository did not go out, or an object that leads on is not here yet.
+   - Nothing comes back, this and the loose objects of other devices above, before a second look `gitLockRetryMs` later
+     finds no more of them gone: `rm -rf .git` takes away the objects one by one, with the branches still there.
+   - The file `shallow` says where a history ends, after `git clone --depth`. When one of another device arrives, this
+     device takes out each commit behind which it has all of the history, and sends the result: else the history would
+     end there on every device. A line of its own stays when a commit behind it was never here.
+   - A file of git's that git wrote again with the same bytes, as `git gc` does with a log, counts as unchanged for a
+     delete. Not looked at are a repository in git's reftable format and what is staged in one with SHA-256.
 3. **Conflicts inside `.git` make no conflict copies: one side wins as a whole, and no branch is lost** (D-400). The
    router names one **git authority** per repository (CR-13, replacing IM-3's device-side rule): the device whose
    lease of a session with a cwd inside that worktree was granted last; with no such lease ever granted, the primary
@@ -1756,8 +1786,11 @@ that met the lock does not wait for `expiresAt`. None goes out when a folder clo
      devices.
    - A ref whose new commit stands in `packed-refs` alone, because git packed it before a scan saw it, gets its file
      back before the device commits, and before another device's version of that ref or of `packed-refs` is written.
-     `refs/remotes/**` does not. From the first `packed-refs` of a repository that the router already has, only
-     branches and refs that had a file get one: the tags of a clone travel in `packed-refs`.
+     `refs/remotes/**` does not. From the first `packed-refs` of a repository only branches, the stash and refs that had
+     a file get one: the tags of a clone travel in `packed-refs`. The same holds for a repository that is new to the
+     router, whose branch may meet one of another device (D-1175).
+   - When the file of a ref is gone, and a `packed-refs` that came from another device names an older commit for it than
+     the router has, that is no move of git's here. The file comes back (D-1175).
    - So two versions of `packed-refs` hold no commit that has no file. The stored one stays, whoever the authority is.
      Before it takes the place of the device's own, each ref gets its file back that git here would then show at
      another commit, or not at all.
@@ -1781,6 +1814,11 @@ that met the lock does not wait for `expiresAt`. None goes out when a folder clo
        another device it would wait for objects that are gone.
      - The device that deleted or moved it can hear of the other one's change before its own delete went out. When a
        branch moved, all of that `.git` comes back there. Any other change goes with the delete.
+     - The same holds for each part of a `.git` that has a `HEAD` of its own, also when the `.git` around it is another
+       one by now (D-1175): the repository of a submodule (`modules/<name>`), and what git keeps about a linked worktree
+       (`worktrees/<name>`). When another repository came to this place, the latter also stays while the worktree is on
+       this disk, with the branch it stands on or the ref of its commit (D-1072): nobody removed that worktree. The
+       router tells the two apart: with another repository the `.git` folder has a new version (§4.1).
    - git never moves a branch that a rebase holds (`rebase-merge/head-name`, `rebase-apply/head-name`), and `git rebase
      --abort` sets it back. So while a rebase that a device started holds a branch, the device does not take another
      device's move of it. The rebase may have ended elsewhere: its files are gone with that device's next commit, so
@@ -1844,7 +1882,9 @@ that met the lock does not wait for `expiresAt`. None goes out when a folder clo
    device has read the feed to there: a commit inside `.git` never gives that folder a new version, a new folder does
    (§4.1). A branch or a ref of these two kinds is written only where `.git/HEAD` is a file and the repository has the
    commit, never for a branch whose version is older than that of the `.git` folder, and never within `gitLockMaxWaitMs`
-   after a new `.git` folder came to the place of another one. When the repository was renamed or moved on another device,
+   after a new `.git` folder came to the place of another one. Only what is there stays (D-1175): the branch on which a
+   worktree on this disk stands, or the ref of its commit, with all commits before it, goes up into the new clone, and
+   the worktree goes on. When the repository was renamed or moved on another device,
    the entries that stayed here go along, to the repository here that has the commits of the worktree and its branch, of
    several to the one that came last, and `git worktree repair` connects them again. An entry whose commits are neither
    in a new clone in that place nor in another repository here goes to `.git/lunafold-conflicts/`, where git does not

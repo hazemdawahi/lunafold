@@ -340,22 +340,73 @@ func handleInfo(h windows.Handle) (windows.ByHandleFileInformation, localStat, e
 	return info, st, nil
 }
 
+var ntQueryByName = windows.NewLazySystemDLL("ntdll.dll").NewProc("NtQueryInformationByName")
+
+// statByName is what Windows says of the entry name in d without opening it (D-1182): while anybody has a file open, however
+// kindly, Windows lets no program put another one in its place, and a training that saves in that very moment fails. It knows plain
+// files and folders of a disk with 64-bit file IDs, as NTFS has them. For all else ok is false, and statAt opens the entry
+// (https://learn.microsoft.com/windows-hardware/drivers/ddi/ntifs/nf-ntifs-ntqueryinformationbyname).
+func statByName(d dirHandle, name string) (st localStat, ok bool) {
+	const statInformation = 68 // FileStatInformation
+	var id struct {            // FILE_ID_INFO of the folder
+		volume uint64
+		file   [16]byte
+	}
+	if shortName(name[strings.LastIndexByte(name, '\\')+1:]) || ntQueryByName.Find() != nil ||
+		windows.GetFileInformationByHandleEx(d, windows.FileIdInfo, (*byte)(unsafe.Pointer(&id)), uint32(unsafe.Sizeof(id))) != nil ||
+		[8]byte(id.file[8:]) != [8]byte{} {
+		return localStat{}, false
+	}
+	objectName, err := windows.NewNTUnicodeString(name)
+	if err != nil {
+		return localStat{}, false
+	}
+	attrs := windows.OBJECT_ATTRIBUTES{RootDirectory: d, ObjectName: objectName, Attributes: windows.OBJ_CASE_INSENSITIVE | windows.OBJ_DONT_REPARSE}
+	attrs.Length = uint32(unsafe.Sizeof(attrs))
+	var info struct { // FILE_STAT_INFORMATION
+		file                                uint64
+		created, accessed, written, changed int64
+		allocated, size                     int64
+		attributes, tag, links, access      uint32
+	}
+	status, _, _ := ntQueryByName.Call(uintptr(unsafe.Pointer(&attrs)), uintptr(unsafe.Pointer(&windows.IO_STATUS_BLOCK{})),
+		uintptr(unsafe.Pointer(&info)), unsafe.Sizeof(info), statInformation)
+	if status != 0 || info.file == 0 || info.attributes&(attrReparse|attrRecall) != 0 {
+		return localStat{}, false
+	}
+	st = localStat{Kind: windowsKind(info.attributes, 0), MtimeNs: unixNs(info.written), CtimeNs: unixNs(info.changed), Dev: id.volume, Ino: info.file}
+	if st.Kind == kindFile {
+		st.Size = info.size
+	}
+	return st, true
+}
+
+// unixNs is a time of Windows in Unix ns; 0 when Windows does not say it.
+func unixNs(t int64) int64 {
+	if t == 0 {
+		return 0
+	}
+	f := windows.Filetime{LowDateTime: uint32(t), HighDateTime: uint32(t >> 32)}
+	return f.Nanoseconds()
+}
+
 // changeTimeOf is when the open entry h itself last changed, also by a move (Unix ns); 0 when Windows does not say.
 func changeTimeOf(h windows.Handle) int64 {
 	var info struct { // FILE_BASIC_INFO. No windows.Filetime: Windows refuses an address that is no multiple of 8
 		created, accessed, written, changed int64
 		attributes, _                       uint32
 	}
-	if windows.GetFileInformationByHandleEx(h, windows.FileBasicInfo, (*byte)(unsafe.Pointer(&info)), uint32(unsafe.Sizeof(info))) != nil ||
-		info.changed == 0 {
+	if windows.GetFileInformationByHandleEx(h, windows.FileBasicInfo, (*byte)(unsafe.Pointer(&info)), uint32(unsafe.Sizeof(info))) != nil {
 		return 0
 	}
-	t := windows.Filetime{LowDateTime: uint32(info.changed), HighDateTime: uint32(info.changed >> 32)}
-	return t.Nanoseconds()
+	return unixNs(info.changed)
 }
 
 // changedAt is changeTimeOf for the entry name in d; 0 when it is not there.
 func changedAt(d dirHandle, name string) int64 {
+	if st, ok := statByName(d, name); ok {
+		return st.CtimeNs
+	}
 	h, err := ntOpen(d, name, windows.FILE_READ_ATTRIBUTES, windows.FILE_OPEN, windows.FILE_OPEN_REPARSE_POINT, nil)
 	if err != nil {
 		return 0
@@ -391,6 +442,21 @@ func madeAt(dirHandle, string) int64 { return 0 }
 // statAt stats name in d without following it. A name whose delete waits for the last program that
 // has it open counts as gone: nobody can open it any more.
 func statAt(d dirHandle, name string) (localStat, error) {
+	if st, ok := statByName(d, name); ok {
+		return st, nil
+	}
+	st, err := statOpened(d, name)
+	if err == nil && st.Kind == kindNone {
+		// A save that puts a new file in the place of the last one can leave the name without any for a moment.
+		if now, ok := statByName(d, name); ok {
+			return now, nil
+		}
+	}
+	return st, err
+}
+
+// statOpened is statAt for what Windows does not say by the name alone.
+func statOpened(d dirHandle, name string) (localStat, error) {
 	h, err := ntOpen(d, name, windows.FILE_READ_ATTRIBUTES, windows.FILE_OPEN, windows.FILE_OPEN_REPARSE_POINT, nil)
 	if err == windows.STATUS_DELETE_PENDING {
 		return localStat{}, nil

@@ -354,16 +354,22 @@ func (r *Remote) ask(ctx context.Context, q question, changed func()) (a answer,
 		if h, err = r.running(); err != nil {
 			return a, err
 		}
-		// A suspended one would use up the time of the question, and the owner's first Stop would end nothing.
+		// A suspended one would use up the time of the question, and the owner's first Stop would end nothing. The look ends with the
+		// question: Rest counts what is asked, and leaves the helper for another round otherwise.
+		asks, stop := context.WithCancel(context.Background())
+		looked := make(chan struct{})
 		look := time.AfterFunc(r.answer/10, func() {
+			defer close(looked)
 			select {
 			case <-h.ready:
-				r.check(context.Background(), r.answer/10)
+				r.check(asks, r.answer/10)
 			default: // it only begins
 			}
 		})
 		a, err = h.ask(ctx, q, changed)
-		look.Stop()
+		if stop(); !look.Stop() {
+			<-looked
+		}
 		if !errors.Is(err, errEnded) {
 			break
 		}

@@ -420,10 +420,13 @@ func TestTheListAndTheAnswers(t *testing.T) {
 func TestReadWaits(t *testing.T) {
 	each(t, func(t *testing.T, d *device) {
 		d.run()
-		if err := syscall.Mkfifo(filepath.Join(d.space, "go"), 0o600); err != nil {
-			t.Fatal(err)
+		// Two pipes: one that is opened again while its first writer still has it gives the job an end, and the second writer nobody.
+		for _, name := range []string{"go", "on"} {
+			if err := syscall.Mkfifo(filepath.Join(d.space, name), 0o600); err != nil {
+				t.Fatal(err)
+			}
 		}
-		id := d.start("echo one; read x < go; printf '10%%\\r20%%\\r'; read x < go; echo; echo done", d.space)
+		id := d.start("echo one; read x < go; printf '10%%\\r20%%\\r'; read x < on; echo; echo done", d.space)
 		var got contract.JobReadResult
 		eventually(t, "the first line", func() bool {
 			var err error
@@ -448,7 +451,7 @@ func TestReadWaits(t *testing.T) {
 			t.Errorf("%+v", got)
 		}
 		// Whoever has the state 20% reads on: the line comes from its beginning, to be written over.
-		if err := os.WriteFile(filepath.Join(d.space, "go"), []byte("\n"), 0); err != nil {
+		if err := os.WriteFile(filepath.Join(d.space, "on"), []byte("\n"), 0); err != nil {
 			t.Fatal(err)
 		}
 		eventually(t, "the end", func() bool { r, ok := d.last(id); return ok && r.EndedAt != nil })

@@ -127,6 +127,12 @@ type UnsentFile struct {
 	Unfinished bool
 	// Router is which version of that database the router has.
 	Router DatabaseVersion
+	// Secret: it is a Claude settings file that holds a secret, so it never leaves this device (state.md §10.3). Held is set too. No
+	// start waits for one.
+	Secret bool
+	// Waits: its folder is new and can be a copy of one that is kept on this computer, so it goes once nobody has written in it for a
+	// moment (keep-here.md §3).
+	Waits bool
 }
 
 // DatabaseVersion is what the others have of a SQLite database that a program on this device has open. "": none of it.

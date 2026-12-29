@@ -1150,6 +1150,59 @@ func TestHandCutWhileTheOwnerIsAtIt(t *testing.T) {
 	}
 }
 
+// The same, and the server does it right after this computer read the feed, so that it hears of it by the word that a big file ended:
+// then it looks at the file by itself, and does so again after a start.
+func TestHandCutWhenTheWordWasFirst(t *testing.T) {
+	for want, act := range map[string]func(lap *hand){
+		"(none)": func(lap *hand) { lap.remove("p/m.pt") },
+		"one":    func(*hand) {},
+		"two":    func(lap *hand) { lap.write("p/m.pt", weights("two")) },
+		"three":  func(lap *hand) { lap.write("p/m.pt", "three") },
+	} {
+		t.Run(want, func(t *testing.T) {
+			t.Parallel()
+			for n := 1; ; n++ {
+				w, lap, gpu := pair(t)
+				w.repo(lap)
+				lap.write("p/m.pt", weights("one"))
+				w.settle()
+				w.isData("p/m.pt")
+				gpu.write("p/new.md", "something for the feed")
+				gpu.scan()
+				w.roomBig(int64(len(weights("one"))) * 10)
+				act(lap)
+				then := func() {
+					gpu.scan()
+					lap.hears()
+					w.mu.Lock()
+					w.cutAt = w.points + n
+					w.mu.Unlock()
+				}
+				lap.st.after.Store(&then)
+				lap.scan()
+				w.settle()
+				for _, d := range w.devs {
+					d.has("p/m.pt", want)
+					d.noCopies()
+				}
+				w.same()
+				if t.Failed() {
+					t.Fatalf("killed at step %d, %s", n, w.died)
+				}
+				for _, d := range w.devs {
+					d.stop()
+				}
+				if w.died == "" {
+					if n < 3 {
+						t.Errorf("only %d steps", n-1)
+					}
+					return
+				}
+			}
+		})
+	}
+}
+
 // A file changes while it changes hands, on one device or on both: the newest one is in place, and what the other wrote
 // beside it.
 func TestHandChangedInThatMoment(t *testing.T) {

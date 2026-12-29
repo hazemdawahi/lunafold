@@ -198,7 +198,7 @@ its own. Two calls may run at once. The answer, an `AddedServer`, has no provide
 The server with a real systemd, a real Docker and today's install.sh is in the image tests (`TestOwnServerPower` in
 `machine/test/imagetest/power_test.go`, part of `sh machine/test/run.sh --own-server`, Docker Desktop only).
 
-`TestGPUServer` (`gpu_test.go` beside it, `sh machine/test/run.sh --gpu`, Docker Desktop only) is that server with an
+`TestGPUServer` (`servergpu_test.go` beside it, `sh machine/test/run.sh --gpu`, Docker Desktop only) is that server with an
 NVIDIA card that only needs the toolkit. Real are systemd, Docker, setup's code, `gpu.sh` and NVIDIA's signed packages,
 which come from a source inside the test network. Played are the PCI card, `nvidia-smi`, the CDI file and
 `libcuda.so.1` (`machine/test/serverbox/card.sh` and `deploy/test/testdata/gpu`). It never installs a driver, and no

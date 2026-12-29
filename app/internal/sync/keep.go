@@ -1,8 +1,11 @@
 package sync
 
 import (
+	"bytes"
 	"context"
+	"io"
 	"maps"
+	"math"
 	"os"
 	"path/filepath"
 	"slices"
@@ -366,7 +369,8 @@ func (o *scanOut) leaveOut(d string) {
 }
 
 // halfCopies lets a new folder wait that may be a copy of a kept one, still without its mark: a program can write the mark last.
-// It waits only for as long as it is still written.
+// It waits only for as long as it is still written, also a file that no rule lets go or that is a big one: a program can be busy with
+// such a one for longer than a minute (lastCopied).
 func (e *engine) halfCopies(out *scanOut, folders []string) {
 	if len(folders) == 0 {
 		return
@@ -378,6 +382,9 @@ func (e *engine) halfCopies(out *scanOut, folders []string) {
 		}
 	}
 	if len(in) == 0 {
+		if out.full {
+			clear(e.halves)
+		}
 		return
 	}
 	for p, it := range out.items {
@@ -394,8 +401,18 @@ func (e *engine) halfCopies(out *scanOut, folders []string) {
 	for _, k := range folders {
 		names[k] = e.namesIn(k)
 	}
+	if out.full {
+		maps.DeleteFunc(e.halves, func(p string, _ lastWrite) bool { return in[p] == nil })
+	}
+	now := e.clock().Now()
 	for p, list := range in {
-		if underAny(p, out.torn) || !slices.ContainsFunc(folders, func(k string) bool { return k != p && e.mayBeCopy(p, list, k, names[k]) }) {
+		var of []string
+		for _, k := range folders {
+			if k != p && !underAny(p, out.torn) && e.mayBeCopy(p, list, k, names[k]) {
+				of = append(of, k)
+			}
+		}
+		if len(of) == 0 {
 			continue
 		}
 		wait, newest := time.Duration(contract.GitLockRetryMs)*time.Millisecond, out.items[p].st.CtimeNs
@@ -407,11 +424,80 @@ func (e *engine) halfCopies(out *scanOut, folders []string) {
 				newest = max(newest, it.st.CtimeNs)
 			}
 		}
-		if e.clock().Now().Sub(time.Unix(0, newest)) < wait {
-			out.torn = append(out.torn, p)
+		for _, k := range of {
+			newest = e.fs.lastCopied(e.localPath(p), e.localPath(k), newest, math.MaxInt64)
+		}
+		if e.halves[p].newest != newest {
+			e.halves[p] = lastWrite{newest: newest, seen: now}
+		}
+		// The clock can have been put back since: then the write counts from the first look that saw it.
+		if now.Sub(minTime(time.Unix(0, newest), e.halves[p].seen)) < wait {
+			out.torn, out.copies = append(out.torn, p), append(out.copies, p)
 			e.retryLater(p)
 		}
 	}
+}
+
+// lastWrite is the last write in a folder that may be a copy, by the disk, and when a look saw it first.
+type lastWrite struct {
+	newest int64
+	seen   time.Time
+}
+
+// lastCopied is when the disk last changed a file in folder p that folder k has at the same place, no shorter and with the same
+// beginning, or since when none is newer: a program copies k there. One that works in a new project writes other files.
+func (l *localFS) lastCopied(p, k string, since, upTo int64) int64 {
+	kd, err := l.openDir(k, false)
+	if err != nil {
+		return since
+	}
+	names, _ := readDirNames(kd)
+	closeDir(kd)
+	has := make(map[string]bool, len(names))
+	for _, n := range names {
+		has[n] = true
+	}
+	pd, err := l.openDir(p, false)
+	if err != nil {
+		return since
+	}
+	defer closeDir(pd)
+	names, _ = readDirNames(pd)
+	for _, n := range names {
+		if !has[n] {
+			continue
+		}
+		at, of := joinPath(p, n), joinPath(k, n)
+		switch st, err := l.statIn(pd, at); {
+		case err != nil:
+		case st.Kind == kindDir:
+			since = l.lastCopied(at, of, since, upTo)
+		case st.Kind == kindFile && st.CtimeNs > since && st.CtimeNs <= upTo && l.beginsAs(at, of, st.Size):
+			since = st.CtimeNs
+		}
+	}
+	return since
+}
+
+// beginsAs reports whether the file at p, which has size bytes so far, can be a part of the one at k. One that nobody can read now can:
+// whoever writes it holds it.
+func (l *localFS) beginsAs(p, k string, size int64) bool {
+	st, err := l.lstat(k)
+	if err != nil || st.Kind != kindFile || st.Size < size {
+		return false
+	}
+	var begin [2][]byte
+	for i, at := range []string{p, k} {
+		f, _, err := l.openFile(at)
+		if err != nil {
+			return true
+		}
+		b := make([]byte, min(size, 4096))
+		n, _ := io.ReadFull(f, b)
+		f.Close()
+		begin[i] = b[:n]
+	}
+	return bytes.Equal(begin[0], begin[1])
 }
 
 // namesIn are the names directly in folder k and in its .git, as paths from k on.
@@ -462,7 +548,34 @@ func (w *dataWalk) takeKept() {
 		return
 	}
 	w.kept = w.t.o.Kept()
+	if w.t.o.New != nil && w.t.o.KeptHere != nil {
+		w.private = w.t.o.KeptHere()
+	}
 	w.rules.kept = func(p string, isDir, _ bool) bool { return w.kept(p, isDir) == contract.KeepKept }
+}
+
+// copying reports whether folder c of d waits, as in halfCopies: it is new and can be a copy of a kept one, still without its mark. fn
+// hears that nobody can say yet what is in there.
+func (w *dataWalk) copying(d, c dataDir, name string) (bool, error) {
+	if len(w.private) == 0 || !w.t.o.New(c.nfc) {
+		return false, nil
+	}
+	now := time.Now
+	if w.t.o.Now != nil {
+		now = w.t.o.Now
+	}
+	at := now().UnixNano()
+	last := at - int64(busyFileSync)
+	for _, k := range w.private {
+		if k != c.nfc {
+			last = w.t.fs.lastCopied(c.name, k, last, at)
+		}
+	}
+	if last == at-int64(busyFileSync) {
+		return false, nil
+	}
+	w.t.left[d.name], w.t.lie = append(w.t.left[d.name], name), nil
+	return true, w.fn(DataEntry{Path: c.path(), Unknown: true, Waits: time.Unix(0, last).Add(busyFileSync)})
 }
 
 func (w *dataWalk) stopping(p string) bool {

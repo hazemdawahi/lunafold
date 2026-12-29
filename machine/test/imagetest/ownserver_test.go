@@ -103,7 +103,8 @@ const (
 // owner has signed in to Claude, also at the runner's next start and in the container of the next release (D-356).
 //
 // It runs with TestOwnServer (LUNAFOLD_TEST_OWN_SERVER=1), and before it, because it needs a router that no laptop
-// has said hello to (the test router is one per test binary); LUNAFOLD_TEST_OWN_SERVER=late-paths runs it alone.
+// has said hello to (the test router is one per test binary): Go takes the files by their names, so a file whose tests say
+// hello there has one that comes after this one's. LUNAFOLD_TEST_OWN_SERVER=late-paths runs it alone.
 func TestOwnServerLatePaths(t *testing.T) {
 	if v := os.Getenv("LUNAFOLD_TEST_OWN_SERVER"); v != "1" && v != "late-paths" {
 		t.Skip("LUNAFOLD_TEST_OWN_SERVER is not 1 or late-paths; sh machine/test/run.sh --own-server runs this test")

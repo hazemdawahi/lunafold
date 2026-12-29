@@ -19,13 +19,13 @@ $packages = 'sync', 'proc', 'ownfile', 'envfile', 'keephere', 'agents/claude', '
     'agentstate', 'runtime/engine', 'runtime/cli', 'runtime/wrapper', 'runtime/node', 'runtime/tray', 'runtime/winstart', 'firstlook'
 # A command on a PC and its big files (D-1140 to D-1145).
 $ofJobs = 'jobs', 'jobs/keeper', 'jobs/store', 'jobs/tools', 'runtime/jobhost', 'runtime/starts', 'runtime/keepawake', 'runtime/hardware', 'data', 'data/disk', 'data/inuse', 'runtime/datasync', 'runtime/datapipe'
-# windows.yml gives each part a machine of its own. The tests of sync take longer than all of 'rest' together, so they have three,
-# which run what has such a name: sync-1 half of the time, sync-2 half of the tests with git, and sync-3 all that is left. A new test
-# is in one of them by itself. cmd takes neither | nor ^ in an argument.
+# windows.yml gives each part a machine of its own. The tests of sync take longer than all of 'rest' together, so they have four,
+# which run what has such a name: sync-1 the longest ones, sync-2 half of the tests with git, and sync-3 and sync-4 all that is left. A new
+# test is in one of them by itself. cmd takes neither | nor ^ in an argument.
 $part = $env:LUNAFOLD_TEST_PART
-$run, $skip = @{ 'sync-1' = 'Test[SW]', ''; 'sync-2' = 'TestGit[A-G]', ''; 'sync-3' = 'Test[0-9A-RT-VX-Z_]', 'TestGit[A-G]' }["$part"]
+$run, $skip = @{ 'sync-1' = 'Test[SW]', ''; 'sync-2' = 'TestGit[A-G]', ''; 'sync-3' = 'Test[0-9A-K_]', 'TestGit[A-G]'; 'sync-4' = 'Test[L-RT-VX-Z]', '' }["$part"]
 $packages = @(switch ($part) {
-    { $_ -in 'sync-1', 'sync-2', 'sync-3' } { 'sync' }
+    { $_ -in 'sync-1', 'sync-2', 'sync-3', 'sync-4' } { 'sync' }
     'jobs' { $ofJobs }
     'rest' { $packages | Where-Object { $_ -ne 'sync' } }
     default { if ($part) { throw "no part of the tests is called $part" }; $packages + $ofJobs }

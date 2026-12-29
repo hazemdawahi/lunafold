@@ -28,7 +28,8 @@ func (e *engine) noteUnsent(out *scanOut, changes []change) {
 		case it.denied():
 			e.unsent[p] = contract.UnsentFile{Path: p, Bytes: it.st.Size, Held: true}
 		case it.unstable, underAny(p, out.torn) && !e.recs[p].has(it):
-			e.unsent[p] = contract.UnsentFile{Path: p, Bytes: it.st.Size, Moving: true, Database: e.ofDB(p), Unfinished: it.killed, Router: e.dbThere(p)}
+			e.unsent[p] = contract.UnsentFile{Path: p, Bytes: it.st.Size, Moving: true, Database: e.ofDB(p), Unfinished: it.killed, Router: e.dbThere(p),
+				Waits: underAny(p, out.copies)}
 		}
 	}
 	for p, it := range out.big {
@@ -51,6 +52,16 @@ func (e *engine) hold(p string) {
 	defer e.mu.Unlock()
 	if f, ok := e.unsent[p]; ok {
 		f.Held = true
+		e.unsent[p] = f
+	}
+}
+
+// holdSecret marks a settings file that holds a secret: hold follows for one that does not go.
+func (e *engine) holdSecret(p string) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if f, ok := e.unsent[p]; ok {
+		f.Secret = true
 		e.unsent[p] = f
 	}
 }

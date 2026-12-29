@@ -879,6 +879,22 @@ func TestFilesThatWait(t *testing.T) {
 			}
 			return flushed(true)
 		}, []string{"model/big.bin (2 GB) is still on its way to your hub. Keep this computer and this agent open", "My PC (job_"}, 1, 31},
+		"a new folder that can be a copy of a private one": {func(n int) contract.FlushResponse {
+			if n <= 6 {
+				return flushed(true, contract.FlushFile{Path: "model/a.md", Size: num(9)}, contract.FlushFile{Path: "model/b.md", Size: num(9)})
+			}
+			return flushed(true)
+		}, []string{"model/a.md and model/b.md are still on their way to your hub. Keep this computer and this agent open", "My PC (job_"}, 1, 7},
+		"settings with a key": {func(int) contract.FlushResponse {
+			r := flushed(true)
+			r.SecretSettings = []string{"model/.claude/settings.local.json"}
+			return r
+		}, []string{"model/.claude/settings.local.json holds a key, so it stays on this computer.", "My PC (job_"}, 1, 1},
+		"two settings files with a key": {func(int) contract.FlushResponse {
+			r := flushed(true)
+			r.SecretSettings = []string{"model/.claude/settings.json", "model/.claude/settings.local.json"}
+			return r
+		}, []string{"model/.claude/settings.json and model/.claude/settings.local.json hold keys, so they stay on this computer.", "My PC (job_"}, 1, 1},
 		"one that did not go": {func(int) contract.FlushResponse {
 			return flushed(true, contract.FlushFile{Path: "model/train.py"}, coming)
 		},

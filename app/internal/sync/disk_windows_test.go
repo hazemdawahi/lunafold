@@ -420,13 +420,17 @@ func TestWindowsGitChecksOutDuringScans(t *testing.T) {
 	c := newCluster(t)
 	d := c.device("PC", contract.DeviceLaptop, withRoot(filepath.Join(t.TempDir(), "Müller und Söhne")))
 	repo := d.abs("Büro projekt")
-	run := func(args ...string) {
+	input := ""
+	run := func(args ...string) string {
 		t.Helper()
 		cmd := exec.Command(git, append([]string{"-C", repo, "-c", "user.name=T", "-c", "user.email=t@example.com", "-c", "core.autocrlf=false", "-c", "gc.auto=0"}, args...)...)
 		cmd.Env = append(os.Environ(), "GIT_CONFIG_GLOBAL="+os.DevNull, "GIT_CONFIG_NOSYSTEM=1")
-		if out, err := cmd.CombinedOutput(); err != nil {
+		cmd.Stdin = strings.NewReader(input)
+		out, err := cmd.CombinedOutput()
+		if err != nil {
 			t.Fatalf("git %q: %v\n%s", args, err, out)
 		}
+		return strings.TrimSpace(string(out))
 	}
 	d.mkdir("Büro projekt")
 	run("init", "-q", "-b", "main")
@@ -476,21 +480,31 @@ func TestWindowsGitChecksOutDuringScans(t *testing.T) {
 		}
 	}
 	run("fsck", "--strict")
-	// git makes its objects read-only: another device's gc takes them away here too.
-	objects := 0
-	for _, p := range c.remotePaths("Büro projekt/.git/objects/pack") {
-		if strings.HasSuffix(p, ".pack") {
-			objects++
+	// git makes its objects read-only: another device's gc takes away here too what nothing leads to, a pack and a single object.
+	const objects = "Büro projekt/.git/objects"
+	old := c.remotePaths(objects)
+	input = "in a pack"
+	input = run("hash-object", "-w", "--stdin")
+	run("pack-objects", "-q", ".git/objects/pack/pack")
+	run("prune-packed", "-q")
+	input = "a single one"
+	run("hash-object", "-w", "--stdin")
+	d.rescan()
+	var goes []string
+	for _, p := range c.remotePaths(objects) {
+		if !slices.Contains(old, p) && c.mustEntry(p).Kind == contract.EntryFile {
+			goes = append(goes, p)
 			c.commitAs("dev_mac", "Mac", contract.Delete(p, contract.BaseVersion(c.mustEntry(p).Version), false))
-			d.apply()
-			if d.exists(p) {
-				t.Fatalf("%s is still here", p)
-			}
 		}
 	}
-	if objects == 0 {
-		t.Fatalf("no pack: %q", c.remotePaths("Büro projekt/.git/objects"))
+	if len(goes) < 3 {
+		t.Fatalf("no pack and no object: %q", goes)
 	}
+	// What this PC sent while git was at work comes back to it and waits for up to gitLockRetryMs, and the deletes wait with it.
+	for _, p := range goes {
+		eventually(t, 20*time.Second, p+" to go", func() bool { d.apply(); return !d.exists(p) })
+	}
+	run("fsck", "--strict")
 }
 
 // How long a first copy and a rescan of many small files take, with Defender's live protection as it is and,

@@ -13,7 +13,7 @@
 #           owner is in the docker group; plain is not, as a user is right after Docker was installed.
 #   host    docker with Ubuntu's real systemd as the first process, for the power tests (power_test.go): a power-off
 #           that the server asks of itself ends the container, and `docker start` is its power button.
-#   gpu     host with a played NVIDIA L4 whose driver works, for the test of a server's GPU (gpu_test.go). It is built with
+#   gpu     host with a played NVIDIA L4 whose driver works, for the test of a server's GPU (servergpu_test.go). It is built with
 #           the folder of the played driver's library:
 #             --build-context gpu-stubs=deploy/test/testdata/gpu
 #   net     the tools of the stand-in internet: a registry for the machine image and TCP forwarders.

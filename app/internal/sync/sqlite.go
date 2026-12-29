@@ -51,8 +51,9 @@ type databases struct {
 	tried map[string]heldFile
 	// copied is the -wal of the conflict copy that the -wal at this path became last (copySet).
 	copied map[string]string
-	// servers are the folders of database servers (serverFolder).
-	servers map[string]bool
+	// servers are the folders of database servers (serverFolder), and asked those that the disk was asked about since the last look at
+	// everything (comesToServer).
+	servers, asked map[string]bool
 	// started: what an earlier run left is seen to (startDBs).
 	started bool
 	// open is the last look at the processes, at lookedAt (dbHeld).
@@ -307,7 +308,8 @@ func (e *engine) dbFree() {
 
 // loadDBs puts the databases that waited before the restart back on the list, by their warnings.
 func (e *engine) loadDBs() {
-	e.dbs.seen, e.dbs.copied, e.dbs.servers, e.dbs.tried = map[string]bool{}, map[string]string{}, map[string]bool{}, map[string]heldFile{}
+	e.dbs.seen, e.dbs.copied, e.dbs.tried = map[string]bool{}, map[string]string{}, map[string]heldFile{}
+	e.dbs.servers, e.dbs.asked = map[string]bool{}, map[string]bool{}
 	for _, p := range e.warnedKeys(contract.WarnUnsafePath) {
 		if e.unsafeRule(p) == "in_use" {
 			e.setWait(p, dbWait{since: e.clock().Now(), theirs: true, guessed: e.meta.Skipped[p].Own})
@@ -316,7 +318,7 @@ func (e *engine) loadDBs() {
 }
 
 // startDBs sees once to what an earlier run left: a conflict copy that it was stopped in the middle of (copySet, placeBeside), and
-// the folders of database servers, before anything is written into one.
+// the folders of database servers whose files the router has.
 func (e *engine) startDBs() {
 	if e.dbs.started {
 		return
@@ -344,21 +346,12 @@ func (e *engine) startDBs() {
 		}
 	}
 	maps.DeleteFunc(e.meta.HalfDBs, func(db string, _ bool) bool { return e.recs[db] == nil && !there(db) })
-	defer e.endBig() // of serverFolder's question about git
 	isMark := func(p string) bool {
 		return baseOf(parentOf(p)) == redisLog || slices.ContainsFunc(serverMarks, func(m [2]string) bool { return m[0] == baseOf(p) })
 	}
 	for p := range e.recs {
 		if dir := parentOf(p); dir != "" && !e.dbs.servers[dir] && isMark(p) {
-			if fd, err := e.fs.openDir(e.localPath(dir), false); err == nil {
-				names, _ := readDirNames(fd)
-				closeDir(fd)
-				present := map[string]bool{}
-				for _, n := range names {
-					present[n] = true
-				}
-				e.serverFolder(dir, present)
-			}
+			e.askServer(dir)
 		}
 	}
 }
@@ -783,6 +776,35 @@ func (e *engine) serverFolder(dir string, present map[string]bool) bool {
 		e.dbs.servers[dir] = true
 	}
 	return is
+}
+
+// askServer is serverFolder for the folder dir as it is on the disk now.
+func (e *engine) askServer(dir string) {
+	fd, err := e.fs.openDir(e.localPath(dir), false)
+	if err != nil {
+		return
+	}
+	names, _ := readDirNames(fd)
+	closeDir(fd)
+	present := map[string]bool{}
+	for _, n := range names {
+		present[n] = true
+	}
+	if e.dataRules == nil {
+		defer e.endBig() // of the question about git
+	}
+	e.serverFolder(dir, present)
+}
+
+// comesToServer is inServer for what another device sends or deletes. That can come before this device looked at everything, after a start
+// or in a flush, and a server may have begun in a folder since the look before. So until then the disk is asked about each folder above p,
+// once: what a server has there is its own (D-1183).
+func (e *engine) comesToServer(p string) bool {
+	for dir := parentOf(p); dir != "" && !e.looked && !e.dbs.asked[dir]; dir = parentOf(dir) {
+		e.dbs.asked[dir] = true
+		e.askServer(dir)
+	}
+	return e.inServer(p)
 }
 
 // inServer reports whether p is the folder of a database server, or in one.

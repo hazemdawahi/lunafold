@@ -351,6 +351,7 @@
         "pending": { "$ref": "#/$defs/FlushPending" },
         "databases": { "$ref": "#/$defs/FlushPending", "description": "SQLite databases that a program here has open, then those that a killed program left in the middle of a change (unfinished), then the folders of database servers, which end in /: nothing waits for them, and pending does not count them" },
         "bigDatabases": { "type": "array", "minItems": 1, "maxItems": 100, "uniqueItems": true, "items": { "$ref": "common.json#/$defs/RelPath" }, "description": "those of databases that are big files and of which the router has an older version, at most pendingPathsMax: a start names them (job-start.json, databases)" },
+        "secretSettings": { "type": "array", "minItems": 1, "maxItems": 100, "uniqueItems": true, "items": { "$ref": "common.json#/$defs/RelPath" }, "description": "Claude settings files of the project that hold a secret and so never leave this computer (state.md 10.3), at most pendingPathsMax: nothing waits for them, and pending does not count them" },
         "data": { "const": true, "description": "this computer has big files, and pending names those too" },
         "conflicts": { "type": "array", "minItems": 1, "maxItems": 3, "items": { "$ref": "#/$defs/FlushConflict" }, "description": "versions from here that lost their name to another device's, and databases that kept it (kept): the newest flushPendingMax of the project, each named once" }
       },
@@ -394,7 +395,7 @@
       "type": "object", "required": ["path"],
       "properties": {
         "path": { "anyOf": [ { "$ref": "common.json#/$defs/RelPath" }, { "type": "string", "maxLength": 1025, "pattern": "^[^/].*[^/]/$|^[^/]/$" } ], "description": "with / at its end: a folder of which nobody can say what is in it" },
-        "size": { "type": "integer", "minimum": 1, "description": "only of an ordinary file of dataMinBytes or more that is on its way" },
+        "size": { "type": "integer", "minimum": 0, "description": "only of an ordinary file that goes by itself, later: of dataMinBytes or more, or in a new folder that waits for a moment without a write" },
         "data": { "const": true, "description": "a big file that the router was not told yet" },
         "changedAt": { "$ref": "common.json#/$defs/TimestampMs", "description": "0: it does not go by itself, since nobody can read it or its name does not sync" },
         "input": { "const": true, "description": "a start cannot do without it: it is in an input folder, or a big file by itself" },

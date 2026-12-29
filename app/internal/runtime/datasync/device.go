@@ -404,6 +404,12 @@ func (d *Device) open(r *run, h Host) (err error) {
 		for _, s := range h.Spaces() {
 			if s.SpaceID == spaceID && s.Kept != nil {
 				t.Kept = s.Look
+				if l, ok := s.Kept.(interface{ Folders(spaceID string) []string }); ok {
+					t.KeptHere = func() []string { return l.Folders(spaceID) }
+				}
+				if n, ok := syncer.(contract.SyncerNew); ok {
+					t.New = func(path string) bool { return n.New(spaceID, path) }
+				}
 			}
 		}
 		return t, nil

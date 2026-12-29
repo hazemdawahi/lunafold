@@ -2492,6 +2492,8 @@ export interface FlushResponse {
   databases?: FlushPending;
   /** Those of `databases` that are big files and of which the router has an older version, at most `pendingPathsMax`: a start names them. */
   bigDatabases?: RelPath[];
+  /** Claude settings files of the project that hold a secret and so never leave this computer, at most `pendingPathsMax`: nothing waits for them. */
+  secretSettings?: RelPath[];
   /** This computer has big files, and `pending` names those too. */
   data?: true;
   /** Files of the project that this computer and another device changed: at most `flushPendingMax`, each told once. */
@@ -2533,7 +2535,7 @@ export interface FlushFile {
   changedAt?: TimestampMs;
   /** A start cannot do without it: it is in an input folder, or a big file by itself. */
   input?: true;
-  /** Of an ordinary file of `dataMinBytes` or more that is still on its way. */
+  /** Of an ordinary file that goes by itself, later: of `dataMinBytes` or more, or in a new folder that waits for a moment without a write. */
   size?: Bytes;
   /** Of one of `databases`: the version that the others have, from before what changed here or another device's. Absent: none. */
   router?: "older" | "other";

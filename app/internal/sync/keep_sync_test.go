@@ -1476,6 +1476,86 @@ func TestAWalkForBigFilesLeavesKeptFoldersOut(t *testing.T) {
 	}
 }
 
+// The big files of a new folder that can be a copy of a kept one wait as its other files do: a program copies there, and the mark can
+// come last (keep-here.md §3).
+func TestAWalkForBigFilesLetsACopyWait(t *testing.T) {
+	root := t.TempDir()
+	s, err := keephere.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	put := func(p, text string) {
+		t.Helper()
+		p = filepath.Join(root, p)
+		if err := errors.Join(os.MkdirAll(filepath.Dir(p), 0o755), os.WriteFile(p, []byte(text), 0o644)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	private, other := strings.Repeat("private ", 1000), strings.Repeat("another ", 900)
+	put(".gitignore", "data/\n")
+	put("p/data/m.bin", private)
+	put("copy/data/m.bin", private[:6000]) // the program is still at it
+	put("in/a/new/one/data/m.bin", private)
+	put("same names/data/m.bin", other)
+	put("longer/data/m.bin", private+private)
+	put("known/data/m.bin", private)
+	if _, err := s.Keep(root, keephere.Folder{SpaceID: testNS, Path: "p", State: contract.KeepKept}); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	tree, err := OpenDataTree(DataTreeOptions{Root: root, Kept: contract.LocalSpace{SpaceID: testNS, Path: root, Kept: s}.Look,
+		KeptHere: func() []string { return s.Folders(testNS) }, New: func(p string) bool { return !isUnder(p, "known") }, Now: func() time.Time { return now },
+		Leaves: func(string, int64) bool { return true }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tree.Close()
+	walk := func(in ...string) (files, waits []string) {
+		t.Helper()
+		hears := func(e DataEntry) error {
+			if e.Waits.IsZero() {
+				files = append(files, e.Path)
+			} else if waits = append(waits, e.Path); !e.Unknown || !e.Waits.After(now) || e.Waits.After(now.Add(busyFileSync+time.Minute)) {
+				t.Errorf("%+v", e)
+			}
+			return nil
+		}
+		known := func(string) bool { return false }
+		err := tree.Walk(testCtx(t), known, hears)
+		if in != nil {
+			files, waits = nil, nil
+			err = tree.WalkIn(testCtx(t), in, known, hears)
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		return files, waits
+	}
+	free := []string{"known/data/m.bin", "longer/data/m.bin", "same names/data/m.bin"}
+	if files, waits := walk(); !slices.Equal(files, free) || !slices.Equal(waits, []string{"copy", "in/a/new/one"}) {
+		t.Fatalf("the walk names %q, and %q wait", files, waits)
+	}
+	if files, waits := walk("copy/data/m.bin", "known/data/m.bin"); !slices.Equal(files, free[:1]) || !slices.Equal(waits, []string{"copy"}) {
+		t.Fatalf("the walk to two of them names %q, and %q wait", files, waits)
+	}
+	fd, err := tree.fs.openDir("copy/data", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer closeDir(fd)
+	in, err := dataFileAt(fd, "m.bin", tree.dev)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if gone, err := tree.Gone("before.bin", in.stat); gone || err == nil {
+		t.Fatalf("a file that somebody moved into the copy counts as gone: %v, %v", gone, err)
+	}
+	now = now.Add(busyFileSync + time.Minute) // nobody wrote there meanwhile
+	if files, waits := walk(); len(files) != 5 || waits != nil {
+		t.Fatalf("a minute later the walk names %q, and %q wait", files, waits)
+	}
+}
+
 func TestUnits(t *testing.T) {
 	c := newCluster(t)
 	a := c.device("Alpha", contract.DeviceLaptop, withKeeping())

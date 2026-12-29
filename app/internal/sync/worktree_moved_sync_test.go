@@ -129,6 +129,7 @@ func TestTreeNameBeforeItsEntry(t *testing.T) {
 
 // The Mac deletes the project and clones it again before Lunafold looks. For the hub that was one folder with other files, and
 // Linux took the branch of its worktree for one that the Mac deletes: it gave it a new name, in a repository without its commits.
+// The branch stays as it is, or the name of the commit without one, with all commits before it (D-1175), and the worktree goes on.
 func TestTreeClonedAgainAtOnce(t *testing.T) {
 	t.Parallel()
 	for _, how := range []string{"-b task1", "--detach"} {
@@ -137,7 +138,7 @@ func TestTreeClonedAgainAtOnce(t *testing.T) {
 				w := newTrees(t, contract.DeviceLaptop)
 				origin := w.origin(w.a)
 				dir := filepath.Join(w.outs[w.b], "one")
-				w.task(w.b, dir, strings.Fields(how)...)
+				id := w.task(w.b, dir, strings.Fields(how)...)
 				w.must(w.b, "shop", "gc", "-q")
 				w.settle()
 				was := w.c.mustEntry("shop/.git").Version
@@ -155,10 +156,16 @@ func TestTreeClonedAgainAtOnce(t *testing.T) {
 				if w.c.mustEntry("shop/.git").Version == was {
 					t.Error("the hub does not know that shop/.git is another folder")
 				}
+				name := "task1"
+				if how == "--detach" {
+					name = "lunafold/worktrees/dev_linux/one"
+				}
 				for _, d := range w.devs {
-					w.is(d, "shop", "main", "for-each-ref", "--format=%(refname:short)", "refs/heads", "refs/lunafold")
+					w.is(d, "shop", "main\n"+name, "for-each-ref", "--format=%(refname:short)", "refs/heads", "refs/lunafold")
 					w.quiet(d, "shop", "status --short", "fsck --no-dangling --no-progress", "gc -q --prune=now")
 				}
+				w.is(w.b, dir, id, "rev-parse", "HEAD")
+				w.is(w.b, dir, atWork, "status", "--short")
 				w.quiet(w.a, "shop", "fetch -q", "pull -q")
 				w.nothing()
 			})
@@ -192,7 +199,8 @@ func TestTreeCopiedInItsPlace(t *testing.T) {
 }
 
 // What git keeps about a worktree of the old project breaks `git fetch` in a new clone that lacks its commit, so it goes aside. When
-// the project came back as it was, the worktree goes on.
+// the clone takes the place of the old project in one step, the commit stays with all before it (D-1175), and the worktree goes on, as
+// when the project came back as it was.
 func TestTreeOldEntryInANewClone(t *testing.T) {
 	t.Parallel()
 	for _, how := range []string{"-b task1", "--detach"} {
@@ -210,6 +218,7 @@ func TestTreeOldEntryInANewClone(t *testing.T) {
 					w.next(w.b, dir, "two.txt", "staged.txt")
 				}
 				w.settle()
+				last := w.must(w.b, dir, "rev-parse", "HEAD")
 				if err := renameDir(w.a.abs("shop"), filepath.Join(w.outs[w.a], "trash")); err != nil {
 					t.Fatal(err)
 				}
@@ -239,8 +248,14 @@ func TestTreeOldEntryInANewClone(t *testing.T) {
 					}
 					return nil
 				})
-				if !slices.Equal(kept, []string{"one"}) || len(w.b.names("shop/.git/worktrees")) > 0 {
-					t.Errorf("aside: %q, in the new clone: %q", kept, w.b.names("shop/.git/worktrees"))
+				here := w.b.names("shop/.git/worktrees")
+				if first != "deleted, then cloned" {
+					kept, here = here, kept
+					w.is(w.b, dir, last, "rev-parse", "HEAD")
+					w.must(w.b, dir, "log", "--format=%H")
+				}
+				if !slices.Equal(kept, []string{"one"}) || len(here) > 0 {
+					t.Errorf("%s: %q where the entry has to be, %q where it was", first, kept, here)
 				}
 				// Somebody pushed meanwhile.
 				other := filepath.Join(w.outs[w.b], "other")

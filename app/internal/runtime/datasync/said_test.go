@@ -176,7 +176,7 @@ func TestSaid(t *testing.T) {
 		looks(s, 0, l)
 		s.start()
 		s.loop.Connected()
-		s.says(s.ask("p"), "0 p/runs/last.pt")
+		s.names(s.ask("p"), "p/runs/last.pt")
 	})
 	bubble(t, "what the router refuses or holds", contract.DeviceLaptop, func(t *testing.T, s *stage) {
 		refused := []contract.DataChange{aPut("p/a.bin", 0), aPut("p/c.bin", 0), aPut("q/f.bin", 0)}

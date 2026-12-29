@@ -664,7 +664,8 @@ func (d *device) stop() {
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 	if err := d.s.Stop(ctx); err != nil {
-		d.t.Errorf("%s: Stop: %v", d.name, err)
+		all := make([]byte, 1<<20)
+		d.t.Errorf("%s: Stop: %v\n%s", d.name, err, all[:runtime.Stack(all, true)])
 	}
 }
 

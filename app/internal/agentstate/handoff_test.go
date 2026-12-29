@@ -12,15 +12,19 @@ import (
 	"github.com/hazemdawahi/lunafold/app/internal/contract"
 )
 
-// advanceUntil advances the fake clock by step until done delivers (at most limit steps).
+// advanceUntil advances the fake clock by step until done delivers (at most limit steps). It stands while nobody waits for it: on a busy
+// machine a minute of it would be over before the code asked again.
 func advanceUntil(t *testing.T, w *world, step time.Duration, limit int, done <-chan error) error {
 	t.Helper()
-	for i := 0; i < limit; i++ {
+	for end := time.Now().Add(time.Minute); limit > 0 && time.Now().Before(end); {
 		select {
 		case err := <-done:
 			return err
 		case <-time.After(2 * time.Millisecond):
-			w.clock.Advance(step)
+			if w.clock.Waits() {
+				w.clock.Advance(step)
+				limit--
+			}
 		}
 	}
 	t.Fatal("call did not return")

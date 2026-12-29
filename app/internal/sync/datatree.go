@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/hazemdawahi/lunafold/app/internal/contract"
 )
@@ -67,6 +68,12 @@ type DataTreeOptions struct {
 	// Kept is contract.LocalSpace.Look: each walk takes a new look. Nothing of a folder that is kept on one computer is data, and
 	// of one that is stopping only what was before. nil: none is kept.
 	Kept func() func(rel string, dir bool) contract.KeepState
+	// KeptHere are those folders, and New reports a folder that the file sync has no record of (contract.SyncerNew). Such a one can be a
+	// copy of a kept folder whose mark comes last: its big files wait as the others do there (keep-here.md §3). nil: none waits.
+	KeptHere func() []string
+	New      func(path string) bool
+	// Now is the time by the clock of this computer, which gives the files theirs. nil: time.Now.
+	Now func() time.Time
 	// Elsewhere reports a path that is no part of this server's projects (contract.SyncerData). A walk leaves it out, and a file that
 	// lies there now is not gone. nil: everything is here.
 	Elsewhere func(path string, dir bool) bool
@@ -99,6 +106,8 @@ type DataEntry struct {
 	// Unknown is set for an entry that is no file to take: nobody can say what is data at or below Path (a folder that cannot be
 	// read, a repository with an index that cannot, a Git LFS pointer whose content is elsewhere).
 	Unknown bool
+	// Waits is set with Unknown for a folder that may be a copy of a kept one (DataTreeOptions.New): when a look can say more.
+	Waits time.Time
 }
 
 // OpenDataTree opens the folder of a space. It never makes one.
@@ -112,7 +121,7 @@ func OpenDataTree(o DataTreeOptions) (*DataTree, error) {
 		fs.Close()
 		return nil, err
 	}
-	t := &DataTree{o: o, fs: fs, dev: root.Dev}
+	t := &DataTree{o: o, fs: fs, dev: root.Dev, left: map[string][]string{}}
 	if detectFold(fs.root) {
 		t.disk = contract.FoldWide
 		if volumeType(fs.root) == "apfs" {
@@ -269,7 +278,7 @@ func (w *dataWalk) moved(c dataDir, st localStat) bool {
 }
 
 // names lists the folder open as fd. With DataTree.May folders are those of them that are one, by the list alone: on Windows to
-// ask an entry what it is is to open it.
+// ask an entry what it is costs time, and some of them have to be opened for it (statByName).
 func (w *dataWalk) names(fd dirHandle) (names []string, folders map[string]bool, err error) {
 	if w.t.May == nil {
 		names, err = readDirNames(fd)
@@ -424,6 +433,7 @@ type dataWalk struct {
 	rules   *rules
 	indexes map[string]readIndex
 	kept    func(rel string, dir bool) contract.KeepState // nil: none is
+	private []string                                      // the kept folders, for copying
 }
 
 // dataDir is a folder on the way, and what the folders above it say about it.
@@ -611,6 +621,9 @@ func (w *dataWalk) sub(d, c dataDir, name string) error {
 	case !ok:
 		return nil
 	case name != ".git":
+		if waits, err := w.copying(d, c, name); waits {
+			return err
+		}
 		return w.dir(c)
 	}
 	// Of git's own files only these are ever data: the store of Git LFS, and packs over the limit.

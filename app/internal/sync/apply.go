@@ -179,6 +179,9 @@ func (e *engine) advanceApplied() {
 			target = min(target, it.seq-1)
 		}
 	}
+	if len(e.deferred) == 0 {
+		clear(e.gitLooks)
+	}
 	e.mu.Lock()
 	e.feedSaid, e.heldAt = e.feedPos, held
 	e.mu.Unlock()
@@ -670,6 +673,12 @@ func (e *engine) applyItems(ctx context.Context, items []applyItem) error {
 		}
 		ph := gitApplyPhase(it)
 		phases[ph] = append(phases[ph], it)
+		if _, inner, _ := gitDirOf(it.path); (namesCommit(inner) || isIndex(inner) || e.isShallow(it.path)) && e.comes(it) {
+			e.gitNews[e.repoIn(it.path)]++
+			if delete(e.gitNewer, it.path); it.op != contract.OpDelete {
+				e.gitNewer[it.path] = newerGit{it.seq, e.clock().Now()}
+			}
+		}
 		if r := e.recs[it.path]; it.op == contract.OpDelete && it.writer != e.deviceID() && inGit(it.path) && r != nil && (r.Version < it.seq || it.refetch) {
 			e.gitGoes[it.path] = true
 		}
@@ -730,7 +739,7 @@ func (e *engine) applyPhase(ctx context.Context, phase int, list []applyItem) er
 	e.applying = true
 	defer func() { e.applying = false }()
 	locked := map[string]bool{}
-	e.gitStays = map[string]bool{}
+	e.gitStays, e.gitLed = map[string]bool{}, map[string]ledTo{}
 	var deletes, gitDeletes, dirs, files []applyItem
 	for _, it := range list {
 		if e.lossAt(it.path) {
@@ -836,6 +845,15 @@ func (e *engine) applyPhase(ctx context.Context, phase int, list []applyItem) er
 	}
 	if err := e.landPages(ctx, jobs, unread); err != nil {
 		return err
+	}
+	for repo, had := range e.gitEnds {
+		if delete(e.gitEnds, repo); e.recs[joinPath(repo, "shallow")].observed() {
+			if err := e.mendShallow(ctx, repo, had); ctx.Err() != nil {
+				return ctx.Err()
+			} else if err != nil {
+				e.log.Warn("whether all of the history is here cannot be read, so it ends where another device says", "path", repo, "err", err)
+			}
+		}
 	}
 	for _, it := range gitDeletes {
 		if err := e.applyDelete(ctx, it); err != nil {
@@ -1200,16 +1218,25 @@ func (e *engine) applyDelete(ctx context.Context, it applyItem) error {
 	if r == nil || (r.Version >= it.seq && !it.refetch) {
 		return nil
 	}
-	if !r.observed() || e.rules.keptHome(it.path, r.NSO) || r.Kind == contract.EntryFile && r.Local.Size == 0 && e.partOfBig(it.path) {
+	if !r.observed() || e.rules.keptHome(it.path, r.NSO) || r.Kind == contract.EntryFile && r.Local.Size == 0 && e.partOfBig(it.path) ||
+		e.comesToServer(it.path) {
 		// Not on this disk, or this device's own file. The delete may come before the first scan with a
 		// longer list, so the record cannot tell yet. An empty part of a big database stays too: a program
 		// here can have it open.
 		e.delRec(it.path)
 		return nil
 	}
-	if e.staysWhole(it, r) {
+	led, err := e.objectsLedTo(ctx, it)
+	if err != nil {
+		return err
+	}
+	if e.staysWhole(it, r) || led.stays(it.path) {
 		e.delRec(it.path)
 		e.markDirty(it.path)
+		return nil
+	}
+	if _, f := objectFile(it.path); led.waits && led.goes[f] {
+		e.deferItem(it)
 		return nil
 	}
 	if e.needsReview(ctx, it, r.Kind) {
@@ -1234,7 +1261,7 @@ func (e *engine) applyDelete(ctx context.Context, it applyItem) error {
 	}
 	// Another folder is here by now: it is not the one that was deleted.
 	other := r.Kind == contract.EntryDir && !inGit(it.path) && cur.Ino != r.Local.Ino
-	if !e.asSynced(it.path, cur, r) || other {
+	if !e.asSynced(it.path, cur, r) && !e.writtenAnew(it.path, cur, r) || other {
 		if gitMeta(it.path) && !it.force && !e.otherRepository(it.path) {
 			return nil
 		}
@@ -1299,6 +1326,16 @@ func (e *engine) applyDelete(ctx context.Context, it applyItem) error {
 		e.delRec(d)
 	}
 	return nil
+}
+
+// writtenAnew reports whether git wrote the file at p with the bytes that this device synced last, as git gc does with a log. That
+// is no change: a delete of it that did not count would never come again, and the file would be on this device alone.
+func (e *engine) writtenAnew(p string, cur localStat, r *record) bool {
+	if !gitMeta(p) || cur.Kind != kindFile || r.Kind != contract.EntryFile || r.ContentID == "" || cur.Size != r.Local.Size {
+		return false
+	}
+	d, _, err := e.hashFile(e.localPath(p))
+	return err == nil && d.ContentID == r.ContentID && cur.exec() == r.Exec
 }
 
 // otherRepository reports whether the .git that p is in is another one by now than this device knew there: its files
@@ -1680,12 +1717,15 @@ func (e *engine) localMatches(name string, cur localStat, en *contract.Entry) (b
 // A job for which one of them failed comes back in unread with its error, for finishJobs to sort
 // like a failed download (D-320).
 func (e *engine) preload(ctx context.Context, phase int, jobs []*dlJob) (out, unread []*dlJob, err error) {
+	incomplete := e.incomplete(jobs)
 	out = jobs[:0]
 	for _, j := range jobs {
 		g, inner, inside := gitDirOf(j.it.path)
 		gitFile := baseOf(j.it.path) == ".git" && j.it.entry.Kind == contract.EntryFile
-		needObjects := inside && (phase == applyRefs || phase == applyIndex) && j.it.entry.Kind == contract.EntryFile
-		if !gitFile && !needObjects && !(inside && isHead(inner) && j.it.entry.Kind == contract.EntryFile) {
+		lacks := inside && incomplete[e.repoIn(j.it.path)]
+		needObjects := inside && (phase == applyRefs || phase == applyIndex || isHead(inner) || lacks && namesCommit(inner)) &&
+			j.it.entry.Kind == contract.EntryFile
+		if !gitFile && !needObjects {
 			out = append(out, j)
 			continue
 		}
@@ -1708,7 +1748,22 @@ func (e *engine) preload(ctx context.Context, phase int, jobs []*dlJob) (out, un
 			continue
 		}
 		if needObjects {
-			if !e.gitHasObjects(g, namedObjects(inner, j.data)) {
+			ids := namedObjects(inner, j.data)
+			if inner == "packed-refs" {
+				ids = e.packedNames(g, j.data)
+			}
+			waits := !e.gitHasObjects(g, ids)
+			if !waits && lacks {
+				var werr error
+				waits, werr = lookTwice(func() (bool, error) { return e.awaited(ctx, j.it.path, j.data) })
+				if ctx.Err() != nil {
+					return nil, nil, ctx.Err()
+				} else if werr != nil { // nobody knows what is behind an object that cannot be read
+					e.log.Warn("what a file of git leads to cannot be read, so it waits", "path", j.it.path, "err", werr)
+					waits = true
+				}
+			}
+			if waits {
 				since, ok := e.gitWait["objects\x00"+j.it.path]
 				if !ok {
 					e.gitWait["objects\x00"+j.it.path] = e.clock().Now()
@@ -2225,6 +2280,7 @@ func (e *engine) tryAgain(it applyItem, err error) {
 		rule = "in_use"
 	}
 	e.warn(contract.WarnUnsafePath, p, skipMessages[rule]+lock, map[string]any{"path": p, "rule": rule})
+	delete(e.gitNewer, p) // the deletes of git's objects do not wait for it any more (unsettled)
 }
 
 // keepOwnRule notes a laptop's own copy of a rule file before another principal's version it

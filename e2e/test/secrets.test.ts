@@ -193,8 +193,6 @@ describe.skipIf(gate.binaries === null)("marked secrets, searched everywhere", (
       expect(await lunafold(laptop, ["spaces", "allow-secret", SPACE_NAME, ".env.shared", "--yes"])).toContain("allowed");
     });
 
-    const claudeSettings = (): void =>
-      write(join(at, ".claude", "settings.local.json"), JSON.stringify({ env: { NOTES_API_KEY: secret("a key in the project's Claude settings", "laptop") } }));
     await step("project files that can hold a key, and one with a name and a text", "state.md §10.3", async () => {
       write(join(at, ".git", "HEAD"), "ref: refs/heads/main\n");
       write(join(at, ".git", "config"), `[remote "origin"]\n\turl = https://sam:${secret("a token in .git/config", "laptop").replaceAll(" ", ".")}@git.example/notes.git\n`);
@@ -205,7 +203,7 @@ describe.skipIf(gate.binaries === null)("marked secrets, searched everywhere", (
       write(join(at, "prod.env"), `KEY=${secret("a key in prod.env", "laptop")}\n`);
       write(join(at, ".mcp.json"), JSON.stringify({ mcpServers: { notes: { command: "notes-server", env: { NOTES_API_KEY: secret("a key in .mcp.json", "laptop") } } } }));
       write(join(at, ".codex", "config.toml"), `api_key = "${secret("a key in an agent's settings file", "laptop")}"\n`);
-      if (sessionsOn) claudeSettings();
+      write(join(at, ".claude", "settings.local.json"), JSON.stringify({ env: { NOTES_API_KEY: secret("a key in the project's Claude settings", "laptop") } }));
       write(join(at, file), `${text("the text of a file", ...EVERYWHERE)}\n`);
     });
 
@@ -297,10 +295,9 @@ describe.skipIf(gate.binaries === null)("marked secrets, searched everywhere", (
         write(join(on, project, ".env.agent"), `NOTES_API_KEY=${secret("a key in the machine's own .env, which a command printed", "machine")}\n`);
         const said = await runs(laptop, project, `printf %s '${text("a file a command wrote on the machine", ...EVERYWHERE)}' > from-machine.md; cat .env.agent; echo '${text("what a command printed on the machine", "machine")}'`);
         expect(said, "its output comes to the laptop").toContain(marks.at(-1)!.value);
+        expect(said, "the settings with a key hold nothing up").toContain(".claude/settings.local.json holds a key, so it stays on this computer.");
         await allowedFile();
         await waitFor("its file on the laptop", () => (existsSync(join(at, "from-machine.md")) ? true : undefined), { timeoutMs: SYNC_MS });
-        // Only now: `lunafold run` starts nothing while a file of the project stays on this computer, as this one does.
-        claudeSettings();
         await laptop.control.flush();
         await laptop.control.power("will_sleep");
         await laptop.control.network(false);

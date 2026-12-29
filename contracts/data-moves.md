@@ -402,7 +402,9 @@ deletes nothing: the file comes back. So does one that was renamed then, at its 
   When the data layer has nothing at the path yet and the file sync has the ordinary file, a delete is applied to that file, also when
   the entry is marked again: the mark speaks of the big file that came there later, and that one the data layer takes by itself.
 - **That it let go, and of which file, is the data layer's to remember.** The file sync saves which file it is about to
-  ask for before it asks. So a program that was stopped in between asks again, and gets the same answer.
+  ask for before it asks. So a program that was stopped in between asks again, and gets the same answer. Where the ordinary
+  file is the very version that was here, its records have that one by then too: it is not applied once more, and what a program
+  or a person wrote here since is a change of it, never a conflict copy.
 - **Without `wasData`** the router is an older one, or it has forgotten the end. For an entry the device asks the index, and takes the
   end from there. A delete takes nothing away then: `data.changed` does. Until that came, a deleted file can come back with an
   older router: a device for which it is no data any more gives it back (`fromData`), and only a router with `wasData` refuses
