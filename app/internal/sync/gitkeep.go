@@ -286,7 +286,7 @@ func (e *engine) beforeGit(ctx context.Context, j *dlJob) error {
 // all of the log here is the start of the router's. Nor is anything lost with a file that a power cut left without its
 // text, or with an object that is shorter than the router's.
 func (e *engine) behind(ctx context.Context, p string, cur localStat, en *contract.Entry) (bool, error) {
-	g, inner, _ := gitDirOf(p)
+	g, inner := e.repoPath(p)
 	log := inner
 	switch {
 	case gitObject(p):
@@ -358,7 +358,7 @@ func keptRef(inner, device, id string, digits int, at time.Time) string {
 // keepOwn keeps the commit that the ref or the detached HEAD at p names here, before another device's
 // version takes its place.
 func (e *engine) keepOwn(p string) error {
-	g, inner, _ := gitDirOf(p)
+	g, inner := e.repoPath(p)
 	st, err := e.lstatPath(p)
 	if err != nil || st.Kind != kindFile || !keepsCommit(inner) {
 		return err
@@ -378,7 +378,7 @@ func (e *engine) keepOwn(p string) error {
 // keepCommit gives commit id, which device had at the ref or HEAD p since at, a ref of its own here
 // (keptRef). n: it is the stash's entry stash@{n}, an older one.
 func (e *engine) keepCommit(p, id, device string, at time.Time, n int) error {
-	g, inner, _ := gitDirOf(p)
+	g, inner := e.repoPath(p)
 	content, cid := refFile(id)
 	for _, digits := range []int{keptDigits, len(id)} {
 		kept := joinPath(g, keptRef(inner, device, id, digits, at))
@@ -690,7 +690,7 @@ func (e *engine) keepStashes(ctx context.Context, p string, mine bool) error {
 		}
 		lost, won, device, at = here, stored.Bytes(), e.deviceName(), time.Unix(0, st.MtimeNs)
 	}
-	g, _, _ := gitDirOf(p)
+	g, _ := e.repoPath(p)
 	entries := strings.Split(strings.TrimSpace(string(lost)), "\n")
 	for n := 1; n < len(entries); n++ { // as git counts them: stash@{n}
 		f := strings.Fields(entries[len(entries)-1-n])
@@ -844,7 +844,7 @@ func (e *engine) onRef(g, id string) bool {
 // before this device's version takes its place: the same content under the kept name. It goes out in
 // the same commit and comes back with the pull, once its objects are here. nil: nothing is lost.
 func (e *engine) keepStored(ctx context.Context, en *contract.Entry) (*change, error) {
-	g, inner, _ := gitDirOf(en.Path)
+	g, inner := e.repoPath(en.Path)
 	if r := e.recs[en.Path]; en.Kind != contract.EntryFile || r.remote() && r.ContentID == en.ContentID {
 		return nil, nil
 	}
@@ -865,7 +865,7 @@ func (e *engine) keepStored(ctx context.Context, en *contract.Entry) (*change, e
 // gitConflict handles the failed base of a change inside .git, objects apart, where the router has
 // another version (state.md §12.3). It returns what to send again: nothing when that version stays.
 func (e *engine) gitConflict(ctx context.Context, c change, ci conflictItem) ([]change, error) {
-	g, inner, _ := gitDirOf(c.path)
+	g, inner := e.repoPath(c.path)
 	stored, self := ci.Current, e.deviceID()
 	isRef := strings.HasPrefix(strings.TrimPrefix(inner, "logs/"), "refs/") // and a branch's log goes with it
 	own := stored != nil && stored.DeviceID == self && stored.Kind == contract.EntryFile && c.op != contract.OpMkdir
@@ -888,7 +888,7 @@ func (e *engine) gitConflict(ctx context.Context, c change, ci conflictItem) ([]
 	}
 	switch {
 	case c.keeps != "":
-		_, orig, _ := gitDirOf(c.conflictOf.Path)
+		_, orig := e.repoPath(c.conflictOf.Path)
 		full := joinPath(g, keptRef(orig, c.conflictOf.DeviceName, c.keeps, len(c.keeps), time.Unix(0, c.st.MtimeNs)))
 		if stored == nil || stored.ContentID == c.digest.ContentID || c.path == full {
 			return nil, nil // kept already, and perhaps gone on with
@@ -901,7 +901,7 @@ func (e *engine) gitConflict(ctx context.Context, c change, ci conflictItem) ([]
 	case own:
 		// This device's own earlier commit, whose answer never came. Or one of a copy of this computer,
 		// or from before it was put back from a backup: git's log tells (wentOn).
-	case stored.Kind == contract.EntryDir, c.op == contract.OpMkdir, c.base.Any, inner == "packed-refs", c.op == contract.OpDelete && isRef,
+	case stored.Kind == contract.EntryDir, c.op == contract.OpMkdir, c.base.Any, isPackedRefs(c.path), c.op == contract.OpDelete && isRef,
 		ci.Authority != "" && ci.Authority != self:
 		// No new commit stands in packed-refs alone (unpack), and a ref that moved is not deleted.
 		e.gitLoser(ctx, c)
@@ -984,15 +984,19 @@ func drops(did string, last bool) bool {
 // warnBranch tells the owner where the commits of a losing ref are (conflict_branch). The warning
 // goes when the kept ref does (delRec).
 func (e *engine) warnBranch(kept, orig, device string) {
-	g, inner, _ := gitDirOf(orig)
+	g, inner := e.repoPath(orig)
 	ref := strings.TrimPrefix(kept, g+"/")
 	beside := strings.TrimPrefix(ref, "refs/heads/")
-	msg := fmt.Sprintf("Two devices moved %s. The one from %s is kept as %s.", inner, device, ref)
+	in := ""
+	if _, name, ok := strings.Cut(g, "/.git/modules/"); ok {
+		in = " in the submodule " + name
+	}
+	msg := fmt.Sprintf("Two devices moved %s%s. The one from %s is kept as %s.", inner, in, device, ref)
 	if branch, ok := strings.CutPrefix(inner, "refs/heads/"); ok {
 		// git merge stops at the other device's files, which lie there uncommitted.
-		msg = fmt.Sprintf("Two devices moved the branch %s. The commits from %s are on the branch %s. To have both, commit your files, then merge it.", branch, device, beside)
+		msg = fmt.Sprintf("Two devices moved the branch %s%s. The commits from %s are on the branch %s. To have both, commit your files, then merge it.", branch, in, device, beside)
 	} else if isHead(inner) {
-		msg = fmt.Sprintf("Two devices checked out something else. The commits that %s made without a branch are on the branch %s.", device, beside)
+		msg = fmt.Sprintf("Two devices checked out something else%s. The commits that %s made without a branch are on the branch %s.", in, device, beside)
 	}
 	e.warn(contract.WarnConflictBranch, kept, msg, map[string]any{"path": orig, "conflictRef": ref})
 	e.log.Warn("a git ref lost to another device's and was kept", "path", orig, "conflictRef", ref)

@@ -70,12 +70,17 @@ func TestOwnServerPower(t *testing.T) {
 	w.powerImage(t)
 	image := w.publish(t, firstVersion, "")
 
-	install := func(script string, env ...string) {
+	tryInstall := func(script string, env ...string) (string, error) {
 		t.Helper()
 		mustDocker(t, "cp", filepath.Join(w.repo, script), w.server+":/root/install.sh")
 		cmd := exec.Command("docker", "exec", "-i", w.server, "sh", "/root/install.sh", "--image", image, "--env-stdin")
 		cmd.Stdin = strings.NewReader(strings.Join(env, "\n") + "\n")
-		if out, err := cmd.CombinedOutput(); err != nil {
+		out, err := cmd.CombinedOutput()
+		return string(out), err
+	}
+	install := func(script string, env ...string) {
+		t.Helper()
+		if out, err := tryInstall(script, env...); err != nil {
 			t.Fatalf("%s: %v\n%s", script, err, out)
 		}
 	}
@@ -95,6 +100,15 @@ func TestOwnServerPower(t *testing.T) {
 		waitTurnDone(t, w.r, sid)
 	}
 
+	// The early version has /work in its container, which an update would delete. Today's install stops there and names the step
+	// by hand (D-621): it works as it stands, and the server stays the same machine.
+	out, err := tryInstall("deploy/install.sh")
+	i := strings.Index(out, "docker stop ")
+	if err == nil || i < 0 || !strings.Contains(out, "Nothing changed") {
+		t.Fatalf("an update of the early version: %v\n%s", err, out)
+	}
+	byHand, _, _ := strings.Cut(out[i:], "\n")
+	w.mustConsole(t, w.server, "root", byHand)
 	install("deploy/install.sh")
 	if m := w.waitOnline(t); m.DeviceID != old.DeviceID {
 		t.Fatalf("the update made a new machine: %+v, was %+v", m, old)
@@ -118,8 +132,10 @@ func TestOwnServerPower(t *testing.T) {
 	if sessionsOn {
 		w.prompt(t, sid, "fake:run (setsid sleep 4321 > /dev/null 2>&1 &)\nfake:write power/last.md last\nfake:echo done", 2)
 	} else {
-		// The job itself writes the file of the last moment, once the stop tells it to end.
-		begins(t, w.r, `sleep 4321 & trap 'mkdir -p power; printf last > power/last.md; exit' TERM; wait`)
+		// The job itself writes the file of the last moment, once the stop tells it to end. It counts as a program from the
+		// moment it runs: a start that still waits is none (power.md §11.5).
+		begins(t, w.r, `sleep 4321 & trap 'printf last > power/last.md; exit' TERM; mkdir -p power; printf on > power/runs.md; wait`)
+		waitRouterFile(t, w.r, "power/runs.md")
 	}
 	if status, body := w.stop(t, false); status >= 300 && status != 409 {
 		t.Fatalf("a stop with a program that runs answered %d %s", status, body)

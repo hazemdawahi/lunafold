@@ -1365,7 +1365,9 @@ func (w *trees) undone(made map[string]string) (out []string) {
 		who, _, _ := strings.Cut(f, "-")
 		for line := range strings.Lines(w.must(w.a, "shop", "show", "--name-status", "--format=", id)) {
 			if kind, name, _ := strings.Cut(strings.TrimSpace(line), "\t"); kind != "A" || !strings.HasPrefix(name, who+"-") {
-				out = append(out, f+": "+strings.TrimSpace(line))
+				// A commit without a parent was made while its branch was not there.
+				parents := strings.TrimSpace(w.must(w.a, "shop", "log", "-1", "--format=%p", id))
+				out = append(out, fmt.Sprintf("%s after %q: %s", f, parents, strings.TrimSpace(line)))
 			}
 		}
 	}
