@@ -101,6 +101,13 @@ func (e *engine) repoIn(p string) string {
 	return parts[len(parts)-1]
 }
 
+// repoPath is the repository that p is in (repoIn), and p inside it. What two devices commit at once is kept in a submodule's
+// repository as in the .git around it (state.md §12.3).
+func (e *engine) repoPath(p string) (g, inner string) {
+	g = e.repoIn(p)
+	return g, strings.TrimPrefix(strings.TrimPrefix(p, g), "/")
+}
+
 // indexLocked reports whether the .git directory g has an index.lock (a git command is running).
 func (e *engine) indexLocked(g string) bool {
 	st, err := e.lstatPath(joinPath(g, "index.lock"))
@@ -142,8 +149,8 @@ func (e *engine) gitLoser(ctx context.Context, c change) bool {
 
 // gitLoses is gitLoser for a file of which the owner's lines do not count on.
 func (e *engine) gitLoses(ctx context.Context, c change) bool {
-	_, inner, _ := gitDirOf(c.path)
-	if c.op == contract.OpPut && c.kind == contract.EntryFile && inner != "packed-refs" {
+	_, inner := e.repoPath(c.path)
+	if c.op == contract.OpPut && c.kind == contract.EntryFile && !isPackedRefs(c.path) {
 		data, err := e.fs.readFile(c.name, 64<<20)
 		switch {
 		case e.fs.unread(err):

@@ -9682,6 +9682,15 @@ D-1165 to D-1167: stream.md §7.6, jobs.md §14.1, power.md §1.2. The wire stay
   waited for that change without end, and each command in the project ended after ten minutes with the name of an object. Nothing is
   lost by it: what the refs, logs and indexes on this disk name still stays (D-1175). Cost: none. Source: app/internal/sync/apply.go
   `tryAgain`, app/internal/sync/gitreach.go.
+- **D-1186 In a submodule both commits stay too.** The repository of a submodule lies in the `.git` around it
+  (`modules/<name>`). When two devices commit there at once, or make a commit without a branch, as `git submodule update`
+  leaves it, the one that loses gets its own branch in that repository: `<branch>-from-<device>-<commit>`, as in any other.
+  The warning names the submodule. The older entries of its stash are kept as well, and a file there that only went back to
+  an earlier state counts as that. Why: the rule asked for a path that begins with `refs/` in the outer `.git`, so in a submodule the
+  second commit was written over the first. That one was on no branch and in no log on any device, until a `git gc` took it.
+  A review found it. Cost: none known. What is left: the `packed-refs` of a submodule goes as one file, so a commit that `git
+  gc` packed there in that very moment gets no branch of its own. Source: state.md §12.3; app/internal/sync/git.go
+  `repoPath`, app/internal/sync/gitkeep.go; https://git-scm.com/docs/gitrepository-layout.
 
 ## 121. A repository that is begun anew (2026-12-28)
 

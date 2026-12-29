@@ -1835,7 +1835,9 @@ that met the lock does not wait for `expiresAt`. None goes out when a folder clo
    gap and without a step that may drop commits (an amend of that commit, a reset, a rebase): `git pull` brought it
    from another repository before the sync did. A kept branch is committed as a new file with `conflictOf`, reaches
    every device (the router sends `files.conflict`), and raises warning `conflict_branch`, whose text names both
-   branches and which goes with the branch. The owner merges and deletes it like any branch.
+   branches and which goes with the branch. The owner merges and deletes it like any branch. All of this holds for the
+   repository of a submodule too (`.git/modules/<name>`, D-1186): what is kept lies in that one, and the text names the
+   submodule.
 
    **A worktree whose branch another device takes** (D-1071). git has a branch checked out in one place only, but it
    does not see the worktrees of another device. So before another device's change moves or deletes a branch, or the
