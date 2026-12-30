@@ -500,7 +500,7 @@ describe("Docker that the owner installs himself", () => {
   it("gets the time to start by itself", async () => {
     const w = byHand(4);
     expect(await w.add(), w.drawn(80)).toBe(0);
-    expect(w.events.filter((e) => e.kind === "ask")).toEqual([]);
+    expect(w.events.filter((e) => e.kind === "ask").map((e) => e.text)).toEqual([SAYS.agree_again]); // for the folder, and not for Docker
     expect(w.lines().filter((l) => l.startsWith("Docker"))).toEqual(["Docker is missing. This installs it:", "Docker runs on build-box."]);
   });
 
@@ -544,4 +544,86 @@ it("does not count the time that the owner took for his answer", async () => {
   slow.before = (what) => void (what === "ask" && (slow.clock.time += 900_000));
   await slow.add();
   expect(slow.lines().find((l) => l.includes(", in "))).toBe(quick.lines().find((l) => l.includes(", in ")));
+});
+
+describe("the yes to the whole folder", () => {
+  const gets = "build-box gets all your projects (31 projects, 2.1 GB), without their .env values. Private projects stay where they are.";
+  /** A server that this hub had before anybody was asked, or whose yes ended. */
+  const waiting = (w: World): void => {
+    Object.assign(w.server.facts, { docker: "sudo", image: "yes", container: "running", files: "yes", volumes: "yes", version: "0.2.0", who: "connected", device: "dev_1" });
+    w.hub.server = { deviceId: "dev_1", name: "build-box", state: "ready", waitsForYes: true };
+    w.server.signedIn = [{ agent: "claude", at: 0 }];
+    w.record = { own: { mode: "ssh", host: "sam@build-box", deviceId: "dev_1", signIn: "confirmed" }, done: { machineSecrets: 1 } };
+  };
+  const ready = { docker: "ok", image: "no", container: "none", volumes: "no" };
+
+  it("is asked for before anything is installed, and a no changes nothing", async () => {
+    const w = new World();
+    Object.assign(w.server.facts, ready);
+    w.answers = ["no"];
+    expect(await w.add()).toBe(1);
+    expect(w.lines()).toContain(gets);
+    expect(w.lines().at(-1)).toBe("Nothing changed on build-box.");
+    expect([w.hub.codes, w.server.started, w.server.dockerInstalls]).toEqual([[], 0, 0]);
+  });
+
+  it("is said by --yes, and without it nobody at the terminal ends the add", async () => {
+    const w = new World();
+    Object.assign(w.server.facts, ready);
+    w.terminal = false;
+    expect(await w.add()).toBe(1);
+    expect(w.lines().at(-1)).toBe("This needs your yes, and there is no terminal to say it on. Add --yes to the command.");
+    expect(w.server.started).toBe(0);
+    expect(await w.add({ yes: true })).toBe(0);
+    expect(w.lines()).toContain(gets);
+    expect(w.server.started).toBe(1);
+  });
+
+  it("is one question together with Docker", async () => {
+    const w = new World();
+    w.answers = [""];
+    expect(await w.add()).toBe(0);
+    expect(w.events.filter((e) => e.kind === "ask")).toHaveLength(1);
+    expect(w.lines()).toContain(gets);
+  });
+
+  it("goes to the hub for a server that waits, and nothing is installed again", async () => {
+    const w = new World();
+    waiting(w);
+    expect(await w.add()).toBe(0);
+    expect([w.hub.yeses, w.server.started]).toEqual([["dev_1"], 0]);
+    expect(w.lines()).toContain(gets);
+    // The next add asks nothing.
+    expect(await w.add()).toBe(0);
+    expect([w.hub.yeses.length, w.events.filter((e) => e.kind === "ask").length]).toEqual([1, 0]);
+  });
+
+  it("a no leaves a server waiting", async () => {
+    const w = new World();
+    waiting(w);
+    w.answers = ["no"];
+    expect(await w.add()).toBe(1);
+    expect([w.hub.yeses, w.server.started]).toEqual([[], 0]);
+    expect(w.hub.server?.waitsForYes).toBe(true);
+  });
+
+  it("is not asked for where the projects have no room, and both numbers are said", async () => {
+    const w = new World();
+    Object.assign(w.server.facts, { ...ready, disk_free_mb: "4800" }); // 5.0 GB, of which 40 % are 2.0
+    expect(await w.add()).toBe(1);
+    expect(w.lines().at(-1)).toBe(
+      "build-box has too little room: your projects are 2.1 GB, and it has 5.0 GB free, of which Lunafold fills at most 40 %. Free some space or take a bigger disk, then add it again.",
+    );
+    expect([w.hub.codes, w.server.started, w.server.dockerInstalls, w.trace.includes("ask")]).toEqual([[], 0, 0, false]);
+    w.server.facts.disk_free_mb = "5120"; // 5.4 GB
+    expect(await w.add()).toBe(0);
+  });
+
+  it("needs a program and a hub that know it", async () => {
+    const w = new World();
+    w.hub.folder = undefined;
+    expect(await w.add()).toBe(1);
+    expect(w.lines().at(-2)).toBe("Lunafold on this computer is an older version. Run this, then add the server again:");
+    expect(w.server.started).toBe(0);
+  });
 });

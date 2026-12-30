@@ -76,8 +76,10 @@ export interface AddIo {
   release(): Promise<Release>;
   /** `lunafold add --hub`. */
   hub(): Promise<Answer<AddHubAnswer>>;
-  /** `lunafold add --code`. */
+  /** `lunafold add --code`, for a server whose whole folder the owner said yes to. */
   code(name: string, address: string): Promise<Answer<EnrollmentCodeResponse>>;
+  /** `lunafold add --whole-folder`: the owner's yes for a server that the hub has already. */
+  wholeFolder(deviceId: string): Promise<Answer<unknown>>;
   /** `lunafold add --stopped`: nobody works on that add any more. What comes of it changes nothing here. */
   stopped(addId: string): Promise<unknown>;
   /**
@@ -189,7 +191,8 @@ export function nodeAddIo(setup: AddSetup, screen: AddScreen): AddIo {
       if ((await fs.stat(join(dir, "config.json"))) === null || (await fs.stat(program)) === null) return failure("not_set_up");
       return ask<AddHubAnswer>(["add", "--hub"], (a) => typeof a.hub === "string" && Array.isArray(a.connects));
     },
-    code: (name, address) => ask<EnrollmentCodeResponse>(["add", "--code", "--name", name, "--address", address], (a) => typeof a.code === "string"),
+    code: (name, address) => ask<EnrollmentCodeResponse>(["add", "--code", "--name", name, "--address", address, "--agreed"], (a) => typeof a.code === "string"),
+    wholeFolder: (deviceId) => ask(["add", "--whole-folder", deviceId], () => true),
     stopped: (addId) => ask(["add", "--stopped", addId], () => true),
     async login(agent, address, socket) {
       return (await exec.run(program, ["agent", "login", agent, "--on", address, "--if-needed"], { inherit: true, env: sharing(socket) })).code === 0;

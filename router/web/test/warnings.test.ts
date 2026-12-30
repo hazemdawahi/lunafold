@@ -113,6 +113,9 @@ describe("the words of a warning", () => {
     const unsent = (path: string, rule: string) => say(warning("invalid_name", { details: { path, rule } }));
     expect(unsent("shop/a:b.txt", "segment")).toBe("The name shop/a:b.txt cannot sync. Give it another name, and it syncs.");
     expect(unsent("data/all.tar", "maxFileBytes")).toBe("data/all.tar is too big to sync. A file can have up to 5 GB.");
+    const noRoom = (more: object) => say(warning("invalid_name", { details: { path: "p1/film.mp4", rule: "no_room", bytes: 5e9, limit: 4e9, ...more } }));
+    expect(noRoom({})).toBe("Your hub has no room for p1/film.mp4 from build-box. It has 5 GB. The hub holds up to 4 GB. Make room, or add a card at Cloudflare for more. To leave it out, add a line to .lunafoldignore.");
+    expect(noRoom({ path: "p1/.git", project: "p1" })).toContain("Your hub has no room for the newest commits of p1 from build-box. ");
     expect(unsent(".claude/settings.json", "invalid_json")).toBe(".claude/settings.json is not valid JSON. The file does not sync until you repair it on build-box.");
     expect(unsent("train/data/pg", "database")).toBe("The database in train/data/pg stays on build-box. Copy a dump of it to have it on your other machines.");
     expect(unsent("train/data/runs.db", "database_open")).toBe("train/data/runs.db waits on build-box. It syncs once the program that wrote it has closed it.");

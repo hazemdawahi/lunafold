@@ -12,9 +12,11 @@ const SAME = ['price cost costs pay bill money', 'remove uninstall delete', 'log
 
 // Other names of a page. They count as its title does, so that a word that stands in many texts finds its page first.
 const ALSO = {
-  '/docs/setup': 'install installation get started begin', '/docs/machines': 'another new second computer laptop desktop server gpu add join',
-  '/docs/environments': 'environment env variables vars dotenv .env values secrets', '/docs/agents': 'claude codex opencode antigravity google gemini subscription',
-  '/docs/cli': 'command commands terminal cli', '/docs/costs': 'price free cost card', '/docs/what-syncs': 'sync editor vscode cursor folder',
+  '/docs/setup': 'install installation get started begin', '/docs/computers': 'another new second computer laptop desktop add join',
+  '/docs/servers': 'server vps cloud docker gpu add connect', '/docs/jobs': 'run command remote job background training results',
+  '/docs/env-files': 'environment env variables vars dotenv .env values secrets', '/docs/for-coding-agents': 'mcp claude codex agent tools',
+  '/docs/recovery': 'backup history versions restore undo conflict', '/docs/remove-a-machine': 'revoke lost stolen hacked',
+  '/docs/cli': 'command commands terminal cli', '/docs/costs': 'price free cost card limit size', '/docs/what-syncs': 'sync private ignore folder',
 };
 
 const START = '(?<![\\p{L}\\p{N}])'; // where a word starts, in a pattern

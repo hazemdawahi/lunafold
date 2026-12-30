@@ -52,7 +52,7 @@ export class Tunnels {
   private pairOf(deviceId: string, laptop: boolean, peer: string, data: boolean): string {
     const { app } = this;
     if (data) {
-      const relay = laptop ? app.data.desk.transfers.relay(deviceId, peer) : null;
+      const relay = laptop && app.bigFilesOn ? app.data.desk.transfers.relay(deviceId, peer) : null;
       if (relay === null) throw new FilesError("forbidden", "the two computers have no transfer");
       return relayTag(relay.to, relay.from);
     }

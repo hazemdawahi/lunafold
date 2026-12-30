@@ -1,6 +1,6 @@
 // Commit log (state.md §6, §7): one row per commit (split into parts of ≤ LOG_PART_MAX_BYTES), items as JSON.
 // History, "deleted" and "as of seq" are answered by scanning retained rows newest first.
-import { DEFAULTS, type ChangeItem, type ChangeRecord, type DeletedItem, type Entry, type HistoryVersion } from "../../../../contracts/ts/src/index.ts";
+import { DEFAULTS, type ChangeItem, type ChangeRecord, type ChangeSigned, type DeletedItem, type Entry, type HistoryVersion } from "../../../../contracts/ts/src/index.ts";
 import type { Db } from "../db.ts";
 import { cmpCodePoints, inSubtree } from "./tree.ts";
 
@@ -17,6 +17,15 @@ export interface LogItem {
   h: HistoryOp;
   /** Entry before this commit touched the path (null when absent). */
   v: Entry | null;
+  /** The signature of a delete; an entry has its own. */
+  s?: ChangeSigned;
+}
+
+/** What was signed again (state.md §18.8): the entry as it is, or null for a delete. The feed says it, no history does. */
+export interface LogSign {
+  p: string;
+  e: Entry | null;
+  s: ChangeSigned;
 }
 
 export interface LogRecord {
@@ -26,6 +35,7 @@ export interface LogRecord {
   writerName: string;
   message: string | null;
   items: LogItem[];
+  signs?: LogSign[];
 }
 
 interface LogRow {
@@ -36,6 +46,27 @@ interface LogRow {
   writer_name: string;
   message: string | null;
   items: string;
+  /** Only read by the feed: what reads the history reads `items`. */
+  signs?: string | null;
+}
+
+/** JSON arrays of at most LOG_PART_MAX_BYTES, always one. */
+function partsOf(items: readonly unknown[]): string[] {
+  const parts: string[] = [];
+  let current: string[] = [];
+  let size = 0;
+  for (const item of items) {
+    const j = JSON.stringify(item);
+    if (current.length > 0 && size + j.length > LOG_PART_MAX_BYTES) {
+      parts.push(`[${current.join(",")}]`);
+      current = [];
+      size = 0;
+    }
+    current.push(j);
+    size += j.length + 1;
+  }
+  parts.push(`[${current.join(",")}]`);
+  return parts;
 }
 
 const withoutChunks = (e: Entry | null): Entry | null => {
@@ -71,23 +102,10 @@ export class CommitLog {
   }
 
   append(ns: string, r: LogRecord): void {
-    const parts: string[] = [];
-    let current: string[] = [];
-    let size = 0;
-    for (const item of r.items) {
-      const j = JSON.stringify(item);
-      if (current.length > 0 && size + j.length > LOG_PART_MAX_BYTES) {
-        parts.push(`[${current.join(",")}]`);
-        current = [];
-        size = 0;
-      }
-      current.push(j);
-      size += j.length + 1;
-    }
-    parts.push(`[${current.join(",")}]`);
-    parts.forEach((items, part) =>
+    const [items, signs] = [partsOf(r.items), r.signs?.length ? partsOf(r.signs) : []];
+    for (let part = 0; part < Math.max(items.length, signs.length); part++) {
       this.db.run(
-        "INSERT INTO log (ns, seq, part, at, writer, writer_name, message, items) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+        "INSERT INTO log (ns, seq, part, at, writer, writer_name, message, items, signs) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
         ns,
         r.seq,
         part,
@@ -95,18 +113,22 @@ export class CommitLog {
         r.writer,
         r.writerName,
         r.message,
-        items,
-      ),
-    );
+        items[part] ?? "[]",
+        signs[part] ?? null,
+      );
+    }
   }
 
   private rowsToRecords(rows: LogRow[]): LogRecord[] {
     const out: LogRecord[] = [];
     for (const row of rows) {
       const items = JSON.parse(row.items) as LogItem[];
+      const signs = row.signs ? (JSON.parse(row.signs) as LogSign[]) : [];
       const last = out[out.length - 1];
-      if (last !== undefined && last.seq === row.seq) last.items.push(...items);
-      else out.push({ seq: row.seq, at: row.at, writer: row.writer, writerName: row.writer_name, message: row.message, items });
+      if (last !== undefined && last.seq === row.seq) {
+        last.items.push(...items);
+        last.signs!.push(...signs);
+      } else out.push({ seq: row.seq, at: row.at, writer: row.writer, writerName: row.writer_name, message: row.message, items, signs });
     }
     return out;
   }
@@ -135,7 +157,7 @@ export class CommitLog {
   /** Records with seq > since, stopping at roughly `maxBytes` of items or `limit` records. */
   after(ns: string, since: number, limit: number, maxBytes: number): { records: LogRecord[]; more: boolean } {
     const rows = this.db.all<LogRow>(
-      "SELECT seq, part, at, writer, writer_name, message, items FROM log WHERE ns = ? AND seq > ? ORDER BY seq, part LIMIT ?",
+      "SELECT seq, part, at, writer, writer_name, message, items, signs FROM log WHERE ns = ? AND seq > ? ORDER BY seq, part LIMIT ?",
       ns,
       since,
       limit * 4 + 4,
@@ -145,13 +167,14 @@ export class CommitLog {
     let seqs = 0;
     let lastSeq = -1;
     for (const row of rows) {
+      const size = row.items.length + (row.signs?.length ?? 0);
       if (row.seq !== lastSeq) {
-        if (seqs >= limit || (seqs > 0 && bytes + row.items.length > maxBytes)) break;
+        if (seqs >= limit || (seqs > 0 && bytes + size > maxBytes)) break;
         seqs++;
         lastSeq = row.seq;
       }
       picked.push(row);
-      bytes += row.items.length;
+      bytes += size;
     }
     const records = this.rowsToRecords(picked);
     const more = this.db.one("SELECT 1 AS x FROM log WHERE ns = ? AND seq > ? LIMIT 1", ns, lastSeq === -1 ? since : lastSeq) !== null;
@@ -166,7 +189,10 @@ export class CommitLog {
       deviceId: r.writer,
       deviceName: r.writerName,
       message: r.message,
-      items: r.items.map((i): ChangeItem => ({ path: i.p, op: i.o, entry: i.e, movedFrom: i.m })),
+      items: [
+        ...r.items.map((i): ChangeItem => ({ path: i.p, op: i.o, entry: i.e, movedFrom: i.m, ...(i.s && { signed: i.s }) })),
+        ...(r.signs ?? []).map(({ p, e, s }): ChangeItem => ({ path: p, op: e === null ? "delete" : e.kind === "dir" ? "mkdir" : "put", entry: e, movedFrom: null, ...(e === null && { signed: s }) })),
+      ],
     };
   }
 
@@ -234,6 +260,7 @@ export class CommitLog {
             deviceName: r.writerName,
             committedAt: r.at,
             message: r.message,
+            ...(i.s && { signed: i.s }),
           });
         }
         if (items.length > 0) by = { seq: r.seq, at: r.at, item: items[0]! };
@@ -413,7 +440,7 @@ export class CommitLog {
           if (seen.has(i.p)) continue;
           seen.add(i.p);
           if (i.o !== "delete" || i.v === null || (prefix !== "" && !inSubtree(prefix, i.p)) || exists(i.p)) continue;
-          out.push({ key: `${String(r.seq).padStart(16, "0")}\n${i.p}`, path: i.p, deletedSeq: r.seq, deletedAt: r.at, deviceName: r.writerName, lastEntry: withoutChunks(i.v)! });
+          out.push({ key: `${String(r.seq).padStart(16, "0")}\n${i.p}`, path: i.p, deletedSeq: r.seq, deletedAt: r.at, deviceName: r.writerName, lastEntry: withoutChunks(i.v)!, ...(i.s && { signed: i.s }) });
         }
       }
     }

@@ -9,6 +9,7 @@ import type { App } from "./app.ts";
 import { guardsWhileOff } from "./background.ts";
 import { parseBase, parseCommitRequest } from "./files/commit-validate.ts";
 import { withoutChunks, type NsRow } from "./files/engine.ts";
+import { checkReads, unsigned } from "./files/signed.ts";
 import { cmpCodePoints, inSubtree, isAncestor, nameOf, parentOf } from "./files/tree.ts";
 import { readWithin } from "./files/within.ts";
 import { idemLookup, idemStore } from "./idem.ts";
@@ -52,7 +53,21 @@ export function filesPrincipal(p: Principal | null): FilesPrincipal & { deviceKi
   }
 }
 
-const nsOf = (req: Req, write = false): NsRow => req.app.files.access(filesPrincipal(req.principal), req.params["ns"]!, write);
+function nsOf(req: Req, write = false): NsRow {
+  const p = filesPrincipal(req.principal);
+  const n = req.app.files.access(p, req.params["ns"]!, write);
+  checkReads(req.app.trustList(), p);
+  return n;
+}
+/** A route for pieces. */
+const pieces = (serve: (req: Req) => ReturnType<typeof reply>) => (req: Req) => {
+  if (isDevice(req.principal)) checkReads(req.app.trustList(), filesPrincipal(req.principal));
+  return serve(req);
+};
+/** The hub has no key: what it would write or delete by itself no machine takes (files-api.md §8.10). */
+const signedOnly = (app: App): void => {
+  if (app.trustList() !== null) throw unsigned();
+};
 const pathParam = (req: Req, name = "path", allowRoot = false): string => {
   const p = req.query[name] ?? "";
   validatePath(p, allowRoot);
@@ -163,6 +178,7 @@ function history(req: Req) {
 
 async function restore(req: Req) {
   const { app, at } = req;
+  signedOnly(app);
   const p = filesPrincipal(req.principal);
   const n = nsOf(req, true);
   const b = bodyOf(req);
@@ -295,7 +311,7 @@ function deleteLock(req: Req) {
 
 function listGuards(req: Req) {
   const state = req.query["state"] === "all" ? "all" : "pending";
-  const guards = req.app.data.desk.guards(req.app.guards.list(state, req.at));
+  const guards = req.app.data.guards(req.app.guards.list(state, req.at));
   return reply(200, { guards: req.app.sessionsOn ? guards : guardsWhileOff(guards, req.principal) });
 }
 
@@ -314,6 +330,7 @@ async function rejectGuard(req: Req) {
 // -- purge (files-api.md §8.9) ------------------------------------------------------------------
 
 async function purge(req: Req) {
+  signedOnly(req.app);
   requireStepUp(req);
   const p = filesPrincipal(req.principal);
   const n = nsOf(req, true);
@@ -485,11 +502,11 @@ export function filesRoutes(): Route[] {
     route("POST", "/v1/guards/{id}/confirm", ["web", "admin"], confirmGuard),
     route("POST", "/v1/guards/{id}/reject", ["web", "admin", ...dev], rejectGuard),
     route("POST", "/v1/ns/{ns}/purge", ["web"], purge),
-    route("POST", "/v1/blobs/missing", [...devWeb], blobsMissing),
-    route("PUT", "/v1/blobs/{sha256}", [...devWeb], blobPut),
-    route("POST", "/v1/blobs/batch", [...devWeb], blobBatch),
-    route("GET", "/v1/blobs/{sha256}", [...devWeb], blobGet),
-    route("POST", "/v1/blobs/batch-get", [...dev], blobBatchGet),
+    route("POST", "/v1/blobs/missing", [...devWeb], pieces(blobsMissing)),
+    route("PUT", "/v1/blobs/{sha256}", [...devWeb], pieces(blobPut)),
+    route("POST", "/v1/blobs/batch", [...devWeb], pieces(blobBatch)),
+    route("GET", "/v1/blobs/{sha256}", [...devWeb], pieces(blobGet)),
+    route("POST", "/v1/blobs/batch-get", [...dev], pieces(blobBatchGet)),
     route("GET", "/v1/ns/{ns}/file", [...devWeb], file),
     route("GET", "/v1/ns/{ns}/zip", [...devWeb], zip),
   ];

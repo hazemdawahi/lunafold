@@ -1,5 +1,5 @@
 import { useMemo } from "react";
-import { SERVER_ADDRESS, type DeploymentStatus } from "../../contract.ts";
+import { SERVER_ADDRESS, type DeploymentStatus, type WaitsForYes } from "../../contract.ts";
 import { app } from "../../state/app.ts";
 import { useStore } from "../../state/store.ts";
 
@@ -40,7 +40,7 @@ export function joinCommand(workspace: string, host: string = location.host): st
 }
 
 /**
- * Typed on a computer that is there already: the line of the guide (docs/guide/machines.md), or with the address of a
+ * Typed on a computer that is there already: the line of the guide (docs/guide/servers.md), or with the address of a
  * server whose add stopped. The owner pastes it into a terminal, so an address of another form, which could start another
  * command, is never in it. zsh reads the brackets of an IPv6 address as a pattern, unless they are quoted.
  */
@@ -49,3 +49,6 @@ export function addCommand(address = ""): string {
   return `npx lunafold add ${/[[\]]/.test(known) ? `'${known}'` : known}`;
 }
 export const ADD_COMMAND = addCommand();
+
+/** A server that gets nothing before the yes to the whole folder (contracts/whole-folder.md §2). */
+export const waitsForYesWords = ({ address }: WaitsForYes): string => `It waits for your yes. To give it, type on your computer: \`${addCommand(address)}\``;

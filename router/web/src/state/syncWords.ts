@@ -1,5 +1,5 @@
 import { D, type DeviceSync, type DeviceSyncProblem, type WarningCode } from "../contract.ts";
-import { formatBytes } from "../lib/format.ts";
+import { formatBytes, formatStored } from "../lib/format.ts";
 import { agentName } from "./agents.ts";
 import type { Machine } from "./machines.ts";
 import { onFirstScreen, withSessions } from "./side.ts";
@@ -84,7 +84,10 @@ export function syncSentence(sync: DeviceSync | undefined, { spaces, named, noRo
       // What moves is there in a moment, most of the time.
       return moving(up, sync.down, locale) + (now - (lastSyncAt ?? now) >= D.webRefusedShowAfterMs ? last : "");
     case "paused":
-      if (sync.pausedReason === "space_too_large") return `${the} is too big for its disk.`;
+      if (sync.pausedReason === "space_too_large") {
+        const { noRoom: room } = sync;
+        return room ? `It has too little room: your projects are ${formatBytes(room.spaceBytes)}, and it has ${formatBytes(room.freeBytes)} free, of which Lunafold fills at most ${D.machineSpaceMaxPercent} %.` : `${the} is too big for its disk.`;
+      }
       return `Sync is paused there${pausedUntil ? ` until ${momentWords(pausedUntil, now, locale)}` : ""}.${last}`;
     case "folder_missing":
       // His first screen leads here, so it says what to do.
@@ -161,6 +164,13 @@ export function loneFiles(m: Pick<Machine, "id" | "name" | "device" | "state">, 
       const path = str(d.path)!;
       const spaceId = str(d.spaceId) ?? str(d.namespace);
       let line = `${path} is only ${there}: ${d.rule === "maxFileBytes" || d.rule === "too_large" ? tooBig(d.bytes) : BAD_NAME}`;
+      if (d.rule === "no_room") {
+        const project = str(d.project);
+        const what = project !== null ? `The newest commits of ${project || "the folder"} are` : `${path || "The folder"} is`;
+        const limit = typeof d.limit === "number" && d.limit > 0 ? ` It holds up to ${formatStored(d.limit)}.` : "";
+        line = `${what} only ${there}: your hub has no room for ${typeof d.bytes === "number" ? formatStored(d.bytes) : "it"}.${limit} Make room, or leave it out with a line in .lunafoldignore.`;
+      }
+      if (d.rule === "maxFileBytes" && str(d.project) !== null) line = `The newest commits of ${str(d.project) || "the folder"} are only ${there}, since ${path} is ${tooBig(d.bytes)}`;
       if (d.rule === "invalid_json") line = `${path} is not valid JSON. The file does not sync until you repair it ${there}.`;
       if (d.rule === "unreadable") line = `Lunafold may not read ${path} ${there}, so it does not sync.`;
       return { key: keyOf(spaceId, path), spaceId, path, line };

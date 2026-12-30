@@ -16,6 +16,8 @@ export interface AuthInput {
   origin: string | null;
   /** `Lunafold-Request` header. */
   csrf: string | null;
+  /** `Lunafold-Claim`: the secret of a computer that asks to join (trust.md §15.2). */
+  joinClaim?: string;
   /** `CF-Connecting-IP`. */
   ip: string | null;
   /** The network's operator and the country (`networkOf`); absent where the platform names none. */

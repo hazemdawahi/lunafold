@@ -82,8 +82,8 @@ beforeEach(() => {
   writeFileSync(at("look-1"), w.server.look());
   Object.assign(w.server.facts, { docker: "sudo", image: "yes", container: "running", files: "yes", volumes: "yes", version: "0.2.0", who: "connected", device: "dev_1" });
   writeFileSync(at("look-2"), w.server.look());
-  hubSays(1, { hub: HUB, connects: ["server", "line"] });
-  hubSays(2, { hub: HUB, connects: ["server"], servers: [{ deviceId: "dev_1", name: "build-box", state: "ready" }] });
+  hubSays(1, { hub: HUB, connects: ["server", "line"], folder: { projects: 31, bytes: 2_100_000_000 } });
+  hubSays(2, { hub: HUB, connects: ["server"], folder: { projects: 31, bytes: 2_100_000_000 }, servers: [{ deviceId: "dev_1", name: "build-box", state: "ready" }] });
 });
 afterEach(() => rmSync(home, { recursive: true, force: true }));
 
@@ -149,7 +149,7 @@ esac`);
   const { status, stderr } = piped(["sam@build-box", "--yes", ...FROM]);
   expect(status).toBe(1);
   expect(stderr).toBe("  × Your hub did not take this server: it has 16 servers. Remove one first.\n");
-  expect(calls("lunafold").filter((call) => call !== "add --hub")).toEqual(["add --code --name build-box --address sam@build-box"]);
+  expect(calls("lunafold").filter((call) => call !== "add --hub")).toEqual(["add --code --name build-box --address sam@build-box --agreed"]);
   expect(calls("ssh")).not.toContain("install");
   expect(calls("ssh").filter((call) => call.endsWith("sh -s"))).toHaveLength(1);
   expect(existsSync(at(".lunafold/setup-state.json"))).toBe(false);
@@ -179,7 +179,7 @@ it("without sessions of our own it knows no --key and opens no sign-in, also for
   expect(calls("lunafold")).toEqual([]);
   const { status, stdout, stderr } = piped(["sam@build-box", "--yes", ...FROM], env);
   expect([status, stderr]).toEqual([0, ""]);
-  expect(stdout).toMatch(/Full moon: build-box is connected, in \d+ s\.\n {2}It is on your dashboard now\.\n {2}A project goes there with its first job\.\n$/);
+  expect(stdout).toMatch(/Full moon: build-box is connected, in \d+ s\.\n {2}It is on your dashboard now\.\n {2}Your projects are on their way there\.\n$/);
   expect(stdout).not.toMatch(/sign|session|reply|Claude/i);
   expect(calls("lunafold").filter((call) => call.startsWith("agent"))).toEqual([]);
   expect(JSON.parse(read(".lunafold/setup-state.json")).own).not.toHaveProperty("signIn");
@@ -203,7 +203,7 @@ describe.skipIf(!python)("in a terminal", () => {
     expect(all).not.toContain(CODE.slice(0, 20));
     const text = lines.join("\n");
     expect(text).toContain("  ✓ build-box is connected to your hub.\n\n  Sign in to Claude on build-box\n");
-    expect(text).toMatch(/\n {2}○ ● {2}Full moon: build-box is connected, in \d+ s\.\n {2}It is on your dashboard now\.\n {2}A project goes there with its first job\.\n/);
+    expect(text).toMatch(/\n {2}○ ● {2}Full moon: build-box is connected, in \d+ s\.\n {2}It is on your dashboard now\.\n {2}Your projects are on their way there\.\n/);
     expect(text).not.toMatch(/a few seconds|This takes/);
     clean();
     // One connection for all of it.

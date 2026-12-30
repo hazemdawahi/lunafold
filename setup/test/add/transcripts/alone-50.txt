@@ -4,6 +4,10 @@
     Looking at build-box, a few seconds
   ✓ build-box: Ubuntu 24.04, 4 CPUs, 8 GB
     memory. Docker is missing.
+    build-box gets all your projects (31
+    projects, 2.1 GB), without their .env
+    values. Private projects stay where they
+    are.
     Lunafold sets up Docker on build-box. Your
     provider bills this server.
     Press Enter to go on, or type ? to see every
@@ -25,7 +29,7 @@
   ○ ●  Full moon: build-box is connected, in 1
        min 30 s.
   It is on your dashboard now.
-  A project goes there with its first job.
+  Your projects are on their way there.
 (0)
 
 == the same, and the owner wants to see every change first
@@ -34,6 +38,10 @@
     Looking at build-box, a few seconds
   ✓ build-box: Ubuntu 24.04, 4 CPUs, 8 GB
     memory. Docker is missing.
+    build-box gets all your projects (31
+    projects, 2.1 GB), without their .env
+    values. Private projects stay where they
+    are.
     Lunafold sets up Docker on build-box. Your
     provider bills this server.
     Press Enter to go on, or type ? to see every
@@ -70,7 +78,7 @@
   ○ ●  Full moon: build-box is connected, in 1
        min 30 s.
   It is on your dashboard now.
-  A project goes there with its first job.
+  Your projects are on their way there.
 (0)
 
 == a server where Docker runs: nobody is asked
@@ -79,6 +87,11 @@
     Looking at build-box, a few seconds
   ✓ build-box: Ubuntu 24.04, 4 CPUs, 8 GB
     memory. Ready for Lunafold.
+    build-box gets all your projects (31
+    projects, 2.1 GB), without their .env
+    values. Private projects stay where they
+    are.
+    Press Enter to go on, or type no to stop: (Enter)
     Preparing build-box, a few seconds
     Downloading Lunafold to build-box. This
     takes about 1 min
@@ -93,7 +106,7 @@
   ○ ●  Full moon: build-box is connected, in 49
        s.
   It is on your dashboard now.
-  A project goes there with its first job.
+  Your projects are on their way there.
 (0)
 
 == sudo asks for a password
@@ -103,6 +116,10 @@
   ✓ build-box: Ubuntu 24.04, 4 CPUs, 8 GB
     memory. Docker is missing.
   ! sudo on this server asks for your password.
+    build-box gets all your projects (31
+    projects, 2.1 GB), without their .env
+    values. Private projects stay where they
+    are.
     Lunafold sets up Docker on build-box. Your
     provider bills this server.
     Press Enter to go on, or type ? to see every
@@ -125,7 +142,7 @@
   ○ ●  Full moon: build-box is connected, in 1
        min 30 s.
   It is on your dashboard now.
-  A project goes there with its first job.
+  Your projects are on their way there.
 (0)
 
 == nobody at the terminal, and --yes
@@ -134,6 +151,10 @@
     Looking at build-box, a few seconds
   ✓ build-box: Ubuntu 24.04, 4 CPUs, 8 GB
     memory. Docker is missing.
+    build-box gets all your projects (31
+    projects, 2.1 GB), without their .env
+    values. Private projects stay where they
+    are.
     Lunafold sets up Docker on build-box. Your
     provider bills this server.
     Preparing build-box, a few seconds
@@ -153,7 +174,7 @@
   ○ ●  Full moon: build-box is connected, in 1
        min 30 s.
   It is on your dashboard now.
-  A project goes there with its first job.
+  Your projects are on their way there.
 (0)
 
 == the same command again: nothing is missing
@@ -184,6 +205,10 @@
     Looking at build-box, a few seconds
   ✓ build-box: Ubuntu 24.04, 4 CPUs, 8 GB
     memory. Docker is missing.
+    build-box gets all your projects (31
+    projects, 2.1 GB), without their .env
+    values. Private projects stay where they
+    are.
     Lunafold sets up Docker on build-box. Your
     provider bills this server.
   × This needs your yes, and there is no
@@ -197,6 +222,10 @@
     Looking at build-box, a few seconds
   ✓ build-box: Ubuntu 24.04, 4 CPUs, 8 GB
     memory. Docker is missing.
+    build-box gets all your projects (31
+    projects, 2.1 GB), without their .env
+    values. Private projects stay where they
+    are.
     Lunafold sets up Docker on build-box. Your
     provider bills this server.
   × Stopped. Nothing changed on build-box. The
@@ -209,6 +238,10 @@
     Looking at build-box, a few seconds
   ✓ build-box: Ubuntu 24.04, 4 CPUs, 8 GB
     memory. Docker is missing.
+    build-box gets all your projects (31
+    projects, 2.1 GB), without their .env
+    values. Private projects stay where they
+    are.
     Lunafold sets up Docker on build-box. Your
     provider bills this server.
     Press Enter to go on, or type ? to see every
@@ -230,7 +263,7 @@
   ○ ●  Full moon: build-box is connected, in 1
        min 30 s.
   It is on your dashboard now.
-  A project goes there with its first job.
+  Your projects are on their way there.
 (0)
 
 == Ctrl-C while Docker is set up
@@ -239,6 +272,10 @@
     Looking at build-box, a few seconds
   ✓ build-box: Ubuntu 24.04, 4 CPUs, 8 GB
     memory. Docker is missing.
+    build-box gets all your projects (31
+    projects, 2.1 GB), without their .env
+    values. Private projects stay where they
+    are.
     Lunafold sets up Docker on build-box. Your
     provider bills this server.
     Press Enter to go on, or type ? to see every
@@ -274,6 +311,10 @@
     Looking at build-box, a few seconds
   ✓ build-box: Ubuntu 24.04, 4 CPUs, 8 GB
     memory. Docker is missing.
+    build-box gets all your projects (31
+    projects, 2.1 GB), without their .env
+    values. Private projects stay where they
+    are.
     Lunafold sets up Docker on build-box. Your
     provider bills this server.
     Press Enter to go on, or type ? to see every
@@ -310,6 +351,10 @@
     Looking at build-box, a few seconds
   ✓ build-box: Ubuntu 24.04, 4 CPUs, 8 GB
     memory. Docker is missing.
+    build-box gets all your projects (31
+    projects, 2.1 GB), without their .env
+    values. Private projects stay where they
+    are.
     Lunafold sets up Docker on build-box. Your
     provider bills this server.
     Press Enter to go on, or type ? to see every

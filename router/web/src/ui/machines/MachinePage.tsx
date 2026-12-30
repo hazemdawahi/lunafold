@@ -32,6 +32,7 @@ import { machineIcon } from "../shared/machineIcon.ts";
 import { Notices } from "../shared/Notices.tsx";
 import { Page } from "../shared/Page.tsx";
 import { Disc, QUIET_TEXT, UnderRows, useRowPage, WordButton } from "../shared/Rack.tsx";
+import { waitsForYesWords } from "./connects.ts";
 import { FactGrid } from "./FactGrid.tsx";
 import { factsOf } from "./facts.ts";
 import { todayFacts } from "./limits.ts";
@@ -339,7 +340,7 @@ function Whole({ m, status, ours, onRemoving }: { m: Machine; status: Deployment
   const held = heldWords(m, warnings);
   // What the hub said before it went away is no word about now. The line keeps its place until there is one.
   const says = stale || away ? null : syncSentence(d?.fileSync, { spaces: status.spaces, ...heldBack(m, warnings), now });
-  const sync = d?.fileSync ? (says ?? "") : null;
+  const sync = d?.waitsForYes ? waitsForYesWords(d.waitsForYes) : d?.fileSync ? (says ?? "") : null;
   // The server goes on also after that computer was removed.
   const by = d?.addedBy ? [{ label: "Added by", value: machines.find((x) => x.device?.deviceId === d.addedBy)?.name ?? "A computer that is gone" }] : [];
   const facts = [...factsOf(m, stale), ...by, ...(s ? todayFacts(s, status.settings) : [])];

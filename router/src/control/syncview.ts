@@ -60,6 +60,7 @@ export function syncView(report: SyncReport, facts: SyncFacts): DeviceSync {
     if (one?.space && !["moving", "unknown", "in_sync"].includes(first)) view.spaceId = one.n.ns;
     if (first === "error" && one?.n.errorCode !== undefined) view.errorCode = one.n.errorCode;
   }
+  const noRoom = all.find((x) => x.n.noRoom !== undefined)?.n.noRoom;
   const paused = all.find((x) => x.n.pausedReason !== undefined)?.n;
   const problems = all.flatMap(({ n, space }) => (space ? (n.problems ?? []).map((p) => ({ spaceId: n.ns, ...p })) : [])).sort((a, b) => a.since - b.since);
   const problemCount = sum(all.map((x) => x.n.problemCount ?? 0));
@@ -81,5 +82,6 @@ export function syncView(report: SyncReport, facts: SyncFacts): DeviceSync {
     ...(facts.names && problems.length > 0 && { problems: problems.slice(0, DEFAULTS.syncProblemsMax) }),
     ...(problemCount > 0 && { problemCount }),
     ...(agentFiles.length > 0 && { agentFiles }),
+    ...(noRoom !== undefined && { noRoom }),
   };
 }

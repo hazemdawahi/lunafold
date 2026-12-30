@@ -216,6 +216,7 @@ const NOTES: Record<JobNote, (machine: string, project: string) => string> = {
   packages: (m, project) => `Lunafold did not install the packages of ${project} on ${m}.`,
   env: (m, project) => `${m} does not have the .env values of ${project}.`,
   left: (m) => `Some files that it wrote stay on ${m}: they cannot be read there, or their names do not sync.`,
+  changes: (m) => `Changes made elsewhere wait on ${m} while it runs.`,
 };
 
 /** Why a job was cut off; null for one that was not. */
@@ -262,7 +263,7 @@ export function jobNotes(job: JobView, m: JobMachine, project: string, now: numb
     ...(quiet ? [`It has been quiet for ${quiet}.`] : []),
     ...(cut ? [cut] : []),
     // One that sleeps has said so already, and the end of a job is no time to warn of it.
-    ...(job.notes ?? []).filter((n) => (n !== "sleeps" || (alive && !old)) && (n !== "left" || !job.databases || job.databases.others)).flatMap((n) => NOTES[n]?.(m.name, project) ?? []),
+    ...(job.notes ?? []).filter((n) => (n !== "sleeps" || (alive && !old)) && (n !== "changes" || alive) && (n !== "left" || !job.databases || job.databases.others)).flatMap((n) => NOTES[n]?.(m.name, project) ?? []),
     ...(job.databases ? databaseWords(job.databases, m.name) : []),
   ];
 }

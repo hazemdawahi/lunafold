@@ -226,7 +226,7 @@ async function bootstrap(req: Req) {
     app.db.setMeta("bootstrap_used", [...used, hash]);
     spaceView = app.files.createSpace({ name: spaceName, caseInsensitive }, at);
     created = app.devices.create("laptop", laptopInfo.name, at, { ...laptopInfo, primary: true });
-    if (provider === "fly") machineDevice = app.devices.create("machine", machineName, at);
+    if (provider === "fly") machineDevice = app.devices.create("machine", machineName, at, { wholeFolder: { at, by: created.deviceId } });
   });
   const laptopToken = await app.auth.issueDeviceToken(created.deviceId, at);
   const admin = await app.auth.issueAdminToken(created.deviceId, at);

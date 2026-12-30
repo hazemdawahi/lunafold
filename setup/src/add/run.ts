@@ -51,6 +51,7 @@ import {
   type Row,
   SAYS,
   serverLine,
+  size,
   type Stop,
   STOPS,
   told,
@@ -221,7 +222,8 @@ class Add {
     if (key) this.#keys = this.#keysFromEnv();
     this.#waiting(WAITS.hub);
     this.#release = await this.#or(io.release());
-    await this.#askHub();
+    // Its program is older than the yes to the whole folder.
+    if ((await this.#askHub()).folder === undefined) throw this.#stop("old_program");
     this.#unlock = await this.#or(io.lock());
     if (this.#unlock === null) throw this.#stop("setup_running");
     this.#record = await this.#or(io.record.read());
@@ -253,6 +255,7 @@ class Add {
         await this.#readKey();
         await this.#signedIn();
       }
+      await this.#giveYes();
       await this.#bigFiles();
       this.#say("full", SAYS.nothing);
       return this.#follow();
@@ -272,6 +275,7 @@ class Add {
     // Another computer can have been quicker with this server: then nobody uses this code any more (auth.md §3.1).
     if (this.#addId !== null) await this.#or(io.stopped(this.#addId).catch(() => undefined));
     this.#addId = null;
+    await this.#giveYes();
     await this.#bigFiles();
 
     const agents = this.#toSignIn();
@@ -289,7 +293,7 @@ class Add {
     // More than an hour was a night in between.
     this.#say("full", this.#installed && took < DEFAULTS.enrollmentCodeTtlMs ? SAYS.full : SAYS.full_later, { time: duration(took) });
     this.#say("info", SAYS.next);
-    this.#say("info", SAYS.projects);
+    if (this.#first("projects")) this.#say("info", SAYS.projects);
     await this.#follow();
   }
 
@@ -412,13 +416,20 @@ class Add {
     if (password && !io.terminal) throw this.#stop("no_password");
     if (server?.gpu !== undefined) this.#gpuAt = server.gpu.at;
     if (this.#gpu?.there === false && this.#options.gpu && this.#first("no gpu")) this.#say("info", SAYS.no_gpu);
+    // One that the hub has with his yes is not asked for again. What is there of the files already takes no more room.
+    const folder = whose !== "ours" || server?.waitsForYes === true;
+    if (whose === "new" && look.volumes !== "yes") this.#checkRoom(look);
     const parts: AgreementPart[] = [];
     if (part !== null && this.#first(part)) parts.push(part);
     // He typed --gpu, and nobody could look: the driver may be missing.
     if ((this.#gpu === null ? this.#options.gpu : this.#gpu?.driver) && this.#first("driver")) parts.push("gpu_driver");
     // A hub without room says so before he is asked. With room a no of his leaves no add in its list.
     let code = whose === "new" && !this.#hub?.connects.includes("server") ? await this.#newCode() : undefined;
-    await this.#agree(parts);
+    // A no to the driver alone is no end, and a no to the folder is one: each has its own question then.
+    const asks = folder && this.#first("folder");
+    const apart = asks && parts.length === 1 && parts[0] === "gpu_driver";
+    if (apart) await this.#agree([], true);
+    await this.#agree(parts, asks && !apart);
     const keys = whose === "maybe" ? [] : this.#keys;
     if (whose !== "maybe" && this.#first("keys")) await this.#takeKeys();
 
@@ -614,16 +625,17 @@ class Add {
   // ---- questions ------------------------------------------------------------------------------------------------------
 
   /** The one agreement (§6.8). A no to NVIDIA's driver alone is no end: the server comes without its GPU. */
-  async #agree(parts: readonly AgreementPart[]): Promise<void> {
+  async #agree(parts: readonly AgreementPart[], folder = false): Promise<void> {
     const says = agreement(parts, this.#name, this.#host.host);
-    if (says === null) return;
+    if (says === null && !folder) return;
     const driver = parts.includes("gpu_driver");
     const alone = driver && parts.length === 1;
     // Nobody can say it here, and the server's page then shows the command.
     if (alone && !this.#options.yes && !this.#io.terminal && this.#options.gpu === undefined) return;
-    this.#say("info", says.sentence);
+    if (folder) this.#say("info", SAYS.folder, this.#gets());
+    if (says !== null) this.#say("info", says.sentence);
     if (!this.#options.yes && !this.#io.terminal) throw this.#stop("needs_yes");
-    for (let question = alone ? SAYS.agree_driver : SAYS.agree; ; question = alone ? question : SAYS.agree_again) {
+    for (let question = alone ? SAYS.agree_driver : says === null ? SAYS.agree_again : SAYS.agree; ; question = alone ? question : SAYS.agree_again) {
       const answer = this.#options.yes ? "" : (await this.#ask(question))?.trim().toLowerCase();
       if (answer === "" || answer === "y" || answer === "yes" || answer === "ok") {
         if (driver) this.#wantsGpu = true;
@@ -634,8 +646,31 @@ class Add {
         this.#wantsGpu = false;
         return this.#show("note", { line: fill(SAYS.no_driver, { name: this.#name }), command: `npx lunafold add ${this.#options.address} --gpu` });
       }
-      if (answer === "?") for (const change of says.changes) this.#say("info", change);
+      if (answer === "?") for (const change of says?.changes ?? []) this.#say("info", change);
     }
+  }
+
+  /** What the server gets, as the hub counts it: the private projects are in no number. */
+  #gets(): Values {
+    const { projects, bytes } = this.#hub?.folder ?? { projects: 0, bytes: 0 };
+    return { projects: projects === 0 ? "none yet" : `${projects} ${projects === 1 ? "project" : "projects"}`, size: projects + bytes === 0 ? undefined : size(bytes) };
+  }
+
+  /** All or nothing, by the rule of the server itself (whole-folder.md §3): said before anything is installed. */
+  #checkRoom(look: Look): void {
+    const { bytes } = this.#hub?.folder ?? { bytes: 0 };
+    const free = Number(look.disk_free_mb) * 1024 * 1024;
+    if (look.disk_free_mb === "" || bytes * 100 <= free * DEFAULTS.machineSpaceMaxPercent) return;
+    throw this.#stop("no_room", { ...this.#gets(), free: size(free), most: String(DEFAULTS.machineSpaceMaxPercent) });
+  }
+
+  /** His yes for a server that the hub had before it. Where no install of this run has asked, this does. */
+  async #giveYes(): Promise<void> {
+    const server = this.#server;
+    if (server?.waitsForYes !== true) return;
+    if (this.#first("folder")) await this.#agree([], true);
+    this.#answer(await this.#or(this.#io.wholeFolder(server.deviceId)));
+    if (this.#first("projects")) this.#say("info", SAYS.projects);
   }
 
   /** --key: the keys that the environment has. */

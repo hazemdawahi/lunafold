@@ -19,13 +19,16 @@ $packages = 'sync', 'proc', 'ownfile', 'envfile', 'keephere', 'agents/claude', '
     'agentstate', 'runtime/engine', 'runtime/cli', 'runtime/wrapper', 'runtime/node', 'runtime/tray', 'runtime/winstart', 'firstlook'
 # A command on a PC and its big files (D-1140 to D-1145).
 $ofJobs = 'jobs', 'jobs/keeper', 'jobs/store', 'jobs/tools', 'runtime/jobhost', 'runtime/starts', 'runtime/keepawake', 'runtime/hardware', 'data', 'data/disk', 'data/inuse', 'runtime/datasync', 'runtime/datapipe'
-# windows.yml gives each part a machine of its own. The tests of sync take longer than all of 'rest' together, so they have four,
-# which run what has such a name: sync-1 the longest ones, sync-2 half of the tests with git, and sync-3 and sync-4 all that is left. A new
-# test is in one of them by itself. cmd takes neither | nor ^ in an argument.
+# windows.yml gives each part a machine of its own. The tests of sync take longer than all of 'rest' together, so they have five,
+# which run what has such a name: sync-1 the longest ones, sync-5 the longest with git, sync-2 the storm, those about Windows and some
+# with git, and sync-3 and sync-4 all that is left. A new test is in one of them by itself. cmd takes neither | nor ^ in an argument. A
+# part that needs more than 15 of its 20 minutes ($testMinutes) is too full: a slow machine does not end it, and that looks like a test
+# that hangs.
 $part = $env:LUNAFOLD_TEST_PART
-$run, $skip = @{ 'sync-1' = 'Test[SW]', ''; 'sync-2' = 'TestGit[A-G]', ''; 'sync-3' = 'Test[0-9A-K_]', 'TestGit[A-G]'; 'sync-4' = 'Test[L-RT-VX-Z]', '' }["$part"]
+$run, $skip = @{ 'sync-1' = 'Test[SW]', 'Test[SW][it][no][dr]'; 'sync-2' = 'Test[GSW][it][not][AC-Gdr]', ''
+    'sync-3' = 'Test[0-9A-K_]', 'TestGit[A-Gdr]'; 'sync-4' = 'Test[L-RT-VX-Z]', ''; 'sync-5' = 'TestGitB', '' }["$part"]
 $packages = @(switch ($part) {
-    { $_ -in 'sync-1', 'sync-2', 'sync-3', 'sync-4' } { 'sync' }
+    { $_ -in 'sync-1', 'sync-2', 'sync-3', 'sync-4', 'sync-5' } { 'sync' }
     'jobs' { $ofJobs }
     'rest' { $packages | Where-Object { $_ -ne 'sync' } }
     default { if ($part) { throw "no part of the tests is called $part" }; $packages + $ofJobs }

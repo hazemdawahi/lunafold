@@ -18,6 +18,7 @@ import { isRecord, utf8Bytes } from "../lib/json.ts";
 import type { App } from "./app.ts";
 import type { StoredDevice } from "./devices.ts";
 import { bodyOf, int, invalid, notFound, optStr, reply, route, str, type Req, type Route } from "./http.ts";
+import { waitsForYes } from "./whole-folder.ts";
 import type { OutMsg } from "./hub.ts";
 
 const JOB_ID = /^job_[0-7][0-9a-hjkmnp-tv-z]{25}$/;
@@ -55,8 +56,9 @@ function takeStart(b: Record<string, unknown>): JobStartRequest {
   } catch {
     throw invalid("cwd", "path"); // without the path
   }
-  const { withoutEnv } = b;
+  const { withoutEnv, live } = b;
   if (withoutEnv !== undefined && withoutEnv !== true) throw invalid("withoutEnv", "value");
+  if (live !== undefined && live !== true) throw invalid("live", "value");
   const agent = optStr(b, "agent", { max: AGENT_MAX_CHARS });
   const git = gitOf(b["git"]);
   const databases = openOnes(b["databases"]);
@@ -67,6 +69,7 @@ function takeStart(b: Record<string, unknown>): JobStartRequest {
     seq: int(b, "seq", { min: 0 }),
     ...(agent !== undefined && { agent }),
     ...(withoutEnv && { withoutEnv }),
+    ...(live && { live }),
     ...(git !== undefined && { git }),
     ...(databases.length > 0 && { databases }),
   };
@@ -124,6 +127,7 @@ function prepare(req: Req): { deviceId: string; jobId: string; msg: OutMsg } {
   if (app.files.nsRow(spaceId)?.kind !== "space" || (d.kind === "laptop" && d.paths?.spaces?.[spaceId] === undefined)) {
     throw new FilesError("invalid_state", "the device does not have this workspace", { state: "no_space" });
   }
+  if (waitsForYes(d)) throw new FilesError("machine_unavailable", "the server waits for the person's yes to the whole folder", { deviceId, reason: "waits_for_yes", ...(d.address !== undefined && { address: d.address }) });
   const gone = away(app, d, at);
   if (gone !== null) throw new FilesError("machine_unavailable", "the device is not there now", { deviceId, ...gone });
   if (!d.capabilities.includes("job_start")) {

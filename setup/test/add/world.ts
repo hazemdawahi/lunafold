@@ -7,6 +7,7 @@ import { GPU_LOOK } from "../../src/add/facts.ts";
 import { DEFAULTS } from "../../src/add/io.ts";
 import { screenOf } from "../../src/add/main.ts";
 import { run } from "../../src/add/run.ts";
+import { SAYS } from "../../src/add/words.ts";
 import { consoleOutput } from "../../src/io/output.ts";
 import type { Prompter } from "../../src/io/types.ts";
 import { lay, lookOf } from "../../src/ui/look.ts";
@@ -207,6 +208,10 @@ export class Hub {
   /** Answers in place of the next calls. */
   failures: (AddFailure | null)[] = [];
   codes: { name: string; address: string }[] = [];
+  /** What a server gets; not set by a hub, or a program, from before the yes to it. */
+  folder: AddHubAnswer["folder"] = { projects: 31, bytes: 2_100_000_000 };
+  /** The servers that got his yes after they were in. */
+  yeses: string[] = [];
   /** How long a server needs until the hub shows it. */
   takes = 4_000;
   asked = 0;
@@ -296,7 +301,7 @@ export class Hub {
       } as AddHubServer;
     });
     // `server` is the oldest one, which no add may take for its own.
-    return { hub: HUB, connects: servers.length < DEFAULTS.machinesMax ? ["server", "line"] : [], ...(servers[0] && { server: servers[0], servers }) };
+    return { hub: HUB, connects: servers.length < DEFAULTS.machinesMax ? ["server", "line"] : [], ...(this.folder && { folder: this.folder }), ...(servers[0] && { server: servers[0], servers }) };
   }
   #all(): Server[] {
     const all = this.worlds.flatMap((w) => [...w.servers.values()]);
@@ -414,6 +419,14 @@ export class World {
         await this.#next("code");
         return hub.code(name, address);
       },
+      wholeFolder: async (deviceId) => {
+        await this.#next("yes");
+        const failure = hub.failures.shift();
+        if (failure) return failure;
+        hub.yeses.push(deviceId);
+        hub.servers = hub.servers.map(({ waitsForYes, ...s }) => (s.deviceId === deviceId ? s : { ...s, ...(waitsForYes && { waitsForYes }) }));
+        return {};
+      },
       trust: async (address, socket) => {
         this.trusted.push(address);
         this.trustSockets.push(socket);
@@ -455,7 +468,9 @@ export class World {
       ask: async (question, hidden) => {
         await this.#next("ask");
         clock.time += 5_000;
-        const answer = this.answers.shift();
+        // Where the server itself does not change, the folder is the one thing he is asked about: Enter, where a test says nothing.
+        const folder = question === SAYS.agree_again && this.events.at(-1)?.text.includes(" gets all your projects (");
+        const answer = this.answers.length === 0 && folder ? "" : this.answers.shift();
         if (answer === undefined) throw new Error(`nobody answers: ${question}`);
         this.events.push({ kind: "ask", text: question, answer: answer === null ? "(end)" : hidden ? "(hidden)" : answer || "(Enter)" });
         return answer;

@@ -123,12 +123,12 @@ afterAll(() => {
 describe("a start on another device", () => {
   it("asks a server once, with who asks, whose commits it makes and what it may have, and gives back its answer", async () => {
     const jobId = job();
-    const said = start(id.gpu, { agent: "codex", git: GIT, withoutEnv: true }, jobId);
+    const said = start(id.gpu, { agent: "codex", git: GIT, withoutEnv: true, live: true }, jobId);
     const { v: _v, ts: _ts, id: mid, ...asked } = await gpu.next("job.start");
     const trust = await withApp((app) => app.sessions.trust.grant(space, "train", "", "machine"));
-    expect(asked).toEqual({ type: "job.start", jobId, ...body(), withoutEnv: true, git: GIT, from: { deviceId: id.mac, agent: "codex" }, trust });
-    gpu.send({ type: "ack", replyTo: mid, result: { state: "waits", jobId, waits: "data", notes: ["env", "their own words"], startedAt: 5, canClose: true, command: MARK } });
-    expect(await ok(said)).toEqual({ state: "waits", jobId, waits: "data", notes: ["env"], startedAt: 5, canClose: true });
+    expect(asked).toEqual({ type: "job.start", jobId, ...body(), withoutEnv: true, live: true, git: GIT, from: { deviceId: id.mac, agent: "codex" }, trust });
+    gpu.send({ type: "ack", replyTo: mid, result: { state: "waits", jobId, waits: "data", notes: ["env", "their own words", "changes"], startedAt: 5, canClose: true, command: MARK } });
+    expect(await ok(said)).toEqual({ state: "waits", jobId, waits: "data", notes: ["env", "changes"], startedAt: 5, canClose: true });
     expect(await received(gpu, "job.start")).toEqual([]);
     expect(await received(air, "job.start")).toEqual([]);
   });
@@ -272,6 +272,8 @@ describe("what the router refuses by itself", () => {
       [{ seq: -1 }, "seq"],
       [{ seq: 1.5 }, "seq"],
       [{ withoutEnv: false }, "withoutEnv"],
+      [{ live: false }, "live"],
+      [{ live: "yes" }, "live"],
       [{ agent: "x".repeat(65) }, "agent"],
     ];
     for (const [more, field] of bad) {

@@ -52,6 +52,7 @@ export function authInput(request: Request): AuthInput {
     cookie: h.get("Cookie"),
     origin: h.get("Origin"),
     csrf: h.get("Lunafold-Request"),
+    ...(h.get("Lunafold-Claim") === null ? {} : { joinClaim: h.get("Lunafold-Claim")! }),
     ip: h.get("CF-Connecting-IP"),
     ...networkOf(request),
     userAgent: h.get("User-Agent"),

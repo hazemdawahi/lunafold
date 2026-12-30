@@ -14,10 +14,11 @@ import power from "../../../contracts/schema/power.json";
 import push from "../../../contracts/schema/push.json";
 import state from "../../../contracts/schema/state.json";
 import stream from "../../../contracts/schema/stream.json";
+import trust from "../../../contracts/schema/trust.json";
 import values from "../../../contracts/schema/values.json";
 import type { Json } from "./client.ts";
 
-const FILES: Record<string, Json> = { "agents.json": agents.$defs, "auth.json": auth.$defs, "common.json": common.$defs, "config.json": config.$defs, "data.json": data.$defs, "data-moves.json": dataMoves.$defs, "files-api.json": filesApi.$defs, "jobs.json": jobs.$defs, "machine.json": machine.$defs, "power.json": power.$defs, "push.json": push.$defs, "state.json": state.$defs, "stream.json": stream.$defs, "values.json": values.$defs };
+const FILES: Record<string, Json> = { "agents.json": agents.$defs, "auth.json": auth.$defs, "common.json": common.$defs, "config.json": config.$defs, "data.json": data.$defs, "data-moves.json": dataMoves.$defs, "files-api.json": filesApi.$defs, "jobs.json": jobs.$defs, "machine.json": machine.$defs, "power.json": power.$defs, "push.json": push.$defs, "state.json": state.$defs, "stream.json": stream.$defs, "trust.json": trust.$defs, "values.json": values.$defs };
 const KNOWN = new Set([
   "$ref", "description", "const", "enum", "anyOf", "oneOf", "allOf", "dependentRequired", "not", "if", "then", "else", "type", "pattern", "minLength", "maxLength", "minimum", "maximum", "items", "minItems", "maxItems",
   "uniqueItems", "required", "properties", "propertyNames", "minProperties", "additionalProperties", "unevaluatedProperties",

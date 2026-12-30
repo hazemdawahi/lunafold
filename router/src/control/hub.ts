@@ -5,6 +5,7 @@ import { sessionExpiresAt, type StoredWebSession } from "./auth.ts";
 import { isAgentNs, mayOrder } from "./background.ts";
 import type { Db } from "./db.ts";
 import { withoutNames, type NsReport, type SyncReport } from "./reports.ts";
+import { hearsWithoutYes } from "./whole-folder.ts";
 
 export interface SocketInfo {
   kind: "laptop" | "machine" | "view";
@@ -64,7 +65,13 @@ export class Hub {
     private readonly now: () => number,
     /** Off: no order for a session is stored or sent, and no server or page hears of one (stream.md §5.1, §6). */
     private readonly sessionsOn = true,
+    /** Whether a server waits for the person's yes: then it hears little (whole-folder.ts). What the outbox has for it stays there. */
+    private readonly waitsForYes: (deviceId: string) => boolean = () => false,
   ) {}
+
+  hears(deviceId: string, type: string): boolean {
+    return hearsWithoutYes(type) || !this.waitsForYes(deviceId);
+  }
 
   info(ws: WebSocket): SocketInfo | null {
     return (ws.deserializeAttachment() as SocketInfo | null) ?? null;
@@ -104,6 +111,7 @@ export class Hub {
 
   /** Sends to a device's welcomed socket(s); returns whether any socket was there. */
   toDevice(deviceId: string, msg: OutMsg): boolean {
+    if (!this.hears(deviceId, msg.type)) return false;
     let sent = false;
     for (const ws of this.deviceSockets(deviceId)) {
       if (this.info(ws)?.welcomed !== true) continue;
@@ -115,8 +123,15 @@ export class Hub {
 
   toDevices(msg: OutMsg): void {
     for (const kind of !this.sessionsOn && isAgentNs(msg["namespace"]) ? ["kind:laptop"] : ["kind:laptop", "kind:machine"]) {
-      for (const ws of this.sockets(kind)) if (ws.readyState === WebSocket.OPEN && this.info(ws)?.welcomed === true) this.send(ws, msg);
+      for (const ws of this.sockets(kind)) {
+        const i = ws.readyState === WebSocket.OPEN ? this.info(ws) : null;
+        if (i?.welcomed === true && this.hears(i.deviceId!, msg.type)) this.send(ws, msg);
+      }
     }
+  }
+
+  toLaptops(msg: OutMsg): void {
+    for (const ws of this.sockets("kind:laptop")) if (ws.readyState === WebSocket.OPEN && this.info(ws)?.welcomed === true) this.send(ws, msg);
   }
 
   toViewers(topic: string, msg: OutMsg): void {

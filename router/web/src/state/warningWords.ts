@@ -1,5 +1,5 @@
 import { D, type JsonObject, type Warning, type WarningCode } from "../contract.ts";
-import { formatDateTime, freeDayWords, relativeTime } from "../lib/format.ts";
+import { formatDateTime, formatStored, freeDayWords, relativeTime } from "../lib/format.ts";
 import { displayTokens } from "../render/tokens.ts";
 import { href } from "../ui/addresses.ts";
 import { agentName, FIRST_AGENT } from "./agents.ts";
@@ -47,6 +47,7 @@ const NOT_WRITTEN: Record<string, string> = {
   blob_missing: "its contents have not arrived",
   write_failed: "the disk refused it",
   big_files_closed: "big files do not work there now",
+  newer_elsewhere: "the newest one is only on another machine, where Lunafold needs an update",
 };
 
 /** The branch that a ref names, by its full name or its path: `shop/.git/refs/heads/fix/login` is fix/login. */
@@ -86,6 +87,7 @@ const EVENTS: Record<string, string> = {
   device_token_rotated: "A machine renewed its key",
   enrollment_code_created: "A code for a new server was made",
   machine_enrolled: "A server was added",
+  whole_folder_yes: "A server gets all your projects now",
   settings_changed: "Settings were changed",
   push_address_added: "A browser gets notifications now",
   start_key_added: "A key that starts a server was added",
@@ -191,6 +193,12 @@ export const WARNING_WORDS: Record<WarningCode, Say> = {
   // Three of its rules are not about the name, and another one would not help.
   invalid_name: ({ d, on }) => {
     const path = str(d.path);
+    const project = str(d.project);
+    if (d.rule === "no_room")
+      return {
+        title: `Your hub has no room for ${project !== null ? `the newest commits of ${project || "the folder"}` : path || "a folder"} from ${on}`,
+        text: `${num(d.bytes) === null ? "" : `It has ${formatStored(num(d.bytes)!)}. `}${num(d.limit) ? `The hub holds up to ${formatStored(num(d.limit)!)}. ` : ""}Make room, or add a card at Cloudflare for more. To leave it out, add a line to .lunafoldignore.`,
+      };
     if (d.rule === "maxFileBytes") return { title: `${path ?? "A file"} is too big to sync`, text: `A file can have up to ${D.maxFileBytes / 1024 ** 3} GB.` };
     if (d.rule === "unreadable") return { title: `Lunafold may not read ${path ?? "a file"} on ${on}, so it does not sync` };
     if (d.rule === "invalid_json") return { title: `${path ?? "A Claude Code settings file"} is not valid JSON`, text: `The file does not sync until you repair it on ${on}.` };

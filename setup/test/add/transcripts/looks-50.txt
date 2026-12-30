@@ -175,6 +175,10 @@
     Looking at build-box, a few seconds
   ✓ build-box: Ubuntu 24.04, 4 CPUs, 8 GB
     memory. Docker is missing.
+    build-box gets all your projects (31
+    projects, 2.1 GB), without their .env
+    values. Private projects stay where they
+    are.
     Lunafold sets up Docker on build-box. Your
     provider bills this server.
     Press Enter to go on, or type ? to see every
@@ -201,7 +205,7 @@
   ○ ●  Full moon: build-box is connected, in 1
        min 30 s.
   It is on your dashboard now.
-  A project goes there with its first job.
+  Your projects are on their way there.
 (0)
 
 == docker_by_hand
@@ -216,6 +220,11 @@
     on by itself
   ✓ Docker runs on build-box.
     Looking at build-box, a few seconds
+    build-box gets all your projects (31
+    projects, 2.1 GB), without their .env
+    values. Private projects stay where they
+    are.
+    Press Enter to go on, or type no to stop: (Enter)
     Preparing build-box, a few seconds
     Downloading Lunafold to build-box. This
     takes about 1 min
@@ -235,7 +244,7 @@
   ○ ●  Full moon: build-box is connected, in 1
        min 14 s.
   It is on your dashboard now.
-  A project goes there with its first job.
+  Your projects are on their way there.
 (0)
 
 == docker_stopped
@@ -244,6 +253,10 @@
     Looking at build-box, a few seconds
   ✓ build-box: Ubuntu 24.04, 4 CPUs, 8 GB
     memory. Docker is here but does not run.
+    build-box gets all your projects (31
+    projects, 2.1 GB), without their .env
+    values. Private projects stay where they
+    are.
     Lunafold starts Docker on build-box, now and
     at every boot. Your provider bills this
     server.
@@ -270,7 +283,7 @@
   ○ ●  Full moon: build-box is connected, in 52
        s.
   It is on your dashboard now.
-  A project goes there with its first job.
+  Your projects are on their way there.
 (0)
 
 == docker_password
@@ -280,6 +293,11 @@
   ✓ build-box: Ubuntu 24.04, 4 CPUs, 8 GB
     memory. Docker is here. sudo asks for your
     password to use it.
+    build-box gets all your projects (31
+    projects, 2.1 GB), without their .env
+    values. Private projects stay where they
+    are.
+    Press Enter to go on, or type no to stop: (Enter)
     Preparing build-box, a few seconds
 [sudo] password for sam: 
     Downloading Lunafold to build-box. This
@@ -300,7 +318,7 @@
   ○ ●  Full moon: build-box is connected, in 48
        s.
   It is on your dashboard now.
-  A project goes there with its first job.
+  Your projects are on their way there.
 (0)
 
 == older
@@ -309,6 +327,11 @@
     Looking at build-box, a few seconds
   ✓ build-box: Ubuntu 24.04, 4 CPUs, 8 GB
     memory. Lunafold here is an older version.
+    build-box gets all your projects (31
+    projects, 2.1 GB), without their .env
+    values. Private projects stay where they
+    are.
+    Press Enter to go on, or type no to stop: (Enter)
     Preparing build-box, a few seconds
     Downloading Lunafold to build-box. This
     takes about 1 min
@@ -328,7 +351,7 @@
   ○ ●  Full moon: build-box is connected, in 49
        s.
   It is on your dashboard now.
-  A project goes there with its first job.
+  Your projects are on their way there.
 (0)
 
 == stopped
@@ -337,6 +360,11 @@
     Looking at build-box, a few seconds
   ✓ build-box: Ubuntu 24.04, 4 CPUs, 8 GB
     memory. Lunafold is here but does not run.
+    build-box gets all your projects (31
+    projects, 2.1 GB), without their .env
+    values. Private projects stay where they
+    are.
+    Press Enter to go on, or type no to stop: (Enter)
     Preparing build-box, a few seconds
     Downloading Lunafold to build-box. This
     takes about 1 min
@@ -356,7 +384,7 @@
   ○ ●  Full moon: build-box is connected, in 49
        s.
   It is on your dashboard now.
-  A project goes there with its first job.
+  Your projects are on their way there.
 (0)
 
 == not_connected
@@ -366,6 +394,11 @@
   ✓ build-box: Ubuntu 24.04, 4 CPUs, 8 GB
     memory. Lunafold is here. This connects it
     to your hub.
+    build-box gets all your projects (31
+    projects, 2.1 GB), without their .env
+    values. Private projects stay where they
+    are.
+    Press Enter to go on, or type no to stop: (Enter)
     Preparing build-box, a few seconds
     Downloading Lunafold to build-box. This
     takes about 1 min
@@ -385,7 +418,7 @@
   ○ ●  Full moon: build-box is connected, in 49
        s.
   It is on your dashboard now.
-  A project goes there with its first job.
+  Your projects are on their way there.
 (0)
 
 == ready
@@ -398,6 +431,11 @@
     little for big projects.
   ! This server has 2 GB of memory. Big jobs may
     need more.
+    build-box gets all your projects (31
+    projects, 2.1 GB), without their .env
+    values. Private projects stay where they
+    are.
+    Press Enter to go on, or type no to stop: (Enter)
     Preparing build-box, a few seconds
     Downloading Lunafold to build-box. This
     takes about 1 min
@@ -417,6 +455,6 @@
   ○ ●  Full moon: build-box is connected, in 49
        s.
   It is on your dashboard now.
-  A project goes there with its first job.
+  Your projects are on their way there.
 (0)
 

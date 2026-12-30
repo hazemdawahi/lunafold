@@ -207,7 +207,7 @@ export async function threeServers(page: Page, mock: MockClient): Promise<void> 
   await open(page, mock, "servers");
   expect(await places(page)).toEqual({ "ml-training": "All computers + gpu-box + render-box", backend: "All computers + gpu-box", dashboard: "All computers", website: "All computers + render-box" });
   await expect(machines(page).getByRole("link")).toHaveText(["MacBook Air", "My PC", "gpu-box", "render-box", "spare-box"]);
-  const empty = "No projects yet. One comes with its first job.";
+  const empty = "No projects yet.";
   await expect(screen(page).getByText(empty)).toHaveCount(1);
   await expect(machine(page, "spare-box")).toContainText(empty);
   // With letters twice as large a fact goes under the name, and the name stands whole.

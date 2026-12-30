@@ -136,6 +136,8 @@ describe("the line of a job", () => {
     expect(notes({})).toEqual([]);
     expect(notes({ notes: ["sleeps", "packages", "env", "of a newer hub" as never] })).toEqual([SLEEPS, PACKAGES, "My PC does not have the .env values of search-model."]);
     expect(notes({ notes: ["left"], endedAt: NOW - 60_000 }), "what never comes by itself").toEqual(["Some files that it wrote stay on My PC: they cannot be read there, or their names do not sync."]);
+    expect(notes({ notes: ["changes"] })).toEqual(["Changes made elsewhere wait on My PC while it runs."]);
+    expect(notes({ notes: ["changes"], endedAt: NOW - 60_000 }), "they are in by then").toEqual([]);
     const left = (count: number, files: string[], others?: true) => notes({ notes: ["left"], endedAt: NOW - 60_000, databases: { count, files, ...(others && { others }) } });
     expect(left(1, ["shop/dev.db"])).toEqual(["dev.db was still open on My PC when the command ended. It comes after that program closes it."]);
     expect(left(5, ["shop/a.db", "shop/b.db", "shop/c.db"], true)).toEqual(["Some files that it wrote stay on My PC: they cannot be read there, or their names do not sync.",

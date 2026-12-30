@@ -137,14 +137,16 @@ describe("the installed program", () => {
 
   it("is asked with its own arguments, and gets no secret", async () => {
     writeFileSync(join(home, ".lunafold", "config.json"), "{}");
-    lunafold(`case $2 in --hub) echo '${JSON.stringify(ANSWER)}' ;; --code) echo '{"code":"abc"}' ;; esac`);
+    lunafold(`case $2 in --hub) echo '${JSON.stringify(ANSWER)}' ;; --code) echo '{"code":"abc"}' ;; --whole-folder) echo '{}' ;; esac`);
     expect(await io().hub()).toEqual(ANSWER);
     expect(await io().code("Build box", "sam@build-box")).toEqual({ code: "abc" });
+    expect(await io().wholeFolder("dev_01m2h6rpe8nq3q1hhw4qwhkr9d")).toEqual({});
     await io().stopped("add_01mc4y8n7q2r5s8t1v4w7x0y3z");
     expect(await io().login("claude", "sam@build-box", "/s/m1")).toBe(true);
     expect(started("lunafold")).toEqual([
       ["add", "--hub"],
-      ["add", "--code", "--name", "Build box", "--address", "sam@build-box"],
+      ["add", "--code", "--name", "Build box", "--address", "sam@build-box", "--agreed"],
+      ["add", "--whole-folder", "dev_01m2h6rpe8nq3q1hhw4qwhkr9d"],
       ["add", "--stopped", "add_01mc4y8n7q2r5s8t1v4w7x0y3z"],
       ["agent", "login", "claude", "--on", "sam@build-box", "--if-needed"],
     ]);

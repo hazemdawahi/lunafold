@@ -32,6 +32,10 @@
     Looking at build-box, a few seconds
   ✓ build-box: Ubuntu 24.04, 4 CPUs, 8 GB
     memory. Docker is missing.
+    build-box gets all your projects (31
+    projects, 2.1 GB), without their .env
+    values. Private projects stay where they
+    are.
     Lunafold sets up Docker on build-box. Your
     provider bills this server.
     Press Enter to go on, or type ? to see every
@@ -116,6 +120,10 @@
     Looking at build-box, a few seconds
   ✓ build-box: Ubuntu 24.04, 4 CPUs, 8 GB
     memory. Docker is missing.
+    build-box gets all your projects (31
+    projects, 2.1 GB), without their .env
+    values. Private projects stay where they
+    are.
     Lunafold sets up Docker on build-box. Your
     provider bills this server.
     Press Enter to go on, or type ? to see every
@@ -133,12 +141,28 @@
     see how it ended.
 (1)
 
+== no_room
+    Asking your hub, a few seconds
+    Connecting to build-box, a few seconds
+    Looking at build-box, a few seconds
+  ✓ build-box: Ubuntu 24.04, 4 CPUs, 8 GB
+    memory. Docker is missing.
+  × build-box has too little room: your projects
+    are 2.1 GB, and it has 5.0 GB free, of which
+    Lunafold fills at most 40 %. Free some space
+    or take a bigger disk, then add it again.
+(1)
+
 == not_online
     Asking your hub, a few seconds
     Connecting to build-box, a few seconds
     Looking at build-box, a few seconds
   ✓ build-box: Ubuntu 24.04, 4 CPUs, 8 GB
     memory. Docker is missing.
+    build-box gets all your projects (31
+    projects, 2.1 GB), without their .env
+    values. Private projects stay where they
+    are.
     Lunafold sets up Docker on build-box. Your
     provider bills this server.
     Press Enter to go on, or type ? to see every
@@ -164,6 +188,10 @@
     Looking at build-box, a few seconds
   ✓ build-box: Ubuntu 24.04, 4 CPUs, 8 GB
     memory. Docker is missing.
+    build-box gets all your projects (31
+    projects, 2.1 GB), without their .env
+    values. Private projects stay where they
+    are.
     Lunafold sets up Docker on build-box. Your
     provider bills this server.
     Press Enter to go on, or type ? to see every
@@ -177,6 +205,10 @@
     Looking at build-box, a few seconds
   ✓ build-box: Ubuntu 24.04, 4 CPUs, 8 GB
     memory. Docker is missing.
+    build-box gets all your projects (31
+    projects, 2.1 GB), without their .env
+    values. Private projects stay where they
+    are.
     Lunafold sets up Docker on build-box. Your
     provider bills this server.
   × This needs your yes, and there is no
@@ -207,6 +239,10 @@
     Looking at build-box, a few seconds
   ✓ build-box: Ubuntu 24.04, 4 CPUs, 8 GB
     memory. Docker is missing.
+    build-box gets all your projects (31
+    projects, 2.1 GB), without their .env
+    values. Private projects stay where they
+    are.
     Lunafold sets up Docker on build-box. Your
     provider bills this server.
     Press Enter to go on, or type ? to see every

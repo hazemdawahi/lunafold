@@ -7,9 +7,11 @@ const SAME = ['price cost costs pay bill money', 'remove uninstall delete', 'log
 'another new second', 'add join connect', 'editor vscode cursor ide folder', 'restart reboot crash',
 ].map((line) => line.split(' '));
 const ALSO = {
-'/docs/setup': 'install installation get started begin', '/docs/machines': 'another new second computer laptop desktop server gpu add join',
-'/docs/environments': 'environment env variables vars dotenv .env values secrets', '/docs/agents': 'claude codex opencode antigravity google gemini subscription',
-'/docs/cli': 'command commands terminal cli', '/docs/costs': 'price free cost card', '/docs/what-syncs': 'sync editor vscode cursor folder',
+'/docs/setup': 'install installation get started begin', '/docs/computers': 'another new second computer laptop desktop add join',
+'/docs/servers': 'server vps cloud docker gpu add connect', '/docs/jobs': 'run command remote job background training results',
+'/docs/env-files': 'environment env variables vars dotenv .env values secrets', '/docs/for-coding-agents': 'mcp claude codex agent tools',
+'/docs/recovery': 'backup history versions restore undo conflict', '/docs/remove-a-machine': 'revoke lost stolen hacked',
+'/docs/cli': 'command commands terminal cli', '/docs/costs': 'price free cost card limit size', '/docs/what-syncs': 'sync private ignore folder',
 };
 const START = '(?<![\\p{L}\\p{N}])'; // where a word starts, in a pattern
 const safe = (word) => word.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -45,7 +47,7 @@ return best;
 }
 let docs;
 async function load() {
-const answer = await fetch('/docs/search.json?v=661659bf61');
+const answer = await fetch('/docs/search.json?v=c6cd4643c9');
 if (!answer.ok) throw new Error(String(answer.status));
 docs = (await answer.json()).map((page) => {
 const names = `${page.title} ${ALSO[page.url] ?? ''}`.toLowerCase();

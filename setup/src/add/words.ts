@@ -154,6 +154,9 @@ export const STOPS = {
   },
   no_answer: { line: "{address} answers, but not as a server does. This must print Linux:", command: "ssh {address} uname" },
   lost: { line: "The connection to {name} was lost. The setup goes on there. Add the server again to see how it ended." },
+  no_room: {
+    line: "{name} has too little room: your projects are {size}, and it has {free} free, of which Lunafold fills at most {most} %. Free some space or take a bigger disk, then add it again.",
+  },
   not_online: {
     line: "{name} is set up, but your hub does not show it yet. This shows why:",
     command: "ssh -t {address} 'sudo docker logs --tail 20 {container}'",
@@ -202,6 +205,8 @@ export const LEFT = {
 };
 
 export const SAYS = {
+  /** What a server gets, in numbers: the yes to it is asked for before anything is installed there. */
+  folder: "{name} gets all your projects ({projects}, {size}), without their .env values. Private projects stay where they are.",
   agree: "Press Enter to go on, or type ? to see every change.",
   agree_again: "Press Enter to go on, or type no to stop.",
   agree_driver: "Press Enter to go on, no to leave the GPU alone, or ? to see every change.",
@@ -225,8 +230,7 @@ export const SAYS = {
   nothing: "{name} is connected, and nothing is missing.",
   almost: "{name} is connected. One thing is left, the sign-in to {agent}. This opens it:",
   next: "It is on your dashboard now.",
-  /** Why the list of projects on a new server is empty. */
-  projects: "A project goes there with its first job.",
+  projects: "Your projects are on their way there.",
 };
 
 export type Values = Record<string, string | undefined>;
@@ -274,6 +278,14 @@ export function serverLine(name: string, look: Look): string {
 
 export const notesOf = (look: Look): string[] =>
   look.notes.split(" ").flatMap((note) => (Object.hasOwn(NOTES, note) ? [fill(NOTES[note] ?? "", ofServer(look))] : []));
+
+/** "2.1 GB", as the installed program says a size (statustext.Size). */
+export function size(bytes: number): string {
+  const mb = bytes / 1e6;
+  if (mb < 999.5) return `${Math.max(Math.round(mb), 1)} MB`;
+  const gb = mb / 1e3;
+  return `${gb < 99.95 ? gb.toFixed(1) : Math.round(gb)} GB`;
+}
 
 /** "1 min 35 s" */
 export function duration(ms: number): string {

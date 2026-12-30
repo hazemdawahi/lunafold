@@ -200,6 +200,7 @@ const stopping: Case[] = [
   { is: "other_key", set: (w) => void (w.server.door = "changed") },
   { is: "no_answer", set: (w) => void (w.server.says = () => "Welcome to RouterOS!\n[admin@MikroTik] > sh -s\nbad command name sh\n") },
   { is: "lost", set: (w) => (yes(w), void (w.server.cuts = [3]), void (w.before = (what) => void (what === "sleep" && (w.server.away = 9)))) },
+  { is: "no_room", set: (w) => void (w.server.facts["disk_free_mb"] = "4800") },
   { is: "not_online", set: (w) => (yes(w), void (w.hub.takes = 3_600_000)) },
   { is: "not_agreed", set: (w) => void (w.answers = ["no"]) },
   { is: "needs_yes", set: (w) => void (w.terminal = false) },

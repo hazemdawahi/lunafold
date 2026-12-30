@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { lookReader } from "../../src/add/facts.ts";
 import { DEFAULTS } from "../../src/add/io.ts";
-import { ENDS, LEFT, notesOf, OUTCOMES, outcomeOf, type Outcome, type Row, STOPS } from "../../src/add/words.ts";
+import { ENDS, LEFT, notesOf, OUTCOMES, SAYS, outcomeOf, type Outcome, type Row, STOPS } from "../../src/add/words.ts";
 import { World } from "./world.ts";
 
 const machineMd = readFileSync(new URL("../../../contracts/machine.md", import.meta.url), "utf8");
@@ -123,7 +123,7 @@ it("asks for one agreement of at most forty words, whatever is agreed to", async
   }
 });
 
-it("asks nobody where the server itself does not change", async () => {
+it("asks for the folder alone where the server itself does not change, and nobody where the hub has it with that yes", async () => {
   for (const facts of [
     { docker: "ok", container: "none" },
     { docker: "sudo", container: "older", files: "yes", volumes: "yes" },
@@ -133,7 +133,13 @@ it("asks nobody where the server itself does not change", async () => {
     const w = new World();
     Object.assign(w.server.facts, facts);
     expect(await w.add()).toBe(0);
-    expect(w.events.filter((e) => e.kind === "ask")).toEqual([]);
+    expect(w.events.filter((e) => e.kind === "ask")).toEqual([{ kind: "ask", text: SAYS.agree_again, answer: "(Enter)" }]);
+    const again = new World();
+    Object.assign(again.server.facts, { files: "yes", volumes: "yes", who: "connected", device: "dev_1" }, facts);
+    if (facts.docker === "refused") again.record = { own: { mode: "ssh", host: "sam@build-box", deviceId: "dev_1" }, done: {} };
+    again.hub.server = { deviceId: "dev_1", name: "build-box", state: "offline" };
+    expect(await again.add()).toBe(0);
+    expect(again.events.filter((e) => e.kind === "ask")).toEqual([]);
   }
 });
 
