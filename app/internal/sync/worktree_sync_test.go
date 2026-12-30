@@ -1207,7 +1207,7 @@ func TestTreeTraffic(t *testing.T) {
 // and none is lost.
 func TestTreeBothOnOneBranch(t *testing.T) {
 	t.Parallel()
-	for seed := range uint64(4) {
+	for seed := firstSeed(); seed < firstSeed()+4; seed++ {
 		t.Run(fmt.Sprintf("in steps, %d", seed), func(t *testing.T) {
 			w := newTrees(t, contract.DeviceLaptop)
 			w.must(w.a, "shop", "branch", "task1")
