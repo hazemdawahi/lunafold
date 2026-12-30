@@ -1,5 +1,7 @@
 # Auth and security
 
+With signed commands and changes (trust.md) §13 takes the place of much of this.
+
 Implemented by: B1 (all checks, storage of hashes, rate limits), B2 (passkey ceremonies in the page, CSRF header), B3
 (Basic auth through B1's lookup), A3 (device tokens, Keychain), C2 (bootstrap, setup codes),
 C1 (machine secrets). Routes and bodies are in files-api.md §15; limits are config.md §9 names.
@@ -152,6 +154,9 @@ a page with `403`.
 | `ssh` | a computer: its device token, or an admin token, which counts as the computer it was issued to | the code. The computer reaches the server over the owner's own SSH, so nothing is typed on the phone |
 | `line` | the web app, after a step-up | the owner's yes to the word below: whoever saw the line could have used it first |
 
+- **The yes to the whole folder** (whole-folder.md §1). A code with `via: "ssh"` and `wholeFolder: true` gives it to the server that
+  it lets in. Any other server waits for it and gets nothing of the folder: one of a line, of an admin's code above, or
+  one that is there from before.
 - **A new server only.** No device that exists ever gets a token through such a code. A router whose machine a provider
   runs (`fly`, `local`) takes no new server: `409 invalid_state {state: "other_provider"}`.
 - **Room for `machinesMax`** (D-616): all servers that are not removed count, also one that is off. With no room left
@@ -734,7 +739,7 @@ lunafold init` on the computer that made the deployment updates it.
 
 | Secret | Rotate | Revoke | Effect |
 |---|---|---|---|
-| Device token | `POST /v1/devices/{id}/rotate-token` by that device, or by an admin token for a machine device (never a web session, SEC-3): a pending token; the daemon stores it in the Keychain, then reconnects; the runner rotates its own token once after enrollment or first start and keeps it only in `/data/state` (SHOULD, SEC-8); an admin rotation of a machine token is setup's recovery path (§6), which writes the Fly secret; the laptop CLI does not rotate machine tokens in v1 | `DELETE /v1/devices/{id}` (deletes its locks too, CR-25); the router keeps the hashes of its tokens, so that they go on answering `401 {reason: "revoked"}` (D-546) | the old token stays valid until the new one is first used, at most `tokenRotationOverlapMs`; `security_event`; revoked → its socket and its tunnels closed `4401`, every forward that names it deleted (stream.md §12) |
+| Device token | `POST /v1/devices/{id}/rotate-token` by that device, or by an admin token for a machine device (never a web session, SEC-3): a pending token; the daemon stores it in the Keychain, then reconnects; the runner rotates its own token once after enrollment or first start and keeps it only in `/data/state` (SHOULD, SEC-8); an admin rotation of a machine token is setup's recovery path (§6), which writes the Fly secret; the laptop CLI does not rotate machine tokens in v1 | `DELETE /v1/devices/{id}` (deletes its locks too, CR-25); the router keeps the hashes of its tokens, so that they go on answering `401 {reason: "revoked"}` (D-546) | the old token stays valid until the new one is first used, at most `tokenRotationOverlapMs`; `security_event`; what stays on a machine that was removed: whole-folder.md §4; revoked → its socket and its tunnels closed `4401`, every forward that names it deleted (stream.md §12) |
 | Admin token | `POST /v1/admin/rotate-token` (SHOULD; same expiry) | expiry (`adminTokenTtlMs`), revoking its laptop device, recovery (§6) | immediate |
 | Web session | idle and absolute expiry (§5) | logout, `DELETE /v1/web-sessions/{id}` (step-up for other sessions), passkey deletion | immediate |
 | Door and proof of a new computer (§4.7) | a newer one | used once, `joinDoorTtlMs`; a door also after `joinDoorMaxTries` wrong codes; recovery (§6) | immediate |
@@ -790,6 +795,7 @@ lunafold init` on the computer that made the deployment updates it.
 | Devices: rename, revoke | no | no | yes (revoke: step-up) | yes | no |
 | Own token rotation | yes | yes | — | yes (same expiry) | — |
 | A machine device's token rotation | no | no | no (SEC-3) | yes | no |
+| A server's yes to the whole folder (whole-folder.md §1): give | yes | no | no | yes | no |
 | Start key of a machine (power.md §8.5): add | with a permit, once, for one machine (power.md §8.6) | no | no | yes | no |
 | Start key of a machine: have one made (power.md §8.6) | no | no | yes (step-up) | yes | no |
 | Start key of a machine: state, never the key; remove | state only | no | yes (remove: step-up) | yes | no |
@@ -847,3 +853,89 @@ the hub changes it. The switch is about commands alone: with `data_relay` such a
 **An admin token starts nothing itself, but it can make the token of a new computer** (`POST /v1/devices`), and that one can.
 So whoever has one while it lives (`adminTokenTtlMs`, §4) can start commands until the owner removes that computer. Each device
 token that is made raises `security_event`.
+
+## 13. With the list of machines (D-1228, D-1229)
+
+**State: a contract.** With a list of machines at the hub it counts before §1 to §12. trust.md says who is believed, how a
+machine comes in and what the owner's yes is. Two sentences hold for everything below:
+
+- **What the hub gives out opens the hub, and no machine.** A token, a session of the page, a passkey of the page, an admin token: with
+  each of them somebody can read what the hub stores. With none of them a machine runs a command, takes a change, lets a
+  machine in or gives a value away.
+- **The page of the hub shows, and changes nothing** but its own sign-ins and the hub's own settings (config.md §6), which wake nothing on a
+  machine (trust.md §6.1).
+
+### 13.1 What becomes of each section
+
+| Section | Then |
+|---|---|
+| §1 principals | `laptop` and `machine` are the computers and servers of the newest list. `app_password` is refused. `code` is only a setup code, `join` only a claim with its proof |
+| §2 passkeys | stay, for signing in to the page. None is a yes for a machine |
+| §3 setup codes | stay. A computer's token may ask for one too, at any time: `Open Lunafold` at the icon opens the page with it, and the browser makes its passkey there. The page shows nothing that this computer could not read. The first setup makes no passkey for the page any more |
+| §3 enrollment codes, §3.1 a code for a new server | go, with the line, the claim and the word of a server. A server comes in by trust.md §17 |
+| §4 device tokens | the token goes to a key of the list (trust.md §10.2). `lfd_…`, its hash and its overlap stay. `rotate-token` goes: a machine asks for a new one with its signature |
+| §4.1, §4.2 admin tokens | stay, for `--recover` and for what an admin token reads. It makes no device, no code for a machine and no join |
+| §4.3 bring-back; §4.5, §4.6 the owner's yes at the hub | go. The yes is that of trust.md §5 |
+| §4.4 step-up | stays for the page's own sign-ins: passkeys and web sessions |
+| §4.7 a new computer | `via: "account"` with proof and claim stays, with the steps of trust.md §15. The door, the number of `joinNumberDigits`, the owner's typing, the statement, `again` and `POST …/device` go |
+| §5, §8, §9, §10 | stay. A wrong signature for a token counts as a wrong code |
+| §6 bootstrap and recovery | §13.3 |
+| §7 app passwords | asleep: `/dav` answers `404` (webdav.md §13), and none can be made |
+| §11 rotation and revocation | a machine is removed by a new list alone. What it had is ended in the same transaction (trust.md §10.2) |
+| §12 scope matrix | §13.2 |
+
+### 13.2 Who may do what at the hub
+
+What is not here is refused for everybody: `403 forbidden`. Every row is a wall of an honest hub. What holds against a hub in the wrong hands
+is the signature that the machine checks.
+
+| | Computer | Server | Page | Admin token | Join request |
+|---|---|---|---|---|---|
+| Files: index, feed, entries, history, pieces | yes | with `files` in the list | read | no | no |
+| Files: commit | signed | signed, with `files` | no | no | no |
+| Files: restore, purge | no | no | no | no | no |
+| Lists of machines: read | yes | yes | yes | yes | yes, by its own route (trust.md §11.1) |
+| Lists of machines: send one | one that a yes signed | no | no | `POST /v1/trust/new`, once, after a recovery | one that the recovery code signed, by its own route |
+| A token | with a signature by a key of the list | the same | — | — | no |
+| Join: ask, `commit`, `open`, `ready` | — | no | no | no | yes, its own |
+| Join: `answer`, `no` | yes | no | no | no | `no`, its own |
+| Commands: start, stop, read with an answer | signed | no | no | no | no |
+| Jobs: list, and an output as the hub has it | yes | its own | read | no | no |
+| `.env` copies: names, versions, times | yes | its own | read, never a value | no | no |
+| `.env` copies: send | signed | no | no | no | no |
+| `.env` copies: get | its own; the ones for `recovery` | its own | no | no | no |
+| Comparison (state.md §18.10): ask | yes | no | no | no | no |
+| A folder that stays on one computer: close, open | yes | no | no | no | no |
+| Devices, status, projects, settings: read | yes | yes | yes | yes | no |
+| Settings: change | no | no | yes, with a step-up | no | no |
+| The hub's own guard for a server (state.md §18.7) | yes | no | no | no | no |
+| Setup codes for the page | yes | no | with a step-up | no | no |
+| Passkeys and sessions of the page: list, end | yes | no | yes, with a step-up | yes | no |
+| `/v1/ws/device` | yes | yes | no | no | no |
+| `/v1/ws/view` | no | no | yes | no | no |
+
+- **A computer that is gone from the list** has no row any more: `401 unauthorized`. The lists it gets when it asks for a token (trust.md
+  §11.1).
+- What the machines of the launch refuse by themselves (trust.md §6.1) the hub refuses too, with `501 not_supported`, for everybody: power, start keys,
+  ports, the tunnel, big files, sessions, agent namespaces, push.
+- `security_event` stays for what an honest hub sees: a new list, a join that was asked for, a wrong claim, a refused token, a recovery.
+
+### 13.3 `--recover`
+
+For the case that no computer and no code is left (trust.md §16.4). §6 stays with these changes:
+
+- It deploys the hub of its own package first, as today, and says what is lost **before** it changes anything: `.env` values.
+- `POST /v1/bootstrap {recover: true}` ends every token, session and passkey as today, and gives an admin token and no device token. The devices of before
+  stay in the hub until the new first list is there.
+- The computer makes its keys, the new code and list 1, sends it with `POST /v1/trust/new`, and gets its token by trust.md §10.2.
+- Nothing is made anew for a server. It is added again over SSH.
+- While the first list is missing, a run that was cut goes on where it was. It asks for no second recovery.
+- **Whether a first setup was cut says the list alone:** a hub without one. A passkey of the page that is missing says nothing, since the first
+  setup makes none. So D-644 holds for a hub without a list only, and nothing but `--recover` that the owner typed ends a workspace that has
+  one.
+
+### 13.4 What a tester breaks
+
+A page session, an admin token, a server's token and an open join, each at every route of §13.2 that is not theirs; an old token after a removal; a request for
+a token with another host, an older time, a key that is not in the list, or the key of a removed machine; a join with a claim of another one. Every
+one is refused, and no machine hears of it.

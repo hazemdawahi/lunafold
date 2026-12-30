@@ -276,6 +276,7 @@ describe.skipIf(gate.binaries === null)("a server of two computers, removed and 
     const { code } = await phone.createEnrollmentCode(s.boot.admin.token, MACHINE_NAME);
     const added = await requestJson<{ device: { deviceId: string }; token: string }>(`${s.router.url}/v1/enroll`, { body: { code, appVersion: "0.0.0", os: "linux", arch: "arm64" } });
     expect(added.body.device.deviceId).not.toBe(machineId);
+    await phone.bearer(s.boot.admin.token, "POST", `/v1/devices/${added.body.device.deviceId}/whole-folder`); // the yes to the whole folder
     await server.addAgain(added.body.token);
     await waitFor("the new server is connected", async (seen) => {
       const m = await phone.machine();

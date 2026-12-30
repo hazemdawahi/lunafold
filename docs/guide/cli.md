@@ -1,60 +1,56 @@
 # Commands
 
-Most days you need two commands: `lunafold claude` to start Claude, and `lunafold status` to see the sync.
+Most days you need three: `lunafold run`, `lunafold jobs` and `lunafold status`.
 
 ## Every day
 
 | Command | What it does |
 | --- | --- |
-| `lunafold claude` | Starts Claude Code here, with `claude`'s arguments. `--resume <sessionId>` opens a session |
-| `lunafold use <name>` | Picks a machine, for one session or as the default |
+| `lunafold run <machine> -- <command>` | Starts a command on another machine, in this project. Before the `--` you can add `--results <path>`, `--live` or `--without-env` |
+| `lunafold jobs` | Your jobs on all machines. `read <name>` shows what one printed, `stop <name>` ends it |
 | `lunafold status` | Says if your folder is in sync. If not, it names what waits, and why. `--watch` prints each change |
-| `lunafold sessions` | Your sessions: id, state, where each runs, and title |
-| `lunafold jobs` | The jobs on this computer. Add `read <name>` to see what one printed, or `stop <name>` to end it |
-| `lunafold projects` | The projects in your linked folder, the last used first. `--all` adds those you haven't used for 30 days |
-| `lunafold doctor` | Checks this computer, and prints a fix under each failed check |
-| `lunafold version`, `lunafold help` | The version, or every command |
+| `lunafold history <path>` | The older versions of a file, or what changed in a folder |
+| `lunafold restore <path> [version]` | Brings a version back, or a deleted file or folder |
 
-## Machines
+## Your machines
 
 | Command | What it does |
 | --- | --- |
-| `npx lunafold join my-workspace` | Adds another computer, by your workspace's name. Your phone shows the whole line |
-| `lunafold back` | Counts what is back on a new computer. `--watch` stays on, `--look` shows what waits for your Enter, `--undo` undoes another computer's setup change |
-| `npx lunafold add user@server` | Adds a server over SSH. Did it stop half way? Run it again, and it goes on |
-| `lunafold machines` | Lists your machines with their CPU, memory, disk, GPU and state |
-| `lunafold machine` | Your server's state, its Claude Code version and today's API cost |
-| `lunafold stop <name>`, `lunafold start <name>` | Saves everything and powers a server off, or starts it again. A computer may ask you once if that's your server |
-| `lunafold ssh <name>` | Opens a terminal on a machine, in your project's folder |
-| `lunafold ports` | Lists a server's listening ports. `lunafold ports open 3000` opens one at `localhost:3000` |
-| `lunafold agent list` | Your agents on this computer, and what each one still needs |
-| `lunafold agent login claude --on user@host` | Signs an agent in on your server, here Claude with your plan, for the first time or again. You finish it on its maker's page |
-| `lunafold agent auth set --ssh user@host --now` | Asks for an Anthropic API key for your server, and restarts its container. Without `--now`, the key counts from the next update |
-| `lunafold devices`, `lunafold devices revoke <deviceId>` | Your machines, with their ids and whether each is online. `revoke` ends a machine's access: approve it at the link it prints |
+| `npx lunafold` | Sets up this computer, updates it, or goes on where setup stopped. `init` and `join` are older names for it |
+| `npx lunafold add user@server` | Connects a server over SSH. Did it stop half way? Run it again |
+| `lunafold machines` | Lists your machines, with their CPU, memory, disk and graphics card |
+| `lunafold remove <name>` | Removes a machine. The files it has stay on it |
+| `lunafold yes` | Shows what waits for your yes. `--new-code` makes a new recovery code |
+| `lunafold jobs off`, `lunafold jobs on` | Stops other machines from starting commands on this computer, or allows it again |
+| `npx lunafold uninstall` | Takes Lunafold off this computer. Your folder and your hub stay |
 
 ## Sync
 
 | Command | What it does |
 | --- | --- |
-| `lunafold sync flush` | Uploads your changes now |
-| `lunafold sync pause`, `lunafold sync resume` | Pauses file sync on this computer for 2 hours, or as long as you say, such as `--for 30m`. `resume` ends the pause now |
-| `lunafold sync rescan` | Scans your folder again for changes |
-| `lunafold sync confirm <confirmationId>`, `lunafold sync reject <confirmationId>` | Applies or drops a big delete that waits for your OK. A confirm prints a link: approve it there |
-| `lunafold review` | Asks you to accept or reject each change a server made to a protected file, such as `.mcp.json` |
-| `lunafold spaces allow-secret <name> <pattern>` | Lets matching secret files sync to your computers. `<name>` is your linked folder's name. It asks first |
+| `lunafold projects` | Your projects. `--keep-here <name>` keeps one on this computer only, `--sync-again <name>` ends that |
+| `lunafold sync pause`, `lunafold sync resume` | Pauses sync on this computer for 2 hours, or as long as you say, such as `--for 30m` |
+| `lunafold sync flush`, `lunafold sync rescan` | Sends your changes now, or looks at the whole folder again |
+| `lunafold sync confirm <id>`, `lunafold sync reject <id>` | Lets a big delete through, or drops it |
+| `lunafold review` | Shows changes from a server that could run a program here. You accept or reject each one |
+| `lunafold values bring` | Brings your `.env` values to a computer that a company manages |
+
+## When something is wrong
+
+| Command | What it does |
+| --- | --- |
+| `lunafold doctor` | Checks this computer, and prints a fix under each failed check |
+| `lunafold daemon stop`, `lunafold daemon start` | Stops Lunafold on this computer, or starts it again |
+| `lunafold version`, `lunafold help` | The version, or every command |
 
 ## Details
 
-For a script, add `--json` to `status`, `sessions`, `projects`, `doctor`, `machine`, `machines` or `version`. Exit codes: 0
-when it works, 1 when it fails, 2 on wrong usage. `lunafold claude` passes on Claude Code's own exit code.
+For a script, add `--json` to `status`, `jobs`, `machines`, `projects`, `history`, `restore`, `doctor` or `version`. Exit codes:
+0 when it works, 1 when it fails, 2 on wrong usage.
 
-`lunafold daemon stop`, then `lunafold daemon start`, restarts Lunafold on this computer. `lunafold hooks install` puts
-its Claude Code hooks back, and `lunafold hooks uninstall` takes them out. Setup's commands are on [Set up](setup.md).
-
-Two commands run on a server itself, after `docker exec -it lunafold-machine`: `lunafold runner health` checks its
-container and says what waits there, and `lunafold agent login claude` signs Claude in.
+`lunafold run` ends with 0 as soon as your command runs there. It doesn't pass on the command's own exit code.
 
 ## Next
 
+- [Run a command on another machine](jobs.md): `lunafold run`, step by step.
 - [Fix a problem](troubleshooting.md): what to do when a check fails.
-- [For coding agents](for-coding-agents.md): which commands an agent may run.

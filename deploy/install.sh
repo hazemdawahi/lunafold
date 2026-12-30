@@ -1888,7 +1888,10 @@ lf_step_sign_in() {
   elif [ "$add" = 1 ] && [ "$report" = 0 ] && lf_terminal; then
     left=0
     if [ -z "$api_key" ]; then for key in $(lf_agents_on); do lf_sign_in "$key" --if-needed; done; fi
-    [ "$left" = 1 ] || lf_show '' 'It is on your dashboard now. A project goes there with its first job.'
+    if [ "$left" = 0 ]; then
+      lf_show '' 'It is on your dashboard now. For your projects, type this on your computer:'
+      echo 'npx lunafold add user@server'
+    fi
   elif [ "$asked_password" = 1 ] && [ -n "$sign_in_agent" ] && [ -z "$oauth_token$api_key" ] && lf_ask_runner && [ "$who" = connected ]; then
     lf_tell "sign_in=$sign_in_agent"
     lf_sign_in "$sign_in_agent" --if-needed

@@ -11,7 +11,7 @@ import { DEFAULTS, FREE_PLAN_DEFAULTS } from "../../contracts/ts/src/index.ts";
 import { DataWay, GIB, SaidDisk, wrongWith, writeBig } from "../src/big-files.ts";
 import type { Laptop } from "../src/instances.ts";
 import { harnessEnv } from "../src/paths.ts";
-import { sessionsOn } from "../src/position.ts";
+import { bigFilesOn, sessionsOn } from "../src/position.ts";
 import { CONFLICT_COPY, sha256, step } from "../src/scenario.ts";
 import { serverHolds } from "../src/server-holds.ts";
 import { startStack, type Stack } from "../src/stack.ts";
@@ -672,7 +672,28 @@ describe.skipIf(gate.binaries === null)("big files around the size caps (config.
     await sameEverywhere(new Map([["b2/at.bin", at]]));
   });
 
-  it("B3 a file of maxFileBytes + 1 in a project that is used on the server reaches it whole, past the router; nobody is warned", async () => {
+  it.runIf(!bigFilesOn)("B3 a file of maxFileBytes + 1 stays where it is, with its name and the reason; what is written after it goes on", async () => {
+    const f = { size: DEFAULTS.maxFileBytes + 1, seed: "b3" };
+    try {
+      writeBig(local(w.laptopRoot, "b3/huge.bin"), f);
+      writeAt(w.laptopRoot, "b3/after.txt", "written after the huge file");
+      await waitFor("b3/after.txt is on the other computer", async () => (readAt(w.other.root, "b3/after.txt")?.toString() === "written after the huge file" ? true : undefined), { timeoutMs: SYNC_MS });
+      await waitFor("the file has its warning", async (seen) => {
+        const all = (await warnings(w)).filter((x) => x.details?.["path"] === "b3/huge.bin");
+        seen.value = all;
+        return all.some((x) => x.details?.["rule"] === "maxFileBytes" && x.details["limit"] === DEFAULTS.maxFileBytes) ? true : undefined;
+      }, { timeoutMs: SYNC_MS });
+      expect(await entryAt(w, "b3/huge.bin"), "no entry of the index").toBeNull();
+      expect(existsSync(local(w.other.root, "b3/huge.bin")), "and it is nowhere else").toBe(false);
+      expect(wrongWith(local(w.laptopRoot, "b3/huge.bin"), f), "it is untouched").toBeNull();
+    } finally {
+      removeAt(w.laptopRoot, "b3/huge.bin"); // the other checks hash every file; 5 GiB of holes is not one of them
+    }
+    await waitFor("nobody warns any more", async () => ((await warnings(w)).some((x) => x.details?.["path"] === "b3/huge.bin") ? undefined : true), { timeoutMs: SYNC_MS });
+    await converged(w, "B3", (t) => t.has("b3/after.txt") && !t.has("b3/huge.bin"));
+  }, 15 * 60_000);
+
+  it.runIf(bigFilesOn)("B3 a file of maxFileBytes + 1 in a project that is used on the server reaches it whole, past the router; nobody is warned", async () => {
     const f = { size: DEFAULTS.maxFileBytes + 1, seed: "b3" };
     const there = local(w.machineRoot, "b3/huge.bin");
     const { laptop, runner, phone, space } = stack();

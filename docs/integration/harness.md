@@ -15,10 +15,11 @@ cd e2e && npm ci && npm test   # the same once router/node_modules and router/we
 
 People get a Lunafold that runs no sessions of its own, so a run is without them too, and `LUNAFOLD_E2E_SESSIONS=on` makes
 one with them. Any other value means off, and the run says so in one line. A test file runs in the first position, unless
-`src/position.ts` lists it for the second one or for both. A server that nobody needs stays off without such sessions, and
-it has only the projects that ran there (contracts/server-projects.md). So a test starts one with `serverIsUp`, and a first
-command brings a project: `brings`, or `serverHolds` for both (`src/server-holds.ts`), or a job of the test itself
-(`src/job.ts`). What a person types in an agent comes from `src/typed.ts`.
+`src/position.ts` lists it for the second one or for both. A server that nobody needs stays off without such sessions, so
+a test starts one with `serverIsUp`. It holds the whole folder with the person's yes (contracts/whole-folder.md), which the
+harness gives where it adds a server. The list of projects on a server is asleep: a file about it sets
+`LUNAFOLD_TEST_SERVER_LISTS=1` for the server's program. `serverHolds` (`src/server-holds.ts`) starts a server and waits
+until a project is there, and a job of the test itself comes from `src/job.ts`. What a person types in an agent comes from `src/typed.ts`.
 
 ```sh
 cd e2e

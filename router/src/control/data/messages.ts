@@ -69,6 +69,10 @@ export class Desk implements DataDesk {
     this.transfers = new DataTransfers(host, this.records, options.plan ?? planner, (spaceId) => this.replan([spaceId]), options.limits);
   }
 
+  get asleep(): boolean {
+    return this.host.asleep === true;
+  }
+
   say(deviceId: DeviceId, body: unknown): DataSaid {
     const answers = this.records.say(deviceId, body);
     this.news(deviceId);
@@ -273,6 +277,11 @@ export class Desk implements DataDesk {
     const device = (id: DeviceId) => this.host.devices().find((d) => d.deviceId === id && d.spaces.includes(spaceId));
     const me = device(deviceId);
     if (me === undefined) throw new FilesError("not_found", "this device does not have the workspace");
+    // An earlier program asks this before each command. While that way is asleep nothing comes by it, so nobody waits for anything.
+    if (this.host.asleep) {
+      if (on === undefined || on === deviceId) return { files: 0, bytes: 0 };
+      throw bigFilesAsleep();
+    }
     if (!me.capable) throw new FilesError("not_supported", "this device needs a newer version of Lunafold for this");
     const root = projectRoot(this.host.projects(spaceId), { spaceId, path: `${cwd}/.` });
     if (on === undefined) {
@@ -499,23 +508,34 @@ export function onDataMessage(desk: DataDesk, deviceId: DeviceId, msg: Record<st
 
 const ID = /^[a-z]{3}_[0-7][0-9a-hjkmnp-tv-z]{25}$/;
 
-/** The routes of `/v1/data` (data-moves.md §7, §8). */
+/** What a hub answers in which the way for big files is asleep (data-moves.md §2.1). */
+export const bigFilesAsleep = (): FilesError => new FilesError("not_supported", "this hub syncs every file as an ordinary one", { capability: "data" });
+
+/** The routes of `/v1/data` (data-moves.md §7, §8). While that way is asleep only what reads the records for a computer, or says which files one machine alone has, answers. */
 export function dataRoutes(desk: Desk, hasSpace: (spaceId: SpaceId) => boolean): Route[] {
+  const awake = (): void => {
+    if (desk.asleep) throw bigFilesAsleep();
+  };
   const machine = (req: Req): DeviceId | null => (isDevice(req.principal) && req.principal.deviceKind === "machine" ? req.principal.id : null);
   return [
     route("GET", "/v1/data", ["laptop", "web"], (req) => {
+      if (!isDevice(req.principal)) awake(); // a computer that keeps a project to itself still asks what the records name (keep-here.md §4)
       const spaceId = str(req.query, "spaceId");
       if (!hasSpace(spaceId)) throw new FilesError("not_found", "no such workspace");
       return reply(200, desk.view(spaceId));
     }),
     route("GET", "/v1/data/only", ["laptop", "web"], (req) => reply(200, desk.only(str(req.query, "deviceId")))),
     route("POST", "/v1/data/forget", ["laptop", "web"], (req) => {
+      awake();
       const at = takeForget(bodyOf(req));
       if (!hasSpace(at.spaceId)) throw new FilesError("not_found", "no such workspace");
       desk.forget(at);
       return reply(204);
     }),
-    route("POST", "/v1/data/bring", ["laptop", "machine", "web"], (req) => reply(200, desk.bring(machine(req), takeBring(bodyOf(req))))),
+    route("POST", "/v1/data/bring", ["laptop", "machine", "web"], (req) => {
+      awake();
+      return reply(200, desk.bring(machine(req), takeBring(bodyOf(req))));
+    }),
     route("GET", "/v1/data/missing", ["laptop", "machine"], (req) => {
       const { cwd, on } = req.query;
       try {

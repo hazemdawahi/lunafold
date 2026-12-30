@@ -1,5 +1,6 @@
 // Jobs: commands that Lunafold keeps and that outlive what started them (contracts/jobs.md, contracts/schema/jobs.json).
 // The records come first and stay in files of the device that runs the job; what the router knows comes behind them.
+import type { Signed } from "./signed.ts";
 import type { AbsPath, AgentKind, Bytes, DeviceId, DeviceName, RelPath, RelPathOrRoot, Seq, SessionId, SpaceId, TimestampMs } from "./index.ts";
 
 /** `job_<ulid>` */
@@ -119,8 +120,11 @@ export type JobWait = (typeof JOB_WAITS)[number];
 export const JOB_NOT_STARTED = ["files", "env", "setup", "data", "unknown", "target"] as const;
 export type JobNotStarted = (typeof JOB_NOT_STARTED)[number];
 
-/** What a person should know of a job (jobs.md §13): the first three of one on a computer, `left` once it ended. */
-export const JOB_NOTES = ["sleeps", "packages", "env", "left"] as const;
+/**
+ * What a person should know of a job (jobs.md §13): the first three of one on a computer, `left` once it ended. `changes` (§13.11): while it
+ * runs, something that changed elsewhere in its project waits there; after the end, something did when it began, for another command.
+ */
+export const JOB_NOTES = ["sleeps", "packages", "env", "left", "changes"] as const;
 export type JobNote = (typeof JOB_NOTES)[number];
 
 /** The computer that asked for a job, and its agent when it said its name. */
@@ -215,6 +219,8 @@ export interface JobStopResult {
 /** `GET /v1/jobs`: what needs the owner's yes, what went wrong, what waits or runs, then the rest; in each the newest first. */
 export interface JobsResponse {
   jobs: JobView[];
+  /** For a computer: the last ReportText of each device. It believes these and not `jobs` (jobs.md §15.6). */
+  reports?: Signed[];
 }
 /** `GET /v1/devices/{deviceId}/jobs/{jobId}/output` */
 export interface JobOutputResponse extends JobPart {

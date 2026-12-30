@@ -22,6 +22,8 @@ export interface JobStartRequest {
   agent?: string;
   /** Do not wait for a yes for the project's .env values. */
   withoutEnv?: true;
+  /** The command has to see each change of its project while it runs (jobs.md §13.11). Absent: it keeps the files that it started with. */
+  live?: true;
   /** Only for a server. */
   git?: JobGitAuthor;
   /** `FlushResponse.bigDatabases`: for the router alone, which does not have the start wait for them (data-moves.md §8.1). */
@@ -29,7 +31,7 @@ export interface JobStartRequest {
 }
 
 /** Why the device refused (jobs.md §13.2). */
-export const JOB_START_WHYS = ["off_here", "same", "full", "over", "itself", "space", "folder", "command", "disk", "stopping"] as const;
+export const JOB_START_WHYS = ["off_here", "same", "full", "over", "itself", "space", "folder", "command", "disk", "stopping", "clock"] as const;
 export type JobStartWhy = (typeof JOB_START_WHYS)[number];
 
 /** The answer to `job.start` and to the PUT: always the device's own word. */

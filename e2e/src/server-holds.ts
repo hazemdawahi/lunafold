@@ -1,6 +1,7 @@
 // The server of a plain stack, for a test that looks into its folder (docs/integration/harness.md). While Lunafold runs no
-// sessions of its own, nobody starts that server by itself: the hub does it only for a session. And it has only the projects
-// that ran there (contracts/server-projects.md): a first command brings one.
+// sessions of its own, nobody starts that server by itself: the hub does it only for a session. Once it is up it gets the whole
+// folder (contracts/whole-folder.md). A first command waits for its project, so `brings` returns with all of it there, and with
+// LUNAFOLD_TEST_SERVER_LISTS=1 it is what brings it (contracts/server-projects.md).
 import { existsSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { runOnce, type Laptop } from "./instances.ts";

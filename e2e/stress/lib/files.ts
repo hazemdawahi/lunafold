@@ -144,19 +144,16 @@ const GIT_STAYS = /(^|\/)\.git\/(hooks|lunafold-conflicts)\//;
 const synced = (root: string): Map<string, string> => new Map([...localTree(root)].filter(([path]) => !GIT_STAYS.test(path)));
 
 /**
- * Waits until the hub has the names of `first`, and the two folders have the same files with the same bytes. With `project`, `second`
- * is a server that has only this folder: it is compared there, and nothing else may be on it (server-projects.md).
+ * Waits until the hub has the names of `first`, and the two folders have the same files with the same bytes.
  */
-export async function equalSides(phone: Phone, ns: string, first: { name: string; root: string }, second: { name: string; root: string }, maxMs: number, project = ""): Promise<Sides> {
+export async function equalSides(phone: Phone, ns: string, first: { name: string; root: string }, second: { name: string; root: string }, maxMs: number): Promise<Sides> {
   let hub = new Map<string, Entry>();
-  const inside = <T>(all: Map<string, T>): Map<string, T> => (project === "" ? all : new Map([...all].filter(([path]) => path === project || path.startsWith(`${project}/`))));
   let differs = "";
   const names = (x: Iterable<string>) => [...x].sort().join("\n");
   for (const end = Date.now() + maxMs; ; await sleep(2_000)) {
     try {
-      const all = await phone.tree(ns);
-      hub = inside(all);
-      const [l, m] = [inside(synced(first.root)), synced(second.root)];
+      hub = await phone.tree(ns);
+      const [l, m] = [synced(first.root), synced(second.root)];
       const few = (from: Iterable<string>, not: { has(k: string): boolean }) => [...from].filter((k) => !not.has(k)).slice(0, 4);
       differs = sameTree(l, m) && names(hub.keys()) === names(l.keys()) ? "" : JSON.stringify({
         [`${first.name}NotHub`]: few(l.keys(), hub), [`hubNot${first.name}`]: few(hub.keys(), l), [`${second.name}NotHub`]: few(m.keys(), hub), [`hubNot${second.name}`]: few(hub.keys(), m),

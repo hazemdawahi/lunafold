@@ -20,7 +20,8 @@ Go/TypeScript types. Scope comes from the owner's plan, which is private; decisi
 | auth.md | principals, passkeys, codes, tokens, web sessions, bootstrap, app passwords, CSRF, headers, rate limits, rotation, scope matrix | B1, B2, B3, A3, C2 |
 | push.md | push notifications: what rings and when it stays quiet, what a push says, key, addresses, sending, routes | B1, B2, A2, A3 |
 | agent-profiles.md | every agent as data: the profiles, the two levels, sessions and moves of an agent without an adapter of its own, an agent the person adds, the list of agents | A2, A3, B1, B2, C2 |
-| server-projects.md | the projects that a server has: its list and the rule for it, how a job brings a project, what is written beside one, what a server never deletes | A1, A3, B1 |
+| whole-folder.md | what a server gets: the whole folder without the private projects, the yes to it, a server that waits for it, room, a server that was removed | B1, A3, A1, C2 |
+| server-projects.md | asleep (whole-folder.md §1): the projects that a server has: its list and the rule for it, how a job brings a project, what is written beside one, what a server never deletes | A1, A3, B1 |
 | machine.md | machine image, `MachineProvider`, Fly provider, local provider, own machine, a server's GPU | C1, A3, B1, C2 |
 | power.md | stopping and starting an own machine: where its host runs, each provider's commands, the helper on the host, Wake-on-LAN, the start key, a stop and a start step by step | A3, B1 |
 | data.md | big files: which files are data, manifests, versions and deletes, the bytes on a disk, room and trash, the data pipe between a laptop and an own machine | A1, A3 |
@@ -29,6 +30,7 @@ Go/TypeScript types. Scope comes from the owner's plan, which is private; decisi
 | environment.md | a project's environment on a machine: what it needs, its tools, packages and databases, when they are made ready, what the chat, the card and the agent are told; the same on a person's computer, with his Homebrew tools | A3, A2, C1 |
 | agents.md | `AgentAdapter`, the Claude adapter, TUI hooks and wrapper, tool setup, fake ACP agent, the Codex adapter | A2, A3 |
 | config.md | laptop config, Keychain, control socket, Worker config, machine env, settings, setup outputs, caps, **all defaults** | all |
+| trust.md | who is believed: the keys of a machine, what is signed and how, the list of machines, joining, the recovery code, the yes on the own computer, every message of the hub with what a machine does with it | all |
 | keep-here.md | keep a project on one computer only: what is private, the list and the marks, the click, the closed folders at the router, sync again | all |
 | copies.md | own copies: several sessions on one project, the check, the merge, undo, what is kept (not switched on) | A3 |
 | DECISIONS.md | decisions `D-n`, deviations from DESIGN and PLAN, open questions | all |

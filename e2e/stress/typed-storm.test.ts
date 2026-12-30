@@ -360,8 +360,8 @@ it.skipIf(stack === null)(`the storm of typed conversations, seed ${SEED}`, { ti
     // ---- The files: the same everywhere, and every text is somewhere ----
     const { hub, differs } = await equalSides(phone, ns, { name: "laptop", root: a.spacePath }, { name: "desktop", root: b.spacePath }, EQUAL_MS);
     if (differs !== "") find(`the computers and the hub differ ${since()}: ${differs}`);
-    // The server holds the one project in which commands ran there.
-    const onServer = await equalSides(phone, ns, { name: "laptop", root: a.spacePath }, { name: "server", root: machineRoot }, EQUAL_MS, PROJECT);
+    // The server holds the whole folder.
+    const onServer = await equalSides(phone, ns, { name: "laptop", root: a.spacePath }, { name: "server", root: machineRoot }, EQUAL_MS);
     if (onServer.differs !== "") find(`the server differs ${since()}: ${onServer.differs}`);
     const equalS = since();
     for (const [path, e] of hub) {

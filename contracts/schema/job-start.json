@@ -26,6 +26,7 @@
         "seq": { "$ref": "common.json#/$defs/Seq", "description": "the commit of the space that the device needs first: FlushResponse.applied" },
         "agent": { "type": "string", "minLength": 1, "maxLength": 64, "description": "the name that the caller's agent gave; absent when a person typed the command" },
         "withoutEnv": { "const": true, "description": "do not wait for a yes for the project's .env values" },
+        "live": { "const": true, "description": "the command has to see each change of its project while it runs (jobs.md §13.11); absent: it keeps the files that it started with" },
         "git": { "$ref": "#/$defs/JobGitAuthor", "description": "only for a server" },
         "databases": { "type": "array", "minItems": 1, "maxItems": 100, "uniqueItems": true, "items": { "$ref": "common.json#/$defs/RelPath" }, "description": "FlushResponse.bigDatabases, at most pendingPathsMax: for the router alone, which does not have the start wait for them (data-moves.md §8.1). One that breaks these rules is left out and refuses nothing" }
       },
@@ -33,7 +34,7 @@
     },
     "JobStartWhy": {
       "description": "why the device refused (jobs.md §13.2)",
-      "enum": ["off_here", "same", "full", "over", "itself", "space", "folder", "command", "disk", "stopping"]
+      "enum": ["off_here", "same", "full", "over", "itself", "space", "folder", "command", "disk", "stopping", "clock"]
     },
     "JobStartResult": {
       "description": "the answer to job.start and to the PUT: always the device's own word",
@@ -45,7 +46,7 @@
         "jobId": { "$ref": "jobs.json#/$defs/JobId", "description": "with why same: the job that is there already" },
         "waits": { "$ref": "jobs.json#/$defs/JobWait", "description": "with why same: what that one waits for" },
         "canClose": { "const": true, "description": "the start needs no other computer any more" },
-        "notes": { "type": "array", "minItems": 1, "maxItems": 4, "uniqueItems": true, "items": { "$ref": "jobs.json#/$defs/JobNote" } },
+        "notes": { "type": "array", "minItems": 1, "maxItems": 5, "uniqueItems": true, "items": { "$ref": "jobs.json#/$defs/JobNote" } },
         "startedAt": { "$ref": "common.json#/$defs/TimestampMs", "description": "when the command began; while it waits, when the device said yes" }
       },
       "dependentRequired": { "canClose": ["waits"] },

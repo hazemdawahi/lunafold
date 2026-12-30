@@ -5,6 +5,10 @@
     "server",
     "line"
   ],
+  "folder": {
+    "projects": 31,
+    "bytes": 2100000000
+  },
   "server": {
     "deviceId": "dev_01m3f0e8y8fyaaajtar921sh8d",
     "name": "build-box",
@@ -25,7 +29,8 @@
       "signedIn": [
         "codex"
       ],
-      "noPlan": "not_seen"
+      "noPlan": "not_seen",
+      "waitsForYes": true
     }
   ]
 }

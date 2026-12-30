@@ -50,7 +50,7 @@ describe.skipIf(gate.binaries === null)("a server gets only the projects that ar
       idleExitS: 3600,
       routerVars: OFF,
       laptopEnv: OFF,
-      runnerEnv: OFF,
+      runnerEnv: { ...OFF, LUNAFOLD_TEST_SERVER_LISTS: "1" }, // the list is asleep (whole-folder.md §1)
       runnerRouterUrl: `https://localhost:${linePort}`,
     }),
   );

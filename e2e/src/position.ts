@@ -1,6 +1,7 @@
 // The position of a run (docs/integration/harness.md): with or without sessions that Lunafold starts and shows itself
 // (contracts/config.md §3, "Sessions of our own"). People get a Lunafold without them, so a test runs without them too, and
-// so does a new test file, without a line anywhere. The two lists below are the exceptions (D-1130).
+// so does a new test file, without a line anywhere. The lists below are the exceptions (D-1130). The separate way for very
+// large files is asleep in the same way ("The separate way for very large files" there): only the night wakes it (D-1379).
 import { readdirSync } from "node:fs";
 import { join, sep } from "node:path";
 import { E2E_ROOT } from "./paths.ts";
@@ -8,8 +9,18 @@ import { E2E_ROOT } from "./paths.ts";
 /** `LUNAFOLD_E2E_SESSIONS=on`, exactly: this run is about sessions of our own. */
 export const sessionsOn = process.env.LUNAFOLD_E2E_SESSIONS === "on";
 
+/** `LUNAFOLD_E2E_BIG_FILES=on`, exactly: this run is about the separate way for very large files. */
+export const bigFilesOn = process.env.LUNAFOLD_E2E_BIG_FILES === "on";
+export const bigFilesEnv = (): Record<string, string> => (bigFilesOn ? { LUNAFOLD_BIG_FILES: "on" } : {});
+
 /** What every hub, daemon, server and setup of a run gets. */
-export const switchEnv = (): Record<string, string> => (sessionsOn ? { LUNAFOLD_SESSIONS: "on" } : {});
+export const switchEnv = (): Record<string, string> => ({ ...(sessionsOn && { LUNAFOLD_SESSIONS: "on" }), ...bigFilesEnv() });
+
+/** Runs only while the separate way for very large files is awake. */
+export const BIG_ONLY: readonly string[] = ["test/big-files.test.ts", "test/big-files-stop.test.ts", "chaos/big-files.test.ts"];
+
+/** Runs with that way asleep and awake: some of its cases are about it, and are left out while it is asleep. */
+export const BIG_TOO: readonly string[] = ["test/big-files-asleep.test.ts", "test/big-files-room.test.ts", "test/run-there.test.ts", "chaos/files.test.ts"];
 
 /** Runs with sessions of our own only. */
 export const ON_ONLY: readonly string[] = [
@@ -79,19 +90,25 @@ export const testFiles = (...folders: string[]): string[] =>
     .filter((name) => name.endsWith(".test.ts"))
     .sort();
 
-export const runsHere = (file: string, on = sessionsOn): boolean => (on ? ON_ONLY.includes(file) || BOTH.includes(file) : !ON_ONLY.includes(file));
+export const runsHere = (file: string, on = sessionsOn, big = bigFilesOn): boolean =>
+  (big ? BIG_ONLY.includes(file) || BIG_TOO.includes(file) : !BIG_ONLY.includes(file)) && (on ? ON_ONLY.includes(file) || BOTH.includes(file) : !ON_ONLY.includes(file));
 
 /**
  * The line to type for a file that was named on the command line and does not run in this position; null when all of them
  * do. Without it vitest only says that it found no test. As vitest does, it takes a part of a path for a name.
  */
-export function wrongPosition(all: string[], args: string[], on = sessionsOn): string | null {
+export function wrongPosition(all: string[], args: string[], on = sessionsOn, big = bigFilesOn): string | null {
   for (const [i, arg] of args.entries()) {
     if (arg.startsWith("-") || arg === "run" || /^(-t|-c|--(exclude|testNamePattern|config|reporter|shard|outputFile))$/.test(args[i - 1] ?? "")) continue;
     const named = all.filter((file) => join(E2E_ROOT, file).includes(arg.replace(/^\.\//, "")));
     const file = named[0];
-    if (file === undefined || named.some((f) => runsHere(f, on))) continue;
+    if (file === undefined || named.some((f) => runsHere(f, on, big))) continue;
     const command = `npm ${{ test: "test", lanes: "run test:lanes" }[file.split("/")[0]!] ?? "run test:chaos"} -- ${file}`;
+    if (!runsHere(file, on, big) && runsHere(file, on, !big)) {
+      return big
+        ? `${file} runs without the separate way for very large files, as people get it. Type: ${command}`
+        : `${file} is about the separate way for very large files. Type: LUNAFOLD_E2E_BIG_FILES=on ${command}`;
+    }
     return on
       ? `${file} runs without Lunafold's own sessions, as people get it. Type: ${command}`
       : `${file} is about Lunafold's own sessions. Type: LUNAFOLD_E2E_SESSIONS=on ${command}`;

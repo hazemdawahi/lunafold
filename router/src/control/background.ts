@@ -21,7 +21,7 @@ export const ROUTES = {
   laptop: ["GET /v1/sessions", "GET /v1/sessions/{id}"],
   stays: [
     "GET /v1/health", "GET /v1/status", "GET /v1/settings", "PATCH /v1/settings", "GET /v1/mode", "GET /v1/devices", "POST /v1/devices",
-    "PATCH /v1/devices/{id}", "DELETE /v1/devices/{id}", "POST /v1/devices/{id}/rotate-token", "POST /v1/enrollment-codes", "POST /v1/enroll",
+    "PATCH /v1/devices/{id}", "DELETE /v1/devices/{id}", "POST /v1/devices/{id}/rotate-token", "POST /v1/devices/{id}/whole-folder", "POST /v1/enrollment-codes", "POST /v1/enroll",
     "POST /v1/enroll/check", "POST /v1/adds/{id}/answer", "POST /v1/adds/{id}/stopped", "DELETE /v1/adds/{id}", "GET /v1/machine",
     "GET /v1/machine/sizes", "POST /v1/machine/start", "POST /v1/machine/stop", "POST /v1/machine/resize",
     "POST /v1/bootstrap", "POST /v1/setup-codes", "POST /v1/admin/rotate-token", "POST /v1/auth/register/options", "POST /v1/auth/register/verify",
@@ -41,7 +41,8 @@ export const ROUTES = {
     "GET /v1/values", "PUT /v1/values/files", "DELETE /v1/values/files", "POST /v1/values/again", "GET /v1/values/mine", "GET /v1/values/mine/copy",
     "POST /v1/values/yes/options", "POST /v1/values/yes", "DELETE /v1/values/yes/{id}", "POST /v1/values/mine/have", "POST /v1/values/hold/end",
     "POST /v1/values/refused", "GET /v1/values/owner/copies", "POST /v1/values/owner/copies",
-    "POST /v1/join-doors", "POST /v1/join-requests", "GET /v1/join-requests/{id}", "POST /v1/join-requests/{id}/again",
+    "POST /v1/join-doors", "POST /v1/join-requests", "PUT /v1/join-requests/{id}/steps/{step}",
+    "GET /v1/join-requests/{id}/trust", "PUT /v1/join-requests/{id}/trust/{n}", "GET /v1/join-requests/{id}", "POST /v1/join-requests/{id}/again",
     "POST /v1/join-requests/{id}/device", "POST /v1/join-requests/{id}/withdraw", "POST /v1/join-requests/{id}/yes/options",
     "POST /v1/join-requests/{id}/yes", "POST /v1/join-requests/{id}/deny",
     "POST /v1/machines/{id}/stop", "POST /v1/machines/{id}/start", "POST /v1/machines/{id}/restart", "POST /v1/machines/{id}/start-key",
@@ -49,6 +50,7 @@ export const ROUTES = {
     "GET /v1/data", "GET /v1/data/only", "GET /v1/data/missing", "POST /v1/data/bring", "POST /v1/data/forget",
     "GET /v1/jobs", "PUT /v1/devices/{deviceId}/jobs/{jobId}", "GET /v1/devices/{deviceId}/jobs/{jobId}/output",
     "POST /v1/devices/{deviceId}/jobs/{jobId}/stop",
+    "GET /v1/trust", "PUT /v1/trust/{n}", "POST /v1/trust/token", "POST /v1/trust/new",
     "PUT /v1/ns/{ns}/keep/{id}", "DELETE /v1/ns/{ns}/keep/{id}", "POST /v1/projects/{projectId}/keep",
   ],
 };
@@ -68,7 +70,7 @@ export const MESSAGES = {
   ],
   stays: [
     "ping", "pong", "ack", "error", "hello", "welcome", "device.copied", "presence.sleeping", "presence.awake", "presence.owner", "device.status", "settings.changed",
-    "sync.head", "lock.changed", "guard.resolved", "lease.revoke", "lease.revoke_cancel", "lease.lost", "session.upload_request", "device.drain", "values.changed",
+    "sync.head", "lock.changed", "guard.resolved", "lease.revoke", "lease.revoke_cancel", "lease.lost", "session.upload_request", "device.drain", "values.changed", "trust.changed",
     "machine.plans", "machine.power", "machine.power_result", "machine.key", "machine.key_result", "device.poweroff", "device.poweroff_state",
     "forwards.changed", "forward.listening", "folder.kept", "folder.keep",
     "data.say", "data.hold", "data.report", "data.only", "data.moved", "data.changed", "data.transfer", "data.cancel", "data.view_changed",

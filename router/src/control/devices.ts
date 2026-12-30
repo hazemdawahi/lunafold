@@ -4,6 +4,7 @@ import type { ValuesApart } from "../../../contracts/ts/src/values.ts";
 import { newId } from "../lib/ids.ts";
 import type { Db } from "./db.ts";
 import type { SocketInfo } from "./hub.ts";
+import { waitsForYes } from "./whole-folder.ts";
 import { showReport, type Report, type SyncReport } from "./reports.ts";
 
 export interface StoredDevice {
@@ -76,6 +77,8 @@ export interface StoredDevice {
   addedVia?: "ssh" | "line";
   addedBy?: string;
   address?: string;
+  /** Machine: the person's yes to the whole folder there, and the computer that it came from (whole-folder.md §1). */
+  wholeFolder?: { at: number; by: string };
 }
 
 export class Devices {
@@ -187,8 +190,8 @@ export class Devices {
 
   /** The servers that said how their files in a space stand, and the projects that each has; null: all (server-projects.md §6). */
   serversOf(ns: string): { deviceId: string; projects: string[] | null }[] {
-    return this.active().flatMap(({ kind, deviceId, sync }) => {
-      const said = kind === "machine" ? sync?.namespaces.find((n) => n.ns === ns) : undefined;
+    return this.active().flatMap(({ kind, deviceId, sync, wholeFolder }) => {
+      const said = kind === "machine" && wholeFolder !== undefined ? sync?.namespaces.find((n) => n.ns === ns) : undefined;
       return said === undefined ? [] : [{ deviceId, projects: said.projects ?? null }];
     });
   }
@@ -240,6 +243,7 @@ export class Devices {
     if (d.sealKey !== undefined) view.sealKey = d.sealKey;
     if (d.addedBy !== undefined) view.addedBy = d.addedBy as Device["deviceId"];
     if (d.addedVia !== undefined) view.addedVia = d.addedVia;
+    if (d.revokedAt === null && waitsForYes(d)) view.waitsForYes = d.address === undefined ? {} : { address: d.address };
     return view;
   }
 }

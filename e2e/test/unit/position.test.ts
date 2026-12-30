@@ -7,13 +7,15 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { E2E_ROOT, REPO_ROOT } from "../../src/paths.ts";
-import { BOTH, files, ON_ONLY, runsHere, testFiles, wrongPosition } from "../../src/position.ts";
+import { BIG_ONLY, BIG_TOO, BOTH, files, ON_ONLY, runsHere, testFiles, wrongPosition } from "../../src/position.ts";
 
 /** One run of vitest. */
 interface Run {
   /** The row that starts it. */
   name: string;
   on: boolean;
+  /** The separate way for very large files is awake. */
+  big: boolean;
   mac: boolean;
   /** The folders of its vitest config. */
   folders: string[];
@@ -31,7 +33,9 @@ const FOLDERS: Record<string, string[]> = { test: ["test"], "run test:chaos": ["
 
 /** The runs of vitest in a text of commands, such as `cd e2e && LUNAFOLD_E2E_SESSIONS=on npm run test:chaos -- chaos/git.test.ts`. */
 const runs = (name: string, commands: string, os = ""): Run[] =>
-  [...commands.matchAll(/(?:LUNAFOLD_E2E_SESSIONS=(\S*) )?npm (test|run test:chaos|run test:lanes)\b(?: -- ([^&\n]*))?/g)].map((m) => ({ name, on: m[1] === "on", mac: os.startsWith("macos"), folders: FOLDERS[m[2]!]!, args: words(m[3] ?? "") }));
+  [...commands.matchAll(/(?:LUNAFOLD_E2E_BIG_FILES=(\S*) )?(?:LUNAFOLD_E2E_SESSIONS=(\S*) )?npm (test|run test:chaos|run test:lanes)\b(?: -- ([^&\n]*))?/g)].map((m) => ({
+    name, big: m[1] === "on", on: m[2] === "on", mac: os.startsWith("macos"), folders: FOLDERS[m[3]!]!, args: words(m[4] ?? ""),
+  }));
 
 const workflow = (name: string): string => readFileSync(join(REPO_ROOT, ".github", "workflows", name), "utf8");
 
@@ -79,7 +83,7 @@ const after = (args: string[], option: string): string[] => args.flatMap((a, i) 
 const pattern = (run: Run): string | undefined => after(run.args, "-t")[0];
 const starts = (run: Run, file: string): boolean => {
   const names = run.args.filter((a, i) => !a.startsWith("-") && !["--exclude", "-t"].includes(run.args[i - 1] ?? ""));
-  return run.folders.includes(file.split("/")[0]!) && runsHere(file, run.on) && !after(run.args, "--exclude").includes(file) && (names.length === 0 || names.includes(file));
+  return run.folders.includes(file.split("/")[0]!) && runsHere(file, run.on, run.big) && !after(run.args, "--exclude").includes(file) && (names.length === 0 || names.includes(file));
 };
 
 /** A case of a table has something of its row in its name, such as `place $place: …`: each number of a row can stand there. */
@@ -99,10 +103,10 @@ function cases(file: string): string[] {
 }
 
 /** What none of these runs starts in a position: a file, or some of its cases. */
-const missing = (from: Run[], of: string[], on: boolean): string[] =>
-  of.filter((file) => runsHere(file, on)).flatMap((file) => {
-    const found = from.filter((r) => r.on === on && starts(r, file));
-    const where = `${file}, sessions ${on ? "on" : "off"}`;
+const missing = (from: Run[], of: string[], on: boolean, big = false): string[] =>
+  of.filter((file) => runsHere(file, on, big)).flatMap((file) => {
+    const found = from.filter((r) => r.on === on && r.big === big && starts(r, file));
+    const where = `${file}, sessions ${on ? "on" : "off"}${big ? ", with the way for very large files" : ""}`;
     if (found.length === 0) return [where];
     return cases(file).filter((name) => !found.some((r) => new RegExp(pattern(r) ?? "").test(name))).map((name) => `${where}: ${name}`);
   });
@@ -112,23 +116,26 @@ const all = [...test, ...chaos, ...lanes];
 
 describe("the position of a run", () => {
   it("the lists name files that are there, each of them once", () => {
-    const named = [...ON_ONLY, ...BOTH];
+    for (const named of [[...ON_ONLY, ...BOTH], [...BIG_ONLY, ...BIG_TOO]]) {
     expect(named.filter((f) => !all.includes(f))).toEqual([]);
     expect(named.filter((f, i) => named.indexOf(f) !== i)).toEqual([]);
+    }
   });
 
   it("a file that no list names runs as people get it, and only so", () => {
-    expect([runsHere("test/new.test.ts", false), runsHere("test/new.test.ts", true)]).toEqual([true, false]);
+    expect([runsHere("test/new.test.ts", false, false), runsHere("test/new.test.ts", true, false), runsHere("test/new.test.ts", false, true)]).toEqual([true, false, false]);
   });
 
   it("a named file of the other position is refused with the line to type", () => {
-    const off = (...args: string[]) => wrongPosition(all, ["run", ...args], false);
+    const off = (...args: string[]) => wrongPosition(all, ["run", ...args], false, false);
+    expect(off("test/big-files-stop.test.ts")).toBe("test/big-files-stop.test.ts is about the separate way for very large files. Type: LUNAFOLD_E2E_BIG_FILES=on npm test -- test/big-files-stop.test.ts");
+    expect(wrongPosition(all, ["run", "test/values.test.ts"], false, true)).toBe("test/values.test.ts runs without the separate way for very large files, as people get it. Type: npm test -- test/values.test.ts");
     expect(off("test/tui-return.test.ts")).toBe("test/tui-return.test.ts is about Lunafold's own sessions. Type: LUNAFOLD_E2E_SESSIONS=on npm test -- test/tui-return.test.ts");
     expect(off("chaos/power.test.ts")).toMatch(/ LUNAFOLD_E2E_SESSIONS=on npm run test:chaos -- chaos\/power\.test\.ts$/);
     expect(off("test/values.test.ts", "tui-return")).toMatch(/^test\/tui-return/);
     expect([off(), off("--exclude", "test/tui-return.test.ts"), off("-t", "storm"), off("test/join.test.ts"), off("test/nowhere.test.ts")]).toEqual([null, null, null, null, null]);
-    expect(wrongPosition(all, ["run", "test/values.test.ts"], true)).toBe("test/values.test.ts runs without Lunafold's own sessions, as people get it. Type: npm test -- test/values.test.ts");
-    expect(wrongPosition(all, ["run"], true)).toBeNull();
+    expect(wrongPosition(all, ["run", "test/values.test.ts"], true, false)).toBe("test/values.test.ts runs without Lunafold's own sessions, as people get it. Type: npm test -- test/values.test.ts");
+    expect(wrongPosition(all, ["run"], true, false)).toBeNull();
   });
 
   it("a value that is neither on nor off means off, and the run says so", () => {
@@ -146,12 +153,13 @@ describe("the position of a run", () => {
   });
 
   it("nothing of a push has sessions of our own, and in the night only the word of its row turns them on", () => {
-    expect(workflow("ci.yml")).not.toContain("SESSIONS");
+    expect(workflow("ci.yml")).not.toMatch(/SESSIONS|BIG_FILES/);
     // Make would take it from its environment.
-    expect(workflow("nightly.yml")).not.toContain("LUNAFOLD_E2E_SESSIONS");
+    expect(workflow("nightly.yml")).not.toMatch(/LUNAFOLD_E2E_(SESSIONS|BIG_FILES)/);
     const positions = (...args: string[]) => runs("", make(...args)).map((r) => r.on);
     for (const target of ["chaos", "e2e-part"]) expect([positions(target), positions(target, "SESSIONS=on")], `make ${target}`).toEqual([[false], [true]]);
     expect(positions("e2e")).toEqual([false, true]);
+    for (const target of ["chaos", "e2e-part"]) expect([make(target), make(target, "BIG_FILES=on")].map((c) => runs("", c).map((r) => r.big)), `make ${target}`).toEqual([[false], [true]]);
   });
 
   it("GitHub runs every case as people get it on each push, with sessions of our own each night, and the chaos suite on a Mac too", () => {
@@ -161,6 +169,8 @@ describe("the position of a run", () => {
     // Too slow or too rough for a push.
     expect(missing(linux, lanes, false), "the lanes of the night").toEqual([]);
     expect([...missing(mac, chaos, false), ...missing(mac, chaos, true)], "at night, on a Mac").toEqual([]);
+    expect([...missing(linux, all, false, true), ...missing(linux, all, true, true)], "at night, with the way for very large files").toEqual([]);
+    expect([...missing(mac, chaos, false, true), ...missing(mac, chaos, true, true)], "at night, with that way, on a Mac").toEqual([]);
   });
 
   it("no row names a file that is not there or that its position leaves out, and each word of a pattern finds a case", () => {
@@ -171,7 +181,7 @@ describe("the position of a run", () => {
       // `(a|b)` and `^(?!.*(a|b))` have two words. A word that finds nothing leaves its case out, or runs it in another row.
       const sought = p === undefined ? [] : [p, ...(/\(([^()?]+)\)/.exec(p)?.[1]?.split("|") ?? [])];
       return [
-        ...r.args.filter((a) => a.endsWith(".test.ts") && (!all.includes(a) || !(left.includes(a) || runsHere(a, r.on)))).map((f) => `${r.name}: ${f}`),
+        ...r.args.filter((a) => a.endsWith(".test.ts") && (!all.includes(a) || !(left.includes(a) || runsHere(a, r.on, r.big)))).map((f) => `${r.name}: ${f}`),
         ...(found.length === 0 ? [`${r.name}: no file`] : []),
         ...sought.filter((s) => !found.some((f) => cases(f).some((name) => new RegExp(s).test(name)))).map((s) => `${r.name}: no case for ${s}`),
       ];

@@ -293,3 +293,27 @@ What the person picks there, or names with `--keep-here <project>`, is written i
 starts. When that fails, setup ends there: nothing goes up that he chose to keep. A folder that cannot be kept alone (§1) ends
 setup with the name of its repository, and that choice is forgotten. A computer that joins has an empty folder, or its own old
 one with its list and marks, and is asked nothing.
+
+## 10. With signed changes (D-1239)
+
+**State: a contract.** Where §1 to §9 say something else about who is believed, trust.md, state.md §18 and this section are
+the ones to build. The question is the same as everywhere: what may the hub's word do alone? **It may stop the sync of a folder. It may
+never start it again.**
+
+- **The computer that keeps a folder** (an entry without `by`) goes by its own list and marks alone. It sends nothing of the folder, and it takes no
+  change at or below it, whoever signed it and whatever the hub says. That goes for a change of a server and of another computer alike.
+- **On every other machine** an entry comes with the hub's list (§6). It needs no signature, since it only stops the sync there. An invented
+  one is a nuisance: the folder says `Only on MacBook Air`, and "Sync again" ends it.
+- **Such an entry ends only when a computer signed it.** "Gone from the list" (§6) alone is not enough: else a hub could have a machine send up what its
+  person wrote there since the click. The entry ends when the hub's list does not have it any more, **and** the folder's own entry at `hubPath` checks out
+  (state.md §18.4), is of a computer, and its `stamp` is above this device's `K` and above the time, by this device's clock, at which it wrote the entry.
+- **"Sync again" makes that signature:** right after the hub opened the folder, the computer sends a `mkdir` of it, with the `version` of its entry as `base` and
+  its own `K` as `before`.
+- **Until then** the folder stays as it is there, with the line `Your hub says that work/shop syncs again, but no computer of yours signed that. Its files here
+  stay here.` The same line comes when the clock of the other computer is behind. "Sync again" on this computer ends it.
+- **The comparison of §7** goes by signed deletes and not by `deletedSeq`: a file goes from this disk only for a `gone` that checks out (state.md §18.6).
+- **The page only shows.** It asks no computer to keep a folder: `folder.keep` and `POST /v1/projects/{id}/keep` are not in this version, and a computer
+  refuses the message (trust.md §6.1).
+
+A tester tries: a server's signed change in a kept folder; an empty list of closed folders, on the computer that keeps one and on another one with an edit
+made since the click; an old signed `mkdir` of the folder beside that empty list; an invented row. No file leaves a machine, and none changes.

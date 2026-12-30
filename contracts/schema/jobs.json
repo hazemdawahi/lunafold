@@ -19,7 +19,7 @@
     "JobWord": { "description": "the first field of a run's file (jobs.md §2.2)", "enum": ["rest", "reply", "tool", "stop", "leave"] },
     "JobWait": { "description": "what a start waits for (jobs.md §13)", "enum": ["files", "env", "setup", "data"] },
     "JobNotStarted": { "description": "why a start ended without a command (jobs.md §13)", "enum": ["files", "env", "setup", "data", "unknown", "target"] },
-    "JobNote": { "description": "what a person should know of a job (jobs.md §13): the first three of one on a computer, left once it ended", "enum": ["sleeps", "packages", "env", "left"] },
+    "JobNote": { "description": "what a person should know of a job (jobs.md §13): the first three of one on a computer, left once it ended, and changes (jobs.md §13.11): while it runs, something that changed elsewhere in its project waits there; after the end, something did when it began, for another command", "enum": ["sleeps", "packages", "env", "left", "changes"] },
     "JobFor": { "description": "for whom a device is asked: `owner`, or the session of a machine's question", "$ref": "common.json#/$defs/SessionId" },
     "JobSpan": {
       "type": "object", "required": ["from", "to"],
@@ -174,7 +174,7 @@
         "stoppedBy": { "$ref": "#/$defs/JobStopper", "description": "who ended it; while it runs, who asked for its end" },
         "waits": { "$ref": "#/$defs/JobWait", "description": "its start waits; startedAt is the time of the yes" },
         "canClose": { "const": true, "description": "the start needs no other computer any more" },
-        "notes": { "type": "array", "minItems": 1, "maxItems": 4, "uniqueItems": true, "items": { "$ref": "#/$defs/JobNote" } },
+        "notes": { "type": "array", "minItems": 1, "maxItems": 5, "uniqueItems": true, "items": { "$ref": "#/$defs/JobNote" } },
         "notStarted": { "$ref": "#/$defs/JobNotStarted", "description": "it ended without a command" },
         "from": { "$ref": "#/$defs/JobFrom" },
         "endSeq": { "$ref": "common.json#/$defs/Seq", "description": "the device's last commit of this space after the end, once every result was told to the router" },
@@ -252,7 +252,10 @@
     "JobsResponse": {
       "description": "GET /v1/jobs: what needs the owner's yes, what went wrong, what waits or runs, then the rest; in each the newest first",
       "type": "object", "required": ["jobs"],
-      "properties": { "jobs": { "type": "array", "items": { "$ref": "#/$defs/JobView" } } },
+      "properties": {
+        "jobs": { "type": "array", "items": { "$ref": "#/$defs/JobView" } },
+        "reports": { "type": "array", "items": { "$ref": "trust.json#/$defs/Signed" }, "description": "for a computer: the last ReportText of each device; it believes these and not jobs (jobs.md §15.6)" }
+      },
       "unevaluatedProperties": false
     },
     "JobOutputResponse": {

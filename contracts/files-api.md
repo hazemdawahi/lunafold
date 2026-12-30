@@ -89,6 +89,7 @@ config.md §9 names. WebDAV (`/dav/…`) is in webdav.md.
 | `GET /v1/devices`, `POST /v1/devices`, `PATCH /v1/devices/{id}`, `DELETE /v1/devices/{id}`, `POST /v1/devices/{id}/rotate-token` | GET owner, device; POST admin; rotate: that device, or admin for a machine device (never web); PATCH owner; DELETE owner (web: step-up) | 12 |
 | `POST /v1/agents`, `DELETE /v1/agents/{kind}` | web (step-up) | 12.1 |
 | `POST /v1/devices/{id}/agents/{kind}/sign-in`, `POST /v1/devices/{id}/agents/{kind}/sign-in/cancel` | web (sign-in: step-up; cancel: none) | 12.1 |
+| `POST /v1/devices/{id}/whole-folder` | laptop, admin (auth.md §12) | 12 |
 | `POST /v1/enrollment-codes` | admin; for a new server also laptop and web (step-up) (auth.md §3.1) | 12 |
 | `POST /v1/enroll` | code | 12 |
 | `POST /v1/adds/{id}/answer`, `DELETE /v1/adds/{id}` | answer: web (a yes: step-up); DELETE owner | 12 |
@@ -186,7 +187,7 @@ that the route always answers with is no answer either.
 | `unsupported_version` | 400 | no | WS subprotocol or `v` unknown | `{supported: [1]}` |
 | `unauthorized` | 401 | no | missing, invalid, expired or revoked credential | `{reason?: "expired"\|"revoked"\|"missing"}` |
 | `code_invalid` | 401 | no | setup, enrollment or bootstrap code, or a new computer's door, proof or claim, unknown, used or expired | — |
-| `forbidden` | 403 | no | the principal's scope does not allow this (auth.md §12), or it is about a session of our own and there are none (§2.1) | `{required?, reason?: "sessions_off"}` |
+| `forbidden` | 403 | no | the principal's scope does not allow this (auth.md §12), or it is about a session of our own and there are none (§2.1) | `{required?, reason?: "sessions_off"\|"waits_for_yes"}`; `waits_for_yes`: a server without the yes to the whole folder (whole-folder.md §2) |
 | `origin_mismatch` | 403 | no | `Origin` missing or not `LUNAFOLD_ORIGIN` | — |
 | `csrf_required` | 403 | no | cookie request without `Lunafold-Request: 1` | — |
 | `space_not_allowed` | 403 | no | app password restricted to other spaces | `{spaceId}` |
@@ -269,7 +270,9 @@ refused an agent mode it does not take from the web, modes.md §6; also its `err
 lists something nobody trusted; the request waits for the owner, §10.3, agents.md §3.9). WebSocket-only codes: stream.md
 §11. Warning codes (in `device.status` and `GET /v1/status` warnings, never HTTP errors): `invalid_name` (a local name
 the space cannot hold; details `{path, rule}` with `rule` a state.md §5 rule, `maxFileBytes` (then with `bytes`, the size
-of the file), `unreadable` for a file or a folder that this user may not read (state.md §8.1), `invalid_json` for a Claude settings file that does not parse (state.md §10.3), or the error code the router answered), `git_locked`,
+of the file, and `limit`), `no_room` for what waits since the router has no room for it (state.md §2.5: `path` is a file, a project, or the
+`.git` of one, `bytes` and `files` what waits of it, `limit` the `storageBudgetBytes`; at most `syncProblemsMax` of them). Both have `project`, the
+folder of the repository, when its newest commits are not on the other machines for that. Further rules are `unreadable` for a file or a folder that this user may not read (state.md §8.1), `invalid_json` for a Claude settings file that does not parse (state.md §10.3), or the error code the router answered), `git_locked`,
 `settings_contains_secret`, `session_large`, `config_files_skipped` (files of the Claude setup that a device does not
 sync, state.md §13.5; details `{count, bytes, reasons, paths}`), `duplicate_instance`, `hooks_disabled`,
 `claude_version_skew`, `agent_token_expiring`, `agent_login_expiring` (an agent's own login on a machine ends within
@@ -308,7 +311,8 @@ the file as it was here is kept for `setupKeptDays`, state.md §13.7; details `{
 the key paths or lines, never a value, and the folder of the kept files in tokenized form; it goes after
 `setupConflictShownMs`), `unsafe_path` (materialization refused a path, state.md §5.4, or a remote change was not
 written on the device, state.md §8.1; details `{path, rule}`: `rule` says why, such as `name_collision`, `kept_local`,
-`disk_refused`, `no_permission`, `blob_missing`, `git_locked`, `write_failed`, `not_syncable`, `big_files_closed` (a big
+`disk_refused`, `no_permission`, `blob_missing`, `git_locked`, `write_failed`, `not_syncable`, `newer_elsewhere` (the router has an older
+version only, and the machine `device`, by its name, has the newer one, data-moves.md §2.1), `big_files_closed` (a big
 file ended there, and the records that say whether this device has it do not open, data-moves.md §4.5), `refused_folder` (the
 linked folder itself was refused, so nothing of it syncs: without a path, and `lunafold doctor` says why there), `in_use`
 (a program has the file open: on Windows any file, on every system a SQLite database, then with `database: true`,
@@ -502,7 +506,7 @@ string|null, "state": "present"|"missing", "lastActivityAt": int|null, "servers"
 - Without sessions of our own (§2.1) a project whose folder is gone is not in the list: it would stay for its sessions,
   and nobody could archive them. Its state and its rows stay as they are.
 - `servers`: the servers that have this project or a part of it (server-projects.md §6), always there for a computer and a
-  page, also when empty; absent in the answer to a server.
+  page, also when empty; absent in the answer to a server. One that waits for its yes (whole-folder.md §2) is none of them.
 
 | Route | Request | Response |
 |---|---|---|
@@ -670,6 +674,92 @@ Purge is the only way to remove leaked secrets from history; the page links it f
 run. On the router's own storage (state.md §2.4) Cloudflare can still bring an object back as it was at any time of the
 last 30 days, for whoever may deploy to the account, as it always could for the index in `Control` (D-507). A leaked key
 has to be changed at its maker, purged or not.
+
+### 8.10 With signed changes (D-1236 to D-1239)
+
+**State: a contract** (trust.md §3.6; state.md §18). It adds to the routes above; nothing is taken out of a shape.
+
+| Route | What is new |
+|---|---|
+| `GET /v1/ns/{ns}/index` | each `Entry` has `signed` (ChangeSigned); the page has `gone`: [SignedGone], the signed deletes of the paths that the page covers, in the order of the paths (state.md §18.6). A page is full when both together have `limit` lines |
+| `GET /v1/ns/{ns}/changes`, `/entry`, `/history`, `/deleted` | `entry.signed`; the item of a delete has `signed` itself |
+| `POST /v1/ns/{ns}/commit` | `signed` on each `put`, `mkdir` and `delete`, and the change `sign` (state.md §18.8). The answers are in state.md §18.2; an item of a `409 conflict` can have `gone` |
+| `POST /v1/ns/{ns}/restore`, `POST /v1/ns/{ns}/purge`, a commit of the page, an app password or an admin token | `403 forbidden {reason: "unsigned"}`. `lunafold restore` on a computer takes the place of the first (state.md §18.9). A purge has none in this version: history ends by itself (§8.3), and a key that leaked has to be changed at its maker, purged or not (§8.9) |
+| index, feed, entries, pieces for a server without `files` in the list | `403 forbidden {reason: "rights"}` |
+| `POST /v1/guards/{id}/confirm`, `/reject` | only for what the hub's own guard holds of a server (state.md §18.7) |
+| `POST /v1/devices/{deviceId}/compare` | new: `{"spaceId", "ask", "after"?}` → `200 {"answer": Signed}` (state.md §18.10). For a computer's token alone |
+
+The new shapes (`?`: may be absent; `Stamp`: an integer from 1 to 2^53 - 1; `Ask16`: jobs.md §15.1):
+
+```ts
+type SignedGone = { path: RelPath; signed: ChangeSigned }
+type SignAgainChange = { op: "sign"; path: RelPath; base: { version: Seq } | { absent: true }; signed: ChangeSigned }
+type CompareRequest = { spaceId: SpaceId; ask: Ask16; after?: RelPath }
+type StateCompare = { v: 1; type: "state.compare"; id: string; ts: TimestampMs; spaceId: SpaceId; ask: Ask16; after?: RelPath }
+type CompareResult = { lines: ([RelPath, Stamp] | [RelPath, Stamp, "gone"])[]; more: boolean }
+type HeldDeletesText = { spaceId: SpaceId; count: number; sha256: Sha256 }   // purpose "deletes": it never leaves the computer
+// Entry.signed?, ChangeItem.signed?, DeletedItem.signed?, the put, mkdir and delete of a commit: ChangeSigned
+// IndexPage.gone?: SignedGone[]; an item of details.conflicts: gone?: SignedGone
+```
+
+```json
+{"asOfSeq":4812,"entries":[],"gone":[{"path":"work/shop/old.txt","signed":{"format":1,"key":0,"by":"dev_…","list":7,"chain":"1d3f9479e0934b37","before":1798500000000,"stamp":1798560000000,"sig":"…"}}],"nextCursor":null}
+{"v":1,"type":"state.compare","id":"r51","ts":1798603605000,"spaceId":"spc_…","ask":"q7mXv0yJb2n4T8sLwE1cRg"}
+{"v":1,"type":"ack","ts":1798603605400,"replyTo":"r51","result":{"answer":{"format":1,"key":0,"by":"dev_…","list":7,"chain":"1d3f9479e0934b37","with":"day","text":"{…}","sig":"…"}}}
+```
+
+The page goes on reading the index, the history and files, and shows them. What it shows is the hub's word: no page can check a signature for the person, since the hub
+makes the page.
+
+### 8.11 An older version comes back on a computer
+
+`lunafold history <path> [--all] [--json]` and `lunafold restore <path> [version] [--yes] [--json]` (A3) run on a computer,
+with its device token. They read §7.1, §7.3, §8.3, §8.5 and the blobs, and never call `POST restore` (§8.4): the computer
+writes the old version into its own folder, as an editor would, and from there it is a change of that computer like any
+other. They need no daemon; without one the change goes up when it runs again.
+
+**`history` of a file** lists its versions, the newest first: the version (the `seq` of its commit), when, which device
+wrote it, its size, or that it was deleted. A file that nobody changed within `historyRetentionDays` has the one of now.
+**Of a folder** it lists what was deleted in it, then the files in it that changed last. A folder that was deleted is one
+row, with the number and the size of its files. Both print at most `historyListRows` rows, and `--all` prints all.
+
+**`restore` of a file.** Without a version it is for a path where nothing is on this computer, and brings the newest
+version that has content: the last one before the delete. Where something is, it wants a version of the list.
+
+- The content is checked against the hashes of its chunks, and those against the `contentId` that the list showed.
+- What lies there now stays in the history when it is the router's current version. Anything else is copied beside it first,
+  under the name of a conflict copy (state.md §8). So a rule that keeps the file here keeps the copy here too.
+- The new content is written to a temporary file and takes the place in one step (state.md §5.4). What a program saved in
+  that moment is kept as there.
+- A database and its `-wal` are one version (state.md §8.3): both come, and only where no part of it is.
+
+**`restore` of a folder** brings back the last delete in it: the newest deleted path at or below it, and every other one
+that has no pause longer than `restoreGapMs` to the next. When the folder is not on this computer but the router still has
+it (the delete has not gone up, or waits for a yes, state.md §9), its current entries come too. One question names the
+number of files and their size; `--yes` answers it, and without a terminal the command wants that.
+
+- All of it is fetched into a temporary folder in the workspace first. An error on the way leaves the workspace as it was.
+- Then it moves into place, whole folders at once, and takes the place of nothing: where something lies, that stays.
+- A `.git` comes back only as a whole, where there is no repository. One without a `HEAD` is none: a repository that was
+  deleted elsewhere leaves its hooks here, since those never sync.
+- A file whose content is gone, or whose name this disk refuses, is named, and the others come.
+- A protected file (state.md §10.4) that a server wrote last is named before the question, since it can run programs
+  here. With `--yes` alone it stays out and is named.
+
+**One sentence and no change** for: a database with a `-wal` or a `-journal` beside it, a path in `.git` (git's own history is the way there), a `.env` file (its values are
+not in the file history, values.md), a folder that is kept on one computer (keep-here.md), a name that a folder has now, a
+parent that is a file or a link, a file that a program on Windows holds open, a disk without room, content that is gone,
+and a router that does not answer.
+
+`--json` prints one object. Times are in ms, and paths are those of the space.
+
+| Command | Object |
+|---|---|
+| `history` of a file | `{ "path", "versions": [ { "version", "at", "device", "size", "deleted", "current" } ], "more": bool }` |
+| `history` of a folder | `{ "path", "deleted": [ { "path", "at", "device", "folder": bool, "files", "size" } ], "changed": [ { "path", "version", "at", "device", "size" } ], "more": bool }` |
+| `restore` | `{ "path", "version"?, "files", "size", "kept"?: path of the copy, "left": [ { "path", "why" } ] }` |
+
+A refusal is a line on stderr with exit code 1. `restore` ends with 1 too when nothing came.
 
 ## 9. Downloads
 
@@ -1024,12 +1114,14 @@ Worker answers `303` to `/#/share?error=no_service_worker` without reading the b
 "presence": "online"|"sleeping"|"offline", "appVersion": string|null, "os": string|null, "arch": string|null,
 "agents": [AgentAuthStatus], "claudeCodeVersion": string|null, "revokedAt": int|null, "sealKey"?: string, "hardware"?:
 Hardware, "diskFreeBytes"?: int, "gpu"?: GpuReport, "addedBy"?: deviceId, "addedVia"?: "ssh"|"line", "capabilities"?: [string], "restore"?:
-RestoreReport, "asleep"?: true, "fileSync"?: DeviceSync, "keptHere"?: int }`; `keptHere` is the number of folders that this computer
+RestoreReport, "asleep"?: true, "fileSync"?: DeviceSync, "keptHere"?: int, "waitsForYes"?: { "address"? } }`; `keptHere` is the number of folders that this computer
 keeps and the router never had (stream.md §7.6), absent for none; `sealKey` is the public half of the
 device's seal key (values.md §3, §10.1), absent for one that has none. `addedVia` is how a new server came in (auth.md
 §3.1), and `addedBy` the computer that let it in over SSH, also after that computer was removed; one that joins again is
 there with its new id (auth.md §4.7). A server that came by a line has no computer that reaches it: its sign-in opens on
 its own console.
+`waitsForYes` is there for a server that has not the person's yes to the whole folder (whole-folder.md §2), with the
+address for `npx lunafold add` where one is known; a server reads no address.
 `os` is `darwin`, `linux` or, for a laptop, `windows` (D-420); a page shows a value it does not know as written.
 
 `hardware` and `diskFreeBytes` are what the device said of itself in its last `device.status` (stream.md §7.6, D-611).
@@ -1060,7 +1152,8 @@ state its `line`, as text from outside. "Restart now" stands there with the stat
 **How far a device is behind** (D-682). `DeviceSync` = `{ "reportedAt": int, "state": "in_sync"|"moving"|"waiting"|"paused"|
 "error"|"folder_missing"|"behind"|"unknown", "up": int, "down": int, "spaceId"?, "oldestUpAt"?: int, "behindSince"?: int,
 "lastSyncAt"?: int, "pausedUntil"?: int, "pausedReason"?, "errorCode"?, "waiting"?: SyncWaiting, "problems"?: [SyncProblem
-with "spaceId"], "problemCount"?: int, "agentFiles"?: [{ "agent", "state", "up", "down", "errorCode"? }] }`. The router
+with "spaceId"], "problemCount"?: int, "agentFiles"?: [{ "agent", "state", "up", "down", "errorCode"? }], "noRoom"?: {
+"spaceBytes": int, "freeBytes": int } }`. The router
 works it out from the device's newest report, its connection and the router's own positions, and stores nothing for it. It
 is absent for a device that never reported and for a removed one. A reader takes a `state` that it does not know as
 `unknown`.
@@ -1084,6 +1177,8 @@ is absent for a device that never reported and for a removed one. A reader takes
   reaches back to it.
 - `spaceId` is the folder that `folder_missing`, `paused`, `waiting` or `error` is about, the first in the order of the
   report; `errorCode` is the code of its `lastError`.
+- `noRoom` has both numbers of a server that stopped before a first copy that is too large for its disk (whole-folder.md
+  §3).
 - `problems` has names of files and goes only to a web session and an admin token. A device token gets `problemCount`, and
   of the devices' `warnings` only each `code` and `deviceId`.
 - A report that gets too old is news as well: while a page is open the router looks when the next one does.
@@ -1117,7 +1212,8 @@ when it opens.
 | `PATCH /v1/devices/{id}` | `{ "name"? }` | `200 Device`; `409 already_exists {name}` when another device has this name, in upper or lower case (D-618): a command such as `lunafold values allow` goes by it |
 | `DELETE /v1/devices/{id}` | — | `204`; tokens revoked (from then on they answer `401 unauthorized {reason: "revoked"}`), socket closed `4401`, its leases cleared (`lease.lost {device_revoked}` is not deliverable; the next grant fences it, and waits until the lease's time ran out, modes.md §5.6), its start key forgotten (power.md §8.2), a stop or start that runs for it ended without another order (power.md §11.1), its sealed copies and the yeses that name only it deleted (values.md §3.4), the codes for a new server that it made ended, and the add that it came with too (auth.md §3.1) |
 | `POST /v1/devices/{id}/rotate-token` | — | `200 { "token" }`: a pending new token. The old token stays valid until the new one is first used, at most `tokenRotationOverlapMs`; a second rotation before that replaces the pending token. Callers: the device itself (the runner rotates its own token, auth.md §11), or an admin token for a machine device (setup's recovery, which then writes the Fly secret `LUNAFOLD_MACHINE_TOKEN`, auth.md §6); never a web session (SEC-3). Router adds status warning `security_event`. |
-| `POST /v1/enrollment-codes` | `{ "kind": "machine", "name", "deviceId"? }`, where `deviceId` is the server that gets a new token (auth.md §3, D-615). For a new server (auth.md §3.1) `{ "kind": "machine", "for": "new", "via": "ssh", "name", "address" }` from a computer, or `{ "kind": "machine", "for": "new", "via": "line", "name"? }` from the web app | `201 { "code": "lfe_…", "expiresAt", "deviceId"? }`, where `deviceId` is the server that an admin's code is for; absent for a code that makes a new one. For a new server also `"addId"`, and for a line `"command"`: the whole line to paste (machine.md §6.6), shown this once. `422 invalid_request {field: "deviceId", reason}`: `required` without one while the router has several servers, `unknown` for an id that is no server that is there. For a new server `409 invalid_state`: `{state: "too_many", limit}` while the router has `machinesMax` servers, `{state: "other_provider"}` where a provider runs its machine, `{state: "no_line"}` for a line while §14.1's `connects` has no `line` |
+| `POST /v1/enrollment-codes` | `{ "kind": "machine", "name", "deviceId"? }`, where `deviceId` is the server that gets a new token (auth.md §3, D-615). For a new server (auth.md §3.1) `{ "kind": "machine", "for": "new", "via": "ssh", "name", "address", "wholeFolder"?: true }` from a computer (`wholeFolder`: the person's yes, whole-folder.md §1), or `{ "kind": "machine", "for": "new", "via": "line", "name"? }` from the web app | `201 { "code": "lfe_…", "expiresAt", "deviceId"? }`, where `deviceId` is the server that an admin's code is for; absent for a code that makes a new one. For a new server also `"addId"`, and for a line `"command"`: the whole line to paste (machine.md §6.6), shown this once. `422 invalid_request {field: "deviceId", reason}`: `required` without one while the router has several servers, `unknown` for an id that is no server that is there. For a new server `409 invalid_state`: `{state: "too_many", limit}` while the router has `machinesMax` servers, `{state: "other_provider"}` where a provider runs its machine, `{state: "no_line"}` for a line while §14.1's `connects` has no `line` |
+| `POST /v1/devices/{id}/whole-folder` | — (a computer, or an admin token) | `204`, also when the yes is there: the person said yes to the whole folder on this server (whole-folder.md §1). A server that waited is asked to connect again (`1001`), and its `welcome` says the yes. `404 not_found` for an id that is no server that is there |
 | `POST /v1/enroll` | `{ "code", "appVersion" (≤ 64 chars), "os": "darwin"\|"linux", "arch": "arm64"\|"amd64", "claim"?, "hostname"? }` (the last two: auth.md §3.1; a router from before ignores them) | `201 { "deploymentId", "device": Device, "token" }`; for a line `202 { "waiting": true, "word", "retryAfterMs", "expiresAt" }` until the owner has answered; a code that makes a new server, but for one of `device.copied`, while the router has `machinesMax` → `409 invalid_state {state: "too_many", limit}`, which leaves the code good, and one of §3.1 where a provider runs its machine `409 invalid_state {state: "other_provider"}`; a string that is not a valid code → `401 code_invalid`; a `code` that is not a string or another invalid field → `422 invalid_request`. An admin's code that was made for a server re-tokens that device and no other, or answers `401 code_invalid` when it was removed since. It revokes its other tokens, forgets its start key (power.md §8.2) and its last report (`hardware`, `diskFreeBytes`, `gpu`, its warnings) and closes its open connection with `4401`: the computer that enrolls takes its place, and the one that had it stops for good (modes.md §5.5). An admin's code that was made for none, a code for a new server and one of `device.copied` (auth.md §3, D-403) make another machine device and leave every other one as it is |
 | `POST /v1/enroll/check` | `{ "code" }`, one for a new server | `204`: a server that came with it now would get in, or its word. Asking changes nothing. Else as at `POST /v1/enroll`: `401 code_invalid`, `409 invalid_state {state: "too_many", limit}`, `422 invalid_request` |
 | `POST /v1/adds/{id}/answer` | `{ "yes": bool }` (web; a yes: step-up) | `204`; `409 invalid_state {state}` while no server asks; `409 already_resolved`; `410 expired` once the code has ended; a yes while the router has `machinesMax` servers → `409 invalid_state {state: "too_many", limit}`, and the server goes on asking; `404 not_found` |
@@ -1168,6 +1264,9 @@ the owner.
 
 ### 12.2 A start on another device
 
+With signed commands the request is `{signed, ask}` and the answer `{answer}`, a stop has the same form, and only a computer sends
+either: jobs.md §15.1 and §15.5. Without a list of machines:
+
 `PUT /v1/devices/{deviceId}/jobs/{jobId}` (`JobStartRequest`), with the token of a computer → `200 JobStartResult`. What it
 does, and what the answer means, is in jobs.md §13. `deviceId` is the target, `jobId` the id that the caller made. The router
 checks in this order and asks the target once, for at most `runAskMs`:
@@ -1178,6 +1277,7 @@ checks in this order and asks the target once, for at most `runAskMs`:
 | the shape and the lengths. A `git` that breaks its rule is left out, and so is a name in `databases` that is no path | `422 invalid_request {field}` |
 | the target is the caller | `422 invalid_request {field: "deviceId", reason: "itself"}` |
 | no such device of the owner, or a removed one; the target does not have the space | `404 not_found`; `409 invalid_state {state: "no_space"}` |
+| a server that has not the yes to the whole folder (whole-folder.md §2) | `409 machine_unavailable {deviceId, reason: "waits_for_yes", address?}` |
 | a server that is off, that stops, or that is not connected | `409 machine_unavailable {deviceId, reason: "off"\|"stopping"\|"offline", since?}` |
 | a computer that sleeps, or that is not connected | `409 machine_unavailable {deviceId, reason: "asleep"\|"offline", since?}` |
 | the folder is at or below one that is kept on one computer (keep-here.md §5) | `423 locked {path, lock}` |
@@ -1310,7 +1410,7 @@ sessions that it holds, and never one without a session.
 "sessions": { "total", "running", "awaitingPermission", "paused", "error" }, "warnings": [Warning], "ownerYes"?: { "at":
 int, "modes": { <agent kind>: [mode id] }, "refusedBy"?: [deviceId] }, "passkeys"?: { "newest": { "name", "createdAt" } |
 null }, "connects"?: [string], "adds"?: [ServerAdd], "joins"?: [JoinRequest], "ports"?: PortsStatus (§13.1; absent from
-an older router), "agentSessions"?: true, "jobs"?: [JobView] }`. Pushed to viewers as `status.changed`.
+an older router), "agentSessions"?: true, "jobs"?: [JobView], "folder"?: { "projects": int, "bytes": int } }`. Pushed to viewers as `status.changed`.
 `ownerYes` is there while the owner's yes stands (auth.md §4.5); `refusedBy` names the devices that answered
 `mode_not_allowed` to one of its modes since it was given and took none after: there the two modes are not on.
 
@@ -1319,6 +1419,9 @@ with its `deviceId`, its own state, `settingUp` and `power` (D-614). Absent whil
 runs the machine (`fly`, `local`). `machine` stays: it is the oldest of them that has said `hello`, or the oldest of all
 when none has. So a reader finds a machine by its `deviceId`, takes `machines` where it is there, and `machine` where it
 is not. A machine that has not said `hello` yet is `offline`.
+
+`folder` is what a server gets with the person's yes (whole-folder.md §1): the number of projects, and the bytes of all
+files. Absent: a router from before, which knows no such yes.
 
 The token of a machine device gets neither `machines` nor `adds`: a machine needs to know nothing about the other ones,
 and an add holds an address for SSH and the word that the owner compares.
@@ -1475,6 +1578,7 @@ Error bodies are `common.json` `ErrorResponse`; `{}` bodies are `common.json` `E
 | `POST /v1/devices` | `CreateDeviceRequest` | `DeviceTokenResponse` |
 | `PATCH /v1/devices/{id}` | `UpdateDeviceRequest` | `Device` |
 | `POST /v1/devices/{id}/rotate-token` | — | `TokenResponse` |
+| `POST /v1/devices/{id}/whole-folder` | — | — |
 | `POST /v1/enrollment-codes` | `CreateEnrollmentCodeRequest` | `EnrollmentCodeResponse` |
 | `POST /v1/enroll` | `EnrollRequest` | `EnrollResponse`, `EnrollWaitingResponse` (`202`) |
 | `POST /v1/adds/{id}/answer` | `AnswerAddRequest` | — |

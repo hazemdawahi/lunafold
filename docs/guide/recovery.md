@@ -1,60 +1,59 @@
 # Get your work back
 
-Get back to work when a machine is gone, a sync stopped or a file is wrong. What reached your hub is safe there, with
-its history.
+Bring back an older version, a deleted file, or your whole folder on a new computer.
 
-## A machine is gone
+**Lunafold is no backup.** Older versions and deleted files stay for 30 days, up to 500 versions of a file. When your hub is
+nearly full, the oldest go earlier. A delete reaches all your machines. Keep a real backup of what you can't lose.
 
-It's asleep, it crashed or it lost its network. Its sessions wait, and your other machines work on.
+## A file is wrong or deleted
 
-- Wait until it's back, or pick another machine for the session.
-- If its newest messages never reached your hub, Lunafold says how many before you go on. When the machine comes back,
-  they're next to the session.
-- If it's gone for good, remove it in the web app. What was only there is lost, such as a server's database.
-- A lost server? On claude.ai, under **Settings**, **Account**, **Where you're logged in**, log out its **Claude Code**
-  entry. Not there? Delete it under **Settings**, **Claude Code**. End its API keys and other sign-ins at their makers.
+1. List its versions. For a folder, you see what was changed and deleted in it:
 
-## Your laptop is lost or stolen
+   ```sh
+   lunafold history demo/login.tsx
+   ```
 
-1. In the web app, remove the laptop. It loses its access at once.
-2. Its disk still holds your files. Change the keys in your `.env` files, and sign that laptop out of GitHub, Claude and
-   your other accounts.
-3. [Add a new computer](machines.md). Your projects, uncommitted work and conversations come back from your hub.
+2. Bring one back, with its number from the list:
 
-Lost your phone? Delete its passkey in the web app, under **Passkeys**. That ends its notifications too. If you can't
-sign in anywhere, run this on a computer:
+   ```sh
+   lunafold restore demo/login.tsx 1841
+   ```
 
-```sh
-npx lunafold init --recover
-```
-
-It opens Cloudflare, signs out every machine, browser and file app, and deletes all passkeys. Your files stay.
-
-## A sync stopped
-
-Usually you do nothing. After a cut, Lunafold goes on where it stopped, and no machine ever gets half a file.
-
-- No internet, or Cloudflare is down? Work on at your computer. Your changes go up when it's back.
-- Still stuck? `lunafold status` says why, and [Fix a problem](troubleshooting.md) has the fix.
+Without a number, a deleted file or folder comes back as it was. If something else is in its place now, that stays beside
+it under another name. `.env` files and Git's own files have no versions here.
 
 ## Two machines changed the same file
 
-You keep both. The second one is saved next to the first as a conflict copy, such as `report (conflict from MacBook
-2026-12-16 143005).xlsx`. Keep the one you want, and delete the other. If both machines committed, both commits stay,
-one of them on a branch of its own.
+You keep both. The second version is saved beside the first, with the machine and the time in its name, such as
+`report (conflict from MacBook 2026-12-16 143005).xlsx`. Look at both, keep what you want, and delete the other one.
 
-## A file is deleted or wrong
+Did both commit on the same branch? Both commits stay, one of them on a branch such as `main-from-MacBook-1a2b3c4d`. Merge
+it when you like.
 
-Open it in the web app and restore an older version. Lunafold keeps 30 days of them, up to the newest 500 of a file, as
-long as your hub has room. Deleted files wait there too, at the end of their folder. Erase one there, and it's gone for
-good, with its history. When many files vanish at once, your phone tells you.
+## Many files vanished at once
 
-## The disk is full
+When a machine deletes a large part of your folder, the delete waits. No other machine loses anything. `lunafold status` then
+shows two commands. One lets the delete through, and the other drops it.
 
-The machine's page says so. Free some space, and sync goes on by itself: the missing files wait in your hub. Is the hub
-itself full? [What it costs](costs.md) has two ways to get more room.
+## Every computer is gone
+
+1. On a new computer, run `npx lunafold`, and sign in to your Cloudflare account.
+2. Choose **Use my recovery code**, and paste it.
+
+Your files come back, and your `.env` values too. What a machine never sent is lost with it.
+
+**No code either?** Run `npx lunafold --recover`. It brings your files back and makes a new code. The `.env` values
+are lost: get new keys where they come from. Is an old computer still somewhere? Use that one instead.
+
+## You lost only the code
+
+Make a new one on a computer that's in. The old one then opens nothing new.
+
+```sh
+lunafold yes --new-code
+```
 
 ## Next
 
-- [Fix a problem](troubleshooting.md): start with `lunafold doctor`.
-- [What syncs](what-syncs.md): what comes back, and what stays on each machine.
+- [Remove a machine](remove-a-machine.md): when a computer is lost, stolen or hacked.
+- [Limits and costs](costs.md): how much room older versions have.

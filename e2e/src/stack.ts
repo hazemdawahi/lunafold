@@ -229,13 +229,13 @@ export class Stack {
    * a new server under this name, as `npx lunafold add` does (auth.md §3.1), and a runner comes in with it. It is
    * connected when this ends, and torn down with the stack. Two calls may run at once.
    */
-  async addServer(name: string, by = this.laptop, more: Partial<RunnerOptions> = {}): Promise<AddedServer> {
+  async addServer(name: string, by = this.laptop, more: Partial<RunnerOptions> = {}, wholeFolder = true): Promise<AddedServer> {
     const first = this.runner;
     if (first === null || by === null) throw new Error("the stack has no server, or no computer that adds one");
     const n = this.moreServers.length + 2;
     const server = new AddedServer(`server-${n}`, new Runner({ ...first.o, dir: join(this.runDir, `m${n}`), logFile: join(this.logsDir, `runner-${n}.log`), ...more }));
     this.moreServers.push(server);
-    const { code } = (await this.phone.bearer<{ code: string }>(by.deviceToken(), "POST", "/v1/enrollment-codes", { kind: "machine", for: "new", via: "ssh", name, address: `dev@server-${n}.invalid` })).body;
+    const { code } = (await this.phone.bearer<{ code: string }>(by.deviceToken(), "POST", "/v1/enrollment-codes", { kind: "machine", for: "new", via: "ssh", name, address: `dev@server-${n}.invalid`, ...(wholeFolder && { wholeFolder }) })).body;
     server.runner.o.enrollCode = code;
     await server.start();
     await server.says("connected");

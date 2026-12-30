@@ -12,6 +12,7 @@ import { beforeAll, describe, expect, it } from "vitest";
 import { DEFAULTS } from "../../contracts/ts/src/index.ts";
 import type { Binaries } from "../src/binaries.ts";
 import { runOnce } from "../src/instances.ts";
+import { runs } from "../src/job.ts";
 import { harnessEnv } from "../src/paths.ts";
 import { ManagedProcess } from "../src/proc.ts";
 import { localTree, sha256, step } from "../src/scenario.ts";
@@ -378,6 +379,19 @@ describe.skipIf(gate.binaries === null)("chaos links: a computer's own connectio
     laptopProxy.heal();
     await clean(w, dir, wrote);
   }, 600_000);
+
+  // A line that a cut left dead ends with its first message, and that can be the one in front of a start. The hub calls the
+  // server online then, and still finds no line to it.
+  it("the server's line ends right before a command is started there: the command begins once the line is back (D-1197)", async () => {
+    const { runnerProxy } = rig();
+    const dir = "gap";
+    writeAt(w.laptopRoot, `${dir}/README.md`, "a project of the server\n");
+    await serverHolds(w.s, `${dir}/README.md`);
+    runnerProxy.setAccept("hang");
+    runnerProxy.reset();
+    await Promise.all([runs(w.laptop, dir, "echo began >> began.txt"), sleep(3_000).then(() => runnerProxy.heal())]);
+    expect(readFileSync(join(w.machineRoot, dir, "began.txt"), "utf8"), "it ran once").toBe("began\n");
+  });
 
   it("S1e: a copy of the server starts while the first one works: the first keeps its job, the copy joins as a server of its own, and both keep their files", async () => {
     const { s, laptop, runner, machineId, machineRoot } = w;

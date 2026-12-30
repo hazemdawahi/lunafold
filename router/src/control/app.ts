@@ -13,6 +13,7 @@ import {
   type GuardConfirmation,
   type JsonObject,
   type Lock,
+  type MachineList,
   type Mode,
   type Plan,
   type PurgeResponse,
@@ -59,6 +60,7 @@ import { Jobs, type JobsHost } from "./jobs.ts";
 import { Joins } from "./joins.ts";
 import { jobStartRoutes } from "./job-start.ts";
 import { Keep } from "./keep.ts";
+import { listRoutes, Lists } from "./lists.ts";
 import { Machine, type MachineHost } from "./machine.ts";
 import { Maintenance } from "./maintenance.ts";
 import { Notify, type NotifyHost } from "./notify/notify.ts";
@@ -88,6 +90,7 @@ import { OwnerKeys, ownerKeyRoutes } from "./owner-key.ts";
 import { computerValuesRoutes, ValuesComputers } from "./values-computers.ts";
 import { foldersChanged, tellValuesChanged, Values, valuesRoutes } from "./values.ts";
 import { Warnings } from "./warnings.ts";
+import { serverGets, refuseWithoutYes, waitsForYes } from "./whole-folder.ts";
 import * as ws from "./ws.ts";
 
 /** Set by the release build: `wrangler deploy --dry-run --define LUNAFOLD_ROUTER_VERSION:'"<version>"'` (config.md §4). */
@@ -108,6 +111,8 @@ export class App implements SessionsHost, MachineHost, NotifyHost {
   readonly plan: Plan;
   /** Sessions of our own (config.md §3): read once here, and no route changes it. */
   readonly sessionsOn: boolean;
+  /** The separate way for very large files is awake. Else every device syncs each file as an ordinary one, whatever it says. */
+  readonly bigFilesOn: boolean;
   readonly version = ROUTER_VERSION;
   readonly settingsStore: SettingsStore;
   readonly warnings: Warnings;
@@ -137,6 +142,7 @@ export class App implements SessionsHost, MachineHost, NotifyHost {
   readonly startKeys: StartKeys;
   readonly orders: Orders;
   readonly joins: Joins;
+  readonly lists: Lists;
   readonly adds: Adds;
   private readonly routes: Route[];
   private readonly commitEnv: CommitEnv;
@@ -167,6 +173,7 @@ export class App implements SessionsHost, MachineHost, NotifyHost {
     this.rpId = env.LUNAFOLD_RP_ID;
     this.plan = env.LUNAFOLD_PLAN === "free" ? "free" : "paid";
     this.sessionsOn = env.LUNAFOLD_SESSIONS === "on";
+    this.bigFilesOn = env.LUNAFOLD_BIG_FILES === "on";
     this.settingsStore = new SettingsStore(this.db, env.FLY_REGION ?? null, () => (this.home === "own" ? DEFAULTS.doRoomBytes : Infinity));
     this.warnings = new Warnings(this.db, () => this.statusChanged());
     this.rate = new RateLimiter(this.db, this.warnings);
@@ -174,6 +181,7 @@ export class App implements SessionsHost, MachineHost, NotifyHost {
     this.devices = new Devices(this.db, (deviceId) => this.hub.infoOf(deviceId));
     this.files = new FilesEngine(this.db, (ns, path, lock) => this.lockChanged(ns, path, lock), env.BLOBS === undefined ? undefined : DEFAULTS.doSessionVersionsMax, this.sessionsOn);
     this.keep = new Keep(this);
+    this.lists = new Lists(this);
     this.projects = new Projects(this.db, this.files, this.warnings, () => this.sessions.sessions(), (ns) => this.devices.serversOf(ns), this.sessionsOn, (ns, path) => this.keep.closed(ns, path));
     this.guards = new Guards(
       this.db,
@@ -184,7 +192,10 @@ export class App implements SessionsHost, MachineHost, NotifyHost {
       (row) => this.guardResolved(row.guard, row.principal),
       (p) => this.waitUntil(p),
     );
-    this.hub = new Hub(ctx, this.db, now, this.sessionsOn);
+    this.hub = new Hub(ctx, this.db, now, this.sessionsOn, (deviceId) => {
+      const d = this.devices.get(deviceId);
+      return d !== null && waitsForYes(d);
+    });
     this.ask = new Ask(this.hub, DEFAULTS.jobAsksMax);
     this.jobs = this.makeJobs();
     this.data = new Data(this);
@@ -220,13 +231,15 @@ export class App implements SessionsHost, MachineHost, NotifyHost {
       ...miscRoutes(), ...authRoutes(), ...filesRoutes(), ...sessionRoutes(), ...agentRoutes(), ...pushRoutes(), ...startKeyRoutes(), ...valuesRoutes(), ...jobStartRoutes(),
       ...joinRoutes(), ...powerRoutes(this.orders, machineStatusOf), ...portRoutes(), ...dataRoutes(this.data.desk, (id) => this.files.nsRow(id)?.kind === "space"),
       ...computerValuesRoutes(), ...ownerKeyRoutes(),
-      ...jobRoutes(() => this), ...keepRoutes(),
+      ...jobRoutes(() => this), ...keepRoutes(), ...listRoutes(),
     ];
     this.commitEnv = {
       engine: this.files,
       db: this.db,
       quota: this.quota,
       settings: () => this.settings(),
+      list: () => this.trustList(),
+      workspace: () => this.deployment()?.deploymentId ?? "",
       sessionsOn: this.sessionsOn,
       closed: (ns, targets, at) => this.keep.check(ns, targets, at),
       fence: (sid) => {
@@ -247,6 +260,7 @@ export class App implements SessionsHost, MachineHost, NotifyHost {
       guardWindow: (ns, principal, since) => this.guards.window(ns, principal, since),
       big: this.data.desk,
       losses: (ns, deviceId, since) => {
+        if (!this.bigFilesOn) return { count: 0, held: null, files: 0 };
         const l = this.data.desk.losses(ns, deviceId, since);
         return l.held !== null && this.guards.has(l.held) ? { ...l, held: null } : l;
       },
@@ -404,6 +418,7 @@ export class App implements SessionsHost, MachineHost, NotifyHost {
     this.projects.reset();
     this.forwards.reset();
     this.keep.reset();
+    this.lists.reset();
   }
 
   statusChanged(): void {
@@ -604,6 +619,11 @@ export class App implements SessionsHost, MachineHost, NotifyHost {
   }
 
   // -- files ----------------------------------------------------------------------------------------
+
+  /** The newest list of machines (trust.md §3); null while the workspace has none. */
+  trustList(): MachineList | null {
+    return this.lists.newest();
+  }
 
   /** state.md §12 item 3: the device whose lease of a session in that worktree was granted last, else the primary laptop. */
   gitAuthority(spaceId: string, root: string): string | null {
@@ -1031,7 +1051,7 @@ export class App implements SessionsHost, MachineHost, NotifyHost {
       ...(servers.length === 0 ? {} : { machines: servers.map((d) => this.machine.view(at, d)) }),
       spaces: this.files.spaces(),
       sync: { namespaces: this.files.namespaces().map((n) => ({ namespace: n.id, headSeq: n.head_seq, trackedFiles: n.tracked_files, totalBytes: n.total_bytes })) },
-      guards: this.data.desk.guards(this.guards.list("pending", at)),
+      guards: this.data.guards(this.guards.list("pending", at)),
       sessions: counts,
       warnings,
       ...(ownerYes === null ? {} : { ownerYes }),
@@ -1043,6 +1063,7 @@ export class App implements SessionsHost, MachineHost, NotifyHost {
       ports: this.forwards.status(at),
       ...(this.sessionsOn ? { agentSessions: true as const } : {}),
       ...(jobs.length === 0 ? {} : { jobs }),
+      folder: serverGets(this, at),
     };
   }
 
@@ -1141,6 +1162,7 @@ export class App implements SessionsHost, MachineHost, NotifyHost {
       if (resolved.setCookie !== undefined) cookies.push(resolved.setCookie);
       checkAllowed(m.route.allow, resolved.principal);
       if (!this.sessionsOn) refuseWhileOff(m.route, resolved.principal);
+      refuseWithoutYes(this, m.route, resolved.principal);
       // Two things go on when the hub's day is over: `batch-get`, with which a device gets its files, only reads (D-1126), and
       // access can always be taken away and work be stopped (D-1129). A route with `ownDay` answers that by itself.
       const reads = call.method === "GET" || call.method === "HEAD" || call.path === "/v1/blobs/batch-get";

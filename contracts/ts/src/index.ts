@@ -229,6 +229,8 @@ export const DEFAULTS = {
   rootLookIntervalMs: 60000,
   syncPauseMs: 7200000,
   syncPauseMaxMs: 86400000,
+  historyListRows: 20,
+  restoreGapMs: 600000,
   configFileMaxBytes: 16777216,
   configDeleteWaitMs: 300000,
   configLostResendHours: 24,
@@ -456,6 +458,23 @@ export const DEFAULTS = {
   joinNumbersMax: 3,
   joinPollMs: 2000,
   joinDiskFreePercent: 15,
+  trustListMaxBytes: 262144,
+  trustNumberDigits: 6,
+  trustClockSlackMs: 300000,
+  orderValidMs: 300000,
+  yesPageTtlMs: 600000,
+  yesPasswordMinChars: 8,
+  yesArgonPasses: 3,
+  yesArgonMemoryKib: 65536,
+  yesArgonLanes: 4,
+  trustRetriesMax: 3,
+  trustAnswerMaxBytes: 1_048_576,
+  trustAskAgainMs: 3_600_000,
+  removePullMaxMs: 30_000,
+  stampClockMaxMs: 7_258_118_400_000,
+  signAgainWaitMs: 600000,
+  stateCompareMax: 5000,
+  changeNotesMax: 10000,
   awaitingInputMaxS: 3600,
   turnMaxDurationS: 14400,
   machineDailyRunMaxS: 43200,
@@ -1143,6 +1162,7 @@ export const WARNING_CODES = [
   "setup_held",
   "setup_conflict",
   "stays_on_server",
+  "change_not_used",
 ] as const;
 export type WarningCode = (typeof WARNING_CODES)[number];
 
@@ -1393,12 +1413,16 @@ export interface Entry {
    * devices that do not know those. A device with the capability `data` leaves it alone.
    */
   data?: true;
+  /** Beside `data`, only while the way for big files is asleep at the router (data-moves.md §2.1): the machine that has the newer version. */
+  dataOn?: string;
   /** Only in the router's answers: a big file had this path, and ended as this version, with this entry or before it (data-moves.md §4.5). */
   wasData?: number;
   /** A laptop committed this never-synced-list path under its per-space override (state.md §10.3). */
   neverSyncOverride?: true;
   /** Whose bytes these are, when the writer only renamed, copied or touched the file (state.md §4.1). */
   bytesFrom?: WriterId;
+  /** What the machine that wrote it signed (state.md §18), as it came. Absent: nothing did. */
+  signed?: ChangeSigned;
 }
 /** Entry whose `chunks` is always present for files. */
 export type EntryWithChunks = Entry;
@@ -1435,6 +1459,8 @@ export interface PutChange {
   neverSyncOverride?: true;
   /** The other writer whose bytes these are, when this device only renamed, copied or touched the file (state.md §4.1). */
   bytesFrom?: WriterId;
+  /** This device's signature over the change (state.md §18.1). */
+  signed?: ChangeSigned;
 }
 export interface MkdirChange {
   op: "mkdir";
@@ -1449,6 +1475,8 @@ export interface MkdirChange {
   movedFromVersion?: Seq;
   /** With `movedFrom`: the namespace seq the device had applied. A folder in this one that another writer wrote after it did not move. */
   seenSeq?: Seq;
+  /** As in a put. */
+  signed?: ChangeSigned;
 }
 export interface DeleteChange {
   op: "delete";
@@ -1457,6 +1485,8 @@ export interface DeleteChange {
   recursive?: boolean;
   /** With `recursive: true`: the namespace seq the writer had applied; entries written after it stay (state.md §4.1). */
   seenSeq?: Seq;
+  /** As in a put. */
+  signed?: ChangeSigned;
 }
 export interface MoveChange {
   op: "move";
@@ -1473,9 +1503,17 @@ export interface CopyChange {
   base?: Base;
   toBase?: Base;
 }
+/** The entry, or the delete, that is there gets another signature and stays as it is (state.md §18.8). */
+export interface SignAgainChange {
+  op: "sign";
+  path: RelPath;
+  base: Base;
+  signed: ChangeSigned;
+}
 export type Change = PutChange | MkdirChange | DeleteChange | MoveChange | CopyChange;
 export interface CommitRequest {
   idempotencyKey: IdempotencyKey;
+  /** A computer may send a SignAgainChange as well: the hub looks at those first (state.md §18.8). */
   changes: Change[];
   /** sessionId → epoch, for writes into an agent namespace (fencing). */
   epochs?: { [sessionId: string]: number };
@@ -1516,6 +1554,8 @@ export interface ChangeItem {
   movedFrom: RelPath | null;
   /** Of a delete: as `wasData` of an entry. The big file ended before it. */
   wasData?: number;
+  /** Of a delete: an entry has its own (state.md §18.6). */
+  signed?: ChangeSigned;
 }
 export interface ChangeRecord {
   seq: number;
@@ -1540,6 +1580,8 @@ export interface HistoryVersion {
   deviceName: string;
   committedAt: TimestampMs;
   message: string | null;
+  /** Of a delete: an entry has its own. */
+  signed?: ChangeSigned;
 }
 export interface HistoryPage {
   versions: HistoryVersion[];
@@ -1559,6 +1601,8 @@ export interface DeletedItem {
   deletedAt: TimestampMs;
   deviceName: string;
   lastEntry: Entry;
+  /** The delete's. */
+  signed?: ChangeSigned;
 }
 export interface DeletedPage {
   items: DeletedItem[];
@@ -1795,7 +1839,7 @@ export interface RunnerHealth {
   /** Nothing of an agent is under way (machine.md §7.9). */
   quiet?: true;
   /** How the sync of this server is; absent before anything runs. */
-  sync?: Required<Pick<DaemonStatus, "spaces" | "guards" | "warnings" | "agentFiles">>;
+  sync?: Required<Pick<DaemonStatus, "spaces" | "guards" | "warnings" | "agentFiles">> & Pick<DaemonStatus, "unsigned">;
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -1809,8 +1853,18 @@ export * from "./power.ts";
 // ---------------------------------------------------------------------------------------------
 
 import type { JoinRequest } from "./join.ts";
+import type { ChangeSigned } from "./signed.ts";
+import type { CompareRequest } from "./signed-files.ts";
 import type { OwnerKeyAsk, SealKey, ValuesApart, WrappedKey } from "./values.ts";
 export * from "./join.ts";
+
+// ---------------------------------------------------------------------------------------------
+// trust.json: what machines sign and the list of machines (trust.md)
+// ---------------------------------------------------------------------------------------------
+
+export * from "./signed.ts";
+export * from "./trust-wire.ts";
+export * from "./signed-files.ts";
 
 // ---------------------------------------------------------------------------------------------
 // data.json: big files (data.md). The capability `data` switches them on (data-moves.md §2).
@@ -2394,6 +2448,8 @@ export interface DaemonStatus {
   agentFiles?: NamespaceSyncStatus[];
   /** The agents of which sessions stay on this computer (agents.md §8.5). */
   staying?: DaemonStaying[];
+  /** Sentences for `lunafold status`: what came that none of the owner's machines signed, and what is wrong with their list. */
+  unsigned?: string[];
 }
 /** `sessions` of them were edited or forked, or the agent's program here is `tooOld` for any. */
 export interface DaemonStaying {
@@ -2703,6 +2759,9 @@ import type { KeyOrder, KeyOrderResult, MachinePower, NoPlan, OffOrder, OffState
 export * from "./jobs.ts";
 import type { JobStartRequest } from "./job-start.ts";
 export * from "./job-start.ts";
+import type { Ask16 } from "./job-signed.ts";
+import type { Signed } from "./signed.ts";
+export * from "./job-signed.ts";
 
 // ---------------------------------------------------------------------------------------------
 // stream.json: shared shapes
@@ -3122,6 +3181,8 @@ export interface DeviceRuntimeStatus {
   uptimeS: number;
   /** The jobs of this device (jobs.md §10): empty with none, absent until it read them once. */
   jobs?: JobRef[];
+  /** A signed ReportText, in the place of `jobs` (jobs.md §15.6). */
+  report?: Signed;
   warnings: Warning[];
   hardware?: Hardware;
   /** Of a server with a GPU; absent while nobody knows. */
@@ -3270,6 +3331,8 @@ export type DeviceWelcomeMsg = Unacked<"welcome"> & {
   owner?: OwnerProof;
   /** Only for a device with capability `keep_here`; handled before it sends anything (keep-here.md §6). */
   kept?: KeptList;
+  /** Only for a server: the person said yes to the whole folder there. Without it a server does nothing (whole-folder.md §1). */
+  wholeFolder?: true;
 };
 export type PresenceSleepingMsg = Acked<"presence.sleeping"> & {
   reason: "system_sleep" | "shutdown" | "user";
@@ -3433,6 +3496,10 @@ export type GuardResolvedMsg = Acked<"guard.resolved"> & {
 export type LockChangedMsg = Unacked<"lock.changed"> & { namespace: NamespaceId; path: RelPathOrRoot; lock: Lock | null };
 /** Something about environment values changed for this device: ask again (values.md §4.3). */
 export type ValuesChangedMsg = Unacked<"values.changed">;
+/** There is a newer list of machines, with the number `n` (trust.md §11.1). A hint: ask for it. */
+export type TrustChangedMsg = Unacked<"trust.changed"> & { n: number };
+/** A computer asks to join, or a step of a join is there (trust.md §15.2). It goes to every computer and page. */
+export type JoinsChangedMsg = Unacked<"joins.changed">;
 /** The server a sign-in is for; absent: the computer that gets the message (agents.md §3.12). */
 export interface AgentSignInFor {
   deviceId: DeviceId;
@@ -3468,11 +3535,13 @@ export type DataHoldMsg = Acked<"data.hold"> & DataHold;
 export type DataReportMsg = Acked<"data.report"> & DataReport;
 export type DataMovedMsg = Acked<"data.moved"> & DataMoved;
 export type DataChangedMsg = Acked<"data.changed"> & DataChanged;
+/** Another machine asks which stamps this device knows (state.md §18.10). The answer is `{answer: Signed}`. */
+export type StateCompareMsg = Acked<"state.compare"> & CompareRequest;
 export type DataTransferMsg = Acked<"data.transfer"> & DataTransferOrder;
 export type DataCancelMsg = Acked<"data.cancel"> & DataCancel;
 export type DataOnlyMsg = Acked<"data.only">;
 /** A part of a job's output (jobs.md §12): one of `tail`, `from` and `find`. `for`: "owner", or the session of a machine's question. The answer is a JobReadResult. */
-export type JobReadMsg = Acked<"job.read"> & { jobId: JobId; for: string; tail?: Bytes; from?: Bytes; find?: string; waitMs?: number };
+export type JobReadMsg = Acked<"job.read"> & { jobId: JobId; for: string; tail?: Bytes; from?: Bytes; find?: string; waitMs?: number; ask?: Ask16 };
 /** End this job. The answer is a JobStopResult. */
 export type JobStopMsg = Acked<"job.stop"> & { jobId: JobId; for: string };
 /** The masked end of a job's output, for the time when its device cannot be asked. */
@@ -3611,6 +3680,8 @@ export const MESSAGE_TYPES = {
   GuardResolvedMsg: "guard.resolved",
   LockChangedMsg: "lock.changed",
   ValuesChangedMsg: "values.changed",
+  TrustChangedMsg: "trust.changed",
+  JoinsChangedMsg: "joins.changed",
   AgentSignInMsg: "agent.sign_in",
   AgentSignInCancelMsg: "agent.sign_in_cancel",
   MachinePlansMsg: "machine.plans",
@@ -3633,6 +3704,7 @@ export const MESSAGE_TYPES = {
   DataCancelMsg: "data.cancel",
   DataOnlyMsg: "data.only",
   JobReadMsg: "job.read",
+  StateCompareMsg: "state.compare",
   JobStopMsg: "job.stop",
   JobEndedMsg: "job.ended",
   ViewerHelloMsg: "hello",
@@ -3709,6 +3781,8 @@ export type RouterToDeviceMsg =
   | GuardResolvedMsg
   | LockChangedMsg
   | ValuesChangedMsg
+  | TrustChangedMsg
+  | JoinsChangedMsg
   | AgentSignInMsg
   | AgentSignInCancelMsg
   | MachinePlansMsg
@@ -3722,6 +3796,7 @@ export type RouterToDeviceMsg =
   | DataTransferMsg
   | DataCancelMsg
   | JobReadMsg
+  | StateCompareMsg
   | JobStopMsg;
 /** Viewer → router frames on `/v1/ws/view`. */
 export type ViewerToRouterMsg = PingMsg | ViewerHelloMsg | SubscribeMsg | UnsubscribeMsg | SessionSubscribeMsg | SessionUnsubscribeMsg | ViewerScreenMsg;
@@ -3734,6 +3809,8 @@ export type RouterToViewerMsg =
   | SessionsChangedMsg
   | ProjectsChangedMsg
   | StatusChangedMsg
+  | TrustChangedMsg
+  | JoinsChangedMsg
   | FilesChangedMsg
   | FilesConflictMsg
   | SessionChangedMsg
@@ -4055,6 +4132,13 @@ export interface IndexPage {
   asOfSeq: Seq;
   entries: EntryWithChunks[];
   nextCursor: Cursor;
+  /** The signed deletes of the paths that the page covers and that have no entry, in the order of the paths (state.md §18.6). */
+  gone?: SignedGone[];
+}
+/** All that is left of a deleted path. An item of `details.conflicts` of a 409 has one as `gone`. */
+export interface SignedGone {
+  path: RelPath;
+  signed: ChangeSigned;
 }
 export interface EntriesPage {
   dir: Entry;
@@ -4317,6 +4401,13 @@ export interface DeviceSync {
   problemCount?: Count;
   /** Only the agents whose own files are not level. */
   agentFiles?: DeviceAgentFiles[];
+  /** The server took nothing of the folder: it does not fit (whole-folder.md §3). */
+  noRoom?: NoRoom;
+}
+/** A folder that is larger than `machineSpaceMaxPercent` of the free room of a server's disk. */
+export interface NoRoom {
+  spaceBytes: Bytes;
+  freeBytes: Bytes;
 }
 export interface Device {
   deviceId: DeviceId;
@@ -4352,6 +4443,12 @@ export interface Device {
   fileSync?: DeviceSync;
   /** Folders that this computer keeps and the router never had; absent for none (keep-here.md §5). */
   keptHere?: number;
+  /** A server without the person's yes to the whole folder: it gets nothing (whole-folder.md §1). Absent for any other device. */
+  waitsForYes?: WaitsForYes;
+}
+export interface WaitsForYes {
+  /** For `npx lunafold add`; absent where no computer added it over SSH, and for a server's token. */
+  address?: string;
 }
 export interface DevicesResponse {
   devices: Device[];
@@ -4381,7 +4478,8 @@ export type AddVia = "ssh" | "line";
  */
 export type CreateEnrollmentCodeRequest =
   | { kind: "machine"; name: DeviceName; deviceId?: DeviceId }
-  | { kind: "machine"; for: "new"; via: "ssh"; name: DeviceName; address: string }
+  /** `wholeFolder`: the person said yes to the whole folder on that server (whole-folder.md §1). */
+  | { kind: "machine"; for: "new"; via: "ssh"; name: DeviceName; address: string; wholeFolder?: true }
   | { kind: "machine"; for: "new"; via: "line"; name?: DeviceName };
 /** The form of `ServerAddress` (schema files-api.json): `[user@]host`, or a name of the owner's ssh configuration. */
 export const SERVER_ADDRESS = /^[A-Za-z0-9._@:%[\]][A-Za-z0-9._@:%[\]-]{0,254}$/;
@@ -4458,6 +4556,8 @@ export interface AddHubAnswer {
   server?: AddHubServer;
   /** Every server that the hub has, in the order of `DeploymentStatus.machines`; absent when it has none. */
   servers?: AddHubServer[];
+  /** `DeploymentStatus.folder`: what a server gets. */
+  folder?: ServerGets;
 }
 /** A server of the hub in an `AddHubAnswer`. */
 export interface AddHubServer {
@@ -4470,6 +4570,8 @@ export interface AddHubServer {
   noPlan?: NoPlan;
   /** Of a server with a GPU. */
   gpu?: GpuReport;
+  /** It has not the person's yes to the whole folder yet (`Device.waitsForYes`). */
+  waitsForYes?: true;
 }
 /** What `lunafold add --hub` and `--code` answer when they cannot (machine.md §6.7); it never crosses the network. */
 export interface AddFailure {
@@ -4614,6 +4716,14 @@ export interface DeploymentStatus {
   agentSessions?: true;
   /** What waits or runs on the devices, or ended lately; absent when there is none (jobs.md §10). */
   jobs?: JobView[];
+  /** What a server gets with the person's yes (whole-folder.md §1). Absent from an older router, which asks for none. */
+  folder?: ServerGets;
+}
+/** All folders together, as the router has them: without private projects, which it never gets. */
+export interface ServerGets {
+  /** Projects that are there, without worktrees and without the linked folder itself. */
+  projects: Count;
+  bytes: Bytes;
 }
 /** The newest passkey, or null while there is none (auth.md §3). */
 export interface PasskeysStatus {

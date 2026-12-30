@@ -424,12 +424,26 @@ backoff), the same `idempotencyKey` on every retry.
 | `OpenLosses() []LostLease` | the reported losses that no `SettleLoss` named yet, those that an earlier process left too. Never blocks | modes.md §5.5 |
 | `SettleLoss(sessionID string, epoch int64, kept bool)` | `kept`: no other device had the session since that lease, so every change below `cwd` is ordinary. Else what changed after `LastAck` and up to `Until` becomes conflict copies (`lease_lost_edits`); later edits and deletes are ordinary. Never blocks | state.md §8.2, modes.md §5.5 |
 
+The Syncer also has `SyncerHold` (`jobstart.go`), found by a type assertion, for a project that stands still while a command
+keeps its files (state.md §8.4, jobs.md §13.11):
+
+| Method | Semantics |
+|---|---|
+| `Hold(ctx, ns, folder string, begin func()) error` | between two rounds: asks `SyncDeps.Held`, and what waited for a command that is not named any more comes in with the next round, at once. Then, when the project of `folder` stands still already, or nothing of it waits (as `AppliedIn` means it) and every commit that the router told of is read, it calls `begin`, after which `Held` names `folder`, and answers nil: from then on nothing that changed elsewhere gets into that project. Else an error, and `begin` was not called: the caller asks again. `begin` does nothing when the caller went away meanwhile |
+| `AppliedPast(ns, folder string) (seq int64, holds string)` | `AppliedIn` without what waits for a command: how far a start has to wait |
+| `WaitsIn(ns, folder string) string` | the first name that waits for a command in the project around `folder` that stands still, the whole one (state.md §8.4) and not only the closest repository; empty with none |
+
+`SyncDeps.Held(ns) []string` gives the folders in which commands run that keep their files. The Syncer asks at the beginning of
+each round, under no lock of its own. A3 answers from the notes, which it read before `Start` (jobs.md §13.3), and calls the
+Syncer under no lock that `Held` or `begin` needs. When it names a folder no more, what waited comes in: the end needs no call.
+
 A3 builds it with `contract.NewSyncer(SyncDeps{Storage, Router, Clock, Leases, Role, StateDir, Settings, Spaces,
-OnlyUsed, Overrides, Owner, Rules, Logger, OnStatus})` (`deps.go`). `OnStatus(ns)` is called, outside every lock, after what
+OnlyUsed, Overrides, Owner, Rules, Held, Logger, OnStatus})` (`deps.go`). `OnStatus(ns)` is called, outside every lock, after what
 `Status`, `Warnings` or `Guards` says of `ns` has changed; `AgentDeps` has the same one. `Owner` (`FileOwner{UID, GID}`) is set by a root machine runner to the
 agent user: A1 and A2 give every file, symlink and directory they create that owner, on the new entry's own descriptor
 (machine.md §1.2). `Rules` (`RuleFiles`) is the adapter of an agent that keeps what its owner allows it in files of a
-project (state.md §10.4). `OnlyUsed` is set for a machine without sessions of Lunafold's own (server-projects.md).
+project (state.md §10.4). `OnlyUsed` is set for a machine without sessions of Lunafold's own while `ServerProjectLists` is on, which it is not
+(server-projects.md, asleep).
 `Logger` is A3's own log (`logs/daemon.log` on a laptop, the runner's log on a machine) with
 `component` set to `sync` for A1 and `agentstate` for A2 (`AgentDeps.Logger`): what they log reaches the one log a bug
 report carries (D-324). A1 and A2 log codes, namespaces and paths, never file contents or tokens. A3's log loses every
