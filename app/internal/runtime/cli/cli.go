@@ -124,6 +124,8 @@ func commands() map[string]command {
 		"mcp":        {"mcp [--not-kept]", runMCP},
 		"tray":       {"tray", runTray},
 		"sync":       {"sync flush|pause|resume|rescan [id] | sync confirm|reject <confirmationId> | sync pause --for 30m", runSync},
+		"history":    {historyUsage, runHistory},
+		"restore":    {restoreUsage, runRestore},
 		"devices":    {"devices [revoke <deviceId>]", runDevices},
 		"data-link":  {dataLinkUsage, runDataLink},
 		"values":     {"values send [folder] | values trust --ssh [user@]host [--name <container>] | values forget [folder] | values bring | values allow <computer> | values make NAME... [--file <path>]", runValues},
@@ -239,7 +241,7 @@ func message(err error) string {
 func (e *Env) usage(cmds map[string]command) {
 	fmt.Fprintln(e.Stderr, "usage: lunafold <command>")
 	for _, name := range []string{"daemon", "runner", "status", "mode", "machine", "machines", "run", "jobs", "stop", "start", "sessions", "projects", "ports", "hooks", "hook", "doctor", "keychain", "agent",
-		"review", "spaces", "bring-back", "claude", "tray", "sync", "devices", "setup", "add", "version"} {
+		"review", "spaces", "bring-back", "claude", "tray", "sync", "history", "restore", "devices", "setup", "add", "version"} {
 		if e.backgroundOnly() && (name == "claude" || slices.Contains(sessionCommands, name)) {
 			continue
 		}
@@ -275,6 +277,9 @@ func (e *Env) getenv(key string) string {
 
 // backgroundOnly is the word of this process's environment on sessions of our own (config.md §3).
 func (e *Env) backgroundOnly() bool { return !contract.SessionsOn(e.Environ) }
+
+// bigFiles is its word on the separate way for very large files, which only a test wakes (config.md §3).
+func (e *Env) bigFiles() bool { return contract.BigFilesOn(e.Environ) }
 
 // loadConfig reads ~/.lunafold/config.json.
 func (e *Env) loadConfig() (contract.LaptopConfig, error) {

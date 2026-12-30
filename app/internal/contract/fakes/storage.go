@@ -45,6 +45,7 @@ type Storage struct {
 
 // sharedState is shared by every As view, like blobs and namespaces.
 type sharedState struct {
+	newerOn       map[string]string // by path: NewerOn
 	leases        map[string]fakeLease
 	guards        map[string]*heldGuard
 	deletes       map[string][]deleteMark // namespace + "\n" + writer id
@@ -128,7 +129,21 @@ func (s *Storage) KnowsData(deviceID string, kind contract.DeviceKind) {
 func (s *Storage) marked(ns string, e contract.Entry) contract.Entry {
 	e.Data = s.shared.data != nil && e.Kind == contract.EntryFile && s.shared.data.Marked(ns, e.Path)
 	e.WasData = s.wasData(ns, e.Path, e.Version)
+	if on := s.shared.newerOn[e.Path]; on != "" && e.Kind == contract.EntryFile {
+		e.Data, e.DataOn = true, on
+	}
 	return e
+}
+
+// NewerOn has the answers say of the entry at p that the machine `on` has a newer version of it (data-moves.md §2.1), as a router
+// in which the way for big files is asleep; "" ends that.
+func (s *Storage) NewerOn(p, on string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.shared.newerOn == nil {
+		s.shared.newerOn = map[string]string{}
+	}
+	s.shared.newerOn[p] = on
 }
 
 // wasData is the version with which a big file at p ended, when that was with version at of the path or before it; nil for none.
@@ -1399,5 +1414,6 @@ func (s *Storage) Deleted(ctx context.Context, ns string, opts contract.DeletedO
 			page.Items = append(page.Items, n.deleted[p])
 		}
 	}
+	slices.SortStableFunc(page.Items, func(a, b contract.DeletedItem) int { return cmp.Compare(b.DeletedSeq, a.DeletedSeq) }) // as the router
 	return page, ctx.Err()
 }

@@ -609,3 +609,49 @@ func TestTreeWithoutItsFolder(t *testing.T) {
 		})
 	}
 }
+
+// Somebody commits in a worktree while the engine looks at it, right after the other computer brought its branch. That look can have
+// git's log from before the commit and the branch from after it, or the other way round. It is no move of the branch: the worktree
+// stays on it, at the new commit. The commit is made ahead of each time that a look reads one of the two, in turn.
+func TestTreeCommitsWhileItIsLookedAt(t *testing.T) {
+	w := newTrees(t, contract.DeviceLaptop)
+	dir := filepath.Join(w.outs[w.b], "one")
+	w.must(w.b, "shop", "worktree", "add", "-q", "-b", "before", dir)
+	for at := 1; ; at++ {
+		branch := fmt.Sprintf("t%d", at)
+		w.must(w.a, "shop", "branch", branch, "main")
+		w.settle()
+		w.must(w.b, dir, "switch", "-q", branch)
+		root := ""
+		w.b.onEngine(func(_ context.Context, e *engine) error {
+			root = e.fs.root
+			e.gitWait["tree\x00shop/.git/refs/heads/"+branch] = e.clock().Now() // it came just now, also on a slow computer
+			return nil
+		})
+		reads, id := 0, ""
+		TraceOpens(func(in, rel string) {
+			if in != root || rel != "shop/.git/refs/heads/"+branch && rel != "shop/.git/worktrees/one/logs/HEAD" {
+				return
+			}
+			if reads++; reads == at {
+				out, err := w.try(w.b, dir, "commit", "-q", "--allow-empty", "-m", "in the middle")
+				if id, _ = w.try(w.b, dir, "rev-parse", "HEAD"); err != nil {
+					t.Errorf("git commit: %v\n%s", err, out)
+				}
+			}
+		})
+		w.b.flush()
+		TraceOpens(nil)
+		if id == "" { // so often does a look read them
+			if at < 3 {
+				t.Errorf("a look reads the branch and the log of its worktree %d times", reads)
+			}
+			break
+		}
+		w.settle()
+		w.is(w.b, dir, id+"\n"+branch, "rev-parse", "HEAD", "--abbrev-ref", "HEAD")
+		w.is(w.b, dir, "", "status", "--short")
+		w.is(w.a, "shop", id, "rev-parse", branch)
+	}
+	w.goesOn(w.b, "one", "", "")
+}

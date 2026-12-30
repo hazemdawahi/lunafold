@@ -199,6 +199,7 @@ func (e *engine) resetTree() {
 	clear(e.dirtyFormer)
 	clear(e.unreadRules)
 	e.deferred = map[string]applyItem{}
+	clear(e.stand.still) // the first copy brings all of it
 	e.meta.Materialized, e.meta.Tree, e.meta.HadFiles = false, nil, false
 	e.meta.ConflictOf, e.meta.HalfDBs, e.meta.BesideDBs, e.meta.Landing, e.meta.Shut = nil, nil, nil, nil, nil
 	// A laptop's own rules and their reviews stay: another folder makes no other principal's rules its own.

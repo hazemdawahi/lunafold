@@ -32,7 +32,7 @@ import (
 )
 
 const (
-	runUsage  = "run <machine> [--without-env] -- <command>"
+	runUsage  = "run <machine> [--live] [--without-env] -- <command>"
 	jobsUsage = "jobs [--json | read <id or name> | stop <id or name> | on | off]"
 
 	// testQuietEnv is how long a big file stands still in an end to end test (datasync.TestQuietEnv, which Windows does not have).
@@ -51,6 +51,8 @@ func runRun(ctx context.Context, e *Env, args []string) error {
 		switch {
 		case a == "--without-env":
 			ask.WithoutEnv = true
+		case a == "--live":
+			ask.Live = true
 		case strings.HasPrefix(a, "-"):
 			return usageError{"unknown flag " + a}
 		default: // a name with a blank in it, without quotes
@@ -219,7 +221,7 @@ func (e *Env) takeCommands(ctx context.Context, on bool) error {
 // there are the tools of this computer. person: for one in a terminal, who waits as long as it takes and reads words of his own.
 func (e *Env) there(ctx context.Context, person bool) *tools.There {
 	c := &caller{e: e}
-	o := tools.ThereOptions{Hub: c, Here: c, StateDir: e.paths().StateDir, Patient: person}
+	o := tools.ThereOptions{Hub: c, Here: c, StateDir: e.paths().StateDir, BigFiles: e.bigFiles(), Patient: person}
 	if cfg, err := e.loadConfig(); err == nil {
 		o.HubURL = cfg.RouterURL
 	}
@@ -347,7 +349,7 @@ func (c *caller) Machines(ctx context.Context) ([]tools.Machine, error) {
 	}
 	var out []tools.Machine
 	for _, r := range machineRows(status, nil, cfg.DeviceID) {
-		m := tools.Machine{ID: r.DeviceID, Name: r.Name, Kind: r.Kind, State: r.State, This: r.ThisComputer, Has: machineHas(r)}
+		m := tools.Machine{ID: r.DeviceID, Name: r.Name, Kind: r.Kind, State: r.State, This: r.ThisComputer, Has: machineHas(r), Yes: r.WaitsForYes}
 		for _, d := range more.Devices {
 			if d.DeviceID == r.DeviceID {
 				m.OS, m.Since, m.Starts = d.OS, d.LastSeenAt, slices.Contains(d.Capabilities, contract.CapabilityJobStart)
@@ -357,6 +359,32 @@ func (c *caller) Machines(ctx context.Context) ([]tools.Machine, error) {
 		out = append(out, m)
 	}
 	return out, nil
+}
+
+// standstills are the commands for whose end changes wait on their machine, a line each (jobs.md §13.11); none when the hub does not
+// answer soon.
+func (e *Env) standstills(ctx context.Context) (lines []string) {
+	ctx, stop := context.WithTimeout(ctx, contract.RunSmallAskMs*time.Millisecond)
+	defer stop()
+	c := &caller{e: e}
+	list, err := c.Jobs(ctx)
+	wait := func(j contract.JobView) bool {
+		return j.EndedAt == nil && j.Waits == "" && slices.Contains(j.Notes, "changes") && contract.IsJobID(j.JobID) // the id is typed too
+	}
+	if err != nil || !slices.ContainsFunc(list, wait) {
+		return nil
+	}
+	machines, err := c.Machines(ctx)
+	if err != nil {
+		return nil
+	}
+	for _, j := range list {
+		if i := slices.IndexFunc(machines, func(m tools.Machine) bool { return m.ID == j.DeviceID }); i >= 0 && wait(j) {
+			id, _ := jobNamed(list, j.Name, true)
+			lines = append(lines, tools.Standstill(j, machines[i], id == j.JobID))
+		}
+	}
+	return lines
 }
 
 // machineHas is what a machine said that it has (jobs.md §14.1).

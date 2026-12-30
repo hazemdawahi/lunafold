@@ -139,8 +139,32 @@ func TestWhoTakesCommands(t *testing.T) {
 	if caps := h.router.Hellos()[0].Capabilities; caps[len(caps)-1] != contract.CapabilityJobStart {
 		t.Errorf("it takes commands: %v", caps)
 	}
-	if got := h.d.commands.caps([]contract.Capability{contract.CapabilityACP}); len(got) != 1 {
+	if got := h.d.commands.caps([]contract.Capability{contract.CapabilityACP}); !slices.Contains(got, contract.CapabilityJobStart) {
 		t.Errorf("without big files: %v", got)
+	}
+}
+
+// The computer that people get (data-moves.md §2.1): it takes commands and says nothing of big files, also to a router that says it
+// knows them. It opens no records of them, and a start asks nobody about them.
+func TestTakesCommandsWithoutBigFiles(t *testing.T) {
+	e := newEnv(t)
+	e.opts.BigFiles = false
+	e.router.SetWelcome(func(w *contract.DeviceWelcomeMsg) { w.Data = true })
+	var d *Daemon
+	e.opts.commands = func(of *Daemon) (starts.Host, startOptions) { d = of; return keepsNothing(), startOptions{} }
+	e.start(t)
+	caps := e.router.Hellos()[0].Capabilities
+	if !slices.Contains(caps, contract.CapabilityJobStart) || !slices.Contains(caps, contract.CapabilityJobs) ||
+		slices.Contains(caps, contract.CapabilityData) || slices.Contains(caps, contract.CapabilityDataRelay) {
+		t.Errorf("it says %v", caps)
+	}
+	if p := d.commands.place(); p.Said != nil || p.Look != nil || p.Unseen != nil || d.data != nil {
+		t.Errorf("a start asks about big files: %+v", p)
+	}
+	for _, left := range []string{filepath.Join(e.paths.StateDir, "data.db"), filepath.Join(e.paths.Root, "data"), filepath.Join(e.paths.SecretsDir, "data")} {
+		if _, err := os.Lstat(left); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("%s is there: %v", left, err)
+		}
 	}
 }
 

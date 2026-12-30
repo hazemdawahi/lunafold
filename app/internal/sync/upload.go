@@ -53,6 +53,7 @@ func (e *engine) scanAndUpload(ctx context.Context, full bool, dirty []string, k
 	}
 	unsaid := e.giveRoom(ctx, out)
 	e.holdBack(out)
+	e.noteTooLarge(out)
 	e.noteWaiting(out, dirty)
 	if full {
 		if !e.quiet { // the big files have a look of each hour (data-moves.md §9)
@@ -228,6 +229,15 @@ func (e *engine) warnRefused(p, rule string) {
 func (e *engine) filter(changes []change, kind stepKind) (ready, waiting []change) {
 	gitLocked := map[string]bool{}
 	for _, c := range e.wholeSets(changes) {
+		if e.waitsStill(c) {
+			waiting = append(waiting, c)
+			continue
+		}
+		if len(e.tooLarge) > 0 && e.tooLargeAt(c.path) {
+			e.hold(c.path)
+			e.paid(c.path) // the warning of the file names it, and it may stay for good
+			continue
+		}
 		// A directory delete waits for the held deletes below it (dir_not_empty would restore them).
 		if e.heldByGuard(c.path) || (c.op == contract.OpDelete && e.guardHeldBelow(c.path)) {
 			e.hold(c.path)
@@ -245,7 +255,7 @@ func (e *engine) filter(changes []change, kind stepKind) (ready, waiting []chang
 		}
 		if e.blockedBy(c.path, c.recursive) != nil {
 			// .git files wait instead: no conflict copies inside .git (state.md §12.3).
-			if kind == stepFlush && c.op == contract.OpPut && !inGit(c.path) {
+			if kind == stepFlush && c.op == contract.OpPut && !inGit(c.path) && !e.isStill(c.path) {
 				e.flushConflictCopy(c)
 				continue
 			}
@@ -720,8 +730,11 @@ func (e *engine) commitBatch(ctx context.Context, batch []change, guard bool, ki
 			continue
 		}
 		last = err
-		n := len(e.pending)
+		n, still := len(e.pending), e.stillCount()
 		next, ferr := e.commitFailed(ctx, batch, err, kind)
+		if e.stillCount() > still {
+			round-- // a name that waits for a command from now on is no failed try of the others
+		}
 		e.settled(batch, slices.Concat(e.pending[n:], next))
 		if ferr != nil {
 			e.putBack(next...)
@@ -757,7 +770,7 @@ func (e *engine) withoutStuck(batch []change, err error) []change {
 // devices lack, and git may have packed into it what it deleted (D-424).
 func (e *engine) stillIncluded(batch []change) []change {
 	e.upRules.reset()
-	batch = e.leaveKept(batch)
+	batch = e.withoutAlone(e.leaveKept(e.withoutStill(batch)))
 	waits := map[string]bool{}
 	for p := range e.inUse {
 		if g, inner, _ := gitDirOf(p); strings.Contains("/"+inner, "/objects/") { // a submodule has its own
@@ -939,6 +952,7 @@ func (e *engine) committed(batch []change, res contract.CommitResult) {
 		delete(e.meta.BesideDBs, e.dbFor(c.path))
 		delete(e.refused, c.path)
 		delete(e.urgentLater, c.path) // what it waited for is over
+		delete(e.stand.later, c.path)
 		if isRuleFile(c.path) {
 			if own, kept := e.meta.OwnRules[c.path]; kept && c.contentID() != own.Next { // a chmod accepts nothing
 				e.dropOwnRule(c.path)
@@ -963,6 +977,9 @@ func (e *engine) committed(batch []change, res contract.CommitResult) {
 func (e *engine) commitFailed(ctx context.Context, batch []change, err error, kind stepKind) ([]change, error) {
 	if errors.Is(err, errKeptNow) {
 		return e.stillIncluded(batch), nil
+	}
+	if e.bar(batch, err) {
+		return batch, nil // stillIncluded takes out what waits now
 	}
 	d := errDetails(err)
 	p := detailString(d, "path")
@@ -1011,6 +1028,12 @@ func (e *engine) commitFailed(ctx context.Context, batch []change, err error, ki
 			handled[ci.Path] = true
 			if ci.Data && batch[i].op != contract.OpMkdir && underAny(ci.Path, folders) {
 				continue // it goes with its folder, which is tried again
+			}
+			if stays, err := e.theirsStays(ctx, batch[i], ci.Current); err != nil {
+				return batch, err
+			} else if stays {
+				e.putBack(batch[i])
+				continue
 			}
 			if c := batch[i]; c.keeps != "" || gitMeta(c.path) && ci.Current != nil && ci.Current.ContentID != c.contentID() {
 				again, err := e.gitConflict(ctx, c, ci)
@@ -1061,7 +1084,7 @@ func (e *engine) commitFailed(ctx context.Context, batch []change, err error, ki
 		rest := without(func(c change) bool {
 			blocked := e.blockedBy(c.path, c.recursive) != nil || c.path == p
 			switch {
-			case blocked && kind == stepFlush && c.op == contract.OpPut && !inGit(c.path):
+			case blocked && kind == stepFlush && c.op == contract.OpPut && !inGit(c.path) && !e.isStill(c.path):
 				e.flushConflictCopy(c)
 			case blocked:
 				e.putBack(c)
@@ -1342,6 +1365,9 @@ func (e *engine) keptBelow(p string) (newer, unsynced []string) {
 			continue
 		}
 		_, coming := e.refetch[q]
+		if _, waits := e.stand.still[q]; waits {
+			coming = true
+		}
 		if r.observed() && !coming {
 			if st, err := e.lstatPath(q); r.Writer == self || err == nil && st.Kind == kindNone {
 				continue
@@ -1351,6 +1377,11 @@ func (e *engine) keptBelow(p string) (newer, unsynced []string) {
 	}
 	for q, it := range e.deferred {
 		if below(q) && it.op != contract.OpDelete && !it.isDir() && !group[q] {
+			group[q] = false
+		}
+	}
+	for q, s := range e.stand.still {
+		if below(q) && s.file && !group[q] {
 			group[q] = false
 		}
 	}
@@ -1485,6 +1516,12 @@ func (e *engine) keptAfterPull() {
 
 // retryLater queues a path for another scan on the next git-lock retry tick.
 func (e *engine) retryLater(p string) {
+	if e.isStill(p) { // for days, perhaps (state.md §8.4)
+		if e.stand.later[p] = true; e.stand.laterAt.IsZero() {
+			e.stand.laterAt = e.clock().Now().Add(contract.RootLookIntervalMs * time.Millisecond)
+		}
+		return
+	}
 	e.urgentLater[p] = true
 	if e.deferAt.IsZero() || e.deferAt.After(e.clock().Now().Add(contract.GitLockRetryMs*1e6)) {
 		e.deferAt = e.clock().Now().Add(contract.GitLockRetryMs * 1e6)

@@ -165,6 +165,10 @@ NOTHING Windows
     Nothing was started: Office PC takes no commands now. `lunafold doctor` on that PC says why.
 NOTHING an update
     Nothing was started: Update Lunafold on My PC.
+NOTHING a server that waits for the yes
+    Nothing was started: gpu-box waits for the owner's yes. Ask the owner to type: npx lunafold add sam@gpu-box
+NOTHING a server that waits for the yes, in a terminal
+    Nothing was started: gpu-box waits for your yes. To give it: npx lunafold add sam@gpu-box
 REFUSED off_here
     Nothing was started: My PC takes no commands from other computers. To change it, type on My PC: lunafold jobs on
 REFUSED same
@@ -211,6 +215,8 @@ TROUBLE no space there
     Nothing was started: My PC does not have this folder yet.
 TROUBLE asleep, says the hub
     Nothing was started: My PC is asleep since 13:48. Wake it, then ask again.
+TROUBLE no yes yet, says the hub
+    Nothing was started: My PC waits for the owner's yes. Ask the owner to type: npx lunafold add sam@my-pc
 TROUBLE Windows, says the hub
     Nothing was started: My PC takes no commands now. `lunafold doctor` on that PC says why.
 TROUBLE an update, says the hub
@@ -304,6 +310,14 @@ END a computer without big files, not applied
     The results are still on their way. Keep My PC on.
 END a computer without big files, and a file that cannot be written here
     The new search-model/common/lib.py cannot be written here, so you have the older one. Files that git ignores, such as data/, do not go from this PC, and results that git ignores do not come back to it.
+END every file is an ordinary one
+    The results that git does not ignore are in your folder. What git ignores stays on My PC.
+END every file is an ordinary one, not applied
+    The results are still on their way. Keep My PC on.
+END every file is an ordinary one, and one that cannot be written here
+    The new search-model/common/lib.py cannot be written here, so you have the older one. What git ignores stays on My PC.
+END every file is an ordinary one, and one that has a newer one elsewhere
+    Another machine has a newer search-model/corpus.bin. It comes when Lunafold is updated there. What git ignores stays on My PC.
 
 HOW
     done

@@ -12,6 +12,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -51,6 +52,7 @@ type world struct {
 	missErr  error
 	asked    []string // data/missing: folder and machine
 	flushes  []time.Time
+	ordinary bool // the way for very large files is asleep
 	flush    func(ctx context.Context, n int) (contract.FlushResponse, error)
 	applied  int64
 	refused  *contract.RefusedFile
@@ -126,7 +128,7 @@ func (w *world) Place(spaceID, cwd string) Folder {
 }
 
 func (w *world) Flush(ctx context.Context, r contract.FlushRequest) (contract.FlushResponse, error) {
-	if r.Namespace == nil || r.Folder == nil || !r.Data {
+	if r.Namespace == nil || r.Folder == nil || r.Data == w.ordinary {
 		return contract.FlushResponse{}, errors.New("a flush that asks for too little")
 	}
 	if !strings.HasPrefix(r.For, contract.IDPrefixDevice) {
@@ -253,7 +255,7 @@ func (w *world) says(text string, change func(id string, j *contract.JobView)) {
 
 func thereOf(t *testing.T, w *world, change func(*ThereOptions)) *There {
 	t.Helper()
-	o := ThereOptions{Hub: w, Here: w, HubURL: "https://hub.example", StateDir: t.TempDir()}
+	o := ThereOptions{BigFiles: true, Hub: w, Here: w, HubURL: "https://hub.example", StateDir: t.TempDir()}
 	if change != nil {
 		change(&o)
 	}
@@ -422,6 +424,13 @@ func TestThereWords(t *testing.T) {
 			{"waits, on a computer that is not there", func(v *view) { v.phase, v.waits, v.machine = waits, "data", away }},
 			{"runs", func(v *view) { v.phase = runs }},
 			{"runs, with words of the target", func(v *view) { v.phase, v.heads = runs, "this runs without the .env values of search-model." }},
+			{"runs, sent by this process", func(v *view) { v.phase, v.ours = runs, true }},
+			{"runs, sent by this process, and changes wait", func(v *view) { v.phase, v.ours, v.notes = runs, true, []string{"changes"} }},
+			{"runs, and changes wait", func(v *view) { v.phase, v.notes = runs, []string{"changes"} }},
+			{"runs live", func(v *view) { v.phase, v.ours, v.live = runs, true, true }},
+			{"runs live, beside one that keeps its files", func(v *view) {
+				v.phase, v.ours, v.live, v.heads = runs, true, true, "this runs without the changes that wait here until python train.py ends."
+			}},
 			{"runs, on a computer asleep", func(v *view) { v.phase, v.machine = runs, asleep }},
 			{"runs, on a computer that is not there", func(v *view) { v.phase, v.machine = runs, away }},
 			{"runs, on a machine that was removed", func(v *view) { v.phase = runs; *v = v.on(there.machine("dev_gone")) }},
@@ -441,6 +450,10 @@ func TestThereWords(t *testing.T) {
 			{"ended at once, without the packages", func(v *view) {
 				v.take(contract.JobOutputResponse{Text: "No module named 'torch'\n", From: 20, To: 45, Size: 45,
 					Job: contract.JobView{JobRef: contract.JobRef{Failed: true, StartedAt: now - 3000, EndedAt: &now, Notes: []string{"sleeps", "packages", "env"}}}})
+			}},
+			{"ended at once, with the files of before", func(v *view) {
+				v.take(contract.JobOutputResponse{Text: "2 passed\n", From: 20, To: 29, Size: 29, Job: contract.JobView{JobRef: contract.JobRef{StartedAt: now - 3000, EndedAt: &now,
+					Notes: []string{"sleeps", "packages", "changes"}}}})
 			}},
 			{"ended at once, its results on their way", func(v *view) {
 				v.take(contract.JobOutputResponse{Job: contract.JobView{JobRef: contract.JobRef{StartedAt: now - 3000, EndedAt: &now, From: &contract.JobFrom{DeviceID: devSelf}}}})
@@ -475,14 +488,25 @@ func TestThereWords(t *testing.T) {
 			{"a computer that is not there", func(m *Machine) { m.State = "offline" }, pc},
 			{"Windows", func(*Machine) {}, there.machine(devWindows)},
 			{"an update", func(m *Machine) { m.Starts = false }, pc},
+			{"a server that waits for the yes", func(m *Machine) { m.Yes = &contract.WaitsForYes{Address: "sam@gpu-box"} }, box},
+			{"a server that waits for the yes, in a terminal", func(m *Machine) { m.Yes, m.typed = &contract.WaitsForYes{Address: "sam@gpu-box"}, true }, box},
 		} {
 			m.change(&m.of)
 			say("NOTHING "+m.what, notStarted(m.of.notThere()))
 		}
 		for _, why := range contract.JobStartWhys {
-			say("REFUSED "+string(why), notStarted(pc.refusal(contract.JobStartResult{Why: why, JobID: contract.IDPrefixJob + "01kd3v0000000000000000000a", Waits: "env"})))
+			say("REFUSED "+string(why), notStarted(pc.refusal(contract.JobStartResult{Why: why, JobID: contract.IDPrefixJob + "01kd3v0000000000000000000a", Waits: "env"}, false)))
 		}
-		say("REFUSED same, it runs", notStarted(pc.refusal(contract.JobStartResult{Why: contract.JobStartSame, JobID: contract.IDPrefixJob + "01kd3v0000000000000000000a"})))
+		typed := pc
+		typed.typed = true
+		for _, r := range []struct {
+			what  string
+			waits string
+			live  bool
+			of    Machine
+		}{{"it runs", "", false, pc}, {"it runs, asked for live", "", true, pc}, {"it runs, typed with --live", "", true, typed}, {"it waits", "setup", false, pc}, {"it waits, asked for live", "setup", true, pc}} {
+			say("REFUSED same, "+r.what, notStarted(r.of.refusal(contract.JobStartResult{Why: contract.JobStartSame, Waits: r.waits, JobID: contract.IDPrefixJob + "01kd3v0000000000000000000a"}, r.live)))
+		}
 		withDetails := func(code contract.ErrorCode, details map[string]any) error {
 			return contract.NewError(code, "").WithDetails(details)
 		}
@@ -502,6 +526,7 @@ func TestThereWords(t *testing.T) {
 			{"the machine was removed", contract.NewError(contract.CodeNotFound, "")},
 			{"no space there", withDetails(contract.CodeInvalidState, map[string]any{"state": "no_space"})},
 			{"asleep, says the hub", withDetails(contract.CodeMachineUnavailable, map[string]any{"reason": "asleep", "since": float64(at)})},
+			{"no yes yet, says the hub", withDetails(contract.CodeMachineUnavailable, map[string]any{"reason": "waits_for_yes", "address": "sam@my-pc"})},
 			{"Windows, says the hub", withDetails(contract.CodeNotSupported, map[string]any{"reason": "windows"})},
 			{"an update, says the hub", withDetails(contract.CodeNotSupported, map[string]any{"reason": "update"})},
 			{"the folder changed", withDetails(contract.CodeUnavailable, map[string]any{"reason": "changed"})},
@@ -574,11 +599,15 @@ func TestThereWords(t *testing.T) {
 			{"a computer without big files", done, pc, arrived{applied: true, plain: true}},
 			{"a computer without big files, not applied", done, pc, arrived{plain: true}},
 			{"a computer without big files, and a file that cannot be written here", done, pc, arrived{applied: true, plain: true, refused: older}},
+			{"every file is an ordinary one", done, pc, arrived{applied: true, ignored: true}},
+			{"every file is an ordinary one, not applied", done, pc, arrived{ignored: true}},
+			{"every file is an ordinary one, and one that cannot be written here", done, pc, arrived{applied: true, ignored: true, refused: older}},
+			{"every file is an ordinary one, and one that has a newer one elsewhere", done, pc, arrived{applied: true, ignored: true, refused: &contract.RefusedFile{Path: "search-model/corpus.bin", Rule: "newer_elsewhere"}}},
 		} {
 			text, home := results(contract.JobView{JobRef: r.j}, r.m, Folder{Name: "search-model", Project: "search-model"}, r.a)
 			say("END "+r.what, text)
 			all := strings.HasPrefix(r.what, "all ")
-			if home != (all || r.what == "a computer without big files") {
+			if home != (all || r.what == "a computer without big files" || r.what == "every file is an ordinary one") {
 				t.Errorf("%s: at home %v", r.what, home)
 			}
 			if in := strings.Contains(text, " in your folder. What git ignores outside of checkpoints/, outputs/, results/ and runs/ stays on My PC."); in != all {
@@ -592,6 +621,23 @@ func TestThereWords(t *testing.T) {
 		golden(t, "there-words.golden", out.String())
 		lacks(t, out.String(), "—", "beta", "free GPU", "chat", "secret words")
 	})
+}
+
+// While the way for very large files is asleep the instructions promise nothing that git ignores.
+func TestThereInstructionsWithoutBigFiles(t *testing.T) {
+	said := func(on bool) string {
+		var out bytes.Buffer
+		if err := Serve(t.Context(), strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"initialize"}`+"\n"), &out, Options{There: &There{ThereOptions: ThereOptions{BigFiles: on}}}); err != nil {
+			t.Fatal(err)
+		}
+		return out.String()
+	}
+	holds(t, said(true), withData, resultsHome)
+	holds(t, said(false), withoutData, resultsPlain)
+	lacks(t, said(false), "checkpoints/", "and data there")
+	if n := len(thereInstructions) + len(resultsPlain) - len(resultsHome); n >= 2000 {
+		t.Errorf("%d characters", n)
+	}
 }
 
 // The order of a list in which an agent looks for a machine (jobs.md §14.1).
@@ -780,6 +826,50 @@ func TestRunWaitsForFreshData(t *testing.T) {
 		}
 		if n := len(w.flushes); n > 3 {
 			t.Errorf("%d looks through the whole folder", n)
+		}
+	})
+}
+
+// The way for very large files is asleep (jobs.md §14.3): the flush asks for ordinary files alone, the start goes out once they are at the
+// hub, the answer says what stays, and at the end nobody asks about big files.
+func TestRunWithoutBigFiles(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		w := newWorld()
+		w.ordinary = true
+		began := time.Now()
+		w.flush = func(_ context.Context, n int) (contract.FlushResponse, error) {
+			if time.Since(began) < time.Minute {
+				return flushed(false, contract.FlushFile{Path: "model/big.bin", Size: num(4 << 30)}), nil
+			}
+			return flushed(false), nil
+		}
+		over := false
+		w.says("", func(_ string, j *contract.JobView) {
+			if over {
+				j.EndedAt, j.EndSeq = num(time.Now().UnixMilli()), num(90)
+			}
+		})
+		there := thereOf(t, w, func(o *ThereOptions) { o.BigFiles = false })
+		text := mustRun(t, there, trainAsk)
+		holds(t, text, "model/big.bin (4 GB) is still on its way to your hub.", "job_")
+		if len(w.sent()) != 0 {
+			t.Fatal("a start went out before the file did")
+		}
+		id := regexp.MustCompile(`job_\w+`).FindString(text)
+		for range 5 {
+			if text, _ = there.Jobs(t.Context(), JobsAsk{ID: id, Wait: true}); len(w.sent()) > 0 {
+				break
+			}
+		}
+		time.Sleep(5 * time.Second)
+		text, _ = there.Jobs(t.Context(), JobsAsk{ID: id})
+		holds(t, text, "What git ignores, such as data/, stays on this computer.")
+		w.set(func() { over = true })
+		time.Sleep(time.Minute)
+		text, _ = there.Jobs(t.Context(), JobsAsk{ID: id})
+		holds(t, text, "The results that git does not ignore are in your folder. What git ignores stays on My PC.")
+		if len(w.asked) != 0 {
+			t.Errorf("the hub was asked for big files: %q", w.asked)
 		}
 	})
 }
@@ -1148,7 +1238,7 @@ func TestAHubThatHangs(t *testing.T) {
 // From the first lost answer on only the target's own word counts, and the id stays the same.
 func TestRunWithLostAnswers(t *testing.T) {
 	lost := contract.NewError(contract.CodeUnavailable, "")
-	gone := contract.NewError(contract.CodeMachineUnavailable, "").WithDetails(map[string]any{"reason": "offline"})
+	gone := contract.NewError(contract.CodeMachineUnavailable, "").WithDetails(map[string]any{"reason": "offline", "asked": false})
 	for _, c := range []struct {
 		name  string
 		start func(n int) (contract.JobStartResult, error)
@@ -1174,7 +1264,24 @@ func TestRunWithLostAnswers(t *testing.T) {
 			return contract.JobStartResult{}, contract.NewError(contract.CodePlatformQuotaExceeded, "")
 		}, "I do not know yet if My PC has your command", 0},
 		{"an answer that is none", func(int) (contract.JobStartResult, error) { return contract.JobStartResult{State: "maybe"}, nil }, "I do not know yet", 0},
-		{"never lost, offline", func(int) (contract.JobStartResult, error) { return contract.JobStartResult{}, gone }, "NO: Nothing was started: My PC is not there. It is off", 1},
+		// The list still says for wsCloseGraceMs that a device is there whose line closed.
+		{"offline for a moment", func(n int) (contract.JobStartResult, error) {
+			if n <= 2 {
+				return contract.JobStartResult{}, gone
+			}
+			return contract.JobStartResult{State: contract.JobStartWaits, Waits: "setup"}, nil
+		}, "My PC has your command.", 3},
+		// No PUT goes out after wsCloseGraceMs: a computer that slept before it would begin the command the next morning.
+		{"never lost, offline", func(int) (contract.JobStartResult, error) { return contract.JobStartResult{}, gone }, "NO: Nothing was started: My PC is not there. It is off", 6},
+		{"asleep", func(int) (contract.JobStartResult, error) {
+			return contract.JobStartResult{}, contract.NewError(contract.CodeMachineUnavailable, "").WithDetails(map[string]any{"reason": "asleep", "asked": false})
+		}, "NO: Nothing was started: My PC is asleep.", 1},
+		{"offline for a moment, and then a lost answer", func(n int) (contract.JobStartResult, error) {
+			if n == 2 {
+				return contract.JobStartResult{}, lost
+			}
+			return contract.JobStartResult{}, gone
+		}, "I do not know yet if My PC has your command", 0},
 		{"never sent", func(int) (contract.JobStartResult, error) {
 			return contract.JobStartResult{}, &net.OpError{Op: "dial", Err: errors.New("no route")}
 		}, "NO: Nothing was started: this computer has no connection to your hub.", 1},
@@ -1189,7 +1296,7 @@ func TestRunWithLostAnswers(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				w := newWorld()
 				w.start = c.start
-				if c.puts == 6 { // it knows what it took
+				if strings.Contains(c.want, "has your command.") { // it knows what it took
 					w.says("installing packages (uv)", func(_ string, j *contract.JobView) { j.Waits = "setup" })
 				}
 				there := thereOf(t, w, nil)
@@ -2249,7 +2356,7 @@ func TestThereSpeaksAsBothAgentsDo(t *testing.T) {
 		holds(t, out.String(), `{"jsonrpc":"2.0","id":0,"error":{"code":-32601,"message":"Method not found"}}`,
 			`"instructions":`+strings.NewReplacer(`\u003c`, "<", `\u003e`, ">", `\u0026`, "&").Replace(string(instructions)), `"protocolVersion":"2025-06-18"`,
 			`{"jsonrpc":"2.0","id":2,"error":{"code":-32602,"message":"Unknown tool: jobs_list"}}`,
-			`These arguments do not fit: machine, command, folder and id are texts, without_env and wait are true or false.`,
+			`These arguments do not fit: machine, command, folder and id are texts, without_env, live and wait are true or false.`,
 			`{"jsonrpc":"2.0","method":"notifications/progress","params":{"message":"Your files are on their way to My PC.`, `"progress":1,"progressToken":"p"`)
 		if sent := w.sent(); len(sent) != 1 || sent[0].Agent != "codex-mcp-client" {
 			t.Errorf("the start: %+v", sent)
@@ -2335,6 +2442,77 @@ python train.py runs on My PC since 00:00. You can close this computer. Edits th
 		time.Sleep(3 * time.Hour)
 		holds(t, stop(25*time.Second, nil), "runs on My PC", "It goes on when you leave here.")
 	})
+}
+
+// What a command that keeps its files means for whoever edits meanwhile (jobs.md §13.11): in every answer of the start's own process,
+// in the list, and behind an end, also in the words of the results.
+func TestTheFilesThatACommandKeeps(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		w := newWorld()
+		there := thereOf(t, w, nil)
+		const kept, live = "edits that you make now wait there while it runs. With live they go in at once.", "Edits that you make now go there too"
+		w.says("", func(string, *contract.JobView) {})
+		w.start = func(int) (contract.JobStartResult, error) {
+			return contract.JobStartResult{State: contract.JobStartRuns, StartedAt: num(time.Now().UnixMilli())}, nil
+		}
+		text := mustRun(t, there, trainAsk)
+		holds(t, text, kept)
+		lacks(t, text, live)
+		id := w.sent()[0].id
+		w.set(func() { // another start still needs this computer: the words about edits stay
+			w.list = []contract.JobView{jobThatEnded("job_other", func(j *contract.JobView) { j.EndedAt, j.EndSeq, j.Waits, j.DeviceID = nil, nil, "files", devBox })}
+		})
+		again, err := there.Jobs(t.Context(), JobsAsk{ID: id})
+		if err != nil {
+			t.Fatal(err)
+		}
+		holds(t, again, kept, "Keep this computer on:")
+		again, _ = thereOf(t, w, nil).Jobs(t.Context(), JobsAsk{ID: id}) // another process cannot know which kind it is
+		lacks(t, again, kept, live)
+
+		ask := trainAsk
+		ask.Live = true
+		text = mustRun(t, there, ask)
+		holds(t, text, live)
+		lacks(t, text, kept)
+		if sent := w.sent(); len(sent) != 2 || sent[0].Live || !sent[1].Live {
+			t.Errorf("the starts: %+v", sent)
+		}
+
+		w.set(func() {
+			w.list = []contract.JobView{
+				jobThatEnded("job_train", func(j *contract.JobView) { j.EndedAt, j.EndSeq, j.Notes = nil, nil, []string{"changes"} }),
+				jobThatEnded("job_tests", func(j *contract.JobView) { j.Name, j.EndSeq, j.Notes = "npm test", nil, []string{"changes"} }),
+				jobThatEnded("job_shop", func(j *contract.JobView) { j.Name, j.EndSeq, j.Cwd = "make", nil, "shop" }),
+			}
+		})
+		text, _ = thereOf(t, w, nil).Jobs(t.Context(), JobsAsk{})
+		holds(t, text, "Changes made elsewhere wait on My PC while it runs.",
+			"npm test on My PC (job_tests): ended after 1 min, done. The results come when nothing runs in model on My PC any more. "+ranWithout,
+			"make on My PC (job_shop): ended after 1 min, done. The results are still on their way. Keep My PC on.")
+		if strings.Count(text, ranWithout) != 1 {
+			t.Error(text)
+		}
+	})
+}
+
+func TestStandstill(t *testing.T) {
+	id := "job_01kd3v0000000000000000000a"
+	for _, c := range []struct {
+		name      string
+		here, one bool
+		want      string
+	}{
+		{"npm run dev", false, true, `Changes made elsewhere wait on gpu-box while npm run dev runs. To let them in: lunafold jobs stop "npm run dev"`},
+		{"npm run dev", true, true, `Changes made elsewhere wait here while npm run dev runs. To let them in: lunafold jobs stop "npm run dev"`},
+		{"npm run dev", false, false, `Changes made elsewhere wait on gpu-box while npm run dev runs. To let them in: lunafold jobs stop ` + id},
+		{"", false, true, `Changes made elsewhere wait on gpu-box while a command runs. To let them in: lunafold jobs stop ` + id},
+		{"echo $(id)", false, true, `Changes made elsewhere wait on gpu-box while echo runs. To let them in: lunafold jobs stop ` + id}, // it would run in the person's shell
+	} {
+		if got := Standstill(contract.JobView{JobRef: contract.JobRef{JobID: id, Name: c.name}}, Machine{Name: "gpu-box", This: c.here}, c.one); got != c.want {
+			t.Errorf("%q\nwant %q", got, c.want)
+		}
+	}
 }
 
 // Who typed a command has flags and a window, and no agent.

@@ -73,6 +73,16 @@ func (s *Syncer) Start(_ context.Context, spaces []contract.LocalSpace, profile 
 	return nil
 }
 
+// Started is the spaces of a file sync that runs; nil for one that does not.
+func (s *Syncer) Started() []contract.LocalSpace {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if !s.started {
+		return nil
+	}
+	return append([]contract.LocalSpace{}, s.Spaces...)
+}
+
 // Stop stops the recorder.
 func (s *Syncer) Stop(context.Context) error {
 	s.mu.Lock()

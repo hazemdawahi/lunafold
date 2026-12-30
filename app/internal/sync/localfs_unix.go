@@ -315,6 +315,9 @@ func (l *localFS) writeFile(rel string, exec bool, mtimeMs int64, write func(w i
 	if err := l.valid(rel); err != nil || rel == "" {
 		return localStat{}, &unsafePathError{path: rel}
 	}
+	if err := l.free(rel, false); err != nil {
+		return localStat{}, err
+	}
 	pfd, err := l.openDir(parentOf(rel), true)
 	if err != nil {
 		return localStat{}, err
@@ -361,6 +364,9 @@ func (l *localFS) writeFile(rel string, exec bool, mtimeMs int64, write func(w i
 func (l *localFS) writeSymlink(rel, target string, check func(cur localStat) error) (localStat, error) {
 	if err := l.valid(rel); err != nil || rel == "" {
 		return localStat{}, &unsafePathError{path: rel}
+	}
+	if err := l.free(rel, false); err != nil {
+		return localStat{}, err
 	}
 	pfd, err := l.openDir(parentOf(rel), true)
 	if err != nil {

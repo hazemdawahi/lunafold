@@ -418,18 +418,19 @@ type deviceConfig struct {
 	// caseSensitive: the welcome lists the space with caseInsensitive false (the cluster's store
 	// is set to match with c.base.SetCaseInsensitive).
 	caseSensitive bool
-	owner         *contract.FileOwner  // SyncDeps.Owner
-	leases        contract.LeaseOracle // SyncDeps.Leases
-	clock         contract.Clock       // SyncDeps.Clock (nil: the system clock)
-	batch         bool                 // the storage offers batch-get (fakes.BatchStorage)
-	rules         contract.RuleFiles   // SyncDeps.Rules (allowLists; nil: a version that knows none)
-	windows       bool                 // Options.windows
-	root          string               // the space's folder ("": one of the test's)
-	onStatus      func(ns string)      // SyncDeps.OnStatus
-	data          contract.SyncData    // SyncDeps.Data
-	keeping       bool                 // the device has a list of kept folders
-	asked         func()               // called before each look at that list
-	onlyUsed      bool                 // SyncDeps.OnlyUsed
+	owner         *contract.FileOwner      // SyncDeps.Owner
+	leases        contract.LeaseOracle     // SyncDeps.Leases
+	clock         contract.Clock           // SyncDeps.Clock (nil: the system clock)
+	batch         bool                     // the storage offers batch-get (fakes.BatchStorage)
+	rules         contract.RuleFiles       // SyncDeps.Rules (allowLists; nil: a version that knows none)
+	windows       bool                     // Options.windows
+	root          string                   // the space's folder ("": one of the test's)
+	onStatus      func(ns string)          // SyncDeps.OnStatus
+	data          contract.SyncData        // SyncDeps.Data
+	keeping       bool                     // the device has a list of kept folders
+	asked         func()                   // called before each look at that list
+	onlyUsed      bool                     // SyncDeps.OnlyUsed
+	held          func(ns string) []string // SyncDeps.Held
 }
 
 // onWindowsDisk gives the device the rules of a Windows PC's disk (D-423, D-425).
@@ -634,6 +635,7 @@ func (d *device) begin() {
 		Data:     d.cfg.data,
 		OnStatus: d.cfg.onStatus,
 		OnlyUsed: d.cfg.onlyUsed,
+		Held:     d.cfg.held,
 		Settings: func() contract.Settings { return d.cfg.settings },
 		Spaces: func() []contract.LocalSpace { // read by refreshRules
 			if d.onLook != nil {

@@ -46,7 +46,7 @@ func newRig(t *testing.T, edit func(*Env)) *rig {
 	manifests := filepath.Join(dir, "manifests")
 	writeTestFile(t, filepath.Join(manifests, "claude-code", "package-lock.json"), `{"lockfileVersion":3}`)
 	writeTestFile(t, filepath.Join(manifests, "acp", "package-lock.json"), `{"lockfileVersion":3}`)
-	g.opts = Options{Env: env, Version: "0.1.0", Logger: slog.New(slog.DiscardHandler), Chown: &no, PathRoot: g.root,
+	g.opts = Options{BigFiles: true, Env: env, Version: "0.1.0", Logger: slog.New(slog.DiscardHandler), Chown: &no, PathRoot: g.root,
 		ClaudeImageVersion: func(context.Context) (string, error) { return "2.1.347 (Claude Code)", nil },
 		InstallClaude:      func(context.Context, string, string) error { return os.ErrPermission },
 		InstallLocked:      func(_ context.Context, pkg, prefix string) error { return fakeLockedInstall(pkg, prefix) },

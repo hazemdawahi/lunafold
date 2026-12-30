@@ -100,6 +100,7 @@ func (s *Starts) pass(ctx context.Context, missing map[string]int) (run, late bo
 	for _, j := range follow {
 		s.setBack(j)
 	}
+	s.seeChanges()
 	list, err := s.o.Store.List(ctx)
 	if err != nil {
 		return true, late
@@ -117,9 +118,10 @@ func (s *Starts) pass(ctx context.Context, missing map[string]int) (run, late bo
 			}
 			continue
 		}
-		if !there {
+		if !there || l.State == contract.JobLost {
 			missing[j.JobID]++
-			// A folder that is there can be read again in a moment, or something took its record away for good.
+			// A folder that is there can be read again in a moment, or something took its record away for good. One that looks lost
+			// can be just going, when its command takes it away, or its keeper puts its lock back there (D-1198).
 			_, err := os.Lstat(filepath.Join(s.o.Dir, j.JobID))
 			if n := missing[j.JobID]; n < 2 || n < 10 && !errors.Is(err, fs.ErrNotExist) {
 				run = true
@@ -259,9 +261,11 @@ func (s *Starts) sent(ctx context.Context, j *one) (seq int64, stay stays, err e
 	}
 	ctx, cancel := context.WithTimeout(ctx, contract.RunResultsSendMs*time.Millisecond)
 	defer cancel()
-	fresh, err := s.o.Place.Said(ctx, j.SpaceID, root)
-	if err != nil {
-		return 0, stays{}, err
+	var fresh []contract.FreshFile
+	if s.o.Place.Said != nil {
+		if fresh, err = s.o.Place.Said(ctx, j.SpaceID, root); err != nil {
+			return 0, stays{}, err
+		}
 	}
 	unsettled := false
 	for _, f := range fresh {
@@ -358,6 +362,12 @@ func (s *Starts) flushed(ctx context.Context, j *one, root string) (seq int64, b
 		return 0, nil, stay, errors.New("not every file was looked at")
 	}
 	behind = map[string]bool{}
+	for p, f := range dbs {
+		if f.Command { // it waits for a command and not for a program, and then goes by itself
+			waiting[p] = contract.UnsentFile{Path: p, Command: true}
+			delete(dbs, p)
+		}
+	}
 	for p, f := range waiting {
 		if f.Database {
 			dbs[p] = f // the folder of a server

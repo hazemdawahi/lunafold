@@ -185,8 +185,9 @@ var JobWaits = []string{"files", "env", "setup", "data"}
 var JobNotStartedWhys = []string{"files", "env", "setup", "data", "unknown", "target"}
 
 // JobNotes are what a person should know of a job (jobs.json JobNote), in the schema's order: the first three of one on a
-// computer, and left once it ended, since some files that it wrote stay there.
-var JobNotes = []string{"sleeps", "packages", "env", "left"}
+// computer, left once it ended, since some files that it wrote stay there, and changes: while it runs, something that changed
+// elsewhere in its project waits there; after the end, something did when it began, for another command (jobs.md §13.11).
+var JobNotes = []string{"sleeps", "packages", "env", "left", "changes"}
 
 // JobRef is what the router knows of a job by itself (jobs.md §10): its short name, but never its command or its output.
 // EndedAt is nil while it waits or runs, and for a lost job the time it was last heard of. Read: an agent of the
@@ -248,6 +249,8 @@ type JobReadMsg struct {
 	From   *int64 `json:"from,omitempty"`
 	Find   string `json:"find,omitempty"`
 	WaitMs *int64 `json:"waitMs,omitempty"`
+	// Ask is a computer's question: the answer is a SignedAnswer then (jobs.md §15.6).
+	Ask string `json:"ask,omitempty"`
 }
 
 // JobForOwner is JobReadMsg.For and JobStopMsg.For of a question of the owner's.
@@ -269,6 +272,9 @@ type JobStopMsg struct {
 	Envelope
 	JobID string `json:"jobId"`
 	For   string `json:"for"`
+	// Signed is the stop, a StopText (jobs.md §15.5). A device reads nothing else of the message but JobID and Ask.
+	Signed *Signed `json:"signed,omitempty"`
+	Ask    string  `json:"ask,omitempty"`
 }
 
 // JobStopResult answers job.stop, once the job has ended or its time is over: then Job.EndedAt is still nil.
@@ -301,6 +307,8 @@ type JobView struct {
 // newest first.
 type JobsResponse struct {
 	Jobs []JobView `json:"jobs"`
+	// Reports are the last ReportText of each device, for a computer: it believes these and not Jobs (jobs.md §15.6).
+	Reports []Signed `json:"reports,omitempty"`
 }
 
 // JobOutputResponse is GET /v1/devices/{deviceId}/jobs/{jobId}/output. Kept: the end that the router kept, since the

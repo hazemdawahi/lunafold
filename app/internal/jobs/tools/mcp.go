@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"io"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -202,6 +203,9 @@ func (s *server) initialize(params json.RawMessage) any {
 	text := kept + instructions
 	if s.There != nil {
 		text = thereInstructions
+		if t, ok := s.There.(*There); ok && !t.BigFiles {
+			text = strings.NewReplacer(withData, withoutData, resultsHome, resultsPlain).Replace(text)
+		}
 	} else if s.NotKept {
 		text = notKept + instructions
 	}
@@ -219,6 +223,7 @@ type arguments struct {
 	Command    string `json:"command"`
 	Folder     string `json:"folder"`
 	WithoutEnv bool   `json:"without_env"`
+	Live       bool   `json:"live"`
 	Wait       bool   `json:"wait"`
 }
 
@@ -242,7 +247,7 @@ func (s *server) call(m message) {
 	fits := "id and find are texts, from is a whole number."
 	switch {
 	case s.There != nil:
-		fits = "machine, command, folder and id are texts, without_env and wait are true or false."
+		fits = "machine, command, folder and id are texts, without_env, live and wait are true or false."
 		tool = s.thereTool(p.Name, p.Arguments, p.Meta.ProgressToken)
 	case p.Name == "jobs_list":
 		tool = s.list

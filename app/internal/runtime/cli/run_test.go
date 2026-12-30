@@ -171,7 +171,7 @@ func TestRunCommand(t *testing.T) {
 	if len(sent) != 1 {
 		t.Fatalf("%d starts", len(sent))
 	}
-	if p := sent[0]; p.device != h.pc || p.Command != "npm run 'build all'" || p.Cwd != "my shop/src" || p.SpaceID != r.spaceID || p.Seq != 50 || !p.WithoutEnv || p.Agent != "" || p.Git != nil {
+	if p := sent[0]; p.device != h.pc || p.Command != "npm run 'build all'" || p.Cwd != "my shop/src" || p.SpaceID != r.spaceID || p.Seq != 50 || !p.WithoutEnv || p.Live || p.Agent != "" || p.Git != nil {
 		t.Errorf("the start: %+v", p)
 	}
 	for _, part := range []string{"npm run runs on My PC since ", "npm run ended on My PC after 3 s: done.", "all good"} {
@@ -194,10 +194,10 @@ func TestRunCommand(t *testing.T) {
 		}
 		t.Chdir(link)
 	}
-	if code, out, errOut = r.run(t, "", "run", "gpu", "--", "cd .. && make | tail -3"); code != 0 {
+	if code, out, errOut = r.run(t, "", "run", "gpu", "--live", "--", "cd .. && make | tail -3"); code != 0 {
 		t.Fatalf("%d %s%s", code, out, errOut)
 	}
-	if p := h.sent()[1]; p.device != h.box || p.Command != "cd .. && make | tail -3" || p.Cwd != "my shop/src" || p.Git == nil || p.Git.Email != "ada@example.com" {
+	if p := h.sent()[1]; p.device != h.box || p.Command != "cd .. && make | tail -3" || p.Cwd != "my shop/src" || !p.Live || p.Git == nil || p.Git.Email != "ada@example.com" {
 		t.Errorf("the start on a server: %+v", p)
 	}
 
@@ -235,6 +235,34 @@ func TestRunCommand(t *testing.T) {
 	e.Environ = append(e.Environ, "LUNAFOLD_DATA=/data")
 	if code := Run(t.Context(), e); code != exitError || !strings.Contains(errBuf.String(), "from a computer") {
 		t.Errorf("on a server: %d %s", code, errBuf)
+	}
+}
+
+// `lunafold status` names each command for whose end changes wait, with the way to let them in, and none that waits, ended or has no such note.
+func TestStatusNamesWhatWaitsForACommand(t *testing.T) {
+	r := newRig(t, true)
+	h := newJobsHub(t, r)
+	r.startDaemon(t)
+	job := func(name, device string, change func(*contract.JobView)) contract.JobView {
+		j := contract.JobView{DeviceID: device, JobRef: contract.JobRef{JobID: contract.NewID(contract.IDPrefixJob, time.Now()), Name: name, StartedAt: 5, Notes: []string{"changes"}}}
+		if change != nil {
+			change(&j)
+		}
+		return j
+	}
+	twice := job("make", h.pc, nil)
+	h.set(func() {
+		h.list = []contract.JobView{job("npm run dev", h.box, nil), twice, job("make", h.box, func(j *contract.JobView) { j.Notes = nil }),
+			job("npm test", h.box, func(j *contract.JobView) { j.EndedAt = new(int64(9)) }), job("pytest", h.box, func(j *contract.JobView) { j.Waits = "setup" })}
+	})
+	_, out, errOut := r.run(t, "", "status")
+	if !strings.Contains(out, "Changes made elsewhere wait on gpu-box while npm run dev runs. To let them in: lunafold jobs stop \"npm run dev\"\n"+
+		"Changes made elsewhere wait on My PC while make runs. To let them in: lunafold jobs stop "+twice.JobID+"\n") || strings.Count(out, "Changes made elsewhere") != 2 {
+		t.Errorf("status: %s%s", out, errOut)
+	}
+	h.set(func() { h.list = nil })
+	if _, out, _ = r.run(t, "", "status"); strings.Contains(out, "Changes made elsewhere") {
+		t.Errorf("nothing waits: %s", out)
 	}
 }
 

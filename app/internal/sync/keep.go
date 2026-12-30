@@ -621,7 +621,7 @@ func (e *engine) takeKept() {
 			e.paid(k.path)
 		}
 	}
-	for _, units := range []map[string]bool{e.meta.First, e.meta.Inside, e.told, e.left, e.busy, e.heldUp, e.urgent, e.urgentLater, e.unreadOwed, e.asked} {
+	for _, units := range []map[string]bool{e.meta.First, e.meta.Inside, e.told, e.left, e.busy, e.heldUp, e.urgent, e.urgentLater, e.stand.later, e.stand.barred, e.unreadOwed, e.asked} {
 		maps.DeleteFunc(units, func(p string, _ bool) bool { return e.keptPath(p) })
 	}
 	maps.DeleteFunc(e.inUse, func(p string, _ heldFile) bool { return e.keptPath(p) })
@@ -648,6 +648,7 @@ func (e *engine) takeKept() {
 	// And nothing comes down to one that is closed.
 	maps.DeleteFunc(e.deferred, func(p string, _ applyItem) bool { return e.private(p) })
 	maps.DeleteFunc(e.refetch, func(p string, _ bool) bool { return e.private(p) })
+	maps.DeleteFunc(e.stand.still, func(p string, _ stillName) bool { return e.private(p) })
 	maps.DeleteFunc(e.noSpace, func(p string, _ bool) bool { return e.private(p) })
 	maps.DeleteFunc(e.gitWait, func(p string, _ time.Time) bool { return e.private(p) })
 	maps.DeleteFunc(e.meta.Reviews, func(p string, _ reviewItem) bool { return e.private(p) })
@@ -826,7 +827,7 @@ func (e *engine) noteKept() {
 			wait = append(wait, p)
 		}
 	}
-	wait = slices.AppendSeq(wait, maps.Keys(e.refetch))
+	wait = slices.AppendSeq(slices.AppendSeq(wait, maps.Keys(e.refetch)), maps.Keys(e.stand.still))
 	at := slices.AppendSeq(slices.Clone(wait), maps.Keys(e.meta.Reviews))
 	at = append(at, e.warnedKeys(contract.WarnUnsafePath)...)
 	e.mu.Lock()

@@ -45,6 +45,8 @@ const (
 	TypeGuardResolved              = "guard.resolved"
 	TypeLockChanged                = "lock.changed"
 	TypeValuesChanged              = "values.changed"
+	TypeTrustChanged               = "trust.changed"
+	TypeJoinsChanged               = "joins.changed"
 	TypeMachinePlans               = "machine.plans"
 	TypeMachinePower               = "machine.power"
 	TypeMachinePowerResult         = "machine.power_result"
@@ -59,6 +61,7 @@ const (
 	TypeFolderKeep                 = "folder.keep"
 	TypeForwardListening           = "forward.listening"
 	TypeJobRead                    = "job.read"
+	TypeStateCompare               = "state.compare"
 	TypeJobStop                    = "job.stop"
 	TypeJobEnded                   = "job.ended"
 	TypeSubscribe                  = "subscribe"
@@ -167,6 +170,8 @@ var channelMessages = map[Channel]map[string]func() Message{
 		TypeGuardResolved:              func() Message { return new(GuardResolvedMsg) },
 		TypeLockChanged:                func() Message { return new(LockChangedMsg) },
 		TypeValuesChanged:              func() Message { return new(ValuesChangedMsg) },
+		TypeTrustChanged:               func() Message { return new(TrustChangedMsg) },
+		TypeJoinsChanged:               func() Message { return new(JoinsChangedMsg) },
 		TypeMachinePlans:               func() Message { return new(MachinePlansMsg) },
 		TypeMachinePower:               func() Message { return new(MachinePowerMsg) },
 		TypeMachinePowerResult:         func() Message { return new(MachinePowerResultMsg) },
@@ -189,6 +194,7 @@ var channelMessages = map[Channel]map[string]func() Message{
 		DataMsgCancel:                  func() Message { return new(DataCancelMsg) },
 		DataMsgOnly:                    func() Message { return new(DataOnlyMsg) },
 		TypeJobRead:                    func() Message { return new(JobReadMsg) },
+		TypeStateCompare:               func() Message { return new(StateCompareMsg) },
 		TypeJobStop:                    func() Message { return new(JobStopMsg) },
 		TypeJobEnded:                   func() Message { return new(JobEndedMsg) },
 	},
@@ -203,6 +209,8 @@ var channelMessages = map[Channel]map[string]func() Message{
 		TypeSessionsChanged:    func() Message { return new(SessionsChangedMsg) },
 		TypeProjectsChanged:    func() Message { return new(ProjectsChangedMsg) },
 		TypeStatusChanged:      func() Message { return new(StatusChangedMsg) },
+		TypeTrustChanged:       func() Message { return new(TrustChangedMsg) },
+		TypeJoinsChanged:       func() Message { return new(JoinsChangedMsg) },
 		TypeFilesChanged:       func() Message { return new(FilesChangedMsg) },
 		TypeFilesConflict:      func() Message { return new(FilesConflictMsg) },
 		TypeSessionChanged:     func() Message { return new(SessionChangedMsg) },
@@ -336,6 +344,9 @@ type DeviceWelcomeMsg struct {
 	Owner *OwnerProof `json:"owner,omitempty"`
 	// Kept comes to a device with CapabilityKeepHere, which takes it before it sends anything (keep-here.md §6).
 	Kept *KeptList `json:"kept,omitempty"`
+	// WholeFolder comes only to a server: the person said yes to the whole folder there. Without it a server does nothing
+	// (whole-folder.md §1).
+	WholeFolder bool `json:"wholeFolder,omitempty"`
 }
 
 // DeviceCopiedMsg answers DeviceHelloMsg in place of a welcome, before close 4403: another computer
@@ -620,6 +631,18 @@ type LockChangedMsg struct {
 
 // ValuesChangedMsg says that something about environment values changed for this device: ask again (values.md §4.3).
 type ValuesChangedMsg struct {
+	Header
+}
+
+// TrustChangedMsg says that there is a newer list of machines, with the number N (trust.md §11.1). A hint: ask for it.
+type TrustChangedMsg struct {
+	Header
+	N int64 `json:"n"`
+}
+
+// JoinsChangedMsg says that a computer asks to join, or that a step of a join is there (trust.md §15.2). It goes to computers
+// and pages.
+type JoinsChangedMsg struct {
 	Header
 }
 
@@ -928,6 +951,8 @@ func (*DeviceDrainMsg) MsgType() string                { return TypeDeviceDrain 
 func (*GuardResolvedMsg) MsgType() string              { return TypeGuardResolved }
 func (*LockChangedMsg) MsgType() string                { return TypeLockChanged }
 func (*ValuesChangedMsg) MsgType() string              { return TypeValuesChanged }
+func (*TrustChangedMsg) MsgType() string               { return TypeTrustChanged }
+func (*JoinsChangedMsg) MsgType() string               { return TypeJoinsChanged }
 func (*MachinePlansMsg) MsgType() string               { return TypeMachinePlans }
 func (*MachinePowerMsg) MsgType() string               { return TypeMachinePower }
 func (*MachinePowerResultMsg) MsgType() string         { return TypeMachinePowerResult }
@@ -950,6 +975,7 @@ func (*DataTransferMsg) MsgType() string               { return DataMsgTransfer 
 func (*DataCancelMsg) MsgType() string                 { return DataMsgCancel }
 func (*DataOnlyMsg) MsgType() string                   { return DataMsgOnly }
 func (*JobReadMsg) MsgType() string                    { return TypeJobRead }
+func (*StateCompareMsg) MsgType() string               { return TypeStateCompare }
 func (*JobStopMsg) MsgType() string                    { return TypeJobStop }
 func (*JobEndedMsg) MsgType() string                   { return TypeJobEnded }
 func (*DataViewChangedMsg) MsgType() string            { return DataMsgViewChanged }

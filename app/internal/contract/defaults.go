@@ -87,6 +87,8 @@ const (
 	RootLookIntervalMs           = 60000
 	SyncPauseMs                  = 7200000
 	SyncPauseMaxMs               = 86400000
+	HistoryListRows              = 20
+	RestoreGapMs                 = 600000
 	ConfigFileMaxBytes           = 16777216
 	ConfigDeleteWaitMs           = 300000
 	ConfigLostResendHours        = 24
@@ -492,6 +494,28 @@ const (
 	JoinNumbersMax      = 3
 	JoinPollMs          = 2000
 	JoinDiskFreePercent = 15
+
+	// Added by signed commands, changes and lists of machines (DECISIONS.md §127).
+	TrustListMaxBytes   = 262144
+	TrustNumberDigits   = 6
+	TrustClockSlackMs   = 300000
+	OrderValidMs        = 300000
+	YesPageTtlMs        = 600000
+	YesPasswordMinChars = 8
+	YesArgonPasses      = 3
+	YesArgonMemoryKib   = 65536
+	YesArgonLanes       = 4
+	// Of the list's keeping (trust.md §10, §11).
+	TrustRetriesMax     = 3
+	TrustAnswerMaxBytes = 1048576
+	TrustAskAgainMs     = 3600000
+	// Of joining and leaving (trust.md §15 to §18).
+	RemovePullMaxMs = 30000
+	// Of signed changes (state.md §18).
+	StampClockMaxMs = 7258118400000
+	SignAgainWaitMs = 600000
+	StateCompareMax = 5000
+	ChangeNotesMax  = 10000
 
 	// Added by notifications (DECISIONS.md §40).
 	NotifyDelayMs          = 6000
@@ -1012,6 +1036,8 @@ var Defaults = map[string]any{
 	"rootLookIntervalMs":           int64(RootLookIntervalMs),
 	"syncPauseMs":                  int64(SyncPauseMs),
 	"syncPauseMaxMs":               int64(SyncPauseMaxMs),
+	"historyListRows":              int64(HistoryListRows),
+	"restoreGapMs":                 int64(RestoreGapMs),
 	"uploadHoldSpreadMs":           int64(UploadHoldSpreadMs),
 	"configDeleteWaitMs":           int64(ConfigDeleteWaitMs),
 	"configLostResendHours":        int64(ConfigLostResendHours),
@@ -1407,6 +1433,24 @@ var Defaults = map[string]any{
 	"joinNumbersMax":      int64(JoinNumbersMax),
 	"joinPollMs":          int64(JoinPollMs),
 	"joinDiskFreePercent": int64(JoinDiskFreePercent),
+
+	"trustListMaxBytes":   int64(TrustListMaxBytes),
+	"trustNumberDigits":   int64(TrustNumberDigits),
+	"trustClockSlackMs":   int64(TrustClockSlackMs),
+	"orderValidMs":        int64(OrderValidMs),
+	"yesPageTtlMs":        int64(YesPageTtlMs),
+	"yesPasswordMinChars": int64(YesPasswordMinChars),
+	"yesArgonPasses":      int64(YesArgonPasses),
+	"yesArgonMemoryKib":   int64(YesArgonMemoryKib),
+	"yesArgonLanes":       int64(YesArgonLanes),
+	"trustRetriesMax":     int64(TrustRetriesMax),
+	"trustAnswerMaxBytes": int64(TrustAnswerMaxBytes),
+	"trustAskAgainMs":     int64(TrustAskAgainMs),
+	"removePullMaxMs":     int64(RemovePullMaxMs),
+	"stampClockMaxMs":     int64(StampClockMaxMs),
+	"signAgainWaitMs":     int64(SignAgainWaitMs),
+	"stateCompareMax":     int64(StateCompareMax),
+	"changeNotesMax":      int64(ChangeNotesMax),
 
 	"notifyDelayMs":           int64(NotifyDelayMs),
 	"notifyTouchedMs":         int64(NotifyTouchedMs),

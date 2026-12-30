@@ -811,10 +811,10 @@ func TestGitHiddenLineOfPackedRefsHoldsNothingUp(t *testing.T) {
 
 // The packs with the old commits are gone here, since somebody began anew, and a commit of the other device on top of them comes. Its
 // branch waits until they are back. Without them it would stand without its history, and for good when the folder gets another name just
-// then.
+// then. A branch that came before that goes along with the folder: 0 rounds are as many as that takes, and on a slow computer 1 can be.
 func TestGitBranchWaitsForItsHistory(t *testing.T) {
 	for _, renamed := range []bool{false, true} {
-		for rounds := 1; rounds <= 3; rounds++ {
+		for rounds := range 4 {
 			t.Run(fmt.Sprintf("after %d rounds, renamed then %v", rounds, renamed), func(t *testing.T) {
 				r, here, there := anewRepo(t, "Mac", 1)
 				there.gitIn("proj", "gc", "-q")
@@ -823,18 +823,26 @@ func TestGitBranchWaitsForItsHistory(t *testing.T) {
 				want := here.history("proj", id)
 				here.flush()
 				anewWays[0].do(there)
-				for range rounds {
+				in := func(dir string) bool { return there.gitIn(dir, "rev-parse", "main") == id }
+				for n, end := 0, time.Now().Add(time.Minute); n < rounds || rounds == 0 && !in("proj") && time.Now().Before(end); n++ {
 					there.flush()
 					if out, err := there.tryGit("proj", "--git-dir=.git", "rev-list", "--objects", "--all"); err != nil {
 						t.Errorf("a branch here lacks its history: %s", out)
 					}
 				}
+				if rounds == 0 && !in("proj") {
+					t.Fatal("the branch did not come")
+				}
+				dir := "proj"
 				if renamed {
 					there.mv("proj", "moved")
+					if in("moved") {
+						dir = "moved"
+					}
 				}
 				r.settle()
 				r.joins()
-				r.hasHistory("proj", id, want)
+				r.hasHistory(dir, id, want)
 				for _, d := range r.devs {
 					if out, err := d.fsck(d.abs("moved")); renamed && err != nil {
 						t.Errorf("%s: the renamed repository is not whole: %v\n%s", d.name, err, out)

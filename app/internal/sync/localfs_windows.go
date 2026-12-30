@@ -344,8 +344,8 @@ var ntQueryByName = windows.NewLazySystemDLL("ntdll.dll").NewProc("NtQueryInform
 
 // statByName is what Windows says of the entry name in d without opening it (D-1182): while anybody has a file open, however
 // kindly, Windows lets no program put another one in its place, and a training that saves in that very moment fails. It knows plain
-// files and folders of a disk with 64-bit file IDs, as NTFS has them. For all else ok is false, and statAt opens the entry
-// (https://learn.microsoft.com/windows-hardware/drivers/ddi/ntifs/nf-ntifs-ntqueryinformationbyname).
+// files and folders of a disk with 64-bit file IDs, as NTFS has them, and a name with nothing behind it (kindNone). For all else ok is
+// false, and statAt opens the entry (https://learn.microsoft.com/windows-hardware/drivers/ddi/ntifs/nf-ntifs-ntqueryinformationbyname).
 func statByName(d dirHandle, name string) (st localStat, ok bool) {
 	const statInformation = 68 // FileStatInformation
 	var id struct {            // FILE_ID_INFO of the folder
@@ -371,6 +371,9 @@ func statByName(d dirHandle, name string) (st localStat, ok bool) {
 	}
 	status, _, _ := ntQueryByName.Call(uintptr(unsafe.Pointer(&attrs)), uintptr(unsafe.Pointer(&windows.IO_STATUS_BLOCK{})),
 		uintptr(unsafe.Pointer(&info)), unsafe.Sizeof(info), statInformation)
+	if none := windows.NTStatus(status); none == windows.STATUS_OBJECT_NAME_NOT_FOUND || none == windows.STATUS_DELETE_PENDING {
+		return localStat{}, true
+	}
 	if status != 0 || info.file == 0 || info.attributes&(attrReparse|attrRecall) != 0 {
 		return localStat{}, false
 	}
@@ -442,17 +445,16 @@ func madeAt(dirHandle, string) int64 { return 0 }
 // statAt stats name in d without following it. A name whose delete waits for the last program that
 // has it open counts as gone: nobody can open it any more.
 func statAt(d dirHandle, name string) (localStat, error) {
-	if st, ok := statByName(d, name); ok {
+	st, ok := statByName(d, name)
+	if ok && st.Kind == kindNone {
+		// A save that puts a new file in the place of the last one can leave the name without any for a moment. Nobody opens it to be
+		// sure: that would meet the new file, and the next save fails (D-1199).
+		st, ok = statByName(d, name)
+	}
+	if ok {
 		return st, nil
 	}
-	st, err := statOpened(d, name)
-	if err == nil && st.Kind == kindNone {
-		// A save that puts a new file in the place of the last one can leave the name without any for a moment.
-		if now, ok := statByName(d, name); ok {
-			return now, nil
-		}
-	}
-	return st, err
+	return statOpened(d, name)
 }
 
 // statOpened is statAt for what Windows does not say by the name alone.
@@ -807,6 +809,9 @@ func (l *localFS) writeFile(rel string, _ bool, mtimeMs int64, write func(w io.W
 	if err := l.valid(rel); err != nil || rel == "" {
 		return localStat{}, &unsafePathError{path: rel}
 	}
+	if err := l.free(rel, false); err != nil {
+		return localStat{}, err
+	}
 	pfd, err := l.openDir(parentOf(rel), true)
 	if err != nil {
 		return localStat{}, err
@@ -877,6 +882,9 @@ var linkRight = gosync.OnceFunc(func() {
 func (l *localFS) writeSymlink(rel, target string, check func(cur localStat) error) (localStat, error) {
 	if err := l.valid(rel); err != nil || rel == "" {
 		return localStat{}, &unsafePathError{path: rel}
+	}
+	if err := l.free(rel, false); err != nil {
+		return localStat{}, err
 	}
 	data, err := linkData(target)
 	if err != nil {

@@ -80,6 +80,7 @@ func (s *Starts) toLaunching(j *one, at int64) (moved bool, err error) {
 		s.o.Logger.Warn("a command does not start: its note cannot be written", "job", j.JobID, "err", err)
 		s.mu.Lock()
 		j.State, j.StartedAt = waits, 0
+		j.letGo()
 		s.changed()
 		s.mu.Unlock()
 		return false, err

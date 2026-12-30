@@ -59,7 +59,7 @@ func (r *runner) valuesSpaces() []contract.LocalSpace {
 // usedProjects are the lists of a server that has only the projects used on it, by space (values.md §6.1): none before its file
 // sync has begun. nil: this machine has everything.
 func (r *runner) usedProjects() map[string][]string {
-	if !r.o.BackgroundOnly {
+	if !contract.ServerProjectLists || !r.o.BackgroundOnly {
 		return nil
 	}
 	lists := map[string][]string{}

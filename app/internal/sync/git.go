@@ -55,7 +55,7 @@ func gitCore(p string) bool { _, inner, _ := gitDirOf(p); return inner == "HEAD"
 
 // gitParts are the folders around p in which git keeps something that goes or stays as a whole, from the outside in: the .git, the
 // repository of a submodule inside it (modules/<name>, which can have slashes in its name), and what git keeps about a linked worktree of
-// one of them (worktrees/<name>). Each has a HEAD.
+// one of them (worktrees/<name>), which has the repositories of its own submodules (inSubmodule). Each has a HEAD.
 func (e *engine) gitParts(p string) []string {
 	at, inner, _ := gitDirOf(p)
 	parts := []string{at}
@@ -75,9 +75,7 @@ func (e *engine) gitParts(p string) []string {
 				return parts
 			}
 		}
-		if parts = append(parts, part); kind == "worktrees" {
-			return parts
-		}
+		parts = append(parts, part)
 		at, inner = part, rest
 	}
 }
@@ -95,10 +93,27 @@ func (e *engine) hadHead(dir string) bool {
 // repoIn is the repository that p is in: a .git, or that of a submodule inside one.
 func (e *engine) repoIn(p string) string {
 	parts := e.gitParts(p)
-	if last := parts[len(parts)-1]; len(parts) > 1 && baseOf(parentOf(last)) == "worktrees" {
-		return parts[len(parts)-2]
+	last := len(parts) - 1
+	if last > 0 && parentOf(parts[last]) == parts[last-1]+"/worktrees" {
+		last--
 	}
-	return parts[len(parts)-1]
+	return parts[last]
+}
+
+// inSubmodule reports whether inner, a path inside a .git, belongs to a submodule: it is in modules/<name>, or in
+// worktrees/<name>/modules/<name>, where a linked worktree has the repositories of its own ones.
+func inSubmodule(inner string) bool {
+	if rest, ok := strings.CutPrefix(inner, "worktrees/"); ok {
+		_, inner, _ = strings.Cut(rest, "/")
+	}
+	return strings.HasPrefix(inner, "modules/")
+}
+
+// repoPath is the repository that p is in (repoIn), and p inside it. What two devices commit at once is kept in a submodule's
+// repository as in the .git around it (state.md §12.3).
+func (e *engine) repoPath(p string) (g, inner string) {
+	g = e.repoIn(p)
+	return g, strings.TrimPrefix(strings.TrimPrefix(p, g), "/")
 }
 
 // indexLocked reports whether the .git directory g has an index.lock (a git command is running).
@@ -133,6 +148,11 @@ func (e *engine) gitUnlocked(g string) {
 // entries of the stash. Any other file is put aside in .git/lunafold-conflicts/<UTC>/ (never synced),
 // with an index also what git was in the middle of.
 func (e *engine) gitLoser(ctx context.Context, c change) bool {
+	if e.isStill(c.path) { // once the command ended
+		e.waitStill(c.path, stillName{force: true})
+		e.putBack(c)
+		return false
+	}
 	if e.laptop() && isRuleFile(c.path) && e.ownRuleLeaves(c.path, "") != nil {
 		e.retryLater(c.path)
 		return false
@@ -142,7 +162,7 @@ func (e *engine) gitLoser(ctx context.Context, c change) bool {
 
 // gitLoses is gitLoser for a file of which the owner's lines do not count on.
 func (e *engine) gitLoses(ctx context.Context, c change) bool {
-	_, inner, _ := gitDirOf(c.path)
+	_, inner := e.repoPath(c.path)
 	if c.op == contract.OpPut && c.kind == contract.EntryFile && inner != "packed-refs" {
 		data, err := e.fs.readFile(c.name, 64<<20)
 		switch {

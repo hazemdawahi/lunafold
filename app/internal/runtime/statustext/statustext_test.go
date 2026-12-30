@@ -87,6 +87,14 @@ func TestWarning(t *testing.T) {
 		held    bool
 	}{
 		{contract.WarnInvalidName, map[string]any{"path": "set.bin", "rule": "maxFileBytes", "bytes": 6e9}, "~/dev/set.bin is only here: too big to sync (6.0 GB).", true},
+		{contract.WarnInvalidName, map[string]any{"path": "set.bin", "rule": "maxFileBytes", "bytes": 6e9, "limit": int64(5e9)},
+			"~/dev/set.bin is only here: too big to sync (6.0 GB). One file can have up to 5.0 GB. To leave it out, add a line to .lunafoldignore.", true},
+		{contract.WarnInvalidName, map[string]any{"path": "a/.git/p.pack", "project": "a", "rule": "maxFileBytes", "bytes": 6e9},
+			"The newest commits of ~/dev/a are only here, since ~/dev/a/.git/p.pack is too big to sync (6.0 GB).", true},
+		{contract.WarnInvalidName, map[string]any{"path": "film.mp4", "rule": "no_room", "bytes": 5e9, "limit": int64(4e9)},
+			"~/dev/film.mp4 is only here: your hub has no room for 5.0 GB. It holds up to 4.0 GB. Make room, or add a card at Cloudflare for more. To leave it out, add a line to .lunafoldignore.", true},
+		{contract.WarnInvalidName, map[string]any{"path": "a/.git", "project": "a", "rule": "no_room", "bytes": 5e9},
+			"The newest commits of ~/dev/a are only here: your hub has no room for 5.0 GB. Make room, or add a card at Cloudflare for more. To leave it out, add a line to .lunafoldignore.", true},
 		{contract.WarnInvalidName, map[string]any{"path": "con"}, "~/dev/con is only here: its name cannot sync. Give it another name.", true},
 		{contract.WarnInvalidName, map[string]any{"path": "db", "rule": "unreadable"}, "Lunafold may not read ~/dev/db here, so it does not sync.", true},
 		{contract.WarnUnsafePath, map[string]any{"rule": "refused_folder"}, "A linked folder does not sync here. `lunafold doctor` says why.", true},

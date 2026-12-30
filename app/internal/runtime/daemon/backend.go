@@ -296,12 +296,12 @@ func (b *backend) behind(ctx context.Context, ns string, space *os.Root, in func
 			if err == nil {
 				changed[p] = st.ModTime().UnixMilli()
 			}
-			if err == nil && !f.Held && (f.Waits || st.Mode().IsRegular() && st.Size() >= contract.DataMinBytes) {
+			if err == nil && !f.Held && !f.Command && (f.Waits || st.Mode().IsRegular() && st.Size() >= contract.DataMinBytes) {
 				n := st.Size()
 				large = append(large, contract.FlushFile{Path: p, Size: &n})
 				continue
 			}
-			again = again || !f.Held
+			again = again || !f.Held && !f.Command // that one goes when a command here ends, which can be days from now
 			files = append(files, contract.FlushFile{Path: p})
 		}
 		if whole && (last || !again) {

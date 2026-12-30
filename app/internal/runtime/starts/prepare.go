@@ -33,8 +33,12 @@ func (s *Starts) bring(ctx context.Context, j *one) {
 		}
 		err = &Ended{Why: target, Text: s.name(s.o.DeviceID()) + was + " before everything was ready."}
 	default:
-		for err = errAgain; err == errAgain; {
-			if err = s.prepare(ctx, j); err == errAgain && !s.wait(ctx, pauseMax) {
+		for err = errAgain; err == errAgain || err == errNews; {
+			pause := pauseMax
+			if err = s.prepare(ctx, j); err == errNews {
+				pause = lookEvery
+			}
+			if (err == errAgain || err == errNews) && !s.wait(ctx, pause) {
 				return
 			}
 		}
@@ -94,6 +98,9 @@ func (s *Starts) prepare(life context.Context, j *one) error {
 	// Time went by: what was ready first can have changed.
 	b, err := s.last(ctx, j)
 	if err != nil {
+		return err
+	}
+	if err := s.hold(ctx, j, &b); err != nil {
 		return err
 	}
 	// Whatever the looks see from here on comes too late, so the one that counts is made here. This computer can have slept.
@@ -160,7 +167,7 @@ func (s *Starts) start(j *one) Start {
 	s.mu.Unlock()
 	st := Start{Dir: n.Dir, AskedAt: time.UnixMilli(n.AskedAt)}
 	st.JobID, st.SpaceID, st.Cwd, st.Command, st.Seq = n.JobID, n.SpaceID, n.Cwd, n.Command, n.Seq
-	st.WithoutEnv, st.Git, st.From, st.Trust = n.WithoutEnv, n.Git, n.From, n.Trust
+	st.WithoutEnv, st.Git, st.From, st.Trust, st.Live = n.WithoutEnv, n.Git, n.From, n.Trust, !n.Keeps
 	st.Project = s.project(n.SpaceID, n.Cwd)
 	if path, ok := s.space(n.SpaceID); ok {
 		st.Cwd = s.spelled(path, n.Cwd)
@@ -273,6 +280,9 @@ func (j *one) text() string {
 	if t := j.says[step].text; t != "" {
 		return t
 	}
+	if j.asks != "" && step == setup {
+		return j.asks
+	}
 	return map[string]string{files: "waiting for your files", env: "looking for the .env values", setup: "looking at the packages",
 		data: "looking for big files"}[step]
 }
@@ -309,9 +319,9 @@ func (s *Starts) here(ctx context.Context, st Start, say func(State)) error {
 			want = max(seq, st.Seq) // what other computers send later is not waited for
 		}
 		s.waitFor(st.JobID, want)
-		applied, holds := s.o.Sync.AppliedIn(st.SpaceID, st.Project)
+		applied, holds := AppliedPast(s.o.Sync, st.SpaceID, st.Project)
 		root := s.project(st.SpaceID, st.Cwd) // the file that makes a folder a project can be one of those that come
-		if applied >= want && root == st.Project {
+		if applied >= want && root == st.Project && (holds == "" || !s.onWhole(st.JobID)) {
 			if _, err := s.o.Place.Files(ctx, st); err != nil {
 				return err
 			}
@@ -397,7 +407,7 @@ func (s *Starts) notThere(st Start) error {
 	if st.Cwd == "" {
 		return &Ended{Why: files, Text: "The workspace is not on " + s.name(s.o.DeviceID()) + "."}
 	}
-	return &Ended{Why: files, Text: "The folder " + path.Base(st.Cwd) + " is not on " + s.name(s.o.DeviceID()) + "."}
+	return &Ended{Why: files, Text: "The folder " + path.Base(st.Cwd) + " is not on " + s.name(s.o.DeviceID()) + "." + s.Changes(st)}
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -406,6 +416,14 @@ func (s *Starts) notThere(st Start) error {
 
 // data asks the router until nothing of the project is missing here: at once, when nothing comes any more, and from time to time.
 func (s *Starts) data(ctx context.Context, st Start, say func(State)) ([]string, error) {
+	if s.o.Place.Said == nil {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		if j := s.all[st.JobID]; j != nil && j.Counted { // the program before this one waited for it, and nobody brings it now
+			return nil, &Ended{Why: data, Text: "a large file had not come yet when Lunafold was updated. Run it again."}
+		}
+		return nil, nil
+	}
 	if err := s.lookOnce(ctx, st); err != nil {
 		return nil, err
 	}
@@ -614,7 +632,7 @@ func (l *look) once(ctx context.Context) error {
 	}
 	var is [2]int64
 	if feed > 0 { // only until its own files are here: another project can sync all day
-		applied, _ := s.o.Sync.AppliedIn(space, s.project(space, cwd))
+		applied, _ := AppliedPast(s.o.Sync, space, s.project(space, cwd))
 		is = [2]int64{min(applied, feed), s.o.Sync.DownloadedBytes(space)}
 	}
 	s.mu.Lock()

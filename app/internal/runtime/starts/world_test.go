@@ -31,7 +31,7 @@ func TestMain(m *testing.M) {
 		os.Exit(0)
 	case filepath.Base(os.Args[0]) == contract.JobShellName:
 		os.Exit(keeper.Main(os.Args[1:]))
-	case device():
+	case device(), keepsDevice():
 		os.Exit(0)
 	}
 	os.Exit(m.Run())
@@ -229,6 +229,29 @@ func (m memStore) List(context.Context) ([]contract.Job, error) {
 }
 func (m memStore) Watch(ctx context.Context, _ func()) error { <-ctx.Done(); return ctx.Err() }
 
+// noLockStore is one whose first look at a job falls into the moment in which its command has just deleted the keeper's lock.
+type noLockStore struct {
+	contract.JobStore
+	dir    string
+	then   func(dir string) error // what the command does next
+	looked bool
+}
+
+func (s *noLockStore) List(ctx context.Context) ([]contract.Job, error) {
+	for !s.looked {
+		_ = os.Remove(filepath.Join(s.dir, "alive"))
+		l, err := s.JobStore.List(ctx)
+		if err != nil || len(l) == 0 {
+			return l, err
+		}
+		if l[0].State == contract.JobLost { // else its keeper was faster, and put it back
+			s.looked = true
+			return l, s.then(s.dir)
+		}
+	}
+	return s.JobStore.List(ctx)
+}
+
 // begin starts the program of the device, and end is its end.
 func (w *world) begin() {
 	w.t.Helper()
@@ -236,6 +259,7 @@ func (w *world) begin() {
 	if err != nil {
 		w.t.Fatal(err)
 	}
+	w.s = s // the file sync asks it from the first round on
 	ctx, cancel := context.WithCancel(context.Background())
 	over := make(chan struct{})
 	go func() { defer close(over); _ = s.Run(ctx) }()
@@ -244,7 +268,7 @@ func (w *world) begin() {
 		ran = s.run != nil
 		s.mu.Unlock()
 	}
-	w.s, w.stop = s, func() { cancel(); <-over }
+	w.stop = func() { cancel(); <-over }
 }
 
 func (w *world) end() {

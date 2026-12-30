@@ -37,7 +37,17 @@ import (
 //
 //	LUNAFOLD_SYNC_STORM_FROM=232 LUNAFOLD_SYNC_STORM_SEEDS=1 go test -run '^TestStorm$' ./internal/sync/
 
-func TestStorm(t *testing.T) {
+func TestStorm(t *testing.T) { runStorm(t, false, false) }
+
+// TestStormLimits is the storm with files of all sizes under small limits: some are over the limit of one file, the router's room is
+// full for a while, and its day ends and begins. At rest every file is on every device, or the one that has it names it, with its
+// size, the limit and the rule (SILENT). LUNAFOLD_SYNC_STORM_FROM, _SEEDS and _STEPS are for this one too.
+func TestStormLimits(t *testing.T) {
+	tiny(t, 3000, 40_000)
+	runStorm(t, true, false)
+}
+
+func runStorm(t *testing.T, limits, holds bool) {
 	number := func(name string, or int) int {
 		if v, err := strconv.Atoi(os.Getenv("LUNAFOLD_SYNC_STORM_" + name)); err == nil {
 			return v
@@ -55,7 +65,10 @@ func TestStorm(t *testing.T) {
 	for seed := from; seed < from+seeds; seed++ {
 		t.Run(strconv.Itoa(seed), func(t *testing.T) {
 			t.Parallel()
-			w := newStorm(t, sky, int64(seed))
+			w := newStorm(t, sky, int64(seed), limits)
+			if holds {
+				w.holds = rand.New(rand.NewSource(int64(seed) * 104729))
+			}
 			for range steps {
 				w.step()
 			}
@@ -110,6 +123,7 @@ func (sky *stormSky) touch(h dirHandle, names ...string) {
 	if runtime.GOOS == "windows" {
 		return
 	}
+	sky.keepsStill(h, names)
 	sky.mu.Lock()
 	var waiting []*stormDevice
 	for _, d := range sky.by {
@@ -158,10 +172,16 @@ type storm struct {
 	counts   map[string]int
 	// unanswered are the files that the hub took from a device whose program ended before it knew.
 	unanswered map[stormText]bool
+	limits     *rand.Rand // of the limits; nil: there are none
+	holds      *rand.Rand // of the commands that keep their files; nil: there are none (standstill_storm_test.go)
 }
 
-func newStorm(t *testing.T, sky *stormSky, seed int64) *storm {
+func newStorm(t *testing.T, sky *stormSky, seed int64, limits bool) *storm {
 	w := &storm{t: t, c: newCluster(t), rnd: rand.New(rand.NewSource(seed)), placed: map[stormText]int{}, counts: map[string]int{}, unanswered: map[stormText]bool{}}
+	if limits {
+		w.limits = rand.New(rand.NewSource(seed * 7919))
+		w.c.full(60_000, 8000, fakes.NewClock(time.Now())).tell()
+	}
 	for i := range 5 {
 		name, kind := "Laptop"+strconv.Itoa(i), contract.DeviceLaptop
 		if i >= 3 {
@@ -212,6 +232,12 @@ func (w *storm) bad(kind, f string, a ...any) {
 // step is one step of a random device.
 func (w *storm) step() {
 	rnd := w.rnd
+	if w.limits != nil && w.limits.Intn(6) == 0 {
+		w.limit()
+	}
+	if w.holds != nil && w.holds.Intn(4) == 0 {
+		w.hold()
+	}
 	d := w.ds[rnd.Intn(len(w.ds))]
 	file := func() string { return stormDirs[rnd.Intn(len(stormDirs))] + "f" + strconv.Itoa(rnd.Intn(4)) + ".txt" }
 	seen := rnd.Intn(3) > 0 // the watcher tells of it at once; else a scan finds it
@@ -275,6 +301,114 @@ func (w *storm) step() {
 	}
 }
 
+// limit gives the router another room or another day.
+func (w *storm) limit() {
+	h, what := w.c.hub, ""
+	h.change(func() {
+		switch x := w.limits.Intn(6); x {
+		case 0:
+			h.budget, what = h.used, "has no room left"
+		case 1:
+			h.budget, what = h.used+int64(w.limits.Intn(20_000)), "has little room"
+		case 2, 3:
+			h.budget, what = h.used+150_000, "has room"
+		case 4:
+			h.resetAt, h.dayNow, what = h.clk.Now().Add(2*time.Minute), w.limits.Intn(2) == 0, "has no day left"
+		default:
+			h.resetAt, what = time.Time{}, "has a new day"
+		}
+	})
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.trace = append(w.trace, "the router "+what)
+}
+
+// length is how long the text n is: with limits some are large, and some are over the limit of one file.
+func (w *storm) length(n int) int {
+	if w.limits == nil {
+		return 30 + n
+	}
+	switch x := n * 7919 % 100; {
+	case x < 60:
+		return 30 + n
+	case x < 75:
+		return 1000 + n
+	case x < 93:
+		return 3000 + n*131%12_000 + n
+	}
+	return 40_001 + n
+}
+
+// waiting is what of d only waits for the limits: paths whose version, or delete, is not in the router. silent are those that no
+// warning names. moving: something else is still to do.
+func (w *storm) waiting(d *stormDevice) (waits map[string]bool, silent []string, moving bool) {
+	waits = map[string]bool{}
+	e := d.s.engine(d.ns)
+	err := e.call(context.Background(), func(context.Context) error {
+		var named []string
+		for _, r := range d.s.Report() {
+			for _, m := range r.Warnings {
+				if rule := m.Details["rule"]; m.Code == contract.WarnInvalidName && r.SpaceID == d.ns && (rule == ruleNoRoom || rule == "maxFileBytes") {
+					if m.Details["bytes"].(int64) > 0 && m.Details["limit"] != nil {
+						named = append(named, m.Details["path"].(string))
+					}
+				}
+			}
+		}
+		for k, c := range e.firsts {
+			waits[k.path] = true
+			if c.op == contract.OpPut && !slices.Contains(named, c.unit) && len(named) < contract.SyncProblemsMax {
+				silent = append(silent, k.path)
+			}
+		}
+		e.mu.Lock()
+		moving = len(e.owed) > len(waits) || e.st.pendingDown > 0 || len(e.dirty) > 0
+		e.mu.Unlock()
+		for p, text := range d.tree() {
+			if int64(len(text)) > maxFileBytes {
+				if waits[p] = true; !slices.Contains(named, p) {
+					silent = append(silent, p)
+				}
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		w.t.Fatal(err)
+	}
+	return waits, silent, moving
+}
+
+// atRest reports whether every device has what the router has, but for what only waits for the limits, and what is wrong else.
+func (w *storm) atRest() (wrong []string) {
+	hub := map[string]string{}
+	for _, p := range w.c.remotePaths("") {
+		if en := w.c.mustEntry(p); en.Kind == contract.EntryDir {
+			hub[p+"/"] = ""
+		} else {
+			hub[p] = w.text(en.Chunks)
+		}
+	}
+	for _, d := range w.ds {
+		waits, _, moving := w.waiting(d)
+		if moving {
+			wrong = append(wrong, d.name+" is not done "+d.waits())
+		}
+		tree := d.tree()
+		for p := range tree {
+			if _, there := hub[p]; !there && !waits[strings.TrimSuffix(p, "/")] {
+				wrong = append(wrong, d.name+" has "+p+", which the router has not")
+			}
+		}
+		for p, text := range hub {
+			if here, ok := tree[p]; (!ok || here != text) && !waits[strings.TrimSuffix(p, "/")] {
+				wrong = append(wrong, fmt.Sprintf("%s has %s: %v, as %.30q and not as %.30q", d.name, p, ok, here, text))
+			}
+		}
+	}
+	return wrong
+}
+
 // hurry sends the file p, and its person deletes it before the answer comes, which is lost, and goes on with q. Only time passes:
 // a flush and a pull always ask the hub what became of the first one.
 func (w *storm) hurry(d *stormDevice, p, q string) {
@@ -321,12 +455,20 @@ func (w *storm) meet(d *stormDevice, budget time.Duration) {
 // heal has the network back and every program running, and syncs until nothing moves any more.
 func (w *storm) heal() {
 	for _, d := range w.ds {
+		d.setHeld(nil)
 		d.store.set(0, false)
 		if !d.up() {
 			d.boot()
 		}
 	}
 	w.say(w.ds[0], "and all others heal")
+	if w.limits != nil { // the day begins, and the room is any
+		w.c.hub.change(func() {
+			if w.c.hub.resetAt = (time.Time{}); w.limits.Intn(2) == 0 {
+				w.c.hub.budget = 1 << 40
+			}
+		})
+	}
 	round := func() int64 {
 		for _, d := range w.ds {
 			if err := d.passes(3, w.rnd); err != nil {
@@ -357,6 +499,9 @@ func (w *storm) heal() {
 }
 
 func (w *storm) same() bool {
+	if w.limits != nil {
+		return len(w.atRest()) == 0
+	}
 	first := w.ds[0].tree()
 	return !slices.ContainsFunc(w.ds, func(d *stormDevice) bool {
 		tree := d.tree()
@@ -400,7 +545,20 @@ func (w *storm) check() {
 		for _, d := range w.ds {
 			lines = append(lines, "    "+d.name+" "+d.waits()+": "+strings.Join(d.list(), " | "))
 		}
+		if w.limits != nil {
+			lines = w.atRest()
+		}
 		w.bad("sides", "they differ\n%s", strings.Join(lines, "\n"))
+	}
+	for _, d := range w.ds {
+		if w.limits == nil {
+			break
+		}
+		waits, silent, _ := w.waiting(d)
+		w.counts["waits and is named"] += len(waits)
+		if len(silent) > 0 {
+			w.bad("SILENT", "%s says nothing of %q", d.name, silent)
+		}
 	}
 	for _, d := range w.ds {
 		tree := d.tree()
@@ -477,7 +635,8 @@ type stormDevice struct {
 	unknown, known map[stormText]bool
 	// folders are those that the person deleted, each with what the device had seen of the hub then.
 	folders map[string]int64
-	applied int64 // seen, while no program runs
+	applied int64    // seen, while no program runs
+	held    []string // the folders of the commands that keep their files here; mu guards it
 }
 
 func (d *stormDevice) up() bool { return !d.stopped }
@@ -490,6 +649,7 @@ func (d *stormDevice) boot() {
 	}
 	s, err := NewWithOptions(contract.SyncDeps{Storage: d.store, Router: d.router, Clock: d.clk, Role: d.kind, StateDir: d.stateDir, Rules: allowLists{},
 		Settings: func() contract.Settings { return contract.Settings{MassDeleteMinFiles: 100000, MassDeletePercent: 100} },
+		Held:     func(string) []string { return d.commandsIn() },
 		Spaces:   func() []contract.LocalSpace { return []contract.LocalSpace{space} },
 	}, opts)
 	if err != nil {
@@ -631,6 +791,11 @@ func (d *stormDevice) forgets() {
 		d.t.Fatal(err)
 	}
 	d.applied = meta.Applied
+	for p := range meta.Refetch { // it may wait for a command, and is not on this disk
+		if en, there := d.c.entry(p); there && d.w.holds != nil {
+			d.applied = min(d.applied, en.Version-1)
+		}
+	}
 	clear(d.unknown)
 	d.mu.Lock()
 	defer d.mu.Unlock()
@@ -700,7 +865,7 @@ func (d *stormDevice) save(p string, seen bool, when string) {
 	n := d.w.texts
 	d.w.mu.Unlock()
 	text := fmt.Sprintf("%s wrote %d ", d.name, n)
-	text += strings.Repeat("x", 30+n-len(text))
+	text += strings.Repeat("x", d.w.length(n)-len(text))
 	if os.MkdirAll(filepath.Dir(d.abs(p)), 0o755) != nil {
 		return
 	}
@@ -795,6 +960,10 @@ func (d *stormDevice) anotherFolder(p string, written []stormFolder) bool {
 
 // seen is the last commit of the hub that is on this disk.
 func (d *stormDevice) seen() int64 {
+	if d.up() && d.w.holds != nil {
+		seq, _ := d.s.AppliedIn(d.ns, "") // what waits for a command is not on this disk
+		return seq
+	}
 	if d.up() {
 		return d.s.engine(d.ns).appliedSeq()
 	}

@@ -11,6 +11,7 @@ import (
 	"os"
 	"slices"
 	"strings"
+	"time"
 	"unicode"
 
 	"golang.org/x/term"
@@ -18,6 +19,7 @@ import (
 
 	"github.com/hazemdawahi/lunafold/app/internal/contract"
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/routerapi"
+	"github.com/hazemdawahi/lunafold/app/internal/runtime/statustext"
 )
 
 // machineRow is one machine of `lunafold machines --json` (files-api.md §12, D-613).
@@ -31,6 +33,9 @@ type machineRow struct {
 	Hardware      *contract.Hardware  `json:"hardware,omitempty"`
 	DiskFreeBytes *int64              `json:"diskFreeBytes,omitempty"`
 	GPU           *contract.GPUReport `json:"gpu,omitempty"`
+	// Why a server does not have the whole folder (whole-folder.md §2, §3).
+	WaitsForYes *contract.WaitsForYes `json:"waitsForYes,omitempty"`
+	NoRoom      *contract.NoRoom      `json:"noRoom,omitempty"`
 }
 
 // machineWords are the web app's words for a state.
@@ -62,17 +67,21 @@ type (
 		DeviceID *string               `json:"deviceId"`
 	}
 	machineDevice struct {
-		DeviceID      string              `json:"deviceId"`
-		Kind          contract.DeviceKind `json:"kind"`
-		Name          string              `json:"name"`
-		Primary       bool                `json:"primary"`
-		CreatedAt     int64               `json:"createdAt"`
-		LastSeenAt    *int64              `json:"lastSeenAt"`
-		Presence      contract.Presence   `json:"presence"`
-		RevokedAt     *int64              `json:"revokedAt"`
-		Hardware      *contract.Hardware  `json:"hardware"`
-		DiskFreeBytes *int64              `json:"diskFreeBytes"`
-		GPU           *contract.GPUReport `json:"gpu"`
+		DeviceID      string                `json:"deviceId"`
+		Kind          contract.DeviceKind   `json:"kind"`
+		Name          string                `json:"name"`
+		Primary       bool                  `json:"primary"`
+		CreatedAt     int64                 `json:"createdAt"`
+		LastSeenAt    *int64                `json:"lastSeenAt"`
+		Presence      contract.Presence     `json:"presence"`
+		RevokedAt     *int64                `json:"revokedAt"`
+		Hardware      *contract.Hardware    `json:"hardware"`
+		DiskFreeBytes *int64                `json:"diskFreeBytes"`
+		GPU           *contract.GPUReport   `json:"gpu"`
+		WaitsForYes   *contract.WaitsForYes `json:"waitsForYes"`
+		FileSync      struct {
+			NoRoom *contract.NoRoom `json:"noRoom"`
+		} `json:"fileSync"`
 	}
 	machineSessions struct {
 		Sessions []struct {
@@ -119,7 +128,35 @@ func runMachines(ctx context.Context, e *Env, args []string) error {
 		}{rows})
 	}
 	e.printf("%s", machinesTable(rows, terminalColumns(e.Stdout)))
+	for _, r := range rows {
+		if line := r.waits(); line != "" {
+			e.printf("%s\n", line)
+		}
+	}
 	return nil
+}
+
+// waits is why this server does not have the whole folder, "" for every other machine.
+func (r machineRow) waits() string { return statustext.Server(r.Name, r.WaitsForYes, r.NoRoom) }
+
+// serversWait are the lines of the servers that do not have the whole folder, for `lunafold status`; none when the hub does not say.
+func (e *Env) serversWait(ctx context.Context) (lines []string) {
+	api, cfg, err := e.api(ctx)
+	if err != nil {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(ctx, contract.SetupHttpTimeoutMs*time.Millisecond)
+	defer cancel()
+	var status machinesStatus
+	if _, err := api.Do(ctx, routerapi.Request{Method: http.MethodGet, Path: "/v1/status"}, &status); err != nil {
+		return nil
+	}
+	for _, r := range machineRows(status, nil, cfg.DeviceID) {
+		if line := r.waits(); line != "" {
+			lines = append(lines, line)
+		}
+	}
+	return lines
 }
 
 // workingSessions is how many sessions work on each device: one that moves when its reply ends (modes.md §4.1) still does.
@@ -186,7 +223,8 @@ func machineRows(status machinesStatus, working map[string]int, self string) []m
 			state = "offline"
 		}
 		rows = append(rows, machineRow{DeviceID: d.DeviceID, Name: contract.HardwareText(d.Name), Kind: d.Kind, State: state,
-			ThisComputer: d.DeviceID == self, Sessions: working[d.DeviceID], Hardware: cleanHardware(d.Hardware), DiskFreeBytes: d.DiskFreeBytes, GPU: contract.TakeGPU(d.GPU)})
+			ThisComputer: d.DeviceID == self, Sessions: working[d.DeviceID], Hardware: cleanHardware(d.Hardware), DiskFreeBytes: d.DiskFreeBytes, GPU: contract.TakeGPU(d.GPU),
+			WaitsForYes: d.WaitsForYes, NoRoom: d.FileSync.NoRoom})
 	}
 	return rows
 }

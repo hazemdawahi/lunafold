@@ -180,7 +180,7 @@ type TestHooks interface {
 }
 
 // TestHooksEnv enables the test-only routes.
-const TestHooksEnv = "LUNAFOLD_TEST_HOOKS"
+const TestHooksEnv = contract.EnvTestHooks
 
 // PauseTooLong is what a person reads who asks for more than syncPauseMaxMs, or for nothing.
 const PauseTooLong = "A pause can last up to 24 hours."

@@ -64,9 +64,9 @@ func (c *commands) jobStarts() contract.JobStarts {
 	return c.starts
 }
 
-// caps adds the capability for starts, only beside big files: without them nobody could tell what is missing here.
+// caps adds the capability for starts.
 func (c *commands) caps(said []contract.Capability) []contract.Capability {
-	if c == nil || !slices.Contains(said, contract.CapabilityData) {
+	if c == nil {
 		return said
 	}
 	return append(slices.Clone(said), contract.CapabilityJobStart)
@@ -96,6 +96,14 @@ func (c *commands) stopping() {
 	if c != nil {
 		c.starts.Stopping()
 	}
+}
+
+// held is node.Config.Held.
+func (c *commands) held(ns string) []string {
+	if c == nil {
+		return nil
+	}
+	return c.starts.Held(ns)
 }
 
 func (c *commands) folders() []contract.DataProject {
@@ -168,6 +176,26 @@ func (c *commands) InUseIn(ns, folder string) []string {
 	return nil
 }
 
+// Hold, AppliedPast and WaitsIn are contract.SyncerHold. With a file sync that has none of it every command sees each change.
+func (c *commands) Hold(ctx context.Context, ns, folder string, begin func()) error {
+	if s, ok := c.files().(contract.SyncerHold); ok {
+		return s.Hold(ctx, ns, folder, begin)
+	}
+	begin()
+	return nil
+}
+
+func (c *commands) AppliedPast(ns, folder string) (int64, string) {
+	return starts.AppliedPast(c.files(), ns, folder)
+}
+
+func (c *commands) WaitsIn(ns, folder string) string {
+	if s, ok := c.files().(contract.SyncerHold); ok {
+		return s.WaitsIn(ns, folder)
+	}
+	return ""
+}
+
 func (c *commands) Flush(ctx context.Context, ns string, first ...string) (int64, error) {
 	return c.files().Flush(ctx, ns, first...)
 }
@@ -185,7 +213,11 @@ func (c *commands) Devices(ctx context.Context) ([]contract.Device, error) {
 // ---------------------------------------------------------------------------------------------
 
 func (c *commands) place() starts.Place {
-	return starts.Place{Allowed: func(context.Context) bool { return true }, Use: c.use, Files: c.applied, Values: c.values, Packages: c.packages, Env: c.env, Said: c.said}
+	p := starts.Place{Allowed: func(context.Context) bool { return c.node().HasWholeFolder() }, Use: c.use, Files: c.applied, Values: c.values, Packages: c.packages, Env: c.env}
+	if c.r.o.BigFiles {
+		p.Said = c.said
+	}
+	return p
 }
 
 // takes ends a start whose files cannot come at all.
@@ -199,7 +231,7 @@ func (c *commands) takes(n *node.Node, spaceID string) error {
 	return nil
 }
 
-// use brings the project of a start, since a server has only those that ran there (server-projects.md §3). What the file sync cannot
+// use brings the project of a start, for a server that has only those that ran there (server-projects.md). What the file sync cannot
 // do before somebody does something, it says in words for the owner; a message that begins with "sync: " is none.
 func (c *commands) use(ctx context.Context, s starts.Start, say func(starts.State)) ([]string, error) {
 	n := c.node()

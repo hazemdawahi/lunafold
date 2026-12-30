@@ -482,10 +482,12 @@ func (e *engine) lookOnceMore(g, n, head string) {
 	if _, moved := e.gitWait["tree\x00"+joinPath(g, ref)]; !on || !moved || !e.staysHere(entry) || e.deadTree(entry) {
 		return
 	}
+	// The branch first and the log after it: ownBranch sees a commit that somebody makes in between. The other way round the log
+	// would be the older one, and a worktree that went on by itself would go back to it.
+	id, err := e.commitOf(g, ref)
 	log, _ := e.fs.readFile(e.localPath(joinPath(entry, "logs/HEAD")), maxRefBytes)
 	lines := strings.Split(strings.TrimSpace(string(log)), "\n")
 	f := strings.Fields(lines[len(lines)-1])
-	id, err := e.commitOf(g, ref)
 	if err != nil || len(f) < 2 || f[1] == id || !isObjectID(f[1]) || !e.gitHasObjects(g, f[1:2]) {
 		return
 	}

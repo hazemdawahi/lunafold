@@ -57,7 +57,7 @@ func runDaemon(ctx context.Context, e *Env, args []string) error {
 		return err
 	}
 	return e.daemonStatus(daemon.Run(ctx, daemon.Options{Ready: ready, Paths: e.paths(), Home: e.Home, UID: os.Getuid(), Version: e.Version, Executable: e.Executable, Components: e.Components,
-		BackgroundOnly: e.backgroundOnly(), Secrets: e.Secrets, HTTPClient: e.HTTPClient, StartPower: e.StartPower, Apart: e.apart(), TestHooks: e.getenv(control.TestHooksEnv) == "1",
+		BackgroundOnly: e.backgroundOnly(), BigFiles: e.bigFiles(), Secrets: e.Secrets, HTTPClient: e.HTTPClient, StartPower: e.StartPower, Apart: e.apart(), TestHooks: e.getenv(control.TestHooksEnv) == "1",
 		Review: e.Review, Env: e.Environ, Doctor: daemon.DoctorProbes{Command: e.Command}}))
 }
 
@@ -371,7 +371,7 @@ func runRunner(ctx context.Context, e *Env, args []string) error {
 		return err
 	}
 	err = runner.Run(ctx, runner.Options{Env: env, Version: e.Version, Components: e.Components, HTTPClient: e.HTTPClient, Executable: e.Executable, Project: project,
-		BackgroundOnly: e.backgroundOnly()})
+		BackgroundOnly: e.backgroundOnly(), BigFiles: e.bigFiles()})
 	if errors.Is(err, runner.ErrGone) {
 		fmt.Fprintf(e.Stderr, "lunafold: %s\n", message(err))
 		return exitStatus(runner.StatusGone)

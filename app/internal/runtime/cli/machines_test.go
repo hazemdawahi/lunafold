@@ -174,6 +174,26 @@ func TestMachinesTable(t *testing.T) {
 	}
 }
 
+// Why a server does not have the whole folder stands under the table, with what to do (whole-folder.md §2, §3).
+func TestMachinesWithoutTheWholeFolder(t *testing.T) {
+	devices, machine, sessions := fleet()
+	for i := range devices {
+		switch devices[i].DeviceID {
+		case "dev_box":
+			devices[i].WaitsForYes = &contract.WaitsForYes{Address: "sam@gpu-box"}
+		case "dev_small":
+			devices[i].FileSync = &contract.DeviceSync{State: contract.DevicePaused, NoRoom: &contract.NoRoom{SpaceBytes: 2_100_000_000, FreeBytes: 3_000_000_000}}
+		}
+	}
+	r := hubWith(t, devices, machine, sessions)
+	wantText(t, "the lines under the table", strings.Replace(machinesOut(t, r), fleetTable, "", 1),
+		"gpu-box waits for your yes. To give it: npx lunafold add sam@gpu-box\n"+
+			"small has too little room: your projects are 2.1 GB, and it has 3.0 GB free, of which Lunafold fills at most 40 %.\n")
+	if out := machinesOut(t, r, "--json"); !strings.Contains(strings.Join(strings.Fields(out), ""), `"waitsForYes":{"address":"sam@gpu-box"}`) || !strings.Contains(out, `"noRoom"`) {
+		t.Errorf("--json: %s", out)
+	}
+}
+
 func TestMachinesStates(t *testing.T) {
 	for state, want := range map[contract.MachineState]string{contract.MachineReady: "Online", contract.MachineStarting: "Starting",
 		contract.MachineDraining: "Stopping", contract.MachineStopping: "Stopping", contract.MachineStopped: "Off", contract.MachineFailed: "Did not start",

@@ -271,6 +271,31 @@ func TestShortAndStrangeCommands(t *testing.T) {
 		time.Sleep(3 * time.Second)
 		w.ran(1)
 	})
+	t.Run("one whose folder is just going", func(t *testing.T) {
+		w := newWorld(t)
+		m := w.msg()
+		m.Command = `echo ran >> "$STARTS"; sleep 300`
+		w.o.Store = &noLockStore{JobStore: w.o.Store, dir: filepath.Join(w.jobs, m.JobID), then: os.RemoveAll}
+		w.begin()
+		defer w.end()
+		w.ask(m)
+		eventually(t, "a lost job", func() bool { l := w.s.List(); return len(l) == 1 && l[0].Lost })
+		w.ran(1)
+	})
+	t.Run("one that deletes only the lock of its keeper", func(t *testing.T) {
+		w := newWorld(t)
+		m := w.msg()
+		m.Command = `echo ran >> "$STARTS"; sleep 4`
+		w.o.Store = &noLockStore{JobStore: w.o.Store, dir: filepath.Join(w.jobs, m.JobID), then: func(string) error { return nil }}
+		w.begin()
+		defer w.end()
+		w.ask(m)
+		eventually(t, "its end", func() bool { return w.note(m.JobID).EndSeq > 0 })
+		if n := w.note(m.JobID); n.Lost {
+			t.Fatalf("it ended, and its note says lost: %+v", n)
+		}
+		w.ran(1)
+	})
 	for name, change := range map[string]func(*world){
 		"a folder that goes at the last moment": func(w *world) {
 			env := w.o.Place.Env

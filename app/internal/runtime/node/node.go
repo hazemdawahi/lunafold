@@ -156,6 +156,9 @@ type Config struct {
 	SealKey      func() string
 	ValuesApart  func(ctx context.Context) contract.ValuesApart
 	Capabilities []contract.Capability
+	// Held is contract.SyncDeps.Held: the folders in which commands run that keep their files. It is asked from the first round of
+	// the file sync on, and not before Run. nil: there are none.
+	Held func(ns string) []string
 	// BackgroundOnly: no sessions of our own (config.md §3); the zero value is with them.
 	BackgroundOnly bool
 	// Spaces returns the local spaces (laptop: config.json; machine: welcome spaces by path mode).
@@ -253,9 +256,11 @@ type Node struct {
 	instance string
 	started  time.Time
 	welcomed chan struct{}
-	welcOnce sync.Once
-	owner    *owner.Record
-	keeps    *Keeper // nil without Config.KeepHere
+	// wholeFolder: the last welcome said the person's yes to the whole folder on this server (whole-folder.md §2).
+	wholeFolder atomic.Bool
+	welcOnce    sync.Once
+	owner       *owner.Record
+	keeps       *Keeper // nil without Config.KeepHere
 
 	mu       sync.Mutex
 	profile  contract.PathProfile
@@ -358,8 +363,8 @@ func New(cfg Config) (*Node, error) {
 	syncData, bigFiles := n.data()
 	if n.Syncer, err = cfg.Components.Syncer(contract.SyncDeps{Storage: n.Storage, Router: n.WS, Clock: cfg.Clock, Leases: n.Leases,
 		Role: cfg.Role, StateDir: cfg.StateDir, Settings: n.Settings, Spaces: n.laptopSpaces, Overrides: cfg.Overrides, Owner: cfg.Owner,
-		Rules: rules, Data: syncData, InUse: filesInUse(cfg.Owner), Logger: componentLog(cfg.Logger, "sync"), OnStatus: n.syncChanged,
-		OnlyUsed: cfg.BackgroundOnly && cfg.Role == contract.DeviceMachine}); err != nil {
+		Rules: rules, Data: syncData, InUse: filesInUse(cfg.Owner), Held: cfg.Held, Logger: componentLog(cfg.Logger, "sync"), OnStatus: n.syncChanged,
+		OnlyUsed: contract.ServerProjectLists && cfg.BackgroundOnly && cfg.Role == contract.DeviceMachine}); err != nil {
 		return nil, wrap("syncer", err)
 	}
 	if n.Agent, err = cfg.Components.AgentSync(n.agentDeps(n.Adapter, cfg.StateDir)); err != nil {

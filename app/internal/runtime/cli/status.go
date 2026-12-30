@@ -8,6 +8,7 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/hazemdawahi/lunafold/app/internal/agents/manager"
@@ -33,6 +34,9 @@ func runStatus(ctx context.Context, e *Env, args []string) error {
 	}
 	_, asJSON := f["json"]
 	last := ""
+	servers := sync.OnceValue(func() []string { return e.serversWait(ctx) }) // once: --watch prints often
+	var standstills []string
+	var asked time.Time // --watch prints often, and what waits comes and goes
 	show := func(st contract.DaemonStatus) error {
 		if asJSON {
 			return e.printJSON(st)
@@ -41,6 +45,17 @@ func runStatus(ctx context.Context, e *Env, args []string) error {
 		text := *e
 		text.Stdout, text.columns = &b, e.width
 		text.printStatus(st)
+		if st.Router.Connected {
+			for _, line := range servers() {
+				text.printf("%s\n", line)
+			}
+			if asked.IsZero() || time.Since(asked) >= contract.RootLookIntervalMs*time.Millisecond {
+				standstills, asked = e.standstills(ctx), time.Now()
+			}
+			for _, line := range standstills {
+				text.printf("%s\n", line)
+			}
+		}
 		if back, err := e.askBack(ctx); err == nil { // an older daemon does not know
 			if back.Facts != nil && back.Restore != nil && back.Restore.State != contract.RestoreEverything {
 				text.printBack(back)

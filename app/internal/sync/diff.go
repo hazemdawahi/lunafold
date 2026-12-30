@@ -79,11 +79,20 @@ func (c change) affectedEntries() int { return max(c.affected, 1) }
 
 func gitUploadPhase(p string) int {
 	_, inner, ok := gitDirOf(p)
+	repo, _ := objectsOf(p)
 	switch {
-	case !ok || inner == "" || inner == "objects" || strings.HasPrefix(inner, "objects/"):
+	case !ok || inner == "" || repo != "": // the objects of a submodule go before its refs too
 		return phaseMain
 	case inner == "packed-refs" || inner == "refs" || strings.HasPrefix(inner, "refs/"):
 		return phaseRefs
+	case inSubmodule(inner): // as in the .git around it: an index that went up before its branch could not say who moved that (checkedOutBy)
+		switch refs := strings.Contains(inner+"/", "/refs/") || baseOf(inner) == "packed-refs"; {
+		case refs && isRefFile(inner):
+			return phaseRefs
+		case isIndex(inner):
+			return phaseIndex
+		}
+		return phaseGitTop
 	case inner == "worktrees" || strings.HasPrefix(inner, "worktrees/"):
 		return phaseRefs // with the branch: whoever sees that it moved sees in which worktree (letBranchGo)
 	case inner == "index":
@@ -288,6 +297,13 @@ func (e *engine) diff(out *scanOut) []change {
 		}
 	}
 	for _, p := range conflicts {
+		if rec := e.recs[p]; e.isStill(p) { // the file here stays, and both versions are made when the command ended (state.md §8.4)
+			e.waitStill(p, stillName{seq: rec.Version, writer: rec.Writer, file: rec.Kind != contract.EntryDir})
+			if c, ok := e.createChange(out.items[p], contract.BaseVersion(rec.Version)); ok {
+				changes = append(changes, c)
+			}
+			continue
+		}
 		if e.copyLater(p) {
 			continue // a database: its other version makes the copy when it is here
 		}
@@ -445,6 +461,9 @@ func (e *engine) adopt(p string, it *localItem) {
 func (e *engine) unwritten() []string {
 	var out []string
 	for q := range e.deferred {
+		out = append(out, q)
+	}
+	for q := range e.stand.still {
 		out = append(out, q)
 	}
 	for q := range e.meta.Shut {

@@ -1,0 +1,191 @@
+package sync
+
+import (
+	"context"
+	"maps"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/hazemdawahi/lunafold/app/internal/contract"
+)
+
+// refused fails unless Hold says no for now, and begins nothing.
+func (c *jobsHere) refused(folder, why string) {
+	c.d.t.Helper()
+	if err := c.ask(folder); !contract.IsCode(err, contract.CodeUnavailable) {
+		c.d.t.Errorf("%s: Hold answers %v", why, err)
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if len(c.in) > 0 {
+		c.d.t.Errorf("%s: it began all the same", why)
+		c.in = nil
+	}
+}
+
+// A command begins only on whole files: not while half of a commit is here, while git works in the project, while the disk has no room,
+// or while a commit that the hub told of is not read. What waits in another project does not count.
+func TestHoldBeginsOnWholeFilesOnly(t *testing.T) {
+	r, a, b, cmd := jobPair(t, contract.DeviceMachine)
+	a.write("proj/a.py", "one\n")
+	a.write("proj/.git/HEAD", "ref: refs/heads/main\n")
+	a.write("other/.git/HEAD", "ref: refs/heads/main\n")
+	r.settle()
+	b.st.mu.Lock()
+	b.st.onGetBlob = func(sha string) error {
+		if sha == digestBytes([]byte("second half\n")).ContentID {
+			return contract.NewError(contract.CodeUnavailable, "the line is cut")
+		}
+		return nil
+	}
+	b.st.mu.Unlock()
+	a.write("proj/a.py", "first half\n")
+	a.write("proj/b.py", "second half\n")
+	a.flush()
+	_, _ = b.s.Apply(testCtx(t), testNS)
+	cmd.refused("proj", "half of a commit")
+	b.onGetBlob(nil)
+	r.settle()
+	b.mustRead("proj/b.py", "second half\n")
+
+	b.write("proj/.git/index.lock", "")
+	b.write("other/.git/index.lock", "")
+	a.write("proj/.git/refs/heads/main", strings.Repeat("a", 40)+"\n")
+	a.write("other/.git/refs/heads/main", strings.Repeat("a", 40)+"\n")
+	a.flush()
+	b.apply()
+	cmd.refused("proj", "git works in it")
+	b.remove("proj/.git/index.lock")
+	eventually(t, 15*time.Second, "the branch to come", func() bool { b.apply(); return b.exists("proj/.git/refs/heads/main") })
+	if b.exists("other/.git/refs/heads/main") {
+		t.Fatal("nothing waits in the other project")
+	}
+	cmd.begin("proj") // what waits beside it is not its business
+	cmd.end("proj")
+	b.remove("other/.git/index.lock")
+	r.settle()
+
+	diskFull.Store(true)
+	t.Cleanup(func() { diskFull.Store(false) })
+	a.write("proj/c.py", "needs room\n")
+	a.flush()
+	_, _ = b.s.Apply(testCtx(t), testNS)
+	cmd.refused("proj", "no room")
+	diskFull.Store(false)
+	r.settle()
+	b.mustRead("proj/c.py", "needs room\n")
+
+	a.write("proj/d.py", "told and not read\n")
+	head := a.flush()
+	b.onEngine(func(_ context.Context, e *engine) error { e.noteHead(head); return nil })
+	cmd.refused("proj", "a commit is not read")
+	b.apply()
+	cmd.begin("proj")
+
+	// A second command begins at once, although something waits for the first one, and it keeps the same files.
+	was := b.looks("proj")
+	a.write("proj/d.py", "later\n")
+	head = a.flush()
+	b.apply()
+	b.onEngine(func(_ context.Context, e *engine) error { e.noteHead(head + 1); return nil })
+	cmd.begin("proj/sub")
+	cmd.end("proj")
+	b.apply()
+	b.looksLike("proj", was)
+	cmd.end("proj/sub")
+	r.settle()
+	b.mustRead("proj/d.py", "later\n")
+	same(t, "", a, b)
+}
+
+// Whoever asked is gone by the time that the engine comes to it: begin does nothing, and nothing stands still.
+func TestHoldForSomebodyWhoLeft(t *testing.T) {
+	t.Parallel()
+	r, a, b, cmd := jobPair(t, contract.DeviceMachine)
+	a.write("proj/a.py", "one\n")
+	r.settle()
+	if err := b.s.Hold(testCtx(t), testNS, "proj", func() {}); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(testCtx(t))
+	cancel()
+	if err := b.s.Hold(ctx, testNS, "proj", func() { cmd.in = append(cmd.in, "proj") }); err == nil && len(cmd.in) == 0 {
+		t.Error("Hold says yes and began nothing")
+	}
+	cmd.end("proj")
+	a.write("proj/a.py", "two\n")
+	a.flush()
+	b.apply()
+	b.mustRead("proj/a.py", "two\n")
+}
+
+// A place of the command's results is taken elsewhere: by a folder in other capitals, by a file, or by files in a folder that the command
+// took away. What the hub does not take waits, all other results go, and every text is there in the end.
+func TestResultsWhosePlaceIsTaken(t *testing.T) {
+	for _, kind := range []contract.DeviceKind{contract.DeviceLaptop, contract.DeviceMachine} {
+		for name, tc := range map[string]struct {
+			theirs, ours map[string]string // "": the folder is taken away
+			not          string
+		}{
+			"other capitals": {map[string]string{"proj/outputs/x.txt": "theirs\n"}, map[string]string{"proj/Outputs/r.txt": "ours\n"}, "proj/Outputs/r.txt"},
+			"a file above":   {map[string]string{"proj/out": "theirs\n"}, map[string]string{"proj/out/r.txt": "ours\n"}, "proj/out/r.txt"},
+			"a folder where a file is": {map[string]string{"proj/out/x.txt": "theirs\n"}, map[string]string{"proj/out": "ours\n"},
+				""},
+			"a folder that is not empty": {map[string]string{"proj/old/new.txt": "theirs\n"}, map[string]string{"proj/old": "", "proj/kept.txt": "ours\n"}, ""},
+		} {
+			for _, pulled := range []bool{false, true} {
+				t.Run(string(kind)+", "+name+map[bool]string{true: ", known", false: ", not known"}[pulled], func(t *testing.T) {
+					t.Parallel()
+					r, a, b, cmd := jobPair(t, kind)
+					a.write("proj/old/was.txt", "was\n")
+					a.write("proj/a.py", "one\n")
+					a.write("beside/b.txt", "one\n")
+					r.settle()
+					cmd.begin("proj")
+					for p, text := range tc.theirs {
+						a.write(p, text)
+					}
+					a.flush()
+					if pulled {
+						b.apply()
+					}
+					for p, text := range tc.ours {
+						if text == "" {
+							b.remove(p)
+						} else {
+							b.write(p, text)
+						}
+					}
+					b.write("proj/free.txt", "goes\n")
+					b.write("beside/b.txt", "goes too\n")
+					was := b.looks("proj")
+					for range 3 {
+						b.flush()
+						b.apply()
+					}
+					b.rescan()
+					b.looksLike("proj", was)
+					a.apply()
+					a.mustRead("proj/free.txt", "goes\n")
+					a.mustRead("beside/b.txt", "goes too\n")
+					if _, there := r.c.entry(tc.not); there && tc.not != "" {
+						t.Errorf("%s went", tc.not)
+					}
+					cmd.end("proj")
+					r.settleAll()
+					same(t, "", a, b)
+					texts := []string{"goes\n", "one\n"}
+					for _, all := range []map[string]string{tc.theirs, tc.ours} {
+						for text := range maps.Values(all) {
+							if text != "" {
+								texts = append(texts, text)
+							}
+						}
+					}
+					has(t, "proj", texts, a, b)
+				})
+			}
+		}
+	}
+}

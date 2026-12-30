@@ -21,6 +21,8 @@ import (
 
 func device() bool { return false }
 
+func keepsDevice() bool { return false }
+
 const (
 	aLine     = `echo ran>>"%STARTS%"`
 	moves     = "echo 1 > result.txt & move moved.txt new.txt >nul"

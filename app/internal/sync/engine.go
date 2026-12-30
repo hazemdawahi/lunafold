@@ -109,6 +109,8 @@ type engine struct {
 	inUse  map[string]heldFile
 	heldUp map[string]bool
 	shut   map[string]bool // the folders that this user may not look into (leaveShut)
+	// tooLarge are the files in a .git that are over maxFileBytes (tooLargeAt).
+	tooLarge map[string]bool
 	// former are the records dropped or replaced lately (keepFormer), and dirtyFormer those to store or to delete;
 	// scans counts the full scans begun, seen the records made for another inode than the one before (record.since).
 	former      map[string]formerRecord
@@ -185,6 +187,7 @@ type engine struct {
 	firstCopies
 	dataHand
 	truth
+	stand stillness // standstill.go
 	dbs   databases
 	trees treeNotes // worktree.go
 	projectsHere
@@ -242,6 +245,7 @@ func newEngine(s *Syncer, ns, root string) *engine {
 		appliedCh: make(chan struct{}), unsent: map[string]contract.UnsentFile{}, volumes: mountsBelow}
 	e.st.warnings, e.gitOwn = map[string]contract.Warning{}, map[string]*gitOwn{}
 	e.firsts, e.told, e.there = map[waitKey]waitChange{}, map[string]bool{}, map[string]bool{}
+	e.lone, e.tooLarge = map[string]bool{}, map[string]bool{}
 	e.firstSums, e.halves = map[string]firstSum{}, map[string]lastWrite{}
 	e.edits = pace.NewHold(contract.UploadHoldRetryMs*time.Millisecond, s.spread)
 	e.owed, e.refusals, e.unreadOwed, e.lossCopies = map[string]*owedChange{}, map[string]*refusedUpload{}, map[string]bool{}, map[string][]string{}
@@ -251,6 +255,7 @@ func newEngine(s *Syncer, ns, root string) *engine {
 	e.keeping, e.outside.private = newKeeping(contract.LocalSpace{SpaceID: ns, Path: root}), e.private
 	e.left, e.busy, e.wentUp = map[string]bool{}, map[string]bool{}, map[string]time.Time{}
 	e.dataHand = newDataHand()
+	e.stand = stillness{still: map[string]stillName{}, barred: map[string]bool{}, later: map[string]bool{}, wrote: map[string]string{}}
 	e.ruleLooks, e.onWay = map[string]ruleLook{}, map[origin]map[string]ruleLook{}
 	return e
 }
@@ -409,6 +414,7 @@ func (e *engine) init() {
 	if err := e.ensureRoot(); err != nil && !errors.Is(err, errRootMissing) {
 		e.log.Warn("space root", "err", err)
 	}
+	e.askStill()
 	if e.fs != nil {
 		e.noteGone()
 	}
@@ -586,6 +592,10 @@ func (e *engine) step(ctx context.Context, kind stepKind) error {
 	if err := e.ensureRoot(); err != nil {
 		return err
 	}
+	e.askStill() // before anything is written (state.md §8.4)
+	if err := e.allOrdinary(ctx); err != nil {
+		return err
+	}
 	e.noteGone() // the root was missing when the loss came
 	for i := range e.meta.Losses {
 		if explicit {
@@ -600,6 +610,7 @@ func (e *engine) step(ctx context.Context, kind stepKind) error {
 		if err := e.materialize(ctx); err != nil {
 			return err
 		}
+		e.askStill()
 	}
 	if err := e.bring(ctx); err != nil {
 		return err
@@ -896,6 +907,7 @@ func (e *engine) nextWake() time.Time {
 	if len(e.deferred) > 0 || len(e.urgentLater) > 0 {
 		consider(e.deferAt)
 	}
+	consider(e.stand.laterAt)
 	if !e.closedAt.IsZero() {
 		consider(now.Add(max(gitRetry, now.Sub(e.closedAt)))) // after as long as it has waited so far
 	}
@@ -1031,6 +1043,7 @@ func (e *engine) setRec(p string, r *record) {
 	e.dirtyRecs[p] = true
 	e.waitChanged(p, r)
 	if r.observed() && r.remote() { // the disk is as the router has it
+		e.stillCame(p, r.Version)
 		e.mu.Lock()
 		e.pay(p)
 		e.mu.Unlock()
@@ -1097,6 +1110,9 @@ func (e *engine) persist() {
 	}
 	for p, it := range e.deferred {
 		keep(p, it)
+	}
+	for p, s := range e.stand.still {
+		refetch[p] = s.force
 	}
 	if e.applying { // some of these paths are off both lists and not on the disk yet: they stay as saved (D-702)
 		for p, force := range e.meta.Refetch {
@@ -1376,6 +1392,7 @@ func (e *engine) applyNow(ctx context.Context) (int64, error) {
 			return 0, err
 		}
 	}
+	e.askStill()
 	if err := e.bring(ctx); err != nil {
 		e.noteResult(err)
 		return 0, err

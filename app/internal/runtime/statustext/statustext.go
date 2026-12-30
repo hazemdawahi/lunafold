@@ -116,6 +116,9 @@ func Stopped(s contract.DaemonSpaceStatus, warnings []contract.Warning, in func(
 	if s.State != contract.SyncError || e == nil || DiskFull(warnings, s.SpaceID) {
 		return ""
 	}
+	if e.RouterFull() && s.Waiting != nil {
+		return "" // what waits has lines of its own, and everything else goes on
+	}
 	why := Reason(e.Code)
 	if p, _ := e.Details["path"].(string); p != "" && e.Code == contract.CodeInternal {
 		return in(p) + " cannot be read"
@@ -153,6 +156,7 @@ func (w Words) Pause(what string, s contract.DaemonSpaceStatus) string {
 const (
 	tooBig    = "too big to sync"
 	otherName = "its name cannot sync. Give it another name."
+	leaveOut  = "To leave it out, add a line to .lunafoldignore"
 )
 
 // Problem is a refused upload in one line; name is the file as Folder or Safe gives it.
@@ -206,12 +210,31 @@ func Warning(w contract.Warning, in func(string) string) (line string, held bool
 	name := in(p)
 	switch w.Code {
 	case contract.WarnInvalidName:
+		only := name + " is only here"
+		if project, git := w.Details["project"].(string); git {
+			only = "The newest commits of " + in(project) + " are only here"
+		}
+		bytes, limit := number(w.Details["bytes"]), number(w.Details["limit"])
 		switch rule {
 		case "maxFileBytes":
-			if b := number(w.Details["bytes"]); b > 0 {
-				return name + " is only here: " + tooBig + " (" + Size(b) + ").", true
+			if w.Details["project"] != nil {
+				only += ", since " + name + " is"
+			} else {
+				only += ":"
 			}
-			return name + " is only here: " + tooBig + ".", true
+			if only += " " + tooBig; bytes > 0 {
+				only += " (" + Size(bytes) + ")"
+			}
+			if only += "."; limit > 0 {
+				only += " One file can have up to " + Size(limit) + ". " + leaveOut + "."
+			}
+			return only, true
+		case "no_room":
+			only += ": your hub has no room for " + Size(bytes)
+			if limit > 0 {
+				only += ". It holds up to " + Size(limit)
+			}
+			return only + ". Make room, or add a card at Cloudflare for more. " + leaveOut + ".", true
 		case "invalid_json":
 			return name + " is only here: it is not valid JSON.", true
 		case "unreadable":
@@ -226,6 +249,9 @@ func Warning(w contract.Warning, in func(string) string) (line string, held bool
 			return "A linked folder does not sync here. `lunafold doctor` says why.", true
 		case p == "":
 			return "The linked folder, or one above it, is a link. Nothing in it syncs.", true
+		case rule == "newer_elsewhere":
+			on, _ := w.Details["device"].(string)
+			return cmp.Or(Safe(on), "Another machine") + " has a newer " + name + ". Update Lunafold there: `npx lunafold`.", true
 		case rule == "in_use" && w.Details["database"] == true:
 			return name + " is in use. It syncs when the program closes it.", true
 		}

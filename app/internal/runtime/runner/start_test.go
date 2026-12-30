@@ -26,6 +26,7 @@ import (
 	"github.com/hazemdawahi/lunafold/app/internal/projectenv"
 	"github.com/hazemdawahi/lunafold/app/internal/projectenv/machine"
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/engine"
+	"github.com/hazemdawahi/lunafold/app/internal/runtime/internal/ownertest"
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/node"
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/starts"
 )
@@ -47,6 +48,7 @@ type startRig struct {
 	begin string
 	args  atomic.Value
 	r     *runner
+	asked atomic.Int64 // how often the router heard GET /v1/data/missing
 }
 
 func newStartRig(t *testing.T) *startRig {
@@ -55,7 +57,10 @@ func newStartRig(t *testing.T) *startRig {
 	s := &startRig{g: g, h: h, shop: shop, begin: filepath.Join(t.TempDir(), "begin.json")}
 	g.syncer.SetApplied("spc_1", 7)
 	g.opts.Components.Syncer = func(contract.SyncDeps) (contract.Syncer, error) { return startSyncer{g.syncer}, nil }
-	g.router.Handle("GET /v1/data/missing", func(w http.ResponseWriter, _ *http.Request) { _ = json.NewEncoder(w).Encode(contract.DataMissing{}) })
+	g.router.Handle("GET /v1/data/missing", func(w http.ResponseWriter, _ *http.Request) {
+		s.asked.Add(1)
+		_ = json.NewEncoder(w).Encode(contract.DataMissing{})
+	})
 	g.router.Handle("GET /v1/devices", func(w http.ResponseWriter, _ *http.Request) {
 		_ = json.NewEncoder(w).Encode(contract.DevicesResponse{Devices: []contract.Device{{DeviceID: "dev_01test", Name: "gpu-box"}, {DeviceID: theLaptop, Name: "MacBook Air"}}})
 	})
@@ -377,8 +382,38 @@ func TestNoCommandsWithoutAKeeper(t *testing.T) {
 	r.commands.on(nil, nil, nil)
 	r.commands.run(context.Background())
 	r.commands.stopping()
-	if got := (&commands{}).caps(nil); len(got) != 0 {
+	if got := (&commands{}).caps(nil); !slices.Equal(got, []contract.Capability{contract.CapabilityJobStart}) {
 		t.Fatalf("a device without big files says %v", got)
+	}
+}
+
+// The server that people get (data-moves.md §2.1): it takes a command and says nothing of big files, also to a router that says it
+// knows them. The command begins when its files are here, and nobody is asked about big ones.
+func TestAStartWithoutBigFiles(t *testing.T) {
+	s := newStartRig(t)
+	s.g.opts.BigFiles = false
+	s.g.router.SetWelcome(func(w *contract.DeviceWelcomeMsg) {
+		w.Data = true
+		w.Spaces = []contract.Space{{SpaceID: "spc_1", Name: "dev", DavName: "dev"}}
+		w.Owner = ownertest.Proof(nil, s.h.owner.Public(t))
+	})
+	s.g.run(t)
+	eventually(t, "ready", func() bool { return s.g.health(t).State == StateReady })
+	if caps := s.g.router.Hellos()[0].Capabilities; !slices.Contains(caps, contract.CapabilityJobStart) || slices.Contains(caps, contract.CapabilityData) {
+		t.Fatalf("hello says %v", caps)
+	}
+	m := s.msg()
+	if err := s.g.router.Push(m); err != nil {
+		t.Fatal(err)
+	}
+	if b := s.given(t); b.Record.JobID != m.JobID {
+		t.Fatalf("another command began: %q", b.Record.JobID)
+	}
+	if n := s.asked.Load(); n != 0 {
+		t.Errorf("the router was asked %d times about big files", n)
+	}
+	if _, err := os.Lstat(filepath.Join(s.g.data, "state", "data.db")); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("there are records of big files: %v", err)
 	}
 }
 

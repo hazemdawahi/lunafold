@@ -508,9 +508,13 @@ func (e *engine) walk(dir, dirName string, parent *frame, recursive bool, out *s
 				out.big[p] = it
 				continue
 			}
-			if st.Size > contract.MaxFileBytes {
-				e.warn(contract.WarnInvalidName, p, "the file is larger than maxFileBytes and is not synced",
-					map[string]any{"path": p, "rule": "maxFileBytes", "bytes": st.Size})
+			if st.Size > maxFileBytes {
+				details := map[string]any{"path": p, "rule": "maxFileBytes", "bytes": st.Size, "limit": maxFileBytes}
+				if g, _, ok := gitDirOf(p); ok {
+					details["project"] = parentOf(g)
+					e.tooLarge[p] = true
+				}
+				e.warn(contract.WarnInvalidName, p, "the file is larger than maxFileBytes and is not synced", details)
 				out.excluded[p] = true
 				out.stays(p, st)
 				continue

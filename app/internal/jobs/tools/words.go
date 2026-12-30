@@ -18,6 +18,7 @@ import (
 
 	"github.com/hazemdawahi/lunafold/app/internal/contract"
 	"github.com/hazemdawahi/lunafold/app/internal/jobs"
+	"github.com/hazemdawahi/lunafold/app/internal/runtime/statustext"
 )
 
 // The words of the tools and the commands of a computer (jobs.md §14). What comes from another machine passes through nameOf,
@@ -37,25 +38,32 @@ const (
 		"for tests and builds. Say which one you took and why. When his words fit two machines, ask him. A server that is off can cost " +
 		"money when it starts: ask first."
 
+	// What the instructions say instead while the way for very large files is asleep: nothing that git ignores goes, and none comes back.
+	withData, withoutData     = "waits for its packages and data there,", "waits for its packages there,"
+	resultsHome, resultsPlain = "Write them to checkpoints/, outputs/, results/ or runs/: other files that git ignores stay on that machine.",
+		"What git ignores stays where it is, in both directions: write results where git does not ignore them, and get missing data " +
+			"with a command there."
+
 	// thereTools is what tools/list says. Claude Code asks the person before each call of a tool with the mark of `run`, which
 	// has to be the JSON value true (DECISIONS.md D-1016).
 	thereTools = `[{"name":"machines","description":"The owner's machines: servers and computers, what they have and what runs there.",
 "inputSchema":{"type":"object","properties":{}},"annotations":{"readOnlyHint":true}},
-{"name":"run","description":"Start a command on one of the owner's other machines, in this project, with its files as they are now. On a server it first installs the project's packages and runs its .lunafold/setup.sh. A server has only the projects that ran there: when this one needs another folder beside it, first run \"true\" in that folder there. Never delete a project on a server to make room: that deletes it on every computer.",
-"inputSchema":{"type":"object","properties":{"machine":{"type":"string"},"command":{"type":"string"},"folder":{"type":"string","description":"the project's folder, absolute"},"without_env":{"type":"boolean","description":"true only when the owner says so"}},"required":["machine","command","folder"]},
+{"name":"run","description":"Start a command on one of the owner's other machines, in this project, with its files as they are now. While another command runs there in this project, it gets the files of that one. On a server it first installs the project's packages and runs its .lunafold/setup.sh. A server has only the projects that ran there: when this one needs another folder beside it, first run \"true\" in that folder there. Never delete a project on a server to make room: that deletes it on every computer.",
+"inputSchema":{"type":"object","properties":{"machine":{"type":"string"},"command":{"type":"string"},"folder":{"type":"string","description":"the project's folder, absolute"},"without_env":{"type":"boolean","description":"true only when the owner says so"},"live":{"type":"boolean","description":"true when the program has to see each edit while it runs, such as a dev server"}},"required":["machine","command","folder"]},
 "annotations":{"destructiveHint":true,"openWorldHint":true},"_meta":{"anthropic/requiresUserInteraction":true}},
 {"name":"jobs","description":"Without id: this project's commands on all machines, of the last 7 days. With id: its state, how far it is and its last output.",
 "inputSchema":{"type":"object","properties":{"id":{"type":"string"},"wait":{"type":"boolean"}}},"annotations":{"readOnlyHint":true}},
 {"name":"stop_job","description":"End a command and everything it started.",
 "inputSchema":{"type":"object","properties":{"id":{"type":"string"}},"required":["id"]},"annotations":{"destructiveHint":true}}]`
 
-	sandboxed  = "this command runs in a sandbox. Run it outside of the sandbox, with the owner's yes."
-	canClose   = "You can close this computer."
-	goesOn     = "It goes on when you leave here."
-	noDataFrom = "Files that git ignores, such as data/, do not go from this PC"
-	noDataHere = noDataFrom + ", and results that git ignores do not come back to it."
-	inFolder   = "The results are in your folder."
-	noNetwork  = "this computer has no connection to your hub."
+	sandboxed   = "this command runs in a sandbox. Run it outside of the sandbox, with the owner's yes."
+	canClose    = "You can close this computer."
+	goesOn      = "It goes on when you leave here."
+	noDataFrom  = "Files that git ignores, such as data/, do not go from this PC"
+	noDataHere  = noDataFrom + ", and results that git ignores do not come back to it."
+	ignoredHere = "What git ignores, such as data/, stays on this computer."
+	inFolder    = "The results are in your folder."
+	noNetwork   = "this computer has no connection to your hub."
 
 	removed  = "removed" // the state of a machine that is not in the list any more
 	nameless = "a removed machine"
@@ -74,6 +82,8 @@ type Machine struct {
 	Has []string
 	// Starts: it has the capability job_start.
 	Starts bool
+	// Yes is where a server is added that waits for the owner's yes to the whole folder (whole-folder.md §2); nil: it has that yes.
+	Yes *contract.WaitsForYes
 	// Rented: somebody is paid for it while it is on.
 	Rented bool
 
@@ -231,6 +241,8 @@ type view struct {
 	heads     string // what the target put in front of the command's output
 	heard     bool   // the target has had it, by its own word
 	named     bool   // the terminal has the id already
+	ours      bool   // this process sent it, so live is known
+	live      bool   // it sees each change while it runs (jobs.md §13.11)
 }
 
 // clock is a moment, with the day when it is not today.
@@ -521,9 +533,51 @@ func (v view) noteWords(manager string) string {
 			out = append(out, "Lunafold did not install the packages of "+v.project+" on "+T+manager+".")
 		case n == "env":
 			out = append(out, T+" does not have the .env values of "+v.project+".")
+		case n == "changes" && v.phase == ended:
+			out = append(out, ranWithout)
+		case n == "changes" && v.phase == runs:
+			out = append(out, changesWait(T))
 		}
 	}
 	return strings.Join(out, " ") // what is left behind is said with the results
+}
+
+// ranWithout stands in front of the output of a job that began while changes waited for another command (jobs.md §13.11).
+const ranWithout = "It ran without your newest edits: they waited there for another command."
+
+// changesWait is the note of a job that keeps its files, while something waits for its end.
+func changesWait(T string) string { return "Changes made elsewhere wait on " + T + " while it runs." }
+
+// Standstill is the line of `lunafold status` for a command that runs while changes wait for its end, with the command that lets them
+// in. one: no other command that runs has its name. A name that is more than plain words is not typed: it comes from outside.
+func Standstill(j contract.JobView, m Machine, one bool) string {
+	where, stop := "on "+nameOf(m.Name), j.JobID
+	if m.This {
+		where = "here"
+	}
+	if one && j.Name != "" && shortName(j.Name) == j.Name {
+		stop = strconv.Quote(j.Name)
+	}
+	return "Changes made elsewhere wait " + where + " while " + NameOfCommand(j.Name) + " runs. To let them in: lunafold jobs stop " + stop
+}
+
+// edits says what becomes of an edit that is made while the command runs, "" for one of which this process does not know it.
+func (v view) edits() string {
+	switch {
+	case !v.ours || v.live && strings.Contains(v.heads, "changes that wait here"): // another command keeps the files, and that is said
+		return ""
+	case v.live:
+		return "Edits that you make now go there too; the running program keeps what it has loaded."
+	}
+	return "It keeps the files that it started with: edits that you make now wait there while it runs. With " + v.machine.flag("live") + " they go in at once."
+}
+
+// flag is how whoever reads the answer writes an option of run.
+func (m Machine) flag(name string) string {
+	if m.typed {
+		return "--" + strings.ReplaceAll(name, "_", "-")
+	}
+	return name
 }
 
 // notThere is why a machine takes no start now, "" for one that can be asked.
@@ -532,6 +586,12 @@ func (m Machine) notThere() string {
 	switch {
 	case m.This:
 		return "This is the computer you work on. Run it in your own terminal."
+	case m.Yes != nil:
+		text := statustext.WaitsForYes(m.Name, m.Yes.Address)
+		if !m.typed {
+			text = strings.Replace(strings.Replace(text, "your yes", "the owner's yes", 1), "To give it:", "Ask the owner to type:", 1)
+		}
+		return text
 	case m.State == "off" && !computer:
 		text := fmt.Sprintf("%s is off. %q turns it on.", m.Name, "lunafold start "+strings.Trim(m.Name, `"`))
 		switch {
@@ -563,8 +623,8 @@ func (m Machine) notThere() string {
 	return ""
 }
 
-// refusal is why the target refused.
-func (m Machine) refusal(r contract.JobStartResult) string {
+// refusal is why the target refused. live: the start asked to see each edit.
+func (m Machine) refusal(r contract.JobStartResult, live bool) string {
 	switch r.Why {
 	case contract.JobStartOffHere:
 		return m.Name + " takes no commands from other computers. To change it, type on " + m.Name + ": lunafold jobs on"
@@ -573,15 +633,17 @@ func (m Machine) refusal(r contract.JobStartResult) string {
 		if contract.IsJobID(r.JobID) {
 			id = r.JobID
 		}
-		switch r.Waits {
-		case "":
-			return "It runs already (" + id + ")."
-		case "env":
-			flag := "without_env"
-			if m.typed {
-				flag = "--without-env"
-			}
-			return "It waits already (" + id + "). To start it without the .env values, stop it and run it again with " + flag + "."
+		again := " For edits that it does not see, stop it and run it again"
+		if live {
+			again += " with " + m.flag("live")
+		}
+		switch {
+		case r.Waits == "":
+			return "It runs already (" + id + ")." + again + "."
+		case r.Waits == "env":
+			return "It waits already (" + id + "). To start it without the .env values, stop it and run it again with " + m.flag("without_env") + "."
+		case live:
+			return "It waits already (" + id + ")." + again + "."
 		}
 		return "It waits already (" + id + ")."
 	case contract.JobStartFull:
@@ -638,6 +700,10 @@ func trouble(err error, m Machine) string {
 		if at, ok := e.Details["since"].(float64); ok {
 			m.Since = int64(at)
 		}
+		if reason == "waits_for_yes" {
+			address, _ := e.Details["address"].(string)
+			m.Yes = &contract.WaitsForYes{Address: address}
+		}
 		return cmp.Or(m.notThere(), m.Name+" is not there.")
 	case contract.CodeNotSupported:
 		m.State, m.Starts, m.OS = "online", false, ""
@@ -659,7 +725,7 @@ func trouble(err error, m Machine) string {
 		}
 	case contract.CodeInvalidState:
 		if state, _ := e.Details["state"].(string); state == "no_space" {
-			return Machine{Name: m.Name}.refusal(contract.JobStartResult{Why: contract.JobStartSpace})
+			return Machine{Name: m.Name}.refusal(contract.JobStartResult{Why: contract.JobStartSpace}, false)
 		}
 		if paused, _ := e.Details["pausedReason"].(string); paused == "user" {
 			return "syncing is paused on this computer. To go on: lunafold sync resume"
@@ -870,6 +936,8 @@ func machineLine(m Machine, working []contract.JobView) string {
 	}
 	parts = append(append(parts, state), m.Has...)
 	switch {
+	case m.Yes != nil:
+		parts = append(parts, "takes no commands: "+m.notThere())
 	case !m.Starts && m.OS == contract.OSWindows:
 		parts = append(parts, "takes no commands now")
 	case !m.Starts && m.State == "online":
@@ -909,6 +977,7 @@ type arrived struct {
 	missing *contract.DataMissing // with the job's machine, nil when nobody knows
 	renamed bool                  // the hub knows of no start there in a folder with this name
 	plain   bool                  // it has no big files
+	ignored bool                  // what git ignores stays where it is, on every machine: the way for big files is asleep
 }
 
 // results says where the results of a job are (jobs.md §14.5), and whether all of them are proved to be here.
@@ -932,6 +1001,8 @@ func results(j contract.JobView, m Machine, project Folder, a arrived) (text str
 		// Mostly the person's own one keeps its name then, but not each time (state.md §8.3): so this says only that both stay.
 		left = T + " has a newer " + nameOf(strings.TrimPrefix(r.Path, project.Project+"/")) + ". It comes when the program that has yours open here " +
 			"closes it. If yours changed too, both stay, and one of them gets another name."
+	} else if r != nil && r.Rule == "newer_elsewhere" {
+		older = "Another machine has a newer " + nameOf(r.Path) + ". It comes when Lunafold is updated there."
 	} else if r != nil {
 		older = "The new " + nameOf(r.Path) + " cannot be written here, so you have the older one."
 	}
@@ -940,6 +1011,9 @@ func results(j contract.JobView, m Machine, project Folder, a arrived) (text str
 	}
 	if slices.Contains(j.Notes, "left") && (j.Databases == nil || j.Databases.Others) {
 		left = line(left, "Some files that it wrote cannot be read there, or have a name that does not sync: they stay on "+T+".")
+	}
+	if a.ignored && a.applied {
+		return line(cmp.Or(older, "The results that git does not ignore are in your folder."), "What git ignores stays on "+T+".", left), older == ""
 	}
 	if a.plain && a.applied {
 		if older != "" {

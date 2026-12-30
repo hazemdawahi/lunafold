@@ -66,7 +66,7 @@ func newEnv(t *testing.T) *env {
 }
 
 func testOptions(paths config.Paths, home string, secrets contract.SecretStore, syncer contract.Syncer, adapter contract.AgentAdapter) Options {
-	return Options{Paths: paths, Home: home, UID: os.Getuid(), Version: "0.1.0", Secrets: secrets, TestHooks: true, rights: func() (bool, error) { return false, nil },
+	return Options{BigFiles: true, Paths: paths, Home: home, UID: os.Getuid(), Version: "0.1.0", Secrets: secrets, TestHooks: true, rights: func() (bool, error) { return false, nil },
 		Logger: slog.New(slog.DiscardHandler), Env: []string{"TEMP=" + home}, // every PC has it
 		Components: node.Components{
 			Storage: func(node.StorageOptions) (contract.Storage, error) {

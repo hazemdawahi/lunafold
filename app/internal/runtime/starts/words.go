@@ -109,6 +109,9 @@ func (s *Starts) notWritten(st Start, p, rule string) string {
 	if rule == "kept_local" {
 		return fmt.Sprintf("%s keeps its own %s, which git ignores there. Rename that one, then run it again.", T, name)
 	}
+	if rule == "newer_elsewhere" { // the hub has no newer one than this
+		return fmt.Sprintf("%s has an older %s, since the newer one is only on another machine. Update Lunafold there, then run it again.", T, name)
+	}
 	may, repair := "could not write", "Repair that there"
 	if rule == "no_permission" {
 		may, repair = "may not write", "Repair its rights there"

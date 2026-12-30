@@ -340,7 +340,7 @@ func (s *Syncer) AppliedIn(ns, folder string) (seq int64, holds string) {
 // staleRules are the unsafe_path rules of a version that this disk could have and does not. Not among them: a name or a link that
 // this system cannot hold at all, which would be there for good (disk_refused, name_collision, symlink_unsupported, windows_*),
 // and what the system keeps somewhere else (not_syncable).
-var staleRules = []string{"no_permission", "blob_missing", "write_failed", "in_use", "git_locked", "kept_local"}
+var staleRules = []string{ruleNewerElsewhere, "no_permission", "blob_missing", "write_failed", "in_use", "git_locked", "kept_local"}
 
 // RefusedIn is contract.SyncerRefused. An agent's settings that hold a secret stay as they are here by a rule of their own
 // (state.md §10.3), and no command needs them.

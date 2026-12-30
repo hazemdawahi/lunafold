@@ -169,7 +169,7 @@ func (e *engine) noteOwed(out *scanOut, changes []change) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	for p, o := range e.owed {
-		if _, still := found[p]; !still && !o.held && !e.urgent[p] && !e.urgentLater[p] && out.covers(p) {
+		if _, still := found[p]; !still && !o.held && !e.urgent[p] && !e.urgentLater[p] && !e.stand.later[p] && out.covers(p) {
 			e.pay(p)
 		}
 	}
@@ -214,7 +214,8 @@ func (e *engine) settled(batch, next []change) {
 		again[c.path] = true
 	}
 	for _, c := range batch {
-		if !again[c.path] && !e.urgent[c.path] && !e.urgentLater[c.path] && !e.left[c.path] {
+		_, waits := e.firsts[waitKey{c.path, c.op == contract.OpDelete}]
+		if !again[c.path] && !waits && !e.urgent[c.path] && !e.urgentLater[c.path] && !e.stand.later[c.path] && !e.left[c.path] {
 			e.paid(c.path)
 		}
 	}
@@ -368,7 +369,7 @@ func (e *engine) problems() []contract.SyncProblem {
 // level reports whether everything is looked at and in its place, as far as the engine goroutine knows, which says so only
 // between two rounds; the counts of the status say the rest. A folder that a lost lease keeps as it is may hold anything.
 func (e *engine) level() bool {
-	return !e.inRound && !e.fullDue && !e.welcomeScan && !e.pullForced && len(e.urgent) == 0 && len(e.urgentLater) == 0 && len(e.meta.Losses) == 0
+	return !e.inRound && !e.fullDue && !e.welcomeScan && !e.pullForced && len(e.urgent) == 0 && len(e.urgentLater) == 0 && len(e.stand.later) == 0 && len(e.meta.Losses) == 0
 }
 
 // stateNow is the one place that works out the state of the folder (config.md §3); e.mu is held. level: see there. moving: a

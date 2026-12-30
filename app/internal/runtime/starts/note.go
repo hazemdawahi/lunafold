@@ -45,10 +45,13 @@ type note struct {
 	Cwd     string `json:"cwd"`
 	Dir     string `json:"dir"`
 	// Command and Git go with the start of the command, and with an end without it. Name is what is left.
-	Command    string               `json:"command,omitempty"`
-	Git        *contract.GitAuthor  `json:"git,omitempty"`
-	Name       string               `json:"name,omitempty"`
-	Seq        int64                `json:"seq"`
+	Command string              `json:"command,omitempty"`
+	Git     *contract.GitAuthor `json:"git,omitempty"`
+	Name    string              `json:"name,omitempty"`
+	Seq     int64               `json:"seq"`
+	// Keeps: the command keeps the files that it started with (jobs.md §13.11). A note of an older release has no such field, and its
+	// command was told that it sees each edit.
+	Keeps      bool                 `json:"keeps,omitempty"`
 	WithoutEnv bool                 `json:"withoutEnv,omitempty"`
 	From       contract.JobFrom     `json:"from"`
 	Trust      *contract.TrustGrant `json:"trust,omitempty"`

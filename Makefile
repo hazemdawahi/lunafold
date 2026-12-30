@@ -208,16 +208,18 @@ e2e: e2e/node_modules/.package-lock.json router/node_modules/.package-lock.json 
 # A part of it, and the chaos suite, run in one position: as people get it, or with SESSIONS=on the files about sessions of
 # our own. E2E_TESTS and CHAOS_TESTS are what stands behind `npm test --`: names of files, and options of vitest.
 e2e-part chaos: SESSIONS ?= $(or $(LUNAFOLD_E2E_SESSIONS),off)
+# With BIG_FILES=on the files about the separate way for very large files, which people do not get.
+e2e-part chaos: BIG_FILES ?= $(or $(LUNAFOLD_E2E_BIG_FILES),off)
 e2e-part chaos: e2e/node_modules/.package-lock.json router/node_modules/.package-lock.json setup/node_modules/.package-lock.json web-build
 
 e2e-part:
-	cd e2e && LUNAFOLD_E2E_SESSIONS=$(SESSIONS) $(NPM) test -- $(E2E_TESTS)
+	cd e2e && LUNAFOLD_E2E_BIG_FILES=$(BIG_FILES) LUNAFOLD_E2E_SESSIONS=$(SESSIONS) $(NPM) test -- $(E2E_TESTS)
 
 # Chaos suite (e2e/chaos, e2e/stress, docs/chaos/REPORT.md): faults injected into the same harness's stacks (sleep,
 # network loss, frozen and killed processes, a TCP fault proxy, failed machine starts), and the storm with its fixed
 # seed. Its files run one after another for about 75 minutes, so make test leaves it out. Same ports and variables as e2e.
 chaos:
-	cd e2e && LUNAFOLD_E2E_SESSIONS=$(SESSIONS) $(NPM) run test:chaos -- $(CHAOS_TESTS)
+	cd e2e && LUNAFOLD_E2E_BIG_FILES=$(BIG_FILES) LUNAFOLD_E2E_SESSIONS=$(SESSIONS) $(NPM) run test:chaos -- $(CHAOS_TESTS)
 
 # The lanes of the nightly run beside the chaos suite (e2e/lanes, docs/integration/nightly.md): a device with a wrong
 # clock; a full disk (on Linux it needs sudo without a password) and a full router; the newest release beside this tree

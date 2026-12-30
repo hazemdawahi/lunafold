@@ -140,13 +140,17 @@ func (s *changing) Status() []contract.NamespaceSyncStatus {
 }
 
 // values.md §6.1: a server that has only the projects used on it asks with their lists, and with none before its file sync has
-// begun. One with sessions of its own has everything, and says nothing of them.
+// begun. One with sessions of its own has everything, and says nothing of them, and so does every server while the lists sleep.
 func TestAServerAsksForValuesWithItsProjects(t *testing.T) {
 	for _, c := range []struct {
 		background  bool
+		lists       bool
 		first, then string
-	}{{true, `{}`, `{"spc_1":["shop"],"spc_2":[]}`}, {false, "", ""}} {
-		t.Run(fmt.Sprint(c.background), func(t *testing.T) {
+	}{{true, true, `{}`, `{"spc_1":["shop"],"spc_2":[]}`}, {false, true, "", ""}, {true, false, "", ""}} {
+		t.Run(fmt.Sprint(c.background, c.lists), func(t *testing.T) {
+			if c.lists {
+				withLists(t)
+			}
 			g, h, _, _ := valuesRig(t)
 			s := &changing{Syncer: g.syncer}
 			g.opts.BackgroundOnly = c.background
@@ -451,4 +455,11 @@ func TestTheAgentFindsItsValues(t *testing.T) {
 			t.Errorf("a value left the machine: %.300s", line)
 		}
 	}
+}
+
+// withLists wakes the code of a server that has only the projects used on it, which sleeps (contract.ServerProjectLists).
+func withLists(t *testing.T) {
+	t.Helper()
+	contract.ServerProjectLists = true
+	t.Cleanup(func() { contract.ServerProjectLists = false })
 }

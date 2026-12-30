@@ -73,10 +73,14 @@ type town struct {
 	reads, late, heads bool
 	folderWait         time.Duration // BigFolderWait; 0: short
 	pc                 string        // the computer that goes by the rules of a Windows PC's disks
+	sleeps             bool          // the separate way for big files sleeps, on every device and at the router
 }
 
 // roomBig is what the router has for the contents of big files; the owner made it so by his budget.
 func (w *town) roomBig(free int64) {
+	if w.sleeps {
+		return
+	}
 	w.st.SetRoomBig(&free)
 	w.budget.Add(1)
 }
@@ -113,6 +117,15 @@ func newTown(t testing.TB) *town {
 			t.Log("\n" + strings.Join(w.log, "\n"))
 		}
 	})
+	return w
+}
+
+// newOrdinaryTown is a town in which the separate way for big files sleeps (data-moves.md §2.1): every file goes the ordinary way.
+func newOrdinaryTown(t testing.TB) *town {
+	w := newTown(t)
+	w.st.SetData(nil)
+	w.st.SetRoomBig(nil)
+	w.sleeps = true
 	return w
 }
 
@@ -351,7 +364,7 @@ func (s *cutStorage) sent() []contract.Change {
 	return out
 }
 
-func (w *town) device(id string, kind contract.DeviceKind) *hand { return w.join(id, kind, false) }
+func (w *town) device(id string, kind contract.DeviceKind) *hand { return w.join(id, kind, w.sleeps) }
 
 func (w *town) join(id string, kind contract.DeviceKind, old bool) *hand {
 	w.t.Helper()
@@ -1020,7 +1033,7 @@ func (w *town) same() {
 	w.t.Helper()
 	var first *hand
 	for _, d := range w.devs {
-		if d.s == nil || d.old {
+		if d.s == nil || d.old && !w.sleeps {
 			continue
 		}
 		if first == nil {

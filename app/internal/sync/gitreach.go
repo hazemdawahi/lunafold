@@ -54,7 +54,7 @@ func (l ledTo) sameAs(was ledTo) bool {
 	return l.mark != "" && l.mark == was.mark && l.waits == was.waits
 }
 
-// objectFile says which repository has p among its objects, a .git or that of a submodule inside one (modules/<name>), and in which file:
+// objectFile says which repository has p among its objects, a .git or that of a submodule inside one (inSubmodule), and in which file:
 // a loose object is one of its own, and all files of a pack share a name without the ending. Both are "" for any other path.
 func objectFile(p string) (repo, file string) {
 	repo, name := objectsOf(p)
@@ -79,7 +79,7 @@ func objectsOf(p string) (repo, name string) {
 		return "", ""
 	}
 	repo = p[:i]
-	if _, inner, ok := gitDirOf(repo); !ok || inner != "" && !strings.HasPrefix(inner, "modules/") {
+	if _, inner, ok := gitDirOf(repo); !ok || inner != "" && !inSubmodule(inner) {
 		return "", ""
 	}
 	return repo, strings.TrimSuffix((p + "/")[i+len(objects):], "/")
@@ -271,7 +271,7 @@ func (e *engine) goneHere(repo string) (files []string) {
 func (e *engine) soonBack() (n int) {
 	for _, m := range e.gitMissing {
 		for p, goes := range m.files {
-			if !goes && e.urgentLater[p] {
+			if !goes && (e.urgentLater[p] || e.stand.later[p]) {
 				n++
 			}
 		}
@@ -368,7 +368,7 @@ func (e *engine) objectFate(ctx context.Context, repo string) (fate, error) {
 	if !e.isRepo(repo) {
 		return fateSend, nil // the repository went too
 	}
-	if e.indexLocked(repo) || e.refsWait(repo) || e.unsettled(repo) {
+	if e.indexLocked(repo) || e.refsWait(repo) || e.unsettled(repo) || e.pathWaits(repo, false) {
 		return fateWait, nil
 	}
 	if p := e.gitAwaits[repo]; p != "" {

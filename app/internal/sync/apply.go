@@ -174,6 +174,9 @@ func (e *engine) advanceApplied() {
 	for p := range e.refetch {
 		held[p] = 0 // the index says which version it is
 	}
+	for p := range e.stand.still {
+		held[p] = 0
+	}
 	for p, it := range e.deferred {
 		if held[p] = it.seq; it.block {
 			target = min(target, it.seq-1)
@@ -184,6 +187,7 @@ func (e *engine) advanceApplied() {
 	}
 	e.mu.Lock()
 	e.feedSaid, e.heldAt = e.feedPos, held
+	e.shareStill()
 	e.mu.Unlock()
 	e.setApplied(target)
 }
@@ -275,7 +279,7 @@ func (e *engine) relist(ctx context.Context, initial bool) error {
 	e.meta.Twins, e.metaDirty = nil, true // the index tells it anew
 	e.noteTwins(items)
 	items = slices.DeleteFunc(slices.Clone(items), e.skip)
-	items = e.takeMarked(items)
+	items = e.takeMarked(e.leaveStill(items))
 	if initial {
 		e.setLastError(nil) // the router just answered, so an error from before is over
 		e.coming = comingOf(items)
@@ -388,6 +392,11 @@ func (e *engine) entriesOf(ctx context.Context, paths []string) (map[string]*con
 // made, deletes the router did not take, rejected guards, lease-lost edits).
 func (e *engine) fetchPaths(ctx context.Context) error {
 	maps.DeleteFunc(e.refetch, func(p string, _ bool) bool { return e.private(p) })
+	for p, force := range e.refetch {
+		if e.isStill(p) { // the router is asked once the command ended
+			e.waitStill(p, stillName{force: force})
+		}
+	}
 	paths := slices.Sorted(maps.Keys(e.refetch))
 	entries, err := e.entriesOf(ctx, paths)
 	if err != nil {
@@ -395,15 +404,15 @@ func (e *engine) fetchPaths(ctx context.Context) error {
 	}
 	var items []applyItem
 	for _, p := range paths {
-		en := entries[p]
-		if en == nil {
+		en, writer := entries[p], e.stand.wrote[p]
+		if delete(e.stand.wrote, p); en == nil {
 			r := e.recs[p]
 			if end, owed := e.frees[p]; owed && r == nil { // the records of the big files were closed
 				items = append(items, applyItem{path: p, op: contract.OpDelete, refetch: true, end: end})
 				continue
 			}
 			if r.observed() { // git's lock was in the way of the delete
-				items = append(items, applyItem{seq: r.Version, path: p, op: contract.OpDelete, refetch: true, end: e.frees[p]})
+				items = append(items, applyItem{seq: r.Version, path: p, op: contract.OpDelete, writer: writer, refetch: true, end: e.frees[p]})
 				continue
 			}
 			if r != nil {
@@ -499,6 +508,9 @@ func (e *engine) deferItem(it applyItem) {
 func (e *engine) keepWaiting(items []applyItem) {
 	for _, it := range items {
 		if _, waiting := e.deferred[it.path]; waiting || it.path == "" || e.got[it.path] {
+			continue
+		}
+		if _, still := e.stand.still[it.path]; still {
 			continue
 		}
 		if r := e.recs[it.path]; it.op != contract.OpDelete && !it.refetch && r != nil && r.Version >= it.seq {
@@ -597,9 +609,10 @@ func (e *engine) comes(it applyItem) bool {
 // applyItems applies remote changes: the last change per path, in .git phase order.
 func (e *engine) applyItems(ctx context.Context, items []applyItem) error {
 	e.got = map[string]bool{}
+	defer e.nameAllNewer(items)
 	e.noteTwins(items)
 	items = slices.DeleteFunc(slices.Clone(items), e.skip)
-	items, err := e.dropStopping(ctx, e.takeMarked(items))
+	items, err := e.dropStopping(ctx, e.takeMarked(e.leaveStill(items)))
 	if err != nil || len(items) == 0 {
 		return err
 	}
@@ -663,6 +676,7 @@ func (e *engine) applyItems(ctx context.Context, items []applyItem) error {
 			}
 			delete(e.deferred, it.path)
 			it.since, it.stood = old.since, old.stood
+			it.refetch = it.refetch || old.refetch // the record can have this version, and no file (D-1362)
 			if old.seq == it.seq {
 				it.tries, it.next, it.need = old.tries, old.next, old.need
 				it.block = it.block || old.block // the feed's copy of this version still holds the position
@@ -1141,7 +1155,7 @@ func (e *engine) retryUnsafe() { e.retryUnsafeIn(nil) }
 // retryUnsafeIn is retryUnsafe for the paths of a list, nil for all.
 func (e *engine) retryUnsafeIn(in *useSet) {
 	for _, p := range e.warnedKeys(contract.WarnUnsafePath) {
-		if _, queued := e.refetch[p]; queued || pathRule(p) != "" || in != nil && !in.has(p, true) {
+		if _, queued := e.refetch[p]; queued || pathRule(p) != "" || in != nil && !in.has(p, true) || e.isStill(p) {
 			continue
 		}
 		if _, waits := e.dbs.waits[p]; waits {
@@ -1720,10 +1734,11 @@ func (e *engine) preload(ctx context.Context, phase int, jobs []*dlJob) (out, un
 	incomplete := e.incomplete(jobs)
 	out = jobs[:0]
 	for _, j := range jobs {
-		g, inner, inside := gitDirOf(j.it.path)
+		g, inner := e.repoPath(j.it.path)
+		inside := inGit(j.it.path)
 		gitFile := baseOf(j.it.path) == ".git" && j.it.entry.Kind == contract.EntryFile
-		lacks := inside && incomplete[e.repoIn(j.it.path)]
-		needObjects := inside && (phase == applyRefs || phase == applyIndex || isHead(inner) || lacks && namesCommit(inner)) &&
+		lacks := inside && incomplete[g]
+		needObjects := inside && (phase == applyRefs || phase == applyIndex || gitLocked(j.it.path) || lacks && namesCommit(inner)) &&
 			j.it.entry.Kind == contract.EntryFile
 		if !gitFile && !needObjects {
 			out = append(out, j)
@@ -1990,9 +2005,13 @@ func (e *engine) download(ctx context.Context, j *dlJob) (localStat, error) {
 
 // writeChunks streams a file's chunks; GetBlob verifies each whole-blob read.
 func (e *engine) writeChunks(ctx context.Context, w io.Writer, chunks []contract.Chunk) error {
+	return copyChunks(ctx, e.s.deps.Storage, w, chunks, func(n int64) { e.downloaded.Add(n) })
+}
+
+func copyChunks(ctx context.Context, st contract.Storage, w io.Writer, chunks []contract.Chunk, got func(int64)) error {
 	for _, c := range chunks {
 		cctx, cancel := context.WithTimeout(ctx, opTimeout)
-		rc, err := e.s.deps.Storage.GetBlob(cctx, c.SHA256, nil)
+		rc, err := st.GetBlob(cctx, c.SHA256, nil)
 		if err != nil {
 			cancel()
 			return err
@@ -2000,7 +2019,7 @@ func (e *engine) writeChunks(ctx context.Context, w io.Writer, chunks []contract
 		n, err := io.Copy(w, rc)
 		cerr := rc.Close()
 		cancel()
-		e.downloaded.Add(n)
+		got(n)
 		switch {
 		case err != nil:
 			return err
@@ -2211,19 +2230,21 @@ func (e *engine) finishJobs(ctx context.Context, jobs []*dlJob) error {
 
 // fetchMissing fetches the files that this device recorded as written while nothing was at their place: a build before
 // D-608 did when their folder went away in the middle. A record without a local file is right only for what does not
-// belong on this disk, and git says itself which of its refs is a file (packedAway). It also fetches what a rule kept out until
-// now (record.Behind), and on a server with a list what came while a drive was away.
+// belong on this disk, and git says itself which of its refs is a file (packedAway). So whatever the router has is here, or waits by its
+// name, a folder and a file of a .git too (wantingToo, D-1360). It also fetches what a rule kept out until now (record.Behind), and on a
+// server with a list what came while a drive was away.
 func (e *engine) fetchMissing(out *scanOut) {
 	came := e.cameMeanwhile()
 	var missing []string
 	for p, r := range e.recs {
-		if out.big[p] != nil || !out.covers(p) || !r.Behind && out.items[p] != nil || !e.wanting(p, r) && !came(p) {
+		if out.big[p] != nil || !out.covers(p) || !r.Behind && out.items[p] != nil || !e.wanting(p, r) && !e.wantingToo(out, p, r) && !came(p) {
 			continue
 		}
 		// A laptop's own copy of a rule file holds for what it sends. What the new rules let in comes at once (state.md §10.1), also
 		// when it came together with them.
+		// And git's notes of a worktree count as left out while their file gitdir is not here (staysHere).
 		if out.excludedAt(p) && !r.Behind {
-			if len(e.meta.OwnRules) == 0 || r.Was != nil {
+			if len(e.meta.OwnRules) == 0 && p != joinPath(treeEntry(p), "gitdir") || r.Was != nil {
 				continue
 			}
 			if st, err := e.lstatPath(p); err != nil || st.Kind != kindNone {
@@ -2246,11 +2267,18 @@ func (e *engine) fetchMissing(out *scanOut) {
 // wanting reports that file p, which this disk does not have, or has in an older version (record.Behind), belongs there and does not
 // wait: nobody saw it here.
 func (e *engine) wanting(p string, r *record) bool {
-	if r.observed() && !r.Behind || !r.remote() || r.Kind == contract.EntryDir || r.Data && e.handing || e.reviewHeld(p) ||
-		gitMeta(p) || baseOf(p) == ".git" || e.warned(contract.WarnUnsafePath, p) {
+	return r.Kind != contract.EntryDir && !gitMeta(p) && baseOf(p) != ".git" && e.missingHere(p, r)
+}
+
+// missingHere is wanting for any path, but for what git says of its own.
+func (e *engine) missingHere(p string, r *record) bool {
+	if r.observed() && !r.Behind || !r.remote() || r.Data && e.handing || e.reviewHeld(p) || e.warned(contract.WarnUnsafePath, p) {
 		return false
 	}
 	if _, waits := e.deferred[p]; waits {
+		return false
+	}
+	if _, waits := e.stand.still[p]; waits {
 		return false
 	}
 	if d := e.downRules.decide(p, false); d.excluded && !e.rules.overrideEntry(d, r.NSO) {
@@ -2258,6 +2286,41 @@ func (e *engine) wanting(p string, r *record) bool {
 	}
 	_, rule := e.fs.refuses(p)
 	return rule == "" // a Windows PC never writes that name, and warned of the folder perhaps (refuseName)
+}
+
+// wantingToo is wanting for a folder and for what git keeps in a .git beside its objects. It can be missing for a reason: the folder
+// around it was deleted here, and that goes up first; git has the ref in its packed-refs; or a worktree is on another device only.
+func (e *engine) wantingToo(out *scanOut, p string, r *record) bool {
+	isDir := r.Kind == contract.EntryDir
+	if !isDir && !gitMeta(p) && baseOf(p) != ".git" || isDir && e.handing || e.meta.Shut[p] || !e.missingHere(p, r) || e.neverLands(p) {
+		return false
+	}
+	for a := parentOf(p); a != ""; a = parentOf(a) {
+		if e.recs[a].observed() && out.items[a] == nil {
+			if st, err := e.lstatPath(a); err != nil || st.Kind == kindNone {
+				return false
+			}
+		}
+	}
+	if !gitMeta(p) {
+		_, inner, in := gitDirOf(p)
+		return !(in && inner != "") && !e.warned(contract.WarnGitdirOutsideSpace, p) // git makes the folders of its objects itself
+	}
+	if entry := treeEntry(p); entry != "" && !e.reftable(parentOf(parentOf(entry))) {
+		where := joinPath(entry, "gitdir")
+		if p != where {
+			return e.recs[where].observed() // else it comes with that file (leadsAway)
+		}
+		t := e.trees.texts[entry]
+		return t.data == nil || digestBytes(t.data).ContentID != r.ContentID || e.syncs(entry, t.data, false, e.downRules)
+	}
+	parts := e.gitParts(p)
+	part := parts[len(parts)-1]
+	if len(parts) == 1 {
+		return !e.packedAway(p)
+	}
+	f, err := e.packedRefs(part) // of a submodule
+	return err == nil && !slices.ContainsFunc(slices.Collect(maps.Keys(f.refs)), func(ref string) bool { return isUnder(joinPath(part, ref), p) })
 }
 
 // tryAgain has a change whose write failed with err wait for its next try, or after applyTriesMax of

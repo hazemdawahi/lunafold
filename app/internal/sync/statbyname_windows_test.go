@@ -12,14 +12,22 @@ import (
 )
 
 // A program saves by putting a new file in the place of the last one while somebody looks at that one without a pause. Windows
-// refuses no save beside a look by the name, and many beside one that opens the file.
+// refuses no save beside a look by the name, and many beside one that opens the file. A name can also have no file for a moment (goes):
+// a look that opens what it does not see meets the new file.
 func TestWindowsALookRefusesNoSave(t *testing.T) {
 	const saves = 3000
+	opensWhatItMisses := func(d dirHandle, name string) (localStat, error) {
+		if st, ok := statByName(d, name); ok && st.Kind != kindNone {
+			return st, nil
+		}
+		return statOpened(d, name)
+	}
 	for _, way := range []struct {
-		name    string
-		look    func(d dirHandle, name string) (localStat, error)
-		refuses bool
-	}{{"by its name", statAt, false}, {"opened", statOpened, true}} {
+		name          string
+		look          func(d dirHandle, name string) (localStat, error)
+		goes, refuses bool
+	}{{"by its name", statAt, false, false}, {"opened", statOpened, false, true},
+		{"by its name, which goes and comes", statAt, true, false}, {"opened when it is not there", opensWhatItMisses, true, true}} {
 		t.Run(way.name, func(t *testing.T) {
 			dir := t.TempDir()
 			file := filepath.Join(dir, "best.bin")
@@ -55,6 +63,17 @@ func TestWindowsALookRefusesNoSave(t *testing.T) {
 			for i := range saves {
 				if err := os.WriteFile(file+".tmp", []byte(strings.Repeat("x", i)), 0o644); err != nil {
 					t.Fatal(err)
+				}
+				if way.goes {
+					if err := os.WriteFile(file+".first", nil, 0o644); err != nil {
+						t.Fatal(err)
+					}
+					if err := os.Remove(file); err != nil {
+						t.Fatal(err)
+					}
+					if err := os.Rename(file+".first", file); err != nil {
+						t.Fatal(err)
+					}
 				}
 				if err := os.Rename(file+".tmp", file); err != nil {
 					refused, last = refused+1, err

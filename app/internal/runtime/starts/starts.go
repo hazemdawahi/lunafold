@@ -49,7 +49,7 @@ type Syncer interface {
 	Unsent(ns string) (files []contract.UnsentFile, whole bool)
 }
 
-// Options are what New needs. Everything but Use, Moved, At, Clock and Logger is there.
+// Options are what New needs. Everything but Use, Said, Moved, At, Clock and Logger is there.
 type Options struct {
 	Host
 	Notes    string // the folder of the notes (jobs.md §13.3)
@@ -118,7 +118,8 @@ type Step func(ctx context.Context, s Start, say func(State)) (notes []string, e
 
 // Place is what differs between a server and a computer.
 type Place struct {
-	// Allowed reports whether this device takes commands now. A server always does; a computer reads runJobs each time.
+	// Allowed reports whether this device takes commands now. A server does with the owner's yes to the whole
+	// folder (whole-folder.md §2); a computer reads runJobs each time.
 	Allowed func(ctx context.Context) bool
 	// Use brings the project here before anything else; nil: what this device has of the space is all here.
 	Use Step
@@ -134,7 +135,8 @@ type Place struct {
 	Look func(ctx context.Context, spaceID, folder string) error
 	// Unseen reports whether something changed in a project since that look. nil: nobody looks.
 	Unseen func(spaceID, folder string) bool
-	// Said is contract.FreshData.Said for this device.
+	// Said is contract.FreshData.Said for this device. nil: it has no big files of its own, so every file is an ordinary one and the
+	// file sync alone knows what is here and what waits. Then nobody asks the router for big files either (jobs.md §13.4).
 	Said func(ctx context.Context, spaceID, folder string) ([]contract.FreshFile, error)
 	// Notes are those that do not come from a step, such as sleeps; nil: none.
 	Notes func() []string
@@ -169,6 +171,10 @@ type one struct {
 	disk    string                // the state that the note has on the disk, "" without a note there
 	triedAt time.Time             // when the router was there and its results were not all sent yet
 	looked  bool                  // Place.Look was here
+	// Of the files that the command keeps (keeps.go): holds, the file sync put it on the list and its command did not begin yet;
+	// asks, what it says while it waits for that; whole, the file sync said no once; waiting, something waits for the command that runs.
+	holds, whole, waiting bool
+	asks                  string
 	// project is the one of its folder: for good, or looked up at projectAt and kept for lookEvery.
 	project   *string
 	projectAt time.Time
@@ -330,7 +336,7 @@ func (s *Starts) Handle(ctx context.Context, m *contract.JobStartMsg) (contract.
 	}
 
 	now := s.now().UnixMilli()
-	n := note{V: 1, JobID: m.JobID, SpaceID: m.SpaceID, Cwd: m.Cwd, Dir: dir, Command: m.Command, Seq: m.Seq, WithoutEnv: m.WithoutEnv,
+	n := note{V: 1, JobID: m.JobID, SpaceID: m.SpaceID, Cwd: m.Cwd, Dir: dir, Command: m.Command, Seq: m.Seq, Keeps: !m.Live, WithoutEnv: m.WithoutEnv,
 		From: m.From, AskedAt: now, MovedAt: now, BootID: s.o.BootID, State: waits}
 	n.Name = nameOf(s.masked(dir, m.Command))
 	if s.o.Server {
@@ -582,6 +588,9 @@ func (s *Starts) notes(j *one) []string {
 	}
 	for _, of := range j.Notes {
 		all = append(all, of...)
+	}
+	if j.waiting && j.keepsNow() {
+		all = append(all, noteChanges)
 	}
 	for _, n := range contract.JobNotes {
 		if slices.Contains(all, n) {

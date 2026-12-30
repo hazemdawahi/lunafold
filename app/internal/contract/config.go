@@ -356,13 +356,28 @@ const EnvSessions = "LUNAFOLD_SESSIONS"
 
 // SessionsOn reads EnvSessions from a process's environment; the first entry of that name counts. Only the command line
 // (runtime/cli) and its wiring (cmd/lunafold) ask it.
-func SessionsOn(environ []string) bool {
+func SessionsOn(environ []string) bool { return firstOf(environ, EnvSessions) == "on" }
+
+// EnvBigFiles wakes the separate way for very large files (config.md §3): exactly "on", and only beside EnvTestHooks. Without it
+// that way is asleep, whatever a router says: a device has no data layer, and every file is an ordinary one.
+const EnvBigFiles = "LUNAFOLD_BIG_FILES"
+
+// EnvTestHooks is "1" in the end to end tests alone (config.md §3).
+const EnvTestHooks = "LUNAFOLD_TEST_HOOKS"
+
+// BigFilesOn reads EnvBigFiles as SessionsOn reads its name. Only the command line asks it.
+func BigFilesOn(environ []string) bool {
+	return firstOf(environ, EnvTestHooks) == "1" && firstOf(environ, EnvBigFiles) == "on"
+}
+
+// firstOf is the first entry of a name in a process's environment.
+func firstOf(environ []string, name string) string {
 	for _, kv := range environ {
-		if v, ok := strings.CutPrefix(kv, EnvSessions+"="); ok {
-			return v == "on"
+		if v, ok := strings.CutPrefix(kv, name+"="); ok {
+			return v
 		}
 	}
-	return false
+	return ""
 }
 
 // WrapperHello is POST /v1/wrapper (config.md §3).

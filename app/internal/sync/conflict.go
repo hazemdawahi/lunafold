@@ -74,6 +74,9 @@ func (e *engine) conflictCopyLocal(p string) (string, error) {
 
 // setAside is conflictCopyLocal. leaves, if any, runs right before the rename of p to its copy, which an error of it prevents.
 func (e *engine) setAside(p string, leaves func(p, cp string) error) (string, error) {
+	if e.isStill(p) {
+		return "", errInUse // the command may have it open (state.md §8.4)
+	}
 	if cp, done, err := e.copySet(p); done {
 		return cp, err
 	}

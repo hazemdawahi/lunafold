@@ -90,9 +90,9 @@ func (d *Daemon) newCommands(h starts.Host, o startOptions, clock contract.Clock
 		shell: newShellEnv(cmp.Or(d.opts.Executable, program), d.opts.Home, d.env, clock, log)}
 }
 
-// caps adds the capability for starts to those that hello has: only beside big files, else nobody could tell what is missing here.
+// caps adds the capability for starts to those that hello has.
 func (c *commands) caps(said []contract.Capability) []contract.Capability {
-	if c == nil || !slices.Contains(said, contract.CapabilityData) {
+	if c == nil {
 		return said
 	}
 	return append(said, contract.CapabilityJobStart)
@@ -119,6 +119,9 @@ func (c *commands) join() contract.JobStarts {
 	c.awake = &awake{store: h.Store, running: h.Running, spaces: c.d.spaces, clock: c.clock, log: c.log, hold: stayAwake,
 		every: contract.RunDataAskMs * time.Millisecond, woken: make(chan struct{}, 1),
 		lack: func(ctx context.Context, spaceID, cwd string) (int64, error) {
+			if c.d.data == nil {
+				return 0, nil // with its endSeq the router has all of it, and nobody needs this computer for the rest
+			}
 			m, err := n.API.DataMissing(ctx, spaceID, cwd, n.DeviceID())
 			return m.Files, err
 		}}
@@ -180,6 +183,14 @@ func (c *commands) take(ctx context.Context, msg contract.Message) (any, error) 
 	return c.starts.Take(ctx, msg)
 }
 
+// held is node.Config.Held.
+func (c *commands) held(ns string) []string {
+	if c == nil || c.starts == nil {
+		return nil
+	}
+	return c.starts.Held(ns)
+}
+
 // jobFolders are the folders in which commands of the owner's other computers wait or run here: a program works there, for the
 // big files.
 func (d *Daemon) jobFolders() []contract.DataProject {
@@ -201,8 +212,11 @@ func (d *Daemon) jobSpans() []datasync.JobSpan {
 const onPC = runtime.GOOS == "windows"
 
 func (c *commands) place() starts.Place {
-	p := starts.Place{Allowed: c.allowed, Files: c.files, Values: c.values, Packages: c.packages, Env: c.env, Said: c.said, Notes: c.notes}
-	if onPC {
+	p := starts.Place{Allowed: c.allowed, Files: c.files, Values: c.values, Packages: c.packages, Env: c.env, Notes: c.notes}
+	if !c.d.opts.BigFiles {
+		return p
+	}
+	if p.Said = c.said; onPC {
 		p.Look = func(ctx context.Context, spaceID, folder string) error { // what has not settled there holds no command up
 			_, err := c.said(ctx, spaceID, folder)
 			return err
@@ -270,9 +284,9 @@ func (c *commands) files(_ context.Context, s starts.Start) (int64, error) {
 	if i < 0 {
 		return ended("The folder of this project does not sync on " + c.name() + " any more.")
 	}
-	if applied, _ := c.sync.AppliedIn(s.SpaceID, s.Project); applied >= s.Seq {
+	if applied, _ := starts.AppliedPast(c.sync, s.SpaceID, s.Project); applied >= s.Seq {
 		if _, err := os.Stat(s.Dir); errors.Is(err, fs.ErrNotExist) {
-			return ended("The folder " + cmp.Or(path.Base(s.Cwd), spaces[i].Name) + " is not on " + c.name() + ".")
+			return ended("The folder " + cmp.Or(path.Base(s.Cwd), spaces[i].Name) + " is not on " + c.name() + "." + c.starts.Changes(s))
 		}
 		return s.Seq, nil
 	}

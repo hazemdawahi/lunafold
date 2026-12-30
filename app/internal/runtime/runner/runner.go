@@ -37,6 +37,8 @@ type Options struct {
 	Clock      contract.Clock
 	// BackgroundOnly: no sessions of our own (config.md §3); the zero value is with them.
 	BackgroundOnly bool
+	// BigFiles wakes the separate way for very large files (config.md §3). The zero value is without it, as people get it.
+	BigFiles bool
 	// Logger defaults to JSON lines on stderr at LUNAFOLD_LOG_LEVEL (machine.md §1.8).
 	Logger     *slog.Logger
 	HTTPClient *http.Client
@@ -550,9 +552,12 @@ func (r *runner) build(ctx context.Context, tok *tokens) error {
 	if r.env.Provider == "local" {
 		agentHome = l.Profile.Home // the local runner has no /home/luna (machine.md §5)
 	}
-	caps := []contract.Capability{contract.CapabilityACP, contract.CapabilityAgentMode, contract.CapabilityOwnerYes, contract.CapabilityPower, contract.CapabilityAgents, contract.CapabilityPorts, contract.CapabilityData}
+	caps := []contract.Capability{contract.CapabilityACP, contract.CapabilityAgentMode, contract.CapabilityOwnerYes, contract.CapabilityPower, contract.CapabilityAgents, contract.CapabilityPorts}
 	if o.BackgroundOnly {
-		caps = []contract.Capability{contract.CapabilityPower, contract.CapabilityPorts, contract.CapabilityData}
+		caps = []contract.Capability{contract.CapabilityPower, contract.CapabilityPorts}
+	}
+	if o.BigFiles {
+		caps = append(caps, contract.CapabilityData)
 	}
 	caps = append(caps, contract.CapabilityJobs, contract.CapabilityKeepHere)
 	data, hints := r.bigFiles(caps), NewQuiet(ctx, r.clock)
@@ -567,7 +572,7 @@ func (r *runner) build(ctx context.Context, tok *tokens) error {
 		OnSettings:  func(contract.Settings, contract.Caps) { r.values.OwnerChanged() }, // the owner's passkeys are in by then
 		AgentLogDir: filepath.Join(r.data, "logs", "agents"), Profile: l.Profile, PathMode: &mode, ConfigDir: l.Profile.ClaudeConfigDir,
 		DataDir: r.data, Capabilities: caps, Data: data, KeepHere: &node.KeepConfig{Store: r.kept, Changed: r.jobs.Changed},
-		BackgroundOnly: o.BackgroundOnly, Power: r.report.Load, GPU: r.gpu.said.Load, Jobs: r.jobs, Setup: r.setupState, Ports: r.watcher.List, Spaces: r.spaces, Spawn: r.spawn,
+		BackgroundOnly: o.BackgroundOnly, Power: r.report.Load, GPU: r.gpu.said.Load, Jobs: r.jobs, Held: r.commands.held, Setup: r.setupState, Ports: r.watcher.List, Spaces: r.spaces, Spawn: r.spawn,
 		Values:  engine.Values{Ready: r.values.Ready, Missing: r.values.Missing},
 		Prepare: r.versions.Prepare, AcceptWelcome: func(w contract.DeviceWelcomeMsg) bool { return r.acceptWelcome(n, w) },
 		SpaceCheck: func(id string) error { r.waitMove(); return spaceTooLarge(n, id) }, Warnings: r.warnings, AgentWarnings: r.agentWarnings,

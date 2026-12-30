@@ -46,6 +46,8 @@ type Options struct {
 	Executable string
 	// BackgroundOnly: no sessions of our own (config.md §3); the zero value is with them.
 	BackgroundOnly bool
+	// BigFiles wakes the separate way for very large files (config.md §3). The zero value is without it, as people get it.
+	BigFiles bool
 	// Components are A1/A2's constructors (cmd/lunafold wire.go).
 	Components node.Components
 	// Secrets is the login Keychain (tests: fakes.Secrets).
@@ -255,6 +257,7 @@ func (d *Daemon) build() error {
 		Powers:  func() []contract.PowerAdopted { return d.servers.powers() },
 		Restore: d.back.forRouter, Spawn: d.ready.spawn,
 		Jobs:       d.jobs,
+		Held:       d.commands.held, // join comes later, and before Run
 		KeepHere:   d.keepHere(),
 		HTTPClient: httpClient, OwnerIdle: ownerIdle, Timing: timing, TuneWS: o.TuneWS})
 	if err != nil {
