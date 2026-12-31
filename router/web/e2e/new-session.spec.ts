@@ -280,10 +280,18 @@ test("a start that is closed goes on, and one that fails then says so and keeps 
   await expect(words(page)).toHaveValue("");
 
   await words(page).fill("Upgrade the server");
-  await mock.delay(700, { method: "POST", path: "/v1/sessions" });
   await mock.fail({ method: "POST", path: "/v1/sessions", status: 409, code: "conflict", times: 1 });
+  // The hub answers once it is closed, however long the tap takes: an answer before that would stand in the form.
+  let answers!: () => void;
+  const closed = new Promise<void>((resolve) => (answers = resolve));
+  await page.route(/\/v1\/sessions$/, async (route) => {
+    if (route.request().method() === "POST") await closed;
+    await route.fallback();
+  });
   await start(page).click();
   await room(page).getByRole("button", { name: "Close" }).click();
+  await expect(room(page)).toHaveCount(0);
+  answers();
   await expect(page.locator('[data-slot="toast"]')).toContainText("Not started.");
   await openRoom(page);
   await expect(words(page)).toHaveValue("Upgrade the server");

@@ -1,1 +1,1 @@
-{ "kind": "machine", "for": "new", "via": "ssh", "name": "build-box", "address": "root@build-box.example.com" }
+{ "kind": "machine", "for": "new", "via": "ssh", "name": "build-box", "address": "root@build-box.example.com", "wholeFolder": true }
