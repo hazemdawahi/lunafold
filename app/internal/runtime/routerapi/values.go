@@ -36,6 +36,13 @@ func (c *Client) ForgetValues(ctx context.Context, spaceID, root, name string) e
 	return err
 }
 
+// ForgetValuesAll is that for a whole project with the copies for the recovery code: only `lunafold values forget` does it.
+func (c *Client) ForgetValuesAll(ctx context.Context, spaceID, root string) error {
+	q := url.Values{"spaceId": {spaceID}, "root": {root}, "recovery": {"1"}}
+	_, err := c.Do(ctx, Request{Method: http.MethodDelete, Path: "/v1/values/files?" + q.Encode(), Retry: true}, nil)
+	return err
+}
+
 // MyValues is GET /v1/values/mine: the files that this device may have, and on a machine those whose yes ended. lists are the
 // projects that a machine has, by space, so that the router names no other one (values.md §6.1); nil: it has everything.
 func (c *Client) MyValues(ctx context.Context, lists map[string][]string) (contract.MyValuesResponse, error) {
@@ -53,6 +60,18 @@ func (c *Client) MyValuesCopy(ctx context.Context, f contract.ValuesFileRef) (co
 	var out contract.MyValuesCopy
 	q := url.Values{"spaceId": {f.SpaceID}, "root": {f.Root}, "name": {f.Name}}
 	_, err := c.Do(ctx, Request{Method: http.MethodGet, Path: "/v1/values/mine/copy?" + q.Encode(), Retry: true}, &out)
+	return out, err
+}
+
+// RecoveryValues is GET /v1/values/recovery: the copies that only the recovery code opens, a few at a time (values.md §12.3).
+// after is the Next of the answer before, "" at first.
+func (c *Client) RecoveryValues(ctx context.Context, after string) (contract.RecoveryCopies, error) {
+	var out contract.RecoveryCopies
+	path := "/v1/values/recovery"
+	if after != "" {
+		path += "?" + url.Values{"after": {after}}.Encode()
+	}
+	_, err := c.Do(ctx, Request{Method: http.MethodGet, Path: path, Retry: true}, &out)
 	return out, err
 }
 

@@ -27,6 +27,7 @@ export type {
   FolderRefusal,
   FolderSize,
   FolderWhy,
+  RoomCheck,
   JoinDeviceRequest,
   JoinDeviceResponse,
   JoinOpenResponse,
@@ -52,5 +53,6 @@ export type {
   TokenResponse,
 } from "../../contracts/ts/src/index.ts";
 export { AGENT_PROFILES } from "../../contracts/ts/src/agent-profiles.ts";
+export { type Awake, awakeIn } from "../../contracts/ts/src/launch.ts";
 export { DEFAULT_SIZE, FLY_SIZES, MACHINE_IMAGE_REF, ProviderError, sameImage } from "../../contracts/ts/src/machine-provider.ts";
 export type { MachineProvider, MachineProviderSetup, SetupMachine } from "../../contracts/ts/src/machine-provider.ts";
