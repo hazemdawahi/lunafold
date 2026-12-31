@@ -1,4 +1,4 @@
-import type { DeploymentStatus, StorageStatus } from "../../contract.ts";
+import { D, type DeploymentStatus, type StorageStatus } from "../../contract.ts";
 import { formatStored, freeDayWords } from "../../lib/format.ts";
 import { roomLimit, type HubRoom } from "../../state/hubRoom.ts";
 import type { Fact } from "./facts.ts";
@@ -71,6 +71,14 @@ export function historyLine(status: DeploymentStatus, locale?: string): string |
 
 /** "4.7 GB of your work needs a place." */
 export const workWaits = (bytes: number | null): string => `${bytes ? formatStored(bytes) : "Some"} of your work needs a place.`;
+
+/** "Waiting: video, demo and 3 more. Your hub holds 3 GB of 3.5 GB.": what has no room, in a few names. `""` is the linked folder itself. */
+export function waitersLine(status: DeploymentStatus): string {
+  const { names = [], more = 0 } = status.storage?.waiting ?? {};
+  const shown = names.slice(0, D.setupNamesShown).map((name) => name || "loose files");
+  const rest = more + names.length - shown.length;
+  return `${shown[0] ? `Waiting: ${shown.join(", ")}${rest > 0 ? ` and ${rest} more` : ""}. ` : ""}Your hub holds ${storedWords(status)}.`;
+}
 
 /** "1,200 files". */
 export const filesWords = (n: number): string => `${n.toLocaleString()} ${n === 1 ? "file" : "files"}`;

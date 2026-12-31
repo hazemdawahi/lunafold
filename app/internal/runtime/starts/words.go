@@ -11,11 +11,11 @@ import (
 	"regexp"
 	"slices"
 	"strings"
-	"time"
 	"unicode/utf8"
 
 	"github.com/hazemdawahi/lunafold/app/internal/contract"
 	"github.com/hazemdawahi/lunafold/app/internal/jobs"
+	"github.com/hazemdawahi/lunafold/app/internal/runtime/statustext"
 )
 
 var (
@@ -43,41 +43,20 @@ func nameOf(command string) (name string) {
 	return name
 }
 
-// learnNames asks for the names of the devices when this process does not know its own yet. Without an answer the words say
-// "this machine".
-func (s *Starts) learnNames(ctx context.Context) {
-	s.mu.Lock()
-	_, known := s.names[s.o.DeviceID()]
-	s.mu.Unlock()
-	if known {
-		return
-	}
-	ctx, cancel := context.WithTimeout(ctx, contract.RunAskMs*time.Millisecond)
-	defer cancel()
-	if devices, err := s.o.Hub.Devices(ctx); err == nil {
-		s.setNames(devices)
-	}
-}
-
-func (s *Starts) setNames(devices []contract.Device) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	for _, d := range devices {
-		s.names[d.DeviceID] = contract.OneLine(d.Name, contract.JobNameMaxChars)
-	}
-}
-
 // Name is what this device is called.
-func (s *Starts) Name() string { return s.name(s.o.DeviceID()) }
+func (s *Starts) Name() string { return s.name(s.o.Book.Me()) }
 
-// name is a device's name. The caller does not hold mu.
+// name is a machine's name in the list, the last one of a machine that was removed since. The caller does not hold mu.
 func (s *Starts) name(id string) string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	for _, m := range s.o.Book.List().Machines {
+		s.names[m.ID] = contract.OneLine(m.Name, contract.JobNameMaxChars)
+	}
 	if n := s.names[id]; n != "" {
 		return n
 	}
-	if id == s.o.DeviceID() {
+	if id == s.o.Book.Me() {
 		return "This machine"
 	}
 	return "another machine"
@@ -93,7 +72,7 @@ func saidOf(text string) string {
 
 // held says which file cannot be written here.
 func (s *Starts) held(st Start, holds string) string {
-	T := s.name(s.o.DeviceID())
+	T := s.Name()
 	space, _ := s.space(st.SpaceID)
 	root := s.project(st.SpaceID, st.Cwd)
 	repo, _, inGit := strings.Cut(holds+"/", ".git/")
@@ -105,13 +84,26 @@ func (s *Starts) held(st Start, holds string) string {
 
 // notWritten says which file this device could not write, so that an older one or none is here.
 func (s *Starts) notWritten(st Start, p, rule string) string {
-	T, name := s.name(s.o.DeviceID()), strings.TrimPrefix(p, st.Project+"/")
+	T, name := s.Name(), strings.TrimPrefix(p, st.Project+"/")
 	if rule == "kept_local" {
 		return fmt.Sprintf("%s keeps its own %s, which git ignores there. Rename that one, then run it again.", T, name)
+	}
+	if rule == "newer_elsewhere" { // the hub has no newer one than this
+		return fmt.Sprintf("%s has an older %s, since the newer one is only on another machine. Update Lunafold there, then run it again.", T, name)
+	}
+	if rule == contract.RuleNotUsed {
+		what := "the " + name
+		if p == st.Project {
+			what = "a change of " + name
+		}
+		return fmt.Sprintf("%s could not use %s that your hub sent. Type lunafold status on %s to see why.", T, what, T)
 	}
 	may, repair := "could not write", "Repair that there"
 	if rule == "no_permission" {
 		may, repair = "may not write", "Repair its rights there"
+	}
+	if rule == "in_use" { // on Windows a program keeps others from a file that it has open
+		repair = "A program there has it open. Close that"
 	}
 	space, _ := s.space(st.SpaceID)
 	has := "does not have it"
@@ -119,6 +111,23 @@ func (s *Starts) notWritten(st Start, p, rule string) string {
 		has = "has an older one"
 	}
 	return fmt.Sprintf("%s %s %s, so it %s. %s, then run it again.", T, may, name, has, repair)
+}
+
+// olderResults says that the results of another command could not land here before this one begins, "" when all did.
+func (s *Starts) olderResults(st Start) string {
+	files, ok := s.o.Sync.(contract.SyncerResults)
+	if !ok {
+		return ""
+	}
+	m := files.ResultsIn(st.SpaceID, []string{st.Project}, false)
+	if m.Coming == 0 && slices.Contains([]string{"", contract.ResultDeleted, string(contract.ResultRule)}, m.Rule) {
+		return ""
+	}
+	name := strings.TrimPrefix(m.Path, st.Project+"/")
+	if m.Count > 1 {
+		return fmt.Sprintf("the newest results of another command, such as %s, are not on %s yet", name, s.Name())
+	}
+	return fmt.Sprintf("the newest %s of another command is not on %s yet", name, s.Name())
 }
 
 // inUse names the databases of the project that a program here has open, big ones too, and those that nobody has open and whose last
@@ -139,7 +148,7 @@ func (s *Starts) inUse(ctx context.Context, st Start) (texts []string) {
 			open = append(open, name)
 		}
 	}
-	T := s.name(s.o.DeviceID())
+	T := s.Name()
 	own := func(names []string, one, more string) string {
 		if len(names) == 1 {
 			return one + "on " + T + ", so its own one stays there"
@@ -157,6 +166,37 @@ func (s *Starts) inUse(ctx context.Context, st Start) (texts []string) {
 		texts = append(texts, contract.FirstNames(killed, len(killed))+stays)
 	}
 	return texts
+}
+
+// neverHere are the files of the project that this device does not have although nothing of them is on its way.
+func (s *Starts) neverHere(st Start) []contract.NotHere {
+	if sync, ok := s.o.Sync.(contract.SyncerNotHere); ok {
+		return sync.NotHereIn(st.SpaceID, st.Project)
+	}
+	return nil
+}
+
+// notHere says which files the command does not find here, one text for each reason.
+func (s *Starts) notHere(st Start) (texts []string) {
+	type reason struct{ rule, link string }
+	var order []reason
+	names := map[reason][]string{}
+	for _, n := range s.neverHere(st) {
+		r := reason{n.Rule, inProject(n.Link, st.Project)}
+		if names[r] == nil {
+			order = append(order, r)
+		}
+		names[r] = append(names[r], inProject(n.Path, st.Project))
+	}
+	for _, r := range order {
+		texts = append(texts, statustext.NotHere(names[r], "on "+s.Name(), r.rule, r.link))
+	}
+	return texts
+}
+
+// inProject is a file as its project calls it, short enough that the words behind it stay on the line.
+func inProject(p, project string) string {
+	return contract.OneLine(strings.TrimPrefix(p, project+"/"), contract.JobToolChars/100)
 }
 
 func projectName(root, space string) string {
@@ -191,7 +231,7 @@ func (s *Starts) missing(m contract.DataMissing, root string) string {
 	case contract.DataWhyCostly:
 		text += " from " + from + ". It waits, because the network costs money now"
 	case contract.DataWhyInUse:
-		text += " from " + from + ". It goes on when nothing uses it on " + s.name(s.o.DeviceID()) + " any more"
+		text += " from " + from + ". It goes on when nothing uses it on " + s.Name() + " any more"
 	case contract.DataWhyPaced:
 		text += " from " + from + ". It goes on when nothing runs in the project there any more"
 	default:
@@ -208,7 +248,7 @@ func (s *Starts) missing(m contract.DataMissing, root string) string {
 
 // never says why a big file does not come here at all.
 func (s *Starts) never(st Start, m contract.DataMissing, root string) string {
-	T, it, from := s.name(s.o.DeviceID()), fmt.Sprintf("%s (%s)", what(m.Folder, root), size(m.Bytes)), "another machine"
+	T, it, from := s.Name(), fmt.Sprintf("%s (%s)", what(m.Folder, root), size(m.Bytes)), "another machine"
 	if m.From != "" {
 		from = s.name(m.From)
 	}
