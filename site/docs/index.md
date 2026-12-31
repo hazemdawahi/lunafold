@@ -6,7 +6,7 @@ terminal or through your agent.
 | Your machines | One command |
 | --- | --- |
 | On each of your computers | `npx lunafold` |
-| For a Linux server | `npx lunafold add user@server` |
+| For a Linux server, if you have one | `npx lunafold add user@server` |
 
 Launching early 2027. Until then, you can [build it from source](https://lunafold-snowy.vercel.app/docs/early-version.md).
 

@@ -20,7 +20,7 @@
   <link rel="preload" href="/fonts/InstrumentSans-Variable.woff2" as="font" type="font/woff2" crossorigin>
   <script>document.documentElement.className = 'js';</script>
   <link rel="stylesheet" href="/docs/docs.css?v=d578742273">
-  <script src="/docs/docs.js?v=639c4077ec" defer></script>
+  <script src="/docs/docs.js?v=8de8e9063f" defer></script>
   <!-- Chrome makes a page ready when the pointer rests on its link or a finger touches it. Elsewhere docs.js fetches it. -->
   <script type="speculationrules">{"prerender":[{"where":{"and":[{"href_matches":"/docs*"},{"not":{"href_matches":"/*.md"}}]},"eagerness":"moderate"}]}</script>
 </head>
@@ -100,18 +100,19 @@
 <tr><th>Who</th><th>Your files</th><th>Your <code>.env</code> values</th></tr>
 </thead>
 <tbody>
-<tr><td>Your computers</td><td data-label="Your files">All of them</td><td data-label="Your .env values">All of them</td></tr>
+<tr><td>Your computers</td><td data-label="Your files">All but another computer&#39;s private projects</td><td data-label="Your .env values">All, but not on a computer that a company manages</td></tr>
 <tr><td>A server you connected</td><td data-label="Your files">All but your private projects</td><td data-label="Your .env values">Only after your yes</td></tr>
 <tr><td>Whoever is root there, or can use Docker there</td><td data-label="Your files">What that server has</td><td data-label="Your .env values">What that server has</td></tr>
-<tr><td>Whoever gets into your Cloudflare account</td><td data-label="Your files">All but projects that were always private, with older versions</td><td data-label="Your .env values">Stored there only encrypted</td></tr>
+<tr><td>Whoever gets into your Cloudflare account</td><td data-label="Your files">All files and older versions, but no project that was private from the start</td><td data-label="Your .env values">Stored there only encrypted</td></tr>
 <tr><td>A machine you removed</td><td data-label="Your files">What it had</td><td data-label="Your .env values">What it had</td></tr>
 </tbody>
 </table>
 </div>
 <h2 id="protect-these-three">Protect these three <a class="docs-anchor" href="#protect-these-three" aria-label="Link to this heading">#</a></h2>
 <ol>
-<li><strong>Your Cloudflare account.</strong> Your files aren&#39;t encrypted there against somebody who&#39;s signed in. Use a strong password and
-two-factor sign-in.</li>
+<li><strong>Your Cloudflare account.</strong> Your files aren&#39;t encrypted there against Cloudflare, or against somebody who gets in.
+Whoever gets in can also read your commands and what they printed, hold changes back, and delete the copy there with all
+older versions. Use a strong password and two-factor sign-in.</li>
 <li><strong>Your recovery code.</strong> Together with your Cloudflare sign-in, it opens everything.</li>
 <li><strong>Your computers.</strong> Lock their screens, and encrypt their disks. Whoever controls one of them counts as you.</li>
 </ol>
@@ -119,15 +120,15 @@ two-factor sign-in.</li>
 <ul>
 <li><strong>A computer</strong> gets in after a yes on one that&#39;s in already, or with your recovery code.</li>
 <li><strong>A server</strong> gets in when you connect it over your own SSH. It gets your folder after your yes.</li>
-<li><strong>For a yes,</strong> you use your fingerprint, your PIN or a password. An agent has none of them. Say yes only when you asked for
+<li><strong>For a yes,</strong> you use your fingerprint, your PIN or your Lunafold password. An agent has none of them. Say yes only when you asked for
 something yourself.</li>
 </ul>
 <h2 id="what-lunafold-cant-protect">What Lunafold can&#39;t protect <a class="docs-anchor" href="#what-lunafold-cant-protect" aria-label="Link to this heading">#</a></h2>
 <ul>
 <li><strong>A program that runs as you,</strong> an agent too, can read and change your files. It can also start commands on your other
 machines. There&#39;s no sandbox on your computer.</li>
-<li><strong>A server you connected can change your files,</strong> and the change reaches your computers. A change that could run a program
-there, such as in <code>.vscode</code> or <code>.mcp.json</code>, waits for your <code>lunafold review</code>.</li>
+<li><strong>A server you connected can change your files,</strong> and the change reaches your computers. Settings that start programs by
+themselves, such as <code>.vscode</code> and <code>.mcp.json</code>, wait for your <code>lunafold review</code>. Other code doesn&#39;t, and runs when you run it.</li>
 <li><strong>A hacked machine</strong> keeps what it got. <a href="/docs/remove-a-machine">Remove it, and change your keys</a>.</li>
 <li><strong>The first time you connect to a server,</strong> you trust the key it shows, as with <code>ssh</code>.</li>
 <li><strong>Lunafold itself</strong> comes from npm and GitHub. Whoever takes over those could change it.</li>

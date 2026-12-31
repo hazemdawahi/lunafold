@@ -20,7 +20,7 @@
   <link rel="preload" href="/fonts/InstrumentSans-Variable.woff2" as="font" type="font/woff2" crossorigin>
   <script>document.documentElement.className = 'js';</script>
   <link rel="stylesheet" href="/docs/docs.css?v=d578742273">
-  <script src="/docs/docs.js?v=639c4077ec" defer></script>
+  <script src="/docs/docs.js?v=8de8e9063f" defer></script>
   <!-- Chrome makes a page ready when the pointer rests on its link or a finger touches it. Elsewhere docs.js fetches it. -->
   <script type="speculationrules">{"prerender":[{"where":{"and":[{"href_matches":"/docs*"},{"not":{"href_matches":"/*.md"}}]},"eagerness":"moderate"}]}</script>
 </head>
@@ -109,18 +109,19 @@ lunafold doctor
 <tr><td>Today&#39;s free limit is used up</td><td>Wait until midnight UTC. Nothing is lost, and nothing is billed</td></tr>
 <tr><td>Your hub is full</td><td>Make room, or add a card: <a href="/docs/costs">Limits and costs</a></td></tr>
 <tr><td>The disk is full</td><td>Free some space on this machine. The files come by themselves</td></tr>
-<tr><td>The folder is missing</td><td>Connect its disk, or put the folder back. Don&#39;t run <code>lunafold sync rescan</code> before</td></tr>
-<tr><td>75 deletions wait for your answer</td><td>Use one of the two commands under it: <a href="/docs/recovery#many-files-vanished-at-once">many files vanished</a></td></tr>
+<tr><td>The folder is missing</td><td>Connect its disk, or put the folder back. Don&#39;t run <code>lunafold sync rescan</code> before: the missing files can then count as deleted</td></tr>
+<tr><td>Deletions wait for your answer</td><td>Read first which command keeps the files: <a href="/docs/recovery#many-files-vanished-at-once">many files vanished</a></td></tr>
 <tr><td>Sync is paused</td><td>Run <code>lunafold sync resume</code></td></tr>
 <tr><td>Git is busy in a project</td><td>Let Git finish there, or close the program that holds it</td></tr>
 </tbody>
 </table>
 </div>
-<p>A file that isn&#39;t named there is probably left out on purpose: <a href="/docs/what-syncs">What syncs</a> has the rules.</p>
+<p>A file that isn&#39;t named there is probably left out on purpose, and exists only on its machine. <a href="/docs/what-syncs">What syncs</a> has the
+rules.</p>
 <h2 id="a-command-doesnt-start">A command doesn&#39;t start <a class="docs-anchor" href="#a-command-doesnt-start" aria-label="Link to this heading">#</a></h2>
-<p><code>lunafold jobs</code> says what it waits for. Common reasons:</p>
+<p><code>lunafold jobs</code> says what a command waits for. Common reasons:</p>
 <ul>
-<li><strong>The machine is off or asleep.</strong> <code>lunafold machines</code> shows it. Wake it, and the command starts by itself.</li>
+<li><strong>The machine is off or asleep.</strong> Did Lunafold say that nothing was started? Wake it, and run the command again.</li>
 <li><strong>The files aren&#39;t there yet.</strong> Keep this computer on until Lunafold says that you can close it.</li>
 <li><strong>A server waits for your yes to the folder.</strong> Run <code>npx lunafold add user@server</code> again, and agree.</li>
 <li><strong>A server waits for your yes to <code>.env</code> values.</strong> Click Lunafold&#39;s notice, or run <code>lunafold yes</code>.</li>
@@ -137,7 +138,7 @@ docker logs --tail 100 lunafold-machine
 it, but it can have names of files: read it before you share it.</p>
 <h2 id="next">Next <a class="docs-anchor" href="#next" aria-label="Link to this heading">#</a></h2>
 <ul class="docs-cards">
-<li><a href="/docs/recovery"><b>Get your work back</b><svg class="docs-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14m-6-6 6 6-6 6"/></svg><span>A file is wrong, deleted or twice there.</span></a></li>
+<li><a href="/docs/recovery"><b>Get your work back</b><svg class="docs-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14m-6-6 6 6-6 6"/></svg><span>A file is wrong, deleted, or there twice.</span></a></li>
 <li><a href="/docs/cli"><b>Commands</b><svg class="docs-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14m-6-6 6 6-6 6"/></svg><span>What each command does.</span></a></li>
 </ul>
         </article>

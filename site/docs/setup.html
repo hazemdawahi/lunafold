@@ -20,7 +20,7 @@
   <link rel="preload" href="/fonts/InstrumentSans-Variable.woff2" as="font" type="font/woff2" crossorigin>
   <script>document.documentElement.className = 'js';</script>
   <link rel="stylesheet" href="/docs/docs.css?v=d578742273">
-  <script src="/docs/docs.js?v=639c4077ec" defer></script>
+  <script src="/docs/docs.js?v=8de8e9063f" defer></script>
   <!-- Chrome makes a page ready when the pointer rests on its link or a finger touches it. Elsewhere docs.js fetches it. -->
   <script type="speculationrules">{"prerender":[{"where":{"and":[{"href_matches":"/docs*"},{"not":{"href_matches":"/*.md"}}]},"eagerness":"moderate"}]}</script>
 </head>
@@ -96,29 +96,32 @@
 <p class="docs-launch">Launching early 2027. Until then, you can <a href="/docs/early-version">build it from source</a>.</p>
 <h2 id="you-need">You need <a class="docs-anchor" href="#you-need" aria-label="Link to this heading">#</a></h2>
 <ul>
-<li>A Mac, a Windows PC or a Linux computer, with Node.js 22.19 or later.</li>
+<li>A Mac with macOS 13 or later, a PC with Windows 11, or a Linux computer.</li>
+<li>Node.js 22.19 or later, from <a href="https://nodejs.org">nodejs.org</a>.</li>
 <li>A free Cloudflare account of your own. Setup never asks for a card.</li>
-<li>One folder with your projects, such as <code>~/dev</code>. Don&#39;t take one in iCloud Drive, OneDrive or another synced folder.</li>
+<li>One folder for your work, such as <code>~/dev</code> or <code>~/Work</code>. Your whole Documents or Desktop folder doesn&#39;t work, but a folder
+inside it does. Don&#39;t take one that iCloud Drive, OneDrive or another program syncs already.</li>
 </ul>
 <h2 id="set-it-up">Set it up <a class="docs-anchor" href="#set-it-up" aria-label="Link to this heading">#</a></h2>
 <ol>
 <li><p>Open a terminal in that folder, and run the command:</p>
 <div class="docs-code docs-one"><pre tabindex="0"><code class="language-sh">npx lunafold
 </code></pre><button class="docs-copy" type="button">Copy</button></div>
+<p>On Windows, type <code>npx.cmd lunafold</code> if PowerShell refuses <code>npx</code>.</p>
 </li>
-<li><p>Sign in to Cloudflare in your browser, and choose <strong>Allow</strong>. Lunafold puts your hub into your account.</p>
+<li><p>Sign in to Cloudflare in your browser, and choose <strong>Allow</strong>. Lunafold puts a small app into your account. These pages call
+it your hub.</p>
 </li>
-<li><p>Look at the folder, its projects, and whether they fit. Pick the ones that should stay
-<a href="/docs/what-syncs#keep-a-project-private">on this computer only</a>.</p>
+<li><p>Look at the folder, its projects, and whether they fit. Each folder in it is a project, with or without Git. Pick the ones
+that should stay <a href="/docs/what-syncs#keep-a-project-private">on this computer only</a>.</p>
 </li>
 <li><p><strong>Save your recovery code</strong> where you keep your passwords. Lunafold shows it once and can&#39;t show it again.</p>
 </li>
-<li><p>Press <strong>I saved it</strong>, and confirm with your fingerprint, your PIN or a password.</p>
+<li><p>Press <strong>I saved it</strong>, and confirm with your fingerprint or your PIN. Without them, choose a new password for Lunafold on this
+computer. These pages call it your Lunafold password.</p>
 </li>
 </ol>
-<p>Your files now go up. It can take a while, and you can go on working. To see how far it is:</p>
-<div class="docs-code docs-one"><pre tabindex="0"><code class="language-sh">lunafold status
-</code></pre><button class="docs-copy" type="button">Copy</button></div>
+<p>Your files now go up. It can take a while, and you can go on working. <code>lunafold status</code> says how far it is.</p>
 <h2 id="what-the-recovery-code-is-for">What the recovery code is for <a class="docs-anchor" href="#what-the-recovery-code-is-for" aria-label="Link to this heading">#</a></h2>
 <p>It lets a new computer in when all your others are off or gone. It also opens your <code>.env</code> values there. Without a computer
 and without the code, nobody can open those values again.</p>
@@ -126,13 +129,14 @@ and without the code, nobody can open those values again.</p>
 <h2 id="update-or-uninstall">Update or uninstall <a class="docs-anchor" href="#update-or-uninstall" aria-label="Link to this heading">#</a></h2>
 <ul>
 <li><strong>Update:</strong> run <code>npx lunafold</code> again. If setup stopped half way, the same command goes on.</li>
-<li><strong>Uninstall:</strong> run <code>npx lunafold uninstall</code>. Your folder stays, and so does your hub. The command prints how you delete the
-hub too. That deletes its copy of your files, and all older versions.</li>
+<li><strong>Uninstall:</strong> run <code>npx lunafold uninstall</code>. Your folder stays, and so does your hub. On your first computer, the command
+also prints how you delete the hub. That deletes its copy of your files, and all older versions.</li>
 </ul>
 <h2 id="details">Details <a class="docs-anchor" href="#details" aria-label="Link to this heading">#</a></h2>
 <ul>
-<li><strong>On Windows,</strong> type <code>npx.cmd</code> instead if PowerShell refuses <code>npx</code>. Keep the folder on the PC&#39;s own drive. If your
-projects are in WSL2, run the command there.</li>
+<li><strong>To open a terminal in a folder</strong> on a Mac, type <code>cd</code> and a space, drag the folder into the terminal, and press Enter. On
+Windows, right-click the folder and choose <strong>Open in Terminal</strong>.</li>
+<li><strong>On Windows,</strong> keep the folder on the PC&#39;s own drive. If your projects are in WSL2, run the command there.</li>
 <li><strong>Does it not all fit?</strong> Setup names the largest projects and asks you, before anything goes up.
 <a href="/docs/costs">Limits and costs</a> has the numbers.</li>
 </ul>

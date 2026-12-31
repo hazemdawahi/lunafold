@@ -6,9 +6,11 @@ Launching early 2027. Until then, you can [build it from source](https://lunafol
 
 ## You need
 
-- A Mac, a Windows PC or a Linux computer, with Node.js 22.19 or later.
+- A Mac with macOS 13 or later, a PC with Windows 11, or a Linux computer.
+- Node.js 22.19 or later, from [nodejs.org](https://nodejs.org).
 - A free Cloudflare account of your own. Setup never asks for a card.
-- One folder with your projects, such as `~/dev`. Don't take one in iCloud Drive, OneDrive or another synced folder.
+- One folder for your work, such as `~/dev` or `~/Work`. Your whole Documents or Desktop folder doesn't work, but a folder
+  inside it does. Don't take one that iCloud Drive, OneDrive or another program syncs already.
 
 ## Set it up
 
@@ -18,17 +20,17 @@ Launching early 2027. Until then, you can [build it from source](https://lunafol
    npx lunafold
    ```
 
-2. Sign in to Cloudflare in your browser, and choose **Allow**. Lunafold puts your hub into your account.
-3. Look at the folder, its projects, and whether they fit. Pick the ones that should stay
-   [on this computer only](https://lunafold-snowy.vercel.app/docs/what-syncs.md#keep-a-project-private).
+   On Windows, type `npx.cmd lunafold` if PowerShell refuses `npx`.
+
+2. Sign in to Cloudflare in your browser, and choose **Allow**. Lunafold puts a small app into your account. These pages call
+   it your hub.
+3. Look at the folder, its projects, and whether they fit. Each folder in it is a project, with or without Git. Pick the ones
+   that should stay [on this computer only](https://lunafold-snowy.vercel.app/docs/what-syncs.md#keep-a-project-private).
 4. **Save your recovery code** where you keep your passwords. Lunafold shows it once and can't show it again.
-5. Press **I saved it**, and confirm with your fingerprint, your PIN or a password.
+5. Press **I saved it**, and confirm with your fingerprint or your PIN. Without them, choose a new password for Lunafold on this
+   computer. These pages call it your Lunafold password.
 
-Your files now go up. It can take a while, and you can go on working. To see how far it is:
-
-```sh
-lunafold status
-```
+Your files now go up. It can take a while, and you can go on working. `lunafold status` says how far it is.
 
 ## What the recovery code is for
 
@@ -40,13 +42,14 @@ Whoever has the code and your Cloudflare sign-in gets everything. So don't keep 
 ## Update or uninstall
 
 - **Update:** run `npx lunafold` again. If setup stopped half way, the same command goes on.
-- **Uninstall:** run `npx lunafold uninstall`. Your folder stays, and so does your hub. The command prints how you delete the
-  hub too. That deletes its copy of your files, and all older versions.
+- **Uninstall:** run `npx lunafold uninstall`. Your folder stays, and so does your hub. On your first computer, the command
+  also prints how you delete the hub. That deletes its copy of your files, and all older versions.
 
 ## Details
 
-- **On Windows,** type `npx.cmd` instead if PowerShell refuses `npx`. Keep the folder on the PC's own drive. If your
-  projects are in WSL2, run the command there.
+- **To open a terminal in a folder** on a Mac, type `cd` and a space, drag the folder into the terminal, and press Enter. On
+  Windows, right-click the folder and choose **Open in Terminal**.
+- **On Windows,** keep the folder on the PC's own drive. If your projects are in WSL2, run the command there.
 - **Does it not all fit?** Setup names the largest projects and asks you, before anything goes up.
   [Limits and costs](https://lunafold-snowy.vercel.app/docs/costs.md) has the numbers.
 

@@ -7,14 +7,14 @@ the servers you rent.
 
 | | Free, without a card | With a card at Cloudflare (R2) |
 | --- | --- | --- |
-| One file | Up to 5 GB, if it fits | Up to 5 GB |
-| Everything together | About 3.5 GB | 9 GB, until you allow more |
+| Everything together | About 3.5 GB | 9 GB |
+| One file | As big as the room that's left | Up to 5 GB |
 | You pay | Nothing | Nothing up to 10 GB, then $0.0185 per GB a month |
 
 The first upload takes up to 3.0 GB of the free 3.5 GB. The rest stays free for your changes.
 
 "Everything together" is your folder **and** the older versions of your files. When it gets full, the oldest versions go
-first, also before their 30 days are over. Other apps in your Cloudflare account share the free 10 GB of R2.
+first, also before their 30 days are over. Do other apps in your Cloudflare account use R2? They share the free 10 GB.
 
 ## When something doesn't fit
 
@@ -26,10 +26,10 @@ It stays on the machine where it is, and `lunafold status` names it. Everything 
 - get more room: add a payment method at Cloudflare, turn on R2 there, then run `npx lunafold --storage r2`. Your files move
   there, and they can't move back.
 
-A file over 5 GB doesn't sync at all. If a file in a Git repository's history is that big, your files sync, but the newest
-commits stay on that machine.
+A file over 5 GB doesn't sync at all. Git keeps a repository's history in a few large files. If one of those is over 5 GB
+or has no room, your files sync, but the newest commits stay on that machine.
 
-## Cloudflare's free day
+## Cloudflare's daily limits
 
 The free plan also has daily limits. When they're used up, your hub rests until midnight UTC. Changes wait on your machines,
 and nothing is billed. A big first sync can take more than a day. The Workers Paid plan has no daily limits, and costs at

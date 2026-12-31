@@ -7,10 +7,14 @@
 #   day             that day as this user, who is signed in: Windows starts the background program from its task
 #   day-user        the same day as an ordinary user, who is not: the program starts itself (D-869)
 #   jobs, jobs-user the day of a PC that takes commands (e2e/windows/jobs.test.ts), as the same two; each day needs a new machine
-#   day-round <name>    what the four call
+#   server <file>   makes a Linux of its own in WSL2 out of the exported server image: the server of the next two
+#   launch          the launch in one run, with that server (e2e/windows/launch.test.ts), as this user, who is signed in
+#   stories <seed>  random stories of the same three machines, with new numbers from there on (e2e/windows/stories.test.ts)
+#   day-round <name>    what the six call. `day-build <folder>` takes the programs of a packed release and builds only the test's own
+#   many <kind>     the random tests of the file sync itself with new numbers, until its time is over: storm, git or folders
 # It adds users and switches Developer Mode and the virus scan, and the day changes the registry and the home folder of its
 # user: only for a machine that is thrown away afterwards.
-param([Parameter(Mandatory)][ValidateSet('build', 'admin', 'user', 'round', 'day-build', 'day', 'day-user', 'jobs', 'jobs-user', 'day-round')][string]$What, [string]$Arg = '')
+param([Parameter(Mandatory)][ValidateSet('build', 'admin', 'user', 'round', 'day-build', 'day', 'day-user', 'jobs', 'jobs-user', 'server', 'launch', 'stories', 'day-round', 'many')][string]$What, [string]$Arg = '')
 $ErrorActionPreference = 'Stop'
 if ($What -notin 'round', 'day-round' -and -not $env:GITHUB_ACTIONS) { throw 'this changes the machine: it runs on GitHub only' }
 
@@ -39,6 +43,8 @@ if ($run) { $which['sync'] = "-test.run=$run" }
 if ($skip) { $which['sync'] += " -test.skip=$skip" }
 $testMinutes = 20   # one test program
 $roundMinutes = 22  # all of them, side by side
+$storyMinutes = 12  # of `stories`, which then ends the last one
+$manyMinutes = 15   # of `many`, which then ends its last program
 # What the other round skips has to pass in this one.
 $must = @{
     admin = 'sync TestWindowsDiskIsPulledDuringARescan', 'sync TestWindowsLinksInDeveloperMode', 'sync TestWindowsGitChecksOutDuringScans',
@@ -189,8 +195,14 @@ function DayBuild {
     $version = (Get-Content setup\package.json | ConvertFrom-Json).version
     $ld = "-s -w -X main.version=$version"
     $env:CGO_ENABLED = '0'
+    if ($Arg) {
+        Copy-Item $Arg "$work\day\release" -Recurse
+        & "$env:SystemRoot\System32\tar.exe" -xzf (Get-Item "$Arg\lunafold-*-windows-amd64.tar.gz").FullName -C "$work\day\bin"
+        if ($LASTEXITCODE) { throw 'the release has no programs for this PC' }
+    }
     Push-Location app
     foreach ($b in @('lunafold', $ld), @('lunafoldw', "$ld -H=windowsgui")) {
+        if ($Arg) { break }
         go build -trimpath -tags lunafold_tray -ldflags $b[1] -o "$work\day\bin\$($b[0]).exe" ./cmd/lunafold
         if ($LASTEXITCODE) { throw "$($b[0]) does not build" }
     }
@@ -205,8 +217,66 @@ function DayBuild {
     }
 }
 
-# DayRound is the day itself, and the one that takes commands when its name begins with jobs. The exit status of the tests is in
-# the file exit.
+# Server: the image is one that a job on Linux exported (launch-windows.yml). WSL2 gives it a network card of its own, on which the
+# hub of the test is reached (e2e/windows/linux-server.ts): the PC's firewall has to let that in, and one try says that it does.
+# Afterwards the Linux is off, so that the test, which has fewer rights than this step, starts it itself.
+function Server {
+    New-Item -ItemType Directory -Force "$work\server" | Out-Null
+    Set-Content "$env:USERPROFILE\.wslconfig" '[wsl2]', 'networkingMode=nat', 'vmIdleTimeout=1200000'
+    $env:WSL_UTF8 = '1'
+    wsl --version
+    wsl --import lunafold-server "$work\server" $Arg --version 2
+    if ($LASTEXITCODE) { throw 'WSL2 does not take the server image' }
+    icacls "$work\server" /grant "$([Security.Principal.WindowsIdentity]::GetCurrent().Name):(OI)(CI)F" /T /Q | Out-Null
+    $kernel = wsl -d lunafold-server -u root --cd / --exec /usr/bin/uname -r
+    "The server runs Linux $kernel"
+    if ($kernel -notlike '*WSL2*') { throw 'this is no Linux of WSL2' }
+    New-NetFirewallRule -DisplayName 'The hub of the test' -Direction Inbound -Action Allow -Protocol TCP -LocalPort '18900-18929' | Out-Null
+    $card = (Get-NetIPAddress -AddressFamily IPv4 | Where-Object InterfaceAlias -Like '*(WSL*' | Select-Object -First 1).IPAddress
+    if (-not $card) { Get-NetIPAddress -AddressFamily IPv4 | Format-Table InterfaceAlias, IPAddress; throw 'Windows has no network card for WSL2' }
+    $try = [Net.Sockets.TcpListener]::new([Net.IPAddress]::Parse($card), 18929)
+    $try.Start()
+    wsl -d lunafold-server -u root --cd / --exec /usr/bin/timeout 20 /bin/bash -c "</dev/tcp/$card/18929"
+    $reached = $LASTEXITCODE -eq 0
+    $try.Stop()
+    wsl --shutdown
+    if (-not $reached) { throw "the Linux in WSL2 does not reach this PC at $card" }
+    "The server reaches this PC at $card"
+}
+
+# Many runs one kind of random test again and again. Each run has a new number, which is in the name of its output. A run may take 15
+# minutes: how long one takes on GitHub's slowest machine is not measured yet, and a slow one is no fault.
+function Many([string]$kind) {
+    $test = @{ storm = '^TestStorm'; git = '^(TestGitAnyOrderLosesNoCommit|TestGitBegunAnewInAnyOrder)$'
+        folders = '^(TestMovedRandom|TestKeepAndLiftInAnyOrder|TestAPrivateProjectAndASecondComputer|TestSyncIdleIsTrue)$' }[$kind]
+    if (-not $test) { throw "no random tests are called $kind" }
+    New-Item -ItemType Directory -Force "$work\bin", "$work\out\many" | Out-Null
+    Set-Location app\internal\sync
+    go test -c -o "$work\bin\many.exe" .
+    if ($LASTEXITCODE) { throw 'the tests of sync do not build' }
+    $env:GODEBUG = 'schedtrace=2147483647'  # as in Round
+    $env:LUNAFOLD_SYNC_STORM_SEEDS = '8'
+    $runs = 0; $bad = @()
+    $end = (Get-Date).AddMinutes($manyMinutes)
+    while ((Get-Date) -lt $end -and $bad.Count -lt 5) {
+        $seed = Get-Random -Minimum 1000 -Maximum 1000000000
+        $env:LUNAFOLD_SYNC_STORM_FROM = $env:LUNAFOLD_TEST_SEED = "$seed"
+        $env:LUNAFOLD_GIT_TEST_SEEDS = "$seed-$($seed + 3)"
+        $env:LUNAFOLD_SYNC_TEST_SEED = "$seed 40"
+        $file = "$work\out\many\$kind-$seed.txt"
+        & "$work\bin\many.exe" '-test.v' "-test.run=$test" '-test.timeout=15m' *> $file
+        $exit = $LASTEXITCODE; $runs++
+        if ($exit -eq 0 -and (Select-String $file -Pattern '^--- PASS' -Quiet)) { Remove-Item $file; continue }
+        $bad += "$kind $seed"
+        Write-Output "::group::RED $kind $seed, exit $exit"; Get-Content $file -Tail 120; Write-Output '::endgroup::'
+    }
+    $text = "$kind`: $runs runs, $($bad.Count) red $($bad -join ', ')"
+    $text
+    Add-Content $env:GITHUB_STEP_SUMMARY $text
+    if ($bad) { exit 1 }
+}
+
+# DayRound is the day itself, or what its name begins with: jobs, launch or stories. The exit status of the tests is in the file exit.
 function DayRound([string]$name) {
     $out = "$work\out\day-$name"
     New-Item -ItemType Directory -Force $out | Out-Null
@@ -218,8 +288,15 @@ function DayRound([string]$name) {
     $env:LUNAFOLD_PC_ROUND = $name
     $env:CI = 'true'
     Set-Location "$work\day\src\e2e"
-    # The scenes of the jobs stand more on their own, and one push has to show all that is red.
-    $file = if ($name -like 'jobs-*') { 'windows/jobs.test.ts --bail 0' } else { 'windows/day.test.ts' }
+    # Their scenes stand more on their own than those of the day, and one push has to show all that is red.
+    $file = switch -Wildcard ($name) {
+        'jobs-*' { 'windows/jobs.test.ts --bail 0' }
+        'launch' { 'windows/launch.test.ts --bail 0' }
+        'stories-*' { 'windows/stories.test.ts' }
+        default { 'windows/day.test.ts' }
+    }
+    if (Test-Path "$work\day\release") { $env:LUNAFOLD_E2E_RELEASE = "$work\day\release" }
+    $env:LUNAFOLD_STORY_MINUTES, $env:LUNAFOLD_STORY_SEED = "$storyMinutes", ($name -replace '^stories-')
     whoami /groups | Select-String 'S-1-16-' | Set-Content "$out\about.txt"
     cmd /c "node node_modules\vitest\vitest.mjs run --config windows\vitest.config.ts $file > $out\day.txt 2>&1"
     Set-Content "$out\exit" $LASTEXITCODE
@@ -302,6 +379,10 @@ switch ($What) {
     'day-user' { AsUser 'day-round' 'day-user' "Zo$([char]0xEB) Person"; DayReport 'user' }  # and a letter outside ASCII
     'jobs' { AsPerson 'jobs-signed-in'; DayReport 'jobs-signed-in' }
     'jobs-user' { AsUser 'day-round' 'day-jobs-user' "Zo$([char]0xEB) Person"; DayReport 'jobs-user' }
+    'server' { Server }
+    'launch' { AsPerson 'launch'; DayReport 'launch' }
+    'stories' { AsPerson "stories-$Arg"; DayReport "stories-$Arg" }
+    'many' { Many $Arg }
     'day-round' { try { OwnFolders; DayRound $Arg } catch { "$_ $($_.ScriptStackTrace)" | Set-Content "$work\out\day-$Arg\error.txt"; exit 1 } }
     'round' { try { OwnFolders; Round $Arg } catch { "$_ $($_.ScriptStackTrace)" | Set-Content "$work\out\$Arg\error.txt"; exit 1 } }
 }

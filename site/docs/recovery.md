@@ -7,7 +7,7 @@ nearly full, the oldest go earlier. A delete reaches all your machines. Keep a r
 
 ## A file is wrong or deleted
 
-1. List its versions. For a folder, you see what was changed and deleted in it:
+1. In your synced folder, list its versions. For a folder, you see what was changed and deleted in it:
 
    ```sh
    lunafold history demo/login.tsx
@@ -19,39 +19,40 @@ nearly full, the oldest go earlier. A delete reaches all your machines. Keep a r
    lunafold restore demo/login.tsx 1841
    ```
 
-Without a number, a deleted file or folder comes back as it was. If something else is in its place now, that stays beside
-it under another name. `.env` files and Git's own files have no versions here.
+The file you have now isn't lost. It's in the list too, or it stays beside the old one under another name. A deleted file or
+folder needs no number. `.env` files, [private projects](https://lunafold-snowy.vercel.app/docs/what-syncs.md#keep-a-project-private) and single files inside
+`.git` have no versions here.
 
 ## Two machines changed the same file
 
-You keep both. The second version is saved beside the first, with the machine and the time in its name, such as
-`report (conflict from MacBook 2026-12-16 143005).xlsx`. Look at both, keep what you want, and delete the other one.
+You keep both. The second version is saved beside the first, with the machine and the time (UTC) in its name, such as
+`report (conflict from MacBook 2026-12-16 143005).xlsx`. Look at both, keep what you want, and delete the other one. To
+find them all, search your folder for `conflict from`.
 
-Did both commit on the same branch? Both commits stay, one of them on a branch such as `main-from-MacBook-1a2b3c4d`. Merge
-it when you like.
+Did both commit on the same branch? Both commits stay, one of them on a branch such as `main-from-MacBook-1a2b3c4d`.
 
 ## Many files vanished at once
 
-When a machine deletes a large part of your folder, the delete waits. No other machine loses anything. `lunafold status` then
-shows two commands. One lets the delete through, and the other drops it.
+When a machine deletes more than 50 files and more than 30% of your folder, the delete waits. Your other machines keep the
+files. Run `lunafold status` on the machine that deleted them. It shows two commands:
+
+- `lunafold sync reject <id>` **keeps the files.** They come back on that machine too.
+- `lunafold sync confirm <id>` **deletes them on all your machines.**
+
+**A smaller delete doesn't wait,** such as one project in a big folder. It reaches all your machines at once. Bring it back
+as above, within 30 days.
 
 ## Every computer is gone
 
 1. On a new computer, run `npx lunafold`, and sign in to your Cloudflare account.
-2. Choose **Use my recovery code**, and paste it.
+2. Choose **Use your recovery code**, and paste it.
 
-Your files come back, and your `.env` values too. What a machine never sent is lost with it.
+Your files come back, and your `.env` values too. **What was only on the old computer is lost with it.** That's private
+projects, files that Git ignores, files that hold keys, and changes it hadn't sent yet.
 
-**No code either?** Run `npx lunafold --recover`. It brings your files back and makes a new code. The `.env` values
-are lost: get new keys where they come from. Is an old computer still somewhere? Use that one instead.
-
-## You lost only the code
-
-Make a new one on a computer that's in. The old one then opens nothing new.
-
-```sh
-lunafold yes --new-code
-```
+- **No code either?** Run `npx lunafold --recover`. It brings your files back and makes a new code. The `.env` values
+  are lost: get new keys where they come from. Is an old computer still somewhere? Use that one instead.
+- **You lost only the code?** Run `lunafold yes --new-code` on a computer that's in. The old code then opens nothing new.
 
 ## Next
 

@@ -20,7 +20,7 @@
   <link rel="preload" href="/fonts/InstrumentSans-Variable.woff2" as="font" type="font/woff2" crossorigin>
   <script>document.documentElement.className = 'js';</script>
   <link rel="stylesheet" href="/docs/docs.css?v=d578742273">
-  <script src="/docs/docs.js?v=639c4077ec" defer></script>
+  <script src="/docs/docs.js?v=8de8e9063f" defer></script>
   <!-- Chrome makes a page ready when the pointer rests on its link or a finger touches it. Elsewhere docs.js fetches it. -->
   <script type="speculationrules">{"prerender":[{"where":{"and":[{"href_matches":"/docs*"},{"not":{"href_matches":"/*.md"}}]},"eagerness":"moderate"}]}</script>
 </head>
@@ -95,23 +95,23 @@
 <p>Every ordinary file in your folder is the same on all your machines. Save it on one, and it&#39;s on the others.</p>
 <h2 id="what-comes-along">What comes along <a class="docs-anchor" href="#what-comes-along" aria-label="Link to this heading">#</a></h2>
 <ul>
-<li><strong>Your files,</strong> of any kind, up to 5 GB each. Git isn&#39;t needed.</li>
+<li><strong>Your files,</strong> of any kind. One can have up to 5 GB, if there&#39;s <a href="/docs/costs">room for it</a>. Git isn&#39;t needed.</li>
 <li><strong>Your unfinished work:</strong> changes you didn&#39;t commit, and files that Git doesn&#39;t know yet.</li>
 <li><strong>Your Git repositories:</strong> commits, branches, worktrees and submodules, also what you never pushed.</li>
 </ul>
 <p>It works in both directions. Changes you make offline sync when you&#39;re back online.</p>
 <h2 id="what-stays-where-it-is">What stays where it is <a class="docs-anchor" href="#what-stays-where-it-is" aria-label="Link to this heading">#</a></h2>
 <ul>
-<li><strong>What <code>.gitignore</code> skips.</strong> The <a href="/docs/jobs#get-the-results">results of a job</a> come when you name them.</li>
+<li><strong>What Git is told to ignore,</strong> in a <code>.gitignore</code> file. No Git? Then you probably have none. The
+<a href="/docs/jobs#get-the-results">results of a job</a> come when you name them.</li>
 <li><strong>What each machine makes for itself,</strong> such as <code>node_modules/</code>, <code>.venv/</code> and <code>__pycache__/</code>.</li>
-<li><strong>Files that hold keys,</strong> such as <code>*.pem</code>, <code>.npmrc</code> and <code>credentials.json</code>. <code>.env</code> files have
-<a href="/docs/env-files">their own way</a>.</li>
+<li><strong>Files that hold keys,</strong> by their name, such as <code>*.pem</code>, <code>*.key</code>, <code>credentials.json</code> and <code>*.tfstate</code>. Copy them yourself.
+A Keynote talk ends in <code>.key</code> too: export it as PDF or PowerPoint. <code>.env</code> files have <a href="/docs/env-files">their own way</a>.</li>
 <li><strong>Git hooks,</strong> because they run programs.</li>
 <li><strong>Your agents&#39; settings, sign-ins and conversations.</strong> A <code>CLAUDE.md</code> or <code>AGENTS.md</code> in a project is a file, so it syncs.</li>
 </ul>
-<p>Does a file not sync that should? Lunafold names it on the machine where it is, with the reason and what you can do:</p>
-<div class="docs-code docs-one"><pre tabindex="0"><code class="language-sh">lunafold status
-</code></pre><button class="docs-copy" type="button">Copy</button></div>
+<p>Lunafold doesn&#39;t list these. Is another file too big, or is there no room? <code>lunafold status</code> on its machine names it. It
+also says why, and what you can do.</p>
 <h2 id="skip-more-or-less">Skip more, or less <a class="docs-anchor" href="#skip-more-or-less" aria-label="Link to this heading">#</a></h2>
 <p>Add a <code>.lunafoldignore</code> file. It works like <code>.gitignore</code>, and a <code>!</code> line syncs a file that <code>.gitignore</code> skips:</p>
 <div class="docs-code"><pre tabindex="0"><code class="language-text"># stays on this machine
@@ -121,7 +121,8 @@ exports/
 </code></pre><button class="docs-copy" type="button">Copy</button></div>
 <p>Your global gitignore doesn&#39;t count.</p>
 <h2 id="keep-a-project-private">Keep a project private <a class="docs-anchor" href="#keep-a-project-private" aria-label="Link to this heading">#</a></h2>
-<p>A private project stays on this computer. Name it before the first sync, when setup asks, or at any time:</p>
+<p>A private project stays on this computer. <strong>What you change in it has no second copy and no older versions, so back it up
+yourself.</strong> Name it before the first sync, when setup asks, or at any time:</p>
 <div class="docs-code docs-one"><pre tabindex="0"><code class="language-sh">lunafold projects --keep-here diary
 </code></pre><button class="docs-copy" type="button">Copy</button></div>
 <p>Copies that other machines have already stay there, and so does the one in your hub. They only stop syncing. To sync it

@@ -20,7 +20,7 @@
   <link rel="preload" href="/fonts/InstrumentSans-Variable.woff2" as="font" type="font/woff2" crossorigin>
   <script>document.documentElement.className = 'js';</script>
   <link rel="stylesheet" href="/docs/docs.css?v=d578742273">
-  <script src="/docs/docs.js?v=639c4077ec" defer></script>
+  <script src="/docs/docs.js?v=8de8e9063f" defer></script>
   <!-- Chrome makes a page ready when the pointer rests on its link or a finger touches it. Elsewhere docs.js fetches it. -->
   <script type="speculationrules">{"prerender":[{"where":{"and":[{"href_matches":"/docs*"},{"not":{"href_matches":"/*.md"}}]},"eagerness":"moderate"}]}</script>
 </head>
@@ -96,7 +96,7 @@
 <h2 id="you-need">You need <a class="docs-anchor" href="#you-need" aria-label="Link to this heading">#</a></h2>
 <ul>
 <li>A Linux server, x86 or ARM, that you reach over SSH. You connect as root, or as a user who can use <code>sudo</code>.</li>
-<li>Docker on it. On Ubuntu and Debian, Lunafold can install it after your yes.</li>
+<li>Docker on it. If it&#39;s missing, the command below says what to do.</li>
 <li>Enough room: your folder may take at most 40% of the disk space that&#39;s free there. If it doesn&#39;t fit, the server takes
 nothing and says so.</li>
 </ul>
@@ -107,12 +107,13 @@ nothing and says so.</li>
 </code></pre><button class="docs-copy" type="button">Copy</button></div>
 </li>
 <li><p>Read what the server gets: <strong>every project in your folder</strong>, except your <a href="/docs/what-syncs#keep-a-project-private">private ones</a>.
-Lunafold says how many and how big. Press Enter only if you trust this server with all of it.</p>
+Lunafold says how many and how big. Go on only if you trust this server with all of it. Confirm with your fingerprint, your
+PIN or your Lunafold password.</p>
 </li>
 <li><p>Wait until it says that the server is ready. The files keep coming after that.</p>
 </li>
 </ol>
-<p>Then try a command, from a project&#39;s folder:</p>
+<p>Then try a command, from a project&#39;s folder. Use the name that <code>lunafold machines</code> shows, such as gpu-box:</p>
 <div class="docs-code docs-one"><pre tabindex="0"><code class="language-sh">lunafold run gpu-box -- ls
 </code></pre><button class="docs-copy" type="button">Copy</button></div>
 <h2 id="what-your-commands-can-do-there">What your commands can do there <a class="docs-anchor" href="#what-your-commands-can-do-there" aria-label="Link to this heading">#</a></h2>

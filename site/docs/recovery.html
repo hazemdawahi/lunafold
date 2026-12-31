@@ -20,7 +20,7 @@
   <link rel="preload" href="/fonts/InstrumentSans-Variable.woff2" as="font" type="font/woff2" crossorigin>
   <script>document.documentElement.className = 'js';</script>
   <link rel="stylesheet" href="/docs/docs.css?v=d578742273">
-  <script src="/docs/docs.js?v=639c4077ec" defer></script>
+  <script src="/docs/docs.js?v=8de8e9063f" defer></script>
   <!-- Chrome makes a page ready when the pointer rests on its link or a finger touches it. Elsewhere docs.js fetches it. -->
   <script type="speculationrules">{"prerender":[{"where":{"and":[{"href_matches":"/docs*"},{"not":{"href_matches":"/*.md"}}]},"eagerness":"moderate"}]}</script>
 </head>
@@ -97,7 +97,7 @@
 nearly full, the oldest go earlier. A delete reaches all your machines. Keep a real backup of what you can&#39;t lose.</p>
 <h2 id="a-file-is-wrong-or-deleted">A file is wrong or deleted <a class="docs-anchor" href="#a-file-is-wrong-or-deleted" aria-label="Link to this heading">#</a></h2>
 <ol>
-<li><p>List its versions. For a folder, you see what was changed and deleted in it:</p>
+<li><p>In your synced folder, list its versions. For a folder, you see what was changed and deleted in it:</p>
 <div class="docs-code docs-one"><pre tabindex="0"><code class="language-sh">lunafold history demo/login.tsx
 </code></pre><button class="docs-copy" type="button">Copy</button></div>
 </li>
@@ -106,28 +106,35 @@ nearly full, the oldest go earlier. A delete reaches all your machines. Keep a r
 </code></pre><button class="docs-copy" type="button">Copy</button></div>
 </li>
 </ol>
-<p>Without a number, a deleted file or folder comes back as it was. If something else is in its place now, that stays beside
-it under another name. <code>.env</code> files and Git&#39;s own files have no versions here.</p>
+<p>The file you have now isn&#39;t lost. It&#39;s in the list too, or it stays beside the old one under another name. A deleted file or
+folder needs no number. <code>.env</code> files, <a href="/docs/what-syncs#keep-a-project-private">private projects</a> and single files inside
+<code>.git</code> have no versions here.</p>
 <h2 id="two-machines-changed-the-same-file">Two machines changed the same file <a class="docs-anchor" href="#two-machines-changed-the-same-file" aria-label="Link to this heading">#</a></h2>
-<p>You keep both. The second version is saved beside the first, with the machine and the time in its name, such as
-<code class="docs-wrap">report (conflict from MacBook 2026-12-16 143005).xlsx</code>. Look at both, keep what you want, and delete the other one.</p>
-<p>Did both commit on the same branch? Both commits stay, one of them on a branch such as <code>main-from-MacBook-1a2b3c4d</code>. Merge
-it when you like.</p>
+<p>You keep both. The second version is saved beside the first, with the machine and the time (UTC) in its name, such as
+<code class="docs-wrap">report (conflict from MacBook 2026-12-16 143005).xlsx</code>. Look at both, keep what you want, and delete the other one. To
+find them all, search your folder for <code>conflict from</code>.</p>
+<p>Did both commit on the same branch? Both commits stay, one of them on a branch such as <code>main-from-MacBook-1a2b3c4d</code>.</p>
 <h2 id="many-files-vanished-at-once">Many files vanished at once <a class="docs-anchor" href="#many-files-vanished-at-once" aria-label="Link to this heading">#</a></h2>
-<p>When a machine deletes a large part of your folder, the delete waits. No other machine loses anything. <code>lunafold status</code> then
-shows two commands. One lets the delete through, and the other drops it.</p>
+<p>When a machine deletes more than 50 files and more than 30% of your folder, the delete waits. Your other machines keep the
+files. Run <code>lunafold status</code> on the machine that deleted them. It shows two commands:</p>
+<ul>
+<li><code>lunafold sync reject &lt;id&gt;</code> <strong>keeps the files.</strong> They come back on that machine too.</li>
+<li><code>lunafold sync confirm &lt;id&gt;</code> <strong>deletes them on all your machines.</strong></li>
+</ul>
+<p><strong>A smaller delete doesn&#39;t wait,</strong> such as one project in a big folder. It reaches all your machines at once. Bring it back
+as above, within 30 days.</p>
 <h2 id="every-computer-is-gone">Every computer is gone <a class="docs-anchor" href="#every-computer-is-gone" aria-label="Link to this heading">#</a></h2>
 <ol>
 <li>On a new computer, run <code>npx lunafold</code>, and sign in to your Cloudflare account.</li>
-<li>Choose <strong>Use my recovery code</strong>, and paste it.</li>
+<li>Choose <strong>Use your recovery code</strong>, and paste it.</li>
 </ol>
-<p>Your files come back, and your <code>.env</code> values too. What a machine never sent is lost with it.</p>
-<p><strong>No code either?</strong> Run <code>npx lunafold --recover</code>. It brings your files back and makes a new code. The <code>.env</code> values
-are lost: get new keys where they come from. Is an old computer still somewhere? Use that one instead.</p>
-<h2 id="you-lost-only-the-code">You lost only the code <a class="docs-anchor" href="#you-lost-only-the-code" aria-label="Link to this heading">#</a></h2>
-<p>Make a new one on a computer that&#39;s in. The old one then opens nothing new.</p>
-<div class="docs-code docs-one"><pre tabindex="0"><code class="language-sh">lunafold yes --new-code
-</code></pre><button class="docs-copy" type="button">Copy</button></div>
+<p>Your files come back, and your <code>.env</code> values too. <strong>What was only on the old computer is lost with it.</strong> That&#39;s private
+projects, files that Git ignores, files that hold keys, and changes it hadn&#39;t sent yet.</p>
+<ul>
+<li><strong>No code either?</strong> Run <code>npx lunafold --recover</code>. It brings your files back and makes a new code. The <code>.env</code> values
+are lost: get new keys where they come from. Is an old computer still somewhere? Use that one instead.</li>
+<li><strong>You lost only the code?</strong> Run <code>lunafold yes --new-code</code> on a computer that&#39;s in. The old code then opens nothing new.</li>
+</ul>
 <h2 id="next">Next <a class="docs-anchor" href="#next" aria-label="Link to this heading">#</a></h2>
 <ul class="docs-cards">
 <li><a href="/docs/remove-a-machine"><b>Remove a machine</b><svg class="docs-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14m-6-6 6 6-6 6"/></svg><span>When a computer is lost, stolen or hacked.</span></a></li>
@@ -147,7 +154,6 @@ are lost: get new keys where they come from. Is an old computer still somewhere?
         <li><a href="#two-machines-changed-the-same-file">Two machines changed the same file</a></li>
         <li><a href="#many-files-vanished-at-once">Many files vanished at once</a></li>
         <li><a href="#every-computer-is-gone">Every computer is gone</a></li>
-        <li><a href="#you-lost-only-the-code">You lost only the code</a></li>
       </ul>
     </nav>
   </div>

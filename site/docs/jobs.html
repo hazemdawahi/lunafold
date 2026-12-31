@@ -20,7 +20,7 @@
   <link rel="preload" href="/fonts/InstrumentSans-Variable.woff2" as="font" type="font/woff2" crossorigin>
   <script>document.documentElement.className = 'js';</script>
   <link rel="stylesheet" href="/docs/docs.css?v=d578742273">
-  <script src="/docs/docs.js?v=639c4077ec" defer></script>
+  <script src="/docs/docs.js?v=8de8e9063f" defer></script>
   <!-- Chrome makes a page ready when the pointer rests on its link or a finger touches it. Elsewhere docs.js fetches it. -->
   <script type="speculationrules">{"prerender":[{"where":{"and":[{"href_matches":"/docs*"},{"not":{"href_matches":"/*.md"}}]},"eagerness":"moderate"}]}</script>
 </head>
@@ -92,12 +92,12 @@
       </div>
       <div>
         <article class="docs-article">
-<p>Start a command on your desktop or your server, with your files as they are now. No commit, no push, no copy.</p>
+<p>Start a command on your desktop or your server, with your files as they are now. You don&#39;t push or copy anything first.</p>
 <h2 id="start-it">Start it <a class="docs-anchor" href="#start-it" aria-label="Link to this heading">#</a></h2>
 <ol>
 <li><p>In a terminal, go to the project&#39;s folder in your synced folder.</p>
 </li>
-<li><p>Name the machine, and put your command after <code>--</code>:</p>
+<li><p>Name the machine, and put your command after <code>--</code>. The machine has to be on.</p>
 <div class="docs-code docs-one"><pre tabindex="0"><code class="language-sh">lunafold run gpu-box -- npm test
 </code></pre><button class="docs-copy" type="button">Copy</button></div>
 </li>
@@ -105,19 +105,21 @@
 </li>
 </ol>
 <p><code>lunafold machines</code> lists the names. Put a name with a space in quotes, such as <code>&quot;My PC&quot;</code>. Nothing installs your packages
-there by itself, so on a new machine put that in front: <code class="docs-wrap">lunafold run gpu-box <span>--</span> &quot;npm ci &amp;&amp; npm test&quot;</code>.</p>
+there by itself, so on a new machine put that in front, all in quotes: <code class="docs-wrap">lunafold run gpu-box <span>--</span> &quot;npm ci &amp;&amp; npm test&quot;</code>.</p>
 <h2 id="look-at-it-later">Look at it later <a class="docs-anchor" href="#look-at-it-later" aria-label="Link to this heading">#</a></h2>
 <div class="docs-code"><pre tabindex="0"><code class="language-sh">lunafold jobs
 lunafold jobs read &quot;npm test&quot;
 </code></pre><button class="docs-copy" type="button">Copy</button></div>
 <p>The first line lists your jobs on all machines. The second one shows what a job printed. To end one, run
-<code class="docs-wrap">lunafold jobs stop &quot;npm test&quot;</code>. A job and its output are kept for 7 days.</p>
+<code class="docs-wrap">lunafold jobs stop &quot;npm test&quot;</code>. A job and its output are kept for 7 days. Its name is the start of its command, as
+<code>lunafold jobs</code> shows it: <code>npm ci &amp;&amp; npm test</code> is called <code>npm ci</code>.</p>
 <h2 id="get-the-results">Get the results <a class="docs-anchor" href="#get-the-results" aria-label="Link to this heading">#</a></h2>
 <p>What a command writes comes into your folder like any other change, unless <code>.gitignore</code> skips it. For a folder that Git
 ignores, name it:</p>
 <div class="docs-code docs-one"><pre tabindex="0"><code class="language-sh">lunafold run &quot;My PC&quot; --results checkpoints/ -- python train.py
 </code></pre><button class="docs-copy" type="button">Copy</button></div>
-<p>It comes home when the command has ended, also when it failed. Use <code>--results</code> once for each file or folder, up to 8 times.
+<p>It comes to all your computers when the command has ended, also when it failed, and takes room in your hub. Name up to 8
+files or folders, each with its own <code>--results</code>. <a href="/docs/what-syncs#what-stays-where-it-is">Files that hold keys</a> stay there.
 Did you forget it? <code class="docs-wrap">lunafold run &quot;My PC&quot; <span>--results</span> checkpoints/ <span>--</span> echo</code> brings what&#39;s there.</p>
 <h2 id="ask-your-agent">Ask your agent <a class="docs-anchor" href="#ask-your-agent" aria-label="Link to this heading">#</a></h2>
 <p>Say &quot;Run the tests on gpu-box&quot; to Claude Code, Codex or any other agent. It types the same command, or uses
@@ -126,9 +128,10 @@ Did you forget it? <code class="docs-wrap">lunafold run &quot;My PC&quot; <span>
 <ul>
 <li><strong>A job keeps the files it started with.</strong> Your later edits wait on that machine until it ends. A dev server that should
 see each edit needs <code>--live</code>, before the <code>--</code>.</li>
-<li><strong>It ends when its machine restarts,</strong> and nobody starts it again. Let a long training save checkpoints.</li>
+<li><strong>It ends when its machine restarts,</strong> also for an update at night. Nobody starts it again, so save checkpoints.</li>
 <li><strong>It pauses while its machine sleeps.</strong> A closed laptop sleeps, a server doesn&#39;t.</li>
 <li><strong>On your own computer</strong> it runs with your rights. <code>lunafold jobs off</code> there stops other machines from starting any.</li>
+<li><strong>On a Windows PC</strong> it runs in cmd.exe: type <code>python</code>, not <code>python3</code>, and use double quotes.</li>
 </ul>
 <h2 id="next">Next <a class="docs-anchor" href="#next" aria-label="Link to this heading">#</a></h2>
 <ul class="docs-cards">

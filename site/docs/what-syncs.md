@@ -4,7 +4,7 @@ Every ordinary file in your folder is the same on all your machines. Save it on 
 
 ## What comes along
 
-- **Your files,** of any kind, up to 5 GB each. Git isn't needed.
+- **Your files,** of any kind. One can have up to 5 GB, if there's [room for it](https://lunafold-snowy.vercel.app/docs/costs.md). Git isn't needed.
 - **Your unfinished work:** changes you didn't commit, and files that Git doesn't know yet.
 - **Your Git repositories:** commits, branches, worktrees and submodules, also what you never pushed.
 
@@ -12,18 +12,16 @@ It works in both directions. Changes you make offline sync when you're back onli
 
 ## What stays where it is
 
-- **What `.gitignore` skips.** The [results of a job](https://lunafold-snowy.vercel.app/docs/jobs.md#get-the-results) come when you name them.
+- **What Git is told to ignore,** in a `.gitignore` file. No Git? Then you probably have none. The
+  [results of a job](https://lunafold-snowy.vercel.app/docs/jobs.md#get-the-results) come when you name them.
 - **What each machine makes for itself,** such as `node_modules/`, `.venv/` and `__pycache__/`.
-- **Files that hold keys,** such as `*.pem`, `.npmrc` and `credentials.json`. `.env` files have
-  [their own way](https://lunafold-snowy.vercel.app/docs/env-files.md).
+- **Files that hold keys,** by their name, such as `*.pem`, `*.key`, `credentials.json` and `*.tfstate`. Copy them yourself.
+  A Keynote talk ends in `.key` too: export it as PDF or PowerPoint. `.env` files have [their own way](https://lunafold-snowy.vercel.app/docs/env-files.md).
 - **Git hooks,** because they run programs.
 - **Your agents' settings, sign-ins and conversations.** A `CLAUDE.md` or `AGENTS.md` in a project is a file, so it syncs.
 
-Does a file not sync that should? Lunafold names it on the machine where it is, with the reason and what you can do:
-
-```sh
-lunafold status
-```
+Lunafold doesn't list these. Is another file too big, or is there no room? `lunafold status` on its machine names it. It
+also says why, and what you can do.
 
 ## Skip more, or less
 
@@ -40,7 +38,8 @@ Your global gitignore doesn't count.
 
 ## Keep a project private
 
-A private project stays on this computer. Name it before the first sync, when setup asks, or at any time:
+A private project stays on this computer. **What you change in it has no second copy and no older versions, so back it up
+yourself.** Name it before the first sync, when setup asks, or at any time:
 
 ```sh
 lunafold projects --keep-here diary

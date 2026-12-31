@@ -4,7 +4,10 @@ Your `.env` files reach your other machines encrypted, and a server gets them on
 
 ## On your computers
 
-You do nothing. A computer that you let in gets the values of all your projects, and later changes too.
+You do nothing. A computer that you let in gets the values of all your projects.
+
+**A later change doesn't follow.** Did you change a value or a leaked key? Change it on each of your computers. A server
+with your yes gets it by itself. Lunafold keeps no older versions of these values, so have them in your password manager too.
 
 A computer that a company manages, or that somebody else has admin rights on, gets none. To bring them there all the same,
 run this on it:

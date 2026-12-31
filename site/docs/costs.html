@@ -20,7 +20,7 @@
   <link rel="preload" href="/fonts/InstrumentSans-Variable.woff2" as="font" type="font/woff2" crossorigin>
   <script>document.documentElement.className = 'js';</script>
   <link rel="stylesheet" href="/docs/docs.css?v=d578742273">
-  <script src="/docs/docs.js?v=639c4077ec" defer></script>
+  <script src="/docs/docs.js?v=8de8e9063f" defer></script>
   <!-- Chrome makes a page ready when the pointer rests on its link or a finger touches it. Elsewhere docs.js fetches it. -->
   <script type="speculationrules">{"prerender":[{"where":{"and":[{"href_matches":"/docs*"},{"not":{"href_matches":"/*.md"}}]},"eagerness":"moderate"}]}</script>
 </head>
@@ -101,15 +101,15 @@ the servers you rent.</p>
 <tr><th></th><th>Free, without a card</th><th>With a card at Cloudflare (R2)</th></tr>
 </thead>
 <tbody>
-<tr><td>One file</td><td data-label="Free, without a card">Up to 5 GB, if it fits</td><td data-label="With a card at Cloudflare (R2)">Up to 5 GB</td></tr>
-<tr><td>Everything together</td><td data-label="Free, without a card">About 3.5 GB</td><td data-label="With a card at Cloudflare (R2)">9 GB, until you allow more</td></tr>
+<tr><td>Everything together</td><td data-label="Free, without a card">About 3.5 GB</td><td data-label="With a card at Cloudflare (R2)">9 GB</td></tr>
+<tr><td>One file</td><td data-label="Free, without a card">As big as the room that&#39;s left</td><td data-label="With a card at Cloudflare (R2)">Up to 5 GB</td></tr>
 <tr><td>You pay</td><td data-label="Free, without a card">Nothing</td><td data-label="With a card at Cloudflare (R2)">Nothing up to 10 GB, then $0.0185 per GB a month</td></tr>
 </tbody>
 </table>
 </div>
 <p>The first upload takes up to 3.0 GB of the free 3.5 GB. The rest stays free for your changes.</p>
 <p>&quot;Everything together&quot; is your folder <strong>and</strong> the older versions of your files. When it gets full, the oldest versions go
-first, also before their 30 days are over. Other apps in your Cloudflare account share the free 10 GB of R2.</p>
+first, also before their 30 days are over. Do other apps in your Cloudflare account use R2? They share the free 10 GB.</p>
 <h2 id="when-something-doesnt-fit">When something doesn&#39;t fit <a class="docs-anchor" href="#when-something-doesnt-fit" aria-label="Link to this heading">#</a></h2>
 <p>It stays on the machine where it is, and <code>lunafold status</code> names it. Everything else goes on syncing. You can:</p>
 <ul>
@@ -119,9 +119,9 @@ first, also before their 30 days are over. Other apps in your Cloudflare account
 <li>get more room: add a payment method at Cloudflare, turn on R2 there, then run <code>npx lunafold --storage r2</code>. Your files move
 there, and they can&#39;t move back.</li>
 </ul>
-<p>A file over 5 GB doesn&#39;t sync at all. If a file in a Git repository&#39;s history is that big, your files sync, but the newest
-commits stay on that machine.</p>
-<h2 id="cloudflares-free-day">Cloudflare&#39;s free day <a class="docs-anchor" href="#cloudflares-free-day" aria-label="Link to this heading">#</a></h2>
+<p>A file over 5 GB doesn&#39;t sync at all. Git keeps a repository&#39;s history in a few large files. If one of those is over 5 GB
+or has no room, your files sync, but the newest commits stay on that machine.</p>
+<h2 id="cloudflares-daily-limits">Cloudflare&#39;s daily limits <a class="docs-anchor" href="#cloudflares-daily-limits" aria-label="Link to this heading">#</a></h2>
 <p>The free plan also has daily limits. When they&#39;re used up, your hub rests until midnight UTC. Changes wait on your machines,
 and nothing is billed. A big first sync can take more than a day. The Workers Paid plan has no daily limits, and costs at
 least $5 a month.</p>
@@ -148,7 +148,7 @@ least $5 a month.</p>
       <ul>
         <li><a href="#how-much-fits">How much fits</a></li>
         <li><a href="#when-something-doesnt-fit">When something doesn't fit</a></li>
-        <li><a href="#cloudflares-free-day">Cloudflare's free day</a></li>
+        <li><a href="#cloudflares-daily-limits">Cloudflare's daily limits</a></li>
         <li><a href="#your-servers">Your servers</a></li>
       </ul>
     </nav>

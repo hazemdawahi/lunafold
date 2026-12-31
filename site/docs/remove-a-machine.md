@@ -10,7 +10,7 @@ A machine that you remove gets nothing new, and it can't start commands any more
    lunafold remove gpu-box
    ```
 
-2. Confirm with your fingerprint, your PIN or your password.
+2. Confirm with your fingerprint, your PIN or your Lunafold password.
 3. Read which projects' `.env` values it had.
 
 ## Was it lost, stolen or hacked?
@@ -23,25 +23,30 @@ Removing it isn't enough. Whoever has it may still have your files and every `.e
 4. Look at what it changed last: `lunafold history demo` lists the changes in a project. You can
    [bring older versions back](https://lunafold-snowy.vercel.app/docs/recovery.md).
 
-Was your recovery code on it, or your Cloudflare sign-in? Change your Cloudflare password, and make a new code on another
-computer:
-
-```sh
-lunafold yes --new-code
-```
+Was your recovery code on it, or your Cloudflare sign-in? Change your Cloudflare password. Then run
+`lunafold yes --new-code` on another computer.
 
 ## You give a server back
 
-Remove it here first. Then delete the server or its disk at your provider, because your files are still on it. Deleting only the
-container isn't enough.
+Some files are only there, and they're gone with the server.
+
+1. Bring home the results that Git ignores, from the project's folder: `lunafold run gpu-box --results checkpoints/ -- echo`.
+2. Run `lunafold jobs`. Wait until every job there has ended and its results are here.
+3. Remove the server, as above.
+4. Delete it or its disk at your provider. Your files are still on it, and deleting only the container isn't enough.
 
 ## You give a computer away
 
-Remove it from another computer. On the old one, run `npx lunafold uninstall`, then erase its disk as its maker says.
+Some files are only there, and they're gone when you erase it.
+
+1. On the old computer, run `lunafold status`, and wait until everything is in sync.
+2. Copy what never syncs: private projects, files that Git ignores, and [files that hold keys](https://lunafold-snowy.vercel.app/docs/what-syncs.md#what-stays-where-it-is).
+3. Remove it from another computer, as above.
+4. On the old one, run `npx lunafold uninstall`, then erase its disk as its maker says.
 
 ## Details
 
-- A job that runs on a removed server goes on until it ends, but its results don't come home. Stop it first, or wait.
+- A job that runs on a removed server goes on until it ends, but its results don't come home.
 - You can't remove your last computer. Uninstall Lunafold there instead.
 - To add a machine again, set it up like a new one.
 

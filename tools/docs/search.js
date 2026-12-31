@@ -3,11 +3,10 @@
 
 // Words that mean the same to a reader. A search for one of them finds the others too, a little lower in the list.
 const SAME = ['price cost costs pay bill money', 'remove uninstall delete', 'login signin sign-in passkey password', 'gpu nvidia amd cuda graphics',
-  'windows wsl wsl2 pc', 'mac macos macbook xcode', 'server vps cloud docker', 'phone iphone android mobile', 'error problem fail fix broken bug',
+  'windows wsl wsl2 pc', 'mac macos macbook xcode', 'server vps cloud docker', 'error problem fail fix broken bug',
   'job jobs background training render build', 'secret secrets token key', 'environment env variable variables vars dotenv values .env',
   'move switch swap change transfer handoff', 'install installation setup start begin', 'lost gone recover restore backup history',
-  'conversation chat context', 'database db postgres mysql redis', 'ring notification alert push', 'subscription plan', 'laptop computer desktop machine',
-  'another new second', 'add join connect', 'editor vscode cursor ide folder', 'restart reboot crash',
+  'laptop computer desktop machine', 'another new second', 'add join connect', 'editor vscode cursor ide folder', 'restart reboot crash',
 ].map((line) => line.split(' '));
 
 // Other names of a page. They count as its title does, so that a word that stands in many texts finds its page first.
