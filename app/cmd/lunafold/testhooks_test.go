@@ -68,6 +68,23 @@ func TestTestSecretsDir(t *testing.T) {
 	}
 }
 
+// The list of projects on a server is asleep, and only a test wakes it (whole-folder.md §1).
+func TestServerListsWakeForATestOnly(t *testing.T) {
+	t.Cleanup(func() { contract.ServerProjectLists = false })
+	for _, c := range []struct {
+		env  []string
+		want bool
+	}{
+		{nil, false}, {[]string{envTestLists + "=1"}, false}, {[]string{"LUNAFOLD_TEST_HOOKS=1"}, false},
+		{[]string{"LUNAFOLD_TEST_HOOKS=1", envTestLists + "=1"}, true},
+	} {
+		contract.ServerProjectLists = false
+		if _, _, err := testHooks(c.env, io.Discard, keychainMustNotRun{t}, true); err != nil || contract.ServerProjectLists != c.want {
+			t.Errorf("%v: %v, %v", c.env, contract.ServerProjectLists, err)
+		}
+	}
+}
+
 // The runner reads no secret (its token comes from LUNAFOLD_MACHINE_TOKEN and LUNAFOLD_DATA), and
 // neither does `lunafold agent` beside it, so under the hooks both start without
 // LUNAFOLD_TEST_SECRETS_DIR, as the harness runs them (machine.md §5 plus the test switches); their

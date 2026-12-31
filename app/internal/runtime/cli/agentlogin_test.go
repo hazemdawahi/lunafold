@@ -180,7 +180,7 @@ func (r *rig) inContainer(t *testing.T, credential []string, args ...string) (in
 		t.Fatal(err)
 	}
 	e, out, errOut := r.env(cmp.Or(r.stdin, "fake-code\n"), args...)
-	e.Environ = append([]string{"LUNAFOLD_ROUTER_URL=https://r.example", "LUNAFOLD_PROVIDER=own", "LUNAFOLD_IDLE_EXIT=0", "LUNAFOLD_DATA=" + data, "LUNAFOLD_SESSIONS=on",
+	e.Environ = append([]string{"LUNAFOLD_ROUTER_URL=https://r.example", "LUNAFOLD_PROVIDER=own", "LUNAFOLD_IDLE_EXIT=0", "LUNAFOLD_DATA=" + data, "LUNAFOLD_TEST_HOOKS=1", "LUNAFOLD_SESSIONS=on",
 		`LUNAFOLD_ACP_AGENT_COMMAND=["/bin/fake-acp-agent"]`}, credential...)
 	e.Components.AgentAdapter = func(node.AdapterOptions) (contract.AgentAdapter, error) { return r.adapter, nil }
 	e.machineRoot = r.home // its /proc/self/mountinfo, when a test writes one, is the container's
