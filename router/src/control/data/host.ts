@@ -1,6 +1,6 @@
 // Big files in the router (contracts/data-moves.md): what their records need of the rest of it (DataHost), and what the rest
 // calls. No path is logged here.
-import { DEFAULTS, FREE_PLAN_DEFAULTS, dataFolderIn, type DeviceId, type Entry, type RelPath, type RelPathOrRoot, type SpaceId, type TimestampMs } from "../../../../contracts/ts/src/index.ts";
+import { DEFAULTS, FREE_PLAN_DEFAULTS, dataFolderIn, type DeviceId, type Entry, type GuardConfirmation, type RelPath, type RelPathOrRoot, type SpaceId, type TimestampMs } from "../../../../contracts/ts/src/index.ts";
 import { FilesError } from "../../../../contracts/ts/src/files-service.ts";
 import { now } from "../../lib/clock.ts";
 import type { App } from "../app.ts";
@@ -11,8 +11,8 @@ import type { Placed } from "../sessions/model.ts";
 import { Desk, onDataMessage } from "./messages.ts";
 import { migrateData } from "./tables.ts";
 
-/** The device has big files (stream.md §5). */
-export const knowsData = (d: Pick<StoredDevice, "capabilities">): boolean => d.capabilities.includes("data");
+/** The device says that it has big files (stream.md §5). Whether that counts here: `Data.knows`. */
+const knowsData = (d: Pick<StoredDevice, "capabilities">): boolean => d.capabilities.includes("data");
 
 /** A server that the owner picked for a project: the id of the project, "" for none, and where it was then. */
 interface Use {
@@ -63,6 +63,16 @@ export class Data {
     });
   }
 
+  /** The device has big files, and so has this router: while that way is asleep no device has any (data-moves.md §2.1). */
+  knows(d: Pick<StoredDevice, "capabilities">): boolean {
+    return this.app.bigFilesOn && knowsData(d);
+  }
+
+  /** `DataDesk.guards`. The deletes of big files that waited before that way fell asleep ask nobody any more. */
+  guards(ordinary: GuardConfirmation[]): GuardConfirmation[] {
+    return this.app.bigFilesOn ? this.desk.guards(ordinary) : ordinary;
+  }
+
   init(): void {
     migrateData(this.app.db);
   }
@@ -71,10 +81,11 @@ export class Data {
     const { app } = this;
     const device = (id: DeviceId): StoredDevice | null => {
       const d = app.devices.get(id);
-      return d !== null && d.revokedAt === null && knowsData(d) ? d : null;
+      return d !== null && d.revokedAt === null && this.knows(d) ? d : null;
     };
     return {
       db: app.db,
+      asleep: !app.bigFilesOn,
       now,
       devices: () => (this.turn().devices ??= this.devices()),
       projects: (spaceId) => {
@@ -142,7 +153,7 @@ export class Data {
         // `onClose` still lists the connection that closes.
         online: d.closedAt === null && app.hub.online(d.deviceId, null, at) && (!laptop || d.awake),
         since: Math.max(0, ...app.hub.deviceSockets(d.deviceId).map((ws) => app.hub.info(ws)?.openedAt ?? 0)),
-        capable: knowsData(d),
+        capable: this.knows(d),
         ...(laptop && d.capabilities.includes("data_relay") && { relay: true as const }),
         // A server has every workspace, a computer those that it linked.
         spaces: laptop ? all.filter((id) => d.paths?.spaces?.[id] !== undefined) : all,
@@ -220,7 +231,7 @@ export class Data {
   /** A device woke, went to sleep or away. */
   changed(): void {
     this.facts = null;
-    if (this.app.devices.active().some(knowsData)) this.desk.changed();
+    if (this.app.devices.active().some((d) => this.knows(d))) this.desk.changed();
   }
 
   /** The owner started a session on a device, or moved it there. Nobody else calls this: a session of its own gives a server nothing. */
@@ -248,6 +259,7 @@ export class Data {
       this.app.db.run('DELETE FROM data_start WHERE space = ? AND project = ? AND root = ? AND device = ? AND "by" = ?', spaceId, projectId, root, device, by);
       this.begun = null;
     });
+    if (!this.app.bigFilesOn) return;
     const projects = this.projects(spaceId);
     if (d.kind === "machine") {
       this.facts = null;
@@ -302,7 +314,7 @@ export class Data {
    * One that never connected has not said yet whether it knows them.
    */
   private use(s: Placed, d: StoredDevice, at: TimestampMs, jobId?: string): void {
-    if (d.kind !== "machine" || (d.instanceId !== null && !knowsData(d))) return;
+    if (d.kind !== "machine" || !this.app.bigFilesOn || (d.instanceId !== null && !this.knows(d))) return;
     const { projectId, root } = this.app.projects.folderOf(s, at);
     const { spaceId } = s;
     const { deviceId } = d;
@@ -351,13 +363,25 @@ export class Data {
   /** The entries of an answer, each with `data` where the file is a big one by now, and with `wasData` where it was one (§4.5). */
   marks<E extends Entry>(ns: string, entries: E[]): E[] {
     if (!ns.startsWith("spc_")) return entries;
+    if (!this.app.bigFilesOn) {
+      return entries.map((e) => {
+        const dataOn = e.kind === "file" ? this.desk.records.onlyNewerOn(ns, e.path, (d) => this.isBefore(d)) : null;
+        return dataOn === null ? e : { ...e, data: true, dataOn };
+      });
+    }
     const big = this.desk.marked(ns, entries.filter((e) => e.kind === "file").map((e) => e.path));
     return entries.map((e) => (e.kind === "file" && big.has(e.path) ? { ...e, data: true } : this.after(ns, e.path, e.version, e)));
   }
 
+  /** The name of a machine whose program is still one with big files, or that was removed: what it has does not come by itself. null: any other. */
+  private isBefore(id: DeviceId): string | null {
+    const d = this.app.devices.get(id);
+    return d !== null && (d.revokedAt !== null || knowsData(d)) ? d.name : null;
+  }
+
   /** The change `to` of a path with this version: with `wasData` when a big file ended there with it or before it (§4.5). */
   after<T extends object>(ns: string, path: string, version: number, to: T): T {
-    const end = ns.startsWith("spc_") ? this.desk.ended(ns, path) : null;
+    const end = this.app.bigFilesOn && ns.startsWith("spc_") ? this.desk.ended(ns, path) : null;
     return end === null || version < end.entry ? to : { ...to, wasData: end.version };
   }
 
@@ -386,7 +410,7 @@ export class Data {
 
   /** At each alarm. An object that just woke up cannot know what the alarm was set for. */
   tick(at: number): void {
-    if (this.plannedAt === 0 ? !this.app.devices.active().some(knowsData) : this.wakeTime === null || at < this.wakeTime) return;
+    if (this.plannedAt === 0 ? !this.app.devices.active().some((d) => this.knows(d)) : this.wakeTime === null || at < this.wakeTime) return;
     this.wakeTime = null;
     this.plannedAt = at;
     this.facts = null;
