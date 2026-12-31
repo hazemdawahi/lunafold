@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -115,6 +116,7 @@ func flushing(t *testing.T) (s *listSyncer, d *Daemon, file func(rel string, siz
 	}
 	s = &listSyncer{Syncer: e.syncer}
 	d = &Daemon{opts: e.opts, log: e.opts.Logger, cfg: cfg, Node: &node.Node{Syncer: s}}
+	d.makeValues(contract.SystemClock)
 	b, began := &backend{d: d}, time.Now()
 	file = func(rel string, size int64) { // each one is newer than the one before
 		t.Helper()
@@ -299,6 +301,48 @@ func TestAFlushSaysWhereTheCommandStarts(t *testing.T) {
 	}
 	if !slices.Equal(s.started, []string{askerID + " model"}) {
 		t.Errorf("it heard %q", s.started)
+	}
+}
+
+// homeSyncer is one that knows what never leaves this computer.
+type homeSyncer struct {
+	*listSyncer
+	home []contract.HomeFiles
+}
+
+func (s homeSyncer) AtHome(_, folder string) []contract.HomeFiles {
+	if folder != "model" {
+		return nil
+	}
+	return slices.Clone(s.home)
+}
+
+// What never leaves this computer is in the answer for the whole project, also for a start in a folder of it, and a .env that did not
+// reach the hub has its name there. A flush that no start asked for says nothing of values.
+func TestAFlushSaysWhatStaysAndWhichValuesWait(t *testing.T) {
+	s, d, file, flush := flushing(t)
+	private := contract.HomeFiles{Why: contract.HomePrivate, Count: 1, Files: []string{"model/key.pem"}}
+	ignored := contract.HomeFiles{Why: contract.HomeIgnored, Count: 2, Files: []string{"model/data/", "model/x.log"}}
+	server := contract.HomeFiles{Why: contract.HomeServer, Count: 1, Files: []string{"model/pg/"}} // Databases has it, and nobody says it twice
+	d.Node.Syncer = homeSyncer{s, []contract.HomeFiles{private, server, ignored}}
+	file("model/.env.big", contract.ValueFileMaxBytes+1)
+	if err := os.WriteFile(filepath.Join(d.cfg.Spaces[0].Path, "model", ".env"), []byte("A=1\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	res, err := flush("model/src")
+	if err != nil || !reflect.DeepEqual(res.Stays, []contract.HomeFiles{private, ignored}) || res.Values != nil {
+		t.Errorf("without a start: %+v %v", res, err)
+	}
+	d.values.Welcomed = func() bool { return false } // the hub does not answer
+	ctx, stop := context.WithCancel(t.Context())
+	done := make(chan struct{})
+	go func() { d.values.Run(ctx); close(done) }()
+	defer func() { stop(); <-done }()
+	ns, folder := d.cfg.Spaces[0].SpaceID, "model/src"
+	res, err = (&backend{d: d}).Flush(t.Context(), contract.FlushRequest{Namespace: &ns, Folder: &folder, For: askerID})
+	want := []contract.HomeFiles{private, {Why: contract.HomeValues, Count: 1, Files: []string{"model/.env.big"}}, ignored}
+	if err != nil || !reflect.DeepEqual(res.Stays, want) || !slices.Equal(res.Values, []string{"model/.env"}) {
+		t.Errorf("for a start: %+v %v", res, err)
 	}
 }
 
@@ -612,12 +656,35 @@ func TestFlushOfAProjectNamesConflictsOnce(t *testing.T) {
 	ask("model2")
 
 	var many []contract.FlushConflict
-	for _, p := range []string{"model/1.py", "model/2.py", "model/3.py", "model/4.py"} {
+	for _, p := range []string{"model/1.py", "model/2.py", "model/3.py", "model/4.py", "model/5.py"} {
 		many = append(many, conflict(p))
 	}
 	s.mu.Lock()
 	s.conflicts = append(slices.Clone(many), s.conflicts...)
 	s.mu.Unlock()
-	ask("model", many[:contract.FlushPendingMax]...)
-	ask("model")
+	res, err := flush("model")
+	if err != nil || !slices.Equal(res.Conflicts, many[:contract.FlushPendingMax]) || res.ConflictsMore != 2 {
+		t.Errorf("five: %+v and %d more, %v", res.Conflicts, res.ConflictsMore, err)
+	}
+	ask("model") // all five are told
+}
+
+// A linked worktree: its HEAD and its branch are files of the repository beside it. What waits there keeps a start in it from beginning too.
+func TestFlushOfAWorktreeNamesWhatItsRepositoryHas(t *testing.T) {
+	s, d, file, flush := flushing(t)
+	space := d.cfg.Spaces[0].Path
+	file("feature/a.py", 1)
+	file("model/.git/worktrees/feature/HEAD", 1)
+	if err := os.WriteFile(filepath.Join(space, "feature", ".git"), []byte("gitdir: "+filepath.ToSlash(filepath.Join(space, "model/.git/worktrees/feature"))+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	const branch = "model/.git/refs/heads/feature"
+	file(branch, 1)
+	file(branch+"-from-Mac-1a2b3c4d", 1)
+	s.files = []contract.UnsentFile{{Path: "model/.git/worktrees/feature/HEAD"}, {Path: branch}, {Path: "model/src/a.py"}}
+	s.conflicts = []contract.FlushConflict{{Path: branch, Copy: branch + "-from-Mac-1a2b3c4d"}}
+	got, err := flush("feature")
+	if err != nil || got.Pending == nil || got.Pending.Count != 2 || !slices.Equal(got.Conflicts, s.conflicts) {
+		t.Errorf("pending %+v, conflicts %+v, %v", got.Pending, got.Conflicts, err)
+	}
 }
