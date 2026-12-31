@@ -38,7 +38,13 @@ func runs(d *device) *jobsHere {
 }
 
 func (c *jobsHere) ask(folder string) error {
-	return c.d.s.Hold(testCtx(c.d.t), testNS, folder, func() {
+	_, err := c.askUpTo(folder, 0)
+	return err
+}
+
+// askUpTo asks as a start does that was told no before.
+func (c *jobsHere) askUpTo(folder string, upTo int64) (int64, error) {
+	return c.d.s.Hold(testCtx(c.d.t), testNS, folder, upTo, func() {
 		c.mu.Lock()
 		defer c.mu.Unlock()
 		c.in = append(c.in, folder)
@@ -354,9 +360,7 @@ func TestAFolderAboveTheProjectChanges(t *testing.T) {
 			a.gitIn("work/proj", "init", "-q", "-b", "main")
 			a.commitIn("work/proj", "base")
 			r.settle()
-			if os.Getenv("NOHOLD") == "" {
-				cmd.begin("work/proj")
-			}
+			cmd.begin("work/proj")
 			was := b.looks("work/proj")
 			if to == "" {
 				a.remove("work")

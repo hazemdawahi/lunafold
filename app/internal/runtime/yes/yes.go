@@ -28,8 +28,9 @@ var (
 	ErrChanged = errors.New("the list of machines changed a moment ago")
 	// ErrNoKey: this computer has no key for a yes, or its file is gone.
 	ErrNoKey = errors.New("this computer has no key for your yes. Make one: lunafold yes --new-key")
-	// ErrNoTerminal: nobody is there to ask. An agent's own shell is such a place.
-	ErrNoTerminal = errors.New("this needs your yes. Run lunafold yes in a terminal of your own")
+	// ErrNoTerminal: nobody is there to ask. An agent's own shell is such a place. A command that knows that Lunafold's icon runs
+	// here names it too.
+	ErrNoTerminal = errors.New("this needs your person's yes: they can give it with lunafold yes in a terminal of their own")
 )
 
 // Book is what an Asker needs of the list of machines; signing.Disk has it.
@@ -37,6 +38,8 @@ type Book interface {
 	Me() string
 	Workspace() string
 	List() contract.MachineList
+	// StillListed are the machines that List leaves out: they were taken off here, and the newest list names them all the same.
+	StillListed() []contract.Machine
 	Bytes(purpose contract.SignedPurpose, text string) (contract.SignedHead, []byte, error)
 	// Beside puts the day key's signature beside a passkey's yes, so one that travelled to another computer gives none there.
 	Beside(purpose contract.SignedPurpose, s contract.Signed) (contract.Signed, error)
@@ -48,7 +51,7 @@ type Config struct {
 	Book Book   // nil while this computer is on no list: then only Show, ShowCode, Code and MakeKey work
 	// Fresh asks the hub for newer lists. It runs when a yes button is pressed, before anything is signed. nil: it is not asked.
 	Fresh func(ctx context.Context) error
-	// Clicked: a person clicked a notice or the icon, so the page may open without a terminal.
+	// Clicked: a person clicked the line at the icon, so the page may open without a terminal.
 	Clicked bool
 	// Page: the page is used also where the key is a password and a terminal is there, as for a new key.
 	Page bool
@@ -87,7 +90,7 @@ func Open(cfg Config) *Asker {
 	}
 	a := &Asker{cfg: cfg}
 	// A program that hides that it is an agent gains a page to look at and no yes.
-	if cfg.Getenv(underAgent) == "" {
+	if UnderAgent(cfg.Getenv) == "" {
 		a.tty, _ = cfg.TTY()
 	}
 	if hasScreen(cfg.GOOS, cfg.Getenv) && (cfg.Clicked || a.tty != nil && (cfg.Page || !a.byPassword())) {
@@ -108,6 +111,9 @@ func (a *Asker) Close() {
 		a.tty.close()
 	}
 }
+
+// HasScreen is hasScreen for this system.
+func HasScreen(getenv func(string) string) bool { return hasScreen(runtime.GOOS, getenv) }
 
 // hasScreen says whether a browser of this computer can be in front of the person.
 func hasScreen(goos string, getenv func(string) string) bool {
@@ -172,12 +178,21 @@ func (a *Asker) Tell(text string) {
 	}
 }
 
+// End is the last sentence on the page. Without it "One moment", or the step before, stands there for good. A terminal hears the end from
+// the command itself.
+func (a *Asker) End(text string) {
+	if a.web != nil {
+		a.web.tell(clean(text))
+	}
+}
+
 // Question is one thing that needs the yes. Each text of Texts has a button of its own.
 type Question struct {
-	Purpose contract.SignedPurpose // list or deletes
+	Purpose contract.SignedPurpose // list, deletes or here
 	Texts   []string
 	Lines   []string // more to know, under what the texts themselves say
 	Asked   string   // who asked, and when
+	Where   string   // of many deletes, the folder as the person knows it; "": the name of the space
 	No      string   // the button that is no yes; "": "No", or the one that belongs to the question
 	// Cosign adds a second signature to the list that Change makes: that of a new recovery code. nil: none.
 	Cosign func(contract.Signed) (contract.Signed, error)
@@ -204,13 +219,19 @@ func (a *Asker) Ask(ctx context.Context, q Question) (which int, s contract.Sign
 			return 0, s, errors.New(needsScreen(list, me))
 		}
 	}
+	// The next list never names them again, so the question has to say that too.
+	was := list
+	was.Machines = slices.Concat(list.Machines, a.cfg.Book.StillListed())
 	sc := &screen{Screen: Screen{Asked: q.Asked}}
 	raws, heads := make([][]byte, len(q.Texts)), make([]contract.SignedHead, len(q.Texts))
 	no := q.No
 	for i, text := range q.Texts {
-		w, err := words(list, me, q.Purpose, text)
+		w, err := words(was, me, q.Purpose, text)
 		if err != nil {
 			return 0, s, err
+		}
+		if q.Purpose == contract.PurposeDeletes && q.Where != "" {
+			w.lines = []string{theyAreIn(q.Where)}
 		}
 		if heads[i], raws[i], err = a.cfg.Book.Bytes(q.Purpose, text); err != nil {
 			return 0, s, err
@@ -330,11 +351,22 @@ func (a *Asker) Show(ctx context.Context, s Screen) (button int, err error) {
 // codeWarning stands beside the code and in the file with it (page.html).
 const codeWarning = "Only the window that Lunafold opens here asks for this code. Its address begins with localhost."
 
-// ShowCode shows the recovery code. It returns nil once the person says that he saved it.
+// ShowCode shows the recovery code. It returns nil once the person says that he saved it. A run that was cut before it had its key
+// showed another one, and nobody knows whether he saved that.
 func (a *Asker) ShowCode(ctx context.Context, code string) error {
+	return a.showCode(ctx, code, "Only this code counts from now on. If you saved one before, throw it away.")
+}
+
+// ShowNewCode is ShowCode for a code that takes the place of another one, which counts until the yes.
+func (a *Asker) ShowNewCode(ctx context.Context, code string) error {
+	return a.showCode(ctx, code, "It counts after your yes. Keep the one from before until then.")
+}
+
+func (a *Asker) showCode(ctx context.Context, code, counts string) error {
 	_, err := a.ask(ctx, &screen{Screen: Screen{Title: "This is your recovery code", Lines: []string{
 		"It opens your .env values and lets a new computer in when all others are off.",
 		"Keep it where you keep your passwords. Lunafold cannot show it again.",
+		counts,
 		codeWarning,
 	}}, code: code, buttons: []button{newButton("I saved it", needClick)}})
 	return err

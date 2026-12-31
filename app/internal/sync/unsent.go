@@ -39,6 +39,7 @@ func (e *engine) noteUnsent(out *scanOut, changes []change) {
 		e.unsent[f.Path] = f
 	}
 	e.noteCommand()
+	e.noteHome(out)
 	hidden := maps.Clone(out.unseen)
 	maps.DeleteFunc(hidden, func(dir string, _ bool) bool { return e.shut[dir] }) // on the list as a whole (leaveShut)
 	e.looked = e.looked || out.full && len(out.alone) == 0 && len(hidden) == 0

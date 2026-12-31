@@ -2,7 +2,6 @@ package sync
 
 import (
 	"bytes"
-	"cmp"
 	"context"
 	"io"
 	"maps"
@@ -239,7 +238,9 @@ func (e *engine) leadsAway(ctx context.Context, p string, en *contract.Entry) (b
 // withLinks adds to deletes what this device only recorded of the worktrees that another one made in the linked folder, at a path
 // that is not here (leadsAway, gitdirInside): the entry goes with its repository, also when another clone is in that place, and the
 // `.git` file with the folder around it. Else a project that is deleted here comes back everywhere with nothing else in it. Only an
-// entry that keeps the name of a commit in another repository here stays: the project was renamed or copied (treeElsewhere).
+// entry that keeps the name of a commit in another repository here stays: the project was renamed or copied (treeElsewhere). What is on
+// its way here stays too, and with the file gitdir the whole entry: this device asked for it, since it holds work that the delete had not
+// seen (deletedHere).
 func (e *engine) withLinks(out *scanOut, deletes []change) []change {
 	phases, stays := map[string]int{}, map[string]bool{}
 	for d := range out.left {
@@ -254,13 +255,13 @@ func (e *engine) withLinks(out *scanOut, deletes []change) []change {
 		if len(phases) == 0 {
 			break
 		}
-		entry, d := treeEntry(p), parentOf(p)
+		entry, d, with := treeEntry(p), parentOf(p), p
 		if entry != "" {
-			d = parentOf(parentOf(entry))
+			d, with = parentOf(parentOf(entry)), joinPath(entry, "gitdir")
 		} else if baseOf(p) != ".git" || r.Kind != contract.EntryFile {
 			continue
 		}
-		if phase, gone := phases[d]; gone && r.remote() && !r.observed() && out.items[p] == nil && !e.reviewHeld(p) {
+		if phase, gone := phases[d]; gone && !e.comesLater(p) && !e.comesLater(with) && r.remote() && !r.observed() && out.items[p] == nil && !e.reviewHeld(p) {
 			if _, known := stays[entry]; !known {
 				stays[entry] = entry != "" && e.namedElsewhere(out, entry)
 			}
@@ -305,9 +306,14 @@ func (e *engine) gitdirThere(ctx context.Context, entry string, en *contract.Ent
 		return t.data, nil
 	}
 	where := joinPath(entry, "gitdir")
-	if en = cmp.Or(en, e.coming[where]); en == nil {
-		var err error
-		if en, err = e.indexEntry(ctx, where); err != nil {
+	var err error
+	if comes := e.coming[where]; en == nil && comes != nil {
+		if en, _, err = e.counts(where, comes, nil); err != nil {
+			return nil, err
+		}
+	}
+	if en == nil {
+		if en, _, err = e.hubNow(ctx, where); err != nil {
 			return nil, err
 		}
 	}
@@ -323,7 +329,7 @@ func (e *engine) gitdirThere(ctx context.Context, entry string, en *contract.Ent
 
 // stored is the content of the small file that the router has at p now; nil when it has none.
 func (e *engine) stored(ctx context.Context, p string) ([]byte, error) {
-	en, err := e.indexEntry(ctx, p)
+	en, _, err := e.hubNow(ctx, p)
 	if err != nil {
 		return nil, err
 	}

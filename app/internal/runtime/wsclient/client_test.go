@@ -92,7 +92,7 @@ func (fr *fakeRouter) serve(w http.ResponseWriter, r *http.Request) {
 	if st := fr.reject.Load(); st != 0 {
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(int(st))
-		code := map[int32]contract.ErrorCode{401: contract.CodeUnauthorized, 403: contract.CodeOriginMismatch, 400: contract.CodeUnsupportedVersion, 426: contract.CodeUpgradeRequired, 429: contract.CodeRateLimited}[st]
+		code := map[int32]contract.ErrorCode{401: contract.CodeUnauthorized, 403: contract.CodeOriginMismatch, 404: contract.CodeNotFound, 400: contract.CodeUnsupportedVersion, 426: contract.CodeUpgradeRequired, 429: contract.CodeRateLimited}[st]
 		retry := int64(30)
 		_ = json.NewEncoder(w).Encode(contract.ErrorResponse{Error: contract.ErrorBody{Code: code, Message: "rejected", RetryAfterMs: &retry}})
 		return
@@ -811,6 +811,65 @@ func TestAGatewaysPageStopsNothing(t *testing.T) {
 		case <-time.After(5 * time.Second):
 			t.Fatalf("%d: the router's own 401 did not stop it", status)
 		}
+	}
+}
+
+// ahead is the system's clock, some time ahead of it.
+type ahead struct {
+	contract.Clock
+	by atomic.Int64
+}
+
+func (c *ahead) Now() time.Time { return c.Clock.Now().Add(time.Duration(c.by.Load())) }
+
+// Cloudflare's own 404 for minutes is a deploy or an outage: nothing is said of the hub, and it goes on. One that stays is a hub
+// that somebody deleted, and the client still tries, for it may come back.
+func TestAHubThatIsGone(t *testing.T) {
+	fr := newFakeRouter(t)
+	fr.page.Store("<html>There is nothing here yet</html>")
+	fr.reject.Store(404)
+	cfg, clock := testConfig(fr), &ahead{Clock: contract.SystemClock}
+	cfg.Clock = clock
+	c := New(cfg)
+	_, done := start(t, c)
+	tries := func(n int) *contract.ErrorBody {
+		t.Helper()
+		for range n {
+			select {
+			case <-fr.headers:
+			case err := <-done:
+				t.Fatalf("it stopped: %v", err)
+			case <-time.After(5 * time.Second):
+				t.Fatal("no more tries")
+			}
+		}
+		return c.Status().LastError
+	}
+	gone := func(e *contract.ErrorBody) bool { return e != nil && e.Details["gone"] == true }
+	tries(2)
+	clock.by.Store(int64(contract.HubGoneAfterMs*time.Millisecond - time.Minute))
+	if e := tries(3); e == nil || gone(e) {
+		t.Errorf("after nine minutes: %+v", e)
+	}
+	fr.reject.Store(0)
+	rc := fr.accept(t)
+	waitState(t, c, contract.ConnReady)
+	if e := c.Status().LastError; e != nil {
+		t.Errorf("it is back: %+v", e)
+	}
+	fr.reject.Store(404)
+	_ = rc.ws.CloseNow()
+	if e := tries(4); gone(e) {
+		t.Error("the time before it was back counts")
+	}
+	clock.by.Store(int64(2 * contract.HubGoneAfterMs * time.Millisecond))
+	if e := tries(3); !gone(e) {
+		t.Errorf("after ten minutes more: %+v", e)
+	}
+	// The hub's own 404 is a hub.
+	fr.page.Store("")
+	if e := tries(3); gone(e) {
+		t.Errorf("the hub's own answer: %+v", e)
 	}
 }
 

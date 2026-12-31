@@ -79,7 +79,7 @@ func (b *ruleBook) changeOf(ns string, e contract.Entry, before, stamp int64) (c
 		for _, p := range e.Chunks {
 			size += p.Size
 		}
-		c.Content, c.Exec = contract.ContentID(e.Chunks), e.Exec
+		c.Content, c.Exec, c.Wal = contract.ContentID(e.Chunks), e.Exec, e.Wal
 		if size != e.Size {
 			return c, errRuleContent
 		}
@@ -91,7 +91,7 @@ func (b *ruleBook) changeOf(ns string, e contract.Entry, before, stamp int64) (c
 	if c.Content != e.ContentID {
 		return c, errRuleContent
 	}
-	c.MtimeMs, c.BytesFrom, c.Override = e.MtimeMs, e.BytesFrom, e.NeverSyncOverride
+	c.MtimeMs, c.BytesFrom, c.Override, c.Result, c.Cut = e.MtimeMs, e.BytesFrom, e.NeverSyncOverride, e.Result, e.Cut
 	return c, nil
 }
 
@@ -412,6 +412,15 @@ func TestSignedRulesTable(t *testing.T) {
 	sentK := w.checked(ruleSigned(t, a, ruleFile(p, "sent"), 100, 150))[0].K
 	sent := w.own(at100.K, "written since")
 	sent.Sent = sentK.Sum
+	ownGone := ruleSigned(t, a, goneEntry(p), 100, 180)
+	deletedSent := deleted
+	deletedSent.Sent = w.checked(ownGone)[0].K.Sum
+	again := ruleSigned(t, a, ruleFile(p, "here"), 100, 180)
+	sentAgain := at100
+	sentAgain.Sent = w.checked(again)[0].K.Sum
+	dirAgain := ruleSigned(t, a, ruleDir(p), 100, 180)
+	dirSent := dir100
+	dirSent.Sent = w.checked(dirAgain)[0].K.Sum
 	badSig := func(in incoming) incoming {
 		return ruleEdited(in, nil, func(s *contract.ChangeSigned) { s.Sig = strings.Repeat("A", 86) })
 	}
@@ -442,7 +451,12 @@ func TestSignedRulesTable(t *testing.T) {
 		{"there and back again", at100, []incoming{file("x", 100, 150), file("here", 150, 200)}, "know 200"},
 		{"deleted and made again", at100, []incoming{gone(100, 150), file("b", 150, 200)}, "land 200"},
 		{"signed again", at100, []incoming{file("here", 100, 101)}, "know 101"},
-		{"older", at100, []incoming{file("old", 0, 90)}, "send on 100 v1090, not older"},
+		// K says that its writer knew 50. So a text of 40 or 50 is one that it replaced, and one of 90 is a text that it never saw, as when the clock
+		// of that writer was ahead. Until D-1626 that one was not used either, and went away on every computer where it lay.
+		{"older", at100, []incoming{file("old", 0, 40)}, "send on 100 v1040, not older"},
+		{"the very one that K replaced", at100, []incoming{file("old", 0, 50)}, "send on 100 v1050, not older"},
+		{"older, and the writer of what is here never saw it", at100, []incoming{file("theirs", 0, 90)}, "both 90 was 100"},
+		{"that, and the same text is here", at100, []incoming{file("here", 0, 90)}, "send on 100 v1090, not older"},
 		{"the very one", at100, []incoming{ruleSigned(t, a, ruleFile(p, "here"), 50, 100)}, ""},
 		{"the same moment on two machines", at100, []incoming{file("b", 50, 100)}, "both 100 was 100"},
 		{"neither saw the other", at100, []incoming{file("b", 50, 200)}, "both 200 was 100"},
@@ -454,6 +468,7 @@ func TestSignedRulesTable(t *testing.T) {
 		{"a delete that saw it", at100, []incoming{gone(100, 200)}, "land gone 200"},
 		{"a delete after a hidden step", at100, []incoming{gone(150, 200)}, "land gone 200 keep"},
 		{"a delete that never saw it", at100, []incoming{gone(50, 200)}, "stays gone 200, send on 200 absent"},
+		{"deleted, and the delete signed again", at100, []incoming{gone(100, 150), gone(150, 200)}, "land gone 200"},
 		{"an old delete", at100, []incoming{gone(50, 90)}, "send on 100 absent, not older"},
 		// What a computer wrote and a server replaces or deletes is kept first.
 		{"a server writes over a computer's", at100, []incoming{byServer("b", 100, 200)}, "land 200 keep"},
@@ -481,13 +496,23 @@ func TestSignedRulesTable(t *testing.T) {
 		// Nothing here, and K is a delete.
 		{"made anew", gone100, []incoming{file("b", 100, 200)}, "land 200"},
 		{"made anew by one that knew of no delete", gone100, []incoming{file("b", 0, 200)}, "land 200"},
-		{"an old version of a deleted file", gone100, []incoming{file("old", 0, 90)}, "not older"},
-		{"the same moment as the delete", gone100, []incoming{file("old", 0, 100)}, ""},
+		// The delete says that its writer knew 50. So a text of 90 is no old version of what it deleted: nobody who deleted has seen it, as when
+		// that one's clock was ahead and the hub's storage went back. Until D-1589 it was not used, for as long as the clock had been ahead.
+		{"an old version of a deleted file", gone100, []incoming{file("old", 0, 40)}, "not older"},
+		{"the very text that was deleted", gone100, []incoming{file("old", 0, 50)}, "not older"},
+		{"a text that the delete did not see", gone100, []incoming{file("new", 50, 90)}, "land 90"},
+		{"two of them, one on top of the other", gone100, []incoming{file("new", 50, 80), file("newer", 80, 90)}, "land 90"},
+		{"an older delete", gone100, []incoming{gone(50, 90)}, "not older"},
+		{"it landed, and the hub shows that delete", here{Is: standsTaken, K: gone100.K, Content: contentOf(ruleFile(p, "new"))}, []incoming{gone(50, 100)}, "send on 100 absent"},
+		{"one of which nobody knows what it saw", here{K: known{Stamp: 100, By: gone100.K.By, Gone: true, Sum: gone100.K.Sum}}, []incoming{file("new", 50, 90)}, "not older"},
+		{"the same moment as the delete", gone100, []incoming{file("old", 0, 100)}, "not older"},
 		{"a newer delete", gone100, []incoming{gone(0, 200)}, "know gone 200"},
 		// Nothing here, and K is an entry that the disk lost.
 		{"lost, the very one", lost, []incoming{ruleSigned(t, a, ruleFile(p, "here"), 50, 100)}, "land 100"},
 		{"lost, a newer one", lost, []incoming{file("b", 100, 200)}, "land 200"},
-		{"lost, an older one", lost, []incoming{file("old", 0, 90)}, "not older"},
+		{"lost, another one of the same moment", lost, []incoming{file("b", 0, 100)}, "land 100"},
+		{"lost, an older one", lost, []incoming{file("old", 0, 40)}, "not older"},
+		{"lost, and one that its writer never saw", lost, []incoming{file("theirs", 0, 90)}, "land 90"},
 		{"lost, and nothing at the hub", lost, nil, ""},
 		// Nothing here, nothing known.
 		{"new", here{}, []incoming{file("b", 0, 200)}, "land 200"},
@@ -498,16 +523,30 @@ func TestSignedRulesTable(t *testing.T) {
 		{"deleted here, the hub has it as it was", deleted, []incoming{ruleSigned(t, a, ruleFile(p, "here"), 50, 100)}, "send on 100 v0"},
 		{"deleted here, a newer text comes", deleted, []incoming{file("b", 100, 200)}, "land 200"},
 		{"deleted here, signed again there", deleted, []incoming{file("here", 100, 200)}, "know 200, send on 200 v1200"},
+		{"deleted here, another text of the same moment", deleted, []incoming{file("b", 0, 100)}, "land 100"},
+		{"deleted here, the same text of the same moment", deleted, []incoming{file("here", 0, 100)}, "know 100, send on 100 v1100"},
 		{"deleted here and there", deleted, []incoming{gone(100, 200)}, "know gone 200"},
-		{"deleted here, the hub shows an older one", deleted, []incoming{file("old", 0, 90)}, "send on 100 v1090, not older"},
+		{"deleted here, the hub shows an older one", deleted, []incoming{file("old", 0, 40)}, "send on 100 v1040, not older"},
+		{"deleted here, and the hub shows one that nobody saw", deleted, []incoming{file("theirs", 0, 90)}, "land 90"},
 		// Neither of two of one pull saw the other: the first one has to be here before it can be kept.
 		{"two of one pull", at100, []incoming{file("x", 100, 150), file("b", 100, 200)}, "land 150, both 200 was 150"},
 		{"two of one pull, a delete", at100, []incoming{file("x", 100, 150), gone(100, 200)}, "land 150, stays gone 200, send on 200 absent"},
 		{"two of one pull, none here", here{}, []incoming{file("x", 0, 150), file("b", 0, 200)}, "land 150, both 200 was 150"},
+		{"two of one pull, and back to the first one", at100, []incoming{file("x", 100, 150), file("b", 100, 200), file("x", 200, 250)}, "land 150, know 250"},
+		{"a new text, a delete that never saw it, the text again, and a delete", here{}, []incoming{file("x", 0, 150), gone(100, 200), file("x", 200, 250), gone(250, 300)}, "land 150, land gone 300"},
 		{"what is here becomes a copy, then two more steps", at100, []incoming{file("x", 0, 150), file("b", 150, 200)}, "both 200 was 100"},
 		{"a delete that stays, then a new text", at100, []incoming{gone(50, 150), file("b", 150, 200)}, "both 200"},
 		// This device's own change comes back, and its answer was lost.
 		{"its own, and it wrote since", sent, []incoming{ruleSigned(t, a, ruleFile(p, "sent"), 100, 150)}, "know 150, send on 150 v0"},
+		{"its own delete after a text that it never saw", deletedSent, []incoming{file("b", 100, 150), ownGone}, "land 150, stays gone 180, send on 180 absent"},
+		{"that, and the text goes up on top of it", deletedSent, []incoming{file("b", 100, 150), ownGone, file("b", 180, 200)}, "land 150, know 200"},
+		{"its own, then one on top of it", sentAgain, []incoming{again, file("b", 180, 200)}, "know 180, land 200"},
+		{"its own, then a server's on top of it", sentAgain, []incoming{again, byServer("b", 180, 200)}, "know 180, land 200 keep"},
+		{"its own folder, then a server's delete", dirSent, []incoming{dirAgain, goneByServer(180, 200)}, "know 180, land gone 200"},
+		{"its own delete, then a new text", deletedSent, []incoming{ownGone, file("b", 180, 200)}, "know gone 180, land 200"},
+		{"its own delete, and nothing else", deletedSent, []incoming{ownGone}, "know gone 180"},
+		{"its own after a delete that never saw it", sentAgain, []incoming{gone(100, 150), again}, "know 180"},
+		{"its own older text after another's", sent, []incoming{file("b", 100, 120), ruleSigned(t, a, ruleFile(p, "sent"), 100, 150)}, "both 120, both 150 was 120"},
 		{"its own, then another's", sent, []incoming{ruleSigned(t, a, ruleFile(p, "sent"), 100, 150), file("b", 150, 200)}, "both 200"},
 		// The hub shows less than this device knows.
 		{"nothing there", at100, nil, "send on 100 absent"},
@@ -516,7 +555,9 @@ func TestSignedRulesTable(t *testing.T) {
 		{"an invented delete", at100, []incoming{badSig(gone(100, 1<<40))}, "send on 100 absent, not signature"},
 		{"unsigned", at100, []incoming{{Path: p, Entry: &contract.Entry{Path: p, Kind: contract.EntryDir, Version: 3}}}, "send on 100 v3, not unsigned"},
 		{"one that does not check out, and nothing here", here{}, []incoming{badSig(file("evil", 0, 200))}, "not signature"},
-		{"an old one in the middle says nothing", at100, []incoming{file("old", 0, 90), file("b", 100, 200)}, "land 200"},
+		{"an old one in the middle says nothing", at100, []incoming{file("old", 0, 40), file("b", 100, 200)}, "land 200"},
+		{"one that nobody saw in the middle, and one on top of what is here", at100, []incoming{file("theirs", 0, 90), file("b", 100, 200)}, "both 200 keep was 100"},
+		{"what is here becomes a copy, then a delete of both", at100, []incoming{file("b", 50, 200), gone(200, 250)}, "both 200 was 100, land gone 250"},
 		// What this program does not know, or cannot know yet.
 		{"format 2", at100, []incoming{format(file("b", 100, 200))}, "wait, not format"},
 		{"format 2, and a change here", changed, []incoming{format(file("b", 100, 200))}, "wait, not format"},
@@ -552,7 +593,7 @@ func TestSignedRulesTable(t *testing.T) {
 	}
 
 	// While more of the feed is on the way, the last change says nothing of what the hub has.
-	if got := say(w.r.plan(at100, w.checked(file("old", 0, 90)), false)); got != "" {
+	if got := say(w.r.plan(at100, w.checked(file("old", 0, 40)), false)); got != "" {
 		t.Errorf("an old one in the middle of a feed: %s", got)
 	}
 	if got := say(w.r.plan(at100, nil, false)); got != "" {
@@ -637,6 +678,8 @@ func TestSignedRulesHackedHub(t *testing.T) {
 		return ruleSigned(t, b, ruleFile(p, text), before, stamp)
 	}
 
+	// Until D-1626 the one with the newer text made no copy and only sent its own again. That was too little: when a third one had signed the older
+	// text again meanwhile, it went away. Now each keeps both, and the texts have two different names.
 	t.Run("each of two computers gets only its own change, and later both", func(t *testing.T) {
 		books := ruleBooks()
 		ours, theirs := file(books[devA], "A wrote", 100, 201), file(books[devB], "B wrote", 100, 202)
@@ -649,11 +692,8 @@ func TestSignedRulesHackedHub(t *testing.T) {
 			}
 			h := w.taken(mine)
 			plan := w.r.plan(h, w.checked(other), true)
-			if len(plan.Steps) == 0 { // the hub shows the older one: this machine sends its own again
-				if plan.Before != h.K.Stamp || !plan.Send {
-					t.Fatalf("%s: %s", me, say(plan))
-				}
-				continue
+			if len(plan.Steps) != 1 {
+				t.Fatalf("%s: %s", me, say(plan))
 			}
 			s := plan.Steps[0]
 			if s.Do != deedBoth || s.Was != h.K {
@@ -661,7 +701,7 @@ func TestSignedRulesHackedHub(t *testing.T) {
 			}
 			names[me], _ = copyName(p, s.Was, books[me].list, func(string) (bool, bool) { return false, false })
 		}
-		if names[devA] == "" || names[devB] != "" {
+		if names[devA] == "" || names[devB] == "" || names[devA] == names[devB] {
 			t.Fatalf("copies: %v", names)
 		}
 		// A third machine that took A's first makes the very same copy.
@@ -726,82 +766,34 @@ func TestSignedRulesHackedHub(t *testing.T) {
 	})
 }
 
+// What belongs together: state.md §18.11. TestSignedPairs asks the engine the same, and what it does then.
 func TestSignedRulesPair(t *testing.T) {
-	books := ruleBooks()
-	a, b, server := books[devA], books[devB], books[devC]
-	const db, wal = "work/app.db", "work/app.db-wal"
-	r := a.rules()
-	w := rulePlace{t, r, db}
-	x := func(by *ruleBook, text string, before, stamp int64) incoming {
-		return ruleSigned(t, by, ruleFile(db, text), before, stamp)
-	}
-	l := func(by *ruleBook, text string, before, stamp int64) incoming {
-		return ruleSigned(t, by, ruleFile(wal, text), before, stamp)
-	}
-	noWal := func(by *ruleBook, before, stamp int64) incoming {
-		return ruleSigned(t, by, goneEntry(wal), before, stamp)
-	}
-	hx, hw := w.taken(x(a, "db 1", 0, 100)), w.taken(l(a, "rows 1", 0, 100))
-	hwOwn := here{Is: standsOwn, K: hw.K, Content: contentOf(ruleFile(wal, "rows of this machine"))}
-	hxOwn := here{Is: standsOwn, K: hx.K, Content: contentOf(ruleFile(db, "changed on this machine"))}
-	gone100 := here{K: w.checked(noWal(a, 0, 100))[0].K}
-	format := func(in incoming) incoming {
-		return ruleEdited(in, nil, func(s *contract.ChangeSigned) { s.Format = 2 })
-	}
-
+	at := func(by string, stamp int64) known { return known{Stamp: stamp, By: by, Sum: "s"} }
+	gone := func(by string, stamp int64) known { return known{Stamp: stamp, By: by, Gone: true, Sum: "g"} }
+	has := func(k known) walSeen { return walSeen{k: k} }
 	for _, c := range []struct {
-		name     string
-		db, wal  here
-		dbs, was []incoming
-		want     string
+		name    string
+		db, wal known
+		hub     walSeen
+		want    string
 	}{
-		{"both come", hx, hw, []incoming{x(b, "db 2", 100, 200)}, []incoming{l(b, "rows 2", 100, 200)}, "db: land 200; wal: land 200"},
-		{"both come, new", here{}, here{}, []incoming{x(b, "db 2", 0, 200)}, []incoming{l(b, "rows 2", 0, 200)}, "db: land 200; wal: land 200"},
-		{"the -wal is empty now", hx, hw, []incoming{x(b, "db 2", 100, 200)}, []incoming{noWal(b, 100, 200)}, "db: land 200; wal: land gone 200"},
-		{"only rows came: the database is signed with them", hx, hw, []incoming{x(b, "db 1", 100, 200)}, []incoming{l(b, "rows 2", 100, 200)}, "db: know 200; wal: land 200"},
-		{"a new database with an old -wal", hx, hw, []incoming{x(b, "db 2", 100, 200)}, []incoming{l(a, "rows 1", 0, 100)}, "db: land 200; wal: ; old 100"},
-		{"on a new machine, too", here{}, here{}, []incoming{x(b, "db 2", 100, 200)}, []incoming{l(a, "rows 1", 0, 100)}, "db: land 200; wal: ; old 100"},
-		{"an old -wal beside the database that is here", here{Is: hx.Is, K: hx.K, Content: hx.Content}, here{}, nil, []incoming{l(b, "rows 0", 0, 50)}, "db: ; wal: ; old 50"},
-		{"no word of the -wal that is here", hx, hw, []incoming{x(b, "db 2", 100, 200)}, nil, "db: land 200; wal: ; old 100"},
-		{"a new -wal without its database", hx, hw, nil, []incoming{l(b, "rows 2", 100, 200)}, "db: ; wal: ; wait"},
-		{"a new -wal beside an older database", hx, hw, []incoming{x(b, "db 2", 100, 200)}, []incoming{l(b, "rows 3", 200, 300)}, "db: ; wal: ; wait"},
-		{"the delete of the -wal here, alone", hx, hw, nil, []incoming{noWal(b, 100, 200)}, "db: ; wal: ; wait"},
-		{"the delete of a -wal that is not here", hx, here{}, nil, []incoming{noWal(b, 50, 200)}, "db: ; wal: know gone 200"},
-		{"one stamp of two machines", hx, hw, []incoming{x(b, "db 2", 100, 200)}, []incoming{l(server, "rows 2", 100, 200)}, "db: ; wal: ; wait"},
-		{"a database without a -wal", hx, here{}, []incoming{x(b, "db 2", 100, 200)}, nil, "db: land 200; wal: "},
-		{"and its last -wal was deleted", hx, gone100, []incoming{x(b, "db 2", 100, 200)}, nil, "db: land 200; wal: "},
-		{"a hidden step: both are kept", hx, hw, []incoming{x(b, "db 2", 150, 200)}, []incoming{l(b, "rows 2", 150, 200)}, "db: land 200 keep; wal: land 200 keep; keep"},
-		{"a hidden step in one half: both are kept", hx, hw, []incoming{x(b, "db 1", 100, 200)}, []incoming{l(b, "rows 2", 150, 200)}, "db: know 200; wal: land 200 keep; keep"},
-		{"neither saw the other: both are copied", hx, hw, []incoming{x(b, "db 2", 50, 200)}, []incoming{l(b, "rows 2", 50, 200)}, "db: both 200 was 100; wal: both 200 was 100; both"},
-		{"new rows here, not sent", hx, hwOwn, []incoming{x(b, "db 2", 100, 200)}, []incoming{noWal(b, 100, 200)}, "db: land 200; wal: land gone 200; both"},
-		{"new rows here in a -wal that nobody knows", hx, here{Is: standsOwn, Content: hwOwn.Content}, []incoming{x(b, "db 2", 100, 200)}, nil, "db: land 200; wal: ; both"},
-		{"new rows here in the database, not sent", hxOwn, hw, []incoming{x(b, "db 2", 100, 200)}, []incoming{l(b, "rows 2", 100, 200)}, "db: both 200; wal: land 200; both"},
-		{"deleted elsewhere, and new rows here in the -wal alone", hx, hwOwn, []incoming{ruleSigned(t, b, goneEntry(db), 100, 200)}, []incoming{noWal(b, 100, 200)}, "db: stays gone 200; wal: stays gone 200; send"},
-		{"deleted elsewhere, and new rows here in the database alone", hxOwn, hw, []incoming{ruleSigned(t, b, goneEntry(db), 100, 200)}, []incoming{noWal(b, 100, 200)}, "db: stays gone 200; wal: stays gone 200; send"},
-		{"deleted elsewhere by one who never saw it", hx, hw, []incoming{ruleSigned(t, b, goneEntry(db), 50, 200)}, []incoming{noWal(b, 50, 200)}, "db: stays gone 200; wal: stays gone 200; send"},
-		{"both deleted", hx, hw, []incoming{ruleSigned(t, b, goneEntry(db), 100, 200)}, []incoming{noWal(b, 100, 200)}, "db: land gone 200; wal: land gone 200"},
-		{"one half is of a newer program", hx, hw, []incoming{x(b, "db 2", 100, 200)}, []incoming{format(l(b, "rows 2", 100, 200))}, "db: ; wal: ; wait"},
-		{"the hub shows older ones of both", hx, hw, []incoming{x(b, "db 0", 0, 50)}, []incoming{l(b, "rows 0", 0, 50)}, "db: ; wal: ; send"},
+		{"both", at(devB, 200), at(devA, 100), has(at(devB, 200)), ""},
+		{"both, new here", at(devB, 200), known{}, has(at(devB, 200)), ""},
+		{"never one", at(devB, 200), known{}, walSeen{}, ""},
+		{"none since a delete", at(devB, 200), gone(devA, 100), walSeen{}, ""},
+		{"deleted with it", at(devB, 200), at(devA, 100), has(gone(devB, 200)), ""},
+		{"deleted before it", at(devB, 200), at(devA, 50), has(gone(devA, 100)), ""},
+		{"deleted after it", at(devB, 200), at(devB, 200), has(gone(devA, 300)), halfOther},
+		{"no word of it", at(devB, 200), at(devA, 100), walSeen{}, halfMissing},
+		{"no word of it, and the database is the same", at(devB, 200), at(devB, 200), walSeen{}, halfMissing},
+		{"one that does not count", at(devB, 200), known{}, walSeen{not: true}, halfNot},
+		{"one before it", at(devB, 200), known{}, has(at(devA, 100)), halfOther},
+		{"one after it", at(devB, 200), at(devA, 100), has(at(devB, 300)), halfOther},
+		{"one stamp of two machines", at(devB, 200), at(devA, 100), has(at(devC, 200)), halfOther},
 	} {
-		t.Run(c.name, func(t *testing.T) {
-			p := r.planPair(c.db, c.wal, w.checked(c.dbs...), w.checked(c.was...), len(c.dbs)+len(c.was) > 0 && c.dbs != nil && c.was != nil)
-			steps := func(p signedPlan) string { return say(signedPlan{Steps: p.Steps}) }
-			got := "db: " + steps(p.DB) + "; wal: " + steps(p.Wal)
-			for _, f := range []struct {
-				on   bool
-				name string
-			}{{p.OldWal.is(), fmt.Sprint("old ", p.OldWal.Stamp)}, {p.Keep, "keep"}, {p.Both, "both"}, {p.Wait, "wait"}, {p.DB.Send && p.Wal.Send, "send"}} {
-				if f.on {
-					got += "; " + f.name
-				}
-			}
-			if p.DB.Send != p.Wal.Send || p.DB.Send && (p.DB.Base == nil || p.Wal.Base == nil) {
-				t.Fatal("one half goes up alone, or on top of nothing")
-			}
-			if got != c.want {
-				t.Fatalf("got  %s\nwant %s", got, c.want)
-			}
-		})
+		if got := pairOf(c.db, c.wal, c.hub); got != c.want {
+			t.Errorf("%s: %q, want %q", c.name, got, c.want)
+		}
 	}
 }
 
@@ -815,7 +807,7 @@ func TestSignedRulesSign(t *testing.T) {
 		in := incoming{Path: p.Change.Path, Signed: &p.Signed}
 		if p.Change.Op != contract.OpDelete {
 			e := contract.Entry{Path: p.Change.Path, Kind: p.Change.Kind, Chunks: p.Change.Chunks, ContentID: p.Change.ContentID, Target: p.Change.Target,
-				MtimeMs: *p.Change.MtimeMs, BytesFrom: p.Change.BytesFrom, NeverSyncOverride: p.Change.NeverSyncOverride}
+				MtimeMs: *p.Change.MtimeMs, BytesFrom: p.Change.BytesFrom, NeverSyncOverride: p.Change.NeverSyncOverride, Result: p.Change.Result, Cut: p.Change.Cut}
 			if p.Change.Op == contract.OpMkdir {
 				e.Kind = contract.EntryDir
 			}
@@ -852,6 +844,7 @@ func TestSignedRulesSign(t *testing.T) {
 	put.MtimeMs = new(int64)
 	*put.MtimeMs = -7
 	put.NeverSyncOverride = true
+	put.Result, put.Cut = true, true
 	if got = one(put, now-1); got.Change.BytesFrom != devC || *got.Change.MtimeMs != 0 || got.Signed.Stamp != now {
 		t.Errorf("a file: %+v", got)
 	}

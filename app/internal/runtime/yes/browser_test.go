@@ -7,6 +7,7 @@ import (
 	"os"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/hazemdawahi/lunafold/app/internal/contract"
 	"github.com/hazemdawahi/lunafold/app/internal/signing"
@@ -28,11 +29,20 @@ func TestInABrowser(t *testing.T) {
 			return func() {}, nil
 		}})
 	defer a.Close()
+	if kinds == "over" { // the time of the page is over while a password stands in it, as yesPageTtlMs does it
+		key := password(t, dir)
+		b.list.Machines[0].Yes = &key
+		time.AfterFunc(10*time.Second, func() { a.web.stop(); say("over") })
+		if _, err := a.Yes(t.Context(), contract.PurposeList, b.next(t, withoutPC)); !errors.Is(err, ErrClosed) {
+			t.Fatal(err)
+		}
+		return
+	}
 	if err := a.ShowCode(t.Context(), "0W3G-E1R7-0W3G-E1R7-0W3G-E1R7-0W3G-E1R7"); err != nil {
 		t.Fatal(err)
 	}
 	for _, kind := range strings.Fields(kinds) {
-		key, err := a.MakeKey(t.Context(), Who{testWorkspace, testMe, "MacBook Air"})
+		key, err := a.MakeKey(t.Context(), Who{testWorkspace, testMe, "MacBook Air", ""})
 		if err != nil || key.Kind != kind {
 			t.Fatalf("%+v %v", key, err)
 		}

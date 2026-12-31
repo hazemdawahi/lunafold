@@ -206,6 +206,17 @@ func (l *localFS) identity() (treeID, error) {
 // diskOf: a volume's serial number stays the same, so no record has to be recognized by its disk (treeID.same).
 func diskOf(string) string { return "" }
 
+// totalBytes is the size of the root's volume.
+func (l *localFS) totalBytes() (int64, error) {
+	root, err := windows.UTF16PtrFromString(l.root)
+	if err != nil {
+		return 0, err
+	}
+	var total uint64
+	err = windows.GetDiskFreeSpaceEx(root, nil, &total, nil)
+	return int64(total), err
+}
+
 // freeBytes is the space available to the user on the root's volume.
 func (l *localFS) freeBytes() (int64, error) {
 	root, err := windows.UTF16PtrFromString(l.root)
@@ -471,6 +482,9 @@ func statOpened(d dirHandle, name string) (localStat, error) {
 	defer windows.CloseHandle(h)
 	return statHandle(h)
 }
+
+// mayRead: nobody knows before the file is opened, and the look at the room opens none.
+func mayRead(dirHandle, string) bool { return true }
 
 // statBelow is statAt for an entry any number of folders below d. No link on the way is followed.
 func statBelow(d dirHandle, rel string) (localStat, error) {
@@ -804,17 +818,24 @@ func openRWAt(d dirHandle, name, rel string) (*os.File, error) {
 // the search index) can open the new file in a way that would keep it from being renamed.
 const tempAccess = windows.FILE_GENERIC_READ | windows.FILE_GENERIC_WRITE | windows.DELETE
 
-// openPart opens the temp file tmp that a cut download left in d (state.md §5.5). nil: there is none that serves.
-func openPart(d dirHandle, tmp string) *os.File {
-	f, info, _, err := openData(d, tmp, tmp, tempAccess)
-	if err == nil {
-		if info.NumberOfLinks == 1 {
-			return f
-		}
+// openPart opens the temp file tmp that a cut download left in d (state.md §5.5). nil: there is none that serves. A virus scanner or
+// the search index can have it open right after it was closed: then it stays with all that came (errInUse), and the next try goes on in it.
+func openPart(d dirHandle, tmp string) (f *os.File, err error) {
+	var info windows.ByHandleFileInformation
+	err = whileHeld(func() (err error) {
+		f, info, _, err = openData(d, tmp, tmp, tempAccess)
+		return err
+	})
+	switch {
+	case errors.Is(err, errInUse):
+		return nil, err
+	case err == nil && info.NumberOfLinks == 1:
+		return f, nil
+	case err == nil:
 		f.Close()
 	}
 	_ = removeAt(d, tmp, false)
-	return nil
+	return nil, nil
 }
 
 // writeTemp is writeFile with the name of the temp file, tmp. A part (isPart) that is there already is written on. stays says
@@ -833,7 +854,9 @@ func (l *localFS) writeTemp(rel, tmp string, _ bool, mtimeMs int64, write func(f
 	defer closeDir(pfd)
 	var f *os.File
 	if isPart(tmp) {
-		f = openPart(pfd, tmp)
+		if f, err = openPart(pfd, tmp); err != nil {
+			return localStat{}, err
+		}
 	}
 	if f == nil {
 		h, err := ntOpen(pfd, tmp, tempAccess, windows.FILE_CREATE, windows.FILE_NON_DIRECTORY_FILE|windows.FILE_OPEN_REPARSE_POINT, nil)
@@ -847,7 +870,10 @@ func (l *localFS) writeTemp(rel, tmp string, _ bool, mtimeMs int64, write func(f
 	cleanup := func(err error) {
 		if !stays(err) {
 			_ = removeAt(pfd, tmp, false)
+			return
 		}
+		now := windows.NsecToFiletime(time.Now().UnixNano())
+		_ = windows.SetFileTime(h, nil, nil, &now) // it can have the file's own time by now: downloadPartKeepS begins here
 	}
 	if err = write(f); err == nil {
 		err = f.Sync()

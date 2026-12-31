@@ -1443,15 +1443,19 @@ func TestGitTagsAndStash(t *testing.T) {
 			r := newRepo(t, "Mac", "Mac", "Server")
 			mac, server := r.devs[0], r.devs[1]
 			want := map[string]string{}
+			told := []string{"refs/tags/v1"}
 			for _, d := range []*device{mac, server} {
 				d.git("tag", "-a", "v1", "-m", d.name)
 				d.write("base.txt", d.name)
 				d.git("stash", "-q")
 				if d == server {
-					want["refs/stash-1"] = d.git("rev-parse", "refs/stash")
+					want["refs/tags/v1"] = d.git("rev-parse", "refs/tags/v1")
+					first := d.git("rev-parse", "refs/stash")
 					d.write("base.txt", "once more")
 					d.git("stash", "-q")
-					want["refs/tags/v1"], want["refs/stash"] = d.git("rev-parse", "refs/tags/v1"), d.git("rev-parse", "refs/stash")
+					for _, id := range []string{first, d.git("rev-parse", "refs/stash")} {
+						want["refs/stash-"+id[:8]], told = id, append(told, "refs/stash-"+id[:8])
+					}
 				}
 			}
 			for _, i := range order {
@@ -1472,7 +1476,7 @@ func TestGitTagsAndStash(t *testing.T) {
 					}
 				}
 			}
-			r.told("refs/tags/v1", "refs/stash", "refs/stash-1")
+			r.told(told...)
 		})
 	}
 }
@@ -1616,6 +1620,7 @@ func TestGitComputerFromABackup(t *testing.T) {
 // A router from before this rule names no authority: the authority overwrites as before, any other
 // device keeps its commit on a branch.
 func TestGitOlderRouter(t *testing.T) {
+	withoutBook(t, "a hub that takes signatures names the authority, and one that does not is asked for none: TestHubNamesNoAuthorityForGit")
 	t.Parallel()
 	for name, order := range orders {
 		t.Run(name, func(t *testing.T) {
@@ -1846,6 +1851,9 @@ func TestGitKeptNames(t *testing.T) {
 	if got := keptRef("refs/tags/v1", device, id, keptDigits, at); got != "refs/lunafold/conflicts/Adas-Mac-Book/20260304T040607Z/refs/tags/v1" {
 		t.Errorf("a tag is kept as %s", got)
 	}
+	if got := keptRef("refs/stash", device, id, keptDigits, at); got != "refs/lunafold/conflicts/Adas-Mac-Book/20260304T040607Z/refs/stash-"+id[:8] {
+		t.Errorf("an entry of the stash is kept as %s", got)
+	}
 }
 
 // Another commit already has the short name: the whole id makes the name, on either side.
@@ -1875,6 +1883,7 @@ type gitWorld struct {
 	mu            gosync.Mutex // an act may run inside a device's sync
 	rnd           *rand.Rand
 	made, dropped map[string]string
+	before        map[string]string // of a commit: the one before it (commitOn)
 	log           []string
 	anew          bool // somebody also begins the repository anew (state.md §12.2)
 }

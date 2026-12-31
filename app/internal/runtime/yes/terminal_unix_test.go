@@ -224,6 +224,73 @@ func TestAQuestionThatIsTakenBackGivesTheTerminalBack(t *testing.T) {
 	}
 }
 
+// He is in the middle of his password while another computer answers. The rest of it is not shown, and no question and no shell gets it.
+func TestAPasswordThatIsHalfTypedGoesNowhere(t *testing.T) {
+	dir, p := t.TempDir(), sit(t)
+	key := password(t, dir)
+	b := newBook(&key)
+	a := terminalAsker(t, p, dir, b)
+	ctx, over := Until(t.Context())
+	c := asks(t, a, ctx, Question{Purpose: contract.PurposeList, Texts: []string{b.next(t, withoutPC)}})
+	p.types("Type a number: ", "1")
+	p.types(passwordPrompt, "")
+	_, _ = p.master.WriteString(testPassword[:5])
+	over()
+	p.types("This question is over. Press Enter.", "")
+	if p.echo() {
+		t.Error("the rest of the password is shown")
+	}
+	select {
+	case g := <-c:
+		t.Fatalf("it went on before the line ended: %+v", g)
+	case <-time.After(200 * time.Millisecond):
+	}
+	_, _ = p.master.WriteString(testPassword[5:] + "\n")
+	if g := answer1(t, c); !errors.Is(g.err, context.Canceled) || g.s.Sig != "" {
+		t.Fatalf("%+v", g)
+	}
+	if !p.echo() {
+		t.Error("the terminal shows nothing any more")
+	}
+	done := make(chan int, 1)
+	go func() {
+		i, _ := a.Show(t.Context(), Screen{Title: "Does My-PC show 739 815 too?", Buttons: []string{"The same", "Not the same"}})
+		done <- i
+	}()
+	p.types("739 815", "")
+	p.types("Type a number: ", "2")
+	select {
+	case i := <-done:
+		if i != 1 {
+			t.Fatal(i)
+		}
+	case <-time.After(30 * time.Second):
+		t.Fatal("no answer")
+	}
+	if strings.Contains(p.all(), testPassword[5:]) {
+		t.Fatalf("a part of the password was shown:\n%s", p.all())
+	}
+}
+
+// Ctrl+C ends the whole command: then nobody waits for the end of the line, and the terminal is as before.
+func TestCtrlCAfterAQuestionIsOver(t *testing.T) {
+	dir, p := t.TempDir(), sit(t)
+	key := password(t, dir)
+	b := newBook(&key)
+	a := terminalAsker(t, p, dir, b)
+	all, stop := context.WithCancel(t.Context())
+	ctx, over := Until(all)
+	c := asks(t, a, ctx, Question{Purpose: contract.PurposeList, Texts: []string{b.next(t, withoutPC)}})
+	p.types("Type a number: ", "1")
+	p.types(passwordPrompt, "")
+	over()
+	p.types("This question is over. Press Enter.", "")
+	stop()
+	if g := answer1(t, c); !errors.Is(g.err, context.Canceled) || !p.echo() {
+		t.Fatalf("%+v, shown %v", g, p.echo())
+	}
+}
+
 // The way of a forgotten password: the code opens nothing here by itself, it lets a new key be made.
 func TestANewPasswordAndTheCode(t *testing.T) {
 	dir, p := t.TempDir(), sit(t)
@@ -250,7 +317,7 @@ func TestANewPasswordAndTheCode(t *testing.T) {
 	var made contract.MachineYes
 	go func() {
 		var err error
-		made, err = a.MakeKey(t.Context(), Who{testWorkspace, testMe, "MacBook Air"})
+		made, err = a.MakeKey(t.Context(), Who{testWorkspace, testMe, "MacBook Air", ""})
 		done <- err
 	}()
 	p.types("Choose a password for your yes on this computer", "")

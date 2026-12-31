@@ -4,6 +4,7 @@ import (
 	"context"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/hazemdawahi/lunafold/app/internal/contract"
 )
@@ -176,6 +177,85 @@ func TestOnePathChangesOnBothSides(t *testing.T) {
 					has(t, "run", want, a, b)
 				})
 			}
+		}
+	}
+}
+
+// The command ends, and what waited cannot come in at once: no line, half of it, no room, git at work, or the next command asks already.
+// No name is forgotten, also when the program starts again right then.
+func TestWhatWaitedComesInAfterTrouble(t *testing.T) {
+	needsGit(t)
+	for _, how := range []string{"no line", "half of it", "no room", "git at work", "the next command"} {
+		for _, restart := range []bool{false, true} {
+			t.Run(how+map[bool]string{true: ", with a restart"}[restart], func(t *testing.T) {
+				r, a, b, cmd := jobPair(t, contract.DeviceMachine)
+				for _, p := range []string{"a.py", "b.py", "gone.py"} {
+					a.write("proj/"+p, "one\n")
+				}
+				a.gitIn("proj", "init", "-q", "-b", "main")
+				a.commitIn("proj", "base")
+				r.settle()
+				cmd.begin("proj")
+				a.write("proj/a.py", "theirs a\n")
+				a.write("proj/b.py", "theirs b\n")
+				a.remove("proj/gone.py")
+				ids := map[string]string{"Mac": a.commitIn("proj", "theirs")}
+				a.flush()
+				b.apply()
+				b.write("proj/a.py", "ours a\n")
+				b.flush()
+
+				cut := contract.NewError(contract.CodeUnavailable, "the line is cut")
+				ask := func(hook func() error) {
+					b.st.mu.Lock()
+					defer b.st.mu.Unlock()
+					b.st.onAsk = hook
+				}
+				over := func() {}
+				switch how {
+				case "no line", "the next command": // which could else begin on whole files: a round comes by itself
+					ask(func() error { return cut })
+					over = func() { ask(nil) }
+				case "half of it":
+					b.onGetBlob(func(sha string) error {
+						if sha == digestBytes([]byte("theirs b\n")).Chunks[0].SHA256 {
+							return cut
+						}
+						return nil
+					})
+					over = func() { b.onGetBlob(nil) }
+				case "no room":
+					diskFull.Store(true)
+					over = func() {
+						diskFull.Store(false)
+						eventually(t, 15*time.Second, "room", func() bool { _, err := b.s.Apply(testCtx(t), testNS); return err == nil })
+					}
+				case "git at work":
+					b.write("proj/.git/index.lock", "")
+					over = func() { b.remove("proj/.git/index.lock") }
+				}
+				t.Cleanup(func() { diskFull.Store(false) })
+				cmd.end("proj")
+				if how == "the next command" {
+					cmd.refused("proj", "what waited is not here yet")
+				} else {
+					_, _ = b.s.Apply(testCtx(t), testNS)
+				}
+				over()
+				if restart {
+					b.restart()
+				}
+				r.settleAll()
+				r.keptIn("proj", ids)
+				same(t, "", a, b)
+				has(t, "proj", []string{"theirs a\n", "ours a\n", "theirs b\n"}, a, b)
+				b.mustRead("proj/b.py", "theirs b\n")
+				if b.exists("proj/gone.py") {
+					t.Error("gone.py is there still")
+				}
+				b.waitsFor()
+				cmd.begin("proj")
+			})
 		}
 	}
 }

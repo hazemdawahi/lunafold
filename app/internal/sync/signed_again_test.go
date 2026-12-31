@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/hazemdawahi/lunafold/app/internal/contract"
 )
@@ -38,6 +39,8 @@ type fakeHub struct {
 	kept     map[string]string // in kept/files
 	keepFail map[string]error
 	sent     []string // over what the hub has
+
+	coming, invented, keptGone map[string]bool
 }
 
 const keptPlace = "~/.lunafold/kept/files/"
@@ -100,6 +103,12 @@ func (h *fakeHub) stands(e contract.Entry) (standing, error) {
 
 func (h *fakeHub) waits(p string) bool { return h.review[p] }
 
+func (h *fakeHub) comes(in incoming) bool { return h.coming[in.Path] }
+
+func (h *fakeHub) ever(in incoming) bool { return !h.invented[in.Path] }
+
+func (h *fakeHub) hasKept(p string) bool { return h.keptGone[p] }
+
 func (h *fakeHub) keep(_ context.Context, e contract.Entry) error {
 	if err := h.keepFail[e.Path]; err != nil {
 		return err
@@ -121,20 +130,28 @@ func (h *fakeHub) over(p string) {
 func (h *fakeHub) syncs(p string) bool     { return !h.never[p] }
 func (h *fakeHub) protected(p string) bool { return h.secret[p] }
 
-func (h *fakeHub) land(_ context.Context, e contract.Entry) error {
+func (h *fakeHub) fits(_ context.Context, db, wal contract.Entry) (bool, error) {
+	return wal.Version >= db.Version, nil
+}
+
+func (h *fakeHub) land(_ context.Context, e contract.Entry, wal ...contract.Entry) error {
 	if h.landFail != nil {
 		return h.landFail
 	}
-	if h.here(e.Path) {
-		h.t.Errorf("%s is written over", e.Path)
+	for _, e := range append([]contract.Entry{e}, wal...) {
+		if is, _ := h.stands(e); is == standsOwn || is == standsTaken && len(wal) == 0 {
+			h.t.Errorf("%s is written over", e.Path)
+		}
+		h.disk[e.Path] = textOf[e.ContentID]
+		h.landed = append(h.landed, e.Path)
 	}
-	h.disk[e.Path] = textOf[e.ContentID]
-	h.landed = append(h.landed, e.Path)
 	return nil
 }
 
-func (h *fakeHub) beside(_ context.Context, e contract.Entry) error {
-	h.copies[e.Path] = textOf[e.ContentID]
+func (h *fakeHub) beside(_ context.Context, e contract.Entry, wal ...contract.Entry) error {
+	for _, e := range append([]contract.Entry{e}, wal...) {
+		h.copies[e.Path] = textOf[e.ContentID]
+	}
 	return nil
 }
 
@@ -150,13 +167,13 @@ func hubFile(p, text string, version int64) contract.Entry {
 const day = int64(24 * 3600 * 1000)
 
 // afterRemoval is a computer that had taken work/a.txt, the delete of work/old.txt and a database with its -wal from gpu-box,
-// and that knows by now that gpu-box is not on the list any more.
+// and that knows by now that gpu-box is not on the list any more. The database has the size of one, by which the walk knows it.
 func afterRemoval(t *testing.T, mine bool) (*stampBook, *fakeHub, *fakeBook) {
 	t.Helper()
 	s := fakeStamps(t, t.TempDir())
 	h := newFakeHub(t, s)
 	list := fakeListOfThree
-	for i, e := range []contract.Entry{hubFile("work/a.txt", "from the server", 1), goneEntry("work/old.txt"), hubFile("work/x.db", "rows", 3), hubFile("work/x.db-wal", "more", 3)} {
+	for i, e := range []contract.Entry{hubFile("work/a.txt", "from the server", 1), goneEntry("work/old.txt"), hubFile("work/x.db", dbText("rows"), 3), hubFile("work/x.db-wal", "more", 3)} {
 		stamp := int64(1000 + i)
 		if i == 3 {
 			stamp-- // one stamp for both
@@ -186,13 +203,13 @@ func afterRemoval(t *testing.T, mine bool) (*stampBook, *fakeHub, *fakeBook) {
 func TestAComputerSignsAgainWhatItHadTaken(t *testing.T) {
 	s, h, mac := afterRemoval(t, true)
 	pc := (&fakeBook{me: pcID, list: mac.list}).rules()
-	if due, err := s.againDue(); err != nil || due != 5000 {
+	if due, err := s.againDue(5000); err != nil || due != 5000 {
 		t.Fatal(due, err)
 	}
 	if err := s.signAgain(t.Context(), h, mac.rules(), 5000); err != nil {
 		t.Fatal(err)
 	}
-	for p, want := range map[string]reason{"work/a.txt": "", "work/old.txt": "", "work/x.db": "", "work/x.db-wal": "", "work/b.txt": "", "work/late.txt": reasonUnknownWriter} {
+	for p, want := range map[string]reason{"work/a.txt": "", "work/old.txt": reasonUnknownWriter, "work/x.db": "", "work/x.db-wal": "", "work/b.txt": "", "work/late.txt": reasonUnknownWriter} {
 		if c := pc.check(h.items[p]); c.Why != want {
 			t.Errorf("%s is %q for the others, want %q", p, c.Why, want)
 		}
@@ -205,8 +222,8 @@ func TestAComputerSignsAgainWhatItHadTaken(t *testing.T) {
 		t.Error("a database and its -wal do not belong together any more", db, wal)
 	}
 	wantK(t, s, "work/a.txt", knownOf(fakeSpace, h.items["work/a.txt"].entry(), *a))
-	if k, _ := s.at("work/old.txt"); !k.Gone || k.By != macID {
-		t.Error("the delete", k)
+	if k, _ := s.at("work/old.txt"); k.is() {
+		t.Error("the delete of a server that left counts here", k)
 	}
 	lines, err := s.nobodyTook(5000, keptPlace)
 	if err != nil || len(lines) != 1 || lines[0].line() != "gpu-box wrote 1 file before it was removed, and no machine took it. To see one: lunafold restore <path> (work/late.txt)" {
@@ -216,8 +233,16 @@ func TestAComputerSignsAgainWhatItHadTaken(t *testing.T) {
 		t.Fatal(err)
 	}
 	s = reopen(t, s)
-	if due, err := s.againDue(); err != nil || due != 0 {
+	if due, err := s.againDue(5000); err != nil || due != 0 {
 		t.Fatal("it begins again", due, err)
+	}
+	if lines, err := s.nobodyTook(5000+aYear.Milliseconds(), keptPlace); err != nil || len(lines) != 1 {
+		t.Fatal("the clock was a year behind when the walk ended, and nobody could read it", lines, err)
+	}
+	for range 24 { // it ran for a day since
+		if _, err := s.countDays(nil, time.Hour, false); err != nil {
+			t.Fatal(err)
+		}
 	}
 	if lines, err := s.nobodyTook(5000+contract.HistoryRetentionDays*day-1, keptPlace); err != nil || len(lines) != 1 {
 		t.Fatal(lines, err)
@@ -225,6 +250,175 @@ func TestAComputerSignsAgainWhatItHadTaken(t *testing.T) {
 	if lines, err := s.nobodyTook(5000+contract.HistoryRetentionDays*day, keptPlace); err != nil || len(lines) != 0 {
 		t.Fatal("named for ever", lines, err)
 	}
+}
+
+// A delete of a computer that left is signed again, one of a server is forgotten, also after a restart. One that somebody else made
+// meanwhile, or that another machine of the list signed, stays as it is.
+func TestWhoseDeleteIsSignedAgain(t *testing.T) {
+	s := fakeStamps(t, t.TempDir())
+	h := newFakeHub(t, s)
+	list := fakeListOfThree
+	for p, by := range map[string]string{"by-pc": pcID, "by-box": boxID, "newer-here": boxID, "by-mac": macID} {
+		it := signedBy(t, by, list, goneEntry(p), 10, 1000)
+		h.items[p] = it
+		k := knownOf(fakeSpace, it.entry(), *it.Signed)
+		if p == "newer-here" {
+			k = known{Stamp: 1500, By: macID, Gone: true, Sum: "own"}
+		}
+		if _, err := s.take(p, k); err != nil {
+			t.Fatal(err)
+		}
+	}
+	mac := &fakeBook{me: macID, list: contract.MachineList{N: 2, Machines: list.Machines[:1]}}
+	if err := s.machinesLeft(list, mac.list, macID, true, 5000); err != nil {
+		t.Fatal(err)
+	}
+	if err := saveStamps(t, s, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	h.keptGone = map[string]bool{"by-box": true}                       // a computer had written what it deleted
+	for id, waits := range map[string]bool{boxID: false, pcID: true} { // nothing waits for a delete that nobody signs again
+		if left, err := s.leftBy(id, "by", true); err != nil || left != waits {
+			t.Error("a file goes over the delete of", id, "only later:", left, err)
+		}
+	}
+	if err := s.signAgain(t.Context(), h, mac.rules(), 5000); err != nil {
+		t.Fatal(err)
+	}
+	if got := fmt.Sprint(slices.Concat(h.commits...)); got != "[by-pc]" {
+		t.Error("signed again:", got)
+	}
+	s = reopen(t, s)
+	const line = "gpu-box deleted 1 file before you removed it. It is in ~/.lunafold/kept/files/. (by-box)"
+	if lines, err := s.nobodyTook(5000, keptPlace); err != nil || len(lines) != 1 || lines[0].line() != line {
+		t.Error(lines, err)
+	}
+	for p, want := range map[string]int64{"by-pc": 5000, "by-box": 0, "newer-here": 1500, "by-mac": 1000} {
+		if k, err := s.at(p); err != nil || k.Stamp != want {
+			t.Error(p, k, err)
+		}
+	}
+}
+
+// A database and its -wal are signed in one commit with one stamp, wherever a page of the index or a commit ends, or neither is.
+func TestTheHalvesAreSignedTogether(t *testing.T) {
+	const db, wal = "work/x.db", "work/x.db-wal"
+	begin := func(t *testing.T, take ...contract.Entry) (*stampBook, *fakeHub, *fakeBook) {
+		s := fakeStamps(t, t.TempDir())
+		h := newFakeHub(t, s)
+		h.kept = map[string]string{}
+		list := fakeListOfThree
+		for _, e := range take {
+			it := signedBy(t, boxID, list, e, 10, 1000)
+			h.items[e.Path] = it
+			if _, err := s.take(e.Path, knownOf(fakeSpace, it.entry(), *it.Signed)); err != nil {
+				t.Fatal(err)
+			}
+			if it.Entry != nil {
+				h.disk[e.Path] = textOf[e.ContentID]
+			}
+		}
+		next := contract.MachineList{N: 2, Machines: list.Machines[:2]}
+		if err := s.machinesLeft(list, next, macID, true, 5000); err != nil {
+			t.Fatal(err)
+		}
+		if err := saveStamps(t, s, nil, nil); err != nil {
+			t.Fatal(err)
+		}
+		return s, h, &fakeBook{me: macID, list: next}
+	}
+	together := func(t *testing.T, h *fakeHub, r signedRules) {
+		t.Helper()
+		n := 0
+		for _, paths := range h.commits {
+			if len(paths) > contract.CommitMaxChanges {
+				t.Errorf("a commit of %d", len(paths))
+			}
+			i := slices.Index(paths, db)
+			if i >= 0 {
+				n++
+			}
+			if i >= 0 != slices.Contains(paths, wal) {
+				t.Errorf("one half alone in a commit of %d", len(paths))
+			}
+		}
+		x, w := h.items[db], h.items[wal]
+		if n != 1 || r.check(x).Why != "" || r.check(w).Why != "" || x.Signed.Stamp != w.Signed.Stamp || x.Signed.By != w.Signed.By {
+			t.Errorf("signed in %d commits, by %s at %d and by %s at %d", n, x.Signed.By, x.Signed.Stamp, w.Signed.By, w.Signed.Stamp)
+		}
+	}
+
+	for _, perPage := range []int{1, 2, 3} {
+		t.Run(fmt.Sprintf("%d in a page", perPage), func(t *testing.T) {
+			s, h, mac := begin(t, hubFile("work/a.txt", "a", 1), hubFile(db, dbText("rows"), 3), hubFile(wal, "more", 3))
+			h.perPage = perPage
+			if err := s.signAgain(t.Context(), h, mac.rules(), 5000); err != nil {
+				t.Fatal(err)
+			}
+			together(t, h, mac.rules())
+		})
+	}
+	for _, before := range []int{contract.CommitMaxChanges - 2, contract.CommitMaxChanges - 1, contract.CommitMaxChanges} {
+		t.Run(fmt.Sprintf("behind %d others", before), func(t *testing.T) {
+			var take []contract.Entry
+			for i := range before { // of the size of a database, so that they are signed in one row with it
+				take = append(take, hubFile(fmt.Sprintf("work/a%04d", i), dbText("a"), 1))
+			}
+			s, h, mac := begin(t, append(take, hubFile(db, dbText("rows"), 3), hubFile(wal, "more", 3))...)
+			h.perPage = contract.PageMax
+			if err := s.signAgain(t.Context(), h, mac.rules(), 5000); err != nil {
+				t.Fatal(err)
+			}
+			together(t, h, mac.rules())
+		})
+	}
+	t.Run("the server deleted the -wal", func(t *testing.T) { // without that delete the others would wait for a -wal
+		s, h, mac := begin(t, hubFile(db, dbText("rows"), 3), goneEntry(wal))
+		if err := s.signAgain(t.Context(), h, mac.rules(), 5000); err != nil {
+			t.Fatal(err)
+		}
+		together(t, h, mac.rules())
+		if k, _ := s.at(wal); !k.Gone || k.By != macID {
+			t.Error("this computer does not know of its own delete", k)
+		}
+	})
+	t.Run("one that went to sleep signed the database alone", func(t *testing.T) { // as a program before this one did it
+		s, h, mac := begin(t, hubFile(db, dbText("rows"), 3), hubFile(wal, "more", 3))
+		h.items[db] = signedBy(t, pcID, mac.list, *h.items[db].Entry, 1000, 4000)
+		if err := s.signAgain(t.Context(), h, mac.rules(), 5000); err != nil {
+			t.Fatal(err)
+		}
+		together(t, h, mac.rules())
+	})
+	t.Run("a -wal that this computer never took", func(t *testing.T) {
+		s, h, mac := begin(t, hubFile(db, dbText("rows"), 3))
+		h.items[wal] = signedBy(t, boxID, fakeListOfThree, hubFile(wal, "of another version", 2), 0, 900)
+		if err := s.signAgain(t.Context(), h, mac.rules(), 5000); err != nil {
+			t.Fatal(err)
+		}
+		if h.kept[wal] != "of another version" || fmt.Sprint(h.sent) != "["+db+"]" || !s.free[wal] {
+			t.Error("kept", h.kept, "sent", h.sent, "free", s.free)
+		}
+		if got := slices.Concat(h.commits...); slices.Contains(got, wal) || slices.Contains(got, db) {
+			t.Error("signed", got)
+		}
+	})
+	t.Run("the hub hides the -wal", func(t *testing.T) {
+		s, h, mac := begin(t, hubFile(db, dbText("rows"), 3), hubFile(wal, "more", 3))
+		it := h.items[wal]
+		delete(h.items, wal)
+		if err := s.signAgain(t.Context(), h, mac.rules(), 5000); err != nil || len(slices.Concat(h.commits...)) != 0 {
+			t.Fatal("the database is signed without it", h.commits, err)
+		}
+		h.items[wal] = it
+		if due, err := s.againDue(5000); err != nil || due == 0 {
+			t.Fatal("it is never looked at again", due, err)
+		}
+		if err := s.signAgain(t.Context(), h, mac.rules(), 5000+contract.FullRescanIntervalS*1000); err != nil {
+			t.Fatal(err)
+		}
+		together(t, h, mac.rules())
+	})
 }
 
 func TestAnotherComputerWaitsAndSignsWhatIsLeft(t *testing.T) {
@@ -237,7 +431,7 @@ func TestAnotherComputerWaitsAndSignsWhatIsLeft(t *testing.T) {
 	if err := s.signAgain(t.Context(), h, mac.rules(), 5000+contract.SignAgainWaitMs); err != nil {
 		t.Fatal(err)
 	}
-	if got := fmt.Sprint(slices.Concat(h.commits...)); got != "[work/old.txt work/x.db work/x.db-wal]" {
+	if got := fmt.Sprint(slices.Concat(h.commits...)); got != "[work/x.db work/x.db-wal]" {
 		t.Error(got)
 	}
 	if lines, err := s.nobodyTook(5000+contract.SignAgainWaitMs, keptPlace); err != nil || len(lines) != 0 {
@@ -290,7 +484,7 @@ func TestSigningAgainGoesOnAfterAnErrorAndARestart(t *testing.T) {
 		t.Fatal(err)
 	}
 	all := append(first, slices.Concat(h.commits...)...)
-	if slices.Sort(all); fmt.Sprint(all) != "[work/a.txt work/old.txt work/x.db work/x.db-wal]" {
+	if slices.Sort(all); fmt.Sprint(all) != "[work/a.txt work/x.db work/x.db-wal]" {
 		t.Fatal("each one once:", all)
 	}
 	if a, b := h.items["work/x.db"].Signed.Stamp, h.items["work/x.db-wal"].Signed.Stamp; a != b {
@@ -325,15 +519,19 @@ func TestWhatNobodyTookIsKeptBeforeTheOwnFileGoesUp(t *testing.T) {
 	h.disk["work/older.txt"] = "newer"
 	add(hubFile("work/review.txt", "starts programs", 7), 4000)
 	h.disk["work/review.txt"], h.review["work/review.txt"] = "before it", true
+	add(hubFile("work/coming.txt", "checked out before", 7), 4000)
+	h.disk["work/coming.txt"], h.coming = "before it", map[string]bool{"work/coming.txt": true} // its pieces are still to come
+	add(hubFile("work/not of the box.txt", "made up", 7), 4000)
+	h.disk["work/not of the box.txt"], h.invented = "mine", map[string]bool{"work/not of the box.txt": true}
 	h.keepFail["work/room.txt"] = errors.New("no space left on device")
 	if _, err := s.take("work/older.txt", known{Stamp: 4500, By: macID}); err != nil {
 		t.Fatal(err)
 	}
 	now := int64(5000 + contract.SignAgainWaitMs)
-	if left, err := s.leftBy(boxID); err != nil || !left {
+	if left, err := s.leftBy(boxID, "work/room.txt", false); err != nil || !left {
 		t.Fatal("the engine may send over it at once", err)
 	}
-	if left, err := s.leftBy(pcID); err != nil || left {
+	if left, err := s.leftBy(pcID, "work/b.txt", false); err != nil || left {
 		t.Fatal("over one of a machine of the list it may", err)
 	}
 	if err := s.signAgain(t.Context(), h, mac.rules(), now); err != nil {
@@ -342,7 +540,7 @@ func TestWhatNobodyTookIsKeptBeforeTheOwnFileGoesUp(t *testing.T) {
 	if want := map[string]string{"work/late.txt": "nobody saw it", "work/a.txt": "a second one"}; !maps.Equal(h.kept, want) {
 		t.Error("kept", h.kept)
 	}
-	if slices.Sort(h.sent); fmt.Sprint(h.sent) != "[work/a.txt work/late.txt work/older.txt work/same.txt]" {
+	if slices.Sort(h.sent); fmt.Sprint(h.sent) != "[work/a.txt work/late.txt work/not of the box.txt work/older.txt work/same.txt]" {
 		t.Error("sent", h.sent)
 	}
 	const line = "gpu-box wrote 2 files before it was removed, and no machine took them. They are in ~/.lunafold/kept/files/. (work/a.txt, work/late.txt)"
@@ -350,8 +548,11 @@ func TestWhatNobodyTookIsKeptBeforeTheOwnFileGoesUp(t *testing.T) {
 		t.Error(lines, err)
 	}
 	// The one without room waits, over a restart, and the engine still sends nothing over it.
-	due, err := s.againDue()
-	if left, err2 := s.leftBy(boxID); err != nil || err2 != nil || !left || due != now+contract.FullRescanIntervalS*1000 {
+	due, err := s.againDue(now)
+	if left, err := s.leftBy(boxID, "work/a.txt", false); err != nil || left {
+		t.Error("another path waits for it", err)
+	}
+	if left, err2 := s.leftBy(boxID, "work/room.txt", false); err != nil || err2 != nil || !left || due != now+contract.FullRescanIntervalS*1000 {
 		t.Fatal(due, left, err, err2)
 	}
 	if err := h.save(); err != nil {
@@ -361,8 +562,12 @@ func TestWhatNobodyTookIsKeptBeforeTheOwnFileGoesUp(t *testing.T) {
 	h.s, h.sent = s, nil
 	delete(h.keepFail, "work/room.txt")
 	h.review["work/review.txt"] = false
-	h.disk["work/review.txt"] = "starts programs"                                 // the yes
-	for _, p := range []string{"work/a.txt", "work/older.txt", "work/same.txt"} { // the hub has them; late.txt did not get there
+	h.coming, h.disk["work/coming.txt"] = nil, "checked out before" // it landed
+	if _, err := s.take("work/coming.txt", knownOf(fakeSpace, h.items["work/coming.txt"].entry(), *h.items["work/coming.txt"].Signed)); err != nil {
+		t.Fatal(err)
+	}
+	h.disk["work/review.txt"] = "starts programs"                                                            // the yes
+	for _, p := range []string{"work/a.txt", "work/older.txt", "work/same.txt", "work/not of the box.txt"} { // the hub has them; late.txt did not get there
 		h.items[p] = signedBy(t, macID, mac.list, hubFile(p, h.disk[p], 8), 4500, 6000)
 	}
 	if err := s.signAgain(t.Context(), h, mac.rules(), due); err != nil {
@@ -374,7 +579,10 @@ func TestWhatNobodyTookIsKeptBeforeTheOwnFileGoesUp(t *testing.T) {
 	if lines, err := s.nobodyTook(due, keptPlace); err != nil || len(lines) != 1 || lines[0].Count != 3 {
 		t.Error(lines, err)
 	}
-	if left, err := s.leftBy(boxID); err != nil || left {
+	if by := h.items["work/coming.txt"].Signed.By; by != macID {
+		t.Error("what landed was not signed again", by)
+	}
+	if left, err := s.leftBy(boxID, "work/room.txt", false); err != nil || left {
 		t.Error("over for ever", left, err)
 	}
 }
@@ -450,8 +658,11 @@ func TestTakeOverAfterRecover(t *testing.T) {
 	if err := s.takeOver(t.Context(), h, mac.rules()); err != nil || len(h.commits) != 0 {
 		t.Fatal("without --recover nothing is taken over", h.commits, err)
 	}
-	if err := s.beginRecover(5000); err != nil {
-		t.Fatal(err)
+	if begun, err := s.beginRecover(5000, "chain"); err != nil || !begun {
+		t.Fatal(begun, err)
+	}
+	if left, err := s.leftBy(boxID, "work/room.txt", false); err != nil || !left {
+		t.Fatal("this computer's own files would go over what nobody looked at", left, err)
 	}
 	h.landFail = errors.New("the connection broke")
 	if err := s.takeOver(t.Context(), h, mac.rules()); err == nil {
@@ -491,7 +702,7 @@ func TestTakeOverAfterRecover(t *testing.T) {
 	if due, err := s.recoverDue(); err != nil || due {
 		t.Fatal("it waits for the person", due, err)
 	}
-	if err := cmp.Or(s.reviewed(true), h.save()); err != nil {
+	if err := cmp.Or(s.reviewed(true, ".mcp.json"), h.save()); err != nil {
 		t.Fatal(err)
 	}
 	s = reopen(t, s)
@@ -503,9 +714,70 @@ func TestTakeOverAfterRecover(t *testing.T) {
 		t.Fatal(due, err)
 	}
 	// only this once: what turns up later in the name of an old machine is not taken over
+	if begun, err := s.beginRecover(6000, "chain"); err != nil || begun {
+		t.Fatal("the same yes counts twice", err)
+	}
+	if left, err := s.leftBy(boxID, "work/room.txt", false); err != nil || left {
+		t.Fatal("it holds the files up for ever", left, err)
+	}
 	add(hubFile("later.txt", "of the hub", 9))
 	if err := s.takeOver(t.Context(), h, mac.rules()); err != nil || h.here("later.txt") {
 		t.Fatal("the door stays open", err)
+	}
+}
+
+// After --recover a database is taken over with its -wal, or it lies beside the one here with it.
+func TestTakeOverTakesBothHalves(t *testing.T) {
+	const db, wal = "work/x.db", "work/x.db-wal"
+	before := contract.MachineList{N: 7, Machines: fakeListOfThree.Machines}
+	mac := &fakeBook{me: macID, list: contract.MachineList{N: 1, Machines: fakeListOfThree.Machines[:1]}}
+	for _, c := range []struct {
+		name       string
+		disk       map[string]string
+		walVersion int64
+		signed     string
+		copies     map[string]string
+		kept       string
+		sent       string
+	}{
+		{name: "nothing is here", walVersion: 3, signed: "[work/x.db work/x.db-wal]"},
+		{name: "both are here", disk: map[string]string{db: dbText("rows"), wal: "more"}, walVersion: 3, signed: "[work/x.db work/x.db-wal]"},
+		{name: "the database alone is here", disk: map[string]string{db: dbText("rows")}, walVersion: 3, signed: "[work/x.db work/x.db-wal]"},
+		{name: "another -wal is here", disk: map[string]string{db: dbText("rows"), wal: "own"}, walVersion: 3, signed: "[]",
+			copies: map[string]string{db: dbText("rows"), wal: "more"}},
+		{name: "another database is here", disk: map[string]string{db: dbText("own")}, walVersion: 3, signed: "[]",
+			copies: map[string]string{db: dbText("rows"), wal: "more"}},
+		{name: "the -wal is an old one", walVersion: 2, signed: "[work/x.db]", kept: "more", sent: "[work/x.db]"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			s := fakeStamps(t, t.TempDir())
+			h := newFakeHub(t, s)
+			h.perPage, h.kept = 1, map[string]string{}
+			h.items[db] = signedBy(t, boxID, before, hubFile(db, dbText("rows"), 3), 0, 1000)
+			h.items[wal] = signedBy(t, boxID, before, hubFile(wal, "more", c.walVersion), 0, 1000)
+			maps.Copy(h.disk, c.disk)
+			if _, err := s.beginRecover(5000, "chain"); err != nil {
+				t.Fatal(err)
+			}
+			if err := s.takeOver(t.Context(), h, mac.rules()); err != nil {
+				t.Fatal(err)
+			}
+			if err := h.save(); err != nil {
+				t.Fatal(err)
+			}
+			if got := fmt.Sprint(slices.Concat(h.commits...)); got != c.signed || c.signed == "[work/x.db work/x.db-wal]" && len(h.commits) != 1 {
+				t.Errorf("signed in %d commits: %s", len(h.commits), got)
+			}
+			if !maps.Equal(h.copies, c.copies) || h.kept[wal] != c.kept || c.sent != "" && fmt.Sprint(h.sent) != c.sent {
+				t.Errorf("copies %q, kept %q, sent %q", h.copies, h.kept, h.sent)
+			}
+			if c.signed == "[work/x.db work/x.db-wal]" && (h.disk[db] != dbText("rows") || h.disk[wal] != "more") {
+				t.Errorf("it signs what is not here: %q", h.disk)
+			}
+			if due, err := s.recoverDue(); err != nil || due {
+				t.Fatal("it is not over", due, err)
+			}
+		})
 	}
 }
 
@@ -515,7 +787,10 @@ func TestANoToTheProtectedFilesAfterRecover(t *testing.T) {
 	mac := &fakeBook{me: macID, list: contract.MachineList{N: 1, Machines: fakeListOfThree.Machines[:1]}}
 	h.items[".mcp.json"] = signedBy(t, boxID, fakeListOfThree, hubFile(".mcp.json", "starts programs", 4), 0, 1000)
 	h.secret[".mcp.json"] = true
-	if err := errors.Join(s.beginRecover(5000), s.takeOver(t.Context(), h, mac.rules()), s.reviewed(false), s.takeOver(t.Context(), h, mac.rules())); err != nil {
+	if _, err := s.beginRecover(5000, "chain"); err != nil {
+		t.Fatal(err)
+	}
+	if err := errors.Join(s.takeOver(t.Context(), h, mac.rules()), s.reviewed(false, ".mcp.json"), s.takeOver(t.Context(), h, mac.rules())); err != nil {
 		t.Fatal(err)
 	}
 	if due, err := s.recoverDue(); err != nil || due || h.here(".mcp.json") || len(h.commits) != 0 {

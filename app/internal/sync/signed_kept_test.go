@@ -201,7 +201,8 @@ func TestAddAVersionThatNobodySigned(t *testing.T) {
 
 func TestKeptFilesGoAfterTheirDays(t *testing.T) {
 	w := newKept(t)
-	if err := w.sweep(); err != nil { // nothing was ever kept
+	old := func() time.Time { return w.clock.Now().Add(-contract.SetupKeptDays * 24 * time.Hour) }
+	if err := w.sweep(old()); err != nil { // nothing was ever kept
 		t.Fatal(err)
 	}
 	w.write("a.txt", "one", 0o644)
@@ -219,37 +220,114 @@ func TestKeptFilesGoAfterTheirDays(t *testing.T) {
 		t.Fatal(err)
 	}
 	w.clock.Advance(contract.SetupKeptDays * 24 * time.Hour)
-	if err := w.sweep(); err != nil || len(w.folders()) != 4 {
+	if err := w.sweep(old()); err != nil || len(w.folders()) != 4 {
 		t.Fatal("gone on the last day", w.folders(), err)
 	}
 	w.clock.Advance(time.Second)
-	if err := w.sweep(); err != nil || strings.Join(w.folders(), ", ") != "2001-01-01 000312, my own notes" {
+	if err := w.sweep(time.Time{}); err != nil || len(w.folders()) != 4 {
+		t.Fatal("gone, and nobody ever saw the line", w.folders(), err)
+	}
+	if err := w.sweep(old()); err != nil || strings.Join(w.folders(), ", ") != "2001-01-01 000312, my own notes" {
 		t.Fatal(w.folders(), err)
+	}
+}
+
+// The days of what was kept begin when the person saw the line, not when it was kept.
+func TestTheDaysBeginWhenItWasSeen(t *testing.T) {
+	s := fakeStamps(t, t.TempDir())
+	e := &engine{stamps: s, s: &Syncer{deps: contract.SyncDeps{Role: contract.DeviceLaptop}}}
+	box := &engine{stamps: s, s: &Syncer{deps: contract.SyncDeps{Role: contract.DeviceMachine}}}
+	const kept = contract.SetupKeptDays * day
+	at := func(ms int64) time.Time { return time.UnixMilli(ms) }
+	check := func(e *engine, now, last, before int64) {
+		t.Helper()
+		l, b, err := e.linesSeen(at(now))
+		if err != nil || l != last || before == 0 && !b.IsZero() || before != 0 && b.UnixMilli() != before {
+			t.Error(l, b, err)
+		}
+	}
+	const from = 1000 * day
+	check(e, from, 0, 0)
+	for i := range int64(24 * 40) { // he looks each hour for forty days
+		if err := s.see(from + i*day/24); err != nil {
+			t.Fatal(err)
+		}
+	}
+	last := int64(from + 40*day - day/24)
+	check(e, last, last, from+9*day)
+	check(e, last+kept, last, from+39*day)
+	check(box, from, from, from-kept) // nobody looks there
+	var w seenWork
+	if _, err := s.getWork(keySeen, &w); err != nil || len(w.Marks) > contract.SetupKeptDays+2 {
+		t.Error(len(w.Marks), err)
+	}
+}
+
+// A server signs a link and later a file below it, and both are kept: each lies in a folder of its own time, and nothing is written
+// where the link leads (state.md §18.15).
+func TestKeptFilesFollowNoLink(t *testing.T) {
+	w := newKept(t)
+	out := t.TempDir()
+	to := out
+	if runtime.GOOS == "windows" {
+		to = "elsewhere" // a link to a drive is never kept
+	}
+	if err := os.Symlink(to, filepath.Join(w.root.root, "a")); err != nil {
+		t.Skip("no links here:", err)
+	}
+	if _, err := w.put(w.root, "a"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(filepath.Join(w.root.root, "a")); err != nil {
+		t.Fatal(err)
+	}
+	w.write("a/b.txt", "below it", 0o644)
+	place, err := w.put(w.root, "a/b.txt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if b, err := os.ReadFile(filepath.Join(place, "a", "b.txt")); err != nil || string(b) != "below it" {
+		t.Error(string(b), err)
+	}
+	if all, err := os.ReadDir(out); err != nil || len(all) != 0 {
+		t.Error("written where the link leads", all, err)
+	}
+	if err := w.sweep(w.clock.Now().Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(out); err != nil {
+		t.Error("the sweep followed the link", err)
 	}
 }
 
 func TestTheLineOfWhatWasKept(t *testing.T) {
 	s := fakeStamps(t, t.TempDir())
 	const place = "~/.lunafold/kept/files/"
-	if _, ok, err := s.replacedLine(1, place); ok || err != nil {
+	if _, ok, err := s.replacedLine(1, 0, place); ok || err != nil {
 		t.Fatal(ok, err)
 	}
 	at := int64(contract.JobReportMs) * 100
-	if err := errors.Join(s.replaced(at, "a"), s.replaced(at+5, "b", "c")); err != nil {
+	if err := errors.Join(s.replaced(at, 0, "a"), s.replaced(at+5, 0, "b", "c")); err != nil {
 		t.Fatal(err)
 	}
-	c, ok, err := s.replacedLine(at+contract.JobReportMs, place)
-	if err != nil || !ok || c.line() != "3 files here were put into ~/.lunafold/kept/files/ before newer ones took their place. (a, b, c)" {
+	const line = "3 files here were put into ~/.lunafold/kept/files/ before newer ones took their place."
+	for _, now := range []int64{at + 6, at + contract.JobReportMs, at + 90*day} { // it stays until somebody saw it
+		if c, ok, err := s.replacedLine(now, at+4, place); err != nil || !ok || c.line() != line+" (a, b, c)" {
+			t.Fatal(c.line(), ok, err)
+		}
+	}
+	if c, ok, err := s.replacedLine(at+contract.JobReportMs, at+5, place); err != nil || !ok || c.line() != line+" They stay 30 days. (a, b, c)" {
 		t.Fatal(c.line(), ok, err)
 	}
-	if _, ok, _ := s.replacedLine(at+5+contract.JobReportMs, place); ok {
+	later := at + 5 + contract.JobReportMs
+	if _, ok, _ := s.replacedLine(later, at+5, place); ok {
 		t.Fatal("said for ever")
 	}
 	many := make([]string, 50)
-	if err := s.replaced(at+5+contract.JobReportMs, many...); err != nil {
+	if err := s.replaced(later, at+5, many...); err != nil {
 		t.Fatal(err)
 	}
-	if c, _, _ := s.replacedLine(at+6+contract.JobReportMs, place); c.Count != 50 || len(c.Paths) != reportPaths {
+	if c, _, _ := s.replacedLine(later+1, at+5, place); c.Count != 50 || len(c.Paths) != reportPaths {
 		t.Fatal(c.Count, len(c.Paths))
 	}
 }

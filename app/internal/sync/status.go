@@ -31,6 +31,7 @@ type statusData struct {
 	pausedFor                   contract.SyncPauseReason
 	pausedUntil                 int64
 	lastErr                     *contract.ErrorBody
+	noRight                     string // engine.noRight
 	waiting                     *contract.SyncWaiting
 	behind                      map[string]bool // the projects of which something waits here (Behind); never changed in place
 	inside                      map[string]bool // those in the folder of one of them that do not wait (spaceMeta.Inside), as behind
@@ -74,7 +75,7 @@ func (e *engine) status() contract.NamespaceSyncStatus {
 func (e *engine) view() contract.NamespaceSyncStatus {
 	e.touchSync()
 	st := contract.NamespaceSyncStatus{Namespace: e.ns, State: e.st.state, AppliedSeq: e.applied, PendingUploads: e.st.pendingUp,
-		PendingDownloads: e.st.pendingDown, LastError: e.st.lastErr, Waiting: e.st.waiting, LastSyncAt: atOrNil(e.st.lastSyncAt)}
+		PendingDownloads: e.st.pendingDown, LastError: e.lastError(), Waiting: e.st.waiting, LastSyncAt: atOrNil(e.st.lastSyncAt)}
 	st.Projects = e.within()
 	st.OldestPendingAt = atOrNil(min(e.st.oldestUp, e.clock().Now().UnixMilli())) // not in the future of a clock that was set back
 	if e.st.state == contract.SyncPaused {
@@ -85,6 +86,14 @@ func (e *engine) view() contract.NamespaceSyncStatus {
 		st.Problems, st.ProblemCount = e.problems(), &n
 	}
 	return st
+}
+
+// lastError is what the status says of the last round; e.mu is held.
+func (e *engine) lastError() *contract.ErrorBody {
+	if e.st.noRight != "" {
+		return errNoRight(e.st.noRight)
+	}
+	return e.st.lastErr
 }
 
 // atOrNil is a time in ms for the status, nil for 0.
@@ -100,7 +109,7 @@ func (e *engine) report() SpaceReport {
 	defer e.mu.Unlock()
 	e.touchSync()
 	r := SpaceReport{SpaceID: e.ns, Path: e.root, State: e.st.state, AppliedSeq: e.applied,
-		PendingUploads: e.st.pendingUp, PendingDownloads: e.st.pendingDown, LastError: e.st.lastErr, LastSyncAt: atOrNil(e.st.lastSyncAt),
+		PendingUploads: e.st.pendingUp, PendingDownloads: e.st.pendingDown, LastError: e.lastError(), LastSyncAt: atOrNil(e.st.lastSyncAt),
 		Guards: append([]contract.LocalGuard(nil), e.st.guards...), Reviews: append([]ReviewItem(nil), e.st.reviews...)}
 	keys := make([]string, 0, len(e.st.warnings))
 	for k := range e.st.warnings {
@@ -131,8 +140,9 @@ func (e *engine) publish() {
 		if reason == "" {
 			reason = string(contract.GuardServerThreshold) // an answer without a reason
 		}
-		guards = append(guards, contract.LocalGuard{SpaceID: e.ns, Reason: reason, DeleteCount: g.DeleteCount, ConfirmationID: &id})
+		guards = append(guards, contract.LocalGuard{SpaceID: e.ns, Reason: reason, DeleteCount: g.DeleteCount, ChangeCount: g.ChangeCount, ConfirmationID: &id})
 	}
+	e.noteSigned()
 	reviews, waiting := e.reviewList(), e.waiting()
 	e.nameWaits()
 	e.noteKept()
@@ -197,6 +207,7 @@ func (e *engine) publish() {
 	e.st.guards, e.st.reviews, e.st.inUse, e.st.behind, e.st.unsent = guards, reviews, inUse, behind, stuck
 	e.st.inside, e.st.short = maps.Clone(e.meta.Inside), short
 	e.st.whole = e.looked && len(e.urgent) == 0
+	e.st.noRight = e.noRight
 	e.st.waiting, e.st.pendingUp, e.st.oldestUp, e.st.pausedFor, e.st.pausedUntil = waiting, up, oldest, "", 0
 	if e.st.waitDown = down; e.head > e.known {
 		e.st.leastDown = 1
@@ -525,7 +536,7 @@ func (e *engine) unsentNames() []string {
 	e.mu.Unlock()
 	sort.Strings(names)
 	defer e.endBig()
-	out, in := e.unreadPaths(), e.projects()
+	out, in := append(e.unreadPaths(), e.waitsUnread()...), e.projects()
 	for i, name := range names {
 		if len(out) < contract.PendingPathsMax && (i == 0 || name != names[i-1]) && e.changed(in, name, false) {
 			out = append(out, nfc(name))
@@ -572,7 +583,7 @@ func (e *engine) changed(in projects, name string, firsts bool) bool {
 	if st.Kind == kindNone {
 		return r.observed() && r.remote() && !e.away(p, r.Local)
 	}
-	if rf, ok := e.refused[p]; ok && rf.st == st || st.Kind == kindFile && e.settingsSecret(p, name) {
+	if _, no := e.refusedAt(p, st); no || st.Kind == kindFile && e.settingsSecret(p, name) {
 		return false
 	}
 	// The disk of a Windows PC has no executable bit (windowsFile).

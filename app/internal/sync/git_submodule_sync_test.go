@@ -1,6 +1,7 @@
 package sync
 
 import (
+	"bytes"
 	"context"
 	"encoding/hex"
 	"fmt"
@@ -353,15 +354,63 @@ func TestPackedTagsOfTwoClones(t *testing.T) {
 	}
 }
 
-// A server's change in a submodule waits for the owner's yes. The computer has stashes there and something staged that no commit and no file
-// has. The yes puts the server's files in place, and git still finds all of it.
+// A device knows only from the router that there is a packed-refs, as in a folder that it left out so far, and has one of its own there. The tags
+// of both stay, also when the router has another version by now.
+func TestPackedTagsBesideARecordAlone(t *testing.T) {
+	for _, moved := range []bool{false, true} {
+		t.Run(fmt.Sprintf("the router went on: %v", moved), func(t *testing.T) {
+			r := newRepo(t, "Mac", "Mac", "Other")
+			mac, oth := r.devs[0], r.devs[1]
+			tag := func(d *device, name string) {
+				d.git("tag", name)
+				d.git("pack-refs", "--all")
+			}
+			tag(mac, "of-Mac")
+			mac.flush()
+			tag(oth, "of-Other")
+			oth.onEngine(func(ctx context.Context, e *engine) error {
+				en, err := e.indexEntry(ctx, ".git/packed-refs")
+				if err != nil {
+					return err
+				}
+				nr := &record{}
+				nr.setRemote(en)
+				e.recs[".git/packed-refs"], e.dirtyRecs[".git/packed-refs"] = nr, true
+				return nil
+			})
+			if moved {
+				tag(mac, "later")
+				mac.flush()
+			}
+			oth.flush()
+			r.settle()
+			for _, d := range r.devs {
+				want := []string{"of-Mac", "of-Other"}
+				if moved {
+					want = []string{"later", "of-Mac", "of-Other"}
+				}
+				if got := strings.Fields(d.git("tag")); !slices.Equal(got, want) {
+					t.Errorf("%s has the tags %q, want %q", d.name, got, want)
+				}
+			}
+			r.told()
+		})
+	}
+}
+
+// A server's change in a submodule comes, or waits for the owner's yes. The computer has stashes there and something staged that no commit and
+// no file has. The server's files take their place, and git still finds all of it.
 func TestAYesInASubmoduleKeepsWhatIsStaged(t *testing.T) {
 	for _, at := range subPlaces {
-		for _, first := range []int{0, 1} {
-			t.Run(fmt.Sprintf("%s, first %d", at.name, first), func(t *testing.T) {
+		for first, on := range []string{"main", "main", "config", "config"} {
+			t.Run(fmt.Sprintf("%s, on %s, first %d", at.name, on, first%2), func(t *testing.T) {
 				t.Parallel()
 				r := newSubRepo(t, contract.DeviceMachine, "Other", at.in, true)
 				mac, oth := r.devs[0], r.devs[1]
+				if on != "main" { // git reads settings from that name, so it waits
+					mac.gitIn(at.in, "switch", "-q", "-c", on)
+					r.settle()
+				}
 				var stashes []string
 				for i := range 3 {
 					mac.write(at.in+"/src.txt", fmt.Sprintf("put away %d\n", i))
@@ -375,7 +424,7 @@ func TestAYesInASubmoduleKeepsWhatIsStaged(t *testing.T) {
 				theirs := oth.commitIn(at.in, "of Other")
 				oth.write(at.in+"/src.txt", "put away there\n")
 				oth.gitIn(at.in, "stash", "-q")
-				r.devs[first].flush()
+				r.devs[first%2].flush()
 				r.settleAll()
 				r.keptIn(at.in, map[string]string{"Other": theirs})
 				for i, id := range stashes {
@@ -399,9 +448,9 @@ func TestAYesInASubmoduleKeepsWhatIsStaged(t *testing.T) {
 	}
 }
 
-// A server's commit in a submodule waits for the owner's yes, and the computer has heard of it. What it commits there itself does not wait:
-// another computer gets it, under a name beside the branch that waits. The yes takes neither of the two away.
-func TestOwnCommitGoesOnWhileAServersWaits(t *testing.T) {
+// A server commits in a submodule, on a branch or without one. It is on every computer at once, and nobody is asked, as for a commit in the
+// project around it (state.md §10.4).
+func TestAServersCommitInASubmoduleAsksNobody(t *testing.T) {
 	for _, at := range subPlaces {
 		for _, on := range []string{"a branch", "no branch"} {
 			for _, auth := range []string{"Mac", "Other"} {
@@ -410,6 +459,123 @@ func TestOwnCommitGoesOnWhileAServersWaits(t *testing.T) {
 					r := newSubRepo(t, contract.DeviceMachine, auth, at.in, on == "a branch")
 					mac, oth, late := r.devs[0], r.devs[1], r.c.device("Late", contract.DeviceLaptop)
 					r.devs = append(r.devs, late)
+					r.settle()
+					ids := map[string]string{}
+					for _, what := range []string{"one", "two"} {
+						ids[what] = oth.commitIn(at.in, what)
+						r.settle()
+						for _, d := range []*device{mac, late} {
+							if waits := d.s.Reviews(testNS); len(waits) > 0 {
+								t.Errorf("%s asks about %d changes, the first is %s", d.name, len(waits), waits[0].Path)
+							}
+							if got := d.gitIn(at.in, "rev-parse", "HEAD"); got != ids[what] {
+								t.Errorf("%s: HEAD is %s, want %s", d.name, got, ids[what])
+							}
+							if got := d.gitIn(at.in, "--no-optional-locks", "status", "--porcelain"); got != "" {
+								t.Errorf("%s: git status in the submodule says %q", d.name, got)
+							}
+						}
+					}
+					ids["Mac"] = mac.commitIn(at.in, "of Mac")
+					r.settle()
+					r.keptIn(at.in, ids)
+				})
+			}
+		}
+	}
+}
+
+// What git can run waits in a submodule and in the notes of a linked worktree as in the .git around them, also where it lies in the place
+// of a branch: a submodule can be named "lib/sub/refs/y". What git only reads comes at once.
+func TestWhatGitRunsInASubmoduleWaits(t *testing.T) {
+	sub, wt := "proj/.git/modules/lib/sub/", "proj/.git/worktrees/wt/"
+	waits := []string{sub + "config", sub + "config.worktree", sub + "commondir", sub + "info/attributes", sub + "info/exclude", sub + "sequencer/todo",
+		sub + "rebase-merge/git-rebase-todo", sub + "refs/y/config", sub + "refs/y/config.worktree", sub + "refs/y/commondir", sub + "refs/y/info/attributes",
+		sub + "refs/heads/y/rebase-merge/git-rebase-todo", sub + "logs/y/config", sub + "objects/y/config", sub + "objects/info/y/config", sub + "refs/y/CONFIG~1.WOR",
+		sub + "lfs/objects/y/config", wt + "commondir", wt + "config.worktree", wt + "refs/y/config", wt + "modules/lib/sub/config",
+		"proj/.git/modules/new/HEAD", "proj/.git/modules/new/config", "proj/.git/modules/new/refs/heads/main", "proj/.git/modules/new/objects/aa/bb"}
+	folds := []string{sub + "refs/y/Config", sub + "refs/y/CONFIG.worktree", sub + "refs/y/Info/attributes"}
+	comes := []string{sub + "refs/heads/next", sub + "refs/remotes/origin/next", sub + "logs/refs/heads/next", sub + "objects/info/commit-graph", sub + "ORIG_HEAD",
+		wt + "ORIG_HEAD", wt + "modules/lib/sub/refs/heads/next"}
+	for _, p := range slices.Concat(waits, folds, comes) {
+		t.Run(strings.TrimPrefix(p, "proj/.git/"), func(t *testing.T) {
+			t.Parallel()
+			r := newSubRepo(t, contract.DeviceLaptop, "Mac", "proj/lib/sub", true)
+			mac := r.devs[0]
+			if slices.Contains(folds, p) && !detectFold(mac.root) {
+				t.Skip("this disk keeps the two names apart")
+			}
+			r.c.mu.Lock()
+			r.c.kinds["dev_server"] = contract.DeviceMachine
+			r.c.mu.Unlock()
+			was, had := mac.read(p)
+			text := mac.gitIn("proj/lib/sub", "rev-parse", "HEAD") + "\n"
+			if p == "proj/.git/modules/new/HEAD" || strings.HasSuffix(p, "commondir") {
+				text = "ref: refs/heads/main\n"
+			}
+			r.c.commitAs("dev_server", "Server", r.c.put(p, text))
+			mac.apply()
+			now, has := mac.read(p)
+			asked := slices.ContainsFunc(mac.s.Reviews(testNS), func(it ReviewItem) bool { return it.Path == p })
+			switch come := slices.Contains(comes, p); {
+			case come && (now != text || asked):
+				t.Errorf("it is %q here, and the owner is asked: %v", now, asked)
+			case !come && (now != was || has != had):
+				t.Errorf("it came without a yes: %q", now)
+			case !come && !asked:
+				t.Error("nobody is asked about it")
+			}
+		})
+	}
+}
+
+// Somebody stages a text on the Mac and goes on in the file, and the other device commits. Whose index comes first, and whose wins, changes
+// nothing: the staged text is in the index of the Mac, or in the one that the Mac put aside (state.md §12.3).
+func TestWhatIsStagedStaysInAnIndex(t *testing.T) {
+	for _, at := range append(slices.Clone(subPlaces), struct{ name, in, git, said string }{"the repository around it", "proj", "proj/.git", ""}) {
+		for _, kind := range []contract.DeviceKind{contract.DeviceMachine, contract.DeviceLaptop} {
+			for _, auth := range []string{"Mac", "Other"} {
+				for first := range 2 {
+					t.Run(fmt.Sprintf("%s, the other one is a %s, the authority is %s, first %d", at.name, kind, auth, first), func(t *testing.T) {
+						t.Parallel()
+						in := at.in
+						if in == "proj" {
+							in = "proj/lib/sub"
+						}
+						r := newSubRepo(t, kind, auth, in, true)
+						mac, oth := r.devs[0], r.devs[1]
+						mac.write(at.in+"/half.txt", "staged, and in no file any more\n")
+						mac.gitIn(at.in, "add", "half.txt")
+						raw, _ := hex.DecodeString(mac.gitIn(at.in, "rev-parse", ":half.txt"))
+						mac.write(at.in+"/half.txt", "went on\n")
+						theirs := oth.commitIn(at.in, "of Other")
+						r.devs[first].flush()
+						r.settleAll()
+						r.keptIn(at.in, map[string]string{"Other": theirs})
+						indexes, _ := filepath.Glob(mac.abs("proj/.git/lunafold-conflicts/*/" + strings.TrimPrefix(strings.TrimPrefix(at.git, "proj/.git"), "/") + "/index*"))
+						if !slices.ContainsFunc(append(indexes, mac.abs(at.git+"/index")), func(p string) bool { b, _ := os.ReadFile(p); return bytes.Contains(b, raw) }) {
+							t.Errorf("what was staged is not in the index, nor in one of %q", indexes)
+						}
+					})
+				}
+			}
+		}
+	}
+}
+
+// A server's commit on a branch of a submodule waits for the owner's yes, since git reads settings from such a name (config), and the
+// computer has heard of it. Its HEAD waits with the branch. What the computer commits there itself does not wait: another computer gets it,
+// under a name beside the branch that waits. The yes takes neither of the two away.
+func TestOwnCommitGoesOnWhileAServersWaits(t *testing.T) {
+	for _, at := range subPlaces {
+		for _, on := range []string{"config", "fix/config"} {
+			for _, auth := range []string{"Mac", "Other"} {
+				t.Run(at.name+", "+on+", the authority is "+auth, func(t *testing.T) {
+					t.Parallel()
+					r := newSubRepo(t, contract.DeviceMachine, auth, at.in, true)
+					mac, oth, late := r.devs[0], r.devs[1], r.c.device("Late", contract.DeviceLaptop)
+					r.devs = append(r.devs, late)
+					mac.gitIn(at.in, "switch", "-q", "-c", on)
 					r.settle()
 					ids := map[string]string{"Other": oth.commitIn(at.in, "of Other")}
 					oth.flush()
@@ -427,7 +593,7 @@ func TestOwnCommitGoesOnWhileAServersWaits(t *testing.T) {
 							}
 						}
 					}
-					if now, _ := mac.read(at.git + "/HEAD"); on == "a branch" && now != was {
+					if now, _ := mac.read(at.git + "/HEAD"); now != was {
 						t.Errorf("HEAD of Mac says %q", now)
 					}
 					if len(mac.s.Reviews(testNS)) == 0 {
@@ -438,6 +604,27 @@ func TestOwnCommitGoesOnWhileAServersWaits(t *testing.T) {
 				})
 			}
 		}
+	}
+}
+
+// A server goes to another branch of a submodule, and that branch waits for a yes. The computer stays on the branch that it has, whole.
+func TestNoHEADNamesABranchThatWaits(t *testing.T) {
+	r := newSubRepo(t, contract.DeviceMachine, "Other", "proj/lib/sub", true)
+	mac, oth := r.devs[0], r.devs[1]
+	was := mac.gitIn("proj/lib/sub", "rev-parse", "HEAD")
+	oth.gitIn("proj/lib/sub", "switch", "-q", "-c", "new/config")
+	id := oth.commitIn("proj/lib/sub", "on a new branch")
+	r.settle()
+	if got, err := mac.tryGit("proj/lib/sub", "rev-parse", "--verify", "HEAD"); err != nil || got != was {
+		t.Errorf("HEAD is %q (%v), want %s", got, err, was)
+	}
+	if got := mac.gitIn("proj/lib/sub", "symbolic-ref", "HEAD"); got != "refs/heads/main" {
+		t.Errorf("HEAD names %s", got)
+	}
+	r.settleAll()
+	r.keptIn("proj/lib/sub", map[string]string{"Other": id})
+	if got := mac.gitIn("proj/lib/sub", "symbolic-ref", "HEAD"); got != "refs/heads/new/config" {
+		t.Errorf("after the yes HEAD names %s", got)
 	}
 }
 

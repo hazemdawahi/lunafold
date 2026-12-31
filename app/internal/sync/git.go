@@ -80,6 +80,55 @@ func (e *engine) gitParts(p string) []string {
 	}
 }
 
+// protects reports whether a change of p is protected on this computer (state.md §10.4); goes: it is a delete. In the repository of a
+// submodule, and in what git keeps about a linked worktree, the same is as in the .git around them, once its HEAD is on this disk (D-1206).
+// Until then nobody can tell what p is. While a ref in there waits for the owner because of its name, all but the objects waits with it: a
+// HEAD would name a branch that is not here. When such a repository goes, all of it waits (goesWhole), and what is left of one that went
+// goes without a question.
+func (e *engine) protects(p string, goes bool) bool {
+	if !contract.IsProtectedFold(p, e.ruleFold()) {
+		return false
+	}
+	parts := e.gitParts(p)
+	part := parts[len(parts)-1]
+	if goes && e.goesWhole(p) != "" {
+		return true
+	}
+	if len(parts) == 1 || part == p {
+		_, inner, _ := gitDirOf(p)
+		return !goes || !strings.HasPrefix(inner, "modules/") && !strings.HasPrefix(inner, "worktrees/")
+	}
+	inner := p[len(part)+1:]
+	if st, err := e.lstatPath(joinPath(part, "HEAD")); err != nil || st.Kind != kindFile {
+		return !goes || err != nil
+	} else if contract.IsProtectedInGit(inner, e.ruleFold()) {
+		return true
+	}
+	if strings.HasPrefix(inner, "objects/") {
+		return false
+	}
+	for q, r := range e.meta.Reviews {
+		if r.Kind == reviewProtected && strings.HasPrefix(q, part+"/refs/") && contract.IsProtectedInGit(q[len(part)+1:], e.ruleFold()) {
+			return true
+		}
+	}
+	return false
+}
+
+// goesWhole is the submodule or the linked worktree with p, the outermost one, that another device deletes: the delete of its HEAD is one of
+// the changes that are being applied, or waits for the owner. "": none. A server's delete of one waits as a whole, and is one question.
+func (e *engine) goesWhole(p string) string {
+	if !inGit(p) {
+		return ""
+	}
+	for _, part := range e.gitParts(p)[1:] {
+		if head := joinPath(part, "HEAD"); e.goes(head) || e.deleteHeld(head) {
+			return part
+		}
+	}
+	return ""
+}
+
 // hadHead reports whether the folder dir in a .git is a repository: here, at the router, or until the changes that are being applied.
 func (e *engine) hadHead(dir string) bool {
 	head := joinPath(dir, "HEAD")
@@ -122,12 +171,14 @@ func (e *engine) indexLocked(g string) bool {
 	return err == nil && st.Kind != kindNone
 }
 
-// lockedRepo is the repository whose index.lock holds a change of p, inside a .git: the .git, or that of the submodule in it which has p.
+// lockedRepo is the folder whose index.lock holds a change of p, inside a .git: the .git, or the submodule or the linked worktree in it
+// which has p.
 func (e *engine) lockedRepo(p string) string {
-	if g, inner, _ := gitDirOf(p); !inSubmodule(inner) || e.indexLocked(g) {
+	if g, inner, _ := gitDirOf(p); !inSubmodule(inner) && !strings.HasPrefix(inner, "worktrees/") || e.indexLocked(g) {
 		return g
 	}
-	return e.repoIn(p)
+	parts := e.gitParts(p)
+	return parts[len(parts)-1]
 }
 
 // noteGitWait remembers since when g's changes wait for index.lock and warns git_locked after
@@ -243,7 +294,7 @@ func (e *engine) storedOwn(p string) gitOwn {
 // learnGitOwn reads the three from the config that the router has at p now, before this device's version takes its place.
 // news: they are others than those the version was read with here, so it is looked at again before it goes up.
 func (e *engine) learnGitOwn(ctx context.Context, p string) (news bool, err error) {
-	en, err := e.indexEntry(ctx, p)
+	en, _, err := e.hubNow(ctx, p)
 	if err != nil || en == nil || en.Kind != contract.EntryFile || en.Size > maxGitConfigBytes {
 		return false, err
 	}
@@ -434,6 +485,18 @@ func indexStaged(data []byte) bool {
 		rest = rest[8+size:]
 	}
 	return true
+}
+
+// dropsStaged reports whether the git index old has something staged and an entry that now, which takes its place, does not have. What
+// was staged can be that entry, and then it is in no index any more. An index that cannot be read says nothing.
+func dropsStaged(old, now []byte) (drops bool) {
+	if !indexStaged(old) {
+		return false
+	}
+	there := map[string]bool{}
+	eachIndexEntry(now, func(path, id []byte, _ uint32) { there[string(id)+string(path)] = true })
+	eachIndexEntry(old, func(path, id []byte, _ uint32) { drops = drops || !there[string(id)+string(path)] })
+	return drops
 }
 
 // eachIndexEntry calls fn for the entries of a SHA-1 git index (versions 2–4), up to one that is cut

@@ -12,6 +12,7 @@ import (
 
 	"golang.org/x/sys/unix"
 
+	"github.com/hazemdawahi/lunafold/app/internal/contract"
 	"github.com/hazemdawahi/lunafold/app/internal/contract/fakes"
 )
 
@@ -42,9 +43,13 @@ func fillUp(t *testing.T, dir string, leave uint64) (free func()) {
 	}
 	_ = f.Sync()
 	return func() {
+		full := st.Bavail
 		if err := os.Remove(name); err != nil {
 			t.Fatal(err)
 		}
+		eventually(t, 20*time.Second, "the disk to have its room again", func() bool { // APFS gives it back a moment later
+			return unix.Statfs(dir, &st) == nil && (st.Bavail-full)*uint64(st.Bsize) > 8<<20 && st.Bavail > full
+		})
 	}
 }
 
@@ -118,4 +123,44 @@ func TestKOnAFullDisk(t *testing.T) {
 	s = reopen(t, s)
 	defer s.db.close() // before the disk goes
 	wantK(t, s, "a", known{Stamp: 200, By: pcID})
+}
+
+// Without room in kept/files a change that needs it waits, and what is here stays as it is. With room again it is kept, and the change lands.
+func TestSignedInWaitsWhenNothingCanBeKept(t *testing.T) {
+	disk := newMacDisk(t)
+	c := newCluster(t)
+	a := c.device("Alpha", contract.DeviceLaptop, withFiles(map[string]string{"work/a.txt": "one", "work/b.txt": "b"}))
+	a.flush()
+	mine := strings.Repeat("0123456789abcdef", 256<<10)
+	m := c.device("Box", contract.DeviceMachine, withBefore(func(d *device) { // its kept folder is on the small disk
+		on := filepath.Join(disk.on, "kept")
+		if err := errors.Join(os.Mkdir(on, 0o755), os.MkdirAll(d.stateDir, 0o755), os.Symlink(on, filepath.Join(d.stateDir, "kept"))); err != nil {
+			t.Fatal(err)
+		}
+	}))
+	m.apply()
+	hidden := c.base.Copy()
+	a.on(hidden)
+	m.write("work/a.txt", mine)
+	m.flush()
+	for _, s := range []string{"first", "second"} {
+		a.write("work/a.txt", s)
+		a.flush()
+	}
+	brings(t, hidden, c.base, "work/a.txt")
+	free := fillUp(t, disk.on, 1<<20)
+	c.commitAs("dev_alpha", "Alpha", c.fileChange("work/b.txt", "b2", contract.BaseAny()))
+	_, _ = m.s.Apply(testCtx(t), testNS)
+	m.mustRead("work/a.txt", mine)
+	m.mustRead("work/b.txt", "b2")
+	if got := m.keptIn(); len(got) != 0 {
+		t.Error("a part was kept")
+	}
+	free()
+	m.rescan()
+	m.apply()
+	m.mustRead("work/a.txt", "second")
+	if got := m.keptIn(); got[mine] != 1 {
+		t.Error("the text of the server is not in kept/files")
+	}
 }

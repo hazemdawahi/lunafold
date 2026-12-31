@@ -78,6 +78,7 @@ func TestSignedTextCountsOnlyAsItWasSigned(t *testing.T) {
 		"the yes key's name": {contract.PurposeStart, change(func(s *contract.Signed) { s.With = contract.WithYes }), signing.ErrMayNot},
 		"a list as a text":   {contract.PurposeList, s, signing.ErrMayNot},
 		"the day key alone":  {contract.PurposeDeletes, s, signing.ErrMayNot},
+		"and for this one":   {contract.PurposeHere, s, signing.ErrMayNot},
 	} {
 		_, err := w.M[2].Check(c.purpose, c.s)
 		want(t, what, err, c.err)
@@ -92,6 +93,8 @@ func TestSignedTextCountsOnlyAsItWasSigned(t *testing.T) {
 	if _, err := w.M[0].Check(contract.PurposeDeletes, yes); err != nil {
 		t.Errorf("the owner's yes: %v", err)
 	}
+	_, err = w.M[0].Check(contract.PurposeHere, yes)
+	want(t, "a yes to deletes, for something else", err, signing.ErrSignature)
 	// Another workspace with the same ids: nothing of the one counts in the other.
 	other := signtest.New(t, computer, computer, server)
 	_, err = other.M[2].Check(contract.PurposeStart, s)
@@ -144,6 +147,7 @@ func TestAChangeCountsOnlyAsItWasSigned(t *testing.T) {
 		"another time":      {signtest.SpaceID, entry(func(e *contract.Entry) { e.MtimeMs++ }), s, signing.ErrSignature},
 		"another stamp":     {signtest.SpaceID, e, head(func(s *contract.ChangeSigned) { s.Stamp++ }), signing.ErrSignature},
 		"another before":    {signtest.SpaceID, e, head(func(s *contract.ChangeSigned) { s.Before++ }), signing.ErrSignature},
+		"called a result":   {signtest.SpaceID, entry(func(e *contract.Entry) { e.Result = true }), s, signing.ErrSignature},
 		"over a never-sync": {signtest.SpaceID, entry(func(e *contract.Entry) { e.NeverSyncOverride = true }), s, signing.ErrSignature},
 	} {
 		_, err := w.M[1].CheckChange(c.ns, c.e, c.s)
@@ -157,6 +161,49 @@ func TestAChangeCountsOnlyAsItWasSigned(t *testing.T) {
 	if by, err := w.M[0].CheckChange(signtest.SpaceID, gone, d); err != nil || by.Kind != server {
 		t.Errorf("a delete by a server: %+v, %v", by, err)
 	}
+	// What a command made for a computer is signed by the machine that ran it, and says that it is a result.
+	made := entry(func(e *contract.Entry) { e.Result = true })
+	r, err := w.M[2].SignChange(signtest.SpaceID, made, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.M[0].CheckChange(signtest.SpaceID, made, r); err != nil {
+		t.Errorf("a result: %v", err)
+	}
+	_, err = w.M[0].CheckChange(signtest.SpaceID, e, r)
+	want(t, "a result that the hub hides", err, signing.ErrSignature)
+	half := entry(func(e *contract.Entry) { e.Result, e.Cut = true, true }) // it can be half of a file, and says so
+	h, err := w.M[2].SignChange(signtest.SpaceID, half, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.M[0].CheckChange(signtest.SpaceID, half, h); err != nil {
+		t.Errorf("half of a result: %v", err)
+	}
+	_, err = w.M[0].CheckChange(signtest.SpaceID, made, h)
+	want(t, "half of a result that the hub calls whole", err, signing.ErrSignature)
+	_, err = w.M[0].CheckChange(signtest.SpaceID, half, r)
+	want(t, "a whole result that the hub calls half", err, signing.ErrSignature)
+	pair := entry(func(e *contract.Entry) { e.Wal = true }) // a database that went up with its -wal
+	p, err := w.M[0].SignChange(signtest.SpaceID, pair, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.M[1].CheckChange(signtest.SpaceID, pair, p); err != nil {
+		t.Errorf("a database with a -wal: %v", err)
+	}
+	_, err = w.M[1].CheckChange(signtest.SpaceID, e, p)
+	want(t, "a database whose -wal the hub hides", err, signing.ErrSignature)
+	_, err = w.M[0].CheckChange(signtest.SpaceID, entry(func(e *contract.Entry) { e.Wal = true }), s)
+	want(t, "a whole database that the hub calls half", err, signing.ErrSignature)
+	dir := contract.Entry{Path: "d", Kind: contract.EntryDir}
+	ds, err := w.M[0].SignChange(signtest.SpaceID, dir, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir.Result = true
+	_, err = w.M[1].CheckChange(signtest.SpaceID, dir, ds)
+	want(t, "a folder that the hub calls a result", err, signing.ErrContent)
 	link := contract.Entry{Path: "l", Kind: contract.EntrySymlink, Target: "a", ContentID: contract.SymlinkContentID("a")}
 	l, err := w.M[0].SignChange(signtest.SpaceID, link, 0)
 	if err != nil {
@@ -211,14 +258,16 @@ func TestARemovedMachineCountsForNothing(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(signing.Dir(w.M[1].Dir), "key")); !os.IsNotExist(err) {
 		t.Errorf("its day key is still there: %v", err)
 	}
-	// It cannot come back under its old id or key.
-	text, err := w.M[0].Next(func(l *contract.MachineList) {
-		old := l.Machines[0]
-		old.ID, old.Name = w.M[1].ID, "back"
-		l.Machines = append(l.Machines, old)
-	})
-	if err == nil {
-		t.Errorf("two machines with one key: %s", text)
+	// It cannot come back under its old id, and no other one can have a key that is there.
+	for _, id := range []string{w.M[1].ID, "dev_01kdq000000000000000009999"} {
+		text, err := w.M[0].Next(func(l *contract.MachineList) {
+			old := l.Machines[0]
+			old.ID, old.Name = id, "back"
+			l.Machines = append(l.Machines, old)
+		})
+		if err == nil && (id != w.M[1].ID || strings.Contains(text, id)) {
+			t.Errorf("two machines with one key: %s", text)
+		}
 	}
 }
 
@@ -226,13 +275,13 @@ func TestAnIDIsNeverUsedTwice(t *testing.T) {
 	w := signtest.New(t, computer, computer)
 	was := w.M[0].List().Machines[1]
 	w.Change(0, remove(w.M[1].ID))
-	back := w.Next(0, func(l *contract.MachineList) { l.Machines = append(l.Machines, was) })
+	back := adds(t, w, 0, was)
 	if err := w.M[0].Take(one(back)); err == nil {
 		t.Error("a machine that was removed is there again with its old keys")
 	}
 	_, fresh := w.Machine(computer)
 	fresh.ID = was.ID
-	again := w.Next(0, func(l *contract.MachineList) { l.Machines = append(l.Machines, fresh) })
+	again := adds(t, w, 0, fresh)
 	if err := w.M[0].Take(one(again)); err == nil {
 		t.Error("an id came back with another key")
 	}

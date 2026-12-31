@@ -5,6 +5,7 @@ package sync
 import (
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -227,6 +228,11 @@ func statAt(dirfd int, name string) (localStat, error) {
 	return toLocalStat(&st), nil
 }
 
+// mayRead reports whether this user may read the file name in the folder open as dirfd.
+func mayRead(dirfd int, name string) bool {
+	return !errors.Is(unix.Faccessat(dirfd, name, unix.R_OK, 0), fs.ErrPermission)
+}
+
 // statBelow is statAt for an entry any number of folders below d.
 func statBelow(d dirHandle, rel string) (localStat, error) { return statAt(d, rel) }
 
@@ -352,7 +358,9 @@ func (l *localFS) writeTemp(rel, tmp string, exec bool, mtimeMs int64, write fun
 	cleanup := func(err error) {
 		if !stays(err) {
 			_ = unix.Unlinkat(pfd, tmp, 0)
+			return
 		}
+		_ = unix.UtimesNanoAt(pfd, tmp, nil, unix.AT_SYMLINK_NOFOLLOW) // it can have the file's own time by now: downloadPartKeepS begins here
 	}
 	if err = l.chownNew(int(f.Fd()), rel); err == nil {
 		err = write(f)
@@ -455,6 +463,13 @@ func diskOf(p string) string {
 		return ""
 	}
 	return fsid(&sfs)
+}
+
+// totalBytes is the size of the root's filesystem.
+func (l *localFS) totalBytes() (int64, error) {
+	var sfs unix.Statfs_t
+	err := unix.Fstatfs(l.fd, &sfs)
+	return int64(sfs.Blocks) * int64(sfs.Bsize), err
 }
 
 // freeBytes is the space available to the user on the root's filesystem.

@@ -137,6 +137,11 @@ func checkForm(l contract.MachineList) error {
 	if computers == 0 {
 		return bad("no computer")
 	}
+	for _, id := range l.Lost {
+		if _, stays := find(l, id); stays || !isID("dev_", id) || again("lost ", id) {
+			return bad("a lost machine")
+		}
+	}
 	return nil
 }
 
@@ -223,7 +228,7 @@ func sameKeys(chain []chained, c chained) error {
 					return errors.New("list of machines: a machine has another key than before")
 				}
 				if _, still := find(last, was.ID); same && !still {
-					return errors.New("list of machines: a machine that was removed is there again")
+					return &DroppedError{was.Name}
 				}
 			}
 		}
@@ -232,12 +237,13 @@ func sameKeys(chain []chained, c chained) error {
 }
 
 // nextText is the text of the list after old, whose own text is oldText, with one change. What this version does not know
-// in the old text stays as it is.
+// in the old text stays as it is. Who was lost stands only in the list that took him off.
 func nextText(oldText string, old chained, at int64, change func(*contract.MachineList)) (string, error) {
 	var next contract.MachineList
 	if err := json.Unmarshal([]byte(oldText), &next); err != nil { // a copy of its own, that change may write to
 		return "", err
 	}
+	next.Lost = nil
 	change(&next)
 	next.N, next.Before, next.At = old.N+1, old.hash, max(at, 0)
 	if err := checkForm(next); err != nil {

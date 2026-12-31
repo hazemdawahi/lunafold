@@ -159,6 +159,9 @@ func VerifyPasskey(spki string, raw []byte, y contract.PasskeyYes) error {
 // contentId that somebody wrote beside them counts for nothing. A delete is an entry with the path and the kind "gone".
 func changeOf(ns string, e contract.Entry, before, stamp int64) (contract.SignedChange, error) {
 	c := contract.SignedChange{Namespace: ns, Path: e.Path, Kind: contract.SignedChangeKind(e.Kind), Before: before, Stamp: stamp}
+	if (c.Kind == contract.ChangeGone || c.Kind == contract.ChangeDir) && (e.NeverSyncOverride || e.Result || e.Cut) || c.Kind != contract.ChangeFile && e.Wal {
+		return c, ErrContent // only a file has these, so nobody signed them here
+	}
 	switch c.Kind {
 	case contract.ChangeGone:
 		return c, nil
@@ -182,6 +185,9 @@ func changeOf(ns string, e contract.Entry, before, stamp int64) (contract.Signed
 	if e.ContentID != c.Content {
 		return c, ErrContent
 	}
-	c.MtimeMs, c.BytesFrom, c.Override = e.MtimeMs, e.BytesFrom, e.NeverSyncOverride
+	c.MtimeMs, c.BytesFrom, c.Override, c.Result, c.Cut, c.Wal = e.MtimeMs, e.BytesFrom, e.NeverSyncOverride, e.Result, e.Cut, e.Wal
+	if c.Cut && !c.Result {
+		return c, ErrContent // only a result can be cut off
+	}
 	return c, nil
 }

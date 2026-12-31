@@ -189,12 +189,13 @@ var anewOrders = []struct {
 }
 
 // keepsAll fails unless each device has the commit id on a name of git's with the history want, git reads every repository to its end,
-// and all of them have the same files in it.
+// and all of them have the same files in it, but for objects that a server deleted and a computer keeps.
 func (r *repo) keepsAll(dir, id, want string) {
 	r.t.Helper()
 	eventually(r.t, 20*time.Second, "all devices at rest", func() bool {
 		return !slices.ContainsFunc(r.devs, func(d *device) bool { return d.s.Status()[0].State != contract.SyncIdle })
 	})
+	server := slices.ContainsFunc(r.devs, func(d *device) bool { return d.kind != contract.DeviceLaptop })
 	var first map[string]string
 	for _, d := range r.devs {
 		// The branches of another repository are for the next git fetch (state.md §12.3), which also puts this one right.
@@ -213,6 +214,12 @@ func (r *repo) keepsAll(dir, id, want string) {
 			r.t.Errorf("%s: nothing names %s: %s", d.name, id[:8], d.gitIn(dir, "--git-dir=.git", "for-each-ref"))
 		}
 		files := d.gitFiles(dir)
+		if server && d.kind == contract.DeviceLaptop { // it passes over a server's delete of an object, and git there clears it away in its own time (§18.11)
+			maps.DeleteFunc(files, func(p, _ string) bool {
+				_, there := r.c.base.Entry(testNS, dir+"/.git/"+p)
+				return isObject(dir+"/.git/"+p) && !there
+			})
+		}
 		if first == nil {
 			first = files
 		}
@@ -434,10 +441,10 @@ func TestGitDeletedObjectsWaitTogether(t *testing.T) {
 		gone = append(gone, "proj/.git/objects/"+id[:2]+"/"+id[2:])
 	}
 	here.flush()
-	for _, p := range gone {
-		here.remove(p)
-	}
 	here.onEngine(func(ctx context.Context, e *engine) error {
+		for _, p := range gone { // here, so that no round of the engine comes first and sends the deletes itself
+			here.remove(p)
+		}
 		e.gitMissing["proj/.git"] = &missing{files: map[string]bool{gone[0]: true, gone[1]: true}}
 		round := func(what string, goes int) {
 			t.Helper()
@@ -840,34 +847,235 @@ func TestGitPackedOnceMoreOnItsWayUp(t *testing.T) {
 	}
 }
 
-// Somebody commits once more while the commit before goes up. The branch does not go to the router before the new commit is there: when this
-// repository is deleted in that moment, the others have a branch whose commit nobody has.
+// Somebody commits once more while the commit before goes up, and git may pack one of the two at once. The branch does not go to the router
+// before the new commit is there, and the one before it: when this repository is deleted in that moment, the others have a branch whose commit nobody has.
 func TestGitBranchGoesUpAfterItsCommit(t *testing.T) {
-	r := newRepo(t, "Mac", "Mac", "Server")
-	server, id, branch := r.devs[1], "", ".git/refs/heads/main"
-	server.commit("one")
-	names := func(sha string) bool { // the content of the branch with the second commit
-		content, _ := refFile(id)
-		return digestBytes(content).Chunks[0].SHA256 == sha
+	for _, how := range []string{"a file", "a pack", "a file, and the one before it in a pack"} {
+		t.Run(how, func(t *testing.T) {
+			r := newRepo(t, "Mac", "Mac", "Server")
+			server, id, branch := r.devs[1], "", ".git/refs/heads/main"
+			server.commit("one")
+			if strings.HasPrefix(how, "a file, ") {
+				server.commit("two")
+				server.onMissingCheck(func() { // the next look finds the new folder of the third commit, and not the pack in a folder that it knows
+					server.onMissingCheck(nil)
+					server.git("gc", "-q")
+					id = server.commit("three")
+				})
+			}
+			names := func(sha string) bool { // the content of the branch with the last commit
+				content, _ := refFile(id)
+				return digestBytes(content).Chunks[0].SHA256 == sha
+			}
+			server.onCommit(func(req contract.CommitRequest) error {
+				if id == "" {
+					if id = server.commit("two"); how == "a pack" {
+						server.git("gc", "-q")
+					}
+				}
+				there := (how == "a pack" || r.c.exists(objectPath(id))) &&
+					(how == "a file" || slices.ContainsFunc(r.c.remotePaths(".git/objects/pack"), func(p string) bool { return strings.HasSuffix(p, ".pack") }))
+				for _, ch := range req.Changes {
+					if ch.Path == branch && names(ch.Chunks[0].SHA256) && !there {
+						t.Error("the branch goes up before its commits")
+					}
+				}
+				return nil
+			})
+			server.flush()
+			for end := time.Now().Add(10 * time.Second); !names(r.c.mustEntry(branch).Chunks[0].SHA256) && time.Now().Before(end); { // by itself
+				time.Sleep(10 * time.Millisecond)
+			}
+			server.onCommit(nil)
+			r.settle()
+			r.want(map[string]string{"main": id})
+		})
 	}
-	server.onCommit(func(req contract.CommitRequest) error {
-		if id == "" {
-			id = server.commit("two")
+}
+
+// While a branch waits for its commit, the router's one names the commit before. That commit's object is not deleted there first, also when the
+// repository was begun anew here and nothing in it leads to that commit.
+func TestGitWaitingBranchKeepsTheObjectsBefore(t *testing.T) {
+	for _, packs := range [][]string{{"repack", "-a", "-d", "-q"}, {"gc", "-q"}} { // gc also packs the branch, and no look finds it in packed-refs
+		t.Run(packs[0], func(t *testing.T) {
+			r := newRepo(t, "Server", "Mac", "Server") // else its new branch goes up beside the other one's
+			server, branch := r.devs[1], ".git/refs/heads/main"
+			old := server.commit("before")
+			r.settle()
+			before := r.c.mustEntry(branch).ContentID
+			server.rmRepo(".git")
+			server.git("init", "-q", "-b", "main")
+			id := server.commit("anew")
+			server.onMissingCheck(func() { // the look had the commit as a file of its own
+				server.onMissingCheck(nil)
+				server.git(packs...)
+			})
+			server.onCommit(func(req contract.CommitRequest) error {
+				for _, ch := range req.Changes {
+					if ch.Op == contract.OpDelete && isUnder(objectPath(old), ch.Path) && r.c.mustEntry(branch).ContentID == before {
+						t.Errorf("%s goes before the branch moved", ch.Path)
+					}
+				}
+				return nil
+			})
+			r.settle()
+			r.want(map[string]string{"main": id})
+		})
+	}
+}
+
+// Mac begins anew while Server names an old commit with a new branch, so Mac waits for that commit's object. But Server puts the commit into a
+// pack and deletes the object, and that delete waits on Mac for another branch, whose history Mac has to fetch again. Nothing waits in a ring.
+func TestGitDeletedObjectIsNotWaitedFor(t *testing.T) {
+	r := newRepo(t, "Mac", "Mac", "Server")
+	mac, server := r.devs[0], r.devs[1]
+	old := server.git("commit-tree", "-m", "alone", "main^{tree}")
+	server.git("update-ref", "refs/heads/old", old)
+	loose := objectPath(mac.git("hash-object", "-w", "--stdin"))
+	r.settle()
+	mac.remove(loose) // a delete of an object, for which Mac looks what leads to the objects
+	mac.write("new.txt", "new\n")
+	id, train := "", ""
+	mac.onCommit(func(contract.CommitRequest) error {
+		mac.onCommit(nil)
+		mac.rmRepo(".git")
+		mac.git("init", "-q", "-b", "main")
+		id = mac.commit("anew")
+		server.git("update-ref", "refs/heads/kept", old)
+		server.flush()
+		return nil
+	})
+	mac.st.mu.Lock()
+	mac.st.onChanges = func() {
+		if train != "" || mac.s.engine(testNS).gitAwaits[".git"] != objectPath(old) {
+			return
 		}
-		for _, ch := range req.Changes {
-			if _, there := r.c.entry(objectPath(id)); ch.Path == branch && names(ch.Chunks[0].SHA256) && !there {
-				t.Error("the branch goes up before its commit")
+		server.git("-c", "alias.one=!echo "+old+" | git pack-objects -q .git/objects/pack/pack && git prune-packed -q", "one")
+		train = server.git("commit-tree", "-p", r.base, "-m", "train", "main^{tree}")
+		server.git("update-ref", "refs/heads/train", train)
+		server.flush()
+	}
+	mac.st.mu.Unlock()
+	mac.flush()
+	r.settle()
+	if train == "" {
+		t.Fatal("Mac did not wait for the object")
+	}
+	r.want(map[string]string{"main": id, "kept": old, "train": train})
+}
+
+// Both commit on a branch, or make one of the same name, and one of them deletes the repository, or begins it anew, after the commit of the
+// other came and before its own went up. It never had that commit on its disk, so its delete does not take the branch along, not after a
+// restart either, and the branch comes here again.
+func TestGitDeletedBeforeTheOthersCommitLanded(t *testing.T) {
+	for _, branch := range []string{"main", "fix"} {
+		for _, authority := range []string{"Mac", "Server"} {
+			for _, after := range []string{"", ", after a restart"} {
+				for _, does := range []string{"deletes it", "begins it anew"} {
+					t.Run(branch+", "+does+after+", the authority is "+authority, func(t *testing.T) {
+						r := newRepo(t, authority, "Mac", "Server")
+						mac, server := r.devs[0], r.devs[1]
+						commit := func(d *device) string {
+							id := d.git("commit-tree", "-p", "main", "-m", "of "+d.name, "main^{tree}")
+							d.git("update-ref", "refs/heads/"+branch, id)
+							return id
+						}
+						ids := []string{commit(server)}
+						server.flush()
+						goes := func() {
+							mac.rmRepo(".git")
+							if does != "deletes it" {
+								mac.git("init", "-q", "-b", "main")
+								ids = append(ids, mac.commit("anew"))
+							}
+						}
+						commit(mac)
+						mac.onCommit(func(contract.CommitRequest) error {
+							if after != "" {
+								return contract.NewError(contract.CodeUnavailable, "no network")
+							}
+							mac.onCommit(nil)
+							goes()
+							return nil
+						})
+						_, _ = mac.s.Flush(testCtx(t), testNS)
+						if after != "" {
+							mac.stop()
+							mac.onCommit(nil)
+							goes()
+							mac.start()
+						}
+						r.settle()
+						r.joins()
+						first := ""
+						for _, d := range r.devs {
+							refs := d.git("for-each-ref", "--format=%(refname) %(objectname)")
+							for _, id := range ids {
+								if !strings.Contains(refs, id) {
+									t.Errorf("%s: no branch has %s: %s", d.name, id[:8], refs)
+								}
+							}
+							if first = cmp.Or(first, refs); refs != first {
+								t.Errorf("%s has other branches:\n%s\nthan %s:\n%s", d.name, refs, r.devs[0].name, first)
+							}
+							if out, err := d.fsck(d.root); err != nil {
+								t.Errorf("%s: the repository is not whole: %v\n%s", d.name, err, out)
+							}
+						}
+					})
+				}
+			}
+		}
+	}
+}
+
+// A tag that loses is kept under the second in which it was made. Another version of it from the same second gets a name of its own.
+func TestGitKeepsTwoTagsOfOneSecond(t *testing.T) {
+	r := newRepo(t, "Mac", "Mac")
+	mac, at := r.devs[0], time.Unix(1767225600, 0)
+	ids := []string{r.base, mac.commit("two")}
+	mac.onEngine(func(_ context.Context, e *engine) error {
+		for _, id := range append(ids, ids...) { // the same one again gets no other name
+			if err := e.keepCommit(".git/refs/tags/v1", id, "Server", at); err != nil {
+				return err
 			}
 		}
 		return nil
 	})
-	server.flush()
-	for end := time.Now().Add(10 * time.Second); !names(r.c.mustEntry(branch).Chunks[0].SHA256) && time.Now().Before(end); { // by itself
-		time.Sleep(10 * time.Millisecond)
+	kept := strings.Fields(mac.git("for-each-ref", "--format=%(objectname)", "refs/lunafold/conflicts/"))
+	slices.Sort(kept)
+	if slices.Sort(ids); !slices.Equal(kept, ids) {
+		t.Errorf("kept %v, want %v", kept, ids)
 	}
-	server.onCommit(nil)
-	r.settle()
-	r.want(map[string]string{"main": id})
+}
+
+// Another device moved a branch, or HEAD, while it had moved here too. Then it goes back here to what it was when the two last agreed: nothing
+// goes up that would meet the other one's, and it comes all the same.
+func TestGitBackAgainTakesTheOthersMove(t *testing.T) {
+	for _, authority := range []string{"Mac", "Server"} {
+		t.Run("the authority is "+authority, func(t *testing.T) {
+			r := newRepo(t, authority, "Mac", "Server")
+			mac, server := r.devs[0], r.devs[1]
+			server.git("branch", "fix")
+			r.settle()
+			id := server.commit("of Server")
+			server.git("symbolic-ref", "HEAD", "refs/heads/fix")
+			server.flush()
+			head, _ := mac.read(".git/HEAD")
+			mac.git("update-ref", "refs/heads/main", mac.git("commit-tree", "-p", "main", "-m", "of Mac", "main^{tree}"))
+			mac.git("update-ref", "--no-deref", "HEAD", r.base)
+			mac.apply()
+			mac.git("symbolic-ref", "HEAD", strings.TrimPrefix(strings.TrimSpace(head), "ref: "))
+			mac.git("update-ref", "refs/heads/main", r.base)
+			r.settle()
+			r.want(map[string]string{"main": id, "fix": r.base})
+			for _, d := range r.devs {
+				if got := d.git("symbolic-ref", "HEAD"); got != "refs/heads/fix" {
+					t.Errorf("%s: HEAD is %s", d.name, got)
+				}
+			}
+		})
+	}
 }
 
 // The packs with the old commits are gone here, since somebody began anew, and a commit of the other device on top of them comes. Its
@@ -1049,6 +1257,9 @@ func TestGitGcWhileABranchWaits(t *testing.T) {
 	r, here, there := anewRepo(t, "Mac", 0)
 	for _, d := range r.devs { // git's own maintenance after a commit does not count here
 		d.gitIn("proj", "config", "maintenance.auto", "false")
+		// The git of Ubuntu 24.04 gives up all of gc when it cannot lock the log of one branch. No log is old enough here anyway.
+		d.gitIn("proj", "config", "gc.reflogExpire", "never")
+		d.gitIn("proj", "config", "gc.reflogExpireUnreachable", "never")
 	}
 	here.gitIn("proj", "gc", "-q")
 	r.settle()
@@ -1062,7 +1273,12 @@ func TestGitGcWhileABranchWaits(t *testing.T) {
 	for round := range 4 {
 		here.commitIn("proj", fmt.Sprint("mine", round))
 		here.flush()
-		here.gitIn("proj", "gc", "-q")
+		if out, err := here.tryGit("proj", "gc", "-q"); err != nil {
+			if strings.Contains(out, "refs/heads/old.lock") { // git 2.43 wants each branch for itself
+				t.Skip("this git runs no gc while a branch has its lock")
+			}
+			t.Fatal(out)
+		}
 		for range 3 {
 			here.flush()
 			here.apply()

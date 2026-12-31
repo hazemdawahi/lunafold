@@ -29,18 +29,25 @@ button:disabled { opacity: .5; cursor: default; }
 </div>
 <form id="form"><div id="fields"></div><div id="buttons"></div></form>
 <p id="wrong" role="alert"></p>
-<div id="there" hidden><p>Did you make your yes in another browser? Open this address there.</p><p><code id="address"></code></p></div>
+<div id="there" hidden><p>Did you make your yes in another browser? Open this address there.</p><p><code id="address"></code></p>
+<p>Is it gone from this computer? Make a new one. Type in a terminal: <code>lunafold yes --new-key</code></p></div>
 </main>
 <script nonce="{{nonce}}">
 "use strict";
 const $ = (id) => document.getElementById(id);
 const base = location.pathname.replace(/\/$/, "");
-let shown = "", busy = false, over = false;
+let shown = "", busy = false, over = false, looking = false;
 
 const bytes = (s) => Uint8Array.from(atob(s.replace(/-/g, "+").replace(/_/g, "/")), (c) => c.charCodeAt(0));
 const text = (b) => btoa(String.fromCharCode(...new Uint8Array(b))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
-const post = (route, body) =>
-  fetch(`${base}/${route}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+// Once Lunafold's time is over, another program can get this port. It does not know what stands here, so its answers count for nothing.
+const proof = "{{proof}}";
+async function call(route, how) {
+  const r = await fetch(`${base}/${route}`, { ...how, redirect: "error" });
+  if (r.headers.get("Lunafold-Page") !== proof) throw new Error("this is another program");
+  return r;
+}
+const post = (route, body) => call(route, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
 
 function line(words) {
   const p = document.createElement("p");
@@ -159,10 +166,12 @@ function ended() {
   $("lines").append(line("You can close it."));
 }
 
+// One at a time: the program ends once the page has its last sentence, and a second look beside that one would find nobody.
 async function look() {
-  if (busy || over) return;
+  if (busy || over || looking) return;
+  looking = true;
   try {
-    const r = await fetch(`${base}/next`);
+    const r = await call("next");
     if (busy) return;
     if (r.status === 200) {
       const q = await r.json();
@@ -170,6 +179,8 @@ async function look() {
     } else if (r.status !== 204) ended();
   } catch {
     ended();
+  } finally {
+    looking = false;
   }
 }
 

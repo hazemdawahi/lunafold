@@ -91,7 +91,9 @@ func (r signedRules) check(in incoming) checked {
 	switch {
 	case early:
 	case r.stays != nil && r.stays(in.Path):
-		c.Why = reasonNotAllowed
+		if c.Why = reasonNotAllowed; err == nil {
+			c.By = by // a computer did nothing wrong there (usePath)
+		}
 	case err != nil:
 	case e.Path != in.Path: // a good change of another path
 		c.Why = reasonSignature
@@ -147,7 +149,7 @@ type here struct {
 	OfServer bool
 	// NoExec: this disk has no executable bit, so two files never differ in it (D-425).
 	NoExec bool
-	// Lost: nothing is there, and no person deleted it: the disk lost it (state.md §9).
+	// Lost: nothing is there, or a file of git without its text, and no person did that: the disk lost it (state.md §9, §12.3).
 	Lost bool
 	// Sent is the sum of the change that this device sent and got no answer to; "": none.
 	Sent string
@@ -168,6 +170,14 @@ func (h here) is(a whatItIs, e *contract.Entry) bool {
 
 // deleted: a person or a program deleted it here, and the hub has not heard of it.
 func (h here) deleted() bool { return h.Is == standsNone && h.K.is() && !h.K.Gone && !h.Lost }
+
+// unseen: c is older than the delete that is known here, and newer than what that one's writer knew: its clock was ahead, or the hub's
+// storage went back. It lands, K stays that delete, and what landed goes up again on top of it (usePath).
+func (h here) unseen(c checked) bool { return h.K.unseen(c) && (h.Is == standsNone || !h.K.Gone) }
+
+func (k known) unseen(c checked) bool {
+	return c.Entry != nil && k.is() && k.Saw < c.K.Stamp && c.K.Stamp < k.Stamp && (k.Saw > 0 || !k.Gone) && (k.Gone || !inGit(c.Path))
+}
 
 // deed is what happens at a path.
 type deed int
@@ -193,6 +203,8 @@ type step struct {
 	In checked // the change; K becomes In.K when the step is done
 	// Keep: what is here goes into kept/files first, unless it becomes a conflict copy anyway (state.md §18.5).
 	Keep bool
+	// Hidden: a step between what is here and the change was not shown here. So nobody can tell whether its writer knew what is here.
+	Hidden bool
 	// OfServer is here.OfServer once the step is done, to be kept in the record of the file.
 	OfServer bool
 	// Was is the change that was here, with deedBoth: the copy has its machine and its time in the name (copyName), so that every
@@ -202,7 +214,8 @@ type step struct {
 
 // signedPlan is what happens at one path after a pull, an index or a 409.
 type signedPlan struct {
-	// Steps are done one after the other. There are two only when neither of two changes of one pull saw the other.
+	// Steps are done one after the other. There is more than one only when neither of two changes of one pull saw the other, or
+	// when something comes on top of this device's own change whose answer was lost.
 	Steps []step
 	// Send: what is here, or that it was deleted here, goes up after the steps, with Before and on top of Base. Those two are set
 	// whenever the plan knows what the hub has now.
@@ -219,12 +232,12 @@ type signedPlan struct {
 // that the index or a 409 shows. now: the last of them is what the hub has there now, and without any it has nothing there.
 func (r signedRules) plan(h here, items []checked, now bool) signedPlan {
 	var out signedPlan
-	var next *step // decided and not in out.Steps: a later change can take its place without being fetched
-	was, on := h, h
+	var next *step  // decided and not in out.Steps: a later change can take its place without being fetched
+	was, on := h, h // was: what lies there when next begins
 	put := func(s step) { next = &s }
 	flush := func() {
 		if next != nil {
-			out.Steps, next = append(out.Steps, *next), nil
+			out.Steps, next, was = append(out.Steps, *next), nil, on
 		}
 	}
 	for _, c := range items {
@@ -236,22 +249,28 @@ func (r signedRules) plan(h here, items []checked, now bool) signedPlan {
 			continue
 		}
 		do := judge(on, c)
+		if do == deedLand && c.Entry == nil && next != nil && next.Do == deedBoth {
+			flush() // a delete makes no copy of what was here
+		}
 		comes := next != nil && next.In.Entry != nil && (next.Do == deedLand || next.Do == deedBoth)
-		keep := c.Signed.Before > on.K.Stamp || // a step between what is here and this change was not shown
-			!comes && c.By.Kind == contract.KindServer && !on.OfServer
+		hidden := c.Signed.Before > on.K.Stamp
+		keep := hidden || !comes && c.By.Kind == contract.KindServer && !on.OfServer
 		switch do {
 		case deedNone:
 			continue
 		case deedKnow:
-			if comes {
+			if next != nil && (next.Do == deedLand || next.Do == deedBoth) { // what is decided still has to happen
 				next.In = c
 			} else {
 				put(step{Do: do, In: c})
 			}
 		case deedLand:
-			s := step{Do: do, In: c, Keep: keep && on.Is == standsTaken}
+			if next != nil && next.Do == deedKnow && h.Sent != "" && next.In.K.Sum == h.Sent {
+				flush() // this device's own change is recorded first: what comes on top of it finds nothing unsent here
+			}
+			s := step{Do: do, In: c, Keep: keep && on.Is == standsTaken, Hidden: hidden && on.Is == standsTaken}
 			if next != nil && (next.Do == deedLand || next.Do == deedBoth) {
-				s.Do, s.Keep, s.Was = next.Do, s.Keep || next.Keep, next.Was
+				s.Do, s.Keep, s.Hidden, s.Was = next.Do, s.Keep || next.Keep, s.Hidden || next.Hidden, next.Was
 			}
 			put(s)
 		case deedBoth:
@@ -272,13 +291,12 @@ func (r signedRules) plan(h here, items []checked, now bool) signedPlan {
 		on = after(on, c, do)
 		next.OfServer = on.OfServer
 	}
-	if next != nil && len(out.Steps) == 0 {
+	if next != nil && (next.Do == deedLand || next.Do == deedBoth) {
 		switch {
-		case next.Do != deedLand && next.Do != deedBoth:
-		case was.Is != standsNone && was.same(next.In.Entry), was.Is == standsNone && next.In.Entry == nil: // there and back again
+		case was.Is != standsNone && !was.Lost && was.same(next.In.Entry), was.Is == standsNone && next.In.Entry == nil: // there and back again
 			next = &step{Do: deedKnow, In: next.In, OfServer: was.OfServer && next.In.By.Kind == contract.KindServer}
 		case was.Is == standsNone || was.Content.Kind == contract.EntryDir || namedByContent(next.In.Path):
-			next.Keep = false
+			next.Keep, next.Hidden = false, false
 		}
 	}
 	flush()
@@ -297,7 +315,7 @@ func namedByContent(p string) bool {
 // judge is the table of state.md §18.5 for one change that checks out.
 func judge(h here, c checked) deed {
 	if namedByContent(c.Path) { // it has no K, and §12.2 decides about its delete
-		if c.Entry != nil && h.Is != standsNone {
+		if c.Entry != nil && h.Is != standsNone && !h.Lost {
 			return deedKnow
 		}
 		return deedLand
@@ -310,17 +328,23 @@ func judge(h here, c checked) deed {
 		}
 		return deedNone
 	case c.K.Stamp < h.K.Stamp:
-		return deedNone
+		switch {
+		case !h.unseen(c) || same || h.Sent != "" && c.K.Sum == h.Sent: // its own, which something else took the place of here
+			return deedNone
+		case h.Is == standsNone:
+			return deedLand
+		}
+		return deedBoth // K stays, and what landed goes up again on top of it
 	case h.Sent != "" && c.K.Sum == h.Sent: // this device's own, whose answer was lost. What was written since goes on top of it
 		return deedKnow
-	case c.K.Stamp == h.K.Stamp && (h.Is == standsNone || same): // two machines, one moment, and nothing here that could go
+	case c.K.Stamp == h.K.Stamp && (same || h.Is == standsNone && h.K.Gone): // two machines, one moment, and nothing here that could go
 		return deedNone
 	case h.Is == standsNone:
-		if c.Entry == nil || h.deleted() && h.same(c.Entry) {
+		if c.Entry == nil || h.deleted() && h.same(c.Entry) && !halfOfPair(c.Path, c.Entry) { // a database with a -wal comes back as a whole
 			return deedKnow
 		}
 		return deedLand
-	case same, h.Is == standsOwn && h.is(h.Base, c.Entry): // or it is the very text that was written over here
+	case same, h.Is == standsOwn && !h.Lost && h.is(h.Base, c.Entry): // or it is the very text that was written over here
 		return deedKnow
 	case h.Is == standsOwn || !h.K.is():
 		if c.Entry == nil {
@@ -335,11 +359,20 @@ func judge(h here, c checked) deed {
 	return deedBoth // neither saw the other
 }
 
+// halfOfPair: e is a database that went up with a -wal, or a -wal: what is in one of the two says nothing about the rows of both.
+func halfOfPair(p string, e *contract.Entry) bool {
+	_, part := dbOf(p)
+	return e.Wal || part == dbWal && !inGit(p)
+}
+
 // after is what is here when do was done with c.
 func after(h here, c checked, do deed) here {
 	was := h
 	h.K, h.Lost = c.K, false
-	if c.K.Sum == h.Sent {
+	if c.K.Stamp < was.K.Stamp { // unseen: what that one's writer had seen stays seen
+		h.K.Saw = max(c.K.Saw, was.K.Saw)
+	}
+	if c.K.Sum == h.Sent || do == deedLand || do == deedBoth { // what this device sent does not speak of another one's text
 		h.Sent = ""
 	}
 	switch {
@@ -378,7 +411,7 @@ func (r signedRules) settle(out *signedPlan, h here, items []checked) {
 		return
 	}
 	shown := c != nil && c.Why == ""
-	if shown && c.K.Stamp < h.K.Stamp {
+	if shown && (c.K.Stamp < h.K.Stamp || c.K.Stamp == h.K.Stamp && c.Entry != nil && h.Is == standsNone && h.K.Gone) {
 		old := *c
 		old.Why = reasonOlder
 		out.Not = append(out.Not, old)
@@ -388,89 +421,43 @@ func (r signedRules) settle(out *signedPlan, h here, items []checked) {
 	case h.Is == standsOwn, h.deleted():
 		out.Send = true
 	case h.Is == standsTaken: // the hub shows less than this device knows: nothing, an older one or one that does not check out
-		out.Send = !shown
+		out.Send = !shown || h.K.Gone || c.Entry != nil && !h.same(c.Entry) // or it landed over a change that did not see it (unseen)
 	}
 	out.Before, out.Base = h.K.Stamp, base
-}
-
-// pairPlan is what happens to a database and its -wal, which land together or not at all (state.md §18.11).
-type pairPlan struct {
-	// DB and Wal are the plans of the halves. Keep and Both here stand in the place of those of their steps.
-	DB, Wal signedPlan
-	// Keep: what is here at both paths goes into kept/files first. Both: it becomes a conflict copy, both files together. A half that
-	// gets nothing new (no step, or deedKnow) is copied and keeps its place.
-	Keep, Both bool
-	// Wait: the halves that the hub shows do not belong together, and the other half of the newer one is missing. Neither lands.
-	Wait bool
-	// OldWal is K of a -wal at the hub that belongs to an older version of the database: it does not land. This device takes that K,
-	// and the next scan deletes the -wal there. The -wal here goes where the database here goes. The zero value: there is none.
-	OldWal known
 }
 
 // belongs reports whether a -wal is that of a database: one machine wrote them with one stamp.
 func belongs(db, wal known) bool { return db.is() && db.Stamp == wal.Stamp && db.By == wal.By }
 
-// planPair decides about both halves of a database, each with its own here and items as for plan.
-func (r signedRules) planPair(db, wal here, dbItems, walItems []checked, now bool) pairPlan {
-	p := pairPlan{DB: r.plan(db, dbItems, now), Wal: r.plan(wal, walItems, now)}
-	d, w := lastStep(p.DB), lastStep(p.Wal)
-	kd, kw := db.K, wal.K
-	if d != nil {
-		kd = d.In.K
-	}
-	if w != nil {
-		kw = w.In.K
-	}
-	p.Wait = p.DB.Wait || p.Wal.Wait
-	switch {
-	case p.Wait, d == nil && w == nil, belongs(kd, kw), !kw.is():
-	case kw.Stamp < kd.Stamp:
-		if !kw.Gone {
-			p.OldWal = kw
+// walSeen is what the hub has at the -wal of a database. The zero value: nothing, or a delete that does not count.
+type walSeen struct {
+	k   known // of the entry or the delete that counts
+	not bool  // there is an entry that does not count, or one that is older than what this device knows
+}
+
+// Why a database and what the hub has at its -wal do not belong together.
+const (
+	halfNot     = "the -wal that your hub shows beside it is an older one than this machine had, or no machine on your list signed it"
+	halfMissing = "your hub does not show the -wal that belongs to it"
+	halfOther   = "the -wal that your hub shows beside it belongs to another version of it"
+)
+
+// pairOf decides about a database, which is here or comes with the K db, and its -wal, of which this device knows wal (state.md §18.11).
+// "": the hub has all of it, so it lands: with the -wal when that is an entry, else without one. Any other answer is why both wait.
+func pairOf(db, wal known, hub walSeen) (why string) {
+	switch w := hub.k; {
+	case hub.not:
+		return halfNot
+	case !w.is():
+		if wal.is() && !wal.Gone {
+			return halfMissing
 		}
-		p.Wal.Steps, w = nil, nil
-	case w != nil && w.In.Entry == nil && wal.Is == standsNone: // no -wal here, and none there
+	case belongs(db, w), w.Gone && w.Stamp < db.Stamp: // it was written without one since that delete
 	default:
-		p.Wait = true
+		return halfOther
 	}
-	if p.Wait {
-		p.DB.Steps, p.Wal.Steps, p.DB.Send, p.Wal.Send = nil, nil, false, false
-		return p
-	}
-	own := db.Is == standsOwn || wal.Is == standsOwn // rows that no other machine has lie in one of the two
-	switch {
-	case d != nil && d.In.Entry == nil && (d.Do == deedStays || own && moves(d)): // it was deleted elsewhere: the whole database stays
-		for _, s := range []*step{d, w} {
-			if s != nil && s.In.Entry == nil && s.Do != deedKnow {
-				s.Do, s.Keep = deedStays, false
-			}
-		}
-		p.DB.Send, p.Wal.Send = now, now
-		return p
-	case own && (moves(d) || moves(w)): // they become the copy, and nothing of them is left to go up at these paths
-		p.Both, p.DB.Send, p.Wal.Send = true, false, false
-		if w != nil && w.Do == deedStays {
-			w.Do = deedLand
-		}
-	}
-	for _, s := range slices.Concat(p.DB.Steps, p.Wal.Steps) {
-		p.Keep = p.Keep || s.Keep
-		p.Both = p.Both || s.Do == deedBoth
-	}
-	if p.DB.Send || p.Wal.Send { // one stamp for both, so both go up
-		p.DB.Send, p.Wal.Send = true, true
-	}
-	return p
+	return ""
 }
-
-func lastStep(p signedPlan) *step {
-	if len(p.Steps) == 0 {
-		return nil
-	}
-	return &p.Steps[len(p.Steps)-1]
-}
-
-func moves(s *step) bool { return s != nil && (s.Do == deedLand || s.Do == deedBoth) }
 
 // goneName stands in a conflict copy's name for a machine that is on the list no more.
 const goneName = "removed machine"
@@ -502,7 +489,7 @@ type signedPut struct {
 // machines the same one: a machine that has the same number for another text would not see that its own was never read.
 func nextStamp(now int64, before ...int64) int64 {
 	now = min(max(now, 0), contract.StampClockMaxMs)
-	b := slices.Max(append(before, 0))
+	b := slices.Max(append([]int64{0}, before...)) // not on top of the caller's own
 	if now > b {
 		return now
 	}
@@ -518,6 +505,7 @@ func (r signedRules) sign(now int64, changes []contract.Change, before []int64) 
 	stamp := nextStamp(now, before...)
 	out := make([]signedPut, 0, len(changes))
 	for i, c := range changes {
+		c.Wal = c.Op == contract.OpPut && slices.ContainsFunc(changes, func(o contract.Change) bool { return o.Op == contract.OpPut && o.Path == walOf(c.Path) })
 		e, err := r.signable(&c, now)
 		if err != nil {
 			return nil, err
@@ -558,7 +546,7 @@ func (r signedRules) signable(c *contract.Change, now int64) (contract.Entry, er
 	}
 	e := contract.Entry{
 		Path: c.Path, Kind: c.Kind, MtimeMs: mtime(), Chunks: c.Chunks, ContentID: c.ContentID, Target: c.Target,
-		NeverSyncOverride: c.NeverSyncOverride, BytesFrom: c.BytesFrom,
+		NeverSyncOverride: c.NeverSyncOverride, BytesFrom: c.BytesFrom, Result: c.Result, Cut: c.Cut, Wal: c.Wal,
 	}
 	if c.Size != nil {
 		e.Size = *c.Size

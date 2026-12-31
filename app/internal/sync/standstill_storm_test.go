@@ -11,7 +11,7 @@ import (
 // TestStormHolds is the storm while commands that keep their files run on all devices, begin and end at any moment, also while the
 // program is off, killed or offline. Besides all that a storm asks for, nothing of the sync may touch a project while a command keeps it
 // (HELD). LUNAFOLD_SYNC_STORM_FROM, _SEEDS and _STEPS are for this one too.
-func TestStormHolds(t *testing.T) { runStorm(t, false, true) }
+func TestStormHolds(t *testing.T) { runStorm(t, false, true, false) }
 
 func (d *stormDevice) commandsIn() []string {
 	d.mu.Lock()
@@ -44,13 +44,14 @@ func (w *storm) hold() {
 	}
 	folder := []string{"a", "a/b", "c", "c/d", "c/d/e", ""}[w.holds.Intn(6)]
 	err := d.run(200*time.Millisecond, func(ctx context.Context) error {
-		return d.s.Hold(ctx, d.ns, folder, func() {
+		_, err := d.s.Hold(ctx, d.ns, folder, 0, func() {
 			d.mu.Lock()
 			defer d.mu.Unlock()
 			if ctx.Err() == nil {
 				d.held = append(d.held, folder)
 			}
 		})
+		return err
 	})
 	w.say(d, "a command in %q: %v", folder, err)
 	w.mu.Lock()

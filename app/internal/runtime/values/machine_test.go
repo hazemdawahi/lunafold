@@ -703,7 +703,8 @@ func TestTheSpaceMoves(t *testing.T) {
 	s.mkdir(t, "shop")
 	s.look(t)
 	s.has(t, "in the new folder", "shop/.env", "A=s3cret-1\nB=s3cret-mine\n")
-	if data, err := os.ReadFile(filepath.Join(old, "shop/.env")); err != nil || string(data) != "B=s3cret-mine\n" {
+	// Only the router says that the space moved. The file in the old folder stays whole until the values are taken back.
+	if data, err := os.ReadFile(filepath.Join(old, "shop/.env")); err != nil || string(data) != "A=s3cret-1\nB=s3cret-mine\n" {
 		t.Errorf("in the old folder: %q %v", data, err)
 	}
 
@@ -1047,7 +1048,7 @@ func TestTheRoutersAgainDropsNothing(t *testing.T) {
 	h.seal(t, "dev_box", ref, "A=s3cret-2\nC=s3cret-3\n")
 	h.again[ref] = 200
 	s.ask(t)
-	s.has(t, "with a new copy", "shop/.env", "A=s3cret-mine\nB=s3cret-own\nC=s3cret-3\n")
+	s.has(t, "with a new copy", "shop/.env", "A=s3cret-mine\nC=s3cret-3\nB=s3cret-own\n")
 }
 
 // Run asks after a change, once for many, and again by itself when the router did not answer.
@@ -1080,6 +1081,7 @@ func TestRunAsks(t *testing.T) {
 	clock.tick()
 	s.Changed()
 	clock.tick()
+	clock.tick() // the look that the one before began is over now, and asks nothing of the changed hub below
 	if asks() != 0 {
 		t.Error("asked before a list names this server")
 	}

@@ -21,6 +21,12 @@ func TestWindowsALookRefusesNoSave(t *testing.T) {
 		if st, ok := statByName(d, name); ok && st.Kind != kindNone {
 			return st, nil
 		}
+		// The new file comes between the two steps. Without this wait that was so in one of 3,000 saves, or in none.
+		for range 1_000 {
+			if st, ok := statByName(d, name); !ok || st.Kind != kindNone {
+				break
+			}
+		}
 		return statOpened(d, name)
 	}
 	inTheList := func(d dirHandle, name string) (localStat, error) { // a list without the name makes a delete (D-1200): the status says how often

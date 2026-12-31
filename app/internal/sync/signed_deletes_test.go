@@ -79,8 +79,27 @@ func TestTheQuestionNamesExactlyTheseDeletes(t *testing.T) {
 		t.Fatal(text, ok, err)
 	}
 	c, ok, err := s.deletesLine(false, "")
-	if err != nil || !ok || c.line() != "You deleted 3 files in work/shop. Your other machines still have them. Delete them there too: lunafold sync confirm. Bring them back: lunafold sync reject" {
+	if err != nil || !ok || c.line() != `A big delete waits on this computer: you deleted 3 files in work/shop. Your other machines still have them. Delete them there too: "lunafold sync confirm". Bring them back: "lunafold sync reject"` {
 		t.Fatal(c.line(), ok, err)
+	}
+}
+
+// The question names the folder that the line of the status names. Of several it has the first two and how many there are.
+func TestTheQuestionSaysWhereTheFilesAre(t *testing.T) {
+	s, _ := heldFour(t)
+	if place, folders, n, err := s.where(); err != nil || place != "work/shop" || folders != nil || n != 0 {
+		t.Fatal(place, folders, n, err)
+	}
+	for i, p := range []string{"photos/1.jpg", "photos/2.jpg", "music/a.mp3", "top.txt"} {
+		if _, err := s.take(p, known{Stamp: int64(200 + i), By: macID}); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.hold(p, false); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if place, folders, n, err := s.where(); err != nil || place != "" || !slices.Equal(folders, []string{"music", "photos"}) || n != 3 {
+		t.Fatal(place, folders, n, err)
 	}
 }
 

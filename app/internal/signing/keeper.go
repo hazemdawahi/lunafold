@@ -21,6 +21,7 @@ type Keeper struct {
 	// Save keeps a new token. The program uses it from then on.
 	Save func(ctx context.Context, token string) error
 	// Changed runs, one at a time, after the list on the disk became another one, whichever program of this machine took it.
+	// before is the last one that both have: not one of this computer that was thrown away (Disk.Undone).
 	Changed func(before, after contract.MachineList)
 	Clock   contract.Clock
 	Log     *slog.Logger
@@ -29,7 +30,7 @@ type Keeper struct {
 	busy, again bool
 
 	seeing sync.Mutex
-	seen   *contract.MachineList
+	seen   *state
 	got    time.Time // of the last token
 }
 
@@ -64,18 +65,46 @@ func (k *Keeper) Ask(ctx context.Context) {
 	}()
 }
 
+// Hand gives the hub what it has not got, also a list that another program of this computer made: again and again with a growing
+// wait, since a removal must not wait for the next connection (trust.md §11.3). It ends with ctx.
+func (k *Keeper) Hand(ctx context.Context) {
+	const first, most = contract.ReconnectMaxMs * time.Millisecond, contract.TrustAskAgainMs * time.Millisecond
+	for wait := first; k.wait(ctx, wait); {
+		if !k.Disk.Unsent() {
+			wait = first
+			continue
+		}
+		k.Ask(ctx)
+		wait = min(2*wait, most)
+	}
+}
+
 func (k *Keeper) look() {
 	k.seeing.Lock()
 	defer k.seeing.Unlock()
-	if err := k.Disk.Problem(); err != nil && !errors.Is(err, ErrNoList) && !errors.Is(err, ErrTwoLists) {
+	now, err := k.Disk.load()
+	if err != nil {
 		return // a file that cannot be read is no other list
 	}
-	now := k.Disk.List()
 	was := k.seen
-	k.seen = &now
-	if was != nil && k.Changed != nil && !reflect.DeepEqual(*was, now) {
-		k.Changed(*was, now)
+	k.seen = now
+	if was != nil && k.Changed != nil && !reflect.DeepEqual(was.here, now.here) {
+		k.Changed(was.both(now), now.here)
 	}
+}
+
+// both is the newest list here that now has too. What came after it was thrown away, so no other computer changed that.
+func (s *state) both(now *state) contract.MachineList {
+	n := 0
+	for n < min(len(s.chain), len(now.chain)) && s.chain[n].hash == now.chain[n].hash {
+		n++
+	}
+	if n == 0 || n == len(s.chain) {
+		return s.here
+	}
+	l := s.chain[n-1].MachineList
+	l.Machines = without(l.Machines, now.kept.Dropped)
+	return l
 }
 
 // Unauthorized is for a program whose token the hub refuses, or that has none: it signs for a new one, and waits and asks
@@ -87,10 +116,7 @@ func (k *Keeper) Unauthorized(ctx context.Context) bool {
 		return false
 	}
 	for k.Disk.Me() != "" {
-		token, err := Token(ctx, k.Tokens, k.Disk, k.Host, k.Clock.Now().UnixMilli())
-		if err == nil {
-			err = k.Save(ctx, token)
-		}
+		err := Renew(ctx, k.Tokens, k.Disk, k.Host, k.Clock.Now().UnixMilli(), k.Save)
 		if err == nil {
 			k.Disk.refused.Store(false)
 			k.got = k.Clock.Now()
@@ -116,6 +142,11 @@ func (k *Keeper) Unauthorized(ctx context.Context) bool {
 		}
 	}
 	return false
+}
+
+// Wait waits as long as between two tries for a token that need not wait longer. false: ctx ended.
+func (k *Keeper) Wait(ctx context.Context) bool {
+	return k.wait(ctx, contract.ReconnectMaxMs*time.Millisecond)
 }
 
 func (k *Keeper) wait(ctx context.Context, d time.Duration) bool {

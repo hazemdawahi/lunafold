@@ -52,10 +52,10 @@ var officeWays = []officeWay{
 		if err := os.WriteFile(fresh, data, 0o644); err != nil {
 			return err
 		}
-		if err := again(func() error { return replaceFile(filepath.Join(dir, doc), fresh, old) }); err != nil {
+		if err := tryAgain(func() error { return replaceFile(filepath.Join(dir, doc), fresh, old) }); err != nil {
 			return err
 		}
-		return again(func() error { return os.Remove(old) })
+		return tryAgain(func() error { return os.Remove(old) })
 	}},
 	// LibreOffice, Preview and most others: one rename over the old one.
 	{"LibreOffice", "ميزانية ٢٠٢٦.xlsx", ".~lock.ميزانية ٢٠٢٦.xlsx#", testfiles.XLSX, func(dir, doc string, n int, data []byte) error {
@@ -79,14 +79,14 @@ func replaceByTwoRenames(dir, doc, fresh, old string, data []byte) error {
 	if err := renameDir(fresh, doc); err != nil {
 		return err
 	}
-	if err := again(func() error { return os.Remove(old) }); !errors.Is(err, os.ErrNotExist) {
+	if err := tryAgain(func() error { return os.Remove(old) }); !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
 	return nil
 }
 
-// again does what Windows refuses for a moment, while another program has the file, as those programs do.
-func again(do func() error) error {
+// tryAgain does what Windows refuses for a moment, while another program has the file, as those programs do.
+func tryAgain(do func() error) error {
 	for end := time.Now().Add(10 * time.Second); ; time.Sleep(20 * time.Millisecond) {
 		err := do()
 		if err == nil || runtime.GOOS != "windows" || time.Now().After(end) || errors.Is(err, os.ErrNotExist) {
@@ -115,7 +115,8 @@ func TestOrdinaryOfficeSaves(t *testing.T) {
 				holds(t, func(t testing.TB) {
 					c := newCluster(t)
 					// Two hundred saves in ten seconds delete more names of the programs' own than a person does in a day.
-					opts := []deviceOption{withWatcher(20 * time.Millisecond), func(cfg *deviceConfig) { cfg.settings.MassDeleteMinFiles = 1 << 30 }}
+					opts := []deviceOption{withWatcher(20 * time.Millisecond), withGoneLook(contract.GoneLookMs * time.Millisecond),
+						func(cfg *deviceConfig) { cfg.settings.MassDeleteMinFiles = 1 << 30 }}
 					if disk != "this disk" {
 						opts = append(opts, onWindowsDisk())
 					}
@@ -166,9 +167,15 @@ func TestOrdinaryOfficeSaves(t *testing.T) {
 						}
 					}()
 					rnd := rand.New(rand.NewSource(1))
+					slept := 0 // saves in which this computer let the program wait for longer than a device waits for the file
 					for n := 1; n <= saves; n++ {
+						began := time.Now()
 						if err := way.save(a.abs("Office"), way.doc, n, all[n]); err != nil {
 							t.Fatalf("save %d: %v", n, err)
+						}
+						if took := time.Since(began); took >= contract.GoneLookMs*time.Millisecond {
+							slept++
+							t.Logf("save %d took %v", n, took)
 						}
 						time.Sleep(time.Duration(rnd.Intn(50)) * time.Millisecond)
 					}
@@ -176,7 +183,7 @@ func TestOrdinaryOfficeSaves(t *testing.T) {
 					want := map[string]string{"Office": "(folder)", doc: string(all[saves])}
 					c.settle(want, a, b)
 					close(over)
-					if bad := <-looked; bad != "" {
+					if bad := <-looked; bad != "" && (slept == 0 || !strings.Contains(bad, " it was gone: ")) {
 						t.Errorf("Beta, %s", bad)
 					}
 					if looks == 0 {
@@ -193,7 +200,9 @@ func TestOrdinaryOfficeSaves(t *testing.T) {
 								t.Errorf("a conflict copy, and only one person worked: %s", it.Path)
 							}
 						case it.Entry == nil || it.Op != contract.OpPut:
-							t.Errorf("the hub had it as gone: %s", it.Op)
+							if slept--; slept < 0 {
+								t.Errorf("the hub had it as gone: %s", it.Op)
+							}
 						default:
 							sent++
 							if text := c.textOf(it.Entry); versions[text] == 0 && text != string(all[0]) {
@@ -205,6 +214,89 @@ func TestOrdinaryOfficeSaves(t *testing.T) {
 				})
 			})
 		}
+	}
+}
+
+// A program that writes in place, such as Notepad or a script, empties the document and then writes the new text. A look in between
+// must not send the empty one: the other computer would have nothing, for as long as this one is off then.
+func TestOrdinaryEmptiedForAMoment(t *testing.T) {
+	const doc, moment = "Office/Shopping.csv", 2 * time.Second
+	for _, round := range []struct {
+		name string
+		opts []deviceOption
+		look func(a *device)
+	}{
+		{"a flush", nil, func(a *device) { a.flush() }},
+		{"the look at the whole folder", nil, func(a *device) { a.rescan() }},
+		{"a round after a change", []deviceOption{withWatcher(20 * time.Millisecond)}, func(*device) {}},
+	} {
+		t.Run(round.name, func(t *testing.T) {
+			c := newCluster(t)
+			a := c.device("Alpha", contract.DeviceLaptop, append(round.opts, withGoneLook(2*moment))...)
+			b := c.device("Beta", contract.DeviceLaptop)
+			before, after := testfiles.Make(testfiles.CSV, 1, 3000), testfiles.Make(testfiles.CSV, 2, 4000)
+			a.write(doc, string(before))
+			a.flush()
+			b.apply()
+
+			f, err := os.Create(a.abs(doc))
+			if err != nil {
+				t.Fatal(err)
+			}
+			wrote := make(chan error, 1)
+			time.AfterFunc(moment, func() {
+				_, err := f.Write(after)
+				wrote <- errors.Join(err, f.Close())
+			})
+			began := time.Now()
+			round.look(a)
+			if err := <-wrote; err != nil {
+				t.Fatal(err)
+			}
+			if round.name == "a flush" { // it takes the new text along, and does not wait for longer than that takes
+				if got := c.remoteContent(doc); got != string(after) {
+					t.Errorf("after the flush the hub has %d bytes, the document %d", len(got), len(after))
+				}
+				if took := time.Since(began); took < moment {
+					t.Errorf("the flush took %v and did not wait for the text", took)
+				}
+			}
+			eventually(t, time.Minute, "the new text in the hub", func() bool { return c.remoteContent(doc) == string(after) })
+			a.flush()
+			b.apply()
+			for _, it := range c.items() {
+				if it.Path == doc && it.Entry != nil && it.Entry.Size == 0 {
+					t.Errorf("the hub had it empty, as version %d", it.Entry.Version)
+				}
+			}
+			c.settle(map[string]string{"Office": "(folder)", doc: string(after)}, a, b)
+		})
+	}
+}
+
+// Somebody saves in the moment when a delete from the other computer lands. On a disk that cannot swap two names, as on a PC, one look
+// right before the delete is all that keeps the new text.
+func TestOrdinarySavedAsADeleteLands(t *testing.T) {
+	fs, _ := openTestRoot(t)
+	const doc = "Budget 2026.xlsx"
+	saves := func(n int) string {
+		data := testfiles.Make(testfiles.XLSX, int64(n), 3000*n)
+		if err := os.WriteFile(filepath.Join(fs.root, doc), data, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		return string(data)
+	}
+	saves(1)
+	seen, err := fs.lstat(doc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mine := saves(2)
+	if err := fs.removeSame(doc, seen); !errors.Is(err, errLocalChanged) {
+		t.Errorf("the delete says %v", err)
+	}
+	if got, err := os.ReadFile(filepath.Join(fs.root, doc)); string(got) != mine {
+		t.Errorf("%d bytes are left of what somebody saved: %v", len(got), err)
 	}
 }
 
@@ -345,9 +437,15 @@ func TestOrdinaryFolder(t *testing.T) {
 	if err := testfiles.Write(a.root, files); err != nil {
 		t.Fatal(err)
 	}
+	a.mkdir("New folder/with nothing in it")
+	want := func() map[string]string {
+		tree := withFolders(files)
+		tree["New folder"], tree["New folder/with nothing in it"] = "(folder)", "(folder)"
+		return tree
+	}
 	a.rescan()
 	a.flush()
-	c.settle(withFolders(files), a, b, pc, box)
+	c.settle(want(), a, b, pc, box)
 
 	n := int64(1000)
 	for _, p := range slices.Sorted(maps.Keys(files)) {
@@ -365,7 +463,7 @@ func TestOrdinaryFolder(t *testing.T) {
 	}
 	b.flush()
 	pc.flush()
-	c.settle(withFolders(files), a, b, pc, box)
+	c.settle(want(), a, b, pc, box)
 }
 
 // The same document saved on two computers: the version that arrives first keeps the name, the other one lies beside it. Both are
@@ -383,7 +481,8 @@ func TestOrdinarySameDocumentOnTwoComputers(t *testing.T) {
 				a.write(p, string(first))
 				a.flush()
 				b.apply()
-				b.mustRead(p, string(first))
+				atBeta := norm.NFC.String(p) // a computer that gets a file writes its name so; Linux and Windows take the other spelling for another file
+				b.mustRead(atBeta, string(first))
 				if how == "on the network" {
 					c.sendHeads(a, b)
 				}
@@ -395,7 +494,7 @@ func TestOrdinarySameDocumentOnTwoComputers(t *testing.T) {
 				}
 				var both gosync.WaitGroup
 				both.Go(func() { a.write(p, string(mine)) })
-				both.Go(func() { b.write(p, string(yours)) })
+				both.Go(func() { b.write(atBeta, string(yours)) })
 				both.Wait()
 				if how != "on the network" {
 					if how == "off the network" {
@@ -405,7 +504,7 @@ func TestOrdinarySameDocumentOnTwoComputers(t *testing.T) {
 					b.start()
 					c.sendHeads(a, b)
 				}
-				// Who was first shows in the copy's name.
+				// Whose version came last shows in the copy's name.
 				p := norm.NFC.String(p)
 				stem, ext := splitExt(baseOf(p))
 				var seen []string
@@ -414,10 +513,10 @@ func TestOrdinarySameDocumentOnTwoComputers(t *testing.T) {
 						t.Logf("the hub, Alpha and Beta: %q; the last has %q", seen, slices.Sorted(maps.Keys(b.onDisk())))
 					}
 				}()
-				eventually(t, 5*time.Minute, "both versions on both computers", func() bool {
+				right := func() bool {
 					seen = nil
 					for _, tree := range []map[string]string{c.inHub(), a.onDisk(), b.onDisk()} {
-						name, copied := "", ""
+						name, copied, from := "", "", ""
 						for q, text := range tree {
 							switch q := norm.NFC.String(q); {
 							case text == "(folder)":
@@ -425,20 +524,27 @@ func TestOrdinarySameDocumentOnTwoComputers(t *testing.T) {
 								name = text
 							case strings.Contains(q, " (conflict from ") && strings.HasSuffix(q, ext) && strings.HasPrefix(baseOf(q), stem[:min(len(stem), 100)]):
 								copied += text
+								_, from, _ = strings.Cut(q, " (conflict from ")
 							default:
 								copied += "and " + q
 							}
 						}
-						good := name == string(mine) && copied == string(yours) || name == string(yours) && copied == string(mine)
-						seen = append(seen, fmt.Sprintf("%v (%d and %d bytes; mine has %d, yours %d)", good, len(name), len(copied), len(mine), len(yours)))
+						good := name == string(mine) && copied == string(yours) && from == "Beta)"+ext || name == string(yours) && copied == string(mine) && from == "Alpha)"+ext
+						seen = append(seen, fmt.Sprintf("%v (%d and %d bytes, the copy is from %s; mine has %d, yours %d)", good, len(name), len(copied), from, len(mine), len(yours)))
 						if !good {
 							return false
 						}
 					}
 					return true
-				})
-				if len(seen) != 3 {
-					t.Fatal(seen)
+				}
+				eventually(t, 5*time.Minute, "both versions on both computers", right)
+				// And it stays so: neither of them takes the other one's version for a change of its own.
+				for _, d := range []*device{a, b, a, b} {
+					d.flush()
+					d.apply()
+				}
+				if !right() || len(seen) != 3 {
+					t.Fatalf("it was right, and is not any more: %q", seen)
 				}
 			})
 		}
@@ -498,9 +604,21 @@ func TestOrdinaryMovedHereChangedThere(t *testing.T) {
 				})
 				var texts []string
 				for p, text := range at {
-					if text != "(folder)" && p != "keep.txt" {
+					switch text {
+					case "(folder)":
+					case string(before), string(after):
 						texts = append(texts, text)
+					default:
+						if p != "keep.txt" || text != "this folder is never empty" {
+							t.Errorf("%s has %d bytes that nobody saved", p, len(text))
+						}
 					}
+				}
+				if at["keep.txt"] == "" {
+					t.Error("a file that nobody touched is gone")
+				}
+				if to == "" && at["Office/Budget.xlsx"] != string(after) {
+					t.Errorf("the version of Beta is not in its place: %q", slices.Sorted(maps.Keys(at)))
 				}
 				if !slices.Contains(texts, string(after)) {
 					t.Errorf("the version of Beta is nowhere: %q", slices.Sorted(maps.Keys(at)))
@@ -580,6 +698,9 @@ func TestOrdinaryDataThatGrows(t *testing.T) {
 			}
 			time.Sleep(5 * time.Millisecond)
 		}
+		if len(longest) == 0 {
+			bad = append(bad, "nobody saw a file there")
+		}
 		looked <- bad
 	}()
 	add := func(p string, data []byte) {
@@ -618,6 +739,7 @@ func TestOrdinaryDataThatGrows(t *testing.T) {
 // An older version comes back on every computer, and what it takes the place of stays in the history. A computer that was off
 // with a version of its own keeps that one too, and one that has the document open loses nothing that is not saved yet.
 func TestOrdinaryOlderVersionBack(t *testing.T) {
+	withoutBook(t, "the page puts it back; with a Book a computer does, and signs it: TestAnOlderVersionComesBackAsAChangeOfThisComputer")
 	ctx := context.Background()
 	c := newCluster(t)
 	a, b := c.device("Alpha", contract.DeviceLaptop), c.device("Beta", contract.DeviceLaptop)
@@ -737,8 +859,24 @@ func TestOrdinaryHugeVideo(t *testing.T) {
 		}
 		set(a)
 		set(b)
+		var mu gosync.Mutex
+		back, there, again := false, map[string]bool{}, map[string]bool{} // the pieces that the hub got until the cut, and which of them it got after it
+		a.st.mu.Lock()
+		a.st.onPutBlobs = func(_ context.Context, blobs []contract.BlobSource) error {
+			mu.Lock()
+			defer mu.Unlock()
+			for _, b := range blobs {
+				if !back {
+					there[b.SHA256] = true
+				} else if there[b.SHA256] {
+					again[b.SHA256] = true
+				}
+			}
+			return nil
+		}
+		a.st.mu.Unlock()
 
-		atomic.StoreInt64(&limit, 20)
+		atomic.StoreInt64(&limit, 40)
 		if _, err := a.s.Flush(testCtx(t), testNS); err == nil {
 			t.Fatal("the line was not cut on the way up")
 		}
@@ -748,7 +886,16 @@ func TestOrdinaryHugeVideo(t *testing.T) {
 		if there, ok := c.entry(video); ok {
 			t.Errorf("the hub has a video of %d bytes that it did not get", there.Size)
 		}
+		mu.Lock()
+		back = true
+		mu.Unlock()
 		a.flush()
+		mu.Lock()
+		t.Logf("the hub had %d different pieces at the cut, and got %d of them once more", len(there), len(again))
+		if len(there) == 0 || len(again) > len(there)/2 {
+			t.Errorf("it began anew after the cut on the way up: %d of the %d pieces that the hub had went again", len(again), len(there))
+		}
+		mu.Unlock()
 
 		calls.Store(0)
 		atomic.StoreInt64(&limit, pieces/2)
@@ -758,6 +905,12 @@ func TestOrdinaryHugeVideo(t *testing.T) {
 		if bad := seen(); bad != "" {
 			t.Error(bad)
 		}
+		var kept []string // what the cut one left
+		for _, p := range b.parts("Videos") {
+			if st, err := os.Stat(p); err == nil {
+				kept = append(kept, fmt.Sprintf("%s with %d bytes", filepath.Base(p), st.Size()))
+			}
+		}
 		before := calls.Load()
 		atomic.StoreInt64(&limit, 1<<40)
 		calls.Store(0)
@@ -765,7 +918,7 @@ func TestOrdinaryHugeVideo(t *testing.T) {
 		b.apply()
 		t.Logf("%d calls until the cut, and %d in %v after it, for %d pieces", before, calls.Load(), time.Since(start).Round(time.Millisecond), pieces)
 		if calls.Load() > pieces*3/4 {
-			t.Errorf("it began anew after the cut: %d calls for a file of %d pieces, of which half was there", calls.Load(), pieces)
+			t.Errorf("it began anew after the cut: %d calls for a file of %d pieces, of which half was there: %q", calls.Load(), pieces, kept)
 		}
 		if want, got := sumOfFile(t, a.abs(video)), sumOfFile(t, b.abs(video)); want != got {
 			t.Error("the video on Beta is another one")

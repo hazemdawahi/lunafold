@@ -988,6 +988,11 @@ func (e *engine) sendUnit(ctx context.Context, u *firstUnit, kind stepKind, agai
 	}
 	ready, held := e.filter(list, kind)
 	e.putBack(held...)
+	ready, guard, err := e.guardedChanges(ready)
+	if err != nil {
+		e.putBack(ready...)
+		return err
+	}
 	e.publish() // syncing, before the first byte
 	var puts, deletes []change
 	for _, c := range ready {
@@ -997,7 +1002,6 @@ func (e *engine) sendUnit(ctx context.Context, u *firstUnit, kind stepKind, agai
 			puts = append(puts, c)
 		}
 	}
-	guard := e.needGuard(ready)
 	e.movePuts = putIDs(ready)
 	defer func() { e.movePuts = nil }()
 	groups := append(e.plan(puts, guard), e.plan(deletes, guard)...) // what moved here goes from its old place last

@@ -160,6 +160,27 @@ func (b book) Check(purpose contract.SignedPurpose, s contract.Signed) (contract
 	return m, nil
 }
 
+func (b book) CheckLeft(purpose contract.SignedPurpose, s contract.Signed, ids []string) (contract.Machine, error) {
+	b.h.mu.Lock()
+	defer b.h.mu.Unlock()
+	for _, d := range b.h.devices {
+		if d.DeviceID == s.By && d.RevokedAt != nil && slices.Contains(ids, s.By) && s.Sig == signedBy(s.By, purpose, s.Text).Sig {
+			return contract.Machine{ID: d.DeviceID, Name: d.Name, Kind: contract.KindComputer}, nil
+		}
+	}
+	return contract.Machine{}, errors.New("not signed by a machine that left the list")
+}
+
+func (b book) Since(int64, string) []contract.TakenList {
+	b.h.mu.Lock()
+	defer b.h.mu.Unlock()
+	var all contract.MachineList
+	for _, d := range b.h.devices {
+		all.Machines = append(all.Machines, contract.Machine{ID: d.DeviceID, Name: d.Name})
+	}
+	return []contract.TakenList{{MachineList: all}}
+}
+
 func signedBy(id string, purpose contract.SignedPurpose, text string) contract.Signed {
 	return contract.Signed{SignedHead: contract.SignedHead{Format: contract.SignedFormat, By: id, List: 1}, With: contract.WithDay, Text: text,
 		Sig: sumOf([]byte(id + "\x00" + string(purpose) + "\x00" + text))}
@@ -297,7 +318,13 @@ func (h from) Values(context.Context) (contract.ValuesView, error) {
 	now := h.now().UnixMilli()
 	view := contract.ValuesView{Yeses: slices.Clone(h.yeses), Now: &now}
 	for _, f := range h.files {
-		view.Files = append(view.Files, h.shown(f))
+		f = h.shown(f)
+		for i, c := range f.Copies {
+			if c.To == contract.ToRecovery {
+				f.Copies[i].Was = textOf(ptr(h.texts[copyOf{f.ValuesFileRef, c.To}])).Was
+			}
+		}
+		view.Files = append(view.Files, f)
 	}
 	view.Computers = slices.Clone(h.computers)
 	return view, h.err
@@ -487,12 +514,15 @@ func (h from) PutValuesFile(_ context.Context, req contract.PutValuesFileRequest
 
 func (h from) MyValues(_ context.Context, lists map[string][]string) (contract.MyValuesResponse, error) {
 	h.mu.Lock()
-	defer h.mu.Unlock()
 	h.asks++
 	h.lists = append(h.lists, lists)
-	if h.asked != nil {
-		h.asked()
+	asked := h.asked
+	h.mu.Unlock()
+	if asked != nil { // not under the lock: the list of this fake stands behind it too, and a server reads that from its disk
+		asked()
 	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
 	if h.err != nil {
 		return contract.MyValuesResponse{}, h.err
 	}

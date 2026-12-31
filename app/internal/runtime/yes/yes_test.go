@@ -32,8 +32,9 @@ func TestMain(m *testing.M) {
 
 // book is a list of machines in memory with this computer in it.
 type book struct {
-	mu   sync.Mutex
-	list contract.MachineList
+	mu    sync.Mutex
+	list  contract.MachineList
+	still []contract.Machine
 }
 
 func newBook(key *contract.MachineYes) *book {
@@ -48,8 +49,9 @@ func newBook(key *contract.MachineYes) *book {
 		}}}
 }
 
-func (b *book) Me() string        { return testMe }
-func (b *book) Workspace() string { return testWorkspace }
+func (b *book) Me() string                      { return testMe }
+func (b *book) Workspace() string               { return testWorkspace }
+func (b *book) StillListed() []contract.Machine { return b.still }
 func (b *book) List() contract.MachineList {
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -153,7 +155,7 @@ func answer1(t *testing.T, c chan given) given {
 
 func password(t testing.TB, dir string) contract.MachineYes {
 	t.Helper()
-	key, err := makeKey(dir, Who{testWorkspace, testMe, "MacBook Air"}, testPassword)
+	key, err := makeKey(dir, Who{testWorkspace, testMe, "MacBook Air", ""}, testPassword)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -164,7 +166,7 @@ func TestTheKeyOpensWithItsPasswordAlone(t *testing.T) {
 	memoryKib = contract.YesArgonMemoryKib // once with the numbers that a person gets
 	t.Cleanup(func() { memoryKib = 1024 })
 	dir := filepath.Join(t.TempDir(), "trust")
-	key, err := makeKey(dir, Who{testWorkspace, testMe, "MacBook Air"}, "caf\u00e9 am Markt")
+	key, err := makeKey(dir, Who{testWorkspace, testMe, "MacBook Air", ""}, "caf\u00e9 am Markt")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -194,7 +196,7 @@ func TestTheKeyOpensWithItsPasswordAlone(t *testing.T) {
 	}
 	memoryKib = 1024
 	// Two keys of one password have nothing in common.
-	a, err := makeKey(dir, Who{testWorkspace, testMe, ""}, testPassword)
+	a, err := makeKey(dir, Who{testWorkspace, testMe, "", ""}, testPassword)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -255,7 +257,7 @@ func TestANewKeyWaitsForItsList(t *testing.T) {
 	if _, err := sign(dir, testWorkspace, old.Key, testPassword, []byte("x")); err != nil {
 		t.Fatal(err)
 	}
-	fresh, err := makeKey(dir, Who{testWorkspace, testMe, ""}, "another four words")
+	fresh, err := makeKey(dir, Who{testWorkspace, testMe, "", ""}, "another four words")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -277,6 +279,9 @@ func TestPasswordsThatAreNone(t *testing.T) {
 			t.Errorf("%q was taken: %v", p, err)
 		}
 	}
+	if err := goodPassword(" My-Workspace", "MacBook Air", "my-workspace"); err == nil || !strings.Contains(err.Error(), "The name of this workspace is no password") {
+		t.Errorf("the name of the workspace: %v", err)
+	}
 	if err := goodPassword("12345678", "MacBook Air"); err != nil {
 		t.Error(err)
 	}
@@ -296,6 +301,7 @@ func TestNobodyToAsk(t *testing.T) {
 	}{
 		"no terminal":                 {Config{Dir: dir, Book: b, GOOS: "darwin", Getenv: env()}, ErrNoTerminal},
 		"no terminal, a passkey":      {Config{Dir: dir, Book: newBook(pc), GOOS: "darwin", Getenv: env()}, ErrNoTerminal},
+		"Codex":                       {Config{Dir: dir, Book: newBook(pc), GOOS: "darwin", Getenv: env("CODEX_CI", "1"), TTY: func() (*Terminal, error) { t.Error("it took the terminal"); return nil, os.ErrNotExist }}, ErrNoTerminal},
 		"an agent":                    {Config{Dir: dir, Book: newBook(pc), GOOS: "darwin", Getenv: env("CLAUDECODE", "1"), TTY: func() (*Terminal, error) { t.Error("it took the terminal"); return nil, os.ErrNotExist }}, ErrNoTerminal},
 		"clicked, without a screen":   {Config{Dir: dir, Book: b, GOOS: "linux", Getenv: env(), Clicked: true}, ErrNoTerminal},
 		"no key":                      {Config{Dir: dir, Book: newBook(nil), GOOS: "darwin", Getenv: env(), Clicked: true}, ErrNoKey},

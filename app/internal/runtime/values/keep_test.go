@@ -154,7 +154,7 @@ func TestAKeptFolderInAProjectThatSyncs(t *testing.T) {
 	}
 }
 
-// On a server the values that came stay in the file, also when the owner takes his yes back, and none comes.
+// On a server the values that came stay in the file, and none comes. When the owner takes his yes back they go, as everywhere.
 func TestAKeptProjectKeepsItsValues(t *testing.T) {
 	h := newHub()
 	s := newServer(t, h, "dev_box")
@@ -170,7 +170,7 @@ func TestAKeptProjectKeepsItsValues(t *testing.T) {
 	s.has(t, "a new value", "shop/.env", "A=s3cret-1\n")
 	takeBack()
 	s.ask(t)
-	s.has(t, "the yes is gone", "shop/.env", "A=s3cret-1\n")
+	s.has(t, "the yes is gone", "shop/.env", "-")
 }
 
 // Quiet waits for the look that began before the click.

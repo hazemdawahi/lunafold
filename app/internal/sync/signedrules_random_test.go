@@ -4,7 +4,9 @@ import (
 	"fmt"
 	"maps"
 	"math/rand/v2"
+	"os"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -38,6 +40,14 @@ type simMachine struct {
 	copy  []string // the conflict copies that it made
 	pos   int      // in the feed
 	older map[string]bool
+	anew  bool // it reads the index next: the hub went back
+}
+
+// simDay is the hub as it was.
+type simDay struct {
+	entries, gone map[string]*simChange
+	seq           int64
+	feed          int
 }
 
 type simChange struct {
@@ -153,14 +163,19 @@ func (m *simMachine) do(p string, plan signedPlan) {
 				m.disk[p] = &simFile{text: m.s.texts[st.In.Entry.ContentID], came: st.In.By.Kind == contract.KindServer}
 			}
 		}
-		if st.In.K.Stamp < m.k[p].Stamp {
-			m.s.fail("K of %s goes down", p)
+		k := st.In.K
+		if was := m.k[p]; k.Stamp < was.Stamp {
+			if was.Gone && was.Saw == 0 || k.Stamp <= was.Saw {
+				m.s.fail("K of %s goes down", p)
+			}
+			k = was       // that change did not see this text, nor what came on top of it: it lands, and goes up again on top (D-1589)
+			m.anew = true // the engine asks for that path once more (askFor)
 		}
 		if f := m.disk[p]; f != nil {
 			f.ofSrv = st.OfServer
 			f.came = f.came && st.In.By.Kind == contract.KindServer
 		}
-		if m.k[p] = st.In.K; st.In.K.Sum == m.sent[p] {
+		if m.k[p] = k; st.In.K.Sum == m.sent[p] {
 			delete(m.sent, p)
 		}
 		delete(m.was, p)
@@ -320,6 +335,10 @@ func (s *sim) lie(p string) (incoming, bool) {
 // pull reads the feed from where this machine was, or what the hub says instead of it.
 func (m *simMachine) pull() {
 	s := m.s
+	if m.anew {
+		m.index()
+		return
+	}
 	items := map[string][]checked{}
 	now := map[string]bool{}
 	add := func(in incoming) { items[in.Path] = append(items[in.Path], m.book.rules().check(in)) }
@@ -355,7 +374,7 @@ func (m *simMachine) index() {
 			items[p] = []checked{m.book.rules().check(g.incoming)}
 		}
 	}
-	m.pos = len(m.s.feed)
+	m.pos, m.anew = len(m.s.feed), false
 	m.settle(items, now)
 }
 
@@ -586,5 +605,72 @@ func TestSignedRulesRandomHonestHub(t *testing.T) {
 		if is := s.honest((*simMachine).pull); len(slices.Compact(slices.Clone(is))) != 1 {
 			s.fail("seed %d: the machines differ:\n%s", seed, strings.Join(is, "\n--\n"))
 		}
+	}
+}
+
+// The hub is honest, but its storage is put back to another day now and then, and clocks jump while people work. A file that somebody
+// still has goes up again, and only a delete whose writer had seen that very text, or a newer one, keeps it out (state.md §18.5).
+func TestSignedRulesRandomTheHubWentBack(t *testing.T) {
+	seeds := 3000
+	if testing.Short() {
+		seeds = 300
+	}
+	from, _ := strconv.Atoi(os.Getenv("LUNAFOLD_TEST_SEED")) // other stories, and more of them
+	if n, err := strconv.Atoi(os.Getenv("LUNAFOLD_TEST_SEEDS")); err == nil {
+		seeds = n
+	}
+	back, jumps := 0, 0
+	for seed := from; seed < from+seeds; seed++ {
+		s := newSim(t, uint64(seed), 2+seed%2)
+		s.say("seed %d", seed)
+		var days []simDay
+		for range 40 {
+			switch s.rnd.IntN(16) {
+			case 0, 1:
+				days = append(days, simDay{maps.Clone(s.entries), maps.Clone(s.gone), s.seq, len(s.feed)})
+			case 2:
+				if len(days) == 0 {
+					continue
+				}
+				at := s.rnd.IntN(len(days))
+				day := days[at]
+				days = days[:at]
+				s.entries, s.gone, s.seq, s.feed = day.entries, day.gone, day.seq, slices.Clone(s.feed[:day.feed])
+				for _, m := range s.machines {
+					m.anew = true
+				}
+				back++
+				s.say("the hub goes back to %d", s.seq)
+			case 3:
+				m := s.machines[s.rnd.IntN(len(s.machines))]
+				m.skew = []int64{0, 0, -50_000_000_000, 40, 3000, 90_000_000_000}[s.rnd.IntN(6)]
+				jumps++
+				s.say("the clock of %s is wrong by %d", m.book.me[27:], m.skew)
+			default:
+				s.step(false)
+			}
+		}
+		s.honest((*simMachine).pull)
+		for _, p := range s.paths() {
+			has := map[string]bool{}
+			for _, m := range s.machines {
+				f := m.disk[p]
+				switch e := s.entries[p]; {
+				case f != nil:
+					has[f.text] = true
+				case e != nil && m.k[p].Gone && m.older[p] && (e.Signed.Stamp <= m.k[p].Saw || e.Signed.Stamp == m.k[p].Stamp):
+					// It was deleted here by somebody who had seen that text or a newer one: the person decides, `lunafold status` names it. Two
+					// clocks that are behind give two changes the same stamp once in a thousand times (nextStamp): then nobody can tell.
+				default:
+					has[""] = true
+				}
+			}
+			if len(has) > 1 {
+				s.fail("seed %d: %s is %q", seed, p, slices.Sorted(maps.Keys(has)))
+			}
+		}
+	}
+	if back == 0 || jumps == 0 {
+		t.Fatalf("the hub went back %d times, %d clocks jumped", back, jumps)
 	}
 }

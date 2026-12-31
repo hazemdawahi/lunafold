@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -83,6 +84,113 @@ func TestARefusedTokenIsAskedForAgain(t *testing.T) {
 			t.Errorf("asked again after %v", time.Since(at))
 		}
 	})
+}
+
+// silentHub is a hub that takes no list until it is well.
+type silentHub struct {
+	mu   sync.Mutex
+	at   []time.Time
+	well bool
+	has  []contract.Signed
+}
+
+func (h *silentHub) Lists(context.Context, int64) ([]contract.Signed, bool, error) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return slices.Clone(h.has), false, nil
+}
+
+// asked is when it was asked to take a list, and how many it has.
+func (h *silentHub) asked() (at []time.Time, has int) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return slices.Clone(h.at), len(h.has)
+}
+
+func (h *silentHub) getsWell() {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.well = true
+}
+
+func (h *silentHub) PutList(_ context.Context, l contract.Signed) error {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.at = append(h.at, time.Now())
+	if !h.well {
+		return contract.NewError(contract.CodeUnavailable, "not now")
+	}
+	h.has = append(h.has, l)
+	return nil
+}
+
+// A list that the hub did not take goes again by itself on a connection that stays open, with a growing wait, also when another
+// program of this computer made it: a removal waits for no next connection.
+func TestAListThatTheHubDidNotTakeGoesAgain(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		w := signtest.New(t, computer, computer)
+		first, err := w.M[0].Newest()
+		if err != nil {
+			t.Fatal(err)
+		}
+		hub := &silentHub{has: []contract.Signed{first}}
+		w.M[0].Hub = hub
+		k, _, _ := keeper(w.M[0], &answers{errs: []error{nil}})
+		ctx, stop := context.WithCancel(t.Context())
+		go k.Hand(ctx)
+		time.Sleep(time.Hour)
+		synctest.Wait()
+		if at, _ := hub.asked(); len(at) != 0 {
+			t.Fatal("it sent what the hub has")
+		}
+		began := time.Now()
+		if err := signing.Open(w.M[0].Dir).Add(w.Next(0, func(l *contract.MachineList) { l.Machines = l.Machines[:1] })); err != nil { // `lunafold remove`
+			t.Fatal(err)
+		}
+		time.Sleep(20 * time.Minute)
+		synctest.Wait()
+		if at, _ := hub.asked(); len(at) < 5 || len(at) > 7 || at[0].Sub(began) > 30*time.Second || at[2].Sub(at[1]) != 2*at[1].Sub(at[0]) {
+			t.Errorf("it asked at %v", at)
+		}
+		hub.getsWell()
+		time.Sleep(time.Hour)
+		synctest.Wait()
+		before, has := hub.asked()
+		if w.M[0].Unsent() || has != 2 {
+			t.Errorf("the hub is well, and has %d lists", has)
+		}
+		time.Sleep(3 * time.Hour)
+		synctest.Wait()
+		if at, _ := hub.asked(); len(at) != len(before) {
+			t.Error("it sent the list once more")
+		}
+		stop()
+		synctest.Wait()
+	})
+}
+
+// A copy counts only while its lists are those that came with the disk.
+func TestAMarkOfACopy(t *testing.T) {
+	w := signtest.New(t, computer, server)
+	d := w.M[0].Disk
+	if d.CopyOf().ID != "" {
+		t.Fatal("a copy from the start")
+	}
+	if err := d.SetCopy(true); err != nil || d.CopyOf().ID != w.M[0].ID || d.CopyOf().Name != "computer-1" {
+		t.Fatalf("%v, a copy of %+v", err, d.CopyOf())
+	}
+	if err := errors.Join(d.SetCopy(false), d.SetCopy(false)); err != nil || d.CopyOf().ID != "" {
+		t.Errorf("%v, still a copy", err)
+	}
+	if err := signing.Open(t.TempDir()).SetCopy(true); err != nil { // without a list it is nobody's
+		t.Error(err)
+	}
+	if err := os.WriteFile(filepath.Join(w.M[0].Dir, "trust", "copy"), []byte("dev_01kdq000000000000000009999\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if d.CopyOf().ID != "" {
+		t.Error("the mark of another one counts")
+	}
 }
 
 func says(t *testing.T, d *signing.Disk, start string) {

@@ -51,11 +51,13 @@ func ok(t testing.TB, err error) {
 
 // town is a router with the devices around it.
 type town struct {
-	t    testing.TB
-	st   *fakes.Storage
-	hub  *fakes.DataHub
-	on   atomic.Bool // the router keeps big files
-	devs []*hand
+	t   testing.TB
+	st  *fakes.Storage
+	hub *fakes.DataHub
+	// books are the keys of the devices (state.md §18); nil: the separate way for big files, which is not in the launch, has none.
+	books *lfsync.TestMachines
+	on    atomic.Bool // the router keeps big files
+	devs  []*hand
 
 	// cutAt is the number of the step at which a program is killed, points how many there were, died what the step was.
 	mu            gosync.Mutex
@@ -126,6 +128,7 @@ func newOrdinaryTown(t testing.TB) *town {
 	w.st.SetData(nil)
 	w.st.SetRoomBig(nil)
 	w.sleeps = true
+	w.books = lfsync.NewTestMachines(t, w.st)
 	return w
 }
 
@@ -408,6 +411,9 @@ func (d *hand) start() {
 	if !d.old {
 		d.w.st.KnowsData(d.id, d.kind)
 		deps.Data = d
+	}
+	if d.w.books != nil {
+		deps.Book = d.w.books.Book(d.id, d.id, d.kind)
 	}
 	opts := lfsync.Options{FileSyncDebounce: 20 * time.Millisecond, FullRescanInterval: time.Hour, NoWatcher: true,
 		BigFolderWait: cmp.Or(d.w.folderWait, 3*time.Second), Logger: log}

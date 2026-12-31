@@ -33,7 +33,8 @@ type page struct {
 	saidAt int
 	n      int
 	secret string
-	at     int // the port
+	proof  string // in the page and in each answer: another program can get the port and the secret, and never this
+	at     int    // the port
 	srv    *http.Server
 	last   *time.Timer
 	seen   chan struct{} // closed once the page has shown said
@@ -184,7 +185,7 @@ func (p *page) listen() error {
 	if ls == nil {
 		return errors.New("no free port on this computer")
 	}
-	p.secret = random()
+	p.secret, p.proof = random(), random()
 	srv := &http.Server{Handler: http.HandlerFunc(p.serve), ReadHeaderTimeout: 10 * time.Second, ReadTimeout: 30 * time.Second, MaxHeaderBytes: 64 << 10}
 	p.srv = srv
 	p.last = time.AfterFunc(contract.YesPageTtlMs*time.Millisecond, p.stop)
@@ -207,7 +208,7 @@ const bodyMax = 64 << 10
 
 func (p *page) serve(w http.ResponseWriter, r *http.Request) {
 	p.mu.Lock()
-	secret, port, on := p.secret, p.at, p.srv != nil
+	secret, proof, port, on := p.secret, p.proof, p.at, p.srv != nil
 	p.mu.Unlock()
 	h := w.Header()
 	h.Set("Cache-Control", "no-store")
@@ -221,6 +222,7 @@ func (p *page) serve(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusNotFound)
 		return
 	}
+	h.Set("Lunafold-Page", proof)
 	switch r.Method + " " + route {
 	case "GET ":
 		p.again()
@@ -228,7 +230,7 @@ func (p *page) serve(w http.ResponseWriter, r *http.Request) {
 		h.Set("Content-Type", "text/html; charset=utf-8")
 		h.Set("Content-Security-Policy", "default-src 'none'; script-src 'nonce-"+nonce+"'; style-src 'nonce-"+nonce+
 			"'; connect-src 'self'; form-action 'none'; base-uri 'none'; frame-ancestors 'none'")
-		_, _ = w.Write([]byte(strings.ReplaceAll(pageHTML, "{{nonce}}", nonce)))
+		_, _ = w.Write([]byte(strings.NewReplacer("{{nonce}}", nonce, "{{proof}}", proof).Replace(pageHTML)))
 	case "GET next":
 		p.next(w)
 	case "POST press", "POST answer":

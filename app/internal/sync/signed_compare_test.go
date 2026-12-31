@@ -129,11 +129,11 @@ func TestOnlyTheAnswerToThisQuestionCounts(t *testing.T) {
 			s, _ := honest(pc, q)
 			return pc.Sign(contract.PurposeJobs, s.Text)
 		},
-		"to another question":     made(func(a *contract.CompareAnswer) { a.Of = "read" }),
-		"of another folder":       made(func(a *contract.CompareAnswer) { a.SpaceID = "spc_other" }),
-		"behind another path":     made(func(a *contract.CompareAnswer) { a.After = "x" }),
-		"more without a line":     made(func(a *contract.CompareAnswer) { a.Result = contract.CompareResult{More: true} }),
-		"the same page everyPath": made(func(a *contract.CompareAnswer) { a.Result.More = true }),
+		"to another question":  made(func(a *contract.CompareAnswer) { a.Of = "read" }),
+		"of another folder":    made(func(a *contract.CompareAnswer) { a.SpaceID = "spc_other" }),
+		"behind another path":  made(func(a *contract.CompareAnswer) { a.After = "x" }),
+		"more without a line":  made(func(a *contract.CompareAnswer) { a.Result = contract.CompareResult{More: true} }),
+		"the same page always": made(func(a *contract.CompareAnswer) { a.Result.More = true }),
 		"no answer": func(contract.CompareRequest) (contract.Signed, error) {
 			return contract.Signed{}, errors.New("nobody is on")
 		},

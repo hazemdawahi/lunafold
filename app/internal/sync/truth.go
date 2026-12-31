@@ -75,6 +75,7 @@ type truth struct {
 	pausedLook bool                // a look during a pause took what it found (lookPaused)
 	copies     []string            // those that handleLoss made
 	lossCopies map[string][]string // the copies that a warning lease_lost_edits is about, by its key
+	signedOut                      // signed_out.go
 }
 
 // owe puts paths on the list.
@@ -238,7 +239,7 @@ func (e *engine) refuse(err error, batch []change) {
 	blamed := e.blamed
 	e.blamed = nil
 	var ce *contract.Error
-	if !errors.As(err, &ce) || ce.Code == contract.CodeLocked {
+	if !errors.As(err, &ce) || ce.Code == contract.CodeLocked && ce.Retryable { // but with a Book it is a refusal like any other (hubRefused)
 		return
 	}
 	noRoom := contract.IsRouterFull(err) || ce.Code == contract.CodePlatformQuotaExceeded
@@ -258,7 +259,7 @@ func (e *engine) refuse(err error, batch []change) {
 	}
 	put := map[string]bool{}
 	for _, c := range batch {
-		put[c.path] = put[c.path] || c.op == contract.OpPut
+		put[c.path] = put[c.path] || c.op != contract.OpDelete
 	}
 	paths := in(func(c change) bool { return slices.Contains(blamed, c.path) })
 	if len(paths) == 0 {
@@ -380,7 +381,7 @@ func (e *engine) stateNow(level, moving bool) contract.SyncState {
 		return contract.SyncPausedRootMissing
 	case e.paused != "":
 		return contract.SyncPaused
-	case len(e.meta.Guards) > 0:
+	case len(e.meta.Guards) > 0 || e.keeps.asks:
 		return contract.SyncGuardPending
 	case e.st.lastErr != nil:
 		return contract.SyncError

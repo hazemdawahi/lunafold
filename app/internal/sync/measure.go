@@ -3,6 +3,7 @@ package sync
 import (
 	"context"
 	"errors"
+	"io/fs"
 	"strings"
 	"unicode/utf8"
 
@@ -22,6 +23,8 @@ type measure struct {
 	file func(p string, st localStat) error
 	// git is told of each folder with a .git, before anything in it.
 	git func(dir string)
+	// left is told of what its owner may expect to sync and that stays here: the sync leaves it out too.
+	left func(p string, why contract.RoomWhy)
 }
 
 // Measure counts what of the folder root would sync as a new workspace (state.md §10), from names and sizes alone, and stops
@@ -59,7 +62,7 @@ func walkMeasured(ctx context.Context, root string, overrides []string, with fun
 	}
 	defer l.Close()
 	fold := measuredFold(l)
-	m := &measure{ctx: ctx, fs: l, rules: newRules(overrides, true), git: func(string) {}}
+	m := &measure{ctx: ctx, fs: l, rules: newRules(overrides, true), git: func(string) {}, left: func(string, contract.RoomWhy) {}}
 	m.rules.fold = func() contract.RuleFold { return fold }
 	with(m)
 	return m.dir(l.fd, "", "", &frame{fold: fold})
@@ -72,10 +75,22 @@ func (m *measure) dir(fd dirHandle, dir, dirName string, parent *frame) error {
 		return err
 	}
 	names, err := readDirNames(fd)
-	if err != nil && dir == "" {
-		return err
+	if err != nil {
+		if dir == "" {
+			return err
+		}
+		m.left(dir, contract.RoomUnreadable)
 	}
 	var gitignore, lunafoldignore, exclude []byte
+	present := make(map[string]bool, len(names))
+	for _, name := range names {
+		present[name] = true
+	}
+	if m.serverFolder(dir, dirName, present) {
+		m.folders--
+		m.left(dir, contract.RoomDatabase)
+		return nil
+	}
 	for _, name := range names {
 		switch name {
 		case gitignoreName:
@@ -91,15 +106,27 @@ func (m *measure) dir(fd dirHandle, dir, dirName string, parent *frame) error {
 	for _, name := range names {
 		p := joinPath(dir, nfc(name))
 		st, err := statAt(fd, name)
-		if err != nil || st.Kind == kindNone || !st.Kind.syncs() || pathRule(p) != "" ||
-			m.rules.decide(f, p, st.Kind == kindDir).excluded || m.staysHere(p, joinPath(dirName, name)) {
-			continue
+		if dir != "" && !m.fs.windows && errors.Is(err, fs.ErrPermission) { // its names can be listed, and nothing more
+			m.left(dir, contract.RoomUnreadable)
+			return nil
 		}
+		_, refused := m.fs.refuses(nfc(name))
 		switch {
+		case err == nil && (st.Kind == kindNone || st.Kind == kindOther), // a socket or a pipe holds nothing
+			m.rules.decide(f, p, st.Kind == kindDir || st.Kind == kindReparse).excluded, m.staysHere(p, joinPath(dirName, name)):
+		case err != nil:
+			m.left(p, contract.RoomUnreadable)
+		case st.Kind == kindReparse:
+			m.left(p, contract.RoomElsewhere)
+		case pathRule(p) != "" || refused != "":
+			m.left(p, contract.RoomName)
 		case st.Kind == kindDir:
 			m.folders++
 			sub, err := openDirAt(fd, name)
 			if err != nil {
+				if !isNotExist(err) {
+					m.left(p, contract.RoomUnreadable)
+				}
 				continue
 			}
 			err = m.dir(sub, p, joinPath(dirName, name), f)
@@ -107,6 +134,8 @@ func (m *measure) dir(fd dirHandle, dir, dirName string, parent *frame) error {
 			if err != nil {
 				return err
 			}
+		case st.Kind == kindFile && st.Mode&0o004 == 0 && !mayRead(fd, name): // most files are open to all, which needs no question
+			m.left(p, contract.RoomUnreadable)
 		default:
 			if err := m.file(p, st); err != nil {
 				return err
@@ -114,6 +143,24 @@ func (m *measure) dir(fd dirHandle, dir, dirName string, parent *frame) error {
 		}
 	}
 	return nil
+}
+
+// serverFolder is engine.serverFolder for the folder dir, dirName on the disk.
+func (m *measure) serverFolder(dir, dirName string, present map[string]bool) bool {
+	if dir == "" || present[".git"] {
+		return false
+	}
+	mark := serverMark(m.fs.lstat, dirName, present)
+	if mark == "" {
+		return false
+	}
+	r, err := OpenOwnRules(m.ctx, DataTreeOptions{Root: m.fs.root, CaseInsensitive: m.rules.fold() != contract.FoldNone, fold: m.rules.fold})
+	if err != nil {
+		return true
+	}
+	defer r.Close()
+	f, _, err := r.facts(joinPath(dir, baseOf(mark)), 0, true)
+	return err != nil || f.Git != contract.DataGitTracked && f.Git != contract.DataGitLFS
 }
 
 // rule reads a rule file of the folder dirName; nil when it cannot be read.

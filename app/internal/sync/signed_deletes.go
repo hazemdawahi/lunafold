@@ -94,6 +94,17 @@ func (s *stampBook) letGo(paths ...string) error {
 	return nil
 }
 
+// waitsOn has a delete that waits for p wait for the version with the stamp k. A yes to the one before says nothing about it.
+func (s *stampBook) waitsOn(p string, k int64) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	held, err := s.deletes()
+	if err == nil && held[p] != nil {
+		held[p], s.dirty[p] = &heldDelete{K: k, Dir: held[p].Dir}, true
+	}
+	return err
+}
+
 // holds reports whether the delete of p waits for a yes: nothing about it is signed or sent. An error is a yes to that.
 func (s *stampBook) holds(p string) (bool, error) {
 	s.mu.Lock()

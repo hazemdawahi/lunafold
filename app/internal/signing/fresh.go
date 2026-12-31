@@ -136,9 +136,13 @@ func (d *Disk) Change(ctx context.Context, change func(*contract.MachineList) er
 		} else if err != nil {
 			return err
 		}
-		if err := d.Fresh(ctx); d.holds(s) {
+		err = d.Fresh(ctx)
+		if d.holds(s) {
 			return nil
-		} else if err != nil {
+		}
+		// It went nowhere, and the person hears it now: he is asked again, or the error says why.
+		d.SawUndone([]Undone{{Hash: hashOf(d.Workspace(), s)}})
+		if err != nil {
 			return err
 		}
 	}
@@ -162,6 +166,16 @@ func (d *Disk) holds(l contract.Signed) bool {
 // TokenAPI is POST /v1/trust/token.
 type TokenAPI interface {
 	TrustToken(ctx context.Context, req contract.Signed) (string, error)
+}
+
+// Renew gets this machine a new token and keeps it: for a program that has none or whose token the hub refuses, and for setup's
+// first look (trust.md §10.2).
+func Renew(ctx context.Context, api TokenAPI, b Book, host string, at int64, save func(ctx context.Context, token string) error) error {
+	token, err := Token(ctx, api, b, host, at)
+	if err != nil {
+		return err
+	}
+	return save(ctx, token)
 }
 
 // Token gets this machine a device token for the hub at host: its day key stands in the newest list (trust.md §10.2). When

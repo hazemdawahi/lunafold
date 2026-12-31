@@ -388,6 +388,10 @@ func TestVerifyDirToFileSwapByWatcher(t *testing.T) {
 // A remote directory where the device has a file of the same name, and a remote file below a path
 // that is a local directory: the local versions become conflict copies, nothing is lost.
 func TestVerifyKindClashesKeepLocalData(t *testing.T) {
+	asThePage(t, testVerifyKindClashesKeepLocalData)
+}
+
+func testVerifyKindClashesKeepLocalData(t *testing.T, web string) {
 	c, a, b := syncedPair(t, map[string]string{"seed.txt": "s"})
 	b.write("x", "beta file named x")
 	a.write("x/inner.txt", "alpha dir x")
@@ -407,7 +411,7 @@ func TestVerifyKindClashesKeepLocalData(t *testing.T) {
 	// The other way round: the router answers parent_not_dir for Beta's commit below a remote file.
 	var once gosync.Once
 	b.st.onCommit = func(req contract.CommitRequest) error {
-		once.Do(func() { c.commitAs("wss_web", "Web", c.fileChange("y", "web file named y", contract.BaseAbsent())) })
+		once.Do(func() { c.commitAs(web, "Web", c.fileChange("y", "web file named y", contract.BaseAbsent())) })
 		return nil
 	}
 	b.write("y/inner.txt", "beta dir y")

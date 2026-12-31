@@ -84,6 +84,60 @@ func TestACutDownloadGoesOnAfterARestart(t *testing.T) {
 	}
 }
 
+// A round that gives way to a person's command, or a stop, can end a download before it looked at the first piece of what a cut one left. All of that stays.
+func TestATryThatEndsAtOnceKeepsWhatCame(t *testing.T) {
+	text := noise(5, 10_000)
+	en := &contract.Entry{Path: "f.bin", Kind: contract.EntryFile, Size: int64(len(text))}
+	hub := map[string][]byte{}
+	for off := 0; off < len(text); off += 1000 {
+		sha := contract.SHA256Hex(text[off : off+1000])
+		hub[sha] = text[off : off+1000]
+		en.Chunks = append(en.Chunks, contract.Chunk{SHA256: sha, Size: 1000})
+	}
+	come := 5 // so many pieces, then the line is cut
+	e, root := alone(t, blobs{get: func(_ context.Context, sha string) (io.ReadCloser, error) {
+		if come == 0 {
+			return nil, routerDown()
+		}
+		come--
+		return io.NopCloser(bytes.NewReader(hub[sha])), nil
+	}})
+	try := func(ctx context.Context) error {
+		_, err := e.downloadParts(ctx, &dlJob{it: applyItem{path: "f.bin", entry: en}, name: "f.bin"}, 0, func(localStat) error { return nil })
+		return err
+	}
+	part := filepath.Join(root, partName("dev_alone", "f.bin"))
+	ended, end := context.WithCancel(context.Background())
+	end()
+	if err := try(ended); !errors.Is(err, context.Canceled) {
+		t.Fatalf("a try that is over already: %v", err)
+	}
+	if _, err := os.Lstat(part); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("a temp file stays with nothing in it (%v)", err)
+	}
+	if err := try(context.Background()); err == nil {
+		t.Fatal("the line was cut and the file came")
+	}
+	for range 2 {
+		if err := try(ended); !errors.Is(err, context.Canceled) {
+			t.Fatalf("a try that is over already: %v", err)
+		}
+		if got, err := os.ReadFile(part); err != nil || !bytes.Equal(got, text[:5000]) {
+			t.Fatalf("of the 5000 bytes that came, %d are left (%v)", len(got), err)
+		}
+	}
+	come = 5 // the rest, and not one more
+	if err := try(context.Background()); err != nil {
+		t.Fatalf("it began anew: %v", err)
+	}
+	if got, err := os.ReadFile(filepath.Join(root, "f.bin")); err != nil || !bytes.Equal(got, text) {
+		t.Fatalf("the file is not whole (%v)", err)
+	}
+	if _, err := os.Lstat(part); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("the temp file is left (%v)", err)
+	}
+}
+
 // What a cut download left counts only by its hashes, whatever happened to it meanwhile.
 func TestWhatACutDownloadLeftIsChecked(t *testing.T) {
 	outside := filepath.Join(t.TempDir(), "outside.txt")
@@ -249,8 +303,14 @@ type blobs struct {
 	get func(ctx context.Context, sha string) (io.ReadCloser, error)
 }
 
-func (s blobs) GetBlob(ctx context.Context, sha string, _ *contract.ByteRange) (io.ReadCloser, error) {
-	return s.get(ctx, sha)
+func (s blobs) GetBlob(ctx context.Context, sha string, r *contract.ByteRange) (io.ReadCloser, error) {
+	rc, err := s.get(ctx, sha)
+	if err == nil && r != nil {
+		if _, err = io.CopyN(io.Discard, rc, r.Offset); err != nil {
+			return nil, err
+		}
+	}
+	return rc, err
 }
 
 func TestARequestThatTricklesEnds(t *testing.T) {
@@ -512,8 +572,8 @@ func TestReuseRandom(t *testing.T) {
 		if !bytes.Equal(got, old) {
 			t.Fatalf("round %d: the download failed (%v), and the file here is another one", round, err)
 		}
-		if _, err := os.Lstat(tmp); err == nil && fault == 5 {
-			t.Fatalf("round %d: a full disk still has the temp file", round)
+		if _, err := os.Lstat(tmp); err == nil && (fault == 5 || fault == 6) {
+			t.Fatalf("round %d: a disk that is full, or that did not take a write, still has the temp file", round)
 		}
 	}
 	if good < 300 || bad < 200 {

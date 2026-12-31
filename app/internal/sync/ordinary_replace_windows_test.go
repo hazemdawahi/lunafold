@@ -28,7 +28,7 @@ func replaceFile(doc, fresh, old string) error {
 	}
 	const movedAside = windows.Errno(1177) // ERROR_UNABLE_TO_MOVE_REPLACEMENT_2: the old one is under its other name, and nothing took its place
 	if errors.Is(err, movedAside) {
-		return again(func() error { return os.Rename(fresh, doc) })
+		return tryAgain(func() error { return os.Rename(fresh, doc) })
 	}
 	return err
 }

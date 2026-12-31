@@ -116,8 +116,10 @@ type Client struct {
 	nextL     int
 	status    Status
 	offline   bool
-	wake      chan struct{} // signalled by SetOnline(true) and Reconnect
-	sem       chan struct{}
+	// nobodySince is when Cloudflare first answered in the place of the hub, and nothing else since; only Run's goroutine has it.
+	nobodySince time.Time
+	wake        chan struct{} // signalled by SetOnline(true) and Reconnect
+	sem         chan struct{}
 }
 
 var (
@@ -342,6 +344,9 @@ func (c *Client) Run(ctx context.Context) error {
 		default:
 		}
 		res := c.connectOnce(ctx)
+		if !res.nobody { // also when there was no network: the time begins again
+			c.nobodySince = time.Time{}
+		}
 		c.mu.Lock()
 		c.cur, c.welcome = nil, nil
 		c.mu.Unlock()

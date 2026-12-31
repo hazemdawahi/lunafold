@@ -237,6 +237,9 @@ func serverStorm(t *testing.T, seed uint64, how stormHow, steps []act) (w *world
 		t.Fatal(err)
 	}
 	tb := &stormTB{TB: t, dir: dir}
+	if !how.whole {
+		withoutBook(tb, "a server with a list of projects")
+	}
 	w = &world{how: how, t: tb, c: newCluster(tb), r: rand.New(rand.NewPCG(seed, 1050)), must: map[string]bool{}, gone: map[string]bool{},
 		commit: map[string]string{}, roots: map[string]string{}, razed: map[string]bool{}, moved: map[string]bool{}, apart: map[string]bool{}, twins: map[string]bool{}, asked: map[string]int64{}, kept: map[string]string{}, inHub: map[string]bool{}, known: map[string]bool{}, seen: map[string]bool{}, using: "-"}
 	w.free.Store(-1)
@@ -294,10 +297,10 @@ func (w *world) device(name string, server bool) *device {
 	if server && !w.how.computer {
 		kind = contract.DeviceMachine
 	}
-	d := &device{t: w.t, c: w.c, id: "dev_" + strings.ToLower(name), name: name, kind: kind, stateDir: w.t.TempDir(),
+	d := &device{t: w.t, c: w.c, id: "dev_" + strings.ToLower(name), name: name, kind: kind, stateDir: filepath.Join(w.t.TempDir(), "state"),
 		cfg: deviceConfig{debounce: 20 * time.Millisecond, rescan: time.Hour, rules: allowLists{}}}
 	d.root = filepath.Join(w.t.TempDir(), name)
-	if err := os.Mkdir(d.root, 0o755); err != nil {
+	if err := errors.Join(os.Mkdir(d.root, 0o755), os.Mkdir(d.stateDir, 0o700)); err != nil {
 		w.t.Fatal(err)
 	}
 	w.c.mu.Lock()
@@ -325,6 +328,7 @@ func (w *world) start(d *device) {
 		storage = w.srv
 	}
 	s, err := NewWithOptions(contract.SyncDeps{Storage: storage, Router: d.router, Clock: &w.clock, Role: d.kind,
+		Book:     w.c.book(d.id, d.name, d.kind),
 		StateDir: d.stateDir, Rules: d.cfg.rules, OnlyUsed: !w.how.whole && d.kind == contract.DeviceMachine,
 		Settings: func() contract.Settings { return contract.Settings{} },
 		Spaces:   func() []contract.LocalSpace { return []contract.LocalSpace{d.localSpace()} }},
@@ -1806,7 +1810,13 @@ func (w *world) treeHere(d *device, entry string) bool {
 // packed reports a branch or an object that git on d has in a file for many of them (git gc). The hub keeps the single one.
 func (w *world) packed(d *device, p string, e contract.Entry) bool {
 	g, inner, ok := gitDirOf(p)
-	repo := parentOf(g)
+	if inSubmodule(inner) { // a repository of its own, with refs that git packs by themselves (state.md §12.3)
+		at := max(strings.Index(inner, "/refs/"), strings.Index(inner, "/objects/"))
+		if at < 0 {
+			return false
+		}
+		g, inner = joinPath(g, inner[:at]), inner[at+1:]
+	}
 	if ref := strings.TrimPrefix(inner, "refs/"); ok && ref != inner {
 		if e.Kind == contract.EntryDir {
 			return true
@@ -1818,7 +1828,7 @@ func (w *world) packed(d *device, p string, e contract.Entry) bool {
 		if e.Kind == contract.EntryDir {
 			return true
 		}
-		_, err := d.tryGit(repo, "cat-file", "-e", strings.ReplaceAll(name, "/", ""))
+		_, err := d.tryGit("", "--git-dir="+d.abs(g), "cat-file", "-e", strings.ReplaceAll(name, "/", ""))
 		return err == nil
 	}
 	return false

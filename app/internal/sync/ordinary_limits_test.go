@@ -112,9 +112,19 @@ func TestOrdinaryFileOverTheLimit(t *testing.T) {
 }
 
 // A video that the hub has no room for, where people have them. Room for the small files is there. What these tests call a GB is
-// a MB (firstcopy_room_sync_test.go).
+// a MB (firstcopy_room_sync_test.go). A large file is one of dataMinBytes or more (state.md §2.5): the video is one, and waits alone.
+// A smaller one waits alone too where the hub has its folder. A folder or project that the hub does not have goes whole or waits
+// whole with it, so no other computer ever has half of it.
 func TestOrdinaryFullRoom(t *testing.T) {
-	const video = "Videos/Vacation.mp4"
+	t.Run("large", func(t *testing.T) {
+		tiny(t, gb, 100*gb)
+		fullRoom(t, true)
+	})
+	t.Run("smaller", func(t *testing.T) { fullRoom(t, false) })
+}
+
+func fullRoom(t *testing.T, large bool) {
+	const folder, video = "Videos", "Videos/Vacation.mp4"
 	for _, where := range []string{"loose in the folder", "beside other files", "in a project", "a new version of one that is there"} {
 		t.Run(where, func(t *testing.T) {
 			holds(t, func(t testing.TB) {
@@ -135,8 +145,34 @@ func TestOrdinaryFullRoom(t *testing.T) {
 				}))
 				b := c.device("Beta", contract.DeviceLaptop)
 				r := &retryRig{ctx: testCtx(t), c: c, clk: clk, d: a, e: a.s.engine(testNS)}
+				// whole: the new folder waits with the video. halves is what the hub had of it before all of it was there, and unsaid are
+				// the looks that found it neither waiting by its name nor, with room again, on its way, once something had named it.
+				whole := !large && (where == "beside other files" || where == "in a project")
+				all := map[string][]byte{} // what the folder has
+				said, room, halves, unsaid := false, false, []string{}, []string{}
+				see := func() {
+					if !whole || len(all) == 0 {
+						return
+					}
+					st := a.s.Status()[0] // before the look at the hub: what is there by then may have come since
+					hub := c.inHub()
+					if len(lacks(hub, all)) == 0 {
+						return
+					}
+					for q := range hub {
+						if isUnder(q, folder) && !slices.Contains(halves, q) {
+							halves = append(halves, q)
+						}
+					}
+					if w := st.Waiting; w != nil && slices.Contains(w.Names, folder) {
+						said = true
+					} else if said && !(room && st.PendingUploads >= int64(len(all))) {
+						unsaid = append(unsaid, fmt.Sprintf("%s, %d to go up, room again: %v", st.State, st.PendingUploads, room))
+					}
+				}
 				turns := func(n int, done func() bool) bool {
 					for range n {
+						see()
 						if done() {
 							return true
 						}
@@ -159,48 +195,84 @@ func TestOrdinaryFullRoom(t *testing.T) {
 				if err := errors.Join(testfiles.Write(a.root, small), testfiles.Write(a.root, map[string][]byte{p: big})); err != nil {
 					t.Fatal(err)
 				}
+				named := func() bool { return len(a.saysOf(p)) > 0 }
+				goes := small // what goes at once
+				if whole {
+					named = func() bool { return said }
+					goes = map[string][]byte{}
+				}
+				sort := func(files map[string][]byte) {
+					for q, data := range files {
+						small[q] = data
+						if whole && isUnder(q, folder) {
+							all[q] = data
+						} else {
+							goes[q] = data
+						}
+					}
+				}
+				sort(maps.Clone(small))
+				if whole {
+					all[p] = big
+				}
 				look := func() {
-					paths := []string{"Videos", "Office", p}
+					paths := []string{folder, "Office", "notes.txt", p}
 					for q := range small {
 						paths = append(paths, q)
 					}
 					r.e.notify(paths, false)
 				}
 				look()
-				turns(24, func() bool { return len(a.saysOf(p)) > 0 })
-				// Work goes on: the next files come once the hub has refused the video.
+				turns(24, named)
+				// Work goes on: the next files come once the hub has refused the video, and one that the hub has is edited.
 				later := beside(20)
+				later["notes.txt"] = []byte("the first file, edited")
 				if err := testfiles.Write(a.root, later); err != nil {
 					t.Fatal(err)
 				}
-				maps.Copy(small, later)
+				sort(later)
 				look()
-				turns(120, func() bool { return len(lacks(c.inHub(), small)) == 0 && len(a.saysOf(p)) > 0 }) // ten minutes
+				turns(120, func() bool { return len(lacks(c.inHub(), goes)) == 0 && named() }) // ten minutes
 				b.apply()
 				h.change(func() { t.Logf("%d of %d bytes of the room are used, the video has %d", h.used, h.budget, len(big)) })
-				if held := lacks(c.inHub(), small); len(held) > 0 {
-					t.Errorf("the video holds back %d of %d small files: %q", len(held), len(small), held)
-				} else if held := lacks(b.onDisk(), small); len(held) > 0 {
+				if held := lacks(c.inHub(), goes); len(held) > 0 {
+					t.Errorf("the video holds back %d of %d small files: %q", len(held), len(goes), held)
+				} else if held := lacks(b.onDisk(), goes); len(held) > 0 {
 					t.Errorf("Beta does not have %q", held)
 				}
-				if says := a.saysOf(p); len(says) != 1 {
+				if whole {
+					turns(24, func() bool { return false }) // two minutes more: it is not half there later either
+					if w := a.waiting(); w == nil || w.For != contract.WaitForRoom || !slices.Equal(w.Names, []string{folder}) || w.Files < int64(len(all)) || w.Bytes < int64(len(big)) {
+						t.Errorf("Alpha does not say that the folder waits for room, whole: %+v", w)
+					}
+					b.apply()
+					for q := range b.onDisk() {
+						if isUnder(q, folder) {
+							t.Errorf("Beta has %s of a folder that waits", q)
+						}
+					}
+				} else if says := a.saysOf(p); len(says) != 1 || !strings.Contains(says[0], ruleNoRoom) {
 					t.Errorf("nothing on Alpha names the video: %q, waiting %+v", says, a.waiting())
 				}
 				if got, there := b.read(p); there != (where == "a new version of one that is there") || there && got != string(old) {
 					t.Errorf("Beta has %d bytes of the video", len(got))
 				}
-				if got, _ := a.read(p); got != string(big) {
-					t.Errorf("Alpha has %d other bytes of its video", len(got))
+				small[p] = big
+				if lost := lacks(a.onDisk(), small); len(lost) > 0 {
+					t.Errorf("Alpha has not the bytes of %q any more", lost)
 				}
 
 				// With more room it comes by itself.
+				room = true
 				h.change(func() { h.budget = 100 * gb })
 				if err := r.e.call(r.ctx, func(context.Context) error { a.cfg.settings.StorageBudgetBytes = 100 * gb; return nil }); err != nil {
 					t.Fatal(err)
 				}
-				small[p] = big
-				if !turns(240, func() bool { return len(lacks(c.inHub(), small)) == 0 && len(a.saysOf(p)) == 0 }) {
-					t.Errorf("with room again, the hub still lacks %q; Alpha says %q", lacks(c.inHub(), small), a.saysOf(p))
+				if !turns(240, func() bool { return len(lacks(c.inHub(), small)) == 0 && len(a.saysOf(p)) == 0 && a.waiting() == nil }) {
+					t.Errorf("with room again, the hub still lacks %q; Alpha says %q, waiting %+v", lacks(c.inHub(), small), a.saysOf(p), a.waiting())
+				}
+				if len(halves) > 0 || len(unsaid) > 0 {
+					t.Errorf("before the whole folder was there the hub had %q of it, and the status did not name it: %q", halves, unsaid)
 				}
 				b.apply()
 				if held := lacks(b.onDisk(), small); len(held) > 0 {

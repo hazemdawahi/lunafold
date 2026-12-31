@@ -57,6 +57,7 @@ type HTTPStorage struct {
 	// room and roomNow are what the router told last (Room; nil: nothing), hold what HoldOf hands out.
 	room, roomNow, roomBig atomic.Pointer[int64]
 	hold                   *pace.Hold
+	bodies                 atomic.Int64 // the requests with a body that are on their way (stallWatch)
 }
 
 var (
@@ -247,7 +248,7 @@ func (s *HTTPStorage) attempt(ctx context.Context, req request) (*http.Response,
 		u.RawQuery = req.query.Encode()
 	}
 	actx, cancel := context.WithCancelCause(ctx)
-	watch := startStallWatch(s.clock, s.stall, cancel)
+	watch := startStallWatch(s.clock, s.stall, &s.bodies, cancel)
 	release := func() {
 		watch.stop()
 		cancel(nil)
@@ -259,7 +260,9 @@ func (s *HTTPStorage) attempt(ctx context.Context, req request) (*http.Response,
 			release()
 			return nil, &attemptError{err: localError(err)}
 		}
-		body = &progressBody{rc: b, w: watch, size: req.length}
+		body = &progressBody{rc: b, w: watch}
+		s.bodies.Add(1)
+		defer s.bodies.Add(-1)
 	}
 	hreq, err := http.NewRequestWithContext(httptrace.WithClientTrace(actx, watch.trace()), req.method, u.String(), body)
 	if err != nil {

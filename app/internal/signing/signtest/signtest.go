@@ -6,7 +6,11 @@ import (
 	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/base64"
+	"errors"
 	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/hazemdawahi/lunafold/app/internal/contract"
@@ -86,6 +90,22 @@ func (w *World) Machine(kind contract.MachineKind) (*Machine, contract.Machine) 
 	}
 	w.M = append(w.M, m)
 	return m, line
+}
+
+// CopyDir makes to a copy of a state folder, as a copied disk has it.
+func CopyDir(t testing.TB, to, from string) {
+	t.Helper()
+	err := errors.Join(os.CopyFS(to, os.DirFS(from)), filepath.WalkDir(to, func(p string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		} else if d.IsDir() {
+			return os.Chmod(p, 0o700)
+		}
+		return os.Chmod(p, 0o600)
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
 }
 
 // Sign is the owner's yes of machine i, as runtime/yes gives it.

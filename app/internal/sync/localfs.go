@@ -553,7 +553,11 @@ func lockHeld(err error) string {
 }
 
 // removeSame removes the file or symlink rel unless it changed since it was old (errLocalChanged).
-func (l *localFS) removeSame(rel string, old localStat) error {
+func (l *localFS) removeSame(rel string, old localStat) error { return l.removeOld(rel, old, false) }
+
+// removeOld is removeSame. many: it goes with others, and whoever asks leftAside for each of them afterwards hears what was saved in
+// that moment.
+func (l *localFS) removeOld(rel string, old localStat, many bool) error {
 	if err := l.free(rel, true); err != nil {
 		return err
 	}
@@ -572,7 +576,7 @@ func (l *localFS) removeSame(rel string, old localStat) error {
 		return errLocalChanged
 	}
 	if l.swapsAt(rel, cur.Dev) {
-		return l.takeOut(pfd, rel, cur)
+		return l.takeOut(pfd, rel, cur, many)
 	}
 	return l.remove(rel, false)
 }

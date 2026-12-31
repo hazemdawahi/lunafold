@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io/fs"
 	"os"
 	"slices"
 	"strings"
@@ -161,24 +162,32 @@ func TestAComputerThatLostItsKeySaysWhichOneItWas(t *testing.T) {
 	if err := mac.disk.Begin(joinWorkspace, list); err != nil {
 		t.Fatal(err)
 	}
-	if was := mac.disk.Was(); was != "" {
-		t.Errorf("it is on the list, and was %q", was)
-	}
 	if err := os.Remove(dayPath(mac.disk.stateDir)); err != nil {
 		t.Fatal(err)
 	}
 	if k, err := LoadKeys(mac.disk.stateDir); err != nil || k.Day() == mac.m.Day {
 		t.Fatalf("no new key: %v", err)
 	}
-	if was := mac.disk.Was(); was != mac.m.ID || mac.disk.Me() != "" {
+	if was := mac.disk.Was(mac.disk.List()); was != mac.m.ID || mac.disk.Me() != "" {
 		t.Errorf("was %q, me %q", was, mac.disk.Me())
+	}
+	// A recovery gave its id to another computer: that one keeps its place.
+	other := mac.disk.List()
+	other.Machines = slices.Clone(other.Machines)
+	other.Machines[0].Day = newJoinPeer(t, "9", "fresh").m.Day
+	if was := mac.disk.Was(other); was != "" {
+		t.Errorf("the other computer with its id would go: %q", was)
 	}
 }
 
 func TestReadyCountsForItsOwnRequestAndKey(t *testing.T) {
 	pc := newJoinPeer(t, "2", "My-PC")
 	const request = "jrq_01kdq0000000000000000000ee"
-	ready, err := pc.disk.SignJoin(joinWorkspace, request, `{"folders":{}}`)
+	keys, err := LoadKeys(pc.disk.stateDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ready, err := keys.SignJoin(joinWorkspace, request, `{"folders":{}}`)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -198,4 +207,84 @@ func TestReadyCountsForItsOwnRequestAndKey(t *testing.T) {
 			t.Errorf("ready counts with %s", what)
 		}
 	}
+}
+
+// TestNewKeysCountWithTheListAlone: this machine is what it was until a list with the new keys is on the disk, whatever ends the way
+// in before that. A program that was killed right after it goes on where it stopped (trust.md §10.1).
+func TestNewKeysCountWithTheListAlone(t *testing.T) {
+	k, mac, list := joinWorld(t)
+	dir := mac.disk.stateDir
+	if err := mac.disk.Begin(joinWorkspace, list); err != nil {
+		t.Fatal(err)
+	}
+	day, seal := dayPath(dir), sealPath(dir)
+	was := map[string]string{day: readFile(t, day), seal: readFile(t, seal)}
+	stays := func(when string) {
+		t.Helper()
+		d := Open(dir)
+		if d.Me() != mac.m.ID || readFile(t, day) != was[day] || readFile(t, seal) != was[seal] {
+			t.Fatalf("%s it is %q, or its keys are others", when, d.Me())
+		}
+	}
+	if err := os.Mkdir(newOf(seal), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := NewKeys(dir); err == nil {
+		t.Fatal("a key was kept where none can be")
+	}
+	stays("with a disk that takes no new key")
+	if err := os.Remove(newOf(seal)); err != nil {
+		t.Fatal(err)
+	}
+	fresh, err := NewKeys(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stays("with new keys beside")
+	if again, err := NewKeys(dir); err != nil || again.Day() != fresh.Day() || again.Seal() != fresh.Seal() || fresh.Day() == mac.m.Day || fresh.Seal() == mac.m.Seal {
+		t.Fatalf("a run that goes on has other keys: %v", err)
+	}
+	came := contract.Machine{ID: "dev_01kdq000000000000000000007", Name: "again", Kind: contract.KindComputer, Since: 2, Day: fresh.Day(), Seal: fresh.Seal(), Values: contract.ValuesScope{All: true}}
+	next, err := k.SignNext(joinWorkspace, list, 2, func(l *contract.MachineList) { l.Machines = append(l.Machines, came) })
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Its background program took the list meanwhile, which has both.
+	if err := mac.disk.Take([]contract.Signed{next}); err != nil {
+		t.Fatal(err)
+	}
+	stays("with a list that has both")
+
+	news := map[string]string{day: readFile(t, newOf(day)), seal: readFile(t, newOf(seal))}
+	if err := mac.disk.Begin(joinWorkspace, list, next); err != nil {
+		t.Fatal(err)
+	}
+	isNew := func(when string) {
+		t.Helper()
+		if d := Open(dir); d.Me() != came.ID || readFile(t, day) != news[day] || readFile(t, seal) != news[seal] {
+			t.Fatalf("%s it is %q, or its keys are others", when, d.Me())
+		}
+		if _, err := os.Lstat(newOf(day)); !errors.Is(err, fs.ErrNotExist) {
+			t.Fatalf("%s the new key lies there twice: %v", when, err)
+		}
+	}
+	isNew("after its list")
+	// Killed after the list was written, before the first and before the second file had its place.
+	for _, cut := range [][]string{{day, seal}, {day}} {
+		for _, p := range cut {
+			if err := errors.Join(os.WriteFile(newOf(p), []byte(news[p]), 0o600), os.WriteFile(p, []byte(was[p]), 0o600)); err != nil {
+				t.Fatal(err)
+			}
+		}
+		isNew("after a kill")
+	}
+}
+
+func readFile(t *testing.T, path string) string {
+	t.Helper()
+	b, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(b)
 }

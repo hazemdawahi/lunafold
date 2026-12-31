@@ -48,27 +48,27 @@ func readKey(path string) (string, error) {
 	return text, nil
 }
 
-func readDay(stateDir string) (ed25519.PrivateKey, error) {
-	text, err := readKey(dayPath(stateDir))
+func readDay(path string) (ed25519.PrivateKey, error) {
+	text, err := readKey(path)
 	if err != nil || text == "" {
 		return nil, err
 	}
 	seed, err := b64.DecodeString(text)
 	if err != nil || len(seed) != ed25519.SeedSize {
-		return nil, unreadable(dayPath(stateDir))
+		return nil, unreadable(path)
 	}
 	return ed25519.NewKeyFromSeed(seed), nil
 }
 
 // readSeal is the public half of the seal key; "" without one.
-func readSeal(stateDir string) (string, error) {
-	text, err := readKey(sealPath(stateDir))
+func readSeal(path string) (string, error) {
+	text, err := readKey(path)
 	if err != nil || text == "" {
 		return "", err
 	}
 	public, err := contract.SealPublicKey(text)
 	if err != nil {
-		return "", unreadable(sealPath(stateDir))
+		return "", unreadable(path)
 	}
 	return public, nil
 }
@@ -100,18 +100,25 @@ func LoadKeys(stateDir string) (*Keys, error) {
 		if err := DropKeys(stateDir); err != nil {
 			return nil, err
 		}
-		s = &state{}
 	}
-	k := &Keys{day: s.key}
+	return makeKeys(dayPath(stateDir), sealPath(stateDir))
+}
+
+// makeKeys reads the keys at these two paths and makes what is missing. The lock is held.
+func makeKeys(day, seal string) (k *Keys, err error) {
+	k = &Keys{}
+	if k.day, err = readDay(day); err != nil {
+		return nil, err
+	}
 	if k.day == nil {
 		seed := make([]byte, ed25519.SeedSize)
 		_, _ = rand.Read(seed) // it never fails
-		if err := config.WriteFileAtomic(dayPath(stateDir), []byte(b64.EncodeToString(seed)+"\n"), 0o600); err != nil {
+		if err := config.WriteFileAtomic(day, []byte(b64.EncodeToString(seed)+"\n"), 0o600); err != nil {
 			return nil, err
 		}
 		k.day = ed25519.NewKeyFromSeed(seed)
 	}
-	if k.seal, err = readSeal(stateDir); err != nil || k.seal != "" {
+	if k.seal, err = readSeal(seal); err != nil || k.seal != "" {
 		return k, err
 	}
 	private, public, err := contract.NewSealKey()
@@ -119,7 +126,7 @@ func LoadKeys(stateDir string) (*Keys, error) {
 		return nil, err
 	}
 	k.seal = public
-	return k, config.WriteFileAtomic(sealPath(stateDir), []byte(private), 0o600)
+	return k, config.WriteFileAtomic(seal, []byte(private), 0o600)
 }
 
 // DayKey is the public half of this machine's day key; it makes both keys where they are missing.
@@ -131,10 +138,11 @@ func (d *Disk) DayKey() (string, error) {
 	return k.Day(), nil
 }
 
-// DropKeys deletes both keys: those of a machine that a signed list took off (trust.md §18).
+// DropKeys deletes both keys, and those of a way in that is not over: of a machine that a signed list took off (trust.md §18).
 func DropKeys(stateDir string) error {
 	var errs []error
-	for _, p := range []string{dayPath(stateDir), sealPath(stateDir)} {
+	day, seal := dayPath(stateDir), sealPath(stateDir)
+	for _, p := range []string{day, seal, newOf(day), newOf(seal)} {
 		if err := os.Remove(p); !errors.Is(err, fs.ErrNotExist) {
 			errs = append(errs, err)
 		}
@@ -157,11 +165,7 @@ func (k *Keys) Sign(purpose contract.SignedPurpose, workspace string, h contract
 }
 
 // SignJoin is the last word of a computer that asks to come in: by is the id of its request (trust.md §15.2).
-func (d *Disk) SignJoin(workspace, by, text string) (contract.Signed, error) {
-	k, err := LoadKeys(d.stateDir)
-	if err != nil {
-		return contract.Signed{}, err
-	}
+func (k *Keys) SignJoin(workspace, by, text string) (contract.Signed, error) {
 	return signText(k.day, contract.WithDay, contract.PurposeJoinReady, workspace, contract.SignedHead{Format: contract.SignedFormat, By: by}, text)
 }
 

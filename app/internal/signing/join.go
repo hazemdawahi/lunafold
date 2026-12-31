@@ -10,7 +10,6 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
-	"path/filepath"
 	"slices"
 
 	"github.com/hazemdawahi/lunafold/app/internal/contract"
@@ -71,30 +70,31 @@ func CheckReady(workspace, request, day string, s contract.Signed) error {
 	return verify(day, raw, s.Sig)
 }
 
-// joining marks keys that were made for a way in that is not over: a run that was cut goes on with them.
-const joining = "joining"
-
 // NewKeys are the keys of a machine that comes in: new ones, also where old ones lie, for a copied disk may have those
-// (trust.md §1). Only a way in that was cut has its own once more. JoinDone ends it.
+// (trust.md §1). They lie beside the old ones, which count until Begin has a list with the new ones: a no, a cut or a hub that
+// lies takes this machine nothing. A way in that was cut has its own once more.
 func NewKeys(stateDir string) (*Keys, error) {
-	mark := filepath.Join(Dir(stateDir), joining)
-	_, err := os.Lstat(mark)
-	if err == nil {
-		_, err = os.Lstat(dayPath(stateDir))
-	}
-	if errors.Is(err, fs.ErrNotExist) {
-		if err = DropKeys(stateDir); err == nil {
-			err = config.WriteFileAtomic(mark, nil, 0o600)
-		}
-	}
+	d := Open(stateDir)
+	unlock, err := d.lock()
 	if err != nil {
 		return nil, err
 	}
-	return LoadKeys(stateDir)
+	defer unlock()
+	return makeKeys(newOf(dayPath(stateDir)), newOf(sealPath(stateDir)))
 }
 
-// JoinDone says that this machine is on its list.
-func JoinDone(stateDir string) { _ = os.Remove(filepath.Join(Dir(stateDir), joining)) }
+// newOf is where the key of a way in that is not over lies.
+func newOf(path string) string { return path + ".new" }
+
+// takeNew puts the new keys in the place of the old ones, the day key last: while it is still there, read goes on with this.
+func takeNew(stateDir string) error {
+	for _, p := range []string{sealPath(stateDir), dayPath(stateDir)} {
+		if err := ownfile.Replace(newOf(p), p); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return unreadable(newOf(p))
+		}
+	}
+	return nil
+}
 
 // ServerKeys are those of a server: the ones of its list, or else new ones.
 func ServerKeys(stateDir string) (*Keys, error) {
@@ -104,21 +104,48 @@ func ServerKeys(stateDir string) (*Keys, error) {
 	return NewKeys(stateDir)
 }
 
+// RenewKeys makes a server forget both keys and make new ones: a computer that removed it says over the owner's SSH that it was
+// taken off, and it has not heard of it (trust.md §17). It counts itself as removed from then on, and waits for a list.
+func RenewKeys(stateDir string) (*Keys, error) {
+	d := Open(stateDir)
+	s, err := d.load()
+	if err != nil {
+		return nil, err
+	}
+	if m, on := find(s.here, s.me); on {
+		if err := d.change(func(k *kept) {
+			k.Dropped = append(slices.Clone(k.Dropped), dropped{ID: m.ID, Name: m.Name, Day: m.Day, Seal: m.Seal})
+		}); err != nil {
+			return nil, err
+		}
+	}
+	if err := DropKeys(stateDir); err != nil {
+		return nil, err
+	}
+	return ServerKeys(stateDir)
+}
+
 // Bound is what this computer bound itself to when it answered a computer that wants to join (trust.md §15.3).
 type Bound struct {
-	Request string          `json:"request"`
-	List    contract.Signed `json:"list"`
-	Nonce   string          `json:"nonce"`
-	At      int64           `json:"at"`
+	Request string `json:"request"`
+	// Commit is the one that Nonce answers. Whoever knows Nonce could make another one whose number is the same.
+	Commit string          `json:"commit"`
+	List   contract.Signed `json:"list"`
+	Nonce  string          `json:"nonce"`
+	At     int64           `json:"at"`
 	// Alone: no person had opened the question.
 	Alone bool `json:"alone,omitempty"`
 }
 
 const joinFile = "join.json"
 
-// BindJoin binds this computer to its newest list and a random number for one request, once: a second call has the same.
-// alone: nobody opened the question, and that is for one request in joinRequestTtlMs only; ok says whether.
-func (d *Disk) BindJoin(request string, alone bool, at int64) (b Bound, ok bool, err error) {
+// ErrOtherCommit: this computer answered this request already, and the request had another commit then.
+var ErrOtherCommit = errors.New("what the other computer sent changed after this one answered")
+
+// BindJoin binds this computer to its newest list and a random number for the commit of one request, once: a second call has the
+// same, and one with another commit gets none. alone: nobody opened the question, and that is for one request in
+// joinRequestTtlMs only; ok says whether.
+func (d *Disk) BindJoin(request, commit string, alone bool, at int64) (b Bound, ok bool, err error) {
 	list, err := d.Newest()
 	if err != nil {
 		return b, false, err
@@ -140,9 +167,13 @@ func (d *Disk) BindJoin(request string, alone bool, at int64) (b Bound, ok bool,
 		return b, false, unreadable(d.path(joinFile))
 	}
 	kept.V = 1
-	kept.Joins = slices.DeleteFunc(kept.Joins, func(o Bound) bool { return at-o.At >= contract.JoinRequestTtlMs || o.At > at })
+	// A clock that goes back a moment forgets nothing: else the same request would get a second number.
+	kept.Joins = slices.DeleteFunc(kept.Joins, func(o Bound) bool { return max(at-o.At, o.At-at) >= contract.JoinRequestTtlMs })
 	busy := false
 	for _, o := range kept.Joins {
+		if o.Request == request && o.Commit != commit {
+			return b, false, ErrOtherCommit
+		}
 		if o.Request == request {
 			return o, true, nil
 		}
@@ -151,7 +182,7 @@ func (d *Disk) BindJoin(request string, alone bool, at int64) (b Bound, ok bool,
 	if alone && busy {
 		return b, false, nil
 	}
-	b = Bound{Request: request, List: list, Nonce: JoinNonce(), At: at, Alone: alone}
+	b = Bound{Request: request, Commit: commit, List: list, Nonce: JoinNonce(), At: at, Alone: alone}
 	kept.Joins = append(kept.Joins, b)
 	text, err := json.Marshal(kept)
 	if err != nil {
@@ -172,15 +203,24 @@ func (d *Disk) Newest() (contract.Signed, error) {
 // Has says whether a list is one of those that this machine took.
 func (d *Disk) Has(l contract.Signed) bool { return d.holds(l) }
 
-// Was is the id of the machine that this one was: its list names it, and its keys are gone. "" for any other. The computer
-// that lets it in again takes that one off in the same list (trust.md §15.2).
-func (d *Disk) Was() string {
+// Was is the id that this computer has in l, the hub's list, from before it comes in anew; "": none. The computer that lets it
+// in takes that one off in the same list (trust.md §15.2). A copied disk names none: that machine goes on. Nor does one whose id
+// has another day key there: a recovery gave it to the computer that took this one's place.
+func (d *Disk) Was(l contract.MachineList) string {
 	s, err := d.load()
-	if err != nil || s.me != "" || s.kept.Me == "" {
+	if err != nil || s.kept.Me == "" || d.copied(s) {
 		return ""
 	}
-	if _, still := find(s.last().MachineList, s.kept.Me); !still {
-		return ""
+	day := "" // its own, of the first list that names it
+	for _, c := range slices.Backward(s.chain) {
+		if m, on := find(c.MachineList, s.kept.Me); on {
+			day = m.Day
+		}
+	}
+	for _, l := range []contract.MachineList{s.last().MachineList, l} {
+		if m, on := find(l, s.kept.Me); !on || m.Day != day {
+			return ""
+		}
 	}
 	return s.kept.Me
 }
@@ -225,6 +265,9 @@ func (d *Disk) unbegin() error {
 	}
 	if len(s.chain) != 1 || s.kept.Unsent != 1 {
 		return errors.New("the first list of machines is known already")
+	}
+	if len(s.kept.Dropped) > 0 { // nothing empties it
+		return d.save(kept{Dropped: s.kept.Dropped})
 	}
 	if err := os.Remove(d.path(listsFile)); !errors.Is(err, fs.ErrNotExist) {
 		return err

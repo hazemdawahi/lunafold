@@ -25,6 +25,8 @@ type known struct {
 	Stamp int64
 	By    string // who made the change
 	Gone  bool   // it was a delete
+	// Saw is the stamp of what its writer knew there: of a text above it the writer knew nothing. 0, of a delete: not known.
+	Saw int64
 	// Sum is a short hash of all that was signed (sumOf): a change with the same one is this very change.
 	Sum string
 }
@@ -39,7 +41,7 @@ const sumLen = 16
 func sumOf(ns string, e contract.Entry, s contract.ChangeSigned) string {
 	c := contract.SignedChange{Namespace: ns, Path: e.Path, Kind: contract.SignedChangeKind(e.Kind), Before: s.Before, Stamp: s.Stamp}
 	if c.Kind != contract.ChangeGone {
-		c.Content, c.Exec, c.MtimeMs, c.BytesFrom, c.Override = e.ContentID, e.Exec, e.MtimeMs, e.BytesFrom, e.NeverSyncOverride
+		c.Content, c.Exec, c.MtimeMs, c.BytesFrom, c.Override, c.Result, c.Cut, c.Wal = e.ContentID, e.Exec, e.MtimeMs, e.BytesFrom, e.NeverSyncOverride, e.Result, e.Cut, e.Wal
 	}
 	b, err := c.Bytes("", contract.SignedHead{Format: contract.SignedFormat, By: s.By})
 	if err != nil {
@@ -51,22 +53,30 @@ func sumOf(ns string, e contract.Entry, s contract.ChangeSigned) string {
 
 // knownOf is K after e with this signature was taken: one that checked out, or one of this device that the hub stored.
 func knownOf(ns string, e contract.Entry, s contract.ChangeSigned) known {
-	return known{Stamp: s.Stamp, By: s.By, Gone: contract.SignedChangeKind(e.Kind) == contract.ChangeGone, Sum: sumOf(ns, e, s)}
+	return known{Stamp: s.Stamp, By: s.By, Gone: contract.SignedChangeKind(e.Kind) == contract.ChangeGone, Saw: s.Before, Sum: sumOf(ns, e, s)}
 }
 
-// line is k as it is stored: "e1798600000000 dev_… <sum>", with g for a delete.
+// line is k as it is stored: "e1798600000000 dev_… <sum>", with g for a delete and Saw at its end.
 func (k known) line() []byte {
 	kind := "e"
 	if k.Gone {
 		kind = "g"
 	}
-	return []byte(kind + strconv.FormatInt(k.Stamp, 10) + " " + k.By + " " + k.Sum)
+	return []byte(kind + strconv.FormatInt(k.Stamp, 10) + " " + k.By + " " + k.Sum + " " + strconv.FormatInt(k.Saw, 10))
 }
 
 // parseKnown reads such a line. One that is not there or that nobody can read is nothing known: then no delete counts here and two
 // different texts both stay (state.md §18.5), so nothing is lost by it.
 func parseKnown(b []byte) known {
 	parts := strings.Split(string(b), " ")
+	saw := int64(0)
+	if len(parts) == 4 {
+		var err error
+		if saw, err = strconv.ParseInt(parts[3], 10, 64); err != nil {
+			return known{}
+		}
+		parts = parts[:3]
+	}
 	if len(parts) != 3 || len(parts[0]) < 2 || parts[0][0] != 'e' && parts[0][0] != 'g' {
 		return known{}
 	}
@@ -74,7 +84,7 @@ func parseKnown(b []byte) known {
 	if err != nil || stamp <= 0 {
 		return known{}
 	}
-	return known{Stamp: stamp, By: parts[1], Gone: parts[0][0] == 'g', Sum: parts[2]}
+	return known{Stamp: stamp, By: parts[1], Gone: parts[0][0] == 'g', Saw: max(saw, 0), Sum: parts[2]}
 }
 
 // notUsed is a change that was not used (state.md §18.4), noted beside K. It is looked at again when something changed.
@@ -83,6 +93,9 @@ type notUsed struct {
 	By     string `json:"b,omitempty"`
 	Reason reason `json:"r"`
 	Gone   bool   `json:"g,omitempty"` // the path was deleted here
+	// Delete: the change is one. Named: a machine that a list ever had signed it, so nobody made its path up (state.md §18.13).
+	Delete bool `json:"d,omitempty"`
+	Named  bool `json:"w,omitempty"`
 }
 
 var (
@@ -99,6 +112,8 @@ var (
 type stampBook struct {
 	db    *store
 	space string
+	// counts says whether a K counts, nil: each one does (newSignedIn).
+	counts func(k known) bool
 
 	mu    gosync.Mutex
 	fresh map[string]known
@@ -109,7 +124,9 @@ type stampBook struct {
 	dirty  map[string]bool // paths of held that changed
 	noted  map[string]bool // the paths that have a note; nil: not read yet
 	// work are the texts of bucketSigned that changed: what goes on after a restart (signed_again.go, signed_compare.go).
-	work   map[string]*json.RawMessage
+	work map[string]*json.RawMessage
+	// free are the paths that signAgain and takeOver have seen (setFree). Only the engine's goroutine has it.
+	free   map[string]bool
 	saving savedStamps
 }
 
@@ -146,20 +163,24 @@ func (s *stampBook) at(p string) (known, error) {
 	s.mu.Lock()
 	k, ok := s.fresh[p]
 	s.mu.Unlock()
-	if ok {
-		return k, nil
+	if !ok {
+		if err := s.view(bucketKnown, func(b *bolt.Bucket) error {
+			k = parseKnown(b.Get([]byte(p)))
+			return nil
+		}); err != nil {
+			return k, err
+		}
 	}
-	err := s.view(bucketKnown, func(b *bolt.Bucket) error {
-		k = parseKnown(b.Get([]byte(p)))
-		return nil
-	})
-	return k, err
+	if s.counts != nil && !s.counts(k) {
+		k = known{}
+	}
+	return k, nil
 }
 
 // take moves K of p up to k and reports whether it moved: K never goes down. Of two changes with one stamp it is the one that was
 // taken last: both texts stayed then, and this one is at the path (D-1441). Git's objects have none, their name says what is
-// in them. A delete that waits for p is over: something newer is known there. The next save writes it, with the record of the
-// file.
+// in them. A delete that waits for p is over with a delete there. With another version it waits on, for a yes to that one, until the
+// file is here again (deletedYet). The next save writes it, with the record of the file.
 func (s *stampBook) take(p string, k known) (bool, error) {
 	if k.Stamp <= 0 || !keyed(p) {
 		return false, nil
@@ -168,13 +189,27 @@ func (s *stampBook) take(p string, k known) (bool, error) {
 		return false, nil
 	}
 	was, err := s.at(p)
+	if was.Gone && k.Gone && k.Saw == was.Stamp { // the same delete, signed again: nobody saw more
+		k.Saw = was.Saw
+	}
 	if err != nil || k.Stamp < was.Stamp || k == was {
 		return false, err
 	}
 	s.mu.Lock()
 	s.fresh[p] = k
 	s.mu.Unlock()
+	if !k.Gone {
+		return true, s.waitsOn(p, k.Stamp)
+	}
 	return true, s.letGo(p)
+}
+
+// forget makes K of p 0, the one way down: for the delete of a server that left (state.md §18.8). The caller saves before anything
+// else is taken there.
+func (s *stampBook) forget(p string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.fresh[p] = known{}
 }
 
 // note writes down that a change of p was not used, unnote that nothing of the kind is left there. A hub can invent paths without
@@ -225,7 +260,7 @@ type notUsedMore struct {
 }
 
 func (s *stampBook) countMore(n notUsed) {
-	n.Stamp = 0
+	n.Stamp, n.Named = 0, false
 	if n.Reason != reasonNotAllowed { // the only line that names the machine; any other name can be invented
 		n.By = ""
 	}
@@ -290,9 +325,15 @@ func (s *stampBook) saveTo(sb *bolt.Bucket) error {
 	if err != nil {
 		return err
 	}
-	for _, p := range slices.Sorted(maps.Keys(s.fresh)) { // in their order: bbolt moves everything behind a key that comes between
+	for _, p := range slices.Sorted(maps.Keys(s.fresh)) { // in order: bolt takes a new space's 200,000 many times faster
 		k := s.fresh[p]
-		if parseKnown(kb.Get([]byte(p))).Stamp > k.Stamp {
+		if !k.is() {
+			if err := kb.Delete([]byte(p)); err != nil {
+				return fmt.Errorf("the stamp of %q: %w", p, err)
+			}
+			continue
+		}
+		if old := parseKnown(kb.Get([]byte(p))); old.Stamp > k.Stamp && (s.counts == nil || s.counts(old)) {
 			continue
 		}
 		if err := kb.Put([]byte(p), k.line()); err != nil {
@@ -345,7 +386,7 @@ func putTexts[T any](sb *bolt.Bucket, bucket []byte, texts map[string]*T) error 
 func (s *stampBook) saved() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	maps.DeleteFunc(s.fresh, func(p string, k known) bool { return s.saving.fresh[p] == k })
+	maps.DeleteFunc(s.fresh, func(p string, k known) bool { was, ok := s.saving.fresh[p]; return ok && was == k })
 	maps.DeleteFunc(s.notes, func(p string, n *notUsed) bool { was, ok := s.saving.notes[p]; return ok && was == n })
 	maps.DeleteFunc(s.dirty, func(p string, _ bool) bool { return s.saving.dirty[p] })
 	maps.DeleteFunc(s.work, func(k string, v *json.RawMessage) bool { was, ok := s.saving.work[k]; return ok && was == v })

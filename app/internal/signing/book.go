@@ -83,6 +83,10 @@ type kept struct {
 	Lists []contract.Signed `json:"lists"`
 	// Unsent is the number of the first one, made on this computer, that the hub has not taken yet; 0: it has them all.
 	Unsent int64 `json:"unsent,omitempty"`
+	// Dropped are the machines that were taken off here. It only grows, whatever becomes of Lists.
+	Dropped []dropped `json:"dropped,omitempty"`
+	// Undone are lists of this computer that went nowhere, until the person has heard of it.
+	Undone []Undone `json:"undone,omitempty"`
 }
 
 const keptVersion = 1
@@ -102,6 +106,8 @@ type state struct {
 	chain []chained
 	key   ed25519.PrivateKey
 	me    string
+	// here is the newest list without the machines that were taken off here: whoever may count.
+	here contract.MachineList
 }
 
 func (s *state) last() chained {
@@ -163,7 +169,7 @@ func sameFile(a, b os.FileInfo) bool {
 func (d *Disk) read() (*state, error) {
 	s := &state{}
 	var err error
-	if s.key, err = readDay(d.stateDir); err != nil {
+	if s.key, err = readDay(dayPath(d.stateDir)); err != nil {
 		return nil, err
 	}
 	b, err := ownfile.Read(d.path(listsFile))
@@ -176,7 +182,7 @@ func (d *Disk) read() (*state, error) {
 	if s.kept.V > keptVersion {
 		return nil, ErrUpdate
 	}
-	if s.kept.V != keptVersion || len(s.kept.Lists) == 0 {
+	if s.kept.V != keptVersion || len(s.kept.Lists) == 0 && len(s.kept.Dropped) == 0 {
 		return nil, unreadable(d.path(listsFile))
 	}
 	for _, l := range s.kept.Lists {
@@ -186,8 +192,21 @@ func (d *Disk) read() (*state, error) {
 		}
 		s.chain = append(s.chain, c)
 	}
+	s.here = s.last().MachineList
+	s.here.Machines = without(s.here.Machines, s.kept.Dropped)
+	// Begin was cut after its list was on the disk: the new keys count, and take the place of the old ones now.
+	if m, on := find(s.last().MachineList, s.kept.Me); on && (s.key == nil || m.Day != public(s.key)) {
+		if key, err := readDay(newOf(dayPath(d.stateDir))); err != nil {
+			return nil, err
+		} else if key != nil && m.Day == public(key) {
+			if err := takeNew(d.stateDir); err != nil {
+				return nil, err
+			}
+			s.key = key
+		}
+	}
 	if s.key != nil {
-		s.me = byDay(s.last().MachineList, public(s.key))
+		s.me = byDay(s.here, public(s.key))
 	}
 	return s, nil
 }
@@ -239,7 +258,7 @@ func (d *Disk) List() contract.MachineList {
 	if err != nil {
 		return contract.MachineList{}
 	}
-	return s.last().MachineList
+	return s.here
 }
 
 // Workspace is the id that every signature here is for; "" without a list.
@@ -258,10 +277,11 @@ func (d *Disk) Begun() bool {
 	return err != nil || len(s.chain) > 0
 }
 
-// Removed: this machine was on a list, and the newest one that it took does not name it. Only a signed list says so.
+// Removed: this machine was on a list, and the newest one that it took does not name it. Only a signed list says so, or the
+// owner's own computer over SSH (RenewKeys).
 func (d *Disk) Removed() bool {
 	s, err := d.load()
-	return err == nil && s.kept.Me != "" && len(s.chain) > 0 && !slices.ContainsFunc(s.last().Machines, func(m contract.Machine) bool { return m.ID == s.kept.Me })
+	return err == nil && s.kept.Me != "" && len(s.chain) > 0 && !slices.ContainsFunc(s.here.Machines, func(m contract.Machine) bool { return m.ID == s.kept.Me })
 }
 
 // Problem is the one thing about the keys and the lists that a person has to know, for `lunafold status`; nil: none.
@@ -366,7 +386,7 @@ func (s *state) signerOf(h contract.SignedHead) (contract.Machine, error) {
 	if h.List > s.last().N || slices.ContainsFunc(s.chain, other) {
 		return contract.Machine{}, ErrNewerList
 	}
-	m, ok := find(s.last().MachineList, h.By)
+	m, ok := find(s.here, h.By)
 	if !ok {
 		return m, ErrNotOnList
 	}
@@ -374,11 +394,23 @@ func (s *state) signerOf(h contract.SignedHead) (contract.Machine, error) {
 }
 
 func (d *Disk) Check(purpose contract.SignedPurpose, sg contract.Signed) (contract.Machine, error) {
+	return d.CheckLeft(purpose, sg, nil)
+}
+
+// CheckLeft is Check, also for a machine of ids that is on the newest list no more: it has the kind and the keys that the last list with it
+// says. It is for the values that a machine sealed before the person lost it (contract.LostSince), and never for a command.
+func (d *Disk) CheckLeft(purpose contract.SignedPurpose, sg contract.Signed, ids []string) (contract.Machine, error) {
 	s, err := d.mine()
 	if err != nil {
 		return contract.Machine{}, err
 	}
 	m, err := s.signerOf(sg.SignedHead)
+	if errors.Is(err, ErrNotOnList) && slices.Contains(ids, sg.By) {
+		if purpose != contract.PurposeValues {
+			return contract.Machine{}, ErrMayNot
+		}
+		m, err = s.ever(sg.By), nil
+	}
 	if err != nil {
 		return contract.Machine{}, err
 	}
@@ -388,7 +420,7 @@ func (d *Disk) Check(purpose contract.SignedPurpose, sg contract.Signed) (contra
 		if m.Kind != contract.KindComputer {
 			return contract.Machine{}, ErrMayNot
 		}
-	case contract.PurposeDeletes:
+	case contract.PurposeDeletes, contract.PurposeHere:
 		with = contract.WithYes
 	case contract.PurposeAnswer, contract.PurposeJobs, contract.PurposeJoinReady:
 	default: // a list is for Take, a change for CheckChange, and the others are no signature between machines
@@ -480,35 +512,58 @@ func (d *Disk) Begin(workspace string, lists ...contract.Signed) error {
 	if err != nil {
 		return err
 	}
-	if s.key == nil || len(lists) == 0 || !isID("dep_", workspace) {
+	key, seal := s.key, sealPath(d.stateDir)
+	fresh, err := readDay(newOf(dayPath(d.stateDir)))
+	if err != nil {
+		return err
+	}
+	if key == nil && fresh == nil || len(lists) == 0 || !isID("dep_", workspace) {
 		return ErrNoList
 	}
 	c, err := first(workspace, lists[0])
 	if err != nil {
 		return err
 	}
-	chain := []chained{c}
+	chain, off := []chained{c}, s.kept.Dropped
 	for _, l := range lists[1:] {
 		if c, err = follow(workspace, chain, l); err != nil {
 			return err
 		}
+		off = drop(off, chain[len(chain)-1], c)
 		chain = append(chain, c)
 	}
-	seal, err := readSeal(d.stateDir)
+	if fresh != nil && byDay(c.MachineList, public(fresh)) != "" {
+		key, seal = fresh, newOf(seal)
+	} else if key == nil {
+		return ErrNotOnList
+	}
+	sealed, err := readSeal(seal)
 	if err != nil {
 		return err
 	}
-	me := byDay(c.MachineList, public(s.key))
-	if m, _ := find(c.MachineList, me); me == "" || m.Seal != seal {
+	me := byDay(c.MachineList, public(key))
+	if m, _ := find(c.MachineList, me); me == "" || m.Seal != sealed {
 		return ErrNotOnList
 	}
-	if s.me != "" && s.kept.Workspace == workspace && slices.ContainsFunc(s.chain, func(o chained) bool { return o.hash == c.hash }) {
+	if me == s.me && s.kept.Workspace == workspace && slices.ContainsFunc(s.chain, func(o chained) bool { return o.hash == c.hash }) {
 		if m, _ := find(c.MachineList, me); m.Kind == contract.KindServer && c.hash != s.last().hash {
 			return ErrOlder
 		}
 		return nil // it is here already, and maybe a newer one
 	}
-	return d.save(kept{Workspace: workspace, Me: me, Lists: lists})
+	for _, o := range off {
+		if slices.ContainsFunc(c.Machines, o.is) {
+			return &DroppedError{o.Name}
+		}
+	}
+	if err := d.save(kept{Workspace: workspace, Me: me, Lists: lists, Dropped: off}); err != nil {
+		return err
+	}
+	d.mu.Lock()
+	d.two = false // that was about the lists of before
+	d.mu.Unlock()
+	_, err = d.load() // the new keys take the place of the old ones
+	return err
 }
 
 func (d *Disk) Take(lists []contract.Signed) error { return d.take(lists, false) }
@@ -540,6 +595,7 @@ func (d *Disk) undo(n int64) error {
 		}
 	}
 	k := s.kept
+	k.throw(s.chain, at)
 	k.Lists = k.Lists[:at:at]
 	if at == s.kept.unsent() {
 		k.Unsent = 0
@@ -604,11 +660,23 @@ func (d *Disk) take(lists []contract.Signed, own bool) error {
 		}
 		if cut := k.unsent(); err != nil && !own && cut < len(chain) {
 			// The hub took another computer's list in the place of the one made here, which nobody else has seen (trust.md §11.3).
-			if other, e := follow(k.Workspace, chain[:cut], l); e == nil {
+			other, e := follow(k.Workspace, chain[:cut], l)
+			if e == nil {
+				e = comesBack(k.Dropped, chain[cut-1], other)
+			}
+			if e == nil {
+				k.throw(chain, cut)
 				k.Lists, chain, c, err = k.Lists[:cut], chain[:cut], other, nil
 			}
 		}
 		if err == nil {
+			err = comesBack(k.Dropped, chain[len(chain)-1], c)
+		}
+		if err == nil {
+			k.Dropped = drop(k.Dropped, chain[len(chain)-1], c)
+			if own && c.Recovery != chain[len(chain)-1].Recovery {
+				k.madeCode()
+			}
 			k.Lists, chain, changed, bad = append(k.Lists, l), append(chain, c), true, nil
 			switch {
 			case !own:
@@ -618,8 +686,11 @@ func (d *Disk) take(lists []contract.Signed, own bool) error {
 			}
 			continue
 		}
-		bad = err
-		if !own && c.N > 0 && forks(k.Workspace, chain, c, l) {
+		if !errors.Is(bad, ErrTwoLists) { // what comes after another list does not follow the ones here either
+			bad = err
+		}
+		var back *DroppedError
+		if !own && c.N > 0 && (errors.As(err, &back) || forks(k.Workspace, chain, c, l)) {
 			bad = ErrTwoLists
 		}
 	}
@@ -663,5 +734,6 @@ func (d *Disk) Next(change func(*contract.MachineList)) (string, error) {
 			}
 		}
 		change(l)
+		l.Machines = without(l.Machines, s.kept.Dropped)
 	})
 }

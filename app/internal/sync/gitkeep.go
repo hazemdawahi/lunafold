@@ -94,14 +94,17 @@ func (e *engine) packedRefs(g string) (packedFile, error) {
 	return f, nil
 }
 
-// syncedRefs are the refs that the packed-refs at p names, for its new record with content cid; nil
-// when the disk has moved on.
+// syncedRefs are the refs that the packed-refs at p names, for its new record with content cid; those
+// of the record before when the disk has moved on: what git moved since goes up as a file.
 func (e *engine) syncedRefs(p, cid string) map[string]string {
+	refs := map[string]string{}
 	f, err := e.packedRefs(parentOf(p))
 	if err != nil || f.contentID != cid {
-		return nil
+		if r := e.recs[p]; r != nil && r.Refs != nil {
+			return r.Refs
+		}
+		return refs
 	}
-	refs := map[string]string{}
 	for ref, id := range f.refs {
 		if !remoteRef(ref) {
 			refs[ref] = id
@@ -205,7 +208,7 @@ func (e *engine) unpack(g string, stored map[string]string, out *scanOut) error 
 			// kept, unless a file of its own hides it here already.
 			st, err := e.lstatPath(p)
 			if err == nil && st.Kind == kindNone {
-				err = e.keepCommit(p, id, e.deviceName(), time.Unix(0, f.st.MtimeNs), 0)
+				err = e.keepCommit(p, id, e.deviceName(), time.Unix(0, f.st.MtimeNs))
 			}
 			if err != nil {
 				return err
@@ -241,25 +244,47 @@ func (e *engine) withItsRefs(batch []change) []change {
 		}
 		g := parentOf(c.path)
 		f, err := e.packedRefs(g)
-		alone := err != nil || f.contentID != c.contentID()
-		for ref, id := range f.refs {
-			if _, cid := refFile(id); alone || goes[joinPath(g, ref)] == cid || !e.goesAsFile(g, ref, id) {
-				continue
-			}
-			st, err := e.lstatPath(joinPath(g, ref))
-			alone = err != nil || st.Kind == kindNone // else git reads the file, and that goes up by itself
-		}
-		if alone {
+		alone, waits := e.packedAlone(g, f, goes)
+		if alone = alone || err != nil || f.contentID != c.contentID(); alone {
 			e.markDirty(c.path)
+		} else if waits {
+			e.retryLater(c.path)
 		}
-		return alone
+		return alone || waits
 	})
 }
 
-// afterItsCommit leaves out of batch the refs whose commit no look has seen yet: git made it after the scan had listed the objects, or a small
-// look read the ref alone. The router gets a branch after its commit (state.md §12.2): whoever has the branch before that waits for the commit,
-// and when the repository is deleted here first, for one that never comes.
+// packedAlone reports whether a ref that moved is in the packed-refs f of .git directory g alone: goes, path to content, has no file of it, and
+// neither has the disk. waits: the disk has that file, it says the same, and it did not go up yet. git can take it away at any moment, as it does
+// after it wrote packed-refs (beingPacked) and with its next pack. When the file names another commit, git reads that, and it goes up by itself. A
+// ref that does not go up (refusedAt) can go in packed-refs only.
+func (e *engine) packedAlone(g string, f packedFile, goes map[string]string) (alone, waits bool) {
+	for ref, id := range f.refs {
+		p := joinPath(g, ref)
+		if _, cid := refFile(id); goes[p] == cid || !e.goesAsFile(g, ref, id) {
+			continue
+		}
+		st, err := e.lstatPath(p)
+		if _, no := e.refusedAt(p, st); no {
+			continue
+		}
+		if err != nil || st.Kind == kindNone {
+			return true, false
+		}
+		if now, err := e.commitOf(g, ref); err != nil || now == id {
+			waits = true
+		}
+	}
+	return false, waits
+}
+
+// afterItsCommit leaves out of batch the refs whose commit no look has seen yet, or a pack, which can hold it or the ones before it: git made
+// them after the scan had listed the objects, or a small look read the ref alone. The router gets a branch after its commit (state.md §12.2):
+// whoever has the branch before that waits for the commit, and when the repository is deleted here first, for one that never comes. While a
+// ref waits, no object of the repository is deleted there (refsWait). A ref whose commit is nowhere at the second look, gitRetry later, stays
+// here, and its person hears of it. Each later look at it asks again.
 func (e *engine) afterItsCommit(batch []change) []change {
+	packs := map[string][][]byte{} // the lists of the packs by repository, read once
 	return slices.DeleteFunc(batch, func(c change) bool {
 		g, inner := e.repoPath(c.path)
 		if c.op != contract.OpPut || c.keeps != "" || !keepsCommit(inner) {
@@ -274,8 +299,21 @@ func (e *engine) afterItsCommit(batch []change) []change {
 		p, k, now := joinPath(objects, id[:2]+"/"+id[2:]), "commit\x00"+c.path, e.clock().Now()
 		st, err := e.lstatPath(p)
 		since, waits := e.gitWait[k]
-		if e.recs[p] != nil || err != nil || st.Kind != kindFile || e.upRules.decide(p, false).excluded ||
-			waits && now.Sub(since) >= contract.GitLockMaxWaitMs*time.Millisecond {
+		waits = waits && now.Sub(since) < 2*contract.GitLockMaxWaitMs*time.Millisecond // else it was for another commit, and the ref went back
+		unseen := err == nil && (st.Kind == kindFile && e.recs[p] == nil && !e.upRules.decide(p, false).excluded || e.newPack(objects))
+		nowhere := false
+		if !unseen && err == nil && st.Kind == kindNone && !e.hubHas(p) {
+			if packs[g] == nil {
+				packs[g] = e.packIndexes(g)
+			}
+			nowhere = !packsHave(packs[g], []string{id}) && e.nowhere(g, id)
+		}
+		if nowhere && waits && now.Sub(since) >= gitRetry {
+			e.refused[c.path] = refusal{st: c.st, rule: ruleNoCommit}
+			e.refuseIt(c, e.refused[c.path])
+			return true
+		}
+		if !unseen && !nowhere || waits && now.Sub(since) >= contract.GitLockMaxWaitMs*time.Millisecond {
 			delete(e.gitWait, k)
 			return false
 		}
@@ -288,6 +326,30 @@ func (e *engine) afterItsCommit(batch []change) []change {
 		}
 		again(c.path)
 		return true
+	})
+}
+
+// ruleNoCommit is the invalid_name rule of a ref whose commit is neither here nor at the router.
+const ruleNoCommit = "commit_missing"
+
+// nowhere reports whether commit id of the .git directory g, which the router does not have as a file, is not on this disk either, as far as
+// this device can tell: a pack that is still to come, or that nobody can read, may have it.
+func (e *engine) nowhere(g, id string) bool {
+	w, err := e.walkGit(g, nil)
+	defer w.close()
+	comes, unread := w.otherPack(nil)
+	return err == nil && comes == "" && !unread && !w.has(unhex(id))
+}
+
+// newPack reports a pack of git's in the folder objects that no look has seen.
+func (e *engine) newPack(objects string) bool {
+	return slices.ContainsFunc(e.dirNames(joinPath(objects, "pack")), func(n string) bool {
+		p := joinPath(objects, "pack/"+n)
+		if !strings.HasPrefix(n, "pack-") || !strings.HasSuffix(n, ".pack") || e.recs[p] != nil {
+			return false
+		}
+		st, err := e.lstatPath(p)
+		return err == nil && st.Kind == kindFile && st.Size <= contract.MaxFileBytes && !e.upRules.decide(p, false).excluded
 	})
 }
 
@@ -306,7 +368,7 @@ func (e *engine) giveFile(g, ref string, f packedFile, out *scanOut) error {
 		e.stand.door = e.localPath(p)
 		defer func() { e.stand.door = "" }()
 	}
-	st, err := e.newRef(p, content, f.st.MtimeNs/1e6)
+	st, err := e.newRef(p, content, f.st.MtimeNs/1e6, &f.st)
 	switch r := e.recs[p]; {
 	case errors.Is(err, errLocalChanged): // git wrote it meanwhile
 	case err != nil:
@@ -325,15 +387,27 @@ func (e *engine) giveFile(g, ref string, f packedFile, out *scanOut) error {
 	return nil
 }
 
-// newRef writes the file of the ref at space path p, which has none (else errLocalChanged).
-func (e *engine) newRef(p string, content []byte, mtimeMs int64) (localStat, error) {
+// newRef writes the file of the ref at space path p, which has none (else errLocalChanged). packed: as in packedStill.
+func (e *engine) newRef(p string, content []byte, mtimeMs int64, packed *localStat) (localStat, error) {
 	return e.fs.writeFile(e.localPath(p), false, mtimeMs, func(w ioWriter) error { _, err := w.Write(content); return err },
 		func(cur localStat) error {
-			if cur.Kind != kindNone {
+			if cur.Kind != kindNone || !e.packedStill(p, packed) {
 				return errLocalChanged
 			}
 			return nil
 		})
+}
+
+// packedStill reports whether the packed-refs of the ref at p is still the one of stat was, which said what the ref is (nil: it was not asked).
+// git takes the file of a ref away under the lock of that ref, after the new packed-refs is in place. So whoever has that lock and finds no file
+// sees the packed-refs that counts.
+func (e *engine) packedStill(p string, was *localStat) bool {
+	if was == nil {
+		return true
+	}
+	g, _ := e.repoPath(p)
+	st, err := e.lstatPath(joinPath(g, "packed-refs"))
+	return err == nil && (st.Kind == kindNone && was.Kind == kindNone || unchanged(st, *was))
 }
 
 // beingPacked is an error, as for a lock of git's, while git can be about to delete the file of a ref here that the packed-refs of
@@ -343,6 +417,9 @@ func (e *engine) beingPacked(g string, stored map[string]string) error {
 	f, err := e.packedRefs(g)
 	if err != nil || e.clock().Now().Sub(time.Unix(0, f.st.CtimeNs)).Abs() >= gitRetry {
 		return err
+	}
+	if r := e.recs[joinPath(g, "packed-refs")]; r.observed() && unchanged(f.st, r.Local) && r.Writer != e.deviceID() {
+		return nil // it came from another device: no git packs here
 	}
 	for ref, id := range f.refs {
 		if stored[ref] == id || remoteRef(ref) {
@@ -359,6 +436,18 @@ func (e *engine) beingPacked(g string, stored map[string]string) error {
 	return nil
 }
 
+// packedGoes runs right before the change it replaces or deletes the packed-refs of .git directory g: a ref that git here would no longer find
+// in stored, the refs of the one that comes, gets its file back. With an error the packed-refs here stays.
+func (e *engine) packedGoes(ctx context.Context, g string, stored map[string]string, it applyItem) error {
+	if err := e.beingPacked(g, stored); err != nil {
+		return err
+	}
+	if err := e.letPackedGo(ctx, g, stored, it); err != nil {
+		return err
+	}
+	return e.unpack(g, stored, nil)
+}
+
 // beforeGit runs right before j writes a path inside .git, and keeps what git here would no longer
 // show then. With an error the path is not written.
 func (e *engine) beforeGit(ctx context.Context, j *dlJob) error {
@@ -371,6 +460,11 @@ func (e *engine) beforeGit(ctx context.Context, j *dlJob) error {
 	if err := e.letBranchGo(ctx, branch, to, j.it.writer); err != nil {
 		return err
 	}
+	if e.mayHide(j) {
+		if err := e.keepShown(ctx, j.it, j.data); err != nil {
+			return err
+		}
+	}
 	switch {
 	case e.isShallow(j.it.path):
 		w := &gitWalk{e: e, git: parentOf(j.it.path)}
@@ -378,17 +472,11 @@ func (e *engine) beforeGit(ctx context.Context, j *dlJob) error {
 		e.gitEnds[w.git] = hexIDs(had)
 		return err
 	case inner == "packed-refs":
-		stored := parsePackedRefs(j.data)
-		if err := e.beingPacked(g, stored); err != nil {
-			return err
-		}
-		if err := e.letPackedGo(ctx, g, stored, j.it); err != nil {
-			return err
-		}
-		return e.unpack(g, stored, nil)
+		return e.packedGoes(ctx, g, parsePackedRefs(j.data), j.it)
 	case strings.HasPrefix(inner, "refs/") && j.expect.Kind == kindNone:
 		// The file would hide a commit of this device that stands in packed-refs.
 		f, err := e.packedRefs(g)
+		j.packed = &f.st
 		if id := f.refs[inner]; id != "" && !remoteRef(inner) && !e.synced(g, inner, id) && !e.asItCame(g, f, inner, id) &&
 			id != strings.TrimSpace(string(j.data)) {
 			return e.giveFile(g, inner, f, nil)
@@ -399,9 +487,9 @@ func (e *engine) beforeGit(ctx context.Context, j *dlJob) error {
 			return nil
 		}
 		return e.keepStashes(ctx, j.it.path, true)
-	case j.it.force && j.expect.Kind == kindFile && isIndex(inner): // after a yes, or when it lost: what is staged is in no commit
+	case j.expect.Kind == kindFile && isIndex(inner): // what is staged is in no commit, and perhaps in no file any more
 		data, err := e.fs.readFile(e.localPath(j.it.path), maxIndexBytes)
-		if err == nil && indexStaged(data) {
+		if err == nil && (j.it.force && indexStaged(data) || dropsStaged(data, j.data)) {
 			err = e.putGitAside(j.it.path, data)
 		}
 		return err
@@ -430,7 +518,7 @@ func (e *engine) behind(ctx context.Context, p string, cur localStat, en *contra
 	case !strings.Contains("/"+inner, "/logs/"):
 		return false, nil
 	}
-	stored, err := e.indexEntry(ctx, joinPath(g, log))
+	stored, _, err := e.hubNow(ctx, joinPath(g, log))
 	if err != nil || stored == nil || stored.Kind != contract.EntryFile {
 		return false, err
 	}
@@ -453,9 +541,7 @@ func (e *engine) behind(ctx context.Context, p string, cur localStat, en *contra
 // emptied takes back a change that leaves a HEAD, a ref, an index, packed-refs or config without text (state.md §12.3): git
 // never does that, a power cut can, and on every machine it goes to nobody could work in the repository.
 func (e *engine) emptied(c change) bool {
-	_, inner := e.repoPath(c.path)
-	if c.op != contract.OpPut || c.kind != contract.EntryFile || c.digest.Size > 0 ||
-		!isHead(inner) && !isIndex(inner) && !strings.HasPrefix(inner, "refs/") && inner != "packed-refs" && inner != "config" {
+	if c.op != contract.OpPut || c.kind != contract.EntryFile || c.digest.Size > 0 || !e.wantsText(c.path) {
 		return false
 	}
 	if e.recs[c.path].remote() {
@@ -465,13 +551,23 @@ func (e *engine) emptied(c change) bool {
 	return true
 }
 
+// wantsText reports a file of git that is never without text.
+func (e *engine) wantsText(p string) bool {
+	_, inner := e.repoPath(p)
+	return isHead(inner) || isIndex(inner) || strings.HasPrefix(inner, "refs/") || inner == "packed-refs" || inner == "config"
+}
+
+// keptRefs is where git finds what is kept of a tag, a stash or another ref that is no branch (keptRef).
+const keptRefs = "refs/lunafold/conflicts"
+
 // keptDigits is how much of the commit id stands in the name of a kept branch, or all of it when
 // that name holds another commit.
 const keptDigits = 8
 
 // keptRef names the ref that keeps commit id, which device had at the ref or HEAD inner since at: a
 // branch beside the first. Tags, the stash and other refs go to refs/lunafold/conflicts/, which `git
-// branch` does not list. A repeat, and both sides, get the same name.
+// branch` does not list. A repeat, and both sides, get the same name. The stash has a commit for each of
+// its entries, and several can lose in one second: each has its own in its name.
 func keptRef(inner, device, id string, digits int, at time.Time) string {
 	device = refComponent(device)
 	branch, ok := strings.CutPrefix(inner, "refs/heads/")
@@ -479,7 +575,14 @@ func keptRef(inner, device, id string, digits int, at time.Time) string {
 		branch, ok = "detached", true
 	}
 	if !ok {
-		return "refs/lunafold/conflicts/" + device + "/" + at.UTC().Format("20060102T150405Z") + "/" + inner
+		when := at.UTC().Format("20060102T150405Z")
+		if digits > keptDigits { // the same tag, twice in a second
+			when += "-" + id
+		}
+		if inner == stashRef {
+			inner += "-" + id[:keptDigits]
+		}
+		return keptRefs + "/" + device + "/" + when + "/" + inner
 	}
 	end := "-from-" + device + "-" + id[:digits]
 	return "refs/heads/" + joinPath(parentOf(branch), truncateUTF8(baseOf(branch), contract.SegmentMaxBytes-len(end))+end)
@@ -502,7 +605,7 @@ func (e *engine) keepOwn(p string) error {
 	if r := e.recs[p]; !isObjectID(id) || r.remote() && r.ContentID == cid || isHead(inner) && e.onRef(g, id) {
 		return nil
 	}
-	return e.keepCommit(p, id, e.deviceName(), time.Unix(0, st.MtimeNs), 0)
+	return e.keepCommit(p, id, e.deviceName(), time.Unix(0, st.MtimeNs))
 }
 
 // nameHeld keeps what this computer committed itself in a submodule while a server's change of the branch, or of the HEAD, at p waits for
@@ -518,32 +621,43 @@ func (e *engine) nameHeld(p string) {
 }
 
 // keepCommit gives commit id, which device had at the ref or HEAD p since at, a ref of its own here
-// (keptRef). n: it is the stash's entry stash@{n}, an older one.
-func (e *engine) keepCommit(p, id, device string, at time.Time, n int) error {
+// (keptRef).
+func (e *engine) keepCommit(p, id, device string, at time.Time) error {
 	g, inner := e.repoPath(p)
-	content, cid := refFile(id)
+	if inner == stashRef && e.stashKept(g, id) {
+		return nil
+	}
 	for _, digits := range []int{keptDigits, len(id)} {
 		kept := joinPath(g, keptRef(inner, device, id, digits, at))
-		if n > 0 {
-			kept += fmt.Sprintf("-%d", n)
-		}
-		_, err := e.newRef(kept, content, 0)
-		if err == nil {
+		made, had, err := e.giveKept(kept, id)
+		if made {
 			e.noteCopyFrom(kept, p, device)
 			e.warnBranch(kept, p, device)
 			if device == e.deviceName() && (strings.HasPrefix(inner, "refs/heads/") || isHead(inner)) {
 				e.noteAside(p, kept, false)
 			}
-			return nil
 		}
-		if !errors.Is(err, errLocalChanged) {
+		if made || had || err != nil {
 			return err
-		}
-		if d, _, err := e.hashFile(e.localPath(kept)); err == nil && d.ContentID == cid {
-			return nil
 		}
 	}
 	return nil // someone has gone on with the kept branch
+}
+
+// giveKept gives commit id the ref at p. had: it has that one already. Neither: another commit has it, or someone has gone on with the kept
+// branch, in packed-refs too, where git puts every ref now and then: a file at p would hide that.
+func (e *engine) giveKept(p, id string) (made, had bool, err error) {
+	g, ref := e.repoPath(p)
+	now, err := e.commitOf(g, ref)
+	if err != nil || now != "" {
+		return false, now == id, err
+	}
+	content, _ := refFile(id)
+	if _, err = e.newRef(p, content, 0, nil); errors.Is(err, errLocalChanged) {
+		now, err = e.commitOf(g, ref)
+		return false, now == id, err
+	}
+	return err == nil, false, err
 }
 
 // staysWhole reports whether the delete it of another device, of what r has inside a .git folder, does not count here, because
@@ -551,8 +665,20 @@ func (e *engine) keepCommit(p, id, device string, at time.Time, n int) error {
 // in it by then: a delete that comes in several commits, its objects last (state.md §12.2).
 func (e *engine) staysWhole(it applyItem, r *record) bool {
 	g, inner, _ := gitDirOf(it.path)
-	if inner == "" || it.writer == e.deviceID() {
+	if g == "" || it.writer == e.deviceID() {
 		return false
+	}
+	if inner == "" { // the file .git in a folder stays with the submodule or the worktree to which it leads (D-1208)
+		part := e.leadsIn(it.path)
+		if slices.ContainsFunc(e.gitParts(joinPath(part, "HEAD"))[1:], func(part string) bool {
+			return e.repoStays(part) || r.Version <= e.meta.Stays[part]
+		}) {
+			return true
+		}
+		if e.isPart(part) && e.refStays(part, it.seq) { // the folder goes alone, and somebody has committed in it since
+			e.linkless[part] = true
+		}
+		return e.linkless[part]
 	}
 	for _, part := range e.gitParts(it.path) {
 		stays := e.repoStays(part)
@@ -561,6 +687,12 @@ func (e *engine) staysWhole(it applyItem, r *record) bool {
 				e.meta.Stays = map[string]int64{}
 			}
 			e.meta.Stays[part], e.metaDirty = it.seq, true
+			e.noteLinks(part)
+			for p := range e.meta.Reviews {
+				if isUnder(p, part) && e.deleteHeld(p) {
+					e.refuseDeletes(p)
+				}
+			}
 		}
 		if at, marked := e.meta.Stays[part]; stays || marked && r.Version <= at {
 			return true
@@ -602,13 +734,112 @@ func (e *engine) repoStays(part string) bool {
 	tree := treeEntry(part) == part || baseOf(parentOf(part)) == "worktrees"
 	if !looked && (e.goes(joinPath(part, "HEAD")) || e.goes(joinPath(part, "config")) || tree && e.goes(joinPath(part, "gitdir"))) {
 		e.upRules.reset()
-		if stays = e.refStays(part) || tree && e.ofFormer(part) && e.treeIsHere(part); !stays {
+		if stays = e.refStays(part, 0) || tree && e.ofFormer(part) && e.treeIsHere(part); !stays {
 			delete(e.meta.Stays, part)
 			e.metaDirty = true
 		}
 	}
 	e.gitStays[part] = stays
 	return stays
+}
+
+// isPart reports whether dir, inside a .git, is a submodule or what git keeps about a linked worktree (gitParts).
+func (e *engine) isPart(dir string) bool {
+	if !inGit(dir) {
+		return false
+	}
+	parts := e.gitParts(joinPath(dir, "HEAD"))
+	return parts[len(parts)-1] == dir
+}
+
+// noteLinks notes the submodules and the linked worktrees at part and below it, which stay here or come back, and whether there is work
+// in them that the delete had not seen.
+func (e *engine) noteLinks(part string) {
+	for p := range e.recs { // a HEAD that somebody wrote here since has none with signatures (staysHere2), but the files beside it do
+		if dir, b := parentOf(p), baseOf(p); (b == "HEAD" || b == "config" || b == "gitdir") && isUnder(dir, part) && e.isPart(dir) {
+			e.linkless[dir] = e.linkless[dir] || e.refStays(dir, 0)
+		}
+	}
+}
+
+// linkWent reports whether part, a submodule or a linked worktree, comes back here (noteLinks), or its folder was deleted here, which the
+// router does not know yet.
+func (e *engine) linkWent(part string) bool {
+	_, noted := e.linkless[part]
+	link, here := e.linkOf(part)
+	if !here || link == "" {
+		return noted && !here
+	}
+	st, err := e.lstatPath(link)
+	return err == nil && st.Kind == kindNone && (noted || e.recs[link].observed())
+}
+
+// linkOf is the file .git by which git finds part from its folder. "": that is none that syncs here. here: part says where it is.
+func (e *engine) linkOf(part string) (link string, here bool) {
+	text := e.leadsTo(part)
+	if st, err := e.lstatPath(joinPath(part, "HEAD")); err != nil || st.Kind != kindFile || text == nil {
+		return "", false
+	}
+	_, at, inside := treeFolder(e.fs, e.localPath(part), text, e.diskFold() != contract.FoldNone, false)
+	if !inside || at == "" || !e.syncs(part, text, false, e.upRules) {
+		return "", true
+	}
+	return joinPath(at, ".git"), true
+}
+
+// giveLinks gives their folders the file .git back that leads to them (state.md §12.3, D-1208), and says so. It is an ordinary file, so it
+// went with the folder that another device deleted, renamed or took away. Without it nobody finds the work, and `git worktree prune` deletes
+// it.
+func (e *engine) giveLinks() {
+	for part, work := range e.linkless {
+		link, here := e.linkOf(part)
+		if !work || !here { // nobody worked in it, or it is on its way here
+			continue
+		}
+		delete(e.linkless, part)
+		if link == "" {
+			continue
+		}
+		at := parentOf(link)
+		if e.deleteHeld(link) {
+			e.refuseDeletes(link)
+		}
+		e.warn(contract.WarnDeleteKept, at, fmt.Sprintf("%s was deleted or moved on one device while another one committed in it. Those commits are still in this folder. "+
+			"`git status` there names the files that are gone, and `git restore .` brings them back. Delete the folder again when you do not need it.", at),
+			map[string]any{"path": at, "kept": []string{link}, "count": int64(1), "reason": keptNewer})
+		if st, err := e.lstatPath(link); err != nil || st.Kind != kindNone {
+			continue
+		}
+		to, err := filepath.Rel(filepath.FromSlash(e.localPath(at)), filepath.FromSlash(e.localPath(part)))
+		if err == nil {
+			_, err = e.fs.writeFile(e.localPath(link), false, 0, func(w ioWriter) error {
+				_, err := fmt.Fprintf(w, "gitdir: %s\n", filepath.ToSlash(to))
+				return err
+			}, nil)
+		}
+		if err != nil {
+			e.log.Warn("giving a folder its .git file back", "path", link, "err", err)
+			continue
+		}
+		e.markDirty(link)
+	}
+}
+
+// leadsTo is where git says that the file .git of part is, as the file gitdir of a worktree has it; for a submodule its config names the
+// folder. nil: neither is here.
+func (e *engine) leadsTo(part string) []byte {
+	if text, err := e.fs.readFile(e.localPath(joinPath(part, "gitdir")), maxRuleBytes); err == nil {
+		return text
+	}
+	data, err := e.fs.readFile(e.localPath(joinPath(part, "config")), maxGitConfigBytes)
+	if err != nil {
+		return nil
+	}
+	c, ok := readGitConfig(data)
+	if !ok || c.last("worktree") == "" {
+		return []byte{}
+	}
+	return []byte(strings.Trim(c.last("worktree"), `"`) + "/.git")
 }
 
 // ofFormer reports whether entry is from before another repository came to this place: with that one the router gives the folder around it
@@ -632,8 +863,8 @@ func (e *engine) treeIsHere(entry string) bool {
 
 // refStays reports whether a file that names commits, or an index with something staged, in dir of a .git folder on this disk
 // stays when the changes that are being applied have gone through: another one than this device synced last, or one that the
-// router still has.
-func (e *engine) refStays(dir string) bool {
+// router still has, in a version after seen.
+func (e *engine) refStays(dir string, seen int64) bool {
 	names := e.dirNames(dir)
 	for _, n := range names {
 		p := joinPath(dir, nfc(n))
@@ -642,10 +873,10 @@ func (e *engine) refStays(dir string) bool {
 		switch r := e.recs[p]; {
 		case err != nil || e.upRules.decide(p, st.Kind == kindDir).excluded: // a lock, or what lost to another device before
 		case st.Kind == kindDir:
-			if (n != "objects" || !slices.Contains(names, "HEAD")) && e.refStays(p) {
+			if (n != "objects" || !slices.Contains(names, "HEAD")) && e.refStays(p, seen) {
 				return true
 			}
-		case e.asSynced(p, st, r) && (!r.remote() || e.goes(p)): // the delete has seen it
+		case e.asSynced(p, st, r) && (!r.remote() || e.goes(p) || r.Version < seen) && !(namesCommit(inner) && e.unseen(p)): // the delete has seen it
 		case namesCommit(inner):
 			return true
 		case isIndex(inner):
@@ -670,6 +901,17 @@ func (e *engine) goes(p string) bool {
 	return e.gitGoes[p] || waits && it.op == contract.OpDelete
 }
 
+// wholeRepos are the repositories, those of submodules and the entries of worktrees that deletes take away as a whole: git deletes no
+// HEAD.
+func wholeRepos(deletes []change) (parts []string) {
+	for _, c := range deletes {
+		if _, inner, _ := gitDirOf(c.path); baseOf(inner) == "HEAD" && !strings.Contains("/"+inner, "/refs/") && !strings.Contains("/"+inner, "/logs/") {
+			parts = append(parts, parentOf(c.path))
+		}
+	}
+	return parts
+}
+
 // goWhole ends the delete of the repositories that do not stay (repoStays), and of those of submodules, so that no half of one is left in
 // the router.
 func (e *engine) goWhole() {
@@ -677,6 +919,12 @@ func (e *engine) goWhole() {
 		part := parentOf(p)
 		if b := baseOf(p); b != "HEAD" && b != "config" || !slices.Contains(e.gitParts(p), part) {
 			continue
+		}
+		if e.otherName(part) != "" {
+			continue // the repository that has this place now is not the one that was deleted (D-1565)
+		}
+		if e.deleteHeld(joinPath(part, "HEAD")) {
+			continue // the owner is asked first (state.md §10.4), and git works in it until then
 		}
 		if !e.indexLocked(part) && !e.repoStays(part) {
 			e.clearGit(part)
@@ -703,7 +951,9 @@ func (e *engine) clearGit(dir string) {
 			e.clearGit(p)
 			err = e.removeDir(name)
 		case isIndex(inner) || e.recs[p].remote() && e.asSynced(p, st, e.recs[p]):
-			err = e.fs.removeSame(name, st)
+			if err = e.keepUnsigned(p, name); err == nil {
+				err = e.fs.removeSame(name, st)
+			}
 		default:
 			continue
 		}
@@ -715,13 +965,14 @@ func (e *engine) clearGit(dir string) {
 
 // deletedHere takes the change it of another device in a repository that was deleted here, or got another place, before the
 // router knows of that (state.md §12.3, D-1133). A branch that moved, or something staged, brings all of the repository back. The same
-// holds for a submodule and a worktree inside a repository that is another one by now.
+// holds for a submodule and a worktree inside a repository that is another one by now. Where only the folder of one was deleted, its file
+// .git comes back (giveLinks).
 // Any other file of git, such as the index that a git status wrote anew, goes with the repository: then its version is noted,
 // and that is all.
 func (e *engine) deletedHere(ctx context.Context, it applyItem) (bool, error) {
 	_, inner, _ := gitDirOf(it.path)
 	r := e.recs[it.path]
-	if it.entry == nil || !gitMeta(it.path) || it.writer == e.deviceID() || r != nil && r.Version >= it.seq {
+	if it.entry == nil || it.know || !gitMeta(it.path) || it.writer == e.deviceID() || r != nil && r.Version >= it.seq && !e.signs() {
 		return false, nil
 	}
 	parts := e.gitParts(it.path)
@@ -733,7 +984,7 @@ func (e *engine) deletedHere(ctx context.Context, it applyItem) (bool, error) {
 		st, err := e.lstatPath(head)
 		return err == nil && st.Kind == kindNone
 	})
-	if gone < 0 {
+	if gone < 0 && !slices.ContainsFunc(parts[1:], e.linkWent) {
 		return false, nil
 	}
 	work := namesCommit(inner)
@@ -746,9 +997,17 @@ func (e *engine) deletedHere(ctx context.Context, it applyItem) (bool, error) {
 		work = err != nil || indexStaged(index.Bytes())
 	}
 	if work {
-		e.restoreTree(parts[gone], nil)
+		if gone >= 0 {
+			e.restoreTree(parts[gone], nil)
+			e.noteLinks(parts[gone])
+		}
+		for _, part := range parts[1:] {
+			if e.linkWent(part) {
+				e.linkless[part] = true
+			}
+		}
 	}
-	if work || !r.observed() {
+	if gone < 0 || work || !r.observed() {
 		return false, nil
 	}
 	goes := *r
@@ -788,7 +1047,7 @@ func (e *engine) standFast(j *dlJob) error {
 	p, en := j.it.path, j.it.entry
 	g, inner := e.repoPath(p)
 	if id := strings.TrimSpace(string(j.data)); isObjectID(id) {
-		if err := e.keepCommit(p, id, en.DeviceName, time.UnixMilli(en.MtimeMs), 0); err != nil {
+		if err := e.keepCommit(p, id, en.DeviceName, time.UnixMilli(en.MtimeMs)); err != nil {
 			return err
 		}
 	}
@@ -806,13 +1065,19 @@ func (e *engine) standFast(j *dlJob) error {
 	return nil
 }
 
-// stashLog is git's log of the stash: refs/stash names only the newest entry, the log all of them.
-const stashLog = "logs/refs/stash"
+// stashLog is git's log of the stash: stashRef names only the newest entry, the log all of them, and that is what git shows.
+const (
+	stashLog = "logs/refs/stash"
+	stashRef = "refs/stash"
+)
 
-// keepStashes keeps the older entries of the log of the stash at p that loses, this device's (mine) or
-// the stored one, unless the other log has them too. The newest one is refs/stash itself.
+// keepStashes keeps the entries of the log of the stash at p that loses, this device's (mine) or the stored one, unless the other log
+// has them too.
 func (e *engine) keepStashes(ctx context.Context, p string, mine bool) error {
-	en, err := e.indexEntry(ctx, p)
+	en, known, err := e.hubNow(ctx, p)
+	if mine && !known { // the hub shows nothing that counts: all of them are kept
+		en = &contract.Entry{Kind: contract.EntryFile}
+	}
 	if err != nil || en == nil || en.Kind != contract.EntryFile {
 		return err
 	}
@@ -833,26 +1098,148 @@ func (e *engine) keepStashes(ctx context.Context, p string, mine bool) error {
 		lost, won, device, at = here, stored.Bytes(), e.deviceName(), time.Unix(0, st.MtimeNs)
 	}
 	g, _ := e.repoPath(p)
-	entries := strings.Split(strings.TrimSpace(string(lost)), "\n")
-	for n := 1; n < len(entries); n++ { // as git counts them: stash@{n}
-		f := strings.Fields(entries[len(entries)-1-n])
-		if len(f) < 2 || !isObjectID(f[1]) || bytes.Contains(won, []byte(" "+f[1]+" ")) {
+	return e.keepStashed(g, lost, won, device, at)
+}
+
+// keepStashed keeps the entries of the log of a stash of repository g, lost, that the log won does not have. The newest one too: refs/stash,
+// which names it, has a winner of its own, and git shows what the log has. The next stash would take the place of one that the ref alone names.
+func (e *engine) keepStashed(g string, lost, won []byte, device string, at time.Time) error {
+	for _, id := range stashEntries(lost) {
+		if bytes.Contains(won, []byte(" "+id+" ")) {
 			continue
 		}
-		if err := e.keepCommit(joinPath(g, "refs/stash"), f[1], device, at, n); err != nil {
+		if err := e.keepCommit(joinPath(g, stashRef), id, device, at); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
+// stashEntries are the commits that the log of a stash names, the newest one last.
+func stashEntries(log []byte) (ids []string) {
+	for line := range bytes.Lines(log) {
+		if f := bytes.Fields(line); len(f) > 1 && isObjectID(string(f[1])) {
+			ids = append(ids, string(f[1]))
+		}
+	}
+	return ids
+}
+
+// stashKept reports whether commit id of .git directory g, an entry of a stash, has a ref in refs/lunafold/conflicts/ here: the log and the
+// ref of a stash both name the newest one, and each keeps what it loses.
+func (e *engine) stashKept(g, id string) bool {
+	if f, err := e.packedRefs(g); err == nil {
+		for ref, at := range f.refs {
+			if at == id && strings.HasPrefix(ref, keptRefs+"/") {
+				return true
+			}
+		}
+	}
+	top := joinPath(g, keptRefs)
+	for _, device := range e.dirNames(top) {
+		for _, at := range e.dirNames(joinPath(top, device)) {
+			dir := joinPath(top, device+"/"+at+"/refs")
+			for _, n := range e.dirNames(dir) {
+				if data, err := e.fs.readFile(e.localPath(joinPath(dir, n)), maxRefBytes); err == nil && strings.TrimSpace(string(data)) == id {
+					return true
+				}
+			}
+		}
+	}
+	return false
+}
+
+// lookAtStashes has the next looks see whether a stash that items changed has its ref (mendStash).
+func (e *engine) lookAtStashes(items []applyItem) {
+	for _, it := range items {
+		g, inner := e.repoPath(it.path)
+		if inner != stashLog && inner != stashRef {
+			continue
+		}
+		p := joinPath(g, stashLog)
+		if log, err := e.fs.readFile(e.localPath(p), maxRefBytes); err != nil || len(stashEntries(log)) == 0 {
+			continue
+		}
+		if now, err := e.commitOf(g, stashRef); err == nil && now == "" {
+			e.gitWait["stash\x00"+p] = e.clock().Now()
+			e.retryLater(p)
+		}
+	}
+}
+
+// mendStashes has each stash whose log the scan found look for its ref (mendStash).
+func (e *engine) mendStashes(out *scanOut) {
+	for p, it := range out.items {
+		if !strings.HasSuffix(p, "/"+stashLog) || it.unstable || it.st.Kind != kindFile || e.reviewHeld(p) {
+			continue
+		}
+		if err := e.mendStash(p, out); err != nil {
+			e.log.Warn("giving a stash its ref back", "path", p, "err", err)
+			e.retryLater(p)
+		}
+	}
+}
+
+// mendStash gives a stash of which only the log is there, at p, its ref: git shows nothing of such a log. It never leaves one itself, since
+// it takes away the log first (state.md §12.3). Where one device took out an entry while another one deleted the whole stash, the log of
+// the first one stays without the ref.
+func (e *engine) mendStash(p string, out *scanOut) error {
+	g, _ := e.repoPath(p)
+	ref, k := joinPath(g, stashRef), "stash\x00"+p
+	log, err := e.fs.readFile(e.localPath(p), maxRefBytes)
+	if err != nil {
+		return err
+	}
+	now, err := e.commitOf(g, stashRef)
+	if err != nil {
+		return err
+	}
+	entries := stashEntries(log)
+	if now != "" || len(entries) == 0 || !e.gitHasObjects(g, entries[len(entries)-1:]) {
+		delete(e.gitWait, k)
+		return nil
+	}
+	// git can be at work on the two, and what another device did can come in two steps.
+	since, waits := e.gitWait[k]
+	if passed := e.clock().Now().Sub(since); !waits || passed > 2*contract.GitLockMaxWaitMs*time.Millisecond { // else it was another time
+		since = e.clock().Now()
+		e.gitWait[k] = since
+	}
+	if _, comes := e.deferred[ref]; comes || e.clock().Now().Sub(since) < gitRetry {
+		e.retryLater(p)
+		return nil
+	}
+	delete(e.gitWait, k)
+	st, err := e.lstatPath(p)
+	if err != nil {
+		return err
+	}
+	content, _ := refFile(entries[len(entries)-1])
+	at, err := e.newRef(ref, content, st.MtimeNs/1e6, nil)
+	if errors.Is(err, errLocalChanged) {
+		return nil
+	} else if err != nil {
+		return err
+	}
+	d := digestBytes(content)
+	out.items[ref] = &localItem{path: ref, name: e.localPath(ref), st: at, digest: &d}
+	return nil
+}
+
 // current is the record of p as the router has it up to version seq: the one here when the pull has read
-// that far, else as its index says.
+// that far and nothing newer of p waits, else as its index says.
 func (e *engine) current(ctx context.Context, p string, seq int64) (*record, error) {
-	if e.feedPos >= seq {
+	_, fetched := e.refetch[p]
+	_, deferred := e.deferred[p]
+	_, still := e.stand.still[p]
+	_, passed := e.meta.Passed[p]
+	if e.feedPos >= seq && !fetched && !deferred && !still && !passed {
 		return e.recs[p], nil
 	}
-	en, err := e.indexEntry(ctx, p)
+	en, known, err := e.hubNow(ctx, p)
+	if err == nil && !known {
+		return e.recs[p], nil
+	}
 	if err != nil || en == nil {
 		return nil, err
 	}
@@ -861,49 +1248,102 @@ func (e *engine) current(ctx context.Context, p string, seq int64) (*record, err
 	return r, nil
 }
 
-// checkedOutBy names the device that moved HEAD, or the branch it names, since the index that both sides
-// of the conflict of c had ("": none did). Its index wins, whoever the git authority is: beside another
-// one the next commit would undo what it committed. stored is the index the router has. When both sides
-// had none, as after the same rename or clone on both, another device's HEAD or branch that made no
-// conflict is the one here, too: it says of nobody that he moved it.
-func (e *engine) checkedOutBy(ctx context.Context, c change, stored *contract.Entry) (string, error) {
-	g, dir := e.repoIn(c.path), parentOf(c.path)
-	read := func(p string) ([]byte, error) {
-		data, err := e.fs.readFile(e.localPath(p), maxRefBytes)
-		if e.fs.unread(err) {
-			// The round is tried again: a guess could put another device's index beside this one's branch.
-			return nil, contract.NewError(contract.CodeUnavailable, "sync: another program keeps "+p+" from being read")
-		}
-		return data, nil
+// gitText is what the file p of git's holds here, nothing without one. An error is one of another program: the round is tried again, since a
+// guess could put another device's index beside this one's branch.
+func (e *engine) gitText(p string) ([]byte, error) {
+	data, err := e.fs.readFile(e.localPath(p), maxRefBytes)
+	if e.fs.unread(err) {
+		return nil, contract.NewError(contract.CodeUnavailable, "sync: another program keeps "+p+" from being read")
 	}
-	moved := []string{joinPath(dir, "HEAD")}
-	head, err := read(moved[0])
-	if err != nil {
-		return "", err
-	}
+	return data, nil
+}
+
+// indexGoesWith are the HEAD beside the index at p and the branch that it names: the index goes with them. lost: one of them has just lost to
+// another device's (gitLoser), so the index that is here goes with none.
+func (e *engine) indexGoesWith(p string) (files []string, lost bool, err error) {
+	files = []string{joinPath(parentOf(p), "HEAD")}
+	head, err := e.gitText(files[0])
 	if ref, ok := strings.CutPrefix(strings.TrimSpace(string(head)), "ref: "); ok {
-		moved = append(moved, joinPath(g, ref))
+		files = append(files, joinPath(e.repoIn(p), ref))
 	}
-	for _, p := range moved {
-		if _, lost := e.refetch[p]; lost {
-			return stored.DeviceID, nil // this device's lost to it just now
+	return files, slices.ContainsFunc(files, func(p string) bool { return e.refetch[p] || e.deferred[p].force }), err
+}
+
+// withItsBranch has each index of batch lose whose HEAD or branch has just lost: beside another device's branch the next commit would undo what
+// it committed, and no conflict of the index says so when that device's index was here before its branch.
+func (e *engine) withItsBranch(ctx context.Context, batch []change) []change {
+	return slices.DeleteFunc(batch, func(c change) bool {
+		if _, inner := e.repoPath(c.path); c.op != contract.OpPut || !isIndex(inner) || !e.recs[c.path].remote() {
+			return false
 		}
-		here, err := read(p)
+		_, lost, err := e.indexGoesWith(c.path)
+		if err == nil && lost && e.gitLoser(ctx, c) {
+			e.paid(c.path)
+		}
+		return err == nil && lost
+	})
+}
+
+// movedHere reports whether git here moved the HEAD or the branch at p, and the router does not have that yet. A branch without a file can
+// have moved too: git has just packed it.
+func (e *engine) movedHere(p string) (bool, error) {
+	here, err := e.gitText(p)
+	if err != nil {
+		return false, err
+	}
+	if r := e.recs[p]; len(here) > 0 {
+		return !(r.remote() && r.ContentID == digestBytes(here).ContentID), nil
+	}
+	g, ref := e.repoPath(p)
+	f, err := e.packedRefs(g)
+	if e.fs.unread(err) {
+		_, err = e.gitText(joinPath(g, "packed-refs"))
+		return false, err
+	}
+	id := f.refs[ref]
+	return id != "" && !e.synced(g, ref, id) && !e.asItCame(g, f, ref, id), nil
+}
+
+// movedSince reports whether somebody committed here after the index here had lost to the one that it brings (gitLoser). The one that is here
+// goes up then, and it is asked again whose stays.
+func (e *engine) movedSince(ctx context.Context, it applyItem) (bool, error) {
+	if _, inner, _ := gitDirOf(it.path); !it.force || !isIndex(inner) {
+		return false, nil
+	}
+	by, lost, err := e.checkedOutBy(ctx, it.path, it.seq, it.seq)
+	return !lost && by == e.deviceID(), err
+}
+
+// checkedOutBy names the device that moved HEAD, or the branch it names, last since version since of the index at p ("": none did, or both
+// sides did, and the git authority decides about the index as it does about the branch). Its index wins, whoever that authority is: beside
+// another one the next commit would undo what it committed. seq is the version of the index that the router has. When both sides had none,
+// as after the same rename or clone on both, another device's HEAD or branch that made no conflict is the one here, too: it says of nobody
+// that he moved it. lost: this device's lost just now.
+func (e *engine) checkedOutBy(ctx context.Context, p string, since, seq int64) (by string, lost bool, err error) {
+	files, lost, err := e.indexGoesWith(p)
+	if lost || err != nil {
+		return "", lost, err
+	}
+	last := since
+	for _, p := range files {
+		mine, err := e.movedHere(p)
 		if err != nil {
-			return "", err
+			return "", false, err
 		}
-		if r := e.recs[p]; len(here) > 0 && !(r.remote() && r.ContentID == digestBytes(here).ContentID) {
-			return e.deviceID(), nil // moved here, and it goes up with this index: a linked worktree has both in one commit
-		}
-		r, err := e.current(ctx, p, stored.Version)
+		r, err := e.current(ctx, p, seq)
 		if err != nil {
-			return "", err
+			return "", false, err
 		}
-		if r.remote() && r.Version > c.since() && (c.since() > 0 || r.Writer == e.deviceID()) {
-			return r.Writer, nil
+		switch old := e.recs[p]; {
+		case mine && r.remote() && r.Writer != e.deviceID() && (!old.remote() || r.Version > old.Version):
+			return "", false, nil
+		case mine:
+			return e.deviceID(), false, nil // it goes up with this index: a linked worktree has both in one commit
+		case r.remote() && r.Version > last && (since > 0 || r.Writer == e.deviceID()):
+			by, last = r.Writer, r.Version
 		}
 	}
-	return "", nil
+	return by, false, nil
 }
 
 // operation are the files in which git notes a merge, a cherry-pick or a revert that waits for its
@@ -914,6 +1354,12 @@ var operation = []string{"MERGE_HEAD", "MERGE_MSG", "MERGE_MODE", "MERGE_RR", "A
 // isIndex reports the index of a repository, a linked worktree or a submodule.
 func isIndex(inner string) bool {
 	return inner == "index" || baseOf(inner) == "index" && (strings.HasPrefix(inner, "worktrees/") || strings.HasPrefix(inner, "modules/"))
+}
+
+// isHeadNote reports where git notes the commits of its last fetch and the one before its last reset, of a worktree or a submodule too.
+func isHeadNote(inner string) bool {
+	name := baseOf(inner)
+	return (name == "FETCH_HEAD" || name == "ORIG_HEAD") && (inner == name || strings.HasPrefix(inner, "worktrees/") || strings.HasPrefix(inner, "modules/"))
 }
 
 // endOperation takes away what git was in the middle of (operation) with the index that loses in the
@@ -935,7 +1381,11 @@ func (e *engine) endOperation(ctx context.Context, c change, stored *contract.En
 			continue
 		}
 		if stored != nil {
-			out = append(out, change{path: p, name: p, op: contract.OpDelete, kind: r.Kind, base: contract.BaseVersion(r.Version), recursive: r.Kind == contract.EntryDir, phase: c.phase})
+			gone := change{path: p, name: p, op: contract.OpDelete, kind: r.Kind, base: contract.BaseVersion(r.Version), recursive: r.Kind == contract.EntryDir, phase: c.phase}
+			if r.signed != nil {
+				gone.over = r.signed.Stamp // it goes with that index, seen or not
+			}
+			out = append(out, gone)
 		}
 		if st, err := e.lstatPath(p); err == nil && st.Kind != kindNone {
 			if err := e.fs.rename(e.localPath(p), e.localPath(e.aside(p))); err != nil {
@@ -997,10 +1447,16 @@ func (e *engine) keepStored(ctx context.Context, en *contract.Entry) (*change, e
 		return nil, err
 	}
 	id := strings.TrimSpace(buf.String())
-	if !isObjectID(id) || isHead(inner) && e.onRef(g, id) {
+	if !isObjectID(id) || isHead(inner) && e.onRef(g, id) || inner == stashRef && e.stashKept(g, id) {
 		return nil, nil
 	}
-	p := joinPath(g, keptRef(inner, en.DeviceName, id, keptDigits, time.UnixMilli(en.MtimeMs)))
+	ref := keptRef(inner, en.DeviceName, id, keptDigits, time.UnixMilli(en.MtimeMs))
+	if now, err := e.commitOf(g, ref); err != nil {
+		return nil, err
+	} else if now != "" && now != id {
+		ref = keptRef(inner, en.DeviceName, id, len(id), time.UnixMilli(en.MtimeMs)) // as in giveKept
+	}
+	p := joinPath(g, ref)
 	return &change{path: p, name: p, op: contract.OpPut, kind: contract.EntryFile, st: localStat{MtimeNs: en.MtimeMs * 1e6},
 		digest: Digest{Size: en.Size, Chunks: en.Chunks, CRC32: en.CRC32, ContentID: en.ContentID}, base: contract.BaseAbsent(),
 		conflictOf: &contract.ConflictOf{Path: en.Path, DeviceName: en.DeviceName, At: e.s.id.now().UnixMilli()}, phase: phaseRefs, keeps: id}, nil
@@ -1014,9 +1470,12 @@ func (e *engine) gitConflict(ctx context.Context, c change, ci conflictItem) ([]
 	isRef := strings.HasPrefix(strings.TrimPrefix(inner, "logs/"), "refs/") // and a branch's log goes with it
 	own := stored != nil && stored.DeviceID == self && stored.Kind == contract.EntryFile && c.op != contract.OpMkdir
 	if isIndex(inner) && !own {
-		by, err := e.checkedOutBy(ctx, c, stored)
+		by, lost, err := e.checkedOutBy(ctx, c.path, c.since(), stored.Version)
 		if err != nil {
 			return nil, err
+		}
+		if lost {
+			by = stored.DeviceID
 		}
 		if by != "" {
 			ci.Authority = by
@@ -1031,6 +1490,14 @@ func (e *engine) gitConflict(ctx context.Context, c change, ci conflictItem) ([]
 		}
 	}
 	switch {
+	case c.keeps != "" && c.op == contract.OpMkdir: // the folder of a kept commit (onePathEach) is there already
+		if stored != nil {
+			r := &record{}
+			r.setRemote(stored)
+			e.setRec(c.path, r)
+			e.refetch[c.path] = false
+		}
+		return nil, nil
 	case c.keeps != "":
 		_, orig := e.repoPath(c.conflictOf.Path)
 		full := joinPath(g, keptRef(orig, c.conflictOf.DeviceName, c.keeps, len(c.keeps), time.Unix(0, c.st.MtimeNs)))
@@ -1050,7 +1517,7 @@ func (e *engine) gitConflict(ctx context.Context, c change, ci conflictItem) ([]
 		// No new commit stands in packed-refs alone (unpack), and a ref that moved is not deleted.
 		e.gitLoser(ctx, c)
 		return nil, nil
-	case ci.Authority == "": // a router from before D-400
+	case ci.Authority == "" && !e.signs(): // a router from before D-400
 		c.base = contract.BaseAny()
 		return []change{c}, nil
 	}
@@ -1069,8 +1536,8 @@ func (e *engine) gitConflict(ctx context.Context, c change, ci conflictItem) ([]
 	if !keepsCommit(inner) || e.wentOn(g, inner, stored.ContentID, c.contentID(), own) {
 		return []change{c}, nil
 	}
-	en, err := e.indexEntry(ctx, c.path)
-	if err != nil || en == nil || en.Kind != stored.Kind {
+	en, _, err := e.hubNow(ctx, c.path)
+	if err != nil || en == nil || en.Kind != stored.Kind || e.signs() && en.Version != stored.Version {
 		return []change{c}, err // another one again: the next try meets it
 	}
 	c.base = contract.BaseVersion(en.Version)

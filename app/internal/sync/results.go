@@ -6,10 +6,14 @@ import (
 	"errors"
 	"io/fs"
 	"maps"
+	"os"
 	"path"
+	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 	"time"
+	"unicode/utf8"
 
 	"github.com/hazemdawahi/lunafold/app/internal/contract"
 )
@@ -25,10 +29,20 @@ type results struct {
 	resultRules *ruleView
 	// toLand are the results that came and are not on this disk, with why not. recMu guards it.
 	toLand map[string]string
+	// sideCopies are the conflict copies on this disk (copies.go); false: one that a result made, which has no record. recMu guards it.
+	sideCopies map[string]bool
+	// seenNews are the news of this run that the person has seen, with their words (unseen.go).
+	seenNews map[string]string
 	// landAt is when they are tried next, after landTries tries since the last one came.
 	landAt    time.Time
 	landTries int
+	// unsentResults has the contents of those that were read and did not go, for want of room or of a line, so that none is read at each try.
+	unsentResults map[string]localItem
 }
+
+// resultSettle is how long a file stands still before it goes while something can still write there, and how long before a bad end a file was
+// written that can be half of one (a variable so tests need not wait).
+var resultSettle = contract.DataSettleMs * time.Millisecond
 
 // gotResult is what this device last had of a result: the version that landed here or went from here, and the file as it was then. A
 // zero St is a version that this device made, of which nobody knows how the file was.
@@ -42,9 +56,12 @@ func (g *gotResult) is(cur localStat) bool {
 	return g != nil && cur.Kind != kindNone && unchanged(cur, g.St) && (cur.CtimeNs == 0 || g.St.CtimeNs == cur.CtimeNs)
 }
 
+// had reports whether this device had the version of the router: only that one it may replace.
+func (r *record) had() bool { return r.Got != nil && r.Got.V == r.Version }
+
 // comes reports whether r is a result that this disk has yet to get.
 func (r *record) comes() bool {
-	return r != nil && r.Result && r.remote() && !r.observed() && r.Kind != contract.EntryDir && (r.Got == nil || r.Got.V != r.Version)
+	return r != nil && (r.Result || r.Named) && r.remote() && !r.observed() && r.Kind != contract.EntryDir && !r.had()
 }
 
 // noteResultAt keeps toLand after a change of the record at p. The caller holds recMu.
@@ -129,8 +146,38 @@ func (e *engine) checkResult(project, p string, dir bool) contract.ResultRefusal
 		return contract.ResultLink
 	case err == nil && collision: // such as a short name of Windows, which can open a file that has another name
 		return contract.ResultOutside
+	case err == nil && kind == kindDir:
+		if names, err := e.allNames(e.localPath(p)); err == nil && isRepository(names) {
+			return contract.ResultRepo
+		}
 	}
 	return ""
+}
+
+// allNames lists a folder. A look can miss a file that a program renames in that moment, so a folder that changed meanwhile is looked at
+// again, and each name that one of the looks saw counts.
+func (e *engine) allNames(dir string) (names []string, err error) {
+	for range contract.BlobSendTries {
+		was, err := e.fs.lstat(dir)
+		if err != nil {
+			return nil, err
+		}
+		fd, err := e.fs.openDir(dir, false)
+		if err != nil {
+			return nil, err
+		}
+		more, _, err := e.fs.list(fd)
+		closeDir(fd)
+		if err != nil {
+			return nil, err
+		}
+		names = append(names, more...)
+		if now, err := e.fs.lstat(dir); err == nil && now.MtimeNs == was.MtimeNs {
+			break
+		}
+	}
+	slices.Sort(names)
+	return slices.Compact(names), nil
 }
 
 // resultFile is one file or link to send.
@@ -142,20 +189,35 @@ type resultFile struct {
 // resultLook is a look at the named paths, and what is still to send.
 type resultLook struct {
 	contract.SentResults
-	ended int64
+	end   contract.ResultsEnd
 	names []string
 	todo  []resultFile
-	seen  map[string]bool
+	seen  map[string]string // the name on this disk of each path that was looked at
 }
 
 func (l *resultLook) stays(p string, st localStat, why contract.JobResultWhy) {
-	f := contract.JobResultFile{Path: p, Why: why}
+	f := contract.JobResultFile{Path: shownPath(p), Why: why}
 	if st.Kind == kindDir {
 		f.Path += "/"
 	} else if st.Kind == kindFile {
 		f.Size = &st.Size
 	}
 	l.Stays = append(l.Stays, f)
+}
+
+// shownPath is p for a list that the router keeps, which takes no path that it could not store: a letter that no path can have becomes a
+// "?", and of one that is too long the folder is named.
+func shownPath(p string) string {
+	p = nfc(strings.Map(func(r rune) rune {
+		if r < 0x20 || r == 0x7f || r == '\\' || r == utf8.RuneError {
+			return '?'
+		}
+		return r
+	}, p))
+	for p != "" && pathRule(p) != "" {
+		p = parentOf(p)
+	}
+	return p
 }
 
 // has counts a file that the router has as the version v.
@@ -165,23 +227,26 @@ func (l *resultLook) has(st localStat, v int64) {
 
 // moves takes a file that did not stand still: one that something went on writing after the end is not waited for.
 func (l *resultLook) moves(f resultFile) {
-	if min(f.st.MtimeNs, cmp.Or(f.st.CtimeNs, f.st.MtimeNs))/1e6 <= l.ended {
+	if min(f.st.MtimeNs, cmp.Or(f.st.CtimeNs, f.st.MtimeNs))/1e6 <= l.end.At {
 		l.Waits = true
 	} else {
 		l.stays(f.path, f.st, contract.JobResultUnreadable)
 	}
 }
 
+// wroteAt is when something was changed in the file.
+func wroteAt(st localStat) time.Time { return time.Unix(0, cmp.Or(st.CtimeNs, st.MtimeNs)) }
+
 // resultWarn is the beginning of the key of a warning about a result: no valid path, so a look at the file does not end it.
 const resultWarn = "\x00result\x00"
 
 // SendResults is contract.SyncerResults. What goes up in the meantime goes between two parts of it.
-func (s *Syncer) SendResults(ctx context.Context, ns string, paths []string, ended int64) (contract.SentResults, error) {
+func (s *Syncer) SendResults(ctx context.Context, ns string, paths []string, end contract.ResultsEnd) (contract.SentResults, error) {
 	e := s.engine(ns)
 	if e == nil {
 		return contract.SentResults{}, unknownNamespace(ns)
 	}
-	l := &resultLook{ended: ended, names: paths, seen: map[string]bool{}}
+	l := &resultLook{end: end, names: paths, seen: map[string]string{}}
 	step := func(fn func(ctx context.Context) error) error {
 		return e.call(ctx, func(ctx context.Context) error {
 			if err := e.checkActive(); err != nil {
@@ -220,7 +285,7 @@ func (s *Syncer) SendResults(ctx context.Context, ns string, paths []string, end
 }
 
 var resultWhyOrder = []contract.JobResultWhy{contract.JobResultNoRoom, contract.JobResultTooLarge, contract.JobResultPrivate, contract.JobResultLink,
-	contract.JobResultRepository, contract.JobResultUnreadable, contract.JobResultRule}
+	contract.JobResultRepository, contract.JobResultDatabase, contract.JobResultTaken, contract.JobResultUnreadable, contract.JobResultMissing, contract.JobResultRule}
 
 // next is how many files of todo go together: a large one alone, else as many as one commit and one part of a first copy have.
 func (l *resultLook) next() int {
@@ -255,7 +320,7 @@ func (e *engine) lookAtResults(l *resultLook) error {
 	}
 	for _, p := range l.names {
 		name := e.localPath(p)
-		st, err := e.fs.lstat(name)
+		st, err := e.lstatPath(p)
 		if err == nil && st.Kind == kindDir {
 			l.Named = append(l.Named, p+"/")
 		} else {
@@ -270,6 +335,9 @@ func (e *engine) lookAtResults(l *resultLook) error {
 		case errors.As(err, &up), st.Kind == kindSymlink, st.Kind == kindReparse:
 			l.stays(p, localStat{}, contract.JobResultLink)
 			continue
+		case st.Kind == kindNone && (err == nil || isNotExist(err)):
+			l.stays(p, st, contract.JobResultMissing)
+			continue
 		case err != nil:
 			if err = l.unread(p, st, err, e); err != nil {
 				return err
@@ -283,18 +351,14 @@ func (e *engine) lookAtResults(l *resultLook) error {
 			continue
 		}
 		// What lay at the name when the result of another device came is a copy now, and is meant as well.
-		fd, err := e.fs.openDir(parentOf(name), false)
+		names, err := e.allNames(parentOf(name))
 		if err != nil {
+			l.Waits = true
 			continue
-		}
-		names, _, err := e.fs.list(fd)
-		closeDir(fd)
-		if err != nil {
-			return err
 		}
 		for _, n := range names {
 			cp := joinPath(parentOf(p), nfc(n))
-			if !IsConflictPath(cp, p) || contract.WithoutCopyEnding(cp) != p {
+			if !copyOfAny(cp, []string{p}) {
 				continue
 			}
 			at := joinPath(parentOf(name), n)
@@ -324,30 +388,35 @@ func (l *resultLook) unread(p string, st localStat, err error, e *engine) error 
 
 // lookAtResult takes what is at p, and all below it. No link is followed.
 func (e *engine) lookAtResult(l *resultLook, p, name string, st localStat) error {
-	if st.Kind == kindNone || l.seen[p] || strings.HasPrefix(baseOf(p), tmpPrefix) {
+	if st.Kind == kindNone || strings.HasPrefix(baseOf(p), tmpPrefix) {
 		return nil
 	}
-	l.seen[p] = true
+	if at, seen := l.seen[p]; seen {
+		if at != name { // two names on this disk are one in the space
+			l.stays(p, st, contract.JobResultUnreadable)
+		}
+		return nil
+	}
+	l.seen[p] = name
+	r := e.recs[p]
 	switch why := e.resultRule(p, st.Kind == kindDir); {
 	case why == contract.ResultPrivate:
 		l.stays(p, st, contract.JobResultPrivate)
 		return nil
-	case why == contract.ResultGit:
-		return nil // its folder is a repository, or it is the project's
+	case why == contract.ResultGit, why == contract.ResultBuiltin && st.Kind != kindDir:
+		return nil // its folder is a repository, or it is the project's; or no result, such as .DS_Store
 	case why != "":
 		l.stays(p, st, contract.JobResultRule)
 		return nil
 	case pathRule(p) != "" || !st.Kind.syncs():
 		l.stays(p, st, contract.JobResultUnreadable)
 		return nil
+	case r.remote() && (r.Kind == contract.EntryDir) != (st.Kind == kindDir) && !r.observed():
+		l.stays(p, st, contract.JobResultTaken)
+		return nil
 	}
 	if st.Kind == kindDir {
-		fd, err := e.fs.openDir(name, false)
-		if err != nil {
-			return l.unread(p, st, err, e)
-		}
-		names, _, err := e.fs.list(fd)
-		closeDir(fd)
+		names, err := e.allNames(name)
 		if err != nil {
 			return l.unread(p, st, err, e)
 		}
@@ -355,7 +424,6 @@ func (e *engine) lookAtResult(l *resultLook, p, name string, st localStat) error
 			l.stays(p, st, contract.JobResultRepository)
 			return nil
 		}
-		slices.Sort(names)
 		for _, n := range names {
 			at := joinPath(name, n)
 			st, err := e.fs.lstat(at)
@@ -372,18 +440,21 @@ func (e *engine) lookAtResult(l *resultLook, p, name string, st localStat) error
 		return nil
 	}
 	if st.Kind == kindSymlink {
-		if target, err := e.fs.readlink(name); err != nil || leadsOut(p, target, l.names) {
+		if target, err := e.fs.readlink(name); err != nil || notBelow(p, target, l.names) {
 			l.stays(p, st, contract.JobResultLink) // the link goes, and what it stands for does not
 		}
 	}
-	r := e.recs[p]
+	db, part := dbOf(p)
 	switch {
+	case st.Size > maxFileBytes:
+		l.stays(p, st, contract.JobResultTooLarge)
 	case !e.upRules.decide(p, false).excluded: // it goes as ever
 		if r.observed() && r.remote() {
 			l.has(st, r.Version)
 		}
-	case st.Size > maxFileBytes:
-		l.stays(p, st, contract.JobResultTooLarge)
+	case part != dbMain && e.isDB(db): // its database says it
+	case part == dbMain && e.notClosed(p):
+		l.stays(p, st, contract.JobResultDatabase)
 	case r.comes(): // another device's is to come here first
 		switch e.toLand[p] {
 		case "", contract.ResultBusy, "disk_full", "in_use", "blob_missing":
@@ -399,19 +470,29 @@ func (e *engine) lookAtResult(l *resultLook, p, name string, st localStat) error
 	return nil
 }
 
+// notClosed reports whether the file p is a database that is not whole by itself: rows of it are still in its -wal, or a change was not
+// finished. The next program that opens and closes it puts that right.
+func (e *engine) notClosed(p string) bool { return e.restBeside(p) && e.isDB(p) }
+
+// restBeside reports whether a filled -wal or an unfinished -journal lies beside p. The database itself can be gone.
+func (e *engine) restBeside(p string) bool {
+	w, err := e.lstatPath(walOf(p))
+	return err == nil && filled(w) || e.dbUnfinished(e.localPath(p))
+}
+
 // isRepository reports whether a folder with these names is a git repository: what its own rules keep out would not be asked, and its
 // commits do not come along.
 func isRepository(names []string) bool {
 	return slices.Contains(names, ".git") || slices.Contains(names, "HEAD") && slices.Contains(names, "objects") && slices.Contains(names, "refs")
 }
 
-// leadsOut reports whether the link at p stands for something that is not below the named paths.
-func leadsOut(p, target string, names []string) bool {
+// notBelow reports whether the link at p stands for something that is not below the named paths.
+func notBelow(p, target string, names []string) bool {
 	target = strings.ReplaceAll(target, `\`, "/")
 	return strings.HasPrefix(target, "/") || strings.Contains(target, ":") || !underAny(path.Join(parentOf(p), target), names)
 }
 
-// sendResults sends files in one commit, and those without room or with a fault one by one.
+// sendResults sends files in one commit, and without those that have no room or a fault.
 func (e *engine) sendResults(ctx context.Context, l *resultLook, files []resultFile) error {
 	var batch []change
 	for _, f := range files {
@@ -429,6 +510,7 @@ func (e *engine) sendResults(ctx context.Context, l *resultLook, files []resultF
 	seq, rest, err := e.commitResults(contract.WithUpload(ctx, false), batch)
 	if err == nil {
 		for _, c := range rest {
+			delete(e.unsentResults, c.path)
 			l.has(c.st, seq)
 		}
 		for _, c := range batch {
@@ -441,17 +523,34 @@ func (e *engine) sendResults(ctx context.Context, l *resultLook, files []resultF
 	if ctx.Err() != nil || endsRound(err) {
 		return err
 	}
-	if contract.IsCode(err, contract.CodeConflict) && e.takeCurrent(err) {
-		l.Waits = true
-		return nil
-	}
-	if len(files) > 1 {
-		for _, f := range files {
-			if err := e.sendResults(ctx, l, []resultFile{f}); err != nil {
-				return err
-			}
+	if contract.IsCode(err, contract.CodeConflict) {
+		took, terr := e.takeCurrent(ctx, err, batch)
+		if terr != nil {
+			return terr
 		}
-		return nil
+		if took {
+			l.Waits = true
+			var others []resultFile // they do not wait for what the hub shows at the place of one
+			for _, c := range batch {
+				if !slices.ContainsFunc(conflictItems(err), func(ci conflictItem) bool { return isUnder(c.path, ci.Path) }) {
+					others = append(others, resultFile{c.path, c.name, c.st})
+				}
+			}
+			if len(others) == 0 || len(others) == len(batch) {
+				return nil
+			}
+			return e.sendResults(ctx, l, others)
+		}
+	}
+	if len(batch) > 1 { // by halves, so that one with a fault does not make a commit of each
+		var left []resultFile
+		for _, c := range batch {
+			left = append(left, resultFile{c.path, c.name, c.st})
+		}
+		if err := e.sendResults(ctx, l, left[:len(left)/2]); err != nil {
+			return err
+		}
+		return e.sendResults(ctx, l, left[len(left)/2:])
 	}
 	c := batch[0]
 	switch {
@@ -464,18 +563,36 @@ func (e *engine) sendResults(ctx context.Context, l *resultLook, files []resultF
 	case e.retryable(err) || ofDisk(err):
 		return err
 	}
-	e.log.Warn("a result cannot go", "path", c.path, "err", err)
-	l.stays(c.path, c.st, contract.JobResultUnreadable)
+	e.log.Warn("a result did not go", "path", c.path, "err", err)
+	switch contract.CodeOf(err) {
+	case contract.CodeParentNotDir:
+		l.stays(c.path, c.st, contract.JobResultTaken)
+	case contract.CodeNeverSyncedPath, contract.CodeInvalidPath, contract.CodeProtectedPath, contract.CodeCaseConflict:
+		l.stays(c.path, c.st, contract.JobResultUnreadable)
+	default: // such as a lock, or a piece that the cleanup of the router took meanwhile
+		l.Waits = true
+	}
 	return nil
 }
 
-// resultChange reads f and makes its put; ok is false when nothing of it has to go.
+// resultChange reads f and makes its put; ok is false when nothing of it has to go now.
 func (e *engine) resultChange(l *resultLook, f resultFile) (c change, ok bool, err error) {
+	r := e.recs[f.path]
+	if now, err := e.fs.lstat(f.name); r.comes() || r != nil && err == nil && r.Got.is(now) && mark(now) != mark(f.st) {
+		l.Waits = true // another device's version came since the look, and the file of this one can have the name of a copy
+		return c, false, nil
+	}
+	if l.end.On && e.clock().Now().Sub(wroteAt(f.st)).Abs() < resultSettle {
+		l.moves(f)
+		return c, false, nil
+	}
 	it := &localItem{path: f.path, name: f.name, st: f.st}
 	if f.st.Kind == kindSymlink {
 		if it.target, err = e.fs.readlink(f.name); err != nil {
 			return c, false, l.unread(f.path, f.st, err, e)
 		}
+	} else if read, known := e.unsentResults[f.path]; known && mark(read.st) == mark(f.st) && read.st.CtimeNs == f.st.CtimeNs {
+		it.digest = read.digest
 	} else {
 		var d Digest
 		err = errFileChanged
@@ -490,20 +607,28 @@ func (e *engine) resultChange(l *resultLook, f resultFile) (c change, ok bool, e
 			return c, false, l.unread(f.path, f.st, err, e)
 		}
 		it.digest = &d
+		e.unsentResults[f.path] = localItem{st: it.st, digest: &d}
 	}
-	r, base := e.recs[f.path], contract.BaseAbsent()
+	base := contract.BaseAbsent() // of a version that this device never had: it comes here first (409)
 	if r.remote() {
 		if r.Result && sameContent(it, r) && (e.fs.windows || it.st.exec() == r.Exec) {
 			n := *r
 			n.Got = &gotResult{V: r.Version, St: it.st}
 			e.setRec(f.path, &n)
+			delete(e.unsentResults, f.path)
 			l.has(it.st, r.Version)
 			return c, false, nil
 		}
-		base = contract.BaseVersion(r.Version)
+		if r.had() {
+			base = contract.BaseVersion(r.Version)
+		}
+	}
+	if there, again := e.onTop[f.path]; again { // what the hub shows there does not count (takeCurrent)
+		base = there.base
 	}
 	if c, ok = e.createChange(it, base); ok {
 		c.result, c.override = true, false
+		c.cut = l.end.Bad && wroteAt(it.st).After(time.UnixMilli(l.end.At).Add(-resultSettle))
 		ok = e.secretsOK(c) // an agent's settings
 		if !ok {
 			l.stays(f.path, f.st, contract.JobResultPrivate)
@@ -547,11 +672,12 @@ func (e *engine) commitResults(ctx context.Context, batch []change) (seq int64, 
 			break // else the router's cleanup may have taken a piece
 		}
 	}
-	res, err := e.commit(ctx, batch, false)
+	all := e.eachPath(batch) // with the folders above them, each with its own signature
+	res, err := e.commit(ctx, all, false)
 	if err != nil {
 		return 0, nil, err
 	}
-	e.committed(batch, res)
+	e.committed(all, res)
 	e.forgetSent(batch)
 	e.persist()
 	return res.Seq, batch, nil
@@ -572,19 +698,66 @@ func (e *engine) forgetSent(batch []change) {
 	})...)
 }
 
-// takeCurrent takes in what the router has at the paths of a conflict: that lands here first, beside the file of this device.
-func (e *engine) takeCurrent(err error) bool {
+// takeCurrent takes in what the router has at the paths of a conflict: that lands here first, beside the file of this device. With a
+// Book the door decides about it (useSigned), and the next look sends on top of what does not count.
+func (e *engine) takeCurrent(ctx context.Context, err error, batch []change) (bool, error) {
 	items := conflictItems(err)
 	for _, ci := range items {
+		r := e.recs[ci.Path]
+		if e.signs() && !(ci.Current != nil && ci.Current.Kind != contract.EntryDir && e.isKnown(ci.Current) && (r == nil || !r.had())) {
+			i := slices.IndexFunc(batch, func(c change) bool { return c.path == ci.Path })
+			if i < 0 { // a folder above them: nothing of the hub's word counts before the door saw it
+				e.askFor(ci.Path)
+				continue
+			}
+			c, do, _, err := e.signedConflict(ctx, batch[i], &ci)
+			if err != nil {
+				return false, err
+			}
+			if do == conflictAgain {
+				e.onTop[ci.Path] = shownThere{base: c.base}
+			} else {
+				e.askFor(ci.Path)
+			}
+			continue
+		}
 		if ci.Current == nil {
 			e.delRec(ci.Path)
 			continue
 		}
-		r := &record{}
-		r.setRemote(ci.Current)
-		e.setRec(ci.Path, r)
+		n := &record{Named: true}
+		n.setRemote(ci.Current)
+		if e.signs() { // this device knows of it and never had it: to know is not to have seen, so it lands here first too
+			n.Writer, n.OfServer = ci.Current.Signed.By, r != nil && r.OfServer
+		}
+		e.setRec(ci.Path, n)
 	}
-	return len(items) > 0
+	return len(items) > 0, nil
+}
+
+// isResult reports whether what this device knows at p is a result (state.md §10.5).
+func (e *engine) isResult(p string) bool {
+	r := e.recs[p]
+	return r != nil && r.Result && !r.observed()
+}
+
+// keepsResult does for the file at a result's place what the door said of the new one, which lands later (landResults). What its
+// writer did not see gets another name then, as a file that changed. What has to be kept is copied now. false: it waits.
+func (e *engine) keepsResult(it applyItem, was, now *record) bool {
+	if !e.signs() || was == nil || was.Got == nil {
+		return true
+	}
+	if it.both {
+		now.Got = &gotResult{}
+	}
+	if it.keep {
+		if err := e.keepFirst(e.localPath(it.path)); err != nil {
+			e.log.Warn("what is here could not be kept, so the new result waits", "path", it.path, "err", err)
+			e.deferItem(e.tryLater(it))
+			return false
+		}
+	}
+	return true
 }
 
 // landResults puts the results that came in their places. One that cannot be there now waits, and holds nothing up: neither the
@@ -602,8 +775,9 @@ func (e *engine) landResults(ctx context.Context) error {
 			e.toLand[p] = rule
 		}
 	}
+	runs := func(p string) bool { return e.s.deps.Runs != nil && e.s.deps.Runs(e.ns, p) } // it can write there now, or read what is there
 	var due []string
-	busy := false
+	busy, folders := false, map[string]bool{}
 	for _, p := range slices.Sorted(maps.Keys(e.toLand)) {
 		switch r := e.recs[p]; {
 		case !r.comes():
@@ -614,7 +788,7 @@ func (e *engine) landResults(ctx context.Context) error {
 			set(p, string(contract.ResultRule))
 		case !e.downRules.decide(p, false).excluded: // git does not ignore it here: it comes as ever (fetchMissing)
 			set(p, "")
-		case e.s.deps.Runs != nil && e.s.deps.Runs(e.ns, p): // it can write there now, or read what is there
+		case runs(p):
 			set(p, contract.ResultBusy)
 			busy = true
 		default:
@@ -627,18 +801,35 @@ func (e *engine) landResults(ctx context.Context) error {
 	}
 	for _, p := range due {
 		en := entries[p]
-		if en == nil || !en.Result || e.stopping() {
+		if en == nil || !en.Result && !e.recs[p].Named || en.Kind == contract.EntryDir || e.stopping() {
 			continue // the feed says it
 		}
+		if e.signs() {
+			if !e.isKnown(en) || !wholeEntry(*en) { // another one by now: the door looks at it first
+				e.askFor(p)
+				continue
+			}
+			by := *en
+			by.DeviceID = en.Signed.By // whoever signed it wrote it, whatever the hub says
+			en = &by
+		}
 		if en.Version != e.recs[p].Version {
-			r := &record{}
+			r := &record{Named: e.recs[p].Named}
 			r.setRemote(en)
 			e.setRec(p, r)
 		}
-		rule, err := e.landResult(ctx, p, en)
+		if dir := parentOf(p); !folders[dir] {
+			folders[dir] = true
+			e.tidyResults(dir) // of a try that was killed
+		}
+		rule, err := e.landResult(ctx, p, en, func() bool { return runs(p) })
 		if err != nil {
 			return err
 		}
+		if e.fs.leftAside(e.localPath(p)) {
+			e.tidyResults(parentOf(p))
+		}
+		busy = busy || rule == contract.ResultBusy
 		set(p, rule)
 		if rule == "" {
 			e.clearWarn(contract.WarnUnsafePath, p)
@@ -653,9 +844,32 @@ func (e *engine) landResults(ctx context.Context) error {
 	return nil
 }
 
+// tidyResults settles in the folder dir what a landing left there: no scan walks a folder that git ignores.
+func (e *engine) tidyResults(dir string) {
+	at := e.localPath(dir)
+	fd, err := e.fs.openDir(at, false)
+	if err != nil {
+		return
+	}
+	defer closeDir(fd)
+	names, _, err := e.fs.list(fd)
+	if err != nil {
+		return
+	}
+	e.settleAsides(fd, dir, at, names)
+	for _, n := range names {
+		if IsTemp(n) {
+			if st, err := statAt(fd, n); err == nil {
+				e.dropStaleTemp(fd, n, joinPath(at, n), st)
+			}
+		}
+	}
+}
+
 // landResult puts one in its place, or says why it cannot be there now. What else lies there gets the name of a conflict copy, which
-// stays on this device, but for the last result that nobody changed since. An error is one of the router, or of a stop.
-func (e *engine) landResult(ctx context.Context, p string, en *contract.Entry) (rule string, err error) {
+// stays on this device: a file that changed since the last result landed, that one too when the new one can be half of a file, and a
+// database with the rows beside it. An error is one of the router, or of a stop.
+func (e *engine) landResult(ctx context.Context, p string, en *contract.Entry, runs func() bool) (rule string, err error) {
 	if _, rule := e.fs.refuses(p); rule != "" {
 		return rule, nil
 	}
@@ -676,40 +890,97 @@ func (e *engine) landResult(ctx context.Context, p string, en *contract.Entry) (
 		r.Got = &gotResult{V: en.Version, St: st}
 		e.setRec(p, &r)
 	}
-	if free, ferr := diskFree(e.fs); ferr == nil && en.Size > free {
-		return "disk_full", nil
+	if free, err := diskFree(e.fs); err == nil {
+		if total, err := e.fs.totalBytes(); err == nil && en.Size >= aloneBytes {
+			free -= contract.DiskReserve(total) // a large one never takes the last room of this disk
+		}
+		if en.Size > free {
+			return "disk_full", nil
+		}
 	}
-	aside := cur.Kind != kindNone && !e.recs[p].Got.is(cur)
-	if aside {
+	db, part := dbOf(p)
+	if part != dbMain && e.isDB(db) {
+		return "kept_local", nil // beside the database here it would give wrong rows
+	}
+	beside := part == dbMain && e.restBeside(p)
+	open := func() bool { // a program here has the database open
+		if !e.isDB(p) {
+			return false
+		}
+		locked, err := e.dbLocked(name)
+		return locked || err != nil || e.dbHeld(ctx, p, gitRetry)
+	}
+	switch {
+	case runs():
+		return contract.ResultBusy, nil
+	case open():
+		return "in_use", nil
+	}
+	changed := cur.Kind != kindNone && !e.recs[p].Got.is(cur)
+	keeps := changed || beside || en.Cut && cur.Kind != kindNone
+	if keeps && cur.Kind != kindNone {
 		if same, _ := e.localMatches(name, cur, en); same {
 			got(cur)
 			return "", nil
 		}
-		if en.DeviceID == e.deviceID() { // this program was killed before it wrote down that it went: what is here is no older
-			got(localStat{})
-			return "", nil
-		}
 	}
-	job := &dlJob{it: applyItem{path: p, entry: en, stood: cur.Kind != kindNone}, name: name, expect: cur}
-	if aside {
-		cp := conflictPath(p, e.deviceName(), e.s.id.now(), func(q string) bool {
-			st, _ := e.lstatPath(q)
-			return e.recs[q] != nil || st.Kind != kindNone
-		})
-		if !e.downRules.decide(cp, cur.Kind == kindDir).excluded {
-			return "kept_local", nil // it would go to every machine under that name
-		}
-		if err := e.fs.rename(name, joinPath(parentOf(name), baseOf(cp))); err != nil {
+	signedAgain := e.signs() && e.laptop() && e.recs[p].OfServer // a server's, which this computer signed once more (state.md §18.8)
+	if changed && en.DeviceID == e.deviceID() && !signedAgain {  // this program was killed before it wrote down that it went: what is here is no older
+		got(localStat{})
+		return "", nil
+	}
+	job := &dlJob{it: applyItem{path: p, entry: en, stood: cur.Kind != kindNone}, name: name, expect: cur, late: func() bool { return runs() || open() }}
+	if !keeps {
+		st, err := e.download(ctx, job)
+		if err != nil {
 			return e.landRule(p, err)
 		}
-		e.noteAside(p, cp, false)
-		job.expect = localStat{}
+		got(st)
+		return "", nil
 	}
+	cp := conflictPath(p, e.deviceName(), e.s.id.now(), func(q string) bool {
+		st, _ := e.lstatPath(q)
+		return e.recs[q] != nil || st.Kind != kindNone
+	})
+	if !e.downRules.decide(cp, cur.Kind == kindDir).excluded {
+		return "kept_local", nil // it would go to every machine under that name
+	}
+	// The new one is here before the old one leaves its name.
+	job.name, job.expect = joinPath(parentOf(name), tempName()), localStat{}
 	st, err := e.download(ctx, job)
 	if err != nil {
 		return e.landRule(p, err)
 	}
+	aside := joinPath(parentOf(name), baseOf(cp))
+	var moved []string
+	for _, end := range dbSuffixes {
+		if was, lerr := e.fs.lstat(name + end); end != "" && !beside || lerr == nil && was.Kind == kindNone {
+			continue
+		}
+		if err = e.fs.rename(name+end, aside+end); err != nil {
+			break
+		}
+		moved = append(moved, end)
+	}
+	if err == nil {
+		err = e.fs.rename(job.name, name)
+	}
+	if err != nil {
+		for _, end := range moved { // a database first, and what lies beside it only with it
+			if e.fs.rename(aside+end, name+end) != nil {
+				break
+			}
+		}
+		_ = e.fs.remove(job.name, false)
+		return e.landRule(p, err)
+	}
+	if now, err := e.fs.lstat(name); err == nil && mark(now) == mark(st) {
+		st = now // the new name is a change of it
+	}
 	got(st)
+	if slices.Contains(moved, "") {
+		e.noteResultCopy(cp)
+	}
 	return "", nil
 }
 
@@ -724,8 +995,10 @@ func (e *engine) landRule(p string, err error) (string, error) {
 		return contract.ResultBusy, nil
 	case noSpace(err):
 		return "disk_full", nil
-	case errors.As(err, &up), errors.As(err, &nd):
-		return "name_collision", nil
+	case errors.As(err, &up):
+		return contract.ResultLinkHere, nil
+	case errors.As(err, &nd), errors.Is(err, syscall.ENOTDIR):
+		return contract.ResultFileHere, nil
 	case e.fs.unread(err), errors.Is(err, errInUse):
 		return "in_use", nil
 	case contract.IsCode(err, contract.CodeNotFound):
@@ -737,36 +1010,76 @@ func (e *engine) landRule(p string, err error) (string, error) {
 	return "write_failed", nil
 }
 
+// copyOfAny reports whether p is a conflict copy of one of these files: with a file that was named its copies go too.
+func copyOfAny(p string, files []string) bool {
+	of := contract.WithoutCopyEnding(p)
+	return of != p && slices.Contains(files, of) && IsConflictPath(p, of)
+}
+
 // ResultsIn is contract.SyncerResults. Somebody who asks wants them, so those that wait are tried again now.
-func (s *Syncer) ResultsIn(ns string, paths []string) (m contract.MissingResults) {
+func (s *Syncer) ResultsIn(ns string, paths []string, again bool) (m contract.MissingResults) {
 	e := s.engine(ns)
 	if e == nil {
 		return m
 	}
-	e.recMu.RLock()
-	for p, r := range e.recs {
-		if !r.remote() || r.observed() || r.Kind == contract.EntryDir || r.Got != nil && r.Got.V == r.Version || !underAny(p, paths) {
-			continue
+	rank := func(rule string) int { // what a person can do something about is named first
+		if i := slices.Index([]string{"", contract.ResultDeleted, string(contract.ResultRule)}, rule); i >= 0 {
+			return i
 		}
-		rule := e.toLand[p]
-		if !r.Result {
-			rule = string(contract.ResultRule) // git ignores it here, and not on the device that sent it
+		return 3
+	}
+	take := func(p string, size int64, rule string) {
+		if m.Count++; rule == "" {
+			m.Coming++
 		}
-		m.Count++
-		m.Size += r.Size
-		if m.Path == "" || (rule != "") != (m.Rule != "") && rule != "" || (rule != "") == (m.Rule != "") && p < m.Path {
+		m.Size += size
+		if is, was := rank(rule), rank(m.Rule); m.Path == "" || is > was || is == was && p < m.Path {
 			m.Path, m.Rule = p, rule
 		}
 	}
+	landed := map[string]string{} // by path, the place on this disk
+	sizes := map[string]int64{}
+	e.recMu.RLock()
+	for p, r := range e.recs {
+		switch {
+		case !r.remote() || r.Kind == contract.EntryDir || !underAny(p, paths) && !copyOfAny(p, paths):
+		case r.observed():
+			m.Here++
+		case r.had():
+			landed[p], sizes[p] = filepath.Join(e.root, filepath.FromSlash(e.localPath(p))), r.Size
+		case !r.Result && !r.Named:
+			take(p, r.Size, string(contract.ResultRule)) // git ignores it here, and not on the device that sent it
+		default:
+			take(p, r.Size, e.toLand[p])
+		}
+	}
 	e.recMu.RUnlock()
+	var gone []string
+	for p, at := range landed {
+		if _, err := os.Lstat(at); err == nil {
+			m.Here++
+			continue
+		}
+		gone = append(gone, p)
+		take(p, sizes[p], contract.ResultDeleted)
+	}
 	if m.Count > 0 {
-		e.post(func(context.Context) { e.landAt = time.Time{} })
+		e.post(func(context.Context) {
+			e.landAt = time.Time{}
+			for _, p := range gone {
+				if r := e.recs[p]; again && r.had() {
+					n := *r
+					n.Got = &gotResult{} // as if it never came
+					e.setRec(p, &n)
+				}
+			}
+		})
 	}
 	return m
 }
 
-// withResults adds the results that landed here to the deletes of a folder that is gone from this disk with them: else the router
-// keeps the folder for them, and it comes back.
+// withResults adds the results that landed here to the deletes of a project that is gone from this disk with them: else the router keeps
+// the project for them, and it comes back. A folder in a project that goes on, such as one that a command empties, takes none along.
 func (e *engine) withResults(deletes []change) []change {
 	gone := map[string]bool{}
 	var dirs []string
@@ -776,13 +1089,14 @@ func (e *engine) withResults(deletes []change) []change {
 		}
 	}
 	var add, folders []string
+	projects := e.projects()
 	for p, r := range e.recs {
 		if gone[p] || r.observed() || !r.remote() || !underAny(p, dirs) {
 			continue
 		}
 		if r.Kind == contract.EntryDir {
 			folders = append(folders, p)
-		} else if r.Result && r.Got != nil && r.Got.V == r.Version {
+		} else if r.Result && r.had() && gone[projects.of(p, false)] {
 			add = append(add, p)
 		}
 	}

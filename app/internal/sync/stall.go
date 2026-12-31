@@ -7,6 +7,7 @@ import (
 	"net"
 	"net/http/httptrace"
 	gosync "sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/hazemdawahi/lunafold/app/internal/contract"
@@ -21,9 +22,10 @@ var errStalled = errors.New("no progress from the router for offlineAfterMs")
 // otherwise hold the request, and the loop waiting on it, for as long as the OS keeps the socket,
 // which can be forever. It is the HTTP counterpart of the device socket's watchdog (stream.md §3:
 // nothing from the router for offlineAfterMs means the connection is dead). Time the caller spends
-// between reads of the response body does not count. The last bytes of a request body can wait in the system for a slow line
-// after the transport handed them over, and nothing tells when they are gone. So once the body is out, the answer gets more
-// time: uploadAnswerExtraMaxMs for a piece of 4 MiB, and less for a smaller body in proportion (D-1514).
+// between reads of the response body does not count. What the transport took of a request body can wait in the system for a slow
+// line, a whole piece and more, and nothing tells when it is gone. So the next progress gets more time: uploadAnswerExtraMaxMs
+// once 4 MiB of the body are out, less before that in proportion, and that for each body that goes up at the moment, since
+// they share the line (D-1514).
 type stallWatch struct {
 	clock  contract.Clock
 	limit  time.Duration
@@ -31,11 +33,12 @@ type stallWatch struct {
 	wake   chan struct{}
 	quit   chan struct{}
 	once   gosync.Once
+	bodies *atomic.Int64 // how many requests with a body the client sends now
 
 	mu     gosync.Mutex
 	active int           // calls waiting on the network now (the round trip, a body read)
 	last   time.Time     // last progress
-	extra  time.Duration // more time than limit: for the answer once the request body is out
+	extra  time.Duration // more time than limit, for each of bodies: what is out of the request body can be on its way still
 	conn   net.Conn      // the connection the attempt went out on (httptrace GotConn)
 }
 
@@ -48,8 +51,8 @@ func (w *stallWatch) trace() *httptrace.ClientTrace {
 	}}
 }
 
-func startStallWatch(clock contract.Clock, limit time.Duration, cancel context.CancelCauseFunc) *stallWatch {
-	w := &stallWatch{clock: clock, limit: limit, cancel: cancel, wake: make(chan struct{}, 1),
+func startStallWatch(clock contract.Clock, limit time.Duration, bodies *atomic.Int64, cancel context.CancelCauseFunc) *stallWatch {
+	w := &stallWatch{clock: clock, limit: limit, bodies: bodies, cancel: cancel, wake: make(chan struct{}, 1),
 		quit: make(chan struct{}), last: clock.Now()}
 	go w.run()
 	return w
@@ -88,7 +91,7 @@ func (w *stallWatch) stop() { w.once.Do(func() { close(w.quit) }) }
 func (w *stallWatch) run() {
 	for {
 		w.mu.Lock()
-		active, left := w.active > 0, w.last.Add(w.limit+w.extra).Sub(w.clock.Now())
+		active, left := w.active > 0, w.last.Add(w.limit+w.extra*time.Duration(w.bodies.Load())).Sub(w.clock.Now())
 		w.mu.Unlock()
 		if !active {
 			select {
@@ -125,7 +128,6 @@ func (w *stallWatch) run() {
 type progressBody struct {
 	rc   io.ReadCloser
 	w    *stallWatch
-	size int64
 	read int64
 }
 
@@ -133,11 +135,7 @@ func (b *progressBody) Read(p []byte) (int, error) {
 	n, err := b.rc.Read(p)
 	if n > 0 {
 		b.read += int64(n)
-		extra := time.Duration(0)
-		if b.read >= b.size {
-			extra = contract.UploadAnswerExtraMaxMs * time.Millisecond * time.Duration(min(b.size, contract.ChunkMaxBytes)) / contract.ChunkMaxBytes
-		}
-		b.w.sent(extra)
+		b.w.sent(contract.UploadAnswerExtraMaxMs * time.Millisecond * time.Duration(min(b.read, contract.ChunkMaxBytes)) / contract.ChunkMaxBytes)
 	}
 	return n, err
 }

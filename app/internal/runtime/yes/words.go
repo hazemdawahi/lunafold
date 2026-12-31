@@ -1,6 +1,7 @@
 package yes
 
 import (
+	"cmp"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -162,6 +163,7 @@ func words(old contract.MachineList, me string, purpose contract.SignedPurpose, 
 		for _, c := range cs {
 			q := ask(c, me)
 			w.lines = append(append(w.lines, q.title), q.lines...)
+			w.short = cmp.Or(w.short, q.short) // two texts have two buttons, and each says which one it is
 		}
 		w.lines = append(w.lines, more...)
 		return w, nil
@@ -175,10 +177,17 @@ func words(old contract.MachineList, me string, purpose contract.SignedPurpose, 
 			return said{}, fmt.Errorf("these deletes are of no folder that you linked. Nothing was changed")
 		}
 		return said{title: fmt.Sprintf("Delete %s on all your machines?", files(d.Count)),
-			lines: []string{fmt.Sprintf("They are in %s. Older versions stay for %d days.", name(old.Spaces[i].Name), contract.HistoryRetentionDays)},
+			lines: []string{theyAreIn(name(old.Spaces[i].Name))},
 			yes:   "Delete them", no: "Bring them back"}, nil
 	}
+	if purpose == contract.PurposeHere {
+		return hereWords(old, text)
+	}
 	return said{}, fmt.Errorf("a yes is never given for %q", purpose)
+}
+
+func theyAreIn(where string) string {
+	return fmt.Sprintf("They are in %s. Older versions stay for %d days.", where, contract.HistoryRetentionDays)
 }
 
 // Deletes is the text of a yes to many deletes (state.md §18.7). Sha256 names each of them.
@@ -272,22 +281,35 @@ func values(v contract.ValuesScope) string {
 	return "the .env values of " + projects(v)
 }
 
+// notYou stands before the name in the words that say how to take a machine off.
+const notYou = " Not you? Type: lunafold remove "
+
+// typed is the name of a machine as a person types it. A list has only names of letters, digits, spaces, - and _ (trust.md §3.1).
+func typed(name string) string {
+	name = strings.ReplaceAll(clean(name), `"`, "")
+	if strings.Contains(name, " ") {
+		return `"` + name + `"`
+	}
+	return name
+}
+
 // News are the words for each change that another computer made to the list (trust.md §11.4); by signed the new one.
 func News(old, new contract.MachineList, by string) []string {
 	byCode, on := by == contract.ByRecovery, "another computer"
 	for _, m := range slices.Concat(old.Machines, new.Machines) {
 		if m.ID == by {
-			on = name(m.Name)
+			on = m.Name
 			break
 		}
 	}
 	if byCode {
 		on = "a computer with the recovery code"
 	}
-	notYou := " Not you? Remove " + on + "."
+	off := notYou + typed(on)
 	if byCode {
-		notYou = " Not you? Make a new recovery code: lunafold yes --new-code"
+		off = " Not you? Make a new recovery code: lunafold yes --new-code"
 	}
+	on = name(on)
 	words := map[string]bool{}
 	var out []string
 	for _, c := range changes(old, new) {
@@ -296,11 +318,11 @@ func News(old, new contract.MachineList, by string) []string {
 		case joined:
 			switch {
 			case c.m.Kind == contract.KindServer:
-				line = n + " was added on " + on + ". Not you? Remove it."
+				line = n + " was added on " + on + "." + notYou + typed(c.m.Name)
 			case byCode:
-				line = n + " joined with the recovery code. Not you? Remove it."
+				line = n + " joined with the recovery code." + notYou + typed(c.m.Name)
 			default:
-				line = n + " joined. Not you? Remove it."
+				line = n + " joined." + notYou + typed(c.m.Name)
 			}
 		case gone:
 			line = n + " was removed on " + on + "."
@@ -314,11 +336,13 @@ func News(old, new contract.MachineList, by string) []string {
 			if c.m.ID == by {
 				continue // its own, with whatever else it changed
 			}
-			line = "The list of machines was changed on " + on + "." + notYou
+			line = "The list of machines was changed on " + on + "." + off
+		case newYes:
+			line = n + " has a new key for your yes." + notYou + typed(c.m.Name)
 		case newCode:
-			line = "A new recovery code was made on " + on + ". The old one lets nobody in any more." + notYou
+			line = "A new recovery code was made on " + on + ". The old one lets nobody in any more." + off
 		default:
-			line = "The list of machines was changed on " + on + "." + notYou
+			line = "The list of machines was changed on " + on + "." + off
 		}
 		if !words[line] {
 			words[line], out = true, append(out, line)
@@ -328,6 +352,9 @@ func News(old, new contract.MachineList, by string) []string {
 }
 
 var plain = regexp.MustCompile(`^[\p{L}\p{N}._/~-]+( [\p{L}\p{N}._/~-]+){0,3}$`)
+
+// Name is a name of outside for words that this package does not write.
+func Name(s string) string { return name(s) }
 
 // name shows a name as a name: in quotes when it could pass for a sentence, without what a terminal acts on.
 func name(s string) string {

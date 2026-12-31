@@ -166,6 +166,8 @@ func sign(dir, workspace, public, password string, raw []byte) (string, error) {
 // Who is the computer that gets a new key for a yes. Before its first list it is on none, so the caller says it.
 type Who struct {
 	Workspace, ID, Name string
+	// Space is the name of the workspace, "" when nobody knows it yet.
+	Space string
 }
 
 // MakeKey makes a new key for the yes on this computer: a passkey of the system on the page, or one that a password locks. It
@@ -188,7 +190,7 @@ func (a *Asker) MakeKey(ctx context.Context, who Who) (contract.MachineYes, erro
 		"A program on this computer can try many. Four words are good.",
 	)}, field: "A new password for your yes", twice: true, buttons: []button{newButton("Use this password", needPassword)},
 		check: func(r reply) error {
-			if err := goodPassword(r.secret, who.Name); err != nil {
+			if err := goodPassword(r.secret, who.Name, who.Space); err != nil {
 				return err
 			}
 			if r.secret != r.twice {
@@ -202,6 +204,7 @@ func (a *Asker) MakeKey(ctx context.Context, who Who) (contract.MachineYes, erro
 	return made, err
 }
 
+// goodPassword refuses what is easy to guess. names: of the computer, and of the workspace.
 func goodPassword(password string, names ...string) error {
 	p := norm.NFC.String(password)
 	switch {
@@ -210,9 +213,9 @@ func goodPassword(password string, names ...string) error {
 	case utf8.RuneCountInString(p) < contract.YesPasswordMinChars:
 		return again(fmt.Sprintf("Use at least %d characters. Four words are good.", contract.YesPasswordMinChars))
 	}
-	for _, n := range names {
+	for i, n := range names {
 		if n != "" && strings.EqualFold(strings.TrimSpace(p), norm.NFC.String(n)) {
-			return again("The name of this computer is no password. Four words are good.")
+			return again("The name of this " + []string{"computer", "workspace"}[min(i, 1)] + " is no password. Four words are good.")
 		}
 	}
 	return nil

@@ -148,6 +148,7 @@ func TestTreePackedBranch(t *testing.T) {
 			w.a.gitIn("old", "gc", "-q")
 			w.settle()
 			const file = "old/.git/refs/heads/task1" // a version from before D-1175 gave it none
+			w.a.remove(file)                         // as git had, when it packed the branch: that version took this for a delete
 			w.c.commitAs("dev_mac", "Mac", contract.Change{Op: contract.OpDelete, Path: file, Base: contract.BaseVersion(w.c.mustEntry(file).Version)})
 			w.settle()
 			w.c.noEntry(file)

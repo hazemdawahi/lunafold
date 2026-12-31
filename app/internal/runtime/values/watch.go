@@ -155,6 +155,14 @@ func (w *Watch) Lines() (lines []string) {
 	if line := w.Computer.Unused(); line != "" {
 		lines = append(lines, line)
 	}
+	spaces := w.Spaces()
+	lines = append(lines, w.Computer.heldLines(spaces)...)
+	lines = append(lines, w.Computer.besideLines(spaces)...)
+	for _, line := range []string{w.Computer.keptLine(spaces), w.Computer.laterLine(spaces)} {
+		if line != "" {
+			lines = append(lines, line)
+		}
+	}
 	const bring = " so no .env values come here. To bring them all the same: lunafold values bring"
 	switch w.isApart() {
 	case contract.ValuesManaged:

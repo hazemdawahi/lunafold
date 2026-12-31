@@ -3,6 +3,7 @@ package sync
 import (
 	"math/rand"
 	"os"
+	"path"
 	"path/filepath"
 	"regexp"
 	"strconv"
@@ -61,9 +62,9 @@ func (w *storm) ordinaryStep(rnd *rand.Rand) {
 	case x < 8:
 		d.delete(p, seen)
 	case x < 9: // the same kind of file keeps its ending
-		d.rename(p, filepath.ToSlash(filepath.Dir(p))+"/old"+filepath.Ext(p), seen)
+		d.rename(p, path.Join(path.Dir(p), "old"+path.Ext(p)), seen)
 	default:
-		d.saveDocument(filepath.ToSlash(filepath.Dir(p))+"/old"+filepath.Ext(p), rnd.Intn(4), seen)
+		d.saveDocument(path.Join(path.Dir(p), "old"+path.Ext(p)), rnd.Intn(4), seen)
 	}
 }
 
@@ -72,7 +73,6 @@ func (w *storm) ordinaryStep(rnd *rand.Rand) {
 func (d *stormDevice) saveDocument(p string, way int, seen bool) {
 	d.hand.Lock()
 	defer d.hand.Unlock()
-	p = strings.TrimPrefix(p, "./")
 	d.w.mu.Lock()
 	d.w.texts++
 	n := d.w.texts

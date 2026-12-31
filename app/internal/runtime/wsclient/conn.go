@@ -30,6 +30,7 @@ type result struct {
 	retryAfter time.Duration
 	err        *contract.Error
 	manual     bool                      // closed by SetOnline(false) or Reconnect: no backoff
+	nobody     bool                      // Cloudflare answered in the place of the hub
 	copied     *contract.DeviceCopiedMsg // the router's answer to a copy of another computer
 }
 
@@ -147,7 +148,7 @@ func UpgradeError(resp *http.Response, err error) *contract.Error {
 		data, _ := io.ReadAll(io.LimitReader(resp.Body, 1024))
 		var er contract.ErrorResponse
 		if json.Unmarshal(data, &er) == nil && er.Error.Code != "" {
-			return contract.ErrorFromBody(er.Error, resp.StatusCode)
+			return contract.HubError(er.Error, resp.StatusCode)
 		}
 	}
 	e := contract.Errorf(contract.CodeUnavailable, "upgrade failed with status %d", resp.StatusCode)
@@ -155,10 +156,23 @@ func UpgradeError(resp *http.Response, err error) *contract.Error {
 	return e
 }
 
+// statusNoOrigin is Cloudflare's answer for a name that leads nowhere any more.
+const statusNoOrigin = 530
+
 func (c *Client) upgradeFailure(resp *http.Response, err error) result {
 	e := UpgradeError(resp, err)
+	// Cloudflare's own page in the place of the hub: a deploy or an outage gives one for minutes, a hub that was deleted for good.
+	nobody := resp != nil && e.Code == contract.CodeUnavailable && (resp.StatusCode == http.StatusNotFound || resp.StatusCode == statusNoOrigin)
+	if nobody {
+		if c.nobodySince.IsZero() {
+			c.nobodySince = c.cfg.Clock.Now()
+		}
+		if c.cfg.Clock.Now().Sub(c.nobodySince) >= contract.HubGoneAfterMs*time.Millisecond {
+			e = e.WithDetails(map[string]any{"gone": true})
+		}
+	}
 	c.setLastError(e)
-	res := result{code: -1, err: e}
+	res := result{code: -1, err: e, nobody: nobody}
 	if resp == nil {
 		return res
 	}

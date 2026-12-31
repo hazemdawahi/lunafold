@@ -1,7 +1,6 @@
 package sync
 
 import (
-	"context"
 	"slices"
 	"strings"
 	"testing"
@@ -171,17 +170,6 @@ func TestTheIndexFollowsItsBranchWhileACommandRuns(t *testing.T) {
 					b.restart()
 				}
 				b.flush()
-				b.onEngine(func(_ context.Context, e *engine) error { // DEBUG
-					p := "proj/.git/index"
-					for _, q := range []string{p, "proj/.git/HEAD", "proj/.git/refs/heads/main"} {
-						rec := e.recs[q]
-						data, err := e.fs.readFile(e.localPath(q), maxRefBytes)
-						t.Logf("%s: %+v; here %s %v; still %+v; hub %+v", q, rec, digestBytes(data).ContentID, err, e.stand.still[q], r.c.mustEntry(q))
-					}
-					c := change{path: p, op: contract.OpPut, base: contract.BaseVersion(e.recs[p].Version)}
-					t.Logf("headOf %q repoIn %q since %d follows %v later %v urgent %v pending %v", e.headOf(parentOf(p)), e.repoIn(p), c.since(), e.followsBranch(c), e.stand.later, e.urgent, len(e.pending))
-					return nil
-				})
 				a.apply()
 				for _, d := range r.devs {
 					if got := d.gitIn("proj", "rev-parse", "HEAD"); got != id {
@@ -197,6 +185,37 @@ func TestTheIndexFollowsItsBranchWhileACommandRuns(t *testing.T) {
 			})
 		}
 	}
+}
+
+// Somebody only looked at the project elsewhere, with git status. Its index waits like everything, and nobody is told of a change or a commit
+// that waits: there is none.
+func TestALookElsewhereIsNoNews(t *testing.T) {
+	needsGit(t)
+	r, a, b, cmd := jobPair(t, contract.DeviceMachine)
+	a.mkdir("proj")
+	a.gitIn("proj", "init", "-q", "-b", "main")
+	a.commitIn("proj", "base")
+	r.settle()
+	cmd.begin("proj")
+	a.setMtime("proj/base.txt", time.Now().Add(-time.Hour))
+	a.gitIn("proj", "status")
+	a.flush()
+	b.apply()
+	b.waitsFor("proj/.git/index")
+	if got := b.s.WaitingIn(testNS, "proj"); got != nil || b.s.WaitsIn(testNS, "proj") != "" {
+		t.Errorf("it says that %q waits", got)
+	}
+	id := a.commitIn("proj", "next")
+	a.flush()
+	b.apply()
+	if got := b.s.WaitsIn(testNS, "proj"); got == "" {
+		t.Error("a commit waits, and it says nothing")
+	}
+	cmd.end("proj")
+	r.settleAll()
+	r.keptIn("proj", map[string]string{"Mac": id})
+	r.takesNothingOut("proj", nil)
+	same(t, "", a, b)
 }
 
 // What git packed at once goes up as ever when nothing waits.
@@ -279,4 +298,83 @@ func TestGitCleansUpWhileABranchWaits(t *testing.T) {
 	}
 	r.takesNothingOut("proj", ids)
 	same(t, "", a, b)
+}
+
+// Another device's version reaches the hub between the last look at it and the commit from here. It waits like the others: no copy and no
+// second try over it while the command runs, also when this device is git's authority. Both texts are there after the end.
+func TestAnotherDeviceComesRightBeforeTheCommit(t *testing.T) {
+	needsGit(t)
+	for _, what := range []string{"both edit", "both make a file", "it is deleted here", "both commit"} {
+		for _, auth := range []string{"Mac", "Runs"} {
+			t.Run(what+", the authority is "+auth, func(t *testing.T) {
+				t.Parallel()
+				r, a, b, cmd := jobPair(t, contract.DeviceMachine)
+				a.write("proj/f.txt", "base\n")
+				a.gitIn("proj", "init", "-q", "-b", "main")
+				a.commitIn("proj", "base")
+				r.settle()
+				r.c.mu.Lock()
+				r.c.gitAuth = "dev_" + strings.ToLower(auth)
+				r.c.mu.Unlock()
+				cmd.begin("proj")
+
+				p, texts, ids, met := "proj/f.txt", []string{"theirs\n", "ours\n"}, map[string]string{}, false
+				switch what {
+				case "both make a file":
+					p = "proj/new.txt"
+				case "it is deleted here":
+					texts = texts[:1]
+				case "both commit":
+					p = "proj/.git/refs/heads/main"
+				}
+				b.onCommit(func(req contract.CommitRequest) error {
+					if met || !slices.ContainsFunc(req.Changes, func(ch contract.Change) bool { return ch.Path == p }) {
+						return nil
+					}
+					met = true
+					if what == "both commit" {
+						ids["Mac"] = a.commitIn("proj", "theirs")
+					} else {
+						a.write(p, "theirs\n")
+					}
+					a.flush()
+					return nil
+				})
+				switch what {
+				case "both commit":
+					ids["Runs"] = b.commitIn("proj", "ours")
+				case "it is deleted here":
+					b.remove(p)
+				default:
+					b.write(p, "ours\n")
+				}
+				was := b.looks("proj")
+				for range 3 {
+					b.flush()
+					b.apply()
+				}
+				if !met {
+					t.Fatal("the change never went")
+				}
+				b.looksLike("proj", was)
+				if w := b.s.WaitsIn(testNS, "proj"); w == "" {
+					t.Error("nothing waits")
+				}
+				a.apply()
+				if what == "both commit" {
+					if got := a.gitIn("proj", "rev-parse", "main"); got != ids["Mac"] {
+						t.Errorf("elsewhere main went to %s", got)
+					}
+				} else {
+					a.mustRead(p, "theirs\n")
+				}
+				cmd.end("proj")
+				r.settleAll()
+				r.keptIn("proj", ids)
+				r.takesNothingOut("proj", ids)
+				same(t, "", a, b)
+				has(t, "proj", texts, a, b)
+			})
+		}
+	}
 }

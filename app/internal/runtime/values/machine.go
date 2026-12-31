@@ -21,6 +21,7 @@ import (
 
 	"github.com/hazemdawahi/lunafold/app/internal/contract"
 	"github.com/hazemdawahi/lunafold/app/internal/envfile"
+	"github.com/hazemdawahi/lunafold/app/internal/runtime/statustext"
 	lfsync "github.com/hazemdawahi/lunafold/app/internal/sync"
 )
 
@@ -90,10 +91,14 @@ type Machine struct {
 	vain []contract.ValuesWait
 	// unwritten are the files that cannot be written, by space and path.
 	unwritten map[string]unwritten
+	// late are the projects with a file whose newer text waits to be written.
+	late map[contract.ValuesProject]bool
 	// unsure: the last ask failed on the way, or a file was not fetched, so nobody knows here what is missing. waived are the
 	// projects of which a file is missing here because its copy did not check out.
 	unsure bool
 	waived map[contract.ValuesProject]bool
+	// gone are those of which one is missing since the computer that sent it was removed, with its name.
+	gone map[contract.ValuesProject]string
 	// unused are the files whose copy did not check out, for lunafold status.
 	unused unused
 }
@@ -232,6 +237,9 @@ func (m *Machine) Missing(spaceID, cwd string) string {
 			return fmt.Sprintf(unwrittenWords[u.reason], u.Name)
 		}
 	}
+	if by := m.gone[project]; by != "" {
+		return "They were sent by " + statustext.Safe(by) + ", which you removed. They come again when another computer that has them is on. Does none have them? On a computer, type: lunafold yes --code"
+	}
 	if m.asks[project] {
 		return "This server may not use the .env values of this project yet. Allow it on a computer of yours: " + m.allows(project)
 	}
@@ -282,6 +290,9 @@ func (m *Machine) Asked(spaceID, cwd string) (state string, next <-chan struct{}
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	next = m.done
+	if m.gone[project] != "" && !m.unsure {
+		return AskedNone, next // nothing would ever end the wait
+	}
 	if m.unsure || err != nil || m.ended == 0 || m.waived[project] {
 		return AskedUnknown, next
 	}
@@ -304,6 +315,9 @@ func (m *Machine) Asked(spaceID, cwd string) (state string, next <-chan struct{}
 		default:
 			state = AskedNone
 		}
+	}
+	if state == AskedNothing && m.late[project] { // the file has the text of before
+		state = AskedSoon
 	}
 	return state, next
 }
@@ -508,8 +522,10 @@ func (m *Machine) Given() (list []string) {
 func secretsOf(recs map[contract.ValuesFileRef]*record) []string {
 	var out []string
 	for _, r := range recs {
-		for _, text := range r.texts() {
-			out = append(out, envfile.SecretValues(filepath.Join(r.Folder, filepath.FromSlash(r.path())), text)...)
+		for _, p := range append([]place{{r.Folder, r.texts()}}, r.Old...) {
+			for _, text := range p.Given {
+				out = append(out, envfile.SecretValues(filepath.Join(p.Folder, filepath.FromSlash(r.path())), text)...)
+			}
 		}
 	}
 	slices.Sort(out)
@@ -545,7 +561,8 @@ func (m *Machine) fetch(ctx context.Context, store records) error {
 		return err
 	}
 	var failed error
-	waived, spaces, book := map[contract.ValuesProject]bool{}, m.d.Spaces(), &asksOnce{Book: m.d.Book}
+	waived, gone := map[contract.ValuesProject]bool{}, map[contract.ValuesProject]string{}
+	spaces, book := m.d.Spaces(), &asksOnce{Book: m.d.Book}
 	for _, f := range mine.Files {
 		if outside(spaces, f.ValuesFileRef) {
 			continue
@@ -559,13 +576,12 @@ func (m *Machine) fetch(ctx context.Context, store records) error {
 		if err != nil {
 			return err
 		}
-		taken := r.Taken[me.ID]
-		if !r.fresh(me.ID, f.Version) {
-			if f.Version == taken {
-				m.unused.drop(f.ValuesFileRef)
+		taken := counts(m.d.Book, r.Taken[me.ID], r.Far, r.By)
+		if !r.fresh(m.d.Book, me.ID, f.Version) {
+			if f.Version == taken { // the router's word: it takes no line out of lunafold status
 				continue
 			}
-			m.unused.add(f.ValuesFileRef)
+			m.unused.add(f.ValuesFileRef, true, "")
 			log.Warn("the router names an older version of an environment file than this machine took", "version", f.Version, "taken", taken)
 			continue
 		}
@@ -578,19 +594,25 @@ func (m *Machine) fetch(ctx context.Context, store records) error {
 			continue
 		}
 		// From here on only the signed text says what this is.
-		t, _, err := checked(ctx, book, c.Signed, me.ID, f.ValuesFileRef)
+		t, from, err := checked(ctx, book, c.Signed, me.ID, f.ValuesFileRef)
 		var text []byte
 		if err == nil {
 			text, err = contract.OpenSealed(private, contract.EnvSealContext(m.d.Book.Workspace(), me.ID, f.ValuesFileRef, t.Version), t.Sealed)
 		}
 		took := false
 		if err == nil && len(text) <= contract.ValueFileMaxBytes {
-			if took, err = m.accept(store, f.ValuesFileRef, t.Version, text); err != nil {
+			if took, err = m.accept(store, t, from.ID, text); err != nil {
 				return err
 			}
 		}
 		if !took {
-			m.unused.add(f.ValuesFileRef)
+			by := leftBy(m.d.Book, c.Signed, me.ID, f.ValuesFileRef)
+			if !book.silent() {
+				m.unused.add(f.ValuesFileRef, len(r.Taken) > 0 || r.Far > 0, by)
+				if by != "" && !r.holds() {
+					gone[f.ValuesProject] = by
+				}
+			}
 			waived[f.ValuesProject] = waived[f.ValuesProject] || !r.holds()
 			log.Warn("an environment file was not taken", "version", t.Version, "taken", taken, "err", err)
 			continue
@@ -599,7 +621,7 @@ func (m *Machine) fetch(ctx context.Context, store records) error {
 		log.Info("a new environment file came", "version", t.Version)
 	}
 	m.mu.Lock()
-	m.waived = waived
+	m.waived, m.gone = waived, gone
 	m.mu.Unlock()
 	return failed
 }
@@ -644,10 +666,10 @@ func (m *Machine) change(store records, f contract.ValuesFileRef, edit func(*rec
 
 // accept takes one text into its record; took is false when a later one is there, or when the list does not give this server the
 // project any more: one that came while the router was asked counts.
-func (m *Machine) accept(store records, f contract.ValuesFileRef, version int64, text []byte) (took bool, err error) {
-	err = m.change(store, f, func(r *record) bool {
+func (m *Machine) accept(store records, t contract.ValuesText, by string, text []byte) (took bool, err error) {
+	err = m.change(store, t.ValuesFileRef, func(r *record) bool {
 		me, ok := onList(m.d.Book, m.d.Book.Me())
-		if !ok || !may(me, f.ValuesProject) || !r.fresh(me.ID, version) {
+		if !ok || !may(me, t.ValuesProject) || !r.fresh(m.d.Book, me.ID, t.Version) || r.older(m.d.Book, t, by) {
 			return false
 		}
 		if r.Next != nil && r.Folder != "" { // its write may have been cut
@@ -656,7 +678,13 @@ func (m *Machine) accept(store records, f contract.ValuesFileRef, version int64,
 		if r.Taken == nil {
 			r.Taken = map[string]int64{}
 		}
-		r.Next, r.Taken[me.ID], took = text, version, true
+		now := m.d.Clock.Now().UnixMilli()
+		if r.Far = 0; isFar(t.Version, now) {
+			r.Far = t.Version
+		} else {
+			r.Taken[me.ID] = t.Version
+		}
+		r.Next, r.By, r.Edited, took = text, by, min(t.Edited, now), true
 		return true
 	})
 	return took && err == nil, err
@@ -675,16 +703,14 @@ func (m *Machine) settle(store records, recs map[contract.ValuesFileRef]*record)
 	for _, s := range spaces {
 		folders[s.SpaceID] = s.Path
 	}
-	at, failed := map[string][]*record{}, map[string]unwritten{}
+	at, failed, late := map[string][]*record{}, map[string]unwritten{}, map[contract.ValuesProject]bool{}
 	for _, r := range recs {
 		k := r.SpaceID + "\x00" + r.path()
 		at[k] = append(at[k], r)
 	}
 	for _, k := range slices.Sorted(maps.Keys(at)) {
 		same := at[k]
-		if outside(spaces, same[0].ValuesFileRef) {
-			continue // the file stays as it is
-		}
+		kept := outside(spaces, same[0].ValuesFileRef) // then the file stays as it is, but for what the owner takes back
 		slices.SortFunc(same, func(a, b *record) int { return cmp.Compare(len(b.Root), len(a.Root)) })
 		var live []*record
 		var err error
@@ -700,8 +726,10 @@ func (m *Machine) settle(store records, recs map[contract.ValuesFileRef]*record)
 				r.Seen = nil
 				e = store.save(r)
 			}
-			if e == nil {
-				e = m.take(r.Folder, r)
+			for _, p := range append([]place{{r.Folder, r.texts()}}, r.Old...) {
+				if e == nil {
+					e = m.take(p.Folder, r, p.Given)
+				}
 			}
 			if e == nil {
 				r.empty()
@@ -709,9 +737,11 @@ func (m *Machine) settle(store records, recs map[contract.ValuesFileRef]*record)
 			}
 			err = cmp.Or(err, e)
 		}
-		if folder := folders[same[0].SpaceID]; err == nil && len(live) > 0 && folder != "" {
+		if folder := folders[same[0].SpaceID]; err == nil && len(live) > 0 && folder != "" && !kept {
 			if err = m.give(store, folder, live[0], live[1:]); err != nil && !errors.Is(err, errWaits) {
 				failed[k] = unwritten{live[0].ValuesFileRef, reasonOf(err)}
+			} else if err != nil && live[0].Next != nil {
+				late[live[0].ValuesProject] = true
 			}
 		}
 		switch {
@@ -723,7 +753,7 @@ func (m *Machine) settle(store records, recs map[contract.ValuesFileRef]*record)
 		}
 	}
 	m.mu.Lock()
-	m.unwritten = failed
+	m.unwritten, m.late = failed, late
 	m.mu.Unlock()
 }
 
@@ -785,9 +815,15 @@ func (m *Machine) give(store records, folder string, r *record, others []*record
 	if !there {
 		stood = r.Seen
 	} else if !ours {
-		given = nil // nothing was given in this file
+		given = nil // nothing was given in this file, unless the space had this folder before
+		for _, p := range r.Old {
+			if p.Folder == folder {
+				given = append(given, p.Given...)
+			}
+		}
 	}
-	if there && r.Seen == nil && len(others) == 0 { // a copy of the example is nobody's own
+	unseen := r.Seen == nil || there && !ours
+	if there && unseen && len(others) == 0 { // a copy of the example is nobody's own
 		for _, name := range examples {
 			if example, is, err := read(d, path.Join(parent(r.path()), name)); err == nil && is {
 				given = append(given, example)
@@ -798,18 +834,13 @@ func (m *Machine) give(store records, folder string, r *record, others []*record
 		given = append(given, o.texts()...)
 	}
 	own := envfile.OwnOf(stood, text, given...)
-	maps.DeleteFunc(own, func(_ string, line *string) bool { return line == nil && r.Seen == nil && len(others) == 0 })
+	maps.DeleteFunc(own, func(_ string, line *string) bool { return line == nil && unseen && len(others) == 0 })
 	merged := envfile.Merge(text, own)
 	if !ours && r.Folder != "" {
-		// The space moved to another folder: the values do not stay in the old one. They leave it only now, when the file can stand
-		// in the new one: which folder a space has here, the router says.
 		if m.tracked(folder, r) {
 			return errTracked
 		}
-		if err := m.take(r.Folder, r); err != nil {
-			return err
-		}
-		r.Folder = ""
+		r.Old, r.Folder = append(r.Old, place{r.Folder, r.texts()}), ""
 		if err := store.save(r); err != nil {
 			return err
 		}
@@ -820,6 +851,7 @@ func (m *Machine) give(store records, folder string, r *record, others []*record
 		}
 	}
 	r.Given, r.Next, r.Seen = [][]byte{text}, nil, append([]byte{}, merged...)
+	r.Old = slices.DeleteFunc(r.Old, func(p place) bool { return p.Folder == folder })
 	if err := store.save(r); err != nil {
 		return err
 	}
@@ -869,8 +901,8 @@ func (m *Machine) replace(store records, d *lfsync.ConfinedDir, folder string, r
 }
 
 // take takes what was given out of the file and leaves the machine's own values, also when git tracks the file by now
-// (values.md §6.4). folder is the space's folder that it was written to, "" for none.
-func (m *Machine) take(folder string, r *record) error {
+// (values.md §6.4). folder is the space's folder that it was written to, "" for none, and given what may stand there.
+func (m *Machine) take(folder string, r *record, given [][]byte) error {
 	if folder == "" {
 		return nil
 	}
@@ -886,7 +918,7 @@ func (m *Machine) take(folder string, r *record) error {
 	if err != nil || !there {
 		return err
 	}
-	rest, empty := envfile.TakeBack(cur, r.texts()...)
+	rest, empty := envfile.TakeBack(cur, given...)
 	switch {
 	case empty:
 		if err := d.Remove(r.path()); err != nil {
@@ -937,17 +969,7 @@ func (m *Machine) Empty() error {
 
 // Unused is the line of lunafold status about copies that were not used; "" without one.
 func (m *Machine) Unused() string {
-	m.unused.mu.Lock()
-	defer m.unused.mu.Unlock()
-	n := len(m.unused.files)
-	if n == 0 {
-		return ""
-	}
-	first := (&record{ValuesFileRef: m.unused.files[0]}).path()
-	if n > 1 {
-		first = fmt.Sprintf("%s and %s", first, count(int64(n-1), "other file"))
-	}
-	return "The .env values that your hub gave for " + first + " were not used: no computer of yours signed them for this server, or they are older than what is here. Nothing here was changed."
+	return m.unused.line("no computer of yours signed them for this server, or they are older than what is here.", "It comes again from another computer that has it.")
 }
 
 // stores are the records of every hub that this machine had, not only of the present one.

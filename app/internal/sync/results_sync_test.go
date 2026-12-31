@@ -23,10 +23,28 @@ func withRuns(fn func(ns, path string) bool) deviceOption {
 	return func(c *deviceConfig) { c.runs = fn }
 }
 
+// freeOnly gives the disk of d so much room, and that of every other device a lot.
+func (d *device) freeOnly(free func() int64) {
+	old := diskFree
+	diskFree = func(l *localFS) (int64, error) {
+		root, err := os.Stat(d.root) // the engine has it by its real path
+		if at, lerr := os.Stat(l.root); err == nil && lerr == nil && os.SameFile(root, at) {
+			return free(), nil
+		}
+		return 1 << 40, nil
+	}
+	d.t.Cleanup(func() { diskFree = old })
+}
+
 // results sends what lies below paths, as the end of a command does.
 func (d *device) results(paths ...string) contract.SentResults {
 	d.t.Helper()
-	said, err := d.s.SendResults(testCtx(d.t), testNS, paths, time.Now().UnixMilli())
+	return d.resultsAfter(contract.ResultsEnd{At: time.Now().UnixMilli()}, paths...)
+}
+
+func (d *device) resultsAfter(end contract.ResultsEnd, paths ...string) contract.SentResults {
+	d.t.Helper()
+	said, err := d.s.SendResults(testCtx(d.t), testNS, paths, end)
 	if err != nil {
 		d.t.Fatalf("%s: SendResults: %v", d.name, err)
 	}
@@ -94,11 +112,17 @@ func TestWhatIsNoResult(t *testing.T) {
 			t.Errorf("%s: %q, %v, want %q", x.path, why, err, x.want)
 		}
 	}
-	if detectFold(d.root) {
+	if diskFolds(t) { // a PC's disk keeps ſ and s apart
 		d.write("p/There2/a", "a")
-		if why, _ := d.s.CheckResult(testCtx(t), testNS, "p", "p/ſub", true); why != contract.ResultOutside {
-			t.Errorf("a name that opens another folder: %q", why)
+		want := contract.ResultOutside
+		if _, err := os.Stat(d.abs("p/ſub")); err != nil {
+			want = "" // on Windows it is a name of its own, of a folder that is not there yet
 		}
+		if why, _ := d.s.CheckResult(testCtx(t), testNS, "p", "p/ſub", true); why != want {
+			t.Errorf("a name that opens another folder: %q, want %q", why, want)
+		}
+	}
+	if detectFold(d.root) {
 		if why, _ := d.s.CheckResult(testCtx(t), testNS, "p", "p/.ENV", false); why != contract.ResultPrivate {
 			t.Errorf(".ENV: %q", why)
 		}
@@ -166,7 +190,7 @@ func TestWhatWasNamedComes(t *testing.T) {
 			t.Errorf("the router has %v", at)
 		}
 	}
-	if m := mac.s.ResultsIn(testNS, []string{"p/outputs", "p/model.pt"}); m.Count != 0 {
+	if m := mac.s.ResultsIn(testNS, []string{"p/outputs", "p/model.pt"}, false); m.Count != 0 {
 		t.Errorf("not here: %+v", m)
 	}
 	// Once more: nothing goes twice, and what is here stays as it is.
@@ -284,6 +308,10 @@ func TestTwoMachinesWriteOneResult(t *testing.T) {
 			t.Fatalf("the PC still waits: %+v", said)
 		}
 	}
+	mac.land()
+	if m := mac.in("p/best.pt"); m.Here != 2 || m.Count != 0 { // the copy of a file that was named is one of its results
+		t.Errorf("home says %+v", m)
+	}
 	for _, d := range []*device{box, mac, pc} {
 		d.land()
 		got := []string{}
@@ -321,7 +349,7 @@ func TestAResultWhoseCopyWouldSync(t *testing.T) {
 	box.mustRead(best, "of the server")
 	mac.land()
 	mac.mustRead(best, "of the Mac")
-	if m := box.s.ResultsIn(testNS, []string{best}); m.Count != 1 || m.Rule != "kept_local" {
+	if m := box.s.ResultsIn(testNS, []string{best}, false); m.Count != 1 || m.Rule != "kept_local" {
 		t.Errorf("the server says of it %+v", m)
 	}
 	for _, d := range []*device{box, mac} {
@@ -382,14 +410,14 @@ func TestAResultWaitsForACommand(t *testing.T) {
 	mac.land()
 	mac.rescan()
 	mac.mustRead("p/outputs/last.bin", "a training here writes it")
-	if m := mac.s.ResultsIn(testNS, []string{"p/outputs"}); m.Count != 1 || m.Rule != contract.ResultBusy || m.Path != "p/outputs/last.bin" {
+	if m := mac.s.ResultsIn(testNS, []string{"p/outputs"}, false); m.Count != 1 || m.Rule != contract.ResultBusy || m.Path != "p/outputs/last.bin" {
 		t.Errorf("missing %+v", m)
 	}
 	if at := mac.s.AppliedSeq(testNS); at < seq {
 		t.Errorf("a result holds the position: %d < %d", at, seq)
 	}
 	runs.Store(false)
-	mac.s.ResultsIn(testNS, []string{"p/outputs"}) // somebody asks again
+	mac.s.ResultsIn(testNS, []string{"p/outputs"}, false) // somebody asks again
 	eventually(t, 10*time.Second, "the result", func() bool { text, _ := mac.read("p/outputs/last.bin"); return text == "of the server" })
 	if got := mac.conflictCopies("p/outputs", "last"); len(got) != 1 {
 		t.Errorf("copies %v", got)
@@ -399,19 +427,12 @@ func TestAResultWaitsForACommand(t *testing.T) {
 func TestAResultWithoutRoomHere(t *testing.T) {
 	c, box, mac := resultHome(t)
 	var free atomic.Int64
-	old := diskFree
-	diskFree = func(l *localFS) (int64, error) {
-		if l.root == mac.root {
-			return free.Load(), nil
-		}
-		return 1 << 40, nil
-	}
-	t.Cleanup(func() { diskFree = old })
 	free.Store(10)
+	mac.freeOnly(free.Load)
 	box.write("p/outputs/ckpt.bin", strings.Repeat("c", 1000))
 	seq := box.results("p/outputs").Seq
 	mac.land()
-	if m := mac.s.ResultsIn(testNS, []string{"p/outputs"}); m.Count != 1 || m.Rule != "disk_full" || m.Size != 1000 {
+	if m := mac.s.ResultsIn(testNS, []string{"p/outputs"}, false); m.Count != 1 || m.Rule != "disk_full" || m.Size != 1000 {
 		t.Errorf("missing %+v", m)
 	}
 	if at := mac.s.AppliedSeq(testNS); at < seq {
@@ -475,7 +496,7 @@ func TestResultsAfterAKill(t *testing.T) {
 				box.start()
 			}
 			ctx, cancel := context.WithTimeout(testCtx(t), 3*time.Second)
-			_, _ = box.s.SendResults(ctx, testNS, []string{"p/outputs"}, time.Now().UnixMilli())
+			_, _ = box.s.SendResults(ctx, testNS, []string{"p/outputs"}, contract.ResultsEnd{At: time.Now().UnixMilli()})
 			cancel()
 			box.stop()
 			if step == "after the commit" { // what was written down since is not on the disk
@@ -525,6 +546,7 @@ func TestResultsAfterAKill(t *testing.T) {
 
 func TestAProjectWithResultsMovesAndGoes(t *testing.T) {
 	c, box, mac := resultHome(t)
+	mac.write("other/x.txt", "x") // the space is never empty
 	box.write("p/outputs/a.bin", "a")
 	box.results("p/outputs")
 	mac.land()
@@ -533,6 +555,10 @@ func TestAProjectWithResultsMovesAndGoes(t *testing.T) {
 	}
 	mac.rescan()
 	mac.rescan()
+	// It left the hub with the old folder, as the results of a deleted project do. Who has it keeps it.
+	if got := c.remotePaths("p"); len(got) != 0 {
+		t.Errorf("the router still has %v", got)
+	}
 	mac.mustRead("q/outputs/a.bin", "a")
 	mac.mustRead("q/train.py", "print()")
 	if mac.exists("p") {
@@ -545,10 +571,6 @@ func TestAProjectWithResultsMovesAndGoes(t *testing.T) {
 	box.mustRead("q/train.py", "print()")
 	air := c.device("Air", contract.DeviceLaptop)
 	air.land()
-	// It left the hub with the old folder, as the results of a deleted project do. Who has it keeps it.
-	if got := c.remotePaths("p"); len(got) != 0 {
-		t.Errorf("the router still has %v", got)
-	}
 	box.mustRead("p/outputs/a.bin", "a")
 	// The next command brings its results into the new folder.
 	box.write("q/outputs/b.bin", "b")
@@ -641,23 +663,37 @@ func resultsStorm(t *testing.T, seed uint64) {
 	texts := func(d *device) map[string]bool {
 		out := map[string]bool{}
 		_ = filepath.WalkDir(d.abs("p/outputs"), func(p string, e os.DirEntry, err error) error {
-			if err == nil && !e.IsDir() {
-				b, _ := os.ReadFile(p)
-				if out[string(b)] = true; len(b) == 0 {
-					t.Errorf("%s: %s is empty", d.name, p)
-				}
+			if err != nil || e.IsDir() || strings.HasPrefix(e.Name(), tmpPrefix) { // a result that is on its way to its place
+				return nil
+			}
+			b, err := os.ReadFile(p)
+			if errors.Is(err, os.ErrNotExist) {
+				return nil // it got the name of a conflict copy since its folder was listed: the next look finds it there
+			}
+			if out[string(b)] = true; len(b) == 0 {
+				t.Errorf("%s: %s is empty (%v)", d.name, p, err)
 			}
 			return nil
 		})
 		return out
 	}
+	lost := func(d *device, have map[string]bool) string {
+		for p, text := range own[d] {
+			if !have[text] && !seen[text] {
+				return fmt.Sprintf("%s lost %q of %s (it has %v)", d.name, text, p, slices.Sorted(maps.Keys(have)))
+			}
+		}
+		return ""
+	}
 	check := func(when string) {
 		for _, d := range all {
-			have := texts(d)
-			for p, text := range own[d] {
-				if !have[text] && !seen[text] {
-					t.Fatalf("%s: %s lost %q of %s (it has %v)", when, d.name, text, p, slices.Sorted(maps.Keys(have)))
-				}
+			// No look at a folder is one moment: a text that changes its name in between is in none of the two places. What is lost stays lost.
+			why := lost(d, texts(d))
+			for end := time.Now().Add(2 * time.Second); why != "" && time.Now().Before(end); why = lost(d, texts(d)) {
+				time.Sleep(10 * time.Millisecond)
+			}
+			if why != "" {
+				t.Fatalf("%s: %s", when, why)
 			}
 		}
 	}
@@ -678,7 +714,7 @@ func resultsStorm(t *testing.T, seed uint64) {
 				ctx, cancel = context.WithTimeout(ctx, time.Duration(rnd.IntN(5))*time.Millisecond)
 			}
 			if d != mac {
-				_, _ = d.s.SendResults(ctx, testNS, []string{"p/outputs"}, time.Now().UnixMilli())
+				_, _ = d.s.SendResults(ctx, testNS, []string{"p/outputs"}, contract.ResultsEnd{At: time.Now().UnixMilli()})
 			}
 			cancel()
 		case 6:

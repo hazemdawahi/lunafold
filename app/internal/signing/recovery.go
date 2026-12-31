@@ -139,6 +139,15 @@ func (k RecoveryKey) SignNext(workspace string, last contract.Signed, at int64, 
 	return k.signList(workspace, c.N+1, text)
 }
 
+// SignList signs the text of the next list, as Disk.Next made it, in the place of a yes.
+func (k RecoveryKey) SignList(workspace, text string) (contract.Signed, error) {
+	var l contract.MachineList
+	if err := json.Unmarshal([]byte(text), &l); err != nil {
+		return contract.Signed{}, err
+	}
+	return k.signList(workspace, l.N, text)
+}
+
 func (k RecoveryKey) signList(workspace string, n int64, text string) (contract.Signed, error) {
 	h := contract.SignedHead{Format: contract.SignedFormat, By: contract.ByRecovery, List: n}
 	return signText(k.sign, contract.WithRecovery, contract.PurposeList, workspace, h, text)

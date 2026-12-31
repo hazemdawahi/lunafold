@@ -205,6 +205,31 @@ func TestNotesHaveAnEnd(t *testing.T) {
 }
 
 // A state from before K, and one whose line nobody can read: nothing is known, and nothing else is hurt.
+// What a delete had seen is kept with it, also when the same delete is signed again. A line from before that says nothing of it.
+func TestADeleteKeepsWhatItSaw(t *testing.T) {
+	s := fakeStamps(t, t.TempDir())
+	first, again := known{Stamp: 900, By: macID, Gone: true, Saw: 100, Sum: "one"}, known{Stamp: 950, By: pcID, Gone: true, Saw: 900, Sum: "two"}
+	other := known{Stamp: 990, By: pcID, Gone: true, Saw: 970, Sum: "three"}
+	for _, k := range []known{first, again} {
+		if _, err := s.take("a", k); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := saveStamps(t, s, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	s = reopen(t, s)
+	again.Saw = 100
+	wantK(t, s, "a", again)
+	if _, err := s.take("a", other); err != nil { // it saw a text that this device never had
+		t.Fatal(err)
+	}
+	wantK(t, s, "a", other)
+	if k := parseKnown([]byte("g900 " + macID + " one")); k != (known{Stamp: 900, By: macID, Gone: true, Sum: "one"}) {
+		t.Fatal(k)
+	}
+}
+
 func TestAnOldStateKnowsNothing(t *testing.T) {
 	s := fakeStamps(t, t.TempDir())
 	if err := s.db.save(s.space, map[string]*record{"a": {Version: 4, ContentID: "c"}}, nil, &spaceMeta{Applied: 4}); err != nil {

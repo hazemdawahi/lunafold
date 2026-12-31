@@ -16,6 +16,7 @@ import (
 	"net"
 	"net/http"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -162,6 +163,19 @@ func TestThePageAnswersOnlyItsOwn(t *testing.T) {
 	}
 
 	_, h, html := s.call(http.MethodGet, "", nil, nil)
+	// The page knows each answer of this program by it. No request has it, so whoever gets the port later cannot learn it there.
+	proof := h.Get("Lunafold-Page")
+	if raw, err := b64.DecodeString(proof); err != nil || len(raw) != 32 || proof == secret[1:] || !strings.Contains(string(html), `const proof = "`+proof+`";`) {
+		t.Fatalf("the proof: %q %v", proof, err)
+	}
+	for _, c := range [][2]string{{http.MethodGet, "/next"}, {http.MethodPost, "/press"}, {http.MethodPost, "/answer"}, {http.MethodGet, "/nothing"}} {
+		if status, h, _ := s.call(c[0], c[1], answer{ID: "of before"}, nil); h.Get("Lunafold-Page") != proof {
+			t.Errorf("%s %s (%d) has no proof", c[0], c[1], status)
+		}
+	}
+	if _, h, _ := s.call(http.MethodGet, "/next", nil, func(r *http.Request) { r.URL.Path = "/" + random() + "/next" }); h.Get("Lunafold-Page") != "" {
+		t.Error("whoever does not know the address gets the proof")
+	}
 	csp := h.Get("Content-Security-Policy")
 	nonce := csp[strings.Index(csp, "nonce-")+6:]
 	nonce = nonce[:strings.Index(nonce, "'")]
@@ -347,7 +361,7 @@ func TestAPasskeyIsMadeAndSaysYes(t *testing.T) {
 	a, s := pageAsker(t, dir, b)
 	made := make(chan contract.MachineYes, 1)
 	go func() {
-		key, err := a.MakeKey(t.Context(), Who{testWorkspace, testMe, "MacBook Air"})
+		key, err := a.MakeKey(t.Context(), Who{testWorkspace, testMe, "MacBook Air", ""})
 		if err != nil {
 			t.Error(err)
 		}
@@ -450,7 +464,7 @@ func TestNoPasskeyOfTheSystemMeansAPassword(t *testing.T) {
 		a, s := pageAsker(t, dir, b)
 		made := make(chan contract.MachineYes, 1)
 		go func() {
-			key, err := a.MakeKey(t.Context(), Who{testWorkspace, testMe, "MacBook Air"})
+			key, err := a.MakeKey(t.Context(), Who{testWorkspace, testMe, "MacBook Air", ""})
 			if err != nil {
 				t.Error(err)
 			}
@@ -500,5 +514,27 @@ func TestTheRecoveryCodeOnThePage(t *testing.T) {
 	}
 	if q := s.next(); q.Code != "" {
 		t.Fatal("the code is still there")
+	}
+}
+
+// A click at the icon opens the page: what another computer changed stands there, and counts as seen after the button.
+func TestThePageSaysTheNews(t *testing.T) {
+	dir, b := t.TempDir(), newBook(nil)
+	after := b.List()
+	after.Machines = append(slices.Clone(after.Machines), contract.Machine{ID: "dev_n", Name: "nas", Kind: contract.KindServer})
+	if _, err := KeepNews(dir, testMe, b.List(), after, testPC); err != nil {
+		t.Fatal(err)
+	}
+	a, s := pageAsker(t, dir, b)
+	told := make(chan bool, 1)
+	go func() { told <- a.TellNews(t.Context()) }()
+	s.wait()
+	q := s.next()
+	if q.Title != "What changed on your machines" || len(Unseen(dir, after)) != 1 {
+		t.Fatalf("%+v", q)
+	}
+	s.answer(answer{ID: q.ID, Do: "0"})
+	if !<-told || len(Unseen(dir, after)) != 0 || a.TellNews(t.Context()) {
+		t.Error("it comes once")
 	}
 }

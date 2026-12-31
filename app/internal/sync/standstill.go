@@ -38,6 +38,8 @@ type stillness struct {
 
 	// roots: nil when nothing stands still. The writers of localFS ask it from other goroutines.
 	roots atomic.Pointer[standRoots]
+	// fold is how names compare here (ruleFold), for those goroutines too.
+	fold atomic.Uint32
 	// waits are the names of still, sorted, as the others see them; engine.mu guards it.
 	waits []waitName
 }
@@ -93,10 +95,10 @@ func (e *engine) refusesStill(rel string, moves bool) bool {
 	return s != nil && rel != e.stand.door && (s.at(nfc(rel)) || moves && s.above(nfc(rel)))
 }
 
-// projectRoots are the folders that stand still for a command in folder: the outermost folder with a .git around it, the linked
+// ProjectRoots are the folders that stand still for a command in folder: the outermost folder with a .git around it, the linked
 // folder only when no other has one, and without any the folder directly below the linked one. When that .git is the file of a
-// worktree, the project of its repository too. It reads the disk by itself, so any goroutine may ask.
-func projectRoots(root, folder string) []string {
+// worktree, the project of its repository too. root is the linked folder. It reads the disk by itself, so any goroutine may ask.
+func ProjectRoots(root, folder string) []string {
 	at := projectAt(root, folder)
 	roots := []string{at}
 	dir, ok := worktreeOf(filepath.Join(root, filepath.FromSlash(at)))
@@ -179,10 +181,10 @@ func (e *engine) askStill() {
 	if ask == nil || e.fs == nil {
 		return
 	}
-	was := e.stand.roots.Load()
+	was, fold := e.stand.roots.Load(), e.ruleFold()
+	e.stand.fold.Store(uint32(fold))
 	var now *standRoots
 	if e.meta.Materialized {
-		fold := e.ruleFold()
 		for _, folder := range ask(e.ns) {
 			if folder = heldFolder(folder); now == nil {
 				now = &standRoots{by: map[string][]string{}, fold: fold}
@@ -194,7 +196,7 @@ func (e *engine) askStill() {
 				roots = was.by[folder] // as they were when it was named first
 			}
 			if roots == nil {
-				roots = projectRoots(e.root, folder)
+				roots = ProjectRoots(e.root, folder)
 			}
 			now.by[folder] = roots
 			for _, r := range roots {
@@ -350,11 +352,12 @@ func (e *engine) knownStill(it applyItem) (known, here bool) {
 	r := e.recs[it.path]
 	if it.op == contract.OpDelete {
 		if r == nil { // what waited there is gone again, and never was on this disk
+			e.took(it)
 			delete(e.stand.still, it.path)
 			e.stand.git = nil
 			return true, true
 		}
-		if r.Version >= it.seq && !it.refetch {
+		if r.Version >= it.seq && !it.refetch && !e.signs() {
 			return true, false
 		}
 		// This device's own delete takes nothing away: what is there by now came later (applyDelete).
@@ -365,7 +368,7 @@ func (e *engine) knownStill(it applyItem) (known, here bool) {
 		e.landed(it) // the answer to it was lost, and the same bytes are here
 		r = e.recs[it.path]
 	}
-	if it.entry == nil || r == nil || r.Version < it.seq {
+	if it.entry == nil || r == nil || r.Version < it.seq || e.signs() && !it.trusted && !it.know { // what is new says the door, and no number
 		return false, false
 	}
 	return !it.refetch || r.observed() && !it.force, it.refetch
@@ -377,6 +380,13 @@ func (e *engine) waitsStill(c change) bool {
 	object := false
 	if repo, _ := objectsOf(c.path); repo != "" {
 		object = c.op != contract.OpDelete
+	}
+	if c.op == contract.OpDelete && e.signs() { // the deletes in a folder go one by one: they wait with that of the folder
+		for a := parentOf(c.path); a != ""; a = parentOf(a) {
+			if _, waits := e.stand.still[a]; waits {
+				return true
+			}
+		}
 	}
 	return e.pathWaits(c.path, object) && !e.followsBranch(c)
 }
@@ -419,6 +429,10 @@ func (e *engine) followsBranch(c change) bool {
 	if c.op != contract.OpPut || !isIndex(inner) {
 		return false
 	}
+	since := int64(0) // of the index that both had: a second try has a newer base already (gitConflict)
+	if r := e.recs[c.path]; r.remote() {
+		since = r.Version
+	}
 	head, went := joinPath(parentOf(c.path), "HEAD"), false
 	files := []string{head}
 	if ref, ok := strings.CutPrefix(e.headOf(parentOf(c.path)), "ref: "); ok {
@@ -431,7 +445,7 @@ func (e *engine) followsBranch(c change) bool {
 		if waits || err != nil && !isNotExist(err) || len(data) > 0 && !(r.remote() && r.ContentID == digestBytes(data).ContentID) {
 			return false // the others moved it too, or it waits here itself
 		}
-		went = went || r.remote() && r.Writer == e.deviceID() && r.Version > c.since()
+		went = went || r.remote() && r.Writer == e.deviceID() && r.Version > since
 	}
 	return went
 }
@@ -486,7 +500,7 @@ func (e *engine) theirsStays(ctx context.Context, c change, theirs *contract.Ent
 	case c.op == contract.OpPut && theirs.DeviceID == e.deviceID() && theirs.Kind == contract.EntryFile && gitMeta(c.path):
 		return false, nil // an earlier commit of this device, whose answer never came (gitConflict)
 	case c.op == contract.OpPut && isIndex(inner):
-		if by, err := e.checkedOutBy(ctx, c, theirs); err != nil || by == e.deviceID() {
+		if by, _, err := e.checkedOutBy(ctx, c.path, c.since(), theirs.Version); err != nil || by == e.deviceID() {
 			return false, err
 		}
 	}
@@ -520,15 +534,15 @@ func (e *engine) bar(batch []change, err error) bool {
 func (e *engine) stillCount() int { return len(e.stand.still) + len(e.stand.barred) }
 
 // holdStill is Syncer.Hold.
-func (e *engine) holdStill(folder string, begin func()) error {
+func (e *engine) holdStill(folder string, upTo int64, begin func()) (int64, error) {
 	if err := e.checkActive(); err != nil {
-		return err
+		return upTo, err
 	}
 	if err := e.ensureRoot(); err != nil {
-		return err
+		return upTo, err
 	}
-	notYet := func(why string) error {
-		return contract.NewError(contract.CodeUnavailable, "sync: "+why).WithDetails(map[string]any{"spaceId": e.ns})
+	notYet := func(why string) (int64, error) {
+		return upTo, contract.NewError(contract.CodeUnavailable, "sync: "+why).WithDetails(map[string]any{"spaceId": e.ns})
 	}
 	if !e.meta.Materialized {
 		return notYet("the first copy of the folder is still being made")
@@ -536,7 +550,10 @@ func (e *engine) holdStill(folder string, begin func()) error {
 	e.askStill()
 	roots, s := e.projectOf(folder), e.stand.roots.Load()
 	if slices.ContainsFunc(roots, func(r string) bool { return !s.at(r) }) {
-		if e.hasNews() && e.headSeq() > e.feedPos {
+		if upTo == 0 {
+			upTo = e.headSeq() // what comes after the first question comes too late, else another project that syncs all day holds the start up
+		}
+		if e.hasNews() && min(upTo, e.headSeq()) > e.feedPos { // the head goes back with a hub that was put back
 			return notYet("changes of other devices are not read yet")
 		}
 		for _, list := range [][]string{slices.Collect(maps.Keys(e.deferred)), slices.Collect(maps.Keys(e.refetch))} {
@@ -550,7 +567,7 @@ func (e *engine) holdStill(folder string, begin func()) error {
 	}
 	begin()
 	e.askStill()
-	return nil
+	return upTo, nil
 }
 
 func (e *engine) projectOf(folder string) []string {
@@ -558,21 +575,33 @@ func (e *engine) projectOf(folder string) []string {
 	if s := e.stand.roots.Load(); s != nil && s.by[folder] != nil {
 		return s.by[folder]
 	}
-	return projectRoots(e.root, folder)
+	return ProjectRoots(e.root, folder)
 }
 
-// concernsAny reports whether a change at p concerns one of roots: it is in it, or a folder above it.
+// concernsAny reports whether a change at p concerns one of roots, by the names as this disk compares them: it is in it, or a folder above it.
 func (e *engine) concernsAny(p string, roots []string) bool {
-	return slices.ContainsFunc(roots, func(r string) bool { return isUnder(p, r) || isUnder(r, p) })
+	s := &standRoots{fold: contract.RuleFold(e.stand.fold.Load())}
+	p = s.key(p)
+	return slices.ContainsFunc(roots, func(r string) bool { r = s.key(r); return isUnder(p, r) || isUnder(r, p) })
 }
 
 // Hold is contract.SyncerHold.
-func (s *Syncer) Hold(ctx context.Context, ns, folder string, begin func()) error {
+func (s *Syncer) Hold(ctx context.Context, ns, folder string, upTo int64, begin func()) (int64, error) {
 	e := s.engine(ns)
 	if e == nil {
-		return unknownNamespace(ns)
+		return upTo, unknownNamespace(ns)
 	}
-	return e.callFirst(ctx, func(context.Context) error { return e.holdStill(folder, begin) })
+	said := make(chan int64, 1) // the engine can answer after ctx ended
+	err := e.callFirst(ctx, func(context.Context) error {
+		read, err := e.holdStill(folder, upTo, begin)
+		said <- read
+		return err
+	})
+	select {
+	case upTo = <-said:
+	default:
+	}
+	return upTo, err
 }
 
 // AppliedPast is contract.SyncerHold. It looks at the whole project around folder, as Hold does.
@@ -598,13 +627,22 @@ func (s *Syncer) AppliedPast(ns, folder string) (seq int64, holds string) {
 
 // WaitsIn is contract.SyncerHold.
 func (s *Syncer) WaitsIn(ns, folder string) string {
+	if all := s.WaitingIn(ns, folder); len(all) > 0 {
+		return all[0]
+	}
+	return ""
+}
+
+// WaitingIn is contract.SyncerWaiting. An index of git's that waits is no news for anybody: a mere git status writes it anew. Nor is what
+// git fetch notes when nothing is new.
+func (s *Syncer) WaitingIn(ns, folder string) (out []string) {
 	e := s.engine(ns)
 	if e == nil {
-		return ""
+		return nil
 	}
 	r := e.stand.roots.Load()
 	if r == nil {
-		return ""
+		return nil
 	}
 	var in []string
 	k := r.key(heldFolder(folder))
@@ -617,10 +655,13 @@ func (s *Syncer) WaitsIn(ns, folder string) string {
 	}
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	for _, w := range e.stand.waits {
-		if e.concernsAny(w.key, in) {
-			return w.path
+	for _, w := range e.stand.waits { // sorted by path
+		if _, inner, _ := gitDirOf(w.path); isIndex(inner) || isHeadNote(inner) {
+			continue
+		}
+		if slices.ContainsFunc(in, func(root string) bool { return isUnder(w.key, root) || isUnder(root, w.key) }) {
+			out = append(out, w.path)
 		}
 	}
-	return ""
+	return out
 }

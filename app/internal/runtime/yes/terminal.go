@@ -3,6 +3,7 @@ package yes
 import (
 	"bufio"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"strconv"
@@ -68,7 +69,26 @@ func (t *Terminal) secret(ctx context.Context, words string) (string, error) {
 		fmt.Fprintln(t.out)
 	}()
 	fmt.Fprintf(t.out, "%s (not shown): ", words)
-	return t.read(ctx)
+	said, err := t.read(ctx)
+	var taken takenBack
+	if err != nil && errors.As(context.Cause(ctx), &taken) {
+		// He may be in the middle of it: the rest would stand on the screen and go to the next question, or to his shell. So nothing is
+		// shown before that line has ended, and it goes nowhere.
+		fmt.Fprint(t.out, "\nThis question is over. Press Enter. ")
+		_, _ = t.read(taken.rest)
+	}
+	return said, err
+}
+
+// takenBack is the cause of a question's end that the person did not give. rest is what his command goes on with.
+type takenBack struct{ rest context.Context }
+
+func (takenBack) Error() string { return "this question is over" }
+
+// Until gives a context for a question that somebody else can answer meanwhile, and what takes it back then.
+func Until(ctx context.Context) (question context.Context, over func()) {
+	question, cancel := context.WithCancelCause(ctx)
+	return question, func() { cancel(takenBack{ctx}) }
 }
 
 func (t *Terminal) ask(ctx context.Context, s *screen) (reply, error) {

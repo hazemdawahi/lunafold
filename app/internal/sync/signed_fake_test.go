@@ -58,7 +58,7 @@ func fakeSig(day string, raw []byte) string {
 func fakeChange(ns string, e contract.Entry, before, stamp int64) contract.SignedChange {
 	c := contract.SignedChange{Namespace: ns, Path: e.Path, Kind: contract.SignedChangeKind(e.Kind), Before: before, Stamp: stamp}
 	if c.Kind != contract.ChangeGone {
-		c.Content, c.Exec, c.MtimeMs, c.BytesFrom, c.Override = e.ContentID, e.Exec, e.MtimeMs, e.BytesFrom, e.NeverSyncOverride
+		c.Content, c.Exec, c.MtimeMs, c.BytesFrom, c.Override, c.Result, c.Cut, c.Wal = e.ContentID, e.Exec, e.MtimeMs, e.BytesFrom, e.NeverSyncOverride, e.Result, e.Cut, e.Wal
 	}
 	return c
 }

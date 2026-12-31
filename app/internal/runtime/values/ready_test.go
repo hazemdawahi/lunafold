@@ -108,8 +108,7 @@ func TestReadyBringsTheFileInTime(t *testing.T) {
 	s.has(t, "after the step", "shop/.env", "KEY=s3cret-1\n")
 
 	h.waits(true, 1, "shop")
-	done := s.step()
-	goesOn(t, "a connected computer still seals a file", done)
+	done := s.waitsIn(t, "shop", "a connected computer still seals a file")
 	h.seal(t, "dev_box", fileRef("shop", "api/.env"), "KEY=s3cret-2\n")
 	h.waits(true, 1)
 	s.mkdir(t, "shop/api")
@@ -376,7 +375,7 @@ func TestNothingComesAfterTheRightIsGone(t *testing.T) {
 	s := newServer(t, h, "dev_box")
 	takeBack := h.allow("shop", "dev_box")
 	takeBack()
-	if took, err := s.accept(records{filepath.Join(s.d.Dir, trustDep)}, ref, 1, []byte("A=s3cret-1\n")); took || err != nil {
+	if took, err := s.accept(records{filepath.Join(s.d.Dir, trustDep)}, contract.ValuesText{ValuesFileRef: ref, Version: 1}, "", []byte("A=s3cret-1\n")); took || err != nil {
 		t.Errorf("took %v %v", took, err)
 	}
 	s.look(t)

@@ -1,10 +1,10 @@
 package sync
 
 import (
+	"bytes"
 	"context"
 	"encoding/binary"
 	"encoding/json"
-	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -36,6 +36,8 @@ type slowLine struct {
 	conns  map[net.Conn]bool
 	server net.Listener
 	hub    *fakes.Storage
+	clock  contract.Clock    // of the storage; nil: the system's
+	silent map[net.Conn]bool // nothing passes them any more, and nobody says so
 }
 
 // newLine is a line to the router of c.
@@ -72,8 +74,7 @@ func (l *slowLine) answer(w http.ResponseWriter, r *http.Request) {
 			writeErrBody(w, http.StatusNotFound, contract.CodeNotFound, false, 0, nil)
 			return
 		}
-		w.Header().Set("Content-Length", fmt.Sprint(len(data)))
-		_, _ = w.Write(data)
+		http.ServeContent(w, r, "", time.Time{}, bytes.NewReader(data)) // ranges too
 		return
 	}
 	var req contract.BlobBatchGetRequest
@@ -133,6 +134,16 @@ func (l *slowLine) pass(client net.Conn) {
 		n, err := hub.Read(buf)
 		if n > 0 {
 			l.take(n)
+			l.mu.Lock()
+			silent := l.silent[client]
+			if silent {
+				l.down -= int64(n)
+			}
+			l.mu.Unlock()
+			if silent {
+				_, _ = io.Copy(io.Discard, client)
+				return
+			}
 			if _, werr := client.Write(buf[:n]); werr != nil {
 				return
 			}
@@ -178,6 +189,17 @@ func (l *slowLine) cut() {
 	}
 }
 
+// silence stops every connection of now without a word.
+func (l *slowLine) silence() {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.cuts++
+	l.silent = map[net.Conn]bool{}
+	for c := range l.conns {
+		l.silent[c] = true
+	}
+}
+
 // mend has the line pass everything again.
 func (l *slowLine) mend() {
 	l.mu.Lock()
@@ -201,7 +223,7 @@ func (l *slowLine) bytes() int64 {
 
 // of is st with its blobs over the line.
 func (l *slowLine) of(st *testStorage) contract.Storage {
-	h, err := newHTTPStorage(StorageOptions{BaseURL: "http://" + l.server.Addr().String(), UserAgent: "lunafold/0.0.0-test",
+	h, err := newHTTPStorage(StorageOptions{BaseURL: "http://" + l.server.Addr().String(), UserAgent: "lunafold/0.0.0-test", Clock: l.clock,
 		HTTPClient: &http.Client{Transport: &http.Transport{}}, Token: func(context.Context) (string, error) { return "lfd_fake_test_token", nil }})
 	if err != nil {
 		l.t.Fatal(err)

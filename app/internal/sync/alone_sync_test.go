@@ -2,6 +2,7 @@ package sync
 
 import (
 	"context"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -184,6 +185,9 @@ func TestAPackWithoutRoomHoldsItsRepository(t *testing.T) {
 	const pack, branch = "p1/.git/objects/pack/pack-1.pack", "p1/.git/refs/heads/main"
 	was := r.c.remoteContent(branch)
 	r.d.write(pack, text("pack", 5*gb))
+	for _, c := range []string{"a", "b"} { // else its branch stays here (afterItsCommit)
+		r.d.write("p1/"+objectPath(strings.Repeat(c, 40)), "a commit whose files are in the pack")
+	}
 	r.d.write(branch, strings.Repeat("a", 40)+"\n")
 	r.d.write("p1/a.txt", "the work of that commit")
 	r.e.notify([]string{"p1/.git/objects", pack, branch, "p1/a.txt"}, false)
@@ -217,6 +221,9 @@ func TestAPackOverTheLimitHoldsItsRepository(t *testing.T) {
 	const pack, branch = "p1/.git/objects/pack/pack-1.pack", "p1/.git/refs/heads/main"
 	was := r.c.remoteContent(branch)
 	r.d.write(pack, text("pack", 5*gb))
+	for _, c := range []string{"a", "b"} { // else its branch stays here (afterItsCommit)
+		r.d.write("p1/"+objectPath(strings.Repeat(c, 40)), "a commit whose files are in the pack")
+	}
 	r.d.write(branch, strings.Repeat("a", 40)+"\n")
 	r.d.write("p1/a.txt", "the work of that commit")
 	r.e.notify([]string{"p1/.git/objects", pack, branch, "p1/a.txt"}, false)
@@ -294,8 +301,10 @@ func TestARefusalInTheMiddleHoldsOneFile(t *testing.T) {
 	r.until("the error", 100*time.Millisecond, 5*time.Second, r.failed)
 	h.sent()
 	r.advance(time.Hour, 10*time.Second)
+	var asked []string
+	h.change(func() { asked = slices.Clone(h.requests) })
 	if all, _ := h.sent(); all > 6*4 {
-		t.Fatalf("%d requests in an hour on a full router", all)
+		t.Fatalf("%d requests in an hour on a full router: %v", all, asked)
 	}
 	h.change(func() { h.old, h.budget = false, 100*gb })
 	r.until("the rest", 10*time.Second, 11*time.Minute, func() bool { return r.allUp() && !r.failed() })

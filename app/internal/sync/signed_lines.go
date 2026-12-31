@@ -7,6 +7,8 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+
+	"github.com/hazemdawahi/lunafold/app/internal/contract"
 )
 
 // What a person reads about signed changes (state.md §18.13): one line for each reason, made from counts and names alone.
@@ -27,6 +29,7 @@ const (
 	reasonBehind        reason = "behind"
 	reasonNotCompared   reason = "not_compared"
 	reasonDeletes       reason = "deletes"
+	reasonOpened        reason = "opened"
 )
 
 const (
@@ -43,7 +46,8 @@ type signedCount struct {
 	Machine string
 	// Gone: with older, files that were deleted here. Removed: with unknown_writer, Machine was removed, and nobody had taken these.
 	// Server: with deletes, they wait on this server.
-	Gone, Removed, Server bool
+	// With Removed, Gone are files that it deleted. Seen: with replaced, the days until they go have begun.
+	Gone, Removed, Server, Seen bool
 	// Place is where kept/files is, or the folder that all the held deletes are in; "": the whole folder. With Removed it says that
 	// they were put there.
 	Place string
@@ -60,11 +64,16 @@ func (c signedCount) line() string {
 	var s string
 	switch c.Reason {
 	case reasonFormat:
-		s = fmt.Sprintf("Update Lunafold: %s changed by a newer version. Nothing here was changed.", n("file was", "files were"))
+		s = fmt.Sprintf("Update Lunafold: %s changed by a newer version. Nothing here was changed. If this is the newest one, somebody may be in your Cloudflare account.",
+			n("file was", "files were"))
 	case reasonUnsigned, reasonContent, reasonSignature:
 		s = fmt.Sprintf("Your hub sent %s that no machine of yours signed. %s not used, and your files are as they were.",
 			n("change", "changes"), is("It was", "They were"))
 	case reasonUnknownWriter:
+		if c.Removed && c.Gone {
+			s = fmt.Sprintf("%s deleted %s before you removed it. %s in %s.", c.Machine, n("file", "files"), is("It is", "They are"), c.Place)
+			break
+		}
 		if c.Removed {
 			s = fmt.Sprintf("%s wrote %s before it was removed, and no machine took %s. ", c.Machine, n("file", "files"), is("it", "them"))
 			if c.Place != "" {
@@ -88,12 +97,17 @@ func (c signedCount) line() string {
 	case reasonReplaced:
 		s = fmt.Sprintf("%s here %s put into %s before %s.", n("file", "files"), is("was", "were"), c.Place,
 			is("a newer one took its place", "newer ones took their place"))
+		if c.Seen {
+			s += fmt.Sprintf(" %s %d days.", is("It stays", "They stay"), contract.SetupKeptDays)
+		}
 	case reasonBehind:
 		s = fmt.Sprintf("%s has %s of %s than your hub gave to this computer.", c.Machine, is("a newer version", "newer versions"), n("file", "files"))
 	case reasonNotCompared:
 		return "No other computer was on, so nobody could check that these files are the newest."
 	case reasonDeletes:
 		return c.deletes()
+	case reasonOpened: // keep-here.md §10
+		return fmt.Sprintf("Your hub says that %s syncs again, but no computer of yours signed that. Its files here stay here.", c.Place)
 	default:
 		return ""
 	}
@@ -111,10 +125,10 @@ func (c signedCount) deletes() string {
 		them = "it"
 	}
 	if c.Server {
-		return fmt.Sprintf("%s deleted %s. Your other machines still have %s. Delete %s there too: delete %s on a computer. Bring %s back: lunafold sync reject",
+		return fmt.Sprintf("A big delete waits on %s: it deleted %s. Your other machines still have %s. Delete %s there too: delete %s on a computer. To bring %s back, type on %[1]s: lunafold sync reject",
 			c.Machine, files, them, them, them, them)
 	}
-	return fmt.Sprintf("You deleted %s. Your other machines still have %s. Delete %s there too: lunafold sync confirm. Bring %s back: lunafold sync reject",
+	return fmt.Sprintf(`A big delete waits on this computer: you deleted %s. Your other machines still have %s. Delete %s there too: "lunafold sync confirm". Bring %s back: "lunafold sync reject"`,
 		files, them, them, them)
 }
 
@@ -144,8 +158,9 @@ func count(n int64, one, many string) string {
 }
 
 // countNotes sums up what was not used, in the order of the table of state.md §18.13. name gives the name of a machine on the
-// list, "" for another one. more are those that have no note of their own.
-func countNotes(notes map[string]notUsed, more []notUsedMore, name func(id string) string) []signedCount {
+// list, "" for another one, and here says whether something is at a path. more are those that have no note of their own. A path that is
+// not here is named only when a machine signed it: an agent reads these lines, and a name that the hub made up could be an order to it.
+func countNotes(notes map[string]notUsed, more []notUsedMore, name func(id string) string, here func(p string) bool) []signedCount {
 	type line struct {
 		reason  reason
 		machine string
@@ -161,7 +176,7 @@ func countNotes(notes map[string]notUsed, more []notUsedMore, name func(id strin
 		case reasonNotAllowed:
 			l.machine = cmp.Or(name(n.By), "A machine")
 		case reasonOlder:
-			l.gone = n.Gone
+			l.gone = n.Gone && !n.Delete
 		}
 		c := all[l]
 		if c == nil {
@@ -171,12 +186,19 @@ func countNotes(notes map[string]notUsed, more []notUsedMore, name func(id strin
 		return c
 	}
 	for _, p := range slices.Sorted(maps.Keys(notes)) {
-		c := of(notes[p])
-		if c.Count++; len(c.Paths) < reportPaths {
+		n := notes[p]
+		if n.Delete && !here(p) {
+			continue // nothing is here, and nothing went
+		}
+		c := of(n)
+		if c.Count++; len(c.Paths) < reportPaths && (n.Named || here(p)) {
 			c.Paths = append(c.Paths, p)
 		}
 	}
 	for _, m := range more {
+		if m.Delete {
+			continue
+		}
 		of(m.notUsed).Count += m.Count
 	}
 	var out []signedCount
