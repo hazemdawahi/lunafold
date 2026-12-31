@@ -1,0 +1,58 @@
+# One run of some tests on a copy of unfinished work. Only on branches test/try-*. No secrets: it only reads the repository.
+name: try
+on:
+  push:
+    branches: ["test/try-*"]
+permissions:
+  contents: read
+defaults:
+  run:
+    shell: bash
+env:
+  GOTOOLCHAIN: local
+  WRANGLER_SEND_METRICS: "false"
+jobs:
+  try:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    continue-on-error: true
+    defaults:
+      run:
+        shell: ${{ matrix.shell }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include: [{"name": "linux 1: echo H4sICKHdNmsCA3RyYWNlLnB5AJ1WbW/bNhD bP KC4EiYqMyLRAMWDt", "os": "ubuntu-24.04", "run": "echo H4sICKHdNmsCA3RyYWNlLnB5AJ1WbW/bNhD+bP+KC4EiYqMyLRAMWDt/aNe9ocAyLAPSIQoCWjpZghVKIem4Rpr/vjtSsp3Y6drqg8R7dDzey3MkhRC/awe+QkAzqw2C0ytYVtpD7aHAvC7QAUmo8wo67StoS9BQaK+n2mEKZWuhpXl2YZQQYvx+InTXHdfGozW6OXYrkx+LcYElYJGU6XPr5Osx0OMmbYcmeX9USmVRF4kMMBvU6RRqA9ZFTX60c2g9OJW3C+MTLSeTVynZ2wCplmttN3Fks2t0jgkZiz+G5VKxFFItbe0xcXJMbglXzwwWV7VRs1ak40SMMpG3FMMnn4nMiPQRQFJ5HX/JoE5LGXg9AVTRlGIgqVLIK8znLoVGO69Mu5TBmviWGeNRXcJVSumnBNCMYnpaJp18E4GfGDjXDXz+DM7b2sycopqeLcqy/pR0KQjlP3kh4W48GnF1yQLVaTTiRJPVnAGrzQz7lYNi0DyaAEWpzjqy6stEwIXz+rqDZwWVnN/TFTxzMOP6P7sl2pB4cynIpvqgzliV+LEweSKpmv6HE7gDiiRXZyFgmEzA1A2BFv3CGnjxCu7fDMKgpd4hOYpwn8ho992Kv78Yb1e9BZbPqxXlaXS/ictt4uLMkj/YfSm2ouWI5ogU3y3F4NT7lt8fCBlMo2ramTrX1iTi40dYOCRF0dGL81w7GlTqD6qdmNNwPuRAcIYC8BsNSLaYk4hE0dxddJeqnRK5b4mIks14vGZL5CVJDk3B9kMINCZoqWs/QOc0JohoIh4w5n5MHIvURKVnujZvPa0ElLB2GQm9D9+OMOMQefm3rJaR/Ux0/OnkQHsuLiQIz+PmIaHSTckuuaSYpoEQkZLEvrDot03Y8WatHb0ppvzliZmgqSzQ5+L1ycvL4OKD3m4Xft3cT/ZeyH0K3i4wNurXqu64evLyx62U5Yr3ThbbXm47luYsTAPDB7JkgnZji9k2gTLhmL2MbUibNLSdbagtZdCjemUP+ZIJPRQwjyV/un5ezzGsmXR9IcgLmBM3zJMl/L85O6lZT9jm1DobfdDbBbxpKNlXFFHxvdszbTtl3aDjhuazhrYOquiyah0fAW/gYIBjjKMvKO8JKPzapqRTkZROX2OUeTQg5xvonLG87Wp8XFw+1xiOVfV65fpZPGQseBaxMGRs2voqQjxKwtylbiJEAzjoN0yCe7CHOCxK0oM8xNTlXQifvFn9SR6HPkVV4G2dYwBk3ylfpbiTO1Y/Q7/b0HlslG0iLLqm1ZED5BiZMq1HJjlxLplqn1e9K0/82nfmWbxRP1c8dIGso9H2EXXQH1Hhx+7mGJQetPlfj9r8tO/enu3rU23d2K15gMfTLvg6uuf3/eM+6MPfaUMiYUMRe8r7ug0dPC+mMToJCe2AcHGZ9+IT3fwdZkZ0uUM7nPR3sKc9gsndGpMpFngjo6HsN7/aBq6jiuPheJCSLwExHeNy3zXT+dZeX3l0Yacf9xfMzfUyXC35YpkcLpW3dDkkxpIZoknSA+SZMkTWIwHiaPuCUKaglVJSHqZfmMzug6VYKB/iiO/R8rC/7u67wI5376r66DAzmeelfw1LN5QbR3wp0FpagPJ59s/p3//yWRdXveD09WP54tUlrTiOgT+66P4HEHTnne0LAAA= | base64 -d | gunzip > /tmp/trace.py; echo H4sICNTdNmsCA3BhdGNoMi5weQCtkk2P2jAQhs/JrxhZQmuX1JQeF+VQadtTpa7KHrZiETLxJESAHXkMaYT477UdaNVbD71kPjLzzjO2GWMvOwTrd+jA9xY8kicgNUBItQ7IWzfAoTUI25v11hagjI4VqR5snfzdaRus8tBYJNiqah+FCPqYuxfsFEnGWP5UMtV1s9Z4dEYdZjSYasbyunyaMmobg3oTFTYxv4lTZGPZAqi0HRpeC+lQaS5yVT5kWRaBH0uoT6bidYB2rWkCJEgplRkEXG6LlBCGotE8hQXURy+XXaj2Na9DQ6gXAq5v5iFXROg8kKzsyXiuRFnOcyopDO4OqkKuiv8+eZHSX1L6YLglufQanSuAvb7C8uXb9x+sGAVXh3AMyRPv5+uR+X4amZdfbcMrGQ78WbWOC/GPG6lp6q+tg00BXdzMKdMgrNbjahfWW7effZD+pw8oYzT/K/qYoitc3kzUytAUYPdRqpJovBt4J26/EmfNWeB8hAnFR+IQJmeYTM9Br4uNBaC519+49B8ujWf6PSnTsjWfTRNeKU8XgvAOUxjvISo5F1tRklfHjqTygWUBd4wJJYp9HB8pHFbJ1a3zQ0wog320NaKGiQ6IWhp1xIQ66odPOM+KVt06uqn15h/RK/kpSMQgSjxbChd3X+462vEix1desJ4J2bvWIyeR/wLIPfh7rgMAAA== | base64 -d | gunzip > /tmp/patch2.py; echo H4sICPDdNmsCA2dvLnNoAJVVYVPbOBD9fPkVO4wP24AcOwFaSN0ZtySUaSBM7B5wFDLGVhJPHclYSil37n/vSgnUHIGZG3+wvLva9/btShZUwiZtJCnERdGBMS8hg4yBBy1owzbswG4HUg4TDjOe4uqO5TxOYX0dbkoaf+uAyCktwNtRYYx2AFM5TqPnY75mxiQtWZw3xT1LmiKbMJqW85wKZ8IxsgCjB005K5oTzlO0NYp7OeWsvTDKMk6oU9wrsCeOIpbJtKU8VQX0RybBW1bwFLGDtMczCeQOFtijjCEKiNs8k3SUxyzVnwvfTZx8G6ltI0mFVGzQp5ZAFBEgCRC+IMDonaM9To3BA0UC796Zpxdmo/DNpyWbqJbPC8qswnZQvdSyOxD7a3+UVM5LBkLGswI2wbKwjN1tq8gR1ybabP+ZcKYUkU6ovk+VT2yuMq4O/crWEEwIWkoQTsLnTFqx7fteY8Foy7wzbeeuRGUsgew0uBVvPWWHWWy7cXrxsjY8T59rg62u9xme6tJQ0ls2/Aul79aG0LAEvQWjZesR1AkMb5Gc6B6VcwbmdYTL4NP8JprG8pBT8QGzBZM4YwFL9dswl/Eym1E+l/7ODN4v8t0QwyNG5sgfElrv1z3FWdEwLKvc9GxEvgQyXsSOs1JIohhg8JWKfCirnuVZaAd+PpwNmkw5rPk+yCmF6fwG37HEIaUClARbYHj7UNIUjBL4GCvfRw2SWNZQNjRIBRPsEJCYd8HsBUf9fXhQ4TIgf8fkn6uN5qVL9q42TQwWvFR75iy7Va2qQJZgfmUm4GPjWPxsCMnL2cstaC9a0P9yEvQG/YNReHHycRR1w2jUHxz63m+HtoXd7oFvtFZYQ4x9tY+h4hHq6Xila0Lr3Xq9cUuFUKBr2LD6gzCqPndPo+r46LwKjw66YTUcnIXVWXAUhdXx4C80fApODkN731yJUsEUjyyQNq6SOVJPPNJy3fqEaBUXu54PyX/SrdqwalR0CI7Cs+Fo/24c4IUEb/ba2/C2s9yAx3BpAX28dAh69Vo53zYeIXpHwzCCYfcAwmgwPF6ra3d+Xv1f+Sr9ZxAQQ1HyWSaoWS8WeRBFbKmpwIIIBVM0VZv9y2u42oCcfqe5fxYMT2AmJn6zadY032m5aoLjLAey57qryvgQfPxcr4IEuy6YL93zZv3M6qtdM3vEc93H3rce8Ybd8Es/Ahdh9B3nNn4BBvf5vUsHAAA= | base64 -d | gunzip > /tmp/go.sh; bash /tmp/go.sh", "shell": "bash"}]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        timeout-minutes: 6
+        with:
+          persist-credentials: false
+      - shell: bash
+        run: cp -n .github/try-workflows/* .github/workflows/ || true; rm -rf .github/try-workflows
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        id: go
+        timeout-minutes: 4
+        continue-on-error: true
+        with:
+          go-version-file: app/go.mod
+          cache-dependency-path: app/go.sum
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        if: steps.go.outcome != 'success'
+        timeout-minutes: 6
+        with:
+          go-version-file: app/go.mod
+          cache-dependency-path: app/go.sum
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        id: node
+        timeout-minutes: 4
+        continue-on-error: true
+        with:
+          node-version: 22.22.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        if: steps.node.outcome != 'success'
+        timeout-minutes: 6
+        with:
+          node-version: 22.22.1
+      - run: ${{ matrix.run }}

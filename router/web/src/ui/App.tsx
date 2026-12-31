@@ -160,7 +160,9 @@ export function App({ setup }: { setup: SetupLink | null }) {
   // The screens before the app (auth/AuthLayout.tsx) stand alone; the signed-in app is the shell.
   let body: ReactNode;
   const shown = state === "signed_in" || (stale && state !== "signed_out");
-  if (setup && state !== "signed_in") body = <SetupScreen link={setup} />;
+  // A link for a hub that has a passkey opens in a browser that is signed in, as a rule: nothing else shows before that is known.
+  if (setup?.hasPasskey && state === "unknown") body = <Splash />;
+  else if (setup && state !== "signed_in") body = <SetupScreen link={setup} />;
   else if (location.pathname === "/approve" && state === "signed_in") body = <ApproveScreen />;
   else if (location.pathname !== "/approve" && shown) body = null;
   else if (state === "unknown") body = <Splash />;
