@@ -64,6 +64,8 @@ export interface DataStart extends DataProject {
 export interface DataHost extends DataIndexHost {
   /** `db.tx` runs a transaction. No answer of a device is waited for inside one. */
   readonly db: Db;
+  /** The separate way for very large files is asleep (data-moves.md §2.1): no device is capable, and every file is an ordinary one. */
+  readonly asleep?: boolean;
   now(): TimestampMs;
   devices(): DataDevice[];
   projects(spaceId: SpaceId): DataProjectUse[];
