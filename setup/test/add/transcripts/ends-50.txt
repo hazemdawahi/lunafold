@@ -158,8 +158,9 @@
     takes about 1 min
     Starting Lunafold on build-box, a few
     seconds
-  × This line does not work any more. Your
-    dashboard shows what is next.
+  × This line does not work any more. To add
+    this server, type on your computer: npx
+    lunafold add user@server
 (1)
 
 == refused
@@ -180,8 +181,9 @@
     takes about 1 min
     Starting Lunafold on build-box, a few
     seconds
-  × This server was not let in. Your dashboard
-    shows why.
+  × This server was not let in. To try again,
+    type on your computer: npx lunafold add
+    user@server
 (1)
 
 == expired
@@ -202,8 +204,9 @@
     takes about 1 min
     Starting Lunafold on build-box, a few
     seconds
-  × The hour of this line is over. Make a new
-    one on your dashboard.
+  × The hour of this line is over. To add this
+    server, type on your computer: npx lunafold
+    add user@server
 (1)
 
 == job_runs
