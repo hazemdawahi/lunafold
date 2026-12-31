@@ -181,7 +181,7 @@ func (e *Enrollment) Run(ctx context.Context, code string) (contract.EnrollRespo
 		case ctx.Err() != nil:
 			return none, ctx.Err()
 		default:
-			if text := err.Error(); text != told {
+			if text := slog.AnyValue(err).Resolve().String(); text != told { // with the cause
 				log.Warn("enrollment failed; asking again", "error", text)
 				told = text
 			}

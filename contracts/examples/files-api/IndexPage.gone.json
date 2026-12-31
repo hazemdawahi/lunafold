@@ -1,0 +1,20 @@
+{
+  "asOfSeq": 4812,
+  "entries": [],
+  "gone": [
+    {
+      "path": "work/shop/old.txt",
+      "signed": {
+        "format": 1,
+        "key": 0,
+        "by": "dev_01kdq0000000000000000000bb",
+        "list": 7,
+        "chain": "1d3f9479e0934b37",
+        "before": 1798500000000,
+        "stamp": 1798560000000,
+        "sig": "GGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGG"
+      }
+    }
+  ],
+  "nextCursor": null
+}
