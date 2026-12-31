@@ -20,12 +20,34 @@ import (
 // does in the other position a job does here. The hub follows the same variable (routerfixture).
 var sessionsOn = os.Getenv(routerfixture.SessionsVariable) == "on"
 
-// sessionsEnv is what each program of Lunafold gets of it.
+// bigFilesOn: with LUNAFOLD_TEST_BIG_FILES=on the separate way for very large files is awake, which people do not get (config.md §3).
+var bigFilesOn = os.Getenv(routerfixture.BigFilesVariable) == "on"
+
+// allAwake: what else sleeps in this version (contracts/launch.md) is awake, together with the sessions, or alone with the
+// value awake. The hub follows the same variable.
+var allAwake = sessionsOn || os.Getenv(routerfixture.SessionsVariable) == "awake"
+
+// sessionsEnv is what each program of Lunafold gets of all three.
 func sessionsEnv() []string {
+	var env []string
 	if sessionsOn {
-		return []string{"LUNAFOLD_SESSIONS=on"}
+		env = append(env, "LUNAFOLD_SESSIONS=on")
 	}
-	return nil
+	if bigFilesOn {
+		env = append(env, "LUNAFOLD_BIG_FILES=on")
+	}
+	if allAwake {
+		env = append(env, "LUNAFOLD_TEST_HOOKS=1", "LUNAFOLD_AWAKE=all")
+	}
+	return env
+}
+
+// needAwake is for a test that is only about what sleeps in this version. It runs every night (D-1394).
+func needAwake(t *testing.T) {
+	t.Helper()
+	if !allAwake {
+		t.Skip("about what sleeps in this version; " + routerfixture.SessionsVariable + "=on or awake runs this test")
+	}
 }
 
 func needSessions(t *testing.T) {
@@ -100,8 +122,8 @@ func beginsIn(t *testing.T, r *routerfixture.Router, folder, command string) str
 }
 
 // talks puts a conversation with words, which have no quote in them, into the hub, as a computer does on which somebody
-// typed them in Claude Code. `seen` says that nothing was stored before (state.md §4.1): so a hub takes it only while it has
-// no sessions of our own.
+// typed them in Claude Code. A hub as people get it has to refuse them: conversations sleep there (contracts/launch.md §1).
+// `seen` says that nothing was stored before (state.md §4.1): so a hub takes it only while it has no sessions of our own.
 func talks(t *testing.T, r *routerfixture.Router, words string) {
 	t.Helper()
 	s := asComputer(t, r)
@@ -122,7 +144,7 @@ func talks(t *testing.T, r *routerfixture.Router, words string) {
 	if res.StatusCode != http.StatusCreated {
 		t.Fatalf("the hub does not store the words of a conversation: %s", res.Status)
 	}
-	s.ask(t, http.MethodPost, "/v1/ns/agt_claude/commit", map[string]any{
+	status, answer := s.answer(t, http.MethodPost, "/v1/ns/agt_claude/commit", map[string]any{
 		"idempotencyKey": "image-test-" + id,
 		"changes": []any{map[string]any{
 			"op": "put", "path": "sessions/" + id + "/transcript.jsonl", "base": map[string]bool{"absent": true}, "kind": "file",
@@ -131,7 +153,14 @@ func talks(t *testing.T, r *routerfixture.Router, words string) {
 		}},
 		"seen":    map[string]int{id: 0},
 		"options": map[string]bool{"autoParents": true},
-	}, &struct{}{})
+	})
+	if !allAwake {
+		if status != http.StatusNotImplemented || !strings.Contains(string(answer), `"feature":"agent_state"`) {
+			t.Errorf("a hub as people get it answers to a conversation: %d %s", status, answer)
+		}
+	} else if status != http.StatusOK {
+		t.Fatalf("the hub does not store a conversation: %d %s", status, answer)
+	}
 }
 
 // asComputer is a computer of the owner that asks the hub's server.
@@ -182,11 +211,14 @@ func findJob(t *testing.T, r *routerfixture.Router, id string) serverJob {
 	return serverJob{}
 }
 
-// start asks for the start as a computer does whose git has the name of Ada Example in this folder.
+// start asks for the start as a computer does whose git has the name of Ada Example in this folder: signed by that computer, and the
+// answer is the server's own (jobs.md §15).
 func (s *startServer) start(t *testing.T, job, cwd, command string) (a startAnswer) {
 	t.Helper()
-	s.ask(t, http.MethodPut, "/v1/devices/"+s.id+"/jobs/"+job, map[string]any{"spaceId": s.router.SpaceID, "cwd": cwd, "command": command, "seq": s.head(t),
-		"agent": "image test", "git": map[string]string{"name": "Ada Example", "email": "ada@example.com"}}, &a)
+	if err := s.router.Call("start", map[string]any{"job": job, "to": s.id, "cwd": cwd, "command": command, "seq": s.head(t),
+		"agent": "image test", "git": map[string]string{"name": "Ada Example", "email": "ada@example.com"}}, &a); err != nil {
+		t.Fatal(err)
+	}
 	return a
 }
 
