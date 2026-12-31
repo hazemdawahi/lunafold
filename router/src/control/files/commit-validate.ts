@@ -2,6 +2,7 @@
 import { DEFAULTS, type Base, type Change, type CommitRequest } from "../../../../contracts/ts/src/index.ts";
 import { contentIdOf, FilesError, symlinkContentIdOf, validatePath } from "../../../../contracts/ts/src/files-service.ts";
 import { isRecord, utf8Bytes } from "../../lib/json.ts";
+import { parseSigned } from "./signed.ts";
 import { isAncestor } from "./tree.ts";
 
 const HEX64 = /^[0-9a-f]{64}$/;
@@ -54,6 +55,7 @@ export async function parseCommitRequest(body: unknown): Promise<CommitRequest> 
   for (const [i, c] of raw.entries()) {
     const f = `changes[${i}]`;
     if (!isRecord(c)) throw bad(f, "not_an_object");
+    const signed = c["signed"] === undefined ? {} : { signed: parseSigned(c["signed"], (reason) => bad(`${f}.signed`, reason)) };
     switch (c["op"]) {
       case "put": {
         const p = path(c["path"], `${f}.path`);
@@ -61,7 +63,7 @@ export async function parseCommitRequest(body: unknown): Promise<CommitRequest> 
         const mtimeMs = int(c["mtimeMs"], `${f}.mtimeMs`, -8.64e15);
         const contentId = c["contentId"];
         if (typeof contentId !== "string" || !HEX64.test(contentId)) throw bad(`${f}.contentId`, "format");
-        const change: Record<string, unknown> = { op: "put", path: p, base: base(c["base"], `${f}.base`, false), kind, mtimeMs, contentId };
+        const change: Record<string, unknown> = { op: "put", path: p, base: base(c["base"], `${f}.base`, false), kind, mtimeMs, contentId, ...signed };
         if (c["conflictOf"] !== undefined && c["conflictOf"] !== null) {
           const co = c["conflictOf"];
           if (!isRecord(co) || typeof co["path"] !== "string" || typeof co["deviceName"] !== "string" || !Number.isSafeInteger(co["at"])) {
@@ -72,6 +74,14 @@ export async function parseCommitRequest(body: unknown): Promise<CommitRequest> 
         if (c["neverSyncOverride"] !== undefined) {
           if (c["neverSyncOverride"] !== true) throw bad(`${f}.neverSyncOverride`, "only_true");
           change["neverSyncOverride"] = true;
+        }
+        if (c["result"] !== undefined) {
+          if (c["result"] !== true || change["neverSyncOverride"] === true) throw bad(`${f}.result`, "only_true");
+          change["result"] = true;
+        }
+        if (c["cut"] !== undefined) {
+          if (c["cut"] !== true || change["result"] !== true) throw bad(`${f}.cut`, "only_true");
+          change["cut"] = true;
         }
         if (c["fromData"] !== undefined) change["fromData"] = int(c["fromData"], `${f}.fromData`, 1);
         if (c["bytesFrom"] !== undefined) {
@@ -107,7 +117,7 @@ export async function parseCommitRequest(body: unknown): Promise<CommitRequest> 
         break;
       }
       case "mkdir": {
-        const change: Change = { op: "mkdir", path: path(c["path"], `${f}.path`), base: base(c["base"], `${f}.base`, false)!, mtimeMs: int(c["mtimeMs"], `${f}.mtimeMs`, -8.64e15) };
+        const change: Change = { op: "mkdir", path: path(c["path"], `${f}.path`), base: base(c["base"], `${f}.base`, false)!, mtimeMs: int(c["mtimeMs"], `${f}.mtimeMs`, -8.64e15), ...signed };
         if (c["fromData"] !== undefined) change.fromData = int(c["fromData"], `${f}.fromData`, 1);
         if (c["movedFrom"] !== undefined) change.movedFrom = path(c["movedFrom"], `${f}.movedFrom`);
         else if (c["movedFromVersion"] !== undefined || c["seenSeq"] !== undefined) throw bad(`${f}.movedFrom`, "required");
@@ -118,13 +128,18 @@ export async function parseCommitRequest(body: unknown): Promise<CommitRequest> 
       }
       case "delete": {
         if (c["recursive"] !== undefined && typeof c["recursive"] !== "boolean") throw bad(`${f}.recursive`, "type");
-        const change: Change = { op: "delete", path: path(c["path"], `${f}.path`), base: base(c["base"], `${f}.base`, false)!, recursive: c["recursive"] === true };
+        const change: Change = { op: "delete", path: path(c["path"], `${f}.path`), base: base(c["base"], `${f}.base`, false)!, recursive: c["recursive"] === true, ...signed };
         // seenSeq counts for a recursive delete only (state.md §4.1); a plain delete has its base and dir_not_empty.
         if (c["seenSeq"] !== undefined) {
           const seen = int(c["seenSeq"], `${f}.seenSeq`);
           if (change.recursive === true) change.seenSeq = seen;
         }
         changes.push(change);
+        break;
+      }
+      case "sign": {
+        if (signed.signed === undefined) throw bad(`${f}.signed`, "required");
+        changes.push({ op: "sign", path: path(c["path"], `${f}.path`), base: base(c["base"], `${f}.base`, false)!, ...signed } as unknown as Change);
         break;
       }
       case "move":

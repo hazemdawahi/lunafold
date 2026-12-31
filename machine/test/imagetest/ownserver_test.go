@@ -22,7 +22,7 @@ const (
 	msgInstalled   = "Own machine installed and online."
 	msgUpdating    = "Updating the machine on %s to %s over SSH."
 	msgUpdated     = "Own machine updated to %s and online."
-	msgNotOnline   = "is not online after 2 minutes: the router shows it offline."
+	msgNotOnline   = "is not online after 2 minutes: your hub shows it offline."
 	msgTodoLogs    = "The one thing to do: on the server, run `docker logs --tail 20 lunafold-machine` (`sudo docker logs ...` when your user may not use Docker) and fix what its last lines say. Most often the server cannot reach %s over HTTPS (port 443 out)."
 	msgTodoLine    = "The one thing to do: if the line you ran on the server stopped with an error, fix what it said and run the line again;"
 	msgSSHFailed   = "Installing on %s failed (exit %d)."

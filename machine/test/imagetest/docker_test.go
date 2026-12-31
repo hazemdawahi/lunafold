@@ -8,6 +8,7 @@
 //   - LUNAFOLD_TEST_PREFIX starts every Docker name the tests create (default lunafold-c1-);
 //   - LUNAFOLD_TEST_ROUTER_PORT is the router's port (default 18960; its inspector uses the next one);
 //   - LUNAFOLD_TEST_SESSIONS=on tests sessions of our own (sessions_test.go); without it all is as people get it.
+//   - LUNAFOLD_TEST_BIG_FILES=on wakes the separate way for very large files, and runs the tests about it.
 //
 // Tests that need a router share one real router under wrangler dev (main_test.go).
 package imagetest
@@ -140,7 +141,7 @@ func sh(t *testing.T, user, script string) (string, error) {
 }
 
 type runOpts struct {
-	// router connects the runner to the test router with a fresh enrollment code (rewrite mode unless env says
+	// router connects the runner to the test router, whose owner let it in (letIn; rewrite mode unless env says
 	// otherwise); without it the router URL does not resolve and the token is fake.
 	router     bool
 	env        map[string]string // added to the runner environment; "" removes a variable
@@ -200,21 +201,20 @@ func startRunner(t *testing.T, o runOpts) string {
 		env["CLAUDE_CODE_OAUTH_TOKEN"], env["ANTHROPIC_API_KEY"] = fakeOAuth, fakeAPIKey
 		env["LUNAFOLD_ACP_AGENT_COMMAND"] = `["` + probeTool + `","--exec","` + toolsMount + `/fake-acp-agent"]`
 	}
-	args := []string{"run", "-d", "--name", name, "--platform", platform(t), "-v", tools + ":" + toolsMount + ":ro"}
+	if allAwake {
+		env["LUNAFOLD_TEST_HOOKS"], env["LUNAFOLD_AWAKE"] = "1", "all"
+	}
+	args := []string{"create", "--name", name, "--platform", platform(t), "-v", tools + ":" + toolsMount + ":ro"}
 	if o.router {
 		r := testRouter(t)
 		url, extra := r.ForContainers()
-		var code struct {
-			Code string `json:"code"`
-		}
-		if err := r.Call("enrollmentCode", nil, &code); err != nil {
-			t.Fatal(err)
-		}
 		delete(env, "LUNAFOLD_MACHINE_TOKEN")
 		env["LUNAFOLD_ROUTER_URL"] = url
-		env["LUNAFOLD_ENROLL_CODE"] = code.Code
 		env["LUNAFOLD_PATH_MODE"] = "rewrite"
 		env["LUNAFOLD_TEST_HOOKS"] = "1"
+		if bigFilesOn {
+			env["LUNAFOLD_BIG_FILES"] = "on"
+		}
 		env["LUNAFOLD_TEST_CA_FILE"] = caMount
 		args = append(append(args, "-v", r.CAFile+":"+caMount+":ro"), extra...)
 	}
@@ -243,6 +243,10 @@ func startRunner(t *testing.T, o runOpts) string {
 		args = append(args, img)
 	}
 	mustDocker(t, args...)
+	if o.router {
+		letIn(t, testRouter(t), name)
+	}
+	mustDocker(t, "start", name)
 	return name
 }
 
