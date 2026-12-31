@@ -1,0 +1,34 @@
+    used_storm_sync_test.go:78: LUNAFOLD_TEST_SEED=4323322 breaks a promise:
+        - srv flush    "" "" #69: write tmp: no space left on device
+        The shortest list of steps that still fails:
+          1 Bob write    "notes/more/out/x.txt" "" #19
+          2 srv use      "solo/src" "" #20
+          3 srv clone    "solo/vendor/lib" "work/game" #21
+          4 Bob commit   "solo" "" #37
+          5 srv move     "work/.gitignore" "solo" #38
+          6 srv write    "solo/vendor/runs/r1/log.txt" "" #39
+          7 srv use, cut "notes/more" "" #2
+          8 Ada flush    "" "" #44
+          9 srv flush    "" "" #45
+         10 Ada flush    "" "" #46
+         11 Ada write    "solo/vendor/out/x.txt" "" #47
+         12 srv full     "" "" #48
+         13 srv move     "work/game" "play/game" #49
+         14 srv write    "solo/vendor/lib/a.txt" "" #50
+         15 Bob flush    "" "" #51
+         16 srv write    "play/game/first.txt" "" #58
+         17 srv write    "play/game/first.txt" "" #59
+         18 srv gc       "solo" "" #60
+         19 Ada clone    "work/notes/lib" "work/api" #61
+         20 srv worktree "solo" "work/notes" #62
+         21 Bob write    "work/api/src/out/x.txt" "" #63
+         22 srv write    "play/game/first.txt" "" #64
+         23 srv use      "play" "" #65
+         24 Bob flush    "" "" #66
+         25 srv write    "play/game/first.txt" "" #67
+         26 srv repo     "solo/vendor/lib" "" #68
+         27 srv flush    "" "" #69
+    used_storm_sync_test.go:63: 98 seeds from 4323227 on: 214 projects came by Use, 351 folders joined by themselves, 127 stayed on the server
+--- FAIL: TestServerProjectsStorm (0.00s)
+    --- FAIL: TestServerProjectsStorm/part_3 (233.14s)
+FAIL

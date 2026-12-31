@@ -1,0 +1,50 @@
+    used_storm_sync_test.go:78: LUNAFOLD_TEST_SEED=25751816 breaks a promise:
+        - Srv does not have work/api/.git/worktrees/api-fix/gitdir, which the hub has
+        The shortest list of steps that still fails:
+          1 srv delete   "play" "" #24
+          2 srv use, cut "work" "" #4
+          3 Ada worktree "play/deep/tool" "work/api/trees" #26
+          4 srv use      "work/api" "" #30
+          5 srv write    "work/api/trees/runs/r1/log.txt" "" #31
+          6 Ada branch   "solo" "" #32
+          7 srv feed     "" "" #33
+          8 Ada flush    "" "" #34
+          9 Bob flush    "" "" #35
+         10 srv flush    "" "" #36
+         11 Bob delete   "notes" "" #37
+         12 Bob repo     "play/api" "" #38
+         13 srv move     "work/api-fix" "play/solo" #39
+         14 Ada write    "solo/src/out/x.txt" "" #40
+         15 srv use      "play/deep/tool" "" #41
+         16 srv lost     "" "" #42
+         17 srv use      "play/deep/tool" "" #43
+         18 srv flush    "" "" #44
+         19 Bob prune    "work/api-fix" "" #45
+         20 srv move     "work/api" "notes/more" #46
+         21 srv flush    "" "" #47
+         22 srv move     "notes/more/trees/runs" "notes" #48
+         23 Ada mkdir    "work/solo" "" #49
+         24 Ada prune    "work/api" "" #50
+         25 srv restart  "" "" #51
+         26 srv restart  "" "" #59
+         27 Bob apply    "" "" #60
+         28 srv delete   "notes/more/first.txt" "" #61
+         29 Bob move     "work" "runs/extra" #62
+         30 srv write    "notes/more/.gitignore" "" #63
+         31 srv write    "notes/runs/r1/out/x.txt" "" #64
+         32 srv repo     "work/api" "" #65
+         33 srv gc       "work/api" "" #66
+         34 srv flush    "" "" #67
+         35 srv full     "" "" #68
+         36 Ada write    "play/new/c.txt" "" #69
+         37 Ada repo     "play/deep/lib" "" #70
+         38 srv delete   ".gitignore" "" #71
+         39 Bob flush    "" "" #72
+         40 srv flush    "" "" #73
+         41 srv delete   "work/api/trees/runs/src/main.txt" "" #74
+         42 srv restart  "" "" #75
+         43 srv commit   "notes/more" "" #76
+    used_storm_sync_test.go:63: 112 seeds from 25751710 on: 237 projects came by Use, 372 folders joined by themselves, 153 stayed on the server
+--- FAIL: TestServerProjectsStorm (0.00s)
+    --- FAIL: TestServerProjectsStorm/part_0 (261.31s)
+FAIL

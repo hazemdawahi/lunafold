@@ -1,0 +1,16 @@
+    used_storm_sync_test.go:78: LUNAFOLD_TEST_SEED=346858777 breaks a promise:
+        - the server sends runs with the list ["work"]
+        - the server sends runs/r1 with the list ["work"]
+        The shortest list of steps that still fails:
+          1 srv lost     "" "" #18
+          2 srv write    "runs/r1/log.txt" "" #23
+          3 srv use      "work" "" #24
+          4 srv write    "work/api/.gitignore" "" #26
+          5 Ada flush    "" "" #27
+          6 srv delete   "runs/r1/log.txt" "" #31
+          7 srv gc       "work/api" "" #32
+          8 srv restart  "" "" #33
+    used_storm_sync_test.go:63: 15 seeds from 346858763 on: 39 projects came by Use, 32 folders joined by themselves, 14 stayed on the server
+--- FAIL: TestServerProjectsStorm (0.00s)
+    --- FAIL: TestServerProjectsStorm/part_1 (60.67s)
+FAIL

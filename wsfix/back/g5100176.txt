@@ -1,0 +1,4 @@
+LUNAFOLD_TEST_SEED=5100176 x
+  1 Bob move     ".gitignore" "lib" #54
+  2 srv mkdir    "lib" "" #59
+  3 srv use, cut "work/lib" "" #8

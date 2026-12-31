@@ -1,0 +1,33 @@
+
+  ☾ Lunafold 0.4.0
+
+  ✓ This Mac: macOS 26.1, Apple silicon
+  ✓ Claude Code, signed in
+  ✓ Your folder: ~/dev, 12 projects.
+    Another folder? Press f
+
+  ◔ 1 of 1  Your recovery code
+    It opens in your browser now. Save it, then
+    confirm.
+  ! Another computer began here: MacBook Air. If
+    it is not yours, somebody is in your
+    Cloudflare account: change its password.
+    Your hub runs in your own account there.
+    Your browser opens now: sign in, then choose
+    Allow.
+  ✓ Signed in: Sam's Account.
+  ✓ Found dev, made on Owners-MacBook-Pro on Jan
+    15. This Mac joins it.
+  ✓ This computer is Owners-MacBook-Pro in dev.
+    ~/dev has files already, and they stay as
+    they are. Your workspace goes to ~/dev-2.
+  ✓ Your folder is ~/dev-2. Your files and
+    conversations download in the background.
+  ✓ Claude Code, signed in
+  ✓ Lunafold runs on this computer now, and
+    starts by itself.
+
+  ○ ◔ ●  Full moon: this computer is in dev.
+  Your other computers can run commands here.
+  Next: `cd ~/dev-2` and go on where you
+  stopped.

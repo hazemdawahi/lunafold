@@ -1,0 +1,7 @@
+{
+  "spaceId": "spc_01m4ct3ve8hmpcbsmmqz5y9jyz",
+  "cwd": "shop",
+  "command": "python train.py",
+  "seq": 4170,
+  "live": false
+}
