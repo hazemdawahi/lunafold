@@ -38,7 +38,7 @@ func TestPrivateFileStore(t *testing.T) {
 		t.Helper()
 		v, err := s.Get(ctx, contract.KeychainDeviceToken)
 		var exp *ExposedError
-		if !errors.As(err, &exp) || v != "" || !strings.Contains(err.Error(), "Revoke this device") {
+		if !errors.As(err, &exp) || v != "" || !strings.Contains(err.Error(), "npx lunafold uninstall, then npx lunafold. Your files stay") {
 			t.Fatalf("%s: read %q, %v", what, v, err)
 		}
 	}

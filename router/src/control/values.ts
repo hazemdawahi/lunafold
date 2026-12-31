@@ -2,8 +2,10 @@
 // copies that a computer sealed for one holder of a key, and the yes of the owner's passkey that hands them to a machine.
 // The router cannot read a value: it keeps bytes for a key that never leaves its holder, and only `mine/copy` and the
 // owner's own copies (owner-key.ts) answer them. What is only about the owner's computers is in values-computers.ts.
+// With a list of machines (§12) that list alone says who gets a copy, each one is kept as its computer signed it, and
+// nobody asks for a yes here.
 import { agentProfile } from "../../../contracts/ts/src/agent-profiles.ts";
-import { DEFAULTS, type AgentKind, type TrustCardValues } from "../../../contracts/ts/src/index.ts";
+import { DEFAULTS, signedBytes, type AgentKind, type DeviceId, type Machine, type MachineList, type Signed, type TrustCardValues } from "../../../contracts/ts/src/index.ts";
 import { FilesError, foldPath, validatePath } from "../../../contracts/ts/src/files-service.ts";
 import {
   isValueName,
@@ -17,13 +19,14 @@ import {
   type OpenedCopy,
   type MyValuesResponse,
   type PutValuesFileRequest,
-  type SealedCopy,
+  type RecoveryCopies,
   type ValuesAsk,
   type ValuesFile,
   type ValuesFileRef,
   type ValuesLeft,
   type ValuesOn,
   type ValuesProject,
+  type ValuesText,
   type ValuesView,
   type ValuesWait,
   type ValuesYes,
@@ -39,7 +42,8 @@ import type { LogItem } from "./files/log.ts";
 import { moverOf, unseen, type Move } from "./files/projects.ts";
 import { inSubtree } from "./files/tree.ts";
 import { holds, readLists } from "./files/within.ts";
-import { bodyOf, int, invalid, notFound, reply, route, str, type Req, type Route } from "./http.ts";
+import { bodyOf, int, invalid, notFound, reply, route, str, type Handler, type Req, type Route } from "./http.ts";
+import { bySigner, parseSigned } from "./lists.ts";
 import { askForYes, dropYesCeremonies, verifyAssertion } from "./routes-auth.ts";
 import { FolderTrustRecords, valuesDigest } from "./trust.ts";
 
@@ -116,6 +120,22 @@ const hasOf = ({ device, at, edited, names, past, own, asIs, kept }: HasRow): Ha
   ...{ past: JSON.parse(past) as string[], own, asIs, row: kept === 1 },
 });
 
+/** A copy that came, as it is kept: `sealed` is its bytes, or the whole `Signed` as it came (§12.2). */
+interface Copy {
+  to: string;
+  sealKey: string;
+  version: number;
+  replaces: number;
+  sealed: string;
+  /** What the signed text says; absent without a list of machines. */
+  text?: ValuesText;
+}
+/** Whom a copy is for that only the recovery code opens (§12.3). */
+const RECOVERY = "recovery";
+/** Whether the list gives a machine the values of a project (trust.md §3.1). */
+export const mayHave = (m: Machine | undefined, { spaceId, root }: ValuesProject): boolean =>
+  m !== undefined && (m.values.all === true || m.values.only?.some((p) => p.spaceId === spaceId && p.root === root) === true);
+
 interface CopyRow {
   device: string;
   space: string;
@@ -135,6 +155,8 @@ interface CopyRow {
   sealed: string | null;
 }
 
+/** The text of a copy that was stored as a `Signed`. */
+const signedText = (kept: string): ValuesText => JSON.parse((JSON.parse(kept) as Signed).text) as ValuesText;
 const refOf = (r: { space: string; root: string; name: string }): ValuesFileRef => ({ spaceId: r.space, root: r.root, name: r.name });
 const placeOf = (r: { space: string; root: string; name: string }): string => JSON.stringify([r.space, r.root, r.name]);
 /** Where `Values.on` has a file. */
@@ -209,7 +231,7 @@ export class Values {
    * repeated request answers `stored` again and changes nothing, not even the names. `gone`: the computer that sent this
    * at that time is removed, or another one has its id since a recovery.
    */
-  put(r: PutValuesFileRequest, by: string, at: number, sealKeyOf: SealKeyOf, gone: (deviceId: string, sentAt: number) => boolean, since = 0): { results: CopyResult[]; fresh: string[] } {
+  put(r: Omit<PutValuesFileRequest, "copies"> & { copies: Copy[] }, by: string, at: number, sealKeyOf: SealKeyOf, gone: (deviceId: string, sentAt: number) => boolean, since = 0): { results: CopyResult[]; fresh: string[] } {
     const place = [r.spaceId, r.root, r.name];
     const known = this.db.one<FileRow>("SELECT * FROM value_file WHERE space = ? AND root = ? AND name = ?", ...place);
     if (known === null && this.db.one<{ n: number }>("SELECT count(*) AS n FROM value_file")!.n >= DEFAULTS.valueFilesMax) {
@@ -219,7 +241,7 @@ export class Values {
     const names = [...new Set(r.names)].sort();
     const fresh: string[] = [];
     const results = r.copies.map((c): CopyResult => {
-      const { stored, ...result } = this.keepCopy(place, c, sealKeyOf(c.to), by, at, edited, names);
+      const { stored, ...result } = this.keepCopy(place, c, sealKeyOf(c.to), by, at, edited, names, gone);
       if (stored) fresh.push(c.to);
       return result;
     });
@@ -261,8 +283,9 @@ export class Values {
     // brought any more (§4.4). What the owner allowed a machine stays.
     if (known?.writer === by && (stays === null || stays === "tracked") && names.length + r.copies.length === 0) {
       this.db.run(
-        "UPDATE value_copy SET seal_key = NULL, sealed = NULL WHERE space = ? AND root = ? AND name = ? AND sealed IS NOT NULL AND device NOT IN (SELECT id FROM device WHERE json_extract(data, '$.kind') = 'machine')",
+        "UPDATE value_copy SET seal_key = NULL, sealed = NULL WHERE space = ? AND root = ? AND name = ? AND sealed IS NOT NULL AND device <> ? AND device NOT IN (SELECT id FROM device WHERE json_extract(data, '$.kind') = 'machine')",
         ...place,
+        RECOVERY,
       );
     }
     return { results, fresh };
@@ -291,7 +314,8 @@ export class Values {
     const same = compared === null && was !== undefined && was.asIs !== null && own <= was.asIs;
     const asIs = left === true ? at : same ? was.asIs : null;
     // A merge has an earlier time as a text that is sent (§4.4) than as one that is here: what it brings is as new as its newest part.
-    const text = left === true && was !== undefined && was.names !== null ? { names: was.names, past: was.past, own: was.own } : { names, past, own: Math.max(own, was?.row === true ? was.own : 0) };
+    // Of a file that was left as it is nobody said the time, so what stood there is none (`own` is when it said so).
+    const text = left === true && was !== undefined && was.names !== null ? { names: was.names, past: was.past, own: was.own } : { names, past, own: Math.max(own, was?.row === true && was.names !== null ? was.own : 0) };
     const is: Has = { device, at: was === undefined || (was.edited === null && edited !== null) ? at : was.at, edited, ...text, asIs, row: was?.row ?? true };
     if (JSON.stringify(is) !== JSON.stringify(was)) this.keep(place, is);
   }
@@ -310,14 +334,24 @@ export class Values {
     );
   }
 
-  /** values.md §4.2, step 3, for one copy. `stored`: it is new here. `key`: the present one of whoever it is for. */
-  private keepCopy(place: string[], c: SealedCopy, key: string | undefined, by: string, at: number, edited: number | null, names: string[]): CopyResult & { stored: boolean } {
+  /** values.md §4.2, step 3, for one copy. `stored`: it is new here. `key`: the present one of whoever it is for. `gone` as in `put`. */
+  private keepCopy(place: string[], c: Copy, key: string | undefined, by: string, at: number, edited: number | null, names: string[], gone: (deviceId: string, sentAt: number) => boolean): CopyResult & { stored: boolean } {
     const held = this.db.one<CopyRow>(`SELECT * FROM value_copy WHERE ${COPY}`, c.to, ...place);
     const version = held?.version ?? 0;
     const refused = (status: CopyResult["status"]) => ({ to: c.to, status, version, stored: false });
     if (key !== c.sealKey) return refused("no_key");
     if (c.version === version && c.sealed === held?.sealed) return refused("stored");
-    if (c.replaces !== version || c.version <= version) return refused("stale");
+    if (c.text?.was !== undefined) {
+      // The same bytes with another signature, before the computer that sealed them is removed (§12.6): no new text, and no
+      // word about the file on the computer that signs.
+      if (c.version !== version || held?.sealed == null || signedText(held.sealed).sealed !== c.text.sealed) return refused("stale");
+      this.db.run(`UPDATE value_copy SET writer = ?, sealed = ? WHERE ${COPY}`, by, c.sealed, c.to, ...place);
+      return refused("stored");
+    }
+    // A number that no clock reaches counts only while the computer that made it is on the list (§12.2).
+    const maker = (): string => (held!.sealed !== null && c.text !== undefined ? signedText(held!.sealed).was : undefined) ?? held!.writer;
+    const taken = version > DEFAULTS.stampClockMaxMs && gone(maker(), held!.at) ? 0 : version;
+    if (c.replaces !== version || c.version <= taken) return refused("stale");
     const on = this.onFile(place).find((o) => o.device === c.to);
     const follows = held?.sealed != null && held.writer === by; // what still waits is as the file that it is of
     if (on !== undefined && !follows && !brings(on, missing(on, names).length > 0, edited ?? at)) return refused("stale"); // it has it (§10.5)
@@ -349,7 +383,7 @@ export class Values {
         const held = this.db.one<{ version: number }>(`SELECT version FROM value_copy WHERE ${COPY}`, to, ...place);
         return { to, status: "stale", version: held?.version ?? 0 };
       }
-      const { stored, ...result } = this.keepCopy(place, { to, sealKey, version, replaces, sealed }, key, of.writer, at, of.edited, []);
+      const { stored, ...result } = this.keepCopy(place, { to, sealKey, version, replaces, sealed }, key, of.writer, at, of.edited, [], () => false);
       fresh ||= stored;
       return result;
     });
@@ -418,15 +452,17 @@ export class Values {
 
   /**
    * `DELETE /v1/values/files` (values.md §4.6): what is known of the files of exactly this place, or of the one with this
-   * name. What a machine was given ends there until a new copy comes, whose version goes on. Returns those machines.
+   * name. What a machine was given ends there until a new copy comes, whose version goes on. Returns those machines. `listed`:
+   * there is a list of machines (§12.1), so every version stays, since a machine takes no lower one, and the copy for the
+   * recovery code too, but for `code`.
    */
-  forget(space: string, root: string, name: string | null): string[] {
+  forget(space: string, root: string, name: string | null, { listed = false, code = false } = {}): string[] {
     const place = [space, root, name];
     const WHERE = "space = ? AND root = ? AND name = coalesce(?, name)";
     const given = this.db.all<{ device: string }>(`SELECT DISTINCT device FROM value_copy WHERE ${WHERE} AND given > 0`, ...place);
     this.db.run(`DELETE FROM value_file WHERE ${WHERE}`, ...place);
-    this.db.run(`DELETE FROM value_copy WHERE ${WHERE} AND given = 0`, ...place);
-    this.db.run(`UPDATE value_copy SET seal_key = NULL, sealed = NULL, given = 3 WHERE ${WHERE}`, ...place);
+    if (!listed) this.db.run(`DELETE FROM value_copy WHERE ${WHERE} AND given = 0`, ...place);
+    this.db.run(`UPDATE value_copy SET seal_key = NULL, sealed = NULL, given = 3 WHERE ${WHERE} AND device <> ?`, ...place, code ? "" : RECOVERY);
     this.db.run(`DELETE FROM value_on WHERE ended = 0 AND ${WHERE}`, ...place);
     if (name === null) this.db.run("DELETE FROM value_again WHERE space = ? AND root = ?", space, root);
     return given.map((c) => c.device);
@@ -447,6 +483,59 @@ export class Values {
     if (!this.yeses().some((y) => valuesYesCovers(parseValuesYes(y.statement)!, f, deviceId, sealKey))) return null;
     if (c.given !== 1) this.db.run(`UPDATE value_copy SET given = 1 WHERE ${COPY}`, ...place);
     return { version: c.version, sealed: c.sealed };
+  }
+
+  // -- with a list of machines (§12) ---------------------------------------------------------------
+
+  /**
+   * `GET /v1/values/mine` there: the copies for this machine of the projects that the list gives it. `asks` and `waiting` only
+   * tell a server that there is more: whether that may come, it reads in its own list.
+   */
+  listed(m: Machine, sealsNow: (deviceId: string) => boolean, has: (p: ValuesProject) => boolean = () => true): Required<MyValuesResponse> {
+    const files = this.db
+      .all<CopyRow>("SELECT space, root, name, version FROM value_copy WHERE device = ? AND sealed IS NOT NULL", m.id)
+      .filter((c) => mayHave(m, refOf(c)))
+      .map((c) => ({ ...refOf(c), version: c.version }));
+    const out: Required<MyValuesResponse> = { files, ended: [], yeses: [], asks: [], waiting: [] };
+    if (m.kind === "computer") return out;
+    const sealed = new Set(files.map(placeOn));
+    for (const { spaceId, root, files: known } of this.projects().filter(has)) {
+      const missing = known.filter((f) => !sealed.has(placeOn({ spaceId, root, name: f.name })));
+      if (!mayHave(m, { spaceId, root })) out.asks.push({ spaceId, root, files: known.length, names: known.reduce((n, f) => n + f.names.length, 0) });
+      else if (missing.length > 0) out.waiting.push({ spaceId, root, files: missing.length, soon: missing.some((f) => sealsNow(f.writer)) });
+    }
+    return out;
+  }
+
+  /** `GET /v1/values/mine/copy` there: the copy as its computer signed it; null for one that `listed` does not name. */
+  signedCopy(m: Machine, f: ValuesFileRef): MyValuesCopy | null {
+    if (!mayHave(m, f)) return null;
+    const c = this.db.one<CopyRow>(`SELECT sealed FROM value_copy WHERE ${COPY} AND sealed IS NOT NULL`, m.id, f.spaceId, f.root, f.name);
+    return c === null ? null : { signed: JSON.parse(c.sealed!) as Signed };
+  }
+
+  /** `GET /v1/values/recovery`: the copies that the recovery code opens, in the order of their places, those behind `after`. */
+  recovery(after: ValuesFileRef | null): RecoveryCopies {
+    const { spaceId = "", root = "", name = "" } = after ?? {};
+    const max = DEFAULTS.valueCopiesPerRequestMax;
+    const rows = this.db.all<CopyRow>(
+      "SELECT space, root, name, sealed FROM value_copy WHERE device = ? AND sealed IS NOT NULL AND (space, root, name) > (?, ?, ?) ORDER BY space, root, name LIMIT ?",
+      ...[RECOVERY, spaceId, root, name, max + 1],
+    );
+    const copies = rows.slice(0, max).map((c) => JSON.parse(c.sealed!) as Signed);
+    return rows.length > max ? { copies, next: placeOf(rows[max - 1]!) } : { copies };
+  }
+
+  /**
+   * A new list came (trust.md §11.1): what was sealed for a machine that is gone, or that lost the project, goes, and so does
+   * what nobody signed. The versions stay, and the copies for the recovery code.
+   */
+  listChanged(list: MachineList): void {
+    const of = new Map(list.machines.map((m) => [m.id as string, m]));
+    for (const c of this.db.all<CopyRow & { signed: number }>("SELECT device, space, root, name, sealed LIKE '{%' AS signed FROM value_copy WHERE sealed IS NOT NULL")) {
+      if (c.signed === 1 && (c.device === RECOVERY || mayHave(of.get(c.device), refOf(c)))) continue;
+      this.db.run(`UPDATE value_copy SET seal_key = NULL, sealed = NULL WHERE ${COPY}`, c.device, c.space, c.root, c.name);
+    }
   }
 
   /** Whether a value of any project is known: the card of a computer that asks says that it gets them (auth.md §4.7). */
@@ -510,11 +599,12 @@ export class Values {
   /**
    * values.md §5.4: the project of this place is not there any more. What was sent and allowed for it until then ends, and a
    * machine that was given something of it empties its files, whatever else it may have. Returns those machines. On the disk
-   * of each of `computers` the project's files may still lie there, and they hear it (§10.5).
+   * of each of `computers` the project's files may still lie there, and they hear it (§10.5). The copy for the recovery code
+   * stays (§12.5).
    */
   projectLeft(space: string, root: string, until: number, computers: readonly string[] = []): string[] {
     const given = this.db.all<{ device: string }>("SELECT DISTINCT device FROM value_copy WHERE space = ? AND root = ? AND given > 0", space, root);
-    this.db.run("UPDATE value_copy SET seal_key = NULL, sealed = NULL, given = iif(given > 0, 3, 0) WHERE space = ? AND root = ? AND at <= ?", space, root, until);
+    this.db.run("UPDATE value_copy SET seal_key = NULL, sealed = NULL, given = iif(given > 0, 3, 0) WHERE space = ? AND root = ? AND at <= ? AND device <> ?", space, root, until, RECOVERY);
     // Sent since, for the project that is there now: the machine still has the text of the one before.
     this.db.run("UPDATE value_copy SET given = 2 WHERE space = ? AND root = ? AND at > ? AND given = 1", space, root, until);
     this.db.run("UPDATE value_file SET names = '[]', stays = NULL WHERE space = ? AND root = ? AND at <= ?", space, root, until);
@@ -564,22 +654,36 @@ export class Values {
 }
 
 const machineOf = (app: App, deviceId: string): StoredDevice | undefined => app.devices.active().find((d) => d.kind === "machine" && d.deviceId === deviceId);
-/** For everybody but `sender`. A computer without a yes, or one that takes none (values.md §10.4), has no key here. */
-const sealKeysOf = (app: App, sender?: string): SealKeyOf => (to) => {
+/**
+ * For everybody but `sender`. A computer without a yes, or one that takes none (values.md §10.4), has no key here. With a list
+ * of machines only that says who may have `project`, and with which key (§12.2).
+ */
+const sealKeysOf = (app: App, sender?: string, project?: ValuesProject): SealKeyOf => (to) => {
+  const list = app.lists.newest();
+  if (list !== null) {
+    if (to === RECOVERY) return list.recovery.seal;
+    const m = list.machines.find((m) => m.id === to);
+    return project !== undefined && to !== sender && mayHave(m, project) ? m!.seal : undefined;
+  }
   const d = app.devices.get(to);
   if (d === null) return app.ownerKeys.of(to)?.sealKey;
   if (d.revokedAt !== null || to === sender) return undefined;
   return d.kind === "machine" || app.computers.wants(d) ? d.sealKey : undefined;
 };
 
-/**
- * Whether this computer can seal now (values.md §6.1): it is online and awake, or it was when the router itself went
- * away. That closes every socket without a word, and the computer comes back by itself.
- */
-export function sealsNow({ devices, hub }: Pick<App, "devices" | "hub">, deviceId: string): boolean {
+/** Whether this computer can seal now (values.md §6.1): it is on and awake. */
+export const sealsNow = (app: Pick<App, "devices" | "hub">, deviceId: string): boolean => app.devices.get(deviceId)?.awake === true && isOn(app, deviceId);
+
+/** Whether this computer was online when the router itself went away. That closes every socket without a word, and it comes back by itself. */
+export function wasCut({ devices, hub }: Pick<App, "devices" | "hub">, deviceId: string): boolean {
   const d = devices.get(deviceId);
-  if (d === null || d.revokedAt !== null || !d.awake) return false;
-  return hub.online(deviceId, d.closedAt, now()) || (d.instanceId !== null && d.closedAt === null && !hub.connected(deviceId));
+  return d !== null && d.revokedAt === null && d.instanceId !== null && d.closedAt === null && !hub.connected(deviceId);
+}
+
+/** Whether this computer is on: it is online, or the router itself cut its line. */
+export function isOn(app: Pick<App, "devices" | "hub">, deviceId: string): boolean {
+  const d = app.devices.get(deviceId);
+  return d !== null && d.revokedAt === null && (app.hub.online(deviceId, d.closedAt, now()) || wasCut(app, deviceId));
 }
 
 /** `values.changed` (values.md §4.3): these devices ask again. */
@@ -630,9 +734,10 @@ export function foldersChanged(app: App, space: string, items: readonly LogItem[
 
 /**
  * `hello.sealKey` (values.md §3.2, §10.1): a first key is kept; another one drops the device's copies and a computer's yes,
- * and is an event. The key of another device is not taken: two of them never share one.
+ * and is an event. The key of another device is not taken: two of them never share one. With a list of machines nobody reads it.
  */
 export function takeSealKey(app: App, d: StoredDevice, key: unknown, at: number): void {
+  if (app.lists.newest() !== null) return; // it stands in the list
   if (typeof key !== "string" || !SEAL_KEY.test(key) || key === d.sealKey) return;
   if (app.devices.active().some((o) => o.sealKey === key)) return;
   if (d.sealKey !== undefined) {
@@ -660,6 +765,34 @@ export function namesIn(names: unknown, field: string): string[] {
   return names;
 }
 
+/**
+ * A copy in a workspace with a list of machines (§12.2). The hub reads the text for its own work, looks whether this computer
+ * signed it for this file, so that no fault of a program takes the place of a good copy, and keeps it as it came. It proves
+ * nothing to a machine: each one checks for itself.
+ */
+function signedCopy({ app, principal }: Req, c: Record<string, unknown>, f: ValuesFileRef): Copy {
+  const signed = parseSigned(c["signed"]);
+  const me = app.lists.newest()!.machines.find((m) => m.id === principal!.id);
+  let t: unknown;
+  let good = false;
+  try {
+    t = JSON.parse(signed.text);
+    good = me?.kind === "computer" && signed.by === me.id && signed.with === "day" && bySigner(me, signedBytes("values", app.deployment()?.deploymentId ?? "", signed, signed.text), signed);
+  } catch {
+    // no text that anybody could read or sign
+  }
+  if (!good) throw invalid("signed", "signature");
+  if (!isRecord(t) || t["spaceId"] !== f.spaceId || t["root"] !== f.root || t["name"] !== f.name) throw invalid("signed", "file");
+  const to = str(t, "to");
+  const [version, edited, sealed] = [int(t, "version", { min: 1 }), int(t, "edited", { min: 0 }), str(t, "sealed", { pattern: SEALED })];
+  const out = t["out"] === undefined ? {} : { out: namesIn(t["out"], "out") };
+  const was = t["was"] === undefined ? {} : { was: str(t, "was") as DeviceId };
+  // It was sealed by the list that it names. A copy for an earlier recovery code never takes the place of one for this code.
+  const then = app.lists.at(signed.list);
+  const sealKey = (to === RECOVERY ? then?.recovery.seal : then?.machines.find((m) => m.id === to)?.seal) ?? "";
+  return { to, sealKey, version, replaces: int(c, "replaces", { min: 0 }), sealed: JSON.stringify(signed), text: { ...f, to: to as ValuesText["to"], version, edited, sealed, ...out, ...was } };
+}
+
 function putFile(req: Req) {
   const { app, at } = req;
   const b = bodyOf(req);
@@ -669,8 +802,9 @@ function putFile(req: Req) {
   if (!isValuesFile(name)) throw invalid("name", "no_environment_file");
   const names = namesIn(b["names"], "names");
   if (!Array.isArray(b["copies"]) || b["copies"].length > DEFAULTS.valueCopiesPerRequestMax) throw invalid("copies", "count");
-  const copies = b["copies"].map((c: unknown): SealedCopy => {
+  const copies = b["copies"].map((c: unknown): Copy => {
     if (!isRecord(c)) throw invalid("copies", "type");
+    if (app.lists.newest() !== null) return signedCopy(req, c, { ...project, name });
     const [version, replaces] = [int(c, "version", { min: 1 }), int(c, "replaces", { min: 0 })];
     return { to: str(c, "to"), sealKey: str(c, "sealKey"), version, replaces, sealed: str(c, "sealed", { pattern: SEALED }) };
   });
@@ -684,7 +818,7 @@ function putFile(req: Req) {
     return d === null || d.revokedAt !== null || app.computers.ownsNo(d, sentAt);
   };
   const file = { ...project, name, names, copies, ...edited, ...(why === undefined ? {} : { left: why }) };
-  const { results, fresh } = app.run(() => app.values.put(file, req.principal!.id, at, sealKeysOf(app, req.principal!.id), gone, app.devices.get(req.principal!.id)?.valuesSince));
+  const { results, fresh } = app.run(() => app.values.put(file, req.principal!.id, at, sealKeysOf(app, req.principal!.id, project), gone, app.devices.get(req.principal!.id)?.valuesSince));
   tellValuesChanged(app, (d) => fresh.includes(d.deviceId) && (d.kind === "machine" || app.computers.takes(d, at)));
   return reply(200, { copies: results });
 }
@@ -697,8 +831,10 @@ function asking(req: Req): [deviceId: string, sealKey: string] {
 
 function wholeView({ app, at, principal }: Req) {
   const on = app.values.on();
-  const view = app.values.view(at, on);
-  const ownerKeys = app.ownerKeys.list();
+  const old = app.lists.newest() === null;
+  const all = app.values.view(at, on);
+  const view = old ? all : { ...all, yeses: [] };
+  const ownerKeys = old ? app.ownerKeys.list() : [];
   // A computer sends the names of its own files only when others stand here. After a recovery it has to: see `ownsNo`.
   const d = app.computers.find(principal!.id);
   const files = d === undefined ? view.files : view.files.map((f) => (f.by === d.deviceId && app.computers.ownsNo(d, f.at) ? { ...f, names: [] } : f));
@@ -713,9 +849,17 @@ function onItsLists({ app, query }: Req): (p: ValuesProject) => boolean {
   return ({ spaceId, root }) => has.get(spaceId)?.(root) === true;
 }
 
+/** The machine that asks as the newest list has it (§12); null: there is no list. */
+function onTheList({ app, principal }: Req): Machine | null {
+  const list = app.lists.newest();
+  return list === null ? null : (list.machines.find((m) => m.id === principal!.id) ?? notFound("this machine is not on the list"));
+}
+
 function mine(req: Req) {
   const { app, at } = req;
+  const m = onTheList(req);
   const computer = app.computers.find(req.principal!.id);
+  if (m !== null) return reply(200, { ...app.values.listed(m, (id) => sealsNow(app, id), onItsLists(req)), ...(computer !== undefined && { ended: app.computers.ended(computer) }) } satisfies MyValuesResponse);
   return reply(200, computer !== undefined ? app.computers.mine(computer, at) : app.values.mine(...asking(req), (id) => sealsNow(app, id), onItsLists(req)));
 }
 
@@ -723,20 +867,39 @@ function mineCopy(req: Req) {
   const { app, at } = req;
   const { spaceId = "", root = "", name = "" } = req.query;
   const f = { spaceId, root, name };
+  const m = onTheList(req);
   const computer = app.computers.find(req.principal!.id);
-  const copy = computer !== undefined ? app.computers.copy(computer, f, at) : app.values.give(...asking(req), f);
+  const copy = m !== null ? app.values.signedCopy(m, f) : computer !== undefined ? app.computers.copy(computer, f, at) : app.values.give(...asking(req), f);
   return reply(200, copy ?? notFound("no copy of this file for this device"));
 }
 
-/** `DELETE /v1/values/files` (values.md §4.6): also of a space that is gone, and `204` when nothing is known there. */
+/** `GET /v1/values/recovery` (values.md §12.3), for a computer: whoever has no recovery code opens none of these. */
+function recoveryCopies(req: Req) {
+  const { after } = req.query;
+  if (after === undefined) return reply(200, req.app.values.recovery(null));
+  let place: unknown;
+  try {
+    place = JSON.parse(after);
+  } catch {
+    place = null;
+  }
+  if (!Array.isArray(place) || place.length !== 3 || !place.every((p): p is string => typeof p === "string")) throw invalid("after", "form");
+  return reply(200, req.app.values.recovery({ spaceId: place[0]!, root: place[1]!, name: place[2]! }));
+}
+
+/**
+ * `DELETE /v1/values/files` (values.md §4.6, §12.1). The copy for the recovery code stays, and goes only when a
+ * computer says `recovery=1`, as `lunafold values forget` does. Also of a space that is gone,
+ * and `204` when nothing is known there.
+ */
 function forgetFiles(req: Req) {
   const { app } = req;
-  const { spaceId, root, name } = req.query;
+  const { spaceId, root, name, recovery } = req.query;
   // An empty `root` is the space's own folder: a field that is missing must never mean that, nor an empty name every file.
   if (!spaceId) throw invalid("spaceId", "required");
   if (root === undefined) throw invalid("root", "required");
   if (name === "") throw invalid("name", "required");
-  const told = app.run(() => app.values.forget(spaceId, root, name ?? null));
+  const told = app.run(() => app.values.forget(spaceId, root, name ?? null, { listed: app.lists.newest() !== null, code: recovery === "1" && app.computers.find(req.principal!.id) !== undefined }));
   tellValuesChanged(app, (d) => told.includes(d.deviceId));
   return reply(204);
 }
@@ -799,16 +962,26 @@ function takeBack(req: Req) {
   return reply(204);
 }
 
+/** What a list of machines took the place of (values.md §12.1): the yes of the hub's page, and all that went with it. */
+export const beforeTheList = (handler: Handler): Handler => (req) => {
+  if (req.app.lists.newest() !== null) throw new FilesError("invalid_state", "with a list of machines this is said on one of the owner's computers", { state: "update" });
+  return handler(req);
+};
+
+/** In the transaction that keeps a new list (trust.md §11.1). */
+export const valuesListChanged = (app: App, list: MachineList): void => app.values.listChanged(list);
+
 export function valuesRoutes(): Route[] {
   return [
     route("GET", "/v1/values", ["web", "admin", "laptop"], wholeView),
     route("PUT", "/v1/values/files", ["laptop"], putFile),
     route("DELETE", "/v1/values/files", ["web", "admin", "laptop"], forgetFiles),
-    route("POST", "/v1/values/again", ["web", "admin"], useComputers),
+    route("POST", "/v1/values/again", ["web", "admin"], beforeTheList(useComputers)),
     route("GET", "/v1/values/mine", ["machine", "laptop"], mine),
     route("GET", "/v1/values/mine/copy", ["machine", "laptop"], mineCopy),
-    route("POST", "/v1/values/yes/options", ["web"], yesOptions),
-    route("POST", "/v1/values/yes", ["web"], giveYes),
-    route("DELETE", "/v1/values/yes/{id}", ["web", "admin"], takeBack),
+    route("GET", "/v1/values/recovery", ["laptop"], recoveryCopies),
+    route("POST", "/v1/values/yes/options", ["web"], beforeTheList(yesOptions)),
+    route("POST", "/v1/values/yes", ["web"], beforeTheList(giveYes)),
+    route("DELETE", "/v1/values/yes/{id}", ["web", "admin"], beforeTheList(takeBack)),
   ];
 }

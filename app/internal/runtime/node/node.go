@@ -15,6 +15,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/hazemdawahi/lunafold/app/internal/agentstate"
 	"github.com/hazemdawahi/lunafold/app/internal/contract"
 	"github.com/hazemdawahi/lunafold/app/internal/data/inuse"
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/engine"
@@ -130,6 +131,9 @@ type Config struct {
 	Components Components
 	// DeviceID is the configured device id (laptop config.json); the welcome's id wins.
 	DeviceID string
+	// Book has this machine's keys and the signed list of machines (trust.md §3): the file sync takes and sends nothing without it.
+	// nil: nothing is signed, as before there was a list.
+	Book contract.ChangeBook
 	// Token returns the device token for every request and upgrade.
 	Token func(ctx context.Context) (string, error)
 	// OnUnauthorized runs on an upgrade 401 or close 4401; true retries at once.
@@ -156,8 +160,13 @@ type Config struct {
 	SealKey      func() string
 	ValuesApart  func(ctx context.Context) contract.ValuesApart
 	Capabilities []contract.Capability
+	// Held is contract.SyncDeps.Held: the folders in which commands run that keep their files. It is asked from the first round of
+	// the file sync on, and not before Run. nil: there are none.
+	Held func(ns string) []string
 	// BackgroundOnly: no sessions of our own (config.md §3); the zero value is with them.
 	BackgroundOnly bool
+	// Sleeping are the features that this version does not have (launch.md); the zero value has all.
+	Sleeping contract.Sleeping
 	// Spaces returns the local spaces (laptop: config.json; machine: welcome spaces by path mode).
 	Spaces func() []contract.LocalSpace
 	// SyncSpaces are the spaces A1 materializes (machine: without the ones too large for its
@@ -202,6 +211,9 @@ type Config struct {
 	OwnerIdle func(pids []int64) (time.Duration, bool)
 	// OnValuesChanged runs on values.changed: this device asks the router again (values.md §4.3). It must return at once.
 	OnValuesChanged func()
+	// OnTrust runs at every welcome and on trust.changed: there may be a newer list of machines (trust.md §3.2). It must
+	// return at once.
+	OnTrust func()
 	// KeepOut is contract.AgentDeps.KeepOut.
 	KeepOut func(ctx context.Context, folder string)
 	// MoreTrust is what a machine asks the owner besides the agent's own list of a session's folder, whose space is at root
@@ -218,6 +230,10 @@ type Config struct {
 	GPU func() *contract.GPUReport
 	// Jobs are the kept commands of this device (jobs.md §12); nil: it keeps none.
 	Jobs *jobhost.Host
+	// Unsigned are the sentences of DaemonStatus.Unsigned; nil: none.
+	Unsigned func() []string
+	// Runs is contract.SyncDeps.Runs.
+	Runs func(spaceID, path string) bool
 	// Ports are the machine's listening ports for device.status; nil on laptops.
 	Ports func() []contract.ListeningPort
 	// Warnings (device.status) and AgentWarnings (agent auth status) of this device; nil: none.
@@ -253,9 +269,11 @@ type Node struct {
 	instance string
 	started  time.Time
 	welcomed chan struct{}
-	welcOnce sync.Once
-	owner    *owner.Record
-	keeps    *Keeper // nil without Config.KeepHere
+	// wholeFolder: the last welcome said the person's yes to the whole folder on this server (whole-folder.md §2).
+	wholeFolder atomic.Bool
+	welcOnce    sync.Once
+	owner       *owner.Record
+	keeps       *Keeper // nil without Config.KeepHere
 
 	mu       sync.Mutex
 	profile  contract.PathProfile
@@ -302,13 +320,31 @@ func New(cfg Config) (*Node, error) {
 	if err := checkComponents(cfg); err != nil {
 		return nil, err
 	}
+	if cfg.BackgroundOnly && cfg.Book == nil {
+		return nil, errors.New("node: the list of machines is missing, and without it every file of the hub would count")
+	}
+	if !cfg.BackgroundOnly && cfg.Book != nil && cfg.Book.Me() == "" {
+		cfg.Book = nil // sessions of our own are asleep, and the workspaces of their tests have no list
+	}
+	if !cfg.Sleeping.Awake(contract.FeatureAgentState) {
+		cfg.Components.AgentSync, cfg.Components.Hooks = agentstate.Asleep, nil
+	}
+	if !cfg.Sleeping.Awake(contract.FeaturePower) {
+		cfg.Power, cfg.Powers = nil, nil
+	}
+	if !cfg.Sleeping.Awake(contract.FeaturePorts) {
+		cfg.Ports = nil
+	}
+	if !cfg.Sleeping.Awake(contract.FeaturePush) { // nothing asks when somebody used this computer last
+		cfg.OwnerIdle = nil
+	}
 	n := &Node{cfg: cfg, log: cfg.Logger, instance: contract.NewULID(cfg.Clock.Now()), started: cfg.Clock.Now(),
 		welcomed: make(chan struct{}), profile: cfg.Profile, pathMode: cfg.PathMode, deviceID: cfg.DeviceID, settings: defaultSettings(),
 		caps: contract.CapsFor(contract.PlanFree), owner: owner.Open(cfg.StateDir, cfg.RouterURL, cfg.OwnerCredential, cfg.Logger.With("component", "owner"))}
 	ua := contract.UserAgent(cfg.Version, contract.HostOS(), hostArch(), cfg.Role)
 
 	wsCfg := wsclient.Config{URL: cfg.RouterURL, Token: cfg.Token, UserAgent: ua, Hello: n.hello, OnHello: func() { n.Leases.HelloSent() }, OnWelcome: n.onWelcome,
-		OnUnauthorized: cfg.OnUnauthorized, OnConnError: n.onConnError, OnReplaced: n.onReplaced, Outgoing: n.redactTitle, Clock: cfg.Clock, HTTPClient: cfg.HTTPClient,
+		OnUnauthorized: cfg.OnUnauthorized, OnConnError: n.onConnError, OnReplaced: n.onReplaced, Outgoing: n.redactTitle, Sleeping: cfg.Sleeping, Clock: cfg.Clock, HTTPClient: cfg.HTTPClient,
 		Logger: cfg.Logger.With("component", "router")}
 	if cfg.TuneWS != nil {
 		cfg.TuneWS(&wsCfg)
@@ -358,16 +394,16 @@ func New(cfg Config) (*Node, error) {
 	syncData, bigFiles := n.data()
 	if n.Syncer, err = cfg.Components.Syncer(contract.SyncDeps{Storage: n.Storage, Router: n.WS, Clock: cfg.Clock, Leases: n.Leases,
 		Role: cfg.Role, StateDir: cfg.StateDir, Settings: n.Settings, Spaces: n.laptopSpaces, Overrides: cfg.Overrides, Owner: cfg.Owner,
-		Rules: rules, Data: syncData, InUse: filesInUse(cfg.Owner), Logger: componentLog(cfg.Logger, "sync"), OnStatus: n.syncChanged,
-		OnlyUsed: cfg.BackgroundOnly && cfg.Role == contract.DeviceMachine}); err != nil {
+		Runs: cfg.Runs, Rules: rules, Book: cfg.Book, Data: syncData, InUse: filesInUse(cfg.Owner), Held: cfg.Held, Logger: componentLog(cfg.Logger, "sync"), OnStatus: n.syncChanged,
+		OnlyUsed: contract.ServerProjectLists && cfg.BackgroundOnly && cfg.Role == contract.DeviceMachine}); err != nil {
 		return nil, wrap("syncer", err)
 	}
 	if n.Agent, err = cfg.Components.AgentSync(n.agentDeps(n.Adapter, cfg.StateDir)); err != nil {
 		return nil, wrap("agent state sync", err)
 	}
-	var jobs func() []contract.JobRef
+	var report func(contract.ReportText) *contract.Signed
 	if cfg.Jobs != nil {
-		jobs = cfg.Jobs.List
+		report = cfg.Jobs.Report
 	}
 	setOnline := func(on bool) {
 		if !on {
@@ -381,7 +417,7 @@ func New(cfg Config) (*Node, error) {
 		RemoteModes: cfg.RemoteModes, Covers: n.covers, YesUnknown: n.yesUnknown,
 		Settings: n.Settings, SetOnline: setOnline, Storage: n.Storage, HolderOf: n.holderOf, TerminalTurn: n.terminalTurn, Offset: n.Offset,
 		Sessions: n.API.ListSessions, Session: n.API.Session, OwnerIdle: cfg.OwnerIdle, Warnings: n.warnings, AgentWarnings: cfg.AgentWarnings, AgentStates: n.agentStates, Timing: cfg.Timing,
-		RedactText: n.redactText, Handovers: n.handovers(), BigFiles: bigFiles, MovingBig: n.movingBig, Hints: cfg.Hints, Power: cfg.Power, Powers: cfg.Powers, Restore: cfg.Restore, GPU: cfg.GPU, Jobs: jobs, KeptHere: keptHere, Ports: cfg.Ports, Hardware: n.hardware.Load, DiskFree: func() *int64 { return hardware.FreeDisk(n.diskFolder()) }})
+		RedactText: n.redactText, Handovers: n.handovers(), BigFiles: bigFiles, MovingBig: n.movingBig, Hints: cfg.Hints, Power: cfg.Power, Powers: cfg.Powers, Restore: cfg.Restore, GPU: cfg.GPU, Report: report, KeptHere: keptHere, Ports: cfg.Ports, Hardware: n.hardware.Load, DiskFree: func() *int64 { return hardware.FreeDisk(n.diskFolder()) }})
 	n.handleData()
 	n.handleKept()
 	if h := cfg.Jobs; h != nil {
@@ -389,6 +425,7 @@ func New(cfg Config) (*Node, error) {
 		n.WS.Handle(contract.TypeJobStop, h.Take)
 	}
 	n.WS.Handle(contract.TypeSettingsChanged, n.onSettingsChanged)
+	n.WS.Handle(contract.TypeStateCompare, n.onCompare)
 	if cfg.BackgroundOnly {
 		n.WS.Handle(contract.TypeAgentSignIn, engine.RefuseOrder)
 		n.WS.Handle(contract.TypeAgentSignInCancel, engine.RefuseOrder)
@@ -405,8 +442,21 @@ func New(cfg Config) (*Node, error) {
 			return nil, nil
 		})
 	}
+	if ask := cfg.OnTrust; ask != nil {
+		n.WS.Handle(contract.TypeTrustChanged, func(context.Context, contract.Message) (any, error) {
+			ask()
+			return nil, nil
+		})
+		n.WS.Handle(contract.TypeJoinsChanged, func(context.Context, contract.Message) (any, error) {
+			ask() // a computer that wants to join waits for this one's answer (trust.md §15.3)
+			return nil, nil
+		})
+	}
 	n.WS.OnState(func(s contract.ConnState) {
 		if s == contract.ConnReady {
+			if ask := cfg.OnTrust; ask != nil {
+				ask()
+			}
 			n.Leases.RenewNow() // the welcome gave the leases only what they had left
 			n.Engine.OnReady()
 			if n.Hooks != nil {
