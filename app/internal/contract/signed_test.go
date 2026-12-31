@@ -142,6 +142,7 @@ func TestSignedChangeBytes(t *testing.T) {
 		c := SignedChange{
 			Namespace: s.Parts[0], Path: s.Parts[1], Kind: SignedChangeKind(s.Parts[2]), Before: num(3), Stamp: num(4), Content: s.Parts[5],
 			Exec: s.Parts[6] == "1", MtimeMs: num(7), BytesFrom: s.Parts[8], Override: s.Parts[9] == "1",
+			Result: s.Parts[10] == "1",
 		}
 		raw, err := c.Bytes(v.Workspace, s.Head)
 		if err != nil || SHA256Hex(raw) != s.Hash {

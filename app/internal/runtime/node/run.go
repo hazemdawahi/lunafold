@@ -176,7 +176,7 @@ func (n *Node) hello(ctx context.Context) (*contract.DeviceHelloMsg, error) {
 	// It stands first: a router from before D-995 keeps the first 16 and drops the rest without a word.
 	caps := append([]contract.Capability{contract.CapabilitySetupSync}, n.cfg.Capabilities...)
 	h := &contract.DeviceHelloMsg{InstanceID: n.instance, BootID: BootID(n.cfg.Role), Role: n.cfg.Role, AppVersion: n.cfg.Version, OS: contract.HostOS(), Arch: hostArch(),
-		Agents: agents, Paths: n.Profile(), PathMode: n.PathMode(), Capabilities: caps, Held: n.Leases.HeldForHello(), Heads: n.heads()}
+		Agents: agents, Paths: n.Profile(), PathMode: n.PathMode(), Capabilities: n.cfg.Sleeping.Capabilities(caps), Held: n.Leases.HeldForHello(), Heads: n.heads()}
 	if n.cfg.Setup != nil {
 		h.Setup = n.cfg.Setup()
 	}
@@ -561,6 +561,9 @@ func (n *Node) Status() contract.DaemonStatus {
 	if ws.LastConnectedAt != nil {
 		ms := ws.LastConnectedAt.UnixMilli()
 		st.Router.LastConnectedAt = &ms
+	}
+	if n.cfg.Unsigned != nil {
+		st.Unsigned = n.cfg.Unsigned()
 	}
 	n.mu.Lock()
 	if n.hasSet {

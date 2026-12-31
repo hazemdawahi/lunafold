@@ -1,0 +1,23 @@
+Two scripts of package.json, the plainest way. Others beside them would empty a database.
+-- package.json --
+{
+  "name": "shop",
+  "version": "1.0.0",
+  "scripts": {
+    "dev": "vite",
+    "db:reset": "node db/reset.mjs",
+    "db:drop": "node db/reset.mjs --all",
+    "db:seed": "node db/seed.mjs",
+    "db:migrate": "node db/migrate.mjs"
+  }
+}
+-- package-lock.json --
+{ "name": "shop", "lockfileVersion": 3, "packages": {} }
+-- db/migrate.mjs --
+console.log("tables");
+-- db/seed.mjs --
+console.log("sample data");
+-- db/reset.mjs --
+console.log("everything is gone");
+-- src/index.js --
+console.log("shop");

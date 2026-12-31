@@ -38,10 +38,15 @@ func (e *engine) allOrdinary(ctx context.Context) error {
 			return err
 		}
 	}
+	marks := false
 	for _, p := range paths {
 		r, en := *e.recs[p], entries[p]
 		cur, err := e.lstatPath(p)
 		here := err == nil && cur.Kind != kindNone
+		if en != nil && en.Data && en.DataOn == "" && here && r.observed() && unchanged(cur, r.Local) {
+			marks = true // the router is one of before, which keeps this file itself and refuses its text here: it stays as it is meanwhile
+			continue
+		}
 		switch {
 		case !here || !r.Data:
 			r.Local, r.LocalName = localStat{}, ""
@@ -65,10 +70,9 @@ func (e *engine) allOrdinary(ctx context.Context) error {
 			e.nameNewer(en)
 		}
 	}
-	marks := false
 	for i := range all {
 		e.nameNewer(&all[i])
-		marks = marks || all[i].Data && all[i].DataOn == "" // the router is older than this program: the next start looks again
+		marks = marks || all[i].Data && all[i].DataOn == "" // the router is older than this program: the next connection looks again
 	}
 	for _, p := range e.warnedKeys(contract.WarnUnsafePath) {
 		if e.unsafeRule(p) == ruleBigFilesClosed {

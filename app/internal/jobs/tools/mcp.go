@@ -36,6 +36,8 @@ type Options struct {
 	Words   func() store.Words
 	Clock   contract.Clock // nil: the real one
 	Version string
+	// Sleeping are the features that this version does not have (launch.md): the words of the tools offer none of them.
+	Sleeping contract.Sleeping
 }
 
 // versions are the revisions of the Model Context Protocol whose form the answers have, the newest last. A client that
@@ -181,7 +183,7 @@ func (s *server) handle(line []byte) {
 
 func (s *server) tools() string {
 	if s.There != nil {
-		return thereTools
+		return inThisVersion(s.Sleeping, thereTools)
 	}
 	return tools
 }
@@ -202,7 +204,7 @@ func (s *server) initialize(params json.RawMessage) any {
 	}
 	text := kept + instructions
 	if s.There != nil {
-		text = thereInstructions
+		text = inThisVersion(s.Sleeping, thereInstructions)
 		if t, ok := s.There.(*There); ok && !t.BigFiles {
 			text = strings.NewReplacer(withData, withoutData, resultsHome, resultsPlain).Replace(text)
 		}
@@ -219,12 +221,13 @@ type arguments struct {
 	From *int64 `json:"from"`
 	Find string `json:"find"`
 
-	Machine    string `json:"machine"`
-	Command    string `json:"command"`
-	Folder     string `json:"folder"`
-	WithoutEnv bool   `json:"without_env"`
-	Live       bool   `json:"live"`
-	Wait       bool   `json:"wait"`
+	Machine    string   `json:"machine"`
+	Command    string   `json:"command"`
+	Folder     string   `json:"folder"`
+	Results    []string `json:"results"`
+	WithoutEnv bool     `json:"without_env"`
+	Live       bool     `json:"live"`
+	Wait       bool     `json:"wait"`
 }
 
 // call runs a tool beside the others, so that it can be cancelled.
@@ -247,7 +250,7 @@ func (s *server) call(m message) {
 	fits := "id and find are texts, from is a whole number."
 	switch {
 	case s.There != nil:
-		fits = "machine, command, folder and id are texts, without_env, live and wait are true or false."
+		fits = "machine, command, folder and id are texts, results is a list of texts, without_env, live and wait are true or false."
 		tool = s.thereTool(p.Name, p.Arguments, p.Meta.ProgressToken)
 	case p.Name == "jobs_list":
 		tool = s.list

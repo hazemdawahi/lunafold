@@ -17,8 +17,8 @@ import (
 	"github.com/hazemdawahi/lunafold/app/internal/contract"
 )
 
-// maxErrorBody bounds how much of an error response is read.
-const maxErrorBody = 64 << 10
+// maxErrorBody bounds how much of an error response is read. The answer to a removed machine holds lists (trust.md §10.2).
+const maxErrorBody = 2 * contract.TrustAnswerMaxBytes
 
 // Client calls the router with a bearer token.
 type Client struct {
@@ -67,6 +67,8 @@ type Request struct {
 	NoAuth bool
 	// Retry allows retries of retryable failures (idempotent calls only).
 	Retry bool
+	// Claim is the secret of a computer that asks to join (trust.md §15.2); it goes in a header and never into a log.
+	Claim string
 }
 
 // Do performs the request and decodes a 2xx JSON body into out (when non-nil). It returns the
@@ -147,6 +149,9 @@ func (c *Client) once(ctx context.Context, req Request, out any) (int, time.Dura
 	hreq.Header.Set("Accept", "application/json")
 	if c.UserAgent != "" {
 		hreq.Header.Set("User-Agent", c.UserAgent)
+	}
+	if req.Claim != "" {
+		hreq.Header.Set("Lunafold-Claim", req.Claim)
 	}
 	if !req.NoAuth {
 		if c.Token == nil {

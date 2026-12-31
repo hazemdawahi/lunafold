@@ -137,6 +137,7 @@ type hand struct {
 	kind      contract.DeviceKind
 	dir, root string
 	old       bool // a program that does not know big files
+	router    *fakes.Router
 	st        *cutStorage
 	s         *lfsync.Syncer
 	layer     *data.Layer
@@ -401,6 +402,7 @@ func (d *hand) start() {
 		welcome.Heads = map[string]int64{handNS: d.w.st.Head(handNS)}
 	}
 	router.SetWelcome(welcome)
+	d.router = router
 	deps := contract.SyncDeps{Storage: d.st, Router: router, Clock: contract.SystemClock, Role: d.kind, StateDir: state,
 		Settings: func() contract.Settings { return contract.Settings{StorageBudgetBytes: d.w.budget.Load()} }, Spaces: d.spaces}
 	if !d.old {

@@ -53,6 +53,9 @@ type SyncDeps struct {
 	// Book has this device's day key and the list of machines: every change that comes is checked with it, and every one that
 	// goes out is signed (state.md §18). nil: neither, as before there was a list. The launch always has one.
 	Book ChangeBook
+	// Runs reports whether a command of a start runs in the project around path: a result that came for a place there waits for its
+	// end (state.md §10.5). nil: none does.
+	Runs func(ns, path string) bool
 	// Logger receives the Syncer's log lines (paths and codes, never file contents or tokens): the
 	// daemon's or the runner's log, with the component set (D-324). nil discards them.
 	Logger *slog.Logger

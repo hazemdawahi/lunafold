@@ -7,6 +7,8 @@
 #   make e2e-part      the end to end tests that E2E_TESTS names, with SESSIONS=on those about Lunafold's own sessions
 #   make lane-clock    one lane of the nightly run (docs/integration/nightly.md), also lane-full, lane-last-release
 #                      and lane-real; not part of make test
+#   make hostile       a hub that lies to the machines (e2e/hostile), about 20 minutes; not part of make test. With RED=1 the
+#                      attacks that still get through (e2e/hostile/red.ts) fail as they stand
 #   make binaries      lunafold for linux/arm64 and linux/amd64 (machine/dist/linux-<arch>/lunafold, where
 #                      machine/Dockerfile reads them) and, on a macOS host, darwin/arm64 and darwin/amd64
 #                      (dist/darwin-<arch>/lunafold); the fake ACP agent for this host (bin/fake-acp-agent)
@@ -63,7 +65,7 @@ NODE_PACKAGES := contracts/ts router router/web providers setup e2e tools/docs
 
 .PHONY: test contracts contracts-go contracts-ts app app-fmt app-vet app-vet-windows app-test app-build router web \
 	web-build demo demo-check providers machine machine-image-test machine-server-test deploy-test setup e2e e2e-part \
-	chaos lane-clock lane-full lane-last-release lane-real \
+	chaos lane-clock lane-full lane-last-release lane-real lane-list-storm hostile \
 	binaries binaries-darwin binaries-linux binaries-windows fake-acp-agent image docs docs-check agents agents-check agents-test
 
 test: contracts app router web providers machine setup e2e
@@ -201,12 +203,15 @@ setup: setup/node_modules/.package-lock.json
 
 # End-to-end harness (e2e/, docs/integration/harness.md). It runs router/'s wrangler with the built web page as the
 # router's assets, and builds its own lunafold and fake ACP agent from app/ unless LUNAFOLD_E2E_BIN_DIR names them.
-# A computer that joins runs setup's own code. First as people get it, then with sessions of our own (e2e/src/position.ts).
+# A computer that joins runs setup's own code. First as people get it, then what sleeps in this version, then sessions of our
+# own (e2e/src/position.ts).
 e2e: e2e/node_modules/.package-lock.json router/node_modules/.package-lock.json setup/node_modules/.package-lock.json web-build
-	cd e2e && LUNAFOLD_E2E_SESSIONS=off $(NPM) test && LUNAFOLD_E2E_SESSIONS=on $(NPM) test
+	cd e2e && LUNAFOLD_E2E_SESSIONS=off $(NPM) test && LUNAFOLD_E2E_SESSIONS=awake $(NPM) test && \
+		LUNAFOLD_E2E_SESSIONS=on $(NPM) test
 
-# A part of it, and the chaos suite, run in one position: as people get it, or with SESSIONS=on the files about sessions of
-# our own. E2E_TESTS and CHAOS_TESTS are what stands behind `npm test --`: names of files, and options of vitest.
+# A part of it, and the chaos suite, run in one position: as people get it, with SESSIONS=awake the files about what sleeps
+# in this version (contracts/launch.md), or with SESSIONS=on those about sessions of our own. E2E_TESTS and CHAOS_TESTS are
+# what stands behind `npm test --`: names of files, and options of vitest.
 e2e-part chaos: SESSIONS ?= $(or $(LUNAFOLD_E2E_SESSIONS),off)
 # With BIG_FILES=on the files about the separate way for very large files, which people do not get.
 e2e-part chaos: BIG_FILES ?= $(or $(LUNAFOLD_E2E_BIG_FILES),off)
@@ -241,6 +246,16 @@ lane-last-release:
 
 lane-real:
 	cd e2e && LUNAFOLD_E2E_SESSIONS=off $(NPM) run test:real
+
+# A server with a list of projects, which nobody has at the launch (DECISIONS D-1369). Each night has seeds of its own.
+lane-list-storm:
+	cd app && LUNAFOLD_TEST_LIST_STORM=1 LUNAFOLD_TEST_STORM=10m LUNAFOLD_TEST_SEED=$(or $(LUNAFOLD_LANE_SEED),1)00000 \
+		$(GO) test -count=1 -v -timeout 30m -run '^TestServerProjectsListStorm$$' ./internal/sync/
+
+# The hostile hub (e2e/hostile): the real programs behind a hub that changes, repeats, hides and invents what it says. Same
+# ports and variables as e2e. HOSTILE_TESTS names files, and options of vitest.
+hostile: e2e/node_modules/.package-lock.json router/node_modules/.package-lock.json setup/node_modules/.package-lock.json web-build
+	cd e2e && LUNAFOLD_E2E_SESSIONS=off LUNAFOLD_E2E_RED=$(RED) $(NPM) run test:hostile -- $(HOSTILE_TESTS)
 
 # The website's docs, generated from docs/guide/ by tools/docs/build.mjs (one pinned dependency, marked).
 docs: tools/docs/node_modules/.package-lock.json

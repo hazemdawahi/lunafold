@@ -1,0 +1,46 @@
+Django, as `django-admin startproject shop .` makes it, with one app and an address in parts.
+-- requirements.txt --
+Django==6.0
+psycopg==3.3.1
+-- manage.py --
+#!/usr/bin/env python
+import os
+import sys
+
+if __name__ == "__main__":
+    os.environ.setdefault("DJANGO_SETTINGS_MODULE", "shop.settings")
+    from django.core.management import execute_from_command_line
+
+    execute_from_command_line(sys.argv)
+-- shop/__init__.py --
+-- shop/settings.py --
+import os
+
+INSTALLED_APPS = ["django.contrib.contenttypes", "django.contrib.auth", "orders"]
+DATABASES = {
+    "default": {
+        "ENGINE": "django.db.backends.postgresql",
+        "NAME": os.environ["DB_NAME"],
+        "USER": os.environ["DB_USER"],
+        "PASSWORD": os.environ["DB_PASSWORD"],
+        "HOST": os.environ.get("DB_HOST", "127.0.0.1"),
+        "PORT": os.environ["DB_PORT"],
+    }
+}
+-- orders/__init__.py --
+-- orders/models.py --
+from django.db import models
+
+
+class Order(models.Model):
+    name = models.CharField(max_length=80)
+-- orders/fixtures/orders.json --
+[{ "model": "orders.order", "pk": 1, "fields": { "name": "Lamp" } }]
+-- orders/migrations/__init__.py --
+-- orders/migrations/0001_initial.py --
+from django.db import migrations, models
+
+
+class Migration(migrations.Migration):
+    initial = True
+    operations = [migrations.CreateModel("Order", [("id", models.BigAutoField(primary_key=True)), ("name", models.CharField(max_length=80))])]

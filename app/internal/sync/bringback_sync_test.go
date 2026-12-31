@@ -105,13 +105,12 @@ func TestWhatTheHubDoesNotHaveIsKeptBeside(t *testing.T) {
 	d.stop()
 	d.write("a.txt", "two, longer")
 	v := c.at("a.txt")
-	if kept, _, err = d.past().File(testCtx(t), *one.Entry, one.Seq, v[len(v)-1].Entry); err != nil || kept != "" {
-		t.Fatalf("the hub's current version is what is wanted here: kept %q, %v", kept, err)
+	kept, _, err = d.past().File(testCtx(t), *one.Entry, one.Seq, v[len(v)-1].Entry)
+	if err != nil || !strings.HasPrefix(kept, "a (conflict from Mac ") {
+		t.Fatalf("an older version lies there: kept %q, %v", kept, err)
 	}
-	d.write("a.txt", "two, longer")
-	if kept, _, err = d.past().File(testCtx(t), *v[1].Entry, v[1].Seq, v[len(v)-1].Entry); err != nil {
-		t.Fatal(err)
-	}
+	d.mustRead("a.txt", "one")
+	d.mustRead(kept, "two, longer")
 }
 
 func TestASaveOfTheMomentOfTheWriteStays(t *testing.T) {
@@ -147,6 +146,7 @@ func TestASaveOfTheMomentOfTheWriteStays(t *testing.T) {
 func TestADeletedFileComesBack(t *testing.T) {
 	c := newCluster(t)
 	d := c.device("Mac", contract.DeviceLaptop)
+	d.write("other.txt", "a folder that is suddenly empty would pause")
 	d.write("dir/run.sh", "echo hi")
 	if err := os.Chmod(d.abs("dir/run.sh"), 0o755); err != nil {
 		t.Fatal(err)
@@ -224,6 +224,7 @@ func TestAVersionThatCannotComeChangesNothing(t *testing.T) {
 func TestAParentThatIsAFileStays(t *testing.T) {
 	c := newCluster(t)
 	d := c.device("Mac", contract.DeviceLaptop)
+	d.write("other.txt", "a folder that is suddenly empty would pause")
 	d.write("dir/a.txt", "one")
 	d.flush()
 	v := c.at("dir/a.txt")[0]
@@ -301,6 +302,7 @@ func project(t *testing.T, d *device) map[string]string {
 	for p, text := range files {
 		d.write(p, text)
 	}
+	d.write("other.txt", "a folder that is suddenly empty would pause")
 	d.mkdir("demo/empty")
 	d.gitIn("demo", "init", "-q", "-b", "main")
 	d.gitIn("demo", "add", ".")
@@ -400,7 +402,7 @@ func TestAFolderComesWholeOrNotAtAll(t *testing.T) {
 	if _, err := d.past().Folder(testCtx(t), items); !errors.Is(err, away) {
 		t.Fatal(err)
 	}
-	if n := d.names(""); len(n) != 0 {
+	if n := d.names(""); len(n) != 1 || !d.exists("other.txt") {
 		t.Fatalf("names: %q", n)
 	}
 	// One content is gone for good: that file is named, and the others come.

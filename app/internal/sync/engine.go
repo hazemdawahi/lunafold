@@ -58,6 +58,7 @@ type engine struct {
 	metaDirty bool
 	rules     *rules
 	upRules   *ruleView
+	results
 	downRules *ruleView
 	ruleLooks map[string]ruleLook // rule file → what the uploads read in it last (steady)
 	// unreadRules are the folders that wait for one of their rule files, which a Windows PC cannot read now (childFrame).
@@ -252,6 +253,7 @@ func newEngine(s *Syncer, ns, root string) *engine {
 	e.online = s.deps.Router.State() == contract.ConnReady
 	e.upRules = &ruleView{e: e, own: true}
 	e.downRules = &ruleView{e: e, down: true}
+	e.resultRules, e.toLand = &ruleView{e: e, own: true, noGit: true}, map[string]string{}
 	e.keeping, e.outside.private = newKeeping(contract.LocalSpace{SpaceID: ns, Path: root}), e.private
 	e.left, e.busy, e.wentUp = map[string]bool{}, map[string]bool{}, map[string]time.Time{}
 	e.dataHand = newDataHand()
@@ -383,6 +385,9 @@ func (e *engine) init() {
 	}
 	e.recMu.Lock()
 	e.recs, e.meta = recs, meta
+	for p, r := range recs {
+		e.noteResultAt(p, r)
+	}
 	e.recMu.Unlock()
 	if e.meta.Materialized && e.meta.First == nil {
 		e.meta.First, e.metaDirty = map[string]bool{}, true // from before D-806: the router has every project with a record
@@ -585,7 +590,7 @@ func (e *engine) step(ctx context.Context, kind stepKind) error {
 	defer func() { e.inRound = false }()
 	explicit := kind == stepFlush || kind == stepRescan
 	if explicit {
-		e.fullDue = true
+		e.fullDue, e.landAt = true, time.Time{}
 	}
 	e.setPulled(false)
 	e.askData()
@@ -629,6 +634,9 @@ func (e *engine) step(ctx context.Context, kind stepKind) error {
 		}
 	}
 	e.pastPull()
+	if err := e.landResults(ctx); err != nil {
+		return err
+	}
 	if e.lossDue() {
 		if err := e.handleLosses(ctx); err != nil {
 			return err
@@ -912,6 +920,9 @@ func (e *engine) nextWake() time.Time {
 		consider(now.Add(max(gitRetry, now.Sub(e.closedAt)))) // after as long as it has waited so far
 	}
 	if e.rootIssue == "" {
+		if len(e.toLand) > 0 {
+			consider(e.landAt)
+		}
 		for _, h := range e.inUse {
 			consider(h.next)
 		}
@@ -1010,6 +1021,7 @@ func (e *engine) reconnected() {
 	if e.backoff > 0 && !e.hinted {
 		e.retryAt = time.Time{}
 	}
+	e.ordinary = e.ordinary && !e.meta.Marks // the router can be a newer one now (allOrdinary)
 	e.retryRefused(true)
 }
 
@@ -1037,8 +1049,12 @@ func (e *engine) setRec(p string, r *record) {
 	} else if old := e.recs[p]; r.GitOwn == nil && old != nil {
 		r.GitOwn = old.GitOwn
 	}
+	if old := e.recs[p]; r.Got == nil && old != nil {
+		r.Got = old.Got
+	}
 	e.recMu.Lock()
 	e.recs[p] = r
+	e.noteResultAt(p, r)
 	e.recMu.Unlock()
 	e.dirtyRecs[p] = true
 	e.waitChanged(p, r)

@@ -23,9 +23,9 @@ func (h *Host) Take(ctx context.Context, msg contract.Message) (any, error) {
 	var answer func() (any, error)
 	switch m := msg.(type) {
 	case *contract.JobReadMsg:
-		answer = func() (any, error) { return h.read(ctx, m) }
+		answer = func() (any, error) { return h.readSigned(ctx, m) }
 	case *contract.JobStopMsg:
-		answer = func() (any, error) { return h.stop(ctx, m) }
+		answer = func() (any, error) { return h.stopSigned(ctx, m) }
 	default:
 		return nil, contract.NewError(contract.CodeInvalidMessage, "unexpected message shape")
 	}

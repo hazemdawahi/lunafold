@@ -28,7 +28,10 @@ type record struct {
 	Writer    string             `json:"w,omitempty"`
 	BytesFrom string             `json:"b,omitempty"`
 	NSO       bool               `json:"o,omitempty"`
-	Local     localStat          `json:"l"`
+	// Result: the version is a command's result that was asked for by its name. Got is what this device last had of it (results.go).
+	Result bool       `json:"rs,omitempty"`
+	Got    *gotResult `json:"gt,omitempty"`
+	Local  localStat  `json:"l"`
 	// LocalName is the local spelling when it differs from the NFC path (state.md §5.2).
 	LocalName string `json:"n,omitempty"`
 	// Mark is a file that lay in the folder when this device sent it (markFolders); nil for all others.
@@ -86,7 +89,7 @@ func (r *record) maker() string { return cmp.Or(r.BytesFrom, r.Writer) }
 // setRemote copies an entry into the remote side of the record.
 func (r *record) setRemote(e *contract.Entry) {
 	r.Kind, r.Version, r.ContentID, r.Size, r.Exec, r.Target = e.Kind, e.Version, e.ContentID, e.Size, e.Exec, e.Target
-	r.Writer, r.NSO, r.BytesFrom, r.Behind = e.DeviceID, e.NeverSyncOverride, e.BytesFrom, false
+	r.Writer, r.NSO, r.Result, r.BytesFrom, r.Behind = e.DeviceID, e.NeverSyncOverride, e.Result, e.BytesFrom, false
 }
 
 // heldGuard is a commit the router holds for confirmation (state.md §9).

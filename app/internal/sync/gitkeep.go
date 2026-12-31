@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/hazemdawahi/lunafold/app/internal/contract"
@@ -110,14 +111,15 @@ func (e *engine) syncedRefs(p, cid string) map[string]string {
 }
 
 // synced reports whether commit id is the one ref had when this device and the router last agreed
-// on it. A record from before record.Refs cannot tell and counts as such a one.
+// on it. A record from before record.Refs cannot tell and counts as such a one, but not that of a packed-refs that never was on this
+// disk: it says nothing about the one here.
 func (e *engine) synced(g, ref, id string) bool {
 	if r := e.recs[joinPath(g, ref)]; r.remote() {
 		_, cid := refFile(id)
 		return r.ContentID == cid
 	}
 	r := e.recs[joinPath(g, "packed-refs")]
-	return r != nil && (r.Refs == nil || r.Refs[ref] == id)
+	return r != nil && (r.Refs == nil && r.observed() || r.Refs[ref] == id)
 }
 
 // asItCame reports whether the packed-refs f of .git directory g is the one that this device synced last, and names commit
@@ -192,13 +194,22 @@ func (e *engine) unpack(g string, stored map[string]string, out *scanOut) error 
 		return err // nothing moved
 	}
 	for ref, id := range f.refs {
-		synced := e.synced(g, ref, id)
+		synced, p := e.synced(g, ref, id), joinPath(g, ref)
+		newTag := !strings.HasPrefix(ref, "refs/heads/") && e.recs[p] == nil // no branch, and it never had a file that syncs
 		switch {
+		case stored == nil && !e.goesAsFile(g, ref, id):
 		case stored != nil && stored[ref] == id: // git shows the same commit then
-		case synced && (stored == nil || !e.recs[joinPath(g, ref)].observed()): // in packed-refs all along
-		case !synced && remoteRef(ref):
-		case r == nil && stored == nil && !strings.HasPrefix(ref, "refs/heads/") && ref != "refs/stash" && e.recs[joinPath(g, ref)] == nil:
-			// the tags of a clone
+		case stored != nil && (synced && !e.recs[p].observed() || !synced && remoteRef(ref)): // in packed-refs all along
+		case newTag && stored[ref] != "" && (r == nil || r.Refs[ref] != stored[ref]):
+			// Both devices made that tag. A file for the one here would hide the other one everywhere: that one stays, and this one is
+			// kept, unless a file of its own hides it here already.
+			st, err := e.lstatPath(p)
+			if err == nil && st.Kind == kindNone {
+				err = e.keepCommit(p, id, e.deviceName(), time.Unix(0, f.st.MtimeNs), 0)
+			}
+			if err != nil {
+				return err
+			}
 		default:
 			if err := e.giveFile(g, ref, f, out); err != nil {
 				return err
@@ -206,6 +217,78 @@ func (e *engine) unpack(g string, stored map[string]string, out *scanOut) error 
 		}
 	}
 	return nil
+}
+
+// goesAsFile reports whether ref, at commit id in the packed-refs of .git directory g, moved since the last sync, so that it goes up in a file
+// of its own. The tags of a clone do not: those that the router's packed-refs does not have get their files when it comes. Neither do the
+// branches of another repository (remoteRef).
+func (e *engine) goesAsFile(g, ref, id string) bool {
+	return !e.synced(g, ref, id) && !remoteRef(ref) && (strings.HasPrefix(ref, "refs/heads/") || ref == "refs/stash" ||
+		e.recs[joinPath(g, "packed-refs")].observed() || e.recs[joinPath(g, ref)] != nil)
+}
+
+// withItsRefs takes a packed-refs out of batch that would go up without a ref that moved: git packed that one once more after the scan had
+// given it its file back (unpack). The router would have the commit in packed-refs alone, where no other device looks for it beside the older
+// file of the ref, and with the next commit of one of them nothing would name it any more (state.md §12.3). The next look gives the file back.
+func (e *engine) withItsRefs(batch []change) []change {
+	goes := map[string]string{}
+	for _, c := range batch {
+		goes[c.path] = c.contentID()
+	}
+	return slices.DeleteFunc(batch, func(c change) bool {
+		if c.op != contract.OpPut || !isPackedRefs(c.path) {
+			return false
+		}
+		g := parentOf(c.path)
+		f, err := e.packedRefs(g)
+		alone := err != nil || f.contentID != c.contentID()
+		for ref, id := range f.refs {
+			if _, cid := refFile(id); alone || goes[joinPath(g, ref)] == cid || !e.goesAsFile(g, ref, id) {
+				continue
+			}
+			st, err := e.lstatPath(joinPath(g, ref))
+			alone = err != nil || st.Kind == kindNone // else git reads the file, and that goes up by itself
+		}
+		if alone {
+			e.markDirty(c.path)
+		}
+		return alone
+	})
+}
+
+// afterItsCommit leaves out of batch the refs whose commit no look has seen yet: git made it after the scan had listed the objects, or a small
+// look read the ref alone. The router gets a branch after its commit (state.md §12.2): whoever has the branch before that waits for the commit,
+// and when the repository is deleted here first, for one that never comes.
+func (e *engine) afterItsCommit(batch []change) []change {
+	return slices.DeleteFunc(batch, func(c change) bool {
+		g, inner := e.repoPath(c.path)
+		if c.op != contract.OpPut || c.keeps != "" || !keepsCommit(inner) {
+			return false
+		}
+		data, _ := e.fs.readFile(c.name, maxRefBytes)
+		id := strings.TrimSpace(string(data))
+		if !isObjectID(id) {
+			return false
+		}
+		objects := joinPath(g, "objects")
+		p, k, now := joinPath(objects, id[:2]+"/"+id[2:]), "commit\x00"+c.path, e.clock().Now()
+		st, err := e.lstatPath(p)
+		since, waits := e.gitWait[k]
+		if e.recs[p] != nil || err != nil || st.Kind != kindFile || e.upRules.decide(p, false).excluded ||
+			waits && now.Sub(since) >= contract.GitLockMaxWaitMs*time.Millisecond {
+			delete(e.gitWait, k)
+			return false
+		}
+		again := e.retryLater
+		if !waits {
+			e.gitWait[k], again = now, func(p string) { e.markDirty(p) }
+		}
+		for _, n := range e.dirNames(objects) { // the commits before it, and their files, can be new too
+			again(joinPath(objects, n))
+		}
+		again(c.path)
+		return true
+	})
 }
 
 // giveFile gives a ref of the packed-refs f in .git directory g a file of its own, unless it has one.
@@ -253,6 +336,29 @@ func (e *engine) newRef(p string, content []byte, mtimeMs int64) (localStat, err
 		})
 }
 
+// beingPacked is an error, as for a lock of git's, while git can be about to delete the file of a ref here that the packed-refs of
+// .git directory g names too: git writes packed-refs, gives its lock back, and takes those files away after that, in a few
+// milliseconds. With another packed-refs in its place by then, whose refs are stored, the ref would stand nowhere (D-1201).
+func (e *engine) beingPacked(g string, stored map[string]string) error {
+	f, err := e.packedRefs(g)
+	if err != nil || e.clock().Now().Sub(time.Unix(0, f.st.CtimeNs)).Abs() >= gitRetry {
+		return err
+	}
+	for ref, id := range f.refs {
+		if stored[ref] == id || remoteRef(ref) {
+			continue
+		}
+		// A file that is newer than packed-refs was not there when git packed.
+		if st, err := e.lstatPath(joinPath(g, ref)); err != nil || st.Kind != kindFile || st.CtimeNs > f.st.CtimeNs {
+			continue
+		}
+		if now, err := e.commitOf(g, ref); err == nil && now == id {
+			return &os.PathError{Op: "lock", Path: e.localPath(joinPath(g, "packed-refs")), Err: syscall.EEXIST}
+		}
+	}
+	return nil
+}
+
 // beforeGit runs right before j writes a path inside .git, and keeps what git here would no longer
 // show then. With an error the path is not written.
 func (e *engine) beforeGit(ctx context.Context, j *dlJob) error {
@@ -273,6 +379,9 @@ func (e *engine) beforeGit(ctx context.Context, j *dlJob) error {
 		return err
 	case inner == "packed-refs":
 		stored := parsePackedRefs(j.data)
+		if err := e.beingPacked(g, stored); err != nil {
+			return err
+		}
 		if err := e.letPackedGo(ctx, g, stored, j.it); err != nil {
 			return err
 		}
@@ -283,6 +392,17 @@ func (e *engine) beforeGit(ctx context.Context, j *dlJob) error {
 		if id := f.refs[inner]; id != "" && !remoteRef(inner) && !e.synced(g, inner, id) && !e.asItCame(g, f, inner, id) &&
 			id != strings.TrimSpace(string(j.data)) {
 			return e.giveFile(g, inner, f, nil)
+		}
+		return err
+	case j.it.force && j.expect.Kind == kindFile && inner == stashLog:
+		if e.asSynced(j.it.path, j.expect, e.recs[j.it.path]) {
+			return nil
+		}
+		return e.keepStashes(ctx, j.it.path, true)
+	case j.it.force && j.expect.Kind == kindFile && isIndex(inner): // after a yes, or when it lost: what is staged is in no commit
+		data, err := e.fs.readFile(e.localPath(j.it.path), maxIndexBytes)
+		if err == nil && indexStaged(data) {
+			err = e.putGitAside(j.it.path, data)
 		}
 		return err
 	case j.it.force && j.expect.Kind == kindFile:
@@ -383,6 +503,18 @@ func (e *engine) keepOwn(p string) error {
 		return nil
 	}
 	return e.keepCommit(p, id, e.deviceName(), time.Unix(0, st.MtimeNs), 0)
+}
+
+// nameHeld keeps what this computer committed itself in a submodule while a server's change of the branch, or of the HEAD, at p waits for
+// the owner's yes (state.md §10.4): p does not go up before that, and the commit would stay on this computer alone.
+func (e *engine) nameHeld(p string) {
+	if _, inner, _ := gitDirOf(p); !inSubmodule(inner) {
+		return
+	}
+	if err := e.keepOwn(p); err != nil {
+		e.log.Warn("naming a commit beside a branch that waits for a yes", "path", p, "err", err)
+		e.retryLater(p)
+	}
 }
 
 // keepCommit gives commit id, which device had at the ref or HEAD p since at, a ref of its own here
@@ -819,6 +951,12 @@ func (e *engine) endOperation(ctx context.Context, c change, stored *contract.En
 func (e *engine) aside(p string) string {
 	g, inner, _ := gitDirOf(p)
 	return joinPath(g, "lunafold-conflicts/"+e.s.id.now().UTC().Format("20060102T150405Z")+"/"+inner)
+}
+
+// putGitAside writes data, what the file p inside .git holds here, where such a file goes when it loses (aside).
+func (e *engine) putGitAside(p string, data []byte) error {
+	_, err := e.fs.writeFile(e.localPath(e.aside(p)), false, 0, func(w ioWriter) error { _, err := w.Write(data); return err }, nil)
+	return err
 }
 
 // onRef reports whether a ref of g has commit id: a HEAD detached there names nothing new. The refs that follow the HEAD of a

@@ -15,6 +15,7 @@ import (
 
 	"github.com/hazemdawahi/lunafold/app/internal/agents/manager"
 	"github.com/hazemdawahi/lunafold/app/internal/contract"
+	"github.com/hazemdawahi/lunafold/app/internal/jobs/signed"
 	"github.com/hazemdawahi/lunafold/app/internal/keephere"
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/engine"
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/internal/logsafe"
@@ -27,6 +28,7 @@ import (
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/tunnel"
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/values"
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/wsclient"
+	"github.com/hazemdawahi/lunafold/app/internal/signing"
 )
 
 // Options configure the runner; tests replace the probes and timings.
@@ -39,6 +41,8 @@ type Options struct {
 	BackgroundOnly bool
 	// BigFiles wakes the separate way for very large files (config.md §3). The zero value is without it, as people get it.
 	BigFiles bool
+	// Sleeping are the features that this version does not have (launch.md); the zero value has all.
+	Sleeping contract.Sleeping
 	// Logger defaults to JSON lines on stderr at LUNAFOLD_LOG_LEVEL (machine.md §1.8).
 	Logger     *slog.Logger
 	HTTPClient *http.Client
@@ -95,6 +99,9 @@ type runner struct {
 	data     string
 	n        *node.Node
 	tok      *tokens
+	book     *signing.Disk   // the list of machines, and this server's key (trust.go)
+	trust    *signing.Keeper // keeps both at work
+	unsigned signed.Refusals // commands that none of the owner's computers signed (jobs.md §15.8)
 	versions *claudeVersions
 	agents   *manager.Manager // nil without sessions of our own (machine.md §1.10)
 	values   *values.Machine
@@ -194,7 +201,16 @@ func Run(ctx context.Context, o Options) error {
 	r.signedIn() // before anything reads the credential: a restart brings the container's old environment back
 	api := &routerapi.Client{BaseURL: r.env.RouterURL, UserAgent: contract.UserAgent(o.Version, contract.OSLinux, hostArch(), contract.DeviceMachine), HTTP: o.HTTPClient}
 	tok := newTokens(secrets.FileStore{Dir: r.stateDir()}, r.env, r.enrollment(api), r.log)
+	r.book = signing.Open(r.stateDir())
+	if r.waitsForList(ctx, tok) {
+		if err := r.waitForList(ctx, tok); ctx.Err() != nil {
+			return nil
+		} else if err != nil {
+			return err
+		}
+	}
 	switch err := tok.resolve(ctx); {
+	case err != nil && r.book.Me() != "": // its key gets it a token at the first connection (trust.md §10.2)
 	case errors.Is(err, ErrRefused), errors.Is(err, ErrExpired):
 		// Another code comes with another container (machine.md §6.5). Until then the outer process stays up, and it ends the jobs
 		// that a removed server still has.
@@ -209,6 +225,7 @@ func Run(ctx context.Context, o Options) error {
 		return err
 	}
 	r.makeValues(*api)
+	r.makeTrust(*api)
 	r.projects = r.makeProjects()
 	defer r.projects.Stop()
 	r.health = &healthFile{path: r.healthPath(), version: o.Version, clock: r.clock, probe: r.probe, quiet: r.quiet, sync: r.syncNow}
@@ -230,6 +247,11 @@ func Run(ctx context.Context, o Options) error {
 		var c copiedError
 		if !errors.As(err, &c) {
 			return err
+		}
+		if r.book.Begun() {
+			// Only a computer of the owner makes it a server of its own, by a new list. Until then nothing here changes: not its
+			// token, its keys or its values (trust.md §3.5).
+			return fmt.Errorf("%w: %v. Add this one anew on a computer with %s", ErrStopped, c, contract.SetupCommand("add"))
 		}
 		if err := r.enrollAsNew(ctx, c); err != nil {
 			return fmt.Errorf("%w: %v", ErrStopped, err)
@@ -311,24 +333,23 @@ func (r *runner) stoppedBy(err error) error {
 	}
 	if r.tok.isGone() {
 		r.commands.stopping() // nothing begins here any more, and what waits would keep every update away (machine.md §6.3)
+		if r.book.Removed() {
+			return removedHere(err)
+		}
 		return fmt.Errorf("%w: %v", ErrGone, err)
 	}
 	return fmt.Errorf("%w: %v", ErrStopped, err)
 }
 
-// enrollAsNew makes this server a device of its own (machine.md §1.4): it forgets the leases, the claim and
-// `who`, which are the first server's, and its environment values and seal key (values.md §6.4), exchanges the code for a token, keeps
-// that in the state directory and builds the runtime again. Its files are checked against the index as at any start.
+// enrollAsNew makes this server, which has no list of machines, a device of its own (machine.md §1.4): it forgets the leases, the
+// claim and `who`, which are the first server's, exchanges the code for a token, keeps that in the state directory and builds the
+// runtime again. Its files are checked against the index as at any start.
 func (r *runner) enrollAsNew(ctx context.Context, c copiedError) error {
 	r.log.Warn("this server runs on a copy of another one, which is connected; it joins as a server of its own", "copyOf", c.of)
 	for _, first := range []string{"leases.json", "claim", "who"} {
 		if err := os.Remove(filepath.Join(r.stateDir(), first)); err != nil && !errors.Is(err, os.ErrNotExist) {
 			return err
 		}
-	}
-	// Before the token: until that is replaced, a start after a cut hears again that this is a copy, and goes on here.
-	if err := r.values.Copied(); err != nil {
-		return fmt.Errorf("the first server's seal key is still here: %w", err)
 	}
 	if err := r.tok.enrollAs(ctx, c.code); err != nil {
 		return err
@@ -568,11 +589,10 @@ func (r *runner) build(ctx context.Context, tok *tokens) error {
 		Owner: r.fileOwner(), Executable: r.versions.pinnedExecutable(context.Background()),
 		Token: tok.get, OnUnauthorized: r.onUnauthorized, Secrets: secretValues, StateDir: r.stateDir(),
 		OwnerModes: func() []string { return contract.OwnerYesModes }, OwnerCredential: ownerCredential(r.env),
-		SealKey: r.values.PublicKey, OnValuesChanged: r.values.Changed, MoreTrust: r.moreTrust, Ready: r.projects.ready(),
-		OnSettings:  func(contract.Settings, contract.Caps) { r.values.OwnerChanged() }, // the owner's passkeys are in by then
+		SealKey: r.values.PublicKey, OnValuesChanged: r.values.Changed, OnTrust: r.askTrust, MoreTrust: r.moreTrust, Ready: r.projects.ready(),
 		AgentLogDir: filepath.Join(r.data, "logs", "agents"), Profile: l.Profile, PathMode: &mode, ConfigDir: l.Profile.ClaudeConfigDir,
 		DataDir: r.data, Capabilities: caps, Data: data, KeepHere: &node.KeepConfig{Store: r.kept, Changed: r.jobs.Changed},
-		BackgroundOnly: o.BackgroundOnly, Power: r.report.Load, GPU: r.gpu.said.Load, Jobs: r.jobs, Held: r.commands.held, Setup: r.setupState, Ports: r.watcher.List, Spaces: r.spaces, Spawn: r.spawn,
+		BackgroundOnly: o.BackgroundOnly, Sleeping: o.Sleeping, Power: r.report.Load, GPU: r.gpu.said.Load, Jobs: r.jobs, Held: r.commands.held, Runs: r.commands.runs, Unsigned: r.trustLines, Setup: r.setupState, Ports: r.watcher.List, Spaces: r.spaces, Spawn: r.spawn,
 		Values:  engine.Values{Ready: r.values.Ready, Missing: r.values.Missing},
 		Prepare: r.versions.Prepare, AcceptWelcome: func(w contract.DeviceWelcomeMsg) bool { return r.acceptWelcome(n, w) },
 		SpaceCheck: func(id string) error { r.waitMove(); return spaceTooLarge(n, id) }, Warnings: r.warnings, AgentWarnings: r.agentWarnings,
@@ -618,7 +638,7 @@ func (r *runner) probe() (connected bool, leases int, agentHome string) {
 // syncNow is what `lunafold runner health` says of this server's sync.
 func (r *runner) syncNow() *contract.RunnerSync {
 	st := r.node().Status()
-	return &contract.RunnerSync{Spaces: st.Spaces, Guards: st.Guards, Warnings: st.Warnings, AgentFiles: st.AgentFiles}
+	return &contract.RunnerSync{Spaces: st.Spaces, Guards: st.Guards, Warnings: st.Warnings, AgentFiles: st.AgentFiles, Unsigned: st.Unsigned}
 }
 
 // quiet reports whether nothing of an agent is under way here (machine.md §7.9): no session at work, no command that runs or
@@ -718,7 +738,7 @@ func (r *runner) primaryVersion(ctx context.Context) (string, error) {
 // reconnects once before anything pushed on it runs (stream.md §5, IM-11). New agent paths
 // before set-up replace the node (serve); after it they apply at the next start.
 func (r *runner) acceptWelcome(n *node.Node, w contract.DeviceWelcomeMsg) bool {
-	defer r.values.Welcome(w.DeploymentID, w.DeviceID) // with the spaces of this welcome
+	defer r.values.Changed() // with the spaces of this welcome
 	if err := saveWelcome(filepath.Join(r.stateDir(), "welcome.json"), welcomeState{LaptopPaths: w.LaptopPaths, Spaces: w.Spaces, PathMode: w.Settings.PathMode,
 		DeploymentID: w.DeploymentID, DeviceID: w.DeviceID}); err != nil {
 		r.log.Warn("welcome.json not saved", "error", logsafe.Err(err))

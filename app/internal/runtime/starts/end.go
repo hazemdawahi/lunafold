@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"time"
@@ -24,11 +25,17 @@ func (s *Starts) look() {
 	}
 }
 
+// missed says at how many looks, lookEvery apart, the store did not have a job, or had it as lost, and when the last of them was.
+type missed struct {
+	looks int
+	at    time.Time
+}
+
 // follow looks after the jobs that the starts made, until ctx ends: how each ended, and whether its results left this device.
 func (s *Starts) follow(ctx context.Context) {
 	var watch context.CancelFunc
 	broken := make(chan struct{}, 1)
-	missing := map[string]int{} // for how many looks the store did not have it
+	missing := map[string]missed{}
 	for {
 		run, late := s.pass(ctx, missing)
 		switch {
@@ -72,7 +79,11 @@ func (s *Starts) follow(ctx context.Context) {
 }
 
 // pass is one look. It reports whether a job of a start still runs, and whether one that nobody knows of can still begin.
-func (s *Starts) pass(ctx context.Context, missing map[string]int) (run, late bool) {
+func (s *Starts) pass(ctx context.Context, missing map[string]missed) (run, late bool) {
+	spaces := s.o.Spaces()
+	here := func(id string) bool { // what a start named in one that is not here any more never goes
+		return slices.ContainsFunc(spaces, func(l contract.LocalSpace) bool { return l.SpaceID == id })
+	}
 	s.mu.Lock()
 	var follow []*one
 	for _, j := range s.sorted() {
@@ -80,7 +91,7 @@ func (s *Starts) pass(ctx context.Context, missing map[string]int) (run, late bo
 		// Without its note nothing opens the results of a job on a PC any more. So one that was off all the time gets its try.
 		untried := s.o.PC && j.State == started && j.EndSeq == 0 && j.triedAt.Sub(end) <= keepFor
 		switch {
-		case j.EndedAt != 0 && s.now().Sub(end) > keepFor && !untried:
+		case j.EndedAt != 0 && s.now().Sub(end) > keepFor && !untried && !(j.owes() && here(j.SpaceID)):
 			delete(s.all, j.JobID)
 			_ = os.Remove(s.path(j.JobID))
 		case j.State == started && j.EndedAt == 0:
@@ -88,7 +99,7 @@ func (s *Starts) pass(ctx context.Context, missing map[string]int) (run, late bo
 		case j.State == ended && j.Why == unknown:
 			follow = append(follow, j)
 			late = late || s.now().Sub(time.UnixMilli(j.EndedAt)) < contract.RunUnknownLookMs*time.Millisecond
-		case j.State == started && j.EndSeq == 0:
+		case j.State == started && (j.EndSeq == 0 || j.owes()):
 			s.prove(j)
 		}
 	}
@@ -119,11 +130,14 @@ func (s *Starts) pass(ctx context.Context, missing map[string]int) (run, late bo
 			continue
 		}
 		if !there || l.State == contract.JobLost {
-			missing[j.JobID]++
+			// A look that comes at once, since the store or another start woke this one, does not count.
+			if m, now := missing[j.JobID], s.now(); now.Sub(m.at).Abs() >= lookEvery {
+				missing[j.JobID] = missed{m.looks + 1, now}
+			}
 			// A folder that is there can be read again in a moment, or something took its record away for good. One that looks lost
 			// can be just going, when its command takes it away, or its keeper puts its lock back there (D-1198).
 			_, err := os.Lstat(filepath.Join(s.o.Dir, j.JobID))
-			if n := missing[j.JobID]; n < 2 || n < 10 && !errors.Is(err, fs.ErrNotExist) {
+			if n := missing[j.JobID].looks; n < 2 || n < 10 && !errors.Is(err, fs.ErrNotExist) {
 				run = true
 				continue
 			}
@@ -164,9 +178,10 @@ func (s *Starts) setBack(j *one) {
 
 // prove looks after the endSeq of a job that ended (jobs.md §13.9), until it is there or the note goes. The caller holds mu.
 // Of a job whose keeper went away the command can still run, so nothing is proved of it before the system started anew. On a PC
-// it cannot.
+// it cannot. What the start named goes in each case.
 func (s *Starts) prove(j *one) {
-	if j.proving || s.run == nil || !s.o.PC && (j.Gone || j.Lost && j.BootID == s.o.BootID) {
+	proves := s.o.PC || !j.Gone && (!j.Lost || j.BootID != s.o.BootID)
+	if j.proving || s.run == nil || !proves && !j.owes() {
 		return
 	}
 	j.proving = true
@@ -178,10 +193,21 @@ func (s *Starts) prove(j *one) {
 			s.mu.Unlock()
 		}()
 		for {
-			seq, stay, err := s.sent(ctx, j)
+			last, waits := s.results(ctx, j)
+			if !proves && waits == nil {
+				return
+			}
+			var seq int64
+			var stay stays
+			err := waits
+			if proves {
+				if seq, stay, err = s.sent(ctx, j); err == nil {
+					err = waits
+				}
+			}
 			if err == nil {
 				s.mu.Lock()
-				if j.EndSeq = max(seq, 1); stay.files || len(stay.dbs) > 0 {
+				if j.EndSeq = max(seq, last, 1); stay.files || len(stay.dbs) > 0 {
 					j.setNotes("end", []string{"left"})
 				}
 				if n := len(stay.dbs); n > 0 {
@@ -196,7 +222,7 @@ func (s *Starts) prove(j *one) {
 			}
 			s.o.Logger.Debug("the results of a job are not all sent", "job", j.JobID, "err", err)
 			pause := settle()
-			if errors.Is(err, errOpen) {
+			if errors.Is(err, errOpen) || errors.Is(err, errSoon) {
 				pause = min(pause, contract.RunFollowMs*time.Millisecond)
 			}
 			if !s.wait(ctx, pause) || !s.has(j) {
@@ -204,6 +230,48 @@ func (s *Starts) prove(j *one) {
 			}
 		}
 	})
+}
+
+// owes reports whether results that the start of a job named are still to go.
+func (n *note) owes() bool { return n.State == started && len(n.Results) > 0 && !n.Went }
+
+// results sends what the start of a job named (jobs.md §13.12), and writes down what became of it. Without an error nothing of that
+// waits, and the router knows it up to the commit seq.
+func (s *Starts) results(ctx context.Context, j *one) (seq int64, err error) {
+	files, ok := s.o.Sync.(contract.SyncerResults)
+	if len(j.Results) == 0 || !ok {
+		return 0, nil
+	}
+	if s.o.PC && s.RunsIn(j.SpaceID, s.project(j.SpaceID, j.Cwd)) { // nothing is opened there now
+		return 0, errors.New("another command runs in the project")
+	}
+	s.at(j.JobID, results)
+	sent, err := files.SendResults(ctx, j.SpaceID, j.Results, j.EndedAt)
+	if err != nil {
+		return 0, err
+	}
+	s.at(j.JobID, "went")
+	is := &contract.JobResults{Named: sent.Named, Files: &sent.Files, Bytes: &sent.Bytes}
+	if n := len(sent.Stays); n > 0 {
+		is.Stays = &contract.JobResultStays{Count: int64(n), Files: sent.Stays[:min(n, contract.FlushPendingMax)]}
+	}
+	s.mu.Lock()
+	other := j.Went == sent.Waits || !reflect.DeepEqual(j.Sent, is)
+	if other {
+		j.Sent, j.Went = is, !sent.Waits
+		s.changed()
+	}
+	s.mu.Unlock()
+	if other {
+		s.keep(j)
+	}
+	switch {
+	case !sent.Waits:
+		return sent.Seq, nil
+	case slices.ContainsFunc(sent.Stays, func(f contract.JobResultFile) bool { return f.Why == contract.JobResultNoRoom }):
+		return 0, errors.New("the router has no room for a result")
+	}
+	return 0, errSoon
 }
 
 func (s *Starts) has(j *one) bool {
@@ -217,6 +285,8 @@ var (
 	errAway = errors.New("the router is not there")
 	// errOpen: nothing is missing there but a database that a program here has open.
 	errOpen = errors.New("a program has a database open")
+	// errSoon: a result is held by a program, or another machine's version of it comes here first.
+	errSoon = errors.New("a result was not sent yet")
 )
 
 // stays is what changed since a job began and does not go with its results.
@@ -245,7 +315,7 @@ func (s *stays) add(db string, killed bool) {
 // for what stays.
 func (s *Starts) sent(ctx context.Context, j *one) (seq int64, stay stays, err error) {
 	root := s.project(j.SpaceID, j.Cwd)
-	if s.o.PC && s.runsIn(j.SpaceID, root) { // nothing is opened there now
+	if s.o.PC && s.RunsIn(j.SpaceID, root) { // nothing is opened there now
 		return 0, stays{}, errors.New("another command runs in the project")
 	}
 	defer func() {

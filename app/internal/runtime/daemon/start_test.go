@@ -21,6 +21,7 @@ import (
 
 	"github.com/hazemdawahi/lunafold/app/internal/contract"
 	"github.com/hazemdawahi/lunafold/app/internal/contract/fakes"
+	"github.com/hazemdawahi/lunafold/app/internal/jobs/signed/callertest"
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/config"
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/datasync"
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/node"
@@ -539,6 +540,8 @@ func TestTheProjectsAfterARestart(t *testing.T) {
 	}
 	var d *Daemon
 	e.opts.commands = func(of *Daemon) (starts.Host, startOptions) { d = of; return keepsNothing(), startOptions{} }
+	by := callertest.New(t, contract.KindComputer, e.paths.StateDir)
+	by.Serve(e.router.Handle, testToken)
 	now := time.Now().UnixMilli()
 	for id, more := range map[string]string{
 		"job_01jzx5k8q2w3e4r5t6y7v8b9n1": `"cwd":"shop","state":"waits","command":"make"`,
@@ -548,8 +551,8 @@ func TestTheProjectsAfterARestart(t *testing.T) {
 	} {
 		file := filepath.Join(e.paths.StateDir, "starts", id+".json")
 		if err := errors.Join(os.MkdirAll(filepath.Dir(file), 0o700), os.WriteFile(file, []byte(fmt.Sprintf(
-			`{"v":1,"jobId":%q,"spaceId":%q,"seq":99,"from":{"deviceId":%q},"askedAt":%d,"movedAt":%d,"bootId":%q,%s}`,
-			id, e.spaceID, askerID, now, now, lifeID(), more)), 0o600)); err != nil {
+			`{"v":1,"jobId":%q,"spaceId":%q,"seq":99,"by":%q,"list":1,"askedAt":%d,"movedAt":%d,"bootId":%q,%s}`,
+			id, e.spaceID, by.ID(), now, now, lifeID(), more)), 0o600)); err != nil {
 			t.Fatal(err)
 		}
 	}

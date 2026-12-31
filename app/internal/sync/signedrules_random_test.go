@@ -55,6 +55,7 @@ type sim struct {
 	texts    map[string]string // by contentId
 	replaced map[string]bool   // the texts that a person replaced or deleted
 	computer map[string]bool   // the texts that were written on a computer
+	shared   map[string]bool   // the texts that came to another machine
 	written  []string
 	// The hub: what it has now, all that it took in order, and all that anybody ever sent.
 	entries map[string]*simChange
@@ -89,7 +90,7 @@ func (s *sim) text() string {
 
 func newSim(t testing.TB, seed uint64, machines int) *sim {
 	s := &sim{
-		t: t, rnd: rand.New(rand.NewPCG(seed, 1)), now: 1_800_000_000_000, texts: map[string]string{}, replaced: map[string]bool{}, computer: map[string]bool{},
+		t: t, rnd: rand.New(rand.NewPCG(seed, 1)), now: 1_800_000_000_000, texts: map[string]string{}, replaced: map[string]bool{}, computer: map[string]bool{}, shared: map[string]bool{},
 		entries: map[string]*simChange{}, gone: map[string]*simChange{}, history: map[string]bool{},
 	}
 	books := ruleBooks()
@@ -135,7 +136,7 @@ func (m *simMachine) do(p string, plan signedPlan) {
 				m.aside(p, f, st.Was)
 			}
 		case deedLand:
-			if f != nil && f.own {
+			if f != nil && f.own && !m.s.shared[f.text] {
 				m.s.fail("a text that nobody else has is replaced at %s", p)
 			}
 			if f != nil && st.Keep {
@@ -148,6 +149,7 @@ func (m *simMachine) do(p string, plan signedPlan) {
 		if st.Do == deedLand || st.Do == deedBoth {
 			delete(m.disk, p)
 			if st.In.Entry != nil {
+				m.s.shared[m.s.texts[st.In.Entry.ContentID]] = true
 				m.disk[p] = &simFile{text: m.s.texts[st.In.Entry.ContentID], came: st.In.By.Kind == contract.KindServer}
 			}
 		}
@@ -213,6 +215,9 @@ func (m *simMachine) send(p string, before int64, base *contract.Base) {
 			delete(m.sent, p)
 			delete(m.was, p)
 			if f := m.disk[p]; f != nil {
+				if m.id != devC || f.own { // a server that only sends again what it has did not write it
+					f.ofSrv, f.came = m.id == devC, m.id == devC
+				}
 				f.own, m.was[p] = false, contentOf(*ch.Entry)
 			}
 			return
@@ -556,7 +561,7 @@ func TestSignedRulesRandomHackedHub(t *testing.T) {
 	}
 }
 
-// With an honest hub nothing goes into kept/files, nothing is refused, and all machines end the same.
+// With an honest hub nothing goes into kept/files but what a server replaced, nothing is refused, and all machines end the same.
 func TestSignedRulesRandomHonestHub(t *testing.T) {
 	seeds := 1000
 	if testing.Short() {
@@ -568,7 +573,7 @@ func TestSignedRulesRandomHonestHub(t *testing.T) {
 		for range 40 {
 			s.step(false)
 			for _, m := range s.machines {
-				if len(m.kept) > 0 {
+				if slices.ContainsFunc(m.kept, func(text string) bool { return len(s.machines) == 2 || !s.computer[text] }) {
 					s.fail("seed %d: %s put %q into kept/files", seed, m.id, m.kept)
 				}
 				for p, older := range m.older {

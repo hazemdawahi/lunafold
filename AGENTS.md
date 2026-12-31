@@ -23,12 +23,13 @@ mentions it as something that Lunafold does ("Writing rules for docs" below).
 | `machine/`, `deploy/` | The server image, `compose.yaml` and the installer `install.sh` |
 | `setup/` | The npm package `lunafold`: it sets up a computer, adds a server and uninstalls |
 | `contracts/` | The specification: one Markdown file per topic, `schema/`, `examples/`, `ts/` and `DECISIONS.md` |
-| `e2e/` | The end to end harness (`src/`, `test/`), the chaos suite (`chaos/`, and the storm in `stress/`), the lanes of the nightly run (`lanes/`), one day of a PC on GitHub's Windows machines (`windows/`), the scripts for real machines (`real/`), and `codex/`: the published Codex with a scripted model, every night at GitHub (`.github/workflows/codex.yml`) |
+| `e2e/` | The end to end harness (`src/`, `test/`), the chaos suite (`chaos/`, and the storm in `stress/`), the lanes of the nightly run (`lanes/`), one day of a PC and the launch with a Linux server beside it on GitHub's Windows machines (`windows/`), the scripts for real machines (`real/`), and `codex/`: the published Codex with a scripted model, every night at GitHub (`.github/workflows/codex.yml`) |
 | `docs/` | `guide/` (the user docs), `DESIGN.md`, and reports in `build/`, `integration/`, `chaos/` |
 | `site/` | The website: plain static files, deployed as they are. `index.html` and `page.css` are its page, and `site/docs/` is generated |
 | `tools/docs/` | The script that builds the website's docs from `docs/guide/` |
 | `tools/agents/` | The programs that make the list of agents and test it in containers (`docs/integration/agents.md`). No agent of the list starts on a person's computer in a test |
-| `tools/windows/` | The script that runs the Windows tests on GitHub's machines (`.github/workflows/windows.yml`) |
+| `tools/release/` | `build.mjs` makes a whole release on a Mac and uploads nothing, `check.mjs` looks at any release (`docs/RELEASING.md`) |
+| `tools/windows/` | The script that runs the Windows tests on GitHub's machines (`.github/workflows/windows.yml` and `launch-windows.yml`) |
 
 The code says `router` for the hub, `laptop` for a computer, `machine` for a server, `device` for either, and `space`
 for a workspace.
@@ -56,10 +57,10 @@ The two `npm test` lines need installed packages, and `e2e` also needs the built
 `make e2e` once first. `make binaries` writes `dist/darwin-<arch>/lunafold`, `machine/dist/linux-<arch>/lunafold` and
 `bin/fake-acp-agent`. A plain `go build ./cmd/lunafold` prints the version `0.0.0-dev` and has no menu bar item.
 
-The last line takes about four minutes, more the first time, and is not part of `make test`. It packs the npm package
-from a copy of this folder and sets up six clean computers, from the first line to a file in the hub, with stand-ins for
-Cloudflare and the agent. `--only plain-whole` runs one scene, and `--release <folder>` takes a package that is built
-already.
+The last line takes about ten minutes, more the first time, and is not part of `make test`. It packs the npm package
+from a copy of this folder and sets up nine clean computers, from the first line to a file in the hub, with stand-ins for
+Cloudflare and the agent. `--only plain-whole` runs one scene, and `--release <folder>` takes a release that is built
+already, such as one of `node tools/release/build.mjs` (docs/RELEASING.md).
 
 What keeps a test away from your own setup:
 
@@ -219,8 +220,8 @@ minutes and may read English as a second language. A coding agent reads the Mark
   Lunafold's own container: packages for its user, long jobs, and a graphics card that already works on the server. Never
   promise Docker, a driver, a database or a system service there.
 - **Loss, security and money** are said plainly, also where it hurts: a removed or hacked machine keeps the files and
-  `.env` values it got, both versions stay after a conflict, what one file may weigh and how much fits, and that Lunafold
-  is no backup beyond its 30 days. Never promise a protection that no test shows.
+  `.env` values it got, some files exist only on one machine, both versions stay after a conflict, what one file may
+  weigh and how much fits, and that Lunafold is no backup beyond its 30 days. Never promise a protection that no test shows.
 - **Facts** come only from the code, `contracts/` and the owner's plan: never invent a command, a flag, a number or
   a limit. The guide, `README.md` and the site agree.
 - **A guide page** is one task in 20 to 45 lines, 60 at most. Its first sentence says what the reader gets, never
@@ -245,5 +246,5 @@ build, its commands, the gaps. The word "beta" stands nowhere that a visitor can
   day it is taken out there, the list `LAUNCH_AT` in `tools/docs/build.mjs` is emptied, and nothing else changes.
 - **Two commands come first** on the website, in `README.md` and on the map, always in this order: `npx lunafold` for each
   computer, the first one and every other one, and `npx lunafold add user@server` for a server. `user@server` is an
-  example. `setup.md`, `computers.md` and `servers.md` have the one that they are about. On the map they are a table with a command alone in each second cell: the site
-  shows it as one box, with a copy button in every row.
+  example. `setup.md`, `computers.md` and `servers.md` have the one that they are about. On the map they are a table with a
+  command alone in each second cell: the site shows it as one box, with a copy button in every row.

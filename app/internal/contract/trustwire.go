@@ -118,6 +118,8 @@ type (
 	}
 	RunnerTrustAnswer struct {
 		OK     bool   `json:"ok"`
-		Reason string `json:"reason,omitempty"` // not_me, form, older
+		Reason string `json:"reason,omitempty"` // not_me, form, older, dropped
+		// Name is of the machine that the server saw taken off (dropped).
+		Name string `json:"name,omitempty"`
 	}
 )

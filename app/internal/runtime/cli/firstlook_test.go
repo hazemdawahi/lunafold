@@ -86,6 +86,8 @@ func TestFirstLookCommandLine(t *testing.T) {
 		{"--size", "/x"},
 		{"--max-bytes", "5"},
 		{"--size", "x", "--max-bytes", "5"},
+		{"--room", "x"},
+		{"--room", "/x", "--cwd", "/x"},
 		{"--size", "/x", "--max-bytes", "-1"},
 		{"--size", "/x", "--max-bytes", "1e9"},
 		{"--size", "/x", "--max-bytes", ""},
@@ -364,5 +366,78 @@ func TestTheSwitchReachesFirstLook(t *testing.T) {
 		} else if err != nil || string(b) != value {
 			t.Errorf("%q: the agent's check has %q, %v", value, b, err)
 		}
+	}
+}
+
+// --room counts the linked folder and asks the hub for its room, and for its files only when not everything fits.
+func TestFirstLookRoom(t *testing.T) {
+	r := newRig(t, true)
+	work := filepath.Join(r.home, "work")
+	put(t, filepath.Join(work, "shop", ".git", "HEAD"), "ref: refs/heads/main\n", 0o600)
+	put(t, filepath.Join(work, "shop", "a.txt"), strings.Repeat("a", 50_000), 0o600)
+	put(t, filepath.Join(work, "video", "b.txt"), strings.Repeat("b", 90_000), 0o600)
+	used, listed, silent := int64(0), 0, false
+	r.router.Handle("GET /v1/status", func(w http.ResponseWriter, req *http.Request) {
+		if silent {
+			addAnswer(503, contract.ErrorResponse{})(w, req)
+			return
+		}
+		st := contract.DeploymentStatus{Settings: contract.Settings{StorageBudgetBytes: 100_000 + used}, Storage: &contract.StorageStatus{Kind: contract.StorageR2, UsedBytes: used},
+			Spaces: []contract.Space{{SpaceID: r.spaceID, TotalBytes: used}}}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(st)
+	})
+	r.router.Handle("GET /v1/ns/{ns}/index", func(w http.ResponseWriter, req *http.Request) {
+		listed++
+		page := contract.IndexPage{Entries: []contract.Entry{{Path: "video", Kind: contract.EntryDir}}}
+		if next := "2"; req.URL.Query().Get("cursor") == "" {
+			page.NextCursor = &next
+		} else {
+			page.Entries = []contract.Entry{{Path: "video/b.txt", Kind: contract.EntryFile, Size: 90_000}}
+		}
+		if req.PathValue("ns") != r.spaceID {
+			t.Errorf("asked for %q", req.PathValue("ns"))
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(page)
+	})
+	look := func() (c contract.RoomCheck) {
+		t.Helper()
+		before := listing(t, r.home)
+		code, out, errOut := r.run(t, "", "first-look", "--room", work)
+		if code != 0 || json.Unmarshal([]byte(out), &c) != nil {
+			t.Fatalf("exit %d, %q, %q", code, out, errOut)
+		}
+		if listing(t, r.home) != before {
+			t.Error("the look wrote something")
+		}
+		return c
+	}
+	if c := look(); c.Fits || c.Files != 3 || listed != 0 || len(c.Projects) != 2 || c.Projects[0].Path != "video" || c.Projects[0].Waits == c.Projects[1].Waits {
+		t.Errorf("more than the room: %+v, listed %d times", c, listed)
+	}
+	used = 90_000
+	if c := look(); !c.Fits || c.Files != 2 || listed != 2 {
+		t.Errorf("with a file at the hub: %+v, listed %d times", c, listed)
+	}
+	if code, out, _ := r.run(t, "", "first-look", "--room", r.home); code != exitUsage || out != "" {
+		t.Errorf("a folder that is not linked: exit %d, %q", code, out)
+	}
+	if code, out, _ := r.run(t, "", "projects", "--keep-here", "video"); code != 0 {
+		t.Fatalf("exit %d, %q", code, out)
+	}
+	used = 0
+	if c := look(); !c.Fits || c.Files != 2 {
+		t.Errorf("without a project that stays here: %+v", c)
+	}
+	// `lunafold status` asks the same hub how full it is.
+	used = 30_000
+	e, _, _ := r.env("")
+	if h := e.hubUse(t.Context()); h == nil || *h != (contract.HubUse{UsedBytes: 30_000, LimitBytes: 130_000}) {
+		t.Errorf("the hub's use: %+v", h)
+	}
+	silent = true
+	if h := e.hubUse(t.Context()); h != nil {
+		t.Errorf("without an answer: %+v", h)
 	}
 }

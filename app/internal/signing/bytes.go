@@ -41,6 +41,8 @@ var (
 	// ErrNotNext: the list does not follow the one here.
 	ErrNotNext = errors.New("this list of machines does not follow the one here")
 	// ErrTwoLists: another list with a number that this machine has already (trust.md §3.4).
+	// ErrOlder: this server has the given list and a newer one already (trust.md §17).
+	ErrOlder    = errors.New("this server has a newer list of your machines than this computer")
 	ErrTwoLists = errors.New("two of your computers changed the list of machines, and neither knew of the other")
 	// ErrUnreadable: a file of state/trust is there and cannot be used. It is never taken for a missing one.
 	ErrUnreadable = errors.New("cannot be read. Nothing was changed")
@@ -78,7 +80,11 @@ func verifySigner(m contract.Machine, raw []byte, s contract.Signed) error {
 		if m.Yes.Kind == contract.YesPassword && s.Yes == nil {
 			return verify(m.Yes.Key, raw, s.Sig)
 		}
-		if m.Yes.Kind == contract.YesPasskey && s.Yes != nil && s.Sig == "" {
+		if m.Yes.Kind == contract.YesPasskey && s.Yes != nil {
+			// A passkey can travel to another computer, and any page on localhost can ask for it. The day key does neither.
+			if err := verify(m.Day, raw, s.Sig); err != nil {
+				return err
+			}
 			return VerifyPasskey(m.Yes.Key, raw, *s.Yes)
 		}
 	}

@@ -218,6 +218,13 @@ func (c *Client) Applied(ctx context.Context, namespace, folder string) (contrac
 	return res, err
 }
 
+// Results is POST /v1/sync/results.
+func (c *Client) Results(ctx context.Context, r contract.SyncResultsRequest) (contract.SyncResultsResponse, error) {
+	var res contract.SyncResultsResponse
+	err := c.Do(ctx, http.MethodPost, "/v1/sync/results", r, &res)
+	return res, err
+}
+
 // Pause is POST /v1/sync/pause for a time of its own.
 func (c *Client) Pause(ctx context.Context, spaceID *string, length time.Duration) error {
 	ms := length.Milliseconds()

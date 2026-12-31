@@ -259,7 +259,7 @@ func (s *HTTPStorage) attempt(ctx context.Context, req request) (*http.Response,
 			release()
 			return nil, &attemptError{err: localError(err)}
 		}
-		body = &progressBody{rc: b, w: watch}
+		body = &progressBody{rc: b, w: watch, size: req.length}
 	}
 	hreq, err := http.NewRequestWithContext(httptrace.WithClientTrace(actx, watch.trace()), req.method, u.String(), body)
 	if err != nil {

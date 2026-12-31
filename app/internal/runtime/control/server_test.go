@@ -165,6 +165,15 @@ func (b *fakeBackend) Applied(_ context.Context, ns, folder string) (contract.Ap
 	return contract.AppliedResponse{Seq: 9, Holds: ns + ":" + folder, Refused: &contract.RefusedFile{Path: "app/lib.py", Rule: "no_permission"}}, nil
 }
 
+func (b *fakeBackend) Results(_ context.Context, r contract.SyncResultsRequest) (out contract.SyncResultsResponse, err error) {
+	if r.Check {
+		out.Refused = &contract.RefusedResult{Path: r.Paths[0], Why: contract.ResultBuiltin}
+	} else {
+		out.Missing = &contract.MissingResults{Count: len(r.Paths), Path: r.Namespace + ":" + r.Folder}
+	}
+	return out, nil
+}
+
 func (b *fakeBackend) scope(action string, id *string) error {
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -594,6 +603,18 @@ func TestRoutes(t *testing.T) {
 	}
 	if at, err := e.client.Applied(ctx, ns, folder); err != nil || at.Seq != 9 || at.Holds != "spc_A:app & co" || at.Refused == nil || *at.Refused != (contract.RefusedFile{Path: "app/lib.py", Rule: "no_permission"}) {
 		t.Fatalf("applied: %+v %v", at, err)
+	}
+	ask := contract.SyncResultsRequest{Namespace: ns, Folder: folder, Paths: []string{"app & co/out/"}}
+	if res, err := e.client.Results(ctx, ask); err != nil || res.Refused != nil || res.Missing == nil || *res.Missing != (contract.MissingResults{Count: 1, Path: "spc_A:app & co"}) {
+		t.Fatalf("results: %+v %v", res, err)
+	}
+	ask.Check = true
+	if res, err := e.client.Results(ctx, ask); err != nil || res.Missing != nil || res.Refused == nil || *res.Refused != (contract.RefusedResult{Path: "app & co/out/", Why: contract.ResultBuiltin}) {
+		t.Fatalf("a check of results: %+v %v", res, err)
+	}
+	ask.Paths = nil
+	if _, err := e.client.Results(ctx, ask); !contract.IsCode(err, contract.CodeBadRequest) {
+		t.Fatalf("results of no path: %v", err)
 	}
 	for _, a := range []string{"pause", "resume", "rescan"} {
 		if err := e.client.SyncControl(ctx, a, nil); err != nil {

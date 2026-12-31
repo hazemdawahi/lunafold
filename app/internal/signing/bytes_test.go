@@ -2,6 +2,7 @@ package signing
 
 import (
 	"crypto/ecdsa"
+	"crypto/ed25519"
 	"crypto/elliptic"
 	"crypto/rand"
 	"crypto/sha256"
@@ -24,12 +25,14 @@ func TestTheListsOfTheContract(t *testing.T) {
 	}
 	var v struct {
 		Workspace string
+		Keys      []struct{ Name, Public string }
 		Signed    []struct {
 			Name    string
 			Purpose contract.SignedPurpose
 			Head    contract.SignedHead
 			Parts   []string
 			Hash    string
+			Signer  string
 			Sig     string
 			Yes     *contract.PasskeyYes
 		}
@@ -47,7 +50,19 @@ func TestTheListsOfTheContract(t *testing.T) {
 		if s.Head.By == contract.ByRecovery {
 			l.With = contract.WithRecovery
 			first = l
-		} else if err := CheckNext(v.Workspace, first, l); err != nil && s.Yes != nil {
+		} else if s.Yes == nil {
+			// The key behind a password is in no list of the test values: only the signature is looked at.
+			m := contract.Machine{Kind: contract.KindComputer, Yes: &contract.MachineYes{Kind: contract.YesPassword}}
+			for _, k := range v.Keys {
+				if k.Name == s.Signer {
+					m.Yes.Key = k.Public
+				}
+			}
+			raw, err := contract.SignedBytes(contract.PurposeList, v.Workspace, l.SignedHead, l.Text)
+			if err := errors.Join(err, verifySigner(m, raw, l)); err != nil {
+				t.Errorf("%s: %v", s.Name, err)
+			}
+		} else if err := CheckNext(v.Workspace, first, l); err != nil {
 			t.Errorf("%s: %v", s.Name, err)
 		}
 		if _, hash, err := ReadList(v.Workspace, l); err != nil || hash != s.Hash {
@@ -117,6 +132,30 @@ func TestAPasskeyCountsForItsOwnTextAndPageAlone(t *testing.T) {
 	}
 }
 
+// A passkey can travel to another computer, so its yes counts only beside the day key of the computer that asked.
+func TestAPasskeysYesNeedsTheDayKeyBesideIt(t *testing.T) {
+	key, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	der, _ := x509.MarshalPKIXPublicKey(&key.PublicKey)
+	own, day, _ := ed25519.GenerateKey(rand.Reader)
+	_, another, _ := ed25519.GenerateKey(rand.Reader)
+	m := contract.Machine{Kind: contract.KindComputer, Day: b64.EncodeToString(own), Yes: &contract.MachineYes{Kind: contract.YesPasskey, ID: "x", Key: b64.EncodeToString(der)}}
+	raw := []byte("text")
+	yes := passkey(t, key, raw, nil)
+	sig := func(k ed25519.PrivateKey) string { return b64.EncodeToString(ed25519.Sign(k, raw)) }
+	if err := verifySigner(m, raw, contract.Signed{With: contract.WithYes, Yes: &yes, Sig: sig(day)}); err != nil {
+		t.Error(err)
+	}
+	for what, s := range map[string]contract.Signed{
+		"alone":                         {With: contract.WithYes, Yes: &yes},
+		"beside another computer's key": {With: contract.WithYes, Yes: &yes, Sig: sig(another)},
+		"the day key alone":             {With: contract.WithYes, Sig: sig(day)},
+	} {
+		if err := verifySigner(m, raw, s); !errors.Is(err, ErrSignature) {
+			t.Errorf("%s: %v", what, err)
+		}
+	}
+}
+
 // The form of a list is checked whoever signed it.
 func TestTheFormOfAList(t *testing.T) {
 	k, _ := NewCode().Keys("dep_01kdq0000000000000000000aa")
@@ -144,6 +183,8 @@ func TestTheFormOfAList(t *testing.T) {
 		"no computer":                 func(l *contract.MachineList) { l.Machines = l.Machines[1:] },
 		"no machine":                  func(l *contract.MachineList) { l.Machines = nil },
 		"one name twice":              func(l *contract.MachineList) { l.Machines[1].Name = "macbook air" },
+		"a space at the end":          func(l *contract.MachineList) { l.Machines[1].Name = "gpu " },
+		"two spaces in a row":         func(l *contract.MachineList) { l.Machines[1].Name = "MacBook  Air" },
 		"a name with a new line":      func(l *contract.MachineList) { l.Machines[1].Name = "a\nb" },
 		"one id twice":                func(l *contract.MachineList) { l.Machines[1].ID = l.Machines[0].ID },
 		"no id":                       func(l *contract.MachineList) { l.Machines[1].ID = "../x" },

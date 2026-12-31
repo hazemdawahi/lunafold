@@ -92,6 +92,7 @@ func (k *Keeper) Unauthorized(ctx context.Context) bool {
 			err = k.Save(ctx, token)
 		}
 		if err == nil {
+			k.Disk.refused.Store(false)
 			k.got = k.Clock.Now()
 			return true
 		}
@@ -107,6 +108,7 @@ func (k *Keeper) Unauthorized(ctx context.Context) bool {
 					continue // there may be more of them, up to the one without this machine
 				}
 			}
+			k.Disk.refused.Store(true)
 		}
 		k.Log.Warn("no token from the hub; asking again later", "error", err.Error(), "waitS", int64(wait/time.Second))
 		if !k.wait(ctx, wait) {

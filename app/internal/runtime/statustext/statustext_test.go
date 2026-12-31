@@ -100,6 +100,8 @@ func TestWarning(t *testing.T) {
 		{contract.WarnUnsafePath, map[string]any{"rule": "refused_folder"}, "A linked folder does not sync here. `lunafold doctor` says why.", true},
 		{contract.WarnUnsafePath, map[string]any{"path": ""}, "The linked folder, or one above it, is a link. Nothing in it syncs.", true},
 		{contract.WarnUnsafePath, map[string]any{"rule": "disk_full", "count": int64(3)}, "The disk is full: 3 files wait for room.", true},
+		{contract.WarnUnsafePath, map[string]any{"rule": "disk_full", "count": int64(3), "path": "shop/a.bin"}, "The disk is full: 3 files wait for room, such as ~/dev/shop/a.bin.", true},
+		{contract.WarnUnsafePath, map[string]any{"rule": "disk_full", "count": int64(1), "path": "shop/a.bin"}, "The disk is full: 1 file waits for room: ~/dev/shop/a.bin.", true},
 		{contract.WarnUnsafePath, map[string]any{"path": "a", "rule": "in_use"}, "~/dev/a is not here as on your other machines: another program is using it.", true},
 		{contract.WarnUnsafePath, map[string]any{"path": "shop/app.db", "rule": "in_use", "database": true}, "~/dev/shop/app.db is in use. It syncs when the program closes it.", true},
 		{contract.WarnUnsafePath, map[string]any{"path": "a", "rule": "big_files_closed"}, "~/dev/a is not here as on your other machines: big files do not work there now.", true},

@@ -352,17 +352,60 @@ func (b *backend) conflicts(ns string, before int, space *os.Root, in func(strin
 	return out
 }
 
-// Applied is what has arrived here of the project of a folder (GET /v1/sync/applied).
-func (b *backend) Applied(_ context.Context, ns, folder string) (contract.AppliedResponse, error) {
+// project is the space path of the project of a folder; the folder itself when it is not here.
+func (b *backend) project(ns, folder string) (string, error) {
 	space, err := b.open(ns)
 	if contract.IsCode(err, contract.CodeNotFound) {
-		return contract.AppliedResponse{}, err
+		return "", err
 	}
 	if err == nil {
-		if root, err := envfile.ProjectRoot(space, folder); err == nil { // else the folder is not here
+		if root, err := envfile.ProjectRoot(space, folder); err == nil {
 			folder = root
 		}
 		space.Close()
+	}
+	return folder, nil
+}
+
+// Results says of what a command brings home whether it can be a result, or whether it is here (POST /v1/sync/results).
+func (b *backend) Results(ctx context.Context, r contract.SyncResultsRequest) (out contract.SyncResultsResponse, err error) {
+	project, err := b.project(r.Namespace, r.Folder)
+	if err != nil {
+		return out, err
+	}
+	s, ok := b.d.Node.Syncer.(contract.SyncerResults)
+	if !ok {
+		return out, contract.NewError(contract.CodeNotSupported, "this file sync knows no results")
+	}
+	if !r.Check {
+		var paths []string
+		for _, p := range r.Paths {
+			paths = append(paths, strings.TrimSuffix(p, "/"))
+		}
+		if m := s.ResultsIn(r.Namespace, paths); m.Count > 0 {
+			out.Missing = &m
+		}
+		return out, nil
+	}
+	for _, p := range r.Paths {
+		name, dir := strings.CutSuffix(p, "/")
+		why, err := s.CheckResult(ctx, r.Namespace, project, name, dir)
+		if err != nil {
+			return out, err
+		}
+		if why != "" {
+			out.Refused = &contract.RefusedResult{Path: name, Why: why}
+			break
+		}
+	}
+	return out, nil
+}
+
+// Applied is what has arrived here of the project of a folder (GET /v1/sync/applied).
+func (b *backend) Applied(_ context.Context, ns, folder string) (contract.AppliedResponse, error) {
+	folder, err := b.project(ns, folder)
+	if err != nil {
+		return contract.AppliedResponse{}, err
 	}
 	at := contract.AppliedResponse{}
 	if in, ok := b.d.Node.Syncer.(contract.SyncerIn); ok {

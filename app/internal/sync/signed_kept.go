@@ -53,9 +53,13 @@ func (k *keptFiles) put(root *localFS, paths ...string) (place string, err error
 		if err != nil {
 			return "", err
 		}
-		if st.Kind == kindFile || st.Kind == kindSymlink {
+		switch st.Kind {
+		case kindFile, kindSymlink:
 			at[p] = st
 			files = append(files, p)
+		case kindNone, kindDir:
+		default: // a place that never syncs, as a link to another drive on Windows: nothing may go over it
+			return "", fmt.Errorf("%s is no file that can be kept", p)
 		}
 	}
 	if len(files) == 0 {

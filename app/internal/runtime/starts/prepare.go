@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/hazemdawahi/lunafold/app/internal/contract"
+	"github.com/hazemdawahi/lunafold/app/internal/jobs/signed"
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/internal/logsafe"
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/statustext"
 )
@@ -31,7 +32,7 @@ func (s *Starts) bring(ctx context.Context, j *one) {
 		if s.o.PC {
 			was = " was restarted or signed out"
 		}
-		err = &Ended{Why: target, Text: s.name(s.o.DeviceID()) + was + " before everything was ready."}
+		err = &Ended{Why: target, Text: s.Name() + was + " before everything was ready."}
 	default:
 		for err = errAgain; err == errAgain || err == errNews; {
 			pause := pauseMax
@@ -69,7 +70,6 @@ func (s *Starts) prepare(life context.Context, j *one) error {
 	}()
 	defer func() { stop(nil); <-looked }()
 
-	s.learnNames(ctx)
 	if err := s.step(ctx, j, files, s.files); err != nil {
 		return err
 	}
@@ -167,7 +167,7 @@ func (s *Starts) start(j *one) Start {
 	s.mu.Unlock()
 	st := Start{Dir: n.Dir, AskedAt: time.UnixMilli(n.AskedAt)}
 	st.JobID, st.SpaceID, st.Cwd, st.Command, st.Seq = n.JobID, n.SpaceID, n.Cwd, n.Command, n.Seq
-	st.WithoutEnv, st.Git, st.From, st.Trust, st.Live = n.WithoutEnv, n.Git, n.From, n.Trust, !n.Keeps
+	st.WithoutEnv, st.Git, st.From, st.Live = n.WithoutEnv, n.Git, n.From, !n.Keeps
 	st.Project = s.project(n.SpaceID, n.Cwd)
 	if path, ok := s.space(n.SpaceID); ok {
 		st.Cwd = s.spelled(path, n.Cwd)
@@ -214,7 +214,7 @@ func (s *Starts) again(ctx context.Context, j *one, name string, do Step) error 
 }
 
 func (s *Starts) offHere() error {
-	return &Ended{Why: target, Text: s.name(s.o.DeviceID()) + " takes no commands any more."}
+	return &Ended{Why: target, Text: s.Name() + " takes no commands any more."}
 }
 
 // say takes what a step says of itself. A step that was over waits again then.
@@ -405,9 +405,9 @@ func keptHere() error { return &Ended{Why: files, Text: statustext.StaysHere} }
 
 func (s *Starts) notThere(st Start) error {
 	if st.Cwd == "" {
-		return &Ended{Why: files, Text: "The workspace is not on " + s.name(s.o.DeviceID()) + "."}
+		return &Ended{Why: files, Text: "The workspace is not on " + s.Name() + "."}
 	}
-	return &Ended{Why: files, Text: "The folder " + path.Base(st.Cwd) + " is not on " + s.name(s.o.DeviceID()) + "." + s.Changes(st)}
+	return &Ended{Why: files, Text: "The folder " + path.Base(st.Cwd) + " is not on " + s.Name() + "." + s.Changes(st)}
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -528,7 +528,7 @@ func (s *Starts) lookOnce(ctx context.Context, st Start) error {
 	if over {
 		return nil
 	}
-	if root := s.project(st.SpaceID, st.Cwd); !s.runsIn(st.SpaceID, root) {
+	if root := s.project(st.SpaceID, st.Cwd); !s.RunsIn(st.SpaceID, root) {
 		if err := s.o.Place.Look(ctx, st.SpaceID, root); err != nil {
 			return err
 		}
@@ -544,7 +544,7 @@ func (s *Starts) lookOnce(ctx context.Context, st Start) error {
 func (s *Starts) unseen(j *one) bool {
 	st := s.start(j)
 	root := s.project(st.SpaceID, st.Cwd)
-	if s.o.Place.Unseen == nil || s.runsIn(st.SpaceID, root) || !s.o.Place.Unseen(st.SpaceID, root) {
+	if s.o.Place.Unseen == nil || s.RunsIn(st.SpaceID, root) || !s.o.Place.Unseen(st.SpaceID, root) {
 		return false
 	}
 	s.mu.Lock()
@@ -583,15 +583,23 @@ func (s *Starts) big(spaceID, root string) int64 {
 	return s.o.Moved(spaceID, root)
 }
 
-// known waits until the router says that the caller still is a device of the owner.
+// known waits until this device has the newest list, and looks whether the caller still is a computer of it (jobs.md §15.2). A
+// start of before the signatures names nobody who signed it, and never begins.
 func (s *Starts) known(ctx context.Context, st Start, say func(State)) error {
-	devices, err := s.o.Hub.Devices(ctx)
-	if err != nil {
+	if err := s.o.Book.Fresh(ctx); err != nil {
 		say(State{Text: "waiting for the connection"})
 		return err
 	}
-	s.setNames(devices)
-	if !slices.ContainsFunc(devices, func(d contract.Device) bool { return d.DeviceID == st.From.DeviceID && d.RevokedAt == nil }) {
+	s.mu.Lock()
+	by := ""
+	if j := s.all[st.JobID]; j != nil {
+		by = j.By
+	}
+	s.mu.Unlock()
+	if m, ok := signed.Machine(s.o.Book.List(), by); !ok || m.Kind != contract.KindComputer {
+		if by == "" {
+			return &Ended{Why: target, Text: "It was asked for before commands were signed. Run it again."}
+		}
 		return &Ended{Why: target, Text: "The computer that asked for it was removed from your workspace."}
 	}
 	return nil

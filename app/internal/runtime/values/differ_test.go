@@ -297,7 +297,7 @@ func TestTheLaterEditTakesNothingAway(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			o := newHome(t)
 			a, b := o.add(t, "dev_pro", "MacBook-Pro"), o.add(t, "dev_mini", "Mac-mini")
-			o.computerOf("dev_mini").Yes = nil // it sends, and nothing comes to it
+			o.none["dev_mini"] = true // it sends, and nothing comes to it
 			if c.before != "" {
 				b.edited(t, 48*time.Hour, c.before)
 				b.welcome(t)

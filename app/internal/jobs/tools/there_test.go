@@ -56,7 +56,8 @@ type world struct {
 	flush    func(ctx context.Context, n int) (contract.FlushResponse, error)
 	applied  int64
 	refused  *contract.RefusedFile
-	places   []string // of which it was asked what has arrived
+	places   []string                                                                // of which it was asked what has arrived
+	results  func(contract.SyncResultsRequest) (contract.SyncResultsResponse, error) // nil: each can be one, and all are here
 	sending  []Sending
 	sendErr  error
 	hangs    atomic.Bool // the lists of the hub do not come
@@ -146,6 +147,15 @@ func (w *world) Applied(_ context.Context, _, folder string) (contract.AppliedRe
 	defer w.mu.Unlock()
 	w.places = append(w.places, folder)
 	return contract.AppliedResponse{Seq: w.applied, Refused: w.refused}, nil
+}
+
+func (w *world) Results(_ context.Context, r contract.SyncResultsRequest) (contract.SyncResultsResponse, error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.results != nil {
+		return w.results(r)
+	}
+	return contract.SyncResultsResponse{}, nil
 }
 
 // Sending and SendingNow are shared by all programs of a computer: two There of one world are two windows.
@@ -255,7 +265,7 @@ func (w *world) says(text string, change func(id string, j *contract.JobView)) {
 
 func thereOf(t *testing.T, w *world, change func(*ThereOptions)) *There {
 	t.Helper()
-	o := ThereOptions{BigFiles: true, Hub: w, Here: w, HubURL: "https://hub.example", StateDir: t.TempDir()}
+	o := ThereOptions{BigFiles: true, Hub: w, Here: w, StateDir: t.TempDir()}
 	if change != nil {
 		change(&o)
 	}
@@ -1366,7 +1376,7 @@ func TestNotKnownStaysNotKnown(t *testing.T) {
 		holds(t, text, "python train.py runs on My PC", "epoch 1")
 		w.set(func() { w.output = nil })
 		text, _ = other.Jobs(t.Context(), JobsAsk{ID: id})
-		if text != "No machine of yours has "+id+". Unless it went to one that was removed since, nothing was started." {
+		if text != "No machine of yours has "+id+". It can still come within ten minutes of its start. To be sure, end it with stop_job." {
 			t.Error(text)
 		}
 		time.Sleep((contract.JobKeepDays + 1) * 24 * time.Hour)
@@ -1603,6 +1613,41 @@ func TestRunThatIsCancelled(t *testing.T) {
 			t.Error("a start went out after its agent ended")
 		}
 	})
+}
+
+// The target's line closed a moment ago, and the start is asked again. Until the next time it can be taken back: by Ctrl-C and by an
+// agent's stop (D-1197).
+func TestRunIsTakenBackBetweenTwoTries(t *testing.T) {
+	for _, terminal := range []bool{true, false} {
+		synctest.Test(t, func(t *testing.T) {
+			w := newWorld()
+			w.start = func(n int) (contract.JobStartResult, error) {
+				if n < 4 {
+					return contract.JobStartResult{}, contract.NewError(contract.CodeMachineUnavailable, "").WithDetails(map[string]any{"reason": "offline", "asked": false})
+				}
+				return contract.JobStartResult{State: contract.JobStartWaits, Waits: "setup"}, nil
+			}
+			there := thereOf(t, w, func(o *ThereOptions) { o.Patient = terminal })
+			ctx, stop := context.WithCancel(t.Context())
+			defer stop()
+			go func() {
+				time.Sleep(1500 * time.Millisecond)
+				if terminal {
+					stop()
+				} else if text, err := there.Stop(t.Context(), w.sent()[0].id); err != nil || text != "Stopped before the command went out. Nothing was started." {
+					t.Errorf("stop: %q %v", text, err)
+				}
+			}()
+			text, err := there.Run(ctx, trainAsk, func(string) {})
+			if terminal && (!errors.Is(err, context.Canceled) || text != "Nothing was started.") || !terminal && (err == nil || !strings.Contains(err.Error(), "it was stopped before the command went out.")) {
+				t.Errorf("in a terminal %v: %q %v", terminal, text, err)
+			}
+			time.Sleep(time.Minute)
+			if n := len(w.sent()); n != 2 {
+				t.Errorf("in a terminal %v: %d PUTs", terminal, n)
+			}
+		})
+	}
 }
 
 // Two starts over one connection, the second is answered while the first waits, and a jobs in between.
@@ -1969,10 +2014,10 @@ func TestJobsList(t *testing.T) {
 			t.Fatal(err)
 		}
 		const limit = " What git ignores outside of checkpoints/, outputs/, results/ and runs/ stays on "
-		const want = `pytest on gpu-box (job_tests): ended after 1 min, failed. What it wrote is in your folder.` + limit + `gpu-box.
+		const want = `pytest on gpu-box (job_tests): ended after 1 min, failed. Your hub says that what it wrote is in your folder.` + limit + `gpu-box.
 python train.py on My PC (job_not): it did not start. jobs with this id says why.
 python train.py on My PC (job_runs): runs since 09:59, 41 of 120.
-python train.py on gpu-box (job_env): needs your yes for the .env values: https://hub.example
+python train.py on gpu-box (job_env): needs your yes for the .env values. Give it at Lunafold's icon on this computer, or type: lunafold values allow gpu-box
 python train.py on My PC (job_done): ended after 1 min, done. The results are in your folder.` + limit + `My PC.
 In other projects:
 make on My PC (job_shop): ended after 1 h 1 min, failed.
@@ -2188,7 +2233,7 @@ func TestStopJob(t *testing.T) {
 		if text, err := there.Stop(t.Context(), id); err != nil || text != "python train.py ended on My PC after 1 min: stopped." || !slices.Equal(w.stopped, []string{devPC + " " + id}) {
 			t.Errorf("%q %v %q", text, err, w.stopped)
 		}
-		for _, wrong := range []string{"", "train.py", "job_1", contract.NewID(contract.IDPrefixJob, time.Now())} {
+		for _, wrong := range []string{"", "train.py", "job_1"} { // one that no list has: TestStopOfAnUnknownId
 			if text, err := there.Stop(t.Context(), wrong); err == nil || text != "" {
 				t.Errorf("%q: %q", wrong, text)
 			}
@@ -2228,8 +2273,8 @@ func TestStopWithoutAnAnswer(t *testing.T) {
 		change func(w *world)
 		want   string
 	}{
-		"lost":                      {contract.NewError(contract.CodeUnavailable, ""), nil, "There is no answer from My PC about python train.py. It may have been stopped. Look with jobs."},
-		"the day ended behind it":   {day(), nil, "It may have been stopped. Look with jobs."},
+		"lost":                      {contract.NewError(contract.CodeUnavailable, ""), nil, "There is no answer from My PC about python train.py. It may have been stopped. It can still end the command later. Look with jobs."},
+		"the day ended behind it":   {day(), nil, "It may have been stopped. It can still end the command later. Look with jobs."},
 		"the day ended before it":   {day().WithDetails(map[string]any{"asked": false}), nil, "Nothing was stopped: your free hub is used up for today."},
 		"this computer has no line": {&net.OpError{Op: "dial", Err: errors.New("no route")}, nil, "Nothing was stopped: this computer has no connection to your hub."},
 		"it does not know the job":  {contract.NewError(contract.CodeNotFound, ""), nil, "Nothing was stopped: My PC does not know " + id + "."},
@@ -2356,7 +2401,7 @@ func TestThereSpeaksAsBothAgentsDo(t *testing.T) {
 		holds(t, out.String(), `{"jsonrpc":"2.0","id":0,"error":{"code":-32601,"message":"Method not found"}}`,
 			`"instructions":`+strings.NewReplacer(`\u003c`, "<", `\u003e`, ">", `\u0026`, "&").Replace(string(instructions)), `"protocolVersion":"2025-06-18"`,
 			`{"jsonrpc":"2.0","id":2,"error":{"code":-32602,"message":"Unknown tool: jobs_list"}}`,
-			`These arguments do not fit: machine, command, folder and id are texts, without_env, live and wait are true or false.`,
+			`These arguments do not fit: machine, command, folder and id are texts, results is a list of texts, without_env, live and wait are true or false.`,
 			`{"jsonrpc":"2.0","method":"notifications/progress","params":{"message":"Your files are on their way to My PC.`, `"progress":1,"progressToken":"p"`)
 		if sent := w.sent(); len(sent) != 1 || sent[0].Agent != "codex-mcp-client" {
 			t.Errorf("the start: %+v", sent)

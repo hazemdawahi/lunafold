@@ -3,7 +3,6 @@ package sync
 import (
 	"errors"
 	"fmt"
-	"io"
 	"os"
 	"path"
 	"path/filepath"
@@ -801,11 +800,26 @@ func openRWAt(d dirHandle, name, rel string) (*os.File, error) {
 	return f, nil
 }
 
-// writeFile creates or replaces rel by writing a temp file in the same directory and renaming it
-// over the target (state.md §5.4). check sees the target's stat right before the rename; an error
-// from it aborts. mtimeMs (if > 0) becomes the file's modification time. The disk has no executable
-// bit (D-425).
-func (l *localFS) writeFile(rel string, _ bool, mtimeMs int64, write func(w io.Writer) error, check func(cur localStat) error) (localStat, error) {
+// tempAccess is how a temp file is opened. With delete access held until the rename is over, no other program (a virus scanner,
+// the search index) can open the new file in a way that would keep it from being renamed.
+const tempAccess = windows.FILE_GENERIC_READ | windows.FILE_GENERIC_WRITE | windows.DELETE
+
+// openPart opens the temp file tmp that a cut download left in d (state.md §5.5). nil: there is none that serves.
+func openPart(d dirHandle, tmp string) *os.File {
+	f, info, _, err := openData(d, tmp, tmp, tempAccess)
+	if err == nil {
+		if info.NumberOfLinks == 1 {
+			return f
+		}
+		f.Close()
+	}
+	_ = removeAt(d, tmp, false)
+	return nil
+}
+
+// writeTemp is writeFile with the name of the temp file, tmp. A part (isPart) that is there already is written on. stays says
+// after an error whether the temp file is left for the next try. The disk has no executable bit (D-425).
+func (l *localFS) writeTemp(rel, tmp string, _ bool, mtimeMs int64, write func(f *os.File) error, check func(cur localStat) error, stays func(error) bool) (localStat, error) {
 	if err := l.valid(rel); err != nil || rel == "" {
 		return localStat{}, &unsafePathError{path: rel}
 	}
@@ -817,16 +831,24 @@ func (l *localFS) writeFile(rel string, _ bool, mtimeMs int64, write func(w io.W
 		return localStat{}, err
 	}
 	defer closeDir(pfd)
-	tmp := tempName()
-	// With delete access held until the rename is over, no other program (a virus scanner, the search
-	// index) can open the new file in a way that would keep it from being renamed.
-	h, err := ntOpen(pfd, tmp, windows.FILE_GENERIC_WRITE|windows.DELETE, windows.FILE_CREATE, windows.FILE_NON_DIRECTORY_FILE|windows.FILE_OPEN_REPARSE_POINT, nil)
-	if err != nil {
-		return localStat{}, &os.PathError{Op: "create", Path: rel, Err: ntError(err)}
+	var f *os.File
+	if isPart(tmp) {
+		f = openPart(pfd, tmp)
 	}
-	f := os.NewFile(uintptr(h), tmp)
+	if f == nil {
+		h, err := ntOpen(pfd, tmp, tempAccess, windows.FILE_CREATE, windows.FILE_NON_DIRECTORY_FILE|windows.FILE_OPEN_REPARSE_POINT, nil)
+		if err != nil {
+			return localStat{}, &os.PathError{Op: "create", Path: rel, Err: ntError(err)}
+		}
+		f = os.NewFile(uintptr(h), tmp)
+	}
 	defer f.Close()
-	cleanup := func() { _ = removeAt(pfd, tmp, false) }
+	h := windows.Handle(f.Fd())
+	cleanup := func(err error) {
+		if !stays(err) {
+			_ = removeAt(pfd, tmp, false)
+		}
+	}
 	if err = write(f); err == nil {
 		err = f.Sync()
 	}
@@ -845,10 +867,11 @@ func (l *localFS) writeFile(rel string, _ bool, mtimeMs int64, write func(w io.W
 		st, err = statHandle(h)
 	}
 	if err != nil {
-		cleanup()
-		return localStat{}, winError(err)
+		err = winError(err)
+		cleanup(err)
+		return localStat{}, err
 	}
-	if _, err := l.replace(pfd, tmp, rel, check, cleanup); err != nil {
+	if _, err := l.replace(pfd, tmp, rel, check, func() { cleanup(nil) }); err != nil {
 		return localStat{}, err
 	}
 	err = f.Close()

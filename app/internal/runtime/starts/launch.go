@@ -56,7 +56,7 @@ func (s *Starts) launch(ctx context.Context, j *one, b begin) error {
 }
 
 func (s *Starts) cannot(why string) error {
-	text := s.name(s.o.DeviceID()) + " could not start the command"
+	text := s.Name() + " could not start the command"
 	if why = strings.TrimSuffix(contract.OneLine(why, contract.JobToolChars/20), "."); why != "" {
 		text += ": " + why
 	}
@@ -128,7 +128,7 @@ func (s *Starts) started(j *one, at int64) {
 	s.at(j.JobID, started)
 	s.mu.Lock()
 	j.State, j.StartedAt = started, at
-	j.Command, j.Git, j.Trust = "", nil, nil
+	j.Command, j.Git = "", nil
 	j.EndedAt, j.Why, j.Text, j.StoppedBy, j.EndSeq = 0, "", "", "", 0
 	s.changed()
 	s.mu.Unlock()
@@ -158,5 +158,5 @@ func (s *Starts) resolve(ctx context.Context, j *one) error {
 			return ctx.Err()
 		}
 	}
-	return &Ended{Why: unknown, Text: "Nobody knows whether the command began: " + s.name(s.o.DeviceID()) + " was cut off while it started it."}
+	return &Ended{Why: unknown, Text: "Nobody knows whether the command began: " + s.Name() + " was cut off while it started it."}
 }

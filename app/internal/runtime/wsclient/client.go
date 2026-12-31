@@ -40,6 +40,8 @@ type Config struct {
 	OnReplaced func()
 	// Outgoing is what goes out for a message that Call was given: itself, or a changed copy. nil: itself.
 	Outgoing func(msg contract.Message) contract.Message
+	// Sleeping: no message of a feature that sleeps comes in or goes out (launch.md §3). The zero value: none sleeps.
+	Sleeping contract.Sleeping
 	Clock    contract.Clock
 	// Rand returns a number in [0, n); defaults to math/rand/v2.
 	Rand       func(n int64) int64
@@ -252,6 +254,9 @@ func (c *Client) kick() {
 // ack within AckTimeout the socket is closed with 4000 and the call returns unavailable; the
 // caller re-sends after the reconnect with a new id (stream.md §4.1).
 func (c *Client) Call(ctx context.Context, msg contract.Message) (json.RawMessage, error) {
+	if e := c.cfg.Sleeping.Refuses(msg.MsgType()); e != nil {
+		return nil, e
+	}
 	if c.cfg.Outgoing != nil {
 		msg = c.cfg.Outgoing(msg)
 	}
@@ -286,6 +291,9 @@ func (c *Client) Announce(ctx context.Context, msg contract.Message) (func() (js
 
 // Send sends a message without id; unavailable while offline.
 func (c *Client) Send(msg contract.Message) error {
+	if e := c.cfg.Sleeping.Refuses(msg.MsgType()); e != nil {
+		return e
+	}
 	c.mu.Lock()
 	cur := c.cur
 	ready := c.state == contract.ConnReady

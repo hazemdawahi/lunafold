@@ -46,6 +46,7 @@ func TestAsked(t *testing.T) {
 	next(func() { h.mine.Asks = []contract.ValuesAsk{{ValuesProject: shop, Files: 1, Names: 1}} })
 	is("the owner is asked", "shop", AskedYes)
 	is("of another project", "blog", AskedNothing)
+	takeBack := h.allow("shop", "dev_box")
 	for _, soon := range []bool{true, false} {
 		next(func() { h.mine.Asks, h.mine.Waiting = nil, []contract.ValuesWait{{ValuesProject: shop, Soon: soon}} })
 		is("a computer has them", "shop", map[bool]string{true: AskedSoon, false: AskedNone}[soon])
@@ -55,6 +56,7 @@ func TestAsked(t *testing.T) {
 	is("the router is away", "shop", AskedUnknown)
 	next(func() { h.mine.Waiting, h.err = nil, nil })
 	is("the router is back", "shop", AskedNothing)
+	takeBack()
 
 	h.seal(t, "dev_box", fileRef("shop", ".env"), "A=s3cret-1\n")
 	h.allow("shop", "dev_box")

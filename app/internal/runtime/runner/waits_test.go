@@ -1,9 +1,11 @@
-//go:build !windows
+//go:build darwin || linux
 
 package runner
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"sync/atomic"
@@ -14,7 +16,6 @@ import (
 
 	"github.com/hazemdawahi/lunafold/app/internal/contract"
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/internal/fakews"
-	"github.com/hazemdawahi/lunafold/app/internal/runtime/internal/ownertest"
 )
 
 // whole-folder.md §2: a server without the owner's yes says how it is, and nothing else. No file sync begins, no value is asked
@@ -24,14 +25,18 @@ func TestAServerWaitsForTheYes(t *testing.T) {
 	g, yes := s.g, atomic.Bool{}
 	g.router.SetWelcome(func(w *contract.DeviceWelcomeMsg) {
 		w.Spaces, w.WholeFolder = []contract.Space{{SpaceID: "spc_1", Name: "dev", DavName: "dev"}}, yes.Load()
-		w.Owner = ownertest.Proof(nil, s.h.owner.Public(t))
 	})
 	made := filepath.Join(s.shop, "made-here.txt")
 	writeTestFile(t, made, "nobody has it yet\n")
 	g.run(t)
 	eventually(t, "a status", func() bool { return len(fakews.OfType[*contract.DeviceStatusMsg](g.router)) > 0 })
-	a, err := s.r.commands.starts.Handle(context.Background(), s.msg())
-	if err != nil || a.State != contract.JobStartRefused || a.Why != contract.JobStartOffHere {
+	var said contract.AnswerText
+	var r contract.JobStartResult
+	a, err := s.r.commands.starts.Handle(context.Background(), s.by.Start(*s.msg()))
+	if err == nil && a.Answer != nil {
+		err = errors.Join(json.Unmarshal([]byte(a.Answer.Text), &said), json.Unmarshal(said.Result, &r))
+	}
+	if err != nil || r.State != contract.JobStartRefused || r.Why != contract.JobStartOffHere {
 		t.Fatalf("a command without the yes: %+v, %v", a, err)
 	}
 	time.Sleep(100 * time.Millisecond)

@@ -1041,7 +1041,7 @@ func (s *Storage) apply(work map[string]contract.Entry, c contract.Change, seq, 
 		}
 		if !isDir {
 			e.Kind, e.Chunks, e.CRC32, e.ContentID, e.Target, e.ConflictOf = c.Kind, c.Chunks, c.CRC32, c.ContentID, c.Target, c.ConflictOf
-			e.NeverSyncOverride = c.NeverSyncOverride
+			e.NeverSyncOverride, e.Result = c.NeverSyncOverride, c.Result
 			if c.BytesFrom != s.holder.ID {
 				e.BytesFrom = c.BytesFrom
 			}

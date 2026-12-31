@@ -1,0 +1,17 @@
+A dev container whose postCreateCommand does the database too, as an object with two entries. Nothing may run twice.
+-- .devcontainer.json --
+{
+  "image": "mcr.microsoft.com/devcontainers/typescript-node:22",
+  "postCreateCommand": {
+    "packages": ["npm", "ci"],
+    "database": "npm run db:migrate && npm run db:seed"
+  }
+}
+-- package.json --
+{ "name": "shop", "scripts": { "db:migrate": "node db/migrate.mjs", "db:seed": "node db/seed.mjs" } }
+-- package-lock.json --
+{ "name": "shop", "lockfileVersion": 3, "packages": {} }
+-- db/migrate.mjs --
+console.log("tables");
+-- db/seed.mjs --
+console.log("sample data");

@@ -24,6 +24,7 @@ import (
 	"github.com/hazemdawahi/lunafold/app/internal/contract"
 	"github.com/hazemdawahi/lunafold/app/internal/contract/fakes"
 	jobkeeper "github.com/hazemdawahi/lunafold/app/internal/jobs/keeper"
+	"github.com/hazemdawahi/lunafold/app/internal/jobs/signed/callertest"
 	"github.com/hazemdawahi/lunafold/app/internal/jobs/store"
 	"github.com/hazemdawahi/lunafold/app/internal/ownfile"
 	"github.com/hazemdawahi/lunafold/app/internal/proc"
@@ -144,6 +145,7 @@ type far struct {
 	env     []string
 	daemon  *exec.Cmd
 	conns   int
+	by      *callertest.Caller
 }
 
 const askerID = "dev_01jzx5k8q2w3e4r5t6y7v8b9n1"
@@ -152,9 +154,8 @@ func newFar(t *testing.T) *far {
 	t.Helper()
 	e := newEnv(t)
 	f := &far{t: t, router: e.router, home: e.opts.Home, spaceID: e.spaceID, program: filepath.Join(e.opts.Home, "bin", "lunafold"+exeEnd)}
-	e.router.Handle("GET /v1/devices", func(w http.ResponseWriter, _ *http.Request) {
-		_, _ = io.WriteString(w, `{"devices":[{"deviceId":"`+askerID+`","name":"MacBook Air","kind":"laptop"}]}`)
-	})
+	f.by = callertest.New(t, contract.KindComputer, e.paths.StateDir)
+	f.by.Serve(e.router.Handle, testToken)
 	e.router.Handle("GET /v1/data/missing", func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, `{"files":0,"bytes":0}`) })
 	e.router.Handle("GET /v1/values", func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, `{"projects":[]}`) })
 	f.write("shell", "#!/bin/sh\necho asked >> \"$HOME/asked\"\nexec /bin/sh -c \"$4\"\n")
@@ -291,14 +292,14 @@ func (f *far) ask(id, command string) contract.JobStartResult {
 	f.t.Helper()
 	answers := func() int { return len(fakews.OfType[*contract.AckMsg](f.router)) }
 	n := answers()
-	if err := f.router.Push(&contract.JobStartMsg{JobID: id, SpaceID: f.spaceID, Cwd: "shop", Command: command, Seq: 5,
-		From: contract.JobFrom{DeviceID: askerID}}); err != nil {
+	m := f.by.Start(contract.JobStartMsg{JobID: id, SpaceID: f.spaceID, Cwd: "shop", Command: command, Seq: 5})
+	if err := f.router.Push(m); err != nil {
 		f.t.Fatal(err)
 	}
 	var r contract.JobStartResult
 	f.wait("an answer to the start", func() bool {
 		for _, a := range fakews.OfType[*contract.AckMsg](f.router)[n:] {
-			if json.Unmarshal(a.Result, &r) == nil && r.JobID == id {
+			if f.by.Read(a.Result, contract.OfStart, id, m.Ask, &r) {
 				return true
 			}
 		}

@@ -1,6 +1,7 @@
 package sync
 
 import (
+	"context"
 	"slices"
 	"strings"
 	"testing"
@@ -139,6 +140,7 @@ func TestTheIndexFollowsItsBranchWhileACommandRuns(t *testing.T) {
 			t.Run(how+", the authority is "+auth, func(t *testing.T) {
 				t.Parallel()
 				r, a, b, cmd := jobPair(t, contract.DeviceMachine)
+				a.mkdir("proj")
 				a.gitIn("proj", "init", "-q", "-b", "main")
 				a.commitIn("proj", "base")
 				r.settle()
@@ -169,6 +171,17 @@ func TestTheIndexFollowsItsBranchWhileACommandRuns(t *testing.T) {
 					b.restart()
 				}
 				b.flush()
+				b.onEngine(func(_ context.Context, e *engine) error { // DEBUG
+					p := "proj/.git/index"
+					for _, q := range []string{p, "proj/.git/HEAD", "proj/.git/refs/heads/main"} {
+						rec := e.recs[q]
+						data, err := e.fs.readFile(e.localPath(q), maxRefBytes)
+						t.Logf("%s: %+v; here %s %v; still %+v; hub %+v", q, rec, digestBytes(data).ContentID, err, e.stand.still[q], r.c.mustEntry(q))
+					}
+					c := change{path: p, op: contract.OpPut, base: contract.BaseVersion(e.recs[p].Version)}
+					t.Logf("headOf %q repoIn %q since %d follows %v later %v urgent %v pending %v", e.headOf(parentOf(p)), e.repoIn(p), c.since(), e.followsBranch(c), e.stand.later, e.urgent, len(e.pending))
+					return nil
+				})
 				a.apply()
 				for _, d := range r.devs {
 					if got := d.gitIn("proj", "rev-parse", "HEAD"); got != id {
@@ -191,6 +204,7 @@ func TestAPackedCommitGoesWhileACommandRuns(t *testing.T) {
 	needsGit(t)
 	t.Parallel()
 	r, a, b, cmd := jobPair(t, contract.DeviceMachine)
+	a.mkdir("proj")
 	a.gitIn("proj", "init", "-q", "-b", "main")
 	a.commitIn("proj", "base")
 	r.settle()
@@ -216,6 +230,8 @@ func TestGitCleansUpWhileABranchWaits(t *testing.T) {
 	rig := newRetryRigIn(t, c, "Runs", contract.DeviceMachine)
 	b := rig.d
 	r := &repo{t: t, c: c, devs: []*device{a, b}}
+	c.gitAuth = "dev_mac"
+	a.mkdir("proj")
 	a.gitIn("proj", "init", "-q", "-b", "main")
 	a.commitIn("proj", "base")
 	a.flush()

@@ -683,14 +683,7 @@ func TestSwitchedOffWhileItWaits(t *testing.T) {
 		setup: func(w *world) { w.setup = waiting("installing packages") },
 		data:  func(w *world) { w.missing = lacks("", 28<<30) },
 		"last": func(w *world) {
-			w.devices = func() ([]contract.Device, error) { return w.both(), nil }
-			calls := 0
-			w.devices = func() ([]contract.Device, error) {
-				if calls++; calls == 1 {
-					return w.both(), nil
-				}
-				return nil, errors.New("no connection")
-			}
+			w.newer = func() error { return errors.New("no connection") }
 		},
 		"the last moment": func(w *world) {
 			w.o.Place.Env = func(context.Context, Start) ([]string, string, error) {
@@ -768,25 +761,23 @@ func TestTheProjectComesFirst(t *testing.T) {
 func TestRightBeforeTheCommand(t *testing.T) {
 	t.Run("the computer that asked was removed", func(t *testing.T) {
 		in(t, func(w *world) {
-			w.devices = func() ([]contract.Device, error) {
-				all, at := w.both(), int64(1)
-				all[1].RevokedAt = &at
-				return all, nil
-			}
+			w.applied = 3
 		}, func(t *testing.T, w *world) {
 			id := w.starts()
+			w.books.Remove(laptop)
+			set(w, &w.applied, 9)
 			after(5 * time.Second)
 			w.notStarted(id, target, "The computer that asked for it was removed from your workspace.")
 		})
 	})
 	t.Run("the router does not answer", func(t *testing.T) {
 		in(t, func(w *world) {
-			w.devices = func() ([]contract.Device, error) { return nil, errors.New("no connection") }
+			w.newer = func() error { return errors.New("no connection") }
 		}, func(t *testing.T, w *world) {
 			id := w.starts()
 			after(time.Hour)
 			w.waits(id, setup, "waiting for the connection", true)
-			set(w, &w.devices, func() ([]contract.Device, error) { return w.both(), nil })
+			set(w, &w.newer, func() error { return nil })
 			after(time.Minute)
 			w.began(id)
 		})
@@ -869,7 +860,7 @@ func TestWhatEndsAStart(t *testing.T) {
 			w.o.BootID = "boot-2"
 			w.begin()
 			after(time.Second)
-			w.notStarted(id, target, "This machine started anew before everything was ready.")
+			w.notStarted(id, target, "gpu-box started anew before everything was ready.")
 		})
 	})
 	t.Run("the owner", func(t *testing.T) {

@@ -2,8 +2,10 @@ package sync
 
 import (
 	"context"
+	"encoding/hex"
 	"fmt"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -301,6 +303,188 @@ func TestSubmoduleStaysOrGoesWhole(t *testing.T) {
 				})
 			}
 		}
+	}
+}
+
+// Two computers had a clone of the same repository before Lunafold, each with tags and notes of its own that git had packed. Only one
+// packed-refs stays, and none of them goes with the other one, also not of a tag that both made.
+func TestPackedTagsOfTwoClones(t *testing.T) {
+	for _, in := range []string{"proj", "proj/lib/sub"} {
+		for _, auth := range []string{"Mac", "Other"} {
+			for _, first := range []int{0, 1} {
+				t.Run(fmt.Sprintf("%s, the authority is %s, first %d", in, auth, first), func(t *testing.T) {
+					t.Parallel()
+					c := newCluster(t)
+					mac, oth := c.device("Mac", contract.DeviceLaptop), c.device("Other", contract.DeviceLaptop)
+					c.mu.Lock()
+					c.gitAuth = map[string]string{"Mac": mac.id, "Other": oth.id}[auth]
+					c.mu.Unlock()
+					for _, dir := range []string{"../src", "../outer"} {
+						mac.mkdir(dir)
+						mac.gitIn(dir, "init", "-q", "-b", "main")
+						mac.commitIn(dir, "first")
+					}
+					mac.gitIn("../outer", "-c", "protocol.file.allow=always", "submodule", "add", "-q", mac.abs("../src"), "lib/sub")
+					mac.commitIn("../outer", "with a submodule")
+					r := &repo{t: t, c: c, devs: []*device{mac, oth}}
+					ids := map[string]string{}
+					for _, d := range r.devs {
+						d.gitIn("", "-c", "protocol.file.allow=always", "clone", "-q", "--recurse-submodules", mac.abs("../outer"), "../clone-"+d.name)
+						at := "../clone-" + d.name + strings.TrimPrefix(in, "proj")
+						for _, tag := range []string{"only-" + d.name, "v1"} {
+							d.gitIn(at, "checkout", "-q", "--detach", "origin/main")
+							ids[tag+" of "+d.name] = d.commitIn(at, tag+"-of-"+d.name)
+							d.gitIn(at, "tag", tag)
+						}
+						d.gitIn(at, "checkout", "-q", "main")
+						d.gitIn(at, "notes", "--ref", "of-"+d.name, "add", "-m", "a note")
+						ids["the note of "+d.name] = d.gitIn(at, "rev-parse", "refs/notes/of-"+d.name)
+						d.gitIn(at, "pack-refs", "--all")
+						if err := os.Rename(d.abs("../clone-"+d.name), d.abs("proj")); err != nil {
+							t.Fatal(err)
+						}
+					}
+					r.devs[first].flush()
+					r.settle()
+					r.keptIn(in, ids)
+				})
+			}
+		}
+	}
+}
+
+// A server's change in a submodule waits for the owner's yes. The computer has stashes there and something staged that no commit and no file
+// has. The yes puts the server's files in place, and git still finds all of it.
+func TestAYesInASubmoduleKeepsWhatIsStaged(t *testing.T) {
+	for _, at := range subPlaces {
+		for _, first := range []int{0, 1} {
+			t.Run(fmt.Sprintf("%s, first %d", at.name, first), func(t *testing.T) {
+				t.Parallel()
+				r := newSubRepo(t, contract.DeviceMachine, "Other", at.in, true)
+				mac, oth := r.devs[0], r.devs[1]
+				var stashes []string
+				for i := range 3 {
+					mac.write(at.in+"/src.txt", fmt.Sprintf("put away %d\n", i))
+					mac.gitIn(at.in, "stash", "-q")
+					stashes = append(stashes, mac.gitIn(at.in, "rev-parse", "refs/stash"))
+				}
+				mac.write(at.in+"/half.txt", "staged, and in no file any more\n")
+				mac.gitIn(at.in, "add", "half.txt")
+				staged := mac.gitIn(at.in, "rev-parse", ":half.txt")
+				mac.write(at.in+"/half.txt", "went on\n")
+				theirs := oth.commitIn(at.in, "of Other")
+				oth.write(at.in+"/src.txt", "put away there\n")
+				oth.gitIn(at.in, "stash", "-q")
+				r.devs[first].flush()
+				r.settleAll()
+				r.keptIn(at.in, map[string]string{"Other": theirs})
+				for i, id := range stashes {
+					refs := mac.gitIn(at.in, "for-each-ref", "--contains", id, "--format=%(refname)")
+					if list, _ := mac.tryGit(at.in, "log", "-g", "--format=%H", "refs/stash", "--"); refs == "" && !strings.Contains(list, id) {
+						t.Errorf("stash %d of Mac is in no list and on no ref", i)
+					}
+				}
+				indexes := []string{at.git + "/index"}
+				aside, _ := filepath.Glob(mac.abs("proj/.git/lunafold-conflicts/*/" + strings.TrimPrefix(at.git, "proj/.git/") + "/index*"))
+				for _, name := range aside {
+					rel, _ := filepath.Rel(mac.abs(""), name)
+					indexes = append(indexes, rel)
+				}
+				raw, _ := hex.DecodeString(staged)
+				if !slices.ContainsFunc(indexes, func(p string) bool { text, _ := mac.read(p); return strings.Contains(text, string(raw)) }) {
+					t.Errorf("what was staged is in none of %q", indexes)
+				}
+			})
+		}
+	}
+}
+
+// A server's commit in a submodule waits for the owner's yes, and the computer has heard of it. What it commits there itself does not wait:
+// another computer gets it, under a name beside the branch that waits. The yes takes neither of the two away.
+func TestOwnCommitGoesOnWhileAServersWaits(t *testing.T) {
+	for _, at := range subPlaces {
+		for _, on := range []string{"a branch", "no branch"} {
+			for _, auth := range []string{"Mac", "Other"} {
+				t.Run(at.name+", "+on+", the authority is "+auth, func(t *testing.T) {
+					t.Parallel()
+					r := newSubRepo(t, contract.DeviceMachine, auth, at.in, on == "a branch")
+					mac, oth, late := r.devs[0], r.devs[1], r.c.device("Late", contract.DeviceLaptop)
+					r.devs = append(r.devs, late)
+					r.settle()
+					ids := map[string]string{"Other": oth.commitIn(at.in, "of Other")}
+					oth.flush()
+					mac.apply()
+					if len(mac.s.Reviews(testNS)) == 0 {
+						t.Fatal("the server's commit waits for nobody")
+					}
+					was, _ := mac.read(at.git + "/HEAD")
+					for _, what := range []string{"Mac", "Mac once more"} {
+						ids[what] = mac.commitIn(at.in, "of "+what)
+						r.settle()
+						for _, d := range []*device{oth, late} {
+							if refs, err := d.tryGit(at.in, "for-each-ref", "--contains", ids[what], "--format=%(refname)"); err != nil || refs == "" {
+								t.Errorf("%s has the commit of %s on no ref: %v", d.name, what, err)
+							}
+						}
+					}
+					if now, _ := mac.read(at.git + "/HEAD"); on == "a branch" && now != was {
+						t.Errorf("HEAD of Mac says %q", now)
+					}
+					if len(mac.s.Reviews(testNS)) == 0 {
+						t.Error("nobody said yes, and nothing waits any more")
+					}
+					r.settleAll()
+					r.keptIn(at.in, ids)
+				})
+			}
+		}
+	}
+}
+
+// git runs in a submodule and holds its index.lock. Nothing of another device comes into that repository before it is done, and nothing goes
+// up from there, as in the .git around it.
+func TestSubmoduleWaitsForIndexLock(t *testing.T) {
+	for _, at := range subPlaces {
+		t.Run(at.name, func(t *testing.T) {
+			t.Parallel()
+			r := newSubRepo(t, contract.DeviceLaptop, "Mac", at.in, true)
+			mac, oth := r.devs[0], r.devs[1]
+			before, _ := oth.read(at.git + "/index")
+			oth.write(at.git+"/index.lock", "")
+			oth.write(at.git+"/refs/heads/new", oth.gitIn(at.in, "rev-parse", "main")+"\n")
+			mine := mac.commitIn(at.in, "of Mac")
+			mac.flush()
+			oth.apply()
+			if now, _ := oth.read(at.git + "/index"); now != before {
+				t.Error("the index of Mac came while git held its lock")
+			}
+			if _, up := r.c.entry(at.git + "/refs/heads/new"); up {
+				t.Error("a branch went up while git held its lock")
+			}
+			oth.remove(at.git + "/index.lock")
+			r.settle()
+			r.keptIn(at.in, map[string]string{"Mac": mine})
+			if got, _ := mac.tryGit(at.in, "rev-parse", "new"); got == "" || got == "new" {
+				t.Errorf("Mac has the new branch at %q", got)
+			}
+		})
+	}
+}
+
+// git takes any name for a submodule, also one that ends like its locks. Its repository syncs like every other one.
+func TestSubmoduleNamedLikeALock(t *testing.T) {
+	r := newRepo(t, "Mac", "Mac", "Other")
+	mac, oth := r.devs[0], r.devs[1]
+	mac.mkdir("../src")
+	mac.gitIn("../src", "init", "-q", "-b", "main")
+	mac.commitIn("../src", "src")
+	mac.git("-c", "protocol.file.allow=always", "submodule", "add", "-q", "--name", "x.lock", mac.abs("../src"), "sub")
+	mac.git("commit", "-q", "-m", "with a submodule")
+	id := mac.commitIn("sub", "of Mac")
+	r.settle()
+	r.keptIn("sub", map[string]string{"Mac": id})
+	if top := oth.gitIn("sub", "rev-parse", "--show-toplevel"); !strings.HasSuffix(top, "/sub") {
+		t.Errorf("the submodule is no repository of its own: %s", top)
 	}
 }
 

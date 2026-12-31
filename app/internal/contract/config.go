@@ -329,6 +329,17 @@ type DaemonStatus struct {
 	AgentFiles []NamespaceSyncStatus `json:"agentFiles,omitzero"`
 	// Staying are the agents of which sessions stay on this computer; absent: none.
 	Staying []DaemonStaying `json:"staying,omitzero"`
+	// Unsigned says in whole sentences what came through the hub that none of the owner's machines signed, and what is wrong with
+	// their list here: `lunafold status` shows each on a line of its own (trust.md §1). Absent: nothing.
+	Unsigned []string `json:"unsigned,omitzero"`
+	// Hub is how full the hub is. The daemon does not know it: `lunafold status` asks the hub, and leaves it out without an answer.
+	Hub *HubUse `json:"hub,omitempty"`
+}
+
+// HubUse is what the files at the hub take, and what they may take.
+type HubUse struct {
+	UsedBytes  int64 `json:"usedBytes"`
+	LimitBytes int64 `json:"limitBytes"`
 }
 
 // DaemonStaying says why sessions of an agent stay on this computer (agents.md §8.5): Sessions of them were edited or
@@ -562,6 +573,26 @@ type AppliedResponse struct {
 	Refused *RefusedFile `json:"refused,omitempty"`
 }
 
+// SyncResultsRequest is POST /v1/sync/results on the control socket (config.md §3): about the results that a command on another machine is to
+// bring home, or brought. Check: can they be results at all? Else: are they here?
+type SyncResultsRequest struct {
+	Namespace string   `json:"namespace"`
+	Folder    string   `json:"folder"` // where the command runs
+	Paths     []string `json:"paths"`  // a folder can end in "/"
+	Check     bool     `json:"check,omitempty"`
+}
+
+type SyncResultsResponse struct {
+	Refused *RefusedResult  `json:"refused,omitempty"` // of a check: the first path that is no result
+	Missing *MissingResults `json:"missing,omitempty"`
+}
+
+// RefusedResult is a path that can be no result.
+type RefusedResult struct {
+	Path string        `json:"path"`
+	Why  ResultRefusal `json:"why"`
+}
+
 // RefusedFile is a file that a device could not write, and the rule of its warning.
 type RefusedFile struct {
 	Path string `json:"path"`
@@ -701,4 +732,39 @@ type FolderSize struct {
 	Folders int64 `json:"folders"` // Linux watches each of them
 	Bytes   int64 `json:"bytes"`
 	Over    bool  `json:"over"`
+}
+
+// RoomCheck is what `lunafold first-look --room` prints before the first upload (state.md §2.6): what of the linked folder goes
+// to the hub, and whether it has room there. Bytes are counted as a device counts them, with blobOverheadBytes for each file.
+type RoomCheck struct {
+	Files int64 `json:"files"`
+	Bytes int64 `json:"bytes"`
+	// RoomBytes is what first copies can still take at the hub; nil: the hub did not say.
+	RoomBytes *int64      `json:"roomBytes,omitempty"`
+	Storage   StorageKind `json:"storage,omitempty"`
+	// Fits: all of it goes. False also when nobody knows.
+	Fits bool `json:"fits"`
+	// Days: a free day of the hub is too short for it.
+	Days bool `json:"days,omitempty"`
+	// Projects are the largest first, at most setupKeepListMax, and More the others.
+	Projects []RoomProject `json:"projects"`
+	More     int           `json:"more"`
+	// TooLarge are the files over maxFileBytes, the largest first, at most syncProblemsMax, and TooLargeMore the others.
+	TooLarge     []RoomFile `json:"tooLarge"`
+	TooLargeMore int        `json:"tooLargeMore"`
+}
+
+// RoomProject is what syncs as one (state.md §2.5). Path is "" for the linked folder itself. Waits: it has no room when
+// all goes up in the order of the sync.
+type RoomProject struct {
+	Path  string `json:"path"`
+	Files int64  `json:"files"`
+	Bytes int64  `json:"bytes"`
+	Waits bool   `json:"waits,omitempty"`
+}
+
+// RoomFile is a file that is too large to sync.
+type RoomFile struct {
+	Path  string `json:"path"`
+	Bytes int64  `json:"bytes"`
 }

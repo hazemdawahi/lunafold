@@ -418,19 +418,21 @@ type deviceConfig struct {
 	// caseSensitive: the welcome lists the space with caseInsensitive false (the cluster's store
 	// is set to match with c.base.SetCaseInsensitive).
 	caseSensitive bool
-	owner         *contract.FileOwner      // SyncDeps.Owner
-	leases        contract.LeaseOracle     // SyncDeps.Leases
-	clock         contract.Clock           // SyncDeps.Clock (nil: the system clock)
-	batch         bool                     // the storage offers batch-get (fakes.BatchStorage)
-	rules         contract.RuleFiles       // SyncDeps.Rules (allowLists; nil: a version that knows none)
-	windows       bool                     // Options.windows
-	root          string                   // the space's folder ("": one of the test's)
-	onStatus      func(ns string)          // SyncDeps.OnStatus
-	data          contract.SyncData        // SyncDeps.Data
-	keeping       bool                     // the device has a list of kept folders
-	asked         func()                   // called before each look at that list
-	onlyUsed      bool                     // SyncDeps.OnlyUsed
-	held          func(ns string) []string // SyncDeps.Held
+	owner         *contract.FileOwner        // SyncDeps.Owner
+	leases        contract.LeaseOracle       // SyncDeps.Leases
+	clock         contract.Clock             // SyncDeps.Clock (nil: the system clock)
+	batch         bool                       // the storage offers batch-get (fakes.BatchStorage)
+	rules         contract.RuleFiles         // SyncDeps.Rules (allowLists; nil: a version that knows none)
+	windows       bool                       // Options.windows
+	root          string                     // the space's folder ("": one of the test's)
+	onStatus      func(ns string)            // SyncDeps.OnStatus
+	data          contract.SyncData          // SyncDeps.Data
+	keeping       bool                       // the device has a list of kept folders
+	asked         func()                     // called before each look at that list
+	onlyUsed      bool                       // SyncDeps.OnlyUsed
+	held          func(ns string) []string   // SyncDeps.Held
+	runs          func(ns, path string) bool // SyncDeps.Runs
+	line          *slowLine                  // what the device's blobs come over (overLine)
 }
 
 // onWindowsDisk gives the device the rules of a Windows PC's disk (D-423, D-425).
@@ -628,6 +630,9 @@ func (d *device) begin() {
 	if d.bst != nil {
 		storage = d.bst
 	}
+	if d.cfg.line != nil {
+		storage = d.cfg.line.of(d.st)
+	}
 	deps := contract.SyncDeps{Storage: storage, Router: d.router, Clock: clock, Role: d.kind, StateDir: d.stateDir,
 		Owner:    d.cfg.owner,
 		Leases:   d.cfg.leases,
@@ -636,6 +641,7 @@ func (d *device) begin() {
 		OnStatus: d.cfg.onStatus,
 		OnlyUsed: d.cfg.onlyUsed,
 		Held:     d.cfg.held,
+		Runs:     d.cfg.runs,
 		Settings: func() contract.Settings { return d.cfg.settings },
 		Spaces: func() []contract.LocalSpace { // read by refreshRules
 			if d.onLook != nil {

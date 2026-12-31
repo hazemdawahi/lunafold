@@ -1,0 +1,73 @@
+package daemon
+
+import (
+	"context"
+	"net/http"
+	"net/url"
+	"runtime"
+	"time"
+
+	"github.com/hazemdawahi/lunafold/app/internal/contract"
+	"github.com/hazemdawahi/lunafold/app/internal/runtime/routerapi"
+	"github.com/hazemdawahi/lunafold/app/internal/runtime/yes"
+	"github.com/hazemdawahi/lunafold/app/internal/signing"
+)
+
+// makeTrust opens the list of machines (trust.md §3). Without one this computer signs nothing and believes nothing.
+func (d *Daemon) makeTrust(client *http.Client, clock contract.Clock) {
+	c := d.cfg
+	api := &routerapi.Client{BaseURL: c.RouterURL, Token: d.currentToken, HTTP: client,
+		UserAgent: contract.UserAgent(d.opts.Version, contract.HostOS(), contract.Arch(runtime.GOARCH), contract.DeviceLaptop)}
+	d.book = signing.Open(d.opts.Paths.StateDir)
+	d.book.Hub = api
+	d.trust = &signing.Keeper{Disk: d.book, Tokens: api, Host: hostOf(c.RouterURL), Save: d.keepToken, Clock: clock, Log: d.log.With("component", "trust"),
+		Changed: d.listChanged}
+	d.trust.Start()
+	d.makeJoins(api)
+}
+
+func (d *Daemon) askTrust() {
+	d.trust.Ask(context.Background())
+	d.askJoins()
+}
+
+func (d *Daemon) keepToken(ctx context.Context, token string) error {
+	if err := d.opts.Secrets.Set(ctx, contract.KeychainDeviceToken, token); err != nil {
+		return err
+	}
+	d.tmu.Lock()
+	defer d.tmu.Unlock()
+	d.token = token
+	return nil
+}
+
+// listChanged keeps the words about a new list, for a person who looks later (trust.md §11.4).
+func (d *Daemon) listChanged(before, after contract.MachineList) {
+	d.values.Changed()
+	newest, err := d.book.Newest()
+	if err == nil {
+		_, err = yes.KeepNews(signing.Dir(d.opts.Paths.StateDir), d.book.Me(), before, after, newest.By)
+	}
+	if err != nil {
+		d.log.Warn("the news about your machines could not be kept", "error", err.Error())
+	}
+}
+
+// trustLines is what `lunafold status` says about the list of machines and about what was signed by none of them.
+func (d *Daemon) trustLines(now time.Time) []string {
+	lines := d.unsigned.Lines(now)
+	if words := d.book.Words(); words != "" {
+		lines = append(lines, words)
+	}
+	lines = append(lines, d.values.Lines()...)
+	return append(lines, yes.Unseen(signing.Dir(d.opts.Paths.StateDir))...)
+}
+
+// hostOf is the host of the hub's address, with its port, as the hub knows itself.
+func hostOf(address string) string {
+	u, err := url.Parse(address)
+	if err != nil {
+		return ""
+	}
+	return u.Host
+}

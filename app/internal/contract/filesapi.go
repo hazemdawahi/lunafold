@@ -906,6 +906,8 @@ type DeploymentStatus struct {
 	Ports *PortsStatus `json:"ports,omitzero"`
 	// AgentSessions says that the router runs sessions of our own (config.md §3). False: off, or an older router.
 	AgentSessions bool `json:"agentSessions,omitempty"`
+	// Awake is what a test woke beside sessions of our own; nil in this version (launch.md §2). Only the page follows it.
+	Awake []Feature `json:"awake,omitempty"`
 	// Jobs are what waits or runs on the devices, or ended lately (jobs.md §10).
 	Jobs []JobView `json:"jobs,omitempty"`
 	// Folder is what a server gets with the person's yes. Nil: a hub from before, which asks for none (whole-folder.md §1).

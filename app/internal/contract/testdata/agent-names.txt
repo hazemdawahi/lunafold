@@ -86,4 +86,5 @@
 4 setup/src/steps/laptop.ts
 6 setup/src/steps/machine-choice.ts
 6 setup/src/steps/own-machine.ts
+1 setup/src/steps/start.ts
 3 setup/src/steps/uninstall.ts

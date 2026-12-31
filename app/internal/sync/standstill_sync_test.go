@@ -149,6 +149,7 @@ func has(t *testing.T, dir string, texts []string, ds ...*device) {
 func jobPair(t *testing.T, kind contract.DeviceKind) (*repo, *device, *device, *jobsHere) {
 	t.Helper()
 	c := newCluster(t)
+	c.gitAuth = "dev_mac" // each workspace has one, and without it every device may write over the refs of the others
 	a, b := c.device("Mac", contract.DeviceLaptop), c.device("Runs", kind)
 	return &repo{t: t, c: c, devs: []*device{a, b}}, a, b, runs(b)
 }
@@ -349,10 +350,13 @@ func TestAFolderAboveTheProjectChanges(t *testing.T) {
 			r, a, b, cmd := jobPair(t, contract.DeviceLaptop)
 			a.write("work/proj/a.py", "one\n")
 			a.write("work/notes.txt", "notes\n")
+			a.write("stays.txt", "stays\n")
 			a.gitIn("work/proj", "init", "-q", "-b", "main")
 			a.commitIn("work/proj", "base")
 			r.settle()
-			cmd.begin("work/proj")
+			if os.Getenv("NOHOLD") == "" {
+				cmd.begin("work/proj")
+			}
 			was := b.looks("work/proj")
 			if to == "" {
 				a.remove("work")
@@ -369,6 +373,12 @@ func TestAFolderAboveTheProjectChanges(t *testing.T) {
 			cmd.end("work/proj")
 			r.settleAll()
 			same(t, "", a, b)
+			names := func(d *device) []string {
+				return slices.DeleteFunc(slices.Sorted(maps.Keys(d.looks(""))), func(p string) bool { return strings.Contains(p, "/hooks") })
+			}
+			if ours, theirs := names(b), names(a); !slices.Equal(ours, theirs) {
+				t.Errorf("after the end there are\n  %q here and\n  %q elsewhere", ours, theirs)
+			}
 			if names := b.names(""); to != "" && !slices.Contains(names, to) || slices.Contains(names, "work") {
 				t.Errorf("after the end there are %q", names)
 			}

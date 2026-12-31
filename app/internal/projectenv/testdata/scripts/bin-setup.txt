@@ -1,0 +1,31 @@
+Rails with the bin/setup that `rails new` writes. It prepares the database itself.
+-- bin/setup --
+#!/usr/bin/env ruby
+require "fileutils"
+
+APP_ROOT = File.expand_path("..", __dir__)
+
+def system!(*args)
+  system(*args, exception: true)
+end
+
+FileUtils.chdir APP_ROOT do
+  system("bundle check") || system!("bundle install")
+  system! "bin/rails db:prepare"
+end
+-- bin/rails --
+#!/usr/bin/env ruby
+require "rails/commands"
+-- Gemfile --
+source "https://rubygems.org"
+gem "rails", "~> 8.1.1"
+gem "pg", "~> 1.6"
+-- config/database.yml --
+development:
+  adapter: postgresql
+  url: <%= ENV["DATABASE_URL"] %>
+-- db/schema.rb --
+ActiveRecord::Schema[8.1].define(version: 2026_01_02_090000) do
+end
+-- db/seeds.rb --
+Product.create!(name: "Lamp")

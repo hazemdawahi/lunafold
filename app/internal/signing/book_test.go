@@ -95,7 +95,11 @@ func TestSignedTextCountsOnlyAsItWasSigned(t *testing.T) {
 	// Another workspace with the same ids: nothing of the one counts in the other.
 	other := signtest.New(t, computer, computer, server)
 	_, err = other.M[2].Check(contract.PurposeStart, s)
-	want(t, "another workspace", err, signing.ErrSignature)
+	want(t, "another workspace", err, signing.ErrNewerList) // its list has another hash
+	theirs, _ := other.M[0].Sign(contract.PurposeStart, "{}")
+	s.Chain = theirs.Chain
+	_, err = other.M[2].Check(contract.PurposeStart, s)
+	want(t, "another workspace, with its list", err, signing.ErrSignature)
 }
 
 func TestAChangeCountsOnlyAsItWasSigned(t *testing.T) {
@@ -109,9 +113,15 @@ func TestAChangeCountsOnlyAsItWasSigned(t *testing.T) {
 	if by, err := w.M[1].CheckChange(signtest.SpaceID, e, s); err != nil || by.ID != w.M[0].ID {
 		t.Fatalf("%+v, %v", by, err)
 	}
-	// A clock behind what it replaces: the stamp is one more, so no clock hides a change.
-	if later, err := w.M[0].SignChange(signtest.SpaceID, e, 9000); err != nil || later.Stamp != 9001 {
+	// A clock behind what it replaces: the stamp is above that, so no clock hides a change. One far ahead does not use the
+	// numbers up.
+	w.M[0].Now = func() time.Time { return time.UnixMilli(5123) }
+	if later, err := w.M[0].SignChange(signtest.SpaceID, e, 9000); err != nil || later.Stamp != 9124 {
 		t.Errorf("stamp %d after 9000, %v", later.Stamp, err)
+	}
+	w.M[0].Now = func() time.Time { return time.UnixMilli(1 << 52) }
+	if later, err := w.M[0].SignChange(signtest.SpaceID, e, 0); err != nil || later.Stamp != contract.StampClockMaxMs {
+		t.Errorf("stamp %d by a clock far ahead, %v", later.Stamp, err)
 	}
 	entry := func(f func(*contract.Entry)) contract.Entry { c := e; f(&c); return c }
 	head := func(f func(*contract.ChangeSigned)) contract.ChangeSigned { c := s; f(&c); return c }
@@ -170,6 +180,13 @@ func TestAServerChangesOnlyWhatTheListGivesIt(t *testing.T) {
 	o, _ := w.M[1].SignChange(signtest.SpaceID, over, 0)
 	_, err := w.M[0].CheckChange(signtest.SpaceID, over, o)
 	want(t, "a never-synced path", err, signing.ErrMayNot)
+	high, err := w.M[1].SignChange(signtest.SpaceID, e, 2*contract.StampClockMaxMs)
+	_, err2 := w.M[0].CheckChange(signtest.SpaceID, e, high)
+	want(t, "a stamp that nobody gets above", errors.Join(err, err2), signing.ErrMayNot)
+	fromComputer, _ := w.M[0].SignChange(signtest.SpaceID, e, 2*contract.StampClockMaxMs)
+	if _, err := w.M[1].CheckChange(signtest.SpaceID, e, fromComputer); err != nil {
+		t.Errorf("a computer gets above it: %v", err)
+	}
 	w.Change(0, func(l *contract.MachineList) { l.Machines[1].Files = "" })
 	_, err = w.M[0].CheckChange(signtest.SpaceID, e, s)
 	want(t, "without files, also for what it signed before", err, signing.ErrMayNot)
@@ -219,12 +236,20 @@ func TestAnIDIsNeverUsedTwice(t *testing.T) {
 	if err := w.M[0].Take(one(again)); err == nil {
 		t.Error("an id came back with another key")
 	}
+	last, _ := w.M[0].Newest()
+	byCode, err := w.Code.SignNext(signtest.Workspace, last, 1, func(l *contract.MachineList) { l.Machines = append(l.Machines, was) })
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := w.M[0].Take(one(byCode)); err == nil {
+		t.Error("the recovery code brought a removed machine back")
+	}
 	if w.M[0].List().N != 2 {
 		t.Errorf("the list is %d", w.M[0].List().N)
 	}
 }
 
-// Who may sign a new list, and what the day key may (trust.md §3.2, §3.3).
+// Who may sign a new list: a computer's yes and the code, never a day key, for nothing at all (trust.md §3.2, §3.3).
 func TestWhoMayChangeTheList(t *testing.T) {
 	w := signtest.New(t, computer, computer, server)
 	_, more := w.Machine(server)
@@ -235,8 +260,13 @@ func TestWhoMayChangeTheList(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		s, err := w.M[i].Sign(contract.PurposeList, text)
-		if err != nil {
+		h, _, err := w.M[i].Bytes(contract.PurposeList, text)
+		k, err2 := signing.LoadKeys(w.M[i].Dir)
+		if err := errors.Join(err, err2); err != nil {
+			t.Fatal(err)
+		}
+		s := contract.Signed{SignedHead: h, With: contract.WithDay, Text: text}
+		if s.Sig, err = k.Sign(contract.PurposeList, signtest.Workspace, s.SignedHead, text); err != nil {
 			t.Fatal(err)
 		}
 		return s
@@ -248,7 +278,12 @@ func TestWhoMayChangeTheList(t *testing.T) {
 		"a server comes in":          func(l *contract.MachineList) { l.Machines = append(l.Machines, more) },
 		"a server without files too": func(l *contract.MachineList) { l.Machines = append(l.Machines, bare) },
 		"a machine goes":             remove(w.M[1].ID),
-		"values for a server":        func(l *contract.MachineList) { l.Machines[2].Values = contract.ValuesScope{All: true} },
+		"less for a server":          func(l *contract.MachineList) { l.Machines[2].Files = "" },
+		"its own folders": func(l *contract.MachineList) {
+			l.Machines[0].Folders = map[string]string{signtest.SpaceID: "/Volumes/x"}
+		},
+		"nothing":             func(*contract.MachineList) {},
+		"values for a server": func(l *contract.MachineList) { l.Machines[2].Values = contract.ValuesScope{All: true} },
 		"values of one project": func(l *contract.MachineList) {
 			l.Machines[2].Values.Only = []contract.ValuesProject{{SpaceID: signtest.SpaceID, Root: "work/api"}}
 		},
@@ -265,24 +300,25 @@ func TestWhoMayChangeTheList(t *testing.T) {
 	} {
 		want(t, "by the day key: "+what, w.M[1].Take(one(day(0, change))), signing.ErrMayNot)
 	}
-	want(t, "by a server", w.M[0].Take(one(day(2, func(*contract.MachineList) {}))), signing.ErrMayNot)
+	byServer := day(2, func(*contract.MachineList) {})
+	want(t, "by a server", w.M[0].Take(one(byServer)), signing.ErrMayNot)
+	byServer.With = contract.WithYes
+	want(t, "by a server that calls it a yes", w.M[0].Take(one(byServer)), signing.ErrMayNot)
+	yes := w.Next(0, func(l *contract.MachineList) { l.Machines[1].Name = "asked" })
+	text := yes
+	text.Text = strings.Replace(yes.Text, `"asked"`, `"other"`, 1)
+	want(t, "another text than the one of the yes", w.M[1].Take(one(text)), signing.ErrSignature)
+	yes.By = w.M[1].ID
+	want(t, "the yes of another computer", w.M[0].Take(one(yes)), signing.ErrSignature)
 	s := w.Next(0, func(l *contract.MachineList) { l.Machines = append(l.Machines, pc) })
 	s.With = contract.WithDay
-	want(t, "the yes called a day key", w.M[1].Take(one(s)), signing.ErrSignature)
+	want(t, "the yes called a day key", w.M[1].Take(one(s)), signing.ErrMayNot)
+	_, err := w.M[0].Sign(contract.PurposeList, s.Text)
+	want(t, "the program asks its day key", err, signing.ErrMayNot)
 	if n := w.M[1].List().N; n != 1 {
 		t.Fatalf("list %d after nothing that counts", n)
 	}
-	less := day(0, func(l *contract.MachineList) {
-		l.Machines[2].Files = ""
-		l.Machines[0].Folders = map[string]string{signtest.SpaceID: "/Volumes/x"}
-	})
-	for _, m := range w.M[:3] {
-		if err := m.Take(one(less)); err != nil {
-			t.Fatalf("less, and its own folders: %v", err)
-		}
-	}
-	want(t, "the files again by the day key", w.M[1].Take(one(day(0, func(l *contract.MachineList) { l.Machines[2].Files = contract.FilesAll }))), signing.ErrMayNot)
-	w.Change(0, func(l *contract.MachineList) { l.Machines[2].Files = contract.FilesAll })
+	w.Change(0, func(l *contract.MachineList) { l.Machines[2].Files = "" })
 }
 
 // The hub can show old lists, others, none and broken ones. A machine never goes back.
@@ -297,8 +333,6 @@ func TestAMachineNeverGoesBack(t *testing.T) {
 		t.Fatal(err)
 	}
 	want(t, "a second list 2", w.M[2].Take(one(theirs)), signing.ErrTwoLists)
-	want(t, "it is said", w.M[2].Problem(), signing.ErrTwoLists)
-	want(t, "and still after a new start", signing.Open(w.M[2].Dir).Problem(), signing.ErrTwoLists)
 	for _, l := range [][]contract.Signed{one(first), one(mine), {first, mine}, nil} {
 		if err := w.M[2].Take(l); err != nil {
 			t.Errorf("what is here already: %v", err)
@@ -326,10 +360,8 @@ func TestAMachineNeverGoesBack(t *testing.T) {
 	if err := w.M[2].Take(one(last)); err != nil || w.M[2].List().N != 3 || w.M[2].Problem() != nil {
 		t.Errorf("by the code: %v, %v", err, w.M[2].Problem())
 	}
-	same, _ := w.Code.SignNext(signtest.Workspace, mine, 1, func(l *contract.MachineList) {})
-	if err := w.M[2].Take(one(same)); err == nil || w.M[2].List().N != 3 {
-		t.Errorf("the code again with the same number: %v", err)
-	}
+	same, _ := w.Code.SignNext(signtest.Workspace, theirs, 1, func(l *contract.MachineList) { l.Machines[0].Name = "again" })
+	want(t, "the code again with the same number", w.M[2].Take(one(same)), signing.ErrNotNext)
 	thief, _ := signing.NewCode().Keys(signtest.Workspace)
 	other, _ := thief.SignNext(signtest.Workspace, last, 1, func(l *contract.MachineList) {})
 	want(t, "another code", w.M[2].Take(one(other)), signing.ErrSignature)
@@ -478,6 +510,7 @@ func TestAFieldOfANewerVersionStays(t *testing.T) {
 type hub struct {
 	lists    []contract.Signed
 	down     error
+	no       error // the answer to a list
 	puts     int
 	page     int
 	beforeIt func()
@@ -505,6 +538,9 @@ func (h *hub) PutList(_ context.Context, l contract.Signed) error {
 	if f := h.beforeIt; f != nil {
 		h.beforeIt = nil
 		f()
+	}
+	if h.no != nil {
+		return h.no
 	}
 	h.puts++
 	if last := h.lists[len(h.lists)-1]; l.List != last.List+1 {
@@ -626,4 +662,167 @@ func TestATokenIsAskedForWithTheDayKey(t *testing.T) {
 	refused := contract.NewError(contract.CodeUnauthorized, "no")
 	_, err = signing.Token(context.Background(), &tokens{fail: refused}, w.M[0], "h", 5)
 	want(t, "not on the list", err, refused)
+}
+
+// A new recovery code counts only when it signed as well (trust.md §3.2): else a list could name a key that nobody has, and
+// the owner's last way back would be gone.
+func TestANewRecoveryCodeSignsToo(t *testing.T) {
+	w := signtest.New(t, computer, computer)
+	fresh, err := signing.NewCode().Keys(signtest.Workspace)
+	if err != nil {
+		t.Fatal(err)
+	}
+	l := w.Next(0, func(l *contract.MachineList) { l.Recovery = fresh.Public() })
+	want(t, "without its signature", w.M[1].Take(one(l)), signing.ErrSignature)
+	old := l
+	old.RecoverySig = l.Sig
+	want(t, "with another signature", w.M[1].Take(one(old)), signing.ErrSignature)
+	if l, err = fresh.Cosign(signtest.Workspace, l); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.M[1].Take(one(l)); err != nil || w.M[1].List().Recovery != fresh.Public() {
+		t.Errorf("with its own: %v", err)
+	}
+}
+
+// What a machine signs names the newest list that the hub has taken, by its number and its hash (trust.md §2.1): nobody else
+// could check one that counts here alone, and two machines with two lists of one number notice it.
+func TestWhatIsSignedNamesTheListOfTheHub(t *testing.T) {
+	w := signtest.New(t, computer, computer, computer)
+	h := withHub(w)
+	one1, _ := w.M[0].Newest()
+	_, hash1, _ := signing.ReadList(signtest.Workspace, one1)
+	h.down = contract.NewError(contract.CodeUnavailable, "away")
+	yes := func(_ context.Context, text string) (contract.Signed, error) {
+		return w.Sign(0, contract.PurposeList, text)
+	}
+	if err := w.M[0].Change(t.Context(), func(l *contract.MachineList) error { l.Machines[1].Name = "a"; return nil }, yes); err != nil {
+		t.Fatal(err)
+	}
+	e := file("a", "x")
+	s, err := w.M[0].Sign(contract.PurposeStart, "{}")
+	c, err2 := w.M[0].SignChange(signtest.SpaceID, e, 0)
+	if errors.Join(err, err2) != nil || w.M[0].List().N != 2 || s.List != 1 || s.Chain != contract.ListChain(hash1) || c.SignedHead != s.SignedHead {
+		t.Fatalf("list %d, signed %+v and %+v, %v %v", w.M[0].List().N, s.SignedHead, c.SignedHead, err, err2)
+	}
+	if _, err := w.M[1].Check(contract.PurposeStart, s); err != nil {
+		t.Errorf("a machine with the list of the hub: %v", err)
+	}
+	h.down = nil
+	if err := w.M[0].Fresh(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	s, _ = w.M[0].Sign(contract.PurposeStart, "{}")
+	c, _ = w.M[0].SignChange(signtest.SpaceID, e, 0)
+	_, err = w.M[1].Check(contract.PurposeStart, s)
+	want(t, "a newer list", err, signing.ErrNewerList)
+	// The third computer got another list 2, by a hub that lies to one of them.
+	other := w.Next(1, func(l *contract.MachineList) { l.Machines[1].Name = "b" })
+	if err := w.M[2].Take(one(other)); err != nil {
+		t.Fatal(err)
+	}
+	_, err = w.M[2].Check(contract.PurposeStart, s)
+	want(t, "another list of the same number", err, signing.ErrNewerList)
+	_, err = w.M[2].CheckChange(signtest.SpaceID, e, c)
+	want(t, "and a change", err, signing.ErrNewerList)
+}
+
+// The storage of the hub went back: a computer gives it the lists again that it lost (trust.md §11.3). A server does not.
+func TestListsThatTheHubLostAreSentAgain(t *testing.T) {
+	w := signtest.New(t, computer, server)
+	h := withHub(w)
+	for _, name := range []string{"a", "b", "c"} {
+		h.lists = append(h.lists, w.Change(0, func(l *contract.MachineList) { l.Machines[1].Name = name }))
+	}
+	for i := range w.M {
+		if err := w.M[i].Fresh(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	all := h.lists
+	h.lists = all[:2:2]
+	if err := w.M[1].Fresh(t.Context()); err != nil || len(h.lists) != 2 || w.M[1].List().N != 4 {
+		t.Errorf("a server: %v, the hub has %d lists", err, len(h.lists))
+	}
+	if err := w.M[0].Fresh(t.Context()); err != nil || len(h.lists) != 4 || h.lists[3].Text != all[3].Text || w.M[0].Unsent() {
+		t.Errorf("a computer: %v, the hub has %d lists", err, len(h.lists))
+	}
+	// An empty hub is no older one: nobody takes that for the workspace.
+	h.lists = nil
+	if err := w.M[0].Fresh(t.Context()); err != nil || h.lists != nil || w.M[0].List().N != 4 {
+		t.Errorf("a hub without a list: %v", err)
+	}
+}
+
+// A list that the hub never takes goes again, and the error says why. One that takes a machine away stays: nobody undoes a
+// removal by saying no (trust.md §11.3).
+func TestAListThatTheHubNeverTakesGoes(t *testing.T) {
+	w := signtest.New(t, computer, computer)
+	h := withHub(w)
+	yes := func(_ context.Context, text string) (contract.Signed, error) {
+		return w.Sign(0, contract.PurposeList, text)
+	}
+	for _, code := range []contract.ErrorCode{contract.CodeInvalidState, contract.CodeInvalidRequest, contract.CodeTooLarge} {
+		h.no = contract.NewError(code, "never")
+		err := w.M[0].Change(t.Context(), func(l *contract.MachineList) error { l.Machines[1].Name = "x"; return nil }, yes)
+		if !contract.IsCode(err, code) || w.M[0].List().N != 1 || w.M[0].Unsent() {
+			t.Errorf("%s: %v, list %d", code, err, w.M[0].List().N)
+		}
+	}
+	if err := w.M[0].Change(t.Context(), func(l *contract.MachineList) error { remove(w.M[1].ID)(l); return nil }, yes); err != nil || w.M[0].List().N != 2 || !w.M[0].Unsent() {
+		t.Errorf("a removal: %v, list %d", err, w.M[0].List().N)
+	}
+	h.no = nil
+	if err := w.M[0].Fresh(t.Context()); err != nil || len(h.lists) != 2 {
+		t.Errorf("sent again: %v", err)
+	}
+}
+
+// Each list that a computer makes says where the workspace lies on it (trust.md §11.2).
+func TestAListHasTheFoldersOfItsMaker(t *testing.T) {
+	w := signtest.New(t, computer, computer)
+	w.M[0].Folders = map[string]string{signtest.SpaceID: "/Volumes/x"}
+	w.Change(0, func(l *contract.MachineList) { l.Machines[1].Name = "x" })
+	if l := w.M[1].List(); l.Machines[0].Folders[signtest.SpaceID] != "/Volumes/x" || l.Machines[1].Folders[signtest.SpaceID] != "/Users/ana/dev" {
+		t.Errorf("%+v", l.Machines)
+	}
+}
+
+// A server that knows a newer list takes none that a computer brings which has not heard of it (trust.md §17).
+func TestAServerTakesNoOlderList(t *testing.T) {
+	w := signtest.New(t, computer, server)
+	first, _ := w.M[1].Newest()
+	if err := w.M[1].Begin(signtest.Workspace, first); err != nil {
+		t.Errorf("the same once more: %v", err)
+	}
+	w.Change(0, func(l *contract.MachineList) { l.Machines[0].Name = "x" })
+	want(t, "an older one", w.M[1].Begin(signtest.Workspace, first), signing.ErrOlder)
+}
+
+// The file sync asks which lists came after the one that it knows (state.md §18.8), and gives several changes one stamp.
+func TestTheListsSinceOneAndAStampOfTheCaller(t *testing.T) {
+	w := signtest.New(t, computer, computer)
+	w.Change(0, func(l *contract.MachineList) { l.Machines[1].Name = "a" })
+	w.Change(0, func(l *contract.MachineList) { l.Machines[1].Name = "b" })
+	d := w.M[1].Disk
+	all := d.Since(0, "")
+	if len(all) != 3 || all[0].N != 1 || all[2].Machines[1].Name != "b" || all[2].By != w.M[0].ID {
+		t.Fatalf("all of them: %+v", all)
+	}
+	if some := d.Since(2, all[1].Hash); len(some) != 2 || some[0].N != 2 || some[1].Hash != all[2].Hash {
+		t.Errorf("from the second: %+v", some)
+	}
+	if d.Since(2, all[2].Hash) != nil || d.Since(4, all[2].Hash) != nil {
+		t.Error("a list that is none of its own")
+	}
+	s, err := d.SignChangeAt(signtest.SpaceID, file("a.db", "x"), 5, 9)
+	if err != nil || s.Before != 5 || s.Stamp != 9 {
+		t.Fatalf("signed %+v, %v", s, err)
+	}
+	if m, err := w.M[0].CheckChange(signtest.SpaceID, file("a.db", "x"), s); err != nil || m.ID != w.M[1].ID {
+		t.Errorf("it checks out as %q, %v", m.ID, err)
+	}
+	s.Stamp = 10
+	_, err = w.M[0].CheckChange(signtest.SpaceID, file("a.db", "x"), s)
+	want(t, "another stamp", err, signing.ErrSignature)
 }

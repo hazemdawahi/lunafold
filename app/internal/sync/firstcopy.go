@@ -946,10 +946,20 @@ func (e *engine) waiting() *contract.SyncWaiting {
 	w := *e.why
 	for unit := range e.told {
 		s := e.firstSums[unit]
-		w.Files, w.Bytes = w.Files+s.files, w.Bytes+s.bytes
+		if w.Files, w.Bytes = w.Files+s.files, w.Bytes+s.bytes; s.files > 0 {
+			w.Names = append(w.Names, unit)
+		}
 	}
 	if w.Files == 0 {
 		return nil
+	}
+	slices.SortFunc(w.Names, func(a, b string) int {
+		return cmp.Or(cmp.Compare(e.firstSums[b].bytes, e.firstSums[a].bytes), cmp.Compare(a, b))
+	})
+	names, more := most(w.Names, contract.SyncProblemsMax)
+	if w.Names = names; more > 0 {
+		n := int64(more)
+		w.More = &n
 	}
 	return &w
 }

@@ -290,7 +290,8 @@ func (s *stampBook) saveTo(sb *bolt.Bucket) error {
 	if err != nil {
 		return err
 	}
-	for p, k := range s.fresh {
+	for _, p := range slices.Sorted(maps.Keys(s.fresh)) { // in their order: bbolt moves everything behind a key that comes between
+		k := s.fresh[p]
 		if parseKnown(kb.Get([]byte(p))).Stamp > k.Stamp {
 			continue
 		}
@@ -321,7 +322,8 @@ func putTexts[T any](sb *bolt.Bucket, bucket []byte, texts map[string]*T) error 
 	if err != nil {
 		return err
 	}
-	for p, v := range texts {
+	for _, p := range slices.Sorted(maps.Keys(texts)) {
+		v := texts[p]
 		if v == nil {
 			if err := b.Delete([]byte(p)); err != nil {
 				return err

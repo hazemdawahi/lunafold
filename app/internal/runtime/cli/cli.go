@@ -94,7 +94,7 @@ type command struct {
 func commands() map[string]command {
 	return map[string]command{
 		"daemon":     {"daemon [start [--quiet]|stop]", runDaemon},
-		"runner":     {"runner [health|quiet|who]", runRunner},
+		"runner":     {"runner [health|quiet|who|keys|trust]", runRunner},
 		"status":     {"status [--watch] [--json]", runStatus},
 		"back":       {backUsage, runBack},
 		"mode":       {"mode [laptop|cloud]", runMode},
@@ -128,11 +128,14 @@ func commands() map[string]command {
 		"restore":    {restoreUsage, runRestore},
 		"devices":    {"devices [revoke <deviceId>]", runDevices},
 		"data-link":  {dataLinkUsage, runDataLink},
-		"values":     {"values send [folder] | values trust --ssh [user@]host [--name <container>] | values forget [folder] | values bring | values allow <computer> | values make NAME... [--file <path>]", runValues},
+		"values":     {"values send [folder] | values forget [folder] | values bring | values allow <server> [<project>] | values take-back <server> [<project>] | values make NAME... [--file <path>]", runValues},
 		"setup":      {"setup [setup options]", runSetup},
 		"startup":    {"startup add [--no-modify-path] | startup remove", runStartup},
 		"add":        {"add <[user@]host> [add options]", runAdd},
 		"version":    {"version [--json]", runVersion},
+		"yes":        {yesUsage, runYes},
+		"trust":      {trustUsage, runTrust},
+		"remove":     {removeUsage, runRemove},
 	}
 }
 
@@ -187,6 +190,9 @@ func Run(ctx context.Context, e Env) int {
 	}
 	// `lunafold hook` must never fail a Claude Code hook (fail-open, agents.md §4.3).
 	if e.Args[0] == "hook" {
+		if asleepCommand(e.sleeping(), e.Args) != "" { // the settings of an earlier version still name it: nothing is read or said
+			return exitOK
+		}
 		return runHookCommand(ctx, &e, e.Args[1:])
 	}
 	c, ok := cmds[e.Args[0]]
@@ -195,8 +201,11 @@ func Run(ctx context.Context, e Env) int {
 		e.usage(cmds)
 		return exitUsage
 	}
-	if e.backgroundOnly() && slices.Contains(sessionCommands, e.Args[0]) {
+	if f := asleepCommand(e.sleeping(), e.Args); f == contract.FeatureSessions {
 		fmt.Fprintln(e.Stderr, noSessions)
+		return exitError
+	} else if f != "" {
+		fmt.Fprintln(e.Stderr, contract.NotInThisVersion)
 		return exitError
 	}
 	err := c.run(ctx, &e, e.Args[1:])
@@ -208,7 +217,7 @@ func Run(ctx context.Context, e Env) int {
 	case errors.As(err, &es):
 		return int(es)
 	case errors.As(err, &ue):
-		fmt.Fprintf(e.Stderr, "lunafold: %s\nusage: lunafold %s\n", ue.msg, c.usage)
+		fmt.Fprintf(e.Stderr, "lunafold: %s\nusage: lunafold %s\n", ue.msg, usageWords(e.sleeping(), c.usage))
 		return exitUsage
 	case errors.Is(err, errSilent):
 		return exitError
@@ -241,11 +250,11 @@ func message(err error) string {
 func (e *Env) usage(cmds map[string]command) {
 	fmt.Fprintln(e.Stderr, "usage: lunafold <command>")
 	for _, name := range []string{"daemon", "runner", "status", "mode", "machine", "machines", "run", "jobs", "stop", "start", "sessions", "projects", "ports", "hooks", "hook", "doctor", "keychain", "agent",
-		"review", "spaces", "bring-back", "claude", "tray", "sync", "history", "restore", "devices", "setup", "add", "version"} {
-		if e.backgroundOnly() && (name == "claude" || slices.Contains(sessionCommands, name)) {
+		"review", "spaces", "bring-back", "claude", "tray", "sync", "history", "restore", "devices", "setup", "add", "remove", "yes", "version"} {
+		if _, sleeps := asleepCommands[name]; e.backgroundOnly() && (name == "claude" || slices.Contains(sessionCommands, name)) || sleeps && !e.sleeping().Awake(asleepCommands[name]) {
 			continue
 		}
-		fmt.Fprintf(e.Stderr, "  lunafold %s\n", cmds[name].usage)
+		fmt.Fprintf(e.Stderr, "  lunafold %s\n", usageWords(e.sleeping(), cmds[name].usage))
 	}
 }
 
@@ -280,6 +289,9 @@ func (e *Env) backgroundOnly() bool { return !contract.SessionsOn(e.Environ) }
 
 // bigFiles is its word on the separate way for very large files, which only a test wakes (config.md §3).
 func (e *Env) bigFiles() bool { return contract.BigFilesOn(e.Environ) }
+
+// sleeping are the features that this version does not have (launch.md), by this process's environment.
+func (e *Env) sleeping() contract.Sleeping { return contract.SleepingIn(e.Environ) }
 
 // loadConfig reads ~/.lunafold/config.json.
 func (e *Env) loadConfig() (contract.LaptopConfig, error) {

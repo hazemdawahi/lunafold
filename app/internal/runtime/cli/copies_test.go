@@ -89,7 +89,7 @@ func (r *copiesRig) commit(rel string) {
 func (r *copiesRig) call(want int, answer io.Reader, args string, words ...string) string {
 	r.t.Helper()
 	e, out, errOut := r.env("", append([]string{"copies"}, strings.Fields(args)...)...)
-	e.Environ = r.environ()
+	e.Environ = append(r.environ(), "LUNAFOLD_TEST_HOOKS=1", contract.EnvAwake+"=all") // copies sleep in this version (launch.md)
 	if answer != nil {
 		e.Stdin, e.Interactive, e.Live = answer, true, true
 	}

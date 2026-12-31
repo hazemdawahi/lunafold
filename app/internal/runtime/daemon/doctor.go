@@ -14,7 +14,6 @@ import (
 	"github.com/hazemdawahi/lunafold/app/internal/contract"
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/secrets"
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/statustext"
-	"github.com/hazemdawahi/lunafold/app/internal/runtime/values"
 )
 
 // nodeMinVersion is the Node.js the ACP adapter needs (agents.md §4.6).
@@ -39,9 +38,11 @@ type DoctorProbes struct {
 type DoctorInput struct {
 	// BackgroundOnly: no sessions of our own (config.md §3): nothing that only those need is looked at.
 	BackgroundOnly bool
-	ConfigErr      error
-	ConfigWarn     []string
-	Secrets        contract.SecretStore
+	// Sleeping are the features that this version does not have (launch.md): nothing of them is looked at.
+	Sleeping   contract.Sleeping
+	ConfigErr  error
+	ConfigWarn []string
+	Secrets    contract.SecretStore
 	// Adapter is nil when it could not be built (the error is AdapterErr).
 	Adapter    contract.AgentAdapter
 	AdapterErr error
@@ -51,8 +52,6 @@ type DoctorInput struct {
 	RouterErr error
 	// SpaceFS says why linked folders are not synced: they are on a refused file system (D-190).
 	SpaceFS []string
-	// ServerKeys are the servers whose key somebody has to look at (values.md §3.3).
-	ServerKeys []values.MachineReport
 	// SpaceWarn are the warnings about folders that are synced (D-426).
 	SpaceWarn []SpaceWarning
 	// Power is why Windows gives this PC no notices of sleep (D-429); "" when it does, and elsewhere.
@@ -111,7 +110,9 @@ func Doctor(ctx context.Context, in DoctorInput) []contract.DoctorCheck {
 	default:
 		add("keychain", true, "info", "the device-token Keychain item is present", "")
 	}
-	out = append(out, agentChecks(ctx, in)...)
+	if in.Sleeping.Awake(contract.FeatureAgentState) {
+		out = append(out, agentChecks(ctx, in)...)
+	}
 	if _, own := in.Adapter.(doctorChecker); own || in.BackgroundOnly {
 		// The adapter checked Node.js itself, or nothing here needs it.
 	} else if v, err := runProbe(ctx, in.Probes, "node", "--version"); err != nil {
@@ -158,19 +159,6 @@ func Doctor(ctx context.Context, in DoctorInput) []contract.DoctorCheck {
 		add("router", false, "error", "router unreachable: "+in.RouterErr.Error(), "check the network and routerUrl in ~/.lunafold/config.json")
 	} else {
 		add("router", true, "info", "the router is reachable", "")
-	}
-	for _, m := range in.ServerKeys {
-		switch m.Key {
-		case values.KeyChanged:
-			add("server_key", false, "warn", m.Name+" has another key than the one this computer read from it, so no environment values are sealed for it",
-				"if you set it up again or gave it a new disk, run lunafold values trust --ssh [user@]host; if not, somebody may be in its place")
-		case values.KeyRemoved:
-			add("server_key", false, "warn", "your hub said that "+m.Name+" was removed, and lists it again, so no environment values are sealed for it",
-				"remove it and connect it again; if you never removed it, somebody may be in your hub")
-		case values.KeySigned:
-			add("server_key", true, "info", m.Name+" gets environment values because you allowed it on your phone; this computer has not read its key itself",
-				"if you do not know this server, remove it; else run lunafold values trust --ssh [user@]host")
-		}
 	}
 	for _, g := range in.GPUs {
 		if g = contract.TakeGPU(g); g == nil {
@@ -339,7 +327,7 @@ func versionAtLeast(have, min string) bool {
 
 // doctor runs the checks with the daemon's own state.
 func (d *Daemon) doctor(ctx context.Context) []contract.DoctorCheck {
-	in := DoctorInput{BackgroundOnly: d.opts.BackgroundOnly, ConfigWarn: d.warn, Secrets: d.opts.Secrets, Adapter: d.Node.Adapter, Probes: d.opts.Doctor, DaemonUp: true,
+	in := DoctorInput{BackgroundOnly: d.opts.BackgroundOnly, Sleeping: d.opts.Sleeping, ConfigWarn: d.warn, Secrets: d.opts.Secrets, Adapter: d.Node.Adapter, Probes: d.opts.Doctor, DaemonUp: true,
 		SpaceFS: d.refusals(), SpaceWarn: SpaceWarnings(d.spaces(), d.longestPath(ctx)), Power: d.powerFault, PC: d.pcFacts(ctx),
 		Agents: manager.OnComputer(d.opts.Paths.Root, d.opts.Paths.StateDir)}
 	if d.Node.WS.State() != contract.ConnReady {
@@ -352,11 +340,13 @@ func (d *Daemon) doctor(ctx context.Context) []contract.DoctorCheck {
 	}
 	sctx, cancel := context.WithTimeout(ctx, doctorStepTimeout)
 	defer cancel()
-	in.ServerKeys, _ = d.values.Computer.Doubtful(sctx) // without an answer the check of the router says why
 	for _, dev := range d.Node.Devices(sctx) {
 		if dev.RevokedAt == nil {
 			in.GPUs = append(in.GPUs, dev.GPU)
 		}
+	}
+	if !d.opts.Sleeping.Awake(contract.FeaturePower) {
+		return Doctor(ctx, in)
 	}
 	return append(Doctor(ctx, in), d.servers.checks(ctx)...)
 }

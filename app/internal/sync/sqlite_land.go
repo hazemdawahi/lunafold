@@ -320,8 +320,9 @@ func (e *engine) landSet(ctx context.Context, s *dbSet) (jobs []*dlJob, files []
 		return e.inPlace(s, e.localPath(db)), nil // all of it is here
 	}
 	beside := func(it applyItem) *dlJob {
-		it.path = joinPath(parentOf(e.localPath(db)), tempName())
-		return &dlJob{it: it, name: it.path}
+		from := e.localPath(it.path)
+		it.path = joinPath(parentOf(from), tempName())
+		return &dlJob{it: it, name: it.path, from: from}
 	}
 	if !s.same {
 		s.load = beside(*s.x)

@@ -224,7 +224,46 @@ type JobRef struct {
 	EndSeq *int64 `json:"endSeq,omitempty"`
 	// Databases are those that were still open when the results were sent, with the note left.
 	Databases *JobDatabases `json:"databases,omitempty"`
+	Results   *JobResults   `json:"results,omitempty"`
 }
+
+// JobResults are the results that a start named (jobs.md §13.12). Space paths; a folder ends in "/".
+type JobResults struct {
+	Named []string `json:"named"`
+	// Files and Bytes, after the end: what the router has of them from this device. Both or neither.
+	Files *int64          `json:"files,omitempty"`
+	Bytes *int64          `json:"bytes,omitempty"`
+	Stays *JobResultStays `json:"stays,omitempty"`
+}
+
+// JobResultStays are files below the named paths that did not go: Files are the first flushPendingMax of Count.
+type JobResultStays struct {
+	Count int64           `json:"count"`
+	Files []JobResultFile `json:"files"`
+}
+
+type JobResultFile struct {
+	Path string       `json:"path"`
+	Size *int64       `json:"size,omitempty"`
+	Why  JobResultWhy `json:"why"`
+}
+
+// JobResultWhy is why a file below a named path did not go home. JobResultNoRoom waits, the others never go.
+type JobResultWhy string
+
+const (
+	JobResultNoRoom     JobResultWhy = "no_room"
+	JobResultTooLarge   JobResultWhy = "too_large"
+	JobResultPrivate    JobResultWhy = "private" // it never syncs, since it can hold a secret
+	JobResultUnreadable JobResultWhy = "unreadable"
+	JobResultLink       JobResultWhy = "link"       // the named path became a link, or a link in it leads out of the named paths
+	JobResultRepository JobResultWhy = "repository" // a folder that is a repository of its own
+	JobResultRule       JobResultWhy = "rule"       // a rule other than git's keeps it there
+)
+
+// JobResultWhys are the reasons in the schema's order.
+var JobResultWhys = []JobResultWhy{JobResultNoRoom, JobResultTooLarge, JobResultPrivate, JobResultUnreadable, JobResultLink,
+	JobResultRepository, JobResultRule}
 
 // JobDatabases are the databases of a job's project that changed while it ran and that a program on its device still had open when
 // its results were sent (jobs.md §13.9). They come when that program closes them, and stay on this list then.
@@ -290,6 +329,8 @@ type JobEndedMsg struct {
 	From      int64  `json:"from"`
 	Size      int64  `json:"size"`
 	Text      string `json:"text"`
+	// Signed is all of it as a ReportText (jobs.md §15.6). A device sends only that: JobEndedSignedMsg.
+	Signed *Signed `json:"signed,omitempty"`
 }
 
 // JobView is a job as the router shows it (jobs.md §12). AsOf is when its device was last heard of with it.

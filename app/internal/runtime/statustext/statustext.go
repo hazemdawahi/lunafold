@@ -244,7 +244,11 @@ func Warning(w contract.Warning, in func(string) string) (line string, held bool
 	case contract.WarnUnsafePath:
 		switch {
 		case rule == "disk_full":
-			return "The disk is full: " + Count(max(count, 1), "file waits", "files wait") + " for room.", true
+			which := "" // the first one, by name
+			if p != "" {
+				which = map[bool]string{true: ", such as ", false: ": "}[count > 1] + name
+			}
+			return "The disk is full: " + Count(max(count, 1), "file waits", "files wait") + " for room" + which + ".", true
 		case rule == "refused_folder":
 			return "A linked folder does not sync here. `lunafold doctor` says why.", true
 		case p == "":

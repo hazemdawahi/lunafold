@@ -10,40 +10,41 @@ import (
 	"github.com/hazemdawahi/lunafold/app/internal/contract"
 )
 
-// The routes of the commands that run on the owner's devices (jobs.md §12, §13), with the token of a computer.
+// The routes of the commands that run on the owner's devices (jobs.md §12, §13, §15), with the token of a computer. What they
+// give is what the hub says: only a Signed of it is somebody's word, and tools.Signed looks at that.
 
 // StartJob is PUT /v1/devices/{deviceId}/jobs/{jobId}, once: whoever asks again after a lost answer has to remember that there
-// was one (jobs.md §13.2). A nil error is the device's own word.
-func (c *Client) StartJob(ctx context.Context, deviceID, jobID string, r contract.JobStartRequest) (contract.JobStartResult, error) {
-	var out contract.JobStartResult
+// was one (jobs.md §13.2).
+func (c *Client) StartJob(ctx context.Context, deviceID, jobID string, r contract.SignedAsk) (contract.SignedAnswer, error) {
+	var out contract.SignedAnswer
 	_, err := c.Do(ctx, Request{Method: http.MethodPut, Path: jobPath(deviceID, jobID), Body: r}, &out)
 	return out, err
 }
 
 // Jobs is GET /v1/jobs.
-func (c *Client) Jobs(ctx context.Context) ([]contract.JobView, error) {
+func (c *Client) Jobs(ctx context.Context) (contract.JobsResponse, error) {
 	var out contract.JobsResponse
 	_, err := c.Do(ctx, Request{Method: http.MethodGet, Path: "/v1/jobs", Retry: true}, &out)
-	return out.Jobs, err
+	return out, err
 }
 
 // JobOutput is GET /v1/devices/{deviceId}/jobs/{jobId}/output with the last tail bytes, after news or wait at the latest (0: at
 // once).
-func (c *Client) JobOutput(ctx context.Context, deviceID, jobID string, tail int64, wait time.Duration) (contract.JobOutputResponse, error) {
-	q := url.Values{"tail": {strconv.FormatInt(tail, 10)}}
+func (c *Client) JobOutput(ctx context.Context, deviceID, jobID, ask string, tail int64, wait time.Duration) (contract.SignedAnswer, error) {
+	q := url.Values{"tail": {strconv.FormatInt(tail, 10)}, "ask": {ask}}
 	if wait > 0 {
 		q.Set("waitMs", strconv.FormatInt(wait.Milliseconds(), 10))
 	}
-	var out contract.JobOutputResponse
+	var out contract.SignedAnswer
 	_, err := c.Do(ctx, Request{Method: http.MethodGet, Path: jobPath(deviceID, jobID) + "/output?" + q.Encode(), Retry: wait == 0}, &out)
 	return out, err
 }
 
 // StopJob is POST /v1/devices/{deviceId}/jobs/{jobId}/stop. A second one changes nothing.
-func (c *Client) StopJob(ctx context.Context, deviceID, jobID string) (contract.JobView, error) {
-	var out contract.JobStopResponse
-	_, err := c.Do(ctx, Request{Method: http.MethodPost, Path: jobPath(deviceID, jobID) + "/stop", Body: struct{}{}, Retry: true}, &out)
-	return out.Job, err
+func (c *Client) StopJob(ctx context.Context, deviceID, jobID string, r contract.SignedAsk) (contract.SignedAnswer, error) {
+	var out contract.SignedAnswer
+	_, err := c.Do(ctx, Request{Method: http.MethodPost, Path: jobPath(deviceID, jobID) + "/stop", Body: r, Retry: true}, &out)
+	return out, err
 }
 
 // DataMissing is GET /v1/data/missing (data-moves.md §8.1): on "" asks what this device needs for a start in cwd, else what of

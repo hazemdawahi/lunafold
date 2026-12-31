@@ -5,7 +5,6 @@ package sync
 import (
 	"errors"
 	"fmt"
-	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -308,10 +307,22 @@ func readlinkAt(dirfd int, name string) (string, error) {
 	}
 }
 
-// writeFile creates or replaces rel by writing a temp file in the same directory and renaming it
-// over the target (state.md §5.4). check sees the target's stat right before the rename; an error
-// from it aborts. mtimeMs (if > 0) becomes the file's modification time.
-func (l *localFS) writeFile(rel string, exec bool, mtimeMs int64, write func(w io.Writer) error, check func(cur localStat) error) (localStat, error) {
+// openPart opens the temp file tmp that a cut download left in dirfd (state.md §5.5). nil: there is none that serves.
+func openPart(dirfd int, tmp string, exec bool) *os.File {
+	f, err := openRWAt(dirfd, tmp, tmp)
+	if err == nil {
+		if st, serr := f.Stat(); serr == nil && (st.Mode()&0o111 != 0) == exec {
+			return f
+		}
+		f.Close()
+	}
+	_ = unix.Unlinkat(dirfd, tmp, 0)
+	return nil
+}
+
+// writeTemp is writeFile with the name of the temp file, tmp. A part (isPart) that is there already is written on. stays says
+// after an error whether the temp file is left for the next try.
+func (l *localFS) writeTemp(rel, tmp string, exec bool, mtimeMs int64, write func(f *os.File) error, check func(cur localStat) error, stays func(error) bool) (localStat, error) {
 	if err := l.valid(rel); err != nil || rel == "" {
 		return localStat{}, &unsafePathError{path: rel}
 	}
@@ -327,37 +338,40 @@ func (l *localFS) writeFile(rel string, exec bool, mtimeMs int64, write func(w i
 	if exec {
 		mode = 0o777
 	}
-	tmp := tempName()
-	fd, err := unix.Openat(pfd, tmp, unix.O_WRONLY|unix.O_CREAT|unix.O_EXCL|unix.O_NOFOLLOW|unix.O_CLOEXEC, l.perm(mode))
+	var f *os.File
+	if isPart(tmp) {
+		f = openPart(pfd, tmp, exec)
+	}
+	if f == nil {
+		fd, err := unix.Openat(pfd, tmp, unix.O_RDWR|unix.O_CREAT|unix.O_EXCL|unix.O_NOFOLLOW|unix.O_CLOEXEC, l.perm(mode))
+		if err != nil {
+			return localStat{}, &os.PathError{Op: "create", Path: rel, Err: err}
+		}
+		f = os.NewFile(uintptr(fd), tmp)
+	}
+	cleanup := func(err error) {
+		if !stays(err) {
+			_ = unix.Unlinkat(pfd, tmp, 0)
+		}
+	}
+	if err = l.chownNew(int(f.Fd()), rel); err == nil {
+		err = write(f)
+	}
+	if err == nil {
+		err = f.Sync()
+	}
+	if cerr := f.Close(); err == nil {
+		err = cerr
+	}
 	if err != nil {
-		return localStat{}, &os.PathError{Op: "create", Path: rel, Err: err}
-	}
-	f := os.NewFile(uintptr(fd), tmp)
-	cleanup := func() { _ = unix.Unlinkat(pfd, tmp, 0) }
-	if err := l.chownNew(fd, rel); err != nil {
-		f.Close()
-		cleanup()
-		return localStat{}, err
-	}
-	if err := write(f); err != nil {
-		f.Close()
-		cleanup()
-		return localStat{}, err
-	}
-	if err := f.Sync(); err != nil {
-		f.Close()
-		cleanup()
-		return localStat{}, err
-	}
-	if err := f.Close(); err != nil {
-		cleanup()
+		cleanup(err)
 		return localStat{}, err
 	}
 	if mtimeMs > 0 {
 		ts := unix.NsecToTimespec(time.UnixMilli(mtimeMs).UnixNano())
 		_ = unix.UtimesNanoAt(pfd, tmp, []unix.Timespec{ts, ts}, unix.AT_SYMLINK_NOFOLLOW)
 	}
-	return l.replace(pfd, tmp, rel, check, cleanup)
+	return l.replace(pfd, tmp, rel, check, func() { cleanup(nil) })
 }
 
 // writeSymlink creates or replaces rel with a symlink to target (temp name + rename).

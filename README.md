@@ -16,7 +16,7 @@ On each of your computers:
 npx lunafold
 ```
 
-For a Linux server:
+For a Linux server, if you have one:
 
 ```sh
 npx lunafold add user@server
@@ -29,15 +29,15 @@ npx lunafold add user@server
 - **[Save here, open there](https://lunafold-snowy.vercel.app/docs/what-syncs).** Edit a file on your laptop, and it's on
   your PC. Changes you didn't commit come along, and so do your branches.
 - **[Run a command on any machine](https://lunafold-snowy.vercel.app/docs/jobs).** Run your tests on the server, with
-  your files as they are now. No push, no copy.
+  your files as they are now. You don't push or copy anything first.
 - **[Close the laptop](https://lunafold-snowy.vercel.app/docs/jobs).** Train on your desktop overnight. The job goes on
-  without the laptop, and the results come into your folder.
+  without the laptop. Name the folder with the results, and it comes home.
 - **[Ask your agent](https://lunafold-snowy.vercel.app/docs/jobs#ask-your-agent).** "Run the tests on gpu-box." Your agent does it
   through MCP, or types the same command as you.
 - **[Keep both versions](https://lunafold-snowy.vercel.app/docs/recovery).** Two computers changed the same file? Both
   versions stay. You can get older ones back for 30 days.
-- **[Keep a project private](https://lunafold-snowy.vercel.app/docs/security).** It stays on one computer. The values in
-  your `.env` files travel encrypted, and a server gets them only after your yes.
+- **[Keep things private](https://lunafold-snowy.vercel.app/docs/security).** A private project stays on one computer. The
+  values in your `.env` files travel encrypted, and a server gets them only after your yes.
 
 ## What it looks like
 
@@ -69,24 +69,26 @@ Your files sync through your own Cloudflare account. There's no Lunafold server 
 - **A server gets the whole folder,** but not your private projects. Lunafold asks you first. Add only servers you trust.
 - **A machine that you remove keeps the files and `.env` values it has.** It gets nothing new. If it was stolen or
   hacked, [change those keys and passwords](https://lunafold-snowy.vercel.app/docs/remove-a-machine) where they come from.
-- **Whoever gets into your Cloudflare account can read your files.** Protect it with two-factor sign-in.
-- **One file can have up to 5 GB.** Without a card, about 3.5 GB fit in total. With a card at Cloudflare, it's 9 GB until
-  you allow more. Older versions count too.
-- **A file that can't sync is never skipped silently.** Lunafold names it, and says why and what you can do.
-- **Lunafold is no backup.** Older versions and deleted files go after 30 days, or earlier when the room is full.
+- **Whoever gets into your Cloudflare account can read your files and commands,** and delete the copy there. Protect it with
+  two-factor sign-in.
+- **Without a card, about 3.5 GB fit in total.** With a card at Cloudflare, it's 9 GB, and one file can have up to 5 GB.
+  Older versions count too.
+- **A file that's too big or has no room is named,** with what you can do. Some files
+  [stay on their machine on purpose](https://lunafold-snowy.vercel.app/docs/what-syncs), and Lunafold doesn't list those.
+- **Lunafold is no backup.** Older versions and deleted files go after 30 days, or earlier when the room is full. A private
+  project has no second copy.
 
 ## How it's tested
 
-[Tests break things on purpose](docs/chaos/README.md) at every change: the network drops, the power goes, a program is
-killed in the middle of its work. No file may get lost. They run on test machines, not on a real laptop with its lid
-closed.
+At every change, tests cut the network, the power and Lunafold itself in the middle of its work. A test fails when a file
+gets lost. They run on test machines, not on a real laptop with its lid closed.
 
 ## Questions
 
 <details><summary><b>What do I need?</b></summary>
 
-A Mac, a Windows PC or a Linux computer with Node.js 22.19 or later, and your own free Cloudflare account. A server needs
-Linux, Docker and SSH. [All steps](https://lunafold-snowy.vercel.app/docs/setup).
+A Mac with macOS 13 or later, a PC with Windows 11, or a Linux computer. It needs Node.js 22.19 or later, and you need your
+own free Cloudflare account. A server needs Linux, Docker and SSH. [All steps](https://lunafold-snowy.vercel.app/docs/setup).
 </details>
 <details><summary><b>How does a new computer get in?</b></summary>
 
@@ -105,18 +107,19 @@ as you do now. Its settings, sign-in and conversations stay on each computer.
 </details>
 <details><summary><b>What stays on its machine?</b></summary>
 
-What `.gitignore` skips, folders such as `node_modules`, and files that hold keys, such as `*.pem`. The results of a job
+What `.gitignore` skips, folders such as `node_modules`, and files that hold keys, by their name, such as `*.pem`. The results of a job
 come to you when you name their folder, even if Git ignores it.
 [What syncs](https://lunafold-snowy.vercel.app/docs/what-syncs).
 </details>
-<details><summary><b>Does it set up my server?</b></summary>
+<details><summary><b>What can a command do on my server?</b></summary>
 
-No. Your commands run there in [Lunafold's own container](https://lunafold-snowy.vercel.app/docs/servers). They can install packages for their own user, but no Docker,
-driver or system service. A graphics card that already works on the server can be used.
+It runs in [Lunafold's own container](https://lunafold-snowy.vercel.app/docs/servers), and can install packages for its own
+user. It can't use Docker, install a driver or start a system service. A graphics card that already works on the server can
+be used.
 </details>
 <details><summary><b>How is this different from Git, Syncthing or SSH?</b></summary>
 
-Keep Git: it moves what you commit, and Lunafold moves the rest. Syncthing syncs files, but runs no commands. With SSH,
+Keep Git for your history and your team. Lunafold also brings what you didn't commit. Syncthing syncs files, but runs no commands. With SSH,
 your files have to be there first.
 </details>
 <details><summary><b>What does it cost?</b></summary>

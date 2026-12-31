@@ -263,6 +263,25 @@ func TestALargeFileWaitsForTheNextDayAlone(t *testing.T) {
 	r.wantUp(true, "p1/film.mp4")
 }
 
+// A file waits for the next day. The day begins, and then an edit has no room: from then on the room is what the person hears of, for
+// both, and no longer a day that is over.
+func TestWhatWaitedForTheDayWaitsForRoom(t *testing.T) {
+	tiny(t, gb, 100*gb)
+	r, h := newFullRig(t, 10*gb, aProject)
+	h.change(func() { h.resetAt = r.clk.Now().Add(2 * time.Hour) })
+	r.edit("p1/film.mp4", text("film", 2*gb))
+	r.until("the wait for the day", 100*time.Millisecond, 5*time.Second, func() bool { w := r.d.waiting(); return w != nil && w.For == contract.WaitForDay })
+	h.change(func() { h.resetAt, h.budget = time.Time{}, h.used+gb/4; h.tell() })
+	r.edit("p1/set.bin", text("set", gb/2))
+	r.until("the wait for room", 100*time.Millisecond, 5*time.Second, func() bool {
+		w, named := r.d.waiting(), r.d.stays()
+		return w != nil && w.For == contract.WaitForRoom && named["p1/film.mp4"].Details["rule"] == ruleNoRoom && named["p1/set.bin"].Details["rule"] == ruleNoRoom
+	})
+	h.change(func() { h.budget = 10 * gb; h.tell() })
+	r.until("both", time.Second, 3*time.Hour, r.allUp)
+	r.wantUp(true, "p1/film.mp4", "p1/set.bin")
+}
+
 // A router that tells no room, or whose room another device took meanwhile, refuses in the middle: the rest of the round still goes.
 func TestARefusalInTheMiddleHoldsOneFile(t *testing.T) {
 	r, h := newFullRig(t, 3*gb, aProject)
@@ -340,5 +359,34 @@ func TestAFlushOfAServerWithoutRoomForOneFile(t *testing.T) {
 	r.d.apply()
 	if !r.d.exists("p1/out/log.txt") || r.d.exists("p1/out/model.bin") {
 		t.Fatal("the other machine lacks the log, or has a file that nobody sent")
+	}
+}
+
+// A file grows over the limit of one file, and what its person does next is done to the version that the router has: made small again it
+// is the next version, with no copy beside it, and deleted it goes everywhere.
+func TestAFileOverTheLimitComesBackUnderIt(t *testing.T) {
+	tiny(t, 2*gb, 4*gb)
+	r, _ := newFullRig(t, 100*gb, aProject)
+	for _, p := range []string{"p1/log.txt", "p1/old.txt"} {
+		r.edit(p, "the first version")
+		r.until(p, 100*time.Millisecond, 5*time.Second, func() bool { return r.d.up(p) })
+		r.edit(p, text(p, 5*gb))
+		r.advance(2*time.Second, time.Second)
+		r.d.namesOnly(p, "maxFileBytes", 5*gb, 4*gb)
+		if p == "p1/log.txt" {
+			r.edit(p, "cut to its end")
+		} else {
+			r.d.remove(p)
+			r.e.notify([]string{p}, false)
+		}
+		r.until(p+" after that", 100*time.Millisecond, 5*time.Second, func() bool { return len(r.d.stays()) == 0 })
+	}
+	r.advance(5*time.Second, time.Second)
+	r.wantUp(true, "p1/log.txt")
+	r.d.mustRead("p1/log.txt", "cut to its end")
+	for _, p := range r.c.remotePaths("p1") {
+		if p == "p1/old.txt" || strings.Contains(p, "conflict") {
+			t.Errorf("the router has %s", p)
+		}
 	}
 }

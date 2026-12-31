@@ -60,6 +60,15 @@ func TestStatusPrintsFolderReasonAndWarnings(t *testing.T) {
 	}{
 		"all is well": {with(folder(idle), func(st *contract.DaemonStatus) { st.Leases = make([]contract.DaemonLease, 1) }),
 			"Connected. ~/dev is in sync. 1 session runs here.\n"},
+		"projects wait for room, by name": {with(folder(contract.DaemonSpaceStatus{State: contract.SyncIdle, Waiting: &contract.SyncWaiting{Bytes: 4_700_000_000, Files: 9, For: contract.WaitForRoom, Names: []string{"video", "b\x1b[2J"}, More: n(1)}}),
+			func(st *contract.DaemonStatus) {
+				st.Hub = &contract.HubUse{UsedBytes: 2_900_000_000, LimitBytes: 3_500_000_000}
+			}),
+			"Connected.\nYour hub holds 2.9 GB of 3.5 GB.\nYour hub is full. 4.7 GB wait on this computer: video, b\\x1b[2J and 1 more.\n"},
+		"almost full": {with(folder(idle), func(st *contract.DaemonStatus) { st.Hub = &contract.HubUse{UsedBytes: 80, LimitBytes: 100} }),
+			"Connected. ~/dev is in sync.\nYour hub holds 1 MB of 1 MB.\n"},
+		"room enough": {with(folder(idle), func(st *contract.DaemonStatus) { st.Hub = &contract.HubUse{UsedBytes: 79, LimitBytes: 100} }),
+			"Connected. ~/dev is in sync.\n"},
 		"files wait": {folder(contract.DaemonSpaceStatus{State: contract.SyncSyncing, PendingUploads: 3, SyncDetails: contract.SyncDetails{OldestPendingAt: at(13, 58)}}),
 			"Connected.\n~/dev: 3 files wait to go up, the oldest since 13:58.\n"},
 		"files come":  {folder(contract.DaemonSpaceStatus{State: contract.SyncSyncing, PendingDownloads: 8100}), "Connected.\n~/dev: 8,100 files are coming.\n"},
@@ -87,7 +96,7 @@ func TestStatusPrintsFolderReasonAndWarnings(t *testing.T) {
 		"the disk here is full": {with(folder(contract.DaemonSpaceStatus{State: contract.SyncError, PendingDownloads: 5, LastSyncAt: at(13, 57), LastError: fail(contract.CodeInsufficientStorage)}),
 			func(st *contract.DaemonStatus) {
 				st.Warnings = []contract.Warning{warn(contract.WarnUnsafePath, map[string]any{"path": "a", "rule": "disk_full", "count": 5})}
-			}), "Connected. Last in sync: 13:57.\nThe disk is full: 5 files wait for room.\n"},
+			}), "Connected. Last in sync: 13:57.\nThe disk is full: 5 files wait for room, such as a.\n"},
 		"a folder here cannot be read": {folder(contract.DaemonSpaceStatus{State: contract.SyncError,
 			LastError: &contract.ErrorBody{Code: contract.CodeInternal, Message: "input/output error", Details: map[string]any{"path": "shop/db"}}}),
 			"Connected.\n~/dev: syncing stopped: shop/db cannot be read. It tries again.\n"},
@@ -141,6 +150,9 @@ func TestStatusPrintsFolderReasonAndWarnings(t *testing.T) {
 			"`lunafold daemon stop`, then `lunafold daemon start`.\n"},
 		"too old for the hub": {contract.DaemonStatus{Router: contract.DaemonRouterStatus{Stopped: true, LastError: fail(contract.CodeUnsupportedVersion)},
 			Spaces: folder(idle).Spaces}, "Not connected any more: this Lunafold does not fit your hub. Nothing syncs until you update it: `npx lunafold init`.\n"},
+		"a command that none of the owner's computers signed": {with(folder(idle), func(st *contract.DaemonStatus) {
+			st.Unsigned = []string{"A command came that none of your computers signed. It did not run. (14:02, 3 times)"}
+		}), "Connected. ~/dev is in sync.\nA command came that none of your computers signed. It did not run. (14:02, 3 times)\n"},
 		"no folder": {contract.DaemonStatus{Router: contract.DaemonRouterStatus{Connected: true}}, "Connected.\nNo folder is linked yet.\n"},
 	} {
 		var out bytes.Buffer
@@ -180,14 +192,20 @@ func TestStatusNamesAFolderThatDoesNotSync(t *testing.T) {
 // realDaemon is a daemon with the real file sync over a storage in memory.
 func realDaemon(t *testing.T) (*rig, *control.Client) {
 	t.Helper()
+	r := realRig(t)
+	r.startDaemon(t)
+	return r, control.NewClient(config.PathsIn(filepath.Join(r.home, ".lunafold")).Socket)
+}
+
+func realRig(t *testing.T) *rig {
+	t.Helper()
 	r := newRig(t, true)
 	st := fakes.NewStorage("dev_01test", "Mac", nil)
 	r.realSync = func(d contract.SyncDeps) (contract.Syncer, error) {
 		d.Storage = st
 		return lfsync.New(d)
 	}
-	r.startDaemon(t)
-	return r, control.NewClient(config.PathsIn(filepath.Join(r.home, ".lunafold")).Socket)
+	return r
 }
 
 // onScreen is how long a change may take to reach a screen here: the daemon tells of changes at most every

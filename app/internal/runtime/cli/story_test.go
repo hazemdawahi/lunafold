@@ -163,7 +163,7 @@ echo "claude ended" >> '` + log + `'`,
 		},
 	}
 	c.client = control.NewClient(paths.Socket)
-	c.env = Env{Stdin: strings.NewReader(""), Environ: os.Environ(), Home: home, Version: "0.1.0",
+	c.env = Env{Stdin: strings.NewReader(""), Environ: append(os.Environ(), "LUNAFOLD_TEST_HOOKS=1", contract.EnvAwake+"=all"), Home: home, Version: "0.1.0",
 		Executable: filepath.Join(bin, "lunafold"), Components: parts, Secrets: secrets, Command: func(ctx context.Context, name string, args ...string) (string, error) {
 			out, err := proc.Command(ctx, name, args...).Output()
 			return string(out), err

@@ -59,6 +59,8 @@ type Entry struct {
 	// NeverSyncOverride: a laptop committed this never-synced-list path under its per-space
 	// override (state.md §10.3).
 	NeverSyncOverride bool `json:"neverSyncOverride,omitempty"`
+	// Result: a command's result that was asked for by its name. A device writes it although git ignores the path (state.md §10.5).
+	Result bool `json:"result,omitempty"`
 	// BytesFrom is whose bytes these are, when the writer only renamed, copied or touched the file (state.md §4.1).
 	BytesFrom string `json:"bytesFrom,omitempty"`
 	// Signed is what the machine that wrote it signed (state.md §18), and stays as it came. nil: nothing did.
@@ -157,6 +159,8 @@ type Change struct {
 	FromData *int64 `json:"fromData,omitzero"`
 	// NeverSyncOverride (put, laptops only): state.md §10.3.
 	NeverSyncOverride bool `json:"neverSyncOverride,omitempty"`
+	// Result (put, devices only): state.md §10.5.
+	Result bool `json:"result,omitempty"`
 	// BytesFrom (put): the other writer whose bytes these are, when this device only renamed, copied or touched the
 	// file (state.md §4.1).
 	BytesFrom string `json:"bytesFrom,omitempty"`

@@ -113,6 +113,16 @@ func TestKeptFilesOfALink(t *testing.T) {
 		t.Skip("no links here:", err)
 	}
 	place, err := w.put(w.root, "link")
+	if runtime.GOOS == "windows" { // a link to a drive never syncs there, and nothing may take its place
+		if err == nil || place != "" || len(w.folders()) != 0 {
+			t.Fatal(place, err, w.folders())
+		}
+		outside = "beside.txt"
+		if err := errors.Join(os.Remove(filepath.Join(w.root.root, "link")), os.Symlink(outside, filepath.Join(w.root.root, "link"))); err != nil {
+			t.Fatal(err)
+		}
+		place, err = w.put(w.root, "link")
+	}
 	if err != nil {
 		t.Fatal(err)
 	}

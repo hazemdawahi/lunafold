@@ -125,6 +125,9 @@ const (
 	BlobBatchMaxCount            = 256
 	BlobBatchItemMaxBytes        = 1048576
 	BlobRecheckAfterMs           = 259200000
+	DownloadRequestMaxS          = 3600
+	DownloadPartKeepS            = 259200
+	UploadAnswerExtraMaxMs       = 120000
 	PageMax                      = 1000
 	HistoryPageMax               = 100
 	HistoryRetentionDays         = 30
@@ -295,6 +298,7 @@ const (
 	RunFollowMs         = 5000
 	RunUnknownLookMs    = 600000
 	RunResultsSendMs    = 60000
+	RunResultsMax       = 8
 	RunSmallAskMs       = 2000
 	RunApartAskMs       = 86400000
 	ToolFileMaxBytes    = 5242880
@@ -403,6 +407,7 @@ const (
 	SetupLookSessions         = 500
 	SetupLookHeadBytes        = 65536
 	SetupNamesShown           = 4
+	SetupRoomCheckMs          = 300000
 	SetupNamesWaitMs          = 1000
 	SetupKeepListMax          = 40
 	SetupSignOutTimeoutMs     = 10000
@@ -1074,6 +1079,9 @@ var Defaults = map[string]any{
 	"blobBatchMaxCount":            int64(BlobBatchMaxCount),
 	"blobBatchItemMaxBytes":        int64(BlobBatchItemMaxBytes),
 	"blobRecheckAfterMs":           int64(BlobRecheckAfterMs),
+	"downloadRequestMaxS":          int64(DownloadRequestMaxS),
+	"downloadPartKeepS":            int64(DownloadPartKeepS),
+	"uploadAnswerExtraMaxMs":       int64(UploadAnswerExtraMaxMs),
 	"pageMax":                      int64(PageMax),
 	"historyPageMax":               int64(HistoryPageMax),
 	"historyRetentionDays":         int64(HistoryRetentionDays),
@@ -1244,6 +1252,7 @@ var Defaults = map[string]any{
 	"runFollowMs":         int64(RunFollowMs),
 	"runUnknownLookMs":    int64(RunUnknownLookMs),
 	"runResultsSendMs":    int64(RunResultsSendMs),
+	"runResultsMax":       int64(RunResultsMax),
 	"runSmallAskMs":       int64(RunSmallAskMs),
 	"runApartAskMs":       int64(RunApartAskMs),
 	"toolFileMaxBytes":    int64(ToolFileMaxBytes),
@@ -1350,6 +1359,7 @@ var Defaults = map[string]any{
 	"setupLookSessions":         int64(SetupLookSessions),
 	"setupLookHeadBytes":        int64(SetupLookHeadBytes),
 	"setupNamesShown":           int64(SetupNamesShown),
+	"setupRoomCheckMs":          int64(SetupRoomCheckMs),
 	"setupNamesWaitMs":          int64(SetupNamesWaitMs),
 	"setupKeepListMax":          int64(SetupKeepListMax),
 	"setupSignOutTimeoutMs":     int64(SetupSignOutTimeoutMs),

@@ -36,6 +36,7 @@ type Backend interface {
 	// Flush uploads everything pending of one space or of all. With a folder it names what of its project stays behind.
 	Flush(ctx context.Context, r contract.FlushRequest) (contract.FlushResponse, error)
 	Applied(ctx context.Context, namespace, folder string) (contract.AppliedResponse, error)
+	Results(ctx context.Context, r contract.SyncResultsRequest) (contract.SyncResultsResponse, error)
 	// Pause ends by itself at until.
 	Pause(ctx context.Context, spaceID *string, until time.Time) error
 	Resume(ctx context.Context, spaceID *string) error
@@ -198,6 +199,8 @@ type Server struct {
 	Logger *slog.Logger
 	// StatusEvery is the minimum gap between status pushes (default deviceStatusMinIntervalMs).
 	StatusEvery time.Duration
+	// Sleeping are the features that this version does not have (launch.md): their routes answer so.
+	Sleeping contract.Sleeping
 	// Ping is the SSE keep-alive comment interval (default 15 s).
 	Ping time.Duration
 }
@@ -263,8 +266,39 @@ func (s *Server) Serve(ctx context.Context, l net.Listener) error {
 	return err
 }
 
-// Handler returns the routes (config.md §3).
+// sleepingRoutes are those of features that this version does not have (launch.md): a program can call them without the
+// command in front of them.
+var sleepingRoutes = map[string]contract.Feature{
+	"PUT /v1/mode":                contract.FeatureSessions,
+	"GET /v1/sessions":            contract.FeatureSessions,
+	"POST /v1/hooks/{event}":      contract.FeatureAgentState,
+	"POST /v1/wrapper":            contract.FeatureAgentState,
+	"GET /v1/wrapper/{id}/events": contract.FeatureAgentState,
+	"POST /v1/wrapper/{id}/state": contract.FeatureAgentState,
+	"DELETE /v1/wrapper/{id}":     contract.FeatureAgentState,
+	"GET /v1/servers/{id}/whose":  contract.FeaturePower,
+	"POST /v1/servers/{id}/whose": contract.FeaturePower,
+	"GET /v1/ports":               contract.FeaturePorts,
+	"POST /v1/ports/open":         contract.FeaturePorts,
+	"POST /v1/ports/close":        contract.FeaturePorts,
+	"GET /v1/back/look":           contract.FeatureReady,
+	"POST /v1/back/look":          contract.FeatureReady,
+}
+
+// Handler returns the routes (config.md §3), without those that sleep.
 func (s *Server) Handler() http.Handler {
+	mux := s.routes()
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, route := mux.Handler(r)
+		if f, sleeps := sleepingRoutes[route]; sleeps && !s.Sleeping.Awake(f) {
+			writeError(w, contract.Asleep(f))
+			return
+		}
+		mux.ServeHTTP(w, r)
+	})
+}
+
+func (s *Server) routes() *http.ServeMux {
 	mux := http.NewServeMux()
 	b := s.Backend
 	mux.HandleFunc("GET /v1/status", func(w http.ResponseWriter, r *http.Request) { writeJSON(w, http.StatusOK, b.Status(r.Context())) })
@@ -365,6 +399,18 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /v1/sync/applied", func(w http.ResponseWriter, r *http.Request) {
 		at, err := b.Applied(r.Context(), r.URL.Query().Get("namespace"), r.URL.Query().Get("folder"))
 		reply(w, http.StatusOK, at, err)
+	})
+	mux.HandleFunc("POST /v1/sync/results", func(w http.ResponseWriter, r *http.Request) {
+		var req contract.SyncResultsRequest
+		if !readJSON(w, r, &req) {
+			return
+		}
+		if len(req.Paths) == 0 || len(req.Paths) > contract.RunResultsMax {
+			reply(w, 0, nil, contract.NewError(contract.CodeBadRequest, "paths has none or too many"))
+			return
+		}
+		res, err := b.Results(r.Context(), req)
+		reply(w, http.StatusOK, res, err)
 	})
 	scope := func(fn func(context.Context, *string) error) http.HandlerFunc {
 		return func(w http.ResponseWriter, r *http.Request) {

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"maps"
 	"net/http"
+	"net/url"
 	"os/exec"
 	"path/filepath"
 	"runtime"
@@ -33,11 +34,11 @@ const exitNoToken = 4
 // runFirstLook is `lunafold first-look`, which only setup calls (architecture.md §4.2). It writes nothing, and prints one
 // JSON document or nothing.
 func runFirstLook(ctx context.Context, e *Env, args []string) error {
-	f, pos, err := flags(args, "cwd", "folder", "size", "max-bytes", "signed-in", "program", "projects")
+	f, pos, err := flags(args, "cwd", "folder", "size", "max-bytes", "signed-in", "program", "projects", "room")
 	if err != nil {
 		return err
 	}
-	for _, name := range []string{"cwd", "folder", "size", "program", "projects"} {
+	for _, name := range []string{"cwd", "folder", "size", "program", "projects", "room"} {
 		if p, ok := f[name]; ok && !filepath.IsAbs(p) {
 			return usageError{"--" + name + " needs an absolute path"}
 		}
@@ -66,6 +67,8 @@ func runFirstLook(ctx context.Context, e *Env, args []string) error {
 			return err
 		}
 		return e.printJSON(size)
+	case form == "room":
+		return e.checkRoom(ctx, f["room"])
 	case form == "hub":
 		api, _, err := e.api(ctx)
 		if errors.Is(err, errNoToken) {
@@ -85,7 +88,47 @@ func runFirstLook(ctx context.Context, e *Env, args []string) error {
 	case form == "program signed-in":
 		return e.agentSignedIn(ctx, f["signed-in"], f["program"])
 	}
-	return usageError{"expected --cwd, --projects, --size with --max-bytes, or --hub"}
+	return usageError{"expected --cwd, --projects, --room, --size with --max-bytes, or --hub"}
+}
+
+// checkRoom is what of the linked folder goes up, and whether it has room at the hub (state.md §2.6).
+func (e *Env) checkRoom(ctx context.Context, folder string) error {
+	api, cfg, err := e.api(ctx)
+	if err != nil {
+		return err
+	}
+	i := slices.IndexFunc(cfg.Spaces, func(s contract.LocalSpace) bool { return filepath.Clean(s.Path) == filepath.Clean(folder) })
+	if i < 0 {
+		return usageError{"--room needs the linked folder"}
+	}
+	hub, err := api.Status(ctx)
+	if err != nil {
+		return err
+	}
+	space := cfg.Spaces[i]
+	c, err := sync.CheckRoom(ctx, space, hub, func(ctx context.Context) (map[string]int64, error) {
+		sizes := map[string]int64{}
+		for cursor := ""; ; {
+			var page contract.IndexPage
+			path := "/v1/ns/" + url.PathEscape(space.SpaceID) + "/index?cursor=" + url.QueryEscape(cursor)
+			if _, err := api.Do(ctx, routerapi.Request{Method: http.MethodGet, Path: path, Retry: true}, &page); err != nil {
+				return nil, err
+			}
+			for _, entry := range page.Entries {
+				if entry.Kind != contract.EntryDir {
+					sizes[entry.Path] = entry.Size
+				}
+			}
+			if page.NextCursor == nil {
+				return sizes, nil
+			}
+			cursor = *page.NextCursor
+		}
+	})
+	if err != nil {
+		return err
+	}
+	return e.printJSON(c)
 }
 
 // agentProfiles are the shipped agents and the person's own.
@@ -97,7 +140,7 @@ func (e *Env) agentProfiles() []contract.AgentProfile {
 var errNoHome = errors.New("HOME is not an absolute path")
 
 func (e *Env) lookOptions(folder string) firstlook.Options {
-	return firstlook.Options{Folder: folder, Home: e.Home, Environ: e.Environ, Goos: runtime.GOOS, Profiles: e.agentProfiles(),
+	return firstlook.Options{NoSessions: !e.sleeping().Awake(contract.FeatureAgentState), Folder: folder, Home: e.Home, Environ: e.Environ, Goos: runtime.GOOS, Profiles: e.agentProfiles(),
 		Disk: func(folder string) bool { return len(daemon.SpaceRefusals([]contract.LocalSpace{{Path: folder}})) > 0 }}
 }
 

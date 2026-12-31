@@ -5,12 +5,17 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/binary"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
 	"os"
+	"path/filepath"
+	"slices"
 
 	"github.com/hazemdawahi/lunafold/app/internal/contract"
+	"github.com/hazemdawahi/lunafold/app/internal/ownfile"
+	"github.com/hazemdawahi/lunafold/app/internal/runtime/config"
 )
 
 // How two computers find out that they talk to each other, and not to somebody in between (trust.md §4.2). The new one is
@@ -66,6 +71,95 @@ func CheckReady(workspace, request, day string, s contract.Signed) error {
 	return verify(day, raw, s.Sig)
 }
 
+// joining marks keys that were made for a way in that is not over: a run that was cut goes on with them.
+const joining = "joining"
+
+// NewKeys are the keys of a machine that comes in: new ones, also where old ones lie, for a copied disk may have those
+// (trust.md §1). Only a way in that was cut has its own once more. JoinDone ends it.
+func NewKeys(stateDir string) (*Keys, error) {
+	mark := filepath.Join(Dir(stateDir), joining)
+	_, err := os.Lstat(mark)
+	if err == nil {
+		_, err = os.Lstat(dayPath(stateDir))
+	}
+	if errors.Is(err, fs.ErrNotExist) {
+		if err = DropKeys(stateDir); err == nil {
+			err = config.WriteFileAtomic(mark, nil, 0o600)
+		}
+	}
+	if err != nil {
+		return nil, err
+	}
+	return LoadKeys(stateDir)
+}
+
+// JoinDone says that this machine is on its list.
+func JoinDone(stateDir string) { _ = os.Remove(filepath.Join(Dir(stateDir), joining)) }
+
+// ServerKeys are those of a server: the ones of its list, or else new ones.
+func ServerKeys(stateDir string) (*Keys, error) {
+	if Open(stateDir).Me() != "" {
+		return LoadKeys(stateDir)
+	}
+	return NewKeys(stateDir)
+}
+
+// Bound is what this computer bound itself to when it answered a computer that wants to join (trust.md §15.3).
+type Bound struct {
+	Request string          `json:"request"`
+	List    contract.Signed `json:"list"`
+	Nonce   string          `json:"nonce"`
+	At      int64           `json:"at"`
+	// Alone: no person had opened the question.
+	Alone bool `json:"alone,omitempty"`
+}
+
+const joinFile = "join.json"
+
+// BindJoin binds this computer to its newest list and a random number for one request, once: a second call has the same.
+// alone: nobody opened the question, and that is for one request in joinRequestTtlMs only; ok says whether.
+func (d *Disk) BindJoin(request string, alone bool, at int64) (b Bound, ok bool, err error) {
+	list, err := d.Newest()
+	if err != nil {
+		return b, false, err
+	}
+	unlock, err := d.lock()
+	if err != nil {
+		return b, false, err
+	}
+	defer unlock()
+	var kept struct {
+		V     int     `json:"v"`
+		Joins []Bound `json:"joins"`
+	}
+	raw, err := ownfile.Read(d.path(joinFile))
+	if err == nil {
+		err = json.Unmarshal(raw, &kept)
+	}
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return b, false, unreadable(d.path(joinFile))
+	}
+	kept.V = 1
+	kept.Joins = slices.DeleteFunc(kept.Joins, func(o Bound) bool { return at-o.At >= contract.JoinRequestTtlMs || o.At > at })
+	busy := false
+	for _, o := range kept.Joins {
+		if o.Request == request {
+			return o, true, nil
+		}
+		busy = busy || o.Alone
+	}
+	if alone && busy {
+		return b, false, nil
+	}
+	b = Bound{Request: request, List: list, Nonce: JoinNonce(), At: at, Alone: alone}
+	kept.Joins = append(kept.Joins, b)
+	text, err := json.Marshal(kept)
+	if err != nil {
+		return b, false, err
+	}
+	return b, true, config.WriteFileAtomic(d.path(joinFile), text, 0o600)
+}
+
 // Newest is the newest list as it was signed, for a computer that lets another one in.
 func (d *Disk) Newest() (contract.Signed, error) {
 	s, err := d.mine()
@@ -74,6 +168,9 @@ func (d *Disk) Newest() (contract.Signed, error) {
 	}
 	return s.kept.Lists[len(s.kept.Lists)-1], nil
 }
+
+// Has says whether a list is one of those that this machine took.
+func (d *Disk) Has(l contract.Signed) bool { return d.holds(l) }
 
 // Was is the id of the machine that this one was: its list names it, and its keys are gone. "" for any other. The computer
 // that lets it in again takes that one off in the same list (trust.md §15.2).

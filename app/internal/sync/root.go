@@ -364,6 +364,8 @@ type ruleView struct {
 	down   bool // what comes down: of a folder that is stopping, what is missing here still does (engine.keptOut)
 	frames map[string]*frame
 	excl   map[string]bool
+	// noGit: what git leaves out counts for nothing (results.go).
+	noGit bool
 }
 
 func (v *ruleView) reset() {
@@ -415,6 +417,9 @@ func (v *ruleView) childFrame(parent *frame, dir string, names map[string]bool) 
 	changing := parent.was != nil
 	for i, name := range []string{gitignoreName, lunafoldignoreName, gitExcludeRel} {
 		first, _, _ := strings.Cut(name, "/")
+		if v.noGit && name != lunafoldignoreName {
+			continue
+		}
 		p := joinPath(dir, name)
 		var err error
 		if now[i], was[i], err = v.e.ruleData(p, names == nil || names[first], v.own); err != nil {
@@ -430,7 +435,7 @@ func (v *ruleView) childFrame(parent *frame, dir string, names map[string]bool) 
 			v.e.takesIn.Store(true)
 		}
 	}
-	if v.own && v.e.unreadRules[dir] != "" {
+	if v.own && !v.noGit && v.e.unreadRules[dir] != "" {
 		delete(v.e.unreadRules, dir)
 		v.e.notify(nil, true) // what waited there, below it too
 	}

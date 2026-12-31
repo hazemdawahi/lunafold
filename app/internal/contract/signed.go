@@ -130,6 +130,7 @@ type SignedChange struct {
 	MtimeMs   int64
 	BytesFrom string
 	Override  bool
+	Result    bool // Entry.Result
 }
 
 // Bytes are the signed bytes of the change, with its parts in the order of trust.md §2.3.
@@ -139,7 +140,8 @@ func (c SignedChange) Bytes(workspace string, h SignedHead) ([]byte, error) {
 	}
 	return SignedBytes(PurposeChange, workspace, h,
 		c.Namespace, c.Path, string(c.Kind), strconv.FormatInt(c.Before, 10), strconv.FormatInt(c.Stamp, 10), c.Content,
-		signedFlag(c.Exec), strconv.FormatInt(c.MtimeMs, 10), c.BytesFrom, signedFlag(c.Override))
+		signedFlag(c.Exec), strconv.FormatInt(c.MtimeMs, 10), c.BytesFrom, signedFlag(c.Override),
+		signedFlag(c.Result))
 }
 
 func signedFlag(b bool) string {

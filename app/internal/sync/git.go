@@ -122,6 +122,14 @@ func (e *engine) indexLocked(g string) bool {
 	return err == nil && st.Kind != kindNone
 }
 
+// lockedRepo is the repository whose index.lock holds a change of p, inside a .git: the .git, or that of the submodule in it which has p.
+func (e *engine) lockedRepo(p string) string {
+	if g, inner, _ := gitDirOf(p); !inSubmodule(inner) || e.indexLocked(g) {
+		return g
+	}
+	return e.repoIn(p)
+}
+
 // noteGitWait remembers since when g's changes wait for index.lock and warns git_locked after
 // gitLockMaxWaitMs.
 func (e *engine) noteGitWait(g string) {
@@ -173,7 +181,7 @@ func (e *engine) gitLoses(ctx context.Context, c change) bool {
 		case strings.HasPrefix(inner, "refs/"), isHead(inner) && isObjectID(strings.TrimSpace(string(data))):
 			err = e.keepOwn(c.path)
 		default:
-			_, err = e.fs.writeFile(e.localPath(e.aside(c.path)), false, 0, func(w ioWriter) error { _, err := w.Write(data); return err }, nil)
+			err = e.putGitAside(c.path, data)
 			if isIndex(inner) {
 				_, more := e.endOperation(ctx, c, nil)
 				err = errors.Join(err, more)

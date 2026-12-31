@@ -11,7 +11,6 @@ import (
 	"regexp"
 	"slices"
 	"strings"
-	"time"
 	"unicode/utf8"
 
 	"github.com/hazemdawahi/lunafold/app/internal/contract"
@@ -43,41 +42,20 @@ func nameOf(command string) (name string) {
 	return name
 }
 
-// learnNames asks for the names of the devices when this process does not know its own yet. Without an answer the words say
-// "this machine".
-func (s *Starts) learnNames(ctx context.Context) {
-	s.mu.Lock()
-	_, known := s.names[s.o.DeviceID()]
-	s.mu.Unlock()
-	if known {
-		return
-	}
-	ctx, cancel := context.WithTimeout(ctx, contract.RunAskMs*time.Millisecond)
-	defer cancel()
-	if devices, err := s.o.Hub.Devices(ctx); err == nil {
-		s.setNames(devices)
-	}
-}
-
-func (s *Starts) setNames(devices []contract.Device) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	for _, d := range devices {
-		s.names[d.DeviceID] = contract.OneLine(d.Name, contract.JobNameMaxChars)
-	}
-}
-
 // Name is what this device is called.
-func (s *Starts) Name() string { return s.name(s.o.DeviceID()) }
+func (s *Starts) Name() string { return s.name(s.o.Book.Me()) }
 
-// name is a device's name. The caller does not hold mu.
+// name is a machine's name in the list, the last one of a machine that was removed since. The caller does not hold mu.
 func (s *Starts) name(id string) string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	for _, m := range s.o.Book.List().Machines {
+		s.names[m.ID] = contract.OneLine(m.Name, contract.JobNameMaxChars)
+	}
 	if n := s.names[id]; n != "" {
 		return n
 	}
-	if id == s.o.DeviceID() {
+	if id == s.o.Book.Me() {
 		return "This machine"
 	}
 	return "another machine"
@@ -93,7 +71,7 @@ func saidOf(text string) string {
 
 // held says which file cannot be written here.
 func (s *Starts) held(st Start, holds string) string {
-	T := s.name(s.o.DeviceID())
+	T := s.Name()
 	space, _ := s.space(st.SpaceID)
 	root := s.project(st.SpaceID, st.Cwd)
 	repo, _, inGit := strings.Cut(holds+"/", ".git/")
@@ -105,7 +83,7 @@ func (s *Starts) held(st Start, holds string) string {
 
 // notWritten says which file this device could not write, so that an older one or none is here.
 func (s *Starts) notWritten(st Start, p, rule string) string {
-	T, name := s.name(s.o.DeviceID()), strings.TrimPrefix(p, st.Project+"/")
+	T, name := s.Name(), strings.TrimPrefix(p, st.Project+"/")
 	if rule == "kept_local" {
 		return fmt.Sprintf("%s keeps its own %s, which git ignores there. Rename that one, then run it again.", T, name)
 	}
@@ -142,7 +120,7 @@ func (s *Starts) inUse(ctx context.Context, st Start) (texts []string) {
 			open = append(open, name)
 		}
 	}
-	T := s.name(s.o.DeviceID())
+	T := s.Name()
 	own := func(names []string, one, more string) string {
 		if len(names) == 1 {
 			return one + "on " + T + ", so its own one stays there"
@@ -194,7 +172,7 @@ func (s *Starts) missing(m contract.DataMissing, root string) string {
 	case contract.DataWhyCostly:
 		text += " from " + from + ". It waits, because the network costs money now"
 	case contract.DataWhyInUse:
-		text += " from " + from + ". It goes on when nothing uses it on " + s.name(s.o.DeviceID()) + " any more"
+		text += " from " + from + ". It goes on when nothing uses it on " + s.Name() + " any more"
 	case contract.DataWhyPaced:
 		text += " from " + from + ". It goes on when nothing runs in the project there any more"
 	default:
@@ -211,7 +189,7 @@ func (s *Starts) missing(m contract.DataMissing, root string) string {
 
 // never says why a big file does not come here at all.
 func (s *Starts) never(st Start, m contract.DataMissing, root string) string {
-	T, it, from := s.name(s.o.DeviceID()), fmt.Sprintf("%s (%s)", what(m.Folder, root), size(m.Bytes)), "another machine"
+	T, it, from := s.Name(), fmt.Sprintf("%s (%s)", what(m.Folder, root), size(m.Bytes)), "another machine"
 	if m.From != "" {
 		from = s.name(m.From)
 	}

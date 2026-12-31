@@ -6,7 +6,7 @@ import (
 	"github.com/hazemdawahi/lunafold/app/internal/contract"
 )
 
-// A server has the whole folder (whole-folder.md §1): nobody keeps a list while the lists sleep. Awake (§5), only a server without
+// A server has the whole folder (whole-folder.md §1): nobody keeps a list while the lists sleep. Awake (server-projects.md), only a server without
 // sessions of Lunafold's own holds only the projects that are used on it.
 func TestOnlyAServerWithoutSessionsKeepsAList(t *testing.T) {
 	if contract.ServerProjectLists {

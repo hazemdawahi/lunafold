@@ -13,9 +13,10 @@ type StartText struct {
 	Cwd     string `json:"cwd"`
 	Command string `json:"command"` // the whole line, quoted for the target's system
 	Seq     int64  `json:"seq"`
-	// WithoutEnv, Live, Git and Agent are those of JobStartRequest.
+	// WithoutEnv, Live, Results, Git and Agent are those of JobStartRequest.
 	WithoutEnv bool       `json:"withoutEnv,omitempty"`
 	Live       bool       `json:"live,omitempty"`
+	Results    []string   `json:"results,omitempty"`
 	Git        *GitAuthor `json:"git,omitempty"`
 	Agent      string     `json:"agent,omitempty"`
 	// At and Until are the caller's clock: until then the target may take the start, not later than OrderValidMs behind At.

@@ -18,12 +18,17 @@ import (
 // The separate way for very large files falls asleep (data-moves.md §2.1): what a program with it left on a disk, in the records of
 // the file sync and at the router, and then the program without it on the same folders.
 
-// asleep gives the devices the program of now, and the router has no such way any more.
-func (w *town) asleep(devs ...*hand) {
-	w.t.Helper()
+// routerAsleep: the router has no such way any more.
+func (w *town) routerAsleep() {
 	w.st.SetData(nil)
 	w.st.SetRoomBig(nil)
 	w.budget.Add(1)
+}
+
+// asleep gives the devices the program of now, and the router too.
+func (w *town) asleep(devs ...*hand) {
+	w.t.Helper()
+	w.routerAsleep()
 	for _, d := range devs {
 		d.stop()
 	}
@@ -233,6 +238,53 @@ func TestAsleepAfterAnyStep(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+// The devices are new before the router is: that one still keeps the big file itself and takes no text at its path. The file stays as it
+// is, without a copy, and goes up once the router is new, without a restart of the devices. What is written meanwhile stays too.
+func TestAsleepBeforeTheRouterIs(t *testing.T) {
+	w, lap, gpu := pair(t)
+	w.repo(lap)
+	for _, p := range []string{"p/m.pt", "p/edited.pt"} {
+		lap.write(p, "small")
+	}
+	w.settle()
+	for _, p := range []string{"p/m.pt", "p/edited.pt"} {
+		lap.write(p, weights("one"))
+	}
+	w.settle()
+	for _, d := range w.devs {
+		d.stop()
+		d.st.sent()
+		d.old = true
+		d.start()
+		d.scan()
+		if got := d.st.sent(); len(got) > 0 {
+			t.Errorf("%s sends %+v", d.id, got)
+		}
+		d.has("p/m.pt", "one")
+		d.noCopies()
+	}
+	gpu.write("p/edited.pt", weights("two"))
+	gpu.scan()
+
+	w.routerAsleep()
+	for _, d := range w.devs {
+		d.router.SetState(contract.ConnConnecting)
+		d.router.SetState(contract.ConnReady)
+		d.scan()
+	}
+	w.settle()
+	for _, d := range w.devs {
+		d.has("p/m.pt", "one")
+		w.isEntry("p/m.pt", d)
+		if all := slices.Collect(maps.Values(d.files())); !slices.Contains(all, "two") || !slices.Contains(all, "one") {
+			t.Errorf("%s has %v", d.id, d.files())
+		}
+	}
+	if a, b := lap.files(), gpu.files(); !maps.Equal(a, b) {
+		t.Errorf("lap has %v\ngpu has %v", a, b)
 	}
 }
 

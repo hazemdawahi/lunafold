@@ -31,6 +31,11 @@ func (w *storm) hold() {
 	if in := d.commandsIn(); len(in) > 0 && w.holds.Intn(2) == 0 {
 		i := w.holds.Intn(len(in))
 		w.say(d, "a command in %q ends", in[i])
+		if d.up() && d.s.WaitsIn(d.ns, in[i]) != "" {
+			w.mu.Lock()
+			w.counts["changes waited for the end"]++
+			w.mu.Unlock()
+		}
 		d.setHeld(slices.Delete(in, i, i+1))
 		return
 	}

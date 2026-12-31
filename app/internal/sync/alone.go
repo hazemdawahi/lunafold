@@ -139,9 +139,8 @@ func (e *engine) putAside(batch []change, missing []string, all bool) []change {
 			rest = slices.Delete(rest, i, i+1)
 		}
 	}
-	if e.roomSeen, _ = e.room(!e.laptop()); e.why == nil {
-		e.why = &contract.SyncWaiting{For: contract.WaitForRoom}
-	}
+	e.roomSeen, _ = e.room(!e.laptop())
+	e.why = &contract.SyncWaiting{For: contract.WaitForRoom} // a day that was used up before is over: it took the question
 	for key, short := range out {
 		if short {
 			e.told[key] = true

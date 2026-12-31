@@ -20,6 +20,7 @@ import (
 
 	"github.com/hazemdawahi/lunafold/app/internal/contract"
 	"github.com/hazemdawahi/lunafold/app/internal/contract/fakes"
+	"github.com/hazemdawahi/lunafold/app/internal/pace"
 )
 
 // The storm: three computers and two servers with the real file sync around the stand-in hub. A seed gives a list of steps:
@@ -41,7 +42,8 @@ func TestStorm(t *testing.T) { runStorm(t, false, false) }
 
 // TestStormLimits is the storm with files of all sizes under small limits: some are over the limit of one file, the router's room is
 // full for a while, and its day ends and begins. At rest every file is on every device, or the one that has it names it, with its
-// size, the limit and the rule (SILENT). LUNAFOLD_SYNC_STORM_FROM, _SEEDS and _STEPS are for this one too.
+// size, the limit and the rule (SILENT). Then there is room for all: nothing waits any more but what is over the limit of one file, and
+// everybody has the same. LUNAFOLD_SYNC_STORM_FROM, _SEEDS and _STEPS are for this one too.
 func TestStormLimits(t *testing.T) {
 	tiny(t, 3000, 40_000)
 	runStorm(t, true, false)
@@ -74,6 +76,11 @@ func runStorm(t *testing.T, limits, holds bool) {
 			}
 			w.heal()
 			w.check()
+			if limits {
+				w.roomy = true
+				w.heal()
+				w.check()
+			}
 			mu.Lock()
 			defer mu.Unlock()
 			for kind, n := range w.counts {
@@ -174,6 +181,7 @@ type storm struct {
 	unanswered map[stormText]bool
 	limits     *rand.Rand // of the limits; nil: there are none
 	holds      *rand.Rand // of the commands that keep their files; nil: there are none (standstill_storm_test.go)
+	roomy      bool       // there is room for all at the end
 }
 
 func newStorm(t *testing.T, sky *stormSky, seed int64, limits bool) *storm {
@@ -357,12 +365,18 @@ func (w *storm) waiting(d *stormDevice) (waits map[string]bool, silent []string,
 		}
 		for k, c := range e.firsts {
 			waits[k.path] = true
+			if e.told[c.unit] && e.why != nil && e.why.For == contract.WaitForDay && e.s.hold.Reason() == pace.ReasonDay {
+				continue // the status says that all of them wait for the next day
+			}
 			if c.op == contract.OpPut && !slices.Contains(named, c.unit) && len(named) < contract.SyncProblemsMax {
 				silent = append(silent, k.path)
 			}
 		}
+		if len(silent) > 0 {
+			silent = append(silent, fmt.Sprintf("why %+v, told %v, hold %v until %v, now %v", e.why, e.told, e.s.hold.Reason(), e.s.hold.Next(), e.clock().Now()))
+		}
 		e.mu.Lock()
-		moving = len(e.owed) > len(waits) || e.st.pendingDown > 0 || len(e.dirty) > 0
+		moving = w.roomy && len(e.firsts) > 0 || len(e.owed) > len(waits) || e.st.pendingDown > 0 || len(e.dirty) > 0
 		e.mu.Unlock()
 		for p, text := range d.tree() {
 			if int64(len(text)) > maxFileBytes {
@@ -396,7 +410,11 @@ func (w *storm) atRest() (wrong []string) {
 		}
 		tree := d.tree()
 		for p := range tree {
-			if _, there := hub[p]; !there && !waits[strings.TrimSuffix(p, "/")] {
+			with := false // another device deleted the folder, which goes with the file that waits in it
+			for q := range waits {
+				with = with || strings.HasSuffix(p, "/") && strings.HasPrefix(q, p)
+			}
+			if _, there := hub[p]; !there && !with && !waits[strings.TrimSuffix(p, "/")] {
 				wrong = append(wrong, d.name+" has "+p+", which the router has not")
 			}
 		}
@@ -464,7 +482,7 @@ func (w *storm) heal() {
 	w.say(w.ds[0], "and all others heal")
 	if w.limits != nil { // the day begins, and the room is any
 		w.c.hub.change(func() {
-			if w.c.hub.resetAt = (time.Time{}); w.limits.Intn(2) == 0 {
+			if w.c.hub.resetAt = (time.Time{}); w.roomy || w.limits.Intn(2) == 0 {
 				w.c.hub.budget = 1 << 40
 			}
 		})
@@ -494,6 +512,10 @@ func (w *storm) heal() {
 		head = now
 	}
 	if now := round(); now != head {
+		if w.limits != nil && !w.roomy {
+			w.heal() // what waits is tried again now and then, and this was such a moment
+			return
+		}
 		w.bad("MOVES", "a commit follows when all is done (%d, then %d)", head, now)
 	}
 }
@@ -571,6 +593,10 @@ func (w *storm) check() {
 	}
 	final := w.ds[0].tree()
 	for _, d := range w.ds {
+		var waits map[string]bool
+		if w.limits != nil {
+			waits, _, _ = w.waiting(d)
+		}
 		for p, text := range d.left {
 			if !kept[text] {
 				w.bad("LOST", "%s left %q at %s, and it is nowhere", d.name, text, p)
@@ -578,6 +604,7 @@ func (w *storm) check() {
 		}
 		for at := range d.gone {
 			switch text, there := final[at.path]; {
+			case waits[at.path]: // the delete waits with a text that was here before, or a text over the limit is there now
 			case !there || text != at.text || w.placed[at] > 1: // or somebody else put the same text there again
 			case d.anotherFolder(at.path, folders):
 				// The whole folder was deleted here while another device wrote it again: it is another folder, and comes whole (D-382).

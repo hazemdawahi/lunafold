@@ -117,9 +117,11 @@ func runMachines(ctx context.Context, e *Env, args []string) error {
 	if _, err := api.Do(rctx, routerapi.Request{Method: http.MethodGet, Path: "/v1/status", Retry: true}, &status); err != nil {
 		return err
 	}
-	working, err := workingSessions(rctx, api)
-	if err != nil {
-		return err
+	var working map[string]int
+	if e.sleeping().Awake(contract.FeatureAgentState) { // else the router knows no session, and refuses the question
+		if working, err = workingSessions(rctx, api); err != nil {
+			return err
+		}
 	}
 	rows := machineRows(status, working, cfg.DeviceID)
 	if _, ok := f["json"]; ok {
@@ -132,6 +134,9 @@ func runMachines(ctx context.Context, e *Env, args []string) error {
 		if line := r.waits(); line != "" {
 			e.printf("%s\n", line)
 		}
+	}
+	for _, line := range unheard(rctx, api, newCaller(e).book) {
+		e.printf("%s\n", line)
 	}
 	return nil
 }

@@ -809,6 +809,67 @@ func TestGitHiddenLineOfPackedRefsHoldsNothingUp(t *testing.T) {
 	r.hasHistory("proj", id, id)
 }
 
+// git packs the new commit's branch once more while the commit goes up. The packed-refs never goes without the file of the branch: every other
+// device would stay at the commit before, and with the next one made there, or a repository begun anew, nothing would name this one any more.
+func TestGitPackedOnceMoreOnItsWayUp(t *testing.T) {
+	for at := range 3 {
+		t.Run(fmt.Sprintf("before commit %d", at+1), func(t *testing.T) {
+			r := newRepo(t, "Mac", "Mac", "Server")
+			mac, server := r.devs[0], r.devs[1]
+			id := mac.commit("more")
+			mac.git("pack-refs", "--all")
+			n := at
+			mac.onCommit(func(contract.CommitRequest) error {
+				if n--; n == -1 {
+					mac.git("pack-refs", "--all")
+				}
+				return nil
+			})
+			mac.flush()
+			mac.onCommit(nil)
+			r.settle()
+			r.want(map[string]string{"main": id})
+			server.commit("next")
+			r.settle()
+			for _, d := range r.devs {
+				if out, err := d.tryGit("", "merge-base", "--is-ancestor", id, "main"); err != nil {
+					t.Errorf("%s: main is without the commit of Mac: %v %s", d.name, err, out)
+				}
+			}
+		})
+	}
+}
+
+// Somebody commits once more while the commit before goes up. The branch does not go to the router before the new commit is there: when this
+// repository is deleted in that moment, the others have a branch whose commit nobody has.
+func TestGitBranchGoesUpAfterItsCommit(t *testing.T) {
+	r := newRepo(t, "Mac", "Mac", "Server")
+	server, id, branch := r.devs[1], "", ".git/refs/heads/main"
+	server.commit("one")
+	names := func(sha string) bool { // the content of the branch with the second commit
+		content, _ := refFile(id)
+		return digestBytes(content).Chunks[0].SHA256 == sha
+	}
+	server.onCommit(func(req contract.CommitRequest) error {
+		if id == "" {
+			id = server.commit("two")
+		}
+		for _, ch := range req.Changes {
+			if _, there := r.c.entry(objectPath(id)); ch.Path == branch && names(ch.Chunks[0].SHA256) && !there {
+				t.Error("the branch goes up before its commit")
+			}
+		}
+		return nil
+	})
+	server.flush()
+	for end := time.Now().Add(10 * time.Second); !names(r.c.mustEntry(branch).Chunks[0].SHA256) && time.Now().Before(end); { // by itself
+		time.Sleep(10 * time.Millisecond)
+	}
+	server.onCommit(nil)
+	r.settle()
+	r.want(map[string]string{"main": id})
+}
+
 // The packs with the old commits are gone here, since somebody began anew, and a commit of the other device on top of them comes. Its
 // branch waits until they are back. Without them it would stand without its history, and for good when the folder gets another name just
 // then. A branch that came before that goes along with the folder: 0 rounds are as many as that takes, and on a slow computer 1 can be.

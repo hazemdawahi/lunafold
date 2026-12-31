@@ -3,7 +3,6 @@ package sync
 import (
 	"context"
 	"maps"
-	"strings"
 	"testing"
 	"time"
 
@@ -34,7 +33,7 @@ func TestHoldBeginsOnWholeFilesOnly(t *testing.T) {
 	r.settle()
 	b.st.mu.Lock()
 	b.st.onGetBlob = func(sha string) error {
-		if sha == digestBytes([]byte("second half\n")).ContentID {
+		if sha == digestBytes([]byte("second half\n")).Chunks[0].SHA256 {
 			return contract.NewError(contract.CodeUnavailable, "the line is cut")
 		}
 		return nil
@@ -51,14 +50,15 @@ func TestHoldBeginsOnWholeFilesOnly(t *testing.T) {
 
 	b.write("proj/.git/index.lock", "")
 	b.write("other/.git/index.lock", "")
-	a.write("proj/.git/refs/heads/main", strings.Repeat("a", 40)+"\n")
-	a.write("other/.git/refs/heads/main", strings.Repeat("a", 40)+"\n")
+	dev := "ref: refs/heads/dev\n"
+	a.write("proj/.git/HEAD", dev)
+	a.write("other/.git/HEAD", dev)
 	a.flush()
 	b.apply()
 	cmd.refused("proj", "git works in it")
 	b.remove("proj/.git/index.lock")
-	eventually(t, 15*time.Second, "the branch to come", func() bool { b.apply(); return b.exists("proj/.git/refs/heads/main") })
-	if b.exists("other/.git/refs/heads/main") {
+	eventually(t, 15*time.Second, "git's file to come", func() bool { b.apply(); got, _ := b.read("proj/.git/HEAD"); return got == dev })
+	if got, _ := b.read("other/.git/HEAD"); got == dev {
 		t.Fatal("nothing waits in the other project")
 	}
 	cmd.begin("proj") // what waits beside it is not its business
@@ -73,6 +73,7 @@ func TestHoldBeginsOnWholeFilesOnly(t *testing.T) {
 	_, _ = b.s.Apply(testCtx(t), testNS)
 	cmd.refused("proj", "no room")
 	diskFull.Store(false)
+	eventually(t, 15*time.Second, "room", func() bool { _, err := b.s.Apply(testCtx(t), testNS); return err == nil })
 	r.settle()
 	b.mustRead("proj/c.py", "needs room\n")
 

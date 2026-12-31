@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"testing/synctest"
@@ -73,12 +74,22 @@ func TestARefusedTokenIsAskedForAgain(t *testing.T) {
 		if _, err := os.Stat(filepath.Join(w.M[1].Dir, "trust", "key")); err != nil || w.M[1].Removed() || w.M[1].Me() == "" {
 			t.Errorf("a word of the hub took something away: %v", err)
 		}
+		if words := w.M[1].Words(); words != "" {
+			t.Errorf("with a token it still says %q", words)
+		}
 		// A token that is refused at once again does not make it ask without a pause.
 		at := time.Now()
 		if !k.Unauthorized(t.Context()) || time.Since(at) < 30*time.Second {
 			t.Errorf("asked again after %v", time.Since(at))
 		}
 	})
+}
+
+func says(t *testing.T, d *signing.Disk, start string) {
+	t.Helper()
+	if words := d.Words(); !strings.HasPrefix(words, start) {
+		t.Errorf("a person reads %q", words)
+	}
 }
 
 // Only a signed list that follows its own ends a machine, also when the hub gives it in parts.
@@ -106,6 +117,7 @@ func TestARemovedMachineHearsItInTheRefusal(t *testing.T) {
 		if _, err := os.Stat(filepath.Join(w.M[2].Dir, "trust", "key")); err == nil {
 			t.Error("the key of a removed machine is still there")
 		}
+		says(t, w.M[2].Disk, "This server was removed on "+w.M[0].List().Machines[0].Name+". Its files stay on it.")
 		if k.Unauthorized(t.Context()) || len(api.got) != 2 {
 			t.Error("a removed machine asks for a token")
 		}
@@ -121,6 +133,7 @@ func TestAskingForATokenEndsWithTheProgram(t *testing.T) {
 		if at := time.Now(); k.Unauthorized(ctx) || time.Since(at) != 90*time.Minute {
 			t.Errorf("ended after %v", time.Since(at))
 		}
+		says(t, k.Disk, "Your cloud copy does not know this computer any more. Your files stay here.")
 	})
 }
 
@@ -175,8 +188,23 @@ func TestAnotherListUnderTheSameNumberIsSeen(t *testing.T) {
 	h.lists = append(h.lists, other)
 	err := w.M[0].Fresh(t.Context())
 	want(t, "another one with the same number", err, signing.ErrTwoLists)
-	want(t, "what a person hears", w.M[0].Problem(), signing.ErrTwoLists)
+	want(t, "what the program knows", w.M[0].Problem(), signing.ErrTwoLists)
+	says(t, w.M[0].Disk, "Your cloud account has another list of machines than this computer")
 	if l := w.M[0].List(); l.N != 2 || l.Machines[1].Name != "mine" {
 		t.Errorf("it took the other one: %+v", l)
+	}
+}
+
+// A hub that somebody set up anew has another first list. A machine with the first list alone sees that too, and keeps its own.
+func TestAnotherFirstListIsSeen(t *testing.T) {
+	w, other := signtest.New(t, computer), signtest.New(t, computer)
+	theirs, _ := other.M[0].Newest()
+	withHub(w).lists = []contract.Signed{theirs}
+	mine := w.M[0].List()
+	if err := w.M[0].Fresh(t.Context()); err == nil {
+		t.Error("it did not see that the hub has another list")
+	}
+	if now := w.M[0].List(); w.M[0].Me() == "" || now.Recovery != mine.Recovery {
+		t.Errorf("it follows the other one: %+v", now)
 	}
 }

@@ -676,7 +676,9 @@ func (e *engine) applyItems(ctx context.Context, items []applyItem) error {
 			}
 			delete(e.deferred, it.path)
 			it.since, it.stood = old.since, old.stood
-			it.refetch = it.refetch || old.refetch // the record can have this version, and no file (D-1362)
+			if old.refetch && !it.refetch { // the record can have this version, and no file: it stays on the list until it is here (D-1368)
+				e.refetch[it.path] = e.refetch[it.path] || old.force
+			}
 			if old.seq == it.seq {
 				it.tries, it.next, it.need = old.tries, old.next, old.need
 				it.block = it.block || old.block // the feed's copy of this version still holds the position
@@ -765,7 +767,8 @@ func (e *engine) applyPhase(ctx context.Context, phase int, list []applyItem) er
 			e.deferItem(it)
 			continue
 		}
-		if g, inner, ok := gitDirOf(it.path); ok && inner != "" {
+		if inGit(it.path) {
+			g := e.lockedRepo(it.path)
 			l, seen := locked[g]
 			if !seen {
 				l = e.indexLocked(g)
@@ -1559,6 +1562,7 @@ type dlJob struct {
 	it     applyItem
 	name   string
 	expect localStat // the local stat to find right before the rename; kindNone = absent
+	from   string    // the file whose pieces serve again, when it is not name (state.md §5.5)
 	data   []byte    // content read ahead (.git refs and index, .git files)
 	rules  *ownRules // what this machine puts back into a rules file (putBack)
 	st     localStat
@@ -1906,8 +1910,8 @@ func (e *engine) batchJobs(jobs []*dlJob) (groups [][]*dlJob, single []*dlJob) {
 }
 
 // downloadGroup fetches the blobs of a group of small files in one batch-get and writes the files.
-// A failed request fails every file of the group and an absent blob its files; they wait for the
-// next retry like any failed download.
+// A request that was cut fails the files that had not come whole, and an absent blob its files; they
+// wait for the next retry like any failed download.
 func (e *engine) downloadGroup(ctx context.Context, group []*dlJob) {
 	chunks := make([]contract.Chunk, len(group))
 	all := make([]int, len(group))
@@ -1915,7 +1919,7 @@ func (e *engine) downloadGroup(ctx context.Context, group []*dlJob) {
 		chunks[i], all[i] = j.it.entry.Chunks[0], i
 	}
 	blobs := map[string][]byte{}
-	cctx, cancel := context.WithTimeout(ctx, opTimeout)
+	cctx, cancel := forContents(ctx)
 	_, err := e.s.deps.Storage.(BlobBatchGetter).BatchGet(cctx, GroupHashes(chunks, all), func(sha string, data []byte) error {
 		blobs[sha] = data
 		e.downloaded.Add(int64(len(data)))
@@ -1925,7 +1929,7 @@ func (e *engine) downloadGroup(ctx context.Context, group []*dlJob) {
 	for i, j := range group {
 		data, ok := blobs[chunks[i].SHA256]
 		switch {
-		case err != nil:
+		case !ok && err != nil:
 			j.err = err
 		case !ok:
 			j.err = contract.NewError(contract.CodeNotFound, "blob "+chunks[i].SHA256+" is missing").
@@ -1993,6 +1997,9 @@ func (e *engine) download(ctx context.Context, j *dlJob) (localStat, error) {
 		}
 		defer unlock()
 	}
+	if j.data == nil && len(en.Chunks) > 1 {
+		return e.downloadParts(ctx, j, mtime, check)
+	}
 	return e.fs.writeFile(j.name, en.Exec, mtime, func(w io.Writer) error {
 		w = downloadWriter(w)
 		if j.data != nil {
@@ -2010,7 +2017,7 @@ func (e *engine) writeChunks(ctx context.Context, w io.Writer, chunks []contract
 
 func copyChunks(ctx context.Context, st contract.Storage, w io.Writer, chunks []contract.Chunk, got func(int64)) error {
 	for _, c := range chunks {
-		cctx, cancel := context.WithTimeout(ctx, opTimeout)
+		cctx, cancel := forContents(ctx)
 		rc, err := st.GetBlob(cctx, c.SHA256, nil)
 		if err != nil {
 			cancel()
@@ -2231,7 +2238,7 @@ func (e *engine) finishJobs(ctx context.Context, jobs []*dlJob) error {
 // fetchMissing fetches the files that this device recorded as written while nothing was at their place: a build before
 // D-608 did when their folder went away in the middle. A record without a local file is right only for what does not
 // belong on this disk, and git says itself which of its refs is a file (packedAway). So whatever the router has is here, or waits by its
-// name, a folder and a file of a .git too (wantingToo, D-1360). It also fetches what a rule kept out until now (record.Behind), and on a
+// name, a folder and a file of a .git too (wantingToo, D-1368). It also fetches what a rule kept out until now (record.Behind), and on a
 // server with a list what came while a drive was away.
 func (e *engine) fetchMissing(out *scanOut) {
 	came := e.cameMeanwhile()

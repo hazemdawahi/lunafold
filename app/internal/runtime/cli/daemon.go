@@ -48,6 +48,9 @@ func runDaemon(ctx context.Context, e *Env, args []string) error {
 		return e.daemonStatus(daemon.Supervise(ctx, daemon.SuperviseOptions{Paths: e.paths(), Env: e.Environ, Tray: hasTray,
 			Program: filepath.Join(filepath.Dir(e.Executable), "lunafold.exe")}))
 	case len(args) == 1 && args[0] == "ports": // the daemon starts this for the forwarded ports (D-524)
+		if !e.sleeping().Awake(contract.FeaturePorts) {
+			return contract.Asleep(contract.FeaturePorts)
+		}
 		return portproc.Serve(ctx, e.Stdin, e.Stdout, portproc.ServeOptions{HTTPClient: e.HTTPClient})
 	case len(args) != 0:
 		return usageError{"unexpected arguments"}
@@ -57,7 +60,7 @@ func runDaemon(ctx context.Context, e *Env, args []string) error {
 		return err
 	}
 	return e.daemonStatus(daemon.Run(ctx, daemon.Options{Ready: ready, Paths: e.paths(), Home: e.Home, UID: os.Getuid(), Version: e.Version, Executable: e.Executable, Components: e.Components,
-		BackgroundOnly: e.backgroundOnly(), BigFiles: e.bigFiles(), Secrets: e.Secrets, HTTPClient: e.HTTPClient, StartPower: e.StartPower, Apart: e.apart(), TestHooks: e.getenv(control.TestHooksEnv) == "1",
+		BackgroundOnly: e.backgroundOnly(), BigFiles: e.bigFiles(), Sleeping: e.sleeping(), Secrets: e.Secrets, HTTPClient: e.HTTPClient, StartPower: e.StartPower, Apart: e.apart(), TestHooks: e.getenv(control.TestHooksEnv) == "1",
 		Review: e.Review, Env: e.Environ, Doctor: daemon.DoctorProbes{Command: e.Command}}))
 }
 
@@ -214,8 +217,10 @@ func (e *Env) spawnDaemon(exited chan<- int) error {
 	}
 	defer out.Close()
 	env := e.Environ
-	if e.getenv(control.TestHooksEnv) != "1" { // a project can fill this environment, and no project turns sessions on (config.md §3)
-		env = slices.DeleteFunc(slices.Clone(env), func(kv string) bool { return strings.HasPrefix(kv, contract.EnvSessions+"=") })
+	if e.getenv(control.TestHooksEnv) != "1" { // a project can fill this environment, and no project turns sessions on (config.md §3) or wakes what sleeps (launch.md §2)
+		env = slices.DeleteFunc(slices.Clone(env), func(kv string) bool {
+			return strings.HasPrefix(kv, contract.EnvSessions+"=") || strings.HasPrefix(kv, contract.EnvAwake+"=")
+		})
 	}
 	var cmd *exec.Cmd
 	for _, way := range away() {
@@ -342,8 +347,8 @@ func runRunner(ctx context.Context, e *Env, args []string) error {
 	if len(args) > 0 && args[0] == "helper" {
 		return runRunnerHelper(e, args[1:])
 	}
-	if len(args) == 1 && args[0] == "seal-key" {
-		return runRunnerSealKey(e)
+	if len(args) == 1 && (args[0] == "keys" || args[0] == "trust") {
+		return runRunnerTrust(e, args[0])
 	}
 	if len(args) == 1 && args[0] == "port-labels" { // the runner starts it as the agents' user (machine.md §1.9)
 		return ports.LabelsMain(e.Stdin, e.Stdout)
@@ -371,7 +376,7 @@ func runRunner(ctx context.Context, e *Env, args []string) error {
 		return err
 	}
 	err = runner.Run(ctx, runner.Options{Env: env, Version: e.Version, Components: e.Components, HTTPClient: e.HTTPClient, Executable: e.Executable, Project: project,
-		BackgroundOnly: e.backgroundOnly(), BigFiles: e.bigFiles()})
+		BackgroundOnly: e.backgroundOnly(), BigFiles: e.bigFiles(), Sleeping: e.sleeping()})
 	if errors.Is(err, runner.ErrGone) {
 		fmt.Fprintf(e.Stderr, "lunafold: %s\n", message(err))
 		return exitStatus(runner.StatusGone)

@@ -70,6 +70,7 @@ type scanOut struct {
 	peek     bool                  // of a scan after which nothing is sent: no record goes to what is there (diff)
 	late     []*localItem          // what is recorded after the upload (diff)
 	kept     []string              // the kept folders that the walk met (settleKept)
+	over     map[string]bool       // files over maxFileBytes: the record stays, since what comes next there is done to its version
 	never    []contract.UnsentFile // what does not sync for its name or its size, and the folders of database servers
 	strays   []*stray              // what is no part of a server's projects (beside)
 	rootSeen bool
@@ -80,7 +81,7 @@ type scanOut struct {
 func newScanOut(full bool) *scanOut {
 	return &scanOut{full: full, items: map[string]*localItem{}, excluded: map[string]bool{}, ruledOut: map[string]bool{}, big: map[string]*localItem{}, unseen: map[string]bool{}, gone: map[string]bool{},
 		dirs: map[string]bool{}, trees: map[string]bool{}, owners: map[string]string{}, moved: map[string]origin{},
-		ends: map[string]bool{}, left: map[string]bool{}, unclear: map[string]bool{}}
+		ends: map[string]bool{}, left: map[string]bool{}, unclear: map[string]bool{}, over: map[string]bool{}}
 }
 
 // covers reports whether the scan saw p's state: it looked at p's parent directory, walked a tree
@@ -423,6 +424,12 @@ func (e *engine) walk(dir, dirName string, parent *frame, recursive bool, out *s
 		}
 		st, err := stat(p, rel)
 		if err == nil && st.Kind == kindNone {
+			if r := e.recs[p]; r.observed() {
+				// The list named it a moment ago, and a save on a Windows PC can leave a name without a file until the new one is there. So
+				// it is not known now, and it is a delete once the list does not name it any more (D-1200).
+				out.items[p] = &localItem{path: p, name: rel, st: r.Local, unstable: true, unknown: true, held: true}
+				out.unseen[p] = true
+			}
 			continue
 		}
 		if dir != "" && !e.fs.windows && errors.Is(err, fs.ErrPermission) {
@@ -515,7 +522,7 @@ func (e *engine) walk(dir, dirName string, parent *frame, recursive bool, out *s
 					e.tooLarge[p] = true
 				}
 				e.warn(contract.WarnInvalidName, p, "the file is larger than maxFileBytes and is not synced", details)
-				out.excluded[p] = true
+				out.excluded[p], out.over[p] = true, true
 				out.stays(p, st)
 				continue
 			}
@@ -689,13 +696,17 @@ func (e *engine) notSyncable(p string, due bool) {
 
 // dropStaleTemp removes a temp file (state.md §5.4) an earlier process left when it died between
 // writing and renaming it: one last modified before this syncer was made. This process's own temps
-// are newer (agent state) or exist only while a download runs, never during a scan.
+// are newer (agent state) or exist only while a download runs, never during a scan. What a cut download left stays for
+// downloadPartKeepS, whoever left it.
 func (e *engine) dropStaleTemp(fd dirHandle, name, rel string, st localStat) {
 	if isAside(name) || e.dropDeadLock(fd, name, rel, st) {
 		return // settleAsides has the first
 	}
-	if !strings.HasPrefix(name, tmpPrefix) || st.Kind == kindDir || st.MtimeNs >= e.s.born.UnixNano() {
+	if !strings.HasPrefix(name, tmpPrefix) || st.Kind == kindDir || st.MtimeNs >= e.s.born.UnixNano() && !isPart(name) {
 		return
+	}
+	if isPart(name) && e.clock().Now().UnixNano()-st.MtimeNs < contract.DownloadPartKeepS*int64(time.Second) {
+		return // the next download goes on in it (state.md §5.5)
 	}
 	if err := removeAt(fd, name, false); err != nil && !isNotExist(err) {
 		e.log.Warn("removing a stale temp file", "path", rel, "err", err)

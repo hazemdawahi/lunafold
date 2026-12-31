@@ -34,7 +34,9 @@ type change struct {
 	recursive  bool
 	conflictOf *contract.ConflictOf
 	override   bool
-	phase      int
+	// result: a command was asked for it by its name (results.go).
+	result bool
+	phase  int
 	// counted: file and symlink entries this change deletes (mass-delete guard, state.md §9).
 	counted int64
 	// affected: index entries a recursive delete removes, itself included (commitMaxAffectedEntries).
@@ -183,6 +185,9 @@ func (e *engine) diff(out *scanOut) []change {
 	sort.Strings(paths)
 	for _, p := range paths {
 		it := out.items[p]
+		if !it.unstable && !out.peek && e.reviewHeld(p) {
+			e.nameHeld(p)
+		}
 		if it.unstable || e.reviewHeld(p) || underAny(p, out.torn) || out.leftAlone(p) || it.st.Kind != kindDir && e.aboveKept(p) {
 			continue
 		}
@@ -327,7 +332,7 @@ func (e *engine) diff(out *scanOut) []change {
 	pruned, waits, awaited := e.pruned(out), e.waitForHeld(), e.rulesAwaited()
 	for p, rec := range e.recs {
 		inSwapped := underAny(p, swapped)
-		if !rec.observed() || out.items[p] != nil || out.big[p] != nil || out.unseen[p] || !(out.covers(p) || inSwapped) || e.reviewHeld(p) || underAny(p, out.torn) || e.packedAway(p) {
+		if !rec.observed() || out.items[p] != nil || out.big[p] != nil || out.over[p] || out.unseen[p] || !(out.covers(p) || inSwapped) || e.reviewHeld(p) || underAny(p, out.torn) || e.packedAway(p) {
 			continue
 		}
 		if aboveAny(p, out.torn) {
@@ -386,7 +391,7 @@ func (e *engine) diff(out *scanOut) []change {
 		deletes = e.keepBigFolders(deletes, swapped)
 	}
 	refsTogether(deletes, changes)
-	changes = append(e.shapeDeletes(deletes), changes...)
+	changes = append(e.shapeDeletes(e.withResults(deletes)), changes...)
 	if e.handing && !out.peek {
 		changes = e.foldersOverBig(changes)
 	}

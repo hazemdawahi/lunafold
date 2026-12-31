@@ -97,7 +97,7 @@ func newRig(t *testing.T, withConfig bool) *rig {
 func (r *rig) env(stdin string, args ...string) (Env, *bytes.Buffer, *bytes.Buffer) {
 	out, errOut := &bytes.Buffer{}, &bytes.Buffer{}
 	return Env{Args: args, Stdin: strings.NewReader(stdin), Stdout: out, Stderr: errOut, Home: r.home, Version: "0.1.0",
-		Executable: "/usr/local/bin/lunafold", Environ: []string{"LUNAFOLD_TEST_HOOKS=1", "LUNAFOLD_SESSIONS=on", "LUNAFOLD_BIG_FILES=on"}, Secrets: r.secrets, Command: r.command,
+		Executable: "/usr/local/bin/lunafold", Environ: []string{"LUNAFOLD_TEST_HOOKS=1", "LUNAFOLD_SESSIONS=on", "LUNAFOLD_BIG_FILES=on", "LUNAFOLD_AWAKE=all"}, Secrets: r.secrets, Command: r.command,
 		RunInput: r.runInput, FlyAPI: r.flyAPI, adminPoll: 5 * time.Millisecond, startTask: r.task, Components: node.Components{
 			Storage: func(node.StorageOptions) (contract.Storage, error) {
 				return fakes.NewStorage("dev_01test", "Mac", nil), nil
@@ -450,6 +450,11 @@ func TestWaitLine(t *testing.T) {
 		return contract.DaemonSpaceStatus{Waiting: &contract.SyncWaiting{Bytes: bytes, Files: 3, For: contract.WaitForRoom}}
 	}
 	day := contract.DaemonSpaceStatus{Waiting: &contract.SyncWaiting{Bytes: 5, Files: 1, For: contract.WaitForDay, Until: &until}}
+	named := func(more int64, names ...string) contract.DaemonSpaceStatus {
+		s := room(4_700_000_000)
+		s.Path, s.Waiting.Names, s.Waiting.More = "/w", names, &more
+		return s
+	}
 	noTime := contract.DaemonSpaceStatus{Waiting: &contract.SyncWaiting{Bytes: 5, Files: 1, For: contract.WaitForDay}}
 	for _, tc := range []struct {
 		goos   string
@@ -466,6 +471,8 @@ func TestWaitLine(t *testing.T) {
 		{"darwin", noon, []contract.DaemonSpaceStatus{noTime}, "The rest goes up at 16:00, when Cloudflare's free day starts again."},
 		{"darwin", noon.Add(4 * time.Hour), []contract.DaemonSpaceStatus{day}, "The rest waits to go up. It tries again."},
 		{"darwin", noon, []contract.DaemonSpaceStatus{day, room(1)}, "Your hub is full. 1 MB of older projects wait on this Mac."},
+		{"darwin", noon, []contract.DaemonSpaceStatus{named(0, "video")}, "Your hub is full. 4.7 GB wait on this Mac: video."},
+		{"darwin", noon, []contract.DaemonSpaceStatus{named(2, "video", "")}, "Your hub is full. 4.7 GB wait on this Mac: video, the files in /w and 2 more."},
 	} {
 		if got := waitLine(tc.spaces, statustext.Words{Now: tc.now}, tc.goos); got != tc.want {
 			t.Errorf("%q, want %q", got, tc.want)

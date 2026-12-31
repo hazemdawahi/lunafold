@@ -112,3 +112,70 @@ func BenchmarkTwentyThousandNamesWait(b *testing.B) {
 		b.Fatal(err)
 	}
 }
+
+// One path changed on both sides while the command ran, in every way that it can. The device is as one that was offline for that long: an
+// edit beats a delete, and of two texts both stay.
+func TestOnePathChangesOnBothSides(t *testing.T) {
+	change := func(d *device, how, text string) {
+		switch how {
+		case "edits":
+			d.write("run/f.txt", text)
+		case "deletes":
+			d.remove("run/f.txt")
+		case "renames":
+			d.write("run/of "+text+".txt", "base")
+			d.remove("run/f.txt")
+		case "makes a folder of":
+			d.remove("run/f.txt")
+			d.write("run/f.txt/in.txt", text)
+		}
+	}
+	ways := []string{"edits", "deletes", "renames", "makes a folder of"}
+	for _, theirs := range ways {
+		for _, ours := range ways {
+			for _, how := range []string{"", ", with a restart", ", off at the end"} {
+				t.Run("elsewhere it "+theirs+", here it "+ours+how, func(t *testing.T) {
+					t.Parallel()
+					r, a, b, cmd := jobPair(t, contract.DeviceMachine)
+					a.write("run/f.txt", "base")
+					a.write("run/stays.txt", "stays")
+					r.settle()
+					cmd.begin("run")
+					change(a, theirs, "theirs")
+					a.flush()
+					b.apply()
+					change(b, ours, "ours")
+					was := b.looks("run")
+					for range 2 {
+						b.flush()
+						b.apply()
+						a.apply()
+					}
+					if how == ", with a restart" {
+						b.restart()
+						b.apply()
+					}
+					b.looksLike("run", was)
+					if how == ", off at the end" {
+						b.stop()
+						cmd.end("run")
+						b.start()
+					}
+					cmd.end("run")
+					r.settleAll()
+					same(t, "", a, b)
+					want := []string{"stays"}
+					for text, way := range map[string]string{"theirs": theirs, "ours": ours} {
+						if way == "edits" || way == "makes a folder of" {
+							want = append(want, text)
+						}
+					}
+					if theirs == "renames" || ours == "renames" {
+						want = append(want, "base")
+					}
+					has(t, "run", want, a, b)
+				})
+			}
+		}
+	}
+}

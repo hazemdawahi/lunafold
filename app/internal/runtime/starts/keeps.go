@@ -47,7 +47,7 @@ func (s *Starts) hold(ctx context.Context, j *one, b *begin) error {
 	before := s.behind(id, space, cwd)
 	sync, can := s.o.Sync.(contract.SyncerHold)
 	if keeps && can {
-		text := "waiting for other files that come to " + s.name(s.o.DeviceID()) + " now"
+		text := "waiting for other files that come to " + s.Name() + " now"
 		s.mu.Lock()
 		if j.asks != text { // say would begin the clock of the start anew each time
 			j.asks = text

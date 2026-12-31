@@ -350,7 +350,7 @@ func (s *Syncer) RefusedIn(ns, folder string) (path, rule string) {
 		return "", ""
 	}
 	for p, c := range e.skippedChanges() {
-		if slices.Contains(staleRules, c.Rule) && !c.Database && !settingsFile(p) && (isUnder(p, folder) || isUnder(folder, p)) && (path == "" || p < path) {
+		if slices.Contains(staleRules, c.Rule) && !c.Database && !settingsFile(p) && !e.resultAt(p) && (isUnder(p, folder) || isUnder(folder, p)) && (path == "" || p < path) {
 			path, rule = p, c.Rule
 		}
 	}

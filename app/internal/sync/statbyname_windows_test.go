@@ -3,6 +3,7 @@ package sync
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	gosync "sync"
 	"sync/atomic"
@@ -22,12 +23,20 @@ func TestWindowsALookRefusesNoSave(t *testing.T) {
 		}
 		return statOpened(d, name)
 	}
+	inTheList := func(d dirHandle, name string) (localStat, error) { // a list without the name makes a delete (D-1200): the status says how often
+		names, err := readDirNames(d)
+		if err != nil || !slices.Contains(names, name) {
+			return localStat{}, err
+		}
+		return localStat{Kind: kindFile}, nil
+	}
 	for _, way := range []struct {
 		name          string
 		look          func(d dirHandle, name string) (localStat, error)
 		goes, refuses bool
 	}{{"by its name", statAt, false, false}, {"opened", statOpened, false, true},
-		{"by its name, which goes and comes", statAt, true, false}, {"opened when it is not there", opensWhatItMisses, true, true}} {
+		{"by its name, which goes and comes", statAt, true, false}, {"opened when it is not there", opensWhatItMisses, true, true},
+		{"in the list of its folder", inTheList, false, false}} {
 		t.Run(way.name, func(t *testing.T) {
 			dir := t.TempDir()
 			file := filepath.Join(dir, "best.bin")
@@ -43,7 +52,7 @@ func TestWindowsALookRefusesNoSave(t *testing.T) {
 				t.Fatal("Windows does not say what a file is by its name alone")
 			}
 			var over atomic.Bool
-			var looks, gone atomic.Int64
+			var looks, gone, unsaid atomic.Int64
 			var lookers gosync.WaitGroup
 			for range 2 {
 				lookers.Go(func() {
@@ -55,6 +64,9 @@ func TestWindowsALookRefusesNoSave(t *testing.T) {
 						}
 						if looks.Add(1); st.Kind == kindNone {
 							gone.Add(1)
+						}
+						if _, ok := statByName(d, "best.bin"); !ok { // here statAt opens it
+							unsaid.Add(1)
 						}
 					}
 				})
@@ -81,7 +93,8 @@ func TestWindowsALookRefusesNoSave(t *testing.T) {
 			}
 			over.Store(true)
 			lookers.Wait()
-			t.Logf("STATUS %s: %d of %d saves were refused beside %d looks, of which %d saw no file, the last one with %v", way.name, refused, saves, looks.Load(), gone.Load(), last)
+			t.Logf("STATUS %s: %d of %d saves were refused beside %d looks, of which %d saw no file, the last one with %v; by the name Windows said nothing %d times",
+				way.name, refused, saves, looks.Load(), gone.Load(), last, unsaid.Load())
 			if way.refuses != (refused > 0) {
 				t.Errorf("%d of %d saves were refused", refused, saves)
 			}

@@ -128,9 +128,9 @@ func (c *commands) join() contract.JobStarts {
 	if c.d.opts.TestHooks { // a test never holds the real computer
 		c.awake.hold = func() func() { return func() {} }
 	}
-	s, err := starts.New(starts.Options{Host: h, Notes: filepath.Join(c.d.opts.Paths.StateDir, "starts"), DeviceID: n.DeviceID,
+	s, err := starts.New(starts.Options{Host: h, Notes: filepath.Join(c.d.opts.Paths.StateDir, "starts"),
 		BootID: lifeID(), PC: onPC, Spaces: c.d.spaces, Place: c.place(), Sync: c.sync, Hub: n.API, Moved: c.moved, Refused: c.refused, InUse: c.inUse,
-		At: starts.TestKillAt(), Clock: c.clock, Logger: c.log})
+		Book: c.d.book, Refusals: &c.d.unsigned, At: starts.TestKillAt(), Clock: c.clock, Logger: c.log})
 	if err != nil {
 		c.log.Error("the starts of commands cannot be read: no command starts here", "error", logsafe.Err(err))
 		return nil
@@ -206,6 +206,11 @@ func (d *Daemon) jobSpans() []datasync.JobSpan {
 		return nil
 	}
 	return d.commands.starts.Spans()
+}
+
+// commandRuns is node.Config.Runs.
+func (d *Daemon) commandRuns(spaceID, path string) bool {
+	return d.commands != nil && d.commands.starts != nil && d.commands.starts.RunsIn(spaceID, path)
 }
 
 // onPC: this is a Windows PC, on which a command goes with its keeper and what git ignores is opened only for a job.

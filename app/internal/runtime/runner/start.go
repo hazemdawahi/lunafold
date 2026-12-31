@@ -46,9 +46,9 @@ func (r *runner) newCommands(h starts.Host) error {
 	}
 	c := &commands{r: r, heads: map[string]int64{}, without: map[string]string{}}
 	var err error
-	c.starts, err = starts.New(starts.Options{Host: h, Notes: filepath.Join(r.stateDir(), "starts"), DeviceID: func() string { return c.node().DeviceID() },
+	c.starts, err = starts.New(starts.Options{Host: h, Notes: filepath.Join(r.stateDir(), "starts"),
 		BootID: node.BootID(contract.DeviceMachine), Server: true, Spaces: r.spaces, Place: c.place(), Sync: c, Hub: c, Moved: c.moved, InUse: c.inUse, At: starts.TestKillAt(),
-		Clock: r.clock, Logger: r.log.With("component", "starts")})
+		Book: r.book, Refusals: &r.unsigned, Clock: r.clock, Logger: r.log.With("component", "starts")})
 	if err != nil {
 		return err
 	}
@@ -200,12 +200,32 @@ func (c *commands) Flush(ctx context.Context, ns string, first ...string) (int64
 	return c.files().Flush(ctx, ns, first...)
 }
 
-func (c *commands) DataMissing(ctx context.Context, spaceID, cwd, on string) (contract.DataMissing, error) {
-	return c.node().API.DataMissing(ctx, spaceID, cwd, on)
+func (c *commands) CheckResult(ctx context.Context, ns, project, path string, dir bool) (contract.ResultRefusal, error) {
+	if s, ok := c.files().(contract.SyncerResults); ok {
+		return s.CheckResult(ctx, ns, project, path, dir)
+	}
+	return "", errors.ErrUnsupported
 }
 
-func (c *commands) Devices(ctx context.Context) ([]contract.Device, error) {
-	return c.node().API.Devices(ctx)
+func (c *commands) SendResults(ctx context.Context, ns string, paths []string, ended int64) (contract.SentResults, error) {
+	if s, ok := c.files().(contract.SyncerResults); ok {
+		return s.SendResults(ctx, ns, paths, ended)
+	}
+	return contract.SentResults{}, errors.ErrUnsupported
+}
+
+func (c *commands) ResultsIn(ns string, paths []string) contract.MissingResults {
+	if s, ok := c.files().(contract.SyncerResults); ok {
+		return s.ResultsIn(ns, paths)
+	}
+	return contract.MissingResults{}
+}
+
+// runs is node.Config.Runs.
+func (c *commands) runs(spaceID, path string) bool { return c != nil && c.starts.RunsIn(spaceID, path) }
+
+func (c *commands) DataMissing(ctx context.Context, spaceID, cwd, on string) (contract.DataMissing, error) {
+	return c.node().API.DataMissing(ctx, spaceID, cwd, on)
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -299,8 +319,8 @@ func (c *commands) applied(_ context.Context, s starts.Start) (int64, error) {
 	return seq, nil
 }
 
-// values: what the owner allowed is placed, and what he is asked waits for his answer (values.md §5.6). A "start without them"
-// counts, whether he said it now or for a session here.
+// values: what the owner's list allows is placed, and what it does not allow waits for a list that does (values.md §12.5), or for a
+// "start without them". The signed report says that it waits, and a computer asks him.
 func (c *commands) values(ctx context.Context, s starts.Start, say func(starts.State)) ([]string, error) {
 	root := ""
 	for _, l := range c.r.spaces() {
@@ -317,27 +337,19 @@ func (c *commands) values(ctx context.Context, s starts.Start, say func(starts.S
 		}
 		return nil, nil
 	}
-	// Only a pass that Ready asked for says of what the owner is asked. So a good answer after another pass is looked at once more.
 	c.r.values.Ready(ctx, s.SpaceID, s.Cwd)
-	for sure := true; ; {
+	for {
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
 		}
-		asks := c.r.values.MoreTrust(ctx, root, s.Dir)
-		if len(asks) > 0 && (s.WithoutEnv || s.Trust != nil && !slices.ContainsFunc(asks, func(i contract.TrustItem) bool { return !slices.Contains(s.Trust.Items, i.Digest) })) {
-			return done(true)
-		}
+		c.r.values.Look()
 		state, next := c.r.values.Asked(s.SpaceID, s.Cwd)
 		switch {
-		case len(asks) > 0 || state == values.AskedYes:
+		case state == values.AskedYes:
 			if s.WithoutEnv {
 				return done(true)
 			}
 			say(starts.State{Text: "waiting for your yes to use the .env values of " + project, Asks: true})
-		case !sure && (state == values.AskedNothing || state == values.AskedNone):
-			c.r.values.Ready(ctx, s.SpaceID, s.Cwd)
-			sure = true
-			continue
 		case state == values.AskedNothing:
 			return done(false)
 		case s.WithoutEnv:
@@ -354,10 +366,8 @@ func (c *commands) values(ctx context.Context, s starts.Start, say func(starts.S
 		t := c.r.clock.NewTimer(contract.RunDataAskMs * time.Millisecond)
 		select {
 		case <-next:
-			sure = false
 		case <-t.C():
 			c.r.values.Ready(ctx, s.SpaceID, s.Cwd)
-			sure = true
 		case <-ctx.Done():
 		}
 		t.Stop()
@@ -445,7 +455,7 @@ func (c *commands) env(_ context.Context, s starts.Start) (env []string, first s
 	delete(c.without, s.JobID)
 	delete(c.heads, s.JobID)
 	c.mu.Unlock()
-	env = append(c.r.programEnv(c.r.projects.path), c.r.projects.agentEnv(s.Dir, true)...)
+	env = append(c.r.programEnv(c.r.projects.search()), c.r.projects.agentEnv(s.Dir, true)...)
 	if s.Git != nil {
 		env = append(env, "GIT_AUTHOR_NAME="+s.Git.Name, "GIT_AUTHOR_EMAIL="+s.Git.Email, "GIT_COMMITTER_NAME="+s.Git.Name, "GIT_COMMITTER_EMAIL="+s.Git.Email)
 	}
