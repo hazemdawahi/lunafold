@@ -1,0 +1,31 @@
+diff --git a/app/internal/sync/git_keep_sync_test.go b/app/internal/sync/git_keep_sync_test.go
+index 23439bb02..ea92ce148 100644
+--- a/app/internal/sync/git_keep_sync_test.go
++++ b/app/internal/sync/git_keep_sync_test.go
+@@ -1931,6 +1931,16 @@ func (w *gitWorld) act(d *device) {
+ 		cmd = cmds[0]
+ 		w.log = append(w.log, d.name+": begins anew")
+ 	}
++	if cmd[0] == "branch" && cmd[1] == "-D" { // dropped by a person, also when a HEAD without a branch is on it
++		only, _ := d.tryGit("", "rev-list", "--ignore-missing", "refs/heads/"+cmd[2], "--not", "--exclude="+cmd[2], "--branches")
++		defer func(ids []string) {
++			if _, err := d.tryGit("", "rev-parse", "--verify", "-q", "refs/heads/"+cmd[2]); err != nil {
++				for _, id := range ids {
++					w.dropped[id] = d.name
++				}
++			}
++		}(strings.Fields(only))
++	}
+ 	out, err := d.tryGit("", cmd...)
+ 	if err != nil {
+ 		_, _ = d.tryGit("", "rebase", "--abort")
+@@ -1943,9 +1953,6 @@ func (w *gitWorld) act(d *device) {
+ 				w.made[id] = "without a branch"
+ 			}
+ 		}
+-		if !before[id] {
+-			delete(w.dropped, id)
+-		}
+ 	}
+ 	for id := range before {
+ 		if !after[id] {
