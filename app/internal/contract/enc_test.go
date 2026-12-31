@@ -85,6 +85,11 @@ func TestPathRules(t *testing.T) {
 		neverSynced, pro bool
 	}{
 		{".env", true, false}, {"app/.env.local", true, false}, {".env.example", false, false},
+		// The name of a branch or a tag is no name of a file (D-1209); every other name in a .git is.
+		{".git/refs/heads/kubeconfig-new", false, false}, {"proj/.git/logs/refs/heads/server.key", false, false},
+		{"proj/.git/refs/tags/secrets.json (1)", false, false}, {"proj/.git/refs/heads/id_rsa/refs/x", false, false},
+		{".git/modules/lib/refs/heads/.aws/x", false, true}, {"proj/.git/id_rsa", true, true}, {"proj/.git/hooks/refs/x", true, true},
+		{"proj/.git.pem/refs/x", true, false}, {".ssh/.git/refs/heads/main", true, false}, {"refs/heads/id_rsa", true, false},
 		{"sub/.aws/config", true, false}, {"x/.git/hooks/pre-commit", true, true}, {"notes/task-sk.md", false, false},
 		{".git/config", false, true}, {"lib/.git/objects/ab/cdef", false, false}, {".git/HEAD", false, false},
 		{"lib/.git/lfs/objects/ab/cd/ef", false, false}, {".git/lfs/config", false, true},
@@ -118,6 +123,9 @@ func TestPathRules(t *testing.T) {
 		{".grok/.4242.0.tmp", true, false}, {".grok/config.toml", false, false}, {".kimi-code/credentials/mcp/x.json", true, false},
 		{".kimi/config.toml", true, false}, {".kimi-code/local.toml", false, false}, {".kimi-code/mcp.json", false, false},
 		{".kimi/skills/x/SKILL.md", false, false}, {".lunafold/secrets/device-token", true, false},
+		{"home/.lunafold/state/trust/key", true, false}, {".lunafold/state/values/key", true, false}, {".lunafold/state/jobs.json", false, false},
+		{"lunafold-recovery-code.txt", true, false}, {"Downloads/lunafold-recovery-code (1).txt", true, false},
+		{"lunafold-recovery-code copy.txt", true, false}, {"docs/recovery-code.txt", false, false},
 		{".lunafold/machine-setup.sh", false, false}, {"dotfiles/.config/gh/hosts.yml", true, false},
 		{"dotfiles/.config/gh/config.yml", false, false}, {".config/git/credentials.lock", true, false},
 		{".config/git/ignore", false, false}, {".config/gcloud/credentials.db", true, false},
