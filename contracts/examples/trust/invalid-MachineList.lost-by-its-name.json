@@ -1,0 +1,43 @@
+{
+  "at": 1798700000000,
+  "before": "5b1c0f7a9e3d2b64c8f0a17e6d95324b8a0c1e2f3d4b5a69788796a5b4c3d2e1",
+  "lost": [
+    "MacBook Air"
+  ],
+  "machines": [
+    {
+      "day": "gTl3Dqh9F19Wo1Rmw0x-zMuNipG07jeiXfYPW4_Js5Q",
+      "files": "all",
+      "id": "dev_01kdq0000000000000000000cc",
+      "kind": "server",
+      "name": "gpu-box",
+      "seal": "BJiC9fUS1_IbT0fhk8C7aE3sZv0ZzCuJgKdckz5TBSaNWNmsTOw4XepbJJlZmnGSAF3ImLeGe5hOP4LHijNEmvM",
+      "since": 1798600000000,
+      "values": {
+        "only": []
+      }
+    },
+    {
+      "day": "kpkj3XQJ8ZX9UtstPLpdcspnCb8dlBIb83SIAbQPb1w",
+      "id": "dev_01kdq0000000000000000000ee",
+      "kind": "computer",
+      "name": "Mac mini",
+      "seal": "BKqWxayATkfower9rJGfVyMnHQlhCRdpnTlxS941983sgJVy5pdItoIH8Mp6enbfqbLF35dRXMREpHhJSGjArh8",
+      "since": 1798700000000,
+      "values": {
+        "all": true
+      }
+    }
+  ],
+  "n": 3,
+  "recovery": {
+    "seal": "BI8x4vI8C5o3xIemRNxh-UcPIM5YWkfs4mg4q2D-l5e4YovfGEiUQVJy-rGaAYTYBYA_ysA5OwrjA5bppWWh1gk",
+    "sign": "jffz0ftnjOS3fYZ4Qbto6YURCw3SphdcJU6F9koisCg"
+  },
+  "spaces": [
+    {
+      "id": "spc_01kdq0000000000000000000dd",
+      "name": "dev"
+    }
+  ]
+}

@@ -1,10 +1,10 @@
 import { D, type DeviceSync, type DeviceSyncProblem, type WarningCode } from "../contract.ts";
-import { formatBytes } from "../lib/format.ts";
+import { formatBytes, formatStored } from "../lib/format.ts";
 import { agentName } from "./agents.ts";
 import type { Machine } from "./machines.ts";
 import { onFirstScreen, withSessions } from "./side.ts";
 import { countWords, DAY_MS, momentWords } from "./syncAlert.ts";
-import { diskFull, str, type PlacedWarning } from "./warnings.ts";
+import { diskFull, notUsed, str, type PlacedWarning } from "./warnings.ts";
 
 // How far a machine's files are, in one sentence, and one line for each file that is only there (files-api.md §12). It
 // stands on the machine's own page, the lines on the project's too. "In sync." is said only when the hub says so, and
@@ -60,7 +60,7 @@ export interface SyncSeen {
 
 /** What the warnings of a machine say of its files. */
 export function heldBack(m: Pick<Machine, "id">, warnings: readonly PlacedWarning[]): Pick<SyncSeen, "named" | "noRoom"> {
-  const own = warnings.filter((w) => HOLDS.has(w.warning.code) && w.seen.at?.id === m.id);
+  const own = warnings.filter((w) => (HOLDS.has(w.warning.code) || notUsed(w.seen)) && w.seen.at?.id === m.id);
   const count = ({ seen: { d } }: PlacedWarning) => (typeof d.count === "number" ? d.count : 1);
   return { named: own.length > 0, noRoom: own.filter((w) => diskFull(w.seen)).reduce((n, w) => n + count(w), 0) };
 }
@@ -161,8 +161,17 @@ export function loneFiles(m: Pick<Machine, "id" | "name" | "device" | "state">, 
       const path = str(d.path)!;
       const spaceId = str(d.spaceId) ?? str(d.namespace);
       let line = `${path} is only ${there}: ${d.rule === "maxFileBytes" || d.rule === "too_large" ? tooBig(d.bytes) : BAD_NAME}`;
+      if (d.rule === "no_room") {
+        const project = str(d.project);
+        const what = project !== null ? `The newest commits of ${project || "the folder"} are` : `${path || "The folder"} is`;
+        const limit = typeof d.limit === "number" && d.limit > 0 ? ` It holds up to ${formatStored(d.limit)}.` : "";
+        line = `${what} only ${there}: your hub has no room for ${typeof d.bytes === "number" ? formatStored(d.bytes) : "it"}.${limit} Make room, or leave it out with a line in .lunafoldignore.`;
+      }
+      if (d.rule === "maxFileBytes" && str(d.project) !== null) line = `The newest commits of ${str(d.project) || "the folder"} are only ${there}, since ${path} is ${tooBig(d.bytes)}`;
       if (d.rule === "invalid_json") line = `${path} is not valid JSON. The file does not sync until you repair it ${there}.`;
       if (d.rule === "unreadable") line = `Lunafold may not read ${path} ${there}, so it does not sync.`;
+      if (d.rule === "in_use") line = `${path} is only ${there}: another program has it open. Close it there, then it goes.`;
+      if (d.rule === "name_collision") line = `${path} is only ${there}: your other machines take its name for that of ${str(d.existing) ?? "another file"}. Rename one of them.`;
       return { key: keyOf(spaceId, path), spaceId, path, line };
     });
   const problems = sync && sync.state !== "unknown" ? (sync.problems ?? []) : [];
