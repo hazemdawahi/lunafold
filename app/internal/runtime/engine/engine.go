@@ -150,9 +150,9 @@ type Deps struct {
 	Restore func() *contract.RestoreReport
 	// GPU is how far the setup of a server's graphics card is, nil while nobody knows (machine.md §7.11). As Power.
 	GPU func() *contract.GPUReport
-	// Jobs are the kept commands of this device, nil while nobody knows them (jobs.md §10). As Power, and it must not wait
-	// for a disk. A nil Jobs: this device keeps none.
-	Jobs func() []contract.JobRef
+	// Report signs what this device says of itself, with its kept commands (jobs.md §15.6). As Power, and it must not wait for
+	// a disk. A nil Report: this device keeps none.
+	Report func(contract.ReportText) *contract.Signed
 	// Settings returns the deployment settings (welcome, settings.changed).
 	Settings func() contract.Settings
 	// SetOnline closes or reopens the router socket (dark wake); nil when unsupported.

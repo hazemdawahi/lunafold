@@ -110,6 +110,8 @@ export interface AgentProfile {
     machine: { version: "pinned" | "primary_laptop"; npm?: NpmPin; archives?: { amd64: ArchivePin; arm64: ArchivePin } };
   };
   signIn: { status: { args: string[]; signedIn: "exit_0" | "lists_model" } | null; ways: SignInWay[]; secretEnv: string[]; refusedProviders?: string[] };
+  /** How its own command takes a tool server and gives it back: the words before the server's name (config.md §7). */
+  toolServer?: { add: string[]; remove: string[] };
   home: { dir: string; dirEnv?: string; credentialFiles: string[] };
   /** `rules`: the text of a second file, what the agent asks before, in its own language. */
   settings?: { value: Record<string, unknown>; checkArgs?: string[]; rules?: string; laptop: DeviceSettings; machine: DeviceSettings };

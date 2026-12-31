@@ -2,13 +2,12 @@ import { onBothSides, test } from "./fixtures.ts";
 import {
   aLook,
   anOpenLineFollows,
-  aStop,
-  aStopThatReachesNobody,
   everyStateReads,
   itsMachineGoesAway,
   itsMachineSleeps,
   names,
   needsAYes,
+  noStopHere,
   nothingWithoutAJob,
   oneOfEachKind,
   pictures,
@@ -35,7 +34,7 @@ onBothSides(() => {
     await withoutASession(page, mock);
   });
 
-  test("laptop: two at once on two machines, and Stop asks for the right one", async ({ page, mock }) => {
+  test("laptop: two at once on two machines, and how to stop the right one", async ({ page, mock }) => {
     await twoAtOnce(page, mock);
   });
 
@@ -67,12 +66,8 @@ onBothSides(() => {
     await whileTheHubIsAway(page, mock);
   });
 
-  test("laptop: Stop asks once, and says Stopping until the machine answers", async ({ page, mock }) => {
-    await aStop(page, mock);
-  });
-
-  test("laptop: a Stop for a machine that is away stops nothing, now and later", async ({ page, mock }) => {
-    await aStopThatReachesNobody(page, mock);
+  test("laptop: a job is stopped on a computer: the page says how, and has no button", async ({ page, mock }) => {
+    await noStopHere(page, mock);
   });
 
   test("laptop: a job of a computer that sleeps goes on when it wakes", async ({ page, mock }) => {

@@ -60,7 +60,10 @@ func TestAddIsACommand(t *testing.T) {
 	if code, out, errOut := r.run(t, "", "add", "--code"); code != 2 || out != "" || strings.Count(errOut, "\n") != 1 {
 		t.Fatalf("%d %q %q", code, out, errOut)
 	}
-	if code, _, errOut := r.run(t, "", "help"); code != 0 || !strings.Contains(errOut, "lunafold add <[user@]host>") || strings.Contains(errOut, "--code") {
+	code, _, errOut := r.run(t, "", "help", "--all")
+	_, add, ok := strings.Cut(errOut, "lunafold add <[user@]host>") // the --code of `lunafold yes` is another one
+	add, _, _ = strings.Cut(add, "\n")
+	if code != 0 || !ok || strings.Contains(add, "--code") {
 		t.Fatalf("%d %q", code, errOut)
 	}
 }
