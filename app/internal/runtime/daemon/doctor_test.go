@@ -55,7 +55,7 @@ func TestDoctorReportsEveryProblem(t *testing.T) {
 			t.Errorf("%s: %+v (want failing %s)", id, c, sev)
 		}
 	}
-	if got["keychain"].Fix == nil || *got["keychain"].Fix != "lunafold keychain set device-token" {
+	if got["keychain"].Fix == nil || *got["keychain"].Fix != contract.SetupCommand("") {
 		t.Errorf("keychain fix %+v", got["keychain"])
 	}
 	// Setup installs the pinned adapter (D-111): its adapter step alone is the fix.
@@ -107,6 +107,17 @@ func TestDoctorSaysWhenTheRouterRests(t *testing.T) {
 	}
 }
 
+// A hub that was deleted is no lost network: doctor names both ways.
+func TestDoctorNamesAHubThatIsGone(t *testing.T) {
+	gone := contract.NewError(contract.CodeUnavailable, "upgrade failed with status 404").WithDetails(map[string]any{"gone": true})
+	in := DoctorInput{Secrets: fakes.NewSecrets(), Adapter: fakes.NewAdapter(), RouterErr: gone}
+	got := checksByID(Doctor(context.Background(), in))["router"]
+	want := "Your hub does not answer at its address any more. If you deleted it at Cloudflare: `" + contract.SetupCommand("uninstall") + "`, then `" + contract.SetupCommand("") + "`. Your files stay."
+	if got.OK || got.Severity != "error" || got.Message != want {
+		t.Errorf("%+v", got)
+	}
+}
+
 // The hub's certificate is good only between two dates. When this computer's day is not between them, its clock is named.
 func TestDoctorNamesAWrongClock(t *testing.T) {
 	const wrong = "this computer's clock looks wrong, so its secure connection to the hub fails"
@@ -145,14 +156,14 @@ func TestDoctorNamesAWrongClock(t *testing.T) {
 		if c.clock && (got.Message != wrong || *got.Fix != "set the clock") {
 			t.Errorf("%s: %s; fix: %s", c.name, got.Message, *got.Fix)
 		}
-		if !c.clock && (!strings.HasPrefix(got.Message, "router unreachable: ") || !strings.HasPrefix(*got.Fix, "check the network")) {
+		if !c.clock && (got.Message != "something between this computer and your hub breaks the secure connection, such as the network of a company" || *got.Fix != "try another network") {
 			t.Errorf("%s: %s; fix: %s", c.name, got.Message, *got.Fix)
 		}
 	}
 }
 
 // On a Linux computer the token is a file (D-189): doctor names it, and a file another user could
-// open is a leaked token whose fix is to revoke the device, not chmod or a new copy of the same
+// open is a leaked token whose fix is to remove the computer and add it again, not chmod or a new copy of the same
 // token (review R6).
 func TestDoctorNamesTheTokenFile(t *testing.T) {
 	if runtime.GOOS == "windows" {
@@ -166,7 +177,7 @@ func TestDoctorNamesTheTokenFile(t *testing.T) {
 		in := DoctorInput{Secrets: store, Adapter: fakes.NewAdapter(), Probes: DoctorProbes{Command: func(context.Context, string, ...string) (string, error) { return "v22.22.0", nil }}}
 		return checksByID(Doctor(context.Background(), in))["keychain"]
 	}
-	if c := check(); c.OK || !strings.Contains(c.Message, file) || c.Fix == nil || *c.Fix != "lunafold keychain set device-token" {
+	if c := check(); c.OK || !strings.Contains(c.Message, file) || c.Fix == nil || *c.Fix != contract.SetupCommand("") {
 		t.Fatalf("no token file: %+v", c)
 	}
 	if err := store.Set(context.Background(), contract.KeychainDeviceToken, "lfd_FAKE-doctor-token"); err != nil {
@@ -178,7 +189,7 @@ func TestDoctorNamesTheTokenFile(t *testing.T) {
 	if err := os.Chmod(file, 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if c := check(); c.OK || c.Severity != "error" || !strings.Contains(c.Message, "leaked") || c.Fix == nil || !strings.HasPrefix(*c.Fix, "revoke this device") {
+	if c := check(); c.OK || c.Severity != "error" || !strings.Contains(c.Message, "leaked") || c.Fix == nil || !strings.HasSuffix(*c.Fix, "npx lunafold uninstall, then npx lunafold. Your files stay") {
 		t.Fatalf("a token file others can read: %+v", c)
 	}
 }
@@ -297,5 +308,55 @@ func TestDoctorSaysTheLineOfACard(t *testing.T) {
 	}
 	if want := []string{"info ready", "info off", "warn restart", "warn broken"}; !slices.Equal(got, want) {
 		t.Errorf("got %q, want %q", got, want)
+	}
+}
+
+// What a person reads in `lunafold doctor` has none of the code's own words, on no system.
+func TestDoctorSpeaksToAPerson(t *testing.T) {
+	kept := secrets.FileStore{Dir: filepath.Join(t.TempDir(), "secrets"), Private: true}
+	if err := kept.Set(t.Context(), contract.KeychainDeviceToken, "lfd_FAKE-doctor"); err != nil {
+		t.Fatal(err)
+	}
+	away := &routerapi.Client{BaseURL: "https://127.0.0.1:1", Attempts: 1, Token: func(context.Context) (string, error) { return "a token", nil }}
+	_, noAnswer := away.GetMode(t.Context())
+	if noAnswer == nil {
+		t.Fatal("something answers at port 1")
+	}
+	for name, c := range map[string]struct {
+		in    DoctorInput
+		about string // the check
+		want  string
+	}{
+		"in order, the hub":    {DoctorInput{Secrets: kept, DaemonUp: true}, "router", "your hub answers"},
+		"in order, Lunafold":   {DoctorInput{Secrets: kept, DaemonUp: true}, "daemon", "Lunafold runs on this computer"},
+		"it does not run":      {DoctorInput{Secrets: kept}, "daemon", "Lunafold does not run on this computer"},
+		"no connection":        {DoctorInput{Secrets: kept, RouterErr: noAnswer}, "router", "this computer has no connection to your hub"},
+		"too long":             {DoctorInput{Secrets: kept, RouterErr: context.DeadlineExceeded}, "router", "this computer has no connection to your hub"},
+		"taken off the list":   {DoctorInput{Secrets: kept, RouterErr: contract.NewError(contract.CodeUnauthorized, "the device token is not valid")}, "router", statustext.TakenOff},
+		"a key in a file":      {DoctorInput{Secrets: kept, DaemonUp: true}, "keychain", "the key of this computer is in " + secrets.Where(kept) + ", and only you can read it"},
+		"the key is gone":      {DoctorInput{Secrets: secrets.FileStore{Dir: t.TempDir(), Private: true}}, "keychain", ""},
+		"settings that do not": {DoctorInput{Secrets: kept, ConfigErr: errors.New("no hub in them")}, "config", "Lunafold's settings cannot be used: no hub in them"},
+	} {
+		if runtime.GOOS == "windows" && c.about == "keychain" {
+			continue // Credential Manager has it there
+		}
+		c.in.BackgroundOnly, c.in.Sleeping = true, contract.SleepingIn(nil)
+		all := Doctor(t.Context(), c.in)
+		got := checksByID(all)[c.about]
+		if got.Message == "" || c.want != "" && got.Message != c.want {
+			t.Errorf("%s: %q, want %q", name, got.Message, c.want)
+		}
+		for _, check := range all {
+			said := check.Message
+			if check.Fix != nil {
+				said += " " + *check.Fix
+			}
+			said = strings.ReplaceAll(said, secrets.Where(c.in.Secrets), "") // the name of the file is no word of ours
+			for _, word := range []string{"router", "daemon is", "device", "Keychain", "https://", "dial"} {
+				if strings.Contains(said, word) {
+					t.Errorf("%s: %s says %q: %s", name, check.ID, word, said)
+				}
+			}
+		}
 	}
 }
