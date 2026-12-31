@@ -1,0 +1,102 @@
+{
+  "idempotencyKey": "01m9zm4rdc8kqxw7m2v5t3h9ja",
+  "changes": [
+    {
+      "op": "mkdir",
+      "path": "work/shop",
+      "base": {
+        "absent": true
+      },
+      "mtimeMs": 1798599998000,
+      "signed": {
+        "format": 1,
+        "key": 0,
+        "by": "dev_01kdq0000000000000000000bb",
+        "list": 7,
+        "chain": "1d3f9479e0934b37",
+        "before": 0,
+        "stamp": 1798600000000,
+        "sig": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+      }
+    },
+    {
+      "op": "put",
+      "path": "docs/hello.txt",
+      "base": {
+        "version": 41
+      },
+      "kind": "file",
+      "size": 12,
+      "chunks": [
+        {
+          "sha256": "a948904f2f0f479b8f8197694b30184b0d2ed1c1cd2a1ec0fb85d299a192a447",
+          "size": 12
+        }
+      ],
+      "crc32": "af083b2d",
+      "contentId": "975a5942c66d362ee6e0203f053b726fb268a9fb800ab9f236a1467a0a2a0075",
+      "mtimeMs": 1797431400000,
+      "signed": {
+        "format": 1,
+        "key": 0,
+        "by": "dev_01kdq0000000000000000000bb",
+        "list": 7,
+        "chain": "1d3f9479e0934b37",
+        "before": 1798500000000,
+        "stamp": 1798600000000,
+        "sig": "BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB"
+      }
+    },
+    {
+      "op": "delete",
+      "path": "work/shop/old.txt",
+      "base": {
+        "version": 812
+      },
+      "signed": {
+        "format": 1,
+        "key": 0,
+        "by": "dev_01kdq0000000000000000000bb",
+        "list": 7,
+        "chain": "1d3f9479e0934b37",
+        "before": 1798500000000,
+        "stamp": 1798600000000,
+        "sig": "CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCC"
+      }
+    },
+    {
+      "op": "sign",
+      "path": "work/shop/kept.txt",
+      "base": {
+        "version": 640
+      },
+      "signed": {
+        "format": 1,
+        "key": 0,
+        "by": "dev_01kdq0000000000000000000bb",
+        "list": 7,
+        "chain": "1d3f9479e0934b37",
+        "before": 1798400000000,
+        "stamp": 1798600000000,
+        "sig": "DDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDD"
+      }
+    },
+    {
+      "op": "sign",
+      "path": "work/shop/gone.txt",
+      "base": {
+        "absent": true
+      },
+      "signed": {
+        "format": 1,
+        "key": 0,
+        "by": "dev_01kdq0000000000000000000bb",
+        "list": 7,
+        "chain": "1d3f9479e0934b37",
+        "before": 1798400000000,
+        "stamp": 1798600000000,
+        "sig": "EEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEE"
+      }
+    }
+  ]
+}

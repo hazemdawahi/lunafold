@@ -114,8 +114,9 @@ export async function shapesStandWhereTheWordsCome(page: Page, mock: MockClient,
     const release = await held(page, waitsFor);
     await page.goto(at);
     const shown = page.locator(`[data-slot="${screen}"]`);
-    // The one that waits for the code comes before the screen's own.
-    await expect(waitsFor === "the hub" ? shown : page.locator('main [data-slot="screen-waiting"]')).toBeVisible();
+    // The one that waits for the code comes before the screen's own. The editor's stays until the hub has said that a page may
+    // change files (contracts/launch.md §2).
+    await expect(waitsFor === "the hub" && screen !== "editor-screen" ? shown : page.locator('main [data-slot="screen-waiting"]')).toBeVisible();
     const bars = page.locator(which);
     await expect(bars.first()).toBeVisible();
     const own = parts.filter((p) => !p.only || (p.only === "columns") === (page.viewportSize()!.width >= 768));
@@ -154,26 +155,39 @@ export async function oneShapeForTwoWaits(page: Page, mock: MockClient): Promise
     await gate;
     await route.continue().catch(() => undefined);
   });
-  await mock.delay(500, { path: `/v1/ns/${NS}/entry` });
+  let tell!: () => void;
+  const watched = new Promise<void>((resolve) => (tell = resolve));
+  await page.route(/\/v1\/ns\/[^/]+\/entry\b/, async (route) => {
+    await watched;
+    await route.continue().catch(() => undefined);
+  });
   await page.addInitScript(() => {
-    const seen = { from: 0, least: 1 };
+    const seen = { from: 0, first: 0, least: 1 };
     Object.defineProperty(window, "__shape", { value: seen });
     const opacityOf = (el: Element | null): number => (el ? Number(getComputedStyle(el).opacity) * opacityOf(el.parentElement) : 1);
     const look = () => {
       const bars = [...document.querySelectorAll('main [data-slot="skeleton-region"] [data-slot="skeleton"]')];
       const best = bars.reduce((n, el) => Math.max(n, opacityOf(el)), 0);
-      if (bars.length > 0 && best >= 0.5) seen.from++;
-      if (bars.length > 0 && seen.from > 0) seen.least = Math.min(seen.least, best);
+      // From when a shape stands: while one still fades in, Safari on a slow machine says 0.57, then 0.42, then 0.6 of it.
+      if (bars.length > 0 && (seen.from > 0 || bars[0]!.closest(".appear-late")?.getAnimations().length === 0)) {
+        seen.from++;
+        if (!document.querySelector('[data-slot="versions-line"]')) seen.first++;
+        seen.least = Math.min(seen.least, best);
+      }
       requestAnimationFrame(look);
     };
     requestAnimationFrame(look);
   });
   await page.goto(file("shop/src/search.ts", true));
+  // The first wait ends once its shape was watched, however long that takes: so it is also watched while the second one begins.
+  const shape = () => page.evaluate(() => (window as unknown as { __shape: { from: number; first: number; least: number } }).__shape);
+  await expect.poll(async () => (await shape()).first).toBeGreaterThan(0);
+  tell();
   // The first wait is over: the line about its versions is there, and its contents are not.
   await expect(page.locator('[data-slot="versions-line"]')).toBeVisible();
   await expect(page.locator('[data-slot="file-preview"] [data-slot="skeleton-region"]')).toBeVisible();
   await page.waitForTimeout(500);
-  const seen = await page.evaluate(() => (window as unknown as { __shape: { from: number; least: number } }).__shape);
+  const seen = await shape();
   expect(seen.from).toBeGreaterThan(10);
   // The bars breathe between 0.55 and 1.
   expect(seen.least).toBeGreaterThanOrEqual(0.5);
