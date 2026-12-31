@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 
@@ -106,5 +107,74 @@ func TestHooksInstallWritesTheTools(t *testing.T) {
 	}
 	if text(codex) != "# mine\n" {
 		t.Fatal("the other folder of Codex changed")
+	}
+}
+
+// `lunafold help` names the line for each agent whose command is on the PATH, and only where the program that the line names is
+// there. A folder of the PATH that is not absolute does not count, and nothing is started or written.
+func TestHelpNamesTheLineOfEachAgent(t *testing.T) {
+	r := newRig(t, true)
+	bin := filepath.Join(r.home, "tools")
+	put := func(dir, name string) {
+		t.Helper()
+		if runtime.GOOS == "windows" {
+			name += ".exe"
+		}
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, name), []byte("no program"), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	help := func(path string) string {
+		t.Helper()
+		e, _, errOut := r.env("", "help")
+		e.Environ = append(e.Environ, "PATH="+path, "PATHEXT=.EXE")
+		if code := Run(t.Context(), e); code != exitOK {
+			t.Fatalf("exit %d: %s", code, errOut)
+		}
+		return errOut.String()
+	}
+	typed := "~/.lunafold/bin/lunafold"
+	if runtime.GOOS == "windows" {
+		if typed = filepath.Join(r.home, ".lunafold", "bin", "lunafold.exe"); strings.ContainsAny(typed, " ~()") {
+			typed = `"` + typed + `"`
+		}
+	}
+	claude := "Let Claude Code use your other machines: claude mcp add --scope user lunafold -- " + typed + " mcp\n"
+	codex := "Let Codex use your other machines: codex mcp add lunafold -- " + typed + " mcp\n"
+
+	put(bin, "claude")
+	if got := help(bin); strings.Contains(got, "mcp add") {
+		t.Errorf("without the program:\n%s", got)
+	}
+	put(filepath.Join(r.home, ".lunafold", "bin"), "lunafold")
+	if got := help(bin); !strings.HasSuffix(got, claude) || strings.Contains(got, "codex") {
+		t.Errorf("with Claude Code:\n%s", got)
+	}
+	put(bin, "codex")
+	if got := help(bin); !strings.HasSuffix(got, claude+codex) {
+		t.Errorf("with both:\n%s", got)
+	}
+	t.Chdir(r.home)
+	if got := help("tools"); strings.Contains(got, "mcp add") {
+		t.Errorf("a folder of the PATH that is not absolute:\n%s", got)
+	}
+	for _, name := range []string{".claude.json", ".claude", ".codex"} {
+		if _, err := os.Lstat(filepath.Join(r.home, name)); err == nil {
+			t.Errorf("%s was made", name)
+		}
+	}
+}
+
+// In WSL2 the PATH ends with the folders of Windows. An agent there has its settings in Windows, where the line's path leads nowhere.
+func TestAnAgentOfWindowsIsNotOnThePathOfWSL(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("no WSL2 inside of it")
+	}
+	got := toolFolders("/usr/bin:tools::/mnt/c/Users/ana/AppData/Roaming/npm:/mnt/d:/mnt/data/bin")
+	if want := []string{"/usr/bin", "/mnt/data/bin"}; !slices.Equal(got, want) {
+		t.Errorf("%q, want %q", got, want)
 	}
 }

@@ -1,0 +1,11 @@
+{
+  "ask": "q7mXv0yJb2n4T8sLwE1cRg",
+  "of": "start",
+  "job": "job_01kdq0000000000000000000ff",
+  "at": 1798600001000,
+  "result": {
+    "state": "refused",
+    "why": "clock",
+    "jobId": "job_01kdq0000000000000000000ff"
+  }
+}
