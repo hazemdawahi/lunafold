@@ -178,12 +178,16 @@ func (fw *fsnotifyWatcher) loop() {
 			if !ok {
 				continue
 			}
-			if _, ok := fw.ids[ev.Name]; ok && ev.Has(fsnotify.Rename) {
+			_, had := fw.ids[ev.Name]
+			if had && ev.Has(fsnotify.Rename) {
 				fw.dropTree(ev.Name)
 			} else if ev.Has(fsnotify.Remove) {
 				fw.drop(ev.Name)
 			}
-			if _, watched := fw.ids[ev.Name]; ev.Has(fsnotify.Create) || ev.Has(fsnotify.Chmod) && !watched {
+			// A directory whose watch went can be there all the same. Linux tells the place that a directory came to before it tells the
+			// directory that it moved: the watch that it got at that place in between hears of the move too.
+			_, watched := fw.ids[ev.Name]
+			if ev.Has(fsnotify.Create) || !watched && (had || ev.Has(fsnotify.Chmod)) {
 				if st, err := os.Lstat(ev.Name); err == nil && st.IsDir() {
 					if err := fw.addTree(ev.Name); err != nil {
 						fw.notify(nil, true)

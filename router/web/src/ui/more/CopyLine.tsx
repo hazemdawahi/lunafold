@@ -1,5 +1,6 @@
 import { Fragment, type ReactNode } from "react";
 import { RemoteText } from "../../render/remoteText.tsx";
+import { allowValuesCommand, YES_COMMAND } from "../../state/listCommands.ts";
 import { CopyButton } from "./CopyButton.tsx";
 import { cn } from "@/lib/utils";
 
@@ -51,4 +52,22 @@ export function CommandLine({ label, where, text, className }: { label: string; 
       </div>
     </div>
   );
+}
+
+// What stands in place of an answer with a list of machines (contracts/auth.md §13): the command that a computer takes. They are here
+// and in no file of their own, since each small download more costs a line in the list that every page starts with.
+
+/** A computer that asks to join (contracts/trust.md §15): both computers show a number, and the yes is given there, never here. */
+export function JoinAsks({ className }: { className?: string }) {
+  return (
+    <div className={cn("flex min-w-0 flex-col gap-3", className)}>
+      <p className="type-quiet text-pretty">Open Lunafold's icon on one of your computers and say yes there, or type this command.</p>
+      <CommandLine label="Say yes: command" where="On one of your computers" text={YES_COMMAND} />
+    </div>
+  );
+}
+
+/** A project's values for a server. */
+export function AllowValues({ server, root }: { server: { id: string; name: string }; root: string }) {
+  return <CommandLine label="Give the values: command" where="On one of your computers" text={allowValuesCommand(server, root)} />;
 }

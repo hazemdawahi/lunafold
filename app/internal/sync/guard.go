@@ -105,6 +105,9 @@ func (e *engine) guardResolved(ctx context.Context, msg contract.GuardResolvedMs
 		e.pending = slices.DeleteFunc(e.pending, func(c change) bool { return held[c.path] }) // the router commits them
 		e.behindNew = true
 		e.paid(g.Paths...)
+		if e.signs() {
+			e.markDirty(g.Paths...) // what the feed does not show signed goes again
+		}
 		return
 	}
 	for _, p := range g.Paths {

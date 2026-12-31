@@ -4,7 +4,7 @@
 import { join } from "node:path";
 import { DASHBOARD } from "../constants.ts";
 import { DEFAULTS } from "../contract.ts";
-import { type Ctx, persist, routerUrl, sessionsOn } from "../context.ts";
+import { awakeOn, type Ctx, persist, routerUrl, sessionsOn } from "../context.ts";
 import { ApiError, SetupError } from "../errors.ts";
 import { bucketOf } from "../io/cloudflare-api.ts";
 import type { WranglerDeployResult } from "../io/types.ts";
@@ -14,6 +14,7 @@ import { TEMP_PREFIXES, withSecretsFile, withTempDir } from "../lib/temp.ts";
 import { newBootstrapToken, sha256Hex } from "../lib/tokens.ts";
 import { buildWranglerConfig, configSha256, WORKER_ASSETS_DIR, WORKER_MAIN, type WorkerMachine } from "../lib/wrangler-config.ts";
 import { begunHere, hasHub, uploadEnded } from "../state.ts";
+import { older } from "./again.ts";
 import { ask, cloudflareFor, guarded } from "./cloudflare.ts";
 import { machineImage, need, routerFor, type Trouble, untilEnter, wranglerFor } from "./common.ts";
 import { installShPath } from "./own-machine.ts";
@@ -50,6 +51,16 @@ async function installSha256(ctx: Ctx): Promise<string> {
   const installer = await ctx.io.fs.readBytes(installShPath(ctx));
   if (installer === null && !ctx.dryRun) throw assetsMissing("deploy/install.sh");
   return sha256Hex(installer ?? "");
+}
+
+/**
+ * An older version never goes over a newer one: another computer can have updated the hub since this run looked. The same
+ * version twice is nothing. A hub that does not say its version holds nothing up.
+ */
+async function noneNewer({ io, paths, pkg }: Ctx): Promise<void> {
+  const said = await io.look.hub(paths.bin);
+  if (said === null || typeof said === "string" || !older(pkg.version, said.routerVersion)) return;
+  throw new SetupError("package_older", `This is Lunafold ${pkg.version}, and your hub runs ${said.routerVersion} by now: another computer updated it.`, "`npx lunafold@latest init`");
 }
 
 /** `workspace`: the name that the hub carries now, for a recovery, which has no other. */
@@ -129,7 +140,8 @@ export async function deployRouter(ctx: Ctx, meanwhile = ""): Promise<void> {
   }
   router.madeOn = there?.vars.LUNAFOLD_MADE_ON || router.madeOn || need(state.deviceName, "device name");
   const config = await workerConfig(ctx, there?.vars.LUNAFOLD_WORKSPACE || undefined);
-  Object.assign(secrets, startKeySecret(exists ? there : "none", io.random.bytes));
+  // One from an earlier version stays: without it the keys that the hub keeps could never be read again.
+  if (awakeOn(ctx)("power")) Object.assign(secrets, startKeySecret(exists ? there : "none", io.random.bytes));
 
   const upload = (upgrade: boolean) => (): Promise<WranglerDeployResult> =>
     withTempDir(io.fs, io.sys.tmpdir, TEMP_PREFIXES.deploy, async (dir) => {
@@ -157,6 +169,7 @@ export async function deployRouter(ctx: Ctx, meanwhile = ""): Promise<void> {
       // The upload before this one may have made the hub before it failed.
       const made = exists || (n > 1 && (await uploaded()));
       if (!made) ctx.made?.delete("hub");
+      if (exists && !recover && !ctx.dryRun) await noneNewer(ctx);
       result = await guarded(ctx, upload(made), exists ? "Updating your hub" : `Making your hub.${meanwhile}`);
       break;
     } catch (e) {

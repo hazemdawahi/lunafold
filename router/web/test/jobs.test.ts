@@ -12,7 +12,6 @@ import {
   jobWords,
   lastLines,
   mergeOutput,
-  newestJob,
   outputText,
   placeOf,
   restWords,
@@ -136,6 +135,8 @@ describe("the line of a job", () => {
     expect(notes({})).toEqual([]);
     expect(notes({ notes: ["sleeps", "packages", "env", "of a newer hub" as never] })).toEqual([SLEEPS, PACKAGES, "My PC does not have the .env values of search-model."]);
     expect(notes({ notes: ["left"], endedAt: NOW - 60_000 }), "what never comes by itself").toEqual(["Some files that it wrote stay on My PC: they cannot be read there, or their names do not sync."]);
+    expect(notes({ notes: ["changes"] })).toEqual(["Changes made elsewhere wait on My PC while it runs."]);
+    expect(notes({ notes: ["changes"], endedAt: NOW - 60_000 }), "they are in by then").toEqual([]);
     const left = (count: number, files: string[], others?: true) => notes({ notes: ["left"], endedAt: NOW - 60_000, databases: { count, files, ...(others && { others }) } });
     expect(left(1, ["shop/dev.db"])).toEqual(["dev.db was still open on My PC when the command ended. It comes after that program closes it."]);
     expect(left(5, ["shop/a.db", "shop/b.db", "shop/c.db"], true)).toEqual(["Some files that it wrote stay on My PC: they cannot be read there, or their names do not sync.",
@@ -254,15 +255,6 @@ describe("the list on the dashboard", () => {
   it("calls nothing wrong that runs, went well or was stopped", () => {
     expect([job(), job({ waits: "env" }), ended(MIN), ended(MIN, { failed: true, stoppedBy: "agent" })].map(wentWrong)).toEqual([false, false, false, false]);
     expect(wentWrong(ended(MIN, { stoppedBy: "machine" }))).toBe(true);
-  });
-
-  it("knows an end from the answer to Stop before the list has it, and lets no late answer undo one", () => {
-    const over = ended(MIN, { stoppedBy: "owner", asOf: NOW - 5 });
-    expect(newestJob(job(), over)).toBe(over);
-    expect(newestJob(over, job({ asOf: NOW + 5 }))).toBe(over);
-    expect(newestJob(job(), null)).toEqual(job());
-    const other = job({ jobId: idOf(9) });
-    expect(newestJob(other, over)).toBe(other);
   });
 });
 
