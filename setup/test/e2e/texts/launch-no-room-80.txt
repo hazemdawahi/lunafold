@@ -1,0 +1,43 @@
+
+  ☾ Lunafold 0.4.0
+
+  ✓ This Mac: macOS 26.1, Apple silicon
+  ✓ Your folder: ~/dev, 12 projects. Another folder? Press f
+    video, search-model/data and shop will sync.
+    Keep one on this computer only? Press k
+
+  ◔ 1 of 2  Cloudflare
+    Your hub runs in your own account there. Your browser opens
+    now: sign in or sign up, then choose Allow.
+  ✓ Signed in: Sam's Account.
+  ✓ Your hub: https://lunafold-5cjqx4.you.workers.dev
+
+  ◑ 2 of 2  Your recovery code
+    It opens in your browser now. Save it, then confirm.
+  ✓ Your recovery code is saved. This computer is in your list of
+    machines.
+  ! 7.8 GB in ~/dev would sync, and 3.0 GB fits at Cloudflare.
+    1 video, 6.1 GB
+    2 search-model/data, 1.2 GB
+    3 shop, 500 MB
+    What has no room waits on this computer: video (6.1 GB).
+    What Git ignores, such as node_modules, stays on this
+    computer. An agent's files in a project, such as .mcp.json,
+    sync all the same.
+    To leave a file or a folder out, write its name into
+    ~/dev/.lunafoldignore.
+    Or add Cloudflare's R2 with a card or PayPal: nothing up to 10
+    GB, then $0.0185 per GB a month. Stop here and run
+    `npx lunafold init --storage r2`
+  ✓ video stays on this computer only.
+  ✓ Your files fit: 2 projects, 1.7 GB of 3.0 GB.
+    What Git ignores, such as node_modules, stays on this
+    computer. An agent's files in a project, such as .mcp.json,
+    sync all the same.
+
+  ○ ◔ ◑ ●  Full moon: setup is done.
+  Added here: a program in the background and one line in
+  ~/.zprofile. `npx lunafold uninstall` removes them.
+  Your other computers can run commands here.
+  In a new terminal window: `lunafold status`
+  Next: work in ~/dev as always. It syncs by itself.

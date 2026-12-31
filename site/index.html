@@ -3,19 +3,15 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Lunafold: one workspace, any agent, any machine</title>
-  <meta name="description" content="Run Claude Code, Codex, OpenCode and Antigravity CLI on your laptop, desktop or server. Switch machines as easily as you switch models. Your files and conversations come along. Free and open source.">
+  <title>Lunafold: one folder, every computer, any agent</title>
+  <meta name="description" content="Lunafold keeps your projects folder the same on your laptop, your desktop and your servers. Run a command on any of them, from your terminal or through your agent. Works without Git and without AI, too. Free and open source.">
   <meta name="color-scheme" content="dark">
   <meta name="theme-color" content="#0a0814">
   <meta property="og:type" content="website">
-  <meta property="og:title" content="Lunafold: one workspace. Any agent. Any machine.">
-  <meta property="og:description" content="Run Claude Code, Codex and other agents on your laptop, desktop or server. Switch machines as easily as you switch models. Your files and conversations come along.">
+  <meta property="og:title" content="Lunafold: one folder. Every computer. Any agent.">
+  <meta property="og:description" content="Lunafold keeps your projects folder the same on your laptop, your desktop and your servers. Run a command on any of them, from your terminal or through your agent.">
   <meta property="og:url" content="https://lunafold-snowy.vercel.app/">
-  <meta property="og:image" content="https://lunafold-snowy.vercel.app/og.png">
-  <meta property="og:image:width" content="1200">
-  <meta property="og:image:height" content="630">
-  <meta property="og:image:alt" content="Lunafold on a computer and on a phone: Codex trains a model on gpu-box, and three machines are at work.">
-  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:card" content="summary">
   <link rel="canonical" href="https://lunafold-snowy.vercel.app/">
   <link rel="describedby" href="/llms.txt" title="llms.txt: the docs for coding agents">
   <link rel="icon" href="/favicon.svg" type="image/svg+xml">
@@ -59,22 +55,13 @@
   <main id="main" tabindex="-1">
     <section class="hero">
       <div class="wrap">
-        <h1>One workspace. <span>Any agent.</span> <span>Any machine.</span></h1>
-        <p class="lead">Run Claude Code, Codex and other agents on your laptop, desktop or server. Switch machines as easily as you switch models. Your files and conversations come along.</p>
+        <h1>One folder. <span>Every computer.</span> <span>Any agent.</span></h1>
+        <p class="lead">Lunafold keeps your projects folder the same on your laptop, your desktop and your servers. Run a command on any of them, from your terminal or through your agent. It works without Git and without AI, too.</p>
         <ul class="cmds">
-        <li><span>Set up this computer</span><code>npx lunafold init</code><button type="button" data-copy="npx lunafold init" aria-label="Copy: npx lunafold init"><svg viewBox="0 0 20 20" aria-hidden="true"><rect x="7" y="7" width="9" height="9" rx="2"/><path d="M4 13V6a2 2 0 0 1 2-2h7"/></svg></button></li>
-        <li><span>Add another computer</span><code>npx lunafold join <i>my-workspace</i></code><button type="button" data-copy="npx lunafold join my-workspace" aria-label="Copy: npx lunafold join my-workspace"><svg viewBox="0 0 20 20" aria-hidden="true"><rect x="7" y="7" width="9" height="9" rx="2"/><path d="M4 13V6a2 2 0 0 1 2-2h7"/></svg></button></li>
-        <li><span>Connect any server</span><code>npx lunafold add <i>user@server</i></code><button type="button" data-copy="npx lunafold add user@server" aria-label="Copy: npx lunafold add user@server"><svg viewBox="0 0 20 20" aria-hidden="true"><rect x="7" y="7" width="9" height="9" rx="2"/><path d="M4 13V6a2 2 0 0 1 2-2h7"/></svg></button></li>
+        <li><span>On each of your computers</span><code>npx lunafold</code><button type="button" data-copy="npx lunafold" aria-label="Copy: npx lunafold"><svg viewBox="0 0 20 20" aria-hidden="true"><rect x="7" y="7" width="9" height="9" rx="2"/><path d="M4 13V6a2 2 0 0 1 2-2h7"/></svg></button></li>
+        <li><span>For a Linux server, if you have one</span><code>npx lunafold add <i>user@server</i></code><button type="button" data-copy="npx lunafold add user@server" aria-label="Copy: npx lunafold add user@server"><svg viewBox="0 0 20 20" aria-hidden="true"><rect x="7" y="7" width="9" height="9" rx="2"/><path d="M4 13V6a2 2 0 0 1 2-2h7"/></svg></button></li>
         </ul>
-        <p class="small">Launching early 2027. <a href="/docs/early-version">Build it from source</a> today, for your Mac, Linux and Windows computers and one server.</p>
-        <div class="shot">
-          <div class="window"><i></i><picture>
-            <!-- A phone shows only the phone: it loads a picture of one pixel here. -->
-            <source media="(max-width: 560px)" srcset="data:image/gif;base64,R0lGODlhAQABAAAAACH5BAEKAAEALAAAAAABAAEAAAICTAEAOw==">
-            <img src="/img/session.webp" srcset="/img/session-small.webp 1090w, /img/session.webp 2180w" sizes="(min-width: 1248px) 1090px, 88vw" width="1090" height="684" fetchpriority="high" alt="A session in Lunafold: you asked to train the search model. Codex answers that it needs 40 GB and your PC's card has 24. gpu-box has 80 GB, so the training runs there, for 2 hours now.">
-          </picture></div>
-          <div class="phone"><img src="/img/phone.webp" srcset="/img/phone-small.webp 532w, /img/phone.webp 780w" sizes="(min-width: 1248px) 266px, (min-width: 561px) 21vw, min(306px, 76vw)" width="390" height="800" alt="Your machines on the phone: MacBook Air builds the demo page, My PC prepares the test data, and gpu-box trains the search model."></div>
-        </div>
+        <p class="small">Launching early 2027. Until then, you can <a href="/docs/early-version">build it from source</a>.</p>
       </div>
     </section>
 
@@ -83,64 +70,45 @@
         <h2 id="features">What you can do with it</h2>
         <div class="grid">
         <article class="card">
-          <div class="say"><h3><a href="/docs/machines">Move to a faster machine</a></h3><p>Pick the big server in the middle of a session. It goes on there, with your files.</p></div>
-          <picture>
-            <source media="(max-width: 820px)" srcset="/img/machine-phone.webp" width="390" height="400">
-            <img src="/img/machine.webp" srcset="/img/machine-small.webp 588w, /img/machine.webp 1176w" sizes="(min-width: 1248px) 588px, calc(50vw - 36px)" width="588" height="392" loading="lazy" decoding="async" alt="The list of machines in a session: MacBook Air, My PC with an RTX 4090, and gpu-box with an H100, which is picked.">
-          </picture>
+          <div class="say"><h3><a href="/docs/what-syncs">Save here, open there</a></h3><p>Edit a file on your laptop, and it's on your PC. Changes you didn't commit come along, and so do your branches.</p></div>
         </article>
         <article class="card">
-          <div class="say"><h3><a href="/docs/agents">Switch the agent</a></h3><p>Claude reached its limit? Go on with Codex. It has the conversation and your files, and your jobs keep running.</p></div>
-          <picture>
-            <source media="(max-width: 820px)" srcset="/img/agent-phone.webp" width="390" height="400">
-            <img src="/img/agent.webp" srcset="/img/agent-small.webp 588w, /img/agent.webp 1176w" sizes="(min-width: 1248px) 588px, calc(50vw - 36px)" width="588" height="392" loading="lazy" decoding="async" alt="The list of agents: Claude, which is picked, Codex, OpenCode and Antigravity.">
-          </picture>
+          <div class="say"><h3><a href="/docs/jobs">Run a command on any machine</a></h3><p>Run your tests on the server, with your files as they are now. You don't push or copy anything first.</p></div>
         </article>
         <article class="card">
-          <div class="say"><h3><a href="/docs/jobs">Let long jobs run</a></h3><p>Tests, builds and training on a server go on when you close the laptop or switch the agent. The result waits for you.</p></div>
-          <picture>
-            <source media="(max-width: 820px)" srcset="/img/job-phone.webp" width="390" height="436">
-            <img src="/img/job.webp" srcset="/img/job-small.webp 588w, /img/job.webp 1176w" sizes="(min-width: 1248px) 588px, calc(50vw - 36px)" width="588" height="392" loading="lazy" decoding="async" alt="Codex trained the search model on gpu-box. The training is done, and the model is saved.">
-          </picture>
+          <div class="say"><h3><a href="/docs/jobs">Close the laptop</a></h3><p>Train on your desktop overnight. The job goes on without the laptop. Name the folder with the results, and it comes home.</p></div>
         </article>
         <article class="card">
-          <div class="say"><h3><a href="/docs/environments">The environment comes back by itself</a></h3><p>A new server gets your project's tools, packages and <code>.env</code> values, and empty databases. You say yes once.</p></div>
-          <picture>
-            <source media="(max-width: 820px)" srcset="/img/ready-phone.webp" width="390" height="400">
-            <img src="/img/ready.webp" srcset="/img/ready-small.webp 588w, /img/ready.webp 1176w" sizes="(min-width: 1248px) 588px, calc(50vw - 36px)" width="588" height="392" loading="lazy" decoding="async" alt="A session on gpu-box. The project demo is ready there, with Node 22, its npm packages and Postgres.">
-          </picture>
+          <div class="say"><h3><a href="/docs/jobs#ask-your-agent">Ask your agent</a></h3><p>"Run the tests on gpu-box." Your agent does it through MCP, or types the same command as you.</p></div>
         </article>
         <article class="card">
-          <div class="say"><h3><a href="/docs/machines">Use the GPU you have</a></h3><p>In your desktop, your laptop or a server. Start the training there, and follow it on your phone.</p></div>
-          <picture>
-            <source media="(max-width: 820px)" srcset="/img/machines-phone.webp" width="390" height="400">
-            <img src="/img/machines.webp" srcset="/img/machines-small.webp 588w, /img/machines.webp 1176w" sizes="(min-width: 1248px) 588px, calc(50vw - 36px)" width="588" height="392" loading="lazy" decoding="async" alt="Three machines at work: MacBook Air builds the demo page, My PC with an RTX 4090 prepares the test data, and gpu-box with an H100 trains the search model.">
-          </picture>
+          <div class="say"><h3><a href="/docs/recovery">Keep both versions</a></h3><p>Two computers changed the same file? Both versions stay. You can get older ones back for 30 days.</p></div>
         </article>
         <article class="card">
-          <div class="say"><h3><a href="/docs/machines">Add a server with one command</a></h3><p>Any Linux server. On Ubuntu, your NVIDIA card gets its driver, too.</p></div>
-          <div class="term" role="img" aria-label="The terminal: npx lunafold add me@gpu-box finds Ubuntu 24.04, 32 CPUs and an H100. After one yes it installs Docker and the NVIDIA driver, and says that the GPU is ready and tested.">
-            <p><b>$</b> npx lunafold add me@gpu-box</p>
-            <p class="gap more">gpu-box <i>Ubuntu 24.04, 32 CPUs, H100</i></p>
-            <p class="gap more">Lunafold installs Docker and the NVIDIA driver. <br>The server restarts once. <i>Enter: OK</i></p>
-            <p class="gap"><u>✓</u> Docker is ready</p>
-            <p><u>✓</u> GPU is ready <i>H100, tested</i></p>
-            <p><u>✓</u> gpu-box is in your list</p>
+          <div class="say"><h3><a href="/docs/security">Keep things private</a></h3><p>A private project stays on one computer. The values in your <code>.env</code> files travel encrypted, and a server gets them only after your yes.</p></div>
+        </article>
+        </div>
+      </div>
+    </section>
+
+    <section class="features">
+      <div class="wrap">
+        <h2>What it looks like</h2>
+        <div class="grid">
+        <article class="card">
+          <div class="say"><h3>In the evening</h3><p>You train on the PC at home, from your laptop.</p></div>
+          <div class="term" role="img" aria-label="The terminal: lunafold run My PC, with the results from checkpoints and the command python train.py. It answers: python train.py runs on My PC since 22:14. You can close this computer.">
+            <p><b>$</b> lunafold run "My PC" --results checkpoints/ -- python train.py</p>
+            <p class="gap">"python train.py" runs on My PC since 22:14. You can close this computer.</p>
           </div>
         </article>
         <article class="card">
-          <div class="say"><h3><a href="/docs/sessions">Answer from your phone</a></h3><p>Claude asks before it changes or runs something. You tap Yes, wherever you are.</p></div>
-          <picture>
-            <source media="(max-width: 820px)" srcset="/img/ask-phone.webp" width="390" height="394">
-            <img src="/img/ask.webp" srcset="/img/ask-small.webp 588w, /img/ask.webp 1176w" sizes="(min-width: 1248px) 588px, calc(50vw - 36px)" width="588" height="404" loading="lazy" decoding="async" alt="Claude asks: may I run this command on MacBook Air? The command is a git commit. The answers are Yes, No, and Yes for all git commit commands.">
-          </picture>
-        </article>
-        <article class="card">
-          <div class="say"><h3><a href="/docs/sessions">See what it did</a></h3><p>Read each change, and see the tests that ran.</p></div>
-          <picture>
-            <source media="(max-width: 820px)" srcset="/img/changes-phone.webp" width="390" height="394">
-            <img src="/img/changes.webp" srcset="/img/changes-small.webp 588w, /img/changes.webp 1176w" sizes="(min-width: 1248px) 588px, calc(50vw - 36px)" width="588" height="404" loading="lazy" decoding="async" alt="You wrote: the first result is missing, fix it. Claude changed one line of search.ts, ran the tests, and all 24 pass.">
-          </picture>
+          <div class="say"><h3>The next morning</h3><p>The results are in your folder.</p></div>
+          <div class="term" role="img" aria-label="The terminal: lunafold jobs. It answers: python train.py on My PC ended after 3 h 12 min, done. checkpoints is here, with 3 files and 412 MB.">
+            <p><b>$</b> lunafold jobs</p>
+            <p class="gap">"python train.py" on My PC: ended after 3 h 12 min, done.</p>
+            <p>checkpoints/ is here: 3 files, 412 MB.</p>
+          </div>
         </article>
         </div>
       </div>
@@ -149,14 +117,31 @@
     <section class="how">
       <div class="wrap">
         <div>
-          <h2 id="how">Your folder comes along</h2>
-          <p class="lead">Files, changes you didn't commit yet, settings and sessions sync by themselves, through your own Cloudflare account. Logins stay where they are.</p>
+          <h2 id="how">How it works</h2>
+          <p class="lead">Your files sync through your own Cloudflare account. There's no Lunafold server and no Lunafold account.</p>
         </div>
         <ol class="way">
-          <li><b>Your computers</b><small>Mac, Linux, Windows</small></li>
-          <li class="mid"><b>Your Cloudflare account</b><small>Free plan, no card</small></li>
-          <li><b>Your servers</b><small>Any Linux, x86 or ARM</small></li>
+          <li><b>Your computers</b><small>Mac, Windows, Linux</small></li>
+          <li class="mid"><b>Your Cloudflare account</b><small>The free plan works</small></li>
+          <li><b>Your servers</b><small>Linux with Docker</small></li>
         </ol>
+      </div>
+    </section>
+
+    <section class="faq">
+      <div class="wrap">
+        <h2>Good to know before you start</h2>
+        <ul class="know">
+          <li><b>A server gets the whole folder,</b> but not your private projects. Lunafold asks you first. Add only servers you trust.</li>
+          <li><b>A machine that you remove keeps the files and <code>.env</code> values it has.</b> It gets nothing new. If it was stolen or hacked, <a href="/docs/remove-a-machine">change those keys and passwords</a> where they come from.</li>
+          <li><b>Whoever gets into your Cloudflare account can read your files and commands,</b> and delete the copy there. Protect it with two-factor sign-in.</li>
+          <li><b>Without a card, about 3.5 GB fit in total.</b> With a card at Cloudflare, it's 9 GB, and one file can have up to 5 GB. Older versions count too.</li>
+          <li><b>A file that's too big or has no room is named,</b> with what you can do. Some files <a href="/docs/what-syncs">stay on their machine on purpose</a>, and Lunafold doesn't list all of those.</li>
+          <li><b>Lunafold is no backup.</b> Older versions and deleted files go after 30 days, and versions go earlier when the room is full. A private project has no second copy.</li>
+          <li><b>A key in an ordinary file goes along,</b> such as a token in <code>.mcp.json</code>. Your hub and every server can read it. Only <code>.env</code> values are encrypted.</li>
+          <li><b>A later change to a <code>.env</code> value</b> doesn't reach your other computers. Change it on each one.</li>
+          <li><b>A sleeping computer takes no command.</b> Set your PC to never sleep while it's plugged in. While a job runs, it stays awake by itself, unless it's a laptop with its lid closed.</li>
+        </ul>
       </div>
     </section>
 
@@ -164,19 +149,21 @@
       <div class="wrap">
         <h2>Questions</h2>
         <div>
-        <details><summary>What do I need?</summary><p>A Mac, a Linux PC or a Windows PC with Node.js, and a free Cloudflare account. No card. And an agent you use already: <a href="/docs/agents">Claude Code, Codex, OpenCode or Antigravity CLI</a>. A server needs Linux. On Ubuntu and Debian, Lunafold installs Docker there after one yes.</p></details>
-        <details><summary>Which GPUs work?</summary><p>On your own computer, your agent uses the card you have, as it works there now. On a server with Ubuntu 22.04, 24.04 or 26.04, Lunafold installs the driver of NVIDIA cards from the RTX 20 series on. That includes T4, A100 and H100. A card that already works on your server is used as it is, AMD too.</p></details>
-        <details><summary>Where does my code go?</summary><p>Only to your own Cloudflare account and your own machines. There's no Lunafold server and no Lunafold account. Your agent still sends what it reads to its maker.</p></details>
-        <details><summary>What does it cost?</summary><p>Lunafold is free and open source. Up to about 3.5 GB, <a href="/docs/costs">Cloudflare is free too</a> and needs no card. You pay for your servers and your agents as you do now.</p></details>
-        <details><summary>Do I need a new editor?</summary><p>No. Your workspace is a normal folder on your disk.</p></details>
-        <details><summary>How is this different from SSH or tmux?</summary><p>They keep you on one machine. Lunafold takes your files and the whole session to the machine you pick.</p></details>
+        <details><summary>What do I need?</summary><p>A Mac with macOS 13 or later, a PC with Windows 11, or a Linux computer. It needs Node.js 22.19 or later, and you need your own free Cloudflare account. A server needs Linux, Docker and SSH. <a href="/docs/setup">All steps</a>.</p></details>
+        <details><summary>How does a new computer get in?</summary><p>Run <code>npx lunafold</code> on it, and <a href="/docs/computers">say yes</a> on a computer that's in already. Is none of them on? Use your recovery code. You get it when you set up the first one.</p></details>
+        <details><summary>Do I need Git or an AI agent?</summary><p>No. Any folder with ordinary files works, and you type commands yourself. If you use Git, your branches, worktrees and submodules come along.</p></details>
+        <details><summary>Which agents work?</summary><p>Any agent that can use MCP tools, such as Claude Code or Codex, also in T3 Code: you <a href="/docs/your-agent">add them with one line</a>. An agent that can type a command works too. You start your agent as you do now. What it keeps in your home folder stays on each computer: its settings, sign-in and conversations.</p></details>
+        <details><summary>What stays on its machine?</summary><p>Files that hold keys, by their name, such as <code>*.pem</code>, folders such as <code>node_modules</code>, and what <code>.gitignore</code> skips. Your agent's files in a project, such as <code>.mcp.json</code>, sync all the same. The results of a job come to you when you name their folder. <a href="/docs/what-syncs">What syncs</a>.</p></details>
+        <details><summary>What can a command do on my server?</summary><p>It runs in <a href="/docs/servers">Lunafold's own container</a>, and can install packages for its own user. It can't use Docker, install a driver or start a system service. A graphics card that already works on the server can be used.</p></details>
+        <details><summary>How is this different from Git, Syncthing or SSH?</summary><p>Keep Git for your history and your team. Lunafold also brings what you didn't commit. Syncthing syncs files, but runs no commands. With SSH, your files have to be there first.</p></details>
+        <details><summary>What does it cost?</summary><p>Lunafold is free. Cloudflare is free up to about 3.5 GB, without a card. You pay for the servers you rent, and for Cloudflare past <a href="/docs/costs">its free limits</a>.</p></details>
         </div>
       </div>
     </section>
 
     <section class="end">
       <div class="wrap">
-        <h2>Open source. Runs in your own accounts.</h2>
+        <h2>Open source, in your own Cloudflare account.</h2>
         <p><a class="btn full" href="https://github.com/hazemdawahi/lunafold">Star on GitHub</a> <a class="btn line" href="/docs">Read the docs</a></p>
       </div>
     </section>

@@ -1,0 +1,33 @@
+
+  ☾ Lunafold 0.4.0
+
+  ✓ This computer: Ubuntu 24.04, x86-64
+  ✓ Your folder: ~/dev, 12 projects. Another folder? Press f
+
+  ◔ 1 of 2  Cloudflare
+    Your hub runs in your own account there.
+    Check that Cloudflare's page shows WXYZ-1234. It works for 5
+    minutes.
+    Open this link on any device, or scan it with your phone:
+    https://dash.cloudflare.com/oauth2/device?user_code=WXYZ-1234
+  [the code to scan]
+  ✓ Signed in: Sam's Account.
+  ✓ Your hub: https://lunafold-5cjqx4.you.workers.dev
+
+  ◑ 2 of 2  Your recovery code
+    It comes here in your terminal. Save it, then confirm.
+  ✓ Your recovery code is saved. This computer is in your list of
+    machines.
+  ✓ Your files fit: 12 projects, 2.1 GB of 3.0 GB.
+    What Git ignores, such as node_modules, stays on this
+    computer. An agent's files in a project, such as .mcp.json,
+    sync all the same.
+
+  ○ ◔ ◑ ●  Full moon: setup is done.
+  Added here: a program in the background and one line in
+  ~/.bashrc. `npx lunafold uninstall` removes them.
+  Your other computers can run commands here.
+  In a new terminal window: `lunafold status`
+  Next: work in ~/dev as always. It syncs by itself.
+  Lunafold stops when you log out of this computer. To keep it
+  running: `loginctl enable-linger`

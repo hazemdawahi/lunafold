@@ -1,10 +1,28 @@
 
   ☾ Lunafold 0.4.0
 
-  × Your hub does not know this Mac any more.
-    Why: it was removed on another device, or
-    another computer took the hub back.
-    Fix: `npx lunafold --recover` takes the hub
-    back. Every other device then has to be
-    connected again.
-  Nothing was changed.
+    This computer was signed out of dev. It
+    joins again.
+    Your hub runs in your own account there.
+    Your browser opens now: sign in or sign up,
+    then choose Allow.
+  ✓ Signed in: Sam's Account.
+  ✓ Found dev, made on Owners-MacBook-Pro on Jan
+    15. This Mac joins it.
+  ✓ This computer is Owners-MacBook-Pro in dev.
+  ✓ Your folder is ~/dev. Your files and
+    conversations download in the background.
+  ✓ Your files fit: 12 projects, 2.1 GB of 3.0
+    GB.
+    What Git ignores, such as node_modules,
+    stays on this computer. An agent's files in
+    a project, such as .mcp.json, sync all the
+    same.
+  ✓ Claude Code, signed in
+  ✓ Lunafold runs on this computer now, and
+    starts by itself.
+
+  ○ ●  Full moon: this computer is in dev.
+  Your other computers can run commands here.
+  In a new terminal window: `lunafold status`
+  Next: `cd ~/dev` and go on where you stopped.
