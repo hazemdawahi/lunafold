@@ -61,6 +61,7 @@
     "claudeConfigDir": "/Users/sam/.claude",
     "uid": 501
   },
+  "wholeFolder": true,
   "kept": {
     "rev": 1797431404000,
     "folders": [

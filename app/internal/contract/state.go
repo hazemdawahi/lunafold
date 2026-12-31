@@ -50,14 +50,23 @@ type Entry struct {
 	// Data (only in the router's answers): the file is a big file by now, and this entry stays as it was for devices that do
 	// not know those (data-moves.md §4.5). A device with the capability data leaves it alone.
 	Data bool `json:"data,omitempty"`
+	// DataOn (only beside Data, from a router where the way for big files is asleep): the name of a machine that has a newer
+	// version of this file, and whose program is an earlier one or that was removed. This entry is the older one (data-moves.md §2.1).
+	DataOn string `json:"dataOn,omitempty"`
 	// WasData (only in the router's answers): a big file had this path, and ended as this version, with this entry or before it
 	// (data-moves.md §4.5). nil: the router knows of none.
 	WasData *int64 `json:"wasData,omitempty"`
 	// NeverSyncOverride: a laptop committed this never-synced-list path under its per-space
 	// override (state.md §10.3).
 	NeverSyncOverride bool `json:"neverSyncOverride,omitempty"`
+	// Result: a command's result that was asked for by its name. A device writes it although git ignores the path (state.md §10.5).
+	Result bool `json:"result,omitempty"`
+	// Cut, only with Result: its command was cut off soon after it wrote it, so it can be half of a file. A device keeps the one before.
+	Cut bool `json:"cut,omitempty"`
 	// BytesFrom is whose bytes these are, when the writer only renamed, copied or touched the file (state.md §4.1).
 	BytesFrom string `json:"bytesFrom,omitempty"`
+	// Signed is what the machine that wrote it signed (state.md §18), and stays as it came. nil: nothing did.
+	Signed *ChangeSigned `json:"signed,omitempty"`
 }
 
 // EntryWithChunks is an Entry whose Chunks are present (index and change feed).
@@ -116,10 +125,12 @@ const (
 	OpDelete CommitOp = "delete"
 	OpMove   CommitOp = "move"
 	OpCopy   CommitOp = "copy"
+	// OpSign gives the entry, or the delete, that is there another signature (state.md §18.8).
+	OpSign CommitOp = "sign"
 )
 
-// Change is one commit change: the union of PutChange, MkdirChange, DeleteChange, MoveChange and
-// CopyChange, discriminated by Op. Use the constructors; fields that do not belong to Op stay zero.
+// Change is one commit change: the union of PutChange, MkdirChange, DeleteChange, MoveChange, CopyChange and
+// SignAgainChange, discriminated by Op. Use the constructors; fields that do not belong to Op stay zero.
 type Change struct {
 	Op CommitOp `json:"op"`
 	// Path is set for put, mkdir and delete.
@@ -150,6 +161,9 @@ type Change struct {
 	FromData *int64 `json:"fromData,omitzero"`
 	// NeverSyncOverride (put, laptops only): state.md §10.3.
 	NeverSyncOverride bool `json:"neverSyncOverride,omitempty"`
+	// Result and Cut (put, devices only): state.md §10.5.
+	Result bool `json:"result,omitempty"`
+	Cut    bool `json:"cut,omitempty"`
 	// BytesFrom (put): the other writer whose bytes these are, when this device only renamed, copied or touched the
 	// file (state.md §4.1).
 	BytesFrom string `json:"bytesFrom,omitempty"`
@@ -158,6 +172,8 @@ type Change struct {
 	// in it keep their ids (state.md §4.1).
 	MovedFrom        string `json:"movedFrom,omitempty"`
 	MovedFromVersion *int64 `json:"movedFromVersion,omitzero"`
+	// Signed (put, mkdir, delete, sign): this device's signature over the change (state.md §18.1).
+	Signed *ChangeSigned `json:"signed,omitempty"`
 }
 
 // PutFile returns a put of a regular file.
@@ -192,6 +208,11 @@ func Delete(path string, base *Base, recursive bool) Change {
 		c.Recursive = &recursive
 	}
 	return c
+}
+
+// SignAgain returns a change that signs again what is at path (state.md §18.8).
+func SignAgain(path string, base *Base, signed ChangeSigned) Change {
+	return Change{Op: OpSign, Path: path, Base: base, Signed: &signed}
 }
 
 // DeleteSeen returns a recursive delete of what its writer saw: entries written after seenSeq, the
@@ -269,6 +290,8 @@ type ChangeItem struct {
 	MovedFrom *string  `json:"movedFrom"`
 	// WasData, of a delete, is as Entry.WasData: the big file ended before it.
 	WasData *int64 `json:"wasData,omitempty"`
+	// Signed, of a delete: an entry has its own (state.md §18.6).
+	Signed *ChangeSigned `json:"signed,omitempty"`
 }
 
 // ChangeRecord is one commit in the change feed (state.md §6).
@@ -311,6 +334,8 @@ type HistoryVersion struct {
 	DeviceName  string    `json:"deviceName"`
 	CommittedAt int64     `json:"committedAt"`
 	Message     *string   `json:"message"`
+	// Signed, of a delete: an entry has its own.
+	Signed *ChangeSigned `json:"signed,omitempty"`
 }
 
 // HistoryPage (state.md §7.1).
@@ -336,6 +361,8 @@ type DeletedItem struct {
 	DeletedAt  int64  `json:"deletedAt"`
 	DeviceName string `json:"deviceName"`
 	LastEntry  Entry  `json:"lastEntry"`
+	// Signed is the delete's.
+	Signed *ChangeSigned `json:"signed,omitempty"`
 }
 
 // DeletedPage (files-api.md §8.5).

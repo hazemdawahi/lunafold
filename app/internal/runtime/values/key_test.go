@@ -11,10 +11,10 @@ import (
 )
 
 // values.md §3.1: a machine makes its key once, in a file for its own eyes, and opens with it what others sealed for the
-// public half that `runner seal-key` prints.
+// public half that its list names.
 func TestAMachineMakesItsKeyOnce(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "values")
-	if public, err := PublicKey(dir); !errors.Is(err, ErrNoKey) || public != "" {
+	if _, public, err := readKey(dir); !errors.Is(err, ErrNoKey) || public != "" {
 		t.Fatalf("no key yet: %q %v", public, err)
 	}
 	private, public, err := openKey(dir)
@@ -25,9 +25,6 @@ func TestAMachineMakesItsKeyOnce(t *testing.T) {
 		if again, pub, err := openKey(dir); err != nil || again != private || pub != public {
 			t.Fatalf("the next start has another key: %v", err)
 		}
-	}
-	if printed, err := PublicKey(dir); err != nil || printed != public {
-		t.Fatalf("printed %q %v", printed, err)
 	}
 	c := contract.EnvSealContext("dep_a", "dev_b", contract.ValuesFileRef{Name: ".env"}, 1)
 	sealed, err := contract.Seal(public, c, []byte("A=1"))
@@ -60,7 +57,7 @@ func TestADamagedKeyIsReplacedAndAnUnreadableOneIsNot(t *testing.T) {
 		if err := os.WriteFile(file, []byte(text), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := PublicKey(dir); !errors.Is(err, ErrNoKey) {
+		if _, _, err := readKey(dir); !errors.Is(err, ErrNoKey) {
 			t.Errorf("%s: %v", name, err)
 		}
 		if next, pub, err := openKey(dir); err != nil || next == private || pub == public {

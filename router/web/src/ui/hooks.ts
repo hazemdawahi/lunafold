@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type RefObject } from "react";
-import { D, type Space } from "../contract.ts";
+import { D, type DeploymentStatus, type Space } from "../contract.ts";
 import { app, connectionCut, whenSignedOut } from "../state/app.ts";
 import { useStore } from "../state/store.ts";
 
@@ -8,6 +8,13 @@ const NO_SPACES: Space[] = [];
 export function useSpaces(): Space[] {
   return useStore(app, (s) => s.status?.spaces ?? NO_SPACES);
 }
+
+/**
+ * Whether what sleeps in this version is awake at this hub (contracts/launch.md); null before the hub has said it. The copy of
+ * the last look says nothing of it.
+ */
+export const useAwake = (feature: NonNullable<DeploymentStatus["awake"]>[number]): boolean | null =>
+  useStore(app, (s) => s.status?.awake?.includes(feature) || (s.status && !s.stale ? false : null));
 
 /** Re-renders every `ms` for relative times and countdowns. */
 export function useNow(ms = 30_000): number {
