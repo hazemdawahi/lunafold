@@ -46,6 +46,7 @@ func (d *device) strange(folder string) (paths []string) {
 
 // Whose bytes lie in a project, by the index (environment.md §11.3).
 func TestSyncKnowsWhoseBytesLieInAProject(t *testing.T) {
+	withoutBook(t, "the page and a file app write")
 	c, old := strangers(t)
 	for _, p := range []string{"shop/package.json", "shop/a.js", "shop/b.js", "shop/.git/HEAD", "shop/.mcp.json", "shopper/a.js"} {
 		old.write(p, "1 "+p)

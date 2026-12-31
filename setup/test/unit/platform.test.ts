@@ -40,7 +40,7 @@ describe("which computers may be set up", () => {
     });
     expect(await refuse({ platform: "linux", arch: "amd64", osRelease: "6.6.87.2-microsoft-standard-WSL2" })).toMatchObject({
       code, message: "Lunafold does not set up Linux inside Windows.", why: undefined,
-      hint: "run the same command in PowerShell on this PC, with `npx.cmd` in place of `npx`.",
+      hint: "move your projects to a folder on this PC's own drive, such as C:\\Users\\you\\dev. Then run the same command in PowerShell, with `npx.cmd` in place of `npx`.",
     });
     // Uninstall takes away what is there all the same.
     expect(await refuse({ platform: "linux", arch: "amd64", osRelease: "6.6.87.2-microsoft-standard-WSL2" }, true)).toBeNull();
@@ -138,7 +138,7 @@ describe("a Mac", () => {
     const w = new World();
     let loaded = false;
     w.onExec = ({ args }) => {
-      if (args[0] === "print") return { code: loaded ? 0 : 113 };
+      if (args[0] === "print") return loaded ? { code: 0, stdout: "gui/501/x = {\n\tstate = running\n\n\tpid = 501\n}\n" } : { code: 113 };
       loaded = args[0] === "bootstrap";
       return {};
     };
@@ -535,14 +535,14 @@ describe("uninstall on Linux", () => {
   it("a computer that only joined says that the hub stays", async () => {
     const ctx = await pc.background();
     const bootstrap = { deploymentId: "d", laptopDeviceId: "dev_1", machineDeviceId: null, spaceId: "spc_1", spaceName: "dev", at: 1 };
-    Object.assign(ctx.state, { joined: { plan: "free", place: "dev" }, router: { workerName: "lunafold-ab12cd", host: "h", customDomain: false }, bucket: { name: "b" }, bootstrap, deviceName: "pc" });
+    Object.assign(ctx.state, { joined: { plan: "free", place: "dev" }, router: { workerName: "lunafold-ab12cd", host: "h", customDomain: false }, bucket: { name: "b" }, bootstrap, deviceName: "pc", done: { ...ctx.state.done, trust: 1 } });
     pc.w.fs.writeSync(ctx.paths.state, JSON.stringify(ctx.state));
     pc.said();
     await pc.uninstall();
     const said = pc.said().join("\n");
     expect(said).toContain("Your hub stays, with everything in it: this computer only joined it.");
-    // The hub is not told: until then it takes the key that stays here, and the dashboard shows a computer that is offline.
-    expect(said).toContain("Your hub still lets this computer in. To end that, open your dashboard: Machines → pc → Remove this computer.");
+    // An uninstall takes nothing off the list of machines (contracts/trust.md §18).
+    expect(said).toContain('Your hub still lets this computer in. To end that, run this on another computer of yours: `lunafold remove "pc"`');
     expect(said).not.toMatch(/wrangler|R2/);
   });
 });

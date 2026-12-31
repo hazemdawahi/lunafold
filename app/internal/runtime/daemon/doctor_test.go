@@ -55,7 +55,7 @@ func TestDoctorReportsEveryProblem(t *testing.T) {
 			t.Errorf("%s: %+v (want failing %s)", id, c, sev)
 		}
 	}
-	if got["keychain"].Fix == nil || *got["keychain"].Fix != "lunafold keychain set device-token" {
+	if got["keychain"].Fix == nil || *got["keychain"].Fix != contract.SetupCommand("") {
 		t.Errorf("keychain fix %+v", got["keychain"])
 	}
 	// Setup installs the pinned adapter (D-111): its adapter step alone is the fix.
@@ -107,6 +107,17 @@ func TestDoctorSaysWhenTheRouterRests(t *testing.T) {
 	}
 }
 
+// A hub that was deleted is no lost network: doctor names both ways.
+func TestDoctorNamesAHubThatIsGone(t *testing.T) {
+	gone := contract.NewError(contract.CodeUnavailable, "upgrade failed with status 404").WithDetails(map[string]any{"gone": true})
+	in := DoctorInput{Secrets: fakes.NewSecrets(), Adapter: fakes.NewAdapter(), RouterErr: gone}
+	got := checksByID(Doctor(context.Background(), in))["router"]
+	want := "Your hub does not answer at its address any more. If you deleted it at Cloudflare: `" + contract.SetupCommand("uninstall") + "`, then `" + contract.SetupCommand("") + "`. Your files stay."
+	if got.OK || got.Severity != "error" || got.Message != want {
+		t.Errorf("%+v", got)
+	}
+}
+
 // The hub's certificate is good only between two dates. When this computer's day is not between them, its clock is named.
 func TestDoctorNamesAWrongClock(t *testing.T) {
 	const wrong = "this computer's clock looks wrong, so its secure connection to the hub fails"
@@ -152,7 +163,7 @@ func TestDoctorNamesAWrongClock(t *testing.T) {
 }
 
 // On a Linux computer the token is a file (D-189): doctor names it, and a file another user could
-// open is a leaked token whose fix is to revoke the device, not chmod or a new copy of the same
+// open is a leaked token whose fix is to remove the computer and add it again, not chmod or a new copy of the same
 // token (review R6).
 func TestDoctorNamesTheTokenFile(t *testing.T) {
 	if runtime.GOOS == "windows" {
@@ -166,7 +177,7 @@ func TestDoctorNamesTheTokenFile(t *testing.T) {
 		in := DoctorInput{Secrets: store, Adapter: fakes.NewAdapter(), Probes: DoctorProbes{Command: func(context.Context, string, ...string) (string, error) { return "v22.22.0", nil }}}
 		return checksByID(Doctor(context.Background(), in))["keychain"]
 	}
-	if c := check(); c.OK || !strings.Contains(c.Message, file) || c.Fix == nil || *c.Fix != "lunafold keychain set device-token" {
+	if c := check(); c.OK || !strings.Contains(c.Message, file) || c.Fix == nil || *c.Fix != contract.SetupCommand("") {
 		t.Fatalf("no token file: %+v", c)
 	}
 	if err := store.Set(context.Background(), contract.KeychainDeviceToken, "lfd_FAKE-doctor-token"); err != nil {
@@ -178,7 +189,7 @@ func TestDoctorNamesTheTokenFile(t *testing.T) {
 	if err := os.Chmod(file, 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if c := check(); c.OK || c.Severity != "error" || !strings.Contains(c.Message, "leaked") || c.Fix == nil || !strings.HasPrefix(*c.Fix, "revoke this device") {
+	if c := check(); c.OK || c.Severity != "error" || !strings.Contains(c.Message, "leaked") || c.Fix == nil || !strings.HasSuffix(*c.Fix, "npx lunafold uninstall, then npx lunafold. Your files stay") {
 		t.Fatalf("a token file others can read: %+v", c)
 	}
 }

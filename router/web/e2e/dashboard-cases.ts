@@ -207,7 +207,7 @@ export async function threeServers(page: Page, mock: MockClient): Promise<void> 
   await open(page, mock, "servers");
   expect(await places(page)).toEqual({ "ml-training": "All computers + gpu-box + render-box", backend: "All computers + gpu-box", dashboard: "All computers", website: "All computers + render-box" });
   await expect(machines(page).getByRole("link")).toHaveText(["MacBook Air", "My PC", "gpu-box", "render-box", "spare-box"]);
-  const empty = "No projects yet. One comes with its first job.";
+  const empty = "No projects yet.";
   await expect(screen(page).getByText(empty)).toHaveCount(1);
   await expect(machine(page, "spare-box")).toContainText(empty);
   // With letters twice as large a fact goes under the name, and the name stands whole.
@@ -279,7 +279,7 @@ export async function threeLinesOfFive(page: Page, mock: MockClient): Promise<vo
   await expect.poll(() => jobNames(page)).toEqual(["npm run import", "npm run migrate", "pytest", "npm run build", "python train.py"]);
   await expect(page).toHaveURL(/\/(#\/)?$/);
   // Only what runs or waits can be stopped.
-  await expect(jobs(page).getByRole("button", { name: /^Stop / })).toHaveCount(4);
+  await expect(jobs(page).getByText("To stop it, on a computer:")).toHaveCount(4);
   await part(page, "Running now").getByRole("button", { name: "Show less", exact: true }).click();
   await expect(jobs(page)).toHaveCount(3);
   await noSidewaysScroll(page);
@@ -338,7 +338,8 @@ export async function storageFull(page: Page, mock: MockClient): Promise<void> {
   await mock.dashboard("storage-full");
   await expect(line(page)).toHaveText(/wait for room/);
   await stands(page);
-  expect(await over()).toBe(calm);
+  // In the last frame of a movement Safari says 23.9999 of 24.
+  await expect.poll(over).toBe(calm);
   comes();
   await expect(asks(page).locator('[data-slot="storage-card"]')).toBeVisible();
   await expect(cards(page)).toHaveCount(0);

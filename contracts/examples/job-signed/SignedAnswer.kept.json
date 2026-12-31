@@ -1,0 +1,12 @@
+{
+  "kept": {
+    "format": 1,
+    "key": 0,
+    "by": "dev_01kdq0000000000000000000bb",
+    "list": 7,
+    "chain": "1d3f9479e0934b37",
+    "with": "day",
+    "text": "{\"at\":1798607200000,\"jobs\":[{\"jobId\":\"job_01kdq0000000000000000000ff\",\"spaceId\":\"spc_01kdq0000000000000000000cc\",\"cwd\":\"work/search-model\",\"startedAt\":1798600004000,\"endedAt\":1798607200000,\"name\":\"python train.py\"}],\"end\":{\"from\":0,\"size\":18,\"text\":\"epoch 1 loss 0.41\\n\"}}",
+    "sig": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+  }
+}
