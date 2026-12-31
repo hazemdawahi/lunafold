@@ -85,6 +85,72 @@ export async function signIn(page: Page, size: Size): Promise<void> {
   await readsOnTheGround(page, screen, "sign-in text");
 }
 
+/** How a browser without a passkey gets in, wherever the page says it. */
+export const HOW_IN = "Type lunafold open --new on a computer with Lunafold.";
+
+const KNOWN = `/setup#code=${SETUP_CODE}&has=passkey`;
+const newPasskey = (page: Page): Locator => page.getByRole("button", { name: "Make a passkey for this browser", exact: true });
+
+/** The link for a hub that has a passkey already: the sign-in is the main button, a new passkey the second one. */
+export async function knownHub(page: Page, mock: MockClient, size: Size): Promise<void> {
+  await page.goto(KNOWN);
+  expect(new URL(page.url()).hash).toBe("");
+  const screen = page.locator('[data-slot="auth-screen"]');
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Lunafold");
+  await expect(screen.locator("button")).toHaveText([`Sign in with ${await unlockOf(page)}`, "Make a passkey for this browser"]);
+  for (const scheme of ["dark", "light"] as const) {
+    await page.emulateMedia({ colorScheme: scheme });
+    await authLayout(page, size);
+    await expect.poll(() => css(signInButton(page), "background-color"), { message: scheme }).toBe(VIOLET);
+    await readable(screen.locator("button"), `${scheme} buttons`);
+  }
+  await readsOnTheGround(page, screen, "text of a link for a hub with a passkey");
+  expect((await mock.state()).setupCode).toBe(SETUP_CODE);
+}
+
+/** No passkey of the hub is in this browser: it makes one with the code. Then it is signed in. */
+export async function madeForThisBrowser(page: Page, mock: MockClient): Promise<void> {
+  await page.goto(KNOWN);
+  const before = (await mock.state()).passkeys;
+  await newPasskey(page).click();
+  await expect(page).toHaveURL(/\/#\/$/);
+  await expect(page.locator('[data-slot="workspace-screen"]')).toBeVisible();
+  const state = await mock.state();
+  expect([state.passkeys, state.setupCode.startsWith("used-")]).toEqual([before + 1, true]);
+}
+
+/** The person's passkey ended, as with the computer that made it: the page says so, and not that he is signed out. */
+export async function passkeyIsGone(page: Page, mock: MockClient): Promise<void> {
+  for (const address of ["/", KNOWN]) {
+    await mock.fail({ method: "POST", path: "/v1/auth/login/verify", status: 401, code: "unauthorized" });
+    await page.goto(address);
+    await signInButton(page).click();
+    await expect(page.getByText("This passkey does not work here any more. Make a new one.", { exact: true })).toBeVisible();
+    await expect(page.getByText("You are signed out.")).toHaveCount(0);
+    await expect(signInButton(page)).toBeVisible();
+  }
+}
+
+/** Signed in already: no screen of the setup, no request about a passkey, and the address is that of the page. */
+export async function noFlash(page: Page, mock: MockClient): Promise<void> {
+  await mock.signIn(page.context());
+  let answer!: () => void;
+  const held = new Promise<void>((resolve) => (answer = resolve));
+  await page.route("**/v1/auth/me", async (route) => {
+    await held;
+    await route.continue();
+  });
+  await page.goto(KNOWN);
+  await expect(page.locator('[data-slot="opening"]').getByText("Reaching your hub…")).toBeVisible();
+  await expect(page.locator('[data-slot="auth-screen"]')).toHaveCount(0);
+  answer();
+  await expect(page.locator('[data-slot="workspace-screen"]')).toBeVisible();
+  await expect(page).toHaveURL((url) => url.pathname === "/");
+  await page.unroute("**/v1/auth/me");
+  expect((await mock.log()).filter((r) => /auth\/(register|login)/.test(r.path))).toEqual([]);
+  expect((await mock.state()).setupCode).toBe(SETUP_CODE);
+}
+
 /** The one button of the setup page, which names the unlock of the device: "Use Face ID". */
 export const setupButton = (page: Page): Locator => page.getByRole("button", { name: /^Use ./ });
 
@@ -205,7 +271,7 @@ async function mayBeThere(page: Page, mock: MockClient, passkeys = 1): Promise<v
   const said = page.getByRole("alert");
   await expect(said).toContainText("Your passkey may be there already. Sign in with it.");
   await expect(said).toContainText("Does that not work? Somebody else may have used the code.");
-  await expect(said.locator("code")).toHaveText("npx lunafold --recover");
+  await expect(said).toContainText(HOW_IN);
   await expect(setupButton(page)).toHaveCount(0);
   expect((await mock.state()).passkeys).toBe(passkeys);
 }
