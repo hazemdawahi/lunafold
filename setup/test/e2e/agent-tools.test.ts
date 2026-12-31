@@ -79,6 +79,55 @@ describe("Lunafold's tools", () => {
     expect(w.fs.files.has(`${HOME}/.lunafold/bin/lunafold`)).toBe(false);
   });
 
+  it("the last lines and the end of an uninstall name one line for each agent whose command is here, and start none (D-1498, D-1499)", async () => {
+    const add = {
+      claude: "Let Claude Code use your other machines: `claude mcp add --scope user lunafold -- ~/.lunafold/bin/lunafold mcp`",
+      codex: "Let Codex use your other machines: `codex mcp add lunafold -- ~/.lunafold/bin/lunafold mcp`",
+    };
+    const remove = {
+      claude: "If you gave Claude Code Lunafold's tools, take them away: `claude mcp remove --scope user lunafold`",
+      codex: "If you gave Codex Lunafold's tools, take them away: `codex mcp remove lunafold`",
+    };
+    for (const here of [[], ["claude"], ["codex"], ["claude", "codex"]] as ("claude" | "codex")[][]) {
+      const w = new World();
+      const j = new JoinWorld();
+      for (const agent of here) w.onPath[agent] = j.onPath[agent] = `/opt/homebrew/bin/${agent}`;
+      await w.init();
+      expect(await j.join(["my-workspace"])).toBe(0);
+      w.prompt.on(/^Remove /, true);
+      await w.uninstall();
+      const joined = j.said.replace(/\s+/g, " ").replaceAll("`", "");
+      for (const agent of ["claude", "codex"] as const) {
+        expect(w.output().includes(add[agent])).toBe(here.includes(agent));
+        expect(w.output().includes(remove[agent])).toBe(here.includes(agent));
+        expect(joined.includes(add[agent].replaceAll("`", ""))).toBe(here.includes(agent));
+      }
+      expect([...w.exec.ran, ...j.exec.ran].filter(({ cmd }) => /(?:claude|codex)$/.test(cmd))).toEqual([]);
+    }
+  });
+
+  it("in WSL2 the agent of Windows gets no line: its settings lie there, where the path of this computer leads nowhere", async () => {
+    const w = new World();
+    w.onPath.claude = "/mnt/c/Users/ana/AppData/Roaming/npm/claude";
+    w.onPath.codex = "/mnt/data/bin/codex";
+    await w.init();
+    w.prompt.on(/^Remove /, true);
+    await w.uninstall();
+    expect(w.output()).not.toMatch(/claude mcp (?:add|remove)/);
+    expect(w.output()).toContain("codex mcp add");
+    expect(w.output()).toContain("codex mcp remove");
+  });
+
+  it("an agent that has the entry from setup gets no line", async () => {
+    const w = new World();
+    withTools(w, ["claude"]);
+    w.onPath.claude = "/opt/homebrew/bin/claude";
+    w.onPath.codex = "/opt/homebrew/bin/codex";
+    await w.init();
+    expect(w.output()).not.toContain("claude mcp add");
+    expect(w.output()).toContain("codex mcp add");
+  });
+
   it("the lines are what the program says on stderr", async () => {
     const cli = lunafoldCli(fakeExec(() => ({ stdout: "hooks installed\n", stderr: "one\r\n\ntwo\n" })).exec);
     expect(await cli.hooksInstall("/b")).toEqual(["one", "two"]);

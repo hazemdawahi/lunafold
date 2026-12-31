@@ -20,6 +20,7 @@ import { setPower } from "./power.ts";
 import { closes } from "./keep.ts";
 import { projectsRoutes, setProjects } from "./projects.ts";
 import { pushRoutes } from "./push.ts";
+import { refuseWithList } from "./list.ts";
 import { emitEvent, forgetSession, serverIsBack, sessionChanged, sessionsRoutes, setFolderCommands, setLateRecords } from "./sessions.ts";
 import { failStarts, holdStarts, offerModels, setLateFirst, setStartsAgain } from "./start.ts";
 import { createState, TEST_CREDENTIAL_ID, type Failure, type State } from "./state.ts";
@@ -143,6 +144,7 @@ async function api(req: IncomingMessage, res: ServerResponse, url: URL): Promise
     const ws = reqSession(state, req);
     if (!ws && !PUBLIC.has(`${method} ${r.path}`)) throw new HttpError(401, "unauthorized");
     if (ws) ws.lastUsedAt = Date.now();
+    refuseWithList(state, r);
     const out: Out | null =
       authRoutes(state, r, ws, viewers) ??
       filesRoutes(state, r, ws, viewers) ??

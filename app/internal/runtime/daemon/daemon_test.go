@@ -66,7 +66,7 @@ func newEnv(t *testing.T) *env {
 }
 
 func testOptions(paths config.Paths, home string, secrets contract.SecretStore, syncer contract.Syncer, adapter contract.AgentAdapter) Options {
-	return Options{Paths: paths, Home: home, UID: os.Getuid(), Version: "0.1.0", Secrets: secrets, TestHooks: true, rights: func() (bool, error) { return false, nil },
+	return Options{BigFiles: true, Paths: paths, Home: home, UID: os.Getuid(), Version: "0.1.0", Secrets: secrets, TestHooks: true, rights: func() (bool, error) { return false, nil },
 		Logger: slog.New(slog.DiscardHandler), Env: []string{"TEMP=" + home}, // every PC has it
 		Components: node.Components{
 			Storage: func(node.StorageOptions) (contract.Storage, error) {
@@ -130,7 +130,7 @@ func TestRunNeedsConfigAndToken(t *testing.T) {
 	}
 	_ = e.secrets.Delete(context.Background(), contract.KeychainDeviceToken)
 	err := Run(context.Background(), e.opts)
-	if err == nil || !strings.Contains(err.Error(), "lunafold keychain set device-token") {
+	if err == nil || !strings.Contains(err.Error(), "run "+contract.SetupCommand("")) {
 		t.Fatalf("no token: %v", err)
 	}
 }
@@ -336,6 +336,9 @@ type stubReview struct{ got []control.ReviewDecision }
 
 func (s *stubReview) Reviews(context.Context) ([]control.ReviewItem, error) {
 	return []control.ReviewItem{{Namespace: "spc_x", Path: "CLAUDE.md", Kind: "protected"}}, nil
+}
+func (s *stubReview) Change(context.Context, string, string) (control.ReviewChange, error) {
+	return control.ReviewChange{}, nil
 }
 func (s *stubReview) Decide(_ context.Context, d control.ReviewDecision) error {
 	s.got = append(s.got, d)
