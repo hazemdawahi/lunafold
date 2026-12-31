@@ -568,7 +568,7 @@ func (e *engine) onlyHere(ctx context.Context, folder string) error {
 func (e *engine) lacking(entries []contract.Entry) (n int64) {
 	for _, en := range entries {
 		if r := e.recs[en.Path]; en.Kind == contract.EntryFile && !(en.Data && e.handing) && !(r.observed() && r.Version == en.Version) {
-			n += en.Size
+			n += en.Size - e.partSize(en)
 		}
 	}
 	return n

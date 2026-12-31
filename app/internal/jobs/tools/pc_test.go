@@ -2,6 +2,7 @@ package tools
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"strings"
@@ -128,14 +129,17 @@ func TestTheCardBehindAFailedCommand(t *testing.T) {
 				})
 				there, last := thereOf(t, w, func(o *ThereOptions) { o.Patient = typed }), ""
 				text, err := there.Run(t.Context(), trainAsk, func(s string) { last = s })
-				if err != nil {
+				if typed != errors.Is(err, ErrEnded) || !typed && err != nil {
 					t.Fatal(err)
 				}
 				if typed { // a person reads each state, and the last one is the end
 					text = last
 				}
 				m := there.machine(devPC)
-				want := output(contract.JobOutputResponse{Text: c.output, To: int64(len(c.output)), Size: int64(len(c.output))}, m)
+				want := output(contract.JobOutputResponse{Text: c.output, To: int64(len(c.output)), Size: int64(len(c.output))}, m, nil)
+				if !typed { // he read it while his files went
+					want = " The folder model goes along, nothing beside it." + want
+				}
 				switch {
 				case c.cmd && c.card:
 					want += "\n" + m.forCmd() + " " + m.forCard()

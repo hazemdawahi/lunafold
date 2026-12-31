@@ -1,6 +1,6 @@
 import { useEffect, useId, useRef, useState, type FormEvent } from "react";
 import { KeyRound } from "lucide-react";
-import { D, type JoinRequest } from "../../contract.ts";
+import { D, type GuardConfirmation, type JoinRequest } from "../../contract.ts";
 import { describeError, isApiError } from "../../api/errors.ts";
 import { joinsApi } from "../../api/joins.ts";
 import { isCancelled } from "../../auth/stepUp.ts";
@@ -10,11 +10,14 @@ import { escapeRemote, RemoteSentence, RemoteText } from "../../render/remoteTex
 import { noteStepUp, refreshStatus } from "../../state/app.ts";
 import { closeJoin, digitsOf, noteJoin, noteMine, noteTyped, sayEnding, systemWords } from "../../state/joining.ts";
 import { joins } from "../../state/joins.ts";
+import { useHasList } from "../../state/list.ts";
+import { commandWord } from "../../state/listCommands.ts";
 import { useStore } from "../../state/store.ts";
 import { WAIT } from "../../state/words.ts";
 import { byFinger } from "../device.ts";
 import { useNow, useSettled, useSlow } from "../hooks.ts";
 import { ActionButton, Button, Modal, ModalActions } from "../kit.tsx";
+import { CommandLine, JoinAsks } from "../more/CopyLine.tsx";
 import { cn } from "@/lib/utils";
 
 // A new computer asks to join and shows a number (contracts/auth.md §4.7). The owner types it, and his passkey signs it. The
@@ -175,15 +178,23 @@ function NumberForm({ join, focus }: { join: JoinRequest; focus: boolean }) {
   );
 }
 
-/** The field and the answers. A new number, after a wrong one or a time that ran out, is a new field. */
+/**
+ * The field and the answers. A new number, after a wrong one or a time that ran out, is a new field. With a list of machines the yes
+ * is given on a computer (more/CopyLine.tsx).
+ */
 export function JoinAnswer({ join, focus = false }: { join: JoinRequest; /** The card is all there is to do now: the field has the focus. */ focus?: boolean }) {
+  if (useHasList()) return <JoinAsks className="mt-1.5" />;
   return <NumberForm key={`${join.requestId} ${join.wrongNumbers ?? 0} ${join.expiresAt}`} join={join} focus={focus} />;
 }
 
-/** The card over the page: it asks, and then waits until the computer has checked the number. Its Close button leaves it for Home. */
+/**
+ * The card over the page: it asks, and then waits until the computer has checked the number. Its Close button leaves it for Home. With
+ * a list of machines nothing comes over the page: Home and the sheet that adds machines say who asks.
+ */
 export function JoinCard({ join }: { join: JoinRequest }) {
   const asks = join.state === "asks";
   const settled = useSettled(join.state);
+  if (useHasList()) return null;
   return (
     <Modal
       slot="join-card"
@@ -212,5 +223,20 @@ export function JoinCard({ join }: { join: JoinRequest }) {
         </>
       )}
     </Modal>
+  );
+}
+
+/**
+ * What the hub holds back, with a list of machines (contracts/auth.md §13): both answers as commands, the safe one (`back`) first. In
+ * this file since Home asks for it as seldom as for a computer that joins: one download has both.
+ */
+export function HeldAnswers({ g, back, onward }: { g: GuardConfirmation; back: string; onward: string }) {
+  const id = commandWord(g.confirmationId);
+  if (id === null) return null;
+  return (
+    <div data-slot="held-answers" className="mt-3 flex flex-col gap-2.5">
+      <CommandLine label={`${back}: command`} where={`${back}: on one of your computers`} text={`lunafold sync reject ${id}`} />
+      <CommandLine label={`${onward}: command`} where={`${onward}: on one of your computers`} text={`lunafold sync confirm ${id}`} />
+    </div>
   );
 }

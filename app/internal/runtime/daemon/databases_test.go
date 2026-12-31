@@ -265,8 +265,8 @@ func TestADatabaseComesToAComputerThatJoined(t *testing.T) {
 			}
 		}
 	}
-	// Docker is asked again after the fetch. One more look in between asks once more.
-	if !regexp.MustCompile(`^((ls|config) )*config pull( ls)+ up$`).MatchString(strings.Join(order, " ")) {
+	// Docker is asked again after the fetch, and it starts once. One more look, in between or after the start, asks once more.
+	if !regexp.MustCompile(`^((ls|config) )*config pull( ls)+ up( ls)*$`).MatchString(strings.Join(order, " ")) {
 		t.Errorf("order %q", order)
 	}
 	logs, _ := filepath.Glob(filepath.Join(w.paths.LogDir, "project", "*"))
