@@ -3,12 +3,16 @@ import {
   DEFAULTS,
   type Base,
   type Change,
+  type ChangeSigned,
   type CommitRequest,
   type CommitResult,
   type CommitResultItem,
   type Entry,
   type JsonObject,
+  type MachineList,
   type Settings,
+  type SignAgainChange,
+  type SignedGone,
 } from "../../../../contracts/ts/src/index.ts";
 import {
   conflictCopyPath,
@@ -28,9 +32,10 @@ import { classifyAgentPath } from "./agent-layout.ts";
 import { withoutChunks, type FilesEngine, type NsRow } from "./engine.ts";
 import type { DataHandOver, DataPut, DataTreeOp } from "../data-seams.ts";
 import { deletesIn, type GuardDraft, type WindowRecord } from "./guards.ts";
-import type { HistoryOp, LogItem } from "./log.ts";
+import type { HistoryOp, LogItem, LogSign } from "./log.ts";
 import type { LockTarget } from "./locks.ts";
 import type { Move } from "./projects.ts";
+import { checksOut, checkSigned, gitObject } from "./signed.ts";
 import { cmpCodePoints, inSubtree, isAncestor, nameOf, parentOf, type Tree } from "./tree.ts";
 
 export interface FenceInfo {
@@ -45,6 +50,10 @@ export interface CommitEnv {
   db: Db;
   quota: RowQuota;
   settings(): Settings;
+  /** The newest list of machines (trust.md §3); null while the workspace has none. */
+  list(): MachineList | null;
+  /** The deploymentId, which every signature names. */
+  workspace(): string;
   /** Lunafold's own sessions are switched on (config.md §3). While they are off a server gets this far with no agent's namespace. */
   sessionsOn: boolean;
   /** Throws `423 locked` for a change in a folder that is kept on one computer, or of one around it (keep-here.md §5). */
@@ -207,7 +216,7 @@ const neverSynced = (path: string) => new FilesError("never_synced_path", "this 
  * change removes or creates: the members of a recursive delete, of a move's source, the copies a copy creates, a
  * replaced destination's members, and the directories `autoParents` would create.
  */
-function checkSpaceRules(call: CommitCall, w: Working, tree: Tree, ci: boolean): void {
+function checkSpaceRules(call: CommitCall, changes: readonly Change[], w: Working, tree: Tree, ci: boolean): void {
   const { p, req, at } = call;
   const laptop = p.kind === "device" && p.deviceKind === "laptop";
   const members = (root: string) => {
@@ -220,13 +229,13 @@ function checkSpaceRules(call: CommitCall, w: Working, tree: Tree, ci: boolean):
       throw err;
     }
   };
-  for (const c of req.changes) {
+  for (const c of changes) {
     const two = c.op === "move" || c.op === "copy";
     const written = two ? c.to : c.path;
     if (c.op !== "delete" && isNeverSyncedIn(written, ci)) {
       const override =
         (c.op === "put" && c.neverSyncOverride === true && laptop) ||
-        (p.kind === "device" && c.op === "put" && w.get(written)?.neverSyncOverride === true) ||
+        (p.kind === "device" && c.op === "put" && c.signed === undefined && c.result !== true && w.get(written)?.neverSyncOverride === true) ||
         (p.kind === "device" && two && w.get(c.from)?.neverSyncOverride === true);
       if (!override) throw neverSynced(written);
     }
@@ -234,6 +243,7 @@ function checkSpaceRules(call: CommitCall, w: Working, tree: Tree, ci: boolean):
       throw new FilesError("forbidden", "only laptops set neverSyncOverride", { required: ["laptop"] });
     }
     if (p.kind === "device") continue;
+    if (c.op === "put" && c.result !== undefined && call.historyOp !== "restore") throw new FilesError("forbidden", "only devices send results", { required: ["laptop", "machine"] });
     if ((c.op === "put" || c.op === "mkdir") && c.fromData !== undefined) throw new FilesError("forbidden", "only devices send fromData", { required: ["laptop", "machine"] });
     // Checked in the contract fake's order (InMemoryFilesService.checkPathRules): the change's own paths, then the
     // source members, their copies, and the replaced destination's members, each in code point order.
@@ -261,9 +271,9 @@ function checkSpaceRules(call: CommitCall, w: Working, tree: Tree, ci: boolean):
 }
 
 /** state.md §4.2 step 2 for agent namespaces: layout (§13.2) and class rules (§13.1). */
-function checkAgentRules(call: CommitCall): Set<string> {
+function checkAgentRules(call: CommitCall, changes: readonly Change[]): Set<string> {
   const sessions = new Set<string>();
-  for (const c of call.req.changes) {
+  for (const c of changes) {
     const paths = c.op === "move" || c.op === "copy" ? [c.from, c.to] : [c.path];
     for (const path of paths) {
       const info = classifyAgentPath(call.ns, path);
@@ -298,20 +308,25 @@ export function evaluateCommit(env: CommitEnv, call: CommitCall): Outcome {
   // Steps 1–2: scope, namespace, paths (shape and path syntax were checked by the parser).
   const n: NsRow = engine.access(p, ns, true);
   const isSpace = n.kind === "space";
+  const list = env.list();
+  checkSigned(list, p, req.changes, !isSpace);
+  // What is only signed again touches no file, so no rule for files and no lock is about it (state.md §18.8).
+  const signs = (req.changes as readonly (Change | SignAgainChange)[]).filter((c) => c.op === "sign");
+  let changes: Change[] = signs.length === 0 ? req.changes : req.changes.filter((c) => (c as Change | SignAgainChange).op !== "sign");
   const options = { autoParents: false, force: false, lockTokens: [] as string[], clientGuard: null as unknown, onConflict: "fail", ...req.options };
   if (p.kind === "app_password") options.force = false;
   if (options.force && p.kind !== "web_session") throw new FilesError("forbidden", "force is for the owner's web session only", { required: ["web"] });
   const ci = n.case_insensitive === 1;
   const w = new Working(engine, ns, ci);
   let sessions = new Set<string>();
-  if (isSpace) checkSpaceRules(call, w, engine.tree, ci);
+  if (isSpace) checkSpaceRules(call, changes, w, engine.tree, ci);
   else {
     // state.md §10.3: agent namespaces apply the never-synced list too, with no override.
-    for (const c of req.changes) {
+    for (const c of changes) {
       const written = c.op === "move" || c.op === "copy" ? c.to : c.path;
       if (c.op !== "delete" && isNeverSyncedIn(written, false)) throw neverSynced(written);
     }
-    sessions = checkAgentRules(call);
+    sessions = checkAgentRules(call, changes);
   }
 
   // Step 3: idempotency.
@@ -348,7 +363,7 @@ export function evaluateCommit(env: CommitEnv, call: CommitCall): Outcome {
 
   // Step 5: locks (state.md §11.3).
   const targets: LockTarget[] = [];
-  for (const c of req.changes) {
+  for (const c of changes) {
     if (c.op === "move") targets.push({ path: c.from, recursive: true }, { path: c.to, recursive: true });
     else if (c.op === "copy") targets.push({ path: c.to, recursive: true });
     else targets.push({ path: c.path, recursive: c.op === "delete" });
@@ -357,7 +372,6 @@ export function evaluateCommit(env: CommitEnv, call: CommitCall): Outcome {
   engine.locks.check(p, ns, targets, options.lockTokens, options.force, at);
 
   // Step 6: bases, all failures collected; git authority.
-  let changes: Change[] = req.changes;
   let conflictCopy: CommitResult["conflictCopy"] = null;
   const conflicts: JsonObject[] = [];
   const authorities = new Map<string, string | null>();
@@ -376,12 +390,18 @@ export function evaluateCommit(env: CommitEnv, call: CommitCall): Outcome {
   const by = p.kind === "device" ? p.id : null;
   const big = new Set(isSpace ? env.big.refused(by, ns, putsOf(changes, by), treeOf(changes)) : []);
   const named = new Set<string>();
-  const check = (path: string, base: Base | undefined) => {
+  const check = (path: string, base: Base | undefined, signed?: ChangeSigned) => {
     if (base === undefined && !big.has(path)) return;
     const current = w.get(path);
     named.add(path);
+    // state.md §18.2: the writer has to know what is there, or something newer. What does not check out does not count.
+    const there = signed === undefined || gitObject(path) ? undefined : (current === null ? engine.gone.get(ns, path) : current)?.signed;
+    const unseen = there !== undefined && signed!.before < there.stamp && checksOut(list, env.workspace(), ns, path, current, there);
     if (big.has(path)) conflicts.push({ ...conflict(path, base, current), data: true });
-    else if (!baseHolds(base!, current)) conflicts.push(conflict(path, base, current));
+    else if (unseen || !baseHolds(base!, current)) {
+      const gone: SignedGone | null = unseen && current === null ? { path, signed: there } : null;
+      conflicts.push({ ...conflict(path, base, current), ...(gone && { gone: gone as unknown as JsonObject }) });
+    }
   };
   for (const c of changes) {
     if (c.op === "move") {
@@ -391,9 +411,10 @@ export function evaluateCommit(env: CommitEnv, call: CommitCall): Outcome {
       check(c.from, c.base ?? { any: true });
       check(c.to, c.toBase ?? { absent: true });
     } else {
-      check(c.path, c.base);
+      check(c.path, c.base, c.signed);
     }
   }
+  for (const c of signs) check(c.path, c.base, c.signed);
   // Those inside a folder that the page or a drive moves, copies or deletes.
   for (const path of [...big].filter((x) => !named.has(x)).slice(0, BIG_NAMES_MAX)) conflicts.push({ ...conflict(path, { any: true }, w.get(path)), data: true });
   if (isSpace && p.kind === "device") {
@@ -410,8 +431,9 @@ export function evaluateCommit(env: CommitEnv, call: CommitCall): Outcome {
     }
   }
   if (conflicts.length > 0) {
-    const only = changes[0]!;
-    if (options.onConflict === "conflict_copy" && changes.length === 1 && only.op === "put" && big.size === 0) {
+    const only = req.changes[0]!;
+    // A signature is for its path alone, so the hub makes no copy of a signed change: its writer does.
+    if (options.onConflict === "conflict_copy" && req.changes.length === 1 && only.op === "put" && only.signed === undefined && big.size === 0) {
       const path = conflictCopyPath(only.path, p.name, at, (c) => w.get(c) !== null || w.foldClash(c) !== null);
       changes = [{ ...only, path, base: { absent: true }, conflictOf: { path: only.path, deviceName: p.name, at } }];
       conflictCopy = { requestedPath: only.path, path };
@@ -423,6 +445,12 @@ export function evaluateCommit(env: CommitEnv, call: CommitCall): Outcome {
   // Step 7: structure, staged on the working copy.
   const seq = n.head_seq + 1;
   const plan = stage(w, changes, { seq, at, p, autoParents: options.autoParents, historyOp: call.historyOp, caseInsensitive: n.case_insensitive === 1, conflict });
+  const again = signs.map((c): LogSign => {
+    const e = w.get(c.path);
+    if (e === null && engine.gone.get(ns, c.path) === null) throw new FilesError("not_found", "nothing to sign", { path: c.path });
+    plan.results.push({ op: "sign" as CommitResultItem["op"], path: c.path, entry: e && withoutChunks({ ...e, signed: c.signed }), previous: e && withoutChunks(e), affected: 1 });
+    return { p: c.path, e: e && { ...e, signed: c.signed }, s: c.signed };
+  });
   // A copy and a move name what the index names already, and GC leaves that.
   for (const c of changes) {
     const gone = c.op === "put" ? c.chunks?.find((x) => env.blobGone(x.sha256)) : undefined;
@@ -430,8 +458,11 @@ export function evaluateCommit(env: CommitEnv, call: CommitCall): Outcome {
   }
 
   // Step 8: guards (space namespaces), then the storage budget.
-  if (isSpace && call.confirmed !== true && call.skipGuards !== true) {
-    const draft = guardCheck(env, call, n, plan, options.clientGuard !== null && options.clientGuard !== undefined);
+  // A computer's many deletes wait there, before it signs them (state.md §18.7).
+  const held = options.clientGuard !== null && options.clientGuard !== undefined;
+  const own = list?.machines.find((m) => m.id === p.id)?.kind === "computer" && !held;
+  if (isSpace && call.confirmed !== true && call.skipGuards !== true && !own) {
+    const draft = guardCheck(env, call, n, plan, held);
     if (draft !== null) return { kind: "guard", draft };
   }
   // A device names what is stored already. A refusal would only leave it there without a name (D-807).
@@ -440,7 +471,7 @@ export function evaluateCommit(env: CommitEnv, call: CommitCall): Outcome {
   }
 
   // Step 9: apply.
-  env.quota.check(at);
+  env.quota.checkReserve(at, changes.length === 0 ? DEFAULTS.doWaitReservePercent : 0); // signing again can wait
   const result: CommitResult = { seq, committedAt: at, results: plan.results, conflictCopy };
   const hook = env.run(() => {
     if (isSpace) env.projects(ns, plan.items, movesOf(changes, p.id, (path) => engine.tree.get(ns, path), ci), (path) => w.get(path), at);
@@ -449,13 +480,14 @@ export function evaluateCommit(env: CommitEnv, call: CommitCall): Outcome {
       const written = [...w.staged].map(([path, e]) => ({ path, entry: e?.version ?? null, ...(from.get(path) !== undefined && { fromData: from.get(path)! }) }));
       env.big.committed(by, ns, written, treeOf(changes));
     }
-    const cacheHook = engine.tree.write(ns, w.staged);
-    engine.log.append(ns, { seq, at, writer: p.id, writerName: p.name, message: req.message ?? null, items: plan.items });
+    const kept = [...plan.items.map((i) => ({ p: i.p, e: i.e, s: i.s })), ...again].flatMap(({ p, e, s }): [string, SignedGone][] => (e === null && s !== undefined && !gitObject(p) ? [[p, { path: p, signed: s }]] : []));
+    const hooks = [engine.tree.write(ns, new Map([...w.staged, ...again.flatMap(({ p, e }): [string, Entry][] => (e === null ? [] : [[p, e]]))])), engine.gone.write(ns, new Map(kept))];
+    engine.log.append(ns, { seq, at, writer: p.id, writerName: p.name, message: req.message ?? null, items: plan.items, signs: again });
     env.db.run(
       "UPDATE ns SET head_seq = ?, proj_seq = ?, changes = changes + ?, tracked_files = tracked_files + ?, total_bytes = total_bytes + ? WHERE id = ?",
       seq,
       seq,
-      plan.items.length,
+      plan.items.length + again.length,
       plan.filesDelta,
       plan.bytesDelta,
       ns,
@@ -476,12 +508,12 @@ export function evaluateCommit(env: CommitEnv, call: CommitCall): Outcome {
       );
     }
     idemStore(env.db, scope, call.hash, 200, result, at);
-    return cacheHook;
+    return hooks;
   });
-  hook();
+  for (const done of hook) done();
   env.quota.record(at);
   env.big.handedBack();
-  env.committed({ ns, seq, at, items: plan.items.length, principal: p, result, conflicts: plan.conflictEntries });
+  env.committed({ ns, seq, at, items: plan.items.length + again.length, principal: p, result, conflicts: plan.conflictEntries });
   return { kind: "done", result };
 }
 
@@ -573,7 +605,7 @@ function stage(
     deviceId: ctx.p.id,
     deviceName: ctx.p.name,
   });
-  const put = (path: string, e: Entry | null, op: LogItem["o"], h: HistoryOp, movedFrom: string | null) => {
+  const put = (path: string, e: Entry | null, op: LogItem["o"], h: HistoryOp, movedFrom: string | null, signed?: ChangeSigned) => {
     const prev = w.get(path);
     if (prev !== null && prev.kind !== "dir") {
       plan.filesDelta -= 1;
@@ -584,7 +616,7 @@ function stage(
       plan.bytesDelta += e.size;
     }
     w.set(path, e);
-    plan.items.push({ p: path, o: op, e, m: movedFrom, h, v: prev });
+    plan.items.push({ p: path, o: op, e, m: movedFrom, h, v: prev, ...(e === null && signed && { s: signed }) });
     if (e !== null) plan.written.set(path, { kind: e.kind, etag: e.etag });
     if (e?.conflictOf) plan.conflictEntries.push({ path, originalPath: e.conflictOf.path, deviceName: e.conflictOf.deviceName, at: e.conflictOf.at });
   };
@@ -609,10 +641,10 @@ function stage(
   };
   const counted = (e: Entry) => e.kind !== "dir" && !gitPath(e.path);
   /** `tree`: `root` and everything below it, as the caller has read it already. */
-  const remove = (root: string, tree: Entry[], h: HistoryOp, countDeletes: boolean) => {
+  const remove = (root: string, tree: Entry[], h: HistoryOp, countDeletes: boolean, signed?: ChangeSigned) => {
     for (const e of [...tree].reverse()) {
       if (countDeletes && counted(e)) plan.deleted.push({ path: e.path, contentId: e.contentId ?? "" });
-      put(e.path, null, "delete", h, null);
+      put(e.path, null, "delete", h, null, e.path === root ? signed : undefined);
     }
     plan.propOps.push({ type: "drop", from: root, to: root });
   };
@@ -629,17 +661,22 @@ function stage(
       ensureParent(c.path);
       caseCheck(c.path);
       let entry: Entry;
+      // What is signed is stored as it came (state.md §18.2).
+      const mtimeMs = c.signed === undefined ? clampMtime(c.mtimeMs, ctx.at) : c.mtimeMs;
+      const signed = c.signed === undefined ? {} : { signed: c.signed };
       if (c.op === "mkdir") {
-        entry = stamp({ path: c.path, kind: "dir", size: 0, mtimeMs: clampMtime(c.mtimeMs, ctx.at), exec: false, etag: null, conflictOf: null });
+        entry = stamp({ path: c.path, kind: "dir", size: 0, mtimeMs, exec: false, etag: null, conflictOf: null, ...signed });
       } else {
-        const keepOverride = c.neverSyncOverride === true || (ctx.p.kind === "device" && previous?.neverSyncOverride === true);
-        const mtimeMs = clampMtime(c.mtimeMs, ctx.at);
+        const keepOverride = c.neverSyncOverride === true || (ctx.p.kind === "device" && c.signed === undefined && previous?.neverSyncOverride === true);
         const body: Omit<Entry, "version" | "committedAt" | "deviceId" | "deviceName"> =
           c.kind === "file"
             ? { path: c.path, kind: "file", size: c.size, mtimeMs, exec: c.exec ?? false, chunks: c.chunks ?? [], crc32: c.crc32!, contentId: c.contentId, etag: etagOf(c.contentId), conflictOf: c.conflictOf ?? null }
             : { path: c.path, kind: "symlink", size: c.size, mtimeMs, exec: false, contentId: c.contentId, etag: etagOf(c.contentId), target: c.target!, conflictOf: c.conflictOf ?? null };
+        Object.assign(body, signed);
         if (keepOverride) body.neverSyncOverride = true;
-        if (c.bytesFrom !== undefined && c.bytesFrom !== ctx.p.id) body.bytesFrom = c.bytesFrom;
+        if (c.result === true) body.result = true;
+        if (c.cut === true) body.cut = true;
+        if (c.bytesFrom !== undefined && (c.signed !== undefined || c.bytesFrom !== ctx.p.id)) body.bytesFrom = c.bytesFrom;
         entry = stamp(body);
         if (!gitPath(c.path)) plan.puts.push(c.contentId);
         if (previous !== null && previous.contentId !== c.contentId) plan.changeCount += 1;
@@ -655,7 +692,7 @@ function stage(
       if (tree.length > 1) plan.wideRoots.push(c.path);
       const kept = c.recursive === true && c.seenSeq !== undefined ? unseenBy(tree, c.path, c.seenSeq) : null;
       if (kept === null) {
-        remove(c.path, tree, "delete", true);
+        remove(c.path, tree, "delete", true, c.signed);
         plan.droppedLockRoots.push(c.path);
         plan.results.push({ op: "delete", path: c.path, entry: null, previous: withoutChunks(previous), affected: tree.length });
         affected += tree.length;
@@ -698,7 +735,7 @@ function stage(
       for (const e of tree) {
         const path = c.to + e.path.slice(c.from.length);
         const mtimeMs = c.op === "move" && e.path === c.from && c.mtimeMs !== undefined ? clampMtime(c.mtimeMs, ctx.at) : e.mtimeMs;
-        const { version: _v, committedAt: _c, deviceId: _d, deviceName: _n, ...body } = e;
+        const { version: _v, committedAt: _c, deviceId: _d, deviceName: _n, signed: _s, ...body } = e; // a signature is for its path
         const moved = stamp({ ...body, path, mtimeMs });
         if (c.op === "copy" && counted(moved)) plan.puts.push(moved.contentId ?? "");
         put(path, moved, e.kind === "dir" ? "mkdir" : "put", c.op === "move" ? "move_in" : "copy_in", c.op === "move" ? e.path : null);
