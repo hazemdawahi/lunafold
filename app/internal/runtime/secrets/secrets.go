@@ -175,8 +175,16 @@ func (e *ExposedError) Error() string {
 		return "secrets: " + e.Path + " " + e.Why + ": treat this key as leaked. Delete it on its maker's page, " +
 			"then give Lunafold a new one with lunafold agent key"
 	}
-	return "secrets: " + e.Path + " " + e.Why + ": treat the device token as leaked. Revoke this device in Lunafold (Devices), " +
-		"then set this computer up again; the new token is written with mode 0600"
+	return e.What() + ". " + e.WayOut()
+}
+
+// What is wrong with the token's file, and WayOut what the owner does.
+func (e *ExposedError) What() string {
+	return "secrets: " + e.Path + " " + e.Why + ": treat this computer's key as leaked"
+}
+
+func (e *ExposedError) WayOut() string {
+	return "Do you have another computer? There: lunafold remove \"<the name of this one>\". Then here: npx lunafold uninstall, then npx lunafold. Your files stay"
 }
 
 func (f FileStore) path(a contract.KeychainAccount) (string, error) {

@@ -1,0 +1,58 @@
+# One run of some tests on a copy of unfinished work. Only on branches test/try-*. No secrets: it only reads the repository.
+name: try
+on:
+  push:
+    branches: ["test/try-*"]
+permissions:
+  contents: read
+defaults:
+  run:
+    shell: bash
+env:
+  GOTOOLCHAIN: local
+  WRANGLER_SEND_METRICS: "false"
+jobs:
+  try:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    continue-on-error: true
+    defaults:
+      run:
+        shell: ${{ matrix.shell }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include: [{"name": "linux 1: set  e  cd app   go test -c -o /tmp/s.test ./internal/sync  ", "os": "ubuntu-24.04", "run": "set +e; cd app && go test -c -o /tmp/s.test ./internal/sync && cd internal/sync\nR=0\nrun() { f=$1; shift\nenv LF_ATK_ALL=1 \"$@\" /tmp/s.test -test.v -test.timeout 12m -test.run '^TestMoreHealthy' > /tmp/$f.txt 2>&1 || R=1\necho \"SUM $f red $(grep -c -- '    --- FAIL' /tmp/$f.txt) of $(grep -cE -- '    --- (FAIL|PASS)' /tmp/$f.txt) $(grep SEEN /tmp/$f.txt | cut -c1-200)\"\ngrep -E -- '    --- FAIL' /tmp/$f.txt | sed \"s/^/REDS $f /\"\nfor s in $(grep -E -- '    --- FAIL' /tmp/$f.txt | grep -oE 'Lacks/[0-9]+' | cut -d/ -f2 | head -10); do sed -n \"/=== RUN .*Lacks\\/$s\\$/,/=== RUN .*Lacks\\/$((s+1))\\$/p\" /tmp/$f.txt | cut -c1-1200 | head -14 | sed \"s/^/TEXT $f $s /\"; done\nfor s in $(grep -E -- '    --- FAIL' /tmp/$f.txt | grep -oE 'Lacks/[0-9]+' | cut -d/ -f2 | head -4); do for t in 1 2 3; do env \"$@\" LF_ATK_SEED=$s LF_ATK_N=1 /tmp/s.test -test.v -test.run '^TestMoreHealthy' > /tmp/one.txt 2>&1 && echo \"AGAIN $f $s green\" || echo \"AGAIN $f $s red\"; done; done; }\nrun real LF_ATK_OBJ=1 LF_ATK_SEED=1 LF_ATK_N=6000\nrun nofull LF_ATK_OBJ=1 LF_ATK_NOFULL=1 LF_ATK_SEED=1 LF_ATK_N=3000\n/tmp/s.test -test.v -test.run '^TestMore(ANew|Copies)' 2>&1 | grep -E 'SEEN|---' | cut -c1-600\nexit $R", "shell": "bash"}, {"name": "linux 2: cd router   npm ci   npx vitest run test/zz-more.test.ts", "os": "ubuntu-24.04", "run": "cd router && npm ci && npx vitest run test/zz-more.test.ts", "shell": "bash"}]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        timeout-minutes: 6
+        with:
+          persist-credentials: false
+      - shell: bash
+        run: cp -n .github/try-workflows/* .github/workflows/ || true; rm -rf .github/try-workflows
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        id: go
+        timeout-minutes: 4
+        continue-on-error: true
+        with:
+          go-version-file: app/go.mod
+          cache-dependency-path: app/go.sum
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        if: steps.go.outcome != 'success'
+        timeout-minutes: 6
+        with:
+          go-version-file: app/go.mod
+          cache-dependency-path: app/go.sum
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        id: node
+        timeout-minutes: 4
+        continue-on-error: true
+        with:
+          node-version: 22.22.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        if: steps.node.outcome != 'success'
+        timeout-minutes: 6
+        with:
+          node-version: 22.22.1
+      - run: ${{ matrix.run }}
