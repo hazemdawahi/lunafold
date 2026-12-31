@@ -11,6 +11,7 @@ import (
 
 	"github.com/hazemdawahi/lunafold/app/internal/contract"
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/routerapi"
+	"github.com/hazemdawahi/lunafold/app/internal/runtime/statustext"
 )
 
 // machineStates words a MachineState for a terminal.
@@ -164,7 +165,7 @@ func machineStatus(ctx context.Context, e *Env, api *routerapi.Client, asJSON bo
 		e.printf("start attempt %d failed; next try %s\n", r.Attempt, next)
 	}
 	if m.LastError != nil {
-		e.printf("last error: %s (%s)\n", m.LastError.Message, m.LastError.Code)
+		e.printf("last error: %s (%s)\n", contract.HubWords(m.LastError.Code), statustext.Safe(string(m.LastError.Code)))
 	}
 	if m.AlwaysOn {
 		e.printf("%s\n", alwaysOnText)

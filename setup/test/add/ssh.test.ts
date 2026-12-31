@@ -2,7 +2,7 @@
 // path that is too long do to it (machine.md §6.7).
 import { describe, expect, it } from "vitest";
 import type { SshCall, SshEnd } from "../../src/add/io.ts";
-import { CODE, HUB, IMAGE, KEY, SCRIPT, World } from "./world.ts";
+import { HUB, IMAGE, KEY, SCRIPT, World } from "./world.ts";
 
 const ALWAYS = [
   "-a -k -x -o ClearAllForwardings=yes -o RemoteCommand=none",
@@ -14,7 +14,7 @@ const QUIET = "-o BatchMode=yes";
 const lines = (w: World): string[] =>
   w.calls.map(({ args }) => args.map((a) => a.replace(/"[^"]*\/ssh\/[0-9a-z]+"/, "SOCKET")).join(" "));
 const SHARED = "-o ControlMaster=auto -o ControlPersist=600 -o ControlPath=SOCKET";
-const INSTALL = `sh -c '{ rm -f ~/.lunafold/install.env; sh ~/.lunafold/install.sh --image ${IMAGE} --env-stdin --report --install-docker --sign-in claude; } < ~/.lunafold/install.env'`;
+const INSTALL = `sh -c '{ rm -f ~/.lunafold/install.env; sh ~/.lunafold/install.sh --image ${IMAGE} --env-stdin --report --install-docker; } < ~/.lunafold/install.env'`;
 
 /** The world with ssh answering `-G` with these lines more, and with `door` in place of its own first calls. */
 function configured(w: World, config: string, door: (call: SshCall) => SshEnd | null = () => null): void {
@@ -48,7 +48,9 @@ describe("the calls of ssh", () => {
       `${call} true`,
       `${call} sh -s`, // the look
       `${call} sh -s -- look`, // for a GPU
-      `${call} sh -s`, // the install, which tells its id in the hub
+      `${call} sh -s`, // the install
+      `${call} sudo -n docker exec -i lunafold-machine lunafold runner keys`,
+      `${call} sudo -n docker exec -i lunafold-machine lunafold runner trust`,
       "-O exit -o ControlPath=SOCKET -- sam@build-box",
     ]);
     // One socket, with an absolute path.
@@ -188,8 +190,7 @@ describe("the calls of ssh", () => {
 });
 
 describe("what goes through it", () => {
-  const env = { ANTHROPIC_API_KEY: KEY };
-  const code = `${CODE.slice(0, -2)}01`;
+  const env = { ...new World().env, ANTHROPIC_API_KEY: KEY };
 
   it("is install.sh as setup streams it, with one line after it", async () => {
     const w = new World();
@@ -200,7 +201,7 @@ describe("what goes through it", () => {
     expect(look).toBe(`LUNAFOLD_INSTALL_DEFER=1\n${SCRIPT}{ lunafold_install --check --router-url '${HUB}' --image '${IMAGE}'; }\n`);
     expect(gpu).toBe("# gpu.sh of this test\n");
     expect(install).toBe(
-      `LUNAFOLD_INSTALL_DEFER=1\n${SCRIPT}{ printf '%s\\n' 'LUNAFOLD_ROUTER_URL=${HUB}' 'ANTHROPIC_API_KEY=${KEY}' 'LUNAFOLD_ENROLL_CODE=${code}' | ` +
+      `LUNAFOLD_INSTALL_DEFER=1\n${SCRIPT}{ printf '%s\\n' 'LUNAFOLD_ROUTER_URL=${HUB}' 'ANTHROPIC_API_KEY=${KEY}' | ` +
         `lunafold_install --image '${IMAGE}' --env-stdin --report --install-docker; }\n`,
     );
   });
@@ -250,7 +251,7 @@ describe("what goes through it", () => {
       [
         "umask 077",
         "mkdir -p ~/.lunafold && rm -f ~/.lunafold/install.sh ~/.lunafold/install.env && cat > ~/.lunafold/install.sh << 'LUNAFOLD_INSTALL_SH' && " +
-          `printf '%s\\n' 'LUNAFOLD_ROUTER_URL=${HUB}' 'LUNAFOLD_ENROLL_CODE=${code}' > ~/.lunafold/install.env`,
+          `printf '%s\\n' 'LUNAFOLD_ROUTER_URL=${HUB}' > ~/.lunafold/install.env`,
         SCRIPT.trimEnd(),
         "LUNAFOLD_INSTALL_SH",
         "",
@@ -259,7 +260,7 @@ describe("what goes through it", () => {
     expect(w.server.envFile).toBeNull();
   });
 
-  it("takes the file with the code away again when ssh did not begin", async () => {
+  it("takes the file with the settings away again when ssh did not begin", async () => {
     const w = new World();
     w.server.facts.root = "password";
     w.answers = [""];
@@ -290,11 +291,11 @@ describe("what goes through it", () => {
       w.env = env;
       w.answers = [""];
       // It says back what it got.
-      w.server.sudoSays = `password for ${code}: `;
+      w.server.sudoSays = `password for ${KEY}: `;
       expect(await w.add({ key: true, verbose: true })).toBe(0);
-      expect(w.calls.some((c) => c.stdin?.includes(KEY) && c.stdin.includes(code))).toBe(true);
+      expect(w.calls.some((c) => c.stdin?.includes(KEY))).toBe(true);
       const seen = JSON.stringify([w.calls.map((c) => c.args), w.events, w.record, w.logins]);
-      for (const secret of [KEY, code]) expect(seen).not.toContain(secret);
+      expect(seen).not.toContain(KEY);
     }
   });
 
