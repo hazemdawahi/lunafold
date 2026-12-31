@@ -45,8 +45,10 @@ func runHooks(ctx context.Context, e *Env, args []string) error {
 		err = h.Install(ctx, e.Executable)
 	} else {
 		err = h.Uninstall(ctx)
-		if k, ok := ad.(contract.SessionKeeper); ok && err == nil {
-			err = k.ReleaseSessions(ctx) // agents.md §4.7
+		// Setup calls this at an update too, and while agent_state sleeps nothing sets the number again: the agent would delete the
+		// older conversations, which may be here only (agents.md §4.7).
+		if k, ok := ad.(contract.SessionKeeper); ok && err == nil && e.sleeping().Awake(contract.FeatureAgentState) {
+			err = k.ReleaseSessions(ctx)
 		}
 	}
 	if err != nil {
