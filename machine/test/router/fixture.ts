@@ -85,12 +85,24 @@ class Fixture {
   readonly caPem: string;
   private adopts = false;
   private dav: DavClient | null = null;
+  private yes: NodeJS.Timeout | null = null;
 
   constructor(router: RouterInstance, phone: Phone, boot: BootstrapResult, caPem: string) {
     this.router = router;
     this.phone = phone;
     this.boot = boot;
     this.caPem = caPem;
+  }
+
+  /** The next look comes soon, so an answer that failed is only told: a hub that restarts, or one that has ended. */
+  private async saysYes(): Promise<void> {
+    try {
+      for (const d of await this.phone.devices()) {
+        if (d.waitsForYes !== undefined) await this.phone.bearer(this.boot.laptop.token, "POST", `/v1/devices/${d.deviceId}/whole-folder`, {}, [204]);
+      }
+    } catch (err) {
+      process.stderr.write(`fixture: the yes to a server: ${err instanceof Error ? err.message : String(err)}\n`);
+    }
   }
 
   async run(op: string, args: Args): Promise<unknown> {
@@ -108,6 +120,14 @@ class Fixture {
         });
         return { token: res.body.token };
       }
+      case "saysYes":
+        // From here on every server that comes in gets the owner's yes to the whole folder from his computer, as a hub without a
+        // list of machines takes it (whole-folder.md §1). Without it a server gets no file and no command.
+        if (this.yes === null) {
+          this.yes = setInterval(() => void this.saysYes(), 300);
+          this.yes.unref();
+        }
+        return {};
       case "setMode": {
         const mode = str(args, "mode");
         if (mode !== "auto" && mode !== "laptop" && mode !== "cloud") throw new Error(`mode ${mode}`);
