@@ -1,0 +1,58 @@
+# One run of some tests on a copy of unfinished work. Only on branches test/try-*. No secrets: it only reads the repository.
+name: try
+on:
+  push:
+    branches: ["test/try-*"]
+permissions:
+  contents: read
+defaults:
+  run:
+    shell: bash
+env:
+  GOTOOLCHAIN: local
+  WRANGLER_SEND_METRICS: "false"
+jobs:
+  try:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 50
+    continue-on-error: true
+    defaults:
+      run:
+        shell: ${{ matrix.shell }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include: [{"name": "linux 1: echo H4sICH3nNmsCA3RyYWNlMTIucHkAzVbfb9s2EH62/wqCD63YqXQyYC/", "os": "ubuntu-24.04", "run": "echo H4sICH3nNmsCA3RyYWNlMTIucHkAzVbfb9s2EH62/wqCD63YqXQyYC/pXCBL0KHA0BTLgHRwg4CWTjZhiVRIOo4R5H/fHSnbihsHK9aH+SHSHU/347vvjuGcXwbr1uz4Z2YrFubA5sspPlVgMwueTVWxYGqmtGHKlOnthK3oHFQxZ2Bm2gAr0TZnaGRRqElD3nQDknM+PB9z1bYjbQI4o+qRX5tixIclVAzKrMrfOC9Ohgx/fmxbMNn5T5WQDlSZiaiurGMqn1IA55Ml/ZT34ALzsrBLEzIlxuPjHP3tFLkSW2s/9uizrVUBGTpLB5twOV9xIVdOB8i8GGJa3OuZgfKGELihjG8C+CBnlufD7PVgMPBqzU7GrFqaIquYD06bWc4Uk1IqsxbsAXUE7Zhh8WDKLIo5q5ogL1u0DhXmyhTaC8Eev5ro8w5BR6+T6zeVWoCX1B41g4dCTpUHeWbbdSaSsar1HZBxo9pJin+dHg+PbDRiAe4De/seuwUOmA5spTyjEgOY6MDkqb/o4ihnR1/N63zIfnhp76L6Q1TXJrNUUwnO5Ykgn+wqE/KDdY0KGT/6RR7FHxc541++sMu/Lv78m+cp4KTGbsU38fb4+v8Cmkh8QSjq9ZYfXpsCclbMIdmCrADKzxbHBKSB1RXUhW0gE+zVK9Q0EJT8QyHBLuGWvd8147/7GYCs7UxeKWcyQrRd1jUCyhvg5KOEO13Ax/OMAI/RCO0UlcewvAuPco2e41dP4pChbRq9d3QWdXioMM/d0SlKqNzlzvdLEQRqRFH5BZSpbHLiqUNx+eCBT2sBZVvj0rF2kRDbK9dBrWPSzxas/EWFWnqgBAaZAB4VRLROIrMZ7rVOS6/ixYox/e9NPFX7pLc9rJJwrl2gkWvUfdazpNQxn7iZcaTcEjbU+WHunocUyn8HqiKQ1IYo0THvAojd9HTblgi2nSFdYSgfmfzrOA7iA9X2TYvtyhwkNNyisvOCMjpBGf/ie6VdJEYxV2YGfnJ0LT+rMCdudr3uTsRLzH+ZxwdqeFq0NtuS+5VtbmM/t0gghZdrjXsTN6EKQFe0YVNAJsG7eG9rU8I9056l3rAN0B0Evlf+tt1iR5UngGLUK2T/byoO/wvAHvSaCI2XrUlDkCqVpMjm3T7BHsR2G7vaJvI9X+xnvfRwKNsWVS0+NSU6lx+p/VTaAq8K1bS7CV/I3/EFZQeNDcmTg8JP2muZVNHfjiCUVeT81CNivEswSREmQ2NCVSAHTBnRimsjqq5UXJDYsHazdZIpKXp7ELcItfM0YB44s1j/ZhC+1e/DQimcbshwEJzeKKb/6XqU7PpKyyJuEbzoNJSbDA6d7uehjT68htNHeND3sRu7g9fNwcumf9VQAzt06VX0al22tVXltlaaz8g+ivtp2UzBZSIVeuBoQLv8BvlJh47WBc77rTxLm4OGffBcQ/xLzSg2e8gm6aLdX5z9TUZJPKaK/gFiT0jfzwsAAA== | base64 -d | gunzip > /tmp/trace12.py; echo H4sICH3nNmsCA2dvLnNoALVU2W7aQBR991ccpS5rbWxIIhXqSDRAGgmBBI6alhA02ANYwTPEHkrS0n/vHQPK8pCHShHSLJ7rc88yJuUKZW4EIdhq1cBMJogQCbioooZjnOC0gVBiLhHLkFYbsZQsRC6HacLZXQPpkvMV3BNdJngDBGXbxupRLaSooaLiVUUlLOBu1V49YrsFf4gU3H3LSiQUTwRbVtJHETSozyxWsJawoTdQPKWtfh9WAEvuAAXf2NmJ/QxQrBIZGB+Q8ZvyNAo5IvUJLNWC1IJjs5BLnkHWs72kIUGqZBLxFMlagKnsIGUx1UUxNxLPeeaKWUj5PWpOMfOke9Vrdvrd1mT4o3c+8dtDf9LtX3juK46WHm2Nnr/1adn8tp76C6YuJE+/suCuOWeRaIowm838vl53l2vlncQ42wFuLDOy1YNC9Sznat1/kHhmoZCU3SIR+rsLwODBQuLI83Zq60h4CDOBnBHvOikISOMer5TBbTFPKEGLyTbyneZlt44DzVHT+sms3+NSZeRYn8flPBWnMtHvrEV0ryPZQiXI34g86Fc8MohCoUjU3sWcyq1bfcMhaZnuC4cyL0wXZ/sC8kKfk1lGHa+fvUq56uxjJkUwI+QwopNC9NE9LRbhwcFYfwUbFqnD1dfrJ//Zkh7u/S9sAn2pv7xoWdShUJsjY+Yd+BcWnG6v5b4s1MMTcOdyMPQxaLeOGofoKLnr620azQUPJ1PybaI/p4n2adu67HTag3bP3zIR4itXLFtcsDhm225/6OdhznSwRNQioLSinfVGt/645O9yr++ngp7tcbk4usW4hCX/xZfe9+aghzide5Uboq2vSLCmYAPXqtUc2u0UHTuOMX+SmTUTqK7eEjpsn/d7rf9QSorm766oRop2VAft4VXXh0Mss/8ix/gHT43/tVcFAAA= | base64 -d | gunzip > /tmp/go12.sh; bash /tmp/go12.sh", "shell": "bash"}]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        timeout-minutes: 6
+        with:
+          persist-credentials: false
+      - shell: bash
+        run: cp -n .github/try-workflows/* .github/workflows/ || true; rm -rf .github/try-workflows
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        id: go
+        timeout-minutes: 4
+        continue-on-error: true
+        with:
+          go-version-file: app/go.mod
+          cache-dependency-path: app/go.sum
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        if: steps.go.outcome != 'success'
+        timeout-minutes: 6
+        with:
+          go-version-file: app/go.mod
+          cache-dependency-path: app/go.sum
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        id: node
+        timeout-minutes: 4
+        continue-on-error: true
+        with:
+          node-version: 22.22.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        if: steps.node.outcome != 'success'
+        timeout-minutes: 6
+        with:
+          node-version: 22.22.1
+      - run: ${{ matrix.run }}
