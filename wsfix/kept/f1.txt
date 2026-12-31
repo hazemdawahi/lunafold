@@ -1,0 +1,12 @@
+LUNAFOLD_TEST_SEED=11 x
+          1 srv full     "" "" #900
+          2 Ada write    "notes/.gitignore" "" #901
+          3 Ada flush    "" "" #902
+          4 srv apply    "" "" #903
+          5 srv flush    "" "" #904
+          6 srv delete   "notes/ideas.txt" "" #905
+          7 srv flush    "" "" #906
+          8 Ada delete   "notes/more/deep.txt" "" #907
+          9 Ada flush    "" "" #908
+         10 srv apply    "" "" #909
+         11 srv room     "" "" #910

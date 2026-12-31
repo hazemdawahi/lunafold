@@ -1,0 +1,42 @@
+    used_storm_sync_test.go:78: LUNAFOLD_TEST_SEED=935342742 breaks a promise:
+        - Srv does not have work/api/.git/worktrees/api-fix/gitdir, which the hub has
+        The shortest list of steps that still fails:
+          1 Ada flush    "" "" #20
+          2 Bob clone    "solo/vendor/lib" "new" #21
+          3 Ada write    "play/deep/new/c.txt" "" #22
+          4 Bob commit   "work/lib" "" #23
+          5 srv flush    "" "" #24
+          6 Bob write    "notes/more/out/x.txt" "" #25
+          7 srv use, cut "work" "" #12
+          8 srv move     "work/api" "runs/lib" #41
+          9 Ada worktree "work/lib" "work/lib" #42
+         10 srv write    "solo/vendor/lib/b.txt" "" #43
+         11 Bob write    "play/deep/tool/src/new/c.txt" "" #44
+         12 Bob apply    "" "" #45
+         13 Ada write    "solo/.gitmodules" "" #46
+         14 srv full     "" "" #47
+         15 srv delete   "play/deep/tool/src/in/first.txt" "" #48
+         16 Ada prune    "solo" "" #49
+         17 srv write    "solo/vendor/lib/src/main.txt" "" #50
+         18 srv delete   ".gitignore" "" #51
+         19 srv repo     "solo/vendor" "" #52
+         20 Ada write    "play/deep/tool/src/main.txt" "" #53
+         21 srv flush    "" "" #54
+         22 srv scan     "" "" #55
+         23 srv delete   "solo/.gitmodules" "" #56
+         24 Ada worktree "work/api/src" "play/deep/tool" #57
+         25 srv flush    "" "" #58
+         26 srv lost     "" "" #59
+         27 Bob move     "work/api-fix" "runs/tool" #60
+         28 srv flush    "" "" #61
+         29 srv write    "runs/lib/.gitignore" "" #62
+         30 srv flush    "" "" #63
+         31 srv room     "" "" #64
+         32 Ada commit   "work/api/trees/in" "" #65
+         33 srv move     "solo/vendor/lib/src" "lib" #66
+         34 Bob delete   "work/api/first.txt" "" #67
+         35 srv use      "play/deep/tool/src" "" #68
+    used_storm_sync_test.go:63: 134 seeds from 935342613 on: 285 projects came by Use, 454 folders joined by themselves, 180 stayed on the server
+--- FAIL: TestServerProjectsStorm (0.00s)
+    --- FAIL: TestServerProjectsStorm/part_1 (289.31s)
+FAIL

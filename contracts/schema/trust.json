@@ -1,0 +1,533 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schema.lunafold.invalid/v1/trust.json",
+  "title": "What machines sign, and the list of machines (trust.md)",
+  "anyOf": [
+    {"$ref": "#/$defs/Signed"},
+    {"$ref": "#/$defs/ChangeSigned"},
+    {"$ref": "#/$defs/MachineList"},
+    {"$ref": "#/$defs/HeldDeletesText"},
+    {"$ref": "#/$defs/HereText"},
+    {"$ref": "#/$defs/CompareRequest"},
+    {"$ref": "#/$defs/CompareAnswer"},
+    {"$ref": "#/$defs/TokenText"},
+    {"$ref": "#/$defs/TokenAnswer"},
+    {"$ref": "#/$defs/ListsAnswer"},
+    {"$ref": "#/$defs/JoinAsk"},
+    {"$ref": "#/$defs/JoinView"},
+    {"$ref": "#/$defs/JoinCommit"},
+    {"$ref": "#/$defs/JoinAnswer"},
+    {"$ref": "#/$defs/JoinOpen"},
+    {"$ref": "#/$defs/JoinReady"},
+    {"$ref": "#/$defs/JoinNo"},
+    {"$ref": "#/$defs/JoinReadyText"},
+    {"$ref": "#/$defs/RunnerKeys"},
+    {"$ref": "#/$defs/RunnerTrust"},
+    {"$ref": "#/$defs/RunnerTrustAnswer"},
+    {"$ref": "#/$defs/SignedVectors"}
+  ],
+  "$defs": {
+    "SignedPurpose": {
+      "enum": [
+        "list",
+        "token",
+        "change",
+        "start",
+        "stop",
+        "answer",
+        "jobs",
+        "values",
+        "join-commit",
+        "join-number",
+        "join-ready",
+        "deletes",
+        "yes-key",
+        "here"
+      ],
+      "description": "trust.md §2.2"
+    },
+    "SignedBy": {
+      "type": "string",
+      "pattern": "^(?:(?:dev|jrq)_[0-7][0-9a-hjkmnp-tv-z]{25}|recovery)$",
+      "description": "the machine that signs, the request of a join, or the recovery code"
+    },
+    "ListNumber": {"type": "integer", "minimum": 0},
+    "ListChain": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{16}$",
+      "description": "the first 16 letters of the hash of the list that `list` names; absent in a list, in the steps of a join and in the box of a yes key"
+    },
+    "Ed25519Key": {"type": "string", "pattern": "^[A-Za-z0-9_-]{43}$", "description": "32 bytes, base64url"},
+    "Ed25519Sig": {"type": "string", "pattern": "^[A-Za-z0-9_-]{86}$", "description": "64 bytes, base64url"},
+    "PasskeyYes": {
+      "type": "object",
+      "required": ["clientDataJSON", "authenticatorData", "signature"],
+      "properties": {
+        "clientDataJSON": {"$ref": "values.json#/$defs/Base64Url"},
+        "authenticatorData": {"$ref": "values.json#/$defs/Base64Url"},
+        "signature": {"$ref": "values.json#/$defs/Base64Url"}
+      },
+      "description": "what the browser gives back; its challenge is the SHA-256 of the signed bytes",
+      "unevaluatedProperties": false
+    },
+    "ListChain": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{16}$",
+      "description": "the first 16 letters of the hash of the list that `list` names; absent in a list, in the steps of a join and in the box of a yes key"
+    },
+    "Signed": {
+      "type": "object",
+      "required": ["format", "key", "by", "list", "with", "text", "sig"],
+      "properties": {
+        "format": {"const": 1, "description": "another one: \"Update Lunafold\", and nothing of it is used"},
+        "key": {"type": "integer", "minimum": 0, "description": "0: the contents are not encrypted"},
+        "by": {"$ref": "#/$defs/SignedBy"},
+        "list": {"$ref": "#/$defs/ListNumber", "description": "the newest list of the signer that the hub has taken"},
+        "chain": {"$ref": "#/$defs/ListChain"},
+        "with": {"enum": ["day", "yes", "recovery"]},
+        "text": {"type": "string"},
+        "sig": {"$ref": "#/$defs/Ed25519Sig", "description": "by the key of `with`; beside `yes` by the day key of the same computer"},
+        "yes": {"$ref": "#/$defs/PasskeyYes", "description": "when the yes key is a passkey"},
+        "recoverySig": {"$ref": "#/$defs/Ed25519Sig", "description": "on a list that brings another recovery key: by the new one"}
+      },
+      "dependentSchemas": {"yes": {"properties": {"with": {"const": "yes"}}}},
+      "if": {"properties": {"with": {"const": "recovery"}}},
+      "then": {"properties": {"by": {"const": "recovery"}}},
+      "else": {"properties": {"by": {"not": {"const": "recovery"}}}},
+      "description": "a text on the wire; the place where it stands gives its purpose",
+      "unevaluatedProperties": false
+    },
+    "ChangeSigned": {
+      "type": "object",
+      "required": ["format", "key", "by", "list", "chain", "before", "stamp", "sig"],
+      "properties": {
+        "format": {"const": 1, "description": "another one: \"Update Lunafold\", and nothing of it is used"},
+        "key": {"type": "integer", "minimum": 0, "description": "0: the contents are not encrypted"},
+        "by": {"$ref": "common.json#/$defs/DeviceId"},
+        "list": {"$ref": "#/$defs/ListNumber", "description": "the newest list of the signer that the hub has taken"},
+        "chain": {"$ref": "#/$defs/ListChain"},
+        "before": {"$ref": "common.json#/$defs/Count", "description": "the stamp of what this change replaces, as its writer knew it"},
+        "stamp": {"type": "integer", "minimum": 1},
+        "sig": {"$ref": "#/$defs/Ed25519Sig"}
+      },
+      "description": "`signed` on an entry and on a change (state.md §18)",
+      "unevaluatedProperties": false
+    },
+    "ListSpace": {
+      "type": "object",
+      "required": ["id", "name"],
+      "properties": {"id": {"$ref": "common.json#/$defs/SpaceId"}, "name": {"type": "string", "minLength": 1}},
+      "unevaluatedProperties": false
+    },
+    "RecoveryKeys": {
+      "type": "object",
+      "required": ["sign", "seal"],
+      "properties": {"sign": {"$ref": "#/$defs/Ed25519Key"}, "seal": {"$ref": "values.json#/$defs/SealKey"}},
+      "description": "the public halves of the two keys that come out of the recovery code",
+      "unevaluatedProperties": false
+    },
+    "MachineYes": {
+      "type": "object",
+      "required": ["kind", "key"],
+      "properties": {
+        "kind": {"enum": ["passkey", "password"]},
+        "id": {"$ref": "values.json#/$defs/Base64Url", "description": "the id of the passkey"},
+        "key": {"$ref": "values.json#/$defs/Base64Url", "description": "passkey: SPKI; password: an Ed25519Key"}
+      },
+      "if": {"properties": {"kind": {"const": "passkey"}}},
+      "then": {"required": ["id"]},
+      "else": {"properties": {"key": {"$ref": "#/$defs/Ed25519Key"}, "id": false}},
+      "unevaluatedProperties": false
+    },
+    "ValuesScope": {
+      "type": "object",
+      "required": [],
+      "properties": {"all": {"const": true}, "only": {"type": "array", "items": {"$ref": "values.json#/$defs/ValuesProject"}}},
+      "oneOf": [{"required": ["all"]}, {"required": ["only"]}],
+      "description": "of which projects a machine may have the .env values",
+      "unevaluatedProperties": false
+    },
+    "MachineName": {
+      "$ref": "common.json#/$defs/DeviceName",
+      "pattern": "^[^ ]+(?: [^ ]+)*$",
+      "description": "no space at an end and no two in a row, so that two names that look alike are one"
+    },
+    "Nonce32": {"type": "string", "pattern": "^[A-Za-z0-9_-]{43}$", "description": "32 random bytes, base64url"},
+    "Machine": {
+      "type": "object",
+      "required": ["id", "name", "kind", "since", "day", "seal", "values"],
+      "properties": {
+        "id": {"$ref": "common.json#/$defs/DeviceId"},
+        "name": {"$ref": "#/$defs/MachineName"},
+        "kind": {"enum": ["computer", "server"]},
+        "since": {"$ref": "common.json#/$defs/TimestampMs"},
+        "day": {"$ref": "#/$defs/Ed25519Key"},
+        "seal": {"$ref": "values.json#/$defs/SealKey"},
+        "yes": {"$ref": "#/$defs/MachineYes", "description": "a computer alone"},
+        "folders": {
+          "type": "object",
+          "propertyNames": {"$ref": "common.json#/$defs/SpaceId"},
+          "additionalProperties": {"type": "string", "minLength": 1},
+          "description": "a computer alone: where it has each space"
+        },
+        "files": {
+          "const": "all",
+          "description": "a server alone: it has the whole folder, without what stays on one computer. Absent: no file, and no change of it counts"
+        },
+        "values": {"$ref": "#/$defs/ValuesScope"}
+      },
+      "if": {"properties": {"kind": {"const": "server"}}},
+      "then": {"properties": {"yes": false, "folders": false}},
+      "else": {"properties": {"files": false}},
+      "unevaluatedProperties": false
+    },
+    "MachineList": {
+      "type": "object",
+      "required": ["n", "at", "spaces", "recovery", "machines"],
+      "properties": {
+        "n": {"type": "integer", "minimum": 1},
+        "before": { "$ref": "common.json#/$defs/Sha256", "description": "the hash of the list that it follows; absent: a first one" },
+        "at": {"$ref": "common.json#/$defs/TimestampMs"},
+        "spaces": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/ListSpace"}},
+        "recovery": {"$ref": "#/$defs/RecoveryKeys"},
+        "machines": {
+          "type": "array",
+          "minItems": 1,
+          "items": {"$ref": "#/$defs/Machine"},
+          "contains": {"properties": {"kind": {"const": "computer"}}},
+          "description": "at least one computer"
+        }
+      },
+      "description": "which machines belong to the workspace and what each may do (trust.md §3.1): the text of a Signed, purpose `list`. A reader ignores a field that it does not know",
+      "unevaluatedProperties": false
+    },
+    "Ask16": {"type": "string", "pattern": "^[A-Za-z0-9_-]{22}$", "description": "16 random bytes, base64url: the number of one question (jobs.md §15.1)"},
+    "TokenText": {
+      "type": "object",
+      "required": ["host", "at", "nonce"],
+      "properties": {
+        "host": {"type": "string", "pattern": "^[a-z0-9.-]+(?::[0-9]+)?$", "description": "the hub's own host, so that a false hub cannot use it at the real one"},
+        "at": {"$ref": "common.json#/$defs/TimestampMs", "description": "the clock of the machine; after `clock` the hub's `now`"},
+        "nonce": {"$ref": "#/$defs/Ask16"}
+      },
+      "description": "purpose `token`, the body of POST /v1/trust/token is the Signed (trust.md §10.2)",
+      "unevaluatedProperties": false
+    },
+    "TokenAnswer": {
+      "type": "object",
+      "required": ["token", "device"],
+      "properties": {
+        "token": {"$ref": "auth.json#/$defs/DeviceToken"},
+        "device": {"$ref": "files-api.json#/$defs/Device"}
+      },
+      "description": "the answer of POST /v1/trust/token",
+      "unevaluatedProperties": false
+    },
+    "ListsAnswer": {
+      "type": "object",
+      "required": ["lists"],
+      "properties": {
+        "lists": {"type": "array", "items": {"$ref": "#/$defs/Signed"}, "description": "those with a number above `after`, in order"},
+        "more": {"const": true, "description": "there are more: ask again after the last one"}
+      },
+      "description": "the answer of GET /v1/trust and of GET /v1/join-requests/{id}/trust (trust.md §11.1)",
+      "unevaluatedProperties": false
+    },
+    "JoinAsk": {
+      "type": "object",
+      "required": ["os", "arch", "appVersion", "claimSha256", "accountProof"],
+      "properties": {
+        "os": {"$ref": "common.json#/$defs/Os"},
+        "arch": {"$ref": "common.json#/$defs/Arch"},
+        "appVersion": {"$ref": "common.json#/$defs/Semver"},
+        "claimSha256": {"$ref": "common.json#/$defs/Sha256", "description": "SHA-256 of the claim, which opens the steps of this request"},
+        "accountProof": {"$ref": "auth.json#/$defs/JoinProof"},
+        "roomBytes": {"$ref": "common.json#/$defs/Bytes"}
+      },
+      "description": "the body of POST /v1/join-requests with a list of machines (trust.md §15.1); the answer is a JoinOpenResponse",
+      "unevaluatedProperties": false
+    },
+    "JoinCommit": {
+      "type": "object",
+      "required": ["name", "day", "seal", "commit"],
+      "properties": {
+        "name": {"$ref": "#/$defs/MachineName"},
+        "day": {"$ref": "#/$defs/Ed25519Key"},
+        "seal": {"$ref": "values.json#/$defs/SealKey"},
+        "commit": {"$ref": "common.json#/$defs/Sha256", "description": "of the bytes `join-commit` (trust.md §4.2)"}
+      },
+      "description": "step commit, by the new computer",
+      "unevaluatedProperties": false
+    },
+    "JoinAnswer": {
+      "type": "object",
+      "required": ["list", "nonce"],
+      "properties": {"list": {"$ref": "#/$defs/Signed"}, "nonce": {"$ref": "#/$defs/Nonce32"}},
+      "description": "step answer, by the computer that is on: its newest list",
+      "unevaluatedProperties": false
+    },
+    "JoinOpen": {
+      "type": "object",
+      "required": ["nonce"],
+      "properties": {"nonce": {"$ref": "#/$defs/Nonce32", "description": "the one that `commit` was made with"}},
+      "description": "step open, by the new computer",
+      "unevaluatedProperties": false
+    },
+    "JoinReady": {
+      "type": "object",
+      "required": ["ready"],
+      "properties": {"ready": {"$ref": "#/$defs/Signed", "description": "purpose `join-ready`, its text a JoinReadyText"}},
+      "description": "step ready, by the new computer",
+      "unevaluatedProperties": false
+    },
+    "JoinReadyText": {
+      "type": "object",
+      "required": ["folders"],
+      "properties": {
+        "yes": {"$ref": "#/$defs/MachineYes"},
+        "folders": {
+          "type": "object",
+          "propertyNames": {"$ref": "common.json#/$defs/SpaceId"},
+          "additionalProperties": {"type": "string", "minLength": 1},
+          "description": "where each space will lie there, as far as it is known"
+        },
+        "apart": {"enum": ["managed", "shared"], "description": "somebody else manages it, so it gets no .env values (values.md §12.4)"},
+        "was": {"$ref": "common.json#/$defs/DeviceId", "description": "the computer that this one was before it lost its keys"}
+      },
+      "description": "what the new computer signs before the number is compared (trust.md §15.2)",
+      "unevaluatedProperties": false
+    },
+    "JoinNo": {
+      "type": "object",
+      "required": ["why"],
+      "properties": {"why": {"enum": ["number", "person", "code"]}},
+      "description": "step no, by either side",
+      "unevaluatedProperties": false
+    },
+    "JoinView": {
+      "type": "object",
+      "required": ["state", "expiresAt", "deviceId", "on", "steps"],
+      "properties": {
+        "state": {"enum": ["asks", "in", "no", "ended"], "description": "in: a list names deviceId with the day key of `commit`"},
+        "expiresAt": {"$ref": "common.json#/$defs/TimestampMs"},
+        "deviceId": {"$ref": "common.json#/$defs/DeviceId"},
+        "on": {"type": "array", "items": {"$ref": "common.json#/$defs/DeviceName"}, "description": "the computers that are on, a hint"},
+        "icon": {"type": "array", "items": {"$ref": "common.json#/$defs/DeviceName"}, "description": "those of `on` that are a Mac or a Windows PC, a hint: Lunafold's icon can be there"},
+        "answeredBy": {"$ref": "common.json#/$defs/DeviceId", "description": "whose `answer` it is, a hint"},
+        "steps": {
+          "type": "object",
+          "properties": {
+            "commit": {"$ref": "#/$defs/JoinCommit"},
+            "answer": {"$ref": "#/$defs/JoinAnswer"},
+            "open": {"$ref": "#/$defs/JoinOpen"},
+            "ready": {"$ref": "#/$defs/JoinReady"},
+            "no": {"$ref": "#/$defs/JoinNo"}
+          },
+          "description": "the first text of each step; each side checks them itself",
+          "unevaluatedProperties": false
+        },
+        "space": {"$ref": "files-api.json#/$defs/Space"},
+        "place": {"anyOf": [{"$ref": "common.json#/$defs/RelPath"}, {"type": "null"}], "description": "as in JoinDeviceResponse"},
+        "plan": {"enum": ["free", "paid"]},
+        "madeOn": {"$ref": "common.json#/$defs/DeviceName"},
+        "madeAt": {"$ref": "common.json#/$defs/TimestampMs"}
+      },
+      "description": "the answer of GET /v1/join-requests/{id} with a list of machines (trust.md §15.2). The last five only with `in`; they are shown and decide nothing",
+      "unevaluatedProperties": false
+    },
+    "RunnerKeys": {
+      "type": "object",
+      "required": ["v", "day", "seal", "hostname"],
+      "properties": {
+        "v": {"const": 1},
+        "day": {"$ref": "#/$defs/Ed25519Key"},
+        "seal": {"$ref": "values.json#/$defs/SealKey"},
+        "hostname": {"type": "string"},
+        "workspace": {"$ref": "common.json#/$defs/DeploymentId", "description": "of the list that the server has"},
+        "device": {"$ref": "common.json#/$defs/DeviceId", "description": "its id in that list"}
+      },
+      "description": "what `lunafold runner keys` says over SSH (trust.md §17)",
+      "unevaluatedProperties": false
+    },
+    "RunnerTrust": {
+      "type": "object",
+      "required": ["workspace", "device", "list"],
+      "properties": {
+        "workspace": {"$ref": "common.json#/$defs/DeploymentId"},
+        "device": {"$ref": "common.json#/$defs/DeviceId"},
+        "list": {"$ref": "#/$defs/Signed"}
+      },
+      "description": "what `lunafold runner trust` reads over SSH",
+      "unevaluatedProperties": false
+    },
+    "RunnerTrustAnswer": {
+      "type": "object",
+      "required": ["ok"],
+      "properties": {
+        "ok": {"type": "boolean"},
+        "reason": {"enum": ["not_me", "form", "older", "dropped"]},
+        "name": {"$ref": "common.json#/$defs/DeviceName", "description": "of the machine that the server saw taken off"}
+      },
+      "allOf": [
+        {"if": {"properties": {"ok": {"const": false}}}, "then": {"required": ["reason"]}, "else": {"properties": {"reason": false}}},
+        {
+          "if": {"required": ["reason"], "properties": {"reason": {"const": "dropped"}}},
+          "then": {"required": ["name"]},
+          "else": {"properties": {"name": false}}
+        }
+      ],
+      "description": "what `lunafold runner trust` answers",
+      "unevaluatedProperties": false
+    },
+    "HeldDeletesText": {
+      "type": "object",
+      "required": ["spaceId", "count", "sha256"],
+      "properties": {
+        "spaceId": {"$ref": "common.json#/$defs/SpaceId"},
+        "count": {"type": "integer", "minimum": 0, "description": "the files among them"},
+        "sha256": {"$ref": "common.json#/$defs/Sha256", "description": "of the lines \"<K> <path>\" and a line feed, in the byte order of the paths"}
+      },
+      "description": "what the owner says yes to when many deletes wait on this computer: purpose `deletes`, never sent (state.md §18.7)",
+      "unevaluatedProperties": false
+    },
+    "HereText": {
+      "type": "object",
+      "required": ["kind", "nonce"],
+      "properties": {
+        "kind": {"enum": ["review", "sync-again", "jobs-on", "allow-secret", "open-page", "take-changes"]},
+        "spaceId": {"$ref": "common.json#/$defs/SpaceId"},
+        "path": {"$ref": "common.json#/$defs/RelPath", "description": "of `review` the file that waits, of `sync-again` the project"},
+        "pattern": {"type": "string", "minLength": 1, "maxLength": 512, "description": "of `allow-secret`: one line as in a .gitignore"},
+        "from": {"$ref": "common.json#/$defs/DeviceId", "description": "of `review` who wrote it, of `sync-again` the other computer that keeps the project, of `take-changes` the server"},
+        "count": {"type": "integer", "minimum": 1, "description": "of `take-changes`: how many files"},
+        "contentId": {"$ref": "common.json#/$defs/Sha256", "description": "of `review`: what the change that waits holds"},
+        "stamp": {"type": "integer", "minimum": 1, "description": "of `review`: the stamp of that change"},
+        "gone": {"const": true, "description": "that change deletes the file, or the files"},
+        "nonce": {"$ref": "#/$defs/Ask16", "description": "the program gives it out, and takes it once"}
+      },
+      "allOf": [
+        {"if": {"properties": {"kind": {"enum": ["review", "sync-again"]}}}, "then": {"required": ["spaceId", "path"]}},
+        {"if": {"properties": {"kind": {"const": "allow-secret"}}}, "then": {"required": ["spaceId", "pattern"]}},
+        {"if": {"properties": {"kind": {"const": "take-changes"}}}, "then": {"required": ["from", "count"]}}
+      ],
+      "description": "what the owner allows on this computer alone: purpose `here`, never sent (trust.md §5.1)",
+      "unevaluatedProperties": false
+    },
+    "CompareRequest": {
+      "type": "object",
+      "required": ["spaceId", "ask"],
+      "properties": {
+        "spaceId": {"$ref": "common.json#/$defs/SpaceId"},
+        "ask": {"$ref": "#/$defs/Ask16"},
+        "after": {"$ref": "common.json#/$defs/RelPath", "description": "go on behind this path"}
+      },
+      "description": "the body of POST /v1/devices/{deviceId}/compare (state.md §18.10)",
+      "unevaluatedProperties": false
+    },
+    "CompareLine": {
+      "type": "array",
+      "prefixItems": [
+        {"$ref": "common.json#/$defs/RelPath"},
+        {"type": "integer", "minimum": 1, "maximum": 9007199254740991},
+        {"const": "gone"}
+      ],
+      "minItems": 2,
+      "items": false,
+      "description": "a path with the stamp of the newest change there that the machine knows; with \"gone\" that was a delete"
+    },
+    "CompareResult": {
+      "type": "object",
+      "required": ["lines", "more"],
+      "properties": {
+        "lines": {"type": "array", "items": {"$ref": "#/$defs/CompareLine"}, "description": "in the byte order of the paths, at most `stateCompareMax`"},
+        "more": {"type": "boolean"}
+      },
+      "unevaluatedProperties": false
+    },
+    "CompareAnswer": {
+      "type": "object",
+      "required": ["ask", "of", "spaceId", "after", "at", "result"],
+      "properties": {
+        "ask": {"$ref": "#/$defs/Ask16"},
+        "of": {"const": "compare"},
+        "spaceId": {"$ref": "common.json#/$defs/SpaceId"},
+        "after": {"$ref": "common.json#/$defs/RelPathOrRoot", "description": "that of the question, \"\" for the beginning"},
+        "at": {"$ref": "common.json#/$defs/TimestampMs", "description": "the clock of the machine that answers"},
+        "result": {"$ref": "#/$defs/CompareResult"}
+      },
+      "description": "the text of the answer to a comparison, purpose `answer` (state.md §18.10)",
+      "unevaluatedProperties": false
+    },
+    "SignedVector": {
+      "type": "object",
+      "required": ["name", "purpose", "head", "parts", "hash"],
+      "properties": {
+        "name": {"type": "string", "minLength": 1},
+        "purpose": {"$ref": "#/$defs/SignedPurpose"},
+        "head": {
+          "type": "object",
+          "required": ["format", "key", "by", "list"],
+          "properties": {
+            "format": {"const": 1, "description": "another one: \"Update Lunafold\", and nothing of it is used"},
+            "key": {"type": "integer", "minimum": 0, "description": "0: the contents are not encrypted"},
+            "by": {"$ref": "#/$defs/SignedBy"},
+            "list": {"$ref": "#/$defs/ListNumber", "description": "the newest list of the signer that the hub has taken"},
+            "chain": {"$ref": "#/$defs/ListChain"}
+          },
+          "unevaluatedProperties": false
+        },
+        "parts": {"type": "array", "minItems": 1, "items": {"type": "string"}},
+        "hash": {"$ref": "common.json#/$defs/Sha256", "description": "of the signed bytes"},
+        "signer": {"type": "string", "description": "the name of the key or passkey"},
+        "sig": {"$ref": "#/$defs/Ed25519Sig"},
+        "yes": {"$ref": "#/$defs/PasskeyYes"},
+        "beside": {"type": "string", "description": "with `yes`: the name of the day key that made `sig`"},
+        "number": {"type": "string", "pattern": "^[0-9]{6}$", "description": "what both computers of a join show"}
+      },
+      "unevaluatedProperties": false
+    },
+    "SignedVectors": {
+      "type": "object",
+      "required": ["workspace", "keys", "passkey", "code", "signed"],
+      "properties": {
+        "workspace": {"$ref": "common.json#/$defs/DeploymentId"},
+        "keys": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "required": ["name", "seed", "public"],
+            "properties": {
+              "name": {"type": "string"},
+              "seed": {"$ref": "#/$defs/Ed25519Key", "description": "the private half, made for this file"},
+              "public": {"$ref": "#/$defs/Ed25519Key"}
+            },
+            "unevaluatedProperties": false
+          }
+        },
+        "passkey": {
+          "type": "object",
+          "required": ["name", "public"],
+          "properties": {"name": {"type": "string"}, "public": {"$ref": "values.json#/$defs/Base64Url", "description": "SPKI"}},
+          "unevaluatedProperties": false
+        },
+        "code": {
+          "type": "object",
+          "required": ["text", "bytes", "signSeed", "sign", "seal"],
+          "properties": {
+            "text": {"type": "string", "pattern": "^[0-9A-HJKMNP-TV-Z]{4}(?:-[0-9A-HJKMNP-TV-Z]{4}){7}$"},
+            "bytes": {"$ref": "values.json#/$defs/Base64Url"},
+            "signSeed": {"$ref": "#/$defs/Ed25519Key"},
+            "sign": {"$ref": "#/$defs/Ed25519Key"},
+            "seal": {"$ref": "values.json#/$defs/SealKey"}
+          },
+          "description": "a recovery code and what is worked out of it (trust.md §4.3)",
+          "unevaluatedProperties": false
+        },
+        "signed": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/SignedVector"}}
+      },
+      "description": "normative: Go and TypeScript each check all of them (trust.md §2.4)",
+      "unevaluatedProperties": false
+    }
+  }
+}

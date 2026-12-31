@@ -1,0 +1,3 @@
+LUNAFOLD_TEST_SEED=5200703 x
+  1 srv move     "work/api/trees/in" "extra" #60
+  2 srv move     "work/api-fix" "work/api/trees/in" #70

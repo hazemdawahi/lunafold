@@ -1,0 +1,36 @@
+    used_storm_sync_test.go:78: LUNAFOLD_TEST_SEED=147913071 breaks a promise:
+        - Srv does not have play/game/api/.git/worktrees/api-fix/gitdir, which the hub has
+        The shortest list of steps that still fails:
+          1 srv use, cut "play/game" "" #5
+          2 Ada write    "play/deep/tool/out/x.txt" "" #24
+          3 Ada move     "solo/first.txt" "solo" #25
+          4 Ada move     "play/game/src" "play/game" #36
+          5 srv delete   ".gitignore" "" #37
+          6 srv branch   "work/lib" "" #38
+          7 Bob apply    "" "" #39
+          8 srv apply    "" "" #40
+          9 srv prune    "play/deep/tool" "" #55
+         10 Ada move     "play/deep/tool/src/main.txt" "solo" #56
+         11 Ada restart  "" "" #57
+         12 Ada flush    "" "" #58
+         13 srv apply    "" "" #59
+         14 Bob write    "work/api/plugins/ext/src/a.txt" "" #60
+         15 srv full     "" "" #61
+         16 srv scan     "" "" #62
+         17 Bob mkdir    "play/game/src/game" "" #63
+         18 srv commit   "play/game" "" #64
+         19 srv feed     "" "" #65
+         20 srv delete   "work/lib/src" "" #66
+         21 srv use, cut "work" "" #9
+         22 Bob repo     "play/game/src/game/api" "" #68
+         23 Ada flush    "" "" #69
+         24 Ada move     "work/api" "play/game" #70
+         25 Ada clone    "work/lib" "play/deep/tool" #71
+         26 srv use      "work/api/plugins/ext/src" "" #72
+         27 srv move     "play/deep/tool" "work/api/plugins/ext" #73
+         28 Ada apply    "" "" #74
+         29 srv write    "work/api/new/c.txt" "" #75
+    used_storm_sync_test.go:63: 48 seeds from 147913027 on: 97 projects came by Use, 186 folders joined by themselves, 57 stayed on the server
+--- FAIL: TestServerProjectsStorm (0.00s)
+    --- FAIL: TestServerProjectsStorm/part_1 (149.69s)
+FAIL

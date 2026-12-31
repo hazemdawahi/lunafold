@@ -1,0 +1,43 @@
+    used_storm_sync_test.go:78: LUNAFOLD_TEST_SEED=834498645 breaks a promise:
+        - tok-5- was in the hub, nobody took it away, and it is gone there (it is at ["Srv:work/src/main.txt"])
+        The shortest list of steps that still fails:
+          1 srv feed     "" "" #16
+          2 Bob apply    "" "" #17
+          3 srv use, cut "play/game/src" "" #10
+          4 Bob write    "play/deep/runs/r1/log.txt" "" #19
+          5 srv lost     "" "" #20
+          6 srv move     "play/game" "work" #21
+          7 Ada write    "work/a.txt" "" #22
+          8 Bob apply    "" "" #23
+          9 srv commit   "work" "" #24
+         10 Bob restart  "" "" #25
+         11 srv use      "play/game/src" "" #26
+         12 srv move     "play/game" "play/deep/tool/src" #27
+         13 Bob move     "solo/src" "play/deep/notes" #28
+         14 srv move     "work/first.txt" "play/deep/tool/src/lib" #29
+         15 srv repo     "Game" "" #30
+         16 srv restart  "" "" #31
+         17 srv use      "play/deep" "" #32
+         18 srv scan     "" "" #33
+         19 srv flush    "" "" #34
+         20 Bob clone    "play/deep/tool" "play/deep/extra" #35
+         21 srv write    "play/deep/tool/src/src/main.txt" "" #36
+         22 Bob flush    "" "" #54
+         23 srv branch   "play/deep/tool/src" "" #55
+         24 srv scan     "" "" #56
+         25 srv use, cut "play/deep/extra" "" #9
+         26 Ada apply    "" "" #65
+         27 srv apply    "" "" #66
+         28 Ada clone    "play/deep/extra" "work/api" #67
+         29 srv move     "work/first.txt" "lib" #68
+         30 Ada move     "work/extra/src" "play/deep/solo" #69
+         31 srv repo     "play/tool" "" #70
+         32 Bob delete   "play/deep/tool" "" #71
+         33 srv restart  "" "" #72
+         34 Ada restart  "" "" #73
+         35 srv delete   "play/deep/tool" "" #74
+         36 srv write    "play/game/new/c.txt" "" #75
+    used_storm_sync_test.go:63: 4 seeds from 834498642 on: 6 projects came by Use, 17 folders joined by themselves, 4 stayed on the server
+--- FAIL: TestServerProjectsStorm (0.00s)
+    --- FAIL: TestServerProjectsStorm/part_3 (67.91s)
+FAIL

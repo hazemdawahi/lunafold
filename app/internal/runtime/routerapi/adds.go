@@ -24,14 +24,22 @@ func (c *Client) Status(ctx context.Context) (contract.DeploymentStatus, error) 
 
 // NewServerCode is POST /v1/enrollment-codes with a computer's token: a code that lets the server at address in, and never
 // one that the hub has. It is asked for again after a lost answer, since a newer code for an address ends the older one.
-func (c *Client) NewServerCode(ctx context.Context, name, address string) (contract.EnrollmentCodeResponse, error) {
-	req := contract.CreateEnrollmentCodeRequest{Kind: "machine", For: contract.EnrollForNew, Via: contract.AddViaSSH, Name: name, Address: address}
+// wholeFolder: the owner said yes to the whole folder on it (whole-folder.md §1); without it the server waits for that yes.
+func (c *Client) NewServerCode(ctx context.Context, name, address string, wholeFolder bool) (contract.EnrollmentCodeResponse, error) {
+	req := contract.CreateEnrollmentCodeRequest{Kind: "machine", For: contract.EnrollForNew, Via: contract.AddViaSSH, Name: name, Address: address, WholeFolder: wholeFolder}
 	var out contract.EnrollmentCodeResponse
 	_, _, err := c.ask(ctx, Request{Method: http.MethodPost, Path: "/v1/enrollment-codes", Body: req, Retry: true}, &out)
 	if err == nil && !strings.HasPrefix(out.Code, contract.TokenPrefixEnrollmentCode) {
 		err = errors.New("the hub's answer holds no code")
 	}
 	return out, err
+}
+
+// WholeFolder is POST /v1/devices/{id}/whole-folder with a computer's token: the owner's yes to the whole folder on a server that
+// waits for it.
+func (c *Client) WholeFolder(ctx context.Context, deviceID string) error {
+	_, _, err := c.ask(ctx, Request{Method: http.MethodPost, Path: "/v1/devices/" + url.PathEscape(deviceID) + "/whole-folder", Retry: true}, nil)
+	return err
 }
 
 // AddStopped is POST /v1/adds/{id}/stopped with a computer's token: its add ended, and nothing is at work on the server.

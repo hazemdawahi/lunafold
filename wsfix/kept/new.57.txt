@@ -1,0 +1,12 @@
+    used_storm_sync_test.go:78: LUNAFOLD_TEST_SEED=809499408 breaks a promise:
+        - Srv does not have runs/.git/worktrees/api-fix/gitdir, which the hub has
+        The shortest list of steps that still fails:
+          1 srv full     "" "" #29
+          2 srv write    "runs/b.txt" "" #30
+          3 Ada move     "work/api" "runs" #34
+          4 srv move     ".gitignore" "runs" #37
+          5 srv restart  "" "" #38
+    used_storm_sync_test.go:63: 57 seeds from 809499356 on: 124 projects came by Use, 186 folders joined by themselves, 80 stayed on the server
+--- FAIL: TestServerProjectsStorm (0.00s)
+    --- FAIL: TestServerProjectsStorm/part_1 (159.75s)
+FAIL

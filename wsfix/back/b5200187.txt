@@ -1,0 +1,4 @@
+LUNAFOLD_TEST_SEED=5200187 x
+  1 Ada move     ".gitignore" "runs" #17
+  2 Bob move     "solo" "runs/extra" #26
+  3 Bob flush    "" "" #63

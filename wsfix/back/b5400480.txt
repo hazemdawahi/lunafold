@@ -1,0 +1,10 @@
+LUNAFOLD_TEST_SEED=5400480 x
+  1 Ada repo     "todo.txt" "" #29
+  2 srv cut      "" "" #2
+  3 srv move     "solo" "todo.txt" #37
+  4 srv flush    "" "" #39
+  5 Ada flush    "" "" #40
+  6 srv flush    "" "" #41
+  7 srv move     "todo.txt" "solo" #42
+  8 srv flush    "" "" #46
+  9 Bob flush    "" "" #47

@@ -1,0 +1,7 @@
+LUNAFOLD_TEST_SEED=5100144 x
+  1 Bob worktree "work/lib" "play/deep/tool/new" #22
+  2 Bob restart  "" "" #23
+  3 Ada move     "play/deep/tool" "play/deep/new" #24
+  4 srv apply    "" "" #27
+  5 Ada apply    "" "" #35
+  6 Bob move     "play/deep/tool" "work/game" #38
