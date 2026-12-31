@@ -34,18 +34,19 @@ func TestPrivateFileStore(t *testing.T) {
 	if v, err := s.Get(ctx, contract.KeychainDeviceToken); err != nil || v != privateToken {
 		t.Fatalf("read back: %v", err)
 	}
-	leaked := func(what string) {
+	leaked := func(what, way string) {
 		t.Helper()
 		v, err := s.Get(ctx, contract.KeychainDeviceToken)
 		var exp *ExposedError
-		if !errors.As(err, &exp) || v != "" || !strings.Contains(err.Error(), "Revoke this device") {
+		if !errors.As(err, &exp) || v != "" || !strings.Contains(err.Error(), way) {
 			t.Fatalf("%s: read %q, %v", what, v, err)
 		}
 	}
 	if err := os.Chmod(file, 0o644); err != nil {
 		t.Fatal(err)
 	}
-	leaked("a file others can read")
+	const again = "Type: npx lunafold. It makes the file private again."
+	leaked("a file others can read", again)
 	if err := os.Chmod(file, 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -59,7 +60,7 @@ func TestPrivateFileStore(t *testing.T) {
 	if err := os.Chmod(dir, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	leaked("a folder others can open")
+	leaked("a folder others can open", again)
 	if err := os.Chmod(dir, 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -73,7 +74,7 @@ func TestPrivateFileStore(t *testing.T) {
 	if err := os.Symlink(other, file); err != nil {
 		t.Fatal(err)
 	}
-	leaked("a link")
+	leaked("a link", "Delete it, then type: "+contract.SetupCommand(""))
 	if v, err := (FileStore{Dir: dir}).Get(ctx, contract.KeychainDeviceToken); err != nil || v != privateToken {
 		t.Fatalf("the machine's store keeps reading as before: %q %v", v, err)
 	}
