@@ -30,7 +30,8 @@
 #
 # All of it is Lunafold as people get it. LUNAFOLD_TEST_SESSIONS=on runs the same tests with sessions that Lunafold starts
 # itself (contracts/config.md §3), and those that are only about them: an agent's software, sign-in and added agents. --projects
-# and --gpu are always about these.
+# and --gpu are always about these. LUNAFOLD_TEST_BIG_FILES=on wakes the separate way for very large files, which is asleep in
+# what people get, and runs the test about it, TestOwnServerBigFiles.
 set -eu
 case ${1:-} in
   '' | --all-arch | --own-server | --projects | --gpu) ;;
