@@ -12,13 +12,12 @@ import type {
   FirstLook,
   FolderProjects,
   FolderSize,
-  JoinYes,
   MachineProvider,
   MachineProviderSetup,
   MachineStatus,
-  OwnerPasskey,
   Passkey,
   Plan,
+  RoomCheck,
   SetupCodeResponse,
   Space,
   StorageKind,
@@ -38,6 +37,8 @@ export interface ExecOptions {
    * back when it ends (`Keys.lend`). stdout/stderr are then not captured.
    */
   inherit?: boolean;
+  /** With `inherit`: its stdout is its answer to setup and is captured. The rest of the terminal stays its own. */
+  answers?: true;
   timeoutMs?: number;
   /** Gets the child's output as it arrives, each piece with the stream it came from; it is captured as well. */
   onOutput?: (text: string, stream: "stdout" | "stderr") => void;
@@ -343,27 +344,19 @@ export interface RouterClient {
 
 // ---- local tools --------------------------------------------------------------------------------------------------
 
-/** What a new computer knows of its request, and the hub's answer to it. It holds the claim: it travels on stdin alone. */
-export interface JoinCheck {
-  yes: JoinYes;
-  passkeys: OwnerPasskey[];
-  /** As the hub named it, without a port. */
-  host: string;
-  requestId: string;
-  claim: string;
-  name: string;
-  number: string;
-  /** The private half of the seal key that the request named. With "ok" the program keeps it for this computer (values.md §10.1). */
-  sealPrivate: string;
-  /** The hub's time in ms: a new computer's clock can be wrong. */
-  now: number;
+/**
+ * What `lunafold trust` is asked (contracts/trust.md §14 to §17). `first`: list 1 of a new workspace. `new`: a new first list
+ * after `--recover`. `join`: this computer into a workspace that is there. `server`: a server into the list.
+ */
+export type TrustCall = "first" | "new" | "join" | "server";
+/** `code` is a word that setup may know; the two sentences are for the person as they are. */
+export interface TrustNo {
+  ok: false;
+  code: string;
+  what: string;
+  fix?: string;
 }
-
-export interface JoinChecked {
-  result: "ok" | "wrong_number" | "false";
-  /** With "ok", when this computer has a device token from before: the hub takes that device away with the yes. */
-  oldTokenSha256?: string;
-}
+export type TrustAnswer = ({ ok: true } & Record<string, unknown>) | TrustNo;
 
 export interface RunningJob {
   id: string;
@@ -375,10 +368,12 @@ export interface LunafoldCli {
   /** `lunafold keychain set device-token`, token on stdin. */
   keychainSetDeviceToken(bin: string, token: string): Promise<void>;
   /**
-   * `lunafold join-check` with `yes` as JSON on stdin (auth.md §4.7): whether the owner signed for this computer and for
-   * the number on its screen. After "ok" the program trusts the passkeys that came with it, until a new token is kept.
+   * `lunafold trust <call>` with `asks` as JSON on stdin. It has the terminal and opens the local page: keys, the recovery code,
+   * the number and the yes are between it and the person. Setup never sees a key, a code or a password, and gets one answer.
    */
-  joinCheck(bin: string, yes: JoinCheck): Promise<JoinChecked>;
+  trust(bin: string, call: TrustCall, asks: Record<string, unknown>): Promise<TrustAnswer>;
+  /** `lunafold yes --waiting`, with the terminal: asks what waits for the person now, and says nothing where nothing does. */
+  waiting(bin: string): Promise<void>;
   /**
    * `lunafold projects --keep-here <path>` (keep-here.md §9): it is in the program's list, or this fails with the reason. With a
    * `SetupError` when that folder cannot stay alone, whatever is tried.
@@ -398,8 +393,6 @@ export interface LunafoldCli {
    * 0; what Claude shows is never read.
    */
   agentLogin(bin: string, host: string, ifNeeded: boolean): Promise<boolean>;
-  /** `lunafold values trust --ssh <host>` (values.md §3.3): this computer reads the server's key itself. true when it did. */
-  valuesTrust(bin: string, host: string): Promise<boolean>;
   /** `lunafold at-home <ip/prefix> <gateway mac>`: this computer is on that server's own network for sure (lib/at-home.ts). */
   atHome(bin: string, ip: string, gateway: string): Promise<boolean>;
   /** `lunafold data-link connect` (lib/data-key.ts): "" once big files go straight to the server, else one word on why not. */
@@ -416,6 +409,8 @@ export interface Look {
   size(bin: string, folder: string, maxBytes: number): Promise<FolderSize | null>;
   /** `first-look --projects <dir>`: at most `setupKeepListMax`, the last used first. */
   projects(bin: string, folder: string): Promise<FolderProjects | null>;
+  /** `first-look --room <dir>` (state.md §2.6): what of the linked folder goes up, and whether it has room. Within `setupRoomCheckMs`. */
+  room(bin: string, folder: string): Promise<RoomCheck | null>;
   /**
    * `first-look --hub`: `GET /v1/status` with the token this computer keeps, for a run that no longer holds it. `refused`:
    * the hub does not take that token any more, so this computer may join again. `no_key`: it is not there or cannot be read.

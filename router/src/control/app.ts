@@ -13,6 +13,7 @@ import {
   type GuardConfirmation,
   type JsonObject,
   type Lock,
+  type MachineList,
   type Mode,
   type Plan,
   type PurgeResponse,
@@ -24,6 +25,7 @@ import {
   type Warning,
 } from "../../../contracts/ts/src/index.ts";
 import { FilesError, type FilesPrincipal } from "../../../contracts/ts/src/files-service.ts";
+import { awakeIn, SLEEPING, type Awake } from "../../../contracts/ts/src/launch.ts";
 import type { MachineProvider } from "../../../contracts/ts/src/machine-provider.ts";
 import { pastedLine } from "../../../contracts/ts/src/server-add.ts";
 import { takeCalls } from "../blobs/calls.ts";
@@ -32,13 +34,13 @@ import { capsOf } from "../lib/caps.ts";
 import { DAY_MS, nextUtcMidnight, now, utcDay } from "../lib/clock.ts";
 import { sha256Hex } from "../lib/crypto.ts";
 import { retryAfterOf, toFilesError } from "../lib/http.ts";
-import { canonicalJson } from "../lib/json.ts";
+import { sortedJson } from "../lib/json.ts";
 import { blobKey, blobStore, type BlobStore } from "../lib/store.ts";
 import { Adds } from "./adds.ts";
 import { agentRoutes } from "./agents.ts";
 import { Ask } from "./ask.ts";
 import { Auth } from "./auth.ts";
-import { refuseWhileOff } from "./background.ts";
+import { isAgentNs, refuseWhileOff } from "./background.ts";
 import { Data } from "./data/host.ts";
 import { dataRoutes } from "./data/messages.ts";
 import { DayCount } from "./daycount.ts";
@@ -59,6 +61,8 @@ import { Jobs, type JobsHost } from "./jobs.ts";
 import { Joins } from "./joins.ts";
 import { jobStartRoutes } from "./job-start.ts";
 import { Keep } from "./keep.ts";
+import { listRoutes, Lists } from "./lists.ts";
+import { refuseAsleep } from "./launch.ts";
 import { Machine, type MachineHost } from "./machine.ts";
 import { Maintenance } from "./maintenance.ts";
 import { Notify, type NotifyHost } from "./notify/notify.ts";
@@ -69,8 +73,10 @@ import { RateLimiter } from "./ratelimit.ts";
 import { isOwnServer, machineStatusOf, ownServers, powerHost, takesServers } from "./power/host.ts";
 import { Orders } from "./power/orders.ts";
 import { powerRoutes } from "./power/routes.ts";
+import { onlyHowMuch } from "./reports.ts";
 import { authRoutes, passkeys } from "./routes-auth.ts";
 import { filesRoutes } from "./routes-files.ts";
+import { compareRoutes } from "./routes-compare.ts";
 import { jobRoutes } from "./routes-jobs.ts";
 import { joinRoutes } from "./routes-joins.ts";
 import { keepRoutes } from "./routes-keep.ts";
@@ -88,6 +94,7 @@ import { OwnerKeys, ownerKeyRoutes } from "./owner-key.ts";
 import { computerValuesRoutes, ValuesComputers } from "./values-computers.ts";
 import { foldersChanged, tellValuesChanged, Values, valuesRoutes } from "./values.ts";
 import { Warnings } from "./warnings.ts";
+import { serverGets, refuseWithoutYes, waitsForYes } from "./whole-folder.ts";
 import * as ws from "./ws.ts";
 
 /** Set by the release build: `wrangler deploy --dry-run --define LUNAFOLD_ROUTER_VERSION:'"<version>"'` (config.md §4). */
@@ -108,6 +115,10 @@ export class App implements SessionsHost, MachineHost, NotifyHost {
   readonly plan: Plan;
   /** Sessions of our own (config.md §3): read once here, and no route changes it. */
   readonly sessionsOn: boolean;
+  /** The separate way for very large files is awake. Else every device syncs each file as an ordinary one, whatever it says. */
+  readonly bigFilesOn: boolean;
+  /** Whether a feature is awake here; none is for people in this version (launch.md). */
+  readonly awake: Awake;
   readonly version = ROUTER_VERSION;
   readonly settingsStore: SettingsStore;
   readonly warnings: Warnings;
@@ -137,6 +148,7 @@ export class App implements SessionsHost, MachineHost, NotifyHost {
   readonly startKeys: StartKeys;
   readonly orders: Orders;
   readonly joins: Joins;
+  readonly lists: Lists;
   readonly adds: Adds;
   private readonly routes: Route[];
   private readonly commitEnv: CommitEnv;
@@ -167,13 +179,16 @@ export class App implements SessionsHost, MachineHost, NotifyHost {
     this.rpId = env.LUNAFOLD_RP_ID;
     this.plan = env.LUNAFOLD_PLAN === "free" ? "free" : "paid";
     this.sessionsOn = env.LUNAFOLD_SESSIONS === "on";
+    this.bigFilesOn = env.LUNAFOLD_BIG_FILES === "on";
+    this.awake = awakeIn(env);
     this.settingsStore = new SettingsStore(this.db, env.FLY_REGION ?? null, () => (this.home === "own" ? DEFAULTS.doRoomBytes : Infinity));
     this.warnings = new Warnings(this.db, () => this.statusChanged());
     this.rate = new RateLimiter(this.db, this.warnings);
     this.auth = new Auth(this.db, this.rate, this.origin);
-    this.devices = new Devices(this.db, (deviceId) => this.hub.infoOf(deviceId));
-    this.files = new FilesEngine(this.db, (ns, path, lock) => this.lockChanged(ns, path, lock), env.BLOBS === undefined ? undefined : DEFAULTS.doSessionVersionsMax, this.sessionsOn);
+    this.devices = new Devices(this.db, (deviceId) => this.hub.infoOf(deviceId), this.awake);
+    this.files = new FilesEngine(this.db, (ns, path, lock) => this.lockChanged(ns, path, lock), env.BLOBS === undefined ? undefined : DEFAULTS.doSessionVersionsMax, this.sessionsOn, this.awake);
     this.keep = new Keep(this);
+    this.lists = new Lists(this);
     this.projects = new Projects(this.db, this.files, this.warnings, () => this.sessions.sessions(), (ns) => this.devices.serversOf(ns), this.sessionsOn, (ns, path) => this.keep.closed(ns, path));
     this.guards = new Guards(
       this.db,
@@ -184,7 +199,10 @@ export class App implements SessionsHost, MachineHost, NotifyHost {
       (row) => this.guardResolved(row.guard, row.principal),
       (p) => this.waitUntil(p),
     );
-    this.hub = new Hub(ctx, this.db, now, this.sessionsOn);
+    this.hub = new Hub(ctx, this.db, now, this.sessionsOn, this.awake, (deviceId) => {
+      const d = this.devices.get(deviceId);
+      return d !== null && waitsForYes(d);
+    });
     this.ask = new Ask(this.hub, DEFAULTS.jobAsksMax);
     this.jobs = this.makeJobs();
     this.data = new Data(this);
@@ -220,13 +238,15 @@ export class App implements SessionsHost, MachineHost, NotifyHost {
       ...miscRoutes(), ...authRoutes(), ...filesRoutes(), ...sessionRoutes(), ...agentRoutes(), ...pushRoutes(), ...startKeyRoutes(), ...valuesRoutes(), ...jobStartRoutes(),
       ...joinRoutes(), ...powerRoutes(this.orders, machineStatusOf), ...portRoutes(), ...dataRoutes(this.data.desk, (id) => this.files.nsRow(id)?.kind === "space"),
       ...computerValuesRoutes(), ...ownerKeyRoutes(),
-      ...jobRoutes(() => this), ...keepRoutes(),
+      ...jobRoutes(() => this), ...compareRoutes(() => this), ...keepRoutes(), ...listRoutes(),
     ];
     this.commitEnv = {
       engine: this.files,
       db: this.db,
       quota: this.quota,
       settings: () => this.settings(),
+      list: () => this.trustList(),
+      workspace: () => this.deployment()?.deploymentId ?? "",
       sessionsOn: this.sessionsOn,
       closed: (ns, targets, at) => this.keep.check(ns, targets, at),
       fence: (sid) => {
@@ -247,6 +267,7 @@ export class App implements SessionsHost, MachineHost, NotifyHost {
       guardWindow: (ns, principal, since) => this.guards.window(ns, principal, since),
       big: this.data.desk,
       losses: (ns, deviceId, since) => {
+        if (!this.bigFilesOn) return { count: 0, held: null, files: 0 };
         const l = this.data.desk.losses(ns, deviceId, since);
         return l.held !== null && this.guards.has(l.held) ? { ...l, held: null } : l;
       },
@@ -404,6 +425,7 @@ export class App implements SessionsHost, MachineHost, NotifyHost {
     this.projects.reset();
     this.forwards.reset();
     this.keep.reset();
+    this.lists.reset();
   }
 
   statusChanged(): void {
@@ -512,7 +534,7 @@ export class App implements SessionsHost, MachineHost, NotifyHost {
   // -- machine host ---------------------------------------------------------------------------------
 
   provider(): MachineProvider | null {
-    return providerFor(this.env);
+    return this.env.LUNAFOLD_MACHINE_PROVIDER === "fly" && !this.awake("fly") ? null : providerFor(this.env);
   }
 
   machineDevice(): StoredDevice | null {
@@ -532,7 +554,7 @@ export class App implements SessionsHost, MachineHost, NotifyHost {
   }
 
   wanted(at: number): boolean {
-    return this.sessions.machineWanted(at);
+    return this.awake("power") && this.sessions.machineWanted(at);
   }
 
   grantInFlight(): boolean {
@@ -605,6 +627,11 @@ export class App implements SessionsHost, MachineHost, NotifyHost {
 
   // -- files ----------------------------------------------------------------------------------------
 
+  /** The newest list of machines (trust.md §3); null while the workspace has none. */
+  trustList(): MachineList | null {
+    return this.lists.newest();
+  }
+
   /** state.md §12 item 3: the device whose lease of a session in that worktree was granted last, else the primary laptop. */
   gitAuthority(spaceId: string, root: string): string | null {
     for (const r of this.db.all<{ cwd: string; device: string }>("SELECT cwd, device FROM lease_cwd WHERE space = ? ORDER BY at DESC", spaceId)) {
@@ -617,7 +644,7 @@ export class App implements SessionsHost, MachineHost, NotifyHost {
   }
 
   async commit(p: CommitPrincipal, ns: string, req: CommitRequest, route: string, opts: { hash?: string; historyOp?: HistoryOp; skipGuards?: boolean } = {}): Promise<CommitResult> {
-    const hash = opts.hash ?? (await sha256Hex(canonicalJson(req)));
+    const hash = opts.hash ?? (await sha256Hex(sortedJson(req)));
     const at = now();
     const call = { p, ns, req, route, hash, at, ...(opts.historyOp !== undefined ? { historyOp: opts.historyOp } : {}), ...(opts.skipGuards === true ? { skipGuards: true } : {}) };
     const out = evaluateCommit(this.commitEnv, call);
@@ -970,7 +997,7 @@ export class App implements SessionsHost, MachineHost, NotifyHost {
     });
   }
 
-  private storageStatus(): StorageStatus {
+  private storageStatus(names: boolean): StorageStatus {
     const { env, ownStorage } = this;
     const inOwn = this.home === "own";
     const move = this.maintenance.move.view();
@@ -984,7 +1011,7 @@ export class App implements SessionsHost, MachineHost, NotifyHost {
       ...(this.room(true) === 0 ? { full: true } : {}),
       ...(env.BLOBS === undefined || (inOwn && ownStorage) ? {} : { own: true }),
       ...(move === undefined ? {} : { move }),
-      ...(waiting === null ? {} : { waiting }),
+      ...(waiting === null ? {} : { waiting: names ? waiting : onlyHowMuch(waiting) }),
       ...(historyFrom === 0 ? {} : { historyFrom }),
     };
   }
@@ -1006,13 +1033,15 @@ export class App implements SessionsHost, MachineHost, NotifyHost {
     }
     const adds = this.adds.list(at);
     const servers = ownServers(this);
-    const warnings: Warning[] = [...this.warnings.list(at)];
+    // A start key of an earlier version sleeps: that it failed then is no news, and nobody can act on it.
+    const warnings: Warning[] = this.warnings.list(at).filter((w) => (w.code !== "start_key_failed" || this.awake("power")) && (w.code !== "app_password_exposed" || this.awake("file_apps")));
     for (const d of this.devices.active()) {
       // Its texts name files, also such that are only there: another device hears no more than the code.
       for (const w of d.report?.warnings ?? []) warnings.push({ ...w, ...(names ? {} : { message: "", details: null }), deviceId: d.deviceId });
     }
     const joins = this.joins.list(at);
     const jobs = this.jobs.recent(at);
+    const awake = SLEEPING.filter((f) => f !== "sessions" && this.awake(f));
     if (this.quotaStep(at) > 0) {
       const spent = this.quota.spent(at);
       const what = spent.quota === "doRequestsPerDay" ? "request" : "database write";
@@ -1031,19 +1060,27 @@ export class App implements SessionsHost, MachineHost, NotifyHost {
       ...(servers.length === 0 ? {} : { machines: servers.map((d) => this.machine.view(at, d)) }),
       spaces: this.files.spaces(),
       sync: { namespaces: this.files.namespaces().map((n) => ({ namespace: n.id, headSeq: n.head_seq, trackedFiles: n.tracked_files, totalBytes: n.total_bytes })) },
-      guards: this.data.desk.guards(this.guards.list("pending", at)),
+      guards: this.guardsShown("pending", at),
       sessions: counts,
       warnings,
       ...(ownerYes === null ? {} : { ownerYes }),
       passkeys: { newest: newest === undefined ? null : { name: newest.name, createdAt: newest.createdAt } },
       ...(joins.length === 0 ? {} : { joins }),
-      storage: this.storageStatus(),
+      storage: this.storageStatus(names),
       connects: [...this.joins.connects(), ...this.adds.connects(at)],
       ...(adds.length === 0 ? {} : { adds }),
       ports: this.forwards.status(at),
       ...(this.sessionsOn ? { agentSessions: true as const } : {}),
+      ...(awake.length === 0 ? {} : { awake }),
       ...(jobs.length === 0 ? {} : { jobs }),
+      folder: serverGets(this, at),
     };
+  }
+
+  /** The deletes that wait, without those in an agent's namespace while no device reaches one. */
+  guardsShown(state: "all" | "pending", at: number): GuardConfirmation[] {
+    const guards = this.data.guards(this.guards.list(state, at));
+    return this.awake("agent_state") ? guards : guards.filter((g) => !isAgentNs(g.namespace));
   }
 
   // -- entry points ---------------------------------------------------------------------------------
@@ -1141,6 +1178,8 @@ export class App implements SessionsHost, MachineHost, NotifyHost {
       if (resolved.setCookie !== undefined) cookies.push(resolved.setCookie);
       checkAllowed(m.route.allow, resolved.principal);
       if (!this.sessionsOn) refuseWhileOff(m.route, resolved.principal);
+      refuseAsleep(m.route, resolved.principal, this.awake);
+      refuseWithoutYes(this, m.route, resolved.principal);
       // Two things go on when the hub's day is over: `batch-get`, with which a device gets its files, only reads (D-1126), and
       // access can always be taken away and work be stopped (D-1129). A route with `ownDay` answers that by itself.
       const reads = call.method === "GET" || call.method === "HEAD" || call.path === "/v1/blobs/batch-get";
@@ -1208,7 +1247,7 @@ export class App implements SessionsHost, MachineHost, NotifyHost {
 
   /** What is due now, but for the cleanup: the checks of start keys, leases and moves, the machine, presence, and rings. */
   private tick(at: number): void {
-    this.waitUntil(this.startKeys.tick(at));
+    if (this.awake("power")) this.waitUntil(this.startKeys.tick(at)); // no key of an earlier version is tried
     this.run(() => {
       const before = this.machine.state(at);
       this.sessions.tick(at);
@@ -1286,6 +1325,7 @@ export class App implements SessionsHost, MachineHost, NotifyHost {
 
   /** push.md §6: apart from the sessions' own run, so that a fault here stops no lease. */
   private sendDuePushes(at: number): void {
+    if (!this.awake("push")) return;
     try {
       const jobs = this.run(() => this.notify.due(at, DEFAULTS.pushSendsPerRun - this.pushed));
       this.pushed += jobs.length;
@@ -1357,7 +1397,7 @@ export class App implements SessionsHost, MachineHost, NotifyHost {
       this.resetCaches();
     }
     for (const ns of this.projects.takeWaiting()) this.waitUntil(this.readGitFiles(ns));
-    const deadlines = [this.sessions.nextDeadline(at), this.machine.nextDeadline(at), this.maintenance.nextDeadline(at, this.cleaning), this.notify.nextDeadline(), this.startKeys.nextDeadline(), this.orders.nextDeadline(), this.joins.nextDeadline(), this.computers.nextDeadline(), this.adds.nextChangeAt(at), this.forwards.nextDeadline(at), this.data.nextDeadline(), this.nextOld(at)];
+    const deadlines = [this.sessions.nextDeadline(at), this.machine.nextDeadline(at), this.maintenance.nextDeadline(at, this.cleaning), this.awake("push") ? this.notify.nextDeadline() : null, this.awake("power") ? this.startKeys.nextDeadline() : null, this.orders.nextDeadline(), this.joins.nextDeadline(), this.computers.nextDeadline(), this.adds.nextChangeAt(at), this.forwards.nextDeadline(at), this.data.nextDeadline(), this.nextOld(at)];
     const times = deadlines.filter((t): t is number => t !== null);
     if (times.length === 0) return;
     const next = Math.max(Math.min(...times), at + 100);

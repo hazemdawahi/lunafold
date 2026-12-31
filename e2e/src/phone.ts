@@ -4,7 +4,7 @@ import { createHash, randomBytes } from "node:crypto";
 import type { DeviceSync } from "../../contracts/ts/src/index.ts";
 import type { JoinDoorResponse, JoinRequest } from "../../contracts/ts/src/join.ts";
 import type { MachinePower, PowerStopRequest } from "../../contracts/ts/src/power.ts";
-import type { ValuesProject, ValuesView, ValuesYes } from "../../contracts/ts/src/values.ts";
+import type { ValuesView } from "../../contracts/ts/src/values.ts";
 import { ANSWER_MS, HttpError, idempotencyKey, requestJson, type JsonResponse } from "./http.ts";
 import { SoftAuthenticator, type CreationOptionsJSON, type RequestOptionsJSON } from "./webauthn.ts";
 
@@ -412,19 +412,7 @@ export class Phone {
   /** Trust on a folder's card (files-api.md §10.3, D-344): a passkey step-up, then the tap on the list that was shown. */
   async trustRequest(requestId: string, card: TrustCard): Promise<SessionRequest> {
     await this.stepUp();
-    return this.tapTrust(requestId, card);
-  }
-
-  /** The tap alone, which a passkey prompt just before it lets through. */
-  private async tapTrust(requestId: string, card: TrustCard): Promise<SessionRequest> {
     return (await this.web<SessionRequest>("POST", `/v1/session-requests/${requestId}/trust`, { listedAt: card.listedAt })).body;
-  }
-
-  /** The tap on a card that asks for the project's values too: one passkey prompt gives the yes and trusts the folder (values.md §5.6). */
-  async trustWithValues(requestId: string, card: TrustCard): Promise<{ request: SessionRequest; yes: ValuesYes }> {
-    if (card.values === undefined) throw new Error("the card asks for no values");
-    const yes = await this.allowValues({ spaceId: card.spaceId, root: card.values.root }, card.values.deviceId);
-    return { request: await this.tapTrust(requestId, card), yes };
   }
 
   /** The same for a session whose prompt waits (D-348). */
@@ -433,21 +421,9 @@ export class Phone {
     await this.web("POST", `/v1/sessions/${encodeURIComponent(sessionId)}/trust`, { listedAt: card.listedAt }, [202]);
   }
 
-  /** GET /v1/values (values.md §4.3): the names of environment values, who has a copy of them, and the yeses. */
+  /** GET /v1/values (values.md §4.3): the names of environment values, and who has a copy of them. */
   async values(): Promise<ValuesView> {
     return (await this.web<ValuesView>("GET", "/v1/values")).body;
-  }
-
-  /** The owner's yes to a project's values on a machine (values.md §5.2), signed by the passkey; null: every one of them. */
-  async allowValues(project: ValuesProject | null, deviceId: string | null): Promise<ValuesYes> {
-    const opts = await this.web<{ ceremonyId: string; optionsJSON: RequestOptionsJSON }>("POST", "/v1/values/yes/options", { project, deviceId });
-    const response = this.authenticator.get(opts.body.optionsJSON, this.origin);
-    return (await this.web<ValuesYes>("POST", "/v1/values/yes", { ceremonyId: opts.body.ceremonyId, response })).body;
-  }
-
-  /** DELETE /v1/values/yes/{id} (values.md §5.4). */
-  async takeValuesBack(yesId: string): Promise<void> {
-    await this.web("DELETE", `/v1/values/yes/${yesId}`);
   }
 
   async session(sessionId: string): Promise<SessionSummary & Record<string, unknown>> {

@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"strings"
 
@@ -16,6 +17,52 @@ import (
 // The entry of Lunafold's tools in the settings of the agents on this computer (config.md §7). What goes wrong with one
 // agent's file is a line on stderr and no failure: setup shows it and goes on.
 
+// plainPath is a path of a PC that both of its shells read without quotes.
+var plainPath = regexp.MustCompile(`^[\w@+:,.\\-]+$`)
+
+// toolLines say how each agent on the PATH gets Lunafold's tools. No agent is started, and none of its settings is read.
+func (e *Env) toolLines() []string {
+	program := e.toolProgram()
+	if st, err := os.Stat(program); err != nil || !st.Mode().IsRegular() {
+		return nil
+	}
+	typed := "~/.lunafold/bin/lunafold"
+	if runtime.GOOS == "windows" {
+		if typed = program; !plainPath.MatchString(typed) {
+			typed = `"` + typed + `"`
+		}
+	}
+	var lines []string
+	for _, p := range contract.AgentProfiles() {
+		if p.ToolServer != nil && e.onPath(p.Find.Commands[0]) {
+			lines = append(lines, fmt.Sprintf("Let %s use your other machines: %s %s lunafold -- %s mcp", p.Name, p.Find.Commands[0], strings.Join(p.ToolServer.Add, " "), typed))
+		}
+	}
+	return lines
+}
+
+// toolProgram is what the entry starts.
+func (e *Env) toolProgram() string {
+	program := "lunafold"
+	if runtime.GOOS == "windows" {
+		program += ".exe"
+	}
+	return filepath.Join(e.paths().Root, "bin", program)
+}
+
+// onPath: a relative folder of the PATH does not count.
+func (e *Env) onPath(program string) bool {
+	for _, dir := range filepath.SplitList(e.getenv("PATH")) {
+		if !filepath.IsAbs(dir) {
+			continue
+		}
+		if _, err := exec.LookPath(filepath.Join(dir, program)); err == nil {
+			return true
+		}
+	}
+	return false
+}
+
 func (e *Env) toolBook() string { return filepath.Join(e.paths().StateDir, "agent-tools.json") }
 
 // toolAgents are the agents that can have the entry. ad is Claude Code's adapter, or nil when there is none.
@@ -24,15 +71,7 @@ func (e *Env) toolAgents(ad contract.AgentAdapter) []toolentry.Agent {
 		if st, err := os.Stat(folder); err == nil && st.IsDir() {
 			return true
 		}
-		for _, dir := range filepath.SplitList(e.getenv("PATH")) {
-			if !filepath.IsAbs(dir) {
-				continue
-			}
-			if _, err := exec.LookPath(filepath.Join(dir, program)); err == nil {
-				return true
-			}
-		}
-		return false
+		return e.onPath(program)
 	}
 	var all []toolentry.Agent
 	if claude, ok := ad.(interface {
@@ -53,11 +92,7 @@ func (e *Env) toolAgents(ad contract.AgentAdapter) []toolentry.Agent {
 }
 
 func (e *Env) installTools(ad contract.AgentAdapter) {
-	program := "lunafold"
-	if runtime.GOOS == "windows" {
-		program += ".exe"
-	}
-	in, notes := toolentry.Install(e.toolBook(), filepath.Join(e.paths().Root, "bin", program), e.toolAgents(ad))
+	in, notes := toolentry.Install(e.toolBook(), e.toolProgram(), e.toolAgents(ad))
 	e.saidOfTools("Lunafold's tools are in ", in, notes)
 }
 

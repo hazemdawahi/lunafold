@@ -21,29 +21,30 @@ import (
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/restore"
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/runner"
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/values"
+	"github.com/hazemdawahi/lunafold/app/internal/signing"
 	lfsync "github.com/hazemdawahi/lunafold/app/internal/sync"
 )
 
-// runValues is `lunafold values send|trust|forget|bring|allow|make` (values.md §7). None of them prints a value, and none is in the help:
+// runValues is `lunafold values send|forget|bring|allow|take-back|make` (values.md §7). None of them prints a value, and none is in the help:
 // the daemon and setup do by themselves what an owner needs.
 func runValues(ctx context.Context, e *Env, args []string) error {
 	if len(args) > 0 {
 		switch args[0] {
 		case "send":
 			return runValuesSend(ctx, e, args[1:])
-		case "trust":
-			return runValuesTrust(ctx, e, args[1:])
 		case "forget":
 			return runValuesForget(ctx, e, args[1:])
 		case "bring":
 			return runValuesBring(ctx, e, args[1:])
 		case "allow":
-			return runValuesAllow(ctx, e, args[1:])
+			return runValuesMay(ctx, e, args[1:], true)
+		case "take-back":
+			return runValuesMay(ctx, e, args[1:], false)
 		case "make":
 			return runValuesMake(e, args[1:])
 		}
 	}
-	return usageError{"expected send, trust, forget, bring, allow or make"}
+	return usageError{"expected send, forget, bring, allow, take-back or make"}
 }
 
 // leftOut says why an environment file is not sent, or stays as it is when values came for it, beside restore.Stays.
@@ -68,15 +69,19 @@ var outcomes = map[values.Outcome]string{
 	values.Refused: "not taken, since something changed just now: run this again",
 }
 
-var keyStates = map[values.KeyState]string{
-	values.KeyNone:    "its Lunafold is older and has no key: update it",
-	values.KeyUnknown: "this computer does not know its key: run `lunafold values trust --ssh [user@]host`",
-	values.KeyChanged: "it has another key than the one this computer knows. If you set it up again or gave it a new disk, run `lunafold values trust --ssh [user@]host`; if not, somebody may be in its place",
-	values.KeyRemoved: "your hub said that it was removed, and lists it again. Remove it and connect it again; if you never removed it, somebody may be in your hub",
+// valuesComputer is this computer's half of project values (values.md), for its own hub and by its signed list of machines.
+func (e *Env) valuesComputer(ctx context.Context) (*values.Computer, error) {
+	api, cfg, err := e.api(ctx)
+	if err != nil {
+		return nil, err
+	}
+	d := signing.Open(e.paths().StateDir)
+	d.Hub = api
+	return &values.Computer{API: api, Dir: e.paths().Root, DeploymentID: cfg.DeploymentID, DeviceID: cfg.DeviceID, Now: e.Now, Book: d}, nil
 }
 
 // runValuesSend is `lunafold values send [folder]`: it seals the environment files of the folder's project for each machine
-// whose key this computer knows (values.md §4).
+// of the signed list that may have them, and for the recovery code (values.md §4, §12.2).
 func runValuesSend(ctx context.Context, e *Env, args []string) error {
 	f, pos, err := flags(args)
 	if err == nil {
@@ -116,7 +121,7 @@ func runValuesSend(ctx context.Context, e *Env, args []string) error {
 	sealed := false
 	for _, f := range rep.Files {
 		e.printf("  %s: %s\n", f.Name, count(f.Values, "value"))
-		for _, m := range slices.Concat(rep.Machines, rep.Computers) {
+		for _, m := range slices.Concat([]values.MachineReport{{DeviceID: contract.ToRecovery, Name: "your recovery code"}}, rep.Machines, rep.Computers) {
 			if o, ok := f.Outcomes[m.DeviceID]; ok {
 				e.printf("    %s: %s\n", m.Name, outcomes[o])
 				sealed = true
@@ -133,16 +138,12 @@ func runValuesSend(ctx context.Context, e *Env, args []string) error {
 		e.printf("  the project has more than %d files and folders; an environment file further down may be missing here\n", contract.ValueScanEntriesMax)
 	}
 	for _, m := range rep.Machines {
-		switch m.Key {
-		case values.KeyKnown:
-		case values.KeySigned:
-			e.printf("%s has no key that this computer read itself, only one that you allowed on your phone: if you do not know this server, remove it\n", m.Name)
-		default:
-			e.printf("nothing is sealed for %s: %s\n", m.Name, keyStates[m.Key])
+		if !m.May && len(rep.Files) > 0 {
+			e.printf("%s may not have them. To let it: lunafold values allow %s\n", restore.Clean(m.Name), shellWord(m.Name))
 		}
 	}
 	if sealed {
-		e.printf("your hub cannot read what is sealed, and a server gets it only after your yes\n")
+		e.printf("your hub cannot read what is sealed\n")
 	}
 	return err
 }
@@ -179,7 +180,7 @@ func runValuesForget(ctx context.Context, e *Env, args []string) error {
 	if err := c.Forget(ctx, contract.ValuesProject{SpaceID: space.SpaceID, Root: folder}); err != nil {
 		return err
 	}
-	e.printf("%s: your hub forgot its environment files, and servers take the values out\n", cmp.Or(folder, space.Name))
+	e.printf("%s: your hub forgot its environment files. A server that has the values keeps them until you type: lunafold values take-back <server>\n", cmp.Or(folder, space.Name))
 	return nil
 }
 

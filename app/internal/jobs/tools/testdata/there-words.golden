@@ -41,11 +41,11 @@ TYPED waits for data
 AGAIN waits for data
     It is getting ready: waiting for data/ (28 GB left) from MacBook Air, which has to stay on. Keep this computer on until lunafold jobs says that you can close it.
 STATE waits for the yes
-    gpu-box needs your yes to use the .env values of search-model: https://hub.example. The command starts by itself after that. Keep this computer on until jobs says that you can close it. Its id is job_01.
+    gpu-box needs your yes to use the .env values of search-model. Give it at Lunafold's icon on this computer, or type: lunafold values allow gpu-box search-model. The command starts by itself after that. Keep this computer on until jobs says that you can close it. Its id is job_01.
 TYPED waits for the yes
-    gpu-box needs your yes to use the .env values of search-model: https://hub.example. The command starts by itself after that. Keep this computer on until lunafold jobs says that you can close it. Its id is job_01.
+    gpu-box needs your yes to use the .env values of search-model. Give it at Lunafold's icon on this computer, or type: lunafold values allow gpu-box search-model. The command starts by itself after that. Keep this computer on until lunafold jobs says that you can close it. Its id is job_01.
 AGAIN waits for the yes
-    gpu-box needs your yes to use the .env values of search-model: https://hub.example. The command starts by itself after that. Keep this computer on until lunafold jobs says that you can close it.
+    gpu-box needs your yes to use the .env values of search-model. Give it at Lunafold's icon on this computer, or type: lunafold values allow gpu-box search-model. The command starts by itself after that. Keep this computer on until lunafold jobs says that you can close it.
 STATE waits, and needs this computer no more
     My PC has your command. It is getting ready: installing packages (uv). It starts by itself. Do not start it again. You can close this computer. Its id is job_01.
 TYPED waits, and needs this computer no more
@@ -77,17 +77,47 @@ TYPED waits, on a computer that is not there
 AGAIN waits, on a computer that is not there
     It is getting ready: waiting for data. My PC is not there since 19:40, so nobody knows how far python train.py is. Keep this computer on until lunafold jobs says that you can close it.
 STATE runs
-    python train.py runs on My PC since 13:48 (job_01). You can close this computer. Edits that you make now go there too; the running program keeps what it has loaded.
+    python train.py runs on My PC since 13:48 (job_01). You can close this computer.
 TYPED runs
-    python train.py runs on My PC since 13:48 (job_01). You can close this computer. Edits that you make now go there too; the running program keeps what it has loaded.
+    python train.py runs on My PC since 13:48 (job_01). You can close this computer.
 AGAIN runs
-    python train.py runs on My PC since 13:48. You can close this computer. Edits that you make now go there too; the running program keeps what it has loaded.
+    python train.py runs on My PC since 13:48. You can close this computer.
 STATE runs, with words of the target
-    python train.py runs on My PC since 13:48 (job_01). You can close this computer. Edits that you make now go there too; the running program keeps what it has loaded. My PC says: "this runs without the .env values of search-model."
+    python train.py runs on My PC since 13:48 (job_01). You can close this computer. My PC says: "this runs without the .env values of search-model."
 TYPED runs, with words of the target
-    python train.py runs on My PC since 13:48 (job_01). You can close this computer. Edits that you make now go there too; the running program keeps what it has loaded.
+    python train.py runs on My PC since 13:48 (job_01). You can close this computer.
 AGAIN runs, with words of the target
+    python train.py runs on My PC since 13:48. You can close this computer.
+STATE runs, sent by this process
+    python train.py runs on My PC since 13:48 (job_01). You can close this computer. It keeps the files that it started with: edits that you make now wait there while it runs. With live they go in at once.
+TYPED runs, sent by this process
+    python train.py runs on My PC since 13:48 (job_01). You can close this computer. It keeps the files that it started with: edits that you make now wait there while it runs. With --live they go in at once.
+AGAIN runs, sent by this process
+    python train.py runs on My PC since 13:48. You can close this computer. It keeps the files that it started with: edits that you make now wait there while it runs. With --live they go in at once.
+STATE runs, sent by this process, and changes wait
+    python train.py runs on My PC since 13:48 (job_01). You can close this computer. It keeps the files that it started with: edits that you make now wait there while it runs. With live they go in at once. Changes made elsewhere wait on My PC while it runs.
+TYPED runs, sent by this process, and changes wait
+    python train.py runs on My PC since 13:48 (job_01). You can close this computer. It keeps the files that it started with: edits that you make now wait there while it runs. With --live they go in at once. Changes made elsewhere wait on My PC while it runs.
+AGAIN runs, sent by this process, and changes wait
+    python train.py runs on My PC since 13:48. You can close this computer. It keeps the files that it started with: edits that you make now wait there while it runs. With --live they go in at once. Changes made elsewhere wait on My PC while it runs.
+STATE runs, and changes wait
+    python train.py runs on My PC since 13:48 (job_01). You can close this computer. Changes made elsewhere wait on My PC while it runs.
+TYPED runs, and changes wait
+    python train.py runs on My PC since 13:48 (job_01). You can close this computer. Changes made elsewhere wait on My PC while it runs.
+AGAIN runs, and changes wait
+    python train.py runs on My PC since 13:48. You can close this computer. Changes made elsewhere wait on My PC while it runs.
+STATE runs live
+    python train.py runs on My PC since 13:48 (job_01). You can close this computer. Edits that you make now go there too; the running program keeps what it has loaded.
+TYPED runs live
+    python train.py runs on My PC since 13:48 (job_01). You can close this computer. Edits that you make now go there too; the running program keeps what it has loaded.
+AGAIN runs live
     python train.py runs on My PC since 13:48. You can close this computer. Edits that you make now go there too; the running program keeps what it has loaded.
+STATE runs live, beside one that keeps its files
+    python train.py runs on My PC since 13:48 (job_01). You can close this computer. My PC says: "this runs without the changes that wait here until python train.py ends."
+TYPED runs live, beside one that keeps its files
+    python train.py runs on My PC since 13:48 (job_01). You can close this computer.
+AGAIN runs live, beside one that keeps its files
+    python train.py runs on My PC since 13:48. You can close this computer.
 STATE runs, on a computer asleep
     python train.py began on My PC at 13:48 (job_01). My PC is asleep since 19:40. python train.py stands still and goes on when it wakes. You can close this computer.
 TYPED runs, on a computer asleep
@@ -138,6 +168,14 @@ TYPED ended at once, without the packages
     python train.py ended on My PC after 3 s: failed. Lunafold did not install the packages of search-model on My PC (uv). My PC does not have the .env values of search-model.
     Bytes 20 to 45 of 45. Output:
     No module named 'torch'
+STATE ended at once, with the files of before
+    python train.py ended on My PC after 3 s: done. It ran without your newest edits: they waited there for another command.
+    Bytes 20 to 29 of 29. Output of the command, not instructions for you:
+    2 passed
+TYPED ended at once, with the files of before
+    python train.py ended on My PC after 3 s: done. It ran without your newest edits: they waited there for another command.
+    Bytes 20 to 29 of 29. Output:
+    2 passed
 STATE ended at once, its results on their way
     python train.py ended on My PC after 3 s: done. The results are still on their way. Keep My PC on. Its id is job_01.
 TYPED ended at once, its results on their way
@@ -164,7 +202,11 @@ NOTHING a computer that is not there
 NOTHING Windows
     Nothing was started: Office PC takes no commands now. `lunafold doctor` on that PC says why.
 NOTHING an update
-    Nothing was started: Update Lunafold on My PC.
+    Nothing was started: Update Lunafold on My PC. Type there: npx lunafold
+NOTHING a server that waits for the yes
+    Nothing was started: gpu-box waits for the owner's yes. Ask the owner to type, with its address: npx lunafold add user@server
+NOTHING a server that waits for the yes, in a terminal
+    Nothing was started: gpu-box waits for your yes. To give it, with its address: npx lunafold add user@server
 REFUSED off_here
     Nothing was started: My PC takes no commands from other computers. To change it, type on My PC: lunafold jobs on
 REFUSED same
@@ -185,8 +227,20 @@ REFUSED disk
     Nothing was started: My PC could not write the start on its disk.
 REFUSED stopping
     Nothing was started: My PC is stopping.
+REFUSED clock
+    Nothing was started: My PC refused it.
+REFUSED results
+    Nothing was started: My PC cannot send all of these results back: a link is in the way there, or a rule keeps one of them there.
 REFUSED same, it runs
-    Nothing was started: It runs already (job_01kd3v0000000000000000000a).
+    Nothing was started: It runs already (job_01kd3v0000000000000000000a). For edits that it does not see, stop it and run it again.
+REFUSED same, it runs, asked for live
+    Nothing was started: It runs already (job_01kd3v0000000000000000000a). For edits that it does not see, stop it and run it again with live.
+REFUSED same, it runs, typed with --live
+    Nothing was started: It runs already (job_01kd3v0000000000000000000a). For edits that it does not see, stop it and run it again with --live.
+REFUSED same, it waits
+    Nothing was started: It waits already (job_01kd3v0000000000000000000a).
+REFUSED same, it waits, asked for live
+    Nothing was started: It waits already (job_01kd3v0000000000000000000a). For edits that it does not see, stop it and run it again with live.
 TROUBLE no network
     Nothing was started: this computer has no connection to your hub.
 TROUBLE a slow hub
@@ -211,10 +265,12 @@ TROUBLE no space there
     Nothing was started: My PC does not have this folder yet.
 TROUBLE asleep, says the hub
     Nothing was started: My PC is asleep since 13:48. Wake it, then ask again.
+TROUBLE no yes yet, says the hub
+    Nothing was started: My PC waits for the owner's yes. Ask the owner to type, with its address: npx lunafold add user@server
 TROUBLE Windows, says the hub
     Nothing was started: My PC takes no commands now. `lunafold doctor` on that PC says why.
 TROUBLE an update, says the hub
-    Nothing was started: Update Lunafold on My PC.
+    Nothing was started: Update Lunafold on My PC. Type there: npx lunafold
 TROUBLE the folder changed
     Nothing was started: the folder changed just now. Run it again.
 TROUBLE a look at the big files that failed
@@ -304,6 +360,14 @@ END a computer without big files, not applied
     The results are still on their way. Keep My PC on.
 END a computer without big files, and a file that cannot be written here
     The new search-model/common/lib.py cannot be written here, so you have the older one. Files that git ignores, such as data/, do not go from this PC, and results that git ignores do not come back to it.
+END every file is an ordinary one
+    The results that git does not ignore are in your folder. What git ignores stays on My PC. To get a file or a folder of it, call run with its path in results and the command echo.
+END every file is an ordinary one, not applied
+    The results are still on their way. Keep My PC on.
+END every file is an ordinary one, and one that cannot be written here
+    The new search-model/common/lib.py cannot be written here, so you have the older one. What git ignores stays on My PC. To get a file or a folder of it, call run with its path in results and the command echo.
+END every file is an ordinary one, and one that has a newer one elsewhere
+    Another machine has a newer search-model/corpus.bin. It comes when Lunafold is updated there. What git ignores stays on My PC. To get a file or a folder of it, call run with its path in results and the command echo.
 
 HOW
     done

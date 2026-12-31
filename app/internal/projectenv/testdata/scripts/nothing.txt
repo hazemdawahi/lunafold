@@ -1,0 +1,18 @@
+A project with a database and nothing that fills it. What looks like it is for somebody to run by hand.
+-- package.json --
+{
+  "name": "shop",
+  "scripts": { "dev": "vite", "db:push": "prisma db push", "db:reset": "prisma migrate reset --force", "migrate": "node old.mjs", "seed-production": "node old.mjs" },
+  "devDependencies": { "prisma": "6.19.0" }
+}
+-- package-lock.json --
+{ "name": "shop", "lockfileVersion": 3, "packages": {} }
+-- prisma/schema.prisma --
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+-- old.mjs --
+console.log("old");
+-- backup/dump.sql --
+DROP TABLE products;

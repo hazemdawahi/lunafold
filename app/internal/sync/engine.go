@@ -58,6 +58,7 @@ type engine struct {
 	metaDirty bool
 	rules     *rules
 	upRules   *ruleView
+	results
 	downRules *ruleView
 	ruleLooks map[string]ruleLook // rule file → what the uploads read in it last (steady)
 	// unreadRules are the folders that wait for one of their rule files, which a Windows PC cannot read now (childFrame).
@@ -79,6 +80,10 @@ type engine struct {
 	// gitGoes are the deletes inside .git of the changes that are being applied, and gitStays what repoStays found for a
 	// .git folder in the phase that runs.
 	gitGoes, gitStays map[string]bool
+	gitUnseen         map[string]bool // those of gitGoes whose writer did not see what is here
+	gitKept           map[string]bool // the objects that are in kept/files by now (keepObjects)
+	// listed is what one folder of this disk holds (otherName).
+	listed folderNames
 	// gitLed is what stays in the phase that runs of the objects that another device deleted, by repository, and gitLooks what the last
 	// look said where the disk did not let some of them go (objectsLedTo).
 	gitLed, gitLooks map[string]ledTo
@@ -109,6 +114,8 @@ type engine struct {
 	inUse  map[string]heldFile
 	heldUp map[string]bool
 	shut   map[string]bool // the folders that this user may not look into (leaveShut)
+	// tooLarge are the files in a .git that are over maxFileBytes (tooLargeAt).
+	tooLarge map[string]bool
 	// former are the records dropped or replaced lately (keepFormer), and dirtyFormer those to store or to delete;
 	// scans counts the full scans begun, seen the records made for another inode than the one before (record.since).
 	former      map[string]formerRecord
@@ -120,6 +127,7 @@ type engine struct {
 	ruled      map[string]origin
 	onWay      map[origin]map[string]ruleLook
 	feedPos    int64
+	checkedAt  atomic.Int64 // welcomeAt of the connection on which the last feed record that was used was looked at again (lastRecord)
 	pullForced bool
 	fullDue    bool
 	// welcomeScan: a scan found changes before the router's welcome, which commits need
@@ -185,6 +193,7 @@ type engine struct {
 	firstCopies
 	dataHand
 	truth
+	stand stillness // standstill.go
 	dbs   databases
 	trees treeNotes // worktree.go
 	projectsHere
@@ -216,7 +225,8 @@ type engine struct {
 	// everything since the last Flush began.
 	unsent map[string]contract.UnsentFile
 	looked bool
-	asides []contract.FlushConflict // the versions that lie beside another one, the newest last (Syncer.Conflicts)
+	home   map[string]contract.HomeWhy // what stays here for good, by path, a folder with "/" behind it (Syncer.AtHome)
+	asides []contract.FlushConflict    // the versions that lie beside another one, the newest last (Syncer.Conflicts)
 	// theirDBs are the open databases for which another device's version waits: those of dbs.waits, for Syncer.InUseIn.
 	theirDBs map[string]bool
 	back     backCounts // restore.go
@@ -228,6 +238,8 @@ type engine struct {
 	pulled     bool
 	pulledTo   int64
 	halves     map[string]lastWrite // the new folders that may be copies of a kept one (halfCopies)
+
+	signedIn // signed_in.go
 }
 
 func newEngine(s *Syncer, ns, root string) *engine {
@@ -239,19 +251,24 @@ func newEngine(s *Syncer, ns, root string) *engine {
 		gitEnds: map[string][]string{}, gitNewer: map[string]newerGit{},
 		noSpace: map[string]bool{}, inUse: map[string]heldFile{}, heldUp: map[string]bool{}, shut: map[string]bool{}, unreadRules: map[string]string{}, former: map[string]formerRecord{}, dirtyFormer: map[string]bool{}, packed: map[string]packedFile{},
 		wakeCh: make(chan struct{}, 1), done: make(chan struct{}), dirty: map[string]bool{}, ruledOut: map[string]bool{}, wentAt: map[string]time.Time{}, settledLosses: map[lossKey]bool{},
-		appliedCh: make(chan struct{}), unsent: map[string]contract.UnsentFile{}, volumes: mountsBelow}
+		appliedCh: make(chan struct{}), unsent: map[string]contract.UnsentFile{}, home: map[string]contract.HomeWhy{}, volumes: mountsBelow}
 	e.st.warnings, e.gitOwn = map[string]contract.Warning{}, map[string]*gitOwn{}
 	e.firsts, e.told, e.there = map[waitKey]waitChange{}, map[string]bool{}, map[string]bool{}
+	e.lone, e.tooLarge = map[string]bool{}, map[string]bool{}
 	e.firstSums, e.halves = map[string]firstSum{}, map[string]lastWrite{}
 	e.edits = pace.NewHold(contract.UploadHoldRetryMs*time.Millisecond, s.spread)
 	e.owed, e.refusals, e.unreadOwed, e.lossCopies = map[string]*owedChange{}, map[string]*refusedUpload{}, map[string]bool{}, map[string][]string{}
 	e.online = s.deps.Router.State() == contract.ConnReady
 	e.upRules = &ruleView{e: e, own: true}
 	e.downRules = &ruleView{e: e, down: true}
+	e.resultRules, e.toLand = &ruleView{e: e, own: true, noGit: true}, map[string]string{}
+	e.unsentResults = map[string]localItem{}
 	e.keeping, e.outside.private = newKeeping(contract.LocalSpace{SpaceID: ns, Path: root}), e.private
 	e.left, e.busy, e.wentUp = map[string]bool{}, map[string]bool{}, map[string]time.Time{}
 	e.dataHand = newDataHand()
+	e.stand = stillness{still: map[string]stillName{}, barred: map[string]bool{}, later: map[string]bool{}, wrote: map[string]string{}}
 	e.ruleLooks, e.onWay = map[string]ruleLook{}, map[origin]map[string]ruleLook{}
+	e.signedIn = newSignedIn(s, ns, e.private)
 	return e
 }
 
@@ -378,6 +395,9 @@ func (e *engine) init() {
 	}
 	e.recMu.Lock()
 	e.recs, e.meta = recs, meta
+	for p, r := range recs {
+		e.noteResultAt(p, r)
+	}
 	e.recMu.Unlock()
 	if e.meta.Materialized && e.meta.First == nil {
 		e.meta.First, e.metaDirty = map[string]bool{}, true // from before D-806: the router has every project with a record
@@ -396,6 +416,8 @@ func (e *engine) init() {
 	// §6). A machine starts its Syncer after its first welcome, when no engine could note them.
 	if w, ok := e.s.deps.Router.Welcome(); ok {
 		head = max(head, w.Heads[e.ns])
+		_, says := w.Heads[e.ns]
+		e.lower = says && e.signs() && w.Heads[e.ns] < meta.Applied
 	}
 	e.mu.Lock()
 	e.applied, e.head, e.known, e.st.lastSyncAt = meta.Applied, head, max(meta.Applied, meta.Known), meta.LastSync
@@ -409,6 +431,7 @@ func (e *engine) init() {
 	if err := e.ensureRoot(); err != nil && !errors.Is(err, errRootMissing) {
 		e.log.Warn("space root", "err", err)
 	}
+	e.askStill()
 	if e.fs != nil {
 		e.noteGone()
 	}
@@ -419,6 +442,7 @@ func (e *engine) init() {
 func (e *engine) stopping() bool { return e.runCtx != nil && e.runCtx.Err() != nil }
 
 func (e *engine) shutdown() {
+	e.stopSigned()
 	e.takeLosses() // one reported right before the stop
 	e.takeSettled()
 	e.metaDirty = true // LastSync
@@ -579,11 +603,15 @@ func (e *engine) step(ctx context.Context, kind stepKind) error {
 	defer func() { e.inRound = false }()
 	explicit := kind == stepFlush || kind == stepRescan
 	if explicit {
-		e.fullDue = true
+		e.fullDue, e.landAt = true, time.Time{}
 	}
 	e.setPulled(false)
 	e.askData()
 	if err := e.ensureRoot(); err != nil {
+		return err
+	}
+	e.askStill() // before anything is written (state.md §8.4)
+	if err := e.allOrdinary(ctx); err != nil {
 		return err
 	}
 	e.noteGone() // the root was missing when the loss came
@@ -600,6 +628,7 @@ func (e *engine) step(ctx context.Context, kind stepKind) error {
 		if err := e.materialize(ctx); err != nil {
 			return err
 		}
+		e.askStill()
 	}
 	if err := e.bring(ctx); err != nil {
 		return err
@@ -618,6 +647,9 @@ func (e *engine) step(ctx context.Context, kind stepKind) error {
 		}
 	}
 	e.pastPull()
+	if err := e.landResults(ctx); err != nil {
+		return err
+	}
 	if e.lossDue() {
 		if err := e.handleLosses(ctx); err != nil {
 			return err
@@ -625,6 +657,9 @@ func (e *engine) step(ctx context.Context, kind stepKind) error {
 	}
 	if kind == stepPull {
 		return nil
+	}
+	if err := e.keepSigned(ctx); err != nil {
+		return err
 	}
 	if err := e.dataRound(ctx); err != nil {
 		return err
@@ -652,6 +687,9 @@ func (e *engine) step(ctx context.Context, kind stepKind) error {
 		dirty, full = e.takeDirty(false) // events that were lost make it a full scan, now: nothing else would wake the loop for it
 	}
 	if full {
+		if err := e.lookAtNotes(); err != nil {
+			return err
+		}
 		e.fullDue = false
 		e.rescanAt = now.Add(e.s.opts.FullRescanInterval)
 		return e.scanRound(ctx, true, nil, kind)
@@ -882,6 +920,7 @@ func (e *engine) nextWake() time.Time {
 	consider(e.quietWake())
 	consider(e.firstWake())
 	consider(e.homeWake())
+	consider(e.signedDue())
 	e.mu.Lock()
 	if len(e.dirty) > 0 || e.dirtyAll {
 		consider(e.debounceAt)
@@ -896,12 +935,21 @@ func (e *engine) nextWake() time.Time {
 	if len(e.deferred) > 0 || len(e.urgentLater) > 0 {
 		consider(e.deferAt)
 	}
+	consider(e.stand.laterAt)
 	if !e.closedAt.IsZero() {
 		consider(now.Add(max(gitRetry, now.Sub(e.closedAt)))) // after as long as it has waited so far
 	}
 	if e.rootIssue == "" {
+		if len(e.toLand) > 0 {
+			consider(e.landAt)
+		}
 		for _, h := range e.inUse {
 			consider(h.next)
+		}
+		for _, w := range e.dbs.waits {
+			if w.half && !w.asked {
+				consider(w.next)
+			}
 		}
 		if at, ok := e.lossTime(); ok {
 			consider(at)
@@ -998,6 +1046,7 @@ func (e *engine) reconnected() {
 	if e.backoff > 0 && !e.hinted {
 		e.retryAt = time.Time{}
 	}
+	e.ordinary = e.ordinary && !e.meta.Marks // the router can be a newer one now (allOrdinary)
 	e.retryRefused(true)
 }
 
@@ -1013,6 +1062,7 @@ func (e *engine) setRec(p string, r *record) {
 			r.From = e.headSeq() + 1 // all that is recorded by now was seen in the other one, or came along
 		}
 	}
+	e.takePassed(p, r)
 	if old := e.recs[p]; old.observed() && r.Local.Kind == kindDir {
 		r.Out = cmp.Or(r.Out, old.Out) // what waits there still waits (used_kept.go)
 	}
@@ -1025,12 +1075,17 @@ func (e *engine) setRec(p string, r *record) {
 	} else if old := e.recs[p]; r.GitOwn == nil && old != nil {
 		r.GitOwn = old.GitOwn
 	}
+	if old := e.recs[p]; r.Got == nil && old != nil {
+		r.Got = old.Got
+	}
 	e.recMu.Lock()
 	e.recs[p] = r
+	e.noteResultAt(p, r)
 	e.recMu.Unlock()
 	e.dirtyRecs[p] = true
 	e.waitChanged(p, r)
 	if r.observed() && r.remote() { // the disk is as the router has it
+		e.stillCame(p, r.Version)
 		e.mu.Lock()
 		e.pay(p)
 		e.mu.Unlock()
@@ -1098,6 +1153,9 @@ func (e *engine) persist() {
 	for p, it := range e.deferred {
 		keep(p, it)
 	}
+	for p, s := range e.stand.still {
+		refetch[p] = s.force
+	}
 	if e.applying { // some of these paths are off both lists and not on the disk yet: they stay as saved (D-702)
 		for p, force := range e.meta.Refetch {
 			if _, listed := refetch[p]; !listed {
@@ -1111,7 +1169,7 @@ func (e *engine) persist() {
 	if !maps.Equal(e.frees, e.meta.Ended) {
 		e.meta.Ended, e.metaDirty = maps.Clone(e.frees), true
 	}
-	if len(e.dirtyRecs) == 0 && len(e.dirtyFormer) == 0 && !e.metaDirty {
+	if len(e.dirtyRecs) == 0 && len(e.dirtyFormer) == 0 && !e.metaDirty && !(e.signs() && e.stamps.unsaved()) {
 		return
 	}
 	e.mu.Lock()
@@ -1132,7 +1190,7 @@ func (e *engine) persist() {
 	for p := range e.dirtyFormer {
 		former[p] = e.former[p].record
 	}
-	if err := e.s.store.save(e.ns, recs, former, &e.meta); err != nil {
+	if err := e.s.store.save(e.ns, recs, former, &e.meta, e.stamps); err != nil {
 		e.log.Error("saving sync state", "err", err)
 		return
 	}
@@ -1174,8 +1232,10 @@ func (e *engine) noteHead(seq int64) bool {
 	if more {
 		e.head = seq
 	}
+	less := e.signs() && seq < e.feedSaid
+	e.lower = e.lower || less
 	e.mu.Unlock()
-	if more {
+	if more || less {
 		e.signal()
 	}
 	return more
@@ -1376,6 +1436,7 @@ func (e *engine) applyNow(ctx context.Context) (int64, error) {
 			return 0, err
 		}
 	}
+	e.askStill()
 	if err := e.bring(ctx); err != nil {
 		e.noteResult(err)
 		return 0, err

@@ -8,7 +8,6 @@ import { promisify } from "node:util";
 import { beforeAll, describe, expect, it } from "vitest";
 import { Laptop } from "../src/instances.ts";
 import { harnessEnv } from "../src/paths.ts";
-import type { BootstrapResult } from "../src/phone.ts";
 import { step } from "../src/scenario.ts";
 import { brings, serverIsUp } from "../src/server-holds.ts";
 import { startStack } from "../src/stack.ts";
@@ -116,14 +115,8 @@ describe.skipIf(gate.binaries === null)("git worktrees of other tools", () => {
     const s = stack();
     if (s.laptop === null) throw new Error("the stack has no laptop");
     a = s.laptop;
-    // It takes no session, so it needs no disk of its own (`addLaptop`).
-    const name = "e2e-laptop-2";
-    const made = (await s.phone.bearer<BootstrapResult["laptop"]>(s.boot.admin.token, "POST", "/v1/devices", { kind: "laptop", name })).body;
-    b = new Laptop({ ...a.o, dir: join(s.runDir, "l2"), logFile: join(s.logsDir, "daemon-2.log"), boot: { ...s.boot, laptop: made }, deviceName: name });
-    s.moreLaptops.push(b);
-    b.writeConfig();
-    await b.storeToken(made.token);
-    await b.start();
+    // It takes no session, so it needs no disk of its own.
+    b = await s.addLaptop("e2e-laptop-2", { dir: join(s.runDir, "l2") });
     for (const l of [a, b]) mkdirSync(outside(l));
     await s.phone.web("POST", "/v1/machine/start", {});
   });

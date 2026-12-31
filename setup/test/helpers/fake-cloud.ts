@@ -370,6 +370,8 @@ export interface FakeDeployment {
   /** Stays when the name changes. */
   spaceDavName: string;
   bootstraps: BootstrapRequest[];
+  /** The machines of its newest list (contracts/trust.md §3); absent before the first one. */
+  list?: Set<string>;
   /** The bucket that its files are in or went to by its own record (state.md §2.4); absent: they are in its own storage. */
   bucket?: string;
 }
@@ -416,6 +418,8 @@ export class FakeRouter {
   machineReads = 0;
   /** `POST /v1/machine/stop` answers with this error instead of draining (e.g. `409 machine_busy`). */
   stopMachineError: ApiError | null = null;
+  /** It has a list of machines and gives no enrollment code any more. */
+  noCodes = false;
   /** Every route that has no fake of its own (`RouterClient.call`). */
   onCall: (c: { url: string; method: string; path: string; token: string | null; body: unknown }) => unknown = (c) => {
     throw new Error(`fake hub: ${c.method} ${c.path} has no answer`);
@@ -564,6 +568,7 @@ export class FakeRouter {
         if (req.recover) {
           if (d === undefined) throw routerErr(409, "invalid_state", { state: "not_bootstrapped" });
           if (d.usedHashes.has(hash)) throw routerErr(401, "code_invalid");
+          if (req.passkeys === "none" && d.list !== undefined) throw routerErr(409, "invalid_state", { state: "listed" });
           if (req.passkeys === "none" && d.passkeys.length > 0) throw routerErr(409, "invalid_state", { state: "passkey_exists" });
         } else if (d !== undefined) {
           throw routerErr(409, "already_bootstrapped");
@@ -638,6 +643,7 @@ export class FakeRouter {
       createEnrollmentCode: async (token, req) => {
         const { name = "", deviceId } = req as { name?: string; deviceId?: string };
         const d = admin(token);
+        if (this.noCodes) throw routerErr(403, "forbidden", { reason: "list" });
         const servers = serversOf(d);
         const its = deviceId === undefined && servers.length === 1 ? servers[0]?.deviceId : deviceId;
         const reason = its !== undefined && !servers.some((s) => s.deviceId === its) ? "unknown" : its === undefined && servers.length > 0 ? "required" : null;

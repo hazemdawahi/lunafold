@@ -24,6 +24,7 @@ import (
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/internal/logsafe"
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/keepawake"
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/starts"
+	"github.com/hazemdawahi/lunafold/app/internal/runtime/statustext"
 	lfsync "github.com/hazemdawahi/lunafold/app/internal/sync"
 )
 
@@ -35,6 +36,8 @@ type startOptions struct {
 	Tools func(folder string) []string
 	// Bring places the .env values that wait for this computer in the project of a folder of the space; nil: nothing waits.
 	Bring func(ctx context.Context, spaceID, folder string) error
+	// Own are the environment files here that did not take all that another computer sent; nil: none.
+	Own func() []contract.ValuesFileRef
 	// Apart reports whether a company manages this computer or another person administers it; nil: nobody can tell.
 	Apart func(ctx context.Context) bool
 }
@@ -49,6 +52,12 @@ func (d *Daemon) forStarts() startOptions {
 		Bring: func(ctx context.Context, _, _ string) error {
 			_, err := d.values.Bring(ctx) // all that may come here by itself
 			return err
+		},
+		Own: func() (own []contract.ValuesFileRef) {
+			for _, f := range d.values.Computer.Kept(d.spaces()) {
+				own = append(own, f.ValuesFileRef)
+			}
+			return own
 		},
 	}
 	if d.opts.Apart != nil {
@@ -74,6 +83,7 @@ type commands struct {
 	mu      sync.Mutex // Apart is asked once a day
 	apart   bool
 	askedAt time.Time
+	older   map[string]string // by job: what its output says of the .env values here
 }
 
 // newCommands comes before the node, which join gets. Nothing keeps commands here: nil.
@@ -90,9 +100,9 @@ func (d *Daemon) newCommands(h starts.Host, o startOptions, clock contract.Clock
 		shell: newShellEnv(cmp.Or(d.opts.Executable, program), d.opts.Home, d.env, clock, log)}
 }
 
-// caps adds the capability for starts to those that hello has: only beside big files, else nobody could tell what is missing here.
+// caps adds the capability for starts to those that hello has.
 func (c *commands) caps(said []contract.Capability) []contract.Capability {
-	if c == nil || !slices.Contains(said, contract.CapabilityData) {
+	if c == nil {
 		return said
 	}
 	return append(said, contract.CapabilityJobStart)
@@ -119,15 +129,18 @@ func (c *commands) join() contract.JobStarts {
 	c.awake = &awake{store: h.Store, running: h.Running, spaces: c.d.spaces, clock: c.clock, log: c.log, hold: stayAwake,
 		every: contract.RunDataAskMs * time.Millisecond, woken: make(chan struct{}, 1),
 		lack: func(ctx context.Context, spaceID, cwd string) (int64, error) {
+			if c.d.data == nil {
+				return 0, nil // with its endSeq the router has all of it, and nobody needs this computer for the rest
+			}
 			m, err := n.API.DataMissing(ctx, spaceID, cwd, n.DeviceID())
 			return m.Files, err
 		}}
 	if c.d.opts.TestHooks { // a test never holds the real computer
 		c.awake.hold = func() func() { return func() {} }
 	}
-	s, err := starts.New(starts.Options{Host: h, Notes: filepath.Join(c.d.opts.Paths.StateDir, "starts"), DeviceID: n.DeviceID,
+	s, err := starts.New(starts.Options{Host: h, Notes: filepath.Join(c.d.opts.Paths.StateDir, "starts"),
 		BootID: lifeID(), PC: onPC, Spaces: c.d.spaces, Place: c.place(), Sync: c.sync, Hub: n.API, Moved: c.moved, Refused: c.refused, InUse: c.inUse,
-		At: starts.TestKillAt(), Clock: c.clock, Logger: c.log})
+		Book: c.d.book, Refusals: &c.d.unsigned, At: starts.TestKillAt(), Clock: c.clock, Logger: c.log})
 	if err != nil {
 		c.log.Error("the starts of commands cannot be read: no command starts here", "error", logsafe.Err(err))
 		return nil
@@ -180,6 +193,14 @@ func (c *commands) take(ctx context.Context, msg contract.Message) (any, error) 
 	return c.starts.Take(ctx, msg)
 }
 
+// held is node.Config.Held.
+func (c *commands) held(ns string) []string {
+	if c == nil || c.starts == nil {
+		return nil
+	}
+	return c.starts.Held(ns)
+}
+
 // jobFolders are the folders in which commands of the owner's other computers wait or run here: a program works there, for the
 // big files.
 func (d *Daemon) jobFolders() []contract.DataProject {
@@ -197,12 +218,20 @@ func (d *Daemon) jobSpans() []datasync.JobSpan {
 	return d.commands.starts.Spans()
 }
 
+// commandRuns is node.Config.Runs.
+func (d *Daemon) commandRuns(spaceID, path string) bool {
+	return d.commands != nil && d.commands.starts != nil && d.commands.starts.RunsIn(spaceID, path)
+}
+
 // onPC: this is a Windows PC, on which a command goes with its keeper and what git ignores is opened only for a job.
 const onPC = runtime.GOOS == "windows"
 
 func (c *commands) place() starts.Place {
-	p := starts.Place{Allowed: c.allowed, Files: c.files, Values: c.values, Packages: c.packages, Env: c.env, Said: c.said, Notes: c.notes}
-	if onPC {
+	p := starts.Place{Allowed: c.allowed, Files: c.files, Values: c.values, Packages: c.packages, Env: c.env, Notes: c.notes}
+	if !c.d.opts.BigFiles {
+		return p
+	}
+	if p.Said = c.said; onPC {
 		p.Look = func(ctx context.Context, spaceID, folder string) error { // what has not settled there holds no command up
 			_, err := c.said(ctx, spaceID, folder)
 			return err
@@ -270,9 +299,12 @@ func (c *commands) files(_ context.Context, s starts.Start) (int64, error) {
 	if i < 0 {
 		return ended("The folder of this project does not sync on " + c.name() + " any more.")
 	}
-	if applied, _ := c.sync.AppliedIn(s.SpaceID, s.Project); applied >= s.Seq {
+	if applied, _ := starts.AppliedPast(c.sync, s.SpaceID, s.Project); applied >= s.Seq {
 		if _, err := os.Stat(s.Dir); errors.Is(err, fs.ErrNotExist) {
-			return ended("The folder " + cmp.Or(path.Base(s.Cwd), spaces[i].Name) + " is not on " + c.name() + ".")
+			if s.Cwd == "" || c.starts == nil {
+				return ended("The folder " + cmp.Or(path.Base(s.Cwd), spaces[i].Name) + " is not on " + c.name() + ".")
+			}
+			return ended(c.starts.NoFolder(s, c.name()))
 		}
 		return s.Seq, nil
 	}
@@ -296,42 +328,79 @@ func (c *commands) files(_ context.Context, s starts.Start) (int64, error) {
 	return s.Seq, nil
 }
 
-// values places the .env values that wait for this computer, and notes when some of the project are not here. Nothing waits for
-// them: a start on a computer is never refused because of values.
-func (c *commands) values(ctx context.Context, s starts.Start, _ func(starts.State)) (notes []string, err error) {
+// values places the .env values that wait for this computer, and notes when some of the project are not here. The start waits as long as
+// the hub does not answer. What this computer's own file keeps comes never (values.md §10.5), so the output says that instead.
+func (c *commands) values(ctx context.Context, s starts.Start, say func(starts.State)) (notes []string, err error) {
+	unsure := false
 	hub, cancel := context.WithTimeout(ctx, contract.DataAnswerMs*time.Millisecond)
 	defer cancel()
 	if c.o.Bring != nil {
 		if err := c.o.Bring(hub, s.SpaceID, s.Cwd); err != nil {
 			c.log.Info("the values of a project were not brought", "error", logsafe.Err(err))
+			if contract.IsCode(err, contract.CodeUnavailable) || contract.IsCode(err, contract.CodeRateLimited) {
+				say(starts.State{Text: "waiting for the .env values"})
+				return nil, err
+			}
+			unsure = true
 		}
 	}
 	hub, cancel = context.WithTimeout(ctx, contract.DataAnswerMs*time.Millisecond)
 	defer cancel()
-	lack, err := c.lacksValues(hub, s)
+	lack, own, err := c.lacksValues(hub, s)
 	if err != nil {
 		c.log.Info("nobody knows whether the values of a project are here", "error", logsafe.Err(err))
 	}
+	text := ""
+	switch {
+	case len(own) > 0:
+		text = statustext.OwnValues(own, c.name())
+	case unsure || err != nil:
+		text = "Nobody knows whether the .env values on " + c.name() + " are the newest."
+	}
+	c.mu.Lock()
+	if delete(c.older, s.JobID); text != "" {
+		if c.older == nil {
+			c.older = map[string]string{}
+		}
+		c.older[s.JobID] = text
+	}
+	c.mu.Unlock()
 	if lack {
 		notes = []string{"env"}
 	}
 	return notes, ctx.Err()
 }
 
-// lacksValues reports whether the router knows a name of the project that none of its environment files has here.
-func (c *commands) lacksValues(ctx context.Context, s starts.Start) (bool, error) {
+// lacksValues reports whether the router knows a name of the project that none of its environment files has here, and which of them
+// keep values of their own although another computer has newer ones.
+func (c *commands) lacksValues(ctx context.Context, s starts.Start) (lack bool, own []string, err error) {
 	view, err := c.d.Node.API.Values(ctx)
 	if err != nil || len(view.Files) == 0 {
-		return false, err
+		return false, nil, err
 	}
 	space, root, err := c.project(s)
 	if err != nil {
-		return false, err
+		return false, nil, err
 	}
 	defer space.Close()
 	files := slices.DeleteFunc(view.Files, func(f contract.ValuesFile) bool { return f.SpaceID != s.SpaceID || f.Root != root })
 	found, left, _, cut, err := envfile.Find(ctx, space, root)
-	return err == nil && lacksNames(files, found, left, cut), err
+	var kept []contract.ValuesFileRef
+	if c.o.Own != nil {
+		kept = c.o.Own()
+	}
+	me := c.d.Node.DeviceID()
+	for _, f := range files {
+		if slices.Contains(kept, f.ValuesFileRef) || slices.ContainsFunc(f.On, func(on contract.ValuesOn) bool { return on.DeviceID == me && isLater(f, on) }) {
+			own = append(own, f.Name)
+		}
+	}
+	return err == nil && lacksNames(files, found, left, cut), own, err
+}
+
+// isLater reports whether the text of another computer is from after this one got the file: then it does not come here (values.md §10.5).
+func isLater(f contract.ValuesFile, here contract.ValuesOn) bool {
+	return f.By != here.DeviceID && f.Edited != nil && *f.Edited > here.At && (here.Edited == nil || *f.Edited > *here.Edited)
 }
 
 // lacksNames compares what the router knows of a project with what envfile.Find found there.
@@ -502,6 +571,12 @@ func (c *commands) env(ctx context.Context, s starts.Start) (env []string, first
 	if !asked {
 		first = plainWord
 	}
+	c.mu.Lock()
+	if older := c.older[s.JobID]; older != "" {
+		first = strings.TrimPrefix(first+"\n[Lunafold: "+older+"]", "\n")
+	}
+	delete(c.older, s.JobID)
+	c.mu.Unlock()
 	if c.o.Tools != nil {
 		env = inFront(env, c.o.Tools(s.Dir))
 	}

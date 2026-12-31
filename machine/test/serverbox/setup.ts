@@ -97,13 +97,9 @@ function makeIo(req: Request, calls: string[]): Io {
     router,
     lunafold: {
       keychainSetDeviceToken: never("lunafold keychain set"),
-      joinCheck: never("lunafold join-check"),
+      trust: never("lunafold trust"), // the hub of this test has no list of machines
+      waiting: never("lunafold yes"),
       keepHere: never("lunafold projects --keep-here"),
-      // It reads the server's key over SSH: the own-server test has a step of its own for that.
-      valuesTrust: async (_bin, host) => {
-        calls.push(`lunafold values trust --ssh ${host}`);
-        return true;
-      },
       hooksInstall: never("lunafold hooks install"),
       hooksUninstall: never("lunafold hooks uninstall"),
       running: () => cli.running(req.lunafold),

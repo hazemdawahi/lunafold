@@ -158,7 +158,7 @@ describe("a PC that cannot have it", () => {
     expect(pc.w.output()).toContain("(full) setup is done.");
   });
 
-  it("Smart App Control stops Cloudflare's tool: it says so, and names the way without it", async () => {
+  it("Smart App Control stops Cloudflare's tool: it says so, and what helps", async () => {
     const pc = pcOf();
     pc.w.toolStarts = false;
     expect(await stop(pc.w.init())).toMatchObject({ code: "cloudflare_tool_missing", why: "it does not start on this computer." });
@@ -166,7 +166,7 @@ describe("a PC that cannot have it", () => {
     expect(await stop(pc.w.init())).toMatchObject({
       code: "cloudflare_tool_missing",
       why: "Smart App Control of Windows is on and blocks a part of it.",
-      hint: expect.stringContaining("choose Add a computer: it shows a line to type here."),
+      hint: "set up Lunafold on another computer. This one can join when Smart App Control is off in Windows Security.",
     });
   });
 
@@ -286,8 +286,8 @@ describe("the uninstall", () => {
     expect([pc.runs, pc.w.fs.isDir(inside(PC_DIR))]).toEqual([false, false]);
     expect(pc.w.output()).toContain("npx wrangler delete --name");
     expect(pc.w.output()).not.toMatch(/CLOUDFLARE_ACCOUNT_ID=|stays in Windows Credential Manager/);
-    // Its key is gone, and the dashboard shows it all the same.
-    expect(pc.w.output()).toContain("Your hub still lists this PC. To end that, open your dashboard: Machines → ");
+    // Its key is gone, and it stands in the list all the same.
+    expect(pc.w.output()).toContain("Your hub still lists this PC. To end that, run this on another computer of yours: `lunafold remove ");
     expect(pc.w.output()).not.toContain("still lets");
     await pc.w.uninstall(["--purge"]);
     expect(pc.w.output()).toContain("There was nothing of Lunafold to remove on this computer.");

@@ -104,7 +104,11 @@ func TestAServerWithoutSessionsHasNothingOfAnAgent(t *testing.T) {
 			} {
 				commitFile(t, p.hub.Storage, ns, file, text)
 			}
-			commitFile(t, p.hub.Storage, "spc_1", "main.go", "package main")
+			if off {
+				commitFile(t, p.hub.Storage, "spc_1", "main.go", "package main", p.onList(t).M[0])
+			} else {
+				commitFile(t, p.hub.Storage, "spc_1", "main.go", "package main")
+			}
 
 			quit, ended := make(chan struct{}), make(chan struct{})
 			t.Cleanup(func() { close(quit); <-ended })
@@ -236,6 +240,7 @@ func TestAStopInTheFirstSecondWithoutSessions(t *testing.T) {
 		t.Run(how, func(t *testing.T) {
 			p := newPowerRig(t)
 			p.opts.BackgroundOnly = true
+			p.onList(t)
 			p.opts.StopBudget = 15 * time.Second
 			p.agent.refused.Store(true)
 			const files = 100

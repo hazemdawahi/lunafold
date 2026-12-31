@@ -73,6 +73,9 @@ var (
 		".huggingface/", ".kaggle/", "kaggle.json", ".storage/auth*", "gitea/conf/app.ini",
 	}
 	PrivateExceptions = []string{"*.env.example", "*.env.sample", "*.env.template"}
+	// gitRunsPatterns are the names in a folder of git by which it runs something or reads its settings elsewhere, and the short
+	// names that a Windows disk gives them (CONFIG~1.WOR). git takes no "~" in the name of a branch.
+	gitRunsPatterns = []string{"config", "config.worktree", "commondir", "gitdir", "info", "hooks", "sequencer", "rebase-merge", "rebase-apply", "rr-cache", "*~*"}
 	// forceIncludedPatterns are the agents' own files in a project, which sync even when git ignores them (state.md §10.1
 	// step 3), of every profile. Only devices need them, so PathRules.json does not have them.
 	forceIncludedPatterns = ofAgents(func(p AgentProfile) []string { return p.ProjectFiles.ForceInclude })
@@ -113,6 +116,8 @@ var (
 	protected         = compileRules(ProtectedPatterns, ProtectedExceptions, false)
 	protectedFolded   = compileRules(ProtectedPatterns, ProtectedExceptions, true)
 	private           = compileRules(PrivatePatterns, PrivateExceptions, true)
+	gitRuns           = compileRules(gitRunsPatterns, nil, false)
+	gitRunsFolded     = compileRules(gitRunsPatterns, nil, true)
 	forced            = compileRules(forceIncludedPatterns, nil, false)
 	forcedFolded      = compileRules(forceIncludedPatterns, nil, true)
 )
@@ -241,6 +246,13 @@ func IsNeverSyncedFold(p string, f RuleFold) bool {
 
 // IsProtectedFold is IsProtected compared under f.
 func IsProtectedFold(p string, f RuleFold) bool { return matchFold(protected, protectedFolded, p, f) }
+
+// IsProtectedInGit reports whether inner, a path in the repository of a submodule or in what git keeps about a linked worktree, is
+// protected there, compared under f: where it would be in a ".git", and where anything on it has a name by which git runs something. A
+// submodule can be named "x/refs/y", and its config is then in the place of a branch of the submodule "x".
+func IsProtectedInGit(inner string, f RuleFold) bool {
+	return IsProtectedFold(".git/"+inner, f) || matchFold(gitRuns, gitRunsFolded, strings.TrimPrefix(inner, "objects/info/"), f)
+}
 
 // IsNeverSyncedHere is IsNeverSynced for a path on this computer's own disk that no space's syncer
 // checks (agent state, event redaction): on macOS and Windows, whose volumes fold names by default,

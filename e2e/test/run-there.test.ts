@@ -8,9 +8,12 @@
 // No session starts here. What a tool says is held against the disks each time that it says it: "You can close this
 // computer" with what the machine has, "The results are in your folder" with the bytes, "Nothing was started" with the line
 // that each start of train.sh and tests.sh leaves in the home folder of its machine (Truth).
+//
+// It runs as people get it, with the separate way for very large files asleep (contracts/data-moves.md §2.1): then the data and
+// the results of these projects are files that git keeps. The night also runs it with that way awake, where git ignores them.
 import { execFileSync, spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { chmodSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync, utimesSync, writeFileSync } from "node:fs";
+import { chmodSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, truncateSync, utimesSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { fileURLToPath } from "node:url";
@@ -18,12 +21,13 @@ import { afterAll, beforeAll, describe, expect, it, type TestContext } from "vit
 import WebSocket from "ws";
 import type { JobStartResult } from "../../contracts/ts/src/job-start.ts";
 import type { JobsResponse } from "../../contracts/ts/src/jobs.ts";
-import { DEFAULTS, FREE_PLAN_DEFAULTS } from "../../contracts/ts/src/index.ts";
-import { bigFiles, DataWay, GIB, lookNow, MIB, SaidDisk, setAside, writeBig, writeOld, wrongWith, type BigFile } from "../src/big-files.ts";
+import { DEFAULTS, FREE_PLAN_DEFAULTS, type Signed } from "../../contracts/ts/src/index.ts";
+import { bigFiles, DataWay, GIB, lookNow, MIB, noise, SaidDisk, setAside, writeBig, writeOld, wrongWith, type BigFile } from "../src/big-files.ts";
 import { ulid } from "../src/http.ts";
 import type { Laptop } from "../src/instances.ts";
 import { McpClient, type McpAnswer } from "../src/mcp-client.ts";
 import { harnessEnv } from "../src/paths.ts";
+import { bigFilesOn } from "../src/position.ts";
 import { sha256, step } from "../src/scenario.ts";
 import { LAPTOP_NAME, MACHINE_NAME, startStack, type Stack } from "../src/stack.ts";
 import { scenarioGate, useStack } from "../src/use-stack.ts";
@@ -37,11 +41,15 @@ const THIRD = "Old Mac";
 const SYNC_MS = 60_000;
 /** Everything that a start can wait for here, and the end of a short command, on a slow computer. */
 const LONG_MS = 5 * 60_000;
+/** A machine's report is on the hub: deviceStatusMinIntervalMs after the one before, and the way. */
+const STATUS_MS = 2 * DEFAULTS.deviceStatusMinIntervalMs;
 /** What dataLookAfterEventMs and dataSettleMs are here (LUNAFOLD_TEST_DATA_QUIET_MS). */
 const QUIET_MS = 3_000;
 
 const CLOSE = "You can close this computer.";
-const HOME_NOW = "The results are in your folder.";
+/** With the way for very large files asleep, as people get it, the file sync alone carries: nothing that git ignores goes or comes. */
+// Of a server it begins with "Your hub says that the" (jobs.md §15.8).
+const HOME_NOW = bigFilesOn ? "results are in your folder." : "results that git does not ignore are in your folder.";
 const NOTHING = "Nothing was started";
 const JOB_ID = /job_[0-9a-hjkmnp-tv-z]{26}/;
 /** `run` and `stop_job` say "ended on My PC after 9 s: done.", and `jobs` "ended after 9 s, done.". */
@@ -146,6 +154,8 @@ class Truth {
 interface RunOptions {
   command: string;
   without_env?: boolean;
+  live?: boolean;
+  older_files?: boolean;
   needs?: { path: string; file: BigFile }[];
   results?: string[];
 }
@@ -165,7 +175,7 @@ class Agent {
   async run(on: Place, project: string, tag: string, o: RunOptions): Promise<{ start: Start; answer: McpAnswer }> {
     const start: Start = { tag, on, project, id: "", first: "", needs: o.needs ?? [], results: o.results ?? [], said: [] };
     this.truth.starts.push(start);
-    const answer = await this.mcp.call("run", { machine: on.name, command: o.command, folder: join(this.laptop.spacePath, project), ...(o.without_env && { without_env: true }) });
+    const answer = await this.mcp.call("run", { machine: on.name, command: o.command, folder: join(this.laptop.spacePath, project), ...(o.without_env && { without_env: true }), ...(o.live && { live: true }), ...(o.older_files && { older_files: true }) });
     start.id ||= answer.text.includes(NOTHING) ? "" : (JOB_ID.exec(answer.text)?.[0] ?? ""); // or a test read it before
     start.first = answer.text;
     this.truth.hear(answer, start);
@@ -353,7 +363,7 @@ function world(o: { third?: boolean; routerVars?: Record<string, string> } = {})
     shellOf(laptop);
     const desktop = await s.addLaptop(DESKTOP, { env: more("desktop", s.runDir) });
     shellOf(desktop);
-    const third = o.third === true ? await s.addLaptop(THIRD, { env: more("third") }) : null;
+    const third = o.third === true ? await s.addLaptop(THIRD, { env: more("third") }, { apart: true }) : null;
     await s.phone.machineAction("start", {}, [200, 202, 409]);
     const pc = computer(s, desktop);
     const box = { ...server(s), kill: join(env.stateDir, `kill-server-${process.pid}`) };
@@ -363,7 +373,7 @@ function world(o: { third?: boolean; routerVars?: Record<string, string> } = {})
     await waitFor("the desktop and the server take commands", async (seen) => {
       const all = await Promise.all(wanted.map(async (p) => ({ name: p.name, can: await can(s, p.deviceId) })));
       seen.value = all;
-      return all.every((p) => p.can.includes("job_start") && p.can.includes("data")) ? true : undefined;
+      return all.every((p) => p.can.includes("job_start") && p.can.includes("data") === bigFilesOn) ? true : undefined;
     }, { timeoutMs: SYNC_MS });
     // Its set-up at the start ends a moment later: until then the list says "starting".
     await waitFor("the server is ready", async (seen) => {
@@ -378,7 +388,7 @@ function world(o: { third?: boolean; routerVars?: Record<string, string> } = {})
       for (const [tag, , pid] of lines(join(p.home, "starts.log"))) {
         if (tag === undefined || ends(p, tag).length > 0) continue;
         const command = psCommand(Number(pid));
-        if (/\b(train|tests)\.sh\b/.test(command) && command.includes(tag)) process.kill(Number(pid), "SIGTERM");
+        if (/\b(train|tests|keeps)\.sh\b/.test(command) && command.includes(tag)) process.kill(Number(pid), "SIGTERM");
       }
     }
   });
@@ -401,13 +411,13 @@ function gitIn(l: Laptop, project: string, ...args: string[]): string {
   return execFileSync("git", args, { cwd: join(l.spacePath, project), encoding: "utf8", env: { PATH: process.env.PATH ?? "", HOME: l.home, GIT_CONFIG_NOSYSTEM: "1" } });
 }
 
-const IGNORED = "data/\ncheckpoints/\nresults/\nruns/\n.env\n";
-/** A project of the laptop, in git, with both fixtures. Its data and its results are ignored, as in most projects. */
+const IGNORED = bigFilesOn ? "data/\ncheckpoints/\nresults/\nruns/\n.env\n" : "ignored/\n.env\n";
+/** A project of the laptop, in git, with both fixtures. Awake, its data and its results are ignored, as in most projects. */
 function project(w: World, name: string, more: Record<string, string> = {}): void {
   const at = (...p: string[]) => join(w.laptop.spacePath, name, ...p);
   const fresh = join(w.laptop.home, `fresh-${name}`);
   mkdirSync(fresh, { recursive: true });
-  for (const f of ["train.sh", "tests.sh"]) cpSync(join(FIXTURES, f), join(fresh, f));
+  for (const f of ["train.sh", "tests.sh", "keeps.sh"]) cpSync(join(FIXTURES, f), join(fresh, f));
   for (const [path, text] of Object.entries({ ".gitignore": IGNORED, "note.txt": "committed\n", ...more })) {
     mkdirSync(dirname(join(fresh, path)), { recursive: true });
     writeFileSync(join(fresh, path), text);
@@ -526,7 +536,7 @@ describe.skipIf(gate.binaries === null)("a command on another machine", () => {
       await waitFor("the list says of each that its results are here", async (seen) => {
         const all = (await again.jobs()).text;
         seen.value = all;
-        const here = (x: Start) => new RegExp(`on ${x.on.name} \\(${x.id}\\): ended after .*, done\\. ${HOME_NOW.replaceAll(".", "\\.")}`).test(all);
+        const here = (x: Start) => new RegExp(`on ${x.on.name} \\(${x.id}\\): ended after .*, done\\. (?:Your hub says that t|T)he ${HOME_NOW.replaceAll(".", "\\.")}`).test(all);
         return [train, tests].filter((y) => y.project === trainIn).every(here) ? true : undefined;
       }, { timeoutMs: SYNC_MS });
       for (const x of [train, tests]) expect(begins(x.on, x.tag), `${x.tag} has one line in starts.log`).toHaveLength(1);
@@ -542,10 +552,11 @@ describe.skipIf(gate.binaries === null)("a command on another machine", () => {
       // A checkpoint of an older day that only the desktop has. No start waits for it or ends because of it.
       const old: BigFile = { size: 80 * MIB, seed: "an old checkpoint" };
       await onComputer(desktop, name);
-      writeBig(join(desktop.spacePath, name, "checkpoints", "old.pt"), old);
-      await known(w(), desktop, `${name}/checkpoints/old.pt`, pc.deviceId);
+      const oldAt = join(name, bigFilesOn ? "checkpoints" : "ignored", "old.pt");
+      writeBig(join(desktop.spacePath, oldAt), old);
+      if (bigFilesOn) await known(w(), desktop, oldAt, pc.deviceId);
       const { train, tests } = await both("One project on two machines", name, name, 45);
-      expect(tests.said.at(-1), "the server has no way to it, and its output says so").toMatch(/^\[Lunafold: checkpoints\/ \(80 MB\) is only on My PC and did not come here\.\]$/m);
+      if (bigFilesOn) expect(tests.said.at(-1), "the server has no way to it, and its output says so").toMatch(/^\[Lunafold: checkpoints\/ \(80 MB\) is only on My PC and did not come here\.\]$/m);
       expect(train.said.join("\n"), "it is there").not.toContain("did not come here");
 
       await step("both wrote results/same.txt, and neither goes without a word", "data.md §5.4, data-moves.md §5.8, jobs.md §14.7", async () => {
@@ -561,7 +572,7 @@ describe.skipIf(gate.binaries === null)("a command on another machine", () => {
         expect(files.find((f) => f !== "same.txt")).toMatch(/^same \(conflict from .+\)\.txt$/);
       });
       expect(train.said.concat(tests.said).join("\n"), "the old checkpoint ends nothing").not.toContain(NOTHING);
-      expect(existsSync(join(laptop.spacePath, name, "checkpoints", "old.pt")), "the old checkpoint stays on the desktop").toBe(false);
+      expect(existsSync(join(laptop.spacePath, oldAt)), "the old checkpoint stays on the desktop").toBe(false);
       truth.neverTwice();
     }, 4 * LONG_MS);
 
@@ -586,7 +597,9 @@ describe.skipIf(gate.binaries === null)("a command on another machine", () => {
       ]);
       for (const x of [train, tests]) {
         const last = await agent.until(x, "it ended", (t) => DONE.test(t));
-        expect(last.text).toContain(`data/train.bin has ${file.size} bytes`);
+        expect(last.text).toMatch(DONE);
+        // Each look gives what is new since the one before (jobs.md §14.5).
+        expect(x.said.join("\n")).toContain(`data/train.bin has ${file.size} bytes`);
         expect(begins(x.on, x.tag)).toHaveLength(1);
       }
       expect([...train.said, ...tests.said].some((t) => t.includes(CLOSE)), "at last it can go").toBe(true);
@@ -701,9 +714,13 @@ describe.skipIf(gate.binaries === null)("a command on another machine", () => {
       expect(JOB_ID.exec(second[0]!.text)![0], "the second one hears the id of the first").toBe(id);
 
       await waitFor("it runs", () => (begins(on, tag).length > 0 ? true : undefined), { timeoutMs: LONG_MS });
-      // The same PUT once more, as after an answer that got lost: the answer of the note, and nothing new.
-      const same = await s.phone.bearer<JobStartResult>(laptop.deviceToken(), "PUT", `/v1/devices/${on.deviceId}/jobs/${id}`, { spaceId: s.space.spaceId, cwd: name, command, seq: 1 });
-      expect(same.body).toMatchObject({ state: "runs", jobId: id });
+      // The same start once more, as after an answer that got lost: the answer of the note, and nothing new.
+      const at = Date.now();
+      const text = { job: id, to: on.deviceId, spaceId: s.space.spaceId, cwd: name, command, seq: 1, at, until: at + DEFAULTS.orderValidMs };
+      const ask = { signed: await s.list!.signed(laptop.stateDir, "start", text), ask: randomBytes(16).toString("base64url") };
+      const same = await s.phone.bearer<{ answer: Signed }>(laptop.deviceToken(), "PUT", `/v1/devices/${on.deviceId}/jobs/${id}`, ask);
+      const answer = JSON.parse(same.body.answer.text) as { ask: string; of: string; result: JobStartResult };
+      expect(answer).toMatchObject({ ask: ask.ask, of: "start", result: { state: "runs", jobId: id } });
       await waitFor("it ended", () => (ends(on, tag).length > 0 ? true : undefined), { timeoutMs: SYNC_MS });
       await sleep(2_000);
       expect(begins(on, tag)).toHaveLength(1);
@@ -735,12 +752,51 @@ describe.skipIf(gate.binaries === null)("a command on another machine", () => {
       await agent.mcp.close();
     }, 2 * LONG_MS);
 
-    it("200 MB that were written in the same second are there, whole, before the command begins; nothing else moves", async () => {
+    it.runIf(!bigFilesOn)("200 MB that were written in the same second: the command waits until the hub has them, and then the laptop is not needed", async () => {
+      const { s, laptop, third, truth } = w();
+      const on = pick(w());
+      const name = `plain-${short}`;
+      project(w(), name);
+      await onComputer(third!, name);
+      // What git ignores, on the laptop and on the target: it stays where it is, and nobody waits for it.
+      const mine = noise(`ignored on the laptop ${short}`, 3 * MIB);
+      writeOld(join(laptop.spacePath, name, "ignored", "mine.bin"), mine);
+      const file: BigFile = { size: 200 * MIB, seed: `plain ${short}` };
+      const tag = `${short}-plain`;
+      let agent = await Agent.in(laptop, name, truth);
+      writeNow(join(laptop.spacePath, name, "data", "train.bin"), file);
+      const asked = agent.run(on, name, tag, { command: `sh train.sh ${tag} 5 && mkdir -p ignored && echo made > ignored/made.txt`, needs: [{ path: "data/train.bin", file }], results: ["checkpoints/last.bin"] });
+      asked.catch(() => {}); // its tools go with the laptop
+      const id = await waitFor("the target has the start", () => noteOf(on, tag), { timeoutMs: 2 * LONG_MS, intervalMs: 20 });
+      expect((await s.phone.tree(s.space.spaceId)).has(`${name}/data/train.bin`), "a start goes out only after the hub has the file").toBe(true);
+      await lidCloses(w(), agent);
+      await waitFor("the command ends without the laptop", () => (ends(on, tag).length > 0 ? true : undefined), { timeoutMs: 2 * LONG_MS });
+      expect(wrongWith(join(on.root, name, "data", "train.bin"), file), "whole").toBeNull();
+
+      await laptop.start();
+      agent = await Agent.in(laptop, name, truth);
+      const start = truth.starts.find((x) => x.tag === tag)!;
+      start.id = id;
+      const last = await agent.home(start, 2 * LONG_MS);
+      expect(last.text, "it read all of it").toContain(`data/train.bin has ${file.size} bytes`);
+      expect(last.text).toContain(`What git ignores stays on ${on.name}.`);
+      expect(begins(on, tag)).toHaveLength(1);
+
+      await sleep(3 * QUIET_MS);
+      expect(readFileSync(join(on.root, name, "ignored", "made.txt"), "utf8")).toBe("made\n");
+      expect(readFileSync(join(laptop.spacePath, name, "ignored", "mine.bin")).equals(mine), "the laptop's own file is as it was").toBe(true);
+      expect([existsSync(join(on.root, name, "ignored", "mine.bin")), existsSync(join(laptop.spacePath, name, "ignored", "made.txt")), existsSync(join(third!.spacePath, name, "ignored"))], "what git ignores is nowhere else").toEqual([false, false, false]);
+      await waitFor("a third computer gets it as any other file", () => (existsSync(join(third!.spacePath, name, "data", "train.bin")) ? true : undefined), { timeoutMs: LONG_MS });
+      expect(wrongWith(join(third!.spacePath, name, "data", "train.bin"), file)).toBeNull();
+      await agent.mcp.close();
+    }, 6 * LONG_MS);
+
+    it.runIf(bigFilesOn)("200 MB that were written in the same second are there, whole, before the command begins; nothing else moves", async () => {
       const { s, laptop, desktop, third, way, truth } = w();
       const on = pick(w());
       const name = `data-${short}`;
       project(w(), name);
-      if (on === w().box) { // a server has only the projects that ran there: a first command brings this one (contracts/server-projects.md)
+      if (on === w().box) { // its first command there waits until the project is whole
         const one = await Agent.in(laptop, name, truth);
         const { start, answer } = await one.run(on, name, `${short}-first`, { command: `sh tests.sh ${short}-first 1` });
         await one.over(start, answer);
@@ -828,7 +884,7 @@ describe.skipIf(gate.binaries === null)("a command on another machine", () => {
     await step("a Windows PC", "jobs.md §13.1, the capability alone counts", async () => {
       const pcWindows = await windowsPc(s, "Office PC");
       try {
-        expect((await agent.mcp.call("machines")).text).toMatch(/^Office PC: computer, Windows, online.*takes no commands now$/m);
+        await waitFor("its report is there", async (seen) => /^Office PC: computer, Windows, online.*takes no commands now$/m.test((seen.value = (await agent.mcp.call("machines")).text) as string) || undefined, { timeoutMs: STATUS_MS });
         await agent.refused("Office PC", name, "no-windows", "Office PC takes no commands now. `lunafold doctor` on that PC says why.");
       } finally {
         pcWindows.close();
@@ -838,6 +894,7 @@ describe.skipIf(gate.binaries === null)("a command on another machine", () => {
       expect((await desktop.cli("jobs", "off")).code).toBe(0);
       await agent.refused(pc, name, "no-switch", "My PC takes no commands from other computers. To change it, type on My PC: lunafold jobs on");
       expect((await desktop.cli("jobs", "on")).code).toBe(0);
+      if (!bigFilesOn) return; // no start waits there for a file of a computer that is away
       // This one waits for data that never comes: the laptop's daemon is away.
       const file: BigFile = { size: GIB, seed: "never comes" };
       writeBig(join(laptop.spacePath, name, "data", "never.bin"), file);
@@ -863,7 +920,7 @@ describe.skipIf(gate.binaries === null)("a command on another machine", () => {
           return s.provider!.current?.running !== true && (await presence(s, box.deviceId)) === "offline" ? true : undefined;
         }, { timeoutMs: SYNC_MS });
         // This one is not rented, so nothing is said about money.
-        await agent.refused(box, name, "no-server", /e2e-machine is (off\. "lunafold start e2e-machine" turns it on\.$|offline( since .+)?\.)/);
+        await agent.refused(box, name, "no-server", /e2e-machine is (off\. Turn it on where it stands or where you rent it, then ask again\.$|offline( since .+)?\.)/);
       } finally { // the cases behind this one need it
         await s.phone.machineAction("start", {}, [200, 202, 409]);
         await is(box.deviceId, "online");
@@ -877,7 +934,7 @@ describe.skipIf(gate.binaries === null)("a command on another machine", () => {
 
   // ------------------------------------------------------------------------------------------- .env values and git's name
   it("waits on a server for the yes to the .env values, commits with the owner's name, and starts on a computer without them", async () => {
-    const { s, laptop, pc, box, truth } = w();
+    const { s, laptop, pc, box, old, truth } = w();
     const name = "values";
     project(w(), name);
     writeFileSync(join(laptop.spacePath, name, ".env"), "SHOP_TOKEN=only-the-laptop-has-it\n", { mode: 0o600 });
@@ -896,19 +953,24 @@ describe.skipIf(gate.binaries === null)("a command on another machine", () => {
     const tag = "box-env";
     const { start, answer } = await agent.run(box, name, tag, { command: `git commit -q --allow-empty -m there && git log -1 --format='%an <%ae>' && cat .env && sh train.sh ${tag} 3` });
     const waits = answer.text.includes("needs your yes") ? answer : await agent.until(start, "it asks for the yes", (t) => t.includes("needs your yes"));
-    expect(waits.text).toContain(`${MACHINE_NAME} needs your yes to use the .env values of ${name}: ${s.router.origin}`);
+    expect(waits.text).toContain(`${MACHINE_NAME} needs your yes to use the .env values of ${name}. Give it at Lunafold's icon on this computer, or type: lunafold values allow ${MACHINE_NAME} ${name}`);
     await sleep(3_000);
     expect(begins(box, tag), "it waits for the yes").toEqual([]);
-    await s.phone.allowValues({ spaceId: s.space.spaceId, root: name }, box.deviceId);
+    await laptop.yesTo(/Everything that runs on \S+ can read them\./, "values", "allow", MACHINE_NAME, name);
     const last = await agent.until(start, "it ended after one yes", (t) => ENDED.test(t));
     expect(last.text).toMatch(DONE);
-    expect(last.text).toContain("Ada of This Folder <ada@example.invalid>");
-    expect(last.text, "a value in the output is masked").not.toContain("only-the-laptop-has-it");
+    // Each look gives what is new since the one before (jobs.md §14.5).
+    expect(start.said.join("\n")).toContain("Ada of This Folder <ada@example.invalid>");
+    expect(start.said.join("\n"), "a value in the output is masked").not.toContain("only-the-laptop-has-it");
     expect(readFileSync(join(box.root, name, ".env"), "utf8")).toContain("SHOP_TOKEN=");
 
-    const there = await agent.run(pc, name, "pc-env", { command: "sh train.sh pc-env 12" });
-    expect(there.answer.text).toContain(`${DESKTOP} does not have the .env values of ${name}.`);
-    await agent.until(there.start, "it runs all the same", (t) => DONE.test(t));
+    // The owner's other computer has them by itself. One that somebody else manages gets none (values.md §12.4).
+    const there = await agent.run(pc, name, "pc-env", { command: "grep -c SHOP_TOKEN= .env && sh train.sh pc-env 12" });
+    expect(there.answer.text).not.toContain("does not have the .env values");
+    await agent.until(there.start, "it has them", (t) => DONE.test(t));
+    const without = await agent.run(old!, name, "old-env", { command: "test ! -e .env && sh train.sh old-env 12" });
+    expect(without.answer.text).toContain(`${THIRD} does not have the .env values of ${name}.`);
+    await agent.until(without.start, "it runs all the same", (t) => DONE.test(t));
     await agent.mcp.close();
   }, 3 * LONG_MS);
 
@@ -941,6 +1003,155 @@ describe.skipIf(gate.binaries === null)("a command on another machine", () => {
     for (const f of logs.filter((x) => existsSync(x) && statSync(x).isFile())) expect(readFileSync(f, "utf8"), `the greeting is nowhere, also not in ${f}`).not.toContain(greeting);
     await agent.mcp.close();
   }, 2 * LONG_MS);
+
+  // ------------------------------------------------------------------------------------------ the files that a command keeps
+  describe("a running command keeps the files that it started with", () => {
+    const KEEPS = "It keeps the files that it started with: edits that you make now wait there while it runs.";
+    const WAIT = `Changes made elsewhere wait on ${MACHINE_NAME} while it runs.`;
+    const WITHOUT = "It ran without your newest edits: they waited there for another command.";
+    const textOf = (root: string, ...path: string[]): string | null => (existsSync(join(root, ...path)) ? readFileSync(join(root, ...path), "utf8") : null);
+    /** What keeps.sh read of note.txt, one after the other, each once. */
+    const read = (text: string): string[] => [...new Set([...text.matchAll(/^reads: (.*)$/gm)].map((m) => m[1]!))];
+    const headAt = (home: string, dir: string): string =>
+      execFileSync("git", ["rev-parse", "HEAD"], { cwd: dir, encoding: "utf8", env: { PATH: process.env.PATH ?? "", HOME: home, GIT_CONFIG_NOSYSTEM: "1" } }).trim();
+    const end = (on: Place, tag: string) => writeFileSync(join(on.home, `end-${tag}`), "");
+    const has = (root: string, what: string, name: string, file: string, text: string) =>
+      waitFor(what, (seen) => ((seen.value = textOf(root, name, file)) === text ? true : undefined), { timeoutMs: LONG_MS });
+
+    it("over night: what is edited and committed on the laptop waits, also through a restart there, and is in after the end", async () => {
+      const { laptop, box, truth } = w();
+      const [name, other, tag] = ["keeps-night", "keeps-other", "keeps-night-1"];
+      // Git sees its results: one that git ignores is a big file, which goes only once nobody writes it any more (data.md §2.4).
+      project(w(), name, { ".gitignore": ".env\n" });
+      project(w(), other);
+      const [here, there] = [join(laptop.spacePath, name), join(box.root, name)];
+      const agent = await Agent.in(laptop, name, truth);
+      const { start } = await agent.run(box, name, tag, { command: `sh keeps.sh ${tag}`, results: ["results/metrics.json"] });
+      const runs = await agent.until(start, "it runs", (t) => t.includes(` runs on ${MACHINE_NAME}`));
+      expect(runs.text).toContain(`${KEEPS} With live they go in at once.`);
+      await arrived(box, other);
+      const before = headAt(box.home, there);
+
+      writeFileSync(join(here, "note.txt"), "edited for the next run\n");
+      writeFileSync(join(here, "new.py"), "print('new')\n");
+      gitIn(laptop, name, "add", "note.txt", "new.py");
+      gitIn(laptop, name, "commit", "-q", "-m", "for the next run");
+      const after = headAt(laptop.home, here);
+      expect(after).not.toBe(before);
+      await agent.until(start, "its machine says that changes wait", (t) => t.includes(WAIT));
+      const asItWas = (when: string) => {
+        expect([textOf(there, "note.txt"), textOf(there, "new.py"), headAt(box.home, there)], when).toEqual(["committed\n", null, before]);
+        expect(readdirSync(join(there, "results")), `${when}, no copy`).toEqual(["metrics.json"]);
+      };
+      asItWas("while it runs");
+
+      await step("another project goes on, and what the command writes comes home", "jobs.md §13.11", async () => {
+        writeFileSync(join(laptop.spacePath, other, "note.txt"), "the other project\n");
+        await has(box.root, "the edit of the other project is there", other, "note.txt", "the other project\n");
+        await waitFor("a result of the running command is here", () => (textOf(here, "results", "metrics.json")?.includes(tag) === true ? true : undefined), { timeoutMs: LONG_MS });
+        asItWas("after the round of the other project");
+      });
+      await step("lunafold status says what waits, and the way out", "jobs.md §13.11", async () => {
+        const line = `Changes made elsewhere wait on ${MACHINE_NAME} while sh keeps.sh ${tag} runs. To let them in: lunafold jobs stop "sh keeps.sh ${tag}"\n`;
+        await waitFor("status says it", async (seen) => {
+          const { stdout } = await terminal(laptop, here, ["status"]);
+          seen.value = stdout;
+          return stdout.includes(line) ? true : undefined;
+        }, { timeoutMs: 3 * DEFAULTS.deviceStatusMinIntervalMs }); // a machine tells the hub of its jobs once in that time (jobs.md §10)
+      });
+      await step("Lunafold is killed there in the middle", "state.md §8.4", async () => {
+        await box.die();
+        await box.back();
+        writeFileSync(join(laptop.spacePath, other, "note.txt"), "after the restart\n"); // its sync works again
+        await has(box.root, "the second edit of the other project is there", other, "note.txt", "after the restart\n");
+        asItWas("after the restart");
+        await agent.until(start, "changes still wait", (t) => t.includes(WAIT));
+        expect(ends(box, tag), "the command goes on").toEqual([]);
+      });
+
+      end(box, tag);
+      const last = await agent.home(start);
+      expect(last.text).toMatch(DONE);
+      expect(read(last.text), "it read one text all night").toEqual(["committed"]);
+      expect(last.text, "it began with the newest ones").not.toContain(WITHOUT);
+      await has(box.root, "the edit is there", name, "note.txt", "edited for the next run\n");
+      await has(box.root, "the new file is there", name, "new.py", "print('new')\n");
+      await waitFor("the commit is there", (seen) => ((seen.value = headAt(box.home, there)) === after ? true : undefined), { timeoutMs: LONG_MS });
+      expect(headAt(laptop.home, here), "and nothing took it away here").toBe(after);
+      await waitFor("status names nothing any more", async (seen) => {
+        const status = await terminal(laptop, here, ["status"]);
+        seen.value = status.stdout;
+        return status.code === 0 && !status.stdout.includes("Changes made elsewhere") ? true : undefined;
+      }, { timeoutMs: SYNC_MS, intervalMs: 1_000 });
+      expect(readdirSync(join(here, "results")), "one version of the result").toEqual(["metrics.json"]);
+      truth.neverTwice();
+      await agent.mcp.close();
+    }, 4 * LONG_MS);
+
+    it("a second command does not start without them unless it takes the older files, a forgotten dev server is named and stopped, and with --live it sees each edit", async () => {
+      const { laptop, box, truth } = w();
+      const [name, tag, dev] = ["keeps-dev", "keeps-dev-1", "keeps-dev-2"];
+      project(w(), name);
+      const here = join(laptop.spacePath, name);
+      const agent = await Agent.in(laptop, name, truth);
+      const type = (...args: string[]) => terminal(laptop, here, args);
+      const { start: forgotten } = await agent.run(box, name, tag, { command: `sh keeps.sh ${tag}` });
+      await agent.until(forgotten, "it runs", (t) => t.includes(` runs on ${MACHINE_NAME}`));
+      writeFileSync(join(here, "note.txt"), "the first edit\n");
+      await agent.until(forgotten, "changes wait", (t) => t.includes(WAIT));
+
+      await step("a second command does not start with the older files by itself", "jobs.md §13.11", async () => {
+        const no = await agent.refused(box, name, "keeps-second",
+          `${MACHINE_NAME} says: "sh keeps.sh ${tag} runs on ${MACHINE_NAME} and keeps the files that it started with, so your newest edits wait there: note.txt."`, "sh tests.sh keeps-second 3");
+        expect(no.text, "the way out").toContain("older_files: true");
+        const line = await type("run", MACHINE_NAME, "--", "sh", "tests.sh", "keeps-second", "3");
+        expect([line.code, line.stdout + line.stderr]).toEqual([1, expect.stringContaining(`To run with the older files: lunafold run --older-files ${MACHINE_NAME} -- sh tests.sh keeps-second 3`)]);
+        expect(begins(box, "keeps-second"), "nothing ran").toEqual([]);
+      });
+      const { start: second, answer } = await agent.run(box, name, "keeps-older", { command: "sh tests.sh keeps-older 3", older_files: true, results: ["results/junit.xml"] });
+      const over = await agent.over(second, answer);
+      expect(over.text, "in front of the output").toMatch(new RegExp(`${WITHOUT.replaceAll(".", "\\.")}[^]*\\[Lunafold: this runs without the changes that wait here until sh keeps\\.sh ${tag} ends\\.\\]`));
+      expect(over.text, "and that is true").toContain("the note says: committed");
+
+      await step("the same command again: what to do about edits that it does not see", "jobs.md §14.4", async () => {
+        const same = await agent.mcp.call("run", { machine: MACHINE_NAME, command: `sh keeps.sh ${tag}`, folder: here });
+        expect(same.text).toContain(`${NOTHING}: It runs already (${forgotten.id}). For edits that it does not see, stop it and run it again.`);
+        const live = await type("run", MACHINE_NAME, "--live", "--", `sh keeps.sh ${tag}`);
+        expect([live.code, live.stdout + live.stderr]).toEqual([1, expect.stringContaining(`(${forgotten.id}). For edits that it does not see, stop it and run it again with --live.`)]);
+        expect(begins(box, tag)).toHaveLength(1);
+      });
+      await step("the line of status, typed as it stands, lets them in", "jobs.md §13.11", async () => {
+        const names = await waitFor("status names it, and no more the one that ended", async (seen) => {
+          const { stdout } = await type("status");
+          seen.value = stdout;
+          const all = [...stdout.matchAll(/To let them in: lunafold jobs stop "([^"]+)"$/gm)].map((m) => m[1]!).filter((n) => n.includes("keeps-dev-1") || n.includes("keeps-older"));
+          return all.length === 1 && all[0] === `sh keeps.sh ${tag}` ? all : undefined;
+        }, { timeoutMs: 3 * DEFAULTS.deviceStatusMinIntervalMs });
+        const stop = await type("jobs", "stop", names[0]!);
+        expect([stop.code, stop.stdout]).toEqual([0, expect.stringContaining("stopped")]);
+        await has(box.root, "the edit is there", name, "note.txt", "the first edit\n");
+      });
+
+      const typed = await type("run", MACHINE_NAME, "--live", "--", "sh", "keeps.sh", dev);
+      expect([typed.code, typed.stdout + typed.stderr]).toEqual([0, expect.stringContaining("Edits that you make now go there too; the running program keeps what it has loaded.")]);
+      expect(typed.stdout).not.toContain(KEEPS);
+      const id = JOB_ID.exec(typed.stdout)![0];
+      writeFileSync(join(here, "note.txt"), "the second edit\n");
+      const seen = await waitFor("the dev server reads the edit while it runs", async (last) => {
+        const t = (await type("jobs", "read", id)).stdout;
+        last.value = t.slice(-400);
+        return read(t).includes("the second edit") ? t : undefined;
+      }, { timeoutMs: LONG_MS, intervalMs: 500 });
+      expect(read(seen)).toEqual(["the first edit", "the second edit"]);
+      expect(ends(box, dev), "while it runs").toEqual([]);
+      expect(seen).not.toContain(WAIT);
+      expect((await type("status")).stdout).not.toContain("Changes made elsewhere");
+      end(box, dev);
+      await waitFor("it ended", () => (ends(box, dev)[0]?.code === 0 ? true : undefined), { timeoutMs: SYNC_MS });
+      truth.neverTwice();
+      await agent.mcp.close();
+    }, 4 * LONG_MS);
+  });
 
   // -------------------------------------------------------------------------------------------- the commands of a terminal
   it("does the same from a terminal, and stop with a job's id never turns a server off", async () => {
@@ -1001,11 +1212,61 @@ describe.skipIf(gate.binaries === null)("a command on another machine", () => {
     const { start } = await agent.run(pc, name, "leaves", { command: `${makes.join(" && ")} && sh train.sh leaves 12`, results: ["report.md", "runs/last.txt", "checkpoints/last.bin"] });
     const last = await agent.home(start);
     expect(last.text).toMatch(DONE);
-    expect(last.text).toContain("What git ignores outside of checkpoints/, outputs/, results/ and runs/ stays on My PC.");
+    expect(last.text).toContain(bigFilesOn ? "What git ignores outside of checkpoints/, outputs/, results/ and runs/ stays on My PC." : "What git ignores stays on My PC.");
     expect(last.text).toContain("Some files that it wrote cannot be read there, or have a name that does not sync: they stay on My PC.");
     for (const f of [...ignored, ...cannot]) {
       expect([existsSync(join(pc.root, name, f)), existsSync(join(laptop.spacePath, name, f))], `${f} is only on ${pc.name}, as it says`).toEqual([true, false]);
     }
+    await agent.mcp.close();
+  }, 2 * LONG_MS);
+
+  it("names in the first line a file that is not there although nothing of it is on its way", async () => {
+    const { laptop, pc, box, truth } = w();
+    const name = "nothere";
+    project(w(), name);
+    const agent = await Agent.in(laptop, name, truth);
+    // A server's program writes a file that a computer takes only after the owner's OK.
+    const { start: writes, answer: wrote } = await agent.run(box, name, "nothere-box", { command: `mkdir -p .vscode && echo '{"tasks":[]}' > .vscode/tasks.json && sh train.sh nothere-box 1` });
+    expect((await agent.over(writes, wrote)).text).toMatch(DONE);
+    await agent.home(writes);
+    const { start, answer } = await agent.run(pc, name, "nothere-pc", { command: "sh train.sh nothere-pc 1" });
+    const last = await agent.over(start, answer);
+    expect(last.text, "the command runs").toMatch(DONE);
+    expect(last.text).toContain("[Lunafold: The newest .vscode/tasks.json is not on My PC, since it waits for your OK on that computer. Run lunafold review there.]");
+    expect(existsSync(join(pc.root, name, ".vscode", "tasks.json")), "and that is true").toBe(false);
+    expect(readFileSync(join(box.root, name, ".vscode", "tasks.json"), "utf8"), "nobody took it away from the server").toBe('{"tasks":[]}\n');
+    await agent.mcp.close();
+  }, 2 * LONG_MS);
+
+  it("starts nothing while the laptop cannot send a file, one that it cannot read or one that is too large, and names what never goes", async (ctx) => {
+    ctx.skip(root, "root can read everything");
+    const { laptop, pc, box, truth } = w();
+    const name = "unsent";
+    project(w(), name, { "common/lib.txt": "one\n", "key.pem": "no key\n" });
+    const at = (...p: string[]) => join(laptop.spacePath, name, ...p);
+    const agent = await Agent.in(laptop, name, truth);
+    writeFileSync(at("common", "lib.txt"), "two\n");
+    chmodSync(at("common", "lib.txt"), 0);
+    try {
+      for (const on of [pc, box]) await agent.refused(on, name, `unread-${on.name}`, `unsent/common/lib.txt has not reached your hub. See why: lunafold status`);
+    } finally {
+      chmodSync(at("common", "lib.txt"), 0o644);
+    }
+    writeFileSync(at("model.bin"), "");
+    truncateSync(at("model.bin"), DEFAULTS.maxFileBytes + 1); // a hole: it takes no room on the disk
+    try {
+      for (const on of [pc, box]) await agent.refused(on, name, `large-${on.name}`, `unsent/model.bin has not reached your hub. See why: lunafold status`);
+    } finally {
+      rmSync(at("model.bin"));
+    }
+    const { start, answer } = await agent.run(pc, name, "sent", { command: "cat common/lib.txt; sh train.sh sent 1" });
+    expect(answer.text).toContain("The folder unsent goes along, nothing beside it.");
+    expect(answer.text).toContain("unsent/key.pem stays on this computer, since its name says that it can hold a key or a password.");
+    const last = await agent.over(start, answer);
+    expect(last.text).toMatch(DONE);
+    expect(last.text, "it reads the new file").toMatch(/^two$/m);
+    expect(last.text, "the output begins with what is not there").toContain(`[Lunafold: key.pem stays on ${LAPTOP_NAME}, since its name says`);
+    expect(existsSync(join(pc.root, name, "key.pem"))).toBe(false);
     await agent.mcp.close();
   }, 2 * LONG_MS);
 
@@ -1055,13 +1316,13 @@ describe.skipIf(gate.binaries === null)("a command on another machine", () => {
   }, 2 * LONG_MS);
 
   it("says that nobody knows what became of a command whose machine was removed", async () => {
-    const { s, laptop, old, truth } = w();
+    const { laptop, old, truth } = w();
     const name = "removed";
     project(w(), name);
     const agent = await Agent.in(laptop, name, truth);
     const { start } = await agent.run(old!, name, "removed", { command: "sh train.sh removed 45" });
     await agent.until(start, "it runs", (t) => t.includes(` runs on ${THIRD}`));
-    await s.phone.removeDevice(old!.deviceId);
+    await laptop.yesTo(/It gets nothing new, and nothing that it sends counts any more\./, "remove", THIRD);
     const one = await agent.jobs(start);
     expect(one.text).toContain(`${THIRD} was removed, so nobody knows what became of "sh train.sh removed 45" (${start.id}).`);
     const all = await agent.jobs();
@@ -1092,7 +1353,7 @@ describe.skipIf(gate.binaries === null)("a hub on Cloudflare's free plan", () =>
   /** The day of the count ends at 00:00 UTC: a run over that moment would see two days. */
   const notNow = (ctx: TestContext) => ctx.skip(Date.now() % 86_400_000 > 86_400_000 - 4 * LONG_MS, "the hub's day ends in a moment");
 
-  it("near the end of its day: the start says when the rest comes, waits, and goes on the next day", async (ctx) => {
+  it.runIf(bigFilesOn)("near the end of its day: the start says when the rest comes, waits, and goes on the next day", async (ctx) => {
     notNow(ctx);
     const { s, laptop, pc, truth } = w();
     const name = "day";
@@ -1127,7 +1388,8 @@ describe.skipIf(gate.binaries === null)("a hub on Cloudflare's free plan", () =>
     // The next day: the count of this one is gone. No clock was moved.
     await editHub(s, (put) => put("tunnel_messages", { day: "2026-01-01", used: 0, at: 0, paused: false }));
     const last = await agent.home(start, 3 * LONG_MS);
-    expect(last.text).toContain(`data/train.bin has ${200 * MIB} bytes`);
+    expect(last.text).toMatch(DONE);
+    expect(start.said.join("\n")).toContain(`data/train.bin has ${200 * MIB} bytes`);
     expect(bytesOf(join(pc.root, train)), "and they are the same").toBe(bytesOf(join(laptop.spacePath, train)));
     expect(begins(pc, "day-over")).toHaveLength(1);
     await agent.mcp.close();
@@ -1199,9 +1461,9 @@ async function editHub(s: Stack, change: (put: (key: string, value: unknown) => 
   for (const l of [s.laptop!, ...s.moreLaptops]) await l.waitConnected();
 }
 
-/** A PC with Windows that is connected and says no `job_start`, as Lunafold does there. */
+/** A PC with Windows that is connected and says no `job_start`, as Lunafold does there while its background program cannot take commands. */
 async function windowsPc(s: Stack, name: string): Promise<{ close(): void }> {
-  const made = (await s.phone.bearer<{ token: string }>(s.boot.admin.token, "POST", "/v1/devices", { kind: "laptop", name })).body;
+  const made = await s.device(name);
   const ws = new WebSocket(`${s.router.url.replace(/^http/, "ws")}/v1/ws/device`, "lunafold.v1", { headers: { authorization: `Bearer ${made.token}` }, ca: s.certs.caPem, handshakeTimeout: 15_000 });
   await new Promise<void>((resolve, reject) => ws.once("open", () => resolve()).once("error", reject));
   const welcome = new Promise<void>((resolve, reject) => {
@@ -1211,9 +1473,12 @@ async function windowsPc(s: Stack, name: string): Promise<{ close(): void }> {
   ws.send(JSON.stringify({
     v: 1, type: "hello", id: ulid(), ts: Date.now(), instanceId: ulid(), role: "laptop", appVersion: "0.0.0", os: "windows", arch: "amd64", agents: [],
     paths: { home: "C:\\Users\\alice", spaces: {}, tmpRoot: "C:\\Users\\alice\\AppData\\Local\\Temp", claudeConfigDir: "C:\\Users\\alice\\.claude", uid: 0 },
-    pathMode: null, capabilities: ["acp"], held: [], heads: {},
+    pathMode: null, capabilities: ["acp", "jobs"], held: [], heads: {},
   }));
   await welcome;
+  // What it runs, it says in a report of its own (jobs.md §15.6): the hub's word alone counts for nothing.
+  const report = await s.list!.signed(join(s.runDir, "devices", name), "jobs", { at: Date.now(), jobs: [], os: "windows" });
+  ws.send(JSON.stringify({ v: 1, type: "device.status", id: ulid(), ts: Date.now(), status: { sync: { state: "idle", namespaces: [], guards: [] }, agents: [], diskFreeBytes: null, uptimeS: 1, warnings: [], report } }));
   const pings = setInterval(() => ws.readyState === WebSocket.OPEN && ws.send('{"v":1,"type":"ping"}'), 25_000);
   ws.once("close", () => clearInterval(pings));
   return { close: () => ws.close(1000) };

@@ -53,6 +53,7 @@ func (e *engine) scanAndUpload(ctx context.Context, full bool, dirty []string, k
 	}
 	unsaid := e.giveRoom(ctx, out)
 	e.holdBack(out)
+	e.noteTooLarge(out)
 	e.noteWaiting(out, dirty)
 	if full {
 		if !e.quiet { // the big files have a look of each hour (data-moves.md §9)
@@ -74,8 +75,13 @@ func (e *engine) scanAndUpload(ctx context.Context, full bool, dirty []string, k
 			}
 		}
 	}
+	changes, cameBack, err := e.stillGone(ctx, out, changes)
+	if err != nil {
+		return err
+	}
 	e.noteUnsent(out, changes)
 	e.noteOwed(out, changes)
+	e.cameBack(cameBack, kind)
 	e.syncOwnerLocks(ctx, out)
 	back := e.takeBack(ctx, out)
 	if err = e.upload(ctx, e.takeFirst(out, changes), kind); err == nil {
@@ -147,7 +153,7 @@ func (c change) contract() contract.Change {
 		} else {
 			ch = contract.PutFile(c.path, c.base, c.digest.Chunks, c.digest.CRC32, mtime, c.st.exec())
 		}
-		ch.ConflictOf, ch.NeverSyncOverride, ch.FromData, ch.BytesFrom = c.conflictOf, c.override, c.fromData, c.bytesFrom
+		ch.ConflictOf, ch.NeverSyncOverride, ch.FromData, ch.BytesFrom, ch.Result, ch.Cut = c.conflictOf, c.override, c.fromData, c.bytesFrom, c.result, c.cut
 		return ch
 	case contract.OpMkdir:
 		ch := contract.Mkdir(c.path, c.base, mtime)
@@ -171,6 +177,11 @@ func (e *engine) upload(ctx context.Context, changes []change, kind stepKind) er
 	}
 	ready, waiting := e.filter(changes, kind)
 	e.putBack(waiting...)
+	ready, guard, err := e.guardedChanges(ready)
+	if err != nil {
+		e.putBack(ready...)
+		return err
+	}
 	if len(ready) == 0 {
 		return e.sendFirst(ctx, kind)
 	}
@@ -179,7 +190,6 @@ func (e *engine) upload(ctx context.Context, changes []change, kind stepKind) er
 		e.welcomeScan = true
 		return errNoWelcome
 	}
-	guard := e.needGuard(ready)
 	e.forceGuard = false
 	e.movePuts = putIDs(ready)
 	defer func() { e.movePuts = nil }()
@@ -227,7 +237,26 @@ func (e *engine) warnRefused(p, rule string) {
 // copy (CR-16). A settings file that secretsOK keeps here is in neither: it may stay for good.
 func (e *engine) filter(changes []change, kind stepKind) (ready, waiting []change) {
 	gitLocked := map[string]bool{}
+	unread, err := e.unreadable()
+	if err != nil {
+		e.log.Error("reading what waits for an update", "err", err)
+		return nil, changes
+	}
 	for _, c := range e.wholeSets(changes) {
+		if e.waitsStill(c) {
+			waiting = append(waiting, c)
+			continue
+		}
+		if len(unread) > 0 && overUnread(unread, c) {
+			e.hold(c.path)
+			waiting = append(waiting, c)
+			continue
+		}
+		if len(e.tooLarge) > 0 && e.tooLargeAt(c.path) {
+			e.hold(c.path)
+			e.paid(c.path) // the warning of the file names it, and it may stay for good
+			continue
+		}
 		// A directory delete waits for the held deletes below it (dir_not_empty would restore them).
 		if e.heldByGuard(c.path) || (c.op == contract.OpDelete && e.guardHeldBelow(c.path)) {
 			e.hold(c.path)
@@ -245,7 +274,7 @@ func (e *engine) filter(changes []change, kind stepKind) (ready, waiting []chang
 		}
 		if e.blockedBy(c.path, c.recursive) != nil {
 			// .git files wait instead: no conflict copies inside .git (state.md §12.3).
-			if kind == stepFlush && c.op == contract.OpPut && !inGit(c.path) {
+			if kind == stepFlush && c.op == contract.OpPut && !inGit(c.path) && !e.isStill(c.path) {
 				e.flushConflictCopy(c)
 				continue
 			}
@@ -253,7 +282,7 @@ func (e *engine) filter(changes []change, kind stepKind) (ready, waiting []chang
 			continue
 		}
 		if gitMeta(c.path) {
-			g, _, _ := gitDirOf(c.path)
+			g := e.lockedRepo(c.path)
 			locked, ok := gitLocked[g]
 			if !ok {
 				locked = e.indexLocked(g)
@@ -435,7 +464,7 @@ func putIDs(changes []change) map[string]bool {
 func (e *engine) guardDeletes(changes []change, puts map[string]bool) int64 {
 	var n int64
 	for _, c := range changes {
-		if c.op != contract.OpDelete || c.counted == 0 {
+		if c.op != contract.OpDelete || c.counted == 0 || e.keeps.said[c.path] {
 			continue
 		}
 		if !c.recursive {
@@ -679,6 +708,7 @@ func (e *engine) commitBatch(ctx context.Context, batch []change, guard bool, ki
 				batch, round = rest, -1
 				continue
 			}
+			e.log.Warn("a commit kept failing", "err", last, "first", batch[0].path, "changes", len(batch))
 			e.putBack(batch...)
 			err := contract.NewError(contract.CodeInternal, "sync: a commit kept failing after its errors were handled")
 			err.Retryable = false // no resend after the backoff: the next local change or rescan tries again
@@ -695,13 +725,14 @@ func (e *engine) commitBatch(ctx context.Context, batch []change, guard bool, ki
 			e.refuse(err, batch)
 			return err
 		}
-		if batch = e.notOpened(ctx, e.stillIncluded(batch)); len(batch) == 0 {
+		if batch = e.withItsRefs(e.notOpened(ctx, e.afterItsCommit(e.stillIncluded(batch)))); len(batch) == 0 {
 			return nil
 		}
 		if e.leaseLostPending(batch) {
 			e.putBack(batch...)
 			return errLeaseLostPending
 		}
+		batch = e.eachPath(batch)
 		res, err := e.commit(ctx, batch, guard)
 		if err == nil {
 			e.committed(batch, res)
@@ -720,8 +751,11 @@ func (e *engine) commitBatch(ctx context.Context, batch []change, guard bool, ki
 			continue
 		}
 		last = err
-		n := len(e.pending)
+		n, still := len(e.pending), e.stillCount()
 		next, ferr := e.commitFailed(ctx, batch, err, kind)
+		if e.stillCount() > still {
+			round-- // a name that waits for a command from now on is no failed try of the others
+		}
 		e.settled(batch, slices.Concat(e.pending[n:], next))
 		if ferr != nil {
 			e.putBack(next...)
@@ -757,7 +791,7 @@ func (e *engine) withoutStuck(batch []change, err error) []change {
 // devices lack, and git may have packed into it what it deleted (D-424).
 func (e *engine) stillIncluded(batch []change) []change {
 	e.upRules.reset()
-	batch = e.leaveKept(batch)
+	batch = e.withoutAlone(e.leaveKept(e.withoutStill(batch)))
 	waits := map[string]bool{}
 	for p := range e.inUse {
 		if g, inner, _ := gitDirOf(p); strings.Contains("/"+inner, "/objects/") { // a submodule has its own
@@ -788,6 +822,10 @@ func (e *engine) stillIncluded(batch []change) []change {
 
 // staysNow reports whether the rules, as upRules read them last, keep the put c on this device.
 func (e *engine) staysNow(c change) bool {
+	if c.result {
+		e.resultRules.reset()
+		return e.resultRule(c.path, false) != ""
+	}
 	d, r := e.upRules.decide(c.path, c.kind == contract.EntryDir), e.recs[c.path]
 	return d.excluded && !(r != nil && e.rules.overrideEntry(d, r.NSO))
 }
@@ -803,7 +841,7 @@ func (e *engine) commit(ctx context.Context, batch []change, guard bool) (contra
 	for i, c := range batch {
 		changes[i] = c.contract()
 	}
-	auto := true
+	auto := !e.signs() // a folder that the router makes has no signature
 	opts := &contract.CommitOptions{AutoParents: &auto}
 	if guard {
 		opts.ClientGuard = contract.Some(contract.ClientGuard{Reason: "batch_threshold"})
@@ -817,30 +855,59 @@ func (e *engine) commit(ctx context.Context, batch []change, guard bool) (contra
 	// stored result. Once the pull moved on (it may have brought that commit, and a later one over
 	// the same paths), its stored result can be stale: the same changes are a new commit.
 	b, _ := contract.Marshal(req)
+	var before []int64
+	if e.signs() {
+		if err := tooLargeSigned(len(batch), len(b)); err != nil {
+			return contract.CommitResult{}, err
+		}
+		if before, err = e.stampsOf(batch); err != nil {
+			return contract.CommitResult{}, err
+		}
+		b = fmt.Append(b, before)
+	}
 	body := contract.SHA256Hex(b)
 	req.IdempotencyKey = contract.NewULID(e.s.id.now())
-	if e.unsure.body == body && e.unsure.feedPos == e.feedPos {
+	again := e.unsure.body == body && e.unsure.feedPos == e.feedPos
+	if again {
 		req.IdempotencyKey = e.unsure.key
+	}
+	if e.signs() {
+		if again { // the same bytes, with the signatures that they had
+			req.Changes = e.unsure.changes
+			for i, c := range e.unsure.batch {
+				batch[i].k = c.k
+			}
+		} else if err := e.signBatch(batch, &req, before); err != nil {
+			return contract.CommitResult{}, err
+		}
+		e.noteSending(batch)
 	}
 	cctx, cancel := context.WithTimeout(ctx, opTimeout)
 	defer cancel()
 	res, err := e.s.deps.Storage.Commit(cctx, e.ns, req)
 	switch {
 	case e.retryable(err):
-		e.unsure = sentCommit{key: req.IdempotencyKey, body: body, feedPos: e.feedPos, batch: batch}
+		e.unsure = sentCommit{key: req.IdempotencyKey, body: body, feedPos: e.feedPos, batch: slices.Clone(batch), changes: req.Changes}
 		e.pullForced = true // the feed knows what became of it, and is read before the next commit (D-703)
+		return res, err
 	case e.unsure.body == body:
 		e.unsure = sentCommit{}
+	}
+	if err != nil && e.signs() {
+		e.notStored(batch)
+	} else if e.signs() {
+		e.noteOwnRecord(req.Changes, res)
 	}
 	return res, err
 }
 
 // sentCommit is a commit request: its idempotency key, the hash of the rest of its body, the feed
-// position it was sent at, and its changes.
+// position it was sent at, and its changes, also as they were sent.
 type sentCommit struct {
 	key, body string
 	feedPos   int64
 	batch     []change
+	changes   []contract.Change
 }
 
 func namesMove(batch []change) bool {
@@ -893,17 +960,26 @@ func (e *engine) committed(batch []change, res contract.CommitResult) {
 	for i, c := range batch {
 		e.paid(c.path)
 		if whole = whole && c.keeps == "" && !(i < len(res.Results) && res.Results[i].Kept != nil); c.keeps != "" {
-			e.warnBranch(c.path, c.conflictOf.Path, c.conflictOf.DeviceName)
+			if c.conflictOf != nil { // else it is a folder around it (onePathEach)
+				e.warnBranch(c.path, c.conflictOf.Path, c.conflictOf.DeviceName)
+			}
 			continue // the pull brings it, once its objects are here
 		}
 		var en *contract.Entry
 		if i < len(res.Results) {
 			en = res.Results[i].Entry
 		}
+		version := res.Seq
+		if e.signs() {
+			if en != nil { // of all that the answer says only the number counts: this device knows what it sent
+				version, en = en.Version, nil
+			}
+			e.tookOwn(c)
+		}
 		switch c.op {
 		case contract.OpDelete:
 			switch {
-			case i < len(res.Results) && res.Results[i].Kept != nil:
+			case i < len(res.Results) && res.Results[i].Kept != nil && !e.signs():
 				e.deleteKept(c.path, res.Results[i].Kept)
 			case c.recursive:
 				e.delTree(c.path)
@@ -921,11 +997,23 @@ func (e *engine) committed(batch []change, res contract.CommitResult) {
 				r.setRemote(en)
 				r.NSO = r.NSO || c.override
 			} else {
-				r.Kind, r.Version, r.ContentID, r.Exec, r.Target, r.Writer = c.kind, res.Seq, c.contentID(), c.st.exec(), c.target, self
+				r.Kind, r.Version, r.ContentID, r.Exec, r.Target, r.Writer = c.kind, version, c.contentID(), c.st.exec(), c.target, self
 				r.Size, r.NSO, r.BytesFrom = c.digest.Size, c.override, c.bytesFrom
-				if c.kind == contract.EntryDir {
-					r.ContentID, r.Size, r.Exec = "", 0, false
+				if e.signs() && !e.laptop() { // a server that only changes the mode of a computer's text did not write it
+					was := e.recs[c.path]
+					r.OfServer = !was.remote() || was.OfServer || was.ContentID != c.contentID()
 				}
+				switch {
+				case c.kind == contract.EntryDir:
+					r.ContentID, r.Size, r.Exec = "", 0, false
+				case c.kind == contract.EntrySymlink && e.signs(): // the answer is not asked for it
+					r.Size, r.Exec = int64(len(c.target)), false
+				}
+			}
+			if c.result { // git ignores it, so it is none of the files that the scans compare
+				r.Local, r.Result, r.Got = localStat{}, true, &gotResult{V: r.Version, St: c.st}
+			} else if c.kind == contract.EntryDir && e.upRules.decide(c.path, true).excluded { // nor is the folder that it lies in (eachPath)
+				r.Local = localStat{}
 			}
 			e.setRec(c.path, r)
 			e.sentBack(c)
@@ -939,6 +1027,7 @@ func (e *engine) committed(batch []change, res contract.CommitResult) {
 		delete(e.meta.BesideDBs, e.dbFor(c.path))
 		delete(e.refused, c.path)
 		delete(e.urgentLater, c.path) // what it waited for is over
+		delete(e.stand.later, c.path)
 		if isRuleFile(c.path) {
 			if own, kept := e.meta.OwnRules[c.path]; kept && c.contentID() != own.Next { // a chmod accepts nothing
 				e.dropOwnRule(c.path)
@@ -948,7 +1037,11 @@ func (e *engine) committed(batch []change, res contract.CommitResult) {
 	}
 	e.meta.LastCommit = max(e.meta.LastCommit, res.Seq)
 	if counted > 0 {
-		e.meta.DeleteMarks = append(e.meta.DeleteMarks, deleteMark{At: e.s.id.now().UnixMilli(), Count: counted})
+		at := e.s.id.now()
+		if e.signs() {
+			at = e.clock().Now() // the hub's clock could end the window
+		}
+		e.meta.DeleteMarks = append(e.meta.DeleteMarks, deleteMark{At: at.UnixMilli(), Count: counted})
 	}
 	e.metaDirty = true
 	e.mu.Lock()
@@ -963,6 +1056,9 @@ func (e *engine) committed(batch []change, res contract.CommitResult) {
 func (e *engine) commitFailed(ctx context.Context, batch []change, err error, kind stepKind) ([]change, error) {
 	if errors.Is(err, errKeptNow) {
 		return e.stillIncluded(batch), nil
+	}
+	if e.bar(batch, err) {
+		return batch, nil // stillIncluded takes out what waits now
 	}
 	d := errDetails(err)
 	p := detailString(d, "path")
@@ -998,6 +1094,8 @@ func (e *engine) commitFailed(ctx context.Context, batch []change, err error, ki
 		var retry []change
 		var lost []string    // deletes outside .git that lost to a newer version (delete_kept, reason changed)
 		var folders []string // where a big file is
+		var stay []string    // folders whose delete lost: what is in them stays too
+		var next []string    // folders that go up with the next scan, once the file in their place is deleted (inPlaceOf)
 		for _, ci := range items {
 			if i := idx(ci.Path); i >= 0 && ci.Data && batch[i].op == contract.OpMkdir {
 				folders = append(folders, ci.Path)
@@ -1011,6 +1109,27 @@ func (e *engine) commitFailed(ctx context.Context, batch []change, err error, ki
 			handled[ci.Path] = true
 			if ci.Data && batch[i].op != contract.OpMkdir && underAny(ci.Path, folders) {
 				continue // it goes with its folder, which is tried again
+			}
+			var k known
+			if e.signs() {
+				c, do, there, err := e.signedConflict(ctx, batch[i], &ci)
+				if err != nil {
+					return batch, err
+				}
+				if k = there; do != conflictReal {
+					if do == conflictAgain {
+						retry = append(retry, c)
+					} else if _, again := e.onTop[ci.Path]; again && c.op == contract.OpMkdir {
+						next = append(next, ci.Path)
+					}
+					continue
+				}
+			}
+			if stays, err := e.theirsStays(ctx, batch[i], ci.Current); err != nil { // only a change that checked out makes this one wait
+				return batch, err
+			} else if stays {
+				e.putBack(batch[i])
+				continue
 			}
 			if c := batch[i]; c.keeps != "" || gitMeta(c.path) && ci.Current != nil && ci.Current.ContentID != c.contentID() {
 				again, err := e.gitConflict(ctx, c, ci)
@@ -1026,6 +1145,7 @@ func (e *engine) commitFailed(ctx context.Context, batch []change, err error, ki
 						}
 					}
 				}
+				e.stoodOn(ci, k, again)
 				for _, a := range again {
 					// Two HEADs can lose the same commit: one branch keeps it.
 					if a.keeps == "" || idx(a.path) < 0 && !slices.ContainsFunc(retry, func(o change) bool { return o.path == a.path }) {
@@ -1040,11 +1160,33 @@ func (e *engine) commitFailed(ctx context.Context, batch []change, err error, ki
 				}
 				continue
 			}
-			if c, ok := e.resolveConflict(ctx, batch[i], ci.Current); ok {
-				retry = append(retry, c)
+			c, ok := e.resolveConflict(ctx, batch[i], ci.Current)
+			if e.signs() && batch[i].op == contract.OpDelete && batch[i].kind == contract.EntryDir && !ok {
+				stay = append(stay, ci.Path)
+			}
+			one := []change{c}
+			if e.stoodOn(ci, k, one); ok {
+				retry = append(retry, one...)
 			} else if _, part, ofDB := e.seenOf(batch[i]); batch[i].op == contract.OpDelete && ci.Current != nil && !inGit(ci.Path) && !(ofDB && part == dbWal) {
 				lost = append(lost, ci.Path) // but no -wal: nobody deletes one, it goes with its rows or with its database
 			}
+		}
+		if len(next) > 0 {
+			inIt := func(c change) bool { return underAny(c.path, next) }
+			for _, c := range batch {
+				if inIt(c) {
+					handled[c.path] = true
+					e.markDirty(c.path)
+				}
+			}
+			retry = slices.DeleteFunc(retry, inIt)
+		}
+		if len(stay) > 0 {
+			inIt := func(c change) bool { return c.op == contract.OpDelete && underAny(c.path, stay) }
+			for _, c := range batch {
+				handled[c.path] = handled[c.path] || inIt(c)
+			}
+			retry = slices.DeleteFunc(retry, inIt)
 		}
 		e.warnChanged(lost)
 		if len(handled) == 0 {
@@ -1061,7 +1203,7 @@ func (e *engine) commitFailed(ctx context.Context, batch []change, err error, ki
 		rest := without(func(c change) bool {
 			blocked := e.blockedBy(c.path, c.recursive) != nil || c.path == p
 			switch {
-			case blocked && kind == stepFlush && c.op == contract.OpPut && !inGit(c.path):
+			case blocked && kind == stepFlush && c.op == contract.OpPut && !inGit(c.path) && !e.isStill(c.path):
 				e.flushConflictCopy(c)
 			case blocked:
 				e.putBack(c)
@@ -1110,10 +1252,21 @@ func (e *engine) commitFailed(ctx context.Context, batch []change, err error, ki
 				if contract.IsCode(err, contract.CodeDirNotEmpty) {
 					// What kept the folder may come with the next pull: the warning names it then.
 					newer, unsynced := e.keptBelow(c.path)
+					if e.signs() { // what came back on this disk since is this device's own
+						newer = slices.DeleteFunc(newer, func(q string) bool { return again[q] })
+					}
 					e.warnKept(c.path, newer, int64(len(newer)), unsynced, int64(len(unsynced)))
 					e.keptRefresh = append(e.keptRefresh, c.path)
 				}
 				e.restoreTree(c.path, again)
+			case e.signs() && c.path == p && c.kind != contract.EntryDir && !inGit(p) && contract.IsCode(err, contract.CodeDirNotEmpty):
+				// The folder that this file took the place of has something new, and stays: both are there.
+				if _, err := e.conflictCopyLocal(p); err != nil {
+					e.log.Warn("a file in the place of a folder that stays", "path", p, "err", err)
+					e.retryLater(p)
+				} else {
+					e.restoreTree(p, again)
+				}
 			default:
 				e.retryLater(c.path)
 			}
@@ -1121,7 +1274,12 @@ func (e *engine) commitFailed(ctx context.Context, batch []change, err error, ki
 		return rest, nil
 	case contract.CodeNotFound:
 		if i := idx(p); i >= 0 && batch[i].op == contract.OpDelete {
-			e.delTree(p)
+			if e.signs() {
+				e.takeStamp(p, batch[i].k) // deleted here, whatever is shown there later
+				e.delRec(p)
+			} else {
+				e.delTree(p)
+			}
 			return without(func(c change) bool { return c.path == p }), nil
 		}
 		return batch, err
@@ -1342,6 +1500,9 @@ func (e *engine) keptBelow(p string) (newer, unsynced []string) {
 			continue
 		}
 		_, coming := e.refetch[q]
+		if _, waits := e.stand.still[q]; waits {
+			coming = true
+		}
 		if r.observed() && !coming {
 			if st, err := e.lstatPath(q); r.Writer == self || err == nil && st.Kind == kindNone {
 				continue
@@ -1351,6 +1512,11 @@ func (e *engine) keptBelow(p string) (newer, unsynced []string) {
 	}
 	for q, it := range e.deferred {
 		if below(q) && it.op != contract.OpDelete && !it.isDir() && !group[q] {
+			group[q] = false
+		}
+	}
+	for q, s := range e.stand.still {
+		if below(q) && s.file && !group[q] {
 			group[q] = false
 		}
 	}
@@ -1485,6 +1651,12 @@ func (e *engine) keptAfterPull() {
 
 // retryLater queues a path for another scan on the next git-lock retry tick.
 func (e *engine) retryLater(p string) {
+	if e.isStill(p) { // for days, perhaps (state.md §8.4)
+		if e.stand.later[p] = true; e.stand.laterAt.IsZero() {
+			e.stand.laterAt = e.clock().Now().Add(contract.RootLookIntervalMs * time.Millisecond)
+		}
+		return
+	}
 	e.urgentLater[p] = true
 	if e.deferAt.IsZero() || e.deferAt.After(e.clock().Now().Add(contract.GitLockRetryMs*1e6)) {
 		e.deferAt = e.clock().Now().Add(contract.GitLockRetryMs * 1e6)

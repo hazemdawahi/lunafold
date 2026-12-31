@@ -1011,9 +1011,7 @@ command's place, so Ctrl+Z and every signal are its own. It stands in no help. T
 Hooks installed, with the matchers of §4.1 and pointing at the current binary; `disableAllHooks` set (error); managed
 `allowManagedHooksOnly` (error); `settings.json` parses; `claude` found, version ≥ `claudeCodeMinVersion`; adapter
 installed at the pin; Node ≥ 22.19; Keychain items present; daemon and router reachable with the Lunafold User-Agent (BIC
-check); `server_key`: a machine with another seal key than the one that this computer read over SSH, or one that the
-router called removed and lists again (warning), and each machine that gets values only because a yes names its key
-(values.md §3.3); `gpu`: the line of each server's graphics card (machine.md §7.11), a warning with the states
+check); `gpu`: the line of each server's graphics card (machine.md §7.11), a warning with the states
 `restart` and `unavailable`; on Windows, that the daemon gets the notices of sleep (`power`, D-429), that Git for Windows
 is there (`git`), that Lunafold's scheduled task is (`startup`, D-860), and, by name, the files that this PC cannot hold
 (`names`, D-423) and the scripts with CRLF that fail on Linux (`line_ends`, D-859): warnings, each with one step that

@@ -7,7 +7,9 @@ import (
 	"github.com/hazemdawahi/lunafold/app/internal/contract"
 )
 
-func TestSyncIgnoreRulesAndNeverSynced(t *testing.T) {
+func TestSyncIgnoreRulesAndNeverSynced(t *testing.T) { asThePage(t, testSyncIgnoreRulesAndNeverSynced) }
+
+func testSyncIgnoreRulesAndNeverSynced(t *testing.T, web string) {
 	c := newCluster(t)
 	a := c.device("Alpha", contract.DeviceLaptop, withOverrides(".env"))
 
@@ -67,7 +69,7 @@ func TestSyncIgnoreRulesAndNeverSynced(t *testing.T) {
 	c.noEntry("id_rsa")
 
 	// Remote entries the local rules exclude are recorded, not materialized.
-	c.commitAs("wss_web", "Web", c.fileChange("private/remote.txt", "from the web", contract.BaseAbsent()),
+	c.commitAs(web, "Web", c.fileChange("private/remote.txt", "from the web", contract.BaseAbsent()),
 		c.fileChange("build/remote.o", "obj", contract.BaseAbsent()))
 	b.apply()
 	if b.exists("private/remote.txt") || b.exists("build/remote.o") {
@@ -81,6 +83,10 @@ func TestSyncIgnoreRulesAndNeverSynced(t *testing.T) {
 }
 
 func TestSyncProtectedChangesNeedReviewOnLaptops(t *testing.T) {
+	asThePage(t, testSyncProtectedChangesNeedReviewOnLaptops)
+}
+
+func testSyncProtectedChangesNeedReviewOnLaptops(t *testing.T, web string) {
 	c := newCluster(t)
 	l := c.device("Laptop", contract.DeviceLaptop)
 	l2 := c.device("Laptop2", contract.DeviceLaptop)
@@ -136,7 +142,7 @@ func TestSyncProtectedChangesNeedReviewOnLaptops(t *testing.T) {
 	// Laptop and web (owner) changes to protected paths apply directly; machines apply everything.
 	l2.write(".vscode/settings.json", `{"editor":1}`)
 	l2.flush()
-	c.commitAs("wss_web", "Web", c.fileChange(".envrc.d/README", "x", contract.BaseAbsent()),
+	c.commitAs(web, "Web", c.fileChange(".envrc.d/README", "x", contract.BaseAbsent()),
 		c.fileChange(".idea/workspace.xml", "<x/>", contract.BaseAbsent()))
 	l.apply()
 	m.apply()

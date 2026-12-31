@@ -24,6 +24,8 @@ type Storage interface {
 	Devices(ctx context.Context) ([]contract.Device, error)
 	// ListSessions says where each stored session was at work last.
 	ListSessions(ctx context.Context) ([]contract.SessionSummary, error)
+	// Compare asks another machine which changes it knows (state.md §18.10).
+	Compare(ctx context.Context, deviceID string, q contract.CompareRequest) (contract.Signed, error)
 }
 
 // Meter is a Storage that sees what gets through. The file sync and the agent state work through one Meter, so that Save

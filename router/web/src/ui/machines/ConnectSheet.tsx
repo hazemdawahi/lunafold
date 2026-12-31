@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type MouseEvent, type ReactNode } from "re
 import { CircleCheck, Laptop, LoaderCircle, Server, type LucideIcon } from "lucide-react";
 import type { EnrollmentCodeResponse, ServerAdd } from "../../contract.ts";
 import { RemoteText } from "../../render/remoteText.tsx";
+import { app } from "../../state/app.ts";
 import { asksOwner, createServerLine, getsReady, stoppedOnItsWay, unusedLine, useAdds } from "../../state/adds.ts";
 import { joins, joinShown } from "../../state/joins.ts";
 import type { Machine } from "../../state/machines.ts";
@@ -39,8 +40,9 @@ function Way({ icon, title, what, children }: { icon: LucideIcon; title: string;
 
 const WHAT: Record<Connectable, string> = { computer: "A Mac or a Linux PC", server: "Any Linux server" };
 
-/** Without sessions of our own no agent runs on a server, and no conversation goes there. */
+/** Without sessions of our own no agent runs on a server, and no conversation goes there. Where those sleep, none goes anywhere. */
 function comesAlong(to: readonly Connectable[]): string {
+  if (!app.get().status?.awake?.includes("agent_state")) return "Your files come along.";
   if (withSessions() || !to.includes("server")) return "Your files and conversations come along.";
   return to.includes("computer") ? "Your files come along, to a computer your conversations too." : "Your files come along.";
 }

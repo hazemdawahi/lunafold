@@ -46,6 +46,7 @@ const PROJECTS: Record<string, { days: number; files: number; bytes: number }> =
   small: { days: 35, files: 5, bytes: 100_000 },
   "old-2": { days: 40, files: 8, bytes: 1_000_000 },
 };
+const OLD = ["old-1", "old-2"];
 const waits = (path: string, ...projects: string[]) => projects.some((p) => path.startsWith(`${p}/`));
 
 interface Storage {
@@ -178,10 +179,12 @@ describe.skipIf(gate.binaries === null)("a hub without a card and a folder large
         },
         { timeoutMs: SYNC_MS },
       );
-      expect(waiting).toEqual({ bytes: expect.any(Number), files: 18, for: "room", deviceId: laptopId });
+      expect(waiting).toEqual({ bytes: expect.any(Number), files: 18, for: "room", deviceId: laptopId, names: OLD });
       expect(Math.round(waiting.bytes / 1e6)).toBe(16);
       expect((await laptop.control.status()).spaces[0]).toMatchObject({ state: "idle", waiting: { files: 18, for: "room" } });
-      expect(await laptop.cliOk("status")).toMatch(/^Your hub is full\. 16 MB of older projects wait on this (Mac|computer)\.$/m);
+      const said = await laptop.cliOk("status");
+      expect(said).toMatch(/^Your hub is full\. 16 MB wait on this (Mac|computer): old-1 and old-2\.$/m);
+      expect(said).toMatch(/^Your hub holds 2[45] MB of 40 MB\.$/m);
       expect(await storageOf(s)).toMatchObject({ kind: "do" });
     });
 
@@ -221,7 +224,7 @@ describe.skipIf(gate.binaries === null)("a hub without a card and a folder large
     });
 
     if (!sessionsOn)
-      await step("a command in a project that waits takes it along, and only it", "the flush before a start, WithFlushFolder (state.md §2.5; jobs.md §14.3)", async () => {
+      await step("a command in a project that waits takes it along, and only it", "whole-folder.md §1, the flush before a start, WithFlushFolder (state.md §2.5; jobs.md §14.3)", async () => {
         const oldId = await terminalSession(laptop, "old-1", PROJECTS["old-1"]!.days);
         await waitFor("the hub knows the session", () => sessionAt(phone, laptop, oldId).then(() => true, () => undefined), { timeoutMs: SYNC_MS });
         await talks("claude", laptop, "old-1", ["back at it"], oldId);
@@ -231,7 +234,7 @@ describe.skipIf(gate.binaries === null)("a hub without a card and a folder large
         await runs(laptop, "old-1", "echo written on the server > server.txt");
         for (const l of [laptop, second]) await has(`what the command wrote, on ${l.o.deviceName}`, l.spacePath, "old-1/server.txt", "written on the server\n");
         await arrives("the old project on the second computer, and not the other one", laptop.spacePath, second.spacePath, "old-2");
-        await arrives("the old project on the server, and nothing else", laptop.spacePath, machineRoot, ...Object.keys(PROJECTS).filter((name) => name !== "old-1"));
+        await arrives("all but the other old project on the server", laptop.spacePath, machineRoot, "old-2");
         expect(await waitingOn(laptop)).toMatchObject({ files: 9, for: "room" });
         await comesTo(phone, "claude", oldId, laptop, second, SYNC_MS);
         await talks("claude", second, "old-1", ["and on the second computer"], oldId);

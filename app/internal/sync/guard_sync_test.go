@@ -2,6 +2,7 @@ package sync
 
 import (
 	"fmt"
+	"slices"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -29,7 +30,76 @@ func countDeletes(reqs []contract.CommitRequest) int {
 	return n
 }
 
+// deletesWaiting is what waits for the owner's yes to the deletes of d: with a Book on d itself, and nothing at the hub (state.md §18.7), else at the
+// hub.
+func (d *device) deletesWaiting() (all []any) {
+	d.t.Helper()
+	gs := d.c.base.Guards()
+	if !hasBook(d.t) {
+		for _, g := range gs {
+			if g.State == contract.GuardPending {
+				all = append(all, g)
+			}
+		}
+		return all
+	}
+	if len(gs) != 0 {
+		d.t.Fatalf("the hub holds %+v", gs)
+	}
+	for _, h := range d.heldDeletes() {
+		all = append(all, h)
+	}
+	return all
+}
+
+// yesToDeletes is his yes to each of them.
+func (d *device) yesToDeletes(waiting []any) {
+	d.t.Helper()
+	for _, w := range waiting {
+		if h, ok := w.(contract.HeldDeletes); ok {
+			if err := d.s.ConfirmDeletes(testCtx(d.t), testNS, d.signsYes(h.Text)); err != nil {
+				d.t.Fatal(err)
+			}
+			continue
+		}
+		yes, err := d.c.base.ResolveGuard(w.(contract.GuardConfirmation).ConfirmationID, true)
+		if err != nil || yes.State != contract.GuardConfirmed {
+			d.t.Fatalf("his yes to the held delete: %+v, %v", yes, err)
+		}
+		d.s.OnGuardResolved(contract.GuardResolvedMsg{ConfirmationID: yes.ConfirmationID, Namespace: testNS, Decision: "confirmed", Seq: yes.ResolvedSeq})
+	}
+}
+
+// bothGuards runs a test of many deletes with the hub's guard, and with a Book, where they wait on the device before it signs them
+// (state.md §18.7). held is how many of d wait.
+func bothGuards(t *testing.T, test func(t *testing.T, held func(c *cluster, d *device) int)) {
+	t.Run("at the hub", func(t *testing.T) {
+		withoutBook(t, "with a Book the hub's guard decides nothing")
+		test(t, func(c *cluster, d *device) (n int) {
+			for _, g := range c.base.Guards() {
+				if g.Reason != contract.GuardClientBatchThreshold || g.State != contract.GuardPending {
+					t.Fatalf("guard %+v", g)
+				}
+				n += int(g.DeleteCount)
+			}
+			return n
+		})
+	})
+	t.Run("on the device", func(t *testing.T) {
+		test(t, func(c *cluster, d *device) (n int) {
+			if gs := c.base.Guards(); len(gs) != 0 {
+				t.Fatalf("the hub holds %+v", gs)
+			}
+			for _, h := range d.heldDeletes() {
+				n += int(h.Text.Count)
+			}
+			return n
+		})
+	})
+}
+
 func TestSyncMassDeleteGuardConfirmed(t *testing.T) {
+	withoutBook(t, "with a Book no hub confirms deletes: TestManyDeletesWaitForTheYes")
 	c, a, b := syncedPair(t, bulkFiles("bulk", 60))
 	for i := 0; i < 55; i++ {
 		a.remove(fmt.Sprintf("bulk/f%02d.txt", i))
@@ -80,6 +150,7 @@ func TestSyncMassDeleteGuardConfirmed(t *testing.T) {
 }
 
 func TestSyncMassDeleteGuardRejectedRestores(t *testing.T) {
+	withoutBook(t, "with a Book no hub rejects deletes: TestManyDeletesComeBack")
 	c, a, _ := syncedPair(t, bulkFiles("bulk", 60))
 	a.remove("bulk")
 	a.flush()
@@ -110,50 +181,53 @@ func TestSyncMassDeleteGuardRejectedRestores(t *testing.T) {
 // the router refuses (dir_not_empty) and the device undoes by restoring the files. A folder above
 // the threshold trips the client guard and stays deleted locally while the guard waits.
 func TestSyncFolderDeletesSeenByTheWatcher(t *testing.T) {
-	c := newCluster(t)
-	files := bulkFiles("bulk", 60)
-	for i := 0; i < 3; i++ {
-		files[fmt.Sprintf("small/s%d.txt", i)] = fmt.Sprintf("small %d", i)
-	}
-	a := c.device("Alpha", contract.DeviceLaptop, withWatcher(200*time.Millisecond), withFiles(files))
-	a.flush()
-	c.mustEntry("small/s2.txt")
-	time.Sleep(300 * time.Millisecond) // let the watcher start
-	a.remove("small")
-	eventually(t, 15*time.Second, "the watcher to delete the folder small", func() bool {
-		_, ok := c.entry("small")
-		return !ok
-	})
-	var deletes []string
-	for _, r := range a.st.requests() {
-		for _, ch := range r.Changes {
-			if ch.Op == contract.OpDelete {
-				deletes = append(deletes, fmt.Sprintf("%s recursive=%v", ch.Path, ch.Recursive != nil && *ch.Recursive))
+	bothGuards(t, func(t *testing.T, held func(c *cluster, d *device) int) {
+		c := newCluster(t)
+		files := bulkFiles("bulk", 60)
+		for i := 0; i < 3; i++ {
+			files[fmt.Sprintf("small/s%d.txt", i)] = fmt.Sprintf("small %d", i)
+		}
+		a := c.device("Alpha", contract.DeviceLaptop, withWatcher(200*time.Millisecond), withFiles(files))
+		a.flush()
+		c.mustEntry("small/s2.txt")
+		time.Sleep(300 * time.Millisecond) // let the watcher start
+		a.remove("small")
+		eventually(t, 15*time.Second, "the watcher to delete the folder small", func() bool {
+			_, ok := c.entry("small")
+			return !ok
+		})
+		var deletes []string
+		for _, r := range a.st.requests() {
+			for _, ch := range r.Changes {
+				if ch.Op == contract.OpDelete {
+					deletes = append(deletes, fmt.Sprintf("%s recursive=%v", ch.Path, ch.Recursive != nil && *ch.Recursive))
+				}
 			}
 		}
-	}
-	if len(deletes) != 1 || deletes[0] != "small recursive=true" {
-		t.Fatalf("deletes sent %v, want one recursive delete of small", deletes)
-	}
-	a.flush()
-	if a.exists("small") || len(c.remotePaths("small/")) != 0 {
-		t.Fatalf("small came back (local %v, remote %v)", a.exists("small"), c.remotePaths("small/"))
-	}
+		want := []string{"small recursive=true"}
+		if hasBook(t) { // each path has a signature of its own
+			want = []string{"small/s0.txt recursive=false", "small/s1.txt recursive=false", "small/s2.txt recursive=false", "small recursive=false"}
+		}
+		if !slices.Equal(deletes, want) {
+			t.Fatalf("deletes sent %v, want %v", deletes, want)
+		}
+		a.flush()
+		if a.exists("small") || len(c.remotePaths("small/")) != 0 {
+			t.Fatalf("small came back (local %v, remote %v)", a.exists("small"), c.remotePaths("small/"))
+		}
 
-	a.remove("bulk")
-	eventually(t, 15*time.Second, "the watcher to send the delete of bulk with clientGuard", func() bool {
-		return len(c.base.Guards()) == 1
+		a.remove("bulk")
+		eventually(t, 15*time.Second, "the watcher to see that bulk is gone, and its deletes to wait", func() bool { return held(c, a) > 0 })
+		// 63: the 60 files of bulk and the 3 of small, deleted within massDeleteWindowMs. On the device only those of bulk still wait.
+		if n := held(c, a); n != 63 && !(hasBook(t) && n == 60) {
+			t.Fatalf("%d wait", n)
+		}
+		c.mustEntry("bulk/f00.txt")
+		a.flush()
+		if a.exists("bulk") {
+			t.Fatal("held paths must stay as they are locally while pending")
+		}
 	})
-	gs := c.base.Guards()
-	// 63: the 60 files of bulk and the 3 of small, deleted within massDeleteWindowMs.
-	if gs[0].Reason != contract.GuardClientBatchThreshold || gs[0].DeleteCount != 63 || gs[0].State != contract.GuardPending {
-		t.Fatalf("guards %+v", gs)
-	}
-	c.mustEntry("bulk/f00.txt")
-	a.flush()
-	if a.exists("bulk") {
-		t.Fatal("held paths must stay as they are locally while pending")
-	}
 }
 
 // A folder renamed on the device is a move (CR-35): its deletes pair with the puts of the same
@@ -175,64 +249,68 @@ func TestSyncMovesStayOutOfTheDeleteWindow(t *testing.T) {
 }
 
 func TestSyncWindowedDeletesTripTheGuard(t *testing.T) {
-	c, a, _ := syncedPair(t, bulkFiles("bulk", 80))
-	for i := 0; i < 30; i++ {
-		a.remove(fmt.Sprintf("bulk/f%02d.txt", i))
-	}
-	a.flush()
-	c.noEntry("bulk/f00.txt") // 30 ≤ 50: committed
-	for i := 30; i < 55; i++ {
-		a.remove(fmt.Sprintf("bulk/f%02d.txt", i))
-	}
-	a.flush()
-	c.mustEntry("bulk/f30.txt") // 30 + 25 within massDeleteWindowMs > 50: held
-	if gs := c.base.Guards(); len(gs) != 1 || gs[0].Reason != contract.GuardClientBatchThreshold {
-		t.Fatalf("guards %+v", gs)
-	}
+	bothGuards(t, func(t *testing.T, held func(c *cluster, d *device) int) {
+		c, a, _ := syncedPair(t, bulkFiles("bulk", 80))
+		for i := 0; i < 30; i++ {
+			a.remove(fmt.Sprintf("bulk/f%02d.txt", i))
+		}
+		a.flush()
+		c.noEntry("bulk/f00.txt") // 30 ≤ 50: committed
+		for i := 30; i < 55; i++ {
+			a.remove(fmt.Sprintf("bulk/f%02d.txt", i))
+		}
+		a.flush()
+		c.mustEntry("bulk/f30.txt") // 30 + 25 within massDeleteWindowMs > 50: held
+		if held(c, a) == 0 {
+			t.Fatal("nothing waits")
+		}
+	})
 }
 
 func TestSyncRootSuddenlyEmptyOrMissing(t *testing.T) {
-	c, a, _ := syncedPair(t, map[string]string{"a.txt": "a", "d/b.txt": "b"})
-	a.remove("a.txt")
-	a.remove("d")
-	if _, err := a.s.Flush(testCtx(t), testNS); !contract.IsCode(err, contract.CodeInvalidState) {
-		t.Fatalf("Flush of a suddenly empty root: %v", err)
-	}
-	if rep := a.report(); rep.State != contract.SyncPausedRootMissing || len(rep.Guards) != 1 || rep.Guards[0].Reason != "root_missing" {
-		t.Fatalf("report %+v", rep)
-	}
-	c.mustEntry("a.txt")
-	c.mustEntry("d/b.txt")
-	if countDeletes(a.st.requests()) != 0 {
-		t.Fatal("deletes committed for an empty root")
-	}
-	// An explicit rescan lifts the pause; the deletes go out with clientGuard and are held.
-	a.rescan()
-	if gs := c.base.Guards(); len(gs) != 1 || gs[0].Reason != contract.GuardClientBatchThreshold {
-		t.Fatalf("guards %+v", gs)
-	}
-	c.mustEntry("a.txt")
+	bothGuards(t, func(t *testing.T, held func(c *cluster, d *device) int) {
+		c, a, _ := syncedPair(t, map[string]string{"a.txt": "a", "d/b.txt": "b"})
+		a.remove("a.txt")
+		a.remove("d")
+		if _, err := a.s.Flush(testCtx(t), testNS); !contract.IsCode(err, contract.CodeInvalidState) {
+			t.Fatalf("Flush of a suddenly empty root: %v", err)
+		}
+		if rep := a.report(); rep.State != contract.SyncPausedRootMissing || len(rep.Guards) != 1 || rep.Guards[0].Reason != "root_missing" {
+			t.Fatalf("report %+v", rep)
+		}
+		c.mustEntry("a.txt")
+		c.mustEntry("d/b.txt")
+		if countDeletes(a.st.requests()) != 0 {
+			t.Fatal("deletes committed for an empty root")
+		}
+		// An explicit rescan lifts the pause; the deletes are held.
+		a.rescan()
+		if held(c, a) == 0 {
+			t.Fatal("nothing waits")
+		}
+		c.mustEntry("a.txt")
 
-	// A missing root pauses everything until it is back.
-	c2, x, _ := syncedPair(t, map[string]string{"keep.txt": "k"})
-	moved := x.root + ".moved"
-	if err := renameDir(x.root, moved); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := x.s.Flush(testCtx(t), testNS); !contract.IsCode(err, contract.CodeInvalidState) {
-		t.Fatalf("Flush of a missing root: %v", err)
-	}
-	if rep := x.report(); rep.State != contract.SyncPausedRootMissing {
-		t.Fatalf("report %+v", rep)
-	}
-	if err := renameDir(moved, x.root); err != nil {
-		t.Fatal(err)
-	}
-	x.flush()
-	c2.mustEntry("keep.txt")
-	if rep := x.report(); rep.State != contract.SyncIdle {
-		t.Fatalf("report after the root came back %+v", rep)
-	}
+		// A missing root pauses everything until it is back.
+		c2, x, _ := syncedPair(t, map[string]string{"keep.txt": "k"})
+		moved := x.root + ".moved"
+		if err := renameDir(x.root, moved); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := x.s.Flush(testCtx(t), testNS); !contract.IsCode(err, contract.CodeInvalidState) {
+			t.Fatalf("Flush of a missing root: %v", err)
+		}
+		if rep := x.report(); rep.State != contract.SyncPausedRootMissing {
+			t.Fatalf("report %+v", rep)
+		}
+		if err := renameDir(moved, x.root); err != nil {
+			t.Fatal(err)
+		}
+		x.flush()
+		c2.mustEntry("keep.txt")
+		if rep := x.report(); rep.State != contract.SyncIdle {
+			t.Fatalf("report after the root came back %+v", rep)
+		}
+	})
 }
 
 func TestSyncTreeIdentityChange(t *testing.T) {

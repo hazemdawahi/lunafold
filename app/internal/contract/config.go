@@ -303,6 +303,9 @@ type DaemonSpaceStatus struct {
 	Waiting *SyncWaiting `json:"waiting,omitempty"`
 	// LastError is nil when there is none.
 	LastError *ErrorBody `json:"lastError,omitempty"`
+	// Stays are the files that never leave this computer (FlushResponse.Stays), without HomeIgnored, which the owner chose, and
+	// HomeElsewhere, of which there is a warning.
+	Stays []HomeFiles `json:"stays,omitempty"`
 	SyncDetails
 }
 
@@ -329,6 +332,17 @@ type DaemonStatus struct {
 	AgentFiles []NamespaceSyncStatus `json:"agentFiles,omitzero"`
 	// Staying are the agents of which sessions stay on this computer; absent: none.
 	Staying []DaemonStaying `json:"staying,omitzero"`
+	// Unsigned says in whole sentences what came through the hub that none of the owner's machines signed, and what is wrong with
+	// their list here: `lunafold status` shows each on a line of its own (trust.md §1). Absent: nothing.
+	Unsigned []string `json:"unsigned,omitzero"`
+	// Hub is how full the hub is. The daemon does not know it: `lunafold status` asks the hub, and leaves it out without an answer.
+	Hub *HubUse `json:"hub,omitempty"`
+}
+
+// HubUse is what the files at the hub take, and what they may take.
+type HubUse struct {
+	UsedBytes  int64 `json:"usedBytes"`
+	LimitBytes int64 `json:"limitBytes"`
 }
 
 // DaemonStaying says why sessions of an agent stay on this computer (agents.md §8.5): Sessions of them were edited or
@@ -356,13 +370,28 @@ const EnvSessions = "LUNAFOLD_SESSIONS"
 
 // SessionsOn reads EnvSessions from a process's environment; the first entry of that name counts. Only the command line
 // (runtime/cli) and its wiring (cmd/lunafold) ask it.
-func SessionsOn(environ []string) bool {
+func SessionsOn(environ []string) bool { return firstOf(environ, EnvSessions) == "on" }
+
+// EnvBigFiles wakes the separate way for very large files (config.md §3): exactly "on", and only beside EnvTestHooks. Without it
+// that way is asleep, whatever a router says: a device has no data layer, and every file is an ordinary one.
+const EnvBigFiles = "LUNAFOLD_BIG_FILES"
+
+// EnvTestHooks is "1" in the end to end tests alone (config.md §3).
+const EnvTestHooks = "LUNAFOLD_TEST_HOOKS"
+
+// BigFilesOn reads EnvBigFiles as SessionsOn reads its name. Only the command line asks it.
+func BigFilesOn(environ []string) bool {
+	return firstOf(environ, EnvTestHooks) == "1" && firstOf(environ, EnvBigFiles) == "on"
+}
+
+// firstOf is the first entry of a name in a process's environment.
+func firstOf(environ []string, name string) string {
 	for _, kv := range environ {
-		if v, ok := strings.CutPrefix(kv, EnvSessions+"="); ok {
-			return v == "on"
+		if v, ok := strings.CutPrefix(kv, name+"="); ok {
+			return v
 		}
 	}
-	return false
+	return ""
 }
 
 // WrapperHello is POST /v1/wrapper (config.md §3).
@@ -487,6 +516,12 @@ type FlushResponse struct {
 	// SecretSettings are the Claude settings files of the project that hold a secret and so never leave this computer (state.md §10.3), at
 	// most pendingPathsMax. They are not in Pending, since nothing waits for them.
 	SecretSettings []string `json:"secretSettings,omitempty"`
+	// Stays are the files of the project that never leave this computer, at most one entry for each reason, in the order of HomeWhys.
+	// They are not in Pending, since nothing waits for them.
+	Stays []HomeFiles `json:"stays,omitempty"`
+	// Values are the environment files of the project whose newest text For could not be given: the router did not take it. Only with
+	// For, at most FlushPendingMax. They are not in Pending: a start without values does not need them.
+	Values []string `json:"values,omitempty"`
 	// Data: this computer has big files, and Pending names those too. False: what git ignores does not leave it.
 	Data bool `json:"data,omitempty"`
 	// Conflicts are versions of this computer that lost their name to another device's and lie beside it, and those that kept it
@@ -545,6 +580,28 @@ type AppliedResponse struct {
 	// Refused is the first file of the folder's project of which this computer has an older version, since it could not write
 	// the router's (SyncerRefused).
 	Refused *RefusedFile `json:"refused,omitempty"`
+}
+
+// SyncResultsRequest is POST /v1/sync/results on the control socket (config.md §3): about the results that a command on another machine is to
+// bring home, or brought. Check: can they be results at all? Else: are they here?
+type SyncResultsRequest struct {
+	Namespace string   `json:"namespace"`
+	Folder    string   `json:"folder"` // where the command runs
+	Paths     []string `json:"paths"`  // a folder can end in "/"
+	Check     bool     `json:"check,omitempty"`
+}
+
+type SyncResultsResponse struct {
+	Refused *RefusedResult  `json:"refused,omitempty"` // of a check: the first path that is no result
+	Missing *MissingResults `json:"missing,omitempty"`
+	// Here is how many files that the hub has below the paths are on this disk; nil of a check.
+	Here *int `json:"here,omitempty"`
+}
+
+// RefusedResult is a path that can be no result.
+type RefusedResult struct {
+	Path string        `json:"path"`
+	Why  ResultRefusal `json:"why"`
 }
 
 // RefusedFile is a file that a device could not write, and the rule of its warning.
@@ -686,4 +743,39 @@ type FolderSize struct {
 	Folders int64 `json:"folders"` // Linux watches each of them
 	Bytes   int64 `json:"bytes"`
 	Over    bool  `json:"over"`
+}
+
+// RoomCheck is what `lunafold first-look --room` prints before the first upload (state.md §2.6): what of the linked folder goes
+// to the hub, and whether it has room there. Bytes are counted as a device counts them, with blobOverheadBytes for each file.
+type RoomCheck struct {
+	Files int64 `json:"files"`
+	Bytes int64 `json:"bytes"`
+	// RoomBytes is what first copies can still take at the hub; nil: the hub did not say.
+	RoomBytes *int64      `json:"roomBytes,omitempty"`
+	Storage   StorageKind `json:"storage,omitempty"`
+	// Fits: all of it goes. False also when nobody knows.
+	Fits bool `json:"fits"`
+	// Days: a free day of the hub is too short for it.
+	Days bool `json:"days,omitempty"`
+	// Projects are the largest first, at most setupKeepListMax, and More the others.
+	Projects []RoomProject `json:"projects"`
+	More     int           `json:"more"`
+	// TooLarge are the files over maxFileBytes, the largest first, at most syncProblemsMax, and TooLargeMore the others.
+	TooLarge     []RoomFile `json:"tooLarge"`
+	TooLargeMore int        `json:"tooLargeMore"`
+}
+
+// RoomProject is what syncs as one (state.md §2.5). Path is "" for the linked folder itself. Waits: it has no room when
+// all goes up in the order of the sync.
+type RoomProject struct {
+	Path  string `json:"path"`
+	Files int64  `json:"files"`
+	Bytes int64  `json:"bytes"`
+	Waits bool   `json:"waits,omitempty"`
+}
+
+// RoomFile is a file that is too large to sync.
+type RoomFile struct {
+	Path  string `json:"path"`
+	Bytes int64  `json:"bytes"`
 }

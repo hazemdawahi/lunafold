@@ -5,17 +5,13 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>What syncs | Lunafold docs</title>
-  <meta name="description" content="Your work comes along to every machine: your files, uncommitted changes, settings and conversations.">
+  <meta name="description" content="Every ordinary file in your folder is the same on all your machines.">
   <meta name="color-scheme" content="dark">
   <meta name="theme-color" content="#0a0814">
   <meta property="og:type" content="article">
   <meta property="og:title" content="What syncs | Lunafold docs">
-  <meta property="og:description" content="Your work comes along to every machine: your files, uncommitted changes, settings and conversations.">
-  <meta property="og:image" content="https://lunafold-snowy.vercel.app/og.png">
-  <meta property="og:image:width" content="1200">
-  <meta property="og:image:height" content="630">
-  <meta property="og:image:alt" content="Lunafold on a computer and on a phone: Codex trains a model on gpu-box, and three machines are at work.">
-  <meta name="twitter:card" content="summary_large_image">
+  <meta property="og:description" content="Every ordinary file in your folder is the same on all your machines.">
+  <meta name="twitter:card" content="summary">
   <meta property="og:url" content="https://lunafold-snowy.vercel.app/docs/what-syncs">
   <link rel="canonical" href="https://lunafold-snowy.vercel.app/docs/what-syncs">
   <link rel="alternate" type="text/markdown" href="/docs/what-syncs.md" title="This page as Markdown">
@@ -24,7 +20,7 @@
   <link rel="preload" href="/fonts/InstrumentSans-Variable.woff2" as="font" type="font/woff2" crossorigin>
   <script>document.documentElement.className = 'js';</script>
   <link rel="stylesheet" href="/docs/docs.css?v=d578742273">
-  <script src="/docs/docs.js?v=125e8703bf" defer></script>
+  <script src="/docs/docs.js?v=0c2d6c1fb4" defer></script>
   <!-- Chrome makes a page ready when the pointer rests on its link or a finger touches it. Elsewhere docs.js fetches it. -->
   <script type="speculationrules">{"prerender":[{"where":{"and":[{"href_matches":"/docs*"},{"not":{"href_matches":"/*.md"}}]},"eagerness":"moderate"}]}</script>
 </head>
@@ -65,34 +61,30 @@
       </ul>
       <p class="docs-label">Start</p>
       <ul>
-      <li><a href="/docs/how-it-works">How it works</a></li>
-      <li><a href="/docs/setup">Set up</a></li>
-      <li><a href="/docs/examples">Examples</a></li>
-      <li><a href="/docs/early-version">Try the early version</a></li>
+      <li><a href="/docs/setup">Set up your first computer</a></li>
+      <li><a href="/docs/computers">Add another computer</a></li>
+      <li><a href="/docs/servers">Connect a server</a></li>
       </ul>
       <p class="docs-label">Use it</p>
       <ul>
-      <li><a href="/docs/sessions">Sessions</a></li>
-      <li><a href="/docs/jobs">Jobs keep running</a></li>
-      <li><a href="/docs/machines">Add your machines</a></li>
-      <li><a href="/docs/agents">Agents</a></li>
-      <li><a href="/docs/use-another-agent">Use another agent</a></li>
+      <li><a href="/docs/jobs">Run a command on another machine</a></li>
       <li><a href="/docs/what-syncs" aria-current="page">What syncs</a></li>
-      <li><a href="/docs/environments">A new machine gets ready</a></li>
-      <li><a href="/docs/file-apps">Open files in a file app</a></li>
+      <li><a href="/docs/env-files">Use your .env values on every machine</a></li>
+      <li><a href="/docs/your-agent">Use it from your agent</a></li>
+      <li><a href="/docs/for-coding-agents">For coding agents</a></li>
+      </ul>
+      <p class="docs-label">When something happens</p>
+      <ul>
+      <li><a href="/docs/recovery">Get your work back</a></li>
+      <li><a href="/docs/remove-a-machine">Remove a machine</a></li>
+      <li><a href="/docs/troubleshooting">Fix a problem</a></li>
       </ul>
       <p class="docs-label">Good to know</p>
       <ul>
-      <li><a href="/docs/architecture">Architecture</a></li>
+      <li><a href="/docs/costs">Limits and costs</a></li>
       <li><a href="/docs/security">Security</a></li>
-      <li><a href="/docs/costs">What it costs</a></li>
-      </ul>
-      <p class="docs-label">Help</p>
-      <ul>
-      <li><a href="/docs/recovery">Get your work back</a></li>
-      <li><a href="/docs/troubleshooting">Fix a problem</a></li>
       <li><a href="/docs/cli">Commands</a></li>
-      <li><a href="/docs/for-coding-agents">For coding agents</a></li>
+      <li><a href="/docs/early-version">Try the early version</a></li>
       </ul>
     </nav>
     <main class="docs-main" id="docs-content" tabindex="-1">
@@ -101,44 +93,26 @@
       </div>
       <div>
         <article class="docs-article">
-<p>Your work comes along to every machine: your files, uncommitted changes, settings and conversations. You don&#39;t have to
-commit or push first.</p>
-<h2 id="on-every-machine">On every machine <a class="docs-anchor" href="#on-every-machine" aria-label="Link to this heading">#</a></h2>
+<p>Every ordinary file in your folder is the same on all your machines. Save it on one, and it&#39;s on the others.</p>
+<h2 id="what-comes-along">What comes along <a class="docs-anchor" href="#what-comes-along" aria-label="Link to this heading">#</a></h2>
 <ul>
-<li><strong>Your files:</strong> everything in your linked folder, untracked files and <code>.git</code> too. If that&#39;s more than
-<a href="/docs/costs">your hub holds</a>, your newest work goes first.</li>
-<li><strong>Your conversations:</strong> every session in your linked folder, however old, with Claude&#39;s memory, plans and tasks. The
-values in your <code>.env</code> files are taken out first, but not short or simple ones, such as <code>postgres</code>.</li>
-<li><strong>Keys in a conversation:</strong> another secret that your agent printed can sync too. Only in sessions that were already
-two weeks old when you set up Lunafold, everything that looks like a key is taken out.</li>
-<li><strong>Your settings:</strong> <code>CLAUDE.md</code> files, skills, plugins and the rest of your Claude Code setup, without secrets. A
-change on one computer reaches all your machines.</li>
-<li><strong>A list of your tools:</strong> the names, versions and sizes of your npm and Homebrew tools. Your next computer installs
-them from it.</li>
+<li><strong>Your files,</strong> of any kind. One can have up to 5 GB, if there&#39;s <a href="/docs/costs">room for it</a>. Git isn&#39;t needed.</li>
+<li><strong>Your unfinished work:</strong> changes you didn&#39;t commit, and files that Git doesn&#39;t know yet.</li>
+<li><strong>Your Git repositories:</strong> commits, branches, worktrees and submodules, also what you never pushed.</li>
 </ul>
-<p>Two computers changed different settings? Both changes stay. What one replaces on the other is kept there for 30 days, and
-<code>lunafold back --undo</code> puts it back.</p>
-<p>A computer keeps the whole folder. A server gets only the projects you use there. Changes you make offline sync when
-you&#39;re back online.</p>
-<h2 id="big-files">Big files <a class="docs-anchor" href="#big-files" aria-label="Link to this heading">#</a></h2>
-<ul>
-<li><strong>Up to 5 GB</strong> they sync like any other file, as long as your hub has room.</li>
-<li><strong>Larger ones</strong> go straight between your computer and a server that you added from it. So do data folders that git
-ignores, such as <code>data/</code> and <code>checkpoints/</code>. Both machines need to be on.</li>
-<li><strong>You can always see where a file is.</strong> If one can&#39;t come yet, the app says which machine has it and what it waits for.</li>
-<li><strong>Files with a private name</strong> in a data folder, such as <code>credentials.json</code>, stay where they are.</li>
-</ul>
+<p>It works in both directions. Changes you make offline sync when you&#39;re back online.</p>
 <h2 id="what-stays-where-it-is">What stays where it is <a class="docs-anchor" href="#what-stays-where-it-is" aria-label="Link to this heading">#</a></h2>
 <ul>
-<li><strong>Logins</strong> to your agents, Cloudflare and SSH. You sign in once on each machine.</li>
-<li><strong>Secret files,</strong> such as <code>.env</code> and <code>*.pem</code>. Your projects&#39; <code>.env</code> values travel on their own, locked. A server gets
-them after your yes, and a computer <a href="/docs/environments">with the yes that lets it in</a>.</li>
-<li><strong>A skill or script with a key in it.</strong> Take the key out, and it syncs. On a new computer, <code>lunafold back</code> names it.</li>
-<li><strong>What <code>.gitignore</code> skips,</strong> and what each machine makes itself, such as <code>node_modules/</code>. Data folders are the
-exception (above).</li>
-<li><strong>Other changes to your settings on a server.</strong> Text such as <code>CLAUDE.md</code> files comes back to you. Commands you allowed
-there stay there. The rest lasts until you change the same file on a computer.</li>
+<li><strong>What Git is told to ignore,</strong> in a <code>.gitignore</code> file. No Git? Then you probably have none. The
+<a href="/docs/jobs#get-the-results">results of a job</a> come when you name them.</li>
+<li><strong>What each machine makes for itself,</strong> such as <code>node_modules/</code>, <code>.venv/</code> and <code>__pycache__/</code>.</li>
+<li><strong>Files that hold keys,</strong> by their name, such as <code>*.pem</code>, <code>*.key</code>, <code>credentials.json</code> and <code>*.tfstate</code>. Copy them yourself.
+A Keynote talk ends in <code>.key</code> too: export it as PDF or PowerPoint. <code>.env</code> files have <a href="/docs/env-files">their own way</a>.</li>
+<li><strong>Git hooks,</strong> because they run programs.</li>
+<li><strong>Your agents&#39; settings, sign-ins and conversations.</strong> A <code>CLAUDE.md</code> or <code>AGENTS.md</code> in a project is a file, so it syncs.</li>
 </ul>
+<p>Lunafold doesn&#39;t list these. Is another file too big, or is there no room? <code>lunafold status</code> on its machine names it. It
+also says why, and what you can do.</p>
 <h2 id="skip-more-or-less">Skip more, or less <a class="docs-anchor" href="#skip-more-or-less" aria-label="Link to this heading">#</a></h2>
 <p>Add a <code>.lunafoldignore</code> file. It works like <code>.gitignore</code>, and a <code>!</code> line syncs a file that <code>.gitignore</code> skips:</p>
 <div class="docs-code"><pre tabindex="0"><code class="language-text"># stays on this machine
@@ -147,10 +121,17 @@ exports/
 !notes.local.md
 </code></pre><button class="docs-copy" type="button">Copy</button></div>
 <p>Your global gitignore doesn&#39;t count.</p>
+<h2 id="keep-a-project-private">Keep a project private <a class="docs-anchor" href="#keep-a-project-private" aria-label="Link to this heading">#</a></h2>
+<p>A private project stays on this computer. <strong>What you change in it has no second copy and no older versions, so back it up
+yourself.</strong> Name it before the first sync, when setup asks, or at any time:</p>
+<div class="docs-code docs-one"><pre tabindex="0"><code class="language-sh">lunafold projects --keep-here diary
+</code></pre><button class="docs-copy" type="button">Copy</button></div>
+<p>Copies that other machines have already stay there, and so does the one in your hub. They only stop syncing. To sync it
+again, use <code>--sync-again</code> with its name.</p>
 <h2 id="next">Next <a class="docs-anchor" href="#next" aria-label="Link to this heading">#</a></h2>
 <ul class="docs-cards">
-<li><a href="/docs/recovery"><b>Get your work back</b><svg class="docs-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14m-6-6 6 6-6 6"/></svg><span>Older versions, deleted files, and a file changed on two machines.</span></a></li>
-<li><a href="/docs/security"><b>Security</b><svg class="docs-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14m-6-6 6 6-6 6"/></svg><span>Where your files and logins live, and who can read them.</span></a></li>
+<li><a href="/docs/costs"><b>Limits and costs</b><svg class="docs-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14m-6-6 6 6-6 6"/></svg><span>How much fits, and what a card changes.</span></a></li>
+<li><a href="/docs/recovery"><b>Get a file back</b><svg class="docs-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14m-6-6 6 6-6 6"/></svg><span>Older versions, deleted files, and a file changed on two machines.</span></a></li>
 </ul>
         </article>
         <div class="docs-tools">
@@ -162,10 +143,10 @@ exports/
     <nav class="docs-toc" aria-label="On this page">
       <p class="docs-label">On this page</p>
       <ul>
-        <li><a href="#on-every-machine">On every machine</a></li>
-        <li><a href="#big-files">Big files</a></li>
+        <li><a href="#what-comes-along">What comes along</a></li>
         <li><a href="#what-stays-where-it-is">What stays where it is</a></li>
         <li><a href="#skip-more-or-less">Skip more, or less</a></li>
+        <li><a href="#keep-a-project-private">Keep a project private</a></li>
       </ul>
     </nav>
   </div>

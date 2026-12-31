@@ -8,6 +8,7 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/hazemdawahi/lunafold/app/internal/agents/manager"
@@ -33,6 +34,9 @@ func runStatus(ctx context.Context, e *Env, args []string) error {
 	}
 	_, asJSON := f["json"]
 	last := ""
+	servers := sync.OnceValue(func() []string { return e.serversWait(ctx) }) // once: --watch prints often
+	var standstills []string
+	var asked time.Time // --watch prints often, and what waits comes and goes
 	show := func(st contract.DaemonStatus) error {
 		if asJSON {
 			return e.printJSON(st)
@@ -41,6 +45,17 @@ func runStatus(ctx context.Context, e *Env, args []string) error {
 		text := *e
 		text.Stdout, text.columns = &b, e.width
 		text.printStatus(st)
+		if st.Router.Connected {
+			for _, line := range servers() {
+				text.printf("%s\n", line)
+			}
+			if asked.IsZero() || time.Since(asked) >= contract.RootLookIntervalMs*time.Millisecond {
+				standstills, asked = e.standstills(ctx), time.Now()
+			}
+			for _, line := range standstills {
+				text.printf("%s\n", line)
+			}
+		}
 		if back, err := e.askBack(ctx); err == nil { // an older daemon does not know
 			if back.Facts != nil && back.Restore != nil && back.Restore.State != contract.RestoreEverything {
 				text.printBack(back)
@@ -61,6 +76,9 @@ func runStatus(ctx context.Context, e *Env, args []string) error {
 		}
 		last = b.String()
 		e.printf("%s", last)
+		if e.Interactive && e.Live { // else an agent or a script read it. An older daemon does not know the question
+			_ = e.client().SyncControl(ctx, "seen", nil)
+		}
 		return nil
 	}
 	if _, watch := f["watch"]; watch {
@@ -81,7 +99,25 @@ func runStatus(ctx context.Context, e *Env, args []string) error {
 	if err != nil {
 		return err
 	}
+	if st.Router.Connected {
+		st.Hub = e.hubUse(ctx)
+	}
 	return show(st)
+}
+
+// hubUse asks the hub how full it is; nil without an answer within ackTimeoutMs.
+func (e *Env) hubUse(ctx context.Context) *contract.HubUse {
+	ctx, cancel := context.WithTimeout(ctx, contract.AckTimeoutMs*time.Millisecond)
+	defer cancel()
+	api, _, err := e.api(ctx)
+	if err != nil {
+		return nil
+	}
+	hub, err := api.Status(ctx)
+	if err != nil || hub.Storage == nil {
+		return nil
+	}
+	return &contract.HubUse{UsedBytes: hub.Storage.UsedBytes, LimitBytes: hub.Limit()}
 }
 
 func (e *Env) words() statustext.Words {
@@ -117,7 +153,7 @@ func (e *Env) printStatus(st contract.DaemonStatus) {
 		}
 		e.printf("%s\n", first)
 	}
-	lines = append(lines, e.noFolder(st.Spaces)...)
+	lines = append(append(lines, e.noFolder(st.Spaces)...), st.Unsigned...)
 	for _, l := range lines {
 		e.printf("%s\n", l)
 	}
@@ -298,7 +334,17 @@ func folderLines(st contract.DaemonStatus, w statustext.Words, goos string) (lev
 			}
 		}
 	}
-	if line := waitLine(st.Spaces, w, goos); line != "" {
+	var home []string // what never leaves this computer keeps nothing from being in sync
+	for _, s := range st.Spaces {
+		for _, h := range s.Stays {
+			home = append(home, strings.TrimSpace(statustext.AtHome(h, "this computer", name(s))+" "+statustext.AtHomeWayOut(h.Why)))
+		}
+	}
+	line := waitLine(st.Spaces, w, goos)
+	if h := st.Hub; h != nil && (line != "" || h.UsedBytes*100 >= h.LimitBytes*contract.StorageWarnPercent) {
+		lines = append(lines, "Your hub holds "+statustext.Size(h.UsedBytes)+" of "+statustext.Size(h.LimitBytes)+".")
+	}
+	if line != "" {
 		lines = append(lines, line)
 	}
 	if n := int64(len(fileLines)); n > contract.SyncProblemsMax {
@@ -312,7 +358,7 @@ func folderLines(st contract.DaemonStatus, w statustext.Words, goos string) (lev
 	if n := int64(len(secrets)); n > 0 {
 		lines = append(lines, statustext.Count(n, "file waits", "files wait")+" for your answer in the app.")
 	}
-	lines = append(append(lines, agentLines(st, w)...), stayLines(st.Staying)...)
+	lines = append(append(append(lines, home...), agentLines(st, w)...), stayLines(st.Staying)...)
 	var is []string
 	if len(good) > 0 {
 		is = append(is, strings.Join(good, " and ")+" "+map[bool]string{true: "is", false: "are"}[len(good) == 1]+" in sync.")
@@ -369,9 +415,11 @@ func stayLines(staying []contract.DaemonStaying) (out []string) {
 }
 
 // waitLine says in one line what waits on this computer for the hub, and why; "" when nothing does (state.md §2.5).
-func waitLine(spaces []contract.DaemonSpaceStatus, w statustext.Words, goos string) string {
+func waitLine(spaces []contract.DaemonSpaceStatus, words statustext.Words, goos string) string {
 	var room int64
 	var day *contract.SyncWaiting
+	var names []string
+	var more int64
 	for _, s := range spaces {
 		switch w := s.Waiting; {
 		case w == nil:
@@ -379,17 +427,35 @@ func waitLine(spaces []contract.DaemonSpaceStatus, w statustext.Words, goos stri
 			day = w
 		default:
 			room += max(w.Bytes, 1)
+			if w.More != nil {
+				more += *w.More
+			}
+			for _, p := range w.Names {
+				if names = append(names, statustext.Safe(p)); p == "" {
+					names[len(names)-1] = "the files in " + words.Folder(s.Path)
+				}
+			}
 		}
+	}
+	if more > 0 {
+		names = append(names, statustext.Number(more)+" more")
 	}
 	here := "computer"
 	if goos == "darwin" {
 		here = "Mac"
 	}
 	switch {
+	case len(names) > 0:
+		last := len(names) - 1
+		what := names[last]
+		if last > 0 {
+			what = strings.Join(names[:last], ", ") + " and " + what
+		}
+		return fmt.Sprintf("Your hub is full. %s wait on this %s: %s.", statustext.Size(room), here, what)
 	case room > 0:
 		return fmt.Sprintf("Your hub is full. %s of older projects wait on this %s.", statustext.Size(room), here)
 	case day != nil:
-		until, _ := w.Rests(statustext.DayError(day))
+		until, _ := words.Rests(statustext.DayError(day))
 		if until == "" {
 			return "The rest waits to go up. It tries again."
 		}
@@ -532,7 +598,7 @@ func runDoctor(ctx context.Context, e *Env, args []string) error {
 // localDoctor runs the checks from disk when the daemon is down.
 func (e *Env) localDoctor(ctx context.Context) []contract.DoctorCheck {
 	p := e.paths()
-	in := daemon.DoctorInput{BackgroundOnly: e.backgroundOnly(), Secrets: e.Secrets, Probes: daemon.DoctorProbes{Command: e.Command}, Agents: manager.OnComputer(p.Root, p.StateDir)}
+	in := daemon.DoctorInput{BackgroundOnly: e.backgroundOnly(), Sleeping: e.sleeping(), Secrets: e.Secrets, Probes: daemon.DoctorProbes{Command: e.Command}, Agents: manager.OnComputer(p.Root, p.StateDir)}
 	cfg, err := e.loadConfig()
 	in.ConfigErr = err
 	if err == nil {

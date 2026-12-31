@@ -945,3 +945,54 @@ func TestWelcomeRejectedByOnWelcomeDispatchesNothing(t *testing.T) {
 		t.Fatal("push on the accepted socket not dispatched")
 	}
 }
+
+// What sleeps does not pass the connection (contracts/launch.md §3): an order gets the refusal and not the ack of an unknown
+// type, one without an id is dropped, no handler sees either, and nothing of it goes out. The rest goes on.
+func TestWhatSleepsDoesNotPass(t *testing.T) {
+	fr := newFakeRouter(t)
+	cfg := testConfig(fr)
+	cfg.Sleeping = contract.SleepingIn(nil)
+	c := New(cfg)
+	for typ := range contract.SleepingMessages {
+		c.Handle(typ, func(context.Context, contract.Message) (any, error) {
+			t.Errorf("a handler got %s", typ)
+			return nil, nil
+		})
+	}
+	settings := make(chan struct{}, 2)
+	c.Handle(contract.TypeSettingsChanged, func(context.Context, contract.Message) (any, error) {
+		settings <- struct{}{}
+		return nil, nil
+	})
+	start(t, c)
+	rc := fr.accept(t)
+	waitState(t, c, contract.ConnReady)
+	rc.send(t, &contract.SessionPromptMsg{SessionID: "s1", Epoch: 1}, "")
+	rc.send(t, &contract.SessionPromptMsg{SessionID: "s1", Epoch: 1}, "p1")
+	f := rc.next(t) // the first reply is to the second one: the first got none
+	if d, _ := f["details"].(map[string]any); f["type"] != "error" || f["replyTo"] != "p1" || f["code"] != string(contract.CodeNotSupported) ||
+		f["message"] != contract.NotInThisVersion || d["reason"] != "not_in_this_version" || d["feature"] != string(contract.FeatureSessions) {
+		t.Errorf("a prompt got %v", f)
+	}
+	rc.send(t, &contract.SettingsChangedMsg{}, "")
+	select {
+	case <-settings:
+	case <-time.After(5 * time.Second):
+		t.Error("what is in this version did not come")
+	}
+
+	msg := &contract.LeaseRenewMsg{Leases: []contract.HeldLease{{SessionID: "s1", Epoch: 1}}}
+	_, called := c.Call(t.Context(), msg)
+	for name, err := range map[string]error{"Call": called, "Send": c.Send(msg)} {
+		var e *contract.Error
+		if !errors.As(err, &e) || e.Code != contract.CodeNotSupported {
+			t.Errorf("%s of a lease: %v", name, err)
+		}
+	}
+	if err := c.Send(&contract.DeviceStatusMsg{}); err != nil {
+		t.Fatal(err)
+	}
+	if f = rc.next(t); f["type"] != contract.TypeDeviceStatus {
+		t.Errorf("sent %v", f)
+	}
+}

@@ -1,11 +1,14 @@
 // The routes of jobs (jobs.md §12; D-852, D-853): the list, an output as its machine gives it right now, and Stop. An output
-// is passed on and stands in no table and no log.
-import type { DeviceId, JobId, JobOutputResponse, JobsResponse, JobStopResponse, JobView } from "../../../contracts/ts/src/index.ts";
+// is passed on and stands in no table and no log. A computer sends and gets what was signed (§15), a page what the router reads of it.
+import type { DeviceId, JobId, JobOutputResponse, JobsResponse, JobView, Signed, SignedAnswer } from "../../../contracts/ts/src/index.ts";
+import { DEFAULTS } from "../../../contracts/ts/src/index.ts";
 import { FilesError } from "../../../contracts/ts/src/files-service.ts";
 import { now } from "../lib/clock.ts";
 import { isRecord, utf8Bytes } from "../lib/json.ts";
+import { sha256HexSync } from "../lib/sha256.ts";
 import type { Ask } from "./ask.ts";
 import { forbid, invalid, isDevice, notFound, queryInt, reply, route, str, type Req, type Route } from "./http.ts";
+import { answerOf, askOf, orderOf, textOf } from "./job-signed.ts";
 import { isJobId, keptFrom, knowsJobs, takeJob, type Jobs } from "./jobs.ts";
 
 export interface JobsApi {
@@ -35,14 +38,20 @@ interface Asked {
   known: JobView | null;
 }
 
-/** Asks the job's device once. The result, and the job in it with only what is right. */
-async function question({ jobs, ask }: JobsApi, { deviceId, jobId, known }: Asked, msg: { type: "job.read" | "job.stop" } & Record<string, unknown>, ms: number): Promise<{ result: Record<string, unknown>; job: JobView }> {
+/** Asks a device once. */
+export async function askDevice({ jobs, ask }: JobsApi, deviceId: string, msg: { type: "job.read" | "job.stop" | "state.compare" } & Record<string, unknown>, ms: number): Promise<Record<string, unknown>> {
   const device = jobs.host.device(deviceId);
   if (device === null) throw unavailable();
   if (!knowsJobs(device)) throw new FilesError("not_supported", "this device keeps no jobs");
   // The connection of a computer that sleeps can stay open for a while, and what goes out on it arrives when it wakes.
   if (!device.awake) throw unavailable();
-  const result = await ask.ask(deviceId, { ...msg, jobId }, ms, msg.type === "job.stop"); // readers that wait never hold up a Stop
+  return ask.ask(deviceId, msg, ms, msg.type === "job.stop"); // readers that wait never hold up a Stop
+}
+
+/** The device's answer to a page: the result, and the job in it with only what is right. */
+async function question(api: JobsApi, { deviceId, jobId, known }: Asked, msg: { type: "job.read" } & Record<string, unknown>, ms: number): Promise<{ result: Record<string, unknown>; job: JobView }> {
+  const { jobs } = api;
+  const result = await askDevice(api, deviceId, { ...msg, jobId }, ms);
   const said = takeJob(result["job"], jobs.limits.nameMaxChars, jobs.host, deviceId);
   if (said === null || said.jobId !== jobId || (known !== null && said.sessionId !== known.sessionId)) throw unavailable();
   return { result, job: { ...said, ...keptFrom(known), deviceId, asOf: now(), ...(said.endedAt !== null && known?.endHeardAt !== undefined && { endHeardAt: known.endHeardAt }) } };
@@ -58,10 +67,27 @@ function takeOutput(result: Record<string, unknown>, job: JobView, maxBytes: num
   return { job, from: result.from, to: result.to, size: size as number, text, ...(isRecord(gone) && isPart(gone) && { gone: { from: gone.from, to: gone.to } }) };
 }
 
+/**
+ * The mark of a list (jobs.md §12): all of it, as this caller sees it. Only the time at which a device that is there was last
+ * heard of counts in steps, since each sign of life moves it, also in what it signed.
+ */
+function markOf(body: JobsResponse): string {
+  const steps = (j: JobView): JobView => (j.silent === true ? j : { ...j, asOf: Math.floor(j.asOf / DEFAULTS.deviceReportSaveIntervalMs) });
+  // Each status of a device is signed anew, with its time.
+  const said = (s: Signed): unknown => {
+    const text = textOf(s);
+    return { ...s, sig: "", text: typeof text["at"] === "number" ? { ...text, at: Math.floor(text["at"] / DEFAULTS.deviceReportSaveIntervalMs) } : s.text };
+  };
+  return `W/"${sha256HexSync(JSON.stringify([body.jobs.map(steps), (body.reports ?? []).map(said)]))}"`;
+}
+
 function list(req: Req, { jobs }: JobsApi) {
   const { sessionId, deviceId } = req.query;
   const all = jobs.view(req.at, { ...(sessionId !== undefined && { sessionId }), ...(deviceId !== undefined && { deviceId }) });
-  return reply(200, { jobs: jobsSeenBy(req, jobs, all) } satisfies JobsResponse);
+  const body: JobsResponse = { jobs: jobsSeenBy(req, jobs, all), ...(isLaptop(req) && { reports: jobs.reports() }) };
+  const mark = markOf(body); // of the signed reports too: a computer reads nothing else
+  const headers: [string, string][] = [["ETag", mark]];
+  return req.call.headers?.["If-None-Match"] === mark ? reply(304, undefined, { headers }) : reply(200, body, { headers });
 }
 
 async function output(req: Req, api: JobsApi) {
@@ -81,28 +107,44 @@ async function output(req: Req, api: JobsApi) {
     : which[0] === "from" ? { from: queryInt(req.query, "from", { min: 0 }) ?? 0 }
     : { tail: queryInt(req.query, "tail", { min: 1, max: limits.readMaxBytes }) ?? limits.readMaxBytes };
   const waitMs = queryInt(req.query, "waitMs", { min: 0, max: limits.waitMaxMs }) ?? 0;
+  const ask = { type: "job.read", for: as, ...what, ...(waitMs > 0 && { waitMs }) } as const;
+  const headers: [string, string][] = [["Cache-Control", "no-store"]];
+  if (isLaptop(req) && req.query["ask"] !== undefined) { // a computer checks the answer itself
+    const body = await askDevice(api, deviceId, { ...ask, jobId, ask: askOf(req.query) }, limits.answerMs + waitMs).then(
+      (r): SignedAnswer => ({ answer: answerOf(r) }),
+      (err: unknown): SignedAnswer => {
+        const end = err instanceof FilesError && err.code !== "forbidden" ? jobs.keptSigned(deviceId, jobId, req.at) : null;
+        if (end === null) throw err;
+        return { kept: end };
+      },
+    );
+    return reply(200, body, { headers });
+  }
   let body: JobOutputResponse | null;
   try {
-    const said = await question(api, { deviceId, jobId, known }, { type: "job.read", for: as, ...what, ...(waitMs > 0 && { waitMs }) }, limits.answerMs + waitMs);
+    const said = await question(api, { deviceId, jobId, known }, ask, limits.answerMs + waitMs);
     body = takeOutput(said.result, said.job, limits.readMaxBytes);
   } catch (err) {
-    body = err instanceof FilesError && err.code !== "forbidden" ? kept() : null;
+    // A device with too many open questions is there: whoever waits a moment gets the output itself.
+    body = err instanceof FilesError && err.code !== "forbidden" && err.code !== "rate_limited" ? kept() : null;
     if (body === null) throw err;
   }
-  return reply(200, body, { headers: [["Cache-Control", "no-store"]] });
+  return reply(200, body, { headers });
 }
 
 async function stop(req: Req, api: JobsApi) {
   const { jobs } = api;
   const { limits, host } = jobs;
-  const p = req.principal;
-  const known = jobs.find(req.params["deviceId"]!, req.params["jobId"]!) ?? notFound("no such job");
-  const { deviceId, jobId, sessionId } = known;
-  const as = asker(req, jobs, known);
-  if (isLaptop(req) && sessionId !== undefined && deviceId !== p!.id && !host.homes(p!.id, sessionId)) forbid("a computer stops no job of a session that has another home");
+  const p = req.principal!;
+  const { signed, ask } = orderOf(req);
+  const { deviceId, jobId } = req.params as { deviceId: DeviceId; jobId: JobId };
+  // The device closes an id that it does not know, so that a start with it that comes late does nothing (jobs.md §15.5).
+  if (!isJobId(jobId) || host.device(deviceId) === null) notFound("no such job");
+  const sessionId = jobs.find(deviceId, jobId)?.sessionId;
+  if (sessionId !== undefined && deviceId !== p.id && !host.homes(p.id, sessionId)) forbid("a computer stops no job of a session that has another home");
   // The device answers when the job has ended, and a job may take its time for that.
-  const said = await question(api, { deviceId, jobId, known }, { type: "job.stop", for: as }, limits.stopMs + limits.answerMs);
-  return reply(200, { job: said.job } satisfies JobStopResponse);
+  const result = await askDevice(api, deviceId, { type: "job.stop", jobId, signed, ask }, limits.stopMs + limits.answerMs);
+  return reply(200, { answer: answerOf(result) } satisfies SignedAnswer);
 }
 
 export function jobRoutes(of: (req: Req) => JobsApi): Route[] {
@@ -110,6 +152,6 @@ export function jobRoutes(of: (req: Req) => JobsApi): Route[] {
   return [
     route("GET", "/v1/jobs", ["laptop", "machine", "web", "admin"], to(list)),
     route("GET", "/v1/devices/{deviceId}/jobs/{jobId}/output", ["laptop", "machine", "web"], to(output)),
-    route("POST", "/v1/devices/{deviceId}/jobs/{jobId}/stop", ["laptop", "machine", "web", "admin"], to(stop)),
+    route("POST", "/v1/devices/{deviceId}/jobs/{jobId}/stop", ["laptop"], to(stop)), // nobody else has a key that signs one
   ];
 }

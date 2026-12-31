@@ -266,7 +266,7 @@ func (r *rules) decideName(f *frame, p string, isDir bool) decision {
 	if !isDir && strings.HasPrefix(baseOf(p), tmpPrefix) {
 		return decision{excluded: true, reason: "builtin"}
 	}
-	if inGit && inner != "" && lastMatch(gitInternalPatterns, inner, isDir) > 0 {
+	if inGit && inner != "" && lastMatch(gitInternalPatterns, inner, isDir) > 0 && !(isDir && inSubmodule(inner)) { // git's locks there are files, and a submodule can have such a name
 		return decision{excluded: true, reason: "git_internal"}
 	}
 	if r.listed(p) {

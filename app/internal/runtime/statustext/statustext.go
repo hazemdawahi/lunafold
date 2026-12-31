@@ -116,6 +116,9 @@ func Stopped(s contract.DaemonSpaceStatus, warnings []contract.Warning, in func(
 	if s.State != contract.SyncError || e == nil || DiskFull(warnings, s.SpaceID) {
 		return ""
 	}
+	if e.RouterFull() && s.Waiting != nil {
+		return "" // what waits has lines of its own, and everything else goes on
+	}
 	why := Reason(e.Code)
 	if p, _ := e.Details["path"].(string); p != "" && e.Code == contract.CodeInternal {
 		return in(p) + " cannot be read"
@@ -153,6 +156,7 @@ func (w Words) Pause(what string, s contract.DaemonSpaceStatus) string {
 const (
 	tooBig    = "too big to sync"
 	otherName = "its name cannot sync. Give it another name."
+	leaveOut  = "To leave it out, add a line to .lunafoldignore"
 )
 
 // Problem is a refused upload in one line; name is the file as Folder or Safe gives it.
@@ -177,11 +181,9 @@ func (w Words) Problem(name string, p contract.SyncProblem) string {
 	return name + Reason(p.Code) + ". " + again + "."
 }
 
-// notHere is why a file of another machine is not on this disk, by the rule of unsafe_path; the page has the same words.
+// notHere is why a file of another machine is not on this disk now, by the rule of unsafe_path; never has the rules that stay.
 var notHere = map[string]string{
-	"name_collision":   "another file here has the same name",
 	"kept_local":       "this machine has its own version of it",
-	"disk_refused":     "the disk refused it",
 	"no_permission":    "Lunafold may not write there",
 	"blob_missing":     "its contents have not arrived",
 	"write_failed":     "the disk refused it",
@@ -206,12 +208,31 @@ func Warning(w contract.Warning, in func(string) string) (line string, held bool
 	name := in(p)
 	switch w.Code {
 	case contract.WarnInvalidName:
+		only := name + " is only here"
+		if project, git := w.Details["project"].(string); git {
+			only = "The newest commits of " + in(project) + " are only here"
+		}
+		bytes, limit := number(w.Details["bytes"]), number(w.Details["limit"])
 		switch rule {
 		case "maxFileBytes":
-			if b := number(w.Details["bytes"]); b > 0 {
-				return name + " is only here: " + tooBig + " (" + Size(b) + ").", true
+			if w.Details["project"] != nil {
+				only += ", since " + name + " is"
+			} else {
+				only += ":"
 			}
-			return name + " is only here: " + tooBig + ".", true
+			if only += " " + tooBig; bytes > 0 {
+				only += " (" + Size(bytes) + ")"
+			}
+			if only += "."; limit > 0 {
+				only += " One file can have up to " + Size(limit) + ". " + leaveOut + "."
+			}
+			return only, true
+		case "no_room":
+			only += ": your hub has no room for " + Size(bytes)
+			if limit > 0 {
+				only += ". It holds up to " + Size(limit)
+			}
+			return only + ". Make room, or add a card at Cloudflare for more. " + leaveOut + ".", true
 		case "invalid_json":
 			return name + " is only here: it is not valid JSON.", true
 		case "unreadable":
@@ -221,15 +242,32 @@ func Warning(w contract.Warning, in func(string) string) (line string, held bool
 	case contract.WarnUnsafePath:
 		switch {
 		case rule == "disk_full":
-			return "The disk is full: " + Count(max(count, 1), "file waits", "files wait") + " for room.", true
+			which := "" // the first one, by name
+			if p != "" {
+				which = map[bool]string{true: ", such as ", false: ": "}[count > 1] + name
+			}
+			return "The disk is full: " + Count(max(count, 1), "file waits", "files wait") + " for room" + which + ".", true
 		case rule == "refused_folder":
 			return "A linked folder does not sync here. `lunafold doctor` says why.", true
 		case p == "":
 			return "The linked folder, or one above it, is a link. Nothing in it syncs.", true
+		case rule == "newer_elsewhere":
+			on, _ := w.Details["device"].(string)
+			return cmp.Or(Safe(on), "Another machine") + " has a newer " + name + ". Update Lunafold there: `npx lunafold`.", true
+		case rule == "not_syncable": // it stands here and never goes up: a junction, a link to a drive, a file in the cloud
+			return name + " stays only here: it is no ordinary file, or it lies at another place, such as another disk or OneDrive. Put the file itself there, then it syncs.", true
 		case rule == "in_use" && w.Details["database"] == true:
 			return name + " is in use. It syncs when the program closes it.", true
+		case rule == "half" && w.Details["database"] == true: // the Syncer says which half, and what to do
+			return name + ": " + Safe(w.Message), true
 		}
-		return name + " is not here as on your other machines: " + cmp.Or(notHere[rule], "its name or a link above it cannot be used here") + ".", true
+		if why := notHere[rule]; why != "" {
+			return name + " is not here as on your other machines: " + why + ".", true
+		}
+		return NotHere([]string{name}, "here", rule, ""), true
+	case contract.WarnChangeNotUsed: // the Syncer's own line: it knows the machine, the number and the names
+		why, _ := w.Details["reason"].(string)
+		return Safe(w.Message), why != "replaced" && why != "not_compared"
 	case contract.WarnGitLocked:
 		return "Git is busy in " + in(gitFolder(p)) + ", so its changes wait.", true
 	case contract.WarnGitdirOutsideSpace:

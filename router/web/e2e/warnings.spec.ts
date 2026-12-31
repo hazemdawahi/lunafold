@@ -24,6 +24,7 @@ const PLACES: Record<string, Partial<Record<(typeof WARNING_CODES)[number], stri
     protected_change_pending: "1 protected file waits for your OK on build-box",
     auth_failures_high: "Many sign-ins at your hub failed",
     app_password_exposed: "The app password Finder was sent without encryption",
+    change_not_used: "Your hub sent changes that no machine of yours signed",
   },
   [`/#/machines/${SERVER}`]: {
     git_locked: "Git is busy in shop, so its changes wait",
@@ -36,6 +37,7 @@ const PLACES: Record<string, Partial<Record<(typeof WARNING_CODES)[number], stri
     start_key_failed: "Your phone cannot start build-box by itself any more",
     values_not_written: "The values of shop/.env are not on build-box",
     stays_on_server: "build-box has its own lib",
+    change_not_used: "Some changes were not used on build-box",
     unsafe_path: "shop/CON is not on build-box: another file there has the same name",
     config_files_skipped: "12 files of your Claude Code setup do not sync",
     claude_version_skew: "Claude Code has another version here than on your other machines",
@@ -113,8 +115,8 @@ onBothSides(() => {
 
     const said = new Map<string, string>();
     for (const at of [...table.map(([to]) => to), ...NONE].filter((to) => mock.ourSessions || !WITH_SESSIONS.includes(to))) {
-      // A script and a tool that failed bring the hub's own words along; in the mock hub these name the code.
-      const text = (await saidAt(page, at)).replace(/The hub's words for it \((machine_setup_failed|tool_install_failed)\)\./g, "");
+      // A script and a tool that failed, and changes that were not used, bring the hub's own words along; in the mock hub these name the code.
+      const text = (await saidAt(page, at)).replace(/The hub's words for it \((machine_setup_failed|tool_install_failed|change_not_used)\)\./g, "");
       expect(text, at).not.toMatch(/\b[a-z]+_[a-z_]+\b/);
       said.set(at, text);
       await noSidewaysScroll(page);

@@ -65,6 +65,11 @@ type Lift struct {
 	Path    string // the folder on this disk, relative to the space
 	HubPath string // the one that the router had closed; "" when it never had the folder
 	Own     bool   // this very click opened the folder: what is gone here is its owner's delete
+	// Opened is the folder at the router whose signature says that it syncs again (keep-here.md §10); "": the router never had it.
+	Opened string
+	// Theirs is when this device wrote the entry of another computer that kept the folder: only a later signature of a computer ends it.
+	// 0: the owner said "Sync again" on this device, which signs that.
+	Theirs int64
 	// Was are the other places of the folder since the click, without Path and HubPath. What is gone here below one of them
 	// comes again and is never a delete, but in a worktree of the folder's repository that is there.
 	Was []string

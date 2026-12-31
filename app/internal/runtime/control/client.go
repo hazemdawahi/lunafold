@@ -218,13 +218,20 @@ func (c *Client) Applied(ctx context.Context, namespace, folder string) (contrac
 	return res, err
 }
 
+// Results is POST /v1/sync/results.
+func (c *Client) Results(ctx context.Context, r contract.SyncResultsRequest) (contract.SyncResultsResponse, error) {
+	var res contract.SyncResultsResponse
+	err := c.Do(ctx, http.MethodPost, "/v1/sync/results", r, &res)
+	return res, err
+}
+
 // Pause is POST /v1/sync/pause for a time of its own.
 func (c *Client) Pause(ctx context.Context, spaceID *string, length time.Duration) error {
 	ms := length.Milliseconds()
 	return c.Do(ctx, http.MethodPost, "/v1/sync/pause", contract.SyncPauseRequest{SpaceID: spaceID, ForMs: &ms}, nil)
 }
 
-// SyncControl is POST /v1/sync/{pause,resume,rescan}. A pause has the contract's time then.
+// SyncControl is POST /v1/sync/{pause,resume,rescan,read,seen}. A pause has the contract's time then.
 func (c *Client) SyncControl(ctx context.Context, action string, spaceID *string) error {
 	return c.Do(ctx, http.MethodPost, "/v1/sync/"+action, contract.SpaceScopeRequest{SpaceID: spaceID}, nil)
 }
@@ -234,6 +241,20 @@ func (c *Client) RejectGuard(ctx context.Context, confirmationID string) (contra
 	var res contract.GuardRejectResponse
 	err := c.Do(ctx, http.MethodPost, "/v1/sync/reject", contract.GuardRejectRequest{ConfirmationID: confirmationID}, &res)
 	return res.Guard, err
+}
+
+// HeldDeletes is GET /v1/sync/deletes.
+func (c *Client) HeldDeletes(ctx context.Context) ([]contract.HeldDeletes, error) {
+	var res contract.HeldDeletesResponse
+	err := c.Do(ctx, http.MethodGet, "/v1/sync/deletes", nil, &res)
+	return res.Deletes, err
+}
+
+// AnswerDeletes is POST /v1/sync/deletes.
+func (c *Client) AnswerDeletes(ctx context.Context, a contract.HeldDeletesAnswer) (contract.HeldDeletesDone, error) {
+	var res contract.HeldDeletesDone
+	err := c.Do(ctx, http.MethodPost, "/v1/sync/deletes", a, &res)
+	return res, err
 }
 
 // Ports is GET /v1/ports.

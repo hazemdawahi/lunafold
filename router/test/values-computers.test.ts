@@ -89,7 +89,7 @@ async function join(name: string, cf: Cf | null = HOME, ip?: string): Promise<Co
 
 async function server(): Promise<Computer & { peer: Peer }> {
   const made = await inApp(async (app) => {
-    const d = app.devices.create("machine", `box-${++count}`, clock.t);
+    const d = app.devices.create("machine", `box-${++count}`, clock.t, { wholeFolder: { at: clock.t, by: "" } });
     return { id: d.deviceId, token: await app.auth.issueDeviceToken(d.deviceId, clock.t) };
   });
   const key = newKey();

@@ -193,12 +193,13 @@ type aServersAgent struct {
 }
 
 func newServersAgent(t *testing.T, r *rig) *aServersAgent {
-	a := &aServersAgent{t: t, r: r, docker: "docker", port: freePort(t), came: make(chan string, 8), after: make(chan struct{})}
+	a := &aServersAgent{t: t, r: r, docker: "docker", came: make(chan string, 8), after: make(chan struct{})}
 	l, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
 	}
 	a.inside = l.Addr().(*net.TCPAddr).Port
+	a.port = freePort(t) // only now: before, it could be the one that the agent gets
 	srv := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, q *http.Request) {
 		a.came <- q.URL.Query().Get("code")
 		fmt.Fprint(w, "you can close this page")

@@ -158,8 +158,11 @@ func TestSyncConfirmWithAdminToken(t *testing.T) {
 		t.Fatalf("router got %d confirms: %v", len(auth), confirms)
 	}
 	mu.Unlock()
-	if code, _, errOut := r.run(t, "", "sync", "confirm"); code != exitUsage || !strings.Contains(errOut, "confirm <confirmationId>") {
-		t.Fatalf("no id: %d %q", code, errOut)
+	if code, _, errOut := r.run(t, "", "sync", "confirm", "cnf_ok", "cnf_lost"); code != exitUsage || !strings.Contains(errOut, "confirm [confirmationId]") {
+		t.Fatalf("two ids: %d %q", code, errOut)
+	}
+	if code, _, errOut := r.run(t, "", "sync", "confirm"); code != exitError || !strings.Contains(errOut, "daemon is not running") {
+		t.Fatalf("no id, no daemon to ask what waits: %d %q", code, errOut)
 	}
 	// Not Server.Close: the next test server of a package running alongside takes the freed port (testnet.Listen).
 	mu.Lock()
@@ -173,7 +176,7 @@ func TestSyncConfirmWithAdminToken(t *testing.T) {
 func TestHelpListsTerminalCommands(t *testing.T) {
 	r := newRig(t, false)
 	code, _, errOut := r.run(t, "", "help")
-	for _, want := range []string{"lunafold claude [claude args]", "lunafold tray", "lunafold sync flush|pause|resume|rescan [id] | sync confirm|reject <confirmationId>", "sync pause --for 30m"} {
+	for _, want := range []string{"lunafold claude [claude args]", "lunafold tray", "lunafold sync flush|pause|resume|rescan [id] | sync confirm|reject [confirmationId]", "sync pause --for 30m"} {
 		if code != exitOK || !strings.Contains(errOut, want) {
 			t.Fatalf("help without %q: %d\n%s", want, code, errOut)
 		}

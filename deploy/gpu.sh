@@ -85,6 +85,13 @@ wait_for() {
   done
 }
 
+# Whether this version installs a driver (contracts/launch.md): only in a test. A card whose driver works needs none of it.
+driver_awake() {
+  [ "${LUNAFOLD_TEST_HOOKS:-}" = 1 ] || return 1
+  case ",${LUNAFOLD_AWAKE:-}," in *,all,* | *,gpu_driver,*) return 0 ;; esac
+  return 1
+}
+
 # --- The end: one state and its line --------------------------------------------------------------------------------
 
 # STATE [REASON [DETAIL]]: every run ends here.
@@ -123,6 +130,10 @@ line() {
   if [ "${gpu_count:-1}" -gt 1 ]; then cards="$gpu_count x $gpu_card" each=' each'; fi
   if [ "$gpu_needs" = 'driver toolkit' ]; then and=" and NVIDIA's Container Toolkit"; fi
   if [ -n "$gpu_cuda" ]; then runs=", driver $gpu_driver, runs CUDA $gpu_cuda and older"; fi
+  if [ "$key" = system_unsupported ] && ! driver_awake; then
+    echo "Found on $server: $cards, without a driver that works. Lunafold uses a card once its driver works, and this version installs none."
+    return
+  fi
   sed -n "s|^$key: ||p" << 'LINES' | sed -e "s|{name}|$server|g" -e "s|{card}|$cards|" -e "s|{toolkit}|$and|" \
     -e "s|{memory}|${gpu_memory_mb:+, $(((gpu_memory_mb + 1023) / 1024)) GB$each}|" -e "s|{runs}|$runs|" \
     -e "s|{busy}|${busy:+ Other programs use it now.}|" -e "s|{seen}|$gpu_seen|" -e "s|{kernel}|$gpu_kernel|" \
@@ -782,13 +793,17 @@ nvidia() {
       ;;
   esac
   if [ -z "$ours" ] && [ -n "$trace" ]; then finish unavailable driver_broken "$answer"; fi
-  [ -n "$ours" ] || refuse
+  if [ -z "$ours" ]; then
+    driver_awake || finish unavailable system_unsupported
+    refuse
+  fi
   # an update of Ubuntu's can bring and start a kernel without Lunafold's driver: then it is installed again
   lost=''
   if [ "$own_in" = yes ] && [ "$own_asked" != "$boot" ] && ! has_module "$running" nvidia; then
     has_module "$(next_kernel)" nvidia || lost=1
   fi
   if [ -z "$ours" ] || [ "$own_in" != yes ] || [ -n "$lost" ]; then
+    driver_awake || finish unavailable system_unsupported
     [ "$command" = setup ] || promise driver
     install_driver
   elif [ "$command" = look ]; then

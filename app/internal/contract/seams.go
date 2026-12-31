@@ -67,6 +67,8 @@ type DeletedOptions struct {
 	Prefix string
 	Cursor string
 	Limit  int
+	// Chunks asks for the entries with their chunks. An older router leaves them out.
+	Chunks bool
 }
 
 // Storage is the device's HTTP client for files and blobs. It adds the device token, retries
@@ -133,6 +135,8 @@ type UnsentFile struct {
 	// Waits: its folder is new and can be a copy of one that is kept on this computer, so it goes once nobody has written in it for a
 	// moment (keep-here.md §3).
 	Waits bool
+	// Command: it waits until no command keeps the files of its project any more (state.md §8.4), and then goes by itself.
+	Command bool
 }
 
 // DatabaseVersion is what the others have of a SQLite database that a program on this device has open. "": none of it.

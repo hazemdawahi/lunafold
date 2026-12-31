@@ -216,7 +216,7 @@ func TestNewUsesOverrides(t *testing.T) {
 	router.SetWelcome(contract.DeviceWelcomeMsg{DeviceID: "dev_alpha", DeviceName: "Alpha", Kind: contract.DeviceLaptop,
 		ServerTime: time.Now().UnixMilli(), Spaces: []contract.Space{{SpaceID: testNS, Name: "test", CaseInsensitive: true}}})
 	st := &testStorage{Storage: c.base.As("dev_alpha", "Alpha"), c: c, id: "dev_alpha"}
-	seam, err := New(contract.SyncDeps{Storage: st, Router: router, Role: contract.DeviceLaptop, StateDir: t.TempDir(),
+	seam, err := New(contract.SyncDeps{Storage: st, Router: router, Role: contract.DeviceLaptop, StateDir: t.TempDir(), Book: c.book("dev_alpha", "Alpha", contract.DeviceLaptop),
 		Overrides: contract.Overrides{FileSyncDebounceMs: &debounceMs, FullRescanIntervalS: &rescanS, UploadConcurrency: &conc}})
 	if err != nil {
 		t.Fatal(err)
@@ -530,13 +530,7 @@ func TestHugeDirectoryDeleteThroughTheStore(t *testing.T) {
 	a.remove("big")
 	a.flush()
 	// The deletes are guarded (state.md §9); the owner confirms each held commit.
-	for _, g := range c.base.Guards() {
-		conf, err := c.base.ResolveGuard(g.ConfirmationID, true)
-		if err != nil {
-			t.Fatal(err)
-		}
-		a.s.OnGuardResolved(contract.GuardResolvedMsg{ConfirmationID: conf.ConfirmationID, Namespace: testNS, Decision: "confirmed", Seq: conf.ResolvedSeq})
-	}
+	a.yesToDeletes(a.deletesWaiting())
 	a.flush()
 	if left := c.remotePaths("big"); len(left) != 0 {
 		t.Fatalf("%d entries under big are left (first %s)", len(left), left[0])

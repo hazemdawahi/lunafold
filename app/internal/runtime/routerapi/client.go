@@ -10,15 +10,18 @@ import (
 	"fmt"
 	"io"
 	"math/rand/v2"
+	"net"
 	"net/http"
+	"net/http/httptrace"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/hazemdawahi/lunafold/app/internal/contract"
 )
 
-// maxErrorBody bounds how much of an error response is read.
-const maxErrorBody = 64 << 10
+// maxErrorBody bounds how much of an error response is read. The answer to a removed machine holds lists (trust.md §10.2).
+const maxErrorBody = 2 * contract.TrustAnswerMaxBytes
 
 // Client calls the router with a bearer token.
 type Client struct {
@@ -67,6 +70,11 @@ type Request struct {
 	NoAuth bool
 	// Retry allows retries of retryable failures (idempotent calls only).
 	Retry bool
+	// Claim is the secret of a computer that asks to join (trust.md §15.2); it goes in a header and never into a log.
+	Claim string
+	// Mark is the mark of what the caller has already, "" for nothing (jobs.md §12). When that is still all, the status is 304
+	// and out stays as it is; else Mark is that of the new answer. Nil asks for no mark.
+	Mark *string
 }
 
 // Do performs the request and decodes a 2xx JSON body into out (when non-nil). It returns the
@@ -148,6 +156,9 @@ func (c *Client) once(ctx context.Context, req Request, out any) (int, time.Dura
 	if c.UserAgent != "" {
 		hreq.Header.Set("User-Agent", c.UserAgent)
 	}
+	if req.Claim != "" {
+		hreq.Header.Set("Lunafold-Claim", req.Claim)
+	}
 	if !req.NoAuth {
 		if c.Token == nil {
 			return 0, 0, contract.NewError(contract.CodeUnauthorized, "no device token")
@@ -158,14 +169,28 @@ func (c *Client) once(ctx context.Context, req Request, out any) (int, time.Dura
 		}
 		hreq.Header.Set("Authorization", "Bearer "+tok)
 	}
+	if req.Mark != nil && *req.Mark != "" {
+		hreq.Header.Set("If-None-Match", *req.Mark)
+	}
+	var conn atomic.Pointer[net.Conn]
+	hreq = hreq.WithContext(httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{GotConn: func(i httptrace.GotConnInfo) { conn.Store(&i.Conn) }}))
 	resp, err := c.httpClient().Do(hreq)
 	if err != nil {
+		// No answer in its time: the connection is taken for dead and closed. On HTTP/2 the next request would go out on it again
+		// (files-api.md §1, "Stalled requests").
+		var late net.Error
+		if on := conn.Load(); on != nil && errors.As(err, &late) && late.Timeout() {
+			_ = (*on).Close()
+		}
 		if ctx.Err() != nil {
 			return 0, 0, ctx.Err()
 		}
 		return 0, 0, &netError{err: err}
 	}
 	defer resp.Body.Close()
+	if resp.StatusCode == http.StatusNotModified && req.Mark != nil && *req.Mark != "" {
+		return resp.StatusCode, 0, nil
+	}
 	if resp.StatusCode >= 200 && resp.StatusCode < 300 {
 		if out == nil || resp.StatusCode == http.StatusNoContent {
 			_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, maxErrorBody))
@@ -173,6 +198,9 @@ func (c *Client) once(ctx context.Context, req Request, out any) (int, time.Dura
 		}
 		if err := json.NewDecoder(resp.Body).Decode(out); err != nil {
 			return resp.StatusCode, 0, fmt.Errorf("routerapi: decode %s %s: %w", req.Method, req.Path, err)
+		}
+		if req.Mark != nil {
+			*req.Mark = resp.Header.Get("ETag")
 		}
 		return resp.StatusCode, 0, nil
 	}

@@ -2,26 +2,26 @@
 // registry at their own names on a real HTTPS port, the hub under `wrangler dev` at the address that it got, and the person's
 // browser or phone. The person types one line into a terminal, and nothing else.
 //
-//   node --experimental-transform-types inside.ts <plain | server> <whole | cut>
+//   node --experimental-transform-types inside.ts <plain | server> <whole | cut | slow | update | leave>
 //
 // It prints what the person saw, then one line of JSON: what failed, and what it measured.
 import { type ChildProcess, execFileSync, spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { resolve4 } from "node:dns/promises";
-import { appendFileSync, chmodSync, cpSync, createReadStream, existsSync, globSync, mkdirSync, openSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { appendFileSync, chmodSync, cpSync, createReadStream, existsSync, globSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, readlinkSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { createServer as createHttpServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { createServer as createHttpsServer, request } from "node:https";
 import { basename, dirname, join } from "node:path";
+import { Transform } from "node:stream";
 import { StringDecoder } from "node:string_decoder";
 import { setTimeout as sleep } from "node:timers/promises";
 import { getCACertificates, setDefaultCACertificates } from "node:tls";
-import { Phone } from "../../../e2e/src/phone.ts";
 import { writeStubs } from "../../../e2e/src/stubs.ts";
 import { DEFAULTS } from "../../src/contract.ts";
 import { ApiError } from "../../src/errors.ts";
 import { CF } from "../../src/io/cloudflare-api.ts";
 import { cfError, FakeCloudflare } from "../helpers/fake-cloud.ts";
-import { isCode, scan } from "../helpers/scan.ts";
+import { isCode } from "../helpers/scan.ts";
 import { Screen } from "../terminal/screen.ts";
 
 const [computer, scene] = process.argv.slice(2);
@@ -32,8 +32,13 @@ const SAM = "/home/sam";
 const INTERNET = "127.0.0.2";
 const HUB = "127.0.0.3";
 const UPLOADS = 8788;
-const TGZ = globSync(`${RELEASE}/*.tgz`)[0] ?? "";
-const VERSION = basename(TGZ, ".tgz").replace("lunafold-", "");
+const packageIn = (dir: string) => {
+  const tgz = globSync(`${dir}/*.tgz`)[0] ?? "";
+  return { dir, tgz, version: basename(tgz, ".tgz").replace("lunafold-", "") };
+};
+const NEW = packageIn(RELEASE);
+/** What npm's registry gives as the newest: in the scene `update` first the release before this one. */
+let latest = scene === "update" ? packageIn("/before") : NEW;
 const NPM = "registry.npmjs.org";
 const NPX = "npx --yes lunafold";
 const HELLO = "Hello from a clean computer.\n";
@@ -102,22 +107,38 @@ async function cloudflare(method: string, path: string, token: string, body: Rec
 
 const read = async (req: IncomingMessage) => JSON.parse(Buffer.concat(await req.toArray()).toString() || "{}") as Record<string, unknown>;
 
+/** The bytes a second that this computer loads in the scene `slow`, all together. */
+const SLOW = 500_000;
+/** When the line is free again. */
+let free = 0;
+const line = () =>
+  new Transform({
+    transform(piece: Buffer, _encoding, done) {
+      if (scene !== "slow") return done(null, piece);
+      free = Math.max(free, Date.now()) + (piece.length / SLOW) * 1000;
+      setTimeout(() => done(null, piece), free - Date.now());
+    },
+  });
+/** The slow line also breaks once, in the middle of the program. */
+let breaks = scene === "slow";
+
 /** What npm asked its registry for. */
 const packages: string[] = [];
 /** npm's registry, where `lunafold` is the package of this build. For all else the real one is asked. */
 async function registry(req: IncomingMessage, res: ServerResponse): Promise<void> {
   packages.push(req.url ?? "");
-  const tarball = `/lunafold/-/${basename(TGZ)}`;
-  if (req.url === tarball) return void createReadStream(TGZ).pipe(res);
+  const { tgz, version } = latest;
+  const tarball = `/lunafold/-/${basename(tgz)}`;
+  if (req.url === tarball) return void createReadStream(tgz).pipe(line()).pipe(res);
   if (req.url === "/lunafold") {
-    const manifest = JSON.parse(run("tar", "-xOzf", TGZ, "package/package.json")) as object;
-    const _hasShrinkwrap = run("tar", "-tzf", TGZ).includes("package/npm-shrinkwrap.json");
-    const dist = { tarball: `https://${NPM}${tarball}`, integrity: `sha512-${createHash("sha512").update(readFileSync(TGZ)).digest("base64")}` };
-    return void res.end(JSON.stringify({ name: "lunafold", "dist-tags": { latest: VERSION }, versions: { [VERSION]: { ...manifest, _hasShrinkwrap, dist } } }));
+    const manifest = JSON.parse(run("tar", "-xOzf", tgz, "package/package.json")) as object;
+    const _hasShrinkwrap = run("tar", "-tzf", tgz).includes("package/npm-shrinkwrap.json");
+    const dist = { tarball: `https://${NPM}${tarball}`, integrity: `sha512-${createHash("sha512").update(readFileSync(tgz)).digest("base64")}` };
+    return void res.end(JSON.stringify({ name: "lunafold", "dist-tags": { latest: version }, versions: { [version]: { ...manifest, _hasShrinkwrap, dist } } }));
   }
   const [host] = await resolve4(NPM);
   const real = request({ host, servername: NPM, method: req.method, path: req.url, headers: req.headers }, (answer) => {
-    answer.pipe(res.writeHead(answer.statusCode ?? 502, answer.headers));
+    answer.pipe(line()).pipe(res.writeHead(answer.statusCode ?? 502, answer.headers));
   });
   real.on("error", () => res.destroy());
   req.pipe(real);
@@ -131,10 +152,13 @@ function internet(): void {
     const { host, pathname } = new URL(req.url ?? "/", `https://${req.headers.host}`);
     if (host === NPM) return registry(req, res);
     if (host === "github.com") {
-      const file = join(RELEASE, basename(pathname));
-      const there = pathname === `/hazemdawahi/lunafold/releases/download/v${VERSION}/${basename(file)}` && existsSync(file);
-      res.writeHead(there ? 200 : 404, there ? { "content-length": statSync(file).size } : {});
-      return void (there ? createReadStream(file).pipe(res) : res.end());
+      const of = [NEW, latest].find(({ version }) => pathname.startsWith(`/hazemdawahi/lunafold/releases/download/v${version}/`));
+      const file = join(of?.dir ?? "/none", basename(pathname));
+      if (!existsSync(file)) return void res.writeHead(404).end();
+      res.writeHead(200, { "content-length": statSync(file).size });
+      if (!breaks) return void createReadStream(file).pipe(line()).pipe(res);
+      breaks = false;
+      return void createReadStream(file, { end: 2_000_000 }).pipe(line()).on("end", () => res.destroy()).pipe(res, { end: false });
     }
     const answer = (status: number, body: object) => void res.writeHead(status, { "content-type": "application/json" }).end(JSON.stringify(body));
     try {
@@ -176,8 +200,12 @@ async function upload({ config: path, name = "", secrets }: Upload): Promise<str
   }
   if (hub?.pid !== undefined) {
     const gone = new Promise((resolve) => hub?.once("exit", resolve));
-    process.kill(-hub.pid, "SIGTERM");
+    const group = -hub.pid;
+    process.kill(group, "SIGTERM");
+    // With a computer connected, wrangler waits for that connection.
+    const forced = setTimeout(() => process.kill(group, "SIGKILL"), 5000);
     await gone;
+    clearTimeout(forced);
   }
   const log = openSync(`${WORLD}/hub.log`, "a");
   const at = ["--ip", HUB, "--port", "443", "--local-protocol", "https", "--https-key-path", `${WORLD}/hub.key`, "--https-cert-path", `${WORLD}/hub.pem`];
@@ -236,7 +264,7 @@ function typed(line: string): ChildProcess {
   return spawn(command, args, { env: { ...ENV, ...(computer === "server" ? {} : { DISPLAY: ":0" }) } });
 }
 
-/** A window of 80 x 45 in which sam types `npx lunafold`, and `args` after it. */
+/** A window of 80 x 45 in which sam types `npx lunafold`, and `more` right after it. */
 class Window {
   readonly screen = new Screen(80, 45);
   keys = 0;
@@ -248,8 +276,8 @@ class Window {
   private readonly child: ChildProcess;
   private rest = "";
 
-  constructor(args = "") {
-    this.child = typed(`sh -c 'stty rows 45 cols 80; exec ${NPX} ${args}'`);
+  constructor(more = "") {
+    this.child = typed(`sh -c 'stty rows 45 cols 80; exec ${NPX}${more}'`);
     const text = new StringDecoder("utf8");
     this.child.stdout?.on("data", (piece: Buffer) => this.take(text.write(piece)));
     this.ended = new Promise((resolve) =>
@@ -286,36 +314,69 @@ class Window {
   }
 }
 
-/** The step where sam confirms: his browser is open at his own screen, and over SSH link and code are there at once. */
-const DASHBOARD = computer === "server" ? "Open this link on any device. Then confirm" : "Waiting for you in the browser";
-/** The link in the page that his browser got; undefined while none has one. A run that is over took its page away. */
+/** Where sam keeps his recovery code: on the program's own page in his browser, and over SSH in the terminal. */
+const AT_THE_CODE = computer === "server" ? "I saved it: press Enter" : "It opens in your browser now.";
+const PASSWORD = "four good words here";
+/** The recovery code as he saw it. */
+let code = "";
+/** The rows of a window without a drawn code and without the recovery code: they are printed. */
+const rowsOf = (window: Window) => window.screen.all().filter((row) => !isCode(row)).map((row) => row.replace(/\b(?:[0-9A-HJKMNP-TV-Z]{4,}-){3,}[0-9A-HJKMNP-TV-Z]+\b/g, "(the recovery code)"));
+
+/** The page of the program that his browser got; undefined while none has one. The program takes the file away. */
 function opened(): string | undefined {
   const file = `${SAM}/opened.txt`;
   const page = existsSync(file) ? (readFileSync(file, "utf8").trim().split("\n").at(-1) ?? "") : "";
-  return page.startsWith("/") && existsSync(page) ? /url=([^"]+\/setup#code=[^"]+)"/.exec(readFileSync(page, "utf8"))?.[1] : undefined;
+  return page.startsWith("/") && existsSync(page) ? /url=(http:\/\/localhost:[^"]+)"/.exec(readFileSync(page, "utf8"))?.[1] : undefined;
 }
 
-/** sam confirms with a passkey: in the browser of this computer, or with his phone, which reads the code on the screen. */
-async function confirm(window: Window): Promise<Phone> {
-  await window.shows(DASHBOARD);
-  const link = await until("a link to confirm with", 20, () => {
-    if (computer !== "server") return opened();
-    const text = scan(window.screen.window().slice(-30));
-    return text?.includes("/setup#code=") && text;
+/** sam keeps his recovery code and chooses a password for his yes. */
+async function confirm(window: Window): Promise<void> {
+  await window.shows(AT_THE_CODE);
+  if (computer === "server") {
+    code = window.screen.all().join("\n").match(/\b(?:[0-9A-HJKMNP-TV-Z]{4,}-){3,}[0-9A-HJKMNP-TV-Z]+\b/)?.[0] ?? "";
+    window.press("\r");
+    await window.shows("A new password for your yes (not shown):");
+    window.press(`${PASSWORD}\r`);
+    await window.shows("The same once more (not shown):");
+    window.press(`${PASSWORD}\r`);
+    return;
+  }
+  // One of a run that was cut answers no more.
+  const page = await until("the program's page", 20, async () => {
+    const at = opened();
+    return at !== undefined && (await fetch(`${at}/next`).then((r) => r.ok, () => false)) && at;
   });
-  const { origin, hash } = new URL(link);
-  const page = await fetch(link);
-  must("it gets the app's page", page.ok && (await page.text()).includes("<title>Lunafold</title>"));
-  const its = new Phone(origin, origin);
-  await its.registerPasskey(new URLSearchParams(hash.slice(1)).get("code") ?? "", computer === "server" ? "iPhone" : "Firefox");
-  return its;
+  const question = (title: string) =>
+    until(`"${title}" on the page`, 20, async () => {
+      const answer = await fetch(`${page}/next`);
+      const its = answer.status === 200 ? ((await answer.json()) as { id: string; title: string; code?: string }) : undefined;
+      return its?.title.startsWith(title) && its;
+    });
+  const says = async (id: string, more = {}) => {
+    const answer = await fetch(`${page}/answer`, { method: "POST", headers: { "content-type": "application/json", origin: new URL(page).origin }, body: JSON.stringify({ id, do: "0", ...more }) });
+    must(`the page takes the answer: ${answer.status}`, answer.ok);
+  };
+  const kept = await question("This is your recovery code");
+  code = kept.code ?? "";
+  await says(kept.id);
+  await says((await question("Choose a password")).id, { password: PASSWORD, twice: PASSWORD });
+}
+
+/** Whether a file of sam's or in /tmp has this text. The text itself is no argument of a program. */
+const written = (text: string) => spawnSync("grep", ["-rqF", "-f", "-", SAM, "/tmp"], { input: text }).status !== 1;
+
+/** What the hub answers to the key of this computer. */
+async function asks(path: string): Promise<Response> {
+  const [worker] = cloud.workers.values();
+  const token = readFileSync(`${SAM}/.lunafold/secrets/device-token`, "utf8").trim();
+  return fetch(`https://${(worker?.config.vars as Record<string, string>).LUNAFOLD_RP_ID}${path}`, { headers: { authorization: `Bearer ${token}` } });
 }
 
 // ---- What has to be true ----
 
 const failed: string[] = [];
 const must = (what: string, ok: boolean) => void (ok || failed.push(what));
-const said = (window: Window) => window.screen.all().join(" ").replace(/\s+/g, " ");
+const said = (window: Window) => rowsOf(window).join(" ").replace(/\s+/g, " ");
 
 /** Programs of sam's, without the login and its own services. */
 const programs = () =>
@@ -346,18 +407,16 @@ async function nothingLeft(when: string): Promise<void> {
 
 const measures: Record<string, number> = {};
 const windows: [string, Window][] = [];
-const open = (name: string): Window => {
-  const window = new Window();
+const open = (name: string, more = ""): Window => {
+  const window = new Window(more);
   windows.push([name, window]);
   return window;
 };
 
-/** When Claude Code calls Lunafold. */
-const HOOKS = ["Interrupt", "PreToolUse", "SessionEnd", "SessionStart", "Stop", "StopFailure", "UserPromptSubmit"];
 /** Lunafold runs no sessions of its own (config.md §3): nothing here is switched on for them, and no agent was fetched. */
-async function noSessions(name: string, window: Window, its: Phone): Promise<void> {
+async function noSessions(name: string, window: Window): Promise<void> {
   for (const [worker, { config, secrets }] of cloud.workers) must(`${name}: the hub ${worker} has no switch for sessions of our own`, !("LUNAFOLD_SESSIONS" in { ...(config.vars as object), ...secrets }));
-  const status = await its.status();
+  const status = (await (await asks("/v1/status")).json()) as object;
   must(`${name}: the hub says that it runs no sessions of its own`, "sync" in status && !("agentSessions" in status));
   const daemons = readdirSync("/proc").filter((pid) => /^\d+$/.test(pid) && existsSync(`/proc/${pid}/cmdline`) && /\/\.lunafold\/\S*lunafold daemon/.test(readFileSync(`/proc/${pid}/cmdline`, "utf8").replaceAll("\0", " ")));
   // Not even root may read it in a container, only sam.
@@ -367,31 +426,128 @@ async function noSessions(name: string, window: Window, its: Phone): Promise<voi
   must(`${name}: no screen asks about an agent: ${words}`, !/adapter|Claude Code's part|API key|[Ss]ign in to (?!Cloudflare)/.test(words));
   const agents = [...readFileSync(NPM_CALLS, "utf8").split("\n"), ...packages].filter((call) => /claude|codex|anthropic|agentclientprotocol|acp/i.test(call));
   must(`${name}: npm was asked for no agent: ${agents.join(" | ")}`, packages.length > 0 && agents.length === 0);
-  const { hooks } = JSON.parse(readFileSync(`${SAM}/.claude/settings.json`, "utf8")) as { hooks: Record<string, unknown> };
-  must(`${name}: Claude Code calls Lunafold for these: ${Object.keys(hooks).sort().join()}`, Object.keys(hooks).sort().join() === HOOKS.join());
   const help = spawnSync("/usr/sbin/runuser", ["-u", "sam", "--", `${SAM}/.lunafold/bin/lunafold`, "--help"], { encoding: "utf8", env: ENV });
   const commands = `${help.stdout}${help.stderr}`;
   must(`${name}: the help names no command for such sessions alone: ${commands}`, help.status === 0 && commands.includes("lunafold status") && !/lunafold (mode|sessions|agent|bring-back|claude)\b/.test(commands));
 }
 
-/** From the first line to a file that is in the hub, and no key is pressed. */
-async function whole(name: string): Promise<void> {
+/** From the first line to a file that is in the hub. sam presses keys only for his recovery code and his password. */
+async function whole(name: string): Promise<{ id: string }> {
   const window = open(name);
-  const its = await confirm(window);
+  await confirm(window);
   const connected = Date.now();
-  const [space] = await its.spaces();
-  const arrives = until(`${name}: the file is in the hub`, 120, async () => (await its.tree(space?.spaceId ?? "")).has("app/hello.txt")).then(() => {
-    measures.fileAfterPasskey = (Date.now() - connected) / 1000;
+  let [file, id] = ["", ""];
+  const arrives = until(`${name}: the file is in the hub`, 120, async () => {
+    const { spaces } = (await (await asks("/v1/spaces")).json()) as { spaces?: { spaceId: string }[] };
+    id = spaces?.[0]?.spaceId ?? "";
+    const answer = await asks(`/v1/ns/${id}/file?path=app/hello.txt`);
+    file = await answer.text();
+    return answer.ok;
+  }).then(() => {
+    measures.fileAfterCode = (Date.now() - connected) / 1000;
   });
   must(`${name}: it ends well`, (await window.ended) === 0);
   must(`${name}: the moon is full`, said(window).includes("Full moon: setup is done."));
   await nothingLeft(name);
   await arrives;
-  await noSessions(name, window, its);
-  must(`${name}: the page reads the file`, (await its.download(space?.spaceId ?? "", "app/hello.txt")).toString() === HELLO);
-  const rows = window.screen.all().filter((row) => !isCode(row));
+  await noSessions(name, window);
+  must(`${name}: the hub has the file as it is`, file === HELLO);
+  must(`${name}: the recovery code and the password are in no file of this computer`, code.length > 20 && !written(code) && !written(PASSWORD));
+  const rows = rowsOf(window);
   const lines = rows.slice(rows.findIndex((row) => row.includes("☾")), rows.findLastIndex((row) => row !== "") + 1);
   Object.assign(measures, { firstLine: window.first, setup: window.seconds, keys: window.keys, lines: lines.length, words: lines.join(" ").split(/\s+/).filter((word) => /[\p{L}\d]/u.test(word)).length });
+  return { id };
+}
+
+/** What sam had before Lunafold came: files of each kind in the folder, and settings of his own. */
+function belongings(): void {
+  const dir = `${SAM}/dev/app`;
+  const files = { "notes.txt": "not in git\n", ".env": "KEY=mine\n", "empty.txt": "", "Umlaut äöü & space.txt": "a name\n", "deep/er/data.bin": Buffer.from(Array.from({ length: 70_000 }, (_, i) => (i * 7) % 256)) };
+  for (const [name, text] of Object.entries(files)) {
+    mkdirSync(dirname(`${dir}/${name}`), { recursive: true });
+    writeFileSync(`${dir}/${name}`, text);
+  }
+  writeFileSync(`${dir}/run.sh`, "#!/bin/sh\necho mine\n", { mode: 0o755 });
+  symlinkSync("notes.txt", `${dir}/link`);
+  writeFileSync(`${SAM}/.claude/settings.json`, `${JSON.stringify({ model: "opus", hooks: { PreToolUse: [{ matcher: "Bash", hooks: [{ type: "command", command: "echo mine" }] }] } }, null, 2)}\n`);
+}
+/** Each of them as it is now: its rights, what is in it, and in the folder its time. */
+function own(): Record<string, string> {
+  const paths = [...readdirSync(`${SAM}/dev`, { recursive: true, encoding: "utf8" }).map((path) => `dev/${path}`), ".bashrc", ".profile", ".claude/settings.json"];
+  return Object.fromEntries(
+    paths.map((path) => {
+      const file = lstatSync(`${SAM}/${path}`);
+      const what = file.isDirectory() ? "a folder" : file.isSymbolicLink() ? readlinkSync(`${SAM}/${path}`) : createHash("sha256").update(readFileSync(`${SAM}/${path}`)).digest("hex");
+      return [path, `${file.mode.toString(8)} ${path.startsWith("dev/") && file.isFile() ? file.mtimeMs : ""} ${what}`];
+    }),
+  );
+}
+function same(when: string, before: Record<string, string>, under = ""): void {
+  const now = own();
+  const other = [...new Set([...Object.keys(before), ...Object.keys(now)])].filter((path) => path.startsWith(under) && before[path] !== now[path]);
+  must(`${when}: these of the person's files are not as before: ${other.map((path) => `${path} (${before[path] ?? "not there"} | ${now[path] ?? "gone"})`).join(", ")}`, other.length === 0);
+}
+const digest = (bytes: Buffer) => createHash("sha256").update(bytes).digest("hex");
+/** What the hub has at a path of the folder: a link and its target, a file with its bytes and whether it may run, or "nothing". */
+async function inHub(id: string, path: string): Promise<string> {
+  const at = (what: string) => asks(`/v1/ns/${id}/${what}?path=${encodeURIComponent(path)}`);
+  const answer = await at("entry");
+  if (!answer.ok) return "nothing";
+  const entry = (await answer.json()) as { kind: string; target?: string; exec: boolean };
+  return entry.kind === "symlink" ? `a link to ${entry.target}` : `${entry.exec ? "a program" : "a file"} ${digest(Buffer.from(await (await at("file")).arrayBuffer()))}`;
+}
+/** The hub has each file of the folder as it is on the disk, and nothing of an `.env`. */
+async function atHub(when: string, id: string): Promise<void> {
+  for (const path of readdirSync(`${SAM}/dev`, { recursive: true, encoding: "utf8" })) {
+    const [file, at] = [lstatSync(`${SAM}/dev/${path}`), `${SAM}/dev/${path}`];
+    if (file.isDirectory() || path.includes("/.git/")) continue;
+    const want = path.endsWith("/.env") ? "nothing" : file.isSymbolicLink() ? `a link to ${readlinkSync(at)}` : `${file.mode & 0o100 ? "a program" : "a file"} ${digest(readFileSync(at))}`;
+    let has = "";
+    await until(path, 60, async () => (has = await inHub(id, path)) === want).catch(() => failed.push(`${when}: ${path} in the hub is ${has}, not ${want}`));
+  }
+}
+const program = () => spawnSync("/usr/sbin/runuser", ["-u", "sam", "--", `${SAM}/.lunafold/bin/lunafold`, "version"], { encoding: "utf8", env: ENV }).stdout.trim();
+
+/** npm has a newer release, and sam types the line of the guide again: the program and the hub are the new ones, with all files. */
+async function update(before: Record<string, string>, id: string): Promise<void> {
+  must(`update: the earlier release is there first, and not ${program()}`, program() === `lunafold ${latest.version}`);
+  latest = NEW;
+  const window = open("update");
+  must("update: it ends well", (await window.ended) === 0);
+  must("update: it says what is there now", said(window).includes(`Lunafold ${NEW.version} is here`));
+  must(`update: the program is the new one, and not ${program()}`, program() === `lunafold ${NEW.version}`);
+  await nothingLeft("update");
+  const { routerVersion } = (await (await asks("/v1/status")).json()) as { routerVersion?: string };
+  must(`update: the hub is the new one, and not ${routerVersion}`, routerVersion === NEW.version);
+  same("update", before, "dev/");
+  must("update: the hub still has the file", (await (await asks(`/v1/ns/${id}/file?path=app/hello.txt`)).text()) === HELLO);
+  writeFileSync(`${SAM}/dev/app/later.txt`, "after the update\n");
+  await until("update: a new file is in the hub", 120, async () => (await inHub(id, "app/later.txt")) !== "nothing");
+  await atHub("update", id);
+}
+
+/** Lunafold goes, comes back and goes with all that it kept, and nothing of the person goes with it. */
+async function leave(before: Record<string, string>, id: string): Promise<void> {
+  const off = async (name: string, more: string) => {
+    const window = open(name, more);
+    await window.shows("Your folder and your hub stay.");
+    window.press("y\r");
+    must(`${name}: it ends well`, (await window.ended) === 0);
+    await until(`${name}: nothing of Lunafold runs`, 20, () => programs().every((line) => !line.includes("lunafold"))).catch((e: Error) => failed.push(`${e.message}: ${programs().join(" | ")}`));
+    must(`${name}: the program is gone`, !existsSync(`${SAM}/.lunafold/bin`));
+    same(name, before);
+  };
+  await off("off", " uninstall");
+  const back = open("back");
+  must("back: it ends well", (await back.ended) === 0);
+  await until("back: it runs again", 20, () => programs().some((line) => line.includes("lunafold daemon")));
+  const later = `${SAM}/dev/app/later.txt`;
+  writeFileSync(later, "after the way back\n");
+  await atHub("back", id);
+  rmSync(later);
+  await until("back: a deleted file is gone in the hub", 60, async () => (await inHub(id, "app/later.txt")) === "nothing");
+  await off("gone", " uninstall --purge");
+  must("gone: ~/.lunafold is gone", !existsSync(`${SAM}/.lunafold`));
 }
 
 async function main(): Promise<void> {
@@ -420,15 +576,17 @@ async function main(): Promise<void> {
     mkdirSync(`${SAM}/.ssh`);
     cpSync(`${WORLD}/sam.key.pub`, `${SAM}/.ssh/authorized_keys`);
   }
+  belongings();
   run("chown", "-R", "sam:sam", SAM);
+  const before = own();
   if (computer === "server") {
     // The shell that he types in stays open.
     typed("sleep 3600");
   }
 
   // The first line of a package that npm has never seen here. What takes long is not in it.
-  const version = new Window("--version");
-  const good = (await version.ended) === 0 && version.screen.all().includes(VERSION);
+  const version = new Window(" --version");
+  const good = (await version.ended) === 0 && version.screen.all().includes(latest.version);
   must(`the package says its version, and not: ${version.screen.all().join("|")}`, good);
   measures.fromNothing = version.seconds;
   const loaded = globSync(`${SAM}/.npm/_npx/*/node_modules/*`).map((path) => basename(path));
@@ -441,14 +599,20 @@ async function main(): Promise<void> {
       await window.shows("Making your hub");
       window.close();
     } else {
-      await window.shows(DASHBOARD);
+      await window.shows(AT_THE_CODE);
       window.press("\u0003");
       must("cut: it does not end as if all were done", (await window.ended) !== 0);
       must("cut: it says how to go on", said(window).includes("npx lunafold"));
     }
     await nothingLeft("cut");
   }
-  await whole("setup");
+  const hub = await whole("setup");
+  // Lunafold has nothing to do with the settings of an agent.
+  same("setup", before, ".claude/");
+  same("setup", before, "dev/");
+  await atHub("setup", hub.id);
+  if (scene === "update") return update(before, hub.id);
+  if (scene === "leave") return leave(before, hub.id);
 
   const again = open("again");
   must("again: it ends well", (await again.ended) === 0);
@@ -459,7 +623,7 @@ async function main(): Promise<void> {
 }
 
 await main().catch((e: Error) => failed.push(e.message));
-for (const [name, window] of windows) console.log(`---- ${name}\n${window.screen.all().filter((row) => !isCode(row)).join("\n").trim()}\n`);
+for (const [name, window] of windows) console.log(`---- ${name}\n${rowsOf(window).join("\n").trim()}\n`);
 if (failed.length > 0) console.log(`---- the hub\n${existsSync(`${WORLD}/hub.log`) ? readFileSync(`${WORLD}/hub.log`, "utf8").slice(-3000) : "none"}`);
 console.log(JSON.stringify({ failed, measures }));
 process.exit(failed.length > 0 ? 1 : 0);

@@ -21,7 +21,9 @@ var errStalled = errors.New("no progress from the router for offlineAfterMs")
 // otherwise hold the request, and the loop waiting on it, for as long as the OS keeps the socket,
 // which can be forever. It is the HTTP counterpart of the device socket's watchdog (stream.md §3:
 // nothing from the router for offlineAfterMs means the connection is dead). Time the caller spends
-// between reads of the response body does not count.
+// between reads of the response body does not count. The last bytes of a request body can wait in the system for a slow line
+// after the transport handed them over, and nothing tells when they are gone. So once the body is out, the answer gets more
+// time: uploadAnswerExtraMaxMs for a piece of 4 MiB, and less for a smaller body in proportion (D-1514).
 type stallWatch struct {
 	clock  contract.Clock
 	limit  time.Duration
@@ -31,9 +33,10 @@ type stallWatch struct {
 	once   gosync.Once
 
 	mu     gosync.Mutex
-	active int       // calls waiting on the network now (the round trip, a body read)
-	last   time.Time // last progress
-	conn   net.Conn  // the connection the attempt went out on (httptrace GotConn)
+	active int           // calls waiting on the network now (the round trip, a body read)
+	last   time.Time     // last progress
+	extra  time.Duration // more time than limit: for the answer once the request body is out
+	conn   net.Conn      // the connection the attempt went out on (httptrace GotConn)
 }
 
 // trace records the connection the attempt goes out on, so a stall can close it.
@@ -67,13 +70,16 @@ func (w *stallWatch) enter() {
 func (w *stallWatch) leave() {
 	w.mu.Lock()
 	w.active--
+	w.extra = 0
 	w.last = w.clock.Now()
 	w.mu.Unlock()
 }
 
-func (w *stallWatch) progress() {
+// sent notes that the transport took bytes of the request body; what comes next may take extra more than the limit.
+func (w *stallWatch) sent(extra time.Duration) {
 	w.mu.Lock()
 	w.last = w.clock.Now()
+	w.extra = extra
 	w.mu.Unlock()
 }
 
@@ -82,7 +88,7 @@ func (w *stallWatch) stop() { w.once.Do(func() { close(w.quit) }) }
 func (w *stallWatch) run() {
 	for {
 		w.mu.Lock()
-		active, left := w.active > 0, w.last.Add(w.limit).Sub(w.clock.Now())
+		active, left := w.active > 0, w.last.Add(w.limit+w.extra).Sub(w.clock.Now())
 		w.mu.Unlock()
 		if !active {
 			select {
@@ -117,14 +123,21 @@ func (w *stallWatch) run() {
 
 // progressBody is a request body whose reads by the transport count as progress.
 type progressBody struct {
-	rc io.ReadCloser
-	w  *stallWatch
+	rc   io.ReadCloser
+	w    *stallWatch
+	size int64
+	read int64
 }
 
 func (b *progressBody) Read(p []byte) (int, error) {
 	n, err := b.rc.Read(p)
 	if n > 0 {
-		b.w.progress()
+		b.read += int64(n)
+		extra := time.Duration(0)
+		if b.read >= b.size {
+			extra = contract.UploadAnswerExtraMaxMs * time.Millisecond * time.Duration(min(b.size, contract.ChunkMaxBytes)) / contract.ChunkMaxBytes
+		}
+		b.w.sent(extra)
 	}
 	return n, err
 }

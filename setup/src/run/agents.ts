@@ -5,7 +5,7 @@ import { AGENT_PROFILES, type FirstLook, type LookAgent } from "../contract.ts";
 import type { Io, SystemInfo } from "../io/types.ts";
 import { hasWsl } from "../io/windows.ts";
 import { pathOf } from "../lib/clean-path.ts";
-import { asCommand } from "../lib/shell-path.ts";
+import { asCommand, typed } from "../lib/shell-path.ts";
 import { onWindows, pathEntries } from "../lib/windows.ts";
 import { platformOf } from "../platform/index.ts";
 import { within } from "./folder.ts";
@@ -40,6 +40,25 @@ export const withKeys = (look: FirstLook | null, env: SystemInfo["env"]): FirstL
       a.state === "signed_out" && AGENT_PROFILES.find((p) => p.kind === a.kind)?.signIn.secretEnv.some((name) => env[name]) ? { ...a, state: "unknown" } : a,
     ),
   };
+
+/**
+ * One line for each agent of config.md §7 that this window finds: how the person gives it Lunafold's tools, or takes them away.
+ * None is started.
+ */
+export async function toolLines({ io, paths }: Pick<Ctx, "io" | "paths">, way: "add" | "remove", but: string[] = []): Promise<string[]> {
+  const lines: string[] = [];
+  for (const { name, find, toolServer } of AGENT_PROFILES) {
+    const command = find.commands[0] as string;
+    if (toolServer === undefined || but.includes(name) || (await io.exec.which(command)) === null) continue;
+    const line = [command, ...toolServer[way], "lunafold"].join(" ");
+    lines.push(
+      way === "add"
+        ? `Let ${name} use your other machines: \`${line} -- ${typed(io.sys.home, paths.bin)} mcp\``
+        : `If you gave ${name} Lunafold's tools, take them away: \`${line}\``,
+    );
+  }
+  return lines;
+}
 
 /** The agent whose own sign-in opens: the first that is signed out, when no other is signed in. One that does not say may be. */
 export const signedOutOf = (look: FirstLook | null): LookAgent | null => {

@@ -45,6 +45,7 @@ type Storage struct {
 
 // sharedState is shared by every As view, like blobs and namespaces.
 type sharedState struct {
+	newerOn       map[string]string // by path: NewerOn
 	leases        map[string]fakeLease
 	guards        map[string]*heldGuard
 	deletes       map[string][]deleteMark // namespace + "\n" + writer id
@@ -54,8 +55,10 @@ type sharedState struct {
 	now           map[string]bool         // UploadedNow
 	data          *DataHub                // SetData
 	knowsData     map[string]contract.DeviceKind
-	sessionsOff   bool     // SetSessionsOff
-	servers       []string // SetSessionsOff
+	sessionsOff   bool       // SetSessionsOff
+	servers       []string   // SetSessionsOff
+	signed        *SignedHub // SetSigned
+	unchecked     bool       // SetUnchecked
 }
 
 type fakeLease struct {
@@ -91,6 +94,7 @@ type nsState struct {
 	history map[string][]contract.HistoryVersion
 	deleted map[string]contract.DeletedItem
 	locks   map[string]contract.Lock
+	gone    map[string]contract.SignedGone // the newest signed delete of each path, also under an entry
 }
 
 type idemRecord struct {
@@ -128,7 +132,21 @@ func (s *Storage) KnowsData(deviceID string, kind contract.DeviceKind) {
 func (s *Storage) marked(ns string, e contract.Entry) contract.Entry {
 	e.Data = s.shared.data != nil && e.Kind == contract.EntryFile && s.shared.data.Marked(ns, e.Path)
 	e.WasData = s.wasData(ns, e.Path, e.Version)
+	if on := s.shared.newerOn[e.Path]; on != "" && e.Kind == contract.EntryFile {
+		e.Data, e.DataOn = true, on
+	}
 	return e
+}
+
+// NewerOn has the answers say of the entry at p that the machine `on` has a newer version of it (data-moves.md §2.1), as a router
+// in which the way for big files is asleep; "" ends that.
+func (s *Storage) NewerOn(p, on string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.shared.newerOn == nil {
+		s.shared.newerOn = map[string]string{}
+	}
+	s.shared.newerOn[p] = on
 }
 
 // wasData is the version with which a big file at p ended, when that was with version at of the path or before it; nil for none.
@@ -276,7 +294,7 @@ func (s *Storage) ns(id string) *nsState {
 	n := s.spaces[id]
 	if n == nil {
 		n = &nsState{entries: map[string]contract.Entry{}, history: map[string][]contract.HistoryVersion{},
-			deleted: map[string]contract.DeletedItem{}, locks: map[string]contract.Lock{}}
+			deleted: map[string]contract.DeletedItem{}, locks: map[string]contract.Lock{}, gone: map[string]contract.SignedGone{}}
 		s.spaces[id] = n
 	}
 	return n
@@ -433,7 +451,11 @@ func (s *Storage) GetBlob(ctx context.Context, sha256 string, r *contract.ByteRa
 	}
 	s.mu.Lock()
 	data, ok := s.blobs[sha256]
+	may := s.mayRead()
 	s.mu.Unlock()
+	if may != nil {
+		return nil, may
+	}
 	if !ok {
 		return nil, contract.NewError(contract.CodeNotFound, "blob "+sha256)
 	}
@@ -464,21 +486,28 @@ func (s *Storage) Index(ctx context.Context, ns string, opts contract.IndexOptio
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if err := s.mayRead(); err != nil {
+		return contract.IndexPage{}, err
+	}
 	n := s.ns(ns)
-	paths := slices.Sorted(maps.Keys(n.entries))
 	page := contract.IndexPage{AsOfSeq: n.head, Entries: []contract.Entry{}}
 	limit := limitOr(opts.Limit, contract.PageMax)
 	within := contract.NewWithin(opts.Within, s.caseInsensitive(ns))
-	for _, p := range paths {
-		if !within.Has(p, n.entries[p].Kind == contract.EntryDir) || !strings.HasPrefix(p, opts.Prefix) || (opts.Cursor != "" && p <= opts.Cursor) {
+	last := ""
+	for _, p := range n.indexed() {
+		e, there := n.entries[p]
+		if !within.Has(p, !there || e.Kind == contract.EntryDir) || !strings.HasPrefix(p, opts.Prefix) || (opts.Cursor != "" && p <= opts.Cursor) {
 			continue
 		}
-		if len(page.Entries) == limit {
-			last := page.Entries[len(page.Entries)-1].Path
+		if len(page.Entries)+len(page.Gone) == limit {
 			page.NextCursor = &last
 			break
 		}
-		page.Entries = append(page.Entries, s.marked(ns, n.entries[p]))
+		if last = p; there {
+			page.Entries = append(page.Entries, s.marked(ns, e))
+		} else {
+			page.Gone = append(page.Gone, n.gone[p])
+		}
 	}
 	return page, ctx.Err()
 }
@@ -491,6 +520,9 @@ func (s *Storage) Changes(ctx context.Context, ns string, since int64, opts cont
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if err := s.mayRead(); err != nil {
+		return contract.ChangesPage{}, err
+	}
 	n := s.ns(ns)
 	page := contract.ChangesPage{Head: n.head, Changes: []contract.ChangeRecord{}, NextSince: since}
 	limit := limitOr(opts.Limit, contract.PageMax)
@@ -599,10 +631,7 @@ func (s *Storage) commitLocked(ns string, req contract.CommitRequest, body strin
 	if len(req.Changes) == 0 || len(req.Changes) > contract.CommitMaxChanges {
 		return contract.CommitResult{}, contract.NewError(contract.CodeInvalidRequest, "changes: 1..commitMaxChanges")
 	}
-	if err := s.checkPaths(ns, req); err != nil {
-		return contract.CommitResult{}, err
-	}
-	if err := checkOverlaps(req.Changes); err != nil {
+	if err := cmp.Or(signedForm(req.Changes), checkOverlaps(req.Changes), s.checkSigned(req.Changes), s.checkPaths(ns, req)); err != nil {
 		return contract.CommitResult{}, err
 	}
 	key := s.holder.ID + "\n" + ns + "\n" + req.IdempotencyKey
@@ -623,19 +652,28 @@ func (s *Storage) commitLocked(ns string, req contract.CommitRequest, body strin
 	force := opts.Force != nil && *opts.Force
 	autoParents := opts.AutoParents != nil && *opts.AutoParents
 	now := s.now().UnixMilli()
-	if err := s.checkLocks(n, req.Changes, opts.LockTokens, force, now); err != nil {
+	files, signs := req.Changes, []contract.Change(nil)
+	if isSign := func(c contract.Change) bool { return c.Op == contract.OpSign }; slices.ContainsFunc(files, isSign) {
+		files = slices.DeleteFunc(slices.Clone(files), isSign)
+		signs = slices.DeleteFunc(slices.Clone(req.Changes), func(c contract.Change) bool { return !isSign(c) })
+	}
+	if err := s.checkLocks(n, files, opts.LockTokens, force, now); err != nil {
 		return contract.CommitResult{}, err
 	}
 	var conflicts []map[string]any
-	for _, c := range req.Changes {
+	for _, c := range slices.Concat(files, signs) {
 		check := func(p string, b *contract.Base) {
 			var cur *contract.Entry
 			if e, ok := n.entries[p]; ok {
 				cur = &e
 			}
 			big := (c.Op == contract.OpPut || c.Op == contract.OpMkdir) && s.bigFile(ns, p, c.FromData)
-			if !baseOK(cur, b) || big {
+			unseen, gone := s.unseen(n, ns, c, cur)
+			if (!baseOK(cur, b) || big || unseen) && !s.shared.unchecked {
 				item := map[string]any{"path": p, "expected": b, "current": withoutChunks(cur)}
+				if gone != nil {
+					item["gone"] = gone
+				}
 				if big {
 					item["data"] = true
 				}
@@ -664,7 +702,7 @@ func (s *Storage) commitLocked(ns string, req contract.CommitRequest, body strin
 	var results []contract.CommitResultItem
 	var changes []change
 	affected := int64(0)
-	for _, c := range req.Changes {
+	for _, c := range files {
 		res, ch, err := s.apply(work, c, seq, now, autoParents, fold)
 		if err != nil {
 			return contract.CommitResult{}, err
@@ -673,6 +711,11 @@ func (s *Storage) commitLocked(ns string, req contract.CommitRequest, body strin
 		changes = append(changes, ch...)
 		affected += res.Affected
 	}
+	again, signed, err := s.signAgain(n, work, signs)
+	if err != nil {
+		return contract.CommitResult{}, err
+	}
+	results = append(results, again...)
 	if affected > contract.CommitMaxAffectedEntries {
 		return contract.CommitResult{}, contract.NewError(contract.CodeTooLarge, "the commit touches too many entries").WithDetails(map[string]any{
 			"limitName": "commitMaxAffectedEntries", "limit": contract.CommitMaxAffectedEntries, "actual": affected})
@@ -686,18 +729,23 @@ func (s *Storage) commitLocked(ns string, req contract.CommitRequest, body strin
 	for _, ch := range changes {
 		rec.Items = append(rec.Items, ch.item)
 		n.history[ch.item.Path] = append(n.history[ch.item.Path], contract.HistoryVersion{Seq: seq, Op: ch.histOp,
-			Entry: ch.item.Entry, DeviceID: s.holder.ID, DeviceName: s.holder.Name, CommittedAt: now, Message: req.Message})
+			Entry: ch.item.Entry, Signed: ch.item.Signed, DeviceID: s.holder.ID, DeviceName: s.holder.Name, CommittedAt: now, Message: req.Message})
 		switch {
 		case ch.histOp == contract.HistoryDelete && ch.removed != nil:
 			n.deleted[ch.item.Path] = contract.DeletedItem{Path: ch.item.Path, DeletedSeq: seq, DeletedAt: now,
-				DeviceName: s.holder.Name, LastEntry: *ch.removed}
+				DeviceName: s.holder.Name, LastEntry: *ch.removed, Signed: ch.item.Signed}
 		case ch.item.Entry != nil:
 			delete(n.deleted, ch.item.Path)
 		}
 	}
+	rec.Items = append(rec.Items, signed...)
+	n.keepGone(rec.Items)
 	n.entries, n.head = work, seq
 	n.log = append(n.log, rec)
 	s.committed(ns, rec)
+	for i, r := range results {
+		results[i].Entry, results[i].Previous = withoutChunks(r.Entry), withoutChunks(r.Previous)
+	}
 	result := contract.CommitResult{Seq: seq, CommittedAt: now, Results: results}
 	s.idem[key] = idemRecord{body: body, result: result}
 	return result, nil
@@ -767,7 +815,7 @@ func (s *Storage) checkPaths(ns string, req contract.CommitRequest) error {
 		if c.Op == contract.OpMove || c.Op == contract.OpCopy {
 			target = c.To
 		}
-		if c.Op != contract.OpDelete && contract.IsNeverSyncedIn(target, fold) && (agent || !c.NeverSyncOverride) {
+		if c.Op != contract.OpDelete && contract.IsNeverSyncedIn(target, fold) && (agent || !c.NeverSyncOverride) && !s.shared.unchecked {
 			return contract.NewError(contract.CodeNeverSyncedPath, target).WithDetails(map[string]any{"path": target})
 		}
 	}
@@ -918,7 +966,10 @@ func (s *Storage) guard(ns string, n *nsState, req contract.CommitRequest, body 
 	}
 	threshold := max(int64(contract.MassDeleteMinFiles), (int64(contract.MassDeletePercent)*tracked+99)/100)
 	_, client := opts.ClientGuard.Get()
-	if confirmed || (!client && (count == 0 || unpaired <= threshold)) {
+	list, _ := s.machines()
+	me := s.machine(list)
+	own := me != nil && me.Kind == contract.KindComputer && !client // its many deletes wait there, before it signs them (state.md §18.7)
+	if confirmed || own || (!client && (count == 0 || unpaired <= threshold)) {
 		if count > 0 || len(puts) > 0 {
 			s.shared.deletes[wkey] = append(kept, deleteMark{at: now, deleted: deleted, puts: puts})
 		}
@@ -982,7 +1033,7 @@ func (s *Storage) parents(work map[string]contract.Entry, p string, seq, now int
 		return nil, nil
 	}
 	if !auto {
-		return nil, contract.NewError(contract.CodeParentMissing, dir).WithDetails(map[string]any{"path": dir})
+		return nil, contract.NewError(contract.CodeParentMissing, dir).WithDetails(map[string]any{"path": p})
 	}
 	if q := foldConflict(work, dir, ""); fold && q != "" {
 		return nil, caseErr(dir, q)
@@ -1020,14 +1071,14 @@ func (s *Storage) apply(work map[string]contract.Entry, c contract.Change, seq, 
 			return res, nil, err
 		}
 		out = append(out, ps...)
-		e := contract.Entry{Kind: contract.EntryDir}
+		e := contract.Entry{Kind: contract.EntryDir, Signed: c.Signed}
 		if c.MtimeMs != nil {
 			e.MtimeMs = *c.MtimeMs
 		}
 		if !isDir {
 			e.Kind, e.Chunks, e.CRC32, e.ContentID, e.Target, e.ConflictOf = c.Kind, c.Chunks, c.CRC32, c.ContentID, c.Target, c.ConflictOf
-			e.NeverSyncOverride = c.NeverSyncOverride
-			if c.BytesFrom != s.holder.ID {
+			e.NeverSyncOverride, e.Result, e.Cut = c.NeverSyncOverride, c.Result, c.Cut
+			if c.BytesFrom != s.holder.ID || c.Signed != nil {
 				e.BytesFrom = c.BytesFrom
 			}
 			if c.Size != nil {
@@ -1084,7 +1135,11 @@ func (s *Storage) apply(work map[string]contract.Entry, c contract.Change, seq, 
 			}
 			removed := work[p]
 			delete(work, p)
-			out = append(out, change{item: contract.ChangeItem{Path: p, Op: contract.OpDelete}, histOp: contract.HistoryDelete, removed: &removed})
+			item := contract.ChangeItem{Path: p, Op: contract.OpDelete}
+			if p == c.Path {
+				item.Signed = c.Signed
+			}
+			out = append(out, change{item: item, histOp: contract.HistoryDelete, removed: &removed})
 			res.Affected++
 		}
 		res.Previous = old
@@ -1320,7 +1375,7 @@ func (s *Storage) History(ctx context.Context, ns string, opts contract.HistoryO
 	return page, ctx.Err()
 }
 
-// withoutChunks is e as the router lists it: in the history and in a conflict.
+// withoutChunks is e as the router lists it: in the history, in a conflict and in the answer to a commit.
 func withoutChunks(e *contract.Entry) *contract.Entry {
 	if e == nil {
 		return nil
@@ -1337,6 +1392,9 @@ func (s *Storage) EntryAt(ctx context.Context, ns, p string, atSeq int64) (contr
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if err := s.mayRead(); err != nil {
+		return contract.Entry{}, err
+	}
 	versions := s.ns(ns).history[p]
 	for i := len(versions) - 1; i >= 0; i-- {
 		if v := versions[i]; v.Seq <= atSeq && v.Entry != nil {
@@ -1354,6 +1412,10 @@ func (s *Storage) Restore(ctx context.Context, ns string, req contract.RestoreRe
 		return contract.CommitResult{}, err
 	}
 	s.mu.Lock()
+	if _, on := s.machines(); on {
+		s.mu.Unlock()
+		return contract.CommitResult{}, forbidden("unsigned")
+	}
 	var found *contract.Entry
 	for _, v := range s.ns(ns).history[req.Path] {
 		if v.Seq <= req.Seq && v.Entry != nil {
@@ -1396,8 +1458,13 @@ func (s *Storage) Deleted(ctx context.Context, ns string, opts contract.DeletedO
 	for _, p := range slices.Sorted(maps.Keys(n.deleted)) {
 		in := opts.Prefix == "" || p == opts.Prefix || strings.HasPrefix(p, opts.Prefix+"/")
 		if in && (opts.Cursor == "" || p > opts.Cursor) {
-			page.Items = append(page.Items, n.deleted[p])
+			it := n.deleted[p]
+			if !opts.Chunks {
+				it.LastEntry = *withoutChunks(&it.LastEntry)
+			}
+			page.Items = append(page.Items, it)
 		}
 	}
+	slices.SortStableFunc(page.Items, func(a, b contract.DeletedItem) int { return cmp.Compare(b.DeletedSeq, a.DeletedSeq) }) // as the router
 	return page, ctx.Err()
 }

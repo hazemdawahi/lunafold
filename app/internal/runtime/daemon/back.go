@@ -225,7 +225,7 @@ func (b *comeback) values(ctx context.Context, last restore.Facts) (lines []stri
 	if err != nil {
 		return last.Values, last.ValuesOff
 	}
-	lines, all := restore.ValuesLines(view, n.DeviceID(), n.Devices(ctx), b.clock.Now().Local())
+	lines, all := restore.ValuesLines(b.d.values.OnThis(view), n.DeviceID(), n.Devices(ctx), b.clock.Now().Local())
 	return lines, !all
 }
 
@@ -314,7 +314,7 @@ func (b *comeback) facts(ctx context.Context, now time.Time, before restore.View
 	if len(b.heard.env.Computers) == 0 { // an older hub, which brings no values to a computer
 		f.Cannot = append(f.Cannot, envElsewhere(b.heard.env.Files, projects, roots, me, byID)...)
 	}
-	lines, all := restore.ValuesLines(b.heard.env, me, devices, f.Now)
+	lines, all := restore.ValuesLines(b.d.values.OnThis(b.heard.env), me, devices, f.Now)
 	f.Values, f.ValuesOff = lines, !all
 	var newest, newestAway restore.Session
 	noFolder := 0
@@ -428,7 +428,11 @@ func (b *comeback) ask(ctx context.Context, now time.Time, state restore.State) 
 // answers is what the router says now. What it does not say stays as it was in last.
 func (b *comeback) answers(ctx context.Context, now time.Time, last heard) heard {
 	n := b.d.Node
-	all, err := n.API.ListSessions(ctx)
+	var all []contract.SessionSummary
+	var err error
+	if b.d.opts.Sleeping.Awake(contract.FeatureAgentState) { // else the router refuses it, and this computer would never be ready
+		all, err = n.API.ListSessions(ctx)
+	}
 	devices := n.Devices(ctx)
 	if err != nil || len(devices) == 0 {
 		return last

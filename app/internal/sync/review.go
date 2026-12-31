@@ -4,6 +4,7 @@ import (
 	"context"
 	"slices"
 	"sort"
+	"time"
 
 	"github.com/hazemdawahi/lunafold/app/internal/contract"
 )
@@ -32,7 +33,7 @@ func (e *engine) addReview(it applyItem, kind string) {
 	if e.meta.Reviews == nil {
 		e.meta.Reviews = map[string]reviewItem{}
 	}
-	ri := reviewItem{Path: it.path, Kind: kind, Entry: it.entry, Writer: it.writer, Seq: it.seq}
+	ri := reviewItem{Path: it.path, Kind: kind, Entry: it.entry, Writer: it.writer, Seq: it.seq, Signed: it.signed, K: it.k}
 	if old, ok := e.meta.Reviews[it.path]; ok && old.Kind == reviewProtected && kind == reviewProtected {
 		ri.Restore = old.Restore // a failed restore's version: the next reject still puts it back
 	}
@@ -64,6 +65,7 @@ func (e *engine) reviewWarning() {
 			paths = append(paths, p)
 		}
 	}
+	paths = append(paths, e.recovered()...)
 	if len(paths) == 0 {
 		e.clearWarn(contract.WarnProtectedChangePending, "")
 		return
@@ -77,6 +79,9 @@ func (e *engine) reviewList() []ReviewItem {
 	out := make([]ReviewItem, 0, len(e.meta.Reviews))
 	for _, r := range e.meta.Reviews {
 		out = append(out, ReviewItem{Namespace: e.ns, Path: r.Path, Kind: r.Kind, Writer: r.Writer, Seq: r.Seq, Entry: r.Entry})
+	}
+	for _, p := range e.recovered() {
+		out = append(out, ReviewItem{Namespace: e.ns, Path: p, Kind: reviewProtected})
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Path < out[j].Path })
 	return out
@@ -119,7 +124,8 @@ func (e *engine) acceptReview(ctx context.Context, p string) error {
 			", another path of the space; accepting would overwrite it, so reject the change instead").
 			WithDetails(map[string]any{"path": p, "localPath": local, "rule": "name_collision"})
 	}
-	it := applyItem{seq: r.Seq, path: p, op: contract.OpDelete, entry: r.Entry, writer: r.Writer, force: true, refetch: true}
+	it := applyItem{seq: r.Seq, path: p, op: contract.OpDelete, entry: r.Entry, writer: r.Writer, force: true, refetch: true,
+		signedItem: signedItem{signed: r.Signed}}
 	if r.Entry != nil {
 		it.op = contract.OpPut
 		if r.Entry.Kind == contract.EntryDir {
@@ -134,7 +140,7 @@ func (e *engine) acceptReview(ctx context.Context, p string) error {
 		e.rulesChanged()
 	}
 	e.dropReview(p)
-	return nil
+	return e.signYes(r.Writer)
 }
 
 // rejectReview keeps the laptop's version (state.md §10.4); a rule file gets the laptop's own copy
@@ -224,7 +230,7 @@ func (e *engine) rejectReview(ctx context.Context, p, message string) error {
 	deleted := false
 	if held != nil && held.Kind != kind {
 		del := change{path: p, name: e.localPath(p), op: contract.OpDelete, kind: held.Kind, base: base,
-			recursive: held.Kind == contract.EntryDir, phase: phasePre, message: message}
+			recursive: held.Kind == contract.EntryDir, phase: phasePre, message: message, over: r.K.Stamp}
 		if err = e.commitExact(ctx, del); err == nil {
 			deleted, base = true, contract.BaseAbsent()
 		}
@@ -232,10 +238,10 @@ func (e *engine) rejectReview(ctx context.Context, p, message string) error {
 	switch {
 	case err != nil:
 	case put != nil:
-		put.base, put.message = base, message
+		put.base, put.message, put.over = base, message, r.K.Stamp
 		err = e.commitExact(ctx, *put)
 	case restore != nil:
-		err = e.restoreVersion(ctx, p, restore, base)
+		err = e.restoreVersion(ctx, p, restore, base, r.K.Stamp)
 	}
 	if err != nil {
 		// The path keeps its review; once the held version is deleted, the next reject restores.
@@ -243,7 +249,7 @@ func (e *engine) rejectReview(ctx context.Context, p, message string) error {
 		if deleted {
 			held, again = nil, restore
 		}
-		e.addReview(applyItem{seq: r.Seq, path: p, entry: held, writer: r.Writer}, reviewProtected)
+		e.addReview(applyItem{seq: r.Seq, path: p, entry: held, writer: r.Writer, signedItem: signedItem{signed: r.Signed, k: r.K}}, reviewProtected)
 		ri := e.meta.Reviews[p]
 		ri.Restore = again
 		e.meta.Reviews[p] = ri
@@ -301,11 +307,15 @@ func (e *engine) commitExact(ctx context.Context, c change) error {
 	if e.leaseLostPending(batch) {
 		return errLeaseLostPending
 	}
-	res, err := e.commit(ctx, batch, false)
-	if err != nil {
-		return err
+	for batch = e.eachPath(batch); len(batch) > 0; {
+		n := min(len(batch), contract.CommitMaxChanges)
+		res, err := e.commit(ctx, batch[:n], false)
+		if err != nil {
+			return err
+		}
+		e.committed(batch[:n], res)
+		batch = batch[n:]
 	}
-	e.committed(batch, res)
 	return nil
 }
 
@@ -331,10 +341,13 @@ func (e *engine) restorable(ctx context.Context, p string, rec *record) error {
 // restoreVersion puts back version rec of p over base (a folder is made again) and records it with
 // the local side as it was: the laptop's own entry there stays local. A version the laptop never
 // had on its disk is fetched.
-func (e *engine) restoreVersion(ctx context.Context, p string, rec *record, base *contract.Base) error {
+func (e *engine) restoreVersion(ctx context.Context, p string, rec *record, base *contract.Base, over ...int64) error {
 	if rec.Kind == contract.EntryDir {
 		return e.commitExact(ctx, change{path: p, name: e.localPath(p), op: contract.OpMkdir, kind: contract.EntryDir,
-			st: rec.Local, base: base, phase: phaseMain})
+			st: rec.Local, base: base, phase: phaseMain, over: slices.Max(append(over, 0))})
+	}
+	if e.signs() {
+		return e.sendVersion(ctx, p, rec, base, slices.Max(append(over, 0)))
 	}
 	done, err := e.mayName(ctx, []change{{op: contract.OpPut, path: p, kind: rec.Kind}})
 	if err != nil {
@@ -361,6 +374,38 @@ func (e *engine) restoreVersion(ctx context.Context, p string, rec *record, base
 	e.meta.LastCommit = max(e.meta.LastCommit, res.Seq)
 	e.metaDirty = true
 	e.noteHead(res.Seq)
+	return nil
+}
+
+// sendVersion is restoreVersion with a Book: this computer sends the version that it had, as a change of its own (state.md §18.14). Its
+// pieces are at the hub.
+func (e *engine) sendVersion(ctx context.Context, p string, rec *record, base *contract.Base, over int64) error {
+	cctx, cancel := context.WithTimeout(ctx, opTimeout)
+	en, err := e.s.deps.Storage.EntryAt(cctx, e.ns, p, rec.Version)
+	cancel()
+	if err != nil {
+		return err
+	}
+	if c := e.signed.check(incoming{Path: p, Entry: &en, Signed: en.Signed}); c.Why != "" || en.ContentID != rec.ContentID {
+		return contract.NewError(contract.CodeNotFound, "the version of "+p+" this computer last had is no longer in the history").
+			WithDetails(map[string]any{"path": p, "seq": rec.Version})
+	}
+	st := localStat{Kind: kindFile, Mode: 0o644, MtimeNs: en.MtimeMs * int64(time.Millisecond), Size: en.Size}
+	if en.Exec {
+		st.Mode = 0o755
+	}
+	batch := []change{{path: p, name: e.localPath(p), op: contract.OpPut, kind: en.Kind, st: st, target: en.Target, base: base, override: rec.NSO,
+		digest: Digest{ContentID: en.ContentID, Size: en.Size, Chunks: en.Chunks}, phase: phaseMain, over: over}}
+	res, err := e.commit(ctx, batch, false)
+	if err != nil {
+		return err
+	}
+	e.committed(batch, res)
+	nr := *e.recs[p]
+	nr.Local, nr.LocalName = rec.Local, rec.LocalName // what is here stays as it was
+	if e.setRec(p, &nr); !nr.observed() {
+		e.refetch[p] = false
+	}
 	return nil
 }
 
@@ -405,7 +450,7 @@ func (s *Syncer) AcceptReview(ctx context.Context, ns, path string) error {
 	if e == nil {
 		return unknownNamespace(ns)
 	}
-	return e.decide(ctx, path, func(ctx context.Context) error { return e.acceptReview(ctx, path) })
+	return e.decide(ctx, path, true, func(ctx context.Context) error { return e.acceptReview(ctx, path) })
 }
 
 // RejectReview keeps this laptop's version of path and commits it over the held change.
@@ -414,14 +459,17 @@ func (s *Syncer) RejectReview(ctx context.Context, ns, path string) error {
 	if e == nil {
 		return unknownNamespace(ns)
 	}
-	return e.decide(ctx, path, func(ctx context.Context) error { return e.rejectReview(ctx, path, "") })
+	return e.decide(ctx, path, false, func(ctx context.Context) error { return e.rejectReview(ctx, path, "") })
 }
 
 // decide runs the owner's decision on the change of p that waits for review. None is taken while the folder waits for what
 // becomes of a lost run (state.md §8.2): a reject would send what the run wrote, and an accept would bring back a rule that
 // the owner took back meanwhile, since nothing in that folder is looked at (takeBack).
-func (e *engine) decide(ctx context.Context, p string, fn func(ctx context.Context) error) error {
+func (e *engine) decide(ctx context.Context, p string, yes bool, fn func(ctx context.Context) error) error {
 	return e.callFirst(ctx, func(ctx context.Context) error {
+		if slices.Contains(e.recovered(), p) {
+			return e.recoveredAnswer(p, yes)
+		}
 		if _, err := e.reviewItem(p); err != nil {
 			return err
 		}

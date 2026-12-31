@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { lookReader } from "../../src/add/facts.ts";
 import { DEFAULTS } from "../../src/add/io.ts";
-import { ENDS, LEFT, notesOf, OUTCOMES, outcomeOf, type Outcome, type Row, STOPS } from "../../src/add/words.ts";
+import { ENDS, LEFT, notesOf, OUTCOMES, SAYS, outcomeOf, type Outcome, type Row, STOPS } from "../../src/add/words.ts";
 import { World } from "./world.ts";
 
 const machineMd = readFileSync(new URL("../../../contracts/machine.md", import.meta.url), "utf8");
@@ -117,13 +117,13 @@ it("asks for one agreement of at most forty words, whatever is agreed to", async
       expect(questions).toEqual(["Press Enter to go on, or type ? to see every change.", "Press Enter to go on, or type no to stop."]);
       if (name === "build-box") expect(`${sentence} ${questions[0]}`.split(/\s+/).length).toBeLessThanOrEqual(limit);
       expect(w.server.started).toBe(0);
-      expect(w.hub.codes).toEqual([]);
+      expect(w.hub.asks).toEqual([]);
       expect(w.lines().at(-1)).toBe(`Nothing changed on ${name}.`);
     }
   }
 });
 
-it("asks nobody where the server itself does not change", async () => {
+it("leaves the folder to the program's question where the server itself does not change, and nobody is asked where the hub has it with that yes", async () => {
   for (const facts of [
     { docker: "ok", container: "none" },
     { docker: "sudo", container: "older", files: "yes", volumes: "yes" },
@@ -133,7 +133,13 @@ it("asks nobody where the server itself does not change", async () => {
     const w = new World();
     Object.assign(w.server.facts, facts);
     expect(await w.add()).toBe(0);
-    expect(w.events.filter((e) => e.kind === "ask")).toEqual([]);
+    expect([w.events.filter((e) => e.kind === "ask"), w.hub.yeses]).toEqual([[], 1]);
+    const again = new World();
+    Object.assign(again.server.facts, { files: "yes", volumes: "yes", who: "connected", device: "dev_1" }, facts);
+    if (facts.docker === "refused") again.record = { own: { mode: "ssh", host: "sam@build-box", deviceId: "dev_1" }, done: {} };
+    again.hub.server = { deviceId: "dev_1", name: "build-box", state: "offline" };
+    expect(await again.add()).toBe(0);
+    expect([again.events.filter((e) => e.kind === "ask"), again.hub.yeses]).toEqual([[], 0]);
   }
 });
 

@@ -142,7 +142,7 @@ export const STOPS = {
   hub_too_old: { line: "Your hub is an older version. Run this, then add the server again:", command: "npx lunafold init" },
   hub_away: { line: "This computer cannot reach your hub. Check its internet, then add the server again." },
   hub_refused: { line: "Your hub did not take this server: {reason}." },
-  key_lost: { line: "Your hub knows {server}, but this server lost its key. Remove {server} on your dashboard, then add it again." },
+  key_lost: { line: "Your hub knows {server}, but this server lost its key. Remove it with `lunafold remove {server}`, then add it again." },
   no_name: { line: "There is no server named {typed}. Check the name, then add the server again." },
   no_reply: { line: "{typed} does not answer. Check that it is on and lets SSH in, then add it again." },
   ssh_closed: { line: "{typed} is on, but SSH does not run there. When this works, add the server again:", command: "ssh {address}" },
@@ -154,6 +154,9 @@ export const STOPS = {
   },
   no_answer: { line: "{address} answers, but not as a server does. This must print Linux:", command: "ssh {address} uname" },
   lost: { line: "The connection to {name} was lost. The setup goes on there. Add the server again to see how it ended." },
+  no_room: {
+    line: "{name} has too little room: your projects are {size}, and it has {free} free, of which Lunafold fills at most {most} %. Free some space or take a bigger disk, then add it again.",
+  },
   not_online: {
     line: "{name} is set up, but your hub does not show it yet. This shows why:",
     command: "ssh -t {address} 'sudo docker logs --tail 20 {container}'",
@@ -187,7 +190,6 @@ export const WAITS = {
   lost: "Reaching {name} again. The connection was lost",
   online: "Waiting for {name} in your hub. This takes about 1 min",
   sign_in: "Waiting for your hub to see the sign-in, a few seconds",
-  big_files: "Getting {name} ready for big files, a few seconds",
   gpu: "Setting up the GPU on {name}. This takes about 5 min",
   gpu_quiet: "The GPU on {name} works. Jobs get it once nothing runs there",
   gpu_restart: "Restarting {name} for its GPU. This takes about 2 min",
@@ -212,7 +214,6 @@ export const SAYS = {
   connected: "{name} is connected to your hub.",
   /** A server that was made new and comes from another computer than before, or another one of that name. */
   second_name: "Your hub has {wished} already, and it is offline. This one is {name}.",
-  no_key: "This computer could not read the key of {name}, which it seals your .env values for. To try again:",
   big_files_stay: "Big files stay on the computer they are on: this server is reached through another one.",
   sign_in: "Sign in to {agent} on {name}",
   key: "Paste an API key from {maker} for {agent} on {name}. It does not show.",
@@ -225,8 +226,7 @@ export const SAYS = {
   nothing: "{name} is connected, and nothing is missing.",
   almost: "{name} is connected. One thing is left, the sign-in to {agent}. This opens it:",
   next: "It is on your dashboard now.",
-  /** Why the list of projects on a new server is empty. */
-  projects: "A project goes there with its first job.",
+  projects: "Your projects are on their way there.",
 };
 
 export type Values = Record<string, string | undefined>;
@@ -274,6 +274,14 @@ export function serverLine(name: string, look: Look): string {
 
 export const notesOf = (look: Look): string[] =>
   look.notes.split(" ").flatMap((note) => (Object.hasOwn(NOTES, note) ? [fill(NOTES[note] ?? "", ofServer(look))] : []));
+
+/** "2.1 GB", as the installed program says a size (statustext.Size). */
+export function size(bytes: number): string {
+  const mb = bytes / 1e6;
+  if (mb < 999.5) return `${Math.max(Math.round(mb), 1)} MB`;
+  const gb = mb / 1e3;
+  return `${gb < 99.95 ? gb.toFixed(1) : Math.round(gb)} GB`;
+}
 
 /** "1 min 35 s" */
 export function duration(ms: number): string {

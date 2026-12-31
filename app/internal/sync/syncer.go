@@ -19,6 +19,8 @@ type Options struct {
 	FileSyncDebounce time.Duration
 	// FullRescanInterval is fullRescanIntervalS.
 	FullRescanInterval time.Duration
+	// GoneLook is goneLookMs.
+	GoneLook time.Duration
 	// UploadConcurrency is uploadConcurrency; downloads use it too.
 	UploadConcurrency int
 	// NoWatcher disables FSEvents/inotify (scans then come from Rescan, Flush and the interval).
@@ -40,6 +42,9 @@ func (o Options) withDefaults() Options {
 	}
 	if o.FullRescanInterval <= 0 {
 		o.FullRescanInterval = contract.FullRescanIntervalS * time.Second
+	}
+	if o.GoneLook <= 0 {
+		o.GoneLook = contract.GoneLookMs * time.Millisecond
 	}
 	if o.BigFolderWait <= 0 {
 		o.BigFolderWait = roomRetry
@@ -268,7 +273,14 @@ func unknownNamespace(ns string) error {
 
 // OnHead is the sync.head hint: pull now. Never blocks.
 func (s *Syncer) OnHead(ns string, seq int64) {
-	if e := s.engine(ns); e != nil && e.noteHead(seq) {
+	e := s.engine(ns)
+	if e == nil {
+		return
+	}
+	if e.newWelcome() {
+		e.signal()
+	}
+	if e.noteHead(seq) {
 		e.pullWaits()
 	}
 }
@@ -340,7 +352,7 @@ func (s *Syncer) AppliedIn(ns, folder string) (seq int64, holds string) {
 // staleRules are the unsafe_path rules of a version that this disk could have and does not. Not among them: a name or a link that
 // this system cannot hold at all, which would be there for good (disk_refused, name_collision, symlink_unsupported, windows_*),
 // and what the system keeps somewhere else (not_syncable).
-var staleRules = []string{"no_permission", "blob_missing", "write_failed", "in_use", "git_locked", "kept_local"}
+var staleRules = []string{ruleNewerElsewhere, "no_permission", "blob_missing", "write_failed", "in_use", "git_locked", "kept_local"}
 
 // RefusedIn is contract.SyncerRefused. An agent's settings that hold a secret stay as they are here by a rule of their own
 // (state.md §10.3), and no command needs them.
@@ -350,12 +362,42 @@ func (s *Syncer) RefusedIn(ns, folder string) (path, rule string) {
 		return "", ""
 	}
 	for p, c := range e.skippedChanges() {
-		if slices.Contains(staleRules, c.Rule) && !c.Database && !settingsFile(p) && (isUnder(p, folder) || isUnder(folder, p)) && (path == "" || p < path) {
+		if slices.Contains(staleRules, c.Rule) && !c.Database && !settingsFile(p) && !e.resultAt(p) && (isUnder(p, folder) || isUnder(folder, p)) && (path == "" || p < path) {
 			path, rule = p, c.Rule
+		}
+	}
+	if path != "" || !e.signs() {
+		return path, rule
+	}
+	notes, err := e.stamps.allNotes()
+	if err != nil {
+		return folder, contract.RuleNotUsed // nobody can say which ones
+	}
+	fs, err := openRoot(e.root, false)
+	if err != nil {
+		return folder, contract.RuleNotUsed
+	}
+	defer fs.Close()
+	for p, n := range notes {
+		if !slices.Contains(waitsForTrue, n.Reason) || !isUnder(p, folder) && !isUnder(folder, p) {
+			continue
+		}
+		if st, err := fs.lstat(p); !n.Named && (err != nil || st.Kind == kindNone) {
+			if n.Delete {
+				continue // nothing is here, and nothing went
+			}
+			p = folder // the hub made the name up, and an agent reads this (state.md §18.13)
+		}
+		if path == "" || p < path {
+			path, rule = p, contract.RuleNotUsed
 		}
 	}
 	return path, rule
 }
+
+// waitsForTrue are the reasons of a change that was not used (state.md §18.13) for which another machine can have a newer file
+// than this one. Not among them: an older state of the hub, and what a machine wrote that is not on the list or may not write it.
+var waitsForTrue = []reason{reasonFormat, reasonList, reasonUnsigned, reasonContent, reasonSignature}
 
 // InUseIn is contract.SyncerInUse.
 func (s *Syncer) InUseIn(ns, folder string) []string {

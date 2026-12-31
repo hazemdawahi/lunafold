@@ -2,8 +2,9 @@
 // waited for, confirmed (with the step-up the web needs) and rejected, and restores from history.
 import { DEFAULTS } from "../../../contracts/ts/src/index.ts";
 import { idempotencyKey } from "../../src/http.ts";
+import type { Laptop } from "../../src/instances.ts";
 import { waitFor } from "../../src/wait.ts";
-import { chunksOfBytes, contentIdOfChunks, guardList, writeAt, type Guard, type World } from "./files-world.ts";
+import { chunksOfBytes, contentIdOfChunks, guardList, writeAt, type AtHub, type Guard, type World } from "./files-world.ts";
 
 /** threshold = max(massDeleteMinFiles, ceil(massDeletePercent % of trackedFiles)) (state.md §9). */
 export function deleteThreshold(tracked: number): number {
@@ -45,7 +46,7 @@ export function holdsExactly(t: Map<string, string>, prefix: string, want: Map<s
 }
 
 /** Waits for one new pending guard (not in `known`) and returns it. */
-export async function newPendingGuard(w: World, known: Set<string>, timeoutMs = 60_000): Promise<Guard> {
+export async function newPendingGuard(w: AtHub, known: Set<string>, timeoutMs = 60_000): Promise<Guard> {
   return waitFor(
     "a pending mass-delete guard",
     async (seen) => {
@@ -58,17 +59,17 @@ export async function newPendingGuard(w: World, known: Set<string>, timeoutMs = 
   );
 }
 
-export async function allGuardIds(w: World): Promise<Set<string>> {
+export async function allGuardIds(w: AtHub): Promise<Set<string>> {
   return new Set((await guardList(w, "all")).map((g) => g.confirmationId));
 }
 
 /** POST /v1/guards/{id}/confirm as the owner's web session (step-up first, files-api.md §2). */
-export async function confirmGuard(w: World, id: string): Promise<{ guard: Guard; result: { seq: number } }> {
+export async function confirmGuard(w: AtHub, id: string): Promise<{ guard: Guard; result: { seq: number } }> {
   await w.phone.stepUp();
   return (await w.phone.web<{ guard: Guard; result: { seq: number } }>("POST", `/v1/guards/${id}/confirm`, {})).body;
 }
 
-export async function rejectGuard(w: World, id: string): Promise<Guard> {
+export async function rejectGuard(w: AtHub, id: string): Promise<Guard> {
   return (await w.phone.web<{ guard: Guard }>("POST", `/v1/guards/${id}/reject`, {})).body.guard;
 }
 
@@ -82,7 +83,7 @@ export interface DeletedItem {
 }
 
 /** The rows of Recently deleted for `dir` and everything below it (files-api.md §8.5: `prefix` is a path; its subtree is listed). */
-export async function deletedRows(w: World, dir: string): Promise<DeletedItem[]> {
+export async function deletedRows(w: AtHub, dir: string): Promise<DeletedItem[]> {
   const out: DeletedItem[] = [];
   let cursor: string | null = null;
   do {
@@ -95,7 +96,7 @@ export async function deletedRows(w: World, dir: string): Promise<DeletedItem[]>
 }
 
 /** Recently deleted paths strictly below the folder `dir`. */
-export async function deletedUnder(w: World, dir: string): Promise<DeletedItem[]> {
+export async function deletedUnder(w: AtHub, dir: string): Promise<DeletedItem[]> {
   return (await deletedRows(w, dir)).filter((i) => i.path.startsWith(`${dir}/`));
 }
 
@@ -104,13 +105,33 @@ export async function deletedUnder(w: World, dir: string): Promise<DeletedItem[]
  * router/web/src/ui/files/DeletedScreen.tsx): the seq of the row's last entry, only while the path is free, and
  * recursively for a folder. The answer lists what came back (state.md §7.3).
  */
-export async function restoreDeletedRow(w: World, row: DeletedItem): Promise<{ seq: number; results: { op: string; path: string }[] }> {
+export async function restoreDeletedRow(w: AtHub, row: DeletedItem): Promise<{ seq: number; results: { op: string; path: string }[] }> {
   const body = { idempotencyKey: idempotencyKey(), path: row.path, seq: row.lastEntry.version, base: { absent: true }, recursive: row.lastEntry.kind === "dir" };
   return (await w.phone.web<{ seq: number; results: { op: string; path: string }[] }>("POST", `/v1/ns/${w.ns}/restore`, body)).body;
 }
 
+/** The deletes that wait on this computer for its owner (state.md §18.7): once some do, how many files. */
+export async function deletesWait(l: Laptop): Promise<number> {
+  return waitFor("deletes wait for the owner", async () => {
+    const { deletes } = await l.control.deletes();
+    return deletes.length > 0 ? deletes.reduce((n, d) => n + d.text.count, 0) : undefined;
+  }, { timeoutMs: 60_000, intervalMs: 250 });
+}
+
+/** The owner's `lunafold sync reject`: the files come back. Returns what it said. */
+export const bringsBack = (l: Laptop): Promise<string> => l.cliOk("sync", "reject");
+
+/** The owner's yes to the deletes that wait on this computer, in its terminal. */
+export const deletesThem = (l: Laptop, files: string): Promise<string> => l.yesTo(new RegExp(`Delete ${files} on all your machines\\?`), "sync", "confirm");
+
+/** `lunafold restore <path>` in the linked folder: what its last delete took is there again, as a computer's own change (state.md §18.9). */
+export async function restores(l: Laptop, path: string): Promise<void> {
+  const r = await l.cliIn(l.spacePath, "restore", path, "--yes");
+  if (r.code !== 0) throw new Error(`lunafold restore ${path} ended with ${r.code}: ${r.stdout}${r.stderr}`);
+}
+
 /** Restores `path` (recursively) as it was right before commit `deletedSeq` (state.md §7.3). */
-export async function restoreBefore(w: World, path: string, deletedSeq: number, recursive: boolean): Promise<{ seq: number }> {
+export async function restoreBefore(w: AtHub, path: string, deletedSeq: number, recursive: boolean): Promise<{ seq: number }> {
   return (
     await w.phone.web<{ seq: number }>("POST", `/v1/ns/${w.ns}/restore`, { idempotencyKey: idempotencyKey(), path, seq: deletedSeq - 1, recursive })
   ).body;

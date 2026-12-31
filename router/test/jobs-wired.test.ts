@@ -1,11 +1,14 @@
-// Jobs through the real hub (jobs.md §10, §12): real sockets, routes and pages, with two computers and a server that keep
+// Jobs through the real hub (jobs.md §10, §12, §15): real sockets, routes and pages, with two computers and a server that keep
 // jobs. The devices say and do only what a test tells them, under a fake clock, and a phone that gets pushes hears nothing.
 import { evictDurableObject } from "cloudflare:test";
 import { env } from "cloudflare:workers";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import jobsSchema from "../../contracts/schema/jobs.json";
 import { DEFAULTS } from "../../contracts/ts/src/index.ts";
+import { base64url, randomBytes } from "../src/lib/crypto.ts";
 import { call, device, fails, ok, received, sleep, stepUp, viewer, type Json, type Peer, type Who } from "./helpers/client.ts";
 import { joinComputer } from "./helpers/join.ts";
+import { answer, newAsk, order, said, signed } from "./helpers/orders.ts";
 import { inApp, MIN, PushBed } from "./helpers/push.ts";
 import { setVars } from "./helpers/release-hub.ts";
 import { expectFits } from "./helpers/schema.ts";
@@ -73,11 +76,19 @@ const presence = async (who: Name): Promise<string> => (await ok(call("GET", "/v
 const asleep = async (deviceId: string): Promise<true | undefined> => (await ok(call("GET", "/v1/devices", token("mac")))).devices.find((d: Json) => d.deviceId === deviceId).asleep;
 const path = (who: Name, jobId = TRAIN) => `/v1/devices/${at[who].id}/jobs/${jobId}`;
 const read = (who: Name, by: Who, jobId = TRAIN, query = "tail=100") => call("GET", `${path(who, jobId)}/output?${query}`, by);
-const stop = (who: Name, by: Who, jobId = TRAIN) => call("POST", `${path(who, jobId)}/stop`, by);
+/** Stop, with the text that this caller would sign if it had a key. */
+const stop = (who: Name, by: Who, jobId = TRAIN) =>
+  call("POST", `${path(who, jobId)}/stop`, by, order(at["token" in by && by.token === at.pc.token ? "pc" : "mac"].id, at[who].id, jobId, bed.clock.t));
 const token = (who: Name): Who => ({ token: at[who].token });
 
+/** The device answers the next Stop with what it signs; the question. */
+async function ends(who: Name, result: Json): Promise<Json> {
+  const { v: _, ts: __, id: replyTo, ...q } = await at[who].peer.next("job.stop", 20_000);
+  at[who].peer.send({ type: "ack", replyTo, result: answer(at[who].id, q, "stop", bed.clock.t, result) });
+  return q;
+}
 /** The device answers its next question of this type; the question. */
-async function answers(who: Name, type: "job.read" | "job.stop", result: Json): Promise<Json> {
+async function answers(who: Name, type: "job.read" | "job.stop" | "state.compare", result: Json): Promise<Json> {
   const q = await at[who].peer.next(type, 20_000);
   at[who].peer.send({ type: "ack", replyTo: q.id, result });
   const { v: _, ts: __, id: ___, ...said } = q;
@@ -133,9 +144,11 @@ describe("two jobs at once, one on a computer and one on a server", () => {
 
     // A Stop of the tests reaches the server alone.
     const stopped = { ...tests, endedAt: bed.clock.t, stoppedBy: "owner" };
-    const answer = stop("server", token("mac"), TESTS);
-    expect(await answers("server", "job.stop", { job: stopped })).toEqual({ type: "job.stop", jobId: TESTS, for: "owner" });
-    expect((await ok(answer)).job).toMatchObject({ deviceId: at.server.id, endedAt: stopped.endedAt, stoppedBy: "owner" });
+    const got = stop("server", token("mac"), TESTS);
+    const q = await ends("server", { job: stopped });
+    expect(Object.keys(q).sort()).toEqual(["ask", "jobId", "signed", "type"]);
+    expect([q.jobId, JSON.parse(q.signed.text)]).toEqual([TESTS, expect.objectContaining({ job: TESTS, to: at.server.id })]);
+    expect(said(await ok(got)).result.job).toEqual(stopped); // as the server signed it
     await says("server", [stopped]);
     await nobodyAsked("pc");
     expect(await list()).toMatchObject([{ jobId: TRAIN, endedAt: null, done: 3 }, { jobId: TESTS, stoppedBy: "owner" }]);
@@ -170,11 +183,11 @@ describe("two jobs at once, one on a computer and one on a server", () => {
     expect(await shown()).toMatchObject([{ ...onPc, endedAt: null, done: 3, total: 10 }, { ...onServer, endedAt: null, done: 12, total: 30 }]);
 
     /** The end as its device tells it: its last words, then the list with it. */
-    const ends = async (who: "pc" | "server", last: Json, text: string) => {
+    const over = async (who: "pc" | "server", last: Json, text: string) => {
       expect((await at[who].peer.request({ type: "job.ended", jobId: last.jobId, from: 0, size: text.length, text })).type).toBe("ack");
       await says(who, [last]);
     };
-    await Promise.all([ends("pc", { ...train, endedAt: bed.clock.t, done: 10, total: 10 }, "saved model.pt"), ends("server", { ...tests, endedAt: bed.clock.t, failed: true }, "1 failed, 29 passed")]);
+    await Promise.all([over("pc", { ...train, endedAt: bed.clock.t, done: 10, total: 10 }, "saved model.pt"), over("server", { ...tests, endedAt: bed.clock.t, failed: true }, "1 failed, 29 passed")]);
     // Both machines go too, before the laptop is opened.
     await Promise.all([leave("pc"), leave("server")]);
     await connect("mac");
@@ -273,7 +286,135 @@ describe("the list of a device", () => {
     expect(await shown()).toBeUndefined();
     const body = await ok(call("GET", `/v1/devices/${more.device.deviceId}/jobs/${TRAIN}/output?tail=9`, web));
     expect(body).toMatchObject({ text: "last", kept: true });
-    await fails(call("POST", `/v1/devices/${more.device.deviceId}/jobs/${TRAIN}/stop`, web), 404, "not_found");
+    await fails(call("POST", `/v1/devices/${more.device.deviceId}/jobs/${TRAIN}/stop`, token("mac"), order(at.mac.id, more.device.deviceId, TRAIN, bed.clock.t)), 404, "not_found");
+  });
+});
+
+describe("the mark of the list", () => {
+  const STEP = DEFAULTS.deviceReportSaveIntervalMs;
+  const ask = (mark?: string, who: Who = token("mac")) => call("GET", "/v1/jobs", who, undefined, mark === undefined ? {} : { "If-None-Match": mark });
+  /** The list as one gets it who has the one of `mark`; null when that is still the newest. */
+  async function after(mark?: string, who?: Who): Promise<{ mark: string; jobs: Json[] | null }> {
+    const res = await ask(mark, who);
+    const text = await res.text();
+    if (res.status === 304) {
+      expect([text, res.headers.get("ETag")]).toEqual(["", mark]);
+      return { mark: mark!, jobs: null };
+    }
+    expect(res.status).toBe(200);
+    return { mark: res.headers.get("ETag")!, jobs: (JSON.parse(text) as Json).jobs };
+  }
+
+  it("tells of a change of each field that a job has, and of nothing else", async () => {
+    await asked("pc", at.mac.id);
+    await asked("server", at.mac.id);
+    const s = await bed.session({ peer: at.mac.peer });
+    bed.clock.t = (Math.floor(bed.clock.t / STEP) + 1) * STEP; // all that is said below falls into one step of the time
+    const [t, from] = [bed.clock.t, { deviceId: at.mac.id }];
+    const runs = job({ startedAt: t - HOUR });
+    const over = { ...runs, endedAt: t };
+    const steps: [who: Name, jobs: Json[]][] = [
+      ["pc", [{ ...runs, waits: "files" }]],
+      ["pc", [{ ...runs, waits: "data" }]],
+      ["pc", [{ ...runs, waits: "data", canClose: true }]],
+      ["pc", [runs]],
+      ["pc", [{ ...runs, from }]],
+      ["pc", [{ ...runs, notes: ["sleeps"] }]],
+      ["pc", [{ ...runs, notes: ["sleeps", "changes"] }]],
+      ["pc", [{ ...runs, name: "python other.py" }]],
+      ["pc", [{ ...runs, cwd: "shop" }]],
+      ["pc", [{ ...runs, spaceId: `spc_${"0".repeat(26)}` }]],
+      ["pc", [{ ...runs, startedAt: t - HOUR + 1 }]],
+      ["pc", [{ ...runs, done: 1, total: 9 }]],
+      ["pc", [{ ...runs, done: 2, total: 9 }]],
+      ["pc", [{ ...runs, done: 2, total: 10 }]],
+      ["pc", [{ ...runs, done: 2, total: 10, tests: true }]],
+      ["pc", [{ ...runs, quietSince: t - 5 }]],
+      ["pc", [{ ...runs, stoppedBy: "owner" }]],
+      ["pc", [over]],
+      ["pc", [{ ...over, endedAt: t + 1 }]],
+      ["pc", [{ ...over, failed: true }]],
+      ["pc", [{ ...over, failed: true, notStarted: "env" }]],
+      ["pc", [{ ...over, failed: true, notStarted: "files", olderFiles: true }]],
+      ["pc", [{ ...over, lost: true }]],
+      ["pc", [{ ...over, stoppedBy: "machine" }]],
+      ["pc", [{ ...over, read: true }]],
+      ["pc", [{ ...over, endSeq: 7 }]],
+      ["pc", [{ ...over, endSeq: 8 }]],
+      ["pc", [{ ...over, endSeq: 8, databases: { count: 1, files: ["search-model/dev.db"] } }]],
+      ["pc", [{ ...over, endSeq: 8, results: { named: ["search-model/out/"], files: 1, bytes: 2 } }]],
+      ["pc", [{ ...over, endSeq: 8, results: { named: ["search-model/out/"], files: 2, bytes: 3 } }]],
+      ["pc", [{ ...over, jobId: TESTS }]],
+      ["pc", [{ ...over, jobId: TESTS }, runs]],
+      ["pc", []],
+      ["server", [runs]],
+      ["server", []],
+      ["mac", [job({ sessionId: s.id })]],
+    ];
+    const seen = new Set<string>();
+    let last = await after();
+    let had: Json[] = last.jobs!;
+    for (const [n, [who, jobs]] of steps.entries()) {
+      await says(who, jobs, 1);
+      const next = await after(last.mark);
+      expect(next.jobs, `step ${n}`).toEqual(await list(token("mac")));
+      expect(next.mark).not.toBe(last.mark);
+      const [a, b] = [had[0] ?? {}, next.jobs![0] ?? {}];
+      for (const k of new Set([...Object.keys(a), ...Object.keys(b)])) if (JSON.stringify(a[k]) !== JSON.stringify(b[k])) seen.add(k);
+      [last, had] = [next, next.jobs!];
+      // The same again, and a sign of life, are nothing new.
+      await says(who, jobs, 1);
+      expect((await after(last.mark)).jobs, `step ${n} again`).toBeNull();
+    }
+    expect(bed.clock.t - t).toBeLessThan(STEP);
+
+    // Its connection ends: the time of the last word counts to the millisecond from then on.
+    const [before] = had;
+    await s.release();
+    last = await after(last.mark, web);
+    expect(last.jobs).toBeNull();
+    await leave("mac");
+    const away = await after(last.mark, web);
+    expect(away.jobs).toMatchObject([{ ...before, silent: true, asOf: bed.clock.t }]);
+    seen.add("silent");
+    // A field that a job gets one day has to stand in the steps above.
+    expect([...seen].sort()).toEqual([...Object.keys(jobsSchema.$defs.JobRefCore.properties), ...Object.keys(jobsSchema.$defs.JobView.properties)].sort());
+  });
+
+  it("is a new one when a device that is there was heard of a step later, when its connection ends, and when a job leaves by its age", async () => {
+    await says("pc", [job()]);
+    const first = await after();
+    await says("pc", [job({ startedAt: first.jobs![0]!.startedAt })], STEP);
+    const later = await after(first.mark);
+    expect(later.jobs).toMatchObject([{ jobId: TRAIN, asOf: bed.clock.t }]);
+    await leave("pc");
+    const silent = await after(later.mark);
+    expect(silent.jobs).toMatchObject([{ silent: true }]);
+    expect((await after(silent.mark)).jobs).toBeNull();
+    // Its machine has been away for nearly as long as such a job is kept.
+    const last = bed.clock.t - DEFAULTS.jobKeepDays * DAY + MIN;
+    await inApp((app) => app.db.run("UPDATE job_list SET data = json_set(data, '$.silentAt', ?)", last));
+    const old = await after(silent.mark);
+    expect(old.jobs).toMatchObject([{ asOf: last }]);
+    bed.clock.t += MIN;
+    expect((await after(old.mark)).jobs).toEqual([]); // nobody said anything, and the list is another one all the same
+  });
+
+  it("is that of the one who asks, and opens nothing to a machine or to one without a token", async () => {
+    await says("pc", [job()]);
+    const mac = await after();
+    expect((await after(mac.mark, web)).jobs).toBeNull(); // the owner's page sees the same list
+    expect((await after(mac.mark, token("server"))).jobs).toEqual([]);
+    await fails(ask(mac.mark, {}), 401, "unauthorized");
+    expect((await after('W/"another"')).jobs).toHaveLength(1);
+  });
+
+  it("holds when the hub starts again", async () => {
+    await says("pc", [job()]);
+    await leave("pc");
+    const { mark } = await after();
+    await evictDurableObject(env.CONTROL.getByName("control"));
+    expect((await after(mark)).jobs).toBeNull();
   });
 });
 
@@ -295,16 +436,21 @@ describe.each(["server", "pc"] as const)("a job on the %s", (where) => {
       expectFits(body, "JobOutputResponse", "jobs.json");
       expect(body).toMatchObject({ text: "hello", job: { deviceId: at[where].id } });
     }
-    for (const by of [web, admin, mac, token("pc")]) {
+    for (const by of [mac, token("pc")]) {
       const got = stop(where, by);
-      expect(await answers(where, "job.stop", { job: job({ stoppedBy: "owner" }) })).toEqual({ type: "job.stop", jobId: TRAIN, for: "owner" });
+      const q = await ends(where, { job: job({ stoppedBy: "owner" }) });
       const body = await ok(got);
-      expectFits(body, "JobStopResponse", "jobs.json");
-      expect(body.job).toMatchObject({ endedAt: null, stoppedBy: "owner" }); // it runs on after its time, and says who asked
+      expectFits(body, "SignedAnswer", "job-signed.json");
+      expect(said(body)).toMatchObject({ ask: q.ask, result: { job: { endedAt: null, stoppedBy: "owner" } } }); // it runs on after its time, and says who asked
+    }
+    // Nobody else has a key that signs one: not a page, and not who has the admin token.
+    for (const by of [web, admin, token("server")]) await fails(stop(where, by), 403, "forbidden");
+    await fails(call("POST", `${path(where)}/stop`, mac), 422, "invalid_request"); // the form from before
+    for (const [text, of] of [[order(at.mac.id, at[where].id, TESTS, 1), "job"], [order(at.mac.id, at.mac.id, TRAIN, 1), "to"], [order(at.server.id, at[where].id, TRAIN, 1), "by"]] as const) {
+      expect((await fails(call("POST", `${path(where)}/stop`, mac, text), 422, "invalid_request")).details).toMatchObject({ field: "signed", reason: of });
     }
     await fails(read(where, admin), 403, "forbidden");
     await fails(read(where, token("server")), 403, "forbidden");
-    await fails(stop(where, token("server")), 403, "forbidden");
     for (const res of [await read(where, {}), await stop(where, {})]) expect(res.status).toBe(401);
     await nobodyAsked(where);
   });
@@ -333,16 +479,115 @@ describe.each(["server", "pc"] as const)("a job on the %s", (where) => {
     const body = await ok(read(where, web));
     expectFits(body, "JobOutputResponse", "jobs.json");
     expect(body).toMatchObject({ from: 90, to: 100, size: 100, text: "out of tim", kept: true, job: { failed: true, deviceId: at[where].id } });
-    await fails(stop(where, web), 503, "unavailable");
+    await fails(stop(where, token("mac")), 503, "unavailable");
     await inApp((app) => app.jobs.prune(bed.clock.t + DEFAULTS.jobKeepDays * DAY));
     await fails(read(where, web), 503, "unavailable");
+  });
+});
+
+describe("what a machine signed", () => {
+  const report = (who: Name, jobs: Json[], more: Json = {}) => signed(at[who].id, { at: bed.clock.t, os: "linux", jobs, ...more });
+  const tells = async (who: Name, r: unknown, after = 1) => {
+    bed.clock.t += after;
+    const { type, status: s } = status();
+    at[who].peer.send({ type, status: { ...s, report: r } });
+    await received(at[who].peer, "none");
+  };
+  const reports = async (who: Who) => {
+    const body = await ok(call("GET", "/v1/jobs", who));
+    expectFits(body, "JobsResponse", "jobs.json");
+    return body.reports;
+  };
+
+  it("its report goes to computers as it came, and pages see the jobs that stand in it", async () => {
+    const r = report("server", [job()]);
+    await tells("server", r);
+    expect(await list()).toMatchObject([{ jobId: TRAIN, deviceId: at.server.id }]);
+    expect(await reports(token("mac"))).toEqual([r]);
+    for (const by of [web, token("server")]) expect(await reports(by)).toBeUndefined();
+    // The hub wakes again, and still has it.
+    await evictDurableObject(env.CONTROL.getByName("control"));
+    expect(await reports(token("mac"))).toEqual([r]);
+    // One that did not read its jobs yet takes the place of none that has them.
+    const { jobs: _, ...none } = JSON.parse(report("server", []).text);
+    await tells("server", signed(at.server.id, none));
+    expect(await reports(token("mac"))).toEqual([r]);
+    const later = report("server", [job({ endedAt: bed.clock.t })]);
+    await tells("server", later);
+    expect([await reports(token("mac")), (await list())[0]!.endedAt]).toEqual([[later], expect.any(Number)]);
+  });
+
+  it("the same report signed anew is no new list for a while, and one that says something else is", async () => {
+    const STEP = DEFAULTS.deviceReportSaveIntervalMs;
+    bed.clock.t = (Math.floor(bed.clock.t / STEP) + 1) * STEP;
+    const [runs, says] = [job({ startedAt: bed.clock.t - HOUR }), (more: Json = {}) => ({ ...report("server", [{ ...runs, ...more }]), sig: base64url(randomBytes(64)) })];
+    const ask = (mark?: string) => call("GET", "/v1/jobs", token("mac"), undefined, mark === undefined ? {} : { "If-None-Match": mark });
+    await tells("server", says());
+    const mark = (await ask()).headers.get("ETag")!;
+    await tells("server", says());
+    expect((await ask(mark)).status).toBe(304);
+    await tells("server", says({ done: 1, total: 9 }));
+    const next = await ask(mark);
+    expect((await ok(next)).reports).toMatchObject([{ text: expect.stringContaining('"done":1') }]);
+    await tells("server", says({ done: 1, total: 9 }), STEP);
+    expect((await ask(next.headers.get("ETag")!)).status).toBe(200);
+  });
+
+  it("a report that is none changes nothing", async () => {
+    const r = report("server", [job()]);
+    await tells("server", r);
+    for (const bad of [5, "x", {}, { ...r, text: "{" }, { ...r, text: '{"jobs":5}' }, { by: at.server.id }]) await tells("server", bad);
+    expect(await list()).toMatchObject([{ jobId: TRAIN }]);
+    expect(await reports(token("mac"))).toEqual([r]);
+  });
+
+  it("an output goes to a computer as the machine signed it, with the number of the question", async () => {
+    await tells("server", report("server", [job()]));
+    const ask = newAsk();
+    const got = read("server", token("mac"), TRAIN, `tail=100&ask=${ask}`);
+    const { v: _v, ts: _ts, id: replyTo, ...q } = await at.server.peer.next("job.read", 20_000);
+    expect(q).toEqual({ type: "job.read", jobId: TRAIN, for: "owner", tail: 100, ask });
+    const theirs = answer(at.server.id, q, "read", bed.clock.t, { job: job(), from: 0, to: 5, size: 5, text: "hello", later: 1 });
+    at.server.peer.send({ type: "ack", replyTo, result: theirs });
+    const res = await got;
+    expect(res.headers.get("Cache-Control")).toBe("no-store");
+    const body = await ok(res);
+    expectFits(body, "SignedAnswer", "job-signed.json");
+    expect(body).toEqual(theirs);
+    await fails(read("server", token("mac"), TRAIN, "tail=100&ask=short"), 422, "invalid_request");
+    // An answer without a signature is none.
+    const plain = read("server", token("mac"), TRAIN, `tail=100&ask=${newAsk()}`);
+    await answers("server", "job.read", { job: job(), from: 0, to: 5, size: 5, text: "hello" });
+    await fails(plain, 503, "unavailable");
+  });
+
+  it("an end that was kept goes out as it was signed, while its machine is away", async () => {
+    await tells("server", report("server", [job()]));
+    const end = signed(at.server.id, { at: bed.clock.t, jobs: [job({ endedAt: bed.clock.t })], end: { from: 0, size: 4, text: "last" } });
+    expect((await at.server.peer.request({ type: "job.ended", jobId: TRAIN, signed: end })).type).toBe("ack");
+    await tells("server", report("server", [job({ endedAt: bed.clock.t })]));
+    await leave("server");
+    const query = `tail=100&ask=${newAsk()}`;
+    const body = await ok(read("server", token("mac"), TRAIN, query));
+    expectFits(body, "SignedAnswer", "job-signed.json");
+    expect(body).toEqual({ kept: end });
+    expect(await ok(read("server", web))).toMatchObject({ text: "last", kept: true }); // a page reads the hub's own word
+  });
+
+  it("a Stop of an id that no list has reaches the machine, which closes it: a start that comes late does nothing", async () => {
+    await tells("server", report("server", []));
+    const got = stop("server", token("mac"), TESTS);
+    await ends("server", { error: { code: "not_found" } });
+    expect(said(await ok(got)).result).toEqual({ error: { code: "not_found" } });
+    await fails(stop("server", token("mac"), "job_x"), 404, "not_found");
+    await nobodyAsked("server");
   });
 });
 
 it("a computer that sleeps is not asked, though its connection is open, and hears of no Stop when it wakes", async () => {
   await says("pc", [job()]);
   await at.pc.peer.request({ type: "presence.sleeping", reason: "system_sleep", flushBudgetMs: 1000 });
-  await fails(stop("pc", web), 503, "unavailable");
+  await fails(stop("pc", token("mac")), 503, "unavailable");
   await fails(read("pc", token("mac"), TESTS), 503, "unavailable");
   await at.pc.peer.request({ type: "presence.awake" });
   await nobodyAsked("pc");
@@ -364,6 +609,18 @@ it("a question ends with its connection, and big files still go beside eight ope
   expect(await urgent).toEqual({ fine: true });
   at.pc.peer.close();
   for (const one of open) await fails(one, 503, "unavailable");
+});
+
+it("the end that is kept stands for a device that is away, and not for one that has eight open questions", async () => {
+  await says("pc", [job()]);
+  expect((await at.pc.peer.request({ type: "job.ended", jobId: TRAIN, from: 90, size: 100, text: "out of tim" })).type).toBe("ack");
+  await says("pc", [job({ endedAt: bed.clock.t }), job({ jobId: TESTS })]);
+  const open = Array.from({ length: DEFAULTS.jobAsksMax }, () => read("pc", web, TESTS, "from=0&waitMs=20000"));
+  for (let i = 0; i < open.length; i++) await at.pc.peer.next("job.read", 20_000);
+  await fails(read("pc", token("mac"), TRAIN, "from=6"), 429, "rate_limited");
+  at.pc.peer.close();
+  for (const one of open) await fails(one, 503, "unavailable");
+  expect(await ok(read("pc", token("mac"), TRAIN, "from=6"))).toMatchObject({ kept: true, text: "out of tim" });
 });
 
 it("a session that is deleted takes what is kept of its jobs with it, and nothing of a job without one", async () => {
@@ -471,6 +728,29 @@ it("a job of nine hours costs a free hub under 1,000 requests and 200 rows", asy
     setVars(app, { LUNAFOLD_MACHINE_PROVIDER: provider });
     delete (app.hub as Partial<typeof app.hub>).lastSeen;
   });
+});
+
+// state.md §18.10: the hub passes the question and the signed answer on, as they are.
+it("a computer asks another machine what it knows of the files, and nobody else does", async () => {
+  const compare = (where: Name, by: Who, body: Json) => call("POST", `/v1/devices/${at[where].id}/compare`, by, body);
+  const ask = { spaceId: bed.dep.space.spaceId, ask: newAsk() };
+  const answer = { ...signed(at.server.id, { ask: ask.ask, of: "compare" }), more: "as it came" };
+  for (const more of [{}, { after: "" }, { after: "work/shop/a.txt" }]) {
+    const got = compare("server", token("mac"), { ...ask, ...more });
+    expect(await answers("server", "state.compare", { answer })).toEqual({ type: "state.compare", ...ask, ...more });
+    const res = await got;
+    expect(res.headers.get("Cache-Control")).toBe("no-store");
+    expect(await ok(res)).toEqual({ answer });
+  }
+  const none = compare("server", token("mac"), ask);
+  await answers("server", "state.compare", { lines: [] }); // one that is not signed is no answer
+  await fails(none, 503, "unavailable");
+  for (const by of [web, token("server")]) await fails(compare("pc", by, ask), 403, "forbidden");
+  await fails(compare("server", token("mac"), { ...ask, ask: "short" }), 422, "invalid_request");
+  await fails(compare("server", token("mac"), { ...ask, spaceId: "work" }), 422, "invalid_request");
+  await fails(compare("server", token("mac"), { ...ask, after: "../a" }), 400, "invalid_path");
+  await leave("server");
+  await fails(compare("server", token("mac"), ask), 503, "unavailable");
 });
 
 // Last: after this time no page is signed in any more. An admin token is over after an hour, so the tests above are quick.

@@ -2,20 +2,20 @@
 // setup only prints how to delete them.
 import { basename, dirname, isAbsolute, join } from "node:path";
 import { OWN_CONTAINER_NAME, OWN_VOLUME_NAMES } from "../constants.ts";
-import { type Ctx, persist, sessionsOn } from "../context.ts";
+import { awakeOn, type Ctx, persist, sessionsOn } from "../context.ts";
 import { SetupError } from "../errors.ts";
 import { takeKeys, takePrograms } from "../io/windows.ts";
 import { PATH_MARKER, profiles, takeLineOut, terminalProfiles, tilde } from "../lib/shell-path.ts";
 import { knownServers } from "../lib/which-server.ts";
 import { platformOf } from "../platform/index.ts";
-import { FIRST_AGENT } from "../run/agents.ts";
+import { FIRST_AGENT, toolLines } from "../run/agents.ts";
 import { listed } from "../run/background.ts";
 import { hasHub } from "../state.ts";
 import { oneLine } from "../ui/look.ts";
 import { endLeftSignIns } from "./cloudflare.ts";
 import { bigFilesKeysGone } from "./data-key.ts";
 import { toolsOf } from "./finish.ts";
-import { agentsWithTools } from "./laptop.ts";
+import { agentsWithTools, hooksHere } from "./laptop.ts";
 import { checkPlatform, clearLeft, runningSetup } from "./preflight.ts";
 
 /** What install.sh keeps in ~/.lunafold, where this computer is a server too. */
@@ -152,7 +152,9 @@ export async function runUninstall(ctx: Ctx): Promise<void> {
   const here = platformOf(io);
   io.out.step(`Remove Lunafold from ${here.thisComputer}`);
   const tools = await agentsWithTools(ctx);
-  const things = ["Lunafold's program", "what starts it", `the hooks for ${FIRST_AGENT.name}`, ...(tools.length === 0 ? [] : [toolsOf(tools)])];
+  // Without agent_state (launch.md §1) only an earlier version can have put hooks here.
+  const hooks = awakeOn(ctx)("agent_state") || (await hooksHere(ctx));
+  const things = ["Lunafold's program", "what starts it", ...(hooks ? [`the hooks for ${FIRST_AGENT.name}`] : []), ...(tools.length === 0 ? [] : [toolsOf(tools)])];
   const others = await onOtherDisks(ctx);
   const all = ["all of ~/.lunafold", ...others.map(({ top }) => tilde(io.sys.home, top))].join(", ");
   const what = `${listed(things)}${opts.purge ? `, and ${all}` : ""}`;
@@ -235,10 +237,9 @@ export async function runUninstall(ctx: Ctx): Promise<void> {
 
   const lines = keyStored && !keyGone ? here.keyStays(opts.purge) : [];
   // Nothing here tells the hub: it goes on to take this computer's key, and the dashboard goes on to show the computer.
-  // Before the first passkey nobody can open the dashboard. A computer that joined was let in by one.
-  if (keyStored && state.bootstrap !== undefined && (state.done.passkey ?? state.joined) !== undefined) {
+  if (keyStored && state.bootstrap !== undefined && state.done.trust !== undefined) {
     const still = keyGone ? "still lists this PC" : `still lets ${here.thisComputer} in`;
-    lines.push(`Your hub ${still}. To end that, open your dashboard: Machines → ${oneLine(state.deviceName ?? here.thisComputer)} → Remove this computer.`);
+    lines.push(`Your hub ${still}. To end that, run this on another computer of yours: \`lunafold remove "${oneLine(state.deviceName ?? here.thisComputer)}"\``);
   }
   if (stored.stay) lines.push("A key that you gave an agent stays in Windows Credential Manager. `npx lunafold uninstall --purge` removes it too.");
   if (stays.length > 0) lines.push("Windows did not let setup take this away. It does nothing without the program:", ...stays.map((what) => `  ${what}`));
@@ -250,7 +251,7 @@ export async function runUninstall(ctx: Ctx): Promise<void> {
     if (n === 1) lines.push("The server that you added here stays too. To take Lunafold off it:", ...serverSide(ctx));
     if (n > 1) lines.push("The servers that you added here stay too. To take Lunafold off them:", ...serverSide(ctx));
   } else lines.push(...cloudSide(ctx), ...keys);
-  lines.push(...onServers);
+  lines.push(...onServers, ...(await toolLines(ctx, "remove")));
   if (lines.length > 0) io.out.info(lines.join("\n"));
   if (runs !== null) {
     throw new SetupError("program_runs", `${runs} still runs, so it is still here.`, "end Lunafold in every open window, or sign out of Windows and in again. Then run the same command again.");
@@ -292,7 +293,7 @@ function cloudSide(ctx: Ctx): string[] {
     lines.push(`To delete the cloud side too, in your Cloudflare account ${cloudflare?.accountName} (this deletes your synced files and history there):`);
   }
   if (hub !== undefined) lines.push(...deletes(ctx, cloudflare?.accountId, hub.workerName));
-  if (hub !== undefined && cloudflare?.ownStorage) lines.push("  That deletes the files, conversations and history in it too, at once.");
+  if (hub !== undefined && cloudflare?.ownStorage) lines.push(`  That deletes the files${awakeOn(ctx)("agent_state") ? ", conversations" : ""} and history in it too, at once.`);
   if (files !== undefined) lines.push(`  Cloudflare dashboard → R2 → ${files.name} → empty it, then delete it`);
   if (state.fly?.app !== undefined) lines.push(`  fly apps destroy ${state.fly.app}`);
   if (serversOf(ctx).length > 0) lines.push(...serverSide(ctx));
@@ -324,7 +325,7 @@ function serverSide(ctx: Ctx): string[] {
       : ["  on the Linux machine, stop and remove the container:"]),
     "    docker compose --project-directory ~/.lunafold -f ~/.lunafold/compose.yaml down",
     `    (installed without compose: docker stop -t 30 ${OWN_CONTAINER_NAME} && docker rm ${OWN_CONTAINER_NAME})`,
-    "  then take back what Lunafold set up on the server itself, such as its stop from the app:",
+    `  then take back what Lunafold set up on the server itself${awakeOn(ctx)("power") ? ", such as its stop from the app" : ""}:`,
     `    ${TAKE_BACK}`,
     // -f: a server from before D-356 has only the first volume, and one without root no host.lines.
     `  then delete its data and settings: docker volume rm -f ${OWN_VOLUME_NAMES.join(" ")} && rm -f ~/.lunafold/machine.env ~/.lunafold/compose.yaml ~/.lunafold/host.lines; rm -rf ~/.lunafold/install.*`,

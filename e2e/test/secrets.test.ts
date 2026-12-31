@@ -11,13 +11,12 @@ import { appendFileSync, chmodSync, existsSync, mkdirSync, readFileSync, realpat
 import { dirname, join } from "node:path";
 import { deflateSync } from "node:zlib";
 import { describe, expect, it, onTestFinished } from "vitest";
-import { chunksOfBytes, contentIdOfChunks, crc32Hex } from "../chaos/lib/files-world.ts";
+import { Elsewhere } from "../src/elsewhere.ts";
 import { transcriptAt } from "../chaos/lib/terminal.ts";
-import { idempotencyKey } from "../src/http.ts";
 import type { Laptop } from "../src/instances.ts";
 import { runs, takesJobs } from "../src/job.ts";
 import { harnessEnv } from "../src/paths.ts";
-import type { CanonicalEvent, Entry, Phone } from "../src/phone.ts";
+import type { CanonicalEvent, Phone } from "../src/phone.ts";
 import { sessionsOn } from "../src/position.ts";
 import { CONFLICT_COPY, eventsOf, sha256, step } from "../src/scenario.ts";
 import { SPACE_NAME, startStack, type Stack } from "../src/stack.ts";
@@ -124,16 +123,6 @@ async function move(s: Stack, laptop: Laptop, sessionId: string, to: "machine" |
   await laptop.waitConnected();
   await waitFor("the session offers Switch to laptop", async () => ((await s.phone.session(sessionId)).canSwitchToLaptop === true ? true : undefined), { timeoutMs: TURN_MS });
   await s.phone.switchToLaptop(sessionId, "turn_end");
-}
-
-/** Another computer of the owner puts its own version of an allowed file into the router (state.md §10.3). */
-async function otherComputerWrites(s: Stack, token: string, path: string, data: string): Promise<void> {
-  const bytes = Buffer.from(data);
-  const chunks = chunksOfBytes(bytes);
-  await s.phone.bearer(token, "PUT", `/v1/blobs/${sha256(bytes)}`, new Uint8Array(bytes));
-  const seen = (await s.phone.bearer<Entry & { entry?: Entry }>(token, "GET", `/v1/ns/${s.spaceNs}/entry?path=${encodeURIComponent(path)}`)).body;
-  const change = { op: "put", path, base: { version: (seen.entry ?? seen).version }, kind: "file", size: bytes.length, chunks, crc32: crc32Hex(bytes), contentId: contentIdOfChunks(chunks), exec: false, mtimeMs: Date.now(), neverSyncOverride: true };
-  await s.phone.bearer(token, "POST", `/v1/ns/${s.spaceNs}/commit`, { idempotencyKey: idempotencyKey(), changes: [change] });
 }
 
 if (gate.binaries === null) {
@@ -311,12 +300,12 @@ describe.skipIf(gate.binaries === null)("marked secrets, searched everywhere", (
       await allowedFile();
     });
 
-    const other = (await phone.bearer<{ token: string }>(s.boot.admin.token, "POST", "/v1/devices", { kind: "laptop", name: "other-computer" })).body.token;
-    await step("two computers change the allowed file while this one is away; a file app sends files", "state.md §8, §10.3; webdav.md §6", async () => {
+    const other = await Elsewhere.add(s, "other-computer");
+    await step("two computers change the allowed file while this one is away; the other one saves files too", "state.md §8, §10.3", async () => {
       write(join(at, ".env.shared"), `${allowed}MINE=${secret("this laptop's version of an allowed file", "laptop", "bucket")}\n`);
-      await otherComputerWrites(s, other, `${project}/.env.shared`, `${allowed}OTHER=${secret("another computer's version of an allowed file", "laptop", "bucket")}\n`);
-      expect((await s.dav.put(`${project}/from-phone.md`, text("a file from the phone", ...EVERYWHERE))).status).toBe(201);
-      expect((await s.dav.put(`${project}/.env.phone`, `KEY=${secret("a listed file that a file app sends")}`)).status, "the router refuses it").toBe(403);
+      await other.saves(`${project}/.env.shared`, `${allowed}OTHER=${secret("another computer's version of an allowed file", "laptop", "bucket")}\n`, { neverSyncOverride: true });
+      await other.saves(`${project}/from-elsewhere.md`, text("a file of another computer", ...EVERYWHERE));
+      await expect(other.saves(`${project}/.env.elsewhere`, `KEY=${secret("a listed file that another computer sends")}`, {}, true), "the router refuses it").rejects.toMatchObject({ status: 422, body: { code: "never_synced_path" } });
     });
 
     await step("the session comes back; the version of the allowed file that lost is a copy in the router too", "handoff.md §6; state.md §8, §10.3", async () => {
@@ -387,11 +376,11 @@ describe.skipIf(gate.binaries === null)("marked secrets, searched everywhere", (
       mark("the laptop's token", ["laptop"], true, laptop.deviceToken());
       mark("the machine's token", ["machine"], true, machineToken());
       mark("the token the machine started with", [], true, s.machine.token);
-      mark("another computer's token", [], true, other);
+      mark("another computer's token", [], true, other.token);
       mark("the setup token", [], true, s.bootstrapToken);
       mark("an admin token", [], true, s.boot.admin.token);
       mark("a setup code", [], true, (await phone.web<{ code: string }>("POST", "/v1/setup-codes", {})).body.code);
-      mark("an enrollment code", [], true, (await phone.createEnrollmentCode(s.boot.admin.token, "build-box")).code);
+      mark("the recovery code", [], true, s.list!.code);
       mark("a file app's password", [], true, s.appPassword.password);
       mark("a file app's password as it sends it", [], true, Buffer.from(`lunafold:${s.appPassword.password}`).toString("base64"));
       mark("the phone's session", [], true, phone.sessionCookie as string);

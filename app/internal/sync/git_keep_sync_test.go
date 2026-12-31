@@ -1748,6 +1748,50 @@ func TestGitSameNewBranch(t *testing.T) {
 	}
 }
 
+// stillClock is a clock that shows one time while at is set. What waits goes on.
+type stillClock struct {
+	contract.Clock
+	at atomic.Int64
+}
+
+func (c *stillClock) Now() time.Time {
+	if at := c.at.Load(); at != 0 {
+		return time.Unix(0, at)
+	}
+	return c.Clock.Now()
+}
+
+// `git pack-refs` writes packed-refs, gives its lock back, and takes the files of the branches away after that. Another device's
+// packed-refs that comes in between waits, so that each branch stands in the one or in the other (D-1201).
+func TestGitPacksWhileAnotherPackedRefsComes(t *testing.T) {
+	clock := &stillClock{Clock: contract.SystemClock}
+	r := newRepoWith(t, "Mac", []deviceOption{withClock(clock)}, "Mac", "Second")
+	mac, second := r.devs[0], r.devs[1]
+	second.git("switch", "-q", "-c", "work")
+	id := second.commit("mine")
+	second.git("switch", "-q", "main")
+	r.settle()
+	mac.git("branch", "other")
+	mac.git("pack-refs", "--all")
+	mac.git("branch", "-D", "work") // git takes it out of packed-refs again
+	mac.git("branch", "work", id)
+	mac.flush()
+	second.git("pack-refs", "--all", "--no-prune") // git's first step
+	clock.at.Store(time.Now().UnixNano())
+	second.flush()
+	second.apply()
+	if second.s.Status()[0].PendingDownloads == 0 {
+		t.Fatal("the Mac's packed-refs does not wait")
+	}
+	for _, b := range []string{"main", "work"} { // and its second one
+		second.remove(".git/refs/heads/" + b)
+	}
+	clock.at.Store(0)
+	r.settle()
+	r.want(map[string]string{"main": r.base, "work": id, "other": r.base})
+	r.told()
+}
+
 // A record written before record.Refs learns the refs at the first scan that finds packed-refs as it
 // was synced, and until then no old branch counts as moved.
 func TestGitRecordFromBeforeRefs(t *testing.T) {

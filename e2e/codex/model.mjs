@@ -34,8 +34,8 @@ function stepsLeft(input) {
   return steps;
 }
 
-/** What a step calls, null when it only says something. */
-function call(step, id) {
+/** What a step calls, null when it only says something. $job in a tool's arguments is the last id of a job in `input`. */
+function call(step, id, input = []) {
   const [name, rest] = split(step);
   const command = (cmd, more) => ({ type: "function_call", id: `fc_${id}`, call_id: `call_${id}`, name: "exec_command",
     arguments: JSON.stringify({ cmd, yield_time_ms: 20_000, ...more }) });
@@ -52,6 +52,12 @@ function call(step, id) {
       return command(`rm -rf ${rest}`);
     case "permission": // it wants to leave the sandbox, which Codex asks the owner for
       return command("echo fake", { sandbox_permissions: "require_escalated", justification: "a test" });
+    case "tool": { // one of a tool server: fake:tool mcp__<server> <name> <arguments>
+      const [namespace, more] = split(rest);
+      const [tool, args] = split(more);
+      const job = input.filter(isOutput).flatMap((item) => JSON.stringify(item.output).match(/job_[0-9a-hjkmnp-tv-z]{26}/g) ?? []).at(-1);
+      return { type: "function_call", id: `fc_${id}`, call_id: `call_${id}`, namespace, name: tool, arguments: args.replaceAll("$job", job ?? "") };
+    }
     case "write": {
       const [path, text] = split(rest);
       return { type: "custom_tool_call", id: `ct_${id}`, call_id: `call_${id}`, name: "apply_patch",
@@ -94,7 +100,7 @@ async function* reply(input, n) {
   yield { type: "response.created", response: { id: `resp_${n}` } };
   for (const step of stepsLeft(input)) {
     const [name, rest] = split(step);
-    const item = call(step, n);
+    const item = call(step, n, input);
     if (item !== null) {
       spoke = true;
       yield { type: "response.output_item.done", output_index: 0, item };

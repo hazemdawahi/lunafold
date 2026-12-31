@@ -130,7 +130,7 @@ describe("Machines", () => {
   });
 
   it("a server without a project says so in the list and on its page, once the hub names the servers of a project", () => {
-    const words = "No projects yet. One comes with its first job.";
+    const words = "No projects yet.";
     const said = () => {
       render(<MachinesScreen />, root);
       const list = root.textContent!.split(words).length - 1;

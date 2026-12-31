@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"slices"
 	"strings"
 	gosync "sync"
@@ -519,13 +520,22 @@ func TestWhatASwapLeftIsSettled(t *testing.T) {
 	d.write("sub/secret.txt", "stays here")
 	d.write(".claude/settings.json", "{}")
 	d.rescan()
-	was := func(name string) string { return asideName(noMark, other, name) }
-	d.write(was("back.txt"), "nothing has its place")
-	d.write(was("same.txt"), "the same")
-	d.write(was("taken.txt"), "mine")
-	d.write("sub/"+was(".gitignore"), "secret.txt\nbuild\n")
+	// A swap moves a whole file to such a name. A file written there could be met by a look while it is still empty.
+	left := func(dir, name, text string) {
+		whole := filepath.Join(t.TempDir(), "whole")
+		if err := os.WriteFile(whole, []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Rename(whole, d.abs(dir+asideName(noMark, other, name))); err != nil {
+			t.Fatal(err)
+		}
+	}
+	left("", "back.txt", "nothing has its place")
+	left("", "same.txt", "the same")
+	left("", "taken.txt", "mine")
+	left("sub/", ".gitignore", "secret.txt\nbuild\n")
 	secret := `{"env":{"ANTHROPIC_API_KEY":"sk-ant-api03-0000000000000000000000000000"}}`
-	d.write(".claude/"+was("settings.json"), secret)
+	left(".claude/", "settings.json", secret)
 	d.write(asidePrefix+"of somebody else", "not ours")
 	for n, brought := range map[string]bool{"new.txt": true, "old.txt": false} { // by its own mark
 		d.write("tmp", n)

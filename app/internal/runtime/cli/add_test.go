@@ -70,7 +70,7 @@ func addAnswer(status int, v any) http.HandlerFunc {
 	}
 }
 
-var addCodeArgs = []string{"--code", "--name", "build-box", "--address", "root@build-box.example.com"}
+var addCodeArgs = []string{"--code", "--name", "build-box", "--address", "root@build-box.example.com", "--agreed"}
 
 // `lunafold add <address>` runs this version's `add` with the terminal and passes its exit code on; a development build runs
 // nothing.
@@ -164,7 +164,7 @@ func TestAddAnswersWhatTheHubHas(t *testing.T) {
 	servers := addExample(t, "AddHubAnswer.servers")["servers"].([]any)
 	status["connects"] = []string{"computer", "server", "line"}
 	second := servers[1].(map[string]any)["deviceId"].(string)
-	status["devices"] = []contract.Device{{DeviceID: second, Name: "gpu-box", Agents: []contract.AgentAuthStatus{{Agent: "codex", OK: true}}}, {DeviceID: server["deviceId"].(string), Name: "build-box"}}
+	status["devices"] = []contract.Device{{DeviceID: second, Name: "gpu-box", WaitsForYes: &contract.WaitsForYes{Address: "sam@gpu-box"}, Agents: []contract.AgentAuthStatus{{Agent: "codex", OK: true}}}, {DeviceID: server["deviceId"].(string), Name: "build-box"}}
 	first := contract.MachineStatus{Provider: "own", State: contract.MachineStopped, DeviceID: ptr(server["deviceId"].(string))}
 	status["machine"] = first
 	status["machines"] = []contract.MachineStatus{first,
@@ -200,14 +200,37 @@ func TestAddTellsThatItStopped(t *testing.T) {
 	}
 }
 
+// The owner's yes to the whole folder reaches the hub for the one server that he was asked about.
+func TestAddTellsTheYes(t *testing.T) {
+	r := newRig(t, true)
+	id := "dev_01m2h6rpe8nq3q1hhw4qwhkr9d"
+	r.router.Handle("POST /v1/devices/{id}/whole-folder", func(w http.ResponseWriter, req *http.Request) {
+		if req.Header.Get("Authorization") != "Bearer "+cliToken || req.PathValue("id") != id {
+			addAnswer(404, contract.ErrorResponse{Error: contract.NewError(contract.CodeNotFound, "no such server").Body()})(w, req)
+			return
+		}
+		w.WriteHeader(204)
+	})
+	for given, want := range map[string]struct {
+		status int
+		out    string
+	}{id: {0, "{}\n"}, "dev_" + strings.Repeat("0", 26): {1, `"not_found"`}} {
+		e, out, errOut := r.env("")
+		if status := addStatus(t, e, "--whole-folder", given); status != want.status || !strings.Contains(out.String(), want.out) || errOut.Len() != 0 {
+			t.Fatalf("%s: exit %d, %q %q", given, status, out, errOut)
+		}
+	}
+}
+
 // The code is in the one JSON object, and nowhere else.
 func TestAddGivesACodeToAProgramOnly(t *testing.T) {
 	r := newRig(t, true)
 	answer := addExample(t, "EnrollmentCodeResponse.new-ssh")
 	code := answer["code"].(string)
+	request := addExample(t, "CreateEnrollmentCodeRequest.new-ssh")
 	r.router.Handle("POST /v1/enrollment-codes", func(w http.ResponseWriter, req *http.Request) {
 		raw, _ := io.ReadAll(req.Body)
-		if req.Header.Get("Authorization") != "Bearer "+cliToken || !reflect.DeepEqual(addObject(t, string(raw)), addExample(t, "CreateEnrollmentCodeRequest.new-ssh")) {
+		if req.Header.Get("Authorization") != "Bearer "+cliToken || !reflect.DeepEqual(addObject(t, string(raw)), request) {
 			t.Errorf("asked with %q: %s", req.Header.Get("Authorization"), raw)
 		}
 		addAnswer(201, answer)(w, req)
@@ -238,6 +261,13 @@ func TestAddGivesACodeToAProgramOnly(t *testing.T) {
 	pw.Close()
 	if raw, _ := io.ReadAll(pr); status != 0 || !reflect.DeepEqual(addObject(t, string(raw)), answer) {
 		t.Fatalf("a pipe: exit %d, %s", status, raw)
+	}
+
+	// Without the owner's yes to the whole folder the hub hears of none (whole-folder.md §1).
+	delete(request, "wholeFolder")
+	e, _, _ = r.env("")
+	if status := addStatus(t, e, addCodeArgs[:len(addCodeArgs)-1]...); status != 0 {
+		t.Fatalf("without the yes: exit %d", status)
 	}
 
 	// The answer that breaks off after the code says nothing of it.
@@ -358,6 +388,7 @@ func TestAddAnswersNoPersonAndNoOtherArguments(t *testing.T) {
 		{"--code", "--name", strings.Repeat("a", 33), "--address", "build-box"}, {"--code", "--name", "build-box", "--address", ""},
 		{"--code", "--name", "build-box", "--address", "-oProxyCommand=id"}, {"--code", "--name", "build-box", "--address", "build-box;id"},
 		{"--stopped"}, {"--stopped", "add_1"}, {"--stopped", "../devices"}, {"--stopped", "add_01mc4x2j5k8m1n4p7q0r3s6t9v", "--hub"},
+		{"--whole-folder"}, {"--whole-folder", "../adds"}, {"--whole-folder", "gpu-box"}, {"--whole-folder", "dev_01m2h6rpe8nq3q1hhw4qwhkr9d", "--agreed"}, {"--hub", "--agreed"},
 		append(slices.Clone(addCodeArgs), "more"), append(slices.Clone(addCodeArgs), "--yes"), append(slices.Clone(addCodeArgs), "--yes=1"),
 	} {
 		e, out, errOut := r.env("")

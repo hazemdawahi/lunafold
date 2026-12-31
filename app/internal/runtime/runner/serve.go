@@ -48,7 +48,11 @@ func (r *runner) serve(ctx context.Context) error {
 		defer loops.Done()
 		r.gpu.watch(runCtx)
 	}()
-	for _, run := range []func(context.Context) error{r.watcher.Run, r.tunnels.Run} {
+	ports := []func(context.Context) error{r.watcher.Run, r.tunnels.Run}
+	if !r.o.Sleeping.Awake(contract.FeaturePorts) {
+		ports = nil
+	}
+	for _, run := range ports {
 		loops.Add(1)
 		go func() {
 			defer loops.Done()
@@ -80,6 +84,11 @@ func (r *runner) serve(ctx context.Context) error {
 	go func() {
 		defer loops.Done()
 		r.watchPower(runCtx)
+	}()
+	loops.Add(1)
+	go func() {
+		defer loops.Done()
+		r.watchBringBack(runCtx)
 	}()
 	r.setUp(runCtx, ctx)
 	if ctx.Err() != nil {

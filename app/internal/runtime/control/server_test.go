@@ -27,6 +27,8 @@ import (
 )
 
 type fakeBackend struct {
+	held      []contract.HeldDeletes
+	answers   []contract.HeldDeletesAnswer
 	mu        sync.Mutex
 	status    contract.DaemonStatus
 	watchers  map[int]func()
@@ -165,6 +167,15 @@ func (b *fakeBackend) Applied(_ context.Context, ns, folder string) (contract.Ap
 	return contract.AppliedResponse{Seq: 9, Holds: ns + ":" + folder, Refused: &contract.RefusedFile{Path: "app/lib.py", Rule: "no_permission"}}, nil
 }
 
+func (b *fakeBackend) Results(_ context.Context, r contract.SyncResultsRequest) (out contract.SyncResultsResponse, err error) {
+	if r.Check {
+		out.Refused = &contract.RefusedResult{Path: r.Paths[0], Why: contract.ResultBuiltin}
+	} else {
+		out.Missing = &contract.MissingResults{Count: len(r.Paths), Path: r.Namespace + ":" + r.Folder}
+	}
+	return out, nil
+}
+
 func (b *fakeBackend) scope(action string, id *string) error {
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -188,6 +199,18 @@ func (b *fakeBackend) Rescan(_ context.Context, id *string) error {
 		return contract.NewError(contract.CodeNotFound, "no such space")
 	}
 	return b.scope("rescan", id)
+}
+
+func (b *fakeBackend) Seen(context.Context) error { return nil }
+
+func (b *fakeBackend) ReadChanges(_ context.Context, id *string) error { return b.scope("read", id) }
+
+func (b *fakeBackend) HeldDeletes(context.Context) ([]contract.HeldDeletes, error) {
+	return b.held, nil
+}
+func (b *fakeBackend) AnswerDeletes(_ context.Context, a contract.HeldDeletesAnswer) (contract.HeldDeletesDone, error) {
+	b.answers = append(b.answers, a)
+	return contract.HeldDeletesDone{Files: 3}, nil
 }
 
 func (b *fakeBackend) RejectGuard(_ context.Context, id string) (contract.GuardConfirmation, error) {
@@ -218,6 +241,28 @@ func TestSyncPauseRoute(t *testing.T) {
 		if rec.Code != http.StatusNoContent || b.pausedTo.Before(before.Add(length)) || b.pausedTo.After(time.Now().Add(length)) {
 			t.Errorf("%s: %d %s, paused for %v", body, rec.Code, rec.Body, b.pausedTo.Sub(before))
 		}
+	}
+}
+
+// config.md §3: /v1/sync/deletes names the deletes that wait, and takes the owner's yes or his no.
+func TestSyncDeletesRoute(t *testing.T) {
+	b := &fakeBackend{watchers: map[int]func(){}, wr: newRegistry(), held: []contract.HeldDeletes{}}
+	h := (&Server{Backend: b}).Handler()
+	do := func(method, body string) *httptest.ResponseRecorder {
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, httptest.NewRequest(method, "/v1/sync/deletes", strings.NewReader(body)))
+		return rec
+	}
+	if rec := do(http.MethodGet, ""); rec.Code != 200 || strings.TrimSpace(rec.Body.String()) != `{"deletes":[]}` {
+		t.Fatalf("none: %d %s", rec.Code, rec.Body)
+	}
+	b.held = []contract.HeldDeletes{{Text: contract.HeldDeletesText{SpaceID: "spc_1", Count: 60, SHA256: "ab"}}}
+	var all contract.HeldDeletesResponse
+	if rec := do(http.MethodGet, ""); rec.Code != 200 || json.Unmarshal(rec.Body.Bytes(), &all) != nil || len(all.Deletes) != 1 || all.Deletes[0].Text != b.held[0].Text {
+		t.Fatalf("one: %d %s", rec.Code, rec.Body)
+	}
+	if rec := do(http.MethodPost, `{"spaceId":"spc_1"}`); rec.Code != 200 || !strings.Contains(rec.Body.String(), `"files":3`) || len(b.answers) != 1 || b.answers[0].Yes != nil {
+		t.Fatalf("no: %d %s %+v", rec.Code, rec.Body, b.answers)
 	}
 }
 
@@ -595,7 +640,19 @@ func TestRoutes(t *testing.T) {
 	if at, err := e.client.Applied(ctx, ns, folder); err != nil || at.Seq != 9 || at.Holds != "spc_A:app & co" || at.Refused == nil || *at.Refused != (contract.RefusedFile{Path: "app/lib.py", Rule: "no_permission"}) {
 		t.Fatalf("applied: %+v %v", at, err)
 	}
-	for _, a := range []string{"pause", "resume", "rescan"} {
+	ask := contract.SyncResultsRequest{Namespace: ns, Folder: folder, Paths: []string{"app & co/out/"}}
+	if res, err := e.client.Results(ctx, ask); err != nil || res.Refused != nil || res.Missing == nil || *res.Missing != (contract.MissingResults{Count: 1, Path: "spc_A:app & co"}) {
+		t.Fatalf("results: %+v %v", res, err)
+	}
+	ask.Check = true
+	if res, err := e.client.Results(ctx, ask); err != nil || res.Missing != nil || res.Refused == nil || *res.Refused != (contract.RefusedResult{Path: "app & co/out/", Why: contract.ResultBuiltin}) {
+		t.Fatalf("a check of results: %+v %v", res, err)
+	}
+	ask.Paths = nil
+	if _, err := e.client.Results(ctx, ask); !contract.IsCode(err, contract.CodeBadRequest) {
+		t.Fatalf("results of no path: %v", err)
+	}
+	for _, a := range []string{"pause", "resume", "rescan", "read"} {
 		if err := e.client.SyncControl(ctx, a, nil); err != nil {
 			t.Fatal(err)
 		}
@@ -607,7 +664,7 @@ func TestRoutes(t *testing.T) {
 	e.b.mu.Lock()
 	scopes := strings.Join(e.b.scopes, ",")
 	e.b.mu.Unlock()
-	if scopes != "pause:all,resume:all,rescan:all" {
+	if scopes != "pause:all,resume:all,rescan:all,read:all" {
 		t.Fatalf("scopes %s", scopes)
 	}
 	if came, err := e.client.BringValues(ctx); err != nil || len(came.Files) != 1 || came.Files[0].Root != "shop" || came.Files[0].Name != ".env" {

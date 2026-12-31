@@ -380,6 +380,13 @@ func (cn *conn) handleFrame(frame []byte) {
 	case *contract.DeviceWelcomeMsg:
 		// A second welcome on one connection is ignored.
 	default:
+		// Before the look for a handler: a type without one gets an ack, which would say that the work was accepted.
+		if e := cn.c.cfg.Sleeping.Refuses(msg.MsgType()); e != nil {
+			if head.ID != "" {
+				cn.replyErr(head.ID, e)
+			}
+			return
+		}
 		cn.c.mu.Lock()
 		_, ok := cn.c.handlers[msg.MsgType()]
 		cn.c.mu.Unlock()

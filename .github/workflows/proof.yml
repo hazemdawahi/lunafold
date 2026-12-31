@@ -223,7 +223,7 @@ jobs:
     name: two machines and a hub, ${{ matrix.name }}
     needs: package
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 45
+    timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
@@ -259,11 +259,25 @@ jobs:
       # Add here each new end to end test that moves work between machines: the second server, git, big files.
       - name: Two computers and a server, as people get them
         run: >-
-          cd e2e && npm test -- test/router.test.ts test/join.test.ts test/two-computers.test.ts test/new-computer.test.ts
-          test/typed-sessions.test.ts test/background.test.ts
+          cd e2e && npm test -- test/router.test.ts test/join.test.ts test/new-computer.test.ts test/background.test.ts
+      - name: Two computers, with what sleeps in this version
+        if: ${{ !cancelled() }}
+        run: cd e2e && LUNAFOLD_E2E_SESSIONS=awake npm test -- test/two-computers.test.ts test/typed-sessions.test.ts
+      # Here setup comes out of the package too, and not only the program (e2e/src/release.ts).
+      - name: The whole story of a person, from the package
+        if: ${{ !cancelled() }}
+        run: cd e2e && LUNAFOLD_E2E_RELEASE="$GITHUB_WORKSPACE/release" npm test -- test/demonstration.test.ts
       # Its longest and heaviest tests run at every push (ci.yml).
       - name: A command on another machine
-        run: cd e2e && npm test -- test/run-there.test.ts -t '(run at once|four tools|PATH of the owner|from a terminal)'
+        run: >-
+          cd e2e && npm test -- test/run-there.test.ts
+          -t '(run at once|four tools|PATH of the owner|from a terminal|its own are killed|with an older file)'
+      # It installs the service as setup does, in this machine's own launchd or systemd.
+      - name: A command, while the system stops and starts Lunafold's background program
+        if: ${{ !cancelled() }}
+        run: |
+          [ "$RUNNER_OS" != Linux ] || sudo loginctl enable-linger "$USER"
+          cd e2e && npx vitest run --config service/vitest.config.ts
       - name: With sessions of our own, a move there and back, and a terminal that gets its session back
         if: ${{ !cancelled() }}
         run: cd e2e && LUNAFOLD_E2E_SESSIONS=on npm test -- test/demo-loop.test.ts test/tui-return.test.ts

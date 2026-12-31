@@ -25,3 +25,22 @@ func TestSessionsOn(t *testing.T) {
 		}
 	}
 }
+
+func TestBigFilesOn(t *testing.T) {
+	for _, c := range []struct {
+		environ []string
+		want    bool
+	}{
+		{nil, false},
+		{[]string{"LUNAFOLD_BIG_FILES=on"}, false}, // no person wakes it by a setting
+		{[]string{"LUNAFOLD_TEST_HOOKS=1"}, false},
+		{[]string{"LUNAFOLD_TEST_HOOKS=1", "LUNAFOLD_BIG_FILES=on"}, true},
+		{[]string{"LUNAFOLD_TEST_HOOKS=1", "LUNAFOLD_BIG_FILES=1"}, false},
+		{[]string{"LUNAFOLD_TEST_HOOKS=1", "LUNAFOLD_BIG_FILES=ON"}, false},
+		{[]string{"LUNAFOLD_TEST_HOOKS=true", "LUNAFOLD_BIG_FILES=on"}, false},
+	} {
+		if got := BigFilesOn(c.environ); got != c.want {
+			t.Errorf("%q: %v", c.environ, got)
+		}
+	}
+}

@@ -20,7 +20,8 @@ import (
 // <confirmationId>` over the control socket (config.md §3): flush takes a namespace and prints the
 // reached heads; pause, resume and rescan take a space id, without one they act on every space.
 // `pause --for 30m` ends after that time, and without it after syncPauseMs.
-// `lunafold sync confirm <confirmationId>` goes to the router (confirmGuard).
+// `lunafold sync confirm <confirmationId>` goes to the router (confirmGuard). Without an id, confirm and reject are the owner's
+// answer to the deletes that wait on this machine (deletes.go).
 func runSync(ctx context.Context, e *Env, args []string) error {
 	f, args, err := flags(args, "for")
 	if err != nil {
@@ -34,7 +35,7 @@ func runSync(ctx context.Context, e *Env, args []string) error {
 		return usageError{"--for goes with pause"}
 	}
 	if len(args) < 1 || len(args) > 2 {
-		return usageError{"expected flush|pause|resume|rescan [id], confirm <confirmationId> or reject <confirmationId>"}
+		return usageError{"expected flush|pause|resume|rescan [id], confirm [confirmationId] or reject [confirmationId]"}
 	}
 	var id *string
 	if len(args) == 2 {
@@ -80,7 +81,7 @@ func runSync(ctx context.Context, e *Env, args []string) error {
 		return nil
 	case "reject":
 		if id == nil {
-			return usageError{"expected reject <confirmationId>"}
+			return rejectDeletes(ctx, e)
 		}
 		g, err := e.client().RejectGuard(ctx, *id)
 		if err != nil {
@@ -90,7 +91,7 @@ func runSync(ctx context.Context, e *Env, args []string) error {
 		return nil
 	case "confirm":
 		if id == nil {
-			return usageError{"expected confirm <confirmationId>"}
+			return confirmDeletes(ctx, e)
 		}
 		return confirmGuard(ctx, e, *id)
 	}

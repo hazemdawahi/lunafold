@@ -22,6 +22,10 @@ const (
 	signInScreen = "<the sign-in of Claude>"
 	// withSessions is the switch of sessions of our own. install.sh asks about an agent only with it.
 	withSessions = "LUNAFOLD_SESSIONS=on"
+	// hooksOn and allAwake wake what sleeps in this version, as in every test from before the switch (contracts/launch.md).
+	// launch_test.go runs the scripts as people get them.
+	hooksOn  = "LUNAFOLD_TEST_HOOKS=1"
+	allAwake = "LUNAFOLD_AWAKE=all"
 )
 
 // sttyStandIn goes first on PATH. It says on the terminal when install.sh calls stty, then does what was asked with

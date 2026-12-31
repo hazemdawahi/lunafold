@@ -49,6 +49,14 @@ func (i *identity) refresh() {
 	i.settings = w.Settings
 }
 
+// welcomeAt is the hub's time in the latest welcome: another one with each new connection.
+func (i *identity) welcomeAt() int64 {
+	i.refresh()
+	i.mu.Lock()
+	defer i.mu.Unlock()
+	return i.serverTime
+}
+
 func (i *identity) known() bool {
 	i.refresh()
 	i.mu.Lock()

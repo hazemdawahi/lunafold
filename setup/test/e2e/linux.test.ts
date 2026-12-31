@@ -32,15 +32,11 @@ describe("a Linux computer", () => {
       Object.assign(w.env, env);
       w.browserHere = browser;
       let before: boolean | undefined;
-      const register = w.router.onSetupCode;
-      w.router.onSetupCode = (d, code) => {
-        before = its.runs || w.fs.text(UNIT) !== null || (w.fs.text(BASHRC) ?? "").includes(START_LINE);
-        register(d, code);
-      };
+      w.onCode = () => void (before = its.runs || w.fs.text(UNIT) !== null || (w.fs.text(BASHRC) ?? "").includes(START_LINE));
       expect(await w.run()).toBe(0);
       const first = w.text;
       expect(w.prompt.asked).toEqual([]);
-      // Nothing starts it before somebody has a passkey.
+      // Nothing starts it before this computer is in its list of machines.
       expect([before, its.runs]).toEqual([false, true]);
       expect(w.downloaded.some((url) => url.endsWith("linux-amd64.tar.gz"))).toBe(true);
       expect(w.keychain.get("device-token")).toBe(w.liveToken("laptop"));

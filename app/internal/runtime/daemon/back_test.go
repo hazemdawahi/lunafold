@@ -39,6 +39,7 @@ type backWorld struct {
 	computers []contract.ValuesComputer
 	hangs     chan struct{} // not nil: the router answers no question about its lists until it is closed
 	silent    bool          // the router does not say what it knows of the environment files
+	refuses   bool          // the router has no sessions in this version (contracts/launch.md), and nobody may ask for them
 }
 
 type countingSyncer struct {
@@ -90,8 +91,13 @@ func newBackWorld(t *testing.T) *backWorld {
 	})
 	w.router.Handle("GET /v1/sessions", func(rw http.ResponseWriter, _ *http.Request) {
 		w.mu.Lock()
-		hangs := w.hangs
+		hangs, refuses := w.hangs, w.refuses
 		w.mu.Unlock()
+		if refuses {
+			t.Error("the hub was asked for the sessions")
+			http.Error(rw, "", http.StatusNotImplemented)
+			return
+		}
 		if hangs != nil {
 			<-hangs
 		}
@@ -826,5 +832,27 @@ func TestASlowNpmHoldsNothingUp(t *testing.T) {
 	data, _ := os.ReadFile(filepath.Join(w.paths.StateDir, "tools.json"))
 	if strings.Contains(string(data), "one") {
 		t.Fatalf("a stop counts as a failure: %s", data)
+	}
+}
+
+// Without the agent's settings and conversations (contracts/launch.md) the hub refuses the list of sessions. A computer that
+// joined does not ask for it, and is ready once its files are there.
+func TestAComputerIsBackWithoutConversations(t *testing.T) {
+	w := newBackWorld(t)
+	w.opts.Sleeping, w.refuses = contract.SleepingIn(nil), true
+	w.opts.Components.AgentSync = func(contract.AgentDeps) (contract.AgentStateSync, error) {
+		t.Error("the sync of the agent's files was made")
+		return fakes.NewAgentState(), nil
+	}
+	if err := os.MkdirAll(w.folder("shop"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	w.projects = []contract.ProjectRestore{{SpaceID: w.spaceID, Path: "shop", Files: 10, Here: 4, Left: 600}}
+	_, c, _ := w.run(nil)
+	w.until(c, in(contract.RestoreComing))
+	w.change(func() { w.projects[0].Here, w.projects[0].Left = 10, 0 })
+	b := w.until(c, in(contract.RestoreEverything))
+	if b.Restore.Ready != nil || len(b.Notes) > 0 {
+		t.Errorf("%+v", b)
 	}
 }

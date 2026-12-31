@@ -9682,6 +9682,16 @@ D-1165 to D-1167: stream.md §7.6, jobs.md §14.1, power.md §1.2. The wire stay
   waited for that change without end, and each command in the project ended after ten minutes with the name of an object. Nothing is
   lost by it: what the refs, logs and indexes on this disk name still stays (D-1175). Cost: none. Source: app/internal/sync/apply.go
   `tryAgain`, app/internal/sync/gitreach.go.
+- **D-1186 In a submodule both commits stay too.** The repository of a submodule lies in the `.git` around it
+  (`modules/<name>`). When two devices commit there at once, or make a commit without a branch, as `git submodule update`
+  leaves it, the one that loses gets its own branch in that repository: `<branch>-from-<device>-<commit>`, as in any other.
+  The warning names the submodule. The older entries of its stash are kept as well, and a file there that only went back to
+  an earlier state counts as that. Why: the rule asked for a path that begins with `refs/` in the outer `.git`, so in a submodule the
+  second commit was written over the first. That one was on no branch and in no log on any device, until a `git gc` took it.
+  A review found it. Cost: none known. What is left: the `packed-refs` of a submodule goes as one file, so a commit that `git
+  gc` packed there in that very moment gets no branch of its own. Source: state.md §12.3; app/internal/sync/git.go
+  `repoPath`, app/internal/sync/gitkeep.go; https://git-scm.com/docs/gitrepository-layout.
+  **Superseded in part by D-1202 and D-1203:** a submodule in a linked worktree counts too, and so does its `packed-refs`.
 
 ## 121. A repository that is begun anew (2026-12-28)
 
@@ -9722,3 +9732,1575 @@ D-1165 to D-1167: stream.md §7.6, jobs.md §14.1, power.md §1.2. The wire stay
   app/internal/sync/gitreach.go, git.go, gitkeep.go, apply.go, upload.go; https://git-scm.com/docs/gitformat-pack;
   https://git-scm.com/docs/git-gc; https://git-scm.com/docs/git-prune; https://git-scm.com/docs/gitformat-index;
   https://git-scm.com/docs/git-clone.
+
+## 127. Signed commands, signed changes and the list of machines (2026-12-30)
+
+The contract is trust.md.
+
+- **D-1210 A machine acts only on what a machine or a person that it trusts signed.** What the hub says by itself is a hint: a machine may
+  wait, ask again or stop because of it, and never writes, deletes, runs or gives away. What does not check out is not used, and nothing is
+  deleted or emptied because of it. So a server no longer takes `.env` values out of its files at a `401`, a `device.copied` or an `ended`:
+  only a signed list without the server does that. Why: the hub runs in the owner's Cloudflare account, and whoever gets in there could
+  start any command on every machine (auth.md §12 says it), change any file, and let every server drop its values and its token. Cost: each
+  message needs a word for what a machine does with it, and the table of trust.md §6 has to stay whole. Source: trust.md §6; auth.md §12;
+  values.md §8 and §11.6; app/internal/runtime/starts/starts.go; app/internal/runtime/values/machine.go.
+- **D-1211 A computer signs with two keys.** The day key signs changes, commands and answers without a question. The yes key signs what
+  gives trust and needs the finger or a password. The day key lies in a file beside the seal key, not in the Keychain. Why: every program
+  of the same user can read the login keychain through `/usr/bin/security`, so it would keep an agent out no better than a file, and the
+  keychain with Touch ID needs a provisioning profile. One place on all systems is less code. Cost: an agent on a computer can use the day
+  key, so whatever an agent must never do needs the other one. Rejected: one key for both; a key in the Secure Enclave for every change
+  (P-256 alone, no such chip on Linux, and a question for each save). Source: trust.md §1;
+  https://developer.apple.com/documentation/technotes/tn3137-on-mac-keychains.
+- **D-1212 One form for everything that is signed: parts of text, joined by NUL.** In front stand the format, the purpose, the workspace, the
+  number of the key for the contents (0), the signer and his newest list, by its number and the start of its hash. Something with structure is one part,
+  its JSON text as it was sent. Why: the seal has this form already, `join` does it in Go, the Worker and the browser alike, and a part with
+  a NUL is refused, so two things never give the same bytes. The purpose keeps a signature for one thing from being used for another. The
+  list shows a machine that it was not told of a removal, or that a hub showed two machines two lists of one number: a number alone would
+  not say that. It is the newest list that the hub has taken, else nobody could check what a computer signs whose own list lies there
+  unsent. An unknown format or key number says "Update Lunafold" and changes
+  nothing, so encrypted contents can come later without harm by an old program. Cost: a text that was signed has to be stored as it came.
+  Rejected: canonical JSON (RFC 8785), whose numbers and orders each side would have to write alike; JWS and COSE, which bring a choice of
+  algorithms in the message. Source: trust.md §2; values.md §2.2; test vectors made in Go and checked with WebCrypto.
+- **D-1213 One signature for each change, none for a batch.** Why: the index gives single entries, and an
+  entry lives longer than the commit that it came in; with a batch each of them needs the hashes of all others to be checked. Measured with
+  Go's `crypto/ed25519` for 100,000 changes: 3.2 s of one core to sign and 7.2 s to check, on a busy Apple M4 Pro; in batches of 100 it is 0.07 s and 0.11 s. Cost: that time, once for a first copy and spread over the processors, and about
+  200 bytes for each entry. The hub checks one only before it refuses because of it. A change also says whether it is a named result of a
+  command: a device writes such a file although git ignores its path, so that word must not be the hub's. Source: trust.md §2.3 and §7;
+  https://pkg.go.dev/crypto/ed25519.
+- **D-1214 A change names the stamp of what it replaces, and its own.** The stamp is the writer's clock, and at least one more than the
+  stamp before. A machine that has something at the path takes a change only when its writer had seen that or something newer. A machine
+  that has nothing there takes what is newer than the last delete. A clock counts for no more than the year 2200, and a server's stamp above
+  twice that is not used, so nobody locks a path with the largest number that there is. A stamp above the clock's limit counts only while its
+  writer is on the list, so a removal opens the path again. Why: the hub's version number is its own word, so an old state could come
+  back under a new number, and a delete could take a text that its writer never saw. This needs no number from the hub and no count for each
+  writer. A count would show no gap either: the index gives the last state only. Cost: a writer that
+  did not know of a delete is asked once more by the hub. A clock that is wrong makes numbers large and does nothing else. What is held back
+  is not noticed. Source: trust.md §2.3 and §3.6; app/internal/sync/apply.go.
+- **D-1215 A signed delete is for one path, and what is missing is no delete.** Devices send a folder's delete entry by entry. After `410
+  feed_expired` a file that the index lacks stays and goes up again, unless a signed delete of it is there. The hub keeps the newest one of
+  each path for good, and a machine keeps its own. Why: "this folder and all in it" could be stretched by the hub to files that the one who
+  deleted had never seen, and an index without entries would empty every computer. A text that is there twice is better than one that is gone.
+  Cost: a delete of 10,000 files is ten commits and 10,000 signatures; a row of about 300 bytes for each path that was ever deleted, without
+  the objects of git. Source: trust.md §2.3 and §3.6; state.md §4.1 and §6.
+- **D-1216 Every list of machines needs a yes, and no day key signs one.** Also one that only takes something away, such as the `.env` values
+  of a server, and a computer's own folders wait for the next list that it signs. Why: whoever has a day key, a thief or an agent, could with
+  the hub's help make two lists of one number and show each machine another one, or fill every machine with lists. With one rule there is
+  nothing to compare and no list that a person did not see. Cost: a finger for taking values back. Rejected: a list by the day key for "less",
+  as the first text had it. Source: trust.md §3.3.
+- **D-1217 The list of machines holds every right, and a yes is a new list.** Keys, kind, files and `.env` values stand in one signed text
+  with a number and the hash of the one before. Each computer may sign one with its yes key, or the recovery code does. Two with one number:
+  a machine keeps its own, uses nothing that names the other one, and says so; the computer that the hub's list does not fit joins again.
+  Only a list with a good signature after one that both have counts as the other one: anything else that the hub shows is nothing.
+  Why: one thing to check in place of a yes of each kind, and nobody can use one yes twice or leave one out. No machine can know which of two
+  lists is right, and a join is the way that every person knows already. Rejected: a command that says "mine is right". Cost: the hub keeps all lists. Two yeses at the same moment need a second touch. A computer that somebody took over, with its
+  password, is trusted like the owner. Source: trust.md §3.
+- **D-1218 A server comes in by a yes like a computer, and has the whole folder.** The question says so: what runs there can change the files, it
+  gets no `.env` values, and what stays on one computer stays out. Why: what a server writes comes to every computer, so an agent must not be
+  able to add one by itself. Cost: a finger for each server. Rejected: one Enter without a touch; a list of projects for each server, which
+  nobody could keep right by hand. Source: trust.md §3.1 and §13.6.
+- **D-1219 A key that is off the list counts for nothing, also for what it signed before, and never comes back.** The computer that signs the
+  removal signs the current entries of that machine once more, those that it had taken, and no delete of a server. No later list names an id or a key that this machine saw
+  dropped, one by the recovery code neither. Each machine writes down whom it saw dropped, and that only grows: no other list, no join, no
+  recovery and no answer of the hub empties it. Why: another computer's list can win at the hub in the same moment, and a computer
+  that joins again gets its list from the hub; in both cases the removed one would be back without a word. Whoever stole a computer could put any date and number on a change; with this rule nobody
+  has to know when something was signed. And a hub that hides the removal from whoever uses the code would bring the thief back. What a machine
+  took before stays on its disk. Cost: a signature and a write at the hub for each current entry of that machine; until then a new computer does
+  not get them. A machine that comes back is a new one, with new keys. Source: trust.md §3.2, §3.5 and §3.6.
+- **D-1220 Two computers show six digits, made after both sides are bound.** The new one first sends a hash of its keys and a random number,
+  gets the other's list and random number, and only then shows its own. The person confirms on both, in any order; the new one takes the list
+  only after that. A computer that is the only one on answers the first request in ten minutes by itself, so the number is there when the
+  person comes: one walk to it and back. Why: without the hash a hub in the middle tries keys until the digits fit, which takes a second for
+  six digits; with it it has one try each time that a person joins a computer, 1 in 1,000,000. Without the word on the new computer a hub could
+  lead it into a false workspace while the person says no on the other one. A number proves something only in the window whose address begins
+  with `localhost`, so the hub's page shows none. Cost: one touch and one look on the new computer, and a file that
+  keeps the random number until the person comes. Rejected: typing the number, which needs a third step to be safe for both; an answer only
+  when the person opens the question, which cost a second walk and protected nothing more. Source: trust.md §4.2 and §15.3; the numeric
+  comparison of the Bluetooth Core Specification, which is built the same way.
+- **D-1221 The recovery code is 20 random bytes in 32 characters, and two keys are worked out of it.** HKDF-SHA256 gives the seed of a signing
+  key and the input of HPKE's DeriveKeyPair. The list has their public halves, and the hub holds nothing else of it. It is shown once, on the
+  local page, never in the output of a command, and the page and the saved file say that only a window of Lunafold whose address begins with
+  `localhost` asks for it. The file has one name, which never syncs. Why: 160 bits need no slow hash, a hub that holds no box cannot give a wrong one, and an agent
+  that runs the setup would send what it reads to its maker. **A computer that joins with the code shows who comes along,** the person takes out
+  whom he does not have any more, and servers begin without `.env` values: no other machine is there to say that the hub's list is an
+  old one. Cost: one look more, and one question for each server that needs values; whoever has the code and the Cloudflare account has everything; a new
+  code ends the old one. Source: trust.md §4.3; RFC 5869; RFC 9180 §7.1.3; https://www.crockford.com/base32.html.
+- **D-1222 The yes is a passkey for `localhost`, or a password where there is none.** The program serves the page and makes the challenge from
+  the bytes that are signed, so every machine can check the answer with the key in the list. **The day key of the same computer signs the same
+  bytes beside it:** each page on `localhost` can ask for that passkey, and a system may bring it to another computer; the day key does
+  neither. Only passkeys of the system itself count, by
+  their AAGUID: some password managers answer after a click, which an agent can do. Else a password locks an Ed25519 key with Argon2id (the
+  second recommended option of RFC 9106) and AES-256-GCM. **New dependency:** `golang.org/x/crypto`, pinned, for `argon2` alone: Go's own
+  library has PBKDF2 only, which a graphics card tries far faster, and a person's password is the one weak secret here. Why not the system's
+  own question (LocalAuthentication, UserConsentVerifier): it says yes or no inside our own process, which proves nothing to another machine.
+  Cost: one touch more at the first setup. The browser's question names `localhost` and not the reason, so a program that runs as the person
+  can show a false page. **Not proved:** that each browser gives the AAGUID; where it does not, the password is there. Source: trust.md §5;
+  https://www.w3.org/TR/webauthn-3/; https://github.com/passkeydeveloper/passkey-authenticator-aaguids.
+- **D-1223 Answers are signed for the one who asked.** An answer names the random number of its question, and the machine that ran
+  the command signs it. Why: an agent reads the output of a command, so a false one is a way to steer it, however well the
+  commands are signed. Cost: no page shows an output as proved, only computers do. Source: trust.md §6.2; jobs.md §15.6.
+- **D-1224 The seal stays with P-256, and its sender signs it.** Why: HPKE in base mode does not say who sealed, and the hub knows every public
+  key, so it could write its own lines into `.env` files. Go's library has no mode with a sender. X25519 would be a second format for the
+  same strength, and the browser's half reads P-256. Cost: 64 bytes for each copy.
+  Source: trust.md §2.2; app/internal/contract/seal.go; RFC 9180 §5.1 and §9.1.
+- **D-1225 No machine starts, stops or restarts a server for the hub, and the hub holds no start key.** Why: a hub in the wrong
+  hands could spend money and erase the disks of a server, and this version has no such feature. Cost: a rented server is turned
+  on and off at its provider. An order of this kind gets a signature before the feature comes back. Source: trust.md §6.1; D-1235;
+  app/internal/runtime/daemon/servers.go.
+- **D-1226 A server comes in over the owner's own SSH, and in no other way.** The runner makes its keys, the computer reads them and gives it the
+  newest list, both over SSH. A runner that has that list and a newer one after it says so and takes none. Why: the line that the hub's page
+  gave ran as root there, and the hash in it was the hub's as well. Cost: no line from a phone, and a server that SSH does not reach cannot be
+  added. Source: trust.md §17; auth.md §3.1.
+- **D-1227 A workspace from before the lists is not moved over.** Whoever meets one says one sentence, stops, and changes nothing; the owner sets
+  up a new one from his folder. A computer that has lists of its own never begins anew by itself either, whatever the hub says that it has
+  lost: only the person's `--recover` does. Why: nobody can say what a hub changed before anything was signed, the early version has few users, and a way
+  that is used once would need as many tests as the rest. Cost: one more setup for those who tried the early version. Rejected: signing the
+  old workspace by what lies on a disk. Source: trust.md §20.
+- **D-1228 The hub gives a token to a key of the newest list, and to nobody else.** One signed request serves each way in and each loss, in the
+  place of enrollment codes, `rotate-token` and a server's claim. Why: one rule to check, and a removal ends the token in the same
+  transaction as the list. After a clock that is wrong the machine asks once more with the hub's time, which proves nothing to it. Cost: none
+  that a person sees. Source: trust.md §10.2; auth.md §13.
+- **D-1229 The page of the hub shows, and every question for a yes is made on a computer.** No message of the hub puts a question or a button there.
+  Why: a hub in the wrong hands writes its own page, so a yes on it proves nothing, and a question with its words would be a lie to press. Cost:
+  nothing can be changed or allowed from a phone in this version. Source: trust.md §5.1 and §12; auth.md §13.2.
+- **D-1230 A server never takes a computer's text away for good.** What its change replaces or deletes and a computer wrote goes into
+  `kept/files/` first, and stays there until the person saw the line about it and `setupKeptDays` after that. The record of a file says who wrote the text that lies here, so
+  a server that signs the same text again does not make it its own. No machine writes over an object of git that is here, and a computer carries out no server's delete of one. An answer of a server
+  never says that nothing is missing. Why: a server runs strangers' packages every day, and with the whole folder one of them could empty
+  every computer. A copy that ends before anybody heard of it would only be a slower loss. Cost: room on the disk, and a change that waits when there is none. Rejected: a yes for each change of a
+  server, which nobody would read. Source: state.md §18.5, §18.10 and §18.15.
+- **D-1231 A `.env` copy is signed by the computer that sealed it, and only the list says who may have it.** Its version is made like a stamp, by the
+  computer's own clock, and one above the clock's limit counts only while its signer is on the list. A right names a place, and the question for it comes only for a command that this computer signed. No `401`, no missing
+  file and no word of the hub takes a value out of a server's file. Why: the hub could write lines into a file, use up the numbers, name a
+  project of its choice in a question, or have servers drop their values. Cost: a project that moves is asked for again at its new place.
+  Source: values.md §12.
+
+## 128. Signed commands and their answers (2026-12-30)
+
+The contract is jobs.md §15 and stream.md §13.
+
+- **D-1232 A start that was signed well leaves its id, also when it is refused, and only such a one gets a signed answer.** The id
+  stands in the note of the start before the answer goes out, and stays `jobKeepDays`. A start without a good signature by a
+  computer of the list gets a plain error and no note. The caller signs last, after everything that can end a start on its own
+  side, and from then on only the target's signed answer counts. `at` and `until` say when a start may be taken, by the target's
+  own clock with `trustClockSlackMs`; waiting for its files comes after that. A stop has no time in it: it names one job, no job
+  runs twice, and a wrong clock must not keep a person from ending a command. A stop of an id that the target does not know closes
+  that id. A field that the target does not know refuses the start. Why: a hub could keep a start that was refused as "full" and
+  deliver it when there is room, while the command runs elsewhere; or send rubbish under a true id, show the signed refusal, and
+  then deliver the true one. Notes for rubbish would let it fill the disk. A field that is passed over in silence could be the one
+  that says which results come home. Cost: a small file for each refused start; after a lost answer "not known" stays up to 10
+  minutes longer, unless the start is stopped; an error of an honest hub after the signing reads as "not known" too; a start with
+  a new field needs the newer program on both ends. Rejected: a random number that the target gives before each start, which needs
+  no clock but one more way through the hub for every command, and nothing to repeat after a lost answer. Source: jobs.md §13.2,
+  §13.5 and §15; app/internal/runtime/starts/starts.go.
+- **D-1233 An answer repeats its question.** Beside the random number of the asker it names what was asked (`start`, `stop`,
+  `read`), the job, for a read the place or the word, and the target's time. The order of an output is its byte positions. Why:
+  the hub could show the signed "not found" of a read as the answer to a start, or look for another word than the agent did, and
+  each signature would be good. "Never got it" is said only when the target's own time is past the start's end, or when a signed
+  stop closed the id: before that the hub can still deliver it, and the command would run twice. Cost: some 100 bytes for each
+  answer; a page gets its answers unsigned, since it could not check them. Rejected: a number for each part of an output, which
+  says nothing that its bytes do not say. Source: jobs.md §12 and §15.6.
+- **D-1234 Only computers command, and an agent reads what a machine signed and Lunafold's own words, nothing else.** A server
+  signs no start and no stop, and the page has no key, so it only shows jobs. The kind in the list decides it, without a field of
+  its own. A device signs its list of jobs together with its system and its hardware. The text of an error of the hub is never
+  shown. The tools of an agent stay the same, and the program signs for it. Why: a server that may start commands on a computer is
+  the shortest way from a server in the wrong hands to everything. A stop can end days of work, and nobody can prove that a person
+  pressed a button of the hub's page. Text in the answer of a tool can steer an agent, and the name of a graphics card or the
+  words of an error are such text. A false system would make the caller quote a line for the wrong shell, and on a PC one `&`
+  begins a second command. Cost: a line for each error code; a job is stopped on a computer and not on a phone. Rejected: a stop
+  that waits on the page for a yes, which is one more kind of question for something that `lunafold jobs stop` does at once.
+  Source: jobs.md §14.1, §14.6 and §15; app/internal/jobs/tools/there.go.
+- **D-1235 A machine refuses by itself each message of a feature that this version does not have.** The answer is `error
+  not_supported`, or nothing for a message without an id, and nothing changes before it. The machine's own build decides, never a
+  setting or a capability of the hub. This goes for power and start keys, ports and the tunnel, the separate way for large files,
+  sessions, leases and the sign-in of agents. Why: leaving out a capability stops only an honest hub. Without this rule each of
+  these messages would need a signature, though nobody can use the feature. `lease.revoke` and `device.drain` end a reply in a
+  terminal today, also while Lunafold's own sessions are off. Cost: a feature that comes back needs its signature first. Rejected:
+  signatures for all of them now. Source: stream.md §13.3; app/internal/runtime/engine/handlers.go;
+  app/internal/runtime/daemon/servers.go; app/internal/runtime/node/node.go.
+
+## 129. Signed changes (2026-12-30)
+
+The contract is state.md §18, with files-api.md §8.10, keep-here.md §10 and server-projects.md §8.
+
+- **D-1236 A change lands when its writer had seen what is here, or something newer. Else both texts stay.** At the hub and on each machine `before` is
+  "at least"; the exact state is `base.version`, the hub's own number, as today. When neither side saw the other, what is here becomes a conflict copy with a name
+  that every machine makes alike. When a step between the two was not shown, what is here goes into `kept/files/` for `setupKeptDays` first. A delete of that
+  kind is not used. What does not check out at the hub does not count there either, so it locks no path. Why: with an exact `before` at the
+  hub, a hub whose storage went back would refuse every writer for good, or each would have to sign a lower number and all others would
+  keep two files. "At least" alone has one hole: a hub that hides a change from a writer who then writes twice. A copy closes it without a question and without a
+  second file in the folder. Cost: after a gap of more than `historyRetentionDays` replaced files take room in `kept/files/` for a while; in a feed without holes nothing is copied. The hub
+  checks one signature when it would refuse. Rejected: the exact stamp everywhere; a list of all earlier stamps in each change; the copy only
+  for this machine's own changes, since the one who wrote it can be gone. Source: state.md §18.2, §18.5; app/internal/sync/apply.go; router/src/control/files/commit.ts.
+- **D-1237 Many deletes at once wait on the machine that made them, and nothing of them is signed before the yes.** On a computer the finger or the password
+  says yes to exactly those paths with what was known of them; bringing them back is a click. A server has no yes: they are deleted on a computer, or come back. No clock ends
+  the wait. Why: the hub holds such a commit today and applies it itself. A signed delete that lies there could be used at any time, whatever the person said, and
+  an agent could confirm its own mistake if a click were enough. Today that yes needs the owner's sign-in too. Cost: a big clean-up by a job on a server needs one more
+  step on a computer. The hub's own guards stay for a server's commits, as a wall against a server in the wrong hands. Rejected: an unsigned commit that waits
+  at the hub, which needs a second list there. Source: state.md §9 and §18.7; app/internal/runtime/cli/sync.go.
+- **D-1238 After a removal a computer signs again what it had taken itself, and nothing else.** The change `sign` gives an entry a new signature without a new
+  version. The computer that removes does it after a last pull, each other computer `signAgainWaitMs` later with what is left. That pull reads the entries, and what checks out in it
+  counts as taken even when its pieces come later: a computer that was off for a week would else send its old texts over the newest ones. What nobody had taken stays at the hub, is used by no
+  machine, and has its name on the screen with a way to look at it; where a file of the computer goes over it, it is put into `kept/files/` first. After `--recover` the one computer signs what is on its disk after the person's yes, with
+  `before` 0, and `K` starts anew with the new chain of lists. Why: a removed key counts for nothing (D-1219), so without this a new computer would lack those files, and
+  a file whose delete was signed by the removed computer would come back. A removed server's delete is not signed again: the file is there once more, which is better than
+  a delete under this computer's name. Stamps of two chains cannot be compared: a delete in the new one would take a text of the
+  old one that nobody there ever saw. Cost: a write at the hub for each such entry; after `--recover` a file that was deleted long ago can be there again. Rejected:
+  the time of the removal as a line between good and bad, since a stolen computer can write any time. Source: state.md §18.3, §18.8; trust.md §3.5, §16.4.
+- **D-1239 Nobody without a key changes a file, and the hub's word alone starts nothing.** The page, a phone, a file app, a restore and a purge of the hub are refused at the hub, and a
+  machine uses nothing of them. An older version comes back by `lunafold restore` on a computer, as its own signed change, after what is there went into
+  `kept/files/`. A version that does not check out goes there only, never into the folder. A folder that stays on one computer is closed by the hub's word and opened by
+  a signed one alone. A new computer asks another machine for the stamps that it knows, and says what differs or that nobody was there. What `lunafold status` says of refused changes has a
+  path only when the file is here or a machine of a list signed it, since an agent reads that answer. Why: with no writer without a key there is no second list of waiting changes, no second
+  view and no comparison to build and to test. Closing a folder only stops, but opening it would send up what a person wrote there in private. A
+  signature proves who wrote, not that it is the newest, and only another machine can say that. Cost: no edit and no restore from a phone. A new
+  computer that is alone cannot know whether it was shown an old state. A leaked key stays in the history until that ends. Rejected: a file that waits at the
+  hub for a yes. Source: state.md §18.9, §18.10; keep-here.md §10; router/src/control/routes-files.ts.
+
+## 132. The causes of red checks (2026-12-30)
+
+- **D-1197 A start outlives a short gap in the target's line.** When the router says that the target is `offline`, `run` sends
+  the same start again, for `wsCloseGraceMs` from the first one on, and only then says that nothing was started (jobs.md
+  §13.2). Why: a line that closed a moment ago is mostly back in the next one, and the lists show such a device as `online`
+  in that time. A start in this gap ended with "gpu-box is offline since 02:31" although the server was back 0.2 to 0.5 s
+  later: the person had done nothing wrong, and an agent goes to another machine for it. A test found it that cuts the line of
+  a server right after its start. Asking again is safe: the router refused before it asked anybody (`asked: false`), and the id
+  stays the same (§13.5). From the first lost answer on the older rule counts alone. Between two tries nothing is on its way, so
+  the start can be taken back there as before the first one: a person who ends the call must not see his command begin some
+  seconds later. Cost: who starts a command within `wsCloseGraceMs` after his server really went hears it up to 22 s later.
+  Rejected: to let the router wait for the device, since a request that waits costs time in the hub and dies with it; to show
+  the device as `offline` at once, since each short gap would then pause sessions. Source: jobs.md §13.2; modes.md §2;
+  app/internal/jobs/tools/there.go `put`; router/src/control/job-start.ts `away`.
+- **D-1198 A start believes that its job is lost only when it stays so.** A job whose folder is there and that looks `lost` is
+  looked at again, ten times a second apart, as one whose record cannot be read. A look that another start or the store wakes
+  in between does not count. When its folder is gone at two looks, the start itself is the `lost` job in the list, as before
+  (jobs.md §13.3). It is so too when the folder goes only after the ten looks, or in the middle of one: whoever asks for the
+  list has the starts look for the folder of each job that they noted as lost. Why: a command that takes its own job's folder away
+  takes the keeper's lock first and the folder a moment later. A look between the two found a folder without a lock, noted
+  "lost, and its folder is there", and never looked again. Then the folder went, so neither the jobs nor the starts had it,
+  and the command was in no list any more: whoever had started it saw it disappear. A test was red for it once at GitHub, with
+  a look in that moment. The same single look also took a command that had only deleted the lock for lost for good, although
+  it ran on and its keeper put the lock back: its results never got their proof. Cost: the note of a job whose keeper really
+  went, and with it the proof of its results on a PC or after a restart, comes about ten seconds later. The list shows it as
+  `lost` at once, as before. Rejected: to watch the folder of every lost job for as long as its note is there, which costs a
+  look a second for days. Source: jobs.md §2.1, §5, §13.3, §13.9; app/internal/runtime/starts/end.go `pass`, starts.go `List`.
+- **D-1199 A look on a Windows PC opens nothing where it sees no file.** D-1182 asks Windows by the name. When Windows says that
+  nothing has this name, the file sync asks once more in the same way, and then it saw no file in this look. It opened the name
+  until now, to be sure. Why: while a program puts a new file in the place of the last one, the name can have no file for a
+  moment. A look that opens the name then can meet the new file, and Windows refuses the program's next save. Of 3,000 saves
+  beside a look without a pause one was refused, once in twelve rounds on GitHub's machines. That this opening was the reason is
+  likely and not proved: no log names the program that had the file open, and in that round no look saw the name without a file.
+  In the round before it on the same machine 13,039 of 138,911 looks did. What Windows does not say by the name (a link, a
+  cloud program's file, a disk that is not NTFS) is opened as before. Cost: a look asks twice where it asked three times, so it
+  misses the new file a little more often. D-1200 makes that harmless. Rejected: more questions before the open, since the new
+  file can come right after the last of them. Source: data.md §5.2; app/internal/sync/localfs_windows.go `statAt`;
+  https://learn.microsoft.com/windows-hardware/drivers/ddi/ntifs/nf-ntifs-ntqueryinformationbyname;
+  https://github.com/python/cpython/blob/main/Modules/posixmodule.c `win32_xstat_impl`.
+- **D-1200 A name that the list of a folder has is no delete.** When a look finds nothing at a name that the list of its folder
+  gave it a moment ago, and the device knows a file or folder there, that one is not known now. It is looked at again as a file
+  that a program holds (state.md §8.1), and it is a delete once the list does not have the name any more. Why: one look into
+  the gap of a save (D-1199) sent a delete, and the file, a branch or git's index was gone on every other computer until the next
+  look. Cost: a file that somebody deletes in the very moment of a look goes on the others two seconds later, and one that
+  Windows keeps in its list until the last program closes it goes then. A list that lacks the name in the gap still makes a
+  delete. Source: a test in which one look sees nothing; app/internal/sync/scan.go `walk`.
+- **D-1201 Another device's packed-refs waits while git packs here.** `git pack-refs` writes `packed-refs`, gives its lock back, and
+  only then deletes the file of each branch that it packed. While the `packed-refs` here was written by git here less than
+  `gitLockRetryMs` ago and names a branch at the commit that an older file of that branch still has, the other device's version
+  waits, as for a lock of git's, if it lacks that branch or has it at another commit (state.md §12.3). A file here that came from
+  another device holds nothing up: no git here is about to delete anything for it. Why: when the other version came in between, the
+  branch stood nowhere, and the next look sent that as a delete, so the branch was gone on every device. git runs this by
+  itself, in `git maintenance` and `git gc`. The gap was some milliseconds long with 3,000 branches. Cost: such a version comes up
+  to two seconds later. When somebody begins the repository anew on another device in just these seconds, objects of the old one
+  stay until git's own `gc` takes them. A computer that sleeps, or a git that is stopped, for longer than that between git's two
+  steps is not covered: nobody can see from outside whether git is done. Rejected: to give the branch its file back
+  afterwards, since a branch that somebody deleted looks the same. Source: refs/files-backend.c of git (`prune_refs`, after
+  `packed_refs_unlock`); a test that takes git's two steps apart; app/internal/sync/gitkeep.go `beingPacked`.
+
+## 133. A submodule is a repository like any other (2026-12-30)
+
+- **D-1202 A submodule in a linked worktree is a repository of its own too.** git gives a linked worktree its own copy
+  of each submodule: `.git/worktrees/<name>/modules/<name>`, not `.git/modules/<name>`. All that holds for the
+  repository of a submodule (D-1175, D-1186) holds there: of two commits at once the one that loses gets its own branch
+  in that repository, an object goes only where nothing leads to it, it stays or goes as a whole, and a PC keeps its own
+  values in its `config` (D-859). The warning names the submodule and the worktree. A submodule whose own path begins
+  with `worktrees/` is no longer taken for a worktree. Why: the sync stopped at `worktrees/<name>`. Two commits at once
+  left one of them on no branch on any device. A `git gc --prune=now` on one device took away the commit below the other
+  one's new commit, on both, and git said "missing commit". Cost: none known. Source: state.md §12.3;
+  app/internal/sync/git.go `gitParts` and `inSubmodule`, gitreach.go `objectsOf`; https://git-scm.com/docs/git-worktree;
+  https://git-scm.com/docs/gitrepository-layout.
+- **D-1203 The `packed-refs` of a submodule hides no branch.** As in any repository (D-400), a ref that moved and that
+  git packed before a scan saw it gets its file back before the device commits, and before another `packed-refs` takes
+  the place of this one. A ref whose file git only packed away is no delete. In every repository, a device that never
+  had the router's `packed-refs` on its disk takes that one before it sends its own, and first gives files to the tags
+  and notes that only its own one names. When both devices made one tag, the router's stays, and the other one is kept
+  in `refs/lunafold/conflicts/`. Why: that file went as a whole, so when two devices committed in a submodule and git
+  packed on both (`git gc`, which git also starts by itself), the new branches, the tags and the commit on `main` of one
+  of them were gone on both. In the project itself too, two computers that had the same clone before Lunafold, each with
+  a packed tag of one name, lost one of the two. And a device that knew of the router's file only by its record, as in a
+  folder that it had left out, lost its own packed tags, or wrote over the router's. Cost: a ref that git packed gets a
+  small file again, as in any repository. Rejected: to merge the two files line by line. A line does not say who moved
+  the branch, or whether somebody deleted it. What is left: one tag that both made before they met, packed on one and in
+  a file on the other. The file counts, as after `git tag -f`, and the packed one is only in that `packed-refs`. Source:
+  state.md §12.3; app/internal/sync/gitkeep.go `isPackedRefs`, `synced`, `unpack` and `beforeGit`.
+- **D-1204 The other rules of a repository hold in a submodule too.** Its objects go first, then its refs, then `HEAD`
+  and the rest, and its index last, in the commits of a device and when they arrive. Its refs, `HEAD` and `packed-refs`
+  change only under git's own locks (D-400). A branch that a rebase holds there does not move, and a ref, `HEAD` or
+  index without text goes to no other device. While git holds the `index.lock` of the submodule, nothing goes into its
+  repository or up from it. A folder there whose name ends in `.lock` is a submodule with that name, and syncs. Why: all
+  of it went in one step, so the index was settled before the branch: `main` was of one device and the index of the
+  other, and the next commit would have undone the first. A commit of git's in the very moment of a write, and `git
+  rebase --abort`, each took the other device's commit off the branch without a word. A power cut left a branch without
+  text on every device. An index that came while `git add` ran was lost, and the next commit took the other device's
+  file out again. A submodule named `x.lock` never synced, and nobody said so. Cost: the first upload of a new submodule
+  sends one commit twice, since its folders are there by then. Source: state.md §12.1 to §12.3;
+  app/internal/sync/diff.go `gitUploadPhase`, git.go `lockedRepo`, ignore.go `decideName`, gitkeep.go `gitLocked`,
+  `rebasing`, `emptied` and `checkedOutBy`, apply.go `preload`.
+- **D-1205 A server's change that waits for a yes in a submodule hides nothing of the computer's.** Such a change waits
+  as before (§10.4, D-941). What the computer commits there meanwhile, on that branch or without one, goes up at once
+  under a kept name beside it (`main-from-<device>-<commit>`), so the other devices have it. And before the yes puts the
+  server's files in place, the computer gives the older entries of its own stash a ref each, and puts an index with
+  something staged into `.git/lunafold-conflicts/`, as when they lose a conflict (D-400). Why: the computer's own later
+  commits stayed on it alone, while its status said that nothing waits. The yes wrote over the log of the stash and the
+  index: older stashes were on no ref, and a staged text was in no index. Cost: a branch for each state that the
+  computer sends while the change waits, and one more copy of an index. Rejected: to send the branch itself. The
+  router's version would lose to it, or it to the router's, before the owner has said anything. Source: state.md §10.4
+  and §12.3; app/internal/sync/gitkeep.go `nameHeld`, `beforeGit` and `keepStashes`.
+- **D-1206 In a submodule the same waits for a yes as in the `.git` around it.** A laptop took a machine's commit in a project at once,
+  and held each file of its commit in a submodule for the owner: objects, branch, `HEAD` and `index`, one by one. Now it takes these
+  there too, once the `HEAD` of that repository is on its disk; the same goes for what git keeps about a linked worktree (state.md
+  §10.4). Why: a submodule is a repository like any other (D-1186), and what a machine can write in the `.git` beside it is no less.
+  Until somebody said yes, the files of the submodule were new on the laptop and its git was old, so `git status` showed changes that
+  nobody had made. What git can run, or lets git read its settings elsewhere, waits as before, in its place and under such a name
+  anywhere: a machine that makes a `HEAD` in `modules/x` could else write the config of a submodule named `x/refs/y`, as a branch of
+  `x`. Cost: a branch with such a name, `fix/config`, waits in a submodule and not in the `.git` around it, and the rest of that
+  repository waits with it, so that no `HEAD` names a branch that is not there. A submodule that a machine fetched needs one yes for all
+  of it, since its `config` waits. Rejected: to look only at the place in the repository, which the name of another submodule can
+  fake; to read the file first and see whether it is a commit's id, more code for a rare name. The router's own list stays as it
+  is: a web session still steps up for all of `.git/modules/**`. Source: app/internal/contract/pathrules.go `IsProtectedInGit`;
+  app/internal/sync/git.go `protects`.
+- **D-1207 A staged text stays in an index.** Somebody stages a text and goes on in the file. The index with it is at the router already
+  when the git authority commits over it with its own, or any device whose branch the other one took. The first device then took the new
+  index as an ordinary change, and what was staged was in no index any more: only in the router's history of the index, and as an object
+  that nothing names. Now a device puts its index into `.git/lunafold-conflicts/`, as one that loses (state.md §12.3), when something is
+  staged in it and the one that takes its place lacks an entry of it. Why: a text of a person does not disappear by itself, and it does
+  not matter whose index was first. Cost: both indexes are read once more, and a copy is kept also when somebody only took something
+  back on the other device. An index with SHA-256 ids cannot be read here, so it is not kept that way. Rejected: to keep each index that
+  goes, one for every commit of the other device. Source: app/internal/sync/gitkeep.go `beforeGit`; app/internal/sync/git.go
+  `dropsStaged`.
+
+## 134. A hub in the wrong hands, and ordinary files (2026-12-30)
+
+- **D-1325 What a hub in the wrong hands may not do is a list of tests, and each asks for the same three things.** The
+  real programs run behind a hub that lies (`e2e/src/hostile-hub.ts`): it changes, repeats, holds back, reorders, invents
+  and hides messages, answers and pieces of files, and writes into its own tables. For each attack the test wants that it
+  does not happen, that every file is as it was, and that `lunafold status` has one line about it, however often the hub
+  tries. The line has the word "hub" and names the file, the machine or the command; its other words are free. A change in
+  a format that a program does not know has a line that says to update Lunafold instead, and changes nothing. What a
+  server did not take stands in the status of a computer, since nobody looks at a server. A lie that brings nothing new,
+  such as a change or a start that came already, has no line: an honest hub sends one again after a lost answer. A start
+  is good only for as long as its caller waits for it: after "I do not know yet" the caller may have done the work in
+  another way. A delete that the hub hides harms no file, and still has a line when the next change of that computer shows
+  that one is missing. When all that the hub has goes back to an older state, every computer keeps what it knows, and the
+  line says "older". When the hub takes a removal back, nothing that the removed machine sends counts, and it gets no new
+  `.env` value. A `.env` value that no machine of the owner sealed is not written. A message of a feature that is not in
+  the launch is refused by the machine with `error not_supported`, whatever the hub says, and needs no line: an ack would
+  say that its work was accepted. `e2e/hostile/asleep.ts` has each message from the hub to a machine in one of two lists,
+  asleep or awake, and a test holds them against stream.md §5, so a new message cannot be forgotten. A lie begins with
+  something true and changes only fields that the contract names, so the tests do not know how a change is signed. Why:
+  the hub runs in the cloud, and who breaks into it may at most read, delete the cloud's copy or hold something back.
+  Without tests that begin with the attack, a check that nobody calls looks like protection. The attacks that still get
+  through stand in one list, `e2e/hostile/red.ts`, with the part that will hold them off and the words that they fail with
+  today. A run is red when one of them is held off or fails in another way, so the list is never old. Cost: about 20
+  minutes of `make hostile`, which is not part of `make test`. A part that is half built changes the words, and its line
+  with them. Rejected: to leave the red tests out, since a test that never runs fits its product no more after a month; a
+  hub written anew for the tests, which would agree with the programs where the real one does not. Source: e2e/hostile/,
+  `make hostile`; files-api.md §7, §8; stream.md §2, §5; jobs.md §13; keep-here.md §1; values.md §10.
+- **D-1326 Ordinary files have tests of their own, with real files, and a limit holds back one file and no other.** People
+  keep sheets, letters, photos and videos in the folder, without Git and without an agent. The tests make such files
+  themselves (`app/internal/testfiles`: whole xlsx, docx, pptx, pdf, jpg, png, mp3, mp4, zip and csv, from 0 bytes to 3 GB,
+  with names in every spelling) and save them as Excel, Word and LibreOffice do. They ask for the same everywhere: a file is
+  never empty, never gone, never a mix of two, and nobody gets a conflict copy when one person worked. A file over
+  `maxFileBytes`, and one that the hub has no room for, stays whole where it lies, has its name in `lunafold status` there,
+  and everything beside it goes on, also in the same folder or project. A name that is gone for a moment while a program
+  saves is no delete. A download that was cut goes on with the pieces that are there. A computer without an agent and
+  without Git is complete, and no command calls that an error. Why: a file that does not sync and is not named is found out
+  when somebody needs it on the other computer. What does not hold yet stands in two lists, `ordinary_red_test.go` in
+  `app/internal/sync` and `e2e/ordinary/red.ts`, each with the part that will make it green and the words that it fails with
+  today; a run is red when one of them holds or fails in another way. Cost: about two minutes in the tests of the file sync,
+  9 GB of free disk for the video of 3 GB (without them the test says that it did not run), and about four minutes end to
+  end. Rejected: example files in the repository, which would be large and few. Source: e2e/ordinary/ and
+  app/internal/sync/ordinary*_test.go; state.md §2.5, §4, §8.1.
+
+## 135. The files that a command keeps (2026-12-30)
+
+- **D-1335 A command on another machine keeps the files that it started with: what changes elsewhere in its project waits on
+  that machine until the command ends.** jobs.md §13.11, state.md §8.4. What the command writes goes out as ever, and every
+  other project and machine goes on. Why: a training that loads a module late, starts its loaders anew or reads its settings
+  once an hour got the edits that its owner made for the next run, and nobody saw it. Cost: whoever works in this project at
+  that machine has older files until the end, and so has a second command (D-1339). Rejected: a copy of the project for each
+  command. It needs the room once more, packages and `.env` values once more, and a way home for the results. To stop the sync
+  of the whole machine: other projects there would wait for days. Source: jobs.md §13; app/internal/sync/apply.go
+  (`applyItems`), leaselost.go (`lossAt`, a folder that stays as it is).
+- **D-1336 The notes of the starts are the one truth, and the file sync asks for them in each round.** jobs.md §13.11. It
+  begins with `launching`, which is on the disk before the command. It ends because the target names the folder no more. Why: a
+  mark of its own in the sync's database would be a second truth, which a crash between the two leaves behind for ever, and a
+  call at each kind of end is one that somebody forgets. A start that waits holds nothing, so it can never wait for itself, and
+  a yes that takes a day holds nobody up. The note says that a command keeps its files, and not that it is `live`: so one from
+  an older release, which was told that it sees each edit, still does. Cost: after an end without results to send, the changes
+  come up to `rootLookIntervalMs` later. What changes while a start waits is in its files, also half of an edit that is being
+  made. A list of jobs that cannot be read ends nothing, since waiting loses nothing. A job that is `lost` holds nothing. Source:
+  app/internal/runtime/starts/launch.go (`toLaunching`), end.go (`pass`); app/internal/sync/engine.go (`step`, `nextWake`);
+  app/internal/jobs/store/store.go (`List`).
+- **D-1337 What waits, waits by its name, and AppliedSeq moves past it.** state.md §8.4. The names go into the list that the
+  device saves anyway for paths that it has to ask the index for (`Meta.Refetch`), in one transaction with the position. Why:
+  the index always has the newest version, so nothing that waits can expire, and it takes no room. With AppliedSeq below the
+  first change `Apply` would never end, and no other project of a server would get a command. Every kind of file waits: a branch
+  of the others beside the files of before looks to git as if somebody had taken their work out again, and one `git commit -a`
+  of the command would do that to all of them. Cost: a pull of thousands of files into such a project makes the saved list
+  long, and it is written with every save. A project that is renamed elsewhere is on this disk twice until the end. After a
+  restart nobody knows who deleted a name, so on a computer the delete of a rule file then waits for `lunafold review`. Rejected:
+  a list of its own on the disk, since an older release that takes over would never bring in what is on it. New files as an
+  exception: a new script beside the old modules that it imports would fail in ways that nobody understands. Source: app/internal/sync/engine.go (`persist`), apply.go (`advanceApplied`, `fetchPaths`);
+  app/internal/runtime/runner/project.go (`arrived`).
+- **D-1338 A file that both sides changed stays as the command has it, and both versions are made after the end.** state.md §8.4,
+  §8. While a change waits at a path, this device sends nothing for it. Why: the way of state.md §8 renames the file and puts the
+  other version in its place. Under a command that has it open this takes the file away from it, and a metric that is saved
+  each minute would make a new copy each minute. After the end the device is one that was offline for as long, and that way is
+  tested. The same holds in `.git`, also for a device that is git's authority: it must not send its version on top of one that it
+  has not looked at. And it holds for a path that the router refuses because of another spelling, a file above it or files below
+  it: today's answer to those is to rename or to bring back on this disk, and without that a refused path would keep the
+  whole commit back, with the results of other projects in it. Cost: until the end the command's version of such a file is on that one disk, and a disk that breaks takes
+  it along. Its other results are in the hub as soon as they are written. Rejected for now: to send it at once
+  under the copy's name and to go on with that copy at each save. It keeps the text twice, but needs a name and a version for
+  each such path that outlive a crash, and a change of its own kind in every commit. Source: app/internal/sync/upload.go
+  (`filter`, `commitFailed`, `resolveConflict`), conflict.go (`setAside`).
+- **D-1339 A second command in the same project starts at once with the files that are there, and says so.** jobs.md §13.11. The
+  first line of its output names the command that the changes wait for, and its job says so after its end too: the last lines of
+  a long output are all that an agent reads, and tests that are green with the code of before are worse than none. The same
+  command typed again is answered with what to do about edits that it does not see. Why: one folder has one state. To wait for
+  the first command can take days, also for a look at a log, and to let the changes in would break the promise to the first.
+  Cost: who writes a new script and starts it beside a training does not find it there. He reads why, and can stop the training,
+  take another machine or bring that file by a command. Commands that overlap without a pause keep the project still for as
+  long. Source: jobs.md §13.4, §14.4; app/internal/jobs/tools/words.go (`heads`, `refusal`).
+- **D-1340 Every command keeps its files, and `live` is the one way out.** jobs.md §13.11, §13.2. Nothing is guessed from the
+  command. Why: a list of programs that have to see each edit is never complete, and a wrong guess to that side changes the files
+  under a training in silence. Forgotten for a dev server it costs an edit that does not show, and `run`, `jobs` and `lunafold
+  status` say why. Cost: one more word for a dev server or a watcher. Source: jobs.md §13.11.
+- **D-1341 That changes wait is a note of the job, and nothing new in the reports of the file sync.** jobs.md §10, §13.11. The note
+  `changes` goes where every note goes: to the hub, the page, the tool `jobs` and `lunafold status`. The device's files are
+  `syncing` meanwhile, so nobody says that all is up to date. Cost: the page still counts the changes as behind, and only the job's
+  line says why. A hub from before drops the note. `.env` values do not wait: a program has read them at its start, and one that
+  the owner takes back has to go at once. Source: router/src/control/jobs.ts (`takeJob`); config.md §3.
+- **D-1342 While anything of git waits in such a project, only git's new objects go out of it.** state.md §8.4. Why: the index of
+  the owner changes with each `git status` and then waits here. A branch that the command moved would go up beside an index of
+  before, and the next commit on another device would take the command's work out of the branch again, without a word: tried with
+  plain git. An index goes with what is checked out (§12.3), so both go or none. The rule is for every `.git` of the project,
+  since the commit of a submodule stands in the index of the repository around it. Deleted objects wait too: whether something
+  leads to them is not known before the branches are here, and to ask that every `gitLockRetryMs` for days would cost more
+  requests than a free hub has. Cost: the commits of a command come home at its end, and until then their branch is on that disk
+  alone. Their files and objects are in the hub at once. Source: app/internal/sync/upload.go (`filter`), gitkeep.go
+  (`checkedOutBy`, `unpackScanned`), gitreach.go (`objectFate`, `notGone`).
+- **D-1343 A command that keeps its files begins on whole files.** jobs.md §13.11, state.md §8.4. `Hold` says no while something of
+  the project waits or a commit that the router told of is not read yet, unless another command keeps the project already. Why:
+  what waited for a command comes in with one round, and that round can be cut by the network, by a full disk or after
+  `runResultsSendMs`. A command that began right then would keep half of it for days. And a start right after a job that was
+  `lost` had the files of before, with nobody else running and no word about it. The check, the start's place on the list and the
+  hold are one turn of the file sync, so nothing gets in between. Cost: a start can wait for a round that brings a large file of
+  another project, and it says so. A commit of git that its device sends in several parts can still be cut by it, as today at
+  any moment. Source: app/internal/runtime/starts/prepare.go (`last`, `here`), end.go (`flushed`, `prove`);
+  app/internal/sync/apply.go (`keepWaiting`).
+
+## 138. A server holds the whole folder, after a yes (2026-12-30)
+
+- **D-1360** A server gets the whole folder, as a computer does: without the private projects, and never a `.env` value
+  without a yes of its own. The list of projects on a server (server-projects.md) is asleep behind one name,
+  `contract.ServerProjectLists`; only tests wake it. Why: with a list a person had to know which project is where, and a
+  file that nobody had asked for was missing exactly when it was needed. Cost: a server needs room for everything, a
+  first copy takes longer, and whoever gets into a server reads all projects but the private ones. Rejected: to take the
+  list out, a large change close to a launch for no gain. Source: whole-folder.md §1; app/internal/contract/deps.go.
+- **D-1361** The person says yes to that once for each server, before anything is installed there, and sees the number of
+  projects and their size. The hub keeps the yes with the server and gives it no name of a file before. Why: it is the
+  hub that hands out the files, so a program on the server that does not know the rule cannot get around it. Cost: one
+  more question at an add. Rejected: to keep the yes on the server, where the one who should be asked is not. Source:
+  whole-folder.md §1; router/src/control/whole-folder.ts.
+- **D-1362** A server from before has no yes, also one that already had a list or everything. It waits: it takes and
+  sends nothing, runs no command, changes nothing on its disk, and every place names the one command that asks. Why:
+  nobody ever agreed to more than what lies there. A file that a command left there goes up after the yes, so nothing is
+  lost by waiting. Cost: after the update each server stands still until its owner types one line, and what was written
+  there is on that one disk until then. A runner that is newer than its hub waits too, until the hub is updated. Source:
+  whole-folder.md §2; app/internal/runtime/node/node.go.
+- **D-1363** What a server without the yes may ask and hear is a short list of what is allowed, and a route or a message
+  that comes later is not on it. Why: a list of what is forbidden forgets the next one. Cost: a new message that such a
+  server needs must be added by hand. Source: whole-folder.md §2; router/src/control/whole-folder.ts.
+- **D-1364** Only the add on a computer gives the yes, over SSH: with the code of a new server, or by `POST
+  /v1/devices/{id}/whole-folder`. The web app cannot. A server that came by a pasted line waits until `npx lunafold add`
+  names it. Why: the add sees the free room, and speaks with the very machine that the yes is for. Cost: a second line to
+  type for a server that was added by the line. Source: whole-folder.md §1; machine.md §6.7.
+- **D-1365** An admin's code that gives a server a new token takes the yes away. Why: another machine may stand behind the
+  same name from then on. Cost: one more question after such a repair. Source: auth.md §3; router/src/control/devices.ts.
+- **D-1366** Room is all or nothing. The add compares the folder with `machineSpaceMaxPercent` of the free disk before it
+  installs anything, the server does so before a first copy, and both numbers stand in one sentence everywhere. Why: a
+  server with half of the projects looks like one that has all. Cost: a server that could hold the most important half
+  holds none. The add does not measure a server that has files of Lunafold already, since it cannot know how much of the
+  folder is there; the server itself does. Source: whole-folder.md §3; state.md §8.1.
+- **D-1367** A server that was removed gets nothing new, also one that was off and comes back later with its old key, and
+  it empties the `.env` values when it hears of it. Nobody can promise more: files and values that a machine had can stay
+  there, and the contract says so, with what to do: change the secrets that it had. Why: a promise that a program on
+  somebody else's disk cannot keep is worse than none. Source: whole-folder.md §4; values.md §6.
+- **D-1368** What the router has and belongs on a disk is there, or it waits by its name. Each full look compares the
+  records with the disk and fetches what is recorded and was never seen here: any file, also inside a `.git`, and any
+  folder. Three ways into a gap are closed besides. Whether the worktree of an entry from another device has its
+  folder here is asked with the rules for what comes, not with those for what is sent. When the file `gitdir` of an
+  entry is here and leads to a folder that syncs, the rest of the entry is written too. And a path that is to be
+  fetched again stays so when the feed brings the version that its record has already, also when that pull ends early.
+  Why: a device records what it does not write, such as the notes of a worktree on another computer, and that answer
+  was final: the look that finds what is missing (D-608) left out every `.git` and every folder. On a disk that was
+  full for a while, a `.gitignore` that waited for room made each such worktree count as another device's, and a
+  server had a repository without its `index`, `HEAD` or `packed-refs`, with no word about it. Cost: a pass over the
+  records in each full look, which was there already. The text that says where such a worktree lies stays in memory,
+  so the router is asked for it once after a start and not with each look. Notes of a worktree can come to a disk
+  whose `.gitignore`, still on its way, leaves that folder out; they do no harm there. A file that git deleted here in
+  the short time in which a rule file waited comes back: one too many is better than one too few. Rejected: to repair
+  only the three ways. The next one would lose a file again. Source: state.md §8.1, §12 (1.);
+  app/internal/sync/apply.go (wantingToo, applyItems), worktree.go (syncs, staysBy, leadsAway).
+- **D-1369** The storm of a server plays the whole folder. `TestServerProjectsStorm` has a server with everything, and
+  in one part of four a third computer in its place. It checks more than before: the server has the router's tree
+  whole, after its first look and at rest, with git's notes measured by their own text and not by what the device makes
+  of them. A job that begins while nothing waits in its folder finds all of it. A restart at rest sends nothing. The
+  storm of a server with a list is `TestServerProjectsListStorm`. It runs every night and not with each change, since
+  the list is asleep (D-1360). Cost: a fault of the list is seen a night later. Source:
+  app/internal/sync/used_storm_sync_test.go.
+
+## 139. Every file goes the ordinary way (2026-12-30)
+
+- **D-1370 One file that cannot go waits alone.** state.md §2.5. A file that has no room at the router, or no day, is sent by itself, like the
+  first copy of a project: with the same wait, the same new try and the same place in the status. Everything else of its round goes:
+  edits, deletes, and the rest of a new project. Why: a refusal ended the whole round, so one film held back each later edit, and a new
+  project waited whole for one file in it. The deletes waited too, so nobody could make room by deleting. A router takes pieces until its
+  room is used up, so a file that could not fit also filled the room with pieces of no use. Now the device compares before the first byte.
+  A file of `dataMinBytes` or more goes last and never takes the part that is kept for the newest work. Cost: such a file is a commit of
+  its own and arrives after its project, so for a while the other machines have the project without it. An edit in a full router asks the
+  router once more. When a text was renamed and changed, the delete of its old place waits with it, by a rule about size: a delete
+  that has nothing to do with the new text can wait too, and it is still named by the count. Rejected: to leave the file out of the
+  sync until its owner acts, since nobody would try it again. Source: app/internal/sync/alone.go, blobput.go, firstcopy.go.
+- **D-1371 A repository goes whole or waits.** state.md §2.5. When a file in a `.git` has no room or is over `maxFileBytes`, all that
+  changed in that `.git` waits with it, and the working files go. Why: a pack over `maxFileBytes` was left out while the branches went, so
+  git on the other machines had a branch without its commits. Cost: commits that do not need that file wait too, such as those after a
+  `git gc` that made one large pack. To know which ones do not, the device would have to walk the history in each round. Source:
+  app/internal/sync/alone.go, upload.go (`filter`, `stillIncluded`); https://git-scm.com/docs/gitformat-pack.
+- **D-1372 What is only here for its size has a name, a number and a way out.** files-api.md §3.2. The warning `invalid_name` has a new
+  rule `no_room`, and `maxFileBytes` names its `limit`. The command line and the page say the file, its size, the limit, and that a line in
+  `.lunafoldignore` leaves it out. `Syncer.Unsent` calls such a file `Held`, so no command on another machine waits for days for it.
+  Why: the status only counted what waits. Cost: at most `syncProblemsMax` of them have a line. A reader from before this shows the words for
+  a wrong name. Rejected: a warning code of its own, which older pages would not show at all. Source: app/internal/sync/alone.go,
+  app/internal/runtime/statustext/statustext.go, router/web/src/state/syncWords.ts.
+- **D-1373 A file that grew over the limit keeps its version.** state.md §2.5. A file over `maxFileBytes` was treated like one that a rule leaves
+  out, so the device forgot which version it had been. Made small again, its text became a conflict copy of its own person, and the old
+  text came back in its place. Deleted, the old version stayed on the other machines. Now the record stays while the file is too large.
+  Cost: a delete of a file that is too large now deletes its older version elsewhere too, as it does for every other file; the
+  history keeps it. Source: app/internal/sync/scan.go (`over`), diff.go.
+- **D-1375 The separate way for very large files is asleep.** config.md §3, data-moves.md §2.1. `LUNAFOLD_BIG_FILES`, exactly `on`, wakes
+  it: a variable of the hub, and of a device only together with `LUNAFOLD_TEST_HOOKS=1`. No setup and no command writes it. Asleep, a
+  device says no `data`, builds no data layer and opens no line for it; the hub says no `data: true`, counts no device as one that has it,
+  and answers each of its messages and routes with `not_supported`. Each end keeps to this alone: a hub that says `data: true` wakes
+  nothing on a device, and a device that says `data` wakes nothing at the hub. Why: every file goes the ordinary way, whose limits are now
+  said by name (D-1372), and a second way for the same files is a second place where one can be lost. Protocol v1 keeps all of it, so
+  older programs hear a clear refusal. Cost: a file over `maxFileBytes` does not sync, what git ignores stays on its machine, and both
+  packages stay in the program without a caller. Rejected: to take the code out, which could not be undone in small steps. Source:
+  app/internal/contract/config.go (`BigFilesOn`), router/src/app.ts, e2e/test/big-files-asleep.test.ts, which counts the calls.
+- **D-1376 What only the separate way knew is an ordinary file now, and nothing on a disk is touched for it.** data-moves.md §2.1. The first
+  round of a device that is asleep turns those records into ordinary ones. A file whose bytes are those of its record stays as it is. One
+  with other bytes goes up on top of that version. One that is not there is fetched and never sent as a delete, since the program of
+  before could have taken it away itself. A file that only a machine had goes up like a new one. The hub ends its own record at the next
+  commit of the path. While the router itself is still one of before, an unchanged file waits for the new one, else it would become a
+  conflict copy. Why: a record that nobody reads any more must not look like a file that a person deleted. Cost: a delete of such a
+  file while its program was off comes back once, and a file that both sides changed is there twice. Source:
+  app/internal/sync/asleep.go, router/src/data/records.ts, app/internal/sync/asleep_sync_test.go.
+- **D-1377 A newer version that only another machine has is named.** files-api.md §3.2, schema/state.json. While the hub has an older version
+  of a file, and the newer one is only on a machine with an earlier program or on one that was removed, its entry says `data: true` and
+  the new optional `dataOn`, that machine's name. The other devices warn `unsafe_path` with the rule `newer_elsewhere`, and no command
+  starts with that file. The words say that the machine needs an update. Why: the file at hand is neither empty nor deleted, it is an older
+  one, and only its owner can bring the newer one. Cost: an older router does not send the name, so a device asks for the whole index
+  again at each new connection until it does. Source: router/src/data/records.ts (`onlyNewerOn`), app/internal/sync/asleep.go (`nameNewer`).
+- **D-1378 `job_start` needs no `data`.** jobs.md §13.1, §13.4, §14.3, §14.5. A device that runs commands says `job_start` alone. A command
+  begins when the file sync has all that the caller had, and its end is told when what it wrote is stored. The answers say that what git
+  ignores stays where it is, in both directions. A start that an earlier program left waiting for a large file ends with its reason and is
+  not begun without that file. Why: without the separate way nobody could run a command elsewhere. Cost: data and results that git ignores
+  have to be brought by hand. Source: app/internal/runtime/starts/prepare.go, app/internal/jobs/tools/there.go.
+- **D-1379 The tests of the separate way run at night.** docs/integration/harness.md. `LUNAFOLD_E2E_BIG_FILES=on` wakes it for a run, `BIG_FILES=on`
+  for make. Three files are only about it and need the word. Four run in both positions, and leave their cases about it out without
+  the word. Why: each push tests the program that people get, and the sleeping code must not rot. Cost: a fault in it is seen a night
+  later. Source: e2e/src/position.ts, .github/workflows/nightly.yml.
+
+## 140. The results of a command come home by name (2026-12-30)
+
+- **D-1380 A start names its results, and nothing else that git ignores goes along.** `lunafold run gpu-box --results outputs/ --
+  python train.py`, or `results: ["outputs/"]` from an agent: files or folders, at most `runResultsMax`, seen from the folder of
+  the command. Why: git ignores what a training writes, such as `outputs/` and model files, so the file sync leaves it on the
+  machine where it was made. A line with `!` in a `.lunafoldignore` lets a folder in, but a person had to write it, and it counts
+  for every machine and for good. Cost: who names nothing gets nothing of what git ignores; the end of the command says that it
+  stays there (D-1389). Rejected: to guess the folders by their usual names, since a guess sends what nobody asked for. Source:
+  jobs.md §13.12, §14.8.
+- **D-1381 The results are entries of the space with one mark, and take two steps of their own.** They go through the hub as every
+  file: pieces, retries, limits, history. The entry says `result: true`, and to the look at the folder, the comparison and the
+  apply of a device it stays a file that git ignores. One step sends the named ones when the command has ended, another puts one
+  that came in its place. Why: one way for the bytes, with one set of crashes that is tested, and none of the rules for deletes,
+  renames and edits can take a result for a file that a person changed. Cost: one more field in the entry; two steps that no other
+  file has; and a machine of the owner, also a server, can put a file at a path that git ignores on his other machines. It could
+  write each file that git tracks before, and what lies at the place is kept beside it. A SQLite database is no result while a
+  part of it lies in a file beside it: it stays and is named, since alone it would have other rows. Rejected: one rule for all
+  machines that lets the folder in. Old files of the same folder on every other machine would begin to travel, though nobody named
+  them there, and a delete on one machine would take the file from all. Also rejected: a store of its own beside the file sync.
+  Source: state.md §3, §10.5; app/internal/sync/results.go.
+- **D-1382 Everything below a named path comes, once the command has ended.** No clock and no list decide what the command itself
+  wrote. Why: a clock that was set back, `cp -p`, `tar` and `mv` give a new file an old time, and a list made before the start is
+  one store more that can be lost; a result that stays behind in silence is the worst case. So a command that does nothing also
+  brings what an earlier one left there, and the tool tells an agent to name only what its command writes. And only at the end,
+  whatever the end was: a checkpoint of 2 GB that is written again in each epoch would be a new version each time, and four of
+  them fill the room of the hub, so that no other file could go. Cost: old files in a named folder come too, so who wants less
+  names a folder further down. A machine that is lost for good in the middle of a command takes with it what the command wrote so
+  far. Source: jobs.md §13.12; config.md §9 `storageBudgetBytes`.
+- **D-1383 Nobody can name what must not travel.** The built-in exclusions, the never-synced list, the names under which programs
+  keep secrets, protected paths, a `.lunafoldignore` and a folder that is kept on one computer count for results too, and so do
+  `.git`, a repository of its own, links and everything outside of the project. Only what git ignores can be named. It is checked
+  on the computer that asks, before a file is sent; on the machine that runs the command, before it says yes; and for each file on
+  both ends. Why: `.env` and keys are ignored by git as well, so a name like `.` would else take them along, and git's line may be
+  there to keep a file private. A file below a named folder that can hold a secret is left out and named. Cost: a result that is
+  called `model.key` or `token.json` has to get another name. Source: state.md §10.2 to §10.5; data.md §2.1; jobs.md §13.12.
+- **D-1384 A result that landed is a file that git ignores again.** An edit or a delete of it reaches no other disk. Why: a
+  command that empties `outputs/` before it writes would else take the results of the one before from every computer, also from
+  one that slept and never had them; and `git clean -xfd` on one computer would take them from all. The next result at the path
+  replaces a file that nobody changed since. When somebody did, both stay: the one that was here gets the usual conflict name,
+  where D-113 would have kept the new one out, and it gets it only once the new one is on the disk whole. Both stay as well when
+  the new one can be half of a file, because its command was cut off within `dataSettleMs` of writing it (`cut`). Only with the
+  whole project the results in it are deleted at the hub: else the project would come back for them. Tried first with every folder
+  that syncs: a command that emptied `checkpoints/` then took the only copy from a hub from which a sleeping computer had yet to
+  get it. For the same reason nothing is deleted for a result of another kind, such as a file where a folder was. Cost: a file can
+  be deleted on one machine and still lie on another; a result takes its room in the hub until its project goes or somebody
+  deletes it at the hub; a computer that joins later gets each result that the hub still has; a rename of the project counts as
+  its delete, so a computer that has yet to get them then does not; and what was deleted on a computer comes back there when a
+  start on it names it again. Source: state.md §8.1, §10.5.
+- **D-1385 A result never takes the last room of the hub.** It is an upload that can wait (state.md §2.5): those that fit go, the
+  others wait and are named, and code goes on. `endSeq` waits for them too, so nobody says that all is here. A file over
+  `maxFileBytes` never goes; it is named with its size and holds nothing up. Why: one training can write more than the hub holds.
+  Cost: a job can stay without `endSeq` for as long as the hub is full, and its note stays longer than `jobKeepDays` then. A
+  refusal that passes, such as a lock, is no end either: only one that lasts ends a file, and then with its reason. Source:
+  jobs.md §13.12; state.md §2.5.
+- **D-1386 The answer of the target says that it knows the names.** `results: true` stands in it, and a router or a machine from
+  before passes the field over, so the caller can say it. Why: a capability of the device would not tell of an old router, which
+  drops the names on their way. Cost: the command began by then. Its files are where they are, and a new start brings them after
+  the update. Source: jobs.md §13.2, §14.8.
+- **D-1387 A result that cannot land waits, and holds nothing up.** While a command of a start runs in the project on the device
+  that gets it, while the disk is full or a program has the file open, the entry waits outside of the change feed: the applied
+  position goes on, and so does every other file. It is tried again after longer and longer pauses, when somebody asks for it, and
+  after a restart, and the command's end says what keeps it away. Why: a result can be of many gigabytes, and one that stood in
+  the row of all files would keep code from coming; and a command that reads `outputs/` while another machine's `outputs/` lands
+  in it reads half of each. Cost: the applied position no longer proves that a result is here, so the end of a command asks for
+  the results by name (`POST /v1/sync/results`), which looks at the disk; and a start waits for the results that are on their way
+  to its machine, for at most `gitLockMaxWaitMs` without a movement, since it would read the older model without a word. Source:
+  state.md §10.5; config.md §3; app/internal/sync/results.go.
+- **D-1388 The results of a job that nobody saw end go too.** When the keeper of a command was killed or its folder in the job
+  store is gone, its results go at once and again every `dataSettleMs`, until the system started anew or its note goes; only
+  `endSeq` waits for that restart (§13.9). When something of them waits, the note of the job stays longer than `jobKeepDays`. The
+  command can still run then, and so can another one in the project after any end: so only what nothing changed for `dataSettleMs`
+  goes in that time. Why: a result that stays on a rented server in silence is lost with it, and half of a file at home would take
+  the place of a whole one. Cost: a look at the named folders every `dataSettleMs` for up to `jobKeepDays`; and a file that a
+  program leaves half written for longer than that goes as it is. Source: jobs.md §13.5, §13.9, §13.12.
+- **D-1389 What nobody named is not looked for.** The end of a command says in one sentence that everything else that git ignores
+  stays on its machine. Why: to say which folders those are, the machine would have to look through all that git ignores after
+  each command, on a PC open what another program may hold, and tell an agent the names of private folders. Cost: who forgot a
+  name has to know it, and starts again with it, as the end of the command says; the files still lie there. Source: jobs.md
+  §13.12, §14.5.
+
+## 141. What this version has, and what sleeps (2026-12-30)
+
+- **D-1390 One small list names what sleeps, and each door stands in it or is in this version.** The twelve names of
+  launch.md §1 are `SLEEPING` in contracts/ts/src/launch.ts and `Features` in app/internal/contract/launch.go, and there is
+  one question: is it awake. Each route, message, capability, setting and command that belongs to a name stands in a list
+  beside it. Tests hold the lists against the tables of launch.md, and against what the code really has: every route of
+  the router and every command of the program stands in exactly one, sleeping or in this version. So a new door turns a
+  test red until somebody says what it is. Why: a feature that is built and not ready must not be reachable by a way that
+  nobody thought of. To take the code out would touch the parts that stay, and its tests would be lost with it. Cost: a
+  new route or command needs one more line. The code that sleeps is in the program, about as large as before. Rejected: a
+  switch in each feature, which is as many ways to forget one. Source: launch.md; router/test/launch.test.ts;
+  app/internal/runtime/cli/launch_test.go; D-1082.
+- **D-1391 A test wakes a feature by its name, and nobody else can.** `LUNAFOLD_AWAKE` holds names, or `all`. The program
+  and setup look at it only with `LUNAFOLD_TEST_HOOKS=1`. The router gets it from the harness alone, and setup never
+  writes it. No program follows another one: a router that names a feature wakes nothing on a computer, and a computer
+  that names a capability wakes nothing at the router. `sessions` keeps its older variable `LUNAFOLD_SESSIONS`, and `all`
+  does not mean it: most tests run without sessions of our own, also when they need all the rest. Why: a router is a
+  machine in the network. What it may ask of a computer must not grow because it says so. Cost: two variables where one
+  would do, since a new name for the older one would change every place that sets it. `LUNAFOLD_SESSIONS=on` counts in the
+  program without the test hooks, as before. Source: launch.md §2; config.md §3; D-1080.
+- **D-1392 A door that sleeps says so with a reason for a program and four words for a person.** `501 not_supported`,
+  `details` `{reason: "not_in_this_version", feature}`, "Not in this version." The router says it after the check of who
+  asks, a device before anything on it changes, a command on stderr with status 1. `lunafold hook` alone says nothing and
+  ends well: the settings of an agent may still name it from an earlier version, and an agent must not fail for it. Why: an
+  older app or another version of the program has to tell this from a fault that it should try again, and `not_supported`
+  is a code that all of them know (v1 only grows). Cost: sessions of our own keep `403 forbidden` with `sessions_off`, so
+  there are two answers. To change the older one would break who reads it. Rejected: `404`, which looks like a wrong
+  address and says nothing. Source: launch.md §3; files-api.md §3.2; D-1082.
+- **D-1393 What only shows or takes back an access stays.** An app password, an address for notifications and a server's
+  start key from an earlier version can be seen and deleted while their feature sleeps, and `lunafold hooks uninstall`
+  takes our lines out of an agent's settings. Why: an access that nobody can take back is worse than a feature that
+  nobody can reach. Cost: a few routes and one command of a sleeping feature answer. They write nothing new, and give
+  nobody more than they had. Source: launch.md §3, §6 and §7; auth.md §7.
+- **D-1394 A test of what sleeps runs at night, unchanged, with it awake.** Extends D-1130. A third position, `awake`: no
+  sessions of our own, and all the rest awake. `ASLEEP_ONLY` in e2e/src/position.ts names the files that are only about it.
+  A file about something that people have, which uses a sleeping feature as a tool or has one case about it, stays in the
+  run of every push, and its line in `WAKES` says what is awake there. A test holds that each file has a row in each of
+  its positions. Why: a promise that this version makes must not leave the push for the sake of a tool. Code that nobody
+  runs breaks unseen. Cost: a file with a line in `WAKES` does not show that its promise holds with nothing awake, so a
+  line has as few names as it needs. A fault in what sleeps shows the night after. Rejected: to write these tests anew
+  with another tool, which would change the promises that hold today. Source: e2e/src/position.ts, wakes.ts;
+  docs/integration/harness.md, nightly.md.
+- **D-1395 The page follows its router, and shows no door that sleeps.** `DeploymentStatus.awake` names what is awake and
+  is absent in this version, never empty. The page is served by the router that answers it, so the two never differ for
+  longer than one load. Why: a button that answers "Not in this version." is a door too. Cost: one optional field, which
+  only tests ever see. Rejected: a list in the page itself, which would be a second place to wake a feature. Source:
+  launch.md §2; files-api.md §14.1; D-1081.
+
+## 142. An older version comes back on a computer (2026-12-30)
+
+- **D-1400 The computer brings an older version back itself.** `lunafold restore` reads the version from the router,
+  checks it, and writes it into the folder. It then goes up as an ordinary change of that computer, and what was there
+  before is one version more in the history. Why: the page changes no file, and it was the only way to an older version.
+  A change that the router makes has no computer behind it that can stand for it. A program that runs the command can do
+  no more with it than with the file itself. Cost: the content travels down and its commit up, and without a daemon the
+  others get it later. Rejected: `POST restore`, which stays for older pages; a tool of its own for agents, since they
+  have the terminal and `--json`. Source: files-api.md §8.11; app/internal/sync/bringback.go;
+  app/internal/runtime/cli/history.go.
+- **D-1401 What lies there is in the history, or is copied beside first.** Only the router's current version counts as in
+  the history: an older one can be pruned tomorrow. The copy has the name of a conflict copy, so the rules that keep a
+  file on this computer keep its copy here too. What is saved while the command works stays, and a file that a program has
+  open to write is refused: its next text would go into a file without a name. Why: no text of a person may go because he
+  asked for another one. Cost: an edit of the last seconds, which would have gone up by itself, leaves a copy that the
+  person has to delete. Rejected: to wait for the sync first, which can be paused, offline or held. Source: files-api.md
+  §8.10; state.md §5.4, §8.
+- **D-1402 A folder comes back one delete at a time, and never over anything.** A delete is the newest deleted path in the
+  folder and all others without a pause of more than `restoreGapMs`: a big folder goes in several commits, and what somebody
+  took out of it last week is no part of that. `history` gives each delete its version, and with it an earlier one comes
+  back. The question says when and where it was, since the last delete need not be the one that a person means. What the
+  router still has and this computer does not comes first, because a mass delete waits for a yes and its files are gone
+  here. It is fetched whole into a temporary folder and then moved in. Two names that this disk takes for one both come,
+  the older one as a conflict copy. Why: half a folder looks like a whole one, and half a `.git` is a broken repository.
+  Cost: the room for all of it is needed before the first file is seen; two deletes within the pause come back together,
+  and a chain of them has no end but the question's times. `GET deleted?chunks=1` gives the chunks with the list: a
+  question for each file would make the router read its log once for each. Source: files-api.md §8.5, §8.10.
+- **D-1403 Nothing comes back file by file in `.git`, no value of a `.env` file, and no old `-wal` beside its database.** A
+  single old file of git names commits that may be gone, and git has a history of its own (`git reflog`). Git deletes files
+  of its own all the time, so no list shows them: they would hide what a person lost. The values of a `.env` file are never
+  in the file history, and one that was deleted is not brought again (values.md §10.5): the sentence says that only another
+  computer can give it back, and a project that comes back names the ones it had. SQLite deletes a `-wal` once its rows are
+  in the database, and an old one beside it would take the place of newer rows. Cost: a single lost ref needs git's own
+  commands. Source: state.md §8.3, §10.3, §12; values.md; https://www.sqlite.org/wal.html.
+- **D-1404 The router's word is not enough for what is written.** Only the path that was asked for is written, and never one
+  that does not sync: a router that somebody else controls could otherwise put a program in the place of a note. A
+  protected file of a server's can run programs on this computer (state.md §10.4), and one that comes from a server waits
+  for the owner's review otherwise. So it is named before a folder comes back with it, and `--yes` alone, which an agent
+  can say, leaves it out and names it. One file that is asked for by its name comes: whoever asks could write it as well.
+  Cost: an agent that brings a folder back may have to ask the person for these. Source: state.md §10.3, §10.4;
+  files-api.md §8.10.
+
+## 143. The room, before the first upload (2026-12-30)
+
+- **D-1405 Before the first upload setup says whether the folder fits, and nothing goes up in part without the person's
+  word.** Right before the program that sends files starts, setup counts what would sync and compares it with what the hub
+  can still take. Everything fits: one line, no question. Else it names what there is, what fits, the largest projects and
+  every file that is too large, and the person keeps projects here, leaves a folder out, adds storage or answers `go`. An
+  answer that nobody has, from the program or the hub, is said and asks the same. Why: a folder of 8 GB on the free plan
+  went up as far as it fitted, the rest waited, and setup had said nothing of it: the person met it on another computer.
+  Cost: a look at every file before the end of setup, and one more question for a folder that is too large. What changes
+  on the disk after the look is not in the answer, so it is a forecast, and the device's status is what counts later.
+  Source: state.md §2.6; setup/src/run/room.ts, setup/src/steps/start.ts, setup/src/join/run.ts.
+- **D-1406 The program counts, with the sync's own walk, rules, projects and order.** `lunafold first-look --room` is the
+  only place: setup asks it and shows the answer. The room comes from fields of `GET /v1/status` that are there since
+  D-505, so an older hub works, and one without them counts as "nobody knows". Why: a second count in setup would drift
+  from what the sync does, and say that something fits which then waits. Cost: names, sizes and times only, so a file
+  that the hub has under another path counts although it would cost no room, and a big file that would go through the
+  data layer counts as if it went to the hub. Both say too much. The agent's own files say too little: its setup and
+  conversations use the same room and are not counted, since their rules are another part's. When not everything fits and the hub
+  has files already, the index is read once. Rejected: an answer of the hub to a list of contents (`POST
+  /v1/blobs/missing`): it needs the hash of every file first. Source: state.md §2.6, §2.5; files-api.md §14.1;
+  app/internal/sync/roomcheck.go, measure.go, app/internal/runtime/cli/firstlook.go.
+- **D-1407 Without a terminal setup stops there, and the two words are flags.** `--send-what-fits` is `go`, and
+  `--keep-here <name>` keeps a project on this computer, now for `join` too. The facts are the same lines, and the stop
+  (`room_short`) names both flags. Why: a script and a coding agent have to hear the same as a person, and a default
+  either way would be a silent yes to half a workspace. Cost: a script that ran through before stops on a folder that is
+  too large. The hub is made by then, and the same command goes on from there. Source: config.md §7; setup/src/args.ts,
+  setup/src/join/args.ts.
+- **D-1408 What waits has names, and the hub's use has a line.** `SyncWaiting` gets `names` (at most `syncProblemsMax`, the
+  largest first) and `more`, and `DaemonStatus` gets `hub`. `lunafold status` and the page say which projects wait and how
+  much of the room is used. Names go where the names of `problems` go: to the owner's page and an admin token, never to
+  another device. Why: "4.7 GB of older projects wait" did not say which, so nobody could choose. Cost: a few hundred
+  bytes in a report while something waits, and one request for each `lunafold status`, none while it watches. Source:
+  stream.md §7.6; files-api.md §14.1; config.md §3; router/src/control/reports.ts, app/internal/runtime/cli/status.go.
+- **D-1409 The look has five minutes, `setupRoomCheckMs`.** A folder of 200,000 files took 7 s of
+  processor time on a Mac, nearly all of it in the system's own calls, and 70 to 90 s by the clock on that Mac under a
+  load of 400. A network disk can take longer, and then setup says that it could not find out and asks.
+  Why: a limit that a slow disk meets would turn a folder that fits into a question, and none at all would let setup hang.
+  Cost: on a disk that does not answer the person waits that long, with a line that says what setup does. Source:
+  config.md §9.
+
+## 144. Signed commands, signed changes and the yes: the code (2026-12-30)
+
+- **D-1410 A yes has words for everything that it signs, or it is not asked.** The page and the terminal work the question out from the newest
+  list on this computer and the very text that is signed. A list with a difference that has no words (another day key, another name, a folder), a
+  field that this version does not know, a number that is not the next one, or a purpose other than `list` and `deletes` is refused before
+  anything is shown. Several changes at once are all named. Why: a yes that says less than it signs is worse than none, and a caller with a
+  mistake would get a signature for it. Cost: an older Lunafold gives no yes for a list with a newer field and says "Update Lunafold"; a new kind
+  of change needs its words first. Source: trust.md §13.6; app/internal/runtime/yes/words.go.
+- **D-1411 A new key for the yes waits beside the old one.** The locked file is written as `state/trust/yes.new`, and takes the place of `yes` when
+  the newest list names it. Each signature takes the file whose public half the list has. Why: the list that brings the new key is signed with the
+  old one, and between the two the program can end, or another computer can be quicker. Written in place, that would cost the owner his yes on
+  this computer. Cost: one file more for a moment. Source: trust.md §13.5; app/internal/runtime/yes/key.go.
+- **D-1412 Enter alone and a page that closes are no "No".** They sign nothing and leave the question where it is. Only the button is a no. Why:
+  for many deletes the no brings the files back, and an empty password must not decide that. Cost: the question comes again. Source: state.md
+  §18.7; app/internal/runtime/yes/terminal.go.
+- **D-1413 The page is one for each program that asks, not one for each computer.** Two commands at once have two pages with an address and a
+  secret each. Why: one page for all needs a second way between programs through which an answer travels, and that way would have to be guarded
+  too. Nothing is lost by it: a list is good only as the next one of the newest, so of two yeses at once one counts and the other question comes
+  again with new words. Cost: two tabs in a rare case. Source: trust.md §13.1; app/internal/runtime/yes/page.go.
+- **D-1414 On Linux the yes is a password.** On a Mac and on Windows the page asks for a passkey of the system, and for a password where the browser
+  has none or gives one of another kind. Why: the browsers on Linux have no common way to ask for the person, and a passkey that answers after a
+  click is no yes. Cost: no finger on Linux. One constant (`passkeys`) leaves the password as the only way everywhere. The kinds of passkeys that
+  count are those of trust.md §5.3; they were tried with Chromium's virtual authenticator, not yet with a real finger. Source: trust.md §5.3;
+  app/internal/runtime/yes/passkey.go.
+- **D-1415 A machine keeps its id, its keys and its kind for good, and one that was taken off never comes back.** Each machine and the hub
+  compare a new list with all lists before it. The same id with another key, the same key under another id, and an id that a list had dropped
+  are refused, in a list of the recovery code too. Why: what an old key signed would count again, and a stolen computer could come in
+  again under its old name in the question. Each machine also keeps those apart that it saw taken off (`dropped` in `lists.json`): nothing
+  empties that, and they count for nothing there even while the newest list names them, since a hub can answer a removal with another computer's
+  list. Cost: a machine that is added again is a new one, with new keys, and `lists.json` grows by a line for each removal. Source: trust.md §3.2,
+  §11.3, §17, §18; app/internal/signing/list.go, dropped.go; router/src/control/lists.ts.
+- **D-1416 A list counts only once it is on the disk, and a file that cannot be read is no missing one.** With a full disk or a broken file the
+  machine signs nothing, believes nothing and changes nothing, and never makes a new key in the place of one that it cannot read. Why: a machine
+  that forgot its newest list would believe one that was taken off. Cost: a broken `lists.json` needs its owner, who adds the computer again.
+  Source: trust.md §10.1; app/internal/signing/book.go.
+- **D-1417 A machine asks for the lists from the newest one on, that one too.** So it sees by itself when the hub shows another list under a number
+  that it has, or has lost some: then a computer sends them again. `hello.trust`, `welcome.trust` and the header `Lunafold-List` are not built:
+  they said the same with three more fields. The lists for a machine that was taken off come with the answer to `POST /v1/trust/token`, only to
+  the key that stood in a list. Why: less code, and a stranger learns no names. Cost: one list more in each answer. Source: trust.md §11;
+  app/internal/signing/fresh.go, keeper.go.
+- **D-1418 After a refused token the program waits for the next answer, and does not end.** It asks with its day key at once, after 30 seconds when the
+  hub was away, and after an hour when the hub said no. Only a signed list without this machine ends it. Why: a hub that lies or lost its storage must
+  not stop a server for good, or make it take the owner's values out of its files. Cost: a server that the hub forgot asks once an hour.
+  Source: trust.md §3.5, §10.2; app/internal/signing/keeper.go; app/internal/runtime/runner/trust.go.
+- **D-1419 A machine never forgets that it used the number of a start, also with a full disk.** The note of a start that ended and cannot be written
+  is emptied and stays, since that needs no room. An empty note counts as refused. A start whose own note cannot be written does not run, and the
+  machine gives no certain answer. A note from before the signatures names nobody who signed, and its command never begins. Why: a note that is
+  deleted lets the same signed start run a second time. Cost: a small file for each start until its number is no good any more. Source: jobs.md
+  §15.3; app/internal/runtime/starts/starts.go, signed.go.
+- **D-1420 No word of the hub is certain about a command.** The computer signs as the last step and sends the same signed start again with a new
+  question. Only a signed answer says that it runs, was refused or has ended. An error of the hub, also `not_found`, says that nobody knows yet, and
+  the text of the hub is never shown. Why: a hub that says "it did not start" gets the command run twice. Cost: with a broken hub the caller waits until
+  the start is too old. Source: jobs.md §15.1, §15.8; app/internal/jobs/tools/signed.go.
+- **D-1421 The hub keeps the newest report of each machine, and a computer reads names and kinds only in its list.** A report without jobs takes
+  no report with jobs away, and one from the time to come is shown but never kept as the last. Whoever ends a job that is in no report asks every
+  machine, and so closes its number everywhere. A machine takes its own name from the list too. Why: the hub could swap two names, and
+  a command would run on the other machine. Cost: one signed text for each machine in the answer of `GET /v1/jobs`. Source: jobs.md §15.6;
+  app/internal/runtime/cli/run.go, router/src/control/jobs.ts.
+- **D-1422 The page has no button that stops a command.** It says the command for it, with the id of the job. Why: the page comes from the hub, so a
+  stop from it is a word of the hub. Cost: on a phone nobody stops a command. Source: jobs.md §15.8; router/web/src/ui/jobs/JobLine.tsx.
+- **D-1423 The hub asks for signatures from the first list on, and keeps what is signed in its own places.** Without a list nobody can sign, so the hub
+  works as before. What locks no path is also a change of a machine that is on the list but may not write there: no machine would use it.
+  A signed delete stays for good in a table of its own, packed by folder like the index, but not that of a git object. What a computer signs again stands
+  in a column of its own in the log, which only the feed reads, so no history and no count of versions changes by it. The hub checks a
+  signature only when `before` is too low: inside the transaction of the commit, with the runtime's own Ed25519. Cost: about 200 bytes more for each
+  entry, and a delete that is never forgotten. Source: state.md §18.2, §18.6, §18.8; router/src/control/files/signed.ts, commit.ts, log.ts.
+- **D-1424 One command brings a computer in, and setup sees no secret of the yes.** `npx lunafold` looks into the owner's Cloudflare account. Without
+  a hub it makes one and the first list. With one hub this computer joins it in the same run. A computer that was removed joins again. The
+  installed program alone shows the recovery code, compares the number and asks for the yes: it has the terminal or its own local page, and setup reads one
+  JSON answer with no key and no code in it. Where nobody can see a screen the program answers `no_screen`, setup ends with status 2, and nothing
+  runs. Under an agent it ends so before it signs in anywhere. When another computer sent the first list in between, the run stops with the program's
+  words, and only the next one joins: who began there is the hub's word alone. Why: an agent reads what setup prints. Cost: setup cannot say in its own words what the program asked. The line of the hub's page and
+  `join-check` add no computer any more. Source: trust.md §14 to §16; setup/src/run/trust.ts, setup/src/join/run.ts.
+- **D-1425 What the person did stays done after a cut, and `--recover` asks once.** The record of setup keeps that the list has this computer, and that a
+  hub was taken back without a new list yet. The next run goes on there: no second code, no second question. When only the program knows it, the
+  program says so without a word on the screen. Before `--recover` ends every other key, setup asks whether there is another computer or the code, and Enter
+  alone is a no. A hub that has a list refuses to be taken back without that question (`409 invalid_state {state: "listed"}`), and the computer joins. Why: a
+  second code in the place of the saved one would lock the owner out. Cost: three fields in the record. Source: trust.md §14,
+  §16.4; setup/src/steps/start.ts, setup/src/state.ts.
+- **D-1426 A server is installed first and let in second.** The add brings no code to the server. Its runner makes its keys, setup reads them over the
+  owner's SSH, the program on this computer asks for the yes with the size of the folder, and the signed list goes back over the same SSH. A no leaves
+  Lunafold installed there with no file and no right. Why: the hub is in no step that decides, and a cut goes on with the keys that are
+  there. Cost: where `sudo` asks for a password it asks up to three times. A server that `init --own-host` installs with a code of the hub waits
+  too: setup names the add for it. Source: trust.md §17; setup/src/add/trust.ts, setup/src/add/run.ts, deploy/install.sh.
+- **D-1427 A workspace from before the lists is left alone.** On a computer that it set up, setup says one sentence and stops, also with `--recover`, and
+  changes nothing on the disk or in the account. `uninstall`, then `init --new`, begins anew with the same folder. Why: to move it over would mean to
+  believe what the old hub says. Cost: such a workspace is set up again. Source: trust.md §20; setup/src/steps/start.ts.
+- **D-1428 The question that signs a new computer in is the one that asks for its number.** The computer that is on has one question,
+  `Does My-PC show 739 815 too? If not, say No.`, and it comes only after the new one's signed word. Why: with a number on a screen of its own
+  before it, a hub that sends a made word at once took that screen away before anybody compared, and the yes after it let its key in. Each side works
+  out the id of the new computer itself, reads the folder and the names from the signed list, and takes from the hub only what is shown. A computer that
+  is on the list already, after a cut, shows its number on both sides once more, and nothing is signed. Cost: none. Source: trust.md §4.2, §15.3;
+  app/internal/runtime/joining/letin.go, newcomer.go.
+- **D-1429 A server without a list waits, and so does one that was taken off.** It makes its keys, says `state=waits`, asks the hub nothing, and looks
+  once a second whether `lunafold runner trust` wrote a list. One that a signed list took off starts its inner program again and waits in the same way.
+  Why: the commands that run there go on, and the owner can add it again without a new installation. Cost: a removed server keeps its container until
+  somebody takes it off. Source: trust.md §17, §18; app/internal/runtime/runner/waits.go.
+- **D-1515 A server's right to a project's values stands in its newest signed list and nowhere else.** It takes a copy only when a computer of that list
+  signed it for this server, this place and a higher version. Given values leave a file when such a list takes them back or takes the server off, and
+  by nothing else: no `401`, no `device.copied`, no `ended`, no `again`, no answer without a file. The router's `asks` and `waiting` are a hint that
+  a project has values that lack here: the list decides whether the owner is asked. A server puts that question on no page of the hub: the
+  signed report of a start says it, and the chat of a session names the command. When the router names another folder for a space, the values leave
+  the old file only when the new one can be written. Why: a hub in the wrong hands could empty every `.env` file of a server with one answer. Cost: a hub
+  can still hold a copy back or let a start wait, and a copied server stops until a computer adds it again. Source: values.md §12.1, §12.2, §12.5;
+  app/internal/runtime/values/machine.go, hacked_test.go; app/internal/runtime/runner/runner.go.
+- **D-1516 The hub keeps a signed copy as it came, with every version, and the copy for the recovery code by itself.** It looks at the signature of a
+  copy only so that a program with a fault replaces no good one: that proves nothing to a machine. It answers `no_key` by its newest list, drops the bytes of a
+  copy that this list does not give any more, and keeps the row with the version, also of a file that was forgotten. The copy for the recovery code goes
+  only when a computer forgets the project with `recovery=1`, as `lunafold values forget` does; that of the old place of a project that moved stays.
+  A version above `stampClockMaxMs` counts, at the hub and on every machine, only while the computer that signed it is on the list: else one that was
+  removed could shut a file with a number that nobody gets above.
+  Why: a machine takes no lower version, so a version that is forgotten would shut the file for good, and of two ways the one that keeps a text
+  twice is better. Cost: a small row for each file that ever was, and sealed bytes of old places. Source: values.md §12.1, §12.3, §12.5;
+  router/src/control/values.ts.
+- **D-1517 A computer seals its values for whom its signed list names, and for the recovery code, with numbers from its own clock.** What the hub says
+  (`lacks`, `asks`, held versions, `now`) only orders the asking. A copy has `version` = the higher one of the own clock and one above the highest that this
+  computer itself sent or took, and `edited` from the own clock. The hub's number stands in `replaces` alone. The pins, `lunafold values trust`,
+  `lunafold runner seal-key` and the hour of a new place are gone. Why: a hub that names a key, a time or a number could have values sealed for itself, or use
+  the numbers up so that no later value counts. Cost: one more sealed copy and one more row for each file. When a computer whose clock is hours
+  ahead sent a copy, the copies of another computer for that server are refused until its own clock is there. It tries again by itself, and nothing is lost.
+  Source: values.md §6.1, §12.1, §12.2; app/internal/runtime/values/computer.go, signed.go, attack_test.go.
+- **D-1518 A name leaves a `.env` file of a computer only by the signed `out`, and what does not check out changes nothing.** `out` comes from the record that
+  the sending computer keeps of its own file, and a lost record means that nothing leaves. A file that is missing in an answer, a project that
+  "ended" and an older copy take no name away. A copy that a check refuses is left at the hub, the file stays as it is, and `lunafold status` has one line for
+  all of them. Why: no value may get lost by a word of the hub. Cost: names of an older project with the same path can stay in a file. Source: values.md
+  §10.5, §12.2; app/internal/runtime/values/signed.go, watch.go.
+- **D-1519 What the recovery code opens is kept sealed on the computer until it is in its file, and `lunafold yes --code` goes on after a cut.** Each text is
+  sealed for the computer's own key at once, and the kept one goes only when its file is written. `lunafold yes --code` signs nothing, so it takes the code of an
+  older list too: a file may have no copy for the new one yet. Before a computer is removed, the computer that removes it signs that one's copies
+  for the code again, with the id of the removed one in `was`. When that fails, the person reads it before his yes. Why: the signature of a removed computer counts for
+  nothing, and its values would be lost with it. Cost: a file can be kept twice for a while. Source: values.md §12.3, §12.6;
+  trust.md §16; app/internal/runtime/values/recovery.go, app/internal/runtime/cli/yes.go.
+
+## 145. What the public texts say (2026-12-30)
+
+- **D-1430 `README.md`, the website and `llms.txt` describe the launch and nothing beyond it.** The folder comes first, then
+  commands on any machine, then agents as an option. Both pages have two commands (`npx lunafold` for each computer,
+  `npx lunafold add user@server` for a server), the same six features in the same order, and the same list of what to
+  know before the start: a server gets the whole folder except private projects, a removed machine keeps what it has,
+  whoever gets into the Cloudflare account can read the files and commands and delete the copy there, the size limits, that
+  files left out on purpose are not listed, and that Lunafold is no backup. A
+  protection that no test shows is not promised. Pictures of sessions are gone, and a terminal is typed with the words
+  that the command prints. Why: the texts described sessions, a change of agent and environments, which the launch does
+  not have, and a person who trusts a wrong sentence about loss or access can lose files or keys. Cost: no picture of the
+  product, and none beside a link in a messenger, until real screens are taken. Source: AGENTS.md, "Writing rules for docs";
+  jobs.md §14; config.md §9 (`maxFileBytes`, `doRoomBytes`, `storageBudgetBytes`); state.md §7.2, §8.
+- **D-1431 The guide has one page for each task, and only for what this version does.** It has 14 pages and the map: set up,
+  one more computer, a server, commands and their results, what syncs, `.env` values, coding agents, getting work back,
+  removing a machine, problems, limits and costs, security, commands, and the early version. A page about a sleeping feature
+  goes, with its pictures; its old address leads to the nearest page, not for good, since the feature can come back. What can
+  hurt stands where a person decides it: that a server holds the whole folder, that a removed or hacked machine keeps the files
+  and `.env` values it got, what exists only on a machine before it is erased or given back, which of two commands deletes
+  files, that a changed `.env` value does not reach the other computers, that the older versions are no backup, and what fits
+  without a card. A protection that no test has
+  shown yet is not promised. Why: the guide described sessions, agents that Lunafold starts, ready environments and file apps,
+  which nobody can reach in this version, and a person who follows such a page stands before a door that isn't there. Cost: the
+  guide has no picture until there are new ones of the small page, and a feature that wakes needs its page written anew.
+  Rejected: to keep the old pages with a note at their top. A search leads to them, and nobody reads the note. Source: launch.md;
+  tools/docs/build.mjs; site/vercel.json.
+
+## 146. What is tested before a release (2026-12-30)
+
+- **D-1432 One script makes a whole release without publishing it, and one check says that it is whole.**
+  `tools/release/build.mjs` does on a Mac what release.yml does at GitHub, from a copy of the files that git knows and with
+  packages from the lockfiles, and uploads nothing. `tools/release/check.mjs` reads any release folder: every program, the
+  hub and the package carry one version, the sums are those of the archives, each program is for the system that its archive
+  names, and a program for Windows without a signature is refused (D-864). release.yml runs it before it publishes. The
+  test on clean computers takes such a folder and also goes over a slow line that breaks, from an earlier release to this one,
+  and off, on and off again with each file of the person as it was; a scene that hits its time limit is red.
+  Why: a release could be tried whole only after its tag, and docker ends with 0 when it is stopped, so a test that hung was
+  called good. Cost: the steps of release.yml stand in a second place. Without `--before`, the earlier release is the same
+  code under an older version. A package from an address needs `--allow-remote=all` with npm 12. Source:
+  docs/RELEASING.md; tools/release/; setup/test/clean/; https://docs.npmjs.com/cli/v12/using-npm/config.
+- **D-1433 The whole story of a person is one test, and a packed release brings all of its own parts.**
+  `e2e/test/demonstration.test.ts` goes from an edit that is in no commit to the results that come home, once with git
+  and an agent and once with neither: there one computer has a git that only fails, and the other has none. With
+  `LUNAFOLD_E2E_RELEASE` every program, setup and the hub with its page come out of that release, the hub has to say its
+  version, and nothing that sleeps in this version may be awake. The training ends when the test says so, and not after
+  a time. Why: each part had its tests, but the parts of a release never ran together, and a hub from the checkout hid
+  what is missing in the package. Cost: a run that puts a part of the harness into the hub, such as a clock, still
+  builds the hub from the checkout. The agent, the graphics card and the lid are played, and both computers are one
+  system. Source: e2e/src/release.ts, router.ts; e2e/test/demonstration.test.ts; .github/workflows/proof.yml.
+- **D-1435 The launch is tested on a real Windows PC with a Linux server beside it.** One run at GitHub has a Windows
+  computer, a server and the hub on one machine, each with the program out of a packed release or out of the server's
+  own image. It plays the launch once, and it tells random stories of the same three: people save, rename and delete, a
+  file is open, the PC sleeps, a program ends, all programs of the server end. In the end all three have the same whole
+  folder, no text that a person left is gone, and no file of Lunafold's own is left. A text that is only an older
+  version at the hub counts as gone, unless two people saved within two seconds; the end says how many were. A story
+  names its seed. Other seeds go to other machines, and no machine works for longer than 45 minutes. Why: the day of a
+  PC (D-430, D-869) has no server, and the end to end tests with a server run on Linux and on a Mac, where a second
+  computer only plays a PC. Long paths, names that Windows refuses, two spellings of a name and a file that is held open
+  are true only on Windows. Cost: the server is a Linux in WSL2, which needs a processor that lets a machine start
+  another one, so it runs on x64 only, and Windows on Arm64 has the random tests of the sync alone. The server runs
+  without Docker and the installer around it, and the programs for Windows are not signed there. The PC does not really
+  sleep: it is told that it will, its program ends, and it starts again. No power is cut either: all programs of the
+  server or the PC end at once, and what they wrote stays, so no test here tries a save that the system had not brought
+  to the disk yet. The same seed gives the same acts, not the same moments. In the stories the server looks for the
+  saves of others once a second instead of once a minute (D-612); in the launch it does as people get it. Source:
+  .github/workflows/launch-windows.yml; tools/windows/tests.ps1; e2e/windows/launch.test.ts, stories.test.ts,
+  linux-server.ts; https://learn.microsoft.com/windows/wsl/wsl-config;
+  https://learn.microsoft.com/windows/wsl/use-custom-distro.
+
+## 147. Signed changes in the file sync (2026-12-30)
+
+What the building of state.md §18 decided where its text left two ways open. The rules are in `app/internal/sync/signedrules.go`, as functions that touch no
+disk and no network.
+
+- **D-1440 A delete whose writer did not see what is here becomes the last known word of its path, and the file goes up on top of it.** The file stays, `K` is that
+  delete, and the file counts as this device's own until the hub has it. Why: the hub refuses a change that names less than the delete it has, so with the old `K` the
+  file would never go up again. As this device's own it is also safe from the next change that names that delete: both texts stay. Cost: none seen. Rejected: a second
+  number beside `K` for what was seen and not used. Source: state.md §18.2, §18.5.
+- **D-1441 Two changes with one stamp and different contents: neither saw the other.** Both texts stay, on each machine that meets them; with the same content, or with nothing
+  here, nothing happens. Why: "not above `K`" alone would call the other one old, and each of two machines would keep its own text for good. Cost: one more
+  copy in a case that hardly happens. Source: state.md §18.5; the random test of the rules.
+- **D-1442 A machine whose clock is not above `before` signs `before` + 1 and the milliseconds of its clock within the second.** Everyone else signs the clock, as before. Why: after
+  a machine with a wrong clock wrote a path once, all others would sign `before` + 1 there, so two of them sign the same number. A hub that shows each only its own change, and
+  then the next one of the other, would hide a text that way: `before` is `K`, and nothing tells that it is another change. Cost: a stamp can be up to a second further than it has to be. What stays: two
+  machines whose clocks show the same millisecond. Rejected: a random part in each stamp, since people read it as a time. Source: state.md §18.1; trust.md §2.3.
+- **D-1443 A change that was signed with a newer list waits like one of a newer format.** Nothing is signed on top of it until the list is here. Why: it is most likely
+  good, from a machine that just joined; an answer on top would make a conflict copy of each of its files. Cost: while a hub holds the list back, such a path does not go up;
+  `lunafold status` says so. Source: state.md §18.4, §18.12.
+- **D-1444 Of two changes in one pull that did not see each other, the first one is fetched too.** It lands, and then becomes the conflict copy beside the second. Any other change that a later
+  one of the pull replaces is not fetched. Why: its text would else be only in the hub's history, and end there. Cost: one more file to fetch, only after the hub's storage went back or
+  when it lies. Source: state.md §18.4, §18.5.
+- **D-1445 What a device knows of a path for good lies beside the records, in one transaction with them.** `K` has a bucket of its own in the sync database: the
+  stamp, who, whether it was a delete, and 16 bytes of a hash over all signed parts. It is read from the database when it is asked for and is never all in memory. A
+  save compares with what is stored and never writes a lower stamp. A line that is missing or that nobody can read is `K` 0. Why: the records of a folder go with the
+  folder, and `K` has to stay. With `K` 0 no delete counts and two texts both stay, so a lost line loses nothing, while an error of the whole database is no 0 and
+  stops the round. The hash says "this is the very change that I took" without the text, so after a removal a hub cannot have another time or text signed again.
+  Cost: about 400 bytes on the disk for each path when all come at once, also for a deleted one, for good. Rejected: `K` in the file's own record, which a new folder drops; the whole signature, which
+  is four times as long. Source: state.md §18.3, §18.8; app/internal/sync/db.go; app/internal/sync/signed_known.go.
+- **D-1446 `K` goes only when nobody can prove that the new list comes after the one from before.** With the stamps the device keeps the number and the hash of the
+  list that it followed. When its newest list does not come after that one, every `K`, note and waiting delete goes in one step, and the folder is met as if for the first
+  time. Why: a stamp of another chain can delete a text that nobody there ever saw. Without any `K` nothing is deleted, and what differs is there twice. Cost: a computer that
+  comes back after several new lists, and is not given those in between, may have a deleted file again. Rejected: keeping the stamps when it is not sure. Source: trust.md §3.2 and
+  §15.2; state.md §18.3.
+- **D-1447 `kept/files/` gets a copy, on the same disk too.** The file stays at its place until the new version takes it. A database and its `-wal` go together or neither
+  does, and after an error nothing of the set is left. Why: after a move the place is empty until the new version is there. A program that ends in between would take
+  that for a delete by the person and send it to every machine. A second name for the same file has another hole: a program that saves in place would write into
+  the kept text as well. Cost: a big file is read and written once more. In the end it takes the same room, since the old version leaves its place. Rejected: the move; a hard link. Source: state.md
+  §18.5; app/internal/sync/signed_kept.go.
+- **D-1448 The yes to many deletes names all paths, and its number is that of the files.** The hash covers the folders among them too. A delete that joins them after the
+  question makes the yes void, and the person is asked again. A path that is there again, or that has a newer `K`, leaves by itself and is not deleted. Bringing them back also stops the
+  deletes that had a yes and were not sent yet. Why: he reads "1,240 files" and must not have said yes to one more. Cost: one more question when a program goes on deleting meanwhile.
+  Source: state.md §18.7; app/internal/sync/signed_deletes.go.
+- **D-1449 One stamp for everything that one walk signs again.** It is the time when the machine left the list, written down with the work, and `before` + 1 where that is higher.
+  Why: a database and its `-wal` belong together by their stamp, and a commit, an error or a restart can come between the two. A path that something newer took the place of stays
+  as it is. Where the other text has to go into `kept/files/` first and cannot, that path waits `fullRescanIntervalS` and the rest goes on. Until the walk is over nothing goes
+  over an entry of a machine that left. Cost: the stamp is some minutes older than the signature. Rejected: the time of each commit. Source: state.md §18.8, §18.11; app/internal/sync/signed_again.go.
+
+## 148. Signed changes in the engine (2026-12-30)
+
+What the building of state.md §18 into the sync engine decided. The code is in `app/internal/sync/`.
+
+- **D-1450 A device writes down what it is about to send, before it sends it.** The stamp and the short hash of each signed change are on the disk before the
+  request goes, and stay until the answer is known. When the hub then shows that very change, it is this device's own, also after a crash in between, and what was written since goes on top
+  of it. Why: without it the own change looks like somebody else's, and the device makes a conflict copy with itself. The device's id alone does not say it: a copy of its disk has the same one. Cost: one more small
+  save for each commit. When that save fails the change goes all the same, and at worst there is a copy too many. Source: state.md §18.3; app/internal/sync/signed_out.go.
+- **D-1451 Of the hub's answer to a commit, only the version number counts.** The record gets the content, the mode and the writer that this device signed. Why: the answer names the
+  entries again, and a hub that writes another content there would make the device believe that its own text is on the hub when it is not. Cost: none. Source: state.md §18.3, §18.5.
+- **D-1452 An edit of a text that was only signed again makes no conflict copy.** When what a `409` shows has the content that this device recorded last, the edit was made on that very text: `K` moves, and the edit
+  goes on top. Why: after a machine left the list its files are signed again, and each file that somebody was editing then would be there twice. Cost: none: the text that is replaced is the one that the edit began with. Source: state.md §18.2, §18.8.
+- **D-1453 In a round the new names go up before the deletes, but for a delete that frees a name.** A rename that is cut in the middle leaves the file twice, not nowhere. Why: a commit holds `commitMaxChanges`
+  changes, and each can be the last one that arrives. Cost: a large rename needs the room of both for a moment, in names and not in contents. Source: state.md §18.1, §18.6.
+- **D-1454 One door for all that the hub says, and `K` moves with the record.** The feed, the index, one entry that is asked for and what waited go through one function before a byte of them is fetched. What a device knows of a path is saved in the transaction of its
+  record, so a program that is killed knows both or neither. Changes of one path in one pull are looked at together, and the last one that stands lands; each that another replaced is looked at too, since it shows the way to it. Why: a second way in
+  would be the one that somebody forgets to check. The lists are asked for at a start,
+  and once in a pull when a change names a machine or a list that is not known here. Cost: a change that waits is asked for again after a new list, a start and each full rescan. What waits for the owner's review went through that function when it was put there, so a yes counts also when its
+  server has left the list since: the file lands, and this computer signs it. Source: state.md §18.4, §18.5, §18.8; app/internal/sync/signed_in.go.
+- **D-1455 What goes into `kept/files/` is copied there at the last moment, when the new version is whole on the disk.** Then what is here is looked at once more, and only then replaced. Without room for the copy nothing is replaced and the change waits, as on a full disk.
+  Why: a copy that is made first and moved away would leave the path empty for a moment, and a program that is killed then would take that for a delete. Cost: a copy too many after a kill between the two. Source: state.md §18.5, §8.1.
+- **D-1456 What the hub does not name stays, and after an older state of the hub the index is listed again.** A path that neither the entries nor the signed deletes of the index have is no delete: the device sends its file. A lower number than the one it had applied makes a device begin with the index
+  and forget nothing: what is newer here goes up again. Why: an empty answer and a storage from yesterday look the same, and only one of them is a lie; in both the person's files are here. Cost: after a hub lost its deletes, a file that somebody deleted meanwhile can come
+  back from a machine that had not heard of it. Where the hub shows a file in the place of a folder that is here, or the other way round, a signed delete of that goes first, in a commit of its own, since a path changes its kind only so. When
+  the folder there has something in it, the file here gets a name beside it. Source: state.md §18.3, §18.5, §18.15.
+- **D-1457 A folder that is linked anew knows what it knew, and an unknown file in it makes a conflict copy.** `K` belongs to the path in the workspace and not to the folder on the disk. A file that lies in the new folder and is not the one of `K` stays beside the one of the hub. Why: nobody
+  can say which of the two is the newer, and an old version that the hub shows must not come in only because a person chose another folder. Cost: a copy of each file that differs. Source: state.md §18.3, §9.
+- **D-1458 What git's code asks the hub counts only when it checks out, and a missing answer is no delete.** Which commit the hub has for a branch, who moved `HEAD`, where a worktree lies: an entry that nobody on the list signed, or one that is
+  older than `K`, is taken as "not known", and then what this device knows counts. Only a signed delete says that something is gone there. Why: these answers decide where a branch of this device is set back to, and whether a
+  worktree gets a branch of its own. Cost: none with an honest hub. The version of a `.git` folder and the git authority stay the hub's word; both commits stay whatever it says. Source: state.md §18.4, §18.11.
+- **D-1459 A commit that a change would hide without its writer having seen it gets a ref of its own.** When neither saw the other, it is a branch beside the first, named after the machine of the list as in §12.3, on every machine the same. After a step
+  that was hidden, it is `refs/lunafold/conflicts/<machine>/<time>/<ref>`, which `git branch` does not list. The same when a branch lands whose commit never came. Why: `kept/files/` has the file of the ref and no objects, and the next `git gc` would
+  take the commit. Cost: one small ref that stays, also for a machine that comes back after the feed's window. Rejected: only `kept/files/`. Source: state.md §18.5, §18.11, §12.3.
+- **D-1460 A repository stays as a whole when its delete did not see a branch that is here.** What nobody signed a delete of, in a repository that goes as a whole, is put into `kept/files/` first.
+  So are its objects when a server deletes it, but for those that a server wrote: the refs that are kept there say nothing without them. Why: the delete of a repository takes the objects with it, so a commit
+  that the hub had hidden from the one who deleted would be gone. Cost: a repository that was committed to and then deleted while a machine was away for longer than the feed goes back can come back once. The same when a server deletes a repository
+  in which a computer moved `HEAD`, a branch or a tag last: it stays, and is on the server again. It goes only when the server had moved all of them itself. Rejected: letting the refs go and keeping
+  the objects. Source: state.md §12.3, §18.5.
+- **D-1461 Git's objects are those of submodules too.** For no object is a `K` or a delete kept, and the hub does not look at `before` for one. A branch that this device cannot check yet, because its list or its program is older, counts as one that needs its objects.
+  Why: with one rule for `.git/objects/` and another for `.git/modules/<name>/objects/`, a `git gc` in a submodule would go back and forth between two machines for ever. When a server deletes one, or the index does not show one any more, a computer first looks
+  whether something here needs it, by §12.2: then it goes up again, since the others would have a broken repository. Else its file stays on the computer's disk,
+  and its record says that the hub does not have it: at the next look it counts as gone too, and goes up again when something needs it then. Cost: that look. Rejected: passing the delete over without it. Source: state.md §12.2, §18.11.
+- **D-1462 All deletes of a round that goes over the limit wait, not only those above it.** They wait on the machine that made them, with their paths and what this machine knew of each. Everything else of the round goes up, also a move:
+  a file whose content goes up under another name in the same round is no delete. Why: a yes to "Delete 1,240 files" has to mean the ones that the person deleted, not all but the first fifty. Cost: a few deletes that would have gone wait too.
+  Source: state.md §18.7; app/internal/sync/signed_say.go.
+- **D-1463 `lunafold sync confirm` and `reject` need no number, and a server gets its answer from a file.** `GET` and `POST /v1/sync/deletes` of the control socket name the deletes and take the signed yes. A server has no socket: `lunafold sync reject` there
+  leaves the empty file `~/.lunafold/bring-back`, and the runner looks for it every `bringBackLookMs`. Why: the file can only bring files back, so whoever writes it can delete nothing, and no server gets a door that takes orders. Cost: up to two seconds. Source: state.md §18.7.
+- **D-1464 Signing again, taking over and comparing go piece by piece, one piece in each round of the engine.** The question to the hub goes beside the engine. Where a walk stands is on the disk, a piece that failed is tried again after `signAgainWaitMs`, and one that was
+  done twice changes nothing. Why: 200,000 files take minutes, and a person's edits must not wait for them. Cost: a walk takes a little longer than it could. A path whose
+  pieces do not come holds up only itself. `--recover` leaves the hash of the new chain's first list in the file `recovered` before that list: so this computer sends nothing over a file there that the walk has not seen. Source: state.md §18.8, §18.10; app/internal/sync/signed_keep.go.
+- **D-1465 "Behind" names only what the hub did not give at all.** When the hub gives the newer version and its signature does not check out here, another line says so already. A hub or a machine from before this has no such question: then the line is `not_compared`, once somebody was
+  asked. Why: two lines for one file say less than one. Cost: none. A folder that another computer kept to itself ends its wait by a signed delete of it too: it was opened, and then it went. Source: state.md §18.10, §18.13; keep-here.md §10.
+- **D-1466 A command does not start on files that the hub changed.** When a change in the folder of a command was not used because it was not signed, does not check out, comes from a newer version or waits for a list, the start ends with the file's name and
+  `lunafold status`. It does not end for what a removed machine left, nor for an older state that the hub shows. Why: another machine may have a newer file than this one, and a run on old files gives a wrong result without a word. Cost: a hub in the wrong hands can stop commands this
+  way, as it can by staying silent. Source: jobs.md §13.6, §15.9; `Syncer.RefusedIn`.
+- **D-1467 The hub of the Go tests answers as the real one, and one test says so.** The same signed commits go to the hub in memory and to the real hub, and every answer, the index and the feed have to be
+  the same. Why: each test of the sync engine runs on the hub in memory, so where it is kinder than the real one the engine is only right in the tests. The deletes that it keeps, the `409` that names one and each refusal are part of it. Cost: a
+  change in the hub is written twice, and the test needs a hub, so it runs with the end to end tests. Rejected: the engine's tests on the real hub (hours). Source: state.md §18.2; app/internal/hubtest/stories_test.go.
+- **D-1468 Each test of the sync engine runs with signed changes, but for what sleeps.** Every device of a test has a key and stands on a list. A test of something that people do not get now, such as an edit on the page or a server with a list of projects, says so with one
+  call and why, and runs as before there were lists. A test in which the page only stands for "somebody else" runs both ways. Why: without a list nothing of the engine changes, and only the old tests can prove that; with one, they are the proof that signing breaks no rule
+  of before. Cost: some tests run twice. The keys are made once for the whole run, so a test costs no more than before. Source: state.md §18.4; app/internal/sync/signed_world_test.go.
+- **D-1469 On a disk that folds names, a file that is known under another spelling is not taken for the path that comes.** When `docs/a.md` comes and the disk opens the recorded `Docs/a.md` there, this device has nothing at `docs/a.md`: the change
+  lands in the ordinary way, after the delete of the old spelling. Why: the two texts are the same, so the file counted as already here, went with the delete of `Docs/a.md`, and the next scan sent its absence as a delete to every machine. Cost: on
+  such a disk the folder is read once more for a file that is already there under a spelling that the disk does not confirm at once. Rejected: comparing only the text. Source: state.md §5.3, §18.5; app/internal/sync/signed_in.go (`ofOther`).
+
+## 149. The files that a command keeps, built (2026-12-30)
+
+What the building of jobs.md §13.11 and state.md §8.4 decided where their text left something open.
+
+- **D-1470 Whether an index follows its branch is read from the records, not remembered from the round.** state.md §8.4. An index for which another device's
+  waits goes up all the same when the `HEAD` or the branch that it belongs to went up from here after the index that this one replaces, and neither of the two
+  waits. Why: a cut line or a restart can come between the branch and its index. The hub would then have the new branch beside the old index until the
+  command ends, and the next commit elsewhere would take out what the command committed. Cost: a look at two small files for an index that waits, in the rounds
+  that would send it. Source: app/internal/sync/standstill.go (`followsBranch`).
+- **D-1471 Three things look at the same project: what stands still, what `Hold` asks for, and what `AppliedPast` names.** architecture.md §5.3. That is the outermost
+  one with a `.git`, and with a worktree its repository too. `AppliedIn` keeps looking at the folder that it is asked for. Why: a lock of git in the project around a
+  submodule refuses `Hold`, and a start that asked about the submodule alone would hear that all is here and never say what it waits for. Cost: a start in a
+  submodule waits for the project around it. Source: app/internal/sync/standstill.go (`AppliedPast`, `projectOf`).
+- **D-1472 A place that the hub refused is noted in memory only.** state.md §8.4. After a restart it is sent once more and refused once more. It is on no list
+  of what waits for a command, so `WaitsIn` does not name it: what the others have there does wait, by its own name, with the next pull. Why: a saved note could
+  outlive its reason, and then a result would never go. Cost: one refused commit after each restart. Source: app/internal/sync/standstill.go (`bar`).
+- **D-1473 A start to which the file sync said no goes through all its steps again after a second, and no such round counts as a movement.** jobs.md §13.6,
+  §13.11. From then on it waits in `files` until nothing of the project waits any more, and not only for the commit that it was asked with. Why: on a computer
+  that commit is the caller's own, which is there already, so the start would ask for ever and never say which file is missing. The one clock of a start counts
+  what moved, and asking again moves nothing: a start that can never begin has to end after `runWaitMaxMs`. Cost: a few more looks at the packages while other
+  files of the project come. Source: app/internal/runtime/starts/keeps.go (`hold`), prepare.go (`bring`, `here`).
+- **D-1474 The first line of a command and its note after the end speak only of what waited for another command when it began.** What comes a moment later waits
+  for this command too, and shows as `changes` only while it runs. So the target looks before the hold and after it. Why: a first command of a project would else
+  say that it runs without changes until another one ends, and there is no other one. The words say `another command` where the project stands still for one
+  that runs in another folder, such as a linked worktree, or whose name says nothing. Cost: a change that comes for such a command in the moment between the two
+  looks is not in the first line. The note while it runs shows it. Source: app/internal/runtime/starts/keeps.go (`hold`, `behind`).
+- **D-1475 A database that waits for a command counts as a result that is still on its way.** jobs.md §13.9. It is not in `databases` and gives no `left`. Why:
+  those two say that a program has it open, and that the job ended without it. This one goes by itself as soon as no command keeps the project, so `endSeq`
+  waits for it as for every other file. Cost: the job shows its results as not all sent for as long as another command runs there. Source:
+  app/internal/runtime/starts/end.go (`flushed`).
+- **D-1476 What becomes of an edit says only the process that sent the start.** jobs.md §13.11, §14.4. It alone knows whether the start is `live`; every other
+  one says what the note `changes` says. Of a `live` command that runs beside one that keeps its files nobody says that edits go in, since they do not. Why: a
+  wrong word here is an edit that somebody looks for all day. That a command ran without the newest edits stands behind each such end, in the list too: an agent
+  that reads "done" there would believe tests of the code of before. Rejected: `live` in the list of the hub, one more field for one sentence. Cost: a second
+  window does not say that a command keeps its files before something waits. Source: app/internal/jobs/tools/words.go (`edits`, `noteWords`), there.go (`brief`).
+- **D-1477 `lunafold status` gives the job's id in the place of its name when the name fits more than one running command or is more than plain words.** jobs.md
+  §13.11. Why: the line is there to be typed, `jobs stop` ends nothing when two commands have the name, and a name comes from another machine: in the quotes of
+  a shell `$(...)` would run. With `--watch` the hub is asked again after `rootLookIntervalMs` at the earliest, since each line of it would else cost a request.
+  Cost: there the line can be a minute old. Source: app/internal/jobs/tools/words.go (`Standstill`), app/internal/runtime/cli/run.go (`standstills`), status.go.
+- **D-1478 `live` stands in the signed text of a start.** jobs.md §15.1. Why: a hub that could add it would change the files under a training, and one that could
+  take it out would hold back every edit from a dev server. A target of before refuses a text with a field that it does not know, so nobody is told a promise
+  that it does not keep. Cost: none. Source: app/internal/contract/jobsigned.go.
+
+## 150. A branch that git changes while it goes up (2026-12-30)
+
+- **D-1480 A `packed-refs` never goes up before the file of a branch that moved.** The scan gives such a branch its file back
+  (D-400). When git packs it once more before the upload, the file is gone again and cannot go up. Then the `packed-refs` waits too, for
+  the next look, which gives the file back. The same holds in a submodule. Why: on one computer a person changed the last commit
+  (`git commit --amend`), and `git gc` ran twice, the second time in the middle of the sync. The `packed-refs` went up alone. The
+  router then had the new commit only there, and the older one in the file of the branch, which every other device reads. A line of a
+  `packed-refs` that was synced counts as older than the file at the router (D-1175). So the computer that made the commit fetched the older
+  one, and its branch went back by itself. No branch named the new commit any more, on any device. Cost: when git packs in that moment, the
+  `packed-refs` goes up a look later. Rejected: to look at who wrote the `packed-refs` before its line counts as older. Then a branch
+  whose file is lost here, with the line of an older commit beside it, would go back on every device. To compare all lines of the
+  device's own `packed-refs` in each scan: more work each time, and the router would still be without the commit until then. Source: state.md §12.3;
+  app/internal/sync/gitkeep.go `withItsRefs`; https://git-scm.com/docs/git-pack-refs.
+- **D-1481 A branch goes up only after its commit.** Right before a ref or a detached `HEAD` goes up, the device looks whether it has seen the file
+  of that commit, and every pack of the repository, which can hold that commit or the ones before it. When it has not, all objects are looked at again, and the branch goes up with the next commit. Why: objects travel
+  first (state.md §12.2), but somebody can commit after the objects were looked at, and a look at a few files read the branch alone. The
+  router then had a branch without its commit until the next look at the objects. In a random story a person began the repository anew before that.
+  The commit was on no disk any more, another device had kept the branch beside its own, and every device waited ten minutes for it and
+  then had a broken branch. The same happened when `git gc` put that commit, or the one before it, into a new pack in that moment. While a branch waits, the
+  router's one names the commit before, so the objects that git deleted here stay at the router until the branch went up. That also holds for a branch that git packed after the last look, so that only
+  `packed-refs` names its new commit. Cost: one small read for each branch that goes
+  up, and a look at the folders of the objects when somebody commits in that moment. Not covered: a commit before that one whose own file no look has seen, as git wrote it between two folders of one look. It goes up with the next look.
+  Rejected: to keep no branch whose commit the router lacks. The commit can still be on its way, and then nothing would name it. Source:
+  state.md §12.2; app/internal/sync/gitkeep.go `afterItsCommit`, app/internal/sync/gitreach.go `refsWait`.
+- **D-1482 A folder with a branch that another device moved is not deleted as one that was seen.** When a branch moved on both sides, the version from
+  the other device is not written: this device's own change goes up, and the router's answer decides (D-400). Until then the device keeps a note with the
+  number of that version, also over a restart. While it is there, a delete of a folder above goes entry by entry, each with its base (state.md §4.1).
+  Why: a delete of a whole folder names the feed position as what the device had seen. The feed had brought the other commit, but no disk here ever
+  had it. Somebody deleted the repository, or began it anew, between the two, and the delete took the branch of the other device with it, there too. No
+  branch named that commit any more. Now that delete meets a conflict, and the branch stays, as for any branch that moved (§12.3). When the file here is gone
+  by then and the router never had one of this device, no change of its own would meet that version: it is fetched again. So is one whose file here went back to what
+  it was when the two last agreed, such as a branch after `git reset`: this device would else stay behind the others there. Cost: one number for each such file until
+  the two versions have met, and more changes for such a delete. Rejected: to delete no folder with branches as a whole. Each delete of a project would be some
+  hundred changes in several commits. Source: state.md §4.1; app/internal/sync/diff.go `unwritten`, `fetchPassed`.
+- **D-1483 An object that another device deleted is not waited for.** Before a device deletes objects at the router, or fetches its own again, it looks what leads to them, and waits when an object
+  that leads on is still on its way (state.md §12.2). A delete of that object which waits here too does not count as one on its way. Why: one computer had begun a repository anew and waited for the
+  object of a commit. The other one put that commit into a pack and deleted the object. That delete waited here for a branch, the branch for the commits before it, and those were only
+  fetched again when the object was there. All of it stood still for `gitLockMaxWaitMs`. Cost: none. The next look goes over the objects again, and the pack is one of them. Rejected: a shorter
+  wait, which only makes the ring end sooner. Source: state.md §12.2; app/internal/sync/gitreach.go `objectFate`.
+- **D-1484 A tag that loses twice in one second is kept twice.** A tag, a stash or another ref that is no branch, and that loses to the version of another device, is kept as
+  `refs/lunafold/conflicts/<deviceName>/<time>/<refname>`, where the time counts seconds (state.md §12.3). When that name holds another commit already, the commit id stands behind the time, as a kept branch
+  has the whole id in its name then. Why: an agent moved a tag twice in one second, and both versions lost. The second one found the name taken and was not kept, and it was the only name of its commit. Cost: none. Rejected: the id in every name. Two
+  versions of Lunafold would then keep one tag under two names. Source: state.md §12.3; app/internal/sync/gitkeep.go `keptRef`.
+
+## 151. Following the output of a command (2026-12-30)
+
+What the building of the reading side of jobs.md §12, §14 and §15.6 decided where their text left something open.
+
+- **D-1485 An answer to `from` is one part without a hole.** jobs.md §12. At most `jobToolChars` of text behind the byte that was asked for, and `to` is where the next part begins. `gone`
+  also covers what is missing between that byte and `from`. Before, what was too long came as its first half and its last one with `to` at the end, so whoever
+  went on at `to` never had the middle, and a part behind the hole did not say what was gone. Why the small part: a text is masked, so nobody can cut a longer one at a known byte.
+  Counted behind the byte and not from the beginning of the line: else a line that is longer than a part would never end. A part never ends in a character whose rest can
+  come. In front of the hole the rest is gone, so there it does: else the next part would begin at the same byte for ever. Cost: a long output takes one
+  question for each 10,000 bytes, and a part that begins far behind the beginning of its line has up to `jobMaskMarginBytes` more. The tools of §7, which read their own disk, keep
+  their two halves. Source: app/internal/jobs/store/output.go (`read`, `wholeRune`), app/internal/runtime/jobhost/answer.go.
+- **D-1486 Whoever follows an output remembers the byte and the text of the unfinished line, and cuts only what is the same.** jobs.md §14.9. Why: a position inside a masked
+  text is not known. When the line that comes again begins with exactly what was given out, the rest is what is new, whatever stands masked in it. Else the
+  line is shown whole and a word says so: a line twice does no harm, a lost one does. The byte moves only with an answer that somebody can read, and only
+  when no other call moved it meanwhile. Cost: a progress bar that rewrites itself comes whole at each look. Rejected: counting the characters of the text; one call at a time for each
+  command, which would make a short look wait behind a long one. Source: app/internal/jobs/tools/follow.go.
+- **D-1487 What does not fit is asked for again, and is never shown as if it were whole.** jobs.md §14.9, §15.6. A part that begins too late without `gone`, one that begins before the
+  unfinished line can begin, and a first word that the output is shorter than it was: an answer that came late looks the same. The kept end of the
+  hub does not move the byte over a hole: the machine still has those bytes, and they come when it is there again. Cost: up to four questions more, and the kept end can
+  come twice, which is said. Source: app/internal/jobs/tools/follow.go (`ask`, `take`).
+- **D-1488 An output that was emptied begins anew for its reader, also when it is longer again, and an agent gets only the last part of a long kept end.** jobs.md §14.9, §12. The size
+  is compared with the last size and not with the reader's byte: whoever is behind would read on in the new output as if it were the old one. When it has grown past his
+  byte, two answers in one look that go on in a line which begins too early say the same. That a line ends at his byte counts only when each byte of the part is in its text: a colour
+  code behind a line has no text, and an honest output would begin anew at each look. Cost: two late answers of a hub can do the same, so a text comes twice, and it is said; one case
+  stays that nobody sees (§14.9). Rejected: a count of the emptyings in each answer: a field and code on both sides for that case. Of the kept end (up to `jobEndKeepBytes`) an
+  agent gets `jobToolChars`, the newest, and the command that shows all of it: a program that cuts a long answer says nothing, and it would count as read. Rejected: the kept end in
+  pieces, which gives the oldest first and needs more code. And a kept end stands for a device that is away, never for one that has `jobAsksMax` open questions.
+  Source: app/internal/jobs/tools/follow.go (`ask`, `take`, `tooLong`), router/src/control/routes-jobs.ts (`output`).
+- **D-1489 The list of jobs has a mark, and whoever has the newest list gets no second one.** jobs.md §12. `ETag` and `If-None-Match` over the whole answer as this
+  caller sees it, so no field that a job gets one day can be forgotten. `asOf` of a device that is there counts in steps of `deviceReportSaveIntervalMs`. Why: `jobs`
+  with `wait` asks every `jobProgressMs` for all jobs of `jobKeepDays`, and nearly always nothing is new. With the exact `asOf` each heartbeat would make a new list. Cost: the
+  hub still reads and hashes its list for each question, and one whole list a minute goes out while a device with a job is there. A kept list can say of such a
+  device a time that is up to a minute old. Rejected: a question that waits at the hub, as `job.read` does: more code on both sides, and one more open request for each reader. Source:
+  router/src/control/routes-jobs.ts (`markOf`), app/internal/runtime/routerapi/jobs.go (`JobsAfter`).
+
+## 152. Commands on another machine, in the release tests (2026-12-30)
+
+- **D-1490 The system itself stops and starts the background program under a command, on GitHub's Mac and Linux machines.** Setup's own `join` installs the
+  launchd agent or the systemd unit there, another computer starts a command, and the system restarts, stops, starts, kills and gets a new program. The test
+  refuses to run unless the machine is thrown away (`GITHUB_ACTIONS` or `LUNAFOLD_TEST_THROWAWAY`), and nothing of it runs in `make test`. Why: the harness
+  starts the program itself, so nothing showed that `KillMode=process` and the keeper's session of its own hold with the real manager. launchd ends the process group of an
+  agent, and systemd by default the whole group of a unit. Cost: some minutes in proof.yml, and no run on a developer's own computer. It says nothing about a log out or a
+  restart of the machine, which end a command (D-830). Source: config.md §7; jobs.md §4; e2e/service/.
+- **D-1494 What a test plays is never called shown.** `docs/integration/real-machines.md` has one table: what happens while a command runs, which test plays
+  it, what that leaves open, and whether a real machine has shown it. "Shown" needs a line in its results, with a date and the machine. The hour with real
+  machines (`e2e/real/hour.ts`) looks for itself whether a lid was closed, a network gone or a machine away, and does not take a person's word where it can
+  see. A step that was left out is "not shown", also when all others hold, and a run with short minutes says that it was only a try. Why: a program that is
+  ended is no closed lid, a proxy is no phone, and a list of green tests reads as if they were. Cost: a table that has to be kept with the tests, and an
+  hour of a person before a release. Source: docs/integration/real-machines.md; e2e/real/hour.ts; D-568.
+
+## 153. Lunafold's tools in the agents that people have (2026-12-30)
+
+- **D-1495 The published agents use the tools every night, on Linux, a Mac and Windows.** The newest Claude Code and Codex, and the oldest that Lunafold names, get the entry with the line of the
+  guide in an empty home folder, and a scripted model on 127.0.0.1 has them list the machines, start commands on a second computer and wait for one. The test counts the questions that the
+  person gets, compares the answers with those of our own client, and ends the agent in the middle of a job. On Linux a thread of T3 Code (0.1.18), without a screen, uses the tools through its Codex.
+  Why: our client answers no question, cuts nothing and has no time limit, so it could not show what a person gets. Both programs change each week. Cost: about 20 minutes on each of the three
+  machines, and programs of other makers run there: so the job has no secret and starts none of their install scripts. On Linux the test has a network of its own with nothing but 127.0.0.1; on a
+  Mac and on Windows the proxy that the agents are given refuses every other address. A person's computer never starts it. Not shown by it: what a real model makes of the words, and a sign-in.
+  Rejected: a part of `make test`, which would then start a real agent on the owner's computer. Source: e2e/agents/; .github/workflows/agent-tools.yml; https://code.claude.com/docs/en/env-vars
+  (`ANTHROPIC_BASE_URL`).
+- **D-1498 A person gives an agent the tools with one line, which names the program by its whole path.** Setup's last lines, `join`'s and `lunafold help` say it for Claude Code and for Codex,
+  each only where its command is on the `PATH`, one line each. They look for the program and do no more: no agent is started, and none of its settings is read or written. Why: no agent
+  gets the tools by itself (D-1016), and a person who never hears of the line has an agent that copies files with ssh, where nobody checks that they are there. The whole path, since an
+  editor or the Dock starts an agent with another `PATH` than a terminal. Cost: up to two more lines at the end of setup, also for one who added the tools already: to know that, setup would
+  have to read the agent's settings. The words of each agent's command stand in its profile (`toolServer`), once for setup and the program. Rejected: that setup writes the entry after a question, which is a new feature. Source: config.md §7; https://code.claude.com/docs/en/mcp;
+  https://github.com/openai/codex/blob/main/codex-rs/cli/src/mcp_cmd.rs.
+- **D-1499 An uninstall says how to take the tools away, and the guide says which agent asks.** After an uninstall the entry leads nowhere, and the agent shows a server that does not start. So its last
+  lines name the agent's own command for that, in the words "If you gave ...", since setup does not know it. The guide does not promise a question before each start: Claude Code asks at every call
+  of `run`, but Codex with its approvals and its sandbox both off starts it without one, and T3 Code answers Codex's question by itself in "Full access", its default. Why: a promise that holds for one
+  agent only is worse than none. Cost: the line stands there also for a person who never added the tools. Rejected: a question of our own in `run`, which nobody could answer in an agent's window.
+  Source: config.md §7; https://code.claude.com/docs/en/mcp ("Require approval for a specific tool");
+  https://github.com/openai/codex/blob/main/codex-rs/codex-mcp/src/mcp/mod.rs (`mcp_permission_prompt_is_auto_approved`);
+  https://github.com/pingdotgg/t3code/blob/main/apps/server/src/orchestration-v2/Adapters/CodexAdapter.ts and ClaudeAdapter.ts.
+
+## 154. No command starts in silence without a file or with an older one (2026-12-30)
+
+A command on another machine could run without a file, or with an older one, and nobody said so.
+
+- **D-1500 What never leaves a computer is said by name, and stops no command.** config.md §3 (`stays`), jobs.md §14.3. A file whose name says that it can hold a key, a link that leads out of the
+  folder, and what Windows keeps on another disk or in OneDrive stayed here in silence: the command failed far from the cause, or ran without it. Now the answer of `run`, the first lines of the
+  output and `lunafold status` name them, with the reason and the way out. It is no refusal: nearly every project has such a file, and most commands do not need it. What an ignore file leaves
+  out is said in the answer of `run` alone, by name and only where there is any, since the owner chose it. The list goes with the start in a field of its own.
+  It is in the signed text, so nobody on the way can take a line out, and a target that does not know it refuses with `update` (D-1540). Cost: up to four more lines. Rejected: a stop until the owner says yes, since he would say it each time.
+  Source: app/internal/sync/home.go, app/internal/runtime/statustext/athome.go.
+- **D-1501 The newest `.env` goes before the start, or nothing starts.** config.md §3 (`values`), values.md §4.5. A file went out up to one look later than the command, so a key that was put in just before
+  the start was missing there, or was the old one. The flush for a start now sends it, for at most `valuesReadyWaitMs`, and the start is refused with the name of the file when the router did not take it.
+  An empty file counts as not sent, since a program that writes one empties it first. `without_env` goes on without. Cost: one or two requests for a project that has such a file, none for others.
+  Source: app/internal/runtime/values/start.go.
+- **D-1502 `run` says which folder goes along, and names a path of the command that leads out of it.** jobs.md §14.3. A command with `../common` finds nothing on a server that never had that project, or an old copy
+  on a computer. It is a line and no refusal: the path can be there. Only paths that exist here are named, so a word that looks like one makes no noise. Cost: a path that a
+  script builds itself is not found. Source: app/internal/jobs/tools/ahead.go.
+- **D-1503 On Windows a sleep before the start is measured with the clock that stands still in a sleep.** jobs.md §14.3. Go's own clock goes on there, so a start could begin the next morning. The
+  call is in kernel32 since Windows 7 and needs no package. Cost: none. What a PC in modern standby counts as asleep is not measured yet.
+  Source: app/internal/jobs/tools/awake_windows.go.
+- **D-1504 `lunafold run` ends with 1 when the command failed within the first look.** jobs.md §14.6. It ended with 0, so `lunafold run gpu-box -- npm test && git push` pushed code whose test had just failed. A command that still
+  runs after the first look ends it with 0, as before: how that one ends nobody knows yet. Cost: a script that read 0 as "it was started" has to read the words. Source: app/internal/runtime/cli/run.go.
+- **D-1505 One list names every file that a machine does not have although nothing of it is on its way.** `NotHereIn`, state.md §8.1; jobs.md §13.4. It is made of the warnings that the
+  file sync has already, so a rule that somebody adds later is on it by itself. The same words stand in the first lines of a command, in the end of a start whose folder is
+  missing, and in `lunafold status`: the path, the reason and the way out. Such a file does not stop the command, since it may not need it: a repository with one `aux.c` for Linux would else
+  never run on a Windows PC. Of two names that a disk takes for one, each machine names the one that it lacks, so two machines can hold different ones and both say so. Nothing on
+  the list is ever sent as a delete. Cost: up to one more line for each reason at the top of the output. Rejected: a new field in the start's answer, since the output says it to everybody
+  who reads it, also later. Source: app/internal/sync/nothere.go, app/internal/runtime/statustext/nothere.go.
+- **D-1506 A second command does not start while newer files wait for the first one,** unless its caller says `olderFiles`. jobs.md §13.11. This changes D-1339, by which it starts at once with a
+  line in its output. Why: a test that runs with the code of before the edit gives a wrong answer, and an agent reads the result, not the first line. When nothing waits it
+  starts at once, as before. The target looks at its jobs once more before it says no, so a command that ended a moment ago stops nobody. The start ends before anything is installed
+  or loaded for it. `notStarted` stays `files`, which every router and computer knows, and `olderFiles` on the entry says that the same start with the field would run. The field
+  is in the signed text, as `live` is: a router that could add it would have a command run with older files in silence. Cost: a refusal where a line stood, and one more word to type.
+  Source: app/internal/runtime/starts/keeps.go (`older`).
+- **D-1507 An older `.env` is an older file.** jobs.md §13.4, values.md §6.2. A start waits while a newer text waits to be written on the server, and on a computer while the hub does not answer. A value
+  that the machine keeps for itself wins there as before, and the output names the file. Why: a program that reads the key of yesterday fails far from the cause. Only a name that both have is
+  said, since a name that only the machine has was put there on purpose and hides nothing. The value itself is never shown. Cost: the line stands in the output of each command of a project whose
+  server has a value of its own. Source: app/internal/runtime/values/machine.go (`Asked`), own.go.
+- **D-1508 A file that a program holds open on a Windows PC ends the start, with the word for it.** jobs.md §13.4. The rule was there, and the words said `Repair that there`, which helps nobody: they say now that a
+  program has it open and that it should be closed. Cost: none. Source: app/internal/runtime/starts/words.go (`notWritten`).
+
+## 155. Only the changed pieces come down, and a cut download goes on (2026-12-30)
+
+- **D-1510 A computer takes the pieces that did not change from its own disk.** state.md §5.5. A file of several pieces is put together from what a cut
+  download left, from the file that is here now (the same place and length), and from the router. A piece from the disk counts only when the hash of the very bytes
+  that are written is the right one. Why: one byte changed in 200 MB brought all 200 MB to each other machine. The hash asks nothing of the disk or of a program that
+  writes meanwhile: what does not fit is fetched. Cost: at most as many bytes are read from the old file as would come over the line, and a new version is
+  still written in full. Rejected: a list of the pieces of each file in the records, which can be wrong when the disk changed; pieces that move with the text, which is another
+  chunking (§2.3); a clone of the old file with the changed pieces written over it, which only some disks can do. Source: state.md §5.5;
+  app/internal/sync/reuse.go.
+- **D-1511 What a cut download got stays beside the file, under a name that every try finds again.** The temp file of a file of several pieces has a hash of the
+  device and of the file's name in its own, so there is one at most for each path, a newer version goes on in it too, and two devices with one folder never share it. A full disk gets its room back at once, and a scan removes it
+  after `downloadPartKeepS` without a write. On Windows a program can have it open, as a virus scanner reads a new file as soon as it is closed: it is waited for, and what came stays.
+  It also stays when a try ends before its first look at it, as a round does that gives way to a command.
+  Why: a cut at 290 of 300 MB fetched all of it again, and on a line that is cut often a big file never came. Beside
+  the file it is on the same disk, so it takes the name in one step and needs no second copy. Three days are a weekend with the laptop closed. Cost: until then a hidden
+  file more in the folder, which `git status` shows as every temp file of a download, and its room. Each try reads and hashes it once. Rejected: a folder in
+  Lunafold's own state, which can be on another disk and would need the room twice; a list of the pieces that arrived, which a power cut can leave wrong. Source: state.md §5.4,
+  §5.5; app/internal/sync/reuse.go (`partName`), scan.go (`dropStaleTemp`).
+- **D-1512 A request for contents ends when nothing comes, and not after 2 minutes.** files-api.md §1. It has the rule of the uploads (D-322): `offlineAfterMs` without progress,
+  2 minutes of failing, and besides `downloadRequestMaxS`, one hour, in any case. Why: four groups of 8 MiB at a time need 280 KB a second to end in 2 minutes. Below that
+  the first copy of many files began again for ever. The hour is there for a router that sends a byte now and then: it would hold the round, and each change that waits
+  behind it, without end. An hour is enough from about 10 KB a second on, and what had arrived whole by then is kept, so even a slower line gets on. Cost: one such router
+  holds a round for an hour. Source: files-api.md §1; app/internal/sync/reuse.go (`forContents`).
+- **D-1513 Of a group of small files that was cut, those that came whole are written.** The hash of each was checked when it came. The others wait as before. Why: on a bad line up to 8 MiB came again
+  for one lost byte. Cost: none. Source: files-api.md §1; app/internal/sync/apply.go (`downloadGroup`).
+- **D-1514 Once the last byte of a request is handed to the system, its answer gets more time, by the size of the body.** files-api.md §1. A body of 4 MiB gets
+  `uploadAnswerExtraMaxMs` more than `offlineAfterMs`, a smaller one less in proportion. Why: the system takes the bytes long before they leave, often a whole piece at once, and nothing
+  tells when they are gone. At 60 KB a second a piece needs 70 seconds, so a device gave up a put that was arriving, closed the connection and sent the same 4 MiB again. With
+  this a piece goes up once from about 28 KB a second on. Cost: when a connection dies in the middle of a big body, that is noticed up to two minutes later, on a fast line too. The
+  file is safe on the device for that time, and a small body, such as a commit, waits hardly longer than before. Rejected: more time only when the system took the bytes
+  slowly (tried: it took all 4 MiB at once from a line of 60 KB a second, and the piece went up twice); a small send buffer, which slows a fast line down; a longer limit for
+  all. Source: files-api.md §1; app/internal/sync/stall.go; e2e/chaos/links.test.ts N12.
+
+## 156. The parts of the launch in one tree (2026-12-30)
+
+- **D-1520 `live` and `results` stand in the signed start.** jobs.md §15.1. The target takes both words from the text that the computer
+  signed: a hub can add no name of a result, leave none out, and turn no command into one that sees every edit. The mark of a file that
+  comes home is signed too, by the machine that made the file (D-1213). Why: each of the two decides which files a command runs with or
+  which files land, and both were beside the signature when the parts were built apart. Cost: a target from before this version answers
+  `update` to a start with one of them, and nothing runs. Source: app/internal/runtime/starts/signed.go, app/internal/jobs/tools/signed.go.
+
+## 157. What breaks when the parts of the launch meet (2026-12-30)
+
+- **D-1521 The signed list is the yes to the whole folder.** whole-folder.md §1, trust.md §3.1. The router takes the yes of a server from `files`
+  `"all"` in the newest list, with the machine that signed as the one who said it, and ends it with a list that does not say so any more. Why: in a
+  workspace with a list a server comes in by the list alone, and nothing on that way says the yes at the routes of before. It would wait for ever,
+  with no file and no command. So one without `files` waits, and hears `waits_for_yes` in the place of `rights`. Cost: a server whose yes changes
+  loses its connection once. Source: router/src/control/lists.ts (`device`).
+- **D-1522 Where there is a list, nothing beside it says the yes to the whole folder.** whole-folder.md §1, trust.md §3.1. `POST
+  /v1/devices/{id}/whole-folder` answers `403 forbidden` with the reason `list` for a server that waits. Why: the router gives a server without
+  `files` nothing, and this route gave it every file, although no yes of the owner was signed. Who has only the token of a computer or of an
+  admin could say it. Cost: none for `npx lunafold add`, which signs the list. Source: router/src/control/whole-folder.ts (`sayYes`).
+- **D-1523 A route that no list of the router names is a mistake of the build, not a feature that sleeps.** launch.md §6. The routes of the signed
+  list, of the steps of joining, of the comparison, of the values for the recovery code and of the yes to the whole folder stand in the list of this
+  version. Why: that list was written before these routes were there, and the router answered `501` to each. No machine could join, and
+  no command could start. Cost: none; a test compares the list with the routes that there are. Source: router/src/control/launch.ts (`HERE`).
+- **D-1524 An add asks twice where it changes the server, and `--yes` answers only the first.** machine.md §6.7, §6.8, trust.md §17. Setup asks for what
+  changes on the server, such as Docker. After the install the installed program asks for the folder, with its size and the room there, and signs the
+  list. No file goes before that, and a no leaves Lunafold on the server, waiting and empty. Why: only the program can sign, and it
+  needs the keys that the server makes at its first start. A yes in setup's own words would stop nothing. Cost: a second question, and a script cannot
+  add a server by itself. Source: setup/src/add/run.ts (`#letIn`), setup/src/add/args.ts.
+- **D-1525 Setup says of a file that is too large for the router that no other machine gets it.** state.md §2.6, config.md §3. Why: the separate way for
+  very large files sleeps, and setup still said that a server gets the file straight from this computer. Whoever believes that may delete
+  the only copy. Cost: the sentence changes again on the day that way wakes. Source: setup/src/run/room.ts (`sayShort`).
+- **D-1526 A computer whose line the router's own restart cut is still on.** trust.md §15.3. `on` of a request to join names each
+  computer that is connected, or was when the router itself went away. Why: setup gives the router the proof of the account as a
+  secret, and that restarts the router just before the question. The first computer that came back was alone in `on` and took the
+  question by itself, so with two computers on it could lie on the one where nobody sits. Cost: a computer that goes off in that
+  same second stays named until it comes again. Then no computer answers by itself, and the person opens the question on the one
+  that is on. Source: router/src/control/values.ts (`wasCut`), router/src/control/join-steps.ts (`view`).
+- **D-1527 The request of a computer that was in and was taken off is over.** trust.md §15.2. The router says `ended` of it, also before
+  `joinRequestTtlMs` is over. Why: a request was `in` only as long as a list named its computer, so a removal in the first ten
+  minutes opened it again. The owner was asked whether to let in the computer that he had just removed, and his yes would have
+  made a list that the router refuses. Cost: none, a removed computer that comes back always asks anew. Source:
+  router/src/control/join-steps.ts (`stands`).
+- **D-1528 A computer also sends the values of a place that the router lists no project at.** values.md §4.5, §12.5. A folder without git
+  where nobody worked yet is in no list. `lunafold values send` there works, and `lunafold values allow` for it said "They go there by
+  themselves", but no computer sealed a copy for the server, since each looked only through the router's list. Now it also looks at the places
+  whose files it sent or got before. A folder that is gone from its disk is left out as before. What it costs: one more look at such a folder.
+  Source: the end to end tests of a server that is copied and of one that is removed.
+- **D-1529 On a computer that joined anew no name counts as taken out before.** values.md §10.5, §12.2. `~/.lunafold/state/values.json` names the
+  device that wrote it, and another device forgets the names that it lists, and which ones it told the router. Why: the router knew what was taken out by the id of the
+  computer, so one that joined anew got every name again. Since a computer notes and signs that itself, a removed computer that came
+  back with an edited file kept the names away for ever, and its next edit took them off the others. And a file with the names of before
+  was no news to it, so the router did not hear of its next edit. Cost: a name that the owner took
+  out while the computer was out comes once more, and he takes it out again. Source: app/internal/runtime/values/computer.go
+  (`readSeen`).
+- **D-1530 A device that reads its own delete once more takes nothing away for it.** state.md §4.1, §6. A device reads its own commits again when
+  something waited, such as a file without room on a full disk, and its program began anew. What lies then at a path that it deleted
+  itself came there later: the record goes, and the next look sends the file as a new one. Why: a file was made, moved away and moved
+  back. The device met its own older `put`, took the file for that version, and then removed it for its own delete that came behind.
+  The file was gone on every device. A long random story found it. Cost: an empty folder that somebody made again there stays too.
+  Source: app/internal/sync/apply.go (`applyDelete`), app/internal/sync/lost_answer_sync_test.go (`TestMovedBackBeforeARestart`).
+- **D-1536 Who reads a report checks the results in it by himself.** jobs.md §13.12, §15.6. `named`, `files`, `bytes` and `stays` of a job are taken
+  with the rules that the router has for them: space paths, at most `runResultsMax` and `flushPendingMax`, whole numbers, the words of the
+  list. The rest is left out, and the numbers count only after the end. Why: a computer reads the signed report and no longer the list
+  that the router cleaned, so nobody looked at these fields any more. A machine in the wrong hands could have put any text there, which an
+  agent reads as the name of a file. Cost: the same rules stand in the router and in the program. Source:
+  app/internal/jobs/signed/answer.go (`goodResults`), router/src/control/jobs.ts (`takeResults`).
+- **D-1537 A start that a machine did not know because it is older says what to do.** jobs.md §15.8. Every answer about such a start names the
+  update, also the last one, "never got it". Why: that one said "You can start it again", and the same start would have been refused
+  again, for ever. Cost: the reason is the hub's word, so the sentence begins with "Your hub says"; one that lies has somebody update a
+  program. Source: app/internal/jobs/tools/words.go (`state`).
+- **D-1538 "Your hub says" stands in front of the results of a server while the way for very large files is asleep too.** jobs.md §14.5, §15.6,
+  §15.8. The sentence of that state had lost it. Why: whether all came is measured with the hub's own numbers, and somebody can delete a
+  server for that sentence. Cost: three words more. Source: app/internal/jobs/tools/words.go (`results`).
+
+## 158. The commands of the launch in one tree (2026-12-30)
+
+- **D-1540 `olderFiles` and `stays` stand in the signed start, and the router changes neither.** jobs.md §13.2, §15.1. The router checks the form of `olderFiles`, as it does for `live`, and passes the whole text
+  on as it was signed or refuses it. An entry of `stays` that breaks the rules is left out by the target, where the router did that before. Why: `olderFiles` lets a command run with an older file, and
+  `stays` names what it runs without. A router that could change one of them could have a command run that way in silence. Cost: a target from before this version answers `update` to a start with one of
+  them, and nothing runs. Source: app/internal/jobs/tools/signed.go, app/internal/runtime/starts/signed.go (`staysThere`), router/src/control/job-start.ts.
+- **D-1541 The question in a signed answer names the part that was asked for, and a part can begin before its byte.** jobs.md §12, §14.9, §15.6. Whoever follows an output asks `from` a byte. The answer
+  repeats that byte and begins where the line of it begins, so an earlier beginning is right. A later one needs a `gone` that covers the hole. The end that the router kept goes to the `size` that
+  its machine signed: a masked text can be longer than its bytes, so its length says no position. The mark of the list of jobs covers the signed reports too, since a computer reads nothing else of
+  it, and the time in a report counts in the same steps as `asOf`. Why: with the older check every look in the middle of a line showed nothing, and a machine signs each status anew, so
+  without the steps the same list would go out again and again. Cost: the time at which a machine was last heard of can be a minute old in a kept list. Source:
+  app/internal/jobs/signed/answer.go (`goodPart`), app/internal/jobs/tools/signed.go, router/src/control/routes-jobs.ts.
+- **D-1542 `run` says nothing of a server's own list of projects while no server has one.** jobs.md §14. The description of `run` told an agent that a server
+  has only the projects that ran there, and to run `true` in a folder beside the project first. A server holds the whole folder (whole-folder.md
+  §1), so the sentence was untrue, and an agent that follows it starts commands for nothing. The same switch that wakes the lists
+  brings it back. And a server that waits for the yes to the whole folder says that in the list of machines, not that it needs an update.
+  Cost: one more text that depends on a switch. Source: app/internal/jobs/tools/launch.go `inThisVersion`, words.go `machineLine`.
+
+## 159. Signed changes and the other parts of the file sync (2026-12-30)
+
+- **D-1550 Each way for a file into the folder goes through one check, and the parts decide after it.** A result that comes home, a file that a command keeps, a
+  file without room, the whole folder of a server and git's repair take only an entry whose signature checked out, also when the entry is asked for a second time.
+  What the hub says beside it (who wrote it, whether it is a result) counts nowhere: the signature has both. Why: each part was built for a hub that is believed,
+  and one way past the check is enough for a hub that is not. Cost: one more request where an entry came without its pieces. Source: state.md §10.5, §18.4;
+  app/internal/sync/results.go, standstill.go, signed_in.go.
+- **D-1551 The program of the launch does not start its sync without the list of machines.** `node.New` refuses it, and a computer or a server that is on no
+  list takes and sends nothing. Only the parts that this version does not start (launch.md) run without one, in their tests. Why: a forgotten field in the wiring
+  would switch every check off, and nobody would see it. Cost: a test of the whole program needs a signed list. Source: app/internal/runtime/node/node.go.
+- **D-1552 Before an older version comes back, what is here is kept in one of two places.** What the hub says it has goes into `kept/files/`, since that is the hub's
+  word alone. Anything else goes beside, as a conflict copy that stays for good: nobody else has it, and `kept/files/` ends after `setupKeptDays`. A version that no
+  machine of the list signed never goes into the folder, but into `kept/files/` under a name that nothing opens. It changes the first half of D-1401. Cost: a copy
+  for 30 days with each older version. Source: state.md §18.9; files-api.md §8.11; app/internal/sync/bringback.go.
+- **D-1553 The last delete of a folder is still the one without a pause, of whichever machine.** One rule asked for the same machine and at most
+  `massDeleteWindowMs`, the other for no pause above `restoreGapMs`. The second one brings back more, and never less: a big folder takes longer than ten minutes to go.
+  `lunafold restore <folder> --all` brings all that is still kept. Cost: two deletes of ten minutes come back together. Source: D-1402; files-api.md §8.11.
+- **D-1554 A change that came before a removal counts only with the pieces that its content id names.** The computer that removes a machine reads that one's
+  last changes first and keeps a sum of each. The sum has the content id and not the pieces, and the signature is not asked again later. So the pieces are
+  held against the content id before the change is used. Why: else the hub could give other bytes for a change that was once good. Source: state.md §18.8;
+  app/internal/sync/signed_ahead.go.
+- **D-1555 `POST /v1/sync/read` on the daemon's own address reads what the hub has, for at most `removePullMaxMs`.** `lunafold remove` asks for it before the
+  question, and says in the question when the time was over. Why: the command has no engine of its own, and a second one beside the daemon's would write the same
+  database. Without the daemon the question says that nothing was read. Source: state.md §18.8, 1; config.md §3; app/internal/runtime/control/server.go.
+- **D-1556 `POST /v1/sync/seen` on the daemon's own address: a person read the status in a terminal.** `lunafold status` calls it once after it printed, only with a
+  terminal on both sides and without `--json`, and an older daemon without the route changes nothing. Why: a line of what happened stays until the person saw it, and
+  an agent that runs the command has not seen it for him (trust.md §11.4). Cost: one small call. Source: config.md §3; app/internal/runtime/cli/status.go.
+- **D-1557 A server has the files that its signed list says, and not what the hub's welcome says.** Without `files` on the newest list it takes and sends nothing,
+  whatever the hub calls it, and it goes on once the list has them. Why: the yes to the whole folder is the person's, and the hub only repeats it. Cost: a server
+  whose list comes late starts late. Source: whole-folder.md §1; trust.md §3.1; app/internal/sync/signed_in.go (`followed`).
+- **D-1558 With one signature for each path, what frees a name goes in the phase of what gets it.** A folder above a repository that gets other capitals was one
+  delete before. Now git's objects are deletes of their own, and those go last (state.md §12.2), behind the new names that the hub refuses as long as the old ones are there. So
+  a delete whose path, or a folder of it, differs from a new one only in capitals goes no later than that one. Why: else the folder never went up, and each try ended
+  in `case_conflict`. Cost: with more files than one commit holds, the old name is gone for the others some seconds before the new one is there. Source: state.md §5.3, §18.1; app/internal/sync/signed_out.go (`newNamesFirst`).
+- **D-1559 An object of git that the hub lacks, with no signed delete, changes nothing that a person has to look at.** Nobody deleted it, so there is no writer whose
+  change could wait for a review: what leads to it here decides (state.md §12.2), and where neither side has it, only the note of it goes. And who wrote a file of
+  `.git` that lost to the other side is what the signature says, never the hub's `deviceId`. Why: a review without a writer came back after each yes, and a
+  server's settings could have passed as a computer's. Cost: none. Source: state.md §10.4, §18.4; app/internal/sync/signed_in.go (`usePath`), apply.go (`needsReview`).
+
+## 161. A name that changes only in capitals (2026-12-30)
+
+- **D-1565 A delete takes nothing that this disk has under another name.** state.md §5.3. A disk that folds names opens `Work/app/.git/refs/heads/main` at
+  `work/app/.git/refs/heads/main` too. So a device asks what the disk calls the entry before it deletes it, and before it takes away what is left of a repository. Under
+  another name it is another path's: it stays, the record of the old path goes, and the new path is looked at again. Where a delete and a new entry of one batch have the same
+  place, the delete goes first, inside of `.git` too. Why: a folder above a repository, or the repository's own, that got other capitals on one computer lost all branches, tags and
+  the stash on every Mac and PC that has it, and their next look sent these deletes to everybody. Deletes inside of `.git` go last, so they came after the new files had taken the same place.
+  `git branch -M fix Fix` lost one branch in the same way. The commits stayed, without a name. Cost: only on disks that fold names. A Mac asks once more for each
+  file that is deleted, a PC reads the names of each folder in which something is deleted once. Rejected: only the order of the batch, since the new files and the deletes can come in
+  two commits; a move on the wire for each folder whose capitals change, which a device of an older version does not send. Source: state.md §5.3; app/internal/sync/conflict.go
+  (`otherName`), apply.go (`applyPhase`, `applyDelete`, `applyDir`), gitkeep.go (`goWhole`); capitals_sync_test.go.
+- **D-1570 A file that is gone for a moment is not deleted: the device looks once more before its delete goes.** state.md §4.1. Word and Excel take the old document
+  away and then give the new one its name, vim does the same with its copy, and a look of the file sync can come in between. It does so after 20 seconds in which files change all
+  the time, at the look at the whole folder each hour, and when a command on another machine starts at that moment. Until now such a look sent a delete, and the document
+  was gone on every other computer until the next look brought it back, some seconds later; whoever had it open there lost the file under it. So each file that a look did
+  not find is looked for again, and one that went less than `goneLookMs` ago gets that long to come back. It is looked for all through that time: with one look at its end, a program
+  that saved every 40 milliseconds had taken the file away once more in one of seven rounds, and its delete went. Cost: a flush right after a delete takes up to a quarter of a second
+  longer, and each deleted file costs one more question to the disk, ten when it went just now. Rejected: to let such a delete wait for a later round. The new name of a renamed file would go before
+  the delete of the old one, and 60 files moved to another folder would then count as 60 deleted ones (§9). A list of the names that such programs use, which is never
+  complete. The same for whole folders: on a Mac a document that is a folder changes places with the new one in one step. Source: state.md §4.1; app/internal/sync/gone.go; gone_sync_test.go,
+  ordinary_sync_test.go (`TestOrdinaryOfficeSaves`).
+
+## 164. Holes in the signed changes of the file sync (2026-12-30)
+
+- **D-1584 A SQLite database and its `-wal` both land, or both wait.** state.md §18.11. What the hub has beside the database has to be of the same machine and stamp, or a signed delete from before it, or
+  nothing where this device knows of no `-wal`. Else nothing of the two is written or removed here, both are asked for again, and `lunafold status` names the database with the reason and what to do
+  (`unsafe_path`, rule `half`). No device deletes a `-wal` at the hub because it is older than the database; that delete goes up with a version of the database that has none. Before a `-wal` goes and the
+  database stays, both are in `kept/files/`. Why: a `-wal` holds the last commits of a program. A hub that showed the new database with the `-wal` of the version before, or with none, had one computer use the
+  database without its last rows and sign a delete of the `-wal`, and that delete took the rows from the computer that wrote them. Cost: a database whose `-wal` the hub lost for good waits everywhere until a machine
+  that has both writes in it, where a database without its last rows landed before; one more question for the `-wal` when it does not come along; one more copy of the two when only the `-wal` goes.
+  Rejected: landing the database and copying the one from before, since the program then works on without its last rows and nobody is told. Source: state.md §18.11; app/internal/sync/signedrules.go
+  (`pairOf`), signed_in.go (`pairSigned`, `halfWaits`), sqlite.go, sqlite_land.go; signed_pairs_sync_test.go.
+- **D-1585 A database and its `-wal` are signed again in one commit.** state.md §18.8. The walk after a machine left and the one after `--recover` hold what can be a half until the index is read, and then sign both with one
+  stamp in one commit, or neither. A `409` for one half takes the other out too. With a database that has no `-wal`, the signed delete of that is signed again with it, also one of a server.
+  Why: a page of the index, a full commit or a `409` could end between the two. A computer that went to sleep there left the database signed by it and the `-wal` by the machine that left, and the next computer signed the
+  rest under its own name: two signers, so no machine used the `-wal` any more. Cost: files with the size of a database (a multiple of 512 bytes) are signed at the end of the walk and not page by page, and their
+  lines are held in memory until then. Rejected: a field that names the other half, since an old hub could still show the two apart. Source: state.md §18.8; app/internal/sync/signed_again.go
+  (`holdHalves`, `halvesAgain`, `takeOverPair`), signed_keep.go (`signedHub.sign`); signed_again_test.go, signed_pairs_sync_test.go.
+- **D-1586 A device looks once more at the last feed record that it used.** state.md §18.3. In the first pull after a start and after each new connection it asks for the feed from one
+  record earlier, and holds the record at its own position against what it saved of it: time, paths and signatures, as a short hash, in the save of the position. Another one there, or none,
+  means that the hub's storage went back: the index is listed again, and another machine is asked (§18.10), as with a lower number. Why: a hub that went back a day while a computer was off was past
+  that computer's number again before it came, so it never read what was written in between. Its texts stayed old for good, and the status said that all is well. Cost: a start and a new
+  connection ask for one page of the feed with one change, where they asked for none or for an empty one; a listing asks for one record more. Where the feed is too short for that record, one listing, and no
+  look until the next change came. Rejected: a listing at each start, which costs a big folder thousands of lines a day; the time of the hub's storage, which is the hub's word. Source: state.md §18.3;
+  app/internal/sync/signed_last.go, apply.go (`pull`, `relist`), signed_ahead.go (`readAhead`); signed_last_sync_test.go.
+- **D-1587 A wrong clock ends no wait and begins none.** state.md §18.5, §18.8. The days of `kept/files/` are counted by the time that the file sync ran on the machine, which no clock that is set can
+  move, and begin when the person saw the line, on a server at once. Something goes when both the counted days and those by the clock are over. "Seen" at a time that is still to come is not seen. Signing again after
+  a machine left begins at once when the clock is before the time at which the list was taken. Why: a clock that was a year ahead for an hour emptied the folder, which had the only copy of what was replaced or
+  deleted; and one that was ahead when a list came made signing again wait for a year. Cost: on a machine that is off or asleep for a part of the day the files stay longer than 30 days, on a computer that is on for eight
+  hours a day about 90. The log says so. Rejected: to wait a day after a clock that jumped, since a clock can stay wrong for longer; the hub's time, which is the hub's word. Source: state.md §18.5, §18.8;
+  app/internal/sync/signed_kept.go (`countDays`), signed_again.go (`due`); signed_clock_sync_test.go.
+- **D-1588 With signatures no permission comes back by what the hub names.** state.md §18.14. Until now a server that got a settings file in which the person had taken a rule back put into it what it had allowed itself, and learned from the
+  message of the commit and from an older version which rules those are (D-906). Now it takes the file as it is. Its own text goes into `kept/files/` first, and the agent asks once more. A laptop that
+  looks whether a rule was taken back uses only the text that its own record names, and sends its file when the hub does not give that one. Why: a hub that somebody took over could name another text, also an older one with its real
+  signature, and the server went on allowing what was taken back. Cost: after a rule was taken back, a yes that was given on that server alone has to be given again. Rejected: to check the signature of the older text, which does not say that it is the
+  one before. Source: state.md §18.14; app/internal/sync/rulefiles.go; rulefiles_sync_test.go (`TestTheHubKeepsNoPermission`).
+- **D-1589 A delete shuts out only what its writer had seen.** state.md §18.5. Beside `K` of a delete a device keeps the `before` of that delete. An entry with a stamp between the two was seen by nobody who deleted: it
+  lands, `K` stays, and the device sends it again on top of the delete. Why: a computer deleted a file while its clock was a year ahead, the hub's storage went back a day, and another computer that never saw the delete wrote on in that
+  file. The first one refused that text for a year. An older text that the hub shows again has a stamp that is not above that `before`, and stays out. Cost: one number more for each delete that a device knows; a delete that was
+  noted before this version shuts out as before. A delete that is signed again keeps what the first one had seen, on each device that knew the first one. Source: state.md §18.3, §18.5; app/internal/sync/signedrules.go
+  (`unseen`), signed_known.go; signed_last_sync_test.go (`TestADeleteWithAWrongClock`).
+
+## 167. A mark that a signature has to cover (2026-12-30)
+
+- **D-1600 A result that can be half of a file says so under its signature.** The last part of a signed change is `0`, `1` for a named
+  result and `2` for one whose command was cut off soon after it wrote it (`cut`, state.md §10.5). Why: a device keeps the file from before
+  beside such a one. If only the hub said it, a hub that somebody took over could leave it out, and half of a model would take the place of
+  the whole one that lay there. Cost: a third value for that part, and one more test value. Rejected: a part of its own, since every
+  signature and every test value from before would have another form then. Source: trust.md §2.3; state.md §10.5.
+
+## 169. What a machine only knows of (2026-12-31)
+
+- **D-1609 An address that the hub has never stands in a command that a person types.** The words for a server without its yes are always `npx lunafold add user@server`, with
+  "with its address" before it: in `lunafold machines` and `lunafold status`, in the answers to an agent, and on the page. Why: the address lies in the hub's database. A hub that
+  somebody took over could name a server of its own there, the person would copy the command and say yes, and that server would get the whole folder. The field stays in the protocol, for
+  the eye. Cost: the person has to know the address of a server that he connected once. Rejected: to show it only when it has the form of an address, as before, since one that is false
+  has that form too. Source: whole-folder.md §2; jobs.md §15.7; app/internal/runtime/statustext/servers.go.
+- **D-1610 A server sends a named result over another machine's file only after it had that file.** With signatures a device knows every change of its feed, also of a file that git
+  ignores only on this server and that never came to its disk. It took that for having seen it, signed its result as one that comes after it, and the ordinary file of a computer was replaced
+  without a copy beside it. Now such a file lands on the server first, beside the server's own, and then both go. What the hub shows at the place of one result holds up no other one: the
+  rest of the commit goes at once. And a folder that git ignores and that a result lies in is none that the scans compare. Cost: one more round for such a file. Source: state.md §10.5;
+  app/internal/sync/results.go (`takeCurrent`, `sendResults`), upload.go (`committed`); results_safe_sync_test.go (`TestAResultOverAnOrdinaryFile`, `TestOneConflictHoldsUpNoOtherResult`).
