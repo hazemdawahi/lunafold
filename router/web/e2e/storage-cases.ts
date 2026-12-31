@@ -13,7 +13,7 @@ const WAITS = { bytes: 4.7 * GB, files: 41_200, for: "room", deviceId: COMPUTER,
 /** 3 GB of the 3.5 GB that a hub without a bucket has, and older work that waits. */
 const FULL = { kind: "do", usedBytes: 3 * GB, waiting: WAITS };
 const OWN = { storageBudgetBytes: 3.5 * GB };
-const COMMAND = "npx lunafold init --storage r2";
+const COMMAND = "npx lunafold --storage r2";
 
 const card = (page: Page) => page.locator('[data-slot="storage-card"]');
 const add = (page: Page) => card(page).getByRole("button", { name: /^Add storage/ });
@@ -58,8 +58,9 @@ export async function addsStorage(page: Page, mock: MockClient): Promise<void> {
   await add(page).click();
   const sheet = page.getByRole("dialog", { name: "Add storage" });
   await expect(sheet).toContainText("On Studio MacBook");
+  await expect(sheet).toContainText("They cannot move back.");
   await expect(sheet.getByRole("group", { name: "Add storage: command" })).toHaveText(COMMAND);
-  await expect(sheet.getByRole("button", { name: "Copy command" })).toBeVisible();
+  await expect(sheet.getByRole("button", { name: `Copy ${COMMAND}` })).toBeVisible();
   await readable(page, sheet, "the sheet that adds storage");
   await noSidewaysScroll(page);
   await sheet.getByRole("button", { name: "Close" }).click();

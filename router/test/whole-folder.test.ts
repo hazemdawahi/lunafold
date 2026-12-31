@@ -6,6 +6,7 @@ import type { Route } from "../src/control/http.ts";
 import { ROUTES_WITHOUT_YES } from "../src/control/whole-folder.ts";
 import { base64url, randomBytes } from "../src/lib/crypto.ts";
 import { bootstrap, call, connect, device, fails, key, ok, received, saysYes, sleep, webLogin, yes, type Deployment, type Json, type Peer } from "./helpers/client.ts";
+import { order } from "./helpers/orders.ts";
 import { withApp } from "./helpers/power.ts";
 import { asRelease, setVars } from "./helpers/release-hub.ts";
 import { expectFits } from "./helpers/schema.ts";
@@ -33,8 +34,9 @@ const status = (who = laptop() as Json): Promise<Json> => ok(call("GET", "/v1/st
 const shown = async (id: string): Promise<Json> => (await status()).devices.find((d: Json) => d.deviceId === id);
 const index = (token: string) => call("GET", `/v1/ns/${dep.space.spaceId}/index`, { token });
 const folder = (path: string) => ok(call("POST", `/v1/ns/${dep.space.spaceId}/commit`, laptop(), { idempotencyKey: key(++commits), changes: [{ op: "mkdir", path, base: { absent: true }, mtimeMs: 1 }] }));
+const JOB = `job_${"0".repeat(25)}1`;
 const start = (id: string) =>
-  call("PUT", `/v1/devices/${id}/jobs/job_${"0".repeat(25)}1`, laptop(), { spaceId: dep.space.spaceId, cwd: "", command: "true", seq: 0 });
+  call("PUT", `/v1/devices/${id}/jobs/${JOB}`, laptop(), order(dep.laptop.device.deviceId, id, JOB, Date.now(), { spaceId: dep.space.spaceId, cwd: "", command: "true", seq: 0 }));
 
 beforeEach(async () => {
   await reset();
@@ -50,7 +52,7 @@ afterEach(() => {
 });
 
 describe("without the yes", () => {
-  it("every route but six is closed for the server, whatever is added later", async () => {
+  it("every route but seven is closed for the server, whatever is added later", async () => {
     const s = await server();
     const open = await withApp((app) =>
       (app as unknown as { routes: Route[] }).routes.filter((r) => r.allow.includes("machine")).map((r) => ({ method: r.method, path: `/${r.pattern.join("/")}` })),

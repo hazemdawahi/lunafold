@@ -11,6 +11,7 @@ import type { Laptop } from "../src/instances.ts";
 import { McpClient } from "../src/mcp-client.ts";
 import { harnessEnv } from "../src/paths.ts";
 import { CONFLICT_COPY } from "../src/scenario.ts";
+import { serverIsUp } from "../src/server-holds.ts";
 import { MACHINE_NAME, startStack } from "../src/stack.ts";
 import { scenarioGate, useStack } from "../src/use-stack.ts";
 import { waitFor } from "../src/wait.ts";
@@ -25,7 +26,8 @@ const JOB_ID = /job_[0-9a-hjkmnp-tv-z]{26}/;
 
 /**
  * What a training leaves behind, all of it ignored by git. It empties its folder first, as many do. Each start is a line in the home
- * folder of its machine, where nothing syncs. It goes on for longer than `run` looks (runFirstLookMs), so the answer has its id.
+ * folder of its machine, where nothing syncs. It goes on for longer than `run` looks (runFirstLookMs), so the answer has its id, and
+ * `far` until the laptop is off.
  */
 const MAKE = `set -eu
 echo "$1" >> "$HOME/made.log"
@@ -36,7 +38,11 @@ head -c 300000 /dev/urandom > "eval/epochs/$1.bin"
 echo "KEY=of-$1" > eval/.env
 echo "model of $1" > model.pt
 echo "log of $1" > scratch/log.txt
-sleep 14
+if [ "$1" = far ]; then
+  until [ -e "$HOME/laptop-is-off" ]; do sleep 1; done
+else
+  sleep 14
+fi
 `;
 
 if (gate.binaries === null) it.skip(`results by name wait for: ${gate.missing.join("; ")}`, () => {});
@@ -61,7 +67,7 @@ describe.skipIf(gate.binaries === null)("the results of a command come home by n
     const desktop = await s.addLaptop(DESKTOP, { env: shell });
     pc = { name: DESKTOP, home: desktop.home, root: desktop.spacePath };
     box = { name: MACHINE_NAME, home: s.runner!.home, root: s.runner!.spaceRoot(s.space.davName) };
-    await s.phone.machineAction("start", {}, [200, 202, 409]);
+    await serverIsUp(s);
     const ids = [desktop.o.boot.laptop.device.deviceId, s.machine.device.deviceId];
     await waitFor("both take commands", async (seen) => {
       const all = (await s.phone.devices()) as { deviceId: string; capabilities?: string[] }[];
@@ -196,6 +202,7 @@ describe.skipIf(gate.binaries === null)("the results of a command come home by n
       starts.push({ on, name, here, id: JOB_ID.exec(said.stdout)![0] });
     }
     await laptop.stop();
+    for (const { on } of starts) writeFileSync(join(on.home, "laptop-is-off"), "");
     await waitFor("all that was named is at the hub", async (seen) => {
       const { jobs } = (await stack().phone.web<JobsResponse>("GET", "/v1/jobs")).body;
       seen.value = jobs;

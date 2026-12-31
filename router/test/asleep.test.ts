@@ -5,6 +5,7 @@ import { evictDurableObject, runDurableObjectAlarm } from "cloudflare:test";
 import { env, exports } from "cloudflare:workers";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import refusal from "../../contracts/examples/common/ErrorResponse.not-in-this-version.json";
+import powerReport from "../../contracts/examples/power/PowerReport.no-plan.json";
 import awsKey from "../../contracts/examples/power/StartKeyRequest.aws.json";
 import { contentIdOf, crc32, crc32Hex, sha256Hex } from "../../contracts/ts/src/files-service.ts";
 import { SLEEPING_CAPABILITIES, SLEEPING_MESSAGES, SLEEPING_SETTINGS, type SleepingFeature } from "../../contracts/ts/src/launch.ts";
@@ -15,7 +16,7 @@ import { setClock } from "../src/lib/clock.ts";
 import { bootstrap, call, device, fails, key, node, ok, ORIGIN, portReport, received, stepUp, tunnel, viewer, webLogin, type Deployment, type Json, type Peer, type Web, type Who } from "./helpers/client.ts";
 import { inApp } from "./helpers/push.ts";
 
-const vars = env as { LUNAFOLD_SESSIONS?: string | undefined; LUNAFOLD_AWAKE?: string | undefined };
+const vars = env as { LUNAFOLD_SESSIONS?: string | undefined; LUNAFOLD_AWAKE?: string | undefined; LUNAFOLD_MACHINE_PROVIDER?: string };
 const given = { ...vars };
 const clock = { t: Date.UTC(2099, 0, 5, 9) };
 const no = (feature: SleepingFeature) => ({ ...refusal.error, details: { ...refusal.error.details, feature } });
@@ -63,7 +64,7 @@ beforeAll(async () => {
   const machineId = dep.machine.device.deviceId;
   const { peer: mac } = await open("laptop", { capabilities: NAMED });
   const { peer: box } = await open("machine", { capabilities: NAMED });
-  await ok(commit(who.laptop, "agt_claude", [await put(who.laptop, "memory/a.md", "x")]));
+  await ok(commit(who.laptop, "agt_claude", [await put(who.laptop, "agent-memory/a.md", "x")]));
   const app = await ok(call("POST", "/v1/app-passwords", who.page, { name: "Finder" }), 201);
   await ok(call("PUT", `/v1/devices/${machineId}/start-key`, who.admin, awsKey));
   box.send(portReport([node(3000)]));
@@ -152,12 +153,19 @@ describe("routes", () => {
       for (const code of ["start_key_failed", "app_password_exposed", "auth_failures_high"] as const) a.warnings.raise(code, code, { deviceId: left.machineId }, clock.t);
     });
     const codes = async () => (await ok(call("GET", "/v1/status", who.page))).warnings.map((w: Json) => w.code);
-    const { machines } = await ok(call("GET", "/v1/status", who.page));
-    expect(machines.length).toBeGreaterThan(0);
-    for (const m of machines) expect(m).not.toHaveProperty("power");
+    // An own server that told a version with this feature how it is switched off.
+    await inApp((a) => a.db.run("UPDATE device SET data = json_set(data, '$.capabilities', json('[\"power\"]'), '$.report', json(?)) WHERE data ->> 'deviceId' = ?", JSON.stringify({ power: powerReport }), left.machineId));
+    vars.LUNAFOLD_MACHINE_PROVIDER = "own";
+    for (const awake of ["power", undefined]) {
+      await start(awake);
+      const { machine, machines } = await ok(call("GET", "/v1/status", who.page));
+      for (const m of [machine, ...machines]) expect([awake, m.deviceId, "power" in m]).toEqual([awake, left.machineId, awake === "power"]);
+    }
     expect(await codes()).toContain("auth_failures_high");
     expect(await codes()).not.toContain("start_key_failed");
     expect(await codes()).not.toContain("app_password_exposed");
+    vars.LUNAFOLD_MACHINE_PROVIDER = given.LUNAFOLD_MACHINE_PROVIDER!;
+    await start(undefined);
   });
 
   it("say nothing of what is awake, and the names in a test", async () => {

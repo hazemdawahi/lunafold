@@ -20,6 +20,8 @@
 #                                       they skip themselves and say why. LUNAFOLD_TEST_OWN_SERVER=late-paths runs
 #                                       TestOwnServerLatePaths alone, and =add TestAddServer: `npx lunafold add` and
 #                                       the line from the phone, on a hub of its own at LUNAFOLD_TEST_ROUTER_PORT + 2.
+#                                       =untouched runs TestServerStaysAsItWas, which this form leaves out else: a picture of
+#                                       the whole server before the add and after all that a person does with it.
 #   sh machine/test/run.sh --projects   build the same, then run only TestProjectsAreReady, which the other forms skip: a
 #                                       server makes four real projects ready; and TestAComputerStartsACommandOnAServer
 #                                       with its packages, which the other forms run without. Both fetch from the public
@@ -94,6 +96,7 @@ if [ "${1:-}" = "--own-server" ]; then
   case ${LUNAFOLD_TEST_OWN_SERVER:-} in
     late-paths) own=late-paths tests='^TestOwnServerLatePaths$' ;;
     add) own=add tests='^TestAddServer$' ;;
+    untouched) own=untouched tests='^TestServerStaysAsItWas$' ;;
   esac
   LUNAFOLD_TEST_OWN_SERVER=$own LUNAFOLD_TEST_IMAGE=$image LUNAFOLD_TEST_TOOLS="$here/.tools/linux-$arch" \
     go test -race -count=1 -timeout 30m -v -run "$tests" ./imagetest/

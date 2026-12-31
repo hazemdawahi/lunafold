@@ -2,7 +2,7 @@ import { defineConfig } from "vitest/config";
 import { files } from "./src/position.ts";
 
 // Ordinary files, without an agent, Git or a project (ordinary/), with the real binaries. Stacks share one port range, so files
-// run one after another. `npx vitest run --config vitest.ordinary.config.ts`
+// run one after another. `make ordinary` runs it.
 export default defineConfig({
   test: {
     include: files("ordinary"),

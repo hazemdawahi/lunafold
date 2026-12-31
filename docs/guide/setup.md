@@ -22,15 +22,16 @@ Launching early 2027. Until then, you can [build it from source](early-version.m
 
    On Windows, type `npx.cmd lunafold` if PowerShell refuses `npx`.
 
-2. Sign in to Cloudflare in your browser, and choose **Allow**. Lunafold puts a small app into your account. These pages call
+2. Look at the folder and its projects. Each folder in it is a project, with or without Git. Press `f` for another folder, or
+   `k` to keep a project [on this computer only](what-syncs.md#keep-a-project-private).
+3. Sign in to Cloudflare in your browser, and choose **Allow**. Lunafold puts a small app into your account. These pages call
    it your hub.
-3. Look at the folder, its projects, and whether they fit. Each folder in it is a project, with or without Git. Pick the ones
-   that should stay [on this computer only](what-syncs.md#keep-a-project-private).
 4. **Save your recovery code** where you keep your passwords. Lunafold shows it once and can't show it again.
 5. Press **I saved it**, and confirm with your fingerprint or your PIN. Without them, choose a new password for Lunafold on this
    computer. These pages call it your Lunafold password.
 
-Your files now go up. It can take a while, and you can go on working. `lunafold status` says how far it is.
+Setup checks that your files fit, and then they go up. It can take a while, and you can go on working. `lunafold status`
+says how far it is.
 
 ## What the recovery code is for
 

@@ -158,7 +158,7 @@ export class Joins {
       }
       this.needRoom(rows, at);
       if (passkeys(this.app).length === 0) throw refused("no_passkey");
-      if (roomBytes !== undefined && (this.app.files.firstSpace()?.totalBytes ?? 0) > roomBytes) throw refused("disk_too_small");
+      if (roomBytes !== undefined && this.app.keep.bytesFor(this.app.files.firstSpace()) > roomBytes) throw refused("disk_too_small");
       if (door !== undefined) this.app.db.deleteMeta(DOOR);
       else this.use(key, Number(PROOF.exec(accountProof!)![1]) + DEFAULTS.joinDoorTtlMs, at);
       const via = door === undefined ? "account" : "line";

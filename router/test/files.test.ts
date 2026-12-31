@@ -190,9 +190,19 @@ describe("commits in the order of state.md §4.2", () => {
     expect(second.results[0].entry).not.toHaveProperty("result");
     const base = { version: second.results[0].entry.version };
     await fails(commit(laptop, [await put("model three", base, { result: false })]), 422, "invalid_request");
+    await fails(commit(laptop, [await put("model three", base, { cut: true })]), 422, "invalid_request");
+    await fails(commit(laptop, [await put("model three", base, { ...result, cut: false })]), 422, "invalid_request");
     await fails(commit(laptop, [await fileChange(laptop, ".env", "A=1", { absent: true }, { ...result, neverSyncOverride: true })]), 422, "invalid_request");
     await fails(commit(laptop, [await fileChange(laptop, ".env", "A=1", { absent: true }, result)]), 422, "never_synced_path");
     await fails(commit({ cookie: web.cookie }, [await put("model three", base, result)]), 403, "forbidden");
+    const half = await ok(commit(laptop, [await put("mod", base, { ...result, cut: true })]));
+    expect(half.results[0].entry).toMatchObject({ result: true, cut: true });
+    // The whole one comes back as the result that it was, so that the devices write it; the mark of the half one goes.
+    const back = await ok(call("POST", `/v1/ns/${ns}/restore`, { cookie: web.cookie }, { idempotencyKey: nextKey(), path: "model.pt", seq: first.seq }));
+    expect(back.results[0].entry).toMatchObject({ result: true, contentId: first.results[0].entry.contentId });
+    expect(back.results[0].entry).not.toHaveProperty("cut");
+    const plain = await ok(call("POST", `/v1/ns/${ns}/restore`, { cookie: web.cookie }, { idempotencyKey: nextKey(), path: "model.pt", seq: second.seq }));
+    expect(plain.results[0].entry).not.toHaveProperty("result");
   });
 
   it("reports parent_not_dir and parent_missing", async () => {

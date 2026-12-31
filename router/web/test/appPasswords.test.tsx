@@ -24,7 +24,8 @@ afterEach(() => {
   if (root) render(null, root);
   root?.remove();
   root = null;
-  app.set({ status: null, stepUpAt: null });
+  app.set({ status: null, stale: false, stepUpAt: null });
+  location.hash = "";
 });
 
 async function settle(): Promise<void> {
@@ -32,6 +33,24 @@ async function settle(): Promise<void> {
 }
 
 describe("app passwords screen", () => {
+  it("is led away from by the hub's word that it sleeps, never by the copy of the last look, which says nothing of it", async () => {
+    setFetch(async () => json(200, list));
+    location.hash = "#/settings/app-passwords";
+    const { awake: _, ...copy } = { ...statusExample, awake: [] };
+    app.set({ status: copy as unknown as DeploymentStatus, stale: true });
+    root = document.createElement("div");
+    document.body.appendChild(root);
+    render(<AppPasswordsScreen />, root);
+    await settle();
+    expect(location.hash).toBe("#/settings/app-passwords");
+    expect(root.querySelector('[data-slot="skeleton-region"]')).not.toBeNull();
+
+    app.set({ stale: false });
+    await settle();
+    expect(location.hash).toBe("#/settings");
+    expect(root.childElementCount).toBe(0);
+  });
+
   it("sends every space ticked in the new app password sheet, in the order they were ticked", async () => {
     const posted: unknown[] = [];
     setFetch(async (input, init) => {

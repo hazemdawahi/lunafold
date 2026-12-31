@@ -169,7 +169,7 @@ export async function everyStateReads(page: Page, mock: MockClient, browserName:
   }
   // A server that waits for the owner stands first, and everything can be reached and has a name.
   await mock.jobs({ jobs: [train({ startedAt: ago(1) }), tests({ waits: "env", startedAt: ago(90) }), train({ name: "make data", endedAt: ago(1), failed: true })], printed: { "python train.py": "epoch 1\n" } });
-  await expect(lines(page).locator('[data-slot="job-now"]')).toHaveText(["gpu-box · needs your yes", /^My PC\s·\sfailed/, "My PC · 1 min"]);
+  await expect(lines(page).locator('[data-slot="job-now"]')).toHaveText(["gpu-box · waits for its values", /^My PC\s·\sfailed/, "My PC · 1 min"]);
   await opener(lines(page).nth(2)).click();
   await expect(lines(page).nth(2).getByRole("region", { name: "Last lines" })).toHaveText("epoch 1");
   await stands(page);
@@ -189,8 +189,8 @@ export async function needsAYes(page: Page, mock: MockClient, authenticator: Aut
   await mock.jobs({ jobs: [train({ deviceId: SERVER, waits: "env", startedAt: ago(1) })] });
   await openSignedIn(page, mock);
   const waits = line(page, "python train.py", "gpu-box");
-  await expect(now(waits)).toHaveText("gpu-box · needs your yes");
-  const yes = waits.getByRole("link", { name: "needs your yes" });
+  await expect(now(waits)).toHaveText("gpu-box · waits for its values");
+  const yes = waits.getByRole("link", { name: "waits for its values" });
   // A tap on the name opens the line, though the link right under it is 44 px high to a thumb.
   await opener(waits).click({ timeout: 5_000 });
   await expect(opener(waits)).toHaveAttribute("aria-expanded", "true");
@@ -499,7 +499,7 @@ export async function pictures(page: Page, mock: MockClient, size: Size): Promis
   await expect(now(t)).toContainText("asleep");
   await at("asleep");
   await mock.jobs({ presence: { [PC]: "online" }, jobs: [tests({ waits: "env" }), train({ waits: "data" }), train({ name: "make data", endedAt: ago(1), failed: true }), ...Array.from({ length: 4 }, (_, i) => tests({ endedAt: ago(5 + i), failed: i < 2 || undefined }))] });
-  await expect(lines(page).first()).toContainText("needs your yes");
+  await expect(lines(page).first()).toContainText("waits for its values");
   await at("waits");
   await mock.jobs({ jobs: [train({ endedAt: ago(1) }), tests({ endedAt: ago(2), lost: true }), tests({ name: "make", endedAt: ago(3), failed: true, notStarted: "setup" })] });
   await expect(lines(page).first()).toContainText("was cut off");
@@ -514,7 +514,7 @@ export async function pictures(page: Page, mock: MockClient, size: Size): Promis
   await mock.patchDevice("machine", { sealKey: KEY });
   await mock.values({ files: [{ spaceId: NS, root: "search-model", name: ".env", names: ["HF_TOKEN", "WANDB_KEY"], by: COMPUTER, at: 1, copies: [] }] });
   await mock.jobs({ jobs: [train({ deviceId: SERVER, waits: "env" })] });
-  await lines(page).getByRole("link", { name: "needs your yes" }).click();
+  await lines(page).getByRole("link", { name: "waits for its values" }).click();
   await expect(page.getByRole("alertdialog")).toBeVisible();
   await at("yes");
 }

@@ -1,5 +1,5 @@
 // A computer without Git and without any agent, from its first command to its first Excel file: `npx lunafold join` as people
-// type it, with the program that setup installs, and the real hub. Nothing on it is a project.
+// type it, with the program that setup installs, the yes on the first computer, and the real hub. Nothing on it is a project.
 import { existsSync, rmSync } from "node:fs";
 import { delimiter, join } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -11,8 +11,7 @@ import { holds } from "./red.ts";
 import { bareSystem, env, gate, makeFile, makeFolder, same, SYNC_MS, tree, whole } from "./world.ts";
 
 describe.skipIf(gate.binaries === null)("a computer without Git and without an agent", () => {
-  // As at Cloudflare, the hub's address has no port.
-  const stack = useStack(() => startStack({ env, binaries: gate.binaries, laptopFolder: "Documents", routerVars: { LUNAFOLD_ORIGIN: "https://localhost" } }));
+  const stack = useStack(() => startStack({ env, binaries: gate.binaries, laptopFolder: "Documents" }));
   let pc: NewComputer;
   /** All that setup said there. */
   let screen = "";
@@ -33,11 +32,8 @@ describe.skipIf(gate.binaries === null)("a computer without Git and without an a
       expect(pc.env().PATH!.split(delimiter).filter((dir) => existsSync(join(dir, name))), `no ${name} on its PATH`).toEqual([]);
     }
 
-    const { code } = await s.phone.addComputer();
-    const run = pc.join(`localhost/${code}`);
-    const number = await run.number();
-    const asks = await waitFor("the card of the computer that asks", async () => (await s.phone.joins()).find((j) => j.state === "asks"), { timeoutMs: 30_000 });
-    await s.phone.letIn(asks.requestId, number);
+    const run = pc.join();
+    await run.letInBy(first());
     screen = await run.ok();
     await pc.waitConnected();
     await same("the new computer has all that the first one has", first().spacePath, pc.spacePath);
@@ -61,6 +57,7 @@ describe.skipIf(gate.binaries === null)("a computer without Git and without an a
 
   holds("the doctor there does not call a missing agent an error", async () => {
     const { stdout, stderr } = await pc.cli("doctor");
+    if (!/^ok /m.test(stdout)) throw new Error(`lunafold doctor checked nothing: ${stdout}${stderr}`);
     const faults = `${stdout}${stderr}`.split("\n").filter((line) => /^(ERROR|warn)/i.test(line) && /\bgit\b|claude|codex|agent/i.test(line));
     if (faults.length > 0) throw new Error(`lunafold doctor says: ${faults.join("; ")}`);
   });

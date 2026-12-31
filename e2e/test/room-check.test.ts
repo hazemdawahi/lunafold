@@ -27,7 +27,7 @@ function write(root: string, path: string, bytes: Buffer | string, days: number)
 }
 
 const ask = async (l: Laptop) => JSON.parse(await l.cliOk("first-look", "--room", l.spacePath)) as RoomCheck;
-const names = (c: RoomCheck) => c.projects.filter((p) => p.waits).map((p) => p.path);
+const names = (c: RoomCheck) => c.waiting.map((w) => w.path);
 let before: RoomCheck | undefined;
 
 describe.skipIf(gate.binaries === null)("the look at the room before the first upload", () => {
@@ -50,7 +50,7 @@ describe.skipIf(gate.binaries === null)("the look at the room before the first u
   );
 
   it("before the first byte", () => {
-    expect(before).toMatchObject({ storage: "do", fits: false, files: 45, more: 0, tooLarge: [], tooLargeMore: 0 });
+    expect(before).toMatchObject({ storage: "do", fits: false, files: 45, more: 0, waitingMore: 0, tooLarge: [], tooLargeMore: 0, left: [], leftMore: 0 });
     expect([Math.round(before!.bytes / MB), Math.round(before!.roomBytes! / MB)]).toEqual([41, 30]);
     expect(before!.projects.map((p) => p.path)).toEqual(["video", "api", "shop", "notes"]);
     expect(names(before!)).toEqual(["video"]);
@@ -71,7 +71,8 @@ describe.skipIf(gate.binaries === null)("the look at the room before the first u
     expect(waiting).toMatchObject({ for: "room", names: names(before!) });
     expect(waiting.more).toBeUndefined();
     const said = await laptop.cliOk("status");
-    expect(said).toMatch(/^Your hub is full\. 16 MB wait on this (Mac|computer): video\.$/m);
+    expect(said).toMatch(/^Your hub is full\. 16 MB wait on this (Mac|computer)\.$/m);
+    expect(said.match(/^.* is only here: .*$/gm)).toEqual([expect.stringMatching(/^video is only here: your hub has no room for 16 MB\. /)]);
     expect(said).toMatch(/^Your hub holds 2\d MB of 530 MB\.$/m);
     // A second look: what the hub has does not count again.
     const after = await ask(laptop);

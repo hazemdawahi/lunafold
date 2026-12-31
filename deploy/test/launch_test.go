@@ -1,6 +1,7 @@
 package deploytest
 
 import (
+	"maps"
 	"os"
 	"os/exec"
 	"slices"
@@ -23,7 +24,7 @@ var asPeopleGetIt = map[string][]string{
 func TestLaunchDoors(t *testing.T) {
 	doors := []struct{ name, option string }{
 		{"start and stop from the app", "--at-home"},
-		{"an install of a graphics driver", "--gpu"},
+		{"an install of Docker", "--install-docker"},
 		{"an agent's sign-in", "--sign-in"},
 	}
 	run := func(t *testing.T, env []string, args ...string) (result, string) {
@@ -48,16 +49,88 @@ func TestLaunchDoors(t *testing.T) {
 		}
 		t.Run(how+"/the help", func(t *testing.T) {
 			r, _ := run(t, env, "--help")
-			if r.code != 0 || !strings.Contains(r.stdout, "\n  --install-docker ") {
+			if r.code != 0 || !strings.Contains(r.stdout, "\n  --check ") {
 				t.Errorf("%+v", r)
 			}
-			for _, door := range doors {
+			for _, door := range append(doors, struct{ name, option string }{"a graphics driver", "--gpu"}) {
 				if strings.Contains(r.stdout, "  "+door.option+" ") {
 					t.Errorf("the help offers %s:\n%s", door.option, r.stdout)
 				}
 			}
 		})
 	}
+}
+
+// The dashboard's line (contracts/machine.md §6.6) is not in this version: it asks for Docker, so the server refuses it as a
+// whole and stays as it was.
+func TestLaunchPastedLine(t *testing.T) {
+	line := pasted(t, readFile(t, installScript))
+	eachShell(t, func(t *testing.T, sh addShell) {
+		s := newServer(t, sh)
+		s.env = append(s.env, "LUNAFOLD_AWAKE=", "LUNAFOLD_ENROLL_CODE="+enrollCode)
+		s.pieces("echo $* >> '" + s.root + "/ran'\n")
+		s.noDocker()
+		before := s.snapshot()
+		if !strings.Contains(line, " --install-docker --gpu;") {
+			t.Fatalf("the line is another one now:\n%s", line)
+		}
+		r := s.run("", "--router-url", router, "--image", image, "--install-docker", "--gpu", "--report")
+		if r.code != 1 || !strings.Contains(r.stderr, "install.sh: --install-docker: Not in this version.\n") {
+			t.Errorf("%+v", r)
+		}
+		if now := s.snapshot(); !maps.Equal(now, before) {
+			t.Errorf("the server was\n%v\nand is\n%v", before, now)
+		}
+	})
+}
+
+// No Docker is installed or started on a server, whatever its system: an add ends at the look, where setup names the one
+// command for the person, and the server stays as it was.
+func TestLaunchDockerByHand(t *testing.T) {
+	servers := map[string]func(s *server){
+		"missing on Ubuntu": (*server).noDocker,
+		"missing on Fedora": looks["docker_by_hand"],
+		"stopped on Ubuntu": (*server).stoppedDocker,
+		"stopped on Alpine": func(s *server) { s.stoppedDocker(); moreLooks["family=alpine"](s) },
+	}
+	eachShell(t, func(t *testing.T, sh addShell) {
+		each(t, servers, func(t *testing.T, name string, prepare func(s *server)) {
+			s := newServer(t, sh)
+			s.env = append(s.env, "LUNAFOLD_AWAKE=")
+			prepare(s)
+			before := s.snapshot()
+			r := s.run(envLines("LUNAFOLD_ROUTER_URL="+router, "LUNAFOLD_ENROLL_CODE="+enrollCode), "--image", image, "--env-stdin", "--report", "--gpu")
+			if r.code != 1 || r.stdout != "step=look\noutcome=docker_by_hand\n" || r.stderr != "" {
+				t.Errorf("%+v", r)
+			}
+			sameServer(t, before, s.snapshot())
+		})
+	})
+}
+
+// setup's add says --gpu unless a person typed --no-gpu: it takes back an earlier no, and no piece hears of a yes.
+func TestLaunchGPUTakesANoBack(t *testing.T) {
+	eachShell(t, func(t *testing.T, sh addShell) {
+		s := newServer(t, sh)
+		s.env = append(s.env, "LUNAFOLD_AWAKE=")
+		s.pieces("echo $* >> '" + s.root + "/ran'\n")
+		looks["connected"](s)
+		add := func(says string) string {
+			t.Helper()
+			s.without("ran")
+			r := s.run(envLines("LUNAFOLD_ROUTER_URL="+router, "LUNAFOLD_ENROLL_CODE="+enrollCode), "--image", image, "--env-stdin", "--report", says)
+			if r.code != 0 || !strings.HasSuffix(r.stdout, "\noutcome=done\n") {
+				t.Errorf("%s: %+v", says, r)
+			}
+			return s.read("ran")
+		}
+		if ran := add("--no-gpu"); strings.Count(ran, " --no-gpu\n") != 2 {
+			t.Errorf("after a no the piece ran so:\n%s", ran)
+		}
+		if ran := add("--gpu"); strings.Count(ran, "\n") != 2 || strings.Contains(ran, "gpu") {
+			t.Errorf("without the no the piece ran so:\n%s", ran)
+		}
+	})
 }
 
 // ofPower are the places where the helper and the settings of start and stop stand.
@@ -133,13 +206,23 @@ func TestLaunchPowerHelper(t *testing.T) {
 	}
 }
 
+const withoutToolkit = "Its driver works, but containers cannot use it yet, and this version changes nothing for that."
+
 const withoutDriver = "without a driver that works. Lunafold uses a card once its driver works, and this version installs none."
 
-// Every server of gpu_test.go: a card whose driver works gets to the container as before, and one without gets a line.
-// Nothing is installed for it, and its nouveau is left alone.
+// Every server of gpu_test.go: a card that works in containers already gets to the container as before, and any other gets a
+// line. Nothing is installed for it, Docker's settings stay, and its nouveau is left alone.
 func TestLaunchGPU(t *testing.T) {
-	for i, c := range gpuCases() {
+	cases := append(gpuCases(), gpuCase{"the owner's toolkit is a little late after a start", "noble-virtual-new", func(s *gpuServer) {
+		withDriver(s)
+		withToolkit(s)
+		s.write("run/cdi/nvidia.yaml", "")
+		s.Docker.Late = 5
+	}, outcome{state: "found", restart: "now"}, readyL4, []string{"run nvidia-cdi"}})
+	runs := func(did string) bool { return strings.HasPrefix(did, "run ") } // the small run, which changes nothing
+	for i, c := range cases {
 		needs := strings.Contains(c.look.needs, "driver")
+		changes := !needs && slices.ContainsFunc(c.did, func(did string) bool { return !runs(did) })
 		if c.look.state == "unavailable" || !needs && c.setup.state != "ready" || !mine(i, 6) {
 			continue
 		}
@@ -170,6 +253,16 @@ func TestLaunchGPU(t *testing.T) {
 					t.Errorf("the line is %q", got["line"])
 				}
 				if len(s.Did) > 0 {
+					t.Errorf("it changed the server: %q", s.Did)
+				}
+				s.runs(t, false, 1)
+				return
+			}
+			if changes {
+				if got := s.says(t, "unavailable toolkit_unsupported"); !strings.Contains(got["line"], withoutToolkit) {
+					t.Errorf("the line is %q", got["line"])
+				}
+				if slices.ContainsFunc(s.Did, func(did string) bool { return !runs(did) }) {
 					t.Errorf("it changed the server: %q", s.Did)
 				}
 				s.runs(t, false, 1)

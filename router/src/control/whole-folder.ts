@@ -4,12 +4,13 @@ import { FilesError } from "../../../contracts/ts/src/files-service.ts";
 import type { App } from "./app.ts";
 import type { StoredDevice } from "./devices.ts";
 import { isAdmin, isDevice, notFound, reply, route, type Req, type Route } from "./http.ts";
+import { onlyByList } from "./lists.ts";
 
 export const waitsForYes = (d: StoredDevice): boolean => d.kind === "machine" && d.wholeFolder === undefined;
 
-/** What a server without the yes may ask: nothing of a file, not even its name. */
+/** What a server without the yes may ask: nothing of a file, not even its name. The lists say who was removed. */
 export const ROUTES_WITHOUT_YES = [
-  "GET /v1/health", "GET /v1/settings", "GET /v1/mode", "GET /v1/devices", "GET /v1/machine", "POST /v1/devices/{id}/rotate-token",
+  "GET /v1/health", "GET /v1/settings", "GET /v1/mode", "GET /v1/devices", "GET /v1/machine", "GET /v1/trust", "POST /v1/devices/{id}/rotate-token",
 ];
 /** What it may say: how it is, and how the commands of before end. */
 const SAYS: readonly string[] = [
@@ -17,7 +18,7 @@ const SAYS: readonly string[] = [
 ] satisfies MessageType[];
 /** What it hears: nothing that brings a file, a name of one, a value or a command. */
 const HEARS: readonly string[] = [
-  "pong", "ack", "error", "welcome", "device.copied", "settings.changed", "job.read", "job.stop", "device.poweroff",
+  "pong", "ack", "error", "welcome", "device.copied", "settings.changed", "job.read", "job.stop", "device.poweroff", "trust.changed",
 ] satisfies MessageType[];
 
 const noYes = (): FilesError => new FilesError("forbidden", "this server waits for the person's yes to the whole folder", { reason: "waits_for_yes" });
@@ -34,12 +35,12 @@ export function refuseWordWithoutYes(d: StoredDevice, type: string): void {
 
 export const hearsWithoutYes = (type: string): boolean => HEARS.includes(type);
 
-/** What a server gets: private projects never come to the hub, so they are in no number. */
+/** What a server gets: private projects are in no number, also one that was in the hub before it became private. */
 export function serverGets(app: App, at: number): ServerGets {
   const size: ServerGets = { projects: 0, bytes: 0 };
-  for (const { spaceId, totalBytes } of app.files.spaces()) {
-    size.bytes += totalBytes;
-    size.projects += app.projects.view(spaceId, at).filter((p) => p.state === "present" && p.kind !== "workspace" && p.kind !== "worktree").length;
+  for (const space of app.files.spaces()) {
+    size.bytes += app.keep.bytesFor(space);
+    size.projects += app.projects.view(space.spaceId, at).filter((p) => p.state === "present" && p.kind !== "workspace" && p.kind !== "worktree").length;
   }
   return size;
 }
@@ -53,6 +54,7 @@ function sayYes(req: Req) {
   const d = app.devices.get(req.params["id"]!);
   if (d === null || d.revokedAt !== null || d.kind !== "machine") return notFound("no such server");
   if (!waitsForYes(d)) return reply(204);
+  onlyByList(app); // there `files` is the yes (whole-folder.md §1)
   const by = isAdmin(p) ? p.issuer : isDevice(p) ? p.id : "";
   app.run(() => {
     d.wholeFolder = { at, by };

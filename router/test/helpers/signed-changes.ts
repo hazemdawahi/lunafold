@@ -26,7 +26,7 @@ export class Signer {
     const head = { format: 1, key: 0, by: this.id, list: 1, chain: "1d3f9479e0934b37" };
     const e: Json = c.op === "sign" ? there : c.op === "delete" ? null : c;
     const kind = e === null ? "gone" : c.op === "mkdir" ? "dir" : e.kind;
-    const parts = { namespace: ns, path: c.path, kind, before, stamp, content: e?.contentId ?? "", exec: e?.exec === true, mtimeMs: e?.mtimeMs ?? 0, bytesFrom: e?.bytesFrom ?? "", override: e?.neverSyncOverride === true };
+    const parts = { namespace: ns, path: c.path, kind, before, stamp, content: e?.contentId ?? "", exec: e?.exec === true, mtimeMs: e?.mtimeMs ?? 0, bytesFrom: e?.bytesFrom ?? "", override: e?.neverSyncOverride === true, result: e?.result === true, cut: e?.cut === true, wal: e?.wal === true };
     const sig = base64url(new Uint8Array(await crypto.subtle.sign({ name: "Ed25519" }, this.key, changeBytes(this.workspace, head, parts))));
     return { ...c, signed: { ...head, before, stamp, sig } };
   }

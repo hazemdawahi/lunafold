@@ -186,7 +186,7 @@ describe("a copy (§12.2)", () => {
       ["GET", `/v1/values/owner/copies?deviceId=${air.id}&passkeyId=x`, page, undefined as unknown as Json],
       ["POST", "/v1/values/owner/copies", page, {}],
     ];
-    for (const [method, path, w, body] of old) expect((await fails(call(method, path, w, body), 409, "invalid_state")).details).toEqual({ state: "update" });
+    for (const [method, path, w, body] of old) expect((await fails(call(method, path, w, body), 403, "forbidden")).details).toEqual({ reason: "list" });
     const { now: _a, ...was } = before;
     const { now: _b, ...is } = await view();
     expect(is).toEqual(was);
@@ -241,9 +241,9 @@ describe("what a list takes away", () => {
     expect(await fileOf(g)).toBeUndefined();
     expect(await send(mac, g, await copy(mac, g, air, T))).toEqual([`stale@${T}`]);
     const all = (more = {}) => `/v1/values/files?${new URLSearchParams({ ...project("forgotten"), ...more })}`;
-    await ok(call("DELETE", all({ recovery: "1" }), { cookie: web.cookie }), 204);
+    await fails(call("DELETE", all({ recovery: "1" }), { cookie: web.cookie }), 403, "forbidden");
     await ok(call("DELETE", all(), who[mac.id]!), 204);
-    expect(Object.keys(await code()), "the page takes nothing from the code, nor does a daemon").toContain("forgotten/.env");
+    expect(Object.keys(await code()), "the page takes nothing, and a daemon nothing from the code").toContain("forgotten/.env");
     await ok(call("DELETE", all({ recovery: "1" }), who[mac.id]!), 204);
     expect(Object.keys(await code())).not.toContain("forgotten/.env");
     expect(await send(mac, g, await copy(mac, g, "recovery", T)), "nor is this version one to use again").toEqual([`stale@${T}`]);
@@ -293,6 +293,23 @@ describe("the recovery code (§12.3, §12.6)", () => {
     const after = await fileOf(g);
     expect(after.copies[0].by).toBe(mac.id);
     expect({ ...after, copies: null }).toEqual({ ...before, copies: null });
+    // The computers hear who made it: only that says that it can be another text than theirs.
+    expect([before.copies[0].was, after.copies[0].was]).toEqual([undefined, air.id]);
+  });
+
+  // One that no clock reaches, and one of a clock that is an hour ahead.
+  const [high, signedAgain, HIGH] = ["high", "high-again", DEFAULTS.stampClockMaxMs + 1];
+  const HOUR = Date.now() + 3_600_000;
+  it("a number that no clock reaches counts while its signer is on the list", async () => {
+    expect(await send(air, place("ahead"), await copy(air, place("ahead"), "recovery", HOUR))).toEqual([`stored@${HOUR}`]);
+    expect(await send(mac, place("ahead"), await copy(mac, place("ahead"), "recovery", T, {}, HOUR))).toEqual([`stale@${HOUR}`]);
+    for (const root of [high, signedAgain]) {
+      expect(await send(air, place(root), await copy(air, place(root), "recovery", HIGH))).toEqual([`stored@${HIGH}`]);
+      expect(await send(mac, place(root), await copy(mac, place(root), "recovery", T, {}, HIGH))).toEqual([`stale@${HIGH}`]);
+    }
+    const again = await copy(mac, place(signedAgain), "recovery", HIGH, { was: air.id }, HIGH);
+    expect((await ok(put(mac, place(signedAgain), [again], [], {}))).copies[0].status).toBe("stored");
+    expect(await send(mac, place(signedAgain), await copy(mac, place(signedAgain), "recovery", T, {}, HIGH))).toEqual([`stale@${HIGH}`]);
   });
 
   it("a machine that a list takes off loses its copies and its token; what the code opens stays", async () => {
@@ -302,6 +319,15 @@ describe("the recovery code (§12.3, §12.6)", () => {
     expect((await call("GET", "/v1/values/mine", who[air.id]!)).status).toBe(401);
     expect(await send(mac, place("shop"), await copy(mac, place("shop"), air, T + 30))).toEqual(["no_key@0"]);
     expect(await code()).toEqual(before);
+  });
+
+  it("and no more once the list took its signer off: the next copy of the file is stored", async () => {
+    expect(await send(mac, place("ahead"), await copy(mac, place("ahead"), "recovery", T, {}, HOUR))).toEqual([`stored@${T}`]);
+    for (const root of [high, signedAgain]) {
+      expect(await send(mac, place(root), await copy(mac, place(root), "recovery", T, {}, 0))).toEqual([`stale@${HIGH}`]);
+      expect(await send(mac, place(root), await copy(mac, place(root), "recovery", T, {}, HIGH))).toEqual([`stored@${T}`]);
+      expect(await send(mac, place(root), await copy(mac, place(root), "recovery", T - 1, {}, T))).toEqual([`stale@${T}`]);
+    }
   });
 
   it("a token that outlives its machine gets nothing either", async () => {

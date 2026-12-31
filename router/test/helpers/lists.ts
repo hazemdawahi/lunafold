@@ -120,7 +120,8 @@ export class Chain {
 
   /** The next list, not kept: `change` works on a copy of the newest one. */
   async next(by: M | "code", how: "day" | "yes", change: (l: MachineList) => void): Promise<Signed> {
-    const l = { ...this.list, n: this.list.n + 1, before: await this.hash(this.last) };
+    const l: MachineList = { ...this.list, n: this.list.n + 1, before: await this.hash(this.last) };
+    delete l.lost; // it is of one list alone
     change(l);
     return this.sign("list", l.n, JSON.stringify(l), by, how);
   }

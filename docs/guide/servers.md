@@ -18,8 +18,8 @@ A Linux server gets your folder and runs your commands, also while your laptop i
    ```
 
 2. Read what the server gets: **every project in your folder**, except your [private ones](what-syncs.md#keep-a-project-private).
-   Lunafold says how many and how big. Go on only if you trust this server with all of it. Confirm with your fingerprint, your
-   PIN or your Lunafold password.
+   Lunafold says how big your folder is, and how much room the server has. Go on only if you trust this server with all of
+   it. Confirm with your fingerprint, your PIN or your Lunafold password.
 3. Wait until it says that the server is ready. The files keep coming after that.
 
 Then try a command, from a project's folder. Use the name that `lunafold machines` shows, such as gpu-box:

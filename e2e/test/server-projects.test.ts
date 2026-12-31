@@ -9,6 +9,7 @@ import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renam
 import { dirname, join } from "node:path";
 import { promisify } from "node:util";
 import { describe, expect, it } from "vitest";
+import { Elsewhere } from "../src/elsewhere.ts";
 import { harnessEnv, port } from "../src/paths.ts";
 import { localTree, step } from "../src/scenario.ts";
 import { SeenByServer, words } from "../src/seen-by-server.ts";
@@ -132,6 +133,13 @@ describe.skipIf(gate.binaries === null)("a server gets only the projects that ar
       }, { timeoutMs: SYNC_MS });
     };
     const use = async (folder: string) => over(folder, await type(folder, "cat", "README.md"));
+    /** The server keeps the files of a command as they are until it has noted the command's end, also over a restart of its own (state.md §8.4). */
+    const noted = () =>
+      waitFor("the server has noted the end of its commands", (now) => {
+        const dir = join(runner.data, "state", "starts");
+        const notes = readdirSync(dir).filter((f) => f.endsWith(".json")).map((f) => JSON.parse(readFileSync(join(dir, f), "utf8")) as { state: string; endedAt?: number });
+        return (now.value = notes.filter((n) => n.state === "started" && n.endedAt === undefined)).length === 0 ? true : undefined;
+      }, { timeoutMs: SYNC_MS });
 
     const stop = async () => {
       await fetch(`${provider.url}/stop`, { method: "POST" });
@@ -228,15 +236,11 @@ describe.skipIf(gate.binaries === null)("a server gets only the projects that ar
       });
 
       await step("a conflict copy of a private file that the owner moves into the used project does not say of which file it is one", "`conflictOf` (server-projects.md §2)", async () => {
-        const [token, ns] = [laptop.deviceToken(), `/v1/ns/${space.spaceId}`];
-        const commit = (change: object, options = {}) => ({ idempotencyKey: randomBytes(16).toString("hex"), changes: [change], options });
-        // As from a computer that was away: it has another text for the file, here one that the hub has already.
-        const { kind, size, chunks, crc32, contentId } = (await phone.bearer<Record<string, unknown>>(token, "GET", `${ns}/entry?path=work/shop/src/text.txt&chunks=1`)).body;
-        const change = { op: "put", path: `${bank}/README.md`, base: { version: 999_999 }, mtimeMs: 1, kind, size, chunks, crc32, contentId };
-        const { path: from } = (await phone.bearer<{ conflictCopy: { path: string } }>(token, "POST", `${ns}/commit`, commit(change, { onConflict: "conflict_copy" }))).body.conflictCopy;
-        await phone.web("POST", `${ns}/commit`, commit({ op: "move", from, to: "work/shop/mine.txt", base: { any: true }, toBase: { absent: true } }));
+        const from = `${bank}/README (conflict from another computer).md`;
+        await (await Elsewhere.add(s, "e2e-elsewhere")).saves(from, "another text\n", { conflictOf: { path: `${bank}/README.md`, deviceName: "e2e-elsewhere", at: Date.now() } });
+        await waitFor("the computer has it", () => (existsSync(here(from)) ? true : undefined), { timeoutMs: SYNC_MS });
+        renameSync(here(from), here("work", "shop", "mine.txt"));
         await waitFor("the server has it", () => (existsSync(there("work", "shop", "mine.txt")) ? true : undefined), { timeoutMs: SYNC_MS });
-        expect(from).toContain(`${bank}/`);
         expect(seen.hears("mine.txt"), "in what the server heard").not.toEqual([]);
       });
 
@@ -301,6 +305,7 @@ describe.skipIf(gate.binaries === null)("a server gets only the projects that ar
         await send(null);
         expect(await use("app")).toContain("changed, and in no commit");
         write(there("app", "data", "result.txt"), "git ignores it\n"); // of a job
+        await noted(); // a project that is renamed while a command runs in it is another story
         await stop();
         renameSync(here("app"), here("store"));
         await waitFor("the hub has the new name", async () => ((await inHub("store")).length > 0 && (await inHub("app")).length === 0 ? true : undefined), { timeoutMs: SYNC_MS });

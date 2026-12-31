@@ -1,10 +1,11 @@
 // The Linux server of launch.test.ts and stories.test.ts: the server's own image with its real program, as `npx lunafold add` starts
 // it. On GitHub's Windows machine the image is a Linux of its own in WSL2 (tools/windows/tests.ps1, `server`), so one machine has a
 // Windows PC, a real Linux beside it, and the hub. On a Mac or on Linux it is a container of the image LUNAFOLD_E2E_SERVER_IMAGE.
-import { copyFileSync, mkdirSync, readFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { copyFileSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { createServer, connect, type Server } from "node:net";
 import { networkInterfaces } from "node:os";
-import { join } from "node:path";
+import { join, sep } from "node:path";
 import { runOnce } from "../src/instances.ts";
 import { E2E_ROOT, WINDOWS } from "../src/paths.ts";
 import { ManagedProcess } from "../src/proc.ts";
@@ -28,6 +29,8 @@ export class LinuxServer {
   /** Its linked folder. */
   readonly root: string;
   private readonly s: Stack;
+  /** Its keys and its token, which go into its own state folder before its first start. */
+  private readonly state: string;
   private process: ManagedProcess | null = null;
   private road: Server | null = null;
   private env: Record<string, string> = {};
@@ -35,19 +38,21 @@ export class LinuxServer {
   private constructor(s: Stack, name: string) {
     this.s = s;
     this.name = name;
+    this.state = join(s.runDir, "server-state");
     // As people get it (machine.md §1.3): beside a Mac the folder has the Mac's path, beside a PC it is below /work.
     const first = s.laptop?.spacePath ?? "";
     this.root = first.startsWith("/Users/") ? first : `/work/${s.space.davName}`;
   }
 
-  /** The first computer adds it, with the person's yes to the whole folder there, and it is connected when this ends. `env`: a test switch. */
+  /** It is on the owner's list, with the yes to the whole folder there, and it is connected when this ends. `env`: a test switch. */
   static async add(s: Stack, name: string, env: Record<string, string> = {}): Promise<LinuxServer> {
-    if (s.laptop === null || NO_SERVER !== null) throw new Error(NO_SERVER ?? "the stack has no computer that adds a server");
+    if (s.laptop === null || s.list === null || NO_SERVER !== null) throw new Error(NO_SERVER ?? "the stack has no computer that adds a server");
     const it = new LinuxServer(s, name);
-    const body = { kind: "machine", for: "new", via: "ssh", name, address: `dev@${name}.invalid`, wholeFolder: true };
-    const { code } = (await s.phone.bearer<{ code: string }>(s.laptop.deviceToken(), "POST", "/v1/enrollment-codes", body)).body;
+    mkdirSync(it.state);
+    const { token } = (await s.list.add({ name, kind: "server", state: it.state, files: true }))[0]!;
+    writeFileSync(join(it.state, "device-token"), `${token}\n`, { mode: 0o600 });
     it.env = {
-      PATH, LANG: "C.UTF-8", LUNAFOLD_ROUTER_URL: s.router.url, LUNAFOLD_ENROLL_CODE: code, LUNAFOLD_PROVIDER: "own", LUNAFOLD_IDLE_EXIT: "0",
+      PATH, LANG: "C.UTF-8", LUNAFOLD_ROUTER_URL: s.router.url, LUNAFOLD_PROVIDER: "own", LUNAFOLD_IDLE_EXIT: "0",
       LUNAFOLD_LOG_LEVEL: "debug", LUNAFOLD_TEST_HOOKS: "1", LUNAFOLD_TEST_CA_FILE: "/ca.pem", ...env,
     };
     await it.start();
@@ -63,6 +68,11 @@ export class LinuxServer {
       // `localhost` is here first, where nothing listens, and then the PC. The hub's certificate is for that name.
       await this.as("root", ["/usr/bin/tee", "/etc/hosts"], `127.0.0.1 localhost\n${address} localhost\n`);
       await this.as("root", ["/usr/bin/tee", "/ca.pem"], this.s.certs.caPem);
+      if (this.process === null) {
+        const files = readdirSync(this.state, { recursive: true, encoding: "utf8" }).filter((f) => statSync(join(this.state, f)).isFile());
+        const put = files.map((f) => [`/data/state/${f.split(sep).join("/")}`, readFileSync(join(this.state, f)).toString("base64")]);
+        await this.as("root", ["/bin/bash", "-e", "-s"], put.map(([at, text]) => `mkdir -p "$(dirname '${at}')"\nbase64 -d <<< '${text}' > '${at}'\n`).join("") + "chmod -R go= /data/state\n");
+      }
       line = ["wsl.exe", "-d", NAME, "-u", "root", "--cd", "/", "--exec", "/usr/bin/env", "-i", ...Object.entries(this.env).map(([k, v]) => `${k}=${v}`), ...RUNNER];
     } else if (this.process !== null) line = ["docker", "start", "-a", NAME];
     else {
@@ -71,7 +81,11 @@ export class LinuxServer {
       copyFileSync(this.s.certs.caCertPath, join(ca, "ca.pem"));
       const road = process.platform === "linux" ? ["--network", "host"] : ["--add-host", "localhost:host-gateway"];
       const env = Object.entries(this.env).flatMap(([k, v]) => ["-e", `${k}=${v}`]);
-      line = ["docker", "run", "--name", NAME, ...road, "-v", `${join(ca, "ca.pem")}:/ca.pem:ro`, ...env, IMAGE!];
+      for (const args of [
+        ["create", "--name", NAME, ...road, "-v", `${join(ca, "ca.pem")}:/ca.pem:ro`, ...env, IMAGE!],
+        ["cp", `${this.state}/.`, `${NAME}:/data/state`],
+      ]) execFileSync("docker", args, { stdio: "ignore" });
+      line = ["docker", "start", "-a", NAME];
     }
     this.process = new ManagedProcess("linux-server", { command: line[0]!, args: line.slice(1), env: process.env as Record<string, string>, cwd: this.s.runDir, logFile });
     this.deviceId = await waitFor(`${this.name} is connected`, async (seen) => {

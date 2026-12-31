@@ -20,6 +20,8 @@ import { answer, newAsk, order, said as saidIn, signed } from "./helpers/orders.
 const DAY = 86_400_000;
 const MARK = "marked-word-7f3a";
 const GIT = { name: "Ada Lovelace", email: "ada@example.com" };
+/** What never leaves the computer. The words are for the target, also one that this hub does not know. */
+const STAYS = [{ why: "private", count: 14, files: ["train/key.pem", "train/.aws/"] }, { why: "later", count: 1, files: ["train/shared"] }];
 const vars = env as unknown as { LUNAFOLD_PLAN: string };
 const plan = vars.LUNAFOLD_PLAN;
 const askMs = DEFAULTS.runAskMs;
@@ -131,7 +133,7 @@ afterAll(() => {
 describe("a start on another device", () => {
   it("asks a server once, with what the computer signed as it came, and gives back what the server signed as it came", async () => {
     const jobId = job();
-    const sent = order(id.mac, id.gpu, jobId, clock.t, body({ agent: "codex", git: GIT, withoutEnv: true, live: true }));
+    const sent = order(id.mac, id.gpu, jobId, clock.t, body({ agent: "codex", git: GIT, withoutEnv: true, live: true, olderFiles: true, stays: STAYS }));
     const said = sends(id.gpu, jobId, MAC(), sent);
     const { v: _v, ts: _ts, id: mid, ...asked } = await gpu.next("job.start");
     expect(asked).toEqual({ type: "job.start", jobId, ...sent });
@@ -295,12 +297,12 @@ describe("what the router refuses by itself", () => {
     const results = ["train/outputs", "train/model.pt"];
     const said = start(id.gpu, { results }, jobId);
     const asked = await gpu.next("job.start");
-    expect(asked["results"]).toEqual(results);
-    gpu.send({ type: "ack", replyTo: asked["id"], result: { state: "runs", jobId, startedAt: 5, results: true } });
-    expect(await ok(said)).toEqual({ state: "runs", jobId, startedAt: 5, results: true });
+    expect(textOf(asked)["results"]).toEqual(results);
+    answers(gpu, asked, { state: "runs", jobId, startedAt: 5, results: true });
+    expect(await word(said)).toEqual({ state: "runs", jobId, startedAt: 5, results: true });
     const again = start(id.gpu, { results }, jobId);
-    gpu.send({ type: "ack", replyTo: (await gpu.next("job.start"))["id"], result: { state: "refused", why: "results", jobId, results: true } });
-    expect(await ok(again)).toEqual({ state: "refused", why: "results", jobId });
+    answers(gpu, await gpu.next("job.start"), { state: "refused", why: "results", jobId });
+    expect(await word(again)).toEqual({ state: "refused", why: "results", jobId });
   });
 
   it("a request of another shape, with the name of the field and nothing of what stands in it", async () => {
@@ -321,6 +323,7 @@ describe("what the router refuses by itself", () => {
       [{ withoutEnv: false }, "withoutEnv"],
       [{ live: false }, "live"],
       [{ live: "yes" }, "live"],
+      [{ olderFiles: false }, "olderFiles"],
       [{ agent: "x".repeat(65) }, "agent"],
       ...[[], "outputs", [`../${MARK}`], ["/etc"], [""], [7], ["a", "a"], Array.from({ length: DEFAULTS.runResultsMax + 1 }, (_, i) => `r${i}`)].map((results): [Json, string] => [{ results }, "results"]),
     ];

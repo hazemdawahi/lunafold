@@ -205,7 +205,9 @@ export class Values {
 
   /** `GET /v1/values`: what is known of every file, never its bytes. */
   view(at: number, on: Map<string, Has[]>): ValuesView & { files: ValuesFile[] } {
-    const copies = Map.groupBy(this.db.all<CopyRow>("SELECT device, space, root, name, version, seal_key, writer, at, edited FROM value_copy"), placeOf);
+    // Of a copy for the code that another computer signed again the computers hear who made it (§12.6).
+    const was = `CASE WHEN device = '${RECOVERY}' THEN json_extract(json_extract(sealed, '$.text'), '$.was') END AS was`;
+    const copies = Map.groupBy(this.db.all<CopyRow & { was: string | null }>(`SELECT device, space, root, name, version, seal_key, writer, at, edited, ${was} FROM value_copy`), placeOf);
     const files = this.db.all<FileRow>("SELECT * FROM value_file").map((f) => ({
       ...refOf(f),
       names: JSON.parse(f.names) as string[],
@@ -220,6 +222,7 @@ export class Values {
         by: c.writer,
         at: c.at,
         ...(c.edited === null ? {} : { edited: c.edited }),
+        ...(c.was === null ? {} : { was: c.was }),
       })),
       ...shown(on.get(placeOf(f)) ?? [], f.writer),
     }));
@@ -241,7 +244,7 @@ export class Values {
     const names = [...new Set(r.names)].sort();
     const fresh: string[] = [];
     const results = r.copies.map((c): CopyResult => {
-      const { stored, ...result } = this.keepCopy(place, c, sealKeyOf(c.to), by, at, edited, names);
+      const { stored, ...result } = this.keepCopy(place, c, sealKeyOf(c.to), by, at, edited, names, gone);
       if (stored) fresh.push(c.to);
       return result;
     });
@@ -314,7 +317,8 @@ export class Values {
     const same = compared === null && was !== undefined && was.asIs !== null && own <= was.asIs;
     const asIs = left === true ? at : same ? was.asIs : null;
     // A merge has an earlier time as a text that is sent (§4.4) than as one that is here: what it brings is as new as its newest part.
-    const text = left === true && was !== undefined && was.names !== null ? { names: was.names, past: was.past, own: was.own } : { names, past, own: Math.max(own, was?.row === true ? was.own : 0) };
+    // Of a file that was left as it is nobody said the time, so what stood there is none (`own` is when it said so).
+    const text = left === true && was !== undefined && was.names !== null ? { names: was.names, past: was.past, own: was.own } : { names, past, own: Math.max(own, was?.row === true && was.names !== null ? was.own : 0) };
     const is: Has = { device, at: was === undefined || (was.edited === null && edited !== null) ? at : was.at, edited, ...text, asIs, row: was?.row ?? true };
     if (JSON.stringify(is) !== JSON.stringify(was)) this.keep(place, is);
   }
@@ -333,8 +337,8 @@ export class Values {
     );
   }
 
-  /** values.md §4.2, step 3, for one copy. `stored`: it is new here. `key`: the present one of whoever it is for. */
-  private keepCopy(place: string[], c: Copy, key: string | undefined, by: string, at: number, edited: number | null, names: string[]): CopyResult & { stored: boolean } {
+  /** values.md §4.2, step 3, for one copy. `stored`: it is new here. `key`: the present one of whoever it is for. `gone` as in `put`. */
+  private keepCopy(place: string[], c: Copy, key: string | undefined, by: string, at: number, edited: number | null, names: string[], gone: (deviceId: string, sentAt: number) => boolean): CopyResult & { stored: boolean } {
     const held = this.db.one<CopyRow>(`SELECT * FROM value_copy WHERE ${COPY}`, c.to, ...place);
     const version = held?.version ?? 0;
     const refused = (status: CopyResult["status"]) => ({ to: c.to, status, version, stored: false });
@@ -347,7 +351,10 @@ export class Values {
       this.db.run(`UPDATE value_copy SET writer = ?, sealed = ? WHERE ${COPY}`, by, c.sealed, c.to, ...place);
       return refused("stored");
     }
-    if (c.replaces !== version || c.version <= version) return refused("stale");
+    // A number ahead of the clock counts only while the computer that made it is on the list (§12.2).
+    const maker = (): string => (held!.sealed !== null && c.text !== undefined ? signedText(held!.sealed).was : undefined) ?? held!.writer;
+    const taken = version > at + DEFAULTS.trustClockSlackMs && gone(maker(), held!.at) ? 0 : version;
+    if (c.replaces !== version || c.version <= taken) return refused("stale");
     const on = this.onFile(place).find((o) => o.device === c.to);
     const follows = held?.sealed != null && held.writer === by; // what still waits is as the file that it is of
     if (on !== undefined && !follows && !brings(on, missing(on, names).length > 0, edited ?? at)) return refused("stale"); // it has it (§10.5)
@@ -379,7 +386,7 @@ export class Values {
         const held = this.db.one<{ version: number }>(`SELECT version FROM value_copy WHERE ${COPY}`, to, ...place);
         return { to, status: "stale", version: held?.version ?? 0 };
       }
-      const { stored, ...result } = this.keepCopy(place, { to, sealKey, version, replaces, sealed }, key, of.writer, at, of.edited, []);
+      const { stored, ...result } = this.keepCopy(place, { to, sealKey, version, replaces, sealed }, key, of.writer, at, of.edited, [], () => false);
       fresh ||= stored;
       return result;
     });
@@ -667,14 +674,19 @@ const sealKeysOf = (app: App, sender?: string, project?: ValuesProject): SealKey
   return d.kind === "machine" || app.computers.wants(d) ? d.sealKey : undefined;
 };
 
-/**
- * Whether this computer can seal now (values.md §6.1): it is online and awake, or it was when the router itself went
- * away. That closes every socket without a word, and the computer comes back by itself.
- */
-export function sealsNow({ devices, hub }: Pick<App, "devices" | "hub">, deviceId: string): boolean {
+/** Whether this computer can seal now (values.md §6.1): it is on and awake. */
+export const sealsNow = (app: Pick<App, "devices" | "hub">, deviceId: string): boolean => app.devices.get(deviceId)?.awake === true && isOn(app, deviceId);
+
+/** Whether this computer was online when the router itself went away. That closes every socket without a word, and it comes back by itself. */
+export function wasCut({ devices, hub }: Pick<App, "devices" | "hub">, deviceId: string): boolean {
   const d = devices.get(deviceId);
-  if (d === null || d.revokedAt !== null || !d.awake) return false;
-  return hub.online(deviceId, d.closedAt, now()) || (d.instanceId !== null && d.closedAt === null && !hub.connected(deviceId));
+  return d !== null && d.revokedAt === null && d.instanceId !== null && d.closedAt === null && !hub.connected(deviceId);
+}
+
+/** Whether this computer is on: it is online, or the router itself cut its line. */
+export function isOn(app: Pick<App, "devices" | "hub">, deviceId: string): boolean {
+  const d = app.devices.get(deviceId);
+  return d !== null && d.revokedAt === null && (app.hub.online(deviceId, d.closedAt, now()) || wasCut(app, deviceId));
 }
 
 /** `values.changed` (values.md §4.3): these devices ask again. */

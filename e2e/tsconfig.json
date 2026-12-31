@@ -17,6 +17,6 @@
     "resolveJsonModule": true,
     "skipLibCheck": true
   },
-  "include": ["src", "test", "chaos", "stress", "lanes", "real", "windows", "hostile", "scripts", "ordinary", "vitest.config.ts", "vitest.chaos.config.ts", "vitest.lanes.config.ts", "vitest.hostile.config.ts", "vitest.scripts.config.ts", "vitest.ordinary.config.ts"],
+  "include": ["src", "test", "chaos", "stress", "lanes", "real", "windows", "service", "agents", "hostile", "ordinary", "vitest.config.ts", "vitest.chaos.config.ts", "vitest.lanes.config.ts", "vitest.hostile.config.ts", "vitest.ordinary.config.ts"],
   "exclude": ["src/join-program.ts"]
 }

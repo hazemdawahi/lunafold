@@ -30,11 +30,11 @@ const words = (line: string): string[] => (line.match(/(?:[^\s'"]|'[^']*'|"[^"]*
 /** The commands that a target of the Makefile would run: with -n make prints them and starts none. */
 const make = (...args: string[]): string => execFileSync("make", ["-n", ...args], { cwd: REPO_ROOT, encoding: "utf8", env: { PATH: process.env.PATH } });
 
-const FOLDERS: Record<string, string[]> = { test: ["test"], "run test:chaos": ["chaos", "stress"], "run test:lanes": ["lanes"] };
+const FOLDERS: Record<string, string[]> = { test: ["test"], "run test:chaos": ["chaos", "stress"], "run test:lanes": ["lanes"], "run test:hostile": ["hostile"] };
 
 /** The runs of vitest in a text of commands, such as `cd e2e && LUNAFOLD_E2E_SESSIONS=on npm run test:chaos -- chaos/git.test.ts`. */
 const runs = (name: string, commands: string, os = ""): Run[] =>
-  [...commands.matchAll(/(?:LUNAFOLD_E2E_BIG_FILES=(\S*) )?(?:LUNAFOLD_E2E_SESSIONS=(\S*) )?npm (test|run test:chaos|run test:lanes)\b(?: -- ([^&\n]*))?/g)].map((m) => ({
+  [...commands.matchAll(/(?:LUNAFOLD_E2E_BIG_FILES=(\S*) )?(?:LUNAFOLD_E2E_SESSIONS=(\S*) )?npm (test|run test:chaos|run test:lanes|run test:hostile)\b(?: -- ([^&\n]*))?/g)].map((m) => ({
     name, big: m[1] === "on", at: m[2] === "on" || m[2] === "awake" ? m[2] : "off", mac: os.startsWith("macos"), folders: FOLDERS[m[3]!]!, args: words(m[4] ?? ""),
   }));
 
@@ -112,8 +112,8 @@ const missing = (from: Run[], of: string[], at: Position, big = false): string[]
     return cases(file).filter((name) => !found.some((r) => new RegExp(pattern(r) ?? "").test(name))).map((name) => `${where}: ${name}`);
   });
 
-const [test, chaos, lanes] = [testFiles("test"), testFiles("chaos", "stress"), testFiles("lanes")];
-const all = [...test, ...chaos, ...lanes];
+const [test, chaos, lanes, hostile] = [testFiles("test"), testFiles("chaos", "stress"), testFiles("lanes"), testFiles("hostile")];
+const all = [...test, ...chaos, ...lanes, ...hostile];
 
 describe("the position of a run", () => {
   it("the lists name files that are there, each of them once", () => {
@@ -171,7 +171,7 @@ describe("the position of a run", () => {
     // Make would take it from its environment.
     expect(workflow("nightly.yml")).not.toMatch(/LUNAFOLD_E2E_(SESSIONS|BIG_FILES)/);
     const positions = (...args: string[]) => runs("", make(...args)).map((r) => r.at);
-    for (const target of ["chaos", "e2e-part"]) {
+    for (const target of ["chaos", "e2e-part", "hostile"]) {
       expect([positions(target), positions(target, "SESSIONS=on"), positions(target, "SESSIONS=awake")], `make ${target}`).toEqual([["off"], ["on"], ["awake"]]);
     }
     expect(positions("e2e")).toEqual(["off", "awake", "on"]);
@@ -184,7 +184,7 @@ describe("the position of a run", () => {
     expect(missing(linux, all, "on"), "at night, with sessions of our own").toEqual([]);
     expect(missing(linux, all, "awake"), "at night, what sleeps in this version").toEqual([]);
     // Too slow or too rough for a push.
-    expect(missing(linux, lanes, "off"), "the lanes of the night").toEqual([]);
+    expect(missing(linux, [...lanes, ...hostile], "off"), "the lanes of the night").toEqual([]);
     expect([...missing(mac, chaos, "off"), ...missing(mac, chaos, "awake"), ...missing(mac, chaos, "on")], "at night, on a Mac").toEqual([]);
     expect([...missing(linux, all, "off", true), ...missing(linux, all, "on", true)], "at night, with the way for very large files").toEqual([]);
     expect([...missing(mac, chaos, "off", true), ...missing(mac, chaos, "on", true)], "at night, with that way, on a Mac").toEqual([]);

@@ -14,7 +14,7 @@ import { runs } from "../src/job.ts";
 import { harnessEnv, program, REPO_ROOT } from "../src/paths.ts";
 import { bigFilesOn } from "../src/position.ts";
 import { CONFLICT_COPY, sha256 } from "../src/scenario.ts";
-import { serverIsUp } from "../src/server-holds.ts";
+import { serverIsUp, serverStops } from "../src/server-holds.ts";
 import { startStack } from "../src/stack.ts";
 import { scenarioGate, useStack } from "../src/use-stack.ts";
 import { waitFor } from "../src/wait.ts";
@@ -102,8 +102,7 @@ describe.skipIf(gate.binaries === null)("a day of two computers and a server", (
       }, { timeoutMs: MOVE_MS });
     }
 
-    await s.phone.machineAction("stop", {}, [200, 202]);
-    await waitFor("the server is off", () => (s.provider!.current?.running !== true ? true : undefined), { timeoutMs: MOVE_MS });
+    await serverStops(s);
     rmSync(at(first, "best.safetensors"));
     await waitFor("it is gone on the second computer", () => (existsSync(at(second, "best.safetensors")) ? undefined : true), { timeoutMs: MOVE_MS });
     await serverIsUp(s);
@@ -118,8 +117,7 @@ describe.skipIf(gate.binaries === null)("a day of two computers and a server", (
     }
 
     // A program writes its count when it ends.
-    await s.phone.machineAction("stop", {}, [200, 202]);
-    await waitFor("the server is off", () => (s.provider!.current?.running !== true ? true : undefined), { timeoutMs: MOVE_MS });
+    await serverStops(s);
     await first.stop();
     await second.stop();
     for (const [name, pid] of programs) {

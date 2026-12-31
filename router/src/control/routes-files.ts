@@ -128,7 +128,9 @@ function updateProject(req: Req) {
 
 function indexPage(req: Req) {
   const n = nsOf(req);
-  const page = req.app.files.indexPage(n, pathParam(req, "prefix", true), req.query["cursor"] || null, pageLimit(req.query), readWithin(req.query["within"]));
+  const list = req.app.trustList();
+  const left = (e: Entry) => list !== null && e.signed != null && !list.machines.some((m) => m.id === e.signed!.by);
+  const page = req.app.files.indexPage(n, pathParam(req, "prefix", true), req.query["cursor"] || null, pageLimit(req.query), readWithin(req.query["within"]), left);
   return reply(200, { ...page, entries: req.app.data.marks(n.id, page.entries) });
 }
 
@@ -241,16 +243,17 @@ async function restore(req: Req) {
 
 function restoreChange(e: Entry, path: string, base: Base): Change {
   if (e.kind === "dir") return { op: "mkdir", path, base, mtimeMs: e.mtimeMs };
-  const bytesFrom = e.bytesFrom ?? e.deviceId;
-  if (e.kind === "symlink") return { op: "put", path, base, kind: "symlink", size: e.size, mtimeMs: e.mtimeMs, contentId: e.contentId!, target: e.target!, bytesFrom } as Change;
-  return { op: "put", path, base, kind: "file", size: e.size, mtimeMs: e.mtimeMs, exec: e.exec, chunks: e.chunks ?? [], crc32: e.crc32!, contentId: e.contentId!, bytesFrom } as Change;
+  // A result stays one (state.md §10.5): without the mark every device would leave it at the router.
+  const of = { bytesFrom: e.bytesFrom ?? e.deviceId, ...(e.result === true && { result: true as const }) };
+  if (e.kind === "symlink") return { op: "put", path, base, kind: "symlink", size: e.size, mtimeMs: e.mtimeMs, contentId: e.contentId!, target: e.target!, ...of } as Change;
+  return { op: "put", path, base, kind: "file", size: e.size, mtimeMs: e.mtimeMs, exec: e.exec, chunks: e.chunks ?? [], crc32: e.crc32!, contentId: e.contentId!, ...of } as Change;
 }
 
 function deleted(req: Req) {
   const n = nsOf(req);
   const prefix = pathParam(req, "prefix", true);
   const files = req.app.files;
-  return reply(200, files.log.deleted(n.id, prefix, (p) => files.tree.get(n.id, p) !== null, req.query["cursor"] || null, pageLimit(req.query)));
+  return reply(200, files.log.deleted(n.id, prefix, (p) => files.tree.get(n.id, p) !== null, req.query["cursor"] || null, pageLimit(req.query), queryBool(req.query, "chunks")));
 }
 
 function conflicts(req: Req) {
@@ -324,7 +327,8 @@ async function confirmGuard(req: Req) {
 
 async function rejectGuard(req: Req) {
   const p = req.principal;
-  return reply(200, { guard: await req.app.rejectGuard(req.params["id"]!, req.at, isDevice(p) ? p.id : null) });
+  // With a list only computers come here, and each answers for every server (auth.md §13.2).
+  return reply(200, { guard: await req.app.rejectGuard(req.params["id"]!, req.at, isDevice(p) && req.app.trustList() === null ? p.id : null) });
 }
 
 // -- purge (files-api.md §8.9) ------------------------------------------------------------------

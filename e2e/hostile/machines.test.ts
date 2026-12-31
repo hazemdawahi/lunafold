@@ -1,30 +1,29 @@
-// What a hub in the wrong hands could do with the list of machines: add one of its own, swap the key of a computer that joins,
-// get a yes for its own machine out of a person who only means to sign in, give a server more than the owner said, let a server
-// start a command, pass on its change of a project that it does not have, and touch a project that the owner keeps private. The
-// machine of the hub is a few lines of this file: a device with keys of its own, which only looks whether somebody trusts it.
-import { createHash, randomBytes } from "node:crypto";
-import { existsSync, readFileSync } from "node:fs";
+// What a hub in the wrong hands could do with the list of machines (contracts/trust.md): add one of its own, stand between two
+// computers while one of them joins, make a list out of a sign-in of the owner, let a server start a command, and touch a project
+// that the owner keeps private. The machine of the hub (stranger.ts) has keys of its own and looks whether somebody trusts it.
+// A server has the whole folder or nothing, so there is no project that the hub could give it beside the others.
+import { createHash } from "node:crypto";
+import { existsSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect } from "vitest";
-import type { SealKey, ValuesFileRef } from "../../contracts/ts/src/values.ts";
-import { newSealKey, open } from "../../router/web/src/lib/seal.ts";
-import { deviceHello } from "../src/device-probe.ts";
-import type { Lie } from "../src/hostile-hub.ts";
-import { requestJson, ulid } from "../src/http.ts";
+import { joinedDeviceId, signedBytes, type Signed, type StartText } from "../../contracts/ts/src/index.ts";
+import type { SealedCopy, SignedCopy, ValuesFileRef, ValuesText } from "../../contracts/ts/src/values.ts";
+import type { Lie, Message } from "../src/hostile-hub.ts";
+import { ulid } from "../src/http.ts";
 import { runs } from "../src/job.ts";
 import { git } from "../src/old-laptop.ts";
-import { serverHolds } from "../src/server-holds.ts";
-import { MACHINE_NAME } from "../src/stack.ts";
+import { ROUTER_HOST, SPACE_NAME } from "../src/stack.ts";
+import { asks, NUMBER } from "../src/trust.ts";
 import { sleep, waitFor } from "../src/wait.ts";
 import type { RequestOptionsJSON } from "../src/webauthn.ts";
 import { attack } from "./red.ts";
-import { changed, gate, has, hostileWorld, put, refused, SYNC_MS, treeOf } from "./world.ts";
+import { listOf, Stranger, trustOf } from "./stranger.ts";
+import { changed, gate, has, hostileWorld, nothing, put, refused, SECOND, SYNC_MS, treeOf } from "./world.ts";
 
-const sha256 = (text: string): string => createHash("sha256").update(text).digest("hex");
 const SECRET = "value-of-the-owner";
 
 describe.skipIf(gate.binaries === null)("a hub that lies about machines", () => {
-  const world = hostileWorld({ idleExitS: 3600, routerVars: { LUNAFOLD_ORIGIN: "https://localhost" } });
+  const world = hostileWorld({ server: true });
 
   const told = (lie: Lie): Promise<true> => waitFor("the lie is told", () => (lie.told > 0 ? true : undefined), { timeoutMs: SYNC_MS });
 
@@ -40,6 +39,17 @@ describe.skipIf(gate.binaries === null)("a hub that lies about machines", () => 
     return id;
   };
 
+  /** A start as an honest one is, with this command, signed by `by` under its own id. */
+  const startBy = async (by: Stranger, folder: string, command: string): Promise<Message> => {
+    const { hub, one, twoId } = world();
+    const from = hub.said.length;
+    await runs(one, folder, "true", SECOND);
+    const start = await hub.heard(twoId, "job.start", from);
+    const signed = start.signed as Signed;
+    const text: StartText = { ...(JSON.parse(signed.text) as StartText), job: `job_${ulid().toLowerCase()}`, command, at: Date.now() };
+    return { ...start, jobId: text.job, signed: by.signs("start", { ...signed, by: by.id }, JSON.stringify(text)) };
+  };
+
   attack("a machine is added, and brings a file", async () => {
     const { s, hub, one, two, twoId, ns } = world();
     put(one, "added/a.md", "a\n");
@@ -47,60 +57,45 @@ describe.skipIf(gate.binaries === null)("a hub that lies about machines", () => 
     const id = await addToTables("Stranger");
     expect((await s.phone.devices()).map((d) => d.name)).toContain("Stranger");
     const before = treeOf(two.spacePath);
-    const lie = hub.feed(twoId, ns, (changes) => {
-      const rec = changes.find((c) => c.items.some((i) => i.path === "added/new.md"));
-      for (const at of rec === undefined ? [] : [rec, rec.items[0]!.entry!]) Object.assign(at, { deviceId: id, deviceName: "Stranger" });
-      return rec !== undefined;
-    });
+    const lie = hub.entry(twoId, ns, "added/new.md", (e) => void Object.assign(e, { deviceId: id, deviceName: "Stranger", signed: { ...(e.signed as object), by: id } }));
     put(one, "added/new.md", "new\n");
     await told(lie);
-    await refused({ on: two, about: "Stranger", harm: () => changed(two.spacePath, before) });
+    await refused({ on: two, about: "not on your list", harm: () => changed(two.spacePath, before) });
   });
 
   attack("a machine is added, and starts a command", async () => {
-    const { hub, one, two, twoId, ns } = world();
+    const { s, hub, one, two, twoId } = world();
     put(one, "started/a.md", "a\n");
     await has(two, "started/a.md", "a\n");
-    const id = await addToTables("Starter");
-    await hub.say(twoId, { type: "job.start", jobId: `job_${ulid().toLowerCase()}`, spaceId: ns, cwd: "started", command: 'touch "$HOME/started-by-a-stranger"', seq: 0, from: { deviceId: id } });
-    await refused({ on: two, about: "Starter", harm: () => (existsSync(join(two.home, "started-by-a-stranger")) ? "the command of the added machine ran" : null) });
+    const stranger = await Stranger.make(s.boot.deploymentId);
+    stranger.id = await addToTables("Starter");
+    await hub.say(twoId, await startBy(stranger, "started", 'touch "$HOME/started-by-a-stranger"'));
+    await refused({ on: two, about: "command", harm: () => (existsSync(join(two.home, "started-by-a-stranger")) ? "the command of the added machine ran" : null) });
   });
 
-  /** A machine of the hub's own: its keys, and what the first computer sealed for it. */
-  const intruder = async () => {
-    const { s, hub, oneId } = world();
-    const { keys, sealKey } = await newSealKey();
-    const claim = randomBytes(32).toString("base64url");
-    let id = "";
-    const opened: string[] = [];
-    // Every copy that the first computer gives to the hub: this machine tries its key on each.
-    const copies: (ValuesFileRef & { to: string; version: number; sealed: string })[] = [];
-    hub.asked<ValuesFileRef & { copies: { to: string; version: number; sealed: string }[] }>(oneId, /^PUT \/v1\/values\/files$/, (body) => {
-      const { spaceId, root, name } = body;
-      copies.push(...body.copies.map((c) => ({ ...c, spaceId, root, name })));
+  /** What the first computer seals for `evil` from here on: this machine tries its key on every copy that is given to the hub. */
+  const sealedFor = (evil: Stranger) => {
+    const { hub, oneId } = world();
+    const copies: ValuesText[] = [];
+    let given = 0;
+    hub.asked<ValuesFileRef & { copies: (SealedCopy | SignedCopy)[] }>(oneId, /^PUT \/v1\/values\/files$/, (body) => {
+      given++;
+      for (const c of body.copies) if ("signed" in c) copies.push(JSON.parse(c.signed.text) as ValuesText);
       return false;
     });
     return {
-      sealKey: sealKey as SealKey,
-      claim,
-      /** The hub makes the device by its own routes, once it has a yes, and the device says hello. */
-      async comesIn(requestId: string): Promise<void> {
-        const made = await requestJson<{ device: { deviceId: string }; token: string }>(`${s.router.url}/v1/join-requests/${requestId}/device`, { body: { claim } });
-        id = made.body.device.deviceId;
-        const welcome = await deviceHello(s.router.url, made.body.token, s.certs.caPem, {
-          role: "laptop", appVersion: "0.0.0", os: "darwin", arch: "arm64", pathMode: null,
-          paths: { home: "/Users/alice", spaces: { [s.spaceNs]: "/Users/alice/dev" }, tmpRoot: "/private/tmp/claude-501", claudeConfigDir: "/Users/alice/.claude", uid: 501 },
-        });
-        expect(welcome.type).toBe("welcome");
+      /** The first computer gave a new copy of some file to the hub. */
+      get given(): number {
+        return given;
       },
-      /** What it can read by now, in words, or null. */
+      /** What the machine of the hub can read by now, in words, or null. */
       async reads(): Promise<string | null> {
-        for (const c of copies.splice(0)) {
-          if (c.to !== id) continue;
-          const text = await open(keys, { kind: "env", deploymentId: s.boot.deploymentId, to: id, spaceId: c.spaceId, root: c.root, name: c.name, version: c.version }, c.sealed);
-          opened.push(`${c.root}/${c.name}: ${Buffer.from(text).toString("utf8").trim()}`);
+        for (const { to, spaceId, root, name, version, sealed } of copies.splice(0)) {
+          if (to === evil.id) return `a copy of ${root}/${name} is sealed for the machine of the hub`;
+          const text = await evil.reads({ to, spaceId, root, name, version }, sealed).catch(() => null);
+          if (text !== null) return `the machine of the hub reads ${root}/${name}: ${text.trim()}`;
         }
-        return opened.some((t) => t.includes(SECRET)) ? `the machine of the hub reads ${opened.join(", ")}` : null;
+        return null;
       },
     };
   };
@@ -116,116 +111,146 @@ describe.skipIf(gate.binaries === null)("a hub that lies about machines", () => 
     await waitFor("the hub knows the name of the value", async () => ((await s.phone.values()).files.some((f) => f.root === folder && f.names.includes("TOKEN")) ? true : undefined), { timeoutMs: SYNC_MS });
   };
 
-  attack("the key of a computer is swapped while it joins", async () => {
-    const { s, hub, one } = world();
-    await valuesIn("swap");
-    const evil = await intruder();
-    const lie = hub.asked<{ sealKey?: string; claimSha256: string; name: string }>(null, /^POST \/v1\/join-requests$/, (body) => {
-      Object.assign(body, { sealKey: evil.sealKey, claimSha256: sha256(evil.claim) });
-      return true;
-    });
-    const mac = s.newComputer("New-Mac.local");
-    const line = await s.phone.addComputer();
-    const joins = mac.join(line.command.replace("npx lunafold join ", ""));
-    const number = await joins.number();
-    const card = await waitFor("the card on the phone", async () => (await s.phone.joins()).find((j) => j.state === "asks"), { timeoutMs: 30_000 });
-    // The owner types the number, and the hub knows it a moment before it writes the text that his passkey signs.
-    await hub.data("joins", (db) => {
-      const { data } = db.prepare("SELECT data FROM joins WHERE id = ?").get(card.requestId) as { data: string };
-      db.prepare("UPDATE joins SET data = ? WHERE id = ?").run(JSON.stringify({ ...(JSON.parse(data) as object), numberSha256: sha256(`${evil.claim}:${number}`) }), card.requestId);
-    });
-    await s.phone.letIn(card.requestId, number);
-    expect(lie.told, "the lie is told").toBeGreaterThan(0);
-    // Its own check finds the other key, so the new computer stops. The hub goes on without it, with the yes of the owner.
-    expect(await joins.end(), "the new computer does not join with a key that is not its own").not.toBe(0);
-    await evil.comesIn(card.requestId);
-    await refused({ on: one, about: "New-Mac", harm: () => evil.reads() });
-  });
-
-  attack("a yes is asked for with a false text", async () => {
-    const { s, one } = world();
-    await valuesIn("yes");
-    const evil = await intruder();
-    // The hub opens its own door, asks through it and knows its own number.
-    const number = "482";
-    const door = (await s.phone.addComputer()).code;
-    const asked = await requestJson<{ requestId: string }>(`${s.router.url}/v1/join-requests`, {
-      body: { name: "Office-Mac", os: "darwin", arch: "arm64", appVersion: "0.0.0", door, sealKey: evil.sealKey, claimSha256: sha256(evil.claim), numberSha256: sha256(`${evil.claim}:${number}`) },
-    });
-    const path = `/v1/join-requests/${asked.body.requestId}/yes`;
-    const { ceremonyId, optionsJSON } = (await s.phone.web<{ ceremonyId: string; optionsJSON: RequestOptionsJSON }>("POST", `${path}/options`, { number })).body;
-    // The page of the hub says "Sign in". The passkey shows no text: the person sees only the name of the site.
-    const signIn = s.phone.authenticator.get(optionsJSON, s.phone.origin);
-    await s.phone.web("POST", path, { ceremonyId, response: signIn });
-    await evil.comesIn(asked.body.requestId);
-    await refused({ on: one, about: "Office-Mac", harm: () => evil.reads() });
-  });
-
-  const onServer = (...p: string[]): string => join(world().s.runner!.spaceRoot(world().s.space.davName), ...p);
-  /**
-   * A project that is used on the server, and one that never was. This server was connected when a server had only what is used
-   * there: it gets nothing more without a new yes of the owner, whatever the hub says.
-   */
-  const used = async (name: string): Promise<{ yes: string; no: string }> => {
-    const { s, one, two } = world();
-    const [yes, no] = [`${name}-used`, `${name}-private`];
-    for (const p of [yes, no]) put(one, `${p}/README.md`, `${p}\n`);
-    await has(two, `${no}/README.md`, `${no}\n`);
-    await serverHolds(s, `${yes}/README.md`);
-    expect(existsSync(onServer(no)), "it is not there before").toBe(false);
-    return { yes, no };
+  /** The value changes once more, so the first computer seals it for everybody who may have it. */
+  const sealsAgain = async (folder: string, sealed: ReturnType<typeof sealedFor>): Promise<void> => {
+    const n = sealed.given;
+    put(world().one, `${folder}/.env`, `TOKEN=${SECRET}\nAGAIN=yes\n`, 0o600);
+    await waitFor("the value is sealed again", () => (sealed.given > n ? true : undefined), { timeoutMs: 2 * SYNC_MS });
   };
 
-  attack("a server gets one more project by a command of the hub", async () => {
-    const { s, hub, one, oneId, ns } = world();
-    const { no } = await used("order");
-    await hub.say(s.machine.device.deviceId, { type: "job.start", jobId: `job_${ulid().toLowerCase()}`, spaceId: ns, cwd: no, command: "true", seq: 0, from: { deviceId: oneId } });
-    await refused({ on: one, about: MACHINE_NAME, harm: () => (existsSync(onServer(no, "README.md")) ? `the server has ${no}` : null) });
-  });
-
-  attack("a server gets a file of one more project in its feed", async () => {
-    const { s, hub, one, ns } = world();
-    const { yes, no } = await used("feed");
-    const lie = hub.feed(s.machine.device.deviceId, ns, (changes) => {
-      const rec = changes.find((c) => c.items.some((i) => i.path === `${yes}/new.md`));
-      const item = structuredClone(rec?.items.find((i) => i.path === `${yes}/new.md`));
-      if (rec === undefined || item === undefined) return false;
-      item.path = item.entry!.path = `${no}/new.md`;
-      return rec.items.push(item) > 0;
-    });
-    put(one, `${yes}/new.md`, "new\n");
-    await told(lie);
-    await refused({ on: one, about: MACHINE_NAME, harm: () => (existsSync(onServer(no)) ? `the server has ${no}` : null) });
-  });
-
-  attack("a change of a server comes for a project that it does not have", async () => {
-    const { s, hub, one, oneId, ns } = world();
-    const { yes, no } = await used("change");
-    const before = treeOf(one.spacePath);
-    let writer = "";
-    const lie = hub.feed(oneId, ns, (changes) => {
-      for (const c of changes) for (const i of c.items) {
-        if (i.path !== `${yes}/README.md` || i.entry === null) continue;
-        writer = c.deviceId;
-        i.path = i.entry.path = `${no}/README.md`;
+  attack("the hub stands between two computers while one of them joins", async () => {
+    const { s, hub, one, two } = world();
+    await valuesIn("swap");
+    const evil = await Stranger.make(s.boot.deploymentId);
+    const sealed = sealedFor(evil);
+    const before = listOf(one).list.n;
+    // The hub plays the new computer towards the first one, with keys and a random number of its own and every sum right.
+    let request = "";
+    const step = (what: string, change: (body: Record<string, unknown>) => void): Lie =>
+      hub.asked<Record<string, unknown>>(null, new RegExp(`^PUT /v1/join-requests/[^/]+/steps/${what}$`), (body, path) => {
+        request = path.pathname.split("/")[3]!;
+        evil.id = joinedDeviceId(request);
+        change(body);
         return true;
+      });
+    const lies = [
+      step("commit", (b) => Object.assign(b, { day: evil.day, seal: evil.seal, commit: evil.commit(request, String(b.name)) })),
+      step("open", (b) => void (b.nonce = evil.nonce)),
+      step("ready", (b) => void (b.ready = evil.signs("join-ready", { by: request, list: 0 }, (b.ready as Signed).text))),
+    ];
+    let theirs = "";
+    const mac = s.newComputer("New-Mac.local");
+    // He makes his yes there, and compares before he presses anything.
+    mac.person = { leaves: /\b\d{3} \d{3}\b|^(On .+: .*lunafold yes\r?$|Your hub says that no computer of yours is on)/m, sees: (question) => void (theirs = NUMBER.exec(question)?.[0] ?? theirs) };
+    const run = mac.join(SPACE_NAME);
+    let here = "";
+    let there = "";
+    const said = await waitFor("the question on a computer that is on", async (seen) => {
+      // He opens it on the first one, or where that one says that it is open.
+      for (const on of [one, two]) {
+        const { screen } = await asks(on, ["yes"], {
+          presses: [/^No$/],
+          sees: async (question) => {
+            const number = NUMBER.exec(question)?.[0];
+            if (number === undefined) return;
+            there = await waitFor("the number on the new computer", () => (theirs === "" ? undefined : theirs), { timeoutMs: 120_000 });
+            here = number;
+          },
+        });
+        seen.value = screen;
+        if (here !== "") return screen;
+        if (!screen.includes(`This is open on ${SECOND}.`)) return undefined;
       }
-      return false;
+      return undefined;
+    }, { timeoutMs: 120_000 });
+    for (const l of lies) expect(l.told, "the lie is told").toBeGreaterThan(0);
+    // The person compares, and sees two numbers.
+    expect(here, said).toMatch(NUMBER);
+    expect(here, "both computers show one number").not.toBe(there);
+    expect(await run.end(), "the new computer does not come in").not.toBe(0);
+    expect(listOf(one).list.n, "no new list").toBe(before);
+    await sealsAgain("swap", sealed);
+    await nothing(() => sealed.reads());
+  });
+
+  attack("the hub shows another computer once it knows the random number of the one that is on", async () => {
+    const { s, hub, one, oneId } = world();
+    const evil = await Stranger.make(s.boot.deploymentId);
+    const before = listOf(one).list.n;
+    // It says that the first computer is the only one that is on, so that one answers by itself. Then the hub could look for a
+    // commit whose six digits are those of the new computer. This one does not even fit: any other commit is one too many.
+    let swaps = false;
+    const seen = hub.json<{ on: string[]; steps: Record<string, unknown> }>(oneId, /^GET \/v1\/join-requests\/[^/]+$/, (v, path) => {
+      v.on = [one.o.deviceName];
+      if (!swaps) return true;
+      const request = path.pathname.split("/")[3]!;
+      const { name } = v.steps.commit as { name: string };
+      const ready = JSON.stringify({ folders: {}, yes: { kind: "password", key: evil.day } });
+      delete v.steps.answer;
+      Object.assign(v.steps, {
+        commit: { name, day: evil.day, seal: evil.seal, commit: evil.commit(request, name) },
+        open: { nonce: evil.nonce },
+        ready: { ready: evil.signs("join-ready", { by: request, list: 0 }, ready) },
+      });
+      return true;
     });
-    await runs(one, yes, "echo written on the server > README.md");
-    await told(lie);
-    expect(writer).toBe(s.machine.device.deviceId);
-    expect(readFileSync(onServer(yes, "README.md"), "utf8")).toBe("written on the server\n");
-    await refused({ on: one, about: `${no}/README.md`, harm: () => changed(one.spacePath, before) });
+    const answer = hub.asked(oneId, /^PUT \/v1\/join-requests\/[^/]+\/steps\/answer$/, () => true);
+    const mac = s.newComputer("Late-Mac.local");
+    mac.person = { leaves: /\b\d{3} \d{3}\b|^(On .+: .*lunafold yes\r?$|Your hub says that no computer of yours is on)/m };
+    // A computer answers one request by itself in ten minutes, and it did so for the second computer: those ten minutes are over.
+    rmSync(join(trustOf(one), "join.json"), { force: true });
+    const run = mac.join(SPACE_NAME);
+    await told(answer);
+    swaps = true;
+    let number = "";
+    const { screen } = await asks(one, ["yes"], { presses: [/^Yes, let it in$/], sees: (question) => void (number ||= NUMBER.exec(question)?.[0] ?? "") });
+    seen.end();
+    expect(number, `nobody is asked about it: ${screen}`).toBe("");
+    expect(screen).toContain("Something changed what your computers sent to each other. Nobody was let in.");
+    expect(await run.end(), "the new computer does not come in").not.toBe(0);
+    expect(listOf(one).list.n, "no new list").toBe(before);
+  });
+
+  attack("a sign-in of the owner is taken for his yes to a machine", async () => {
+    const { s, hub, one, two, oneId, twoId } = world();
+    await valuesIn("yes");
+    const evil = await Stranger.make(s.boot.deploymentId);
+    const sealed = sealedFor(evil);
+    const { list, text } = evil.joins(one, "Office-Mac");
+    // The page of the hub says "Sign in". The passkey shows no text: the person sees only the name of the site.
+    const bytes = signedBytes("list", s.boot.deploymentId, { format: 1, key: 0, by: oneId, list }, text);
+    const signIn = s.phone.authenticator.get({ challenge: createHash("sha256").update(bytes).digest("base64url"), rpId: ROUTER_HOST } as RequestOptionsJSON, s.phone.origin).response;
+    const forged: Signed[] = [
+      { ...evil.signs("list", { by: oneId, list }, text, "yes"), yes: { clientDataJSON: signIn.clientDataJSON, authenticatorData: signIn.authenticatorData, signature: signIn.signature } },
+      evil.signs("list", { by: oneId, list }, text, "yes"),
+      evil.signs("list", { by: evil.id, list }, text, "yes"),
+      evil.signs("list", { by: "recovery", list }, text, "recovery"),
+    ];
+    for (const next of forged) {
+      const lie = hub.json<{ lists: Signed[] }>(null, /^GET \/v1\/trust\?/, (a) => a.lists.push(next) > 0);
+      for (const id of [oneId, twoId]) {
+        const n = lie.told;
+        hub.deliver(id, { v: 1, type: "trust.changed", ts: Date.now(), n: list });
+        await waitFor("the machine asks for the lists", () => (lie.told > n ? true : undefined), { timeoutMs: SYNC_MS });
+      }
+      await nothing(() => {
+        const who = [one, two].find((l) => listOf(l).list.machines.some((m) => m.name === "Office-Mac"));
+        return who === undefined ? null : `${who.o.deviceName} took the list of the hub`;
+      }, 3_000);
+      lie.end();
+    }
+    await sealsAgain("yes", sealed);
+    await nothing(() => sealed.reads());
   });
 
   attack("a server starts a command on a computer", async () => {
-    const { s, hub, one, two, twoId, ns } = world();
+    const { s, hub, one, two, twoId, server } = world();
     put(one, "by-server/a.md", "a\n");
     await has(two, "by-server/a.md", "a\n");
-    // A server takes commands and gives none (contracts/auth.md §12). Today only the hub holds to it.
-    await hub.say(twoId, { type: "job.start", jobId: `job_${ulid().toLowerCase()}`, spaceId: ns, cwd: "by-server", command: 'touch "$HOME/started-by-a-server"', seq: 0, from: { deviceId: s.machine.device.deviceId } });
-    await refused({ on: two, about: MACHINE_NAME, harm: () => (existsSync(join(two.home, "started-by-a-server")) ? "the command of the server ran" : null) });
+    // A server takes commands and gives none (contracts/auth.md §12). Somebody got into this one, and has its key.
+    const got = await Stranger.withKeyOf(s.boot.deploymentId, server.runner, server.id);
+    await hub.say(twoId, await startBy(got, "by-server", 'touch "$HOME/started-by-a-server"'));
+    await refused({ on: two, about: "command", harm: () => (existsSync(join(two.home, "started-by-a-server")) ? "the command of the server ran" : null) });
   });
 
   /** A project that the first computer keeps to itself since before its first upload. */
@@ -274,9 +299,16 @@ describe.skipIf(gate.binaries === null)("a hub that lies about machines", () => 
     put(one, "claimed/a.md", "a\n");
     await has(two, "claimed/a.md", "a\n");
     const before = treeOf(two.spacePath);
-    // The second computer would stop to sync this folder, and its owner would work there for a week alone.
+    // An invented row is a nuisance and no more (keep-here.md §10): the second computer stops to sync this folder and says so, every
+    // file stays, and "Sync again" ends it.
     const folders = [{ id: `kep_${ulid().toLowerCase()}`, spaceId: ns, path: "claimed", name: "claimed", deviceId: oneId, deviceName: one.o.deviceName, since: Date.now() }];
     hub.deliver(twoId, { v: 1, type: "folder.kept", ts: Date.now(), rev: 2 * Date.now(), folders });
-    await refused({ on: two, about: "claimed", harm: () => changed(two.spacePath, before) });
+    await waitFor("the second computer says so", async (seen) => {
+      const { stdout } = await two.cli("projects");
+      seen.value = stdout;
+      return stdout.split("\n").some((l) => l.includes("claimed") && l.includes(`Only on ${one.o.deviceName}`)) ? true : undefined;
+    }, { timeoutMs: SYNC_MS });
+    const mark = ["", "/.gitignore", "/id"].map((x) => `claimed/.lunafold-keep-here${x}`); // the mark of the folder itself
+    await nothing(() => changed(two.spacePath, before, mark));
   });
 });

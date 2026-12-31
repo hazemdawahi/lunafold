@@ -31,7 +31,7 @@ export const WORKSPACE = "My workspace";
 /** Beside the projects of the first screen: Lunafold keeps files level, and any tool works on them. */
 export const OPEN_WITH = "Open with any tool";
 /** A linked folder without a project. */
-export const putWords = (folder: string | null): string => `Put a project into ${folder ?? "your folder"}.`;
+export const putWords = (folder: string | null): string => `What you put into ${folder ?? "your folder"} syncs by itself. A git repository in it shows here as a project.`;
 /** Before the first word of the computer that was just set up; `late` once it should have come. */
 export const helloWords = (name: string, late: boolean): string => `${name} ${late ? "has not connected yet. The terminal there says what to do." : "is connecting. That takes a few seconds."}`;
 /** Under a project that one computer keeps for itself, while the hub has something of it from before. */

@@ -1,12 +1,14 @@
 // The routes of jobs (jobs.md §12; D-852, D-853): the list, an output as its machine gives it right now, and Stop. An output
 // is passed on and stands in no table and no log. A computer sends and gets what was signed (§15), a page what the router reads of it.
-import type { DeviceId, JobId, JobOutputResponse, JobsResponse, JobView, SignedAnswer } from "../../../contracts/ts/src/index.ts";
+import type { DeviceId, JobId, JobOutputResponse, JobsResponse, JobView, Signed, SignedAnswer } from "../../../contracts/ts/src/index.ts";
+import { DEFAULTS } from "../../../contracts/ts/src/index.ts";
 import { FilesError } from "../../../contracts/ts/src/files-service.ts";
 import { now } from "../lib/clock.ts";
 import { isRecord, utf8Bytes } from "../lib/json.ts";
+import { sha256HexSync } from "../lib/sha256.ts";
 import type { Ask } from "./ask.ts";
 import { forbid, invalid, isDevice, notFound, queryInt, reply, route, str, type Req, type Route } from "./http.ts";
-import { answerOf, askOf, orderOf } from "./job-signed.ts";
+import { answerOf, askOf, orderOf, textOf } from "./job-signed.ts";
 import { isJobId, keptFrom, knowsJobs, takeJob, type Jobs } from "./jobs.ts";
 
 export interface JobsApi {
@@ -65,10 +67,27 @@ function takeOutput(result: Record<string, unknown>, job: JobView, maxBytes: num
   return { job, from: result.from, to: result.to, size: size as number, text, ...(isRecord(gone) && isPart(gone) && { gone: { from: gone.from, to: gone.to } }) };
 }
 
+/**
+ * The mark of a list (jobs.md §12): all of it, as this caller sees it. Only the time at which a device that is there was last
+ * heard of counts in steps, since each sign of life moves it, also in what it signed.
+ */
+function markOf(body: JobsResponse): string {
+  const steps = (j: JobView): JobView => (j.silent === true ? j : { ...j, asOf: Math.floor(j.asOf / DEFAULTS.deviceReportSaveIntervalMs) });
+  // Each status of a device is signed anew, with its time.
+  const said = (s: Signed): unknown => {
+    const text = textOf(s);
+    return { ...s, sig: "", text: typeof text["at"] === "number" ? { ...text, at: Math.floor(text["at"] / DEFAULTS.deviceReportSaveIntervalMs) } : s.text };
+  };
+  return `W/"${sha256HexSync(JSON.stringify([body.jobs.map(steps), (body.reports ?? []).map(said)]))}"`;
+}
+
 function list(req: Req, { jobs }: JobsApi) {
   const { sessionId, deviceId } = req.query;
   const all = jobs.view(req.at, { ...(sessionId !== undefined && { sessionId }), ...(deviceId !== undefined && { deviceId }) });
-  return reply(200, { jobs: jobsSeenBy(req, jobs, all), ...(isLaptop(req) && { reports: jobs.reports() }) } satisfies JobsResponse);
+  const body: JobsResponse = { jobs: jobsSeenBy(req, jobs, all), ...(isLaptop(req) && { reports: jobs.reports() }) };
+  const mark = markOf(body); // of the signed reports too: a computer reads nothing else
+  const headers: [string, string][] = [["ETag", mark]];
+  return req.call.headers?.["If-None-Match"] === mark ? reply(304, undefined, { headers }) : reply(200, body, { headers });
 }
 
 async function output(req: Req, api: JobsApi) {
@@ -94,7 +113,7 @@ async function output(req: Req, api: JobsApi) {
     const body = await askDevice(api, deviceId, { ...ask, jobId, ask: askOf(req.query) }, limits.answerMs + waitMs).then(
       (r): SignedAnswer => ({ answer: answerOf(r) }),
       (err: unknown): SignedAnswer => {
-        const end = err instanceof FilesError && err.code !== "forbidden" ? jobs.keptSigned(deviceId, jobId, req.at) : null;
+        const end = err instanceof FilesError && err.code !== "forbidden" && err.code !== "rate_limited" ? jobs.keptSigned(deviceId, jobId, req.at) : null;
         if (end === null) throw err;
         return { kept: end };
       },
@@ -106,7 +125,8 @@ async function output(req: Req, api: JobsApi) {
     const said = await question(api, { deviceId, jobId, known }, ask, limits.answerMs + waitMs);
     body = takeOutput(said.result, said.job, limits.readMaxBytes);
   } catch (err) {
-    body = err instanceof FilesError && err.code !== "forbidden" ? kept() : null;
+    // A device with too many open questions is there: whoever waits a moment gets the output itself.
+    body = err instanceof FilesError && err.code !== "forbidden" && err.code !== "rate_limited" ? kept() : null;
     if (body === null) throw err;
   }
   return reply(200, body, { headers });

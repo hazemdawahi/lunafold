@@ -13,8 +13,9 @@ import { setClock } from "../src/lib/clock.ts";
 import { sha256Hex } from "../src/lib/crypto.ts";
 import { newId } from "../src/lib/ids.ts";
 import { bootstrap, call, device, fails, key, ok, received, stepUp, upgrade, webLogin, type Deployment, type Json, type Peer, type Web, type Who } from "./helpers/client.ts";
-import { GB, put } from "./helpers/data.ts";
+import { gone, GB, manifest, put } from "./helpers/data.ts";
 import { joinComputer } from "./helpers/join.ts";
+import { answer, order, said as saidIn } from "./helpers/orders.ts";
 import { expectFits } from "./helpers/schema.ts";
 
 const vars = env as { LUNAFOLD_BIG_FILES?: string | undefined };
@@ -143,16 +144,29 @@ describe("the hub that people get", () => {
   });
 });
 
+it("a delete of large files that waited for a yes asks nobody any more, and nothing is deleted", async () => {
+  const path = "train/images";
+  const { peer } = await mac(before);
+  await peer.request({ type: "data.say", changes: [put(path, 0, "p", { spaceId: space, size: GB, kind: "pack", files: 400 })] });
+  await withApp((app) => app.data.desk.records.placed(id.gpu, { spaceId: space, path }, 1, manifest("p"), Infinity));
+  await peer.request({ type: "data.say", changes: [gone("delete", path, 1, { spaceId: space, kind: "pack" })] });
+  const asked = async () => [(await ok(call("GET", "/v1/guards?state=pending", MAC()))).guards.length, (await ok(call("GET", "/v1/status", owner()))).guards.length];
+  expect(await asked()).toEqual([1, 1]);
+  await hub(undefined);
+  expect(await asked()).toEqual([0, 0]);
+  expect((await withApp((app) => app.data.desk.records.get(space, path)))!.set.deletedAt).toBeUndefined();
+});
+
 describe("a start on another device", () => {
   it("goes to a server and to a computer that know no big files, and no row of theirs is written", async () => {
     await hub(undefined);
     await mac(now);
     for (const [to, { peer }] of [[id.gpu, await gpu(now)], [id.air, await air(now)]] as const) {
       const jobId = newId("job_");
-      const said = call("PUT", `/v1/devices/${to}/jobs/${jobId}`, MAC(), { spaceId: space, cwd: "train", command: "make", seq: 1 });
+      const said = call("PUT", `/v1/devices/${to}/jobs/${jobId}`, MAC(), order(id.mac, to, jobId, clock.t, { spaceId: space, cwd: "train", command: "make", seq: 1 }));
       const asked = await peer.next("job.start");
-      peer.send({ type: "ack", replyTo: asked.id, result: { state: "runs", jobId, startedAt: clock.t } });
-      expect(await ok(said)).toMatchObject({ state: "runs", jobId });
+      peer.send({ type: "ack", replyTo: asked.id, result: answer(to, asked, "start", clock.t, { state: "runs", jobId, startedAt: clock.t }) });
+      expect(saidIn(await ok(said)).result).toMatchObject({ state: "runs", jobId });
     }
     expect(await withApp((app) => app.db.all("SELECT * FROM data_use"))).toEqual([]);
   });

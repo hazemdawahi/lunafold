@@ -74,7 +74,7 @@ export const MESSAGES = {
     "machine.plans", "machine.power", "machine.power_result", "machine.key", "machine.key_result", "device.poweroff", "device.poweroff_state",
     "forwards.changed", "forward.listening", "folder.kept", "folder.keep",
     "data.say", "data.hold", "data.report", "data.only", "data.moved", "data.changed", "data.transfer", "data.cancel", "data.view_changed",
-    "job.start", "job.read", "job.stop", "job.ended",
+    "job.start", "job.read", "job.stop", "job.ended", "state.compare",
     "subscribe", "unsubscribe", "session.unsubscribe", "viewer.screen", "sessions.changed", "projects.changed", "status.changed", "files.changed", "files.conflict",
   ],
 } satisfies Record<string, MessageType[]>;

@@ -9,7 +9,7 @@ import { join } from "node:path";
 import { storageParts } from "../../setup/src/lib/storage-config.ts";
 import { ManagedProcess, type SpawnSpec } from "./proc.ts";
 import { harnessEnv, homeEnv, REPO_ROOT, WINDOWS } from "./paths.ts";
-import { awakeEnv, switchEnv } from "./position.ts";
+import { awakeEnv, isAwake, position, switchEnv } from "./position.ts";
 import { packedRelease } from "./release.ts";
 import { waitFor } from "./wait.ts";
 
@@ -154,6 +154,16 @@ export function snapshotRouter(dir: string, source?: string): { routerRoot: stri
 const EXPORTS = `export * from "./index.ts";
 export { default } from "./index.ts";
 `;
+/**
+ * What sleeps in this version signs nothing, and a hub with a list of machines refuses that: in the tests of it the hub takes
+ * it (`takeUnsigned`). As people get it, it refuses it too, but for what an agent keeps in a file that wakes that (WAKES).
+ */
+const unsignedEntry = (): string => {
+  const where = position === "off" ? (isAwake("agent_state") ? '"agents"' : null) : "";
+  return where === null ? "" : `import { takeUnsigned } from "./control/files/signed.ts";
+takeUnsigned(${where});
+`;
+};
 
 /**
  * An entry of its own for the Worker, in the run's folder: it puts the stand-in in the place of the fetch that start keys
@@ -224,11 +234,11 @@ export async function startRouter(o: RouterOptions): Promise<RouterInstance> {
   let ahead = 0;
   /** A clock and the stand-in for AWS go together: one entry names the exports. */
   const writeEntry = (): void => {
-    const parts = [...(o.cloudUrl === undefined ? [] : [cloudEntry(o.cloudUrl)]), ...(o.clock === undefined ? [] : [clockEntry(ahead)])];
-    if (parts.length > 0) writeFileSync(entry, `${parts.join("")}${EXPORTS}`);
+    const unsigned = o.source ? "" : unsignedEntry(); // an earlier hub knows no list
+    const parts = [...(unsigned === "" ? [] : [unsigned]), ...(o.cloudUrl === undefined ? [] : [cloudEntry(o.cloudUrl)]), ...(o.clock === undefined ? [] : [clockEntry(ahead)])];
+    if (parts.length > 0) writeFileSync(entry, `${parts.join("")}${o.places === undefined ? EXPORTS : placesEntry(o.places)}`);
   };
   writeEntry();
-  if (o.places !== undefined) writeFileSync(entry, placesEntry(o.places));
   if (o.cloudUrl !== undefined) {
     secrets.LUNAFOLD_START_KEY_SECRET = randomBytes(32).toString("base64url");
   }

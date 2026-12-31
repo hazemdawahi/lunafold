@@ -111,6 +111,10 @@ export class ControlClient {
     });
   }
 
+  /** The deletes that wait on this computer for its owner (contracts/state.md §18.7). */
+  deletes(): Promise<{ deletes: { text: { spaceId: string; count: number; sha256: string }; place: string; paths: string[] }[] }> {
+    return this.call("GET", "/v1/sync/deletes");
+  }
   status(): Promise<DaemonStatus> {
     return this.call<DaemonStatus>("GET", "/v1/status");
   }

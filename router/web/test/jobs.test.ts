@@ -64,7 +64,7 @@ describe("the line of a job", () => {
     ["npm test, getting ready", job({ waits: "setup" })],
     ["npm test, getting ready", job({ waits: "a word of a newer hub" as never })],
     ["npm test, waiting for data", job({ waits: "data" })],
-    ["npm test, needs your yes", job({ waits: "env" })],
+    ["npm test, waits for its values", job({ waits: "env" })],
     ["npm test, failed after 21 min", ended(21 * MIN, { failed: true })],
     ["npm test, done after 2 h 14 min", ended(134 * MIN)],
     ["npm test, stopped after 3 min", ended(3 * MIN, { stoppedBy: "owner", failed: true, lost: true })],
@@ -93,7 +93,7 @@ describe("the line of a job", () => {
     expect(then({ quietSince: asOf - 9 * HOUR })).toBe("npm test, was running at 11:02");
     // What waits still waits, whenever that was.
     expect(then({ waits: "data" })).toBe("npm test, waiting for data");
-    expect(then({ waits: "env" })).toBe("npm test, needs your yes");
+    expect(then({ waits: "env" })).toBe("npm test, waits for its values");
     expect(then({ asOf: asOf - 24 * HOUR })).toBe("npm test, was running at 23 Dec, 11:02");
     expect(then({ asOf: NOW + HOUR })).toBe("npm test, was running at 14:02");
     // An end stays an end.
@@ -136,6 +136,7 @@ describe("the line of a job", () => {
     expect(notes({ notes: ["sleeps", "packages", "env", "of a newer hub" as never] })).toEqual([SLEEPS, PACKAGES, "My PC does not have the .env values of search-model."]);
     expect(notes({ notes: ["left"], endedAt: NOW - 60_000 }), "what never comes by itself").toEqual(["Some files that it wrote stay on My PC: they cannot be read there, or their names do not sync."]);
     expect(notes({ notes: ["changes"] })).toEqual(["Changes made elsewhere wait on My PC while it runs."]);
+    expect(notes({ notes: ["deletes"], endedAt: NOW })).toEqual(["Many files were deleted on My PC, and your other machines still have them. To bring them back, type there: lunafold sync reject"]);
     expect(notes({ notes: ["changes"], endedAt: NOW - 60_000 }), "they are in by then").toEqual([]);
     const left = (count: number, files: string[], others?: true) => notes({ notes: ["left"], endedAt: NOW - 60_000, databases: { count, files, ...(others && { others }) } });
     expect(left(1, ["shop/dev.db"])).toEqual(["dev.db was still open on My PC when the command ended. It comes after that program closes it."]);

@@ -90,6 +90,7 @@ export const LATE: ReadonlySet<string> = new Set([
   "POST /v1/machines/{id}/stop",
   "POST /v1/sessions/{id}/cancel",
   "POST /v1/devices/{deviceId}/jobs/{jobId}/stop",
+  "POST /v1/trust/new",
   "PUT /v1/ns/{ns}/keep/{id}",
   "PUT /v1/trust/{n}",
   "POST /v1/projects/{projectId}/keep",

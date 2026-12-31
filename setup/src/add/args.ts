@@ -7,7 +7,7 @@ export interface AddOptions {
   /** As ssh takes it, and as the owner typed it: `[user@]host`, or a name of his ssh configuration. */
   address: string;
   name?: string;
-  /** Agrees to what the server gets, without the question. */
+  /** Agrees to what changes on the server, without the question. The folder has a question of its own (trust.md §17). */
   yes: boolean;
   /** The agents get an API key, and no sign-in opens. */
   key: boolean;
@@ -29,7 +29,7 @@ It asks you once before the server gets your folder.
 export const USAGE = `${WAYS}
 Options:
   --name <name>    what the server is called (default: the name in its address)
-  --yes            agree to what the server gets and what changes on it
+  --yes            agree to what changes on the server, not to the folder
   --gpu            set up the server's GPU, also after a no
   --no-gpu         leave the server's GPU alone
   --verbose        show what the other programs say

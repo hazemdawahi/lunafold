@@ -11,6 +11,7 @@ import type { App } from "./app.ts";
 import { bodyOf, invalid, isAdmin, queryInt, reply, route, type Req, type Route } from "./http.ts";
 import { removeDevice } from "./routes-misc.ts";
 import { valuesListChanged } from "./values.ts";
+import { waitsForYes } from "./whole-folder.ts";
 
 interface Kept {
   list: MachineList;
@@ -18,6 +19,8 @@ interface Kept {
   signed: Signed;
 }
 
+/** In `meta` since a recovery, until its first list is here. */
+export const LIST_ANEW = "list_anew";
 const KEY = /^[A-Za-z0-9_-]{43}$/;
 const SEAL = /^B[A-P][A-Za-z0-9_-]{85}$/;
 const TEXT = /^[A-Za-z0-9_-]+$/;
@@ -99,7 +102,7 @@ const bytesOf = (purpose: "list" | "token", workspace: string, s: Signed): Uint8
   }
 };
 
-const FIELDS = new Map("n before at spaces recovery machines id name sign seal kind since day yes key folders files values all only spaceId root".split(" ").map((f) => [f.toLowerCase(), f]));
+const FIELDS = new Map("n before at spaces recovery machines lost id name sign seal kind since day yes key folders files values all only spaceId root".split(" ").map((f) => [f.toLowerCase(), f]));
 
 /**
  * Whether the machines, whose reader is Go's, see the same in a text: no key twice, none that differs from a field only by
@@ -135,7 +138,7 @@ export function readList(workspace: string, s: Signed): Kept {
   if (l["n"] === 1 ? before !== undefined : !str(before) || !/^[0-9a-f]{64}$/.test(before)) throw bad("before");
   const seen = new Set<string>();
   const once = (v: string) => !seen.has(v) && seen.add(v) !== undefined;
-  const { spaces, recovery, machines } = l;
+  const { spaces, recovery, machines, lost } = l;
   if (!Array.isArray(spaces) || !spaces.every((p) => isRecord(p) && str(p["id"]) && SPACE.test(p["id"]) && str(p["name"]) && p["name"] !== "" && once(p["id"]))) throw bad("spaces");
   if (!isRecord(recovery) || !str(recovery["sign"]) || !KEY.test(recovery["sign"]) || !str(recovery["seal"]) || !SEAL.test(recovery["seal"]) || !once(recovery["sign"]) || !once(recovery["seal"])) throw bad("recovery");
   if (!Array.isArray(machines) || !machines.some((m) => isRecord(m) && m["kind"] === "computer")) throw bad("no computer");
@@ -155,6 +158,7 @@ export function readList(workspace: string, s: Signed): Kept {
     if (!isRecord(values) || (values["all"] === true) === Array.isArray(values["only"]) || !["boolean", "undefined"].includes(typeof values["all"]) || !["object", "undefined"].includes(typeof values["only"])) throw bad("values");
     if (Array.isArray(values["only"]) && !values["only"].every((p) => isRecord(p) && str(p["spaceId"]) && str(p["root"]))) throw bad("values");
   }
+  if (lost !== undefined && (!Array.isArray(lost) || !lost.every((id) => str(id) && DEVICE.test(id) && once(id)))) throw bad("lost");
   return { list: l as unknown as MachineList, hash, signed: s };
 }
 
@@ -235,13 +239,17 @@ export class Lists {
     this.keep(next, this.cache!.chain, at);
   }
 
-  /** The first list of a new chain (trust.md §16.4). The ones of before stay aside for good. */
-  begin(signed: unknown, at: number): void {
+  /**
+   * The first list of a new chain (trust.md §16.4), once after a recovery: `may` is whether its token asks. The same list
+   * again is fine, since the answer can be lost. The lists of before stay aside for good.
+   */
+  begin(signed: unknown, at: number, may: boolean): void {
     const s = parseSigned(signed);
     const next = readList(this.workspace(), s);
     if (next.list.n !== 1) throw invalid("n", "not a first list");
     const all = this.all();
     if (all.at(-1)?.hash === next.hash) return;
+    if (!may || this.app.db.getMeta(LIST_ANEW) === null) throw new FilesError("forbidden", "a recovery begins one new list", { reason: "recovery" });
     this.allowed(undefined, next, s, s.with === "recovery" && s.by === "recovery" && s.yes === undefined);
     this.keep(next, all.length === 0 ? this.cache!.chain : this.cache!.chain + 1, at);
   }
@@ -278,10 +286,17 @@ export class Lists {
       this.cache = this.cache!.chain === chain ? { chain, kept: [...this.cache!.kept, next] } : { chain, kept: [next] };
       this.devices(next.list, at);
       valuesListChanged(app, next.list);
+      if (next.list.n === 1) this.recovered();
       app.warnings.security("list_changed", { n: next.list.n, by: next.signed.by }, at);
     });
     app.hub.toDevices({ type: "trust.changed", n: next.list.n });
     app.hub.toViewers("status", { type: "trust.changed", n: next.list.n });
+  }
+
+  /** With a first list the right of a recovery's admin token is over: it begins no other one, and ends no passkey. */
+  private recovered(): void {
+    this.app.db.deleteMeta(LIST_ANEW);
+    this.app.db.run("UPDATE cred SET state = 'current' WHERE kind = 'admin' AND state = 'recovery'");
   }
 
   /** The hub's devices are the machines of the list: the missing ones are made, those that are gone lose their token. */
@@ -291,12 +306,28 @@ export class Lists {
     this.app.statusChanged();
   }
 
+  /**
+   * At the start of the hub: a page of an earlier version could take a machine off by hand, and no list said so. No machine
+   * believed it, so what the newest list names is a device again, and the owner sees it (trust.md §10.2).
+   */
+  heal(at: number): void {
+    const gone = (this.newest()?.machines ?? []).filter((m) => this.app.devices.get(m.id)?.revokedAt !== null);
+    if (gone.length > 0) this.app.run(() => gone.forEach((m) => this.device(m, at)));
+  }
+
   private device(m: Machine, at: number): void {
-    const { devices, joins } = this.app;
+    const { devices, hub, joins } = this.app;
     const kind = m.kind === "computer" ? "laptop" : "machine";
     const d = devices.get(m.id);
-    if (d === null) devices.create(kind, m.name, at, { deviceId: m.id, sealKey: m.seal, ...joins.steps.joined(m.id) });
-    else devices.save(Object.assign(d, { name: m.name, kind, sealKey: m.seal, revokedAt: null }));
+    // The yes that signed the list is the yes to the whole folder, too (whole-folder.md §1).
+    const wholeFolder = m.files === "all" ? (d?.wholeFolder ?? { at, by: this.all().at(-1)!.signed.by }) : undefined;
+    if (d === null) devices.create(kind, m.name, at, { deviceId: m.id, sealKey: m.seal, ...(wholeFolder && { wholeFolder }), ...joins.steps.joined(m.id) });
+    else {
+      if (d.revokedAt !== null) this.app.db.run("DELETE FROM cred WHERE kind = 'device' AND subject = ?", m.id); // it asks for a new one with its key
+      const other = kind === "machine" && waitsForYes(d) !== (wholeFolder === undefined);
+      devices.save(Object.assign(d, { name: m.name, kind, sealKey: m.seal, revokedAt: null, wholeFolder }));
+      if (other) hub.closeDevice(m.id, 1001, "going_away"); // the welcome of its next connection says what it gets
+    }
   }
 
   // -- the token ----------------------------------------------------------------------------
@@ -307,19 +338,24 @@ export class Lists {
     const { at } = req;
     const ip = req.call.auth.ip;
     const no = (reason: string, details = {}) => new FilesError("unauthorized", "no token for this key", { reason, ...details });
+    // Whoever is on the list gets its token after the hub's day too. A wrong one is counted, and a stranger writes nothing then.
+    const wrong = (reason: string): FilesError => {
+      app.quota.check(at);
+      return app.rate.fail("code", ip, at, no(reason));
+    };
     const s = parseSigned(bodyOf(req));
     const bytes = bytesOf("token", this.workspace(), s);
     const m = this.newest() === null ? undefined : by(this.newest()!, s.by);
     // Only who proves that he was on a list hears of the ones since.
     const day = m?.day ?? this.lastKey(s.by);
-    if (day === undefined) throw app.rate.fail("code", ip, at, no("not_on_list"));
+    if (day === undefined) throw wrong("not_on_list");
     let said: unknown;
     try {
       said = JSON.parse(s.text);
     } catch {
       said = null;
     }
-    if (s.with !== "day" || !ed25519(day, bytes, s.sig) || !isRecord(said) || said["host"] !== new URL(app.origin).host || !whole(said["at"])) throw app.rate.fail("code", ip, at, no("signature"));
+    if (s.with !== "day" || !ed25519(day, bytes, s.sig) || !isRecord(said) || said["host"] !== new URL(app.origin).host || !whole(said["at"])) throw wrong("signature");
     if (m === undefined) throw no("not_on_list", { ...this.after(s.list) });
     const key = `trust_token_at:${m.id}`;
     const last = app.db.getMeta<number>(key) ?? 0;
@@ -347,13 +383,15 @@ export const listRoutes = (): Route[] => [
     await req.app.lists.put(n, bodyOf(req), req.at);
     return reply(204);
   }),
-  route("POST", "/v1/trust/token", ["none"], async (req) => {
-    const { deviceId, token } = await req.app.lists.token(req);
-    return reply(201, { token, device: req.app.deviceView(req.app.devices.get(deviceId)!) });
-  }),
+  {
+    ...route("POST", "/v1/trust/token", ["none"], async (req) => {
+      const { deviceId, token } = await req.app.lists.token(req);
+      return reply(201, { token, device: req.app.deviceView(req.app.devices.get(deviceId)!) });
+    }),
+    ownDay: true, // token() asks for it
+  },
   route("POST", "/v1/trust/new", ["admin"], (req) => {
-    if (!isAdmin(req.principal) || req.principal.recovery !== true) throw new FilesError("forbidden", "only a recovery begins a new list", { reason: "recovery" });
-    req.app.lists.begin(bodyOf(req), req.at);
+    req.app.lists.begin(bodyOf(req), req.at, isAdmin(req.principal) && req.principal.recovery === true);
     return reply(204);
   }),
 ];

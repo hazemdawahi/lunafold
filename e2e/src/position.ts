@@ -31,6 +31,9 @@ export const BIG_TOO: readonly string[] = ["test/big-files-asleep.test.ts", "tes
 /** The same for what else sleeps in this version, also where a run has one hub or device without sessions (wakes.ts). */
 export const awakeEnv = (): Record<string, string> => (process.env.LUNAFOLD_E2E_AWAKE ? { LUNAFOLD_AWAKE: process.env.LUNAFOLD_E2E_AWAKE } : {});
 
+/** Whether this run has a feature that sleeps in this version: every hub, device and setup of it has it then. */
+export const isAwake = (feature: SleepingFeature): boolean => ["all", feature].some((name) => (process.env.LUNAFOLD_E2E_AWAKE ?? "").split(",").includes(name));
+
 /** Runs with sessions of our own only. */
 export const ON_ONLY: readonly string[] = [
   // Their page, their agent and its sign-in, the messages and permissions of a phone.
@@ -63,8 +66,6 @@ export const ON_ONLY: readonly string[] = [
   "chaos/sessions.test.ts",
   "chaos/sign-in.test.ts",
   "stress/storm.test.ts",
-  // The newest release beside this tree.
-  "lanes/last-release.test.ts",
 ];
 
 /** Runs in both positions: the product does something else in each, or a session of ours is one more way to the same thing. */
@@ -90,6 +91,8 @@ export const BOTH: readonly string[] = [
   "chaos/server-power.test.ts",
   // A wrong clock: leases of our sessions, and of typed ones.
   "lanes/clock.test.ts",
+  // The newest release beside this tree, and its update to this version, in which our sessions are gone.
+  "lanes/last-release.test.ts",
 ];
 
 /** Only about what sleeps in this version: every night, in the position `awake`. The files of `BOTH` run with `on` too. */
@@ -98,7 +101,6 @@ export const ASLEEP_ONLY: readonly string[] = [
   "test/typed-sessions.test.ts",
   "test/two-computers.test.ts",
   "chaos/typed.test.ts",
-  "stress/typed-storm.test.ts",
   // Packages, languages and databases that come by themselves.
   "test/new-computer-databases.test.ts",
   "test/new-computer-ready.test.ts",
@@ -108,6 +110,8 @@ export const ASLEEP_ONLY: readonly string[] = [
   "test/ports.test.ts",
   "test/webdav-edit.test.ts",
   "chaos/server-power.test.ts",
+  // The lies of a hub about a paid server. As people get it, asleep.test.ts asks that a machine refuses each of these messages.
+  "hostile/power.test.ts",
 ];
 
 /**
@@ -132,17 +136,16 @@ export const WAKES: Readonly<Record<string, readonly SleepingFeature[]>> = {
   "test/run-there.test.ts": ["power"],
   "test/secrets.test.ts": ["agent_state", "file_apps", "page_files", "power", "ports", "push", "ready"],
   "test/server-projects.test.ts": ["power"],
-  "test/status.test.ts": ["file_apps"],
   "test/values.test.ts": ["power"],
   "chaos/big-files.test.ts": ["power"],
   "chaos/files.test.ts": ["agent_state", "file_apps", "page_files"],
-  "chaos/folders.test.ts": ["file_apps"],
   "chaos/links.test.ts": ["file_apps"],
   "chaos/new-computer.test.ts": ["agent_state"],
   "stress/new-computer-speed.test.ts": ["agent_state"],
+  "stress/typed-storm.test.ts": ["agent_state", "power"],
   "lanes/clock.test.ts": ["agent_state"],
   "lanes/full-disk.test.ts": ["agent_state"],
-  "lanes/full-router.test.ts": ["agent_state", "file_apps"],
+  "lanes/full-router.test.ts": ["agent_state"],
   // Somebody types in an agent's own window on a PC.
   "windows/day.test.ts": ["agent_state"],
 };
@@ -175,7 +178,7 @@ export function wrongPosition(all: string[], args: string[], at: Position | bool
     const named = all.filter((file) => join(E2E_ROOT, file).includes(arg.replace(/^\.\//, "")));
     const file = named[0];
     if (file === undefined || named.some((f) => runsHere(f, at, big))) continue;
-    const command = `npm ${{ test: "test", lanes: "run test:lanes" }[file.split("/")[0]!] ?? "run test:chaos"} -- ${file}`;
+    const command = `npm ${{ test: "test", lanes: "run test:lanes", hostile: "run test:hostile" }[file.split("/")[0]!] ?? "run test:chaos"} -- ${file}`;
     if (runsHere(file, at, !big)) {
       return big
         ? `${file} runs without the separate way for very large files, as people get it. Type: ${command}`

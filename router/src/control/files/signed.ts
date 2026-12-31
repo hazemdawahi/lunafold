@@ -1,49 +1,14 @@
 // Signed changes (state.md §18, trust.md §2.3): what the hub asks of one, and what it looks at itself. The hub keeps and
 // gives out each signature as it came. It proves nothing to a machine: every machine checks for itself.
 import { createPublicKey, verify } from "node:crypto";
-import { changeBytes, DEFAULTS, SIGNED_FORMAT, type Base, type Change, type ChangeSigned, type Entry, type MachineList } from "../../../../contracts/ts/src/index.ts";
+import { changeBytes, DEFAULTS, SIGNED_FORMAT, type Change, type ChangeSigned, type Entry, type MachineList, type SignAgainChange, type SignedGone } from "../../../../contracts/ts/src/index.ts";
 import { FilesError, type FilesPrincipal } from "../../../../contracts/ts/src/files-service.ts";
 import { fromBase64url } from "../../lib/crypto.ts";
 import { isRecord } from "../../lib/json.ts";
 
-declare module "../../../../contracts/ts/src/index.ts" {
-  interface Entry {
-    signed?: ChangeSigned;
-  }
-  interface PutChange {
-    signed?: ChangeSigned;
-  }
-  interface MkdirChange {
-    signed?: ChangeSigned;
-  }
-  interface DeleteChange {
-    signed?: ChangeSigned;
-  }
-  /** Of a delete: an entry has its own. */
-  interface ChangeItem {
-    signed?: ChangeSigned;
-  }
-  interface HistoryVersion {
-    signed?: ChangeSigned;
-  }
-  interface DeletedItem {
-    signed?: ChangeSigned;
-  }
-}
-
-/** All that is left of a deleted path (state.md §18.6). */
-export interface SignedGone {
-  path: string;
-  signed: ChangeSigned;
-}
-
 /** state.md §18.8: the entry, or the delete, that is there gets another signature and stays as it is. */
-export interface SignChange {
-  op: "sign";
-  path: string;
-  base: Base;
-  signed: ChangeSigned;
-}
+export type SignChange = SignAgainChange;
+export type { SignedGone };
 
 const DEVICE = /^dev_[0-7][0-9a-hjkmnp-tv-z]{25}$/;
 const CHAIN = /^[0-9a-f]{16}$/;
@@ -72,8 +37,17 @@ export const unsigned = () => forbidden("only a machine of the list changes file
 /** Whether a server of the list has the files (trust.md §3.1); a computer always has. */
 const hasFiles = (m: MachineList["machines"][number]): boolean => m.kind === "computer" || m.files === "all";
 
+/**
+ * THE ONE SWITCH for changes without a signature. Only the hub of the end to end tests calls it (e2e/src/router.ts): no
+ * setting and no variable does, so a hub that somebody sets up never takes one. What belongs to an agent sleeps in this
+ * version (contracts/launch.md) and signs nothing: `agents` is for a test that wakes that alone, and the files of the
+ * workspace are signed there as ever.
+ */
+export const takeUnsigned = (where: "everywhere" | "agents" = "everywhere"): void => void (unsignedIn = where);
+let unsignedIn: "nowhere" | "agents" | "everywhere" = "nowhere";
+
 /** state.md §18.2, steps 1 and 2. Without a list nobody can sign yet, and the hub does as it did before there was one. */
-export function checkSigned(list: MachineList | null, p: FilesPrincipal, changes: readonly (Change | SignChange)[]): void {
+export function checkSigned(list: MachineList | null, p: FilesPrincipal, changes: readonly (Change | SignAgainChange)[], ofAgent: boolean): void {
   if (list === null) {
     if (changes.some((c) => c.op === "sign")) throw forbidden("there is no list of machines yet", "rights");
     return;
@@ -84,6 +58,7 @@ export function checkSigned(list: MachineList | null, p: FilesPrincipal, changes
   const me = list.machines.find((m) => m.id === p.id);
   if (me === undefined || !hasFiles(me)) throw forbidden("this machine may not change files", "rights");
   if (me.kind === "server" && changes.some((c) => c.op === "sign" || (c.op === "put" && c.neverSyncOverride === true))) throw forbidden("only a computer does this", "rights");
+  if ((unsignedIn === "everywhere" || (unsignedIn === "agents" && ofAgent)) && signs.every((s) => s === undefined)) return;
   if (signs.includes(undefined) || changes.some((c) => c.op === "delete" && c.recursive === true)) {
     throw new FilesError("invalid_request", "each change names one path and is signed", { field: "changes", reason: "unsigned" });
   }
@@ -118,6 +93,9 @@ export function checksOut(list: MachineList | null, workspace: string, namespace
       mtimeMs: e?.mtimeMs ?? 0,
       bytesFrom: e?.bytesFrom ?? "",
       override: e?.neverSyncOverride === true,
+      result: e?.result === true,
+      cut: e?.cut === true,
+      wal: e?.wal === true,
     });
     return verify(null, bytes, createPublicKey({ key: { kty: "OKP", crv: "Ed25519", x: by.day }, format: "jwk" }), fromBase64url(s.sig));
   } catch {

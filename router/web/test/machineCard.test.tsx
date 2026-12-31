@@ -139,7 +139,7 @@ describe("a server without a project", () => {
       return [<First />, <MachinesScreen />, <MachinePage id={SERVER} />].map((node) => {
         const el = show(node, running as MachineStatus, [box]);
         flushSync(() => app.set((s) => ({ status: { ...s.status!, spaces } })));
-        return el.textContent!.includes("No projects yet. One comes with its first job.");
+        return el.textContent!.includes("No projects yet.");
       });
     };
     expect(said({})).toEqual([true, true, true]);

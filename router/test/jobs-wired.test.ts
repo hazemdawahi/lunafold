@@ -3,7 +3,9 @@
 import { evictDurableObject } from "cloudflare:test";
 import { env } from "cloudflare:workers";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import jobsSchema from "../../contracts/schema/jobs.json";
 import { DEFAULTS } from "../../contracts/ts/src/index.ts";
+import { base64url, randomBytes } from "../src/lib/crypto.ts";
 import { call, device, fails, ok, received, sleep, stepUp, viewer, type Json, type Peer, type Who } from "./helpers/client.ts";
 import { joinComputer } from "./helpers/join.ts";
 import { answer, newAsk, order, said, signed } from "./helpers/orders.ts";
@@ -288,6 +290,134 @@ describe("the list of a device", () => {
   });
 });
 
+describe("the mark of the list", () => {
+  const STEP = DEFAULTS.deviceReportSaveIntervalMs;
+  const ask = (mark?: string, who: Who = token("mac")) => call("GET", "/v1/jobs", who, undefined, mark === undefined ? {} : { "If-None-Match": mark });
+  /** The list as one gets it who has the one of `mark`; null when that is still the newest. */
+  async function after(mark?: string, who?: Who): Promise<{ mark: string; jobs: Json[] | null }> {
+    const res = await ask(mark, who);
+    const text = await res.text();
+    if (res.status === 304) {
+      expect([text, res.headers.get("ETag")]).toEqual(["", mark]);
+      return { mark: mark!, jobs: null };
+    }
+    expect(res.status).toBe(200);
+    return { mark: res.headers.get("ETag")!, jobs: (JSON.parse(text) as Json).jobs };
+  }
+
+  it("tells of a change of each field that a job has, and of nothing else", async () => {
+    await asked("pc", at.mac.id);
+    await asked("server", at.mac.id);
+    const s = await bed.session({ peer: at.mac.peer });
+    bed.clock.t = (Math.floor(bed.clock.t / STEP) + 1) * STEP; // all that is said below falls into one step of the time
+    const [t, from] = [bed.clock.t, { deviceId: at.mac.id }];
+    const runs = job({ startedAt: t - HOUR });
+    const over = { ...runs, endedAt: t };
+    const steps: [who: Name, jobs: Json[]][] = [
+      ["pc", [{ ...runs, waits: "files" }]],
+      ["pc", [{ ...runs, waits: "data" }]],
+      ["pc", [{ ...runs, waits: "data", canClose: true }]],
+      ["pc", [runs]],
+      ["pc", [{ ...runs, from }]],
+      ["pc", [{ ...runs, notes: ["sleeps"] }]],
+      ["pc", [{ ...runs, notes: ["sleeps", "changes"] }]],
+      ["pc", [{ ...runs, name: "python other.py" }]],
+      ["pc", [{ ...runs, cwd: "shop" }]],
+      ["pc", [{ ...runs, spaceId: `spc_${"0".repeat(26)}` }]],
+      ["pc", [{ ...runs, startedAt: t - HOUR + 1 }]],
+      ["pc", [{ ...runs, done: 1, total: 9 }]],
+      ["pc", [{ ...runs, done: 2, total: 9 }]],
+      ["pc", [{ ...runs, done: 2, total: 10 }]],
+      ["pc", [{ ...runs, done: 2, total: 10, tests: true }]],
+      ["pc", [{ ...runs, quietSince: t - 5 }]],
+      ["pc", [{ ...runs, stoppedBy: "owner" }]],
+      ["pc", [over]],
+      ["pc", [{ ...over, endedAt: t + 1 }]],
+      ["pc", [{ ...over, failed: true }]],
+      ["pc", [{ ...over, failed: true, notStarted: "env" }]],
+      ["pc", [{ ...over, failed: true, notStarted: "files", olderFiles: true }]],
+      ["pc", [{ ...over, lost: true }]],
+      ["pc", [{ ...over, stoppedBy: "machine" }]],
+      ["pc", [{ ...over, read: true }]],
+      ["pc", [{ ...over, endSeq: 7 }]],
+      ["pc", [{ ...over, endSeq: 8 }]],
+      ["pc", [{ ...over, endSeq: 8, databases: { count: 1, files: ["search-model/dev.db"] } }]],
+      ["pc", [{ ...over, endSeq: 8, results: { named: ["search-model/out/"], files: 1, bytes: 2 } }]],
+      ["pc", [{ ...over, endSeq: 8, results: { named: ["search-model/out/"], files: 2, bytes: 3 } }]],
+      ["pc", [{ ...over, jobId: TESTS }]],
+      ["pc", [{ ...over, jobId: TESTS }, runs]],
+      ["pc", []],
+      ["server", [runs]],
+      ["server", []],
+      ["mac", [job({ sessionId: s.id })]],
+    ];
+    const seen = new Set<string>();
+    let last = await after();
+    let had: Json[] = last.jobs!;
+    for (const [n, [who, jobs]] of steps.entries()) {
+      await says(who, jobs, 1);
+      const next = await after(last.mark);
+      expect(next.jobs, `step ${n}`).toEqual(await list(token("mac")));
+      expect(next.mark).not.toBe(last.mark);
+      const [a, b] = [had[0] ?? {}, next.jobs![0] ?? {}];
+      for (const k of new Set([...Object.keys(a), ...Object.keys(b)])) if (JSON.stringify(a[k]) !== JSON.stringify(b[k])) seen.add(k);
+      [last, had] = [next, next.jobs!];
+      // The same again, and a sign of life, are nothing new.
+      await says(who, jobs, 1);
+      expect((await after(last.mark)).jobs, `step ${n} again`).toBeNull();
+    }
+    expect(bed.clock.t - t).toBeLessThan(STEP);
+
+    // Its connection ends: the time of the last word counts to the millisecond from then on.
+    const [before] = had;
+    await s.release();
+    last = await after(last.mark, web);
+    expect(last.jobs).toBeNull();
+    await leave("mac");
+    const away = await after(last.mark, web);
+    expect(away.jobs).toMatchObject([{ ...before, silent: true, asOf: bed.clock.t }]);
+    seen.add("silent");
+    // A field that a job gets one day has to stand in the steps above.
+    expect([...seen].sort()).toEqual([...Object.keys(jobsSchema.$defs.JobRefCore.properties), ...Object.keys(jobsSchema.$defs.JobView.properties)].sort());
+  });
+
+  it("is a new one when a device that is there was heard of a step later, when its connection ends, and when a job leaves by its age", async () => {
+    await says("pc", [job()]);
+    const first = await after();
+    await says("pc", [job({ startedAt: first.jobs![0]!.startedAt })], STEP);
+    const later = await after(first.mark);
+    expect(later.jobs).toMatchObject([{ jobId: TRAIN, asOf: bed.clock.t }]);
+    await leave("pc");
+    const silent = await after(later.mark);
+    expect(silent.jobs).toMatchObject([{ silent: true }]);
+    expect((await after(silent.mark)).jobs).toBeNull();
+    // Its machine has been away for nearly as long as such a job is kept.
+    const last = bed.clock.t - DEFAULTS.jobKeepDays * DAY + MIN;
+    await inApp((app) => app.db.run("UPDATE job_list SET data = json_set(data, '$.silentAt', ?)", last));
+    const old = await after(silent.mark);
+    expect(old.jobs).toMatchObject([{ asOf: last }]);
+    bed.clock.t += MIN;
+    expect((await after(old.mark)).jobs).toEqual([]); // nobody said anything, and the list is another one all the same
+  });
+
+  it("is that of the one who asks, and opens nothing to a machine or to one without a token", async () => {
+    await says("pc", [job()]);
+    const mac = await after();
+    expect((await after(mac.mark, web)).jobs).toBeNull(); // the owner's page sees the same list
+    expect((await after(mac.mark, token("server"))).jobs).toEqual([]);
+    await fails(ask(mac.mark, {}), 401, "unauthorized");
+    expect((await after('W/"another"')).jobs).toHaveLength(1);
+  });
+
+  it("holds when the hub starts again", async () => {
+    await says("pc", [job()]);
+    await leave("pc");
+    const { mark } = await after();
+    await evictDurableObject(env.CONTROL.getByName("control"));
+    expect((await after(mark)).jobs).toBeNull();
+  });
+});
+
 describe.each(["server", "pc"] as const)("a job on the %s", (where) => {
   it("each route with each kind of token", async () => {
     const [mac, admin] = [token("mac"), { token: bed.dep.admin.token }];
@@ -387,6 +517,22 @@ describe("what a machine signed", () => {
     expect([await reports(token("mac")), (await list())[0]!.endedAt]).toEqual([[later], expect.any(Number)]);
   });
 
+  it("the same report signed anew is no new list for a while, and one that says something else is", async () => {
+    const STEP = DEFAULTS.deviceReportSaveIntervalMs;
+    bed.clock.t = (Math.floor(bed.clock.t / STEP) + 1) * STEP;
+    const [runs, says] = [job({ startedAt: bed.clock.t - HOUR }), (more: Json = {}) => ({ ...report("server", [{ ...runs, ...more }]), sig: base64url(randomBytes(64)) })];
+    const ask = (mark?: string) => call("GET", "/v1/jobs", token("mac"), undefined, mark === undefined ? {} : { "If-None-Match": mark });
+    await tells("server", says());
+    const mark = (await ask()).headers.get("ETag")!;
+    await tells("server", says());
+    expect((await ask(mark)).status).toBe(304);
+    await tells("server", says({ done: 1, total: 9 }));
+    const next = await ask(mark);
+    expect((await ok(next)).reports).toMatchObject([{ text: expect.stringContaining('"done":1') }]);
+    await tells("server", says({ done: 1, total: 9 }), STEP);
+    expect((await ask(next.headers.get("ETag")!)).status).toBe(200);
+  });
+
   it("a report that is none changes nothing", async () => {
     const r = report("server", [job()]);
     await tells("server", r);
@@ -463,6 +609,33 @@ it("a question ends with its connection, and big files still go beside eight ope
   expect(await urgent).toEqual({ fine: true });
   at.pc.peer.close();
   for (const one of open) await fails(one, 503, "unavailable");
+});
+
+it("the end that is kept stands for a device that is away, and not for one that has eight open questions", async () => {
+  await says("pc", [job()]);
+  expect((await at.pc.peer.request({ type: "job.ended", jobId: TRAIN, from: 90, size: 100, text: "out of tim" })).type).toBe("ack");
+  await says("pc", [job({ endedAt: bed.clock.t }), job({ jobId: TESTS })]);
+  const open = Array.from({ length: DEFAULTS.jobAsksMax }, () => read("pc", web, TESTS, "from=0&waitMs=20000"));
+  for (let i = 0; i < open.length; i++) await at.pc.peer.next("job.read", 20_000);
+  await fails(read("pc", token("mac"), TRAIN, "from=6"), 429, "rate_limited");
+  at.pc.peer.close();
+  for (const one of open) await fails(one, 503, "unavailable");
+  expect(await ok(read("pc", token("mac"), TRAIN, "from=6"))).toMatchObject({ kept: true, text: "out of tim" });
+});
+
+it("a computer that checks signatures hears of eight open questions too, and gets no end that the hub kept in their place", async () => {
+  const over = { endedAt: bed.clock.t };
+  const end = signed(at.pc.id, { at: bed.clock.t, jobs: [job(over)], end: { from: 90, size: 100, text: "out of tim" } });
+  await says("pc", [job()]);
+  expect((await at.pc.peer.request({ type: "job.ended", jobId: TRAIN, signed: end })).type).toBe("ack");
+  await says("pc", [job(over), job({ jobId: TESTS })]);
+  const open = Array.from({ length: DEFAULTS.jobAsksMax }, () => read("pc", web, TESTS, "from=0&waitMs=20000"));
+  for (let i = 0; i < open.length; i++) await at.pc.peer.next("job.read", 20_000);
+  const busy = await read("pc", token("mac"), TRAIN, `from=6&ask=${newAsk()}`);
+  at.pc.peer.close();
+  for (const one of open) await fails(one, 503, "unavailable");
+  expect(await ok(read("pc", token("mac"), TRAIN, `from=6&ask=${newAsk()}`))).toEqual({ kept: end });
+  await fails(busy, 429, "rate_limited");
 });
 
 it("a session that is deleted takes what is kept of its jobs with it, and nothing of a job without one", async () => {

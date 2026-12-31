@@ -183,7 +183,7 @@ export function takeJob(v: unknown, nameMaxChars: number, host: JobsHost, device
   }
   for (const flag of ["failed", "lost"] as const) if (v[flag] === true) job[flag] = true;
   const notStarted = JOB_NOT_STARTED.find((n) => n === v["notStarted"]);
-  if (notStarted !== undefined && job.failed === true) job.notStarted = notStarted;
+  if (notStarted !== undefined && job.failed === true) Object.assign(job, { notStarted, ...(v["olderFiles"] === true && { olderFiles: true }) });
   if (isWhole(endSeq)) {
     job.endSeq = endSeq;
     const databases = takeDatabases(v["databases"]);

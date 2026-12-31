@@ -37,6 +37,8 @@ at the services they come from.
 
 - `.env`, files such as `.env.local`, and `.dev.vars` go this way. `.env.example` syncs like any other file.
 - Your hub keeps the values only encrypted, one copy for each machine that may have them.
+- Does your recovery code bring back a file with other values than the one that's there? It comes beside it, such as
+  `.env.from-MacBook-Pro`. Take what you need, then delete it.
 - Did you commit a `.env` file to Git? Then it's also in the repository, and that copy isn't encrypted. Change those keys.
 
 ## Next

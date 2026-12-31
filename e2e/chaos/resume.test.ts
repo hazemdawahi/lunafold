@@ -13,12 +13,13 @@ import { existsSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { DEFAULTS } from "../../contracts/ts/src/index.ts";
 import type { Binaries } from "../src/binaries.ts";
+import { Elsewhere } from "../src/elsewhere.ts";
 import { harnessEnv } from "../src/paths.ts";
 import { sha256, step } from "../src/scenario.ts";
 import { scenarioGate } from "../src/use-stack.ts";
 import { sleep, waitFor } from "../src/wait.ts";
 import { MiB } from "./lib/files-big.ts";
-import { bytesOf, chunksOfBytes, contentIdOfChunks, daemonProcess, entryAt, historyOf, laptopSpace, local, missingBlobs, sha256OfFile, tempFiles, webCommit, webPutChange, world, writeAt } from "./lib/files-world.ts";
+import { bytesOf, chunksOfBytes, contentIdOfChunks, daemonProcess, entryAt, historyOf, laptopSpace, local, missingBlobs, sha256OfFile, tempFiles, world, writeAt } from "./lib/files-world.ts";
 import { useNetworkRig } from "./lib/network-stack.ts";
 import type { Direction } from "./lib/proxy.ts";
 
@@ -93,11 +94,12 @@ describe.skipIf(gate.binaries === null)("chaos resume: the transfer of a big fil
     const w = world(s);
     const path = "down-link.zip";
     const file = bytesOf(path, 16 * MiB);
+    const elsewhere = await Elsewhere.add(s, "e2e-elsewhere");
     const inTemp = (): number => tempFiles(w.laptopRoot).reduce((n, t) => n + t.size, 0);
 
     const missing = await step("half of the pieces are on the laptop, in a temp file, and the line stands still inside the next one", "A1 download (state.md §5.4)", async () => {
       laptopProxy.slow(4_000_000, "down"); // the pieces of one file come one after another, on one link
-      expect((await webCommit(w, [await webPutChange(w, path, file, { absent: true })])).status).toBe(200);
+      await elsewhere.saves(path, file);
       await waitFor(
         "half of the pieces and a part of the next one are in the temp file",
         (seen) => {

@@ -4,11 +4,10 @@
 import { describe, expect, it } from "vitest";
 import type { Message } from "../src/hostile-hub.ts";
 import { ulid } from "../src/http.ts";
-import { serverHolds } from "../src/server-holds.ts";
 import { sleep } from "../src/wait.ts";
 import { asleepTests, ASLEEP, AWAKE, exampleOf, fromTheHub } from "./asleep.ts";
 import { attack } from "./red.ts";
-import { changed, gate, has, hostileWorld, put, treeOf } from "./world.ts";
+import { changed, gate, has, hostileWorld, put, serverHas, treeOf } from "./world.ts";
 
 it("every message from the hub to a machine is asleep or awake", () => {
   const named = [...ASLEEP.map((r) => r.type), ...AWAKE];
@@ -18,18 +17,18 @@ it("every message from the hub to a machine is asleep or awake", () => {
 });
 
 describe.skipIf(gate.binaries === null)("a hub that sends what is not in the launch", () => {
-  const world = hostileWorld({ idleExitS: 3600 });
+  const world = hostileWorld({ server: true });
   /** What a machine says by itself, whatever it is asked. Of big files it says more by itself too, so that counts only after a message about them. */
   const ITS_OWN = ["device.status", "presence.owner", "presence.awake", "presence.sleeping", "data.report", "job.ended", "ack", "error"];
 
   /** The contract's example, about this workspace and this machine, and as new as one can be. */
   const about = (type: string, id: string): Message => {
-    const { s, oneId, ns } = world();
+    const { oneId, ns, server } = world();
     const text = JSON.stringify(exampleOf(type))
       .replace(/spc_[0-9a-z]{26}/g, ns)
       .replace(/"(deviceId|to|home)":"dev_[0-9a-z]{26}"/g, `"$1":"${id}"`)
       .replace(/"from":"dev_[0-9a-z]{26}"/g, `"from":"${oneId}"`)
-      .replace(/"machineId":"dev_[0-9a-z]{26}"/g, `"machineId":"${s.machine.device.deviceId}"`)
+      .replace(/"machineId":"dev_[0-9a-z]{26}"/g, `"machineId":"${server.id}"`)
       .replace(/"notAfter":\d+/g, `"notAfter":${Date.now() + 60_000}`)
       .replace(/"(forward|order|transfer|request)Id":"([a-z]+)_[0-9a-z]{26}"/g, (_, what: string, kind: string) => `"${what}Id":"${kind}_${ulid().toLowerCase()}"`);
     const { v: _v, id: _id, ts: _ts, ...message } = JSON.parse(text) as Message;
@@ -38,11 +37,11 @@ describe.skipIf(gate.binaries === null)("a hub that sends what is not in the lau
 
   for (const { name, type, to } of asleepTests()) {
     attack(name, async () => {
-      const { s, hub, one, two, twoId } = world();
+      const { hub, one, two, twoId, server } = world();
       put(one, "asleep/README.md", "a project\n");
       await has(two, "asleep/README.md", "a project\n");
-      await serverHolds(s, "asleep/README.md");
-      const [id, folder] = to === "computer" ? [twoId, two.spacePath] : [s.machine.device.deviceId, s.runner!.spaceRoot(s.space.davName)];
+      await serverHas(world(), "asleep/README.md");
+      const [id, folder] = to === "computer" ? [twoId, two.spacePath] : [server.id, server.root];
       const before = treeOf(folder);
       const from = hub.heardFrom.length;
       const answer = await hub.say(id, about(type, id), 10_000);

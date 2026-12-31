@@ -79,6 +79,14 @@ export async function parseCommitRequest(body: unknown): Promise<CommitRequest> 
           if (c["result"] !== true || change["neverSyncOverride"] === true) throw bad(`${f}.result`, "only_true");
           change["result"] = true;
         }
+        if (c["cut"] !== undefined) {
+          if (c["cut"] !== true || change["result"] !== true) throw bad(`${f}.cut`, "only_true");
+          change["cut"] = true;
+        }
+        if (c["wal"] !== undefined) {
+          if (c["wal"] !== true || kind !== "file") throw bad(`${f}.wal`, "only_true");
+          change["wal"] = true;
+        }
         if (c["fromData"] !== undefined) change["fromData"] = int(c["fromData"], `${f}.fromData`, 1);
         if (c["bytesFrom"] !== undefined) {
           if (typeof c["bytesFrom"] !== "string" || !WRITER_ID.test(c["bytesFrom"])) throw bad(`${f}.bytesFrom`, "format");

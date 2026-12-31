@@ -300,7 +300,7 @@ describe.skipIf(waits.length > 0)("the launch on a Windows PC", () => {
     await put(mac!, "beside/open.txt", "and back\n");
     await arrives("beside/open.txt", "and back\n", [desk!, linux!]);
     expect((await desk!.tree("at-home"))["at-home/secret.txt"]).toBe("only on the PC\n");
-    await pc.cliOk("projects", "--sync-again", "at-home");
+    await pc.yesTo(/It goes to your hub and to all your machines/, "projects", "--sync-again", "at-home");
     await arrives("at-home/secret.txt", "only on the PC\n");
   }, 2 * LONG_MS);
 

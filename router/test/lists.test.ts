@@ -1,7 +1,10 @@
 // The lists of machines at the real hub (trust.md §3, §10.2, §11.1): which one it takes, what it makes of it, and who
 // gets a token. Everything that is refused here would let a machine in, or end the tokens of all.
+import { evictDurableObject } from "cloudflare:test";
+import { env } from "cloudflare:workers";
 import { beforeAll, describe, expect, it } from "vitest";
 import { DEFAULTS, type MachineList, type Signed } from "../../contracts/ts/src/index.ts";
+import { LIST_ANEW } from "../src/control/lists.ts";
 import { removeDevice } from "../src/control/routes-misc.ts";
 import { bootstrap, BOOTSTRAP_TOKEN, call, device, fails, ok, ORIGIN, received, viewer, webLogin, type Deployment, type Json, type Web, type Who } from "./helpers/client.ts";
 import { Chain, Ed, LocalPasskey, newCode, newId, newMachine, sealKey, type M } from "./helpers/lists.ts";
@@ -121,6 +124,18 @@ describe("the next list", () => {
     await refused({ ...good, text: "x".repeat(DEFAULTS.trustListMaxBytes + 1) }, 413, "too_large", { limitName: "trustListMaxBytes" });
   });
 
+  it("is the yes to the whole folder for a server that it says so of, and takes it back", async () => {
+    const waits = async () => (await devices()).find((d) => d.deviceId === gpu.id)!.waitsForYes;
+    expect(await waits()).toBeUndefined();
+    await take(await chain.next(mac, "yes", (l) => void delete line(l, gpu).files));
+    expect(await waits()).toEqual({});
+    // Nobody says it beside the list.
+    for (const by of [who, { token: dep.admin.token }]) expect((await fails(call("POST", `/v1/devices/${gpu.id}/whole-folder`, by), 403, "forbidden")).details).toEqual({ reason: "list" });
+    expect(await waits()).toEqual({});
+    await take(await chain.next(mac, "yes", (l) => void (line(l, gpu).files = "all")));
+    expect(await waits()).toBeUndefined();
+  });
+
   it("follows the newest one: a second one with the same number is told of the first", async () => {
     const [one, two] = [await chain.next(mac, "yes", (l) => void (line(l, gpu).files = undefined)), await chain.next(air, "yes", (l) => void (line(l, gpu).values = { all: true }))];
     await take(one);
@@ -237,6 +252,19 @@ describe("a token", () => {
     expect((await devices()).map((d) => d.deviceId)).toContain(gpu.id);
   });
 
+  it("a machine that a page of an earlier version took off is there again when the hub starts, and its old token opens nothing", async () => {
+    for (const m of [air, gpu]) await inApp((app) => removeDevice(app, app.devices.get(m.id)!, Date.now()));
+    expect(await devices()).toHaveLength(1);
+    await evictDurableObject(env.CONTROL.getByName("control"));
+    expect((await devices()).map((d) => [d.deviceId, d.kind, d.name]).toSorted()).toEqual([mac, air, gpu].map((m) => [m.id, m.line.kind === "computer" ? "laptop" : "machine", m.line.name]).toSorted());
+    for (const m of [air, gpu]) {
+      await fails(call("GET", "/v1/trust", { token: token[m.id]! }), 401, "unauthorized");
+      token[m.id] = (await ok(await ask(m), 201)).token;
+      await lists(0, { token: token[m.id]! });
+    }
+    expect((await lists()).lists.at(-1), "no list was made for it").toEqual(chain.last);
+  });
+
   it("guessing counts as a wrong code", async () => {
     const wrong = await Ed.make();
     let last = 0;
@@ -275,6 +303,18 @@ describe("a machine that is removed", () => {
     expect(e.details).toEqual({ reason: "not_on_list", lists: [chain.last] });
     expect((await fails(await ask(gpu, { list: was, key: await Ed.make() }, "192.0.2.90"), 401, "unauthorized")).details).toEqual({ reason: "signature" });
     expect((await fails(await ask(gpu, { list: was, by: newId() }, "192.0.2.90"), 401, "unauthorized")).details).toEqual({ reason: "not_on_list" });
+  });
+
+  it("is named by the code as one that was lost, by its id, and only when it is off the list", async () => {
+    const pro = await newMachine("computer", "MacBook Pro");
+    await take(await chain.next(mac, "yes", (l) => void l.machines.push(pro.line)));
+    token[pro.id] = (await ok(ask(pro, {}, "192.0.2.91"), 201)).token;
+    const out = (lost: unknown) => (l: Json) => Object.assign(l, { machines: l.machines.filter((m: Json) => m.id !== pro.id), lost });
+    for (const wrong of [[mac.id], ["MacBook Pro"], [dep.space.spaceId], [pro.id, pro.id], pro.id]) await refused(await chain.next("code", "day", out(wrong)), 422, "invalid_request", { reason: "lost" });
+    const good = await chain.next("code", "day", out([pro.id]));
+    await refused(await chain.sign("list", good.list, good.text.replace('"lost":', '"Lost":'), "code"), 422, "invalid_request", { reason: "written in two ways" });
+    await take(good);
+    await fails(call("GET", "/v1/trust", { token: token[pro.id] }), 401, "unauthorized");
   });
 
   it("does not come back under its id or its key, by a yes or by the code", async () => {
@@ -328,7 +368,7 @@ describe("a new beginning", () => {
     const s = await fresh.first(pc);
     for (const w of [who, { token: dep.admin.token }]) await fails(call("POST", "/v1/trust/new", w, s), 403, "forbidden");
     expect((await lists(chain.list.n - 1)).lists).toEqual([chain.last]);
-    await inApp((app) => app.lists.begin(s, Date.now()));
+    await inApp((app) => (app.db.setMeta(LIST_ANEW, true), app.lists.begin(s, Date.now(), true))); // as a recovery does: wrong-hands.test.ts has one
     expect(await lists()).toEqual({ lists: [s] });
     expect((await devices()).map((d) => d.deviceId)).toEqual([mac.id]);
     expect(await inApp((app) => app.db.all("SELECT n FROM trust").length)).toBe(chain.lists.length + 1);

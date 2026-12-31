@@ -48,6 +48,8 @@ Some files are only there, and they're gone when you erase it.
 
 - A job that runs on a removed server goes on until it ends, but its results don't come home.
 - You can't remove your last computer. Uninstall Lunafold there instead.
+- A computer's browser is out too, with every passkey that it made. Did your password manager copy one to another
+  computer? Type `lunafold open --new` there to make a new one.
 - To add a machine again, set it up like a new one.
 
 ## Next

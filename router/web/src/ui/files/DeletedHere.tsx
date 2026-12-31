@@ -17,9 +17,10 @@ import { PLAIN_BUTTON, QUIET, ROW_SIDES } from "../projects/look.ts";
 import { Arriving, SkeletonFiles } from "../projects/skeletons.tsx";
 import { Menu } from "../shared/Menu.tsx";
 import { MenuRow } from "../shared/MenuRow.tsx";
+import { Sentence } from "../shared/Lines.tsx";
 import { Failed } from "../shared/Page.tsx";
 import { entryIcon, ItemRow, Items } from "./parts.tsx";
-import { restoredText, stillListedText } from "./restored.ts";
+import { BRING_BACK, restoredText, stillListedText } from "./restored.ts";
 import { cn } from "@/lib/utils";
 
 // What was deleted in a folder and below it, as the folder's last row (files-api.md §8.5): one tap opens the list in its
@@ -128,6 +129,11 @@ export function DeletedHere({ ns, dir, now, open, onOpen, gone }: { ns: string; 
             </Items>
           )}
         </Arriving>
+        {!awake && items.length > 0 ? (
+          <p className={cn(QUIET, ROW_SIDES, "text-pretty")}>
+            <Sentence text={`${BRING_BACK}\`lunafold restore <path>\``} />
+          </p>
+        ) : null}
         {more ? (
           <ActionButton className={cn(PLAIN_BUTTON, "self-start")} onClick={loadMore}>
             Show more

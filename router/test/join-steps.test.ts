@@ -1,7 +1,7 @@
 // A computer joins with keys (trust.md §4.2, §15): the hub as a letter box. It keeps the first text of each step, hands all
 // of them to both sides, takes them in their order only, and says "in" for a signed list alone. No token comes out of here.
 import { reset } from "cloudflare:test";
-import { afterAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { DEFAULTS, joinedDeviceId, type MachineList, type Signed } from "../../contracts/ts/src/index.ts";
 import { setClock } from "../src/lib/clock.ts";
 import { base64url, randomBytes, sha256Hex } from "../src/lib/crypto.ts";
@@ -72,6 +72,14 @@ class Pc {
 }
 const theirs = (method: string, path: string, body?: unknown, token = dep.laptop.token): Promise<Response> => call(method, `${JOINS}${path}`, { token }, body);
 
+/** A page that signed in before there was a list: with one an admin token opens none (auth.md §13.2). */
+const pageOfBefore = async (): Promise<{ cookie: string }> => {
+  await setList(null);
+  const web = await webLogin(dep.admin.token);
+  await setList(listWith());
+  return web;
+};
+
 /** What a computer reads in the status. */
 const waits = async (): Promise<Json[]> => (await ok(call("GET", "/v1/status", { token: dep.laptop.token }))).joins ?? [];
 
@@ -92,7 +100,7 @@ describe("the steps", () => {
     await ok(pc.step("ready", ready), 204);
     const both = [await ok(pc.call("GET", "")), await ok(theirs("GET", `/${pc.id}`))];
     expect(both[0]).toEqual(both[1]);
-    expect(both[0]).toMatchObject({ state: "asks", on: ["Test MacBook"], steps: { commit: pc.commit, answer, ready } });
+    expect(both[0]).toMatchObject({ state: "asks", on: ["Test MacBook"], icon: ["Test MacBook"], steps: { commit: pc.commit, answer, ready } });
 
     // Another machine under this id is not this one.
     await setList(listWith(machine(joinedDeviceId(pc.id), "My-PC")));
@@ -102,10 +110,30 @@ describe("the steps", () => {
     expect(await waits()).toEqual([]);
   });
 
+  it("names every computer that is on, also while the hub's own restart has cut their lines", async () => {
+    // Setup puts a secret of the hub in just before it asks, and that restarts the hub: the first computer that is back is
+    // not the only one that is on, or it would answer by itself (§15.3).
+    const { peer } = await device(dep.laptop.token, "laptop");
+    const pc = await new Pc().asks();
+    const on = async (): Promise<string[]> => (await ok(pc.call("GET", ""))).on;
+    const closedAt = (at?: null): Promise<number | null> =>
+      inApp((app) => {
+        const d = app.devices.get(dep.laptop.device.deviceId)!;
+        if (at !== undefined) app.devices.save(Object.assign(d, { closedAt: at }));
+        return d.closedAt;
+      });
+    expect(await on()).toEqual(["Test MacBook"]);
+    peer.close();
+    await vi.waitFor(async () => expect(await closedAt()).not.toBeNull());
+    expect(await on(), "one that has just been switched off is asked nothing").toEqual([]);
+    await closedAt(null); // the hub itself went away, and heard of no close
+    expect(await on()).toEqual(["Test MacBook"]);
+  });
+
   it("gives no token and makes no device, whatever is sent", async () => {
     const pc = await new Pc().asks();
     await ok(pc.step("commit", pc.commit), 204);
-    await fails(pc.call("POST", "/device", { claim: pc.claim }), 409, "invalid_state");
+    await fails(pc.call("POST", "/device", { claim: pc.claim }), 403, "forbidden"); // auth.md §13.2
     const all = await ok(call("GET", "/v1/devices", { token: dep.laptop.token }));
     expect(all.devices.map((d: Json) => d.name)).toEqual(["Test MacBook"]);
   });
@@ -133,11 +161,14 @@ describe("the steps", () => {
       await ok(pc.step("commit", pc.commit), 204);
       await ok(side === "new" ? pc.step("no", { why: "number" }) : theirs("PUT", `/${pc.id}/steps/no`, { why: "person" }), 204);
       expect(await ok(pc.call("GET", ""))).toMatchObject({ state: "no", steps: { no: { why: side === "new" ? "number" : "person" } } });
+      expect(Object.keys((await ok(pc.call("GET", ""))).steps)).toEqual(["no"]);
+      await fails(pc.call("GET", "/trust"), 410, "expired");
       expect(await waits()).toEqual([]);
     }
     const late = await new Pc().asks();
     clock.t += TTL;
-    expect((await ok(late.call("GET", ""))).state).toBe("ended");
+    expect(await ok(late.call("GET", ""))).toMatchObject({ state: "ended", on: [], icon: [], steps: {} });
+    await fails(late.call("GET", "/trust"), 410, "expired");
     await fails(late.step("commit", late.commit), 410, "expired");
   });
 });
@@ -148,8 +179,8 @@ describe("who may", () => {
     for (const path of ["", "/trust"]) await fails(pc.call("GET", path, undefined, b64(32)), 401, "code_invalid");
     await fails(pc.call("PUT", "/steps/commit", pc.commit, b64(32)), 401, "code_invalid");
     await fails(call("GET", `${JOINS}/${pc.id}`, { ip: "192.0.2.10" }), 401, "code_invalid");
-    const web = await webLogin(dep.admin.token);
-    await fails(call("GET", `${JOINS}/${pc.id}/trust`, { cookie: web.cookie }), 401, "code_invalid");
+    const web = await pageOfBefore();
+    await fails(call("GET", `${JOINS}/${pc.id}/trust`, { cookie: web.cookie }), 403, "forbidden");
   });
 
   it("takes a proof once, and the same computer gets its request again", async () => {
@@ -171,7 +202,7 @@ describe("who may", () => {
   });
 
   it("a passkey of the page lets nobody in once there is a list", async () => {
-    const web = await webLogin(dep.admin.token);
+    const web = await pageOfBefore();
     expect((await ok(call("GET", "/v1/status", { cookie: web.cookie }))).connects).not.toContain("computer");
     const old = { name: "Old", numberSha256: "cd".repeat(32) };
     expect((await fails(new Pc().tries(await proveAccount(clock.t), old), 409, "invalid_state")).details).toEqual({ state: "update" });

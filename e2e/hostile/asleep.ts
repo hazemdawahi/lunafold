@@ -34,7 +34,7 @@ export const ASLEEP: Row[] = [
 /** What the launch needs, or what brings about nothing but a wait. */
 export const AWAKE = [
   "welcome", "device.copied", "settings.changed", "sync.head", "guard.resolved", "lock.changed", "values.changed", "folder.kept",
-  "job.start", "job.read", "job.stop", "device.drain",
+  "job.start", "job.read", "job.stop", "state.compare", "device.drain",
 ];
 
 /** Every message from the hub to a device that stream.md §5 names. */

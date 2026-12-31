@@ -4,7 +4,7 @@ import { agentName } from "./agents.ts";
 import type { Machine } from "./machines.ts";
 import { onFirstScreen, withSessions } from "./side.ts";
 import { countWords, DAY_MS, momentWords } from "./syncAlert.ts";
-import { diskFull, str, type PlacedWarning } from "./warnings.ts";
+import { diskFull, notUsed, str, type PlacedWarning } from "./warnings.ts";
 
 // How far a machine's files are, in one sentence, and one line for each file that is only there (files-api.md §12). It
 // stands on the machine's own page, the lines on the project's too. "In sync." is said only when the hub says so, and
@@ -60,7 +60,7 @@ export interface SyncSeen {
 
 /** What the warnings of a machine say of its files. */
 export function heldBack(m: Pick<Machine, "id">, warnings: readonly PlacedWarning[]): Pick<SyncSeen, "named" | "noRoom"> {
-  const own = warnings.filter((w) => HOLDS.has(w.warning.code) && w.seen.at?.id === m.id);
+  const own = warnings.filter((w) => (HOLDS.has(w.warning.code) || notUsed(w.seen)) && w.seen.at?.id === m.id);
   const count = ({ seen: { d } }: PlacedWarning) => (typeof d.count === "number" ? d.count : 1);
   return { named: own.length > 0, noRoom: own.filter((w) => diskFull(w.seen)).reduce((n, w) => n + count(w), 0) };
 }

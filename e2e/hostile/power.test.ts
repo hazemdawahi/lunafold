@@ -3,7 +3,8 @@
 // (src/provider-tools.ts).
 //
 // The start and stop of servers is not in the launch. When it sleeps, the hub gives no honest order to begin a lie with, and
-// this file sleeps with it: asleep.test.ts goes on to ask that a machine refuses each of these messages by itself.
+// this file sleeps with it (ASLEEP_ONLY in src/position.ts; `make hostile SESSIONS=awake` runs it): asleep.test.ts goes on to
+// ask that a machine refuses each of these messages by itself.
 import { describe, expect } from "vitest";
 import type { PowerOrder } from "../../contracts/ts/src/index.ts";
 import type { Message } from "../src/hostile-hub.ts";
@@ -16,7 +17,7 @@ import { attack } from "./red.ts";
 import { gate, hostileWorld, refused, SYNC_MS } from "./world.ts";
 
 describe.skipIf(gate.binaries === null)("a hub that lies about a paid server", () => {
-  const world = hostileWorld({ ownServer: { provider: "aws" } });
+  const world = hostileWorld({ ownServer: { provider: "aws" }, listed: false });
   const t = ownServer(() => world().s);
 
   let stop: { to: string; order: PowerOrder } | null = null;

@@ -72,14 +72,16 @@ it("comes in by a list of the recovery code over its own request", async () => {
   await ok(token(pc), 201);
 });
 
-it("gets nothing any more once a list took it off", async () => {
-  const { pc } = await asks();
+it("gets nothing any more once a list took it off, and its old request asks nobody again", async () => {
+  const { pc, call: at } = await asks();
   chain.lists.push(await chain.next(mac, "yes", (l) => l.machines.push(pc.line)));
   await ok(call("PUT", "/v1/trust/2", { token: dep.laptop.token }, chain.last), 204);
   const got = await ok(token(pc), 201);
   chain.lists.push(await chain.next(mac, "yes", (l) => void l.machines.pop()));
   await ok(call("PUT", "/v1/trust/3", { token: dep.laptop.token }, chain.last), 204);
   await fails(call("GET", "/v1/spaces", { token: got.token }), 401, "unauthorized");
+  expect((await ok(at("GET", ""))).state).toBe("ended");
+  expect((await ok(call("GET", "/v1/status", { token: dep.laptop.token }))).joins ?? []).toEqual([]);
   clock.t += 1000;
   await fails(token(pc), 401, "unauthorized");
 });

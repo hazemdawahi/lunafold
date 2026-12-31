@@ -1,5 +1,5 @@
 // Namespaces, reads and paging over the index (state.md §1, §3, §6; files-api.md §6, §7, §8).
-import { DEFAULTS, type ChangeRecord, type Entry, type Space } from "../../../../contracts/ts/src/index.ts";
+import { DEFAULTS, type ChangeRecord, type Entry, type SignedGone, type Space } from "../../../../contracts/ts/src/index.ts";
 import { FilesError, validatePath, type FilesPrincipal } from "../../../../contracts/ts/src/files-service.ts";
 import type { Awake } from "../../../../contracts/ts/src/launch.ts";
 import { newId } from "../../lib/ids.ts";
@@ -9,7 +9,6 @@ import { refusal } from "../launch.ts";
 import { CommitLog } from "./log.ts";
 import { Locks } from "./locks.ts";
 import { Props } from "./props.ts";
-import type { SignedGone } from "./signed.ts";
 import { cmpCodePoints, inSubtree, joinPath, nameOf, parentOf, Tree, type Item } from "./tree.ts";
 import { carries, within } from "./within.ts";
 
@@ -112,7 +111,7 @@ export class FilesEngine {
   createSpace(input: { name: string; davName?: string; caseInsensitive: boolean }, at: number): Space {
     const davName = input.davName ?? defaultDavName(input.name);
     if (!DAV_NAME.test(davName)) throw new FilesError("invalid_request", "invalid davName", { field: "davName", reason: "format" });
-    if (this.davTaken(davName, null)) throw new FilesError("already_exists", "a space already has this WebDAV name", { path: davName });
+    if (this.davTaken(davName, null)) throw new FilesError("already_exists", "another workspace already has this name", { path: davName });
     const id = newId("spc_", at);
     this.db.run(
       "INSERT INTO ns (id, kind, name, dav_name, case_insensitive, created_at) VALUES (?, 'space', ?, ?, ?, ?)",
@@ -131,7 +130,7 @@ export class FilesEngine {
     if (n === null || n.kind !== "space") throw new FilesError("not_found", "no such space", { spaceId: id });
     if (patch.davName !== undefined) {
       if (!DAV_NAME.test(patch.davName)) throw new FilesError("invalid_request", "invalid davName", { field: "davName", reason: "format" });
-      if (this.davTaken(patch.davName, id)) throw new FilesError("already_exists", "a space already has this WebDAV name", { path: patch.davName });
+      if (this.davTaken(patch.davName, id)) throw new FilesError("already_exists", "another workspace already has this name", { path: patch.davName });
       this.db.run("UPDATE ns SET dav_name = ? WHERE id = ?", patch.davName, id);
     }
     if (patch.name !== undefined) this.db.run("UPDATE ns SET name = ? WHERE id = ?", patch.name, id);
@@ -221,9 +220,10 @@ export class FilesEngine {
   /**
    * Full index in UTF-8 byte (code point) order, `cursor` = last path returned (files-api.md §7.1). With a server's list
    * only what belongs to it comes, and a folder without any of that is not read. `gone`: the signed deletes of the paths that
-   * the page covers and that have no entry; a page is full when both together have `limit` lines (state.md §18.6).
+   * the page covers and that have no entry; a page is full when both together have `limit` lines (state.md §18.6). `left`:
+   * the entry is of a machine that is not on the list any more, so nobody counts it, and the delete below it comes too.
    */
-  indexPage(n: NsRow, prefix: string, cursor: string | null, limit: number, list: readonly string[] | null = null): { asOfSeq: number; entries: Entry[]; gone?: SignedGone[]; nextCursor: string | null } {
+  indexPage(n: NsRow, prefix: string, cursor: string | null, limit: number, list: readonly string[] | null = null, left: (e: Entry) => boolean = () => false): { asOfSeq: number; entries: Entry[]; gone?: SignedGone[]; nextCursor: string | null } {
     validatePath(prefix, true);
     const out: (Entry | SignedGone)[] = [];
     const after = (p: string) => cursor === null || cmpCodePoints(p, cursor) > 0;
@@ -281,7 +281,7 @@ export class FilesEngine {
     const more = out.length > limit;
     const page = out.slice(0, limit);
     const entries = page.filter((e): e is Entry => "kind" in e).map((e) => heard(e, belongs));
-    const gone = page.filter((e): e is SignedGone => !("kind" in e));
+    const gone = page.flatMap((e) => (!("kind" in e) ? e : left(e) ? (this.gone.get(n.id, e.path) ?? []) : []));
     return { asOfSeq: n.head_seq, entries, ...(gone.length > 0 && { gone }), nextCursor: more ? page[page.length - 1]!.path : null };
   }
 

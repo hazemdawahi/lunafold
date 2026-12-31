@@ -799,6 +799,8 @@ describe("a job without a session", () => {
         [{ waits: "files", canClose: true }, { waits: "files", canClose: true }], [{ waits: "files", canClose: 1 }, { waits: "files" }], [{ canClose: true }, {}], [{ waits: "x", canClose: true }, {}],
         [{ notes: ["env", "sleeps", "packages"] }, { notes: ["sleeps", "packages", "env"] }], [{ notes: ["sleeps", "sleeps", 7, "x"] }, { notes: ["sleeps"] }], [{ notes: [] }, {}], [{ notes: "env" }, {}], [{ notes: { 0: "env" } }, {}],
         ...["files", "env", "setup", "data", "unknown", "target"].map((notStarted): [Json, Json] => [{ ...ended, failed: true, notStarted }, { failed: true, notStarted }]),
+        [{ ...ended, failed: true, notStarted: "files", olderFiles: true }, { failed: true, notStarted: "files", olderFiles: true }],
+        [{ ...ended, failed: true, notStarted: "files", olderFiles: "yes" }, { failed: true, notStarted: "files" }], [{ ...ended, failed: true, olderFiles: true }, { failed: true }],
         [{ ...ended, failed: true, notStarted: "x" }, { failed: true }], [{ ...ended, notStarted: "files" }, {}], [{ failed: true, notStarted: "files" }, {}],
         [{ from }, { from }], [{ from: { deviceId: OTHER } }, { from: { deviceId: OTHER } }], [{ from: { ...from, more: MARKED } }, { from }],
         ...["", "a".repeat(65), "a\nb", "a\u202eb", "\u001b[31m", 7, null].map((agent): [Json, Json] => [{ from: { ...from, agent } }, { from: { deviceId: LAPTOP } }]),

@@ -26,7 +26,7 @@ The same holds for `LUNAFOLD_BIG_FILES=on`, the separate way for very large file
 | Job | On every push | At night, with these sessions |
 |---|---|---|
 | `e2e` | eight rows | three lanes, and four for what sleeps. One more on a Mac: the two cases of `new-computer-ready` that only a Mac has |
-| `chaos` | five rows: files, a computer's links, big files, and a project kept on one computer in two | ten lanes on Linux, three on a Mac. Five on Linux and one on a Mac for what sleeps: a server's stop and start, typed conversations and their storm. One Mac runs the suite as people get it |
+| `chaos` | eight rows: files, commands in three, a computer's links, the storm, and a project kept on one computer in two | ten lanes on Linux, three on a Mac. Four on Linux and one on a Mac for what sleeps: a server's stop and start, and typed conversations. One lane plays more rounds of the storm, as people get it. One Mac runs the suite as people get it |
 | `machine` | the image, the own servers, `lunafold add` | the same four with `LUNAFOLD_TEST_SESSIONS=on` |
 | `windows.yml`, `day` | the day of a PC, a typed reply cut by its sleep | the day, with a reply that the phone asked for |
 
@@ -186,6 +186,8 @@ app/go.mod) is ignored.
   machine, x64 only: a computer with that release, a Linux server from that image in WSL2, and the hub. One machine runs
   `e2e/windows/launch.test.ts`, three run `e2e/windows/stories.test.ts` with other seeds. The end of the stories says how
   many texts were only an older version at the hub, after two saves within two seconds: look at each of them.
+- One machine of `three` sets up the first computer from the package, as a new user and without the server
+  (`tests.ps1 first`, D-1564). A Mac does the same in `proof.yml`, job `whole-setup`.
 - `sync` runs the random Go tests of the file sync with new numbers for 15 minutes, on x64 and on Arm64. A red run prints
   its number.
 - It has not run at GitHub yet.

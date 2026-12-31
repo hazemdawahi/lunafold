@@ -290,6 +290,18 @@ const restore = (v: unknown) => exact(v, RESTORE, ["state"]);
 
 const REPORT: Checks<Omit<Report, "waiting" | "restoredAt">> = { hardware, diskFreeBytes: whole(0, DEFAULTS.hardwareBytesMax), warnings, power: takePower, powers: takePowers, gpu: takeGpu, restore, ports, keptHere: whole(1, DEFAULTS.keepHereFoldersMax) };
 
+/** What a device hears of the details of a server's warning: a word for the kind and a number, no name of a file and no text (files-api.md §12). */
+export function kindAndCount(details: JsonObject | null): JsonObject | null {
+  const word = (v: unknown): v is string => typeof v === "string" && /^[A-Za-z0-9_]{1,40}$/.test(v);
+  const { reason, rule, count } = details ?? {};
+  const out: JsonObject = {
+    ...(word(reason) ? { reason } : {}),
+    ...(word(rule) ? { rule } : {}),
+    ...(typeof count === "number" && Number.isSafeInteger(count) && count >= 0 ? { count } : {}),
+  };
+  return Object.keys(out).length === 0 ? null : out;
+}
+
 /**
  * What is right in a `device.status`. A wrong field is left out and costs no other one. The hardware and the power of the
  * `last` report stay while this one names none: a device that has just started has not read them yet. A graphics card's

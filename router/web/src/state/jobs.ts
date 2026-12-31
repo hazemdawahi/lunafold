@@ -192,7 +192,7 @@ export function jobWords(job: JobView, m: JobMachine, now: number, locale?: stri
     const how = wasAsked(job) ? "stopped" : job.lost || job.stoppedBy === "machine" ? "was cut off" : job.failed ? "failed" : "done";
     return long ? `${how} after ${long}` : how;
   }
-  if (job.waits !== undefined) return job.waits === "env" ? "needs your yes" : job.waits === "data" ? "waiting for data" : "getting ready";
+  if (job.waits !== undefined) return job.waits === "env" ? "waits for its values" : job.waits === "data" ? "waiting for data" : "getting ready";
   const far = share(job) === null ? null : `${job.done!.toLocaleString(locale)} of ${job.total!.toLocaleString(locale)}${job.tests ? " tests" : ""}`;
   if (unheard(job, m)) return `${far ?? "was running"} at ${clockWords(Math.min(now, job.asOf), now, locale)}`;
   const quiet = quietFor(job, now);
@@ -217,6 +217,7 @@ const NOTES: Record<JobNote, (machine: string, project: string) => string> = {
   env: (m, project) => `${m} does not have the .env values of ${project}.`,
   left: (m) => `Some files that it wrote stay on ${m}: they cannot be read there, or their names do not sync.`,
   changes: (m) => `Changes made elsewhere wait on ${m} while it runs.`,
+  deletes: (m) => `Many files were deleted on ${m}, and your other machines still have them. To bring them back, type there: lunafold sync reject`,
 };
 
 /** Why a job was cut off; null for one that was not. */

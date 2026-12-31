@@ -15,5 +15,5 @@ it("names only tests that are there, each once", () => {
     .concat(asleepTests().map((a) => a.name));
   expect(names.filter((n, i) => names.indexOf(n) !== i), "two tests with one name").toEqual([]);
   expect(marked().filter((n) => !names.includes(n)), "no test has this name").toEqual([]);
-  console.info(`${names.length - marked().length} of ${names.length} attacks on the hub are held off, and ${marked().length} still get through (hostile/red.ts).`);
+  console.info(`${names.length - marked().length} of ${names.length} attacks on the hub are held off, and ${marked().length} still get through while the start and stop of servers is awake, which people do not get (hostile/red.ts).`);
 });

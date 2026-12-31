@@ -4,12 +4,11 @@ import type { AppPassword, CreateAppPasswordResponse, Space } from "../../contra
 import { authApi } from "../../api/routes.ts";
 import { unlockName } from "../../auth/unlock.ts";
 import { escapeRemote, RemoteText } from "../../render/remoteText.tsx";
-import { app, toast } from "../../state/app.ts";
+import { toast } from "../../state/app.ts";
 import { useKept } from "../../state/kept.ts";
-import { useStore } from "../../state/store.ts";
 import { usePlacedWarnings } from "../../state/warnings.ts";
 import { confirm } from "../dialogs.tsx";
-import { useNow, useSpaces } from "../hooks.ts";
+import { useAwake, useNow, useSpaces } from "../hooks.ts";
 import { Button, Checkbox, Field, Input, Modal, ModalActions } from "../kit.tsx";
 import { atAddress, navigate } from "../router.ts";
 import { PARTS, SLOW } from "../machines/waiting.tsx";
@@ -23,6 +22,7 @@ import { UnlockButton } from "../shared/UnlockButton.tsx";
 import { CopyLine } from "./CopyLine.tsx";
 import { OpenedInApps } from "./OpenedInApps.tsx";
 import { RowWords } from "./RowWords.tsx";
+import { SettingsListWaiting } from "./waiting.tsx";
 import { dayWords, usedWords } from "./words.ts";
 import { cn } from "@/lib/utils";
 
@@ -131,12 +131,20 @@ function reachWords(p: AppPassword, spaces: Space[]): string | null {
 }
 
 export function AppPasswordsScreen() {
-  // While it sleeps (contracts/launch.md) its address leads elsewhere, and nothing stands here until the hub has said it.
-  const awake = useStore(app, (s) => s.status && s.status.awake?.includes("file_apps") === true);
+  // While it sleeps (contracts/launch.md) its address leads to Settings. Until the hub has said it, what stands in for the page stays.
+  const awake = useAwake("file_apps");
   useEffect(() => {
     if (awake === false && atAddress()) navigate("#/settings", true);
   }, [awake]);
-  return awake ? <AppPasswords /> : null;
+  if (awake) return <AppPasswords />;
+  if (awake === false) return null;
+  return (
+    <SettingsListWaiting title="File apps">
+      <div className="invisible mt-2">
+        <SuggestedApps />
+      </div>
+    </SettingsListWaiting>
+  );
 }
 
 function AppPasswords() {

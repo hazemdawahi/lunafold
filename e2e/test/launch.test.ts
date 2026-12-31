@@ -5,6 +5,7 @@ import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
+import type { JobsResponse } from "../../contracts/ts/src/index.ts";
 import { SLEEPING_CAPABILITIES } from "../../contracts/ts/src/launch.ts";
 import { runOnce } from "../src/instances.ts";
 import { harnessEnv } from "../src/paths.ts";
@@ -45,7 +46,10 @@ describe.skipIf(gate.binaries === null)("Lunafold as people get it", () => {
   });
 
   it("files go between the computer and the server, and a job runs there", async () => {
-    const { laptop, runner, space } = stack();
+    const { laptop, runner, space, phone } = stack();
+    // Its own report says what system it has, and before that nothing starts there (jobs.md §15.8).
+    const server = ((await phone.devices()) as unknown as { deviceId: string; name: string }[]).find((d) => d.name === MACHINE_NAME)!.deviceId;
+    await waitFor("the server's first report", async () => ((await phone.bearer<JobsResponse>(laptop!.deviceToken(), "GET", "/v1/jobs")).body.reports?.some((r) => r.by === server) ? true : undefined), { timeoutMs: SYNC_MS });
     const [here, there] = [join(laptop!.spacePath, FOLDER), join(runner!.spaceRoot(space.davName), FOLDER)];
     mkdirSync(here);
     writeFileSync(join(here, "one.txt"), "from the computer\n");
@@ -62,10 +66,10 @@ describe.skipIf(gate.binaries === null)("Lunafold as people get it", () => {
   }, 5 * 60_000);
 
   it("the hub refuses every route of what sleeps, whoever asks, and a page that changes a file", async () => {
-    const { phone, boot, machine, router, space } = stack();
+    const { phone, boot, runner, router, space } = stack();
     await phone.stepUp();
     const before = [...(await phone.tree(space.spaceId)).values()];
-    const by = { owner: boot.admin.token, computer: boot.laptop.token, server: machine.token };
+    const by = { owner: boot.admin.token, computer: boot.laptop.token, server: runner!.token() };
     const wrong: unknown[] = [];
     let knocks = 0;
     for (const [feature, routes] of Object.entries(ASLEEP)) {

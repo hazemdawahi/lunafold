@@ -138,7 +138,7 @@ export async function oneComputer(page: Page, mock: MockClient): Promise<void> {
 export async function emptyFolder(page: Page, mock: MockClient): Promise<void> {
   await open(page, mock, "empty");
   await expect(rows(page)).toHaveCount(0);
-  await expect(screen(page).locator('[data-slot="no-project"] p')).toHaveText(["Put a project into dev.", "Open with any tool."]);
+  await expect(screen(page).locator('[data-slot="no-project"] p')).toHaveText(["What you put into dev syncs by itself. A git repository in it shows here as a project.", "Open with any tool."]);
   await expect(line(page)).toHaveText(FINE);
   // The first one that comes takes its place.
   await mock.projects([{ root: "shop" }]);
@@ -154,7 +154,7 @@ export async function firstMinute(page: Page, mock: MockClient): Promise<void> {
   await expect(screen(page).locator('[data-slot="no-project"]')).toHaveText("MacBook Pro is connecting. That takes a few seconds.");
   await expect(line(page)).toHaveText("");
   await mock.patchDevice("laptop", { presence: "online", lastSeenAt: Date.now(), fileSync: { reportedAt: Date.now(), state: "in_sync", up: 0, down: 0 } });
-  await expect(screen(page).locator('[data-slot="no-project"]')).toContainText("Put a project into dev.");
+  await expect(screen(page).locator('[data-slot="no-project"]')).toContainText("What you put into dev syncs by itself. A git repository in it shows here as a project.");
   await expect(line(page)).toHaveText(FINE);
 }
 
@@ -248,7 +248,7 @@ export async function fiveJobs(page: Page, mock: MockClient): Promise<void> {
   await expect(values(page)).toHaveCount(1);
   await expect(values(page).getByRole("heading")).toHaveText("Give dashboard its 3 values?");
   await expect(values(page)).toContainText("gpu-box");
-  await job(page, "npm run import", "gpu-box").getByRole("link", { name: "needs your yes", exact: true }).click();
+  await job(page, "npm run import", "gpu-box").getByRole("link", { name: "waits for its values", exact: true }).click();
   await expect(values(page).getByRole("heading")).toBeFocused();
   await expect(values(page)).toBeInViewport();
   await stands(page);
@@ -338,7 +338,8 @@ export async function storageFull(page: Page, mock: MockClient): Promise<void> {
   await mock.dashboard("storage-full");
   await expect(line(page)).toHaveText(/wait for room/);
   await stands(page);
-  expect(await over()).toBe(calm);
+  // In the last frame of a movement Safari says 23.9999 of 24.
+  await expect.poll(over).toBe(calm);
   comes();
   await expect(asks(page).locator('[data-slot="storage-card"]')).toBeVisible();
   await expect(cards(page)).toHaveCount(0);

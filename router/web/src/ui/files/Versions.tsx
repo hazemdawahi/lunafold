@@ -11,14 +11,17 @@ import { DOT, formatBytes } from "../../lib/format.ts";
 import { app } from "../../state/app.ts";
 import { useStore } from "../../state/store.ts";
 import { useKept } from "../../state/kept.ts";
+import { commandWord } from "../../state/listCommands.ts";
 import { RemoteText } from "../../render/remoteText.tsx";
 import { useFocusKept } from "../focus.ts";
 import { ActionButton, Button } from "../kit.tsx";
 import { PLAIN_BUTTON, QUIET, ROW_SIDES, ROWS } from "../projects/look.ts";
 import { Arriving, SkeletonFiles } from "../projects/skeletons.tsx";
 import { href } from "../router.ts";
+import { Sentence } from "../shared/Lines.tsx";
 import { Failed } from "../shared/Page.tsx";
 import { ItemRow, Items } from "./parts.tsx";
+import { BRING_BACK } from "./restored.ts";
 import { Collapsible, CollapsibleContent } from "@/components/ui/collapsible";
 import { cn } from "@/lib/utils";
 
@@ -116,6 +119,12 @@ export function VersionList({ ns, path, entry, shown, onShow, onRestored, now }:
           : versions.length > 1
             ? `Tap a version to look at it.${awake ? " Restore keeps the others." : ""}`
             : "This is its only version so far."}
+        {awake || (entry !== null && versions.length < 2) ? null : (
+          <>
+            {" "}
+            <Sentence text={`${BRING_BACK}\`lunafold ${entry === null ? "restore" : "history"} ${commandWord(path) ?? "<path>"}\`${entry === null ? "" : ". It lists them and says how."}`} />
+          </>
+        )}
       </p>
     </Arriving>
   );

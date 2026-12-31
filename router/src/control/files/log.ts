@@ -426,7 +426,7 @@ export class CommitLog {
   }
 
   /** Paths whose latest log record is a delete and that are not current (state.md §7.3), newest first. */
-  deleted(ns: string, prefix: string, exists: (p: string) => boolean, cursor: string | null, limit: number): { items: DeletedItem[]; nextCursor: string | null } {
+  deleted(ns: string, prefix: string, exists: (p: string) => boolean, cursor: string | null, limit: number, chunks = false): { items: DeletedItem[]; nextCursor: string | null } {
     const seen = new Set<string>();
     const out: (DeletedItem & { key: string })[] = [];
     let before = Number.MAX_SAFE_INTEGER;
@@ -440,7 +440,7 @@ export class CommitLog {
           if (seen.has(i.p)) continue;
           seen.add(i.p);
           if (i.o !== "delete" || i.v === null || (prefix !== "" && !inSubtree(prefix, i.p)) || exists(i.p)) continue;
-          out.push({ key: `${String(r.seq).padStart(16, "0")}\n${i.p}`, path: i.p, deletedSeq: r.seq, deletedAt: r.at, deviceName: r.writerName, lastEntry: withoutChunks(i.v)!, ...(i.s && { signed: i.s }) });
+          out.push({ key: `${String(r.seq).padStart(16, "0")}\n${i.p}`, path: i.p, deletedSeq: r.seq, deletedAt: r.at, deviceName: r.writerName, lastEntry: chunks ? i.v : withoutChunks(i.v)!, ...(i.s && { signed: i.s }) });
         }
       }
     }

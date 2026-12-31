@@ -716,6 +716,20 @@ describe("two computers that seal, and a computer that has a file (§10.2, §10.
     expect(await says(b, all)).toEqual([1]);
   });
 
+  it("a file that a computer left as it is is no newer for that: who took what is in it waits for nothing", async () => {
+    await hello(first);
+    const [b, c] = [await join("B"), await join("C")];
+    const f = file("shop");
+    const t = clock.t;
+    await put(first, f, ["A"], [copy(b)], t);
+    clock.t += 60_000;
+    await ok(have(b, { ...f, version: 1, names: undefined, edited: undefined }), 204); // it has a second hard link
+    await put(b, f, ["A", "MINE"], [copy(c)], t + 5000);
+    clock.t += 1000;
+    await ok(have(c, { ...f, version: 1, names: ["A", "MINE"], edited: t + 5000 }), 204);
+    expect(await says(c, { first, b, c })).toEqual([1]);
+  });
+
   it("a file that a computer left as it is keeps the names that it had; one that is deleted there has none", async () => {
     await hello(first);
     const [b, c] = [await join("B"), await join("C")];

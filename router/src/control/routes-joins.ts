@@ -90,8 +90,8 @@ function putStep(req: Req) {
 
 /** The lists for a computer that has no token yet: whoever holds the Cloudflare account can read them anyway. */
 function lists(req: Req) {
-  ownRequest(req);
-  return reply(200, req.app.joins.steps.listsAfter(queryInt(req.query, "after", { min: 0 }) ?? 0));
+  const j = ownRequest(req);
+  return reply(200, req.app.joins.steps.listsAfter(j, queryInt(req.query, "after", { min: 0 }) ?? 0, req.at));
 }
 
 async function putList(req: Req) {

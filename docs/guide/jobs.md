@@ -43,7 +43,7 @@ Did you forget it? `lunafold run "My PC" --results checkpoints/ -- echo` brings 
 ## Ask your agent
 
 Say "Run the tests on gpu-box" to Claude Code, Codex or any other agent. It types the same command, or uses
-[Lunafold's MCP tools](for-coding-agents.md#give-your-agent-the-tools).
+[Lunafold's MCP tools](your-agent.md), which you add with one line.
 
 ## Details
 

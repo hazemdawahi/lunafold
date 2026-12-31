@@ -128,9 +128,9 @@ func (s *server) temporary(t *testing.T) string {
 // After a no, or when the hour is over, one line says so, and what this add made goes again: the container, its files,
 // its volumes and the folder. What was there before stays, and Docker stays.
 func TestAddLineAfterANo(t *testing.T) {
-	lines := map[string]string{}
+	rows := map[string][]string{}
 	for _, row := range contractTable(t, "6.3", "Outcome", "When", "Line", "Command") {
-		lines[inBackticks(row[0])[0]] = row[2]
+		rows[inBackticks(row[0])[0]] = row
 	}
 	eachShell(t, func(t *testing.T, sh addShell) {
 		for _, outcome := range []string{"refused", "expired"} {
@@ -138,7 +138,8 @@ func TestAddLineAfterANo(t *testing.T) {
 			s.noDocker()
 			s.write("who", "asks K7QM -\n"+outcome+" - -\n")
 			screen, code := s.add(t, "")
-			if want := "\n\nK7QM\n" + folded("x", lines[outcome]); code != 1 || !strings.HasSuffix(screen, want) {
+			line, command := s.words(rows[outcome], "")
+			if want := "\n\nK7QM\n" + folded("x", line) + command + "\n"; code != 1 || !strings.HasSuffix(screen, want) {
 				t.Errorf("%s: status %d\n%s", outcome, code, screen)
 			}
 			if has(s.home, ".lunafold") || has(s.root, "server/docker/containers/lunafold-machine") || has(s.root, "server/docker/volumes/lunafold-data") ||
@@ -182,7 +183,8 @@ func TestAddLineAfterANo(t *testing.T) {
 		s.number("enrollmentCodeTtlMs", "9000")
 		s.write("who", "asks K7QM -\n")
 		screen, code := s.add(t, "")
-		if code != 1 || !strings.HasSuffix(screen, "\n\nK7QM\n"+folded("x", lines["expired"])) || strings.Count(s.calls(), "\nsleep 3\n") != 3 || has(s.home, ".lunafold") {
+		line, command := s.words(rows["expired"], "")
+		if code != 1 || !strings.HasSuffix(screen, "\n\nK7QM\n"+folded("x", line)+command+"\n") || strings.Count(s.calls(), "\nsleep 3\n") != 3 || has(s.home, ".lunafold") {
 			t.Errorf("no answer in the hour: status %d\n%s", code, screen)
 		}
 	})
@@ -376,8 +378,8 @@ func TestAddLineIsOver(t *testing.T) {
 				s.write("net/line", status+"\n")
 				before := s.snapshot()
 				r := s.line()
-				line, _ := s.words(over, "")
-				if want := "    Looking at this server.\nok  build-box: Ubuntu 24.04, 2 CPUs, 4 GB memory.\n" + folded("x", line); r.code != 1 || r.stdout != want {
+				line, command := s.words(over, "")
+				if want := "    Looking at this server.\nok  build-box: Ubuntu 24.04, 2 CPUs, 4 GB memory.\n" + folded("x", line) + command + "\n"; r.code != 1 || r.stdout != want {
 					t.Errorf("%s, %s: %+v, instead of\n%s", program, status, r, want)
 				}
 				sameServer(t, before, s.snapshot())

@@ -22,8 +22,8 @@ Your whole folder comes to a new laptop or desktop with the same command as on y
 
 2. Sign in to the same Cloudflare account, and choose **Allow**.
 3. Give your fingerprint or your PIN, or choose a new Lunafold password for this computer.
-4. On a computer that's in already, click Lunafold's notice. No notice? Run `lunafold yes` there. Both screens now show a
-   number with six digits.
+4. On a computer that's in already, click Lunafold's icon, or run `lunafold yes`. Both screens now show a number with
+   six digits.
 5. Is it the same number? Press **The same** on the new computer.
 6. On the other one, press **Yes, let it in**. Confirm with your fingerprint, your PIN or the Lunafold password of that computer.
 

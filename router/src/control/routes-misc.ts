@@ -14,7 +14,7 @@ import { asksFirst, yesCovers } from "./owner-yes.ts";
 import { forgetServer, machineStatusOf, ownServers, sendPlans, takesServers } from "./power/host.ts";
 import { startServer, stopServer } from "./power/routes.ts";
 import { withoutWords } from "./power/view.ts";
-import { currentSession, endCodesOf, findCode, mintEnrollmentCode } from "./routes-auth.ts";
+import { currentSession, endCodesOf, endPasskeysOf, findCode, mintEnrollmentCode } from "./routes-auth.ts";
 import { jobsSeenBy } from "./routes-jobs.ts";
 import { onDeviceRevoked } from "./sessions/device.ts";
 import { isAdded, isOwn, parseSettingsPatch } from "./settings.ts";
@@ -85,6 +85,7 @@ export function removeDevice(app: App, d: StoredDevice, at: number): void {
     app.auth.removeDeviceCredentials(d.deviceId);
     app.adds.endCodesOf(d.deviceId, at);
     endCodesOf(app, d.deviceId);
+    endPasskeysOf(app, d.deviceId, at);
     app.values.deviceRemoved(d.deviceId);
     if (d.kind === "machine") for (const { spaceId } of app.files.spaces()) app.projects.serversChanged(spaceId);
     app.computers.removed(d.deviceId);

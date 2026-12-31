@@ -7,6 +7,8 @@ import { escapeRemote, RemoteText } from "../../render/remoteText.tsx";
 import { addOf, useAdds } from "../../state/adds.ts";
 import { app, refreshStatus, toast } from "../../state/app.ts";
 import { onlyThere, type Said } from "../../state/bigFileWords.ts";
+import { useHasList } from "../../state/list.ts";
+import { removeCommand } from "../../state/listCommands.ts";
 import { SERVER_ID, useMachines, type Machine } from "../../state/machines.ts";
 import { optimistic } from "../../state/optimistic.ts";
 import { useProjects, type ProjectView } from "../../state/projects.ts";
@@ -21,6 +23,7 @@ import { notSetUpWords } from "../../state/startWords.ts";
 import { useSlide } from "../home/motion.tsx";
 import { useNow, useOffline, useSettled } from "../hooks.ts";
 import { Button, buttonClass, Field, Input, Modal, ModalActions, useModalClose } from "../kit.tsx";
+import { CommandLine } from "../more/CopyLine.tsx";
 import { useEmptyServer } from "../projects/known.ts";
 import { href, navigate } from "../router.ts";
 import { BigWords } from "../shared/BigWords.tsx";
@@ -46,6 +49,7 @@ import { backWords, removedWords } from "./restore.ts";
 import { startErrorWords } from "./startErrors.ts";
 import { StopSheet } from "./StopSheet.tsx";
 import { ComputerValues } from "../values/ComputerValues.tsx";
+import { ServerValues } from "../values/ServerValues.tsx";
 import { useValuesView, ValuesRow } from "./ValuesRow.tsx";
 import { MachineComing, PARTS, SLOW, useMachinesThere } from "./waiting.tsx";
 import { cn } from "@/lib/utils";
@@ -318,6 +322,22 @@ function Head({ m, sync, empty, counted, work, control, now }: { m: Machine; syn
   );
 }
 
+/**
+ * With a list of machines one goes by a new signed list alone, which a computer makes (contracts/trust.md §18): the hub could only
+ * take its token, and would give it another. So the page has the command. A computer cannot take itself off while another one is
+ * there, and the last one only by an uninstall.
+ */
+function HowToRemove({ m, machines }: { m: Machine; machines: readonly Machine[] }) {
+  const computers = machines.filter((x) => x.kind === "computer").length;
+  const [where, text] =
+    m.kind === "server" ? ["To remove it, on one of your computers", removeCommand(m)] : computers > 1 ? ["To remove it, on another of your computers", removeCommand(m)] : ["To take Lunafold off your only computer, there", "npx lunafold uninstall"];
+  return (
+    <div data-slot="machine-remove" className="max-w-xl">
+      <CommandLine label="Remove it: command" where={where} text={text} />
+    </div>
+  );
+}
+
 /** All of its page under the title. */
 function Whole({ m, status, ours, onRemoving }: { m: Machine; status: DeploymentStatus; ours?: MachineParts; onRemoving: () => void }) {
   const stale = useStore(app, (s) => s.stale);
@@ -335,6 +355,7 @@ function Whole({ m, status, ours, onRemoving }: { m: Machine; status: Deployment
   const all = useMemo(() => sortedSessions(sessions), [sessions]);
   const [counted, work] = useMemo(() => [countedByMachine(all, machines), workByMachine(all, machines)], [all, machines]);
   const { server: s, device: d } = m;
+  const listed = useHasList();
   const mine = (group: "line" | "tools") => warnings.filter((w) => w.place.at === "machine" && w.place.id === m.id && w.place.group === group && !isFileWarning(w));
   const lone = loneFiles(m, warnings, now, true);
   const held = heldWords(m, warnings);
@@ -344,7 +365,10 @@ function Whole({ m, status, ours, onRemoving }: { m: Machine; status: Deployment
   const sync = d?.waitsForYes ? waitsForYesWords(d.waitsForYes) : d?.fileSync ? (says ?? "") : null;
   // The server goes on also after that computer was removed.
   const by = d?.addedBy ? [{ label: "Added by", value: machines.find((x) => x.device?.deviceId === d.addedBy)?.name ?? "A computer that is gone" }] : [];
-  const facts = [...factsOf(m, stale), ...by, ...(s && app.get().status?.awake?.includes("budgets") ? todayFacts(s, status.settings) : [])];
+  // The version of an agent belongs to what sleeps in this version (contracts/launch.md §1). The copy of last time does not say what is
+  // awake: with a list of machines nothing of it is there, and without one it stands as it did, so that nothing moves.
+  const agents = withSessions() || (stale ? !listed : app.get().status?.awake?.includes("agent_state") === true);
+  const facts = [...factsOf(m, stale, agents), ...by, ...(s && app.get().status?.awake?.includes("budgets") ? todayFacts(s, status.settings) : [])];
   const tools = mine("tools");
   const help = m.state === "not_set_up" && s ? notSetUpWords(s.provider) : null;
   const close = () => setOpen(null);
@@ -367,10 +391,11 @@ function Whole({ m, status, ours, onRemoving }: { m: Machine; status: Deployment
         {(ours && tools.length > 0) || d ? (
           <UnderRows className={cn("flex flex-col", PARTS)}>
             {ours ? <ours.Agents m={m} warnings={tools} now={now} /> : null}
-            <ValuesRow m={m} sessions={all} view={values.view} reload={values.reload} />
+            {listed ? <ServerValues m={m} view={values.view} /> : <ValuesRow m={m} sessions={all} view={values.view} reload={values.reload} />}
             <ComputerValues m={m} view={values.view} reload={values.reload} />
+            {d && listed ? <HowToRemove m={m} machines={machines} /> : null}
             {/* Not over the copy of last time: what is above it (its agents, its values) comes with the hub's answer, and would push it down. */}
-            {d ? (
+            {d && !listed ? (
               <Loaded loading={stale || values.coming} skeleton={null}>
                 <div data-slot="machine-actions" className="flex flex-wrap gap-2">
                   <Button variant="outline" onClick={() => setOpen("rename")}>

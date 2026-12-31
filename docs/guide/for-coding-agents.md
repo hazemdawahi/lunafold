@@ -2,21 +2,9 @@
 
 Run commands on a person's other machines, check their setup, and know what to leave to them.
 
-## Give your agent the tools
+## Your tools
 
-Lunafold has an MCP server. A person adds it once on each computer, in a terminal.
-
-For Claude Code:
-
-```sh
-claude mcp add --scope user lunafold -- lunafold mcp
-```
-
-For Codex:
-
-```sh
-codex mcp add lunafold -- lunafold mcp
-```
+Lunafold has an MCP server. A person adds it with [one line](your-agent.md#add-the-tools) on each computer.
 
 | Tool | What it does |
 | --- | --- |
@@ -48,6 +36,7 @@ isn't there isn't out yet: say so. Names of files are private, so take them out 
 
 ## Leave to the person
 
+- The yes to `run`, when your program asks for it. After a no, don't type `lunafold run` instead.
 - Every yes: a new machine, `.env` values, removing a machine, `lunafold sync confirm` and `lunafold review`.
 - The recovery code. Never ask for it, print it or save it. Setup shows it only in the person's own browser or terminal.
 - `npx lunafold`, `uninstall` and `--recover`. Explain the command, and let them type it.

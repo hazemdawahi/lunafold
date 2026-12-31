@@ -4,6 +4,7 @@ import { existsSync, mkdirSync, renameSync, rmSync, truncateSync, writeFileSync 
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { DEFAULTS, type DeviceSync, type Warning } from "../../contracts/ts/src/index.ts";
+import { Elsewhere } from "../src/elsewhere.ts";
 import { harnessEnv } from "../src/paths.ts";
 import { startStack } from "../src/stack.ts";
 import { scenarioGate, useStack } from "../src/use-stack.ts";
@@ -67,14 +68,14 @@ describe.skipIf(gate.binaries === null)("what the phone says of a computer's fil
   });
 
   it("a computer that is away is behind, by the changes of others, and level again after its return", async () => {
-    const { dav } = stack();
+    const elsewhere = await Elsewhere.add(stack(), "e2e-elsewhere");
     await inSync();
     await laptop().control.network(false);
     try {
       const away = await says("nobody knows of a computer that is away", (s) => s.state === "unknown");
       expect([away.up, away.down]).toEqual([0, 0]);
       const from = Date.now();
-      for (const name of ["x", "y", "z"]) expect((await dav.put(`notes/${name}.md`, Buffer.from(name), { ifNoneMatch: "*" })).status).toBe(201);
+      for (const name of ["x", "y", "z"]) await elsewhere.saves(`notes/${name}.md`, name);
       const behind = await says("three changes behind", (s) => s.down === 3);
       expect(behind.state).toBe("behind");
       // The hub of this test has the clock of this computer.

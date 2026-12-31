@@ -19,7 +19,7 @@ import { cn } from "@/lib/utils";
 // The one question about storage, on Home and only there (state/hubRoom.ts says when): some work has no place in the hub.
 // He adds Cloudflare's storage, or keeps that work on his machines with one tap.
 
-const ADD_STORAGE = "npx lunafold init --storage r2";
+const ADD_STORAGE = "npx lunafold --storage r2";
 
 const TITLE = { waits: "Not all your work fits in the hub", almost: "Your hub is almost full", full: "Your hub is full" };
 const LINE = { waits: null, almost: "New work needs a place soon.", full: "New work stays on your machines until it has room." };
@@ -40,7 +40,7 @@ export function AddStorageSheet({ onClose }: { onClose: () => void }) {
     <Modal title="Add storage" description="Cloudflare's R2 is free up to 10 GB. This line opens its form in the browser there." slot="storage-sheet" onClose={onClose}>
       <div className="flex flex-col gap-3 pt-3">
         <CommandLine label="Add storage: command" where={computer ? `On ${computer.name}` : "On your computer"} text={ADD_STORAGE} />
-        <p className={QUIET_TEXT}>Your files move by themselves then, and you go on working.</p>
+        <p className={QUIET_TEXT}>Your files move there by themselves, and you go on working. They cannot move back.</p>
       </div>
     </Modal>
   );

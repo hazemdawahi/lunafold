@@ -6,12 +6,19 @@ import { changeBytes, DEFAULTS, type ChangeSigned, type MachineList } from "../.
 import { FakeMachineProvider } from "../../contracts/ts/src/machine-provider.ts";
 import type { Control } from "../src/control/control.ts";
 import type { App } from "../src/control/app.ts";
+import { takeUnsigned } from "../src/control/files/signed.ts";
 import { setProviderFactory } from "../src/control/provider.ts";
 import { fromBase64url } from "../src/lib/crypto.ts";
 import { runInDurableObject } from "cloudflare:test";
 import { bootstrap, call, fails, key, ok, ORIGIN, stepUp, webLogin, type Json, type Web, type Who } from "./helpers/client.ts";
 import { joinComputer } from "./helpers/join.ts";
 import { deleteOf, fileOf, folderOf, linkOf, listOf, machine, Signer } from "./helpers/signed-changes.ts";
+
+declare global {
+  interface ImportMeta {
+    glob<T>(pattern: string, options: { eager: true; query: "?raw"; import: "default" }): Record<string, T>;
+  }
+}
 
 const withApp = <T>(fn: (app: App) => T | Promise<T>): Promise<T> => runInDurableObject(env.CONTROL.getByName("control"), (c: Control) => fn((c as unknown as { app: App }).app)) as Promise<T>;
 
@@ -47,7 +54,7 @@ const file = async (path: string, text = path, base?: Json, more?: Json) => file
 async function good(s: ChangeSigned, path: string, e: Json | null): Promise<boolean> {
   const day = Object.values(by).find((m) => m.id === s.by)!.day;
   const k = await crypto.subtle.importKey("raw", fromBase64url(day) as Uint8Array<ArrayBuffer>, { name: "Ed25519" }, false, ["verify"]);
-  const parts = { namespace: space, path, kind: e?.kind ?? "gone", before: s.before, stamp: s.stamp, content: e?.contentId ?? "", exec: e?.exec ?? false, mtimeMs: e?.mtimeMs ?? 0, bytesFrom: e?.bytesFrom ?? "", override: e?.neverSyncOverride === true };
+  const parts = { namespace: space, path, kind: e?.kind ?? "gone", before: s.before, stamp: s.stamp, content: e?.contentId ?? "", exec: e?.exec ?? false, mtimeMs: e?.mtimeMs ?? 0, bytesFrom: e?.bytesFrom ?? "", override: e?.neverSyncOverride === true, result: e?.result === true, cut: e?.cut === true, wal: e?.wal === true };
   return crypto.subtle.verify({ name: "Ed25519" }, k, fromBase64url(s.sig) as Uint8Array<ArrayBuffer>, changeBytes(workspace, s, parts));
 }
 
@@ -78,16 +85,18 @@ beforeAll(async () => {
 beforeEach(() => use(list));
 
 describe("what was signed goes to the readers as it came", () => {
-  it("a file, a link and a folder, in the index, the feed, one entry and the history", async () => {
+  it("a file, a link, a folder and two results, in the index, the feed, one entry and the history", async () => {
     const from = await head();
     // A time after the hub's own, and a writer who names itself: the hub changed both before there were signatures.
     const f = await send("mac", await file("a.txt", "a", undefined, { mtimeMs: Date.now() + 10 * 86_400_000, bytesFrom: by.mac.id, exec: true }));
     const l = await send("mac", await linkOf("a-link", "a.txt"));
     const d = await send("gpu", folderOf("a-dir"));
+    const r = await send("gpu", await file("a-result.pt", "r", undefined, { result: true }));
+    const half = await send("gpu", await file("half-a-result.pt", "h", undefined, { result: true, cut: true })); // DECISIONS.md D-1600
     const { entries, gone } = await index("prefix=");
     expect(gone).toBeUndefined();
     const items = (await feed(from)).changes.flatMap((c: Json) => c.items);
-    for (const [path, { signed }] of [["a.txt", f], ["a-link", l], ["a-dir", d]] as [string, Json][]) {
+    for (const [path, { signed }] of [["a.txt", f], ["a-link", l], ["a-dir", d], ["a-result.pt", r], ["half-a-result.pt", half]] as [string, Json][]) {
       const e = entries.find((x: Json) => x.path === path);
       expect(e.signed).toEqual(signed);
       expect(await good(e.signed, path, e)).toBe(true);
@@ -115,6 +124,20 @@ describe("what was signed goes to the readers as it came", () => {
     // For good: also when the log is over.
     await withApp((app) => (app.files.log.prune(space, Number.MAX_SAFE_INTEGER), app.files.gone.forget()));
     expect((await index("prefix=b.txt")).gone).toEqual([{ path: "b.txt", signed: last.signed }]);
+  });
+
+  it("the delete below an entry of a machine that left, and below no other one", async () => {
+    const made = await send("mac", await file("left.txt"));
+    const gone = await send("air", deleteOf("left.txt", made.seq), made.signed.stamp);
+    const again = await send("gpu", await file("left.txt", "of the server"), gone.signed.stamp);
+    const shows = async () => {
+      const { entries, gone } = await index("prefix=left.txt");
+      return [entries.map((e: Json) => e.signed), gone];
+    };
+    expect(await shows()).toEqual([[again.signed], undefined]);
+    await use({ ...list, n: 2, machines: list.machines.filter((m) => m.id !== by.gpu.id) });
+    expect(await shows()).toEqual([[again.signed], [{ path: "left.txt", signed: gone.signed }]]);
+    await use(list);
   });
 
   it("deletes and entries of the index in one order, page by page, also below a folder that is gone", async () => {
@@ -156,6 +179,15 @@ describe("what was signed goes to the readers as it came", () => {
     expect((await index("prefix=g")).gone.map((x: Json) => x.path)).toEqual(kept);
   });
 
+  it("git's objects have no stamp that a writer could know: over one and its delete go with none", async () => {
+    const path = `o/.git/objects/ab/${"c".repeat(38)}`;
+    for (const p of ["o", "o/.git", "o/.git/objects", "o/.git/objects/ab"]) await send("mac", folderOf(p));
+    const made = await send("mac", await file(path, "one"));
+    const over = await send("air", await file(path, "two", { version: made.seq }));
+    await send("mac", deleteOf(path, over.seq));
+    expect((await index(`prefix=${path}`)).entries).toEqual([]);
+  });
+
   it("a hub from before gets the place for them", async () => {
     await withApp((app) => {
       app.db.run("DROP TABLE gone");
@@ -195,9 +227,20 @@ describe("refused", () => {
   it("the hub's own restore and purge", async () => {
     const f = await send("mac", await file("r.txt"));
     await send("mac", deleteOf("r.txt", f.seq), f.signed.stamp);
-    for (const w of [who.mac, { cookie: web.cookie }]) await refused(() => call("POST", `/v1/ns/${space}/restore`, w, { idempotencyKey: key(++n), path: "r.txt", seq: f.seq }), 403, "forbidden", { reason: "unsigned" });
+    const restore = (w: Who) => call("POST", `/v1/ns/${space}/restore`, w, { idempotencyKey: key(++n), path: "r.txt", seq: f.seq });
+    const purge = (w: Who) => call("POST", `/v1/ns/${space}/purge`, w, { idempotencyKey: key(++n), paths: ["r.txt"] });
+    // The list of this file is made up, and the hub's door asks for the one that the hub keeps (auth.md §13.2).
+    const door = (l: MachineList | null) => withApp((app) => void Object.assign(app.lists, l === null ? { newest: Object.getPrototypeOf(app.lists).newest } : { newest: () => l }));
     await stepUp(web);
-    await refused(() => call("POST", `/v1/ns/${space}/purge`, { cookie: web.cookie }, { idempotencyKey: key(++n), paths: ["r.txt"] }), 403, "forbidden", { reason: "unsigned" });
+    await door(list);
+    try {
+      for (const w of [who.mac, who.gpu, { token: admin }]) for (const change of [restore, purge]) await refused(() => change(w), 403, "forbidden", { reason: "list" });
+      // A page has `501` where its files sleep (doors.test.ts). Here they are awake, and the wall behind the door says no.
+      for (const change of [restore, purge]) await refused(() => change({ cookie: web.cookie }), 403, "forbidden", { reason: "unsigned" });
+    } finally {
+      await door(null);
+    }
+    await refused(() => restore(who.mac), 403, "forbidden", { reason: "unsigned" }); // the same wall, without a door
     expect((await get("history?path=r.txt")).versions).toHaveLength(2);
   });
 
@@ -215,6 +258,34 @@ describe("refused", () => {
     // One that was taken off the list, with its token still good.
     await use(listOf(2, space, list.machines.filter((m) => m.id !== by.air.id)));
     await refused(async () => commit(who.air, [await by.air.change(space, await file("x2.txt"))]), 403, "forbidden", { reason: "rights" });
+  });
+
+  it("a server's stamp that hardly anybody gets above; a computer may have one", async () => {
+    const most = 2 * DEFAULTS.stampClockMaxMs;
+    await refused(async () => commit(who.gpu, [await by.gpu.change(space, await file("far.txt"), 0, most + 1)]), 422, "invalid_request", { field: "signed", reason: "stamp" });
+    const f = await send("gpu", await file("far.txt"), 0, most);
+    await send("mac", await file("far.txt", "two", { version: f.seq }), most, most + 1);
+  });
+
+  it("the result of a command stays with its entry as it was signed, and is never beside the yes to a path that never syncs", async () => {
+    const f = await send("gpu", await file("model.bin", "m", undefined, { result: true }));
+    const e = await entry("model.bin");
+    expect(e.result).toBe(true);
+    expect(await good(f.signed, "model.bin", e)).toBe(true);
+    expect(await good(f.signed, "model.bin", { ...e, result: undefined })).toBe(false);
+    const half = await send("gpu", await file("half.bin", "h", undefined, { result: true, cut: true })); // its command was cut off: nobody can take the word away, or add it
+    const h = await entry("half.bin");
+    expect(h).toMatchObject({ result: true, cut: true });
+    expect(await good(half.signed, "half.bin", h)).toBe(true);
+    expect(await good(half.signed, "half.bin", { ...h, cut: undefined })).toBe(false);
+    expect(await good(f.signed, "model.bin", { ...e, cut: true })).toBe(false);
+    const pair = await send("mac", await file("app.db", "d", undefined, { wal: true })); // a database that went up with its -wal
+    const d = await entry("app.db");
+    expect(d.wal).toBe(true);
+    expect(await good(pair.signed, "app.db", d)).toBe(true);
+    expect(await good(pair.signed, "app.db", { ...d, wal: undefined })).toBe(false);
+    await refused(async () => commit(who.mac, [await by.mac.change(space, await file("x.db", "x", undefined, { wal: false }))]), 422, "invalid_request", { reason: "only_true" });
+    for (const more of [{ result: false }, { result: true, neverSyncOverride: true }]) await refused(async () => commit(who.mac, [await by.mac.change(space, await file("x.bin", "x", undefined, more))]), 422, "invalid_request", { reason: "only_true" });
   });
 
   it("a path that never syncs, when the change itself does not say so", async () => {
@@ -241,13 +312,6 @@ describe("refused", () => {
 
   it("a stamp that is not above the one before it", async () => {
     await refused(async () => commit(who.mac, [await by.mac.change(space, await file("s.txt"), 50, 50)]), 422, "invalid_request", { field: "signed", reason: "stamp" });
-  });
-
-  it("a server's stamp that hardly anybody gets above; a computer may have one", async () => {
-    const most = 2 * DEFAULTS.stampClockMaxMs;
-    await refused(async () => commit(who.gpu, [await by.gpu.change(space, await file("far.txt"), 0, most + 1)]), 422, "invalid_request", { field: "signed", reason: "stamp" });
-    const f = await send("gpu", await file("far.txt"), 0, most);
-    await send("mac", await file("far.txt", "two", { version: f.seq }), most, most + 1);
   });
 
   it("git's objects have no stamp of before: only the exact state counts for them", async () => {
@@ -328,6 +392,15 @@ describe("what no machine would use locks no path", () => {
     await send("mac", await file("l3.txt"), f.signed.stamp);
     await use(noFiles());
     await free("l2.txt");
+  });
+
+  it("a stamp of a removed computer that nobody gets above", async () => {
+    const most = Number.MAX_SAFE_INTEGER;
+    const f = await send("air", await file("l6.txt"), 0, most);
+    const other = await file("l6.txt", "mine", { version: f.seq });
+    await refused(async () => commit(who.mac, [await by.mac.change(space, other, 0, 1000)]), 409, "conflict");
+    await use({ ...list, machines: list.machines.filter((m) => m.id !== by.air.id) });
+    await send("mac", other, 0, 1000);
   });
 
   it("one with a signature that is not good, and one without", async () => {
@@ -436,4 +509,26 @@ it("a workspace without a list goes on as before, and signs nothing again", asyn
   expect((await entry("mv2/1.txt")).signed).toBeUndefined();
   expect((await entry("mv2/1.txt")).contentId).toBe(f.entry.contentId);
   expect(admin).not.toBe("");
+});
+
+// The last one here: nothing turns it off again.
+it("the switch of the end to end tests takes changes without a signature, and those alone; no file of the hub calls it", async () => {
+  await use(list);
+  await refused(async () => commit(who.mac, [await file("sw1.txt")]), 422, "invalid_request", { field: "changes", reason: "unsigned" });
+  const sources = import.meta.glob<string>("../src/**/*.ts", { eager: true, query: "?raw", import: "default" });
+  expect(Object.entries(sources).flatMap(([path, text]) => (text.includes("takeUnsigned") ? [path] : []))).toEqual(["../src/control/files/signed.ts"]);
+  // `agents`: what an agent keeps comes without one, a file of the workspace does not.
+  const memory = (path: string) => call("POST", "/v1/ns/agt_claude/commit", who.mac, { idempotencyKey: key(++n), changes: [{ op: "mkdir", path, base: { absent: true }, mtimeMs: 1 }] });
+  await fails(memory("plans"), 422, "invalid_request");
+  takeUnsigned("agents");
+  await ok(memory("plans"));
+  await refused(async () => commit(who.mac, [await file("sw1.txt")]), 422, "invalid_request", { field: "changes", reason: "unsigned" });
+  takeUnsigned();
+  await ok(memory("plans/one"));
+  await ok(commit(who.mac, [await file("sw1.txt")]));
+  await ok(commit(who.gpu, [await file("sw2.txt")]));
+  await refused(async () => commit(who.mac, [await by.mac.change(space, await file("sw3.txt")), await file("sw4.txt")]), 422, "invalid_request", { field: "changes", reason: "unsigned" });
+  await refused(async () => commit({ cookie: web.cookie }, [await file("sw5.txt")]), 403, "forbidden", { reason: "unsigned" });
+  await use(noFiles());
+  await refused(async () => commit(who.gpu, [await file("sw6.txt")]), 403, "forbidden", { reason: "rights" });
 });

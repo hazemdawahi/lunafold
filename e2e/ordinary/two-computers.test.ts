@@ -1,10 +1,11 @@
 // Two computers and no server, with ordinary files alone: a computer that is new while the old one is off, and the two limits,
 // a video that the hub has no room for and one that is over the size of a file. Real hub and real programs.
-import { closeSync, existsSync, ftruncateSync, openSync, rmSync, statSync } from "node:fs";
+import { closeSync, existsSync, ftruncateSync, openSync, readFileSync, rmSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { MIB } from "../src/big-files.ts";
 import type { Laptop } from "../src/instances.ts";
+import { sha256 } from "../src/scenario.ts";
 import { startStack } from "../src/stack.ts";
 import { useStack } from "../src/use-stack.ts";
 import { waitFor } from "../src/wait.ts";
@@ -21,6 +22,8 @@ const TOO_BIG = 5 * 1024 ** 3 + 1;
 describe.skipIf(gate.binaries === null)("two computers without a server", () => {
   const stack = useStack(() => startStack({ env, binaries: gate.binaries, routerNumbers: { storageBudgetBytes: BUDGET } }));
   let second: Laptop;
+  /** The sum of the video that the hub has no room for. */
+  let video = "";
   const first = () => {
     const { laptop } = stack();
     if (laptop === null) throw new Error("the stack has no computer");
@@ -44,7 +47,7 @@ describe.skipIf(gate.binaries === null)("two computers without a server", () => 
     await waitFor("the hub has all of it", async (seen) => {
       const there = new Set((await stack().phone.tree(stack().space.spaceId)).keys());
       const missing = [...tree(first().spacePath)].filter(([p, is]) => is !== "folder" && !there.has(p)).map(([p]) => p); // it lists files only
-      seen.value = missing.slice(0, 8);
+      seen.value = `${missing.length} of them are not there, such as ${missing.slice(0, 8).join(", ")}; the status says: ${await first().cliOk("status")}`;
       return missing.length === 0 ? true : undefined;
     }, { timeoutMs: SYNC_MS, intervalMs: 500 });
     await first().stop();
@@ -71,11 +74,17 @@ describe.skipIf(gate.binaries === null)("two computers without a server", () => 
   }, 300_000);
 
   holds("a hub without room: what is small goes on, and the status names the video", async () => {
+    const old = tree(second.spacePath).get(VIDEO); // the folder came with a smaller one of this name
+    expect(old).toBeDefined();
     makeFile(join(first().spacePath, VIDEO), 7, 120 * MIB);
+    video = sha256(readFileSync(join(first().spacePath, VIDEO)));
     await letterComes("Office/After the video.docx", 8);
-    await named(VIDEO);
-    expect(existsSync(join(second.spacePath, VIDEO)), "the second computer has a part of it").toBe(false);
+    expect(await named(VIDEO)).toMatch(/^Your hub is full\. .* on this (computer|Mac): |is only here: your hub has no room for /);
+    expect(tree(second.spacePath).get(VIDEO), "the second computer keeps the version that it has, whole").toBe(old);
   }, 300_000);
 
-  it("and the video is still whole where it was made", () => whole(join(first().spacePath, VIDEO)));
+  it("and the video is still the same where it was made", () => {
+    expect(video, "it was made").not.toBe("");
+    expect(sha256(readFileSync(join(first().spacePath, VIDEO)))).toBe(video);
+  });
 });

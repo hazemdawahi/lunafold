@@ -6,6 +6,7 @@ import { files } from "./src/position.ts";
 export default defineConfig({
   test: {
     include: files("hostile"),
+    setupFiles: ["./src/wakes.ts"],
     pool: "forks",
     fileParallelism: false,
     testTimeout: 180_000,

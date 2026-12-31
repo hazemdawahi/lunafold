@@ -34,6 +34,7 @@ describe("how far a machine's files are", () => {
   it("never says in sync alone while a warning of that machine names what is not", () => {
     const warning = (code: WarningCode, deviceId = LAPTOP, details: object = {}): Warning => ({ code, message: "", deviceId, details: { spaceId: NS, path: "shop/a", ...details } }) as Warning;
     const own = (...list: Warning[]) => ((s) => heldBack(s.m, s.warnings))(seen({}, list));
+    for (const [reason, named] of [["unsigned", true], ["replaced", false]] as const) expect(own({ ...warning("change_not_used"), details: { reason } }), reason).toEqual({ named, noRoom: 0 });
     for (const code of ["invalid_name", "settings_contains_secret", "unsafe_path", "protected_change_pending", "git_locked", "gitdir_outside_space", "setup_held"] as const) expect(own(warning(code)), code).toEqual({ named: true, noRoom: 0 });
     // These say something else of a file: it is in sync, or it never was meant to be.
     for (const code of ["project_file_contains_secret", "delete_kept", "conflict_branch", "config_files_skipped"] as const) expect(own(warning(code)), code).toEqual({ named: false, noRoom: 0 });
@@ -243,10 +244,10 @@ describe("a list of machines", () => {
     expect(alert({ state: "paused", pausedReason: "user", pausedUntil: at(20) }, "de-DE")).toBe("Sync paused until 20:00");
     expect(alert({ state: "paused", pausedReason: "space_too_large", spaceId: NS })).toBe("Too big for its disk");
     expect(alert({ state: "error", problemCount: 1, problems: [problem({ since: old + 1 })] })).toBeNull();
-    expect(alert({ state: "error", problemCount: 1, problems: [problem({ since: old })] })).toBe("1 file is only there");
-    expect(alert({ state: "error", problemCount: 2, problems: [problem({ since: old }), problem({ since: old })] })).toBe("2 files are only there");
-    expect(alert({ state: "error", problemCount: 8100, problems: [problem({ since: old })] }, "de-DE")).toBe("8.100 files are only there");
-    expect(alert({ state: "error", problemCount: 9, problems: [problem({ since: old }), problem({})].map((p, i) => (i ? { ...p, since: NOW } : p)) })).toBe("1 file is only there");
+    expect(alert({ state: "error", problemCount: 1, problems: [problem({ since: old })] })).toBe("Some files are only there");
+    expect(alert({ state: "error", problemCount: 2, problems: [problem({ since: old }), problem({ since: old })] })).toBe("Some files are only there");
+    expect(alert({ state: "error", problemCount: 8100, problems: [problem({ since: old })] }, "de-DE")).toBe("Some files are only there");
+    expect(alert({ state: "error", problemCount: 9, problems: [problem({ since: old }), problem({})].map((p, i) => (i ? { ...p, since: NOW } : p)) })).toBe("Some files are only there");
   });
 
   it("says how far behind one is where the next session picks its machine", () => {
@@ -261,7 +262,7 @@ describe("a list of machines", () => {
 describe("a server and the whole folder (whole-folder.md)", () => {
   it("waits for the yes, with the one command that asks for it", () => {
     expect(waitsForYesWords({ address: "sam@gpu-box" })).toBe("It waits for your yes. To give it, type on your computer: `npx lunafold add sam@gpu-box`");
-    for (const address of [undefined, "", "x; reboot", "-oProxyCommand=id"]) expect(waitsForYesWords({ address })).toContain("`npx lunafold add user@server`");
+    for (const address of [undefined, "", "x; reboot", "-oProxyCommand=id"]) expect(waitsForYesWords({ address })).toBe("It waits for your yes. To give it, type on your computer, with your server's address in place of user@server: `npx lunafold add user@server`");
     expect(syncAlert({ device: { ...seen({ state: "in_sync" }).m.device!, waitsForYes: {} } }, NOW)).toBe("Waits for your yes");
   });
 

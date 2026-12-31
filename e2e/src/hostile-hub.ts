@@ -122,9 +122,9 @@ export class HostileHub {
     return this.add(this.http, {
       to,
       what,
-      ask: (bytes) => {
+      ask: (bytes, path) => {
         const body = JSON.parse(bytes.toString("utf8")) as T;
-        return change(body, new URL(this.url)) ? Buffer.from(JSON.stringify(body)) : null;
+        return change(body, path) ? Buffer.from(JSON.stringify(body)) : null;
       },
     });
   }
@@ -262,7 +262,7 @@ export class HostileHub {
     const headers = { ...req.headers, "accept-encoding": "identity", ...(body !== null && { "content-length": String(body.length) }) };
     const up = request({ ...this.target, method: req.method, path: req.url, headers, agent: false }, (answer) => {
       const lies = this.http.filter((l) => l.answer !== undefined && about(l));
-      const token = /^POST \/v1\/(devices\/[^/]+\/rotate-token|join-requests\/[^/]+\/device|enroll)$/.test(what);
+      const token = /^POST \/v1\/(devices\/[^/]+\/rotate-token|join-requests\/[^/]+\/device|enroll|trust\/token)$/.test(what);
       if (lies.length === 0 && !token) {
         res.writeHead(answer.statusCode ?? 502, answer.headers);
         answer.on("error", () => res.destroy()).pipe(res);

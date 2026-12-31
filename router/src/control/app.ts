@@ -54,7 +54,7 @@ import type { HistoryOp, LogItem } from "./files/log.ts";
 import { Projects } from "./files/projects.ts";
 import { inSubtree } from "./files/tree.ts";
 import { Forwards, portRoutes } from "./forwards.ts";
-import { checkAllowed, goesOnLate, matchRoute, type Req, type Route } from "./http.ts";
+import { goesOnLate, matchRoute, type Req, type Route } from "./http.ts";
 import { Hub } from "./hub.ts";
 import { idemLookup, idemStore } from "./idem.ts";
 import { Jobs, type JobsHost } from "./jobs.ts";
@@ -62,7 +62,7 @@ import { Joins } from "./joins.ts";
 import { jobStartRoutes } from "./job-start.ts";
 import { Keep } from "./keep.ts";
 import { listRoutes, Lists } from "./lists.ts";
-import { refuseAsleep } from "./launch.ts";
+import { checkDoor, refuseAsleep } from "./launch.ts";
 import { Machine, type MachineHost } from "./machine.ts";
 import { Maintenance } from "./maintenance.ts";
 import { Notify, type NotifyHost } from "./notify/notify.ts";
@@ -73,7 +73,7 @@ import { RateLimiter } from "./ratelimit.ts";
 import { isOwnServer, machineStatusOf, ownServers, powerHost, takesServers } from "./power/host.ts";
 import { Orders } from "./power/orders.ts";
 import { powerRoutes } from "./power/routes.ts";
-import { onlyHowMuch } from "./reports.ts";
+import { kindAndCount, onlyHowMuch } from "./reports.ts";
 import { authRoutes, passkeys } from "./routes-auth.ts";
 import { filesRoutes } from "./routes-files.ts";
 import { compareRoutes } from "./routes-compare.ts";
@@ -324,6 +324,7 @@ export class App implements SessionsHost, MachineHost, NotifyHost {
       // files-api.md §3.3 (D-807): until this version nothing stopped a computer, so more than the budget can be here.
       if (this.db.getMeta("budget_held") === null) this.db.setMeta("budget_held", this.storageBytes() > this.budget() ? this.storageBytes() : 0);
     });
+    this.lists.heal(now());
     this.alarmAt = await this.ctx.storage.getAlarm();
   }
 
@@ -1036,11 +1037,14 @@ export class App implements SessionsHost, MachineHost, NotifyHost {
     // A start key of an earlier version sleeps: that it failed then is no news, and nobody can act on it.
     const warnings: Warning[] = this.warnings.list(at).filter((w) => (w.code !== "start_key_failed" || this.awake("power")) && (w.code !== "app_password_exposed" || this.awake("file_apps")));
     for (const d of this.devices.active()) {
-      // Its texts name files, also such that are only there: another device hears no more than the code.
-      for (const w of d.report?.warnings ?? []) warnings.push({ ...w, ...(names ? {} : { message: "", details: null }), deviceId: d.deviceId });
+      // Its texts name files, also such that are only there: another device hears no more than the code, and of a server what kind and how many.
+      for (const w of d.report?.warnings ?? []) {
+        warnings.push({ ...w, ...(names ? {} : { message: "", details: d.kind === "machine" ? kindAndCount(w.details) : null }), deviceId: d.deviceId });
+      }
     }
     const joins = this.joins.list(at);
     const jobs = this.jobs.recent(at);
+    const list = this.lists.newest();
     const awake = SLEEPING.filter((f) => f !== "sessions" && this.awake(f));
     if (this.quotaStep(at) > 0) {
       const spent = this.quota.spent(at);
@@ -1067,11 +1071,12 @@ export class App implements SessionsHost, MachineHost, NotifyHost {
       passkeys: { newest: newest === undefined ? null : { name: newest.name, createdAt: newest.createdAt } },
       ...(joins.length === 0 ? {} : { joins }),
       storage: this.storageStatus(names),
-      connects: [...this.joins.connects(), ...this.adds.connects(at)],
+      connects: [...this.joins.connects(), ...this.adds.connects(at).filter((way) => way !== "line" || list === null)],
       ...(adds.length === 0 ? {} : { adds }),
       ports: this.forwards.status(at),
       ...(this.sessionsOn ? { agentSessions: true as const } : {}),
       ...(awake.length === 0 ? {} : { awake }),
+      ...(list === null ? {} : { list: list.n }),
       ...(jobs.length === 0 ? {} : { jobs }),
       folder: serverGets(this, at),
     };
@@ -1079,7 +1084,7 @@ export class App implements SessionsHost, MachineHost, NotifyHost {
 
   /** The deletes that wait, without those in an agent's namespace while no device reaches one. */
   guardsShown(state: "all" | "pending", at: number): GuardConfirmation[] {
-    const guards = this.data.desk.guards(this.guards.list(state, at));
+    const guards = this.data.guards(this.guards.list(state, at));
     return this.awake("agent_state") ? guards : guards.filter((g) => !isAgentNs(g.namespace));
   }
 
@@ -1176,7 +1181,7 @@ export class App implements SessionsHost, MachineHost, NotifyHost {
       const lenient = m.route.allow.includes("none") || m.route.allow.includes("bootstrap");
       const resolved = await this.auth.resolve(call.auth, at, !lenient);
       if (resolved.setCookie !== undefined) cookies.push(resolved.setCookie);
-      checkAllowed(m.route.allow, resolved.principal);
+      checkDoor(m.route, resolved.principal, this.lists.newest() !== null);
       if (!this.sessionsOn) refuseWhileOff(m.route, resolved.principal);
       refuseAsleep(m.route, resolved.principal, this.awake);
       refuseWithoutYes(this, m.route, resolved.principal);

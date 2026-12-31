@@ -12,14 +12,13 @@ import { dropUpload, uploads } from "../../files/uploads.ts";
 import { DOT, formatBytes, relativeTime } from "../../lib/format.ts";
 import { RemoteText, Escaped } from "../../render/remoteText.tsx";
 import { scrolls } from "../../render/scrolls.ts";
-import { app } from "../../state/app.ts";
-import { useStore } from "../../state/store.ts";
-import { useNow, useObjectUrl, useSpaces } from "../hooks.ts";
+import { useAwake, useNow, useObjectUrl, useSpaces } from "../hooks.ts";
 import { ActionButton, buttonClass, Field, Notice, Select, Tick } from "../kit.tsx";
 import { useAsync } from "../useAsync.ts";
 import { PLAIN_BUTTON, PRESS_ROW, QUIET, ROW_SIDES, ROW_TEXT, ROWS } from "../projects/look.ts";
 import { SkeletonFiles } from "../projects/skeletons.tsx";
-import { atAddress, href, navigate } from "../router.ts";
+import { ShareWaiting } from "../projects/waiting.tsx";
+import { href, navigate } from "../router.ts";
 import { Failed, Page } from "../shared/Page.tsx";
 import { cleanFolder, FolderField } from "./FolderField.tsx";
 import { cameBack } from "./OpenInApp.tsx";
@@ -301,12 +300,29 @@ function NoShare({ children }: { children: ReactNode }) {
 }
 
 export function ShareScreen(p: { id: string | null; error: string | null }) {
-  // While it sleeps (contracts/launch.md) its address leads elsewhere, and nothing stands here until the hub has said it.
-  const awake = useStore(app, (s) => s.status && s.status.awake?.includes("page_files") === true);
-  useEffect(() => {
-    if (awake === false && atAddress()) navigate("#/", true);
-  }, [awake]);
-  return awake ? <Share {...p} /> : null;
+  // While it sleeps (contracts/launch.md) nothing is saved here. Until the hub has said it, what stands in for the page stays.
+  const awake = useAwake("page_files");
+  if (awake) return <Share {...p} />;
+  return awake === false ? <NotTaken id={p.id} /> : <ShareWaiting />;
+}
+
+/** An app that was installed before can still be a place to share to. Files that came so stay until this is closed. */
+function NotTaken({ id }: { id: string | null }) {
+  return (
+    <Frame>
+      <p className={cn(QUIET, "text-foreground")}>This version of Lunafold takes no shared files. They are still in the app that they came from.</p>
+      <ActionButton
+        variant="outline"
+        className="self-start"
+        onClick={async () => {
+          if (id) await discardShare(id);
+          navigate("#/", true);
+        }}
+      >
+        Close
+      </ActionButton>
+    </Frame>
+  );
 }
 
 function Share({ id, error }: { id: string | null; error: string | null }) {

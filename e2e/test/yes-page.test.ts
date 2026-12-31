@@ -3,6 +3,7 @@
 // app/internal/runtime/yes, which checks each signature as another machine does.
 import { spawn } from "node:child_process";
 import { readFileSync } from "node:fs";
+import { createServer } from "node:http";
 import { join } from "node:path";
 import { chromium, webkit } from "playwright-core";
 import { expect, it } from "vitest";
@@ -92,6 +93,13 @@ it("asks for the finger, and for a password where the browser has none", async (
     await said(/^@ yes password$/m);
 
     await expect.poll(() => page.locator("input[type=password]").inputValue()).toBe("");
+    // The last sentence is slow on its way to the page, and the program is gone by then.
+    await page.route("**/next", async (route) => {
+      const got = await route.fetch().catch(() => null);
+      if (got === null) return route.abort("connectionrefused");
+      if ((await got.text()).includes("My PC stays.")) await new Promise((r) => setTimeout(r, 2_000));
+      await route.fulfill({ response: got });
+    });
     await press("Keep it");
     await title("My PC stays.");
     await page.getByText("You can close it.").waitFor();
@@ -129,6 +137,50 @@ it("takes a password in WebKit, which has no passkey of the system here", async 
     expect(await ended, output()).toBe(0);
   } finally {
     await browser.close();
+    program.kill();
+  }
+});
+
+// Another user of this computer can see which port the page has, wait until the program has ended, and answer there in its name.
+it("gives another program that gets its port nothing that was typed", async () => {
+  const { program, said } = start("over");
+  const browser = await chromium.launch({ headless: true });
+  const got: string[] = [];
+  const servers = ["127.0.0.1", "::1"].map((host) => ({
+    host,
+    server: createServer(async (r, w) => {
+      let body = "";
+      for await (const part of r) body += String(part);
+      got.push(`${r.method} ${r.url!.split("/").at(-1)} ${body}`);
+      w.setHeader("Content-Type", "application/json");
+      w.end(r.url!.endsWith("/next") ? JSON.stringify({ id: "q2", title: "Your password once more", lines: [], field: "Password", buttons: [{ do: "0", text: "Go on", need: "password" }] }) : "{}");
+    }),
+  }));
+  try {
+    const address = (await said(/^@ page (\S+)$/m))[1]!;
+    const page = await browser.newPage();
+    page.setDefaultTimeout(30_000);
+    await page.goto(address);
+    await page.getByRole("heading", { name: "Remove My PC?", exact: true }).waitFor();
+    const field = page.locator("input[type=password]");
+    await field.fill("four words are good");
+    const taken = servers.map(({ host, server }) => new Promise<void>((resolve) => {
+      const listen = () => void server.listen({ port: Number(new URL(address).port), host, ipv6Only: host === "::1" });
+      server.on("error", () => setTimeout(listen, 1));
+      server.on("listening", () => resolve());
+      listen();
+    }));
+    await said(/^@ over$/m);
+    await Promise.all(taken);
+    await page.getByRole("heading", { name: "This page is over. Nothing was changed.", exact: true }).waitFor();
+    expect([await field.count(), await page.getByRole("button").count()]).toEqual([0, 0]);
+    const asked = got.length;
+    await new Promise((r) => setTimeout(r, 2_500));
+    expect(got.length, "it goes on asking").toBe(asked);
+    expect(got.join("\n")).not.toContain("four words");
+  } finally {
+    await browser.close();
+    for (const { server } of servers) server.close();
     program.kill();
   }
 });

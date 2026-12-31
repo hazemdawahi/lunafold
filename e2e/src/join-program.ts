@@ -1,8 +1,10 @@
 // Setup as `npx lunafold` starts it, on a computer of the harness (new-computer.ts). Everything that it does on this
 // computer is real. It cannot reach the owner's launchd, systemd, Cloudflare or npm: those calls go to the test instead.
 import { execFileSync } from "node:child_process";
-import { cpSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { connect } from "node:net";
 import { dirname, join } from "node:path";
+import { createInterface } from "node:readline";
 import { pathToFileURL } from "node:url";
 import { REPO } from "../../setup/src/constants.ts";
 import { pathsFor, wranglerJs } from "../../setup/src/context.ts";
@@ -16,14 +18,22 @@ import { main } from "../../setup/src/main.ts";
 import { packageRoot, packageVersion } from "../../setup/src/open-run.ts";
 import { program, WINDOWS } from "./paths.ts";
 
-const { npm, lunafold, routerUrl, origin, hostname, release } = JSON.parse(process.env.LUNAFOLD_E2E_JOIN ?? "") as {
+const { npm, lunafold, routerUrl, origin, hubHost, asks: person, place, hostname, release, systemStartsIt } = JSON.parse(process.env.LUNAFOLD_E2E_JOIN ?? "") as {
   npm: string;
   lunafold: string;
   routerUrl: string;
   origin: string;
+  /** The hub's own host with its port: the program signs for that one. */
+  hubHost: string;
+  /** The test itself answers what the program asks (NewComputer.person). */
+  asks: boolean;
+  /** Where the first computer's folder lies in its home folder (new-computer.ts). */
+  place: string;
   hostname: string;
   /** A packed release (release.ts): its package runs, and its archive is what setup downloads. */
   release?: { root: string; archive: string };
+  /** This machine is thrown away, and its own launchd or systemd runs the background program (service/computer.ts). */
+  systemStartsIt: boolean;
 };
 
 /** The published package as npx has it, and the archive of the release that it names, with the program under test. */
@@ -56,18 +66,23 @@ function pack(): void {
 
 let asked = 0;
 const waiting = new Map<number, { resolve: (v: unknown) => void; reject: (e: Error) => void }>();
-process.on("message", (m: { id: number; value?: unknown; error?: string }) => {
+const answered = (m: { id: number; value?: unknown; error?: string }): void => {
   const it = waiting.get(m.id);
   waiting.delete(m.id);
   if (m.error === undefined) it?.resolve(m.value);
   else it?.reject(new Error(m.error));
-});
+};
+/** In a console of Windows this program has no channel of node's: terminal-windows.ts has a line for it. */
+const line = process.env.LUNAFOLD_E2E_LINE === undefined ? null : connect(Number(process.env.LUNAFOLD_E2E_LINE), "127.0.0.1");
+if (line === null) process.on("message", answered);
+else createInterface({ input: line }).on("line", (m) => answered(JSON.parse(m)));
 /** The answer of the test. */
 const outside = <T>(what: string, ...args: unknown[]): Promise<T> =>
   new Promise<T>((resolve, reject) => {
     const id = ++asked;
     waiting.set(id, { resolve: resolve as (v: unknown) => void, reject });
-    process.send?.({ id, what, args });
+    if (line === null) process.send?.({ id, what, args });
+    else line.write(`${JSON.stringify({ id, what, args })}\n`);
   });
 /** Every method of `part` is one that the test answers. */
 const outsideAll = <T extends object>(part: string): T =>
@@ -81,8 +96,25 @@ function makeIo(version: string, options: IoOptions): Io {
   const io = realIo(version, options);
   const { exec, fs, sys } = io;
   const installed = join(sys.home, ".lunafold", "bin", program("lunafold"));
+  const trust: Io["lunafold"]["trust"] = async (bin, call, asks) => {
+    const said = await io.lunafold.trust(bin, call, "host" in asks ? { ...asks, host: hubHost } : asks);
+    // The program reads the place from the first computer's folder on the signed list, /Users/ana/dev or /home/ana/dev. The
+    // homes of the harness lie deep in the run's folder, so it cannot tell: this says it (app/internal/runtime/joining has a test).
+    return call === "join" && said.ok && said.place === null ? { ...said, place } : said;
+  };
+  // The program asks the hub itself, and the address of the harness has a port that setup does not write (new-computer.ts, launch).
+  const { config } = pathsFor(sys.home);
+  const withPort = (): void => {
+    if (existsSync(config)) writeFileSync(config, readFileSync(config, "utf8").replace(JSON.stringify(origin), JSON.stringify(routerUrl)));
+  };
+  const room: Io["look"]["room"] = async (bin, folder) => {
+    const was = readFileSync(config, "utf8");
+    withPort();
+    return io.look.room(bin, folder).finally(() => writeFileSync(config, was));
+  };
   return {
     ...io,
+    look: { ...io.look, room },
     sys: { ...sys, hostname },
     // This disk can be nearly full, and `join` keeps a part of a disk free.
     fs: { ...fs, space: async () => ({ total: 1e12, free: 5e11 }) } as Io["fs"],
@@ -90,7 +122,10 @@ function makeIo(version: string, options: IoOptions): Io {
       ...exec,
       async run(cmd, args, opts) {
         // On a PC the program writes its start itself and Windows starts it: all of it is real there (D-860).
-        if (WINDOWS) return exec.run(cmd, args, opts);
+        if (WINDOWS || systemStartsIt) {
+          if (/(^|\/)systemctl$/.test(cmd) || args[0] === "daemon") withPort(); // the system starts it, and no launch() of the test
+          return exec.run(cmd, args, opts);
+        }
         // Linux without a user manager: `lunafold daemon start` starts it.
         if (/(^|\/)(systemctl|loginctl|launchctl)$/.test(cmd)) return { code: 1, stdout: "", stderr: "" };
         if (cmd !== installed || args[0] !== "daemon") return exec.run(cmd, args, opts);
@@ -98,8 +133,9 @@ function makeIo(version: string, options: IoOptions): Io {
         return { code: 0, stdout: "", stderr: "" };
       },
     },
-    launchd: {
+    launchd: systemStartsIt ? { ...io.launchd, bootstrap: (plist) => (withPort(), io.launchd.bootstrap(plist)) } : {
       isLoaded: () => outside("daemon.running"),
+      runs: () => outside("daemon.running"),
       bootstrap: () => outside("daemon.start"),
       bootout: () => outside("daemon.stop"),
     },
@@ -107,6 +143,8 @@ function makeIo(version: string, options: IoOptions): Io {
     wrangler: () => ({ ...outsideWrangler, version: async () => DEFAULTS.wranglerVersion, login: ({ permissions, way }: SignInOptions) => outside("wrangler.login", { permissions, way }) }),
     cloudflare: () => outsideAll<CloudflareApi>("cloudflare"),
     router: (url) => io.router(url === origin ? routerUrl : url),
+    // The person of the test answers in a terminal of his own there (trust.ts), or in this one.
+    lunafold: person ? { ...io.lunafold, trust: (_bin, call, asks) => outside("lunafold.trust", call, asks), waiting: async () => {} } : { ...io.lunafold, trust },
     downloader: { download: async () => new Uint8Array(readFileSync(archive)) },
     gh: { ...io.gh, available: async () => false },
     npm: {

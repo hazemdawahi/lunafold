@@ -1,13 +1,13 @@
-// The files of a storm: a person who edits them on a computer, a phone that saves some over WebDAV, both on the same few
+// The files of a storm: a person who edits them on a computer, another computer that saves some, both on the same few
 // files, and the question at the end where each of their last texts is.
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { contentIdOf } from "../../../contracts/ts/src/files-service.ts";
+import type { Elsewhere } from "../../src/elsewhere.ts";
 import type { Entry, Phone } from "../../src/phone.ts";
 import { localTree, sameTree } from "../../src/scenario.ts";
 import { sleep } from "../../src/wait.ts";
-import type { DavClient } from "../../src/webdav.ts";
 import { between, pick, type Finds, type Stream } from "./storm.ts";
 
 /** The id of a file this small. An empty one has no chunk (state.md §2.3): a program that is killed while it writes leaves such files. */
@@ -112,19 +112,15 @@ export class Written {
     }
   }
 
-  /** A file app on a phone saves files, own ones and shared ones. */
-  async phone(dav: DavClient, r: Stream): Promise<void> {
+  /** Another computer saves files, own ones and shared ones. */
+  async elsewhere(other: Elsewhere, r: Stream): Promise<void> {
     const { round } = this.finds;
     while (this.on()) {
       await sleep(between(r, 800, 3_000));
       const dir = r() < 0.6 ? "phone" : "shared";
       const path = `${dir}/r${round}-${dir === "phone" ? `p${Math.floor(r() * 8)}` : `s${Math.floor(r() * 5)}`}.txt`;
       const text = `phone ${path} ${this.n++}\n`;
-      const saved = await this.finds.attempt("a save", async () => {
-        await dav.request("MKCOL", dir, { collection: true });
-        const res = await dav.put(path, text);
-        if (res.status < 200 || res.status >= 300) throw new Error(`${path}: ${res.status}`);
-      });
+      const saved = await this.finds.attempt("a save", () => other.saves(path, text));
       if (saved && dir === "shared") this.shared.set(`phone ${path}`, text);
       else if (saved) this.own.set(path, text);
       else this.own.delete(path); // nobody was told that it is saved

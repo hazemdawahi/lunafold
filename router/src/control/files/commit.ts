@@ -11,6 +11,8 @@ import {
   type JsonObject,
   type MachineList,
   type Settings,
+  type SignAgainChange,
+  type SignedGone,
 } from "../../../../contracts/ts/src/index.ts";
 import {
   conflictCopyPath,
@@ -33,7 +35,7 @@ import { deletesIn, type GuardDraft, type WindowRecord } from "./guards.ts";
 import type { HistoryOp, LogItem, LogSign } from "./log.ts";
 import type { LockTarget } from "./locks.ts";
 import type { Move } from "./projects.ts";
-import { checksOut, checkSigned, gitObject, type SignChange, type SignedGone } from "./signed.ts";
+import { checksOut, checkSigned, gitObject } from "./signed.ts";
 import { cmpCodePoints, inSubtree, isAncestor, nameOf, parentOf, type Tree } from "./tree.ts";
 
 export interface FenceInfo {
@@ -241,7 +243,7 @@ function checkSpaceRules(call: CommitCall, changes: readonly Change[], w: Workin
       throw new FilesError("forbidden", "only laptops set neverSyncOverride", { required: ["laptop"] });
     }
     if (p.kind === "device") continue;
-    if (c.op === "put" && c.result !== undefined) throw new FilesError("forbidden", "only devices send results", { required: ["laptop", "machine"] });
+    if (c.op === "put" && c.result !== undefined && call.historyOp !== "restore") throw new FilesError("forbidden", "only devices send results", { required: ["laptop", "machine"] });
     if ((c.op === "put" || c.op === "mkdir") && c.fromData !== undefined) throw new FilesError("forbidden", "only devices send fromData", { required: ["laptop", "machine"] });
     // Checked in the contract fake's order (InMemoryFilesService.checkPathRules): the change's own paths, then the
     // source members, their copies, and the replaced destination's members, each in code point order.
@@ -307,10 +309,10 @@ export function evaluateCommit(env: CommitEnv, call: CommitCall): Outcome {
   const n: NsRow = engine.access(p, ns, true);
   const isSpace = n.kind === "space";
   const list = env.list();
-  checkSigned(list, p, req.changes);
+  checkSigned(list, p, req.changes, !isSpace);
   // What is only signed again touches no file, so no rule for files and no lock is about it (state.md §18.8).
-  const signs = (req.changes as readonly (Change | SignChange)[]).filter((c) => c.op === "sign");
-  let changes: Change[] = signs.length === 0 ? req.changes : req.changes.filter((c) => (c as Change | SignChange).op !== "sign");
+  const signs = (req.changes as readonly (Change | SignAgainChange)[]).filter((c) => c.op === "sign");
+  let changes: Change[] = signs.length === 0 ? req.changes : req.changes.filter((c) => (c as Change | SignAgainChange).op !== "sign");
   const options = { autoParents: false, force: false, lockTokens: [] as string[], clientGuard: null as unknown, onConflict: "fail", ...req.options };
   if (p.kind === "app_password") options.force = false;
   if (options.force && p.kind !== "web_session") throw new FilesError("forbidden", "force is for the owner's web session only", { required: ["web"] });
@@ -673,6 +675,8 @@ function stage(
         Object.assign(body, signed);
         if (keepOverride) body.neverSyncOverride = true;
         if (c.result === true) body.result = true;
+        if (c.cut === true) body.cut = true;
+        if (c.wal === true) body.wal = true;
         if (c.bytesFrom !== undefined && (c.signed !== undefined || c.bytesFrom !== ctx.p.id)) body.bytesFrom = c.bytesFrom;
         entry = stamp(body);
         if (!gitPath(c.path)) plan.puts.push(c.contentId);

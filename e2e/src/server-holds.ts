@@ -4,8 +4,9 @@
 // LUNAFOLD_TEST_SERVER_LISTS=1 it is what brings it (contracts/server-projects.md).
 import { existsSync, statSync } from "node:fs";
 import { join } from "node:path";
+import type { JobsResponse } from "../../contracts/ts/src/jobs.ts";
 import { runOnce, type Laptop } from "./instances.ts";
-import { sessionsOn } from "./position.ts";
+import { isAwake, sessionsOn } from "./position.ts";
 import { MACHINE_NAME, type Stack } from "./stack.ts";
 import { waitFor } from "./wait.ts";
 
@@ -24,11 +25,19 @@ export const onceTheLineIsBack = <T>(start: () => Promise<T>): Promise<T> =>
     }
   }, { timeoutMs: 60_000, intervalMs: 1_000 }).then((x) => x.done);
 
+/** The server's program stops and is not started again: by the hub, or while its power sleeps by the owner, as `docker stop` does it. */
+export async function serverStops({ phone, provider }: Stack): Promise<void> {
+  if (isAwake("power")) await phone.machineAction("stop", {}, [200, 202]);
+  else await fetch(`${provider!.url}/stop`, { method: "POST" });
+  await waitFor("the server is off", () => (provider!.current?.running !== true ? true : undefined), { timeoutMs: 120_000 });
+}
+
 /** Returns once the server is up and takes commands. */
 export async function serverIsUp(stack: Stack): Promise<void> {
-  const { phone, runner, server } = stack;
+  const { phone, runner, server, provider } = stack;
   if (runner === null) throw new Error("the stack has no server");
-  if (server === null) await phone.machineAction("start", {}, [200, 202, 409]);
+  if (server === null && isAwake("power")) await phone.machineAction("start", {}, [200, 202, 409]);
+  else provider?.start(); // the hub starts no server in this version: it is on, as the owner's own one is
   await waitFor("the server is ready", async (seen) => {
     const { state, lastError } = await phone.machine();
     seen.value = { state, lastError };
@@ -38,6 +47,13 @@ export async function serverIsUp(stack: Stack): Promise<void> {
     const it = ((await phone.devices()) as { deviceId: string; presence?: string; capabilities?: string[] }[]).find((d) => d.deviceId === stack.machine.device.deviceId);
     seen.value = [it?.presence, it?.capabilities];
     return it?.presence === "online" && it.capabilities?.includes("job_start") ? true : undefined;
+  }, { timeoutMs: 60_000 });
+  const { laptop, list, machine } = stack;
+  if (laptop === null || list === null) return;
+  // Its own report says what system it has, and before that nothing starts there (jobs.md §15.8).
+  await waitFor("the server's first report", async () => {
+    const { body } = await phone.bearer<JobsResponse>(laptop.deviceToken(), "GET", "/v1/jobs");
+    return body.reports?.some((r) => r.by === machine.device.deviceId) ? true : undefined;
   }, { timeoutMs: 60_000 });
 }
 

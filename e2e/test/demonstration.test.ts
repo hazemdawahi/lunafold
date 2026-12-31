@@ -6,8 +6,9 @@
 //
 // The PC joins with setup's own `npx lunafold join`. With LUNAFOLD_E2E_RELEASE every program, that setup and the hub come out
 // of a packed release (src/release.ts). What is played: the agent (a small MCP client), the graphics card (an nvidia-smi on the
-// PC's PATH), the training (fixtures/learn.py), and the lid: the laptop's program is killed, and its line with it. The
-// first computer of an empty account is in setup/test/clean/run.mjs.
+// PC's PATH), the training (fixtures/learn.py), the lid: the laptop's program is killed, and its line with it, and the owner
+// at his terminals: he types the six digits' yes where a person would. The server stands in his list of machines from the
+// start (app/cmd/fake-owner), and no SSH brings it in. The first computer of an empty account is in setup/test/clean/run.mjs.
 //
 // Each test says one promise. They build on each other, but one that is red leaves the next ones their chance.
 import { execFileSync } from "node:child_process";
@@ -20,6 +21,7 @@ import { type Laptop, runOnce } from "../src/instances.ts";
 import { McpClient } from "../src/mcp-client.ts";
 import type { NewComputer } from "../src/new-computer.ts";
 import { harnessEnv } from "../src/paths.ts";
+import { bigFilesOn, position } from "../src/position.ts";
 import { packedRelease } from "../src/release.ts";
 import { CONFLICT_COPY, sha256 } from "../src/scenario.ts";
 import { serverIsUp } from "../src/server-holds.ts";
@@ -39,7 +41,7 @@ const LONG_MS = 5 * 60_000;
 const JOB_ID = /job_[0-9a-hjkmnp-tv-z]{26}/;
 const CLOSE = "You can close this computer.";
 const WAITS = `Changes made elsewhere wait on ${PC} while it runs.`;
-const HOME_NOW = /(The results are|What it wrote is) in your folder\./;
+const HOME_NOW = /The results that git does not ignore are in your folder\./;
 const DONE = /ended (?:on .+ )?after .+[,:] done\./;
 
 if (gate.binaries === null) it.skip(`the demonstration waits for: ${gate.missing.join("; ")}`, () => {});
@@ -93,19 +95,15 @@ function allButGit(bin: string): void {
 
 /** What people get: nothing that sleeps in this version is awake, and with a packed release the hub is that of the package. */
 async function asPeopleGetIt(s: Stack): Promise<void> {
-  expect([process.env.LUNAFOLD_E2E_AWAKE, process.env.LUNAFOLD_E2E_SESSIONS].filter(Boolean)).toEqual([]);
+  expect([process.env.LUNAFOLD_E2E_AWAKE ?? "", position, bigFilesOn]).toEqual(["", "off", false]);
   const release = packedRelease(env.stateDir);
   if (release !== null) expect((await s.phone.status()).routerVersion, "the hub is the package's").toBe(release.version);
 }
 
-/** `npx lunafold join` there, with the line and the number of the page, until its folder is linked. */
+/** `npx lunafold` there: the first computer shows the same six digits, its owner says yes on both, and the folder is linked. */
 async function joins(s: Stack, computer: NewComputer): Promise<string> {
-  const line = await s.phone.addComputer();
-  // With the port, which a hub at Cloudflare has not.
-  const run = computer.join(`${new URL(s.router.url).host}/${line.code}`);
-  const number = await run.number();
-  const asks = await waitFor("the computer asks", async () => (await s.phone.joins()).find((j) => j.state === "asks"), { timeoutMs: 30_000 });
-  await s.phone.letIn(asks.requestId, number);
+  const run = computer.join();
+  await run.letInBy(s.laptop!);
   const said = await run.ok();
   await computer.waitConnected();
   return said;
@@ -295,9 +293,9 @@ describe.skipIf(gate.binaries === null)("one folder on a MacBook, a PC and a ser
     }, { timeoutMs: LONG_MS });
     expect(existsSync(join(mac.spacePath, SHOP, "outputs", "model.bin")), "nothing comes to a laptop that is closed").toBe(false);
     await mac.start();
-    await waitFor("jobs says that the results are here", async (seen) => {
+    await waitFor("jobs says that the results are here, also the folder that the agent named and git ignores", async (seen) => {
       seen.value = (await type(mac, mac.o.binaries.lunafold, SHOP, "jobs", "read", training)).text;
-      return HOME_NOW.test(String(seen.value)) ? true : undefined;
+      return HOME_NOW.test(String(seen.value)) && /outputs\/ is here: \d+ files, /.test(String(seen.value)) ? true : undefined;
     }, { timeoutMs: LONG_MS, intervalMs: 1_000 });
     const [here, there] = [files(join(mac.spacePath, SHOP, "outputs")), files(join(pc.spacePath, SHOP, "outputs"))];
     expect(here, "and from that moment they are, byte for byte").toEqual(there);

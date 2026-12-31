@@ -53,9 +53,10 @@ function takeStart(b: Record<string, unknown>): Pick<JobStartRequest, "spaceId" 
   } catch {
     throw invalid("cwd", "path"); // without the path
   }
-  const { withoutEnv, live } = b;
+  const { withoutEnv, live, olderFiles } = b;
   if (withoutEnv !== undefined && withoutEnv !== true) throw invalid("withoutEnv", "value");
   if (live !== undefined && live !== true) throw invalid("live", "value");
+  if (olderFiles !== undefined && olderFiles !== true) throw invalid("olderFiles", "value");
   optStr(b, "agent", { max: AGENT_MAX_CHARS });
   str(b, "command", { max: DEFAULTS.runCommandMaxChars, pattern: COMMAND });
   int(b, "seq", { min: 0 });
