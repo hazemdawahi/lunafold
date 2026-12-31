@@ -1,16 +1,23 @@
 
   Remove Lunafold from this Mac
+  ✓ Stopped Lunafold in the background, and
+    removed what starts it.
   ✓ Removed the hooks for Claude Code.
   ✓ Removed Lunafold's program. The rest of
     ~/.lunafold stays, for a setup that comes
     later: `npx lunafold uninstall --purge`
     removes it too.
+  ✓ Removed ~/.zprofile, which setup had created
+    for its PATH line.
     This Mac's key stays in the Keychain. To
     delete it:
       security delete-generic-password -s lunafold -a device-token
     Any key that you gave an agent is there too:
     in Keychain Access, delete the other entries
     named lunafold.
+    Your hub still lets this Mac in. To end
+    that, run this on another computer of yours:
+    `lunafold remove "Owners-MacBook-Pro"`
     To delete the cloud side too, in your
     Cloudflare account Sam's Account (this
     deletes your synced files and history
@@ -18,5 +25,6 @@
     Cloudflare asks you to sign in again for it.
     It may warn of containers: Lunafold made
     none.
-      CLOUDFLARE_ACCOUNT_ID=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa npx wrangler delete --name lunafold-5cjqx4
+      CLOUDFLARE_ACCOUNT_ID=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa \
+        npx wrangler delete --name lunafold-5cjqx4
       Cloudflare dashboard → R2 → lunafold-07elsz → empty it, then delete it
