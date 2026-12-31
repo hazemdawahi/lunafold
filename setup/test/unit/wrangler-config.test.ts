@@ -15,6 +15,7 @@ const validate = new Ajv({ strict: false, allErrors: true }).compile({ ...schema
 const IMAGE = `ghcr.io/hazemdawahi/lunafold-machine:1.2.3@sha256:${"c".repeat(64)}`;
 
 const base: WorkerConfigParams = {
+  version: "1.2.3",
   workerName: "lunafold",
   accountId: "0123456789abcdef0123456789abcdef",
   plan: "paid",
@@ -72,6 +73,7 @@ describe("wrangler.json (config.md §4)", () => {
       },
       vars: {
         LUNAFOLD_PLAN: "paid",
+        LUNAFOLD_HUB_VERSION: "1.2.3",
         LUNAFOLD_ORIGIN: "https://lunafold.owner.workers.dev",
         LUNAFOLD_RP_ID: "lunafold.owner.workers.dev",
         LUNAFOLD_STORAGE: "r2",
