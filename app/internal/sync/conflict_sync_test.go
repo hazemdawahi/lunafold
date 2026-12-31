@@ -49,12 +49,14 @@ func (c *cluster) conflictCopy(orig, device string) (string, string) {
 	return found[0], c.remoteContent(found[0])
 }
 
-func TestSyncConflictOnCommit(t *testing.T) {
+func TestSyncConflictOnCommit(t *testing.T) { asThePage(t, testSyncConflictOnCommit) }
+
+func testSyncConflictOnCommit(t *testing.T, web string) {
 	c, _, b := syncedPair(t, map[string]string{"doc.txt": "v0"})
 	// Another writer commits between Beta's pull and Beta's commit: Beta gets 409 conflict.
 	var once gosync.Once
 	b.st.onCommit = func(req contract.CommitRequest) error {
-		once.Do(func() { c.commitAs("wss_web", "Web", c.fileChange("doc.txt", "web edit", contract.BaseAny())) })
+		once.Do(func() { c.commitAs(web, "Web", c.fileChange("doc.txt", "web edit", contract.BaseAny())) })
 		return nil
 	}
 	b.write("doc.txt", "beta edit")
@@ -119,7 +121,9 @@ func TestConflictsNamesTheVersionFromHere(t *testing.T) {
 	}
 }
 
-func TestSyncDeleteAndEditRaces(t *testing.T) {
+func TestSyncDeleteAndEditRaces(t *testing.T) { asThePage(t, testSyncDeleteAndEditRaces) }
+
+func testSyncDeleteAndEditRaces(t *testing.T, web string) {
 	c, a, b := syncedPair(t, map[string]string{"keep.txt": "v0", "x.txt": "v0", "y.txt": "v0"})
 
 	// A remote delete of a locally changed file keeps it and commits it again (state.md §8.1).
@@ -149,7 +153,7 @@ func TestSyncDeleteAndEditRaces(t *testing.T) {
 	// Same race on the commit itself: the delete's base fails and the file comes back.
 	var once gosync.Once
 	b.st.onCommit = func(req contract.CommitRequest) error {
-		once.Do(func() { c.commitAs("wss_web", "Web", c.fileChange("y.txt", "web edit", contract.BaseAny())) })
+		once.Do(func() { c.commitAs(web, "Web", c.fileChange("y.txt", "web edit", contract.BaseAny())) })
 		return nil
 	}
 	b.remove("y.txt")

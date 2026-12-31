@@ -9,16 +9,20 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"math/rand/v2"
+	"net"
 	"net/http"
+	"net/http/httptrace"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/hazemdawahi/lunafold/app/internal/contract"
 )
 
-// maxErrorBody bounds how much of an error response is read.
-const maxErrorBody = 64 << 10
+// maxErrorBody bounds how much of an error response is read. The answer to a removed machine holds lists (trust.md §10.2).
+const maxErrorBody = 2 * contract.TrustAnswerMaxBytes
 
 // Client calls the router with a bearer token.
 type Client struct {
@@ -67,6 +71,11 @@ type Request struct {
 	NoAuth bool
 	// Retry allows retries of retryable failures (idempotent calls only).
 	Retry bool
+	// Claim is the secret of a computer that asks to join (trust.md §15.2); it goes in a header and never into a log.
+	Claim string
+	// Mark is the mark of what the caller has already, "" for nothing (jobs.md §12). When that is still all, the status is 304
+	// and out stays as it is; else Mark is that of the new answer. Nil asks for no mark.
+	Mark *string
 }
 
 // Do performs the request and decodes a 2xx JSON body into out (when non-nil). It returns the
@@ -119,8 +128,24 @@ func retryable(err error) bool {
 // netError marks transport failures (always retryable for idempotent calls).
 type netError struct{ err error }
 
-func (e *netError) Error() string { return "router unreachable: " + e.err.Error() }
+// Error is read by a person too, so the cause is for the log alone (LogValue), as with an error of the hub (contract.HubError).
+func (e *netError) Error() string { return "this computer has no connection to your hub" }
 func (e *netError) Unwrap() error { return e.err }
+func (e *netError) LogValue() slog.Value {
+	return slog.StringValue("router unreachable: " + e.err.Error())
+}
+
+// answerError is an answer that is not of a hub, such as the page of a network that wants a sign-in first.
+type answerError struct {
+	of  string
+	err error
+}
+
+func (e *answerError) Error() string { return contract.HubWords("") }
+func (e *answerError) Unwrap() error { return e.err }
+func (e *answerError) LogValue() slog.Value {
+	return slog.StringValue("routerapi: decode " + e.of + ": " + e.err.Error())
+}
 
 // Unreachable reports whether err is a transport failure: the router did not answer.
 func Unreachable(err error) bool {
@@ -148,6 +173,9 @@ func (c *Client) once(ctx context.Context, req Request, out any) (int, time.Dura
 	if c.UserAgent != "" {
 		hreq.Header.Set("User-Agent", c.UserAgent)
 	}
+	if req.Claim != "" {
+		hreq.Header.Set("Lunafold-Claim", req.Claim)
+	}
 	if !req.NoAuth {
 		if c.Token == nil {
 			return 0, 0, contract.NewError(contract.CodeUnauthorized, "no device token")
@@ -158,21 +186,38 @@ func (c *Client) once(ctx context.Context, req Request, out any) (int, time.Dura
 		}
 		hreq.Header.Set("Authorization", "Bearer "+tok)
 	}
+	if req.Mark != nil && *req.Mark != "" {
+		hreq.Header.Set("If-None-Match", *req.Mark)
+	}
+	var conn atomic.Pointer[net.Conn]
+	hreq = hreq.WithContext(httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{GotConn: func(i httptrace.GotConnInfo) { conn.Store(&i.Conn) }}))
 	resp, err := c.httpClient().Do(hreq)
 	if err != nil {
+		// No answer in its time: the connection is taken for dead and closed. On HTTP/2 the next request would go out on it again
+		// (files-api.md §1, "Stalled requests").
+		var late net.Error
+		if on := conn.Load(); on != nil && errors.As(err, &late) && late.Timeout() {
+			_ = (*on).Close()
+		}
 		if ctx.Err() != nil {
 			return 0, 0, ctx.Err()
 		}
 		return 0, 0, &netError{err: err}
 	}
 	defer resp.Body.Close()
+	if resp.StatusCode == http.StatusNotModified && req.Mark != nil && *req.Mark != "" {
+		return resp.StatusCode, 0, nil
+	}
 	if resp.StatusCode >= 200 && resp.StatusCode < 300 {
 		if out == nil || resp.StatusCode == http.StatusNoContent {
 			_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, maxErrorBody))
 			return resp.StatusCode, 0, nil
 		}
 		if err := json.NewDecoder(resp.Body).Decode(out); err != nil {
-			return resp.StatusCode, 0, fmt.Errorf("routerapi: decode %s %s: %w", req.Method, req.Path, err)
+			return resp.StatusCode, 0, &answerError{of: req.Method + " " + req.Path, err: err}
+		}
+		if req.Mark != nil {
+			*req.Mark = resp.Header.Get("ETag")
 		}
 		return resp.StatusCode, 0, nil
 	}
@@ -188,7 +233,7 @@ func decodeError(resp *http.Response) *contract.Error {
 	data, _ := io.ReadAll(io.LimitReader(resp.Body, maxErrorBody))
 	var er contract.ErrorResponse
 	if err := json.Unmarshal(data, &er); err == nil && er.Error.Code != "" {
-		return contract.ErrorFromBody(er.Error, resp.StatusCode)
+		return contract.HubError(er.Error, resp.StatusCode)
 	}
 	code := contract.CodeInternal
 	retry := resp.StatusCode >= 500 || resp.StatusCode == http.StatusTooManyRequests
@@ -204,8 +249,7 @@ func decodeError(resp *http.Response) *contract.Error {
 	case http.StatusServiceUnavailable, http.StatusBadGateway, http.StatusGatewayTimeout:
 		code = contract.CodeUnavailable
 	}
-	e := contract.NewError(code, fmt.Sprintf("router answered %d", resp.StatusCode))
-	e.Status = resp.StatusCode
+	e := contract.HubError(contract.ErrorBody{Code: code, Message: fmt.Sprintf("router answered %d", resp.StatusCode)}, resp.StatusCode)
 	e.Retryable = retry
 	return e
 }
