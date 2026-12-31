@@ -4,10 +4,12 @@ package starts
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
 	"slices"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -130,12 +132,64 @@ func TestOrdinaryFilesAtTheEnd(t *testing.T) {
 	file := func(p string, held bool) []contract.UnsentFile {
 		return []contract.UnsentFile{{Path: "elsewhere/a.txt", Held: true}, {Path: p, Bytes: 2 << 30, Held: held}}
 	}
+	waits := func(paths ...string) (out []contract.UnsentFile) {
+		for _, p := range paths {
+			out = append(out, contract.UnsentFile{Path: p, Bytes: 2, Held: true, Why: contract.JobResultNoRoom})
+		}
+		return out
+	}
+	large := contract.UnsentFile{Path: "search-model/z.bin", Bytes: 6, Held: true, Why: contract.JobResultTooLarge}
+	said := func(b *contract.JobResultStays) string {
+		if b == nil {
+			return ""
+		}
+		var files []string
+		for _, f := range b.Files {
+			size := int64(0)
+			if f.Size != nil {
+				size = *f.Size
+			}
+			files = append(files, fmt.Sprintf("%s %d %s", f.Path, size, f.Why))
+		}
+		return fmt.Sprint(b.Count, " ", strings.Join(files, ", "))
+	}
 	for name, c := range map[string]struct {
 		change  func(*world)
 		command string
 		then    func(*world) // nil: the proof is there at once
 		note    bool
+		waits   string // what Behind says before the proof
+		behind  string // and with it, when there is a note
 	}{
+		"a result without room": {change: func(w *world) { w.unsent = waits("search-model/out/model.bin") },
+			command: "mkdir out; echo x > out/model.bin", then: func(w *world) { set(w, &w.unsent, nil) }, waits: "1 search-model/out/model.bin 2 no_room"},
+		"a result that waits for the next day": {change: func(w *world) {
+			w.unsent = waits("search-model/a.bin")
+			w.unsent[0].Why = contract.JobResultDay
+		}, command: "echo x > a.bin", then: func(w *world) { set(w, &w.unsent, nil) }, waits: "1 search-model/a.bin 2 day"},
+		"one waits, and one is too large": {change: func(w *world) {
+			w.unsent = append(waits("search-model/a.bin"), large)
+		}, command: "echo x > a.bin; echo x > z.bin", then: func(w *world) { set(w, &w.unsent, []contract.UnsentFile{large}) },
+			waits: "2 search-model/a.bin 2 no_room, search-model/z.bin 6 too_large", note: true, behind: "1 search-model/z.bin 6 too_large"},
+		"a commit without room": {change: func(w *world) {
+			w.unsent = waits("search-model/.git/objects/aa/1", "search-model/.git/refs/heads/main")
+		},
+			command: "mkdir -p .git/objects/aa .git/refs/heads; echo x > .git/objects/aa/1; echo x > .git/refs/heads/main",
+			then:    func(w *world) { set(w, &w.unsent, nil) }, waits: "1 search-model/.git/ 4 no_room"},
+		"more than have a name": {change: func(w *world) {
+			w.unsent = waits("search-model/a", "search-model/b", "search-model/c", "search-model/d")
+		}, command: "touch a b c d", then: func(w *world) { set(w, &w.unsent, nil) },
+			waits: "4 search-model/a 2 no_room, search-model/b 2 no_room, search-model/c 2 no_room"},
+		"one from before has no room": {change: func(w *world) {
+			w.unsent = waits("search-model/old.bin")
+			must(w.t, os.WriteFile(filepath.Join(w.space, "search-model", "old.bin"), nil, 0o600))
+			time.Sleep(50 * time.Millisecond)
+		}, command: "true"},
+		"a name that can hold a secret": {change: func(w *world) {
+			w.private = []string{"search-model/.env.local", "search-model/.env.old"}
+			must(w.t, os.WriteFile(filepath.Join(w.space, "search-model", ".env.old"), nil, 0o600))
+			time.Sleep(50 * time.Millisecond)
+		}, command: "echo K=1 > .env.local", note: true, behind: "1 search-model/.env.local 0 private"},
 		"nobody can read a result": {change: func(w *world) { w.unsent = file("search-model/last.pt", true) },
 			command: "echo x > last.pt; chmod 0 last.pt", note: true},
 		"nobody can read a big result": {change: func(w *world) { // the file sync does not open it, so it names it as one that goes
@@ -174,12 +228,16 @@ func TestOrdinaryFilesAtTheEnd(t *testing.T) {
 				if w.note(m.JobID).EndSeq != 0 {
 					t.Fatal("proved although a file is only here")
 				}
+				if v, _ := w.s.Of(m.JobID); said(v.Behind) != c.waits || slices.Contains(v.Notes, "left") {
+					t.Fatalf("while it waits: %q, notes %v, want %q", said(v.Behind), v.Notes, c.waits)
+				}
 				c.then(w)
 			}
 			eventually(t, "the proof", func() bool { return w.note(m.JobID).EndSeq != 0 })
 			w.again()
-			if s, _ := w.s.Of(m.JobID); s.EndSeq != 9 || slices.Contains(s.Notes, "left") != c.note {
-				t.Fatalf("the end says %+v", s)
+			s, _ := w.s.Of(m.JobID)
+			if s.EndSeq != 9 || slices.Contains(s.Notes, "left") != c.note || (s.Behind != nil) != c.note || c.behind != "" && said(s.Behind) != c.behind {
+				t.Fatalf("the end says %+v, behind %q", s, said(s.Behind))
 			}
 		})
 	}

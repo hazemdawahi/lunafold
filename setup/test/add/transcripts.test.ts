@@ -50,7 +50,7 @@ const runs: Case[] = [
   },
   { is: "sudo asks for a password", set: (w) => (facts({ root: "password", notes: "sudo_password" })(w), yes(w)) },
   { is: "sudo asks for a password, and Docker is there", set: facts({ root: "password", docker: "refused" }) },
-  { is: "an API key from the environment", options: { key: true }, set: (w) => (yes(w), void (w.env = { ANTHROPIC_API_KEY: KEY })) },
+  { is: "an API key from the environment", options: { key: true }, set: (w) => (yes(w), void (w.env.ANTHROPIC_API_KEY = KEY)) },
   {
     is: "an API key that is pasted, after a token of a sign-in",
     options: { key: true },
@@ -79,7 +79,7 @@ const runs: Case[] = [
       recorded(w);
       w.hub.server!.state = "starting";
       w.hub.takes = 20_000;
-      w.hub.started(w.server, undefined);
+      w.hub.started(w.server);
     },
   },
   {
@@ -104,7 +104,12 @@ const runs: Case[] = [
       };
     },
   },
-  { is: "somebody else ended its code: it makes another one", set: (w) => (yes(w), void (w.hub.ends = 1)) },
+  { is: "the owner says no when he is asked whether it gets his folder", status: 1, set: (w) => (yes(w), void (w.yes = false)) },
+  { is: "the yes is there, and the server never heard of it", first: [{ set: (w) => (yes(w), stopAt(w, "trust")) }] },
+  { is: "it speaks a newer form", status: 1, set: (w) => (yes(w), void (w.server.keys = '{"v":2}\n')) },
+  { is: "it says no keys", status: 1, set: (w) => (yes(w), void (w.server.slow = 99)) },
+  { is: "it does not take the yes", status: 1, set: (w) => (yes(w), void (w.server.noList = '{"ok":false,"reason":"form"}\n')) },
+  { is: "it is added without files", set: (w) => (yes(w), void (w.files = false)) },
   { is: "another add is at work there: this one follows it", first: [{ set: (w) => (yes(w), stopAt(w, "line", 3)) }] },
   { is: "the connection breaks three times", set: (w) => (yes(w), void (w.server.cuts = [2, 4, 6]), void (w.server.away = 0)) },
   { is: "the computer slept in between", set: (w) => (yes(w), void (w.before = (what, n) => void (what === "line" && n > 12 && n < 14 && w.sleep()))) },
@@ -146,7 +151,7 @@ const looks: Case[] = Object.entries(OUTCOMES)
       if (next === "install") {
         // Once: then this server is as its other facts say.
         w.answers = [""];
-        w.before = (what) => void (what === "code" && delete w.server.facts.outcome);
+        w.before = (what) => void (what === "install" && delete w.server.facts.outcome);
       }
       if (next === "wait") {
         let sleeps = 0;
@@ -185,11 +190,7 @@ const stopping: Case[] = [
   { is: "hub_away", set: (w) => void (w.hub.failures = [{ error: { code: "no_hub", message: "dial tcp: i/o timeout" } }]) },
   {
     is: "hub_refused",
-    set: (w) => {
-      yes(w);
-      const message = "Cloudflare's daily limit is reached until midnight UTC.";
-      w.before = (what) => void (what === "code" && w.hub.failures.push({ error: { code: "platform_quota_exceeded", message } }));
-    },
+    set: (w) => void (w.hub.failures = [{ error: { code: "platform_quota_exceeded", message: "Cloudflare's daily limit is reached until midnight UTC." } }]),
   },
   { is: "key_lost", set: (w) => (recorded(w), void (w.hub.server = { deviceId: "dev_1", name: "build-box", state: "offline" })) },
   { is: "no_name", set: (w) => void (w.server.door = "nameless") },
@@ -200,6 +201,7 @@ const stopping: Case[] = [
   { is: "other_key", set: (w) => void (w.server.door = "changed") },
   { is: "no_answer", set: (w) => void (w.server.says = () => "Welcome to RouterOS!\n[admin@MikroTik] > sh -s\nbad command name sh\n") },
   { is: "lost", set: (w) => (yes(w), void (w.server.cuts = [3]), void (w.before = (what) => void (what === "sleep" && (w.server.away = 9)))) },
+  { is: "no_room", set: (w) => void (w.server.facts["disk_free_mb"] = "4800") },
   { is: "not_online", set: (w) => (yes(w), void (w.hub.takes = 3_600_000)) },
   { is: "not_agreed", set: (w) => void (w.answers = ["no"]) },
   { is: "needs_yes", set: (w) => void (w.terminal = false) },
@@ -252,12 +254,28 @@ const alone: Case[] = [
   { is: "the same command again", first: [cut("record", 2)] },
 ];
 
+/** The launch position: what sleeps in this version sleeps here too (launch.md §2). Docker is on these servers already. */
+const docker = facts({ docker: "ok", image: "no", container: "none", volumes: "no" });
+const launch: Case[] = [
+  ...["a server where Docker runs: nobody is asked", "sudo asks for a password, and Docker is there", "a server that another computer added", "an older Lunafold on the server"].map((is) => named(runs, is)),
+  ...["Lunafold there does not run", "Lunafold runs there, and the hub does not have it any more"].map((is) => named(runs, is)),
+  { is: "a name of its own", options: { address: "root@203.0.113.7", name: "Build box 2" }, set: docker },
+  { is: "nobody at the terminal, and --yes", options: { yes: true }, set: (w) => (docker(w), void (w.terminal = false)) },
+  { is: "the same command again: nothing is missing", first: [{ set: docker }] },
+  { is: "Ctrl-C while the hub waits for the server", set: (w) => (docker(w), stopAt(w, "hub", 3)), status: 130 },
+  { is: "the same command again", first: [{ set: (w) => (docker(w), stopAt(w, "hub", 3)) }] },
+  { is: "the yes was not for the files", set: (w) => (docker(w), void (w.files = false)) },
+  { is: "a graphics card without its driver", set: (w) => (docker(w), void (w.server.gpu = { state: "found", needs: "driver toolkit" })) },
+  { is: "too little room", set: (w) => (docker(w), facts({ disk_free_mb: "4800" })(w)), status: 1 },
+];
+
 const screens: World[] = [];
-async function saved(cases: Case[], columns: number, sessions = true): Promise<string> {
+async function saved(cases: Case[], columns: number, sessions = true, awake = true): Promise<string> {
   let text = "";
   for (const { is, set, options = {}, first = [], status = 0 } of cases) {
     const w = new World();
     w.sessions = sessions;
+    if (!awake) delete w.env.LUNAFOLD_AWAKE;
     for (const run of first) {
       run.set?.(w);
       await w.add(run.options);
@@ -282,6 +300,11 @@ describe.each([80, 50])("the screens at %i columns", (columns) => {
   });
   it("without sessions of our own", async () => {
     await expect(await saved(alone, columns, false)).toMatchFileSnapshot(`transcripts/alone-${columns}.txt`);
+  });
+  it("as a person of the launch gets them", async () => {
+    const text = await saved(launch, columns, false, false);
+    await expect(text).toMatchFileSnapshot(`transcripts/launch-${columns}.txt`);
+    expect(text.replace(/^== .*$/gm, "")).not.toMatch(/conversation|session|reply|driver|NVIDIA|--gpu/i);
   });
 });
 

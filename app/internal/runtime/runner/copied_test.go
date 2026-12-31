@@ -1,6 +1,7 @@
 package runner
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -128,39 +129,36 @@ func TestACopiedServerWhoseCodeIsRefusedStops(t *testing.T) {
 	}
 }
 
-// The copy has the first server's disk, and so its seal key and the values that the owner allowed there. Both are gone
-// before it is a server of its own: its hello brings another key, and its files hold only what that disk's machine made
-// for itself (values.md §6.4).
-func TestACopiedServerKeepsNoValueAndNoKeyOfTheFirst(t *testing.T) {
+// A server on its owner's list that hears of the hub that it is a copy (values.md §12.5, trust.md §3.5): only a computer makes it a
+// server of its own, by a new list. Until then nothing here changes, and no code of the hub's is used.
+func TestACopiedServerOfAListKeepsAll(t *testing.T) {
 	g, _, shop, _ := valuesRig(t)
 	env, key := filepath.Join(shop, ".env"), filepath.Join(g.data, "state", "values", "key")
 	cancel, done := g.run(t)
-	eventually(t, "the first server's file", fileIs(env, "A=s3cret-1\n"))
+	eventually(t, "the file", fileIs(env, "A=s3cret-1\n"))
 	cancel()
 	<-done
-	first := g.router.Hellos()[0].SealKey
 	writeTestFile(t, env, "A=s3cret-1\nOWN=s3cret-own\n")
+	before, err := os.ReadFile(key)
+	if err != nil {
+		t.Fatal(err)
+	}
 
-	atExchange := make(chan bool, 1)
-	copied, _ := g.onACopy(t, 1, func() {
-		_, err := os.Stat(key)
-		atExchange <- os.IsNotExist(err) && fileIs(env, "OWN=s3cret-own\n")()
-	})
+	copied, enrolls := g.onACopy(t, 1, func() {})
 	copied()
-	g.run(t)
-	eventually(t, "the new device at work", func() bool {
-		toks, h := g.router.Tokens(), g.health(t)
-		return toks[len(toks)-1] == ownToken && h.State == StateReady && h.RouterConnected
-	})
-	if !<-atExchange {
-		t.Error("the first server's key or a value of its files was still here when this one joined")
+	_, done = g.run(t)
+	select {
+	case err := <-done:
+		if !errors.Is(err, ErrStopped) || !strings.Contains(err.Error(), "add") {
+			t.Errorf("it ended with %v", err)
+		}
+	case <-time.After(20 * time.Second):
+		t.Fatal("it goes on beside the first one")
 	}
-	hs := g.router.Hellos()
-	if own := hs[len(hs)-1].SealKey; own == first || own == "" {
-		t.Errorf("the new device's key is %q, the first one's %q", own, first)
+	if after, err := os.ReadFile(key); err != nil || !bytes.Equal(before, after) || enrolls.Load() != 0 || !fileIs(env, "A=s3cret-1\nOWN=s3cret-own\n")() {
+		t.Errorf("the hub's word changed something: the key %v, %d codes used", err, enrolls.Load())
 	}
-	if !fileIs(env, "OWN=s3cret-own\n")() {
-		data, _ := os.ReadFile(env)
-		t.Errorf("the copy's file is %q", data)
+	if token, _ := os.ReadFile(filepath.Join(g.data, "state", "device-token")); string(token) != firstToken {
+		t.Error("the token is another one")
 	}
 }
