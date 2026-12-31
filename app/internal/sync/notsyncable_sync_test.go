@@ -177,6 +177,42 @@ func TestSyncKeepsWhatItCannotLookAt(t *testing.T) {
 	}
 }
 
+// A name that the list of its folder has, and at which one look sees nothing, is no delete: a save on a Windows PC can leave a name
+// without a file until the new one is there (D-1200). What really goes is a delete all the same.
+func TestSyncWaitsWhereANameHasNoFileForAMoment(t *testing.T) {
+	var hidden atomic.Pointer[string]
+	old := statEntry
+	statEntry = func(fd dirHandle, name string) (localStat, error) {
+		if p := hidden.Load(); p != nil && *p == name && hidden.CompareAndSwap(p, nil) {
+			return localStat{}, nil
+		}
+		return old(fd, name)
+	}
+	t.Cleanup(func() { statEntry = old })
+	files := map[string]string{"notes.txt": "n", "web/deep/b.txt": "b", "shop/.git/HEAD": "ref: refs/heads/main\n", "shop/.git/description": "a shop\n",
+		"shop/.git/refs/heads/main": objectID("one") + "\n"}
+	r := newRetryRig(t, contract.DeviceLaptop, withFiles(files))
+	before, commits := r.c.remotePaths(""), len(r.d.st.requests())
+	for _, p := range []string{"notes.txt", "web", "web/deep/b.txt", "shop/.git/description", "shop/.git/refs/heads/main", "shop/.git"} {
+		name := baseOf(p)
+		hidden.Store(&name)
+		r.d.rescan()
+		if hidden.Load() != nil {
+			t.Fatalf("%s: nobody looked at it", p)
+		}
+		r.until(p+" to be known again", 500*time.Millisecond, time.Minute, func() bool { return len(r.d.s.PendingPaths(testNS)) == 0 })
+		if got := r.d.st.requests()[commits:]; len(got) != 0 || !slices.Equal(r.c.remotePaths(""), before) {
+			t.Fatalf("%s: commits %+v", p, got)
+		}
+	}
+	if got := r.d.notSyncable(); got != nil {
+		t.Fatalf("warnings %v", got)
+	}
+	r.d.remove("notes.txt")
+	r.d.rescan()
+	r.c.noEntry("notes.txt")
+}
+
 // A link that cannot be read is no delete, and no reason to scan its folder again and again. On macOS a
 // link has permissions of its own, and one that another user made may give none.
 func TestSyncKeepsALinkItCannotRead(t *testing.T) {

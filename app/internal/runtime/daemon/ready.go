@@ -41,7 +41,7 @@ func (d *Daemon) getsReady() bool {
 	if o := d.opts.Ready; o != nil {
 		return !o.Off
 	}
-	return contract.ComputerReady
+	return contract.ComputerReady && d.opts.Sleeping.Awake(contract.FeatureReady)
 }
 
 // ready brings the owner's tools to a computer that joined, and makes his projects ready (environment.md §11.5). What may be
