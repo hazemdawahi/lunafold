@@ -40,6 +40,31 @@ func TestSyncConfirmNamesWhatAHeldDeleteKept(t *testing.T) {
 	}
 }
 
+// With a list of machines the hub gives no admin token any more (auth.md §13.2).
+func TestSyncConfirmWithAListUsesTheOwnToken(t *testing.T) {
+	r, _ := valuesRig(t, contract.KindComputer, contract.KindServer)
+	held := contract.GuardConfirmation{ConfirmationID: "cnf_1", Namespace: r.spaceID, State: contract.GuardPending, DeleteCount: 60}
+	r.router.Handle("GET /v1/guards", func(w http.ResponseWriter, _ *http.Request) {
+		_ = json.NewEncoder(w).Encode(contract.GuardsResponse{Guards: []contract.GuardConfirmation{held}})
+	})
+	var by string
+	r.router.Handle("POST /v1/guards/{id}/confirm", func(w http.ResponseWriter, req *http.Request) {
+		by = req.Header.Get("Authorization")
+		done := held
+		done.State = contract.GuardConfirmed
+		_ = json.NewEncoder(w).Encode(contract.GuardConfirmResponse{Guard: done, Result: contract.CommitResult{Seq: 43}})
+	})
+	for _, path := range []string{"POST /v1/admin-token-requests", "DELETE /v1/devices/{id}"} {
+		r.router.Handle(path, func(http.ResponseWriter, *http.Request) { t.Errorf("asked %s", path) })
+	}
+	if code, out, errOut := r.run(t, "", "sync", "confirm", "cnf_1"); code != exitOK || !strings.Contains(out, "confirmed cnf_1") || !strings.HasPrefix(by, "Bearer lfd_") {
+		t.Fatalf("confirm: %d %q %q with %q", code, out, errOut, by)
+	}
+	if code, _, errOut := r.run(t, "", "devices", "revoke", "dev_old"); code != exitError || !strings.Contains(errOut, `lunafold remove "<name>"`) {
+		t.Fatalf("revoke: %d %q", code, errOut)
+	}
+}
+
 func TestSyncConfirmWithAdminToken(t *testing.T) {
 	r := newRig(t, true)
 	var mu sync.Mutex
@@ -158,8 +183,11 @@ func TestSyncConfirmWithAdminToken(t *testing.T) {
 		t.Fatalf("router got %d confirms: %v", len(auth), confirms)
 	}
 	mu.Unlock()
-	if code, _, errOut := r.run(t, "", "sync", "confirm"); code != exitUsage || !strings.Contains(errOut, "confirm <confirmationId>") {
-		t.Fatalf("no id: %d %q", code, errOut)
+	if code, _, errOut := r.run(t, "", "sync", "confirm", "cnf_ok", "cnf_lost"); code != exitUsage || !strings.Contains(errOut, "confirm [confirmationId]") {
+		t.Fatalf("two ids: %d %q", code, errOut)
+	}
+	if code, _, errOut := r.run(t, "", "sync", "confirm"); code != exitError || !strings.Contains(errOut, "daemon is not running") {
+		t.Fatalf("no id, no daemon to ask what waits: %d %q", code, errOut)
 	}
 	// Not Server.Close: the next test server of a package running alongside takes the freed port (testnet.Listen).
 	mu.Lock()
@@ -173,7 +201,7 @@ func TestSyncConfirmWithAdminToken(t *testing.T) {
 func TestHelpListsTerminalCommands(t *testing.T) {
 	r := newRig(t, false)
 	code, _, errOut := r.run(t, "", "help")
-	for _, want := range []string{"lunafold claude [claude args]", "lunafold tray", "lunafold sync flush|pause|resume|rescan [id] | sync confirm|reject <confirmationId>", "sync pause --for 30m"} {
+	for _, want := range []string{"lunafold claude [claude args]", "lunafold tray", "lunafold sync flush|pause|resume|rescan [id] | sync confirm|reject [confirmationId]", "sync pause --for 30m"} {
 		if code != exitOK || !strings.Contains(errOut, want) {
 			t.Fatalf("help without %q: %d\n%s", want, code, errOut)
 		}

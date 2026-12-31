@@ -32,13 +32,27 @@ func TestMenuFor(t *testing.T) {
 	m := menuFor(&st, nil, statustext.Words{Now: time.Now(), Home: "/Users/sam"})
 	if m.Title != "Lunafold (syncing)" || m.Status != "Connected · 1 running here" ||
 		!m.CanAct || m.Paused || len(m.Notes) != MaxNotes || m.Notes[0] != "Syncing stopped: your hub does not answer." ||
-		m.Notes[1] != "Confirm 120 deletions in ~/a on your phone." || m.Notes[2] != "Confirm 0 deletions in ~/b on your phone." {
+		m.Notes[1] != "~/a: 120 deletions wait for your answer." || m.Notes[2] != "~/b: 0 deletions wait for your answer." {
 		t.Fatalf("menu %+v", m)
 	}
 	off := contract.DaemonStatus{Router: contract.DaemonRouterStatus{LastError: &contract.ErrorBody{Code: contract.CodeUnavailable, Message: "no network"}},
 		Spaces: []contract.DaemonSpaceStatus{{SpaceID: "spc_a", State: contract.SyncPaused}}}
 	if m := MenuFor(&off, nil); m.Title != "Lunafold (offline)" || m.Status != "Offline" || !m.Paused {
 		t.Fatalf("offline %+v", m)
+	}
+}
+
+// What waits for the person stands once, in the line above all others. The sync's own line about the same deletes is left out.
+func TestMenuYes(t *testing.T) {
+	const text = "You deleted 400 files in photos. Your other machines still have them."
+	st := contract.DaemonStatus{Router: contract.DaemonRouterStatus{Connected: true},
+		Warnings: []contract.Warning{{Code: contract.WarnChangeNotUsed, Message: text, Details: map[string]any{"reason": "deletes", "spaceId": "spc_a"}}}}
+	if m := MenuFor(&st, nil); m.Yes != "" || len(m.Notes) != 1 {
+		t.Fatalf("a daemon of before: %+v", m)
+	}
+	st.Yes = []contract.WaitingYes{{Kind: contract.WaitsDeletes, ID: "spc_a", Text: text}}
+	if m := MenuFor(&st, nil); m.Yes != text || len(m.Notes) != 0 {
+		t.Fatalf("%+v", m)
 	}
 }
 
@@ -58,6 +72,8 @@ func TestMenuNotes(t *testing.T) {
 			title: "Lunafold (paused)", item: "Resume syncing", notes: []string{"Paused until 14:02. 7 files wait."}},
 		{sp: contract.DaemonSpaceStatus{State: contract.SyncPaused, SyncDetails: contract.SyncDetails{PausedReason: contract.SyncPauseSpaceTooLarge}},
 			title: "Lunafold", item: "Pause syncing for 2 hours", notes: []string{"The folder ~/dev is too big for this disk."}},
+		{sp: contract.DaemonSpaceStatus{State: contract.SyncPausedRootMissing, LastError: &contract.ErrorBody{Code: contract.CodeForbidden, Details: map[string]any{"noRight": contract.NoRightUser}}},
+			title: "Lunafold", item: "Pause syncing for 2 hours", notes: []string{"Lunafold may not read the folder ~/dev. Give your user the right to read and change it, and it goes on by itself."}},
 		{sp: contract.DaemonSpaceStatus{State: contract.SyncPausedRootMissing}, title: "Lunafold", item: "Pause syncing for 2 hours", notes: []string{"The folder ~/dev is missing."}},
 		{sp: contract.DaemonSpaceStatus{State: contract.SyncError, PendingUploads: 2, LastError: &contract.ErrorBody{Code: contract.CodeInsufficientStorage},
 			SyncDetails: contract.SyncDetails{ProblemCount: &two, Problems: []contract.SyncProblem{{Path: "data/set.bin", Code: contract.CodeInsufficientStorage, RetryAt: at(14, 10)}, {Path: "b\x1b[2J", Code: contract.CodeLocked}}}},
@@ -159,6 +175,11 @@ func (f *fakeDaemon) KeepProject(_ context.Context, r contract.LocalProjectReque
 func (f *fakeDaemon) SyncAgain(_ context.Context, r contract.LocalProjectRequest) error {
 	f.clicks = append(f.clicks, "sync "+r.Path)
 	return f.fails
+}
+
+func (f *fakeDaemon) AskHere(_ context.Context, a contract.HereAsk) (string, error) {
+	f.clicks = append(f.clicks, "ask "+string(a.Kind)+" "+a.Path)
+	return "", nil
 }
 
 func (f *fakeDaemon) SyncControl(_ context.Context, action string, spaceID *string) error {
