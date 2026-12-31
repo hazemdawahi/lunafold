@@ -1,0 +1,889 @@
+diff --git a/app/internal/sync/alone.go b/app/internal/sync/alone.go
+index 30294d976..d4344b6ad 100644
+--- a/app/internal/sync/alone.go
++++ b/app/internal/sync/alone.go
+@@ -2,7 +2,9 @@ package sync
+ 
+ import (
+ 	"cmp"
++	"context"
+ 	"maps"
++	"math"
+ 	"reflect"
+ 	"slices"
+ 	"strings"
+@@ -15,7 +17,8 @@ import (
+ // One file that cannot go waits alone (state.md §2.5, D-1370). It is a unit of its own among the first copies: a file of aloneBytes
+ // or more from the start, and a smaller one of a project that the router has once there is no room for it. So the hold, the used-up
+ // day, the new try and the count are those of the first copies, and nothing else waits behind it. Of a .git the unit is all that
+-// changed in it, since a branch must not go before the objects that it names, and of a database it is both files.
++// changed in it, since a branch must not go before the objects that it names, and of a database it is both files. The small ones have a
++// unit each only while they wait: they are sent together, like any other changes (sendSmall).
+ // While the data layer has the big files (handing) none of this happens.
+ 
+ // Variables so tests can shorten them: aloneBytes is dataMinBytes, maxFileBytes the limit of one file.
+@@ -24,8 +27,12 @@ var (
+ 	maxFileBytes int64 = contract.MaxFileBytes
+ )
+ 
+-// ruleNoRoom is the invalid_name rule of what waits for room at the router.
+-const ruleNoRoom = "no_room"
++// ruleNoRoom is the invalid_name rule of what waits for room at the router, ruleNotWhole that of a file that left each of its rounds for
++// gitLockMaxWaitMs (noteUnwhole).
++const (
++	ruleNoRoom   = "no_room"
++	ruleNotWhole = "not_whole"
++)
+ 
+ // aloneKey is the unit of the change at p when it waits alone.
+ func (e *engine) aloneKey(p string) string {
+@@ -75,24 +82,102 @@ func (e *engine) takeAlone(changes []change, waits []bool) {
+ 	}
+ }
+ 
+-// withoutAlone takes what belongs to a .git that waits out of a batch.
++// withoutAlone takes what goes with a unit that waits out of a batch: the rest of its .git, the delete of the place where its file was
++// before, under whatever name, and the delete of a folder around that place.
+ func (e *engine) withoutAlone(batch []change) []change {
+ 	if len(e.lone) == 0 {
+ 		return batch
+ 	}
++	at, above := newPlaces{}, map[string]string{} // the folders in which such a delete waits → its unit
++	waits := func(c change, unit string) {
++		for d := parentOf(c.path); c.op == contract.OpDelete && d != "" && above[d] == ""; d = parentOf(d) {
++			above[d] = unit
++		}
++	}
++	for _, c := range e.firsts {
++		if _, alone := e.lone[c.unit]; alone {
++			at.add(c)
++			waits(c.change, c.unit)
++		}
++	}
+ 	return slices.DeleteFunc(slices.Clone(batch), func(c change) bool {
+-		g, _, ok := gitDirOf(c.path)
+-		small, alone := e.lone[g]
+-		if ok && alone {
+-			e.waitAlone(c, g, small)
++		unit, _, _ := gitDirOf(c.path)
++		if _, alone := e.lone[unit]; !alone && c.op == contract.OpDelete {
++			if put, moved := e.newPlace(at, c.path); moved {
++				unit = put.unit
++			} else if c.kind == contract.EntryDir {
++				unit = above[c.path]
++			}
++		}
++		small, alone := e.lone[unit]
++		if alone = alone && unit != ""; alone {
++			e.waitAlone(c, unit, small)
++			waits(c, unit)
+ 		}
+-		return ok && alone
++		return alone
+ 	})
+ }
+ 
++// sendSmall sends the small files that waited for room as other changes go, many to a request and to a commit, as many as have room by
++// now, the smallest first. all: the time of the new try has come, else only what needs no room. A router that said no to them is asked
++// for its room first, and then gets one request of files before the rest follows.
++func (e *engine) sendSmall(ctx context.Context, kind stepKind, all bool) error {
++	small := func() (units []*firstUnit) {
++		for key, u := range e.firstUnits() {
++			if e.lone[key] && (all || !e.told[key]) {
++				units = append(units, u)
++			}
++		}
++		slices.SortFunc(units, func(a, b *firstUnit) int { return cmp.Or(cmp.Compare(a.bytes, b.bytes), cmp.Compare(a.key, b.key)) })
++		return units
++	}
++	units := small()
++	if len(units) == 0 {
++		return nil
++	}
++	if all {
++		e.s.hold.Clear() // so that a new refusal shows
++	}
++	if _, tells := e.room(true); tells && e.told[units[0].key] && units[0].bytes > 0 {
++		hashes := slices.Sorted(maps.Keys(units[0].cost))
++		if err := e.ask(contract.WithUpload(ctx, true), hashes[:min(len(hashes), contract.FreeBlobMissingQueryMax)]); err != nil {
++			return err
++		}
++		units = small() // what it has of them costs nothing
++	}
++	for most := contract.BlobBatchMaxCount; len(units) > 0; most, units = math.MaxInt, small() {
++		free, tells := e.room(true)
++		var list []change
++		n := 0
++		for _, u := range units[:min(most, len(units))] {
++			if free -= u.bytes; tells && u.bytes > 0 && free < 0 {
++				break
++			}
++			list, n = append(list, e.takeUnit(u)...), n+1
++		}
++		if n == 0 {
++			e.holdRoom()
++			return nil
++		}
++		if err := e.uploadNow(ctx, list, kind); err != nil || !e.s.hold.Ready(e.clock().Now()) {
++			return err
++		}
++	}
++	return nil
++}
++
++// holdRoom has what waits for room wait for the next try.
++func (e *engine) holdRoom() {
++	e.roomSeen, _ = e.room(!e.laptop())
++	e.why = &contract.SyncWaiting{For: contract.WaitForRoom} // a day that was used up before is over: it took the question
++	e.noteBudget()
++	e.s.hold.Refused(pace.ReasonRoom, e.clock().Now(), time.Time{})
++}
++
+ // putAside takes the files out of a batch that have no room, the largest first: missing is what the router just said it lacks of them.
+-// all: it refused although there seemed to be room, so each of them is tried by itself. What needs no room goes on, the deletes that
+-// make some too, but not the one of the place where the text of a waiting file was before (oldPlace).
++// all: it refused although there seemed to be room, so all of them wait when what it says now does not tell which. What needs no room
++// goes on, the deletes that make some too, but not the one of the place where the text of a waiting file was before (oldPlace,
++// withoutAlone).
+ func (e *engine) putAside(batch []change, missing []string, all bool) []change {
+ 	free, known := e.room(true)
+ 	if e.handing || !all && !known {
+@@ -111,14 +196,17 @@ func (e *engine) putAside(batch []change, missing []string, all bool) []change {
+ 			}
+ 		}
+ 	}
+-	out := map[string]bool{} // true: it is certain that it has no room
++	out := map[string]bool{}
+ 	for _, key := range slices.SortedFunc(maps.Keys(cost), func(a, b string) int { return cmp.Or(cmp.Compare(cost[a], cost[b]), cmp.Compare(a, b)) }) {
+-		short := known && cost[key] > free
+-		if !short {
++		if known && cost[key] > free {
++			out[key] = true
++		} else {
+ 			free -= cost[key]
+ 		}
+-		if short || all {
+-			out[key] = short
++	}
++	if len(out) == 0 && all {
++		for key := range cost {
++			out[key] = true
+ 		}
+ 	}
+ 	if len(out) == 0 {
+@@ -126,7 +214,7 @@ func (e *engine) putAside(batch []change, missing []string, all bool) []change {
+ 	}
+ 	var rest, waits []change
+ 	for _, c := range batch {
+-		if key := e.aloneKey(c.path); !mapHas(out, key) {
++		if key := e.aloneKey(c.path); !out[key] {
+ 			rest = append(rest, c)
+ 		} else {
+ 			e.waitAlone(c, key, true)
+@@ -139,41 +227,35 @@ func (e *engine) putAside(batch []change, missing []string, all bool) []change {
+ 			rest = slices.Delete(rest, i, i+1)
+ 		}
+ 	}
+-	e.roomSeen, _ = e.room(!e.laptop())
+-	e.why = &contract.SyncWaiting{For: contract.WaitForRoom} // a day that was used up before is over: it took the question
+-	for key, short := range out {
+-		if short {
+-			e.told[key] = true
+-		}
++	for key := range out {
++		e.told[key] = true
+ 	}
+-	e.noteBudget()
+-	e.s.hold.Refused(pace.ReasonRoom, e.clock().Now(), time.Time{})
++	e.holdRoom()
+ 	return rest
+ }
+ 
+-func mapHas(m map[string]bool, key string) bool { _, ok := m[key]; return ok }
+-
+-// oldPlace finds the delete in list of the place that the new file c had before it was changed too, -1 for none: the same file on the
+-// disk, or a text of about its size in the same project. A larger file that is deleted goes at once: that is how room is made.
++// oldPlace finds the delete in list of the place that the text of the new file c may have had before, -1 for none: a text of about its
++// size in the same project, as a program leaves it that saves into a new file. withoutAlone finds the same file on the disk, whatever
++// its size. A larger file that is deleted goes at once: that is how room is made.
+ func (e *engine) oldPlace(c change, list []change) int {
+ 	if c.op != contract.OpPut || c.since() != 0 || inGit(c.path) {
+ 		return -1
+ 	}
+-	best, off, in := -1, int64(0), e.projects()
++	best, off, in, at := -1, int64(0), e.projects(), newPlaces{}
++	at.add(waitChange{change: c})
+ 	for i, d := range list {
+ 		r := e.recs[d.path]
+ 		if d.op != contract.OpDelete || d.kind != contract.EntryFile || !r.observed() || in.of(d.path, false) != in.of(c.path, false) {
+ 			continue
+ 		}
++		if _, same := e.newPlace(at, d.path); same {
++			return -1
++		}
+ 		old, now := r.Local.Size, c.digest.Size
+ 		if max(old, now) > contract.SingleChunkMaxBytes || max(old, now) > 2*min(old, now) {
+ 			continue
+ 		}
+-		by := max(old, now) - min(old, now)
+-		if r.Local.Ino == c.st.Ino {
+-			by = -1
+-		}
+-		if best < 0 || by < off {
++		if by := max(old, now) - min(old, now); best < 0 || by < off {
+ 			best, off = i, by
+ 		}
+ 	}
+@@ -191,9 +273,10 @@ func (e *engine) smallWaits() bool {
+ 	return false
+ }
+ 
+-// nameWaits has a warning name what waits for room, with its size and the limit: a file, a project, or the .git of one.
++// nameWaits has a warning name what waits for room, with its size and the limit: a file, a project, or the .git of one. And it names the
++// files that never got to the router whole.
+ func (e *engine) nameWaits() {
+-	const prefix = "\x00" + ruleNoRoom + "\x00" // no valid path, so a look at the file does not end it
++	const prefix = "\x00alone\x00" // no valid path, so a look at the file does not end it
+ 	named := map[string]map[string]any{}
+ 	if e.why != nil && e.why.For == contract.WaitForRoom {
+ 		for _, unit := range slices.Sorted(maps.Keys(e.told)) {
+@@ -201,13 +284,23 @@ func (e *engine) nameWaits() {
+ 			if sum.files == 0 || len(named) == contract.SyncProblemsMax {
+ 				continue
+ 			}
+-			d := map[string]any{"path": unit, "rule": ruleNoRoom, "bytes": sum.bytes, "files": sum.files, "limit": e.settings().StorageBudgetBytes}
++			d := map[string]any{"path": unit, "rule": ruleNoRoom, "bytes": sum.bytes, "files": sum.files, "limit": e.mostFor(unit)}
+ 			if _, inner, git := gitDirOf(unit); git && inner == "" {
+ 				d["project"] = parentOf(unit)
+ 			}
+ 			named[prefix+unit] = d
+ 		}
+ 	}
++	for unit, since := range e.unwhole {
++		e.mu.Lock()
++		o := e.owed[unit]
++		e.mu.Unlock()
++		if o == nil { // it is up, or gone
++			delete(e.unwhole, unit)
++		} else if e.clock().Now().Sub(since) >= contract.GitLockMaxWaitMs*time.Millisecond && named[prefix+unit] == nil && len(named) < contract.SyncProblemsMax {
++			named[prefix+unit] = map[string]any{"path": unit, "rule": ruleNotWhole}
++		}
++	}
+ 	for _, key := range e.warnedKeys(contract.WarnInvalidName) {
+ 		if strings.HasPrefix(key, prefix) && named[key] == nil {
+ 			e.dropWarn(contract.WarnInvalidName, key)
+@@ -218,18 +311,56 @@ func (e *engine) nameWaits() {
+ 		same := reflect.DeepEqual(e.st.warnings[warnKey(contract.WarnInvalidName, key)].Details, d)
+ 		e.mu.Unlock()
+ 		if !same {
+-			e.warn(contract.WarnInvalidName, key, "the router has no room for it", d)
++			what := "the router has no room for it"
++			if d["rule"] == ruleNotWhole {
++				what = "it was not whole each time that it was about to go up"
++			}
++			e.warn(contract.WarnInvalidName, key, what, d)
+ 		}
+ 	}
+ }
+ 
+-// A file in a .git that is over maxFileBytes never goes, and nothing else of that .git goes before it (filter): on the other machines
+-// git would find a branch without its commits.
++// mostFor is the most that the router holds when unit is in it: what can wait never gets the last part of the router's own storage, which
++// is kept for the newest work (files-api.md §3.3). A budget of up to doRoomBytes is that storage's.
++func (e *engine) mostFor(unit string) int64 {
++	most := e.settings().StorageBudgetBytes
++	if _, alone := e.lone[unit]; !e.lone[unit] && (alone || e.laptop()) && most <= contract.DoRoomBytes && most > contract.DoRoomReserveBytes {
++		most -= contract.DoRoomReserveBytes
++	}
++	return most
++}
++
++// noteUnwhole notes since when nothing of a single file went up although its rounds had it: it changes again and again, or what belongs
++// together was never whole. After gitLockMaxWaitMs nameWaits names it, as a database that a program has open is named after that time.
++func (e *engine) noteUnwhole(unit string, went bool) {
++	if went || inGit(unit) {
++		delete(e.unwhole, unit)
++	} else if _, was := e.unwhole[unit]; !was {
++		e.unwhole[unit] = e.clock().Now()
++	}
++}
++
++// An object of git over maxFileBytes never goes, and nothing else of that .git goes before it (filter): on the other machines git would
++// find a branch without its commits. So it is also when a line in .lunafoldignore names it: a line brings nobody the commits in it. What
++// git-lfs keeps is no such object: git has the pointer, and its commits are whole without the file.
++
++// overLimit names a file over maxFileBytes, which stays here.
++func (e *engine) overLimit(p string, st localStat, out *scanOut) {
++	details := map[string]any{"path": p, "rule": "maxFileBytes", "bytes": st.Size, "limit": maxFileBytes}
++	if repo, _ := objectsOf(p); repo != "" { // also of a submodule
++		g, _, _ := gitDirOf(p)
++		details["project"] = parentOf(g)
++		e.tooLarge[p] = true
++	}
++	e.warn(contract.WarnInvalidName, p, "the file is larger than maxFileBytes and is not synced", details)
++	out.excluded[p], out.over[p] = true, true
++	out.stays(p, st)
++}
+ 
+ // noteTooLarge takes what the scan out says of them.
+ func (e *engine) noteTooLarge(out *scanOut) {
+ 	for p := range e.tooLarge {
+-		if out.covers(p) && !out.excluded[p] {
++		if out.covers(p) && !out.over[p] {
+ 			delete(e.tooLarge, p)
+ 			e.fullDue = true // what waited behind it
+ 		}
+diff --git a/app/internal/sync/apply.go b/app/internal/sync/apply.go
+index de8013b4a..0211722f8 100644
+--- a/app/internal/sync/apply.go
++++ b/app/internal/sync/apply.go
+@@ -2385,6 +2385,16 @@ func (e *engine) download(ctx context.Context, j *dlJob) (localStat, error) {
+ 		return localStat{}, context.Canceled // one answer of the router brings up to blobBatchMaxCount files (D-1176)
+ 	}
+ 	en := j.it.entry
++	if en.Size >= aloneBytes {
++		e.mu.Lock()
++		e.largeIn[j.it.path] = en.Size
++		e.mu.Unlock()
++		defer func() {
++			e.mu.Lock()
++			delete(e.largeIn, j.it.path)
++			e.mu.Unlock()
++		}()
++	}
+ 	mtime := en.MtimeMs
+ 	if j.it.stood && !inGit(j.it.path) {
+ 		mtime = j.mtime // a build tool or an editor does not see an older file that took the place of the one it knows (D-707)
+diff --git a/app/internal/sync/blobput.go b/app/internal/sync/blobput.go
+index 11433c706..8bb1d45a4 100644
+--- a/app/internal/sync/blobput.go
++++ b/app/internal/sync/blobput.go
+@@ -49,7 +49,7 @@ func (e *engine) uploadBlobs(ctx context.Context, batch []change) ([]change, err
+ 			batch, err = e.send(withRetryLimit(ctx, opTimeout), batch, missing)
+ 			if contract.IsRouterFull(err) && !e.handing {
+ 				if list, err = e.askMissing(ctx, hashesOf(batch)); err == nil {
+-					batch = e.putAside(batch, list, true) // nothing is missing of what is left
++					batch = e.putAside(batch, list, true) // at least one file less
+ 					continue
+ 				}
+ 			}
+diff --git a/app/internal/sync/engine.go b/app/internal/sync/engine.go
+index d280833bd..cb12aec74 100644
+--- a/app/internal/sync/engine.go
++++ b/app/internal/sync/engine.go
+@@ -265,10 +265,11 @@ func newEngine(s *Syncer, ns, root string) *engine {
+ 		appliedCh: make(chan struct{}), unsent: map[string]contract.UnsentFile{}, home: map[string]contract.HomeWhy{}, volumes: mountsBelow}
+ 	e.st.warnings, e.gitOwn = map[string]contract.Warning{}, map[string]*gitOwn{}
+ 	e.firsts, e.told, e.there = map[waitKey]waitChange{}, map[string]bool{}, map[string]bool{}
+-	e.lone, e.tooLarge = map[string]bool{}, map[string]bool{}
++	e.lone, e.balked, e.unwhole, e.tooLarge = map[string]bool{}, map[string]bool{}, map[string]time.Time{}, map[string]bool{}
+ 	e.firstSums, e.halves = map[string]firstSum{}, map[string]lastWrite{}
+ 	e.edits = pace.NewHold(contract.UploadHoldRetryMs*time.Millisecond, s.spread)
+ 	e.owed, e.refusals, e.unreadOwed, e.lossCopies = map[string]*owedChange{}, map[string]*refusedUpload{}, map[string]bool{}, map[string][]string{}
++	e.largeIn = map[string]int64{}
+ 	e.online = s.deps.Router.State() == contract.ConnReady
+ 	e.upRules = &ruleView{e: e, own: true}
+ 	e.downRules = &ruleView{e: e, down: true}
+diff --git a/app/internal/sync/firstcopy.go b/app/internal/sync/firstcopy.go
+index 3c00b6ab0..a657ddd4c 100644
+--- a/app/internal/sync/firstcopy.go
++++ b/app/internal/sync/firstcopy.go
+@@ -52,6 +52,10 @@ type firstCopies struct {
+ 	// told are the projects that the router had no room or no day for, why the reason (nil: none waits for that).
+ 	told map[string]bool
+ 	why  *contract.SyncWaiting
++	// unwhole says since when a single file leaves each of its rounds (noteUnwhole).
++	unwhole map[string]time.Time
++	// balked are those that the router refused though it told of room enough for them: they are tried last.
++	balked map[string]bool
+ 	// roomSeen is the room when they were told so, budget the storageBudgetBytes at the last refusal (nil: none).
+ 	roomSeen int64
+ 	budget   *int64
+@@ -314,22 +318,17 @@ func (e *engine) takeFirst(out *scanOut, changes []change) []change {
+ 		return changes
+ 	}
+ 	// What was moved into a project that waits is deleted at its old place with the first copy, not before.
+-	at := map[uint64]waitChange{}
++	at := newPlaces{}
+ 	from := map[string]string{} // the old place of a folder that moved → its project
+ 	for _, c := range e.firsts {
+-		if c.op == contract.OpPut {
+-			at[c.st.Ino] = c
+-		}
++		at.add(c)
+ 		if c.movedFrom.path != "" {
+ 			from[c.movedFrom.path] = c.unit
+ 		}
+ 	}
+ 	goesWith := func(p string) (string, bool) {
+-		if r := e.recs[p]; r.observed() && r.Kind != contract.EntryDir {
+-			c, ok := at[r.Local.Ino]
+-			return c.unit, ok && c.st.sameFile(r.Local)
+-		}
+-		return "", false
++		c, ok := e.newPlace(at, p)
++		return c.unit, ok
+ 	}
+ 	var with map[string]string // the folders with such a file in them → its project; made once, when it is needed
+ 	var held []string
+@@ -385,9 +384,63 @@ func (e *engine) takeFirst(out *scanOut, changes []change) []change {
+ 			rest = append(rest, c)
+ 		}
+ 	}
++	maps.DeleteFunc(e.told, func(unit string, _ bool) bool { return e.firstSums[unit].files == 0 }) // only deletes are left of it: they need no room
+ 	return rest
+ }
+ 
++// newPlaces are the files of puts by their number on the disk.
++type newPlaces map[uint64]waitChange
++
++func (at newPlaces) add(c waitChange) {
++	if c.op == contract.OpPut {
++		at[c.st.Ino] = c
++	}
++}
++
++// newPlace finds the put of the file that was at p: it was renamed, and perhaps changed since. A system can give the number of a
++// deleted file to the next new one: that one was made after the disk last changed the file at p.
++func (e *engine) newPlace(at newPlaces, p string) (waitChange, bool) {
++	r := e.recs[p]
++	if !r.observed() || r.Kind == contract.EntryDir {
++		return waitChange{}, false
++	}
++	c, ok := at[r.Local.Ino]
++	if !ok || c.st.Kind != r.Local.Kind {
++		return c, false
++	}
++	return c, c.st.sameFile(r.Local) || r.Local.CtimeNs == 0 || e.fs.madeAt(c.name) <= r.Local.CtimeNs
++}
++
++// withoutLeft takes the delete of a renamed file out of a batch while the file changes under its new name, so that it left its round (left,
++// busy): until it is up there, the others have it at its old place. So the deletes of the folders around that.
++func (e *engine) withoutLeft(batch []change) []change {
++	if len(e.left)+len(e.busy) == 0 || !slices.ContainsFunc(batch, func(c change) bool { return c.op == contract.OpDelete }) {
++		return batch
++	}
++	at := newPlaces{}
++	for _, waits := range []map[string]bool{e.left, e.busy} {
++		for p := range waits {
++			if st, err := e.lstatPath(p); err == nil {
++				at.add(waitChange{change: change{path: p, name: e.localPath(p), op: contract.OpPut, st: st}})
++			}
++		}
++	}
++	var kept []string
++	for _, c := range batch {
++		if _, moved := e.newPlace(at, c.path); moved && c.op == contract.OpDelete {
++			kept = append(kept, c.path)
++		}
++	}
++	return slices.DeleteFunc(slices.Clone(batch), func(c change) bool {
++		stays := c.op == contract.OpDelete && (slices.Contains(kept, c.path) || aboveAny(c.path, kept))
++		if stays {
++			e.putBack(c)
++			e.retryLater(c.path)
++		}
++		return stays
++	})
++}
++
+ // noteInside keeps a project that the router has out of a first copy that waits: one that moved into a new project, also with
+ // a folder around it (Inside), and one that moved to the place of a new project of which the router has nothing. So all
+ // folders that moved are told in one commit (nameMoved): another one can be at the old place by now, and told first it would
+@@ -509,6 +562,7 @@ func (e *engine) settleFirst() {
+ 	if len(e.firsts) == 0 {
+ 		e.why = nil
+ 		clear(e.told)
++		clear(e.balked)
+ 	}
+ 	if len(e.meta.First) == 0 || len(e.meta.Losses) > 0 { // what is in a folder that is left alone does not show
+ 		return
+@@ -780,27 +834,34 @@ func (e *engine) sendFirst(ctx context.Context, kind stepKind) (err error) {
+ 	if e.expired() {
+ 		clear(e.there)
+ 	}
+-	if kind == stepFlush && (moves || !e.laptop()) {
+-		return e.sendNow(ctx, dir, moves)
+-	}
+ 	hold := e.s.hold
+ 	free, known := e.room(!e.laptop())
+ 	ready := hold.Ready(e.clock().Now())
+ 	grew := !ready && hold.Reason() == pace.ReasonRoom && known && free > e.roomSeen
++	before := e.heard
++	if err := e.sendSmall(ctx, kind, ready || grew); err != nil {
++		return err
++	}
++	if kind == stepFlush && (moves || !e.laptop()) {
++		return e.sendNow(ctx, dir, moves)
++	}
+ 	if !ready && !grew && !e.newFirst(hold.Reason()) {
+ 		return nil
+ 	}
+ 	units := e.firstUnits()
+ 	var list []pace.Unit
+ 	for _, u := range units {
++		if e.lone[u.key] {
++			continue // a small one (sendSmall)
++		}
+ 		named := slices.ContainsFunc(u.changes, func(c change) bool { return e.flushFirst(c.path) })
+ 		list = append(list, pace.Unit{Key: u.key, Bytes: u.bytes, UsedAt: u.usedAt, Started: named || e.meta.First[u.key]})
+ 	}
+ 	order, _ := pace.Order(list, pace.Room{}) // the room is looked at again before each one
+-	order = loneLast(order, units)
+-	before := e.heard
++	order = e.loneLast(order, units)
+ 	var later []*firstUnit
+ 	var day *contract.Error
++	refuses := false // the router said no though it told of room enough: it is not asked for each of the others (balked)
+ 	for i, o := range order {
+ 		u := units[o.Key]
+ 		if !e.fits(u) {
+@@ -809,7 +870,7 @@ func (e *engine) sendFirst(ctx context.Context, kind stepKind) (err error) {
+ 		told, fresh := e.told[u.key], grew || e.heard > before
+ 		// Nobody asked yet what the router has of a project that is new here, or whose copy was cut.
+ 		ask := (!told || e.meta.First[u.key]) && len(e.unasked(slices.Collect(maps.Keys(u.cost)))) > 0
+-		if day != nil || fresh && !ask && !e.fits(u) || !fresh && !ready && told {
++		if day != nil || refuses && told || fresh && !ask && !e.fits(u) || !fresh && !ready && told {
+ 			later = append(later, u)
+ 			continue
+ 		}
+@@ -828,6 +889,9 @@ func (e *engine) sendFirst(ctx context.Context, kind stepKind) (err error) {
+ 			e.roomSeen = seen
+ 			return nil
+ 		case contract.IsRouterFull(err):
++			if _, tells := e.room(u.now); tells && e.fits(u) {
++				refuses, e.balked[u.key] = true, true
++			}
+ 		case contract.IsCode(err, contract.CodePlatformQuotaExceeded):
+ 			errors.As(err, &day)
+ 		default:
+@@ -852,12 +916,12 @@ func (e *engine) sendNow(ctx context.Context, dir string, moves bool) error {
+ 	units, in := e.firstUnits(), e.projects()
+ 	var list []pace.Unit
+ 	for _, u := range units {
+-		if at := e.unitProject(in, u.key); at == own || !e.laptop() {
++		if at := e.unitProject(in, u.key); !e.lone[u.key] && (at == own || !e.laptop()) {
+ 			list = append(list, pace.Unit{Key: u.key, UsedAt: u.usedAt, Started: moves && at == own})
+ 		}
+ 	}
+ 	order, _ := pace.Order(list, pace.Room{})
+-	for _, o := range loneLast(order, units) {
++	for _, o := range e.loneLast(order, units) {
+ 		u := units[o.Key]
+ 		if u.lone {
+ 			// The flush is complete without a file that has no room: its warning names it, and it is tried again as ever.
+@@ -881,17 +945,18 @@ func (e *engine) sendNow(ctx context.Context, dir string, moves bool) error {
+ 	return nil
+ }
+ 
+-// loneLast puts the single files behind the projects.
+-func loneLast(order []pace.Unit, units map[string]*firstUnit) []pace.Unit {
+-	slices.SortStableFunc(order, func(a, b pace.Unit) int {
+-		switch x, y := units[a.Key].lone, units[b.Key].lone; {
+-		case x == y:
+-			return 0
+-		case x:
++// loneLast puts the single files behind the projects, and the balked ones behind all.
++func (e *engine) loneLast(order []pace.Unit, units map[string]*firstUnit) []pace.Unit {
++	turn := func(key string) int {
++		switch {
++		case e.balked[key]:
++			return 2
++		case units[key].lone:
+ 			return 1
+ 		}
+-		return -1
+-	})
++		return 0
++	}
++	slices.SortStableFunc(order, func(a, b pace.Unit) int { return cmp.Compare(turn(a.Key), turn(b.Key)) })
+ 	return order
+ }
+ 
+@@ -920,17 +985,18 @@ func dayEnd(at time.Time) *int64 {
+ 	return &until
+ }
+ 
+-// tellWaits notes which projects wait, and why: for the day only when each of them has room.
++// tellWaits notes which projects wait, and why: for the day only when each of them has room. What it says of the small files stays
++// as sendSmall left it.
+ func (e *engine) tellWaits(later []*firstUnit, day *contract.Error) {
+ 	e.why = nil
+-	clear(e.told)
++	maps.DeleteFunc(e.told, func(unit string, _ bool) bool { return !e.lone[unit] })
+ 	e.roomSeen, _ = e.room(!e.laptop())
+-	if len(later) == 0 {
++	if len(later)+len(e.told) == 0 {
+ 		return
+ 	}
+ 	e.noteBudget()
+ 	e.why = &contract.SyncWaiting{For: contract.WaitForRoom}
+-	if day != nil && !slices.ContainsFunc(later, func(u *firstUnit) bool { return !e.fits(u) }) {
++	if day != nil && len(e.told) == 0 && !slices.ContainsFunc(later, func(u *firstUnit) bool { return !e.fits(u) }) {
+ 		e.why = &contract.SyncWaiting{For: contract.WaitForDay, Until: dayEnd(e.s.id.now().Add(time.Duration(day.RetryAfterMs) * time.Millisecond))}
+ 	}
+ 	for _, u := range later {
+@@ -970,23 +1036,12 @@ func (e *engine) waiting() *contract.SyncWaiting {
+ func (e *engine) sendUnit(ctx context.Context, u *firstUnit, kind stepKind, again bool) error {
+ 	e.sending, u.yields = u, kind == stepBackground
+ 	defer func() { e.sending = nil }()
++	seq := e.meta.LastCommit
+ 	e.unitStays(u)
+ 	if err := e.check(ctx, u, again); err != nil {
+ 		return err
+ 	}
+-	putAt := map[string]bool{}
+-	var list []change
+-	for _, c := range u.changes {
+-		isDelete := c.op == contract.OpDelete
+-		e.unwait(waitKey{c.path, isDelete})
+-		if r := e.recs[c.path]; e.lossAt(c.path) || isDelete && (!r.observed() || r.Version != c.since()) {
+-			continue // the scan after the loss finds it, or it is no delete of this version any more
+-		}
+-		if list = append(list, c); !isDelete {
+-			putAt[c.path] = true
+-		}
+-	}
+-	ready, held := e.filter(list, kind)
++	ready, held := e.filter(e.takeUnit(u), kind)
+ 	e.putBack(held...)
+ 	ready, guard, err := e.guardedChanges(ready)
+ 	if err != nil {
+@@ -994,9 +1049,16 @@ func (e *engine) sendUnit(ctx context.Context, u *firstUnit, kind stepKind, agai
+ 		return err
+ 	}
+ 	e.publish() // syncing, before the first byte
++	putAt := map[string]bool{}
++	for _, c := range ready { // also the database that filter gave to its -wal
++		if c.op != contract.OpDelete {
++			putAt[c.path] = true
++		}
++	}
+ 	var puts, deletes []change
+ 	for _, c := range ready {
+-		if c.op == contract.OpDelete && !putAt[c.path] {
++		db, part := dbOf(c.path)
++		if c.op == contract.OpDelete && !putAt[c.path] && !(part == dbWal && putAt[db]) { // a -wal goes in the commit of its database
+ 			deletes = append(deletes, c)
+ 		} else {
+ 			puts = append(puts, c)
+@@ -1066,9 +1128,25 @@ func (e *engine) sendUnit(ctx context.Context, u *firstUnit, kind stepKind, agai
+ 			delete(e.there, h) // the records say it now
+ 		}
+ 	}
++	if u.lone && len(ready) > 0 {
++		e.noteUnwhole(u.key, e.meta.LastCommit > seq)
++	}
+ 	return nil
+ }
+ 
++// takeUnit takes the changes of u out of firsts, for the round that sends them.
++func (e *engine) takeUnit(u *firstUnit) (list []change) {
++	for _, c := range u.changes {
++		isDelete := c.op == contract.OpDelete
++		e.unwait(waitKey{c.path, isDelete})
++		if r := e.recs[c.path]; e.lossAt(c.path) || isDelete && (!r.observed() || r.Version != c.since()) {
++			continue // the scan after the loss finds it, or it is no delete of this version any more
++		}
++		list = append(list, c)
++	}
++	return list
++}
++
+ // givesWay reports whether u ends its round before the next step, one of n contents or changes and size bytes: something
+ // waits that goes first, and with that step the round would send more than goes at once. Its first step always goes.
+ func (e *engine) givesWay(u *firstUnit, n int, size int64) bool {
+diff --git a/app/internal/sync/gitkeep.go b/app/internal/sync/gitkeep.go
+index 9a58d7a32..f4614e1b5 100644
+--- a/app/internal/sync/gitkeep.go
++++ b/app/internal/sync/gitkeep.go
+@@ -287,7 +287,15 @@ func (e *engine) afterItsCommit(batch []change) []change {
+ 	packs := map[string][][]byte{} // the lists of the packs by repository, read once
+ 	return slices.DeleteFunc(batch, func(c change) bool {
+ 		g, inner := e.repoPath(c.path)
+-		if c.op != contract.OpPut || c.keeps != "" || !keepsCommit(inner) {
++		if c.op != contract.OpPut || c.keeps != "" || !keepsCommit(inner) && !isPackedRefs(c.path) {
++			return false
++		}
++		if e.objectsLeftOut(g) {
++			e.refused[c.path] = refusal{st: c.st, rule: ruleLeftOut}
++			e.refuseIt(c, e.refused[c.path])
++			return true
++		}
++		if isPackedRefs(c.path) {
+ 			return false
+ 		}
+ 		data, _ := e.fs.readFile(c.name, maxRefBytes)
+@@ -332,6 +340,16 @@ func (e *engine) afterItsCommit(batch []change) []change {
+ // ruleNoCommit is the invalid_name rule of a ref whose commit is neither here nor at the router.
+ const ruleNoCommit = "commit_missing"
+ 
++// ruleLeftOut is that of the refs of a repository whose objects a line in .lunafoldignore leaves out: on the other machines git would find
++// branches without their commits.
++const ruleLeftOut = "commits_left_out"
++
++func (e *engine) objectsLeftOut(g string) bool {
++	return slices.ContainsFunc([]string{"objects", "objects/pack"}, func(dir string) bool {
++		return e.upRules.decide(joinPath(g, dir), true).reason == reasonOwnLine
++	})
++}
++
+ // nowhere reports whether commit id of the .git directory g, which the router does not have as a file, is not on this disk either, as far as
+ // this device can tell: a pack that is still to come, or that nobody can read, may have it.
+ func (e *engine) nowhere(g, id string) bool {
+diff --git a/app/internal/sync/ignore.go b/app/internal/sync/ignore.go
+index 1759fca0b..dd626155e 100644
+--- a/app/internal/sync/ignore.go
++++ b/app/internal/sync/ignore.go
+@@ -265,7 +265,7 @@ func (r *rules) decideName(f *frame, p string, isDir bool) decision {
+ 	}
+ 	switch m := lastMatch(own, p, isDir); {
+ 	case m == 1, lunafoldKeyed && lastMatch(ownKey, k, isDir) == 1:
+-		d = decision{excluded: true, reason: "lunafoldignore"}
++		d = decision{excluded: true, reason: reasonOwnLine}
+ 	case m == -1:
+ 		d = decision{}
+ 	}
+@@ -295,6 +295,9 @@ func namesRef(name string) bool {
+ 	return !strings.HasPrefix(name, ".") && !strings.Contains(name, "~") && !disposable(name)
+ }
+ 
++// reasonOwnLine is the reason of what a line in .lunafoldignore leaves out.
++const reasonOwnLine = "lunafoldignore"
++
+ // aboutGit are the lines of ps that count inside gitDir: those that name a .git, and those that match gitDir itself, such as "*". Any other
+ // line is about files, and git has names of its own there: "build/" and the branch build/windows, "logs/" and .git/logs (state.md §10.1,
+ // D-1209).
+diff --git a/app/internal/sync/scan.go b/app/internal/sync/scan.go
+index 02a44174a..e463c0e51 100644
+--- a/app/internal/sync/scan.go
++++ b/app/internal/sync/scan.go
+@@ -462,6 +462,12 @@ func (e *engine) walk(dir, dirName string, parent *frame, recursive bool, out *s
+ 			out.excluded[p] = true
+ 			continue
+ 		}
++		if d.reason == reasonOwnLine && st.Kind == kindFile && st.Size > maxFileBytes {
++			if repo, _ := objectsOf(p); repo != "" {
++				e.overLimit(p, st, out)
++				continue
++			}
++		}
+ 		if d.excluded {
+ 			out.excluded[p] = true
+ 			out.atHome(p, st.Kind, d)
+@@ -522,14 +528,7 @@ func (e *engine) walk(dir, dirName string, parent *frame, recursive bool, out *s
+ 				continue
+ 			}
+ 			if st.Size > maxFileBytes {
+-				details := map[string]any{"path": p, "rule": "maxFileBytes", "bytes": st.Size, "limit": maxFileBytes}
+-				if g, _, ok := gitDirOf(p); ok {
+-					details["project"] = parentOf(g)
+-					e.tooLarge[p] = true
+-				}
+-				e.warn(contract.WarnInvalidName, p, "the file is larger than maxFileBytes and is not synced", details)
+-				out.excluded[p], out.over[p] = true, true
+-				out.stays(p, st)
++				e.overLimit(p, st, out)
+ 				continue
+ 			}
+ 			e.clearWarn(contract.WarnInvalidName, p)
+diff --git a/app/internal/sync/syncer.go b/app/internal/sync/syncer.go
+index 98ae22da9..5fc25113b 100644
+--- a/app/internal/sync/syncer.go
++++ b/app/internal/sync/syncer.go
+@@ -350,6 +350,22 @@ func (s *Syncer) AppliedIn(ns, folder string) (seq int64, holds string) {
+ 	return 0, ""
+ }
+ 
++// ComesNow is contract.SyncerComing.
++func (s *Syncer) ComesNow(ns string) (largest *contract.LargeComing) {
++	e := s.engine(ns)
++	if e == nil {
++		return nil
++	}
++	e.mu.Lock()
++	defer e.mu.Unlock()
++	for p, n := range e.largeIn {
++		if largest == nil || n > largest.Bytes || n == largest.Bytes && p < largest.Path {
++			largest = &contract.LargeComing{Path: p, Bytes: n}
++		}
++	}
++	return largest
++}
++
+ // staleRules are the unsafe_path rules of a version that this disk could have and does not. Not among them: a name or a link that
+ // this system cannot hold at all, which would be there for good (disk_refused, name_collision, symlink_unsupported, windows_*),
+ // and what the system keeps somewhere else (not_syncable).
+diff --git a/app/internal/sync/truth.go b/app/internal/sync/truth.go
+index d0f897c9c..7c383f588 100644
+--- a/app/internal/sync/truth.go
++++ b/app/internal/sync/truth.go
+@@ -58,6 +58,8 @@ type truth struct {
+ 	lookedOnce bool // the first look at the whole folder since the start has ended
+ 	online     bool
+ 
++	largeIn map[string]int64 // the files of aloneBytes or more that come down now, with their sizes
++
+ 	warnGen  int // counts the changes of st.warnings
+ 	lastTold toldView
+ 	telling  bool      // OnStatus may be called: not before Start may return, which holds what a listener asks for
+diff --git a/app/internal/sync/upload.go b/app/internal/sync/upload.go
+index 3d0008f15..099df2bb1 100644
+--- a/app/internal/sync/upload.go
++++ b/app/internal/sync/upload.go
+@@ -172,9 +172,17 @@ func (c change) contract() contract.Change {
+ 	return contract.Delete(c.path, c.base, c.recursive)
+ }
+ 
+-// upload commits changes: filters what must wait, applies the client-side guard, then commits
+-// phase by phase in batches of at most commitMaxChanges and commitBodyMaxBytes.
++// upload commits changes, and then the first copies.
+ func (e *engine) upload(ctx context.Context, changes []change, kind stepKind) error {
++	if err := e.uploadNow(ctx, changes, kind); err != nil {
++		return err
++	}
++	return e.sendFirst(ctx, kind)
++}
++
++// uploadNow commits changes that do not wait: filters what must wait, applies the client-side guard, then commits
++// phase by phase in batches of at most commitMaxChanges and commitBodyMaxBytes.
++func (e *engine) uploadNow(ctx context.Context, changes []change, kind stepKind) error {
+ 	if len(e.wentUp) > contract.CommitMaxChanges { // else they stay: a release looks at each of them again (wrote)
+ 		maps.DeleteFunc(e.wentUp, func(_ string, at time.Time) bool { return e.clock().Now().Sub(at) >= busyFileSync })
+ 	}
+@@ -186,7 +194,7 @@ func (e *engine) upload(ctx context.Context, changes []change, kind stepKind) er
+ 		return err
+ 	}
+ 	if len(ready) == 0 {
+-		return e.sendFirst(ctx, kind)
++		return nil
+ 	}
+ 	if !e.welcomed() {
+ 		e.putBack(ready...)
+@@ -220,7 +228,7 @@ func (e *engine) upload(ctx context.Context, changes []change, kind stepKind) er
+ 	if len(e.frees) > 0 {
+ 		e.letGo(ctx)
+ 	}
+-	return e.sendFirst(ctx, kind)
++	return nil
+ }
+ 
+ // refusal is a local version the router refused (never_synced_path, invalid_path, protected_path):
+@@ -308,7 +316,7 @@ func (e *engine) filter(changes []change, kind stepKind) (ready, waiting []chang
+ 			waiting = append(waiting, c)
+ 			continue
+ 		}
+-		if rf, ok := e.refusedAt(c.path, c.st); ok && rf.rule != ruleNoCommit { // that one is asked again (afterItsCommit)
++		if rf, ok := e.refusedAt(c.path, c.st); ok && rf.rule != ruleNoCommit && rf.rule != ruleLeftOut { // these are asked again (afterItsCommit)
+ 			e.refuseIt(c, rf)
+ 			continue
+ 		}
+@@ -846,7 +854,7 @@ func (e *engine) withoutStuck(batch []change, err error) []change {
+ // devices lack, and git may have packed into it what it deleted (D-424).
+ func (e *engine) stillIncluded(batch []change) []change {
+ 	e.upRules.reset()
+-	batch = e.withoutAlone(e.leaveKept(e.withoutStill(batch)))
++	batch = e.withoutLeft(e.withoutAlone(e.leaveKept(e.withoutStill(batch))))
+ 	waits := map[string]bool{}
+ 	for p := range e.inUse {
+ 		if g, inner, _ := gitDirOf(p); strings.Contains("/"+inner, "/objects/") { // a submodule has its own

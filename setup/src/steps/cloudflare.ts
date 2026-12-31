@@ -434,3 +434,13 @@ export async function guarded<T>(ctx: Ctx, run: () => Promise<T>, words?: string
 /** One call to the account, with its retries. */
 export const ask = <T>(ctx: Ctx, call: (cf: CloudflareApi) => Promise<T>): Promise<T> =>
   guarded(ctx, () => withRetry(ctx.io.clock, () => call(cloudflareFor(ctx))));
+
+/** The lines that delete a Worker, after the sentence on what Cloudflare does then. The hub's name stands on a line that no window breaks. */
+export function deletes({ io }: Pick<Ctx, "io">, accountId: string | undefined, name: string): string[] {
+  const command = `npx wrangler delete --name ${name}`;
+  return [
+    "Cloudflare asks you to sign in again for it. It may warn of containers: Lunafold made none.",
+    // No shell of Windows sets a variable in front of a command. wrangler asks there which account it is.
+    ...(platformOf(io).os === "windows" ? [`  ${command}`] : [`  CLOUDFLARE_ACCOUNT_ID=${accountId} \\`, `    ${command}`]),
+  ];
+}
