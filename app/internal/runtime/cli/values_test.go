@@ -5,7 +5,6 @@ package cli
 import (
 	"context"
 	"encoding/json"
-	"log/slog"
 	"net/http"
 	"os"
 	"os/exec"
@@ -17,39 +16,18 @@ import (
 
 	"github.com/hazemdawahi/lunafold/app/internal/contract"
 	"github.com/hazemdawahi/lunafold/app/internal/envfile"
-	"github.com/hazemdawahi/lunafold/app/internal/runtime/config"
-	"github.com/hazemdawahi/lunafold/app/internal/runtime/internal/ownertest"
-	"github.com/hazemdawahi/lunafold/app/internal/runtime/owner"
+	"github.com/hazemdawahi/lunafold/app/internal/signing/signtest"
 )
-
-func writeIn(t *testing.T, dir, rel, text string, mode os.FileMode) string {
-	t.Helper()
-	p := filepath.Join(dir, rel)
-	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(p, []byte(text), mode); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Chmod(p, mode); err != nil {
-		t.Fatal(err)
-	}
-	return p
-}
 
 // values.md §7: `values send` says per file how many values it has, per machine what happened, what was left out and why,
 // and never a value.
 func TestValuesSend(t *testing.T) {
-	r := newRig(t, true)
-	private, key, err := contract.NewSealKey()
-	if err != nil {
-		t.Fatal(err)
-	}
-	devices := []contract.Device{{DeviceID: "dev_box", Kind: contract.DeviceMachine, Name: "gpu-box", SealKey: key},
-		{DeviceID: "dev_new", Kind: contract.DeviceMachine, Name: "new-box", SealKey: strings.Replace(key, "B", "BA", 1)}, {DeviceID: "dev_old", Kind: contract.DeviceMachine, Name: "old-box"}}
-	r.router.Handle("GET /v1/devices", func(w http.ResponseWriter, _ *http.Request) {
-		_ = json.NewEncoder(w).Encode(contract.DevicesResponse{Devices: devices})
+	r, world := valuesRig(t, contract.KindComputer, contract.KindServer, contract.KindServer)
+	world.Change(0, func(l *contract.MachineList) {
+		l.Machines[1].Name, l.Machines[2].Name = "gpu-box", "My box"
+		l.Machines[1].Values.Only = []contract.ValuesProject{{SpaceID: r.spaceID, Root: "shop"}}
 	})
+	gpu := world.M[1]
 	old := false
 	r.router.Handle("GET /v1/values", func(w http.ResponseWriter, _ *http.Request) {
 		if old {
@@ -67,7 +45,8 @@ func TestValuesSend(t *testing.T) {
 		puts = append(puts, req)
 		res := contract.PutValuesFileResponse{Copies: []contract.CopyResult{}}
 		for _, c := range req.Copies {
-			res.Copies = append(res.Copies, contract.CopyResult{To: c.To, Status: contract.CopyStored, Version: c.Version})
+			text := signedText(t, gpu, c)
+			res.Copies = append(res.Copies, contract.CopyResult{To: text.To, Status: contract.CopyStored, Version: text.Version})
 		}
 		_ = json.NewEncoder(w).Encode(res)
 	})
@@ -78,43 +57,43 @@ func TestValuesSend(t *testing.T) {
 	if err := os.Symlink(".env", filepath.Join(work, "shop/.env.link")); err != nil {
 		t.Fatal(err)
 	}
-	_, calls := aServer(t, r, "", "SEAL_KEY="+key)
-	if code, _, errOut := r.run(t, "", "values", "trust", "--ssh", "box"); code != 0 || len(*calls) != 1 {
-		t.Fatalf("trust: %d %q", code, errOut)
-	}
-
 	code, out, errOut := r.run(t, "", "values", "send", filepath.Join(work, "shop/web"))
 	want := `shop
   .env: 2 values
+    your recovery code: sealed and sent
     gpu-box: sealed and sent
   web/.env.local: 1 value
+    your recovery code: sealed and sent
     gpu-box: sealed and sent
   .env.link is not sent: a link
-nothing is sealed for new-box: this computer does not know its key: run ` + "`lunafold values trust --ssh [user@]host`" + `
-nothing is sealed for old-box: its Lunafold is older and has no key: update it
-your hub cannot read what is sealed, and a server gets it only after your yes
+My box may not have them. To let it: lunafold values allow 'My box'
+your hub cannot read what is sealed
 `
 	if code != 0 || out != want || errOut != "" {
 		t.Fatalf("exit %d, %q\n%s\nwant\n%s", code, errOut, out, want)
 	}
-	if len(puts) != 2 || len(puts[0].Copies) != 1 || puts[0].Root != "shop" {
+	if len(puts) != 2 || len(puts[0].Copies) != 2 || puts[0].Root != "shop" {
 		t.Fatalf("sent %+v", puts)
 	}
-	cfg, err := (&Env{Home: r.home}).loadConfig()
+	private, err := os.ReadFile(filepath.Join(gpu.Dir, "values", "key"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	text, err := contract.OpenSealed(private, contract.EnvSealContext(cfg.DeploymentID, "dev_box", puts[0].ValuesFileRef, 1), puts[0].Copies[0].Sealed)
+	sealed := signedText(t, gpu, puts[0].Copies[1])
+	text, err := contract.OpenSealed(strings.TrimSpace(string(private)), contract.EnvSealContext(signtest.Workspace, gpu.ID, puts[0].ValuesFileRef, sealed.Version), sealed.Sealed)
 	if err != nil || string(text) != "A=s3cret-1\nB=s3cret-2\n" {
 		t.Errorf("the server opens %q %v", text, err)
 	}
 
 	// What the owner lets sync may stand readable at the hub all the same.
-	if code, _, errOut := r.run(t, "", "spaces", "allow-secret", "work", "shop/web/", "--yes"); code != 0 {
-		t.Fatalf("allow-secret: %d %q", code, errOut)
+	const words = "four words are good"
+	aPassword(t, world, words)
+	if said, err := hereYes(t, r, world, contract.HereAsk{Kind: contract.HereSecret, SpaceID: r.spaceID, Pattern: "shop/web/"}, "1", words); err != nil ||
+		!strings.Contains(said, "Now: shop/web/.env.local.") || !strings.Contains(said, `allowed "shop/web/" in work`) {
+		t.Fatalf("allow-secret: %v %q", err, said)
 	}
 	if code, out, _ := r.run(t, "", "values", "send", filepath.Join(work, "shop")); code != 0 || strings.Count(out, "your hub can read it") != 1 ||
-		!strings.Contains(out, "web/.env.local: 1 value\n    gpu-box: sealed and sent\n    you let it sync (") {
+		!strings.Contains(out, "web/.env.local: 1 value\n    your recovery code: sealed and sent\n    gpu-box: sealed and sent\n    you let it sync (") {
 		t.Errorf("a file that the owner lets sync: %d %q", code, out)
 	}
 
@@ -129,7 +108,7 @@ your hub cannot read what is sealed, and a server gets it only after your yes
 		w.WriteHeader(http.StatusNoContent)
 	})
 	if code, out, errOut := r.run(t, "", "values", "forget", filepath.Join(work, "shop/web")); code != 0 || !strings.HasPrefix(out, "shop/web: your hub forgot") ||
-		len(forgot) != 1 || !strings.HasPrefix(forgot[0], "root=shop%2Fweb&spaceId=spc_") {
+		len(forgot) != 1 || !strings.HasPrefix(forgot[0], "recovery=1&root=shop%2Fweb&spaceId=spc_") {
 		t.Errorf("forget: %d %q %q, asked %q", code, out, errOut, forgot)
 	}
 	if code, _, _ := r.run(t, "", "values", "forget", "a", "b"); code != exitUsage || len(forgot) != 1 {
@@ -146,51 +125,6 @@ your hub cannot read what is sealed, and a server gets it only after your yes
 	}
 }
 
-// values.md §3.3: for a server whose key nobody read over SSH, `values send` takes the one that the owner's passkey signed,
-// with the passkeys that the daemon keeps.
-func TestValuesSendAfterAYes(t *testing.T) {
-	r := newRig(t, true)
-	cfg, err := (&Env{Home: r.home}).loadConfig()
-	if err != nil {
-		t.Fatal(err)
-	}
-	_, key, err := contract.NewSealKey()
-	if err != nil {
-		t.Fatal(err)
-	}
-	k := ownertest.New(t, "psk_1")
-	statement := contract.ValuesYesStatement{Lunafold: "values-yes", V: 1, DeploymentID: cfg.DeploymentID, PasskeyID: k.ID,
-		Project: &contract.ValuesProject{SpaceID: r.spaceID, Root: "shop"},
-		Keys:    []contract.YesKey{{DeviceID: "dev_box", SealKey: key}}, At: 1, Nonce: strings.Repeat("A", 43)}.Text()
-	y := k.Yes(t, cfg.DeploymentID, cfg.RouterURL, 1, func(c *ownertest.Ceremony) { c.Statement = statement })
-	r.router.Handle("GET /v1/devices", func(w http.ResponseWriter, _ *http.Request) {
-		_ = json.NewEncoder(w).Encode(contract.DevicesResponse{Devices: []contract.Device{{DeviceID: "dev_box", Kind: contract.DeviceMachine, Name: "gpu-box", SealKey: key}}})
-	})
-	r.router.Handle("GET /v1/values", func(w http.ResponseWriter, _ *http.Request) {
-		_ = json.NewEncoder(w).Encode(contract.ValuesView{Yeses: []contract.ValuesYes{{YesID: "yes_1", Statement: y.Statement,
-			ClientDataJSON: y.ClientDataJSON, AuthenticatorData: y.AuthenticatorData, Signature: y.Signature}}})
-	})
-	r.router.Handle("PUT /v1/values/files", func(w http.ResponseWriter, q *http.Request) {
-		var req contract.PutValuesFileRequest
-		_ = json.NewDecoder(q.Body).Decode(&req)
-		res := contract.PutValuesFileResponse{Copies: []contract.CopyResult{}}
-		for _, c := range req.Copies {
-			res.Copies = append(res.Copies, contract.CopyResult{To: c.To, Status: contract.CopyStored, Version: c.Version})
-		}
-		_ = json.NewEncoder(w).Encode(res)
-	})
-	shop := filepath.Dir(writeIn(t, filepath.Join(r.home, "work"), "shop/.env", "A=s3cret-1\n", 0o600))
-	if code, out, errOut := r.run(t, "", "values", "send", shop); code != 0 || !strings.Contains(out, "nothing is sealed for gpu-box: this computer does not know its key") {
-		t.Errorf("without a passkey here: %d %q %q", code, out, errOut)
-	}
-	owner.Open(config.PathsIn(filepath.Join(r.home, ".lunafold")).StateDir, cfg.RouterURL, "", slog.New(slog.DiscardHandler)).
-		Apply(cfg.DeploymentID, ownertest.Proof(nil, k.Public(t)))
-	if code, out, errOut := r.run(t, "", "values", "send", shop); code != 0 || !strings.Contains(out, "gpu-box: sealed and sent") {
-		t.Errorf("with it: %d %q %q", code, out, errOut)
-	}
-}
-
-// A folder that is reached by a link, or typed in another case where the disk folds names, is the same folder.
 func TestSpaceOf(t *testing.T) {
 	home := t.TempDir()
 	writeIn(t, home, "Dev/App/web/a.txt", "", 0o644)
@@ -340,13 +274,13 @@ func real(t *testing.T, p string) string {
 	return r
 }
 
-// The owner needs none of these commands: they work, and the help does not name them.
-func TestValuesAreNotInTheHelp(t *testing.T) {
+// The help names the one that a person needs, and what is wrong with a line is answered with how each of them is written.
+func TestValuesUsage(t *testing.T) {
 	r := newRig(t, true)
-	if _, out, errOut := r.run(t, "", "help"); strings.Contains(out+errOut, "values") || strings.Contains(out+errOut, "seal-key") {
-		t.Errorf("the help names them: %q", errOut)
+	if _, out, errOut := r.run(t, "", "help"); strings.Count(out+errOut, "lunafold values ") != 1 || !strings.Contains(errOut, "lunafold values allow <server>") {
+		t.Errorf("the help: %q", errOut)
 	}
-	for _, args := range [][]string{{}, {"nonsense"}, {"send", "a", "b"}, {"send", "--to", "x"}, {"make"}, {"make", "A", "--stdin"}, {"make", "A", "--file"}} {
+	for _, args := range [][]string{{}, {"nonsense"}, {"send", "a", "b"}, {"send", "--to", "x"}, {"trust", "--ssh", "box"}, {"allow"}, {"allow", "--all"}, {"take-back", "a", "b", "c"}, {"make"}, {"make", "A", "--stdin"}, {"make", "A", "--file"}} {
 		if code, _, errOut := r.run(t, "", append([]string{"values"}, args...)...); code != exitUsage || !strings.Contains(errOut, "usage: lunafold values send") {
 			t.Errorf("%q: %d %q", args, code, errOut)
 		}
