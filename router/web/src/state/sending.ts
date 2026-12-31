@@ -115,7 +115,8 @@ export async function sendTap<T>(tap: Omit<Tap, "owner" | "by" | "until">, { lif
         const left = await claim(id, at);
         if (left === null && outs === began) return null;
         if (left) {
-          await pause(left);
+          // It looks again soon: the other page may have sent it long before its time is over.
+          await pause(Math.min(left, D.webTapWaitMinMs));
           continue;
         }
       }
