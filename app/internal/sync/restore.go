@@ -2,7 +2,9 @@ package sync
 
 import (
 	"context"
+	"maps"
 	"net/url"
+	"slices"
 	"time"
 
 	"github.com/hazemdawahi/lunafold/app/internal/contract"
@@ -77,11 +79,22 @@ func (e *engine) countBack() {
 			b.missing[p] = missingFile{i, size}
 		}
 	}
+	// What this disk can never hold is no part of a count: it is named, once for a whole folder.
+	skipped, refused := e.skippedChanges(), map[string]bool{}
+	never := func(p string) bool {
+		for ; p != "" && len(skipped) > 0; p = parentOf(p) {
+			if neverHere(skipped[p].Rule) {
+				refused[p] = true
+				return true
+			}
+		}
+		return false
+	}
 	for p, r := range e.recs {
 		if !r.observed() && (baseOf(p) == ".git" && r.Kind == contract.EntryFile || treeEntry(p) != "") {
 			continue // skipped for good, since it points outside the synced folders (state.md §12.1)
 		}
-		if r.remote() && (r.observed() || !e.leftOut(p)) {
+		if r.remote() && (r.observed() || !e.leftOut(p) && !never(p)) {
 			add(p, r.Kind, r.Size, r.Local.MtimeNs/int64(time.Millisecond), r.observed())
 		}
 	}
@@ -94,6 +107,13 @@ func (e *engine) countBack() {
 		if it.entry != nil && e.recs[p] == nil && e.coming[p] == nil {
 			add(p, it.entry.Kind, it.entry.Size, it.entry.MtimeMs, false)
 		}
+	}
+	if len(refused) > 0 {
+		i, ok := index[""]
+		if !ok {
+			i, b.projects = len(b.projects), append(b.projects, contract.ProjectRestore{SpaceID: e.ns})
+		}
+		b.projects[i].Refused = slices.Sorted(maps.Keys(refused))
 	}
 	e.mu.Lock()
 	e.back = b
