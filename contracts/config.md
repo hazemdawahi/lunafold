@@ -66,14 +66,14 @@ Other files in `~/.lunafold/` (all 0600 unless noted):
 | `state/sending/<jobId>.json` (dir 0700) | A3 | A start that this computer still sends (jobs.md §14.7), for the other programs of Lunafold here: `{ "v": 1, "jobId", "deviceId", "machine", "name", "spaceId", "since" }`, with the short name and never the command. The program that sends it holds a lock on the file (`flock`, on Windows `LockFileEx`) and removes the file at the end. One that nobody holds, older than `daemonLockRetryMs`, is of a program that was killed: whoever reads it removes it. |
 | `state/agent-tools.json` | A3 | In which agents Lunafold wrote its tools (jobs.md §14), so that an entry that the person deleted does not come back: `{ "entries": [ { "agent", "file", "made"?, "deleted"? } ] }`. |
 | `kept/<agent>/` (0700) | A2 | The files of the setup that another laptop's version replaced or removed here, for `setupKeptDays`: a folder for each time, and an index (state.md §13.7). Never synced. |
-| `kept/files/<UTC time>/<path>` (0700) | A1 | What was here before a change that could not be compared with it, and before `lunafold restore`, for `setupKeptDays` (state.md §18.5, §18.9). On a server `/data/state/kept/files/`. Never synced. |
+| `kept/files/<UTC time>/<path>` (0700) | A1 | What was here before a change that could not be compared with it, and before `lunafold restore`: until the person saw the line about it, and then for `setupKeptDays` (state.md §18.5, §18.9). On a server `/data/state/kept/files/`. Never synced. |
 | `tooling/devices/<deviceId>.json` | A2 | The tool lists of the owner's other laptops (state.md §13.7). |
 | `state/power.json` | A3 | The servers this laptop may stop and start with a provider's own tool: ids, the tool's path, the name of its sign-in; never a credential (power.md §5.2). |
 | `state/power-orders.json` | A3 | The orders for servers that this laptop got in the last `powerOrderKeptMs` (0600): each id, when it came and its answer; never a key (power.md §10.2). |
 | `state/owner.json` | A3 | The owner's passkeys (public keys) that this device trusts, and his yes to Auto mode and Bypass permissions (auth.md §4.5). A machine keeps it as `/data/state/owner.json`. Read again at every `welcome`. |
 | `state/values.json` | A3 | What this computer last sent or saw of environment files: places, versions, hashes and the public keys that it sealed for, never a value, and the projects that were ever sent (values.md §4.4). The daemon and `lunafold values send` write it, one at a time. Losing it only makes the computer look again. |
-| `state/values.lock`, `state/seal-keys.lock` | A3 | Empty: a process holds an exclusive `flock` on the first while it reads environment files and changes `state/values.json`, and on the second while it changes `seal-keys.json` (values.md §3.3, §4.5). |
-| `seal-keys.json` | A3 | The machines' keys that this computer read over SSH: public halves, pinned by `lunafold values trust`, which setup runs too, the ids of the machines and computers that were removed, and the owner's keys that this computer checked (values.md §3.3, §10.2, §11.3). A pinned key counts more than one that a yes names. |
+| `state/values.lock` | A3 | Empty: a process holds an exclusive `flock` on it while it reads environment files and changes `state/values.json` (values.md §4.5). |
+| `seal-keys.json` | A3 | From before the lists of machines: nothing reads or writes it any more (values.md §12.1). |
 | `state/values/key` | C2, A3 | The private half of this computer's seal key (values.md §10.1), in a folder 0700. `lunafold join-check` writes it at a join, the daemon at its first start without one. It never leaves the computer. Losing it makes a new key: the values of other computers come again only after a new yes. |
 | `state/values-here.json` | A3 | What came from the owner's other computers: places, versions, the names whose value here is another one, and the owner's word that a managed or shared computer may have them (values.md §10.4, §10.5). Never a value. |
 | `state/copies/` (0700) | A3 | Own copies (copies.md): `<copyId>.json` for each copy, with what an operation was about to change (copies.md §11); `<copyId>.log`, the output of its newest check; the scripts the owner approved; the hook that holds a branch (copies.md §8), in `hooks/`; lock files. Format private to `app/internal/copies/`. Losing it loses no work: each copy stays a git worktree on its branch, whose lock names the copy. |
@@ -152,6 +152,7 @@ as with the Keychain. Who signs in to the PC over SSH has no credentials there: 
 | `DELETE /v1/wrapper/{wrapperId}` | wrapper | — | `204` | Wrapper exiting. |
 | `POST /v1/sync/flush` | CLI, `lunafold mcp`, A3 internal tests | `{ "namespace": string\|null, "folder"?: string, "data"?: true, "for"?: string }` | `{ "heads": { "<ns>": seq }, "applied"?: { "<spaceId>": seq }, "pending"?: { "count": int, "files": [ { "path", "size"?, "data"?, "changedAt"?, "input"? } ] }, "databases"?: { "count": int, "files": [ { "path", "router"?, "unfinished"? } ] }, "bigDatabases"?: [string], "secretSettings"?: [string], "data"?: true, "conflicts"?: [ { "path", "copy", "kept"? } ] }` | Uploads everything pending, returns the reached commit seqs. `applied` is, for each space, the later of this computer's last commit and what it has applied: `heads` alone can be older than what the person sees in the folder. "What a flush leaves behind" below. |
 | `GET /v1/sync/applied?namespace=<spaceId>&folder=<path>` | CLI, `lunafold mcp` | — | `{ "seq": int, "holds"?: string, "refused"?: { "path", "rule", "database"? } }` | What has arrived here of the project of `folder`: the last commit of which every file is on this disk, and in `holds` the first file that waits. It counts no commit of this computer, as `applied` of a flush does: an own commit 100 does not prove that another device's commit 90 is here. `refused` is the first file of the project whose version of the router could not be written, so an older one is here, with the `rule` of its warning (files-api.md §3.2): such a file is not waited for. With `database: true` it is a SQLite database that a program here has open while a version of another device waits for it (state.md §8.3), which is only named when there is no other file. `404 not_found` for a space that is not linked here. |
+| `POST /v1/sync/results` | CLI, `lunafold mcp` | `{ "namespace": string, "folder": string, "paths": [string], "check"?: true }` | `{ "refused"?: { "path", "why" }, "missing"?: { "count": int, "path", "size": int, "rule"? } }` | About the files and folders that a command on another machine brings home (jobs.md §13.12); `folder` is where it runs. With `check`: the first of `paths` that can be no result, and why. Without it: what the hub has at or below `paths` and this disk has not, as far as this computer read the feed, with the `rule` that keeps the first one away: `busy` while a command runs in the project here, or that of its warning (files-api.md §3.2). Those that wait are tried again at once. `404 not_found` for a space that is not linked here. |
 | `POST /v1/sync/pause` | CLI, tray | `SyncPauseRequest { "spaceId": string\|null, "forMs"?: int }` | `204` | Pause syncing (all spaces when null) until `forMs` from now; the end is in `pausedUntil` (below). `422 invalid_request` (`field: forMs`) under 1 or over `syncPauseMaxMs`. |
 | `POST /v1/sync/resume` | CLI, tray | `{ "spaceId": string\|null }` | `204` | Resume syncing (all spaces when null). |
 | `POST /v1/sync/rescan` | CLI | `{ "spaceId": string\|null }` | `204` | Full rescan now. |
@@ -251,6 +252,9 @@ variable. The router (§4), the program on a computer or a machine (the daemon, 
 each read it once, from their own environment. None of them follows another one's word (D-1080). Our own end to end tests
 run without it, as people get Lunafold, unless a test is about these sessions (D-1130).
 
+**What else sleeps in this version** is in launch.md, with the variable that wakes it in a test: `LUNAFOLD_AWAKE`. The
+program and setup read it only with `LUNAFOLD_TEST_HOOKS=1` (D-1391).
+
 **While it is off** Lunafold is the program in the background alone: files, settings and the conversations of an agent
 that a person runs in his own window. Everything else in these contracts about a session of our own holds only with `on`:
 
@@ -279,7 +283,7 @@ holds while it is asleep is data-moves.md §2.1.
 "lastError": ErrorBody\|null }, "mode": "auto"\|"laptop"\|"cloud"\|null, "awake": bool, "spaces": [ { "spaceId", "path",
 "state": SyncState, "pendingUploads": int, "pendingDownloads": int, "lastSyncAt": int\|null, "waiting"?: SyncWaiting
 (stream.md §7.6), "lastError"?: ErrorBody, and the fields of SyncDetails } ], "leases": [ { "sessionId", "epoch": int,
-"expiresAt": int } ], "guards": [LocalGuard], "warnings"?: [Warning], "agentFiles"?: [NamespaceSyncStatus], "staying"?: [ { "agent": string, "sessions"?: int, "tooOld"?: true } ] }` where `SyncState` = `idle`\|`syncing`\|`paused`\|
+"expiresAt": int } ], "guards": [LocalGuard], "warnings"?: [Warning], "agentFiles"?: [NamespaceSyncStatus], "staying"?: [ { "agent": string, "sessions"?: int, "tooOld"?: true } ], "hub"?: { "usedBytes": int, "limitBytes": int }, "unsigned"?: [string] }` where `SyncState` = `idle`\|`syncing`\|`paused`\|
 `paused_root_missing`\|`guard_pending`\|`error` and `LocalGuard` = `{ "spaceId", "reason": "root_missing"\|"batch_threshold"\|
 GuardReason, "deleteCount": int, "confirmationId": string\|null }`: `root_missing` and `batch_threshold` are held on this
 laptop (`confirmationId` null); a guard the router holds for this laptop's commit carries the router's `GuardReason`
@@ -287,8 +291,13 @@ laptop (`confirmationId` null); a guard the router holds for this laptop's commi
 `confirmationId`.
 
 `warnings` are those of `device.status`, and `agentFiles` has the agents' own files, one entry for each agent namespace.
+`hub` is how full the router is: `usedBytes` of `limitBytes` (`storageBudgetBytes`). `lunafold status` asks the router for it
+itself, and leaves it out when it is not connected or gives no answer in time (D-1408). It says it in one line when
+something waits or `storageWarnPercent` is reached, and names what waits.
 `staying` has an entry for each agent of which sessions stay on this computer: `sessions` of them were edited or forked,
 or the agent's program here is `tooOld` for any (agents.md §8.5). `lunafold status` says one line for each, else nothing.
+`unsigned` has whole sentences, which `lunafold status` shows as they are: what came that none of the owner's machines
+signed, and what is wrong with their list (trust.md §15.3, state.md §18.13).
 `router` has `"stopped": true` once the connection ended for good (modes.md §5.5), and the `code` of its `lastError` says
 why: `unauthorized`, `forbidden`, `unsupported_version` or `duplicate_instance`. The three are absent from an older daemon.
 
@@ -396,6 +405,7 @@ Names are exact. B1 reads them; C2 writes them; B3 and B2 never read env directl
 | `LUNAFOLD_INSTALL_SHA256` | var | 64 lowercase hex | no | SHA-256 of the `deploy/install.sh` in the npm package that was deployed: the installer of a server added later has to be this one. The router puts it into the line to paste (machine.md §6.6), and offers none without it. |
 | `LUNAFOLD_SESSIONS` | var | `on` | no | For tests, no setting: whether Lunafold runs sessions of its own (§3, "Sessions of our own"; D-1080). Setup writes it only when `LUNAFOLD_SESSIONS=on` is in its own environment, so the next deploy without it takes it away. The router reads it once at its start and says it as `agentSessions` (files-api.md §14.1). |
 | `LUNAFOLD_BIG_FILES` | var | `on` | no | For tests, no setting: whether there is a separate way for very large files (§3, D-1375). Setup never writes it. The router reads it once at its start. |
+| `LUNAFOLD_AWAKE` | var | names of launch.md §1 with commas, or `all` | no | For tests, no setting: what is awake of what sleeps in this version. Only the test harness gives it, to `wrangler dev`; setup never writes it, so no deployment has it (D-1391). |
 | `LUNAFOLD_ZONE_BODY_LIMIT_BYTES` | var | integer string | no | Zone request-body limit when on a Business/Enterprise custom domain; default `100000000`. |
 | `LUNAFOLD_WEBDAV_PUT_MAX_BYTES` | var | integer string | no | Overrides `webdavPutMaxBytes`; must be ≤ the zone body limit. |
 | `FLY_APP_NAME` | var | Fly app name | if provider `fly` | |
@@ -532,7 +542,8 @@ Defined in machine.md §1.4 (names, types, required, secret or not). Summary of 
 Code signs in by itself, agents.md §3.10; `CLAUDE_CODE_OAUTH_TOKEN` only on a machine from before D-355),
 `LUNAFOLD_AGENT_CREDENTIAL_SET_AT`, `LUNAFOLD_PROVIDER`, `LUNAFOLD_IDLE_EXIT`, `LUNAFOLD_DATA`,
 `LUNAFOLD_PATH_MODE`, `LUNAFOLD_LOG_LEVEL`, `LUNAFOLD_HOST_NAME` (the server's own name), and for tests only
-`LUNAFOLD_ACP_AGENT_COMMAND` (IM-16), `LUNAFOLD_SESSIONS` and `LUNAFOLD_BIG_FILES` (§3).
+`LUNAFOLD_ACP_AGENT_COMMAND` (IM-16), `LUNAFOLD_SESSIONS`, `LUNAFOLD_BIG_FILES` (§3) and, with `LUNAFOLD_TEST_HOOKS=1`,
+`LUNAFOLD_AWAKE` (launch.md §2).
 
 ## 6. Deployment settings (router, owner-editable)
 
@@ -943,8 +954,10 @@ made the deployment (`JoinDeviceResponse.place`), else at `~/<workspace's name>`
 **iCloud Drive** syncs the same files and can take them off the disk. A folder in it is linked only when the owner names
 it, and one line says so.
 
-**The size** does not matter: nothing goes up past `storageBudgetBytes` without the owner's own change of it, and what has
-no room waits on the computer, project by project, the one used last first (state.md §2.5, D-807). On Linux setup counts
+**The size** does not matter for the choice of the folder: nothing goes up past `storageBudgetBytes` without the owner's own
+change of it, and what has no room waits on the computer, project by project, the one used last first (state.md §2.5,
+D-807). Before the first upload setup says what fits, and asks when not everything does (state.md §2.6). Where nobody can
+be asked, `--keep-here <name>` and `--send-what-fits` are the answers, for `init` and for `join`. On Linux setup counts
 the folders that would sync, since the system watches each by itself, and says when its limit is lower.
 
 ## 8. Naming of plan caps
@@ -1127,7 +1140,7 @@ the value is the same on both plans.
 | sync | `configDeleteWaitMs` | 300000 | | O | A2 | a laptop deletes a stored setup file once its own has been gone this long: removing a big Claude folder takes a while, and what is gone with the folder is never deleted (state.md §13.7) |
 | sync | `configLostResendHours` | 24 | | L | A2 | how often a laptop sends again a setup file of its own that a laptop from before D-390 deleted (state.md §13.7) |
 | sync | `configCommitsPerHourMax` | 30 | | L | A2 | commits of a laptop to the config class, an hour: one for the passes that send something, one for the two files that a machine joins; those of a quiet hour are saved up (state.md §13.7) |
-| sync | `setupKeptDays` | 30 | | L | A2 | a setup file that another laptop's version replaced or removed stays this long in `~/.lunafold/kept/` (state.md §13.7) |
+| sync | `setupKeptDays` | 30 | | L | A2 | a setup file that another laptop's version replaced or removed stays this long in `~/.lunafold/kept/` (state.md §13.7), and a file in `kept/files/` from when the person saw the line about it (state.md §18.5) |
 | sync | `setupTextMergeMaxBytes` | 1048576 | | L | A2 | a larger text file of the setup is merged as one value, not by lines (state.md §13.7) |
 | sync | `setupTextMergeMaxLines` | 20000 | | L | A2 | the same for one with more lines |
 | sync | `setupLastValuesMax` | 2 | | L | A2 | when nothing else of a setup file is left, a person took out at most this many values at once; more, and a program made the file again (state.md §13.7) |
@@ -1167,6 +1180,9 @@ the value is the same on both plans.
 | storage | `blobBatchMaxCount` | 256 | | L | A1, B1 | |
 | storage | `blobBatchItemMaxBytes` | 1048576 | | L | A1, B1 | |
 | storage | `blobRecheckAfterMs` | 259200000 | | L | A1, A2, B2 | re-run the missing check when it is older than this at the commit (state.md §2.2) |
+| storage | `downloadRequestMaxS` | 3600 | | L | A1 | one request for contents ends after this long, also while bytes still come (files-api.md §1, D-1512). Four requests of `blobBatchMaxBytes` at a time end in it from about 10 KB a second on |
+| storage | `downloadPartKeepS` | 259200 | | L | A1 | a scan removes what a cut download left once nothing was written to it for this long (state.md §5.5, D-1511) |
+| storage | `uploadAnswerExtraMaxMs` | 120000 | | L | A1 | once the last byte of a request is handed to the system, its answer may take `offlineAfterMs` and this much more for a body of 4 MiB, less for a smaller one in proportion (files-api.md §1, D-1514) |
 | storage | `pageMax` | 1000 | | L | B1 | index, entries, changes pages |
 | storage | `historyPageMax` | 100 | | L | B1 | |
 | storage | `historyRetentionDays` | 30 | | S | B1 | DESIGN §15 |
@@ -1437,6 +1453,7 @@ the value is the same on both plans.
 | starts | `runFollowMs` | 5000 | | L | A3 | between two looks at the jobs that starts made (jobs.md §13.5), and before the second look at a database that a program has open, at a start (§3) and at an end (jobs.md §13.9) |
 | starts | `runUnknownLookMs` | 600000 | | L | A3 | a start of which nobody knows whether it began is looked at every `runFollowMs` for this long, since its command can begin late (jobs.md §13.5) |
 | starts | `runResultsSendMs` | 60000 | | L | A3 | the longest that one flush of a target may take: after the end of a job, before it is tried again (jobs.md §13.9), and once for a file that it could not write (jobs.md §13.4) |
+| starts | `runResultsMax` | 8 | | L | A3, B1 | files and folders that a start can name to come home (jobs.md §13.12) |
 | starts | `runSmallAskMs` | 2000 | | L | A3 | what the caller asks git and the project's files for a start; without an answer it goes on without it (jobs.md §14.3). `lunafold status` waits as long for the hub's list of jobs (jobs.md §13.11) |
 | starts | `runApartAskMs` | 86400000 | | L | A3 | how often a computer looks whether a company or another person looks after it, which decides `runJobs` when it is absent (§1) |
 | starts | `toolFileMaxBytes` | 5242880 | | L | A3 | the largest settings file of an agent into which Lunafold writes its tools (jobs.md §14) |
@@ -1744,6 +1761,7 @@ the value is the same on both plans.
 | setup | `setupLookHeadBytes` | 65536 | | L | A3 | it reads the first this many bytes of each |
 | setup | `setupNamesShown` | 4 | | L | C2 | names of projects that setup shows before the first upload; the others are a number (keep-here.md §9) |
 | setup | `setupNamesWaitMs` | 1000 | | L | C2 | the step after the folder waits at most this long for these names, so that they stand on the screen before a browser covers it (keep-here.md §9) |
+| setup | `setupRoomCheckMs` | 300000 | | L | C2 | setup waits at most this long for `lunafold first-look --room` (state.md §2.6), which looks at every file of the folder; no answer by then counts as one that nobody knows |
 | setup | `setupKeepListMax` | 40 | | L | A3, C2 | projects in setup's list to choose from, last used first (keep-here.md §9) |
 | setup | `setupSignOutTimeoutMs` | 10000 | | L | C2 | the end of setup's own Cloudflare sign-in waits this long for `wrangler logout`; then its folder goes (§4, D-635) |
 | setup | `setupR2PollMs` | 5000 | | L | C2 | while R2 is off, setup asks Cloudflare this often whether it is on (§4) |

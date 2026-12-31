@@ -53,11 +53,12 @@
         "0",
         "1798599999000",
         "",
+        "0",
         "0"
       ],
-      "hash": "e4a7bef9a64315b78265c1cf2a0278798a8779f699222f232cbbd58fc36d4af4",
+      "hash": "8fbc0eb17c2cd78b41b075d538813a83ce0a2e298947c2e5356d7195bd18933e",
       "signer": "MacBook Air, day key",
-      "sig": "0-Ez9b7VnkRTRNNFVOq7kJLNqRiwVSEjDChFKNeB1tQnzslA62EaAZuvZ1aGfadr5DJACDKa2GtubwifcPQ7CQ"
+      "sig": "naBPShTIWN4DBS5hvhqhUmV6JJSnJxSk5mFRGwdmLEDwo1bkj8imSPLwfLSKJOhm5zJWWajzaCbzxAHKcVjtDA"
     },
     {
       "name": "a delete by a server",
@@ -79,11 +80,39 @@
         "0",
         "0",
         "",
+        "0",
         "0"
       ],
-      "hash": "3d8627aca2b1b3c34eef0b121eea7b2b4b9a25fa6840e48ac1ff41b7270402a2",
+      "hash": "418aedf055cc0bd2330757fa57053f108199e2d89bbbf6a408a7b374fed0d7ee",
       "signer": "gpu-box, day key",
-      "sig": "hkBxCh3Y325X_KYXGuINPAsgJMeQRjyddYs3lDF8nE44-uwfzkHX424HC43J_UeI0iko_hfN64wnjMOttalhAA"
+      "sig": "AZ-TtMnAutNj30dnbMdY5xMDFGh_PcdbHZadZi70jRr4DAZ4xcBSWxc7pWseUnVvG7V7-lejeP54k6DRXninCQ"
+    },
+    {
+      "name": "a result by a server",
+      "purpose": "change",
+      "head": {
+        "format": 1,
+        "key": 0,
+        "by": "dev_01kdq0000000000000000000cc",
+        "list": 2,
+        "chain": "6a9f91ea98f63e42"
+      },
+      "parts": [
+        "spc_01kdq0000000000000000000dd",
+        "work/shop/out/model.txt",
+        "file",
+        "0",
+        "1798600000002",
+        "2a5527911074eff7256130a12723695e88267076d21b2c3244e51b3f96be1a04",
+        "0",
+        "1798599999000",
+        "",
+        "0",
+        "1"
+      ],
+      "hash": "5884065bda7876de5d93c60b267484e6a8bc96ed159a7803a2d14224d36d0c46",
+      "signer": "gpu-box, day key",
+      "sig": "fA9lW66b2KBpbMGmHYjT9EdHM1bayk1aDNAo2l1iuWIILHkQwg_yHDvbUrW8eNGpacThfw6e_FKctAddqehUAg"
     },
     {
       "name": "list 1, by the recovery code",

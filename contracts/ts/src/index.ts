@@ -267,6 +267,9 @@ export const DEFAULTS = {
   blobBatchMaxCount: 256,
   blobBatchItemMaxBytes: 1048576,
   blobRecheckAfterMs: 259200000,
+  downloadRequestMaxS: 3600,
+  downloadPartKeepS: 259200,
+  uploadAnswerExtraMaxMs: 120000,
   pageMax: 1000,
   historyPageMax: 100,
   historyRetentionDays: 30,
@@ -502,6 +505,7 @@ export const DEFAULTS = {
   runFollowMs: 5000,
   runUnknownLookMs: 600000,
   runResultsSendMs: 60000,
+  runResultsMax: 8,
   runSmallAskMs: 2000,
   runApartAskMs: 86400000,
   toolFileMaxBytes: 5242880,
@@ -770,6 +774,7 @@ export const DEFAULTS = {
   setupLookSessions: 500,
   setupLookHeadBytes: 65536,
   setupNamesShown: 4,
+  setupRoomCheckMs: 300000,
   setupNamesWaitMs: 1000,
   setupKeepListMax: 40,
   setupSignOutTimeoutMs: 10000,
@@ -1419,6 +1424,8 @@ export interface Entry {
   wasData?: number;
   /** A laptop committed this never-synced-list path under its per-space override (state.md §10.3). */
   neverSyncOverride?: true;
+  /** The result of a command that was asked for by its name: a device writes it although git ignores the path (state.md §10.5). */
+  result?: true;
   /** Whose bytes these are, when the writer only renamed, copied or touched the file (state.md §4.1). */
   bytesFrom?: WriterId;
   /** What the machine that wrote it signed (state.md §18), as it came. Absent: nothing did. */
@@ -1457,6 +1464,8 @@ export interface PutChange {
   fromData?: number;
   /** Laptops only (state.md §10.3). */
   neverSyncOverride?: true;
+  /** Devices only: the result of a command that was asked for by its name (state.md §10.5). */
+  result?: true;
   /** The other writer whose bytes these are, when this device only renamed, copied or touched the file (state.md §4.1). */
   bytesFrom?: WriterId;
   /** This device's signature over the change (state.md §18.1). */
@@ -2450,6 +2459,8 @@ export interface DaemonStatus {
   staying?: DaemonStaying[];
   /** Sentences for `lunafold status`: what came that none of the owner's machines signed, and what is wrong with their list. */
   unsigned?: string[];
+  /** How full the router is. `lunafold status` asks it, and leaves this out without an answer; the daemon does not know it. */
+  hub?: { usedBytes: Bytes; limitBytes: Bytes };
 }
 /** `sessions` of them were edited or forked, or the agent's program here is `tooOld` for any. */
 export interface DaemonStaying {
@@ -2570,6 +2581,22 @@ export interface AppliedResponse {
   holds?: RelPath;
   /** The first file whose version of the router this computer could not write. */
   refused?: RefusedFile;
+}
+/** Control `POST /v1/sync/results` (config.md §3): `check` asks whether the paths can be results, else whether they are here. */
+export interface SyncResultsRequest {
+  namespace: SpaceId;
+  /** Where the command runs. */
+  folder: RelPath;
+  /** 1 to `runResultsMax`. */
+  paths: RelPath[];
+  check?: true;
+}
+export type ResultRefusal = "outside" | "git" | "private" | "builtin" | "rule" | "protected" | "link";
+export interface SyncResultsResponse {
+  /** Of a check: the first path that is no result. */
+  refused?: { path: RelPath; why: ResultRefusal };
+  /** What the hub has below the paths and this disk has not. `rule` is why the first one cannot land; absent: it is on its way. */
+  missing?: { count: number; path: RelPath; size: number; rule?: string };
 }
 /** `rule` is that of its warning, such as `no_permission`. */
 export interface RefusedFile {
@@ -2739,6 +2766,35 @@ export interface FolderSize {
   over: boolean;
 }
 /**
+ * `lunafold first-look --room`: what of the linked folder goes up for the first time, and whether the router has room for it
+ * (state.md §2.6). Bytes are counted with `blobOverheadBytes` for each file.
+ */
+export interface RoomCheck {
+  files: Count;
+  bytes: Bytes;
+  /** What first copies can still take. Absent: the router did not say. */
+  roomBytes?: Bytes;
+  storage?: StorageKind;
+  /** All of it goes. False also when nobody knows. */
+  fits: boolean;
+  /** A free day of the router is too short for it. */
+  days?: true;
+  /** The largest first, at most `setupKeepListMax`; `more` counts the others. */
+  projects: RoomProject[];
+  more: Count;
+  /** Files over `maxFileBytes`, the largest first, at most `syncProblemsMax`: they stay on this computer. */
+  tooLarge: { path: RelPath; bytes: Bytes }[];
+  tooLargeMore: Count;
+}
+export interface RoomProject {
+  /** `""`: the linked folder itself. */
+  path: RelPathOrRoot;
+  files: Count;
+  bytes: Bytes;
+  /** No room is left for it when all goes up in the order of the sync. */
+  waits?: true;
+}
+/**
  * `lunafold first-look --projects`: what syncs as one in a folder that setup may link, the last used first: repositories
  * (worktrees with theirs), and folders directly below it with a file or a session outside of one.
  */
@@ -2757,6 +2813,8 @@ export interface FolderProjects {
 import type { JobElsewhere, JobFrom, JobId, JobRef, JobView } from "./jobs.ts";
 import type { KeyOrder, KeyOrderResult, MachinePower, NoPlan, OffOrder, OffState, PowerAdopted, PowerOrder, PowerOrderResult, PowerReport, PowerServer } from "./power.ts";
 export * from "./jobs.ts";
+import type { SleepingFeature } from "./launch.ts";
+export * from "./launch.ts";
 import type { JobStartRequest } from "./job-start.ts";
 export * from "./job-start.ts";
 import type { Ask16 } from "./job-signed.ts";
@@ -3132,6 +3190,10 @@ export interface SyncWaiting {
   for: "room" | "day";
   /** When the used-up day ends; only with `day`. */
   until?: TimestampMs;
+  /** The projects that wait, and files that wait alone (`""`: the linked folder itself), the largest first, at most `syncProblemsMax`. */
+  names?: RelPathOrRoot[];
+  /** Those that are not in `names`. */
+  more?: Count;
 }
 export interface DeviceSyncStatus {
   state: SyncState;
@@ -4714,6 +4776,8 @@ export interface DeploymentStatus {
   ports?: PortsStatus;
   /** The router runs sessions of our own (`LUNAFOLD_SESSIONS=on`, config.md §3). Absent: off, also from an older router. */
   agentSessions?: true;
+  /** What a test woke beside sessions (launch.md §2); absent in this version. */
+  awake?: SleepingFeature[];
   /** What waits or runs on the devices, or ended lately; absent when there is none (jobs.md §10). */
   jobs?: JobView[];
   /** What a server gets with the person's yes (whole-folder.md §1). Absent from an older router, which asks for none. */

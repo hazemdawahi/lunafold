@@ -1,0 +1,16 @@
+{
+  "files": 123002,
+  "bytes": 48000000000,
+  "roomBytes": 3000000000,
+  "storage": "do",
+  "fits": false,
+  "days": true,
+  "projects": [
+    { "path": "search-model", "files": 900, "bytes": 47000000000, "waits": true },
+    { "path": "demo", "files": 122100, "bytes": 990000000 },
+    { "path": "", "files": 2, "bytes": 10000000 }
+  ],
+  "more": 0,
+  "tooLarge": [{ "path": "search-model/data/train.bin", "bytes": 6200000000 }],
+  "tooLargeMore": 0
+}

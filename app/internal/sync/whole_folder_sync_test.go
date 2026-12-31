@@ -13,7 +13,7 @@ import (
 )
 
 // What the router has is on the disk of a server with the whole folder, or it waits there by its name: also when the disk was full, and
-// also what git keeps in a .git (state.md §8.1, D-1360 to D-1362).
+// also what git keeps in a .git (state.md §8.1, D-1368).
 
 // wholeRig is a server with the whole folder, and a disk that a test makes full.
 type wholeRig struct {
@@ -132,20 +132,36 @@ func TestWholeFolderAWaitingFileKeepsItsFetch(t *testing.T) {
 		w.d.st.mu.Unlock()
 	}
 	cut(func(string) error { return routerDown() })
-	w.put(message, [2]string{head, "ref: refs/heads/next\n"}) // the second one brings the repository back
-	for range 2 {
-		if _, err := w.d.s.Flush(w.ctx, testNS); !contract.IsCode(err, contract.CodeUnavailable) {
-			t.Fatalf("Flush with the line cut: %v", err)
+	other := [2]string{"app/other.txt", "comes before what is in a .git\n"}
+	w.put(other, message, [2]string{head, "ref: refs/heads/next\n"}) // the last one brings the repository back
+	for _, round := range []string{"flush", "flush", "apply", "apply"} {
+		var err error
+		if round == "flush" {
+			_, err = w.d.s.Flush(w.ctx, testNS)
+		} else {
+			_, err = w.d.s.Apply(w.ctx, testNS)
 		}
+		if !contract.IsCode(err, contract.CodeUnavailable) {
+			t.Fatalf("%s with the line cut: %v", round, err)
+		}
+		w.d.onEngine(func(_ context.Context, e *engine) error {
+			for _, p := range []string{wholeRepo[0], message[0]} {
+				_, again := e.refetch[p]
+				if r := e.recs[p]; r.remote() && !r.observed() && !again && e.deferred[p].path == "" {
+					t.Errorf("%s is noted as known, is not on the disk, and is on no list of what waits", p)
+				}
+			}
+			return nil
+		})
 	}
 	cut(nil)
 	w.d.apply()
 	w.advance(4*gitRetry, gitRetry)
 	w.d.apply()
-	w.has(wholeRepo, message)
+	w.has(wholeRepo, message, other)
 }
 
-// forget has the server note paths as known without a file, as a build before D-1360 could leave them, and takes them off its disk.
+// forget has the server note paths as known without a file, as a build before D-1368 could leave them, and takes them off its disk.
 func (w *wholeRig) forget(paths ...string) {
 	w.t.Helper()
 	w.d.onEngine(func(_ context.Context, e *engine) error {

@@ -292,7 +292,8 @@ or the names have not come, nothing says that they are all. The key `k` opens a 
 What the person picks there, or names with `--keep-here <project>`, is written into the list of §3 before the background program
 starts. When that fails, setup ends there: nothing goes up that he chose to keep. A folder that cannot be kept alone (§1) ends
 setup with the name of its repository, and that choice is forgotten. A computer that joins has an empty folder, or its own old
-one with its list and marks, and is asked nothing.
+one with its list and marks, and is asked nothing here; `join --keep-here <project>` writes into that list too. When not everything
+has room at the router, setup asks once more, with the largest projects by name (state.md §2.6).
 
 ## 10. With signed changes (D-1239)
 

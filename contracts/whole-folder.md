@@ -66,7 +66,8 @@ All or nothing. A first copy larger than `machineSpaceMaxPercent` of the free ro
 - **On the server** the same rule stops the first copy with `space_too_large` and `insufficient_storage`, details
   `{spaceBytes, freeBytes, limitName}`. The router shows the two numbers as `fileSync.noRoom` of the `Device`. The words are
   `{server} has too little room: your projects are {size}, and it has {free} free, of which Lunafold fills at most 40 %.`
-- **A disk that gets full later** loses nothing: what does not fit waits, and is tried again (state.md §9).
+- **A disk that gets full later** loses nothing: what does not fit waits, and is tried again. The server names
+  the first file that waits and how many there are (`unsafe_path` with the rule `disk_full`, state.md §8).
 
 ## 4. A server that was removed
 

@@ -103,7 +103,7 @@ func below(root, dir string, folds bool) (p string, ok bool) {
 
 // syncs reports whether the files of a worktree go to the other devices. gitdir is the text of the file gitdir in its entry:
 // <the worktree's folder>/.git. own: it is the one on this disk. The rules are those of rules: what is sent and what comes are not
-// asked alike, since nothing new is sent from a folder whose rule file is still to come (D-1361).
+// asked alike, since nothing new is sent from a folder whose rule file is still to come (D-1368).
 func (e *engine) syncs(entry string, gitdir []byte, own bool, rules *ruleView) bool {
 	dir, p, inside := treeFolder(e.fs, e.localPath(entry), gitdir, e.diskFold() != contract.FoldNone, own)
 	if !inside {

@@ -896,8 +896,8 @@ is the signature that the machine checks.
 | Files: restore, purge | no | no | no | no | no |
 | Lists of machines: read | yes | yes | yes | yes | yes, by its own route (trust.md §11.1) |
 | Lists of machines: send one | one that a yes signed | no | no | `POST /v1/trust/new`, once, after a recovery | one that the recovery code signed, by its own route |
-| A token | with a signature by a key of the list | the same | — | — | no |
-| Join: ask, `commit`, `open`, `ready` | — | no | no | no | yes, its own |
+| A token | with a signature by a key of the list | the same | not needed | not needed | no |
+| Join: ask, `commit`, `open`, `ready` | not needed | no | no | no | yes, its own |
 | Join: `answer`, `no` | yes | no | no | no | `no`, its own |
 | Commands: start, stop, read with an answer | signed | no | no | no | no |
 | Jobs: list, and an output as the hub has it | yes | its own | read | no | no |
@@ -930,9 +930,12 @@ For the case that no computer and no code is left (trust.md §16.4). §6 stays w
 - The computer makes its keys, the new code and list 1, sends it with `POST /v1/trust/new`, and gets its token by trust.md §10.2.
 - Nothing is made anew for a server. It is added again over SSH.
 - While the first list is missing, a run that was cut goes on where it was. It asks for no second recovery.
-- **Whether a first setup was cut says the list alone:** a hub without one. A passkey of the page that is missing says nothing, since the first
-  setup makes none. So D-644 holds for a hub without a list only, and nothing but `--recover` that the owner typed ends a workspace that has
-  one.
+- **Whether a first setup was cut says the list alone:** a hub without one, **and a computer that has no `lists.json` of its own.** A passkey of the
+  page that is missing says nothing, since the first setup makes none. So D-644, the recovery that goes on without a word, holds for the two together.
+- **A computer that has a list never goes there by itself,** whatever the hub says: after a recovery files are taken without a signature (state.md §18.8), and a
+  hub that lies, or that lost its storage, says "no list" too. It sends its own lists again (trust.md §11.3). Only `--recover` that the owner typed ends its workspace.
+- `recover: true` with `passkeys: "none"`, at a hub that has a list: `409 invalid_state {state: "listed"}`. Only `passkeys: "delete"`, which `--recover` sends, takes a hub
+  with a list back.
 
 ### 13.4 What a tester breaks
 

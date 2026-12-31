@@ -148,7 +148,7 @@ func (c change) contract() contract.Change {
 		} else {
 			ch = contract.PutFile(c.path, c.base, c.digest.Chunks, c.digest.CRC32, mtime, c.st.exec())
 		}
-		ch.ConflictOf, ch.NeverSyncOverride, ch.FromData, ch.BytesFrom = c.conflictOf, c.override, c.fromData, c.bytesFrom
+		ch.ConflictOf, ch.NeverSyncOverride, ch.FromData, ch.BytesFrom, ch.Result = c.conflictOf, c.override, c.fromData, c.bytesFrom, c.result
 		return ch
 	case contract.OpMkdir:
 		ch := contract.Mkdir(c.path, c.base, mtime)
@@ -263,7 +263,7 @@ func (e *engine) filter(changes []change, kind stepKind) (ready, waiting []chang
 			continue
 		}
 		if gitMeta(c.path) {
-			g, _, _ := gitDirOf(c.path)
+			g := e.lockedRepo(c.path)
 			locked, ok := gitLocked[g]
 			if !ok {
 				locked = e.indexLocked(g)
@@ -705,7 +705,7 @@ func (e *engine) commitBatch(ctx context.Context, batch []change, guard bool, ki
 			e.refuse(err, batch)
 			return err
 		}
-		if batch = e.notOpened(ctx, e.stillIncluded(batch)); len(batch) == 0 {
+		if batch = e.notOpened(ctx, e.afterItsCommit(e.stillIncluded(batch))); len(batch) == 0 {
 			return nil
 		}
 		if e.leaseLostPending(batch) {
@@ -777,7 +777,7 @@ func (e *engine) stillIncluded(batch []change) []change {
 			waits[g] = true
 		}
 	}
-	return e.wholeStill(slices.DeleteFunc(slices.Clone(batch), func(c change) bool {
+	return e.withItsRefs(e.wholeStill(slices.DeleteFunc(slices.Clone(batch), func(c change) bool {
 		if g, _, _ := gitDirOf(c.path); waits[g] && (c.op == contract.OpDelete || gitMeta(c.path)) {
 			if e.heldUp[c.path] = c.op != contract.OpDelete; !e.heldUp[c.path] {
 				e.paid(c.path) // it goes with the file that is held, which counts
@@ -796,11 +796,15 @@ func (e *engine) stillIncluded(batch []change) []change {
 			e.paid(c.path)
 		}
 		return stays
-	}))
+	})))
 }
 
 // staysNow reports whether the rules, as upRules read them last, keep the put c on this device.
 func (e *engine) staysNow(c change) bool {
+	if c.result {
+		e.resultRules.reset()
+		return e.resultRule(c.path, false) != ""
+	}
 	d, r := e.upRules.decide(c.path, c.kind == contract.EntryDir), e.recs[c.path]
 	return d.excluded && !(r != nil && e.rules.overrideEntry(d, r.NSO))
 }
@@ -939,6 +943,9 @@ func (e *engine) committed(batch []change, res contract.CommitResult) {
 				if c.kind == contract.EntryDir {
 					r.ContentID, r.Size, r.Exec = "", 0, false
 				}
+			}
+			if c.result { // git ignores it, so it is none of the files that the scans compare
+				r.Local, r.Result, r.Got = localStat{}, true, &gotResult{V: r.Version, St: c.st}
 			}
 			e.setRec(c.path, r)
 			e.sentBack(c)

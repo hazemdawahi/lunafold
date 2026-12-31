@@ -178,7 +178,8 @@
         "notStarted": { "$ref": "#/$defs/JobNotStarted", "description": "it ended without a command" },
         "from": { "$ref": "#/$defs/JobFrom" },
         "endSeq": { "$ref": "common.json#/$defs/Seq", "description": "the device's last commit of this space after the end, once every result was told to the router" },
-        "databases": { "$ref": "#/$defs/JobDatabases" }
+        "databases": { "$ref": "#/$defs/JobDatabases" },
+        "results": { "$ref": "#/$defs/JobResults" }
       },
       "dependentRequired": { "done": ["total"], "total": ["done"], "tests": ["total"], "canClose": ["waits"], "notStarted": ["failed"], "databases": ["endSeq"] },
       "allOf": [
@@ -186,6 +187,31 @@
           "then": { "properties": { "failed": false, "lost": false, "notStarted": false, "endSeq": false } },
           "else": { "properties": { "waits": false, "quietSince": false } } }
       ]
+    },
+    "JobResultPath": { "anyOf": [ { "$ref": "common.json#/$defs/RelPath" }, { "type": "string", "maxLength": 1025, "pattern": "^[^/].*[^/]/$|^[^/]/$" } ], "description": "with / at its end: a folder" },
+    "JobResults": {
+      "description": "the results that a start named (jobs.md §13.12)",
+      "type": "object", "required": ["named"],
+      "properties": {
+        "named": { "type": "array", "minItems": 1, "maxItems": 8, "items": { "$ref": "#/$defs/JobResultPath" }, "description": "at most runResultsMax" },
+        "files": { "$ref": "common.json#/$defs/Count", "description": "after the end: files below named that the router has from this device" },
+        "bytes": { "$ref": "common.json#/$defs/Bytes" },
+        "stays": {
+          "type": "object", "required": ["count", "files"], "unevaluatedProperties": false,
+          "properties": {
+            "count": { "type": "integer", "minimum": 1 },
+            "files": { "type": "array", "minItems": 1, "maxItems": 3, "description": "at most flushPendingMax",
+              "items": { "type": "object", "required": ["path", "why"], "unevaluatedProperties": false,
+                "properties": {
+                  "path": { "$ref": "#/$defs/JobResultPath" },
+                  "size": { "$ref": "common.json#/$defs/Bytes" },
+                  "why": { "enum": ["no_room", "too_large", "private", "unreadable", "link", "repository", "rule"], "description": "no_room: it waits, and goes when there is room; the others never go" }
+                } } }
+          }
+        }
+      },
+      "dependentRequired": { "files": ["bytes"], "bytes": ["files"] },
+      "unevaluatedProperties": false
     },
     "JobDatabases": {
       "description": "the databases that were still open when the results were sent: they changed while the command ran, and a program had them open at its end, or the command was killed in the middle of a change (jobs.md §13.9); files are the first of count",

@@ -32,6 +32,7 @@ Go/TypeScript types. Scope comes from the owner's plan, which is private; decisi
 | config.md | laptop config, Keychain, control socket, Worker config, machine env, settings, setup outputs, caps, **all defaults** | all |
 | trust.md | who is believed: the keys of a machine, what is signed and how, the list of machines, joining, the recovery code, the yes on the own computer, every message of the hub with what a machine does with it | all |
 | keep-here.md | keep a project on one computer only: what is private, the list and the marks, the click, the closed folders at the router, sync again | all |
+| launch.md | what this version has and what sleeps: the list, who refuses it and how, awake for tests | all |
 | copies.md | own copies: several sessions on one project, the check, the merge, undo, what is kept (not switched on) | A3 |
 | DECISIONS.md | decisions `D-n`, deviations from DESIGN and PLAN, open questions | all |
 

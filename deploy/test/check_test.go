@@ -329,7 +329,7 @@ func (s *server) number(name, value string) {
 func (s *server) command(args ...string) *exec.Cmd {
 	cmd := exec.Command(s.sh.argv[0], append(slices.Clone(s.sh.argv[1:]), args...)...)
 	cmd.Env = append([]string{"PATH=" + filepath.Join(s.root, "bin"), "HOME=" + s.home, "SERVER=" + filepath.Join(s.root, "server"),
-		"LUNAFOLD_TEST_ROOT=" + filepath.Join(s.root, "slash"), "TOOLS=" + os.Getenv("PATH"), "TMPDIR=" + s.root}, s.env...)
+		"LUNAFOLD_TEST_ROOT=" + filepath.Join(s.root, "slash"), "TOOLS=" + os.Getenv("PATH"), "TMPDIR=" + s.root, hooksOn, allAwake}, s.env...)
 	cmd.Dir = s.root
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 	return cmd

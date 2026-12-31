@@ -315,7 +315,7 @@ step.
   <[user@]host> [options]` the same with `add` (a dev build refuses both, exit 2).
 - `lunafold first-look` (C2 ↔ A3, D-640) tells setup what this computer knows before there is a hub. It is internal, so
   the help does not list it. It prints one JSON document and exits 0; a wrong command line is exit 2, anything else
-  exit 1 with nothing on stdout. It writes nothing and needs no config, no token and no hub, but for `--hub`:
+  exit 1 with nothing on stdout. It writes nothing and needs no config, no token and no hub, but for `--hub` and `--room`:
   - `--cwd <dir> [--folder <dir>]` → `FirstLook` (schema config.json): the agents on this computer that work without an
     Add (agent-profiles.md §1), each with its sign-in, and the folders that setup may link, best first (config.md §7,
     "The linked folder"); with `--folder` only
@@ -338,6 +338,10 @@ step.
     At most `setupKeepListMax`; `more` counts the rest, and without `complete: true` the time was over before all of the
     folder was seen. The number of `FirstLook` counts the same, and `dir` when it is a repository. Setup shows them before
     the first upload (keep-here.md §9). It ends within `setupLookMs`.
+  - `--room <dir>` → `RoomCheck`: what of the linked folder `dir` goes up for the first time, and whether the router has
+    room for it (state.md §2.6). It needs the config and the token, and reads `GET /v1/status`, and the index only when
+    not everything fits. A `dir` that is not linked is exit 2, a router that does not answer exit 1. It has no time limit of
+    its own: setup waits at most `setupRoomCheckMs`.
 - `lunafold join-check` (C2 ↔ A3, D-722) checks the owner's yes for a new computer (auth.md §4.7). It is internal, so
   the help does not list it. It reads one JSON object on stdin, never on a terminal: `yes`, `passkeys`, `host`,
   `requestId`, `claim`, `name`, `number` and, when setup knows it, the router's time `now`. It prints `{result: "ok" |
@@ -430,7 +434,7 @@ keeps its files (state.md §8.4, jobs.md §13.11):
 | Method | Semantics |
 |---|---|
 | `Hold(ctx, ns, folder string, begin func()) error` | between two rounds: asks `SyncDeps.Held`, and what waited for a command that is not named any more comes in with the next round, at once. Then, when the project of `folder` stands still already, or nothing of it waits (as `AppliedIn` means it) and every commit that the router told of is read, it calls `begin`, after which `Held` names `folder`, and answers nil: from then on nothing that changed elsewhere gets into that project. Else an error, and `begin` was not called: the caller asks again. `begin` does nothing when the caller went away meanwhile |
-| `AppliedPast(ns, folder string) (seq int64, holds string)` | `AppliedIn` without what waits for a command: how far a start has to wait |
+| `AppliedPast(ns, folder string) (seq int64, holds string)` | `AppliedIn` without what waits for a command, and for the whole project around `folder` (state.md §8.4), as `Hold` looks at it: how far a start has to wait |
 | `WaitsIn(ns, folder string) string` | the first name that waits for a command in the project around `folder` that stands still, the whole one (state.md §8.4) and not only the closest repository; empty with none |
 
 `SyncDeps.Held(ns) []string` gives the folders in which commands run that keep their files. The Syncer asks at the beginning of

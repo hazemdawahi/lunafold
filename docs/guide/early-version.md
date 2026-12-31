@@ -3,6 +3,8 @@
 Run Lunafold today from source, on your Mac, Linux and Windows computers. The other pages describe it as it launches.
 
 **Try it with a copy of a small folder,** not with work that exists only once. We still find and repair faults in the sync.
+Protect your Cloudflare account too. Today, whoever gets into it can read and change your files, start commands on your
+machines, and get at your `.env` values.
 
 ## You need
 

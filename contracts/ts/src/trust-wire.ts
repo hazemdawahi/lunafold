@@ -122,4 +122,5 @@ export interface RunnerTrust {
   device: DeviceId;
   list: Signed;
 }
-export type RunnerTrustAnswer = { ok: true } | { ok: false; reason: "not_me" | "form" | "older" };
+/** `dropped`: the list names a machine that the server saw taken off, `name`. */
+export type RunnerTrustAnswer = { ok: true } | { ok: false; reason: "not_me" | "form" | "older" } | { ok: false; reason: "dropped"; name: DeviceName };

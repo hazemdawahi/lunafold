@@ -516,8 +516,8 @@ none that git tracks: an old commit with a `.env` that somebody checks out and l
 own. Nothing flows back to a computer or to the router.
 
 When the space's folder moves on the machine (machine.md §1.3), nothing is touched until the file sync has moved. Then
-the given values leave the file in the old folder, and the file in the new one gets them as soon as the project's
-folder is there; the machine's own values go along when no file stands there yet.
+the file in the new folder gets the given values as soon as the project's folder is there and the file can be written, and
+only then they leave the one in the old folder; the machine's own values go along when no file stands there yet.
 
 `/data/state/values/<deploymentId>/<hex SHA-256 of spaceId NUL root NUL name>.json` (0600, root's) holds the highest
 version taken for each device id that this machine had, the texts that may stand in the file (the one given last, and
@@ -1056,9 +1056,9 @@ believed; this section says what follows for the values. Decision D-1231.
 | §3.2, §3.3 another key, pins | go, with `seal-keys.json`, `lunafold values trust` and `lunafold runner seal-key`. A machine with another key is a new machine |
 | §4.1, §4.4, §4.5 | stay. "The machine's key" is the one in the newest list that this computer took |
 | §4.2 sending | the copies have the shape of §12.2. The router answers `no_key` when its newest list does not name `to`, or gives it no values of that project |
-| §4.6 forgetting | the daemon's own forgetting leaves the copies for `recovery`; only `lunafold values forget` drops them too |
+| §4.6 forgetting | the copies for `recovery` stay. Only `lunafold values forget` drops them too, with `recovery=1` in `DELETE /v1/values/files`, which counts from a computer alone. The version of every copy stays, also of one that nobody fetched |
 | §5 the yes, its routes and its card | goes. The yes is `values` of the machine in the list, given on the page of trust.md §13 |
-| §6.1 asking | `files` as today. A server reads no `yeses`, `ended`, `asks` and `waiting`. A job that lacks values says so in its signed report (`waits`: `env`, jobs.md §15), and the computers make the question of that (trust.md §12) |
+| §6.1 asking | `files` as today. A server reads no `yeses` and no `ended`. `asks` and `waiting` only tell it that a project has values that it lacks: whether it waits for a copy or the owner is asked, its own list says. It puts no question on the hub's page: a session begins without them, and the chat names the command that gives them. A job that lacks values says so in its signed report (`waits`: `env`, jobs.md §15), and the computers make the question of that (trust.md §12) |
 | §6.2, §6.3, §6.5, §6.7, §6.8 | stay |
 | §6.4 when a machine may no longer have them | §12.5 |
 | §6.6 the computer's values again | goes: the page only shows, and a runner reads no `again` |
@@ -1096,7 +1096,9 @@ the values of every project come back with the code, also when nobody else has t
 **`version` is made like a stamp** (state.md §18.1): the larger of the computer's clock in ms and the highest one that it
 knows itself, from a copy that checked out, + 1. `replaces` is the router's number and only orders the storing. So a
 router cannot make a computer use up the numbers, and one that lost its storage takes the next copy. `edited` is the time
-of this computer's own clock.
+of this computer's own clock. The clock counts for at most `stampClockMaxMs`, and **a higher number that a machine keeps counts only
+while the computer that signed it is on the list,** then it is 0: so a computer that was removed leaves no file behind that nobody
+can send any more.
 
 **What a reader checks,** in this order. What fails is left alone, named with its place in the log and never with a
 value, and the other files go on.
@@ -1145,23 +1147,28 @@ and after a `bring` it takes them again.
 - **The question comes only for a start that this computer signed,** and names the project of that start. A server that
   asks for a project by itself is not heard: only `lunafold values allow` gives it that one.
 - **To take them back:** `lunafold values take-back <server> [<project>]`, a yes like any other (trust.md §13.6).
+- **After a join with the recovery code** no server has a right any more (trust.md §16.1): the router could have shown a list from
+  before a take-back. Each server then takes the given values out, as below, and its next job that needs them asks once more.
 - **A right is for a place.** Whatever lies there later is covered too, until it is taken back; the question says the place. A
   project that moved is asked for anew at its new place, by the next job there. No list changes by itself. The copy for
-  `recovery` of the old place stays until the one of the new place is stored.
+  `recovery` of the old place stays, so its text is there twice.
 
 **When its newest signed list does not give a server the project any more, or does not name the server,** it does what §6.4 says for a yes
 that was taken back: the given values leave the file, its own ones stay. A copied server that is added again is a new machine whose `values`
 are empty, so the same rule covers it.
 
 **Nothing else takes a value out:** no `401`, no `4401`, no `device.copied`, no `ended`, no missing file in `mine`, no
-answer without lists.
+answer without lists. Which folder a space has on a server is still the router's word (machine.md §1.3): when it names another
+one, the given values leave the old file only once the project's folder is in the new one and the file can be written there.
 
 ### 12.6 A computer that is removed, and a new code
 
 - What a removed computer signed counts for nothing any more. Every other computer that has the file seals it again by
   §4.4.
 - **A file that only the removed one had:** its copy for `recovery` would be lost. So the computer that signs the
-  removal signs each of these again as it is, the same `sealed` and the same `version`, with `was`. It cannot read it.
+  removal checks its signature by the list before the removal (§12.2, 1 and 2), and signs each good one again as it is, the same
+  `sealed` and the same `version`, with `was`. One that does not check out stays as it is at the router and is named: everybody can
+  seal for `recovery`, so without that check a router could have its own text signed. It cannot read what it signs.
   Whoever opens it later is told `From My PC, which you removed on December 30.`
 - **After a new recovery code** the copies for the old one stay until the same file has one for the new one (trust.md
   §16.3).

@@ -6,16 +6,17 @@ Your files stay on your machines and in your own Cloudflare account. There's no 
 
 | Who | Your files | Your `.env` values |
 | --- | --- | --- |
-| Your computers | All of them | All of them |
+| Your computers | All but another computer's private projects | All, but not on a computer that a company manages |
 | A server you connected | All but your private projects | Only after your yes |
 | Whoever is root there, or can use Docker there | What that server has | What that server has |
-| Whoever gets into your Cloudflare account | All but projects that were always private, with older versions | Stored there only encrypted |
+| Whoever gets into your Cloudflare account | All files and older versions, but no project that was private from the start | Stored there only encrypted |
 | A machine you removed | What it had | What it had |
 
 ## Protect these three
 
-1. **Your Cloudflare account.** Your files aren't encrypted there against somebody who's signed in. Use a strong password and
-   two-factor sign-in.
+1. **Your Cloudflare account.** Your files aren't encrypted there against Cloudflare, or against somebody who gets in.
+   Whoever gets in can also read your commands and what they printed, hold changes back, and delete the copy there with all
+   older versions. Use a strong password and two-factor sign-in.
 2. **Your recovery code.** Together with your Cloudflare sign-in, it opens everything.
 3. **Your computers.** Lock their screens, and encrypt their disks. Whoever controls one of them counts as you.
 
@@ -23,15 +24,15 @@ Your files stay on your machines and in your own Cloudflare account. There's no 
 
 - **A computer** gets in after a yes on one that's in already, or with your recovery code.
 - **A server** gets in when you connect it over your own SSH. It gets your folder after your yes.
-- **For a yes,** you use your fingerprint, your PIN or a password. An agent has none of them. Say yes only when you asked for
+- **For a yes,** you use your fingerprint, your PIN or your Lunafold password. An agent has none of them. Say yes only when you asked for
   something yourself.
 
 ## What Lunafold can't protect
 
 - **A program that runs as you,** an agent too, can read and change your files. It can also start commands on your other
   machines. There's no sandbox on your computer.
-- **A server you connected can change your files,** and the change reaches your computers. A change that could run a program
-  there, such as in `.vscode` or `.mcp.json`, waits for your `lunafold review`.
+- **A server you connected can change your files,** and the change reaches your computers. Settings that start programs by
+  themselves, such as `.vscode` and `.mcp.json`, wait for your `lunafold review`. Other code doesn't, and runs when you run it.
 - **A hacked machine** keeps what it got. [Remove it, and change your keys](remove-a-machine.md).
 - **The first time you connect to a server,** you trust the key it shows, as with `ssh`.
 - **Lunafold itself** comes from npm and GitHub. Whoever takes over those could change it.

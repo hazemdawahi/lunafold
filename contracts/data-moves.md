@@ -62,6 +62,7 @@ sleeps, `data.db`, its folder of copies and its trash among it. Before its first
 | a big file that is not on this disk | nothing is deleted at the router. Its entry comes as any other |
 | a big file, and the router has another entry | that entry counts as new: it comes, and a different file here stays beside it as after two edits (state.md §8.2) |
 | a big file without an entry | the record goes. The file goes up as a new one, or stays here by its name, its size or what git ignores |
+| a big file that nobody changed here, and the entry says `data: true` without `dataOn` | the router is one of before, which refuses this text at the path of its own big file. The file stays as it is, and the device looks again at each new connection |
 
 **An entry whose newer version only one machine has** (D-1377). The router's records can still say so. It then answers the
 entry with `data: true` and `dataOn`, that machine's name, as long as the machine runs an earlier program or was removed. The entry

@@ -355,10 +355,19 @@
     "RunnerTrustAnswer": {
       "type": "object",
       "required": ["ok"],
-      "properties": {"ok": {"type": "boolean"}, "reason": {"enum": ["not_me", "form", "older"]}},
-      "if": {"properties": {"ok": {"const": false}}},
-      "then": {"required": ["reason"]},
-      "else": {"properties": {"reason": false}},
+      "properties": {
+        "ok": {"type": "boolean"},
+        "reason": {"enum": ["not_me", "form", "older", "dropped"]},
+        "name": {"$ref": "common.json#/$defs/DeviceName", "description": "of the machine that the server saw taken off"}
+      },
+      "allOf": [
+        {"if": {"properties": {"ok": {"const": false}}}, "then": {"required": ["reason"]}, "else": {"properties": {"reason": false}}},
+        {
+          "if": {"required": ["reason"], "properties": {"reason": {"const": "dropped"}}},
+          "then": {"required": ["name"]},
+          "else": {"properties": {"name": false}}
+        }
+      ],
       "description": "what `lunafold runner trust` answers",
       "unevaluatedProperties": false
     },

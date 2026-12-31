@@ -28,7 +28,9 @@ config.md §9 names. WebDAV (`/dav/…`) is in webdav.md.
   body bytes while it waits for them), closes the connection the request went out on (on HTTP/2 too, where cancelling
   a request leaves its connection open; other requests on it fail and are retried the same way), and retries it as a
   network failure (`unavailable`, the same body and `idempotencyKey`, the `reconnect*` backoff). Time the device
-  spends between its reads of a response body does not count. A connection that goes silent without a FIN or an RST
+  spends between its reads of a response body does not count. When the last byte of a request body is handed to the
+  system, much of it can still wait there for a slow line. So from then on the answer to a body of 4 MiB may
+  take `uploadAnswerExtraMaxMs` more, and the answer to a smaller one less in proportion (D-1514). A connection that goes silent without a FIN or an RST
   (a half-open path) would otherwise hold the request, and whatever waits on it, for as long as the operating system
   keeps the socket; stream.md §3 applies the same limit to device sockets.
 - **No overall time limit for transfers (devices).** A device that bounds a router operation in time (the file sync:
@@ -39,6 +41,10 @@ config.md §9 names. WebDAV (`/dav/…`) is in webdav.md.
   that error; a request that makes progress is never given up. A missing check that is older than `blobRecheckAfterMs`
   by the wall clock once its uploads end (a device that slept in the middle of either) runs again before the commit
   (§5).
+  A download has the same rule (D-1512). A request for contents (`GET /v1/blobs/…`, `batch-get`) gets the no-progress
+  limit, is given up 2 minutes after its first failed attempt, and ends after `downloadRequestMaxS` in any case: a
+  router that sends one byte now and then would hold the round, and all that waits for it, for ever. What had arrived
+  whole by then is used: each file of a `batch-get`, and each piece of a larger file (state.md §5.5).
 - **A day that is used up (devices, web app, setup).** `platform_quota_exceeded` holds until the next UTC day
   (`resetAt`), so they do not send that request again within the same call. The caller gets the answer at once and tries
   again later (§3.3): a call that waited for the next day would hold up everything that waits for it.
@@ -100,6 +106,7 @@ config.md §9 names. WebDAV (`/dav/…`) is in webdav.md.
 | `GET /v1/values`, `PUT /v1/values/files`, `DELETE /v1/values/files` | GET and DELETE owner, laptop; PUT laptop | values.md §4.3, §4.6 |
 | `POST /v1/values/again` | owner | values.md §6.6 |
 | `GET /v1/values/mine`, `GET /v1/values/mine/copy` | machine, laptop | values.md §6.1, §10.5 |
+| `GET /v1/values/recovery` | laptop | values.md §12.3 |
 | `POST /v1/values/mine/have`, `POST /v1/values/refused`, `POST /v1/values/hold/end` | laptop | values.md §10.5, §10.2, §10.3 |
 | `GET /v1/values/owner/copies`, `POST /v1/values/owner/copies` | web (fresh step-up with a passkey that has a key) | values.md §11.4 |
 | `POST /v1/values/yes/options`, `POST /v1/values/yes`, `DELETE /v1/values/yes/{yesId}` | POST web (the passkey signs it); DELETE owner | values.md §5 |
@@ -123,6 +130,9 @@ config.md §9 names. WebDAV (`/dav/…`) is in webdav.md.
 | `GET /v1/app-passwords`, `POST /v1/app-passwords`, `DELETE /v1/app-passwords/{id}` | owner (web POST: step-up) | 15 |
 | `GET /v1/push`, `PATCH /v1/push`, `POST /v1/push/addresses`, `DELETE /v1/push/addresses/{pushId}`, `POST /v1/push/test` | web (no step-up) | push.md §7 |
 | `GET /v1/ws/device`, `GET /v1/ws/view`, `GET /v1/ws/tunnel` | device / web / device | stream.md §1, §12.2 |
+
+Some of these routes are about a feature that this version does not have. launch.md §6 names them, and launch.md §3 the
+answer: `501 not_supported` with `reason: "not_in_this_version"`.
 
 ### 2.1 Without sessions of our own
 
@@ -248,7 +258,7 @@ that the route always answers with is no answer either.
 | `upload_budget_exceeded` | 429 | no | daily upload budget of the principal used up (§3.3) | `{limitName, limit, resetAt}` |
 | `internal` | 500 | yes | unexpected router error | `{ref}` |
 | `blob_missing` | 500 | no | an entry references a blob that is not stored; a commit, a restore or a guard's confirmation that names a blob which GC deleted (nothing is applied; the writer checks its chunks, uploads and commits again under a new key, state.md §2.2) | `{sha256}` |
-| `not_supported` | 501 | no | the agent or provider lacks the capability | `{capability}`; for a start also `reason: "windows"\|"update"` (§12.2) |
+| `not_supported` | 501 | no | the agent or provider lacks the capability | `{capability}`; for a start also `reason: "windows"\|"update"` (§12.2); for a feature that this version does not have `{reason: "not_in_this_version", feature}` (launch.md §3) |
 | `provider_error` | 502 | yes | unexpected provider answer | `{providerStatus, providerCode}` |
 | `provider_auth_failed` | 502 | no | provider token invalid or revoked | — |
 | `machine_not_found` | 502 | no | the provider machine no longer exists | — |
@@ -683,7 +693,7 @@ has to be changed at its maker, purged or not.
 |---|---|
 | `GET /v1/ns/{ns}/index` | each `Entry` has `signed` (ChangeSigned); the page has `gone`: [SignedGone], the signed deletes of the paths that the page covers, in the order of the paths (state.md §18.6). A page is full when both together have `limit` lines |
 | `GET /v1/ns/{ns}/changes`, `/entry`, `/history`, `/deleted` | `entry.signed`; the item of a delete has `signed` itself |
-| `POST /v1/ns/{ns}/commit` | `signed` on each `put`, `mkdir` and `delete`, and the change `sign` (state.md §18.8). The answers are in state.md §18.2; an item of a `409 conflict` can have `gone` |
+| `POST /v1/ns/{ns}/commit` | `signed` on each `put`, `mkdir` and `delete`, and the change `sign` (state.md §18.8). The answers are in state.md §18.2; an item of a `409 conflict` can have `gone`. `result` of a `put` is signed with the change (trust.md §2.3), so the entry keeps it as it came |
 | `POST /v1/ns/{ns}/restore`, `POST /v1/ns/{ns}/purge`, a commit of the page, an app password or an admin token | `403 forbidden {reason: "unsigned"}`. `lunafold restore` on a computer takes the place of the first (state.md §18.9). A purge has none in this version: history ends by itself (§8.3), and a key that leaked has to be changed at its maker, purged or not (§8.9) |
 | index, feed, entries, pieces for a server without `files` in the list | `403 forbidden {reason: "rights"}` |
 | `POST /v1/guards/{id}/confirm`, `/reject` | only for what the hub's own guard holds of a server (state.md §18.7) |
@@ -1213,7 +1223,7 @@ when it opens.
 | `DELETE /v1/devices/{id}` | — | `204`; tokens revoked (from then on they answer `401 unauthorized {reason: "revoked"}`), socket closed `4401`, its leases cleared (`lease.lost {device_revoked}` is not deliverable; the next grant fences it, and waits until the lease's time ran out, modes.md §5.6), its start key forgotten (power.md §8.2), a stop or start that runs for it ended without another order (power.md §11.1), its sealed copies and the yeses that name only it deleted (values.md §3.4), the codes for a new server that it made ended, and the add that it came with too (auth.md §3.1) |
 | `POST /v1/devices/{id}/rotate-token` | — | `200 { "token" }`: a pending new token. The old token stays valid until the new one is first used, at most `tokenRotationOverlapMs`; a second rotation before that replaces the pending token. Callers: the device itself (the runner rotates its own token, auth.md §11), or an admin token for a machine device (setup's recovery, which then writes the Fly secret `LUNAFOLD_MACHINE_TOKEN`, auth.md §6); never a web session (SEC-3). Router adds status warning `security_event`. |
 | `POST /v1/enrollment-codes` | `{ "kind": "machine", "name", "deviceId"? }`, where `deviceId` is the server that gets a new token (auth.md §3, D-615). For a new server (auth.md §3.1) `{ "kind": "machine", "for": "new", "via": "ssh", "name", "address", "wholeFolder"?: true }` from a computer (`wholeFolder`: the person's yes, whole-folder.md §1), or `{ "kind": "machine", "for": "new", "via": "line", "name"? }` from the web app | `201 { "code": "lfe_…", "expiresAt", "deviceId"? }`, where `deviceId` is the server that an admin's code is for; absent for a code that makes a new one. For a new server also `"addId"`, and for a line `"command"`: the whole line to paste (machine.md §6.6), shown this once. `422 invalid_request {field: "deviceId", reason}`: `required` without one while the router has several servers, `unknown` for an id that is no server that is there. For a new server `409 invalid_state`: `{state: "too_many", limit}` while the router has `machinesMax` servers, `{state: "other_provider"}` where a provider runs its machine, `{state: "no_line"}` for a line while §14.1's `connects` has no `line` |
-| `POST /v1/devices/{id}/whole-folder` | — (a computer, or an admin token) | `204`, also when the yes is there: the person said yes to the whole folder on this server (whole-folder.md §1). A server that waited is asked to connect again (`1001`), and its `welcome` says the yes. `404 not_found` for an id that is no server that is there |
+| `POST /v1/devices/{id}/whole-folder` | none (from a computer, or with an admin token) | `204`, also when the yes is there: the person said yes to the whole folder on this server (whole-folder.md §1). A server that waited is asked to connect again (`1001`), and its `welcome` says the yes. `404 not_found` for an id that is no server that is there |
 | `POST /v1/enroll` | `{ "code", "appVersion" (≤ 64 chars), "os": "darwin"\|"linux", "arch": "arm64"\|"amd64", "claim"?, "hostname"? }` (the last two: auth.md §3.1; a router from before ignores them) | `201 { "deploymentId", "device": Device, "token" }`; for a line `202 { "waiting": true, "word", "retryAfterMs", "expiresAt" }` until the owner has answered; a code that makes a new server, but for one of `device.copied`, while the router has `machinesMax` → `409 invalid_state {state: "too_many", limit}`, which leaves the code good, and one of §3.1 where a provider runs its machine `409 invalid_state {state: "other_provider"}`; a string that is not a valid code → `401 code_invalid`; a `code` that is not a string or another invalid field → `422 invalid_request`. An admin's code that was made for a server re-tokens that device and no other, or answers `401 code_invalid` when it was removed since. It revokes its other tokens, forgets its start key (power.md §8.2) and its last report (`hardware`, `diskFreeBytes`, `gpu`, its warnings) and closes its open connection with `4401`: the computer that enrolls takes its place, and the one that had it stops for good (modes.md §5.5). An admin's code that was made for none, a code for a new server and one of `device.copied` (auth.md §3, D-403) make another machine device and leave every other one as it is |
 | `POST /v1/enroll/check` | `{ "code" }`, one for a new server | `204`: a server that came with it now would get in, or its word. Asking changes nothing. Else as at `POST /v1/enroll`: `401 code_invalid`, `409 invalid_state {state: "too_many", limit}`, `422 invalid_request` |
 | `POST /v1/adds/{id}/answer` | `{ "yes": bool }` (web; a yes: step-up) | `204`; `409 invalid_state {state}` while no server asks; `409 already_resolved`; `410 expired` once the code has ended; a yes while the router has `machinesMax` servers → `409 invalid_state {state: "too_many", limit}`, and the server goes on asking; `404 not_found` |
@@ -1274,7 +1284,7 @@ checks in this order and asks the target once, for at most `runAskMs`:
 | What | Error |
 |---|---|
 | the day is used up | `503 platform_quota_exceeded`, as every request that writes (§3.3) |
-| the shape and the lengths. A `git` that breaks its rule is left out, and so is a name in `databases` that is no path | `422 invalid_request {field}` |
+| the shape and the lengths; `results` has 1 to `runResultsMax` paths, each one once. A `git` that breaks its rule is left out, and so is a name in `databases` that is no path | `422 invalid_request {field}` |
 | the target is the caller | `422 invalid_request {field: "deviceId", reason: "itself"}` |
 | no such device of the owner, or a removed one; the target does not have the space | `404 not_found`; `409 invalid_state {state: "no_space"}` |
 | a server that has not the yes to the whole folder (whole-folder.md §2) | `409 machine_unavailable {deviceId, reason: "waits_for_yes", address?}` |
@@ -1410,7 +1420,7 @@ sessions that it holds, and never one without a session.
 "sessions": { "total", "running", "awaitingPermission", "paused", "error" }, "warnings": [Warning], "ownerYes"?: { "at":
 int, "modes": { <agent kind>: [mode id] }, "refusedBy"?: [deviceId] }, "passkeys"?: { "newest": { "name", "createdAt" } |
 null }, "connects"?: [string], "adds"?: [ServerAdd], "joins"?: [JoinRequest], "ports"?: PortsStatus (§13.1; absent from
-an older router), "agentSessions"?: true, "jobs"?: [JobView], "folder"?: { "projects": int, "bytes": int } }`. Pushed to viewers as `status.changed`.
+an older router), "agentSessions"?: true, "awake"?: [string], "jobs"?: [JobView], "folder"?: { "projects": int, "bytes": int } }`. Pushed to viewers as `status.changed`.
 `ownerYes` is there while the owner's yes stands (auth.md §4.5); `refusedBy` names the devices that answered
 `mode_not_allowed` to one of its modes since it was given and took none after: there the two modes are not on.
 
@@ -1437,6 +1447,9 @@ otherwise, never `false`. Absent means off, also from a router older than D-1081
 router refuses what §2.1 names. Until the first answer a page shows the side that it showed last, and turns in place when
 an answer says the other (D-1061).
 
+`awake` names what is awake of the features that sleep in this version (launch.md §1), in that order. It is there only in
+a test, never empty, and never names `sessions`. A page shows a door of such a feature only while it is named here.
+
 `jobs` is what waits or runs on the devices, and what ended lately, ordered as in `GET /v1/jobs` (jobs.md §10): enough for
 a page to show it, without a request of its own. Absent when there is none. A machine gets here too only those of the
 sessions that it holds (§13.2).
@@ -1455,7 +1468,8 @@ against `storageBudgetBytes`.
 - `waiting` = SyncWaiting (stream.md §7.6) and `deviceId`: what waits on the device on which most of it waits, by
   `bytes`. It is that device's last word, also while it sleeps, and never a sum over devices: two of them can have the
   same folder. All namespaces of one device count together, and `room` stands before `day`. It goes when that device
-  has nothing left that waits, or is removed.
+  has nothing left that waits, or is removed. Its `names` and `more` are only for whom `problems` are (§12): the
+  owner's page and an admin token, no device.
 - `full`: the router refuses every upload of a device for its room now, also one that cannot wait (§3.3). So the newest
   work stays where it was made.
 - `historyFrom`: earlier versions of files that were replaced before this time gave way (state.md §7.2).
@@ -1578,7 +1592,7 @@ Error bodies are `common.json` `ErrorResponse`; `{}` bodies are `common.json` `E
 | `POST /v1/devices` | `CreateDeviceRequest` | `DeviceTokenResponse` |
 | `PATCH /v1/devices/{id}` | `UpdateDeviceRequest` | `Device` |
 | `POST /v1/devices/{id}/rotate-token` | — | `TokenResponse` |
-| `POST /v1/devices/{id}/whole-folder` | — | — |
+| `POST /v1/devices/{id}/whole-folder` | none | none |
 | `POST /v1/enrollment-codes` | `CreateEnrollmentCodeRequest` | `EnrollmentCodeResponse` |
 | `POST /v1/enroll` | `EnrollRequest` | `EnrollResponse`, `EnrollWaitingResponse` (`202`) |
 | `POST /v1/adds/{id}/answer` | `AnswerAddRequest` | — |

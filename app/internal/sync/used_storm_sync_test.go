@@ -39,7 +39,7 @@ import (
 func TestServerProjectsStorm(t *testing.T) { projectsStorm(t, true) }
 
 // TestServerProjectsListStorm is the same with a server that holds only the projects that are used on it (contracts/server-projects.md):
-// it has the hub's tree cut by its list, and no record of anything else. No server has a list at the launch (D-1363), so only the
+// it has the hub's tree cut by its list, and no record of anything else. No server has a list at the launch (D-1369), so only the
 // nightly run plays it, with LUNAFOLD_TEST_LIST_STORM=1.
 func TestServerProjectsListStorm(t *testing.T) {
 	if os.Getenv("LUNAFOLD_TEST_LIST_STORM") == "" {
@@ -445,7 +445,7 @@ func toDisk() bool {
 	at := make([]uintptr, 32)
 	for frames := runtime.CallersFrames(at[:runtime.Callers(2, at)]); ; {
 		f, more := frames.Next()
-		if strings.Contains(f.Function, "writeFile") || !more {
+		if strings.Contains(f.Function, "writeTemp") || !more {
 			return more
 		}
 	}

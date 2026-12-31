@@ -26,12 +26,14 @@ export interface JobStartRequest {
   live?: true;
   /** Only for a server. */
   git?: JobGitAuthor;
+  /** Files and folders that come home when the command has ended although git ignores them, at most `runResultsMax` (jobs.md §13.12). */
+  results?: RelPath[];
   /** `FlushResponse.bigDatabases`: for the router alone, which does not have the start wait for them (data-moves.md §8.1). */
   databases?: RelPath[];
 }
 
 /** Why the device refused (jobs.md §13.2). */
-export const JOB_START_WHYS = ["off_here", "same", "full", "over", "itself", "space", "folder", "command", "disk", "stopping", "clock"] as const;
+export const JOB_START_WHYS = ["off_here", "same", "full", "over", "itself", "space", "folder", "command", "disk", "stopping", "clock", "results"] as const;
 export type JobStartWhy = (typeof JOB_START_WHYS)[number];
 
 /** The answer to `job.start` and to the PUT: always the device's own word. */
@@ -46,6 +48,8 @@ export type JobStartResult =
       notes?: JobNote[];
       /** When the device said yes. */
       startedAt: TimestampMs;
+      /** It has the results that the start named. */
+      results?: true;
     }
   | {
       /** The command was started. It can have ended since: the job says so. */
@@ -53,6 +57,7 @@ export type JobStartResult =
       jobId: JobId;
       notes?: JobNote[];
       startedAt: TimestampMs;
+      results?: true;
     }
   | {
       /** This start did nothing, and nothing of it is kept. */

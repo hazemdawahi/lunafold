@@ -289,6 +289,8 @@ changes of its commit go on.
 - **A delete goes at once,** since it can make room. Only the delete of the place where the text of a waiting file was before waits with it: the
   same file under another name, or a text of at most `singleChunkMaxBytes` in the same project, at most twice as large or half as large.
 - **A file over `maxFileBytes` never goes.** One in a `.git` holds back all that changed in that `.git`, until it is gone.
+  What its person does with one next is done to the version that the router has: made small again it is the next version, and
+  deleted it is deleted everywhere.
 - **It is named** on the device where it lies, with its size and the limit (files-api.md §3.2, `invalid_name` with `no_room` or
   `maxFileBytes`), and is `Held` in `Syncer.Unsent`: no start, no end of a command and no handoff waits for it. It is asked for
   again like a first copy. It is deleted nowhere, and its older version stays at the router and on the others.
@@ -301,6 +303,40 @@ makes a first copy wait.
 **The unit is a project** also for what a person keeps on one computer (keep-here.md §1): the outermost folder with a
 `.git`, else the folder directly below the linked one. A folder that is kept is no first copy: it is looked for its mark
 before its first name goes up, and then nothing of it counts, waits or goes.
+
+### 2.6 The look at the room before the first upload (D-1405 to D-1409)
+
+Setup looks at the room once, right before it starts the program that sends files: on the computer that makes the router,
+and on one that joins with a folder that has files of its own. It asks `lunafold first-look --room <dir>` (architecture.md
+§4.2), which answers `RoomCheck` (schema config.json) and writes nothing.
+
+- **What counts** is what the sync would send: the same walk and the same rules (§10), without the folders that stay on
+  this computer only (keep-here.md), by names, sizes and times alone. Each file counts with `blobOverheadBytes`, as the
+  router counts it. When not everything fits and the router has files of the workspace already, those it has at the same
+  path with the same size do not count. The agent's own files, its setup and its conversations, are not in the count: they
+  go up too, so a folder that fits by less than they take can still wait in part.
+- **The room** is what first copies may take: from `GET /v1/status`, `storageBudgetBytes` less `storage.usedBytes`, and
+  on the router's own storage less `doRoomReserveBytes` too; nothing with `storage.full`. Without `storage` in the answer
+  nobody knows (`roomBytes` is absent, `fits` is false).
+- **The projects** are the units of §2.5, the largest first. `waits` is on those for which no room is left when all go up in the
+  order of §2.5. Their big files do not hold the others (§2.5), so a part of such a project can go. That is a forecast: what
+  really waits is in the device's status.
+- **A file over `maxFileBytes`** is in `tooLarge` and counts nowhere else. It is data (data.md §2.1).
+- `days`: on the plan `free`, about a row for each file and for each started `doPieceMaxBytes` is more than first
+  copies may write in one day.
+
+**When everything fits** setup says one line and goes on. **Else nothing goes up before the person's word.** Setup says how
+much there is, how much fits, the largest projects by name, each file that is too large, and what can be done: keep
+projects on this computer only (keep-here.md §9), leave a folder out (`.lunafoldignore`), or add storage (config.md §4).
+Then the person picks projects that stay, looks again, or answers `go`. After each pick it looks again. `go` starts the
+program: what fits goes, and what waits is named. No answer of the program within `setupRoomCheckMs`, or a room that
+nobody knows, is said too and asks the same.
+
+**Without a terminal** the same is said, and setup stops with `room_short` before the program starts. The two words are
+flags: `--keep-here <name>` and `--send-what-fits`.
+
+**Later** the same facts are in the device's status: `waiting` has the names (stream.md §7.6), `lunafold status` says them with
+how much the router holds (config.md §3), and so does the owner's page (files-api.md §14.1).
 
 ## 3. Index entry
 
@@ -322,6 +358,7 @@ before its first name goes up, and then nothing of it counts, waits or goes.
 | `bytesFrom` | string | no | whose bytes these are, when the writer only renamed, copied or touched the file (§4.1); a writer as in `deviceId` |
 | `committedAt` | integer | yes | |
 | `conflictOf` | {`path`, `deviceName`, `at`}\|null | yes | set when this entry is a conflict copy (§8) |
+| `result` | `true` | no | a file or a symlink that came home as the result of a command by its name: a device writes it although git ignores the path (§10.5) |
 | `data` | `true` | no | the file is a big one now, and this entry is what it was before: a device that knows big files leaves the path alone (data-moves.md §4.5). The router says it as it is at the time of the answer, and stores it nowhere |
 
 - **Directories are explicit entries** (empty folders and MKCOL exist). The root `""` is implicit: never stored, never
@@ -357,7 +394,7 @@ Change (discriminated by `op`):
 
 | `op` | Fields | Semantics |
 |---|---|---|
-| `put` | `path`, `base`, `kind` (`file`\|`symlink`), `size`, `chunks` (file), `crc32` (file), `contentId`, `exec` (default false), `mtimeMs`, `target` (symlink), `conflictOf` (optional), `neverSyncOverride` (optional `true`, laptops only, §10.3), `fromData` (optional integer ≥ 1, devices only: the file was a big one until now, at this version, data-moves.md §4.5), `bytesFrom` (optional, see "Whose bytes a version has" below) | create or replace a file or symlink; replacing a `dir` → `409 conflict` |
+| `put` | `path`, `base`, `kind` (`file`\|`symlink`), `size`, `chunks` (file), `crc32` (file), `contentId`, `exec` (default false), `mtimeMs`, `target` (symlink), `conflictOf` (optional), `neverSyncOverride` (optional `true`, laptops only, §10.3), `fromData` (optional integer ≥ 1, devices only: the file was a big one until now, at this version, data-moves.md §4.5), `bytesFrom` (optional, see "Whose bytes a version has" below), `result` (optional `true`, devices only, §10.5) | create or replace a file or symlink; replacing a `dir` → `409 conflict` |
 | `mkdir` | `path`, `base`, `mtimeMs`, `fromData` (as for `put`: a big file was at this path until now), `movedFrom` (optional path), `movedFromVersion` and `seenSeq` (optional, only with `movedFrom`) | create a directory, or with the `version` of a directory that is there write its entry again. `movedFrom`: where this folder was before it was renamed or moved, `movedFromVersion`: the version of its entry there, and `seenSeq`: the namespace seq the writer had applied (see "Folders that moved" below) |
 | `delete` | `path`, `base`, `recursive` (default false), `seenSeq` (optional integer ≥ 0, read with `recursive: true` only) | delete; a non-empty directory needs `recursive: true` → else `409 dir_not_empty`. With `seenSeq` a recursive delete leaves what was written after that seq (see "Folder deletes" below) |
 | `move` | `from`, `to`, `base` (on `from`), `toBase` (on `to`, default `{absent: true}`), `mtimeMs` (optional) | atomic rename of a file, symlink or whole directory subtree; dead properties move with entries; locks on the old paths are dropped. If `to` exists and `toBase` is not `absent`, the destination (with its whole subtree) is replaced in the same commit |
@@ -670,13 +707,38 @@ are `key.pem`). A space first linked on Windows has `caseInsensitive: true` (D-4
   in the same answer of the router. They come after the next start.
 - A scan removes a `.lunafold-tmp-*` file last modified before the device's current process started its syncer: an
   earlier process left it when it died between writing and renaming (power loss, crash). One that a swap left is
-  settled as above instead. In an agent's folders, where no scan goes, a device removes them from a folder before its
+  settled as above instead, and one with the pieces of a file stays for a while (§5.5). In an agent's folders, where no scan goes, a device removes them from a folder before its
   first write there. None of these names is ever synced (§10.2).
 - Symlink entries are materialized as symlinks (also with an absolute target or one that climbs above the space root, as
   git does), but such targets are flagged on the web page and never followed by the syncer, the zip export or previews.
   A Windows PC whose user may not make links gets git's stand-in (§8.1, D-425).
 - Zip downloads omit symlinks unless `symlinks=1`, which includes only relative targets that stay inside the zipped
   folder (files-api.md §9.2).
+
+### 5.5 Getting a file of several pieces (D-1510 to D-1513)
+
+A file of one piece is fetched whole. For a larger one the device looks for each piece in this order:
+
+1. **In what a cut download left.** The file is written into a temp file with a fixed name beside its place:
+   `.lunafold-tmp-part-<32 hex letters>`, the beginning of SHA-256 of `<deviceId>\n<the file's name>`. So two devices that have one
+   folder, as on a shared disk, never write into the same one. When the download ends early, whatever the
+   reason, that file stays as soon as one whole piece is in it. The next download of the same name goes on in it, also after a
+   restart or a power cut, and also for a newer version of the file: a piece that is the same there serves again.
+2. **In the file that this disk has at the path now:** the same place, the same length. Only the places that step 1 did not
+   fill are read, so at most as many bytes as would come over the line. That is always worth it. A database that is fetched beside its place (§8.3) looks in the database there.
+3. **At the router.**
+
+- **Only its hash makes a piece count.** The device reads the piece into memory, hashes it, and writes those very bytes; a piece
+  that a cut download left is read back from the new file itself. When the hash is another one, or fewer bytes come, or the read
+  fails, the piece is fetched. So a program that writes the file at that moment, a file that gets shorter and a disk that
+  returns other bytes cost a download and nothing else. Nothing is remembered about a piece.
+- **The file that a person sees is not touched** until the new one is whole. It then takes the name by all rules of §5.4, with the
+  last look at what stands there. The device opens the old file for one piece at a time, since a program on a Windows PC cannot
+  save over a file that is open.
+- **What a cut download left goes away** when the file is whole (it takes the name), when the disk is full (`disk_full`, §8.1: its
+  room is given back at once, and the next try begins anew), with a folder that another device deleted, and by a scan once nothing
+  was written to it for `downloadPartKeepS`. It never syncs (§10.2). One that is a link, has a second name or has another executable bit
+  is not used but removed.
 
 ## 6. Change feed
 
@@ -910,7 +972,7 @@ A device makes no conflict copy of a local entry that its disk holds under a nam
 (a fold alias: `notes.txt` for `noteſ.txt` on APFS, `.docker` for `.DOCKER` in a case-sensitive space; rule
 `name_collision`), nor of one that stays on the device: never synced, ignored (§10.1), a Claude settings file that §10.3
 keeps local, or a folder holding such an entry other than a built-in default or what never syncs inside a `.git` that
-keeps its name (§12.1) (rule `kept_local`). The copy would delete the other path everywhere or take the entry out of the
+keeps its name (§12.1) (rule `kept_local`; a file that only git ignores gives way to a result, §10.5). The copy would delete the other path everywhere or take the entry out of the
 rule that keeps it local (D-113). Nor does it write a
 remote file or folder into a folder its disk holds under such a name (`ioſ/.gitignore`, or `IOS/.gitignore` in a
 case-sensitive space, where the disk has `ios/`; rule `name_collision`): it would become an entry of that other folder,
@@ -965,6 +1027,13 @@ A remote change whose write fails never makes a device ask the router for the sa
   AppliedSeq has passed it.
 - **Nothing forgotten.** A retry of waiting changes that ends early (the router away, a caller that gave up) keeps
   every change it did not get to; AppliedSeq never passes one of them.
+- **On the disk, or waiting by its name (D-1368).** Whatever the router has and belongs on this disk is there, or it
+  waits: as a change that is tried again, as a path that is fetched again, for a review, or under `unsafe_path`. A
+  waiting path that is to be fetched again stays so when the feed brings the same version once more. Each full
+  look, also the one of a `Flush`, compares the records with the disk. What is recorded and was never seen here is
+  fetched, a folder and a file inside a `.git` too. In a `.git` some of it is rightly missing, and nothing is asked for
+  it: a ref that git has in its `packed-refs`, what git keeps about a worktree that is not on this device (§12), a
+  `.git` file that leads out of the synced spaces, and what lay in a folder that was deleted here, which goes up first.
 
 What a scan finds and cannot sync is no delete, on any system (D-422). An entry that is no file, folder or symlink, and
 one that the system would fetch from elsewhere when it is read, count like an ignored path (§10.1): the record keeps the
@@ -975,7 +1044,9 @@ a server). Rescans ask the router for nothing while the entry stands; once it is
 again, the next full rescan fetches what the space has there and below. A symlink whose target cannot be read is no
 delete either; it stays as it is, without a warning. An entry that is listed and that the device then cannot look at
 counts like an ignored path when it has no record. When it has one, macOS and Linux end the scan (D-712), and on Windows
-it waits, as below.
+it waits, as below. An entry with a record that is listed, and that is not there when the device looks at it, waits the
+same way on every system, without a warning: a program can be putting a new file in its place. It is a delete once it is
+not listed any more (D-1200).
 
 **What this user may not read** on macOS and Linux (D-689), a file or a folder, does not sync, and the rest goes on: the
 record stays, so nothing in it is a delete, also when it moved or the folder above it did. The device reports
@@ -1433,7 +1504,8 @@ No step below is asked for it, and none brings anything of it back: no `!` line,
    (`LocalSpace.neverSyncOverrides`, config.md §1).
 
 Rules are path-based and evaluated by every device on its own copy of the rule files, in both directions: an ignored
-remote entry is not materialized, an ignored local file is not uploaded. Rule files themselves sync. For **uploads** a
+remote entry is not materialized, an ignored local file is not uploaded. The one exception is a result that was asked
+for by its name (§10.5). Rule files themselves sync. For **uploads** a
 laptop evaluates the rule files (`.gitignore`, `.lunafoldignore`, `.git/info/exclude`) as last written on one of the
 owner's laptops (D-708). A version that another of them wrote is this laptop's own from the moment it is on the disk,
 in both directions: what it lets in goes up from here too, what it excludes stays, and nobody reviews it. It counts
@@ -1647,7 +1719,9 @@ laptops**: a laptop does not materialize a remote change to
 a protected path that a machine device committed; it becomes a pending review item (warning `protected_change_pending
 {paths}`), and `lunafold review` shows the diff and applies or rejects it (reject = re-commit the laptop's version with
 the current version as base). The laptop's own file stays at its path meanwhile, also when its commit is what meets the
-change (`409 conflict`): no conflict copy (§8.1). When its folder is filled from the index (§9), a version that its disk
+change (`409 conflict`): no conflict copy (§8.1). In a submodule a machine's change of a branch, or of a `HEAD` without
+one, waits too. What the laptop commits there meanwhile goes up at once, under a kept name beside it (§12.3, D-1205).
+When its folder is filled from the index (§9), a version that its disk
 already has waits for nothing: the owner may have accepted it before. A delete that the laptop finds in the index after
 `410 feed_expired` has no writer there, so it waits like a machine's. A machine's directory waits the same way when it
 would replace a file or symlink the laptop has at that path, or at a name the laptop's disk folds the path onto; other
@@ -1702,6 +1776,58 @@ it, and the machine goes on by its version. So:
   behind what the machine is still fetching.
 - **Beside other versions.** An older machine takes the laptop's version as it is, and its agent asks once more for what
   was allowed there. The edit of an older laptop waits behind the review.
+
+### 10.5 Results by name (D-1380 to D-1389)
+
+A command on another machine can name files and folders that come home although git ignores them (jobs.md §13.12). They go
+through the space as pieces and entries of the index like every file, with its limits, its history and the change feed. To the scans,
+the diff and the apply of a device such an entry stays what it is, a file that git ignores: it is recorded and not written, and no
+edit and no delete of the file on the disk goes up. Two steps of their own do the rest.
+
+**Which rules count for them:** all of §10.1 but step 2, the `.gitignore` files and `.git/info/exclude`. So the built-in
+defaults, a line of a `.lunafoldignore`, the never-synced list and a folder that is kept on one computer stay out, on the
+machine that sends and on each one that gets it. So does all that lies in a `.git`, a protected path (§10.4), a name under
+which a program keeps a secret, such as `token.json` or `credentials` (data.md §2.1), and a folder below a named one that is a git repository of its own. There is
+no way around one of them: not `neverSyncOverrides`, and not a name.
+
+**The machine of the job sends** them once the command has ended, and looks again until each one that can go went. A `put` of one that
+git ignores carries `result: true`. One that git does not ignore goes as ever, without it, and is waited for by `endSeq` as before. A
+link is sent as a link and never followed. The upload is one that can wait (§2.5): the last part of the room stays for code. Small
+files go together in one commit, a large one alone; when a commit does not fit, each of its files is tried by itself, so one
+without room holds up no other. What is as this device last sent it does not go again. On a `409 conflict` the version of the router
+lands here first, beside the file of this device, and then this one goes. The router stores `result` with the entry as it came.
+It takes the field from devices only (`403 forbidden`), only as `true`, not together with `neverSyncOverride` (`422
+invalid_request`) nor over an entry that has that, and never carries it over from the version before.
+
+**A device that gets such an entry lands it** when the rules above let it, also into a folder that git ignores and that is not there
+yet. What else lies at its place gets the usual conflict name (§8) first and stays on this device, since git ignores it. The last result
+that nobody changed since is replaced. A result never holds up another file, nor the applied position. It waits, and is
+tried again after pauses from `gitLockRetryMs` to `fullRescanIntervalS`, when somebody asks for it (config.md §3) and after a restart, while
+
+- a command of a start runs in the project here (jobs.md §13), which could read or write it at this moment: it is asked for that every
+  `gitLockRetryMs`;
+- this disk has no room for it, a program has the file open, or the disk refuses it. The warning `unsafe_path` names it with its `rule`.
+
+**Once it landed** the device remembers its version and the file as it was then:
+
+- an edit or a new file beside it stays on its device;
+- a file that was deleted sends no delete, neither on the machine of the job nor anywhere else. A command that empties `outputs/` before
+  it writes would else take the first one's results, also from a hub from which a sleeping computer has yet to get them. A device
+  that gets a delete of an entry with `result` forgets the entry and keeps the file;
+- a result that was deleted on a device does not come back there by itself. The next command that brings a file at this path brings it;
+- when a whole folder is deleted that syncs, such as a project, the results that landed in it on this device go with it at the router:
+  else the folder would stay there for them, and come back. A folder that is renamed is deleted and made anew, so
+  they go then too: who has them keeps them, and a computer that has yet to get them does not.
+
+So the hub keeps a result, and the room that it takes, until its folder goes or somebody deletes it in the web app. An older
+version of a result is released like that of every file (§7.2).
+
+When the rules let the path in later (a changed `.gitignore`), it is an ordinary file from then on: a device that has what
+landed goes on from there, and the next `put` has no `result`.
+
+**Other versions.** A device from before this section takes such an entry as one that git ignores: it records it and writes
+nothing. A router from before drops the field, and then every device does so. Nothing is lost: the file lies where it was
+made (jobs.md §14.8).
 
 ## 11. Locks
 
@@ -1765,7 +1891,8 @@ that met the lock does not wait for `expiresAt`. None goes out when a folder clo
    `lunafold-conflicts/`. Nor do the short-lived files that git and other tools make there: `objects/tmp_objdir-*`,
    `worktrees/*/index.t3-refresh`, `t3-checkpoint-index*` and `.paseo-watcher-canary-*` (D-1078). A pack that still has
    git's working name, `objects/pack/.tmp-<pid>-pack-<hash>.*`, syncs: git reads it like any other, deletes the loose
-   objects that are in it, and can leave it under that name for good. Git's own list of its packs,
+   objects that are in it, and can leave it under that name for good. A folder `*.lock` below `modules/` is no lock but
+   the repository of a submodule with that name, and syncs (D-1204). Git's own list of its packs,
    `objects/pack/multi-pack-index*`, does not sync: a list that names a pack which another device deleted hides objects
    that are there. Before a device deletes a pack because another one did, it removes its own list, and git makes a new
    one. Contents are never tokenized. A `.git` **file** (worktree or submodule pointer) syncs as a
@@ -1786,6 +1913,8 @@ that met the lock does not wait for `expiresAt`. None goes out when a folder clo
    just making it, is not sent before it does. A second worktree with the name of one that the router has from another
    device stays on its device too. An entry from another device whose worktree is in no synced space here, or whose name
    another worktree here has, is recorded and not written, without a warning, and never deleted at the router for that.
+   Which folders a rule leaves out is asked with the rules for what comes to this device (§10.1). While a rule file
+   waits here, nothing new is sent from its folder, but what comes is written (D-1368).
    What is only recorded goes with what this device deletes: the entry with its repository, also when another clone took
    that place, and the `.git` file with the folder around it. One entry stays then: that of a worktree without a branch
    whose commit has its name (item 3) in another repository here, since the project was renamed or copied and that name
@@ -1800,10 +1929,12 @@ that met the lock does not wait for `expiresAt`. None goes out when a folder clo
    `HEAD` and other top-level files, then `index` last. Writers commit in the same order across commits (objects
    commits before ref commits), and what git deleted below `objects/` in a commit after all of that: `git gc` puts the
    objects into a pack, which must be on every device before they go (D-400). Receivers delete below `objects/` last
-   too. What git keeps about a linked worktree (`worktrees/<name>/`) goes in the commit of the refs, and so does the
+   too. A ref or a detached `HEAD` whose commit git made after the device had looked at the objects waits until that commit is
+   at the router, for at most `gitLockMaxWaitMs` (D-1481). What git keeps about a linked worktree (`worktrees/<name>/`) goes in the commit of the refs, and so does the
    delete of a ref, unless something new is in its folder. So a device sees in one step that a branch moved and in
    which worktree (D-1071). The objects, refs, `HEAD` and `index` in the repository of a submodule (3.) go in that
-   order too, and its refs, `HEAD` and `packed-refs` change only under git's locks (D-1204). Of a
+   order too, its refs, `HEAD` and `packed-refs` change only under git's locks, and while it has an `index.lock` its
+   changes wait, in both directions, like those of the `.git` around it (D-1204). Of a
    deleted repository, writers delete `HEAD` and `config` after the rest that lies beside them: a branch that the
    router has without them is work that the delete had not seen (3., D-1133). Receivers defer a ref or `index` change
    until the objects it names exist locally (CR-13), for at most `gitLockMaxWaitMs`. Where the router has objects of
@@ -1886,12 +2017,18 @@ that met the lock does not wait for `expiresAt`. None goes out when a folder clo
      back before the device commits, and before another device's version of that ref or of `packed-refs` is written.
      `refs/remotes/**` does not. From the first `packed-refs` of a repository only branches, the stash and refs that had
      a file get one: the tags of a clone travel in `packed-refs`. The same holds for a repository that is new to the
-     router, whose branch may meet one of another device (D-1175).
+     router, whose branch may meet one of another device (D-1175), and for the first `packed-refs` that a device has at a
+     path where the router has one already (D-1203).
+   - A `packed-refs` never goes up before such a ref. When git packed it once more since the scan, so that its file is gone
+     again and does not go up, the `packed-refs` waits for the next look, which gives the file back (D-1480).
    - When the file of a ref is gone, and a `packed-refs` that came from another device names an older commit for it than
      the router has, that is no move of git's here. The file comes back (D-1175).
    - So two versions of `packed-refs` hold no commit that has no file. The stored one stays, whoever the authority is.
      Before it takes the place of the device's own, each ref gets its file back that git here would then show at
-     another commit, or not at all.
+     another commit, or not at all. While such a ref still has a file that git can be about to delete, since it packed
+     the ref less than `gitLockRetryMs` ago, the stored one waits as for git's lock (D-1201). A tag, a note or another ref
+     that is no branch and that both devices made since stays as the router has it, and the one here is kept (D-1203):
+     with a file it would hide the other one everywhere.
 
    **Settled without the authority:**
    - A ref that one side deleted and the other moved stays, with that commit. git has no branch `fix` beside
@@ -1936,11 +2073,13 @@ that met the lock does not wait for `expiresAt`. None goes out when a folder clo
    every device (the router sends `files.conflict`), and raises warning `conflict_branch`, whose text names both
    branches and which goes with the branch. The owner merges and deletes it like any branch.
 
-   **All of 3. holds for the repository of a submodule too** (D-1186): `.git/modules/<name>`, and in a linked worktree, which
-   has its own, `.git/worktrees/<name>/modules/<name>` (D-1202). What is kept lies in that repository, and the text of the
-   warning names the submodule, and the worktree when it is in one. Its `packed-refs` counts as that of any repository:
-   each ref that moved travels as its own file (D-1203). Its empty refs, its rebases and its index follow the same rules
-   (D-1204). Only the linked worktrees of a submodule are left out (1.).
+   **All of 3. holds for the repository of a submodule too** (D-1186): `.git/modules/<name>`, and in a linked worktree,
+   which has its own, `.git/worktrees/<name>/modules/<name>` (D-1202). What is kept lies in that repository, and the
+   text of the warning names the submodule, and the worktree when it is in one. Its `packed-refs` counts as that of any
+   repository: each ref that moved travels as its own file (D-1203). Its empty refs, its rebases and its index follow
+   the same rules (D-1204). Only the linked worktrees of a submodule are left out (1.). A machine's change in there
+   waits for the owner's yes (§10.4). Before the yes puts it in place, the device keeps the older entries of its own
+   stash, and puts an index aside that holds something staged, as when they lose (D-1205).
 
    **A worktree whose branch another device takes** (D-1071). git has a branch checked out in one place only, but it
    does not see the worktrees of another device. So before another device's change moves or deletes a branch, or the
@@ -3189,6 +3328,7 @@ An honest hub refuses what a machine would leave, so that the writer hears of it
 - **What does not check out does not count.** Before the hub refuses for `before`, it checks the signature of the entry or the delete that is
   there, and that its `by` is on the newest list and may write there. If not, only `base` counts. So a change of a removed machine locks no path. The text that is
   replaced goes into the history like any other. The hub looks at no other signature: that would prove nothing to a machine.
+- **`result`** (§10.5) is stored as it came, and it is signed: a hub that sets it, or takes it away, breaks the signature.
 - **Git's objects have no `K`** (§18.3), so their changes say `before` 0, and the hub does not look at it for them.
 - **An item of that `409`** has `gone` (`SignedGone`, §18.6) when there is no entry and the delete is newer than `before`.
 - **The hub stores a signed change as it came.** It clamps no time, adds no field and drops none. What it adds beside it (trust.md §2.3) is
@@ -3203,12 +3343,18 @@ An honest hub refuses what a machine would leave, so that the writer hears of it
 **What the writer does with a `409`.** It checks the entry or the delete of the item by §18.4 and §18.5. The item's `current` has no pieces: those are
 the writer's own when the `contentId` is the same, else it asks the index for that one entry. The same content as its own: `K` moves,
 and that is all. Another one: a conflict as in §8, and the next change names the new `K`. One that does not check out is no conflict with
-anything: the device sends its change again with the `version` of that entry as `base` and its own `K` as `before`.
+anything: the device sends its change again with the `version` of that entry as `base` and its own `K` as `before`. When the hub refuses that too, its list still
+has a machine that was removed here (trust.md §11.3): the change waits until the hub has the removal, the file stays as it is here, and `lunafold status` names it.
 
 ### 18.3 What a device knows of a path
 
 - `K` with `by`, and whether it was an entry or a delete, in the device's own records, in the same save as the file (§5.4, §6).
 - It moves when a change was taken, when this device's own change was stored, and when both sides have the same content. It never goes down.
+- **The record of a file also says who wrote the text that lies here: a server or not.** That is another thing than the `by` of `K`. It becomes "a server" only
+  when a server's change put another text here, or this device is a server and wrote it. The same content under a newer stamp, a `sign` and a delete that was not used never make it one. The
+  first change of a computer with that content makes it a computer's again, and it stays that.
+- **A `K` above `stampClockMaxMs` counts only while its `by` is on the newest list,** and is 0 after that. So is the `K` of a server's delete once the server left (§18.8).
+  Else a machine that was removed could leave a number behind that nobody gets above.
 - **It outlives the file.** That of a deleted path stays for good, without git's objects. When a folder is another one than before (§9), the
   records of what lies on the disk go and every `K` stays.
 - **No number of the hub makes a device forget one.** An `asOfSeq` or a `head` below what it had applied (§6) makes it list the index
@@ -3243,18 +3389,23 @@ byte of it is fetched. The word at the end is the reason that is noted.
    the signature, over this device's own `deploymentId`: `signature`.
 6. **The stamps** (§18.5).
 7. **All that §5 to §12 ask for.** A signature opens nothing: not a path that never syncs (§10.3), not `.git/hooks/`, not a name that this disk refuses, and a
-   server's change of a protected path waits for its review (§10.4). Who wrote it is `by`, and what kind of machine that is says the list.
+   server's change of a protected path waits for its review (§10.4). A signed `result` lets a file land that git ignores, and opens no other rule (§10.5). Who wrote it is `by`, and what kind of machine that is says the list.
 8. The pieces are fetched, and each has to have its hash, before the file gets its name (§5.4).
 
 **An item that a later one of the same pull replaces** goes through steps 1 to 6 as well, and is not fetched. So the device sees each step of a path
 (§18.5). It never asks with `compact=1`.
+
+**What passed steps 1 to 6 before a list took its writer off counts as taken,** also when its pieces are not here yet or a full disk holds it up. When a device takes such a list, it
+writes down path and stamp of each change of that machine that passed and has not landed, over restarts too. Their pieces are fetched afterwards, they land, and a computer signs them again
+(§18.8). What waits for the review of its owner (§10.4) is the exception.
 
 **One that is not used** stops no other. The position in the feed goes on, and the device notes path, stamp, `by` and reason with its records.
 It looks at it again after a new list, after an update of the program, when `K` of the path moves and with each full rescan. Nothing is deleted
 or emptied for it, and `lunafold status` has one line for each reason (§18.13). At most `changeNotesMax` are noted: beyond that they are only counted, and
 the device lists the index again for them.
 
-**What a command on a server made** and what comes home from it are ordinary changes: signed by that server, checked here like all others.
+**What a command on another machine made,** also a result that somebody named, is a change of that machine: signed by it, never by the computer that asked for it, and
+checked here like all others.
 
 ### 18.5 Which one is the newer
 
@@ -3275,9 +3426,9 @@ the device lists the index again for them.
 | nothing, and `K` is an entry that the disk lost (§9) | `S` ≥ `K` | it lands: the very one that was here, too |
 | nothing, nothing known | any | it lands |
 
-- **A server never takes a computer's text away for good.** When `by` is a server and the `by` of `K` is a computer, what the change replaces or deletes
-  goes into `kept/files/` first, and only then the change lands. So a server that was taken over can fill that folder and lose nobody a text. A
-  computer carries out no server's delete of an object of git (§18.11).
+- **A server never takes a computer's text away for good.** When `by` is a server and the record does not say that a server wrote the text that lies here (§18.3), what the
+  change replaces or deletes goes into `kept/files/` first, and only then the change lands. The `by` of `K` is not asked: a server that signs the same text once more, or
+  a delete that is not used, would make that a server. So a server that was taken over can fill that folder and lose nobody a text. For git's objects: §18.11.
 - **Two changes of one path in one pull, of which neither saw the other:** the first one is fetched too, and becomes the copy.
 - **At one time, on two computers:** the hub takes the first. The other one gets the `409`, puts its own text beside it under a name with its own name
   from the list, and takes the first one. Both texts are on every machine.
@@ -3288,12 +3439,17 @@ the device lists the index again for them.
   above everything, and its writer still never saw the hidden text. So: when `B` is above `K`, and this pull did not show the way from `K` to `B`
   (changes that check out, each with the stamp of the one in front as its `before`), then **what is here goes into `kept/files/` first**, and then it lands. A delete
   does the same. No question, and no second file in the folder. In a feed without holes every step is there, so nothing is copied in normal work.
-- **`kept/files/`** is `~/.lunafold/kept/files/<UTC time>/<path>`, on a server `/data/state/kept/files/`, for `setupKeptDays`. It gets a copy, on the
+- **`kept/files/`** is `~/.lunafold/kept/files/<UTC time>/<path>`, on a server `/data/state/kept/files/`. It gets a copy, on the
   same disk too, and the file stays at its place until the new version takes it (D-1447). No room for it: the change waits as on a full disk (§8.1). Never for git's objects, nor when the content is the same.
   A version that no machine of the list signed gets `.not-signed` at the end of its name there, so that nothing opens it by its kind.
+  - **It is written as the space is** (§5.4): from an open handle of the folder, every step in it made or opened without following a link. Where a link, a file or the same name stands in the
+    way, it takes a new `<UTC time>`. A link that is kept is moved or made as a link and never opened. `lunafold restore` reads and writes there in the same way.
+  - **It stays until the person has seen the line about it** (`replaced`, §18.13), and `setupKeptDays` after that. "Seen" is as with the news of trust.md §11.4. On a server, where
+    nobody looks, the days begin at once: each computer keeps its own.
 - **The hub shows less than this device knows:** the entry that is there now is older than `K` or does not check out, or there is none and no signed
   delete of it. The device keeps its file and sends it again, `before` = `K`, on top of what is there. For one path at most once each
-  `fullRescanIntervalS`. An older item in the middle of a feed says nothing: a newer one follows.
+  `fullRescanIntervalS`. An older item in the middle of a feed says nothing: a newer one follows. **Over an entry of a machine that was taken off, a server sends nothing
+  by itself:** its own text can be the older one, and a computer has to keep and name the other one first (§18.8, 3).
 - **A delete is never sent again by itself.** Where the hub shows a file that was deleted here, the file is not used, and it stays where it is.
 
 ### 18.6 Deletes, folders and moves
@@ -3351,14 +3507,18 @@ hub answers `503 platform_quota_exceeded` when only `doWaitReservePercent` of th
 
 **After a machine left the list** (trust.md §3.5, §18), so that a new computer still gets what that one wrote:
 
-1. The computer that removes it first pulls to the head of the feed and takes what counts until then, for at most `removePullMaxMs`. Without an answer
-   of the hub it goes on without, and the question says that something may be missing (trust.md §18).
-2. After the new list it signs again each current entry and each kept delete of that machine that it took itself: its content is the one of its record. `before` is
-   `K`. All of them get one stamp, so a database and its `-wal` stay together (D-1449). **What waits for `lunafold review`** (§10.4) it has not taken: the yes to that review signs it, and nothing before.
+1. The computer that removes it first reads the feed to its head, for at most `removePullMaxMs`: **the changes and their signatures, no pieces.** What passes steps 1 to 6 of §18.4
+   then counts as taken, however long its pieces take. So a computer that was off for a week does not send its old texts over the newest ones of the machine that it removes. Without an
+   answer of the hub, or when the time is over, the question says which of the two it is (trust.md §18).
+2. After the new list it signs again each current entry of that machine that it took itself: its content is the one of its record. `before` is
+   `K`. All of them get one stamp, so a database and its `-wal` stay together (D-1449). **What waits for `lunafold review`** (§10.4) it has not taken: the yes to that review signs it, and nothing before. **A kept delete it signs again only when a computer made it.** A delete
+   of a server that left counts for nothing any more, its `K` neither: a computer that was off then sends its file once more, and the file is there again. That is better than a
+   delete that empties it there, under this computer's name and without a copy.
 3. Where the hub has something of that machine that nobody took, and this computer has a file there, **it first puts the other text into `kept/files/`,** and
    then sends its own (§18.5). Without room, or without the pieces, that path waits.
 4. Where it has none, the entry stays at the hub as it is. Nobody deletes it, and no machine uses it. `lunafold restore <path>` brings one out (§18.9).
-5. The computer names both for `historyRetentionDays`: `gpu-box wrote 3 files before it was removed, and no machine took them.`
+5. The computer names both for `historyRetentionDays`: `gpu-box wrote 3 files before it was removed, and no machine took them.` Of a server also what it deleted and a computer had written:
+   `gpu-box deleted 12,000 files before you removed it. They are in ~/.lunafold/kept/files/.`
 
 It begins at once and goes on after a restart. Each other computer looks `signAgainWaitMs` after it took the list, and signs what is left of what it took itself. So it
 gets done when the first one went to sleep. Two at the same moment do no harm: the second gets a `409` with the same content. A computer with new keys in
@@ -3427,8 +3587,14 @@ that stays there only. At most `stateCompareMax` lines and half of `wsMessageMax
 
 - An old value of a branch, a `HEAD` or an index never comes back (§18.5), and an invented one has no signature. Held back alone, a branch waits for its
   objects as today.
-- **Objects:** no device and no hub keeps a delete of one for good, and an object that comes back does nothing. The delete itself is signed,
-  and §12, 2 decides whether it goes.
+- **Objects,** those of a submodule too (`.git/modules/<x>/objects/`): their name says their content, so they have no `K`.
+  - **One that is here is never written over,** whoever signed the change: a `put` with other bytes is only recorded, for a loose object, a pack and every file beside a pack. Only an empty one, which
+    a crash can leave, is fetched again.
+  - **A delete that a computer signed:** §12, 2 decides whether it goes. No device and no hub keeps such a delete for good, and an object that comes back does nothing.
+  - **A delete that a server signed:** a computer passes it over. The object stays there and is not sent again for it: after a `git gc` on a server what it deleted is in its new pack. Git on the computer
+    clears it away in its own time. Another server goes by §12, 2.
+- **A commit that loses its last name** by a change of another machine gets one, since nothing in `kept/files/` keeps its objects: `refs/lunafold/conflicts/<machine>/<time>/<ref>` after a step that
+  was hidden or after a server's change, a branch beside the other one when neither saw the other (§12, 3). A repository whose delete never saw a branch that is here stays whole.
 - **The git authority** (§12, 3) and the version of a `.git` folder are the hub's word. They decide which side's commit keeps the branch's name and what
   waits. Both commits stay in every case.
 
@@ -3444,7 +3610,7 @@ An entry or a delete with an unknown `format`, `key` or `kind`:
 - **The device signs nothing on top of it,** neither a change nor a delete. An edit here stays here and waits. It counts in
   `UnsentPaths`, so no start takes it for sent.
 - A folder that holds such a thing is not deleted, also when nothing else is in it.
-- One line: "Update Lunafold". After the update the device looks at all of them again.
+- One line: "Update Lunafold", and what it means when there is nothing to update (§18.13). After the update the device looks at all of them again.
 
 **Ready for encrypted pieces.** The key number `0` means that contents are as they are. Later a piece can hold encrypted bytes: its hash, `contentId`, the pieces
 and all of §18.1 to §18.11 stay the same, since they speak of the stored pieces alone. `size` and `crc32` then get fields of their own for what the
@@ -3462,15 +3628,18 @@ names can be hidden too, these places have to stop reading them at the hub:
 One line in `lunafold status` for each reason, with the number and up to three names. The device also reports it as the warning `change_not_used`,
 details `{spaceId?, reason, count, paths, deviceName?}` with at most 20 paths.
 
+**A name stands there only when this device has something at that path itself, or when the change is signed well by a key that a list of its chain ever had.** Else the line has the number alone: an
+agent reads it, and a name that the hub made up could be an order to it. A delete that is not used, of a path where nothing is, has no line at all.
+
 | `reason` | Line |
 |---|---|
-| `format` | `Update Lunafold: 4 files were changed by a newer version. Nothing here was changed.` |
+| `format` | `Update Lunafold: 4 files were changed by a newer version. Nothing here was changed. If this is the newest one, somebody may be in your Cloudflare account.` |
 | `unsigned`, `content`, `signature` | `Your hub sent 5 changes that no machine of yours signed. They were not used, and your files are as they were.` |
 | `unknown_writer` | `3 changes are from a machine that is not on your list. They were not used.` On the computer that removed it, for what nobody took: `gpu-box wrote 3 files before it was removed, and no machine took them. To see one: lunafold restore <path>` For those that this computer's own went over: `… They are in ~/.lunafold/kept/files/.` |
 | `not_allowed` | `gpu-box changed 2 files that it may not change. They were not used.` |
 | `list` | `Your hub holds back the list of your machines, so 3 changes wait.` |
 | `older` | `Your hub showed an older state of 12 files. Your newer ones stay and go up again.` For a file that was deleted here: `Your hub showed 1 file that was deleted here. It was not used.` |
-| `replaced` | `12 files here were put into ~/.lunafold/kept/files/ before newer ones took their place.` For `jobReportMs` |
+| `replaced` | `12 files here were put into ~/.lunafold/kept/files/ before newer ones took their place.` Until the person has seen it (§18.5), and at least for `jobReportMs`. Then `They stay 30 days.` |
 | `behind` | `MacBook Air has newer versions of 12 files than your hub gave to this computer.` |
 | `not_compared` | `No other computer was on, so nobody could check that these files are the newest.` |
 | `deletes` | `You deleted 1,240 files in work/shop. Your other machines still have them. Delete them there too: lunafold sync confirm. Bring them back: lunafold sync reject` |
@@ -3491,6 +3660,7 @@ details `{spaceId?, reason, count, paths, deviceName?}` with at most 20 paths.
 | 9 | a device's held commit lies at the hub, which applies it | §18.7. For a server's commits that the hub's own guard holds it stays |
 | 10.1, 10.4 | the writer's kind from the hub's list of devices | from `by` and the signed list. In the history only versions that check out count (D-879, D-906) |
 | 10.4 | a reject restores by the route | the computer sends the version that it had, as a change of its own |
+| 10.4 | the message of a commit names the version of a settings file that a laptop went over (D-906) | not read: it is the hub's word |
 | 13 to 16 | conversations, memory and the setup of agents | asleep: no machine asks for them or sends them |
 | 17 | projects | the hub's word: names, cards, order. No machine writes or deletes for it |
 
@@ -3502,7 +3672,8 @@ every other change goes on.
 | The hub | The machine |
 |---|---|
 | changes a byte of a piece; the pieces of an entry and leaves `contentId`; the size, the target, `exec`, the time, the path or the namespace | not used: `content`, `signature`, or the piece is refused |
-| gives a change of another workspace, or a `Signed` of the purpose `start` as a change | `signature` |
+| gives a change of another workspace | `unknown_writer`, or `list` for a machine that is on both: its list there is another one |
+| gives a `Signed` of the purpose `start` as a change | `signature` |
 | names a computer as writer of a server's or of its own change | `signature`. A false `deviceId` beside a good signature changes nothing |
 | shows version 1 again after version 2, in the feed, the index or a `409` | `older`; the file stays and goes up again |
 | shows a file again after its delete | `older`; nothing is written |
@@ -3524,15 +3695,25 @@ every other change goes on.
 | goes back to `asOfSeq` 5 | the index is listed again, every `K` stays |
 | says that the folder has a million files, or that 100 % may be deleted | the guard goes by its own count and limits |
 | sends a change without `signed`, from the page, a phone, a file app or a restore | `unsigned` |
+| sets `result` on a file that git ignores, or takes it off a named one | `signature`; the file does not land, and is named |
+| names a path that is a sentence, in a change that nobody signed | the line has the number and no name |
 
 **With a server in the wrong hands** (it has a day key and the files):
 
 | The server | The machine |
 |---|---|
 | changes or deletes every file | what computers wrote is in `kept/files/`, the rest in the history |
-| deletes the objects of a repository | they stay on each computer |
+| signs each file once more with the same text, then deletes it or empties it | the same: a computer wrote the text that went |
+| signs a delete with `before` 0, which is not used, then an empty file on top of that delete | the same |
+| deletes the objects of a repository; puts other bytes over a loose object, a pack and its `.idx` | the ones that are here stay on each computer as they are, and `git fsck` finds nothing |
+| moves a branch and empties its log | the commit from before has a name in `refs/lunafold/conflicts/` |
+| signs a link and then a file below it, both in `kept/files/` by a hidden step | the file lies in a folder of its own `<UTC time>`, and nothing is written outside of `kept/files/` |
 | signs a change with a stamp near the largest number | `not_allowed`; the path is as free as before |
+| signs one with exactly the largest that it may | no other server gets above it; a computer does. When that server is removed the number counts for nothing |
 | answers a comparison with "nothing is newer" | the line "nobody could check" stays |
+
+**A machine that is removed:** a computer that was off for a week removes it with many pieces still to come, and the newest texts of that machine land and are signed again; a computer that it left with
+the largest number of all as a stamp is removed, and every one of its paths syncs again; a server with an older text sends nothing over an entry that a removed machine left.
 
 Two with an honest hub: its storage goes back a day, and every machine's newer files go up again, none is locked; and a machine that was removed left an entry
 that nobody took, and the next writer of that path goes on.

@@ -835,6 +835,7 @@
         "withoutEnv": { "const": true },
         "live": { "const": true, "description": "jobs.md §13.11" },
         "git": { "$ref": "job-start.json#/$defs/JobGitAuthor", "description": "only to a server" },
+        "results": { "$ref": "job-start.json#/$defs/JobResultPaths" },
         "from": { "$ref": "jobs.json#/$defs/JobFrom", "description": "made by the router from the caller's token" },
         "trust": { "$ref": "#/$defs/TrustGrant", "description": "only to a server, and absent when the router holds no record for it (agents.md §3.9)" },
         "signed": { "$ref": "trust.json#/$defs/Signed", "description": "a StartText, purpose start (jobs.md §15); the second form is job-signed.json JobOrder" },
@@ -1264,7 +1265,8 @@
         "sessionId": { "$ref": "common.json#/$defs/SessionId", "description": "absent for a job that no session started" },
         "from": { "$ref": "common.json#/$defs/Bytes", "description": "where text begins in the output" },
         "size": { "$ref": "common.json#/$defs/Bytes" },
-        "text": { "type": "string" }
+        "text": { "type": "string" },
+        "signed": { "$ref": "trust.json#/$defs/Signed", "description": "a ReportText with end, purpose jobs (jobs.md §15); the second form is job-signed.json JobEndedSigned" }
       },
       "unevaluatedProperties": false
     },

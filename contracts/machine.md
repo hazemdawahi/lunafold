@@ -240,10 +240,11 @@ integration: docs/integration/decisions-machine.md.
 - The runner rotates a token that came from the environment or an enrollment once after it connects and keeps the new
   one only in `/data/state/device-token` (auth.md §11).
 - **A copied server** (D-403): a runner that gets `device.copied` runs on a copy of another server's `/data`, while that
-  server is connected. It ends all it runs (modes.md §5.5) and deletes `/data/state/leases.json` (the leases of the
-  first server). It takes the environment values that the first server was given out of its files and deletes that
-  server's seal key (values.md §6.4). Then it exchanges the code it got with `POST /v1/enroll`, keeps the new token in
-  `/data/state/device-token` and starts again as the new device, with a seal key of its own. Its files are checked
+  server is connected. With a list of machines (trust.md §3) that is only the router's word: the server ends all it runs, stops, and
+  changes nothing on its disk. A computer adds it again as a server of its own, and that list says what it may have (values.md
+  §12.5). Without a list it ends all it runs (modes.md §5.5), deletes `/data/state/leases.json` (the leases of the
+  first server), exchanges the code it got with `POST /v1/enroll`, keeps the new token in
+  `/data/state/device-token` and starts again as the new device. Its files are checked
   against the index as at any start. A start after a cut hears again that it is a copy, and goes on here. `claim` and
   `who` (§6.5) go with the leases: they are the first server's.
 - **Another hub** (D-634): `welcome.json` names the deployment that this state is of. When a code brings a token of
@@ -381,8 +382,8 @@ lock and emptied after each install that succeeded) and never a secret. Each ins
 
 - `/data/state/health.json` = `{ "ts": int, "state": "starting"|"ready"|"draining"|"error", "routerConnected": bool,
   "leases": int, "version": string, "agentHome"?: string, "quiet"?: true, "sync"?: RunnerSync }` (0600), rewritten
-  every `runnerHealthIntervalMs` and at every state change. `RunnerSync` = the `spaces`, `guards`, `warnings` and
-  `agentFiles` of DaemonStatus (config.md §3), which `lunafold runner health` prints as `lunafold status` does on a
+  every `runnerHealthIntervalMs` and at every state change. `RunnerSync` = the `spaces`, `guards`, `warnings`,
+  `agentFiles` and `unsigned` (when there is any) of DaemonStatus (config.md §3), which `lunafold runner health` prints as `lunafold status` does on a
   computer. It is absent before anything runs. `quiet`: §7.9; `lunafold runner quiet` ends with 0 when it is there and
   `ts` is within 3 intervals, else with 1. `routerConnected` is true while the hub answers this runner, also while it
   waits for the owner's yes (§6.5), and a start begins with `false`. `agentHome` is the home the agents run in: the

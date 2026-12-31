@@ -95,6 +95,8 @@ export interface SignedChange {
   /** "" when there is none. */
   bytesFrom: string;
   override: boolean;
+  /** `result` of the entry. */
+  result: boolean;
 }
 
 const whole = (n: number): string => {
@@ -131,6 +133,7 @@ export const changeBytes = (workspace: string, head: SignedHead, c: SignedChange
     whole(c.mtimeMs),
     c.bytesFrom,
     c.override ? "1" : "0",
+    c.result ? "1" : "0",
   );
 
 /** Which machines belong to the workspace and what each may do (trust.md §3.1): the text of a `Signed`, purpose `list`. */

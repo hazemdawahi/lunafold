@@ -171,6 +171,22 @@ export interface JobRef {
   endSeq?: Seq;
   /** Those that were still open when the results were sent. Only with `endSeq`. */
   databases?: JobDatabases;
+  results?: JobResults;
+}
+
+/** Why a file below a named path did not go home (jobs.md §13.12). `no_room` waits, the others never go. */
+export const JOB_RESULT_WHYS = ["no_room", "too_large", "private", "unreadable", "link", "repository", "rule"] as const;
+export type JobResultWhy = (typeof JOB_RESULT_WHYS)[number];
+
+/** The results that a start named (jobs.md §13.12). A folder ends in `/`. */
+export interface JobResults {
+  /** At most `runResultsMax`. */
+  named: RelPath[];
+  /** After the end: how many files below them the router has from this device, and their size. Both or neither. */
+  files?: number;
+  bytes?: Bytes;
+  /** Those that did not go: `files` are the first of `count`, at most `flushPendingMax`. */
+  stays?: { count: number; files: { path: RelPath; size?: Bytes; why: JobResultWhy }[] };
 }
 
 /** The databases that changed while a command ran and that a program on its machine had open at its end (jobs.md §13.9). */

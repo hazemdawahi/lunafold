@@ -1080,6 +1080,7 @@
         "joins": { "type": "array", "items": { "$ref": "#/$defs/JoinRequest" }, "description": "computers that ask to join, the newest first; absent when there is none" },
         "ports": { "$ref": "#/$defs/PortsStatus", "description": "absent from an older router (files-api.md §13.1)" },
         "agentSessions": { "const": true, "description": "the router runs sessions of our own; absent = off (config.md §3)" },
+        "awake": { "type": "array", "minItems": 1, "uniqueItems": true, "items": { "$ref": "common.json#/$defs/SleepingFeature" }, "description": "what a test woke beside sessions; absent in this version (launch.md §2)" },
         "jobs": { "type": "array", "minItems": 1, "items": { "$ref": "jobs.json#/$defs/JobView" }, "description": "what waits or runs on the devices, or ended within jobReportMs; absent when there is none (jobs.md §10)" },
         "folder": { "$ref": "#/$defs/ServerGets", "description": "what a server gets with the person's yes; absent from an older router, which asks for none (whole-folder.md §1)" }
       },
@@ -1135,6 +1136,8 @@
         "files": { "$ref": "common.json#/$defs/Count" },
         "for": { "enum": ["room", "day"] },
         "until": { "$ref": "common.json#/$defs/TimestampMs", "description": "when the used-up day ends" },
+        "names": { "type": "array", "maxItems": 20, "items": { "$ref": "common.json#/$defs/RelPathOrRoot" }, "description": "only for a web session or an admin token" },
+        "more": { "$ref": "common.json#/$defs/Count", "description": "those that are not in names" },
         "deviceId": { "$ref": "common.json#/$defs/DeviceId" }
       },
       "if": { "required": ["until"] }, "then": { "properties": { "for": { "const": "day" } } },

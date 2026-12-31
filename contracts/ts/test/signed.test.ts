@@ -77,7 +77,7 @@ describe("the signed vectors", () => {
     const changes = file.signed.filter((v) => v.purpose === "change");
     expect(changes.length).toBeGreaterThan(1);
     for (const v of changes) {
-      const [namespace, path, kind, before, stamp, content, exec, mtimeMs, bytesFrom, override] = v.parts as [string, string, SignedChange["kind"], ...string[]];
+      const [namespace, path, kind, before, stamp, content, exec, mtimeMs, bytesFrom, override, result] = v.parts as [string, string, SignedChange["kind"], ...string[]];
       const change: SignedChange = {
         namespace,
         path,
@@ -89,6 +89,7 @@ describe("the signed vectors", () => {
         mtimeMs: Number(mtimeMs),
         bytesFrom: bytesFrom!,
         override: override === "1",
+        result: result === "1",
       };
       expect(sha256(changeBytes(file.workspace, v.head, change)).toString("hex")).toBe(v.hash);
       expect(() => changeBytes(file.workspace, v.head, { ...change, before: -1 })).toThrow();
