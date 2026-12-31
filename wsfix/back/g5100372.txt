@@ -1,0 +1,26 @@
+LUNAFOLD_TEST_SEED=5100372 x
+  1 srv use      "" "" #18
+  2 srv move     "notes/more" "work/api/trees" #19
+  3 srv restart  "" "" #20
+  4 srv branch   "work/api/plugins/ext" "" #21
+  5 Ada move     "notes/ideas.txt" "play/deep/notes" #22
+  6 srv scan     "" "" #23
+  7 Ada move     "work/api" "play/deep/lib" #24
+  8 srv apply    "" "" #25
+  9 Ada worktree "play/deep/lib" "work/api/src" #26
+ 10 Bob apply    "" "" #27
+ 11 srv clone    "work/lib" "play/runs" #28
+ 12 Ada flush    "" "" #29
+ 13 srv scan     "" "" #60
+ 14 Ada restart  "" "" #61
+ 15 Bob move     "solo/vendor" "play/runs" #62
+ 16 srv write    "solo/vendor/out/x.txt" "" #63
+ 17 Bob flush    "" "" #64
+ 18 Ada apply    "" "" #65
+ 19 Ada move     "work/lib/src/main.txt" "extra" #66
+ 20 srv delete   "work/api/trees/more" "" #67
+ 21 Bob branch   "play/deep/lib/api-fix" "" #68
+ 22 Bob write    "play/deep/lib/plugins/ext/out/x.txt" "" #69
+ 23 srv move     "play/deep/lib/plugins/ext" "play/src/runs" #70
+ 24 srv gc       "play/game" "" #71
+ 25 Bob restart  "" "" #72

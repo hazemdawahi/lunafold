@@ -1,0 +1,4 @@
+LUNAFOLD_TEST_SEED=5100106 x
+  1 Ada worktree "solo" "play/deep/tool" #21
+  2 srv worktree "play/game" "work/game" #26
+  3 srv move     "work/game" "play/deep/tool" #48

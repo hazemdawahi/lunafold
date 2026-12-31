@@ -1,0 +1,7 @@
+LUNAFOLD_TEST_SEED=5100106 x
+  1 Ada worktree "solo" "play/deep/tool" #21
+  2 srv worktree "play/game" "work/game" #26
+  3 Ada apply    "" "" #27
+  4 Bob clone    "play/game" "runs/tool" #46
+  5 srv write    "play/game/src/b.txt" "" #47
+  6 srv move     "work/game" "play/deep/tool" #48

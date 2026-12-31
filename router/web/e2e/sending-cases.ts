@@ -208,6 +208,8 @@ export async function fifteenMinutes(page: Page, mock: MockClient, seconds: numb
   await expect.poll(async () => (await kept(page)).length).toBe(1);
   const [{ at }] = (await kept(page)) as [Kept];
   const next = await page.context().newPage();
+  // The page goes on trying until it is closed. A try on its way at that moment would come after the log was cleared.
+  await page.route(/\/v1\//, (route) => route.abort());
   await page.close();
   await mock.clearLog();
   await mock.offline(false);
@@ -237,6 +239,8 @@ export async function anOldMessage(page: Page, mock: MockClient): Promise<void> 
   await expect.poll(async () => (await kept(page)).length).toBe(1);
   const [{ at }] = (await kept(page)) as [Kept];
   const next = await page.context().newPage();
+  // The page goes on trying until it is closed. A try on its way at that moment would come after the log was cleared.
+  await page.route(/\/v1\//, (route) => route.abort());
   await page.close();
   await mock.clearLog();
   await mock.offline(false);

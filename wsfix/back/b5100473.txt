@@ -1,0 +1,9 @@
+LUNAFOLD_TEST_SEED=5100473 x
+  1 Ada write    "work/.lunafoldignore" "" #20
+  2 srv full     "" "" #21
+  3 srv move     "work/.lunafoldignore" "play" #24
+  4 Ada flush    "" "" #25
+  5 Ada write    "work/.gitignore" "" #27
+  6 Bob scan     "" "" #58
+  7 Ada apply    "" "" #65
+  8 srv restart  "" "" #66

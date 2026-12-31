@@ -1,0 +1,24 @@
+LUNAFOLD_TEST_SEED=5200202 x
+  1 Ada branch   "work/lib" "" #18
+  2 srv commit   "play/game" "" #19
+  3 Bob apply    "" "" #20
+  4 Bob clone    "work/api" "play/todo.txt" #21
+  5 Bob flush    "" "" #22
+  6 Ada flush    "" "" #23
+  7 srv move     "play/game" "play/todo.txt" #24
+  8 Bob scan     "" "" #25
+  9 Ada write    "work/api/src/main.txt" "" #26
+ 10 Ada flush    "" "" #57
+ 11 srv move     "play/game" "new" #58
+ 12 Bob delete   "work/runs" "" #59
+ 13 srv move     "lib/notes" "play/game" #60
+ 14 Ada flush    "" "" #61
+ 15 Ada write    "notes/runs/r1/log.txt" "" #62
+ 16 srv use      "work/api/src" "" #63
+ 17 srv move     "play/todo.txt" "play/game" #64
+ 18 srv commit   "play/game" "" #65
+ 19 Ada write    "play/todo.txt/first (conflict from Srv 2026-12-31 223839).txt" "" #66
+ 20 Bob clone    "work/notes" "work/api/trees/in" #67
+ 21 Ada move     "work/api/trees" "lib/notes/src/solo" #68
+ 22 Bob clone    "work/api-fix" "lib" #69
+ 23 srv flush    "" "" #70

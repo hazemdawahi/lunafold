@@ -1,0 +1,23 @@
+LUNAFOLD_TEST_SEED=5100035 x
+  1 Bob delete   "work" "" #20
+  2 srv flush    "" "" #21
+  3 Ada write    "work/b.txt" "" #22
+  4 srv use      "work/api/plugins" "" #23
+  5 Bob delete   "notes" "" #24
+  6 Ada delete   "play/deep/tool" "" #25
+  7 Ada apply    "" "" #26
+  8 srv worktree "work/api/plugins/ext" "play/lib" #27
+  9 srv room     "" "" #28
+ 10 Ada flush    "" "" #35
+ 11 srv room     "" "" #36
+ 12 srv move     "play/lib" "work/api/plugins" #37
+ 13 srv gc       "runs/ext" "" #38
+ 14 Ada write    "work/api/plugins/ext/src/main.txt" "" #39
+ 15 srv use, cut "work/api/trees/in" "" #9
+ 16 Ada flush    "" "" #41
+ 17 srv use      "notes" "" #42
+ 18 srv move     "work/notes" "todo.txt" #43
+ 19 srv write    "work/api/plugins/new/c.txt" "" #47
+ 20 srv move     "work/api/plugins" "work/api/trees" #55
+ 21 Ada delete   "play" "" #56
+ 22 srv move     "work/api-fix" "play/api" #57

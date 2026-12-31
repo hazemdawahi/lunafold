@@ -1,0 +1,27 @@
+    used_storm_sync_test.go:78: LUNAFOLD_TEST_SEED=228245857 breaks a promise:
+        - the server deletes git's notes of the worktree runs/notes, which is not there
+        The shortest list of steps that still fails:
+          1 srv use      "work" "" #28
+          2 srv repo     "work/Tool" "" #36
+          3 srv flush    "" "" #37
+          4 Bob restart  "" "" #38
+          5 srv write    "runs/r1/log.txt" "" #39
+          6 srv worktree "work/api-fix" "runs/notes" #40
+          7 srv use      "work/api" "" #47
+          8 srv move     "runs" "work/extra" #48
+          9 Bob branch   "lib" "" #49
+         10 Ada worktree "lib" "work/extra/r1" #64
+         11 Ada mkdir    "new" "" #65
+         12 srv commit   "play/game/src" "" #66
+         13 Bob flush    "" "" #67
+         14 srv flush    "" "" #68
+         15 srv write    "work/Tool/a.txt" "" #69
+         16 Ada apply    "" "" #70
+         17 srv clone    "work/api" "work/game" #71
+         18 Bob write    "play/lib/out/x.txt" "" #72
+         19 Bob branch   "play/lib" "" #73
+         20 srv prune    "work/api" "" #74
+    used_storm_sync_test.go:63: 75 seeds from 228245786 on: 163 projects came by Use, 249 folders joined by themselves, 95 stayed on the server
+--- FAIL: TestServerProjectsStorm (0.00s)
+    --- FAIL: TestServerProjectsStorm/part_3 (192.87s)
+FAIL

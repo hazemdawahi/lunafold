@@ -1,0 +1,68 @@
+    used_storm_sync_test.go:78: LUNAFOLD_TEST_SEED=799489947 breaks a promise:
+        - Srv does not have solo/.git/modules/vendor/lib/refs/heads/branch-29-, which the hub has
+        - Srv does not have solo/.git/modules/vendor/lib/logs/refs/heads/branch-29-, which the hub has
+        The shortest list of steps that still fails:
+          1 srv room     "" "" #12
+          2 Bob scan     "" "" #13
+          3 srv use      "work/api/trees/in" "" #14
+          4 Bob flush    "" "" #15
+          5 srv use, cut "work/lib/src" "" #7
+          6 srv prune    "work/api" "" #17
+          7 Ada flush    "" "" #18
+          8 srv commit   "work/lib" "" #19
+          9 Ada worktree "solo" "notes" #20
+         10 Ada write    "notes/a.txt" "" #21
+         11 srv move     "work/api" "work/api/runs" #22
+         12 Ada branch   "work/api" "" #23
+         13 srv use      "solo/vendor" "" #24
+         14 srv flush    "" "" #25
+         15 srv gc       "solo" "" #26
+         16 Bob scan     "" "" #27
+         17 srv delete   "work/lib/src" "" #28
+         18 srv branch   "solo/vendor/lib" "" #29
+         19 srv use      "notes/more" "" #30
+         20 Bob flush    "" "" #31
+         21 srv move     "work/lib" "work/lib" #32
+         22 srv delete   "work/api/trees/in" "" #33
+         23 srv move     "work" "solo" #34
+         24 Bob write    "solo/vendor/runs/r1/log.txt" "" #35
+         25 srv move     "solo/vendor/lib" "solo/vendor" #36
+         26 Ada flush    "" "" #37
+         27 srv move     "solo" "work/api/trees" #38
+         28 Bob write    "a.txt" "" #39
+         29 srv delete   "work/api/trees/work/lib/c19.txt" "" #40
+         30 Ada branch   "solo/vendor/lib" "" #41
+         31 Ada flush    "" "" #42
+         32 Ada repo     "play" "" #43
+         33 srv apply    "" "" #44
+         34 srv cut      "" "" #5
+         35 Bob clone    "solo" "work/api" #46
+         36 srv use      "work/api" "" #47
+         37 srv apply    "" "" #48
+         38 Bob move     "solo/first.txt" "work/lib" #49
+         39 srv use      "solo/vendor/lib" "" #50
+         40 srv clone    "work/api/trees/work/api" "notes" #51
+         41 Ada flush    "" "" #52
+         42 srv apply    "" "" #53
+         43 srv move     "work/api/trees" "solo/vendor" #54
+         44 srv write    "solo/vendor/src/out/x.txt" "" #55
+         45 srv flush    "" "" #56
+         46 Ada write    "solo/work/api/new/c.txt" "" #57
+         47 Bob write    "work/api/trees/in/first.txt" "" #58
+         48 srv restart  "" "" #59
+         49 Bob repo     "work" "" #60
+         50 Ada branch   "solo/work/api" "" #61
+         51 Bob move     "work" "solo/vendor/work/api/trees" #62
+         52 srv use, cut "play" "" #3
+         53 Bob flush    "" "" #64
+         54 srv move     "solo/vendor/work/api/trees" "solo/vendor/work/api/trees" #65
+         55 srv move     "play" "work/api-fix" #66
+         56 srv use, cut "solo/vendor/work/api/trees/lib/src" "" #2
+         57 srv lost     "" "" #68
+         58 Bob flush    "" "" #69
+         59 Bob move     "work/api" "work/api-fix" #70
+         60 Bob flush    "" "" #71
+    used_storm_sync_test.go:63: 40 seeds from 799489914 on: 92 projects came by Use, 133 folders joined by themselves, 52 stayed on the server
+--- FAIL: TestServerProjectsStorm (0.00s)
+    --- FAIL: TestServerProjectsStorm/part_2 (133.54s)
+FAIL

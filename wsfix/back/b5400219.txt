@@ -1,0 +1,40 @@
+LUNAFOLD_TEST_SEED=5400219 x
+  1 srv full     "" "" #32
+  2 Bob clone    "play/deep/tool" "runs" #33
+  3 srv restart  "" "" #34
+  4 Bob worktree "work/api-fix" "play/runs" #35
+  5 srv use      "notes" "" #36
+  6 Bob delete   "play/game/first.txt" "" #37
+  7 Bob commit   "work/api" "" #38
+  8 Bob mkdir    "solo/src/game" "" #39
+  9 Bob flush    "" "" #40
+ 10 srv flush    "" "" #41
+ 11 srv move     "work/lib/first.txt" "Todo.txt" #42
+ 12 Ada restart  "" "" #43
+ 13 srv worktree "solo/vendor/lib" "Solo" #44
+ 14 srv mkdir    "solo" "" #45
+ 15 srv move     "play/runs" "play/deep/new" #46
+ 16 srv write    "play/deep/tool/out/x.txt" "" #47
+ 17 Ada commit   "work/api/api" "" #48
+ 18 srv use      "play/runs" "" #49
+ 19 srv gc       "work/lib" "" #50
+ 20 Bob worktree "solo/src/game" "solo/src" #51
+ 21 srv write    "work/api/trees/in/out/x.txt" "" #52
+ 22 srv feed     "" "" #53
+ 23 Bob write    "play/b.txt" "" #54
+ 24 srv write    "runs/a.txt" "" #55
+ 25 srv restart  "" "" #56
+ 26 srv commit   "work/api/api" "" #57
+ 27 srv use, cut "solo/src/game" "" #8
+ 28 srv use      "notes" "" #59
+ 29 srv move     "work/api/trees" "play" #60
+ 30 srv mkdir    "tool" "" #61
+ 31 Bob write    "play/b.txt" "" #62
+ 32 srv flush    "" "" #63
+ 33 Ada write    "runs/tool/src/new/c.txt" "" #64
+ 34 srv use      "gone/for/good" "" #65
+ 35 srv prune    "play/deep/tool" "" #66
+ 36 srv use, cut "work/api/api" "" #8
+ 37 srv move     "play/deep/tool" "work/api/trees/in" #68
+ 38 srv lost     "" "" #69
+ 39 srv move     "play/deep/new" "work/api/trees/in" #70

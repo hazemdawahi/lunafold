@@ -1,0 +1,3 @@
+LUNAFOLD_TEST_SEED=5400810 x
+  1 Bob move     "solo" "lib" #31
+  2 srv move     "work/lib" "" #35

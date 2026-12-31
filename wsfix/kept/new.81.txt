@@ -1,0 +1,47 @@
+    used_storm_sync_test.go:78: LUNAFOLD_TEST_SEED=382548467 breaks a promise:
+        - Srv does not have work/api/.git/COMMIT_EDITMSG, which the hub has
+        The shortest list of steps that still fails:
+          1 Ada delete   "readme.txt" "" #17
+          2 srv apply    "" "" #18
+          3 srv flush    "" "" #19
+          4 srv flush    "" "" #20
+          5 srv delete   ".gitignore" "" #21
+          6 srv mkdir    "play/deep" "" #22
+          7 Bob commit   "work/api" "" #23
+          8 srv write    "work/out/x.txt" "" #24
+          9 srv use      "work" "" #25
+         10 srv move     "work/tool" "work/api" #26
+         11 Ada commit   "work/api" "" #27
+         12 srv lost     "" "" #28
+         13 Ada scan     "" "" #32
+         14 srv clone    "work/api" "work/todo.txt" #33
+         15 Ada restart  "" "" #34
+         16 Ada delete   "work" "" #35
+         17 Ada commit   "play/deep/tool" "" #36
+         18 Bob scan     "" "" #37
+         19 Ada commit   "play/game" "" #41
+         20 Ada worktree "play/deep/tool" "notes/more/solo" #42
+         21 srv full     "" "" #43
+         22 srv move     "work/lib" "play/deep/tool" #44
+         23 Ada flush    "" "" #45
+         24 Ada restart  "" "" #46
+         25 srv write    "work/api/first.txt" "" #47
+         26 srv move     "work/api" "play/game/src" #48
+         27 srv scan     "" "" #49
+         28 srv room     "" "" #50
+         29 Bob move     "work/lib" "play/runs" #51
+         30 srv full     "" "" #52
+         31 Bob move     "work/.lunafoldignore" "work/lib" #53
+         32 Ada scan     "" "" #54
+         33 Ada prune    "work/api" "" #55
+         34 Ada clone    "work/api" "notes/more/solo" #56
+         35 srv worktree "work/api" "play/deep/New" #57
+         36 srv write    "play/deep/tool/c40.txt" "" #58
+         37 srv delete   "play" "" #59
+         38 srv write    "work/lib/new/c.txt" "" #60
+         39 srv use, cut "play/deep" "" #1
+         40 Ada delete   "notes/more/deep.txt" "" #62
+    used_storm_sync_test.go:63: 64 seeds from 382548406 on: 126 projects came by Use, 190 folders joined by themselves, 84 stayed on the server
+--- FAIL: TestServerProjectsStorm (0.00s)
+    --- FAIL: TestServerProjectsStorm/part_2 (167.75s)
+FAIL

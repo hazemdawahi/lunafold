@@ -1,0 +1,9 @@
+LUNAFOLD_TEST_SEED=5100053 x
+  1 Ada delete   "work/.gitignore" "" #47
+  2 srv full     "" "" #48
+  3 Bob write    "work/.gitignore" "" #53
+  4 Ada restart  "" "" #59
+  5 srv apply    "" "" #60
+  6 Bob restart  "" "" #65
+  7 srv write    "work/api/.gitignore" "" #66
+  8 srv use, cut "extra" "" #2

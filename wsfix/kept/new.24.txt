@@ -1,0 +1,36 @@
+    used_storm_sync_test.go:78: LUNAFOLD_TEST_SEED=604077549 breaks a promise:
+        - Srv does not have work/api/.git/worktrees/api-fix/gitdir, which the hub has
+        The shortest list of steps that still fails:
+          1 srv use, cut "notes" "" #12
+          2 srv write    "b.txt" "" #17
+          3 srv use      "work/api/src" "" #18
+          4 Bob move     "work/api/src/main.txt" "solo" #22
+          5 srv apply    "" "" #23
+          6 srv move     "play/game" "work/tool" #24
+          7 srv delete   ".gitignore" "" #25
+          8 srv full     "" "" #26
+          9 Bob delete   "solo/first.txt" "" #27
+         10 srv apply    "" "" #43
+         11 Bob flush    "" "" #44
+         12 srv use      "work/lib" "" #45
+         13 srv delete   "solo/vendor" "" #46
+         14 srv branch   "work/tool" "" #47
+         15 srv restart  "" "" #48
+         16 srv lost     "" "" #56
+         17 Ada flush    "" "" #57
+         18 srv flush    "" "" #58
+         19 Bob flush    "" "" #59
+         20 Bob flush    "" "" #60
+         21 Bob move     "work/api/trees/in/first.txt" "solo/vendor/lib/tool" #61
+         22 srv move     "work/api" "work/lib" #62
+         23 srv apply    "" "" #63
+         24 Bob branch   "work/api" "" #64
+         25 srv move     "work/tool" "play/deep/tool/more/api" #65
+         26 srv flush    "" "" #66
+         27 srv delete   "runs/solo" "" #67
+         28 srv move     "work/lib" "work/tool/src" #68
+         29 srv use      "work" "" #69
+    used_storm_sync_test.go:63: 94 seeds from 604077459 on: 201 projects came by Use, 310 folders joined by themselves, 114 stayed on the server
+--- FAIL: TestServerProjectsStorm (0.00s)
+    --- FAIL: TestServerProjectsStorm/part_1 (217.62s)
+FAIL

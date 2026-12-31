@@ -1,0 +1,13 @@
+LUNAFOLD_TEST_SEED=5100132 x
+  1 srv write    "solo/src/api/plugins/runs/r1/log.txt" "" #43
+  2 srv flush    "" "" #44
+  3 srv use, cut "solo/src/api/plugins/ext" "" #3
+  4 srv gc       "solo" "" #52
+  5 Ada flush    "" "" #53
+  6 srv flush    "" "" #54
+  7 Bob write    "notes/ideas.txt" "" #55
+  8 Bob delete   "solo" "" #56
+  9 Bob move     "play/deep/tool" "notes" #57
+ 10 Bob flush    "" "" #58
+ 11 srv delete   "solo/src/api" "" #59
+ 12 srv room     "" "" #60

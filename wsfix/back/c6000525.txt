@@ -1,0 +1,39 @@
+LUNAFOLD_TEST_SEED=6000525 x
+  1 srv delete   "play/lib/.gitignore" "" #41
+  2 srv use      "work/api/src" "" #42
+  3 Ada apply    "" "" #43
+  4 srv move     "work/lib" "work/api/src" #44
+  5 srv move     "play/lib" "api" #45
+  6 srv cut      "" "" #1
+  7 srv move     "work/.gitignore" "work/New/game" #47
+  8 Bob apply    "" "" #48
+  9 Ada write    "work/.gitignore" "" #49
+ 10 srv flush    "" "" #50
+ 11 Bob apply    "" "" #51
+ 12 srv use, cut "play/lib" "" #9
+ 13 srv mkdir    "work/new" "" #53
+ 14 srv use      "work/api/plugins" "" #54
+ 15 srv delete   "readme.txt" "" #55
+ 16 Ada mkdir    "work/new" "" #56
+ 17 srv apply    "" "" #57
+ 18 Ada move     "notes/more" "play/game" #58
+ 19 Ada restart  "" "" #59
+ 20 Bob clone    "work/api/plugins/ext" "play/deep/tool" #60
+ 21 srv move     "work/lib" "play/game" #61
+ 22 srv write    "api/src/main.txt" "" #62
+ 23 Ada flush    "" "" #63
+ 24 Bob apply    "" "" #64
+ 25 Bob move     "work/New/game" "work/game" #65
+ 26 Ada apply    "" "" #66
+ 27 Bob gc       "api" "" #67
+ 28 srv worktree "work/api/src" "api/plugins" #68
+ 29 srv repo     "play/deep/solo" "" #69
+ 30 Bob prune    "work/lib" "" #70
+ 31 srv write    "api/first.txt" "" #71
+ 32 srv delete   "work/New" "" #72
+ 33 Ada apply    "" "" #73
+ 34 Ada branch   "work/api/src" "" #74
+ 35 Ada write    "work/New/first.txt" "" #75
+ 36 srv write    "play/game/new/c.txt" "" #76
+ 37 srv restart  "" "" #77
+ 38 srv use, cut "play/lib/plugins/ext" "" #12

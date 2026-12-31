@@ -1,0 +1,4 @@
+LUNAFOLD_TEST_SEED=6000262 x
+  1 srv worktree "play/game" "play/deep/tool/lib" #30
+  2 srv worktree "play/game" "runs/New" #38
+  3 srv worktree "play/deep/tool/lib" "new" #55
