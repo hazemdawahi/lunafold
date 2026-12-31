@@ -172,7 +172,7 @@ describe("a hub that is taken back while its server is off", () => {
     w.out.length = 0;
     await w.init(["--recover"]);
     expect(w.out).toContain(
-      "! box does not answer over SSH, so it did not get its new key.\nOnce it is on, remove it on your dashboard, then run `npx lunafold add box`.",
+      "! box does not answer over SSH, so it did not get its new key.\nOnce it is on, take it off with `lunafold remove`, then run `npx lunafold add box`.",
     );
     // All the rest is done, to the last lines, and nothing tries that server once more.
     expect(w.keychain.get("device-token")).toBe(w.liveToken("laptop"));
