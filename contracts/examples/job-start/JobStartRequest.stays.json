@@ -1,0 +1,24 @@
+{
+  "spaceId": "spc_01m4ct3ve8hmpcbsmmqz5y9jyz",
+  "cwd": "shop",
+  "command": "npm test",
+  "seq": 4170,
+  "stays": [
+    {
+      "why": "private",
+      "count": 14,
+      "files": [
+        "shop/key.pem",
+        "shop/.npmrc",
+        "shop/.aws/"
+      ]
+    },
+    {
+      "why": "link",
+      "count": 1,
+      "files": [
+        "shop/shared"
+      ]
+    }
+  ]
+}

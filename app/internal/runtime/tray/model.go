@@ -27,6 +27,7 @@ type Daemon interface {
 	Projects(ctx context.Context) ([]contract.LocalProject, error)
 	KeepProject(ctx context.Context, r contract.LocalProjectRequest) (contract.KeepAnswer, error)
 	SyncAgain(ctx context.Context, r contract.LocalProjectRequest) error
+	AskHere(ctx context.Context, a contract.HereAsk) (text string, err error)
 }
 
 var _ Daemon = (*control.Client)(nil)
@@ -37,7 +38,8 @@ const MaxNotes = 3
 // Menu is what the tray shows.
 type Menu struct {
 	Title  string   // menu bar text
-	Status string   // first line, not clickable
+	Yes    string   // the line above all others, "" when nothing waits for the person: a click opens the page of the yes
+	Status string   // not clickable
 	CanAct bool     // the daemon answers: the pause item is enabled
 	Paused bool     // every folder is paused: the item reads "Resume syncing"
 	Notes  []string // why something waits or is only here, at most MaxNotes
@@ -65,12 +67,18 @@ func menuFor(st *contract.DaemonStatus, err error, w statustext.Words) Menu {
 		}
 		return m
 	}
-	m := Menu{Title: "Lunafold", Status: "Connected", CanAct: true}
+	m := Menu{Title: "Lunafold", Yes: statustext.Waits(st.Yes), Status: "Connected", CanAct: true}
 	switch {
 	case st.Router.Stopped:
 		m.Title, m.Status = "Lunafold (offline)", "Not connected any more"
+		if e := st.Router.LastError; e != nil && e.Code == contract.ErrorCode(contract.WarnDuplicateInstance) {
+			m.Notes = append(m.Notes, "This computer is a copy of another one. To add it: "+contract.SetupCommand(""))
+		}
 	case !st.Router.Connected:
 		m.Title, m.Status = "Lunafold (offline)", cmp.Or(strings.TrimSuffix(w.RestsLine(st.Router.LastError), "."), "Offline")
+		if statustext.HubGone(st.Router.LastError) {
+			m.Notes = append(m.Notes, "Your hub does not answer at its address any more. What to do: lunafold status")
+		}
 	}
 	if n := len(st.Leases); n > 0 {
 		m.Status += fmt.Sprintf(" · %d running here", n)
@@ -82,7 +90,7 @@ func menuFor(st *contract.DaemonStatus, err error, w statustext.Words) Menu {
 		paths[sp.SpaceID] = sp.Path
 		switch sp.State {
 		case contract.SyncPausedRootMissing:
-			m.Notes = append(m.Notes, "The folder "+f+" is missing.")
+			m.Notes = append(m.Notes, w.NoFolder(sp))
 		case contract.SyncPaused:
 			if !statustext.Paused(sp) {
 				m.Notes = append(m.Notes, "The folder "+f+" is too big for this disk.")
@@ -121,10 +129,13 @@ func menuFor(st *contract.DaemonStatus, err error, w statustext.Words) Menu {
 	m.Paused = nPaused > 0 && nPaused == len(st.Spaces)
 	for _, g := range st.Guards {
 		if g.Reason != contract.LocalGuardRootMissing {
-			m.Notes = append(m.Notes, fmt.Sprintf("Confirm %s in %s on your phone.", statustext.Count(g.DeleteCount, "deletion", "deletions"), w.Folder(paths[g.SpaceID])))
+			m.Notes = append(m.Notes, w.Folder(paths[g.SpaceID])+": "+statustext.GuardLine(g))
 		}
 	}
 	for _, warn := range st.Warnings {
+		if statustext.Asked(st.Yes, warn) {
+			continue // the line at the top has it
+		}
 		if line, held := statustext.Warning(warn, statustext.Safe); held && !statustext.Secret(warn) {
 			files = append(files, line)
 		}

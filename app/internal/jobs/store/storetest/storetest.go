@@ -62,6 +62,7 @@ func keep(dir, id string) error {
 // Job is a job that runs until End, Lose or a Stop.
 type Job struct {
 	ID  string
+	dir string
 	t   testing.TB
 	out *os.File
 	cmd *exec.Cmd
@@ -93,7 +94,7 @@ func Start(t testing.TB, dir string, rec contract.JobRecord) *Job {
 		t.Fatal(err)
 	}
 	defer reader.Close()
-	j := &Job{ID: rec.JobID, t: t, cmd: exec.Command(os.Args[0])}
+	j := &Job{ID: rec.JobID, dir: dir, t: t, cmd: exec.Command(os.Args[0])}
 	// The race detector lets each program wait a second at its end, for reports that nobody reads here.
 	j.cmd.Env = append(os.Environ(), "GORACE=atexit_sleep_ms=0", keeperEnv+"="+filepath.Join(dir, rec.JobID))
 	j.cmd.Stderr = os.Stderr
@@ -121,6 +122,9 @@ func Start(t testing.TB, dir string, rec contract.JobRecord) *Job {
 	}
 	return j
 }
+
+// Folder is that of the job.
+func (j *Job) Folder() string { return filepath.Join(j.dir, j.ID) }
 
 // Print is what the command prints.
 func (j *Job) Print(text string) {

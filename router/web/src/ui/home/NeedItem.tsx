@@ -13,6 +13,7 @@ import { answerPermission, answerQuestion, answerWith, takeRequest, useApproveSt
 import { app, openNewSession, toast } from "../../state/app.ts";
 import { useWordsComing } from "../../state/details.ts";
 import { HELD_LINE, heldWords } from "../../state/heldWords.ts";
+import { useHasList } from "../../state/list.ts";
 import { systemWords } from "../../state/joining.ts";
 import { machineOf, type Machine } from "../../state/machines.ts";
 import { offersFor } from "../../state/moves.ts";
@@ -31,7 +32,6 @@ import { startWaitsWords } from "../../state/startWords.ts";
 import { useSettled, useSpaces } from "../hooks.ts";
 import { AddAnswers, AddMore, AddTitle } from "../machines/AddWords.tsx";
 import { CONNECT_HREF, offersLine } from "../machines/connects.ts";
-import { JoinAnswer } from "../machines/JoinCard.tsx";
 import { href, navigate } from "../router.ts";
 import { TrustAsk } from "../sessions/ValuesLine.tsx";
 import { AnswerChoice, AnswerChoices } from "../shared/AnswerChoices.tsx";
@@ -43,6 +43,7 @@ import { RequestWords, useRequest } from "../shared/RequestWords.tsx";
 import { UnlockButton } from "../shared/UnlockButton.tsx";
 import { useUnlockLine } from "../shared/useUnlockLine.ts";
 import { Whose, writer } from "../shared/Whose.tsx";
+import { part } from "../shell/part.tsx";
 import { goOnEverywhere, heldChoice, putBack } from "./guards.ts";
 import { useGhost } from "./ghost.ts";
 import { Late, SOON, useJoined } from "./motion.tsx";
@@ -55,6 +56,11 @@ import { cn } from "@/lib/utils";
 // One thing that needs the owner. Closed it is one line: what it is, and which session or file it is about. Open it says
 // who asks and what, whole, and has the answers. An answer shows at once: the card goes, and what the hub refuses comes
 // back with one line. What needs the owner's unlock, or cannot be taken back, waits for the hub with a busy button.
+
+// Most days ask for neither: one download has both, and the card over the page (App.tsx).
+const rare = () => import("../machines/JoinCard.tsx");
+const JoinAnswer = part(rare, (m) => m.JoinAnswer, () => null);
+const HeldAnswers = part(rare, (m) => m.HeldAnswers, () => null);
 
 const TEXT = "type-quiet [overflow-wrap:anywhere]";
 const BOX = "mt-2.5 rounded-xl bg-muted px-3.5 py-2.5 type-code [overflow-wrap:anywhere]";
@@ -502,11 +508,13 @@ function Asleep({ id, need, machines }: { id: string; need: Of<"asleep">; machin
 /** The most of the held paths a card names; the hub sends a sample, not the whole change. */
 const SAMPLE_MAX = 8;
 
+
 /** A large delete or change that the hub holds until the owner has chosen (guards.ts). */
 function Held({ id, need, folder, now }: { id: string; need: Of<"held_delete">; folder: ReactNode; now: number }) {
   const { guard: g } = need;
   const { count, back, onward, deletes } = heldChoice(g);
   const answered = useAnswered();
+  const listed = useHasList();
   return (
     <Card
       id={id}
@@ -534,19 +542,24 @@ function Held({ id, need, folder, now }: { id: string; need: Of<"held_delete">; 
               ))}
             </ul>
           ) : null}
+          {listed ? <HeldAnswers g={g} back={back} onward={onward} /> : null}
         </>
       }
     >
-      {/* What deletes nothing has two equal answers: neither is the safe one. */}
-      {deletes ? null : <AnswerButton onClick={() => goOnEverywhere(g)}>{onward}</AnswerButton>}
-      <AnswerButton look={deletes ? "main" : "soft"} onClick={() => answered(putBack(g))}>
-        {back}
-      </AnswerButton>
-      {deletes ? (
-        <AnswerButton look="danger" onClick={() => goOnEverywhere(g)}>
-          {onward}
-        </AnswerButton>
-      ) : null}
+      {listed ? null : (
+        <>
+          {/* What deletes nothing has two equal answers: neither is the safe one. */}
+          {deletes ? null : <AnswerButton onClick={() => goOnEverywhere(g)}>{onward}</AnswerButton>}
+          <AnswerButton look={deletes ? "main" : "soft"} onClick={() => answered(putBack(g))}>
+            {back}
+          </AnswerButton>
+          {deletes ? (
+            <AnswerButton look="danger" onClick={() => goOnEverywhere(g)}>
+              {onward}
+            </AnswerButton>
+          ) : null}
+        </>
+      )}
     </Card>
   );
 }
@@ -560,6 +573,7 @@ function TwoVersions({ id, need, now }: { id: string; need: Of<"two_versions">; 
   const { ns, copy } = need;
   const path = copy.conflictOf?.path ?? copy.path;
   const file = useFileOf(ns, copy);
+  const awake = useStore(app, (s) => s.status?.awake?.includes("page_files") === true);
   // Files are written by code of its own, which Home does not start with.
   const files = () => import("../../files/twoVersions.ts");
   const name = <RemoteText text={baseName(path)} />;
@@ -586,19 +600,19 @@ function TwoVersions({ id, need, now }: { id: string; need: Of<"two_versions">; 
               It is from <MachineName text={writer(copy)} />.
             </>
           ) : (
-            "Both versions are kept until you choose."
+            "Both versions are kept."
           )}
         </p>
       }
     >
-      {file === null ? (
-        <AnswerButton onClick={async () => (await files()).useOther(ns, copy)}>
-          <span>Make it {name} again</span>
-        </AnswerButton>
-      ) : file === "unknown" ? (
+      {file === "unknown" || !awake ? (
         <AnswerLink look="main" href={at}>
           Open the file
         </AnswerLink>
+      ) : file === null ? (
+        <AnswerButton onClick={async () => (await files()).useOther(ns, copy)}>
+          <span>Make it {name} again</span>
+        </AnswerButton>
       ) : (
         <>
           <AnswerButton onClick={async () => (await files()).keepThis(ns, copy)}>
@@ -679,6 +693,7 @@ interface Face {
 
 function useFace(need: Need, machines: readonly Machine[], now: number): Face {
   const spaces = useSpaces();
+  const listed = useHasList();
   const s = "session" in need ? need.session : null;
   const coming = useWordsComing(s?.sessionId ?? null);
   const about = s ? <RemoteText text={sessionTitle(s)} /> : undefined;
@@ -691,7 +706,8 @@ function useFace(need: Need, machines: readonly Machine[], now: number): Face {
   switch (need.kind) {
     case "join": {
       const who = <RemoteText text={need.join.name} />;
-      return { slot: "need-card", line: <>{who} wants to join</>, about: systemWords(need.join), card: (id) => <Card id={id} about={need.key} wide title={<>Add {who}?</>} more={<JoinAnswer join={need.join} />} /> };
+      const line = <>{who} wants to join</>;
+      return { slot: "need-card", line, about: systemWords(need.join), card: (id) => <Card id={id} about={need.key} wide title={listed ? line : <>Add {who}?</>} more={<JoinAnswer join={need.join} />} /> };
     }
     case "permission":
       return { slot: "need-card", line: asksWords(agent, askedOf(need.request.toolCall).kind), about, card: (id) => <Permission key={need.request.requestId} id={id} need={need} machines={machines} /> };
@@ -792,7 +808,7 @@ function useFace(need: Need, machines: readonly Machine[], now: number): Face {
         slot: "two-versions",
         line,
         card: (id) => (
-          <Card id={id} about={need.key} title={`${line}.`} more={<p className={cn(TEXT, "mt-1.5")}>Both versions of each are kept until you choose.</p>}>
+          <Card id={id} about={need.key} title={`${line}.`} more={<p className={cn(TEXT, "mt-1.5")}>Both versions of each are kept.</p>}>
             <AnswerLink look="main" href="#/needs?show=files">
               Show the files
             </AnswerLink>

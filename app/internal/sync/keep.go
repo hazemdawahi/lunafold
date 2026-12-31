@@ -609,6 +609,7 @@ func (e *engine) takeKept() {
 	e.upRules.reset()
 	e.downRules.reset()
 	e.fullDue = true
+	e.keeps.told = toldSigned{} // its lines name nothing of a kept folder
 	if !e.keepsAny() {
 		return
 	}
@@ -621,7 +622,7 @@ func (e *engine) takeKept() {
 			e.paid(k.path)
 		}
 	}
-	for _, units := range []map[string]bool{e.meta.First, e.meta.Inside, e.told, e.left, e.busy, e.heldUp, e.urgent, e.urgentLater, e.unreadOwed, e.asked} {
+	for _, units := range []map[string]bool{e.meta.First, e.meta.Inside, e.told, e.left, e.busy, e.heldUp, e.urgent, e.urgentLater, e.stand.later, e.stand.barred, e.unreadOwed, e.asked} {
 		maps.DeleteFunc(units, func(p string, _ bool) bool { return e.keptPath(p) })
 	}
 	maps.DeleteFunc(e.inUse, func(p string, _ heldFile) bool { return e.keptPath(p) })
@@ -648,6 +649,7 @@ func (e *engine) takeKept() {
 	// And nothing comes down to one that is closed.
 	maps.DeleteFunc(e.deferred, func(p string, _ applyItem) bool { return e.private(p) })
 	maps.DeleteFunc(e.refetch, func(p string, _ bool) bool { return e.private(p) })
+	maps.DeleteFunc(e.stand.still, func(p string, _ stillName) bool { return e.private(p) })
 	maps.DeleteFunc(e.noSpace, func(p string, _ bool) bool { return e.private(p) })
 	maps.DeleteFunc(e.gitWait, func(p string, _ time.Time) bool { return e.private(p) })
 	maps.DeleteFunc(e.meta.Reviews, func(p string, _ reviewItem) bool { return e.private(p) })
@@ -700,6 +702,7 @@ func (e *engine) dropStopping(ctx context.Context, items []applyItem) ([]applyIt
 			if !there.is {
 				delete(e.deferred, it.path)
 				e.delRec(it.path)
+				e.took(it)
 				e.forgetFormer(it.path)
 				continue
 			}
@@ -826,7 +829,7 @@ func (e *engine) noteKept() {
 			wait = append(wait, p)
 		}
 	}
-	wait = slices.AppendSeq(wait, maps.Keys(e.refetch))
+	wait = slices.AppendSeq(slices.AppendSeq(wait, maps.Keys(e.refetch)), maps.Keys(e.stand.still))
 	at := slices.AppendSeq(slices.Clone(wait), maps.Keys(e.meta.Reviews))
 	at = append(at, e.warnedKeys(contract.WarnUnsafePath)...)
 	e.mu.Lock()
@@ -959,6 +962,12 @@ func (e *engine) lift(ctx context.Context, l contract.Lift) error {
 			e.unblock(k, b)
 		}
 	}
+	if e.signs() && e.laptop() {
+		if err := e.stamps.folderOpened(e.nowMs()); err != nil {
+			return err
+		}
+		e.keeps.at = time.Time{}
+	}
 	e.fullDue = true
 	e.signal()
 	return nil
@@ -969,7 +978,7 @@ func (e *engine) lift(ctx context.Context, l contract.Lift) error {
 // goes. A file that is gone here comes again, but for one that its owner deleted, or moved, in the folder that this very click
 // opened.
 func (e *engine) compare(ctx context.Context, l contract.Lift, roots []string) error {
-	theirs := map[string]*contract.Entry{}
+	theirs, deleted := map[string]*contract.Entry{}, map[string]*contract.SignedGone{}
 	var asked []string
 	for _, root := range roots {
 		if r := e.recs[root]; r.observed() && e.away(root, r.Local) {
@@ -978,10 +987,13 @@ func (e *engine) compare(ctx context.Context, l contract.Lift, roots []string) e
 		if root != l.Path && root != l.HubPath && !e.routerHad(root) {
 			continue // an old name that the router never heard
 		}
-		if err := e.indexBelow(ctx, root, theirs); err != nil {
+		if err := e.indexBelow(ctx, root, theirs, deleted); err != nil {
 			return err
 		}
 		asked = append(asked, root)
+	}
+	if err := e.opened(ctx, l, theirs, deleted); err != nil {
+		return err
 	}
 	e.lifting = &lifting{roots: roots, still: l.Still}
 	e.upRules.reset()
@@ -1029,23 +1041,33 @@ func (e *engine) compare(ctx context.Context, l contract.Lift, roots []string) e
 			}
 		}
 	}
-	items, err := e.deletedThere(ctx, asked, missing)
-	if err != nil {
-		return err
+	var items []applyItem
+	if e.signs() { // what is only missing goes up again as new
+		for p := range missing {
+			if deleted[p] != nil {
+				items = append(items, applyItem{path: p, op: contract.OpDelete, refetch: true, signedItem: signedItem{signed: &deleted[p].Signed, now: true}})
+				delete(missing, p)
+			}
+		}
+	} else {
+		var err error
+		if items, err = e.deletedThere(ctx, asked, missing); err != nil {
+			return err
+		}
 	}
 	for _, p := range slices.AppendSeq(forget, maps.Keys(missing)) {
 		e.delRec(p)
 		e.forgetFormer(p)
 	}
 	for p, en := range theirs {
-		if r := e.recs[p]; stays(p) || r.remote() && r.Version >= en.Version {
+		if r := e.recs[p]; stays(p) || r.remote() && (r.Version >= en.Version && !e.signs() || e.signs() && e.isKnown(en)) {
 			continue
 		}
 		op := contract.OpPut
 		if en.Kind == contract.EntryDir {
 			op = contract.OpMkdir
 		}
-		items = append(items, applyItem{seq: en.Version, path: p, op: op, entry: en, writer: en.DeviceID, refetch: true})
+		items = append(items, applyItem{seq: en.Version, path: p, op: op, entry: en, writer: en.DeviceID, refetch: true, signedItem: signedItem{now: true}})
 	}
 	slices.SortFunc(items, func(a, b applyItem) int { return strings.Compare(a.path, b.path) })
 	return e.applyItems(ctx, items)
@@ -1113,8 +1135,8 @@ func (e *engine) writerOf(ctx context.Context, seq int64, known map[int64]string
 	return known[seq], nil
 }
 
-// indexBelow adds the router's entries at and below root.
-func (e *engine) indexBelow(ctx context.Context, root string, to map[string]*contract.Entry) error {
+// indexBelow adds the router's entries at and below root, and its signed deletes there.
+func (e *engine) indexBelow(ctx context.Context, root string, to map[string]*contract.Entry, gone map[string]*contract.SignedGone) error {
 	for cursor := ""; ; {
 		cctx, cancel := context.WithTimeout(ctx, opTimeout)
 		page, err := e.s.deps.Storage.Index(cctx, e.ns, contract.IndexOptions{Prefix: root, Cursor: cursor, Limit: contract.PageMax})
@@ -1127,10 +1149,14 @@ func (e *engine) indexBelow(ctx context.Context, root string, to map[string]*con
 				to[en.Path] = en
 			}
 		}
-		if page.NextCursor == nil || *page.NextCursor == "" || len(page.Entries) == 0 {
-			return nil
+		for i := range page.Gone {
+			if g := &page.Gone[i]; isUnder(g.Path, root) {
+				gone[g.Path] = g
+			}
 		}
-		cursor = *page.NextCursor
+		if cursor, err = nextPage(cursor, page.NextCursor); err != nil || cursor == "" {
+			return err
+		}
 	}
 }
 
