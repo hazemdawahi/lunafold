@@ -1,0 +1,32 @@
+LUNAFOLD_TEST_SEED=3900038 x
+          1 srv delete   "solo/.gitmodules" "" #15
+          2 srv write    "solo/vendor/lib/out/x.txt" "" #16
+          3 srv flush    "" "" #17
+          4 srv apply    "" "" #18
+          5 srv room     "" "" #19
+          6 srv full     "" "" #20
+          7 Bob scan     "" "" #21
+          8 srv write    "play/deep/tool/src/runs/r1/log.txt" "" #29
+          9 srv apply    "" "" #30
+         10 srv move     "solo" "work" #31
+         11 srv use      "play/deep/tool" "" #32
+         12 srv apply    "" "" #33
+         13 Bob write    "play/game/new/c.txt" "" #34
+         14 srv move     "play/game" "play/deep/tool" #35
+         15 Ada write    "solo/vendor/out/x.txt" "" #43
+         16 Ada write    "notes/more/deep.txt" "" #44
+         17 Bob apply    "" "" #60
+         18 srv restart  "" "" #61
+         19 srv prune    "play/game" "" #62
+         20 srv full     "" "" #63
+         21 srv move     "play/deep/tool/game" "runs/runs" #64
+         22 srv apply    "" "" #65
+         23 srv apply    "" "" #66
+         24 Ada flush    "" "" #67
+         25 srv move     "work/solo" "play/deep/notes" #68
+         26 Bob flush    "" "" #69
+         27 srv move     "solo" "play/api" #70
+         28 Ada gc       "solo/vendor/lib" "" #71
+         29 srv use, cut "play/deep/tool/src/runs" "" #3
+         30 srv move     "play/game/new" "work/tool" #73
+         31 Ada write    "work/lib/game/new/c.txt" "" #74
