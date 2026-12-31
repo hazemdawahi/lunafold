@@ -1,43 +1,50 @@
-# What it costs
+# Limits and costs
 
-Lunafold is free, and setup never asks for a card. You pay for the servers you rent and for your agents, as you do now.
+Lunafold is free, and about 3.5 GB fit into your own Cloudflare account without a card. You pay only for more room, and for
+the servers you rent.
 
-## Your hub
+## How much fits
 
-It runs in your own Cloudflare account, on the free plan. Up to about 3.5 GB, you need no card. Older versions of your
-files count too. If you delete the hub there, its files go with it. Your machines keep theirs.
-
-More than that? Your newest work syncs first, and you choose where the rest goes:
-
-| | Cloudflare's R2 | Your own computers |
+| | Free, without a card | With a card at Cloudflare (R2) |
 | --- | --- | --- |
-| You pay | Nothing up to 10 GB, then $0.0185 per GB a month | Nothing |
-| You need | A payment method at Cloudflare, such as a card or PayPal | One tap |
-| Good to know | Lunafold stays under 10 GB until you allow more. Your other Cloudflare apps share those 10 GB | If that computer is lost, so is the work that only it has |
+| Everything together | About 3.5 GB | 9 GB |
+| One file | As big as the room that's left | Up to 5 GB |
+| You pay | Nothing | Nothing up to 10 GB, then $0.0185 per GB a month |
 
-Past Cloudflare's daily limits, your hub rests until midnight UTC. Your changes wait on your machines, and nothing is
-billed. A very big first sync can take more than a day, because it leaves room for your daily work. The Workers Paid
-plan has no daily limits, and costs at least $5 a month.
+The first upload takes up to 3.0 GB of the free 3.5 GB. The rest stays free for your changes.
 
-We checked these prices in December 2026. The one for R2 starts in January 2027. Cloudflare's own pages:
+"Everything together" is your folder **and** the older versions of your files. When it gets full, the oldest versions go
+first, also before their 30 days are over. Do other apps in your Cloudflare account use R2? They share the free 10 GB.
+
+## When something doesn't fit
+
+It stays on the machine where it is, and `lunafold status` names it. Everything else goes on syncing. You can:
+
+- delete something, and the waiting file goes up by itself
+- leave a folder out, with a line in [`.lunafoldignore`](https://lunafold-snowy.vercel.app/docs/what-syncs.md#skip-more-or-less)
+- keep a project [on one computer](https://lunafold-snowy.vercel.app/docs/what-syncs.md#keep-a-project-private)
+- get more room: add a payment method at Cloudflare, turn on R2 there, then run `npx lunafold --storage r2`. Your files move
+  there, and they can't move back.
+
+A file over 5 GB doesn't sync at all. Git keeps a repository's history in a few large files. If one of those is over 5 GB
+or has no room, your files sync, but the newest commits stay on that machine.
+
+## Cloudflare's daily limits
+
+The free plan also has daily limits. When they're used up, your hub rests until midnight UTC. Changes wait on your machines,
+and nothing is billed. A big first sync can take more than a day. The Workers Paid plan has no daily limits, and costs at
+least $5 a month.
+
+We checked these prices in December 2026, and the one for R2 starts in January 2027. See Cloudflare's pages for
 [Workers](https://developers.cloudflare.com/workers/platform/limits/),
 [Durable Objects](https://developers.cloudflare.com/durable-objects/platform/pricing/) and
 [R2](https://developers.cloudflare.com/r2/pricing/).
 
-## Your agents
-
-An agent uses your own plan, or an API key that its maker bills by use, on a server too. Lunafold adds nothing to that.
-
-On a server with an API key, sessions pause after $25 of use in a day by default, as your agents report it. A running
-reply ends first. The sessions continue at midnight UTC, or when you raise the limit. It's called **API spend**, on
-**Machines** under **Daily limits**, and 0 means no limit.
-
 ## Your servers
 
-You pay your provider. Lunafold never creates, resizes or deletes a server. [Stop the ones](https://lunafold-snowy.vercel.app/docs/machines.md) you don't need.
-Some providers go on billing a stopped server until you delete it.
+You pay your provider. Lunafold never creates, starts, stops or deletes a server, so one that you forget goes on costing.
 
 ## Next
 
-- [Add your machines](https://lunafold-snowy.vercel.app/docs/machines.md): how to stop a server, and who bills it then.
-- [Set up](https://lunafold-snowy.vercel.app/docs/setup.md): one command, no card.
+- [What syncs](https://lunafold-snowy.vercel.app/docs/what-syncs.md): leave out what you don't need elsewhere.
+- [Get your work back](https://lunafold-snowy.vercel.app/docs/recovery.md): how long older versions stay.
