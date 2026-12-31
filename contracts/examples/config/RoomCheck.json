@@ -1,0 +1,19 @@
+{
+  "files": 41200,
+  "bytes": 2100000000,
+  "roomBytes": 3000000000,
+  "storage": "do",
+  "fits": true,
+  "git": true,
+  "projects": [
+    { "path": "search-model", "files": 40000, "bytes": 1900000000 },
+    { "path": "demo", "files": 1200, "bytes": 200000000 }
+  ],
+  "more": 0,
+  "waiting": [],
+  "waitingMore": 0,
+  "tooLarge": [],
+  "tooLargeMore": 0,
+  "left": [],
+  "leftMore": 0
+}

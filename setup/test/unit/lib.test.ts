@@ -145,7 +145,7 @@ describe("tar", () => {
 });
 
 describe("launchd plist", () => {
-  it("runs `lunafold daemon` with KeepAlive, escapes values, and passes plutil", () => {
+  it("runs `lunafold daemon`, again after a crash and not after `lunafold daemon stop`, escapes values, and passes plutil", () => {
     const xml = buildPlist({
       binary: "/Users/o/.lunafold/bin/lunafold",
       logsDir: "/Users/o/.lunafold/logs",
@@ -154,6 +154,7 @@ describe("launchd plist", () => {
       env: { CLAUDE_CONFIG_DIR: "/Users/o/claude & co" },
     });
     expect(xml).toContain("<key>Label</key><string>com.github.hazemdawahi.lunafold</string>");
+    expect(xml).toContain("<key>KeepAlive</key><dict><key>SuccessfulExit</key><false/></dict>");
     expect(xml).toContain("<string>/Users/o/.lunafold/bin:/opt/homebrew/bin:/usr/bin</string>");
     expect(xml).toContain("<key>CLAUDE_CONFIG_DIR</key><string>/Users/o/claude &amp; co</string>");
     if (process.platform === "darwin") {
@@ -317,7 +318,7 @@ describe("own machine through install.sh (machine.md §6)", () => {
     // Nobody here is root, not even on a computer whose sudo asks for nothing.
     writeFileSync(join(bin, "sudo"), "#!/bin/sh\nexit 1\n", { mode: 0o755 });
     const run = (stdin: string, args: string[] = ["-s"], extraPath = "") =>
-      spawnSync(sh, args, { input: stdin, encoding: "utf8", env: { HOME: home, PATH: `${extraPath}${bin}:/usr/bin:/bin:/usr/sbin:/sbin` } });
+      spawnSync(sh, args, { input: stdin, encoding: "utf8", env: { HOME: home, PATH: `${extraPath}${bin}:/usr/bin:/bin:/usr/sbin:/sbin`, LUNAFOLD_TEST_HOOKS: "1", LUNAFOLD_AWAKE: "all" } });
     const docker = () => (existsSync(log) ? readFileSync(log, "utf8") : "");
     return { home, bin, run, docker };
   }

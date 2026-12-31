@@ -1,58 +1,60 @@
-# Set up
+# Set up your first computer
 
-Every machine takes one command. Start on the computer that has your projects.
+One command links your projects folder, and from then on it syncs. Start on the computer that has your projects.
 
-| Every machine | One command |
-| --- | --- |
-| Set up this computer | `npx lunafold init` |
-| Add another computer | `npx lunafold join my-workspace` |
-| Connect any server | `npx lunafold add user@server` |
-
-Launching early 2027. [Build it from source](early-version.md) today, for your Mac, Linux and Windows computers and one server.
-
-`my-workspace` is your workspace's name. Your phone and your first computer show the whole line, ready to copy.
+Launching early 2027. Until then, you can [build it from source](early-version.md).
 
 ## You need
 
-- A Mac, a Linux PC or a Windows PC, with Node.js 22.19 or later.
-- An agent you use already, such as Claude Code or Codex.
-- A free Cloudflare account. Your work syncs through it, and setup never asks for a card.
-- Your phone.
+- A Mac with macOS 13 or later, a PC with Windows 11, or a Linux computer.
+- Node.js 22.19 or later, from [nodejs.org](https://nodejs.org).
+- A free Cloudflare account of your own. Setup never asks for a card.
+- One folder for your work, such as `~/dev` or `~/Work`. Your whole Documents or Desktop folder doesn't work, but a folder
+  inside it does. Don't take one that iCloud Drive, OneDrive or another program syncs already.
 
-**On a Windows PC,** type `npx.cmd` instead of `npx`, in PowerShell or CMD: PowerShell may refuse the short one. Keep
-your projects in a folder of the PC's own drive, not in OneDrive. Do your agent and your projects live in WSL2? Then run
-the command there.
+## Set it up
 
-## Set up this computer
+1. Open a terminal in that folder, and run the command:
 
-1. Open a terminal in your projects folder, such as `~/dev`, and run `npx lunafold init`. In your home folder, it finds
-   the folder with your projects. It says which one it linked.
-2. Sign in to Cloudflare, and choose **Allow** there. If your agent is signed out, its own sign-in opens too.
-3. Scan the QR code with your phone, and confirm with your face, fingerprint or screen lock. That makes your passkey:
-   it signs you in from then on, without a password.
-4. Your phone now shows Lunafold, at an address of your own, such as `lunafold-abc123.you.workers.dev`. Open it on any
-   computer too.
-5. Pick a computer, pick an AI, start: choose a project, and ask something.
+   ```sh
+   npx lunafold
+   ```
 
-![A new session on a phone: project demo, agent Claude, machine MacBook Air, model Opus 5.6. The first message says: Build the demo page.](img/setup.webp "Your first session. Say what you want, and tap Start.")
+   On Windows, type `npx.cmd lunafold` if PowerShell refuses `npx`.
 
-## Let your phone ring
+2. Look at the folder and its projects. Each folder in it is a project, with or without Git. Press `f` for another folder, or
+   `k` to keep a project [on this computer only](what-syncs.md#keep-a-project-private).
+3. Sign in to Cloudflare in your browser, and choose **Allow**. Lunafold puts a small app into your account. These pages call
+   it your hub.
+4. **Save your recovery code** where you keep your passwords. Lunafold shows it once and can't show it again.
+5. Press **I saved it**, and confirm with your fingerprint or your PIN. Without them, choose a new password for Lunafold on this
+   computer. These pages call it your Lunafold password.
 
-1. On an iPhone, tap **Share** in Safari, then **Add to Home Screen**. Open Lunafold from there, and sign in.
-2. In the web app's settings, tap **Turn on notifications**, then **Allow**.
-3. Tap **Send a test**.
+Setup checks that your files fit, and then they go up. It can take a while, and you can go on working. `lunafold status`
+says how far it is.
 
-Other phones and computers start with step 2. To add another phone, choose **Get a setup link** in the web app's
-settings, and open that link on the phone.
+## What the recovery code is for
 
-## Update or remove
+It lets a new computer in when all your others are off or gone. It also opens your `.env` values there. Without a computer
+and without the code, nobody can open those values again.
 
-To update Lunafold, or to pick up where setup stopped, run `npx lunafold init` again.
+Whoever has the code and your Cloudflare sign-in gets everything. So don't keep it in your synced folder.
 
-To remove Lunafold, your hub and the container on your server, run `npx lunafold uninstall`. The folder on your
-computers stays. Your hub's copy goes, with the history of your files.
+## Update or uninstall
+
+- **Update:** run `npx lunafold` again. If setup stopped half way, the same command goes on.
+- **Uninstall:** run `npx lunafold uninstall`. Your folder stays, and so does your hub. On your first computer, the command
+  also prints how you delete the hub. That deletes its copy of your files, and all older versions.
+
+## Details
+
+- **To open a terminal in a folder** on a Mac, type `cd` and a space, drag the folder into the terminal, and press Enter. On
+  Windows, right-click the folder and choose **Open in Terminal**.
+- **On Windows,** keep the folder on the PC's own drive. If your projects are in WSL2, run the command there.
+- **Does it not all fit?** Setup names the largest projects and asks you, before anything goes up.
+  [Limits and costs](costs.md) has the numbers.
 
 ## Next
 
-- [Add your machines](machines.md): another computer or a server.
-- [Sessions](sessions.md): start one, and change its machine or its agent.
+- [Add another computer](computers.md): the same command, and a yes on this one.
+- [Connect a server](servers.md): run your commands there.

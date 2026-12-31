@@ -463,7 +463,7 @@ func (s *HTTPStorage) batchGetOnce(ctx context.Context, part []string, fn func(s
 		}
 		data := make([]byte, it.Size)
 		if _, err := io.ReadFull(resp.Body, data); err != nil {
-			return nil, contract.NewError(contract.CodeUnavailable, "blob batch: truncated body")
+			return nil, contract.NewError(contract.CodeUnavailable, "blob batch: truncated body").WithDetails(map[string]any{"sha256": it.SHA256})
 		}
 		if contract.SHA256Hex(data) != it.SHA256 {
 			return nil, digestMismatch(it.SHA256)

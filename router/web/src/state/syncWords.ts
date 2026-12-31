@@ -1,10 +1,10 @@
-import { D, type DeviceSync, type DeviceSyncProblem, type WarningCode } from "../contract.ts";
-import { formatBytes } from "../lib/format.ts";
+import { D, type DeviceSync, type DeviceSyncProblem, type JsonObject, type WarningCode } from "../contract.ts";
+import { formatBytes, formatStored } from "../lib/format.ts";
 import { agentName } from "./agents.ts";
 import type { Machine } from "./machines.ts";
 import { onFirstScreen, withSessions } from "./side.ts";
 import { countWords, DAY_MS, momentWords } from "./syncAlert.ts";
-import { diskFull, str, type PlacedWarning } from "./warnings.ts";
+import { diskFull, notUsed, str, type PlacedWarning } from "./warnings.ts";
 
 // How far a machine's files are, in one sentence, and one line for each file that is only there (files-api.md §12). It
 // stands on the machine's own page, the lines on the project's too. "In sync." is said only when the hub says so, and
@@ -15,10 +15,11 @@ export const files = (n: number, locale?: string): string => `${countWords(n, lo
 
 const SILENT = "your hub does not answer";
 const WRONG = "something went wrong";
+const FULL = "your hub is full";
 
 /** Why the hub did not take something; `internal` is the hub's or the machine's own. */
 export function reasonOf(code = ""): string {
-  if (code === "insufficient_storage" || code === "upload_budget_exceeded") return "your hub is full";
+  if (code === "insufficient_storage" || code === "upload_budget_exceeded") return FULL;
   if (code === "platform_quota_exceeded") return "today's free limit is used up";
   if (code === "internal") return WRONG;
   return code === "unavailable" || code === "rate_limited" || code.startsWith("provider_") ? SILENT : "your hub refused it";
@@ -60,7 +61,7 @@ export interface SyncSeen {
 
 /** What the warnings of a machine say of its files. */
 export function heldBack(m: Pick<Machine, "id">, warnings: readonly PlacedWarning[]): Pick<SyncSeen, "named" | "noRoom"> {
-  const own = warnings.filter((w) => HOLDS.has(w.warning.code) && w.seen.at?.id === m.id);
+  const own = warnings.filter((w) => (HOLDS.has(w.warning.code) || notUsed(w.seen)) && w.seen.at?.id === m.id);
   const count = ({ seen: { d } }: PlacedWarning) => (typeof d.count === "number" ? d.count : 1);
   return { named: own.length > 0, noRoom: own.filter((w) => diskFull(w.seen)).reduce((n, w) => n + count(w), 0) };
 }
@@ -97,6 +98,8 @@ export function syncSentence(sync: DeviceSync | undefined, { spaces, named, noRo
       const agent = sync.spaceId === undefined ? sync.agentFiles?.find((a) => a.state === "error") : undefined;
       if (agent) return `Syncing ${agentName(agent.agent)}'s files stopped there: ${reasonOf(agent.errorCode)}. It tries again.${last}`;
       const why = reasonOf(sync.errorCode);
+      // Only what has no room waits, and all else goes on.
+      if (why === FULL && waiting?.for === "room") return `${wait(waiting.files)} for room in your hub.`;
       // A refused file has its own line, and only the rest is said here, unless nothing goes on at all.
       if (!sync.problemCount || why === SILENT || why === WRONG) return `Syncing stopped there: ${why}. It tries again.${last}`;
       if (up + sync.down === 0) return "Everything else is in sync.";
@@ -126,8 +129,27 @@ function again({ retryAt }: Pick<DeviceSyncProblem, "retryAt">, away: boolean, n
   return ` It tries again ${retryAt - now < DAY_MS ? "at" : "on"} ${momentWords(retryAt, now, locale)}.`;
 }
 
+/** Whether it is more than the hub ever holds: then no room that he makes is enough. */
+export const tooFull = ({ bytes, limit }: JsonObject): boolean => typeof bytes === "number" && typeof limit === "number" && limit > 0 && bytes > limit;
 const tooBig = (bytes: unknown) => `too big to sync${typeof bytes === "number" && bytes > 0 ? ` (${formatBytes(bytes)})` : ""}.`;
 const BAD_NAME = "its name cannot sync. Give it another name.";
+
+/** A branch or a tag as git calls it, with its project; any other path as it is. */
+export const gitName = (path: string | null) => (path ?? "a file").replace(/^(.*?)\/?\.git\/refs\/(heads|tags)\/(.+)$/, (_, project, kind, name) => `the ${kind === "heads" ? "branch" : "tag"} ${name}${project && ` of ${project}`}`);
+
+/** What helps with a file that is over the limit (`maxFileBytes`), by what it is. */
+export function tooBigHelp({ path, project }: JsonObject): string {
+  const [p, repo] = [str(path) ?? "", str(project)];
+  // git's -k: also the commits that no branch has any more.
+  if (repo !== null) return `${p.endsWith(".pack") ? `Run \`git repack -adk --max-pack-size=4g\` in ${repo || "the folder"}, then its commits go. ` : ""}To leave them out, add its .git folder to .lunafoldignore.`;
+  return `/${p}`.includes("/.git/") ? "The commits go on without it." : "";
+}
+
+/** Why a file never goes up although there is room, by its rule, and what helps. */
+export const ONLY_HERE: Record<string, string> = {
+  not_whole: "it changes each time that it is about to go up. Close the program that writes it, then it goes.",
+  commits_left_out: "a line in .lunafoldignore leaves its commits out. Take that line away, or leave out the whole .git folder.",
+};
 
 function refusedLine(p: DeviceSyncProblem, away: boolean, now: number, locale?: string): string {
   switch (p.code) {
@@ -161,15 +183,28 @@ export function loneFiles(m: Pick<Machine, "id" | "name" | "device" | "state">, 
       const path = str(d.path)!;
       const spaceId = str(d.spaceId) ?? str(d.namespace);
       let line = `${path} is only ${there}: ${d.rule === "maxFileBytes" || d.rule === "too_large" ? tooBig(d.bytes) : BAD_NAME}`;
+      if (d.rule === "no_room") {
+        const project = str(d.project);
+        const what = project !== null ? `The newest commits of ${project || "the folder"} are` : `${path || "The folder"} is`;
+        const limit = typeof d.limit === "number" && d.limit > 0 ? ` It holds up to ${formatStored(d.limit)}.` : "";
+        line = `${what} only ${there}: your hub has no room for ${typeof d.bytes === "number" ? formatStored(d.bytes) : "it"}.${limit} ${tooFull(d) ? "Add a card at Cloudflare for more" : "Make room"}, or leave it out with a line in .lunafoldignore.`;
+      }
+      if (d.rule === "maxFileBytes" && str(d.project) !== null) line = `The newest commits of ${str(d.project) || "the folder"} are only ${there}, since ${path} is ${tooBig(d.bytes)}`;
+      if (d.rule === "maxFileBytes") line = `${line} ${tooBigHelp(d)}`.trimEnd();
+      const only = ONLY_HERE[str(d.rule) ?? ""];
+      if (only) line = `${gitName(path).replace(/^the/, "The")} is only ${there}: ${only}`;
       if (d.rule === "invalid_json") line = `${path} is not valid JSON. The file does not sync until you repair it ${there}.`;
       if (d.rule === "unreadable") line = `Lunafold may not read ${path} ${there}, so it does not sync.`;
       return { key: keyOf(spaceId, path), spaceId, path, line };
     });
   const problems = sync && sync.state !== "unknown" ? (sync.problems ?? []) : [];
+  // The warnings name the first of what waits for room, and the hub knows how many there are.
+  const noRoom = warnings.filter((w) => isFileWarning(w) && w.seen.d.rule === "no_room" && w.seen.at?.id === m.id).length;
+  const wait = noRoom > 0 && sync?.waiting?.for === "room" ? Math.max(0, sync.waiting.files - noRoom) : 0;
   const refused = problems
     .filter((p) => !cannot.some((c) => c.path === p.path && (c.spaceId === null || c.spaceId === p.spaceId)))
     .map((p): LoneFile => ({ key: keyOf(p.spaceId, p.path), spaceId: p.spaceId, path: p.path, line: `${p.path} is only ${there}: ${refusedLine(p, m.state !== "online", now, locale)}` }));
-  return { files: [...refused, ...cannot], more: problems.length > 0 ? Math.max(0, (sync?.problemCount ?? 0) - problems.length) : 0 };
+  return { files: [...refused, ...cannot], more: wait + (problems.length > 0 ? Math.max(0, (sync?.problemCount ?? 0) - problems.length) : 0) };
 }
 
 /** Files that hold a password, and protected ones, wait for the owner's yes: the first screen names them, so here they are only counted. */

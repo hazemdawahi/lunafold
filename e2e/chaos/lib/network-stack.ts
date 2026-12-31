@@ -27,8 +27,8 @@ export interface NetworkRig {
   phoneProxy: FaultProxy;
 }
 
-/** One rig per describe block: proxies first (the devices dial them from the start), torn down after the stack. */
-export function useNetworkRig(env: HarnessEnv, binaries: Binaries, more: Partial<StackOptions> = {}): () => NetworkRig {
+/** One rig per describe block (without `binaries` a hub alone, with nobody on a list): proxies first (the devices dial them from the start), torn down after the stack. */
+export function useNetworkRig(env: HarnessEnv, binaries: Binaries | null, more: Partial<StackOptions> = {}): () => NetworkRig {
   let proxies: { laptop: FaultProxy; runner: FaultProxy; phone: FaultProxy } | null = null;
   // Registered before useStack's hooks: after-hooks run in reverse, so the proxies close after the stack stopped.
   afterAll(async () => {
