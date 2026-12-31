@@ -8,12 +8,12 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"log/slog"
 	"net/http"
 	"os"
 	"path/filepath"
 	"runtime"
-	"slices"
 	"strings"
 	"time"
 
@@ -71,6 +71,8 @@ type Env struct {
 	program string
 	// startTask, when set, starts the scheduled task that is the service manager of a Windows PC (D-427); Run sets it there.
 	startTask func(ctx context.Context) error
+	// browse, when set, takes the place of this computer's browser (tests).
+	browse func(ctx context.Context, address string, secret bool) (gone func(), err error)
 	// machineRoot, when set, is the root of the file system that `agent login` looks at in a container (tests).
 	machineRoot string
 	// master, when set, is the socket through which the ssh runs of one command share a connection ("": each has its own).
@@ -94,7 +96,7 @@ type command struct {
 func commands() map[string]command {
 	return map[string]command{
 		"daemon":     {"daemon [start [--quiet]|stop]", runDaemon},
-		"runner":     {"runner [health|quiet|who]", runRunner},
+		"runner":     {"runner [health|quiet|who|keys|trust]", runRunner},
 		"status":     {"status [--watch] [--json]", runStatus},
 		"back":       {backUsage, runBack},
 		"mode":       {"mode [laptop|cloud]", runMode},
@@ -113,8 +115,8 @@ func commands() map[string]command {
 		"keychain":   {"keychain set device-token", runKeychain},
 		"join-check": {"join-check (one JSON object on stdin)", runJoinCheck},
 		"agent":      {"agent list | agent login|key|logout <agent> [--on <[user@]host> [--dir <dir>]] [--with <way>] | agent add|remove <agent> | agent login claude --on <[user@]host> [--dir <dir>] [--if-needed] | agent logout claude | agent auth set (--app <fly app> --machine <machine id> [--mint] | --ssh <[user@]host> [--dir <dir>]) [--now]", runAgent},
-		"review":     {"review [accept|reject <namespace> <path>]", runReview},
-		"spaces":     {"spaces allow-secret <space> <pattern> [--yes]", runSpaces},
+		"review":     {"review [accept|reject <id> <path>]", runReview},
+		"spaces":     {"spaces allow-secret <workspace> <pattern>", runSpaces},
 		"bring-back": {"bring-back <sessionId> [--now]", runBringBack},
 		"claude":     {"claude [claude args]", runClaude},
 		"copies":     {copiesUsage, runCopies},
@@ -122,17 +124,26 @@ func commands() map[string]command {
 		"jobs":       {jobsUsage, runJobs},
 		"__running":  {"__running", runRunning},
 		"mcp":        {"mcp [--not-kept]", runMCP},
-		"tray":       {"tray", runTray},
-		"sync":       {"sync flush|pause|resume|rescan [id] | sync confirm|reject <confirmationId> | sync pause --for 30m", runSync},
+		"tray":       {"tray", runTray}, // brings the icon back; with daemon.IconUntilEOF it is the icon
+		"open":       {openUsage, runOpen},
+		"sync":       {"sync flush|pause|resume|rescan [id] | sync confirm|reject [confirmationId] | sync pause --for 30m", runSync},
+		"history":    {historyUsage, runHistory},
+		"restore":    {restoreUsage, runRestore},
 		"devices":    {"devices [revoke <deviceId>]", runDevices},
 		"data-link":  {dataLinkUsage, runDataLink},
-		"values":     {"values send [folder] | values trust --ssh [user@]host [--name <container>] | values forget [folder] | values bring | values allow <computer> | values make NAME... [--file <path>]", runValues},
+		"values":     {"values send [folder] | values forget [folder] | values bring | values allow <server> [<project>] | values take-back <server> [<project>] | values make NAME... [--file <path>]", runValues},
 		"setup":      {"setup [setup options]", runSetup},
 		"startup":    {"startup add [--no-modify-path] | startup remove", runStartup},
 		"add":        {"add <[user@]host> [add options]", runAdd},
 		"version":    {"version [--json]", runVersion},
+		"yes":        {yesUsage, runYes},
+		"trust":      {trustUsage, runTrust},
+		"remove":     {removeUsage, runRemove},
 	}
 }
+
+// startsAgent is the command that is the agent itself, with its arguments: its --help too.
+const startsAgent = "claude"
 
 // sessionCommands serve only sessions of our own: without them (config.md §3) each answers with noSessions.
 var sessionCommands = []string{"mode", "sessions", "agent", "bring-back"}
@@ -176,26 +187,26 @@ func Run(ctx context.Context, e Env) int {
 		e.startTask = winstart.Start
 	}
 	cmds := commands()
-	if len(e.Args) == 0 || e.Args[0] == "help" || e.Args[0] == "--help" || e.Args[0] == "-h" {
-		e.usage(cmds)
-		if len(e.Args) == 0 {
-			return exitUsage
-		}
-		return exitOK
+	if len(e.Args) == 0 {
+		e.firstPage()
+		return exitUsage
+	}
+	if code, asked := e.helpAnswer(cmds); asked {
+		return code
 	}
 	// `lunafold hook` must never fail a Claude Code hook (fail-open, agents.md §4.3).
 	if e.Args[0] == "hook" {
+		if asleepCommand(e.sleeping(), e.Args) != "" { // the settings of an earlier version still name it: nothing is read or said
+			return exitOK
+		}
 		return runHookCommand(ctx, &e, e.Args[1:])
 	}
 	c, ok := cmds[e.Args[0]]
 	if !ok {
-		fmt.Fprintf(e.Stderr, "lunafold: unknown command %q\n", e.Args[0])
-		e.usage(cmds)
-		return exitUsage
+		return e.unknown(e.Args[0])
 	}
-	if e.backgroundOnly() && slices.Contains(sessionCommands, e.Args[0]) {
-		fmt.Fprintln(e.Stderr, noSessions)
-		return exitError
+	if f := asleepCommand(e.sleeping(), e.Args); f != "" {
+		return e.notHere(f)
 	}
 	err := c.run(ctx, &e, e.Args[1:])
 	var ue usageError
@@ -206,7 +217,7 @@ func Run(ctx context.Context, e Env) int {
 	case errors.As(err, &es):
 		return int(es)
 	case errors.As(err, &ue):
-		fmt.Fprintf(e.Stderr, "lunafold: %s\nusage: lunafold %s\n", ue.msg, c.usage)
+		fmt.Fprintf(e.Stderr, "lunafold: %s\nusage: lunafold %s\n", ue.msg, usageWords(e.sleeping(), c.usage))
 		return exitUsage
 	case errors.Is(err, errSilent):
 		return exitError
@@ -221,30 +232,34 @@ var errSilent = errors.New("failed")
 // onItsOwn is what the words say once the end of a used-up day has passed. The program does that, a command does not.
 const onItsOwn = " It tries again."
 
+// notRunning is what every command says while the background program does not run.
+const notRunning = "Lunafold does not run on this computer. To start it: lunafold daemon start"
+
+// message is an error as the person reads it.
 func message(err error) string {
-	if errors.Is(err, control.ErrDaemonDown) {
-		return "the daemon is not running (start it with `lunafold daemon start`)"
+	switch {
+	case errors.Is(err, control.ErrDaemonDown):
+		return notRunning
+	case errors.Is(err, context.DeadlineExceeded):
+		return "no answer came in time. Try again in a minute"
+	case errors.Is(err, context.Canceled):
+		return "it was stopped"
 	}
 	var ce *contract.Error
 	if errors.As(err, &ce) {
+		if ce.Code == contract.CodeUnauthorized {
+			return statustext.TakenOff
+		}
 		body := ce.Body()
 		if rests := (statustext.Words{Now: time.Now()}).RestsLine(&body); rests != "" {
 			return strings.TrimSuffix(rests, onItsOwn)
 		}
-		return fmt.Sprintf("%s (%s)", ce.Message, ce.Code)
+		return statustext.Safe(fmt.Sprintf("%s (%s)", ce.Message, ce.Code)) // the hub's words can hold anything
+	}
+	if file, ok := err.(*fs.PathError); ok { // "open /x: permission denied" begins with a word of the system
+		return file.Path + ": " + file.Err.Error()
 	}
 	return err.Error()
-}
-
-func (e *Env) usage(cmds map[string]command) {
-	fmt.Fprintln(e.Stderr, "usage: lunafold <command>")
-	for _, name := range []string{"daemon", "runner", "status", "mode", "machine", "machines", "run", "jobs", "stop", "start", "sessions", "projects", "ports", "hooks", "hook", "doctor", "keychain", "agent",
-		"review", "spaces", "bring-back", "claude", "tray", "sync", "devices", "setup", "add", "version"} {
-		if e.backgroundOnly() && (name == "claude" || slices.Contains(sessionCommands, name)) {
-			continue
-		}
-		fmt.Fprintf(e.Stderr, "  lunafold %s\n", cmds[name].usage)
-	}
 }
 
 func (e *Env) printf(format string, a ...any) { fmt.Fprintf(e.Stdout, format, a...) }
@@ -276,11 +291,17 @@ func (e *Env) getenv(key string) string {
 // backgroundOnly is the word of this process's environment on sessions of our own (config.md §3).
 func (e *Env) backgroundOnly() bool { return !contract.SessionsOn(e.Environ) }
 
+// bigFiles is its word on the separate way for very large files, which only a test wakes (config.md §3).
+func (e *Env) bigFiles() bool { return contract.BigFilesOn(e.Environ) }
+
+// sleeping are the features that this version does not have (launch.md), by this process's environment.
+func (e *Env) sleeping() contract.Sleeping { return contract.SleepingIn(e.Environ) }
+
 // loadConfig reads ~/.lunafold/config.json.
 func (e *Env) loadConfig() (contract.LaptopConfig, error) {
 	p := e.paths().ConfigFile
 	if _, err := os.Stat(p); errors.Is(err, os.ErrNotExist) {
-		return contract.LaptopConfig{}, errors.New("lunafold is not set up on this laptop: run " + contract.SetupCommand("init"))
+		return contract.LaptopConfig{}, errors.New("Lunafold is not set up on this computer. To set it up: " + contract.SetupCommand(""))
 	}
 	cfg, _, err := config.Load(p)
 	if err != nil {
@@ -296,7 +317,7 @@ func (e *Env) loadConfig() (contract.LaptopConfig, error) {
 	return cfg, nil
 }
 
-var errNoToken = errors.New("no device token")
+var errNoToken = errors.New("the key of this computer is gone")
 
 // api is a router client authenticated with the laptop's Keychain device token.
 func (e *Env) api(ctx context.Context) (*routerapi.Client, contract.LaptopConfig, error) {
@@ -304,15 +325,20 @@ func (e *Env) api(ctx context.Context) (*routerapi.Client, contract.LaptopConfig
 	if err != nil {
 		return nil, cfg, err
 	}
-	if _, err := e.Secrets.Get(ctx, contract.KeychainDeviceToken); errors.Is(err, secrets.ErrNoCredentials) {
-		return nil, cfg, err
+	if _, err := e.Secrets.Get(ctx, contract.KeychainDeviceToken); errors.Is(err, contract.ErrSecretNotFound) {
+		return nil, cfg, fmt.Errorf("%w from %s. To get a new one: %s", errNoToken, secrets.Where(e.Secrets), contract.SetupCommand(""))
 	} else if err != nil {
-		return nil, cfg, fmt.Errorf("%w in %s: run `lunafold keychain set device-token`", errNoToken, secrets.Where(e.Secrets))
+		return nil, cfg, err
 	}
+	return e.hubAt(cfg), cfg, nil
+}
+
+// hubAt is the router client of api, before anybody looked for the token.
+func (e *Env) hubAt(cfg contract.LaptopConfig) *routerapi.Client {
 	ua := contract.UserAgent(e.Version, contract.HostOS(), hostArch(), contract.DeviceLaptop)
 	return &routerapi.Client{BaseURL: cfg.RouterURL, UserAgent: ua, HTTP: e.HTTPClient, Token: func(ctx context.Context) (string, error) {
 		return e.Secrets.Get(ctx, contract.KeychainDeviceToken)
-	}}, cfg, nil
+	}}
 }
 
 // flags splits --name and --name=value flags from positional arguments.
